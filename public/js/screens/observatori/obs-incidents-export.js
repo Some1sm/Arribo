@@ -4,12 +4,31 @@
 (() => {
   'use strict';
 
+  const STAMP_FORMAT_OPTIONS = {
+    timeZone: 'Europe/Madrid',
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  };
+  const _stampFormatters = new Map();
+
+  function getStampFormatter(locale) {
+    let fmt = _stampFormatters.get(locale);
+    if (!fmt) {
+      fmt = new Intl.DateTimeFormat(locale, STAMP_FORMAT_OPTIONS);
+      _stampFormatters.set(locale, fmt);
+    }
+    return fmt;
+  }
+
   Object.assign(globalThis.ObservatoriApp.prototype, {
     /** "02/10 18:23" (Madrid) of an epoch-ms timestamp, '' when it is not one. */
     _stampOf(ts) {
       const n = Number(ts);
       return Number.isFinite(n) && n > 0
-        ? new Date(n).toLocaleString(this.locale(), { timeZone: 'Europe/Madrid', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).replace(',', '')
+        ? getStampFormatter(this.locale()).format(n).replace(',', '')
         : '';
     },
 
@@ -64,8 +83,15 @@
       const list = Array.isArray(data && data.edgeCases) ? data.edgeCases : [];
       const kinds = this._edgeCaseKinds();
       const keptHours = Number(data && data.snapshotRetentionHours) || 6;
-      const counts = Object.keys(kinds).map(k => [k, list.filter(c => c.kind === k).length]);
-      const chips = counts.map(([k, n]) => `<span class="edge-kind edge-kind-${k}" title="${this.esc(kinds[k][1])}">${this.esc(kinds[k][0])} <strong>${n}</strong></span>`).join('');
+      const kindKeys = Object.keys(kinds);
+      const countByKind = Object.create(null);
+      for (const k of kindKeys) countByKind[k] = 0;
+      for (const c of list) {
+        if (c && Object.prototype.hasOwnProperty.call(countByKind, c.kind)) {
+          countByKind[c.kind]++;
+        }
+      }
+      const chips = kindKeys.map(k => `<span class="edge-kind edge-kind-${k}" title="${this.esc(kinds[k][1])}">${this.esc(kinds[k][0])} <strong>${countByKind[k]}</strong></span>`).join('');
       const rows = list.map(c => {
         const [label, meaning] = kinds[c.kind] || [c.kind, ''];
         const delay = c.delayBefore === null ? '—' : (c.delayAfter === null || c.delayAfter === c.delayBefore ? `+${c.delayBefore}` : `+${c.delayBefore} → ${c.delayAfter > 0 ? '+' : ''}${c.delayAfter}`);
@@ -118,6 +144,64 @@
             scrollable: true
           })}`}
         </section>`;
+    },
+
+    _renderInvestigationSection(investigationList, selectedHours, options = {}) {
+      const wrapperClass = options.standalone ? 'inc-investigation-section inc-investigation-section--standalone' : 'inc-investigation-section';
+      const statusBadgeHtml = `
+        <span class="inc-status-pending">
+          ${this.esc(this.t('dades.incStatusPending'))}
+        </span>
+      `;
+      return `
+        <div class="${wrapperClass}" id="section-investigation-incidents">
+          <div class="inc-section-head">
+            <div>
+              <span class="chip chip-plain chip-danger">${this.esc(this.t('dades.incInvBadge'))}</span>
+              <h4 class="inc-section-title">
+                ${this.esc(this.t('dades.incInvTitle', { n: investigationList.length }))}
+              </h4>
+              <p class="inc-section-desc">
+                ${this.t('dades.incInvDesc')}
+              </p>
+            </div>
+            ${investigationList.length > 0 ? `
+              <button type="button" class="btn-report-action btn-report-investigation" id="btn-copy-investigation-report" title="${this.esc(this.t('dades.incInvCopyTip'))}">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span>${this.esc(this.t('dades.incInvCopyBtn'))}</span>
+              </button>
+            ` : ''}
+          </div>
+
+          ${investigationList.length === 0 ? `
+            <div class="inc-empty-box">
+              ${this.esc(this.t('dades.incInvEmpty', { h: selectedHours }))}
+            </div>
+          ` : `
+            ${this.renderAccessibleTable({
+              className: 'observatori-table',
+              caption: this.t('dades.incInvTitle', { n: investigationList.length }),
+              columns: [
+                { label: '#', className: 'inc-col-rank' },
+                this.t('dades.incColDelaySent'),
+                this.t('dades.contrastColLine'),
+                this.t('dades.incColStop'),
+                this.t('dades.incColDateTime'),
+                this.t('dades.incColStatus'),
+                { label: this.t('dades.invColSignal'), className: 'inc-col-signal', title: this.t('dades.incColSignalTip') },
+                { label: this.t('dades.incColMap'), className: 'inc-col-center' }
+              ],
+              rowsHtml: investigationList.map((inc, i) => this._renderIncidentRow(inc, i, {
+                delayColor: 'var(--accent-danger)',
+                contextHtml: statusBadgeHtml,
+                gpsTooltipKey: 'dades.incSigTipGps',
+                estTooltipKey: 'dades.incSigTipEstShort'
+              })).join(''),
+              scrollable: true
+            })}
+          `}
+        </div>
+      `;
     },
 
     /** Copy the edge-case table as tab-separated text. */

@@ -831,4 +831,105 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
   ok('mobile heatmap stop labels use single DOM node with CSS ellipsis and localized expand/collapse button naming');
 }
 
+// 14. Scoped initObservatoriTableScrolls(root) and in-place switchIncidentSubTab scroll init
+{
+  const makeScrollWrapper = () => {
+    const classes = new Set();
+    let listeners = 0;
+    return {
+      scrollWidth: 400,
+      clientWidth: 200,
+      scrollLeft: 0,
+      scrollHeight: 100,
+      clientHeight: 100,
+      scrollTop: 0,
+      closest: () => null,
+      addEventListener() { listeners++; },
+      removeEventListener() {},
+      get listenerCount() { return listeners; },
+      classList: {
+        toggle(c, f) { if (f) classes.add(c); else classes.delete(c); },
+        remove(...cs) { cs.forEach(c => classes.delete(c)); },
+        contains(c) { return classes.has(c); }
+      }
+    };
+  };
+
+  const docWrapper = makeScrollWrapper();
+  const panelWrapper = makeScrollWrapper();
+  let docQueries = 0;
+  let panelQueries = 0;
+
+  const panelEl = {
+    innerHTML: '',
+    querySelectorAll(sel) {
+      if (sel === '.observatori-table-wrapper, .drilldown-table-scroll') {
+        panelQueries++;
+        return [panelWrapper];
+      }
+      return [];
+    }
+  };
+
+  const { ObservatoriApp } = loadObservatori({
+    window: { innerWidth: 1024, addEventListener() {}, location: { search: '' } },
+    document: {
+      body: { dataset: {} },
+      getElementById: id => (id === 'incident-tab-panel' ? panelEl : null),
+      querySelector: () => null,
+      querySelectorAll(sel) {
+        if (sel === '.observatori-table-wrapper, .drilldown-table-scroll') {
+          docQueries++;
+          return [docWrapper];
+        }
+        return [];
+      }
+    }
+  });
+
+  const app = Object.create(ObservatoriApp.prototype);
+  app.getLineColor = () => '#2563eb';
+  app.chipInk = () => '#ffffff';
+  app._currentIncidentLine = 'all';
+  app._currentIncidentHours = 168;
+  app._currentIncidentMode = 'top';
+
+  // Scoped call only queries root, not document
+  app.initObservatoriTableScrolls(panelEl);
+  assert.equal(panelQueries, 1, 'initObservatoriTableScrolls(root) queries root');
+  assert.equal(docQueries, 0, 'initObservatoriTableScrolls(root) does not query document');
+  assert.equal(panelWrapper.listenerCount, 1, 'root wrapper receives scroll listener');
+  assert.equal(docWrapper.listenerCount, 0, 'document wrapper outside root is untouched');
+
+  // Default call without arguments queries document
+  app.initObservatoriTableScrolls();
+  assert.equal(docQueries, 1, 'initObservatoriTableScrolls() defaults to document');
+  assert.equal(docWrapper.listenerCount, 1, 'document wrapper receives scroll listener on default call');
+
+  // switchIncidentSubTab scopes initObservatoriTableScrolls to #incident-tab-panel
+  const sampleInc = {
+    lineCode: 'L1', stopName: 'Pl. Tereses', delayMins: 28,
+    timestamp: Date.parse('2026-10-01T08:15:00Z'), vehicleId: '2672', isRealTime: true, anomalyType: 'trip_relink'
+  };
+  app.lastIncidentData = {
+    summary: { maxDelayMins: 28, maxCommercialDelayMins: 14, minDelayThreshold: 5 },
+    topIncidents: [{ ...sampleInc, delayMins: 14 }],
+    investigationIncidents: [sampleInc],
+    telemetryAnomalies: [sampleInc],
+    incidentTrips: [],
+    edgeCases: []
+  };
+
+  app.switchIncidentSubTab('investigation');
+  assert.equal(panelQueries, 2, 'switchIncidentSubTab(investigation) scopes scroll init to #incident-tab-panel');
+  assert.equal(docQueries, 1, 'switchIncidentSubTab(investigation) does not query document wrappers');
+  assert.match(panelEl.innerHTML, /class="observatori-table-wrapper"[^>]*tabindex="0"[^>]*role="region"/, 'investigation sub-tab keeps focusable scrollable table wrapper');
+
+  app.switchIncidentSubTab('top');
+  assert.equal(panelQueries, 3, 'switchIncidentSubTab(top) scopes scroll init to #incident-tab-panel');
+  assert.equal(docQueries, 1, 'switchIncidentSubTab(top) does not query document wrappers');
+
+  ok('initObservatoriTableScrolls(root) scopes wrapper queries and switchIncidentSubTab targets #incident-tab-panel');
+}
+
 console.log('🎉 ALL OBSERVATORY ACCESSIBILITY TABLE & CHART TESTS PASSED!');

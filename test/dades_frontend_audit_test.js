@@ -23,7 +23,7 @@ const obsSrc = fl.readConcat([...fl.OBSERVATORI_CORE_FILES, fl.OBSERVATORI_BOOT_
 const dadesHtml = read('public/dades.html');
 const css = fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/dades.css');
 
-function loadObservatori(env = {}) {
+function loadObservatori(env = {}, opts = {}) {
   const sandbox = {
     window: { addEventListener() {}, location: { search: '' } },
     document: {
@@ -43,7 +43,7 @@ function loadObservatori(env = {}) {
   };
   sandbox.globalThis = sandbox;
   fl.loadSharedUtils(sandbox);
-  fl.loadObservatori(sandbox);
+  fl.loadObservatori(sandbox, opts);
   return { ObservatoriApp: sandbox.ObservatoriApp, sandbox };
 }
 
@@ -1024,6 +1024,231 @@ function makeEl(extra = {}) {
       assert.match(modalContent.innerHTML, /Estació Null[\s\S]*?style="font-weight:700; color:var\(--accent-live\);">\s*\+4\.5 min/, `${lang}: hour summary falls back to railOpInScope().onTimeMaxMins=5 in rail scope`);
     }
     ok('#21: tooltips, drilldown subtitles, and highlight/cell delayColor handle negative, zero, null, and rail onTimeMaxMins=5 across ca/es/en');
+  }
+
+  // ── #22: In-place incident sub-tab switching, cached _stampOf & single-pass edge-case counts ──
+  {
+    const tabTop = makeEl({ dataset: { incidentTab: 'top' } });
+    tabTop.setAttribute('data-incident-tab', 'top');
+    tabTop.classList.add('active');
+    tabTop.setAttribute('aria-selected', 'true');
+    tabTop.setAttribute('tabindex', '0');
+
+    const tabInv = makeEl({ dataset: { incidentTab: 'investigation' } });
+    tabInv.setAttribute('data-incident-tab', 'investigation');
+    tabInv.setAttribute('aria-selected', 'false');
+    tabInv.setAttribute('tabindex', '-1');
+
+    const tabTrips = makeEl({ dataset: { incidentTab: 'trips' } });
+    tabTrips.setAttribute('data-incident-tab', 'trips');
+    tabTrips.setAttribute('aria-selected', 'false');
+    tabTrips.setAttribute('tabindex', '-1');
+
+    const tabButtons = [tabTop, tabInv, tabTrips];
+    let containerWrites = 0;
+    let containerHtml = '<section id="edge-cases-table">preserved-edge-cases</section>';
+    const container = makeEl({
+      querySelectorAll: sel => (sel === '.incident-view-mode-tab' ? tabButtons : [])
+    });
+    Object.defineProperty(container, 'innerHTML', {
+      get() { return containerHtml; },
+      set(v) { containerWrites++; containerHtml = v; }
+    });
+
+    let panelPresent = true;
+    let drilldownPanelPresent = true;
+    const panel = makeEl();
+    const drilldownPanel = makeEl({ style: { display: 'block' } });
+
+    const docListeners = new Map();
+    const mainListeners = new Map();
+    const mainContainer = {
+      addEventListener(type, fn) {
+        if (!mainListeners.has(type)) mainListeners.set(type, []);
+        mainListeners.get(type).push(fn);
+      }
+    };
+
+    const intlCalls = [];
+    const RealDTF = Intl.DateTimeFormat;
+    const SpyIntl = {
+      ...Intl,
+      DateTimeFormat: function SpyDateTimeFormat(locale, options) {
+        intlCalls.push({ locale, options });
+        return new RealDTF(locale, options);
+      }
+    };
+
+    let activeLang = 'ca';
+    const { ObservatoriApp } = loadObservatori({
+      Intl: SpyIntl,
+      window: {
+        addEventListener() {},
+        location: { search: '' },
+        ArriboI18n: {
+          get lang() { return activeLang; },
+          t: (key, vars) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
+        }
+      },
+      document: {
+        activeElement: null,
+        hidden: false,
+        body: { dataset: {}, style: {}, classList: { toggle() {} } },
+        addEventListener(type, fn) {
+          if (!docListeners.has(type)) docListeners.set(type, []);
+          docListeners.get(type).push(fn);
+        },
+        getElementById: id => {
+          if (id === 'journalism-incidents-container') return container;
+          if (id === 'incident-tab-panel') return panelPresent ? panel : null;
+          if (id === 'incident-drilldown-panel') return drilldownPanelPresent ? drilldownPanel : null;
+          return null;
+        },
+        querySelector: sel => (sel === '.observatori-page-container' ? mainContainer : null),
+        querySelectorAll: sel => (sel === '.incident-view-mode-tab' ? tabButtons : [])
+      }
+    }, { includeBoot: true });
+
+    const app = Object.create(ObservatoriApp.prototype);
+    app.getLineColor = () => '#2563eb';
+    app.chipInk = () => '#ffffff';
+    app._currentIncidentLine = 'all';
+    app._currentIncidentHours = 168;
+    app._currentIncidentMode = 'top';
+    const scrollRoots = [];
+    app.initObservatoriTableScrolls = root => scrollRoots.push(root);
+    app.bindEvents();
+
+    const samplePayload = {
+      summary: { maxDelayMins: 28, maxCommercialDelayMins: 14, minDelayThreshold: 5 },
+      topIncidents: [{ lineCode: 'L1', stopName: 'Pl. Tereses', delayMins: 14, timestamp: Date.parse('2026-10-02T16:23:00Z'), vehicleId: '2672', isRealTime: true }],
+      investigationIncidents: [{ lineCode: 'L2', stopName: 'Mataró Parc', delayMins: 28, timestamp: Date.parse('2026-10-02T16:23:00Z'), vehicleId: '2679', isRealTime: true }],
+      telemetryAnomalies: [],
+      incidentTrips: [{
+        lineCode: 'L1', vehicleId: '2672', startTime: '18:23', durationMinutes: 12,
+        incidentType: 'delay', incidentTypeLabel: 'Retard', isMovingTraffic: true, stopsCount: 2,
+        maxDelayMins: 14, endReason: 'recovered', sampleCount: 4, firstStop: 'Pl. Tereses',
+        stopProgression: [{ stopName: 'Pl. Tereses', delayMins: 14, isRecovered: false }]
+      }],
+      edgeCases: []
+    };
+    app.lastIncidentData = samplePayload;
+
+    let fullRenderCalls = 0;
+    const origRender = app.renderDelayIncidentsView.bind(app);
+    app.renderDelayIncidentsView = (...args) => {
+      fullRenderCalls++;
+      return origRender(...args);
+    };
+
+    // Click investigation sub-tab via delegated click handler
+    const inspectAbort = new AbortController();
+    app._inspectAbort = inspectAbort;
+    app._lastIncidentInspect = { data: {}, lineCode: 'L1', stopName: 'Pl. Tereses' };
+    for (const fn of (mainListeners.get('click') || [])) {
+      fn({ preventDefault() {}, target: { closest: sel => (sel === '[data-incident-tab]' ? tabInv : null) } });
+    }
+    assert.equal(fullRenderCalls, 0, 'in-place sub-tab switch does not call renderDelayIncidentsView');
+    assert.equal(containerWrites, 0, 'in-place sub-tab switch preserves #journalism-incidents-container DOM');
+    assert.ok(container.innerHTML.includes('id="edge-cases-table"'), 'edge-cases table remains untouched in container');
+    assert.equal(inspectAbort.signal.aborted, true, 'sub-tab switch aborts in-flight inspect request');
+    assert.equal(app._lastIncidentInspect, null, 'sub-tab switch clears stale _lastIncidentInspect');
+    assert.equal(tabTop.classList.contains('active'), false);
+    assert.equal(tabTop.getAttribute('aria-selected'), 'false');
+    assert.equal(tabTop.getAttribute('tabindex'), '-1');
+    assert.equal(tabInv.classList.contains('active'), true);
+    assert.equal(tabInv.getAttribute('aria-selected'), 'true');
+    assert.equal(tabInv.getAttribute('tabindex'), '0');
+    assert.ok(panel.innerHTML.includes('section-investigation-incidents'), 'panel renders investigation markup');
+    assert.equal(scrollRoots.at(-1), panel, 'initObservatoriTableScrolls is scoped to #incident-tab-panel');
+
+    // Click data-incident-tab="trips" button from inside the forensic drilldown panel
+    const drilldownTripsBtn = makeEl({ dataset: { incidentTab: 'trips' } });
+    for (const fn of (mainListeners.get('click') || [])) {
+      fn({ preventDefault() {}, target: { closest: sel => (sel === '[data-incident-tab]' ? drilldownTripsBtn : null) } });
+    }
+    drilldownPanelPresent = false;
+    assert.equal(fullRenderCalls, 0, 'drilldown trips button switches in place without full rebuild');
+    assert.equal(containerWrites, 0, 'container remains preserved when switching from drilldown');
+    assert.equal(tabTrips.classList.contains('active'), true, 'trips tablist button becomes active');
+    assert.equal(tabTrips.getAttribute('aria-selected'), 'true', 'trips tablist button sets aria-selected=true');
+    assert.equal(tabTrips.getAttribute('tabindex'), '0', 'trips tablist button sets tabindex=0');
+    assert.equal(tabInv.getAttribute('aria-selected'), 'false', 'previous tablist button clears aria-selected');
+    assert.equal(tabInv.getAttribute('tabindex'), '-1', 'previous tablist button sets tabindex=-1');
+    assert.ok(panel.innerHTML.includes('trip-card'), 'panel renders trips markup');
+    assert.ok(!panel.innerHTML.includes('incident-drilldown-panel'), 'trips panel omits drilldown panel');
+
+    // Escape keydown remains safe when #incident-drilldown-panel is absent
+    assert.doesNotThrow(() => {
+      for (const fn of (docListeners.get('keydown') || [])) {
+        fn({ key: 'Escape' });
+      }
+    }, 'Escape handler is safe when #incident-drilldown-panel is absent');
+
+    // Missing #incident-tab-panel falls back to full renderDelayIncidentsView
+    panelPresent = false;
+    app.switchIncidentSubTab('top');
+    assert.equal(fullRenderCalls, 1, 'missing #incident-tab-panel falls back to renderDelayIncidentsView');
+    assert.equal(containerWrites, 1, 'fallback writes #journalism-incidents-container');
+
+    // Missing lastIncidentData falls back to openDelayIncidentsView
+    let openViewArgs = null;
+    app.lastIncidentData = null;
+    app.openDelayIncidentsView = (...args) => { openViewArgs = args; };
+    for (const fn of (mainListeners.get('click') || [])) {
+      fn({ preventDefault() {}, target: { closest: sel => (sel === '[data-incident-tab]' ? tabInv : null) } });
+    }
+    assert.deepEqual(openViewArgs, ['all', 168, 'investigation'], 'missing lastIncidentData falls back to openDelayIncidentsView');
+
+    // _stampOf caches Intl.DateTimeFormat per locale and matches toLocaleString().replace(',', '')
+    const ts1 = Date.parse('2026-10-02T16:23:00Z');
+    const ts2 = Date.parse('2026-10-03T07:05:00Z');
+    const opts = { timeZone: 'Europe/Madrid', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+
+    assert.equal(app._stampOf(0), '', '_stampOf returns empty string for 0');
+    assert.equal(app._stampOf(null), '', '_stampOf returns empty string for null');
+    assert.equal(intlCalls.length, 0, 'invalid timestamps do not allocate Intl.DateTimeFormat');
+
+    activeLang = 'ca';
+    assert.equal(app._stampOf(ts1), new Date(ts1).toLocaleString('ca-ES', opts).replace(',', ''));
+    assert.equal(app._stampOf(ts2), new Date(ts2).toLocaleString('ca-ES', opts).replace(',', ''));
+    assert.equal(intlCalls.length, 1, 'ca-ES formatter is constructed once and reused');
+
+    activeLang = 'es';
+    assert.equal(app._stampOf(ts1), new Date(ts1).toLocaleString('es-ES', opts).replace(',', ''));
+    assert.equal(app._stampOf(ts2), new Date(ts2).toLocaleString('es-ES', opts).replace(',', ''));
+    assert.equal(intlCalls.length, 2, 'switching to es-ES caches a second formatter');
+
+    activeLang = 'en';
+    assert.equal(app._stampOf(ts1), new Date(ts1).toLocaleString('en-GB', opts).replace(',', ''));
+    activeLang = 'ca';
+    assert.equal(app._stampOf(ts1), new Date(ts1).toLocaleString('ca-ES', opts).replace(',', ''));
+    assert.equal(intlCalls.length, 3, 'returning to cached ca-ES reuses existing formatter');
+
+    // _renderEdgeCaseTable counts all 5 edge-case kinds accurately in a single pass
+    const ecHtml = app._renderEdgeCaseTable({
+      snapshotRetentionHours: 6,
+      edgeCases: [
+        { kind: 'relink', lineCode: 'L1', vehicleId: '2671', fromTs: ts1, toTs: ts2, delayBefore: 12, delayAfter: 0 },
+        { kind: 'relink', lineCode: 'L2', vehicleId: '2672', fromTs: ts1, toTs: ts2, delayBefore: 15, delayAfter: 1 },
+        { kind: 'deadhead_return', lineCode: 'L3', vehicleId: '2673', fromTs: ts1, toTs: ts2, delayBefore: 20, delayAfter: 2 },
+        { kind: 'delay_jump', lineCode: 'L4', vehicleId: '2674', fromTs: ts1, toTs: ts2, delayBefore: 5, delayAfter: 25 },
+        { kind: 'delay_jump', lineCode: 'L5', vehicleId: '2675', fromTs: ts1, toTs: ts2, delayBefore: 4, delayAfter: 20 },
+        { kind: 'delay_jump', lineCode: 'L6', vehicleId: '2676', fromTs: ts1, toTs: ts2, delayBefore: 6, delayAfter: 22 },
+        { kind: 'backward_leg', lineCode: 'L7', vehicleId: '2677', fromTs: ts1, toTs: ts2, delayBefore: 18, delayAfter: 18 },
+        { kind: 'trip_change', lineCode: 'L8', vehicleId: '2678', fromTs: ts1, toTs: ts2, delayBefore: 10, delayAfter: 0 },
+        { kind: 'trip_change', lineCode: 'L1', vehicleId: '2679', fromTs: ts1, toTs: ts2, delayBefore: 11, delayAfter: 1 },
+        { kind: 'unknown_kind', lineCode: 'L1', vehicleId: '2680', fromTs: ts1, toTs: ts2, delayBefore: 8, delayAfter: 0 }
+      ]
+    });
+    assert.match(ecHtml, /edge-kind-relink[^>]*>[^<]*<strong>2<\/strong>/, 'relink chip shows count 2');
+    assert.match(ecHtml, /edge-kind-deadhead_return[^>]*>[^<]*<strong>1<\/strong>/, 'deadhead_return chip shows count 1');
+    assert.match(ecHtml, /edge-kind-delay_jump[^>]*>[^<]*<strong>3<\/strong>/, 'delay_jump chip shows count 3');
+    assert.match(ecHtml, /edge-kind-backward_leg[^>]*>[^<]*<strong>1<\/strong>/, 'backward_leg chip shows count 1');
+    assert.match(ecHtml, /edge-kind-trip_change[^>]*>[^<]*<strong>2<\/strong>/, 'trip_change chip shows count 2');
+
+    if (app._moventisTimer) clearInterval(app._moventisTimer);
+    ok('#22: incident sub-tabs update in place, preserve edge-cases table, cache _stampOf per locale, and tally all 5 edge-case kinds');
   }
 
   console.log('🎉 ALL DADES FRONTEND AUDIT TESTS PASSED!');
