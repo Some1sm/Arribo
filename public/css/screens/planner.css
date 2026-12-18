@@ -275,3 +275,57 @@
   position: relative;
   z-index: 1;
 }
+
+@media (max-width: 768px) {
+  .planner-input-wrapper {
+    min-height: 52px;
+    height: auto;
+    padding: 0.3rem 0.35rem 0.3rem 0.75rem;
+    gap: var(--space-2);
+  }
+
+  .btn-planner-map-pick {
+    width: var(--target-size-min);
+    height: var(--target-size-min);
+    min-width: var(--target-size-min);
+    min-height: var(--target-size-min);
+    padding: 0;
+    border-radius: var(--radius-md);
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .btn-planner-geo,
+  .btn-planner-gps {
+    min-height: var(--target-size-min);
+    padding: 0 0.7rem;
+    border-radius: var(--radius-md);
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .btn-planner-swap {
+    width: var(--target-size-min);
+    height: var(--target-size-min);
+    min-width: var(--target-size-min);
+    min-height: var(--target-size-min);
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .plan-map-pick-cancel {
+    min-height: var(--target-size-min);
+    padding: 0 0.85rem;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .btn-planner-map-pick:focus-visible,
+  .btn-planner-geo:focus-visible,
+  .btn-planner-gps:focus-visible,
+  .btn-planner-swap:focus-visible,
+  .plan-map-pick-cancel:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+}

@@ -186,7 +186,7 @@
       .sheet-view-toggles {
         display: flex;
         align-items: center;
-        gap: 6px;
+        gap: var(--space-3);
         width: 100%;
         justify-content: center;
       }
@@ -194,16 +194,25 @@
       .sheet-toggle-btn {
         background: var(--bg-surface);
         border: 1px solid var(--border-subtle);
-        border-radius: 14px;
+        border-radius: var(--radius-full);
         color: var(--text-secondary);
-        font-size: 0.76rem;
+        font-size: 0.8rem;
         font-weight: 600;
-        padding: 4px 10px;
+        min-height: var(--target-size-min);
+        padding: 0 14px;
         cursor: pointer;
         display: inline-flex;
         align-items: center;
-        gap: 4px;
+        justify-content: center;
+        gap: var(--space-2);
         transition: all 0.15s ease;
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      .sheet-toggle-btn:focus-visible {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 2px;
       }
 
       .sheet-toggle-btn.active {
@@ -304,7 +313,7 @@
       }
 
       .plan-search-box {
-        max-height: calc(100% - 54px);
+        max-height: calc(100% - 70px);
         overflow-y: auto;
         -webkit-overflow-scrolling: touch;
       }
@@ -314,13 +323,16 @@
         border: 1px solid var(--btn-secondary-border);
         color: var(--btn-secondary-color);
         border-radius: var(--btn-radius-sm, 8px);
-        padding: 5px 10px;
+        min-height: var(--target-size-min);
+        padding: 0 12px;
         font-family: var(--btn-font-family, inherit);
-        font-size: 0.75rem;
+        font-size: 0.78rem;
         font-weight: 700;
         cursor: pointer;
         flex-shrink: 0;
         transition: var(--btn-transition);
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
       }
 
       .btn-trip-edit:hover {

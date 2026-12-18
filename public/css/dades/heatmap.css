@@ -152,6 +152,11 @@
   cursor: pointer;
 }
 
+.stop-heat-col-expand:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .stop-heat-col-expand-icon {
   transition: transform var(--transition-fast, 150ms ease);
 }
@@ -171,6 +176,12 @@
 @media (max-width: 640px) {
   .stop-heat-col-expand {
     display: inline-flex;
+    width: var(--target-size-min);
+    height: var(--target-size-min);
+    min-width: var(--target-size-min);
+    min-height: var(--target-size-min);
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
   }
 
   .stop-heatmap:not(.is-col-expanded) thead th:first-child,

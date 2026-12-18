@@ -163,12 +163,36 @@ input#plan-max-walk:focus {
   flex: 0 0 auto;
 }
 
+@media (max-width: 768px) {
+  .planner-prefs-pills {
+    gap: var(--space-3);
+  }
+
+  .plan-pref-pill,
+  .plan-time-tab,
+  .plan-preset-chip,
+  .btn-toggle-secondary-options {
+    min-height: var(--target-size-min);
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .plan-pref-pill:focus-visible,
+  .plan-time-tab:focus-visible,
+  .plan-preset-chip:focus-visible,
+  .btn-toggle-secondary-options:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
 /* Narrow phones: the three labels only fit on one row without the icons.
    Each pill's title attribute still carries its meaning. */
 @media (max-width: 520px) {
   .plan-pref-pill {
-    padding: 0.4rem 0.3rem;
-    font-size: 0.68rem;
+    min-height: var(--target-size-min);
+    padding: 0 0.35rem;
+    font-size: 0.72rem;
     letter-spacing: -0.01em;
   }
   .plan-pref-pill svg {
@@ -180,11 +204,12 @@ input#plan-max-walk:focus {
    ("Sense transbord") still needs the extra room. */
 @media (max-width: 400px) {
   .planner-prefs-pills {
-    gap: 3px;
+    gap: var(--space-2);
   }
   .plan-pref-pill {
-    padding: 0.4rem 2px;
-    font-size: 0.62rem;
+    min-height: var(--target-size-min);
+    padding: 0 4px;
+    font-size: 0.68rem;
   }
 }
 

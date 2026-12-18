@@ -55,7 +55,7 @@ console.log('🧪 Testing phone-width layout rules...');
 // 1. Header labels hidden where the links are icon circles.
 {
   const m = mediaBlock('(max-width: 768px)');
-  assert.ok(/width:\s*29px/.test(rule(m, '.btn-header-nav') || ''), 'header links are 29px circles under 768px');
+  assert.ok(/width:\s*var\(--target-size-min\)/.test(rule(m, '.btn-header-nav') || ''), 'header links are 40px (--target-size-min) circles under 768px');
   assert.ok(/display:\s*none/.test(rule(m, '.btn-header-nav span:not(.nav-icon)') || ''), 'and their labels are hidden there');
   ok('header links are icon-only circles on phones, labels hidden');
 }
@@ -76,12 +76,13 @@ console.log('🧪 Testing phone-width layout rules...');
 
 // 4. Filter pills.
 {
-  assert.ok(/#gps-gaps-lines\s*\{\s*display:\s*grid;\s*grid-template-columns:\s*auto repeat\(8, minmax\(0, 1fr\)\)/.test(css), 'GPS line pills: one row of nine on phones');
+  assert.ok(/#gps-gaps-lines\s*\{\s*display:\s*grid;\s*grid-template-columns:\s*repeat\(4, minmax\(0, 1fr\)\)/.test(css), 'GPS line pills: wrapped 4-column grid of 40px buttons on phones');
+  assert.ok(/#gps-gaps-lines \.observatori-pill-btn:first-child\s*\{\s*grid-column:\s*1 \/ -1/.test(css), 'GPS "Totes" button spans the first row on phones');
   assert.ok(/\.incident-filter-options\s*\{\s*display:\s*grid;\s*grid-template-columns:\s*repeat\(4, minmax\(0, 1fr\)\)/.test(css), 'incident line pills: an even 4-column grid on phones');
   assert.ok(/\.incident-filter-options--lines \.incident-filter-pill:first-child\s*\{\s*grid-column:\s*1 \/ -1/.test(css), '"Totes les línies" takes the first row');
   assert.ok(obs.includes('incident-filter-options incident-filter-options--lines') && obs.includes('incident-filter-options incident-filter-options--period'), 'the incident filters use the classes');
   assert.ok(!/<span style="width:8px; height:8px; border-radius:50%; background:\$\{color\}/.test(obs), 'line dots use .line-dot-N, not inline colours');
-  ok('filter pills fill even rows on phones (GPS lines in one row; incidents 1 + 4 + 4)');
+  ok('filter pills fill even rows on phones (GPS lines and incidents 1 + 4 + 4)');
 }
 
 // 5. Investigation panel stays inside the screen.
