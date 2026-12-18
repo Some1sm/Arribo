@@ -160,7 +160,7 @@ body[data-dades-scope="bus"] #operators-section { display: none !important; }
 .dades-bus-name { margin: 0; font-size: 1rem; font-weight: 700; color: var(--text-primary); }
 .op-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: var(--space-5); }
 .op-grid.op-grid-grouped { display: flex; flex-direction: column; gap: var(--space-5); }
-.op-tier-group { display: flex; flex-direction: column; gap: var(--space-3); width: 100%; }
+.op-tier-group { display: flex; flex-direction: column; gap: var(--space-3); width: 100%; min-width: 0; }
 .op-tier-group + .op-tier-group { padding-top: var(--space-4); border-top: 1px solid var(--border-subtle); }
 .op-tier-group-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .op-tier-group-title { margin: 0; font-size: 0.85rem; font-weight: 700; color: var(--text-primary); }
@@ -205,8 +205,11 @@ body[data-dades-scope="bus"] #operators-section { display: none !important; }
 .op-source summary { cursor: pointer; font-size: 0.75rem; color: var(--brand); }
 .op-source summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-xs); }
 .op-source p { margin: var(--space-2) 0 0; font-size: 0.75rem; color: var(--text-secondary); }
-.op-feed { margin: 0; font-size: 0.72rem; color: var(--text-muted); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.op-feed { margin: 0; font-size: 0.72rem; color: var(--text-muted); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100%; }
 .op-dropped-chip { font-size: 0.7rem; color: var(--text-muted); background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-full); padding: 0.1rem 0.5rem; white-space: nowrap; }
+.op-feed .chip,
+.op-feed .op-dropped-chip { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+.op-feed .chip::before { flex-shrink: 0; }
 .op-card-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; margin-top: auto; padding-top: var(--space-2); border-top: 1px solid var(--border-subtle); }
 .op-card-inspect { display: none; white-space: nowrap; }
 .op-empty { margin: 0; font-size: 0.8rem; color: var(--text-muted); }
