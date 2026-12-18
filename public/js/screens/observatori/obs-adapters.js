@@ -66,8 +66,13 @@
       const headerLeft = selectHtml
         ? `<div class="dades-hourly-controls"><h3 class="hourly-chart-title"><span>${this.esc(title)}</span></h3>${selectHtml}</div>`
         : `<h3 class="hourly-chart-title"><span>${this.esc(title)}</span></h3>`;
+      const chartHtml = window.TransitUtils.renderScrollableRegion({
+        className: 'hourly-chart-container op-chart',
+        label: title,
+        content: `<div class="hourly-chart-track" role="img" aria-label="${this.esc(title)}">${cols.join('')}</div>`
+      });
       const body = `<div class="hourly-chart-header">${headerLeft}<div class="hourly-chart-legend">${legend}</div></div>
-        <div class="hourly-chart-container op-chart" role="img" aria-label="${this.esc(title)}">${cols.join('')}</div>`;
+        ${chartHtml}`;
       return inner ? body : `<div class="hourly-delays-section dades-rail-hourly">${body}</div>`;
     },
 
@@ -331,7 +336,12 @@
           return `<div class="hourly-bar-col" title="${this.esc(tip)}"><div class="hourly-bar-track"><span class="hourly-bar-val">${Math.round(pct)}%</span><div class="hourly-bar-fill op-fill-${tone}" data-bar-h="${Math.round(Math.max(6, pct))}"></div></div><span class="hourly-bar-label">${this.esc(lbl)}</span></div>`;
         }).join('');
         const trendTitle = this.t('dades.movDailyTitle', { max: onMax });
-        dailyHtml = `<div class="op-trend-block"><div class="hourly-chart-header"><h4 class="hourly-chart-title">${this.esc(trendTitle)}</h4></div><div class="hourly-chart-container op-chart is-trend" role="img" aria-label="${this.esc(trendTitle)}">${cols}</div></div>`;
+        const trendChart = window.TransitUtils.renderScrollableRegion({
+          className: 'hourly-chart-container op-chart is-trend',
+          label: trendTitle,
+          content: `<div class="hourly-chart-track" role="img" aria-label="${this.esc(trendTitle)}">${cols}</div>`
+        });
+        dailyHtml = `<div class="op-trend-block"><div class="hourly-chart-header"><h4 class="hourly-chart-title">${this.esc(trendTitle)}</h4></div>${trendChart}</div>`;
       }
 
       const distCard = (bucketHtml || dailyHtml) ? `

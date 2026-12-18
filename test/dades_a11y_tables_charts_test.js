@@ -197,7 +197,8 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
   ];
   const chartHtml = app.renderHourlyCongestionChart(serviceHours, 3.8, 'ca-ES');
   assert.ok(chartHtml.includes('<figure class="hourly-chart-figure">'), 'hourly chart is wrapped in <figure>');
-  assert.ok(/<div class="hourly-chart-container" role="img" aria-label="[^"]+">/.test(chartHtml), 'hourly chart container has role="img" and non-empty aria-label');
+  assert.ok(/<div class="hourly-chart-container" tabindex="0" role="region" aria-label="[^"]+">/.test(chartHtml), 'hourly chart scrollport has tabindex="0", role="region", and non-empty aria-label');
+  assert.ok(/<div class="hourly-chart-track" role="img" aria-label="[^"]+">/.test(chartHtml), 'hourly chart inner track has role="img" and non-empty aria-label');
   assert.ok(chartHtml.includes('<figcaption class="sr-only">'), 'hourly chart includes <figcaption>');
   assert.ok(chartHtml.includes('<details class="hourly-chart-data-details">'), 'hourly chart includes collapsible <details> companion table');
   assert.ok(chartHtml.includes('<table class="observatori-table hourly-chart-data-table">'), 'companion data table is a semantic <table>');
@@ -829,6 +830,114 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
     'heatmap.css applies CSS ellipsis truncation to .stop-heat-name when collapsed under @media (max-width: 640px)'
   );
   ok('mobile heatmap stop labels use single DOM node with CSS ellipsis and localized expand/collapse button naming');
+}
+
+// 14. Shared TransitUtils.renderScrollableRegion helper, 6 bypassed charts/tables, public/js/screens/observatori/operators.js audit, and :focus-visible CSS
+{
+  const { ObservatoriApp, sandbox } = loadObservatori();
+  const { renderScrollableRegion } = sandbox.window.TransitUtils;
+  assert.equal(typeof renderScrollableRegion, 'function', 'window.TransitUtils.renderScrollableRegion is exported');
+
+  // 14a. Unit tests for renderScrollableRegion
+  const explicit = renderScrollableRegion({
+    label: 'Chart <A> & "B"',
+    className: 'hourly-chart-container op-chart',
+    attrs: 'data-region="hourly"',
+    content: '<div class="hourly-chart-track" role="img" aria-label="Chart"></div>'
+  });
+  assert.equal(
+    explicit,
+    '<div class="hourly-chart-container op-chart" tabindex="0" role="region" aria-label="Chart &lt;A&gt; &amp; &quot;B&quot;" data-region="hourly"><div class="hourly-chart-track" role="img" aria-label="Chart"></div></div>',
+    'renderScrollableRegion escapes className, label, and preserves optional attrs'
+  );
+
+  const fromCaption = renderScrollableRegion({
+    className: 'op-table-wrap',
+    content: '<table class="op-table"><caption>Lines &amp; "Stats"</caption></table>'
+  });
+  assert.ok(
+    fromCaption.startsWith('<div class="op-table-wrap" tabindex="0" role="region" aria-label="Lines &amp; &quot;Stats&quot;"><table class="op-table">'),
+    'renderScrollableRegion derives aria-label from inner <caption> when label is omitted'
+  );
+
+  const noClass = renderScrollableRegion({
+    label: 'Generic Region',
+    content: '<span>Body</span>'
+  });
+  assert.equal(
+    noClass,
+    '<div tabindex="0" role="region" aria-label="Generic Region"><span>Body</span></div>',
+    'renderScrollableRegion omits class attribute when className is empty'
+  );
+
+  assert.throws(
+    () => renderScrollableRegion({ content: '<div>No caption</div>' }),
+    /label|caption/i,
+    'renderScrollableRegion throws when both label and <caption> are missing'
+  );
+  assert.throws(
+    () => renderScrollableRegion({ label: '   ', content: '<table><caption>   </caption></table>' }),
+    /label|caption/i,
+    'renderScrollableRegion throws when label and <caption> are whitespace-only'
+  );
+
+  // 14b. Runtime verification for obs-adapters.js charts (renderRailHourly & renderMoventisExtras)
+  const app = Object.create(ObservatoriApp.prototype);
+  const railHtml = app.renderRailHourly({
+    agency: 'Rodalies',
+    shortName: 'Rodalies',
+    onTimeMaxMins: 5,
+    hourlyDelays: [{ hour: '08', timeWindow: '08:00 - 09:00', visitCount: 20, avgDelay: 3.2, latePercentage: 15 }]
+  }, false);
+  assert.match(
+    railHtml,
+    /<div class="hourly-chart-container op-chart" tabindex="0" role="region" aria-label="[^"]+"><div class="hourly-chart-track" role="img" aria-label="[^"]+">/,
+    'renderRailHourly renders focusable region scrollport wrapping inner role="img" track'
+  );
+
+  const movHtml = app.renderMoventisExtras({
+    lines: [],
+    delays: {
+      summary: { onTimeMaxMins: 3, buckets: {} },
+      daily: [{ date: '2026-10-15', onTimePct: 82, avgDelayMins: 1.4, observations: 40 }]
+    }
+  });
+  assert.match(
+    movHtml,
+    /<div class="hourly-chart-container op-chart is-trend" tabindex="0" role="region" aria-label="[^"]+"><div class="hourly-chart-track" role="img" aria-label="[^"]+">/,
+    'renderMoventisExtras renders focusable region scrollport wrapping inner role="img" track'
+  );
+
+  // 14c. Source-wide structural audit including public/js/screens/observatori/operators.js
+  const allObsSrc = fl.readConcat([...fl.OBSERVATORI_CORE_FILES, fl.OBSERVATORI_BOOT_FILE, fl.OPERATORS_FILE]).replace(/\r\n/g, '\n');
+  const opSrc = read(fl.OPERATORS_FILE);
+
+  const rawOpTableRe = /<div\b[^>]*\bclass\s*=\s*["'][^"']*\bop-table-wrap\b/gi;
+  const rawChartRe = /<div\b[^>]*\bclass\s*=\s*["'][^"']*\bhourly-chart-container\b/gi;
+  assert.equal((allObsSrc.match(rawOpTableRe) || []).length, 0, 'zero raw .op-table-wrap <div> literals bypass renderScrollableRegion across Observatory and public/js/screens/observatori/operators.js');
+  assert.equal((allObsSrc.match(rawChartRe) || []).length, 0, 'zero raw .hourly-chart-container <div> literals bypass renderScrollableRegion across Observatory and public/js/screens/observatori/operators.js');
+
+  const opHelperCalls = (opSrc.match(/window\.TransitUtils\.renderScrollableRegion\(/g) || []).length;
+  assert.ok(opHelperCalls >= 3, `public/js/screens/observatori/operators.js uses window.TransitUtils.renderScrollableRegion at all 3 sites (found ${opHelperCalls})`);
+
+  assert.match(
+    read('public/js/screens/observatori/obs-report.js'),
+    /renderScrollableTableWrapper\([^)]*\)\s*\{[\s\S]*?window\.TransitUtils\.renderScrollableRegion\(/,
+    'obs-report.js delegates renderScrollableTableWrapper to window.TransitUtils.renderScrollableRegion'
+  );
+
+  // 14d. CSS :focus-visible rules for charts and operator tables use var(--focus-ring)
+  assert.match(
+    css,
+    /\.hourly-chart-container:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus-ring\)\s*;[^}]*outline-offset:\s*2px\s*;/s,
+    'charts.css defines .hourly-chart-container:focus-visible with 2px solid var(--focus-ring) and outline-offset: 2px'
+  );
+  assert.match(
+    css,
+    /\.op-table-wrap:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus-ring\)\s*;[^}]*outline-offset:\s*2px\s*;/s,
+    'rail.css defines .op-table-wrap:focus-visible with 2px solid var(--focus-ring) and outline-offset: 2px'
+  );
+  ok('TransitUtils.renderScrollableRegion powers all Observatory charts and operator tables with :focus-visible --focus-ring');
 }
 
 console.log('🎉 ALL OBSERVATORY ACCESSIBILITY TABLE & CHART TESTS PASSED!');

@@ -42,6 +42,7 @@
     disclosureAttrs: s.disclosureAttrs,
     refreshMarkerPopup: s.refreshMarkerPopup,
     clearMarkerPopupState: s.clearMarkerPopupState,
+    renderScrollableRegion: s.renderScrollableRegion,
 
     // Combobox
     attachCombobox: s.attachCombobox,

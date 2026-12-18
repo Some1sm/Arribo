@@ -31,7 +31,7 @@
     "public/js/screens/observatori/obs-report.js": 598,
     "public/js/screens/observatori/operators.js": 869,
     "public/js/screens/planner/planner-results.js": 521,
-    "public/js/shared/a11y.js": 669
+    "public/js/shared/a11y.js": 646
   },
   "cssMaxLines": {},
   "topLevelBindingScripts": [

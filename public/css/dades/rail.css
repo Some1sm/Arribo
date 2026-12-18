@@ -29,7 +29,8 @@ body:not([data-dades-scope="all"]) .dades-all-only { display: none; }
 /* The train charts fill the width like Mataró's hourly chart, also with a
    short history (a few days). */
 /* 90 days: narrow columns, no values (they are in each column's tooltip). */
-.op-chart.is-dense { gap: 2px; }
+.op-chart.is-dense,
+.op-chart.is-dense .hourly-chart-track { gap: 2px; }
 .op-chart.is-dense .hourly-bar-col { min-width: 6px; }
 .op-chart.is-dense .hourly-bar-val { visibility: hidden; }
 .op-chart.is-dense .hourly-bar-label { overflow: visible; white-space: nowrap; }
@@ -191,6 +192,7 @@ body[data-dades-scope="bus"] #operators-section { display: none !important; }
 .op-legend strong { color: var(--text-primary); font-variant-numeric: tabular-nums; }
 .op-dot { width: 10px; height: 10px; border-radius: var(--radius-full); display: inline-block; }
 .op-table-wrap { overflow-x: auto; }
+.op-table-wrap:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .op-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
 .op-table caption { text-align: left; font-size: 0.75rem; color: var(--text-secondary); padding-bottom: var(--space-2); }
 .op-table th, .op-table td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border-subtle); text-align: right; white-space: nowrap; }

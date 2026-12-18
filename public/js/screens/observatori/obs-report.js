@@ -135,22 +135,12 @@
       const cls = typeof className === 'string' && className.trim()
         ? className.trim()
         : 'observatori-table-wrapper';
-      const rawLabel = typeof label === 'string' ? label.trim() : '';
-      let labelAttr = '';
-      if (rawLabel) {
-        labelAttr = this.esc(rawLabel);
-      } else if (typeof content === 'string') {
-        const capMatch = content.match(/<caption\b[^>]*>([\s\S]*?)<\/caption>/i);
-        if (capMatch) {
-          const capText = capMatch[1].replace(/<[^>]+>/g, '').trim();
-          if (capText) labelAttr = capText.replace(/"/g, '&quot;');
-        }
-      }
-      if (!labelAttr) {
-        throw new Error('renderScrollableTableWrapper requires a non-empty label or table <caption>');
-      }
-      const styleAttr = style ? ` style="${this.esc(style)}"` : '';
-      return `<div class="${this.esc(cls)}" tabindex="0" role="region" aria-label="${labelAttr}"${styleAttr}>${content}</div>`;
+      return window.TransitUtils.renderScrollableRegion({
+        content,
+        label,
+        className: cls,
+        attrs: style ? `style="${this.esc(style)}"` : ''
+      });
     },
 
     renderTableScrollHint() {
@@ -250,9 +240,11 @@
 
       return `
         <figure class="hourly-chart-figure">
-          <div class="hourly-chart-container" role="img" aria-label="${this.esc(chartSummary)}">
-            ${barsHtml}
-          </div>
+          ${window.TransitUtils.renderScrollableRegion({
+            className: 'hourly-chart-container',
+            label: this.t('dades.hourlyChartTitle'),
+            content: `<div class="hourly-chart-track" role="img" aria-label="${this.esc(chartSummary)}">${barsHtml}</div>`
+          })}
           <figcaption class="sr-only">${this.esc(chartSummary)}</figcaption>
           <details class="hourly-chart-data-details">
             <summary class="hourly-chart-data-summary">${this.esc(this.t('dades.hourlyTableToggle'))}</summary>
