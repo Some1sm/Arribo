@@ -1173,7 +1173,34 @@ func TestMovPollerLoadAndSaveCache(t *testing.T) {
 		t.Fatalf("expected routes to still be returned when geometry < 2 points")
 	}
 	if !loadedNoGeom.FetchedAt.IsZero() {
-		t.Fatalf("expected FetchedAt to be reset to zero when geometry < 2 points, got %v", loadedNoGeom.FetchedAt)
+		t.Fatalf("expected FetchedAt to be reset to zero when no route has geometry >= 2 points, got %v", loadedNoGeom.FetchedAt)
+	}
+
+	// Partial missing geometry (e.g. a route whose KML is empty) preserves FetchedAt
+	// so restarts do not re-fetch all lines for 20+ min and starve stop predictions.
+	partialGeom := &movStatic{
+		FetchedAt: fetchedAt,
+		Lines: map[int]movLine{
+			53: {ID: 53, Code: "C-10", Name: "Mataró - Barcelona"},
+			67: {ID: 67, Code: "C-21", Name: "Urbà"},
+		},
+		Routes: map[int][]movRoute{
+			53: withGeom.Routes[53],
+			67: {{
+				LineID:   67,
+				Trayecto: 13,
+				Desc:     "(C21) URBÀ",
+				Stops:    []movStop{{ID: 9001, Name: "Stop", Lat: 41.54, Lon: 2.44}},
+			}},
+		},
+	}
+	p.saveCache(partialGeom)
+	loadedPartial := p.loadCache()
+	if loadedPartial == nil || len(loadedPartial.Routes[53]) != 1 || len(loadedPartial.Routes[67]) != 1 {
+		t.Fatalf("expected all routes to be returned for partial geometry cache")
+	}
+	if !loadedPartial.FetchedAt.Equal(fetchedAt) {
+		t.Fatalf("partial geometry cache FetchedAt=%v, want %v", loadedPartial.FetchedAt, fetchedAt)
 	}
 }
 

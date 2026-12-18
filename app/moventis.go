@@ -1008,20 +1008,20 @@ func (p *movPoller) loadCache() *movStatic {
 		return nil
 	}
 	// Destinations follow the current rule, not the one the cache was written with.
-	paths := true
+	hasAnyPath := false
 	for id, rs := range s.Routes {
 		for i := range rs {
 			for j := range rs[i].Stops {
 				rs[i].Stops[j].Name = cleanMovStopName(rs[i].Stops[j].Name)
 			}
 			rs[i].Dest = movRouteDest(rs[i])
-			if len(rs[i].Geometry) < 2 {
-				paths = false
+			if len(rs[i].Geometry) >= 2 {
+				hasAnyPath = true
 			}
 		}
 		s.Routes[id] = rs
 	}
-	if !paths {
+	if !hasAnyPath {
 		// A cache written before route paths were fetched: refresh it now
 		// (it is still used until the refresh succeeds).
 		s.FetchedAt = time.Time{}
