@@ -165,6 +165,11 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 	if !h.ensureOpen() {
 		return nil, errors.New("History database unavailable")
 	}
+	r, err := h.acquireReader()
+	if err != nil {
+		return nil, err
+	}
+	defer r.close()
 	cutoff := float64(nowMs()) - hours*3600000
 	round1 := func(v any) any {
 		if isNullish(v) {
@@ -201,173 +206,189 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 		return -1
 	}
 
+	type cancelCounts struct {
+		total  float64
+		byLine map[string]float64
+	}
+	opCancels := make(map[string]cancelCounts, len(reportOperators))
+
 	if len(reportOperators) > 0 {
-		lastID, err := h.railRollupLastID()
-		if err != nil {
-			return nil, err
-		}
-		stationLastID, err := h.railStationHourlyLastID()
-		if err != nil {
-			return nil, err
-		}
-
-		if lastID == 0 || stationLastID == 0 {
-			// Fallback before initial rollup (or on existing databases before
-			// the first hourly fold backfills rail_hourly_station_stats):
-			// single stop_visits scan across all rail operators, computing hours in Go.
-			args := append(append([]any{}, opIDs...), cutoff)
-			err := h.each(`SELECT agency_id, line_code, stop_name, delay_mins, last_ts
-			  FROM stop_visits
-			  WHERE agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND `+validDelaySQL,
-				args,
-				networkStopVisitScanner(opAggs, opOnTime, true, true))
+		if err := r.withDeferredTx(func() error {
+			lastID, err := r.railRollupLastID()
 			if err != nil {
-				return nil, err
+				return err
 			}
-		} else {
-			maxID, err := h.stopVisitsMaxID()
+			stationLastID, err := r.railStationHourlyLastID()
 			if err != nil {
-				return nil, err
-			}
-			cutoffHour, hourBoundaryEnd := railHourCutoff(cutoff)
-
-			// 1. Folded full Madrid hours for lines, totals, and hourlyDelays.
-			hourlyArgs := append(append([]any{}, opIDs...), cutoffHour)
-			err = h.each(`SELECT agency_id, line_code, substr(date_hour, 12, 2) AS hour,
-			    SUM(visits) AS visits, SUM(delay_sum) AS delay_sum, MAX(max_delay) AS max_delay,
-			    SUM(early) AS early, SUM(on_time) AS on_time,
-			    SUM(late15 + late30 + late60 + late_over60) AS late,
-			    SUM(late30 + late60 + late_over60) AS severe
-			  FROM rail_hourly_stats
-			  WHERE agency_id IN (`+inPlaceholders+`) AND date_hour > ?
-			  GROUP BY agency_id, line_code, substr(date_hour, 12, 2)`,
-				hourlyArgs,
-				func(_ []string, vals []any) bool {
-					oa := opAggs[jsString(vals[0])]
-					if oa == nil {
-						return true
-					}
-					visits := jsNumber(or(vals[3], 0.0))
-					if !(visits > 0) {
-						return true
-					}
-					line := jsString(vals[1])
-					hr := parseHour2(jsString(vals[2]))
-					delaySum := jsNumber(or(vals[4], 0.0))
-					hasMax := !isNullish(vals[5])
-					maxDelay := jsNumber(or(vals[5], 0.0))
-					early := jsNumber(or(vals[6], 0.0))
-					onTime := jsNumber(or(vals[7], 0.0))
-					late := jsNumber(or(vals[8], 0.0))
-					severe := jsNumber(or(vals[9], 0.0))
-					addNetLineHour(oa, line, hr, visits, delaySum, maxDelay, early, onTime, late, severe, hasMax)
-					return true
-				})
-			if err != nil {
-				return nil, err
+				return err
 			}
 
-			// 2. Folded full Madrid hours for stations and allStopDelays[].hourly.
-			err = h.each(`SELECT agency_id, line_code, stop_name, substr(date_hour, 12, 2) AS hour,
-			    SUM(visits) AS visits, SUM(delay_sum) AS delay_sum, MAX(max_delay) AS max_delay,
-			    SUM(severe) AS severe
-			  FROM rail_hourly_station_stats
-			  WHERE agency_id IN (`+inPlaceholders+`) AND date_hour > ?
-			  GROUP BY agency_id, line_code, stop_name, substr(date_hour, 12, 2)`,
-				hourlyArgs,
-				func(_ []string, vals []any) bool {
-					oa := opAggs[jsString(vals[0])]
-					if oa == nil {
-						return true
-					}
-					visits := jsNumber(or(vals[4], 0.0))
-					if !(visits > 0) {
-						return true
-					}
-					line := jsString(vals[1])
-					stop := jsString(vals[2])
-					hr := parseHour2(jsString(vals[3]))
-					delaySum := jsNumber(or(vals[5], 0.0))
-					hasMax := !isNullish(vals[6])
-					maxDelay := jsNumber(or(vals[6], 0.0))
-					severe := jsNumber(or(vals[7], 0.0))
-					addNetStopHour(oa, line, stop, hr, visits, delaySum, maxDelay, severe, hasMax)
-					return true
-				})
-			if err != nil {
-				return nil, err
-			}
-
-			if lastID == stationLastID {
-				// 3. Shared partial cutoff hour boundary (id <= lastID).
-				boundaryArgs := append(append([]any{}, opIDs...), cutoff, hourBoundaryEnd, lastID)
-				err = h.each(`SELECT agency_id, line_code, stop_name, delay_mins, last_ts
+			if lastID == 0 || stationLastID == 0 {
+				// Fallback before initial rollup (or on existing databases before
+				// the first hourly fold backfills rail_hourly_station_stats):
+				// single stop_visits scan across all rail operators, computing hours in Go.
+				args := append(append([]any{}, opIDs...), cutoff)
+				err := r.each(`SELECT agency_id, line_code, stop_name, delay_mins, last_ts
 				  FROM stop_visits
-				  WHERE agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND last_ts < ? AND id <= ? AND `+validDelaySQL,
-					boundaryArgs,
+				  WHERE agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND `+validDelaySQL,
+					args,
 					networkStopVisitScanner(opAggs, opOnTime, true, true))
 				if err != nil {
-					return nil, err
-				}
-
-				// 4. Shared unfolded tail (id > lastID), if any.
-				if maxID > lastID {
-					tailArgs := append([]any{lastID}, opIDs...)
-					tailArgs = append(tailArgs, cutoff)
-					err = h.each(`SELECT agency_id, line_code, stop_name, delay_mins, last_ts
-					  FROM stop_visits
-					  WHERE id > ? AND +agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND `+validDelaySQL,
-						tailArgs,
-						networkStopVisitScanner(opAggs, opOnTime, true, true))
-					if err != nil {
-						return nil, err
-					}
+					return err
 				}
 			} else {
-				// Diverged cursors: scan boundary and tail separately per rollup watermark.
-				lineBoundaryArgs := append(append([]any{}, opIDs...), cutoff, hourBoundaryEnd, lastID)
-				err = h.each(`SELECT agency_id, line_code, delay_mins, last_ts
-				  FROM stop_visits
-				  WHERE agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND last_ts < ? AND id <= ? AND `+validDelaySQL,
-					lineBoundaryArgs,
-					networkStopVisitScanner(opAggs, opOnTime, true, false))
+				maxID, err := r.stopVisitsMaxID()
 				if err != nil {
-					return nil, err
+					return err
 				}
-				if maxID > lastID {
-					lineTailArgs := append([]any{lastID}, opIDs...)
-					lineTailArgs = append(lineTailArgs, cutoff)
-					err = h.each(`SELECT agency_id, line_code, delay_mins, last_ts
+				cutoffHour, hourBoundaryEnd := railHourCutoff(cutoff)
+
+				// 1. Folded full Madrid hours for lines, totals, and hourlyDelays.
+				hourlyArgs := append(append([]any{}, opIDs...), cutoffHour)
+				err = r.each(`SELECT agency_id, line_code, substr(date_hour, 12, 2) AS hour,
+				    SUM(visits) AS visits, SUM(delay_sum) AS delay_sum, MAX(max_delay) AS max_delay,
+				    SUM(early) AS early, SUM(on_time) AS on_time,
+				    SUM(late15 + late30 + late60 + late_over60) AS late,
+				    SUM(late30 + late60 + late_over60) AS severe
+				  FROM rail_hourly_stats
+				  WHERE agency_id IN (`+inPlaceholders+`) AND date_hour > ?
+				  GROUP BY agency_id, line_code, substr(date_hour, 12, 2)`,
+					hourlyArgs,
+					func(_ []string, vals []any) bool {
+						oa := opAggs[jsString(vals[0])]
+						if oa == nil {
+							return true
+						}
+						visits := jsNumber(or(vals[3], 0.0))
+						if !(visits > 0) {
+							return true
+						}
+						line := jsString(vals[1])
+						hr := parseHour2(jsString(vals[2]))
+						delaySum := jsNumber(or(vals[4], 0.0))
+						hasMax := !isNullish(vals[5])
+						maxDelay := jsNumber(or(vals[5], 0.0))
+						early := jsNumber(or(vals[6], 0.0))
+						onTime := jsNumber(or(vals[7], 0.0))
+						late := jsNumber(or(vals[8], 0.0))
+						severe := jsNumber(or(vals[9], 0.0))
+						addNetLineHour(oa, line, hr, visits, delaySum, maxDelay, early, onTime, late, severe, hasMax)
+						return true
+					})
+				if err != nil {
+					return err
+				}
+
+				// 2. Folded full Madrid hours for stations and allStopDelays[].hourly.
+				err = r.each(`SELECT agency_id, line_code, stop_name, substr(date_hour, 12, 2) AS hour,
+				    SUM(visits) AS visits, SUM(delay_sum) AS delay_sum, MAX(max_delay) AS max_delay,
+				    SUM(severe) AS severe
+				  FROM rail_hourly_station_stats
+				  WHERE agency_id IN (`+inPlaceholders+`) AND date_hour > ?
+				  GROUP BY agency_id, line_code, stop_name, substr(date_hour, 12, 2)`,
+					hourlyArgs,
+					func(_ []string, vals []any) bool {
+						oa := opAggs[jsString(vals[0])]
+						if oa == nil {
+							return true
+						}
+						visits := jsNumber(or(vals[4], 0.0))
+						if !(visits > 0) {
+							return true
+						}
+						line := jsString(vals[1])
+						stop := jsString(vals[2])
+						hr := parseHour2(jsString(vals[3]))
+						delaySum := jsNumber(or(vals[5], 0.0))
+						hasMax := !isNullish(vals[6])
+						maxDelay := jsNumber(or(vals[6], 0.0))
+						severe := jsNumber(or(vals[7], 0.0))
+						addNetStopHour(oa, line, stop, hr, visits, delaySum, maxDelay, severe, hasMax)
+						return true
+					})
+				if err != nil {
+					return err
+				}
+
+				if lastID == stationLastID {
+					// 3. Shared partial cutoff hour boundary (id <= lastID).
+					boundaryArgs := append(append([]any{}, opIDs...), cutoff, hourBoundaryEnd, lastID)
+					err = r.each(`SELECT agency_id, line_code, stop_name, delay_mins, last_ts
 					  FROM stop_visits
-					  WHERE id > ? AND +agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND `+validDelaySQL,
-						lineTailArgs,
+					  WHERE agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND last_ts < ? AND id <= ? AND `+validDelaySQL,
+						boundaryArgs,
+						networkStopVisitScanner(opAggs, opOnTime, true, true))
+					if err != nil {
+						return err
+					}
+					// 4. Shared unrolled tail (id > lastID).
+					if maxID > lastID {
+						tailArgs := append([]any{lastID}, opIDs...)
+						tailArgs = append(tailArgs, cutoff)
+						err = r.each(`SELECT agency_id, line_code, stop_name, delay_mins, last_ts
+						  FROM stop_visits
+						  WHERE id > ? AND +agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND `+validDelaySQL,
+							tailArgs,
+							networkStopVisitScanner(opAggs, opOnTime, true, true))
+						if err != nil {
+							return err
+						}
+					}
+				} else {
+					// Divergent cursors: scan boundary and tail separately per rollup watermark.
+					lineBoundaryArgs := append(append([]any{}, opIDs...), cutoff, hourBoundaryEnd, lastID)
+					err = r.each(`SELECT agency_id, line_code, stop_name, delay_mins, last_ts
+					  FROM stop_visits
+					  WHERE agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND last_ts < ? AND id <= ? AND `+validDelaySQL,
+						lineBoundaryArgs,
 						networkStopVisitScanner(opAggs, opOnTime, true, false))
 					if err != nil {
-						return nil, err
+						return err
 					}
-				}
-				stationBoundaryArgs := append(append([]any{}, opIDs...), cutoff, hourBoundaryEnd, stationLastID)
-				err = h.each(`SELECT agency_id, line_code, stop_name, delay_mins, last_ts
-				  FROM stop_visits
-				  WHERE agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND last_ts < ? AND id <= ? AND `+validDelaySQL,
-					stationBoundaryArgs,
-					networkStopVisitScanner(opAggs, opOnTime, false, true))
-				if err != nil {
-					return nil, err
-				}
-				if maxID > stationLastID {
-					stationTailArgs := append([]any{stationLastID}, opIDs...)
-					stationTailArgs = append(stationTailArgs, cutoff)
-					err = h.each(`SELECT agency_id, line_code, stop_name, delay_mins, last_ts
+					if maxID > lastID {
+						lineTailArgs := append([]any{lastID}, opIDs...)
+						lineTailArgs = append(lineTailArgs, cutoff)
+						err = r.each(`SELECT agency_id, line_code, stop_name, delay_mins, last_ts
+						  FROM stop_visits
+						  WHERE id > ? AND +agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND `+validDelaySQL,
+							lineTailArgs,
+							networkStopVisitScanner(opAggs, opOnTime, true, false))
+						if err != nil {
+							return err
+						}
+					}
+					stationBoundaryArgs := append(append([]any{}, opIDs...), cutoff, hourBoundaryEnd, stationLastID)
+					err = r.each(`SELECT agency_id, line_code, stop_name, delay_mins, last_ts
 					  FROM stop_visits
-					  WHERE id > ? AND +agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND `+validDelaySQL,
-						stationTailArgs,
+					  WHERE agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND last_ts < ? AND id <= ? AND `+validDelaySQL,
+						stationBoundaryArgs,
 						networkStopVisitScanner(opAggs, opOnTime, false, true))
 					if err != nil {
-						return nil, err
+						return err
+					}
+					if maxID > stationLastID {
+						stationTailArgs := append([]any{stationLastID}, opIDs...)
+						stationTailArgs = append(stationTailArgs, cutoff)
+						err = r.each(`SELECT agency_id, line_code, stop_name, delay_mins, last_ts
+						  FROM stop_visits
+						  WHERE id > ? AND +agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND `+validDelaySQL,
+							stationTailArgs,
+							networkStopVisitScanner(opAggs, opOnTime, false, true))
+						if err != nil {
+							return err
+						}
 					}
 				}
 			}
+
+			cancelTo := float64(nowMs())
+			for _, op := range reportOperators {
+				cancelled, cancelledByLine := r.railCancelCounts(op.ID, cutoff, cancelTo)
+				opCancels[op.ID] = cancelCounts{total: cancelled, byLine: cancelledByLine}
+			}
+			return nil
+		}); err != nil {
+			return nil, err
 		}
 	}
 
@@ -410,7 +431,8 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 			}
 			return lineEntries[i].code < lineEntries[j].code
 		})
-		cancelled, cancelledByLine := h.railCancelCounts(op.ID, cutoff, float64(nowMs()))
+		cc := opCancels[op.ID]
+		cancelled, cancelledByLine := cc.total, cc.byLine
 		stats.Set("cancelled", cancelled)
 		lines := make([]any, 0, len(lineEntries))
 		for _, le := range lineEntries {

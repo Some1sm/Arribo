@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -793,6 +794,148 @@ func TestNetworkReportQueryRegression(t *testing.T) {
 				boundaryCount, tailCount)
 		}
 	})
+}
+
+func TestGetNetworkReportWALSnapshotIsolation(t *testing.T) {
+	seedSplitSnapshotFixture := func(t *testing.T, h *HistoryDB, hours float64) (visitHour int) {
+		t.Helper()
+		now := float64(nowMs())
+		cutoff := now - hours*3600000
+		_, dayEnd := railDayCutoff(cutoff)
+		// Place all visits in one full folded Madrid hour strictly after cutoffHour
+		// so every row belongs to rail_hourly_stats and rail_hourly_station_stats once folded.
+		tsBase := dayEnd + 3600000
+
+		insertVisit := func(veh, line, stop string, delay, ts float64) {
+			if err := h.withTx(func() error {
+				return h.recordStopVisitLocked(O(
+					"vehicleId", veh, "lineCode", line, "stopName", stop,
+					"delayMins", delay, "firstTs", ts, "lastTs", ts,
+					"agencyId", "renfe_rodalies", "mode", "rail",
+				))
+			}); err != nil {
+				t.Fatalf("insert stop_visit: %v", err)
+			}
+		}
+
+		// Initial 3 visits -> folded into rail_hourly_stats and rail_hourly_station_stats.
+		insertVisit("v1", "R1", "Sants", 2, tsBase+1000)
+		insertVisit("v2", "R1", "Sants", 4, tsBase+2000)
+		insertVisit("v3", "R1", "Sants", 6, tsBase+3000)
+		if _, err := h.aggregateRailHistory(); err != nil {
+			t.Fatalf("initial aggregateRailHistory: %v", err)
+		}
+
+		// 4 unfolded tail visits (id > lastID) -> total true visits = 7 (2 on-time = 28.6%).
+		insertVisit("v4", "R1", "Sants", 8, tsBase+4000)
+		insertVisit("v5", "R1", "Sants", 10, tsBase+5000)
+		insertVisit("v6", "R1", "Sants", 12, tsBase+6000)
+		insertVisit("v7", "R1", "Sants", 14, tsBase+7000)
+		return madridTime(int64(tsBase + 1000)).Hour()
+	}
+
+	assertConsistent7Visits := func(t *testing.T, rep *Obj, visitHour int) {
+		t.Helper()
+		var renfe *Obj
+		for _, o := range rep.Arr("operators") {
+			if field(o, "agencyId") == "renfe_rodalies" {
+				renfe = o.(*Obj)
+				break
+			}
+		}
+		if renfe == nil {
+			t.Fatalf("operator %q not found in network report", "renfe_rodalies")
+		}
+
+		stats := renfe.Get("agencyStats").(*Obj)
+		if stats.Get("totalVisits") != 7.0 {
+			t.Errorf("agencyStats.totalVisits = %v, want 7", stats.Get("totalVisits"))
+		}
+		if stats.Get("onTimePct") != 28.6 {
+			t.Errorf("agencyStats.onTimePct = %v, want 28.6", stats.Get("onTimePct"))
+		}
+
+		lines := renfe.Arr("rankingMostDelayed")
+		if len(lines) != 1 || lines[0].(*Obj).Get("visitCount") != 7.0 {
+			t.Errorf("rankingMostDelayed = %s, want single R1 row with 7 visits", toJSON(lines))
+		}
+
+		stops := renfe.Arr("allStopDelays")
+		if len(stops) != 1 || stops[0].(*Obj).Get("visitCount") != 7.0 {
+			t.Errorf("allStopDelays = %s, want single Sants row with 7 visits", toJSON(stops))
+		}
+
+		hourly := renfe.Arr("hourlyDelays")
+		var hourlyTotal float64
+		for _, item := range hourly {
+			hourlyTotal += jsNumber(item.(*Obj).Get("visitCount"))
+		}
+		if hourlyTotal != 7.0 {
+			t.Errorf("sum(hourlyDelays.visitCount) = %v, want 7", hourlyTotal)
+		}
+		if visitHour >= 0 && visitHour < len(hourly) {
+			if got := hourly[visitHour].(*Obj).Get("visitCount"); got != 7.0 {
+				t.Errorf("hourlyDelays[%d].visitCount = %v, want 7", visitHour, got)
+			}
+		}
+	}
+
+	cases := []struct {
+		name        string
+		querySubstr string
+	}{
+		{
+			name:        "concurrent aggregateRailHistory before rail_hourly_stats",
+			querySubstr: "FROM rail_hourly_stats",
+		},
+		{
+			name:        "concurrent aggregateRailHistory before rail_hourly_station_stats",
+			querySubstr: "FROM rail_hourly_station_stats",
+		},
+		{
+			name:        "concurrent aggregateRailHistory before rail_station_hourly_progress",
+			querySubstr: "FROM rail_station_hourly_progress",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newOperatorTestDB(t)
+			const hours = 72.0
+			visitHour := seedSplitSnapshotFixture(t, h, hours)
+
+			var triggered atomic.Bool
+			var aggErr error
+			h.queryHook = func(q string) {
+				if strings.Contains(q, tc.querySubstr) && triggered.CompareAndSwap(false, true) {
+					_, aggErr = h.aggregateRailHistory()
+				}
+			}
+			defer func() { h.queryHook = nil }()
+
+			rep, err := h.getNetworkReport(hours, nil, nil)
+			if err != nil {
+				t.Fatalf("getNetworkReport: %v", err)
+			}
+			if !triggered.Load() {
+				t.Fatalf("queryHook did not fire before %s", tc.querySubstr)
+			}
+			if aggErr != nil {
+				t.Fatalf("concurrent aggregateRailHistory failed: %v", aggErr)
+			}
+
+			assertConsistent7Visits(t, rep, visitHour)
+
+			// Subsequent read after the snapshot closes must still report 7 visits
+			// (now read entirely from the updated rollup tables).
+			h.queryHook = nil
+			after, err := h.getNetworkReport(hours, nil, nil)
+			if err != nil {
+				t.Fatalf("follow-up getNetworkReport: %v", err)
+			}
+			assertConsistent7Visits(t, after, visitHour)
+		})
+	}
 }
 
 func seedNetworkReportBenchmarkFixture(tb testing.TB, h *HistoryDB, visitsPerOp int) {
