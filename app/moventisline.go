@@ -960,7 +960,7 @@ func movAmbGpsStopDeps(p *movPoller, id int, code string, stopNum int, routes []
 			"delayStatus", dStatus,
 			"delayBadgeText", dBadge,
 			"delaySource", dSource,
-			"isRealTime", true,
+			"isRealTime", false,
 			"isEstimated", true,
 			"isTheoretical", false,
 			"isCancelled", false,
@@ -1381,7 +1381,11 @@ func movAnnotateTurnaroundDelay(lineID, stopNum int, routes []movRoute, directio
 		lateMin := math.Round(earliestAtStop.Sub(schedAt).Minutes())
 		if lateMin >= 2 && lateMin <= 45 {
 			o.Set("turnaroundDelayMins", lateMin)
-			o.Set("turnaroundSource", "opposite_direction_gps")
+			turnaroundSource := "opposite_direction_estimated"
+			if truthy(turnaround.Get("isRealTime")) {
+				turnaroundSource = "opposite_direction_gps"
+			}
+			o.Set("turnaroundSource", turnaroundSource)
 		}
 		return
 	}

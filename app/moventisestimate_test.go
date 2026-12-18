@@ -336,3 +336,111 @@ func TestMovEstimateGuardsAndEdgeCases(t *testing.T) {
 		t.Fatalf("fromSeq at first stop = %v, want 1", obj.Num("fromSeq"))
 	}
 }
+
+func TestHMoventisPositionsEstimated(t *testing.T) {
+	resetMovDelayReportCacheForTest(t)
+
+	prevMov := movLive.Swap(nil)
+	prevAmb := ambVehLive.Swap(nil)
+	prevSag := sagalesLive.Swap(nil)
+	prevGir := gironaFleetLive.Swap(nil)
+	prevLle := lleidaFleetLive.Swap(nil)
+	prevNap := movNapFleetLive.Swap(nil)
+	prevReu := reusFleetLive.Swap(nil)
+	t.Cleanup(func() {
+		movLive.Store(prevMov)
+		ambVehLive.Store(prevAmb)
+		sagalesLive.Store(prevSag)
+		gironaFleetLive.Store(prevGir)
+		lleidaFleetLive.Store(prevLle)
+		movNapFleetLive.Store(prevNap)
+		reusFleetLive.Store(prevReu)
+	})
+
+	now := time.Now()
+	st := &movStatic{
+		Lines: map[int]movLine{53: {ID: 53, Code: "C-10", Name: "Mataró - Barcelona"}},
+		Routes: map[int][]movRoute{
+			53: {
+				{
+					LineID: 53, Trayecto: 1, Dest: "Barcelona",
+					Stops: []movStop{
+						{ID: 1001, Name: "Mataró", Lat: 41.536, Lon: 2.441, Km: 0},
+						{ID: 1002, Name: "Vilassar", Lat: 41.505, Lon: 2.398, Km: 5.0},
+						{ID: 1003, Name: "Barcelona", Lat: 41.423, Lon: 2.206, Km: 25.0},
+					},
+				},
+			},
+		},
+	}
+
+	p := &movPoller{lineIDs: []int{53}}
+	movLive.Store(p)
+	s := newTestServer(t, nil)
+
+	fetchPositionsEstimated := func(path string) (bool, map[string]any) {
+		t.Helper()
+		res := runHandlerReq(t, s, http.MethodGet, path, nil, s.hMoventis)
+		if res.status != http.StatusOK {
+			t.Fatalf("%s status = %d", path, res.status)
+		}
+		var body map[string]any
+		if err := json.Unmarshal(res.body, &body); err != nil {
+			t.Fatalf("unmarshal %s: %v", path, err)
+		}
+		v, ok := body["positionsEstimated"].(bool)
+		if !ok {
+			t.Fatalf("%s missing bool positionsEstimated: %#v", path, body["positionsEstimated"])
+		}
+		return v, body
+	}
+
+	// 1. Zero vehicles -> positionsEstimated=true for both includeVehicles=true and false.
+	p.snap.Store(&movSnapshot{Static: st, Lines: []int{53}, Preds: map[[3]int]movPrediction{}})
+	if got, _ := fetchPositionsEstimated("/api/moventis?includeDelays=false"); !got {
+		t.Fatalf("zero vehicles includeVehicles=true: positionsEstimated = false, want true")
+	}
+	if got, _ := fetchPositionsEstimated("/api/moventis?includeVehicles=false&includeDelays=false"); !got {
+		t.Fatalf("zero vehicles includeVehicles=false: positionsEstimated = false, want true")
+	}
+
+	// 2. Prediction-derived estimated bus only -> positionsEstimated=true for both modes.
+	p.snap.Store(&movSnapshot{
+		Static: st,
+		Lines:  []int{53},
+		Preds: map[[3]int]movPrediction{
+			{53, 1, 1002}: {LineID: 53, Trayecto: 1, StopID: 1002, EtaSec: []float64{300}, At: now},
+		},
+	})
+	if got, body := fetchPositionsEstimated("/api/moventis?includeDelays=false"); !got {
+		t.Fatalf("estimated-only includeVehicles=true: positionsEstimated = false, want true (body=%v)", body)
+	}
+	if got, body := fetchPositionsEstimated("/api/moventis?includeVehicles=false&includeDelays=false"); !got {
+		t.Fatalf("estimated-only includeVehicles=false: positionsEstimated = false, want true (body=%v)", body)
+	}
+
+	// 3. Measured AMB GPS bus present -> positionsEstimated=false for both includeVehicles=true and false.
+	ap := &ambVehPoller{}
+	ap.snap.Store(&ambVehSnapshot{
+		At: now,
+		ByLine: map[string][]ambVeh{
+			"c10": {{Line: "C-10", Dir: 1, Lat: 41.505, Lon: 2.398, VehID: "1306", SpeedKmh: 30, ObservedAt: now}},
+		},
+	})
+	ambVehLive.Store(ap)
+
+	if got, body := fetchPositionsEstimated("/api/moventis?includeDelays=false"); got {
+		t.Fatalf("measured GPS includeVehicles=true: positionsEstimated = true, want false (vehicles=%v)", body["vehicles"])
+	}
+	if got, body := fetchPositionsEstimated("/api/moventis?includeVehicles=false&includeDelays=false"); got {
+		t.Fatalf("measured GPS includeVehicles=false: positionsEstimated = true, want false (body=%v)", body)
+	}
+
+	// 4. Measured AMB GPS bus outside bbox -> positionsEstimated=true for both modes.
+	if got, _ := fetchPositionsEstimated("/api/moventis?bbox=40.0,0.0,40.5,0.5&includeDelays=false"); !got {
+		t.Fatalf("outside bbox includeVehicles=true: positionsEstimated = false, want true")
+	}
+	if got, _ := fetchPositionsEstimated("/api/moventis?includeVehicles=false&bbox=40.0,0.0,40.5,0.5&includeDelays=false"); !got {
+		t.Fatalf("outside bbox includeVehicles=false: positionsEstimated = false, want true")
+	}
+}
