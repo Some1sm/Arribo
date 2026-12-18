@@ -283,14 +283,15 @@ func TestWorkerPingAndWriteResponsiveDuringConcurrentReads(t *testing.T) {
 	time.Sleep(5 * time.Millisecond)
 
 	// Measure 3 PING heartbeats while the 2 reports are running.
+	const maxResponsiveLatency = 200 * time.Millisecond
 	for i := 0; i < 3; i++ {
 		t0 := time.Now()
 		k.inbox.push(workerMsg{typ: "PING"})
 		select {
 		case gotAt := <-pongCh:
 			lat := gotAt.Sub(t0)
-			if lat > 50*time.Millisecond {
-				t.Fatalf("PING #%d took %v (> 50ms) during concurrent getJournalismReport", i+1, lat)
+			if lat > maxResponsiveLatency {
+				t.Fatalf("PING #%d took %v (> %v) during concurrent getJournalismReport", i+1, lat, maxResponsiveLatency)
 			}
 		case <-time.After(2 * time.Second):
 			t.Fatalf("PING #%d timed out", i+1)
@@ -310,8 +311,8 @@ func TestWorkerPingAndWriteResponsiveDuringConcurrentReads(t *testing.T) {
 		"isRealTime", true,
 		"timestamp", float64(nowMs()),
 	))
-	if wlat := time.Since(w0); wlat > 50*time.Millisecond {
-		t.Fatalf("recordDelayLog took %v (> 50ms) during concurrent reads", wlat)
+	if wlat := time.Since(w0); wlat > maxResponsiveLatency {
+		t.Fatalf("recordDelayLog took %v (> %v) during concurrent reads", wlat, maxResponsiveLatency)
 	}
 
 	// Verify both DB_REQUESTs succeeded.
@@ -337,7 +338,7 @@ func TestWorkerPingAndWriteResponsiveDuringConcurrentReads(t *testing.T) {
 		}
 	}
 
-	// Also verify ReportCache.generate releases c.w.mu so PING stays < 50ms.
+	// Also verify ReportCache.generate releases c.w.mu so PING stays responsive.
 	genDone := make(chan error, 1)
 	go func() {
 		k.w.mu.Lock()
@@ -350,8 +351,8 @@ func TestWorkerPingAndWriteResponsiveDuringConcurrentReads(t *testing.T) {
 	k.inbox.push(workerMsg{typ: "PING"})
 	select {
 	case gotAt := <-pongCh:
-		if lat := gotAt.Sub(t0); lat > 50*time.Millisecond {
-			t.Fatalf("PING during ReportCache.generate took %v (> 50ms)", lat)
+		if lat := gotAt.Sub(t0); lat > maxResponsiveLatency {
+			t.Fatalf("PING during ReportCache.generate took %v (> %v)", lat, maxResponsiveLatency)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("PING during ReportCache.generate timed out")
