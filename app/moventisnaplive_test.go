@@ -1519,3 +1519,487 @@ func TestMovNapLiveDeparturesMonotonicCountdown(t *testing.T) {
 		t.Errorf("minutesAway = (%v -> %v), want (6 -> 5)", d0[1].(*Obj).Num("minutesAway"), d50[0].(*Obj).Num("minutesAway"))
 	}
 }
+
+func TestMovNapLineMapsAndParseStopTimesEdgeCases(t *testing.T) {
+	t.Run("movNapLineMaps_nil_empty_code_and_invalid_route_ids", func(t *testing.T) {
+		byID, byCode := movNapLineMaps(nil)
+		if len(byID) != 0 || len(byCode) != 0 {
+			t.Fatalf("nil op: got byID=%v byCode=%v, want empty", byID, byCode)
+		}
+
+		op := &rtCatalogOp{
+			Lines: []rtRoute{
+				{Code: "", RouteIDs: []string{"73"}},
+				{Code: "L1", RouteIDs: []string{"abc", "0", "-5", " 101 ", "102"}},
+			},
+		}
+		byID, byCode = movNapLineMaps(op)
+		if len(byID) != 2 || byID[101] != "L1" || byID[102] != "L1" {
+			t.Fatalf("unexpected byID: %v", byID)
+		}
+		if byCode["L1"] != 101 {
+			t.Fatalf("expected first valid movID 101 for L1, got %v", byCode)
+		}
+	})
+
+	t.Run("parseMovNapStopTimes_edge_cases", func(t *testing.T) {
+		if _, err := parseMovNapStopTimes([]byte(`{not-json`)); err == nil {
+			t.Fatalf("expected error for malformed JSON")
+		}
+
+		// String-encoded idLinea, invalid idLinea (<=0), malformed trayectos shapes,
+		// out-of-range ETA (>7200s) and unparseable minutos are handled cleanly.
+		body := []byte(`[
+			{"idLinea": " 73 ", "trayectos": {
+				"DEST_VALID": [
+					{"minutos": "05 min 00 s", "real": "S"},
+					{"minutos": "150 min 00 s", "real": "S"},
+					{"minutos": "invalid-eta", "real": "S"},
+					"not-an-object"
+				],
+				"DEST_BAD_LIST": "not-a-slice"
+			}},
+			{"idLinea": 0, "trayectos": {"ZERO": [{"minutos": "02 min 00 s", "real": "S"}]}},
+			{"idLinea": "not-num", "trayectos": {"NAN": [{"minutos": "02 min 00 s", "real": "S"}]}},
+			{"idLinea": 74, "trayectos": ["not-a-map"]}
+		]`)
+		arr, err := parseMovNapStopTimes(body)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(arr) != 1 || arr[0].MovLineID != 73 || arr[0].Headsign != "DEST_VALID" || arr[0].EtaSec != 300 || !arr[0].RealTime {
+			t.Fatalf("unexpected parsed arrivals: %+v", arr)
+		}
+
+		// Arrival-level "A" throttle sentinels on minutos and real fields.
+		sentinelCases := []struct {
+			name string
+			body string
+		}{
+			{"minutos_sentinel", `[{"idLinea": 73, "trayectos": {"DEST": [{"minutos": "A", "real": "S"}]}}]`},
+			{"real_sentinel", `[{"idLinea": "73", "trayectos": {"DEST": [{"minutos": "04 min 00 s", "real": "a"}]}}]`},
+		}
+		for _, sc := range sentinelCases {
+			t.Run(sc.name, func(t *testing.T) {
+				if _, err := parseMovNapStopTimes([]byte(sc.body)); err != errMovThrottled {
+					t.Fatalf("%s: expected errMovThrottled, got %v", sc.name, err)
+				}
+			})
+		}
+	})
+}
+
+func TestFetchMovNapStopTimesRollbackAndHTTPErrors(t *testing.T) {
+	resetMovNapStopCache(t)
+	prevLive := movLive.Swap(nil)
+	t.Cleanup(func() { movLive.Store(prevLive) })
+	upstreamGuard.resetAll()
+	t.Cleanup(upstreamGuard.resetAll)
+
+	now := time.Date(2026, 10, 7, 10, 0, 0, 0, madrid)
+
+	t.Run("canceled_wait_rolls_back_slot_to_prevSlot", func(t *testing.T) {
+		resetMovNapStopCache(t)
+		var calls atomic.Int32
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			return movResp(http.StatusOK, `[]`, nil), nil
+		}))
+
+		prevSlot := time.Now().Add(120 * time.Millisecond)
+		movNapStopCache.mu.Lock()
+		movNapStopCache.interactiveUntil = prevSlot
+		movNapStopCache.mu.Unlock()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			time.Sleep(15 * time.Millisecond)
+			cancel()
+		}()
+
+		if _, _, ok := fetchMovNapStopTimes(ctx, "SYN_ROLLBACK", 73, true, now); ok {
+			t.Fatalf("expected ok=false when context is canceled during rate-limit wait")
+		}
+		movNapStopCache.mu.Lock()
+		gotSlot := movNapStopCache.interactiveUntil
+		movNapStopCache.mu.Unlock()
+		if !gotSlot.Equal(prevSlot) {
+			t.Fatalf("expected interactiveUntil rollback to %v, got %v", prevSlot, gotSlot)
+		}
+		if calls.Load() != 0 {
+			t.Fatalf("expected 0 HTTP calls on canceled wait, got %d", calls.Load())
+		}
+	})
+
+	t.Run("bad_request_transport_non200_and_body_read_errors", func(t *testing.T) {
+		// Control character in stopID causes http.NewRequestWithContext to fail cleanly.
+		resetMovNapStopCache(t)
+		upstreamGuard.resetAll()
+		if _, _, ok := fetchMovNapStopTimes(context.Background(), "SYN\x7fBAD", 73, true, now); ok {
+			t.Fatalf("expected ok=false on invalid request URL")
+		}
+
+		// Transport failure with fresh upstreamGuard.
+		resetMovNapStopCache(t)
+		upstreamGuard.resetAll()
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return nil, errors.New("simulated transport failure")
+		}))
+		if _, _, ok := fetchMovNapStopTimes(context.Background(), "SYN_TRANS", 73, true, now); ok {
+			t.Fatalf("expected ok=false on transport failure")
+		}
+
+		// Non-200 non-retryable HTTP status (404).
+		resetMovNapStopCache(t)
+		upstreamGuard.resetAll()
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return movResp(http.StatusNotFound, "not found", nil), nil
+		}))
+		if _, _, ok := fetchMovNapStopTimes(context.Background(), "SYN_404", 73, true, now); ok {
+			t.Fatalf("expected ok=false on 404 status")
+		}
+
+		// Body read failure on HTTP 200.
+		resetMovNapStopCache(t)
+		upstreamGuard.resetAll()
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body:       movErrReadCloser{},
+			}, nil
+		}))
+		if _, _, ok := fetchMovNapStopTimes(context.Background(), "SYN_READERR", 73, true, now); ok {
+			t.Fatalf("expected ok=false on body read failure")
+		}
+	})
+}
+
+func TestMovNapSarbusExclusionsEstimateClampAndHubEdges(t *testing.T) {
+	now := time.Date(2026, 10, 7, 10, 0, 0, 0, madrid)
+
+	t.Run("sarbus_non_live_exclusion_and_empty_fetch_in_departures", func(t *testing.T) {
+		t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+		resetMovNapStopCache(t)
+		prevLive := movLive.Swap(nil)
+		t.Cleanup(func() { movLive.Store(prevLive) })
+		upstreamGuard.resetAll()
+		t.Cleanup(upstreamGuard.resetAll)
+
+		prevSarbus, hadSarbus := rtCatalog.Load(movSarbusAgencyID)
+		t.Cleanup(func() {
+			if hadSarbus {
+				rtCatalog.Store(movSarbusAgencyID, prevSarbus)
+			} else {
+				rtCatalog.Delete(movSarbusAgencyID)
+			}
+		})
+
+		rtCatalog.Store(movSarbusAgencyID, &rtCatalogOp{
+			AgencyID: movSarbusAgencyID,
+			Mode:     "bus",
+			Lines: []rtRoute{
+				{Code: "Línia V1", RouteIDs: []string{"711"}},
+				{Code: "TAD LP", RouteIDs: []string{"701"}},
+				{Code: "B1", RouteIDs: []string{"101"}},
+			},
+			Profiles: map[string]*rtLineProfile{
+				"Línia V1": {Code: "Línia V1"},
+				"TAD LP":   {Code: "TAD LP", IsOnDemandService: true},
+				"B1":       {Code: "B1"},
+			},
+		})
+
+		var calls atomic.Int32
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			return movResp(http.StatusOK, `[]`, nil), nil
+		}))
+
+		stop := rtLineStop{ID: "SYN_SARBUS_1", Name: "Synthetic Stop", Lat: 41.480, Lon: 2.090}
+		if got := movNapLiveDepartures(context.Background(), movSarbusAgencyID, stop, "Línia V1", "0", now); got != nil {
+			t.Fatalf("expected nil for Valldoreix non-live route, got %+v", got)
+		}
+		if got := movNapLiveDepartures(context.Background(), movSarbusAgencyID, stop, "TAD LP", "0", now); got != nil {
+			t.Fatalf("expected nil for Sarbus on-demand TAD route, got %+v", got)
+		}
+		if calls.Load() != 0 {
+			t.Fatalf("expected 0 HTTP calls for excluded Sarbus routes, got %d", calls.Load())
+		}
+
+		// Live Sarbus route receiving empty arrivals returns nil.
+		if got := movNapLiveDepartures(context.Background(), movSarbusAgencyID, stop, "B1", "0", now); got != nil {
+			t.Fatalf("expected nil for empty arrivals response, got %+v", got)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("expected 1 HTTP call for live Sarbus route B1, got %d", calls.Load())
+		}
+	})
+
+	t.Run("negative_remSec_clamped_to_zero_in_estimate", func(t *testing.T) {
+		cfg := movNapLiveCfgs[movSarfaAgencyID]
+		route := rtRoute{Code: "S1", Name: "Synthetic Route", Color: "#FF6B00", TextColor: "#FFFFFF"}
+		prof := &rtLineProfile{
+			Code: "S1",
+			Directions: []rtLineDirection{{
+				DirectionID: 0,
+				Headsign:    "Dest",
+				Stops: []rtLineStop{
+					{ID: "SYN_0", Name: "Origin", Lat: 41.900, Lon: 2.800},
+					{ID: "SYN_1", Name: "Target", Lat: 41.905, Lon: 2.810},
+				},
+			}},
+		}
+		// EtaSec=10, ageSec=25 -> remSec = -15 (in [-30, 0)) -> clamped to 0, STOPPED_AT.
+		obs := map[string]movNapHubObs{
+			"SYN_1": {
+				stopID:   "SYN_1",
+				at:       now.Add(-25 * time.Second),
+				arrivals: []movNapArrival{{MovLineID: 73, EtaSec: 10, RealTime: true}},
+			},
+		}
+		buses := movNapEstimateLineBuses(cfg, route, 73, prof, "0", obs, now)
+		if len(buses) != 1 {
+			t.Fatalf("expected 1 estimated bus with clamped negative remSec, got %d", len(buses))
+		}
+		if buses[0].Str("currentStatus") != "STOPPED_AT" || buses[0].Num("nextStopEtaSec") != 0 {
+			t.Fatalf("expected STOPPED_AT with nextStopEtaSec=0, got status=%q eta=%v", buses[0].Str("currentStatus"), buses[0].Num("nextStopEtaSec"))
+		}
+	})
+
+	t.Run("movNapPickHubStops_edge_cases", func(t *testing.T) {
+		if hubs := movNapPickHubStops(movSarfaAgencyID, nil, 5); hubs != nil {
+			t.Fatalf("nil op: got %+v, want nil", hubs)
+		}
+		if hubs := movNapPickHubStops(movSarfaAgencyID, &rtCatalogOp{}, 5); hubs != nil {
+			t.Fatalf("nil Profiles: got %+v, want nil", hubs)
+		}
+		if hubs := movNapPickHubStops(movSarfaAgencyID, &rtCatalogOp{Profiles: map[string]*rtLineProfile{}}, 0); hubs != nil {
+			t.Fatalf("maxHubs=0: got %+v, want nil", hubs)
+		}
+
+		// Mix of: invalid RouteID (skipped), empty stop ID (skipped), and route with no valid stop IDs (triggers bestStop == "" break).
+		op := &rtCatalogOp{
+			AgencyID: movSarfaAgencyID,
+			Lines: []rtRoute{
+				{Code: "BAD_ID", RouteIDs: []string{"not-num"}},
+				{Code: "EMPTY_STOPS", RouteIDs: []string{"201"}},
+				{Code: "VALID", RouteIDs: []string{"202"}},
+			},
+			Profiles: map[string]*rtLineProfile{
+				"BAD_ID": {
+					Code:       "BAD_ID",
+					Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "S_BAD", Name: "Bad"}}}},
+				},
+				"EMPTY_STOPS": {
+					Code:       "EMPTY_STOPS",
+					Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "", Name: "Blank"}}}},
+				},
+				"VALID": {
+					Code: "VALID",
+					Directions: []rtLineDirection{{
+						DirectionID: 0,
+						Stops: []rtLineStop{
+							{ID: "SYN_START", Name: "Start"},
+							{ID: "", Name: "Blank Mid"},
+							{ID: "SYN_MID", Name: "Mid"},
+							{ID: "SYN_END", Name: "End"},
+						},
+					}},
+				},
+			},
+		}
+		hubs := movNapPickHubStops(movSarfaAgencyID, op, 5)
+		if len(hubs) != 1 || hubs[0].stopID != "SYN_MID" || hubs[0].movLineID != 202 {
+			t.Fatalf("expected single hub SYN_MID (movLineID=202), got %+v", hubs)
+		}
+	})
+}
+
+func TestStartMovNapLivePollerGuardsAndPanicRecovery(t *testing.T) {
+	prevStartup := movNapStartupDelay
+	prevStep := movNapHubPollStep
+	prevNowFn := movNapNow
+	prevLive := movLive.Load()
+	prevFleet := movNapFleetLive.Load()
+	prevHTTP := movHTTP
+	prevJitter := movGapJitterMaxMs
+	prevBMin, prevBMax := movBackoffMin, movBackoffMax
+
+	allAgencies := []string{movSarfaAgencyID, movCostaAgencyID, movTccAgencyID, movSarbusAgencyID, movVallesAgencyID, movLleidaAgencyID}
+	prevCatalog := map[string]any{}
+	for _, agID := range allAgencies {
+		if v, ok := rtCatalog.Load(agID); ok {
+			prevCatalog[agID] = v
+		}
+		rtCatalog.Delete(agID)
+	}
+
+	t.Cleanup(func() {
+		movNapStartupDelay = prevStartup
+		movNapHubPollStep = prevStep
+		movNapNow = prevNowFn
+		movLive.Store(prevLive)
+		movNapFleetLive.Store(prevFleet)
+		movHTTP = prevHTTP
+		movGapJitterMaxMs = prevJitter
+		movBackoffMin = prevBMin
+		movBackoffMax = prevBMax
+		upstreamGuard.resetAll()
+		for _, agID := range allAgencies {
+			if v, ok := prevCatalog[agID]; ok {
+				rtCatalog.Store(agID, v)
+			} else {
+				rtCatalog.Delete(agID)
+			}
+		}
+		movNapObsState.mu.Lock()
+		movNapObsState.byStp = map[string]movNapHubObs{}
+		movNapObsState.mu.Unlock()
+		movNapStopCache.mu.Lock()
+		movNapStopCache.entries = map[string]movNapStopCacheEntry{}
+		movNapStopCache.until = time.Time{}
+		movNapStopCache.interactiveUntil = time.Time{}
+		movNapStopCache.throttledUntil = time.Time{}
+		movNapStopCache.mu.Unlock()
+	})
+
+	t.Run("stop_during_startup_delay", func(t *testing.T) {
+		t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+		t.Setenv("ARRIBO_MOVENTIS_VALLES", "0")
+		movNapStartupDelay = 5 * time.Second
+		movNapHubPollStep = 5 * time.Second
+		start := time.Now()
+		stop := startMovNapLivePoller()
+		stop()
+		if time.Since(start) > time.Second {
+			t.Fatalf("expected stop() during startup delay to return promptly, took %v", time.Since(start))
+		}
+	})
+
+	t.Run("non_realtime_skip_sarbus_exclusion_and_panic_recovery", func(t *testing.T) {
+		t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+		t.Setenv("ARRIBO_MOVENTIS_VALLES", "0")
+		upstreamGuard.resetAll()
+
+		// Only load moventis_sarbus so missing agencies (Sarfa/Costa/TCC) are skipped cleanly.
+		// Include a live route (B1), a Sarbus non-live Valldoreix route (Línia V1), and a nil-profile route (NOPROF).
+		rtCatalog.Store(movSarbusAgencyID, &rtCatalogOp{
+			AgencyID: movSarbusAgencyID,
+			Mode:     "bus",
+			Lines: []rtRoute{
+				{Code: "B1", Name: "Live Sarbus", RouteIDs: []string{"24"}},
+				{Code: "Línia V1", Name: "Valldoreix Non-Live", RouteIDs: []string{"711"}},
+				{Code: "NOPROF", Name: "No Profile", RouteIDs: []string{"712"}},
+			},
+			Profiles: map[string]*rtLineProfile{
+				"B1": {
+					Code: "B1",
+					Directions: []rtLineDirection{{
+						DirectionID: 0,
+						Headsign:    "Centre",
+						Stops: []rtLineStop{
+							{ID: "SYN_SB_0", Name: "Orig", Lat: 41.470, Lon: 2.080},
+							{ID: "SYN_SB_1", Name: "Hub", Lat: 41.475, Lon: 2.085},
+							{ID: "SYN_SB_2", Name: "End", Lat: 41.480, Lon: 2.090},
+						},
+					}},
+				},
+				"Línia V1": {
+					Code: "Línia V1",
+					Directions: []rtLineDirection{{
+						DirectionID: 0,
+						Headsign:    "Valldoreix",
+						Stops: []rtLineStop{
+							{ID: "SYN_SB_0", Name: "Orig", Lat: 41.470, Lon: 2.080},
+							{ID: "SYN_SB_1", Name: "Hub", Lat: 41.475, Lon: 2.085},
+						},
+					}},
+				},
+			},
+		})
+
+		baseNow := time.Date(2026, 12, 16, 11, 0, 0, 0, madrid)
+		var nowCalls atomic.Int32
+		movNapNow = func() time.Time {
+			// First call panics inside recoverRun("MoventisNAP", ...) to exercise errStreak++ recovery.
+			if nowCalls.Add(1) == 1 {
+				panic("simulated poller panic")
+			}
+			return baseNow
+		}
+
+		// Response includes:
+		// - non-realtime arrival (real="N") -> skipped in delay scoring
+		// - unknown MovLineID (9999) -> skipped in delay scoring
+		// - two realtime arrivals for line 24 -> second hits scoredLine[code] duplicate skip
+		// - realtime arrival for excluded Valldoreix line 711 -> excluded during fleet rebuild
+		const respBody = `[
+			{"idLinea": 24, "trayectos": {"Centre": [
+				{"minutos": "03 min 00 s", "real": "N"},
+				{"minutos": "04 min 00 s", "real": "S"},
+				{"minutos": "08 min 00 s", "real": "S"}
+			]}},
+			{"idLinea": 9999, "trayectos": {"Unknown": [{"minutos": "05 min 00 s", "real": "S"}]}},
+			{"idLinea": 711, "trayectos": {"Valldoreix": [{"minutos": "04 min 00 s", "real": "S"}]}}
+		]`
+
+		doneSignal := make(chan struct{})
+		var signalOnce sync.Once
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(respBody))
+			signalOnce.Do(func() { close(doneSignal) })
+		}))
+		defer srv.Close()
+
+		movGapJitterMaxMs = 0
+		movBackoffMin = 1 * time.Millisecond
+		movBackoffMax = 4 * time.Millisecond
+		movNapStartupDelay = 1 * time.Millisecond
+		movNapHubPollStep = 2 * time.Millisecond
+		movLive.Store(&movPoller{
+			baseURL: srv.URL,
+			client:  srv.Client(),
+			guard:   newUpstreamBackoff(),
+			minGap:  time.Millisecond,
+			preds:   map[[3]int]movPrediction{},
+		})
+
+		stop := startMovNapLivePoller()
+		select {
+		case <-doneSignal:
+		case <-time.After(3 * time.Second):
+			stop()
+			t.Fatalf("poller did not recover from panic and complete a poll in time")
+		}
+
+		// Wait briefly for snapshot store after HTTP response returns.
+		deadline := time.Now().Add(time.Second)
+		var snap *movNapFleetSnap
+		for time.Now().Before(deadline) {
+			if s := movNapFleetLive.Load(); s != nil && len(s.vehicles) > 0 {
+				snap = s
+				break
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		stop()
+
+		if nowCalls.Load() < 2 {
+			t.Fatalf("expected panic on first movNapNow call followed by recovery, got %d calls", nowCalls.Load())
+		}
+		if snap == nil || len(snap.vehicles) == 0 {
+			t.Fatalf("expected fleet snapshot after panic recovery, got %+v", snap)
+		}
+		for _, v := range snap.vehicles {
+			if v.base != nil && v.base.Str("lineCode") == "Línia V1" {
+				t.Fatalf("expected Sarbus non-live Valldoreix route to be excluded from fleet snapshot, got %+v", v)
+			}
+		}
+	})
+}
+
+type movErrReadCloser struct{}
+
+func (movErrReadCloser) Read([]byte) (int, error) { return 0, errors.New("simulated body read error") }
+func (movErrReadCloser) Close() error             { return nil }
