@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -785,11 +786,83 @@ func TestLiveDelaysConcurrentAccessRace(t *testing.T) {
 	}
 }
 
+func TestLiveDelaysMovSarbusRegistered(t *testing.T) {
+	op, ok := isLiveDelayOperator(movSarbusAgencyID)
+	if !ok {
+		t.Fatalf("expected isLiveDelayOperator(%q) to return true", movSarbusAgencyID)
+	}
+	if op.ID != movSarbusAgencyID || op.OnTimeMaxMins != liveDelayOnTimeMax {
+		t.Fatalf("unexpected movSarbusOperator info: %+v", op)
+	}
+
+	s := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	t0 := time.Date(2026, 11, 25, 10, 0, 0, 0, madrid)
+	now := t0.Add(5 * time.Minute)
+
+	// Record a Moventis Sarbus delay sample (+4m = 240s, late > 3m).
+	s.record(movSarbusAgencyID, "A1", "Sant Cugat Centre", "sarbus-t1", 240, t0)
+
+	// operatorReports includes moventis_sarbus.
+	opReps := s.operatorReports(24, nil, now)
+	if len(opReps) != 1 {
+		t.Fatalf("expected 1 operator report for moventis_sarbus, got %d", len(opReps))
+	}
+	opRep := opReps[0].(*Obj)
+	if opRep.Str("id") != movSarbusAgencyID || opRep.Num("visits") != 1 || opRep.Num("avgDelay") != 4 || opRep.Num("onTimePct") != 0 {
+		t.Fatalf("unexpected moventis_sarbus operator report: %s", toJSON(opRep))
+	}
+
+	// networkReports includes moventis_sarbus.
+	netReps := s.networkReports(24, nil, now)
+	if len(netReps) != 1 {
+		t.Fatalf("expected 1 network report for moventis_sarbus, got %d", len(netReps))
+	}
+	netRep := netReps[0].(*Obj)
+	netStats := netRep.ObjAt("agencyStats")
+	if netRep.Str("agencyId") != movSarbusAgencyID || netStats == nil || netStats.Num("totalVisits") != 1 || netStats.Num("avgDelay") != 4 {
+		t.Fatalf("unexpected moventis_sarbus network report: %s", toJSON(netRep))
+	}
+
+	// lineReport returns moventis_sarbus line breakdown.
+	lr := s.lineReport(movSarbusAgencyID, "A1", 24, now)
+	if lr.Str("agencyId") != movSarbusAgencyID || lr.Num("visits") != 1 || len(lr.Arr("stations")) != 1 || len(lr.Arr("byHour")) != 1 {
+		t.Fatalf("unexpected moventis_sarbus lineReport: %s", toJSON(lr))
+	}
+
+	// lineStats24h returns 24h reliability stats for moventis_sarbus.
+	st := s.lineStats24h(movSarbusAgencyID, "A1", now)
+	if st == nil || st.Num("totalVisits") != 1 || st.Num("avgDelayMins") != 4 || st.Num("latePct") != 100 {
+		t.Fatalf("unexpected moventis_sarbus lineStats24h: %s", toJSON(st))
+	}
+
+	// resolveOperatorQuery accepts agency=moventis_sarbus (line required & optional) instead of returning 400.
+	qLine := &xreq{query: O("agency", movSarbusAgencyID, "line", "A1")}
+	resLine := &xres{h: http.Header{}}
+	resolvedLine, ok := resolveOperatorQuery(qLine, resLine, true)
+	if !ok || resLine.status == 400 {
+		t.Fatalf("expected resolveOperatorQuery(requireLine=true) to accept moventis_sarbus, got ok=%v status=%d", ok, resLine.status)
+	}
+	if !resolvedLine.liveOnly || resolvedLine.agency != movSarbusAgencyID || resolvedLine.line != "A1" || resolvedLine.info == nil || resolvedLine.info.ID != movSarbusAgencyID {
+		t.Fatalf("unexpected resolvedOperatorQuery(requireLine=true): %+v", resolvedLine)
+	}
+
+	qHist := &xreq{query: O("agency", movSarbusAgencyID)}
+	resHist := &xres{h: http.Header{}}
+	resolvedHist, ok := resolveOperatorQuery(qHist, resHist, false)
+	if !ok || resHist.status == 400 {
+		t.Fatalf("expected resolveOperatorQuery(requireLine=false) to accept moventis_sarbus, got ok=%v status=%d", ok, resHist.status)
+	}
+	if !resolvedHist.liveOnly || resolvedHist.agency != movSarbusAgencyID || resolvedHist.info == nil || resolvedHist.info.ID != movSarbusAgencyID {
+		t.Fatalf("unexpected resolvedOperatorQuery(requireLine=false): %+v", resolvedHist)
+	}
+}
+
 func newBenchLiveDelaysStore() (*liveDelaysStore, time.Time) {
+	ops := liveDelayOperators()
 	s := &liveDelaysStore{
 		path:     "/tmp/bench_live_delays_unused.json",
 		dirty:    true,
-		byAgency: make(map[string]*liveDelayBucket, 10),
+		byAgency: make(map[string]*liveDelayBucket, len(ops)),
 	}
 	now := time.Date(2026, 11, 25, 18, 0, 0, 0, madrid)
 	startMs := now.Add(-liveDelayMaxAge).UnixMilli()
@@ -823,24 +896,26 @@ func newBenchLiveDelaysStore() (*liveDelaysStore, time.Time) {
 
 func BenchmarkLiveDelaysOperatorReports168(b *testing.B) {
 	s, now := newBenchLiveDelaysStore()
+	wantOps := len(liveDelayOperators())
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		reps := s.operatorReports(168, nil, now)
-		if len(reps) != 10 {
-			b.Fatalf("expected 10 reports, got %d", len(reps))
+		if len(reps) != wantOps {
+			b.Fatalf("expected %d reports, got %d", wantOps, len(reps))
 		}
 	}
 }
 
 func BenchmarkLiveDelaysNetworkReports168(b *testing.B) {
 	s, now := newBenchLiveDelaysStore()
+	wantOps := len(liveDelayOperators())
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		reps := s.networkReports(168, nil, now)
-		if len(reps) != 10 {
-			b.Fatalf("expected 10 reports, got %d", len(reps))
+		if len(reps) != wantOps {
+			b.Fatalf("expected %d reports, got %d", wantOps, len(reps))
 		}
 	}
 }
@@ -862,6 +937,7 @@ func BenchmarkLiveDelaysSamplesSince168h(b *testing.B) {
 
 func BenchmarkLiveDelaysSaveSnapshot(b *testing.B) {
 	s, now := newBenchLiveDelaysStore()
+	wantOps := len(liveDelayOperators())
 	cutoff := now.Add(-liveDelayMaxAge).UnixMilli()
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -880,8 +956,8 @@ func BenchmarkLiveDelaysSaveSnapshot(b *testing.B) {
 			}
 		}
 		s.mu.RUnlock()
-		if len(snap.Samples) != 10 {
-			b.Fatalf("expected 10 agencies in snapshot, got %d", len(snap.Samples))
+		if len(snap.Samples) != wantOps {
+			b.Fatalf("expected %d agencies in snapshot, got %d", wantOps, len(snap.Samples))
 		}
 	}
 }

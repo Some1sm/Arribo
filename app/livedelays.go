@@ -244,9 +244,11 @@ func liveDelayOperators() []operatorInfo {
 	cos.OnTimeMaxMins = liveDelayOnTimeMax
 	tcc := movTccOperator
 	tcc.OnTimeMaxMins = liveDelayOnTimeMax
+	srb := movSarbusOperator
+	srb.OnTimeMaxMins = liveDelayOnTimeMax
 	reu := reusOperator
 	reu.OnTimeMaxMins = liveDelayOnTimeMax
-	return []operatorInfo{amb, tbx, tbs, sag, gir, lle, sar, cos, tcc, reu}
+	return []operatorInfo{amb, tbx, tbs, sag, gir, lle, sar, cos, tcc, srb, reu}
 }
 
 func isLiveDelayOperator(agencyID string) (operatorInfo, bool) {
