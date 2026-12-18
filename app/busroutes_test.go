@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -340,6 +341,245 @@ func TestPrecompressedCacheServe(t *testing.T) {
 		}
 		if !bytes.Equal(res2.body, small) {
 			t.Fatalf("warm small body = %q, want %q", res2.body, small)
+		}
+	})
+}
+
+func TestBusRoutesCacheHitAllocationsAndInvalidation(t *testing.T) {
+	s := newNetworkVehiclesTestServer(t, nil)
+
+	// 1. Warm the enc=1 gzip cache.
+	recWarm := serveReq(s, http.MethodGet, "/api/network/bus-routes?enc=1", map[string]string{
+		"Accept-Encoding": "gzip",
+	})
+	if recWarm.Code != http.StatusOK {
+		t.Fatalf("warm status = %d, want 200", recWarm.Code)
+	}
+	etagGz := recWarm.Header().Get("ETag")
+	if etagGz == "" {
+		t.Fatal("expected non-empty ETag on warm response")
+	}
+
+	// 2. Measure allocations on warm 200 gzip and 304 gzip hits.
+	// Baseline before deferring polyline conversion was ~130 KB/op.
+	const maxWarmHitBytesPerOp = 32 * 1024
+	runWarmBench := func(name string, headers map[string]string, wantStatus int) {
+		t.Helper()
+		res := testing.Benchmark(func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				req := httptest.NewRequest(http.MethodGet, "/api/network/bus-routes?enc=1", nil)
+				for k, v := range headers {
+					req.Header.Set(k, v)
+				}
+				q := &xreq{r: req, method: req.Method, query: O("enc", "1")}
+				xresObj := newXres(httptest.NewRecorder(), q)
+				s.w.mu.Lock()
+				err := s.hBusRoutes(q, xresObj)
+				s.w.mu.Unlock()
+				if err != nil {
+					b.Fatalf("hBusRoutes error: %v", err)
+				}
+				if xresObj.status != wantStatus {
+					b.Fatalf("status = %d, want %d", xresObj.status, wantStatus)
+				}
+			}
+		})
+		if got := res.AllocedBytesPerOp(); got >= maxWarmHitBytesPerOp {
+			t.Errorf("%s allocated %d B/op, want < %d B/op (baseline was ~130 KB/op)", name, got, maxWarmHitBytesPerOp)
+		}
+	}
+	runWarmBench("warm_200_gzip", map[string]string{"Accept-Encoding": "gzip"}, http.StatusOK)
+	runWarmBench("warm_304_gzip", map[string]string{"Accept-Encoding": "gzip", "If-None-Match": etagGz}, http.StatusNotModified)
+
+	// 3. Replacing a line's staticLineCache template invalidates and rebuilds the cache.
+	newTmpl := O(
+		"code", "L1",
+		"name", "Updated L1",
+		"color", "#123456",
+		"coords", []any{[]any{41.54, 2.44}, []any{41.55, 2.45}},
+		"secondaryCoords", nil,
+	)
+	s.w.tracker.staticLineCache.Set("1_both", newTmpl)
+	recAfterTmpl := serveReq(s, http.MethodGet, "/api/network/bus-routes?enc=1", map[string]string{
+		"Accept-Encoding": "gzip",
+	})
+	if recAfterTmpl.Code != http.StatusOK {
+		t.Fatalf("post-template-update status = %d, want 200", recAfterTmpl.Code)
+	}
+	etagAfterTmpl := recAfterTmpl.Header().Get("ETag")
+	if etagAfterTmpl == etagGz {
+		t.Fatalf("expected ETag to change after staticLineCache update (still %q)", etagAfterTmpl)
+	}
+	var payloadAfterTmpl struct {
+		Lines []struct {
+			ID    string `json:"id"`
+			Name  string `json:"name"`
+			Color string `json:"color"`
+		} `json:"lines"`
+	}
+	if err := json.Unmarshal(gunzipBytes(recAfterTmpl.Body.Bytes()), &payloadAfterTmpl); err != nil {
+		t.Fatalf("unmarshal post-template-update payload: %v", err)
+	}
+	foundUpdated := false
+	for _, l := range payloadAfterTmpl.Lines {
+		if l.ID == "1" {
+			foundUpdated = true
+			if l.Color != "#123456" || l.Name != "Updated L1" {
+				t.Fatalf("line 1 not updated after staticLineCache replacement: %+v", l)
+			}
+		}
+	}
+	if !foundUpdated {
+		t.Fatal("line 1 missing after staticLineCache replacement")
+	}
+
+	// 4. Falling back to routesByID and mutating routesByID invalidates and rebuilds the cache.
+	s.w.tracker.staticLineCache.Delete("3_both")
+	savedRoutes3 := s.w.tracker.routesByID["3"]
+	delete(s.w.tracker.routesByID, "3")
+
+	recMissing3 := serveReq(s, http.MethodGet, "/api/network/bus-routes?enc=1", nil)
+	if recMissing3.Code != http.StatusOK {
+		t.Fatalf("missing line 3 status = %d, want 200", recMissing3.Code)
+	}
+	var payloadMissing3 struct {
+		Lines []struct {
+			ID string `json:"id"`
+		} `json:"lines"`
+	}
+	if err := json.Unmarshal(recMissing3.Body.Bytes(), &payloadMissing3); err != nil {
+		t.Fatalf("unmarshal missing line 3 payload: %v", err)
+	}
+	if len(payloadMissing3.Lines) != 7 {
+		t.Fatalf("expected 7 lines without line 3 geometry, got %d", len(payloadMissing3.Lines))
+	}
+
+	// Restoring routesByID["3"] with a fallback route must invalidate the cache and include line 3 again.
+	s.w.tracker.routesByID["3"] = []*Obj{
+		O("id", "fallback3", "coords", []any{
+			O("Latitude", 41.540, "Longitude", 2.440),
+			O("Latitude", 41.545, "Longitude", 2.445),
+		}),
+	}
+	recFallback3 := serveReq(s, http.MethodGet, "/api/network/bus-routes?enc=1", nil)
+	if recFallback3.Code != http.StatusOK {
+		t.Fatalf("fallback line 3 status = %d, want 200", recFallback3.Code)
+	}
+	etagFallback3 := recFallback3.Header().Get("ETag")
+	var payloadFallback3 struct {
+		Lines []struct {
+			ID  string `json:"id"`
+			Enc string `json:"enc"`
+		} `json:"lines"`
+	}
+	if err := json.Unmarshal(recFallback3.Body.Bytes(), &payloadFallback3); err != nil {
+		t.Fatalf("unmarshal fallback line 3 payload: %v", err)
+	}
+	if len(payloadFallback3.Lines) != 8 {
+		t.Fatalf("expected 8 lines after routesByID fallback restored, got %d", len(payloadFallback3.Lines))
+	}
+
+	// Replacing routesByID["3"] with the original routes must invalidate again.
+	s.w.tracker.routesByID["3"] = savedRoutes3
+	recRestored3 := serveReq(s, http.MethodGet, "/api/network/bus-routes?enc=1", nil)
+	if recRestored3.Code != http.StatusOK {
+		t.Fatalf("restored line 3 status = %d, want 200", recRestored3.Code)
+	}
+	if recRestored3.Header().Get("ETag") == etagFallback3 {
+		t.Fatalf("expected ETag to change after routesByID replacement (still %q)", etagFallback3)
+	}
+}
+
+func BenchmarkRoutesCacheHit(b *testing.B) {
+	prevRoot := appRoot
+	absRoot, err := filepath.Abs("..")
+	if err != nil {
+		b.Fatalf("resolve repo root: %v", err)
+	}
+	appRoot = absRoot
+	b.Cleanup(func() { appRoot = prevRoot })
+
+	w := newWorld("bench")
+	s := &Server{
+		w:        w,
+		registry: newTrackerRegistry(w.tracker),
+	}
+
+	// Warm busRoutesEncCache and capture its gzip ETag.
+	warmBusReq := httptest.NewRequest(http.MethodGet, "/api/network/bus-routes?enc=1", nil)
+	warmBusReq.Header.Set("Accept-Encoding", "gzip")
+	warmBusQ := &xreq{r: warmBusReq, method: warmBusReq.Method, query: O("enc", "1")}
+	warmBusRes := newXres(httptest.NewRecorder(), warmBusQ)
+	s.w.mu.Lock()
+	if err := s.hBusRoutes(warmBusQ, warmBusRes); err != nil {
+		s.w.mu.Unlock()
+		b.Fatalf("warm hBusRoutes: %v", err)
+	}
+	s.w.mu.Unlock()
+	busETag := warmBusRes.h.Get("ETag")
+
+	// Warm railRoutesEncCache.
+	warmRailReq := httptest.NewRequest(http.MethodGet, "/api/network/rail-routes?enc=1", nil)
+	warmRailReq.Header.Set("Accept-Encoding", "gzip")
+	warmRailQ := &xreq{r: warmRailReq, method: warmRailReq.Method, query: O("enc", "1")}
+	warmRailRes := newXres(httptest.NewRecorder(), warmRailQ)
+	s.w.mu.Lock()
+	if err := s.hRailRoutes(warmRailQ, warmRailRes); err != nil {
+		s.w.mu.Unlock()
+		b.Fatalf("warm hRailRoutes: %v", err)
+	}
+	s.w.mu.Unlock()
+
+	b.Run("BusRoutes_200_Gzip", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			req := httptest.NewRequest(http.MethodGet, "/api/network/bus-routes?enc=1", nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+			q := &xreq{r: req, method: req.Method, query: O("enc", "1")}
+			res := newXres(httptest.NewRecorder(), q)
+			s.w.mu.Lock()
+			_ = s.hBusRoutes(q, res)
+			s.w.mu.Unlock()
+			if res.status != http.StatusOK {
+				b.Fatalf("status = %d, want 200", res.status)
+			}
+		}
+	})
+
+	b.Run("BusRoutes_304_Gzip", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			req := httptest.NewRequest(http.MethodGet, "/api/network/bus-routes?enc=1", nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+			req.Header.Set("If-None-Match", busETag)
+			q := &xreq{r: req, method: req.Method, query: O("enc", "1")}
+			res := newXres(httptest.NewRecorder(), q)
+			s.w.mu.Lock()
+			_ = s.hBusRoutes(q, res)
+			s.w.mu.Unlock()
+			if res.status != http.StatusNotModified {
+				b.Fatalf("status = %d, want 304", res.status)
+			}
+		}
+	})
+
+	b.Run("RailRoutes_200_Gzip", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			req := httptest.NewRequest(http.MethodGet, "/api/network/rail-routes?enc=1", nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+			q := &xreq{r: req, method: req.Method, query: O("enc", "1")}
+			res := newXres(httptest.NewRecorder(), q)
+			s.w.mu.Lock()
+			_ = s.hRailRoutes(q, res)
+			s.w.mu.Unlock()
+			if res.status != http.StatusOK {
+				b.Fatalf("status = %d, want 200", res.status)
+			}
 		}
 	})
 }
