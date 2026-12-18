@@ -779,7 +779,27 @@ async function testLayoutItineraryBadges() {
     assert.equal(el.style.getPropertyValue('--badge-dy'), '0px');
   }
 
-  ok('layoutItineraryBadges toggles is-compact at zoom <= 10 and resolves overlapping screen coordinates');
+  // Narrow mobile viewport (360x600): switches to is-compact and clamps right-edge markers inside [0, 360]
+  env.mapInst.map.getSize = () => ({ x: 360, y: 600 });
+  const mobilePoints = [{ x: 340, y: 260 }, { x: 25, y: 30 }, { x: 200, y: 400 }];
+  let mobileIdx = 0;
+  env.leaflet.setPointProjector(() => mobilePoints[mobileIdx++ % mobilePoints.length]);
+  env.mapInst.map.setZoomForTest(14);
+  env.mapInst.layoutItineraryBadges();
+
+  for (let i = 0; i < env.mapInst._itineraryBadgeMarkers.length; i++) {
+    const item = env.mapInst._itineraryBadgeMarkers[i];
+    const el = item.marker.getElement().querySelector('.itinerary-node-badge');
+    assert.equal(el.classList.contains('is-compact'), true, 'narrow 360px map enables is-compact even at zoom 14');
+    const dx = Number(el.style.getPropertyValue('--badge-dx').replace('px', ''));
+    const p = mobilePoints[i];
+    const rawL = p.x - item.anchorX + dx;
+    const rawR = rawL + el.offsetWidth;
+    assert.ok(rawL >= 0, `badge ${i} left (${rawL}) must be >= 0 on 360px map`);
+    assert.ok(rawR <= 360, `badge ${i} right (${rawR}) must be <= 360 on 360px map`);
+  }
+
+  ok('layoutItineraryBadges toggles is-compact at zoom <= 10 or narrow widths, resolves overlaps, and clamps within 360px bounds');
 }
 
 async function testBuildBusPopupHtml() {

@@ -52,9 +52,12 @@ class TransitMap {
       window.TransitUtils.bindMapPopupHandlers(e.popup);
     });
 
-    // One-time zoomend handler for itinerary badge repositioning (A006);
-    // guarded so it's a no-op outside itinerary mode.
+    // One-time zoomend/moveend handlers for itinerary badge repositioning (A006);
+    // guarded so they are a no-op outside itinerary mode.
     this.map.on('zoomend', () => {
+      if (this.isItineraryMode) this.layoutItineraryBadges();
+    });
+    this.map.on('moveend', () => {
       if (this.isItineraryMode) this.layoutItineraryBadges();
     });
   }

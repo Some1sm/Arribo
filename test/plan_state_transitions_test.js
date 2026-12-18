@@ -1003,6 +1003,78 @@ async function testRefreshLiveDepartures() {
   ok('blocks re-entrancy, guards searchGeneration, enforces 10s timeout, and tears down on connectionLost');
 }
 
+async function testMobileOverlayCoordination() {
+  console.log('\n6. Mobile overlay coordination (setMapPickMode, peek auto-expand, setSheetState refit)');
+
+  const h = createPlannerHarness();
+  const { sandbox, dom, timers, app, els } = h;
+  sandbox.innerWidth = 360;
+  const sessionMap = new Map();
+  sandbox.sessionStorage = {
+    getItem: (k) => (sessionMap.has(k) ? sessionMap.get(k) : null),
+    setItem: (k, v) => { sessionMap.set(k, String(v)); },
+    removeItem: (k) => { sessionMap.delete(k); }
+  };
+
+  const mapEl = dom.makeEl('div', 'plan-map');
+  const banner = dom.makeEl('div', 'plan-map-pick-banner');
+  banner.hidden = true;
+  const locBadge = dom.makeEl('div', 'user-location-badge');
+  locBadge.style.display = 'flex';
+
+  let invalidateCount = 0;
+  let fitCount = 0;
+  let layoutCount = 0;
+  app.mapController = {
+    isItineraryMode: true,
+    _lastLocHintState: 'denied',
+    map: { invalidateSize() { invalidateCount++; } },
+    fitItineraryBounds() { fitCount++; },
+    layoutItineraryBadges() { layoutCount++; },
+    clearItinerary() {}
+  };
+
+  // 6a. setMapPickMode suspends #user-location-badge and restores on exit if not dismissed
+  app.setMapPickMode('origin');
+  assert.equal(banner.hidden, false, 'map-pick banner visible');
+  assert.equal(mapEl.classList.contains('is-map-picking'), true);
+  assert.equal(locBadge.style.display, 'none', 'location badge suspended while picking origin');
+  assert.equal(app.currentSheetState, 'peek', 'switches mobile sheet to peek while picking');
+
+  // Switching directly to dest preserves restore flag
+  app.setMapPickMode('dest');
+  assert.equal(locBadge.style.display, 'none', 'location badge stays suspended when switching to dest');
+
+  app.setMapPickMode(null);
+  assert.equal(banner.hidden, true, 'map-pick banner hidden on cancel');
+  assert.equal(locBadge.style.display, 'flex', 'location badge restored when map-pick ends');
+
+  // If user dismissed location hint, do not restore it after map-pick
+  sessionMap.set('arribo_loc_hint_dismissed', '1');
+  app.setMapPickMode('origin');
+  app.setMapPickMode(null);
+  assert.equal(locBadge.style.display, 'none', 'location badge stays hidden when dismissed in sessionStorage');
+
+  // 6b. Focusing origin input in peek mode on mobile auto-expands sheet to split
+  app.setupAutocomplete(els.originInput, els.originDropdown);
+  app.setSheetState('peek');
+  assert.equal(app.currentSheetState, 'peek');
+  els.originInput.dispatchEvent({ type: 'focus' });
+  assert.equal(app.currentSheetState, 'split', 'focusing origin input in peek mode expands sheet to split');
+
+  // 6c. setSheetState refits itinerary bounds and lays out badges after 320ms
+  invalidateCount = 0;
+  fitCount = 0;
+  layoutCount = 0;
+  app.setSheetState('peek');
+  timers.advanceBy(320);
+  assert.equal(invalidateCount, 1, 'invalidateSize called after 320ms');
+  assert.equal(fitCount, 1, 'fitItineraryBounds called after invalidateSize');
+  assert.equal(layoutCount, 1, 'layoutItineraryBadges called after invalidateSize');
+
+  ok('coordinates location badge suspension, peek-to-split auto-expand, and sheet transition refit');
+}
+
 (async () => {
   console.log('🧪 Testing journeyControls.js and public/js/screens/planner/ state transitions offline...');
   testJourneyControls();
@@ -1010,6 +1082,7 @@ async function testRefreshLiveDepartures() {
   await testHandleMapPickClick();
   await testRunSearchAndErrorViews();
   await testRefreshLiveDepartures();
+  await testMobileOverlayCoordination();
   console.log('\n✅ All planner state transition tests passed.');
 })().catch((err) => {
   console.error('\n❌ plan_state_transitions_test failed:', err);
