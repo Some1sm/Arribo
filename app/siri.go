@@ -14,7 +14,6 @@ import (
 	"log"
 	"math"
 	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"regexp"
@@ -22,7 +21,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 	"unicode/utf8"
 )
 
@@ -225,72 +223,6 @@ func nodeErrMessage(err error) string {
 		return ue.Err.Error()
 	}
 	return err.Error()
-}
-
-const (
-	siriPrimaryUserAgent  = "MataroBus/2.4.0 (Android; com.geoactio.matarobus)"
-	siriFallbackUserAgent = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
-)
-
-// siriIsWafPage reports whether the SIRI host answered with the WAF's HTML
-// rejection page instead of SOAP. The WAF returns it with HTTP 200, and it
-// rejects non-browser User-Agents (the app UA included) while accepting others.
-func siriIsWafPage(status int, body string) bool {
-	if status != http.StatusOK && status != http.StatusForbidden && status != http.StatusNotAcceptable {
-		return false
-	}
-	lower := strings.ToLower(body)
-	return strings.Contains(lower, "<html") || strings.Contains(lower, "<!doctype html") || strings.Contains(lower, "request rejected")
-}
-
-func (c *SiriClient) postSoap(action, soapXML, userAgent string) (int, string, error) {
-	if c.soapUA != nil {
-		return c.soapUA(action, soapXML, userAgent)
-	}
-	backoffKey := "siri:" + strings.ToLower(c.hostname)
-	req, err := http.NewRequest("POST", "https://"+c.hostname+c.path, strings.NewReader(soapXML))
-	if err != nil {
-		return 0, "", err
-	}
-	req.Header.Set("Content-Type", "text/xml; charset=utf-8")
-	req.Header.Set("SOAPAction", "http://tempuri.org/"+action)
-	req.Header.Set("User-Agent", userAgent)
-	req.ContentLength = int64(len(soapXML))
-	resp, err := nodeRequestClient(c.hostname, srcDataDir(), 3500*time.Millisecond).Do(req)
-	if err != nil {
-		return 0, "", wrapNodeErr(err)
-	}
-	defer resp.Body.Close()
-	upstreamGuard.recordResponse(backoffKey, resp, upstreamBackoffConfig{
-		Base: 10 * time.Second,
-		Min:  5 * time.Second,
-		Max:  2 * time.Minute,
-	})
-	body, err := readBoundedBody(resp.Body, defaultMaxBodyBytes)
-	if err != nil {
-		return 0, "", wrapNodeErr(err)
-	}
-	return resp.StatusCode, body, nil
-}
-
-// callSoap posts one envelope the way https.request does (3.5 s idle timeout).
-// It runs with the world unlocked.
-func (c *SiriClient) callSoap(action, soapXML string) (int, string, error) {
-	if c.soap != nil {
-		return c.soap(action, soapXML)
-	}
-	if c.soapUA == nil {
-		backoffKey := "siri:" + strings.ToLower(c.hostname)
-		if upstreamGuard.inCooldown(backoffKey) {
-			return http.StatusServiceUnavailable, "", errors.New("SIRI upstream in cooldown")
-		}
-	}
-	status, body, err := c.postSoap(action, soapXML, siriPrimaryUserAgent)
-	if err != nil || !siriIsWafPage(status, body) {
-		return status, body, err
-	}
-	// The WAF blocked the app UA; retry this one request with a browser UA.
-	return c.postSoap(action, soapXML, siriFallbackUserAgent)
 }
 
 type siriClass struct {

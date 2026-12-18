@@ -1449,6 +1449,40 @@ func TestSiriCallSoapFallsBackToBrowserUserAgentOnWafPage(t *testing.T) {
 			t.Fatalf("expected two WAF attempts: status=%d err=%v calls=%d", status, err, calls)
 		}
 	})
+
+	t.Run("403 WAF page triggers fallback to browser UA", func(t *testing.T) {
+		_, c := newTestSiriClient(t)
+		var uas []string
+		c.soapUA = func(action, body, ua string) (int, string, error) {
+			uas = append(uas, ua)
+			if ua == siriPrimaryUserAgent {
+				return 403, waf, nil
+			}
+			return 200, okXML, nil
+		}
+		status, body, err := c.callSoap("GetVehicleMonitoring", "<env/>")
+		if err != nil || status != 200 || body != okXML {
+			t.Fatalf("403 fallback mismatch: status=%d err=%v body=%q", status, err, body)
+		}
+		if len(uas) != 2 || uas[0] != siriPrimaryUserAgent || uas[1] != siriFallbackUserAgent {
+			t.Fatalf("UA attempts = %q, want app then browser fallback", uas)
+		}
+	})
+
+	t.Run("large SOAP response mentioning rejected text is not retried", func(t *testing.T) {
+		_, c := newTestSiriClient(t)
+		largeXML := `<soap:Envelope><soap:Body><Description>The requested URL was rejected</Description>` +
+			strings.Repeat("x", siriWafMaxBodyBytes) + `</soap:Body></soap:Envelope>`
+		var calls int
+		c.soapUA = func(action, body, ua string) (int, string, error) {
+			calls++
+			return 200, largeXML, nil
+		}
+		status, body, err := c.callSoap("GetVehicleMonitoring", "<env/>")
+		if err != nil || status != 200 || body != largeXML || calls != 1 {
+			t.Fatalf("expected single attempt for large XML: status=%d err=%v calls=%d", status, err, calls)
+		}
+	})
 }
 
 func TestSiriParseVehiclesRejectsExpiredRecordedAtTime(t *testing.T) {
