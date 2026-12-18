@@ -26,13 +26,25 @@ import (
 func scraperOutputPath() string  { return filepath.Join(srcDataDir(), "mataro_schedules.seasons.json") }
 func scraperCurrentPath() string { return filepath.Join(srcDataDir(), "mataro_schedules.json") }
 
-const scraperUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+const (
+	scraperUserAgent      = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+	driftCheckPageTimeout = 30 * time.Second
+)
 
 var errTypeError = errors.New("Cannot read properties of undefined")
 
 // fetchTimetablePage downloads a page and decodes it as ISO-8859-1.
 func fetchTimetablePage(u string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	return fetchTimetablePageCtx(context.Background(), u)
+}
+
+// fetchTimetablePageCtx downloads a page bounded by the shorter of
+// driftCheckPageTimeout (30s) or parent's remaining deadline, and decodes it.
+func fetchTimetablePageCtx(parent context.Context, u string) (string, error) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, driftCheckPageTimeout)
 	defer cancel()
 	initURL, err := url.Parse(u)
 	if err != nil {
@@ -40,6 +52,9 @@ func fetchTimetablePage(u string) (string, error) {
 	}
 	allowedHost := strings.ToLower(initURL.Hostname())
 	for hops := 0; hops < 10; hops++ {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		pu, err := url.Parse(u)
 		if err != nil {
 			return "", errors.New("invalid timetable redirect URL")
@@ -53,7 +68,7 @@ func fetchTimetablePage(u string) (string, error) {
 		if err := upstreamGuard.waitCooldown(ctx, backoffKey); err != nil {
 			return "", err
 		}
-		client := nodeRequestClient(pu.Hostname(), srcDataDir(), 30*time.Second)
+		client := nodeRequestClient(pu.Hostname(), srcDataDir(), driftCheckPageTimeout)
 		req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
 		if err != nil {
 			return "", err
@@ -521,13 +536,30 @@ func buildSeasonDiffFields(html string, line *Obj) (*Obj, string, error) {
 
 // scrapeSeasons returns {seasons} or {error}; a download failure is an error.
 func scrapeSeasons(current any, fetch func(string) (string, error)) (*Obj, error) {
+	return scrapeSeasonsCtx(context.Background(), current, func(ctx context.Context, u string) (string, error) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		return fetch(u)
+	})
+}
+
+// scrapeSeasonsCtx fetches 2 seasons x 8 lines sequentially under a shared
+// context, returning {seasons} or {error}; a download or context error fails.
+func scrapeSeasonsCtx(ctx context.Context, current any, fetch func(context.Context, string) (string, error)) (*Obj, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cur, _ := current.(*Obj)
 	seasons := O()
 	for _, s := range []struct{ url, name string }{{"hivern", "winter"}, {"estiu", "summer"}} {
 		season := O()
 		seasons.Set(s.name, season)
 		for L := 1; L <= 8; L++ {
-			html, err := fetch("https://maresme.net/matarobus/" + s.url + "/index.php?l=es&id=" + itoa(L))
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			html, err := fetch(ctx, "https://maresme.net/matarobus/"+s.url+"/index.php?l=es&id="+itoa(L))
 			if err != nil {
 				return nil, err
 			}

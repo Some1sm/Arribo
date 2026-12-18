@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -680,4 +682,361 @@ func TestIngestionGenerateJournalismReportAndRailVisitSkip(t *testing.T) {
 	d.w.mu.Lock()
 	d.writeRailVisits()
 	d.w.mu.Unlock()
+}
+
+func setupOfflineDriftFixture(t *testing.T) string {
+	t.Helper()
+	origAppRoot := appRoot
+	t.Cleanup(func() { appRoot = origAppRoot })
+
+	tmp := t.TempDir()
+	dataDir := filepath.Join(tmp, "src", "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sampleHTML := strings.Join([]string{
+		`<html><body><table><tr><td colspan="2" class="tc"><select></select></td><td colspan="4">Stop A</td></tr></table>`,
+		`<script>`,
+		`s00a = new Array('08:00'); s01a = new Array('08:05');`,
+		`s02a = new Array('08:00'); s03a = new Array('08:05');`,
+		`s00b = new Array('09:00'); s01b = new Array('09:05');`,
+		`s02b = new Array('09:00'); s03b = new Array('09:05');`,
+		`s00c = new Array('10:00'); s01c = new Array('10:05');`,
+		`s02c = new Array('10:00'); s03c = new Array('10:05');`,
+		`</script></body></html>`,
+	}, "\n")
+	curObj := O()
+	for L := 1; L <= 8; L++ {
+		id := itoa(L)
+		curObj.Set(id, O("directions", O(
+			"0", O("originStop", O("name", "Stop A"), "stops", []any{
+				O("id", "S1", "seq", 1.0, "name", "Stop A"),
+				O("id", "S2", "seq", 2.0, "name", "Stop B"),
+			}),
+			"1", O("originStop", O("name", "Stop B"), "stops", []any{
+				O("id", "S2", "seq", 1.0, "name", "Stop B"),
+				O("id", "S1", "seq", 2.0, "name", "Stop A"),
+			}),
+		)))
+	}
+	shippedObj, err := scrapeSeasons(curObj, func(string) (string, error) { return sampleHTML, nil })
+	if err != nil {
+		t.Fatalf("scrapeSeasons fixture: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "mataro_schedules.json"), toJSON(curObj), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "mataro_schedules.seasons.json"), toJSON(shippedObj), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	appRoot = tmp
+	return sampleHTML
+}
+
+func waitForDriftIdle(t *testing.T, d *IngestionDaemon) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		d.w.mu.Lock()
+		inFlight := d.driftInFlight
+		d.w.mu.Unlock()
+		if !inFlight {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for driftInFlight to clear")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func TestIngestionDriftCheckShutdownCancelsAndDrains(t *testing.T) {
+	setupOfflineDriftFixture(t)
+	d := newLightTestDaemon(t)
+
+	stop := make(chan struct{})
+	d.timersMu.Lock()
+	d.stopCh = stop
+	d.timersMu.Unlock()
+
+	entered := make(chan struct{}, 1)
+	var ctxErr atomic.Value
+	d.fetchPageCtx = func(ctx context.Context, _ string) (string, error) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		ctxErr.Store(ctx.Err())
+		return "", ctx.Err()
+	}
+
+	var driftMsgs atomic.Int32
+	d.setIpcCallback(func(typ string, _ any) {
+		if typ == "SCHEDULE_DRIFT_UPDATE" {
+			driftMsgs.Add(1)
+		}
+	})
+
+	insideMs := float64(time.Date(2026, 10, 7, 4, 15, 0, 0, madrid).UnixMilli())
+	d.w.mu.Lock()
+	d.checkScheduleDriftSchedule(insideMs)
+	d.w.mu.Unlock()
+
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for drift check to enter fetchPageCtx")
+	}
+
+	start := time.Now()
+	d.w.mu.Lock()
+	d.stop()
+	lastDate := d.lastDriftDate
+	inFlight := d.driftInFlight
+	driftState := d.scheduleDrift
+	d.w.mu.Unlock()
+	elapsed := time.Since(start)
+
+	if elapsed >= daemonStopTimeout {
+		t.Fatalf("d.stop() took %v, expected drain well before daemonStopTimeout (%v)", elapsed, daemonStopTimeout)
+	}
+	if err, _ := ctxErr.Load().(error); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected fetchPageCtx to observe context.Canceled, got %v", err)
+	}
+	if inFlight {
+		t.Fatal("expected driftInFlight=false after stop")
+	}
+	if lastDate != "" {
+		t.Fatalf("expected lastDriftDate to remain empty on shutdown abort, got %q", lastDate)
+	}
+	if driftState != nil {
+		t.Fatalf("expected scheduleDrift to remain nil on shutdown abort, got %v", driftState)
+	}
+	if driftMsgs.Load() != 0 {
+		t.Fatalf("expected 0 SCHEDULE_DRIFT_UPDATE events after stop, got %d", driftMsgs.Load())
+	}
+}
+
+func TestIngestionDriftCheckTotalDeadlineAbortsSlowUpstream(t *testing.T) {
+	setupOfflineDriftFixture(t)
+	d := newLightTestDaemon(t)
+	d.driftTimeout = 120 * time.Millisecond
+
+	var calls atomic.Int32
+	d.fetchPageCtx = func(ctx context.Context, _ string) (string, error) {
+		calls.Add(1)
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(5 * time.Second):
+			return "<html></html>", nil
+		}
+	}
+
+	var driftMsgs atomic.Int32
+	d.setIpcCallback(func(typ string, _ any) {
+		if typ == "SCHEDULE_DRIFT_UPDATE" {
+			driftMsgs.Add(1)
+		}
+	})
+
+	start := time.Now()
+	d.w.mu.Lock()
+	got := d.checkScheduleDrift()
+	d.w.mu.Unlock()
+	elapsed := time.Since(start)
+
+	if got != nil {
+		t.Fatalf("expected nil on total deadline timeout, got %v", got)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("checkScheduleDrift took %v, expected abort near 120ms", elapsed)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected 1 stalled page call before deadline abort, got %d", calls.Load())
+	}
+	if driftMsgs.Load() != 0 {
+		t.Fatalf("expected 0 SCHEDULE_DRIFT_UPDATE events on timeout, got %d", driftMsgs.Load())
+	}
+}
+
+func TestIngestionDriftCheckStoppingSuppressesStateAndIPC(t *testing.T) {
+	sampleHTML := setupOfflineDriftFixture(t)
+	d := newLightTestDaemon(t)
+
+	prevState := O("drift", false, "checkedAt", "2026-10-06T04:10:00Z")
+	d.scheduleDrift = prevState
+
+	var pageCount atomic.Int32
+	d.fetchPageCtx = func(_ context.Context, _ string) (string, error) {
+		if pageCount.Add(1) == 16 {
+			// Simulate daemon shutdown beginning just before scrapeSeasons finishes.
+			d.stopping.Store(true)
+		}
+		return sampleHTML, nil
+	}
+
+	var driftMsgs atomic.Int32
+	d.setIpcCallback(func(typ string, _ any) {
+		if typ == "SCHEDULE_DRIFT_UPDATE" {
+			driftMsgs.Add(1)
+		}
+	})
+
+	d.w.mu.Lock()
+	got := d.checkScheduleDrift()
+	afterState := d.scheduleDrift
+	d.w.mu.Unlock()
+
+	if got != nil {
+		t.Fatalf("expected nil when stopping before scrape completes, got %v", got)
+	}
+	if afterState != prevState {
+		t.Fatalf("expected scheduleDrift to remain unchanged on shutdown, got %v", afterState)
+	}
+	if driftMsgs.Load() != 0 {
+		t.Fatalf("expected 0 SCHEDULE_DRIFT_UPDATE events when stopping, got %d", driftMsgs.Load())
+	}
+}
+
+func TestIngestionDriftCheckNightlyRetryCapAndCooldown(t *testing.T) {
+	setupOfflineDriftFixture(t)
+	d := newLightTestDaemon(t)
+
+	var attempts atomic.Int32
+	d.fetchPageCtx = func(_ context.Context, _ string) (string, error) {
+		attempts.Add(1)
+		return "", errors.New("upstream unavailable")
+	}
+
+	baseMs := float64(time.Date(2026, 10, 7, 4, 10, 0, 0, madrid).UnixMilli())
+	var attemptedMinutes []int
+	for min := 0; min <= 10; min++ {
+		before := attempts.Load()
+		d.w.mu.Lock()
+		d.checkScheduleDriftSchedule(baseMs + float64(min)*60_000)
+		d.w.mu.Unlock()
+		waitForDriftIdle(t, d)
+		if attempts.Load() > before {
+			attemptedMinutes = append(attemptedMinutes, 10+min)
+		}
+	}
+
+	if attempts.Load() != 2 {
+		t.Fatalf("expected at most 2 nightly attempts across 04:10-04:20, got %d (minutes %v)", attempts.Load(), attemptedMinutes)
+	}
+	if len(attemptedMinutes) != 2 || attemptedMinutes[0] != 10 || attemptedMinutes[1] != 13 {
+		t.Fatalf("expected attempts at 04:10 and 04:13 (3-minute cooldown), got %v", attemptedMinutes)
+	}
+
+	// Next calendar date resets the attempt counter.
+	nextNightMs := float64(time.Date(2026, 10, 8, 4, 10, 0, 0, madrid).UnixMilli())
+	d.w.mu.Lock()
+	d.checkScheduleDriftSchedule(nextNightMs)
+	d.w.mu.Unlock()
+	waitForDriftIdle(t, d)
+	if attempts.Load() != 3 {
+		t.Fatalf("expected counter reset on next calendar date (total 3 attempts), got %d", attempts.Load())
+	}
+}
+
+func TestIngestionDriftCheckTransientFailureThenSuccess(t *testing.T) {
+	sampleHTML := setupOfflineDriftFixture(t)
+	d := newLightTestDaemon(t)
+
+	var runCount atomic.Int32
+	d.fetchPageCtx = func(_ context.Context, u string) (string, error) {
+		// Fail on the very first page of attempt 1, succeed on attempt 2.
+		if runCount.Load() == 0 {
+			runCount.Add(1)
+			return "", errors.New("transient error")
+		}
+		if strings.HasSuffix(u, "hivern/index.php?l=es&id=1") {
+			runCount.Add(1)
+		}
+		return sampleHTML, nil
+	}
+
+	var driftMsgs atomic.Int32
+	d.setIpcCallback(func(typ string, _ any) {
+		if typ == "SCHEDULE_DRIFT_UPDATE" {
+			driftMsgs.Add(1)
+		}
+	})
+
+	baseMs := float64(time.Date(2026, 10, 7, 4, 10, 0, 0, madrid).UnixMilli())
+	// 04:10 -> attempt 1 fails.
+	d.w.mu.Lock()
+	d.checkScheduleDriftSchedule(baseMs)
+	d.w.mu.Unlock()
+	waitForDriftIdle(t, d)
+	if d.lastDriftDate != "" || driftMsgs.Load() != 0 {
+		t.Fatalf("expected no completion on failed attempt 1, lastDriftDate=%q msgs=%d", d.lastDriftDate, driftMsgs.Load())
+	}
+
+	// 04:11 and 04:12 -> skipped by 3-minute cooldown.
+	for _, offsetMin := range []float64{1, 2} {
+		d.w.mu.Lock()
+		d.checkScheduleDriftSchedule(baseMs + offsetMin*60_000)
+		d.w.mu.Unlock()
+		waitForDriftIdle(t, d)
+	}
+	if runCount.Load() != 1 {
+		t.Fatalf("expected cooldown to skip 04:11 and 04:12, got runCount=%d", runCount.Load())
+	}
+
+	// 04:13 -> attempt 2 succeeds.
+	d.w.mu.Lock()
+	d.checkScheduleDriftSchedule(baseMs + 3*60_000)
+	d.w.mu.Unlock()
+	waitForDriftIdle(t, d)
+
+	d.w.mu.Lock()
+	lastDate := d.lastDriftDate
+	failedCount := d.driftFailedCount
+	d.w.mu.Unlock()
+	if lastDate != "2026-9-7" || failedCount != 0 {
+		t.Fatalf("expected lastDriftDate=2026-9-7 and failedCount=0 after attempt 2 success, got lastDate=%q failedCount=%d", lastDate, failedCount)
+	}
+	if driftMsgs.Load() != 1 {
+		t.Fatalf("expected 1 SCHEDULE_DRIFT_UPDATE after attempt 2 success, got %d", driftMsgs.Load())
+	}
+
+	// 04:16 -> deduplicated by lastDriftDate.
+	d.w.mu.Lock()
+	d.checkScheduleDriftSchedule(baseMs + 6*60_000)
+	d.w.mu.Unlock()
+	waitForDriftIdle(t, d)
+	if driftMsgs.Load() != 1 {
+		t.Fatalf("expected no further SCHEDULE_DRIFT_UPDATE after success, got %d", driftMsgs.Load())
+	}
+}
+
+func TestIngestionDriftCheckOnDemandDoesNotAffectNightlyCounter(t *testing.T) {
+	setupOfflineDriftFixture(t)
+	d := newLightTestDaemon(t)
+
+	d.fetchPageCtx = func(ctx context.Context, _ string) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	d.w.mu.Lock()
+	got := d.checkScheduleDriftCtx(ctx)
+	attemptDate := d.driftAttemptDate
+	failedCount := d.driftFailedCount
+	lastAttempt := d.driftLastAttemptMs
+	lastDate := d.lastDriftDate
+	d.w.mu.Unlock()
+
+	if got != nil {
+		t.Fatalf("expected nil on canceled on-demand drift check, got %v", got)
+	}
+	if attemptDate != "" || failedCount != 0 || lastAttempt != 0 || lastDate != "" {
+		t.Fatalf("expected on-demand drift check not to mutate nightly counters, got date=%q failed=%d lastAttempt=%v lastDate=%q", attemptDate, failedCount, lastAttempt, lastDate)
+	}
 }
