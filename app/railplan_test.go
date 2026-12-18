@@ -3555,6 +3555,9 @@ func TestRailPlanOp_LiveDelayLookback(t *testing.T) {
 		itins, _ := res.(*Obj).Get("itineraries").([]any)
 		if len(itins) != 0 {
 			t.Fatalf("expected 0 itineraries for future-date query with pre-depart trip (zero lookback), got %d: %+v", len(itins), itins)
+		}
+	})
+}
 
 func TestCombineRailLegs_LeastWalking(t *testing.T) {
 	const t0 = int64(1_800_000_000)

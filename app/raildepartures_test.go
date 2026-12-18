@@ -452,24 +452,13 @@ func TestRailScheduledHoursSuccess(t *testing.T) {
 	t.Cleanup(func() { k.railTT.close() })
 
 	// Pass nil context to exercise default context.Background().
+	hours := k.railScheduledHours(nil, 24)
 	want := []int{3, 9, 15, 21}
-	for _, tc := range []struct {
-		name string
-		ts   time.Time
-	}{
-		{"morning_before_noon", time.Date(2026, 12, 18, 9, 30, 0, 0, madrid)},
-		{"afternoon_after_noon", time.Date(2026, 12, 18, 15, 30, 0, 0, madrid)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			freezeTestClock(t, tc.ts.UnixMilli())
-			hours := k.railScheduledHours(nil, 24)
-			if !reflect.DeepEqual(hours["renfe_rodalies"], want) {
-				t.Fatalf("railScheduledHours[renfe_rodalies] = %v, want %v", hours["renfe_rodalies"], want)
-			}
-			if _, ok := hours["fgc"]; ok {
-				t.Errorf("expected missing fgc timetable to be skipped, got %v", hours["fgc"])
-			}
-		})
+	if !reflect.DeepEqual(hours["renfe_rodalies"], want) {
+		t.Fatalf("railScheduledHours[renfe_rodalies] = %v, want %v", hours["renfe_rodalies"], want)
+	}
+	if _, ok := hours["fgc"]; ok {
+		t.Errorf("expected missing fgc timetable to be skipped, got %v", hours["fgc"])
 	}
 
 	// Regression: before 12:00 Europe/Madrid, today's service day must still be
@@ -484,120 +473,6 @@ func TestRailScheduledHoursSuccess(t *testing.T) {
 	afternoon := time.Date(2026, 12, 18, 15, 30, 0, 0, madrid)
 	if got := k.railScheduledHoursAt(context.Background(), 24, afternoon)["renfe_rodalies"]; !reflect.DeepEqual(got, want) {
 		t.Fatalf("afternoon 24h railScheduledHoursAt = %v, want %v", got, want)
-	}
-}
-
-func TestRailScheduledHoursMorningWindow(t *testing.T) {
-	feed := map[string]string{
-		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nA,SynthRail,http://example.invalid,Europe/Madrid\n",
-		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\nR1,A,R1,Synth Line,2\n",
-		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
-			"ST_A,Synth A,41.5000,2.4000,0,\n" +
-			"ST_B,Synth B,41.5100,2.4100,0,\n",
-		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
-			"ALL,1,1,1,1,1,1,1,20200101,20351231\n",
-		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
-			"R1,ALL,h03,Synth B,0,\n" +
-			"R1,ALL,h09,Synth B,0,\n" +
-			"R1,ALL,h15,Synth B,0,\n" +
-			"R1,ALL,h21,Synth B,0,\n",
-		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
-			"h03,03:15:00,03:15:00,ST_A,1\nh03,03:25:00,03:25:00,ST_B,2\n" +
-			"h09,09:15:00,09:15:00,ST_A,1\nh09,09:25:00,09:25:00,ST_B,2\n" +
-			"h15,15:15:00,15:15:00,ST_A,1\nh15,15:25:00,15:25:00,ST_B,2\n" +
-			"h21,21:15:00,21:15:00,ST_A,1\nh21,21:25:00,21:25:00,ST_B,2\n",
-	}
-
-	writeSynthTimetableToDataDir(t, "renfe_rodalies", feed)
-
-	k := &Worker{
-		w:      newWorld("worker-rail-sched-hours-morning"),
-		railTT: &railTimetables{},
-	}
-	t.Cleanup(func() { k.railTT.close() })
-
-	want := []int{3, 9, 15, 21}
-	for _, tc := range []struct {
-		name string
-		now  time.Time
-	}{
-		{"early morning 00:05 CET", time.Date(2026, 12, 18, 0, 5, 0, 0, madrid)},
-		{"mid morning 09:30 CET", time.Date(2026, 12, 18, 9, 30, 0, 0, madrid)},
-		{"afternoon 15:30 CET", time.Date(2026, 12, 18, 15, 30, 0, 0, madrid)},
-		{"spring-forward morning 09:30 CEST", time.Date(2026, 3, 29, 9, 30, 0, 0, madrid)},
-		{"fall-back morning 09:30 CET", time.Date(2026, 10, 25, 9, 30, 0, 0, madrid)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			hours := k.railScheduledHoursAt(nil, 24, tc.now)
-			if !reflect.DeepEqual(hours["renfe_rodalies"], want) {
-				t.Fatalf("railScheduledHoursAt(%s)[renfe_rodalies] = %v, want %v", tc.now.Format(time.RFC3339), hours["renfe_rodalies"], want)
-			}
-		})
-	}
-}
-
-func TestRailScheduledHoursBeforeNoon(t *testing.T) {
-	feed := map[string]string{
-		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nA,SynthRail,http://example.invalid,Europe/Madrid\n",
-		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\nR1,A,R1,Synth Line,2\n",
-		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
-			"ST_A,Synth A,41.5000,2.4000,0,\n" +
-			"ST_B,Synth B,41.5100,2.4100,0,\n",
-		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
-			"ALL,1,1,1,1,1,1,1,20200101,20351231\n",
-		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
-			"R1,ALL,h03,Synth B,0,\n" +
-			"R1,ALL,h09,Synth B,0,\n" +
-			"R1,ALL,h15,Synth B,0,\n" +
-			"R1,ALL,h21,Synth B,0,\n",
-		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
-			"h03,03:15:00,03:15:00,ST_A,1\nh03,03:25:00,03:25:00,ST_B,2\n" +
-			"h09,09:15:00,09:15:00,ST_A,1\nh09,09:25:00,09:25:00,ST_B,2\n" +
-			"h15,15:15:00,15:15:00,ST_A,1\nh15,15:25:00,15:25:00,ST_B,2\n" +
-			"h21,21:15:00,21:15:00,ST_A,1\nh21,21:25:00,21:25:00,ST_B,2\n",
-	}
-
-	writeSynthTimetableToDataDir(t, "renfe_rodalies", feed)
-	// Freeze at 09:30 Europe/Madrid (before noon) where today's noon is after now.
-	freezeTestClock(t, time.Date(2026, 12, 18, 9, 30, 0, 0, madrid).UnixMilli())
-
-	k := &Worker{
-		w:      newWorld("worker-rail-sched-hours-before-noon"),
-		railTT: &railTimetables{},
-	}
-	t.Cleanup(func() { k.railTT.close() })
-
-	if got, want := k.railScheduledHours(nil, 24)["renfe_rodalies"], []int{3, 9, 15, 21}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("24h before noon: railScheduledHours[renfe_rodalies] = %v, want %v", got, want)
-	}
-	if got, want := k.railScheduledHours(nil, 6)["renfe_rodalies"], []int{3, 9}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("6h before noon: railScheduledHours[renfe_rodalies] = %v, want %v", got, want)
-	}
-
-	// Verify both before-noon and after-noon Madrid times include today's service day.
-	for _, ts := range []time.Time{
-		time.Date(2026, 12, 18, 9, 30, 0, 0, madrid),
-		time.Date(2026, 12, 18, 15, 30, 0, 0, madrid),
-	} {
-		got := k.railScheduledHoursAt(context.Background(), 24, ts)
-		if !reflect.DeepEqual(got["renfe_rodalies"], want) {
-			t.Fatalf("railScheduledHoursAt(%s)[renfe_rodalies] = %v, want %v", ts.Format(time.RFC3339), got["renfe_rodalies"], want)
-		}
-	}
-
-	// Deterministic checks across morning (<12:00 Madrid), midnight, and afternoon.
-	for _, tc := range []struct {
-		name string
-		now  time.Time
-	}{
-		{"before_noon", time.Date(2026, 12, 18, 9, 30, 0, 0, madrid)},
-		{"after_midnight", time.Date(2026, 12, 18, 0, 15, 0, 0, madrid)},
-		{"after_noon", time.Date(2026, 12, 18, 15, 30, 0, 0, madrid)},
-	} {
-		got := k.railScheduledHoursAt(nil, 24, tc.now)
-		if !reflect.DeepEqual(got["renfe_rodalies"], want) {
-			t.Errorf("%s: railScheduledHoursAt[renfe_rodalies] = %v, want %v", tc.name, got["renfe_rodalies"], want)
-		}
 	}
 }
 

@@ -485,13 +485,44 @@ func itineraryFare(itin *Obj) any {
 		singles, tens = []*Obj{s1, s2}, []*Obj{t10, t2}
 		options = []any{s1, t10, s2, t2}
 	} else {
-		first, last := legs[0], legs[n-1]
-		total, fromSec, toSec, boundary, ok := t.legZones(first.agency, first.fromID, first.fromName, last.agency, last.toID, last.toName)
-		if !ok || total < 1 || total > 7 {
+		visited := make([]string, 0, 2*n)
+		perLegSingle, perLegTen := 0.0, 0.0
+		boundary := false
+		for i, l := range legs {
+			z, fSec, tSec, legBoundary, lok := t.legZones(l.agency, l.fromID, l.fromName, l.agency, l.toID, l.toName)
+			if !lok || z < 1 || z > 7 {
+				return nil
+			}
+			visited = append(visited, fSec, tSec)
+			if n == 1 && i == 0 {
+				boundary = legBoundary
+			}
+			perLegSingle += t.ATM.Single[z-1]
+			lz := z
+			if legBoundary {
+				lz = 1
+			}
+			perLegTen += t.ATM.TCasual[lz-1] / t.ATM.TCasualTrips
+		}
+		fromSec, toSec := visited[0], visited[len(visited)-1]
+		total := 0
+		for i := range visited {
+			for j := i + 1; j < len(visited); j++ {
+				z, zok := t.sectorZoneCount(visited[i], visited[j])
+				if !zok || z < 1 || z > 7 {
+					return nil
+				}
+				if z > total {
+					total = z
+				}
+			}
+		}
+		if total < 1 || total > 7 {
 			return nil
 		}
 		// Priority-1 ROD_Z1/FGC_Z1 boundary overrides reduce multi-trip (T-casual)
-		// to 1 zone; single ticket stays at the sector-matrix zone count.
+		// to 1 zone on direct single-leg trips only; single ticket stays at the
+		// sector-matrix zone count.
 		tenZones := total
 		tenNote := ""
 		if boundary {
@@ -504,27 +535,12 @@ func itineraryFare(itin *Obj) any {
 			zonesObj.Set("boundaryOneZoneMultiTrip", true)
 		}
 		windowSec = t.ATM.Transfer.WindowSeconds[tenZones-1]
-		perLegSingle, perLegTen := 0.0, 0.0
-		legsKnown := true
-		for _, l := range legs {
-			z, _, _, legBoundary, lok := t.legZones(l.agency, l.fromID, l.fromName, l.agency, l.toID, l.toName)
-			if !lok || z < 1 || z > 7 {
-				legsKnown = false
-				break
-			}
-			perLegSingle += t.ATM.Single[z-1]
-			lz := z
-			if legBoundary {
-				lz = 1
-			}
-			perLegTen += t.ATM.TCasual[lz-1] / t.ATM.TCasualTrips
-		}
 		// The single ticket has no transfers: one per leg.
 		if n == 1 {
 			s := fareOpt("atm_single", "atm", "single", t.ATM.Single[total-1], 1, "")
 			singles = []*Obj{s}
 			options = append(options, s)
-		} else if legsKnown {
+		} else {
 			s := fareOpt("atm_single", "atm", "single", perLegSingle, n, "un bitllet per tram")
 			singles = []*Obj{s}
 			options = append(options, s)
@@ -535,11 +551,9 @@ func itineraryFare(itin *Obj) any {
 			options = append(options, c)
 		} else {
 			revalidate = true
-			if legsKnown {
-				c := fareOpt("atm_t_casual", "atm", "ten", perLegTen, n, "cal validar de nou: fora de la finestra de transbord")
-				tens = []*Obj{c}
-				options = append(options, c)
-			}
+			c := fareOpt("atm_t_casual", "atm", "ten", perLegTen, n, "cal validar de nou: fora de la finestra de transbord")
+			tens = []*Obj{c}
+			options = append(options, c)
 		}
 	}
 	if len(singles) == 0 && len(tens) == 0 {
