@@ -350,24 +350,30 @@
 
       .plan-results-area {
         padding: 0.75rem;
-        padding-bottom: 3.5rem; /* Generous padding so bottom cards are never cut off */
+        padding-bottom: 1.25rem;
       }
 
       .plan-scroll-hint {
-        position: absolute;
-        bottom: 10px;
-        left: 50%;
-        transform: translateX(-50%);
+        display: none;
+        flex-shrink: 0;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        padding: var(--space-2) var(--space-4);
         background: var(--bg-surface);
-        border: 1px solid var(--border-strong);
-        border-radius: var(--radius-full);
-        padding: 4px 12px;
+        border-top: 1px solid var(--border-subtle);
         font-size: 0.72rem;
+        font-weight: 500;
         color: var(--text-secondary);
-        box-shadow: var(--shadow-md);
-        pointer-events: none;
-        z-index: 10;
-        transition: opacity 0.3s ease;
+        text-align: center;
+      }
+
+      .plan-scroll-hint.is-visible {
+        display: flex;
+      }
+
+      .plan-scroll-hint.is-dismissed {
+        display: none;
       }
 
       .plan-map-view .user-location-badge {

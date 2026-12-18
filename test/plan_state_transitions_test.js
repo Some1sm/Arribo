@@ -155,6 +155,7 @@ function createPlannerDom() {
     body: makeEl('body'),
     createElement(tag) { return makeEl(tag); },
     getElementById(id) { return byId.get(id) || null; },
+    querySelector() { return null; },
     querySelectorAll(selector) {
       if (selector === '[data-pref]') {
         return allElements.filter((el) => Object.prototype.hasOwnProperty.call(el.dataset, 'pref'));
@@ -461,6 +462,7 @@ function testJourneyControls() {
   app.selectedPreference = 'direct_only';
   els.keepTimeCheckbox.checked = true;
   clickButton(jc, saveBtn);
+  assert.match(els.journeyRoot.innerHTML, /<div class="journey-library-actions">.*id="journey-keep-time" checked.*<\/div>/, 'wraps journey controls in flex container and preserves keep-time checked state');
 
   saved = sandbox.TransitJourneys.listSaved();
   assert.equal(saved.length, 2);
@@ -817,7 +819,9 @@ async function testRunSearchAndErrorViews() {
     assert.match(els.resultsEl.innerHTML, /Stop not found/);
     assert.match(els.resultsEl.innerHTML, /Origin stop could not be resolved/);
     assert.equal(els.searchBox.classList.contains('has-results'), false);
-    assert.equal(els.scrollHint.style.display, 'none');
+    assert.equal(els.scrollHint.classList.contains('is-visible'), false);
+    assert.equal(els.scrollHint.classList.contains('is-dismissed'), false);
+    assert.equal(els.scrollHint.style.display, undefined);
     assert.ok(clearItineraryCalls.length >= 2, 'clears map itinerary on start and not_found');
     assert.equal(recordedCount, 0, 'not_found does not record recent journey');
     assert.match(announcements.at(-1).msg, /Stop not found/);
@@ -827,6 +831,8 @@ async function testRunSearchAndErrorViews() {
     responsePayload = { success: true, itineraries: [], message: 'No buses running at this hour.' };
     await app.runSearch();
     assert.equal(app.lastResultView.kind, 'no_routes');
+    assert.equal(els.scrollHint.classList.contains('is-visible'), false);
+    assert.equal(els.scrollHint.classList.contains('is-dismissed'), false);
     assert.match(els.resultsEl.innerHTML, /No routes found/);
     assert.match(els.resultsEl.innerHTML, /No buses running at this hour\./);
     assert.equal(recordedCount, 1, 'records recent journey before empty check');
@@ -889,7 +895,81 @@ async function testRunSearchAndErrorViews() {
     assert.equal(app.lastResultView.errKind, 'unavailable');
     assert.match(els.resultsEl.innerHTML, /Server unavailable/);
     assert.match(announcements.at(-1).msg, /Server unavailable/);
+    assert.equal(els.scrollHint.classList.contains('is-visible'), false);
+    assert.equal(els.scrollHint.classList.contains('is-dismissed'), false);
     ok('classifies offline and server unavailable network errors with real error views');
+  }
+
+  // 4e. Scroll hint CSS state classes across multi-route, scroll-dismiss, re-search, single-route, and error states
+  {
+    let responseMode = 'multi';
+    const h = createPlannerHarness({
+      fetchImpl: async () => {
+        if (responseMode === 'error') {
+          throw new Error('boom');
+        }
+        if (responseMode === 'empty') {
+          return { ok: true, status: 200, json: async () => ({ success: true, itineraries: [] }) };
+        }
+        const itineraries = responseMode === 'multi'
+          ? [{ id: 'itin-1' }, { id: 'itin-2' }]
+          : [{ id: 'itin-1' }];
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            originStop: { name: 'Rodalies' },
+            destStop: { name: 'Hospital' },
+            itineraries
+          })
+        };
+      }
+    });
+    const { app, els } = h;
+    app.bindEvents();
+    els.originInput.value = 'Rodalies';
+    els.destInput.value = 'Hospital';
+
+    // Multi-route search shows scroll hint via class only
+    responseMode = 'multi';
+    await app.runSearch();
+    assert.equal(els.scrollHint.classList.contains('is-visible'), true);
+    assert.equal(els.scrollHint.classList.contains('is-dismissed'), false);
+    assert.equal(els.scrollHint.style.display, undefined);
+    assert.equal(els.scrollHint.style.opacity, undefined);
+
+    // Scrolling past 30px dismisses hint via class only
+    els.resultsEl.scrollTop = 45;
+    els.resultsEl.dispatchEvent({ type: 'scroll' });
+    assert.equal(els.scrollHint.classList.contains('is-dismissed'), true);
+    assert.equal(els.scrollHint.style.opacity, undefined);
+
+    // Subsequent multi-route search resets is-dismissed and keeps is-visible
+    await app.runSearch();
+    assert.equal(els.scrollHint.classList.contains('is-visible'), true);
+    assert.equal(els.scrollHint.classList.contains('is-dismissed'), false);
+
+    // Single-route search hides scroll hint
+    responseMode = 'single';
+    await app.runSearch();
+    assert.equal(els.scrollHint.classList.contains('is-visible'), false);
+    assert.equal(els.scrollHint.classList.contains('is-dismissed'), false);
+
+    // Empty result hides scroll hint
+    responseMode = 'empty';
+    await app.runSearch();
+    assert.equal(els.scrollHint.classList.contains('is-visible'), false);
+    assert.equal(els.scrollHint.classList.contains('is-dismissed'), false);
+
+    // Network error hides scroll hint
+    els.scrollHint.classList.add('is-visible', 'is-dismissed');
+    responseMode = 'error';
+    await app.runSearch();
+    assert.equal(els.scrollHint.classList.contains('is-visible'), false);
+    assert.equal(els.scrollHint.classList.contains('is-dismissed'), false);
+
+    ok('toggles #plan-scroll-hint CSS classes across multi-route, scroll, single-route, empty, and error states');
   }
 }
 
