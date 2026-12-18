@@ -696,13 +696,14 @@ func TestLiveDelaysMadridDayHourDSTTransitions(t *testing.T) {
 
 	lr := s.lineReport(ambAgencyID, "B25", 24, now)
 	byHour := lr.Arr("byHour")
-	wantHours := []float64{0, 1, 3, 23}
+	wantHours := []string{"00", "01", "03", "23"}
 	if len(byHour) != len(wantHours) {
 		t.Fatalf("expected %d hourly rows, got %d: %s", len(wantHours), len(byHour), toJSON(lr))
 	}
 	for i, wh := range wantHours {
-		if got := byHour[i].(*Obj).Num("hour"); got != wh {
-			t.Fatalf("lineReport byHour[%d].hour = %v, want %v", i, got, wh)
+		got, ok := byHour[i].(*Obj).Get("hour").(string)
+		if !ok || got != wh {
+			t.Fatalf("lineReport byHour[%d].hour = %#v, want %q", i, byHour[i].(*Obj).Get("hour"), wh)
 		}
 	}
 

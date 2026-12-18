@@ -702,9 +702,9 @@ func TestHRailLineHandlers(t *testing.T) {
 		t.Fatalf("departures unknown stop = %v %d %#v", handled, res.status, payload)
 	}
 
-	// eta: returns success=false.
+	// eta: returns 404 with success=false matching vehicles.
 	handled, res, payload = invokeRailLineHandler(t, s, "fgc:L6", "eta", nil, nil)
-	if !handled || res.status != 200 || payload["success"] != false || payload["error"] != "Not available for rail lines yet" {
+	if !handled || res.status != 404 || payload["success"] != false || payload["error"] != "Not available for rail lines yet" {
 		t.Fatalf("eta = %v %d %#v", handled, res.status, payload)
 	}
 

@@ -636,6 +636,9 @@ func TestDiagTestOnlineAndOfflineTrackerResponses(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", rec.Code)
 		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("Cache-Control = %q, want no-store", cc)
+		}
 		body := decodeObj(t, rec.Body.Bytes())
 		if body.Get("success") != true {
 			t.Fatalf("success = %v, want true (body=%s)", body.Get("success"), rec.Body.String())
@@ -660,12 +663,31 @@ func TestDiagTestOnlineAndOfflineTrackerResponses(t *testing.T) {
 		}
 	})
 
-	t.Run("failing tracker response returns offline 502 payload", func(t *testing.T) {
+	t.Run("invalid lineId returns 400 with no-store", func(t *testing.T) {
+		s := newDispatchTestServer("")
+		s.w.tracker = nil // must fail validation before touching tracker
+		rec := serveReq(s, http.MethodGet, "/api/diagnostics/test?lineId=99", nil)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("HTTP status = %d, want 400", rec.Code)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("Cache-Control = %q, want no-store", cc)
+		}
+		body := decodeObj(t, rec.Body.Bytes())
+		if body.Get("success") != false {
+			t.Fatalf("success = %v, want false", body.Get("success"))
+		}
+	})
+
+	t.Run("failing tracker response returns HTTP 502 offline payload with no-store", func(t *testing.T) {
 		s := newDispatchTestServer("")
 		s.w.tracker = nil // forces getLineDetails to panic inside tryJS without network I/O
 		rec := serveReq(s, http.MethodGet, "/api/diagnostics/test", nil)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("HTTP status = %d, want 200 (envelope carries statusCode=502)", rec.Code)
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("HTTP status = %d, want 502", rec.Code)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("Cache-Control = %q, want no-store", cc)
 		}
 		body := decodeObj(t, rec.Body.Bytes())
 		if body.Get("success") != false {

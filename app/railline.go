@@ -726,7 +726,8 @@ func (s *Server) hRailLine(q *xreq, res *xres, kind string) bool {
 	case "departures":
 		s.railDepartures(q, res, info, op, code)
 	case "eta":
-		// The view falls back to its own estimate when this is not a success.
+		// target-eta: not built for rail yet; matches /vehicles 404.
+		res.status = 404
 		res.json(O("success", false, "error", "Not available for rail lines yet"))
 	default:
 		// vehicles: not built for rail yet.
