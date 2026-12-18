@@ -392,7 +392,8 @@
 
   async checkUpstreamStatus() {
     try {
-      const res = await fetch('/api/ready').then(r => r.json());
+      if (!this._readyReq) this._readyReq = this._createRequest();
+      const res = await this._readyReq.json('/api/ready');
       const isOutage = res.status === 'degraded' && (res.fleet?.anomaly === 'no_vehicles_during_service' || res.upstream?.canaryOk === false);
       this.renderUpstreamOutageBanner(isOutage);
     } catch {
@@ -507,11 +508,10 @@
     }
 
     const reqId = (this._disruptionsReq = (this._disruptionsReq || 0) + 1);
-    this._disruptionsAbort?.abort();
-    this._disruptionsAbort = new AbortController();
+    if (!this._disruptionsReqHandle) this._disruptionsReqHandle = this._createRequest();
     try {
       container.innerHTML = `<div class="u-state-box">${this.esc(window.TransitUtils.t('app.disruptionsLoading'))}</div>`;
-      const res = await fetch('/api/disruptions', { signal: this._disruptionsAbort.signal }).then(r => r.json());
+      const res = await this._disruptionsReqHandle.json('/api/disruptions');
       if (reqId !== this._disruptionsReq) return;
       const mataroDisruptions = (res.disruptions || []).filter(d => this.isDisruptionActive(d));
       const railAlerts = (this.activeLineId && Array.isArray(this.activeLineData?.railAlerts))

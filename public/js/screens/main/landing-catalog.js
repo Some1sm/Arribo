@@ -319,8 +319,8 @@
     if (!this.networkMap || this._railRoutesLoaded || this._railRoutesLoading) return;
     this._railRoutesLoading = true;
     try {
-      const res = await fetch('/api/network/rail-routes?enc=1', { headers: { Accept: 'application/json' } });
-      const json = res.ok ? await res.json() : null;
+      this._railRoutesReq = this._railRoutesReq || this._createRequest();
+      const json = await this._railRoutesReq.json('/api/network/rail-routes?enc=1', { headers: { Accept: 'application/json' } });
       if (json?.success && Array.isArray(json.lines) && json.lines.length) {
         this.networkMap?.setRailRoutes?.(json.lines);
         this._railRoutesLoaded = true;

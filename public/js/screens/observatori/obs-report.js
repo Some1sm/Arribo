@@ -29,7 +29,7 @@
       if (monthlyContainer) monthlyContainer.style.display = 'none';
 
       const reqSeq = (this._reportSeq = (this._reportSeq || 0) + 1);
-      this._reportAbort?.abort();
+      this._reportReq?.cancel();
 
       const cacheKey = String(hours);
       if (!force && this._journalismCache) {
@@ -56,26 +56,25 @@
         }
       }
 
-      this._reportAbort = new AbortController();
-      const { signal } = this._reportAbort;
+      if (!this._reportReq) this._reportReq = new window.TransitRequest();
       if (contentContainer) contentContainer.setAttribute('aria-busy', 'true');
 
       try {
-        const [res, net, mov] = await Promise.allSettled([
-          fetch(`/api/analytics/journalism?hours=${hours}`, { signal }).then(async r => ({ ok: r.ok !== false, body: await r.json() })),
+        const [res, net, mov] = await this._reportReq.allSettled([
+          ({ json }) => json(`/api/analytics/journalism?hours=${hours}`),
           // The trains' figures in the same shapes (networkreport.go); optional.
-          fetch(`/api/analytics/network?hours=${hours}`, { signal }).then(r => (r.ok ? r.json() : null)),
+          ({ json }) => json(`/api/analytics/network?hours=${hours}`).catch(() => null),
           // Moventis (scraped predictions, estimated buses + timetable-matched delays): its Dades scope.
-          window.TransitUtils?.fetchMoventisSummary
+          ({ signal, json }) => (window.TransitUtils?.fetchMoventisSummary
             ? window.TransitUtils.fetchMoventisSummary(hours, { signal, force })
-            : fetch(`/api/moventis?hours=${encodeURIComponent(hours)}&includeVehicles=false`, { signal }).then(r => (r.ok ? r.json() : null))
+            : json(`/api/moventis?hours=${encodeURIComponent(hours)}&includeVehicles=false`).catch(() => null))
         ]);
         if (reqSeq !== this._reportSeq) return;
         this.networkReport = net.status === 'fulfilled' && net.value?.success === true ? net.value : null;
         this.moventisData = mov.status === 'fulfilled' ? mov.value : null;
 
-        const journalismOk = res.status === 'fulfilled' && res.value?.ok && res.value?.body?.success === true;
-        const journalismData = journalismOk ? (res.value.body.report || res.value.body) : null;
+        const journalismOk = res.status === 'fulfilled' && res.value?.success === true;
+        const journalismData = journalismOk ? (res.value.report || res.value) : null;
 
         if (journalismData) {
           this._journalismStatus = null;

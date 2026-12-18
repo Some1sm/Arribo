@@ -230,8 +230,7 @@ async function testObservatoriMonthlyLifecycleAndErrors() {
   app._monthlyTimeoutMs = 5000;
   fetchMode = 'hang';
   const pendingLoad = app.loadMonthlyReport('2026-12', true);
-  assert.ok(app._monthlyAbort, 'in-flight monthly fetch must register _monthlyAbort');
-  assert.ok(app._monthlyTimeout, 'in-flight monthly fetch must register _monthlyTimeout');
+  assert.ok(app._monthlyReq && app._monthlyReq.controller, 'in-flight monthly fetch must register _monthlyReq.controller');
   assert.equal(mc.getAttribute('aria-busy'), 'true', 'aria-busy must be true while loading');
   const inflightSignal = lastAbortSignal;
   assert.equal(inflightSignal.aborted, false);
@@ -239,8 +238,7 @@ async function testObservatoriMonthlyLifecycleAndErrors() {
   app.setView('overview');
   await pendingLoad;
   assert.equal(inflightSignal.aborted, true, 'setView must abort in-flight monthly fetch');
-  assert.equal(app._monthlyAbort, null, '_monthlyAbort must be cleared after abort');
-  assert.equal(app._monthlyTimeout, null, '_monthlyTimeout must be cleared after abort');
+  assert.equal(app._monthlyReq.controller, null, '_monthlyReq.controller must be cleared after abort');
   assert.equal(mc.getAttribute('aria-busy'), 'false', 'aria-busy must clear after abort');
   assert.equal(mc.innerHTML.includes('monthly-error-state'), false, 'non-timeout AbortError must not render error banner');
   assert.equal(mc.innerHTML.includes('dades.mTimeoutError'), false, 'non-timeout AbortError must not render timeout error');

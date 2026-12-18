@@ -12,6 +12,7 @@
       trafficBtn.classList.toggle('active', this.isTrafficVisible);
 
       if (!this.isTrafficVisible) {
+        this._trafficReq?.cancel();
         this.mapController?.toggleTrafficHeatmap(false);
         return;
       }
@@ -34,10 +35,9 @@
 
       const targetLineId = this.activeLineId;
       const targetDir = this.activeDirection || '0';
-      this._trafficAbort?.abort();
-      this._trafficAbort = new AbortController();
+      if (!this._trafficReq) this._trafficReq = this._createRequest();
       try {
-        const res = await fetch(`/api/mataro/line/${encodeURIComponent(targetLineId)}/traffic?direction=${encodeURIComponent(targetDir)}`, { signal: this._trafficAbort.signal }).then(r => r.json());
+        const res = await this._trafficReq.json(`/api/mataro/line/${encodeURIComponent(targetLineId)}/traffic?direction=${encodeURIComponent(targetDir)}`);
         if (!trafficBtn.classList.contains('active') || this.activeLineId !== targetLineId || (this.activeDirection || '0') !== targetDir) return;
         if (res.success && Array.isArray(res.segments)) {
           this.mapController?.toggleTrafficHeatmap(true, res.segments);

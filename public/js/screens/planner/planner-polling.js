@@ -79,7 +79,10 @@
   },
 
   startPolling(overrideDelayMs = null) {
-    this.stopPolling();
+    if (this.pollTimer) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
     if (this.timeMode === 'future' || this.isOffline() || document.hidden || !this.lastSearchUrl || this.currentItineraries.length === 0) {
       return;
     }
@@ -107,6 +110,7 @@
       clearTimeout(this.pollTimer);
       this.pollTimer = null;
     }
+    this._pollReq?.cancel();
   },
 
   async refreshLiveDepartures() {
@@ -115,13 +119,10 @@
     const generation = this.searchGeneration;
     const selectedId = this.currentItineraries[this.activeItineraryIndex]?.id;
     const maxStep = PlannerPageApp.POLL_REALTIME_DELAYS_MS.length - 1;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
+    if (!this._pollReq) this._pollReq = new window.TransitRequest();
     let succeeded = false;
     try {
-      const res = await fetch(this.lastSearchUrl, { signal: controller.signal });
-      if (!res.ok) return;
-      const data = await res.json();
+      const data = await this._pollReq.json(this.lastSearchUrl, { timeoutMs: 10000 });
       if (generation !== this.searchGeneration) return;
       this._lastPlanFetchAt = Date.now();
       if (!data.success || !Array.isArray(data.itineraries) || data.itineraries.length === 0) return;
@@ -166,7 +167,6 @@
       // Preserve active card without re-fitting map bounds
       this.selectItinerary(this.activeItineraryIndex, false);
     } catch {} finally {
-      clearTimeout(timer);
       this._pollInFlight = false;
       if (generation === this.searchGeneration) {
         if (!succeeded) {

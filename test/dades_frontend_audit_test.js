@@ -137,9 +137,10 @@ function makeEl(extra = {}) {
     appR._incidentCache = new Map();
     appR.renderIncidentErrorState = () => {};
     await appR.openDelayIncidentsView('L3', 24, 'top', 0, true);
-    assert.equal(appR._incidentRetryTimer, 1, 'retry timer handle is stored');
+    const retryTimerId = appR._incidentRetryTimer;
+    assert.ok(retryTimerId > 0, 'retry timer handle is stored');
     await appR.openDelayIncidentsView('L4', 24, 'top', 0, true);
-    assert.ok(cleared.includes(1), 'previous retry timer is cleared when starting a new load');
+    assert.ok(cleared.includes(retryTimerId), 'previous retry timer is cleared when starting a new load');
 
     // Comment explaining cache key excludes viewMode
     assert.ok(/excludes viewMode/i.test(obsSrc), 'cache key comment explains why viewMode is excluded');
@@ -448,9 +449,9 @@ function makeEl(extra = {}) {
     await gp2;
     assert.ok(box.innerHTML.includes('NEW'), 'latest hotspot passes response writes into box');
 
-    // Moventis poller AbortController + lazy Leaflet loading
-    assert.ok(obsSrc.includes('this._moventisAbort = new AbortController()'), 'Moventis poller uses AbortController');
-    assert.ok(obsSrc.includes('this._moventisAbort?.abort()'), 'Moventis poller aborts on scope change / teardown');
+    // Moventis poller TransitRequest + lazy Leaflet loading
+    assert.ok(obsSrc.includes('this._moventisReq = new window.TransitRequest()'), 'Moventis poller uses TransitRequest');
+    assert.ok(obsSrc.includes('this._moventisReq?.cancel()'), 'Moventis poller cancels on scope change / teardown');
     assert.ok(!dadesHtml.includes('unpkg.com/leaflet'), 'dades.html does not eagerly load Leaflet');
     assert.ok(obsSrc.includes('ensureLeafletLoaded()') && obsSrc.includes('sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo='), 'Leaflet is lazy-loaded with SRI in public/js/screens/observatori/');
     ok('#18: sanitizeColor, hotspot passes seq guard, Moventis AbortController, and lazy Leaflet work');

@@ -45,11 +45,9 @@
       this[inflightKey].seq = Math.max(this[inflightKey].seq, seq);
       return this[inflightKey].promise;
     }
-    const req = {
-      url,
-      seq,
-      promise: fetch(url).then(r => (r.ok ? r.json() : null)).catch(() => undefined),
-    };
+    const reqKey = `${inflightKey}Req`;
+    this[reqKey] = this[reqKey] || this._createRequest();
+    const req = { url, seq, promise: this[reqKey].json(url).catch(err => (typeof err?.status === 'number' ? null : undefined)) };
     req.promise.finally(() => {
       if (this[inflightKey] === req) this[inflightKey] = null;
     });
@@ -101,20 +99,13 @@
       let anyVehicles = false;
 
       if (loadGeometry) {
-        // Initial reveal: fetch batched Mataró bus geometry and vehicles in
-        // parallel (2 requests instead of 8 /api/line/:id calls). Viewport-scoped
-        // trains and regional buses are gated until after initial fitToNetwork so
-        // they run once against the settled viewport instead of twice.
-        const [busRoutes, vehicleLines] = await Promise.all([
-          fetch('/api/network/bus-routes?enc=1')
-            .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-            .then(json => (Array.isArray(json?.lines) ? json.lines : []).filter(matchesCatalog))
-            .catch(() => []),
-          fetch('/api/network/vehicles')
-            .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-            .then(json => (Array.isArray(json?.lines) ? json.lines : []).filter(matchesCatalog))
-            .catch(() => []),
-        ]);
+        // Initial reveal: fetch batched Mataró bus geometry and vehicles in parallel.
+        this._networkInitialReq = this._networkInitialReq || this._createRequest();
+        const settled = await this._networkInitialReq.allSettled(['/api/network/bus-routes?enc=1', '/api/network/vehicles'])
+          .catch(err => (err?.name === 'AbortError' ? null : []));
+        if (settled === null) return;
+        const pickLines = (r) => (r?.status === 'fulfilled' && Array.isArray(r.value?.lines) ? r.value.lines.filter(matchesCatalog) : []);
+        const [busRoutes, vehicleLines] = [pickLines(settled[0]), pickLines(settled[1])];
 
         // Stale-response guard: a slow refresh must not overwrite a newer one.
         if (seq !== this.networkMapSeq || map !== this.networkMap) return;
@@ -148,8 +139,8 @@
       } else {
         // Background 30 s poll: fetch trains, regional buses, and Mataró vehicles in parallel.
         viewportFeeds = startViewportFeeds();
-        const vehicleLines = await fetch('/api/network/vehicles')
-          .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+        if (!this._networkVehiclesReq) this._networkVehiclesReq = this._createRequest();
+        const vehicleLines = await this._networkVehiclesReq.json('/api/network/vehicles')
           .then(json => (Array.isArray(json?.lines) ? json.lines : []).filter(matchesCatalog))
           .catch(() => []);
 

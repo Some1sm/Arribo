@@ -23,7 +23,7 @@
       }
 
       const reqSeq = (this._termometreSeq = (this._termometreSeq || 0) + 1);
-      this._termometreAbort?.abort();
+      this._termometreReq?.cancel();
 
       const cacheKey = String(hours);
       if (!force && this._termometreCache) {
@@ -46,13 +46,12 @@
         termometreContainer.innerHTML = `<div class="u-state-box-lg"><span class="loading-spinner-inline"></span> ${this.esc(this.t('dades.termLoading'))}</div>`;
       }
 
-      this._termometreAbort = new AbortController();
+      if (!this._termometreReq) this._termometreReq = new window.TransitRequest();
       if (termometreContainer) termometreContainer.setAttribute('aria-busy', 'true');
       try {
-        const rawRes = await fetch(`/api/analytics/termometre?hours=${hours}`, { signal: this._termometreAbort.signal });
-        const res = await rawRes.json();
+        const res = await this._termometreReq.json(`/api/analytics/termometre?hours=${hours}`);
         if (reqSeq !== this._termometreSeq) return;
-        if (rawRes.ok !== false && res && res.success === true && res.termometre) {
+        if (res && res.success === true && res.termometre) {
           this._setBoundedCache(this._termometreCache, cacheKey, { data: res.termometre, timestamp: Date.now() });
           this.termometreData = res.termometre;
           this._termometreHours = hours;

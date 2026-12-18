@@ -8,7 +8,7 @@
   setupAutocomplete(inputElem, dropdownElem) {
     if (!inputElem || !dropdownElem) return null;
     let debounceTimer = null;
-    let abortController = null;
+    const searchReq = new window.TransitRequest();
 
     const selectItem = (item) => {
       if (!item || !item.dataset.stopName) return;
@@ -55,8 +55,7 @@
 
     inputElem.addEventListener('input', () => {
       clearTimeout(debounceTimer);
-      if (abortController) abortController.abort();
-      abortController = null;
+      searchReq.cancel();
       delete inputElem.dataset.stopId;
       delete inputElem.dataset.direction;
       delete inputElem.dataset.lat;
@@ -69,11 +68,8 @@
       }
 
       debounceTimer = setTimeout(async () => {
-        abortController = new AbortController();
         try {
-          const res = await fetch(`/api/search/stops?q=${encodeURIComponent(query)}`, { signal: abortController.signal });
-          if (!res.ok) return;
-          const data = await res.json();
+          const data = await searchReq.json(`/api/search/stops?q=${encodeURIComponent(query)}`);
           if (inputElem.value.trim() !== query) return;
           const stops = Array.isArray(data.stops) ? data.stops.slice(0, 6) : [];
           const streets = Array.isArray(data.streets) ? data.streets.slice(0, 4) : [];
@@ -219,9 +215,9 @@
     }
 
     try {
-      const res = await fetch(`/api/stops/nearby?lat=${lat}&lon=${lon}&radius=150&departures=false&limit=1`);
-      if (res.ok && input.dataset.lat === String(lat) && input.dataset.lon === String(lon)) {
-        const data = await res.json();
+      if (!this._mapPickNearbyReq) this._mapPickNearbyReq = new window.TransitRequest();
+      const data = await this._mapPickNearbyReq.json(`/api/stops/nearby?lat=${lat}&lon=${lon}&radius=150&departures=false&limit=1`);
+      if (input.dataset.lat === String(lat) && input.dataset.lon === String(lon)) {
         const stops = data.data?.stops || data.stops || [];
         if (Array.isArray(stops) && stops.length > 0 && stops[0].name) {
           input.value = stops[0].name;
@@ -297,19 +293,15 @@
             originInput.dataset.lon = String(lon);
           }
           const prevOriginVal = originInput ? originInput.value : '';
-          this._gpsAbortController?.abort();
-          this._gpsAbortController = new AbortController();
-          const res = await fetch(`/api/stops/nearby?lat=${lat}&lon=${lon}&departures=false&limit=1`, { signal: this._gpsAbortController.signal });
-          if (res.ok) {
-            const data = await res.json();
-            const stops = data.data?.stops || data.stops || [];
-            if (Array.isArray(stops) && stops.length > 0) {
-              const nearest = stops[0];
-              if (originInput && originInput.value === prevOriginVal) {
-                originInput.value = nearest.name;
-                originInput.dataset.stopId = nearest.id;
-                this.clearFieldError('page-planner-origin', 'page-planner-origin-error');
-              }
+          if (!this._gpsReq) this._gpsReq = new window.TransitRequest();
+          const data = await this._gpsReq.json(`/api/stops/nearby?lat=${lat}&lon=${lon}&departures=false&limit=1`);
+          const stops = data.data?.stops || data.stops || [];
+          if (Array.isArray(stops) && stops.length > 0) {
+            const nearest = stops[0];
+            if (originInput && originInput.value === prevOriginVal) {
+              originInput.value = nearest.name;
+              originInput.dataset.stopId = nearest.id;
+              this.clearFieldError('page-planner-origin', 'page-planner-origin-error');
             }
           }
         } catch {}

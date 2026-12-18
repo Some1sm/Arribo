@@ -86,9 +86,10 @@
       let data = this.gpsGapPassCache.get(key);
       if (!data) {
         try {
-          const res = await fetch(`/api/analytics/gps-gaps/passes?days=${encodeURIComponent(this.gpsGapDays)}&ids=${encodeURIComponent(ids.join(','))}`).then(r => r.json());
+          const res = await (this._gpsGapPassReq = this._gpsGapPassReq || new window.TransitRequest()).json(`/api/analytics/gps-gaps/passes?days=${encodeURIComponent(this.gpsGapDays)}&ids=${encodeURIComponent(ids.join(','))}`);
           data = res && res.success ? res : null;
-        } catch {
+        } catch (err) {
+          if (err?.name === 'AbortError' || passSeq !== this._gpsGapPassSeq) return;
           data = null;
         }
         if (data) {
@@ -143,15 +144,14 @@
       let failed = false;
       if (ids.length) {
         try {
-          const res = await fetch(`/api/analytics/gps-gaps/paths?ids=${encodeURIComponent(ids.join(','))}`).then(r => r.json());
+          const res = await (this._gpsGapPathReqHandle = this._gpsGapPathReqHandle || new window.TransitRequest()).json(`/api/analytics/gps-gaps/paths?ids=${encodeURIComponent(ids.join(','))}`);
           failed = !(res && res.success);
           for (const p of (res && res.paths) || []) {
             this.gpsGapPathCache.set(p.id, p);
-            if (this.gpsGapPathCache.size > 200) {
-              this.gpsGapPathCache.delete(this.gpsGapPathCache.keys().next().value);
-            }
+            if (this.gpsGapPathCache.size > 200) this.gpsGapPathCache.delete(this.gpsGapPathCache.keys().next().value);
           }
-        } catch {
+        } catch (err) {
+          if (err?.name === 'AbortError' || token !== this._gpsGapPathReq) return;
           failed = true;
         }
       }
