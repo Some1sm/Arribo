@@ -320,6 +320,11 @@
   line-height: 1;
   border-radius: var(--radius-full);
 }
+.network-map-help-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
 .network-map-help-btn {
   position: relative;
   display: inline-flex;
@@ -344,9 +349,7 @@
   border-color: var(--c10-primary);
   color: var(--c10-primary);
 }
-.network-map-help-btn[data-tooltip]:hover::after,
-.network-map-help-btn[data-tooltip]:focus-visible::after {
-  content: attr(data-tooltip);
+.network-map-help-tooltip {
   position: absolute;
   top: calc(100% + 0.4rem);
   right: 0;
@@ -362,8 +365,19 @@
   line-height: 1.35;
   text-align: left;
   white-space: normal;
-  pointer-events: none;
+  pointer-events: auto;
   box-shadow: var(--shadow-md);
+}
+.network-map-help-tooltip[hidden] {
+  display: none;
+}
+.network-map-help-tooltip::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 0.55rem;
 }
 
 .netmap-route-leaflet-popup .leaflet-popup-content-wrapper {

@@ -566,6 +566,7 @@ function loadSandbox() {
     'landing-network-map-section',
     'network-map-bus-routes-toggle',
     'network-map-bus-routes-help',
+    'network-map-bus-routes-tooltip',
     'network-map-filter-wrap',
     'network-map-filter-btn',
     'network-map-filter-count',
@@ -585,6 +586,8 @@ function loadSandbox() {
   ]) {
     domElements.set(id, makeEl(id, setActive, onRemoveInput));
   }
+
+  domElements.get('network-map-bus-routes-tooltip').hidden = true;
 
   const wrapEl = domElements.get('network-map-filter-wrap');
   for (const childId of [
@@ -621,14 +624,30 @@ function loadSandbox() {
       docListeners.get(type).push(fn);
     },
     dispatchClick(ev = {}) {
+      const event = {
+        stopPropagation() { this.propagationStopped = true; },
+        preventDefault() { this.defaultPrevented = true; },
+        propagationStopped: false,
+        defaultPrevented: false,
+        ...ev
+      };
       for (const fn of docListeners.get('click') || []) {
-        fn({ stopPropagation() {}, preventDefault() {}, ...ev });
+        fn(event);
       }
+      return event;
     },
     dispatchKeydown(ev = {}) {
+      const event = {
+        stopPropagation() { this.propagationStopped = true; },
+        preventDefault() { this.defaultPrevented = true; },
+        propagationStopped: false,
+        defaultPrevented: false,
+        ...ev
+      };
       for (const fn of docListeners.get('keydown') || []) {
-        fn({ stopPropagation() {}, preventDefault() {}, ...ev });
+        fn(event);
       }
+      return event;
     },
     createElement: (tag) => makeEl(tag, setActive)
   };
@@ -793,7 +812,7 @@ function runTests() {
   console.log('🧪 Testing NetworkMap filters, zoom/bounds route gating, and filter persistence...');
 
   const env = loadSandbox();
-  const { NetworkMap, TransitApp, TransitCookies, domElements, cookies, localStorageMock } = env;
+  const { NetworkMap, TransitApp, TransitCookies, TransitUtils, domElements, documentMock, cookies, localStorageMock } = env;
 
   // 1. setLineFilter, isLineVisible, isRailLineVisible, and applyLineVisibility across all filter kinds
   {
@@ -1098,6 +1117,7 @@ function runTests() {
 
     const busBtn = domElements.get('network-map-bus-routes-toggle');
     const helpBtn = domElements.get('network-map-bus-routes-help');
+    const helpTooltip = domElements.get('network-map-bus-routes-tooltip');
     const filterBtn = domElements.get('network-map-filter-btn');
     const countEl = domElements.get('network-map-filter-count');
     const resetBtn = domElements.get('network-map-filter-reset');
@@ -1111,6 +1131,70 @@ function runTests() {
     assert.equal(busBtn.getAttribute('aria-pressed'), 'false');
     assert.equal(busBtn.classList.contains('active'), false);
     assert.equal(helpBtn.getAttribute('aria-label'), 'netMap.busRoutesHelp');
+    assert.equal(helpBtn.hasAttribute('data-tooltip'), false, 'removes legacy data-tooltip attribute');
+    assert.equal(helpTooltip.textContent, 'netMap.busRoutesHelp', 'syncs DOM tooltip text');
+    assert.equal(helpTooltip.hidden, true, 'DOM tooltip starts hidden');
+
+    // Hover opens tooltip, moving pointer onto tooltip keeps it open, leaving both closes it
+    helpBtn.dispatchEvent('mouseenter');
+    assert.equal(helpTooltip.hidden, false, 'mouseenter on help button opens tooltip');
+    assert.equal(TransitUtils.OverlayCoordinator.hasOpen(), true, 'open tooltip registers with OverlayCoordinator');
+
+    // Repeated renderNetworkTrainToggle (e.g. 30s feed refresh) keeps open tooltip visible without rebinding
+    app.renderNetworkTrainToggle();
+    assert.equal(helpTooltip.hidden, false, 'refresh does not hide an open tooltip');
+    assert.equal(helpBtn.dataset.bound, '1', 'help tooltip listeners are bound once');
+
+    helpBtn.dispatchEvent('mouseleave', { relatedTarget: helpTooltip });
+    helpTooltip.dispatchEvent('mouseenter');
+    assert.equal(helpTooltip.hidden, false, 'moving pointer onto tooltip keeps it visible');
+
+    helpTooltip.dispatchEvent('mouseleave', { relatedTarget: documentMock.body });
+    assert.equal(helpTooltip.hidden, true, 'leaving both button and tooltip closes it');
+    assert.equal(TransitUtils.OverlayCoordinator.hasOpen(), false, 'closed tooltip clears OverlayCoordinator state');
+
+    // Focus opens tooltip; Escape dismisses it with defaultPrevented without blurring helpBtn
+    helpBtn.focus();
+    helpBtn.dispatchEvent('focus');
+    assert.equal(helpTooltip.hidden, false, 'focus opens tooltip');
+    assert.equal(documentMock.activeElement, helpBtn);
+
+    const escEv = documentMock.dispatchKeydown({ key: 'Escape' });
+    assert.equal(escEv.defaultPrevented, true, 'Escape calls preventDefault while tooltip is open');
+    assert.equal(helpTooltip.hidden, true, 'Escape hides tooltip');
+    assert.equal(documentMock.activeElement, helpBtn, 'Escape keeps keyboard focus on help button');
+
+    // Hover reopen is suppressed after Escape while pointer remains on button until pointer leaves
+    documentMock.body.focus();
+    helpBtn.dispatchEvent('mouseenter');
+    assert.equal(helpTooltip.hidden, false, 'mouseenter opens tooltip');
+    const escHoverEv = documentMock.dispatchKeydown({ key: 'Escape' });
+    assert.equal(escHoverEv.defaultPrevented, true, 'Escape prevents default when hovered');
+    assert.equal(helpTooltip.hidden, true, 'Escape hides hovered tooltip');
+    helpBtn.dispatchEvent('mouseenter');
+    assert.equal(helpTooltip.hidden, true, 'hover reopen is suppressed until pointer leaves button');
+    helpBtn.dispatchEvent('mouseleave', { relatedTarget: documentMock.body });
+    helpBtn.dispatchEvent('mouseenter');
+    assert.equal(helpTooltip.hidden, false, 'hover reopens tooltip after pointer leaves and re-enters');
+    helpBtn.dispatchEvent('mouseleave', { relatedTarget: documentMock.body });
+    assert.equal(helpTooltip.hidden, true);
+
+    // Click opens tooltip; outside click closes it; blur closes it; OverlayCoordinator.dismissAll closes it
+    const btnClickEv = helpBtn.dispatchClick();
+    assert.equal(btnClickEv.propagationStopped, true, 'help button click stops propagation');
+    assert.equal(helpTooltip.hidden, false, 'click opens tooltip');
+    documentMock.dispatchClick({ target: documentMock.body });
+    assert.equal(helpTooltip.hidden, true, 'outside click closes tooltip');
+
+    helpBtn.dispatchEvent('focus');
+    assert.equal(helpTooltip.hidden, false);
+    helpBtn.dispatchEvent('blur', { relatedTarget: documentMock.body });
+    assert.equal(helpTooltip.hidden, true, 'blur closes tooltip');
+
+    helpBtn.dispatchEvent('focus');
+    assert.equal(helpTooltip.hidden, false);
+    TransitUtils.OverlayCoordinator.dismissAll('other-overlay');
+    assert.equal(helpTooltip.hidden, true, 'OverlayCoordinator.dismissAll hides open tooltip');
 
     // Clicking bus routes toggle flips allBusRoutesShown and updates button state
     busBtn.dispatchClick();

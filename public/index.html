@@ -277,7 +277,10 @@
           <div class="network-map-header-tools">
             <span class="network-map-bus-routes-wrap">
               <button type="button" class="btn btn-ghost btn-sm" id="network-map-bus-routes-toggle" aria-pressed="false" data-i18n="netMap.showBusRoutes">Mostra rutes de bus</button>
-              <button type="button" class="network-map-help-btn" id="network-map-bus-routes-help" data-i18n-aria-label="netMap.busRoutesHelp" aria-label="La majoria de rutes d'autobús s'amaguen quan el mapa està allunyat per optimitzar el rendiment. Activa-ho o apropa el zoom per veure-les." data-tooltip="La majoria de rutes d'autobús s'amaguen quan el mapa està allunyat per optimitzar el rendiment. Activa-ho o apropa el zoom per veure-les.">?</button>
+              <span class="network-map-help-wrap" id="network-map-bus-routes-help-wrap">
+                <button type="button" class="network-map-help-btn" id="network-map-bus-routes-help" data-i18n-aria-label="netMap.busRoutesHelp" aria-label="La majoria de rutes d'autobús s'amaguen quan el mapa està allunyat per optimitzar el rendiment. Activa-ho o apropa el zoom per veure-les." aria-describedby="network-map-bus-routes-tooltip">?</button>
+                <span class="network-map-help-tooltip" id="network-map-bus-routes-tooltip" role="tooltip" hidden data-i18n="netMap.busRoutesHelp">La majoria de rutes d'autobús s'amaguen quan el mapa està allunyat per optimitzar el rendiment. Activa-ho o apropa el zoom per veure-les.</span>
+              </span>
             </span>
             <div class="network-map-filter-wrap" id="network-map-filter-wrap">
               <button type="button" class="btn btn-ghost btn-sm network-map-filter-btn" id="network-map-filter-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="network-map-filter-menu">

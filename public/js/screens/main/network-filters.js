@@ -281,7 +281,7 @@
       const tip = window.TransitUtils.t('netMap.busRoutesHelp');
       helpBtn.removeAttribute('title');
       helpBtn.setAttribute('aria-label', tip);
-      helpBtn.setAttribute('data-tooltip', tip);
+      window.TransitUtils?.bindAccessibleTooltip?.(helpBtn, document.getElementById('network-map-bus-routes-tooltip'), 'network-map-bus-routes-help', tip);
     }
   },
 
