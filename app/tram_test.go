@@ -590,7 +590,7 @@ func TestTramVehiclesFromFeedGuardsAndFallbacks(t *testing.T) {
 		}{
 			{"zero_timestamp_uses_now", 0, now.Unix()},
 			{"future_skew_over_300s_clamps_to_now", uint64(now.Unix() + 600), now.Unix()},
-			{"past_skew_over_300s_clamps_to_now", uint64(now.Unix() - 600), now.Unix()},
+			{"past_skew_over_300s_preserved", uint64(now.Unix() - 600), now.Unix() - 600},
 			{"within_300s_keeps_feed_timestamp", uint64(now.Unix() - 120), now.Unix() - 120},
 		}
 		for _, tcCase := range cases {

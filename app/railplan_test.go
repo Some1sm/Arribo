@@ -661,7 +661,10 @@ func TestApplyLiveRailDelays(t *testing.T) {
 	t.Run("canceled_valid_oob_and_non_running", func(t *testing.T) {
 		p := &rtPoller{src: rtSource{AgencyID: "fgc", Mode: "rail"}}
 		p.snap.Store(&rtSnapshot{
-			AgencyID: "fgc",
+			AgencyID:       "fgc",
+			FeedTimestamp:  uint64(baseNow),
+			FetchedAt:      time.Unix(baseNow, 0),
+			TripsFetchedAt: time.Unix(baseNow, 0),
 			Vehicles: []rtVehicle{
 				{TripID: "t_delayed"},
 				{TripID: "t_early_min"},
@@ -742,7 +745,9 @@ func TestApplyLiveRailDelays(t *testing.T) {
 	t.Run("amb_trip_vehicles_matched_and_non_running_preserved", func(t *testing.T) {
 		pAMB := &rtPoller{src: rtSource{AgencyID: ambAgencyID, Mode: "bus"}}
 		pAMB.snap.Store(&rtSnapshot{
-			AgencyID: ambAgencyID,
+			AgencyID:       ambAgencyID,
+			FetchedAt:      time.Unix(baseNow, 0),
+			TripsFetchedAt: time.Unix(baseNow, 0),
 			TripVehicles: map[string]string{
 				"amb_running": "4102",
 				"":            "ignored_empty_trip",
@@ -754,8 +759,11 @@ func TestApplyLiveRailDelays(t *testing.T) {
 		})
 		pFGC := &rtPoller{src: rtSource{AgencyID: "fgc", Mode: "rail"}}
 		pFGC.snap.Store(&rtSnapshot{
-			AgencyID: "fgc",
-			Vehicles: []rtVehicle{{TripID: "fgc_running"}},
+			AgencyID:       "fgc",
+			FeedTimestamp:  uint64(baseNow),
+			FetchedAt:      time.Unix(baseNow, 0),
+			TripsFetchedAt: time.Unix(baseNow, 0),
+			Vehicles:       []rtVehicle{{TripID: "fgc_running"}},
 			TripDelays: map[string]int32{
 				"fgc_running":     180,
 				"fgc_not_running": 300,
@@ -796,9 +804,12 @@ func TestApplyLiveRailDelays(t *testing.T) {
 	t.Run("per_leg_live_window_gates_cancellations_and_delays", func(t *testing.T) {
 		p := &rtPoller{src: rtSource{AgencyID: "fgc", Mode: "rail"}}
 		p.snap.Store(&rtSnapshot{
-			AgencyID: "fgc",
-			Vehicles: []rtVehicle{{TripID: "t_delayed"}},
-			Canceled: map[string]bool{"t_canceled": true},
+			AgencyID:       "fgc",
+			FeedTimestamp:  uint64(baseNow),
+			FetchedAt:      time.Unix(baseNow, 0),
+			TripsFetchedAt: time.Unix(baseNow, 0),
+			Vehicles:       []rtVehicle{{TripID: "t_delayed"}},
+			Canceled:       map[string]bool{"t_canceled": true},
 			TripDelays: map[string]int32{
 				"t_delayed": 300,
 			},
@@ -1852,9 +1863,11 @@ func TestRailPlanOpAMBTripVehiclesLiveDelay(t *testing.T) {
 
 	p := &rtPoller{src: rtSource{AgencyID: ambAgencyID, Mode: "bus"}}
 	p.snap.Store(&rtSnapshot{
-		AgencyID:     ambAgencyID,
-		TripVehicles: map[string]string{"amb_t1": "BUS-42"},
-		TripDelays:   map[string]int32{"amb_t1": 300}, // +5 min
+		AgencyID:       ambAgencyID,
+		FetchedAt:      time.Unix(now, 0),
+		TripsFetchedAt: time.Unix(now, 0),
+		TripVehicles:   map[string]string{"amb_t1": "BUS-42"},
+		TripDelays:     map[string]int32{"amb_t1": 300}, // +5 min
 	})
 	pollers := []*rtPoller{p}
 	prev := rtLivePollers.Swap(&pollers)
@@ -3322,9 +3335,12 @@ func TestRailPlanOp_LiveDelayLookback(t *testing.T) {
 
 		p := &rtPoller{src: rtSource{AgencyID: "fgc", Mode: "rail"}}
 		p.snap.Store(&rtSnapshot{
-			AgencyID:   "fgc",
-			Vehicles:   []rtVehicle{{TripID: "t_past_delayed"}},
-			TripDelays: map[string]int32{"t_past_delayed": 45 * 60},
+			AgencyID:       "fgc",
+			FeedTimestamp:  uint64(railPlanNow()),
+			FetchedAt:      time.Unix(railPlanNow(), 0),
+			TripsFetchedAt: time.Unix(railPlanNow(), 0),
+			Vehicles:       []rtVehicle{{TripID: "t_past_delayed"}},
+			TripDelays:     map[string]int32{"t_past_delayed": 45 * 60},
 		})
 		pollers := []*rtPoller{p}
 		prev := rtLivePollers.Swap(&pollers)
@@ -3391,9 +3407,12 @@ func TestRailPlanOp_LiveDelayLookback(t *testing.T) {
 
 		p := &rtPoller{src: rtSource{AgencyID: "fgc", Mode: "rail"}}
 		p.snap.Store(&rtSnapshot{
-			AgencyID:   "fgc",
-			Vehicles:   []rtVehicle{{TripID: "t_leg2_delayed"}},
-			TripDelays: map[string]int32{"t_leg2_delayed": 45 * 60},
+			AgencyID:       "fgc",
+			FeedTimestamp:  uint64(railPlanNow()),
+			FetchedAt:      time.Unix(railPlanNow(), 0),
+			TripsFetchedAt: time.Unix(railPlanNow(), 0),
+			Vehicles:       []rtVehicle{{TripID: "t_leg2_delayed"}},
+			TripDelays:     map[string]int32{"t_leg2_delayed": 45 * 60},
 		})
 		pollers := []*rtPoller{p}
 		prev := rtLivePollers.Swap(&pollers)
@@ -3479,9 +3498,12 @@ func TestRailPlanOp_LiveDelayLookback(t *testing.T) {
 
 		p := &rtPoller{src: rtSource{AgencyID: ambAgencyID, Mode: "bus"}}
 		p.snap.Store(&rtSnapshot{
-			AgencyID:   ambAgencyID,
-			Vehicles:   []rtVehicle{{TripID: "t_b1_delayed"}},
-			TripDelays: map[string]int32{"t_b1_delayed": 40 * 60},
+			AgencyID:       ambAgencyID,
+			FeedTimestamp:  uint64(railPlanNow()),
+			FetchedAt:      time.Unix(railPlanNow(), 0),
+			TripsFetchedAt: time.Unix(railPlanNow(), 0),
+			Vehicles:       []rtVehicle{{TripID: "t_b1_delayed"}},
+			TripDelays:     map[string]int32{"t_b1_delayed": 40 * 60},
 		})
 		pollers := []*rtPoller{p}
 		prev := rtLivePollers.Swap(&pollers)
@@ -3533,9 +3555,12 @@ func TestRailPlanOp_LiveDelayLookback(t *testing.T) {
 
 		p := &rtPoller{src: rtSource{AgencyID: "fgc", Mode: "rail"}}
 		p.snap.Store(&rtSnapshot{
-			AgencyID:   "fgc",
-			Vehicles:   []rtVehicle{{TripID: "t_past_delayed"}},
-			TripDelays: map[string]int32{"t_past_delayed": 45 * 60},
+			AgencyID:       "fgc",
+			FeedTimestamp:  uint64(railPlanNow()),
+			FetchedAt:      time.Unix(railPlanNow(), 0),
+			TripsFetchedAt: time.Unix(railPlanNow(), 0),
+			Vehicles:       []rtVehicle{{TripID: "t_past_delayed"}},
+			TripDelays:     map[string]int32{"t_past_delayed": 45 * 60},
 		})
 		pollers := []*rtPoller{p}
 		prev := rtLivePollers.Swap(&pollers)
@@ -3806,7 +3831,7 @@ func TestRailEndsForAndRailPlanOpDeterminismAtCutoff(t *testing.T) {
 		gironaAgencyID,
 		emtTarragonaAgencyID,
 		reusAgencyID,
-		movVallesAgencyID,
+		movSarfaAgencyID,
 		gencatBusAgencyID,
 		"tus_sabadell",
 		"tmesa_terrassa",

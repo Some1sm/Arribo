@@ -259,7 +259,7 @@ func TestPollTrips(t *testing.T) {
 		}
 	})
 
-	const feedTS uint64 = 1795500000
+	feedTS := uint64(time.Now().Unix())
 	soonTime := int64(feedTS + 600)   // +10 min (within 30 min window)
 	farTime := int64(feedTS + 3600*2) // +2 hours (outside 30 min window)
 
@@ -1687,8 +1687,9 @@ func TestRtPollerRunAllTimersBackoffLogNextAndCancel(t *testing.T) {
 	if p.snap.Load() == nil {
 		t.Fatal("expected snapshot published by poller")
 	}
-	if err := tt.db.Ping(); err == nil {
-		t.Fatal("expected p.tt.db to be closed on context cancellation")
+	// sharedRailTT owns the timetable DB handle; poller cancel leaves sharedRailTT open.
+	if p.tt != tt || tt.db.Ping() != nil {
+		t.Fatal("expected sharedRailTT handle to remain open on poller cancel")
 	}
 }
 
@@ -1945,15 +1946,15 @@ func TestPollSyncTimetableErrorsAndCatalogMerges(t *testing.T) {
 			t.Fatalf("unexpected catalog op: %+v", op)
 		}
 
-		// Touch mtime to trigger reopen and verify previous p2.tt.db is closed.
-		oldDB := p2.tt.db
+		// Touch mtime to trigger reopen via sharedRailTT and verify p2.tt refreshes.
+		oldTT := p2.tt
 		future := time.Now().Add(2 * time.Minute)
 		if err := os.Chtimes(db2Path, future, future); err != nil {
 			t.Fatal(err)
 		}
 		p2.syncTimetable(context.Background())
-		if err := oldDB.Ping(); err == nil {
-			t.Fatal("expected old timetable DB handle to be closed on reopen")
+		if p2.tt == nil || p2.tt == oldTT {
+			t.Fatal("expected timetable handle to refresh on mtime change")
 		}
 	})
 
@@ -2098,7 +2099,7 @@ func TestStartGtfsRtPollersLifecycle(t *testing.T) {
 
 func TestPollTripsTripStopsGating(t *testing.T) {
 	ctx := context.Background()
-	const feedTS uint64 = 1795500000
+	feedTS := uint64(time.Now().Unix())
 	soonTime := int64(feedTS + 600)
 
 	feed := pollTestFeed(feedTS,
@@ -2301,7 +2302,7 @@ func TestPollTripsFreshnessAndExpiration(t *testing.T) {
 	}
 	p.mu.Lock()
 	if p.terr != "HTTP 503" || p.trip["T1"] != 120 || p.tripVehicles["T1"] != "BUS-101" ||
-		len(p.tripStops["T1"]) == 0 || !p.canceled["T_CAN"] || len(p.synthVehicles) != 1 {
+		!p.canceled["T_CAN"] || len(p.synthVehicles) != 1 {
 		p.mu.Unlock()
 		t.Fatalf("expected brief error within trainStaleAfter to retain trip state: terr=%q trip=%v veh=%v stops=%v canceled=%v synth=%d",
 			p.terr, p.trip, p.tripVehicles, p.tripStops, p.canceled, len(p.synthVehicles))

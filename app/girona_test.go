@@ -24,6 +24,11 @@ func resetGironaCachesForTest() {
 	gironaLineCache.mu.Lock()
 	gironaLineCache.entries = map[string]gironaLineCacheEntry{}
 	gironaLineCache.mu.Unlock()
+	gironaCatalog.mu.Lock()
+	gironaCatalog.lines = map[string]*gironaAppBusLineCatalog{}
+	gironaCatalog.loaded = false
+	gironaCatalog.loadedPath = ""
+	gironaCatalog.mu.Unlock()
 }
 
 func TestGironaLineNumberAndHTMLParser(t *testing.T) {
@@ -1183,6 +1188,7 @@ func TestGironaInvertedLiveDeparturesAndTeisaStopFallback(t *testing.T) {
 	t.Setenv("ARRIBO_GIRONA", "1")
 	t.Setenv("DATA_DIR", t.TempDir())
 	resetGironaCachesForTest()
+	t.Cleanup(resetGironaCachesForTest)
 
 	// Seed app_index.php catalogs for L1 (inverted TMG) and L3 (inverted TEISA L0968).
 	gironaCatalog.mu.Lock()
@@ -1349,6 +1355,7 @@ func TestGironaBusLineBusesPreFilterSamplingAndWeekendExclusion(t *testing.T) {
 	t.Setenv("ARRIBO_GIRONA", "1")
 	t.Setenv("DATA_DIR", t.TempDir())
 	resetGironaCachesForTest()
+	t.Cleanup(resetGironaCachesForTest)
 
 	gironaCatalog.mu.Lock()
 	gironaCatalog.lines["6"] = &gironaAppBusLineCatalog{

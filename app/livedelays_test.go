@@ -1073,8 +1073,9 @@ func TestLiveDelaysSaveAllocationBudgetAndRoundTrip(t *testing.T) {
 		}
 		totalSamples += len(gotBkt.samples)
 	}
-	if totalSamples != 10*liveDelayMaxPerAgency {
-		t.Fatalf("expected %d total samples reloaded, got %d", 10*liveDelayMaxPerAgency, totalSamples)
+	wantTotal := len(liveDelayOperators()) * liveDelayMaxPerAgency
+	if totalSamples != wantTotal {
+		t.Fatalf("expected %d total samples reloaded, got %d", wantTotal, totalSamples)
 	}
 }
 

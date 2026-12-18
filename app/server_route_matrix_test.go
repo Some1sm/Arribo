@@ -743,7 +743,7 @@ func buildServeHTTPRouteContracts() []serveHTTPRouteContract {
 					t.Fatalf("GET /api/analytics/journalism status = %d, want 200: %s", rec.Code, rec.Body.String())
 				}
 				o := decodeObj(t, rec.Body.Bytes())
-				if o.Get("success") != true || o.ObjAt("summary") == nil || o.ObjAt("report") == nil {
+				if o.Get("success") != true || o.ObjAt("report") == nil || o.ObjAt("report").ObjAt("summary") == nil {
 					t.Errorf("GET /api/analytics/journalism schema mismatch: %s", rec.Body.String())
 				}
 

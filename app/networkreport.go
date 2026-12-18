@@ -337,7 +337,7 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 				} else {
 					// Divergent cursors: scan boundary and tail separately per rollup watermark.
 					lineBoundaryArgs := append(append([]any{}, opIDs...), cutoff, hourBoundaryEnd, lastID)
-					err = r.each(`SELECT agency_id, line_code, stop_name, delay_mins, last_ts
+					err = r.each(`SELECT agency_id, line_code, delay_mins, last_ts
 					  FROM stop_visits
 					  WHERE agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND last_ts < ? AND id <= ? AND `+validDelaySQL,
 						lineBoundaryArgs,
@@ -348,7 +348,7 @@ func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched
 					if maxID > lastID {
 						lineTailArgs := append([]any{lastID}, opIDs...)
 						lineTailArgs = append(lineTailArgs, cutoff)
-						err = r.each(`SELECT agency_id, line_code, stop_name, delay_mins, last_ts
+						err = r.each(`SELECT agency_id, line_code, delay_mins, last_ts
 						  FROM stop_visits
 						  WHERE id > ? AND +agency_id IN (`+inPlaceholders+`) AND last_ts >= ? AND `+validDelaySQL,
 							lineTailArgs,
