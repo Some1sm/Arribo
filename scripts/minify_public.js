@@ -5,18 +5,21 @@
  *
  * Minifies a COPY of public/ in place:
  *  - Parses each HTML page's ordered local `/js/...` `<script defer>` tags,
- *    concatenates them in declaration order, minifies with esbuild into
- *    `<dir>/js/bundles/<page>.bundle.js`, validates syntax with `new vm.Script`,
- *    and rewrites the HTML page to load that single local bundle (preserving
+ *    extracts shared classic chunks (`js/bundles/common.bundle.js` for scripts
+ *    shared by all pages and `js/bundles/feature-map.bundle.js` for scripts
+ *    shared by `index.html` and `plan.html`), concatenates remaining page
+ *    scripts into `<dir>/js/bundles/<page>.bundle.js`, minifies with esbuild,
+ *    validates syntax with `new vm.Script`, and rewrites each HTML page to load
+ *    its ordered shared chunks followed by its slim page bundle (preserving
  *    external `<script>` tags such as Leaflet).
- *  - Minifies and keeps on-demand locale files (`/js/i18n/es.js`, `/js/i18n/en.js`)
+ *  - Minifies and keeps on-demand locale files (`/js/i18n/<ns>/{es,en}.js`)
  *    for `WARM_LOCALE` and removes superseded individual JS source files.
  *  - Bundles top-level `<dir>/css/*.css` entrypoints via css_bundle.js, minifies
  *    them with esbuild, and removes CSS module subdirectories.
  *  - Rewrites `<dir>/sw.js` so `STATIC_SHELL_ASSETS` precaches the emitted core
- *    shell + `index.bundle.js` atomically, while `OPTIONAL_SHELL_ASSETS` warms
- *    secondary page bundles with `Promise.allSettled` so transient fetch errors
- *    cannot abort installation.
+ *    shell + `common.bundle.js`, `feature-map.bundle.js`, and `index.bundle.js`
+ *    atomically, while `OPTIONAL_SHELL_ASSETS` warms secondary page bundles
+ *    with `Promise.allSettled` so transient fetch errors cannot abort install.
  *
  * The repository's own public/ directory is refused, so the readable sources
  * are never overwritten. Used by the Dockerfile asset stage.
@@ -108,12 +111,15 @@ function parseLocalScripts(html) {
   return matches;
 }
 
-function rewriteHtmlScripts(html, matches, bundleSrc) {
+function rewriteHtmlScripts(html, bundleSrcs) {
   let index = 0;
-  return html.replace(LOCAL_DEFER_SCRIPT_RE, (fullMatch, indent, _urlPath, _query, newline) => {
+  return html.replace(LOCAL_DEFER_SCRIPT_RE, (_fullMatch, indent, _urlPath, _query, newline) => {
     const current = index++;
     if (current === 0) {
-      return `${indent}<script defer src="${bundleSrc}"></script>${newline || ''}`;
+      const nl = newline || '\n';
+      return bundleSrcs
+        .map((src, i) => `${indent}<script defer src="${src}"></script>${i < bundleSrcs.length - 1 ? nl : (newline || '')}`)
+        .join('');
     }
     return '';
   });
@@ -130,47 +136,139 @@ function transformAndValidateJs(source, filename) {
   return code;
 }
 
+function assertConsistentOrder(pages, scriptList, chunkName) {
+  if (scriptList.length <= 1) return;
+  const targetSet = new Set(scriptList);
+  for (const p of pages) {
+    const pageOrder = p.matches.map((m) => m.urlPath).filter((u) => targetSet.has(u));
+    if (pageOrder.length !== scriptList.length) continue;
+    for (let i = 0; i < scriptList.length; i++) {
+      if (pageOrder[i] !== scriptList[i]) {
+        throw new Error(
+          `inconsistent script order for ${chunkName} chunk in ${p.page}.html: ` +
+          `expected ${scriptList[i]} at position ${i}, found ${pageOrder[i]}`
+        );
+      }
+    }
+  }
+}
+
+function emitBundle(root, bundlesDir, name, urlPaths) {
+  const sourceFiles = urlPaths.map((urlPath) => resolveLocalScriptPath(root, urlPath));
+  const combined = sourceFiles.map((file) => fs.readFileSync(file, 'utf8')).join('\n;\n');
+
+  fs.mkdirSync(bundlesDir, { recursive: true });
+  const bundleRel = path.posix.join('js', 'bundles', `${name}.bundle.js`);
+  const bundlePath = path.join(root, ...bundleRel.split('/'));
+  const code = transformAndValidateJs(combined, bundlePath);
+  fs.writeFileSync(bundlePath, code);
+
+  return {
+    name,
+    bundlePath,
+    bundleRel,
+    bundleUrlPath: `/${bundleRel}`,
+    scripts: [...urlPaths],
+    scriptCount: urlPaths.length,
+    bytesBefore: Buffer.byteLength(combined),
+    bytesAfter: Buffer.byteLength(code)
+  };
+}
+
 function buildPageBundles(root) {
   const htmlFiles = listHtmlPages(root);
   const bundlesDir = path.join(root, 'js', 'bundles');
-  const bundles = [];
-  let bytesBefore = 0;
-  let bytesAfter = 0;
+  const pages = [];
 
   for (const htmlFile of htmlFiles) {
     const html = fs.readFileSync(htmlFile, 'utf8');
     const matches = parseLocalScripts(html);
     if (matches.length === 0) continue;
-
-    const page = path.basename(htmlFile, '.html');
-    const query = matches.find((m) => m.query)?.query || '';
-    const sourceFiles = matches.map((m) => resolveLocalScriptPath(root, m.urlPath));
-    const combined = sourceFiles.map((file) => fs.readFileSync(file, 'utf8')).join('\n;\n');
-
-    fs.mkdirSync(bundlesDir, { recursive: true });
-    const bundleRel = path.posix.join('js', 'bundles', `${page}.bundle.js`);
-    const bundlePath = path.join(root, ...bundleRel.split('/'));
-    const code = transformAndValidateJs(combined, bundlePath);
-    fs.writeFileSync(bundlePath, code);
-
-    const bundleUrlPath = `/${bundleRel}`;
-    const rewrittenHtml = rewriteHtmlScripts(html, matches, `${bundleUrlPath}${query}`);
-    fs.writeFileSync(htmlFile, rewrittenHtml);
-
-    const before = Buffer.byteLength(combined);
-    const after = Buffer.byteLength(code);
-    bytesBefore += before;
-    bytesAfter += after;
-
-    bundles.push({
-      page,
+    pages.push({
+      page: path.basename(htmlFile, '.html'),
       htmlFile,
-      bundlePath,
-      bundleRel,
-      bundleUrlPath,
-      query,
-      scriptCount: matches.length
+      html,
+      matches,
+      urlSet: new Set(matches.map((m) => m.urlPath)),
+      query: matches.find((m) => m.query)?.query || ''
     });
+  }
+
+  if (pages.length === 0) {
+    return { bundles: [], bytesBefore: 0, bytesAfter: 0 };
+  }
+
+  const bundles = [];
+  let bytesBefore = 0;
+  let bytesAfter = 0;
+
+  // 1. Detect scripts shared by all HTML pages -> common.bundle.js
+  const commonScripts = pages.length > 1
+    ? pages[0].matches
+      .map((m) => m.urlPath)
+      .filter((urlPath) => pages.every((p) => p.urlSet.has(urlPath)))
+    : [];
+  const commonSet = new Set(commonScripts);
+  let commonBundle = null;
+  if (commonScripts.length > 0) {
+    assertConsistentOrder(pages, commonScripts, 'common');
+    commonBundle = emitBundle(root, bundlesDir, 'common', commonScripts);
+    commonBundle.shared = true;
+    bundles.push(commonBundle);
+    bytesBefore += commonBundle.bytesBefore;
+    bytesAfter += commonBundle.bytesAfter;
+  }
+
+  // 2. Detect non-common scripts shared by index.html and plan.html -> feature-map.bundle.js
+  const indexPage = pages.find((p) => p.page === 'index');
+  const planPage = pages.find((p) => p.page === 'plan');
+  const featureMapScripts = indexPage && planPage
+    ? indexPage.matches
+      .map((m) => m.urlPath)
+      .filter((urlPath) => !commonSet.has(urlPath) && planPage.urlSet.has(urlPath))
+    : [];
+  const featureMapSet = new Set(featureMapScripts);
+  let featureMapBundle = null;
+  if (featureMapScripts.length > 0) {
+    assertConsistentOrder([indexPage, planPage], featureMapScripts, 'feature-map');
+    featureMapBundle = emitBundle(root, bundlesDir, 'feature-map', featureMapScripts);
+    featureMapBundle.shared = true;
+    bundles.push(featureMapBundle);
+    bytesBefore += featureMapBundle.bytesBefore;
+    bytesAfter += featureMapBundle.bytesAfter;
+  }
+
+  // 3. Emit slim per-page bundles and rewrite HTML script tags
+  for (const p of pages) {
+    const usesFeatureMap = Boolean(
+      featureMapBundle && featureMapScripts.every((urlPath) => p.urlSet.has(urlPath))
+    );
+    const remainingScripts = p.matches
+      .map((m) => m.urlPath)
+      .filter((urlPath) => !commonSet.has(urlPath) && (!usesFeatureMap || !featureMapSet.has(urlPath)));
+
+    const bundleSrcs = [];
+    if (commonBundle) {
+      bundleSrcs.push(`${commonBundle.bundleUrlPath}${p.query}`);
+    }
+    if (usesFeatureMap) {
+      bundleSrcs.push(`${featureMapBundle.bundleUrlPath}${p.query}`);
+    }
+
+    if (remainingScripts.length > 0) {
+      const pageBundle = emitBundle(root, bundlesDir, p.page, remainingScripts);
+      pageBundle.page = p.page;
+      pageBundle.htmlFile = p.htmlFile;
+      pageBundle.query = p.query;
+      pageBundle.shared = false;
+      bundles.push(pageBundle);
+      bytesBefore += pageBundle.bytesBefore;
+      bytesAfter += pageBundle.bytesAfter;
+      bundleSrcs.push(`${pageBundle.bundleUrlPath}${p.query}`);
+    }
+
+    const rewrittenHtml = rewriteHtmlScripts(p.html, bundleSrcs);
+    fs.writeFileSync(p.htmlFile, rewrittenHtml);
   }
 
   return { bundles, bytesBefore, bytesAfter };
@@ -240,14 +338,18 @@ function rewriteServiceWorker(root, bundles) {
     coreShell.push('  `/css/index.css?v=${VERSION}`');
   }
 
-  const indexBundle = bundles.find((b) => b.page === 'index');
-  if (indexBundle) {
-    coreShell.push(`  \`${indexBundle.bundleUrlPath}?v=\${VERSION}\``);
+  const coreBundleNames = ['common', 'feature-map', 'index'];
+  for (const name of coreBundleNames) {
+    const bundle = bundles.find((b) => b.name === name);
+    if (bundle) {
+      coreShell.push(`  \`${bundle.bundleUrlPath}?v=\${VERSION}\``);
+    }
   }
 
+  const coreSet = new Set(coreBundleNames);
   const optionalBundles = bundles
-    .filter((b) => b.page !== 'index')
-    .sort((a, b) => (a.page < b.page ? -1 : a.page > b.page ? 1 : 0))
+    .filter((b) => !coreSet.has(b.name))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     .map((b) => `  \`${b.bundleUrlPath}?v=\${VERSION}\``);
 
   const staticAssetsDecl = [
