@@ -135,8 +135,11 @@ func TestHHubConnectionsRadiusClampingAndExclude(t *testing.T) {
 			if res.status != 200 {
 				t.Fatalf("status = %d, want 200", res.status)
 			}
-			if cc := res.h.Get("Cache-Control"); cc != "public, max-age=60" {
-				t.Errorf("Cache-Control = %q, want public, max-age=60", cc)
+			if cc := res.h.Get("Cache-Control"); cc != "private, no-store" {
+				t.Errorf("Cache-Control = %q, want private, no-store", cc)
+			}
+			if etag := res.h.Get("ETag"); etag != "" {
+				t.Errorf("ETag = %q, want empty on no-store response", etag)
 			}
 			if payload["radiusMeters"] != tc.want {
 				t.Errorf("radiusMeters = %v, want %v", payload["radiusMeters"], tc.want)

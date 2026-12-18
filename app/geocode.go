@@ -26,7 +26,21 @@ const (
 	catGeocodeMaxWait        = 2 * time.Second         // Fail fast to local fallbacks when queue wait exceeds cap
 	catGeocodeMaxWaiters     = 2                       // Max queued waiters behind the active Nominatim slot
 	catGeocodeHandlerTimeout = 4 * time.Second         // Server-side timeout for /api/geocode
+	maxGeocodeQueryBytes     = 160                     // Max UTF-8 byte length forwarded to external geocoders
 )
+
+// truncateGeocodeQuery caps free-text geocoder queries at maxGeocodeQueryBytes
+// bytes without splitting a multi-byte UTF-8 rune.
+func truncateGeocodeQuery(q string) string {
+	if len(q) <= maxGeocodeQueryBytes {
+		return q
+	}
+	cut := maxGeocodeQueryBytes
+	for cut > 0 && !utf8.RuneStart(q[cut]) {
+		cut--
+	}
+	return q[:cut]
+}
 
 // Catalonia bounding box: west,north,east,south for Nominatim viewbox.
 const cataloniaViewbox = "0.15,42.87,3.35,40.52"
@@ -56,18 +70,13 @@ var (
 )
 
 func (s *Server) hGeocode(q *xreq, res *xres) error {
+	setNoStorePrivacyHeaders(res)
 	raw := strings.TrimSpace(jsString(qv(q, "q")))
 	if len(raw) < 2 {
 		res.json(O("success", true, "query", raw, "results", []any{}))
 		return nil
 	}
-	if len(raw) > 160 {
-		cut := 160
-		for cut > 0 && !utf8.RuneStart(raw[cut]) {
-			cut--
-		}
-		raw = raw[:cut]
-	}
+	raw = truncateGeocodeQuery(raw)
 	var awaitFn func(func())
 	if s.w != nil {
 		awaitFn = s.w.await
@@ -90,6 +99,7 @@ func (s *Server) hGeocode(q *xreq, res *xres) error {
 }
 
 func (s *Server) geocodeCataloniaWithAwait(ctx context.Context, query string, limit int, awaitFn func(func())) []geocodeHit {
+	query = truncateGeocodeQuery(strings.TrimSpace(query))
 	key := foldStationName(query)
 	if key == "" {
 		return nil
@@ -285,6 +295,7 @@ func acquireNominatimSlot(ctx context.Context) error {
 }
 
 func fetchNominatimCatalonia(ctx context.Context, query string, limit int) ([]geocodeHit, error) {
+	query = truncateGeocodeQuery(strings.TrimSpace(query))
 	backoffKey := "nominatim:" + upstreamHostKey(geocodeBase)
 	if upstreamGuard.inCooldown(backoffKey) {
 		return nil, &httpStatusError{http.StatusTooManyRequests}

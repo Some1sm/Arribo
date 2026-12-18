@@ -182,6 +182,7 @@ type xres struct {
 	compress bool // compression() runs before this response's handler
 	endLen   int  // compression's `length` (-1 = undefined)
 	sse      *sseClient
+	noETag   bool // disables automatic ETag generation and 304 revalidation
 }
 
 func newXres(w http.ResponseWriter, q *xreq) *xres {
@@ -215,18 +216,44 @@ func (res *xres) setContentType(v string) {
 
 var reCharsetParam = regexp.MustCompile(`;\s*charset\s*=`)
 
+var reNoStoreDirective = regexp.MustCompile(`(?i)(?:^|,)\s*no-store\s*(?:,|$)`)
+
+// setNoStorePrivacyHeaders marks a response containing user coordinates or
+// search/trip queries as non-cacheable and suppresses ETag/304 revalidation.
+func setNoStorePrivacyHeaders(res *xres) {
+	if res == nil {
+		return
+	}
+	res.h.Set("Cache-Control", "private, no-store")
+	res.h.Del("ETag")
+	res.noETag = true
+}
+
+func hasNoStoreCacheControl(h http.Header) bool {
+	for _, v := range h.Values("Cache-Control") {
+		if reNoStoreDirective.MatchString(v) {
+			return true
+		}
+	}
+	return false
+}
+
 // send is res.send(string).
 func (res *xres) send(chunk []byte) {
 	if res.h.Get("Content-Type") == "" {
 		res.setContentType("text/html")
 	}
 	res.h.Set("Content-Type", setCharset(res.h.Get("Content-Type"), "utf-8"))
-	generateETag := res.h.Get("ETag") == ""
+	suppressETag := res.noETag || hasNoStoreCacheControl(res.h)
+	if suppressETag {
+		res.h.Del("ETag")
+	}
+	generateETag := !suppressETag && res.h.Get("ETag") == ""
 	res.h.Set("Content-Length", strconv.Itoa(len(chunk)))
 	if generateETag {
 		res.h.Set("ETag", bodyETag(chunk))
 	}
-	if res.fresh() {
+	if !suppressETag && res.fresh() {
 		res.status = 304
 	}
 	if res.status == 204 || res.status == 304 {
