@@ -2675,12 +2675,33 @@ func (s *Server) latestReport(hours float64) any {
 
 func reportTruthy(r any) bool { return r != nil && truthy(r) }
 
+func reportHasSummary(r any) bool {
+	if e, ok := r.(*reportEntry); ok {
+		return e != nil && e.hasSummary
+	}
+	sum := field(r, "summary")
+	return truthy(sum) && objKeysLen(sum) > 0
+}
+
+func reportErrorMsg(r any) string {
+	if e, ok := r.(*reportEntry); ok {
+		if e == nil {
+			return ""
+		}
+		return e.errorMsg
+	}
+	if errMsg := field(r, "error"); truthy(errMsg) {
+		return jsString(errMsg)
+	}
+	return ""
+}
+
 func (s *Server) hJournalism(q *xreq, res *xres) error {
 	hours := clampHours(qv(q, "hours"), 24, 168)
-	allLines := s.registry.getAllLines()
 	err := tryJS(func() {
 		report := s.latestReport(hours)
-		if !reportTruthy(report) || !truthy(field(report, "summary")) || objKeysLen(field(report, "summary")) == 0 {
+		if !reportTruthy(report) || !reportHasSummary(report) {
+			allLines := s.registry.getAllLines()
 			if r, err := s.singleflightQuery(reqContext(q), "report:"+numToString(hours), "generateReport", O("hours", hours, "allLinesCatalog", allLines), 30000); err == nil {
 				report = r
 			}
@@ -2690,14 +2711,16 @@ func (s *Server) hJournalism(q *xreq, res *xres) error {
 			res.json(O("success", false, "error", "Report is warming up, retry shortly."))
 			return
 		}
-		if errMsg := field(report, "error"); truthy(errMsg) {
-			s.sendInternalError(q, res, errors.New(jsString(errMsg)), nil)
+		if errMsg := reportErrorMsg(report); errMsg != "" {
+			s.sendInternalError(q, res, errors.New(errMsg), nil)
 			return
 		}
-		out := spreadAny(O("success", true), report)
-		out.Set("report", report)
+		if entry, ok := report.(*reportEntry); ok && entry != nil && (len(entry.respGz) > 0 || len(entry.respRaw) > 0) {
+			sendPrecompressedJSONWithETag(q, res, entry.respRaw, entry.respGz, entry.respETagRaw, entry.respETagGz, 30)
+			return
+		}
 		res.h.Set("Cache-Control", "public, max-age=30")
-		res.json(out)
+		res.json(O("success", true, "report", report))
 	})
 	if err != nil {
 		s.sendInternalError(q, res, err, nil)

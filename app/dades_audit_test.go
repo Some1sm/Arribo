@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -702,4 +703,268 @@ func TestHMonthlyStaleRefreshErrorsAndEviction(t *testing.T) {
 	if _, ok := evSrv.monthlyCache.Get("2024-26"); !ok {
 		t.Errorf("expected newest key 2024-26 to remain in monthlyCache")
 	}
+}
+
+func TestJournalismPrecompressedSingleCopyAndEdgeCases(t *testing.T) {
+	now := float64(nowMs())
+	stops := make([]any, 80)
+	for i := range stops {
+		stops[i] = O(
+			"stopId", fmt.Sprintf("STOP_%03d", i),
+			"stopName", fmt.Sprintf("Parada Observatori %d", i),
+			"avgDelaySec", float64(i*2),
+			"samples", float64(10+i),
+		)
+	}
+	largeEntry := newReportEntry(O(
+		"summary", O("totalRecordedArrivals", 123.0, "avgDelaySec", 42.0),
+		"meta", O("generatedTimestamp", now, "timeframeHours", 24.0, "isCached", true),
+		"allStopDelays", stops,
+	))
+	if largeEntry == nil || len(largeEntry.respGz) == 0 || largeEntry.respRaw != nil {
+		t.Fatalf("expected largeEntry to be precompressed with nil respRaw")
+	}
+	smallEntry := newReportEntry(O(
+		"summary", O("totalRecordedArrivals", 7.0),
+		"meta", O("generatedTimestamp", now, "timeframeHours", 48.0, "isCached", true),
+	))
+	if smallEntry == nil || len(smallEntry.respRaw) == 0 || smallEntry.respGz != nil {
+		t.Fatalf("expected smallEntry to keep respRaw without gzip")
+	}
+
+	s := newTestServer(t, nil)
+	s.limiter = newAPILimiter()
+	s.reports.cached["24"] = largeEntry
+	s.reports.cached["48"] = smallEntry
+	s.buildRoutes()
+
+	assertSingleCopyReport := func(t *testing.T, raw []byte, wantArrivals float64) {
+		t.Helper()
+		var body map[string]any
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatalf("unmarshal body: %v", err)
+		}
+		if len(body) != 2 || body["success"] != true {
+			t.Fatalf("expected only {success:true, report:{...}} at root, got keys=%v", body)
+		}
+		for _, dup := range []string{"summary", "meta", "allStopDelays"} {
+			if _, exists := body[dup]; exists {
+				t.Errorf("unexpected duplicated top-level key %q in journalism response", dup)
+			}
+		}
+		rep, ok := body["report"].(map[string]any)
+		if !ok {
+			t.Fatalf("expected report object, got %T", body["report"])
+		}
+		sum, ok := rep["summary"].(map[string]any)
+		if !ok || sum["totalRecordedArrivals"] != wantArrivals {
+			t.Fatalf("unexpected report.summary: %v", rep["summary"])
+		}
+	}
+
+	// 1. Gzip client via full ServeHTTP (including res.flush) on /api/analytics/journalism and /api/retards/journalism.
+	for _, path := range []string{"/api/analytics/journalism?hours=24", "/api/retards/journalism?hours=24"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s status=%d, want 200", path, rec.Code)
+		}
+		if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
+			t.Errorf("%s Content-Encoding=%q, want gzip", path, got)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "public, max-age=30" {
+			t.Errorf("%s Cache-Control=%q, want public, max-age=30", path, got)
+		}
+		if got := rec.Header().Get("ETag"); got != largeEntry.respETagGz || !strings.HasPrefix(got, `W/"`) {
+			t.Errorf("%s ETag=%q, want %q", path, got, largeEntry.respETagGz)
+		}
+		if !bytes.Equal(rec.Body.Bytes(), largeEntry.respGz) {
+			t.Fatalf("%s response bytes differ from precompressed respGz (possible double compression)", path)
+		}
+		assertSingleCopyReport(t, gunzipBytes(rec.Body.Bytes()), 123.0)
+
+		// Matching If-None-Match -> 304 Not Modified with empty body.
+		req304 := httptest.NewRequest(http.MethodGet, path, nil)
+		req304.Header.Set("Accept-Encoding", "gzip")
+		req304.Header.Set("If-None-Match", largeEntry.respETagGz)
+		rec304 := httptest.NewRecorder()
+		s.ServeHTTP(rec304, req304)
+		if rec304.Code != http.StatusNotModified || rec304.Body.Len() != 0 {
+			t.Fatalf("%s 304: status=%d bodyLen=%d", path, rec304.Code, rec304.Body.Len())
+		}
+	}
+
+	// 2. Non-gzip client receives gunzipped JSON with respETagRaw and 304 on If-None-Match.
+	reqRaw := httptest.NewRequest(http.MethodGet, "/api/analytics/journalism?hours=24", nil)
+	recRaw := httptest.NewRecorder()
+	s.ServeHTTP(recRaw, reqRaw)
+	if recRaw.Code != http.StatusOK || recRaw.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("identity GET: status=%d CE=%q", recRaw.Code, recRaw.Header().Get("Content-Encoding"))
+	}
+	if got := recRaw.Header().Get("ETag"); got != largeEntry.respETagRaw {
+		t.Errorf("identity ETag=%q, want %q", got, largeEntry.respETagRaw)
+	}
+	assertSingleCopyReport(t, recRaw.Body.Bytes(), 123.0)
+
+	reqRaw304 := httptest.NewRequest(http.MethodGet, "/api/analytics/journalism?hours=24", nil)
+	reqRaw304.Header.Set("If-None-Match", largeEntry.respETagRaw)
+	recRaw304 := httptest.NewRecorder()
+	s.ServeHTTP(recRaw304, reqRaw304)
+	if recRaw304.Code != http.StatusNotModified || recRaw304.Body.Len() != 0 {
+		t.Fatalf("identity 304: status=%d bodyLen=%d", recRaw304.Code, recRaw304.Body.Len())
+	}
+
+	// 3. Small *reportEntry (< 1024 bytes) skips gzip even when client accepts gzip.
+	reqSmall := httptest.NewRequest(http.MethodGet, "/api/analytics/journalism?hours=48", nil)
+	reqSmall.Header.Set("Accept-Encoding", "gzip")
+	recSmall := httptest.NewRecorder()
+	s.ServeHTTP(recSmall, reqSmall)
+	if recSmall.Code != http.StatusOK || recSmall.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("small report: status=%d CE=%q", recSmall.Code, recSmall.Header().Get("Content-Encoding"))
+	}
+	if got := recSmall.Header().Get("ETag"); got != smallEntry.respETagRaw {
+		t.Errorf("small report ETag=%q, want %q", got, smallEntry.respETagRaw)
+	}
+	assertSingleCopyReport(t, recSmall.Body.Bytes(), 7.0)
+
+	// 4. Non-*reportEntry fallback (emptyReportSkeleton) emits single-copy JSON with Cache-Control.
+	skelSrv := newTestServer(t, func(op string, args any, _ float64) (any, error) {
+		return emptyReportSkeleton(), nil
+	})
+	rSkel := runHandlerReq(t, skelSrv, http.MethodGet, "/api/analytics/journalism?hours=24", nil, skelSrv.hJournalism)
+	if rSkel.status != http.StatusOK || rSkel.h.Get("Cache-Control") != "public, max-age=30" {
+		t.Fatalf("skeleton fallback: status=%d CC=%q", rSkel.status, rSkel.h.Get("Cache-Control"))
+	}
+	var skelBody map[string]any
+	if err := json.Unmarshal(rSkel.body, &skelBody); err != nil {
+		t.Fatalf("unmarshal skeleton body: %v", err)
+	}
+	if len(skelBody) != 2 || skelBody["success"] != true || skelBody["report"] == nil {
+		t.Fatalf("skeleton fallback should not duplicate root keys, got %v", skelBody)
+	}
+
+	// 5. Cached *reportEntry with empty summary triggers singleflight regeneration.
+	var regenCalls atomic.Int32
+	regenSrv := newTestServer(t, func(op string, args any, _ float64) (any, error) {
+		regenCalls.Add(1)
+		return largeEntry, nil
+	})
+	regenSrv.reports.cached["24"] = newReportEntry(O("summary", O(), "meta", O("generatedTimestamp", now)))
+	rRegen := runHandlerReq(t, regenSrv, http.MethodGet, "/api/analytics/journalism?hours=24", map[string]string{"Accept-Encoding": "gzip"}, regenSrv.hJournalism)
+	if rRegen.status != http.StatusOK || regenCalls.Load() != 1 {
+		t.Fatalf("empty summary regeneration: status=%d calls=%d", rRegen.status, regenCalls.Load())
+	}
+	assertSingleCopyReport(t, gunzipBytes(rRegen.body), 123.0)
+
+	// 6. *reportEntry with error field returns 500 without Cache-Control.
+	errEntrySrv := newTestServer(t, func(op string, args any, _ float64) (any, error) {
+		return newReportEntry(O("summary", O("totalRecordedArrivals", 1.0), "error", "Report generation failed")), nil
+	})
+	rErr := runHandlerReq(t, errEntrySrv, http.MethodGet, "/api/analytics/journalism?hours=24", nil, errEntrySrv.hJournalism)
+	if rErr.status != http.StatusInternalServerError || rErr.h.Get("Cache-Control") != "" {
+		t.Fatalf("error reportEntry: status=%d CC=%q, want 500 and empty CC", rErr.status, rErr.h.Get("Cache-Control"))
+	}
+
+	// 7. Missing report (failed singleflight) returns 503 without Cache-Control.
+	missSrv := newTestServer(t, func(op string, args any, _ float64) (any, error) {
+		return nil, errors.New("worker warming up")
+	})
+	r503 := runHandlerReq(t, missSrv, http.MethodGet, "/api/analytics/journalism?hours=24", nil, missSrv.hJournalism)
+	if r503.status != http.StatusServiceUnavailable || r503.h.Get("Cache-Control") != "" {
+		t.Fatalf("warming up 503: status=%d CC=%q, want 503 and empty CC", r503.status, r503.h.Get("Cache-Control"))
+	}
+}
+
+func BenchmarkJournalismHandler(b *testing.B) {
+	b.Setenv("REPORTS_DIR", filepath.Join(b.TempDir(), "reports"))
+	w := newWorld("test")
+	s := &Server{
+		w:               w,
+		reports:         newReportCache(w),
+		registry:        newTrackerRegistry(w.tracker),
+		incidentCache:   newJSMap(),
+		incidentRefresh: map[string]bool{},
+		inspectCache:    newJSMap(),
+		monthlyCache:    newJSMap(),
+		monthlyRefresh:  map[string]bool{},
+		gpsGapCache:     newJSMap(),
+		operatorCache:   newJSMap(),
+	}
+	s.buildRoutes()
+	s.limiter = nil
+
+	// Build a ~1.3 MB realistic journalism report fixture.
+	stops := make([]any, 7700)
+	for i := range stops {
+		stops[i] = O(
+			"stopId", fmt.Sprintf("MAT_%04d", i),
+			"stopName", fmt.Sprintf("Parada de prova Observatori %04d - Carrer de la Riera", i),
+			"lineCode", fmt.Sprintf("L%d", (i%8)+1),
+			"avgDelaySec", float64(i%180),
+			"maxDelaySec", float64(180+(i%300)),
+			"samples", float64(25+(i%50)),
+			"onTimePct", 82.5,
+		)
+	}
+	entry := newReportEntry(O(
+		"summary", O("totalRecordedArrivals", 45000.0, "avgDelaySec", 38.4, "onTimePct", 84.2),
+		"meta", O("generatedTimestamp", float64(nowMs()), "timeframeHours", 24.0, "isCached", true),
+		"allStopDelays", stops,
+	))
+	if entry == nil || len(entry.respGz) == 0 {
+		b.Fatal("failed to build precompressed benchmark reportEntry")
+	}
+	rawLen := float64(len(gunzipBytes(entry.respGz)))
+	gzLen := float64(len(entry.respGz))
+	s.reports.cached["24"] = entry
+
+	runBench := func(b *testing.B, headers map[string]string) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		var totalLockNs int64
+		for i := 0; i < b.N; i++ {
+			req := httptest.NewRequest(http.MethodGet, "/api/analytics/journalism?hours=24", nil)
+			for k, v := range headers {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			pathname, rawQuery, _ := splitTarget("/api/analytics/journalism?hours=24")
+			q := &xreq{
+				r:        req,
+				method:   req.Method,
+				url:      "/api/analytics/journalism?hours=24",
+				pathname: pathname,
+				query:    parseQuery(rawQuery),
+				params:   O(),
+			}
+			res := newXres(rec, q)
+			res.compress = true
+
+			t0 := time.Now()
+			s.w.mu.Lock()
+			s.dispatch(q, res, true)
+			s.w.mu.Unlock()
+			totalLockNs += time.Since(t0).Nanoseconds()
+
+			if err := res.flush(); err != nil && res.status != http.StatusNotModified {
+				b.Fatalf("flush: %v", err)
+			}
+		}
+		b.StopTimer()
+		b.ReportMetric(rawLen, "raw_bytes")
+		b.ReportMetric(gzLen, "gz_bytes")
+		b.ReportMetric(float64(totalLockNs)/float64(b.N), "lock_ns/op")
+	}
+
+	b.Run("gzip", func(b *testing.B) {
+		runBench(b, map[string]string{"Accept-Encoding": "gzip"})
+	})
+	b.Run("gzip_304", func(b *testing.B) {
+		runBench(b, map[string]string{"Accept-Encoding": "gzip", "If-None-Match": entry.respETagGz})
+	})
+	b.Run("identity", func(b *testing.B) {
+		runBench(b, nil)
+	})
 }
