@@ -456,7 +456,7 @@ function createHarness(opts = {}) {
   };
   sandbox.window = sandbox;
 
-  fl.runFilesInContext([fl.REQUESTS_FILE, fl.STOP_FEATURES_FILE], sandbox);
+  fl.runFilesInContext([fl.REQUESTS_FILE, ...fl.STOP_FEATURES_FILES], sandbox);
 
   function createHost(overrides = {}) {
     const calls = {

@@ -20,6 +20,7 @@ const SHARED_UTILS_FILES = [
   'public/js/shared/theme.js',
   'public/js/shared/clipboard.js',
   'public/js/shared/a11y.js',
+  'public/js/shared/modal-focus-manager.js',
   'public/js/shared/combobox.js',
   'public/js/shared/utils.js'
 ];
@@ -61,7 +62,8 @@ const PLANNER_CORE_FILES = [
   'public/js/screens/planner/planner-form.js',
   'public/js/screens/planner/planner-guide.js',
   'public/js/screens/planner/planner-polling.js',
-  'public/js/screens/planner/planner-results.js'
+  'public/js/screens/planner/planner-results.js',
+  'public/js/screens/planner/planner-itinerary-render.js'
 ];
 
 const PLANNER_BOOT_FILE = 'public/js/screens/planner/planner-boot.js';
@@ -96,6 +98,10 @@ const I18N_NAMESPACES = ['common', 'main', 'dades', 'plan', 'static'];
 const I18N_NAMESPACE_FILE = (ns, lang) => `public/js/i18n/${ns}/${lang}.js`;
 const I18N_LOCALE_FILES = (lang, namespaces = I18N_NAMESPACES) => namespaces.map((ns) => I18N_NAMESPACE_FILE(ns, lang));
 const STOP_FEATURES_FILE = 'public/js/features/stops/stopFeatures.js';
+const STOP_FEATURES_FILES = [
+  'public/js/features/stops/stopFeatures.js',
+  'public/js/features/stops/stopZonePicker.js'
+];
 const JOURNEYS_FILE = 'public/js/features/journeys/journeys.js';
 const JOURNEY_CONTROLS_FILE = 'public/js/features/journeys/journeyControls.js';
 const OPERATORS_FILE = 'public/js/screens/observatori/operators.js';
@@ -204,6 +210,10 @@ function loadSharedUtils(ctx) {
   return runFilesInContext(SHARED_UTILS_FILES, ctx);
 }
 
+function loadStopFeatures(ctx) {
+  return runFilesInContext(STOP_FEATURES_FILES, ctx);
+}
+
 function loadMap(ctx) {
   return runFilesInContext(MAP_FILES, ctx);
 }
@@ -257,6 +267,7 @@ module.exports = {
   I18N_NAMESPACE_FILE,
   I18N_LOCALE_FILES,
   STOP_FEATURES_FILE,
+  STOP_FEATURES_FILES,
   JOURNEYS_FILE,
   JOURNEY_CONTROLS_FILE,
   OPERATORS_FILE,
@@ -265,6 +276,7 @@ module.exports = {
   readConcat,
   runFilesInContext,
   loadSharedUtils,
+  loadStopFeatures,
   loadMap,
   loadNetworkMap,
   loadObservatori,

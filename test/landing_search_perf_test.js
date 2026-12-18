@@ -254,7 +254,7 @@ function createHarness(opts = {}) {
 
   vm.createContext(sandbox);
   fl.loadSharedUtils(sandbox);
-  fl.runFilesInContext([fl.STOP_FEATURES_FILE], sandbox);
+  fl.loadStopFeatures(sandbox);
   fl.loadMainApp(sandbox);
   vm.runInContext('this.__TransitApp = TransitApp;', sandbox);
 

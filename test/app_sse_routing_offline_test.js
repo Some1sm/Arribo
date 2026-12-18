@@ -374,7 +374,7 @@ function createAppHarness(opts = {}) {
   fl.loadSharedUtils(sandbox);
   for (const el of [...bodyChildren]) el.remove();
   sandbox.TransitUtils = { ...sandbox.TransitUtils, ...transitUtilsOverrides };
-  fl.runFilesInContext([fl.REQUESTS_FILE, fl.STOP_FEATURES_FILE], sandbox);
+  fl.runFilesInContext([fl.REQUESTS_FILE, ...fl.STOP_FEATURES_FILES], sandbox);
   fl.loadMainApp(sandbox);
   vm.runInContext('this.__TransitApp = TransitApp;', sandbox);
 

@@ -16,7 +16,7 @@ const indexHtml = fl.read('public/index.html');
 const planHtml = fl.read('public/plan.html');
 const appJs = fl.readConcat(fl.MAIN_APP_CORE_FILES);
 const mapJs = fl.readConcat(fl.MAP_FILES);
-const stopFeaturesJs = fl.read(fl.STOP_FEATURES_FILE);
+const stopFeaturesJs = fl.readConcat(fl.STOP_FEATURES_FILES);
 const planJs = fl.readConcat(fl.PLANNER_CORE_FILES);
 const css = fl.bundleCss('public/css/base.css');
 

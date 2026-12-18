@@ -1333,7 +1333,7 @@ async function run() {
         fl.STORAGE_FILE,
         fl.REQUESTS_FILE,
         fl.PWA_FILE,
-        fl.STOP_FEATURES_FILE,
+        ...fl.STOP_FEATURES_FILES,
         fl.JOURNEYS_FILE,
         fl.JOURNEY_CONTROLS_FILE,
         ...fl.MAP_FILES,

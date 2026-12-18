@@ -41,7 +41,7 @@ const DYNAMIC_STYLE_ALLOWLIST = {
   'public/js/screens/observatori/obs-report.js': 7,
   'public/js/screens/observatori/obs-termometre.js': 2,
   'public/js/screens/planner/planner-guide.js': 1,
-  'public/js/screens/planner/planner-results.js': 1
+  'public/js/screens/planner/planner-itinerary-render.js': 1
 };
 
 // Static layout/typography CSS properties that must never be mixed into a
