@@ -602,7 +602,7 @@ type journalismScan struct {
 	comp               *compAccumulator
 }
 
-func (r *dbReader) scanJournalismReport(cutoff float64, useVisits bool, serviceSQL string) (*journalismScan, error) {
+func (r *dbReader) scanJournalismReport(cutoff, until float64, useVisits bool, serviceSQL string) (*journalismScan, error) {
 	sc := &journalismScan{
 		monitoredLines: map[string]struct{}{},
 		lines:          map[sql.NullString]*journalismLineAgg{},
@@ -771,7 +771,7 @@ func (r *dbReader) scanJournalismReport(cutoff float64, useVisits bool, serviceS
 	var hourCache madridHourCache
 
 	if useVisits {
-		where := `WHERE last_ts >= ? AND ` + validDelaySQL + mataroVisitsScopeSQL + serviceSQL
+		where := `WHERE last_ts >= ? AND last_ts <= ? AND ` + validDelaySQL + mataroVisitsScopeSQL + serviceSQL
 		mataroVisitAgency := sql.NullString{String: "Mataró Bus (Avanza)", Valid: true}
 		rows, cancel, err := r.queryRows(`
         SELECT
@@ -786,7 +786,7 @@ func (r *dbReader) scanJournalismReport(cutoff float64, useVisits bool, serviceS
           trip_agrees
         FROM stop_visits
         `+where+`
-      `, cutoff)
+      `, cutoff, until)
 		if err != nil {
 			return nil, err
 		}
@@ -858,7 +858,7 @@ func (r *dbReader) scanJournalismReport(cutoff float64, useVisits bool, serviceS
 		return sc, nil
 	}
 
-	where := `WHERE timestamp >= ? AND ` + validDelaySQL + mataroScopeSQL + serviceSQL
+	where := `WHERE timestamp >= ? AND timestamp <= ? AND ` + validDelaySQL + mataroScopeSQL + serviceSQL
 	rows, cancel, err := r.queryRows(`
       SELECT
         agency,
@@ -871,7 +871,7 @@ func (r *dbReader) scanJournalismReport(cutoff float64, useVisits bool, serviceS
         is_realtime
       FROM delay_logs
       `+where+`
-    `, cutoff)
+    `, cutoff, until)
 	if err != nil {
 		return nil, err
 	}
@@ -921,38 +921,45 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 	}
 	defer r.close()
 
-	hv, err := r.get("SELECT 1 FROM stop_visits WHERE last_ts >= ? AND "+validDelaySQL+mataroVisitsScopeSQL+" LIMIT 1", cutoff)
-	if err != nil {
-		return nil, err
-	}
-	useVisits := hv != nil
-	tables := []string{"logs"}
-	if useVisits {
-		tables = []string{"visits"}
-	}
-	sf, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: now, tables: tables})
-	if err != nil {
-		return nil, err
-	}
-	serviceSQL := sf.logs
-	if useVisits {
-		serviceSQL = sf.visits
-	}
+	var useVisits bool
+	var scan *journalismScan
+	if err := r.withDeferredTx(func() error {
+		hv, err := r.get("SELECT 1 FROM stop_visits WHERE last_ts >= ? AND last_ts <= ? AND "+validDelaySQL+mataroVisitsScopeSQL+" LIMIT 1", cutoff, now)
+		if err != nil {
+			return err
+		}
+		useVisits = hv != nil
+		tables := []string{"logs"}
+		if useVisits {
+			tables = []string{"visits"}
+		}
+		sf, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: now, tables: tables})
+		if err != nil {
+			return err
+		}
+		serviceSQL := sf.logs
+		if useVisits {
+			serviceSQL = sf.visits
+		}
 
-	scan, err := r.scanJournalismReport(cutoff, useVisits, serviceSQL)
-	if err != nil {
+		scan, err = r.scanJournalismReport(cutoff, now, useVisits, serviceSQL)
+		if err != nil {
+			return err
+		}
+		if useVisits && scan.totalArrivals == 0 {
+			sfLogs, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: now, tables: []string{"logs"}, windowsReady: true})
+			if err != nil {
+				return err
+			}
+			useVisits = false
+			scan, err = r.scanJournalismReport(cutoff, now, false, sfLogs.logs)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
 		return nil, err
-	}
-	if useVisits && scan.totalArrivals == 0 {
-		sfLogs, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: now, tables: []string{"logs"}, windowsReady: true})
-		if err != nil {
-			return nil, err
-		}
-		useVisits = false
-		scan, err = r.scanJournalismReport(cutoff, false, sfLogs.logs)
-		if err != nil {
-			return nil, err
-		}
 	}
 
 	totalArrivals := scan.totalArrivals

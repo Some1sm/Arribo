@@ -782,6 +782,8 @@ func (r *dbReader) findPhantomStretches(sc lineScope) (*phantomStretches, error)
 type serviceFilterOpts struct {
 	since, until float64
 	lineCode     any // nil = all lines
+	lineCodes    []string
+	lineIDs      []string
 	tables       []string
 	windowsReady bool
 }
@@ -905,29 +907,44 @@ func (r *dbReader) populateExcludedTable(tempName, table, tsCol, filterSQL strin
 }
 
 func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
-	code := ""
-	if truthy(o.lineCode) {
-		code = jsUpper(jsString(o.lineCode))
-	}
-	var codeWithL, codeWithoutL string
-	if code != "" {
-		codeWithoutL = reLeadingUpperL.ReplaceAllLiteralString(code, "")
-		codeWithL = code
-		if !strings.HasPrefix(codeWithL, "L") {
-			codeWithL = "L" + code
+	var lineCodes []string
+	if len(o.lineCodes) > 0 {
+		lineCodes = uniqueNonEmptyStrings(o.lineCodes...)
+	} else if truthy(o.lineCode) {
+		code := jsUpper(jsString(o.lineCode))
+		if code != "" {
+			codeWithoutL := reLeadingUpperL.ReplaceAllLiteralString(code, "")
+			codeWithL := code
+			if !strings.HasPrefix(codeWithL, "L") {
+				codeWithL = "L" + code
+			}
+			lineCodes = uniqueNonEmptyStrings(codeWithL, codeWithoutL)
 		}
 	}
+	lineIDs := uniqueNonEmptyStrings(o.lineIDs...)
+
+	buildDelayLogsScope := func() (string, []any) {
+		switch {
+		case len(lineCodes) > 0 && len(lineIDs) > 0:
+			params := make([]any, 0, len(lineCodes)+len(lineIDs))
+			params = append(params, stringsToAny(lineCodes)...)
+			params = append(params, stringsToAny(lineIDs)...)
+			return mataroAgencySQL + " AND (line_code IN (" + sqlPlaceholders(len(lineCodes)) + ") OR line_id IN (" + sqlPlaceholders(len(lineIDs)) + "))", params
+		case len(lineCodes) > 0:
+			return mataroAgencySQL + " AND line_code IN (" + sqlPlaceholders(len(lineCodes)) + ")", stringsToAny(lineCodes)
+		case len(lineIDs) > 0:
+			return mataroAgencySQL + " AND line_id IN (" + sqlPlaceholders(len(lineIDs)) + ")", stringsToAny(lineIDs)
+		default:
+			return mataroScopeSQL, nil
+		}
+	}
+
 	if o.tables == nil {
 		o.tables = []string{"visits", "logs"}
 	}
 	if !o.windowsReady {
 		sc := lineScope{since: o.since - 3*3600*1000, until: o.until}
-		if code != "" {
-			sc.lineWhereSQL = mataroAgencySQL + " AND (line_code = ? OR line_code = ?)"
-			sc.lineParams = []any{codeWithL, codeWithoutL}
-		} else {
-			sc.lineWhereSQL, sc.lineParams = mataroScopeSQL, nil
-		}
+		sc.lineWhereSQL, sc.lineParams = buildDelayLogsScope()
 		p, err := r.findPhantomStretches(sc)
 		if err != nil {
 			return serviceSQL{}, err
@@ -943,9 +960,15 @@ func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 	exclude := func(name, table, tsCol, scopeSQL string, isVisits bool) (string, error) {
 		filter := scopeSQL
 		args := []any{o.since, o.until}
-		if code != "" {
-			filter = mataroAgencySQL + " AND (line_code = ? OR line_code = ?)"
-			args = append(args, codeWithL, codeWithoutL)
+		if isVisits {
+			if len(lineCodes) > 0 {
+				filter = mataroAgencySQL + " AND line_code IN (" + sqlPlaceholders(len(lineCodes)) + ")"
+				args = append(args, stringsToAny(lineCodes)...)
+			}
+		} else if len(lineCodes) > 0 || len(lineIDs) > 0 {
+			var extraParams []any
+			filter, extraParams = buildDelayLogsScope()
+			args = append(args, extraParams...)
 		}
 		if _, err := r.populateExcludedTable(name, table, tsCol, filter, args, isVisits, idx); err != nil {
 			return "", err

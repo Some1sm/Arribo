@@ -1153,8 +1153,9 @@ func TestDelayIncidentsExplainQueryPlan(t *testing.T) {
 	}
 	defer rdr.close()
 
-	cutoff := float64(nowMs()) - 168*3600*1000
-	planRows, err := rdr.all("EXPLAIN QUERY PLAN "+delayScanSQL, cutoff, 5.0, "L1", "1")
+	now := float64(nowMs())
+	cutoff := now - 168*3600*1000
+	planRows, err := rdr.all("EXPLAIN QUERY PLAN "+delayScanSQL, cutoff, now, 5.0, "L1", "1")
 	if err != nil {
 		t.Fatalf("EXPLAIN QUERY PLAN delay_logs: %v", err)
 	}
@@ -1177,7 +1178,7 @@ func TestDelayIncidentsExplainQueryPlan(t *testing.T) {
 	if err := rdr.exec("CREATE TEMP TABLE IF NOT EXISTS excluded_visits (id INTEGER PRIMARY KEY)"); err != nil {
 		t.Fatalf("create temp excluded_visits: %v", err)
 	}
-	visitPlanRows, err := rdr.all("EXPLAIN QUERY PLAN "+visitGroupSQL, 5.0, cutoff, "L1", "1")
+	visitPlanRows, err := rdr.all("EXPLAIN QUERY PLAN "+visitGroupSQL, 5.0, cutoff, now, "L1", "1")
 	if err != nil {
 		t.Fatalf("EXPLAIN QUERY PLAN stop_visits: %v", err)
 	}

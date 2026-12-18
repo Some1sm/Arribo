@@ -668,7 +668,7 @@ type lineDelayStatsRawSpec struct {
 	extraFilter      string
 }
 
-func lineDelayStatsRawQuery(spec lineDelayStatsRawSpec, values []string, cutoff float64) (string, []any) {
+func lineDelayStatsRawQuery(spec lineDelayStatsRawSpec, values []string, cutoff, until float64) (string, []any) {
 	sql := `
         SELECT
           '` + spec.src + `' as src,
@@ -683,13 +683,13 @@ func lineDelayStatsRawQuery(spec lineDelayStatsRawSpec, values []string, cutoff 
           SUM(CASE WHEN ` + severeLateSQL + ` THEN 1 ELSE 0 END) as severeLateCount,
           0 as legacyHours
         FROM ` + spec.table + `
-        WHERE ` + spec.filterCol + ` IN (` + sqlPlaceholders(len(values)) + `) AND ` + spec.tsCol + ` >= ? AND ` + validDelaySQL + spec.extraFilter + `
+        WHERE ` + spec.filterCol + ` IN (` + sqlPlaceholders(len(values)) + `) AND ` + spec.tsCol + ` >= ? AND ` + spec.tsCol + ` <= ? AND ` + validDelaySQL + spec.extraFilter + `
         HAVING COUNT(*) > 0`
-	args := append(stringsToAny(values), cutoff)
+	args := append(stringsToAny(values), cutoff, until)
 	return sql, args
 }
 
-func lineDelayStatsStopVisitsQuery(codes []string, cutoff float64, serviceVisits string) (string, []any) {
+func lineDelayStatsStopVisitsQuery(codes []string, cutoff, until float64, serviceVisits string) (string, []any) {
 	return lineDelayStatsRawQuery(lineDelayStatsRawSpec{
 		src:              "stop_visits",
 		totalSamplesExpr: "SUM(sample_count)",
@@ -697,29 +697,29 @@ func lineDelayStatsStopVisitsQuery(codes []string, cutoff float64, serviceVisits
 		filterCol:        "line_code",
 		tsCol:            "last_ts",
 		extraFilter:      mataroAgencySQL + serviceVisits,
-	}, codes, cutoff)
+	}, codes, cutoff, until)
 }
 
-func lineDelayStatsDelayLogsByCodeQuery(codes []string, cutoff float64, serviceLogs string) (string, []any) {
+func lineDelayStatsDelayLogsByCodeQuery(codes []string, cutoff, until float64, serviceLogs string) (string, []any) {
 	return lineDelayStatsRawQuery(lineDelayStatsRawSpec{
 		src:              "delay_logs",
 		totalSamplesExpr: "COUNT(*)",
 		table:            "delay_logs",
 		filterCol:        "line_code",
 		tsCol:            "timestamp",
-		extraFilter:      serviceLogs,
-	}, codes, cutoff)
+		extraFilter:      mataroAgencySQL + serviceLogs,
+	}, codes, cutoff, until)
 }
 
-func lineDelayStatsDelayLogsByIDQuery(ids []string, cutoff float64, serviceLogs string) (string, []any) {
+func lineDelayStatsDelayLogsByIDQuery(ids []string, cutoff, until float64, serviceLogs string) (string, []any) {
 	return lineDelayStatsRawQuery(lineDelayStatsRawSpec{
 		src:              "delay_logs",
 		totalSamplesExpr: "COUNT(*)",
 		table:            "delay_logs",
 		filterCol:        "line_id",
 		tsCol:            "timestamp",
-		extraFilter:      serviceLogs,
-	}, ids, cutoff)
+		extraFilter:      mataroAgencySQL + serviceLogs,
+	}, ids, cutoff, until)
 }
 
 func lineDelayStatsHourlyVisitsQuery(codes []string, cutoff float64) (string, []any) {
@@ -783,59 +783,80 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
 		return noLineStatsDB()
 	}
 	res, err := func() (*Obj, error) {
-		cutoff := float64(nowMs()) - jsNumber(hoursBack)*3600*1000
+		now := float64(nowMs())
+		cutoff := now - jsNumber(hoursBack)*3600*1000
+		until := now
 		cand := buildLineStatsCandidates(lineCode, lineID)
 		r, err := h.acquireReader()
 		if err != nil {
 			return nil, err
 		}
 		defer r.close()
-		until := float64(nowMs())
-		service, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: until, lineCode: cand.codeWithL, tables: []string{"visits"}})
-		if err != nil {
-			return nil, err
-		}
 		var row *Obj
-		if len(cand.visitLineCodes) > 0 {
-			q, args := lineDelayStatsStopVisitsQuery(cand.visitLineCodes, cutoff, service.visits)
-			row, err = r.get(q, args...)
-			if err != nil {
-				return nil, err
-			}
-		}
-		if row == nil && (len(cand.logLineCodes) > 0 || len(cand.logLineIDs) > 0) {
-			serviceLogs, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: until, lineCode: cand.codeWithL, tables: []string{"logs"}, windowsReady: true})
-			if err != nil {
-				return nil, err
-			}
-			if len(cand.logLineCodes) > 0 {
-				q, args := lineDelayStatsDelayLogsByCodeQuery(cand.logLineCodes, cutoff, serviceLogs.logs)
+		if err := r.withDeferredTx(func() error {
+			visitsFiltered := false
+			if len(cand.visitLineCodes) > 0 {
+				service, err := r.serviceFilter(serviceFilterOpts{
+					since:     cutoff,
+					until:     until,
+					lineCodes: cand.visitLineCodes,
+					lineIDs:   cand.logLineIDs,
+					tables:    []string{"visits"},
+				})
+				if err != nil {
+					return err
+				}
+				visitsFiltered = true
+				q, args := lineDelayStatsStopVisitsQuery(cand.visitLineCodes, cutoff, until, service.visits)
 				row, err = r.get(q, args...)
 				if err != nil {
-					return nil, err
+					return err
 				}
 			}
-			if row == nil && len(cand.logLineIDs) > 0 {
-				q, args := lineDelayStatsDelayLogsByIDQuery(cand.logLineIDs, cutoff, serviceLogs.logs)
+			if row == nil && (len(cand.logLineCodes) > 0 || len(cand.logLineIDs) > 0) {
+				serviceLogs, err := r.serviceFilter(serviceFilterOpts{
+					since:        cutoff,
+					until:        until,
+					lineCodes:    cand.logLineCodes,
+					lineIDs:      cand.logLineIDs,
+					tables:       []string{"logs"},
+					windowsReady: visitsFiltered && len(cand.logLineCodes) == len(cand.visitLineCodes),
+				})
+				if err != nil {
+					return err
+				}
+				if len(cand.logLineCodes) > 0 {
+					q, args := lineDelayStatsDelayLogsByCodeQuery(cand.logLineCodes, cutoff, until, serviceLogs.logs)
+					row, err = r.get(q, args...)
+					if err != nil {
+						return err
+					}
+				}
+				if row == nil && len(cand.logLineIDs) > 0 {
+					q, args := lineDelayStatsDelayLogsByIDQuery(cand.logLineIDs, cutoff, until, serviceLogs.logs)
+					row, err = r.get(q, args...)
+					if err != nil {
+						return err
+					}
+				}
+			}
+			if row == nil && len(cand.hourlyLineCodes) > 0 {
+				q, args := lineDelayStatsHourlyVisitsQuery(cand.hourlyLineCodes, cutoff)
 				row, err = r.get(q, args...)
 				if err != nil {
-					return nil, err
+					return err
 				}
 			}
-		}
-		if row == nil && len(cand.hourlyLineCodes) > 0 {
-			q, args := lineDelayStatsHourlyVisitsQuery(cand.hourlyLineCodes, cutoff)
-			row, err = r.get(q, args...)
-			if err != nil {
-				return nil, err
+			if row == nil && len(cand.hourlyLineCodes) > 0 {
+				q, args := lineDelayStatsHourlyLogsQuery(cand.hourlyLineCodes, cutoff)
+				row, err = r.get(q, args...)
+				if err != nil {
+					return err
+				}
 			}
-		}
-		if row == nil && len(cand.hourlyLineCodes) > 0 {
-			q, args := lineDelayStatsHourlyLogsQuery(cand.hourlyLineCodes, cutoff)
-			row, err = r.get(q, args...)
-			if err != nil {
-				return nil, err
-			}
+			return nil
+		}); err != nil {
+			return nil, err
 		}
 		if row == nil {
 			return noLineStatsDB(), nil

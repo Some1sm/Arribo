@@ -208,29 +208,36 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 		return nil, err
 	}
 	defer rdr.close()
-	hv, err := rdr.get("SELECT 1 FROM stop_visits WHERE last_ts >= ? AND last_ts < ? AND "+validDelaySQL+mataroVisitsScopeSQL+" LIMIT 1", startTs, endTs)
-	if err != nil {
-		return nil, err
-	}
-	useVisits := hv != nil
-	tbl, tsCol, scopeSQL, which, basis := "delay_logs", "timestamp", mataroScopeSQL, "logs", "delay_logs"
-	if useVisits {
-		tbl, tsCol, scopeSQL, which, basis = "stop_visits", "last_ts", mataroVisitsScopeSQL, "visits", "stop_visits"
-	}
 	now := float64(nowMs())
 	effectiveEndTs := math.Min(now, endTs)
-	sf, err := rdr.serviceFilter(serviceFilterOpts{since: startTs, until: effectiveEndTs, tables: []string{which}})
-	if err != nil {
-		return nil, err
-	}
-	serviceSQL := sf.logs
-	if useVisits {
-		serviceSQL = sf.visits
-	}
-	where := `WHERE ` + tsCol + ` >= ? AND ` + tsCol + ` < ? AND ` + validDelaySQL + scopeSQL + serviceSQL
+	var useVisits bool
+	var basis string
+	var scan *monthlyScan
+	if err := rdr.withDeferredTx(func() error {
+		hv, err := rdr.get("SELECT 1 FROM stop_visits WHERE last_ts >= ? AND last_ts < ? AND "+validDelaySQL+mataroVisitsScopeSQL+" LIMIT 1", startTs, effectiveEndTs)
+		if err != nil {
+			return err
+		}
+		useVisits = hv != nil
+		tbl, tsCol, scopeSQL, which := "delay_logs", "timestamp", mataroScopeSQL, "logs"
+		basis = "delay_logs"
+		if useVisits {
+			tbl, tsCol, scopeSQL, which = "stop_visits", "last_ts", mataroVisitsScopeSQL, "visits"
+			basis = "stop_visits"
+		}
+		sf, err := rdr.serviceFilter(serviceFilterOpts{since: startTs, until: effectiveEndTs, tables: []string{which}})
+		if err != nil {
+			return err
+		}
+		serviceSQL := sf.logs
+		if useVisits {
+			serviceSQL = sf.visits
+		}
+		where := `WHERE ` + tsCol + ` >= ? AND ` + tsCol + ` < ? AND ` + validDelaySQL + scopeSQL + serviceSQL
 
-	scan, err := rdr.scanMonthlyReport(tbl, tsCol, where, startTs, endTs, effectiveEndTs)
-	if err != nil {
+		scan, err = rdr.scanMonthlyReport(tbl, tsCol, where, startTs, effectiveEndTs, effectiveEndTs)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	overall := scan.overall

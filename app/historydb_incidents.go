@@ -361,8 +361,8 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 	}
 	codeWithoutL := reLeadingUpperL.ReplaceAllLiteralString(cleanCode, "")
 
-	sqlWhere := "timestamp >= ? AND delay_mins >= ?"
-	baseParams := []any{cutoff, minDelayNum}
+	sqlWhere := "timestamp >= ? AND timestamp <= ? AND delay_mins >= ?"
+	baseParams := []any{cutoff, now, minDelayNum}
 	if !isAll {
 		sqlWhere += mataroAgencySQL + " AND line_code IN (?, ?)"
 		baseParams = append(baseParams, codeWithL, codeWithoutL)
@@ -375,41 +375,6 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 	}
 	defer rdr.close()
 
-	sc := lineScope{since: cutoff, until: float64(nowMs())}
-	if isAll {
-		sc.lineWhereSQL = mataroScopeSQL
-	} else {
-		sc.lineWhereSQL = mataroAgencySQL + " AND line_code IN (?, ?)"
-		sc.lineParams = []any{codeWithL, codeWithoutL}
-	}
-	ph, err := rdr.findPhantomStretches(sc)
-	if err != nil {
-		return nil, err
-	}
-	relinks, deadheads, jumps, backs := ph.relinks, ph.deadheads, ph.jumps, ph.backs
-	relinkIdx := newAnomalyIndex(relinks, "staleFromTs", "staleToTs")
-	deadheadIdx := newDeadheadIndex(deadheads)
-	jumpIdx := newAnomalyIndex(jumps, "staleFromTs", "staleToTs")
-	backIdx := newAnomalyIndex(backs, "staleFromTs", "staleToTs")
-	allWindowsIdx := newAnomalyIndex(ph.windows, "staleFromTs", "staleToTs")
-	if err := rdr.setRelinkWindows(ph.windows); err != nil {
-		return nil, err
-	}
-
-	visitLineWhere := mataroVisitsScopeSQL
-	var visitLineParams []any
-	var visitCode any
-	if !isAll {
-		visitLineWhere = mataroAgencySQL + " AND line_code IN (?, ?)"
-		visitLineParams = []any{codeWithL, codeWithoutL}
-		visitCode = codeWithL
-	}
-	vf, err := rdr.serviceFilter(serviceFilterOpts{since: cutoff, until: float64(nowMs()), lineCode: visitCode, tables: []string{"visits"}, windowsReady: true})
-	if err != nil {
-		return nil, err
-	}
-	visitServiceWhere := "last_ts >= ? AND " + validDelaySQL + visitLineWhere + vf.visits
-
 	type stopCountAgg struct {
 		stopName any
 		key      string
@@ -420,13 +385,73 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		visits    float64
 		cnt       float64
 	}
-	var totalVisits float64
-	visitStopCounts := map[string]*stopCountAgg{}
-	visitHourCounts := map[string]*hourVisitAgg{}
-	visitArgs := make([]any, 0, 2+len(visitLineParams))
-	visitArgs = append(visitArgs, minDelayNum, cutoff)
-	visitArgs = append(visitArgs, visitLineParams...)
-	err = rdr.each(`
+
+	var (
+		relinks, deadheads, jumps, backs                        []*Obj
+		relinkIdx, deadheadIdx, jumpIdx, backIdx, allWindowsIdx *anomalyIndex
+		totalVisits                                             float64
+		visitStopCounts                                         = map[string]*stopCountAgg{}
+		visitHourCounts                                         = map[string]*hourVisitAgg{}
+		hasVisits                                               bool
+		worstStopRow, worstHourRow                              *Obj
+		worstBasis                                              = "samples"
+		regularHeap                                             = newIncidentTopKHeap(3000)
+		investigationHeap                                       = newIncidentTopKHeap(2000)
+		rawAnomalyHeap                                          = newIncidentTopKHeap(2000)
+		relinkHeap                                              = newIncidentTopKHeap(2000)
+		aggTotalCount                                           float64
+		aggMaxDelay                                             float64
+		aggHasMaxDelay                                          bool
+		aggMaxCommercialDelay                                   float64
+		aggHasMaxCommercialDelay                                bool
+		aggNonRealtimeCount                                     float64
+		fallbackStopCounts                                      map[string]*stopCountAgg
+		fallbackHourCounts                                      map[string]float64
+		scanSeq                                                 int
+		scanErr                                                 error
+		clusterRowsDesc                                         []*incRow
+	)
+
+	if err := rdr.withDeferredTx(func() error {
+		sc := lineScope{since: cutoff, until: now}
+		if isAll {
+			sc.lineWhereSQL = mataroScopeSQL
+		} else {
+			sc.lineWhereSQL = mataroAgencySQL + " AND line_code IN (?, ?)"
+			sc.lineParams = []any{codeWithL, codeWithoutL}
+		}
+		ph, err := rdr.findPhantomStretches(sc)
+		if err != nil {
+			return err
+		}
+		relinks, deadheads, jumps, backs = ph.relinks, ph.deadheads, ph.jumps, ph.backs
+		relinkIdx = newAnomalyIndex(relinks, "staleFromTs", "staleToTs")
+		deadheadIdx = newDeadheadIndex(deadheads)
+		jumpIdx = newAnomalyIndex(jumps, "staleFromTs", "staleToTs")
+		backIdx = newAnomalyIndex(backs, "staleFromTs", "staleToTs")
+		allWindowsIdx = newAnomalyIndex(ph.windows, "staleFromTs", "staleToTs")
+		if err := rdr.setRelinkWindows(ph.windows); err != nil {
+			return err
+		}
+
+		visitLineWhere := mataroVisitsScopeSQL
+		var visitLineParams []any
+		var visitCode any
+		if !isAll {
+			visitLineWhere = mataroAgencySQL + " AND line_code IN (?, ?)"
+			visitLineParams = []any{codeWithL, codeWithoutL}
+			visitCode = codeWithL
+		}
+		vf, err := rdr.serviceFilter(serviceFilterOpts{since: cutoff, until: now, lineCode: visitCode, tables: []string{"visits"}, windowsReady: true})
+		if err != nil {
+			return err
+		}
+		visitServiceWhere := "last_ts >= ? AND last_ts <= ? AND " + validDelaySQL + visitLineWhere + vf.visits
+
+		visitArgs := make([]any, 0, 3+len(visitLineParams))
+		visitArgs = append(visitArgs, minDelayNum, cutoff, now)
+		visitArgs = append(visitArgs, visitLineParams...)
+		err = rdr.each(`
           SELECT
             stop_name as stopName,
             madrid_hour(last_ts) as hourOfDay,
@@ -436,36 +461,138 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
           WHERE `+visitServiceWhere+`
           GROUP BY stop_name, hourOfDay
         `, visitArgs, func(_ []string, vals []any) bool {
-		stopName := vals[0]
-		hourOfDay := jsString(vals[1])
-		visits := jsNumber(or(vals[2], 0.0))
-		lateCnt := jsNumber(or(vals[3], 0.0))
-		totalVisits += visits
-		if lateCnt > 0 {
-			sk := valueKey(stopName)
-			sa := visitStopCounts[sk]
-			if sa == nil {
-				sa = &stopCountAgg{stopName: stopName, key: sk}
-				visitStopCounts[sk] = sa
+			stopName := vals[0]
+			hourOfDay := jsString(vals[1])
+			visits := jsNumber(or(vals[2], 0.0))
+			lateCnt := jsNumber(or(vals[3], 0.0))
+			totalVisits += visits
+			if lateCnt > 0 {
+				sk := valueKey(stopName)
+				sa := visitStopCounts[sk]
+				if sa == nil {
+					sa = &stopCountAgg{stopName: stopName, key: sk}
+					visitStopCounts[sk] = sa
+				}
+				sa.cnt += lateCnt
 			}
-			sa.cnt += lateCnt
+			ha := visitHourCounts[hourOfDay]
+			if ha == nil {
+				ha = &hourVisitAgg{hourOfDay: hourOfDay}
+				visitHourCounts[hourOfDay] = ha
+			}
+			ha.visits += visits
+			ha.cnt += lateCnt
+			return true
+		})
+		if err != nil {
+			return err
 		}
-		ha := visitHourCounts[hourOfDay]
-		if ha == nil {
-			ha = &hourVisitAgg{hourOfDay: hourOfDay}
-			visitHourCounts[hourOfDay] = ha
+
+		hasVisits = totalVisits > 0
+		if !hasVisits {
+			fallbackStopCounts = map[string]*stopCountAgg{}
+			fallbackHourCounts = map[string]float64{}
 		}
-		ha.visits += visits
-		ha.cnt += lateCnt
-		return true
-	})
-	if err != nil {
+
+		err = rdr.each(`
+        SELECT `+incidentRawColumns+`
+        FROM delay_logs
+        WHERE `+sqlWhere+`
+      `, baseParams, func(_ []string, vals []any) bool {
+			tsVal := vals[10]
+			delayVal := vals[8]
+			stopNameVal := vals[6]
+			lineCodeVal := vals[3]
+			vehicleIDVal := vals[1]
+			delayNum := jsNumber(delayVal)
+			tsNum := jsNumber(tsVal)
+			cand := incidentCand{
+				id:         vals[0],
+				vehicleID:  vehicleIDVal,
+				lineID:     vals[2],
+				lineCode:   lineCodeVal,
+				agency:     vals[4],
+				stopID:     vals[5],
+				stopName:   stopNameVal,
+				direction:  vals[7],
+				delayMins:  delayVal,
+				isRealTime: vals[9],
+				timestamp:  tsVal,
+				delay:      delayNum,
+				ts:         tsNum,
+				seq:        scanSeq,
+			}
+			scanSeq++
+
+			if isTelemetryAnomalyAny(tsVal, delayVal, stopNameVal, lineCodeVal) {
+				rawAnomalyHeap.consider(cand)
+				return true
+			}
+			if allWindowsIdx.covering(vehicleIDVal, lineCodeVal, tsVal) != nil {
+				relinkHeap.consider(cand)
+				return true
+			}
+
+			aggTotalCount++
+			if !aggHasMaxDelay || delayNum > aggMaxDelay {
+				aggMaxDelay = delayNum
+				aggHasMaxDelay = true
+			}
+			if delayNum < incidentSevereDelayMin {
+				if !aggHasMaxCommercialDelay || delayNum > aggMaxCommercialDelay {
+					aggMaxCommercialDelay = delayNum
+					aggHasMaxCommercialDelay = true
+				}
+			}
+			if !isNullish(vals[9]) && jsNumber(vals[9]) == 0 {
+				aggNonRealtimeCount++
+			}
+			if !hasVisits {
+				sk := valueKey(stopNameVal)
+				sa := fallbackStopCounts[sk]
+				if sa == nil {
+					sa = &stopCountAgg{stopName: stopNameVal, key: sk}
+					fallbackStopCounts[sk] = sa
+				}
+				sa.cnt++
+				hr, herr := madridHourAny(tsVal)
+				if herr != nil {
+					scanErr = herr
+					return false
+				}
+				fallbackHourCounts[hr]++
+			}
+			if delayNum < incidentSevereDelayMin {
+				regularHeap.consider(cand)
+			} else {
+				investigationHeap.consider(cand)
+			}
+			return true
+		})
+		if err != nil {
+			return err
+		}
+		if scanErr != nil {
+			return scanErr
+		}
+
+		// Up to 30 000 samples feed the clustering; fetch 30 001 so an exact
+		// 30 000-row result is not misreported as truncated.
+		err = rdr.each(`
+        SELECT `+incidentColumns+`
+        FROM delay_logs
+        WHERE `+sqlWhere+`
+        ORDER BY timestamp DESC
+        LIMIT 30001
+      `, baseParams, func(cols []string, vals []any) bool {
+			clusterRowsDesc = append(clusterRowsDesc, newIncRow(cols, vals))
+			return len(clusterRowsDesc) < 30001
+		})
+		return err
+	}); err != nil {
 		return nil, err
 	}
 
-	hasVisits := totalVisits > 0
-	var worstStopRow, worstHourRow *Obj
-	worstBasis := "samples"
 	if hasVisits {
 		worstBasis = "visits"
 		var bestStop *stopCountAgg
@@ -506,110 +633,6 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 				"latePct", jsRound(chosenHour.cnt/chosenHour.visits*100),
 			)
 		}
-	}
-
-	regularHeap := newIncidentTopKHeap(3000)
-	investigationHeap := newIncidentTopKHeap(2000)
-	rawAnomalyHeap := newIncidentTopKHeap(2000)
-	relinkHeap := newIncidentTopKHeap(2000)
-
-	var (
-		aggTotalCount            float64
-		aggMaxDelay              float64
-		aggHasMaxDelay           bool
-		aggMaxCommercialDelay    float64
-		aggHasMaxCommercialDelay bool
-		aggNonRealtimeCount      float64
-		fallbackStopCounts       map[string]*stopCountAgg
-		fallbackHourCounts       map[string]float64
-		scanSeq                  int
-		scanErr                  error
-	)
-	if !hasVisits {
-		fallbackStopCounts = map[string]*stopCountAgg{}
-		fallbackHourCounts = map[string]float64{}
-	}
-
-	err = rdr.each(`
-        SELECT `+incidentRawColumns+`
-        FROM delay_logs
-        WHERE `+sqlWhere+`
-      `, baseParams, func(_ []string, vals []any) bool {
-		tsVal := vals[10]
-		delayVal := vals[8]
-		stopNameVal := vals[6]
-		lineCodeVal := vals[3]
-		vehicleIDVal := vals[1]
-		delayNum := jsNumber(delayVal)
-		tsNum := jsNumber(tsVal)
-		cand := incidentCand{
-			id:         vals[0],
-			vehicleID:  vehicleIDVal,
-			lineID:     vals[2],
-			lineCode:   lineCodeVal,
-			agency:     vals[4],
-			stopID:     vals[5],
-			stopName:   stopNameVal,
-			direction:  vals[7],
-			delayMins:  delayVal,
-			isRealTime: vals[9],
-			timestamp:  tsVal,
-			delay:      delayNum,
-			ts:         tsNum,
-			seq:        scanSeq,
-		}
-		scanSeq++
-
-		if isTelemetryAnomalyAny(tsVal, delayVal, stopNameVal, lineCodeVal) {
-			rawAnomalyHeap.consider(cand)
-			return true
-		}
-		if allWindowsIdx.covering(vehicleIDVal, lineCodeVal, tsVal) != nil {
-			relinkHeap.consider(cand)
-			return true
-		}
-
-		aggTotalCount++
-		if !aggHasMaxDelay || delayNum > aggMaxDelay {
-			aggMaxDelay = delayNum
-			aggHasMaxDelay = true
-		}
-		if delayNum < incidentSevereDelayMin {
-			if !aggHasMaxCommercialDelay || delayNum > aggMaxCommercialDelay {
-				aggMaxCommercialDelay = delayNum
-				aggHasMaxCommercialDelay = true
-			}
-		}
-		if !isNullish(vals[9]) && jsNumber(vals[9]) == 0 {
-			aggNonRealtimeCount++
-		}
-		if !hasVisits {
-			sk := valueKey(stopNameVal)
-			sa := fallbackStopCounts[sk]
-			if sa == nil {
-				sa = &stopCountAgg{stopName: stopNameVal, key: sk}
-				fallbackStopCounts[sk] = sa
-			}
-			sa.cnt++
-			hr, herr := madridHourAny(tsVal)
-			if herr != nil {
-				scanErr = herr
-				return false
-			}
-			fallbackHourCounts[hr]++
-		}
-		if delayNum < incidentSevereDelayMin {
-			regularHeap.consider(cand)
-		} else {
-			investigationHeap.consider(cand)
-		}
-		return true
-	})
-	if err != nil {
-		return nil, err
-	}
-	if scanErr != nil {
-		return nil, scanErr
 	}
 
 	var maxCommercialAny any
@@ -824,22 +847,6 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		enrichedAnomalies = append(enrichedAnomalies, o)
 	}
 
-	// Up to 30 000 samples feed the clustering; fetch 30 001 so an exact
-	// 30 000-row result is not misreported as truncated.
-	var clusterRowsDesc []*incRow
-	err = rdr.each(`
-        SELECT `+incidentColumns+`
-        FROM delay_logs
-        WHERE `+sqlWhere+`
-        ORDER BY timestamp DESC
-        LIMIT 30001
-      `, baseParams, func(cols []string, vals []any) bool {
-		clusterRowsDesc = append(clusterRowsDesc, newIncRow(cols, vals))
-		return len(clusterRowsDesc) < 30001
-	})
-	if err != nil {
-		return nil, err
-	}
 	trajectorySamplesTruncated := len(clusterRowsDesc) > 30000
 	if trajectorySamplesTruncated {
 		clusterRowsDesc = clusterRowsDesc[:30000]

@@ -102,23 +102,24 @@ func TestGetLineDelayStatsQueryPlans(t *testing.T) {
 		t.Fatalf("acquireReader: %v", err)
 	}
 	defer r.close()
-	service, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: float64(nowMs()), lineCode: cand.codeWithL})
+	until := float64(nowMs())
+	service, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: until, lineCode: cand.codeWithL})
 	if err != nil {
 		t.Fatalf("serviceFilter: %v", err)
 	}
 
-	visitSQL, visitArgs := lineDelayStatsStopVisitsQuery(cand.visitLineCodes, cutoff, service.visits)
+	visitSQL, visitArgs := lineDelayStatsStopVisitsQuery(cand.visitLineCodes, cutoff, until, service.visits)
 	visitPlan := explainPlanLines(t, r, visitSQL, visitArgs...)
-	if !strings.Contains(visitPlan, "idx_visits_agency_line_time (agency_id=? AND line_code=? AND last_ts>?)") {
+	if !strings.Contains(visitPlan, "idx_visits_agency_line_time (agency_id=? AND line_code=? AND last_ts>? AND last_ts<?)") {
 		t.Fatalf("stop_visits plan did not seek idx_visits_agency_line_time:\n%s", visitPlan)
 	}
 	if strings.Contains(visitPlan, "idx_visits_agency_time") || strings.Contains(visitPlan, "SCAN stop_visits") {
 		t.Fatalf("stop_visits plan regressed to agency-wide scan:\n%s", visitPlan)
 	}
 
-	logSQL, logArgs := lineDelayStatsDelayLogsByCodeQuery(cand.logLineCodes, cutoff, service.logs)
+	logSQL, logArgs := lineDelayStatsDelayLogsByCodeQuery(cand.logLineCodes, cutoff, until, service.logs)
 	logPlan := explainPlanLines(t, r, logSQL, logArgs...)
-	if !strings.Contains(logPlan, "idx_delay_line_time (line_code=? AND timestamp>?)") {
+	if !strings.Contains(logPlan, "idx_delay_line_time (line_code=? AND timestamp>? AND timestamp<?)") {
 		t.Fatalf("delay_logs plan did not seek idx_delay_line_time:\n%s", logPlan)
 	}
 	if strings.Contains(logPlan, "idx_delay_time_line") || strings.Contains(logPlan, "SCAN delay_logs") {
@@ -185,11 +186,12 @@ func TestLineDelayStatsRawQueryWrappers(t *testing.T) {
 	codes := []string{"L1", "1"}
 	ids := []string{"CAT_GEN_1", "L1", "1"}
 	cutoff := 1700000000000.0
+	until := 1700086400000.0
 	serviceVisits := " AND last_ts < 1800000000000"
 	serviceLogs := " AND timestamp < 1800000000000"
 
 	t.Run("stop_visits", func(t *testing.T) {
-		gotSQL, gotArgs := lineDelayStatsStopVisitsQuery(codes, cutoff, serviceVisits)
+		gotSQL, gotArgs := lineDelayStatsStopVisitsQuery(codes, cutoff, until, serviceVisits)
 		wantSQL := `
         SELECT
           'stop_visits' as src,
@@ -204,9 +206,9 @@ func TestLineDelayStatsRawQueryWrappers(t *testing.T) {
           SUM(CASE WHEN ` + severeLateSQL + ` THEN 1 ELSE 0 END) as severeLateCount,
           0 as legacyHours
         FROM stop_visits
-        WHERE line_code IN (?,?) AND last_ts >= ? AND ` + validDelaySQL + mataroAgencySQL + serviceVisits + `
+        WHERE line_code IN (?,?) AND last_ts >= ? AND last_ts <= ? AND ` + validDelaySQL + mataroAgencySQL + serviceVisits + `
         HAVING COUNT(*) > 0`
-		wantArgs := []any{"L1", "1", cutoff}
+		wantArgs := []any{"L1", "1", cutoff, until}
 		if gotSQL != wantSQL {
 			t.Fatalf("stop_visits SQL mismatch:\ngot:\n%s\nwant:\n%s", gotSQL, wantSQL)
 		}
@@ -216,7 +218,7 @@ func TestLineDelayStatsRawQueryWrappers(t *testing.T) {
 	})
 
 	t.Run("delay_logs_by_code", func(t *testing.T) {
-		gotSQL, gotArgs := lineDelayStatsDelayLogsByCodeQuery(codes, cutoff, serviceLogs)
+		gotSQL, gotArgs := lineDelayStatsDelayLogsByCodeQuery(codes, cutoff, until, serviceLogs)
 		wantSQL := `
         SELECT
           'delay_logs' as src,
@@ -231,9 +233,9 @@ func TestLineDelayStatsRawQueryWrappers(t *testing.T) {
           SUM(CASE WHEN ` + severeLateSQL + ` THEN 1 ELSE 0 END) as severeLateCount,
           0 as legacyHours
         FROM delay_logs
-        WHERE line_code IN (?,?) AND timestamp >= ? AND ` + validDelaySQL + serviceLogs + `
+        WHERE line_code IN (?,?) AND timestamp >= ? AND timestamp <= ? AND ` + validDelaySQL + mataroAgencySQL + serviceLogs + `
         HAVING COUNT(*) > 0`
-		wantArgs := []any{"L1", "1", cutoff}
+		wantArgs := []any{"L1", "1", cutoff, until}
 		if gotSQL != wantSQL {
 			t.Fatalf("delay_logs_by_code SQL mismatch:\ngot:\n%s\nwant:\n%s", gotSQL, wantSQL)
 		}
@@ -243,7 +245,7 @@ func TestLineDelayStatsRawQueryWrappers(t *testing.T) {
 	})
 
 	t.Run("delay_logs_by_id", func(t *testing.T) {
-		gotSQL, gotArgs := lineDelayStatsDelayLogsByIDQuery(ids, cutoff, serviceLogs)
+		gotSQL, gotArgs := lineDelayStatsDelayLogsByIDQuery(ids, cutoff, until, serviceLogs)
 		wantSQL := `
         SELECT
           'delay_logs' as src,
@@ -258,9 +260,9 @@ func TestLineDelayStatsRawQueryWrappers(t *testing.T) {
           SUM(CASE WHEN ` + severeLateSQL + ` THEN 1 ELSE 0 END) as severeLateCount,
           0 as legacyHours
         FROM delay_logs
-        WHERE line_id IN (?,?,?) AND timestamp >= ? AND ` + validDelaySQL + serviceLogs + `
+        WHERE line_id IN (?,?,?) AND timestamp >= ? AND timestamp <= ? AND ` + validDelaySQL + mataroAgencySQL + serviceLogs + `
         HAVING COUNT(*) > 0`
-		wantArgs := []any{"CAT_GEN_1", "L1", "1", cutoff}
+		wantArgs := []any{"CAT_GEN_1", "L1", "1", cutoff, until}
 		if gotSQL != wantSQL {
 			t.Fatalf("delay_logs_by_id SQL mismatch:\ngot:\n%s\nwant:\n%s", gotSQL, wantSQL)
 		}
@@ -296,7 +298,8 @@ func BenchmarkGetLineDelayStats(b *testing.B) {
 		b.Fatalf("acquireReader: %v", err)
 	}
 	defer r.close()
-	service, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: float64(nowMs()), lineCode: cand.codeWithL})
+	until := float64(nowMs())
+	service, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: until, lineCode: cand.codeWithL})
 	if err != nil {
 		b.Fatalf("serviceFilter: %v", err)
 	}
@@ -325,7 +328,7 @@ func BenchmarkGetLineDelayStats(b *testing.B) {
         HAVING COUNT(*) > 0`
 	baselineVisitArgs := []any{"L1", "L1", "L1", "1", "L1", cutoff}
 
-	sargableVisitSQL, sargableVisitArgs := lineDelayStatsStopVisitsQuery(cand.visitLineCodes, cutoff, service.visits)
+	sargableVisitSQL, sargableVisitArgs := lineDelayStatsStopVisitsQuery(cand.visitLineCodes, cutoff, until, service.visits)
 
 	baselineLogSQL := `
         SELECT
@@ -354,7 +357,7 @@ func BenchmarkGetLineDelayStats(b *testing.B) {
         HAVING COUNT(*) > 0`
 	baselineLogArgs := []any{"L1", "L1", "L1", "1", "1", "1", "L1", "L1", cutoff}
 
-	sargableLogSQL, sargableLogArgs := lineDelayStatsDelayLogsByCodeQuery(cand.logLineCodes, cutoff, service.logs)
+	sargableLogSQL, sargableLogArgs := lineDelayStatsDelayLogsByCodeQuery(cand.logLineCodes, cutoff, until, service.logs)
 
 	b.Run("stop_visits/baseline_non_sargable", func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
