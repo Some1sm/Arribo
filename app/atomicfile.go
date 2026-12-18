@@ -1,12 +1,32 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
 	"sync"
 )
+
+const atomicWriteBufSize = 64 * 1024
+
+// errTrackingWriter records the first underlying write error so streaming
+// encoders can distinguish I/O failures ("write") from encoding failures
+// ("marshal").
+type errTrackingWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (tw *errTrackingWriter) Write(p []byte) (int, error) {
+	n, err := tw.w.Write(p)
+	if err != nil && tw.err == nil {
+		tw.err = err
+	}
+	return n, err
+}
 
 // writeFileAtomic creates parent directories (0o755), writes data to
 // path+".tmp" (0o644), and atomically renames it over path. If os.Rename
@@ -27,22 +47,66 @@ func writeFileAtomic(path string, data []byte) (string, error) {
 	return "", nil
 }
 
-// writeJSONAtomic serializes v with json.Marshal and persists it via
-// writeFileAtomic. It returns the failing operation stage ("marshal",
-// "mkdir", "write", or "rename") and error.
-func writeJSONAtomic(path string, v any) (string, error) {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return "marshal", err
+// writeStreamAtomicOp creates parent directories (0o755), opens path+".tmp"
+// (0o644), streams bytes via a 64 KiB bufio.Writer to writeFn, flushes, closes,
+// and atomically renames it over path. On any failure after opening path+".tmp",
+// the temporary file is closed and removed.
+func writeStreamAtomicOp(path, encodeFailOp string, writeFn func(w io.Writer) error) (string, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "mkdir", err
 	}
-	return writeFileAtomic(path, b)
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return "write", err
+	}
+	tw := &errTrackingWriter{w: f}
+	bw := bufio.NewWriterSize(tw, atomicWriteBufSize)
+	if writeFn != nil {
+		if err := writeFn(bw); err != nil {
+			_ = f.Close()
+			_ = os.Remove(tmp)
+			if tw.err != nil {
+				return "write", err
+			}
+			return encodeFailOp, err
+		}
+	}
+	if err := bw.Flush(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return "write", err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return "write", err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return "rename", err
+	}
+	return "", nil
 }
 
-// writeJSONAtomicWithRetry persists v as JSON via writeJSONAtomic. On failure
-// it logs the failing stage with logPrefix and invokes rollback while holding
-// mu (when non-nil) so dirty-flag stores can restore retry state.
-func writeJSONAtomicWithRetry(path string, v any, logPrefix string, mu sync.Locker, rollback func()) bool {
-	if op, err := writeJSONAtomic(path, v); err != nil {
+// writeStreamAtomic streams bytes through a 64 KiB buffered writer into
+// path+".tmp" and atomically renames it over path. It returns the failing
+// operation stage ("mkdir", "write", or "rename") and error.
+func writeStreamAtomic(path string, writeFn func(w io.Writer) error) (string, error) {
+	return writeStreamAtomicOp(path, "write", writeFn)
+}
+
+// writeJSONAtomic streams v as JSON directly to path+".tmp" via a 64 KiB
+// bufio.Writer and json.NewEncoder, then atomically renames it over path.
+// It returns the failing operation stage ("marshal", "mkdir", "write", or
+// "rename") and error.
+func writeJSONAtomic(path string, v any) (string, error) {
+	return writeStreamAtomicOp(path, "marshal", func(w io.Writer) error {
+		return json.NewEncoder(w).Encode(v)
+	})
+}
+
+func runAtomicWithRetry(path string, writeOp func() (string, error), logPrefix string, mu sync.Locker, rollback func()) bool {
+	if op, err := writeOp(); err != nil {
 		log.Printf("%s %s %s: %v", logPrefix, op, path, err)
 		if rollback != nil {
 			if mu != nil {
@@ -54,4 +118,22 @@ func writeJSONAtomicWithRetry(path string, v any, logPrefix string, mu sync.Lock
 		return false
 	}
 	return true
+}
+
+// writeStreamAtomicWithRetry persists streamed bytes via writeStreamAtomic. On
+// failure it logs the failing stage with logPrefix and invokes rollback while
+// holding mu (when non-nil) so dirty-flag stores can restore retry state.
+func writeStreamAtomicWithRetry(path string, writeFn func(w io.Writer) error, logPrefix string, mu sync.Locker, rollback func()) bool {
+	return runAtomicWithRetry(path, func() (string, error) {
+		return writeStreamAtomic(path, writeFn)
+	}, logPrefix, mu, rollback)
+}
+
+// writeJSONAtomicWithRetry persists v as JSON via writeJSONAtomic. On failure
+// it logs the failing stage with logPrefix and invokes rollback while holding
+// mu (when non-nil) so dirty-flag stores can restore retry state.
+func writeJSONAtomicWithRetry(path string, v any, logPrefix string, mu sync.Locker, rollback func()) bool {
+	return runAtomicWithRetry(path, func() (string, error) {
+		return writeJSONAtomic(path, v)
+	}, logPrefix, mu, rollback)
 }
