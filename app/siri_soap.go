@@ -10,11 +10,28 @@ import (
 const (
 	siriPrimaryUserAgent  = "MataroBus/2.4.0 (Android; com.geoactio.matarobus)"
 	siriFallbackUserAgent = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+	// F5 Distributed Cloud rejects requests with no Accept header (HTTP 200,
+	// content-type: text/plain, "Request Rejected"). Go's net/http omits Accept
+	// unless set explicitly, unlike curl and browsers.
+	siriAcceptHeader = "*/*"
 	// F5 WAF rejection pages are tiny HTML documents (~269 B). Bounding the
 	// inspection avoids lowercasing full SOAP payloads on every poll and keeps
 	// large XML error texts from matching as a WAF page.
 	siriWafMaxBodyBytes = 4096
 )
+
+func (c *SiriClient) newSoapRequest(action, soapXML, userAgent string) (*http.Request, error) {
+	req, err := http.NewRequest("POST", "https://"+c.hostname+c.path, strings.NewReader(soapXML))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "text/xml; charset=utf-8")
+	req.Header.Set("SOAPAction", "http://tempuri.org/"+action)
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Accept", siriAcceptHeader)
+	req.ContentLength = int64(len(soapXML))
+	return req, nil
+}
 
 // siriIsWafPage reports whether the SIRI host answered with the WAF's HTML
 // rejection page instead of SOAP. The WAF returns it with HTTP 200, and it
@@ -39,14 +56,10 @@ func (c *SiriClient) postSoap(action, soapXML, userAgent string) (int, string, e
 		return c.soapUA(action, soapXML, userAgent)
 	}
 	backoffKey := "siri:" + strings.ToLower(c.hostname)
-	req, err := http.NewRequest("POST", "https://"+c.hostname+c.path, strings.NewReader(soapXML))
+	req, err := c.newSoapRequest(action, soapXML, userAgent)
 	if err != nil {
 		return 0, "", err
 	}
-	req.Header.Set("Content-Type", "text/xml; charset=utf-8")
-	req.Header.Set("SOAPAction", "http://tempuri.org/"+action)
-	req.Header.Set("User-Agent", userAgent)
-	req.ContentLength = int64(len(soapXML))
 	resp, err := nodeRequestClient(c.hostname, srcDataDir(), 3500*time.Millisecond).Do(req)
 	if err != nil {
 		return 0, "", wrapNodeErr(err)

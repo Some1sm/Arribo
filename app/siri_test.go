@@ -1485,6 +1485,31 @@ func TestSiriCallSoapFallsBackToBrowserUserAgentOnWafPage(t *testing.T) {
 	})
 }
 
+func TestSiriNewSoapRequestSetsRequiredHeaders(t *testing.T) {
+	_, c := newTestSiriClient(t)
+	for _, ua := range []string{siriPrimaryUserAgent, siriFallbackUserAgent} {
+		req, err := c.newSoapRequest("GetVehicleMonitoring", "<env/>", ua)
+		if err != nil {
+			t.Fatalf("newSoapRequest(%q) error: %v", ua, err)
+		}
+		if got := req.Header.Get("Accept"); got != "*/*" {
+			t.Fatalf("Accept header = %q, want %q (WAF rejects missing Accept)", got, "*/*")
+		}
+		if got := req.Header.Get("User-Agent"); got != ua {
+			t.Fatalf("User-Agent = %q, want %q", got, ua)
+		}
+		if got := req.Header.Get("Content-Type"); got != "text/xml; charset=utf-8" {
+			t.Fatalf("Content-Type = %q, want text/xml; charset=utf-8", got)
+		}
+		if got := req.Header.Get("SOAPAction"); got != "http://tempuri.org/GetVehicleMonitoring" {
+			t.Fatalf("SOAPAction = %q, want http://tempuri.org/GetVehicleMonitoring", got)
+		}
+		if req.ContentLength != int64(len("<env/>")) {
+			t.Fatalf("ContentLength = %d, want %d", req.ContentLength, len("<env/>"))
+		}
+	}
+}
+
 func TestSiriParseVehiclesRejectsExpiredRecordedAtTime(t *testing.T) {
 	w, c := newTestSiriClient(t)
 	now := nowMs()
