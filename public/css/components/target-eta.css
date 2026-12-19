@@ -57,16 +57,6 @@
   min-width: 0;
 }
 
-.target-header-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  margin-bottom: 0.35rem;
-  flex-wrap: wrap;
-  width: 100%;
-}
-
 .target-badge {
   display: inline-flex;
   align-items: center;
@@ -126,27 +116,46 @@
 
 /* Target Stop Selector */
 .target-select-wrapper {
+  position: relative;
   display: flex;
   align-items: center;
+  width: 100%;
   background: var(--bg-surface-elevated);
-  border: 1px solid rgba(0, 148, 133, 0.4);
+  border: 1px solid rgba(0, 148, 133, 0.35);
   border-radius: var(--radius-xs);
-  padding: 0.15rem 0.5rem;
+  padding: 0.1rem 0.65rem;
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.target-select-wrapper:hover {
+  border-color: rgba(0, 148, 133, 0.65);
+}
+
+.target-select-wrapper:focus-within {
+  border-color: var(--c10-primary);
 }
 
 .target-stop-select {
+  appearance: none;
+  -webkit-appearance: none;
   background: transparent;
   color: var(--text-primary);
   border: none;
-  font-size: 0.8rem;
-  font-family: inherit;
-  cursor: pointer;
-  max-width: 180px;
+  width: 100%;
+  max-width: 100%;
   min-width: 0;
   min-height: var(--target-size-min);
+  padding: 0.35rem 2rem 0.35rem 0;
+  font-size: 1.25rem;
+  font-weight: 800;
+  font-family: inherit;
+  letter-spacing: -0.4px;
+  line-height: 1.2;
+  cursor: pointer;
+  text-overflow: ellipsis;
 }
 
 .target-stop-select:focus-visible {
@@ -158,6 +167,18 @@
 .target-stop-select option {
   background: var(--bg-surface);
   color: var(--text-primary);
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.target-select-chevron {
+  position: absolute;
+  right: 0.65rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-secondary);
+  pointer-events: none;
+  flex-shrink: 0;
 }
 
 /* Target Body: groups ETA and Meta */

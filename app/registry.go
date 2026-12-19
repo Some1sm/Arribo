@@ -109,43 +109,114 @@ func (r *TrackerRegistry) getAllLines() []any {
 	return all
 }
 
+func splitSearchTokens(foldedQuery string) []string {
+	raw := reRegWS.Split(strings.TrimSpace(foldedQuery), -1)
+	var clean, filtered []string
+	for _, t := range raw {
+		if t == "" {
+			continue
+		}
+		clean = append(clean, t)
+		if t != "linia" && t != "linea" && t != "line" {
+			filtered = append(filtered, t)
+		}
+	}
+	if len(filtered) > 0 {
+		return filtered
+	}
+	return clean
+}
+
+var reLineCodeToken = regexp.MustCompile(`^[a-z]{0,2}\d+[a-z]?$`)
+
+func lineTokenMatches(tok, fCode, fCodeCompact, fID, fName, fAgency, fShort string) (matched bool, exactCode bool) {
+	tokCompact := reRegSearchStrip.ReplaceAllLiteralString(tok, "")
+	if tok == fCode || (tokCompact != "" && (tokCompact == fCodeCompact || tokCompact == fID)) {
+		return true, true
+	}
+	if len(tokCompact) == 1 && (fCodeCompact == "l"+tokCompact || fID == tokCompact) {
+		return true, true
+	}
+	if reLineCodeToken.MatchString(tokCompact) {
+		return false, false
+	}
+	if strings.Contains(fCode, tok) || (tokCompact != "" && strings.Contains(fCodeCompact, tokCompact)) ||
+		strings.Contains(fName, tok) || strings.Contains(fAgency, tok) || (fShort != "" && strings.Contains(fShort, tok)) {
+		return true, false
+	}
+	return false, false
+}
+
 func (r *TrackerRegistry) searchStopsAndLines(query any, limit int) []any {
 	q := jsLower(jsTrim(jsString(or(query, ""))))
 	if q == "" {
 		return []any{}
 	}
 	normQ := reRegSearchStrip.ReplaceAllLiteralString(q, "")
+	fq := foldStationName(q)
+	tokens := splitSearchTokens(fq)
 	results := []any{}
 
 	allLines := r.getAllLines()
-	var matching []*Obj
+	type lineMatch struct {
+		l    *Obj
+		rank int
+	}
+	var matching []lineMatch
 	for _, x := range allLines {
 		l := x.(*Obj)
 		code := jsLower(jsString(or(l.Get("code"), "")))
 		name := jsLower(jsString(or(l.Get("name"), "")))
 		id := jsLower(jsString(or(l.Get("id"), "")))
+		agency := jsLower(jsString(or(l.Get("agency"), "Mataró Bus")))
 		normCode := reRegSearchStrip.ReplaceAllLiteralString(code, "")
 		normID := reRegSearchStrip.ReplaceAllLiteralString(id, "")
-		var ok bool
-		if utf16Count(q) == 1 {
-			ok = code == q || normCode == normQ || strings.HasPrefix(code, q) || strings.HasPrefix(normCode, normQ)
-		} else {
-			ok = strings.Contains(code, q) || strings.Contains(normCode, normQ) || strings.Contains(id, q) ||
-				strings.Contains(normID, normQ) || strings.Contains(name, q)
+		fCode := foldStationName(code)
+		fCodeCompact := reRegSearchStrip.ReplaceAllLiteralString(fCode, "")
+		fID := foldStationName(id)
+		fName := foldStationName(name)
+		fAgency := foldStationName(agency)
+
+		rank := -1
+		switch {
+		case code == q || normCode == normQ || (fID != "" && fID == fq):
+			rank = 0
+		case utf16Count(q) == 1 && (strings.HasPrefix(code, q) || strings.HasPrefix(normCode, normQ)):
+			rank = 1
+		case utf16Count(q) > 1 && (strings.Contains(code, q) || strings.Contains(normCode, normQ) || strings.Contains(id, q) ||
+			strings.Contains(normID, normQ) || strings.Contains(fName, fq) || strings.Contains(fAgency, fq)):
+			rank = 2
+		case len(tokens) > 1:
+			allOK := true
+			hasExactCode := false
+			for _, tok := range tokens {
+				m, ec := lineTokenMatches(tok, fCode, fCodeCompact, fID, fName, fAgency, "")
+				if !m {
+					allOK = false
+					break
+				}
+				if ec {
+					hasExactCode = true
+				}
+			}
+			if allOK {
+				if hasExactCode {
+					rank = 1
+				} else {
+					rank = 3
+				}
+			}
 		}
-		if ok {
-			matching = append(matching, l)
+		if rank >= 0 {
+			matching = append(matching, lineMatch{l: l, rank: rank})
 		}
 	}
-	exact := func(l *Obj) bool {
-		c := jsLower(jsString(or(l.Get("code"), "")))
-		return c == q || reRegSearchStrip.ReplaceAllLiteralString(c, "") == normQ
-	}
-	sort.SliceStable(matching, func(i, j int) bool { return exact(matching[i]) && !exact(matching[j]) })
-	for i, l := range matching {
+	sort.SliceStable(matching, func(i, j int) bool { return matching[i].rank < matching[j].rank })
+	for i, m := range matching {
 		if i >= 8 {
 			break
 		}
+		l := m.l
 		agency := or(l.Get("agency"), "Mataró Bus")
 		results = append(results, O(
 			"type", "line",
@@ -166,7 +237,6 @@ func (r *TrackerRegistry) searchStopsAndLines(query any, limit int) []any {
 		lineMap[jsLower(jsString(l.Get("id")))] = l
 		lineMap[jsLower(jsString(l.Get("code")))] = l
 	}
-	fq := foldStationName(q)
 	for _, k := range r.t.allStopsMap.Keys() {
 		sv, _ := r.t.allStopsMap.Get(k)
 		s, _ := sv.(*Obj)

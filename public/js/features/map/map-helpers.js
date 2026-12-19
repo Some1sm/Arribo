@@ -237,6 +237,74 @@ function layoutItineraryBadgeList(map, badgeMarkers) {
   }
 }
 
+function sourceToggleLabels() {
+  return {
+    expandLabel: mapT('map.popup.sourceInfoExpand', null, "Veure d'on prové aquesta posició"),
+    collapseLabel: mapT('map.popup.sourceInfoCollapse', null, "Amagar origen d'aquesta posició")
+  };
+}
+
+function resolveSourceInfo(bus, isEst, isGhost) {
+  if (isGhost) return { shortText: '', detailText: '' };
+  if (bus.positionSource === 'stop_predictions') {
+    return {
+      shortText: mapT('map.popup.sourceStopPreds', null, 'Posició estimada (previsions)'),
+      detailText: mapT('map.popup.sourceDetailStopPreds', null, "Posició estimada a partir de les previsions d'arribada (ETA) a les parades properes — no és GPS directe.")
+    };
+  }
+  if (isEst || bus.positionSource === 'gps_extrapolated') {
+    return {
+      shortText: mapT('map.popup.sourceDeadReckoning', null, 'Càlcul per estima (GPS perdut)'),
+      detailText: mapT('map.popup.sourceDetailDeadReckoning', null, "Posició estimada al llarg de la ruta a partir de l'últim GPS real rebut (senyal temporalment perdut).")
+    };
+  }
+  if (bus.positionSource === 'operator_gps') {
+    return {
+      shortText: mapT('map.popup.sourceAmbGps', null, 'GPS en directe (AMB)'),
+      detailText: mapT('map.popup.sourceDetailAmbGps', null, "GPS en temps real rebut del canal de vehicles d'AMB.")
+    };
+  }
+  return {
+    shortText: mapT('map.popup.sourceLiveGps', null, 'GPS Directe (SIRI)'),
+    detailText: mapT('map.popup.sourceDetailLiveGps', null, "GPS en temps real rebut directament del canal SIRI de l'operador.")
+  };
+}
+
+function sourceNoticeHtml(sourceNoticeId, sourceNoticeOpen, sourceInfo, attribution) {
+  if (!sourceInfo || !sourceInfo.detailText) return '';
+  const title = mapT('map.popup.sourceDetailTitle', null, 'Origen de la posició');
+  const meta = attribution ? `<span class="map-popup-source-meta">${escHtml(attribution)}</span>` : '';
+  return `<div id="${escHtml(sourceNoticeId)}" class="map-popup-source-notice${sourceNoticeOpen ? ' is-open' : ''}"><span class="map-popup-source-icon" aria-hidden="true">i</span><div class="map-popup-source-copy"><strong>${escHtml(title)}:</strong> ${escHtml(sourceInfo.detailText)}${meta}</div></div>`;
+}
+
+function bindPopupNoticeToggle(selector, noticeClass, getLabels) {
+  document.addEventListener('click', (ev) => {
+    const btn = ev.target?.closest?.(selector);
+    if (!btn) return;
+    const card = btn.closest('.map-popup-card');
+    const notice = card?.querySelector(noticeClass);
+    if (!notice) return;
+    const open = !notice.classList.contains('is-open');
+    notice.classList.toggle('is-open', open);
+    const { expandLabel, collapseLabel } = getLabels();
+    const controlsId = notice.id || btn.getAttribute('aria-controls') || '';
+    if (window.__ArriboShared?.syncDisclosureButton) {
+      window.__ArriboShared.syncDisclosureButton(btn, {
+        expanded: open,
+        expandLabel,
+        collapseLabel,
+        controlsId
+      });
+    } else {
+      const label = open ? collapseLabel : expandLabel;
+      btn.setAttribute('aria-expanded', String(open));
+      btn.setAttribute('aria-label', label);
+      btn.setAttribute('title', label);
+      if (controlsId) btn.setAttribute('aria-controls', controlsId);
+    }
+  });
+}
+
 if (typeof window !== 'undefined') {
   window.vehicleIconForMode = vehicleIconForMode;
   window.TransitMapHelpers = {
@@ -254,6 +322,10 @@ if (typeof window !== 'undefined') {
     calculateBearing: mapBearing,
     safeLegColor: mapSafeLegColor,
     fitItineraryBoundsOnMap,
-    layoutItineraryBadgeList
+    layoutItineraryBadgeList,
+    sourceToggleLabels,
+    resolveSourceInfo,
+    sourceNoticeHtml,
+    bindPopupNoticeToggle
   };
 }

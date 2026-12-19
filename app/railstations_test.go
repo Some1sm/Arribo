@@ -87,6 +87,18 @@ func TestSearchCatalogLinesAndStops(t *testing.T) {
 	if got := searchCatalogLines("R1", 10); len(got) != 1 || !strings.Contains(string(toJSON(got[0])), `"lineId":"renfe_rodalies:R1"`) {
 		t.Errorf("R1 lines: %s", toJSON(got))
 	}
+	// Multi-token cross-field queries match code + operator in any order.
+	for _, q := range []string{"c10 moventis", "moventis c10", "linia c10 moventis"} {
+		if got := searchCatalogLines(q, 10); len(got) != 1 || !strings.Contains(string(toJSON(got[0])), `"lineId":"moventis:C-10"`) {
+			t.Errorf("%q lines: %s", q, toJSON(got))
+		}
+	}
+	if got := searchCatalogLines("r1 rodalies", 10); len(got) != 1 || !strings.Contains(string(toJSON(got[0])), `"lineId":"renfe_rodalies:R1"`) {
+		t.Errorf("r1 rodalies lines: %s", toJSON(got))
+	}
+	if got := searchCatalogLines("1 moventis", 10); len(got) != 0 {
+		t.Errorf("1 moventis should not spuriously match C-10, got: %s", toJSON(got))
+	}
 	// Multi-operator stop search finds Moventis bus stop with isTrain:false.
 	if got := searchCatalogStops("tereses", 10); len(got) != 1 {
 		t.Fatalf("tereses stops: %s", toJSON(got))

@@ -891,6 +891,25 @@ async function testBuildBusPopupHtml() {
   );
   assert.ok(!predHtml.includes('map-popup-ghost-notice'));
   assert.ok(predHtml.includes('map-popup-status-badge estimated'));
+  assert.ok(predHtml.includes('data-toggle-source-notice="1"'), 'non-ghost popup includes source info toggle button');
+  assert.ok(predHtml.includes('map-popup-source-notice') && predHtml.includes('ETA'), 'stop_predictions source notice explains ETA estimate');
+
+  // 4b. operator_gps (e.g. C-10 live AMB GPS) exposes exact AMB source via info toggle
+  const ambHtml = mapInst.buildBusPopupHtml(
+    { vehicleId: 'MOV_AMB_1', lineCode: 'C-10', lat: 41.53, lon: 2.44, positionSource: 'operator_gps', delayMins: 1, attribution: 'AMB' },
+    { isGhost: false, isEst: false, sourceNoticeOpen: true }
+  );
+  assert.ok(ambHtml.includes('map-popup-status-badge live'));
+  assert.ok(ambHtml.includes('map-popup-source-notice is-open'), 'sourceNoticeOpen expands notice');
+  assert.ok(ambHtml.includes('AMB'), 'operator_gps source notice mentions AMB live GPS feed');
+
+  // 4c. gps_extrapolated explains dead-reckoning from last real GPS fix
+  const extrapHtml = mapInst.buildBusPopupHtml(
+    { vehicleId: 'MOV_EXT_1', lineCode: 'C-10', lat: 41.53, lon: 2.44, positionSource: 'gps_extrapolated' },
+    { isGhost: false, isEst: true }
+  );
+  assert.ok(extrapHtml.includes('data-toggle-source-notice="1"'));
+  assert.ok(extrapHtml.includes('GPS real rebut'), 'gps_extrapolated source notice explains extrapolation from last GPS');
 
   // 5. Ghost bus (only departureTime triggers hasChips; empty sourceTagText keeps footer nerd-only)
   const ghostHtml = mapInst.buildBusPopupHtml(
@@ -899,6 +918,7 @@ async function testBuildBusPopupHtml() {
   );
   assert.ok(ghostHtml.includes('map-popup-ghost-notice'));
   assert.ok(ghostHtml.includes('map-popup-status-badge ghost'));
+  assert.ok(!ghostHtml.includes('data-toggle-source-notice'), 'ghost bus already toggles its explanation on the badge itself');
   assert.ok(ghostHtml.includes('map-popup-metric-val ghost'));
   assert.ok(!ghostHtml.includes('map-popup-chip ghost'), 'ghost popup should not repeat No GPS in a redundant fleet chip');
   assert.ok(!ghostHtml.includes('source-tag'), 'ghost popup should not repeat No GPS in the footer source tag');

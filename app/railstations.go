@@ -292,6 +292,7 @@ func searchCatalogLines(q string, limit int) []any {
 		return nil
 	}
 	fqCompact := strings.ReplaceAll(fq, " ", "")
+	tokens := splitSearchTokens(fq)
 	snap := getCatalogSearchSnapshot()
 	type lineHit struct {
 		l    indexedCatalogLine
@@ -309,6 +310,26 @@ func searchCatalogLines(q string, limit int) []any {
 			rank = 2
 		case strings.Contains(l.fCode, fq) || strings.Contains(l.fName, fq) || strings.Contains(l.fAgency, fq) || (l.fShort != "" && strings.Contains(l.fShort, fq)):
 			rank = 3
+		case len(tokens) > 1:
+			allOK := true
+			hasExactCode := false
+			for _, tok := range tokens {
+				m, ec := lineTokenMatches(tok, l.fCode, l.fCodeCompact, "", l.fName, l.fAgency, l.fShort)
+				if !m {
+					allOK = false
+					break
+				}
+				if ec {
+					hasExactCode = true
+				}
+			}
+			if allOK {
+				if hasExactCode {
+					rank = 4
+				} else {
+					rank = 5
+				}
+			}
 		}
 		if rank >= 0 {
 			hits = append(hits, lineHit{l: l, rank: rank})

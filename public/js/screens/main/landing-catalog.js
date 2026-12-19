@@ -29,12 +29,8 @@
 
   _computeLineSearchKeys(l) {
     const code = this._foldSearchText(l.code || String(l.id));
-    return {
-      code,
-      codeCompact: code.replace(/[^a-z0-9]/g, ''),
-      name: this._foldSearchText(l.name),
-      agency: this._foldSearchText(l.agency)
-    };
+    const id = this._foldSearchText(l.id == null ? '' : String(l.id));
+    return { code, codeCompact: code.replace(/[^a-z0-9]/g, ''), id, idCompact: id.replace(/[^a-z0-9]/g, ''), name: this._foldSearchText(l.name), agency: this._foldSearchText(l.agency) };
   },
 
   _rebuildCatalogCaches() {

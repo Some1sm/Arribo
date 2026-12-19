@@ -456,18 +456,19 @@
   _buildLineSearchMatcher(rawQuery) {
     const q = this._foldSearchText((rawQuery || '').trim());
     const qCompact = q.replace(/[^a-z0-9]/g, '');
+    const raw = q ? q.split(/\s+/).filter(Boolean) : [];
+    const tokens = raw.filter(t => t !== 'linia' && t !== 'linea' && t !== 'line');
+    const tokList = tokens.length ? tokens : raw;
     const index = this._lineSearchIndex;
+    const tokMatch = (k, t) => {
+      const tc = t.replace(/[^a-z0-9]/g, '');
+      if (k.code === t || (tc && (k.codeCompact === tc || k.id === t || k.idCompact === tc || (tc.length === 1 && k.codeCompact === 'l' + tc)))) return true;
+      return !/^[a-z]{0,2}\d+[a-z]?$/.test(tc) && (k.code.includes(t) || (tc && k.codeCompact.includes(tc)) || k.name.includes(t) || k.agency.includes(t));
+    };
     const matches = (l) => {
       if (!q) return true;
-      let keys = index && l && typeof l === 'object' ? index.get(l) : null;
-      if (!keys) {
-        keys = this._computeLineSearchKeys(l);
-      }
-      return keys.code.includes(q)
-        || (qCompact && keys.codeCompact.includes(qCompact))
-        || keys.name.includes(q)
-        || keys.agency.includes(q)
-        || ('linia ' + keys.code).includes(q);
+      const k = (index && l && typeof l === 'object' ? index.get(l) : null) || this._computeLineSearchKeys(l);
+      return k.code.includes(q) || (qCompact && k.codeCompact.includes(qCompact)) || k.name.includes(q) || k.agency.includes(q) || ('linia ' + k.code).includes(q) || (tokList.length > 1 && tokList.every(t => tokMatch(k, t)));
     };
     return { q, matches };
   },

@@ -174,14 +174,38 @@ func TestTrackerRegistrySearchStopsAndLines(t *testing.T) {
 		}
 	})
 
+	t.Run("multi_token_line_plus_city_or_agency_queries", func(t *testing.T) {
+		for _, q := range []string{"1 mataro", "l1 mataro", "mataro l1", "mataro 1", "linia 1 mataro"} {
+			got := reg.searchStopsAndLines(q, 10)
+			var linesOut []*Obj
+			for _, x := range got {
+				if o, ok := x.(*Obj); ok && o.Get("type") == "line" {
+					linesOut = append(linesOut, o)
+				}
+			}
+			if len(linesOut) != 1 {
+				t.Fatalf("query %q: expected exactly 1 line match (L1), got %d (%s)", q, len(linesOut), string(toJSON(got)))
+			}
+			if linesOut[0].Get("lineId") != "1" || linesOut[0].Get("lineCode") != "L1" {
+				t.Errorf("query %q: expected L1, got %s", q, string(toJSON(linesOut[0])))
+			}
+		}
+	})
+
 	t.Run("multi_token_line_plus_stop_queries", func(t *testing.T) {
 		for _, q := range []string{"L2 hospital", "linia2 hospital", "2 202"} {
 			got := reg.searchStopsAndLines(q, 10)
-			if len(got) != 1 {
-				t.Fatalf("query %q: expected 1 stop match, got %d (%s)", q, len(got), string(toJSON(got)))
+			var stopsOut []*Obj
+			for _, x := range got {
+				if o, ok := x.(*Obj); ok && o.Get("type") == "stop" {
+					stopsOut = append(stopsOut, o)
+				}
 			}
-			o := got[0].(*Obj)
-			if o.Get("type") != "stop" || o.Get("stopId") != "202" || o.Get("lineId") != "2" {
+			if len(stopsOut) != 1 {
+				t.Fatalf("query %q: expected 1 stop match, got %d (%s)", q, len(stopsOut), string(toJSON(got)))
+			}
+			o := stopsOut[0]
+			if o.Get("stopId") != "202" || o.Get("lineId") != "2" {
 				t.Errorf("query %q: unexpected match %s", q, string(toJSON(o)))
 			}
 		}

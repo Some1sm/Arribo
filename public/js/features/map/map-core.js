@@ -104,9 +104,13 @@ class TransitMap {
     if (!marker || !bus) return false;
     const refresh = typeof window !== 'undefined' ? window.__ArriboShared?.refreshMarkerPopup : null;
     if (typeof refresh === 'function') {
+      const prevPopupEl = marker.getPopup?.()?.getElement?.() || null;
+      const prevSrcNotice = prevPopupEl?.querySelector?.('.map-popup-source-notice');
+      const prevSrcToggle = prevPopupEl?.querySelector?.('[data-toggle-source-notice]');
+      const sourceNoticeOpen = Boolean(prevSrcNotice?.classList?.contains('is-open') || prevSrcToggle?.getAttribute?.('aria-expanded') === 'true');
       return refresh(
         marker,
-        ({ ghostNoticeOpen }) => this.buildBusPopupHtml(bus, { ...(popupCtx || {}), ghostNoticeOpen }),
+        ({ ghostNoticeOpen }) => this.buildBusPopupHtml(bus, { ...(popupCtx || {}), ghostNoticeOpen, sourceNoticeOpen }),
         options
       );
     }

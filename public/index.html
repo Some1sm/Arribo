@@ -516,16 +516,14 @@
             <!-- Primary Target Card -->
             <div class="target-card" data-workspace-card="target">
               <div class="target-header">
-                <div class="target-header-top">
-                  <div class="target-badge" id="target-header-badge" data-i18n="stop.mainBadge">⭐ Parada Principal</div>
-                  <div class="target-select-wrapper">
-                    <label for="target-stop-select" data-i18n="stop.change" class="target-stop-change-label">Canviar:</label>
-                    <select id="target-stop-select" class="target-stop-select" data-i18n-aria-label="stop.selectAria" aria-label="Selecciona la teva parada principal">
-                      <option value="">Carregant parades...</option>
-                    </select>
-                  </div>
+                <div class="target-select-wrapper">
+                  <label for="target-stop-select" data-i18n="stop.change" class="target-stop-change-label sr-only">Canviar:</label>
+                  <select id="target-stop-select" class="target-stop-select" data-i18n-aria-label="stop.selectAria" aria-label="Selecciona la teva parada principal">
+                    <option value="">Carregant parades...</option>
+                  </select>
+                  <svg class="target-select-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
                 </div>
-                <h2 class="target-name" id="target-stop-title">Selecciona una parada</h2>
+                <h2 class="target-name sr-only" id="target-stop-title">Selecciona una parada</h2>
                 <div class="target-subname nerd-only">
                   <span><span data-i18n="stop.codeLabel">Codi:</span> <strong id="target-stop-code">--</strong><span aria-hidden="true"> • </span></span><span id="target-direction-sub">Sentit</span>
                 </div>
@@ -543,10 +541,8 @@
                   </div>
                 </div>
 
-                <div class="target-meta">
-                  <div><span><span data-i18n="stop.lineLabel">Línia:</span> <strong id="target-line-tag" class="target-line-tag-accent">--</strong></span></div>
-                  <div><span><span data-i18n="stop.destLabel">Destí:</span> <strong id="next-bus-dest">Destí</strong></span></div>
-                  <div class="nerd-only"><span><span data-i18n="stop.operatorLabel">Operador:</span> <strong id="target-operator-name">Operador</strong></span></div>
+                <div class="target-meta nerd-only">
+                  <div><span><span data-i18n="stop.operatorLabel">Operador:</span> <strong id="target-operator-name">Operador</strong></span></div>
                 </div>
               </div>
 

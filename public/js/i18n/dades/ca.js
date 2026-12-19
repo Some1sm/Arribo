@@ -811,7 +811,7 @@
     'tier.method.operator_delay': "Retard que publica l'operador per a cada tren",
     'tier.method.operator_prediction': "Hora prevista per l'operador comparada amb el seu horari oficial",
     'tier.method.stop_predictions': "Previsions d'arribada per parada que publica l'operador, sense horari oficial",
-    'dades.movScopeNote': "Moventis no publica dades obertes: Arribo! llegeix les previsions d'arribada del seu web de temps real, parada per parada, i compara cada bus que s'acosta amb l'horari oficial (GTFS de la Generalitat o horaris publicats). Les xifres de puntualitat són estimades a partir de previsions, mai de GPS.",
+    'dades.movScopeNote': "Moventis no publica dades obertes: Arribo! llegeix les previsions d'arribada del seu web de temps real, parada per parada, i compara cada bus que s'acosta amb l'horari oficial (GTFS de la Generalitat o horaris publicats). Les xifres de puntualitat de Dades són estimades a partir de previsions, mai de GPS; al mapa en directe, algunes línies (com la C-10) poden mostrar GPS real procedent d'AMB quan està disponible.",
     'dades.movLinesTitle': "Línies seguides",
     'dades.movColRoutes': "Rutes",
     'dades.movColBuses': "Busos estimats ara",

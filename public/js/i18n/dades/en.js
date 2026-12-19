@@ -896,7 +896,7 @@
     'tier.method.operator_delay': "Delay published by the operator for each train",
     'tier.method.operator_prediction': "Operator-predicted time compared against its official timetable",
     'tier.method.stop_predictions': "Arrival predictions per stop published by the operator, without an official timetable",
-    'dades.movScopeNote': "Moventis publishes no open data: Arribo! reads the arrival predictions of its real-time website, stop by stop, and compares each approaching bus against the official timetable (Generalitat GTFS or published schedules). Punctuality figures are estimated from predictions, never GPS.",
+    'dades.movScopeNote': "Moventis publishes no open data: Arribo! reads the arrival predictions of its real-time website, stop by stop, and compares each approaching bus against the official timetable (Generalitat GTFS or published schedules). Punctuality figures in Data are estimated from predictions, never GPS; on the live map, some lines (such as C-10) may show live GPS from the AMB feed when available.",
     'dades.movLinesTitle': "Lines followed",
     'dades.movColRoutes': "Routes",
     'dades.movColBuses': "Buses estimated now",

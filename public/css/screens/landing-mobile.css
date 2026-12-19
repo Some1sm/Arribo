@@ -160,7 +160,7 @@
 
   /* Keep Leaflet zoom controls clear of the hero card and HUD row */
   body.is-landing-view #network-map-container .leaflet-top.leaflet-left {
-    top: 304px;
+    top: 238px;
   }
 
   /* Compact expandable fleet pill on mobile (shows "810 buses ▾", tap to expand full breakdown) */
@@ -477,7 +477,8 @@
 body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-bottom.leaflet-right { bottom: auto; top: 56px; right: 16px; }
 body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-control-attribution { margin: 0; border-radius: var(--radius-full); border: 1px solid var(--map-ctrl-border); padding: 2px 8px !important; font-size: 10px; }
 @media (max-width: 959px) {
-  body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-bottom.leaflet-right { top: 304px; right: 10px; }
+  /* Hide attribution pill in the collapsed mobile preview; full Explore Map mode keeps it visible for OSM/CARTO credit. */
+  body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-bottom.leaflet-right { display: none; }
   body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-control-attribution { font-size: 9px; padding: 2px 6px !important; max-width: calc(100vw - 72px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (max-height: 500px) and (max-width: 959px) {

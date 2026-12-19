@@ -903,6 +903,7 @@ constructor() {
       }
     ];
 
+    const itemsWrap = Object.assign(document.createElement('div'), { className: 'map-dir-legend-items' });
     for (const item of items) {
       const chip = document.createElement('span');
       chip.className = 'map-dir-legend-item';
@@ -912,10 +913,10 @@ constructor() {
       dot.style.setProperty('--dir-dot-color', item.color);
       const text = document.createElement('span');
       text.textContent = item.name;
-      chip.appendChild(dot);
-      chip.appendChild(text);
-      legend.appendChild(chip);
+      chip.append(dot, text);
+      itemsWrap.appendChild(chip);
     }
+    legend.appendChild(itemsWrap);
   },
 
   getContrastColor(hex, preferredHex = null) {

@@ -802,6 +802,24 @@ async function run() {
     console.log('  ✓ progressive Show more pagination caps expanded/search groups at 40 and resets on query change');
   }
 
+  // Multi-token line search matches code/id + city/operator in any order
+  {
+    const h = createHarness({});
+    const l1 = { id: '1', code: 'L1', name: 'Circular', agency: 'Mataró Bus' };
+    const l10 = { id: '10', code: 'L10', name: 'Express Nord', agency: 'Mataró Bus' };
+    const c10 = { id: 'moventis:C-10', code: 'C-10', name: 'Mataró - Barcelona', agency: 'Moventis' };
+    for (const q of ['1 mataro', 'l1 mataro', 'mataro l1', 'mataro 1', 'linia 1 mataro']) {
+      const { matches } = h.app._buildLineSearchMatcher(q);
+      assert.equal(matches(l1), true, `${q} must match Mataró L1`);
+      assert.equal(matches(l10), false, `${q} must not match L10`);
+      assert.equal(matches(c10), false, `${q} must not match C-10`);
+    }
+    const { matches: mMov } = h.app._buildLineSearchMatcher('c10 mataro');
+    assert.equal(mMov(c10), true, 'c10 mataro must match Moventis C-10');
+    assert.equal(mMov(l1), false, 'c10 mataro must not match Mataró L1');
+    console.log('  ✓ multi-token line search matches code/id + city/operator in any order');
+  }
+
   console.log('🎉 ALL LANDING SEARCH PERFORMANCE & ABORT TESTS PASSED!');
 }
 
