@@ -160,7 +160,7 @@
 
   /* Keep Leaflet zoom controls clear of the hero card and HUD row */
   body.is-landing-view #network-map-container .leaflet-top.leaflet-left {
-    top: 238px;
+    top: 280px;
   }
 
   /* Compact expandable fleet pill on mobile (shows "810 buses ▾", tap to expand full breakdown) */
