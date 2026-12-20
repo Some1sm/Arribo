@@ -18,7 +18,7 @@
       this.setLineExploreInert?.(false);
       if (this.isDesktopLineView()) {
         const mc = document.getElementById('map-container');
-        if (mc?.style) { mc.style.height = ''; mc.style.minHeight = ''; mc.style.maxHeight = ''; }
+        if (mc?.style) { mc.style.position = ''; mc.style.height = ''; mc.style.minHeight = ''; mc.style.maxHeight = ''; }
       }
       this._applyMapExpandLabels?.();
     },
@@ -81,6 +81,7 @@
       if (mq && typeof mq.addEventListener === 'function') {
         mq.addEventListener('change', (ev) => {
           if (ev.matches && document.body?.classList?.contains?.('is-active-line-view') && mapContainer?.style) {
+            mapContainer.style.position = '';
             mapContainer.style.height = '';
             mapContainer.style.minHeight = '';
             mapContainer.style.maxHeight = '';
