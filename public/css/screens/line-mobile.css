@@ -5,10 +5,8 @@
    so both dark and light themes stay consistent.
    =================================================================== */
 
-/* Sheet tab switcher stays hidden on desktop */
-.mobile-sheet-tabs {
-  display: none;
-}
+/* Sheet tab switcher & drag handle stay hidden on desktop */
+.mobile-sheet-tabs, .mobile-sheet-drag-handle { display: none; }
 
 @media (max-width: 1080px) {
   body.is-active-line-view.is-mobile-line-view {
@@ -163,7 +161,7 @@
   body.is-active-line-view.is-mobile-line-view .direction-bar-end {
     width: 100%;
     margin-left: 0;
-    justify-content: flex-end;
+    justify-content: center;
   }
   body.is-active-line-view.is-mobile-line-view .refresh-status { font-size: 0.7rem; }
 
@@ -232,6 +230,21 @@
   }
   body.is-active-line-view.is-mobile-line-view #btn-map-expand-width {
     display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  body.is-active-line-view.is-mobile-line-view:not(.is-line-map-explore) #btn-map-expand-width {
+    width: 30px;
+    min-width: 30px;
+    padding: 0;
+  }
+  body.is-active-line-view.is-mobile-line-view:not(.is-line-map-explore) #map-expand-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
   }
   body.is-active-line-view.is-mobile-line-view .btn-map-control:hover,
   body.is-active-line-view.is-mobile-line-view .btn-map-control.active {
@@ -292,19 +305,10 @@
     box-shadow: var(--shadow-lg);
     clip-path: inset(-28px 0 0 0);
   }
-  body.is-active-line-view.is-mobile-line-view .target-card::before {
-    display: block;
-    content: '';
-    position: absolute;
-    top: 8px;
-    bottom: auto;
-    left: 50%;
-    transform: translateX(-50%);
-    width: 40px;
-    height: 4px;
-    border-radius: var(--radius-full);
-    background: var(--border-strong);
-  }
+  body.is-active-line-view.is-mobile-line-view .target-card::before { display: block; content: ''; position: absolute; top: 8px; bottom: auto; left: 50%; transform: translateX(-50%); width: 40px; height: 4px; border-radius: var(--radius-full); background: var(--border-strong); pointer-events: none; }
+  body.is-active-line-view.is-mobile-line-view .mobile-sheet-drag-handle { display: block; position: absolute; top: 0; left: 0; right: 0; height: 28px; z-index: 3; cursor: ns-resize; touch-action: none; background: transparent; }
+  body.is-active-line-view.is-mobile-line-view .mobile-sheet-drag-handle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
+  body.is-active-line-view.is-mobile-line-view .target-card.is-sheet-dragging::before { background: var(--text-primary); }
 
   body.is-active-line-view.is-mobile-line-view .eta-hero-display {
     display: grid;
@@ -397,20 +401,28 @@
   body.is-active-line-view.is-mobile-line-view .stops-list-scroll,
   body.is-active-line-view.is-mobile-line-view .stops-schematic-scroll { max-height: 62vh; }
 
-  /* Compact schedule day tabs & KPI grid inside the Horari tab */
+  /* Equal-width full-row schedule day tabs with centered labels inside Horari tab */
   body.is-active-line-view.is-mobile-line-view #line-schedule-card .sched-day-segment {
-    display: flex;
-    flex-wrap: wrap;
-    width: fit-content;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
     max-width: 100%;
-    border-radius: var(--radius-full);
+    border-radius: var(--radius-lg);
     padding: 3px;
     gap: 2px;
   }
   body.is-active-line-view.is-mobile-line-view #line-schedule-card .sched-seg-btn {
-    border-radius: var(--radius-full);
-    padding: 0.28rem 0.62rem;
-    font-size: 0.72rem;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 2px;
+    border-radius: calc(var(--radius-lg) - 3px);
+    padding: 0.34rem 0.25rem;
+    font-size: 0.7rem;
+    line-height: 1.15;
+    white-space: normal;
   }
   body.is-active-line-view.is-mobile-line-view #line-schedule-card .sched-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
