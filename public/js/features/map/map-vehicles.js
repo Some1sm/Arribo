@@ -569,6 +569,11 @@
             keepInView: true,
             closeButton: true
           });
+          marker.on('popupopen', () => {
+            if (document.body?.classList?.contains?.('is-active-line-view') && window.transitApp?.openVehicleModal) {
+              marker.closePopup?.(); window.transitApp.openVehicleModal(entry.busData, entry.popupCtx);
+            }
+          });
           if (onBusClick) marker.on('click', () => onBusClick(entry.busData));
           this.busMarkersMap.set(markerKey, entry);
           indexMarker(markerKey, bus, true);

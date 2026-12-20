@@ -107,7 +107,7 @@
     if (prevBtn && prevName) {
       if (prevStop) {
         prevBtn.disabled = false;
-        prevName.textContent = prevStop.name.length > 14 ? `${prevStop.name.substring(0, 13)}…` : prevStop.name;
+        prevName.textContent = prevStop.name;
         prevBtn.onclick = (e) => {
           e.preventDefault();
           const pId = prevStop.id || prevStop.mouteStopId || prevStop.code;
@@ -125,7 +125,7 @@
     if (nextBtn && nextName) {
       if (nextStop) {
         nextBtn.disabled = false;
-        nextName.textContent = nextStop.name.length > 14 ? `${nextStop.name.substring(0, 13)}…` : nextStop.name;
+        nextName.textContent = nextStop.name;
         nextBtn.onclick = (e) => {
           e.preventDefault();
           const nId = nextStop.id || nextStop.mouteStopId || nextStop.code;

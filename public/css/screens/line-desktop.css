@@ -11,6 +11,8 @@
   display: none;
 }
 
+html:has(body.is-active-line-view.is-line-map-explore) { overflow: hidden; }
+
 @media (min-width: 1081px) {
   body.is-active-line-view {
     --line-rail-width: clamp(380px, 31vw, 430px);
@@ -473,7 +475,7 @@
   }
 
   /* Explore-map mode (toggled by #btn-map-expand-width on desktop): collapse banners/panels so HUD jumps to top */
-  body.is-active-line-view.is-line-map-explore { --line-banner-offset: 0px; }
+  body.is-active-line-view.is-line-map-explore { --line-banner-offset: 0px; overflow: hidden; }
   body.is-active-line-view.is-line-map-explore .line-workspace-map { grid-column: 1 / -1; grid-row: 1 / -1; top: calc(var(--header-height) + var(--space-3)); }
   body.is-active-line-view.is-line-map-explore :is(#upstream-outage-banner, #route-disruption-banner, #reorder-mode-banner, .line-selector-section, .direction-bar, .line-workspace-panel, #line-schedule-card, .corridor-section, .app-footer) {
     opacity: 0;

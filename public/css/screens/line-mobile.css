@@ -29,6 +29,7 @@
   body.is-active-line-view.is-mobile-line-view #view-active-line.active {
     display: flex;
     flex-direction: column;
+    flex: 1 0 auto;
     gap: 0;
     width: 100%;
     pointer-events: none;
@@ -376,6 +377,7 @@
   body.is-active-line-view.is-mobile-line-view #line-schedule-card,
   body.is-active-line-view.is-mobile-line-view .stops-browser-card {
     order: 12;
+    flex: 1 0 auto;
     padding: 0 1rem 1rem;
     border-top: none;
     border-bottom: none;
@@ -397,9 +399,9 @@
   body.is-active-line-view.is-mobile-line-view .btn-schedule-dock-toggle {
     display: none;
   }
-  body.is-active-line-view.is-mobile-line-view .departures-list { max-height: none; }
+  body.is-active-line-view.is-mobile-line-view .departures-list { max-height: none; overflow-y: visible; overscroll-behavior-y: auto; }
   body.is-active-line-view.is-mobile-line-view .stops-list-scroll,
-  body.is-active-line-view.is-mobile-line-view .stops-schematic-scroll { max-height: 62vh; }
+  body.is-active-line-view.is-mobile-line-view .stops-schematic-scroll { max-height: 62vh; overscroll-behavior-y: auto; }
 
   /* Equal-width full-row schedule day tabs with centered labels inside Horari tab */
   body.is-active-line-view.is-mobile-line-view #line-schedule-card .sched-day-segment {
@@ -455,18 +457,22 @@
     pointer-events: auto;
   }
 
-  /* Mobile explore-map mode (Ampliar button): hide banners, line card, sheet & footer */
+  /* Mobile explore-map mode (Ampliar button): lock scroll & hide banners, line card, sheet & footer */
   body.is-active-line-view.is-mobile-line-view.is-line-map-explore {
     --mobile-map-ctrl-top: 8px;
-  }
-  body.is-active-line-view.is-mobile-line-view.is-line-map-explore :is(#upstream-outage-banner, #route-disruption-banner, #reorder-mode-banner, .line-selector-section, .direction-bar) {
-    position: fixed;
-    top: -9999px;
+    overflow: hidden;
+    height: 100dvh;
   }
   body.is-active-line-view.is-mobile-line-view.is-line-map-explore .map-header {
     margin-top: 0;
+    touch-action: none;
+  }
+  body.is-active-line-view.is-mobile-line-view.is-line-map-explore .map-direction-legend {
+    touch-action: none;
   }
   body.is-active-line-view.is-mobile-line-view.is-line-map-explore :is(#upstream-outage-banner, #route-disruption-banner, #reorder-mode-banner, .line-selector-section, .direction-bar, .target-card, .mobile-sheet-tabs, .departures-card, #line-schedule-card, .stops-browser-card, .corridor-section, .app-footer) {
+    position: fixed;
+    top: -9999px;
     opacity: 0;
     visibility: hidden;
     pointer-events: none;

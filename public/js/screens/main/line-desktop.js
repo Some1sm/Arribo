@@ -2,111 +2,93 @@
 (() => {
   'use strict';
 
-  const DESKTOP_MQ = '(min-width: 1081px)';
+  const MQ = '(min-width: 1081px)';
   const $ = (id) => document.getElementById(id);
   const qs = (s) => document.querySelector?.(s);
-  const clearInline = (el) => {
-    if (el?.style) for (const k of ['position', 'height', 'minHeight', 'maxHeight']) el.style[k] = '';
-  };
+  const clear = (el) => { if (el?.style) for (const k of ['position', 'height', 'minHeight', 'maxHeight']) el.style[k] = ''; };
   const hOf = (el) => (el && !el.hidden ? Math.round(el.getBoundingClientRect?.().height || 0) : 0);
-  const BANNERS = ['upstream-outage-banner', 'route-disruption-banner', 'reorder-mode-banner'];
-  const INERT_QS = ['.line-selector-section', '.direction-bar', '.line-workspace-panel', '.corridor-section'];
+  const BN = ['upstream-outage-banner', 'route-disruption-banner', 'reorder-mode-banner'];
+  const cl = () => document.body?.classList;
+  const EXPL = 'is-line-map-explore';
+  const ACT = 'is-active-line-view';
 
   Object.assign(TransitApp.prototype, {
     isDesktopLineView() {
-      return Boolean(window?.matchMedia?.(DESKTOP_MQ)?.matches && document.body?.classList?.contains?.('is-active-line-view'));
+      return Boolean(window?.matchMedia?.(MQ)?.matches && cl()?.contains?.(ACT));
     },
 
     syncLineBannerOffset() {
-      const b = document.body;
-      if (!b?.style?.setProperty) return;
-      if (!this.isDesktopLineView() || b.classList?.contains?.('is-line-map-explore')) {
-        b.style.removeProperty('--line-banner-offset');
-        this.syncMobileLineMetrics?.();
-        return;
-      }
+      const bs = document.body?.style;
+      if (!bs?.setProperty) return;
+      if (!this.isDesktopLineView() || cl()?.contains?.(EXPL)) { bs.removeProperty('--line-banner-offset'); this.syncMobileLineMetrics?.(); return; }
       const hb = qs('.app-header')?.getBoundingClientRect?.().bottom || 56;
-      let maxB = hb;
-      for (const id of BANNERS) {
+      let mb = hb;
+      for (const id of BN) {
         const el = $(id);
         if (!el || el.hidden || el.classList?.contains?.('u-hidden') || el.style?.display === 'none') continue;
         const r = el.getBoundingClientRect?.();
-        if (r && r.height > 0 && r.bottom > maxB) maxB = r.bottom;
+        if (r && r.height > 0 && r.bottom > mb) mb = r.bottom;
       }
-      b.style.setProperty('--line-banner-offset', `${Math.max(0, Math.round(maxB - hb))}px`);
+      bs.setProperty('--line-banner-offset', `${Math.max(0, Math.round(mb - hb))}px`);
     },
 
     enterActiveLineDesktop() {
-      const cl = document.body?.classList;
-      cl?.remove('is-landing-view', 'is-map-explore', 'is-map-collapsed', 'is-line-map-explore');
-      cl?.add('is-active-line-view');
+      const c = cl();
+      c?.remove('is-landing-view', 'is-map-explore', 'is-map-collapsed', EXPL);
+      c?.add(ACT);
       this.setLineExploreInert?.(false);
       this.setupMobileSheetTabs?.();
-      clearInline($('map-container'));
+      clear($('map-container'));
       this.syncLineBannerOffset();
       this._applyMapExpandLabels?.();
     },
 
     exitActiveLineDesktop() {
-      const b = document.body;
-      b?.classList?.add('is-landing-view');
-      b?.classList?.remove('is-active-line-view', 'is-line-map-explore');
-      b?.style?.removeProperty?.('--line-banner-offset');
+      const c = cl();
+      c?.add('is-landing-view'); c?.remove(ACT, EXPL);
+      document.body?.style?.removeProperty?.('--line-banner-offset');
       this.syncMobileLineMetrics?.();
+      this.closeVehicleModal?.();
       this.setLineExploreInert?.(false);
     },
 
-    setLineExploreInert(isInert, focusTarget = null) {
-      const inert = Boolean(isInert);
-      const list = [
-        ...INERT_QS.map((s) => qs(`#view-active-line ${s}`)),
-        $('mobile-sheet-tabs'),
-        $('line-schedule-card'),
-        ...BANNERS.map($),
-        qs('.app-footer')
-      ].filter(Boolean);
-      const active = document.activeElement;
-      let trapped = false;
-      for (const el of list) {
-        if (inert && active && el.contains?.(active)) trapped = true;
-        el.inert = inert;
-      }
-      if (inert && trapped) focusTarget?.focus?.();
+    setLineExploreInert(v, focusEl = null) {
+      const inert = Boolean(v), act = document.activeElement;
+      const list = [...['.line-selector-section', '.direction-bar', '.line-workspace-panel', '.corridor-section'].map((s) => qs(`#view-active-line ${s}`)), $('mobile-sheet-tabs'), $('line-schedule-card'), ...BN.map($), qs('.app-footer')].filter(Boolean);
+      let trp = false;
+      for (const el of list) { if (inert && act && el.contains?.(act)) trp = true; el.inert = inert; }
+      if (inert && trp) focusEl?.focus?.();
     },
 
     setupLineDesktopExplore(btn, label, mc) {
-      const mq = window?.matchMedia?.(DESKTOP_MQ);
       const t = (k) => window.TransitUtils.t(k);
+      const isLine = () => this.isDesktopLineView() || this.isMobileLineView?.();
       const syncLabels = () => {
-        if (!this.isDesktopLineView() && !this.isMobileLineView?.()) return false;
-        const on = Boolean(document.body?.classList?.contains?.('is-line-map-explore'));
+        if (!isLine()) return false;
+        const on = Boolean(cl()?.contains?.(EXPL));
         btn?.classList?.toggle?.('active', on);
         btn?.setAttribute?.('aria-pressed', String(on));
         if (label) label.textContent = t(on ? 'map.showPanel' : 'map.wide');
         if (btn) btn.title = t(on ? 'map.showPanelTitle' : 'map.exploreTitle');
         return true;
       };
-      const refresh = () => { this.syncLineBannerOffset(); syncLabels(); this.mapController?.invalidateSize(); this.mapController?.fitRouteBounds?.(); };
+      const rf = () => { this.syncLineBannerOffset(); syncLabels(); this.mapController?.invalidateSize(); this.mapController?.fitRouteBounds?.(); };
+      const rs = () => { if (this._pey) { window.scrollTo?.(0, this._pey); this._pey = 0; } };
       const toggleExplore = () => {
-        if (!this.isDesktopLineView() && !this.isMobileLineView?.()) return false;
-        const on = !document.body.classList.contains('is-line-map-explore');
-        document.body.classList.toggle('is-line-map-explore', on);
-        this.setLineExploreInert(on, btn);
-        refresh();
+        if (!isLine()) return false;
+        const on = !cl().contains(EXPL);
+        if (on) { this._pey = window.scrollY || 0; window.scrollTo?.(0, 0); }
+        cl().toggle(EXPL, on); this.setLineExploreInert(on, btn); rf();
+        if (!on) rs();
         return true;
       };
-      mq?.addEventListener?.('change', (ev) => {
-        if (ev.matches && document.body?.classList?.contains?.('is-active-line-view')) clearInline(mc);
-        this.syncLineBannerOffset();
-        this._applyMapExpandLabels?.();
-        this.mapController?.invalidateSize();
+      window?.matchMedia?.(MQ)?.addEventListener?.('change', (ev) => {
+        if (ev.matches && cl()?.contains?.(ACT)) clear(mc);
+        this.syncLineBannerOffset(); this._applyMapExpandLabels?.(); this.mapController?.invalidateSize();
       });
       document.addEventListener?.('keydown', (e) => {
-        if (e.key !== 'Escape' || e.defaultPrevented || !document.body?.classList?.contains?.('is-line-map-explore') || window.TransitUtils?.ModalFocusManager?.isOpen?.()) return;
-        document.body.classList.remove('is-line-map-explore');
-        this.setLineExploreInert(false);
-        refresh();
-        btn?.focus?.();
+        if (e.key !== 'Escape' || e.defaultPrevented || !cl()?.contains?.(EXPL) || window.TransitUtils?.ModalFocusManager?.isOpen?.()) return;
+        cl().remove(EXPL); this.setLineExploreInert(false); rf(); rs(); btn?.focus?.();
       });
       return { syncLabels, toggleExplore };
     },
@@ -115,58 +97,38 @@
       const card = $('line-schedule-card');
       if (!card || card.dataset.dockReady) return;
       card.dataset.dockReady = '1';
-      const toggleBtn = $('btn-toggle-schedule-dock');
-      const handleBtn = $('btn-schedule-dock-handle');
-      const labelEl = $('schedule-dock-toggle-label');
-      const syncLabels = () => {
-        const c = card.classList.contains('is-collapsed');
-        const ex = c ? 'false' : 'true';
-        toggleBtn?.setAttribute('aria-expanded', ex);
-        handleBtn?.setAttribute('aria-expanded', ex);
-        if (labelEl) labelEl.textContent = window.TransitUtils.t(c ? 'schedule.show' : 'schedule.hide');
+      const tb = $('btn-toggle-schedule-dock'), hb = $('btn-schedule-dock-handle'), lb = $('schedule-dock-toggle-label');
+      const sync = () => {
+        const c = card.classList.contains('is-collapsed'), ex = String(!c);
+        tb?.setAttribute('aria-expanded', ex); hb?.setAttribute('aria-expanded', ex);
+        if (lb) lb.textContent = window.TransitUtils.t(c ? 'schedule.show' : 'schedule.hide');
       };
-      this._applyScheduleDockLabels = syncLabels;
-      syncLabels();
-      const toggle = () => {
-        card.classList.toggle('is-collapsed');
-        syncLabels();
-        if (this.isDesktopLineView()) { this.mapController?.invalidateSize(); this.mapController?.fitRouteBounds?.(); }
-      };
-      toggleBtn?.addEventListener('click', toggle);
-      handleBtn?.addEventListener('click', toggle);
+      this._applyScheduleDockLabels = sync; sync();
+      const tog = () => { card.classList.toggle('is-collapsed'); sync(); if (this.isDesktopLineView()) { this.mapController?.invalidateSize(); this.mapController?.fitRouteBounds?.(); } };
+      tb?.addEventListener('click', tog); hb?.addEventListener('click', tog);
     },
 
-    updateScheduleDockSummary(dayInfo, headwayText) {
+    updateScheduleDockSummary(d, hw) {
       const el = $('line-schedule-summary');
       if (!el) return;
-      const parts = [];
-      if (dayInfo?.first && dayInfo?.last) parts.push(`${dayInfo.first}–${dayInfo.last}`);
-      if (dayInfo?.avgHeadwayMin) parts.push(headwayText);
-      el.textContent = parts.length ? `· ${parts.join(' · ')}` : '';
+      const p = [d?.first && d?.last ? `${d.first}–${d.last}` : '', d?.avgHeadwayMin ? hw : ''].filter(Boolean);
+      el.textContent = p.length ? `· ${p.join(' · ')}` : '';
     },
 
-    refreshLineDesktopI18n() {
-      this._applyMapExpandLabels?.();
-      this._applyScheduleDockLabels?.();
-    },
+    refreshLineDesktopI18n() { this._applyMapExpandLabels?.(); this._applyScheduleDockLabels?.(); },
 
-    bindDisruptionBannerDismiss(banner, sig) {
-      this._dismissedDisruptionSigs ||= new Set();
-      const hide = () => { banner.classList?.add?.('u-hidden'); banner.style.display = 'none'; this.syncLineBannerOffset(); };
-      const closeBtn = $('btn-dismiss-disruption-banner');
-      if (closeBtn) {
-        closeBtn.onclick = (e) => {
-          e.preventDefault();
-          this._dismissedDisruptionSigs.add(sig);
-          hide();
-          banner.classList?.remove?.('is-expanded');
-          const d = $('rail-alerts-drawer');
-          if (d) { d.classList.remove('is-open'); d.setAttribute('aria-hidden', 'true'); }
-          $('btn-view-disruption-details')?.setAttribute('aria-expanded', 'false');
-          this.mapController?.invalidateSize?.();
-        };
-      }
-      if (this._dismissedDisruptionSigs.has(sig)) { hide(); return true; }
+    bindDisruptionBannerDismiss(bn, sig) {
+      const s = (this._dds ||= new Set());
+      const hide = () => { bn.classList?.add?.('u-hidden'); bn.style.display = 'none'; this.syncLineBannerOffset(); };
+      const cb = $('btn-dismiss-disruption-banner');
+      if (cb) cb.onclick = (e) => {
+        e.preventDefault(); s.add(sig); hide(); bn.classList?.remove?.('is-expanded');
+        const d = $('rail-alerts-drawer');
+        if (d) { d.classList.remove('is-open'); d.setAttribute('aria-hidden', 'true'); }
+        $('btn-view-disruption-details')?.setAttribute('aria-expanded', 'false');
+        this.mapController?.invalidateSize?.();
+      };
+      if (s.has(sig)) { hide(); return true; }
       return false;
     }
   });
@@ -175,9 +137,8 @@
     window.ArriboLineDesktop = {
       getBoundsOptions(size) {
         const opts = { maxZoom: 15 };
-        const isLine = Boolean(typeof document !== 'undefined' && document.body?.classList?.contains?.('is-active-line-view') && !document.body.classList.contains('is-line-map-explore'));
-        if (!isLine) return { ...opts, padding: [35, 35] };
-        if (!window.matchMedia?.(DESKTOP_MQ)?.matches) {
+        if (typeof document === 'undefined' || !cl()?.contains?.(ACT) || cl().contains(EXPL)) return { ...opts, padding: [35, 35] };
+        if (!window.matchMedia?.(MQ)?.matches) {
           if (!size || size.y < 140 || size.x < 120) return { ...opts, padding: [35, 35] };
           const mt = $('map-container')?.getBoundingClientRect?.().top || 0;
           const db = qs('#view-active-line .direction-bar')?.getBoundingClientRect?.().bottom || mt;
