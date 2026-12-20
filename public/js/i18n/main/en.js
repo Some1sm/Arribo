@@ -610,7 +610,7 @@
     'header.subtitleSingle': "Mataró Bus Urbà live",
     'landing.defaultZone': "Mataró Urban",
     'netMap.fleetPillAria': "Live fleet status",
-    'zones.radiusAria': "Radius in metres"
+    'zones.radiusAria': "Radius in metres", 'mobile.sheetTabsAria': "Line sections", 'mobile.tabDepartures': "Departures", 'mobile.tabSchedule': "Schedule", 'mobile.tabStops': "Stops"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('en', dict);

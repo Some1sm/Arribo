@@ -17,6 +17,7 @@
       if (!body?.style?.setProperty) return;
       if (!this.isDesktopLineView() || body.classList?.contains?.('is-line-map-explore')) {
         body.style.removeProperty('--line-banner-offset');
+        this.syncMobileLineMetrics?.();
         return;
       }
       const header = document.querySelector?.('.app-header');
@@ -39,10 +40,9 @@
       document.body?.classList?.remove('is-landing-view', 'is-map-explore', 'is-map-collapsed', 'is-line-map-explore');
       document.body?.classList?.add('is-active-line-view');
       this.setLineExploreInert?.(false);
-      if (this.isDesktopLineView()) {
-        const mc = document.getElementById('map-container');
-        if (mc?.style) { mc.style.position = ''; mc.style.height = ''; mc.style.minHeight = ''; mc.style.maxHeight = ''; }
-      }
+      this.setupMobileSheetTabs?.();
+      const mc = document.getElementById('map-container');
+      if (mc?.style) { mc.style.position = ''; mc.style.height = ''; mc.style.minHeight = ''; mc.style.maxHeight = ''; }
       this.syncLineBannerOffset();
       this._applyMapExpandLabels?.();
     },
@@ -51,6 +51,7 @@
       document.body?.classList?.add('is-landing-view');
       document.body?.classList?.remove('is-active-line-view', 'is-line-map-explore');
       document.body?.style?.removeProperty?.('--line-banner-offset');
+      this.syncMobileLineMetrics?.();
       this.setLineExploreInert?.(false);
     },
 
@@ -60,6 +61,7 @@
         document.querySelector('#view-active-line .line-selector-section'),
         document.querySelector('#view-active-line .direction-bar'),
         document.querySelector('#view-active-line .line-workspace-panel'),
+        document.getElementById('mobile-sheet-tabs'),
         document.getElementById('line-schedule-card'),
         document.querySelector('#view-active-line .corridor-section'),
         document.getElementById('upstream-outage-banner'),
@@ -83,7 +85,7 @@
     setupLineDesktopExplore(expandWidthBtn, expandLabel, mapContainer) {
       const mq = typeof window.matchMedia === 'function' ? window.matchMedia(DESKTOP_MQ) : null;
       const syncLabels = () => {
-        if (!this.isDesktopLineView()) return false;
+        if (!this.isDesktopLineView() && !this.isMobileLineView?.()) return false;
         const exploring = Boolean(document.body?.classList?.contains?.('is-line-map-explore'));
         expandWidthBtn?.classList?.toggle?.('active', exploring);
         expandWidthBtn?.setAttribute?.('aria-pressed', exploring ? 'true' : 'false');
@@ -93,7 +95,7 @@
       };
 
       const toggleExplore = () => {
-        if (!this.isDesktopLineView()) return false;
+        if (!this.isDesktopLineView() && !this.isMobileLineView?.()) return false;
         const exploring = !document.body.classList.contains('is-line-map-explore');
         document.body.classList.toggle('is-line-map-explore', exploring);
         this.setLineExploreInert(exploring, expandWidthBtn);
@@ -111,10 +113,8 @@
             mapContainer.style.height = '';
             mapContainer.style.minHeight = '';
             mapContainer.style.maxHeight = '';
-          } else if (!ev.matches && document.body?.classList?.contains?.('is-line-map-explore')) {
-            document.body.classList.remove('is-line-map-explore');
-            this.setLineExploreInert(false);
           }
+          this.syncLineBannerOffset();
           this._applyMapExpandLabels?.();
           this.mapController?.invalidateSize();
         });
@@ -215,13 +215,34 @@
     window.ArriboLineDesktop = {
       getBoundsOptions(size) {
         const opts = { maxZoom: 15 };
-        const desktop = typeof document !== 'undefined'
+        const isLine = typeof document !== 'undefined'
           && Boolean(document.body?.classList?.contains?.('is-active-line-view'))
-          && !document.body.classList.contains('is-line-map-explore')
+          && !document.body.classList.contains('is-line-map-explore');
+        const desktop = isLine
           && typeof window.matchMedia === 'function'
           && window.matchMedia(DESKTOP_MQ).matches;
-        if (!desktop) {
+        if (!isLine) {
           opts.padding = [35, 35];
+          return opts;
+        }
+        if (!desktop) {
+          if (!size || size.y < 140 || size.x < 120) {
+            opts.padding = [35, 35];
+            return opts;
+          }
+          const mapTop = document.getElementById('map-container')?.getBoundingClientRect?.().top || 0;
+          const dirBot = document.querySelector('#view-active-line .direction-bar')?.getBoundingClientRect?.().bottom || mapTop;
+          const sheetTop = document.querySelector('#view-active-line .target-card')?.getBoundingClientRect?.().top || (mapTop + size.y);
+          let padTop = Math.max(48, Math.min(Math.round(dirBot - mapTop + 60), Math.floor(size.y * 0.38)));
+          let padBot = Math.max(36, Math.min(Math.round(mapTop + size.y - sheetTop + 20), Math.floor(size.y * 0.38)));
+          const maxSum = Math.floor(size.y * 0.65);
+          if (padTop + padBot > maxSum) {
+            const scale = maxSum / (padTop + padBot);
+            padTop = Math.max(24, Math.floor(padTop * scale));
+            padBot = Math.max(24, Math.floor(padBot * scale));
+          }
+          opts.paddingTopLeft = [32, padTop];
+          opts.paddingBottomRight = [32, padBot];
           return opts;
         }
         const railW = Math.round(document.querySelector('#view-active-line .line-workspace-panel')?.getBoundingClientRect?.().width || 410);

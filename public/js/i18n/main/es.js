@@ -610,7 +610,7 @@
     'header.subtitleSingle': "Mataró Bus Urbà en directo",
     'landing.defaultZone': "Mataró Urbano",
     'netMap.fleetPillAria': "Estado de la flota en directo",
-    'zones.radiusAria': "Radio en metros"
+    'zones.radiusAria': "Radio en metros", 'mobile.sheetTabsAria': "Secciones de la línea", 'mobile.tabDepartures': "Salidas", 'mobile.tabSchedule': "Horario", 'mobile.tabStops': "Paradas"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('es', dict);

@@ -18,10 +18,6 @@
     overflow: hidden;
   }
 
-  #btn-map-expand-width {
-    display: none !important;
-  }
-
   #map-container {
     min-height: 340px;
     max-height: 55vh;

@@ -84,6 +84,7 @@ const MAIN_APP_CORE_FILES = [
   'public/js/screens/main/network-controls.js',
   'public/js/screens/main/network-lifecycle.js',
   'public/js/screens/main/line-desktop.js',
+  'public/js/screens/main/line-mobile.js',
   'public/js/screens/main/network-filters.js'
 ];
 
