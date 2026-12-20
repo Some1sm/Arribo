@@ -118,7 +118,7 @@
     'line.scheduleTitle': "Horario completo",
     'line.stopSearchAria': "Buscar parada",
     'line.clearSearch': "Borrar búsqueda",
-    'stop.change': "Cambiar:",
+    'stop.change': "Parada:",
     'stop.selectAria': "Elige tu parada principal",
     'stop.codeLabel': "Código:",
     'stop.operatorLabel': "Operador:",

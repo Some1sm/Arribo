@@ -780,10 +780,7 @@ constructor() {
     this._cancelRailStationRequest();
     if (this.activeDirection !== 'both') {
       this._scheduleDir = this.activeDirection;
-      if (this._scheduleData) {
-        this._scheduleStopId = '';
-        this.renderLineSchedule();
-      }
+      if (this._scheduleData) { this._scheduleStopId = ''; this.loadLineSchedule ? this.loadLineSchedule() : this.renderLineSchedule(); }
     }
     this.selectedVehicleId = null;
     this.mapController?.clearVehicleTrail();

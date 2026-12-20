@@ -148,14 +148,10 @@
   async loadLineSchedule(stopId = null) {
     const box = this.getActiveScheduleContainer();
     if (!box || !this.activeLineId) return;
-    const reqStop = stopId !== null ? String(stopId) : (this._scheduleStopId || '');
     const reqLine = this.activeLineId;
-    if (
-      this._scheduleData &&
-      this._scheduleData._reqLine === reqLine &&
-      (this._scheduleData._reqStop ?? '') === reqStop &&
-      this._scheduleStopId === reqStop
-    ) {
+    const activeTarget = this.targetStopsByLine?.[`${reqLine}_${this.activeDirection}`] || this.targetStopsByLine?.[reqLine] || this.activeLineData?.targetStop?.id || '';
+    const reqStop = stopId !== null ? String(stopId) : (this._scheduleStopId || (activeTarget ? String(activeTarget) : ''));
+    if (this._scheduleData && this._scheduleData._reqLine === reqLine && (this._scheduleData._reqStop ?? '') === reqStop && this._scheduleStopId === reqStop) {
       this._scheduleReq?.cancel();
       this.renderLineSchedule();
       return;
@@ -739,6 +735,9 @@
       }
     }
 
+    if (this.activeDirection !== 'both') this._scheduleDir = this.activeDirection;
+    this._scheduleStopId = resolvedId;
+    if (this._scheduleData || this.stopsViewMode === 'schedule' || !this.isMapWidthExpanded?.()) this.loadLineSchedule?.(resolvedId);
     this.refreshAllData(false);
   }
   });

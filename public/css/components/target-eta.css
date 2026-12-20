@@ -138,6 +138,11 @@
   border-color: var(--c10-primary);
 }
 
+.target-select-wrapper:has(.target-stop-select:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .target-stop-select {
   appearance: none;
   -webkit-appearance: none;
@@ -159,9 +164,7 @@
 }
 
 .target-stop-select:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-  border-radius: var(--radius-xs);
+  outline: none;
 }
 
 .target-stop-select option {

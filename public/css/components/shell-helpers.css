@@ -23,9 +23,13 @@
 }
 
 .target-stop-change-label {
-  font-size: 0.75rem;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 0.78rem;
+  font-weight: 700;
   color: var(--text-muted);
-  margin-right: 0.3rem;
+  margin-right: 0.45rem;
+  cursor: pointer;
 }
 
 .live-dot-sm {

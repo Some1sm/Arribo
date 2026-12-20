@@ -118,7 +118,7 @@
     'line.scheduleTitle': "Full schedule",
     'line.stopSearchAria': "Search stop",
     'line.clearSearch': "Clear search",
-    'stop.change': "Change:",
+    'stop.change': "Stop:",
     'stop.selectAria': "Choose your main stop",
     'stop.codeLabel': "Code:",
     'stop.operatorLabel': "Operator:",
