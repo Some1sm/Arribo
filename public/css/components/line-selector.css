@@ -14,14 +14,14 @@
 }
 
 .page-view {
-  display: none !important;
+  display: none;
   width: 100%;
 }
 
 .page-view.active {
-  display: flex !important;
+  display: flex;
   flex-direction: column;
-  gap: 1.25rem !important;
+  gap: 1.25rem;
   width: 100%;
 }
 

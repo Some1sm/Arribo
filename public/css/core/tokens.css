@@ -36,6 +36,7 @@
   --bg-hover: rgba(255, 255, 255, 0.04);
   --bg-hover-strong: rgba(255, 255, 255, 0.08);
   --bg-surface-glass: #1b1d20;
+  --bg-surface-panel: rgba(27, 29, 32, 0.9);
   --bg-input: #25282c;
   --bg-card-gradient: #1b1d20;
   --bg-target-gradient: #1b1d20;
@@ -179,6 +180,7 @@
   --bg-hover: rgba(31, 31, 31, 0.04);
   --bg-hover-strong: rgba(31, 31, 31, 0.08);
   --bg-surface-glass: #ffffff;
+  --bg-surface-panel: rgba(255, 255, 255, 0.9);
   --bg-input: #ffffff;
   --bg-card-gradient: #ffffff;
   --bg-target-gradient: #ffffff;

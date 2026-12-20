@@ -1,7 +1,7 @@
 // Arribo shell versions stay isolated until the user accepts an update.
-const CACHE_NAME = 'arribo-mataro-cache-v243';
+const CACHE_NAME = 'arribo-mataro-cache-v244';
 const DATA_CACHE = `${CACHE_NAME}-data`;
-const VERSION = '9.4.243';
+const VERSION = '9.4.244';
 const DATA_CACHE_TTL_MS = 86400000;
 const PER_ENDPOINT_CAP = 32;
 const ALLOWED_LOCALES = ['ca', 'es', 'en'];
@@ -53,6 +53,7 @@ const STATIC_SHELL_ASSETS = [
     'screens/main/proximity-alarm',
     'screens/main/network-controls',
     'screens/main/network-lifecycle',
+    'screens/main/line-desktop',
     'screens/main/network-filters',
     'screens/main/main-boot'
   ].map(name => `/js/${name}.js?v=${VERSION}`)

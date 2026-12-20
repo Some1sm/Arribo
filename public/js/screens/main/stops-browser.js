@@ -234,6 +234,7 @@
       }
     }
 
+    this.updateScheduleDockSummary?.(dayInfo, headwayText);
     const kpisHtml = `
       <div class="sched-kpis">
         <div class="sched-kpi"><span class="sched-kpi-label">${this.esc(window.TransitUtils.t('schedule.first'))}</span><span class="sched-kpi-val">${this.esc(dayInfo.first || '—')}</span></div>

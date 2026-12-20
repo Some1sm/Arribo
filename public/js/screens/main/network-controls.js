@@ -471,6 +471,7 @@
     this.setupGlobalSearch();
     this.setupLinePicker();
     this.setupMapResizeControls();
+    this.setupScheduleDockToggle();
     this.setupWorkspaceCardOrder();
     this.setupDisruptionsModal();
     this.setupTrafficEvents();

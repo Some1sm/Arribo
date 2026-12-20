@@ -48,7 +48,7 @@
         if (this._lastCockpitLineData) this.renderTelemetryCockpit(this._lastCockpitLineData, this._lastCockpitTargetData);
         this.updateTargetFavButton();
         this.updateCountdownLabel();
-        this._applyMapExpandLabels?.();
+        if (this.refreshLineDesktopI18n) this.refreshLineDesktopI18n(); else this._applyMapExpandLabels?.();
         const telemetryToggle = document.getElementById('telemetry-toggle');
         if (telemetryToggle) this.setTelemetryExpanded(telemetryToggle.getAttribute('aria-expanded') === 'true');
         const lData = this.activeLineData;

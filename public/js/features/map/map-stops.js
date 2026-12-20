@@ -520,11 +520,9 @@
       const boundsGroup = [];
       if (this.routePolyline?.getLatLngs?.()?.length > 0) boundsGroup.push(this.routePolyline);
       if (this.secondaryRoutePolyline?.getLatLngs?.()?.length > 0) boundsGroup.push(this.secondaryRoutePolyline);
-      if (boundsGroup.length > 0) {
-        try { this.map.fitBounds(new L.featureGroup(boundsGroup).getBounds(), { padding: [35, 35], maxZoom: 15 }); } catch {}
-      } else if (this.activePolylineCoords?.length > 0) {
-        try { this.map.fitBounds(L.latLngBounds(this.activePolylineCoords), { padding: [35, 35], maxZoom: 15 }); } catch {}
-      }
+      const boundsOpts = window.ArriboLineDesktop?.getBoundsOptions?.(size) || { padding: [35, 35], maxZoom: 15 };
+      if (boundsGroup.length > 0) try { this.map.fitBounds(new L.featureGroup(boundsGroup).getBounds(), boundsOpts); } catch {}
+      else if (this.activePolylineCoords?.length > 0) try { this.map.fitBounds(L.latLngBounds(this.activePolylineCoords), boundsOpts); } catch {}
     },
 
     /** Remove route overlay layers and reset their collections. */

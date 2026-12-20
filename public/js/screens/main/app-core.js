@@ -527,7 +527,7 @@ constructor() {
     const activeLineView = document.getElementById('view-active-line');
     if (landingView) { landingView.classList.add('active'); landingView.removeAttribute('style'); }
     if (activeLineView) { activeLineView.classList.remove('active'); activeLineView.removeAttribute('style'); }
-    document.body?.classList?.add('is-landing-view');
+    this.exitActiveLineDesktop ? this.exitActiveLineDesktop() : document.body?.classList?.add('is-landing-view');
     this._setWorkspaceReordering?.(false);
     this._syncNetworkMapFullscreen?.();
     this.syncLandingOpRowOverflow?.();
@@ -571,7 +571,7 @@ constructor() {
     const activeLineView = document.getElementById('view-active-line');
     if (landingView) { landingView.classList.remove('active'); landingView.removeAttribute('style'); }
     if (activeLineView) { activeLineView.classList.add('active'); activeLineView.removeAttribute('style'); }
-    document.body?.classList?.remove('is-landing-view', 'is-map-explore', 'is-map-collapsed');
+    this.enterActiveLineDesktop ? this.enterActiveLineDesktop() : document.body?.classList?.remove('is-landing-view', 'is-map-explore', 'is-map-collapsed');
     this._scrollingToLandingTop = false;
     this.closeNetworkMapFilter?.({ restoreFocus: false });
     window.TransitUtils?.OverlayCoordinator?.dismissAll?.();

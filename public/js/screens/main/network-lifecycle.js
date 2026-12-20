@@ -74,9 +74,11 @@
     };
 
     let isExpanded = false;
-    // Label and title follow the state and the language (also redrawn on arribo:lang).
+    const desktopExplore = this.setupLineDesktopExplore?.(expandWidthBtn, expandLabel, mapContainer);
     const applyExpandLabels = () => {
+      if (desktopExplore?.syncLabels?.()) return;
       const expanded = explorerGrid ? explorerGrid.classList.contains('expanded-width') : isExpanded;
+      expandWidthBtn?.setAttribute?.('aria-pressed', expanded ? 'true' : 'false');
       if (expandLabel) expandLabel.textContent = expanded ? window.TransitUtils.t('map.normal') : window.TransitUtils.t('map.wide');
       if (expandWidthBtn) expandWidthBtn.title = expanded ? window.TransitUtils.t('map.shrinkTitle') : window.TransitUtils.t('map.expandTitle');
     };
@@ -84,6 +86,7 @@
     applyExpandLabels();
     expandWidthBtn?.addEventListener('click', (e) => {
       e.preventDefault();
+      if (desktopExplore?.toggleExplore?.()) return;
       isExpanded = !isExpanded;
 
       const performToggle = () => {
