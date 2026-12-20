@@ -177,6 +177,7 @@
     margin-bottom: 0.35rem;
   }
 
+  body.is-landing-view .landing-hero-badge,
   body.is-landing-view .landing-hero-subtitle {
     display: none;
   }
@@ -270,4 +271,8 @@
     display: block;
   }
 }
+
+.network-map-reset-view-btn { display: inline-flex; align-items: center; gap: 0.3rem; min-height: 30px; padding: 0.2rem 0.65rem; border-radius: var(--radius-full); border: 1px solid var(--border-strong); background: var(--bg-surface-glass); color: var(--text-primary); font-size: 0.74rem; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background 150ms var(--ease-out), border-color 150ms var(--ease-out); }
+.network-map-reset-view-btn:hover { background: var(--bg-surface-hover); border-color: var(--brand); }
+.network-map-reset-view-btn[hidden] { display: none; }
 

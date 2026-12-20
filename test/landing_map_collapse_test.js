@@ -66,6 +66,12 @@ function makeEl(id, extra = {}) {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(fn);
     },
+    dispatch(type, evt = {}) {
+      for (const fn of listeners.get(type) || []) fn(evt);
+    },
+    listenerCount(type) {
+      return (listeners.get(type) || []).length;
+    },
     click() {
       for (const fn of listeners.get('click') || []) fn({ target: this });
     },
@@ -183,6 +189,7 @@ function createHarness({ initialScrollY = 0, osReduced = false, reducedAttr = fa
 
   vm.createContext(sandbox);
   fl.loadSharedUtils(sandbox);
+  fl.runFilesInContext(['public/js/features/map/map-helpers.js'], sandbox);
   fl.loadMainApp(sandbox);
   vm.runInContext('window.TransitApp = TransitApp;', sandbox);
 
@@ -238,6 +245,7 @@ function createHarness({ initialScrollY = 0, osReduced = false, reducedAttr = fa
 
   return {
     app,
+    sandbox,
     body,
     documentObj,
     scrollCalls,
@@ -506,6 +514,154 @@ console.log('🧪 Testing landing map collapse scroll guard & reduced-motion scr
   }
 
   ok('upward overscroll at top (touch & wheel) expands map window and enforces all guards');
+}
+
+  // 9. Scroll-up over expanded landing map at top zooms in without hijacking scroll-down.
+{
+  const h = createHarness({ initialScrollY: 0 });
+  const mapEl = h.documentObj.getElementById('network-map-container');
+  const resetBtn = h.documentObj.getElementById('network-map-reset-view');
+  resetBtn.hidden = true;
+  h.body.classList.add('is-landing-view');
+
+  let zoom = 9;
+  const minZoom = 7;
+  const maxZoom = 11;
+  const zoomAroundCalls = [];
+  let zoomInCalls = 0;
+  let zoomOutCalls = 0;
+  const mapListeners = {};
+  h.app.networkMap = {
+    map: {
+      getZoom: () => zoom,
+      getMinZoom: () => minZoom,
+      getMaxZoom: () => maxZoom,
+      getCenter: () => ({ lat: 41.5, lng: 2.0 }),
+      setView: (_c, z) => { zoom = z; },
+      setZoom: (z) => { zoom = z; },
+      on: (ev, fn) => { (mapListeners[ev] ||= []).push(fn); },
+      mouseEventToContainerPoint: (e) => ({ x: e.clientX || 0, y: e.clientY || 0 }),
+      setZoomAround: (pt, z) => { zoomAroundCalls.push({ pt, z }); zoom = z; },
+      zoomIn: (d = 1) => { zoomInCalls += 1; zoom = Math.min(maxZoom, zoom + d); },
+      zoomOut: (d = 1) => { zoomOutCalls += 1; zoom = Math.max(minZoom, zoom - d); },
+      invalidateSize: () => {}
+    }
+  };
+
+  // Re-calling bind is idempotent.
+  h.app.setupLandingMapCollapse();
+  h.sandbox.TransitMapHelpers.bindLandingScrollUpZoom(h.app);
+  assert.equal(mapEl.listenerCount('wheel'), 1, 'wheel zoom listener is bound only once');
+  assert.equal(resetBtn.hidden, true, 'reset view chip starts hidden');
+
+  const wheel = (opts = {}) => {
+    let prevented = false;
+    const evt = { deltaY: 0, deltaX: 0, deltaMode: 0, shiftKey: false, clientX: 120, clientY: 240, preventDefault() { prevented = true; }, ...opts };
+    mapEl.dispatch('wheel', evt);
+    return prevented;
+  };
+
+  // 9a. Plain scroll down never prevents default and never zooms.
+  assert.equal(wheel({ deltaY: 80 }), false, 'scroll down is not prevented');
+  assert.equal(zoom, 9);
+
+  // 9b. Scroll up at top prevents default, zooms around cursor, respects cooldown & maxZoom, reveals reset chip.
+  assert.equal(wheel({ deltaY: -20 }), true, 'small upward tick at top prevents bounce');
+  assert.equal(zoom, 9, 'does not zoom until accumulated delta >= 40');
+  h.advanceTime(251); // resets partial accumulator
+  assert.equal(wheel({ deltaY: -20 }), true);
+  assert.equal(zoom, 9, 'partial accumulator reset after 250ms');
+  assert.equal(wheel({ deltaY: -25 }), true);
+  assert.equal(zoom, 10, 'accumulated -45 zooms in by 1');
+  assert.equal(resetBtn.hidden, false, 'reset view chip shows after zooming past base zoom');
+  assert.deepEqual(zoomAroundCalls.at(-1), { pt: { x: 120, y: 240 }, z: 10 });
+
+  // Clicking reset view chip returns to base zoom and hides chip.
+  resetBtn.click();
+  assert.equal(zoom, 9, 'reset view chip restores base zoom');
+  assert.equal(resetBtn.hidden, true, 'reset view chip hides after reset');
+
+  // Zoom in again to test Shift + scroll down zoom out.
+  h.advanceTime(250);
+  assert.equal(wheel({ deltaY: -60 }), true);
+  assert.equal(zoom, 10);
+  assert.equal(resetBtn.hidden, false);
+
+  // Shift + scroll down zooms out; plain scroll down still does not.
+  assert.equal(wheel({ deltaY: 60 }), false, 'plain scroll down passes through while zoomed in');
+  h.advanceTime(250);
+  assert.equal(wheel({ deltaY: 60, shiftKey: true }), true, 'shift+scroll down zooms out');
+  assert.equal(zoom, 9, 'shift+scroll down zoomed out to 9');
+  assert.equal(resetBtn.hidden, true, 'reset chip hides when back at base zoom');
+
+  // Shift + horizontal deltaX fallback (macOS/Chrome Shift+wheel remap) zooms out to minZoom.
+  h.advanceTime(250);
+  assert.equal(wheel({ deltaY: 0, deltaX: 60, shiftKey: true }), true, 'shift+deltaX fallback zooms out');
+  assert.equal(zoom, 8);
+  h.advanceTime(250);
+  assert.equal(wheel({ deltaY: 60, shiftKey: true }), true);
+  assert.equal(zoom, 7, 'clamped to minZoom');
+  h.advanceTime(250);
+  assert.equal(wheel({ deltaY: 60, shiftKey: true }), true);
+  assert.equal(zoom, 7, 'stays clamped at minZoom');
+
+  // Zoom back to 9 for cooldown / maxZoom checks.
+  zoom = 10;
+  h.advanceTime(100);
+  assert.equal(wheel({ deltaY: -60 }), true);
+  assert.equal(zoom, 10, '180ms cooldown suppresses rapid inertia zoom');
+
+  // After cooldown, deltaMode = 1 line scroll scales by 16 (3 * 16 = 48 >= 40).
+  h.advanceTime(100);
+  assert.equal(wheel({ deltaY: -3, deltaMode: 1 }), true);
+  assert.equal(zoom, 11, 'deltaMode=1 line wheel zooms to maxZoom');
+
+  // At maxZoom, still prevents bounce but does not exceed maxZoom.
+  h.advanceTime(250);
+  assert.equal(wheel({ deltaY: -80 }), true);
+  assert.equal(zoom, 11, 'clamped at maxZoom');
+
+  // 9c. Guards: scrollY > 0, is-map-collapsed, is-map-explore, modal open, ctrl/meta, popup/filter targets.
+  zoom = 9;
+  h.setScrollY(50);
+  assert.equal(wheel({ deltaY: -80 }), false, 'does not intercept when scrollY > 0');
+  assert.equal(wheel({ deltaY: 80, shiftKey: true }), false, 'shift+scroll down ignored when scrollY > 0');
+  h.setScrollY(0);
+
+  h.body.classList.add('is-map-collapsed');
+  assert.equal(wheel({ deltaY: -80 }), false, 'yields to overscroll expand when is-map-collapsed');
+  h.body.classList.remove('is-map-collapsed');
+
+  h.body.classList.add('is-map-explore');
+  assert.equal(wheel({ deltaY: -80 }), false, 'yields to native Leaflet zoom in Explore Map');
+  h.body.classList.remove('is-map-explore');
+
+  h.setModalOpen(true);
+  assert.equal(wheel({ deltaY: -80 }), false, 'does not zoom while modal is open');
+  h.setModalOpen(false);
+
+  assert.equal(wheel({ deltaY: -80, ctrlKey: true }), false, 'does not intercept ctrl+wheel');
+  assert.equal(wheel({ deltaY: -80, metaKey: true }), false, 'does not intercept meta+wheel');
+
+  for (const sel of ['.leaflet-popup', '.network-map-filter-menu']) {
+    const target = { closest: (q) => q.split(',').map(s => s.trim()).includes(sel) ? {} : null };
+    assert.equal(wheel({ deltaY: -80, target }), false, `does not intercept inside ${sel}`);
+  }
+  assert.equal(zoom, 9, 'none of the guarded wheel events changed zoom');
+
+  // 9d. Fallback to map.zoomIn(1) / map.zoomOut(1) when setZoomAround is absent.
+  h.app.networkMap.map = {
+    zoomIn: () => { zoomInCalls += 1; zoom += 1; },
+    zoomOut: () => { zoomOutCalls += 1; zoom -= 1; }
+  };
+  h.advanceTime(250);
+  assert.equal(wheel({ deltaY: -80 }), true);
+  assert.equal(zoomInCalls, 1, 'falls back to map.zoomIn(1)');
+  h.advanceTime(250);
+  assert.equal(wheel({ deltaY: 80, shiftKey: true }), true);
+  assert.equal(zoomOutCalls, 1, 'falls back to map.zoomOut(1)');
+
+  ok('scroll-up zoom-in, shift+scroll down zoom-out, reset view chip, and guards all pass');
 }
 
 console.log('🎉 ALL LANDING MAP COLLAPSE ASSERTIONS PASSED!');

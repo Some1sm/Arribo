@@ -305,6 +305,121 @@ function bindPopupNoticeToggle(selector, noticeClass, getLabels) {
   });
 }
 
+function bindLandingScrollUpZoom(app) {
+  const mapEl = document.getElementById('network-map-container');
+  if (!mapEl || typeof mapEl.addEventListener !== 'function' || mapEl.dataset?.wheelZoomReady === '1') return;
+  if (mapEl.dataset) mapEl.dataset.wheelZoomReady = '1';
+  const resetBtn = document.getElementById('network-map-reset-view');
+  let baseZoom = null;
+  let baseCenter = null;
+  let boundMap = null;
+  let zoomAcc = 0;
+  let zoomDir = 0;
+  let zoomTimer = null;
+  let lastZoomAt = 0;
+  const resetZoom = () => {
+    zoomAcc = 0;
+    zoomDir = 0;
+    if (zoomTimer) {
+      clearTimeout(zoomTimer);
+      zoomTimer = null;
+    }
+  };
+  const syncResetBtn = (map) => {
+    if (!resetBtn || !map) return;
+    if (baseZoom === null && typeof map.getZoom === 'function') {
+      baseZoom = map.getZoom();
+      if (typeof map.getCenter === 'function') baseCenter = map.getCenter();
+    }
+    const z = typeof map.getZoom === 'function' ? map.getZoom() : null;
+    const onLanding = Boolean(document.body?.classList?.contains('is-landing-view'));
+    resetBtn.hidden = !(onLanding && z !== null && baseZoom !== null && z > baseZoom + 0.01);
+  };
+  const ensureMapSynced = (map) => {
+    if (!map || boundMap === map) return;
+    boundMap = map;
+    if (baseZoom === null && typeof map.getZoom === 'function') {
+      baseZoom = map.getZoom();
+      if (typeof map.getCenter === 'function') baseCenter = map.getCenter();
+    }
+    if (typeof map.on === 'function') map.on('zoomend', () => syncResetBtn(map));
+    syncResetBtn(map);
+  };
+  if (resetBtn && typeof resetBtn.addEventListener === 'function' && !resetBtn.dataset?.ready) {
+    if (resetBtn.dataset) resetBtn.dataset.ready = '1';
+    resetBtn.addEventListener('click', () => {
+      const map = app?.networkMap?.map;
+      if (!map) return;
+      if (baseZoom !== null && baseCenter && typeof map.setView === 'function') {
+        map.setView(baseCenter, baseZoom, { animate: true });
+      } else if (baseZoom !== null && typeof map.setZoom === 'function') {
+        map.setZoom(baseZoom);
+      }
+      resetBtn.hidden = true;
+    });
+  }
+  mapEl.addEventListener('wheel', (e) => {
+    const body = document.body;
+    const map = app?.networkMap?.map;
+    const rawDy = Number(e?.deltaY);
+    const rawDx = Number(e?.deltaX);
+    const dy = (e?.shiftKey && rawDy === 0 && Number.isFinite(rawDx) && rawDx !== 0) ? rawDx : rawDy;
+    const dir = dy < 0 ? 1 : (dy > 0 && e?.shiftKey ? -1 : 0);
+    if (!map || !Number.isFinite(dy) || dir === 0 || e?.ctrlKey || e?.metaKey) {
+      resetZoom();
+      return;
+    }
+    if (!body?.classList?.contains('is-landing-view')
+        || body.classList.contains('is-map-explore')
+        || body.classList.contains('is-map-collapsed')) {
+      resetZoom();
+      return;
+    }
+    const y = typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0);
+    if (y > 0 || window.TransitUtils?.ModalFocusManager?.isOpen?.()) {
+      resetZoom();
+      return;
+    }
+    if (e?.target?.closest?.('.leaflet-popup, .network-map-filter-menu')) {
+      resetZoom();
+      return;
+    }
+    ensureMapSynced(map);
+    if (typeof e.preventDefault === 'function') e.preventDefault();
+    if (zoomDir !== dir) {
+      zoomAcc = 0;
+      zoomDir = dir;
+    }
+    const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+    zoomAcc += Math.abs(dy) * scale;
+    clearTimeout(zoomTimer);
+    zoomTimer = setTimeout(resetZoom, 250);
+    const now = Date.now();
+    if (zoomAcc < 40 || now - lastZoomAt < 180) return;
+    resetZoom();
+    lastZoomAt = now;
+    const z = typeof map.getZoom === 'function' ? map.getZoom() : null;
+    const maxZ = typeof map.getMaxZoom === 'function' ? map.getMaxZoom() : Infinity;
+    const minZ = typeof map.getMinZoom === 'function' ? map.getMinZoom() : -Infinity;
+    if (dir > 0) {
+      if (z !== null && z >= maxZ) return;
+      if (typeof map.setZoomAround === 'function' && typeof map.mouseEventToContainerPoint === 'function' && z !== null) {
+        map.setZoomAround(map.mouseEventToContainerPoint(e), Math.min(maxZ, z + 1));
+      } else if (typeof map.zoomIn === 'function') {
+        map.zoomIn(1);
+      }
+    } else {
+      if (z !== null && z <= minZ) return;
+      if (typeof map.setZoomAround === 'function' && typeof map.mouseEventToContainerPoint === 'function' && z !== null) {
+        map.setZoomAround(map.mouseEventToContainerPoint(e), Math.max(minZ, z - 1));
+      } else if (typeof map.zoomOut === 'function') {
+        map.zoomOut(1);
+      }
+    }
+    syncResetBtn(map);
+  }, { passive: false });
+}
+
 if (typeof window !== 'undefined') {
   window.vehicleIconForMode = vehicleIconForMode;
   window.TransitMapHelpers = {
@@ -326,6 +441,7 @@ if (typeof window !== 'undefined') {
     sourceToggleLabels,
     resolveSourceInfo,
     sourceNoticeHtml,
-    bindPopupNoticeToggle
+    bindPopupNoticeToggle,
+    bindLandingScrollUpZoom
   };
 }

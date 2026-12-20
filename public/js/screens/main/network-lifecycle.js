@@ -633,6 +633,7 @@
         wheelResetTimer = setTimeout(resetWheel, 300);
         if (wheelUpAcc >= 40) { resetWheel(); expandMapWindow(); }
       }, { passive: true });
+      window.TransitMapHelpers?.bindLandingScrollUpZoom?.(this);
     }
 
     const fleetPill = document.getElementById('network-map-fleet-pill');
