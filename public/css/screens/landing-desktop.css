@@ -5,7 +5,6 @@
 
 .landing-map-window,
 .landing-sheet-handle,
-.landing-sheet-expand-map-btn,
 .network-map-fleet-full,
 .network-map-fleet-compact,
 .network-map-fleet-chevron {
@@ -196,32 +195,6 @@
 
   body.is-landing-view.is-map-collapsed .landing-sheet-handle {
     display: none;
-  }
-
-  body.is-landing-view.is-map-collapsed .landing-sheet-expand-map-btn {
-    display: flex;
-    width: fit-content;
-    align-items: center;
-    justify-content: center;
-    gap: 0.45rem;
-    margin: 0 auto 0.85rem;
-    padding: 0.38rem 0.9rem;
-    min-height: var(--target-size-min);
-    border-radius: var(--radius-full);
-    background: var(--bg-surface-2);
-    border: 1px solid var(--border-control);
-    color: var(--text-secondary);
-    font-size: 0.78rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
-  }
-
-  body.is-landing-view.is-map-collapsed .landing-sheet-expand-map-btn:hover,
-  body.is-landing-view.is-map-collapsed .landing-sheet-expand-map-btn:focus-visible {
-    background: var(--bg-surface-hover);
-    border-color: var(--c10-primary);
-    color: var(--text-primary);
   }
 
   /* Hide duplicate header search bar on landing view (map overlay bubble has its own search) */

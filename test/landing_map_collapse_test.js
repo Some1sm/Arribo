@@ -5,19 +5,22 @@
  * scroll-to-top and reduced-motion scroll behavior:
  *  1. navigateToLanding() from scrollY = 320 keeps the landing map expanded
  *     across upward smooth-scroll frames down to scrollY = 0.
- *  2. Clicking #btn-landing-expand-map from scrollY = 1800 keeps the map
+ *  2. Calling scrollToLandingTop() from scrollY = 1800 keeps the map
  *     expanded even when smooth scrolling lasts beyond 700ms, clearing the
  *     guard at scrollY <= 0 or on scrollend.
  *  3. Scrolling downward mid-animation immediately clears _scrollingToLandingTop
  *     and collapses the map when scrollY > 40.
- *  4. Calling navigateToLanding() / #btn-landing-expand-map from scrollY === 0
+ *  4. Calling navigateToLanding() / scrollToLandingTop() from scrollY === 0
  *     does not arm _scrollingToLandingTop, so the next downward scroll collapses.
  *  5. showActiveLineView() resets _scrollingToLandingTop = false.
  *  6. Normal downward scroll past 40px collapses the map, while is-map-explore
  *     continues to block collapse.
  *  7. Reduced-motion preference (data-motion="reduced" or OS media query) uses
- *     behavior: 'auto' in navigateToLanding(), #btn-landing-expand-map, and
+ *     behavior: 'auto' in navigateToLanding(), scrollToLandingTop(), and
  *     switchLine().
+ *  8. Upward overscroll at the top (touch pull-down >= 36px or accumulated
+ *     upward wheel >= 40) removes is-map-collapsed while respecting scroll,
+ *     explore-mode, modal, and scrollable-target guards.
  */
 'use strict';
 
@@ -76,6 +79,11 @@ function createHarness({ initialScrollY = 0, osReduced = false, reducedAttr = fa
   const elements = new Map();
   const winListeners = new Map();
   const docAttrs = new Map();
+  const timers = new Map();
+  const rafQueue = [];
+  let nextTimerId = 1;
+  let invalidateCount = 0;
+  let modalOpen = false;
   if (reducedAttr) docAttrs.set('data-motion', 'reduced');
 
   const body = { classList: makeClassList() };
@@ -119,11 +127,18 @@ function createHarness({ initialScrollY = 0, osReduced = false, reducedAttr = fa
     Promise,
     Error,
     TypeError,
-    setTimeout() { return 1; },
-    clearTimeout() {},
+    setTimeout(fn, ms = 0) {
+      const id = nextTimerId++;
+      timers.set(id, { fn, runAt: nowMs + ms });
+      return id;
+    },
+    clearTimeout(id) { timers.delete(id); },
     setInterval() { return 1; },
     clearInterval() {},
-    requestAnimationFrame() { return 1; },
+    requestAnimationFrame(fn) {
+      rafQueue.push(fn);
+      return rafQueue.length;
+    },
     cancelAnimationFrame() {},
     document: documentObj,
     location: { hash: '', pathname: '/' },
@@ -183,6 +198,12 @@ function createHarness({ initialScrollY = 0, osReduced = false, reducedAttr = fa
   app.renderLandingFavorites = () => {};
   app.updateHeaderFavoritesBadge = () => {};
   app.renderLandingLines = () => {};
+  app.networkMap = { map: { invalidateSize() { invalidateCount++; } } };
+  sandbox.TransitUtils = Object.assign({}, sandbox.TransitUtils, {
+    ModalFocusManager: Object.assign({}, sandbox.TransitUtils?.ModalFocusManager, {
+      isOpen: () => modalOpen
+    })
+  });
   app.setupLandingMapCollapse();
 
   const fireScroll = (y) => {
@@ -193,8 +214,23 @@ function createHarness({ initialScrollY = 0, osReduced = false, reducedAttr = fa
     currentScrollY = y;
     for (const fn of winListeners.get('scrollend') || []) fn();
   };
-  const advanceTime = (ms) => { nowMs += ms; };
+  const fireWindowEvent = (type, evt = {}) => {
+    for (const fn of winListeners.get(type) || []) fn(evt);
+  };
+  const flushRaf = () => {
+    while (rafQueue.length) rafQueue.shift()();
+  };
+  const advanceTime = (ms) => {
+    nowMs += ms;
+    for (const [id, timer] of [...timers.entries()]) {
+      if (timer.runAt <= nowMs) {
+        timers.delete(id);
+        timer.fn();
+      }
+    }
+  };
   const setScrollY = (y) => { currentScrollY = y; };
+  const setModalOpen = (open) => { modalOpen = Boolean(open); };
   const setReducedMotionAttr = (enabled) => {
     if (enabled) docAttrs.set('data-motion', 'reduced');
     else docAttrs.delete('data-motion');
@@ -207,10 +243,13 @@ function createHarness({ initialScrollY = 0, osReduced = false, reducedAttr = fa
     scrollCalls,
     fireScroll,
     fireScrollEnd,
+    fireWindowEvent,
+    flushRaf,
     advanceTime,
     setScrollY,
+    setModalOpen,
     setReducedMotionAttr,
-    getExpandBtn: () => documentObj.getElementById('btn-landing-expand-map')
+    getInvalidateCount: () => invalidateCount
   };
 }
 
@@ -241,14 +280,14 @@ console.log('🧪 Testing landing map collapse scroll guard & reduced-motion scr
   ok('navigateToLanding() from scrollY = 320 keeps landing map expanded and collapses on next downward scroll');
 }
 
-// 2. Clicking #btn-landing-expand-map from scrollY = 1800 stays expanded past 700ms.
+// 2. Calling scrollToLandingTop() from scrollY = 1800 stays expanded past 700ms.
 {
   const h = createHarness({ initialScrollY: 0 });
   h.body.classList.add('is-landing-view');
   h.fireScroll(1800);
   assert.equal(h.body.classList.contains('is-map-collapsed'), true);
 
-  h.getExpandBtn().click();
+  h.app.scrollToLandingTop();
   assert.equal(h.body.classList.contains('is-map-collapsed'), false);
   assert.equal(h.app._scrollingToLandingTop, true);
   assert.deepEqual(h.scrollCalls.at(-1), { top: 0, behavior: 'smooth' });
@@ -270,14 +309,14 @@ console.log('🧪 Testing landing map collapse scroll guard & reduced-motion scr
   // Also verify scrollend clears the guard even if animation stops before 0.
   h.fireScroll(600);
   assert.equal(h.body.classList.contains('is-map-collapsed'), true);
-  h.getExpandBtn().click();
+  h.app.scrollToLandingTop();
   assert.equal(h.app._scrollingToLandingTop, true);
   h.fireScroll(300);
   h.fireScrollEnd(300);
   assert.equal(h.app._scrollingToLandingTop, false, 'scrollend clears _scrollingToLandingTop');
   h.fireScroll(360);
   assert.equal(h.body.classList.contains('is-map-collapsed'), true, 'downward scroll after scrollend collapses map');
-  ok('#btn-landing-expand-map from scrollY = 1800 stays expanded past 700ms and clears on scrollY <= 0 or scrollend');
+  ok('scrollToLandingTop() from scrollY = 1800 stays expanded past 700ms and clears on scrollY <= 0 or scrollend');
 }
 
 // 3. Reversing downward mid-animation clears guard immediately and collapses past 40px.
@@ -287,7 +326,7 @@ console.log('🧪 Testing landing map collapse scroll guard & reduced-motion scr
   h.fireScroll(900);
   assert.equal(h.body.classList.contains('is-map-collapsed'), true);
 
-  h.getExpandBtn().click();
+  h.app.scrollToLandingTop();
   assert.equal(h.app._scrollingToLandingTop, true);
   h.fireScroll(500);
   assert.equal(h.body.classList.contains('is-map-collapsed'), false);
@@ -308,10 +347,10 @@ console.log('🧪 Testing landing map collapse scroll guard & reduced-motion scr
   h.fireScroll(41);
   assert.equal(h.body.classList.contains('is-map-collapsed'), true, 'next downward scroll collapses normally');
 
-  // Expand button when already at 0 also does not arm the guard.
+  // scrollToLandingTop when already at 0 also does not arm the guard.
   h.fireScroll(0);
-  h.getExpandBtn().click();
-  assert.equal(h.app._scrollingToLandingTop, false, 'expand click at scrollY = 0 does not arm guard');
+  h.app.scrollToLandingTop();
+  assert.equal(h.app._scrollingToLandingTop, false, 'scrollToLandingTop at scrollY = 0 does not arm guard');
   h.fireScroll(55);
   assert.equal(h.body.classList.contains('is-map-collapsed'), true);
   ok('scrollY === 0 at call time leaves guard unarmed so next downward scroll collapses');
@@ -322,7 +361,7 @@ console.log('🧪 Testing landing map collapse scroll guard & reduced-motion scr
   const h = createHarness({ initialScrollY: 0 });
   h.body.classList.add('is-landing-view');
   h.fireScroll(400);
-  h.getExpandBtn().click();
+  h.app.scrollToLandingTop();
   assert.equal(h.app._scrollingToLandingTop, true);
 
   h.app.showActiveLineView();
@@ -348,7 +387,7 @@ console.log('🧪 Testing landing map collapse scroll guard & reduced-motion scr
   ok('40px downward threshold and is-map-explore protection remain intact');
 }
 
-// 7. Reduced-motion preference uses behavior: 'auto' in navigateToLanding, expand button, and selectLine.
+// 7. Reduced-motion preference uses behavior: 'auto' in navigateToLanding, scrollToLandingTop, and switchLine.
 {
   // 7a. Explicit data-motion="reduced" attribute
   const h1 = createHarness({ initialScrollY: 320, reducedAttr: true });
@@ -358,8 +397,8 @@ console.log('🧪 Testing landing map collapse scroll guard & reduced-motion scr
   h1.fireScroll(60);
   assert.equal(h1.body.classList.contains('is-map-collapsed'), true, 'downward scroll collapses after reduced-motion auto scroll');
 
-  h1.getExpandBtn().click();
-  assert.deepEqual(h1.scrollCalls.at(-1), { top: 0, behavior: 'auto' }, 'expand button honors data-motion="reduced"');
+  h1.app.scrollToLandingTop();
+  assert.deepEqual(h1.scrollCalls.at(-1), { top: 0, behavior: 'auto' }, 'scrollToLandingTop honors data-motion="reduced"');
   assert.equal(h1.app._scrollingToLandingTop, false);
 
   // 7b. OS prefers-reduced-motion: reduce + switchLine()
@@ -397,7 +436,76 @@ console.log('🧪 Testing landing map collapse scroll guard & reduced-motion scr
   h3.app.switchLine('1');
   assert.deepEqual(h3.scrollCalls.at(-1), { top: 0, behavior: 'smooth' }, 'switchLine() uses smooth scrolling when motion is not reduced');
 
-  ok('reduced-motion preference selects behavior: "auto" across navigateToLanding(), expand button, and switchLine()');
+  ok('reduced-motion preference selects behavior: "auto" across navigateToLanding(), scrollToLandingTop(), and switchLine()');
+}
+
+// 8. Upward overscroll at the top expands the map window (touch & wheel) with guards.
+{
+  const h = createHarness({ initialScrollY: 0 });
+  h.body.classList.add('is-landing-view', 'is-map-collapsed');
+
+  // 8a. Touch pull-down < 36px does not expand; >= 36px expands and calls invalidateSize()
+  h.fireWindowEvent('touchstart', { touches: [{ clientY: 100 }] });
+  h.fireWindowEvent('touchmove', { touches: [{ clientY: 135 }] });
+  assert.equal(h.body.classList.contains('is-map-collapsed'), true, 'touch pull-down of 35px does not expand');
+  h.fireWindowEvent('touchmove', { touches: [{ clientY: 136 }] });
+  assert.equal(h.body.classList.contains('is-map-collapsed'), false, 'touch pull-down of 36px expands map window');
+  assert.equal(h.app._scrollingToLandingTop, false);
+  assert.equal(h.app._lastLandingScrollY, 0);
+  h.flushRaf();
+  assert.equal(h.getInvalidateCount(), 1, 'expanding triggers invalidateSize via rAF');
+  h.fireWindowEvent('touchend');
+
+  // 8b. Continuous drag starting while scrollY > 0 latches once scrollY <= 0 is hit
+  h.body.classList.add('is-map-collapsed');
+  h.setScrollY(120);
+  h.fireWindowEvent('touchstart', { touches: [{ clientY: 100 }] });
+  h.fireWindowEvent('touchmove', { touches: [{ clientY: 160 }] });
+  assert.equal(h.body.classList.contains('is-map-collapsed'), true, 'touch drag while scrollY > 0 does not expand');
+  h.setScrollY(0);
+  h.fireWindowEvent('touchmove', { touches: [{ clientY: 200 }] }); // latches touchStartY = 200
+  assert.equal(h.body.classList.contains('is-map-collapsed'), true, 'first touchmove at scrollY = 0 only latches start');
+  h.fireWindowEvent('touchmove', { touches: [{ clientY: 236 }] }); // 36px past latch
+  assert.equal(h.body.classList.contains('is-map-collapsed'), false, 'drag 36px past top latch expands');
+  h.fireWindowEvent('touchcancel');
+
+  // 8c. Wheel upward accumulation >= 40 expands; resets on downward delta or after 300ms
+  h.body.classList.add('is-map-collapsed');
+  h.fireWindowEvent('wheel', { deltaY: -20 });
+  assert.equal(h.body.classList.contains('is-map-collapsed'), true, 'single -20 wheel tick does not expand');
+  h.fireWindowEvent('wheel', { deltaY: 5 }); // resets accumulator
+  h.fireWindowEvent('wheel', { deltaY: -25 });
+  assert.equal(h.body.classList.contains('is-map-collapsed'), true, 'wheel accumulator reset after downward tick');
+  h.advanceTime(301); // 300ms reset timer fires
+  h.fireWindowEvent('wheel', { deltaY: -20 });
+  assert.equal(h.body.classList.contains('is-map-collapsed'), true, 'wheel accumulator reset after 300ms timeout');
+  h.fireWindowEvent('wheel', { deltaY: -20 });
+  assert.equal(h.body.classList.contains('is-map-collapsed'), false, 'accumulated -40 upward wheel expands');
+
+  // 8d. Guards: scrollY > 0, is-map-explore, open modal, blocked scrollable targets
+  h.body.classList.add('is-map-collapsed');
+  h.setScrollY(10);
+  h.fireWindowEvent('wheel', { deltaY: -100 });
+  assert.equal(h.body.classList.contains('is-map-collapsed'), true, 'blocked when scrollY > 0');
+
+  h.setScrollY(0);
+  h.body.classList.add('is-map-explore');
+  h.fireWindowEvent('wheel', { deltaY: -100 });
+  assert.equal(h.body.classList.contains('is-map-collapsed'), true, 'blocked when is-map-explore');
+  h.body.classList.remove('is-map-explore');
+
+  h.setModalOpen(true);
+  h.fireWindowEvent('wheel', { deltaY: -100 });
+  assert.equal(h.body.classList.contains('is-map-collapsed'), true, 'blocked when modal is open');
+  h.setModalOpen(false);
+
+  for (const blockedSel of ['.landing-search-results-dropdown', '.modal-backdrop.active', '.landing-op-row.is-expanded', '.network-map-filter-menu']) {
+    const target = { closest: (sel) => sel.split(',').map(s => s.trim()).includes(blockedSel) ? {} : null };
+    h.fireWindowEvent('wheel', { deltaY: -100, target });
+    assert.equal(h.body.classList.contains('is-map-collapsed'), true, `blocked inside ${blockedSel}`);
+  }
+
+  ok('upward overscroll at top (touch & wheel) expands map window and enforces all guards');
 }
 
 console.log('🎉 ALL LANDING MAP COLLAPSE ASSERTIONS PASSED!');

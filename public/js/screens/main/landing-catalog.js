@@ -597,13 +597,12 @@
     const container = document.getElementById('landing-lines-container');
     if (!container) return;
 
-    // NOTE: the L1…L8 filter tabs deliberately do NOT narrow this list. They
-    // drive the network map (applyLandingFilterToNetworkMap); the card grid is
-    // the full catalogue: Mataró's lines and every train line the line view
-    // can open (pickerLines), grouped by operator.
+    // Narrow the card grid by both the active filter pill (operator/mode/line) and the search box.
     const { q, matches: filterFn } = this._buildLineSearchMatcher(this.landingSearch);
-
-    const linesToRender = this.pickerLines().filter(filterFn);
+    const f = this.landingFilter || 'all';
+    const modeOf = l => l.mode || (l.agencyId === 'renfe_rodalies' || l.agencyId === 'fgc' ? 'rail' : 'bus');
+    const matchTab = l => f === 'all' || (f.startsWith('mode:') ? modeOf(l) === f.slice(5) : (f.startsWith('op:') ? (l.agencyId || 'mataro') === f.slice(3) : String(l.lineRef || l.id) === f));
+    const linesToRender = this.pickerLines().filter(l => matchTab(l) && filterFn(l));
     // Renfe's route names keep their file's padding ("Molins de Rei -Maçanet").
     const lineName = (l) => (l.lineRef ? String(l.name || '').replace(/\s+-\s*|\s*-\s+/g, ' – ') : l.name);
     const GROUP_PREVIEW = 8;

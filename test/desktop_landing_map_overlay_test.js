@@ -191,8 +191,6 @@ function createHarness({ desktop = true } = {}) {
   const heroInput = makeEl('landing-hero-search-input');
   heroCard.append(heroInput);
   const discoverySheet = makeEl('landing-discovery-sheet', ['landing-discovery-sheet']);
-  const expandMapBtn = makeEl('btn-landing-expand-map', ['landing-sheet-expand-map-btn']);
-  discoverySheet.append(expandMapBtn);
   const sheetBtn = makeEl('sheet-btn');
   discoverySheet.append(sheetBtn);
   const footer = makeEl('', ['app-footer']);
@@ -206,7 +204,6 @@ function createHarness({ desktop = true } = {}) {
     ['view-landing', landingView],
     ['view-active-line', activeLineView],
     ['landing-discovery-sheet', discoverySheet],
-    ['btn-landing-expand-map', expandMapBtn],
     ['landing-hero-search-input', heroInput],
     ['network-map-fullscreen', fullscreenBtn],
   ]);
@@ -235,9 +232,18 @@ function createHarness({ desktop = true } = {}) {
   };
 
   const scrollCalls = [];
+  const winListeners = new Map();
   const win = {
     ArriboI18n: { t: (k) => k },
-    addEventListener() {},
+    scrollY: 0,
+    pageYOffset: 0,
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+    dispatch(type, evt = {}) {
+      for (const fn of (winListeners.get(type) || [])) fn(evt);
+    },
     scrollTo(opts) { scrollCalls.push(opts); },
     matchMedia(query) {
       assert.equal(query, '(min-width: 960px)');
@@ -280,6 +286,7 @@ function createHarness({ desktop = true } = {}) {
     window: win,
     requestAnimationFrame: (fn) => fn(),
     setTimeout,
+    clearTimeout,
     Promise,
     __hooks: {
       onInvalidate: () => { invalidateCount++; },
@@ -295,11 +302,11 @@ function createHarness({ desktop = true } = {}) {
     heroCard,
     heroInput,
     discoverySheet,
-    expandMapBtn,
     footer,
     frame,
     fullscreenBtn,
     scrollCalls,
+    win,
     setDesktop(next) {
       isDesktop = next;
       for (const fn of mqListeners) fn({ matches: next });
@@ -458,38 +465,22 @@ console.log('🧪 Testing desktop landing map stacking, focus containment, and r
   assert.ok(/white-space:\s*nowrap/.test(lineOperator) && /overflow:\s*hidden/.test(lineOperator) && /text-overflow:\s*ellipsis/.test(lineOperator), '.landing-line-operator keeps nowrap, hidden overflow, and ellipsis');
   ok('mobile CSS (< 960px) defines floating map, zoom offsets, sheet peek window, 2-column line grid, and block operator ellipsis');
 
-  // Verify #btn-landing-expand-map relocates focus before hiding when removing is-map-collapsed
+  // Verify upward overscroll at scrollY <= 0 removes is-map-collapsed without stealing focus
+  h.app.setupLandingMapCollapse();
   h.body.classList.add('is-landing-view', 'is-map-collapsed');
-  h.expandMapBtn.focus();
-  assert.equal(h.doc.activeElement, h.expandMapBtn, 'precondition: #btn-landing-expand-map holds focus');
-  await h.expandMapBtn.dispatch('click');
-  assert.equal(h.body.classList.contains('is-map-collapsed'), false, 'clicking #btn-landing-expand-map removes is-map-collapsed');
-  assert.equal(h.doc.activeElement, h.fullscreenBtn, 'focused #btn-landing-expand-map relocates focus to #network-map-fullscreen');
-  assert.equal(h.fullscreenBtn.lastFocusOpts?.preventScroll, true, 'focus relocation uses preventScroll: true');
-  assert.equal(h.scrollCalls[h.scrollCalls.length - 1]?.top, 0, 'smooth scrollTo top stays intact');
-  assert.equal(h.scrollCalls[h.scrollCalls.length - 1]?.behavior, 'smooth', 'smooth scrollTo behavior stays intact');
-
-  // Fallback to #landing-hero-search-input when #network-map-fullscreen is missing or not focusable
-  h.body.classList.add('is-map-collapsed');
-  h.fullscreenBtn.disabled = true;
-  h.expandMapBtn.focus();
-  await h.expandMapBtn.dispatch('click');
-  assert.equal(h.doc.activeElement, h.heroInput, 'falls back to #landing-hero-search-input when #network-map-fullscreen is disabled');
-  h.fullscreenBtn.disabled = false;
-
-  h.body.classList.add('is-map-collapsed');
-  h.byId.delete('network-map-fullscreen');
-  h.expandMapBtn.focus();
-  await h.expandMapBtn.dispatch('click');
-  assert.equal(h.doc.activeElement, h.heroInput, 'falls back to #landing-hero-search-input when #network-map-fullscreen is missing');
-  h.byId.set('network-map-fullscreen', h.fullscreenBtn);
-
-  // Do not steal focus when #btn-landing-expand-map did not hold focus
-  h.body.classList.add('is-map-collapsed');
+  h.win.scrollY = 0;
   h.doc.activeElement = h.footer;
-  await h.expandMapBtn.dispatch('click');
-  assert.equal(h.doc.activeElement, h.footer, 'clicking #btn-landing-expand-map without focus does not steal focus');
-  ok('#btn-landing-expand-map relocates focus to #network-map-fullscreen with #landing-hero-search-input fallback');
+  h.win.dispatch('wheel', { deltaY: -60 });
+  assert.equal(h.body.classList.contains('is-map-collapsed'), false, 'upward wheel at top removes is-map-collapsed');
+  assert.equal(h.doc.activeElement, h.footer, 'upward overscroll expand does not steal focus');
+
+  h.body.classList.add('is-map-collapsed');
+  h.win.dispatch('touchstart', { touches: [{ clientY: 100 }] });
+  h.win.dispatch('touchmove', { touches: [{ clientY: 140 }] });
+  h.win.dispatch('touchend');
+  assert.equal(h.body.classList.contains('is-map-collapsed'), false, 'upward overscroll touch at top removes is-map-collapsed');
+  assert.equal(h.doc.activeElement, h.footer, 'touch overscroll expand does not steal focus');
+  ok('upward overscroll at top removes is-map-collapsed without stealing focus');
 
 
   // 4. Explore Map Escape ordering (Filter modal & Settings popover) and showActiveLineView Filter cleanup

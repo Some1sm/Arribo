@@ -404,7 +404,7 @@ function runTests() {
     assert.equal(h.app.landingOpRowExpanded, false, 'selecting a filter auto-collapses operator row');
     assert.equal(h.app.landingFilter, 'op:tmb');
     assert.equal(h.app.applyCalls, 1);
-    assert.equal(h.app.renderLandingLinesCalls, 0, 'filter-tab click must not rebuild #landing-lines-container');
+    assert.equal(h.app.renderLandingLinesCalls, 1, 'filter-tab click refreshes #landing-lines-container to match the selected filter');
     assert.ok(h.dock.innerHTML.includes('data-op-line-filter="1"'), 'sub-dock search input renders for >24 lines');
     assert.ok(h.dock.innerHTML.includes('data-op-lines-toggle="1"'), 'sub-dock expand toggle renders for >24 lines');
 

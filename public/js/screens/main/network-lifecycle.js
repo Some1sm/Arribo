@@ -594,50 +594,45 @@
     if (typeof window.addEventListener === 'function') {
       window.addEventListener('scroll', onScroll, { passive: true });
       window.addEventListener('scrollend', onScrollEnd, { passive: true });
-    }
 
-    const expandBtn = document.getElementById('btn-landing-expand-map');
-    if (expandBtn) {
-      const isFocusableTarget = (el) => {
-        if (!el || typeof el.focus !== 'function') return false;
-        if (el.disabled || el.hidden || el.inert) return false;
-        if (el.getAttribute?.('aria-hidden') === 'true') return false;
-        if (typeof window.getComputedStyle === 'function' && typeof Element === 'function' && el instanceof Element) {
-          const style = window.getComputedStyle(el);
-          if (style.display === 'none' || style.visibility === 'hidden') return false;
-        }
-        return true;
+      const OVERSCROLL_BLOCK_SEL = '.modal-backdrop.active, .landing-search-results-dropdown, .landing-op-row.is-expanded, .network-map-filter-menu';
+      const canExpandAtTop = (target) => {
+        const body = document.body;
+        if (!body || !body.classList?.contains('is-landing-view') || !body.classList?.contains('is-map-collapsed') || body.classList?.contains('is-map-explore')) return false;
+        if (window.TransitUtils?.ModalFocusManager?.isOpen?.()) return false;
+        if (target && typeof target.closest === 'function' && target.closest(OVERSCROLL_BLOCK_SEL)) return false;
+        return (typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0)) <= 0;
       };
-      const focusNoScroll = (el) => {
-        if (!isFocusableTarget(el)) return false;
-        try {
-          el.focus({ preventScroll: true });
-        } catch {
-          try {
-            el.focus();
-          } catch {
-            return false;
-          }
-        }
-        return document.activeElement === el;
+      const expandMapWindow = () => {
+        const body = document.body;
+        if (!body?.classList?.contains('is-map-collapsed')) return;
+        body.classList.remove('is-map-collapsed');
+        this._scrollingToLandingTop = false;
+        this._lastLandingScrollY = 0;
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this.networkMap?.map?.invalidateSize?.());
       };
-      expandBtn.addEventListener('click', () => {
-        const activeEl = document.activeElement;
-        const hadFocus = Boolean(
-          activeEl && (
-            activeEl === expandBtn
-            || (typeof expandBtn.contains === 'function' && expandBtn.contains(activeEl))
-          )
-        );
-        this.scrollToLandingTop();
-        if (hadFocus) {
-          const fsBtn = document.getElementById('network-map-fullscreen');
-          if (!focusNoScroll(fsBtn)) {
-            const heroInput = document.getElementById('landing-hero-search-input');
-            focusNoScroll(heroInput);
-          }
-        }
-      });
+      let touchStartY = null, wheelUpAcc = 0, wheelResetTimer = null;
+      const clearTouch = () => { touchStartY = null; };
+      const resetWheel = () => { wheelUpAcc = 0; clearTimeout(wheelResetTimer); wheelResetTimer = null; };
+      window.addEventListener('touchstart', (e) => {
+        touchStartY = (canExpandAtTop(e?.target) && e?.touches?.[0]) ? e.touches[0].clientY : null;
+      }, { passive: true });
+      window.addEventListener('touchmove', (e) => {
+        const cy = e?.touches?.[0]?.clientY;
+        if (typeof cy !== 'number' || !canExpandAtTop(e?.target)) return clearTouch();
+        if (touchStartY === null) { touchStartY = cy; return; }
+        if (cy - touchStartY >= 36) { clearTouch(); expandMapWindow(); }
+      }, { passive: true });
+      window.addEventListener('touchend', clearTouch, { passive: true });
+      window.addEventListener('touchcancel', clearTouch, { passive: true });
+      window.addEventListener('wheel', (e) => {
+        const dy = Number(e?.deltaY);
+        if (!Number.isFinite(dy) || dy >= 0 || !canExpandAtTop(e?.target)) return resetWheel();
+        wheelUpAcc += -dy;
+        clearTimeout(wheelResetTimer);
+        wheelResetTimer = setTimeout(resetWheel, 300);
+        if (wheelUpAcc >= 40) { resetWheel(); expandMapWindow(); }
+      }, { passive: true });
     }
 
     const fleetPill = document.getElementById('network-map-fleet-pill');

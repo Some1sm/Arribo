@@ -573,7 +573,6 @@ function loadAppSandbox(opts = {}) {
 
   const landingView = addElement('view-landing', { classes: ['active'] });
   const activeLineView = addElement('view-active-line');
-  const expandBtn = addElement('btn-landing-expand-map', { tagName: 'BUTTON' });
   const fleetPill = addElement('network-map-fleet-pill', { tagName: 'BUTTON' });
   const badgeEl = addElement('network-map-fleet-badge', { tagName: 'SPAN' });
   const compactEl = addElement('network-map-fleet-compact', { tagName: 'SPAN' });
@@ -713,7 +712,6 @@ function loadAppSandbox(opts = {}) {
     elements,
     landingView,
     activeLineView,
-    expandBtn,
     fleetPill,
     badgeEl,
     compactEl,
@@ -726,6 +724,11 @@ function loadAppSandbox(opts = {}) {
     fireWindowScroll() {
       for (const entry of [...(winListeners.get('scroll') || [])]) {
         entry.fn({ type: 'scroll' });
+      }
+    },
+    fireWindowEvent(type, evt = {}) {
+      for (const entry of [...(winListeners.get(type) || [])]) {
+        entry.fn(evt);
       }
     }
   };
@@ -1038,7 +1041,8 @@ async function testLandingMapCollapseAndClearPaths() {
     app.setupLandingMapCollapse(); // second call must be a no-op
 
     assert.equal(env.winListeners.get('scroll').length, 1, 'scroll listener must be bound only once');
-    assert.equal(env.expandBtn.listenerCount('click'), 1, 'expand button click must be bound only once');
+    assert.equal(env.winListeners.get('wheel').length, 1, 'wheel overscroll listener must be bound only once');
+    assert.equal(env.winListeners.get('touchmove').length, 1, 'touchmove overscroll listener must be bound only once');
     assert.equal(env.fleetPill.listenerCount('click'), 1, 'fleet pill click must be bound only once');
     assert.equal(env.fleetPill.dataset.ready, '1');
 
@@ -1079,12 +1083,12 @@ async function testLandingMapCollapseAndClearPaths() {
     assert.equal(env.body.classList.contains('is-map-collapsed'), true, 'pageYOffset > 40 must collapse');
     ok('setupLandingMapCollapse enforces idempotent binding, y > 40 threshold, pageYOffset fallback, and mode guards');
 
-    // 3b. Expand button smooth scroll & _scrollingToLandingTop guard (upward scroll stays open, downward re-collapses)
+    // 3b. scrollToLandingTop smooth scroll & _scrollingToLandingTop guard + upward overscroll expand
     env.sandbox.scrollY = 200;
     env.fireWindowScroll();
-    env.expandBtn.click();
-    assert.equal(env.body.classList.contains('is-map-collapsed'), false, 'expand click must clear is-map-collapsed');
-    assert.equal(app._scrollingToLandingTop, true, 'expand click must arm _scrollingToLandingTop guard');
+    app.scrollToLandingTop();
+    assert.equal(env.body.classList.contains('is-map-collapsed'), false, 'scrollToLandingTop must clear is-map-collapsed');
+    assert.equal(app._scrollingToLandingTop, true, 'scrollToLandingTop must arm _scrollingToLandingTop guard');
     assert.deepEqual(env.scrollToCalls, [{ top: 0, behavior: 'smooth' }]);
 
     // Upward scroll frames on the way back to top stay uncollapsed
@@ -1099,7 +1103,12 @@ async function testLandingMapCollapseAndClearPaths() {
     env.sandbox.scrollY = 60;
     env.fireWindowScroll();
     assert.equal(env.body.classList.contains('is-map-collapsed'), true, 'downward scroll > 40 after reaching top collapses again');
-    ok('#btn-landing-expand-map scrolls smoothly to top and guards upward return scroll without fixed timer');
+
+    // Upward wheel at y=0 clears is-map-collapsed
+    env.sandbox.scrollY = 0;
+    env.fireWindowEvent('wheel', { deltaY: -50 });
+    assert.equal(env.body.classList.contains('is-map-collapsed'), false, 'upward wheel at y=0 clears is-map-collapsed');
+    ok('scrollToLandingTop scrolls smoothly to top with upward guard and overscroll wheel expands at top');
 
     // 3c. Fleet pill is-expanded and aria-expanded toggling (+ dataset.ready guard across instances)
     env.fleetPill.click();

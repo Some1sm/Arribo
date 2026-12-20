@@ -216,8 +216,8 @@
         this.landingOpLinesExpanded = false;
       }
       this.landingFilter = next;
-      // Rebuilt rather than toggled: picking an operator adds its line pills.
       this.renderLandingFilterTabs();
+      this.renderLandingLines();
       this.applyLandingFilterToNetworkMap();
     });
 

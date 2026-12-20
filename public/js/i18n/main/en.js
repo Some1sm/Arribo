@@ -485,7 +485,6 @@
     'app.searchView': "View ➔",
     'netMap.noBusesNow': "No buses right now",
     'netMap.fullscreen': "Full-screen map",
-    'netMap.showMapWindow': "Show map",
     'settings.sound': "Sound alarm",
     'settings.sectionOrder': "Section order",
     'netMap.showBusRoutes': "Show bus routes",
