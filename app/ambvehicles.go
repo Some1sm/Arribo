@@ -229,6 +229,7 @@ func (p *ambVehPoller) poll(ctx context.Context) error {
 	byLine := p.mergeAndSnapshot(fresh, now)
 	p.snap.Store(&ambVehSnapshot{At: now, ByLine: byLine})
 	p.saveTracked(now, false)
+	recordAmbDelays(byLine, now)
 	if bg := busGapsLive.Load(); bg != nil {
 		obsMs := float64(now.UnixMilli())
 		for _, v := range fresh {

@@ -43,7 +43,7 @@ type movDelayObs struct {
 	ObservedAt int64   `json:"observedAt"` // when the prediction was fetched (unix s)
 	EtaSec     float64 `json:"etaSec"`     // remaining countdown at ObservedAt
 	DelaySec   int     `json:"delaySec"`   // expected - scheduled (seconds)
-	Source     string  `json:"source"`     // "gencat_gtfs" or "moventis_sched"
+	Source     string  `json:"source"`     // "gencat_gtfs", "moventis_sched", "amb_gps_gtfs", or "amb_gps_sched"
 }
 
 type movDelayTracker struct {
@@ -191,6 +191,17 @@ func (t *movDelayTracker) observeDir(lineID int, lineCode string, stopID, dirID 
 	if matched.IsZero() {
 		return
 	}
+	t.recordObs(lineID, lineCode, stopID, matched, etaSec, at, src)
+}
+
+func (t *movDelayTracker) recordObs(lineID int, lineCode string, stopID int, matched time.Time, etaSec float64, at time.Time, src string) {
+	if t == nil || matched.IsZero() || lineID <= 0 || stopID <= 0 {
+		return
+	}
+	if lineCode == "" {
+		lineCode = strconv.Itoa(lineID)
+	}
+	expected := at.Add(time.Duration(etaSec * float64(time.Second)))
 	delaySec := int(math.Round(expected.Sub(matched).Seconds()))
 	if delaySec < railMinDelaySec || delaySec > railMaxDelaySec {
 		return
