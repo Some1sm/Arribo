@@ -1953,7 +1953,7 @@ func TestAmbResolveVehEstimateDelayAndAngleDiff(t *testing.T) {
 		latMid, lonMid, _ := movAt(rt, 7.0)
 		resLive, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: ""}, ambVeh{
 			Line: "53", Dir: 1, Lat: latMid, Lon: lonMid, VehID: "V0", ObservedAt: now,
-		}, now, now)
+		}, nil, now, now)
 		if !ok || resLive.code != "53" {
 			t.Fatalf("empty line.Code fallback: got ok=%v code=%q, want true/53", ok, resLive.code)
 		}
@@ -1961,7 +1961,7 @@ func TestAmbResolveVehEstimateDelayAndAngleDiff(t *testing.T) {
 		// Carry-over rejected when rt == nil (no routes for line 99).
 		if _, ok := ambResolveVeh(s, 99, movLine{ID: 99, Code: "X"}, ambVeh{
 			Line: "X", Dir: 1, Lat: latMid, Lon: lonMid, VehID: "V1", ObservedAt: staleObs,
-		}, now, now); ok {
+		}, nil, now, now); ok {
 			t.Errorf("expected carry-over rejected when rt == nil")
 		}
 
@@ -1969,7 +1969,7 @@ func TestAmbResolveVehEstimateDelayAndAngleDiff(t *testing.T) {
 		if _, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
 			Line: "C-10", Dir: 1, Lat: latMid, Lon: lonMid, VehID: "V2",
 			ObservedAt: staleObs, MoveAt: staleObs.Add(-3 * time.Minute),
-		}, now, now); ok {
+		}, nil, now, now); ok {
 			t.Errorf("expected carry-over rejected when stationaryBeforeDrop > 2m")
 		}
 
@@ -1977,7 +1977,7 @@ func TestAmbResolveVehEstimateDelayAndAngleDiff(t *testing.T) {
 		if _, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
 			Line: "C-10", Dir: 1, Lat: 42.10, Lon: 3.10, VehID: "V3",
 			ObservedAt: staleObs, MoveAt: staleObs,
-		}, now, now); ok {
+		}, nil, now, now); ok {
 			t.Errorf("expected carry-over rejected when off-route")
 		}
 
@@ -1986,14 +1986,14 @@ func TestAmbResolveVehEstimateDelayAndAngleDiff(t *testing.T) {
 		if _, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
 			Line: "C-10", Dir: 1, Lat: latOrigin, Lon: lonOrigin, VehID: "V4",
 			ObservedAt: staleObs, MoveAt: staleObs,
-		}, now, now); ok {
+		}, nil, now, now); ok {
 			t.Errorf("expected carry-over rejected near origin")
 		}
 		latTerm, lonTerm, _ := movAt(rt, 13.95)
 		if _, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
 			Line: "C-10", Dir: 1, Lat: latTerm, Lon: lonTerm, VehID: "V5",
 			ObservedAt: staleObs, MoveAt: staleObs,
-		}, now, now); ok {
+		}, nil, now, now); ok {
 			t.Errorf("expected carry-over rejected near terminus")
 		}
 
@@ -2003,7 +2003,7 @@ func TestAmbResolveVehEstimateDelayAndAngleDiff(t *testing.T) {
 		if _, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
 			Line: "C-10", Dir: 1, Lat: latPast, Lon: lonPast, VehID: "V6",
 			ObservedAt: staleObs, MoveAt: staleObs, SpeedKmh: 30,
-		}, now, now); ok {
+		}, nil, now, now); ok {
 			t.Errorf("expected carry-over rejected when projKm > endKm+0.25")
 		}
 
@@ -2014,13 +2014,169 @@ func TestAmbResolveVehEstimateDelayAndAngleDiff(t *testing.T) {
 		resClamp, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
 			Line: "C-10", Dir: 1, Lat: latClamp, Lon: lonClamp, VehID: "V7",
 			ObservedAt: now.Add(-150 * time.Second), MoveAt: now.Add(-150 * time.Second), SpeedKmh: 12,
-		}, now, now)
+		}, nil, now, now)
 		if !ok || resClamp.posSource != "gps_extrapolated" {
 			t.Fatalf("expected clamped carry-over to succeed, got ok=%v res=%+v", ok, resClamp)
 		}
 		if math.Abs(resClamp.rawLat-rt.Stops[2].Lat) > 1e-4 || math.Abs(resClamp.rawLon-rt.Stops[2].Lon) > 1e-4 {
 			t.Errorf("expected clamped position at terminus (%.4f,%.4f), got (%.4f,%.4f)",
 				rt.Stops[2].Lat, rt.Stops[2].Lon, resClamp.rawLat, resClamp.rawLon)
+		}
+
+		// Terminal layover hold fallback (no schedule, no preds): pinned up to 20m.
+		layoverObs := now.Add(-15 * time.Minute)
+		layoverMove := layoverObs.Add(-3 * time.Minute)
+		resHoldStart, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
+			Line: "C-10", Dir: 1, Lat: latOrigin, Lon: lonOrigin, VehID: "V8",
+			ObservedAt: layoverObs, MoveAt: layoverMove,
+		}, nil, now, now)
+		if !ok || resHoldStart.isLive || !resHoldStart.isTerminalLayover || resHoldStart.posSource != "gps_extrapolated" {
+			t.Fatalf("expected origin layover hold, got ok=%v res=%+v", ok, resHoldStart)
+		}
+		if math.Abs(resHoldStart.rawLat-latOrigin) > 1e-6 || math.Abs(resHoldStart.rawLon-lonOrigin) > 1e-6 {
+			t.Errorf("expected pinned origin coordinates, got (%.6f,%.6f) want (%.6f,%.6f)",
+				resHoldStart.rawLat, resHoldStart.rawLon, latOrigin, lonOrigin)
+		}
+		resHoldEnd, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
+			Line: "C-10", Dir: 1, Lat: latTerm, Lon: lonTerm, VehID: "V9",
+			ObservedAt: layoverObs, MoveAt: layoverMove,
+		}, nil, now, now)
+		if !ok || resHoldEnd.isLive || !resHoldEnd.isTerminalLayover {
+			t.Fatalf("expected terminus layover hold, got ok=%v res=%+v", ok, resHoldEnd)
+		}
+		if _, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
+			Line: "C-10", Dir: 1, Lat: latOrigin, Lon: lonOrigin, VehID: "",
+			ObservedAt: layoverObs, MoveAt: layoverMove,
+		}, nil, now, now); ok {
+			t.Errorf("expected anonymous stationary bus at origin to be rejected")
+		}
+		if _, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
+			Line: "C-10", Dir: 1, Lat: latOrigin, Lon: lonOrigin, VehID: "V10",
+			ObservedAt: now.Add(-21 * time.Minute), MoveAt: now.Add(-24 * time.Minute),
+		}, nil, now, now); ok {
+			t.Errorf("expected fallback layover hold to expire past ambVehTerminalHoldFallback")
+		}
+		if _, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
+			Line: "C-10", Dir: 1, Lat: latMid, Lon: lonMid, VehID: "V11",
+			ObservedAt: now.Add(-11 * time.Minute), MoveAt: now.Add(-11 * time.Minute), SpeedKmh: 25,
+		}, nil, now, now); ok {
+			t.Errorf("expected moving bus older than ambVehCarryMax to still expire")
+		}
+
+		// Prediction-backed dynamic hold: 40m layover stays held until dep + 5m grace.
+		obs40 := now.Add(-40 * time.Minute)
+		move40 := obs40.Add(-3 * time.Minute)
+		preds40 := map[[3]int]movPrediction{
+			{53, 1, rt.Stops[0].ID}: {At: now, EtaSec: []float64{120}}, // dep in 2m (42m after obs40)
+		}
+		resHold40, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
+			Line: "C-10", Dir: 1, Lat: latOrigin, Lon: lonOrigin, VehID: "V12",
+			ObservedAt: obs40, MoveAt: move40,
+		}, preds40, now, now)
+		if !ok || resHold40.isLive || !resHold40.isTerminalLayover {
+			t.Fatalf("expected 40m prediction-backed layover hold, got ok=%v res=%+v", ok, resHold40)
+		}
+		if _, ok := ambResolveVeh(s, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
+			Line: "C-10", Dir: 1, Lat: latOrigin, Lon: lonOrigin, VehID: "V12",
+			ObservedAt: obs40, MoveAt: move40,
+		}, preds40, now, now.Add(8*time.Minute)); ok {
+			t.Errorf("expected prediction-backed hold to expire past dep + 5m grace")
+		}
+
+		// Schedule-backed dynamic hold (gcLoaded): 40m wait holds until dep + 5m grace,
+		// end-of-service / >90m gap drops immediately.
+		prevGC := gcLoaded
+		defer func() { gcLoaded = prevGC }()
+		today := time.Date(now.Year(), now.Month(), now.Day(), 14, 0, 0, 0, madrid)
+		obsSched := today.Add(-40 * time.Minute) // 13:20
+		moveSched := obsSched.Add(-3 * time.Minute)
+		depSec := 14*3600 + 2*60 // 14:02 (42m after obsSched)
+		lastSec := 22 * 3600
+		svcKey := "SVC1"
+		gcLoaded = &gcData{
+			Services: map[string]gcService{
+				svcKey: {
+					Start: today.AddDate(0, 0, -1).Format("20060102"),
+					End:   today.AddDate(0, 0, 1).Format("20060102"),
+					Days:  [7]int{1, 1, 1, 1, 1, 1, 1},
+				},
+			},
+			byMovLine: map[int]*gcLine{53: {Code: "C-10"}},
+			lineSvc:   map[int]map[string]bool{53: {svcKey: true}},
+			times: map[[4]int][]gcStopTime{
+				{53, rt.Stops[0].ID, -1, 0}: {
+					{service: svcKey, sec: depSec},
+					{service: svcKey, sec: lastSec},
+				},
+			},
+			added:   map[string]map[string]bool{},
+			removed: map[string]map[string]bool{},
+			effDate: map[[2]string]string{},
+		}
+		// Add an arrival-only opposite route ending at the same coordinates to verify cross-dir lookup.
+		sDual := &movStatic{
+			Lines: s.Lines,
+			Routes: map[int][]movRoute{
+				53: {
+					rt,
+					{
+						LineID: 53, Trayecto: 2,
+						Stops: []movStop{
+							rt.Stops[2],
+							rt.Stops[1],
+							{ID: 99999, Lat: rt.Stops[0].Lat, Lon: rt.Stops[0].Lon, Km: 14.0},
+						},
+					},
+				},
+			},
+		}
+		if res, ok := ambResolveVeh(sDual, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
+			Line: "C-10", Dir: 2, Lat: latOrigin, Lon: lonOrigin, VehID: "V13",
+			ObservedAt: obsSched, MoveAt: moveSched,
+		}, nil, today, today); !ok || !res.isTerminalLayover || res.isLive {
+			t.Fatalf("expected 40m gcLoaded layover hold (cross-dir terminus), got ok=%v res=%+v", ok, res)
+		}
+		if res, ok := ambResolveVeh(sDual, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
+			Line: "C-10", Dir: 2, Lat: latOrigin, Lon: lonOrigin, VehID: "V13",
+			ObservedAt: obsSched, MoveAt: moveSched,
+		}, nil, today, today.Add(6*time.Minute)); !ok || !res.isTerminalLayover {
+			t.Fatalf("expected hold still active 4m after 14:02 departure (within 5m grace), got ok=%v res=%+v", ok, res)
+		}
+		if _, ok := ambResolveVeh(sDual, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
+			Line: "C-10", Dir: 2, Lat: latOrigin, Lon: lonOrigin, VehID: "V13",
+			ObservedAt: obsSched, MoveAt: moveSched,
+		}, nil, today, today.Add(8*time.Minute)); ok {
+			t.Errorf("expected gcLoaded hold to expire 6m after 14:02 departure")
+		}
+		// End-of-service: bus arrives after 22:00 last trip -> next dep > 90m away -> drops at 3m!
+		obsEOS := time.Date(now.Year(), now.Month(), now.Day(), 22, 10, 0, 0, madrid)
+		if _, ok := ambResolveVeh(sDual, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
+			Line: "C-10", Dir: 2, Lat: latOrigin, Lon: lonOrigin, VehID: "V14",
+			ObservedAt: obsEOS, MoveAt: obsEOS.Add(-3 * time.Minute),
+		}, nil, obsEOS.Add(3*time.Minute), obsEOS.Add(3*time.Minute)); ok {
+			t.Errorf("expected end-of-service bus at terminus to drop immediately after ambVehMaxAge")
+		}
+		gcLoaded = prevGC
+
+		// mergeAndSnapshot retains a stationary identified bus up to ambVehTerminalHoldMax (90m)
+		// and evicts it past 90m.
+		poller := &ambVehPoller{}
+		poller.tracked = map[string]*ambTrackedVeh{
+			"c10\x00V8": {
+				Veh: ambVeh{
+					Line: "C-10", Dir: 1, Lat: latOrigin, Lon: lonOrigin, VehID: "V8",
+					ObservedAt: obs40, MoveAt: move40,
+				},
+				MoveAt: move40, MoveLat: latOrigin, MoveLon: lonOrigin,
+			},
+		}
+		byLine40 := poller.mergeAndSnapshot(nil, now)
+		if len(byLine40["c10"]) != 1 {
+			t.Fatalf("expected mergeAndSnapshot to keep stationary bus at 40m, got %d", len(byLine40["c10"]))
+		}
+		byLine91 := poller.mergeAndSnapshot(nil, now.Add(51*time.Minute))
+		if len(byLine91["c10"]) != 0 {
+			t.Fatalf("expected mergeAndSnapshot to evict stationary bus at 91m, got %d", len(byLine91["c10"]))
 		}
 	})
 

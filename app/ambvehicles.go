@@ -344,7 +344,7 @@ func (p *ambVehPoller) mergeAndSnapshot(fresh []ambVeh, now time.Time) map[strin
 			p.dirty = true
 			continue
 		}
-		if now.Sub(tv.Veh.ObservedAt) > ambVehCarryMax {
+		if now.Sub(tv.Veh.ObservedAt) > ambVehHoldMax(tv.Veh) {
 			delete(p.tracked, tk)
 			p.dirty = true
 			continue
@@ -382,7 +382,7 @@ func (p *ambVehPoller) loadTracked(now time.Time) int {
 				continue
 			}
 			age := now.Sub(tv.Veh.ObservedAt)
-			if age < 0 || age > ambVehCarryMax {
+			if age < 0 || age > ambVehHoldMax(tv.Veh) {
 				continue
 			}
 			p.tracked[tk] = tv
@@ -416,7 +416,7 @@ func (p *ambVehPoller) saveTracked(now time.Time, force bool) {
 		}
 		cp = make(map[string]*ambTrackedVeh, len(p.tracked))
 		for tk, tv := range p.tracked {
-			if tv == nil || now.Sub(tv.Veh.ObservedAt) > ambVehCarryMax {
+			if tv == nil || now.Sub(tv.Veh.ObservedAt) > ambVehHoldMax(tv.Veh) {
 				continue
 			}
 			dup := *tv
@@ -564,7 +564,7 @@ func movVehiclesWithAMBSummary(s *movStatic, lineIDs []int, preds map[[3]int]mov
 					}
 				}
 				for _, v := range vs {
-					res, ok := ambResolveVeh(s, id, line, v, snap.At, now)
+					res, ok := ambResolveVeh(s, id, line, v, preds, snap.At, now)
 					if !ok {
 						continue
 					}
@@ -711,13 +711,13 @@ type ambResolvedVeh struct {
 // ambResolveVeh resolves staleness, route matching, direction, stationary drop
 // rules, and carry-over projection for one AMB bus on a Moventis-followed line
 // without constructing *Obj maps or running delay estimation.
-func ambResolveVeh(s *movStatic, id int, line movLine, v ambVeh, snapAt, now time.Time) (ambResolvedVeh, bool) {
+func ambResolveVeh(s *movStatic, id int, line movLine, v ambVeh, preds map[[3]int]movPrediction, snapAt, now time.Time) (ambResolvedVeh, bool) {
 	obsAt := v.ObservedAt
 	if obsAt.IsZero() {
 		obsAt = snapAt
 	}
 	age := now.Sub(obsAt)
-	if age > ambVehCarryMax {
+	if age > ambVehTerminalHoldMax {
 		return ambResolvedVeh{}, false
 	}
 	code := line.Code
@@ -749,43 +749,39 @@ func ambResolveVeh(s *movStatic, id int, line movLine, v ambVeh, snapAt, now tim
 	isLive := age <= ambVehMaxAge
 	posSource := "operator_gps"
 	if !isLive {
-		// Extrapolate smoothly forward along the route from the last known GPS,
-		// unless the bus was already stationary before AMB dropped it.
+		// Extrapolate forward for moving buses; hold identified stationary buses at terminus.
 		if rt == nil || len(rt.Stops) < 2 {
 			return ambResolvedVeh{}, false
 		}
-		if stationaryBeforeDrop > 2*time.Minute {
-			return ambResolvedVeh{}, false
+		if ambShouldHoldTerminalLayover(s, id, v, rt, lat, lon, preds, obsAt, now, stationaryBeforeDrop) {
+			isTerminalLayover, posSource = true, "gps_extrapolated"
+		} else {
+			if age > ambVehCarryMax || stationaryBeforeDrop > 2*time.Minute {
+				return ambResolvedVeh{}, false
+			}
+			startKm, _, _, ok := movKmNearDir(*rt, v.Lat, v.Lon, v.Bearing, v.HasBearing)
+			if !ok || startKm <= rt.Stops[0].Km+0.15 || startKm >= rt.Stops[len(rt.Stops)-1].Km-0.15 {
+				return ambResolvedVeh{}, false
+			}
+			speedKmh := v.SpeedKmh
+			if speedKmh <= 0 {
+				speedKmh = movDefaultSpeedKmh
+			}
+			speedKmh = math.Max(12, math.Min(55, speedKmh))
+			advanceSec := math.Max(0, age.Seconds()-20)
+			projKm := startKm + speedKmh*(advanceSec/3600)
+			endKm := rt.Stops[len(rt.Stops)-1].Km
+			if projKm > endKm+0.25 {
+				return ambResolvedVeh{}, false
+			}
+			if projKm > endKm {
+				projKm = endKm
+			}
+			lat, lon, bearingVal = movAt(*rt, projKm)
+			hasBearing, posSource = true, "gps_extrapolated"
 		}
-		startKm, _, _, ok := movKmNearDir(*rt, v.Lat, v.Lon, v.Bearing, v.HasBearing)
-		if !ok {
-			return ambResolvedVeh{}, false
-		}
-		if startKm <= rt.Stops[0].Km+0.15 || startKm >= rt.Stops[len(rt.Stops)-1].Km-0.15 {
-			return ambResolvedVeh{}, false
-		}
-		speedKmh := v.SpeedKmh
-		if speedKmh <= 0 {
-			speedKmh = movDefaultSpeedKmh
-		}
-		speedKmh = math.Max(12, math.Min(55, speedKmh))
-		// Subtract a small 20 s buffer so we don't jump ahead the instant a ping lags.
-		advanceSec := math.Max(0, age.Seconds()-20)
-		projKm := startKm + speedKmh*(advanceSec/3600)
-		endKm := rt.Stops[len(rt.Stops)-1].Km
-		if projKm > endKm+0.25 {
-			return ambResolvedVeh{}, false // projected past terminus: trip finished
-		}
-		if projKm > endKm {
-			projKm = endKm
-		}
-		lat, lon, bearingVal = movAt(*rt, projKm)
-		hasBearing = true
-		posSource = "gps_extrapolated"
 	} else if rt != nil && len(rt.Stops) >= 2 && stationaryDur > 2*time.Minute {
-		atStart := haversineKm(lat, lon, rt.Stops[0].Lat, rt.Stops[0].Lon) <= 0.15
-		atEnd := haversineKm(lat, lon, rt.Stops[len(rt.Stops)-1].Lat, rt.Stops[len(rt.Stops)-1].Lon) <= 0.15
-		if atStart || atEnd {
+		if ambAtTerminus(rt, lat, lon) {
 			isTerminalLayover = true
 		} else if stationaryDur > 12*time.Minute {
 			return ambResolvedVeh{}, false
@@ -819,7 +815,7 @@ func ambResolveVeh(s *movStatic, id int, line movLine, v ambVeh, snapAt, now tim
 // positionSource: "gps_extrapolated"). Returns nil if the bus expired or its
 // projection passed the terminus.
 func ambVehicleJSONWithPreds(s *movStatic, id int, line movLine, v ambVeh, preds map[[3]int]movPrediction, snapAt, now time.Time) *Obj {
-	res, ok := ambResolveVeh(s, id, line, v, snapAt, now)
+	res, ok := ambResolveVeh(s, id, line, v, preds, snapAt, now)
 	if !ok {
 		return nil
 	}

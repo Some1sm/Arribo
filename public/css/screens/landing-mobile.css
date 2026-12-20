@@ -141,7 +141,8 @@
 
   body.is-landing-view .landing-network-map-section .network-map-header-left h2,
   body.is-landing-view .landing-network-map-section #network-map-fleet-badge,
-  body.is-landing-view .landing-network-map-section .network-map-bus-routes-wrap {
+  body.is-landing-view .landing-network-map-section .network-map-bus-routes-wrap,
+  body.is-landing-view .landing-network-map-section .network-map-reset-view-btn {
     display: none;
   }
 
