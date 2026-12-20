@@ -226,10 +226,13 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
-  .disruption-banner-btn {
+  .disruption-banner-actions {
     width: 100%;
-    justify-content: center;
     margin-top: 0.15rem;
+  }
+  .disruption-banner-btn {
+    flex: 1;
+    justify-content: center;
   }
   .line-selector-stats {
     width: 100%;

@@ -586,10 +586,14 @@
     else lines.forEach(l => items.push({ value: String(l.id), label: l.code || String(l.id) }));
     if (!items.some(i => i.value === (this.linePickerFilter || 'all'))) this.linePickerFilter = 'all';
     const current = this.linePickerFilter || 'all';
-    dock.innerHTML = items.map(i => {
-      const on = i.value === current;
-      return `<button type="button" class="pill${on ? ' is-active' : ''}" aria-pressed="${on}" data-city="${this.esc(i.value)}">${this.esc(i.label)}</button>`;
-    }).join('');
+    const expanded = Boolean(this.linePickerOpRowExpanded);
+    const hasToggle = items.length > 6;
+    const pill = i => { const on = i.value === current; return `<button type="button" class="pill${on ? ' is-active' : ''}" aria-pressed="${on}" data-city="${this.esc(i.value)}">${this.esc(i.label)}</button>`; };
+    const lbl = window.TransitUtils.t(expanded ? 'filter.lessOperators' : 'filter.moreOperators', null, expanded ? 'Mostra menys operadors' : 'Mostra tots els operadors');
+    const toggle = hasToggle ? `<button type="button" class="pill landing-op-row-toggle" data-picker-op-toggle="1" aria-expanded="${expanded}" aria-label="${this.esc(lbl)}" title="${this.esc(lbl)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>` : '';
+    dock.innerHTML = `<div class="landing-op-row-wrap${expanded ? ' is-expanded' : ''}${hasToggle ? ' has-toggle' : ''}"><div class="landing-op-row">${items.map(pill).join('')}</div>${toggle}</div>`;
+    dock.classList?.toggle?.('is-op-expanded', Boolean(hasToggle && expanded));
+    this.syncLandingOpRowOverflow?.(dock);
   },
 
   renderLandingLines() {
@@ -912,16 +916,15 @@
 
     // The dock is rebuilt from the catalog (renderPickerFilterTabs): one delegated listener.
     filterTabsContainer?.addEventListener('click', (e) => {
+      if (e.target.closest('[data-picker-op-toggle]')) { e.preventDefault(); this.linePickerOpRowExpanded = !this.linePickerOpRowExpanded; this.renderPickerFilterTabs(); return; }
       const tab = e.target.closest('[data-city]');
       if (!tab) return;
       e.preventDefault();
       this.cancelLinePickerDebounce();
       this.linePickerFilter = tab.getAttribute('data-city') || 'all';
-      filterTabsContainer.querySelectorAll('[data-city]').forEach(t => {
-        const on = t === tab;
-        t.classList.toggle('is-active', on);
-        t.setAttribute('aria-pressed', String(on));
-      });
+      const wasExp = Boolean(this.linePickerOpRowExpanded);
+      this.linePickerOpRowExpanded = false;
+      if (wasExp) this.renderPickerFilterTabs(); else filterTabsContainer.querySelectorAll('[data-city]').forEach(t => { const on = t === tab; t.classList.toggle('is-active', on); t.setAttribute('aria-pressed', String(on)); });
       this.renderLinePicker();
     });
 

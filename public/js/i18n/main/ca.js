@@ -31,7 +31,7 @@
     'common.train': "Tren",
     'picker.allNetworks': "Totes les xarxes",
     'picker.headerTitle': "Explorador de línies",
-    'picker.headerSubtitle': "{n} línies de {m} operadors: {ops}",
+    'picker.headerSubtitle': "{n} línies · {m} operadors",
     'picker.headerSearch': "Cerca línia o operador...",
     'picker.allLines': "Totes les línies",
     'picker.noLines': "Cap línia trobada",

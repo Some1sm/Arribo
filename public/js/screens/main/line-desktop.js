@@ -12,6 +12,29 @@
       return Boolean(mq?.matches && document.body?.classList?.contains?.('is-active-line-view'));
     },
 
+    syncLineBannerOffset() {
+      const body = document.body;
+      if (!body?.style?.setProperty) return;
+      if (!this.isDesktopLineView() || body.classList?.contains?.('is-line-map-explore')) {
+        body.style.removeProperty('--line-banner-offset');
+        return;
+      }
+      const header = document.querySelector?.('.app-header');
+      const headerBottom = header?.getBoundingClientRect?.().bottom || 56;
+      const banners = [
+        document.getElementById('upstream-outage-banner'),
+        document.getElementById('route-disruption-banner'),
+        document.getElementById('reorder-mode-banner')
+      ].filter(el => el && !el.hidden && !el.classList?.contains?.('u-hidden') && el.style?.display !== 'none');
+      let maxBottom = headerBottom;
+      for (const el of banners) {
+        const rect = el.getBoundingClientRect?.();
+        if (rect && rect.height > 0 && rect.bottom > maxBottom) maxBottom = rect.bottom;
+      }
+      const offset = Math.max(0, Math.round(maxBottom - headerBottom));
+      body.style.setProperty('--line-banner-offset', `${offset}px`);
+    },
+
     enterActiveLineDesktop() {
       document.body?.classList?.remove('is-landing-view', 'is-map-explore', 'is-map-collapsed', 'is-line-map-explore');
       document.body?.classList?.add('is-active-line-view');
@@ -20,12 +43,14 @@
         const mc = document.getElementById('map-container');
         if (mc?.style) { mc.style.position = ''; mc.style.height = ''; mc.style.minHeight = ''; mc.style.maxHeight = ''; }
       }
+      this.syncLineBannerOffset();
       this._applyMapExpandLabels?.();
     },
 
     exitActiveLineDesktop() {
       document.body?.classList?.add('is-landing-view');
       document.body?.classList?.remove('is-active-line-view', 'is-line-map-explore');
+      document.body?.style?.removeProperty?.('--line-banner-offset');
       this.setLineExploreInert?.(false);
     },
 
@@ -72,6 +97,7 @@
         const exploring = !document.body.classList.contains('is-line-map-explore');
         document.body.classList.toggle('is-line-map-explore', exploring);
         this.setLineExploreInert(exploring, expandWidthBtn);
+        this.syncLineBannerOffset();
         syncLabels();
         this.mapController?.invalidateSize();
         this.mapController?.fitRouteBounds?.();
@@ -101,6 +127,7 @@
           if (window.TransitUtils?.ModalFocusManager?.isOpen?.()) return;
           document.body.classList.remove('is-line-map-explore');
           this.setLineExploreInert(false);
+          this.syncLineBannerOffset();
           syncLabels();
           if (expandWidthBtn && typeof expandWidthBtn.focus === 'function') expandWidthBtn.focus();
           this.mapController?.invalidateSize();
@@ -154,6 +181,33 @@
     refreshLineDesktopI18n() {
       this._applyMapExpandLabels?.();
       this._applyScheduleDockLabels?.();
+    },
+
+    bindDisruptionBannerDismiss(banner, sig) {
+      this._dismissedDisruptionSigs ||= new Set();
+      const closeBtn = document.getElementById('btn-dismiss-disruption-banner');
+      if (closeBtn) {
+        closeBtn.onclick = (e) => {
+          e.preventDefault();
+          this._dismissedDisruptionSigs.add(sig);
+          banner.classList?.add?.('u-hidden');
+          banner.style.display = 'none';
+          banner.classList?.remove?.('is-expanded');
+          const drawer = document.getElementById('rail-alerts-drawer');
+          if (drawer) { drawer.classList.remove('is-open'); drawer.setAttribute('aria-hidden', 'true'); }
+          const detBtn = document.getElementById('btn-view-disruption-details');
+          if (detBtn) detBtn.setAttribute('aria-expanded', 'false');
+          this.syncLineBannerOffset();
+          this.mapController?.invalidateSize?.();
+        };
+      }
+      if (this._dismissedDisruptionSigs.has(sig)) {
+        banner.classList?.add?.('u-hidden');
+        banner.style.display = 'none';
+        this.syncLineBannerOffset();
+        return true;
+      }
+      return false;
     }
   });
 

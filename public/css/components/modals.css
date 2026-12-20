@@ -323,6 +323,19 @@
   scrollbar-color: var(--border-strong) var(--bg-surface-elevated);
 }
 
+#line-picker-modal-backdrop .line-picker-filter-tabs {
+  overflow: visible;
+  position: relative;
+  z-index: 20;
+}
+
+#line-picker-filter-tabs {
+  width: 100%;
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
 .line-picker-filter-tabs::-webkit-scrollbar {
   height: 6px;
   display: block;

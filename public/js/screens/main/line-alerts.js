@@ -101,8 +101,10 @@
     if (!banner || !titleEl || !descEl) return;
 
     if (disruptions.length > 0) {
-      const wasVisible = banner.style.display === 'flex';
       const d = disruptions[0];
+      const sig = `${lId}|${disruptions.length}|${d.title || ''}`;
+      if (this.bindDisruptionBannerDismiss?.(banner, sig)) return;
+      const wasVisible = banner.style.display === 'flex';
       titleEl.textContent = window.TransitUtils.t('banner.alert', { title: this.decodeHtml(d.title) });
       descEl.textContent = this.decodeHtml(d.description || d.affectedStops || window.TransitUtils.t('banner.defaultDesc'));
 
@@ -114,15 +116,19 @@
           this.openDisruptionsModal();
         };
       }
+      banner.classList?.remove?.('u-hidden');
       banner.style.display = 'flex';
+      this.syncLineBannerOffset?.();
       const announcement = [titleEl.textContent, descEl.textContent].filter(Boolean).join('. ');
       if (!wasVisible || this._lastDisruptionAnnouncement !== announcement) {
         this._lastDisruptionAnnouncement = announcement;
         window.TransitUtils?.announceStatus?.(announcement, 'assertive');
       }
     } else {
+      banner.classList?.add?.('u-hidden');
       banner.style.display = 'none';
       this._lastDisruptionAnnouncement = null;
+      this.syncLineBannerOffset?.();
     }
   },
 
@@ -131,12 +137,15 @@
     if (!banner || !titleEl || !descEl) return;
     let drawer = document.getElementById('rail-alerts-drawer');
     if (alerts.length === 0) {
+      banner.classList?.add?.('u-hidden');
       banner.style.display = 'none';
       banner.classList.remove('is-expanded');
       drawer?.remove();
       this._lastDisruptionAnnouncement = null;
-      return;
+      this.syncLineBannerOffset?.(); return;
     }
+    const sig = `${String(this.activeLineId || '')}|${alerts.length}|${alerts[0].header || alerts[0].description || ''}`;
+    if (this.bindDisruptionBannerDismiss?.(banner, sig)) return;
     const wasVisible = banner.style.display === 'flex';
     const lang = window.ArriboI18n?.lang || 'ca';
     const firstSentence = (s) => {
@@ -201,7 +210,9 @@
         btn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
       };
     }
+    banner.classList?.remove?.('u-hidden');
     banner.style.display = 'flex';
+    this.syncLineBannerOffset?.();
     const announcement = [titleEl.textContent, descEl.textContent].filter(Boolean).join('. ');
     if (!wasVisible || this._lastDisruptionAnnouncement !== announcement) {
       this._lastDisruptionAnnouncement = announcement;
@@ -216,7 +227,9 @@
     const onRail = window.TransitUtils?.isRailLineId?.(this.activeLineId);
     const wasVisible = banner.style.display === 'flex';
     const shouldShow = Boolean(isOutage && !onRail);
+    banner.classList?.toggle?.('u-hidden', !shouldShow);
     banner.style.display = shouldShow ? 'flex' : 'none';
+    this.syncLineBannerOffset?.();
     if (shouldShow && !wasVisible) {
       const title = document.getElementById('upstream-outage-banner-title')?.textContent?.trim() || window.TransitUtils.t('line.outageTitle');
       const desc = document.getElementById('upstream-outage-banner-desc')?.textContent?.trim() || window.TransitUtils.t('line.outageDesc');

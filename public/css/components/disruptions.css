@@ -45,6 +45,13 @@
   overflow: hidden;
 }
 
+.disruption-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
 .disruption-banner-btn {
   display: inline-flex;
   align-items: center;
@@ -60,6 +67,35 @@
   white-space: nowrap;
   flex-shrink: 0;
   transition: background var(--transition-fast), filter var(--transition-fast);
+}
+
+.disruption-banner-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--target-size-min);
+  min-height: var(--target-size-min);
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--alert-border);
+  background: transparent;
+  color: var(--alert-fg);
+  font-size: 1.05rem;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--transition-fast), filter var(--transition-fast);
+}
+
+.disruption-banner-close:hover {
+  background: var(--alert-btn-bg);
+}
+
+.disruption-banner-close:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .disruption-banner-chevron {
