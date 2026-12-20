@@ -261,8 +261,8 @@
   }
 
   .leaflet-popup-content {
-    width: min(276px, calc(100vw - 84px)) !important;
-    max-width: min(276px, calc(100vw - 84px)) !important;
+    width: min(320px, calc(100vw - 32px)) !important;
+    max-width: calc(100vw - 32px) !important;
   }
 
   .stop-modal-nav-bar {

@@ -15,6 +15,10 @@
   display: flow-root;
 }
 
+.leaflet-container .leaflet-popup-pane {
+  z-index: 850;
+}
+
 .leaflet-popup-content-wrapper {
   background: var(--bg-surface-glass, rgba(17, 24, 39, 0.94)) !important;
   backdrop-filter: blur(16px) !important;
@@ -96,7 +100,8 @@
 
 /* Popup Main Card */
 .map-popup-card {
-  width: min(310px, calc(100vw - 36px));
+  width: 100%;
+  max-width: 100%;
   padding: 13px 14px 14px 14px;
   display: flex;
   flex-direction: column;
@@ -358,7 +363,7 @@
 /* Telemetry Metrics Grid (adapts cleanly when nerd-only tiles are hidden, stays 2x2 on phones) */
 .map-popup-metrics-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
   gap: 6px;
 }
 

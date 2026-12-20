@@ -448,7 +448,7 @@ console.log('🧪 Testing desktop landing map stacking, focus containment, and r
   const mobileZoomTop = /top:\s*(\d+)px/.exec(mobileZoom);
   assert.ok(mobileZoomTop && Number(mobileZoomTop[1]) >= 280, 'mobile .leaflet-top.leaflet-left clears the hero card and HUD row in default mode');
   const mobileExploreZoom = rule(mobile, 'body.is-landing-view.is-map-explore #network-map-container .leaflet-top.leaflet-left') || '';
-  assert.ok(/top:\s*52px/.test(mobileExploreZoom), 'mobile Explore Map restores .leaflet-top.leaflet-left top: 52px');
+  assert.ok(/top:\s*auto/.test(mobileExploreZoom) && /bottom:\s*24px/.test(mobileExploreZoom), 'mobile Explore Map pins .leaflet-top.leaflet-left near the bottom');
   const mobileMapWindow = rule(mobile, 'body.is-landing-view .landing-map-window') || '';
   const mobileMapWindowSubtract = /height:\s*clamp\([^,]+,\s*calc\(100dvh\s*-\s*(\d+)px\)/.exec(mobileMapWindow);
   assert.ok(mobileMapWindowSubtract && Number(mobileMapWindowSubtract[1]) >= 450, 'mobile .landing-map-window uses clamp() with enough subtraction for discovery sheet peek');

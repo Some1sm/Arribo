@@ -461,10 +461,10 @@
     display: block;
   }
 
-  /* Restore compact zoom offset once Explore Map hides the hero card */
-  body.is-landing-view.is-map-explore #network-map-container .leaflet-top.leaflet-left {
-    top: 52px;
-  }
+  /* Pin zoom controls near the bottom in Explore Map mode for thumb reach */
+  body.is-landing-view.is-map-explore #network-map-container .leaflet-top.leaflet-left { top: auto; bottom: 24px; }
+  body.is-landing-view:has(#network-map-container .leaflet-popup) .landing-network-map-section .landing-group-header,
+  body.is-landing-view:has(#network-map-container .leaflet-popup) .network-map-fullscreen-btn { opacity: 0; pointer-events: none; }
 }
 
 @media (max-width: 340px) {
