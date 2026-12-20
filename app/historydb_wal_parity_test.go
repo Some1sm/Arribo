@@ -14,13 +14,12 @@ func anchorServiceDaytimeMs(t testing.TB) float64 {
 	loadTestSchedules(t)
 	now := nowMs()
 	nowT := madridTime(now)
-	// Pick a daytime service hour strictly before now (same day if >= 11:00,
-	// otherwise yesterday at 12:00 unless today is the 1st of the month, in
-	// which case use today 09:00 or 2 minutes before now if in service).
-	cand := time.Date(nowT.Year(), nowT.Month(), nowT.Day(), 10, 0, 0, 0, madrid)
+	// Pick a daytime hour strictly before now when all Mataró lines (including
+	// L6 on Sundays, which starts at 14:00) are in service.
+	cand := time.Date(nowT.Year(), nowT.Month(), nowT.Day(), 15, 0, 0, 0, madrid)
 	if !cand.Before(nowT.Add(-2 * time.Minute)) {
 		if nowT.Day() > 1 {
-			cand = time.Date(nowT.Year(), nowT.Month(), nowT.Day()-1, 12, 0, 0, 0, madrid)
+			cand = time.Date(nowT.Year(), nowT.Month(), nowT.Day()-1, 15, 0, 0, 0, madrid)
 		} else {
 			cand = nowT.Add(-5 * time.Minute)
 		}
