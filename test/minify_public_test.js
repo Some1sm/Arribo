@@ -432,12 +432,12 @@ async function run() {
       `/js/bundles/index.bundle.js?v=${swVer}`
     ]);
     assert.deepEqual(optionalAssets, [
-      '/plan.html',
       '/dades.html',
       '/fonts.html',
+      '/plan.html',
       '/sobre.html',
-      `/css/plan.css?v=${swVer}`,
       `/css/dades.css?v=${swVer}`,
+      `/css/plan.css?v=${swVer}`,
       `/js/bundles/dades.bundle.js?v=${swVer}`,
       `/js/bundles/fonts.bundle.js?v=${swVer}`,
       `/js/bundles/plan.bundle.js?v=${swVer}`,
@@ -575,6 +575,226 @@ async function run() {
         err.message.includes(`:${tc.line}`),
       `Unsupported ${tc.name} relative @import must throw with file path and line number`
     );
+  }
+
+  // Regression fixtures for dynamic discovery and fail-fast validation
+  function writeFixtureFile(root, rel, content) {
+    const full = path.join(root, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content);
+  }
+
+  function makeMinimalSw(namespacesLine = '') {
+    return [
+      "const CACHE_NAME = 'arribo-test-v1';",
+      "const VERSION = '1.0.0';",
+      namespacesLine,
+      'const STATIC_SHELL_ASSETS = [',
+      "  '/index.html'",
+      '];',
+      "self.addEventListener('install', event => {",
+      '  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(STATIC_SHELL_ASSETS)));',
+      '});',
+      ''
+    ].join('\n');
+  }
+
+  // 8a. Missing required es.js / en.js locale file fails fast
+  for (const missingLang of ['es', 'en']) {
+    const fx = path.join(scratch, `missing-locale-${missingLang}`);
+    fs.cpSync(SOURCE, fx, { recursive: true });
+    fs.unlinkSync(path.join(fx, 'js', 'i18n', 'common', `${missingLang}.js`));
+    assert.throws(
+      () => minifyPublicDir(fx),
+      new RegExp(`missing required locale file: js/i18n/common/${missingLang}\\.js`),
+      `missing ${missingLang}.js locale file must fail fast`
+    );
+  }
+
+  // 8b. New locale namespace discovered dynamically when i18n/i18n.js and sw.js match
+  {
+    const fx = path.join(scratch, 'new-namespace-ok');
+    fs.cpSync(SOURCE, fx, { recursive: true });
+    writeFixtureFile(fx, 'js/i18n/alerts/ca.js', 'window.ALERTS_CA = { title: "Alertes" };\n');
+    writeFixtureFile(fx, 'js/i18n/alerts/es.js', 'window.ALERTS_ES = { title: "Alertas" };\n');
+    writeFixtureFile(fx, 'js/i18n/alerts/en.js', 'window.ALERTS_EN = { title: "Alerts" };\n');
+    const i18nPath = path.join(fx, ...'js/i18n/i18n.js'.split('/'));
+    fs.writeFileSync(
+      i18nPath,
+      fs.readFileSync(i18nPath, 'utf8').replace(
+        "const ALLOWED_NAMESPACES = ['common', 'main', 'dades', 'plan', 'static'];",
+        "const ALLOWED_NAMESPACES = ['common', 'main', 'dades', 'plan', 'static', 'alerts'];"
+      )
+    );
+    const swPath = path.join(fx, 'sw.js');
+    fs.writeFileSync(
+      swPath,
+      fs.readFileSync(swPath, 'utf8').replace(
+        "const ALLOWED_I18N_NAMESPACES = ['common', 'main', 'dades', 'plan', 'static'];",
+        "const ALLOWED_I18N_NAMESPACES = ['common', 'main', 'dades', 'plan', 'static', 'alerts'];"
+      )
+    );
+    minifyPublicDir(fx);
+    assert.ok(fs.existsSync(path.join(fx, 'js', 'i18n', 'alerts', 'es.js')), 'new namespace es.js must be preserved');
+    assert.ok(fs.existsSync(path.join(fx, 'js', 'i18n', 'alerts', 'en.js')), 'new namespace en.js must be preserved');
+    assert.ok(!fs.existsSync(path.join(fx, 'js', 'i18n', 'alerts', 'ca.js')), 'unreferenced ca.js must still be pruned');
+  }
+
+  // 8c. Namespace mismatch against i18n/i18n.js ALLOWED_NAMESPACES fails fast
+  {
+    const fx = path.join(scratch, 'namespace-mismatch-i18n');
+    fs.cpSync(SOURCE, fx, { recursive: true });
+    writeFixtureFile(fx, 'js/i18n/extra/es.js', 'window.EXTRA_ES = {};\n');
+    writeFixtureFile(fx, 'js/i18n/extra/en.js', 'window.EXTRA_EN = {};\n');
+    assert.throws(
+      () => minifyPublicDir(fx),
+      /i18n namespace mismatch in js\/i18n\/i18n\.js.*missing from ALLOWED_NAMESPACES: extra/,
+      'unlisted namespace in js/i18n/ must fail against i18n/i18n.js ALLOWED_NAMESPACES'
+    );
+  }
+
+  // 8d. Namespace mismatch against sw.js ALLOWED_I18N_NAMESPACES fails fast
+  {
+    const fx = path.join(scratch, 'namespace-mismatch-sw');
+    fs.cpSync(SOURCE, fx, { recursive: true });
+    writeFixtureFile(fx, 'js/i18n/extra/es.js', 'window.EXTRA_ES = {};\n');
+    writeFixtureFile(fx, 'js/i18n/extra/en.js', 'window.EXTRA_EN = {};\n');
+    const i18nPath = path.join(fx, ...'js/i18n/i18n.js'.split('/'));
+    fs.writeFileSync(
+      i18nPath,
+      fs.readFileSync(i18nPath, 'utf8').replace(
+        "const ALLOWED_NAMESPACES = ['common', 'main', 'dades', 'plan', 'static'];",
+        "const ALLOWED_NAMESPACES = ['common', 'main', 'dades', 'plan', 'static', 'extra'];"
+      )
+    );
+    assert.throws(
+      () => minifyPublicDir(fx),
+      /i18n namespace mismatch in sw\.js.*missing from ALLOWED_I18N_NAMESPACES: extra/,
+      'unlisted namespace in sw.js must fail against ALLOWED_I18N_NAMESPACES'
+    );
+  }
+
+  // 8e. Minimal fixture without i18n/i18n.js or sw.js skips cross-check cleanly while enforcing es/en completeness
+  {
+    const fxOk = path.join(scratch, 'minimal-locale-ok');
+    writeFixtureFile(fxOk, 'index.html', '<!doctype html><script defer src="/js/boot.js"></script>\n');
+    writeFixtureFile(fxOk, 'js/boot.js', 'function boot() { return 1; }\n');
+    writeFixtureFile(fxOk, 'js/i18n/widget/es.js', 'window.WIDGET_ES = { ok: true };\n');
+    writeFixtureFile(fxOk, 'js/i18n/widget/en.js', 'window.WIDGET_EN = { ok: true };\n');
+    const res = minifyPublicDir(fxOk);
+    assert.equal(res.bundles, 1);
+    assert.ok(fs.existsSync(path.join(fxOk, 'js', 'i18n', 'widget', 'es.js')));
+    assert.ok(fs.existsSync(path.join(fxOk, 'js', 'i18n', 'widget', 'en.js')));
+
+    const fxMissing = path.join(scratch, 'minimal-locale-missing');
+    writeFixtureFile(fxMissing, 'index.html', '<!doctype html><script defer src="/js/boot.js"></script>\n');
+    writeFixtureFile(fxMissing, 'js/boot.js', 'function boot() { return 1; }\n');
+    writeFixtureFile(fxMissing, 'js/i18n/widget/es.js', 'window.WIDGET_ES = { ok: true };\n');
+    assert.throws(
+      () => minifyPublicDir(fxMissing),
+      /missing required locale file: js\/i18n\/widget\/en\.js/,
+      'minimal fixture must still fail when a discovered locale dir lacks en.js'
+    );
+  }
+
+  // 8f. Reordered defer attributes and single-quoted src are bundled; external scripts stay untouched
+  {
+    const fx = path.join(scratch, 'reordered-scripts');
+    writeFixtureFile(fx, 'index.html', [
+      '<!doctype html>',
+      '<html><body>',
+      '  <script defer src="https://cdn.example/leaflet.js" integrity="sha256-abc" crossorigin=""></script>',
+      '  <script src="/js/a.js?v=7" defer></script>',
+      "  <script src='/js/b.js?v=7' defer></script>",
+      "  <script defer src='/js/c.js?v=7'></script>",
+      '</body></html>',
+      ''
+    ].join('\n'));
+    writeFixtureFile(fx, 'js/a.js', 'const ALPHA = 1;\n');
+    writeFixtureFile(fx, 'js/b.js', 'const BETA = 2;\n');
+    writeFixtureFile(fx, 'js/c.js', 'const GAMMA = ALPHA + BETA;\n');
+    minifyPublicDir(fx);
+
+    const rewritten = fs.readFileSync(path.join(fx, 'index.html'), 'utf8');
+    assert.ok(
+      rewritten.includes('<script defer src="https://cdn.example/leaflet.js" integrity="sha256-abc" crossorigin=""></script>'),
+      'external script tag must remain untouched'
+    );
+    assert.deepEqual(
+      parseScriptTags(rewritten),
+      ['https://cdn.example/leaflet.js', '/js/bundles/index.bundle.js?v=7'],
+      'reordered defer and single-quoted local scripts must be bundled into index.bundle.js'
+    );
+    const bundleCode = fs.readFileSync(path.join(fx, 'js', 'bundles', 'index.bundle.js'), 'utf8');
+    assert.ok(bundleCode.includes('ALPHA') && bundleCode.includes('BETA') && bundleCode.includes('GAMMA'));
+  }
+
+  // 8g. Unbundled local script tags (missing defer, async, type="module") fail fast before pruning
+  for (const tc of [
+    { name: 'no-defer', tag: '<script src="/js/extra.js?v=1"></script>' },
+    { name: 'async', tag: '<script async src="/js/extra.js?v=1"></script>' },
+    { name: 'module', tag: '<script defer type="module" src="/js/extra.js?v=1"></script>' }
+  ]) {
+    const fx = path.join(scratch, `unbundled-${tc.name}`);
+    writeFixtureFile(fx, 'index.html', [
+      '<!doctype html>',
+      '  <script defer src="/js/main.js?v=1"></script>',
+      `  ${tc.tag}`,
+      ''
+    ].join('\n'));
+    writeFixtureFile(fx, 'js/main.js', 'const MAIN = 1;\n');
+    writeFixtureFile(fx, 'js/extra.js', 'const EXTRA = 2;\n');
+    assert.throws(
+      () => minifyPublicDir(fx),
+      /index\.html retains unbundled or dangling local script: \/js\/extra\.js\?v=1/,
+      `unbundled local script (${tc.name}) must fail fast`
+    );
+    assert.ok(
+      fs.existsSync(path.join(fx, 'js', 'extra.js')),
+      `unbundled script (${tc.name}) must fail before pruneSupersededJs deletes files`
+    );
+  }
+
+  // 8h. Newly added secondary HTML page and CSS entrypoint are discovered in sw.js OPTIONAL_SHELL_ASSETS
+  {
+    const fx = path.join(scratch, 'dynamic-sw-assets');
+    writeFixtureFile(fx, 'index.html', '<!doctype html><script defer src="/js/common.js?v=1"></script><script defer src="/js/home.js?v=1"></script>\n');
+    writeFixtureFile(fx, 'beta.html', '<!doctype html><script defer src="/js/common.js?v=1"></script><script defer src="/js/beta.js?v=1"></script>\n');
+    writeFixtureFile(fx, 'alpha.html', '<!doctype html><script defer src="/js/common.js?v=1"></script><script defer src="/js/alpha.js?v=1"></script>\n');
+    writeFixtureFile(fx, 'js/common.js', 'const COMMON = 1;\n');
+    writeFixtureFile(fx, 'js/home.js', 'const HOME = 1;\n');
+    writeFixtureFile(fx, 'js/alpha.js', 'const ALPHA = 1;\n');
+    writeFixtureFile(fx, 'js/beta.js', 'const BETA = 1;\n');
+    writeFixtureFile(fx, 'css/base.css', 'body { margin: 0; }\n');
+    writeFixtureFile(fx, 'css/index.css', '.home { color: red; }\n');
+    writeFixtureFile(fx, 'css/zeta.css', '.zeta { color: blue; }\n');
+    writeFixtureFile(fx, 'css/alpha.css', '.alpha { color: green; }\n');
+    writeFixtureFile(fx, 'sw.js', makeMinimalSw());
+
+    minifyPublicDir(fx);
+
+    const generatedSw = fs.readFileSync(path.join(fx, 'sw.js'), 'utf8');
+    const ctx = { self: { addEventListener() {} } };
+    vm.createContext(ctx);
+    vm.runInContext(
+      `${generatedSw}\nthis.__STATIC__ = STATIC_SHELL_ASSETS; this.__OPTIONAL__ = OPTIONAL_SHELL_ASSETS;`,
+      ctx
+    );
+    assert.deepEqual(Array.from(ctx.__STATIC__), [
+      '/index.html',
+      '/css/base.css?v=1.0.0',
+      '/css/index.css?v=1.0.0',
+      '/js/bundles/common.bundle.js?v=1.0.0',
+      '/js/bundles/index.bundle.js?v=1.0.0'
+    ]);
+    assert.deepEqual(Array.from(ctx.__OPTIONAL__), [
+      '/alpha.html',
+      '/beta.html',
+      '/css/alpha.css?v=1.0.0',
+      '/css/zeta.css?v=1.0.0',
+      '/js/bundles/alpha.bundle.js?v=1.0.0',
+      '/js/bundles/beta.bundle.js?v=1.0.0'
+    ]);
   }
 
   } finally {

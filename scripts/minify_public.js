@@ -38,19 +38,9 @@ const esbuild = require('esbuild');
 const { bundleCss } = require('./lib/css_bundle');
 
 const SOURCE_PUBLIC = path.resolve(__dirname, '..', 'public');
-const PRESERVED_LOCALE_FILES = [
-  'js/i18n/common/es.js',
-  'js/i18n/common/en.js',
-  'js/i18n/main/es.js',
-  'js/i18n/main/en.js',
-  'js/i18n/dades/es.js',
-  'js/i18n/dades/en.js',
-  'js/i18n/plan/es.js',
-  'js/i18n/plan/en.js',
-  'js/i18n/static/es.js',
-  'js/i18n/static/en.js'
-];
-const LOCAL_DEFER_SCRIPT_RE = /^([ \t]*)<script\s+defer\s+src="(\/js\/[^"?#]+\.js)(\?[^"]*)?"\s*><\/script>[ \t]*(\r?\n)?/gm;
+const REQUIRED_PRESERVED_LOCALE_LANGS = ['en', 'es'];
+const SCRIPT_OR_COMMENT_RE = /(<!--[\s\S]*?-->)|([ \t]*)<script\b([^>]*)><\/script\s*>([ \t]*\r?\n)?/gi;
+const ANY_SCRIPT_TAG_RE = /<script\b([^>]*)>/gi;
 
 function samePath(a, b) {
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
@@ -98,15 +88,55 @@ function resolveLocalScriptPath(root, urlPath) {
   return candidate;
 }
 
+function extractAttrValue(attrs, name) {
+  const re = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>\`]+))`, 'i');
+  const match = attrs.match(re);
+  if (!match) return null;
+  return match[1] ?? match[2] ?? match[3] ?? '';
+}
+
+function parseLocalDeferScriptAttrs(attrs) {
+  const hasDefer = /(?:^|\s)defer(?:\s*=\s*(?:"(?:defer)?"|'(?:defer)?'|defer))?(?=\s|$)/i.test(attrs);
+  if (!hasDefer) return null;
+  if (/(?:^|\s)async(?:\s|=|$)/i.test(attrs)) return null;
+
+  const typeVal = extractAttrValue(attrs, 'type');
+  if (typeVal !== null) {
+    const normalizedType = typeVal.trim().toLowerCase();
+    if (normalizedType !== '' && normalizedType !== 'text/javascript' && normalizedType !== 'application/javascript') {
+      return null;
+    }
+  }
+
+  const srcMatch = attrs.match(/(?:^|\s)src\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+  if (!srcMatch) return null;
+  const rawSrc = srcMatch[1] ?? srcMatch[2];
+  const localMatch = rawSrc.match(/^(\/js\/[^"?#]+\.js)(\?[^#]*)?$/);
+  if (!localMatch) return null;
+
+  return {
+    urlPath: localMatch[1],
+    query: localMatch[2] || ''
+  };
+}
+
+function extractNewline(trailing) {
+  if (!trailing) return '';
+  return trailing.includes('\r\n') ? '\r\n' : '\n';
+}
+
 function parseLocalScripts(html) {
   const matches = [];
-  for (const match of html.matchAll(LOCAL_DEFER_SCRIPT_RE)) {
+  for (const match of html.matchAll(SCRIPT_OR_COMMENT_RE)) {
+    if (match[1]) continue;
+    const parsed = parseLocalDeferScriptAttrs(match[3] || '');
+    if (!parsed) continue;
     matches.push({
       fullMatch: match[0],
-      indent: match[1] || '',
-      urlPath: match[2],
-      query: match[3] || '',
-      newline: match[4] || ''
+      indent: match[2] || '',
+      urlPath: parsed.urlPath,
+      query: parsed.query,
+      newline: extractNewline(match[4])
     });
   }
   return matches;
@@ -114,16 +144,39 @@ function parseLocalScripts(html) {
 
 function rewriteHtmlScripts(html, bundleSrcs) {
   let index = 0;
-  return html.replace(LOCAL_DEFER_SCRIPT_RE, (_fullMatch, indent, _urlPath, _query, newline) => {
+  return html.replace(SCRIPT_OR_COMMENT_RE, (fullMatch, comment, indent, attrs, trailing) => {
+    if (comment) return fullMatch;
+    if (!parseLocalDeferScriptAttrs(attrs || '')) return fullMatch;
     const current = index++;
     if (current === 0) {
+      const newline = extractNewline(trailing);
       const nl = newline || '\n';
       return bundleSrcs
-        .map((src, i) => `${indent}<script defer src="${src}"></script>${i < bundleSrcs.length - 1 ? nl : (newline || '')}`)
+        .map((src, i) => `${indent || ''}<script defer src="${src}"></script>${i < bundleSrcs.length - 1 ? nl : newline}`)
         .join('');
     }
     return '';
   });
+}
+
+function validateRewrittenHtmlScripts(root, keptJs, bundlePaths) {
+  const jsRoot = path.resolve(root, 'js');
+  for (const htmlFile of listHtmlPages(root)) {
+    const html = fs.readFileSync(htmlFile, 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+    const pageName = path.basename(htmlFile);
+    for (const match of html.matchAll(ANY_SCRIPT_TAG_RE)) {
+      const rawSrc = extractAttrValue(match[1] || '', 'src');
+      if (!rawSrc || !rawSrc.startsWith('/js/')) continue;
+      const urlPath = rawSrc.split(/[?#]/)[0];
+      const resolved = path.resolve(root, urlPath.replace(/^\/+/, ''));
+      if (!resolved.startsWith(jsRoot + path.sep)) {
+        throw new Error(`${pageName} references local script outside js/: ${rawSrc}`);
+      }
+      if (!keptJs.has(resolved) || !bundlePaths.has(resolved)) {
+        throw new Error(`${pageName} retains unbundled or dangling local script: ${rawSrc}`);
+      }
+    }
+  }
 }
 
 function transformAndValidateJs(source, filename) {
@@ -275,22 +328,77 @@ function buildPageBundles(root) {
   return { bundles, bytesBefore, bytesAfter };
 }
 
+function listI18nNamespaces(root) {
+  const i18nDir = path.join(root, 'js', 'i18n');
+  if (!fs.existsSync(i18nDir)) return null;
+  return fs.readdirSync(i18nDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .sort(byName)
+    .map((entry) => entry.name);
+}
+
+function parseStringArrayConst(filePath, constName) {
+  if (!fs.existsSync(filePath)) return null;
+  const source = fs.readFileSync(filePath, 'utf8');
+  const match = source.match(new RegExp(`\\bconst\\s+${constName}\\s*=\\s*\\[([\\s\\S]*?)\\]\\s*;`));
+  if (!match) return null;
+  return [...match[1].matchAll(/(['"])([^'"]+)\1/g)].map((m) => m[2]);
+}
+
+function validateI18nNamespaces(root, discoveredNamespaces) {
+  const discoveredSet = new Set(discoveredNamespaces);
+  const checks = [
+    { file: path.join(root, ...'js/i18n/i18n.js'.split('/')), label: 'js/i18n/i18n.js', constName: 'ALLOWED_NAMESPACES' },
+    { file: path.join(root, 'sw.js'), label: 'sw.js', constName: 'ALLOWED_I18N_NAMESPACES' }
+  ];
+
+  for (const { file, label, constName } of checks) {
+    const declared = parseStringArrayConst(file, constName);
+    if (declared === null) continue;
+    const declaredSet = new Set(declared);
+    const missingFromDeclared = discoveredNamespaces.filter((ns) => !declaredSet.has(ns));
+    const missingOnDisk = [...declaredSet].sort().filter((ns) => !discoveredSet.has(ns));
+    if (missingFromDeclared.length > 0 || missingOnDisk.length > 0) {
+      const details = [];
+      if (missingFromDeclared.length > 0) {
+        details.push(`missing from ${constName}: ${missingFromDeclared.join(', ')}`);
+      }
+      if (missingOnDisk.length > 0) {
+        details.push(`missing on disk: ${missingOnDisk.join(', ')}`);
+      }
+      throw new Error(`i18n namespace mismatch in ${label} (${details.join('; ')})`);
+    }
+  }
+}
+
 function minifyPreservedLocales(root) {
   const kept = new Set();
   let files = 0;
   let bytesBefore = 0;
   let bytesAfter = 0;
 
-  for (const rel of PRESERVED_LOCALE_FILES) {
-    const file = path.join(root, ...rel.split('/'));
-    if (!fs.existsSync(file)) continue;
-    const source = fs.readFileSync(file, 'utf8');
-    const code = transformAndValidateJs(source, file);
-    fs.writeFileSync(file, code);
-    kept.add(file);
-    files++;
-    bytesBefore += Buffer.byteLength(source);
-    bytesAfter += Buffer.byteLength(code);
+  const namespaces = listI18nNamespaces(root);
+  if (namespaces === null) {
+    return { kept, files, bytesBefore, bytesAfter };
+  }
+
+  validateI18nNamespaces(root, namespaces);
+
+  for (const ns of namespaces) {
+    for (const lang of REQUIRED_PRESERVED_LOCALE_LANGS) {
+      const rel = path.posix.join('js', 'i18n', ns, `${lang}.js`);
+      const file = path.join(root, ...rel.split('/'));
+      if (!fs.existsSync(file)) {
+        throw new Error(`missing required locale file: ${rel}`);
+      }
+      const source = fs.readFileSync(file, 'utf8');
+      const code = transformAndValidateJs(source, file);
+      fs.writeFileSync(file, code);
+      kept.add(file);
+      files++;
+      bytesBefore += Buffer.byteLength(source);
+      bytesAfter += Buffer.byteLength(code);
+    }
   }
 
   return { kept, files, bytesBefore, bytesAfter };
@@ -348,15 +456,16 @@ function rewriteServiceWorker(root, bundles) {
   }
 
   const optionalShell = [];
-  for (const rel of ['plan.html', 'dades.html', 'fonts.html', 'sobre.html']) {
-    if (fs.existsSync(path.join(root, rel))) {
-      optionalShell.push(`  '/${rel}'`);
-    }
+  for (const htmlFile of listHtmlPages(root)) {
+    const rel = path.basename(htmlFile);
+    if (rel === 'index.html') continue;
+    optionalShell.push(`  '/${rel}'`);
   }
-  for (const cssFile of ['plan.css', 'dades.css']) {
-    if (fs.existsSync(path.join(root, 'css', cssFile))) {
-      optionalShell.push(`  \`/css/${cssFile}?v=\${VERSION}\``);
-    }
+  const coreCssFiles = new Set(['base.css', 'index.css']);
+  for (const cssPath of listCssEntrypoints(root)) {
+    const cssFile = path.basename(cssPath);
+    if (coreCssFiles.has(cssFile)) continue;
+    optionalShell.push(`  \`/css/${cssFile}?v=\${VERSION}\``);
   }
 
   const coreSet = new Set(coreBundleNames);
@@ -409,12 +518,18 @@ function minifyPublicDir(dir) {
   const { bundles, bytesBefore: bundleBefore, bytesAfter: bundleAfter } = buildPageBundles(root);
   const { kept: keptLocales, files: localeCount, bytesBefore: localeBefore, bytesAfter: localeAfter } = minifyPreservedLocales(root);
 
+  const keptJs = new Set(keptLocales);
+  const bundlePaths = new Set();
+  for (const b of bundles) {
+    keptJs.add(b.bundlePath);
+    bundlePaths.add(b.bundlePath);
+  }
+  validateRewrittenHtmlScripts(root, keptJs, bundlePaths);
+
   if (bundles.length === 0 && localeCount === 0 && cssTargets.length === 0) {
     throw new Error('no js/css files found to minify');
   }
 
-  const keptJs = new Set(keptLocales);
-  for (const b of bundles) keptJs.add(b.bundlePath);
   pruneSupersededJs(root, keptJs);
 
   let bytesBefore = bundleBefore + localeBefore;
