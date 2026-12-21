@@ -758,11 +758,10 @@ func memoryUsage() *Obj {
 
 func isReadOnlyDbOp(op string) bool {
 	switch op {
-	case "getVehicleTrail", "getLineDelayStats", "getJournalismReport", "getMonthlyReport",
-		"exportDelayLogsCsv", "exportStopVisitsCsv", "getDelayIncidents", "inspectDelayIncident",
-		"getRailLineStats", "getNetworkReport", "getRailHistory", "getOperatorLineReport",
-		"getRailDepartures", "getOperatorReport", "getGpsGapHotspots", "getGpsGapPasses",
-		"getGpsGapPaths", "getGtfsFeedHealth":
+	case "getVehicleTrail", "getLineDelayStats", "getJournalismReport", "getMonthlyReport", "exportDelayLogsCsv",
+		"exportStopVisitsCsv", "getDelayIncidents", "inspectDelayIncident", "getRailLineStats", "getNetworkReport",
+		"getRailHistory", "getOperatorLineReport", "planRail", "getRailDepartures", "getOperatorReport",
+		"getGpsGapHotspots", "getGpsGapPasses", "getGpsGapPaths", "getGtfsFeedHealth":
 		return true
 	}
 	return false
@@ -866,7 +865,8 @@ func (k *Worker) executeDbOperation(ctx context.Context, op string, rawArgs any)
 		k.w.await(func() { res, err = db.getOperatorLineReport(agencyID, line, hrs) })
 		return res, err
 	case "planRail":
-		return k.railPlanOp(ctx, args)
+		k.w.await(func() { res, err = k.railPlanOp(ctx, args) })
+		return res, err
 	case "getRailDepartures":
 		k.w.await(func() { res, err = k.railDeparturesOp(ctx, args) })
 		return res, err

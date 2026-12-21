@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -974,4 +975,234 @@ func TestWorkerForceStopWedgedWriteMuAndStoreTimeout(t *testing.T) {
 			t.Fatal("expected k.exited closed after forceStop timeout")
 		}
 	})
+}
+
+func TestPlanRailIsReadOnlyAndDoesNotBlockPing(t *testing.T) {
+	t.Setenv("REPORTS_DIR", t.TempDir())
+	if !isReadOnlyDbOp("planRail") {
+		t.Fatal("expected isReadOnlyDbOp(\"planRail\") to be true")
+	}
+
+	feeds, _ := buildSyntheticMultiAgencyFeeds(12)
+	envK, _ := setupMultiAgencyRailPlanEnv(t, feeds)
+
+	respCh := make(chan serverMsg, 16)
+	pongCh := make(chan serverMsg, 16)
+	k := newWorker(func(m serverMsg) {
+		switch m.typ {
+		case "DB_RESPONSE":
+			respCh <- m
+		case "PONG":
+			pongCh <- m
+		}
+	})
+	k.railTT = envK.railTT
+
+	depart := time.Date(2026, 5, 12, 10, 0, 0, 0, madrid).Unix()
+	args := O(
+		"from", O("name", "Origin Point", "lat", 41.3845, "lon", 2.1700, "hasPoint", true, "explicitPoint", true),
+		"to", O("name", "Dest Point", "lat", 41.4295, "lon", 2.1700, "hasPoint", true, "explicitPoint", true),
+		"departUnix", float64(depart),
+		"walkingSpeed", 80.0,
+		"maxWalkingDistance", 2000.0,
+		"preference", "fastest",
+	)
+
+	// Verify executeDbOperation runs cleanly without nested await / double-unlock panic.
+	res, err := execOpLocked(k, context.Background(), "planRail", args)
+	if err != nil {
+		t.Fatalf("execOpLocked(planRail) failed: %v", err)
+	}
+	resObj, _ := res.(*Obj)
+	if resObj == nil || len(resObj.Arr("itineraries")) == 0 {
+		t.Fatalf("expected non-empty itineraries from planRail, got %s", toJSON(res))
+	}
+
+	// Verify handleMasterMessage clones the response via passJSON inside k.w.await cleanly.
+	replied := false
+	k.w.mu.Lock()
+	k.handleMasterMessage(workerMsg{
+		typ:       "DB_REQUEST",
+		requestID: 1,
+		op:        "planRail",
+		args:      args,
+		ctx:       context.Background(),
+	}, &replied)
+	k.w.mu.Unlock()
+	if !replied {
+		t.Fatal("expected handleMasterMessage to reply to planRail")
+	}
+	select {
+	case resp := <-respCh:
+		if !resp.ok || resp.requestID != 1 {
+			t.Fatalf("unexpected planRail DB_RESPONSE: %+v", resp)
+		}
+		outObj, _ := resp.result.(*Obj)
+		if outObj == nil || len(outObj.Arr("itineraries")) == 0 {
+			t.Fatalf("expected cloned itineraries in DB_RESPONSE, got %s", toJSON(resp.result))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for planRail DB_RESPONSE")
+	}
+
+	// Verify dispatch handles concurrent planRail and PING without stalling PING.
+	go k.dispatch()
+	t.Cleanup(func() {
+		k.inbox.push(workerMsg{typ: "SHUTDOWN"})
+		select {
+		case <-k.exited:
+		case <-time.After(5 * time.Second):
+		}
+	})
+
+	for i := 2; i <= 5; i++ {
+		if !k.inbox.push(workerMsg{
+			typ:       "DB_REQUEST",
+			requestID: float64(i),
+			op:        "planRail",
+			args:      args,
+			ctx:       context.Background(),
+		}) {
+			t.Fatalf("failed to enqueue planRail %d", i)
+		}
+	}
+	if !k.inbox.push(workerMsg{typ: "PING"}) {
+		t.Fatal("failed to enqueue PING")
+	}
+
+	select {
+	case pong := <-pongCh:
+		if pong.typ != "PONG" {
+			t.Fatalf("unexpected pong message: %+v", pong)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for PONG while planRail was running")
+	}
+
+	for i := 0; i < 4; i++ {
+		select {
+		case resp := <-respCh:
+			if !resp.ok {
+				t.Fatalf("planRail request %v failed: %s", resp.requestID, resp.errMsg)
+			}
+		case <-time.After(15 * time.Second):
+			t.Fatalf("timed out waiting for planRail DB_RESPONSE %d/4", i+1)
+		}
+	}
+}
+
+func TestPlanRailWorkerLockContention(t *testing.T) {
+	t.Setenv("REPORTS_DIR", t.TempDir())
+	feeds, _ := buildSyntheticMultiAgencyFeeds(30)
+	envK, _ := setupMultiAgencyRailPlanEnv(t, feeds)
+
+	respCh := make(chan serverMsg, 64)
+	k := newWorker(func(m serverMsg) {
+		if m.typ == "DB_RESPONSE" {
+			respCh <- m
+		}
+	})
+	k.railTT = envK.railTT
+
+	depart := time.Date(2026, 5, 12, 10, 0, 0, 0, madrid).Unix()
+	args := O(
+		"from", O("name", "Origin Point", "lat", 41.3845, "lon", 2.1700, "hasPoint", true, "explicitPoint", true),
+		"to", O("name", "Dest Point", "lat", 41.4295, "lon", 2.1700, "hasPoint", true, "explicitPoint", true),
+		"departUnix", float64(depart),
+		"walkingSpeed", 80.0,
+		"maxWalkingDistance", 2000.0,
+		"preference", "fastest",
+	)
+
+	// Warm up SQLite handle pool and catalog snapshot before measuring lock contention.
+	k.runMessage(workerMsg{
+		typ:       "DB_REQUEST",
+		requestID: 1,
+		op:        "planRail",
+		args:      args,
+		ctx:       context.Background(),
+	})
+	warmResp := <-respCh
+	if !warmResp.ok {
+		t.Fatalf("warmup planRail failed: %s", warmResp.errMsg)
+	}
+	if outObj, _ := warmResp.result.(*Obj); outObj == nil || len(outObj.Arr("itineraries")) == 0 {
+		t.Fatalf("warmup expected >= 1 itinerary, got %s", toJSON(warmResp.result))
+	}
+
+	measureContention := func(name string, concurrency, iters int) (maxWait time.Duration, stalls1ms, stalls5ms, stalls10ms int) {
+		stopProbe := make(chan struct{})
+		probeDone := make(chan struct{})
+		go func() {
+			defer close(probeDone)
+			for {
+				select {
+				case <-stopProbe:
+					return
+				default:
+				}
+				start := time.Now()
+				k.w.mu.Lock()
+				wait := time.Since(start)
+				k.w.mu.Unlock()
+				if wait > maxWait {
+					maxWait = wait
+				}
+				if wait >= time.Millisecond {
+					stalls1ms++
+				}
+				if wait >= 5*time.Millisecond {
+					stalls5ms++
+				}
+				if wait >= 10*time.Millisecond {
+					stalls10ms++
+				}
+				time.Sleep(100 * time.Microsecond)
+			}
+		}()
+
+		var reqID atomic.Int64
+		reqID.Store(10)
+		var wg sync.WaitGroup
+		for g := 0; g < concurrency; g++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 0; i < iters; i++ {
+					id := float64(reqID.Add(1))
+					k.runMessage(workerMsg{
+						typ:       "DB_REQUEST",
+						requestID: id,
+						op:        "planRail",
+						args:      args,
+						ctx:       context.Background(),
+					})
+				}
+			}()
+		}
+		wg.Wait()
+		close(stopProbe)
+		<-probeDone
+
+		total := concurrency * iters
+		for i := 0; i < total; i++ {
+			resp := <-respCh
+			if !resp.ok {
+				t.Fatalf("%s: planRail request %v failed: %s", name, resp.requestID, resp.errMsg)
+			}
+		}
+		t.Logf("%s (concurrency=%d, iters=%d): maxWait=%v stalls>=1ms=%d stalls>=5ms=%d stalls>=10ms=%d",
+			name, concurrency, iters, maxWait, stalls1ms, stalls5ms, stalls10ms)
+		return maxWait, stalls1ms, stalls5ms, stalls10ms
+	}
+
+	singleMax, single1ms, single5ms, _ := measureContention("single-request", 1, 5)
+	if single5ms > 0 {
+		t.Fatalf("expected 0 stalls >= 5ms on single-request planRail, got %d (maxWait=%v, stalls>=1ms=%d)", single5ms, singleMax, single1ms)
+	}
+
+	concMax, _, _, conc10ms := measureContention("4-way-concurrency", 4, 3)
+	if conc10ms > 0 {
+		t.Fatalf("expected 0 stalls >= 10ms under 4-way planRail concurrency, got %d (maxWait=%v)", conc10ms, concMax)
+	}
 }

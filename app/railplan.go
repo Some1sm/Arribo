@@ -1444,8 +1444,8 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 	runPlan := func(leaveWin, arriveWin int64) ([]railItin, error) {
 		var first, second []railLeg
 		var queryErr error
-		// Run read-only GTFS SQLite queries outside the worker World lock so
-		// heavy planner queries cannot stall SIRI polling or PING heartbeats.
+		// Run read-only GTFS SQLite queries concurrently; planRail executes
+		// outside the worker World lock via executeDbOperation.
 		runQueries := func() {
 			qCtx, qCancel := context.WithCancel(ctx)
 			defer qCancel()
@@ -1599,11 +1599,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 				expDests = buildExpandedRailEnds(dests, groupsMap)
 			}
 		}
-		if k.w != nil {
-			k.w.await(runQueries)
-		} else {
-			runQueries()
-		}
+		runQueries()
 		if queryErr != nil {
 			return nil, queryErr
 		}
@@ -1688,11 +1684,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 							middle = append(middle, ls...)
 						}
 					}
-					if k.w != nil {
-						k.w.await(runMid)
-					} else {
-						runMid()
-					}
+					runMid()
 					if midErr == nil && len(middle) > 0 {
 						middle = applyLiveRailDelays(middle, now)
 						itins = combineRailLegs3(first, middle, second, expOrigins, expDests, depart, speed, maxWalk, preference)
