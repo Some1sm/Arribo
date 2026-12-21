@@ -78,3 +78,9 @@
   }
 }
 
+@media (max-width: 768px), (pointer: coarse) {
+  .footer-links a {
+    min-height: var(--target-size-min);
+  }
+}
+

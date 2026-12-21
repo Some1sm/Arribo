@@ -334,6 +334,15 @@
 .leaflet-control-zoom a:hover {
   background: var(--map-ctrl-hover) !important;
 }
+@media (max-width: 768px), (pointer: coarse) {
+  .leaflet-control-zoom a {
+    width: var(--target-size-min) !important;
+    height: var(--target-size-min) !important;
+    min-width: var(--target-size-min);
+    min-height: var(--target-size-min);
+    line-height: var(--target-size-min) !important;
+  }
+}
 .leaflet-control-attribution {
   background: var(--map-ctrl-bg) !important;
   color: var(--text-muted) !important;

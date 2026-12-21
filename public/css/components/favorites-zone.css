@@ -279,6 +279,15 @@
   background: color-mix(in srgb, var(--accent-warning) 18%, transparent);
 }
 
+@media (max-width: 768px), (pointer: coarse) {
+  .btn-line-card-fav {
+    width: var(--target-size-min);
+    height: var(--target-size-min);
+    min-width: var(--target-size-min);
+    min-height: var(--target-size-min);
+  }
+}
+
 .line-selector-actions .btn-line-fav {
   border-radius: var(--radius-xs);
   padding: 0.5rem 0.85rem;

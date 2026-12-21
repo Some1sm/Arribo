@@ -123,6 +123,12 @@
   text-decoration: none;
 }
 
+@media (max-width: 768px), (pointer: coarse) {
+  .brand-title-wrap {
+    min-height: var(--target-size-min);
+  }
+}
+
 .brand-badge-pill {
   font-size: 0.68rem;
   font-weight: 600;

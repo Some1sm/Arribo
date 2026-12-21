@@ -47,6 +47,7 @@
 
   .observatori-sort-btn {
     padding: 0.55rem 0.65rem;
+    min-height: var(--target-size-min);
   }
 
   .observatori-line-cell {
@@ -94,6 +95,12 @@
   }
   .peak-hour-time {
     font-size: 0.86rem;
+  }
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .observatori-sort-btn {
+    min-height: var(--target-size-min);
   }
 }
 

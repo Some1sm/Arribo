@@ -189,6 +189,15 @@
 .pill:hover { background: var(--bg-hover-strong); color: var(--text-primary); }
 .pill.is-active, .pill[aria-pressed="true"] { background: var(--action); color: var(--on-action); }
 
+@media (max-width: 768px), (pointer: coarse) {
+  .btn { min-height: var(--target-size-min); }
+  .btn.btn-sm { min-height: var(--target-size-min); }
+  .btn.btn-icon { width: var(--target-size-min); min-width: var(--target-size-min); }
+  .btn.btn-icon.btn-sm { width: var(--target-size-min); min-width: var(--target-size-min); }
+  .pill { min-height: var(--target-size-min); }
+  .landing-op-row-toggle { min-width: var(--target-size-min); min-height: var(--target-size-min); }
+}
+
 /* StatusChip: .chip plus one state */
 .chip {
   display: inline-flex;
