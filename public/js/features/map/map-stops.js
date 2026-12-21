@@ -471,10 +471,12 @@
 
     clearItinerary() {
       this.isItineraryMode = false;
+      this.itineraryVehicleLines = null;
       this._lastItinerary = null;
       this._lastItineraryPoints = [];
       this._itineraryBadgeMarkers = [];
       if (this.itineraryLayerGroup) this.itineraryLayerGroup.clearLayers();
+      if (typeof this.clearAllBusMarkers === 'function') this.clearAllBusMarkers();
     },
 
     // Applies/removes target styling on the cached stop markers by mutating existing DOM.

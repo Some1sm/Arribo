@@ -59,6 +59,7 @@ const PLANNER_CORE_FILES = [
   'public/js/screens/planner/planner-core.js',
   'public/js/screens/planner/planner-bindings.js',
   'public/js/screens/planner/planner-form.js',
+  'public/js/screens/planner/planner-live.js',
   'public/js/screens/planner/planner-guide.js',
   'public/js/screens/planner/planner-polling.js',
   'public/js/screens/planner/planner-results.js'

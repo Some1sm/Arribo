@@ -330,3 +330,153 @@
 .btn-nav-step.primary:hover {
   background: #0284c7;
 }
+
+/* Live GPS trip assistant & recovery controls */
+.nav-guide-live-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: var(--btn-radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+}
+
+.nav-guide-live-status.is-tracking {
+  background: var(--status-live-tint);
+  color: var(--status-live);
+  border-color: var(--status-live);
+}
+
+.nav-guide-live-status.is-warn {
+  background: var(--status-estimated-tint);
+  color: var(--status-estimated);
+  border-color: var(--status-estimated);
+}
+
+.nav-guide-live-status.is-off {
+  background: var(--bg-surface-elevated);
+  color: var(--text-muted);
+  border-color: var(--border-subtle);
+}
+
+.nav-guide-live-dist {
+  margin-top: var(--space-2);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--status-live);
+}
+
+.nav-guide-alert-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-elevated);
+}
+
+.nav-guide-alert-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.nav-guide-alert-select {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: var(--bg-input);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-xs);
+  padding: 4px 8px;
+}
+
+.nav-guide-alight-banner,
+.nav-guide-disruption,
+.plan-resume-trip-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  margin-bottom: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--alert-border);
+  background: var(--alert-surface);
+  color: var(--alert-fg);
+}
+
+.nav-guide-disruption {
+  border-color: var(--danger);
+  background: var(--danger-tint);
+  color: var(--text-primary);
+}
+
+.plan-resume-trip-banner {
+  border-color: var(--status-live);
+  background: var(--status-live-tint);
+  color: var(--text-primary);
+}
+
+.nav-guide-alight-text,
+.nav-guide-disruption-text,
+.plan-resume-trip-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+.nav-guide-disruption-actions,
+.plan-resume-trip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.btn-nav-alight-dismiss,
+.btn-nav-reroute,
+.btn-resume-trip {
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 0.78rem;
+  font-weight: 600;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: var(--btn-transition);
+}
+
+.btn-nav-reroute.primary,
+.btn-resume-trip.primary {
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--on-action);
+}
+
+.nav-guide-notices {
+  margin-top: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nav-guide-notice-item {
+  font-size: 0.78rem;
+  padding: 6px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--alert-border);
+  background: var(--alert-surface);
+  color: var(--alert-fg);
+}
+

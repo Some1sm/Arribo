@@ -346,22 +346,18 @@
       })}${isGhost ? `<div id="${escHtml(ghostNoticeId)}" class="map-popup-ghost-notice${ghostNoticeOpen ? ' is-open' : ''}"><span class="ghost-icon">⚡</span><span>${mapT('map.popup.ghostNotice', { dep: ghostDepHtml })}</span></div>` : sourceNotice}${bus.offRoute ? `<div class="map-popup-offroute-notice"><span class="ghost-icon">↯</span><span>${mapT('map.popup.offRouteNotice', { m: Number(bus.offRouteM) || mapT('map.popup.offRouteFallback', null, 'més de 75') })}</span></div>` : ''}${ribbonHtml}<div class="map-popup-metrics-grid">${popupMetricTile(mapT('map.popup.speedTitle', { val: speedValue }), MAP_POPUP_SVGS.speed, speedLabel, `<span>${escHtml(speedValue)}</span>`, '', '', 'nerd-only')}${popupMetricTile(mapT('map.popup.statusTitle', { val: delayBadgeText }), MAP_POPUP_SVGS.clock, statusLabel, `<span>${escHtml(delayBadgeText)}</span>`, delayClass)}${popupMetricTile(mapT('map.popup.headingTitle', { compass: compassLabel, deg: bearingAngle }), MAP_POPUP_SVGS.compass, escHtml(mapT('map.popup.headingLabel', null, 'Rumb')), `<svg class="map-popup-compass-arrow" style="transform: rotate(${bearingAngle}deg);" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 19 21 12 17 5 21 12 2"/></svg><span class="map-popup-compass-text">${escHtml(compassLabel)} <span class="map-popup-bearing-deg">(${bearingAngle}°)</span></span>`, 'map-popup-compass-val', '', 'nerd-only')}${(isSpecial || !hasProgress) ? '' : popupMetricTile(mapT('map.popup.progressTitle', { pct: progressNum }), MAP_POPUP_SVGS.progress, escHtml(mapT('map.popup.progressLabel', null, 'Progrés')), `<span>${progressNum}%</span>`, '', `<div class="map-popup-progress-track"><div class="map-popup-progress-fill" style="width: ${progressNum}%;"></div></div>`)}</div>${hasChips ? `<div class="map-popup-fleet-chips">${bus.isAccessible ? `<span class="map-popup-chip pmr" title="${escHtml(mapT('map.popup.chipPmrTitle', null, 'Vehicle Adaptat PMR'))}"><span class="chip-icon">♿</span> ${escHtml(mapT('map.popup.chipPmr', null, 'Adaptat PMR'))}</span>` : ''}${propulsionChip}${bus.modelName ? `<span class="map-popup-chip model nerd-only" title="${escHtml(bus.modelName)}"><span class="chip-icon">🚍</span> ${escHtml(bus.modelName)}</span>` : ''}${bus.tripStartTime || bus.departureTime ? `<span class="map-popup-chip start-time"><span class="chip-icon">🕐</span> ${escHtml(mapT('map.popup.chipDeparture', { time: bus.tripStartTime || bus.departureTime }))}</span>` : ''}</div>` : ''}<div class="map-popup-coords-footer nerd-only"><div class="coords-item nerd-only"><span class="radar-dot ${isGhost ? 'ghost' : (isEst ? 'estimated' : '')}"></span><span>${coordsText}</span></div>${sourceTagText ? `<span class="source-tag">${escHtml(sourceTagText)}</span>` : ''}</div><div class="map-popup-actions">${ctx.showLineLink && lineBadge ? `<button type="button" class="map-popup-btn-share map-popup-btn-primary" data-open-line="${escHtml(lineBadge)}">${MAP_POPUP_SVGS.openLine}<span>${escHtml(mapT('map.popup.openLine', { line: lineBadge }, `Obre la línia ${lineBadge}`))}</span></button>` : ''}${popupShareButton(bus.vehicleId, lineBadge, shareBusLabel)}</div></div>`;
     },
 
-    // Update active bus markers and attach road subpaths
     updateBusMarkers(activeBuses, lineColor = '#009485', secondaryColor = '#38bdf8', selectedVehicleId = null, onBusClick = null, lineId = null) {
-      if (!this.map || this.isItineraryMode) {
+      if (!this.map || (this.isItineraryMode && !this.itineraryVehicleLines)) {
         if (this.isItineraryMode && this.busMarkersMap.size > 0) this.clearAllBusMarkers();
         return;
       }
+      if (this.isItineraryMode && this.itineraryVehicleLines && Array.isArray(activeBuses)) activeBuses = activeBuses.filter(b => b && (this.itineraryVehicleLines.has(String(b.lineId ?? '').toUpperCase()) || this.itineraryVehicleLines.has(String(b.lineCode ?? '').toUpperCase())));
       if (lineId && this.currentLineId && String(this.currentLineId) !== String(lineId)) this.clearAllBusMarkers();
       if (lineId) this.currentLineId = String(lineId);
       if (selectedVehicleId !== null) this.selectedVehicleId = selectedVehicleId;
-
       if (!activeBuses || activeBuses.length === 0) {
         for (const [, obj] of this.busMarkersMap.entries()) {
-          if (obj.marker) {
-            window.__ArriboShared?.clearMarkerPopupState?.(obj.marker);
-            this.map.removeLayer(obj.marker);
-          }
+          if (obj.marker) { window.__ArriboShared?.clearMarkerPopupState?.(obj.marker); this.map.removeLayer(obj.marker); }
         }
         this.busMarkersMap.clear();
         return;
@@ -442,7 +438,7 @@
         }
 
         const targetPolyline = isSecDir ? secondaryCoords : (this.activePolylineCoords || []);
-        const busColor = isSecDir ? secondaryColor : lineColor;
+        const busColor = bus._itineraryColor || (isSecDir ? secondaryColor : lineColor);
         const markerKey = this.busMarkerKey(bus);
         const followRoute = !bus.offRoute && bus.positionSource !== 'gtfsrt' && targetPolyline && targetPolyline.length > 1;
         let snapped = { lat: bus.lat, lon: bus.lon, bearing: bus.bearing || 0 };
@@ -456,7 +452,7 @@
         const reportedBearing = (bus.bearing !== undefined && bus.bearing !== null && Number.isFinite(Number(bus.bearing))) ? Number(bus.bearing) : null;
         const roadBearing = (snapped.bearing !== undefined && snapped.bearing !== null && Number.isFinite(Number(snapped.bearing))) ? Number(snapped.bearing) : null;
         const bearingAngle = Math.round(reportedBearing !== null ? reportedBearing : (roadBearing !== null ? roadBearing : 0));
-        const popupCtx = { isGhost, isEst, isSecDir, busColor, snapped, bearingAngle, lineCode: this.currentLineId, showLineLink: false };
+        const popupCtx = { isGhost, isEst, isSecDir, busColor, snapped, bearingAngle, lineCode: bus.lineCode || bus.lineId || this.currentLineId, showLineLink: false };
 
         const pinBaseColor = isGhost ? '#0f172a' : (isEst ? '#f59e0b' : (bus.isTerminalLayover ? '#1d4ed8' : (busColor || '#10b981')));
         const pinBg = isGhost ? 'rgba(15, 23, 42, 0.88)' : (isEst ? 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)' : (bus.isTerminalLayover ? 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)' : (busColor || 'linear-gradient(135deg, #10b981 0%, #059669 100%)')));

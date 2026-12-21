@@ -157,7 +157,32 @@
     'plan.guideStepCounter': "Step {cur} of {total}",
     'plan.guideFinish': "Finish trip 🎉",
     'plan.guideNext': "Next step ➔",
-    'plan.gpsLoading': "Locating..."
+    'plan.gpsLoading': "Locating...",
+    'plan.guideGpsLive': "Live GPS",
+    'plan.guideGpsLiveAwake': "Live GPS · Screen awake",
+    'plan.guideGpsAcquiring': "Acquiring GPS...",
+    'plan.guideGpsDenied': "GPS denied · Manual mode",
+    'plan.guideGpsUnavailable': "No GPS · Manual mode",
+    'plan.guideGpsManual': "Manual mode",
+    'plan.guideDistToTarget': "{dist} to target",
+    'plan.guideArrivedDest': "You have arrived at your destination",
+    'plan.guideAlightRadiusLabel': "Get-off alert",
+    'plan.guideAlightRadiusOption': "{m} m before",
+    'plan.guideAlightRadiusOff': "Off",
+    'plan.guideAlightBannerTitle': "Get ready to get off",
+    'plan.guideAlightBannerBody': "You are {dist} from {stop}.",
+    'plan.guideAlightDismiss': "Got it",
+    'plan.guideAlightNotifTitle': "Arribo! · Get off at the next stop",
+    'plan.guideAlightNotifBody': "You are {dist} from {stop}. Get ready to get off.",
+    'plan.guideConnectionLostTitle': "Connection lost",
+    'plan.guideConnectionLostDesc': "The selected itinerary is no longer available. Switch to the best updated route or recalculate from your GPS.",
+    'plan.guideAcceptReroute': "Switch to best route",
+    'plan.guideRerouteFromGps': "Reroute from GPS",
+    'plan.guideCurrentLocation': "My location",
+    'plan.guideResumeTitle': "Active trip saved",
+    'plan.guideResumeDesc': "Step {cur} of {total}",
+    'plan.guideResumeBtn': "Resume guide",
+    'plan.guideResumeDismiss': "Dismiss"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('en', dict);

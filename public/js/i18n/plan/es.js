@@ -157,7 +157,32 @@
     'plan.guideStepCounter': "Paso {cur} de {total}",
     'plan.guideFinish': "Completar viaje 🎉",
     'plan.guideNext': "Siguiente paso ➔",
-    'plan.gpsLoading': "Localizando..."
+    'plan.gpsLoading': "Localizando...",
+    'plan.guideGpsLive': "GPS en directo",
+    'plan.guideGpsLiveAwake': "GPS en directo · Pantalla activa",
+    'plan.guideGpsAcquiring': "Buscando GPS...",
+    'plan.guideGpsDenied': "GPS denegado · Modo manual",
+    'plan.guideGpsUnavailable': "Sin GPS · Modo manual",
+    'plan.guideGpsManual': "Modo manual",
+    'plan.guideDistToTarget': "A {dist} del objetivo",
+    'plan.guideArrivedDest': "Has llegado a tu destino",
+    'plan.guideAlightRadiusLabel': "Aviso de bajada",
+    'plan.guideAlightRadiusOption': "{m} m antes",
+    'plan.guideAlightRadiusOff': "Desactivado",
+    'plan.guideAlightBannerTitle': "Prepárate para bajar",
+    'plan.guideAlightBannerBody': "Estás a {dist} de {stop}.",
+    'plan.guideAlightDismiss': "Entendido",
+    'plan.guideAlightNotifTitle': "Arribo! · Baja en la próxima parada",
+    'plan.guideAlightNotifBody': "Estás a {dist} de {stop}. Prepárate para bajar.",
+    'plan.guideConnectionLostTitle': "Conexión perdida",
+    'plan.guideConnectionLostDesc': "El itinerario seleccionado ya no está disponible. Puedes cambiar a la mejor alternativa o recalcular desde tu GPS.",
+    'plan.guideAcceptReroute': "Cambiar a la mejor ruta",
+    'plan.guideRerouteFromGps': "Recalcular desde el GPS",
+    'plan.guideCurrentLocation': "Mi ubicación",
+    'plan.guideResumeTitle': "Tienes un viaje activo guardado",
+    'plan.guideResumeDesc': "Paso {cur} de {total}",
+    'plan.guideResumeBtn': "Reanudar guía",
+    'plan.guideResumeDismiss': "Descartar"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('es', dict);

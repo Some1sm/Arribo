@@ -1047,7 +1047,7 @@ async function testRefreshLiveDepartures() {
   assert.equal(app._pollInFlight, false, '_pollInFlight reset after 10s abort');
   assert.equal(timers.pendingCount(), 0);
 
-  // 5d. connectionLost tears down guided navigation and prepends plan-refresh-notice banner
+  // 5d. connectionLost keeps open guided navigation open with inline disruption notice and prepends plan-refresh-notice banner
   els.navGuideModal.classList.add('active');
   app.activeItineraryIndex = 0; // trip-2 selected
   const p4 = app.refreshLiveDepartures();
@@ -1060,8 +1060,9 @@ async function testRefreshLiveDepartures() {
     })
   });
   await p4;
-  assert.equal(modalCloseCalls.length, 1, 'closeGuidedNavigation invoked on connectionLost');
-  assert.equal(els.navGuideModal.classList.contains('active'), false, 'nav-guide-modal closed');
+  assert.equal(modalCloseCalls.length, 0, 'connectionLost must keep open guided navigation open for inline rerouting');
+  assert.equal(els.navGuideModal.classList.contains('active'), true, 'nav-guide-modal remains open on connectionLost');
+  assert.equal(app._guideDisruption?.bestItinerary?.id, 'trip-99', 'records best updated itinerary for inline reroute');
   assert.equal(app.activeItineraryIndex, 0, 'resets activeItineraryIndex to 0');
   assert.equal(els.resultsEl.children.length, 1, 'prepends notice element to results');
   const notice = els.resultsEl.children[0];

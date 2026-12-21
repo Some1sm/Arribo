@@ -586,9 +586,11 @@ async function run() {
     console.log('  ✓ visibilitychange enforces 30s cooldown and schedules remaining delay');
   }
 
-  // 7. connectionLost always rebuilds DOM and shows plan.connectionLostAlert
+  // 7. connectionLost keeps open guide open with inline rerouting banner, and live updates refresh #nav-guide-body in place
   {
     let currentId = 'itin-1';
+    let depTime = '10:05';
+    let notices = [];
     const h = createHarness({
       responder: () => ({
         ok: true,
@@ -596,26 +598,45 @@ async function run() {
           success: true,
           originStop: { name: 'Estació Rodalies' },
           destStop: { name: 'Hospital de Mataró' },
-          itineraries: [makeItinerary({ id: currentId })]
+          itineraries: [makeItinerary({
+            id: currentId,
+            notices,
+            legs: [{ departureTime: depTime, nextDepartureMins: 4, isRealTime: true }]
+          })]
         }
       })
     });
     await h.app.runSearch();
+    h.app.startGuidedNavigation(0);
+    h.app.nextGuideStep(); // advance to step 1 (bus_ride)
+    assert.equal(h.app.currentGuideStepIdx, 1);
     h.resetInnerHtmlWrites();
 
-    let closedGuide = 0;
-    h.app.closeGuidedNavigation = () => { closedGuide++; };
+    // Updated departure time & notice refreshes #nav-guide-body in place without resetting step index
+    depTime = '10:09';
+    notices = [{ title: 'Desviament temporal L1' }];
+    await h.advance(30000);
+    assert.equal(h.app.currentGuideStepIdx, 1, 'live polling refresh must preserve currentGuideStepIdx');
+    const navBody = h.document.getElementById('nav-guide-body');
+    assert.ok(navBody.innerHTML.includes('Desviament temporal L1'), 'live polling refresh must update notices in #nav-guide-body');
 
-    // Selected ID disappears on poll
+    let closedGuide = 0;
+    const origClose = h.app.closeGuidedNavigation.bind(h.app);
+    h.app.closeGuidedNavigation = () => { closedGuide++; return origClose(); };
+
+    // Selected ID disappears on poll -> guide stays open with inline rerouting banner
     currentId = 'itin-replacement';
     await h.advance(30000);
-    assert.equal(closedGuide, 1, 'connectionLost must close guided navigation');
-    assert.equal(h.getInnerHtmlWrites(), 1, 'connectionLost must always rebuild DOM');
+    assert.equal(closedGuide, 0, 'connectionLost must NOT auto-close an open guided navigation modal');
+    assert.equal(h.app.isGuideOpen(), true, 'guide modal must remain open on connectionLost');
+    assert.ok(navBody.innerHTML.includes('nav-guide-disruption'), 'connectionLost must render inline rerouting banner inside #nav-guide-body');
+    assert.equal(h.getInnerHtmlWrites(), 2, 'connectionLost must rebuild results DOM');
     const resultsEl = h.document.getElementById('page-planner-results');
     assert.equal(resultsEl.prepended.length, 1, 'connectionLost must prepend notice banner');
     assert.equal(resultsEl.prepended[0].className, 'plan-refresh-notice');
     assert.equal(resultsEl.prepended[0].textContent, 'plan.connectionLostAlert');
-    console.log('  ✓ connectionLost always rebuilds DOM, closes guided nav, and shows alert');
+    origClose();
+    console.log('  ✓ live polling refreshes open guide in place and connectionLost keeps guide open with inline rerouting banner');
   }
 
   // 8. Future-time mode and offline mode stay disabled

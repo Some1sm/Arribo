@@ -469,6 +469,9 @@
         `;
       }).join('')}
     `;
+    if (this._savedGuideTrip && !this.isGuideOpen?.()) {
+      this.renderSavedTripBanner?.(this._savedGuideTrip);
+    }
   },
 
   selectItinerary(index, repaintMap = true) {

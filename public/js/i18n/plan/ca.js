@@ -92,7 +92,32 @@
     'plan.guideStepCounter': "Pas {cur} de {total}",
     'plan.guideFinish': "Completar viatge 🎉",
     'plan.guideNext': "Següent pas ➔",
-    'plan.gpsLoading': "Localitzant..."
+    'plan.gpsLoading': "Localitzant...",
+    'plan.guideGpsLive': "GPS en directe",
+    'plan.guideGpsLiveAwake': "GPS en directe · Pantalla activa",
+    'plan.guideGpsAcquiring': "Cercant GPS...",
+    'plan.guideGpsDenied': "GPS denegat · Mode manual",
+    'plan.guideGpsUnavailable': "Sense GPS · Mode manual",
+    'plan.guideGpsManual': "Mode manual",
+    'plan.guideDistToTarget': "A {dist} de l'objectiu",
+    'plan.guideArrivedDest': "Has arribat a la destinació",
+    'plan.guideAlightRadiusLabel': "Avís de baixada",
+    'plan.guideAlightRadiusOption': "{m} m abans",
+    'plan.guideAlightRadiusOff': "Desactivat",
+    'plan.guideAlightBannerTitle': "Prepara't per baixar",
+    'plan.guideAlightBannerBody': "Estàs a {dist} de {stop}.",
+    'plan.guideAlightDismiss': "Entesos",
+    'plan.guideAlightNotifTitle': "Arribo! · Baixa a la propera parada",
+    'plan.guideAlightNotifBody': "Estàs a {dist} de {stop}. Prepara't per baixar.",
+    'plan.guideConnectionLostTitle': "Connexió perduda",
+    'plan.guideConnectionLostDesc': "L'itinerari seleccionat ja no està disponible. Pots canviar a la millor alternativa o recalcular des del teu GPS.",
+    'plan.guideAcceptReroute': "Canviar a la millor ruta",
+    'plan.guideRerouteFromGps': "Recalcular des del GPS",
+    'plan.guideCurrentLocation': "La meva ubicació",
+    'plan.guideResumeTitle': "Tens un viatge actiu desat",
+    'plan.guideResumeDesc': "Pas {cur} de {total}",
+    'plan.guideResumeBtn': "Reprendre guia",
+    'plan.guideResumeDismiss': "Descartar"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('ca', dict);

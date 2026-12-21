@@ -217,7 +217,21 @@
     }
     if (guideModal) {
       guideModal.addEventListener('click', (e) => {
-        if (e.target === guideModal) this.closeGuidedNavigation();
+        if (e.target === guideModal) {
+          this.closeGuidedNavigation();
+          return;
+        }
+        const actionBtn = e.target?.closest?.('[data-guide-action]');
+        if (!actionBtn) return;
+        const action = actionBtn.getAttribute('data-guide-action');
+        if (action === 'dismiss-alight') this.dismissAlightingBanner?.();
+        else if (action === 'accept-reroute') this.acceptReroutedItinerary?.();
+        else if (action === 'reroute-gps') this.rerouteFromCurrentGps?.();
+      });
+      guideModal.addEventListener('change', (e) => {
+        if (e.target?.id === 'nav-guide-alert-radius') {
+          this.setGuideAlertRadius?.(Number(e.target.value));
+        }
       });
     }
 
@@ -225,6 +239,13 @@
     const resultsContainer = document.getElementById('page-planner-results');
     if (resultsContainer) {
       resultsContainer.addEventListener('click', (e) => {
+        const resumeAction = e.target?.closest?.('[data-guide-action]');
+        if (resumeAction) {
+          const action = resumeAction.getAttribute('data-guide-action');
+          if (action === 'resume-saved') this.resumeSavedGuideTrip?.();
+          else if (action === 'dismiss-saved') this.dismissSavedGuideTrip?.();
+          return;
+        }
         if (e.target.closest('.plan-retry-btn')) {
           this.runSearch();
           return;

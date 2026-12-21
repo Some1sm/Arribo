@@ -21,6 +21,7 @@ class PlannerPageApp {
     this.timeMode = 'now';
     this.guideSteps = [];
     this.currentGuideStepIdx = 0;
+    this.initGuideLiveState?.();
     this._searchReq = null;
     this.pollTimer = null;
     this._pollBackoffStep = 0;
@@ -125,10 +126,14 @@ class PlannerPageApp {
     window.TransitPwa?.init();
     document.addEventListener('arribo:lang', () => this.onLangChange());
     this.checkUrlParams();
+    if (!this.lastSearchUrl && (!Array.isArray(this.currentItineraries) || this.currentItineraries.length === 0)) {
+      this.restoreSavedGuideTrip?.();
+    }
     this._syncResultsSheetAccessibility(this.currentSheetState);
 
     // Suspend polling when tab is hidden, resume with cooldown when visible
     document.addEventListener('visibilitychange', () => this.handleVisibilityChange());
+    window.addEventListener('pagehide', () => this.teardownGuideLiveServices?.({ clearStorage: false }));
 
     // Handle responsive window resize
     window.addEventListener('resize', () => {

@@ -52,6 +52,7 @@
   },
 
   handleVisibilityChange() {
+    this.handleGuideVisibilityChange?.();
     if (document.hidden) {
       this.stopPolling();
       return;
@@ -147,8 +148,11 @@
       }
 
       this._pollBackoffStep = 0;
-      if (connectionLost) {
-        this.closeGuidedNavigation();
+      const guideOpen = Boolean(this.isGuideOpen?.());
+      if (connectionLost && guideOpen) {
+        this.showGuideConnectionLost?.(this.currentItineraries);
+      } else if (guideOpen) {
+        this.syncOpenGuideWithItinerary?.(this.currentItineraries[this.activeItineraryIndex]);
       }
 
       // Re-render itinerary cards with fresh real-time/scheduled data
