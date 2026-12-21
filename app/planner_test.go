@@ -180,9 +180,17 @@ func referenceBuildCandidates(r *TransitRouter, orig, dest []*stopCand, opt plan
 			}
 		}
 	}
+	refItinKey := func(itin *Obj) string {
+		var parts []string
+		for _, l := range itin.Arr("legs") {
+			leg := l.(*Obj)
+			parts = append(parts, leg.Str("lineId")+":"+leg.Str("direction")+":"+leg.ObjAt("fromStop").Str("id")+":"+leg.ObjAt("toStop").Str("id"))
+		}
+		return strings.Join(parts, "|")
+	}
 	m := newJSMap()
 	for _, itin := range append(direct, transfer...) {
-		m.Set(itinKey(itin), itin)
+		m.Set(refItinKey(itin), itin)
 	}
 	out := make([]*Obj, 0, m.Len())
 	for _, k := range m.Keys() {
@@ -213,20 +221,17 @@ func materializeCandidates(t *testing.T, r *TransitRouter, cands []cachedCandida
 	for _, cand := range cands {
 		o := origByID[cand.origID]
 		d := destByID[cand.destID]
-		w1, err := walkTo(o, cand.first, opt, origin)
+		w1, err := walkTo(o, cand.firstStop(), opt, origin)
 		if err != nil {
 			t.Fatalf("walkTo error: %v", err)
 		}
-		w2, err := walkFrom(d, cand.last, opt, destination)
+		w2, err := walkFrom(d, cand.lastStop(), opt, destination)
 		if err != nil {
 			t.Fatalf("walkFrom error: %v", err)
 		}
-		total := walkMins(w1) + cand.baseMins + walkMins(w2)
-		c := cand.itin.Clone()
-		legs := cand.itin.Arr("legs")
-		nl := make([]any, len(legs))
-		for i, l := range legs {
-			leg := l.(*Obj).Clone()
+		c := r.materializeCandidate(cand, o, d, w1, w2)
+		for _, l := range c.Arr("legs") {
+			leg := l.(*Obj)
 			fromObj := leg.ObjAt("fromStop")
 			toObj := leg.ObjAt("toStop")
 			route := r.routesByKey[leg.Str("lineId")+":"+leg.Str("direction")]
@@ -235,18 +240,7 @@ func materializeCandidates(t *testing.T, r *TransitRouter, cands []cachedCandida
 				raw = route.coords
 			}
 			leg.Set("polyline", r.sliceRoutePolyline(raw, &graphStop{lat: fromObj.Num("lat"), lon: fromObj.Num("lon")}, &graphStop{lat: toObj.Num("lat"), lon: toObj.Num("lon")}))
-			nl[i] = leg
 		}
-		c.Set("legs", nl)
-		c.Set("originStop", o.obj)
-		c.Set("destStop", d.obj)
-		c.Set("walkToFirstStop", w1)
-		if tw, ok := cand.itin.Get("transferWalk").(*Obj); ok {
-			c.Set("transferWalk", tw.Clone())
-		}
-		c.Set("walkFromLastStop", w2)
-		c.Set("totalDurationMinutes", total)
-		c.Set("totalDurationMins", total)
 		out = append(out, c)
 	}
 	return out
@@ -400,15 +394,20 @@ func TestBuildCandidatesEdgeCases(t *testing.T) {
 		if len(cands) != 1 {
 			t.Fatalf("expected 1 transfer candidate via same-name stop >160m, got %d", len(cands))
 		}
-		tw := cands[0].itin.ObjAt("transferWalk")
-		if tw.Num("distanceMeters") <= maxTransferWalkMeters {
-			t.Fatalf("expected transfer walk > %dm, got %v", maxTransferWalkMeters, tw.Num("distanceMeters"))
+		if !cands[0].isTransfer {
+			t.Fatalf("expected transfer candidate, got direct")
+		}
+		if jsRound(cands[0].transferDist) <= maxTransferWalkMeters {
+			t.Fatalf("expected transfer walk > %dm, got %v", maxTransferWalkMeters, jsRound(cands[0].transferDist))
 		}
 		want, err := referenceBuildCandidates(r, orig, dest, planOptions{}, "1001", "2002")
 		if err != nil {
 			t.Fatalf("referenceBuildCandidates: %v", err)
 		}
 		got := materializeCandidates(t, r, cands, orig, dest, planOptions{}, "1001", "2002")
+		if got[0].ObjAt("transferWalk").Num("distanceMeters") <= maxTransferWalkMeters {
+			t.Fatalf("expected materialized transfer walk > %dm, got %v", maxTransferWalkMeters, got[0].ObjAt("transferWalk").Num("distanceMeters"))
+		}
 		if string(toJSON(got[0])) != string(toJSON(want[0])) {
 			t.Fatalf("JSON mismatch:\n got: %s\nwant: %s", toJSON(got[0]), toJSON(want[0]))
 		}
@@ -432,18 +431,45 @@ func TestBuildCandidatesEdgeCases(t *testing.T) {
 		origShort := []*stopCand{{id: "1", obj: O("id", "1", "name", "Alpha")}}
 		destShort := []*stopCand{{id: "3", obj: O("id", "3", "name", "End1")}}
 		cands := r.buildCandidates(origShort, destShort)
-		if len(cands) != 1 || cands[0].itin.Str("type") != "direct" {
-			t.Fatalf("expected 1 direct candidate via shorthand IDs, got %d", len(cands))
+		if len(cands) != 1 || cands[0].isTransfer {
+			t.Fatalf("expected 1 direct candidate via shorthand IDs, got %d (isTransfer=%v)", len(cands), len(cands) > 0 && cands[0].isTransfer)
 		}
 		// Shorthand transfer: Line 4 stop id="5" -> Line 3 stop id="1005" (sh="5") with dist=0.
 		orig4 := []*stopCand{{id: "3001", obj: O("id", "3001", "name", "Start4")}}
 		dest2 := []*stopCand{{id: "2002", obj: O("id", "2002", "name", "Beta")}}
 		tcands := r.buildCandidates(orig4, dest2)
-		if len(tcands) != 1 || tcands[0].itin.Str("type") != "transfer" {
+		if len(tcands) != 1 || !tcands[0].isTransfer {
 			t.Fatalf("expected 1 transfer via shorthand match, got %d", len(tcands))
 		}
-		if d := tcands[0].itin.ObjAt("transferWalk").Num("distanceMeters"); d != 0 {
+		if d := jsRound(tcands[0].transferDist); d != 0 {
 			t.Fatalf("expected distanceMeters=0 for shorthand stop match, got %v", d)
+		}
+		mat := r.materializeCandidate(tcands[0], orig4[0], dest2[0], nil, nil)
+		if d := mat.ObjAt("transferWalk").Num("distanceMeters"); d != 0 {
+			t.Fatalf("expected materialized distanceMeters=0 for shorthand stop match, got %v", d)
+		}
+	})
+
+	t.Run("dedup_preserves_insertion_order_and_last_write_wins", func(t *testing.T) {
+		r1 := r.routesGraph[0]
+		r2 := r.routesGraph[1]
+		c1 := cachedCandidate{origID: "1001", destID: "1003", r1: r1, s1Start: 0, s1End: 2, ride1: 4, baseMins: 4}
+		c2 := cachedCandidate{
+			isTransfer: true, origID: "1001", destID: "2002",
+			r1: r1, s1Start: 0, s1End: 1, ride1: 2,
+			r2: r2, s2Start: 0, s2End: 1, ride2: 2,
+			transferStop: r1.stops[1], transferDist: 100, baseMins: 10,
+		}
+		c1Updated := cachedCandidate{origID: "1001-alt", destID: "1003", r1: r1, s1Start: 0, s1End: 2, ride1: 7, baseMins: 7}
+		got := dedupCandidates([]cachedCandidate{c1, c1Updated}, []cachedCandidate{c2})
+		if len(got) != 2 {
+			t.Fatalf("expected 2 deduplicated candidates, got %d", len(got))
+		}
+		if got[0].origID != "1001-alt" || got[0].ride1 != 7 {
+			t.Fatalf("expected first slot to retain insertion position with last-write value, got %+v", got[0])
+		}
+		if !got[1].isTransfer || got[1].transferDist != 100 {
+			t.Fatalf("expected second slot to be transfer candidate, got %+v", got[1])
 		}
 	})
 }
@@ -463,13 +489,27 @@ func TestLazyPolylineSlicing(t *testing.T) {
 		t.Fatalf("resolve dest: %v", err)
 	}
 
-	// 1. buildCandidates leaves every leg's polyline as nil while keeping the key slot.
+	// 1. materializeCandidate leaves every leg's polyline as nil while keeping the key slot.
 	cands := r.buildCandidates(orig, dest)
 	if len(cands) == 0 {
 		t.Fatal("expected candidates")
 	}
+	origByID := make(map[string]*stopCand, len(orig))
+	for _, o := range orig {
+		if _, ok := origByID[o.id]; !ok {
+			origByID[o.id] = o
+		}
+	}
+	destByID := make(map[string]*stopCand, len(dest))
+	for _, d := range dest {
+		if _, ok := destByID[d.id]; !ok {
+			destByID[d.id] = d
+		}
+	}
+	snapshot := append([]cachedCandidate(nil), cands...)
 	for _, cand := range cands {
-		for _, lr := range cand.itin.Arr("legs") {
+		itin := r.materializeCandidate(cand, origByID[cand.origID], destByID[cand.destID], nil, nil)
+		for _, lr := range itin.Arr("legs") {
 			leg := lr.(*Obj)
 			if !leg.Has("polyline") {
 				t.Fatal("expected leg to preserve polyline key slot")
@@ -480,7 +520,7 @@ func TestLazyPolylineSlicing(t *testing.T) {
 		}
 	}
 
-	// 2. planJourney populates polylines on selected itineraries and keeps cache legs nil.
+	// 2. planJourney populates polylines on selected itineraries and keeps cached structs immutable.
 	plan, err := r.planJourney(w, "Hospital de Mataró", "Estació Rodalies", planOptions{
 		departureDate: "2026-10-15",
 		departureTime: "10:00",
@@ -530,16 +570,22 @@ func TestLazyPolylineSlicing(t *testing.T) {
 		}
 	}
 
-	// Verify cached entries were not mutated by selection-time polyline slicing.
+	// Verify cached candidate structs were not mutated by selection-time polyline slicing,
+	// and fresh materialization still yields nil polyline slots.
 	key := candidateCacheKey(orig, dest)
 	rawCached, ok := r.candidateCache.Get(key)
 	if !ok {
 		t.Fatal("expected candidates in cache")
 	}
-	for _, cand := range rawCached.([]cachedCandidate) {
-		for _, lr := range cand.itin.Arr("legs") {
+	cached := rawCached.([]cachedCandidate)
+	if !reflect.DeepEqual(cached, snapshot) {
+		t.Fatal("cached candidate structs were mutated by planJourney")
+	}
+	for _, cand := range cached {
+		itin := r.materializeCandidate(cand, origByID[cand.origID], destByID[cand.destID], nil, nil)
+		for _, lr := range itin.Arr("legs") {
 			if lr.(*Obj).Get("polyline") != nil {
-				t.Fatal("cached candidate leg polyline should remain nil")
+				t.Fatal("freshly materialized cached candidate leg polyline should remain nil")
 			}
 		}
 	}
@@ -2732,7 +2778,7 @@ func TestPlanJourneyEdgeBranchesOffline(t *testing.T) {
 			cands := r.buildCandidates(o, d)
 			hasTransfer := false
 			for _, c := range cands {
-				if c.itin.Str("type") == "transfer" {
+				if c.isTransfer {
 					hasTransfer = true
 					break
 				}
