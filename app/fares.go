@@ -332,6 +332,85 @@ func isATMIntegratedLeg(l fareLeg) bool {
 	}
 }
 
+// closedGateNetwork returns the closed-gate network identifier for ATM-integrated
+// legs whose fare gates allow in-station transfers on a single ticket.
+// Open-gate modes (bus, tram) and unknown operators return "".
+func closedGateNetwork(l fareLeg) string {
+	ag := normalizeFareAgency(l.agency)
+	switch l.mode {
+	case "metro":
+		if ag == "tmb" {
+			return "tmb_metro"
+		}
+	case "rail":
+		switch ag {
+		case "rodalies", "fgc":
+			return ag
+		}
+	}
+	return ""
+}
+
+func canonicalClosedGateStopID(agency, stopID string) string {
+	ag := normalizeFareAgency(agency)
+	id := strings.TrimSpace(stopID)
+	if ag == "" || id == "" {
+		return ""
+	}
+	if ag == "fgc" {
+		if trimmed := strings.TrimRight(id, "0123456789"); trimmed != "" {
+			id = trimmed
+		}
+	}
+	return ag + ":" + id
+}
+
+// sameClosedGateStation reports whether two consecutive legs stay inside the
+// same closed-gate network and transfer at the same station.
+func sameClosedGateStation(prev, next fareLeg) bool {
+	net := closedGateNetwork(prev)
+	if net == "" || net != closedGateNetwork(next) {
+		return false
+	}
+	if prevID, nextID := canonicalClosedGateStopID(prev.agency, prev.toID), canonicalClosedGateStopID(next.agency, next.fromID); prevID != "" && prevID == nextID {
+		return true
+	}
+	if prevName, nextName := foldStationName(prev.toName), foldStationName(next.fromName); prevName != "" && prevName == nextName {
+		return true
+	}
+	return false
+}
+
+// maxSectorSpan returns the maximum pairwise ATM zone count across all sectors.
+func (t *fareTable) maxSectorSpan(sectors []string) (int, bool) {
+	if len(sectors) == 0 {
+		return 0, false
+	}
+	if len(sectors) == 1 {
+		z, ok := t.sectorZoneCount(sectors[0], sectors[0])
+		if !ok || z < 1 || z > 7 {
+			return 0, false
+		}
+		return z, true
+	}
+	maxZ := 0
+	for i := range sectors {
+		for j := i + 1; j < len(sectors); j++ {
+			z, ok := t.sectorZoneCount(sectors[i], sectors[j])
+			if !ok || z < 1 || z > 7 {
+				return 0, false
+			}
+			if z > maxZ {
+				maxZ = z
+			}
+		}
+	}
+	if maxZ < 1 || maxZ > 7 {
+		return 0, false
+	}
+	return maxZ, true
+}
+
 func fareLegsOf(itin *Obj) ([]fareLeg, bool) {
 	raw := itin.Arr("legs")
 	if len(raw) == 0 {
@@ -486,7 +565,8 @@ func itineraryFare(itin *Obj) any {
 		options = []any{s1, t10, s2, t2}
 	} else {
 		visited := make([]string, 0, 2*n)
-		perLegSingle, perLegTen := 0.0, 0.0
+		singleGroups := make([][]string, 0, n)
+		perLegTen := 0.0
 		boundary := false
 		for i, l := range legs {
 			z, fSec, tSec, legBoundary, lok := t.legZones(l.agency, l.fromID, l.fromName, l.agency, l.toID, l.toName)
@@ -494,10 +574,15 @@ func itineraryFare(itin *Obj) any {
 				return nil
 			}
 			visited = append(visited, fSec, tSec)
+			if i == 0 || !sameClosedGateStation(legs[i-1], l) {
+				singleGroups = append(singleGroups, []string{fSec, tSec})
+			} else {
+				last := len(singleGroups) - 1
+				singleGroups[last] = append(singleGroups[last], fSec, tSec)
+			}
 			if n == 1 && i == 0 {
 				boundary = legBoundary
 			}
-			perLegSingle += t.ATM.Single[z-1]
 			lz := z
 			if legBoundary {
 				lz = 1
@@ -505,19 +590,8 @@ func itineraryFare(itin *Obj) any {
 			perLegTen += t.ATM.TCasual[lz-1] / t.ATM.TCasualTrips
 		}
 		fromSec, toSec := visited[0], visited[len(visited)-1]
-		total := 0
-		for i := range visited {
-			for j := i + 1; j < len(visited); j++ {
-				z, zok := t.sectorZoneCount(visited[i], visited[j])
-				if !zok || z < 1 || z > 7 {
-					return nil
-				}
-				if z > total {
-					total = z
-				}
-			}
-		}
-		if total < 1 || total > 7 {
+		total, ok := t.maxSectorSpan(visited)
+		if !ok {
 			return nil
 		}
 		// Priority-1 ROD_Z1/FGC_Z1 boundary overrides reduce multi-trip (T-casual)
@@ -535,16 +609,29 @@ func itineraryFare(itin *Obj) any {
 			zonesObj.Set("boundaryOneZoneMultiTrip", true)
 		}
 		windowSec = t.ATM.Transfer.WindowSeconds[tenZones-1]
-		// The single ticket has no transfers: one per leg.
-		if n == 1 {
-			s := fareOpt("atm_single", "atm", "single", t.ATM.Single[total-1], 1, "")
-			singles = []*Obj{s}
-			options = append(options, s)
-		} else {
-			s := fareOpt("atm_single", "atm", "single", perLegSingle, n, "un bitllet per tram")
-			singles = []*Obj{s}
-			options = append(options, s)
+		// Single tickets cover consecutive in-station transfers within the same
+		// closed-gate network (TMB Metro, Rodalies, FGC); other transfers require
+		// a new ticket. Boundary overrides do not apply to single tickets.
+		singleTotal := 0.0
+		for _, groupSectors := range singleGroups {
+			gz, gok := t.maxSectorSpan(groupSectors)
+			if !gok {
+				return nil
+			}
+			singleTotal += t.ATM.Single[gz-1]
 		}
+		singleTickets := len(singleGroups)
+		singleNote := ""
+		if singleTickets > 1 {
+			if singleTickets == n {
+				singleNote = "un bitllet per tram"
+			} else {
+				singleNote = "bitllets separats per operador o estació"
+			}
+		}
+		s := fareOpt("atm_single", "atm", "single", singleTotal, singleTickets, singleNote)
+		singles = []*Obj{s}
+		options = append(options, s)
 		if n == 1 || spanSec <= windowSec {
 			c := fareOpt("atm_t_casual", "atm", "ten", t.ATM.TCasual[tenZones-1]/t.ATM.TCasualTrips, 1, tenNote)
 			tens = []*Obj{c}
