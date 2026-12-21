@@ -139,11 +139,15 @@ func (b *WorkerBridge) spawnWorker() {
 	}
 	b.mu.Unlock()
 	b.receivedReady = false
+	var static *mataroStaticData
+	if b.s != nil && b.s.tracker != nil {
+		static = b.s.tracker.static
+	}
 	var k *Worker
-	k = newWorker(func(m serverMsg) {
+	k = newWorkerWithStatic(func(m serverMsg) {
 		m.sender = k
 		b.outbox.push(m)
-	})
+	}, static)
 	b.mu.Lock()
 	b.worker = k
 	b.mu.Unlock()

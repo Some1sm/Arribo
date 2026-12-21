@@ -38,11 +38,7 @@ func readFileIfExists(p string) ([]byte, error) {
 }
 
 func newWorld(name string) *World {
-	w := &World{name: name}
-	w.siri = newSiriClient(w)
-	w.fr = newFlightRecorder(w)
-	w.tracker = newMataroTracker(w)
-	return w
+	return newWorldWithStatic(name, nil)
 }
 
 // spawn calls an async function: f runs at once, holding the lock the caller
@@ -231,21 +227,7 @@ type Worker struct {
 }
 
 func newWorker(out func(serverMsg)) *Worker {
-	w := newWorld("worker")
-	k := &Worker{
-		w:      w,
-		db:     newHistoryDB(),
-		railTT: &sharedRailTT,
-		inbox:  newMsgQueue[workerMsg](),
-		out:    out,
-		born:   time.Now(),
-		exited: make(chan struct{}),
-	}
-	k.reports = newReportCache(w)
-	k.registry = newTrackerRegistry(w.tracker)
-	k.daemon = newIngestionDaemon(w, k.db, k.reports)
-	k.daemon.setIpcCallback(k.sendToMaster)
-	return k
+	return newWorkerWithStatic(out, nil)
 }
 
 func (k *Worker) sendToMaster(typ string, payload any) {
