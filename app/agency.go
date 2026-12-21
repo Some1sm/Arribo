@@ -409,7 +409,7 @@ func gencatSubAgencyToDedicatedOperator(subAgency string) []string {
 // sagales:N82, or raw L#### routes duplicating moventis_sarfa / sagales) are
 // hidden from the rider catalog without shadowing unrelated towns or operators.
 func recordDedicatedBus(idx *dedicatedBusIndex, agencyID, code string, prof *rtLineProfile) {
-	if idx == nil {
+	if idx == nil || (agencyID == atmUrbanAgencyID && isAtmUrbanCrossBorderCode(code)) {
 		return
 	}
 	pts := profileStopPoints(prof)
@@ -581,11 +581,10 @@ func gencatBusDuplicateSuperseder(displayCode, subAgency string, prof *rtLinePro
 		return "", false
 	}
 	for _, targetAgency := range targetAgencies {
-		agencyLines := dedicated.byAgency[targetAgency]
-		if len(agencyLines) == 0 {
-			continue
-		}
-		for _, dl := range agencyLines {
+		for _, dl := range dedicated.byAgency[targetAgency] {
+			if targetAgency == atmUrbanAgencyID && isAtmUrbanCrossBorderCode(dl.code) {
+				continue
+			}
 			matched := 0
 			for _, cp := range distinctStops {
 				if !dl.bounds.contains(cp[0], cp[1]) {

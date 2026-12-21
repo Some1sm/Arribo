@@ -1704,3 +1704,148 @@ func TestGtfsImport_AtmUrbanTorredembarraAndTorderaIsolation(t *testing.T) {
 		t.Errorf("gtfs_meta route_filter = %q, want %q", savedFilter, atmUrbanFilter)
 	}
 }
+
+func TestGtfsImport_AtmUrbanPyreneesRoutesAndExclusions(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	zipPath := filepath.Join(tmpDir, "atm_urban_pyrenees.zip")
+	outDB := filepath.Join(tmpDir, "atm_urban_pyrenees.db")
+
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"ALS_720,ALSINA GRAELLS,https://www.alsa.es/,Europe/Madrid\n" +
+			"BLB_1,ALSA - Nex Continental,https://www.alsa.es/,Europe/Madrid\n" +
+			"LIO_31,.liO 31,https://www.lio-occitanie.fr/,Europe/Paris\n" +
+			"LIO_66,.liO 66,https://www.lio-occitanie.fr/,Europe/Paris\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+			"ALS_3229,ALS_720,L1-L4,Urb. Balaguer Ruta Principal Linea 1 Y 4,3,,\n" +
+			"ALS_3703,ALS_720,L2-L3,Urb. Balaguer Escolar Linea 2 Y 3,3,,\n" +
+			"BLB_1,BLB_1,Bos-Bau,Bossòst - Les - Bausen,3,,\n" +
+			"BLB_2,BLB_1,Bau-Bos,Basuen - Les - Bossòst,3,,\n" +
+			"ALS_9403,ALS_720,Arro,Arro-Arros-Vila-Vielha,3,,\n" +
+			"ALS_9404,ALS_720,Canejan,Canejan-Les-Bossost,3,,\n" +
+			"ALS_9405,ALS_720,Arros,Arros-Vila-Vielha,3,,\n" +
+			"ALS_2241,ALS_720,Bcn-Andor,Barcelona-Andorra Internaciona,3,,\n" +
+			"ALS_2251,ALS_720,And-Bcn I,Andorra-Barcelona Intern.,3,,\n" +
+			"ALS_2267,ALS_720,Bcn-Ball-A,Barcelona-Balltarga-Andorra,3,,\n" +
+			"ALS_2209,ALS_720,Llei-Andor,Lleida-Andorra Int,3,,\n" +
+			"ALS_2219,ALS_720,And-Lleida,Andorra-Lleida Int.,3,,\n" +
+			"LIO_395,LIO_31,395,LES (VAL D'ARAN) - BARBAZAN - SAINT-GAUDENS,3,,\n" +
+			"LIO_566,LIO_66,566,BOURG MADAME - MONT LOUIS,3,,\n" +
+			"LIO_569,LIO_66,569,FORMIGUERES - ERR,3,,\n" +
+			"ALS_2244,ALS_720,Bcn-Viellh,Barcelona-Vielha,3,,\n" +
+			"ALS_2225,ALS_720,Seu-Puig,Circular La Seu - Puigcerdà,3,,\n" +
+			"ALS_2235,ALS_720,Puig-Seu,Circular Puigcerdà - La Seu,3,,\n" +
+			"ALS_9999,ALS_720,9999,Unlisted ALSA Route,3,,\n" +
+			"LIO_999,LIO_66,999,Unlisted liO Route,3,,\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+			"ALS_3229,S1,T_3229,Balaguer,0,\n" +
+			"ALS_3703,S1,T_3703,Balaguer,0,\n" +
+			"BLB_1,S1,T_BLB1,Bausen,0,\n" +
+			"BLB_2,S1,T_BLB2,Bossòst,0,\n" +
+			"ALS_9403,S1,T_9403,Vielha,0,\n" +
+			"ALS_9404,S1,T_9404,Bossòst,0,\n" +
+			"ALS_9405,S1,T_9405,Vielha,0,\n" +
+			"ALS_2241,S1,T_2241,Andorra,0,\n" +
+			"ALS_2251,S1,T_2251,Barcelona,0,\n" +
+			"ALS_2267,S1,T_2267,Andorra,0,\n" +
+			"ALS_2209,S1,T_2209,Andorra,0,\n" +
+			"ALS_2219,S1,T_2219,Lleida,0,\n" +
+			"LIO_395,S1,T_395,Saint-Gaudens,0,\n" +
+			"LIO_566,S1,T_566,Mont-Louis,0,\n" +
+			"LIO_569,S1,T_569,Err,0,\n" +
+			"ALS_2244,S1,T_2244,Vielha,0,\n" +
+			"ALS_2225,S1,T_2225,Puigcerdà,0,\n" +
+			"ALS_2235,S1,T_2235,La Seu,0,\n" +
+			"ALS_9999,S1,T_9999,Other,0,\n" +
+			"LIO_999,S1,T_L999,Other,0,\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"S_BAL,Balaguer,41.7912,0.8056,0,\n" +
+			"S_ARAN,Vielha,42.7029,0.7956,0,\n" +
+			"S_SEU,la Seu d'Urgell,42.3588,1.4614,0,\n" +
+			"S_PUIG,Puigcerdà,42.4317,1.9281,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T_3229,08:00:00,08:00:00,S_BAL,1\n" +
+			"T_3703,08:10:00,08:10:00,S_BAL,1\n" +
+			"T_BLB1,08:20:00,08:20:00,S_ARAN,1\n" +
+			"T_BLB2,08:30:00,08:30:00,S_ARAN,1\n" +
+			"T_9403,08:40:00,08:40:00,S_ARAN,1\n" +
+			"T_9404,08:50:00,08:50:00,S_ARAN,1\n" +
+			"T_9405,09:00:00,09:00:00,S_ARAN,1\n" +
+			"T_2241,09:10:00,09:10:00,S_SEU,1\n" +
+			"T_2251,09:20:00,09:20:00,S_SEU,1\n" +
+			"T_2267,09:30:00,09:30:00,S_SEU,1\n" +
+			"T_2209,09:40:00,09:40:00,S_SEU,1\n" +
+			"T_2219,09:50:00,09:50:00,S_SEU,1\n" +
+			"T_395,10:00:00,10:00:00,S_ARAN,1\n" +
+			"T_566,10:10:00,10:10:00,S_PUIG,1\n" +
+			"T_569,10:20:00,10:20:00,S_PUIG,1\n" +
+			"T_2244,10:30:00,10:30:00,S_ARAN,1\n" +
+			"T_2225,10:40:00,10:40:00,S_PUIG,1\n" +
+			"T_2235,10:50:00,10:50:00,S_SEU,1\n" +
+			"T_9999,11:00:00,11:00:00,S_BAL,1\n" +
+			"T_L999,11:10:00,11:10:00,S_PUIG,1\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"S1,1,1,1,1,1,0,0,20260101,20261231\n",
+	}
+	writeTestZip(t, zipPath, feed)
+
+	if err := importGTFSContext(context.Background(), atmUrbanAgencyID, zipPath, outDB, nil, "", atmUrbanFilter); err != nil {
+		t.Fatalf("importGTFSContext(atm_urban pyrenees): %v", err)
+	}
+
+	db, err := sql.Open("sqlite", outDB)
+	if err != nil {
+		t.Fatalf("open out db: %v", err)
+	}
+	defer db.Close()
+
+	rows, err := db.Query(`SELECT route_id, short_name, long_name FROM routes ORDER BY route_id`)
+	if err != nil {
+		t.Fatalf("query routes: %v", err)
+	}
+	defer rows.Close()
+
+	got := map[string][2]string{}
+	for rows.Next() {
+		var rid, sn, ln string
+		if err := rows.Scan(&rid, &sn, &ln); err != nil {
+			t.Fatalf("scan route: %v", err)
+		}
+		got[rid] = [2]string{sn, ln}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows err: %v", err)
+	}
+
+	want := map[string][2]string{
+		"ALS_3229": {"BAL-L1-L4", "Urb. Balaguer Ruta Principal Linea 1 Y 4"},
+		"ALS_3703": {"BAL-L2-L3", "Urb. Balaguer Escolar Linea 2 Y 3"},
+		"BLB_1":    {"ARAN-Bos-Bau", "Val d'Aran · Bossòst - Les - Bausen"},
+		"BLB_2":    {"ARAN-Bau-Bos", "Val d'Aran · Basuen - Les - Bossòst"},
+		"ALS_9403": {"ARAN-Arro", "Val d'Aran · Arro-Arros-Vila-Vielha"},
+		"ALS_9404": {"ARAN-Canejan", "Val d'Aran · Canejan-Les-Bossost"},
+		"ALS_9405": {"ARAN-Arros", "Val d'Aran · Arros-Vila-Vielha"},
+		"ALS_2241": {"AND-Bcn-Andor", "Barcelona-Andorra Internaciona"},
+		"ALS_2251": {"AND-And-Bcn I", "Andorra-Barcelona Intern."},
+		"ALS_2267": {"AND-Bcn-Ball-A", "Barcelona-Balltarga-Andorra"},
+		"ALS_2209": {"AND-Llei-Andor", "Lleida-Andorra Int"},
+		"ALS_2219": {"AND-And-Lleida", "Andorra-Lleida Int."},
+		"LIO_395":  {"LIO-395", "liO Occitanie · LES (VAL D'ARAN) - BARBAZAN - SAINT-GAUDENS"},
+		"LIO_566":  {"LIO-566", "liO Occitanie · BOURG MADAME - MONT LOUIS"},
+		"LIO_569":  {"LIO-569", "liO Occitanie · FORMIGUERES - ERR"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("imported %d routes (%v), want %d (%v)", len(got), got, len(want), want)
+	}
+	for rid, w := range want {
+		if g, ok := got[rid]; !ok || g != w {
+			t.Errorf("route %q = %v (ok=%v), want %v", rid, g, ok, w)
+		}
+	}
+	for _, excluded := range []string{"ALS_2244", "ALS_2225", "ALS_2235", "ALS_9999", "LIO_999"} {
+		if _, ok := got[excluded]; ok {
+			t.Errorf("excluded route %q was unexpectedly imported", excluded)
+		}
+	}
+}

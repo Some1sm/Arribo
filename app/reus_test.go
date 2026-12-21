@@ -123,10 +123,42 @@ func TestMatchGtfsRouteFilterAndAtmUrbanFormat(t *testing.T) {
 		{"FOG_1", "FOG_1"},
 		{"BIS_1", "BIS_ny71"},
 		{"MOR_1", "MOR_1"},
+		{"BLB_1", "BLB_1"},
+		{"BLB_1", "BLB_2"},
+		{"ALS_720", "ALS_9403"},
+		{"ALS_720", "ALS_9404"},
+		{"ALS_720", "ALS_9405"},
+		{"ALS_720", "ALS_2241"},
+		{"ALS_720", "ALS_2251"},
+		{"ALS_720", "ALS_2267"},
+		{"ALS_720", "ALS_2209"},
+		{"ALS_720", "ALS_2219"},
+		{"ALS_720", "ALS_2241.1"},
+		{"LIO_31", "LIO_395"},
+		{"LIO_66", "LIO_566"},
+		{"LIO_66", "LIO_569"},
 	}
 	for _, tc := range matchCases {
 		if !matchGtfsRouteFilter(atmUrbanFilter, tc.agencyID, tc.routeID) {
 			t.Errorf("expected (%q, %q) to match atmUrbanFilter", tc.agencyID, tc.routeID)
+		}
+	}
+
+	rejectCases := []struct {
+		agencyID string
+		routeID  string
+	}{
+		{"ALS_720", "ALS_2244"},
+		{"ALS_720", "ALS_2225"},
+		{"ALS_720", "ALS_2235"},
+		{"ALS_720", "ALS_1234"},
+		{"BLB_1", "BLB_3"},
+		{"LIO_31", "LIO_999"},
+		{"LIO_66", "LIO_5660"},
+	}
+	for _, tc := range rejectCases {
+		if matchGtfsRouteFilter(atmUrbanFilter, tc.agencyID, tc.routeID) {
+			t.Errorf("expected (%q, %q) NOT to match atmUrbanFilter", tc.agencyID, tc.routeID)
 		}
 	}
 
@@ -157,12 +189,39 @@ func TestMatchGtfsRouteFilterAndAtmUrbanFormat(t *testing.T) {
 		{"FOG_1", "FOG_1", "R1", "Ruta 1", "FOG-R1", "Fogars de la Selva · Ruta 1"},
 		{"BIS_1", "BIS_ny71", "L1", "Línia 1", "BIS-L1", "la Bisbal del Penedès · Línia 1"},
 		{"MOR_1", "MOR_1", "M1", "La Figuera - Móra d'Ebre (Hospital) - La Figuera", "MOR-M1", "La Figuera - Móra d'Ebre (Hospital) - La Figuera"},
+		{"ALS_720", "ALS_3229", "L1-L4", "Urb. Balaguer Ruta Principal Linea 1 Y 4", "BAL-L1-L4", "Urb. Balaguer Ruta Principal Linea 1 Y 4"},
+		{"ALS_720", "ALS_3703", "L2-L3", "Urb. Balaguer Escolar Linea 2 Y 3", "BAL-L2-L3", "Urb. Balaguer Escolar Linea 2 Y 3"},
+		{"BLB_1", "BLB_1", "Bos-Bau", "Bossòst - Les - Bausen", "ARAN-Bos-Bau", "Val d'Aran · Bossòst - Les - Bausen"},
+		{"BLB_1", "BLB_2", "Bau-Bos", "Basuen - Les - Bossòst", "ARAN-Bau-Bos", "Val d'Aran · Basuen - Les - Bossòst"},
+		{"ALS_720", "ALS_9403", "Arro", "Arro-Arros-Vila-Vielha", "ARAN-Arro", "Val d'Aran · Arro-Arros-Vila-Vielha"},
+		{"ALS_720", "ALS_9404", "Canejan", "Canejan-Les-Bossost", "ARAN-Canejan", "Val d'Aran · Canejan-Les-Bossost"},
+		{"ALS_720", "ALS_9405", "Arros", "Arros-Vila-Vielha", "ARAN-Arros", "Val d'Aran · Arros-Vila-Vielha"},
+		{"ALS_720", "ALS_2241", "Bcn-Andor", "Barcelona-Andorra Internaciona", "AND-Bcn-Andor", "Barcelona-Andorra Internaciona"},
+		{"ALS_720", "ALS_2251", "And-Bcn I", "Andorra-Barcelona Intern.", "AND-And-Bcn I", "Andorra-Barcelona Intern."},
+		{"ALS_720", "ALS_2267", "Bcn-Ball-A", "Barcelona-Balltarga-Andorra", "AND-Bcn-Ball-A", "Barcelona-Balltarga-Andorra"},
+		{"ALS_720", "ALS_2209", "Llei-Andor", "Lleida-Andorra Int", "AND-Llei-Andor", "Lleida-Andorra Int"},
+		{"ALS_720", "ALS_2219", "And-Lleida", "Andorra-Lleida Int.", "AND-And-Lleida", "Andorra-Lleida Int."},
+		{"LIO_31", "LIO_395", "395", "LES (VAL D'ARAN) - BARBAZAN - SAINT-GAUDENS", "LIO-395", "liO Occitanie · LES (VAL D'ARAN) - BARBAZAN - SAINT-GAUDENS"},
+		{"LIO_66", "LIO_566", "566", "BOURG MADAME - MONT LOUIS", "LIO-566", "liO Occitanie · BOURG MADAME - MONT LOUIS"},
+		{"LIO_66", "LIO_569", "569", "FORMIGUERES - ERR", "LIO-569", "liO Occitanie · FORMIGUERES - ERR"},
 	}
 	for _, tc := range formatCases {
 		code, name := formatAtmUrbanRoute(tc.agencyID, tc.routeID, tc.shortName, tc.longName)
 		if code != tc.wantCode || name != tc.wantName {
 			t.Errorf("formatAtmUrbanRoute(%q, %q, %q, %q) = (%q, %q), want (%q, %q)",
 				tc.agencyID, tc.routeID, tc.shortName, tc.longName, code, name, tc.wantCode, tc.wantName)
+		}
+	}
+
+	if got := atmUrbanUnprefixedCode("FIG-L1"); got != "L1" {
+		t.Errorf("atmUrbanUnprefixedCode(FIG-L1) = %q, want L1", got)
+	}
+	if got := atmUrbanUnprefixedCode("BAL-L1-L4"); got != "L1-L4" {
+		t.Errorf("atmUrbanUnprefixedCode(BAL-L1-L4) = %q, want L1-L4", got)
+	}
+	for _, crossBorder := range []string{"LIO-566", "LIO-395", "AND-Bcn-Andor", "AND-Llei-Andor"} {
+		if got := atmUrbanUnprefixedCode(crossBorder); got != "" {
+			t.Errorf("atmUrbanUnprefixedCode(%q) = %q, want empty", crossBorder, got)
 		}
 	}
 }

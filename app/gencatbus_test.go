@@ -542,4 +542,39 @@ func TestGencatBusMultiOperatorSubAgencyAndAtmUrbanUnprefixedDedup(t *testing.T)
 			t.Fatal("expected moventis_sarbus:B1 restored when AMB is unloaded")
 		}
 	})
+
+	// 6. Cross-border atm_urban routes (LIO-566, AND-*) must not collide with
+	//    sagales/gencat_bus 566 or suppress domestic gencat_bus border routes L0393/L0395.
+	t.Run("atm_urban cross-border routes do not collide with 566 or suppress L0393/L0395", func(t *testing.T) {
+		idx := newDedicatedBusIndex()
+		// Overlapping coordinates near the Puigcerdà / Bourg-Madame border to prove
+		// collision avoidance does not rely solely on distance.
+		border566Pts := [][2]float64{{42.4317, 1.9281}, {42.4350, 1.9440}}
+		andorraPts := [][2]float64{{41.3910, 2.1810}, {42.3588, 1.4614}, {42.4360, 1.4710}}
+		lleidaAndPts := [][2]float64{{41.6176, 0.6200}, {42.3588, 1.4614}, {42.4360, 1.4710}}
+
+		recordDedicatedBus(idx, atmUrbanAgencyID, "LIO-566", prof("LIO-566", border566Pts...))
+		recordDedicatedBus(idx, atmUrbanAgencyID, "AND-Bcn-Andor", prof("AND-Bcn-Andor", andorraPts...))
+		recordDedicatedBus(idx, atmUrbanAgencyID, "AND-Llei-Andor", prof("AND-Llei-Andor", lleidaAndPts...))
+
+		if isBusCatalogDuplicate(sagalesAgencyID, "566", "566", "", prof("566", border566Pts...), idx) {
+			t.Error("expected sagales:566 NOT to be suppressed by atm_urban:LIO-566")
+		}
+		if isGencatBusDuplicate("566", "Empresa Sagalés, SA", prof("L0566", border566Pts...), idx) {
+			t.Error("expected gencat_bus:566 NOT to be suppressed by atm_urban:LIO-566")
+		}
+		if isGencatBusDuplicate("L0393", "Alsina Graells", prof("L0393", andorraPts...), idx) {
+			t.Error("expected gencat_bus:L0393 NOT to be suppressed by atm_urban:AND-Bcn-Andor")
+		}
+		if isGencatBusDuplicate("L0395", "Alsina Graells", prof("L0395", lleidaAndPts...), idx) {
+			t.Error("expected gencat_bus:L0395 NOT to be suppressed by atm_urban:AND-Llei-Andor")
+		}
+
+		// Conversely, sagales:566 must not suppress atm_urban:LIO-566.
+		idxSag := newDedicatedBusIndex()
+		recordDedicatedBus(idxSag, sagalesAgencyID, "566", prof("566", border566Pts...))
+		if isBusCatalogDuplicate(atmUrbanAgencyID, "LIO-566", "LIO-566", "", prof("LIO-566", border566Pts...), idxSag) {
+			t.Error("expected atm_urban:LIO-566 NOT to be suppressed by sagales:566")
+		}
+	})
 }
