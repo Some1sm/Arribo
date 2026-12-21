@@ -26,7 +26,6 @@
     if (this.mapController && typeof this.mapController.clearItinerary === 'function') {
       this.mapController.clearItinerary();
     }
-    this.setSecondaryOptionsVisibility(false);
     const calculatingMsg = this.t('plan.calculating');
     resultsContainer.innerHTML = `
       <div class="planner-loading-state">
@@ -45,6 +44,15 @@
         const dateVal = document.getElementById('plan-date-val')?.value;
         if (timeVal) url += `&departureTime=${encodeURIComponent(timeVal)}`;
         if (dateVal) url += `&departureDate=${encodeURIComponent(dateVal)}`;
+      } else if (this.timeMode === 'arrive_by') {
+        const timeVal = document.getElementById('plan-time-val')?.value;
+        const dateVal = document.getElementById('plan-date-val')?.value;
+        url += '&timeMode=arrive_by';
+        if (timeVal) url += `&arrivalTime=${encodeURIComponent(timeVal)}`;
+        if (dateVal) url += `&arrivalDate=${encodeURIComponent(dateVal)}`;
+      }
+      if (typeof this.isAllModesSelected === 'function' && !this.isAllModesSelected()) {
+        url += `&modes=${encodeURIComponent(this.getSelectedModes().join(','))}`;
       }
       if (originEl?.dataset?.lat && originEl?.dataset?.lon) {
         url += `&fromLat=${originEl.dataset.lat}&fromLon=${originEl.dataset.lon}`;
@@ -63,7 +71,6 @@
         document.getElementById('plan-scroll-hint')?.classList.remove('is-visible', 'is-dismissed');
         const searchBox = document.getElementById('plan-search-box');
         if (searchBox) searchBox.classList.remove('has-results');
-        this.setSecondaryOptionsVisibility(false);
         this.lastResultView = { kind: 'not_found', serverMessage: data.error || data.message || null };
         this.renderResultErrorView(this.lastResultView);
         window.TransitUtils?.announceStatus?.(
@@ -84,7 +91,6 @@
         document.getElementById('plan-scroll-hint')?.classList.remove('is-visible', 'is-dismissed');
         const searchBox = document.getElementById('plan-search-box');
         if (searchBox) searchBox.classList.remove('has-results');
-        this.setSecondaryOptionsVisibility(false);
         this.lastResultView = { kind: 'no_routes', serverMessage: data.message || null };
         this.renderResultErrorView(this.lastResultView);
         window.TransitUtils?.announceStatus?.(
@@ -98,9 +104,7 @@
         return;
       }
 
-      // Hide secondary options (Horari, Paràmetres a peu, Els teus trajectes, Presets) so results take full prominence
       this.clearPickMarkers();
-      this.setSecondaryOptionsVisibility(false);
       const searchBox = document.getElementById('plan-search-box');
       if (searchBox) searchBox.classList.add('has-results');
 
@@ -170,7 +174,6 @@
       document.getElementById('plan-scroll-hint')?.classList.remove('is-visible', 'is-dismissed');
       const searchBox = document.getElementById('plan-search-box');
       if (searchBox) searchBox.classList.remove('has-results');
-      this.setSecondaryOptionsVisibility(false);
       if (this.mapController && typeof this.mapController.clearItinerary === 'function') {
         this.mapController.clearItinerary();
       }
@@ -274,7 +277,7 @@
     if (offline) {
       return this.t('plan.statusOfflineCached');
     }
-    return this.timeMode === 'future'
+    return (this.timeMode === 'future' || this.timeMode === 'arrive_by')
       ? this.t('plan.statusScheduled')
       : this.t('plan.statusUpdating');
   },
@@ -305,10 +308,16 @@
         <span class="planner-results-count">
           ${this.esc(this.t(itineraries.length === 1 ? 'plan.optionsOne' : 'plan.optionsMany', { n: itineraries.length }))}
         </span>
-        <span class="planner-results-status">
-          <span class="planner-live-dot${offline ? ' is-offline' : ''}" data-planner-status-dot></span>
-          <span data-planner-status-label>${this.esc(statusLabel)}</span>
-        </span>
+        <div class="planner-results-header-actions">
+          <div class="planner-window-stepper" role="group" aria-label="${this.esc(this.t('plan.windowStepperAria'))}">
+            <button type="button" class="btn-plan-step-window" id="btn-plan-earlier" data-step-window="earlier">${this.esc(this.t('plan.stepEarlier'))}</button>
+            <button type="button" class="btn-plan-step-window" id="btn-plan-later" data-step-window="later">${this.esc(this.t('plan.stepLater'))}</button>
+          </div>
+          <span class="planner-results-status">
+            <span class="planner-live-dot${offline ? ' is-offline' : ''}" data-planner-status-dot></span>
+            <span data-planner-status-label>${this.esc(statusLabel)}</span>
+          </span>
+        </div>
       </div>
       ${itineraries.map((it, idx) => {
         const isDirect = it.type === 'direct';
@@ -337,7 +346,9 @@
           ? this.t('plan.directRoute')
           : (transferCount === 1 ? this.t('plan.oneTransfer') : this.t('plan.nTransfers', { n: transferCount }));
 
-        const hasApproxWalk = ['walkToFirstStop', 'transferWalk', 'walkFromLastStop'].some(key => it[key]?.approximate);
+        const hasApproxWalk = ['walkToFirstStop', 'transferWalk', 'walkFromLastStop'].some(key => it[key]?.approximate)
+          || (Array.isArray(it.transferWalks) && it.transferWalks.some(w => w?.approximate));
+        const leaveInBadge = typeof this.buildLeaveInBadgeHtml === 'function' ? this.buildLeaveInBadgeHtml(it, waitMin) : '';
         const walkTimingLine = `${hasApproxWalk ? this.t('plan.approxWalkPrefix') : ''}${it.timingSource === 'heuristic' ? this.t('plan.timingHeuristic') : this.t('plan.timingAvailable')}`;
         const timelineLine = this.t('plan.timelineSummary', {
           time: this.fmtClock(it.arrivalAt),
@@ -360,6 +371,7 @@
               <span class="planner-card-header">
                 <span class="planner-total-duration planner-total-duration--wrap">
                   <span>~${it.totalDurationMins} min</span>
+                  ${leaveInBadge}
                   ${waitBadge}
                 </span>
                 <span class="${isDirect ? 'planner-tag-direct' : 'planner-tag-transfer'}">
@@ -385,11 +397,15 @@
                 const destText = leg.destination || (leg.toStop && leg.toStop.name) || '';
                 const stopsN = Number(leg.stopsCount || leg.stopCount || 0);
                 const rideMin = Math.round(leg.travelTimeMins || leg.durationMinutes || 0);
+                const tWalk = lIdx > 0
+                  ? (typeof this.getTransferWalk === 'function' ? this.getTransferWalk(it, lIdx - 1) : (Array.isArray(it.transferWalks) ? it.transferWalks[lIdx - 1] : it.transferWalk))
+                  : null;
+                const legTimingHtml = typeof this.buildLegTimingHtml === 'function' ? this.buildLegTimingHtml(leg) : '';
                 return `
-                  ${lIdx > 0 && it.transferWalk && it.transferWalk.distanceMeters > 15 ? `
+                  ${tWalk && tWalk.distanceMeters > 15 ? `
                     <div class="planner-transfer-walk">
                       <span class="planner-walk-badge">${this.esc(this.t('plan.transferBadge'))}</span>
-                      <span>${this.t(it.transferWalk.approximate ? 'plan.transferWalkToApprox' : 'plan.transferWalkTo', { stop: `<strong>${this.esc(leg.fromStop.name)}</strong>`, min: it.transferWalk.walkingMinutes, dist: this.esc(this.fmtMeters(it.transferWalk.distanceMeters)) })}</span>
+                      <span>${this.t(tWalk.approximate ? 'plan.transferWalkToApprox' : 'plan.transferWalkTo', { stop: `<strong>${this.esc(leg.fromStop.name)}</strong>`, min: tWalk.walkingMinutes, dist: this.esc(this.fmtMeters(tWalk.distanceMeters)) })}</span>
                     </div>
                   ` : ''}
                   <div class="planner-leg-item">
@@ -403,11 +419,7 @@
                             ${destText ? this.esc(this.t('plan.towards', { dest: destText })) : ''}
                           </span>
                         </div>
-                        ${leg.departureTime && leg.departureTime !== 'En breu' ? `
-                          <span class="planner-status-badge ${leg.isRealTime ? 'is-live' : 'is-scheduled'}">
-                            ${this.esc(leg.departureTime)}${this.esc(leg.isRealTime ? this.t('plan.legLive') : this.t('plan.legTimetable'))}
-                          </span>
-                        ` : ''}
+                        ${legTimingHtml}
                       </div>
                       <div class="planner-leg-stop planner-leg-stop--board">
                         ${this.t('plan.boardAt', { stop: `<strong>${this.esc(leg.fromStop.name)}</strong>` })}

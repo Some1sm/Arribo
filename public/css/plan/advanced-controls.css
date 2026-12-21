@@ -302,3 +302,99 @@ input#plan-max-walk:focus {
   padding: 0.55rem;
   font-size: 0.85rem;
 }
+
+/* Transit Mode Filter Pills */
+.planner-modes-container {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 0.5rem;
+}
+
+.planner-modes-pills {
+  display: flex;
+  align-items: stretch;
+  gap: 5px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.plan-mode-pill {
+  flex: 1 1 0;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.34rem 0.45rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.74rem;
+  font-weight: 600;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all var(--transition-fast);
+}
+
+.plan-mode-pill:hover {
+  color: var(--text-primary);
+  background: var(--bg-surface-hover);
+  border-color: var(--border-strong);
+}
+
+.plan-mode-pill.active {
+  background: var(--chip-tonal-bg);
+  border-color: var(--action);
+  color: var(--chip-tonal-fg);
+}
+
+/* Always-visible compact Saved & Recent Trips Strip */
+.journey-library-strip {
+  margin-top: 0.5rem;
+  padding: 0.55rem 0.7rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  max-height: 148px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.journey-library-strip h2 {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  margin: 0 0 0.25rem 0;
+}
+
+.journey-library-strip p {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  margin: 0 0 0.35rem 0;
+}
+
+.journey-library-strip h3 {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin: 0.35rem 0 0.2rem 0;
+}
+
+@media (max-width: 768px) {
+  .plan-mode-pill {
+    min-height: var(--target-size-min);
+    touch-action: manipulation;
+  }
+
+  .plan-mode-pill:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  .journey-library-strip {
+    max-height: 112px;
+    padding: 0.45rem 0.6rem;
+  }
+}

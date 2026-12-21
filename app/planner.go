@@ -474,12 +474,14 @@ func (r *TransitRouter) findNearestStop(lat, lon, maxD float64) (*stopCand, erro
 
 // planOptions are the options server.js passes to planJourney.
 type planOptions struct {
-	ctx                          context.Context
-	originName, destName         any
-	preference                   any
-	walkingSpeed, maxWalkingDist any
-	departureTime, departureDate any
-	avisos                       any
+	ctx                              context.Context
+	originName, destName, preference any
+	walkingSpeed, maxWalkingDist     any
+	departureTime, departureDate     any
+	arrivalTime, arrivalDate         any
+	timeMode                         string
+	modes                            map[string]bool
+	avisos                           any
 }
 
 var errTrim = errors.New("trim is not a function")
@@ -635,8 +637,10 @@ func (r *TransitRouter) planJourney(w *World, origin, destination any, opt planO
 		dq = jsLower(jsTrim(s))
 	}
 	if (oq != "" && oq == dq) || orig[0].id == dest[0].id {
-		return O("success", true, "originStop", orig[0].obj, "destStop", dest[0].obj,
-			"message", "L'origen i la destinació són la mateixa parada.", "itineraries", []any{}), nil
+		return O("success", true, "originStop", orig[0].obj, "destStop", dest[0].obj, "message", "L'origen i la destinació són la mateixa parada.", "itineraries", []any{}), nil
+	}
+	if !modeAllowed(opt.modes, "bus") {
+		return O("success", true, "originStop", orig[0].obj, "destStop", dest[0].obj, "count", 0.0, "itineraries", []any{}), nil
 	}
 	cacheKey := candidateCacheKey(orig, dest)
 	var candidates []cachedCandidate
@@ -738,24 +742,6 @@ func (r *TransitRouter) planJourney(w *World, origin, destination any, opt planO
 }
 
 // ---------------------------------------------------------------- journeyTimeline
-
-// resolveScheduledLocalTime converts a Europe/Madrid wall-clock time (1-indexed
-// month) to UTC epoch milliseconds, rejecting nonexistent spring-forward gap
-// times and disambiguating fall-back hours to their first (CEST) occurrence.
-func resolveScheduledLocalTime(y, m, d, h, mi, s int) (float64, bool) {
-	candidate := float64(localTimeToUtcDate(y, m-1, d, h, mi, s))
-	matches := func(v float64) bool {
-		k := getDateComponents(int64(v))
-		return k.Year == y && k.Month == m && k.Day == d && k.Hour%24 == h && k.Minute == mi && k.Second == s
-	}
-	if !matches(candidate) {
-		return 0, false
-	}
-	if matches(candidate - 3600000) {
-		return candidate - 3600000, true
-	}
-	return candidate, true
-}
 
 // requestedInstant is the departure instant asked for, or now.
 func requestedInstant(depDate, depTime any, now float64) (float64, error) {
@@ -948,6 +934,9 @@ func selectFinalItineraries(sorted []*Obj) []*Obj {
 }
 
 func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planOptions) ([]*Obj, error) {
+	if opt.timeMode == "arrive_by" {
+		return evaluateJourneysArriveBy(w, candidates, trk, opt)
+	}
 	var activeAvisos []any
 	if l, ok := opt.avisos.([]any); ok {
 		activeAvisos = l

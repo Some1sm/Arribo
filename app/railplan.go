@@ -1367,6 +1367,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		lookbackSec = railPlanLookbackSec(depart, now)
 	}
 	preference := jsString(or(args.Get("preference"), "fastest"))
+	qOpts := parseRailQueryOpts(args)
 	end := func(key string) map[string]railEnd {
 		o := args.ObjAt(key)
 		if o == nil {
@@ -1510,7 +1511,8 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 						originPlatsByIdx[idx] = ids
 						originHasPlats[idx] = true
 					}
-					ls, err := tt.railLegsQueryWithPlatforms(qCtx, ag, ids, true, depart-lookbackSec, depart+leaveWin)
+					qFrom, qTo := qOpts.queryWindow(depart, lookbackSec, leaveWin)
+					ls, err := tt.railLegsQueryWithPlatforms(qCtx, ag, ids, true, qFrom, qTo)
 					if err != nil {
 						recordErr(err)
 						return
@@ -1547,7 +1549,8 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 						if preference == "direct_only" {
 							return
 						}
-						ls, err := tt.railLegsQueryWithPlatforms(qCtx, ag, ids, false, depart-lookbackSec, depart+arriveWin)
+						qFrom, qTo := qOpts.queryWindow(depart, lookbackSec, arriveWin)
+						ls, err := tt.railLegsQueryWithPlatforms(qCtx, ag, ids, false, qFrom, qTo)
 						if err != nil {
 							recordErr(err)
 							return
@@ -1603,9 +1606,9 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		if queryErr != nil {
 			return nil, queryErr
 		}
-		first = applyLiveRailDelays(first, now)
-		second = applyLiveRailDelays(second, now)
-		itins := combineRailLegs(first, second, expOrigins, expDests, depart, speed, maxWalk, preference)
+		first = filterRailLegsByMode(applyLiveRailDelays(first, now), qOpts.modes)
+		second = filterRailLegsByMode(applyLiveRailDelays(second, now), qOpts.modes)
+		itins := qOpts.combine2(first, second, expOrigins, expDests, depart, leaveWin, speed, maxWalk, preference)
 		if len(itins) == 0 && preference != "direct_only" && len(first) > 0 && len(second) > 0 && ctx.Err() == nil {
 			bridgeByAgency := bridgeStopsForSecond(second)
 			if len(bridgeByAgency) > 0 {
@@ -1688,8 +1691,8 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 						runMid()
 					}
 					if midErr == nil && len(middle) > 0 {
-						middle = applyLiveRailDelays(middle, now)
-						itins = combineRailLegs3(first, middle, second, expOrigins, expDests, depart, speed, maxWalk, preference)
+						middle = filterRailLegsByMode(applyLiveRailDelays(middle, now), qOpts.modes)
+						itins = qOpts.combine3(first, middle, second, expOrigins, expDests, depart, leaveWin, speed, maxWalk, preference)
 					}
 				}
 			}
@@ -1706,10 +1709,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 			itins = ext
 		}
 	}
-	list := make([]any, 0, len(itins))
-	for _, it := range itins {
-		list = append(list, railItinJSON(it, depart, now, speed))
-	}
+	list := qOpts.serializeItins(itins, depart, now, speed)
 	return O("itineraries", list, "originFound", true, "destFound", true), nil
 }
 
@@ -1952,17 +1952,16 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 			walk0 = it.ChangeWalks[0]
 		}
 		transferWalk = walk(first.AlightLat, first.AlightLon, it.Legs[1].BoardLat, it.Legs[1].BoardLon, first.AlightName, it.Legs[1].BoardName, walk0)
-		if len(it.Legs) > 2 {
-			for i := 0; i < len(it.Legs)-1; i++ {
-				wM := 0.0
-				if i < len(it.ChangeWalks) {
-					wM = it.ChangeWalks[i]
-				}
-				if wM > 0 {
-					a, b := it.Legs[i], it.Legs[i+1]
-					transferWalks = append(transferWalks, walk(a.AlightLat, a.AlightLon, b.BoardLat, b.BoardLon, a.AlightName, b.BoardName, wM))
-				}
+		transferWalks = make([]any, 0, len(it.Legs)-1)
+		for i := 0; i < len(it.Legs)-1; i++ {
+			wM := 0.0
+			if i < len(it.ChangeWalks) {
+				wM = it.ChangeWalks[i]
+			} else if i == 0 {
+				wM = it.ChangeWalkM
 			}
+			a, b := it.Legs[i], it.Legs[i+1]
+			transferWalks = append(transferWalks, walk(a.AlightLat, a.AlightLon, b.BoardLat, b.BoardLon, a.AlightName, b.BoardName, wM))
 		}
 	}
 	timingSource := "timetable"

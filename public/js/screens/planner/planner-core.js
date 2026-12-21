@@ -19,6 +19,7 @@ class PlannerPageApp {
     this.activeItineraryIndex = 0;
     this.selectedPreference = 'fastest';
     this.timeMode = 'now';
+    this.selectedModes = new Set(['bus', 'rail', 'metro', 'tram']);
     this.guideSteps = [];
     this.currentGuideStepIdx = 0;
     this._searchReq = null;

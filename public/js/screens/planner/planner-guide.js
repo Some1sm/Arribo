@@ -63,19 +63,24 @@
         coord: [leg.toStop.lat, leg.toStop.lon]
       });
 
-      if (!isLastLeg && itin.transferWalk && itin.transferWalk.distanceMeters > 10) {
+      const tWalk = !isLastLeg
+        ? (typeof this.getTransferWalk === 'function'
+            ? this.getTransferWalk(itin, lIdx)
+            : (Array.isArray(itin.transferWalks) ? itin.transferWalks[lIdx] : itin.transferWalk))
+        : null;
+      if (tWalk && tWalk.distanceMeters > 10) {
         steps.push({
           type: 'transfer_walk',
           title: this.t('plan.guideTransferTitle'),
           icon: '•',
-          desc: this.t(itin.transferWalk.approximate ? 'plan.guideTransferDescApprox' : 'plan.guideTransferDesc', {
-            dist: this.esc(this.fmtMeters(itin.transferWalk.distanceMeters)),
-            min: itin.transferWalk.walkingMinutes,
+          desc: this.t(tWalk.approximate ? 'plan.guideTransferDescApprox' : 'plan.guideTransferDesc', {
+            dist: this.esc(this.fmtMeters(tWalk.distanceMeters)),
+            min: tWalk.walkingMinutes,
             from: `<strong>${this.esc(leg.toStop.name)}</strong>`,
             to: `<strong>${this.esc(itin.legs[lIdx + 1].fromStop.name)}</strong>`
           }),
           details: this.esc(this.t('plan.guideTransferDetails', { line: itin.legs[lIdx + 1].lineCode })),
-          coord: itin.transferWalk.to
+          coord: tWalk.to
         });
       }
     });

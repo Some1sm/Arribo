@@ -1218,6 +1218,123 @@ async function testMobileOverlayCoordination() {
   ok('coordinates location badge suspension, peek-to-split auto-expand, and sheet transition refit');
 }
 
+async function testArriveByModesAndLiveDelayCards() {
+  console.log('\n7. Arrive-by scheduling, mode filters, saved strip visibility, stepper, live delays & multi-transfer cards');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const planHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'plan.html'), 'utf8');
+  const secStart = planHtml.indexOf('id="planner-secondary-options"');
+  const secEnd = planHtml.indexOf('id="journey-library"');
+  assert.ok(secStart > 0 && secEnd > secStart, 'planner-secondary-options precedes journey-library');
+  const beforeSec = planHtml.slice(0, secStart);
+  const insideSec = planHtml.slice(secStart, secEnd);
+  assert.ok(beforeSec.includes('id="planner-time-tabs"'), 'scheduling bar is above #planner-secondary-options');
+  assert.ok(beforeSec.includes('id="btn-time-arrive"'), 'Arrive by tab is in always-visible scheduling bar');
+  assert.ok(beforeSec.includes('id="planner-modes-group"'), 'mode filter pills are above #planner-secondary-options');
+  assert.ok(insideSec.includes('id="plan-walking-speed"') && insideSec.includes('id="plan-max-walk"'), 'walking settings remain inside #planner-secondary-options');
+  assert.ok(!insideSec.includes('id="journey-library"'), '#journey-library is outside #planner-secondary-options');
+
+  const h = createPlannerHarness();
+  const { dom, app, els } = h;
+  delete app.renderItineraries;
+  h.sandbox.window.TransitUtils.safeCssColor = (c, fb = '#0055a5') => c || fb;
+  h.sandbox.window.TransitUtils.isLightColor = () => false;
+  const origT = h.sandbox.window.ArriboI18n.t;
+  const extraI18n = {
+    'plan.leaveInMins': 'Leave in {n} min',
+    'plan.delayMins': '{sign}{n} min',
+    'plan.transferWalkTo': 'Walk to {stop} ({min} min · {dist})'
+  };
+  h.sandbox.window.ArriboI18n.t = (key, vars) => {
+    if (extraI18n[key]) {
+      let str = extraI18n[key];
+      if (vars) {
+        for (const [k, v] of Object.entries(vars)) str = str.replace(`{${k}}`, String(v));
+      }
+      return str;
+    }
+    return origT(key, vars);
+  };
+  const timeVal = dom.makeEl('input', 'plan-time-val');
+  timeVal.value = '09:00';
+  const dateVal = dom.makeEl('input', 'plan-date-val');
+  dateVal.value = '2026-05-12';
+  const timeInputs = dom.makeEl('div', 'planner-time-inputs');
+
+  let secondaryHideCalls = 0;
+  app.setSecondaryOptionsVisibility = (v) => { if (!v) secondaryHideCalls++; };
+  els.originInput.value = 'Mataró';
+  els.destInput.value = 'Barcelona';
+  app.timeMode = 'arrive_by';
+  app.selectedModes = new Set(['bus', 'rail']);
+
+  const fetchedUrls = [];
+  h.sandbox.window.TransitRequest = class {
+    cancel() {}
+    async json(url) {
+      fetchedUrls.push(url);
+      if (fetchedUrls.length === 1) {
+        return { success: true, itineraries: [], message: 'Cap ruta' };
+      }
+      return {
+        success: true,
+        originStop: { name: 'Mataró' },
+        destStop: { name: 'Universitat' },
+        itineraries: [{
+          id: 'r1',
+          type: 'transfer',
+          totalDurationMins: 48,
+          arrivalAt: '2026-05-12T06:55:00.000Z',
+          requestedDepartureAt: '2026-05-12T06:07:00.000Z',
+          walkingMinutes: 6,
+          waitMinutes: 4,
+          rideMinutes: 38,
+          isRealTime: true,
+          isFutureSchedule: false,
+          nextDepartureMins: 14,
+          walkToFirstStop: { walkingMinutes: 4, distanceMeters: 300, fromName: 'Casa' },
+          transferWalk: { distanceMeters: 90, walkingMinutes: 2 },
+          transferWalks: [null, { distanceMeters: 260, walkingMinutes: 4, fromName: 'Urquinaona', toName: 'Tetuan' }],
+          legs: [
+            { lineCode: 'R1', lineColor: '#00a0e3', fromStop: { name: 'Mataró' }, toStop: { name: 'Clot' }, departureTime: '08:14', scheduledDepartureTime: '08:10', delayMinutes: 4, isRealTime: true, nextDepartureMins: 14, boardAt: '2026-05-12T06:14:00.000Z', stopsCount: 6, travelTimeMins: 28 },
+            { lineCode: 'L1', lineColor: '#e2001a', fromStop: { name: 'Clot L1' }, toStop: { name: 'Urquinaona' }, departureTime: '08:44', isRealTime: false, stopsCount: 4, travelTimeMins: 6 },
+            { lineCode: 'L2', lineColor: '#9b358b', fromStop: { name: 'Tetuan' }, toStop: { name: 'Universitat' }, departureTime: '08:52', isRealTime: false, stopsCount: 2, travelTimeMins: 4 }
+          ]
+        }]
+      };
+    }
+  };
+  h.sandbox.TransitRequest = h.sandbox.window.TransitRequest;
+
+  // 7a. no_routes does not collapse secondary options and passes arrive_by + modes
+  await app.runSearch();
+  assert.equal(secondaryHideCalls, 0, 'runSearch never collapses secondary options on start or no_routes');
+  assert.ok(fetchedUrls[0].includes('timeMode=arrive_by'), 'sends timeMode=arrive_by');
+  assert.ok(fetchedUrls[0].includes('arrivalTime=09%3A00'), 'sends arrivalTime');
+  assert.ok(fetchedUrls[0].includes('arrivalDate=2026-05-12'), 'sends arrivalDate');
+  assert.ok(fetchedUrls[0].includes('modes=bus%2Crail'), 'sends filtered modes');
+
+  // 7b. Live itinerary card renders Earlier/Later buttons, Leave-in-X-min, delayMinutes + scheduledDepartureTime, and transferWalks[lIdx-1]
+  app.timeMode = 'now';
+  await app.runSearch();
+  assert.equal(secondaryHideCalls, 0, 'runSearch never collapses secondary options on success');
+  const html = h.sandbox.document.getElementById('page-planner-results').innerHTML;
+  assert.ok(html.includes('id="btn-plan-earlier"') && html.includes('id="btn-plan-later"'), 'renders Earlier and Later buttons');
+  assert.ok(html.includes('planner-leave-countdown') && html.includes('10'), 'renders Leave-in-10-min countdown (14 wait - 4 walk)');
+  assert.ok(html.includes('planner-delay-badge is-delayed') && html.includes('+4'), 'renders +4 min live delay badge');
+  assert.ok(html.includes('planner-sched-compare') && html.includes('08:10'), 'renders scheduledDepartureTime comparison');
+  assert.ok(html.includes('260 m') && !html.includes('90 m'), 'uses transferWalks[1] (260 m) and skips null transferWalks[0] instead of repeating transferWalk (90 m)');
+
+  // 7c. stepTimeWindow shifts time inputs and triggers a fresh search
+  const beforeStepCount = fetchedUrls.length;
+  app.stepTimeWindow('later');
+  assert.equal(app.timeMode, 'future', 'stepping later from now switches to future depart_at');
+  assert.equal(timeInputs.style.display, 'block', 'shows time inputs after stepping');
+  assert.equal(fetchedUrls.length, beforeStepCount + 1, 'triggers a fresh search on Later click');
+
+  ok('verifies top-level scheduling/modes/saved strip, arrive-by & modes query params, stepper, live delays, leave-in countdown, and transferWalks[]');
+}
+
 (async () => {
   console.log('🧪 Testing journeyControls.js and public/js/screens/planner/ state transitions offline...');
   testJourneyControls();
@@ -1228,6 +1345,7 @@ async function testMobileOverlayCoordination() {
   await testInitSecondaryOptionsSync();
 
   await testMobileOverlayCoordination();
+  await testArriveByModesAndLiveDelayCards();
   console.log('\n✅ All planner state transition tests passed.');
 })().catch((err) => {
   console.error('\n❌ plan_state_transitions_test failed:', err);

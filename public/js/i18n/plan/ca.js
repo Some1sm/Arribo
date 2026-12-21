@@ -92,7 +92,18 @@
     'plan.guideStepCounter': "Pas {cur} de {total}",
     'plan.guideFinish': "Completar viatge 🎉",
     'plan.guideNext': "Següent pas ➔",
-    'plan.gpsLoading': "Localitzant..."
+    'plan.gpsLoading': "Localitzant...",
+    'plan.hourAria': "Hora de sortida",
+    'plan.dateAria': "Data de sortida",
+    'plan.arriveHourAria': "Hora d'arribada",
+    'plan.arriveDateAria': "Data d'arribada",
+    'plan.windowStepperAria': "Canviar franja horària",
+    'plan.stepEarlier': "← Abans",
+    'plan.stepLater': "Més tard →",
+    'plan.leaveNow': "Surt ara",
+    'plan.leaveInMins': "Surt en {n} min",
+    'plan.delayMins': "{sign}{n} min",
+    'plan.scheduledTimeTitle': "Hora programada: {time}"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('ca', dict);

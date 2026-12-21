@@ -356,3 +356,106 @@ func (s *Server) finalizePlanWithRail(
 		}
 	}
 }
+
+// railPlanForQuery forwards timeMode, arriveUnix, and transit mode filters
+// to the worker's planRail operation.
+func (s *Server) railPlanForQuery(
+	ctx context.Context,
+	typedFrom, typedTo, origin, destination any,
+	explicitFrom, explicitTo bool,
+	pq planQueryParams,
+	speed, maxWalk, preference any,
+) ([]any, bool, bool) {
+	if pq.timeMode != "arrive_by" && !pq.hasModeFilt {
+		return s.railPlanFor(ctx, typedFrom, typedTo, origin, destination, explicitFrom, explicitTo, pq.targetMs, speed, maxWalk, preference)
+	}
+	end := func(typed, v any, explicit bool) *Obj {
+		e := O("typed", jsString(or(typed, "")), "explicitPoint", explicit)
+		if o, ok := v.(*Obj); ok {
+			e.Set("name", jsString(or(o.Get("name"), "")))
+			if lat, lon := jsNumber(o.Get("lat")), jsNumber(o.Get("lon")); isFinite(lat) && isFinite(lon) {
+				e.Set("lat", lat)
+				e.Set("lon", lon)
+				e.Set("hasPoint", true)
+			}
+		} else {
+			e.Set("name", jsString(or(v, "")))
+		}
+		return e
+	}
+	args := O(
+		"from", end(typedFrom, origin, explicitFrom),
+		"to", end(typedTo, destination, explicitTo),
+		"departUnix", math.Floor(pq.targetMs/1000),
+		"timeMode", pq.timeMode,
+		"walkingSpeed", parseFloatJS(or(speed, "80")),
+		"maxWalkingDistance", parseFloatJS(or(maxWalk, "2000")),
+		"preference", jsString(or(preference, "fastest")),
+	)
+	if pq.timeMode == "arrive_by" {
+		args.Set("arriveUnix", math.Floor(pq.targetMs/1000))
+	}
+	if len(pq.modesList) > 0 {
+		mArr := make([]any, len(pq.modesList))
+		for i, m := range pq.modesList {
+			mArr[i] = m
+		}
+		args.Set("modes", mArr)
+	}
+	data, err := s.historyQuery(ctx, "planRail", args, 12000)
+	if err != nil {
+		return nil, false, false
+	}
+	o, _ := data.(*Obj)
+	if o == nil {
+		return nil, false, false
+	}
+	list, _ := o.Get("itineraries").([]any)
+	return list, truthy(o.Get("originFound")), truthy(o.Get("destFound"))
+}
+
+// finalizePlanWithRailQuery merges regional and bus itineraries with support
+// for arrive-by ordering and mode-filtered Mataró bus bridging.
+func (s *Server) finalizePlanWithRailQuery(
+	ctx context.Context,
+	plan *Obj,
+	railItins []any,
+	railOriginFound, railDestFound bool,
+	from, to, origin, destination, railOrigin, railDest any,
+	explicitFrom, explicitTo bool,
+	pq planQueryParams,
+	speed, maxWalk, preference any,
+) {
+	if pq.timeMode != "arrive_by" && !pq.hasModeFilt {
+		s.finalizePlanWithRail(ctx, plan, railItins, railOriginFound, railDestFound,
+			from, to, origin, destination, railOrigin, railDest, explicitFrom, explicitTo,
+			pq.targetMs, speed, maxWalk, preference, pq.depTime, pq.depDate)
+		return
+	}
+	if len(railItins) == 0 && !truthy(plan.Get("success")) && ctx.Err() == nil && modeAllowed(pq.modes, "bus") && pq.timeMode != "arrive_by" {
+		bridged, bOrig, bDest := s.bridgeMataroRail(
+			ctx, from, to, origin, destination, railOrigin, railDest,
+			explicitFrom, explicitTo, pq.targetMs, speed, maxWalk, preference, pq.depTime, pq.depDate,
+		)
+		if len(bridged) > 0 {
+			railItins = bridged
+		}
+		railOriginFound = railOriginFound || bOrig
+		railDestFound = railDestFound || bDest
+	}
+	mergeRailItineraries(plan, railItins, jsString(preference))
+	if pq.timeMode == "arrive_by" {
+		sortMergedArriveBy(plan, jsString(preference))
+	}
+	if !truthy(plan.Get("success")) {
+		if railOriginFound && railDestFound {
+			plan.Set("success", true)
+			plan.Delete("error")
+			plan.Set("itineraries", []any{})
+		} else if !railOriginFound && railDestFound {
+			plan.Set("error", "No hem trobat cap parada de connexió a prop de l'origen.")
+		} else if railOriginFound && !railDestFound {
+			plan.Set("error", "No hem trobat cap parada de connexió a prop de la destinació.")
+		}
+	}
+}

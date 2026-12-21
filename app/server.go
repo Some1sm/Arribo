@@ -2329,9 +2329,10 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 		res.json(O("success", false, "error", "Paràmetres del trajecte no vàlids."))
 		return nil
 	}
-	if _, err := requestedInstant(or(qv(q, "departureDate"), qv(q, "date")), or(qv(q, "departureTime"), qv(q, "time")), float64(nowMs())); err != nil {
+	pq, qerr := parsePlanQuery(q, float64(nowMs()))
+	if qerr != nil {
 		res.status = 400
-		res.json(O("success", false, "error", err.Error()))
+		res.json(O("success", false, "error", qerr.Error()))
 		return nil
 	}
 	from := qv(q, "from")
@@ -2366,9 +2367,7 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 		destination = s.geocodeEndpoint(reqCtx, destination)
 	})
 	s.w.await(geoWG.Wait)
-	// If either end is a Mataró urban bus stop name without coordinates, attach its
-	// coordinates for the Catalonia-wide multimodal planner so trips from a Mataró
-	// stop (e.g. "Caminet") to anywhere in Catalonia find nearby Rodalies/interurban hubs.
+	// Attach Mataró urban bus stop coordinates for the Catalonia-wide multimodal planner.
 	railOrigin, railDest := origin, destination
 	if s.router != nil {
 		attachMataroCoords := func(v any) any {
@@ -2389,8 +2388,6 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 		railOrigin = attachMataroCoords(railOrigin)
 		railDest = attachMataroCoords(railDest)
 	}
-	// Train & Catalonia interurban journeys, merged with the Mataró bus planner's below.
-	departMs, _ := requestedInstant(or(qv(q, "departureDate"), qv(q, "date")), or(qv(q, "departureTime"), qv(q, "time")), float64(nowMs()))
 	label := func(v any, nameKey string, raw any) any {
 		if o, ok := v.(*Obj); ok && truthy(o.Get("name")) {
 			return o.Get("name")
@@ -2408,7 +2405,7 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 	planWG.Add(2)
 	s.w.spawn(func() {
 		defer planWG.Done()
-		railItins, railOriginFound, railDestFound = s.railPlanFor(reqCtx, from, to, railOrigin, railDest, explicitFrom, explicitTo, departMs, qv(q, "walkingSpeed"), qv(q, "maxWalkingDistance"), preference)
+		railItins, railOriginFound, railDestFound = s.railPlanForQuery(reqCtx, from, to, railOrigin, railDest, explicitFrom, explicitTo, pq, qv(q, "walkingSpeed"), qv(q, "maxWalkingDistance"), preference)
 	})
 	s.w.spawn(func() {
 		defer planWG.Done()
@@ -2417,11 +2414,15 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 				ctx:            reqCtx,
 				originName:     label(origin, "fromName", from),
 				destName:       label(destination, "toName", to),
-				preference:     or(qv(q, "preference"), "fastest"),
+				preference:     preference,
 				walkingSpeed:   qv(q, "walkingSpeed"),
 				maxWalkingDist: qv(q, "maxWalkingDistance"),
-				departureTime:  or(or(qv(q, "departureTime"), qv(q, "time")), nil),
-				departureDate:  or(or(qv(q, "departureDate"), qv(q, "date")), nil),
+				departureTime:  pq.depTime,
+				departureDate:  pq.depDate,
+				arrivalTime:    pq.arrTime,
+				arrivalDate:    pq.arrDate,
+				timeMode:       pq.timeMode,
+				modes:          pq.modes,
 				avisos:         s.w.tracker.avisosList(),
 			})
 			if perr != nil {
@@ -2435,10 +2436,9 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 	err := busErr
 	if err == nil {
 		err = tryJS(func() {
-			s.finalizePlanWithRail(reqCtx, plan, railItins, railOriginFound, railDestFound,
-				from, to, origin, destination, railOrigin, railDest, explicitFrom, explicitTo, departMs,
-				qv(q, "walkingSpeed"), qv(q, "maxWalkingDistance"), or(qv(q, "preference"), "fastest"),
-				or(or(qv(q, "departureTime"), qv(q, "time")), nil), or(or(qv(q, "departureDate"), qv(q, "date")), nil))
+			s.finalizePlanWithRailQuery(reqCtx, plan, railItins, railOriginFound, railDestFound,
+				from, to, origin, destination, railOrigin, railDest, explicitFrom, explicitTo, pq,
+				qv(q, "walkingSpeed"), qv(q, "maxWalkingDistance"), preference)
 			res.json(plan)
 		})
 	}

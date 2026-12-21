@@ -46,29 +46,47 @@
   font-weight: 700;
 }
 
-/* Departure Time Switcher */
+/* Departure / Arrival Time Switcher */
 .planner-time-container {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-bottom: 0.75rem;
+  gap: 5px;
+  margin-bottom: 0.55rem;
 }
 
 .planner-time-toggle-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-@media (max-width: 768px) {
-  .planner-time-toggle-row { flex-direction: column; align-items: stretch; gap: 6px; }
-  .planner-time-tabs { width: 100%; }
-  .planner-time-tabs .plan-time-tab { flex: 1; justify-content: center; }
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
 }
 
 .planner-time-tabs {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: stretch;
+  gap: 4px;
+  flex-wrap: nowrap;
+  width: 100%;
+}
+
+.planner-time-tabs .plan-time-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0.3rem 0.4rem;
+  font-size: 0.72rem;
+  justify-content: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.planner-time-tabs .plan-time-tab svg {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 768px) {
+  .planner-time-tabs .plan-time-tab svg { display: none; }
 }
 
 .plan-time-tab {

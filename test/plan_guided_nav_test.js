@@ -591,7 +591,27 @@ async function testBuildGuideSteps() {
     ['bus_board', 'bus_ride', 'bus_board', 'bus_ride']
   );
 
-  ok('buildGuideSteps handles multi-leg walks, thresholds, singular/plural stops, escaping, and color sanitization');
+  // Three-leg, two-transfer itinerary reads transferWalks[lIdx] for each leg gap
+  const threeLegItin = {
+    legs: [
+      { lineCode: 'R1', lineColor: '#00a0e3', fromStop: { name: 'Mataró', lat: 41.533, lon: 2.445 }, toStop: { name: 'Clot', lat: 41.409, lon: 2.187 }, stopsCount: 6, travelTimeMins: 28, departureTime: '08:10', isRealTime: true },
+      { lineCode: 'L1', lineColor: '#e2001a', fromStop: { name: 'Clot L1', lat: 41.409, lon: 2.187 }, toStop: { name: 'Urquinaona', lat: 41.389, lon: 2.173 }, stopsCount: 4, travelTimeMins: 8, departureTime: '08:42', isRealTime: false },
+      { lineCode: 'L2', lineColor: '#9b358b', fromStop: { name: 'Tetuan', lat: 41.394, lon: 2.175 }, toStop: { name: 'Universitat', lat: 41.385, lon: 2.163 }, stopsCount: 2, travelTimeMins: 5, departureTime: '08:55', isRealTime: false }
+    ],
+    transferWalk: { distanceMeters: 80, walkingMinutes: 1, to: [41.409, 2.187] },
+    transferWalks: [
+      { distanceMeters: 80, walkingMinutes: 1, to: [41.409, 2.187] },
+      { distanceMeters: 260, walkingMinutes: 4, to: [41.394, 2.175] }
+    ]
+  };
+  const threeLegSteps = h.app.buildGuideSteps(threeLegItin);
+  const transferSteps = threeLegSteps.filter(s => s.type === 'transfer_walk');
+  assert.equal(transferSteps.length, 2, 'renders 2 distinct transfer steps');
+  assert.ok(transferSteps[0].desc.includes('80 m (1 min)') && transferSteps[0].desc.includes('Clot') && transferSteps[0].desc.includes('Clot L1'));
+  assert.ok(transferSteps[1].desc.includes('260 m (4 min)') && transferSteps[1].desc.includes('Urquinaona') && transferSteps[1].desc.includes('Tetuan'));
+  assert.deepEqual([...transferSteps[1].coord], [41.394, 2.175]);
+
+  ok('buildGuideSteps handles multi-leg walks, transferWalks[], thresholds, singular/plural stops, escaping, and color sanitization');
 }
 
 async function testGuidedNavigationLifecycle() {

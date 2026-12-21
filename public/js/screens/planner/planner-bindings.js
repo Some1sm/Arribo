@@ -120,8 +120,12 @@
       prefsGroup.addEventListener('click', (e) => {
         const pill = e.target.closest('.plan-pref-pill');
         if (!pill) return;
-        document.querySelectorAll('.plan-pref-pill').forEach(p => p.classList.remove('active'));
+        document.querySelectorAll('.plan-pref-pill').forEach(p => {
+          p.classList.remove('active');
+          p.setAttribute('aria-pressed', 'false');
+        });
         pill.classList.add('active');
+        pill.setAttribute('aria-pressed', 'true');
         this.selectedPreference = pill.dataset.pref || 'fastest';
         if (originInput && originInput.value.trim() && destInput && destInput.value.trim()) {
           this.runSearch();
@@ -129,7 +133,17 @@
       });
     }
 
-    // Departure time mode tabs
+    // Transit mode filter pills delegation
+    const modesGroup = document.getElementById('planner-modes-group');
+    if (modesGroup) {
+      modesGroup.addEventListener('click', (e) => {
+        const pill = e.target.closest('.plan-mode-pill');
+        if (!pill || !pill.dataset.mode) return;
+        this.toggleModeFilter?.(pill.dataset.mode);
+      });
+    }
+
+    // Departure / arrival time mode tabs
     const timeTabs = document.getElementById('planner-time-tabs');
     const timeInputs = document.getElementById('planner-time-inputs');
     const timeInputVal = document.getElementById('plan-time-val');
@@ -153,11 +167,16 @@
       timeTabs.addEventListener('click', (e) => {
         const tab = e.target.closest('.plan-time-tab');
         if (!tab) return;
+        const mode = tab.dataset.timeMode || 'now';
+        if (typeof this.setTimeMode === 'function') {
+          this.setTimeMode(mode, { runSearch: true });
+          return;
+        }
         document.querySelectorAll('.plan-time-tab').forEach(t => t.classList.remove('active'));
         tab.classList.add('active');
-        this.timeMode = tab.dataset.timeMode || 'now';
+        this.timeMode = mode;
         if (timeInputs) {
-          timeInputs.style.display = this.timeMode === 'future' ? 'block' : 'none';
+          timeInputs.style.display = (this.timeMode === 'future' || this.timeMode === 'arrive_by') ? 'block' : 'none';
         }
         if (originInput && originInput.value.trim() && destInput && destInput.value.trim()) {
           this.runSearch();
@@ -165,20 +184,13 @@
       });
     }
 
-    if (timeInputVal) {
-      timeInputVal.addEventListener('change', () => {
-        if (this.timeMode === 'future' && originInput && originInput.value.trim() && destInput && destInput.value.trim()) {
-          this.runSearch();
-        }
-      });
-    }
-    if (dateInputVal) {
-      dateInputVal.addEventListener('change', () => {
-        if (this.timeMode === 'future' && originInput && originInput.value.trim() && destInput && destInput.value.trim()) {
-          this.runSearch();
-        }
-      });
-    }
+    const onScheduleInputChange = () => {
+      if ((this.timeMode === 'future' || this.timeMode === 'arrive_by') && originInput && originInput.value.trim() && destInput && destInput.value.trim()) {
+        this.runSearch();
+      }
+    };
+    if (timeInputVal) timeInputVal.addEventListener('change', onScheduleInputChange);
+    if (dateInputVal) dateInputVal.addEventListener('change', onScheduleInputChange);
 
     // Secondary options toggle (Horari, a peu, trajectes desats)
     const toggleSecondaryBtn = document.getElementById('btn-toggle-secondary-options');
@@ -227,6 +239,12 @@
       resultsContainer.addEventListener('click', (e) => {
         if (e.target.closest('.plan-retry-btn')) {
           this.runSearch();
+          return;
+        }
+        const stepBtn = e.target.closest('.btn-plan-step-window');
+        if (stepBtn) {
+          e.stopPropagation();
+          this.stepTimeWindow?.(stepBtn.getAttribute('data-step-window'));
           return;
         }
         if (e.target.closest('a')) return;
