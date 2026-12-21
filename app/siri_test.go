@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 )
 
 const (
@@ -1575,4 +1578,464 @@ func TestSiriParseVehiclesRejectsExpiredRecordedAtTime(t *testing.T) {
 	if v1.Str("recordedAt") != nowISO {
 		t.Fatalf("v1 recordedAt = %q, want %q", v1.Str("recordedAt"), nowISO)
 	}
+}
+
+type siriRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f siriRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+type siriErrReadCloser struct {
+	err    error
+	closed bool
+}
+
+func (r *siriErrReadCloser) Read(_ []byte) (int, error) {
+	return 0, r.err
+}
+
+func (r *siriErrReadCloser) Close() error {
+	r.closed = true
+	return nil
+}
+
+type siriRepeatReader byte
+
+func (b siriRepeatReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = byte(b)
+	}
+	return len(p), nil
+}
+
+// newTestSiriTransportClient wires a SiriClient with nil c.soap and c.soapUA to
+// an in-memory http.RoundTripper in nodeClientCache and a deterministic clock in
+// upstreamGuard. Callers must not use t.Parallel() because nodeClientCache and
+// upstreamGuard.nowFn are package-level globals.
+func newTestSiriTransportClient(t *testing.T, host string, rt http.RoundTripper) (*SiriClient, string, func(time.Duration)) {
+	t.Helper()
+
+	_, c := newTestSiriClient(t)
+	c.hostname = host
+	c.soap = nil
+	c.soapUA = nil
+
+	lowerHost := strings.ToLower(host)
+	backoffKey := "siri:" + lowerHost
+	cacheKey := nodeClientKey{
+		host:    lowerHost,
+		dataDir: srcDataDir(),
+		idle:    3500 * time.Millisecond,
+	}
+
+	nodeClientMu.Lock()
+	prevClient, hadPrev := nodeClientCache[cacheKey]
+	nodeClientCache[cacheKey] = &http.Client{
+		Transport: rt,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	nodeClientMu.Unlock()
+
+	var clockMu sync.Mutex
+	curNow := time.Date(2026, time.December, 21, 12, 0, 0, 0, time.UTC)
+
+	upstreamGuard.reset(backoffKey)
+	upstreamGuard.mu.Lock()
+	origNowFn := upstreamGuard.nowFn
+	upstreamGuard.nowFn = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return curNow
+	}
+	upstreamGuard.mu.Unlock()
+
+	t.Cleanup(func() {
+		nodeClientMu.Lock()
+		if hadPrev {
+			nodeClientCache[cacheKey] = prevClient
+		} else {
+			delete(nodeClientCache, cacheKey)
+		}
+		nodeClientMu.Unlock()
+
+		upstreamGuard.reset(backoffKey)
+		upstreamGuard.mu.Lock()
+		upstreamGuard.nowFn = origNowFn
+		upstreamGuard.mu.Unlock()
+	})
+
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		curNow = curNow.Add(d)
+		clockMu.Unlock()
+	}
+
+	return c, backoffKey, advance
+}
+
+func TestSiriPostSoapTransportAndErrors(t *testing.T) {
+	const testHost = "Siri-Transport.Invalid"
+	const okXML = `<soap:Envelope><soap:Body><VehicleMonitoringDelivery><Status>true</Status></VehicleMonitoringDelivery></soap:Body></soap:Envelope>`
+
+	t.Run("200 non-WAF response sends request, reads body, and clears active cooldown", func(t *testing.T) {
+		var gotMethod, gotURL, gotCT, gotAction, gotUA, gotAccept, gotReqBody string
+		var gotContentLength int64
+		var calls int
+
+		rt := siriRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls++
+			gotMethod = req.Method
+			gotURL = req.URL.String()
+			gotCT = req.Header.Get("Content-Type")
+			gotAction = req.Header.Get("SOAPAction")
+			gotUA = req.Header.Get("User-Agent")
+			gotAccept = req.Header.Get("Accept")
+			gotContentLength = req.ContentLength
+			raw, err := io.ReadAll(req.Body)
+			if err != nil {
+				t.Fatalf("failed reading request body: %v", err)
+			}
+			gotReqBody = string(raw)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/xml; charset=utf-8"}},
+				Body:       io.NopCloser(strings.NewReader(okXML)),
+				Request:    req,
+			}, nil
+		})
+
+		c, backoffKey, _ := newTestSiriTransportClient(t, testHost, rt)
+		upstreamGuard.recordFailure(backoffKey, http.StatusServiceUnavailable, "30", upstreamBackoffConfig{
+			Base: 10 * time.Second,
+			Min:  5 * time.Second,
+			Max:  2 * time.Minute,
+		})
+		if !upstreamGuard.inCooldown(backoffKey) {
+			t.Fatalf("expected pre-seeded cooldown to be active")
+		}
+
+		status, body, err := c.postSoap("GetVehicleMonitoring", "<env/>", siriPrimaryUserAgent)
+		if err != nil {
+			t.Fatalf("postSoap returned unexpected error: %v", err)
+		}
+		if status != http.StatusOK || body != okXML {
+			t.Fatalf("postSoap = (%d, %q), want (200, %q)", status, body, okXML)
+		}
+		if calls != 1 {
+			t.Fatalf("transport calls = %d, want 1", calls)
+		}
+		if gotMethod != http.MethodPost || gotURL != "https://"+testHost+c.path {
+			t.Fatalf("request = %s %s, want POST https://%s%s", gotMethod, gotURL, testHost, c.path)
+		}
+		if gotCT != "text/xml; charset=utf-8" || gotAction != "http://tempuri.org/GetVehicleMonitoring" || gotUA != siriPrimaryUserAgent || gotAccept != "*/*" {
+			t.Fatalf("unexpected headers: Content-Type=%q SOAPAction=%q User-Agent=%q Accept=%q", gotCT, gotAction, gotUA, gotAccept)
+		}
+		if gotContentLength != int64(len("<env/>")) || gotReqBody != "<env/>" {
+			t.Fatalf("request payload mismatch: len=%d body=%q", gotContentLength, gotReqBody)
+		}
+		if upstreamGuard.inCooldown(backoffKey) {
+			t.Fatalf("expected 200 non-WAF response to clear active upstreamGuard cooldown")
+		}
+	})
+
+	t.Run("Do transport error is wrapped via wrapNodeErr", func(t *testing.T) {
+		origErr := fakeTimeoutNetErr{msg: "i/o timeout"}
+		rt := siriRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return nil, origErr
+		})
+
+		c, _, _ := newTestSiriTransportClient(t, testHost, rt)
+		status, body, err := c.postSoap("GetVehicleMonitoring", "<env/>", siriPrimaryUserAgent)
+		if status != 0 || body != "" || err == nil {
+			t.Fatalf("postSoap = (%d, %q, %v), want (0, \"\", error)", status, body, err)
+		}
+		var wrapped wrappedNodeErr
+		if !errors.As(err, &wrapped) {
+			t.Fatalf("expected wrappedNodeErr, got %T (%v)", err, err)
+		}
+		if !errors.Is(err, origErr) {
+			t.Fatalf("expected wrapped error to unwrap to %v, got %v", origErr, err)
+		}
+		if err.Error() != "SIRI request timeout" {
+			t.Fatalf("err.Error() = %q, want %q", err.Error(), "SIRI request timeout")
+		}
+	})
+
+	t.Run("body read error closes response body and wraps via wrapNodeErr", func(t *testing.T) {
+		readErr := errors.New("stream reset")
+		rc := &siriErrReadCloser{err: readErr}
+		rt := siriRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body:       rc,
+				Request:    req,
+			}, nil
+		})
+
+		c, _, _ := newTestSiriTransportClient(t, testHost, rt)
+		status, body, err := c.postSoap("GetVehicleMonitoring", "<env/>", siriPrimaryUserAgent)
+		if status != 0 || body != "" || err == nil {
+			t.Fatalf("postSoap = (%d, %q, %v), want (0, \"\", error)", status, body, err)
+		}
+		if !rc.closed {
+			t.Fatalf("expected response body to be closed on read error")
+		}
+		var wrapped wrappedNodeErr
+		if !errors.As(err, &wrapped) {
+			t.Fatalf("expected wrappedNodeErr, got %T (%v)", err, err)
+		}
+		if !errors.Is(err, readErr) {
+			t.Fatalf("expected wrapped error to unwrap to %v, got %v", readErr, err)
+		}
+		if err.Error() != readErr.Error() {
+			t.Fatalf("err.Error() = %q, want %q", err.Error(), readErr.Error())
+		}
+	})
+
+	t.Run("body larger than defaultMaxBodyBytes wraps size limit error via wrapNodeErr", func(t *testing.T) {
+		rt := siriRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body:       io.NopCloser(io.LimitReader(siriRepeatReader('x'), defaultMaxBodyBytes+1)),
+				Request:    req,
+			}, nil
+		})
+
+		c, _, _ := newTestSiriTransportClient(t, testHost, rt)
+		status, body, err := c.postSoap("GetVehicleMonitoring", "<env/>", siriPrimaryUserAgent)
+		if status != 0 || body != "" || err == nil {
+			t.Fatalf("postSoap = (%d, %q, %v), want (0, \"\", error)", status, body, err)
+		}
+		var wrapped wrappedNodeErr
+		if !errors.As(err, &wrapped) {
+			t.Fatalf("expected wrappedNodeErr, got %T (%v)", err, err)
+		}
+		wantSubstr := fmt.Sprintf("upstream response larger than %d bytes", defaultMaxBodyBytes)
+		if !strings.Contains(err.Error(), wantSubstr) {
+			t.Fatalf("err.Error() = %q, want substring %q", err.Error(), wantSubstr)
+		}
+	})
+
+	t.Run("invalid hostname or path returns http.NewRequest error without calling transport", func(t *testing.T) {
+		var calls int
+		rt := siriRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls++
+			return nil, errors.New("transport should not be invoked")
+		})
+
+		c, _, _ := newTestSiriTransportClient(t, testHost, rt)
+		c.path = "/Siri/\x7f"
+
+		if req, err := c.newSoapRequest("GetVehicleMonitoring", "<env/>", siriPrimaryUserAgent); req != nil || err == nil {
+			t.Fatalf("newSoapRequest with invalid path = (%v, %v), want (nil, error)", req, err)
+		}
+		status, body, err := c.postSoap("GetVehicleMonitoring", "<env/>", siriPrimaryUserAgent)
+		if status != 0 || body != "" || err == nil {
+			t.Fatalf("postSoap with invalid path = (%d, %q, %v), want (0, \"\", error)", status, body, err)
+		}
+		if calls != 0 {
+			t.Fatalf("transport calls = %d, want 0", calls)
+		}
+
+		c.path = "/Siri/SiriWS.asmx"
+		c.hostname = "bad\nhost.invalid"
+		if req, err := c.newSoapRequest("GetVehicleMonitoring", "<env/>", siriPrimaryUserAgent); req != nil || err == nil {
+			t.Fatalf("newSoapRequest with invalid hostname = (%v, %v), want (nil, error)", req, err)
+		}
+		status, body, err = c.postSoap("GetVehicleMonitoring", "<env/>", siriPrimaryUserAgent)
+		if status != 0 || body != "" || err == nil {
+			t.Fatalf("postSoap with invalid hostname = (%d, %q, %v), want (0, \"\", error)", status, body, err)
+		}
+		if calls != 0 {
+			t.Fatalf("transport calls = %d, want 0", calls)
+		}
+	})
+}
+
+func TestSiriSoapUpstreamGuardBackoffAndWaf(t *testing.T) {
+	const testHost = "Siri-Backoff.Invalid"
+	const wafPage = `<html><head><title>Request Rejected</title></head><body>The requested URL was rejected.</body></html>`
+	const okXML = `<soap:Envelope><soap:Body><VehicleMonitoringDelivery><Status>true</Status></VehicleMonitoringDelivery></soap:Body></soap:Envelope>`
+
+	retryCases := []struct {
+		name        string
+		statusCode  int
+		retryAfter  string
+		minCooldown time.Duration
+		maxCooldown time.Duration
+	}{
+		{
+			name:        "HTTP 429 without Retry-After activates default cooldown",
+			statusCode:  http.StatusTooManyRequests,
+			retryAfter:  "",
+			minCooldown: 5 * time.Second,
+			maxCooldown: 10 * time.Second,
+		},
+		{
+			name:        "HTTP 429 with Retry-After honors header duration",
+			statusCode:  http.StatusTooManyRequests,
+			retryAfter:  "45",
+			minCooldown: 45 * time.Second,
+			maxCooldown: 2 * time.Minute,
+		},
+		{
+			name:        "HTTP 503 without Retry-After activates default cooldown",
+			statusCode:  http.StatusServiceUnavailable,
+			retryAfter:  "",
+			minCooldown: 5 * time.Second,
+			maxCooldown: 10 * time.Second,
+		},
+		{
+			name:        "HTTP 503 with Retry-After honors header duration",
+			statusCode:  http.StatusServiceUnavailable,
+			retryAfter:  "30",
+			minCooldown: 30 * time.Second,
+			maxCooldown: 2 * time.Minute,
+		},
+	}
+
+	for _, tc := range retryCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls int
+			serveOK := false
+			rt := siriRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				calls++
+				if serveOK {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"text/xml; charset=utf-8"}},
+						Body:       io.NopCloser(strings.NewReader(okXML)),
+						Request:    req,
+					}, nil
+				}
+				hdr := http.Header{}
+				if tc.retryAfter != "" {
+					hdr.Set("Retry-After", tc.retryAfter)
+				}
+				return &http.Response{
+					StatusCode: tc.statusCode,
+					Header:     hdr,
+					Body:       io.NopCloser(strings.NewReader("busy")),
+					Request:    req,
+				}, nil
+			})
+
+			c, backoffKey, advance := newTestSiriTransportClient(t, testHost, rt)
+
+			status, body, err := c.postSoap("GetVehicleMonitoring", "<env/>", siriPrimaryUserAgent)
+			if err != nil || status != tc.statusCode || body != "busy" {
+				t.Fatalf("postSoap = (%d, %q, %v), want (%d, \"busy\", nil)", status, body, err, tc.statusCode)
+			}
+			if !upstreamGuard.inCooldown(backoffKey) {
+				t.Fatalf("expected upstreamGuard cooldown to be active after HTTP %d", tc.statusCode)
+			}
+			rem := upstreamGuard.cooldownRemaining(backoffKey)
+			if rem < tc.minCooldown || rem > tc.maxCooldown {
+				t.Fatalf("cooldownRemaining = %v, want in [%v, %v]", rem, tc.minCooldown, tc.maxCooldown)
+			}
+
+			// Subsequent callSoap must short-circuit with HTTP 503 without invoking transport.
+			cdStatus, cdBody, cdErr := c.callSoap("GetVehicleMonitoring", "<env/>")
+			if cdStatus != http.StatusServiceUnavailable || cdBody != "" || cdErr == nil || cdErr.Error() != "SIRI upstream in cooldown" {
+				t.Fatalf("callSoap during cooldown = (%d, %q, %v), want (503, \"\", \"SIRI upstream in cooldown\")", cdStatus, cdBody, cdErr)
+			}
+			if calls != 1 {
+				t.Fatalf("transport calls during cooldown = %d, want 1", calls)
+			}
+
+			// Once cooldown expires, callSoap resumes hitting the transport and clears backoff on 200.
+			serveOK = true
+			advance(rem + time.Second)
+			okStatus, okBody, okErr := c.callSoap("GetVehicleMonitoring", "<env/>")
+			if okErr != nil || okStatus != http.StatusOK || okBody != okXML {
+				t.Fatalf("callSoap after cooldown = (%d, %q, %v), want (200, %q, nil)", okStatus, okBody, okErr, okXML)
+			}
+			if calls != 2 {
+				t.Fatalf("transport calls after cooldown = %d, want 2", calls)
+			}
+			if upstreamGuard.inCooldown(backoffKey) {
+				t.Fatalf("expected cooldown to be cleared after 200 recovery")
+			}
+		})
+	}
+
+	for _, wafStatus := range []int{http.StatusOK, http.StatusForbidden} {
+		t.Run(fmt.Sprintf("HTTP %d WAF rejection page skips recordResponse and preserves active cooldown", wafStatus), func(t *testing.T) {
+			rt := siriRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: wafStatus,
+					Header:     http.Header{"Content-Type": []string{"text/html"}},
+					Body:       io.NopCloser(strings.NewReader(wafPage)),
+					Request:    req,
+				}, nil
+			})
+
+			c, backoffKey, _ := newTestSiriTransportClient(t, testHost, rt)
+			upstreamGuard.recordFailure(backoffKey, http.StatusServiceUnavailable, "35", upstreamBackoffConfig{
+				Base: 10 * time.Second,
+				Min:  5 * time.Second,
+				Max:  2 * time.Minute,
+			})
+			beforeRem := upstreamGuard.cooldownRemaining(backoffKey)
+			if beforeRem < 35*time.Second {
+				t.Fatalf("pre-seeded cooldownRemaining = %v, want >= 35s", beforeRem)
+			}
+
+			status, body, err := c.postSoap("GetVehicleMonitoring", "<env/>", siriPrimaryUserAgent)
+			if err != nil || status != wafStatus || body != wafPage {
+				t.Fatalf("postSoap WAF = (%d, %q, %v), want (%d, wafPage, nil)", status, body, err, wafStatus)
+			}
+			if !upstreamGuard.inCooldown(backoffKey) {
+				t.Fatalf("expected HTTP %d WAF page to preserve active cooldown", wafStatus)
+			}
+			afterRem := upstreamGuard.cooldownRemaining(backoffKey)
+			if afterRem != beforeRem {
+				t.Fatalf("cooldownRemaining changed from %v to %v on WAF page", beforeRem, afterRem)
+			}
+		})
+	}
+
+	t.Run("end-to-end callSoap WAF fallback over postSoap retries with fallback UA", func(t *testing.T) {
+		var uas []string
+		var accepts []string
+		rt := siriRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			ua := req.Header.Get("User-Agent")
+			uas = append(uas, ua)
+			accepts = append(accepts, req.Header.Get("Accept"))
+			if ua == siriPrimaryUserAgent {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/html"}},
+					Body:       io.NopCloser(strings.NewReader(wafPage)),
+					Request:    req,
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/xml; charset=utf-8"}},
+				Body:       io.NopCloser(strings.NewReader(okXML)),
+				Request:    req,
+			}, nil
+		})
+
+		c, backoffKey, _ := newTestSiriTransportClient(t, testHost, rt)
+		status, body, err := c.callSoap("GetVehicleMonitoring", "<env/>")
+		if err != nil || status != http.StatusOK || body != okXML {
+			t.Fatalf("callSoap WAF fallback = (%d, %q, %v), want (200, %q, nil)", status, body, err, okXML)
+		}
+		if len(uas) != 2 || uas[0] != siriPrimaryUserAgent || uas[1] != siriFallbackUserAgent {
+			t.Fatalf("User-Agent sequence = %q, want [%q %q]", uas, siriPrimaryUserAgent, siriFallbackUserAgent)
+		}
+		if len(accepts) != 2 || accepts[0] != "*/*" || accepts[1] != "*/*" {
+			t.Fatalf("Accept headers = %q, want [\"*/*\" \"*/*\"]", accepts)
+		}
+		if upstreamGuard.inCooldown(backoffKey) {
+			t.Fatalf("expected no cooldown after successful WAF fallback")
+		}
+	})
 }
