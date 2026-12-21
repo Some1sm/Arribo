@@ -157,7 +157,7 @@ security fixes, run the tests and container boot/shutdown checks, then update th
 Non-root operation (uid 1000, all capabilities dropped, no-new-privileges),
 `GOGC=50` / `GOMEMLIMIT=384MiB` and the 600 MB Compose limit remain.
 
-The `assets` stage runs a full locked `npm ci` (dev dependencies included) and runs `scripts/minify_public.js` on a copy of `public/`: each HTML page's ordered local `<script defer>` tags are concatenated and minified with esbuild into a per-page bundle (`js/bundles/<page>.bundle.js`), the 10 split on-demand locale files (`public/js/i18n/{common,main,dades,plan,static}/{es,en}.js`) are minified and preserved while superseded individual JS source files are removed, and each top-level CSS entrypoint (`public/css/base.css`, `public/css/index.css`, `public/css/dades.css`, `public/css/plan.css`) has its relative `@import` graph expanded in declaration order by `scripts/lib/css_bundle.js` before esbuild minifies it; the modular CSS subdirectories (`core/`, `components/`, `dades/`, `plan/`, `screens/`) are removed from the copy. The HTML pages are rewritten to load their single per-page bundle (preserving external scripts such as Leaflet), `public/sw.js` is rewritten so its precache arrays reference the emitted bundles and core shell, and the manifest is served unchanged. The runtime stage copies this built `public/` output over the readable sources. To debug a browser error with readable stack traces, run the binary from a checkout (see README, *Run locally*), which serves the unminified sources.
+The `assets` stage runs a full locked `npm ci` (dev dependencies included) and runs `scripts/minify_public.js` on a copy of `public/`: ordered local `<script defer>` tags shared across all HTML pages are concatenated and minified with esbuild into `js/bundles/common.bundle.js`, non-common scripts shared by `index.html` and `plan.html` into `js/bundles/feature-map.bundle.js`, and each page's remaining local scripts into a slim per-page bundle (`js/bundles/<page>.bundle.js`); the 10 split on-demand locale files (`public/js/i18n/{common,main,dades,plan,static}/{es,en}.js`) are minified and preserved while superseded individual JS source files are removed, and each top-level CSS entrypoint (`public/css/base.css`, `public/css/index.css`, `public/css/dades.css`, `public/css/plan.css`) has its relative `@import` graph expanded in declaration order by `scripts/lib/css_bundle.js` before esbuild minifies it; the modular CSS subdirectories (`core/`, `components/`, `dades/`, `plan/`, `screens/`) are removed from the copy. The HTML pages are rewritten to load 2 to 3 script tags per page — the applicable shared chunks (`js/bundles/common.bundle.js` and, for `index.html`/`plan.html`, `js/bundles/feature-map.bundle.js`) plus their slim per-page bundle (preserving external scripts such as Leaflet) — `public/sw.js` is rewritten so its precache arrays reference the emitted bundles and core shell, and the manifest is served unchanged. The runtime stage copies this built `public/` output over the readable sources. To debug a browser error with readable stack traces, run the binary from a checkout (see README, *Run locally*), which serves the unminified sources.
 
 ## Consistent backup and isolated restore
 
@@ -537,8 +537,10 @@ Limits of the proxy:
 ## Documentation checks and credentials
 
 Run `node scripts/docs_check.js` for relative links and npm script references in the
-current guides. Historical ARCHITECTURE prose is not a current contract. No CI or
-browser framework is introduced.
+current guides. Historical ARCHITECTURE prose is not a current contract. Active CI
+workflows in `.github/workflows/ci.yml` (GitHub Actions) and
+`.forgejo/workflows/deploy.yaml` (Forgejo Actions) run Go, Node, and documentation checks
+automatically.
 
 Credential values were removed from the agent guide and historical architecture.
 This does not erase git history or remaining legacy source defaults. Review historical

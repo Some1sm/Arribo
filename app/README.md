@@ -71,7 +71,9 @@ The `Dockerfile` builds the image: its `assets` stage runs
 `scripts/minify_public.js`, which bundles each top-level CSS entrypoint's
 (`public/css/base.css`, `index.css`, `dades.css`, `plan.css`) `@import` graph
 through `scripts/lib/css_bundle.js` and minifies it with esbuild, emits
-per-page esbuild JS bundles (`js/bundles/<page>.bundle.js`), preserves and
+shared esbuild JS chunks (`js/bundles/common.bundle.js`,
+`js/bundles/feature-map.bundle.js`) plus slim per-page bundles
+(`js/bundles/<page>.bundle.js`), preserves and
 minifies the split on-demand locale files, and rewrites the HTML `<script>`
 tags plus `public/sw.js` precache arrays; the `build` stage compiles the Go binary;
 the `scratch` runtime copies the minified `public/`, `src/data/` and the

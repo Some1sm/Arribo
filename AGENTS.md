@@ -273,9 +273,9 @@ backend was removed on 2026-11-13 after the port was verified against it).
   a rendering fault — never hide a bus the timetable says is running to tidy a
   count. Measured over a 42-instant, 8-line sweep with 60% GPS coverage: the old
   guard left 34 scheduled buses undrawn (L2 alone, 16); at 100 m it leaves 15,
-  every one of them a genuine sub-100 m overlap. `fleet_direction_balance_test.js`
-  tests 7 and 8 pin both halves — a bus 450 m away must not hide a ghost, and a
-  ghost on a real bus's exact position must still be refused.
+  every one of them a genuine sub-100 m overlap. Both halves of the co-location
+  invariant must hold: a bus 450 m away must not hide a ghost, and a ghost on a
+  real bus's exact position must still be refused.
 - **Hysteresis sticks the suppression; it never resurrects a served trip.**
   Ghosts are recomputed from scratch each poll against wherever the real buses
   are *now*, so a bus drifting beside a ghost used to delete a scheduled bus from
@@ -344,7 +344,7 @@ backend was removed on 2026-11-13 after the port was verified against it).
   `base.css`, `index.css`, `dades.css`, `plan.css` — or slices under
   `public/css/{core,components,screens,dades,plan}/` — and any `public/js/**/*.js`):
   the `?v=` query in all five HTML files (`index.html`, `plan.html`, `dades.html`,
-  `fonts.html`, `sobre.html`), the 61 `?v=<VERSION>` CSS `@import` rules across
+  `fonts.html`, `sobre.html`), the 67 `?v=<VERSION>` CSS `@import` rules across
   `public/css/base.css`, `public/css/index.css`, `public/css/dades.css`, and
   `public/css/plan.css`, `VERSION` in [sw.js](public/sw.js), **and** `CACHE_NAME`.
   Bumping only the HTML `?v=` is not enough — the worker precaches

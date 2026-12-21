@@ -4,7 +4,7 @@
  * scripts/lib/css_bundle.js
  *
  * Resolves the stylesheet's relative `@import` graph into one CSS string in
- * exact declaration order. `public/css/{base,dades,plan}.css` are entrypoints
+ * exact declaration order. `public/css/{base,index,dades,plan}.css` are entrypoints
  * that only import their modular slices, so anything that reads, tests or
  * minifies a stylesheet must bundle it first: the concatenated result is
  * byte-for-byte the cascade the single-file sheets declared before the split.
