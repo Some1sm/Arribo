@@ -1895,10 +1895,10 @@ func signalEvidenceOn(ctx context.Context, qr sqlQueryer, vehicleID, fromTs, toT
         SELECT lost_ts AS lostTs, regained_ts AS regainedTs, gap_sec AS gapSec, stop_name AS stopName,
                at_terminal AS atTerminal, feed_wide AS feedWide
         FROM gps_gaps
-        WHERE vehicle_id = ? AND lost_ts <= ? AND regained_ts >= ?`+mataroAgencySQL+`
+        WHERE vehicle_id = ? AND lost_ts >= ? AND lost_ts <= ? AND regained_ts >= ?`+mataroAgencySQL+`
         ORDER BY lost_ts ASC
         LIMIT 5
-      `, -1, jsString(vehicleID), t+signalMarginMs, f-signalMarginMs)
+      `, -1, jsString(vehicleID), (f-signalMarginMs)-gapMaxMs, t+signalMarginMs, f-signalMarginMs)
 	if err != nil {
 		return empty
 	}
@@ -2165,9 +2165,9 @@ func (r *dbReader) buildEdgeCases(relinks, deadheads, jumps, backs, clusters []*
 			if err := r.eachChunkedIn(
 				vehIDs,
 				func(placeholders string) string {
-					return `SELECT vehicle_id, lost_ts, regained_ts, gap_sec, at_terminal, feed_wide FROM gps_gaps WHERE agency_id = '` + mataroAgency.ID + `' AND vehicle_id IN (` + placeholders + `) AND lost_ts <= ? AND regained_ts >= ? ORDER BY vehicle_id ASC, lost_ts ASC`
+					return `SELECT vehicle_id, lost_ts, regained_ts, gap_sec, at_terminal, feed_wide FROM gps_gaps WHERE agency_id = '` + mataroAgency.ID + `' AND vehicle_id IN (` + placeholders + `) AND lost_ts >= ? AND lost_ts <= ? AND regained_ts >= ? ORDER BY vehicle_id ASC, lost_ts ASC`
 				},
-				[]any{maxGapTo, minGapFrom},
+				[]any{minGapFrom - gapMaxMs, maxGapTo, minGapFrom},
 				func(_ []string, vals []any) bool {
 					vid := jsString(vals[0])
 					gapsByVeh[vid] = append(gapsByVeh[vid], gpsGapRow{

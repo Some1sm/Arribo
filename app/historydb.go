@@ -611,7 +611,6 @@ const historySchema = `
           );
 
           CREATE INDEX IF NOT EXISTS idx_veh_time ON vehicle_snapshots(vehicle_id, timestamp);
-          CREATE INDEX IF NOT EXISTS idx_line_time ON vehicle_snapshots(line_code, timestamp);
           CREATE INDEX IF NOT EXISTS idx_veh_timestamp ON vehicle_snapshots(timestamp);
 
           CREATE TABLE IF NOT EXISTS delay_logs (
@@ -1040,6 +1039,7 @@ func (h *HistoryDB) migrate() error {
           -- Indexes for incident signal lookup, per-line operator queries, and hourly pruning.
           CREATE INDEX IF NOT EXISTS idx_gps_gaps_veh ON gps_gaps(agency_id, vehicle_id, lost_ts, regained_ts);
           CREATE INDEX IF NOT EXISTS idx_gps_gaps_agency_time ON gps_gaps(agency_id, lost_ts, line_code);
+          CREATE INDEX IF NOT EXISTS idx_gps_gaps_agency_stop_time ON gps_gaps(agency_id, stop_name, lost_ts);
           CREATE INDEX IF NOT EXISTS idx_visits_agency_line_time ON stop_visits(agency_id, line_code, last_ts);
           CREATE INDEX IF NOT EXISTS idx_delay_line_time ON delay_logs(line_code, timestamp);
           CREATE INDEX IF NOT EXISTS idx_rail_cancels_seen ON rail_cancellations(last_seen);

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"math"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -2084,5 +2086,164 @@ func TestFetchFallbackRowsBatchCap10AndChunkNormalization(t *testing.T) {
 		if jsString(merged[i].stopName) != want {
 			t.Errorf("insertFallbackCandidate[%d] = %q, want %q", i, jsString(merged[i].stopName), want)
 		}
+	}
+}
+
+func TestHistoryDBStartupIndexesAndGpsGapLowerBound(t *testing.T) {
+	// 1. historySchema must not create the obsolete idx_line_time index on every cold start.
+	if strings.Contains(historySchema, "idx_line_time") {
+		t.Fatalf("historySchema still references obsolete idx_line_time")
+	}
+
+	dbPath := filepath.Join(t.TempDir(), "startup_idx.db")
+	t.Setenv("DB_PATH", dbPath)
+	h := newHistoryDB()
+	if !h.init() {
+		t.Fatalf("h.init() failed")
+	}
+
+	hasIndex := func(db *HistoryDB, name string) bool {
+		row, err := db.get("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?", name)
+		if err != nil {
+			t.Fatalf("query sqlite_master for %s: %v", name, err)
+		}
+		return row != nil && row.Str("name") == name
+	}
+
+	if hasIndex(h, "idx_line_time") {
+		t.Fatalf("idx_line_time must be absent after cold startup")
+	}
+	if !hasIndex(h, "idx_gps_gaps_agency_stop_time") {
+		t.Fatalf("idx_gps_gaps_agency_stop_time must exist after cold startup")
+	}
+
+	// Legacy DB cleanup: if an older DB still has idx_line_time, migrate() drops it on reopen.
+	if _, err := h.run("CREATE INDEX idx_line_time ON vehicle_snapshots(line_code, timestamp)"); err != nil {
+		t.Fatalf("create legacy idx_line_time: %v", err)
+	}
+	if !hasIndex(h, "idx_line_time") {
+		t.Fatalf("expected legacy idx_line_time to exist before reopen")
+	}
+	h.close()
+
+	h = newHistoryDB()
+	if !h.init() {
+		t.Fatalf("reopen h.init() failed")
+	}
+	defer h.close()
+	if hasIndex(h, "idx_line_time") {
+		t.Fatalf("migrate() failed to drop legacy idx_line_time on reopen")
+	}
+
+	// 2. Boundary matching & lower-bound pruning in signalEvidenceOn and buildEdgeCases.
+	base := float64(nowMs()) - 2*3600*1000
+	winFrom := base
+	winTo := base + 5*60*1000
+
+	// Vehicle 2701:
+	// - Old non-overlapping gap hours earlier (must be skipped by lost_ts >= lower bound).
+	insertGpsGapRow(t, h, "2701", "L1", winFrom-4*3600*1000, winFrom-4*3600*1000+180*1000, 180, 0, 0)
+	// - Boundary-spanning gap starting at exact lower bound (winFrom - signalMarginMs - gapMaxMs)
+	//   and regaining at exact (winFrom - signalMarginMs). Must still match!
+	boundaryLost := (winFrom - signalMarginMs) - gapMaxMs
+	boundaryRegained := winFrom - signalMarginMs
+	insertGpsGapRow(t, h, "2701", "L1", boundaryLost, boundaryRegained, gapMaxMs/1000, 0, 0)
+
+	// Vehicle 2702:
+	// - Gap ended 1ms before (winFrom - signalMarginMs) -> must NOT match; >=2 realtime snaps -> "kept".
+	insertGpsGapRow(t, h, "2702", "L1", boundaryLost-1, boundaryRegained-1, gapMaxMs/1000, 0, 0)
+	insertSnapRow(t, h, winFrom+10*1000, "2702", "1", "L1", 1)
+	insertSnapRow(t, h, winFrom+40*1000, "2702", "1", "L1", 1)
+
+	ev1 := h.signalEvidenceCtx(context.Background(), "2701", winFrom, winTo)
+	if ev1.Str("signal") != "lost" {
+		t.Fatalf("signalEvidenceCtx(2701) signal = %q, want %q (%s)", ev1.Str("signal"), "lost", toJSON(ev1))
+	}
+	ev1Gaps := ev1.Arr("gaps")
+	if len(ev1Gaps) != 1 {
+		t.Fatalf("signalEvidenceCtx(2701) gaps len = %d, want 1 (%s)", len(ev1Gaps), toJSON(ev1))
+	}
+	if gotLost := ev1Gaps[0].(*Obj).Num("lostTs"); gotLost != boundaryLost {
+		t.Fatalf("signalEvidenceCtx(2701) lostTs = %.0f, want %.0f", gotLost, boundaryLost)
+	}
+
+	ev2 := h.signalEvidenceCtx(context.Background(), "2702", winFrom, winTo)
+	if ev2.Str("signal") != "kept" || len(ev2.Arr("gaps")) != 0 {
+		t.Fatalf("signalEvidenceCtx(2702) = %s, want signal=kept and 0 gaps", toJSON(ev2))
+	}
+
+	// Verify buildEdgeCases matches the same boundary gap and capture its gps_gaps SQL.
+	rdr, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer rdr.close()
+
+	var edgeGapSQL string
+	h.onQuery = func(q string) {
+		if strings.Contains(q, "FROM gps_gaps") {
+			edgeGapSQL = q
+		}
+	}
+	relinks := []*Obj{
+		O("vehicleId", "2701", "lineCode", "L1", "staleFromTs", winFrom-60*1000, "staleToTs", winFrom, "relinkTs", winTo, "relinkStop", "Rodalies"),
+		O("vehicleId", "2702", "lineCode", "L1", "staleFromTs", winFrom-60*1000, "staleToTs", winFrom, "relinkTs", winTo, "relinkStop", "Rodalies"),
+	}
+	cases := rdr.buildEdgeCases(relinks, nil, nil, nil, nil)
+	h.onQuery = nil
+
+	if len(cases) != 2 {
+		t.Fatalf("buildEdgeCases len = %d, want 2", len(cases))
+	}
+	byVeh := map[string]*Obj{}
+	for _, c := range cases {
+		byVeh[c.Str("vehicleId")] = c
+	}
+	if got := byVeh["2701"].Str("signal"); got != "lost" {
+		t.Fatalf("buildEdgeCases(2701) signal = %q, want lost", got)
+	}
+	if got := byVeh["2701"].Num("signalGapSec"); got != gapMaxMs/1000 {
+		t.Fatalf("buildEdgeCases(2701) signalGapSec = %.0f, want %d", got, gapMaxMs/1000)
+	}
+	if got := byVeh["2702"].Str("signal"); got != "kept" {
+		t.Fatalf("buildEdgeCases(2702) signal = %q, want kept", got)
+	}
+	if edgeGapSQL == "" {
+		t.Fatalf("expected buildEdgeCases to query gps_gaps")
+	}
+
+	// 3. Verify EXPLAIN QUERY PLAN for both signalEvidenceOn and buildEdgeCases uses
+	// idx_gps_gaps_veh with both lower and upper lost_ts bounds.
+	sigGapSQL := `
+        SELECT lost_ts AS lostTs, regained_ts AS regainedTs, gap_sec AS gapSec, stop_name AS stopName,
+               at_terminal AS atTerminal, feed_wide AS feedWide
+        FROM gps_gaps
+        WHERE vehicle_id = ? AND lost_ts >= ? AND lost_ts <= ? AND regained_ts >= ?` + mataroAgencySQL + `
+        ORDER BY lost_ts ASC
+        LIMIT 5`
+	sigPlanRows, err := rdr.all("EXPLAIN QUERY PLAN "+sigGapSQL, "2701", boundaryLost, winTo+signalMarginMs, boundaryRegained)
+	if err != nil {
+		t.Fatalf("EXPLAIN QUERY PLAN signalEvidenceOn: %v", err)
+	}
+	var sigDetails []string
+	for _, r := range sigPlanRows {
+		sigDetails = append(sigDetails, r.Str("detail"))
+	}
+	sigPlan := strings.Join(sigDetails, "\n")
+	if !strings.Contains(sigPlan, "idx_gps_gaps_veh") || !strings.Contains(sigPlan, "lost_ts>?") || !strings.Contains(sigPlan, "lost_ts<?") {
+		t.Fatalf("signalEvidenceOn query plan must use bounded idx_gps_gaps_veh scan, got:\n%s", sigPlan)
+	}
+
+	edgePlanRows, err := rdr.all("EXPLAIN QUERY PLAN "+edgeGapSQL, "2701", "2702", boundaryLost, winTo+signalMarginMs, boundaryRegained)
+	if err != nil {
+		t.Fatalf("EXPLAIN QUERY PLAN buildEdgeCases: %v", err)
+	}
+	var edgeDetails []string
+	for _, r := range edgePlanRows {
+		edgeDetails = append(edgeDetails, r.Str("detail"))
+	}
+	edgePlan := strings.Join(edgeDetails, "\n")
+	if !strings.Contains(edgePlan, "idx_gps_gaps_veh") || !strings.Contains(edgePlan, "lost_ts>?") || !strings.Contains(edgePlan, "lost_ts<?") {
+		t.Fatalf("buildEdgeCases query plan must use bounded idx_gps_gaps_veh scan, got:\n%s", edgePlan)
 	}
 }

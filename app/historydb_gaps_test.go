@@ -3,6 +3,7 @@ package main
 import (
 	"math"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -452,4 +453,68 @@ func TestGetLineDelayStatsDefaultsAndFallbacks(t *testing.T) {
 			t.Fatalf("unexpected legacy hourly_logs stats: %s", toJSON(legacy))
 		}
 	})
+}
+
+func TestGetGpsGapPassesIndexAndQueryPlan(t *testing.T) {
+	h := openGapsTestDB(t)
+	now := float64(time.Date(2026, 11, 10, 14, 0, 0, 0, madrid).UnixMilli())
+
+	idxRow, err := h.get("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_gps_gaps_agency_stop_time'")
+	if err != nil {
+		t.Fatalf("query sqlite_master: %v", err)
+	}
+	if idxRow == nil || idxRow.Str("name") != "idx_gps_gaps_agency_stop_time" {
+		t.Fatalf("expected idx_gps_gaps_agency_stop_time to exist")
+	}
+
+	// Seed rows across multiple stops so ANALYZE has realistic cardinality.
+	gapAlpha := insertGapRow(t, h, "2675", "L1", "Stop Alpha", now-3*3600*1000, "mataro")
+	gapBeta := insertGapRow(t, h, "2676", "L2", "Stop Beta", now-2*3600*1000, "mataro")
+	for i := 0; i < 40; i++ {
+		insertGapRow(t, h, "2690", "L1", "Stop Other", now-float64(i+1)*10*60*1000, "mataro")
+	}
+	if err := h.exec("ANALYZE"); err != nil {
+		t.Fatalf("ANALYZE: %v", err)
+	}
+
+	// Capture the stop-filtered gps_gaps query for both 1-stop and 2-stop calls.
+	for _, tc := range []struct {
+		name  string
+		ids   []any
+		stops []any
+	}{
+		{"single_stop", []any{gapAlpha}, []any{"Stop Alpha"}},
+		{"multi_stop", []any{gapAlpha, gapBeta}, []any{"Stop Alpha", "Stop Beta"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var capturedSQL string
+			h.onQuery = func(q string) {
+				if strings.Contains(q, "FROM gps_gaps WHERE stop_name IN (") {
+					capturedSQL = q
+				}
+			}
+			res := h.getGpsGapPasses(tc.ids, 7.0, now)
+			h.onQuery = nil
+			if res.Get("error") != nil && !isUndef(res.Get("error")) {
+				t.Fatalf("getGpsGapPasses error: %s", toJSON(res))
+			}
+			if capturedSQL == "" {
+				t.Fatalf("did not capture stop-filtered gps_gaps query from getGpsGapPasses")
+			}
+			since := now - 7*86400*1000
+			args := append(append([]any{}, tc.stops...), since-gpsGapPassMarginMs, now)
+			planRows, err := h.all("EXPLAIN QUERY PLAN "+capturedSQL, args...)
+			if err != nil {
+				t.Fatalf("EXPLAIN QUERY PLAN failed: %v\nquery: %s", err, capturedSQL)
+			}
+			var details []string
+			for _, r := range planRows {
+				details = append(details, r.Str("detail"))
+			}
+			plan := strings.Join(details, "\n")
+			if !strings.Contains(plan, "idx_gps_gaps_agency_stop_time") {
+				t.Fatalf("getGpsGapPassesCtx query did not use idx_gps_gaps_agency_stop_time:\n%s", plan)
+			}
+		})
+	}
 }
