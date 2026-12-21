@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -2745,13 +2746,32 @@ func TestCachedGencatScheduleIndexEviction(t *testing.T) {
 		t.Fatal("cachedGencatScheduleIndex(nil) != nil")
 	}
 	prev, had := rtCatalog.Load(gencatBusAgencyID)
+	gencatSchedIdxMu.Lock()
+	prevCache := gencatSchedIdxCache
+	gencatSchedIdxCache = map[*rtCatalogOp]*gencatScheduleIndex{}
+	gencatSchedIdxMu.Unlock()
 	t.Cleanup(func() {
 		if had {
 			rtCatalog.Store(gencatBusAgencyID, prev)
 		} else {
 			rtCatalog.Delete(gencatBusAgencyID)
 		}
+		gencatSchedIdxMu.Lock()
+		gencatSchedIdxCache = prevCache
+		gencatSchedIdxMu.Unlock()
 	})
+
+	// Empty catalog returns nil and must not be cached.
+	emptyOp := &rtCatalogOp{AgencyID: gencatBusAgencyID}
+	if cachedGencatScheduleIndex(emptyOp) != nil {
+		t.Fatal("expected nil index for empty catalog")
+	}
+	gencatSchedIdxMu.RLock()
+	emptyLen := len(gencatSchedIdxCache)
+	gencatSchedIdxMu.RUnlock()
+	if emptyLen != 0 {
+		t.Fatalf("expected nil index build not to cache emptyOp, got cacheLen=%d", emptyLen)
+	}
 
 	liveOp := &rtCatalogOp{
 		AgencyID: gencatBusAgencyID,
@@ -2766,6 +2786,31 @@ func TestCachedGencatScheduleIndexEviction(t *testing.T) {
 	if idx1 == nil || idx1 != idx2 {
 		t.Fatal("expected cachedGencatScheduleIndex cache hit for same *rtCatalogOp")
 	}
+
+	// Rotating gencat_bus in rtCatalog must immediately evict liveOp on the next miss.
+	liveOp2 := &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Lines:    []rtRoute{{Code: "L1818", DisplayCode: "551 553"}},
+		Profiles: map[string]*rtLineProfile{
+			"L1818": mkTestStopProfile("L1818", [2]float64{41.5381, 2.4447}, [2]float64{41.5550, 2.4010}),
+		},
+	}
+	rtCatalog.Store(gencatBusAgencyID, liveOp2)
+	if cachedGencatScheduleIndex(liveOp2) == nil {
+		t.Fatal("expected non-nil index for rotated liveOp2")
+	}
+	gencatSchedIdxMu.RLock()
+	_, live1StillCached := gencatSchedIdxCache[liveOp]
+	_, live2Cached := gencatSchedIdxCache[liveOp2]
+	rotLen := len(gencatSchedIdxCache)
+	gencatSchedIdxMu.RUnlock()
+	if live1StillCached {
+		t.Fatal("expected superseded liveOp to be immediately evicted on rotation")
+	}
+	if !live2Cached || rotLen != 1 {
+		t.Fatalf("expected only liveOp2 in cache after rotation, got live2Cached=%v len=%d", live2Cached, rotLen)
+	}
+
 	for i := 0; i < 40; i++ {
 		staleOp := &rtCatalogOp{
 			AgencyID: gencatBusAgencyID,
@@ -2777,14 +2822,53 @@ func TestCachedGencatScheduleIndexEviction(t *testing.T) {
 		_ = cachedGencatScheduleIndex(staleOp)
 	}
 	gencatSchedIdxMu.RLock()
-	_, liveSurvived := gencatSchedIdxCache[liveOp]
+	_, liveSurvived := gencatSchedIdxCache[liveOp2]
 	cacheLen := len(gencatSchedIdxCache)
 	gencatSchedIdxMu.RUnlock()
 	if !liveSurvived {
 		t.Fatal("expected live rtCatalog op to survive cachedGencatScheduleIndex eviction")
 	}
-	if cacheLen > 34 {
-		t.Fatalf("expected stale entries to be evicted, got cacheLen=%d", cacheLen)
+	if cacheLen > 2 {
+		t.Fatalf("expected stale entries to be evicted immediately, got cacheLen=%d", cacheLen)
+	}
+
+	// Concurrent misses for the same cold *rtCatalogOp must converge on one canonical pointer.
+	concOp := &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Lines:    []rtRoute{{Code: "L2000", DisplayCode: "E1"}},
+		Profiles: map[string]*rtLineProfile{
+			"L2000": mkTestStopProfile("L2000", [2]float64{41.430, 2.183}, [2]float64{41.546, 2.108}),
+		},
+	}
+	rtCatalog.Store(gencatBusAgencyID, concOp)
+	const workers = 16
+	start := make(chan struct{})
+	results := make([]*gencatScheduleIndex, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func(slot int) {
+			defer wg.Done()
+			<-start
+			results[slot] = cachedGencatScheduleIndex(concOp)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	if results[0] == nil {
+		t.Fatal("expected non-nil index from concurrent cachedGencatScheduleIndex")
+	}
+	for i := 1; i < workers; i++ {
+		if results[i] != results[0] {
+			t.Fatalf("concurrent miss worker %d got distinct index pointer %p != %p", i, results[i], results[0])
+		}
+	}
+	gencatSchedIdxMu.RLock()
+	concLen := len(gencatSchedIdxCache)
+	_, concCached := gencatSchedIdxCache[concOp]
+	gencatSchedIdxMu.RUnlock()
+	if !concCached || concLen != 1 {
+		t.Fatalf("expected only concOp in cache after concurrent build, got concCached=%v len=%d", concCached, concLen)
 	}
 }
 

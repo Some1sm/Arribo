@@ -167,6 +167,22 @@ func (c *movEnrichedProfileCache) reset() {
 	c.mu.Unlock()
 }
 
+func (c *movEnrichedProfileCache) prune(agencyID string, activeSeeds map[int]struct{}, liveGencatOp *rtCatalogOp) {
+	c.mu.Lock()
+	for seedID, e := range c.entries {
+		if e.gencatOp != nil && e.gencatOp != liveGencatOp {
+			delete(c.entries, seedID)
+			continue
+		}
+		if agencyID != "" && e.agencyID == agencyID {
+			if _, ok := activeSeeds[seedID]; !ok {
+				delete(c.entries, seedID)
+			}
+		}
+	}
+	c.mu.Unlock()
+}
+
 func buildMovLineRouteAndProfile(agencyID string, seedID int, l movLine, routes []movRoute) (rtRoute, *rtLineProfile) {
 	route := rtRoute{
 		RouteIDs:  []string{strconv.Itoa(seedID)},
@@ -401,11 +417,13 @@ func buildMovCatalogFromStatic(agencyID string, seeds []movLine, s *movStatic) *
 		return op
 	}
 	gencatOp := currentGencatBusCatalog()
+	activeSeeds := make(map[int]struct{}, len(seeds))
 	for _, seed := range seeds {
 		routes := s.Routes[seed.ID]
 		if len(routes) == 0 {
 			continue
 		}
+		activeSeeds[seed.ID] = struct{}{}
 		l := seed
 		if fresh, ok := s.Lines[seed.ID]; ok {
 			if fresh.Code != "" {
@@ -425,6 +443,7 @@ func buildMovCatalogFromStatic(agencyID string, seeds []movLine, s *movStatic) *
 		op.Lines = append(op.Lines, route)
 		op.Profiles[l.Code] = prof
 	}
+	movVallesProfileCache.prune(agencyID, activeSeeds, currentGencatBusCatalog())
 	return op
 }
 
@@ -564,6 +583,7 @@ func publishMovVallesAndLleidaStatic(s *movStatic) {
 		rtCatalog.Store(movVallesAgencyID, vallesOp)
 	} else if movSarbusNapActive() {
 		rtCatalog.Delete(movVallesAgencyID)
+		movVallesProfileCache.prune(movVallesAgencyID, nil, currentGencatBusCatalog())
 	}
 	var baseLleida *rtCatalogOp
 	if v, ok := rtCatalog.Load(movLleidaAgencyID); ok {
@@ -571,6 +591,26 @@ func publishMovVallesAndLleidaStatic(s *movStatic) {
 	}
 	if merged := mergeLleidaInterurbanCatalog(baseLleida); merged != nil && len(merged.Lines) > 0 {
 		rtCatalog.Store(movLleidaAgencyID, merged)
+	}
+}
+
+func syncMovVallesOnCatalogStore(agencyID string) {
+	switch agencyID {
+	case movSarbusAgencyID:
+		// NAP 1581 now owns Sarbus: shrink moventis_valles to the lines it
+		// does not publish (Cerdanyola CV1-CV5), or drop it if none loaded.
+		if st := movLleidaInterurbanStatic.Load(); st != nil {
+			publishMovVallesAndLleidaStatic(st)
+		} else {
+			rtCatalog.Delete(movVallesAgencyID)
+			movVallesProfileCache.prune(movVallesAgencyID, nil, currentGencatBusCatalog())
+		}
+	case gencatBusAgencyID:
+		if st := movLleidaInterurbanStatic.Load(); st != nil {
+			publishMovVallesAndLleidaStatic(st)
+		} else {
+			movVallesProfileCache.prune("", nil, currentGencatBusCatalog())
+		}
 	}
 }
 

@@ -953,24 +953,23 @@ func cachedGencatScheduleIndex(op *rtCatalogOp) *gencatScheduleIndex {
 	if idx != nil {
 		return idx
 	}
-	idx = buildGencatScheduleIndex(op)
+	if idx = buildGencatScheduleIndex(op); idx == nil {
+		return nil
+	}
 	gencatSchedIdxMu.Lock()
-	if len(gencatSchedIdxCache) > 32 {
-		liveOps := map[*rtCatalogOp]bool{}
-		rtCatalog.Range(func(_, v any) bool {
-			if c, ok := v.(*rtCatalogOp); ok && c != nil {
-				liveOps[c] = true
-			}
-			return true
-		})
+	defer gencatSchedIdxMu.Unlock()
+	if existing := gencatSchedIdxCache[op]; existing != nil {
+		return existing
+	}
+	if len(gencatSchedIdxCache) > 0 {
+		liveOps := liveRTCatalogOps()
 		for k := range gencatSchedIdxCache {
-			if !liveOps[k] {
+			if _, live := liveOps[k]; !live {
 				delete(gencatSchedIdxCache, k)
 			}
 		}
 	}
 	gencatSchedIdxCache[op] = idx
-	gencatSchedIdxMu.Unlock()
 	return idx
 }
 

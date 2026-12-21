@@ -90,3 +90,14 @@ func parseGencatBusRouteCode(shortName, longName string) (code, cleanName string
 	}
 	return shortName, longName
 }
+
+func liveRTCatalogOps() map[*rtCatalogOp]struct{} {
+	liveOps := map[*rtCatalogOp]struct{}{}
+	rtCatalog.Range(func(_, v any) bool {
+		if c, ok := v.(*rtCatalogOp); ok && c != nil {
+			liveOps[c] = struct{}{}
+		}
+		return true
+	})
+	return liveOps
+}
