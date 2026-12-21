@@ -1252,6 +1252,198 @@ function makeEl(extra = {}) {
     ok('#22: incident sub-tabs update in place, preserve edge-cases table, cache _stampOf per locale, and tally all 5 edge-case kinds');
   }
 
+  // ── #23: Stop heatmap operator thresholds, scope-aware legends, and undefined severeLatePct KPI guard ──
+  {
+    const makeHourly = overrides => Array.from({ length: 24 }, (_, h) => ({
+      hour: String(h).padStart(2, '0'),
+      sampleCount: 0,
+      avgDelay: null,
+      maxDelay: null,
+      severeLatePct: null,
+      ...(overrides[h] || {})
+    }));
+
+    const extractCellLevel = (html, stopIdx, hour) => {
+      const m = html.match(new RegExp(`<td class="stop-heat-cell heat-([a-z]+)">[^<]*<button[^>]*data-stop-idx="${stopIdx}" data-hour="${hour}"`));
+      return m ? m[1] : null;
+    };
+
+    const extractLegend = html => {
+      const m = html.match(/<p class="stop-heat-legend">([\s\S]*?)<\/p>/);
+      return m ? m[1] : '';
+    };
+
+    const expectedLegend = {
+      ca: {
+        bus: ['Fins a 3 min', '&gt;3–5 min', 'Més de 5 min'],
+        rail: ['Fins a 5 min', '&gt;5–15 min', 'Més de 15 min'],
+        mixed: ['Puntual (segons operador)', 'Retard moderat', 'Retard greu']
+      },
+      es: {
+        bus: ['Hasta 3 min', '&gt;3–5 min', 'Más de 5 min'],
+        rail: ['Hasta 5 min', '&gt;5–15 min', 'Más de 15 min'],
+        mixed: ['Puntual (según operador)', 'Retraso moderado', 'Retraso grave']
+      },
+      en: {
+        bus: ['Up to 3 min', '&gt;3–5 min', 'Over 5 min'],
+        rail: ['Up to 5 min', '&gt;5–15 min', 'Over 15 min'],
+        mixed: ['On time (by operator)', 'Moderate delay', 'Severe delay']
+      }
+    };
+
+    for (const lang of ['ca', 'es', 'en']) {
+      const backdrop = makeEl({ style: { display: 'none' } });
+      const modalContent = makeEl();
+      const closeBtn = makeEl();
+      const doc = {
+        activeElement: null,
+        body: { dataset: { dadesScope: 'mataro' }, style: {} },
+        documentElement: { lang },
+        dispatchEvent() {},
+        getElementById: id => ({
+          'stop-drilldown-modal-backdrop': backdrop,
+          'stop-drilldown-modal-content': modalContent,
+          'stop-drilldown-close-btn': closeBtn
+        }[id] || null),
+        querySelector: sel => (sel === '.stop-drilldown-modal' ? modalContent : null),
+        querySelectorAll: () => []
+      };
+      const win = { addEventListener() {}, dispatchEvent() {}, location: { search: '' }, document: doc };
+      const { ObservatoriApp, sandbox } = loadObservatori({ window: win, document: doc, CustomEvent });
+      sandbox.localStorage = { getItem: () => lang, setItem() {} };
+      fl.runFilesInContext([...fl.I18N_LOCALE_FILES(lang, ['common', 'dades']), fl.I18N_ENGINE_FILE], sandbox);
+      sandbox.window.ArriboI18n.setLang(lang);
+
+      const app = Object.create(ObservatoriApp.prototype);
+      app.availableLines = [];
+      app.initObservatoriTableScrolls = () => {};
+
+      // 1. Bus scope: strict >3 and >5 bounds, plus non-finite avgDelay/onTimeMaxMins fallbacks
+      const busHtml = app.renderStopHeatmap([{
+        stopName: 'Pl. Tereses',
+        lineCode: 'L1',
+        agencyId: 'mataro',
+        onTimeMaxMins: Number.NaN, // must fall back to 3
+        hourly: makeHourly({
+          8: { sampleCount: 10, avgDelay: 3.0, maxDelay: 4.0, severeLatePct: 0 },
+          9: { sampleCount: 10, avgDelay: 3.1, maxDelay: 5.0, severeLatePct: 10 },
+          10: { sampleCount: 10, avgDelay: 5.0, maxDelay: 6.0, severeLatePct: 20 },
+          11: { sampleCount: 10, avgDelay: 5.1, maxDelay: 8.0, severeLatePct: 35 },
+          12: { sampleCount: 4, avgDelay: Number.NaN, maxDelay: null, severeLatePct: undefined },
+          13: { sampleCount: 4, avgDelay: null, maxDelay: null, severeLatePct: null }
+        })
+      }]);
+      assert.equal(extractCellLevel(busHtml, 0, 8), 'regular', `${lang}: bus +3.0m is regular (matches delayColor)`);
+      assert.equal(extractCellLevel(busHtml, 0, 9), 'moderate', `${lang}: bus +3.1m is moderate`);
+      assert.equal(extractCellLevel(busHtml, 0, 10), 'moderate', `${lang}: bus +5.0m is moderate`);
+      assert.equal(extractCellLevel(busHtml, 0, 11), 'late', `${lang}: bus +5.1m is late`);
+      assert.equal(extractCellLevel(busHtml, 0, 12), 'empty', `${lang}: NaN avgDelay falls back to empty`);
+      assert.equal(extractCellLevel(busHtml, 0, 13), 'empty', `${lang}: null avgDelay falls back to empty`);
+      const busLegend = extractLegend(busHtml);
+      for (const token of expectedLegend[lang].bus) {
+        assert.ok(busLegend.includes(token), `${lang}: bus legend includes "${token}"`);
+      }
+
+      // 2. Rail scope (Rodalies): onTimeMaxMins=5, severeLateMins=15 -> +3.5 and +5.0 regular, +5.1 and +15.0 moderate, +15.1 late
+      doc.body.dataset.dadesScope = 'rail';
+      win.location.search = '?xarxa=rodalies';
+      app.networkReport = { operators: [{ agencyId: 'rodalies', onTimeMaxMins: 5, severeLateMins: 15 }] };
+      const railHtml = app.renderStopHeatmap([{
+        stopName: 'Mataró',
+        lineCode: 'R1',
+        agencyId: 'rodalies',
+        onTimeMaxMins: 5,
+        hourly: makeHourly({
+          8: { sampleCount: 12, avgDelay: 3.5, maxDelay: 5.0, severeLatePct: 0 },
+          9: { sampleCount: 12, avgDelay: 5.0, maxDelay: 7.0, severeLatePct: 5 },
+          10: { sampleCount: 12, avgDelay: 5.1, maxDelay: 10.0, severeLatePct: 10 },
+          11: { sampleCount: 12, avgDelay: 15.0, maxDelay: 18.0, severeLatePct: 25 },
+          12: { sampleCount: 12, avgDelay: 15.1, maxDelay: 22.0, severeLatePct: 40 }
+        })
+      }]);
+      assert.equal(extractCellLevel(railHtml, 0, 8), 'regular', `${lang}: rail +3.5m is regular`);
+      assert.equal(extractCellLevel(railHtml, 0, 9), 'regular', `${lang}: rail +5.0m is regular`);
+      assert.equal(extractCellLevel(railHtml, 0, 10), 'moderate', `${lang}: rail +5.1m is moderate`);
+      assert.equal(extractCellLevel(railHtml, 0, 11), 'moderate', `${lang}: rail +15.0m is moderate`);
+      assert.equal(extractCellLevel(railHtml, 0, 12), 'late', `${lang}: rail +15.1m is late`);
+      const railLegend = extractLegend(railHtml);
+      for (const token of expectedLegend[lang].rail) {
+        assert.ok(railLegend.includes(token), `${lang}: rail legend includes "${token}"`);
+      }
+
+      // 3. Combined "Tot" scope mixing bus (3/5) and rail (5/15) rows
+      doc.body.dataset.dadesScope = 'all';
+      win.location.search = '';
+      const mixedHtml = app.renderStopHeatmap([
+        {
+          stopName: 'Pl. Tereses',
+          lineCode: 'L1',
+          agencyId: 'mataro',
+          onTimeMaxMins: 3,
+          hourly: makeHourly({
+            8: { sampleCount: 10, avgDelay: 3.5, maxDelay: 5.0, severeLatePct: 10 },
+            9: { sampleCount: 10, avgDelay: 5.5, maxDelay: 8.0, severeLatePct: 30 }
+          })
+        },
+        {
+          stopName: 'Mataró',
+          lineCode: 'R1',
+          agencyId: 'rodalies',
+          onTimeMaxMins: 5,
+          hourly: makeHourly({
+            8: { sampleCount: 10, avgDelay: 3.5, maxDelay: 5.0, severeLatePct: 0 },
+            9: { sampleCount: 10, avgDelay: 5.5, maxDelay: 9.0, severeLatePct: 10 }
+          })
+        }
+      ]);
+      assert.equal(extractCellLevel(mixedHtml, 0, 8), 'moderate', `${lang}: mixed scope classifies bus +3.5m as moderate`);
+      assert.equal(extractCellLevel(mixedHtml, 0, 9), 'late', `${lang}: mixed scope classifies bus +5.5m as late`);
+      assert.equal(extractCellLevel(mixedHtml, 1, 8), 'regular', `${lang}: mixed scope classifies rail +3.5m as regular`);
+      assert.equal(extractCellLevel(mixedHtml, 1, 9), 'moderate', `${lang}: mixed scope classifies rail +5.5m as moderate`);
+      const mixedLegend = extractLegend(mixedHtml);
+      for (const token of expectedLegend[lang].mixed) {
+        assert.ok(mixedLegend.includes(token), `${lang}: mixed legend includes "${token}"`);
+      }
+      assert.ok(!mixedLegend.includes('3–5 min') && !mixedLegend.includes('5–15 min'), `${lang}: mixed legend avoids single misleading numeric cutoff`);
+
+      // 4. openStopHourlyDrilldown guards undefined and null severeLatePct
+      app._heatmapStops = [{
+        stopName: 'Mataró',
+        lineCode: 'R1',
+        agencyId: 'rodalies',
+        onTimeMaxMins: 5,
+        arrivalCount: 15,
+        avgDelay: 3.5,
+        maxDelay: 6.0,
+        hourly: makeHourly({
+          8: { sampleCount: 10, avgDelay: 3.5, maxDelay: 6.0, severeLatePct: undefined },
+          9: { sampleCount: 10, avgDelay: 4.0, maxDelay: 7.0, severeLatePct: null },
+          10: { sampleCount: 10, avgDelay: 4.0, maxDelay: 7.0, severeLatePct: 0 },
+          11: { sampleCount: 10, avgDelay: 6.0, maxDelay: 12.0, severeLatePct: 18 },
+          12: { sampleCount: 10, avgDelay: 16.0, maxDelay: 22.0, severeLatePct: 35 }
+        })
+      }];
+      app._heatmapVisibleHours = [8, 9, 10, 11, 12];
+
+      app.openStopHourlyDrilldown(0, 8);
+      assert.ok(!modalContent.innerHTML.includes('undefined%'), `${lang}: undefined severeLatePct never renders undefined%`);
+      assert.match(modalContent.innerHTML, /class="drilldown-kpi-val ok">\s*—\s*<\/strong>/, `${lang}: undefined severeLatePct renders em-dash with ok class`);
+
+      app.openStopHourlyDrilldown(0, 9);
+      assert.match(modalContent.innerHTML, /class="drilldown-kpi-val ok">\s*—\s*<\/strong>/, `${lang}: null severeLatePct renders em-dash with ok class`);
+
+      app.openStopHourlyDrilldown(0, 10);
+      assert.match(modalContent.innerHTML, /class="drilldown-kpi-val ok">\s*0%\s*<\/strong>/, `${lang}: 0 severeLatePct renders 0% with ok class`);
+
+      app.openStopHourlyDrilldown(0, 11);
+      assert.match(modalContent.innerHTML, /class="drilldown-kpi-val warning">\s*18%\s*<\/strong>/, `${lang}: 18 severeLatePct renders 18% with warning class`);
+
+      app.openStopHourlyDrilldown(0, 12);
+      assert.match(modalContent.innerHTML, /class="drilldown-kpi-val severe">\s*35%\s*<\/strong>/, `${lang}: 35 severeLatePct renders 35% with severe class`);
+    }
+    ok('#23: stop heatmap applies per-stop thresholds, scope-aware legends, mixed-scope classification, and guards undefined severeLatePct');
+  }
+
   console.log('🎉 ALL DADES FRONTEND AUDIT TESTS PASSED!');
 })().catch(err => {
   console.error('❌ Test failed:', err);

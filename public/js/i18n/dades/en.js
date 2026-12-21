@@ -1,7 +1,4 @@
-/**
- * Arribo! i18n dictionary: EN (dades).
- * Loaded on demand by public/js/i18n/i18n.js.
- */
+/* Arribo! i18n dictionary: EN (dades). Loaded on demand by public/js/i18n/i18n.js. */
 (function (global) {
   'use strict';
   const dict = {
@@ -416,9 +413,12 @@
     'dades.heatCellTip': "{label} (Click to open detail menu)",
     'dades.heatTitle': "Delay by stop and hour",
     'dades.heatDesc': "Recorded observations, not unique trips or congestion causes. Local time: Europe/Madrid. Values in minutes. * Fewer than 5 samples. <strong>Click any hour slot or stop to open the detail view.</strong>",
-    'dades.heatLegendLow': "Under 3 min",
-    'dades.heatLegendMid': "3–5 min",
-    'dades.heatLegendHigh': "5 min or more",
+    'dades.heatLegendLow': "Up to {onTime} min",
+    'dades.heatLegendMid': ">{onTime}–{severe} min",
+    'dades.heatLegendHigh': "Over {severe} min",
+    'dades.heatLegendMixedLow': "On time (by operator)",
+    'dades.heatLegendMixedMid': "Moderate delay",
+    'dades.heatLegendMixedHigh': "Severe delay",
     'dades.heatLegendEmpty': "— No data",
     'dades.heatCaption': "Average delay by hour (click a slot for details)",
     'dades.heatColStopLine': "Stop / line",
