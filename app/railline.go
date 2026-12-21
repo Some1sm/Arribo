@@ -673,6 +673,21 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 	res.json(O("success", true, "data", out))
 }
 
+const (
+	railStatsCacheTTLMs      = 30 * 1000
+	railStatsCacheMaxEntries = 128
+)
+
+func (s *Server) storeRailStatsCache(key string, data any, at float64) {
+	if s.railStatsCache == nil {
+		s.railStatsCache = newJSMap()
+	}
+	s.railStatsCache.Set(key, &cachedData{data: data, timestamp: at})
+	if s.railStatsCache.Len() > railStatsCacheMaxEntries {
+		s.railStatsCache.DeleteOldest()
+	}
+}
+
 // hRailLine answers the /api/line/:lineId family for a rail line. It
 // returns false when lineId is not a rail line, so the caller continues
 // with Mataró's resolution.
@@ -728,10 +743,17 @@ func (s *Server) hRailLine(q *xreq, res *xres, kind string) bool {
 					stats = st
 				}
 			}
-		} else if data, err := s.historyQuery(reqContext(q), "getRailLineStats", O("agencyId", info.ID, "line", code, "hours", 24.0), 8000); err == nil {
-			stats = data
 		} else {
-			log.Printf("[RailLine] stats query failed for %s:%s: %v", info.ID, code, err)
+			cacheKey := info.ID + ":" + code
+			now := float64(nowMs())
+			if cached, ok := cacheGetFreshTTL(s.railStatsCache, cacheKey, now, railStatsCacheTTLMs); ok {
+				stats = cached
+			} else if data, err := s.singleflightQuery(reqContext(q), "railstats:"+cacheKey, "getRailLineStats", O("agencyId", info.ID, "line", code, "hours", 24.0), 8000); err == nil {
+				s.storeRailStatsCache(cacheKey, data, float64(nowMs()))
+				stats = data
+			} else {
+				log.Printf("[RailLine] stats query failed for %s:%s: %v", info.ID, code, err)
+			}
 		}
 		disp := code
 		for _, r := range op.Lines {

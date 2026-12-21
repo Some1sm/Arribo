@@ -37,35 +37,35 @@ type routeEntry struct {
 var errNext = errors.New("next")
 
 type Server struct {
-	w                 *World
-	reports           *ReportCache
-	bridge            *WorkerBridge
-	registry          *TrackerRegistry
-	router            *TransitRouter
-	fleet             *fleetBroadcaster
-	stopMemTrim       func()
-	trust             []netip.Prefix
-	limiter           *apiLimiter
-	publicDir         string
-	shuttingDown      bool
-	hasBeenReady      bool
-	probeSnap         atomic.Pointer[probeSnapshot]
-	refreshMu         sync.Mutex // guards incidentRefresh and monthlyRefresh
-	incidentCache     *JSMap
-	incidentRefresh   map[string]bool // incident cache keys being recomputed in the background
-	inspectCache      *JSMap          // short-TTL cache for hInspect
-	monthlyCache      *JSMap          // month ("2026-11") -> monthly report (hMonthly)
-	monthlyRefresh    map[string]bool // months being recomputed in the background
-	gpsGapCache       *JSMap
-	operatorCache     *JSMap
-	queryFlights      map[string]*singleflight       // singleflight dedup for cold/expired historyQuery misses
-	csvFlights        map[csvFlightKey]*singleflight // singleflight dedup for concurrent hCsv exports (guarded by w.mu)
-	netVehiclesFlight *netVehiclesFlight             // singleflight dedup for /api/network/vehicles misses (guarded by w.mu)
-	netVehiclesSnap   *netVehiclesSnapshot           // precompressed /api/network/vehicles cache (guarded by w.mu)
-	gtfsHealthCache   *gtfsHealthCacheEntry          // 60s TTL cache for /api/data-health gtfsFeeds (guarded by w.mu)
-	historyQueryFn    func(ctx context.Context, op string, args any, timeoutMs float64) (any, error)
-	sseRoute          *routeEntry
-	routes            []*routeEntry
+	w                             *World
+	reports                       *ReportCache
+	bridge                        *WorkerBridge
+	registry                      *TrackerRegistry
+	router                        *TransitRouter
+	fleet                         *fleetBroadcaster
+	stopMemTrim                   func()
+	trust                         []netip.Prefix
+	limiter                       *apiLimiter
+	publicDir                     string
+	shuttingDown                  bool
+	hasBeenReady                  bool
+	probeSnap                     atomic.Pointer[probeSnapshot]
+	refreshMu                     sync.Mutex // guards incidentRefresh and monthlyRefresh
+	incidentCache                 *JSMap
+	incidentRefresh               map[string]bool // incident cache keys being recomputed in the background
+	inspectCache                  *JSMap          // short-TTL cache for hInspect
+	monthlyCache                  *JSMap          // month ("2026-11") -> monthly report (hMonthly)
+	monthlyRefresh                map[string]bool // months being recomputed in the background
+	gpsGapCache                   *JSMap
+	operatorCache, railStatsCache *JSMap
+	queryFlights                  map[string]*singleflight       // singleflight dedup for cold/expired historyQuery misses
+	csvFlights                    map[csvFlightKey]*singleflight // singleflight dedup for concurrent hCsv exports (guarded by w.mu)
+	netVehiclesFlight             *netVehiclesFlight             // singleflight dedup for /api/network/vehicles misses (guarded by w.mu)
+	netVehiclesSnap               *netVehiclesSnapshot           // precompressed /api/network/vehicles cache (guarded by w.mu)
+	gtfsHealthCache               *gtfsHealthCacheEntry          // 60s TTL cache for /api/data-health gtfsFeeds (guarded by w.mu)
+	historyQueryFn                func(ctx context.Context, op string, args any, timeoutMs float64) (any, error)
+	sseRoute                      *routeEntry
+	routes                        []*routeEntry
 }
 
 type singleflight struct {
