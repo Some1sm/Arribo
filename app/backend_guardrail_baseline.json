@@ -14,7 +14,6 @@
     "app/historydb_incidents.go": 2342,
     "app/historydb_phantom.go": 1690,
     "app/historydb_report.go": 1582,
-    "app/httpguard.go": 1049,
     "app/ingestion.go": 1193,
     "app/jsobj.go": 987,
     "app/lineschedule.go": 1567,

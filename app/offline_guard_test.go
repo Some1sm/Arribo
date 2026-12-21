@@ -51,24 +51,10 @@ func guardTransport(tr *http.Transport) {
 }
 
 func TestMain(m *testing.M) {
-	dialContextGuard = wrapOfflineDialContext
+	setDialContextGuard(wrapOfflineDialContext)
 
 	if dt, ok := http.DefaultTransport.(*http.Transport); ok {
 		guardTransport(dt)
-	}
-	for _, client := range []*http.Client{
-		defaultHTTPClient,
-		rtHTTP,
-		movHTTP,
-		ambVehHTTP,
-		geocodeHTTP,
-	} {
-		if client == nil {
-			continue
-		}
-		if tr, ok := client.Transport.(*http.Transport); ok {
-			guardTransport(tr)
-		}
 	}
 
 	os.Exit(m.Run())
@@ -111,6 +97,9 @@ func TestOfflineDialGuardBlocksNonLoopbackAndAllowsLoopback(t *testing.T) {
 			{"movHTTP", movHTTP, "https://moventis.es/api"},
 			{"ambVehHTTP", ambVehHTTP, "https://example.com/amb"},
 			{"geocodeHTTP", geocodeHTTP, "https://nominatim.openstreetmap.org/search?q=Mataro"},
+			{"gtfsDownloadTransport", &http.Client{Transport: gtfsDownloadTransport, Timeout: 5 * time.Second}, "https://example.com/gtfs.zip"},
+			{"newGTFSDownloadTransport", &http.Client{Transport: newGTFSDownloadTransport(), Timeout: 5 * time.Second}, "https://example.com/gtfs.zip"},
+			{"newRTTransport", &http.Client{Transport: newRTTransport(), Timeout: 5 * time.Second}, "https://example.com/gtfs-rt"},
 			{"newTransport", &http.Client{Transport: newTransport(nil), Timeout: 5 * time.Second}, "https://8.8.8.8/"},
 			{"nodeRequestClient", nodeRequestClient("sirimataro.avanzagrupo.com", "", 5*time.Second), "https://sirimataro.avanzagrupo.com/Siri/SiriWS.asmx"},
 		}
@@ -145,6 +134,8 @@ func TestOfflineDialGuardBlocksNonLoopbackAndAllowsLoopback(t *testing.T) {
 		}{
 			{"http.DefaultClient", http.DefaultClient},
 			{"defaultHTTPClient", defaultHTTPClient},
+			{"gtfsDownloadTransport", &http.Client{Transport: gtfsDownloadTransport, Timeout: 5 * time.Second}},
+			{"newGTFSDownloadTransport", &http.Client{Transport: newGTFSDownloadTransport(), Timeout: 5 * time.Second}},
 			{"newTransport", &http.Client{Transport: newTransport(nil), Timeout: 5 * time.Second}},
 			{"nodeRequestClient", nodeRequestClient("127.0.0.1", "", 5*time.Second)},
 		}

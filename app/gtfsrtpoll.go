@@ -280,10 +280,10 @@ func newSafeDialContextWithDial(dialFn func(context.Context, string, string) (ne
 // TLS 1.2 minimum and private/loopback IP dial blocking on every hop.
 func newRTTransport() *http.Transport {
 	tr := newTransport(nil)
-	tr.DialContext = newSafeDialContext(&net.Dialer{
+	tr.DialContext = guardedDialContext(newSafeDialContext(&net.Dialer{
 		Timeout:   10 * time.Second,
 		KeepAlive: 30 * time.Second,
-	}, nil)
+	}, nil))
 	return tr
 }
 
