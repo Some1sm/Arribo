@@ -5,12 +5,11 @@
 
   const { escHtml, mapT, CANONICAL_BUS_ICON_INNER_SVG, vehicleIconForMode, MAP_POPUP_SVGS, sourceToggleLabels, resolveSourceInfo, sourceNoticeHtml, bindPopupNoticeToggle } = window.TransitMapHelpers;
 
-  const isTimetableGhost = b => Boolean(
-    b && (b.isGhostVehicle || b.isTheoretical ||
-      (b.vehicleId && String(b.vehicleId).startsWith('EST_') && b.positionSource !== 'stop_predictions' && b.positionSource !== 'gps_extrapolated'))
-  );
+  const isTimetableGhost = b => (window.VehicleProvenance?.isTimetableGhost
+    ? window.VehicleProvenance.isTimetableGhost(b)
+    : Boolean(b && (b.isGhostVehicle || b.isTheoretical || (b.vehicleId && String(b.vehicleId).startsWith('EST_') && b.isTheoretical !== false && b.positionSource !== 'stop_predictions' && b.positionSource !== 'gps_extrapolated'))));
 
-  const resolveBusMode = bus => bus.mode || (bus.positionSource === 'gtfsrt' ? 'rail' : (bus.positionSource === 'metro_predictions' ? 'metro' : 'bus'));
+  const resolveBusMode = bus => bus.mode || (bus.positionSource === 'gtfsrt' ? 'rail' : (bus.positionSource === 'metro_predictions' ? 'metro' : (bus.positionSource === 'tram_predictions' ? 'tram' : 'bus')));
 
   function popupMetricTile(title, iconSvg, label, valHtml, valClass = '', extraHtml = '', tileClass = '') {
     return `<div class="map-popup-metric-tile${tileClass ? ` ${tileClass}` : ''}" title="${escHtml(title)}"><div class="map-popup-metric-header">${iconSvg}<span>${label}</span></div><div class="map-popup-metric-val${valClass ? ` ${valClass}` : ''}">${valHtml}</div>${extraHtml}</div>`;
@@ -120,7 +119,7 @@
     const isHeadingWest = bearingAngle > 180 && bearingAngle < 360;
     const iconHtml = isGhost ? '<span aria-hidden="true">⚡</span>' : vehicleIconForMode(resolveBusMode(bus));
     const html = bus.isTerminalLayover ? `<div class="live-bus-marker-wrap ${isSelected ? 'selected' : ''} ${isGhost ? 'ghost-bus' : ''}" aria-hidden="true"><div class="bus-selection-ring" style="${isSelected ? '' : 'display:none;'}"></div><div class="live-bus-pin" style="background: ${isGhost ? 'rgba(15, 23, 42, 0.88)' : 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)'}; color: ${pinInk};"><span class="bus-icon-inner" aria-hidden="true">${isGhost ? '<span aria-hidden="true">⚡</span>' : '<span aria-hidden="true">🅿️</span>'}</span>${isGhost ? '<span class="bus-status-dot ghost"></span>' : ''}</div></div>`
-      : `<div class="live-bus-marker-wrap ${isSelected ? 'selected' : ''} ${isGhost ? 'ghost-bus' : ''} ${(bus.positionSource === 'gtfsrt' || bus.positionSource === 'metro_predictions') ? 'is-train' : ''}" aria-hidden="true"><div class="bus-selection-ring" style="${isSelected ? '' : 'display:none;'}"></div><div class="bus-heading-cone" style="transform: rotate(${bearingAngle}deg);"><div class="bus-heading-arrow"></div></div><div class="live-bus-pin" style="background: ${pinBg}; color: ${pinInk};"><span class="bus-icon-inner" aria-hidden="true" style="transform: scaleX(${isHeadingWest ? -1 : 1});">${iconHtml}</span><span class="bus-status-dot ${isGhost ? 'ghost' : (isEst ? 'estimated' : 'live')}"></span></div></div>`;
+      : `<div class="live-bus-marker-wrap ${isSelected ? 'selected' : ''} ${isGhost ? 'ghost-bus' : ''} ${(bus.positionSource === 'gtfsrt' || bus.positionSource === 'metro_predictions' || bus.positionSource === 'tram_predictions') ? 'is-train' : ''}" aria-hidden="true"><div class="bus-selection-ring" style="${isSelected ? '' : 'display:none;'}"></div><div class="bus-heading-cone" style="transform: rotate(${bearingAngle}deg);"><div class="bus-heading-arrow"></div></div><div class="live-bus-pin" style="background: ${pinBg}; color: ${pinInk};"><span class="bus-icon-inner" aria-hidden="true" style="transform: scaleX(${isHeadingWest ? -1 : 1});">${iconHtml}</span><span class="bus-status-dot ${isGhost ? 'ghost' : (isEst ? 'estimated' : 'live')}"></span></div></div>`;
     return { html, isHeadingWest };
   }
 
@@ -244,9 +243,10 @@
       if (bus && bus.positionSource === 'gtfsrt' && typeof window.buildTrainPopupHtml === 'function') {
         return window.buildTrainPopupHtml(bus, { name: bus.agency, attribution: bus.attribution });
       }
-      const isPredEst = bus && (bus.positionSource === 'stop_predictions' || bus.positionSource === 'gps_extrapolated');
-      const isGhost = Boolean(ctx.isGhost) && !isPredEst;
-      const isEst = Boolean(ctx.isEst);
+      const vp = window.VehicleProvenance;
+      const isNonGhostSrc = vp ? (vp.isPredictionSource(bus) || vp.isGpsSource(bus)) : Boolean(bus && (bus.positionSource === 'stop_predictions' || bus.positionSource === 'gps_extrapolated'));
+      const isGhost = (ctx.isGhost !== undefined ? Boolean(ctx.isGhost) : isTimetableGhost(bus)) && !isNonGhostSrc;
+      const isEst = Boolean(ctx.isEst !== undefined ? ctx.isEst : (vp ? vp.isEstimated(bus) : bus?.isEstimated));
       const isSecDir = Boolean(ctx.isSecDir);
       const busColor = ctx.busColor;
       const snapped = ctx.snapped || { lat: Number(bus.lat), lon: Number(bus.lon) };
@@ -452,7 +452,7 @@
         }
 
         const isGhost = isTimetableGhost(bus);
-        const isEst = Boolean(bus.isEstimated);
+        const isEst = window.VehicleProvenance?.isEstimated ? window.VehicleProvenance.isEstimated(bus) : Boolean(bus.isEstimated);
         const reportedBearing = (bus.bearing !== undefined && bus.bearing !== null && Number.isFinite(Number(bus.bearing))) ? Number(bus.bearing) : null;
         const roadBearing = (snapped.bearing !== undefined && snapped.bearing !== null && Number.isFinite(Number(snapped.bearing))) ? Number(snapped.bearing) : null;
         const bearingAngle = Math.round(reportedBearing !== null ? reportedBearing : (roadBearing !== null ? roadBearing : 0));

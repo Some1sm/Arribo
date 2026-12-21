@@ -19,12 +19,12 @@ const CARRIED_ENTRY_TTL_MS = 150000;
 const SPECIAL_SERVICE_COLOR = '#64748b';
 
 function isGhostBus(bus) {
-  return Boolean(bus && (bus.isGhostVehicle || bus.isTheoretical ||
-    (bus.vehicleId && String(bus.vehicleId).startsWith('EST_'))));
+  if (window.VehicleProvenance?.isTimetableGhost) return window.VehicleProvenance.isTimetableGhost(bus);
+  return Boolean(bus && (bus.isGhostVehicle || bus.isTheoretical || (bus.vehicleId && String(bus.vehicleId).startsWith('EST_') && bus.isTheoretical !== false)));
 }
 
 function isStreamBlindBus(bus) {
-  return isGhostBus(bus) || Boolean(bus && bus.isEstimated);
+  return isGhostBus(bus) || (window.VehicleProvenance?.isEstimated ? window.VehicleProvenance.isEstimated(bus) : Boolean(bus && bus.isEstimated));
 }
 
 function carriedEntryAgeMs(bus) {
@@ -75,10 +75,12 @@ function netPopupOpenLineBtn(esc, lineRef, lineCode) {
 function buildTrainPopupHtml(t, op, lineRef) {
   const lineKey = t.lineCode ? `${t.agencyId}:${t.lineCode}` : '';
   const age = formatAge(Number(t.ageSec));
-  const known = !(t.ageSec === null || t.ageSec === undefined);
-  const badgeCls = !known || t.stale ? 'ghost' : 'live';
+  const trainProv = window.VehicleProvenance?.classifyTrain ? window.VehicleProvenance.classifyTrain(t) : { known: !(t.ageSec === null || t.ageSec === undefined), stale: Boolean(t.stale), estimated: Boolean(t.isEstimated) };
+  const known = trainProv.known;
+  const badgeCls = (!known || trainProv.stale) ? 'ghost' : (trainProv.estimated ? 'estimated' : 'live');
   const badgeText = !known ? netT('trainPopup.posUnknown', null, 'Hora de la posició desconeguda')
-    : (t.stale ? netT('trainPopup.badgeStale', null, 'Posició antiga') : netT('map.popup.statusLive', null, 'En directe'));
+    : (trainProv.stale ? netT('trainPopup.badgeStale', null, 'Posició antiga')
+      : (trainProv.estimated ? netT('map.popup.statusEstimated', null, 'Estimació') : netT('map.popup.statusLive', null, 'En directe')));
   let delayText;
   let delayCls = '';
   let delayNote = '';
@@ -138,19 +140,23 @@ window.buildTrainPopupHtml = buildTrainPopupHtml;
 
 /** A Moventis bus's popup: line, operator, next stop, and position provenance. */
 function buildMoventisPopupHtml(b, feed) {
-  const isLiveGps = Boolean(b.isRealTime && !b.isEstimated);
-  const isGpsExtrap = b.positionSource === 'gps_extrapolated';
+  const vp = window.VehicleProvenance;
+  const isLiveGps = vp?.isLiveGps ? vp.isLiveGps(b) : Boolean(b.isRealTime && !b.isEstimated);
+  const isGpsExtrap = vp?.isExtrapolatedGps ? vp.isExtrapolatedGps(b) : b.positionSource === 'gps_extrapolated';
   const eta = Number(b.nextStopEtaSec);
   const age = Number(b.predictionAgeSec);
   const mins = s => (s < 60 ? netT('movPopup.lessThanMin', null, 'menys d’1 min') : netT('movPopup.minutes', { n: Math.round(s / 60) }, `${Math.round(s / 60)} min`));
   const badgeCls = isLiveGps ? 'live' : 'ghost';
   const badgeLabel = isLiveGps ? netT('movPopup.liveGps', null, 'GPS en temps real') : netT('movPopup.estimated', null, 'Posició estimada');
   const ageLabel = (isLiveGps || isGpsExtrap) ? netT('movPopup.tileGpsAge', null, 'Últim GPS fa') : netT('movPopup.tileAge', null, 'Previsió de fa');
+  const agencyName = typeof b.agency === 'string' ? b.agency.trim() : '';
   const noteText = isLiveGps
     ? netT('movPopup.noteGps', null, "Posició GPS en temps real de l'operador.")
     : (isGpsExtrap
       ? netT('movPopup.noteGpsExtrap', null, "Posició estimada al llarg del recorregut a partir de l'últim GPS real rebut.")
-      : netT('movPopup.note', null, "Posició estimada a partir de les previsions d'arribada que Moventis publica per a cada parada: no és una posició GPS."));
+      : (agencyName
+        ? netT('movPopup.note', { agency: agencyName }, `Posició estimada a partir de les previsions d'arribada que ${agencyName} publica per a cada parada: no és una posició GPS.`)
+        : netT('movPopup.noteGeneric', null, "Posició estimada a partir de les previsions d'arribada que l'operador publica per a cada parada: no és una posició GPS.")));
   const pillBg = (typeof b.color === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(b.color)) ? b.color : '#007a5a';
   const pillInk = window.TransitUtils?.contrastInk ? window.TransitUtils.contrastInk(pillBg, b.textColor) : '#ffffff';
   const lineRef = b.lineRef || (b.agencyId && b.lineCode ? `${b.agencyId}:${b.lineCode}` : '');
@@ -188,7 +194,8 @@ function buildMoventisPopupHtml(b, feed) {
         const stale = Boolean(t.stale);
         const pinBg = stale ? ring : lineColor;
         const pinInk = stale ? neutral : (window.TransitUtils?.contrastInk ? window.TransitUtils.contrastInk(lineColor) : ring);
-        const dotColor = stale ? neutral : (t.isEstimated ? estDot : liveDot);
+        const isEstTrain = window.VehicleProvenance?.isEstimated ? window.VehicleProvenance.isEstimated(t) : Boolean(t.isEstimated);
+        const dotColor = stale ? neutral : (isEstTrain ? estDot : liveDot);
         const op = operators.get(t.agencyId);
         const lineRef = this.trainLineRefs.get(`${t.agencyId}:${t.lineCode}`);
         const existing = this.trainMarkers.get(t.id);
@@ -250,7 +257,7 @@ function buildMoventisPopupHtml(b, feed) {
         if (!b || !b.id || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
         if (!this.isRailLineVisible(b.agencyId, b.lineCode, b.mode || 'bus', b.lineRef || b.lineId)) continue;
         seen.add(b.id);
-        const isLiveGps = Boolean(b.isRealTime && !b.isEstimated);
+        const isLiveGps = window.VehicleProvenance?.isLiveGps ? window.VehicleProvenance.isLiveGps(b) : Boolean(b.isRealTime && !b.isEstimated);
         const pinBg = hex(b.color) || neutral;
         const pinInk = window.TransitUtils?.contrastInk ? window.TransitUtils.contrastInk(pinBg) : ring;
         const dotColor = isLiveGps ? liveDot : estDot;

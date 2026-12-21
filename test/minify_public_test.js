@@ -30,7 +30,7 @@ const SOURCE = path.join(__dirname, '..', 'public');
 const PAGES = ['dades', 'fonts', 'index', 'plan', 'sobre'];
 const SHARED_CHUNKS = ['common', 'feature-map'];
 const FEATURE_MAP_PAGES = new Set(['index', 'plan']);
-const MAX_TOTAL_BUNDLE_BYTES = 900 * 1024;
+const MAX_TOTAL_BUNDLE_BYTES = 920 * 1024;
 const PRESERVED_LOCALES = [
   'js/i18n/common/en.js',
   'js/i18n/common/es.js',
@@ -197,7 +197,7 @@ async function run() {
       (u) => !commonScripts.includes(u) && pageSourceLocal.plan.includes(u)
     );
     assert.equal(commonScripts.length, 11, 'all 5 pages must share 11 common scripts');
-    assert.equal(featureMapScripts.length, 8, 'index and plan must share 8 feature-map scripts');
+    assert.equal(featureMapScripts.length, 9, 'index and plan must share 9 feature-map scripts');
 
     // 1. Verify emitted shared chunks exist, shrink, parse cleanly, and total bundle size < 900 KB
     const bundleCodeByName = {};
@@ -213,7 +213,7 @@ async function run() {
     }
     assert.ok(
       totalBundleBytes < MAX_TOTAL_BUNDLE_BYTES,
-      `total emitted JS bundles must be under 900 KB (got ${totalBundleBytes} bytes)`
+      `total emitted JS bundles must be under 920 KB (got ${totalBundleBytes} bytes)`
     );
 
     const commonRaw = commonScripts
@@ -233,7 +233,7 @@ async function run() {
         assert.ok(!bundleCodeByName[page].includes(marker), `${page}.bundle.js must not duplicate ${marker}`);
       }
     }
-    for (const marker of ['class TransitMap', 'function snapStopToPolyline']) {
+    for (const marker of ['class TransitMap', 'function snapStopToPolyline', 'VehicleProvenance=']) {
       assert.ok(bundleCodeByName['feature-map'].includes(marker), `feature-map.bundle.js must define ${marker}`);
       assert.ok(!bundleCodeByName.common.includes(marker), `common.bundle.js must not duplicate ${marker}`);
       for (const page of PAGES) {

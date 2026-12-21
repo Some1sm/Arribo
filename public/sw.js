@@ -27,6 +27,7 @@ const STATIC_SHELL_ASSETS = [
     'shared/storage',
     'shared/requests',
     'shared/pwa',
+    'shared/vehicle-provenance',
     'features/stops/stopFeatures',
     'features/journeys/journeys',
     'features/journeys/journeyControls',

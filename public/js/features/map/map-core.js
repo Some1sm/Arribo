@@ -151,9 +151,10 @@ class TransitMap {
 
   buildVehicleAriaLabel(bus, ctx = {}) {
     const { mapT } = window.TransitMapHelpers;
-    const isPredEst = bus && (bus.positionSource === 'stop_predictions' || bus.positionSource === 'gps_extrapolated');
-    const isGhost = Boolean(ctx.isGhost) && !isPredEst;
-    const isEst = Boolean(ctx.isEst !== undefined ? ctx.isEst : bus?.isEstimated);
+    const vp = window.VehicleProvenance;
+    const isNonGhostSrc = vp ? (vp.isPredictionSource(bus) || vp.isGpsSource(bus)) : Boolean(bus && (bus.positionSource === 'stop_predictions' || bus.positionSource === 'gps_extrapolated'));
+    const isGhost = (ctx.isGhost !== undefined ? Boolean(ctx.isGhost) : (vp ? vp.isTimetableGhost(bus) : false)) && !isNonGhostSrc;
+    const isEst = Boolean(ctx.isEst !== undefined ? ctx.isEst : (vp ? vp.isEstimated(bus) : bus?.isEstimated));
     const lineBadge = String(bus?.lineCode || bus?.lineId || ctx.lineCode || this.currentLineId || '').trim();
     const busDisplayId = String(bus?.vehicleRef || bus?.vehicleId || '').trim();
 

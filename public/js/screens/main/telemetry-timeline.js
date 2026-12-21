@@ -18,7 +18,9 @@
       if (chipsContainer) {
         chipsContainer.innerHTML = buses.map((b, idx) => {
           const isSelected = String(b.tripId || b.vehicleId) === String(this.selectedVehicleId);
-          const isGhost = Boolean(b.isGhostVehicle || (b.vehicleId && String(b.vehicleId).startsWith('EST_')) || b.isTheoretical);
+          const isGhost = window.VehicleProvenance?.isTimetableGhost
+            ? window.VehicleProvenance.isTimetableGhost(b)
+            : Boolean(b.isGhostVehicle || (b.vehicleId && String(b.vehicleId).startsWith('EST_') && b.isTheoretical !== false) || b.isTheoretical);
           const label = isGhost ? window.TransitUtils.t('veh.chipTimetableOnly', { time: b.departureTime || window.TransitUtils.t('veh.chipTimetable') }) : (b.vehicleId ? `Bus #${b.vehicleId}` : `Bus ${idx + 1}`);
           const isParked = b.isTerminalLayover;
           const chipClass = `telemetry-bus-chip ${isSelected ? 'active' : ''} ${isGhost ? 'ghost-chip' : ''}`;
@@ -77,7 +79,10 @@
     const radarDot = document.getElementById('telemetry-radar-dot');
     const ghostNoticeEl = document.getElementById('telemetry-ghost-notice');
 
-    const isGhostBus = Boolean(b && (b.isGhostVehicle || (b.vehicleId && String(b.vehicleId).startsWith('EST_')) || b.isTheoretical));
+    const vp = window.VehicleProvenance;
+    const isGhostBus = vp?.isTimetableGhost
+      ? vp.isTimetableGhost(b)
+      : Boolean(b && (b.isGhostVehicle || (b.vehicleId && String(b.vehicleId).startsWith('EST_') && b.isTheoretical !== false) || b.isTheoretical));
 
     if (ghostNoticeEl) {
       ghostNoticeEl.style.display = isGhostBus ? 'flex' : 'none';
@@ -103,7 +108,7 @@
     }
 
     const isGhost = isGhostBus;
-    const isEst = Boolean(b.isEstimated);
+    const isEst = vp?.isEstimated ? vp.isEstimated(b) : Boolean(b.isEstimated);
 
     if (coordsEl) coordsEl.textContent = isGhost
       ? window.TransitUtils.t('veh.theoPos', { lat: `${b.lat.toFixed(5)}°`, lon: `${b.lon.toFixed(5)}°` })

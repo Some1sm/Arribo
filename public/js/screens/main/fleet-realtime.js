@@ -90,10 +90,10 @@
 
     const now = Date.now();
     const GHOST_TTL_MS = 150000; // > the 60s REST cadence, a safe staleness backstop
-    const isTheoretical = b => Boolean(
-      b.isGhostVehicle || b.isTheoretical ||
-      (b.vehicleId && String(b.vehicleId).startsWith('EST_'))
-    );
+    const vp = window.VehicleProvenance;
+    const isTheoretical = b => (vp?.isTimetableGhost
+      ? vp.isTimetableGhost(b)
+      : Boolean(b.isGhostVehicle || b.isTheoretical || (b.vehicleId && String(b.vehicleId).startsWith('EST_') && b.isTheoretical !== false)));
     const lastSeenMs = b => {
       const raw = b.lastUpdate || b.lastSeen || b.recordedAt || b.timestamp;
       if (raw === undefined || raw === null || raw === '') return NaN;
@@ -191,8 +191,12 @@
     const buses = (lData && Array.isArray(lData.activeBuses)) ? lData.activeBuses : (this.activeBuses || []);
     let liveFromBuses = 0;
     let estFromBuses = 0;
+    const vp = window.VehicleProvenance;
     for (const b of buses) {
-      if (b.isGhostVehicle || b.isEstimated || (b.vehicleId && String(b.vehicleId).startsWith('EST_'))) {
+      const isNonLive = vp
+        ? (vp.isTimetableGhost(b) || vp.isEstimated(b))
+        : Boolean(b.isGhostVehicle || b.isEstimated || (b.vehicleId && String(b.vehicleId).startsWith('EST_')));
+      if (isNonLive) {
         estFromBuses++;
       } else {
         liveFromBuses++;
@@ -214,7 +218,9 @@
         return;
       } else if (live === 0 && est > 0) {
         const fromPreds = lData?.agencyId === 'moventis' ||
-          (Array.isArray(lData?.activeBuses) && lData.activeBuses.some(b => b?.positionSource === 'stop_predictions' || b?.positionSource === 'gps_extrapolated'));
+          (Array.isArray(buses) && buses.some(b => (vp
+            ? (vp.isPredictionSource(b) || vp.isExtrapolatedGps(b))
+            : (b?.positionSource === 'stop_predictions' || b?.positionSource === 'gps_extrapolated'))));
         if (headerEl) headerEl.innerHTML = window.TransitUtils.t(est === 1 ? 'map.hdrEstOne' : 'map.hdrEstMany', { n: strong(est) });
         if (mapEl) mapEl.innerHTML = this.esc(window.TransitUtils.t(fromPreds ? (est === 1 ? 'map.estPredOne' : 'map.estPredMany') : (est === 1 ? 'map.estOne' : 'map.estMany'), { n: est }));
         return;

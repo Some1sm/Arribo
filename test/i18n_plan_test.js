@@ -1762,6 +1762,7 @@ async function run() {
         fl.STORAGE_FILE,
         fl.REQUESTS_FILE,
         fl.PWA_FILE,
+        fl.VEHICLE_PROVENANCE_FILE,
         fl.STOP_FEATURES_FILE,
         fl.JOURNEYS_FILE,
         fl.JOURNEY_CONTROLS_FILE,

@@ -93,6 +93,7 @@ const MAIN_APP_BOOT_FILE = 'public/js/screens/main/main-boot.js';
 const STORAGE_FILE = 'public/js/shared/storage.js';
 const REQUESTS_FILE = 'public/js/shared/requests.js';
 const PWA_FILE = 'public/js/shared/pwa.js';
+const VEHICLE_PROVENANCE_FILE = 'public/js/shared/vehicle-provenance.js';
 const I18N_ENGINE_FILE = 'public/js/i18n/i18n.js';
 const I18N_NAMESPACES = ['common', 'main', 'dades', 'plan', 'static'];
 const I18N_NAMESPACE_FILE = (ns, lang) => `public/js/i18n/${ns}/${lang}.js`;
@@ -228,10 +229,22 @@ function ensureTransitRequest(target) {
   }
 }
 
+function ensureVehicleProvenance(target) {
+  if (!target || target.__skipVehicleProvenance) return;
+  const hasVp = (target.VehicleProvenance && typeof target.VehicleProvenance === 'object')
+    || (target.window && target.window.VehicleProvenance && typeof target.window.VehicleProvenance === 'object');
+  if (!hasVp) {
+    vm.runInContext(read(VEHICLE_PROVENANCE_FILE), target, { filename: VEHICLE_PROVENANCE_FILE });
+  }
+}
+
 function runFilesInContext(files, ctx) {
   const target = ctx && vm.isContext(ctx) ? ctx : vm.createContext(ctx || {});
   if (files.some(f => f.startsWith('public/js/screens/') || f.startsWith('public/js/features/'))) {
     ensureTransitRequest(target);
+  }
+  if (files.some(f => f.startsWith('public/js/features/map/') || f.startsWith('public/js/screens/main/'))) {
+    ensureVehicleProvenance(target);
   }
   for (const rel of files) {
     vm.runInContext(read(rel), target, { filename: rel });
@@ -293,6 +306,7 @@ module.exports = {
   STORAGE_FILE,
   REQUESTS_FILE,
   PWA_FILE,
+  VEHICLE_PROVENANCE_FILE,
   I18N_ENGINE_FILE,
   I18N_NAMESPACES,
   I18N_NAMESPACE_FILE,

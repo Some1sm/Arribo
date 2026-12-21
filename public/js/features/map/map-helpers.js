@@ -245,23 +245,43 @@ function sourceToggleLabels() {
 }
 
 function resolveSourceInfo(bus, isEst, isGhost) {
-  if (isGhost) return { shortText: '', detailText: '' };
-  if (bus.positionSource === 'stop_predictions') {
+  const vp = typeof window !== 'undefined' ? window.VehicleProvenance : null;
+  const kind = vp?.classify
+    ? vp.classify(bus, { isEst, isGhost })
+    : (isGhost ? 'timetable_ghost'
+      : (bus?.positionSource === 'stop_predictions' ? 'prediction_estimated'
+        : (bus?.positionSource === 'gps_extrapolated' ? 'gps_extrapolated'
+          : (isEst ? 'dead_reckoning'
+            : ((bus?.positionSource === 'operator_gps' || bus?.positionSource === 'sagales_gps_unofficial') ? 'operator_gps' : 'siri_gps')))));
+  if (kind === 'timetable_ghost') return { shortText: '', detailText: '' };
+  if (kind === 'prediction_estimated') {
     return {
       shortText: mapT('map.popup.sourceStopPreds', null, 'Posició estimada (previsions)'),
       detailText: mapT('map.popup.sourceDetailStopPreds', null, "Posició estimada a partir de les previsions d'arribada (ETA) a les parades properes — no és GPS directe.")
     };
   }
-  if (isEst || bus.positionSource === 'gps_extrapolated') {
+  if (kind === 'gps_extrapolated') {
+    return {
+      shortText: mapT('map.popup.sourceGpsExtrap', null, 'GPS extrapolat'),
+      detailText: mapT('map.popup.sourceDetailGpsExtrap', null, "Posició estimada al llarg del recorregut a partir de l'últim GPS real rebut.")
+    };
+  }
+  if (kind === 'dead_reckoning') {
     return {
       shortText: mapT('map.popup.sourceDeadReckoning', null, 'Càlcul per estima (GPS perdut)'),
       detailText: mapT('map.popup.sourceDetailDeadReckoning', null, "Posició estimada al llarg de la ruta a partir de l'últim GPS real rebut (senyal temporalment perdut).")
     };
   }
-  if (bus.positionSource === 'operator_gps') {
+  if (kind === 'operator_gps') {
+    if (vp?.normalizeSource ? vp.normalizeSource(bus) === 'operator_gps' : bus?.positionSource === 'operator_gps') {
+      return {
+        shortText: mapT('map.popup.sourceAmbGps', null, 'GPS en directe (AMB)'),
+        detailText: mapT('map.popup.sourceDetailAmbGps', null, "GPS en temps real rebut del canal de vehicles d'AMB.")
+      };
+    }
     return {
-      shortText: mapT('map.popup.sourceAmbGps', null, 'GPS en directe (AMB)'),
-      detailText: mapT('map.popup.sourceDetailAmbGps', null, "GPS en temps real rebut del canal de vehicles d'AMB.")
+      shortText: mapT('map.popup.sourceOperatorGps', null, 'GPS en directe (operador)'),
+      detailText: mapT('map.popup.sourceDetailOperatorGps', null, "GPS en temps real rebut del canal de vehicles de l'operador.")
     };
   }
   return {
