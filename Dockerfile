@@ -7,6 +7,7 @@ COPY package*.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY scripts/minify_public.js ./scripts/minify_public.js
 COPY scripts/lib/css_bundle.js ./scripts/lib/css_bundle.js
+COPY scripts/lib/html_scripts.js ./scripts/lib/html_scripts.js
 COPY public ./dist/public
 RUN node scripts/minify_public.js dist/public
 
