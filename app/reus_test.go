@@ -878,3 +878,75 @@ func TestReusLiveDeparturesMonotonicCountdown(t *testing.T) {
 		t.Errorf("reusMergeLiveAndGTFSAt at +20s minutesAway = %v, want 0", deps[0].(*Obj).Num("minutesAway"))
 	}
 }
+
+func TestReusBusLineBusRecordsSkipsSharedStopLiveDelay(t *testing.T) {
+	resetReusStateForTest(t)
+	resetLiveDelaysForAgency(t, reusAgencyID)
+	t.Setenv("ARRIBO_REUS", "1")
+
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, madrid)
+	at := func(hh, mm, ss int) time.Time {
+		return time.Date(2026, 12, 16, hh, mm, ss, 0, madrid)
+	}
+
+	registerSyntheticBusTimetable(t, reusAgencyID, []syntheticGTFSTrip{
+		{RouteCode: "L10", DirectionID: 0, Headsign: "Barri Gaudí", StopID: "1", DepartHHMM: "10:10:00"},
+		{RouteCode: "L10", DirectionID: 0, Headsign: "Barri Gaudí", StopID: "2", DepartHHMM: "10:12:00"},
+		{RouteCode: "L10", DirectionID: 1, Headsign: "Montserrat", StopID: "2", DepartHHMM: "10:18:00"},
+		{RouteCode: "L10", DirectionID: 1, Headsign: "Montserrat", StopID: "3", DepartHHMM: "10:15:00"},
+	})
+
+	// Seed stop cache so reusBusLineBusRecords runs completely offline.
+	reusStopCache.mu.Lock()
+	reusStopCache.entries["L10|1"] = reusCacheEntry{at: now, mins: 13, live: true} // +3m vs 10:10 (dir 0 only)
+	reusStopCache.entries["L10|2"] = reusCacheEntry{at: now, mins: 14, live: true} // shared stop (dir 0 & dir 1) -> must be skipped
+	reusStopCache.entries["L10|3"] = reusCacheEntry{at: now, mins: 17, live: true} // +2m vs 10:15 (dir 1 only)
+	reusStopCache.entries["L10|4"] = reusCacheEntry{at: now, mins: 0, live: false}
+	reusStopCache.entries["L10|5"] = reusCacheEntry{at: now, mins: 0, live: false}
+	reusStopCache.mu.Unlock()
+
+	route := rtRoute{Code: "L10", Name: "Montserrat - Barri Gaudí", Color: "#c8102e"}
+	prof := &rtLineProfile{
+		Code: "L10",
+		Directions: []rtLineDirection{
+			{
+				DirectionID: 0,
+				Headsign:    "Barri Gaudí",
+				Stops: []rtLineStop{
+					{ID: "4", Name: "Origen 0", Lat: 41.140, Lon: 1.095},
+					{ID: "1", Name: "Montserrat", Lat: 41.145, Lon: 1.100},
+					{ID: "2", Name: "Oques", Lat: 41.155, Lon: 1.105},
+				},
+			},
+			{
+				DirectionID: 1,
+				Headsign:    "Montserrat",
+				Stops: []rtLineStop{
+					{ID: "5", Name: "Origen 1", Lat: 41.170, Lon: 1.115},
+					{ID: "2", Name: "Oques", Lat: 41.155, Lon: 1.105},
+					{ID: "3", Name: "Barri Gaudí", Lat: 41.165, Lon: 1.110},
+				},
+			},
+		},
+	}
+	op := &rtCatalogOp{
+		AgencyID: reusAgencyID,
+		Lines:    []rtRoute{route},
+		Profiles: map[string]*rtLineProfile{"L10": prof},
+	}
+
+	_ = reusBusLineBusRecords(context.Background(), op, "L10", "both", now)
+
+	samples := snapshotLiveDelaySamples(reusAgencyID)
+	if len(samples) != 2 {
+		t.Fatalf("expected 2 live delay samples (single-dir stops only, skipping shared stop 2), got %d (%+v)", len(samples), samples)
+	}
+	wantDir0 := fmt.Sprintf("L10\x000\x00%d\x001", at(10, 10, 0).Unix())
+	wantDir1 := fmt.Sprintf("L10\x001\x00%d\x003", at(10, 15, 0).Unix())
+	if samples[0].TripKey != wantDir0 || samples[0].DelayMins != 3 {
+		t.Errorf("sample[0] = %+v, want tripKey=%q delay=3", samples[0], wantDir0)
+	}
+	if samples[1].TripKey != wantDir1 || samples[1].DelayMins != 2 {
+		t.Errorf("sample[1] = %+v, want tripKey=%q delay=2", samples[1], wantDir1)
+	}
+}

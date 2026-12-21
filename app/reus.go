@@ -625,9 +625,27 @@ func reusBusLineBusRecords(ctx context.Context, op *rtCatalogOp, code, direction
 	wg.Wait()
 
 	records := reusEstimateLineBusRecords(route, prof, direction, samples, now)
+	stopDirs := make(map[string]map[int]struct{})
 	for di := range prof.Directions {
 		d := &prof.Directions[di]
 		for _, st := range d.Stops {
+			if st.ID == "" {
+				continue
+			}
+			dirs := stopDirs[st.ID]
+			if dirs == nil {
+				dirs = make(map[int]struct{}, 2)
+				stopDirs[st.ID] = dirs
+			}
+			dirs[d.DirectionID] = struct{}{}
+		}
+	}
+	for di := range prof.Directions {
+		d := &prof.Directions[di]
+		for _, st := range d.Stops {
+			if len(stopDirs[st.ID]) != 1 {
+				continue
+			}
 			if s, ok := samples[st.ID]; ok && s.mins >= 0 && s.mins <= 25 {
 				obsAt := s.at
 				if obsAt.IsZero() {
