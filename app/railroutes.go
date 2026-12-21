@@ -134,7 +134,8 @@ func sendPrecompressedJSONWithETag(q *xreq, res *xres, raw, gz []byte, etagRaw, 
 	res.h.Set("Cache-Control", fmt.Sprintf("public, max-age=%d", maxAgeSec))
 	res.setContentType("application/json; charset=utf-8")
 	res.vary("Accept-Encoding")
-	if len(gz) > 0 && strings.Contains(strings.ToLower(q.header("Accept-Encoding")), "gzip") {
+	accept := q.header("Accept-Encoding")
+	if len(gz) > 0 && accept != "" && negotiateEncodingFor(accept, []string{"gzip", "identity"}, []string{"gzip"}) == "gzip" {
 		if etagGz != "" {
 			res.h.Set("ETag", etagGz)
 		}

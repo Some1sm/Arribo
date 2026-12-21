@@ -850,11 +850,12 @@ type encSpec struct {
 
 var reSimpleEncoding = regexp.MustCompile(`^\s*([^\s;]+)\s*(?:;(.*))?$`)
 
-// negotiateEncoding is negotiator 0.6.4's encodings(available, preferred)[0]
-// with compression's SUPPORTED and PREFERRED lists.
+// negotiateEncoding is negotiator 0.6.4's encodings(available, preferred)[0].
 func negotiateEncoding(accept string) string {
-	available := []string{"br", "gzip", "deflate", "identity"}
-	preferred := []string{"br", "gzip"}
+	return negotiateEncodingFor(accept, []string{"br", "gzip", "deflate", "identity"}, []string{"br", "gzip"})
+}
+
+func negotiateEncodingFor(accept string, available, preferred []string) string {
 	var accepts []encSpec
 	hasIdentity := false
 	minQuality := 1.0
@@ -869,10 +870,9 @@ func negotiateEncoding(accept string) string {
 			for _, p := range strings.Split(m[2], ";") {
 				kv := strings.Split(jsTrim(p), "=")
 				if kv[0] == "q" {
+					q = math.NaN()
 					if len(kv) > 1 {
 						q = parseFloatJS(kv[1])
-					} else {
-						q = math.NaN()
 					}
 					break
 				}

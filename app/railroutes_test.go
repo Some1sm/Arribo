@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/andybalholm/brotli"
 )
 
 func resetRailRoutesCaches(t *testing.T) {
@@ -218,6 +220,218 @@ func TestSendPrecompressedJSON(t *testing.T) {
 	if !bytes.Equal(resPlain.body, raw) {
 		t.Fatal("plain gunzipped response body mismatch")
 	}
+}
+
+func TestSendPrecompressedJSONNegotiationAndFlush(t *testing.T) {
+	raw := []byte(`{"success":true,"data":"` + strings.Repeat("x", 1400) + `"}`)
+	gz := gzipBytes(raw)
+	if len(gz) == 0 {
+		t.Fatal("expected gzipBytes to compress >1024B payload")
+	}
+	etagRaw := weakETagBytes(raw)
+	etagGz := weakETagBytes(gz)
+
+	t.Run("qvalue_and_wildcard_negotiation", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			accept   string
+			wantGzip bool
+		}{
+			{"br_and_gzip", "br, gzip", true},
+			{"gzip_q08", "gzip;q=0.8", true},
+			{"wildcard", "*", true},
+			{"uppercase_gzip", "GZIP", true},
+			{"gzip_outranks_identity", "gzip;q=1.0, identity;q=0.5", true},
+			{"gzip_q0", "gzip;q=0", false},
+			{"identity_and_gzip_q0", "identity, gzip;q=0", false},
+			{"identity_outranks_gzip", "identity;q=1.0, gzip;q=0.5", false},
+			{"wildcard_q0", "*;q=0", false},
+			{"gzip_q0_with_wildcard", "gzip;q=0, *", false},
+			{"gzip_q000", "gzip;q=0.000", false},
+			{"absent_header", "", false},
+		}
+		for _, tc := range cases {
+			for _, passRaw := range []bool{true, false} {
+				rawArg := raw
+				mode := "with_raw"
+				if !passRaw {
+					rawArg = nil
+					mode = "gunzip_fallback"
+				}
+				t.Run(tc.name+"/"+mode, func(t *testing.T) {
+					req := httptest.NewRequest(http.MethodGet, "/api/lines", nil)
+					if tc.accept != "" {
+						req.Header.Set("Accept-Encoding", tc.accept)
+					}
+					q := &xreq{r: req, method: http.MethodGet}
+					res := newXres(httptest.NewRecorder(), q)
+					sendPrecompressedJSONWithETag(q, res, rawArg, gz, etagRaw, etagGz, 90)
+
+					if res.status != http.StatusOK {
+						t.Fatalf("status = %d, want 200", res.status)
+					}
+					if got := res.h.Get("Vary"); got != "Accept-Encoding" {
+						t.Fatalf("Vary = %q, want Accept-Encoding", got)
+					}
+					if got := res.h.Get("Cache-Control"); got != "public, max-age=90" {
+						t.Fatalf("Cache-Control = %q, want public, max-age=90", got)
+					}
+					if got := res.h.Get("Content-Type"); got != "application/json; charset=utf-8" {
+						t.Fatalf("Content-Type = %q, want application/json; charset=utf-8", got)
+					}
+					if tc.wantGzip {
+						if got := res.h.Get("Content-Encoding"); got != "gzip" {
+							t.Fatalf("Content-Encoding = %q, want gzip", got)
+						}
+						if got := res.h.Get("ETag"); got != etagGz {
+							t.Fatalf("ETag = %q, want %q", got, etagGz)
+						}
+						if !bytes.Equal(res.body, gz) {
+							t.Fatal("expected precompressed gzip body")
+						}
+					} else {
+						if got := res.h.Get("Content-Encoding"); got != "" {
+							t.Fatalf("Content-Encoding = %q, want empty", got)
+						}
+						if got := res.h.Get("ETag"); got != etagRaw {
+							t.Fatalf("ETag = %q, want %q", got, etagRaw)
+						}
+						if !bytes.Equal(res.body, raw) {
+							t.Fatal("expected uncompressed raw JSON body")
+						}
+						var parsed map[string]any
+						if err := json.Unmarshal(res.body, &parsed); err != nil {
+							t.Fatalf("body is not valid JSON: %v", err)
+						}
+					}
+				})
+			}
+		}
+	})
+
+	t.Run("conditional_if_none_match_304", func(t *testing.T) {
+		// Matching etagGz with gzip accepted -> 304.
+		reqGz := httptest.NewRequest(http.MethodGet, "/api/lines", nil)
+		reqGz.Header.Set("Accept-Encoding", "br, gzip")
+		reqGz.Header.Set("If-None-Match", etagGz)
+		qGz := &xreq{r: reqGz, method: http.MethodGet}
+		resGz := newXres(httptest.NewRecorder(), qGz)
+		sendPrecompressedJSONWithETag(qGz, resGz, nil, gz, etagRaw, etagGz, 90)
+		if resGz.status != http.StatusNotModified {
+			t.Fatalf("gzip 304 status = %d, want 304", resGz.status)
+		}
+
+		// Matching etagRaw with gzip;q=0 -> 304.
+		reqRaw := httptest.NewRequest(http.MethodGet, "/api/lines", nil)
+		reqRaw.Header.Set("Accept-Encoding", "gzip;q=0")
+		reqRaw.Header.Set("If-None-Match", etagRaw)
+		qRaw := &xreq{r: reqRaw, method: http.MethodGet}
+		resRaw := newXres(httptest.NewRecorder(), qRaw)
+		sendPrecompressedJSONWithETag(qRaw, resRaw, nil, gz, etagRaw, etagGz, 90)
+		if resRaw.status != http.StatusNotModified {
+			t.Fatalf("raw 304 status = %d, want 304", resRaw.status)
+		}
+
+		// Stale etagGz with gzip;q=0 -> 200 with etagRaw and raw JSON.
+		reqMismatch := httptest.NewRequest(http.MethodGet, "/api/lines", nil)
+		reqMismatch.Header.Set("Accept-Encoding", "gzip;q=0")
+		reqMismatch.Header.Set("If-None-Match", etagGz)
+		qMismatch := &xreq{r: reqMismatch, method: http.MethodGet}
+		resMismatch := newXres(httptest.NewRecorder(), qMismatch)
+		sendPrecompressedJSONWithETag(qMismatch, resMismatch, nil, gz, etagRaw, etagGz, 90)
+		if resMismatch.status != http.StatusOK {
+			t.Fatalf("mismatched ETag status = %d, want 200", resMismatch.status)
+		}
+		if got := resMismatch.h.Get("ETag"); got != etagRaw {
+			t.Fatalf("ETag = %q, want %q", got, etagRaw)
+		}
+		if !bytes.Equal(resMismatch.body, raw) {
+			t.Fatal("expected raw JSON body on ETag mismatch")
+		}
+	})
+
+	t.Run("request_to_flush_brotli_and_gzip", func(t *testing.T) {
+		// br, gzip;q=0 -> no precompressed gzip; res.flush() compresses with Brotli.
+		recBr := httptest.NewRecorder()
+		reqBr := httptest.NewRequest(http.MethodGet, "/api/network/rail-routes", nil)
+		reqBr.Header.Set("Accept-Encoding", "br, gzip;q=0")
+		qBr := &xreq{r: reqBr, method: http.MethodGet}
+		resBr := newXres(recBr, qBr)
+		resBr.compress = true
+		sendPrecompressedJSONWithETag(qBr, resBr, nil, gz, etagRaw, etagGz, 60)
+		if err := resBr.flush(); err != nil {
+			t.Fatalf("flush(br, gzip;q=0): %v", err)
+		}
+		if recBr.Code != http.StatusOK {
+			t.Fatalf("br status = %d, want 200", recBr.Code)
+		}
+		if got := recBr.Header().Get("Content-Encoding"); got != "br" {
+			t.Fatalf("Content-Encoding = %q, want br", got)
+		}
+		if got := recBr.Header().Get("ETag"); got != etagRaw {
+			t.Fatalf("ETag = %q, want %q", got, etagRaw)
+		}
+		if got := recBr.Header().Get("Vary"); got != "Accept-Encoding" {
+			t.Fatalf("Vary = %q, want Accept-Encoding", got)
+		}
+		decompressed, err := io.ReadAll(brotli.NewReader(bytes.NewReader(recBr.Body.Bytes())))
+		if err != nil {
+			t.Fatalf("brotli decompress: %v", err)
+		}
+		if !bytes.Equal(decompressed, raw) {
+			t.Fatal("brotli-decompressed payload mismatch")
+		}
+
+		// br, gzip -> precompressed gzip bytes served directly without recompression.
+		recGz := httptest.NewRecorder()
+		reqGz := httptest.NewRequest(http.MethodGet, "/api/network/rail-routes", nil)
+		reqGz.Header.Set("Accept-Encoding", "br, gzip")
+		qGz := &xreq{r: reqGz, method: http.MethodGet}
+		resGz := newXres(recGz, qGz)
+		resGz.compress = true
+		sendPrecompressedJSONWithETag(qGz, resGz, nil, gz, etagRaw, etagGz, 60)
+		if err := resGz.flush(); err != nil {
+			t.Fatalf("flush(br, gzip): %v", err)
+		}
+		if recGz.Code != http.StatusOK {
+			t.Fatalf("gzip status = %d, want 200", recGz.Code)
+		}
+		if got := recGz.Header().Get("Content-Encoding"); got != "gzip" {
+			t.Fatalf("Content-Encoding = %q, want gzip", got)
+		}
+		if got := recGz.Header().Get("ETag"); got != etagGz {
+			t.Fatalf("ETag = %q, want %q", got, etagGz)
+		}
+		if !bytes.Equal(recGz.Body.Bytes(), gz) {
+			t.Fatal("expected exact precompressed gzip bytes after flush")
+		}
+
+		// gzip;q=0 and identity;q=1.0, gzip;q=0.5 -> uncompressed JSON after flush.
+		for _, accept := range []string{"gzip;q=0", "identity, gzip;q=0", "identity;q=1.0, gzip;q=0.5", "*;q=0"} {
+			recPlain := httptest.NewRecorder()
+			reqPlain := httptest.NewRequest(http.MethodGet, "/api/network/vehicles", nil)
+			reqPlain.Header.Set("Accept-Encoding", accept)
+			qPlain := &xreq{r: reqPlain, method: http.MethodGet}
+			resPlain := newXres(recPlain, qPlain)
+			resPlain.compress = true
+			sendPrecompressedJSONWithETag(qPlain, resPlain, nil, gz, etagRaw, etagGz, 60)
+			if err := resPlain.flush(); err != nil {
+				t.Fatalf("flush(%q): %v", accept, err)
+			}
+			if recPlain.Code != http.StatusOK {
+				t.Fatalf("%q status = %d, want 200", accept, recPlain.Code)
+			}
+			if got := recPlain.Header().Get("Content-Encoding"); got != "" {
+				t.Fatalf("%q Content-Encoding = %q, want empty", accept, got)
+			}
+			if got := recPlain.Header().Get("ETag"); got != etagRaw {
+				t.Fatalf("%q ETag = %q, want %q", accept, got, etagRaw)
+			}
+			if !bytes.Equal(recPlain.Body.Bytes(), raw) {
+				t.Fatalf("%q body mismatch after flush", accept)
+			}
+		}
+	})
 }
 
 func TestGunzipBytesInvalidAndTruncated(t *testing.T) {

@@ -769,6 +769,35 @@ func TestExpressNegotiateEncodingCompressionAndFlush(t *testing.T) {
 		}
 	})
 
+	t.Run("negotiateEncodingFor_precompressed_gzip", func(t *testing.T) {
+		available := []string{"gzip", "identity"}
+		preferred := []string{"gzip"}
+		cases := []struct {
+			accept string
+			want   string
+		}{
+			{"br, gzip", "gzip"},
+			{"gzip;q=0.8", "gzip"},
+			{"*", "gzip"},
+			{"GZIP", "gzip"},
+			{"gzip;q=1.0, identity;q=0.5", "gzip"},
+			{"gzip;q=0", "identity"},
+			{"identity, gzip;q=0", "identity"},
+			{"identity;q=1.0, gzip;q=0.5", "identity"},
+			{"br, gzip;q=0", "identity"},
+			{"gzip;q=0, *", "identity"},
+			{"gzip;q=0.000", "identity"},
+			{"gzip;q", "identity"},
+			{"*;q=0", ""},
+			{"", "identity"},
+		}
+		for _, tc := range cases {
+			if got := negotiateEncodingFor(tc.accept, available, preferred); got != tc.want {
+				t.Fatalf("negotiateEncodingFor(%q, gzip/identity) = %q, want %q", tc.accept, got, tc.want)
+			}
+		}
+	})
+
 	largeBody := bytes.Repeat([]byte("arribo-compressible-payload-"), 64) // > 1024 bytes
 
 	t.Run("compressionMethod_guards", func(t *testing.T) {
