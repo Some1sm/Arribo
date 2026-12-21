@@ -1133,13 +1133,47 @@ function jsonRes(payload, { ok: isOk = true, status = 200, headers = {} } = {}) 
     assert.ok(termContainer.innerHTML.includes('>—<'), 'no-data scorecard renders em-dash grade');
     assert.ok(!termContainer.innerHTML.includes('btn-termometre-share') && !termContainer.innerHTML.includes('btn-termometre-download'), 'no-data scorecard withholds share and download buttons');
 
-    // 4d. Error response renders termGenError
+    // 4d. Error response renders role="alert" with termGenError + working retry button
+    let termRetryClick = null;
+    termContainer.querySelector = sel => (sel === '[data-observatori-retry]'
+      ? { addEventListener(type, fn) { if (type === 'click') termRetryClick = fn; } }
+      : null);
     const tErr = app.loadTermometre(168, true);
     pendingTerm[2].resolve({ ok: true, json: async () => ({ success: false }) });
     await tErr;
+    assert.ok(termContainer.innerHTML.includes('role="alert"'), 'failed Termometre response renders role="alert"');
     assert.ok(termContainer.innerHTML.includes('dades.termGenError'), 'failed Termometre response renders termGenError');
+    assert.equal(typeof termRetryClick, 'function', 'failed Termometre renders retry button');
 
-    ok('Termometre scorecard (populated grades, share/SVG download, honest no-data state, cache & race guard) verified');
+    // Timeout rejection maps to common.errTimeout without leaking raw err.message, and retry replays 168h
+    const tTimeout = app.loadTermometre(168, true);
+    const timeoutErr = new Error('timed out raw');
+    timeoutErr.name = 'TimeoutError';
+    pendingTerm[3].reject(timeoutErr);
+    await tTimeout;
+    assert.ok(termContainer.innerHTML.includes('common.errTimeout'), 'Termometre TimeoutError maps to common.errTimeout');
+    assert.ok(!termContainer.innerHTML.includes('timed out raw'), 'Termometre never leaks raw err.message');
+
+    termRetryClick();
+    assert.equal(pendingTerm.length, 5, 'Termometre retry triggers fresh request');
+    assert.equal(pendingTerm[4].url, '/api/analytics/termometre?hours=168', 'Termometre retry replays last hours parameter');
+    pendingTerm[4].resolve({
+      ok: true,
+      json: async () => ({
+        success: true,
+        grade: 'A',
+        onTimePct: 92,
+        totalTripsAnalyzed: 120,
+        timeframeHours: 168,
+        champion: { lineCode: 'L1', avgDelayMins: 0.4 },
+        worstStop: { stopName: 'Stop Central', lineCode: 'L1', avgDelayMins: 2.1 }
+      })
+    });
+    await flushMicrotasks(6);
+    assert.ok(!termContainer.innerHTML.includes('role="alert"'), 'Termometre retry recovers scorecard');
+    termContainer.querySelector = () => null;
+
+    ok('Termometre scorecard (populated grades, share/SVG download, honest no-data state, error recovery, cache & race guard) verified');
   }
 
   // ── 5. Monthly report & clipboard exports: loadMonthlyReport, renderMonthlyReport, copy* ──
@@ -1445,6 +1479,63 @@ function jsonRes(payload, { ok: isOk = true, status = 200, headers = {} } = {}) 
     assert.equal(app.isIncidentDrilldownOpen(panelEl), false, 'Escape closes open non-modal drilldown when no modal is open');
 
     ok('Incident drilldown visibility, trigger focus return, language re-render focus preservation, Escape guard, and request cancellation verified');
+  }
+
+  // ── 7. Scope switch bus-only tab preservation, inline notice, and return-to-bus restore ──
+  {
+    const env = createObservatoriEnv({
+      fetchImpl: async () => ({ ok: true, json: async () => ({ success: true, report: { hours: 24, summary: {}, rankingMostDelayed: [], allStopDelays: [] }, operators: [] }) })
+    });
+    const scopeNotice = env.register('dades-scope-notice', { hidden: true });
+    const { app, documentObj: document } = env;
+    app.loadActiveTab = () => {};
+    app.loadJournalismReport = () => {};
+    app.loadTermometre = () => {};
+    app.loadMonthlyReport = () => {};
+    app.openDelayIncidentsView = () => {};
+    app.renderJournalismReport = () => {};
+    app.loadOperators = () => {};
+    app.renderSignalLoss = () => {};
+    app.updateUrl = () => {};
+
+    for (const tab of ['termometre', 'incidents', 'monthly']) {
+      document.body.dataset.dadesScope = 'bus';
+      app.setView(tab);
+      assert.equal(app.currentView, tab, `enters bus-only tab ${tab}`);
+      assert.equal(scopeNotice.hidden, true, `notice hidden on bus scope for ${tab}`);
+
+      // Switch to rail -> falls back to overview, saves tab, shows notice
+      document.body.dataset.dadesScope = 'rail';
+      app.onScopeChange('rail');
+      assert.equal(app.currentView, 'overview', `${tab} falls back to overview on rail scope`);
+      assert.equal(app._savedBusOnlyTab, tab, `saves ${tab} before switching to overview`);
+      assert.equal(scopeNotice.hidden, false, `shows scope notice when leaving ${tab}`);
+      assert.ok(scopeNotice.innerHTML.includes('common.scopeBusOnlyNotice'), 'notice uses localized scopeBusOnlyNotice');
+      assert.ok(scopeNotice.innerHTML.includes('data-scope-return-bus'), 'notice includes quick return-to-bus button');
+      assert.ok(scopeNotice.innerHTML.includes('data-scope-notice-dismiss'), 'notice includes dismiss button');
+
+      // Return to bus without manually picking another tab -> restores saved tab and clears notice
+      document.body.dataset.dadesScope = 'bus';
+      app.onScopeChange('bus');
+      assert.equal(app.currentView, tab, `returning to bus restores ${tab}`);
+      assert.equal(app._savedBusOnlyTab, null, 'clears _savedBusOnlyTab after restore');
+      assert.equal(scopeNotice.hidden, true, 'hides notice after returning to bus');
+    }
+
+    // Picking another view manually while in rail clears saved tab and notice so returning to bus stays on that view
+    document.body.dataset.dadesScope = 'bus';
+    app.setView('incidents');
+    document.body.dataset.dadesScope = 'rail';
+    app.onScopeChange('rail');
+    assert.equal(app._savedBusOnlyTab, 'incidents');
+    app.setView('rankings');
+    assert.equal(app._savedBusOnlyTab, null, 'manual setView clears _savedBusOnlyTab');
+    assert.equal(scopeNotice.hidden, true, 'manual setView dismisses scope notice');
+    document.body.dataset.dadesScope = 'bus';
+    app.onScopeChange('bus');
+    assert.equal(app.currentView, 'rankings', 'returning to bus respects manually chosen view');
+
+    ok('Scope switch saves/restores Mataró-only tabs (termometre, incidents, monthly), renders notice, and clears on manual view change');
   }
 
   console.log('🎉 ALL OBSERVATORI DRILLDOWN STATE TESTS PASSED!');

@@ -332,14 +332,55 @@ async function runTests() {
     assert.match(summary.innerHTML, /L2/, 'empty-sample summary mentions line');
     assert.match(summary.innerHTML, /Plaça Sud/, 'empty-sample summary mentions stop');
 
-    // 2b. Rejected fetch renders escaped error via dades.invError
+    // 2b. Rejected fetch renders localized role="alert" error with retry replay (never raw err.message)
+    let retryBtnListener = null;
+    const fakeRetryBtn = {
+      addEventListener(type, fn) {
+        if (type === 'click') retryBtnListener = fn;
+      }
+    };
+    content.querySelector = sel => (sel === '[data-observatori-retry]' ? fakeRetryBtn : null);
+
     nextHandler = async () => {
       throw new Error('Falla <script>"x"</script>');
     };
-    await app.openIncidentDrilldown('L3', 'Estació Nord', 0, '');
-    assert.match(content.innerHTML, /u-text-danger/, 'renders danger span on rejected fetch');
-    assert.match(content.innerHTML, /&lt;script&gt;&quot;x&quot;&lt;\/script&gt;/, 'escapes error message');
+    await app.openIncidentDrilldown('L3', 'Estació Nord', 1760530999000, 'BUS-303');
+    assert.match(content.innerHTML, /role="alert"/, 'renders role="alert" on rejected fetch');
+    assert.match(content.innerHTML, /u-text-danger/, 'renders danger styling on rejected fetch');
+    assert.match(content.innerHTML, /common\.errNetwork/, 'maps network failure to localized key');
     assert.ok(!content.innerHTML.includes('<script>'), 'no raw script tag in rejected fetch error');
+    assert.ok(!content.innerHTML.includes('Falla'), 'never leaks raw err.message into UI');
+    assert.equal(typeof retryBtnListener, 'function', 'binds click handler on retry button');
+
+    // TimeoutError maps to common.errTimeout and HTTP 503 maps to common.errHttp
+    nextHandler = async () => {
+      const err = new Error('The operation timed out');
+      err.name = 'TimeoutError';
+      throw err;
+    };
+    await app.openIncidentDrilldown('L3', 'Estació Nord', 1760530999000, 'BUS-303');
+    assert.match(content.innerHTML, /common\.errTimeout/, 'maps TimeoutError to localized timeout key');
+    assert.ok(!content.innerHTML.includes('The operation timed out'), 'never leaks raw TimeoutError message');
+
+    // Clicking retry replays the exact last request parameters (line, stop, at, vehicle)
+    const reqsBeforeRetry = requests.length;
+    nextHandler = async () => ({
+      ok: true,
+      json: async () => ({
+        found: true,
+        stopName: 'Estació Nord',
+        episode: { verdict: 'corroborated', distinctVehicles: ['BUS-303'], peakDelayMins: 9, run: makeBaseRun() }
+      })
+    });
+    retryBtnListener();
+    await new Promise(r => setImmediate(r));
+    assert.equal(requests.length, reqsBeforeRetry + 1, 'retry button issues a fresh inspect request');
+    assert.match(requests[reqsBeforeRetry].url, /line=L3/, 'retry replays line param');
+    assert.match(requests[reqsBeforeRetry].url, /stop=Estaci/, 'retry replays stop param');
+    assert.match(requests[reqsBeforeRetry].url, /at=1760530999000/, 'retry replays at param');
+    assert.match(requests[reqsBeforeRetry].url, /vehicle=BUS-303/, 'retry replays vehicle param');
+    assert.equal(app._lastIncidentInspect?.stopName, 'Estació Nord', 'retry recovers drilldown content');
+    content.querySelector = () => null;
 
     // 2c. AbortError is suppressed cleanly without overwriting content
     content.innerHTML = 'KEEP-ME';
@@ -540,7 +581,7 @@ async function runTests() {
       }
     }, 'L8', 'Carrer Est', false);
 
-    assert.match(content.innerHTML, /Viatge reassignat pel SAE/, 'tripRelink headline title');
+    assert.match(content.innerHTML, /Viatge reassignat per l&#39;operador/, 'tripRelink headline title');
     assert.match(content.innerHTML, /Carrer Est/, 'tripRelink headline stop name');
     assert.match(summary.innerHTML, /no va enviar l&#39;identificador del bus/, 'busCell no-ID danger label');
     assert.match(summary.innerHTML, /Cap posició guardada/, 'gpsCell none warning label');

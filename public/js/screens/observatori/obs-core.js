@@ -235,17 +235,13 @@ class ObservatoriApp {
     });
   }
 
-  setView(view) {
+  setView(view, opts = {}) {
+    if (!opts?.keepSavedBusTab) { this._savedBusOnlyTab = null; this._clearScopeNotice?.(); }
     if (view !== 'incidents') {
-      if (this._incidentRetryTimer) {
-        clearTimeout(this._incidentRetryTimer);
-        this._incidentRetryTimer = null;
-      }
+      if (this._incidentRetryTimer) { clearTimeout(this._incidentRetryTimer); this._incidentRetryTimer = null; }
       this._incidentReq?.cancel();
     }
-    if (view !== 'monthly') {
-      this._monthlyReq?.cancel();
-    }
+    if (view !== 'monthly') this._monthlyReq?.cancel();
     this.currentView = view;
     this.announceTabChange(view);
     if (view === 'termometre' || view === 'incidents' || view === 'monthly') {
@@ -305,10 +301,7 @@ class ObservatoriApp {
       this.updateUrl();
     }
     // Non-Mataró scopes don't have Mataró-only reports (Termòmetre, Incidents, Monthly).
-    if (document.body.dataset.dadesScope !== 'bus' && document.body.dataset.dadesScope && this.currentTab !== 'journalism') {
-      this.setView('overview');
-      return;
-    }
+    if (this._handleBusOnlyScopeTab?.(document.body.dataset.dadesScope)) return;
     // Sync the GPS/signal-loss section with the active network scope.
     this.syncGpsGapScope();
     // Any scope change re-renders the report: under "Tot" it lists the trains beside Mataró.
@@ -421,6 +414,7 @@ class ObservatoriApp {
         if (idx >= 0) this.selectGpsGapCell(idx);
       }
     }
+    if (this._scopeNoticeTab) this._renderScopeNotice?.(this._scopeNoticeTab);
     if (this.currentTab === 'journalism') {
       if (this.currentReport) {
         const modalState = this._activeModal ? { ...this._activeModal } : null;
@@ -435,10 +429,14 @@ class ObservatoriApp {
       } else if (this._journalismStatus) {
         const contentContainer = document.getElementById('journalism-content-container');
         if (this._journalismStatus.type === 'empty') this._setStatusMessage(contentContainer, this.t('dades.noReportData'));
-        else if (this._journalismStatus.type === 'error') this._setStatusMessage(contentContainer, this.t('dades.reportLoadError', { err: this._journalismStatus.err }), true);
+        else if (this._journalismStatus.type === 'error') {
+          const retryHours = this._journalismStatus.hours || this.currentHours;
+          this.renderObservatoriError(contentContainer, this.t('dades.reportLoadError', { err: this._formatObservatoriError(this._journalismStatus.err) }), { onRetry: () => this.loadJournalismReport(retryHours, true) });
+        }
       }
     } else if (this.currentTab === 'termometre') {
       if (this.termometreData) this.renderTermometreScorecard(this.termometreData);
+      else if (this._termometreError) this._renderTermometreError?.(document.getElementById('journalism-termometre-container'), this._termometreError);
     } else if (this.currentTab === 'incidents') {
       if (this.lastIncidentData) this._rerenderIncidentsOnLangChange();
     } else if (this.currentTab === 'monthly') {

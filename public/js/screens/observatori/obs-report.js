@@ -73,6 +73,9 @@
         this.networkReport = net.status === 'fulfilled' && net.value?.success === true ? net.value : null;
         this.moventisData = mov.status === 'fulfilled' ? mov.value : null;
 
+        if (res.status === 'rejected') {
+          throw res.reason;
+        }
         const journalismOk = res.status === 'fulfilled' && res.value?.success === true;
         const journalismData = journalismOk ? (res.value.report || res.value) : null;
 
@@ -95,10 +98,13 @@
         }
       } catch (err) {
         if (err?.name === 'AbortError' || reqSeq !== this._reportSeq) return;
-        this._journalismStatus = { type: 'error', err: err.message };
+        this._journalismStatus = { type: 'error', err, hours };
         this._renderedJournalism = null;
         this.clearOperatorComparison();
-        this._setStatusMessage(contentContainer, this.t('dades.reportLoadError', { err: err.message }), true);
+        const errDetail = this._formatObservatoriError(err);
+        this.renderObservatoriError(contentContainer, this.t('dades.reportLoadError', { err: errDetail }), {
+          onRetry: () => this.loadJournalismReport(hours, true)
+        });
       } finally {
         if (reqSeq === this._reportSeq && contentContainer) {
           contentContainer.setAttribute('aria-busy', 'false');

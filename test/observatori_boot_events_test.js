@@ -674,7 +674,7 @@ async function runTests() {
     assert.equal(app._currentIncidentMode, 'investigation');
     assert.equal(calls.filter(c => c.name === 'renderDelayIncidentsView').length, 1);
 
-    // 4i. data-locate-stop (with stopId and fallback to stopName)
+    // 4i. data-locate-stop (Mataró bus lines get #l<digits>, rail/interurban lines omit #l)
     const locateWithId = makeNode({
       tag: 'button',
       dataset: { locateStop: 'Plaça Sud', locateStopId: 'S-42', locateLine: 'L3' },
@@ -690,6 +690,35 @@ async function runTests() {
     });
     mainContainer.dispatchEvent(clickEvent(locateFallback));
     assert.equal(locationObj.href, '/?line=L1&stop=Estaci%C3%B3%20Nord#l1');
+
+    for (const [lineCode, stopVal, expectedHref] of [
+      ['R1', 'Mataró', '/?line=R1&stop=Matar%C3%B3'],
+      ['renfe_rodalies:R1', '79600', '/?line=renfe_rodalies%3AR1&stop=79600'],
+      ['C10', 'Estació', '/?line=C10&stop=Estaci%C3%B3'],
+      ['S1', 'Pl. Catalunya', '/?line=S1&stop=Pl.%20Catalunya']
+    ]) {
+      const btn = makeNode({
+        tag: 'button',
+        dataset: { locateStop: stopVal, locateLine: lineCode },
+        parent: mainContainer
+      });
+      mainContainer.dispatchEvent(clickEvent(btn));
+      assert.equal(locationObj.href, expectedHref, `non-Mataró line ${lineCode} omits #l hash`);
+    }
+
+    // 4i2. Scope notice buttons ([data-scope-return-bus] and [data-scope-notice-dismiss])
+    const prevDispatched = dispatchedDocEvents.length;
+    const returnBusBtn = makeNode({ tag: 'button', attrs: { 'data-scope-return-bus': '' }, parent: mainContainer });
+    mainContainer.dispatchEvent(clickEvent(returnBusBtn));
+    assert.equal(dispatchedDocEvents.length, prevDispatched + 1, 'return-to-bus dispatches arribo:set-scope');
+    assert.equal(dispatchedDocEvents[prevDispatched].type, 'arribo:set-scope');
+    assert.equal(dispatchedDocEvents[prevDispatched].detail?.scope, 'mataro');
+
+    let clearedNotice = 0;
+    app._clearScopeNotice = () => { clearedNotice++; };
+    const dismissNoticeBtn = makeNode({ tag: 'button', attrs: { 'data-scope-notice-dismiss': '' }, parent: mainContainer });
+    mainContainer.dispatchEvent(clickEvent(dismissNoticeBtn));
+    assert.equal(clearedNotice, 1, 'dismiss button calls _clearScopeNotice');
 
     // 4j. data-investigate-stop
     calls.length = 0;

@@ -204,7 +204,14 @@
     'footer.sourcesCount': "Fonts de dades ({n} operadors)",
     'timeline.dir1': "Sentit 1",
     'timeline.dir2': "Sentit 2",
-    'trainPopup.noDelay': "Sense dada de retard"
+    'trainPopup.noDelay': "Sense dada de retard",
+    'common.errTimeout': "La petició ha superat el temps d'espera. Torna-ho a provar d'aquí a uns segons.",
+    'common.errNetwork': "No s'ha pogut connectar amb el servidor.",
+    'common.errHttp': "Error del servidor (HTTP {status}).",
+    'common.errUnavailable': "Servei no disponible temporalment.",
+    'common.scopeBusOnlyNotice': "{tab} només està disponible per a Mataró Bus. S'ha mostrat el resum general.",
+    'common.scopeReturnBus': "Torna a Mataró Bus",
+    'common.scopeDismissNotice': "Amaga aquest avís"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('ca', dict);

@@ -112,6 +112,18 @@
       // Event delegation for table sorting and pagination
       const mainContainer = document.querySelector('.observatori-page-container');
       mainContainer?.addEventListener('click', (e) => {
+        // Scope notice: return to Mataró Bus or dismiss
+        if (e.target.closest('[data-scope-return-bus]')) {
+          e.preventDefault();
+          document.dispatchEvent(new CustomEvent('arribo:set-scope', { detail: { scope: 'mataro' } }));
+          return;
+        }
+        if (e.target.closest('[data-scope-notice-dismiss]')) {
+          e.preventDefault();
+          this._clearScopeNotice?.();
+          return;
+        }
+
         // Jump to an operator's scope from Comparison table, Health Strip, or Scorecard
         const jumpScopeEl = e.target.closest('[data-jump-scope]');
         if (jumpScopeEl) {
@@ -234,9 +246,8 @@
           const stopName = locateBtn.dataset.locateStop;
           const stopId = locateBtn.dataset.locateStopId;
           const lineCode = locateBtn.dataset.locateLine;
-          const cleanLine = String(lineCode || '').toLowerCase().replace(/^l/, '');
           const targetStop = stopId || stopName;
-          window.location.href = `/?line=${encodeURIComponent(lineCode)}&stop=${encodeURIComponent(targetStop)}#l${cleanLine}`;
+          window.location.href = this.buildLocateStopUrl(lineCode, targetStop);
           return;
         }
 
@@ -405,6 +416,13 @@
           this._handleTablistKeydown(e);
         }
       });
+    },
+
+    buildLocateStopUrl(lineCode, targetStop) {
+      const rawLine = String(lineCode || '').trim();
+      const base = `/?line=${encodeURIComponent(rawLine)}&stop=${encodeURIComponent(String(targetStop || ''))}`;
+      const mataroMatch = /^L?(\d+)$/i.exec(rawLine);
+      return mataroMatch ? `${base}#l${mataroMatch[1]}` : base;
     },
 
     isIncidentDrilldownOpen(panel = document.getElementById('incident-drilldown-panel')) {

@@ -653,6 +653,79 @@ function attachRenderSpies(app) {
     ok('TTL expiry, 30-entry eviction, in-flight abort + aria-busy clear, and 60s Moventis cache sync all pass');
   }
 
+  // ── 7. Journalism report error recovery: HTTP 500, network failure, TimeoutError & retry ──
+  {
+    const calls = [];
+    let mode = 'http500';
+    const fetchImpl = makeDefaultFetch(calls, {
+      handler(u) {
+        if (!u.startsWith('/api/analytics/journalism')) return undefined;
+        if (mode === 'http500') {
+          return Promise.resolve({ ok: false, status: 500, json: async () => ({ error: 'boom' }) });
+        }
+        if (mode === 'network') {
+          return Promise.reject(new TypeError('Failed to fetch'));
+        }
+        if (mode === 'timeout') {
+          const err = new Error('Request timed out after 10000ms');
+          err.name = 'TimeoutError';
+          return Promise.reject(err);
+        }
+        return undefined;
+      }
+    });
+
+    const env = createObservatoriEnv({ fetchImpl });
+    env.i18nObj.t = (k, p) => (p && p.err ? `${k}:${p.err}` : (p && p.status ? `${k}:${p.status}` : k));
+    const container = env.elements.get('journalism-content-container');
+    let retryClick = null;
+    container.querySelector = sel => (sel === '[data-observatori-retry]'
+      ? { addEventListener(type, fn) { if (type === 'click') retryClick = fn; } }
+      : null);
+
+    const app = new env.sandbox.__ObservatoriApp();
+    await flushMicrotasks();
+
+    // HTTP 500 renders role="alert" + localized HTTP error (never noReportData or raw "HTTP 500")
+    assert.match(container.innerHTML, /role="alert"/, 'HTTP 500 renders role="alert"');
+    assert.ok(!container.innerHTML.includes('dades.noReportData'), 'HTTP 500 does not fall back to noReportData');
+    assert.match(container.innerHTML, /common\.errHttp/, 'HTTP 500 uses localized common.errHttp');
+    assert.equal(typeof retryClick, 'function', 'HTTP 500 wires retry button');
+
+    // Network failure renders common.errNetwork without leaking "Failed to fetch"
+    mode = 'network';
+    await app.loadJournalismReport(24, true);
+    assert.match(container.innerHTML, /role="alert"/, 'network error renders role="alert"');
+    assert.ok(!container.innerHTML.includes('Failed to fetch'), 'network error does not leak raw TypeError message');
+    assert.match(container.innerHTML, /common\.errNetwork/, 'network error uses localized common.errNetwork');
+
+    // TimeoutError renders common.errTimeout without leaking raw message
+    mode = 'timeout';
+    await app.loadJournalismReport(168, true);
+    assert.match(container.innerHTML, /role="alert"/, 'TimeoutError renders role="alert"');
+    assert.ok(!container.innerHTML.includes('10000ms'), 'TimeoutError does not leak raw Error message');
+    assert.match(container.innerHTML, /common\.errTimeout/, 'TimeoutError uses localized common.errTimeout');
+
+    // Language switch re-renders active journalism error in the new language
+    env.i18nObj.t = (k, p) => `ES:${k}${p && p.err ? ':' + p.err : ''}`;
+    app.onLangChange();
+    assert.match(container.innerHTML, /ES:dades\.reportLoadError:ES:common\.errTimeout/, 'onLangChange re-renders journalism error');
+
+    // Clicking retry reloads the exact failed timeframe (168h) and recovers
+    mode = 'ok';
+    const beforeRetry = calls.filter(c => c.url === '/api/analytics/journalism?hours=168').length;
+    retryClick();
+    await flushMicrotasks(8);
+    assert.equal(
+      calls.filter(c => c.url === '/api/analytics/journalism?hours=168').length,
+      beforeRetry + 1,
+      'retry button reloads failed timeframe (168h)'
+    );
+    assert.ok(!container.innerHTML.includes('role="alert"'), 'successful retry replaces alert with report');
+
+    ok('Journalism report HTTP 500, network failure, TimeoutError, lang re-render, and retry recovery verified');
+  }
+
   console.log('🎉 ALL OBSERVATORI REPORT CACHE TESTS PASSED!');
 })().catch(err => {
   console.error('❌ Test failed:', err);

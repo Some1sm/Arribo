@@ -409,6 +409,69 @@
     clearOperatorComparison() {
       const operators = document.getElementById('journalism-operators-container');
       if (operators) operators.innerHTML = '';
+    },
+
+    _formatObservatoriError(err, fallbackKey = 'common.errUnavailable') {
+      if (!err) return this.t(fallbackKey);
+      if (err.name === 'TimeoutError') return this.t('common.errTimeout');
+      if (typeof err.status === 'number' && err.status > 0) return this.t('common.errHttp', { status: err.status });
+      return this.t('common.errNetwork');
+    },
+
+    renderObservatoriError(container, message, { onRetry = null, retryLabel = null, compact = false, retryId = '' } = {}) {
+      if (!container) return;
+      container._onObservatoriRetry = typeof onRetry === 'function' ? onRetry : null;
+      const idAttr = retryId ? ` id="${this.esc(retryId)}"` : '';
+      const retryHtml = typeof onRetry === 'function'
+        ? `<button type="button" class="btn-primary observatori-retry-btn"${idAttr} data-observatori-retry><span>${this.esc(retryLabel || this.t('dades.mRetryBtn'))}</span></button>`
+        : '';
+      container.innerHTML = `<div class="observatori-error-state${compact ? ' is-compact' : ''}" role="alert"><div class="observatori-error-msg u-text-danger">${this.esc(message)}</div>${retryHtml}</div>`;
+      if (typeof onRetry === 'function') {
+        const btn = (retryId && document.getElementById(retryId)) || container.querySelector?.('[data-observatori-retry]');
+        if (btn && typeof btn.addEventListener === 'function') btn.addEventListener('click', () => onRetry());
+      }
+    },
+
+    _scopeTabLabel(tab) {
+      if (tab === 'termometre') return this.t('dades.tabTermometre');
+      if (tab === 'incidents') return this.t('dades.tabIncidents');
+      if (tab === 'monthly') return this.t('dades.tabMonthly');
+      return tab || '';
+    },
+
+    _renderScopeNotice(tab) {
+      const el = document.getElementById('dades-scope-notice');
+      this._scopeNoticeTab = tab || null;
+      if (!el) return;
+      if (!tab) { el.hidden = true; el.innerHTML = ''; return; }
+      const tabName = this._scopeTabLabel(tab);
+      el.hidden = false;
+      el.innerHTML = `<div class="observatori-filter-notice-body"><span>${this.esc(this.t('common.scopeBusOnlyNotice', { tab: tabName }))}</span></div><div class="dades-scope-notice-actions"><button type="button" class="observatori-action-btn btn-secondary btn-sm" data-scope-return-bus>${this.esc(this.t('common.scopeReturnBus'))}</button><button type="button" class="observatori-action-btn btn-secondary btn-sm" data-scope-notice-dismiss aria-label="${this.esc(this.t('common.scopeDismissNotice'))}">✕</button></div>`;
+    },
+
+    _clearScopeNotice() {
+      this._scopeNoticeTab = null;
+      const el = document.getElementById('dades-scope-notice');
+      if (el) { el.hidden = true; el.innerHTML = ''; }
+    },
+
+    _handleBusOnlyScopeTab(curScope) {
+      if (curScope && curScope !== 'bus' && this.currentTab !== 'journalism') {
+        this._savedBusOnlyTab = this.currentTab;
+        this.setView('overview', { keepSavedBusTab: true });
+        this._renderScopeNotice(this._savedBusOnlyTab);
+        this.syncGpsGapScope();
+        return true;
+      }
+      if ((!curScope || curScope === 'bus') && this._savedBusOnlyTab) {
+        const restoreTab = this._savedBusOnlyTab;
+        this._savedBusOnlyTab = null;
+        this._clearScopeNotice();
+        this.setView(restoreTab);
+        return true;
+      }
+      if (!curScope || curScope === 'bus') this._clearScopeNotice();
+      return false;
     }
   });
 })();

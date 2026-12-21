@@ -229,7 +229,14 @@
     'footer.sourcesCount': "Fuentes de datos ({n} operadores)",
     'timeline.dir1': "Sentido 1",
     'timeline.dir2': "Sentido 2",
-    'trainPopup.noDelay': "Sin dato de retraso"
+    'trainPopup.noDelay': "Sin dato de retraso",
+    'common.errTimeout': "La petición ha tardado demasiado. Vuelve a intentarlo en unos segundos.",
+    'common.errNetwork': "No se ha podido conectar con el servidor.",
+    'common.errHttp': "Error del servidor (HTTP {status}).",
+    'common.errUnavailable': "Servicio no disponible temporalmente.",
+    'common.scopeBusOnlyNotice': "{tab} solo está disponible para Mataró Bus. Se muestra el resumen general.",
+    'common.scopeReturnBus': "Volver a Mataró Bus",
+    'common.scopeDismissNotice': "Ocultar este aviso"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('es', dict);

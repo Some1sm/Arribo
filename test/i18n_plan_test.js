@@ -1892,6 +1892,29 @@ async function run() {
     }
   }
 
+  // 3b. Plain rider copy guard: user-facing dades/main i18n and HTML shells must not expose internal telemetry jargon.
+  {
+    const jargonRe = /Canari SIRI|\bSIRI\b|is_realtime|dead-reckoning|\bSAE\b|CAD\/AVL|GTFS-RT/;
+    const hits = [];
+    for (const ns of ['dades', 'main']) {
+      for (const lang of ['ca', 'es', 'en']) {
+        for (const [k, v] of Object.entries(BY_NAMESPACE[ns][lang])) {
+          if (jargonRe.test(String(v))) {
+            hits.push(`${ns}/${lang}:${k}`);
+          }
+        }
+      }
+    }
+    for (const htmlRel of ['public/dades.html', 'public/index.html']) {
+      const html = fl.read(htmlRel);
+      const textOnly = html.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<!--[\s\S]*?-->/g, '');
+      if (jargonRe.test(textOnly)) {
+        hits.push(htmlRel);
+      }
+    }
+    assert.deepEqual(hits, [], `Unexpected internal telemetry jargon in rider copy: ${hits.join(', ')}`);
+  }
+
   console.log(`i18n_plan_test: OK (${allStaticKeys.size} static keys across ${htmlFiles.length} HTML files, ${foundJsKeys.size} JS keys across ${jsFiles.length} JS files, ${allKeys.size} total STRINGS, ${detectCases.length} auto-detect cases, 4 operator tier scenarios checked)`);
 }
 

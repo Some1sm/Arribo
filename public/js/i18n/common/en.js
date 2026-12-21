@@ -229,7 +229,14 @@
     'footer.sourcesCount': "Data sources ({n} operators)",
     'timeline.dir1': "Direction 1",
     'timeline.dir2': "Direction 2",
-    'trainPopup.noDelay': "No delay data"
+    'trainPopup.noDelay': "No delay data",
+    'common.errTimeout': "The request timed out. Please try again in a few seconds.",
+    'common.errNetwork': "Could not connect to the server.",
+    'common.errHttp': "Server error (HTTP {status}).",
+    'common.errUnavailable': "Service temporarily unavailable.",
+    'common.scopeBusOnlyNotice': "{tab} is only available for Mataró Bus. Showing Overview instead.",
+    'common.scopeReturnBus': "Return to Mataró Bus",
+    'common.scopeDismissNotice': "Dismiss this notice"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('en', dict);

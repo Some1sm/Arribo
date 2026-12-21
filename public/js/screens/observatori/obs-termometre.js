@@ -30,6 +30,7 @@
         const cached = this._termometreCache.get(cacheKey);
         if (cached && (Date.now() - cached.timestamp < 45000)) {
           if (termometreContainer) termometreContainer.setAttribute('aria-busy', 'false');
+          this._termometreError = null;
           this.termometreData = cached.data;
           this._termometreHours = hours;
           const renderState = this._makeRenderState(cacheKey);
@@ -52,6 +53,7 @@
         const res = await this._termometreReq.json(`/api/analytics/termometre?hours=${hours}`);
         if (reqSeq !== this._termometreSeq) return;
         if (res && res.success === true && res.termometre) {
+          this._termometreError = null;
           this._setBoundedCache(this._termometreCache, cacheKey, { data: res.termometre, timestamp: Date.now() });
           this.termometreData = res.termometre;
           this._termometreHours = hours;
@@ -59,21 +61,37 @@
           this._renderedTermometre = this._makeRenderState(cacheKey);
         } else {
           this._renderedTermometre = null;
-          if (termometreContainer) {
-            termometreContainer.innerHTML = `<div class="u-state-box u-state-box-error">${this.esc(this.t('dades.termGenError'))}</div>`;
-          }
+          this._termometreError = { kind: 'gen', hours };
+          this._renderTermometreError(termometreContainer, this._termometreError);
         }
       } catch (err) {
         if (err?.name === 'AbortError' || reqSeq !== this._termometreSeq) return;
         this._renderedTermometre = null;
-        if (termometreContainer) {
-          termometreContainer.innerHTML = `<div class="u-state-box u-state-box-error">${this.esc(this.t('dades.termConnError'))}</div>`;
-        }
+        this._termometreError = { kind: 'err', err, hours };
+        this._renderTermometreError(termometreContainer, this._termometreError);
       } finally {
         if (reqSeq === this._termometreSeq && termometreContainer) {
           termometreContainer.setAttribute('aria-busy', 'false');
         }
       }
+    },
+
+    _renderTermometreError(container, state) {
+      if (!container || !state) return;
+      const hours = state.hours || 24;
+      let msg;
+      if (state.kind === 'gen') {
+        msg = this.t('dades.termGenError');
+      } else if (state.err?.name === 'TimeoutError') {
+        msg = this._formatObservatoriError(state.err);
+      } else if (typeof state.err?.status === 'number' && state.err.status > 0) {
+        msg = `${this.t('dades.termConnError')} (${this._formatObservatoriError(state.err)})`;
+      } else {
+        msg = this.t('dades.termConnError');
+      }
+      this.renderObservatoriError(container, msg, {
+        onRetry: () => this.loadTermometre(hours, true)
+      });
     },
 
     renderTermometreScorecard(t) {

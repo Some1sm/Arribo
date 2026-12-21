@@ -37,6 +37,7 @@
       summary.innerHTML = '';
       panel.scrollIntoView({ behavior: 'smooth' });
       document.getElementById('incident-drilldown-title')?.focus?.({ preventScroll: true });
+      const retry = () => this.openIncidentDrilldown(lineCode, stopName, at, vehicleId);
       try {
         const params = new URLSearchParams({ line: lineCode, stop: stopName });
         if (at > 0) params.set('at', String(at));
@@ -44,7 +45,7 @@
         const data = await this._inspectReq.json(`/api/analytics/incidents/inspect?${params}`);
         if (seq !== this._inspectSeq) return;
         if (!data || data.found === false) {
-          content.innerHTML = `<span class="u-text-danger">${this.esc(this.t('dades.invLoadError', { err: data?.error || '' }))}</span>`;
+          this.renderObservatoriError(content, this.t('dades.invLoadError', { err: data?.error || '' }).trim(), { onRetry: retry, compact: true });
           summary.innerHTML = `<p class="drilldown-no-samples">${this.esc(this.t('dades.invNoSamples60', { line: lineCode, stop: stopName }))}</p>`;
           return;
         }
@@ -52,7 +53,7 @@
         this._renderIncidentDrilldown(data, lineCode, stopName, false);
       } catch (e) {
         if (e?.name === 'AbortError' || seq !== this._inspectSeq) return;
-        content.innerHTML = `<span class="u-text-danger">${this.esc(this.t('dades.invError', { err: e.message }))}</span>`;
+        this.renderObservatoriError(content, this.t('dades.invError', { err: this._formatObservatoriError(e) }), { onRetry: retry, compact: true });
       }
     },
 
