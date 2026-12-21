@@ -28,8 +28,10 @@ const { bundleCss } = require('../scripts/lib/css_bundle');
 
 const SOURCE = path.join(__dirname, '..', 'public');
 const PAGES = ['dades', 'fonts', 'index', 'plan', 'sobre'];
-const SHARED_CHUNKS = ['common', 'feature-map'];
+const SHARED_CHUNKS = ['common', 'shared-requests', 'feature-map', 'shared-static'];
+const REQUESTS_PAGES = new Set(['index', 'plan', 'dades']);
 const FEATURE_MAP_PAGES = new Set(['index', 'plan']);
+const STATIC_PAGES = new Set(['fonts', 'sobre']);
 const MAX_TOTAL_BUNDLE_BYTES = 910 * 1024;
 const PRESERVED_LOCALES = [
   'js/i18n/common/en.js',
@@ -184,11 +186,11 @@ async function run() {
     const cssFiles = listCssFiles(SOURCE);
     const result = minifyPublicDir(copy);
     const expectedBundleCount = SHARED_CHUNKS.length + PAGES.length;
-    assert.equal(result.bundles, expectedBundleCount, 'must emit 2 shared chunks + 5 per-page JS bundles');
+    assert.equal(result.bundles, expectedBundleCount, 'must emit 4 shared chunks + 5 per-page JS bundles');
     assert.equal(
       result.files,
       expectedBundleCount + PRESERVED_LOCALES.length + cssFiles.length,
-      'must count 7 bundles + 10 preserved split locales + 4 css files'
+      'must count 9 bundles + 10 preserved split locales + 4 css files'
     );
     assert.ok(result.bytesAfter < result.bytesBefore, 'minified total must be smaller');
 
@@ -201,11 +203,19 @@ async function run() {
         .map((s) => s.split('?')[0]);
     }
     const commonScripts = pageSourceLocal.index.filter((u) => PAGES.every((p) => pageSourceLocal[p].includes(u)));
+    const sharedRequestsScripts = pageSourceLocal.index.filter(
+      (u) => !commonScripts.includes(u) && pageSourceLocal.plan.includes(u) && pageSourceLocal.dades.includes(u)
+    );
     const featureMapScripts = pageSourceLocal.index.filter(
-      (u) => !commonScripts.includes(u) && pageSourceLocal.plan.includes(u)
+      (u) => !commonScripts.includes(u) && !sharedRequestsScripts.includes(u) && pageSourceLocal.plan.includes(u)
+    );
+    const sharedStaticScripts = pageSourceLocal.fonts.filter(
+      (u) => !commonScripts.includes(u) && pageSourceLocal.sobre.includes(u)
     );
     assert.equal(commonScripts.length, 11, 'all 5 pages must share 11 common scripts');
-    assert.equal(featureMapScripts.length, 8, 'index and plan must share 8 feature-map scripts');
+    assert.equal(sharedRequestsScripts.length, 1, 'index, plan, and dades must share 1 shared-requests script');
+    assert.equal(featureMapScripts.length, 7, 'index and plan must share 7 feature-map scripts');
+    assert.equal(sharedStaticScripts.length, 1, 'fonts and sobre must share 1 shared-static script');
 
     // 1. Verify emitted shared chunks exist, shrink, parse cleanly, and total bundle size < 900 KB
     const bundleCodeByName = {};
@@ -224,36 +234,36 @@ async function run() {
       `total emitted JS bundles must be under 910 KB (got ${totalBundleBytes} bytes)`
     );
 
-    const commonRaw = commonScripts
-      .map((u) => fs.readFileSync(path.join(SOURCE, u.replace(/^\/+/, '')), 'utf8'))
-      .join('\n;\n');
-    const featureMapRaw = featureMapScripts
-      .map((u) => fs.readFileSync(path.join(SOURCE, u.replace(/^\/+/, '')), 'utf8'))
-      .join('\n;\n');
-    assert.ok(bundleCodeByName.common.length < commonRaw.length, 'common.bundle.js must shrink');
-    assert.ok(bundleCodeByName['feature-map'].length < featureMapRaw.length, 'feature-map.bundle.js must shrink');
+    const sharedScriptsByName = {
+      common: commonScripts,
+      'shared-requests': sharedRequestsScripts,
+      'feature-map': featureMapScripts,
+      'shared-static': sharedStaticScripts
+    };
+    for (const chunkName of SHARED_CHUNKS) {
+      const chunkRaw = sharedScriptsByName[chunkName]
+        .map((u) => fs.readFileSync(path.join(SOURCE, u.replace(/^\/+/, '')), 'utf8'))
+        .join('\n;\n');
+      assert.ok(bundleCodeByName[chunkName].length < chunkRaw.length, `${chunkName}.bundle.js must shrink`);
+    }
 
-    // Verify zero duplication of shared scripts across bundles
-    for (const marker of ['TransitUtils=', 'ArriboConnectivity=', 'ArriboI18n=']) {
-      assert.ok(bundleCodeByName.common.includes(marker), `common.bundle.js must define ${marker}`);
-      assert.ok(!bundleCodeByName['feature-map'].includes(marker), `feature-map.bundle.js must not duplicate ${marker}`);
-      for (const page of PAGES) {
-        assert.ok(!bundleCodeByName[page].includes(marker), `${page}.bundle.js must not duplicate ${marker}`);
+    // Verify zero duplication of shared scripts across all emitted bundles
+    const allBundleNames = [...SHARED_CHUNKS, ...PAGES];
+    const uniqueMarkersByChunk = [
+      { chunk: 'common', markers: ['TransitUtils=', 'ArriboConnectivity=', 'ArriboI18n='] },
+      { chunk: 'shared-requests', markers: ['TransitRequest=class'] },
+      { chunk: 'feature-map', markers: ['class TransitMap', 'function snapStopToPolyline'] },
+      { chunk: 'shared-static', markers: ['"sources.empty":"Cap operador actiu."', '"about.supportMailto":"mailto:suport@arribo.cat?subject=Incid%C3%A8ncia%20Arribo!"'] }
+    ];
+    for (const { chunk, markers } of uniqueMarkersByChunk) {
+      for (const marker of markers) {
+        assert.ok(bundleCodeByName[chunk].includes(marker), `${chunk}.bundle.js must define ${marker}`);
+        for (const other of allBundleNames) {
+          if (other === chunk) continue;
+          assert.ok(!bundleCodeByName[other].includes(marker), `${other}.bundle.js must not duplicate ${marker}`);
+        }
       }
     }
-    for (const marker of ['class TransitMap', 'function snapStopToPolyline']) {
-      assert.ok(bundleCodeByName['feature-map'].includes(marker), `feature-map.bundle.js must define ${marker}`);
-      assert.ok(!bundleCodeByName.common.includes(marker), `common.bundle.js must not duplicate ${marker}`);
-      for (const page of PAGES) {
-        assert.ok(!bundleCodeByName[page].includes(marker), `${page}.bundle.js must not duplicate ${marker}`);
-      }
-    }
-    assert.ok(bundleCodeByName['feature-map'].includes('TransitRequest=class'), 'feature-map.bundle.js must define TransitRequest=class');
-    assert.ok(!bundleCodeByName.common.includes('TransitRequest=class'), 'common.bundle.js must not duplicate TransitRequest=class');
-    for (const page of ['index', 'plan', 'fonts', 'sobre']) {
-      assert.ok(!bundleCodeByName[page].includes('TransitRequest=class'), `${page}.bundle.js must not duplicate TransitRequest=class`);
-    }
-    assert.ok(bundleCodeByName.dades.includes('TransitRequest=class'), 'dades.bundle.js includes TransitRequest=class (does not load feature-map)');
 
     // 2. Verify each page's rewritten HTML script tags, ordering, shrinking, and top-level declarations
     for (const page of PAGES) {
@@ -270,9 +280,11 @@ async function run() {
 
       assert.deepEqual(copyExternal, sourceExternal, `${page}.html must preserve external <script> tags`);
 
-      const expectedChunks = FEATURE_MAP_PAGES.has(page)
-        ? ['common', 'feature-map', page]
-        : ['common', page];
+      const expectedChunks = ['common'];
+      if (REQUESTS_PAGES.has(page)) expectedChunks.push('shared-requests');
+      if (FEATURE_MAP_PAGES.has(page)) expectedChunks.push('feature-map');
+      if (STATIC_PAGES.has(page)) expectedChunks.push('shared-static');
+      expectedChunks.push(page);
       assert.equal(copyLocal.length, expectedChunks.length, `${page}.html must load ${expectedChunks.length} local JS chunks`);
 
       const versions = new Set();
@@ -292,7 +304,10 @@ async function run() {
       }
 
       const remainingScripts = pageSourceLocal[page].filter(
-        (u) => !commonScripts.includes(u) && (!FEATURE_MAP_PAGES.has(page) || !featureMapScripts.includes(u))
+        (u) => !commonScripts.includes(u)
+          && (!REQUESTS_PAGES.has(page) || !sharedRequestsScripts.includes(u))
+          && (!FEATURE_MAP_PAGES.has(page) || !featureMapScripts.includes(u))
+          && (!STATIC_PAGES.has(page) || !sharedStaticScripts.includes(u))
       );
       const remainingRaw = remainingScripts
         .map((u) => fs.readFileSync(path.join(SOURCE, u.replace(/^\/+/, '')), 'utf8'))
@@ -309,7 +324,7 @@ async function run() {
       }
     }
 
-    // 2b. Verify synchronous Catalan page dictionary registration across common.bundle.js + sobre.bundle.js
+    // 2b. Verify synchronous Catalan page dictionary registration across common + shared-static + sobre bundles
     {
       const injectedScripts = [];
       const docListeners = [];
@@ -354,9 +369,10 @@ async function run() {
       sandbox.globalThis = sandbox;
       vm.createContext(sandbox);
       vm.runInContext(bundleCodeByName.common, sandbox, { filename: 'js/bundles/common.bundle.js' });
+      vm.runInContext(bundleCodeByName['shared-static'], sandbox, { filename: 'js/bundles/shared-static.bundle.js' });
       vm.runInContext(bundleCodeByName.sobre, sandbox, { filename: 'js/bundles/sobre.bundle.js' });
       assert.equal(sandbox.ArriboI18n.lang, 'ca');
-      assert.equal(injectedScripts.length, 0, 'split common + sobre Catalan bundles must trigger 0 extra network fetches');
+      assert.equal(injectedScripts.length, 0, 'split common + shared-static + sobre Catalan bundles must trigger 0 extra network fetches');
       assert.notEqual(
         sandbox.ArriboI18n.t('lang.label'),
         'lang.label',
@@ -365,7 +381,7 @@ async function run() {
       assert.notEqual(
         sandbox.ArriboI18n.t('sources.empty'),
         'sources.empty',
-        'page Catalan keys must resolve synchronously from sobre.bundle.js before DOMContentLoaded'
+        'page Catalan keys must resolve synchronously from shared-static.bundle.js before DOMContentLoaded'
       );
     }
 
@@ -428,6 +444,7 @@ async function run() {
       `/css/base.css?v=${swVer}`,
       `/css/index.css?v=${swVer}`,
       `/js/bundles/common.bundle.js?v=${swVer}`,
+      `/js/bundles/shared-requests.bundle.js?v=${swVer}`,
       `/js/bundles/feature-map.bundle.js?v=${swVer}`,
       `/js/bundles/index.bundle.js?v=${swVer}`
     ]);
@@ -441,6 +458,7 @@ async function run() {
       `/js/bundles/dades.bundle.js?v=${swVer}`,
       `/js/bundles/fonts.bundle.js?v=${swVer}`,
       `/js/bundles/plan.bundle.js?v=${swVer}`,
+      `/js/bundles/shared-static.bundle.js?v=${swVer}`,
       `/js/bundles/sobre.bundle.js?v=${swVer}`
     ]);
 
@@ -483,14 +501,14 @@ async function run() {
           assert.equal(res.status, 200, `WARM_LOCALE ${ns}/${lang} must serve 200 offline`);
         }
       }
-      for (const chunk of ['common', 'feature-map', 'index', 'plan', 'dades', 'fonts', 'sobre']) {
+      for (const chunk of [...SHARED_CHUNKS, ...PAGES]) {
         const bundleRes = await sw.swFetch(`/js/bundles/${chunk}.bundle.js?v=${swVer}`);
         assert.equal(bundleRes.status, 200, `${chunk}.bundle.js must serve 200 offline`);
       }
     }
 
     // Transient failure on any optional secondary asset must NOT abort SW install
-    for (const failedOptional of ['/plan.html', `/css/plan.css?v=${swVer}`, `/js/bundles/plan.bundle.js?v=${swVer}`]) {
+    for (const failedOptional of ['/plan.html', `/css/plan.css?v=${swVer}`, `/js/bundles/plan.bundle.js?v=${swVer}`, `/js/bundles/shared-static.bundle.js?v=${swVer}`]) {
       const sw = createSwHarness(swSrc, { failUrl: failedOptional });
       await sw.install();
       const shell = sw.cacheStore.get(swCacheName);
@@ -502,7 +520,7 @@ async function run() {
     }
 
     // Failure on any critical home shell chunk must still abort SW install atomically
-    for (const criticalChunk of ['common', 'feature-map', 'index']) {
+    for (const criticalChunk of ['common', 'shared-requests', 'feature-map', 'index']) {
       const sw = createSwHarness(swSrc, { failUrl: `/js/bundles/${criticalChunk}.bundle.js?v=${swVer}` });
       await assert.rejects(() => sw.install(), /network-fail/, `SW install must fail atomically if ${criticalChunk}.bundle.js fails`);
     }

@@ -6,9 +6,12 @@
  * Minifies a COPY of public/ in place:
  *  - Parses each HTML page's ordered local `/js/...` `<script defer>` tags,
  *    extracts shared classic chunks (`js/bundles/common.bundle.js` for scripts
- *    shared by all pages and `js/bundles/feature-map.bundle.js` for scripts
- *    shared by `index.html` and `plan.html`), concatenates remaining page
- *    scripts into `<dir>/js/bundles/<page>.bundle.js`, minifies with esbuild,
+ *    shared by all pages, `js/bundles/shared-requests.bundle.js` for scripts
+ *    shared by `index.html`, `plan.html`, and `dades.html`,
+ *    `js/bundles/feature-map.bundle.js` for scripts shared by `index.html` and
+ *    `plan.html`, and `js/bundles/shared-static.bundle.js` for scripts shared
+ *    by `fonts.html` and `sobre.html`), concatenates remaining page scripts
+ *    into `<dir>/js/bundles/<page>.bundle.js`, minifies with esbuild,
  *    validates syntax with `new vm.Script`, and rewrites each HTML page to load
  *    its ordered shared chunks followed by its slim page bundle (preserving
  *    external `<script>` tags such as Leaflet).
@@ -17,10 +20,11 @@
  *  - Bundles top-level `<dir>/css/*.css` entrypoints via css_bundle.js, minifies
  *    them with esbuild, and removes CSS module subdirectories.
  *  - Rewrites `<dir>/sw.js` so `STATIC_SHELL_ASSETS` precaches the emitted core
- *    shell + `common.bundle.js`, `feature-map.bundle.js`, and `index.bundle.js`
- *    atomically, while `OPTIONAL_SHELL_ASSETS` warms secondary HTML shells,
- *    stylesheets, and page bundles with `Promise.allSettled` so transient
- *    fetch errors cannot abort install.
+ *    shell + `common.bundle.js`, `shared-requests.bundle.js`,
+ *    `feature-map.bundle.js`, and `index.bundle.js` atomically, while
+ *    `OPTIONAL_SHELL_ASSETS` warms secondary HTML shells, stylesheets,
+ *    secondary shared chunks (`shared-static.bundle.js`), and page bundles
+ *    with `Promise.allSettled` so transient fetch errors cannot abort install.
  *
  * The repository's own public/ directory is refused, so the readable sources
  * are never overwritten. Used by the Dockerfile asset stage.
@@ -203,58 +207,67 @@ function buildPageBundles(root) {
   let bytesBefore = 0;
   let bytesAfter = 0;
 
+  const sharedChunks = [];
+  const claimedScripts = new Set();
+
   // 1. Detect scripts shared by all HTML pages -> common.bundle.js
   const commonScripts = pages.length > 1
     ? pages[0].matches
       .map((m) => m.urlPath)
       .filter((urlPath) => pages.every((p) => p.urlSet.has(urlPath)))
     : [];
-  const commonSet = new Set(commonScripts);
-  let commonBundle = null;
   if (commonScripts.length > 0) {
     assertConsistentOrder(pages, commonScripts, 'common');
-    commonBundle = emitBundle(root, bundlesDir, 'common', commonScripts);
+    const commonBundle = emitBundle(root, bundlesDir, 'common', commonScripts);
     commonBundle.shared = true;
     bundles.push(commonBundle);
     bytesBefore += commonBundle.bytesBefore;
     bytesAfter += commonBundle.bytesAfter;
+    for (const urlPath of commonScripts) claimedScripts.add(urlPath);
+    sharedChunks.push({ bundle: commonBundle, scripts: commonScripts });
   }
 
-  // 2. Detect non-common scripts shared by index.html and plan.html -> feature-map.bundle.js
-  const indexPage = pages.find((p) => p.page === 'index');
-  const planPage = pages.find((p) => p.page === 'plan');
-  const featureMapScripts = indexPage && planPage
-    ? indexPage.matches
+  // 2. Detect non-common scripts shared by specific page subsets (in load order)
+  const subsetChunkSpecs = [
+    { name: 'shared-requests', pageNames: ['index', 'plan', 'dades'] },
+    { name: 'feature-map', pageNames: ['index', 'plan'] },
+    { name: 'shared-static', pageNames: ['fonts', 'sobre'] }
+  ];
+  for (const spec of subsetChunkSpecs) {
+    const targetPages = spec.pageNames
+      .map((name) => pages.find((p) => p.page === name))
+      .filter(Boolean);
+    if (targetPages.length !== spec.pageNames.length) continue;
+
+    const subsetScripts = targetPages[0].matches
       .map((m) => m.urlPath)
-      .filter((urlPath) => !commonSet.has(urlPath) && planPage.urlSet.has(urlPath))
-    : [];
-  const featureMapSet = new Set(featureMapScripts);
-  let featureMapBundle = null;
-  if (featureMapScripts.length > 0) {
-    assertConsistentOrder([indexPage, planPage], featureMapScripts, 'feature-map');
-    featureMapBundle = emitBundle(root, bundlesDir, 'feature-map', featureMapScripts);
-    featureMapBundle.shared = true;
-    bundles.push(featureMapBundle);
-    bytesBefore += featureMapBundle.bytesBefore;
-    bytesAfter += featureMapBundle.bytesAfter;
+      .filter((urlPath) => !claimedScripts.has(urlPath) && targetPages.every((p) => p.urlSet.has(urlPath)));
+    if (subsetScripts.length === 0) continue;
+
+    assertConsistentOrder(targetPages, subsetScripts, spec.name);
+    const subsetBundle = emitBundle(root, bundlesDir, spec.name, subsetScripts);
+    subsetBundle.shared = true;
+    bundles.push(subsetBundle);
+    bytesBefore += subsetBundle.bytesBefore;
+    bytesAfter += subsetBundle.bytesAfter;
+    for (const urlPath of subsetScripts) claimedScripts.add(urlPath);
+    sharedChunks.push({ bundle: subsetBundle, scripts: subsetScripts });
   }
 
   // 3. Emit slim per-page bundles and rewrite HTML script tags
   for (const p of pages) {
-    const usesFeatureMap = Boolean(
-      featureMapBundle && featureMapScripts.every((urlPath) => p.urlSet.has(urlPath))
+    const pageSharedChunks = sharedChunks.filter(
+      (chunk) => chunk.scripts.every((urlPath) => p.urlSet.has(urlPath))
     );
+    const pageSharedSet = new Set();
+    for (const chunk of pageSharedChunks) {
+      for (const urlPath of chunk.scripts) pageSharedSet.add(urlPath);
+    }
     const remainingScripts = p.matches
       .map((m) => m.urlPath)
-      .filter((urlPath) => !commonSet.has(urlPath) && (!usesFeatureMap || !featureMapSet.has(urlPath)));
+      .filter((urlPath) => !pageSharedSet.has(urlPath));
 
-    const bundleSrcs = [];
-    if (commonBundle) {
-      bundleSrcs.push(`${commonBundle.bundleUrlPath}${p.query}`);
-    }
-    if (usesFeatureMap) {
-      bundleSrcs.push(`${featureMapBundle.bundleUrlPath}${p.query}`);
-    }
+    const bundleSrcs = pageSharedChunks.map((chunk) => `${chunk.bundle.bundleUrlPath}${p.query}`);
 
     if (remainingScripts.length > 0) {
       const pageBundle = emitBundle(root, bundlesDir, p.page, remainingScripts);
@@ -339,7 +352,7 @@ function rewriteServiceWorker(root, bundles) {
     coreShell.push('  `/css/index.css?v=${VERSION}`');
   }
 
-  const coreBundleNames = ['common', 'feature-map', 'index'];
+  const coreBundleNames = ['common', 'shared-requests', 'feature-map', 'index'];
   for (const name of coreBundleNames) {
     const bundle = bundles.find((b) => b.name === name);
     if (bundle) {
