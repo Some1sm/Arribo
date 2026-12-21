@@ -138,15 +138,17 @@ type sagalesBus struct {
 }
 
 type sagalesStopPred struct {
-	LineCode  string
-	DirID     int
-	Headsign  string
-	VehicleID string
-	TripID    string
-	StopID    string
-	ArriveMs  int64
-	DelaySec  *int32
-	RealTime  bool
+	LineCode    string
+	DirID       int
+	Headsign    string
+	VehicleID   string
+	TripID      string
+	StopID      string
+	ArriveMs    int64
+	FetchedAtMs int64
+	ObservedMs  int64
+	DelaySec    *int32
+	RealTime    bool
 }
 
 type sagalesPoller struct {
@@ -402,6 +404,7 @@ func parseSagalesResponse(routeID, dirID int, lineCodeFallback string, stopNames
 	}
 
 	if raw.Bus == nil || len(raw.Bus.Entities) == 0 {
+		buses = []sagalesBus{}
 		return
 	}
 
@@ -418,8 +421,12 @@ func parseSagalesResponse(routeID, dirID int, lineCodeFallback string, stopNames
 	for _, e := range raw.Bus.Entities {
 		var delay *int32
 		var earliestMs int64
+		var vehObsMs int64
 		vehID, tripID, hs := "", "", ""
 		if e.Vehicle != nil {
+			if e.Vehicle.Timestamp > 0 {
+				vehObsMs = e.Vehicle.Timestamp
+			}
 			if e.Vehicle.Vehicle != nil {
 				vehID = strings.TrimSpace(e.Vehicle.Vehicle.ID)
 				if vehID == "" {
@@ -463,15 +470,17 @@ func parseSagalesResponse(routeID, dirID int, lineCodeFallback string, stopNames
 					}
 					if stu.StopID != "" {
 						preds = append(preds, sagalesStopPred{
-							LineCode:  code,
-							DirID:     dirID,
-							Headsign:  hs,
-							VehicleID: vehID,
-							TripID:    tripID,
-							StopID:    stu.StopID,
-							ArriveMs:  tMs,
-							DelaySec:  d,
-							RealTime:  stu.RealTime,
+							LineCode:    code,
+							DirID:       dirID,
+							Headsign:    hs,
+							VehicleID:   vehID,
+							TripID:      tripID,
+							StopID:      stu.StopID,
+							ArriveMs:    tMs,
+							FetchedAtMs: nowMs,
+							ObservedMs:  vehObsMs,
+							DelaySec:    d,
+							RealTime:    stu.RealTime,
 						})
 					}
 				}
@@ -600,6 +609,7 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 		return err
 	}
 
+	prec := cachedBusCatalogPrecedence()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.lastPoll = now
@@ -654,13 +664,15 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 		p.catalogVer++
 	}
 
-	if buses != nil {
-		p.buses[dirKey] = buses
+	if p.buses == nil {
+		p.buses = map[string][]sagalesBus{}
 	}
+	p.buses[dirKey] = buses
+	nowMs := now.UnixMilli()
 	hasLive := len(buses) > 0
 	if !hasLive {
 		for _, pr := range preds {
-			if pr.RealTime {
+			if pr.RealTime && sagalesStopPredFresh(pr, nowMs) {
 				hasLive = true
 				break
 			}
@@ -672,37 +684,18 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 		}
 		p.lastActive[dirKey] = now
 	}
-	for _, b := range buses {
-		if b.DelaySec != nil && b.LineCode != "" {
-			tk := b.TripID
-			if tk == "" {
-				tk = b.VehicleID
-			}
-			liveDelaysLive.record(sagalesAgencyID, b.LineCode, b.StopName, tk, *b.DelaySec, now)
-		}
-	}
-	if bg := busGapsLive.Load(); bg != nil {
-		dirStr := strconv.Itoa(dirID)
-		for _, b := range buses {
-			if b.VehicleID == "" || (b.Lat == 0 && b.Lon == 0) {
-				continue
-			}
-			obsMs := float64(b.ObservedMs)
-			if obsMs <= 0 {
-				obsMs = float64(now.UnixMilli())
-			}
-			bg.observeGPS(sagalesAgencyID, b.VehicleID, b.LineCode, dirStr, b.StopName, b.Lat, b.Lon, obsMs)
-		}
-	}
+	sagalesRecordAnalytics(prec, busGapsLive.Load(), dirID, buses, now)
 
 	// Rebuild predictions for this (routeID, dirID) across stops.
 	byStop := map[string][]sagalesStopPred{}
 	for _, pr := range preds {
+		if !sagalesStopPredFresh(pr, nowMs) {
+			continue
+		}
 		key := fmt.Sprintf("%d:%s", routeID, pr.StopID)
 		byStop[key] = append(byStop[key], pr)
 	}
 	// Replace only entries belonging to this direction, and drop stale predictions.
-	nowMs := now.UnixMilli()
 	prefix := strconv.Itoa(routeID) + ":"
 	for k, existing := range p.preds {
 		if !strings.HasPrefix(k, prefix) {
@@ -710,7 +703,7 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 		}
 		var kept []sagalesStopPred
 		for _, e := range existing {
-			if e.DirID != dirID && e.ArriveMs >= nowMs-60_000 {
+			if e.DirID != dirID && e.ArriveMs >= nowMs-60_000 && sagalesStopPredFresh(e, nowMs) {
 				kept = append(kept, e)
 			}
 		}
@@ -1446,6 +1439,9 @@ func sagalesStopDepartures(stop rtLineStop, code, direction string, now time.Tim
 		for _, pr := range list {
 			dirStr := strconv.Itoa(pr.DirID)
 			if direction != "" && dirStr != direction {
+				continue
+			}
+			if !sagalesStopPredFresh(pr, nowMs) {
 				continue
 			}
 			mins := math.Floor(float64(pr.ArriveMs-nowMs) / 60000)

@@ -752,9 +752,10 @@ func gapLinesForAgency(agencyID string) []any {
 	}
 	if v, ok := rtCatalog.Load(agencyID); ok {
 		op := v.(*rtCatalogOp)
+		prec := cachedBusCatalogPrecedence()
 		out := make([]any, 0, len(op.Lines))
 		for _, r := range op.Lines {
-			if r.Code != "" {
+			if r.Code != "" && !prec.isSuppressed(agencyID, r.Code) {
 				out = append(out, r.Code)
 			}
 		}

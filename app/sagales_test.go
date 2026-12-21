@@ -574,8 +574,8 @@ func TestSagalesFetchAndPollOneOffline(t *testing.T) {
 	//    replace dir 0 prediction, keep fresh dir 1 prediction, and prune stale dir 1 prediction.
 	p.mu.Lock()
 	p.preds["691:280"] = append(p.preds["691:280"],
-		sagalesStopPred{LineCode: "691", DirID: 1, StopID: "280", ArriveMs: nowMs + 600_000, RealTime: true},
-		sagalesStopPred{LineCode: "691", DirID: 1, StopID: "280", ArriveMs: nowMs - 120_000, RealTime: true}, // stale
+		sagalesStopPred{LineCode: "691", DirID: 1, StopID: "280", ArriveMs: nowMs + 600_000, FetchedAtMs: nowMs, RealTime: true},
+		sagalesStopPred{LineCode: "691", DirID: 1, StopID: "280", ArriveMs: nowMs - 120_000, FetchedAtMs: nowMs, RealTime: true}, // stale
 	)
 	p.mu.Unlock()
 
@@ -677,12 +677,12 @@ func TestSagalesStopDeparturesAndAlertsFor(t *testing.T) {
 		byCode: map[string][]int{"691": {691, 692}},
 		preds: map[string][]sagalesStopPred{
 			"691:280": {
-				{LineCode: "691", DirID: 0, Headsign: "Calella", VehicleID: "0930", TripID: "T_PAST", StopID: "280", ArriveMs: nowMs - 120_000, RealTime: true},
-				{LineCode: "691", DirID: 0, Headsign: "Calella", VehicleID: "0930", TripID: "T_SCHED", StopID: "280", ArriveMs: nowMs + 900_000, RealTime: false},
-				{LineCode: "691", DirID: 1, Headsign: "Pineda", VehicleID: "0931", TripID: "T_DIR1", StopID: "280", ArriveMs: nowMs + 600_000, RealTime: true},
+				{LineCode: "691", DirID: 0, Headsign: "Calella", VehicleID: "0930", TripID: "T_PAST", StopID: "280", ArriveMs: nowMs - 120_000, FetchedAtMs: nowMs, RealTime: true},
+				{LineCode: "691", DirID: 0, Headsign: "Calella", VehicleID: "0930", TripID: "T_SCHED", StopID: "280", ArriveMs: nowMs + 900_000, FetchedAtMs: nowMs, RealTime: false},
+				{LineCode: "691", DirID: 1, Headsign: "Pineda", VehicleID: "0931", TripID: "T_DIR1", StopID: "280", ArriveMs: nowMs + 600_000, FetchedAtMs: nowMs, RealTime: true},
 			},
 			"692:280": {
-				{LineCode: "691", DirID: 0, Headsign: "Calella", VehicleID: "0932", TripID: "T_LIVE", StopID: "280", ArriveMs: nowMs + 240_000, DelaySec: &delay180, RealTime: true},
+				{LineCode: "691", DirID: 0, Headsign: "Calella", VehicleID: "0932", TripID: "T_LIVE", StopID: "280", ArriveMs: nowMs + 240_000, FetchedAtMs: nowMs, DelaySec: &delay180, RealTime: true},
 			},
 		},
 	}
@@ -1058,5 +1058,380 @@ func TestCrossAgencyBusDedupMoventisVsSagales(t *testing.T) {
 		if !fbRefs[want] {
 			t.Errorf("expected fallback %s when moventis is absent", want)
 		}
+	}
+}
+
+func TestSagalesEmptyPollClearsCachedBuses(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+	nowMs := now.UnixMilli()
+
+	// 1. parseSagalesResponse must return non-nil empty slice for empty/null bus payloads.
+	for _, body := range []string{`{"bus":{"entities":[]}}`, `{"bus":null}`} {
+		_, _, _, _, _, buses, _, err := parseSagalesResponse(680, 0, "N82", nil, []byte(body), now)
+		if err != nil {
+			t.Fatalf("parseSagalesResponse(%s) err = %v", body, err)
+		}
+		if buses == nil || len(buses) != 0 {
+			t.Fatalf("parseSagalesResponse(%s) buses = %#v, want non-nil empty slice", body, buses)
+		}
+	}
+
+	var mode atomic.Int32 // 0=active bus, 1=503 error, 2=malformed JSON, 3=empty entities
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode.Load() {
+		case 0:
+			fmt.Fprintf(w, `{
+				"bus": {"entities": [{
+					"id": "e1",
+					"vehicle": {
+						"currentStatus": "IN_TRANSIT_TO",
+						"stopId": "s1",
+						"timestamp": %d,
+						"postion": {"latitude": 41.54, "longitude": 2.44, "bearing": 90, "speed": 6.0},
+						"trip": {"tripId": "T1", "directionId": "0", "headSign": "Malgrat"},
+						"vehicle": {"id": "V100"}
+					}
+				}]}
+			}`, nowMs-5_000)
+		case 1:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case 2:
+			_, _ = w.Write([]byte(`{bad-json`))
+		case 3:
+			_, _ = w.Write([]byte(`{"bus":{"entities":[]}}`))
+		}
+	}))
+	defer srv.Close()
+
+	p := &sagalesPoller{
+		lineIDs: []int{680},
+		baseURL: srv.URL,
+		client:  srv.Client(),
+		guard:   newUpstreamBackoff(),
+		lines: map[int]*sagalesLineMeta{
+			680: {
+				RouteID: 680, Code: "N82", Name: "Barcelona - Malgrat",
+				Dirs: [2]*sagalesDirMeta{
+					{DirID: 0, Stops: []sagalesStop{{ID: "s1", Name: "Mataró", Lat: 41.54, Lon: 2.44}}},
+				},
+			},
+		},
+		byCode:      map[string][]int{"N82": {680}},
+		buses:       map[string][]sagalesBus{},
+		preds:       map[string][]sagalesStopPred{},
+		stopName:    map[string]string{"s1": "Mataró"},
+		lastActive:  map[string]time.Time{},
+		staticTried: map[string]bool{"680:0": true},
+	}
+
+	prev := sagalesLive.Swap(p)
+	t.Cleanup(func() { sagalesLive.Store(prev) })
+
+	// Poll active bus.
+	mode.Store(0)
+	if err := p.pollOne(ctx, 680, 0, false); err != nil {
+		t.Fatalf("pollOne active failed: %v", err)
+	}
+	checkNow := time.Now()
+	if lineBuses, _ := sagalesLineBuses("N82", "0", checkNow); len(lineBuses) != 1 {
+		t.Fatalf("expected 1 live line bus, got %d", len(lineBuses))
+	}
+	if allVeh := sagalesAllVehicles(checkNow, nil); len(allVeh) != 1 {
+		t.Fatalf("expected 1 vehicle in sagalesAllVehicles, got %d", len(allVeh))
+	}
+	if cnt := sagalesVehicleCounts(checkNow, nil); cnt.Total != 1 || cnt.LiveGps != 1 {
+		t.Fatalf("expected counts (1,1), got %+v", cnt)
+	}
+
+	// Transient HTTP 503 and JSON parse errors must preserve cached buses.
+	mode.Store(1)
+	if err := p.pollOne(ctx, 680, 0, false); err == nil {
+		t.Fatal("expected HTTP 503 error")
+	}
+	mode.Store(2)
+	if err := p.pollOne(ctx, 680, 0, false); err == nil {
+		t.Fatal("expected JSON parse error")
+	}
+	if lineBuses, _ := sagalesLineBuses("N82", "0", checkNow); len(lineBuses) != 1 {
+		t.Fatalf("transient errors must preserve cached bus, got %d", len(lineBuses))
+	}
+
+	// Valid empty payload must clear cached buses immediately across all endpoints.
+	mode.Store(3)
+	if err := p.pollOne(ctx, 680, 0, false); err != nil {
+		t.Fatalf("pollOne empty failed: %v", err)
+	}
+	if lineBuses, stale := sagalesLineBuses("N82", "0", checkNow); len(lineBuses) != 0 || stale != 0 {
+		t.Fatalf("expected empty sagalesLineBuses after empty poll, got live=%d stale=%d", len(lineBuses), stale)
+	}
+	if allVeh := sagalesAllVehicles(checkNow, nil); len(allVeh) != 0 {
+		t.Fatalf("expected empty sagalesAllVehicles after empty poll, got %d", len(allVeh))
+	}
+	if cnt := sagalesVehicleCounts(checkNow, nil); cnt.Total != 0 || cnt.LiveGps != 0 {
+		t.Fatalf("expected zero sagalesVehicleCounts after empty poll, got %+v", cnt)
+	}
+}
+
+func TestSagalesStopPredictionsFreshnessCutoff(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+	nowMs := now.UnixMilli()
+
+	// 1. parseSagalesResponse stamps FetchedAtMs and ObservedMs.
+	raw := []byte(fmt.Sprintf(`{
+		"bus": {"entities": [{
+			"id": "e1",
+			"tripUpdate": {"stopTimeUpdate": [{"stopId":"280","realTime":true,"arrival":{"delay":60,"time":%d}}]},
+			"vehicle": {
+				"timestamp": %d,
+				"postion": {"latitude": 41.62, "longitude": 2.68},
+				"trip": {"tripId": "T_PARSED", "headSign": "Calella"},
+				"vehicle": {"id": "0930"}
+			}
+		}]}
+	}`, nowMs+300_000, nowMs-15_000))
+	_, _, _, _, _, _, preds, err := parseSagalesResponse(691, 0, "691", nil, raw, now)
+	if err != nil || len(preds) != 1 {
+		t.Fatalf("parseSagalesResponse preds = %+v, err = %v", preds, err)
+	}
+	if preds[0].FetchedAtMs != nowMs || preds[0].ObservedMs != nowMs-15_000 {
+		t.Fatalf("expected FetchedAtMs=%d ObservedMs=%d, got %+v", nowMs, nowMs-15_000, preds[0])
+	}
+
+	// 2. sagalesStopDepartures drops stale FetchedAtMs, stale ObservedMs, and zero FetchedAtMs
+	//    while serving fresh real-time and scheduled departures.
+	prev := sagalesLive.Swap(nil)
+	t.Cleanup(func() { sagalesLive.Store(prev) })
+
+	stop := rtLineStop{ID: "280", Name: "Calella", Lat: 41.613, Lon: 2.660}
+	staleFetchMs := nowMs - (sagalesStaleSec+1)*1000
+	freshFetchMs := nowMs - 30_000
+	p := &sagalesPoller{
+		lineIDs: []int{691},
+		lines: map[int]*sagalesLineMeta{
+			691: {RouteID: 691, Code: "691", Dirs: [2]*sagalesDirMeta{{DirID: 0, Stops: []sagalesStop{{ID: "280", Name: "Calella"}}}}},
+		},
+		byCode: map[string][]int{"691": {691}},
+		preds: map[string][]sagalesStopPred{
+			"691:280": {
+				{LineCode: "691", DirID: 0, TripID: "T_FRESH", StopID: "280", ArriveMs: nowMs + 180_000, FetchedAtMs: freshFetchMs, ObservedMs: freshFetchMs, RealTime: true},
+				{LineCode: "691", DirID: 0, TripID: "T_STALE_FETCH", StopID: "280", ArriveMs: nowMs + 240_000, FetchedAtMs: staleFetchMs, RealTime: true},
+				{LineCode: "691", DirID: 0, TripID: "T_STALE_OBS", StopID: "280", ArriveMs: nowMs + 300_000, FetchedAtMs: freshFetchMs, ObservedMs: staleFetchMs, RealTime: true},
+				{LineCode: "691", DirID: 0, TripID: "T_ZERO_FETCH", StopID: "280", ArriveMs: nowMs + 360_000, FetchedAtMs: 0, RealTime: true},
+				{LineCode: "691", DirID: 0, TripID: "T_SCHED", StopID: "280", ArriveMs: nowMs + 420_000, FetchedAtMs: staleFetchMs, RealTime: false},
+			},
+		},
+	}
+	sagalesLive.Store(p)
+
+	deps := sagalesStopDepartures(stop, "691", "0", now).Arr("departures")
+	if len(deps) != 2 {
+		t.Fatalf("expected 2 departures (T_FRESH + T_SCHED), got %d: %s", len(deps), toJSON(deps))
+	}
+	if deps[0].(*Obj).Str("tripId") != "T_FRESH" || deps[0].(*Obj).Get("isRealTime") != true {
+		t.Errorf("expected fresh real-time first, got %s", toJSON(deps[0]))
+	}
+	if deps[1].(*Obj).Str("tripId") != "T_SCHED" || deps[1].(*Obj).Get("isRealTime") != false {
+		t.Errorf("expected scheduled second, got %s", toJSON(deps[1]))
+	}
+
+	// 3. pollOne cache pruning drops other-direction predictions whose FetchedAtMs exceeds sagalesStaleSec.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"bus":{"entities":[]}}`))
+	}))
+	defer srv.Close()
+
+	realNowMs := time.Now().UnixMilli()
+	p.baseURL = srv.URL
+	p.client = srv.Client()
+	p.guard = newUpstreamBackoff()
+	p.buses = map[string][]sagalesBus{}
+	p.preds["691:280"] = []sagalesStopPred{
+		{LineCode: "691", DirID: 1, TripID: "DIR1_FRESH", StopID: "280", ArriveMs: realNowMs + 600_000, FetchedAtMs: realNowMs - 10_000, RealTime: true},
+		{LineCode: "691", DirID: 1, TripID: "DIR1_EXPIRED", StopID: "280", ArriveMs: realNowMs + 900_000, FetchedAtMs: realNowMs - (sagalesStaleSec+60)*1000, RealTime: true},
+	}
+	if err := p.pollOne(context.Background(), 691, 0, false); err != nil {
+		t.Fatalf("pollOne prune failed: %v", err)
+	}
+	p.mu.RLock()
+	kept := append([]sagalesStopPred(nil), p.preds["691:280"]...)
+	p.mu.RUnlock()
+	if len(kept) != 1 || kept[0].TripID != "DIR1_FRESH" {
+		t.Fatalf("expected only DIR1_FRESH retained after pollOne pruning, got %+v", kept)
+	}
+}
+
+func TestSagalesAnalyticsSuppressionFreshnessAndGapLines(t *testing.T) {
+	mkProf := func(code string, pts ...[2]float64) *rtLineProfile {
+		stops := make([]rtLineStop, len(pts))
+		geom := make([][2]float64, len(pts))
+		for i, pt := range pts {
+			stops[i] = rtLineStop{ID: fmt.Sprintf("%s-S%d", code, i+1), Name: fmt.Sprintf("Stop %d", i+1), Lat: pt[0], Lon: pt[1]}
+			geom[i] = pt
+		}
+		return &rtLineProfile{
+			Code:       code,
+			Directions: []rtLineDirection{{DirectionID: 0, Stops: stops, Geometry: geom}},
+		}
+	}
+
+	prevMov, hadMov := rtCatalog.Load(movAgencyID)
+	prevSag, hadSag := rtCatalog.Load(sagalesAgencyID)
+	prevBG := busGapsLive.Load()
+	liveDelaysLive.mu.Lock()
+	prevDelayBucket := liveDelaysLive.byAgency[sagalesAgencyID]
+	delete(liveDelaysLive.byAgency, sagalesAgencyID)
+	liveDelaysLive.mu.Unlock()
+	t.Cleanup(func() {
+		if hadMov {
+			rtCatalog.Store(movAgencyID, prevMov)
+		} else {
+			rtCatalog.Delete(movAgencyID)
+		}
+		if hadSag {
+			rtCatalog.Store(sagalesAgencyID, prevSag)
+		} else {
+			rtCatalog.Delete(sagalesAgencyID)
+		}
+		busGapsLive.Store(prevBG)
+		liveDelaysLive.mu.Lock()
+		if prevDelayBucket != nil {
+			liveDelaysLive.byAgency[sagalesAgencyID] = prevDelayBucket
+		} else {
+			delete(liveDelaysLive.byAgency, sagalesAgencyID)
+		}
+		liveDelaysLive.mu.Unlock()
+	})
+
+	rtCatalog.Store(movAgencyID, &rtCatalogOp{
+		AgencyID: movAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "808", Name: "Moventis 808"}, {Code: "849", Name: "Moventis 849"}},
+		Profiles: map[string]*rtLineProfile{
+			"808": mkProf("808", [2]float64{41.5381, 2.4447}, [2]float64{41.4820, 2.3180}),
+			"849": mkProf("849", [2]float64{41.5400, 2.4460}, [2]float64{41.4950, 2.3550}),
+		},
+	})
+	rtCatalog.Store(sagalesAgencyID, &rtCatalogOp{
+		AgencyID: sagalesAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "808", Name: "Sagalés 808"},
+			{Code: "849", Name: "Sagalés 849"},
+			{Code: "N82", Name: "Sagalés N82"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"808": mkProf("808", [2]float64{41.5382, 2.4448}, [2]float64{41.4821, 2.3181}),
+			"849": mkProf("849", [2]float64{41.5401, 2.4461}, [2]float64{41.4951, 2.3551}),
+			"N82": mkProf("N82", [2]float64{41.3900, 2.1700}, [2]float64{41.5400, 2.4400}),
+		},
+	})
+
+	// 1. gapLinesForAgency("sagales") omits suppressed 808 and 849 while keeping N82.
+	gotLines := gapLinesForAgency(sagalesAgencyID)
+	if string(toJSON(gotLines)) != `["N82"]` {
+		t.Fatalf("gapLinesForAgency(sagales) = %s, want [\"N82\"]", toJSON(gotLines))
+	}
+
+	// 2. pollOne skips liveDelaysLive and busGapsLive for suppressed lines (808, 849),
+	//    zero timestamps, and stale observations; records fresh active line N82.
+	bg := newBusGapStore("")
+	busGapsLive.Store(bg)
+
+	nowMs := time.Now().UnixMilli()
+	freshObs := nowMs - 10_000
+	staleObs := nowMs - (sagalesStaleSec+60)*1000
+
+	var nextBody atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(nextBody.Load().(string)))
+	}))
+	defer srv.Close()
+
+	mkBusBody := func(code, vehID, tripID string, obsMs int64) string {
+		return fmt.Sprintf(`{
+			"linia": {"id":%q,"shortName":%q},
+			"bus": {"entities": [{
+				"id": "e1",
+				"tripUpdate": {"stopTimeUpdate": [{"stopId":"s1","realTime":true,"arrival":{"delay":240,"time":%d}}]},
+				"vehicle": {
+					"currentStatus": "IN_TRANSIT_TO",
+					"stopId": "s1",
+					"timestamp": %d,
+					"postion": {"latitude": 41.54, "longitude": 2.44, "bearing": 90, "speed": 5.0},
+					"trip": {"tripId": %q, "directionId": "0", "headSign": "Dest"},
+					"vehicle": {"id": %q}
+				}
+			}]}
+		}`, code, code, nowMs+300_000, obsMs, tripID, vehID)
+	}
+
+	p := &sagalesPoller{
+		lineIDs:     []int{808, 849, 680},
+		baseURL:     srv.URL,
+		client:      srv.Client(),
+		guard:       newUpstreamBackoff(),
+		lines:       map[int]*sagalesLineMeta{808: {RouteID: 808, Code: "808"}, 849: {RouteID: 849, Code: "849"}, 680: {RouteID: 680, Code: "N82"}},
+		byCode:      map[string][]int{"808": {808}, "849": {849}, "N82": {680}},
+		buses:       map[string][]sagalesBus{},
+		preds:       map[string][]sagalesStopPred{},
+		stopName:    map[string]string{"s1": "Mataró"},
+		lastActive:  map[string]time.Time{},
+		staticTried: map[string]bool{},
+	}
+
+	ctx := context.Background()
+	for _, tc := range []struct {
+		routeID int
+		code    string
+		vehID   string
+		tripID  string
+		obsMs   int64
+	}{
+		{808, "808", "V808", "T808", freshObs},
+		{849, "849", "V849", "T849", freshObs},
+		{680, "N82", "VZERO", "TZERO", 0},
+		{680, "N82", "VSTALE", "TSTALE", staleObs},
+	} {
+		nextBody.Store(mkBusBody(tc.code, tc.vehID, tc.tripID, tc.obsMs))
+		if err := p.pollOne(ctx, tc.routeID, 0, false); err != nil {
+			t.Fatalf("pollOne(%s/%s) failed: %v", tc.code, tc.vehID, err)
+		}
+	}
+
+	liveDelaysLive.mu.RLock()
+	bucketAfterSkipped := liveDelaysLive.byAgency[sagalesAgencyID]
+	var sampleCount int
+	if bucketAfterSkipped != nil {
+		sampleCount = len(bucketAfterSkipped.samples)
+	}
+	liveDelaysLive.mu.RUnlock()
+	if sampleCount != 0 {
+		t.Fatalf("expected 0 liveDelaysLive samples for suppressed/zero/stale buses, got %d", sampleCount)
+	}
+	bg.mu.Lock()
+	detAfterSkipped := bg.gpsDet[sagalesAgencyID]
+	bg.mu.Unlock()
+	if detAfterSkipped != nil {
+		t.Fatalf("expected busGapsLive detector not initialized for suppressed/zero/stale buses, got %+v", detAfterSkipped)
+	}
+
+	// Fresh active N82 bus must be recorded by both liveDelaysLive and busGapsLive.
+	nextBody.Store(mkBusBody("N82", "VN82", "TN82", freshObs))
+	if err := p.pollOne(ctx, 680, 0, false); err != nil {
+		t.Fatalf("pollOne(N82/fresh) failed: %v", err)
+	}
+	if st := liveDelaysLive.lineStats24h(sagalesAgencyID, "N82", time.Now()); st == nil {
+		t.Fatal("expected liveDelaysLive to record fresh active N82 bus")
+	}
+	bg.mu.Lock()
+	det := bg.gpsDet[sagalesAgencyID]
+	var tracked bool
+	if det != nil {
+		_, tracked = det.last["VN82"]
+	}
+	bg.mu.Unlock()
+	if !tracked {
+		t.Fatal("expected busGapsLive to observe fresh active N82 bus VN82")
 	}
 }
