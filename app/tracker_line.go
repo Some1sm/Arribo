@@ -1131,7 +1131,7 @@ func (t *MataroTracker) synthesizeMissingScheduledBuses(lID string, direction an
 	totalScheduled := 0.0
 	tripsByDir := map[string][]*activeTrip{"0": {}, "1": {}}
 	for _, dk := range allDirKeys {
-		s := getDirectionSchedule(lID, dk, dayType, "")
+		s := getDirectionScheduleOn(lID, dk, dayType, "", dateMs)
 		if s == nil || s.Departures == nil {
 			continue
 		}
@@ -1140,7 +1140,7 @@ func (t *MataroTracker) synthesizeMissingScheduledBuses(lID string, direction an
 		if dk == "0" {
 			oppKey = "1"
 		}
-		oppS := getDirectionSchedule(lID, oppKey, dayType, "")
+		oppS := getDirectionScheduleOn(lID, oppKey, dayType, "", dateMs)
 		oppPhysical := physicalOn(oppKey)
 		physThis := physicalOn(dk)
 		var trips []*activeTrip
@@ -1321,7 +1321,7 @@ func (t *MataroTracker) synthesizeMissingScheduledBuses(lID string, direction an
 	var cands []candidate
 	for _, dk := range allDirKeys {
 		di := int(parseIntOr(dk, 0))
-		sched := getDirectionSchedule(lID, dk, dayType, "")
+		sched := getDirectionScheduleOn(lID, dk, dayType, "", dateMs)
 		if sched == nil || len(sched.Departures) == 0 {
 			continue
 		}

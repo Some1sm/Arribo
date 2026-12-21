@@ -56,7 +56,7 @@ func (t *MataroTracker) syncAvisos(avisos any, timestamp float64) {
 				continue
 			}
 			v := parseAvisoValidity(ao.Get("title"), ao.Get("description"), nowMs())
-			registerSeasonNotice(ao.Get("title"), ao.Get("description"), v)
+			registerNoticeCalendars(ao.Get("title"), ao.Get("description"), v)
 		}
 	}
 	t.invalidateLineDetailsCache()
@@ -660,7 +660,7 @@ func buildAvisoNotice(idx int, title, plain, noticeURL string) *Obj {
 	isWarning := reTestI(reIsWarning, title+" "+plain)
 	hasExplicit := len(lines) > 0
 	validity := parseAvisoValidity(title, plain, nowMs())
-	registerSeasonNotice(title, plain, validity)
+	registerNoticeCalendars(title, plain, validity)
 
 	affected := any("Informació General")
 	if hasExplicit {
@@ -758,7 +758,7 @@ func (t *MataroTracker) fetchAvisosDirect() []any {
 					title := or(a.Get("title_ca"), or(a.Get("title_es"), "Avís Mataró Bus"))
 					desc := or(a.Get("text_ca"), or(a.Get("text_es"), ""))
 					validity := parseAvisoValidity(title, desc, nowMs())
-					registerSeasonNotice(title, desc, validity)
+					registerNoticeCalendars(title, desc, validity)
 					fallback = append(fallback, O(
 						"id", jsString(a.Get("id")),
 						"title", title,

@@ -120,7 +120,7 @@ func (t *MataroTracker) estimateArrivalsForStop(stopID, lineID any, existing []a
 				continue
 			}
 			dirKeyRoute := jsString(or(route.Get("id"), float64(routeIdx)))
-			dirSched := getDirectionSchedule(lID, dirKeyRoute, dayType, "")
+			dirSched := getDirectionScheduleOn(lID, dirKeyRoute, dayType, "", targetMs)
 			routeTravelSec := 1800.0
 			lastDepSec := 0.0
 			var lastDur float64
@@ -487,7 +487,7 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 			if outbound != nil {
 				arrTime := jsString(or(dep.Get("departureTime"), formatTimeToTimezone(nowMs(), true)))
 				dk := jsString(or(outbound.Get("id"), "0"))
-				dirSched := getDirectionSchedule(jsString(dep.Get("lineId")), dk, dayToday, "")
+				dirSched := getDirectionScheduleOn(jsString(dep.Get("lineId")), dk, dayToday, "", targetMs)
 				nextDep := arrTime
 				var schedDep any
 				delay := 0.0
@@ -712,7 +712,8 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 					continue
 				}
 				origClock := jsSlice(jsString(or(od.Get("scheduledTime"), or(od.Get("departureTime"), ""))), 0, 5)
-				perTrip, hasPerTrip := getTripStopTime(lIDStr, dk, origClock, sID, dayToday, "")
+				originSched := getDirectionScheduleOn(lIDStr, dk, dayToday, "", targetMs)
+				perTrip, hasPerTrip := tripStopTimeFrom(originSched, origClock, sID)
 				schedDepSec := origDepSec
 				if truthy(od.Get("scheduledTime")) {
 					schedDepSec = timeStringToSeconds(jsString(od.Get("scheduledTime")))
@@ -722,17 +723,14 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 					schedPass = perTrip
 					estPass = origDepSec + (perTrip - schedDepSec)
 				} else {
-					if ds := getDirectionSchedule(lIDStr, dk, dayToday, ""); ds != nil && len(ds.Trips) > 0 {
+					if originSched != nil && len(originSched.Trips) > 0 {
 						continue
 					}
 					schedPass = schedDepSec + stopTravelSec
 					estPass = origDepSec + stopTravelSec
 				}
 				mins := math.Max(0, jsRound((estPass-cur)/60))
-				if cur > estPass+90 {
-					continue
-				}
-				if mins > 90 {
+				if cur > estPass+90 || mins > 90 {
 					continue
 				}
 				fDep := minutesToTimeString(jsRound(estPass / 60))
@@ -795,14 +793,14 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 		if isTerminus && !isOrigin {
 			continue
 		}
-		schedToday := getDirectionSchedule(lIDStr, dk, dayToday, "")
-		schedTomorrow := getDirectionSchedule(lIDStr, dk, dayTomorrow, "")
+		schedToday := getDirectionScheduleOn(lIDStr, dk, dayToday, "", targetMs)
+		schedTomorrow := getDirectionScheduleOn(lIDStr, dk, dayTomorrow, "", targetMs+24*3600*1000)
 		stopTravelSec := getStopTravelTime(lIDStr, dk, sID, dayToday, "")
 		if stopTravelSec == 0 && nStops > 0 {
 			stopTravelSec = t.travelTimeFallback(r.Get("stops"), sID)
 		}
-		depsToday := getDeparturesForStop(lIDStr, dk, sID, dayToday, "")
-		depsTomorrow := getDeparturesForStop(lIDStr, dk, sID, dayTomorrow, "")
+		depsToday := departuresForStopFrom(schedToday, sID)
+		depsTomorrow := departuresForStopFrom(schedTomorrow, sID)
 		hasPerTrip := len(depsToday) > 0 || (schedToday != nil && len(schedToday.Trips) > 0)
 
 		rNameLower := jsLower(jsString(or(r.Get("name"), "")))
@@ -1082,11 +1080,11 @@ func (t *MataroTracker) applyOriginRegulation(dep, matching *Obj, sID, dayToday 
 		aimedClean = stripSecStr(jsString(rawAimed))
 	}
 
-	dirSched := getDirectionSchedule(lIDStr, dk, dayToday, "")
+	dirSched := getDirectionScheduleOn(lIDStr, dk, dayToday, "", targetMs)
 	originDepTime := ""
 	originDepSec := math.NaN() // NaN = null
 
-	trips := getTripsServingStop(lIDStr, dk, sID, dayToday, "")
+	trips := tripsServingStopFrom(dirSched, sID)
 	if hasAimed && len(trips) > 0 {
 		aimedSec := timeStringToSeconds(aimedClean)
 		best := -1
@@ -1290,8 +1288,8 @@ func (t *MataroTracker) getTargetStopETA(lineID, stopID, direction any, opts *Ob
 	now := d.ms()
 	dayTomorrow := resolveDayType(now + 24*3600*1000).DayType
 	dirArgV := jsString(or(selected.Get("id"), numToString(float64(dirIdx))))
-	schedTomorrow := getDirectionSchedule(lID, dirArgV, dayTomorrow, "")
-	depsTomorrow := getDeparturesForStop(lID, dirArgV, sID, dayTomorrow, "")
+	schedTomorrow := getDirectionScheduleOn(lID, dirArgV, dayTomorrow, "", now+24*3600*1000)
+	depsTomorrow := departuresForStopFrom(schedTomorrow, sID)
 	first := "06:30"
 	if len(depsTomorrow) > 0 {
 		first = depsTomorrow[0]

@@ -650,8 +650,7 @@ type TripAtStop struct {
 	LastStopIndex  int
 }
 
-func getTripsServingStop(lineID, direction, stopID, dayType, season string) []TripAtStop {
-	ds := getDirectionSchedule(lineID, direction, dayType, season)
+func tripsServingStopFrom(ds *DirSchedule, stopID string) []TripAtStop {
 	if ds == nil {
 		return nil
 	}
@@ -709,8 +708,7 @@ func posMod(a, m float64) float64 { return math.Mod(math.Mod(a, m)+m, m) }
 
 // getTripStopTime: published seconds-of-day of the trip leaving its origin at
 // originDep ('HH:MM') at stopID; ok=false when none.
-func getTripStopTime(lineID, direction, originDep, stopID, dayType, season string) (float64, bool) {
-	ds := getDirectionSchedule(lineID, direction, dayType, season)
+func tripStopTimeFrom(ds *DirSchedule, originDep, stopID string) (float64, bool) {
 	if ds == nil {
 		return 0, false
 	}
@@ -768,8 +766,8 @@ func hasStopInSchedule(lineID, direction, stopID, dayType, season string) bool {
 	return ds != nil && ds.stopIndex(stopID) >= 0
 }
 
-func getDeparturesForStop(lineID, direction, stopID, dayType, season string) []string {
-	trips := getTripsServingStop(lineID, direction, stopID, dayType, season)
+func departuresForStopFrom(ds *DirSchedule, stopID string) []string {
+	trips := tripsServingStopFrom(ds, stopID)
 	out := make([]string, 0, len(trips))
 	for _, t := range trips {
 		p := posMod(t.StopSec, 86400)

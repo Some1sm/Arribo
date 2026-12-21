@@ -14,6 +14,7 @@ package main
 import (
 	"encoding/json"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,17 +23,19 @@ import (
 )
 
 type mataroEvent struct {
-	ID          string   `json:"id"`
-	Title       string   `json:"title"`
-	Start       string   `json:"start"` // Madrid local "YYYY-MM-DD HH:MM"
-	End         string   `json:"end"`   // exclusive
-	Lines       []string `json:"lines"`
-	Stops       []string `json:"stops"`
-	Description string   `json:"description"`
-	Source      string   `json:"source"`
-	Confidence  string   `json:"confidence"`
+	ID             string                       `json:"id"`
+	Title          string                       `json:"title"`
+	Start          string                       `json:"start"` // Madrid local "YYYY-MM-DD HH:MM"
+	End            string                       `json:"end"`   // exclusive
+	Lines          []string                     `json:"lines"`
+	Stops          []string                     `json:"stops"`
+	LastDepartures map[string]map[string]string `json:"lastDepartures,omitempty"`
+	Description    string                       `json:"description"`
+	Source         string                       `json:"source"`
+	Confidence     string                       `json:"confidence"`
 
 	startMs, endMs int64
+	lastDepSec     map[string]map[string]float64
 }
 
 var (
@@ -75,6 +78,24 @@ func readMataroEvents(path string) ([]mataroEvent, error) {
 			continue
 		}
 		e.startMs, e.endMs = s, en
+		if len(e.LastDepartures) > 0 {
+			parsed := make(map[string]map[string]float64, len(e.LastDepartures))
+			for lineID, dirs := range e.LastDepartures {
+				dm := make(map[string]float64, len(dirs))
+				for dirKey, hhmm := range dirs {
+					t, err := time.Parse("15:04", strings.TrimSpace(hhmm))
+					if err != nil {
+						log.Printf("[Events] Skipping bad lastDeparture %q for %s L%s dir %s", hhmm, e.ID, lineID, dirKey)
+						continue
+					}
+					dm[dirKey] = float64(t.Hour()*3600 + t.Minute()*60)
+				}
+				if len(dm) > 0 {
+					parsed[lineID] = dm
+				}
+			}
+			e.lastDepSec = parsed
+		}
 		out = append(out, e)
 	}
 	return out, nil
@@ -167,4 +188,101 @@ func calendarClosedStops(lineID string, ms int64) map[string]string {
 		}
 	}
 	return out
+}
+
+// calendarLastDeparture returns the earliest active origin-departure cutoff
+// (seconds of day, Europe/Madrid) configured for lineID/dirKey at ms.
+func calendarLastDeparture(lineID, dirKey string, ms int64) (float64, bool) {
+	found := false
+	best := 0.0
+	for i := range mataroEvents() {
+		e := &mataroEventList[i]
+		if !e.activeAt(ms) || e.lastDepSec == nil {
+			continue
+		}
+		dirs := e.lastDepSec[lineID]
+		if dirs == nil {
+			continue
+		}
+		sec, ok := dirs[dirKey]
+		if !ok {
+			continue
+		}
+		if !found || sec < best {
+			best = sec
+			found = true
+		}
+	}
+	if found {
+		return best, true
+	}
+	return liveLastDeparture(madridDateKey(ms), lineID, dirKey)
+}
+
+// applyLastDepartureCutoff returns a copy of ds with origin departures after
+// cutoffSec (Europe/Madrid seconds-of-day) removed. Cached slices are never mutated.
+func applyLastDepartureCutoff(ds *DirSchedule, cutoffSec float64) *DirSchedule {
+	if ds == nil {
+		return nil
+	}
+	cp := *ds
+	if len(ds.Departures) > 0 {
+		deps := make([]string, 0, len(ds.Departures))
+		for _, dep := range ds.Departures {
+			if timeStringToSec(dep) <= cutoffSec {
+				deps = append(deps, dep)
+			}
+		}
+		cp.Departures = deps
+	}
+	if len(ds.Trips) > 0 {
+		trips := make([]tripRow, 0, len(ds.Trips))
+		for _, t := range ds.Trips {
+			if len(t.S) == 0 || math.IsNaN(t.S[0]) || t.S[0] <= cutoffSec {
+				trips = append(trips, t)
+			}
+		}
+		cp.Trips = trips
+	}
+	cp.TripsCount = len(cp.Departures)
+	cp.FirstTrip, cp.LastTrip = nil, nil
+	if len(cp.Departures) > 0 {
+		if cp.Departures[0] != "" {
+			cp.FirstTrip = cp.Departures[0]
+		}
+		if cp.Departures[len(cp.Departures)-1] != "" {
+			cp.LastTrip = cp.Departures[len(cp.Departures)-1]
+		}
+	}
+	return &cp
+}
+
+// getDirectionScheduleOn loads the direction schedule and applies any active
+// per-date lastDeparture cutoff from src/data/mataro_events.json at serviceDateMs.
+// Uses ds.PathID ("11"/"12") so callers passing "0"/"1" aliases still match cleanly.
+func getDirectionScheduleOn(lineID, direction, dayType, season string, serviceDateMs int64) *DirSchedule {
+	ds := getDirectionSchedule(lineID, direction, dayType, season)
+	if ds == nil {
+		return nil
+	}
+	key := ds.PathID
+	if key == "" {
+		key = ds.DirID
+	}
+	if cutoff, ok := calendarLastDeparture(ds.LineID, key, serviceDateMs); ok {
+		return applyLastDepartureCutoff(ds, cutoff)
+	}
+	return ds
+}
+
+func getTripsServingStop(lineID, direction, stopID, dayType, season string) []TripAtStop {
+	return tripsServingStopFrom(getDirectionSchedule(lineID, direction, dayType, season), stopID)
+}
+
+func getTripStopTime(lineID, direction, originDep, stopID, dayType, season string) (float64, bool) {
+	return tripStopTimeFrom(getDirectionSchedule(lineID, direction, dayType, season), originDep, stopID)
+}
+
+func getDeparturesForStop(lineID, direction, stopID, dayType, season string) []string {
+	return departuresForStopFrom(getDirectionSchedule(lineID, direction, dayType, season), stopID)
 }

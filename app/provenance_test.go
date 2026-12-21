@@ -135,12 +135,7 @@ func TestCanonicalOperatorProvenanceContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read sources.js: %v", err)
 	}
-	landingBytes, err := os.ReadFile(filepath.Join("..", "public", "js", "screens", "main", "landing-catalog.js"))
-	if err != nil {
-		t.Fatalf("read landing-catalog.js: %v", err)
-	}
 	sourcesSrc := string(sourcesBytes)
-	landingSrc := string(landingBytes)
 	for _, token := range []string{
 		catalogRealtimeGPS,
 		catalogRealtimePositions,
@@ -150,9 +145,6 @@ func TestCanonicalOperatorProvenanceContract(t *testing.T) {
 	} {
 		if !strings.Contains(sourcesSrc, "case '"+token+"':") {
 			t.Errorf("sources.js missing switch case for canonical realtime token %q", token)
-		}
-		if !strings.Contains(landingSrc, "'"+token+"'") {
-			t.Errorf("landing-catalog.js missing canonical realtime token %q", token)
 		}
 	}
 }

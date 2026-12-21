@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func madridMs(t *testing.T, s string) int64 {
 	t.Helper()
@@ -16,8 +19,8 @@ func TestMataroEventsFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 5 {
-		t.Fatalf("events: %d, want the 5 seeded 2026 Les Santes events", len(list))
+	if len(list) != 6 {
+		t.Fatalf("events: %d, want the 5 seeded 2026 Les Santes events + Cap d'Any 2026", len(list))
 	}
 	mataroEventsOnce.Do(func() {})
 	saved := mataroEventList
@@ -84,5 +87,81 @@ func TestParseMadridMinute(t *testing.T) {
 	}
 	if ms, ok := parseMadridMinute("2026-07-18 19:00"); !ok || isoString(ms) != "2026-07-18T17:00:00.000Z" {
 		t.Errorf("summer time: %v", isoString(ms))
+	}
+}
+
+func TestMataroEventsLastDepartureCutoff(t *testing.T) {
+	list, err := readMataroEvents("../src/data/mataro_events.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mataroEventsOnce.Do(func() {})
+	saved := mataroEventList
+	mataroEventList = list
+	defer func() { mataroEventList = saved }()
+
+	dec30 := madridMs(t, "2026-12-30 22:00")
+	dec31 := madridMs(t, "2026-12-31 20:00")
+	dec31Start := madridMs(t, "2026-12-31 00:00")
+	jan01 := madridMs(t, "2027-01-01 00:00")
+
+	if _, ok := calendarLastDeparture("1", "11", dec30); ok {
+		t.Fatalf("dec 30 must not have a cutoff")
+	}
+	if _, ok := calendarLastDeparture("1", "11", jan01); ok {
+		t.Fatalf("jan 01 end boundary must be exclusive")
+	}
+	if sec, ok := calendarLastDeparture("1", "11", dec31Start); !ok || sec != 21*3600+58*60 {
+		t.Fatalf("L1 dir 11 dec 31 start cutoff = %v %v, want 21:58", sec, ok)
+	}
+	if n := calendarNotices("1", dec31); len(n) != 1 {
+		t.Fatalf("expected 1 notice on dec 31 for L1, got %d", len(n))
+	}
+
+	want := map[string]map[string]string{
+		"1": {"11": "21:58", "12": "22:02"},
+		"2": {"11": "22:00", "12": "21:46"},
+		"3": {"11": "20:21", "12": "20:43"},
+		"4": {"11": "20:25", "12": "20:25"},
+		"5": {"11": "20:52", "12": "20:43"},
+		"6": {"11": "20:32", "12": "20:35"},
+		"7": {"11": "20:39", "12": "20:42"},
+		"8": {"11": "20:26", "12": "20:31"},
+	}
+	for lineID, dirs := range want {
+		for dk, lastHHMM := range dirs {
+			base := getDirectionSchedule(lineID, dk, "weekday", "winter")
+			if base == nil || len(base.Departures) == 0 {
+				t.Fatalf("missing winter weekday schedule for L%s dir %s", lineID, dk)
+			}
+			baseLen := len(base.Departures)
+			on30 := getDirectionScheduleOn(lineID, dk, "weekday", "winter", dec30)
+			if len(on30.Departures) != baseLen {
+				t.Fatalf("L%s dir %s dec30 len=%d, want %d", lineID, dk, len(on30.Departures), baseLen)
+			}
+			on31 := getDirectionScheduleOn(lineID, dk, "weekday", "winter", dec31)
+			if on31.LastTrip != lastHHMM {
+				t.Errorf("L%s dir %s dec31 LastTrip=%v, want %s", lineID, dk, on31.LastTrip, lastHHMM)
+			}
+			if on31.TripsCount >= baseLen {
+				t.Errorf("L%s dir %s dec31 should drop post-cutoff trips (got %d vs base %d)", lineID, dk, on31.TripsCount, baseLen)
+			}
+			if len(base.Departures) != baseLen {
+				t.Errorf("L%s dir %s base schedule slice was mutated!", lineID, dk)
+			}
+			cutoffSec := timeStringToSec(lastHHMM)
+			for _, tr := range on31.Trips {
+				if len(tr.S) > 0 && !math.IsNaN(tr.S[0]) && tr.S[0] > cutoffSec {
+					t.Errorf("L%s dir %s trip origin %v exceeds cutoff %v", lineID, dk, tr.S[0], cutoffSec)
+				}
+			}
+		}
+	}
+	// Alias "0"/"1" must resolve through ds.DirID cleanly
+	if on31 := getDirectionScheduleOn("2", "0", "weekday", "winter", dec31); on31.LastTrip != "22:00" {
+		t.Errorf("L2 alias dir 0 LastTrip=%v, want 22:00", on31.LastTrip)
+	}
+	if on31 := getDirectionScheduleOn("2", "1", "weekday", "winter", dec31); on31.LastTrip != "21:46" {
+		t.Errorf("L2 alias dir 1 LastTrip=%v, want 21:46", on31.LastTrip)
 	}
 }

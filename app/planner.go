@@ -1370,7 +1370,7 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 				for _, day := range serviceDays {
 					dayType := dayTypeByDate[day.DateStr]
 					season := seasonByDate[day.DateStr]
-					sch := getDirectionSchedule(lineID, direction, dayType, season)
+					sch := getDirectionScheduleOn(lineID, direction, dayType, season, localTimeToUtcDate(day.Year, day.Month-1, day.Day, 12, 0, 0))
 					fromIdx, toIdx := -1, -1
 					if sch != nil {
 						for idx, st := range sch.Stops {

@@ -55,6 +55,27 @@
       "description": "Nit del castell de focs, de 22:00 a 01:00: l'avinguda del Maresme està tallada i hi pot haver desviaments a les línies que hi passen.",
       "source": "https://www.mataro.cat/ca/actualitat/avisos/afectacions-de-mataro-bus-durant-les-santes",
       "confidence": "reported"
+    },
+    {
+      "id": "cap-dany-2026-horaris",
+      "title": "Horaris especials 31 de desembre",
+      "start": "2026-12-31 00:00",
+      "end": "2027-01-01 00:00",
+      "lines": ["1","2","3","4","5","6","7","8"],
+      "stops": [],
+      "lastDepartures": {
+        "1": {"11":"21:58","12":"22:02"},
+        "2": {"11":"22:00","12":"21:46"},
+        "3": {"11":"20:21","12":"20:43"},
+        "4": {"11":"20:25","12":"20:25"},
+        "5": {"11":"20:52","12":"20:43"},
+        "6": {"11":"20:32","12":"20:35"},
+        "7": {"11":"20:39","12":"20:42"},
+        "8": {"11":"20:26","12":"20:31"}
+      },
+      "description": "Amb motiu de les festes de Nadal, el 31 de desembre el servei finalitza abans. Últimes sortides: L1 21:58 (Rodalies) / 22:02 (Hospital), L2 21:46 (Rodalies) / 22:00 (Hospital), L3 20:21 / 20:43, L4 20:25 / 20:25, L5 20:52 / 20:43, L6 20:35 (ICS) / 20:32 (Ctra. Mata), L7 20:39 (Parc Cerdanyola) / 20:42 (Pl. Tereses), L8 20:31 (Rodalies) / 20:26 (Galícia).",
+      "source": "https://mataro.avanzagrupo.com/ca/",
+      "confidence": "verified"
     }
   ],
   "yearlyChecklist": [
