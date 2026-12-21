@@ -263,4 +263,31 @@ console.log('🧪 Testing phone-width layout rules...');
   ok('active landing search dropdown lifts .landing-hero-card above map HUD pills and below header');
 }
 
+// Desktop (>= 960px) map HUD controls must layer between the fixed map canvas (z-index: 1)
+// and foreground cards (.landing-discovery-sheet / .app-footer at 15, .landing-hero-card at 20),
+// while elevating in explore mode and when the bus-routes help tooltip is open.
+{
+  const d = mediaBlock('(min-width: 960px)');
+  const hudHeader = rule(d, 'body.is-landing-view .landing-network-map-section .landing-group-header') || '';
+  const hudHeaderZ = /z-index:\s*(\d+)/.exec(hudHeader);
+  assert.ok(hudHeaderZ && Number(hudHeaderZ[1]) > 1 && Number(hudHeaderZ[1]) < 15,
+    `expected desktop .landing-group-header z-index between 2 and 14, got ${hudHeaderZ && hudHeaderZ[1]}`);
+
+  const fsBtn = rule(d, 'body.is-landing-view .network-map-fullscreen-btn') || '';
+  const fsBtnZ = /z-index:\s*(\d+)/.exec(fsBtn);
+  assert.ok(fsBtnZ && Number(fsBtnZ[1]) > 1 && Number(fsBtnZ[1]) < 15,
+    `expected desktop .network-map-fullscreen-btn z-index between 2 and 14, got ${fsBtnZ && fsBtnZ[1]}`);
+
+  const exploreMatch = /body\.is-landing-view\.is-map-explore\s+\.landing-network-map-section\s+:is\(\.landing-group-header,\s*\.network-map-fullscreen-btn\)\s*\{([^}]*)\}/.exec(d);
+  assert.ok(exploreMatch && /z-index:\s*520\b/.test(exploreMatch[1]),
+    'explore mode must restore desktop map HUD controls to z-index: 520');
+
+  const tooltipMatch = /\.landing-group-header:has\(\.network-map-help-tooltip:not\(\[hidden\]\)\)\s*\{([^}]*)\}/.exec(d);
+  const tooltipZ = tooltipMatch && /z-index:\s*(\d+)/.exec(tooltipMatch[1]);
+  assert.ok(tooltipZ && Number(tooltipZ[1]) > 20 && Number(tooltipZ[1]) < 600,
+    `expected desktop tooltip-open .landing-group-header z-index between 21 and 599, got ${tooltipZ && tooltipZ[1]}`);
+
+  ok('desktop map HUD controls stack below foreground cards by default and elevate for explore mode / help tooltip');
+}
+
 console.log('🎉 ALL MOBILE LAYOUT ASSERTIONS PASSED!');

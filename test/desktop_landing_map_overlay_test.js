@@ -345,8 +345,10 @@ console.log('🧪 Testing desktop landing map stacking, focus containment, and r
   const groupHeader = rule(desktop, 'body.is-landing-view .landing-network-map-section .landing-group-header') || '';
   const fsBtn = rule(desktop, 'body.is-landing-view .network-map-fullscreen-btn') || '';
   const legend = rule(desktop, 'body.is-landing-view .network-map-legend') || '';
-  assert.ok(/z-index:\s*520\b/.test(groupHeader), '.landing-group-header floats at root z-index: 520');
-  assert.ok(/z-index:\s*520\b/.test(fsBtn), '.network-map-fullscreen-btn floats at root z-index: 520');
+  const exploreHud = rule(desktop, 'body.is-landing-view.is-map-explore .landing-network-map-section :is(.landing-group-header, .network-map-fullscreen-btn)') || '';
+  assert.ok(/z-index:\s*10\b/.test(groupHeader), '.landing-group-header layers below foreground cards at z-index: 10 in default mode');
+  assert.ok(/z-index:\s*10\b/.test(fsBtn), '.network-map-fullscreen-btn layers below foreground cards at z-index: 10 in default mode');
+  assert.ok(/z-index:\s*520\b/.test(exploreHud), 'Explore Map restores .landing-group-header and .network-map-fullscreen-btn to z-index: 520');
   assert.ok(/pointer-events:\s*auto/.test(fsBtn), '.network-map-fullscreen-btn restores pointer-events: auto inside pointer-events: none frame');
   assert.ok(/z-index:\s*520\b/.test(legend), '.network-map-legend floats at root z-index: 520');
 

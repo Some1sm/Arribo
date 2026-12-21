@@ -26,7 +26,7 @@
     pointer-events: none;
   }
 
-  /* Flatten map wrapper stacking so HUD pills and filter menu float above foreground cards */
+  /* Flatten map wrapper stacking so HUD pills layer cleanly between map canvas and foreground cards */
   body.is-landing-view #landing-network-map-section {
     position: static;
     margin: 0;
@@ -65,7 +65,7 @@
     position: fixed;
     top: calc(var(--header-height) + 14px);
     right: 58px;
-    z-index: 520;
+    z-index: 10;
     width: auto;
     min-height: 34px;
     align-items: center;
@@ -108,7 +108,7 @@
     right: 16px;
     bottom: auto;
     left: auto;
-    z-index: 520;
+    z-index: 10;
     width: 34px;
     height: 34px;
     min-width: 34px;
@@ -237,7 +237,16 @@
     transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
   }
 
+  /* Keep bus-routes help tooltip legible above the hero card when opened in default mode */
+  body.is-landing-view:not(.is-map-explore) .landing-network-map-section .landing-group-header:has(.network-map-help-tooltip:not([hidden])) {
+    z-index: 30;
+  }
+
   /* Explore-map mode: hide foreground hero & discovery sheet for unobstructed map browsing */
+  body.is-landing-view.is-map-explore .landing-network-map-section :is(.landing-group-header, .network-map-fullscreen-btn) {
+    z-index: 520;
+  }
+
   body.is-landing-view.is-map-explore .landing-hero-card {
     opacity: 0;
     visibility: hidden;
