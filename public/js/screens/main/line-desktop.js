@@ -20,7 +20,12 @@
     syncLineBannerOffset() {
       const bs = document.body?.style;
       if (!bs?.setProperty) return;
-      if (!this.isDesktopLineView() || cl()?.contains?.(EXPL)) { bs.removeProperty('--line-banner-offset'); this.syncMobileLineMetrics?.(); return; }
+      if (!this.isDesktopLineView() || cl()?.contains?.(EXPL)) {
+        this._lastLineBannerOffset = null;
+        bs.removeProperty('--line-banner-offset');
+        this.syncMobileLineMetrics?.();
+        return;
+      }
       const hb = qs('.app-header')?.getBoundingClientRect?.().bottom || 56;
       let mb = hb;
       for (const id of BN) {
@@ -29,7 +34,55 @@
         const r = el.getBoundingClientRect?.();
         if (r && r.height > 0 && r.bottom > mb) mb = r.bottom;
       }
-      bs.setProperty('--line-banner-offset', `${Math.max(0, Math.round(mb - hb))}px`);
+      const next = `${Math.max(0, Math.round(mb - hb))}px`;
+      if (this._lastLineBannerOffset === next) return;
+      this._lastLineBannerOffset = next;
+      bs.setProperty('--line-banner-offset', next);
+    },
+
+    _scheduleDesktopBannerSync() {
+      if (!this.isDesktopLineView() || cl()?.contains?.(EXPL)) return;
+      const raf = window?.requestAnimationFrame;
+      if (typeof raf === 'function') {
+        if (this._desktopBannerRaf) return;
+        this._desktopBannerRaf = raf(() => {
+          this._desktopBannerRaf = 0;
+          this.syncLineBannerOffset();
+        });
+        return;
+      }
+      this.syncLineBannerOffset();
+    },
+
+    _bindDesktopBannerSync() {
+      if (!this._desktopBannerSyncHandler && typeof window?.addEventListener === 'function') {
+        this._desktopBannerSyncHandler = () => this._scheduleDesktopBannerSync();
+        window.addEventListener('scroll', this._desktopBannerSyncHandler, { passive: true });
+        window.addEventListener('resize', this._desktopBannerSyncHandler, { passive: true });
+      }
+      if (!this._desktopBannerObserver && typeof ResizeObserver === 'function') {
+        const els = [qs('.app-header'), ...BN.map($)].filter(Boolean);
+        if (els.length) {
+          this._desktopBannerObserver = new ResizeObserver(() => this._scheduleDesktopBannerSync());
+          els.forEach((el) => this._desktopBannerObserver.observe(el));
+        }
+      }
+    },
+
+    _unbindDesktopBannerSync() {
+      if (this._desktopBannerSyncHandler && typeof window?.removeEventListener === 'function') {
+        window.removeEventListener('scroll', this._desktopBannerSyncHandler);
+        window.removeEventListener('resize', this._desktopBannerSyncHandler);
+      }
+      this._desktopBannerSyncHandler = null;
+      if (this._desktopBannerObserver) {
+        this._desktopBannerObserver.disconnect?.();
+        this._desktopBannerObserver = null;
+      }
+      if (this._desktopBannerRaf) {
+        window?.cancelAnimationFrame?.(this._desktopBannerRaf);
+        this._desktopBannerRaf = 0;
+      }
     },
 
     enterActiveLineDesktop() {
@@ -39,11 +92,14 @@
       this.setLineExploreInert?.(false);
       this.setupMobileSheetTabs?.();
       clear($('map-container'));
+      this._bindDesktopBannerSync();
       this.syncLineBannerOffset();
       this._applyMapExpandLabels?.();
     },
 
     exitActiveLineDesktop() {
+      this._unbindDesktopBannerSync();
+      this._lastLineBannerOffset = null;
       const c = cl();
       c?.add('is-landing-view'); c?.remove(ACT, EXPL);
       document.body?.style?.removeProperty?.('--line-banner-offset');
@@ -78,8 +134,9 @@
         if (!isLine()) return false;
         const on = !cl().contains(EXPL);
         if (on) { this._pey = window.scrollY || 0; window.scrollTo?.(0, 0); }
-        cl().toggle(EXPL, on); this.setLineExploreInert(on, btn); rf();
+        cl().toggle(EXPL, on); this.setLineExploreInert(on, btn);
         if (!on) rs();
+        rf();
         return true;
       };
       window?.matchMedia?.(MQ)?.addEventListener?.('change', (ev) => {
@@ -88,7 +145,7 @@
       });
       document.addEventListener?.('keydown', (e) => {
         if (e.key !== 'Escape' || e.defaultPrevented || !cl()?.contains?.(EXPL) || window.TransitUtils?.ModalFocusManager?.isOpen?.()) return;
-        cl().remove(EXPL); this.setLineExploreInert(false); rf(); rs(); btn?.focus?.();
+        cl().remove(EXPL); this.setLineExploreInert(false); rs(); rf(); btn?.focus?.();
       });
       return { syncLabels, toggleExplore };
     },

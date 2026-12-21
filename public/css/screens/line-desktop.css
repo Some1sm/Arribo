@@ -237,14 +237,14 @@ html:has(body.is-active-line-view.is-line-map-explore) { overflow: hidden; }
   body.is-active-line-view #map-container .leaflet-top.leaflet-left {
     left: calc(var(--line-rail-width) + (var(--space-4) * 2));
     top: calc(var(--space-3) + var(--line-banner-offset));
-    transition: left 200ms var(--ease-out), top 200ms var(--ease-out);
+    transition: left 200ms var(--ease-out);
   }
   body.is-active-line-view #map-container .leaflet-top.leaflet-left .leaflet-control { margin: 0; }
 
   body.is-active-line-view #map-container .route-source-badge {
     left: calc(var(--line-rail-width) + (var(--space-4) * 2));
     top: calc(var(--space-3) + 78px + var(--line-banner-offset));
-    transition: left 200ms var(--ease-out), top 200ms var(--ease-out);
+    transition: left 200ms var(--ease-out);
   }
 
   body.is-active-line-view .map-resize-controls {
