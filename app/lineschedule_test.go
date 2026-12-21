@@ -973,18 +973,75 @@ func TestHLineSchedule(t *testing.T) {
 		}
 	})
 
-	// 3. Crosswalk hit and miss diagnostic logging path on a Gencat/Moventis line.
-	t.Run("crosswalk diagnostics on unknown stopId", func(t *testing.T) {
-		// Pick a crosswalk stop ID if present, otherwise use a synthetic unmatched ID.
+	// 3. Crosswalk hit, unmatched stopId, and newline payloads must not log raw parameters.
+	t.Run("crosswalk and raw parameter log redaction", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		origLogOut := log.Default().Writer()
+		log.SetOutput(&logBuf)
+		t.Cleanup(func() { log.SetOutput(origLogOut) })
+
+		lineCode := "C-10"
+		if len(g.Lines) > 0 && g.Lines[0].Code != "" {
+			lineCode = g.Lines[0].Code
+		}
 		xwalkStop := "UNMATCHED_STOP_999"
 		for k := range g.Crosswalk.Stops {
 			xwalkStop = k
 			break
 		}
-		rec := serveReq(s, http.MethodGet, "/api/line/moventis:C-10/schedule?stopId="+xwalkStop, nil)
-		// Whether moventis is registered in rtCatalog or not, the diagnostic block runs before returning 200 or 404.
-		if rec.Code != http.StatusOK && rec.Code != http.StatusNotFound {
-			t.Fatalf("unexpected status = %d for crosswalk check", rec.Code)
+
+		cases := []struct {
+			name   string
+			target string
+			wantOK bool // if true, require 200; otherwise allow 200 or 404
+		}{
+			{
+				name:   "matched crosswalk stopId",
+				target: "/api/line/moventis:" + lineCode + "/schedule?stopId=" + xwalkStop,
+			},
+			{
+				name:   "unmatched stopId",
+				target: "/api/line/moventis:" + lineCode + "/schedule?stopId=UNMATCHED_STOP_999",
+			},
+			{
+				name:   "newline injection in lineId and stopId",
+				target: "/api/line/moventis:" + lineCode + "%0aINJECTED_LINE/schedule?stopId=BAD%0d%0aINJECTED_STOP",
+			},
+			{
+				name:   "valid Mataro line with newline in stopId",
+				target: "/api/line/mataro:1/schedule?stopId=BAD%0aINJECTED_MATARO_STOP",
+				wantOK: true,
+			},
+		}
+
+		for _, tc := range cases {
+			rec := serveReq(s, http.MethodGet, tc.target, nil)
+			if tc.wantOK {
+				if rec.Code != http.StatusOK {
+					t.Fatalf("%s: status = %d, want 200; body=%s", tc.name, rec.Code, rec.Body.String())
+				}
+			} else if rec.Code != http.StatusOK && rec.Code != http.StatusNotFound {
+				t.Fatalf("%s: unexpected status = %d; body=%s", tc.name, rec.Code, rec.Body.String())
+			}
+			var js map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &js); err != nil {
+				t.Fatalf("%s: response is not valid JSON: %v", tc.name, err)
+			}
+		}
+
+		logs := logBuf.String()
+		for _, forbidden := range []string{
+			xwalkStop,
+			"UNMATCHED_STOP_999",
+			"INJECTED_LINE",
+			"INJECTED_STOP",
+			"INJECTED_MATARO_STOP",
+			"[sched]",
+			"NO MATCH",
+		} {
+			if strings.Contains(logs, forbidden) {
+				t.Errorf("captured logs must not contain %q, got:\n%s", forbidden, logs)
+			}
 		}
 	})
 

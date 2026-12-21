@@ -17,7 +17,7 @@
     "app/httpguard.go": 1049,
     "app/ingestion.go": 1193,
     "app/jsobj.go": 987,
-    "app/lineschedule.go": 1567,
+    "app/lineschedule.go": 1529,
     "app/livedelays.go": 1229,
     "app/lleida.go": 1131,
     "app/moventis.go": 1825,

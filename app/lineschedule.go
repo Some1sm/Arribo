@@ -8,7 +8,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
 	"math"
 	"sort"
 	"strconv"
@@ -1487,43 +1486,6 @@ func (s *Server) hLineSchedule(q *xreq, res *xres) error {
 		return nil
 	}
 	lineScheduleCache.mu.Unlock()
-
-	// Diagnostics: the Gencat bundle builder matches reqStopID against the
-	// bundle's stop IDs/codes only. The live UI sometimes passes Moventis ids
-	// (7045, 13492) that match nothing → silent fallback to the first stop.
-	// Log the crosswalk resolution and any miss so the mismatch is visible.
-	if gc := gencatData(); gc != nil && stopID != "" {
-		if x, ok := gc.Crosswalk.Stops[stopID]; ok {
-			log.Printf("[sched] line=%s stopId=%s crosswalk→ code=%s gtfs=%s", lineID, stopID, x.Code, x.Gtfs)
-		}
-		var gl *gcLine
-		want := ambNormLine(strings.TrimPrefix(strings.ToLower(lineID), "moventis:"))
-		for i := range gc.Lines {
-			if ambNormLine(gc.Lines[i].Code) == want || ambNormLine(gc.Lines[i].GtfsCode) == want {
-				gl = &gc.Lines[i]
-				break
-			}
-		}
-		if gl != nil {
-			matched := false
-			for _, d := range gl.Directions {
-				for _, st := range d.Stops {
-					if st.ID == stopID || st.Code == stopID {
-						matched = true
-					}
-				}
-			}
-			if !matched {
-				var firsts []string
-				for i, d := range gl.Directions {
-					if len(d.Stops) > 0 {
-						firsts = append(firsts, fmt.Sprintf("dir%d=%s/%s", i, d.Stops[0].ID, d.Stops[0].Code))
-					}
-				}
-				log.Printf("[sched] line=%s stopId=%s NO MATCH in bundle — fallback stops: %s", lineID, stopID, strings.Join(firsts, ", "))
-			}
-		}
-	}
 
 	var data *Obj
 	if info, op, code, ok := railLineRef(lineID); ok {
