@@ -141,6 +141,64 @@ app.lastIncidentData = { incidentTrips: [trip()] };
 check(app._matchIncidentTrip(episode('2672')) !== '',
   'and the link works again once the numeric field is present');
 
+// ── 2b. Multi-stop delayed trips match across the full numeric interval ──
+const MIN = 60 * 1000;
+const longTrip = trip({
+  startTs: EP_START,
+  endTs: EP_START + 30 * MIN,
+  endTime: new Date(EP_START + 30 * MIN).toLocaleString('en-GB', { timeZone: 'Europe/Madrid' })
+});
+const episodeAt = (offsetMin, durationMin = 2, over = {}) => ({
+  tripKey: {
+    lineCode: 'L3',
+    vehicleId: '2672',
+    startTs: EP_START + offsetMin * MIN,
+    endTs: EP_START + (offsetMin + durationMin) * MIN,
+    ...over
+  }
+});
+
+app.lastIncidentData = { incidentTrips: [longTrip] };
+for (const offset of [5, 10, 11, 20, 28]) {
+  check(app._matchIncidentTrip(episodeAt(offset)).includes('drilldown-trip-card'),
+    `stop episode at +${offset}m inside a 30m delayed trip matches the trajectory card`);
+}
+check(app._matchIncidentTrip(episodeAt(40)).includes('drilldown-trip-card'),
+  'stop episode at exact endTs + 10m slack boundary still matches');
+check(app._matchIncidentTrip(episodeAt(41)) === '',
+  'stop episode beyond endTs + 10m slack does not match');
+check(app._matchIncidentTrip(episodeAt(180)) === '',
+  'non-overlapping same-bus episode hours later does not match a 30m trip');
+
+// Missing or non-finite t.endTs falls back to t.startTs so older payloads still match near start.
+app.lastIncidentData = { incidentTrips: [trip({ endTs: undefined }), trip({ vehicleId: '2673', endTs: NaN })] };
+check(app._matchIncidentTrip(episode('2672')).includes('drilldown-trip-card'),
+  'a trip with missing endTs falls back to startTs and matches an episode at trip start');
+check(app._matchIncidentTrip(episodeAt(20)) === '',
+  'a trip with missing endTs does not match an episode 20m after startTs');
+check(app._matchIncidentTrip(episode('2673')).includes('drilldown-trip-card'),
+  'a trip with NaN endTs falls back to startTs and matches an episode at trip start');
+
+// Inverted bounds (endTs < startTs) clamp safely to startTs instead of collapsing the overlap check.
+app.lastIncidentData = { incidentTrips: [trip({ startTs: EP_START, endTs: EP_START - 5 * MIN })] };
+check(app._matchIncidentTrip(episode('2672')).includes('drilldown-trip-card'),
+  'inverted trip bounds (endTs < startTs) clamp to startTs and still match at trip start');
+check(app._matchIncidentTrip(episodeAt(20)) === '',
+  'inverted trip bounds do not match a distant episode');
+
+app.lastIncidentData = { incidentTrips: [longTrip] };
+check(app._matchIncidentTrip(episodeAt(20, 2, { endTs: EP_START + 15 * MIN })).includes('drilldown-trip-card'),
+  'inverted episode bounds (key.endTs < key.startTs) clamp to key.startTs and match overlapping trip');
+check(app._matchIncidentTrip(episodeAt(20, 2, { endTs: undefined })).includes('drilldown-trip-card'),
+  'episode with missing key.endTs falls back to key.startTs and matches overlapping trip');
+check(app._matchIncidentTrip(episodeAt(0, 2, { startTs: undefined })) === '',
+  'episode with missing numeric key.startTs does not match');
+check(app._matchIncidentTrip(episodeAt(0, 2, { startTs: NaN })) === '',
+  'episode with NaN key.startTs does not match');
+
+// Restore default single-trip fixture for subsequent tests.
+app.lastIncidentData = { incidentTrips: [trip()] };
+
 // ── 3. The panel emits a real table with headers ───────────────────────
 // Structural, because the defect WAS structural: a flex div cannot hold
 // columns still, and a real <table> with a fixed layout can.

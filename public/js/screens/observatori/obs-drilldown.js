@@ -385,22 +385,19 @@
       if (!key || !trips || !trips.length) return '';
       if (!key.vehicleId) return '';
 
-      // Match on the NUMERIC start, never on the display string. startTime is a
-      // localized en-GB string and Date.parse cannot read it back --
-      // Date.parse('24/09/2026, 12:05:00') is NaN -- so parsing it here silently
-      // matched nothing and the link never rendered. The server sends startTs /
-      // endTs for exactly this reason. A trip predating that field simply does
-      // not link, which is the safe direction to fail in.
-      const tripStart = (t) => (Number.isFinite(t.startTs) ? t.startTs : null);
+      // Match on the NUMERIC interval (startTs/endTs), never localized display
+      // strings (Date.parse('24/09/2026, 12:05:00') is NaN). Fail safe if absent.
+      if (!Number.isFinite(key.startTs)) return '';
+      const epStart = key.startTs;
+      const epEnd = Number.isFinite(key.endTs) ? Math.max(epStart, key.endTs) : epStart;
       const match = trips.find(t => {
         if (t.vehicleId !== key.vehicleId) return false;
         if (String(t.lineCode || '').replace(/^L/i, '') !== String(key.lineCode || '').replace(/^L/i, '')) return false;
-        const s = tripStart(t);
-        if (s === null) return false;
-        // The cluster window runs to endTs, but a trip still logging samples
-        // after the episode began has an endTs at or after it, so a 10-minute
-        // slack absorbs that without letting an hours-apart trip match.
-        return s <= key.endTs + 10 * 60000 && s >= key.startTs - 10 * 60000;
+        if (!Number.isFinite(t.startTs)) return false;
+        const tripStart = t.startTs;
+        const tripEnd = Number.isFinite(t.endTs) ? Math.max(tripStart, t.endTs) : tripStart;
+        // Overlap with 10-minute slack so multi-stop delayed trips match every episode.
+        return tripStart <= epEnd + 10 * 60000 && tripEnd >= epStart - 10 * 60000;
       });
       if (!match) return '';
 
