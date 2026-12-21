@@ -450,18 +450,20 @@
 
     // Window Hashchange & Popstate (Browser Back/Forward Navigation)
     const handleRouteNav = () => {
+      const routeKey = this.getRouteKey();
+      if (routeKey === this._lastRouteKey) return;
+      this._lastRouteKey = routeKey;
       this.parseUrlHash();
       if (this.activeLineId) {
-        this.showActiveLineView();
-        this.updateActiveLineFavButton();
-        this.syncSchedulePlacement();
-        if (!this.isMapWidthExpanded() || this.stopsViewMode === 'schedule') {
-          this.loadLineSchedule();
+        if (!this.resolveCatalogLine(this.activeLineId)) {
+          const missingId = this.activeLineId;
+          this.showLineNotFoundModal(missingId);
+          this.navigateToLanding({ fromHistory: true });
+          return;
         }
-        this.refreshAllData(true);
+        this.switchLine(this.activeLineId, null, { fromHistory: true });
       } else {
-        this.showLandingView();
-        this.renderLandingLines();
+        this.navigateToLanding({ fromHistory: true });
       }
     };
 

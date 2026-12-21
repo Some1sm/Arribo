@@ -130,6 +130,54 @@
       };
       if (s.has(sig)) { hide(); return true; }
       return false;
+    },
+
+    renderMapDirectionLegend(lData, isBoth, primaryColor, secondaryColor) {
+      const legend = document.getElementById('map-direction-legend');
+      if (!legend) return;
+      const dirs = (lData?.allDirections && lData.allDirections.length >= 2)
+        ? lData.allDirections
+        : (lData?.directions || []);
+      const hasTwoDirs = dirs.length >= 2 || Boolean(lData?.secondaryStops?.length || lData?.secondaryCoords?.length);
+      if (!isBoth || !hasTwoDirs) {
+        legend.hidden = true;
+        legend.replaceChildren();
+        return;
+      }
+
+      legend.hidden = false;
+      legend.replaceChildren();
+
+      const labelEl = document.createElement('span');
+      labelEl.className = 'map-dir-legend-label';
+      labelEl.textContent = window.TransitUtils.t('map.dirLegendLabel');
+      legend.appendChild(labelEl);
+
+      const items = [
+        {
+          name: dirs[0]?.name || window.TransitUtils.t('app.dirN', { id: 1 }),
+          color: primaryColor || 'var(--c10-primary)'
+        },
+        {
+          name: dirs[1]?.name || window.TransitUtils.t('app.dirN', { id: 2 }),
+          color: secondaryColor || 'var(--brand)'
+        }
+      ];
+
+      const itemsWrap = Object.assign(document.createElement('div'), { className: 'map-dir-legend-items' });
+      for (const item of items) {
+        const chip = document.createElement('span');
+        chip.className = 'map-dir-legend-item';
+        const dot = document.createElement('span');
+        dot.className = 'map-dir-legend-dot';
+        dot.setAttribute('aria-hidden', 'true');
+        dot.style.setProperty('--dir-dot-color', item.color);
+        const text = document.createElement('span');
+        text.textContent = item.name;
+        chip.append(dot, text);
+        itemsWrap.appendChild(chip);
+      }
+      legend.appendChild(itemsWrap);
     }
   });
 

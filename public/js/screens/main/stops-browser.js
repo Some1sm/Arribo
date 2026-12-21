@@ -722,7 +722,7 @@
     this.targetStopsByLine[routeKey] = resolvedId;
     this.targetStopsByLine[this.activeLineId] = resolvedId;
     localStorage.setItem('bad_amb_target_stops', JSON.stringify(this.targetStopsByLine));
-
+    this.syncUrlHashState?.();
     // Instant SWR Target Card render from client cache if available (<0ms)
     const etaCacheKey = `${routeKey}_${resolvedId}`;
     const cachedEta = this.targetEtaCache.get(etaCacheKey);

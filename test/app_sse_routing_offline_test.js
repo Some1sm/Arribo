@@ -913,6 +913,94 @@ async function testUrlRoutingAndLineNotFoundModal() {
   assert.equal(app._calls.showLandingView, 2);
   assert.equal(app._calls.renderLandingLines, 2);
 
+  // Deduplication: hashchange + popstate firing together on Back to #l1 runs switchLine once
+  let trailCleared = 0;
+  let scheduleCancelled = 0;
+  app.mapController.clearVehicleTrail = () => { trailCleared++; };
+  app._scheduleReq = { cancel() { scheduleCancelled++; } };
+  app._scheduleData = { stale: true };
+  app.selectedVehicleId = '2675';
+  app.activeDirection = '1';
+  app.availableLines[0].directions = [{ dirId: '0', name: 'Anada' }, { dirId: '1', name: 'Tornada' }];
+  const pushBeforeBack = h.historyCalls.pushState.length;
+  const refreshBeforeBack = app._calls.refreshAllData.length;
+  const schedBeforeBack = app._calls.loadLineSchedule;
+  const animBeforeBack = app._calls.startAnimationLoop;
+
+  h.sandbox.location.hash = '#l1';
+  h.sandbox.dispatchEvent('popstate');
+  h.sandbox.dispatchEvent('hashchange');
+
+  assert.equal(app.activeLineId, '1');
+  assert.equal(app.activeDirection, '0', 'Back navigation resets activeDirection to line default');
+  assert.equal(app.selectedVehicleId, null, 'Back navigation clears selectedVehicleId');
+  assert.equal(app._scheduleData, null, 'Back navigation resets schedule state');
+  assert.equal(trailCleared, 1, 'Back navigation clears vehicle trail once');
+  assert.equal(scheduleCancelled, 1, 'Back navigation cancels in-flight schedule fetch');
+  assert.equal(app._calls.refreshAllData.length - refreshBeforeBack, 1, 'popstate + hashchange triggers at most 1 status fetch');
+  assert.equal(app._calls.loadLineSchedule - schedBeforeBack, 1, 'popstate + hashchange triggers at most 1 schedule fetch');
+  assert.equal(app._calls.startAnimationLoop - animBeforeBack, 1, 'Forward/Back from landing restarts animation loop');
+  assert.equal(h.historyCalls.pushState.length, pushBeforeBack, 'fromHistory navigation does not push duplicate history entries');
+
+  // Unknown line hash via history navigation opens showLineNotFoundModal and falls back to landing
+  const landingBeforeInvalid = app._calls.showLandingView;
+  h.sandbox.location.hash = '#l999';
+  h.sandbox.dispatchEvent('hashchange');
+  assert.ok(h.documentObj.getElementById('line-not-found-overlay'), 'unknown hash opens line-not-found modal');
+  assert.equal(app.activeLineId, null, 'unknown hash falls back to landing activeLineId = null');
+  assert.equal(app._calls.showLandingView, landingBeforeInvalid + 1);
+  h.documentObj.dispatchEvent({ type: 'keydown', key: 'Escape' });
+
+  // Deep link ?line=1&stop=10 restores stop and switchLine('2') clears window.location.search
+  app.targetStopsByLine = {};
+  app.allStops = [{ id: '10', code: '10', name: 'Pl. Tereses' }, { id: '101', code: '101', name: 'Hospital' }];
+  app.lineCache = new Map();
+  app.targetEtaCache = new Map();
+  h.sandbox.location.search = '?line=1&stop=10';
+  h.sandbox.location.hash = '';
+  h.sandbox.dispatchEvent('popstate');
+  assert.equal(app.activeLineId, '1');
+  assert.equal(app.targetStopsByLine['1_0'], '10', 'deep link stop applied on switchLine');
+  assert.equal(app.pendingFocusStopId, null, 'pendingFocusStopId consumed');
+
+  const pushBeforeL2 = h.historyCalls.pushState.length;
+  app.switchLine('2');
+  assert.equal(h.historyCalls.pushState.length, pushBeforeL2 + 1);
+  assert.equal(h.historyCalls.pushState.at(-1).url, '/index.html#l2', 'switchLine clears stale window.location.search');
+
+  // switchDirection and setTargetStop sync URL hash via replaceState (not pushState) and reload restores both
+  h.sandbox.location.search = '';
+  h.sandbox.location.hash = '#l1';
+  app.switchLine('1', '0', { fromHistory: true });
+  const pushBeforeSync = h.historyCalls.pushState.length;
+  const replaceBeforeSync = h.historyCalls.replaceState.length;
+  app.refreshAllData = (force, optsArg) => {
+    app._calls.refreshAllData.push({ force, opts: optsArg });
+    return Promise.resolve();
+  };
+  app.switchDirection('1');
+  assert.equal(h.historyCalls.pushState.length, pushBeforeSync, 'switchDirection uses replaceState, not pushState');
+  assert.equal(h.historyCalls.replaceState.length, replaceBeforeSync + 1);
+  assert.equal(h.historyCalls.replaceState.at(-1).url, '/index.html#l1?dir=1');
+
+  app.setTargetStop('101');
+  assert.equal(h.historyCalls.pushState.length, pushBeforeSync, 'setTargetStop uses replaceState, not pushState');
+  assert.equal(h.historyCalls.replaceState.at(-1).url, '/index.html#l1?dir=1&stop=101');
+
+  // Reload / history restore from #l1?dir=1&stop=101 restores both direction and stop in one cycle
+  app.activeLineId = null;
+  app.activeDirection = '0';
+  app.targetStopsByLine = {};
+  app._lastRouteKey = null;
+  h.sandbox.location.hash = '#l1?dir=1&stop=101';
+  const refreshBeforeRestore = app._calls.refreshAllData.length;
+  h.sandbox.dispatchEvent('popstate');
+  h.sandbox.dispatchEvent('hashchange');
+  assert.equal(app.activeLineId, '1');
+  assert.equal(app.activeDirection, '1', 'reload/history restores dir=1');
+  assert.equal(app.targetStopsByLine['1_1'], '101', 'reload/history restores stop=101');
+  assert.equal(app._calls.refreshAllData.length - refreshBeforeRestore, 1, 'restore triggers single fetch cycle');
+
   console.log('  ✓ parseUrlHash, showLineNotFoundModal (Escape & replaceState), & handleRouteNav (hashchange/popstate)');
 }
 

@@ -109,7 +109,9 @@ constructor() {
     this.stopsViewMode = 'schematic';
     this.pendingFocusBusId = null;
     this.pendingFocusStopId = null;
+    this.pendingDirection = null;
     this.pendingSearchQuery = null;
+    this._lastRouteKey = null;
 
     // Theme Management (Light / Dark Mode)
     this.currentTheme = this.getInitialTheme();
@@ -175,23 +177,14 @@ constructor() {
   },
 
   loadFavoriteStops(...args) { return window.TransitStopFeatures.loadFavoriteStops.apply(this, args); },
-
   saveFavoriteStops(...args) { return window.TransitStopFeatures.saveFavoriteStops.apply(this, args); },
-
   isFavoriteStop(...args) { return window.TransitStopFeatures.isFavoriteStop.apply(this, args); },
-
   toggleFavoriteStop(...args) { return window.TransitStopFeatures.toggleFavoriteStop.apply(this, args); },
-
   updateHeaderFavoritesBadge(...args) { return window.TransitStopFeatures.updateHeaderFavoritesBadge.apply(this, args); },
-
   loadFavoriteLines(...args) { return window.TransitStopFeatures.loadFavoriteLines.apply(this, args); },
-
   saveFavoriteLines(...args) { return window.TransitStopFeatures.saveFavoriteLines.apply(this, args); },
-
   resolveFavoriteLineKey(...args) { return window.TransitStopFeatures.resolveFavoriteLineKey.apply(this, args); },
-
   isFavoriteLine(...args) { return window.TransitStopFeatures.isFavoriteLine.apply(this, args); },
-
   toggleFavoriteLine(...args) { return window.TransitStopFeatures.toggleFavoriteLine.apply(this, args); },
 
   setLineCache(key, data) {
@@ -298,32 +291,21 @@ constructor() {
       this.setupFleetStream();
 
       await linesPromise;
+      this._lastRouteKey = this.getRouteKey();
       this.parseUrlHash();
 
       // 4. Initial Route or Landing View Routing
       if (this.activeLineId) {
         // Validate the hash-resolved line actually exists — otherwise show a
         // friendly 'not found' popup instead of an eternal loading screen.
-        // A rail line exists when the catalog lists it as openable.
-        const railLine = this.railCatalogLine(this.activeLineId);
-        const lineObj = (railLine && railLine.openable ? railLine : null) || (railLine ? null : this.availableLines.find(l => 
-          String(l.id).toLowerCase() === String(this.activeLineId).toLowerCase() || 
-          String(l.code).toLowerCase() === String(this.activeLineId).toLowerCase()
-        ));
-        if (!lineObj) {
+        if (!this.resolveCatalogLine(this.activeLineId)) {
           this.showLineNotFoundModal(this.activeLineId);
           this.activeLineId = null;
           this.showLandingView();
           this.renderLandingLines();
         } else {
-          this.showActiveLineView();
-          this.updateActiveLineFavButton();
           this.updateHeaderFavoritesBadge();
-          this.syncSchedulePlacement();
-          if (!this.isMapWidthExpanded() || this.stopsViewMode === 'schedule') {
-            this.loadLineSchedule();
-          }
-          await this.refreshAllData(true);
+          await this.switchLine(this.activeLineId, null, { fromHistory: true });
         }
       } else {
         this.showLandingView();
@@ -338,7 +320,40 @@ constructor() {
     }
   },
 
+  getRouteKey() {
+    const loc = window.location || {};
+    return `${loc.pathname || ''}${loc.search || ''}${String(loc.hash || '').trim()}`;
+  },
+
+  resolveCatalogLine(lineId) {
+    const idLow = String(lineId || '').toLowerCase();
+    const railLine = this.railCatalogLine?.(lineId);
+    if (railLine) return railLine.openable ? railLine : null;
+    return (this.availableLines || []).find(l =>
+      String(l.id).toLowerCase() === idLow || String(l.code).toLowerCase() === idLow
+    ) || null;
+  },
+
+  syncUrlHashState() {
+    if (!this.activeLineId) return;
+    const params = new URLSearchParams();
+    if (this.activeDirection) params.set('dir', String(this.activeDirection));
+    const stopId = this.targetStopsByLine?.[`${this.activeLineId}_${this.activeDirection}`];
+    if (stopId) params.set('stop', String(stopId));
+    const qs = params.toString();
+    const hash = qs ? `#l${this.activeLineId}?${qs}` : `#l${this.activeLineId}`;
+    const url = `${window.location.pathname || ''}${hash}`;
+    if (window.location.hash !== hash || window.location.search) {
+      window.history.replaceState(null, '', url);
+    }
+    this._lastRouteKey = url;
+  },
+
   parseUrlHash() {
+    this.pendingFocusBusId = null;
+    this.pendingFocusStopId = null;
+    this.pendingDirection = null;
+    this.pendingSearchQuery = null;
     let rawHash = window.location.hash.replace(/^#/, '').trim();
     let queryPart = '';
 
@@ -483,6 +498,7 @@ constructor() {
       closeDialog();
       window.location.hash = '';
       history.replaceState(null, '', window.location.pathname);
+      this._lastRouteKey = this.getRouteKey();
       this.showLandingView();
       this.renderLandingLines();
     });
@@ -612,10 +628,14 @@ constructor() {
     }
   },
 
-  navigateToLanding() {
+  navigateToLanding(opts = {}) {
     this.activeLineId = null;
-    if (window.location.hash) {
-      window.history.pushState(null, '', window.location.pathname);
+    if (!opts.fromHistory && (window.location.hash || window.location.search)) {
+      const targetUrl = window.location.pathname || '';
+      window.history.pushState(null, '', targetUrl);
+      this._lastRouteKey = targetUrl;
+    } else {
+      this._lastRouteKey = this.getRouteKey();
     }
     this.showLandingView();
     this.renderLandingLines();
@@ -683,7 +703,7 @@ constructor() {
     }
   },
 
-  switchLine(lineId, direction = null) {
+  switchLine(lineId, direction = null, opts = {}) {
     this.activeLineId = String(lineId);
     this.selectedVehicleId = null;
     this._scheduleSeq = (this._scheduleSeq || 0) + 1;
@@ -693,14 +713,17 @@ constructor() {
     this._scheduleStopId = '';
     this._scheduleDayType = null;
     this._scheduleDir = null;
-    this.mapController?.clearVehicleTrail();
+    this.mapController?.clearVehicleTrail?.();
 
-    const lineObj = this.railCatalogLine(lineId) || this.availableLines.find(l => 
-      String(l.id).toLowerCase() === String(lineId).toLowerCase() || 
-      String(l.code).toLowerCase() === String(lineId).toLowerCase()
-    );
-    if (direction !== null) {
-      this.activeDirection = String(direction);
+    const lineObj = this.resolveCatalogLine(lineId);
+    const resolvedDir = direction !== null && direction !== undefined
+      ? String(direction)
+      : (this.pendingDirection ? String(this.pendingDirection) : null);
+    if (this.pendingDirection && resolvedDir === String(this.pendingDirection)) {
+      this.pendingDirection = null;
+    }
+    if (resolvedDir !== null) {
+      this.activeDirection = resolvedDir;
       this._autoPickActiveDirLine = null;
     } else if (lineObj?.directions?.length > 0) {
       this.activeDirection = String(lineObj.directions[0].dirId !== undefined ? lineObj.directions[0].dirId : '0');
@@ -710,9 +733,26 @@ constructor() {
       this._autoPickActiveDirLine = String(lineId);
     }
 
+    const routeKey = `${this.activeLineId}_${this.activeDirection}`;
+    if (this.pendingFocusStopId) {
+      const pendingStop = String(this.pendingFocusStopId).trim();
+      this.pendingFocusStopId = null;
+      if (pendingStop) {
+        this.targetStopsByLine ||= {};
+        this.targetStopsByLine[routeKey] = pendingStop;
+        this.targetStopsByLine[this.activeLineId] = pendingStop;
+      }
+    }
+
     const hash = `#l${this.activeLineId}`;
-    if (window.location.hash !== hash) {
-      window.history.pushState(null, '', hash);
+    if (!opts.fromHistory) {
+      const targetUrl = `${window.location.pathname || ''}${hash}`;
+      if (window.location.hash !== hash || window.location.search) {
+        window.history.pushState(null, '', targetUrl);
+      }
+      this._lastRouteKey = targetUrl;
+    } else {
+      this._lastRouteKey = this.getRouteKey();
     }
 
     this.showActiveLineView();
@@ -724,50 +764,51 @@ constructor() {
 
     // Instant optimistic render if line header info exists
     if (lineObj) {
-      this.updateHeaderBrand(lineObj);
-      this.renderLineBanner(lineObj);
-      this.renderDirectionButtons(lineObj.directions || [], this.activeDirection);
+      this.updateHeaderBrand?.(lineObj);
+      this.renderLineBanner?.(lineObj);
+      this.renderDirectionButtons?.(lineObj.directions || [], this.activeDirection);
     }
 
-    const routeKey = `${this.activeLineId}_${this.activeDirection}`;
-    const cached = this.lineCache.get(routeKey);
+    const cached = this.lineCache?.get(routeKey);
     let activeTargetId = null;
     if (cached) {
       this.activeLineData = cached;
       this.allStops = cached.stops || [];
-      const savedStopId = this.targetStopsByLine[routeKey] || null;
+      const savedStopId = this.targetStopsByLine?.[routeKey] || null;
       activeTargetId = savedStopId || this.allStops[0]?.id || null;
       this.populateSelect('target-stop-select', this.allStops, activeTargetId);
       this.renderRouteTimeline(cached, activeTargetId);
       this.renderStopsBrowser(cached, this.activeLineId);
     } else {
-      this.mapController?.clearAll();
+      this.mapController?.clearAll?.();
       this.activeLineData = null;
     }
 
     // Instant SWR Target Card render from client cache if available (<0ms)
     const etaCacheKey = activeTargetId ? `${routeKey}_${activeTargetId}` : null;
-    const cachedEta = etaCacheKey ? this.targetEtaCache.get(etaCacheKey) : null;
+    const cachedEta = etaCacheKey ? this.targetEtaCache?.get(etaCacheKey) : null;
     if (cachedEta && (Date.now() - cachedEta.ts < this.TARGET_ETA_TTL_MS)) {
       this.renderTargetCard(cachedEta.data, cached || lineObj);
     } else {
-      const activeStop = this.allStops.find(s => String(s.id || s.mouteStopId || s.code) === String(activeTargetId)) || this.allStops[0];
+      const stopsList = this.allStops || [];
+      const activeStop = stopsList.find(s => String(s.id || s.mouteStopId || s.code) === String(activeTargetId)) || stopsList[0];
       const stopName = activeStop?.name || window.TransitUtils.t('stop.selected');
       const stopCode = activeStop?.code || activeStop?.id || '...';
       const activeDirObj = (lineObj?.directions || []).find(d => String(d.dirId ?? d.id) === String(this.activeDirection)) || lineObj?.directions?.[0];
       const destName = activeDirObj?.name || lineObj?.name || window.TransitUtils.t('common.destination');
-      this.renderTargetCardLoading(cached || lineObj, stopName, stopCode, destName);
+      this.renderTargetCardLoading?.(cached || lineObj, stopName, stopCode, destName);
     }
 
     this.secondsRemaining = this.pollInterval;
-    this.updateCountdownLabel();
-    this.refreshAllData(true);
+    this.updateCountdownLabel?.();
+    const refreshPromise = this.refreshAllData(true);
     // Restart the glider animation loop: it self-suspends on the Landing view,
     // so navigating Landing -> Line needs an idempotent kick (cancels any prior rAF).
     this.startAnimationLoop();
     if (typeof window.scrollTo === 'function') {
       window.scrollTo({ top: 0, behavior: this._preferredScrollBehavior() });
     }
+    return refreshPromise;
   },
 
   switchDirection(dirId, opts = {}) {
@@ -779,6 +820,7 @@ constructor() {
       this._autoPickActiveDirLine = null;
     }
     this.activeDirection = String(dirId);
+    this.syncUrlHashState();
     this._cancelRailStationRequest();
     if (this.activeDirection !== 'both') {
       this._scheduleDir = this.activeDirection;
@@ -868,54 +910,6 @@ constructor() {
         document.querySelectorAll('.btn-direction.loading, .btn-stops-dir-tab.loading').forEach(b => b.classList.remove('loading'));
       }
     });
-  },
-
-  renderMapDirectionLegend(lData, isBoth, primaryColor, secondaryColor) {
-    const legend = document.getElementById('map-direction-legend');
-    if (!legend) return;
-    const dirs = (lData?.allDirections && lData.allDirections.length >= 2)
-      ? lData.allDirections
-      : (lData?.directions || []);
-    const hasTwoDirs = dirs.length >= 2 || Boolean(lData?.secondaryStops?.length || lData?.secondaryCoords?.length);
-    if (!isBoth || !hasTwoDirs) {
-      legend.hidden = true;
-      legend.replaceChildren();
-      return;
-    }
-
-    legend.hidden = false;
-    legend.replaceChildren();
-
-    const labelEl = document.createElement('span');
-    labelEl.className = 'map-dir-legend-label';
-    labelEl.textContent = window.TransitUtils.t('map.dirLegendLabel');
-    legend.appendChild(labelEl);
-
-    const items = [
-      {
-        name: dirs[0]?.name || window.TransitUtils.t('app.dirN', { id: 1 }),
-        color: primaryColor || 'var(--c10-primary)'
-      },
-      {
-        name: dirs[1]?.name || window.TransitUtils.t('app.dirN', { id: 2 }),
-        color: secondaryColor || 'var(--brand)'
-      }
-    ];
-
-    const itemsWrap = Object.assign(document.createElement('div'), { className: 'map-dir-legend-items' });
-    for (const item of items) {
-      const chip = document.createElement('span');
-      chip.className = 'map-dir-legend-item';
-      const dot = document.createElement('span');
-      dot.className = 'map-dir-legend-dot';
-      dot.setAttribute('aria-hidden', 'true');
-      dot.style.setProperty('--dir-dot-color', item.color);
-      const text = document.createElement('span');
-      text.textContent = item.name;
-      chip.append(dot, text);
-      itemsWrap.appendChild(chip);
-    }
-    legend.appendChild(itemsWrap);
   },
 
   getContrastColor(hex, preferredHex = null) {
