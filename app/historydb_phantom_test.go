@@ -1186,3 +1186,136 @@ func TestLoadVehicleSampleCacheTruncationAndEmptyDeadheadPairs(t *testing.T) {
 		t.Fatalf("expected empty deadheads for non-qualifying pairs, got len=%d err=%v", len(dhs), err)
 	}
 }
+
+func TestCsvFilterSnapshotEmptyTableAndOverflowMaxID(t *testing.T) {
+	t.Run("empty tables freeze maxID at 0 across cache window", func(t *testing.T) {
+		h := openPhantomTestDB(t)
+		const hours = 168.0
+
+		dl1 := h.exportDelayLogsCsv(hours, 1.0, 10.0)
+		if !dl1.IsUndef("error") {
+			t.Fatalf("empty exportDelayLogsCsv error: %v", dl1.Get("error"))
+		}
+		sv1 := h.exportStopVisitsCsv(hours, 1.0, 10.0)
+		if !sv1.IsUndef("error") {
+			t.Fatalf("empty exportStopVisitsCsv error: %v", sv1.Get("error"))
+		}
+		if dl1.Num("total") != 0 || csvDataLineCount(dl1.Str("csv")) != 0 {
+			t.Fatalf("empty delay_logs: total=%v lines=%d, want 0", dl1.Num("total"), csvDataLineCount(dl1.Str("csv")))
+		}
+		if sv1.Num("total") != 0 || csvDataLineCount(sv1.Str("csv")) != 0 {
+			t.Fatalf("empty stop_visits: total=%v lines=%d, want 0", sv1.Num("total"), csvDataLineCount(sv1.Str("csv")))
+		}
+
+		h.csvSnapMu.Lock()
+		snap := h.csvSnaps[hours]
+		h.csvSnapMu.Unlock()
+		if snap == nil {
+			t.Fatal("expected cached csvPhantomSnapshot")
+		}
+		snap.mu.Lock()
+		logsMaxID := snap.logs.maxID
+		visitsMaxID := snap.visits.maxID
+		snap.mu.Unlock()
+		if logsMaxID != 0 || visitsMaxID != 0 {
+			t.Fatalf("expected maxID=0 for empty tables, got logs=%d visits=%d", logsMaxID, visitsMaxID)
+		}
+
+		// Insert late rows with timestamps <= snap.until while snapshot is cached.
+		lateTs := testDayBaseMs(1, 12)
+		insertPhantomDelayLog(t, h, "2601", "L1", "0", "Late Valid Log", 2, lateTs, "")
+		insertPhantomDelayLog(t, h, "2602", "L1", "0", "Cotxeres Late", 6, lateTs+60_000, "")
+		insertPhantomStopVisit(t, h, "2601", "L1", "0", "Late Valid Visit", lateTs, lateTs, 2)
+		insertPhantomStopVisit(t, h, "2602", "L1", "0", "Cotxeres Late", lateTs+60_000, lateTs+60_000, 6)
+
+		dl2 := h.exportDelayLogsCsv(hours, 1.0, 10.0)
+		sv2 := h.exportStopVisitsCsv(hours, 1.0, 10.0)
+		if !dl2.IsUndef("error") || !sv2.IsUndef("error") {
+			t.Fatalf("cached empty re-export errors: logs=%v visits=%v", dl2.Get("error"), sv2.Get("error"))
+		}
+		if dl2.Num("total") != 0 || csvDataLineCount(dl2.Str("csv")) != 0 {
+			t.Errorf("cached empty delay_logs leaked late rows: total=%v csv=\n%s", dl2.Num("total"), dl2.Str("csv"))
+		}
+		if sv2.Num("total") != 0 || csvDataLineCount(sv2.Str("csv")) != 0 {
+			t.Errorf("cached empty stop_visits leaked late rows: total=%v csv=\n%s", sv2.Num("total"), sv2.Str("csv"))
+		}
+	})
+
+	t.Run("overflow fallback (!hasIDs) bounds recomputed exclusions and pages by maxID", func(t *testing.T) {
+		h := openPhantomTestDB(t)
+		h.csvSnapMaxIDs = 1 // force !tbl.hasIDs when >1 excluded rows exist
+		const hours = 168.0
+		const minMs = 60_000.0
+		dayBase := testDayBaseMs(1, 12)
+
+		// Seed 4 valid rows (Stop A newest -> Stop D oldest) and 2 depot anomalies (> csvSnapMaxIDs=1).
+		validStops := []string{"Stop D", "Stop C", "Stop B", "Stop A"}
+		for i, stop := range validStops {
+			ts := dayBase + float64(i)*2*minMs
+			insertPhantomDelayLog(t, h, "2601", "L1", "0", stop, 2, ts, "")
+			insertPhantomStopVisit(t, h, "2601", "L1", "0", stop, ts, ts, 2)
+		}
+		insertPhantomDelayLog(t, h, "2602", "L1", "0", "Cotxeres 1", 6, dayBase+10*minMs, "")
+		insertPhantomDelayLog(t, h, "2603", "L1", "0", "Cotxeres 2", 6, dayBase+12*minMs, "")
+		insertPhantomStopVisit(t, h, "2602", "L1", "0", "Cotxeres 1", dayBase+10*minMs, dayBase+10*minMs, 6)
+		insertPhantomStopVisit(t, h, "2603", "L1", "0", "Cotxeres 2", dayBase+12*minMs, dayBase+12*minMs, 6)
+
+		dlP1 := h.exportDelayLogsCsv(hours, 1.0, 2.0)
+		svP1 := h.exportStopVisitsCsv(hours, 1.0, 2.0)
+		if !dlP1.IsUndef("error") || !svP1.IsUndef("error") {
+			t.Fatalf("page 1 errors: logs=%v visits=%v", dlP1.Get("error"), svP1.Get("error"))
+		}
+		if dlP1.Num("total") != 4 || dlP1.Num("totalPages") != 2 {
+			t.Fatalf("delay_logs p1 meta: total=%v pages=%v, want 4/2", dlP1.Num("total"), dlP1.Num("totalPages"))
+		}
+		if svP1.Num("total") != 4 || svP1.Num("totalPages") != 2 {
+			t.Fatalf("stop_visits p1 meta: total=%v pages=%v, want 4/2", svP1.Num("total"), svP1.Num("totalPages"))
+		}
+
+		h.csvSnapMu.Lock()
+		snap := h.csvSnaps[hours]
+		h.csvSnapMu.Unlock()
+		if snap == nil {
+			t.Fatal("expected cached snapshot")
+		}
+		snap.mu.Lock()
+		logsHasIDs, logsMaxID := snap.logs.hasIDs, snap.logs.maxID
+		visitsHasIDs, visitsMaxID := snap.visits.hasIDs, snap.visits.maxID
+		snap.mu.Unlock()
+		if logsHasIDs || visitsHasIDs {
+			t.Fatalf("expected overflow (!hasIDs), got logs=%v visits=%v", logsHasIDs, visitsHasIDs)
+		}
+		if logsMaxID <= 0 || visitsMaxID <= 0 {
+			t.Fatalf("expected positive maxID on overflow snapshots, got logs=%d visits=%d", logsMaxID, visitsMaxID)
+		}
+
+		// Insert late rows above maxID with timestamps newer than Stop A (and <= snap.until).
+		lateTs := dayBase + 20*minMs
+		insertPhantomDelayLog(t, h, "2604", "L1", "0", "Stop Late", 2, lateTs, "")
+		insertPhantomDelayLog(t, h, "2605", "L1", "0", "Cotxeres Late", 6, lateTs+minMs, "")
+		insertPhantomStopVisit(t, h, "2604", "L1", "0", "Stop Late", lateTs, lateTs, 2)
+		insertPhantomStopVisit(t, h, "2605", "L1", "0", "Cotxeres Late", lateTs+minMs, lateTs+minMs, 6)
+
+		// Page 2 runs the !tbl.hasIDs overflow fallback and must ignore rows above maxID.
+		dlP2 := h.exportDelayLogsCsv(hours, 2.0, 2.0)
+		svP2 := h.exportStopVisitsCsv(hours, 2.0, 2.0)
+		if !dlP2.IsUndef("error") || !svP2.IsUndef("error") {
+			t.Fatalf("page 2 errors: logs=%v visits=%v", dlP2.Get("error"), svP2.Get("error"))
+		}
+		for name, res := range map[string]*Obj{"delay_logs": dlP2, "stop_visits": svP2} {
+			csvOut := res.Str("csv")
+			if res.Num("total") != 4 || res.Num("totalPages") != 2 {
+				t.Errorf("%s p2 meta: total=%v pages=%v, want 4/2", name, res.Num("total"), res.Num("totalPages"))
+			}
+			if csvDataLineCount(csvOut) != 2 {
+				t.Errorf("%s p2 data lines = %d, want 2:\n%s", name, csvDataLineCount(csvOut), csvOut)
+			}
+			if !strings.Contains(csvOut, `"Stop C"`) || !strings.Contains(csvOut, `"Stop D"`) {
+				t.Errorf("%s p2 missing Stop C or Stop D:\n%s", name, csvOut)
+			}
+			if strings.Contains(csvOut, `"Stop Late"`) || strings.Contains(csvOut, `"Cotxeres Late"`) {
+				t.Errorf("%s p2 leaked late row above maxID:\n%s", name, csvOut)
+			}
+		}
+	})
+}

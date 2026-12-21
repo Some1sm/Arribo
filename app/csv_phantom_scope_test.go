@@ -814,3 +814,65 @@ func BenchmarkCsvExportMultiPageFiltered(b *testing.B) {
 		b.ReportMetric(float64(sqlOps.Load())/float64(b.N), "sql_ops/op")
 	})
 }
+
+func TestCsvExportStopVisitsSnapshotExcludesLateFlushedDepotVisit(t *testing.T) {
+	ensureIncidentTestSchedules(t)
+	h := newTestHistoryDB(t)
+	const hours = 168.0
+	const minMs = 60_000.0
+	dayBase := testDayBaseMs(1, 12) // yesterday 12:00 Madrid (inside revenue service)
+
+	// Seed 4 valid stop_visits ordered DESC by last_ts:
+	// Page 1 (size 2): Stop A, Stop B
+	// Page 2 (size 2): Stop C, Stop D
+	insertStopVisitRow(t, h, "mataro", dayBase+0*minMs, "2601", "L1", "0", "Stop D", 2)
+	insertStopVisitRow(t, h, "mataro", dayBase+2*minMs, "2601", "L1", "0", "Stop C", 2)
+	insertStopVisitRow(t, h, "mataro", dayBase+4*minMs, "2601", "L1", "0", "Stop B", 2)
+	insertStopVisitRow(t, h, "mataro", dayBase+6*minMs, "2601", "L1", "0", "Stop A", 2)
+
+	p1 := h.exportStopVisitsCsv(hours, 1.0, 2.0)
+	if !p1.IsUndef("error") {
+		t.Fatalf("page 1 error: %v", p1.Get("error"))
+	}
+	if p1.Num("total") != 4 || p1.Num("totalPages") != 2 {
+		t.Fatalf("page 1 meta: total=%v totalPages=%v, want 4/2", p1.Num("total"), p1.Num("totalPages"))
+	}
+	p1Csv := p1.Str("csv")
+	if csvDataLineCount(p1Csv) != 2 || !strings.Contains(p1Csv, `"Stop A"`) || !strings.Contains(p1Csv, `"Stop B"`) {
+		t.Fatalf("unexpected page 1 CSV:\n%s", p1Csv)
+	}
+
+	h.csvSnapMu.Lock()
+	snap := h.csvSnaps[hours]
+	h.csvSnapMu.Unlock()
+	if snap == nil {
+		t.Fatal("expected cached csvPhantomSnapshot after page 1")
+	}
+
+	// Simulate IngestionDaemon flushing an expired depot visit with last_ts <= snap.until
+	// after page 1 was exported (timestamp between Stop B and Stop C so it would land on page 2
+	// and push Stop D off page 2 without the maxID ceiling).
+	lateTs := dayBase + 3*minMs
+	if lateTs > snap.until {
+		t.Fatalf("test fixture bug: lateTs=%v > snap.until=%v", lateTs, snap.until)
+	}
+	insertStopVisitRow(t, h, "mataro", lateTs, "2699", "L1", "0", "Cotxeres Late", 8)
+
+	p2 := h.exportStopVisitsCsv(hours, 2.0, 2.0)
+	if !p2.IsUndef("error") {
+		t.Fatalf("page 2 error: %v", p2.Get("error"))
+	}
+	if p2.Num("total") != 4 || p2.Num("totalPages") != 2 {
+		t.Fatalf("page 2 meta: total=%v totalPages=%v, want 4/2", p2.Num("total"), p2.Num("totalPages"))
+	}
+	p2Csv := p2.Str("csv")
+	if csvDataLineCount(p2Csv) != 2 {
+		t.Fatalf("page 2 data lines = %d, want 2:\n%s", csvDataLineCount(p2Csv), p2Csv)
+	}
+	if strings.Contains(p2Csv, `"Cotxeres Late"`) {
+		t.Errorf("page 2 leaked late-flushed depot visit:\n%s", p2Csv)
+	}
+	if !strings.Contains(p2Csv, `"Stop C"`) || !strings.Contains(p2Csv, `"Stop D"`) {
+		t.Errorf("page 2 missing valid rows Stop C / Stop D:\n%s", p2Csv)
+	}
+}

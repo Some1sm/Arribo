@@ -482,11 +482,15 @@ func (h *HistoryDB) exportCsvTable(spec csvExportSpec, hoursBack, page, pageSize
 		var rdr *dbReader
 		var err error
 		var cutoff, until, total float64
+		var snap *csvPhantomSnapshot
+		var tbl *csvTableSnapshot
+		var alreadyApplied bool
 		serviceSQL := ""
 		whereBounds := spec.tsCol + " >= ?"
 		queryArgsPrefix := []any{}
 		if !rawMode {
-			snap, tbl, snapRdr, alreadyApplied, err := h.getCsvFilterSnapshot(jsNumber(hoursBack), spec.snapTable)
+			var snapRdr *dbReader
+			snap, tbl, snapRdr, alreadyApplied, err = h.getCsvFilterSnapshot(jsNumber(hoursBack), spec.snapTable)
 			if err != nil {
 				return nil, err
 			}
@@ -499,15 +503,11 @@ func (h *HistoryDB) exportCsvTable(spec csvExportSpec, hoursBack, page, pageSize
 				}
 			}
 			defer rdr.close()
-			serviceSQL, err = h.applyCsvTableFilter(rdr, snap, tbl, spec.snapTable, alreadyApplied)
-			if err != nil {
-				return nil, err
-			}
 			cutoff = snap.cutoff
 			until = snap.until
 			total = tbl.total
-			whereBounds = spec.tsCol + " >= ? AND " + spec.tsCol + " <= ?"
-			queryArgsPrefix = []any{cutoff, until}
+			whereBounds = spec.tsCol + " >= ? AND " + spec.tsCol + " <= ? AND id <= ?"
+			queryArgsPrefix = []any{cutoff, until, tbl.maxID}
 		} else {
 			rdr, err = h.acquireReader()
 			if err != nil {
@@ -532,8 +532,9 @@ func (h *HistoryDB) exportCsvTable(spec csvExportSpec, hoursBack, page, pageSize
 		totalPages := math.Max(1, math.Ceil(total/limit))
 		var b strings.Builder
 		b.WriteString(spec.header)
-		queryArgs := append(queryArgsPrefix, limit, offset)
-		err = rdr.each(`
+		runPage := func() error {
+			queryArgs := append(queryArgsPrefix, limit, offset)
+			return rdr.each(`
         SELECT
           `+spec.selectCols+`
         FROM `+spec.table+`
@@ -541,9 +542,29 @@ func (h *HistoryDB) exportCsvTable(spec csvExportSpec, hoursBack, page, pageSize
         ORDER BY `+spec.tsCol+` DESC
         LIMIT ? OFFSET ?
       `, queryArgs, func(_ []string, vals []any) bool {
-			spec.formatRow(&b, vals)
-			return true
-		})
+				spec.formatRow(&b, vals)
+				return true
+			})
+		}
+		if !rawMode {
+			if !tbl.hasIDs {
+				err = rdr.withDeferredTx(func() error {
+					var filterErr error
+					serviceSQL, filterErr = h.applyCsvTableFilter(rdr, snap, tbl, spec.snapTable, alreadyApplied)
+					if filterErr != nil {
+						return filterErr
+					}
+					return runPage()
+				})
+			} else {
+				serviceSQL, err = h.applyCsvTableFilter(rdr, snap, tbl, spec.snapTable, alreadyApplied)
+				if err == nil {
+					err = runPage()
+				}
+			}
+		} else {
+			err = runPage()
+		}
 		if err != nil {
 			return nil, err
 		}

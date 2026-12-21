@@ -12,7 +12,7 @@
     "app/gtfsrtpoll.go": 1219,
     "app/historydb.go": 2299,
     "app/historydb_incidents.go": 2342,
-    "app/historydb_phantom.go": 1690,
+    "app/historydb_phantom.go": 1280,
     "app/historydb_report.go": 1582,
     "app/httpguard.go": 1049,
     "app/ingestion.go": 1193,
