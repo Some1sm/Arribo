@@ -3,7 +3,7 @@
   "ratchetMargin": 20,
   "jsMaxLines": {
     "public/js/features/map/map-stops.js": 575,
-    "public/js/features/map/map-vehicles.js": 770,
+    "public/js/features/map/map-vehicles.js": 730,
     "public/js/features/map/network-core.js": 560,
     "public/js/features/stops/stopFeatures.js": 642,
     "public/js/i18n/dades/ca.js": 875,

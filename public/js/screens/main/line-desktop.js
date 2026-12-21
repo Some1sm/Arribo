@@ -20,7 +20,8 @@
     syncLineBannerOffset() {
       const bs = document.body?.style;
       if (!bs?.setProperty) return;
-      if (!this.isDesktopLineView() || cl()?.contains?.(EXPL)) { bs.removeProperty('--line-banner-offset'); this.syncMobileLineMetrics?.(); return; }
+      this.syncMobileLineMetrics?.();
+      if (!this.isDesktopLineView() || cl()?.contains?.(EXPL)) { bs.removeProperty('--line-banner-offset'); return; }
       const hb = qs('.app-header')?.getBoundingClientRect?.().bottom || 56;
       let mb = hb;
       for (const id of BN) {
@@ -84,7 +85,7 @@
       };
       window?.matchMedia?.(MQ)?.addEventListener?.('change', (ev) => {
         if (ev.matches && cl()?.contains?.(ACT)) clear(mc);
-        this.syncLineBannerOffset(); this._applyMapExpandLabels?.(); this.mapController?.invalidateSize();
+        this.syncMobileLineMetrics?.(); this.syncLineBannerOffset(); this._applyMapExpandLabels?.(); this.mapController?.invalidateSize();
       });
       document.addEventListener?.('keydown', (e) => {
         if (e.key !== 'Escape' || e.defaultPrevented || !cl()?.contains?.(EXPL) || window.TransitUtils?.ModalFocusManager?.isOpen?.()) return;
@@ -115,7 +116,7 @@
       el.textContent = p.length ? `· ${p.join(' · ')}` : '';
     },
 
-    refreshLineDesktopI18n() { this._applyMapExpandLabels?.(); this._applyScheduleDockLabels?.(); },
+    refreshLineDesktopI18n() { this._applyMapExpandLabels?.(); this._applyScheduleDockLabels?.(); this._syncMobileSheetDragAria?.(); },
 
     bindDisruptionBannerDismiss(bn, sig) {
       const s = (this._dds ||= new Set());

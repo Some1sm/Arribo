@@ -73,27 +73,17 @@ class TransitMap {
     if (this.isItineraryMode && this._lastItinerary && !window.planApp) {
       this.renderItinerary(this._lastItinerary, { fitBounds: false });
     }
-    for (const marker of this.stopMarkers || []) {
-      const meta = marker?._stopMeta;
-      if (!meta) continue;
-      const stopLabel = this.buildStopAriaLabel({ name: meta.name }, meta.seq, {
-        isCancelled: meta.isCancelled,
-        isSecondary: false
-      });
-      this.applyMarkerAccessibleName(marker, stopLabel);
+    for (const [list, isSecondary] of [[this.stopMarkers, false], [this.secondaryStopMarkers, true]]) {
+      for (const marker of list || []) {
+        const meta = marker?._stopMeta;
+        if (!meta) continue;
+        this.applyMarkerAccessibleName(marker, this.buildStopAriaLabel({ name: meta.name }, meta.seq, { isCancelled: !isSecondary && meta.isCancelled, isSecondary }));
+      }
     }
-    for (const marker of this.secondaryStopMarkers || []) {
-      const meta = marker?._stopMeta;
-      if (!meta) continue;
-      const stopLabel = this.buildStopAriaLabel({ name: meta.name }, meta.seq, {
-        isCancelled: false,
-        isSecondary: true
-      });
-      this.applyMarkerAccessibleName(marker, stopLabel);
-    }
-    for (const [, obj] of this.busMarkersMap.entries()) {
+    for (const [markerKey, obj] of this.busMarkersMap.entries()) {
       if (obj.marker && obj.busData && obj.popupCtx) {
         this.refreshBusPopup(obj.marker, obj.busData, obj.popupCtx, { onlyIfOpen: false });
+        window.transitApp?.refreshVehicleModal?.(markerKey, obj.busData, obj.popupCtx);
         const vehicleLabel = this.buildVehicleAriaLabel(obj.busData, obj.popupCtx);
         this.applyMarkerAccessibleName(obj.marker, vehicleLabel);
       }
@@ -125,13 +115,10 @@ class TransitMap {
   applyMarkerAccessibleName(marker, label) {
     if (!marker || !label) return;
     if (marker.options) marker.options.title = label;
-    const el = marker.getElement ? marker.getElement() : null;
+    const el = marker.getElement?.();
     if (el) {
-      if (el.getAttribute('aria-label') !== label) {
-        el.setAttribute('aria-label', label);
-      }
-      if (el.getAttribute('title') !== label) {
-        el.setAttribute('title', label);
+      for (const k of ['aria-label', 'title']) {
+        if (el.getAttribute(k) !== label) el.setAttribute(k, label);
       }
     }
   }
