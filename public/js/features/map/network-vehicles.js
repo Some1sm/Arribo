@@ -194,7 +194,10 @@ function buildMoventisPopupHtml(b, feed) {
         const existing = this.trainMarkers.get(t.id);
         if (existing) {
           existing.data = t; existing.op = op; existing.lineRef = lineRef;
-          existing.marker.setLatLng([lat, lon]);
+          if (existing._lat !== lat || existing._lon !== lon) {
+            existing.marker.setLatLng([lat, lon]);
+            existing._lat = lat; existing._lon = lon;
+          }
           if (existing.stale !== stale || existing.pinBg !== pinBg || existing.dotColor !== dotColor || existing.lineColor !== lineColor || existing.pinInk !== pinInk) {
             existing.marker.setStyle({
               color: stale ? neutral : ring, fillColor: pinBg, fillOpacity: stale ? 0.55 : 0.96,
@@ -205,7 +208,7 @@ function buildMoventisPopupHtml(b, feed) {
           if (existing.marker.isPopupOpen()) existing.marker.setPopupContent(buildTrainPopupHtml(t, op, lineRef));
           continue;
         }
-        const entry = { marker: null, data: t, op, lineRef, stale, pinBg, dotColor, lineColor, pinInk };
+        const entry = { marker: null, data: t, op, lineRef, stale, pinBg, dotColor, lineColor, pinInk, _lat: lat, _lon: lon };
         const marker = L.circleMarker([lat, lon], {
           renderer: this.vehicleCanvas, radius, color: stale ? neutral : ring, weight: 2, opacity: 0.95,
           fillColor: pinBg, fillOpacity: stale ? 0.55 : 0.96, dashArray: stale ? '3 3' : null,
@@ -254,7 +257,10 @@ function buildMoventisPopupHtml(b, feed) {
         const existing = this.movMarkers.get(b.id);
         if (existing) {
           existing.data = b;
-          existing.marker.setLatLng([lat, lon]);
+          if (existing._lat !== lat || existing._lon !== lon) {
+            existing.marker.setLatLng([lat, lon]);
+            existing._lat = lat; existing._lon = lon;
+          }
           if (existing.isLiveGps !== isLiveGps || existing.pinBg !== pinBg) {
             existing.marker.setStyle({ fillColor: pinBg, _ink: pinInk, _dotColor: dotColor, _ringColor: ring, _label: b.lineCode || '' });
             existing.isLiveGps = isLiveGps; existing.pinBg = pinBg;
@@ -262,7 +268,7 @@ function buildMoventisPopupHtml(b, feed) {
           if (existing.marker.isPopupOpen()) existing.marker.setPopupContent(buildMoventisPopupHtml(b, this.movFeed));
           continue;
         }
-        const entry = { marker: null, data: b, isLiveGps, pinBg };
+        const entry = { marker: null, data: b, isLiveGps, pinBg, _lat: lat, _lon: lon };
         const marker = L.circleMarker([lat, lon], {
           renderer: this.vehicleCanvas, radius, color: ring, weight: 2, opacity: 0.95,
           fillColor: pinBg, fillOpacity: 0.96, _shape: 'bus', _ink: pinInk, _dotColor: dotColor, _ringColor: ring, _label: b.lineCode || ''

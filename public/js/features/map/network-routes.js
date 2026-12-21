@@ -46,9 +46,10 @@ function normalizeCoords(coords) {
             want = false;
           }
         }
-        const has = this.railRouteLayer.hasLayer(r.polyline);
-        if (want && !has) this.railRouteLayer.addLayer(r.polyline);
-        if (!want && has) this.railRouteLayer.removeLayer(r.polyline);
+        const has = r._shown === undefined ? this.railRouteLayer.hasLayer(r.polyline) : r._shown;
+        if (want && !has) { this.railRouteLayer.addLayer(r.polyline); r._shown = true; }
+        else if (!want && has) { this.railRouteLayer.removeLayer(r.polyline); r._shown = false; }
+        else r._shown = has;
       }
       this.renderLegend();
     },
@@ -372,18 +373,25 @@ function normalizeCoords(coords) {
           if (b?.agencyId && b.lineCode && this.isRailLineVisible(b.agencyId, b.lineCode, b.mode || 'bus', b.lineRef || b.lineId) && markerInView(this.movLayer, obj, b.lat, b.lon)) push(b.agencyId, b.lineCode, obj.pinBg || b.color, b.lineRef || `${b.agencyId}:${b.lineCode}`);
         }
       }
+      const items = [];
+      if (entries.length <= NETWORK_LEGEND_MAX) {
+        for (const e of entries) items.push([e.color, e.code]);
+      } else {
+        const groups = new Map();
+        for (const e of entries) { const g = groups.get(e.group) || { color: e.color, n: 0 }; g.n++; groups.set(e.group, g); }
+        for (const [id, g] of groups) items.push([g.color, `${this.operatorNames.get(id) || id} · ${g.n}`]);
+      }
+      const sig = items.map(it => `${it[0]}|${it[1]}`).join(',');
+      if (this._lastLegendSig === sig && host.hidden === (items.length === 0)) return;
+      this._lastLegendSig = sig;
       host.textContent = '';
-      host.hidden = entries.length === 0;
-      const add = (color, text) => {
+      host.hidden = items.length === 0;
+      for (const [color, text] of items) {
         const pill = document.createElement('span'); pill.className = 'network-map-legend-item';
         const dot = document.createElement('span'); dot.className = 'network-map-legend-dot'; dot.style.background = color;
         pill.appendChild(dot); pill.appendChild(document.createTextNode(text));
         host.appendChild(pill);
-      };
-      if (entries.length <= NETWORK_LEGEND_MAX) { for (const e of entries) add(e.color, e.code); return; }
-      const groups = new Map();
-      for (const e of entries) { const g = groups.get(e.group) || { color: e.color, n: 0 }; g.n++; groups.set(e.group, g); }
-      for (const [id, g] of groups) add(g.color, `${this.operatorNames.get(id) || id} · ${g.n}`);
+      }
     },
 
     /**

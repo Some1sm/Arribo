@@ -36,25 +36,28 @@ function pathCrossesBounds(layer, bounds) {
   if (!box.isValid() || !bounds.intersects(box)) return false;
   const s = bounds.getSouth(); const n = bounds.getNorth();
   const w = bounds.getWest(); const e = bounds.getEast();
-  const inside = (p) => p.lat >= s && p.lat <= n && p.lng >= w && p.lng <= e;
-  // Liang-Barsky clip of segment a-b against the rectangle.
-  const crosses = (a, b) => {
-    let t0 = 0; let t1 = 1;
-    const dx = b.lng - a.lng; const dy = b.lat - a.lat;
-    const edges = [[-dx, a.lng - w], [dx, e - a.lng], [-dy, a.lat - s], [dy, n - a.lat]];
-    for (const [p, q] of edges) {
-      if (p === 0) { if (q < 0) return false; continue; }
-      const r = q / p;
-      if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; }
-    }
+  // Unrolled Liang-Barsky clip (zero array allocations per segment).
+  const pts0 = layer.getLatLngs();
+  const lists = pts0.length && Array.isArray(pts0[0]) ? pts0 : [pts0];
+  const clip = (p, q, st) => {
+    if (p === 0) return q >= 0;
+    const r = q / p;
+    if (p < 0) { if (r > st.t1) return false; if (r > st.t0) st.t0 = r; } else { if (r < st.t0) return false; if (r < st.t1) st.t1 = r; }
     return true;
   };
-  const parts = layer.getLatLngs();
-  const lists = parts.length && Array.isArray(parts[0]) ? parts : [parts];
-  for (const pts of lists) {
-    for (let i = 0; i < pts.length; i++) {
-      if (inside(pts[i])) return true;
-      if (i > 0 && crosses(pts[i - 1], pts[i])) return true;
+  const st = { t0: 0, t1: 1 };
+  for (let li = 0; li < lists.length; li++) {
+    const pts = lists[li];
+    if (!pts.length) continue;
+    let prev = pts[0];
+    if (prev.lat >= s && prev.lat <= n && prev.lng >= w && prev.lng <= e) return true;
+    for (let i = 1; i < pts.length; i++) {
+      const cur = pts[i];
+      if (cur.lat >= s && cur.lat <= n && cur.lng >= w && cur.lng <= e) return true;
+      const dx = cur.lng - prev.lng; const dy = cur.lat - prev.lat;
+      st.t0 = 0; st.t1 = 1;
+      if (clip(-dx, prev.lng - w, st) && clip(dx, e - prev.lng, st) && clip(-dy, prev.lat - s, st) && clip(dy, n - prev.lat, st)) return true;
+      prev = cur;
     }
   }
   return false;
@@ -70,72 +73,68 @@ const CATALONIA_BOUNDS = [{ lat: 40.52, lng: 0.16 }, { lat: 42.86, lng: 3.33 }];
  * dots (z >= 11), and centred line codes (z >= 13) in a single Canvas pass.
  */
 function createVehicleCanvas(options) {
-  const VehicleCanvas = L.Canvas.extend({
+  const TAU = Math.PI * 2;
+  const EMPTY = [];
+  const parseDash = (o) => {
+    const d = o.dashArray;
+    if (!d) return null;
+    if (Array.isArray(d)) return d;
+    if (o._ds !== d) { o._ds = d; o._da = String(d).split(/\s+|,/).map(Number); }
+    return o._da;
+  };
+  const VC = L.Canvas.extend({
+    _draw() {
+      this._vd = false; this._vf = ''; this._va = -1; this._vfl = ''; this._vst = ''; this._vlw = -1; this._val = false;
+      L.Canvas.prototype._draw.call(this);
+      const c = this._ctx;
+      if (c) { if (this._vd && c.setLineDash) c.setLineDash(EMPTY); c.globalAlpha = 1; }
+      this._vd = false;
+    },
     _updateCircle(layer) {
       if (!this._drawing || layer._empty()) return;
-      const p = layer._point;
-      const ctx = this._ctx;
-      const r = Math.max(Math.round(layer._radius), 1);
-      const opts = layer.options;
-      ctx.save();
-      ctx.beginPath();
-      if (opts._shape === 'rail' && r >= 5) {
-        const s = r * 1.9;
-        const x = p.x - s / 2;
-        const y = p.y - s / 2;
-        const cr = Math.max(2, Math.round(r * 0.45));
-        ctx.moveTo(x + cr, y);
-        ctx.arcTo(x + s, y, x + s, y + s, cr);
-        ctx.arcTo(x + s, y + s, x, y + s, cr);
-        ctx.arcTo(x, y + s, x, y, cr);
-        ctx.arcTo(x, y, x + s, y, cr);
-        ctx.closePath();
-      } else {
-        ctx.arc(p.x, p.y, r, 0, Math.PI * 2, false);
+      const p = layer._point; const c = this._ctx; const r = Math.max(Math.round(layer._radius), 1); const o = layer.options;
+      c.beginPath();
+      if (o._shape === 'rail' && r >= 5) {
+        const s = r * 1.9; const x = p.x - s / 2; const y = p.y - s / 2; const cr = Math.max(2, Math.round(r * 0.45));
+        if (c.roundRect) c.roundRect(x, y, s, s, cr);
+        else { c.moveTo(x + cr, y); c.arcTo(x + s, y, x + s, y + s, cr); c.arcTo(x + s, y + s, x, y + s, cr); c.arcTo(x, y + s, x, y, cr); c.arcTo(x, y, x + s, y, cr); c.closePath(); }
+      } else c.arc(p.x, p.y, r, 0, TAU, false);
+      if (o.fill) {
+        const fc = o.fillColor || o.color;
+        if (this._va !== o.fillOpacity) c.globalAlpha = this._va = o.fillOpacity;
+        if (this._vfl !== fc) c.fillStyle = this._vfl = fc;
+        c.fill();
       }
-      if (opts.fill) {
-        ctx.globalAlpha = opts.fillOpacity;
-        ctx.fillStyle = opts.fillColor || opts.color;
-        ctx.fill();
+      if (o.stroke && o.weight !== 0) {
+        const d = parseDash(o); const hd = Boolean(d);
+        if (c.setLineDash && (hd || this._vd)) { c.setLineDash(hd ? d : EMPTY); this._vd = hd; }
+        if (this._va !== o.opacity) c.globalAlpha = this._va = o.opacity;
+        if (this._vlw !== o.weight) c.lineWidth = this._vlw = o.weight;
+        if (this._vst !== o.color) c.strokeStyle = this._vst = o.color;
+        c.stroke();
       }
-      if (opts.stroke && opts.weight !== 0) {
-        if (ctx.setLineDash && opts.dashArray) {
-          ctx.setLineDash(Array.isArray(opts.dashArray) ? opts.dashArray : String(opts.dashArray).split(/\s+|,/).map(Number));
-        }
-        ctx.globalAlpha = opts.opacity;
-        ctx.lineWidth = opts.weight;
-        ctx.strokeStyle = opts.color;
-        ctx.stroke();
-        if (ctx.setLineDash && opts.dashArray) ctx.setLineDash([]);
+      if (r >= 9 && o._label) {
+        const txt = String(o._label).slice(0, 4); const fnt = `700 ${txt.length >= 4 ? 7 : 8.5}px system-ui,-apple-system,sans-serif`; const ink = o._ink || o.color;
+        if (!this._val) { c.textAlign = 'center'; c.textBaseline = 'middle'; this._val = true; }
+        if (this._va !== 1) c.globalAlpha = this._va = 1;
+        if (this._vfl !== ink) c.fillStyle = this._vfl = ink;
+        if (this._vf !== fnt) c.font = this._vf = fnt;
+        c.fillText(txt, p.x, p.y + 0.5);
       }
-      // Line code inside the pin when zoomed in enough to read cleanly.
-      if (r >= 9 && opts._label) {
-        const txt = String(opts._label).slice(0, 4);
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = opts._ink || opts.color;
-        ctx.font = `700 ${txt.length >= 4 ? 7 : 8.5}px system-ui, -apple-system, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(txt, p.x, p.y + 0.5);
+      if (r >= 6 && o._dotColor) {
+        const rc = o._ringColor || o.color;
+        if (this._vd && c.setLineDash) { c.setLineDash(EMPTY); this._vd = false; }
+        if (this._va !== 1) c.globalAlpha = this._va = 1;
+        c.beginPath(); c.arc(p.x + r * 0.68, p.y + r * 0.68, r >= 9 ? 3.2 : 2.3, 0, TAU, false);
+        if (this._vfl !== o._dotColor) c.fillStyle = this._vfl = o._dotColor;
+        c.fill();
+        if (this._vlw !== 1.2) c.lineWidth = this._vlw = 1.2;
+        if (this._vst !== rc) c.strokeStyle = this._vst = rc;
+        c.stroke();
       }
-      // Status indicator dot at bottom-right rim (live GPS vs estimated vs stale).
-      if (r >= 6 && opts._dotColor) {
-        const dr = r >= 9 ? 3.2 : 2.3;
-        const dx = p.x + r * 0.68;
-        const dy = p.y + r * 0.68;
-        ctx.globalAlpha = 1;
-        ctx.beginPath();
-        ctx.arc(dx, dy, dr, 0, Math.PI * 2, false);
-        ctx.fillStyle = opts._dotColor;
-        ctx.fill();
-        ctx.lineWidth = 1.2;
-        ctx.strokeStyle = opts._ringColor || opts.color;
-        ctx.stroke();
-      }
-      ctx.restore();
     }
   });
-  return new VehicleCanvas(options);
+  return new VC(options);
 }
 
 class NetworkMap extends TransitMap {
@@ -159,14 +158,14 @@ class NetworkMap extends TransitMap {
     }
 
     this.operatorNames = this.operatorNames || new Map();
-    // Dedicated non-interactive Canvas for static route polylines.
-    this.routeCanvas = L.canvas({ padding: 0.5, tolerance: 0 });
+    // Dedicated non-interactive Canvas for static route polylines (0.15 padding saves ~58% HiDPI bitmap RAM vs 0.5).
+    this.routeCanvas = L.canvas({ padding: 0.15, tolerance: 0 });
     // Dedicated interactive Canvas for regional/metropolitan buses, trains, metro & trams.
-    this.vehicleCanvas = createVehicleCanvas({ padding: 0.5, tolerance: 6 });
+    this.vehicleCanvas = createVehicleCanvas({ padding: 0.15, tolerance: 6 });
     // Dedicated interactive Canvas for gliding Mataró buses in its own pane above overlayPane.
     const busPane = typeof this.map.createPane === 'function' ? this.map.createPane('busPane') : null;
     if (busPane?.style) { busPane.style.zIndex = '410'; busPane.style.pointerEvents = 'none'; }
-    this.busCanvas = createVehicleCanvas({ ...(busPane ? { pane: 'busPane' } : {}), padding: 0.5, tolerance: 6 });
+    this.busCanvas = createVehicleCanvas({ ...(busPane ? { pane: 'busPane' } : {}), padding: 0.15, tolerance: 6 });
     this.railRouteLayer = L.featureGroup().addTo(this.map);
     this.railRoutes = [];              // [{ agencyId, code, mode, color, path, polyline, bounds }]
     this.catalogMeta = new Map();      // "agencyId:code" -> { name, agency, mode, color, textColor, lineRef, openable }

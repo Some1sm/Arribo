@@ -92,8 +92,6 @@
     display: inline-flex;
     align-items: center;
     background: var(--bg-surface-glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-sm);
     border-radius: var(--radius-full);
@@ -122,8 +120,6 @@
     justify-content: center;
     pointer-events: auto;
     background: var(--bg-surface-glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-sm);
   }
@@ -136,8 +132,6 @@
     z-index: 520;
     max-width: min(680px, calc(100vw - 140px));
     background: var(--bg-surface-glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
     border: 1px solid var(--border-strong);
     opacity: 0;
     visibility: hidden;
@@ -161,8 +155,6 @@
     margin: 2.75rem auto 0;
     padding: 0.95rem 1.35rem 0.9rem;
     background: var(--bg-surface-glass);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-lg);
     visibility: visible;
@@ -207,13 +199,12 @@
   body.is-landing-view .landing-discovery-sheet {
     position: relative;
     z-index: 15;
+    width: 100%;
     max-width: 1140px;
     margin: 0 auto 1rem;
     padding: 0.75rem 1.4rem 1.5rem;
     border-radius: var(--radius-xl);
     background: var(--bg-surface-glass);
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-lg);
     visibility: visible;
@@ -234,6 +225,7 @@
   body.is-landing-view .app-footer {
     position: relative;
     z-index: 15;
+    width: 100%;
     max-width: 1140px;
     margin: 0 auto 1.5rem;
     border-radius: var(--radius-xl);

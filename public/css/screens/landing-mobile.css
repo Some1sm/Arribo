@@ -63,8 +63,6 @@
     margin: 0.55rem 0 0;
     padding: 0.7rem 0.75rem 0.65rem;
     background: var(--bg-surface-glass);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-xl);
     box-shadow: var(--shadow-lg);
@@ -173,8 +171,6 @@
     max-width: 100%;
     padding: 0.28rem 0.7rem;
     background: var(--bg-surface-glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-sm);
     border-radius: var(--radius-full);
@@ -237,8 +233,6 @@
     padding: 0 0.75rem;
     font-size: 0.78rem;
     background: var(--bg-surface-glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-sm);
     border-radius: var(--radius-full);
@@ -263,8 +257,6 @@
     justify-content: center;
     pointer-events: auto;
     background: var(--bg-surface-glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-sm);
   }
@@ -287,8 +279,6 @@
     z-index: 520;
     max-width: calc(100vw - 20px);
     background: var(--bg-surface-glass);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
     border: 1px solid var(--border-strong);
     opacity: 0;
     visibility: hidden;
@@ -334,8 +324,6 @@
     padding: 0.65rem 0.75rem 1.25rem;
     border-radius: var(--radius-xl);
     background: var(--bg-surface-glass);
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-lg);
     visibility: visible;
