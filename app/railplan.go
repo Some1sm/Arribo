@@ -732,6 +732,21 @@ func (t *rtTimetable) railLegsQuery(ctx context.Context, agency string, stops []
 
 const railLegsUnionMaxStops = 64
 
+func railLegSelectPrefix(anchor, other, cmp, boardTimeExpr, alightTimeExpr string) string {
+	return `SELECT ` + anchor + `.trip_id, COALESCE(NULLIF(r.short_name, ''), r.route_id), COALESCE(tr.headsign, ''), COALESCE(tr.direction_id, -1),
+		      a.stop_id, COALESCE(sa.name, a.stop_id), COALESCE(NULLIF(sa.parent_station, ''), a.stop_id), COALESCE(sa.lat, 0), COALESCE(sa.lon, 0),
+		      ` + boardTimeExpr + `,
+		      b.stop_id, COALESCE(sb.name, b.stop_id), COALESCE(NULLIF(sb.parent_station, ''), b.stop_id), COALESCE(sb.lat, 0), COALESCE(sb.lon, 0),
+		      ` + alightTimeExpr + `,
+		      b.stop_sequence - a.stop_sequence
+		    FROM stop_times ` + anchor + `
+		    JOIN trips tr ON tr.trip_id = ` + anchor + `.trip_id
+		    JOIN routes r ON r.route_id = tr.route_id
+		    JOIN stop_times ` + other + ` ON ` + other + `.trip_id = ` + anchor + `.trip_id AND ` + cmp + `
+		    LEFT JOIN stops sa ON sa.stop_id = a.stop_id
+		    LEFT JOIN stops sb ON sb.stop_id = b.stop_id`
+}
+
 // buildRailLegsSQL builds the per-service-day rail legs SQL query and bind
 // arguments. For 1 stop it uses an equality predicate; for 2..64 stops it
 // joins per-stop SELECT arms with UNION ALL and orders by the raw indexed time
@@ -745,18 +760,7 @@ func buildRailLegsSQL(activeCTE string, activeArgs []any, ids []string, leaving 
 		boardTimeExpr, alightTimeExpr, orderPos = "COALESCE(a.departure_sec, a.arrival_sec)", "b.arrival_sec", "16"
 	}
 
-	selectPrefix := `SELECT ` + anchor + `.trip_id, COALESCE(NULLIF(r.short_name, ''), r.route_id), COALESCE(tr.headsign, ''), COALESCE(tr.direction_id, -1),
-		      a.stop_id, COALESCE(sa.name, a.stop_id), COALESCE(NULLIF(sa.parent_station, ''), a.stop_id), COALESCE(sa.lat, 0), COALESCE(sa.lon, 0),
-		      ` + boardTimeExpr + `,
-		      b.stop_id, COALESCE(sb.name, b.stop_id), COALESCE(NULLIF(sb.parent_station, ''), b.stop_id), COALESCE(sb.lat, 0), COALESCE(sb.lon, 0),
-		      ` + alightTimeExpr + `,
-		      b.stop_sequence - a.stop_sequence
-		    FROM stop_times ` + anchor + `
-		    JOIN trips tr ON tr.trip_id = ` + anchor + `.trip_id
-		    JOIN routes r ON r.route_id = tr.route_id
-		    JOIN stop_times ` + other + ` ON ` + other + `.trip_id = ` + anchor + `.trip_id AND ` + cmp + `
-		    LEFT JOIN stops sa ON sa.stop_id = a.stop_id
-		    LEFT JOIN stops sb ON sb.stop_id = b.stop_id`
+	selectPrefix := railLegSelectPrefix(anchor, other, cmp, boardTimeExpr, alightTimeExpr)
 
 	var qb strings.Builder
 	qb.WriteString("WITH active(service_id) AS (\n\t\t    ")
@@ -862,7 +866,11 @@ func plannerSuppressedLinesForAgency(agency string) map[string]struct{} {
 // railLegsQueryWithPlatforms executes railLegsQuery using pre-expanded platform
 // stop IDs so callers that already expanded platforms do not query stops twice.
 func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency string, ids []string, leaving bool, from, to int64) ([]railLeg, error) {
-	if len(ids) == 0 {
+	return t.railLegsQueryWithSQL(ctx, agency, ids, leaving, from, to, nil)
+}
+
+func (t *rtTimetable) railLegsQueryWithSQL(ctx context.Context, agency string, ids []string, leaving bool, from, to int64, tripIDs []string) ([]railLeg, error) {
+	if len(ids) == 0 || from > to {
 		return nil, nil
 	}
 	suppressedLines := plannerSuppressedLinesForAgency(agency)
@@ -893,6 +901,24 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 		uniq = append(uniq, id)
 	}
 	ids = uniq
+	if len(tripIDs) > 0 {
+		seenTrips := make(map[string]struct{}, len(tripIDs))
+		uniqTrips := make([]string, 0, len(tripIDs))
+		for _, tid := range tripIDs {
+			if tid == "" {
+				continue
+			}
+			if _, ok := seenTrips[tid]; ok {
+				continue
+			}
+			seenTrips[tid] = struct{}{}
+			uniqTrips = append(uniqTrips, tid)
+		}
+		if len(uniqTrips) == 0 {
+			return nil, nil
+		}
+		tripIDs = uniqTrips
+	}
 
 	start := time.Unix(from, 0).In(madrid)
 	endT := time.Unix(to, 0).In(madrid)
@@ -908,20 +934,12 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 		    UNION SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 1
 		    EXCEPT SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 2`
 	}
-	queryDay := func(day time.Time, activeCTE string, activeArgs []any) ([]railLeg, error) {
-		date := day.Format("20060102")
-		ref, err := gtfsServiceDayRef(date)
-		if err != nil {
-			return nil, err
-		}
-		lo, hi := from-ref.Unix(), to-ref.Unix()
-		q, args := buildRailLegsSQL(activeCTE, activeArgs, ids, leaving, lo, hi)
+	scanQuery := func(refUnix int64, q string, args []any, out []railLeg) ([]railLeg, error) {
 		railLegsSQLQueryCount.Add(1)
 		rows, err := t.db.QueryContext(ctx, q, args...)
 		if err != nil {
 			return nil, err
 		}
-		var out []railLeg
 		for rows.Next() {
 			var l railLeg
 			var bsec, asec sql.NullInt64
@@ -952,13 +970,40 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 			}
 			l.Agency = agency
 			l.BoardKey, l.AlightKey = agency+":"+l.BoardKey, agency+":"+l.AlightKey
-			l.Board, l.Alight = ref.Unix()+bsec.Int64, ref.Unix()+asec.Int64
+			l.Board, l.Alight = refUnix+bsec.Int64, refUnix+asec.Int64
 			out = append(out, l)
 		}
 		err = rows.Err()
 		rows.Close()
 		if err != nil {
 			return nil, err
+		}
+		return out, nil
+	}
+	queryDay := func(day time.Time, activeCTE string, activeArgs []any) ([]railLeg, error) {
+		date := day.Format("20060102")
+		ref, err := gtfsServiceDayRef(date)
+		if err != nil {
+			return nil, err
+		}
+		lo, hi := from-ref.Unix(), to-ref.Unix()
+		if len(tripIDs) == 0 {
+			q, args := buildRailLegsSQL(activeCTE, activeArgs, ids, leaving, lo, hi)
+			return scanQuery(ref.Unix(), q, args, nil)
+		}
+		var out []railLeg
+		for sOff := 0; sOff < len(ids); sOff += railDelayedStopChunkSize {
+			sEnd := min(sOff+railDelayedStopChunkSize, len(ids))
+			idChunk := ids[sOff:sEnd]
+			for tOff := 0; tOff < len(tripIDs); tOff += railDelayedTripChunkSize {
+				tEnd := min(tOff+railDelayedTripChunkSize, len(tripIDs))
+				tripChunk := tripIDs[tOff:tEnd]
+				q, args := buildRailDelayedLegsSQL(activeCTE, activeArgs, idChunk, tripChunk, leaving, lo, hi)
+				out, err = scanQuery(ref.Unix(), q, args, out)
+				if err != nil {
+					return nil, err
+				}
+			}
 		}
 		return out, nil
 	}
@@ -1334,16 +1379,6 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 	return ends
 }
 
-// railPlanLookbackSec returns the SQLite lower-bound lookback for live-window
-// queries so delayed trains scheduled before depart are still read before
-// applyLiveRailDelays runs. Future-date (and distant past) queries use 0.
-func railPlanLookbackSec(depart, now int64) int64 {
-	if depart < now-railDepLookbackSec || depart > now+railDepLookbackSec {
-		return 0
-	}
-	return int64(railDepLookbackSec)
-}
-
 // railPlanOp is the worker op behind the planner's train journeys. args:
 // from / to (name, and lat/lon when a point), departUnix, walkingSpeed,
 // maxWalkingDistance. It answers with the itineraries, ready to merge.
@@ -1362,9 +1397,9 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 	if isFinite(depNum) && depNum > 0 {
 		depart = int64(depNum)
 	}
-	lookbackSec := int64(0)
-	if rtLivePollers.Load() != nil {
-		lookbackSec = railPlanLookbackSec(depart, now)
+	var delayedByAgency map[string]railDelayedAgencyTrips
+	if railPlanLookbackSec(depart, now) > 0 {
+		delayedByAgency = collectLiveDelayedRailTrips(now)
 	}
 	preference := jsString(or(args.Get("preference"), "fastest"))
 	end := func(key string) map[string]railEnd {
@@ -1510,7 +1545,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 						originPlatsByIdx[idx] = ids
 						originHasPlats[idx] = true
 					}
-					ls, err := tt.railLegsQueryWithPlatforms(qCtx, ag, ids, true, depart-lookbackSec, depart+leaveWin)
+					ls, err := tt.railLegsWithLiveDelays(qCtx, ag, ids, true, depart, depart+leaveWin, delayedByAgency)
 					if err != nil {
 						recordErr(err)
 						return
@@ -1547,7 +1582,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 						if preference == "direct_only" {
 							return
 						}
-						ls, err := tt.railLegsQueryWithPlatforms(qCtx, ag, ids, false, depart-lookbackSec, depart+arriveWin)
+						ls, err := tt.railLegsWithLiveDelays(qCtx, ag, ids, false, depart, depart+arriveWin, delayedByAgency)
 						if err != nil {
 							recordErr(err)
 							return
@@ -1666,7 +1701,12 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 									if err != nil {
 										return
 									}
-									ls, err := tt.railLegsQuery(mCtx, ag, stops, false, minFirstAlight-lookbackSec, maxSecondBoard)
+									ids, err := tt.stationPlatforms(mCtx, stops)
+									if err != nil {
+										recordErr(err)
+										return
+									}
+									ls, err := tt.railLegsWithLiveDelays(mCtx, ag, ids, false, minFirstAlight, maxSecondBoard, delayedByAgency)
 									if err != nil {
 										recordErr(err)
 										return
@@ -1811,58 +1851,6 @@ expLoop:
 		}
 	}
 	return buildExpandedRailEnds(m, groupsByAgency)
-}
-
-// applyLiveRailDelays drops the legs of trips the operator has cancelled
-// and shifts those of trips it reports a vehicle for by that trip's delay
-// (when plausible), gated per leg to scheduled departures within
-// [now - railMaxDelaySec, now + railPlanLiveWindow]; others stay timetable.
-func applyLiveRailDelays(legs []railLeg, now int64) []railLeg {
-	pp := rtLivePollers.Load()
-	if pp == nil {
-		return legs
-	}
-	nowTime := time.Unix(now, 0)
-	snaps := map[string]*rtSnapshot{}
-	running := map[string]bool{}
-	for _, p := range *pp {
-		if s := p.snap.Load(); s != nil {
-			snaps[p.src.AgencyID] = s
-			if rtTripsFresh(p.src.AgencyID, s, nowTime) {
-				for i := range s.Vehicles {
-					v := &s.Vehicles[i]
-					if v.TripID != "" && rtVehicleFresh(p.src.AgencyID, s, v, nowTime) {
-						running[p.src.AgencyID+"\x00"+v.TripID] = true
-					}
-				}
-				for id := range s.TripVehicles {
-					if id != "" {
-						running[p.src.AgencyID+"\x00"+id] = true
-					}
-				}
-			}
-		}
-	}
-	liveMin := now - railMaxDelaySec
-	liveMax := now + railPlanLiveWindow
-	kept := legs[:0]
-	for _, l := range legs {
-		if l.Board < liveMin || l.Board > liveMax {
-			kept = append(kept, l)
-			continue
-		}
-		s := snaps[l.Agency]
-		if s != nil && s.Canceled[l.Trip] {
-			continue
-		}
-		if s != nil && running[l.Agency+"\x00"+l.Trip] {
-			if d, ok := s.TripDelays[l.Trip]; ok && int(d) >= railMinDelaySec && int(d) <= railMaxDelaySec {
-				l.Delay, l.Live = int64(d), true
-			}
-		}
-		kept = append(kept, l)
-	}
-	return kept
 }
 
 // railItinJSON writes an itinerary in the planner's response format

@@ -3590,6 +3590,431 @@ func TestRailPlanOp_LiveDelayLookback(t *testing.T) {
 	})
 }
 
+func TestCollectLiveDelayedRailTrips(t *testing.T) {
+	const now = int64(1_800_000_000)
+	nowTime := time.Unix(now, 0)
+
+	prev := rtLivePollers.Swap(nil)
+	t.Cleanup(func() { rtLivePollers.Store(prev) })
+
+	if got := collectLiveDelayedRailTrips(now); got != nil {
+		t.Fatalf("collectLiveDelayedRailTrips with nil pollers = %+v, want nil", got)
+	}
+
+	pFGC := &rtPoller{src: rtSource{AgencyID: "fgc", Mode: "rail"}}
+	pFGC.snap.Store(&rtSnapshot{
+		AgencyID:       "fgc",
+		FeedTimestamp:  uint64(now),
+		FetchedAt:      nowTime,
+		TripsFetchedAt: nowTime,
+		Vehicles: []rtVehicle{
+			{TripID: "t_pos_b", ObservedAt: now},
+			{TripID: "t_pos_a", ObservedAt: now},
+			{TripID: "t_zero", ObservedAt: now},
+			{TripID: "t_neg", ObservedAt: now},
+			{TripID: "t_implausible", ObservedAt: now},
+			{TripID: "t_canceled", ObservedAt: now},
+			{TripID: "t_stale_veh", ObservedAt: now - 3600},
+		},
+		TripVehicles: map[string]string{
+			"t_tripveh": "V99",
+		},
+		Canceled: map[string]bool{
+			"t_canceled": true,
+		},
+		TripDelays: map[string]int32{
+			"t_pos_b":       900,
+			"t_pos_a":       2400,
+			"t_tripveh":     600,
+			"t_zero":        0,
+			"t_neg":         -180,
+			"t_implausible": railMaxDelaySec + 1,
+			"t_canceled":    1200,
+			"t_stale_veh":   1200,
+			"t_not_running": 1500,
+		},
+	})
+
+	pStale := &rtPoller{src: rtSource{AgencyID: "renfe_rodalies", Mode: "rail"}}
+	pStale.snap.Store(&rtSnapshot{
+		AgencyID:       "renfe_rodalies",
+		FeedTimestamp:  uint64(now - 3600),
+		FetchedAt:      nowTime.Add(-time.Hour),
+		TripsFetchedAt: nowTime.Add(-time.Hour),
+		Vehicles:       []rtVehicle{{TripID: "t_stale_feed", ObservedAt: now}},
+		TripDelays:     map[string]int32{"t_stale_feed": 900},
+	})
+
+	pOnTime := &rtPoller{src: rtSource{AgencyID: ambAgencyID, Mode: "bus"}}
+	pOnTime.snap.Store(&rtSnapshot{
+		AgencyID:       ambAgencyID,
+		FeedTimestamp:  uint64(now),
+		FetchedAt:      nowTime,
+		TripsFetchedAt: nowTime,
+		Vehicles:       []rtVehicle{{TripID: "t_ontime", ObservedAt: now}},
+		TripDelays:     map[string]int32{"t_ontime": 0},
+	})
+
+	pollers := []*rtPoller{pFGC, pStale, pOnTime}
+	rtLivePollers.Store(&pollers)
+
+	got := collectLiveDelayedRailTrips(now)
+	if len(got) != 1 {
+		t.Fatalf("collectLiveDelayedRailTrips agencies = %+v, want only fgc", got)
+	}
+	fgc, ok := got["fgc"]
+	if !ok {
+		t.Fatalf("missing fgc entry in %+v", got)
+	}
+	wantTrips := []string{"t_pos_a", "t_pos_b", "t_tripveh"}
+	if !reflect.DeepEqual(fgc.tripIDs, wantTrips) {
+		t.Fatalf("fgc tripIDs = %v, want %v", fgc.tripIDs, wantTrips)
+	}
+	if fgc.maxDelay != 2400 {
+		t.Fatalf("fgc maxDelay = %d, want 2400", fgc.maxDelay)
+	}
+}
+
+func TestBuildRailDelayedLegsSQL_IndexAndChunking(t *testing.T) {
+	dir := t.TempDir()
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"FGC,FGC,http://example.com,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+			"RL1,FGC,L1,Alpha - Beta,1,7C7CBF,FFFFFF\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+			"RL1,ALL,t_hit_1,Beta,0\n" +
+			"RL1,ALL,t_hit_2,Beta,0\n" +
+			"RL1,ALL,t_miss,Beta,0\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"STA_A,Alpha,41.3850,2.1700,0,\n" +
+			"STA_B,Beta,41.3990,2.1700,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"t_hit_1,09:30:00,09:30:00,STA_A,1\n" +
+			"t_hit_1,09:45:00,09:45:00,STA_B,2\n" +
+			"t_hit_2,09:40:00,09:40:00,STA_A,1\n" +
+			"t_hit_2,09:55:00,09:55:00,STA_B,2\n" +
+			"t_miss,09:35:00,09:35:00,STA_A,1\n" +
+			"t_miss,09:50:00,09:50:00,STA_B,2\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"ALL,1,1,1,1,1,1,1,20200101,20991231\n",
+	}
+	tt, _ := importRailPlanTestTimetable(t, dir, "fgc", feed)
+	ctx := context.Background()
+
+	activeCTE := `SELECT service_id FROM calendar WHERE start_date <= ? AND end_date >= ? AND tuesday = 1
+		UNION SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 1
+		EXCEPT SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 2`
+	activeArgs := []any{"20260512", "20260512", "20260512", "20260512"}
+
+	for _, leaving := range []bool{true, false} {
+		stopID := "STA_A"
+		if !leaving {
+			stopID = "STA_B"
+		}
+		q, args := buildRailDelayedLegsSQL(activeCTE, activeArgs, []string{stopID}, []string{"t_hit_1", "t_hit_2"}, leaving, 9*3600, 10*3600-1)
+		rows, err := tt.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+q, args...)
+		if err != nil {
+			t.Fatalf("EXPLAIN QUERY PLAN (leaving=%v): %v", leaving, err)
+		}
+		var planLines []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				rows.Close()
+				t.Fatalf("scan explain: %v", err)
+			}
+			planLines = append(planLines, detail)
+		}
+		rows.Close()
+		plan := strings.Join(planLines, "\n")
+		if !strings.Contains(plan, "idx_stop_times_trip") {
+			t.Fatalf("expected idx_stop_times_trip in query plan (leaving=%v), got:\n%s", leaving, plan)
+		}
+	}
+
+	// Pass >1000 trip IDs (exceeding both railDelayedTripChunkSize and SQLite's
+	// classic 999 bind-parameter limit) and verify chunked execution returns only
+	// the two matching trips with no duplicates.
+	tripIDs := make([]string, 0, 1052)
+	tripIDs = append(tripIDs, "t_hit_1")
+	for i := 0; i < 1050; i++ {
+		tripIDs = append(tripIDs, fmt.Sprintf("t_nonexistent_%04d", i))
+	}
+	tripIDs = append(tripIDs, "t_hit_2", "t_hit_1") // include duplicate to verify deduplication
+
+	ref, err := gtfsServiceDayRef("20260512")
+	if err != nil {
+		t.Fatalf("gtfsServiceDayRef: %v", err)
+	}
+	from := ref.Unix() + 9*3600
+	to := ref.Unix() + 10*3600 - 1
+	legs, err := tt.railDelayedLegsQueryWithPlatforms(ctx, "fgc", []string{"STA_A"}, true, from, to, tripIDs)
+	if err != nil {
+		t.Fatalf("railDelayedLegsQueryWithPlatforms with 1052 tripIDs: %v", err)
+	}
+	if len(legs) != 2 {
+		t.Fatalf("expected 2 legs across chunked delayed query, got %d: %+v", len(legs), legs)
+	}
+	gotTrips := []string{legs[0].Trip, legs[1].Trip}
+	sort.Strings(gotTrips)
+	if !reflect.DeepEqual(gotTrips, []string{"t_hit_1", "t_hit_2"}) {
+		t.Fatalf("chunked delayed legs trips = %v, want [t_hit_1 t_hit_2]", gotTrips)
+	}
+}
+
+func TestRailPlanOp_BusyHubOver20kPreDepartRows(t *testing.T) {
+	// Pin railPlanNow to a fixed midday instant in Europe/Madrid so service-day
+	// offsets and 2-hour pre-depart windows never cross midnight unpredictably.
+	fixedNow := time.Date(2026, 5, 12, 12, 0, 0, 0, madrid).Unix()
+	prevNow := railPlanNow
+	railPlanNow = func() int64 { return fixedNow }
+	t.Cleanup(func() { railPlanNow = prevNow })
+
+	ref, err := gtfsServiceDayRef("20260512")
+	if err != nil {
+		t.Fatalf("gtfsServiceDayRef: %v", err)
+	}
+	fmtSec := func(unix int64) string {
+		sec := unix - ref.Unix()
+		return fmt.Sprintf("%02d:%02d:%02d", sec/3600, (sec%3600)/60, sec%60)
+	}
+
+	// seedBusyHubPreDepartRows inserts 1,050 pre-depart trips visiting STA_A
+	// (seq 1) followed by 20 downstream stops (seq 2..21) = 21,000 pre-depart
+	// leg rows (> LIMIT 20000 in buildRailLegsSQL) in [depart-2h, depart-1m].
+	seedBusyHubPreDepartRows := func(t *testing.T, agency string, depart int64) {
+		t.Helper()
+		dbPath := gtfsTimetablePath(agency)
+		db, err := sql.Open("sqlite", dbPath)
+		if err != nil {
+			t.Fatalf("open %s: %v", dbPath, err)
+		}
+		defer db.Close()
+
+		tx, err := db.Begin()
+		if err != nil {
+			t.Fatalf("begin tx: %v", err)
+		}
+		stopStmt, err := tx.Prepare(`INSERT INTO stops (agency_id, stop_id, name, lat, lon, location_type, parent_station, platform_code, stop_code) VALUES (?, ?, ?, ?, ?, 0, '', '', '')`)
+		if err != nil {
+			t.Fatalf("prepare stops: %v", err)
+		}
+		for s := 1; s <= 20; s++ {
+			if _, err := stopStmt.Exec(agency, fmt.Sprintf("FILL_%02d", s), fmt.Sprintf("Filler %02d", s), 41.39+float64(s)*0.001, 2.18); err != nil {
+				t.Fatalf("insert filler stop: %v", err)
+			}
+		}
+		stopStmt.Close()
+
+		tripStmt, err := tx.Prepare(`INSERT INTO trips (agency_id, trip_id, route_id, service_id, headsign, direction_id, shape_id, max_stop_sequence, stop_count) VALUES (?, ?, 'RL1', 'ALL', 'Filler', 0, '', 21, 21)`)
+		if err != nil {
+			t.Fatalf("prepare trips: %v", err)
+		}
+		stStmt, err := tx.Prepare(`INSERT INTO stop_times (agency_id, trip_id, stop_sequence, stop_id, arrival_sec, departure_sec) VALUES (?, ?, ?, ?, ?, ?)`)
+		if err != nil {
+			t.Fatalf("prepare stop_times: %v", err)
+		}
+		const fillerTrips = 1050 // 1050 * 20 = 21,000 pre-depart leg pairs from STA_A
+		baseSec := (depart - 2*3600) - ref.Unix()
+		for i := 0; i < fillerTrips; i++ {
+			tid := fmt.Sprintf("t_expired_%04d", i)
+			if _, err := tripStmt.Exec(agency, tid); err != nil {
+				t.Fatalf("insert filler trip: %v", err)
+			}
+			depSec := baseSec + int64(i*6) // spreads across [depart-2h, depart-15m]
+			if _, err := stStmt.Exec(agency, tid, 1, "STA_A", depSec, depSec); err != nil {
+				t.Fatalf("insert filler origin stop_time: %v", err)
+			}
+			for s := 1; s <= 20; s++ {
+				tSec := depSec + int64(s*60)
+				if _, err := stStmt.Exec(agency, tid, s+1, fmt.Sprintf("FILL_%02d", s), tSec, tSec); err != nil {
+					t.Fatalf("insert filler dest stop_time: %v", err)
+				}
+			}
+		}
+		tripStmt.Close()
+		stStmt.Close()
+		if err := tx.Commit(); err != nil {
+			t.Fatalf("commit filler tx: %v", err)
+		}
+	}
+
+	t.Run("static_only_tmb_hub_ignores_live_pollers_and_avoids_20k_cap", func(t *testing.T) {
+		depart := fixedNow
+		upB, upA := fmtSec(depart+15*60), fmtSec(depart+30*60)
+
+		feed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+				"TMB,TMB,http://example.com,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+				"RL1,TMB,L1,Hub - Dest,1,E2001A,FFFFFF\n",
+			"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+				"RL1,ALL,t_tmb_upcoming,Dest,0\n",
+			"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				"STA_A,Estacio TMB Hub,41.3850,2.1700,0,\n" +
+				"STA_B,Estacio TMB Desti,41.3990,2.1700,0,\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				fmt.Sprintf("t_tmb_upcoming,%s,%s,STA_A,1\n", upB, upB) +
+				fmt.Sprintf("t_tmb_upcoming,%s,%s,STA_B,2\n", upA, upA),
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				"ALL,1,1,1,1,1,1,1,20200101,20991231\n",
+		}
+		k := setupRailPlanTestEnv(t, "tmb", feed)
+		seedBusyHubPreDepartRows(t, "tmb", depart)
+
+		// Active live poller on another agency (fgc) with a delayed train must
+		// NOT cause any pre-depart query against static-only tmb.
+		p := &rtPoller{src: rtSource{AgencyID: "fgc", Mode: "rail"}}
+		p.snap.Store(&rtSnapshot{
+			AgencyID:       "fgc",
+			FeedTimestamp:  uint64(fixedNow),
+			FetchedAt:      time.Unix(fixedNow, 0),
+			TripsFetchedAt: time.Unix(fixedNow, 0),
+			Vehicles:       []rtVehicle{{TripID: "fgc_delayed", ObservedAt: fixedNow}},
+			TripDelays:     map[string]int32{"fgc_delayed": 45 * 60},
+		})
+		pollers := []*rtPoller{p}
+		prev := rtLivePollers.Swap(&pollers)
+		t.Cleanup(func() { rtLivePollers.Store(prev) })
+
+		args := O(
+			"from", O("typed", "Estacio TMB Hub", "name", "Estacio TMB Hub", "explicitPoint", false, "hasPoint", false),
+			"to", O("typed", "Estacio TMB Desti", "name", "Estacio TMB Desti", "explicitPoint", false, "hasPoint", false),
+			"departUnix", float64(depart),
+			"walkingSpeed", 80.0,
+			"maxWalkingDistance", 2000.0,
+			"preference", "fastest",
+		)
+		beforeQ := railLegsSQLQueryCount.Load()
+		res, err := k.railPlanOp(context.Background(), args)
+		if err != nil {
+			t.Fatalf("railPlanOp tmb: %v", err)
+		}
+		gotQ := railLegsSQLQueryCount.Load() - beforeQ
+		// Primary pass only, forward queries only: 2 service days (first) + 2 service days (second) = 4.
+		if gotQ != 4 {
+			t.Fatalf("tmb SQL query count = %d, want 4 (zero pre-depart lookups and no 12h/16h fallback)", gotQ)
+		}
+		itins, _ := res.(*Obj).Get("itineraries").([]any)
+		if len(itins) != 1 {
+			t.Fatalf("expected 1 upcoming TMB itinerary, got %d: %+v", len(itins), itins)
+		}
+		legs, _ := itins[0].(*Obj).Get("legs").([]any)
+		if len(legs) != 1 || legs[0].(*Obj).Str("tripId") != "t_tmb_upcoming" {
+			t.Fatalf("expected trip t_tmb_upcoming, got %+v", legs)
+		}
+	})
+
+	t.Run("live_polled_fgc_hub_returns_upcoming_and_delayed_without_duplicates", func(t *testing.T) {
+		depart := fixedNow
+		// Delayed trip scheduled 30m before depart, delayed +40m -> departs depart+10m, arrives depart+25m.
+		delB, delA := fmtSec(depart-30*60), fmtSec(depart-15*60)
+		// Upcoming scheduled trip departs depart+20m, arrives depart+35m.
+		upB, upA := fmtSec(depart+20*60), fmtSec(depart+35*60)
+
+		feed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+				"FGC,FGC,http://example.com,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+				"RL1,FGC,L1,Hub - Dest,1,7C7CBF,FFFFFF\n",
+			"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+				"RL1,ALL,t_fgc_delayed,Dest,0\n" +
+				"RL1,ALL,t_fgc_upcoming,Dest,0\n",
+			"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				"STA_A,Estacio FGC Hub,41.3850,2.1700,0,\n" +
+				"STA_B,Estacio FGC Desti,41.3990,2.1700,0,\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				fmt.Sprintf("t_fgc_delayed,%s,%s,STA_A,1\n", delB, delB) +
+				fmt.Sprintf("t_fgc_delayed,%s,%s,STA_B,2\n", delA, delA) +
+				fmt.Sprintf("t_fgc_upcoming,%s,%s,STA_A,1\n", upB, upB) +
+				fmt.Sprintf("t_fgc_upcoming,%s,%s,STA_B,2\n", upA, upA),
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				"ALL,1,1,1,1,1,1,1,20200101,20991231\n",
+		}
+		k := setupRailPlanTestEnv(t, "fgc", feed)
+		seedBusyHubPreDepartRows(t, "fgc", depart)
+
+		p := &rtPoller{src: rtSource{AgencyID: "fgc", Mode: "rail"}}
+		p.snap.Store(&rtSnapshot{
+			AgencyID:       "fgc",
+			FeedTimestamp:  uint64(fixedNow),
+			FetchedAt:      time.Unix(fixedNow, 0),
+			TripsFetchedAt: time.Unix(fixedNow, 0),
+			Vehicles:       []rtVehicle{{TripID: "t_fgc_delayed", ObservedAt: fixedNow}},
+			TripDelays:     map[string]int32{"t_fgc_delayed": 40 * 60},
+		})
+		pollers := []*rtPoller{p}
+		prev := rtLivePollers.Swap(&pollers)
+		t.Cleanup(func() { rtLivePollers.Store(prev) })
+
+		args := O(
+			"from", O("typed", "Estacio FGC Hub", "name", "Estacio FGC Hub", "explicitPoint", false, "hasPoint", false),
+			"to", O("typed", "Estacio FGC Desti", "name", "Estacio FGC Desti", "explicitPoint", false, "hasPoint", false),
+			"departUnix", float64(depart),
+			"walkingSpeed", 80.0,
+			"maxWalkingDistance", 2000.0,
+			"preference", "fastest",
+		)
+		beforeQ := railLegsSQLQueryCount.Load()
+		res, err := k.railPlanOp(context.Background(), args)
+		if err != nil {
+			t.Fatalf("railPlanOp fgc: %v", err)
+		}
+		gotQ := railLegsSQLQueryCount.Load() - beforeQ
+		// Primary pass only: (2 forward + 2 delayed) for first + (2 forward + 2 delayed) for second = 8.
+		if gotQ != 8 {
+			t.Fatalf("fgc SQL query count = %d, want 8 (primary pass only without 12h/16h fallback)", gotQ)
+		}
+		itins, _ := res.(*Obj).Get("itineraries").([]any)
+		if len(itins) != 2 {
+			t.Fatalf("expected 2 itineraries (delayed + upcoming, no duplicates), got %d: %+v", len(itins), itins)
+		}
+		seen := map[string]int{}
+		for _, raw := range itins {
+			legs, _ := raw.(*Obj).Get("legs").([]any)
+			if len(legs) != 1 {
+				t.Fatalf("expected 1-leg direct itinerary, got %d legs", len(legs))
+			}
+			tid := legs[0].(*Obj).Str("tripId")
+			seen[tid]++
+		}
+		if seen["t_fgc_delayed"] != 1 || seen["t_fgc_upcoming"] != 1 {
+			t.Fatalf("unexpected trip counts %+v, want 1 each of t_fgc_delayed and t_fgc_upcoming", seen)
+		}
+
+		// Future-date query (>3h ahead) must issue zero delayed-trip lookups even
+		// though fgc has active delayed trips in rtLivePollers.
+		futureDepart := fixedNow + 48*3600
+		futureArgs := O(
+			"from", O("typed", "Estacio FGC Hub", "name", "Estacio FGC Hub", "explicitPoint", false, "hasPoint", false),
+			"to", O("typed", "Estacio FGC Desti", "name", "Estacio FGC Desti", "explicitPoint", false, "hasPoint", false),
+			"departUnix", float64(futureDepart),
+			"walkingSpeed", 80.0,
+			"maxWalkingDistance", 2000.0,
+			"preference", "fastest",
+		)
+		beforeFutureQ := railLegsSQLQueryCount.Load()
+		fRes, err := k.railPlanOp(context.Background(), futureArgs)
+		if err != nil {
+			t.Fatalf("railPlanOp future fgc: %v", err)
+		}
+		gotFutureQ := railLegsSQLQueryCount.Load() - beforeFutureQ
+		if gotFutureQ != 4 {
+			t.Fatalf("future-date SQL query count = %d, want 4 (zero delayed-trip lookups)", gotFutureQ)
+		}
+		fItins, _ := fRes.(*Obj).Get("itineraries").([]any)
+		if len(fItins) != 1 {
+			t.Fatalf("expected 1 future-date scheduled itinerary, got %d: %+v", len(fItins), fItins)
+		}
+		fLegs, _ := fItins[0].(*Obj).Get("legs").([]any)
+		if len(fLegs) != 1 || fLegs[0].(*Obj).Str("tripId") != "t_fgc_upcoming" {
+			t.Fatalf("expected only t_fgc_upcoming for future date, got %+v", fLegs)
+		}
+	})
+}
+
 func TestCombineRailLegs_LeastWalking(t *testing.T) {
 	const t0 = int64(1_800_000_000)
 	const speed = 80.0
