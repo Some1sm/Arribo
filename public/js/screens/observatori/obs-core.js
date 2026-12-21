@@ -242,10 +242,9 @@ class ObservatoriApp {
         this._incidentRetryTimer = null;
       }
       this._incidentReq?.cancel();
+      this.closeIncidentDrilldown?.({ restoreFocus: false });
     }
-    if (view !== 'monthly') {
-      this._monthlyReq?.cancel();
-    }
+    if (view !== 'monthly') this._monthlyReq?.cancel();
     this.currentView = view;
     this.announceTabChange(view);
     if (view === 'termometre' || view === 'incidents' || view === 'monthly') {

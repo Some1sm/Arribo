@@ -38,6 +38,7 @@
 
       const seq = (this._incidentSeq = (this._incidentSeq || 0) + 1);
       this._incidentReq?.cancel();
+      this.closeIncidentDrilldown?.({ restoreFocus: false });
 
       // Cache key intentionally excludes viewMode because all three incident sub-tabs render from the same payload.
       const cacheKey = `${lineCode}:${hours}`;
@@ -663,6 +664,7 @@
     switchIncidentSubTab(mode = 'top') {
       const activeTab = mode || 'top';
       this._currentIncidentMode = activeTab;
+      this.closeIncidentDrilldown?.({ restoreFocus: false });
       if (!this.lastIncidentData) {
         this.openDelayIncidentsView(this._currentIncidentLine || 'all', this._currentIncidentHours || 168, activeTab);
         return;
@@ -672,9 +674,6 @@
         this.renderDelayIncidentsView(this.lastIncidentData, this._currentIncidentLine || 'all', this._currentIncidentHours || 168, activeTab);
         return;
       }
-      this._inspectAbort?.abort();
-      this._lastIncidentInspect = null;
-      this._inspectTriggerEl = null;
 
       const container = document.getElementById('journalism-incidents-container');
       const containerTabs = container && typeof container.querySelectorAll === 'function'

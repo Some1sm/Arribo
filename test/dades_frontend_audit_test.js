@@ -1059,7 +1059,12 @@ function makeEl(extra = {}) {
     let panelPresent = true;
     let drilldownPanelPresent = true;
     const panel = makeEl();
-    const drilldownPanel = makeEl({ style: { display: 'block' } });
+    const drilldownPanel = makeEl({ style: { display: 'none' } });
+    const drilldownContent = makeEl();
+    const drilldownSummary = makeEl();
+    const drilldownTitle = makeEl();
+    const inspectTrigger = makeEl({ isConnected: true });
+    const inspectPending = [];
 
     const docListeners = new Map();
     const mainListeners = new Map();
@@ -1083,6 +1088,9 @@ function makeEl(extra = {}) {
     let activeLang = 'ca';
     const { ObservatoriApp } = loadObservatori({
       Intl: SpyIntl,
+      fetch: (url, opts) => new Promise((resolve, reject) => {
+        inspectPending.push({ url, signal: opts?.signal, resolve, reject });
+      }),
       window: {
         addEventListener() {},
         location: { search: '' },
@@ -1092,7 +1100,7 @@ function makeEl(extra = {}) {
         }
       },
       document: {
-        activeElement: null,
+        activeElement: inspectTrigger,
         hidden: false,
         body: { dataset: {}, style: {}, classList: { toggle() {} } },
         addEventListener(type, fn) {
@@ -1103,6 +1111,9 @@ function makeEl(extra = {}) {
           if (id === 'journalism-incidents-container') return container;
           if (id === 'incident-tab-panel') return panelPresent ? panel : null;
           if (id === 'incident-drilldown-panel') return drilldownPanelPresent ? drilldownPanel : null;
+          if (id === 'drilldown-content') return drilldownContent;
+          if (id === 'drilldown-summary') return drilldownSummary;
+          if (id === 'incident-drilldown-title') return drilldownTitle;
           return null;
         },
         querySelector: sel => (sel === '.observatori-page-container' ? mainContainer : null),
@@ -1142,18 +1153,28 @@ function makeEl(extra = {}) {
       return origRender(...args);
     };
 
-    // Click investigation sub-tab via delegated click handler
-    const inspectAbort = new AbortController();
-    app._inspectAbort = inspectAbort;
-    app._lastIncidentInspect = { data: {}, lineCode: 'L1', stopName: 'Pl. Tereses' };
+    // Click investigation sub-tab via delegated click handler while an inspect request is in flight
+    const inspectPromise = app.openIncidentDrilldown('L1', 'Pl. Tereses', Date.parse('2026-10-02T16:23:00Z'), '2672');
+    assert.equal(inspectPending.length, 1, 'openIncidentDrilldown issues an inspect request via TransitRequest');
+    assert.equal(inspectPending[0].signal.aborted, false, 'inspect request is active before sub-tab switch');
+    assert.equal(drilldownPanel.style.display, 'block', 'drilldown panel opens while inspect request is loading');
+    const seqBeforeSwitch = app._inspectSeq;
     for (const fn of (mainListeners.get('click') || [])) {
       fn({ preventDefault() {}, target: { closest: sel => (sel === '[data-incident-tab]' ? tabInv : null) } });
     }
     assert.equal(fullRenderCalls, 0, 'in-place sub-tab switch does not call renderDelayIncidentsView');
     assert.equal(containerWrites, 0, 'in-place sub-tab switch preserves #journalism-incidents-container DOM');
     assert.ok(container.innerHTML.includes('id="edge-cases-table"'), 'edge-cases table remains untouched in container');
-    assert.equal(inspectAbort.signal.aborted, true, 'sub-tab switch aborts in-flight inspect request');
+    assert.equal(inspectPending[0].signal.aborted, true, 'sub-tab switch aborts in-flight inspect TransitRequest');
+    assert.ok(app._inspectSeq > seqBeforeSwitch, 'sub-tab switch advances _inspectSeq');
     assert.equal(app._lastIncidentInspect, null, 'sub-tab switch clears stale _lastIncidentInspect');
+    assert.equal(app._inspectTriggerEl, null, 'sub-tab switch clears _inspectTriggerEl');
+    assert.equal(inspectTrigger.focused, 0, 'sub-tab switch does not steal focus back to drilldown trigger');
+    assert.equal(drilldownPanel.style.display, 'none', 'sub-tab switch hides #incident-drilldown-panel');
+    inspectPending[0].resolve({ ok: true, json: async () => ({ found: true, episode: { verdict: 'sustained' } }) });
+    await inspectPromise;
+    assert.equal(app._lastIncidentInspect, null, 'late stale inspect resolution does not overwrite _lastIncidentInspect');
+    assert.equal(drilldownPanel.style.display, 'none', 'late stale inspect resolution does not unhide #incident-drilldown-panel');
     assert.equal(tabTop.classList.contains('active'), false);
     assert.equal(tabTop.getAttribute('aria-selected'), 'false');
     assert.equal(tabTop.getAttribute('tabindex'), '-1');

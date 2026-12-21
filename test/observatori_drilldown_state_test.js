@@ -1311,6 +1311,184 @@ function jsonRes(payload, { ok: isOk = true, status = 200, headers = {} } = {}) 
     ok('Monthly report (loadMonthlyReport, renderMonthlyReport, month picker, print) and clipboard exports (+ prompt fallback) verified');
   }
 
+  // =========================================================================
+  // 6. Active drilldown cancellation across Observatori transitions
+  // =========================================================================
+  {
+    const pendingInspect = [];
+    const env = createObservatoriEnv({
+      fetchImpl: (url, opts) => {
+        if (String(url).includes('/api/analytics/incidents/inspect')) {
+          return new Promise((resolve, reject) => {
+            pendingInspect.push({ url: String(url), signal: opts?.signal, resolve, reject });
+          });
+        }
+        return jsonRes({
+          success: true,
+          summary: { maxDelayMins: 18, maxCommercialDelayMins: 14, minDelayThreshold: 5 },
+          topIncidents: [],
+          investigationIncidents: [],
+          telemetryAnomalies: [],
+          incidentTrips: [],
+          edgeCases: []
+        });
+      }
+    });
+    const { app, register, documentObj } = env;
+
+    const incidentsContainer = register('journalism-incidents-container');
+    const tabPanel = register('incident-tab-panel');
+    const drilldownPanel = register('incident-drilldown-panel', { style: { display: 'none' } });
+    register('drilldown-content');
+    register('drilldown-summary');
+    register('incident-drilldown-title');
+
+    app.getLineColor = () => '#1976d2';
+    app.chipInk = () => '#ffffff';
+    app.initObservatoriTableScrolls = () => {};
+    app.syncToolbarUi = () => {};
+    app.loadJournalismReport = () => {};
+    app.currentTab = 'incidents';
+    app.currentView = 'incidents';
+    app._currentIncidentLine = 'all';
+    app._currentIncidentHours = 168;
+    app._currentIncidentMode = 'top';
+    app.lastIncidentData = {
+      summary: { maxDelayMins: 18, maxCommercialDelayMins: 14, minDelayThreshold: 5 },
+      topIncidents: [{ lineCode: 'L1', stopName: 'Stop Alpha', delayMins: 14, timestamp: Date.UTC(2026, 9, 15, 9, 0), vehicleId: '2601', isRealTime: true }],
+      investigationIncidents: [{ lineCode: 'L2', stopName: 'Stop Beta', delayMins: 28, timestamp: Date.UTC(2026, 9, 15, 9, 5), vehicleId: '2602', isRealTime: true }],
+      telemetryAnomalies: [],
+      incidentTrips: [],
+      edgeCases: []
+    };
+
+    const stalePayload = {
+      found: true,
+      episode: {
+        verdict: 'sustained',
+        distinctVehicles: ['2601'],
+        sampleCount: 3,
+        maxDelayMins: 14,
+        evidence: {},
+        run: { stops: [], trips: [], summary: {} }
+      }
+    };
+
+    // 6a. switchIncidentSubTab cancels in-flight drilldown without stealing focus
+    const trigger1 = makeEl('btn-inv-1', { isConnected: true });
+    documentObj.activeElement = trigger1;
+    const p1 = app.openIncidentDrilldown('L1', 'Stop Alpha', Date.UTC(2026, 9, 15, 9, 0), '2601');
+    assert.equal(pendingInspect.length, 1);
+    assert.equal(pendingInspect[0].signal.aborted, false);
+    assert.equal(drilldownPanel.style.display, 'block');
+    const seq1 = app._inspectSeq;
+
+    app.switchIncidentSubTab('investigation');
+    assert.equal(pendingInspect[0].signal.aborted, true, 'switchIncidentSubTab aborts in-flight inspect TransitRequest');
+    assert.ok(app._inspectSeq > seq1, 'switchIncidentSubTab increments _inspectSeq');
+    assert.equal(drilldownPanel.style.display, 'none', 'switchIncidentSubTab hides drilldown panel');
+    assert.equal(app._lastIncidentInspect, null, 'switchIncidentSubTab clears _lastIncidentInspect');
+    assert.equal(app._inspectTriggerEl, null, 'switchIncidentSubTab clears _inspectTriggerEl');
+    assert.equal(trigger1.focused, 0, 'switchIncidentSubTab does not restore focus to trigger');
+    assert.ok(tabPanel.innerHTML.includes('section-investigation-incidents'), 'switchIncidentSubTab renders new sub-tab content');
+
+    pendingInspect[0].resolve({ ok: true, json: async () => stalePayload });
+    await p1;
+    assert.equal(app._lastIncidentInspect, null, 'late stale response after switchIncidentSubTab is discarded');
+    assert.equal(drilldownPanel.style.display, 'none', 'late stale response after switchIncidentSubTab keeps panel hidden');
+
+    // 6b. switchIncidentSubTab cancels before early return when #incident-tab-panel is absent
+    env.elements.delete('incident-tab-panel');
+    const trigger1b = makeEl('btn-inv-1b', { isConnected: true });
+    documentObj.activeElement = trigger1b;
+    const p1b = app.openIncidentDrilldown('L1', 'Stop Alpha', Date.UTC(2026, 9, 15, 9, 0), '2601');
+    assert.equal(pendingInspect.length, 2);
+    const seq1b = app._inspectSeq;
+    app.switchIncidentSubTab('top');
+    assert.equal(pendingInspect[1].signal.aborted, true, 'switchIncidentSubTab fallback path aborts in-flight inspect request');
+    assert.ok(app._inspectSeq > seq1b, 'switchIncidentSubTab fallback path increments _inspectSeq');
+    assert.equal(drilldownPanel.style.display, 'none', 'switchIncidentSubTab fallback path hides drilldown panel');
+    assert.equal(trigger1b.focused, 0, 'switchIncidentSubTab fallback path does not steal focus');
+    pendingInspect[1].resolve({ ok: true, json: async () => stalePayload });
+    await p1b;
+    assert.equal(app._lastIncidentInspect, null, 'late stale response after fallback switch is discarded');
+    assert.equal(drilldownPanel.style.display, 'none', 'late stale response after fallback switch keeps panel hidden');
+    env.elements.set('incident-tab-panel', tabPanel);
+
+    // 6c. setView leaving incidents cancels in-flight drilldown without stealing focus
+    const trigger2 = makeEl('btn-inv-2', { isConnected: true });
+    documentObj.activeElement = trigger2;
+    const p2 = app.openIncidentDrilldown('L1', 'Stop Alpha', Date.UTC(2026, 9, 15, 9, 0), '2601');
+    assert.equal(pendingInspect.length, 3);
+    assert.equal(pendingInspect[2].signal.aborted, false);
+    const seq2 = app._inspectSeq;
+
+    app.setView('overview');
+    assert.equal(pendingInspect[2].signal.aborted, true, 'setView(overview) aborts in-flight inspect TransitRequest');
+    assert.ok(app._inspectSeq > seq2, 'setView(overview) increments _inspectSeq');
+    assert.equal(drilldownPanel.style.display, 'none', 'setView(overview) hides drilldown panel');
+    assert.equal(app._lastIncidentInspect, null, 'setView(overview) clears _lastIncidentInspect');
+    assert.equal(app._inspectTriggerEl, null, 'setView(overview) clears _inspectTriggerEl');
+    assert.equal(trigger2.focused, 0, 'setView(overview) does not restore focus to trigger');
+
+    pendingInspect[2].resolve({ ok: true, json: async () => stalePayload });
+    await p2;
+    assert.equal(app._lastIncidentInspect, null, 'late stale response after setView is discarded');
+    assert.equal(drilldownPanel.style.display, 'none', 'late stale response after setView keeps panel hidden');
+
+    // 6d. openDelayIncidentsView (filter/period reload, uncached and cached) cancels in-flight drilldown
+    app.currentTab = 'incidents';
+    app.currentView = 'incidents';
+    const trigger3 = makeEl('btn-inv-3', { isConnected: true });
+    documentObj.activeElement = trigger3;
+    const p3 = app.openIncidentDrilldown('L1', 'Stop Alpha', Date.UTC(2026, 9, 15, 9, 0), '2601');
+    assert.equal(pendingInspect.length, 4);
+    assert.equal(pendingInspect[3].signal.aborted, false);
+    const seq3 = app._inspectSeq;
+
+    await app.openDelayIncidentsView('L2', 24, 'top', 0, false);
+    assert.equal(pendingInspect[3].signal.aborted, true, 'openDelayIncidentsView aborts in-flight inspect TransitRequest');
+    assert.ok(app._inspectSeq > seq3, 'openDelayIncidentsView increments _inspectSeq');
+    assert.equal(drilldownPanel.style.display, 'none', 'openDelayIncidentsView hides drilldown panel');
+    assert.equal(app._lastIncidentInspect, null, 'openDelayIncidentsView clears _lastIncidentInspect');
+    assert.equal(trigger3.focused, 0, 'openDelayIncidentsView does not restore focus to trigger');
+    assert.ok(incidentsContainer.innerHTML.length > 0, 'openDelayIncidentsView renders reloaded incidents view');
+
+    pendingInspect[3].resolve({ ok: true, json: async () => stalePayload });
+    await p3;
+    assert.equal(app._lastIncidentInspect, null, 'late stale response after openDelayIncidentsView is discarded');
+    assert.equal(drilldownPanel.style.display, 'none', 'late stale response after openDelayIncidentsView keeps panel hidden');
+
+    // Cached openDelayIncidentsView reload also cancels in-flight drilldown
+    const trigger4 = makeEl('btn-inv-4', { isConnected: true });
+    documentObj.activeElement = trigger4;
+    const p4 = app.openIncidentDrilldown('L2', 'Stop Beta', Date.UTC(2026, 9, 15, 9, 5), '2602');
+    assert.equal(pendingInspect.length, 5);
+    const seq4 = app._inspectSeq;
+    await app.openDelayIncidentsView('L2', 24, 'top', 0, false);
+    assert.equal(pendingInspect[4].signal.aborted, true, 'cached openDelayIncidentsView aborts in-flight inspect TransitRequest');
+    assert.ok(app._inspectSeq > seq4, 'cached openDelayIncidentsView increments _inspectSeq');
+    assert.equal(drilldownPanel.style.display, 'none', 'cached openDelayIncidentsView hides drilldown panel');
+    assert.equal(trigger4.focused, 0, 'cached openDelayIncidentsView does not restore focus to trigger');
+    pendingInspect[4].resolve({ ok: true, json: async () => stalePayload });
+    await p4;
+    assert.equal(app._lastIncidentInspect, null, 'late stale response after cached reload is discarded');
+    assert.equal(drilldownPanel.style.display, 'none', 'late stale response after cached reload keeps panel hidden');
+
+    // 6e. Explicit closeIncidentDrilldown() keeps default restoreFocus: true
+    const trigger5 = makeEl('btn-inv-5', { isConnected: true });
+    documentObj.activeElement = trigger5;
+    const p5 = app.openIncidentDrilldown('L1', 'Stop Alpha', Date.UTC(2026, 9, 15, 9, 0), '2601');
+    assert.equal(pendingInspect.length, 6);
+    app.closeIncidentDrilldown();
+    assert.equal(pendingInspect[5].signal.aborted, true, 'explicit closeIncidentDrilldown aborts inspect request');
+    assert.equal(trigger5.focused, 1, 'explicit closeIncidentDrilldown restores focus to connected trigger');
+    pendingInspect[5].resolve({ ok: true, json: async () => stalePayload });
+    await p5;
+
+    ok('Active drilldown requests are cancelled across switchIncidentSubTab, setView, and openDelayIncidentsView');
+  }
+
   console.log('🎉 ALL OBSERVATORI DRILLDOWN STATE TESTS PASSED!');
 })().catch(err => {
   console.error('❌ Test failed:', err);

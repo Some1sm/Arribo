@@ -5,14 +5,15 @@
   'use strict';
 
   Object.assign(globalThis.ObservatoriApp.prototype, {
-    closeIncidentDrilldown() {
+    closeIncidentDrilldown({ restoreFocus = true } = {}) {
+      this._inspectSeq = (this._inspectSeq || 0) + 1;
       this._inspectReq?.cancel();
       this._lastIncidentInspect = null;
       const panel = document.getElementById('incident-drilldown-panel');
       if (panel) panel.style.display = 'none';
       const trigger = this._inspectTriggerEl;
       this._inspectTriggerEl = null;
-      if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
+      if (restoreFocus && trigger && trigger.isConnected && typeof trigger.focus === 'function') {
         trigger.focus();
       }
     },
