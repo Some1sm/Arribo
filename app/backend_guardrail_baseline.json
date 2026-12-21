@@ -32,7 +32,7 @@
     "app/siri.go": 1033,
     "app/tmb.go": 1061,
     "app/tracker.go": 1389,
-    "app/tracker_avisos.go": 1559,
+    "app/tracker_avisos.go": 1366,
     "app/tracker_line.go": 1582,
     "app/tracker_stops.go": 1470,
     "app/worker.go": 1037

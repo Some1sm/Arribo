@@ -9,11 +9,13 @@ package main
 // array, and the vehicle objects are shared *Obj values.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
 	"math"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"regexp"
@@ -21,7 +23,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"unicode/utf8"
+	"time"
 )
 
 type siriCacheEntry struct {
@@ -60,6 +62,12 @@ type SiriClient struct {
 	soap func(action, body string) (int, string, error)
 	// soapUA is like soap but also receives the User-Agent (fallback tests).
 	soapUA func(action, body, userAgent string) (int, string, error)
+	// soapTotalTimeout overrides siriCallTotalTimeout in tests when > 0.
+	soapTotalTimeout time.Duration
+	// endpointURL overrides "https://"+hostname+path in tests when non-empty.
+	endpointURL string
+	// httpClient overrides nodeRequestClient in tests when non-nil.
+	httpClient *http.Client
 }
 
 func newSiriClient(w *World) *SiriClient {
@@ -431,25 +439,6 @@ func assertSafeRef(v, name string) error {
 	return nil
 }
 
-// coalesce runs fn once per key while it is pending; joiners wait for the
-// same array. fn runs with the world locked and may await.
-func (c *SiriClient) coalesce(key string, fn func() *[]any) *[]any {
-	if f := c.inflight[key]; f != nil {
-		c.w.await(func() { <-f.done })
-		return f.val
-	}
-	f := &siriFlight{done: make(chan struct{})}
-	c.inflight[key] = f
-	defer func() {
-		if c.inflight[key] == f {
-			delete(c.inflight, key)
-		}
-		close(f.done)
-	}()
-	f.val = fn()
-	return f.val
-}
-
 func (c *SiriClient) staleVehicles(cached *siriCacheEntry) *[]any {
 	out := make([]any, 0, len(*cached.data))
 	for _, x := range *cached.data {
@@ -514,17 +503,15 @@ func (c *SiriClient) logTransport(call string, ref string, msg string) {
 	}
 }
 
-// soapRoundTrip runs callSoap with the world unlocked.
-func (c *SiriClient) soapRoundTrip(action, envelope string) (int, string, error) {
-	var status int
-	var body string
-	var err error
-	c.w.await(func() { status, body, err = c.callSoap(action, envelope) })
-	return status, body, err
-}
-
 // getLiveVehicles is the line's vehicle list (lineRef "" = all lines).
 func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
+	return c.getLiveVehiclesCtx(c.worldContext(), lineRef)
+}
+
+func (c *SiriClient) getLiveVehiclesCtx(ctx context.Context, lineRef string) (*[]any, error) {
+	if ctx == nil {
+		ctx = c.worldContext()
+	}
 	if err := assertSafeRef(lineRef, "lineRef"); err != nil {
 		return nil, err
 	}
@@ -535,7 +522,18 @@ func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
 		return cached.data, nil
 	}
 	if f := c.inflight[key]; f != nil {
-		c.w.await(func() { <-f.done })
+		c.w.await(func() {
+			select {
+			case <-f.done:
+			case <-ctx.Done():
+			}
+		})
+		if ctx.Err() != nil {
+			if cached != nil && float64(nowMs())-cached.ts < c.staleFallbackTtlMs {
+				return c.staleVehicles(cached), nil
+			}
+			return emptyArr(), nil
+		}
 		return f.val, nil
 	}
 	if c.isCircuitOpen() {
@@ -545,13 +543,21 @@ func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
 		return emptyArr(), nil
 	}
 	if c.rpc != nil {
-		return c.coalesce(key, func() *[]any {
+		return c.coalesceCtx(ctx, key, func() *[]any {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				if cached != nil && float64(nowMs())-cached.ts < c.staleFallbackTtlMs {
+					return c.staleVehicles(cached)
+				}
+				return emptyArr()
+			}
 			var res any
 			var err error
 			rpc := c.rpc
 			c.w.await(func() { res, err = rpc("getMataroLiveVehicles", O("lineRef", lineRef)) })
 			if err != nil {
-				c.recordFailure(err.Error())
+				if !errors.Is(err, context.Canceled) {
+					c.recordFailure(err.Error())
+				}
 			} else if arr, ok := res.([]any); ok {
 				c.recordSuccess("vehicles")
 				p := &arr
@@ -564,7 +570,7 @@ func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
 			return emptyArr()
 		}), nil
 	}
-	return c.coalesce(key, func() *[]any {
+	return c.coalesceCtx(ctx, key, func() *[]any {
 		ts := isoString(nowMs())
 		envelope := `<?xml version="1.0" encoding="utf-8"?>
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:tem="http://tempuri.org/" xmlns:siri="http://www.siri.org.uk/siri">
@@ -586,11 +592,13 @@ func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
     </tem:GetVehicleMonitoring>
   </soapenv:Body>
 </soapenv:Envelope>`
-		vehicles, err := c.parseVehicles(lineRef, ts, envelope)
+		vehicles, err := c.parseVehiclesCtx(ctx, lineRef, ts, envelope)
 		if err != nil {
-			c.noteError(err)
-			c.recordFailure(err.Error())
-			c.logTransport("GetVehicleMonitoring", lineRef, err.Error())
+			if !errors.Is(err, context.Canceled) {
+				c.noteError(err)
+				c.recordFailure(err.Error())
+				c.logTransport("GetVehicleMonitoring", lineRef, err.Error())
+			}
 			if cached != nil && float64(nowMs())-cached.ts < c.staleFallbackTtlMs {
 				return c.staleVehicles(cached)
 			}
@@ -604,7 +612,11 @@ func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
 }
 
 func (c *SiriClient) parseVehicles(lineRef, ts, envelope string) ([]any, error) {
-	status, body, err := c.soapRoundTrip("GetVehicleMonitoring", envelope)
+	return c.parseVehiclesCtx(c.worldContext(), lineRef, ts, envelope)
+}
+
+func (c *SiriClient) parseVehiclesCtx(ctx context.Context, lineRef, ts, envelope string) ([]any, error) {
+	status, body, err := c.soapRoundTripCtx(ctx, "GetVehicleMonitoring", envelope)
 	if err != nil {
 		return nil, err
 	}
@@ -746,6 +758,13 @@ func (c *SiriClient) getStopArrivals(stopID, lineRef string) ([]any, error) {
 }
 
 func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, direct bool) (*[]any, error) {
+	return c.getStopArrivalsOptCtx(c.worldContext(), stopID, lineRef, bypassCache, direct)
+}
+
+func (c *SiriClient) getStopArrivalsOptCtx(ctx context.Context, stopID, lineRef string, bypassCache, direct bool) (*[]any, error) {
+	if ctx == nil {
+		ctx = c.worldContext()
+	}
 	norm := c.normalizeStopId(stopID)
 	if err := assertSafeRef(norm, "stopId"); err != nil {
 		return nil, err
@@ -761,7 +780,18 @@ func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, dir
 	}
 	if !bypassCache {
 		if f := c.inflight[key]; f != nil {
-			c.w.await(func() { <-f.done })
+			c.w.await(func() {
+				select {
+				case <-f.done:
+				case <-ctx.Done():
+				}
+			})
+			if ctx.Err() != nil {
+				if cached != nil && float64(nowMs())-cached.ts < c.staleFallbackTtlMs {
+					return c.staleArrivals(cached), nil
+				}
+				return emptyArr(), nil
+			}
 			return f.val, nil
 		}
 	}
@@ -775,10 +805,16 @@ func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, dir
 		if bypassCache {
 			return fn()
 		}
-		return c.coalesce(key, fn)
+		return c.coalesceCtx(ctx, key, fn)
 	}
 	if !direct && c.rpc != nil {
 		return runOrCoalesce(func() *[]any {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				if cached != nil && float64(nowMs())-cached.ts < c.staleFallbackTtlMs {
+					return c.staleArrivals(cached)
+				}
+				return emptyArr()
+			}
 			var res any
 			var err error
 			rpc := c.rpc
@@ -786,8 +822,10 @@ func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, dir
 				res, err = rpc("getMataroStopArrivals", O("stopId", norm, "lineRef", lineRef, "bypassCache", bypassCache))
 			})
 			if err != nil {
-				c.noteError(err)
-				c.recordFailure(err.Error())
+				if !errors.Is(err, context.Canceled) {
+					c.noteError(err)
+					c.recordFailure(err.Error())
+				}
 			} else if arr, ok := res.([]any); ok {
 				c.recordSuccess("arrivals")
 				p := &arr
@@ -821,11 +859,13 @@ func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, dir
     </GetStopMonitoring>
   </soap:Body>
 </soap:Envelope>`
-		arrivals, err := c.parseArrivals(envelope)
+		arrivals, err := c.parseArrivalsCtx(ctx, envelope)
 		if err != nil {
-			c.noteError(err)
-			c.recordFailure(err.Error())
-			c.logTransport("GetStopMonitoring", stopID, err.Error())
+			if !errors.Is(err, context.Canceled) {
+				c.noteError(err)
+				c.recordFailure(err.Error())
+				c.logTransport("GetStopMonitoring", stopID, err.Error())
+			}
 			if cached != nil && float64(nowMs())-cached.ts < c.staleFallbackTtlMs {
 				return c.staleArrivals(cached)
 			}
@@ -839,7 +879,11 @@ func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, dir
 }
 
 func (c *SiriClient) parseArrivals(envelope string) ([]any, error) {
-	status, body, err := c.soapRoundTrip("GetStopMonitoring", envelope)
+	return c.parseArrivalsCtx(c.worldContext(), envelope)
+}
+
+func (c *SiriClient) parseArrivalsCtx(ctx context.Context, envelope string) ([]any, error) {
+	status, body, err := c.soapRoundTripCtx(ctx, "GetStopMonitoring", envelope)
 	if err != nil {
 		return nil, err
 	}
@@ -970,64 +1014,4 @@ func (c *SiriClient) parseArrivals(envelope string) ([]any, error) {
 		out[i] = a.obj
 	}
 	return out, nil
-}
-
-// nodeUTF8 decodes bytes like Buffer#toString('utf8') (WHATWG: one U+FFFD
-// per maximal invalid subsequence).
-func nodeUTF8(b []byte) string {
-	if utf8.Valid(b) {
-		return string(b)
-	}
-	var sb strings.Builder
-	sb.Grow(len(b) + 8)
-	needed, seen := 0, 0
-	cp := rune(0)
-	lower, upper := byte(0x80), byte(0xBF)
-	for i := 0; i < len(b); {
-		c := b[i]
-		if needed == 0 {
-			switch {
-			case c <= 0x7F:
-				sb.WriteByte(c)
-			case c >= 0xC2 && c <= 0xDF:
-				needed, cp = 1, rune(c&0x1F)
-			case c >= 0xE0 && c <= 0xEF:
-				if c == 0xE0 {
-					lower = 0xA0
-				} else if c == 0xED {
-					upper = 0x9F
-				}
-				needed, cp = 2, rune(c&0xF)
-			case c >= 0xF0 && c <= 0xF4:
-				if c == 0xF0 {
-					lower = 0x90
-				} else if c == 0xF4 {
-					upper = 0x8F
-				}
-				needed, cp = 3, rune(c&0x7)
-			default:
-				sb.WriteRune(utf8.RuneError)
-			}
-			i++
-			continue
-		}
-		if c < lower || c > upper {
-			needed, seen, cp = 0, 0, 0
-			lower, upper = 0x80, 0xBF
-			sb.WriteRune(utf8.RuneError)
-			continue // reprocess this byte
-		}
-		lower, upper = 0x80, 0xBF
-		cp = cp<<6 | rune(c&0x3F)
-		seen++
-		i++
-		if seen == needed {
-			sb.WriteRune(cp)
-			needed, seen, cp = 0, 0, 0
-		}
-	}
-	if needed != 0 {
-		sb.WriteRune(utf8.RuneError)
-	}
-	return sb.String()
 }

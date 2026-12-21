@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"math"
 	"os"
@@ -51,12 +52,14 @@ type IngestionDaemon struct {
 	isRunning bool
 	stopping  atomic.Bool
 
-	openVisits     *JSMap // vehId -> *openVisit
-	lastObservedAt *JSMap // vehId -> float64 (last processed observedAt across visit flushes)
-	stopCh         chan struct{}
-	timersMu       sync.Mutex
-	wg             sync.WaitGroup
-	stopTimeout    time.Duration
+	openVisits      *JSMap // vehId -> *openVisit
+	lastObservedAt  *JSMap // vehId -> float64 (last processed observedAt across visit flushes)
+	stopCh          chan struct{}
+	lifecycleCtx    context.Context
+	lifecycleCancel context.CancelFunc
+	timersMu        sync.Mutex
+	wg              sync.WaitGroup
+	stopTimeout     time.Duration
 
 	ipc                func(typ string, payload any)
 	lastFleetEmit      float64
@@ -87,16 +90,23 @@ type IngestionDaemon struct {
 }
 
 func newIngestionDaemon(w *World, db *HistoryDB, reports *ReportCache) *IngestionDaemon {
-	return &IngestionDaemon{
+	lifecycleCtx, lifecycleCancel := context.WithCancel(context.Background())
+	d := &IngestionDaemon{
 		w:                w,
 		db:               db,
 		reports:          reports,
 		openVisits:       newJSMap(),
 		lastObservedAt:   newJSMap(),
+		lifecycleCtx:     lifecycleCtx,
+		lifecycleCancel:  lifecycleCancel,
 		lastWarnAt:       map[string]float64{},
 		gpsGaps:          newGpsGapDetector(),
 		noticesUpdatedAt: Undefined,
 	}
+	if w != nil {
+		w.setContextProvider(d.lifecycleContext)
+	}
+	return d
 }
 
 func (d *IngestionDaemon) nowMsF() float64 {
@@ -263,6 +273,10 @@ func (d *IngestionDaemon) start() {
 	}
 	d.stopping.Store(false)
 	d.isRunning = true
+	if d.lifecycleCancel != nil {
+		d.lifecycleCancel()
+	}
+	d.lifecycleCtx, d.lifecycleCancel = context.WithCancel(context.Background())
 	if d.stopCh != nil {
 		close(d.stopCh)
 	}
@@ -296,6 +310,10 @@ func (d *IngestionDaemon) cancelTimers() {
 	d.timersMu.Lock()
 	d.stopping.Store(true)
 	d.isRunning = false
+	if d.lifecycleCancel != nil {
+		d.lifecycleCancel()
+		d.lifecycleCancel = nil
+	}
 	if d.stopCh != nil {
 		close(d.stopCh)
 		d.stopCh = nil
@@ -528,7 +546,7 @@ func (d *IngestionDaemon) pollLine(lID string) {
 			log.Printf("[IngestionDaemon] line %s poll error: %v", lID, r)
 		}
 	}()
-	summary := d.w.tracker.getFleetSummary(lID, "both", nil)
+	summary := d.w.tracker.getFleetSummaryCtx(d.lifecycleContext(), lID, "both", nil)
 	if d.stopping.Load() {
 		return
 	}
@@ -853,7 +871,11 @@ func canaryStopID() string {
 func (d *IngestionDaemon) pollCanary() {
 	checkedAt := float64(nowMs())
 	s := d.w.siri
-	_, err := s.getStopArrivalsOpt(canaryStopID(), "", true, true)
+	ctx := d.lifecycleContext()
+	_, err := s.getStopArrivalsOptCtx(ctx, canaryStopID(), "", true, true)
+	if d.stopping.Load() || errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+		return
+	}
 	if err == nil {
 		if truthy(s.lastError) {
 			d.upstreamCanary = O("ok", false, "error", s.lastError, "checkedAt", checkedAt)
@@ -918,8 +940,9 @@ func (d *IngestionDaemon) checkFleetAnomaly(now float64) *Obj {
 }
 
 func (d *IngestionDaemon) pollDisruptions() {
-	disruptions := d.w.tracker.getDisruptions(Undefined)
-	if d.stopping.Load() {
+	ctx := d.lifecycleContext()
+	disruptions := d.w.tracker.getDisruptionsCtx(ctx, Undefined)
+	if d.stopping.Load() || errors.Is(ctx.Err(), context.Canceled) {
 		return
 	}
 	d.noticesUpdatedAt = float64(nowMs())
@@ -935,44 +958,6 @@ func (d *IngestionDaemon) pollDisruptions() {
 func (d *IngestionDaemon) generateJournalismReport() {
 	all := d.w.tracker.getLines()
 	d.reports.generateAllReports(all)
-}
-
-func (d *IngestionDaemon) driftContext(parent context.Context) (context.Context, context.CancelFunc) {
-	if parent == nil {
-		parent = context.Background()
-	}
-	timeout := d.driftTimeout
-	if timeout <= 0 {
-		timeout = driftCheckTotalTimeout
-	}
-	ctx, cancel := context.WithTimeout(parent, timeout)
-
-	d.timersMu.Lock()
-	stopping := d.stopping.Load()
-	stop := d.stopCh
-	d.timersMu.Unlock()
-
-	if stopping {
-		cancel()
-		return ctx, cancel
-	}
-	if stop == nil {
-		return ctx, cancel
-	}
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		select {
-		case <-stop:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
-	return ctx, func() {
-		cancel()
-		<-done
-	}
 }
 
 func (d *IngestionDaemon) checkScheduleDriftSchedule(now float64) {

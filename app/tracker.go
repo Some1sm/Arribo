@@ -10,6 +10,7 @@ package main
 // (World.await) wherever the source awaits real I/O.
 
 import (
+	"context"
 	"log"
 	"math"
 	"os"
@@ -39,10 +40,12 @@ type World struct {
 	mu   sync.Mutex
 	// handoffs holds, innermost last, the spawners waiting for their async
 	// function to reach its first await (guarded by mu itself).
-	handoffs []chan struct{}
-	tracker  *MataroTracker
-	siri     *SiriClient
-	fr       *FlightRecorder
+	handoffs    []chan struct{}
+	ctxMu       sync.RWMutex
+	ctxProvider func() context.Context
+	tracker     *MataroTracker
+	siri        *SiriClient
+	fr          *FlightRecorder
 }
 
 // release ends the running synchronous stretch. As on Node's event loop, a
@@ -1240,27 +1243,7 @@ func (t *MataroTracker) getBucketedLineCache(
 // lookups, stop cancellation annotation, or static route envelope assembly.
 // Returned *fleetSummaryResult and its nested values are read-only.
 func (t *MataroTracker) getFleetSummary(lineID any, direction any, opts *Obj) *fleetSummaryResult {
-	v := t.getBucketedLineCache(
-		&t.fleetSummaryCache,
-		&t.fleetSummaryInflight,
-		lineID,
-		direction,
-		opts,
-		func(lineID any, direction any, opts *Obj) any {
-			if r := t.computeFleetSummary(lineID, direction, opts); r != nil {
-				return r
-			}
-			return nil
-		},
-		func(lID string, dirKey string) any {
-			if r := t.computeFleetSummary(lID, dirKey, nil); r != nil {
-				return r
-			}
-			return nil
-		},
-	)
-	s, _ := v.(*fleetSummaryResult)
-	return s
+	return t.getFleetSummaryCtx(t.w.context(), lineID, direction, opts)
 }
 
 // getLineDetails serves the computed line view, cached in 5-second buckets per

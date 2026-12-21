@@ -4,6 +4,7 @@ package main
 // live and dead-reckoned buses, nearest-segment progress and timetable ghosts.
 
 import (
+	"context"
 	"math"
 	"sort"
 	"strings"
@@ -264,10 +265,9 @@ func (t *MataroTracker) mataroFlightRecorderVehicles(lID string) []any {
 	return mataro
 }
 
-// computeFleetSummary computes activeBuses and fleetStatus for a Mataró line
-// without disruption lookups, stop cancellation annotation, or static route
-// envelope assembly. nil means the source would have rejected (unparseable date).
-func (t *MataroTracker) computeFleetSummary(lineID any, direction any, opts *Obj) *fleetSummaryResult {
+// computeFleetSummaryCtx computes activeBuses and fleetStatus for a Mataró line
+// without disruptions, cancellations, or route assembly (nil on bad date).
+func (t *MataroTracker) computeFleetSummaryCtx(ctx context.Context, lineID any, direction any, opts *Obj) *fleetSummaryResult {
 	setup, ok := t.resolveLineSetup(lineID, direction, opts)
 	if !ok {
 		return nil
@@ -276,7 +276,7 @@ func (t *MataroTracker) computeFleetSummary(lineID any, direction any, opts *Obj
 
 	live := []any{}
 	if !truthy(setup.opts.Get("skipSiri")) {
-		if v, err := t.w.siri.getLiveVehicles(lID); err == nil && v != nil {
+		if v, err := t.w.siri.getLiveVehiclesCtx(ctx, lID); err == nil && v != nil {
 			live = *v
 		}
 	}
