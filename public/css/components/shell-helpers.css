@@ -116,6 +116,17 @@
   overflow-y: auto;
 }
 
+.stop-modal .stop-modal-departures-list {
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+@media (max-height: 560px) {
+  .stop-modal .stop-modal-arrivals-wrap {
+    flex-shrink: 0;
+  }
+}
+
 .modal-actions-footer-bar {
   display: flex;
   align-items: center;

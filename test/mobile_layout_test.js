@@ -148,6 +148,17 @@ console.log('🧪 Testing phone-width layout rules...');
   assert.ok(/flex:\s*1 1 auto/.test(depList) && /min-height:\s*120px/.test(depList), '.stop-modal-departures-list shrinks with 120px minimum height');
   assert.ok(/max-height:\s*280px/.test(depList) && /overflow-y:\s*auto/.test(depList), '.stop-modal-departures-list retains max-height: 280px and internal scrolling');
 
+  const scopedModalDepList = rule(css, '.stop-modal .stop-modal-departures-list') || '';
+  assert.ok(/max-height:\s*280px/.test(scopedModalDepList) && /overflow-y:\s*auto/.test(scopedModalDepList), '.stop-modal .stop-modal-departures-list enforces max-height: 280px and internal scrolling above .departures-list');
+
+  const stripCssComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '');
+  const lineMobileCss = stripCssComments(fl.read('public/css/screens/line-mobile.css').replace(/\r\n/g, '\n'));
+  const lineDesktopCss = stripCssComments(fl.read('public/css/screens/line-desktop.css').replace(/\r\n/g, '\n'));
+  assert.ok(/body\.is-active-line-view\.is-mobile-line-view\s+\.departures-card\s+\.departures-list\s*\{/.test(lineMobileCss), 'line-mobile.css scopes .departures-list under .departures-card');
+  assert.ok(!/body\.is-active-line-view(?:\.is-mobile-line-view)?\s+\.departures-list\b/.test(lineMobileCss), 'line-mobile.css never matches bare .departures-list');
+  assert.ok(/body\.is-active-line-view\s+\.departures-card\s+\.departures-list\s*\{/.test(lineDesktopCss), 'line-desktop.css scopes .departures-list under .departures-card');
+  assert.ok(!/body\.is-active-line-view\s+\.departures-list\b/.test(lineDesktopCss), 'line-desktop.css never matches bare .departures-list');
+
   const mobile = mediaBlock('(max-width: 640px)');
   const mobilePrev = rule(mobile, '#modal-prev-stop-btn') || '';
   const mobileRight = rule(mobile, '.stop-modal-nav-right') || '';
