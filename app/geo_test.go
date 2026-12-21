@@ -644,3 +644,57 @@ func TestRankBusesRatioTieBreak(t *testing.T) {
 		t.Errorf("tie-break order = (%s, %s), want (2001, 2002)", b0.Str("vehicleId"), b1.Str("vehicleId"))
 	}
 }
+
+func TestRankBusesVehicleIDTieBreak(t *testing.T) {
+	// 1) Tied "normal" buses (same gaps=3, same visits=100, same ratio=1.0) inserted out of order.
+	var normalGaps []GapRow
+	for _, veh := range []string{"2020", "2010", "2015"} {
+		for i := 0; i < 3; i++ {
+			normalGaps = append(normalGaps, GapRow{VehicleID: veh, LineCode: "L1", GapSec: 120})
+		}
+	}
+	normalVisits := []VisitRow{
+		{VehicleID: "2020", LineCode: "L1", N: 100},
+		{VehicleID: "2010", LineCode: "L1", N: 100},
+		{VehicleID: "2015", LineCode: "L1", N: 100},
+	}
+	resNormal := rankBuses(normalGaps, normalVisits)
+	gotNormal := resNormal.Arr("buses")
+	wantNormal := []string{"2010", "2015", "2020"}
+	if len(gotNormal) != len(wantNormal) {
+		t.Fatalf("len(normal buses) = %d, want %d", len(gotNormal), len(wantNormal))
+	}
+	for i, w := range wantNormal {
+		b := gotNormal[i].(*Obj)
+		if b.Str("verdict") != "normal" || b.Str("vehicleId") != w {
+			t.Errorf("normal[%d] = (%s, %s), want (normal, %s)", i, b.Str("verdict"), b.Str("vehicleId"), w)
+		}
+	}
+
+	// 2) Tied "suspect" buses (same ratio) inserted in descending vehicleId order.
+	var suspectGaps []GapRow
+	for _, veh := range []string{"2009", "2001", "2005"} {
+		for i := 0; i < 10; i++ {
+			suspectGaps = append(suspectGaps, GapRow{VehicleID: veh, LineCode: "L1", GapSec: 120})
+		}
+	}
+	suspectVisits := []VisitRow{
+		{VehicleID: "2009", LineCode: "L1", N: 10},
+		{VehicleID: "2001", LineCode: "L1", N: 10},
+		{VehicleID: "2005", LineCode: "L1", N: 10},
+		// Large clean fleet to push lineRate down so 2001/2005/2009 are all "suspect".
+		{VehicleID: "2900", LineCode: "L1", N: 1000},
+	}
+	resSuspect := rankBuses(suspectGaps, suspectVisits)
+	gotSuspect := resSuspect.Arr("buses")
+	wantSuspect := []string{"2001", "2005", "2009"}
+	if len(gotSuspect) != len(wantSuspect) {
+		t.Fatalf("len(suspect buses) = %d, want %d", len(gotSuspect), len(wantSuspect))
+	}
+	for i, w := range wantSuspect {
+		b := gotSuspect[i].(*Obj)
+		if b.Str("verdict") != "suspect" || b.Str("vehicleId") != w {
+			t.Errorf("suspect[%d] = (%s, %s), want (suspect, %s)", i, b.Str("verdict"), b.Str("vehicleId"), w)
+		}
+	}
+}

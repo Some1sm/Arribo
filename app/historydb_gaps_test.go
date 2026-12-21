@@ -453,3 +453,130 @@ func TestGetLineDelayStatsDefaultsAndFallbacks(t *testing.T) {
 		}
 	})
 }
+
+func TestGetGpsGapHotspotsDeterministicTieBreakers(t *testing.T) {
+	h := openGapsTestDB(t)
+	now := float64(time.Date(2026, 11, 10, 14, 0, 0, 0, madrid).UnixMilli())
+	tiedTs := now - 2*3600*1000
+
+	// 1) Single hotspot with 14 rows at the exact same lost_ts and tied stop names
+	// ("Stop Zeta" inserted before "Stop Alpha", 7 rows each).
+	var clusterIDs []float64
+	for i := 0; i < 14; i++ {
+		stop := "Stop Zeta"
+		if i >= 7 {
+			stop = "Stop Alpha"
+		}
+		id := insertGapRowEx(t, h, "2675", "L1", stop, tiedTs, 150, 41.5400, 2.4400, 0, 0, "mataro")
+		clusterIDs = append(clusterIDs, id)
+	}
+
+	// 2) 85 spatially separated cells (>500m apart) all tied on count=1, vehicles=1, lastTs=tiedTs,
+	// inserted in descending lat order so the lat ASC tie-breaker must reorder before truncating to 80.
+	for i := 84; i >= 0; i-- {
+		lat := 41.6000 + float64(i)*0.01
+		lon := 2.4000
+		insertGapRowEx(t, h, "2676", "L1", "Stop Cell", tiedTs, 120, lat, lon, 0, 0, "mataro")
+	}
+
+	res1 := h.getGpsGapHotspots(gapOpts{days: 7.0, lineCode: "L1", now: now})
+	res2 := h.getGpsGapHotspots(gapOpts{days: 7.0, lineCode: "L1", now: now})
+	if string(toJSON(res1)) != string(toJSON(res2)) {
+		t.Fatalf("getGpsGapHotspots not byte-identical across repeated runs")
+	}
+
+	cells := listOf(res1.Get("cells"))
+	if len(cells) != 80 {
+		t.Fatalf("len(cells) = %d, want 80", len(cells))
+	}
+
+	// Cell 0 is the 14-gap cluster.
+	c0 := asObj(cells[0])
+	if c0.Str("stopName") != "Stop Alpha" {
+		t.Errorf("mode tie-breaker stopName = %q, want %q", c0.Str("stopName"), "Stop Alpha")
+	}
+	gotGapIDs := listOf(c0.Get("gapIds"))
+	if len(gotGapIDs) != 12 {
+		t.Fatalf("len(gapIds) = %d, want 12", len(gotGapIDs))
+	}
+	// byTs tie-breaker must select the top 12 IDs in id DESC order.
+	for i := 0; i < 12; i++ {
+		wantID := clusterIDs[len(clusterIDs)-1-i]
+		if jsNumber(gotGapIDs[i]) != wantID {
+			t.Errorf("gapIds[%d] = %v, want %v (id DESC)", i, gotGapIDs[i], wantID)
+		}
+	}
+
+	// Remaining 79 cells (indices 1..79) must be sorted by lat ASC (41.60, 41.61, ...).
+	for i := 1; i < len(cells); i++ {
+		prevLat := asObj(cells[i-1]).Num("lat")
+		curLat := asObj(cells[i]).Num("lat")
+		if i > 1 && curLat <= prevLat {
+			t.Errorf("cells[%d].lat=%v not strictly greater than cells[%d].lat=%v", i, curLat, i-1, prevLat)
+		}
+	}
+	if got := asObj(cells[1]).Num("lat"); math.Abs(got-41.60) > 1e-5 {
+		t.Errorf("cells[1].lat = %v, want 41.60", got)
+	}
+}
+
+func TestGetGpsGapPassesAndByIdsDeterminism(t *testing.T) {
+	h := openGapsTestDB(t)
+	now := float64(time.Date(2026, 11, 10, 14, 0, 0, 0, madrid).UnixMilli())
+
+	// Seed gaps with distinct stops and buses tied on lost=1, gpsPasses=1 (inserted out of vehicleId order).
+	g1 := insertGapRow(t, h, "2682", "L1", "Stop Zeta", now-4*3600*1000, "mataro")
+	g2 := insertGapRow(t, h, "2670", "L1", "Stop Alpha", now-3*3600*1000, "mataro")
+	g3 := insertGapRow(t, h, "2675", "L1", "Stop Zeta", now-2*3600*1000, "mataro")
+
+	// Verify getGpsGapsByIdsE returns rows in deterministic id ASC order regardless of input slice order.
+	byIdsA, err := h.getGpsGapsByIdsE([]any{g3, g1, g2})
+	if err != nil {
+		t.Fatalf("getGpsGapsByIdsE: %v", err)
+	}
+	byIdsB, err := h.getGpsGapsByIdsE([]any{g1, g2, g3})
+	if err != nil {
+		t.Fatalf("getGpsGapsByIdsE: %v", err)
+	}
+	if len(byIdsA) != 3 || len(byIdsB) != 3 {
+		t.Fatalf("expected 3 rows, got %d / %d", len(byIdsA), len(byIdsB))
+	}
+	wantIDs := []float64{g1, g2, g3}
+	for i, w := range wantIDs {
+		if byIdsA[i].Num("id") != w || byIdsB[i].Num("id") != w {
+			t.Errorf("byIds[%d] = (%v, %v), want %v (id ASC)", i, byIdsA[i].Num("id"), byIdsB[i].Num("id"), w)
+		}
+	}
+
+	// Clean passes (outside gap margin windows) so 2682, 2670, 2675 each have lost=1, gpsPasses=1,
+	// and clean-only buses 2692, 2685 each have lost=0, gpsPasses=2.
+	for _, veh := range []string{"2682", "2670", "2675"} {
+		insertGapVisitRow(t, h, veh, "L1", "Stop Zeta", now-8*3600*1000, now-8*3600*1000+1000, "mataro")
+	}
+	for _, veh := range []string{"2692", "2685"} {
+		insertGapVisitRow(t, h, veh, "L1", "Stop Alpha", now-7*3600*1000, now-7*3600*1000+1000, "mataro")
+		insertGapVisitRow(t, h, veh, "L1", "Stop Zeta", now-6*3600*1000, now-6*3600*1000+1000, "mataro")
+	}
+
+	res1 := h.getGpsGapPasses([]any{g3, g2, g1}, 7.0, now)
+	res2 := h.getGpsGapPasses([]any{g1, g2, g3}, 7.0, now)
+	if string(toJSON(res1)) != string(toJSON(res2)) {
+		t.Fatalf("getGpsGapPasses not byte-identical across different ID input orders:\n%s\nvs\n%s", toJSON(res1), toJSON(res2))
+	}
+
+	stops := listOf(res1.Get("stops"))
+	if len(stops) != 2 || stops[0] != "Stop Zeta" || stops[1] != "Stop Alpha" {
+		t.Fatalf("stops = %v, want [Stop Zeta Stop Alpha]", stops)
+	}
+
+	buses := listOf(res1.Get("buses"))
+	wantVehs := []string{"2670", "2675", "2682", "2685", "2692"}
+	if len(buses) != len(wantVehs) {
+		t.Fatalf("len(buses) = %d, want %d", len(buses), len(wantVehs))
+	}
+	for i, want := range wantVehs {
+		if got := asObj(buses[i]).Str("vehicleId"); got != want {
+			t.Errorf("buses[%d].vehicleId = %q, want %q", i, got, want)
+		}
+	}
+}

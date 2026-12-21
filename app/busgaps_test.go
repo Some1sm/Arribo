@@ -505,3 +505,64 @@ func TestClassifyAmbVehicleAgency(t *testing.T) {
 		})
 	}
 }
+
+func TestBusGapStoreHotspotsDeterministicTieBreakers(t *testing.T) {
+	st := newBusGapStore(filepath.Join(t.TempDir(), "tied_hotspots.json"))
+	now := float64(time.Date(2026, 11, 25, 18, 0, 0, 0, madrid).UnixMilli())
+	tiedTs := now - 3600*1000
+
+	// Seed 85 spatially separated records tied on count=1, vehicles=1, lastTs=tiedTs
+	// in descending lat order so hotspotCellLess must reorder before slicing to 80.
+	for i := 84; i >= 0; i-- {
+		lat := 41.4000 + float64(i)*0.01
+		st.recs = append(st.recs, busGapRecord{
+			ID:          int64(85 - i),
+			AgencyID:    movAgencyID,
+			SignalMode:  "gps",
+			VehicleID:   "1102",
+			LineCode:    "C-10",
+			LostTs:      tiedTs,
+			GapSec:      180,
+			LostLat:     lat,
+			LostLon:     2.2000,
+			RegainedLat: lat + 0.001,
+			RegainedLon: 2.201,
+			StopName:    "Stop Tied",
+		})
+	}
+
+	res1 := st.hotspots(movAgencyID, "gps", "", "", 7, now)
+	res2 := st.hotspots(movAgencyID, "gps", "", "", 7, now)
+	if string(toJSON(res1)) != string(toJSON(res2)) {
+		t.Fatalf("busGapStore.hotspots not byte-identical across repeated runs")
+	}
+
+	cells := res1.Arr("cells")
+	if len(cells) != busGapMaxCells {
+		t.Fatalf("len(cells) = %d, want %d", len(cells), busGapMaxCells)
+	}
+	for i := 1; i < len(cells); i++ {
+		prev := cells[i-1].(*Obj).Num("lat")
+		cur := cells[i].(*Obj).Num("lat")
+		if cur <= prev {
+			t.Fatalf("cells[%d].lat=%v not > cells[%d].lat=%v", i, cur, i-1, prev)
+		}
+	}
+
+	// Verify full tie-breaker cascade in hotspotCellLess (lat, lon, stopName, firstGapID).
+	base := func(lat, lon float64, stop string, gapID float64) *Obj {
+		return O("count", 2.0, "vehicles", 2.0, "lastTs", tiedTs, "lat", lat, "lon", lon, "stopName", stop, "gapIds", []any{gapID})
+	}
+	if !hotspotCellLess(base(41.4, 2.2, "B", 1), base(41.5, 2.1, "A", 9)) {
+		t.Error("expected lat ASC tie-breaker")
+	}
+	if !hotspotCellLess(base(41.4, 2.1, "B", 1), base(41.4, 2.2, "A", 9)) {
+		t.Error("expected lon ASC tie-breaker")
+	}
+	if !hotspotCellLess(base(41.4, 2.2, "Alpha", 1), base(41.4, 2.2, "Beta", 9)) {
+		t.Error("expected stopName ASC tie-breaker")
+	}
+	if !hotspotCellLess(base(41.4, 2.2, "Alpha", 9), base(41.4, 2.2, "Alpha", 1)) {
+		t.Error("expected firstGapID DESC tie-breaker")
+	}
+}

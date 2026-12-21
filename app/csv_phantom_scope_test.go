@@ -814,3 +814,85 @@ func BenchmarkCsvExportMultiPageFiltered(b *testing.B) {
 		b.ReportMetric(float64(sqlOps.Load())/float64(b.N), "sql_ops/op")
 	})
 }
+
+func TestCsvExportTiedTimestampPaginationDeterminism(t *testing.T) {
+	ensureIncidentTestSchedules(t)
+	h := newTestHistoryDB(t)
+
+	stops0 := l1Stops(t, "0")
+	if len(stops0) < 2 {
+		t.Fatalf("need >=2 dir0 stops on L1, got %d", len(stops0))
+	}
+
+	// Seed 10 rows in both delay_logs and stop_visits sharing the exact same timestamp.
+	tiedTs := testDayBaseMs(1, 12)
+	const totalRows = 10
+	for i := 1; i <= totalRows; i++ {
+		veh := fmt.Sprintf("26%02d", i)
+		insertDelayRow(t, h, tiedTs, veh, "1", "L1", "0", stops0[1], 2)
+		insertStopVisitRow(t, h, "mataro", tiedTs, veh, "L1", "0", stops0[1], 2)
+	}
+
+	collectPages := func(name string, export func(page float64) *Obj) []string {
+		t.Helper()
+		var all []string
+		for page := 1; page <= 4; page++ {
+			res := export(float64(page))
+			if !res.IsUndef("error") {
+				t.Fatalf("%s page %d error: %v", name, page, res.Get("error"))
+			}
+			lines := strings.Split(strings.TrimRight(res.Str("csv"), "\n"), "\n")
+			if len(lines) < 2 {
+				t.Fatalf("%s page %d expected data rows, got %q", name, page, res.Str("csv"))
+			}
+			all = append(all, lines[1:]...)
+		}
+		if len(all) != totalRows {
+			t.Fatalf("%s collected %d rows across pages, want %d", name, len(all), totalRows)
+		}
+		seen := map[string]bool{}
+		for idx, row := range all {
+			if seen[row] {
+				t.Fatalf("%s duplicate row across pages: %s", name, row)
+			}
+			seen[row] = true
+			// Rows share tiedTs, so id DESC must emit 2610 down to 2601.
+			wantVeh := fmt.Sprintf(`"26%02d"`, totalRows-idx)
+			if !strings.Contains(row, wantVeh) {
+				t.Errorf("%s row[%d] = %s, want vehicle %s (id DESC)", name, idx, row, wantVeh)
+			}
+		}
+		return all
+	}
+
+	var queries []string
+	h.queryHook = func(q string) { queries = append(queries, q) }
+	defer func() { h.queryHook = nil }()
+
+	dlFirst := collectPages("delay_logs(filtered)", func(p float64) *Obj { return h.exportDelayLogsCsv(168.0, p, 3.0) })
+	dlSecond := collectPages("delay_logs(filtered-repeat)", func(p float64) *Obj { return h.exportDelayLogsCsv(168.0, p, 3.0) })
+	if strings.Join(dlFirst, "\n") != strings.Join(dlSecond, "\n") {
+		t.Fatalf("delay_logs pagination not reproducible across repeats")
+	}
+	collectPages("delay_logs(raw)", func(p float64) *Obj { return h.exportDelayLogsCsv(168.0, p, 3.0, true) })
+
+	svFirst := collectPages("stop_visits(filtered)", func(p float64) *Obj { return h.exportStopVisitsCsv(168.0, p, 3.0) })
+	svSecond := collectPages("stop_visits(filtered-repeat)", func(p float64) *Obj { return h.exportStopVisitsCsv(168.0, p, 3.0) })
+	if strings.Join(svFirst, "\n") != strings.Join(svSecond, "\n") {
+		t.Fatalf("stop_visits pagination not reproducible across repeats")
+	}
+	collectPages("stop_visits(raw)", func(p float64) *Obj { return h.exportStopVisitsCsv(168.0, p, 3.0, true) })
+
+	sawDelayOrder, sawVisitOrder := false, false
+	for _, q := range queries {
+		if strings.Contains(q, "ORDER BY timestamp DESC, id DESC") {
+			sawDelayOrder = true
+		}
+		if strings.Contains(q, "ORDER BY last_ts DESC, id DESC") {
+			sawVisitOrder = true
+		}
+	}
+	if !sawDelayOrder || !sawVisitOrder {
+		t.Errorf("expected SQL id DESC tie-breakers in exportCsvTable (delay=%v, visit=%v)", sawDelayOrder, sawVisitOrder)
+	}
+}

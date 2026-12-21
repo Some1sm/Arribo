@@ -538,7 +538,7 @@ func (h *HistoryDB) exportCsvTable(spec csvExportSpec, hoursBack, page, pageSize
           `+spec.selectCols+`
         FROM `+spec.table+`
         WHERE `+whereBounds+` AND `+validDelaySQL+spec.scopeSQL+serviceSQL+`
-        ORDER BY `+spec.tsCol+` DESC
+        ORDER BY `+spec.tsCol+` DESC, id DESC
         LIMIT ? OFFSET ?
       `, queryArgs, func(_ []string, vals []any) bool {
 			spec.formatRow(&b, vals)

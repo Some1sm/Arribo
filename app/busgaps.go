@@ -488,6 +488,35 @@ func nearestStopNameForBus(agencyID, lineCode string, lat, lon float64) string {
 	return bestName
 }
 
+func firstGapID(o *Obj) float64 {
+	if ids := o.Arr("gapIds"); len(ids) > 0 {
+		return jsNumber(ids[0])
+	}
+	return 0
+}
+
+func hotspotCellLess(a, b *Obj) bool {
+	if ac, bc := a.Num("count"), b.Num("count"); ac != bc {
+		return ac > bc
+	}
+	if av, bv := a.Num("vehicles"), b.Num("vehicles"); av != bv {
+		return av > bv
+	}
+	if at, bt := a.Num("lastTs"), b.Num("lastTs"); at != bt {
+		return at > bt
+	}
+	if al, bl := a.Num("lat"), b.Num("lat"); al != bl {
+		return al < bl
+	}
+	if al, bl := a.Num("lon"), b.Num("lon"); al != bl {
+		return al < bl
+	}
+	if as, bs := a.Str("stopName"), b.Str("stopName"); as != bs {
+		return as < bs
+	}
+	return firstGapID(a) > firstGapID(b)
+}
+
 // hotspots builds the /api/analytics/gps-gaps payload for an agency and signal
 // mode ("gps" or "stop"), matching HistoryDB.getGpsGapHotspots's JSON schema.
 func (s *busGapStore) hotspots(agencyID, signalMode, lineCode, vehicleID string, days, now float64) *Obj {
@@ -618,15 +647,7 @@ func (s *busGapStore) hotspots(agencyID, signalMode, lineCode, vehicleID string,
 		)
 		cells = append(cells, c)
 	}
-	sort.SliceStable(cells, func(i, j int) bool {
-		if cells[i].count != cells[j].count {
-			return cells[i].count > cells[j].count
-		}
-		if cells[i].vehicles != cells[j].vehicles {
-			return cells[i].vehicles > cells[j].vehicles
-		}
-		return cells[i].lastTs > cells[j].lastTs
-	})
+	sort.SliceStable(cells, func(i, j int) bool { return hotspotCellLess(cells[i].o, cells[j].o) })
 	inRecurrent := 0.0
 	for _, c := range cells {
 		if truthy(c.o.Get("recurrent")) {

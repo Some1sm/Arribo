@@ -129,7 +129,7 @@ func (h *HistoryDB) getGpsGapHotspots(o gapOpts) *Obj {
                stop_name AS stopName, at_terminal AS atTerminal, feed_wide AS feedWide
         FROM gps_gaps
         WHERE lost_ts >= ? AND lost_ts < ?`+lineSQL+`
-        ORDER BY lost_ts DESC
+        ORDER BY lost_ts DESC, id DESC
       `, params...)
 		if err != nil {
 			return nil, err
@@ -238,8 +238,8 @@ func (h *HistoryDB) getGpsGapHotspots(o gapOpts) *Obj {
 			best, n := "", 0.0
 			for _, k := range counts.Keys() {
 				c, _ := counts.Get(k)
-				if c.(float64) > n {
-					best, n = k, c.(float64)
+				if v := c.(float64); v > n || (v == n && k < best) {
+					best, n = k, v
 				}
 			}
 			return best
@@ -277,7 +277,12 @@ func (h *HistoryDB) getGpsGapHotspots(o gapOpts) *Obj {
 			n := float64(len(rs))
 			mean := func(f string) float64 { return jsRound(sums[f]/n*1e6) / 1e6 }
 			byTs := append([]*Obj(nil), rs...)
-			sort.SliceStable(byTs, func(i, j int) bool { return byTs[i].Num("lostTs") > byTs[j].Num("lostTs") })
+			sort.SliceStable(byTs, func(i, j int) bool {
+				if ti, tj := byTs[i].Num("lostTs"), byTs[j].Num("lostTs"); ti != tj {
+					return ti > tj
+				}
+				return byTs[i].Num("id") > byTs[j].Num("id")
+			})
 			var gapIDs []any
 			for i, r := range byTs {
 				if i >= 12 {
@@ -307,16 +312,7 @@ func (h *HistoryDB) getGpsGapHotspots(o gapOpts) *Obj {
 			)
 			cells = append(cells, c)
 		}
-		sort.SliceStable(cells, func(i, j int) bool {
-			a, b := cells[i], cells[j]
-			if d := b.count - a.count; d != 0 {
-				return d < 0
-			}
-			if d := b.vehicles - a.vehicles; d != 0 {
-				return d < 0
-			}
-			return b.lastTs-a.lastTs < 0
-		})
+		sort.SliceStable(cells, func(i, j int) bool { return hotspotCellLess(cells[i].o, cells[j].o) })
 		inRecurrent := 0.0
 		for _, c := range cells {
 			if truthy(c.o.Get("recurrent")) {
@@ -446,6 +442,7 @@ func (h *HistoryDB) getGpsGapPasses(ids any, days any, now float64) *Obj {
 		visitRows, err := h.all(`
         SELECT vehicle_id AS vehicleId, line_code AS lineCode, stop_name AS stopName, first_ts AS firstTs, last_ts AS lastTs
         FROM stop_visits WHERE stop_name IN (`+marks+`) AND last_ts >= ? AND last_ts < ?`+mataroAgencySQL+`
+        ORDER BY last_ts DESC, id DESC
       `, append(append([]any{}, args...), since, now)...)
 		if err != nil {
 			return nil, err
@@ -520,7 +517,10 @@ func (h *HistoryDB) getGpsGapPasses(ids any, days any, now float64) *Obj {
 			if d := b.lost - a.lost; d != 0 {
 				return d < 0
 			}
-			return b.gpsPasses-a.gpsPasses < 0
+			if d := b.gpsPasses - a.gpsPasses; d != 0 {
+				return d < 0
+			}
+			return jsString(a.id) < jsString(b.id)
 		})
 		busesOut := []any{}
 		lossBuses, cleanBuses, gpsPasses, lost := 0.0, 0.0, 0.0, 0.0
@@ -577,6 +577,7 @@ func (h *HistoryDB) getGpsGapsByIdsE(ids any) ([]*Obj, error) {
         SELECT id, vehicle_id AS vehicleId, line_code AS lineCode, direction, lost_ts AS lostTs, gap_sec AS gapSec, stop_name AS stopName,
                lost_lat AS lostLat, lost_lon AS lostLon, regained_lat AS regainedLat, regained_lon AS regainedLon
         FROM gps_gaps WHERE id IN (`+marks+`)
+        ORDER BY id ASC
       `, clean...)
 }
 

@@ -1113,11 +1113,11 @@ func rankBuses(gaps []GapRow, visits []VisitRow) *Obj {
 		b.visits[v.LineCode] += v.N
 	}
 	type busOut struct {
-		obj     *Obj
-		verdict string
-		ratio   float64
-		ratioOK bool
-		gaps    int
+		obj       *Obj
+		vehicleID string
+		verdict   string
+		ratio     float64
+		gaps      int
 	}
 	var buses []busOut
 	for _, id := range busOrder {
@@ -1206,7 +1206,7 @@ func rankBuses(gaps []GapRow, visits []VisitRow) *Obj {
 		if ratioOut != nil {
 			ro = ratioOut.(float64)
 		}
-		buses = append(buses, busOut{o, verdict, ro, ratioOut != nil, n})
+		buses = append(buses, busOut{o, id, verdict, ro, n})
 	}
 	rank := map[string]int{"suspect": 0, "watch": 1, "normal": 2, "few": 3}
 	sort.SliceStable(buses, func(i, j int) bool {
@@ -1214,14 +1214,13 @@ func rankBuses(gaps []GapRow, visits []VisitRow) *Obj {
 		if d := rank[a.verdict] - rank[b.verdict]; d != 0 {
 			return d < 0
 		}
-		// (b.ratio || 0) - (a.ratio || 0) on the rounded ratios
-		if a.verdict == "suspect" {
-			return b.ratio-a.ratio < 0
+		if a.verdict != "suspect" && a.gaps != b.gaps {
+			return a.gaps > b.gaps
 		}
-		if d := b.gaps - a.gaps; d != 0 {
-			return d < 0
+		if a.ratio != b.ratio {
+			return a.ratio > b.ratio
 		}
-		return b.ratio-a.ratio < 0
+		return a.vehicleID < b.vehicleID
 	})
 	out := make([]any, len(buses))
 	for i, b := range buses {
