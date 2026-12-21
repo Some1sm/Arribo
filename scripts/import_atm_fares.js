@@ -123,7 +123,15 @@ function parseAtmFaresZip(buf, opts = {}) {
   for (const from of sortedSectors) {
     const row = {};
     for (const to of sortedSectors) {
-      if (sectorZones[from] && sectorZones[from][to] !== undefined) row[to] = sectorZones[from][to];
+      const fwd = sectorZones[from] ? sectorZones[from][to] : undefined;
+      const rev = sectorZones[to] ? sectorZones[to][from] : undefined;
+      if (fwd !== undefined && rev !== undefined) {
+        row[to] = Math.max(fwd, rev);
+      } else if (fwd !== undefined) {
+        row[to] = fwd;
+      } else if (rev !== undefined) {
+        row[to] = rev;
+      }
     }
     orderedSectorZones[from] = row;
   }

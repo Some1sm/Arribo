@@ -868,3 +868,30 @@ func TestFareMultiLegMaxZoneSpanAndBoundaryDetour(t *testing.T) {
 		t.Errorf("unknown intermediate transfer station must return nil, got %v", unk)
 	}
 }
+
+func TestFareSymmetric7GAnd4H(t *testing.T) {
+	testFareTable(t)
+
+	for _, tc := range []struct {
+		fromName, toName string
+		fromSec, toSec   string
+	}{
+		{fromName: "Ripoll", toName: "Arenys de Mar", fromSec: "7G", toSec: "4H"},
+		{fromName: "Arenys de Mar", toName: "Ripoll", fromSec: "4H", toSec: "7G"},
+	} {
+		f := fareOf(t, fareLegObj("rail", tc.fromName, tc.toName,
+			"2026-11-24T10:00:00.000Z", "2026-11-24T12:15:00.000Z"))
+		if f == nil {
+			t.Fatalf("expected ATM fare for %s -> %s", tc.fromName, tc.toName)
+		}
+		if z := f.ObjAt("zones"); z == nil || z.Num("count") != 7 || z.Str("from") != tc.fromSec || z.Str("to") != tc.toSec {
+			t.Errorf("%s -> %s zones = %v, want count=7 from=%s to=%s", tc.fromName, tc.toName, z, tc.fromSec, tc.toSec)
+		}
+		if s := f.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 11.6 {
+			t.Errorf("%s -> %s cheapestSingle = %v, want 11.60", tc.fromName, tc.toName, s)
+		}
+		if ten := f.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 5.76 {
+			t.Errorf("%s -> %s perTripWithTen = %v, want 5.76", tc.fromName, tc.toName, ten)
+		}
+	}
+}
