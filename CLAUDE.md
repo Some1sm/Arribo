@@ -139,7 +139,7 @@ The binary does **not** load `.env` — set real environment variables (or Compo
 
 ## Health, logging, privacy
 
-- `/api/health` = liveness (the container healthcheck runs `/app/arribo healthcheck`, which GETs it). `/api/ready` = 503 during startup/shutdown, else 200 with `ready` or `degraded`; **probes must never query providers or SQLite**. An empty overnight fleet alone is not degraded; fleet fetch age >60 s or unknown is.
+- `/api/health` = liveness (the container healthcheck runs `/app/arribo healthcheck`, which GETs it): returns HTTP 200 `"ok"` normally, or HTTP 503 `"unhealthy"` when `probeSnapshot.isWedged` detects a wedged worker, startup crash loop, or stale heartbeat. `/api/ready` = 503 during startup/shutdown, else 200 with `ready` or `degraded`; **probes read in-memory state and must never query providers or SQLite**. An empty overnight fleet alone is not degraded; fleet fetch age >60 s or unknown is.
 - SSE (`/api/fleet/events`) is unbuffered, capped at 200 streams and 8 per client address (a refused browser falls back to polling); its clients and timers must be closed on shutdown.
 - Never log or return endpoint queries, coordinates, or key values. Planner requests may carry home/workplace coordinates — do not log them. Transport errors are logged in Node's wording without URLs (`nodeErrMessage`, `describeChainFailure`).
 - Never disable TLS verification (`InsecureSkipVerify`); the Avanza portal's incomplete chain is repaired with vendored CAs in `src/data/certs/` (see OPERATIONS.md).

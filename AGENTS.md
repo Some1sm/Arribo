@@ -546,9 +546,11 @@ to start only `arribo` locally when no tunnel token is configured, run
 `CLOUDFLARE_TUNNEL_TOKEN=local docker compose up -d --build arribo`. DATA_DIR controls
 history placement, not all caches; REPORTS_DIR independently controls reports.
 
-/api/health is liveness. /api/ready returns 503 during startup/shutdown and 200 when
-usable (including degraded timetable-only operation). Probes must not query providers
-or SQLite. Preserve aliases; inspect app/server.go rather than restoring retired contracts.
+/api/health is liveness: it normally returns HTTP 200 (`"ok"`), and returns HTTP 503
+(`"unhealthy"`) when `probeSnapshot.isWedged` detects a wedged worker, startup crash loop,
+or stale heartbeat. /api/ready returns 503 during startup/shutdown and 200 when
+usable (including degraded timetable-only operation). Probes read in-memory state and must
+not query providers or SQLite. Preserve aliases; inspect app/server.go rather than restoring retired contracts.
 
 Never publish credential values or log endpoint queries, coordinates or keys.
 ORS_BASE_URL / ORS_API_KEY configure walking; `AMB_API_KEY` is active for Maresme / Empresa Casas GPS (`ARRIBO_AMB_VEHICLES=1`, `app/ambvehicles.go`); `ARRIBO_MOVENTIS_VALLES=1` enables Vallès Sarbus + Lleida `120/121/122/401`; `ARRIBO_MCP` / `ARRIBO_MCP_TOKEN` configure the read-only `/mcp` endpoint.

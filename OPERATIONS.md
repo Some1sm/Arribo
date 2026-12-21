@@ -109,11 +109,14 @@ With `ARRIBO_MOVENTIS=1` the poller asks moventis.es for one stop at a time, at 
 
 ## Health, logs and shutdown
 
-- `/api/health` remains HTTP-200 liveness and the Docker healthcheck target. It also
-  reports `schedule`: the active timetable season, why it was chosen, whether the
-  server considers the date covered, and `drift`: `{ drift, checkedAt, differencesCount }`
-  (or null before the first check). The read is in-memory and touches neither a provider
-  nor SQLite, so it does not weaken the probe contract.
+- `/api/health` is the liveness probe and Docker healthcheck target. It normally returns
+  HTTP 200 with `"status": "ok"`, and returns HTTP 503 with `"status": "unhealthy"` when
+  `probeSnapshot.isWedged` detects a wedged worker, stalled replacement, startup crash
+  loop, or stale heartbeat/snapshot. It also reports `schedule`: the active timetable
+  season, why it was chosen, whether the server considers the date covered, and `drift`:
+  `{ drift, checkedAt, differencesCount }` (or null before the first check). The read is
+  in-memory and touches neither a provider nor SQLite, so it does not weaken the probe
+  contract.
 - `/api/ready` returns 503 before catalog/worker usability and while stopping,
   otherwise 200 with `ready` or `degraded` status. Fleet fetch age over 60 seconds
   (or unknown) marks degraded; an empty overnight fleet alone does not.

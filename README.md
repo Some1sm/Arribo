@@ -164,20 +164,21 @@ See [compose.yaml](compose.yaml) and [.env.example](.env.example) for the comple
 
 ## Main API Endpoints
 
-All REST API endpoints are read-only (`GET` / `HEAD`); `/mcp` serves read-only Streamable HTTP JSON-RPC 2.0 (`POST`). See [app/server.go](app/server.go) and [app/mcp.go](app/mcp.go) for the authoritative route table.
+All REST API endpoints are read-only (`GET` / `HEAD`); `/mcp` serves read-only Streamable HTTP JSON-RPC 2.0 (`POST`, `DELETE`, and CORS `OPTIONS`; unsupported methods such as `GET` return `405`). See [app/server.go](app/server.go) and [app/mcp.go](app/mcp.go) for the authoritative route table.
 
 | Endpoint | Purpose |
 | --- | --- |
 | `/api/health`, `/api/ready`, `/api/data-health` | Process health, subsystem readiness, seasonal timetable provenance & drift status |
 | `/api/lines`, `/api/search/stops`, `/api/geocode`, `/api/stops/nearby` | Multi-operator line catalog, stop/street search, geocoding & nearby stops |
-| `/api/line/:lineId` (+ `/vehicles`, `/target-eta`, `/stop/:stopId/departures`, `/traffic`, `/stats`, `/schedule`) | Single-line geometry, live vehicles, stop boards, congestion segments & stats |
+| `/api/line/:lineId` (+ `/vehicles`, `/target-eta`, `/stop/:stopId/departures`, `/stats`, `/schedule`) | Single-line geometry, live vehicles, stop boards, stats & schedules |
+| `/api/mataro/line/:lineId/traffic`, `/api/mataro/stops/departures` | Mataró line congestion segments & batch multi-stop departure boards |
 | `/api/plan?from=...&to=...` | Multimodal bus + rail + walking journey planner |
 | `/api/network/vehicles`, `/api/network/bus-routes`, `/api/network/rail-routes`, `/api/fleet/events` (SSE) | Catalonia-wide live vehicle feed, Mataró bus route geometry, rail polylines, and real-time SSE stream |
 | `/api/vehicles`, `/api/fleet/live`, `/api/trains`, `/api/vehicle/:id/trail`, `/api/moventis` | Recorder-backed fleet state, rail snapshots, trails & Moventis status |
 | `/api/disruptions`, `/api/rail/alerts`, `/api/hub/connections`, `/api/fgc/ridership`, `/api/fgc/accessibility` | Service notices, rail alerts, interchange connections & FGC station metadata |
-| `/api/analytics/{journalism,report/monthly,ranking,termometre,incidents,incidents/inspect,gps-gaps,gps-gaps/paths,gps-gaps/passes,operators,operators/line,operators/history,network,export/csv,export/visits.csv}` | Observatori delay reports, incident inspection, GPS gap forensics, operator comparisons & CSV exports |
-| `/api/diagnostics/upstream` | Passive upstream circuit-breaker and canary status |
-| `/mcp` | Read-only Streamable HTTP MCP server (`POST` JSON-RPC 2.0) for telemetry, feed health, schedule drift & Observatori analytics |
+| `/api/analytics/{journalism,report/monthly,ranking,termometre,incidents,incidents/inspect,gps-gaps,gps-gaps/paths,gps-gaps/passes,operators,operators/line,operators/history,network,export/csv,export/visits.csv}`, `/api/analytics/line/:lineId/incidents` | Observatori delay reports, per-line & network incident inspection, GPS gap forensics, operator comparisons & CSV exports |
+| `/api/diagnostics/upstream`, `/api/diagnostics/test` | Passive upstream circuit-breaker/canary status & active Mataró SIRI connectivity check |
+| `/mcp` | Read-only Streamable HTTP MCP server (`POST` JSON-RPC 2.0, `DELETE`, CORS `OPTIONS`; unsupported methods like `GET` return `405`) for telemetry, feed health, schedule drift & Observatori analytics |
 
 ---
 
