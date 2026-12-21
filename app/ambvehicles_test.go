@@ -1641,8 +1641,8 @@ func TestAmbHelpersDelayTextBearingCacheAndCatalogLookup(t *testing.T) {
 	}
 
 	// 5. cachedAmbRouteIndex nil, cache hit, and eviction above 32 entries
-	if cachedAmbRouteIndex(nil) != nil {
-		t.Fatal("cachedAmbRouteIndex(nil) != nil")
+	if cachedAmbRouteIndex(ambAgencyID, nil) != nil {
+		t.Fatal("cachedAmbRouteIndex(ambAgencyID, nil) != nil")
 	}
 	prevAmb, hadAmb := rtCatalog.Load(ambAgencyID)
 	t.Cleanup(func() {
@@ -1652,7 +1652,7 @@ func TestAmbHelpersDelayTextBearingCacheAndCatalogLookup(t *testing.T) {
 			rtCatalog.Delete(ambAgencyID)
 		}
 		ambRouteIdxMu.Lock()
-		ambRouteIdxCache = map[*rtCatalogOp]map[string][]rtRoute{}
+		ambRouteIdxCache = map[ambRouteIdxCacheKey]map[string][]rtRoute{}
 		ambRouteIdxMu.Unlock()
 	})
 
@@ -1666,13 +1666,13 @@ func TestAmbHelpersDelayTextBearingCacheAndCatalogLookup(t *testing.T) {
 		},
 	}
 	rtCatalog.Store(ambAgencyID, liveOp)
-	_ = cachedAmbRouteIndex(liveOp)
+	_ = cachedAmbRouteIndex(ambAgencyID, liveOp)
 	for i := 0; i < 35; i++ {
 		staleOp := &rtCatalogOp{Lines: []rtRoute{{Code: "X1"}}}
-		_ = cachedAmbRouteIndex(staleOp)
+		_ = cachedAmbRouteIndex(ambAgencyID, staleOp)
 	}
 	ambRouteIdxMu.RLock()
-	_, liveStillCached := ambRouteIdxCache[liveOp]
+	_, liveStillCached := ambRouteIdxCache[ambRouteIdxCacheKey{agencyID: ambAgencyID, op: liveOp}]
 	cacheLen := len(ambRouteIdxCache)
 	ambRouteIdxMu.RUnlock()
 	if !liveStillCached {
@@ -2251,12 +2251,12 @@ func TestAmbCatalogIndexProfileDistStopNameAndLineBuses(t *testing.T) {
 			rtCatalog.Delete(ambAgencyID)
 		}
 		ambRouteIdxMu.Lock()
-		ambRouteIdxCache = map[*rtCatalogOp]map[string][]rtRoute{}
+		ambRouteIdxCache = map[ambRouteIdxCacheKey]map[string][]rtRoute{}
 		ambRouteIdxMu.Unlock()
 	})
 
 	t.Run("ambCatalogRouteIndex_L_prefix_no_collision", func(t *testing.T) {
-		if got := ambCatalogRouteIndex(nil); got != nil {
+		if got := ambCatalogRouteIndex(ambAgencyID, nil); got != nil {
 			t.Fatalf("nil op: got %v, want nil", got)
 		}
 		op := &rtCatalogOp{
@@ -2266,7 +2266,7 @@ func TestAmbCatalogIndexProfileDistStopNameAndLineBuses(t *testing.T) {
 				{Code: "LB1", Name: "Line LB1"},
 			},
 		}
-		idx := ambCatalogRouteIndex(op)
+		idx := ambCatalogRouteIndex(ambAgencyID, op)
 		if len(idx["256"]) != 1 || idx["256"][0].Code != "L0256" {
 			t.Fatalf("expected L0256 aliased under 256, got %+v", idx["256"])
 		}
@@ -2410,9 +2410,9 @@ func TestAmbResolveCatalogMatchSpatialCapAndNoGeometry(t *testing.T) {
 		},
 	}
 	catalogs := []ambCatalogEntry{
-		{info: movLleidaOperator, op: lleidaOp, routeIdx: ambCatalogRouteIndex(lleidaOp)},
-		{info: movSarfaOperator, op: sarfaOp, routeIdx: ambCatalogRouteIndex(sarfaOp)},
-		{info: gencatBusOperator, op: gencatOp, routeIdx: ambCatalogRouteIndex(gencatOp)},
+		{info: movLleidaOperator, op: lleidaOp, routeIdx: ambCatalogRouteIndex(movLleidaAgencyID, lleidaOp)},
+		{info: movSarfaOperator, op: sarfaOp, routeIdx: ambCatalogRouteIndex(movSarfaAgencyID, sarfaOp)},
+		{info: gencatBusOperator, op: gencatOp, routeIdx: ambCatalogRouteIndex(gencatBusAgencyID, gencatOp)},
 	}
 
 	bcnLat, bcnLon := 41.387, 2.170
@@ -2495,7 +2495,7 @@ func TestCachedAmbRouteIndexImmediateEviction(t *testing.T) {
 	prevAmb, hadAmb := rtCatalog.Load(ambAgencyID)
 	ambRouteIdxMu.Lock()
 	prevCache := ambRouteIdxCache
-	ambRouteIdxCache = map[*rtCatalogOp]map[string][]rtRoute{}
+	ambRouteIdxCache = map[ambRouteIdxCacheKey]map[string][]rtRoute{}
 	ambRouteIdxMu.Unlock()
 	t.Cleanup(func() {
 		if hadAmb {
@@ -2512,21 +2512,21 @@ func TestCachedAmbRouteIndexImmediateEviction(t *testing.T) {
 	op2 := &rtCatalogOp{Lines: []rtRoute{{Code: "B25", Name: "v2"}}}
 
 	rtCatalog.Store(ambAgencyID, op1)
-	idx1 := cachedAmbRouteIndex(op1)
+	idx1 := cachedAmbRouteIndex(ambAgencyID, op1)
 	if got := idx1[ambNormLine("B25")]; len(got) != 1 || got[0].Name != "v1" {
 		t.Fatalf("unexpected op1 index: %+v", idx1)
 	}
 
 	// Replace op1 with op2 in rtCatalog; the very next miss must immediately evict op1.
 	rtCatalog.Store(ambAgencyID, op2)
-	idx2 := cachedAmbRouteIndex(op2)
+	idx2 := cachedAmbRouteIndex(ambAgencyID, op2)
 	if got := idx2[ambNormLine("B25")]; len(got) != 1 || got[0].Name != "v2" {
 		t.Fatalf("unexpected op2 index: %+v", idx2)
 	}
 
 	ambRouteIdxMu.RLock()
-	_, op1Cached := ambRouteIdxCache[op1]
-	_, op2Cached := ambRouteIdxCache[op2]
+	_, op1Cached := ambRouteIdxCache[ambRouteIdxCacheKey{agencyID: ambAgencyID, op: op1}]
+	_, op2Cached := ambRouteIdxCache[ambRouteIdxCacheKey{agencyID: ambAgencyID, op: op2}]
 	cacheLen := len(ambRouteIdxCache)
 	ambRouteIdxMu.RUnlock()
 
@@ -2535,5 +2535,213 @@ func TestCachedAmbRouteIndexImmediateEviction(t *testing.T) {
 	}
 	if !op2Cached || cacheLen != 1 {
 		t.Fatalf("expected only op2 in ambRouteIdxCache, got op2Cached=%v len=%d", op2Cached, cacheLen)
+	}
+}
+
+func TestAmbCatalogRouteIndexRestrictsRouteIDsToGTFSAlignedAgencies(t *testing.T) {
+	vallesOp := &rtCatalogOp{
+		AgencyID: movVallesAgencyID,
+		Lines: []rtRoute{
+			{Code: "A6", Name: "BARCELONA (LESSEPS) - SANT CUGAT", RouteIDs: []string{"20"}},
+			{Code: "A7", Name: "CERDANYOLA - BARCELONA PER HORTA", RouteIDs: []string{"21"}},
+		},
+	}
+	// Explicit agencyID and op.AgencyID fallback both exclude Moventis numeric RouteIDs.
+	for _, ag := range []string{movVallesAgencyID, ""} {
+		idx := ambCatalogRouteIndex(ag, vallesOp)
+		if len(idx["20"]) != 0 || len(idx["21"]) != 0 {
+			t.Fatalf("agency=%q: Moventis numeric RouteIDs must not be indexed: 20=%+v 21=%+v", ag, idx["20"], idx["21"])
+		}
+		if len(idx["a6"]) != 1 || idx["a6"][0].Code != "A6" {
+			t.Fatalf("agency=%q: expected A6 indexed under a6, got %+v", ag, idx["a6"])
+		}
+	}
+
+	// GTFS-aligned gencat_bus keeps RouteIDs (e.g. e9 -> 0211 / 211), including via op.AgencyID fallback.
+	gencatOp := &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Lines:    []rtRoute{{Code: "e9", Name: "Barcelona - Caldes", RouteIDs: []string{"0211"}}},
+	}
+	for _, ag := range []string{gencatBusAgencyID, ""} {
+		idx := ambCatalogRouteIndex(ag, gencatOp)
+		if len(idx["0211"]) != 1 || len(idx["211"]) != 1 || idx["211"][0].Code != "e9" {
+			t.Fatalf("agency=%q: expected gencat_bus RouteIDs 0211/211 indexed for e9, got 0211=%+v 211=%+v", ag, idx["0211"], idx["211"])
+		}
+	}
+
+	// GTFS-aligned amb keeps RouteIDs (e.g. L0256 -> 0256 / 256).
+	ambOp := &rtCatalogOp{
+		AgencyID: ambAgencyID,
+		Lines:    []rtRoute{{Code: "L0256", Name: "Line 256", RouteIDs: []string{"0256"}}},
+	}
+	idxAmb := ambCatalogRouteIndex(ambAgencyID, ambOp)
+	if len(idxAmb["0256"]) != 1 || len(idxAmb["256"]) != 1 || idxAmb["256"][0].Code != "L0256" {
+		t.Fatalf("expected amb RouteIDs 0256/256 indexed for L0256, got 0256=%+v 256=%+v", idxAmb["0256"], idxAmb["256"])
+	}
+}
+
+func TestAmbLineBusesUnifiedOwnershipAndGuards(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+
+	agencies := []string{ambAgencyID, movVallesAgencyID, movSarbusAgencyID, gencatBusAgencyID}
+	prevCatalogs := make(map[string]any, len(agencies))
+	hadCatalogs := make(map[string]bool, len(agencies))
+	for _, id := range agencies {
+		prev, had := rtCatalog.Load(id)
+		prevCatalogs[id] = prev
+		hadCatalogs[id] = had
+		rtCatalog.Delete(id)
+	}
+	t.Cleanup(func() {
+		for _, id := range agencies {
+			if hadCatalogs[id] {
+				rtCatalog.Store(id, prevCatalogs[id])
+			} else {
+				rtCatalog.Delete(id)
+			}
+		}
+	})
+
+	prevMov := movLive.Swap(nil)
+	t.Cleanup(func() { movLive.Store(prevMov) })
+	prevSag := sagalesLive.Swap(nil)
+	t.Cleanup(func() { sagalesLive.Store(prevSag) })
+
+	// 1. Numeric RouteIDs collision (moventis_valles:A6 RouteIDs:["20"] vs AMB L20)
+	//    + shared Barcelona terminal overlap (amb:A1 closer than moventis_valles:A1)
+	//    + missing/empty profiles on non-AMB routes (+Inf distance)
+	//    + suppressed duplicate route (prec.isSuppressed)
+	//    + unlisted AMB fallback line (L20 absent from amb rtCatalog).
+	rtCatalog.Store(ambAgencyID, &rtCatalogOp{
+		AgencyID: ambAgencyID,
+		Lines: []rtRoute{
+			{Code: "A1", Name: "Aerobús T1", Color: "#0099CC"},
+			{Code: "B25", Name: "Badalona - Barcelona", Color: "#FFE600"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"A1": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+				{ID: "AERO_PLCAT", Name: "Pl. Catalunya", Lat: 41.3870, Lon: 2.1700},
+				{ID: "AERO_T1", Name: "Aeroport T1", Lat: 41.2970, Lon: 2.0780},
+			}}}},
+			"B25": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+				{ID: "B25_1", Name: "Badalona", Lat: 41.4500, Lon: 2.2500},
+				{ID: "B25_2", Name: "Rda. St. Pere", Lat: 41.3900, Lon: 2.1740},
+			}}}},
+		},
+	})
+	rtCatalog.Store(movVallesAgencyID, &rtCatalogOp{
+		AgencyID: movVallesAgencyID,
+		Lines: []rtRoute{
+			{Code: "A6", Name: "Barcelona (Lesseps) - Sant Cugat", RouteIDs: []string{"20"}},
+			{Code: "A1", Name: "Sabadell - Barcelona", RouteIDs: []string{"19"}},
+			{Code: "NOPROF", Name: "No profile route", RouteIDs: []string{"901"}},
+			{Code: "EMPTYPROF", Name: "Empty profile route", RouteIDs: []string{"902"}},
+			{Code: "B25", Name: "Suppressed duplicate B25", RouteIDs: []string{"903"}},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"A6": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+				{ID: "A6_1", Name: "Lesseps", Lat: 41.4060, Lon: 2.1500},
+				{ID: "A6_2", Name: "Sant Cugat", Lat: 41.4730, Lon: 2.0860},
+			}}}},
+			// Within 3.0 km of Pl. Catalunya (41.3870, 2.1700) — ~1.2 km away —
+			// but strictly farther than amb:A1 (~0.02 km away).
+			"A1": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+				{ID: "MV_A1_1", Name: "Fabra i Puig", Lat: 41.3970, Lon: 2.1760},
+				{ID: "MV_A1_2", Name: "Sabadell", Lat: 41.5460, Lon: 2.1080},
+			}}}},
+			"EMPTYPROF": {Directions: []rtLineDirection{{DirectionID: 0}}}, // no stops or geometry -> +Inf
+			// Same corridor as amb:B25 -> suppressed by busCatalogPrecedence.
+			"B25": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+				{ID: "MV_B25_1", Name: "Badalona", Lat: 41.4500, Lon: 2.2500},
+				{ID: "MV_B25_2", Name: "Rda. St. Pere", Lat: 41.3900, Lon: 2.1740},
+			}}}},
+		},
+	})
+
+	ap := &ambVehPoller{}
+	ap.snap.Store(&ambVehSnapshot{
+		At: now,
+		ByLine: map[string][]ambVeh{
+			"l20":       {{Line: "L20", Dir: 1, Lat: 41.4061, Lon: 2.1501, VehID: "amb_l20", ObservedAt: now}},
+			"a1":        {{Line: "A1", Dir: 1, Lat: 41.3871, Lon: 2.1701, VehID: "aero_plcat", ObservedAt: now}},
+			"noprof":    {{Line: "NOPROF", Dir: 1, Lat: 41.4000, Lon: 2.1600, VehID: "v_noprof", ObservedAt: now}},
+			"emptyprof": {{Line: "EMPTYPROF", Dir: 1, Lat: 41.4000, Lon: 2.1600, VehID: "v_emptyprof", ObservedAt: now}},
+			"b25":       {{Line: "B25", Dir: 1, Lat: 41.4501, Lon: 2.2501, VehID: "amb_b25", ObservedAt: now}},
+		},
+	})
+	prevAmbVeh := ambVehLive.Swap(ap)
+	t.Cleanup(func() { ambVehLive.Store(prevAmbVeh) })
+
+	// Warm the cache via network map overlay and verify zero extra spatial scans in ambLineBuses.
+	allNet := ambCatalogVehicles(now, nil)
+	if len(allNet) != 5 {
+		t.Fatalf("ambCatalogVehicles = %d, want 5 (%s)", len(allNet), toJSON(allNet))
+	}
+	mBefore, pBefore := ambResolveMatchCalls.Load(), ambProfileDistCalls.Load()
+
+	// Numeric RouteIDs collision: moventis_valles:A6 gets 0 buses; unlisted amb:L20 gets amb_l20.
+	if got, stale := ambLineBuses(movVallesAgencyID, "A6", "both", now); len(got) != 0 || stale != 0 {
+		t.Fatalf("moventis_valles:A6 got %d/%d (%s), want 0/0", len(got), stale, toJSON(got))
+	}
+	if got, stale := ambLineBuses(ambAgencyID, "L20", "both", now); len(got) != 1 || stale != 0 || got[0].(*Obj).Str("vehicleId") != "amb_l20" {
+		t.Fatalf("unlisted amb:L20 got %d/%d (%s), want 1 (amb_l20)", len(got), stale, toJSON(got))
+	}
+
+	// Shared Barcelona terminal overlap: amb:A1 wins aero_plcat, moventis_valles:A1 gets 0.
+	if got, stale := ambLineBuses(movVallesAgencyID, "A1", "both", now); len(got) != 0 || stale != 0 {
+		t.Fatalf("moventis_valles:A1 got %d/%d (%s), want 0/0", len(got), stale, toJSON(got))
+	}
+	if got, stale := ambLineBuses(ambAgencyID, "A1", "both", now); len(got) != 1 || stale != 0 || got[0].(*Obj).Str("vehicleId") != "aero_plcat" {
+		t.Fatalf("amb:A1 got %d/%d (%s), want 1 (aero_plcat)", len(got), stale, toJSON(got))
+	}
+
+	// Fail-closed nil profile, empty profile (+Inf), and suppressed route for non-AMB.
+	for _, code := range []string{"NOPROF", "EMPTYPROF", "B25"} {
+		if got, stale := ambLineBuses(movVallesAgencyID, code, "both", now); len(got) != 0 || stale != 0 {
+			t.Fatalf("moventis_valles:%s got %d/%d (%s), want 0/0", code, len(got), stale, toJSON(got))
+		}
+	}
+	// amb:B25 still owns amb_b25.
+	if got, _ := ambLineBuses(ambAgencyID, "B25", "both", now); len(got) != 1 || got[0].(*Obj).Str("vehicleId") != "amb_b25" {
+		t.Fatalf("amb:B25 got %s, want amb_b25", toJSON(got))
+	}
+
+	// Warm-cache single-line calls must perform zero extra spatial resolution scans.
+	if ambResolveMatchCalls.Load() != mBefore || ambProfileDistCalls.Load() != pBefore {
+		t.Fatalf("warm ambLineBuses re-ran spatial scans: match=%d dist=%d",
+			ambResolveMatchCalls.Load()-mBefore, ambProfileDistCalls.Load()-pBefore)
+	}
+
+	// 2. skipLine exclusion: when movLive tracks B25 on the same corridor, both network
+	//    and single-line views exclude it; when movLive tracks a distant corridor (>15 km),
+	//    single-line amb:B25 keeps it.
+	mpFar := &movPoller{}
+	mpFar.snap.Store(&movSnapshot{
+		Lines: []int{99},
+		Static: &movStatic{
+			Lines: map[int]movLine{99: {ID: 99, Code: "B25"}},
+			Routes: map[int][]movRoute{99: {{LineID: 99, Trayecto: 1, Stops: []movStop{
+				{ID: 1, Lat: 41.980, Lon: 2.820}, // Girona (~75 km away)
+			}}}},
+		},
+	})
+	movLive.Store(mpFar)
+	if got, _ := ambLineBuses(ambAgencyID, "B25", "both", now); len(got) != 1 || got[0].(*Obj).Str("vehicleId") != "amb_b25" {
+		t.Fatalf("amb:B25 with distant movLive corridor got %s, want amb_b25", toJSON(got))
+	}
+
+	mpNear := &movPoller{}
+	mpNear.snap.Store(&movSnapshot{
+		Lines: []int{99},
+		Static: &movStatic{
+			Lines: map[int]movLine{99: {ID: 99, Code: "B25"}},
+			Routes: map[int][]movRoute{99: {{LineID: 99, Trayecto: 1, Stops: []movStop{
+				{ID: 1, Lat: 41.450, Lon: 2.250},
+			}}}},
+		},
+	})
+	movLive.Store(mpNear)
+	if got, _ := ambLineBuses(ambAgencyID, "B25", "both", now); len(got) != 0 {
+		t.Fatalf("amb:B25 skipped by same-corridor movLive should return 0, got %s", toJSON(got))
 	}
 }

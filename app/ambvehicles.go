@@ -1202,15 +1202,27 @@ func anyMeasured(vs []any) bool {
 	return false
 }
 
+// ambIndexRouteIDsForAgency reports whether op.Lines[].RouteIDs are GTFS route
+// IDs aligned with the AMB vehicle feed. Non-GTFS catalogs such as Moventis
+// Vallès store operator-internal numeric line IDs (e.g. A6 -> "20") in RouteIDs
+// for moventis.es predictions, which must never be indexed as AMB feed keys.
+func ambIndexRouteIDsForAgency(agencyID string) bool {
+	return agencyID == ambAgencyID || agencyID == gencatBusAgencyID
+}
+
 // ambCatalogRouteIndex maps normalized AMB line codes (plus rider display
-// codes and underlying GTFS numeric route_ids with leading zeros stripped,
-// e.g. "0221" -> "221", and "L0256" -> "256") to all matching GTFS catalog
-// candidate routes for O(1) lookup and spatial disambiguation when emitting
-// hundreds of live AMB/Generalitat buses.
-func ambCatalogRouteIndex(op *rtCatalogOp) map[string][]rtRoute {
+// codes and, for GTFS-aligned catalogs, underlying GTFS numeric route_ids with
+// leading zeros stripped, e.g. "0221" -> "221", and "L0256" -> "256") to all
+// matching catalog candidate routes for O(1) lookup and spatial disambiguation
+// when emitting hundreds of live AMB/Generalitat buses.
+func ambCatalogRouteIndex(agencyID string, op *rtCatalogOp) map[string][]rtRoute {
 	if op == nil || len(op.Lines) == 0 {
 		return nil
 	}
+	if agencyID == "" {
+		agencyID = op.AgencyID
+	}
+	indexRouteIDs := ambIndexRouteIDsForAgency(agencyID)
 	idx := make(map[string][]rtRoute, len(op.Lines)*2)
 	addCandidate := func(alias string, r rtRoute) {
 		k := ambNormLine(alias)
@@ -1244,10 +1256,12 @@ func ambCatalogRouteIndex(op *rtCatalogOp) map[string][]rtRoute {
 				}
 			}
 		}
-		for _, rid := range r.RouteIDs {
-			addCandidate(rid, r)
-			if trimmed := strings.TrimLeft(strings.TrimSpace(rid), "0"); trimmed != "" {
-				addCandidate(trimmed, r)
+		if indexRouteIDs {
+			for _, rid := range r.RouteIDs {
+				addCandidate(rid, r)
+				if trimmed := strings.TrimLeft(strings.TrimSpace(rid), "0"); trimmed != "" {
+					addCandidate(trimmed, r)
+				}
 			}
 		}
 	}
@@ -1321,24 +1335,33 @@ type ambCatalogEntry struct {
 	routeIdx map[string][]rtRoute
 }
 
+type ambRouteIdxCacheKey struct {
+	agencyID string
+	op       *rtCatalogOp
+}
+
 var (
 	ambRouteIdxMu    sync.RWMutex
-	ambRouteIdxCache = map[*rtCatalogOp]map[string][]rtRoute{}
+	ambRouteIdxCache = map[ambRouteIdxCacheKey]map[string][]rtRoute{}
 )
 
-func cachedAmbRouteIndex(op *rtCatalogOp) map[string][]rtRoute {
+func cachedAmbRouteIndex(agencyID string, op *rtCatalogOp) map[string][]rtRoute {
 	if op == nil {
 		return nil
 	}
+	if agencyID == "" {
+		agencyID = op.AgencyID
+	}
+	key := ambRouteIdxCacheKey{agencyID: agencyID, op: op}
 	ambRouteIdxMu.RLock()
-	idx := ambRouteIdxCache[op]
+	idx := ambRouteIdxCache[key]
 	ambRouteIdxMu.RUnlock()
 	if idx != nil {
 		return idx
 	}
-	idx = ambCatalogRouteIndex(op)
+	idx = ambCatalogRouteIndex(agencyID, op)
 	ambRouteIdxMu.Lock()
-	if existing := ambRouteIdxCache[op]; existing != nil {
+	if existing := ambRouteIdxCache[key]; existing != nil {
 		ambRouteIdxMu.Unlock()
 		return existing
 	}
@@ -1351,12 +1374,12 @@ func cachedAmbRouteIndex(op *rtCatalogOp) map[string][]rtRoute {
 			return true
 		})
 		for k := range ambRouteIdxCache {
-			if _, live := liveOps[k]; !live {
+			if _, live := liveOps[k.op]; !live {
 				delete(ambRouteIdxCache, k)
 			}
 		}
 	}
-	ambRouteIdxCache[op] = idx
+	ambRouteIdxCache[key] = idx
 	ambRouteIdxMu.Unlock()
 	return idx
 }
@@ -1463,6 +1486,7 @@ type ambPrecomputedVeh struct {
 	rawVehID   string
 	agencyID   string
 	code       string
+	dirStr     string
 	dest       string
 	bearingVal float64
 	inCatalog  bool
@@ -1548,6 +1572,7 @@ func precomputeAmbCatalogVeh(v ambVeh, snapAt time.Time, info operatorInfo, op *
 		rawVehID:   v.VehID,
 		agencyID:   agencyID,
 		code:       routeKey,
+		dirStr:     dirStr,
 		dest:       dest,
 		bearingVal: bearingVal,
 		inCatalog:  inCatalog,
@@ -1725,10 +1750,12 @@ type ambCatalogCacheKey struct {
 }
 
 type ambCatalogCacheEntry struct {
-	key              ambCatalogCacheKey
-	catalogOps       []*rtCatalogOp
-	vehicles         []ambPrecomputedVeh
-	latestObsByRoute map[busRouteKey]time.Time
+	key               ambCatalogCacheKey
+	catalogOps        []*rtCatalogOp
+	vehicles          []ambPrecomputedVeh
+	vehiclesByRoute   map[busRouteKey][]int
+	unlistedAmbByNorm map[string][]int
+	latestObsByRoute  map[busRouteKey]time.Time
 }
 
 func (e *ambCatalogCacheEntry) hasFreshRoute(agencyID, code string, now time.Time) bool {
@@ -1773,6 +1800,22 @@ func ambPrecomputedVehicles(snap *ambVehSnapshot) []ambPrecomputedVeh {
 		return entry.vehicles
 	}
 	return nil
+}
+
+func ambRecordDedupIdx[K comparable](dst map[K][]int, seen map[K]map[string]int, k K, vehKey string, idx int, precomputed []ambPrecomputedVeh) {
+	s := seen[k]
+	if s == nil {
+		s = map[string]int{}
+		seen[k] = s
+	}
+	if slot, dup := s[vehKey]; dup {
+		if precomputed[idx].obsAt.After(precomputed[dst[k][slot]].obsAt) {
+			dst[k][slot] = idx
+		}
+		return
+	}
+	s[vehKey] = len(dst[k])
+	dst[k] = append(dst[k], idx)
 }
 
 func ambPrecomputedEntry(snap *ambVehSnapshot) *ambCatalogCacheEntry {
@@ -1907,7 +1950,7 @@ func ambPrecomputedEntry(snap *ambVehSnapshot) *ambCatalogCacheEntry {
 			catalogs = append(catalogs, ambCatalogEntry{
 				info:     info,
 				op:       op,
-				routeIdx: cachedAmbRouteIndex(op),
+				routeIdx: cachedAmbRouteIndex(info.ID, op),
 			})
 		}
 	}
@@ -1928,6 +1971,10 @@ func ambPrecomputedEntry(snap *ambVehSnapshot) *ambCatalogCacheEntry {
 	}
 
 	var precomputed []ambPrecomputedVeh
+	vehiclesByRoute := map[busRouteKey][]int{}
+	unlistedAmbByNorm := map[string][]int{}
+	seenRouteVeh := map[busRouteKey]map[string]int{}
+	seenUnlistedVeh := map[string]map[string]int{}
 	latestObsByRoute := map[busRouteKey]time.Time{}
 	for _, k := range keys {
 		pts := skipPts[k]
@@ -1943,23 +1990,35 @@ func ambPrecomputedEntry(snap *ambVehSnapshot) *ambCatalogCacheEntry {
 				op = entry.op
 			}
 			rec := precomputeAmbCatalogVeh(v, snap.At, info, op, route, matched)
+			idx := len(precomputed)
+			precomputed = append(precomputed, rec)
+			vehKey := rec.rawVehID
+			if vehKey == "" {
+				vehKey = fmtCoordKey(rec.lat, rec.lon)
+			}
 			if rec.inCatalog && rec.agencyID != "" && rec.code != "" {
 				rk := busRouteKey{agencyID: rec.agencyID, code: rec.code}
 				if prev, ok := latestObsByRoute[rk]; !ok || rec.obsAt.After(prev) {
 					latestObsByRoute[rk] = rec.obsAt
 				}
+				ambRecordDedupIdx(vehiclesByRoute, seenRouteVeh, rk, vehKey, idx, precomputed)
+			} else if !rec.inCatalog && rec.agencyID == ambAgencyID {
+				if norm := ambNormLine(rec.code); norm != "" {
+					ambRecordDedupIdx(unlistedAmbByNorm, seenUnlistedVeh, norm, vehKey, idx, precomputed)
+				}
 			}
-			precomputed = append(precomputed, rec)
 		}
 	}
 
 	storedOps := make([]*rtCatalogOp, len(ops))
 	copy(storedOps, ops)
 	newEntry := &ambCatalogCacheEntry{
-		key:              key,
-		catalogOps:       storedOps,
-		vehicles:         precomputed,
-		latestObsByRoute: latestObsByRoute,
+		key:               key,
+		catalogOps:        storedOps,
+		vehicles:          precomputed,
+		vehiclesByRoute:   vehiclesByRoute,
+		unlistedAmbByNorm: unlistedAmbByNorm,
+		latestObsByRoute:  latestObsByRoute,
 	}
 	ambCatalogCacheMu.Lock()
 	ambCatalogCache = newEntry
@@ -1973,22 +2032,14 @@ func ambPrecomputedEntry(snap *ambVehSnapshot) *ambCatalogCacheEntry {
 // bus catalog (AMB, Moventis Sarbus/Costa/Sarfa/TCC/Lleida, Generalitat
 // interurban) and optionally filtered to box.
 func ambCatalogVehicles(now time.Time, box *trainBox) []any {
-	p := ambVehLive.Load()
-	if p == nil {
-		return nil
-	}
-	snap := p.snap.Load()
-	if snap == nil || now.Sub(snap.At) > ambVehMaxAge {
-		return nil
-	}
-	precomputed := ambPrecomputedVehicles(snap)
-	if len(precomputed) == 0 {
+	entry := ambFreshCatalogEntry(now)
+	if entry == nil || len(entry.vehicles) == 0 {
 		return nil
 	}
 	liveTrips := ambLiveTripMap()
 	var out []any
-	for i := range precomputed {
-		rec := &precomputed[i]
+	for i := range entry.vehicles {
+		rec := &entry.vehicles[i]
 		if !box.has(rec.lat, rec.lon) {
 			continue
 		}
@@ -2002,21 +2053,13 @@ func ambCatalogVehicles(now time.Time, box *trainBox) []any {
 // ambCatalogVehicleCounts counts fresh live GPS buses from AMB's catalog feed
 // without resolving ambLiveTripMap() or allocating per-vehicle *Obj maps.
 func ambCatalogVehicleCounts(now time.Time, box *trainBox) feedVehicleCounts {
-	p := ambVehLive.Load()
-	if p == nil {
-		return feedVehicleCounts{}
-	}
-	snap := p.snap.Load()
-	if snap == nil || now.Sub(snap.At) > ambVehMaxAge {
-		return feedVehicleCounts{}
-	}
-	precomputed := ambPrecomputedVehicles(snap)
-	if len(precomputed) == 0 {
+	entry := ambFreshCatalogEntry(now)
+	if entry == nil || len(entry.vehicles) == 0 {
 		return feedVehicleCounts{}
 	}
 	var c feedVehicleCounts
-	for i := range precomputed {
-		rec := &precomputed[i]
+	for i := range entry.vehicles {
+		rec := &entry.vehicles[i]
 		if !box.has(rec.lat, rec.lon) {
 			continue
 		}
@@ -2029,10 +2072,9 @@ func ambCatalogVehicleCounts(now time.Time, box *trainBox) feedVehicleCounts {
 	return c
 }
 
-// ambByLineLookup resolves live AMB feed vehicles for a line code, trying the
-// normalized key plus L-prefix, leading-zero, and dot-stripped aliases so feeds
-// sending "L0256", "010", or "e112" match catalog codes "256", "10", or "e11.2".
-func ambByLineLookup(byLine map[string][]ambVeh, code string) []ambVeh {
+// ambNormMapLookup resolves a normalized AMB line map entry by code, trying
+// exact, dot-stripped, L-stripped, leading-zero-stripped, and L-padded aliases.
+func ambNormMapLookup[T any](byLine map[string][]T, code string) []T {
 	if len(byLine) == 0 {
 		return nil
 	}
@@ -2043,13 +2085,11 @@ func ambByLineLookup(byLine map[string][]ambVeh, code string) []ambVeh {
 	if vs := byLine[norm]; len(vs) > 0 {
 		return vs
 	}
-	// Strip dots (e.g. "E11.2" -> "E112").
 	if nodot := strings.ReplaceAll(norm, ".", ""); nodot != norm {
 		if vs := byLine[nodot]; len(vs) > 0 {
 			return vs
 		}
 	}
-	// Strip leading l and/or leading zeros (e.g. "l0256" -> "256", "010" -> "10").
 	digits := strings.TrimPrefix(norm, "l")
 	trimmed := strings.TrimLeft(digits, "0")
 	if trimmed != "" && trimmed != norm {
@@ -2057,14 +2097,12 @@ func ambByLineLookup(byLine map[string][]ambVeh, code string) []ambVeh {
 			return vs
 		}
 	}
-	// Also try l-prefixed / zero-padded variants when catalog code is bare digits.
 	if trimmed != "" && trimmed == norm {
 		if vs := byLine["l"+trimmed]; len(vs) > 0 {
 			return vs
 		}
 		if len(trimmed) < 4 {
-			padded := "l" + strings.Repeat("0", 4-len(trimmed)) + trimmed
-			if vs := byLine[padded]; len(vs) > 0 {
+			if vs := byLine["l"+strings.Repeat("0", 4-len(trimmed))+trimmed]; len(vs) > 0 {
 				return vs
 			}
 		}
@@ -2072,103 +2110,57 @@ func ambByLineLookup(byLine map[string][]ambVeh, code string) []ambVeh {
 	return nil
 }
 
+// ambByLineLookup resolves live AMB feed vehicles for a line code.
+func ambByLineLookup(byLine map[string][]ambVeh, code string) []ambVeh {
+	return ambNormMapLookup(byLine, code)
+}
+
 // ambLineBuses returns the live GPS buses for one AMB / Moventis NAP /
 // Generalitat interurban line in the single-line view (/api/line/<agency>:<code>).
-// When multiple operators share a line code (e.g. amb:A1 vs moventis_sarbus:A1),
-// vehicles > 3 km from the opened line's route are excluded.
+// Ownership, suppression, skipLine exclusion, and missing-geometry rejection
+// are shared with the network map overlay via ambPrecomputedEntry.
 func ambLineBuses(agencyID, code, direction string, now time.Time) (buses []any, stale int) {
 	buses = []any{}
-	p := ambVehLive.Load()
-	if p == nil {
+	entry := ambFreshCatalogEntry(now)
+	if entry == nil || len(entry.vehicles) == 0 {
 		return buses, 0
 	}
-	snap := p.snap.Load()
-	if snap == nil || now.Sub(snap.At) > ambVehMaxAge {
-		return buses, 0
-	}
-	info := ambOperator
-	for _, o := range lineOperators() {
-		if o.ID == agencyID {
-			info = o
-			break
-		}
-	}
-	var op *rtCatalogOp
-	var route rtRoute
-	inCatalog := false
+	routeCode, inCatalog := "", false
 	if v, ok := rtCatalog.Load(agencyID); ok {
-		op = v.(*rtCatalogOp)
-		for _, r := range op.Lines {
-			if strings.EqualFold(r.Code, code) {
-				route = r
-				inCatalog = true
-				break
+		if op, _ := v.(*rtCatalogOp); op != nil {
+			for _, r := range op.Lines {
+				if strings.EqualFold(r.Code, code) {
+					routeCode, inCatalog = r.Code, true
+					break
+				}
 			}
-		}
-		if !inCatalog {
-			if cands := cachedAmbRouteIndex(op)[ambNormLine(code)]; len(cands) > 0 {
-				route = cands[0]
-				inCatalog = true
+			if !inCatalog {
+				if cands := cachedAmbRouteIndex(agencyID, op)[ambNormLine(code)]; len(cands) > 0 {
+					routeCode, inCatalog = cands[0].Code, true
+				}
 			}
 		}
 	}
-	var prof *rtLineProfile
-	if op != nil && op.Profiles != nil {
-		if inCatalog && route.Code != "" {
-			prof = op.Profiles[route.Code]
-		} else {
-			prof = op.Profiles[code]
-		}
+	var idxs []int
+	if inCatalog {
+		idxs = entry.vehiclesByRoute[busRouteKey{agencyID: agencyID, code: routeCode}]
+	} else if agencyID == ambAgencyID {
+		idxs = ambNormMapLookup(entry.unlistedAmbByNorm, code)
+	}
+	if len(idxs) == 0 {
+		return buses, 0
 	}
 	liveTrips := ambLiveTripMap()
-	lookupKeys := []string{code}
-	if inCatalog {
-		if disp := route.displayCode(); disp != "" && !strings.EqualFold(disp, code) {
-			lookupKeys = append([]string{disp}, lookupKeys...)
-		}
-		for _, rid := range route.RouteIDs {
-			if rid != "" {
-				lookupKeys = append(lookupKeys, rid)
-			}
-		}
-	}
-	var vs []ambVeh
-	seenVeh := map[string]bool{}
-	for _, lk := range lookupKeys {
-		for _, v := range ambByLineLookup(snap.ByLine, lk) {
-			vk := v.VehID
-			if vk == "" {
-				vk = fmtCoordKey(v.Lat, v.Lon)
-			}
-			if seenVeh[vk] {
-				continue
-			}
-			seenVeh[vk] = true
-			vs = append(vs, v)
-		}
-	}
-	if len(vs) == 0 {
-		return buses, 0
-	}
-	for _, v := range vs {
-		if prof != nil {
-			if dist := ambProfileMinDistKm(prof, v.Lat, v.Lon); !math.IsInf(dist, 1) && dist > ambCatalogMaxDistKm {
-				continue
-			}
-		}
-		dirStr := ambDirToGTFS(v.Dir)
-		if direction != "both" && direction != "" && dirStr != "" && dirStr != direction {
+	for _, idx := range idxs {
+		rec := &entry.vehicles[idx]
+		if direction != "both" && direction != "" && rec.dirStr != "" && rec.dirStr != direction {
 			continue
 		}
-		obsAt := v.ObservedAt
-		if obsAt.IsZero() {
-			obsAt = snap.At
-		}
-		if now.Sub(obsAt) > ambVehMaxAge {
+		if now.Sub(rec.obsAt) > ambVehMaxAge {
 			stale++
 			continue
 		}
-		if obj := ambCatalogVehicleJSONWithTrips(v, snap.At, now, info, op, route, inCatalog, liveTrips); obj != nil {
+		if obj := rec.toJSON(now, liveTrips); obj != nil {
 			buses = append(buses, obj)
 		}
 	}

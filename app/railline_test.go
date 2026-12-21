@@ -1188,6 +1188,7 @@ func TestRailLineDetailsFallbacksAndOperatorLiveDispatchOffline(t *testing.T) {
 		At: now,
 		ByLine: map[string][]ambVeh{
 			ambNormLine("M1"): {{VehID: "AMB1", Line: "M1", Lat: 41.541, Lon: 2.441, ObservedAt: now}},
+			ambNormLine("S1"): {{VehID: "SARFA1", Line: "S1", Lat: 41.541, Lon: 2.441, ObservedAt: now}},
 		},
 	})
 	ambVehLive.Store(ap)
@@ -1200,19 +1201,90 @@ func TestRailLineDetailsFallbacksAndOperatorLiveDispatchOffline(t *testing.T) {
 		t.Fatalf("amb source = %q, want amb_gps_unofficial", got)
 	}
 
-	sarfaOp := mkBusOp(movSarfaAgencyID, "M1")
+	sarfaOp := mkBusOp(movSarfaAgencyID, "S1")
 	setTestRTCatalogOp(t, movSarfaAgencyID, sarfaOp)
-	resSarfa := railLineDetails(operatorInfo{ID: movSarfaAgencyID, Name: "Sarfa", Mode: "bus"}, sarfaOp, "M1", "0", nil, now)
+	resSarfa := railLineDetails(operatorInfo{ID: movSarfaAgencyID, Name: "Sarfa", Mode: "bus"}, sarfaOp, "S1", "0", nil, now)
 	if got := resSarfa.ObjAt("railData").Str("source"); got != "amb_gps_unofficial" {
 		t.Fatalf("movSarfa AMB GPS source = %q, want amb_gps_unofficial", got)
 	}
 
-	// 4. Moventis Vallès live dispatch (disabled env -> returns empty slice cleanly with zero network calls).
+	// 4. Moventis Vallès live dispatch: must fall through to moventis_valles_predictions
+	//    even when AMB has live L20 colliding with A6's numeric RouteID "20" or an
+	//    amb:A1 Aerobús closer to a shared Barcelona terminal.
 	t.Setenv("ARRIBO_MOVENTIS_VALLES", "0")
 	t.Setenv("ARRIBO_MOVENTIS_ALL", "0")
-	resValles := railLineDetails(operatorInfo{ID: movVallesAgencyID, Name: "Moventis Vallès", Mode: "bus"}, mkBusOp(movVallesAgencyID, "A1"), "A1", "0", nil, now)
-	if got := resValles.ObjAt("railData").Str("source"); got != "moventis_valles_predictions" {
-		t.Fatalf("movValles source = %q, want moventis_valles_predictions", got)
+	ambCollisionOp := &rtCatalogOp{
+		AgencyID: ambAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "M1", Name: "Synthetic M1"},
+			{Code: "A1", Name: "Aerobús T1"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"M1": ambOp.Profiles["M1"],
+			"A1": {
+				Code: "A1",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Aeroport T1",
+					Stops: []rtLineStop{
+						{ID: "AERO_1", Name: "Pl. Catalunya", Lat: 41.3870, Lon: 2.1700},
+						{ID: "AERO_2", Name: "Aeroport T1", Lat: 41.2970, Lon: 2.0780},
+					},
+				}},
+			},
+		},
+	}
+	setTestRTCatalogOp(t, ambAgencyID, ambCollisionOp)
+	vallesOp := &rtCatalogOp{
+		AgencyID: movVallesAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "A1", Name: "Sabadell - Barcelona", RouteIDs: []string{"19"}},
+			{Code: "A6", Name: "Barcelona (Lesseps) - Sant Cugat", RouteIDs: []string{"20"}},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"A1": {
+				Code: "A1",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Barcelona",
+					Stops: []rtLineStop{
+						{ID: "MV_A1_1", Name: "Fabra i Puig", Lat: 41.3970, Lon: 2.1760},
+						{ID: "MV_A1_2", Name: "Sabadell", Lat: 41.5460, Lon: 2.1080},
+					},
+				}},
+			},
+			"A6": {
+				Code: "A6",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Sant Cugat",
+					Stops: []rtLineStop{
+						{ID: "MV_A6_1", Name: "Lesseps", Lat: 41.4060, Lon: 2.1500},
+						{ID: "MV_A6_2", Name: "Sant Cugat", Lat: 41.4730, Lon: 2.0860},
+					},
+				}},
+			},
+		},
+	}
+	setTestRTCatalogOp(t, movVallesAgencyID, vallesOp)
+	ap.snap.Store(&ambVehSnapshot{
+		At: now,
+		ByLine: map[string][]ambVeh{
+			ambNormLine("M1"):  {{VehID: "AMB1", Line: "M1", Lat: 41.541, Lon: 2.441, ObservedAt: now}},
+			ambNormLine("S1"):  {{VehID: "SARFA1", Line: "S1", Lat: 41.541, Lon: 2.441, ObservedAt: now}},
+			ambNormLine("A1"):  {{VehID: "AERO1", Line: "A1", Dir: 1, Lat: 41.3871, Lon: 2.1701, ObservedAt: now}},
+			ambNormLine("L20"): {{VehID: "AMBL20", Line: "L20", Dir: 1, Lat: 41.4061, Lon: 2.1501, ObservedAt: now}},
+		},
+	})
+	resVallesA1 := railLineDetails(operatorInfo{ID: movVallesAgencyID, Name: "Moventis Vallès", Mode: "bus"}, vallesOp, "A1", "0", nil, now)
+	if got := resVallesA1.ObjAt("railData").Str("source"); got != "moventis_valles_predictions" {
+		t.Fatalf("movValles A1 (overlapping Aerobús) source = %q, want moventis_valles_predictions", got)
+	}
+	resVallesA6 := railLineDetails(operatorInfo{ID: movVallesAgencyID, Name: "Moventis Vallès", Mode: "bus"}, vallesOp, "A6", "0", nil, now)
+	if got := resVallesA6.ObjAt("railData").Str("source"); got != "moventis_valles_predictions" {
+		t.Fatalf("movValles A6 (RouteID 20 vs AMB L20) source = %q, want moventis_valles_predictions", got)
 	}
 
 	// 5. TMB bus live dispatch (seeded tmbBusLineCache + credentials -> cache hit, zero network calls).
