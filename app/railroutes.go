@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha1"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -113,16 +114,81 @@ func gzipBytes(raw []byte) []byte {
 	return buf.Bytes()
 }
 
+const maxGunzipPrealloc = 16 << 20 // 16 MiB cap against corrupt gzip ISIZE trailers
+
+var gzipPool = sync.Pool{New: func() any {
+	w, _ := gzip.NewWriterLevel(io.Discard, gzip.DefaultCompression)
+	return w
+}}
+
+var gunzipPool sync.Pool
+
+var gunzipCopyBufPool = sync.Pool{New: func() any {
+	b := make([]byte, 32*1024)
+	return &b
+}}
+
+func acquireGzipReader(r io.Reader) (*gzip.Reader, error) {
+	if v := gunzipPool.Get(); v != nil {
+		gr := v.(*gzip.Reader)
+		if err := gr.Reset(r); err != nil {
+			return nil, err
+		}
+		return gr, nil
+	}
+	return gzip.NewReader(r)
+}
+
+func releaseGzipReader(gr *gzip.Reader, ok bool) {
+	if gr == nil {
+		return
+	}
+	_ = gr.Close()
+	if ok {
+		gunzipPool.Put(gr)
+	}
+}
+
+func writeGunzipped(w io.Writer, gz []byte) (int64, error) {
+	gr, err := acquireGzipReader(bytes.NewReader(gz))
+	if err != nil {
+		return 0, err
+	}
+	ok := false
+	defer func() { releaseGzipReader(gr, ok) }()
+	bp := gunzipCopyBufPool.Get().(*[]byte)
+	defer gunzipCopyBufPool.Put(bp)
+	n, err := io.CopyBuffer(w, gr, *bp)
+	if err != nil {
+		return n, err
+	}
+	ok = true
+	return n, nil
+}
+
 func gunzipBytes(gz []byte) []byte {
-	gr, err := gzip.NewReader(bytes.NewReader(gz))
+	if len(gz) == 0 {
+		return nil
+	}
+	gr, err := acquireGzipReader(bytes.NewReader(gz))
 	if err != nil {
 		return nil
 	}
-	defer gr.Close()
+	ok := false
+	defer func() { releaseGzipReader(gr, ok) }()
 	var buf bytes.Buffer
+	if len(gz) >= 18 {
+		if hint := binary.LittleEndian.Uint32(gz[len(gz)-4:]); hint > 0 {
+			if hint > maxGunzipPrealloc {
+				hint = maxGunzipPrealloc
+			}
+			buf.Grow(int(hint) + bytes.MinRead)
+		}
+	}
 	if _, err := buf.ReadFrom(gr); err != nil {
 		return nil
 	}
+	ok = true
 	return buf.Bytes()
 }
 
@@ -140,6 +206,31 @@ func sendPrecompressedJSONWithETag(q *xreq, res *xres, raw, gz []byte, etagRaw, 
 		}
 		res.h.Set("Content-Encoding", "gzip")
 		res.send(gz)
+		return
+	}
+	if len(raw) == 0 && len(gz) > 0 && etagRaw != "" {
+		suppressETag := res.noETag || hasNoStoreCacheControl(res.h)
+		if suppressETag {
+			res.h.Del("ETag")
+		} else {
+			res.h.Set("ETag", etagRaw)
+		}
+		if !suppressETag && res.fresh() {
+			res.status = 304
+			res.h.Del("Content-Type")
+			res.h.Del("Content-Length")
+			res.h.Del("Transfer-Encoding")
+			res.end(nil)
+			return
+		}
+		if res.req.method == "HEAD" {
+			res.end(nil)
+			return
+		}
+		if !res.ended {
+			res.gunzipBody = gz
+			res.ended = true
+		}
 		return
 	}
 	if len(raw) == 0 && len(gz) > 0 {

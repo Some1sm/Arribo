@@ -97,6 +97,16 @@ func newReportEntry(v any) *reportEntry {
 	return e
 }
 
+// isRetainedReportField reports whether top-level key k is read outside
+// hJournalism (which serves respGz directly).
+func isRetainedReportField(k string) bool {
+	switch k {
+	case "meta", "summary", "rankingMostDelayed", "agencyStats", "termometre", "error":
+		return true
+	}
+	return false
+}
+
 // reportEntryFromJSON splits a compact JSON object into its fields.
 func reportEntryFromJSON(b []byte) (*reportEntry, error) {
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -151,6 +161,15 @@ func reportEntryFromJSON(b []byte) (*reportEntry, error) {
 		if gz := gzipBytes(raw); len(gz) > 0 {
 			e.respGz = gz
 			e.respETagGz = weakETagBytes(gz)
+			// Retain only fields read outside hJournalism so bulky arrays like
+			// allStopDelays are not kept uncompressed alongside respGz.
+			kept := make([]rawField, 0, 6)
+			for _, f := range e.fields {
+				if isRetainedReportField(f.k) {
+					kept = append(kept, f)
+				}
+			}
+			e.fields = kept
 		} else {
 			e.respRaw = raw
 		}
@@ -290,8 +309,8 @@ func (c *ReportCache) loadLatestFromDisk() {
 	}
 }
 
-// loadReportFile reads a report as JSON.parse would, then keeps it as
-// compact JSON.
+// loadReportFile reads a report directly from disk into a reportEntry,
+// compacting non-compact legacy files without building an intermediate *Obj tree.
 func loadReportFile(f reportFile) (*reportEntry, error) {
 	key := f.fullPath + "|" + numToString(f.mtime)
 	reportFileMu.Lock()
@@ -305,16 +324,17 @@ func loadReportFile(f reportFile) (*reportEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	v, err := parseJSON(b)
+	if len(b) > 0 && (b[0] != '{' || b[len(b)-1] != '}' || bytes.IndexAny(b, "\n\r\t") >= 0) {
+		var compact bytes.Buffer
+		compact.Grow(len(b))
+		if err := json.Compact(&compact, b); err != nil {
+			return nil, err
+		}
+		b = compact.Bytes()
+	}
+	e, err := reportEntryFromJSON(b)
 	if err != nil {
 		return nil, err
-	}
-	if _, ok := v.(*Obj); !ok {
-		return nil, errors.New("not an object")
-	}
-	e := newReportEntry(v)
-	if e == nil {
-		return nil, errors.New("unserializable report")
 	}
 	reportFileMu.Lock()
 	if len(reportFileCache) >= 8 {

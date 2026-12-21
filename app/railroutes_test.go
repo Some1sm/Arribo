@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -220,18 +221,102 @@ func TestSendPrecompressedJSON(t *testing.T) {
 	}
 }
 
+func TestSendPrecompressedJSONWithETagDeferredGunzip304AndHead(t *testing.T) {
+	raw := []byte(`{"success":true,"data":"` + strings.Repeat("y", 2048) + `"}`)
+	gz := gzipBytes(raw)
+	if len(gz) == 0 {
+		t.Fatal("expected gzipBytes to compress >1024B payload")
+	}
+	etagRaw := weakETagBytes(raw)
+	etagGz := weakETagBytes(gz)
+
+	// 1. Identity GET defers gunzip to flush() instead of populating res.body under lock.
+	rGet := httptest.NewRequest(http.MethodGet, "/test", nil)
+	qGet := &xreq{r: rGet, method: http.MethodGet}
+	recGet := httptest.NewRecorder()
+	resGet := newXres(recGet, qGet)
+	sendPrecompressedJSONWithETag(qGet, resGet, nil, gz, etagRaw, etagGz, 30)
+	if resGet.status != http.StatusOK {
+		t.Fatalf("identity GET status = %d, want 200", resGet.status)
+	}
+	if resGet.body != nil || len(resGet.gunzipBody) == 0 {
+		t.Fatalf("expected deferred gunzipBody with nil res.body before flush; bodyLen=%d gunzipLen=%d", len(resGet.body), len(resGet.gunzipBody))
+	}
+	if got := resGet.h.Get("ETag"); got != etagRaw {
+		t.Fatalf("identity GET ETag = %q, want %q", got, etagRaw)
+	}
+	if err := resGet.flush(); err != nil {
+		t.Fatalf("identity GET flush: %v", err)
+	}
+	if recGet.Code != http.StatusOK || recGet.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("identity GET flushed: code=%d CE=%q", recGet.Code, recGet.Header().Get("Content-Encoding"))
+	}
+	if !bytes.Equal(recGet.Body.Bytes(), raw) {
+		t.Fatal("identity GET flushed body mismatch")
+	}
+
+	// 2. Non-gzip If-None-Match -> 304 Not Modified without decompressing gz.
+	corruptGz := []byte("not-valid-gzip-bytes")
+	r304 := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r304.Header.Set("If-None-Match", etagRaw)
+	q304 := &xreq{r: r304, method: http.MethodGet}
+	rec304 := httptest.NewRecorder()
+	res304 := newXres(rec304, q304)
+	sendPrecompressedJSONWithETag(q304, res304, nil, corruptGz, etagRaw, etagGz, 30)
+	if res304.status != http.StatusNotModified {
+		t.Fatalf("identity 304 status = %d, want 304", res304.status)
+	}
+	if res304.gunzipBody != nil || len(res304.body) != 0 {
+		t.Fatalf("identity 304 should not schedule gunzip or body")
+	}
+	if err := res304.flush(); err != nil {
+		t.Fatalf("identity 304 flush: %v", err)
+	}
+	if rec304.Code != http.StatusNotModified || rec304.Body.Len() != 0 {
+		t.Fatalf("identity 304 flushed: code=%d bodyLen=%d", rec304.Code, rec304.Body.Len())
+	}
+
+	// 3. Non-gzip HEAD -> 200 OK with ETag and headers, no decompression, empty body.
+	rHead := httptest.NewRequest(http.MethodHead, "/test", nil)
+	qHead := &xreq{r: rHead, method: http.MethodHead}
+	recHead := httptest.NewRecorder()
+	resHead := newXres(recHead, qHead)
+	sendPrecompressedJSONWithETag(qHead, resHead, nil, corruptGz, etagRaw, etagGz, 30)
+	if resHead.status != http.StatusOK || resHead.gunzipBody != nil {
+		t.Fatalf("identity HEAD status=%d gunzipLen=%d, want 200 and 0", resHead.status, len(resHead.gunzipBody))
+	}
+	if got := resHead.h.Get("ETag"); got != etagRaw {
+		t.Fatalf("identity HEAD ETag = %q, want %q", got, etagRaw)
+	}
+	if err := resHead.flush(); err != nil {
+		t.Fatalf("identity HEAD flush: %v", err)
+	}
+	if recHead.Code != http.StatusOK || recHead.Body.Len() != 0 {
+		t.Fatalf("identity HEAD flushed: code=%d bodyLen=%d", recHead.Code, recHead.Body.Len())
+	}
+}
+
 func TestGunzipBytesInvalidAndTruncated(t *testing.T) {
+	if got := gunzipBytes(nil); got != nil {
+		t.Fatalf("gunzipBytes(nil) = %v, want nil", got)
+	}
 	if got := gunzipBytes([]byte("not-gzip")); got != nil {
 		t.Fatalf("gunzipBytes(invalid) = %v, want nil", got)
 	}
 	raw := []byte(strings.Repeat("hello world ", 200))
 	gz := gzipBytes(raw)
-	if len(gz) < 16 {
+	if len(gz) < 18 {
 		t.Fatalf("unexpectedly short gz len %d", len(gz))
 	}
 	// Truncated gzip stream should return nil on ReadFrom error.
 	if got := gunzipBytes(gz[:len(gz)-10]); got != nil {
 		t.Fatalf("gunzipBytes(truncated) = %v, want nil", got)
+	}
+	// Corrupt huge ISIZE trailer (4 GiB) must be safely capped and rejected on trailer check.
+	hugeTrailer := append([]byte(nil), gz...)
+	binary.LittleEndian.PutUint32(hugeTrailer[len(hugeTrailer)-4:], 0xFFFFFFFF)
+	if got := gunzipBytes(hugeTrailer); got != nil {
+		t.Fatalf("gunzipBytes(corrupt ISIZE) = %d bytes, want nil", len(got))
 	}
 }
 

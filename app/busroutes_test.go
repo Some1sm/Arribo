@@ -258,7 +258,7 @@ func TestPrecompressedCacheServe(t *testing.T) {
 		}
 		firstAt := c.at
 
-		// 2. Warm hit (plain client -> gunzip fallback, no rebuild).
+		// 2. Warm hit (plain client -> deferred gunzip on flush, no rebuild).
 		q2, res2 := newReqRes(nil)
 		c.serve(nil, q2, res2, "k1", time.Minute, 90, buildRaw)
 		if builds != 1 {
@@ -267,7 +267,10 @@ func TestPrecompressedCacheServe(t *testing.T) {
 		if got := res2.h.Get("Content-Encoding"); got != "" {
 			t.Fatalf("warm plain Content-Encoding = %q, want empty", got)
 		}
-		if !bytes.Equal(res2.body, largeV1) {
+		if err := res2.flush(); err != nil {
+			t.Fatalf("warm plain flush: %v", err)
+		}
+		if !bytes.Equal(res2.w.(*httptest.ResponseRecorder).Body.Bytes(), largeV1) {
 			t.Fatalf("warm plain body mismatch")
 		}
 		if !c.at.Equal(firstAt) {

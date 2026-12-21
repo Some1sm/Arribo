@@ -823,6 +823,16 @@ func TestJournalismPrecompressedSingleCopyAndEdgeCases(t *testing.T) {
 		t.Fatalf("identity 304: status=%d bodyLen=%d", recRaw304.Code, recRaw304.Body.Len())
 	}
 
+	reqRawHead := httptest.NewRequest(http.MethodHead, "/api/analytics/journalism?hours=24", nil)
+	recRawHead := httptest.NewRecorder()
+	s.ServeHTTP(recRawHead, reqRawHead)
+	if recRawHead.Code != http.StatusOK || recRawHead.Body.Len() != 0 || recRawHead.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("identity HEAD: status=%d bodyLen=%d CE=%q", recRawHead.Code, recRawHead.Body.Len(), recRawHead.Header().Get("Content-Encoding"))
+	}
+	if got := recRawHead.Header().Get("ETag"); got != largeEntry.respETagRaw {
+		t.Errorf("identity HEAD ETag=%q, want %q", got, largeEntry.respETagRaw)
+	}
+
 	// 3. Small *reportEntry (< 1024 bytes) skips gzip even when client accepts gzip.
 	reqSmall := httptest.NewRequest(http.MethodGet, "/api/analytics/journalism?hours=48", nil)
 	reqSmall.Header.Set("Accept-Encoding", "gzip")
@@ -973,5 +983,8 @@ func BenchmarkJournalismHandler(b *testing.B) {
 	})
 	b.Run("identity", func(b *testing.B) {
 		runBench(b, nil)
+	})
+	b.Run("identity_304", func(b *testing.B) {
+		runBench(b, map[string]string{"If-None-Match": entry.respETagRaw})
 	})
 }
