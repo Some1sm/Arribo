@@ -262,7 +262,140 @@ withFixture(dir => {
   assert.ok(res.errors.some(e => e.startsWith('docs/plan/ACTIVE_PLAN.md:') && e.includes(legacy('networkMap'))));
 });
 
-// 11. Cleaned repository passes via both checkDocs() and CLI
+// 11. Environment variable parity: passing fixture (Go, compose.yaml, .env.example, OPERATIONS.md)
+withFixture(dir => {
+  writeFile(
+    path.join(dir, 'app', 'config.go'),
+    [
+      'package main',
+      'import "os"',
+      'func readCfg() {',
+      '  _ = os.Getenv("PORT")',
+      '  _ = os.Getenv("SNAPSHOT_RETENTION_HOURS")',
+      '  _ = os.Getenv("ARRIBO_MCP_TOKEN")',
+      '  _, _ = os.LookupEnv("ARRIBO_SPECIAL_LINES")',
+      '  _ = envNumberOr("RATE_LIMIT_ANALYTICS_MAX", 12)',
+      '}'
+    ].join('\n') + '\n'
+  );
+  // Test files must be ignored by the Go env scanner.
+  writeFile(
+    path.join(dir, 'app', 'config_test.go'),
+    'package main\nimport "os"\nfunc testOnly() { _ = os.Getenv("TEST_ONLY_UNDOC_VAR") }\n'
+  );
+  writeFile(
+    path.join(dir, 'compose.yaml'),
+    [
+      'services:',
+      '  arribo:',
+      '    environment:',
+      '      - PORT=3000',
+      '      - TZ=Europe/Madrid',
+      '      - SNAPSHOT_RETENTION_HOURS=${SNAPSHOT_RETENTION_HOURS:-6}',
+      '      - ARRIBO_MCP=${ARRIBO_MCP:-1}',
+      '      - ARRIBO_MCP_TOKEN=${ARRIBO_MCP_TOKEN:-}',
+      '  cloudflared:',
+      '    environment:',
+      '      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:?required}'
+    ].join('\n') + '\n'
+  );
+  writeFile(
+    path.join(dir, '.env.example'),
+    [
+      'PORT=3000',
+      'SNAPSHOT_RETENTION_HOURS=6',
+      'ARRIBO_MCP_TOKEN=',
+      'CLOUDFLARE_TUNNEL_TOKEN='
+    ].join('\n') + '\n'
+  );
+  writeFile(
+    path.join(dir, 'OPERATIONS.md'),
+    [
+      '# Operations',
+      'Vars: `PORT`, `SNAPSHOT_RETENTION_HOURS`, `ARRIBO_MCP`, `ARRIBO_MCP_TOKEN`, `RATE_LIMIT_ANALYTICS_MAX`.'
+    ].join('\n') + '\n'
+  );
+  writeFile(path.join(dir, 'README.md'), '# README\nUses `ARRIBO_SPECIAL_LINES`.\n');
+
+  const res = checkDocs(dir);
+  assert.equal(res.failures, 0, `expected 0 errors on synced env parity fixture, got:\n${res.errors.join('\n')}`);
+});
+
+// 12. Environment variable parity: fails on undocumented Go vars, missing OPERATIONS.md compose vars, and .env.example drift
+withFixture(dir => {
+  writeFile(
+    path.join(dir, 'app', 'server.go'),
+    [
+      'package main',
+      'import "os"',
+      'func readCfg() {',
+      '  _ = os.Getenv("UNDOC_GO_FLAG")',
+      '  _ = envNumberOr("UNDOC_RATE_LIMIT", 30)',
+      '}'
+    ].join('\n') + '\n'
+  );
+  writeFile(
+    path.join(dir, 'compose.yaml'),
+    [
+      'services:',
+      '  arribo:',
+      '    environment:',
+      '      - TZ=Europe/Madrid',
+      '      - SNAPSHOT_RETENTION_HOURS=${SNAPSHOT_RETENTION_HOURS:-6}',
+      '      - ARRIBO_MISSING_IN_OPS=${ARRIBO_MISSING_IN_OPS:-1}',
+      '      - ARRIBO_MCP_TOKEN=${ARRIBO_MCP_TOKEN:-}'
+    ].join('\n') + '\n'
+  );
+  writeFile(
+    path.join(dir, '.env.example'),
+    'SNAPSHOT_RETENTION_HOURS=2\n'
+  );
+  writeFile(
+    path.join(dir, 'OPERATIONS.md'),
+    '# Operations\nDocuments `SNAPSHOT_RETENTION_HOURS` and `ARRIBO_MCP_TOKEN`.\n'
+  );
+
+  const res = checkDocs(dir);
+  assert.equal(res.failures, 5, `expected 5 env parity errors, got:\n${res.errors.join('\n')}`);
+  assert.ok(res.errors.some(e => e.includes('Undocumented Go environment variable: UNDOC_GO_FLAG')));
+  assert.ok(res.errors.some(e => e.includes('Undocumented Go environment variable: UNDOC_RATE_LIMIT')));
+  assert.ok(res.errors.some(e => e.startsWith('OPERATIONS.md:') && e.includes('ARRIBO_MISSING_IN_OPS')));
+  assert.ok(res.errors.some(e => e.startsWith('.env.example:') && e.includes('ARRIBO_MCP_TOKEN')));
+  assert.ok(res.errors.some(e => e.startsWith('.env.example:') && e.includes('SNAPSHOT_RETENTION_HOURS')));
+});
+
+// 13. Stale DATA_DIR history-only and ARRIBO_MOVENTIS_LINES boolean-default claims fail in GUIDES
+withFixture(dir => {
+  writeFile(
+    path.join(dir, 'CLAUDE.md'),
+    [
+      '# CLAUDE',
+      '| `DATA_DIR` | `./data` | History DB directory only — **not** a global cache override |',
+      '| `ARRIBO_MOVENTIS` / `_LINES` / `_MARESME` | `1` in compose | Moventis pollers |'
+    ].join('\n') + '\n'
+  );
+  writeFile(
+    path.join(dir, 'AGENTS.md'),
+    [
+      '# AGENTS',
+      'DATA_DIR controls',
+      'history placement, not all caches; REPORTS_DIR independently controls reports.'
+    ].join('\n') + '\n'
+  );
+  writeFile(
+    path.join(dir, 'README.md'),
+    '# README\n| `ARRIBO_MOVENTIS` / `ARRIBO_MOVENTIS_LINES` | `1` in compose | Moventis pollers |\n'
+  );
+
+  const res = checkDocs(dir);
+  assert.equal(res.failures, 4, `expected 4 stale env claim errors, got:\n${res.errors.join('\n')}`);
+  assert.ok(res.errors.some(e => e.startsWith('CLAUDE.md:') && e.includes('DATA_DIR')));
+  assert.ok(res.errors.some(e => e.startsWith('CLAUDE.md:') && e.includes('ARRIBO_MOVENTIS_LINES')));
+  assert.ok(res.errors.some(e => e.startsWith('AGENTS.md:') && e.includes('DATA_DIR')));
+  assert.ok(res.errors.some(e => e.startsWith('README.md:') && e.includes('ARRIBO_MOVENTIS_LINES')));
+});
+
+// 14. Cleaned repository passes via both checkDocs() and CLI
 {
   const res = checkDocs(ROOT);
   assert.equal(res.failures, 0, `repository failed docs_check:\n${res.errors.join('\n')}`);

@@ -55,6 +55,8 @@ const RETIRED_MONOLITHIC_I18N_BARE_RE = /^(?:ca|es|en)\.js$/;
 const RETIRED_MONOLITHIC_I18N_PATH_RE =
   /^(?:\/?public\/|\/?js\/|\/)?(?:js\/)?i18n\/(?:(?:ca|es|en)\.js|\{[^{}]*\b(?:ca|es|en)\b[^{}]*\}\.js)$/;
 
+const ENV_VAR_ALLOWLIST = new Set(['TZ']);
+
 const STALE_BUILD_CLAIM_PATTERNS = [
   {
     re: /\brecursive(?:ly)?\s+(?:js\s+|css\s+|js\/css\s+)?minif(?:ier|y|ies|ying)\b/i,
@@ -67,6 +69,21 @@ const STALE_BUILD_CLAIM_PATTERNS = [
   {
     re: /\b(?:html\b[^.\n]{0,30}\bsw\.js|\bsw\.js\b[^.\n]{0,30}\bhtml)\b[^.\n]{0,40}\b(?:served\s+)?unchanged\b/i,
     reason: 'stale unchanged HTML/sw.js claim (minify_public.js rewrites HTML script tags and sw.js)'
+  }
+];
+
+const STALE_ENV_CLAIM_PATTERNS = [
+  {
+    re: /\bDATA_DIR\b(?:[^.\n]|\.(?=\/)){0,120}\b(?:history(?:\s+db)?\s+(?:directory|placement)\s+only|not\s+(?:a\s+global\s+cache\s+override|all\s+caches))\b/i,
+    reason: 'stale DATA_DIR history-only claim (DATA_DIR controls 8 history and cache paths in app/*.go)'
+  },
+  {
+    re: /\b(?:ARRIBO_MOVENTIS_LINES|_LINES)\b[^|\n]*\|[^|\n]*`?\b1`?\s+in\s+compose\b/i,
+    reason: 'stale ARRIBO_MOVENTIS_LINES boolean-default grouping (unset by default; accepts comma-separated line IDs)'
+  },
+  {
+    re: /\bARRIBO_MOVENTIS_LINES\b(?:[^.\n]|\.(?=\/)){0,80}\b(?:default(?:s|ing)?\s+(?:to\s+)?`?1`?|`?1`?\s+in\s+compose)\b/i,
+    reason: 'stale ARRIBO_MOVENTIS_LINES boolean-default claim (unset by default; accepts comma-separated line IDs)'
   }
 ];
 
@@ -219,6 +236,179 @@ function checkStaleBuildClaims(file, lines, fail) {
       if (re.test(line)) {
         fail(file, `Stale build claim at line ${i + 1}: ${reason}`);
         break;
+      }
+    }
+  }
+}
+
+function checkStaleEnvClaims(file, lines, fail) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const nextLine = i + 1 < lines.length ? lines[i + 1] : '';
+    for (const { re, reason } of STALE_ENV_CLAIM_PATTERNS) {
+      if (re.test(line)) {
+        fail(file, `Stale env claim at line ${i + 1}: ${reason}`);
+        break;
+      }
+      if (nextLine && !re.test(nextLine) && re.test(`${line} ${nextLine}`)) {
+        fail(file, `Stale env claim at line ${i + 1}: ${reason}`);
+        break;
+      }
+    }
+  }
+}
+
+function discoverGoEnvVars(root) {
+  const appDir = path.join(root, 'app');
+  const found = new Map();
+  if (!fs.existsSync(appDir)) return found;
+  const files = fs.readdirSync(appDir, { withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name.endsWith('.go') && !entry.name.endsWith('_test.go'))
+    .map(entry => entry.name)
+    .sort();
+  const re = /\b(?:os\.Getenv|os\.LookupEnv|envNumberOr)\(\s*"([A-Z][A-Z0-9_]*)"/g;
+  for (const name of files) {
+    const text = fs.readFileSync(path.join(appDir, name), 'utf8');
+    for (const match of text.matchAll(re)) {
+      const key = match[1];
+      if (!found.has(key)) found.set(key, []);
+      const rel = `app/${name}`;
+      if (!found.get(key).includes(rel)) found.get(key).push(rel);
+    }
+  }
+  return found;
+}
+
+function parseComposeEnv(root) {
+  const composePath = path.join(root, 'compose.yaml');
+  if (!fs.existsSync(composePath)) return null;
+  const lines = fs.readFileSync(composePath, 'utf8').split(/\r?\n/);
+  const arriboVars = new Set();
+  const defaults = new Map();
+  const hostInterpolatedVars = new Set();
+
+  let inServices = false;
+  let currentService = '';
+  let inEnv = false;
+
+  for (const line of lines) {
+    if (/^services:\s*$/.test(line)) {
+      inServices = true;
+      continue;
+    }
+    if (!inServices) continue;
+    if (/^[a-zA-Z0-9_-]+:/.test(line)) {
+      inServices = false;
+      currentService = '';
+      inEnv = false;
+      continue;
+    }
+    const svcMatch = line.match(/^  ([a-zA-Z0-9_-]+):\s*$/);
+    if (svcMatch) {
+      currentService = svcMatch[1];
+      inEnv = false;
+      continue;
+    }
+    if (/^    environment:\s*$/.test(line)) {
+      inEnv = true;
+      continue;
+    }
+    if (inEnv && /^    [a-zA-Z0-9_-]+:/.test(line)) {
+      inEnv = false;
+      continue;
+    }
+    if (!inEnv) continue;
+
+    const itemMatch = line.match(/^\s*-\s*([A-Z][A-Z0-9_]*)=(.*)$/);
+    if (!itemMatch) continue;
+    const key = itemMatch[1];
+    let rawVal = itemMatch[2].trim();
+    if (
+      (rawVal.startsWith('"') && rawVal.endsWith('"')) ||
+      (rawVal.startsWith("'") && rawVal.endsWith("'"))
+    ) {
+      rawVal = rawVal.slice(1, -1);
+    }
+
+    if (currentService === 'arribo') {
+      arriboVars.add(key);
+    }
+
+    const interpMatch = rawVal.match(/^\$\{([A-Z][A-Z0-9_]*)(?:(:?-)([^}]*)|(:?\?)([^}]*))\}$/);
+    if (interpMatch) {
+      const hostVar = interpMatch[1];
+      const isDefaultForm = interpMatch[2] !== undefined;
+      const defaultVal = isDefaultForm ? interpMatch[3] : '';
+      const isRequiredForm = interpMatch[4] !== undefined;
+      if (isRequiredForm || (isDefaultForm && defaultVal === '')) {
+        hostInterpolatedVars.add(hostVar);
+      } else if (isDefaultForm && defaultVal !== '' && currentService === 'arribo') {
+        defaults.set(hostVar, defaultVal);
+      }
+    } else if (currentService === 'arribo' && rawVal !== '') {
+      defaults.set(key, rawVal);
+    }
+  }
+
+  return { arriboVars, defaults, hostInterpolatedVars };
+}
+
+function parseEnvExample(root) {
+  const envPath = path.join(root, '.env.example');
+  if (!fs.existsSync(envPath)) return null;
+  const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+  const entries = new Map();
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    const val = trimmed.slice(eq + 1).trim();
+    if (/^[A-Z][A-Z0-9_]*$/.test(key)) {
+      entries.set(key, val);
+    }
+  }
+  return entries;
+}
+
+function checkEnvParity(root, guideTexts, fail) {
+  const goVars = discoverGoEnvVars(root);
+  if (goVars.size > 0 && guideTexts.size > 0) {
+    const allGuidesText = [...guideTexts.values()].join('\n');
+    for (const key of [...goVars.keys()].sort()) {
+      if (ENV_VAR_ALLOWLIST.has(key)) continue;
+      if (!hasDocToken(allGuidesText, key)) {
+        const sources = goVars.get(key).join(', ');
+        fail(goVars.get(key)[0], `Undocumented Go environment variable: ${key} (used in ${sources}; document in OPERATIONS.md or another guide)`);
+      }
+    }
+  }
+
+  const composeEnv = parseComposeEnv(root);
+  if (composeEnv && guideTexts.has('OPERATIONS.md')) {
+    const opsText = guideTexts.get('OPERATIONS.md');
+    for (const key of composeEnv.arriboVars) {
+      if (ENV_VAR_ALLOWLIST.has(key)) continue;
+      if (!hasDocToken(opsText, key)) {
+        fail('OPERATIONS.md', `Missing compose.yaml arribo environment variable: ${key}`);
+      }
+    }
+  }
+
+  const envExample = parseEnvExample(root);
+  if (composeEnv && envExample) {
+    for (const hostVar of composeEnv.hostInterpolatedVars) {
+      if (ENV_VAR_ALLOWLIST.has(hostVar)) continue;
+      if (!envExample.has(hostVar)) {
+        fail('.env.example', `Missing host-interpolated compose.yaml variable: ${hostVar}`);
+      }
+    }
+    for (const [key, envVal] of envExample.entries()) {
+      if (!composeEnv.defaults.has(key)) continue;
+      const composeDefault = composeEnv.defaults.get(key);
+      if (composeDefault !== '' && envVal !== '' && envVal !== composeDefault) {
+        fail('.env.example', `Default mismatch for ${key}: .env.example has "${envVal}", compose.yaml has "${composeDefault}"`);
       }
     }
   }
@@ -384,6 +574,7 @@ function checkDocs(root = path.join(__dirname, '..')) {
     checkCodeFences(file, lines, fail);
     checkBacktickedPaths(root, file, lines, fail);
     checkStaleBuildClaims(file, lines, fail);
+    checkStaleEnvClaims(file, lines, fail);
     for (const match of text.matchAll(/`(public\/(?:js|css)\/[^`\s)]+)`/g)) {
       const raw = match[1].replace(/(?::L?\d.*|#.*)$/, '');
       if (/[*?]/.test(raw) || isRetiredMonolithicI18nPath(raw)) continue;
@@ -399,6 +590,7 @@ function checkDocs(root = path.join(__dirname, '..')) {
   }
 
   checkFrontendParity(root, guideTexts, fail);
+  checkEnvParity(root, guideTexts, fail);
   checkBannedMonoliths(root, fail);
 
   return { errors, failures: errors.length };
@@ -417,6 +609,7 @@ module.exports = {
   GUIDES,
   DOCS_FILES: GUIDES,
   RUNTIME_PATH_ALLOWLIST,
+  ENV_VAR_ALLOWLIST,
   BANNED_MONOLITH_NAMES,
   checkDocs
 };

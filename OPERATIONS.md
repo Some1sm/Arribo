@@ -145,6 +145,47 @@ on Linux or in the container.
 
 It exposes only read-only tools: `get_service_health`, `get_mataro_fleet_status`, `get_catalonia_feeds_status`, `get_punctuality_summary` (`hours` 1–168), `get_recent_incidents` (`hours`, optional `lineId`, `limit` 1–50), and `get_gps_gaps` (`days` 1–30, optional `lineCode`); plus resources `arribo://health` and `arribo://feeds`. Historical tools go through the worker bridge; the server never opens SQLite. Requests are capped at 16 KiB (`413`), notifications return `202`, responses set `Cache-Control: no-store` and `X-Robots-Tag: noindex, nofollow`, and requests share the API rate limiter.
 
+## Environment variables
+
+The Go binary does not read `.env` files itself; export variables in the shell or pass them through `compose.yaml` and host `.env` (see [.env.example](.env.example)).
+
+### Core server, storage, and SIRI
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `3000` | HTTP listen port (`app/main.go`, `app/server.go`) |
+| `DATA_DIR` | `./data` | Base directory for `transit_history.db`, imported GTFS timetables (`gtfs/` unless `ARRIBO_GTFS_DIR` is set), poller caches (`moventis/`, `sagales/`, `girona/`), `bus_gaps.json`, `live_delays.json`, and `fgc_ridership.json` |
+| `DB_PATH` | `DATA_DIR/transit_history.db` | Explicit SQLite history database file path (`app/historydb.go`) |
+| `ARRIBO_GTFS_DIR` | `DATA_DIR/gtfs` | Override directory for imported GTFS SQLite timetables (`app/gtfsrefresh.go`) |
+| `REPORTS_DIR` | `./data/reports` | Generated report directory, independent of `DATA_DIR` (`app/reportcache.go`) |
+| `SNAPSHOT_RETENTION_HOURS` | `6` | SQLite `vehicle_snapshots` retention window in hours (`app/historydb.go`) |
+| `VEHICLE_SNAPSHOT_INTERVAL_MS` | `60000` | Flight recorder vehicle snapshot interval in milliseconds (`app/flightrecorder.go`) |
+| `DELAY_RETENTION_DAYS` | `30` | SQLite `delay_logs` retention window in days (`app/historydb.go`) |
+| `ARRIBO_DATA_VERSION` | `package.json` `version` | Optional override for the reported application/data version string (`app/historydb.go`) |
+| `MATARO_SIRI_ACCOUNT_ID` / `MATARO_SIRI_ACCOUNT_KEY` | Built-in Avanza defaults | Override the Avanza SIRI client account; public well-known defaults when unset (`app/siri.go`) |
+| `MATARO_CANARY_STOP_ID` | `1016` | Mataró stop ID polled by the passive SIRI canary check (`app/ingestion.go`) |
+
+### Catalonia operator flags and API credentials
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `ARRIBO_MOVENTIS_MARESME` | `1` in compose | Enables extra Maresme/Casas lines (C-12..C-22) in the Moventis poller when `ARRIBO_MOVENTIS_LINES` is unset (`app/moventis.go`) |
+| `ARRIBO_GENCAT_BUS` | `1` in compose | Generalitat de Catalunya interurban bus GTFS (requires `ARRIBO_GTFSRT=1`; `app/gencatbus.go`) |
+| `ARRIBO_TARRAGONA` | `1` in compose | EMT Tarragona static GTFS via NAP 1694 (requires `ARRIBO_GTFSRT=1` + `NAP_API_KEY`; `app/tarragona.go`) |
+| `ARRIBO_CATALONIA_URBAN` | `1` in compose | Catalonia municipal urban bus networks via NAP 2059/1175 (`app/cataloniaurban.go`) |
+| `ARRIBO_RUBIBUS_FILTER` | Built-in filter | Optional semicolon-separated GTFS route filter spec overriding the default Rubíbus filter (`app/cataloniaurban.go`) |
+| `ARRIBO_AMB_VEHICLES` / `AMB_API_KEY` | `1` in compose / unset | AMB app API real GPS for Maresme/Casas lines; inactive unless both are set (`app/ambvehicles.go`) |
+
+### Rate limiting and benchmark controls
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `BENCHMARK_MODE` | Unset | When `"true"`, raises the default analytics rate limit from `12` to `120` req/min (`app/httpguard.go`) |
+| `RATE_LIMIT_ANALYTICS_MAX` | `12` (`120` in benchmark mode) | Per-client analytics requests per minute (`app/httpguard.go`) |
+| `RATE_LIMIT_MAP_MAX` | `60` | Per-client map endpoint requests per minute (`app/httpguard.go`) |
+| `RATE_LIMIT_GEOCODE_MAX` | `30` | Per-client geocoding requests per minute (`app/httpguard.go`) |
+| `RATE_LIMIT_FGC_ACCESS_MAX` | `30` | Per-client FGC PRM accessibility requests per minute (`app/httpguard.go`) |
+
 ## Reproducible installation
 
 The Dockerfile has three stages. `assets` uses the pinned official

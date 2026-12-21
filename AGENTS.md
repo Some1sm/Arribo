@@ -543,8 +543,10 @@ uid 1000 with all capabilities dropped and no-new-privileges, a `scratch` image,
 requires `CLOUDFLARE_TUNNEL_TOKEN` (Compose fails fast via `:?` interpolation when unset
 or empty) and waits for `arribo` via `depends_on: { arribo: { condition: service_healthy } }`;
 to start only `arribo` locally when no tunnel token is configured, run
-`CLOUDFLARE_TUNNEL_TOKEN=local docker compose up -d --build arribo`. DATA_DIR controls
-history placement, not all caches; REPORTS_DIR independently controls reports.
+`CLOUDFLARE_TUNNEL_TOKEN=local docker compose up -d --build arribo`. `DATA_DIR` controls
+SQLite history (`transit_history.db`), GTFS timetables (`gtfs/` unless `ARRIBO_GTFS_DIR`
+is set), poller caches (`moventis/`, `sagales/`, `girona/`), `bus_gaps.json`,
+`live_delays.json`, and `fgc_ridership.json`; `REPORTS_DIR` independently controls reports.
 
 /api/health is liveness. /api/ready returns 503 during startup/shutdown and 200 when
 usable (including degraded timetable-only operation). Probes must not query providers
