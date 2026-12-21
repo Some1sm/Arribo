@@ -975,3 +975,36 @@ func TestWorkerForceStopWedgedWriteMuAndStoreTimeout(t *testing.T) {
 		}
 	})
 }
+
+func TestWorkerOpenCircuitSiriRPCReturnsCircuitOpenError(t *testing.T) {
+	k, _ := newTestWorkerWithDB(t)
+	ctx := context.Background()
+	now := float64(nowMs())
+
+	// Seed valid stale cache entries (>20s old, <10m old) and open the worker circuit.
+	vehSlice := []any{O("vehicleId", "2670", "isEstimated", false, "isRealTime", true)}
+	arrSlice := []any{O("lineId", "1", "vehicleId", "2670", "expectedIso", isoString(nowMs()+5*60*1000), "minutesAway", 5.0, "isRealTime", true)}
+	staleTs := now - k.w.siri.cacheTtlMs - 5000
+	k.w.siri.setCache("veh_1", &siriCacheEntry{ts: staleTs, data: &vehSlice})
+	k.w.siri.setCache("stop_1016_", &siriCacheEntry{ts: staleTs, data: &arrSlice})
+	k.w.siri.circuitOpenUntil = now + 60000
+
+	if _, err := execOpLocked(k, ctx, "getMataroLiveVehicles", O("lineRef", "1")); err == nil || err.Error() != "SIRI circuit_open" {
+		t.Fatalf("getMataroLiveVehicles with open circuit + stale cache: got err=%v, want SIRI circuit_open", err)
+	}
+	if _, err := execOpLocked(k, ctx, "getMataroStopArrivals", O("stopId", "1016")); err == nil || err.Error() != "SIRI circuit_open" {
+		t.Fatalf("getMataroStopArrivals with open circuit + stale cache: got err=%v, want SIRI circuit_open", err)
+	}
+
+	// Expire stale cache (>10m) — open-circuit RPC must still return SIRI circuit_open, never empty nil-error.
+	expiredTs := now - k.w.siri.staleFallbackTtlMs - 1000
+	k.w.siri.cache["veh_1"].ts = expiredTs
+	k.w.siri.cache["stop_1016_"].ts = expiredTs
+
+	if _, err := execOpLocked(k, ctx, "getMataroLiveVehicles", O("lineRef", "1")); err == nil || err.Error() != "SIRI circuit_open" {
+		t.Fatalf("getMataroLiveVehicles with open circuit + expired cache: got err=%v, want SIRI circuit_open", err)
+	}
+	if _, err := execOpLocked(k, ctx, "getMataroStopArrivals", O("stopId", "1016")); err == nil || err.Error() != "SIRI circuit_open" {
+		t.Fatalf("getMataroStopArrivals with open circuit + expired cache: got err=%v, want SIRI circuit_open", err)
+	}
+}

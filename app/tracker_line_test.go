@@ -795,8 +795,9 @@ func TestProcessBusesWithDeadReckoningObservationTimeStaleness(t *testing.T) {
 		}
 	})
 
-	t.Run("missing observedAt falls back to fetch timestamp", func(t *testing.T) {
+	t.Run("missing or invalid observedAt marks vehicle as stale fix even with fresh fetch timestamp", func(t *testing.T) {
 		tr.vehicleHistory.Clear()
+		origFresh := O("source", "live", "fetchedAt", now, "observedAt", nil)
 		freshNoObs := O(
 			"vehicleId", "2682",
 			"lineId", "1",
@@ -809,49 +810,68 @@ func TestProcessBusesWithDeadReckoningObservationTimeStaleness(t *testing.T) {
 			"delayMins", 0.0,
 			"hasDelay", true,
 			"isEstimated", false,
-			"freshness", O("source", "live", "fetchedAt", now, "observedAt", nil),
+			"freshness", origFresh,
 			"timestamp", now-5000,
 		)
 		outFresh := tr.processBusesWithDeadReckoning([]any{freshNoObs}, route0, stops0, "0", []any{freshNoObs}, now, routes)
 		if len(outFresh) != 1 {
 			t.Fatalf("got %d buses, want 1", len(outFresh))
 		}
-		if truthy(outFresh[0].Get("isEstimated")) || !truthy(outFresh[0].Get("isRealTime")) {
-			t.Fatalf("fresh fallback expected isEstimated=false isRealTime=true, got est=%v rt=%v", outFresh[0].Get("isEstimated"), outFresh[0].Get("isRealTime"))
+		if !truthy(outFresh[0].Get("isEstimated")) || truthy(outFresh[0].Get("isRealTime")) {
+			t.Fatalf("missing observedAt expected isEstimated=true isRealTime=false, got est=%v rt=%v", outFresh[0].Get("isEstimated"), outFresh[0].Get("isRealTime"))
 		}
-		if outFresh[0].Str("statusText") != "🟢 Senyal GPS Actiu" {
-			t.Fatalf("statusText = %q, want %q", outFresh[0].Str("statusText"), "🟢 Senyal GPS Actiu")
+		if outFresh[0].Str("statusText") != "⚡ Estimació per pèrdua temporal de senyal" {
+			t.Fatalf("statusText = %q, want %q", outFresh[0].Str("statusText"), "⚡ Estimació per pèrdua temporal de senyal")
+		}
+		if outFresh[0].ObjAt("freshness").Str("source") != "position" || origFresh.Str("source") != "live" {
+			t.Fatalf("expected cloned position freshness without mutating cached object")
 		}
 
+		// End-to-end with SiriClient.parseVehicles for missing, unparseable, and >60s future RecordedAtTime.
+		siriW, siriC := newTestSiriClient(t)
+		curMs := nowMs()
+		curISO := isoString(curMs)
+		futureISO := isoString(curMs + 120000)
+		siriC.soap = func(action, body string) (int, string, error) {
+			return 200, fmt.Sprintf(`<VehicleMonitoringDelivery><Status>true</Status>
+				<VehicleActivity>
+					<LineRef>1</LineRef><VehicleRef>2690</VehicleRef>
+					<Latitude>41.5400</Latitude><Longitude>2.4650</Longitude>
+				</VehicleActivity>
+				<VehicleActivity>
+					<RecordedAtTime>not-a-timestamp</RecordedAtTime>
+					<LineRef>1</LineRef><VehicleRef>2691</VehicleRef>
+					<Latitude>41.5400</Latitude><Longitude>2.4650</Longitude>
+				</VehicleActivity>
+				<VehicleActivity>
+					<RecordedAtTime>%s</RecordedAtTime>
+					<LineRef>1</LineRef><VehicleRef>2692</VehicleRef>
+					<Latitude>41.5400</Latitude><Longitude>2.4650</Longitude>
+				</VehicleActivity>
+			</VehicleMonitoringDelivery>`, futureISO), nil
+		}
+		siriW.mu.Lock()
+		parsed, err := siriC.parseVehicles("1", curISO, "<env/>")
+		siriW.mu.Unlock()
+		if err != nil || len(parsed) != 3 {
+			t.Fatalf("parseVehicles failed: err=%v len=%d", err, len(parsed))
+		}
 		tr.vehicleHistory.Clear()
-		origStaleFresh := O("source", "live", "fetchedAt", now-60000, "observedAt", nil)
-		staleNoObs := O(
-			"vehicleId", "2683",
-			"lineId", "1",
-			"direction", "0",
-			"lat", 41.5400,
-			"lon", 2.4650,
-			"bearing", 90.0,
-			"speedKmh", 22.0,
-			"hasSpeed", true,
-			"delayMins", 0.0,
-			"hasDelay", true,
-			"isEstimated", false,
-			"freshness", origStaleFresh,
-			"timestamp", now-60000,
-		)
-		outStale := tr.processBusesWithDeadReckoning([]any{staleNoObs}, route0, stops0, "0", []any{staleNoObs}, now, routes)
-		if len(outStale) != 1 {
-			t.Fatalf("got %d buses, want 1", len(outStale))
+		outParsed := tr.processBusesWithDeadReckoning(parsed, route0, stops0, "0", parsed, float64(curMs), routes)
+		if len(outParsed) != 3 {
+			t.Fatalf("got %d processed buses, want 3", len(outParsed))
 		}
-		if !truthy(outStale[0].Get("isEstimated")) || truthy(outStale[0].Get("isRealTime")) {
-			t.Fatalf("stale fallback expected isEstimated=true isRealTime=false, got est=%v rt=%v", outStale[0].Get("isEstimated"), outStale[0].Get("isRealTime"))
-		}
-		if outStale[0].Str("statusText") != "⚡ Estimació (60s sense GPS)" {
-			t.Fatalf("statusText = %q, want %q", outStale[0].Str("statusText"), "⚡ Estimació (60s sense GPS)")
-		}
-		if outStale[0].ObjAt("freshness").Str("source") != "position" || origStaleFresh.Str("source") != "live" {
-			t.Fatalf("expected cloned position freshness without mutating cached object")
+		for _, b := range outParsed {
+			if b.ObjAt("freshness").Get("observedAt") != nil {
+				t.Fatalf("bus %s expected nil observedAt, got %v", b.Str("vehicleId"), b.ObjAt("freshness").Get("observedAt"))
+			}
+			if !truthy(b.Get("isEstimated")) || truthy(b.Get("isRealTime")) {
+				t.Fatalf("bus %s with nil observedAt expected isEstimated=true isRealTime=false, got est=%v rt=%v",
+					b.Str("vehicleId"), b.Get("isEstimated"), b.Get("isRealTime"))
+			}
+			if b.ObjAt("freshness").Str("source") != "position" {
+				t.Fatalf("bus %s freshness.source = %q, want position", b.Str("vehicleId"), b.ObjAt("freshness").Str("source"))
+			}
 		}
 	})
 }

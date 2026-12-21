@@ -464,22 +464,7 @@ func (c *SiriClient) staleVehicles(cached *siriCacheEntry) *[]any {
 }
 
 func (c *SiriClient) staleArrivals(cached *siriCacheEntry) *[]any {
-	out := make([]any, 0, len(*cached.data))
-	for _, x := range *cached.data {
-		a := asObj(x)
-		v := a.Clone()
-		fr := O()
-		if f, ok := a.Get("freshness").(*Obj); ok {
-			fr = f.Clone()
-		}
-		fr.Set("fallback", true)
-		v.Set("freshness", fr)
-		v.Set("isEstimated", true)
-		v.Set("isRealTime", false)
-		v.Set("delayBadgeText", "⚡ En ruta (Estimat)")
-		out = append(out, v)
-	}
-	return &out
+	return buildStaleArrivals(cached, nowMs())
 }
 
 func emptyArr() *[]any { a := []any{}; return &a }
@@ -539,6 +524,7 @@ func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
 		return f.val, nil
 	}
 	if c.isCircuitOpen() {
+		c.lastError = "circuit_open"
 		if cached != nil && now-cached.ts < c.staleFallbackTtlMs {
 			return c.staleVehicles(cached), nil
 		}
@@ -551,6 +537,7 @@ func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
 			rpc := c.rpc
 			c.w.await(func() { res, err = rpc("getMataroLiveVehicles", O("lineRef", lineRef)) })
 			if err != nil {
+				c.noteError(err)
 				c.recordFailure(err.Error())
 			} else if arr, ok := res.([]any); ok {
 				c.recordSuccess("vehicles")
@@ -558,7 +545,7 @@ func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
 				c.setCache(key, &siriCacheEntry{ts: float64(nowMs()), data: p})
 				return p
 			}
-			if cached != nil && now-cached.ts < c.staleFallbackTtlMs {
+			if cached != nil && float64(nowMs())-cached.ts < c.staleFallbackTtlMs {
 				return c.staleVehicles(cached)
 			}
 			return emptyArr()
@@ -766,6 +753,7 @@ func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, dir
 		}
 	}
 	if c.isCircuitOpen() {
+		c.lastError = "circuit_open"
 		if cached != nil && now-cached.ts < c.staleFallbackTtlMs {
 			return c.staleArrivals(cached), nil
 		}
@@ -794,7 +782,7 @@ func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, dir
 				c.setCache(key, &siriCacheEntry{ts: float64(nowMs()), data: p})
 				return p
 			}
-			if cached != nil && now-cached.ts < c.staleFallbackTtlMs {
+			if cached != nil && float64(nowMs())-cached.ts < c.staleFallbackTtlMs {
 				return c.staleArrivals(cached)
 			}
 			return emptyArr()

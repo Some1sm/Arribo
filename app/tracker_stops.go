@@ -187,7 +187,7 @@ func (t *MataroTracker) estimateArrivalsForStop(stopID, lineID any, existing []a
 				}
 				effLat := any(latOf(veh))
 				effLon := any(lonOf(veh))
-				elapsed := math.Max(0, (now-jsNumber(or(fixAtOf(veh, true), or(veh.Get("lastSeen"), now))))/1000)
+				elapsed := vehicleDeadReckonElapsedSec(veh, now)
 				var snapped SnapResult
 				hasSnap := false
 				if elapsed > 15 && elapsed <= 600 {
@@ -397,7 +397,7 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 		if err != nil {
 			log.Printf("[getStopDepartures] SIRI query error for stop %s: %s", sID, err.Error())
 		} else if arr != nil {
-			liveArrivals = arr
+			liveArrivals = reageSiriArrivals(arr, nowMs())
 		}
 	}
 	estimated, ok := t.estimateArrivalsForStop(sID, cleanLineID, liveArrivals, opts)

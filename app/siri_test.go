@@ -1576,3 +1576,227 @@ func TestSiriParseVehiclesRejectsExpiredRecordedAtTime(t *testing.T) {
 		t.Fatalf("v1 recordedAt = %q, want %q", v1.Str("recordedAt"), nowISO)
 	}
 }
+
+func TestSiriStaleArrivalsReagingAndPruning(t *testing.T) {
+	_, c := newTestSiriClient(t)
+	now := nowMs()
+
+	laterFresh := O("source", "live", "fallback", false)
+	later := O(
+		"lineId", "1",
+		"vehicleId", "2670",
+		"expectedIso", isoString(now+5*60*1000),
+		"aimedIso", isoString(now+4*60*1000),
+		"minutesAway", 10.0,
+		"formattedStatus", "10 min",
+		"isEstimated", false,
+		"isRealTime", true,
+		"freshness", laterFresh,
+	)
+	aimedOnly := O(
+		"lineId", "2",
+		"vehicleId", "2671",
+		"expectedIso", "",
+		"aimedIso", isoString(now+2*60*1000),
+		"minutesAway", 7.0,
+		"formattedStatus", "7 min",
+		"isEstimated", false,
+		"isRealTime", false,
+	)
+	justPassed := O(
+		"lineId", "3",
+		"vehicleId", "2672",
+		"expectedIso", isoString(now-1*60*1000),
+		"minutesAway", 4.0,
+		"formattedStatus", "4 min",
+		"isRealTime", true,
+	)
+	departed := O(
+		"lineId", "4",
+		"vehicleId", "2673",
+		"expectedIso", isoString(now-3*60*1000),
+		"minutesAway", 2.0,
+		"formattedStatus", "2 min",
+		"isRealTime", true,
+	)
+
+	// Intentionally unsorted so we verify re-sorting by arrival time.
+	slice := []any{later, departed, aimedOnly, justPassed}
+	stale := c.staleArrivals(&siriCacheEntry{ts: float64(now) - 60000, data: &slice})
+	if len(*stale) != 3 {
+		t.Fatalf("staleArrivals len = %d, want 3 (departed diffMin=-3 must be dropped)", len(*stale))
+	}
+
+	got0 := (*stale)[0].(*Obj)
+	got1 := (*stale)[1].(*Obj)
+	got2 := (*stale)[2].(*Obj)
+
+	if got0.Str("vehicleId") != "2672" || got0.Num("minutesAway") != 0 || got0.Str("formattedStatus") != "Imminent" {
+		t.Fatalf("stale[0] = %+v, want vehicle 2672 at 0 min / Imminent", got0)
+	}
+	if got1.Str("vehicleId") != "2671" || got1.Num("minutesAway") != 2 || got1.Str("formattedStatus") != "2 min" {
+		t.Fatalf("stale[1] = %+v, want vehicle 2671 (aimedIso fallback) at 2 min", got1)
+	}
+	if got2.Str("vehicleId") != "2670" || got2.Num("minutesAway") != 5 || got2.Str("formattedStatus") != "5 min" {
+		t.Fatalf("stale[2] = %+v, want vehicle 2670 at 5 min", got2)
+	}
+	if got2.Get("isEstimated") != true || got2.Get("isRealTime") != false || got2.ObjAt("freshness").Get("fallback") != true {
+		t.Fatalf("stale[2] fallback flags wrong: %+v", got2)
+	}
+
+	// Verify cached entries and freshness objects were not mutated in place.
+	if later.Num("minutesAway") != 10 || later.Str("formattedStatus") != "10 min" || later.Get("isRealTime") != true || laterFresh.Get("fallback") != false {
+		t.Fatalf("staleArrivals mutated cached arrival: %+v / %+v", later, laterFresh)
+	}
+	if aimedOnly.Num("minutesAway") != 7 || aimedOnly.Str("formattedStatus") != "7 min" {
+		t.Fatalf("staleArrivals mutated aimedOnly arrival: %+v", aimedOnly)
+	}
+}
+
+func TestSiriOpenCircuitWorkerRPCAndServerCacheBounds(t *testing.T) {
+	workerW, workerSiri := newTestSiriClient(t)
+	serverW, serverSiri := newTestSiriClient(t)
+
+	now := nowMs()
+	expISO := isoString(now + 6*60*1000)
+	vehXML := fmt.Sprintf(`<VehicleMonitoringDelivery><Status>true</Status>
+		<VehicleActivity>
+			<RecordedAtTime>%s</RecordedAtTime>
+			<LineRef>1</LineRef>
+			<VehicleRef>2675</VehicleRef>
+			<Latitude>41.54</Latitude>
+			<Longitude>2.44</Longitude>
+		</VehicleActivity>
+	</VehicleMonitoringDelivery>`, isoString(now))
+	arrXML := fmt.Sprintf(`<StopMonitoringDelivery><Status>true</Status>
+		<MonitoredStopVisit>
+			<LineRef>1</LineRef>
+			<VehicleRef>2675</VehicleRef>
+			<ExpectedArrivalTime>%s</ExpectedArrivalTime>
+			<AimedArrivalTime>%s</AimedArrivalTime>
+		</MonitoredStopVisit>
+	</StopMonitoringDelivery>`, expISO, expISO)
+
+	workerSiri.soap = func(action, body string) (int, string, error) {
+		if strings.Contains(action, "VehicleMonitoring") {
+			return 200, vehXML, nil
+		}
+		return 200, arrXML, nil
+	}
+
+	// Mirror worker.go RPC handlers for getMataroLiveVehicles and getMataroStopArrivals.
+	serverSiri.setRpcBackend(func(op string, args *Obj) (any, error) {
+		workerW.mu.Lock()
+		defer workerW.mu.Unlock()
+		switch op {
+		case "getMataroLiveVehicles":
+			workerSiri.lastError = nil
+			r, err := workerSiri.getLiveVehicles(jsString(or(args.Get("lineRef"), "")))
+			if err != nil {
+				return nil, err
+			}
+			if truthy(workerSiri.lastError) {
+				return nil, errors.New("SIRI " + jsString(workerSiri.lastError))
+			}
+			return derefList(r), nil
+		case "getMataroStopArrivals":
+			workerSiri.lastError = nil
+			r, err := workerSiri.getStopArrivalsOpt(jsString(or(args.Get("stopId"), "")), jsString(or(args.Get("lineRef"), "")), truthy(args.Get("bypassCache")), false)
+			if err != nil {
+				return nil, err
+			}
+			if truthy(workerSiri.lastError) {
+				return nil, errors.New("SIRI " + jsString(workerSiri.lastError))
+			}
+			return derefList(r), nil
+		default:
+			return nil, fmt.Errorf("unexpected op %s", op)
+		}
+	})
+
+	// 1. Warm server & worker caches on success.
+	serverW.mu.Lock()
+	vehs, err := serverSiri.getLiveVehicles("1")
+	arrs, arrErr := serverSiri.getStopArrivals("42", "1")
+	serverW.mu.Unlock()
+	if err != nil || arrErr != nil || len(*vehs) != 1 || len(arrs) != 1 {
+		t.Fatalf("warm fetch failed: vehErr=%v arrErr=%v vehLen=%d arrLen=%d", err, arrErr, len(*vehs), len(arrs))
+	}
+
+	origVehSuccess := serverSiri.lastVehicleSuccessAt
+	origArrSuccess := serverSiri.lastArrivalsSuccessAt
+
+	// 2. Open worker circuit and expire both caches' 20s fresh TTL (staying within 10m stale window).
+	origTs := float64(nowMs()) - serverSiri.cacheTtlMs - 5000
+	workerSiri.circuitOpenUntil = float64(nowMs()) + 60000
+	workerSiri.cache["veh_1"].ts = origTs
+	workerSiri.cache["stop_1042_1"].ts = origTs
+	serverSiri.cache["veh_1"].ts = origTs
+	serverSiri.cache["stop_1042_1"].ts = origTs
+
+	// Also expire worker's stale cache to prove server does NOT overwrite its valid stale cache with empty slice.
+	workerSiri.cache["veh_1"].ts = float64(nowMs()) - workerSiri.staleFallbackTtlMs - 1000
+	workerSiri.cache["stop_1042_1"].ts = float64(nowMs()) - workerSiri.staleFallbackTtlMs - 1000
+
+	captureLog(t, func() {
+		serverW.mu.Lock()
+		staleVehs, err1 := serverSiri.getLiveVehicles("1")
+		serverSiri.circuitOpenUntil = 0 // allow second RPC to reach worker too
+		staleArrs, err2 := serverSiri.getStopArrivals("42", "1")
+		serverW.mu.Unlock()
+		if err1 != nil || err2 != nil {
+			t.Fatalf("server fallback returned unexpected error: err1=%v err2=%v", err1, err2)
+		}
+		if len(*staleVehs) != 1 || (*staleVehs)[0].(*Obj).Get("isEstimated") != true {
+			t.Fatalf("expected server stale vehicle fallback, got %+v", staleVehs)
+		}
+		if len(staleArrs) != 1 || staleArrs[0].(*Obj).Get("isEstimated") != true {
+			t.Fatalf("expected server stale arrival fallback, got %+v", staleArrs)
+		}
+	})
+
+	if workerSiri.lastError != "circuit_open" {
+		t.Fatalf("worker lastError = %v, want circuit_open", workerSiri.lastError)
+	}
+	if serverSiri.lastError != "circuit_open" {
+		t.Fatalf("server lastError = %v, want circuit_open", serverSiri.lastError)
+	}
+	if serverSiri.consecutiveFailures < 2 {
+		t.Fatalf("expected server consecutiveFailures >= 2, got %v", serverSiri.consecutiveFailures)
+	}
+	if serverSiri.lastVehicleSuccessAt != origVehSuccess || serverSiri.lastArrivalsSuccessAt != origArrSuccess {
+		t.Fatalf("server recordSuccess should not be called on open-circuit RPC")
+	}
+	if serverSiri.cache["veh_1"].ts != origTs || serverSiri.cache["stop_1042_1"].ts != origTs {
+		t.Fatalf("server cached.ts advanced during open-circuit RPC: veh=%v arr=%v want=%v",
+			serverSiri.cache["veh_1"].ts, serverSiri.cache["stop_1042_1"].ts, origTs)
+	}
+	if len(*serverSiri.cache["veh_1"].data) != 1 || len(*serverSiri.cache["stop_1042_1"].data) != 1 {
+		t.Fatalf("server valid stale cache was overwritten")
+	}
+
+	// 3. After 10 minutes (staleFallbackTtlMs), both worker and server stop serving stale data.
+	expiredTs := float64(nowMs()) - serverSiri.staleFallbackTtlMs - 1000
+	serverSiri.cache["veh_1"].ts = expiredTs
+	serverSiri.cache["stop_1042_1"].ts = expiredTs
+	serverSiri.circuitOpenUntil = 0
+
+	workerW.mu.Lock()
+	wVehs, _ := workerSiri.getLiveVehicles("1")
+	wArrs, _ := workerSiri.getStopArrivals("42", "1")
+	workerW.mu.Unlock()
+	if len(*wVehs) != 0 || len(wArrs) != 0 {
+		t.Fatalf("worker should stop serving stale data after 10m: veh=%d arr=%d", len(*wVehs), len(wArrs))
+	}
+
+	captureLog(t, func() {
+		serverW.mu.Lock()
+		sVehs, _ := serverSiri.getLiveVehicles("1")
+		serverSiri.circuitOpenUntil = 0
+		sArrs, _ := serverSiri.getStopArrivals("42", "1")
+		serverW.mu.Unlock()
+		if len(*sVehs) != 0 || len(sArrs) != 0 {
+			t.Fatalf("server should stop serving stale data after 10m: veh=%d arr=%d", len(*sVehs), len(sArrs))
+		}
+	})
+}

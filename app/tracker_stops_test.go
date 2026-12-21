@@ -1613,7 +1613,7 @@ func TestGetStopDeparturesSentinelsAndErrors(t *testing.T) {
 		{
 			name: "keeps real 00:00 arrival with valid date expectedIso",
 			liveArrivals: []any{
-				O("lineId", "1", "directionId", "0", "destination", "Anada", "departureTime", "00:00", "minutesAway", 0.0, "isRealTime", true, "expectedIso", "2026-02-19T00:00:00Z", "vehicleId", "2672"),
+				O("lineId", "1", "directionId", "0", "destination", "Anada", "departureTime", "00:00", "minutesAway", 0.0, "isRealTime", true, "expectedIso", isoString(baseMs), "vehicleId", "2672"),
 			},
 			wantTimes: []string{"00:00"},
 		},
@@ -2076,5 +2076,164 @@ func TestEstimateArrivalsForStopExtrapolatesFromObservedAt(t *testing.T) {
 	// At 36 km/h (10 m/s), 180s extrapolation advances 1800 m along the route -> ~3 min earlier ETA.
 	if !(mins["V_OLD_OBS"] < mins["V_FRESH"]-1) {
 		t.Fatalf("expected V_OLD_OBS minutesAway (%v) to be extrapolated earlier than V_FRESH (%v)", mins["V_OLD_OBS"], mins["V_FRESH"])
+	}
+}
+
+func TestGetStopDeparturesReagesAndDropsExpiredSiriArrivals(t *testing.T) {
+	baseMs := nowMs()
+	nowF := float64(baseMs)
+	w, _, _ := newSyntheticLine1World(t, baseMs, []string{}, []string{}, 40*60, 40*60, 0.01)
+
+	freshArrival := O(
+		"lineId", "1",
+		"directionId", "0",
+		"destination", "Anada",
+		"departureTime", formatTimeToTimezone(baseMs+4*60*1000, true),
+		"expectedIso", isoString(baseMs+4*60*1000),
+		"minutesAway", 9.0, // stale value from earlier fetch
+		"formattedStatus", "9 min",
+		"isRealTime", true,
+		"vehicleId", "2671",
+	)
+	expiredFallback := O(
+		"lineId", "1",
+		"directionId", "0",
+		"destination", "Anada",
+		"departureTime", formatTimeToTimezone(baseMs-4*60*1000, true),
+		"expectedIso", isoString(baseMs-4*60*1000),
+		"minutesAway", 2.0, // stale value from earlier fetch
+		"formattedStatus", "2 min",
+		"isEstimated", true,
+		"isRealTime", false,
+		"vehicleId", "2672",
+	)
+	expiredAimedOnly := O(
+		"lineId", "1",
+		"directionId", "0",
+		"destination", "Anada",
+		"departureTime", formatTimeToTimezone(baseMs-5*60*1000, true),
+		"expectedIso", "",
+		"aimedIso", isoString(baseMs-5*60*1000),
+		"minutesAway", 1.0,
+		"isEstimated", true,
+		"isRealTime", false,
+		"vehicleId", "2673",
+	)
+
+	seedSiriStopCache(w, "A2", "1", nowF, []any{expiredFallback, freshArrival, expiredAimedOnly})
+	w.siri.soap = func(action, body string) (int, string, error) {
+		return 200, makeVehicleMonitoringXML(), nil
+	}
+
+	w.mu.Lock()
+	got := w.tracker.getStopDepartures("A2", "1", "0", O("skipCache", true))
+	w.mu.Unlock()
+	if got == nil {
+		t.Fatal("expected non-nil stop departures response")
+	}
+	deps, _ := got.Get("departures").([]any)
+	if len(deps) != 1 {
+		t.Fatalf("got %d departures (%s), want 1 (expired arrivals must be dropped)", len(deps), toJSON(deps))
+	}
+	dep0 := deps[0].(*Obj)
+	if dep0.Str("vehicleId") != "2671" {
+		t.Fatalf("remaining departure vehicleId = %q, want 2671", dep0.Str("vehicleId"))
+	}
+	if dep0.Num("minutesAway") != 4 || dep0.Str("formattedStatus") != "4 min" {
+		t.Fatalf("remaining departure not re-aged: minutesAway=%v formattedStatus=%q", dep0.Num("minutesAway"), dep0.Str("formattedStatus"))
+	}
+	// Cached SIRI object must remain unmutated.
+	if freshArrival.Num("minutesAway") != 9 {
+		t.Fatalf("cached SIRI arrival mutated in place: minutesAway=%v", freshArrival.Num("minutesAway"))
+	}
+}
+
+func TestEstimateArrivalsForStopNilObservedAtElapsed(t *testing.T) {
+	now := float64(nowMs())
+
+	// 1. Nil observedAt with only fetch timestamp returns NaN (not 0).
+	noObsNoLastSeen := O(
+		"vehicleId", "V_NO_OBS",
+		"freshness", O("source", "live", "fetchedAt", now, "observedAt", nil),
+		"timestamp", now,
+	)
+	if elapsed := vehicleDeadReckonElapsedSec(noObsNoLastSeen, now); !math.IsNaN(elapsed) {
+		t.Fatalf("vehicleDeadReckonElapsedSec with nil observedAt and no lastSeen = %v, want NaN", elapsed)
+	}
+
+	// 2. Nil observedAt with older lastSeen and current timestamp uses lastSeen instead of 0.
+	noObsWithLastSeen := O(
+		"vehicleId", "V_LAST_SEEN",
+		"freshness", O("source", "live", "fetchedAt", now, "observedAt", nil),
+		"lastSeen", now-180000,
+		"timestamp", now,
+	)
+	if elapsed := vehicleDeadReckonElapsedSec(noObsWithLastSeen, now); elapsed < 179 || elapsed > 181 {
+		t.Fatalf("vehicleDeadReckonElapsedSec with nil observedAt + lastSeen = %v, want ~180", elapsed)
+	}
+
+	// 3. End-to-end in estimateArrivalsForStop: vehicle with nil observedAt + lastSeen extrapolates forward.
+	w, _ := newTestNearbyWorld(0)
+	tr := w.tracker
+	routeCoords := []any{
+		O("Latitude", 41.5400, "Longitude", 2.4400),
+		O("Latitude", 41.5400, "Longitude", 2.4640),
+		O("Latitude", 41.5400, "Longitude", 2.4880),
+	}
+	routeStops := []any{
+		O("id", "10", "name", "Origin", "latitude", 41.5400, "longitude", 2.4400),
+		O("id", "11", "name", "Mid", "latitude", 41.5400, "longitude", 2.4640),
+		O("id", "12", "name", "Target", "latitude", 41.5400, "longitude", 2.4880),
+	}
+	route := O("id", "0", "name", "Anada", "coords", routeCoords, "stops", routeStops)
+	tr.routesByID["1"] = []*Obj{route}
+	tr.linesData = []*Obj{O("id", "1", "name", "L1")}
+	tr.allStopsMap.Set("12", O("id", "12", "name", "Target", "lat", 41.5400, "lon", 2.4880, "lineas", []any{O("id", "1", "name", "L1")}))
+	vNoLastSeen := O(
+		"vehicleId", "V_NO_LS",
+		"lineId", "1",
+		"direction", "0",
+		"lat", 41.5400,
+		"lon", 2.4410,
+		"bearing", 90.0,
+		"speedKmh", 36.0,
+		"freshness", O("source", "live", "fetchedAt", now, "observedAt", nil),
+		"timestamp", now,
+	)
+	vWithLastSeen := O(
+		"vehicleId", "V_WITH_LS",
+		"lineId", "1",
+		"direction", "0",
+		"lat", 41.5400,
+		"lon", 2.4410,
+		"bearing", 90.0,
+		"speedKmh", 36.0,
+		"freshness", O("source", "live", "fetchedAt", now, "observedAt", nil),
+		"lastSeen", now-180000,
+		"timestamp", now,
+	)
+	vehSlice := []any{vNoLastSeen, vWithLastSeen}
+	siriEntry := &siriCacheEntry{ts: now, data: &vehSlice}
+	tr.w.siri.setCache("veh_1", siriEntry)
+	tr.lineDetailsCache.Set("1_both", &lineDetailsEntry{
+		result:     O("activeBuses", vehSlice),
+		source:     siriEntry,
+		bucket:     int64(math.Floor(now / 1000)),
+		generation: tr.lineCacheGen,
+	})
+
+	w.mu.Lock()
+	est, ok := tr.estimateArrivalsForStop("12", "1", nil, O())
+	w.mu.Unlock()
+	if !ok || len(est) != 2 {
+		t.Fatalf("estimateArrivalsForStop failed: ok=%v len=%d", ok, len(est))
+	}
+	mins := map[string]float64{}
+	for _, x := range est {
+		o := x.(*Obj)
+		mins[o.Str("vehicleId")] = o.Num("minutesAway")
+	}
+	if !(mins["V_WITH_LS"] < mins["V_NO_LS"]-1) {
+		t.Fatalf("expected V_WITH_LS (%v) extrapolated earlier than V_NO_LS (%v)", mins["V_WITH_LS"], mins["V_NO_LS"])
 	}
 }

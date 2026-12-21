@@ -685,8 +685,8 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 		}
 		isTerminal := (!hasSpeed || speedCmp <= 3) &&
 			((seg.Num("totalProgress") > 92 && seg.Num("distanceToNextMeters") <= 50) || seg.Num("totalProgress") < 8)
-		busAgeSec := math.Max(0, (now-jsNumber(or(fixAt, or(b.Get("lastSeen"), now))))/1000)
-		isStaleFix := busAgeSec > 45
+		busAgeSec := vehicleFixAgeSec(b, now)
+		isStaleFix := !isFinite(busAgeSec) || busAgeSec > 45
 		isEst := truthy(b.Get("isEstimated")) || isStaleFix
 		hasDelay := isFinite(jsNumber(b.Get("delayMins")))
 		if !b.IsUndef("hasDelay") {
@@ -729,7 +729,7 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 		}
 		var statusText string
 		switch {
-		case isEst && isStaleFix:
+		case isEst && isStaleFix && isFinite(busAgeSec):
 			statusText = "⚡ Estimació (" + numToString(jsRound(busAgeSec)) + "s sense GPS)"
 		case isEst:
 			statusText = "⚡ Estimació per pèrdua temporal de senyal"
