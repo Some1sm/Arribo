@@ -233,7 +233,10 @@
       e.preventDefault();
       commitOption(option, e);
     };
-    const onInputBlur = () => { if (openState) close(); };
+    const onInputBlur = (e) => {
+      if (e?.relatedTarget && typeof listbox.contains === 'function' && listbox.contains(e.relatedTarget)) return;
+      if (openState) close();
+    };
     const onDocumentClick = (e) => {
       if (!openState) return;
       const insideInput = typeof input.contains === 'function' && input.contains(e.target);

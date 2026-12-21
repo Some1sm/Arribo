@@ -216,11 +216,6 @@ body .u-hidden {
   margin-bottom: 0.4rem;
 }
 
-.modal-departures-error {
-  color: var(--danger);
-  font-size: 0.85rem;
-}
-
 .modal-departures-empty {
   color: var(--text-muted);
   font-size: 0.85rem;

@@ -229,7 +229,21 @@
     'footer.sourcesCount': "Fuentes de datos ({n} operadores)",
     'timeline.dir1': "Sentido 1",
     'timeline.dir2': "Sentido 2",
-    'trainPopup.noDelay': "Sin dato de retraso"
+    'trainPopup.noDelay': "Sin dato de retraso",
+    'error.loadFailed': "No se han podido cargar los datos.",
+    'error.lineLoad': "No se ha podido cargar la línea.",
+    'error.etaLoad': "No se han podido cargar los tiempos de llegada.",
+    'error.scheduleLoad': "No se ha podido cargar el horario completo.",
+    'error.searchLoad': "No se han podido buscar las paradas.",
+    'error.refreshFailed': "No se ha podido actualizar. Se muestran los últimos datos.",
+    'error.offlineHint': "Parece que no tienes conexión a internet. Comprueba tu red y vuelve a intentarlo.",
+    'error.timeoutHint': "El servidor ha tardado demasiado en responder. Vuelve a intentarlo en un momento.",
+    'error.serverHint': "Hay un error temporal del servidor. Vuelve a intentarlo en unos segundos.",
+    'error.networkHint': "No se ha podido conectar con el servidor. Comprueba la conexión y vuelve a intentarlo.",
+    'error.statusOffline': "Sin conexión",
+    'error.statusTimeout': "Tiempo agotado",
+    'error.statusFailed': "Error de carga",
+    'error.retry': "Reintentar"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('es', dict);

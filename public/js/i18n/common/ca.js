@@ -204,7 +204,21 @@
     'footer.sourcesCount': "Fonts de dades ({n} operadors)",
     'timeline.dir1': "Sentit 1",
     'timeline.dir2': "Sentit 2",
-    'trainPopup.noDelay': "Sense dada de retard"
+    'trainPopup.noDelay': "Sense dada de retard",
+    'error.loadFailed': "No s'han pogut carregar les dades.",
+    'error.lineLoad': "No s'ha pogut carregar la línia.",
+    'error.etaLoad': "No s'han pogut carregar els temps d'arribada.",
+    'error.scheduleLoad': "No s'ha pogut carregar l'horari complet.",
+    'error.searchLoad': "No s'han pogut cercar les parades.",
+    'error.refreshFailed': "No s'ha pogut actualitzar. Es mostren les últimes dades.",
+    'error.offlineHint': "Sembla que no tens connexió a internet. Comprova la xarxa i torna-ho a provar.",
+    'error.timeoutHint': "El servidor ha trigat massa a respondre. Torna-ho a provar d'aquí a un moment.",
+    'error.serverHint': "Hi ha un error temporal del servidor. Torna-ho a provar d'aquí a uns segons.",
+    'error.networkHint': "No s'ha pogut connectar amb el servidor. Comprova la connexió i torna-ho a provar.",
+    'error.statusOffline': "Sense connexió",
+    'error.statusTimeout': "Temps exhaurit",
+    'error.statusFailed': "Error de càrrega",
+    'error.retry': "Tornar a provar"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('ca', dict);

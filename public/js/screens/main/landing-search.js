@@ -142,8 +142,9 @@
             }
           }
         } catch (err) {
-          if (err && err.name === 'AbortError') return;
+          if (window.TransitErrorState?.isAbort?.(err) || err?.name === 'AbortError') return;
           console.error('[LandingSearch] Search error:', err);
+          if (dropdown && window.TransitErrorState?.render(dropdown, err, { variant: 'compact', titleKey: 'error.searchLoad', onRetry: () => heroInput.dispatchEvent(new Event('input')) })) { if (this._landingSearchCombobox) this._landingSearchCombobox.open({ announce: false }); else dropdown.classList.add('active'); }
         }
         if (seq === this._landingSearchSeq && (stopsChanged || this.landingCatalogDebounceTimer)) {
           clearTimeout(this.landingCatalogDebounceTimer);
@@ -437,13 +438,11 @@
     this.landingCatalogDebounceTimer = null;
     this._landingSearchReq?.cancel();
   },
-
   cancelGlobalSearch() {
     clearTimeout(this.searchDebounceTimer);
     this.searchDebounceTimer = null;
     this._globalSearchReq?.cancel();
   },
-
   getLandingStopResultsKey(results) {
     if (!Array.isArray(results)) return '';
     let stops = results.filter(r => !r.isLine && (r.type === 'stop' || r.stopId));
@@ -516,8 +515,9 @@
             this.renderSearchResults(res.results, dropdown, input, this._globalSearchCombobox);
           }
         } catch (e) {
-          if (e && e.name === 'AbortError') return;
+          if (window.TransitErrorState?.isAbort?.(e) || e?.name === 'AbortError') return;
           console.error('Search error:', e);
+          if (dropdown && window.TransitErrorState?.render(dropdown, e, { variant: 'compact', titleKey: 'error.searchLoad', onRetry: () => input.dispatchEvent(new Event('input')) })) { if (this._globalSearchCombobox) this._globalSearchCombobox.open({ announce: false }); else dropdown.classList.add('active'); }
         }
       }, 180);
     });

@@ -1,6 +1,28 @@
 (function (global) {
   'use strict';
   global.TransitRequest = class {
+    static isAbortError(err) {
+      return Boolean(err && err.name === 'AbortError');
+    }
+    static classifyError(err, opts = {}) {
+      if (err && err.name === 'AbortError') {
+        return { kind: 'abort', status: null, retryable: false, isAbort: true };
+      }
+      if (err && err.name === 'TimeoutError') {
+        return { kind: 'timeout', status: null, retryable: true, isAbort: false };
+      }
+      const online = opts && opts.online !== undefined
+        ? Boolean(opts.online)
+        : (typeof navigator === 'undefined' || navigator.onLine !== false);
+      if (!online) {
+        return { kind: 'offline', status: null, retryable: true, isAbort: false };
+      }
+      const status = Number(err?.status);
+      if (Number.isFinite(status) && status >= 400) {
+        return { kind: 'server', status, retryable: true, isAbort: false };
+      }
+      return { kind: 'network', status: null, retryable: true, isAbort: false };
+    }
     constructor() { this.generation = 0; this.controller = null; }
     cancel() { this.generation++; this.controller?.abort(); this.controller = null; }
     _buildFetchInit(signal, headers) {

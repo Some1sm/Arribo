@@ -182,10 +182,10 @@
       }
       this.renderLineSchedule();
     } catch (err) {
-      if (err?.name === 'AbortError') return;
+      if (window.TransitErrorState?.isAbort?.(err) || err?.name === 'AbortError') return;
       const targetBox = this.getActiveScheduleContainer();
       if (this._scheduleSeq === reqSeq && this.activeLineId === reqLine && this._scheduleStopId === reqStop && targetBox) {
-        targetBox.innerHTML = `<div class="sched-empty">${this.esc(window.TransitUtils.t('schedule.unavailable'))}</div>`;
+        window.TransitErrorState?.render(targetBox, err, { variant: 'card', titleKey: 'error.scheduleLoad', onRetry: () => this.loadLineSchedule(reqStop || null) });
       }
     }
   },

@@ -232,11 +232,15 @@
         this.renderModalDepartures(res.data, stopId, currIndex, stopsList);
       }
     } catch (e) {
-      if (e?.name === 'AbortError') return;
+      if (window.TransitErrorState?.isAbort?.(e) || e?.name === 'AbortError') return;
       if (!isCurrentInspect()) return;
       console.error('Stop departures fetch error:', e);
-      if (!cachedEntry && listEl) {
-        listEl.innerHTML = `<div class="modal-departures-error">${this.esc(window.TransitUtils.t('inspect.fetchError'))}</div>`;
+      const retry = () => this.inspectStop(stopId, stopName, stopSeq, dirId);
+      if (cachedEntry && listEl) {
+        window.TransitErrorState?.renderNotice(listEl, e, { titleKey: 'error.refreshFailed', onRetry: retry });
+      } else if (listEl) {
+        if (countBadge) countBadge.textContent = '—';
+        window.TransitErrorState?.render(listEl, e, { variant: 'card', title: window.TransitUtils.t('inspect.fetchError'), onRetry: retry });
       }
     }
   },

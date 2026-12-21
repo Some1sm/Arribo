@@ -77,7 +77,10 @@
       depBadge.textContent = '...';
     }
   },
-
+  renderTargetCardError(err, onRetry, opts = {}) {
+    const dep = document.getElementById('departures-list-container');
+    return opts.preserve && dep ? window.TransitErrorState?.renderNotice(dep, err, { ...opts, onRetry }) : window.TransitErrorState?.renderTargetCard(getTargetCardElements(), dep, document.getElementById('dep-count-badge'), err, { ...opts, onRetry });
+  },
   getCurrentTargetStop() {
     if (this.currentTargetStop && (this.currentTargetStop.lat || this.currentTargetStop.id || this.currentTargetStop.code)) {
       if (this.currentTargetStop.lat && this.currentTargetStop.lon) return this.currentTargetStop;

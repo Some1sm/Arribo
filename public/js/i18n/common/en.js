@@ -229,7 +229,21 @@
     'footer.sourcesCount': "Data sources ({n} operators)",
     'timeline.dir1': "Direction 1",
     'timeline.dir2': "Direction 2",
-    'trainPopup.noDelay': "No delay data"
+    'trainPopup.noDelay': "No delay data",
+    'error.loadFailed': "Could not load data.",
+    'error.lineLoad': "Could not load line data.",
+    'error.etaLoad': "Could not load arrival times.",
+    'error.scheduleLoad': "Could not load the full schedule.",
+    'error.searchLoad': "Could not search stops.",
+    'error.refreshFailed': "Could not refresh. Showing the last loaded data.",
+    'error.offlineHint': "You appear to be offline. Check your connection and try again.",
+    'error.timeoutHint': "The server took too long to respond. Please try again in a moment.",
+    'error.serverHint': "Temporary server error. Please try again in a few seconds.",
+    'error.networkHint': "Could not reach the server. Check your connection and try again.",
+    'error.statusOffline': "Offline",
+    'error.statusTimeout': "Timed out",
+    'error.statusFailed': "Load error",
+    'error.retry': "Retry"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('en', dict);

@@ -1767,6 +1767,7 @@ async function run() {
         fl.I18N_ENGINE_FILE,
         fl.STORAGE_FILE,
         fl.REQUESTS_FILE,
+        fl.ERROR_STATE_FILE,
         fl.PWA_FILE,
         fl.STOP_FEATURES_FILE,
         fl.JOURNEYS_FILE,

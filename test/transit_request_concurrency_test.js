@@ -725,13 +725,14 @@ async function testFlow3LoadLineSchedule() {
   assert.equal(sched103.aborted, true, 'switchLine cancels pending schedule fetch');
   await h.flushMicrotasks();
 
-  // 3c. Real error on active schedule stop shows schedule.unavailable
+  // 3c. Real error on active schedule stop renders shared error state with retry (not schedule.unavailable)
   app.loadLineSchedule('201');
   const schedErr = h.pendingFetches.at(-1);
   schedErr.rejectWith(new Error('500'));
   await h.flushMicrotasks();
   const box = h.documentObj.getElementById('line-schedule-under-map');
-  assert.equal(box.innerHTML.includes('schedule.unavailable'), true, 'real schedule error renders unavailable state');
+  assert.equal(box.innerHTML.includes('schedule.unavailable'), false, 'real schedule error must not render schedule.unavailable');
+  assert.equal(box.innerHTML.includes('error.scheduleLoad') && box.innerHTML.includes('data-error-retry'), true, 'real schedule error renders shared error state with retry');
 
   console.log('  ✓ Flow 3 (loadLineSchedule): stop switch abort, out-of-order guard, and line-switch cancel pass');
 }

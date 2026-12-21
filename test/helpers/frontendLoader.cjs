@@ -92,6 +92,7 @@ const MAIN_APP_BOOT_FILE = 'public/js/screens/main/main-boot.js';
 
 const STORAGE_FILE = 'public/js/shared/storage.js';
 const REQUESTS_FILE = 'public/js/shared/requests.js';
+const ERROR_STATE_FILE = 'public/js/shared/error-state.js';
 const PWA_FILE = 'public/js/shared/pwa.js';
 const I18N_ENGINE_FILE = 'public/js/i18n/i18n.js';
 const I18N_NAMESPACES = ['common', 'main', 'dades', 'plan', 'static'];
@@ -226,6 +227,11 @@ function ensureTransitRequest(target) {
   if (!hasReq) {
     vm.runInContext(read(REQUESTS_FILE), target, { filename: REQUESTS_FILE });
   }
+  const hasErrState = (target.TransitErrorState && typeof target.TransitErrorState.render === 'function')
+    || (target.window && target.window.TransitErrorState && typeof target.window.TransitErrorState.render === 'function');
+  if (!hasErrState) {
+    vm.runInContext(read(ERROR_STATE_FILE), target, { filename: ERROR_STATE_FILE });
+  }
 }
 
 function runFilesInContext(files, ctx) {
@@ -292,6 +298,7 @@ module.exports = {
   MAIN_APP_BOOT_FILE,
   STORAGE_FILE,
   REQUESTS_FILE,
+  ERROR_STATE_FILE,
   PWA_FILE,
   I18N_ENGINE_FILE,
   I18N_NAMESPACES,

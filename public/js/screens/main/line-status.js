@@ -341,7 +341,7 @@
       // 3. Asynchronously handle Target Stop ETA without delaying map transition
       const expectedTargetStopId = savedStopId ?? activeTargetId;
       etaPromise.then(etaOutcome => {
-        if (!etaOutcome.ok && etaOutcome.err?.name === 'AbortError') return;
+        if (!etaOutcome.ok && (window.TransitErrorState?.isAbort?.(etaOutcome.err) || etaOutcome.err?.name === 'AbortError')) return;
         const currentSavedStopId = this.targetStopsByLine[routeKey] || null;
         const currentTargetStopId = currentSavedStopId ?? activeTargetId;
         if (
@@ -355,39 +355,38 @@
         }
         if (!etaOutcome.ok) {
           console.error('Target ETA async handler error:', etaOutcome.err);
+          const preserve = Boolean(opts?.background && this.currentTargetStopData && !document.getElementById('eta-big-display')?.innerHTML?.includes('loading-spinner-inline'));
+          this.renderTargetCardError?.(etaOutcome.err, () => this.refreshAllData(false), { titleKey: preserve ? 'error.refreshFailed' : 'error.etaLoad', preserve });
+          return;
         }
-        const etaRes = etaOutcome.ok ? etaOutcome.data : null;
+        const etaRes = etaOutcome.data;
         const lineContext = this.activeLineData || lData;
         if (etaRes && etaRes.success && etaRes.data) {
           const targetStopId = activeTargetId || etaRes.data.targetStop?.id || savedStopId;
-          if (targetStopId) {
-            this.setTargetEtaCache(`${routeKey}_${targetStopId}`, etaRes.data);
-          }
+          if (targetStopId) this.setTargetEtaCache(`${routeKey}_${targetStopId}`, etaRes.data);
           this.renderTargetCard(etaRes.data, lineContext);
           this.renderTelemetryCockpit(lineContext, etaRes.data);
           this.checkArrivalAlerts(lineContext, activeTargetId);
-        } else {
-          // Fallback if target-eta returned unready or error
+        } else if (isRail) {
           const fallbackStop = this.allStops.find(s => String(s.id || s.mouteStopId || s.code) === String(activeTargetId)) || this.allStops[0];
-          if (fallbackStop) {
-            this.renderTargetCard({
-              targetStop: fallbackStop,
-              nextBus: null,
-              upcomingDepartures: [],
-              _railPending: Boolean(window.TransitUtils?.isRailLineId?.(lId))
-            }, lineContext);
-          }
+          if (fallbackStop) this.renderTargetCard({ targetStop: fallbackStop, nextBus: null, upcomingDepartures: [], _railPending: true }, lineContext);
+        } else {
+          const preserve = Boolean(opts?.background && this.currentTargetStopData && !document.getElementById('eta-big-display')?.innerHTML?.includes('loading-spinner-inline'));
+          this.renderTargetCardError?.(new Error(etaRes?.error || 'Target ETA unavailable'), () => this.refreshAllData(false), { titleKey: preserve ? 'error.refreshFailed' : 'error.etaLoad', preserve });
         }
       }).catch(err => {
-        if (err?.name === 'AbortError') return;
+        if (window.TransitErrorState?.isAbort?.(err) || err?.name === 'AbortError') return;
         console.error('Target ETA async handler error:', err);
       });
 
       this.secondsRemaining = this.fleetStreamOk ? this.sseRestRefreshSec : this.pollInterval;
       this.updateCountdownLabel();
     } catch (err) {
-      if (err?.name === 'AbortError') return;
+      if (window.TransitErrorState?.isAbort?.(err) || err?.name === 'AbortError') return;
+      if (reqSeq !== this.activeRequestSeq || this.activeLineId !== lId || this.activeDirection !== dir) return;
       console.error('Data refresh error:', err);
+      const preserve = Boolean(opts?.background && this.activeLineData && this.currentTargetStopData && !document.getElementById('eta-big-display')?.innerHTML?.includes('loading-spinner-inline'));
+      this.renderTargetCardError?.(err, () => this.refreshAllData(shouldFitBounds), { titleKey: preserve ? 'error.refreshFailed' : 'error.lineLoad', preserve });
     }
   },
 
