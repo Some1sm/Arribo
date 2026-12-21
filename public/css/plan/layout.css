@@ -58,9 +58,11 @@
     .plan-map-view {
       flex: 1;
       height: 100%;
+      min-height: 0;
       position: relative;
       z-index: 1;
       isolation: isolate;
+      overflow: hidden;
     }
 
     #plan-map {
@@ -235,15 +237,15 @@
 
       /* Sheet Snap Heights */
       .plan-sidebar.sheet-peek {
-        height: 125px !important;
+        height: 125px;
       }
 
       .plan-sidebar.sheet-split {
-        height: 55% !important;
+        height: 55%;
       }
 
       .plan-sidebar.sheet-expanded {
-        height: 88% !important;
+        height: 88%;
       }
 
       .plan-map-view {

@@ -235,6 +235,7 @@ function createPlannerMockEnv(options = {}) {
     window: null,
     document,
     innerWidth: options.innerWidth ?? 390,
+    innerHeight: options.innerHeight,
     location: { search: '' },
     navigator: { onLine: true },
     URLSearchParams,
@@ -552,14 +553,77 @@ console.log('🧪 Testing PlannerPageApp.toggleSearchForm focus relocation...');
   ok('mobile sheet-peek removes collapsed route results from Tab order/AT, rescues focus, and restores on expand or desktop resize');
 }
 
-// 10. Mobile planner autocomplete stacking isolation: .plan-map-view creates z-index: 1 isolated stacking context
+// 10. Mobile planner autocomplete stacking isolation & map overflow clipping
 {
   const layoutCss = fl.read('public/css/plan/layout.css');
   const mapViewRule = /\.plan-map-view\s*\{([^}]*)\}/.exec(layoutCss);
   assert.ok(mapViewRule, 'public/css/plan/layout.css must define .plan-map-view');
   assert.match(mapViewRule[1], /z-index:\s*1\s*;/, '.plan-map-view must set z-index: 1 below .plan-sidebar (500)');
   assert.match(mapViewRule[1], /isolation:\s*isolate\s*;/, '.plan-map-view must isolate its stacking context');
-  ok('.plan-map-view isolates map overlays below .plan-sidebar autocomplete dropdowns');
+  assert.match(mapViewRule[1], /overflow:\s*hidden\s*;/, '.plan-map-view must clip map overlays inside its container');
+  ok('.plan-map-view isolates map overlays below .plan-sidebar and clips overflow');
+}
+
+// 11. Wide short-viewport landscape (844x390): collapses form into summary with focus handoff,
+//     reopens from #btn-trip-edit / #btn-expand-search, and responds to resize across height breakpoint
+{
+  const env = createPlannerMockEnv({ innerWidth: 844, innerHeight: 390 });
+  const { sandbox, document, nodes } = env;
+
+  const app = Object.create(sandbox.PlannerPageApp.prototype);
+  app.currentItineraries = [{ durationSec: 900 }];
+  app.currentSheetState = 'split';
+  app.mapController = null;
+  app.initTheme = () => {};
+  app.initMap = () => {};
+  app.bindEvents = () => {};
+  app.checkUrlParams = () => {};
+  app.handleVisibilityChange = () => {};
+  sandbox.JourneyControls = function JourneyControls() {};
+  app.init();
+
+  // 11a. Collapse on 844x390 with itineraries
+  nodes.summary.style.display = 'none';
+  nodes.form.style.display = 'block';
+  nodes.searchBtn.focus();
+  app.toggleSearchForm(false);
+  assert.equal(nodes.summary.style.display, 'flex', '844x390 shows #plan-trip-summary when itineraries exist');
+  assert.equal(nodes.form.style.display, 'none', '844x390 collapses #plan-search-form');
+  assert.equal(document.activeElement, nodes.btnTripEdit, '844x390 collapse hands focus to #btn-trip-edit');
+
+  // 11b. Expand from #btn-trip-edit on 844x390
+  app.toggleSearchForm(true);
+  assert.equal(nodes.form.style.display, 'block', '844x390 expand reopens #plan-search-form');
+  assert.equal(nodes.summary.style.display, 'none', '844x390 expand hides #plan-trip-summary');
+  assert.equal(document.activeElement, nodes.originInput, '844x390 expand moves focus to #page-planner-origin');
+  assert.equal(app.currentSheetState, 'split', '844x390 expand does not alter mobile sheet state above 768px');
+
+  // 11c. Expand from #btn-expand-search on 844x390
+  app.toggleSearchForm(false);
+  nodes.btnExpandSearch.focus();
+  app.toggleSearchForm(true);
+  assert.equal(document.activeElement, nodes.originInput, '844x390 expand from #btn-expand-search moves focus to #page-planner-origin');
+
+  // 11d. Resize from 844x390 to desktop 1280x800 restores form and relocates focus from summary
+  app.toggleSearchForm(false);
+  nodes.btnTripEdit.focus();
+  sandbox.innerWidth = 1280;
+  sandbox.innerHeight = 800;
+  sandbox.dispatchWindowEvent('resize');
+  assert.equal(nodes.form.style.display, 'block', 'resize to 1280x800 restores #plan-search-form');
+  assert.equal(nodes.summary.style.display, 'none', 'resize to 1280x800 hides #plan-trip-summary');
+  assert.equal(document.activeElement, nodes.originInput, 'resize to 1280x800 relocates focus from summary to #page-planner-origin');
+
+  // 11e. Resize from desktop 1280x800 down to 844x390 collapses form into summary with focus handoff
+  nodes.searchBtn.focus();
+  sandbox.innerWidth = 844;
+  sandbox.innerHeight = 390;
+  sandbox.dispatchWindowEvent('resize');
+  assert.equal(nodes.summary.style.display, 'flex', 'resize from desktop to 844x390 shows #plan-trip-summary');
+  assert.equal(nodes.form.style.display, 'none', 'resize from desktop to 844x390 collapses #plan-search-form');
+  assert.equal(document.activeElement, nodes.btnTripEdit, 'resize from desktop to 844x390 hands focus to #btn-trip-edit');
+
+  ok('wide short-viewport landscape (844x390) collapses, expands, and resizes with focus handoff');
 }
 
 console.log('✅ All PlannerPageApp.toggleSearchForm focus tests passed!');

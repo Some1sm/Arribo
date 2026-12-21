@@ -131,8 +131,10 @@ class PlannerPageApp {
     document.addEventListener('visibilitychange', () => this.handleVisibilityChange());
 
     // Handle responsive window resize
+    this._wasCompactViewport = this._isCompactViewport();
     window.addEventListener('resize', () => {
-      if (window.innerWidth > 768) {
+      const isCompact = this._isCompactViewport();
+      if (!isCompact) {
         const form = document.getElementById('plan-search-form');
         const summary = document.getElementById('plan-trip-summary');
         const focusInSummary = this._containsActiveElement(summary);
@@ -141,7 +143,10 @@ class PlannerPageApp {
           this._focusContainerTarget(form, ['page-planner-origin']);
         }
         if (summary) summary.style.display = 'none';
+      } else if (!this._wasCompactViewport && this.currentItineraries.length > 0) {
+        this.toggleSearchForm(false);
       }
+      this._wasCompactViewport = isCompact;
       this._syncResultsSheetAccessibility(this.currentSheetState);
     });
   }
@@ -382,6 +387,12 @@ class PlannerPageApp {
     return null;
   }
 
+  _isCompactViewport() {
+    const w = typeof window.innerWidth === 'number' ? window.innerWidth : 1024;
+    const h = typeof window.innerHeight === 'number' ? window.innerHeight : 768;
+    return w <= 768 || h <= 500;
+  }
+
   toggleSearchForm(expand) {
     const summary = document.getElementById('plan-trip-summary');
     const form = document.getElementById('plan-search-form');
@@ -398,7 +409,7 @@ class PlannerPageApp {
         this.setSheetState('expanded');
       }
     } else {
-      if (this.currentItineraries.length > 0 && window.innerWidth <= 768) {
+      if (this.currentItineraries.length > 0 && this._isCompactViewport()) {
         const focusInForm = this._containsActiveElement(form);
         summary.style.display = 'flex';
         if (focusInForm) {
