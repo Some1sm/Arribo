@@ -18,8 +18,9 @@
  *    them with esbuild, and removes CSS module subdirectories.
  *  - Rewrites `<dir>/sw.js` so `STATIC_SHELL_ASSETS` precaches the emitted core
  *    shell + `common.bundle.js`, `feature-map.bundle.js`, and `index.bundle.js`
- *    atomically, while `OPTIONAL_SHELL_ASSETS` warms secondary page bundles
- *    with `Promise.allSettled` so transient fetch errors cannot abort install.
+ *    atomically, while `OPTIONAL_SHELL_ASSETS` warms secondary HTML shells,
+ *    stylesheets, and page bundles with `Promise.allSettled` so transient
+ *    fetch errors cannot abort install.
  *
  * The repository's own public/ directory is refused, so the readable sources
  * are never overwritten. Used by the Dockerfile asset stage.
@@ -346,28 +347,41 @@ function rewriteServiceWorker(root, bundles) {
     }
   }
 
+  const optionalShell = [];
+  for (const rel of ['plan.html', 'dades.html', 'fonts.html', 'sobre.html']) {
+    if (fs.existsSync(path.join(root, rel))) {
+      optionalShell.push(`  '/${rel}'`);
+    }
+  }
+  for (const cssFile of ['plan.css', 'dades.css']) {
+    if (fs.existsSync(path.join(root, 'css', cssFile))) {
+      optionalShell.push(`  \`/css/${cssFile}?v=\${VERSION}\``);
+    }
+  }
+
   const coreSet = new Set(coreBundleNames);
   const optionalBundles = bundles
     .filter((b) => !coreSet.has(b.name))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     .map((b) => `  \`${b.bundleUrlPath}?v=\${VERSION}\``);
+  const optionalAssets = [...optionalShell, ...optionalBundles];
 
   const staticAssetsDecl = [
     'const STATIC_SHELL_ASSETS = [',
     coreShell.join(',\n'),
     '];',
     'const OPTIONAL_SHELL_ASSETS = [',
-    optionalBundles.join(',\n'),
+    optionalAssets.join(',\n'),
     '];'
   ].join('\n');
 
-  const staticAssetsRe = /const STATIC_SHELL_ASSETS = \[[\s\S]*?\n\];/;
+  const staticAssetsRe = /const STATIC_SHELL_ASSETS = \[[\s\S]*?\n\];(?:\s*const OPTIONAL_SHELL_ASSETS = \[[\s\S]*?\n\];)?/;
   if (!staticAssetsRe.test(swSrc)) {
     throw new Error('sw.js does not contain expected STATIC_SHELL_ASSETS block');
   }
   let rewritten = swSrc.replace(staticAssetsRe, staticAssetsDecl);
 
-  const installRe = /self\.addEventListener\('install',\s*event\s*=>\s*\{\s*event\.waitUntil\(caches\.open\(CACHE_NAME\)\.then\(cache\s*=>\s*cache\.addAll\(STATIC_SHELL_ASSETS\)\)\);\s*\}\);/;
+  const installRe = /self\.addEventListener\('install',\s*event\s*=>\s*\{\s*event\.waitUntil\(caches\.open\(CACHE_NAME\)\.then\((?:cache\s*=>\s*cache\.addAll\(STATIC_SHELL_ASSETS\)|async\s+cache\s*=>\s*\{\s*await\s+cache\.addAll\(STATIC_SHELL_ASSETS\);\s*await\s+Promise\.allSettled\(OPTIONAL_SHELL_ASSETS\.map\(url\s*=>\s*cache\.add\(url\)\)\);\s*\})\)\);\s*\}\);/;
   if (!installRe.test(rewritten)) {
     throw new Error('sw.js does not contain expected install listener');
   }

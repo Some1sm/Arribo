@@ -128,6 +128,30 @@ async function run() {
   assert.ok(cacheNameMatch, 'CACHE_NAME must be defined in public/sw.js');
   const shellCacheName = cacheNameMatch[1];
 
+  // 0. Cold offline navigation for every manifest page and alias immediately after install + activate upgrade
+  {
+    const sw = createSwHarness({
+      initialCaches: {
+        'arribo-mataro-cache-v253': { '/index.html': 'stale-shell' }
+      }
+    });
+    await sw.install();
+    await sw.activate();
+    assert.ok(!sw.cacheStore.has('arribo-mataro-cache-v253'), 'Activate must evict old cache before cold offline check');
+
+    sw.setOnline(false);
+    for (const page of fl.HTML_PAGE_MANIFEST) {
+      for (const alias of page.aliases) {
+        const paths = alias === '/' ? [alias] : [alias, `${alias}/`];
+        for (const route of paths) {
+          const res = await sw.swFetch(route, 'navigate');
+          assert.equal(res.status, 200, `Cold offline ${route} must return HTTP 200 immediately after install + activate`);
+          assert.equal(await res.text(), `precached:${page.canonicalRoute}`, `Cold offline ${route} must serve ${page.canonicalRoute}`);
+        }
+      }
+    }
+  }
+
   // 1. Online visits to /sources and /fuentes cache under /fonts.html and never poison /index.html
   {
     const sw = createSwHarness({

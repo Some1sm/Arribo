@@ -1,7 +1,7 @@
 // Arribo shell versions stay isolated until the user accepts an update.
-const CACHE_NAME = 'arribo-mataro-cache-v253';
+const CACHE_NAME = 'arribo-mataro-cache-v254';
 const DATA_CACHE = `${CACHE_NAME}-data`;
-const VERSION = '9.4.253';
+const VERSION = '9.4.254';
 const DATA_CACHE_TTL_MS = 86400000;
 const PER_ENDPOINT_CAP = 32;
 const ALLOWED_LOCALES = ['ca', 'es', 'en'];
@@ -59,6 +59,14 @@ const STATIC_SHELL_ASSETS = [
     'screens/main/main-boot'
   ].map(name => `/js/${name}.js?v=${VERSION}`)
 ];
+const OPTIONAL_SHELL_ASSETS = [
+  '/plan.html',
+  '/dades.html',
+  '/fonts.html',
+  '/sobre.html',
+  `/css/plan.css?v=${VERSION}`,
+  `/css/dades.css?v=${VERSION}`
+];
 
 const canonicalRoute = pathname => {
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
@@ -81,7 +89,10 @@ const isModularCssSlice = url => {
 };
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(STATIC_SHELL_ASSETS)));
+  event.waitUntil(caches.open(CACHE_NAME).then(async cache => {
+    await cache.addAll(STATIC_SHELL_ASSETS);
+    await Promise.allSettled(OPTIONAL_SHELL_ASSETS.map(url => cache.add(url)));
+  }));
 });
 self.addEventListener('message', event => {
   if (event.data?.type === 'SKIP_WAITING') {

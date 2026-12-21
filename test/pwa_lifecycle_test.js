@@ -45,7 +45,16 @@ const EXPECTED_HOME_SHELL = [
   ].map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`)
 ];
 
-const FORBIDDEN_PRECACHE = [
+const EXPECTED_OPTIONAL_SHELL = [
+  '/plan.html',
+  '/dades.html',
+  '/fonts.html',
+  '/sobre.html',
+  `/css/plan.css?v=${swVer}`,
+  `/css/dades.css?v=${swVer}`
+];
+
+const FORBIDDEN_STATIC_PRECACHE = [
   '/',
   '/plan',
   '/plan.html',
@@ -72,6 +81,10 @@ const FORBIDDEN_PRECACHE = [
   `/js/i18n/common/en.js?v=${swVer}`,
   `/js/i18n/main/en.js?v=${swVer}`
 ];
+
+const FORBIDDEN_INSTALL_PRECACHE = FORBIDDEN_STATIC_PRECACHE.filter(
+  asset => !EXPECTED_OPTIONAL_SHELL.includes(asset)
+);
 
 function createSwHarness({ initialCaches = {}, failUrl = null } = {}) {
   const cacheStore = new Map();
@@ -333,27 +346,67 @@ async function flushMicrotasks() {
 async function run() {
   console.log('🧪 Testing PWA precache atomicity and lifecycle hardening...');
 
-  // 1. Cold offline boot of / immediately after install
+  // 1. Cold offline boot of / and secondary routes immediately after install + activate upgrade
   {
-    const sw = createSwHarness();
+    const evalCtx = { self: { addEventListener() {} } };
+    vm.createContext(evalCtx);
+    vm.runInContext(
+      `${swSrc}\nthis.__STATIC__ = STATIC_SHELL_ASSETS; this.__OPTIONAL__ = OPTIONAL_SHELL_ASSETS;`,
+      evalCtx,
+      { filename: 'public/sw.js' }
+    );
+    const staticAssets = Array.from(evalCtx.__STATIC__);
+    const optionalAssets = Array.from(evalCtx.__OPTIONAL__);
+    assert.deepEqual(staticAssets, EXPECTED_HOME_SHELL, 'STATIC_SHELL_ASSETS must stay strictly scoped to the atomic home shell');
+    assert.deepEqual(optionalAssets, EXPECTED_OPTIONAL_SHELL, 'OPTIONAL_SHELL_ASSETS must warm secondary HTML shells and CSS');
+    for (const forbidden of FORBIDDEN_STATIC_PRECACHE) {
+      assert.ok(!staticAssets.includes(forbidden), `Secondary asset must not be in STATIC_SHELL_ASSETS: ${forbidden}`);
+    }
+
+    const prevCacheName = 'arribo-mataro-cache-v253';
+    const sw = createSwHarness({
+      initialCaches: {
+        [prevCacheName]: { '/index.html': new Response('prev-shell', { status: 200 }) }
+      }
+    });
     await sw.install();
+    await sw.activate();
+    assert.ok(!sw.cacheStore.has(prevCacheName), 'activate must delete previous arribo-mataro-cache-* version');
+
     const shell = sw.cacheStore.get(swCacheName);
     assert.ok(shell, `Expected shell cache ${swCacheName} after install`);
-    assert.equal(shell.size, EXPECTED_HOME_SHELL.length, `Expected ${EXPECTED_HOME_SHELL.length} precached home assets`);
-    for (const forbidden of FORBIDDEN_PRECACHE) {
-      assert.ok(!shell.has(forbidden), `Secondary asset must not be precached: ${forbidden}`);
+    const expectedTotal = EXPECTED_HOME_SHELL.length + EXPECTED_OPTIONAL_SHELL.length;
+    assert.equal(shell.size, expectedTotal, `Expected ${expectedTotal} precached home + optional shell assets`);
+    for (const forbidden of FORBIDDEN_INSTALL_PRECACHE) {
+      assert.ok(!shell.has(forbidden), `Asset must not be precached on install: ${forbidden}`);
     }
 
     sw.setOnline(false);
-    const navRes = await sw.swFetch('/', 'navigate');
-    assert.equal(navRes.status, 200, 'Offline navigation to / must return 200 immediately after install');
-    for (const asset of EXPECTED_HOME_SHELL) {
+    for (const route of ['/', '/plan', '/plan.html', '/com-anar-hi', '/dades', '/dades.html', '/fonts', '/fonts.html', '/sobre', '/sobre.html']) {
+      const navRes = await sw.swFetch(route, 'navigate');
+      assert.equal(navRes.status, 200, `Offline navigation to ${route} must return 200 immediately after install + activate`);
+    }
+    for (const asset of [...EXPECTED_HOME_SHELL, `/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`]) {
       const res = await sw.swFetch(asset);
       assert.ok(res, `SW must respond to precached asset ${asset}`);
       assert.equal(res.status, 200, `Offline fetch for ${asset} must return 200`);
     }
-    console.log(`  ✓ cold offline boot of / returns HTTP 200 for all ${EXPECTED_HOME_SHELL.length} home shell assets and icons`);
+    console.log(`  ✓ cold offline boot returns HTTP 200 for all ${EXPECTED_HOME_SHELL.length} home + ${EXPECTED_OPTIONAL_SHELL.length} optional assets and secondary routes`);
   }
+
+  // 1b. Transient failure on any optional secondary asset must NOT abort SW install
+  for (const failedOptional of ['/plan.html', `/css/plan.css?v=${swVer}`]) {
+    const sw = createSwHarness({ failUrl: failedOptional });
+    await sw.install();
+    const shell = sw.cacheStore.get(swCacheName);
+    for (const asset of EXPECTED_HOME_SHELL) {
+      assert.ok(shell.has(asset), `core home asset ${asset} must remain cached when ${failedOptional} fails`);
+    }
+    assert.ok(!shell.has(failedOptional), `failed optional asset ${failedOptional} must be skipped`);
+    const otherOptional = EXPECTED_OPTIONAL_SHELL.find(u => u !== failedOptional);
+    assert.ok(shell.has(otherOptional), `other optional asset ${otherOptional} must still cache`);
+  }
+  console.log('  ✓ optional secondary asset failures are isolated and never abort core home-shell install');
 
   // 2. Atomic install rejects on any single failed asset and preserves previous cache
   {
@@ -436,7 +489,20 @@ async function run() {
     }
     const unrequested = await sw.swFetch(`/js/i18n/dades/es.js?v=${swVer}`);
     assert.equal(unrequested.status, 503, 'Unrequested namespace must not be warmed');
-    console.log('  ✓ WARM_LOCALE validates strictly against [ca, es, en] + allowed namespaces and caches only requested slices');
+
+    // Warming all allowed namespaces serves every es and en slice offline
+    sw.setOnline(true);
+    const allNamespaces = ['common', 'main', 'plan', 'dades', 'static'];
+    await sw.message({ type: 'WARM_LOCALE', lang: 'es', namespaces: allNamespaces });
+    await sw.message({ type: 'WARM_LOCALE', lang: 'en', namespaces: allNamespaces });
+    sw.setOnline(false);
+    for (const lang of ['es', 'en']) {
+      for (const ns of allNamespaces) {
+        const res = await sw.swFetch(`/js/i18n/${ns}/${lang}.js?v=${swVer}`);
+        assert.equal(res.status, 200, `Warmed ${ns}/${lang} locale slice must return 200 offline`);
+      }
+    }
+    console.log('  ✓ WARM_LOCALE validates strictly against [ca, es, en] + allowed namespaces and caches requested slices');
   }
 
   // 5. Client banner fallback when ArriboI18n is absent or returns raw key before load
@@ -471,24 +537,25 @@ async function run() {
 
   // 6. Client WARM_LOCALE posting for non-Catalan locales (active worker & ready fallback)
   {
+    const expectedAllNamespaces = ['common', 'main', 'plan', 'dades', 'static'];
     const postedEs = [];
     const envEs = createPwaClientHarness({
-      i18n: { lang: 'es', namespaces: ['common', 'plan'], t: k => k },
-      active: { postMessage(msg) { postedEs.push({ type: msg.type, lang: msg.lang, namespaces: msg.namespaces }); } }
+      i18n: { lang: 'es', namespaces: ['common', 'main'], t: k => k },
+      active: { postMessage(msg) { postedEs.push({ type: msg.type, lang: msg.lang, namespaces: Array.from(msg.namespaces) }); } }
     });
     envEs.windowObj.TransitPwa.init();
     await flushMicrotasks();
-    assert.deepEqual(postedEs, [{ type: 'WARM_LOCALE', lang: 'es', namespaces: ['common', 'plan'] }]);
+    assert.deepEqual(postedEs, [{ type: 'WARM_LOCALE', lang: 'es', namespaces: expectedAllNamespaces }]);
 
     const postedEn = [];
     const envEn = createPwaClientHarness({
-      i18n: { lang: 'en', namespaces: ['common', 'static'], t: k => k },
+      i18n: { lang: 'en', namespaces: ['common', 'main'], t: k => k },
       active: null,
-      readyPromise: Promise.resolve({ active: { postMessage(msg) { postedEn.push({ type: msg.type, lang: msg.lang, namespaces: msg.namespaces }); } } })
+      readyPromise: Promise.resolve({ active: { postMessage(msg) { postedEn.push({ type: msg.type, lang: msg.lang, namespaces: Array.from(msg.namespaces) }); } } })
     });
     envEn.windowObj.TransitPwa.init();
     await flushMicrotasks();
-    assert.deepEqual(postedEn, [{ type: 'WARM_LOCALE', lang: 'en', namespaces: ['common', 'static'] }]);
+    assert.deepEqual(postedEn, [{ type: 'WARM_LOCALE', lang: 'en', namespaces: expectedAllNamespaces }]);
 
     const postedCa = [];
     const envCa = createPwaClientHarness({
@@ -498,7 +565,7 @@ async function run() {
     envCa.windowObj.TransitPwa.init();
     await flushMicrotasks();
     assert.deepEqual(postedCa, [], 'default Catalan locale must not post WARM_LOCALE');
-    console.log('  ✓ TransitPwa posts WARM_LOCALE with active namespaces for es/en and skips ca');
+    console.log('  ✓ TransitPwa posts WARM_LOCALE with all allowed namespaces for es/en and skips ca');
   }
 
   // 7. Resume update check on visibilitychange
