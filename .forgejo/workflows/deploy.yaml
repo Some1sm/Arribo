@@ -208,9 +208,19 @@ jobs:
       - name: Keep the running image for rollback
         shell: sh
         run: |
-          if docker image inspect arribo-arribo:latest >/dev/null 2>&1; then
-            docker tag arribo-arribo:latest arribo-arribo:previous
-            echo ">>> arribo-arribo:previous is the image that ran before this deploy"
+          if ! info=$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.Image}}' arribo 2>/dev/null); then
+            echo ">>> No existing arribo container found; skipping arribo-arribo:previous update"
+            exit 0
+          fi
+          set -- $info
+          status=${1:-}
+          health=${2:-}
+          image=${3:-}
+          if [ "$status" = "running" ] && [ "$health" = "healthy" ] && [ -n "$image" ]; then
+            docker tag "$image" arribo-arribo:previous || exit 1
+            echo ">>> Tagged healthy running image $image as arribo-arribo:previous"
+          else
+            echo ">>> Skipping arribo-arribo:previous update (arribo state: status=${status:-unknown} health=${health:-unknown} image=${image:-missing}); keeping existing rollback tag intact"
           fi
 
       # The stack mounts ./data as /app/data, which hides the image's copy of
@@ -226,19 +236,58 @@ jobs:
       - name: Wait for the container to be healthy
         shell: sh
         run: |
+          expected_image=$(docker image inspect -f '{{.Id}}' arribo-arribo:latest 2>/dev/null || true)
+          if [ -z "$expected_image" ]; then
+            echo ">>> Could not resolve target image ID for arribo-arribo:latest"
+            echo ">>> Roll back: docker tag arribo-arribo:previous arribo-arribo:latest && docker compose up -d (in the stack folder)"
+            exit 1
+          fi
+
+          inspect_arribo() {
+            arribo_info=$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.Image}}' arribo 2>/dev/null) || {
+              arribo_status=missing
+              arribo_health=missing
+              arribo_image=missing
+              return 1
+            }
+            set -- $arribo_info
+            arribo_status=${1:-missing}
+            arribo_health=${2:-missing}
+            arribo_image=${3:-missing}
+            return 0
+          }
+
           arribo_healthy=0
+          arribo_fail_reason=""
+          arribo_status=missing
+          arribo_health=missing
+          arribo_image=missing
           for i in $(seq 1 120); do
-            status=$(docker inspect -f '{{.State.Health.Status}}' arribo 2>/dev/null || echo missing)
-            if [ "$status" = "healthy" ]; then
-              echo ">>> arribo is healthy"
-              arribo_healthy=1
-              break
+            if inspect_arribo; then
+              if [ "$arribo_status" = "running" ] && [ "$arribo_health" = "healthy" ] && [ "$arribo_image" = "$expected_image" ]; then
+                echo ">>> arribo is healthy (image: $arribo_image)"
+                arribo_healthy=1
+                break
+              fi
+              if [ "$arribo_image" = "$expected_image" ] && { [ "$arribo_health" = "unhealthy" ] || [ "$arribo_status" = "exited" ] || [ "$arribo_status" = "dead" ]; }; then
+                arribo_fail_reason="arribo entered terminal failure state (status: $arribo_status, health: $arribo_health)"
+                break
+              fi
             fi
             sleep 1
           done
           if [ "$arribo_healthy" -ne 1 ]; then
-            echo ">>> arribo is not healthy after 2 minutes (status: $status). Last log lines:"
-            docker logs --tail 40 arribo 2>&1
+            if [ -z "$arribo_fail_reason" ]; then
+              if [ "$arribo_image" != "missing" ] && [ "$arribo_image" != "$expected_image" ]; then
+                arribo_fail_reason="arribo is not running the expected image after 2 minutes (image mismatch)"
+              else
+                arribo_fail_reason="arribo is not healthy after 2 minutes"
+              fi
+            fi
+            echo ">>> $arribo_fail_reason"
+            echo ">>> arribo state: status=${arribo_status} health=${arribo_health} expected_image=${expected_image} actual_image=${arribo_image}"
+            echo ">>> Last arribo log lines:"
+            docker logs --tail 40 arribo 2>&1 || true
             echo ">>> Roll back: docker tag arribo-arribo:previous arribo-arribo:latest && docker compose up -d (in the stack folder)"
             exit 1
           fi

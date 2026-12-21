@@ -30,14 +30,14 @@ function extractServiceBlock(yamlText, serviceName) {
   return blockLines.join('\n');
 }
 
-function extractWaitStepScript(workflowText) {
-  const stepHeader = '      - name: Wait for the container to be healthy';
+function extractWorkflowStepScript(workflowText, stepName) {
+  const stepHeader = `      - name: ${stepName}`;
   const startIdx = workflowText.indexOf(stepHeader);
-  assert.notEqual(startIdx, -1, 'Wait for the container to be healthy step must exist in deploy.yaml');
+  assert.notEqual(startIdx, -1, `${stepName} step must exist in deploy.yaml`);
 
   const afterHeader = workflowText.slice(startIdx);
   const runMatch = afterHeader.match(/\n        run: \|\r?\n([\s\S]*)$/);
-  assert.ok(runMatch, 'Wait step must contain a run: | block');
+  assert.ok(runMatch, `${stepName} step must contain a run: | block`);
 
   const lines = runMatch[1].split(/\r?\n/);
   const scriptLines = [];
@@ -84,12 +84,20 @@ function extractWaitStepScript(workflowText) {
 }
 
 // 2. .forgejo/workflows/deploy.yaml static contract checks
-const waitScript = extractWaitStepScript(deployText);
+const rollbackScript = extractWorkflowStepScript(deployText, 'Keep the running image for rollback');
+const waitScript = extractWorkflowStepScript(deployText, 'Wait for the container to be healthy');
 {
+  assert.ok(rollbackScript.includes('{{.State.Status}}'), 'rollback step must inspect arribo .State.Status');
+  assert.ok(rollbackScript.includes('{{.State.Health.Status}}'), 'rollback step must inspect arribo .State.Health.Status');
+  assert.ok(rollbackScript.includes('{{.Image}}'), 'rollback step must inspect arribo .Image');
+  assert.ok(!rollbackScript.includes('docker tag arribo-arribo:latest arribo-arribo:previous'), 'rollback step must tag inspected container image ID, not :latest blindly');
+
   const arriboIdx = waitScript.indexOf('arribo');
   const cfIdx = waitScript.indexOf('arribo-cloudflared');
   assert.ok(arriboIdx !== -1 && cfIdx !== -1 && arriboIdx < cfIdx, 'deploy check must verify arribo before arribo-cloudflared');
 
+  assert.ok(waitScript.includes("docker image inspect -f '{{.Id}}' arribo-arribo:latest"), 'deploy check must resolve expected arribo-arribo:latest image ID');
+  assert.ok(waitScript.includes('{{.Image}}'), 'deploy check must inspect arribo .Image');
   assert.ok(waitScript.includes('{{.State.Health.Status}}'), 'deploy check must inspect arribo health status');
   assert.ok(waitScript.includes('{{.State.Status}}'), 'deploy check must inspect arribo-cloudflared .State.Status');
   assert.ok(waitScript.includes('{{.State.Running}}'), 'deploy check must inspect arribo-cloudflared .State.Running');
@@ -140,9 +148,9 @@ const waitScript = extractWaitStepScript(deployText);
   }
 }
 
-// 4. Behavioral checks on the deploy.yaml health-check shell script (POSIX sh)
+// 4. Behavioral checks on the deploy.yaml shell scripts (POSIX sh)
 if (process.platform !== 'win32') {
-  function runWaitScriptScenario(dockerScriptBody) {
+  function runScriptScenario(scriptContent, dockerScriptBody) {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'arribo-deploy-check-'));
     try {
       const binDir = path.join(tmpDir, 'bin');
@@ -154,10 +162,10 @@ if (process.platform !== 'win32') {
       const fakeSleep = path.join(binDir, 'sleep');
       fs.writeFileSync(fakeSleep, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
 
-      const scriptPath = path.join(tmpDir, 'wait.sh');
-      fs.writeFileSync(scriptPath, waitScript, { mode: 0o755 });
+      const scriptPath = path.join(tmpDir, 'step.sh');
+      fs.writeFileSync(scriptPath, scriptContent, { mode: 0o755 });
 
-      return spawnSync('sh', [scriptPath], {
+      const res = spawnSync('sh', [scriptPath], {
         cwd: tmpDir,
         encoding: 'utf8',
         env: {
@@ -166,14 +174,37 @@ if (process.platform !== 'win32') {
           STATE_DIR: tmpDir
         }
       });
+
+      const readState = (name) => {
+        const filePath = path.join(tmpDir, name);
+        return fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : '';
+      };
+
+      return {
+        ...res,
+        tagLog: readState('tag.log'),
+        arriboPolls: Number(readState('arribo_polls').trim() || 0)
+      };
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   }
 
-  // 4a. Happy path: arribo healthy, cloudflared starts after one poll and stays stable
+  function runWaitScriptScenario(dockerScriptBody) {
+    return runScriptScenario(waitScript, dockerScriptBody);
+  }
+
+  function runRollbackScriptScenario(dockerScriptBody) {
+    return runScriptScenario(rollbackScript, dockerScriptBody);
+  }
+
+  // 4a. Happy path: arribo healthy on expected image, cloudflared starts after one poll and stays stable
   {
     const res = runWaitScriptScenario(`
+      if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
+        echo "sha256:new-image-id"
+        exit 0
+      fi
       if [ "$1" = "inspect" ]; then
         case "$*" in
           *" arribo-cloudflared"*)
@@ -189,7 +220,7 @@ if (process.platform !== 'win32') {
             exit 0
             ;;
           *" arribo"*)
-            echo "healthy"
+            echo "running healthy sha256:new-image-id"
             exit 0
             ;;
         esac
@@ -198,12 +229,17 @@ if (process.platform !== 'win32') {
     `);
     assert.equal(res.status, 0, `happy path should exit 0, got ${res.status}:\n${res.stdout}\n${res.stderr}`);
     assert.match(res.stdout, /arribo is healthy/);
+    assert.match(res.stdout, /sha256:new-image-id/);
     assert.match(res.stdout, /arribo-cloudflared is running stably/);
   }
 
   // 4b. Missing arribo-cloudflared fails with diagnostics and rollback hint
   {
     const res = runWaitScriptScenario(`
+      if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
+        echo "sha256:new-image-id"
+        exit 0
+      fi
       if [ "$1" = "inspect" ]; then
         case "$*" in
           *" arribo-cloudflared"*)
@@ -211,7 +247,7 @@ if (process.platform !== 'win32') {
             exit 1
             ;;
           *" arribo"*)
-            echo "healthy"
+            echo "running healthy sha256:new-image-id"
             exit 0
             ;;
         esac
@@ -231,6 +267,10 @@ if (process.platform !== 'win32') {
   // 4c. RestartCount increment during stabilization window fails with logs and rollback hint
   {
     const res = runWaitScriptScenario(`
+      if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
+        echo "sha256:new-image-id"
+        exit 0
+      fi
       if [ "$1" = "inspect" ]; then
         case "$*" in
           *" arribo-cloudflared"*)
@@ -246,7 +286,7 @@ if (process.platform !== 'win32') {
             exit 0
             ;;
           *" arribo"*)
-            echo "healthy"
+            echo "running healthy sha256:new-image-id"
             exit 0
             ;;
         esac
@@ -267,6 +307,10 @@ if (process.platform !== 'win32') {
   // 4d. Restarting=true during stabilization window fails with logs and rollback hint
   {
     const res = runWaitScriptScenario(`
+      if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
+        echo "sha256:new-image-id"
+        exit 0
+      fi
       if [ "$1" = "inspect" ]; then
         case "$*" in
           *" arribo-cloudflared"*)
@@ -282,7 +326,7 @@ if (process.platform !== 'win32') {
             exit 0
             ;;
           *" arribo"*)
-            echo "healthy"
+            echo "running healthy sha256:new-image-id"
             exit 0
             ;;
         esac
@@ -298,6 +342,205 @@ if (process.platform !== 'win32') {
     assert.match(out, /restarting=true/);
     assert.match(out, /ERR Tunnel disconnected/);
     assert.match(out, /Roll back:/);
+  }
+
+  // 4e. Stale-image mismatch: healthy arribo on old image must fail after polling with image mismatch diagnostics
+  {
+    const res = runWaitScriptScenario(`
+      if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
+        echo "sha256:new-image-id"
+        exit 0
+      fi
+      if [ "$1" = "inspect" ]; then
+        case "$*" in
+          *" arribo"*)
+            count_file="$STATE_DIR/arribo_polls"
+            n=$(cat "$count_file" 2>/dev/null || echo 0)
+            n=$((n + 1))
+            echo "$n" > "$count_file"
+            echo "running healthy sha256:old-image-id"
+            exit 0
+            ;;
+        esac
+      fi
+      if [ "$1" = "logs" ]; then
+        echo "serving old build"
+        exit 0
+      fi
+      exit 1
+    `);
+    assert.notEqual(res.status, 0, 'stale image mismatch must exit non-zero');
+    assert.equal(res.arriboPolls, 120, 'stale healthy image should keep polling until timeout');
+    const out = res.stdout + res.stderr;
+    assert.match(out, /image mismatch/);
+    assert.match(out, /expected_image=sha256:new-image-id/);
+    assert.match(out, /actual_image=sha256:old-image-id/);
+    assert.match(out, /serving old build/);
+    assert.match(out, /Roll back:/);
+  }
+
+  // 4f. Early exit on target image terminal states: unhealthy, exited, dead
+  for (const terminal of [
+    { label: 'unhealthy', inspectLine: 'running unhealthy sha256:new-image-id', expectedStatus: 'running', expectedHealth: 'unhealthy' },
+    { label: 'exited', inspectLine: 'exited starting sha256:new-image-id', expectedStatus: 'exited', expectedHealth: 'starting' },
+    { label: 'dead', inspectLine: 'dead none sha256:new-image-id', expectedStatus: 'dead', expectedHealth: 'none' }
+  ]) {
+    const res = runWaitScriptScenario(`
+      if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
+        echo "sha256:new-image-id"
+        exit 0
+      fi
+      if [ "$1" = "inspect" ]; then
+        case "$*" in
+          *" arribo"*)
+            count_file="$STATE_DIR/arribo_polls"
+            n=$(cat "$count_file" 2>/dev/null || echo 0)
+            n=$((n + 1))
+            echo "$n" > "$count_file"
+            echo "${terminal.inspectLine}"
+            exit 0
+            ;;
+        esac
+      fi
+      if [ "$1" = "logs" ]; then
+        echo "fatal crash in ${terminal.label}"
+        exit 0
+      fi
+      exit 1
+    `);
+    assert.notEqual(res.status, 0, `terminal state '${terminal.label}' must exit non-zero`);
+    assert.equal(res.arriboPolls, 1, `terminal state '${terminal.label}' must fail fast on first poll instead of polling 120 times`);
+    const out = res.stdout + res.stderr;
+    assert.match(out, new RegExp(`status=${terminal.expectedStatus}`));
+    assert.match(out, new RegExp(`health=${terminal.expectedHealth}`));
+    assert.match(out, /expected_image=sha256:new-image-id/);
+    assert.match(out, /actual_image=sha256:new-image-id/);
+    assert.match(out, new RegExp(`fatal crash in ${terminal.label}`));
+    assert.match(out, /Roll back:/);
+  }
+
+  // 4g. Container recreation: terminal state on older image is ignored until new image becomes healthy
+  {
+    const res = runWaitScriptScenario(`
+      if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
+        echo "sha256:new-image-id"
+        exit 0
+      fi
+      if [ "$1" = "inspect" ]; then
+        case "$*" in
+          *" arribo-cloudflared"*)
+            echo "running true false 0"
+            exit 0
+            ;;
+          *" arribo"*)
+            count_file="$STATE_DIR/arribo_polls"
+            n=$(cat "$count_file" 2>/dev/null || echo 0)
+            n=$((n + 1))
+            echo "$n" > "$count_file"
+            if [ "$n" -eq 1 ]; then
+              echo "exited unhealthy sha256:old-image-id"
+            elif [ "$n" -eq 2 ]; then
+              echo "running starting sha256:new-image-id"
+            else
+              echo "running healthy sha256:new-image-id"
+            fi
+            exit 0
+            ;;
+        esac
+      fi
+      exit 1
+    `);
+    assert.equal(res.status, 0, `recreation transition should exit 0, got ${res.status}:\n${res.stdout}\n${res.stderr}`);
+    assert.equal(res.arriboPolls, 3, 'should poll past old-image exited state and starting state until healthy');
+    assert.match(res.stdout, /arribo is healthy/);
+  }
+
+  // 4h. Missing arribo-arribo:latest image fails immediately with rollback hint
+  {
+    const res = runWaitScriptScenario(`
+      if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
+        echo "Error: No such image: arribo-arribo:latest" >&2
+        exit 1
+      fi
+      exit 1
+    `);
+    assert.notEqual(res.status, 0, 'missing target image must exit non-zero');
+    assert.equal(res.arriboPolls, 0, 'should fail before polling container');
+    const out = res.stdout + res.stderr;
+    assert.match(out, /Could not resolve target image ID/);
+    assert.match(out, /Roll back:/);
+  }
+
+  // 5a. Rollback step: healthy running arribo tags inspected image ID as arribo-arribo:previous
+  {
+    const res = runRollbackScriptScenario(`
+      if [ "$1" = "inspect" ]; then
+        echo "running healthy sha256:healthy-running-id"
+        exit 0
+      fi
+      if [ "$1" = "tag" ]; then
+        echo "$2 $3" >> "$STATE_DIR/tag.log"
+        exit 0
+      fi
+      exit 1
+    `);
+    assert.equal(res.status, 0, `healthy rollback tag should exit 0, got ${res.status}:\n${res.stdout}\n${res.stderr}`);
+    assert.equal(res.tagLog.trim(), 'sha256:healthy-running-id arribo-arribo:previous');
+    assert.match(res.stdout, /Tagged healthy running image sha256:healthy-running-id as arribo-arribo:previous/);
+  }
+
+  // 5b. Rollback step: unhealthy arribo skips retagging so existing :previous stays intact
+  {
+    const res = runRollbackScriptScenario(`
+      if [ "$1" = "inspect" ]; then
+        echo "running unhealthy sha256:broken-id"
+        exit 0
+      fi
+      if [ "$1" = "tag" ]; then
+        echo "$2 $3" >> "$STATE_DIR/tag.log"
+        exit 0
+      fi
+      exit 1
+    `);
+    assert.equal(res.status, 0, `unhealthy skip-retag should exit 0, got ${res.status}:\n${res.stdout}\n${res.stderr}`);
+    assert.equal(res.tagLog, '', 'unhealthy arribo must not overwrite arribo-arribo:previous');
+    assert.match(res.stdout, /Skipping arribo-arribo:previous update/);
+  }
+
+  // 5c. Rollback step: stopped/exited arribo skips retagging so existing :previous stays intact
+  {
+    const res = runRollbackScriptScenario(`
+      if [ "$1" = "inspect" ]; then
+        echo "exited healthy sha256:stopped-id"
+        exit 0
+      fi
+      if [ "$1" = "tag" ]; then
+        echo "$2 $3" >> "$STATE_DIR/tag.log"
+        exit 0
+      fi
+      exit 1
+    `);
+    assert.equal(res.status, 0, `stopped skip-retag should exit 0, got ${res.status}:\n${res.stdout}\n${res.stderr}`);
+    assert.equal(res.tagLog, '', 'stopped arribo must not overwrite arribo-arribo:previous');
+    assert.match(res.stdout, /Skipping arribo-arribo:previous update/);
+  }
+
+  // 5d. Rollback step: fresh host with missing arribo container logs note and exits 0
+  {
+    const res = runRollbackScriptScenario(`
+      if [ "$1" = "inspect" ]; then
+        echo "Error: No such object: arribo" >&2
+        exit 1
+      fi
+      if [ "$1" = "tag" ]; then
+        echo "$2 $3" >> "$STATE_DIR/tag.log"
+        exit 0
+      fi
+      exit 1
+    `);
+    assert.equal(res.status, 0, `missing arribo container should exit 0, got ${res.status}:\n${res.stdout}\n${res.stderr}`);
+    assert.equal(res.tagLog, '', 'missing arribo container must not call docker tag');
+    assert.match(res.stdout, /No existing arribo container found/);
   }
 }
 
