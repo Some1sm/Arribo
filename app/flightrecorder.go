@@ -8,6 +8,7 @@ package main
 // returns the states themselves, as the source does, and callers mutate them.
 
 import (
+	"context"
 	"log"
 	"math"
 	"os"
@@ -41,6 +42,7 @@ type FlightRecorder struct {
 	autoExtrapolation      bool
 	db                     frPersistence
 	gateway                func(op string, args *Obj) (any, error)
+	gatewayCtx             func(ctx context.Context, op string, args *Obj) (any, error)
 	maxExtrapolationMs     float64
 	staleEvictionCeilingMs float64
 	extrapolationInterval  time.Duration
@@ -79,12 +81,35 @@ func (f *FlightRecorder) enablePersistence(db frPersistence) { f.db = db }
 
 func (f *FlightRecorder) setHistoryGateway(fn func(op string, args *Obj) (any, error)) {
 	f.gateway = fn
+	f.gatewayCtx = nil
+}
+
+func (f *FlightRecorder) setHistoryGatewayCtx(fn func(ctx context.Context, op string, args *Obj) (any, error)) {
+	f.gatewayCtx = fn
+	if fn == nil {
+		f.gateway = nil
+		return
+	}
+	f.gateway = func(op string, args *Obj) (any, error) {
+		return fn(context.Background(), op, args)
+	}
 }
 
 // callGateway awaits the gateway with the world unlocked.
 func (f *FlightRecorder) callGateway(op string, args *Obj) (any, error) {
+	return f.callGatewayCtx(context.Background(), op, args)
+}
+
+func (f *FlightRecorder) callGatewayCtx(ctx context.Context, op string, args *Obj) (any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var res any
 	var err error
+	if gctx := f.gatewayCtx; gctx != nil {
+		f.w.await(func() { res, err = gctx(ctx, op, args) })
+		return res, err
+	}
 	g := f.gateway
 	f.w.await(func() { res, err = g(op, args) })
 	return res, err
@@ -495,17 +520,25 @@ func (f *FlightRecorder) getJournalismReport(hours, catalog any) (any, error) {
 }
 
 func (f *FlightRecorder) exportCsv(hours, page any, raw bool) (any, error) {
-	if f.gateway == nil {
+	return f.exportCsvCtx(context.Background(), hours, page, raw)
+}
+
+func (f *FlightRecorder) exportCsvCtx(ctx context.Context, hours, page any, raw bool) (any, error) {
+	if f.gateway == nil && f.gatewayCtx == nil {
 		return nil, errNoGateway
 	}
-	return f.callGateway("exportDelayLogsCsv", O("hours", hours, "page", page, "raw", raw))
+	return f.callGatewayCtx(ctx, "exportDelayLogsCsv", O("hours", hours, "page", page, "raw", raw))
 }
 
 func (f *FlightRecorder) exportVisitsCsv(hours, page any, raw bool) (any, error) {
-	if f.gateway == nil {
+	return f.exportVisitsCsvCtx(context.Background(), hours, page, raw)
+}
+
+func (f *FlightRecorder) exportVisitsCsvCtx(ctx context.Context, hours, page any, raw bool) (any, error) {
+	if f.gateway == nil && f.gatewayCtx == nil {
 		return nil, errNoGateway
 	}
-	return f.callGateway("exportStopVisitsCsv", O("hours", hours, "page", page, "raw", raw))
+	return f.callGatewayCtx(ctx, "exportStopVisitsCsv", O("hours", hours, "page", page, "raw", raw))
 }
 
 func canAdoptFleetSnapshot(v, existing *Obj) bool {

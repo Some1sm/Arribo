@@ -445,7 +445,9 @@ func BenchmarkConcurrentReadsWithPingAndWrite(b *testing.B) {
 
 func TestHistoryDBReaderCloseReclaimsTempTablesAndSnaps(t *testing.T) {
 	h := newTestHistoryDB(t)
+	h.readDB.SetMaxOpenConns(1)
 
+	// 1. Uncached / unregistered generations and ad-hoc temp tables must be dropped on close.
 	r, err := h.acquireReader()
 	if err != nil {
 		t.Fatalf("acquireReader: %v", err)
@@ -460,11 +462,9 @@ func TestHistoryDBReaderCloseReclaimsTempTablesAndSnaps(t *testing.T) {
 		t.Fatalf("insertExcludedIDs(visits): %v", err)
 	}
 	r.setExcludedGen("visits", 2)
-	if err := r.setRelinkWindows([]*Obj{
-		O("vehicleId", "2670", "lineCode", "L1", "staleFromTs", 1000.0, "staleToTs", 2000.0),
-	}); err != nil {
+	if err := r.exec("CREATE TEMP TABLE temp.relink_windows (vehicle_id TEXT, line_code TEXT, stale_from_ts REAL, stale_to_ts REAL)"); err != nil {
 		r.close()
-		t.Fatalf("setRelinkWindows: %v", err)
+		t.Fatalf("create relink_windows: %v", err)
 	}
 
 	key := r.rawConnKey()
@@ -482,7 +482,7 @@ func TestHistoryDBReaderCloseReclaimsTempTablesAndSnaps(t *testing.T) {
 	_, stillHasSnap := h.readerSnaps[key]
 	h.csvSnapMu.Unlock()
 	if stillHasSnap {
-		t.Fatal("expected readerSnaps entry removed on dbReader.close()")
+		t.Fatal("expected uncached readerSnaps entry removed on dbReader.close()")
 	}
 
 	// Reacquire the pooled connection and verify no lingering temp table schema or rows.
@@ -490,14 +490,118 @@ func TestHistoryDBReaderCloseReclaimsTempTablesAndSnaps(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reacquireReader: %v", err)
 	}
-	defer r2.close()
-
 	rows, err := r2.all(`SELECT name FROM sqlite_temp_master WHERE type = 'table' AND name IN ('excluded_logs', 'excluded_visits', 'relink_windows')`)
 	if err != nil {
+		r2.close()
 		t.Fatalf("query sqlite_temp_master: %v", err)
 	}
 	if len(rows) != 0 {
-		t.Fatalf("expected all temp tables dropped on dbReader.close(), found %d remaining: %+v", len(rows), rows)
+		r2.close()
+		t.Fatalf("expected all uncached temp tables dropped on dbReader.close(), found %d remaining: %+v", len(rows), rows)
+	}
+
+	// 2. Active cached CSV generations must be preserved across dbReader.close(), while
+	// temp.relink_windows is still dropped.
+	logsGen := h.nextCsvSnapGen()
+	visitsGen := h.nextCsvSnapGen()
+	cachedSnap := &csvPhantomSnapshot{
+		hoursBack: 24,
+		createdAt: time.Now(),
+		logs:      &csvTableSnapshot{hasIDs: true, excludedIDs: []int64{1, 2}, gen: logsGen},
+		visits:    &csvTableSnapshot{hasIDs: true, excludedIDs: []int64{10}, gen: visitsGen},
+	}
+	h.csvSnapMu.Lock()
+	h.csvSnaps = map[float64]*csvPhantomSnapshot{24: cachedSnap}
+	h.csvSnapMu.Unlock()
+
+	if err := r2.insertExcludedIDs("excluded_logs", []int64{1, 2}); err != nil {
+		r2.close()
+		t.Fatalf("insertExcludedIDs(cached logs): %v", err)
+	}
+	r2.setExcludedGen("logs", logsGen)
+	if err := r2.insertExcludedIDs("excluded_visits", []int64{10}); err != nil {
+		r2.close()
+		t.Fatalf("insertExcludedIDs(cached visits): %v", err)
+	}
+	r2.setExcludedGen("visits", visitsGen)
+	if err := r2.exec("CREATE TEMP TABLE temp.relink_windows (vehicle_id TEXT, line_code TEXT, stale_from_ts REAL, stale_to_ts REAL)"); err != nil {
+		r2.close()
+		t.Fatalf("create relink_windows: %v", err)
+	}
+	r2.close()
+
+	r3, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader(r3): %v", err)
+	}
+	if !r3.hasExcludedGen("logs", logsGen) || !r3.hasExcludedGen("visits", visitsGen) {
+		r3.close()
+		t.Fatal("expected cached logs and visits generations preserved across dbReader.close()")
+	}
+	rows, err = r3.all(`SELECT name FROM sqlite_temp_master WHERE type = 'table' AND name IN ('excluded_logs', 'excluded_visits', 'relink_windows') ORDER BY name`)
+	if err != nil {
+		r3.close()
+		t.Fatalf("query sqlite_temp_master(cached): %v", err)
+	}
+	if len(rows) != 2 || rows[0].Str("name") != "excluded_logs" || rows[1].Str("name") != "excluded_visits" {
+		r3.close()
+		t.Fatalf("expected excluded_logs & excluded_visits preserved and relink_windows dropped, got %+v", rows)
+	}
+
+	// 3. Overwriting temp.excluded_logs via insertExcludedIDs/serviceFilter invalidates logsGen
+	// so close drops excluded_logs while preserving cached excluded_visits.
+	if err := r3.insertExcludedIDs("excluded_logs", []int64{99}); err != nil {
+		r3.close()
+		t.Fatalf("overwrite excluded_logs: %v", err)
+	}
+	r3.close()
+
+	r4, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader(r4): %v", err)
+	}
+	if r4.hasExcludedGen("logs", logsGen) {
+		r4.close()
+		t.Fatal("expected overwritten logs generation cleared after close")
+	}
+	if !r4.hasExcludedGen("visits", visitsGen) {
+		r4.close()
+		t.Fatal("expected untouched cached visits generation preserved after close")
+	}
+	rows, err = r4.all(`SELECT name FROM sqlite_temp_master WHERE type = 'table' AND name IN ('excluded_logs', 'excluded_visits', 'relink_windows')`)
+	if err != nil {
+		r4.close()
+		t.Fatalf("query sqlite_temp_master(after overwrite): %v", err)
+	}
+	if len(rows) != 1 || rows[0].Str("name") != "excluded_visits" {
+		r4.close()
+		t.Fatalf("expected only temp.excluded_visits remaining, got %+v", rows)
+	}
+
+	// 4. Once the cached snapshot expires, even a non-temp reader checkout drops the stale
+	// temp.excluded_visits table and cleans up readerSnaps.
+	h.csvSnapMu.Lock()
+	cachedSnap.createdAt = time.Now().Add(-2 * csvFilterCacheTTL)
+	h.csvSnapMu.Unlock()
+	r4.close()
+
+	r5, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader(r5): %v", err)
+	}
+	defer r5.close()
+	rows, err = r5.all(`SELECT name FROM sqlite_temp_master WHERE type = 'table' AND name IN ('excluded_logs', 'excluded_visits', 'relink_windows')`)
+	if err != nil {
+		t.Fatalf("query sqlite_temp_master(after expiry): %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("expected expired temp.excluded_visits dropped on close, found %+v", rows)
+	}
+	h.csvSnapMu.Lock()
+	_, stillHasAfterExpiry := h.readerSnaps[key]
+	h.csvSnapMu.Unlock()
+	if stillHasAfterExpiry {
+		t.Fatal("expected readerSnaps entry removed after cached snapshot expiry")
 	}
 }
 

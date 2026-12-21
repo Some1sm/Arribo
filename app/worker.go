@@ -264,10 +264,10 @@ func (k *Worker) boot() {
 	k.reports.setDatabase(k.db)
 	k.reports.setIpcCallback(k.sendToMaster)
 	k.w.fr.enablePersistence(k.db)
-	k.w.fr.setHistoryGateway(func(op string, args *Obj) (any, error) {
+	k.w.fr.setHistoryGatewayCtx(func(ctx context.Context, op string, args *Obj) (any, error) {
 		k.w.mu.Lock()
 		defer k.w.mu.Unlock()
-		return k.executeDbOperation(context.Background(), op, args)
+		return k.executeDbOperation(ctx, op, args)
 	})
 	k.registry.isInitialized = true
 	k.daemon.start()

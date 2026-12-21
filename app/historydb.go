@@ -1626,11 +1626,7 @@ func (r *dbReader) close() {
 	}
 	cleanupCtx, cancel := context.WithTimeout(context.Background(), dbReaderCleanupTimeout)
 	defer cancel()
-	if r.usedTemp {
-		_ = execOn(cleanupCtx, r.conn, "DROP TABLE IF EXISTS temp.excluded_logs; DROP TABLE IF EXISTS temp.excluded_visits; DROP TABLE IF EXISTS temp.relink_windows;")
-		r.clearReaderSnap()
-		r.usedTemp = false
-	}
+	r.cleanupTempTables(cleanupCtx)
 	r.relinkIdx = nil
 	r.relinkIdxValid = false
 	_ = execOn(cleanupCtx, r.conn, "PRAGMA shrink_memory;")
@@ -1781,6 +1777,9 @@ func (r *dbReader) setExcludedGen(table string, gen uint64) {
 	}
 	st := r.h.readerSnaps[key]
 	if st == nil {
+		if gen == 0 {
+			return
+		}
 		st = &readerSnapState{}
 		r.h.readerSnaps[key] = st
 	}
@@ -1788,6 +1787,9 @@ func (r *dbReader) setExcludedGen(table string, gen uint64) {
 		st.logsGen = gen
 	} else if table == "visits" {
 		st.visitsGen = gen
+	}
+	if st.logsGen == 0 && st.visitsGen == 0 {
+		delete(r.h.readerSnaps, key)
 	}
 }
 
@@ -2198,11 +2200,7 @@ func (h *HistoryDB) forceClose() {
 	}
 	h.closed.Store(true)
 	h.cancelLifecycle()
-	h.csvSnapMu.Lock()
-	h.csvSnaps = nil
-	h.csvSnapFlights = nil
-	h.readerSnaps = nil
-	h.csvSnapMu.Unlock()
+	h.clearCsvSnaps()
 
 	gotMu := h.mu.TryLock()
 	if gotMu {
