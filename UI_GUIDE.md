@@ -8,9 +8,9 @@ Authoritative reference for user interface patterns, button aesthetics, design t
 
 Arribo! is a high-precision transit telemetry platform for Catalonia-wide public transit (originating from Mataró Bus Urbà L1–L8). The interface is built on three core visual pillars:
 
-1. **Telemetry Precision (Emerald Accent)**: The signature brand color is Emerald (`--brand`: `#10b981` in Dark mode, `#047857` in Light mode), representing live, real-time GPS telemetry and what is selected or interactive.
+1. **Telemetry Precision (Emerald Accent)**: The signature brand color is Emerald (`--brand`: `#34d399` in Dark mode, `#006950` in Light mode), representing live, real-time GPS telemetry and what is selected or interactive.
 2. **Glassmorphism & Depth**: Surfaces utilize multi-layered elevation tokens (`--bg-surface`, `--bg-surface-elevated`, `--bg-surface-glass`) paired with subtle backdrop blurs (`16px`) and crisp micro-borders (`1px solid var(--border-subtle)`).
-3. **Tactile Micro-Interactions**: All interactive elements respond to user intent with smooth transitions (`150ms cubic-bezier(0.16, 1, 0.3, 1)`), subtle hover elevation (`translateY(-1px)`), active press compression (`translateY(0)`), and high-contrast accessible `:focus-visible` rings.
+3. **Tactile Micro-Interactions**: Interactive buttons respond to user intent with property-specific transitions (`150ms cubic-bezier(0.2, 0, 0, 1)` via `--btn-transition`, while general motion tokens use `--ease-out: cubic-bezier(0.16, 1, 0.3, 1)`), subtle hover elevation (`translateY(-1px)`), active press compression (`translateY(0)`), and high-contrast accessible `:focus-visible` rings.
 
 ---
 
@@ -40,12 +40,12 @@ The Arribo! Design System (tokens, 7 components, usage rules) is the reference. 
 
 | Token | Dark | Light | Use |
 |---|---|---|---|
-| `--brand` / `--brand-strong` / `--brand-soft` / `--brand-tint` | `#10b981` / `#059669` / `#34d399` / 12% | `#047857` / `#065f46` / `#059669` / 10% | Live, selected, links, progress; tint is the selected ground |
-| `--action` / `--action-hover` / `--on-action` | `#10b981` / `#34d399` / `#022c1e` | `#047857` / `#065f46` / `#ffffff` | The one primary action, active pills and tabs. Dark ink in dark mode: white on emerald was 2.5:1 |
-| `--text-muted` | `#8b8b95` | `#63636b` | Hints and timestamps (was `#71717a`, 3.4:1 on elevated dark) |
+| `--brand` / `--brand-strong` / `--brand-soft` / `--brand-tint` | `#34d399` / `#10b981` / `#6ee7b7` / 14% | `#006950` / `#00523e` / `#00795c` / 9% | Live, selected, links, progress; tint is the selected ground |
+| `--action` / `--action-hover` / `--on-action` | `#34d399` / `#6ee7b7` / `#042f20` | `#006950` / `#00523e` / `#ffffff` | The one primary action, active pills and tabs. Dark ink in dark mode: white on emerald was 2.5:1 |
+| `--text-muted` | `#9aa0a6` | `#5f6368` | Hints and timestamps (was `#71717a`, 3.4:1 on elevated dark) |
 | `--border-control` | `#747981` | `#7e8389` | Resting form input & select borders (≥ 3:1 WCAG 2.2 SC 1.4.11 non-text contrast on all surfaces) |
-| `--focus-ring` | `#6ee7b7` | `#00795c` | Solid 2px `:focus-visible` outline (`outline-offset: 2px`) |
-| `--status-live` / `-estimated` / `-scheduled` / `-regulating`, `--danger` (+ `-tint`) | emerald / `#f59e0b` / `#38bdf8` / `#c084fc` / `#f43f5e` | emerald / `#b45309` / `#0369a1` / `#7e22ce` / `#e11d48` | Fresh GPS, GPS lost (estimated), timetable only, regulating, errors. Never decorative |
+| `--focus-ring` | `#6ee7b7` | `#006950` | Solid 2px `:focus-visible` outline (`outline-offset: 2px`) |
+| `--status-live` / `-estimated` / `-scheduled` / `-regulating`, `--danger` (+ `-tint`) | emerald / `#fbbf24` / `#60a5fa` / `#d8b4fe` / `#fb7185` | emerald / `#92400e` / `#0b57d0` / `#7e22ce` / `#b91c1c` | Fresh GPS, GPS lost (estimated), timetable only, regulating, errors. Never decorative |
 | `--punct-early` / `-on-time` / `-late` / `-severe` | aliases of scheduled / brand / estimated / danger | same | Punctuality, always with the word or signed minutes |
 | `--line-1` … `--line-8`, `--on-line-N` | operator colours | same | Line identity only; ink is dark on L1, L3-L7, white on L2, L8 |
 | `--radius-xs` … `--radius-xl`, `--radius-full` | 4 / 6 / 8 / 12 / 16 / 9999px | same | Chips / pills / buttons and inputs / cards / modals / nav pills and dots |
@@ -77,33 +77,33 @@ The seven components of the Arribo! Design System live in `public/css/components
 
 | Token | Dark Mode Value | Light Mode Value | Description |
 |---|---|---|---|
-| `--c10-primary` | `#10b981` | `#047857` | Primary transit emerald accent (alias of `--brand`) |
-| `--c10-primary-dark` | `#059669` | `#065f46` | Deep emerald (`--brand-strong`) |
-| `--c10-primary-light` | `#34d399` | `#059669` | Light emerald (`--brand-soft`) |
-| `--c10-primary-glow` | `rgba(16, 185, 129, 0.25)` | `rgba(5, 150, 105, 0.2)` | Emerald glow for active buttons and cards |
-| `--bg-main` | `#09090b` | `#f4f4f5` | Page root background |
-| `--bg-surface` | `#12131a` | `#ffffff` | Primary container surface |
-| `--bg-surface-elevated` | `#1e1f26` | `#f8fafc` | Elevated card & button surface |
-| `--bg-surface-glass` | `rgba(18, 20, 29, 0.78)` | `rgba(255, 255, 255, 0.9)` | Translucent glass overlay |
+| `--c10-primary` | `#34d399` | `#006950` | Primary transit emerald accent (alias of `--brand`) |
+| `--c10-primary-dark` | `#10b981` | `#00523e` | Deep emerald (`--brand-strong`) |
+| `--c10-primary-light` | `#6ee7b7` | `#00795c` | Light emerald (`--brand-soft`) |
+| `--c10-primary-glow` | `rgba(52, 211, 153, 0.18)` | `rgba(0, 105, 80, 0.16)` | Emerald glow for active buttons and cards |
+| `--bg-main` | `#111315` | `#f3f4f6` | Page root background |
+| `--bg-surface` | `#1b1d20` | `#ffffff` | Primary container surface |
+| `--bg-surface-elevated` | `#25282c` | `#eef0f3` | Elevated card & button surface |
+| `--bg-surface-glass` | `#1b1d20` | `#ffffff` | Opaque Material 3 glass surface overlay |
 | `--border-subtle` | `rgba(255, 255, 255, 0.09)` | `rgba(31, 31, 31, 0.1)` | Standard divider & card border |
 | `--border-strong` | `rgba(255, 255, 255, 0.18)` | `rgba(31, 31, 31, 0.2)` | Button border & emphasized divider |
 | `--border-control` | `#747981` | `#7e8389` | Interactive form input & select border (≥ 3:1 contrast) |
-| `--border-focus` | `#34d399` | `#00795c` | Focused input border highlight |
-| `--focus-ring` | `#6ee7b7` | `#00795c` | Accessible 2px `:focus-visible` outline ring |
+| `--border-focus` | `#34d399` | `#006950` | Focused input border highlight |
+| `--focus-ring` | `#6ee7b7` | `#006950` | Accessible 2px `:focus-visible` outline ring |
 
 ### 2.2 Button Tokens
 
 | Token | Value | Description |
 |---|---|---|
 | `--btn-font-family` | `var(--font-sans)` (`Geist`) | Button typeface |
-| `--btn-font-weight` | `700` | Bold typographic hierarchy |
-| `--btn-radius-sm` | `6px` | Compact buttons (table actions, badges) |
-| `--btn-radius-md` | `8px` | Standard rectangular action buttons |
-| `--btn-radius-lg` | `12px` | Large modal / hero buttons |
+| `--btn-font-weight` | `600` | Semi-bold typographic hierarchy |
+| `--btn-radius-sm` | `8px` | Compact buttons (table actions, badges) |
+| `--btn-radius-md` | `12px` | Standard rectangular action buttons |
+| `--btn-radius-lg` | `16px` | Large modal / hero buttons |
 | `--btn-radius-pill` | `9999px` | Fully rounded filter pills and header nav |
-| `--btn-transition` | `all 150ms cubic-bezier(0.16, 1, 0.3, 1)` | Standard micro-interaction timing |
+| `--btn-transition` | `background-color 150ms cubic-bezier(0.2, 0, 0, 1), border-color 150ms cubic-bezier(0.2, 0, 0, 1), color 150ms cubic-bezier(0.2, 0, 0, 1), transform 150ms cubic-bezier(0.2, 0, 0, 1), box-shadow 150ms cubic-bezier(0.2, 0, 0, 1), opacity 150ms cubic-bezier(0.2, 0, 0, 1)` | Property-specific micro-interaction timing |
 | `--btn-primary-bg` | `var(--action)` | Primary fill, flat (no gradient) |
-| `--btn-primary-shadow` | `0 2px 8px var(--c10-primary-glow)` | Primary resting shadow |
+| `--btn-primary-shadow` | `none` | Primary resting shadow (flat) |
 | `--btn-secondary-bg` | `var(--bg-surface-elevated)` | Secondary resting surface |
 
 ---
@@ -124,12 +124,12 @@ Used for main calls-to-action (e.g., sharing reports, pagination, primary modal 
 ```
 
 **Visual Spec:**
-- **Background**: `var(--action)` (flat)
-- **Text Color**: `var(--on-action)` (dark ink in dark mode, white in light)
-- **Border**: `1px solid var(--brand-strong)`
-- **Border Radius**: `8px` (`--btn-radius-md`)
-- **Shadow**: `0 2px 8px var(--c10-primary-glow)`
-- **Hover**: Lift `transform: translateY(-1px)`, shadow `0 4px 14px var(--c10-primary-glow)`
+- **Background**: `var(--btn-primary-bg)` (`var(--action)`, flat)
+- **Text Color**: `var(--btn-primary-color)` (`var(--on-action)`, dark ink in dark mode, white in light)
+- **Border**: `1px solid var(--btn-primary-border)` (`var(--action)`)
+- **Border Radius**: `12px` (`--btn-radius-md`)
+- **Shadow**: `none` (`--btn-primary-shadow`)
+- **Hover**: Lift `transform: translateY(-1px)`, background/border `var(--action-hover)`, shadow `var(--btn-primary-shadow-hover)` (`var(--shadow-sm)`)
 - **Active**: `transform: translateY(0)`, shadow `0 1px 4px var(--c10-primary-glow)`
 
 ---
@@ -148,13 +148,13 @@ Used for secondary operations, exports, filters, and modal navigation.
 ```
 
 **Visual Spec:**
-- **Background**: `var(--bg-surface-elevated)`
-- **Text Color**: `var(--text-secondary)`
-- **Border**: `1px solid var(--border-subtle)` or `var(--border-strong)`
-- **Border Radius**: `8px` (`--btn-radius-md`)
-- **Shadow**: `0 1px 3px rgba(0, 0, 0, 0.25)`
-- **Hover**: Lift `transform: translateY(-1px)`, `color: var(--text-primary)`, background `rgba(255, 255, 255, 0.08)` (Dark) / `rgba(0, 0, 0, 0.05)` (Light), or brand emerald fill for hero actions.
-- **Active**: `transform: translateY(0)`, shadow none.
+- **Background**: `var(--btn-secondary-bg)` (`var(--bg-surface-elevated)`)
+- **Text Color**: `var(--btn-secondary-color)` (`var(--text-primary)`)
+- **Border**: `1px solid var(--btn-secondary-border)` (`var(--border-subtle)`)
+- **Border Radius**: `12px` (`--btn-radius-md`)
+- **Shadow**: `none` (`--btn-secondary-shadow`)
+- **Hover**: Lift `transform: translateY(-1px)`, `background: var(--btn-secondary-bg-hover)` (`var(--bg-surface-hover)`), `color: var(--btn-secondary-color-hover)` (`var(--text-primary)`), `border-color: var(--btn-secondary-border-hover)` (`var(--border-strong)`), shadow `var(--btn-secondary-shadow-hover)` (`var(--shadow-sm)`).
+- **Active**: `transform: translateY(0)`, `background: var(--bg-surface)`, shadow `none`.
 
 ---
 

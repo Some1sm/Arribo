@@ -224,6 +224,215 @@ function checkStaleBuildClaims(file, lines, fail) {
   }
 }
 
+function parseCssBlock(css, openerRe) {
+  const match = openerRe.exec(css);
+  if (!match) return {};
+  const start = match.index + match[0].length;
+  const end = css.indexOf('}', start);
+  if (end < 0) return {};
+  const vars = {};
+  for (const m of css.slice(start, end).matchAll(/^\s*(--[a-z0-9-]+):\s*([^;]+);/gm)) {
+    vars[m[1]] = m[2].trim();
+  }
+  return vars;
+}
+
+function parseCssTokenBlocks(cssText) {
+  const css = cssText.replace(/\r\n/g, '\n');
+  return {
+    dark: parseCssBlock(css, /:root,\s*\[data-theme="dark"\]\s*\{/),
+    light: parseCssBlock(css, /\[data-theme="light"\]\s*\{/),
+    consts: parseCssBlock(css, /\/\*\s*Constants\s*\*\/\s*:root\s*\{/)
+  };
+}
+
+function resolveCssValue(tokens, themeName, value, depth = 0) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  const m = /^var\((--[a-z0-9-]+)\)$/.exec(trimmed);
+  if (!m || depth > 8) return trimmed;
+  const theme = themeName === 'light' ? tokens.light : tokens.dark;
+  const next = theme[m[1]] ?? tokens.consts[m[1]] ?? tokens.dark[m[1]];
+  if (next === undefined) return trimmed;
+  return resolveCssValue(tokens, themeName, next, depth + 1);
+}
+
+function getCssToken(tokens, themeName, name) {
+  const theme = themeName === 'light' ? tokens.light : tokens.dark;
+  const raw = theme[name] ?? tokens.consts[name];
+  if (raw === undefined) return null;
+  return {
+    raw: raw.trim(),
+    resolved: resolveCssValue(tokens, themeName, raw)
+  };
+}
+
+function normalizeCssValue(value) {
+  return String(value).trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function matchesDocumentedTokenValue(docValue, tokenEntry) {
+  if (!tokenEntry) return false;
+  const normDoc = normalizeCssValue(docValue);
+  if (normDoc === normalizeCssValue(tokenEntry.resolved) || normDoc === normalizeCssValue(tokenEntry.raw)) {
+    return true;
+  }
+  const pctMatch = /^(\d+(?:\.\d+)?)%$/.exec(normDoc);
+  if (pctMatch) {
+    const rgbaMatch = /^rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([\d.]+)\s*\)$/.exec(
+      normalizeCssValue(tokenEntry.resolved)
+    );
+    if (rgbaMatch) {
+      return Math.abs(Number(rgbaMatch[1]) * 100 - Number(pctMatch[1])) < 0.05;
+    }
+  }
+  return false;
+}
+
+function parseTokenListCell(cell) {
+  if (cell.includes('…') || cell.includes('*')) return [];
+  const cleaned = cell.replace(/\([^)]*\)/g, '');
+  const parts = cleaned
+    .split(/[\/,]/)
+    .map(part => {
+      const m = /`([^`]+)`/.exec(part.trim());
+      return m ? m[1].trim() : '';
+    })
+    .filter(Boolean);
+  if (parts.length === 0) return [];
+
+  let prefix = '';
+  const result = [];
+  for (const token of parts) {
+    if (token.startsWith('--')) {
+      result.push(token);
+      const lastDash = token.lastIndexOf('-');
+      if (lastDash > 2) prefix = token.slice(0, lastDash);
+    } else if (token.startsWith('-') && prefix) {
+      result.push(`${prefix}${token}`);
+    } else {
+      return [];
+    }
+  }
+  return result;
+}
+
+function extractValueEntry(segment) {
+  const trimmed = segment.trim();
+  const backtick = /^`([^`]+)`/.exec(trimmed);
+  if (backtick) return backtick[1].trim();
+  const pct = /^(\d+(?:\.\d+)?%)$/.exec(trimmed);
+  if (pct) return pct[1];
+  return null;
+}
+
+function checkUiGuideTokenParity(root, uiText, fail) {
+  const tokensPath = path.join(root, 'public', 'css', 'core', 'tokens.css');
+  if (!fs.existsSync(tokensPath)) return;
+
+  const tokens = parseCssTokenBlocks(fs.readFileSync(tokensPath, 'utf8'));
+  const hasDark = Object.keys(tokens.dark).length > 0;
+  const hasLight = Object.keys(tokens.light).length > 0;
+  if (!hasDark && !hasLight) return;
+
+  const lines = uiText.split(/\r?\n/);
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let tableMode = null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+    if (fenceMatch) {
+      const f = fenceMatch[1];
+      const info = fenceMatch[2].trim();
+      if (!inFence) {
+        inFence = true;
+        fenceChar = f[0];
+        fenceLen = f.length;
+      } else if (f[0] === fenceChar && f.length >= fenceLen && info === '') {
+        inFence = false;
+      }
+      tableMode = null;
+      continue;
+    }
+    if (inFence) continue;
+
+    if (!line.trim().startsWith('|')) {
+      tableMode = null;
+      continue;
+    }
+
+    const cells = line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+    if (cells.length < 3) continue;
+    if (cells.every(c => /^:?-{3,}:?$/.test(c))) continue;
+
+    if (/^token$/i.test(cells[0])) {
+      if (cells.length >= 4 && /dark/i.test(cells[1]) && /light/i.test(cells[2])) {
+        tableMode = 'themed';
+      } else if (/^value$/i.test(cells[1])) {
+        tableMode = 'single';
+      } else {
+        tableMode = null;
+      }
+      continue;
+    }
+
+    if (!tableMode) continue;
+
+    const tokenNames = parseTokenListCell(cells[0]);
+    if (tokenNames.length === 0) continue;
+
+    if (tableMode === 'themed') {
+      const darkSegments = cells[1].split('/');
+      const lightSegments = cells[2].split('/');
+      if (darkSegments.length !== tokenNames.length || lightSegments.length !== tokenNames.length) continue;
+
+      for (let idx = 0; idx < tokenNames.length; idx++) {
+        const name = tokenNames[idx];
+        const docDark = extractValueEntry(darkSegments[idx]);
+        const docLight = extractValueEntry(lightSegments[idx]);
+
+        if (docDark !== null && hasDark) {
+          const actualDark = getCssToken(tokens, 'dark', name);
+          if (!actualDark) {
+            fail('UI_GUIDE.md', `Token parity: ${name} (dark) at line ${i + 1} is not defined in public/css/core/tokens.css`);
+          } else if (!matchesDocumentedTokenValue(docDark, actualDark)) {
+            fail('UI_GUIDE.md', `Token parity mismatch for ${name} (dark) at line ${i + 1}: documented ${docDark}, tokens.css has ${actualDark.resolved}`);
+          }
+        }
+
+        if (docLight !== null && hasLight) {
+          const actualLight = getCssToken(tokens, 'light', name);
+          if (!actualLight) {
+            fail('UI_GUIDE.md', `Token parity: ${name} (light) at line ${i + 1} is not defined in public/css/core/tokens.css`);
+          } else if (!matchesDocumentedTokenValue(docLight, actualLight)) {
+            fail('UI_GUIDE.md', `Token parity mismatch for ${name} (light) at line ${i + 1}: documented ${docLight}, tokens.css has ${actualLight.resolved}`);
+          }
+        }
+      }
+    } else if (tableMode === 'single' && tokenNames.length === 1) {
+      const name = tokenNames[0];
+      const docVal = extractValueEntry(cells[1]);
+      if (docVal === null) continue;
+
+      const themesToCheck = [];
+      if (hasDark) themesToCheck.push('dark');
+      if (hasLight) themesToCheck.push('light');
+
+      for (const themeName of themesToCheck) {
+        const actual = getCssToken(tokens, themeName, name);
+        if (!actual) {
+          fail('UI_GUIDE.md', `Token parity: ${name} (${themeName}) at line ${i + 1} is not defined in public/css/core/tokens.css`);
+        } else if (!matchesDocumentedTokenValue(docVal, actual)) {
+          fail('UI_GUIDE.md', `Token parity mismatch for ${name} (${themeName}) at line ${i + 1}: documented ${docVal}, tokens.css has ${actual.raw}`);
+        }
+      }
+    }
+  }
+}
+
 function checkFrontendParity(root, guideTexts, fail) {
   const cssEntrypoints = discoverCssEntrypoints(root);
   if (cssEntrypoints.length > 0) {
@@ -252,6 +461,7 @@ function checkFrontendParity(root, guideTexts, fail) {
         fail('UI_GUIDE.md', `Missing public/css/core/ file reference: ${coreFile}`);
       }
     }
+    checkUiGuideTokenParity(root, uiText, fail);
   }
 
   const i18nNamespaces = discoverI18nNamespaces(root);
