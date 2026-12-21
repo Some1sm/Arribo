@@ -6,6 +6,10 @@ const path = require('node:path');
 
 const GUIDES = ['README.md', 'AGENTS.md', 'OPERATIONS.md', 'CLAUDE.md', 'UI_GUIDE.md', 'app/README.md'];
 
+const COMPOSE_PARITY_GUIDES = new Set(['README.md', 'OPERATIONS.md', 'CLAUDE.md', 'app/README.md', 'AGENTS.md']);
+
+const MAX_BRACE_CANDIDATES = 128;
+
 const REPO_ROOT_PREFIXES = new Set([
   'app', 'public', 'data', 'src', 'scripts', 'test', 'docs', '.github', '.forgejo', '.githooks'
 ]);
@@ -167,8 +171,8 @@ function checkCodeFences(file, lines, fail) {
   }
 }
 
-function checkBacktickedPaths(root, file, lines, fail) {
-  const historicalAllow = GUIDE_HISTORICAL_PATH_ALLOWLIST[file] || null;
+function stripFencedCodeBlocks(lines) {
+  const out = new Array(lines.length);
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
@@ -186,9 +190,234 @@ function checkBacktickedPaths(root, file, lines, fail) {
       } else if (f[0] === fenceChar && f.length >= fenceLen && info === '') {
         inFence = false;
       }
+      out[i] = '';
       continue;
     }
-    if (inFence) continue;
+    out[i] = inFence ? '' : line;
+  }
+  return out;
+}
+
+function expandBraces(pattern, maxCandidates = MAX_BRACE_CANDIDATES) {
+  const out = [];
+  const stack = [pattern];
+  let steps = 0;
+  const maxSteps = maxCandidates * 8;
+
+  while (stack.length > 0 && out.length < maxCandidates && steps < maxSteps) {
+    steps++;
+    const cur = stack.pop();
+    const match = /\{([^{}]+)\}/.exec(cur);
+    if (!match) {
+      if (!/[{}]/.test(cur)) out.push(cur);
+      continue;
+    }
+    const prefix = cur.slice(0, match.index);
+    const suffix = cur.slice(match.index + match[0].length);
+    const parts = match[1].split(',');
+    for (let i = parts.length - 1; i >= 0; i--) {
+      stack.push(`${prefix}${parts[i]}${suffix}`);
+    }
+  }
+  return out;
+}
+
+function slugifyHeading(raw) {
+  const cleaned = raw
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/<[^>]+>/g, '')
+    .trim()
+    .toLowerCase();
+  return cleaned
+    .replace(/[^\p{L}\p{M}\p{N} _-]/gu, '')
+    .replace(/ /g, '-');
+}
+
+function extractMarkdownSlugs(text) {
+  const slugs = new Set();
+  const counts = new Map();
+  const nonFenced = stripFencedCodeBlocks(text.split(/\r?\n/));
+
+  for (const line of nonFenced) {
+    const m = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
+    if (!m) continue;
+    const base = slugifyHeading(m[1]);
+    if (!base) continue;
+    const seen = counts.get(base) || 0;
+    const slug = seen === 0 ? base : `${base}-${seen}`;
+    counts.set(base, seen + 1);
+    slugs.add(slug);
+  }
+  return slugs;
+}
+
+function parseMemoryMb(raw) {
+  const m = /^(\d+(?:\.\d+)?)\s*([MG])i?B?$/i.exec(String(raw || '').trim());
+  if (!m) return null;
+  const value = Number(m[1]);
+  if (!Number.isFinite(value)) return null;
+  return m[2].toUpperCase() === 'G' ? value * 1024 : value;
+}
+
+function parseComposeConfig(root) {
+  const composePath = path.join(root, 'compose.yaml');
+  if (!fs.existsSync(composePath)) return null;
+
+  const lines = fs.readFileSync(composePath, 'utf8').split(/\r?\n/);
+  const envVars = new Set();
+  const arriboFlags = new Set();
+  let gogc = null;
+  let gomemlimit = null;
+  let memoryLimitMb = null;
+
+  let inServices = false;
+  let currentService = null;
+  let serviceIndent = -1;
+  let inEnvironment = false;
+  let envIndent = -1;
+  let inDeploy = false;
+  let deployIndent = -1;
+  let inLimits = false;
+  let limitsIndent = -1;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const indent = rawLine.length - rawLine.trimStart().length;
+
+    if (indent === 0) {
+      inServices = /^services:\s*$/.test(trimmed);
+      currentService = null;
+      inEnvironment = false;
+      inDeploy = false;
+      inLimits = false;
+      continue;
+    }
+    if (!inServices) continue;
+
+    if (serviceIndent === -1 || indent <= serviceIndent) {
+      const svcMatch = /^([a-zA-Z0-9_-]+):\s*$/.exec(trimmed);
+      if (svcMatch) {
+        currentService = svcMatch[1];
+        serviceIndent = indent;
+        inEnvironment = false;
+        inDeploy = false;
+        inLimits = false;
+        continue;
+      }
+    }
+
+    if (inEnvironment && indent <= envIndent) inEnvironment = false;
+    if (inDeploy && indent <= deployIndent) {
+      inDeploy = false;
+      inLimits = false;
+    }
+    if (inLimits && indent <= limitsIndent) inLimits = false;
+
+    if (/^environment:\s*$/.test(trimmed)) {
+      inEnvironment = true;
+      envIndent = indent;
+      continue;
+    }
+    if (/^deploy:\s*$/.test(trimmed)) {
+      inDeploy = true;
+      deployIndent = indent;
+      continue;
+    }
+    if (inDeploy && /^limits:\s*$/.test(trimmed)) {
+      inLimits = true;
+      limitsIndent = indent;
+      continue;
+    }
+
+    if (inEnvironment) {
+      const itemMatch = /^-\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*)$/.exec(trimmed) ||
+        /^([A-Z][A-Z0-9_]*)\s*:\s*(.*)$/.exec(trimmed);
+      if (itemMatch) {
+        const key = itemMatch[1];
+        const val = itemMatch[2].replace(/\s+#.*$/, '').trim().replace(/^['"]|['"]$/g, '');
+        envVars.add(key);
+        for (const interp of val.matchAll(/\$\{([A-Z][A-Z0-9_]*)(?:[:?-][^}]*)?\}/g)) {
+          envVars.add(interp[1]);
+        }
+        if (currentService === 'arribo') {
+          if (key === 'GOGC' && /^\d+$/.test(val)) gogc = val;
+          if (key === 'GOMEMLIMIT' && val) gomemlimit = val;
+          if (key.startsWith('ARRIBO_')) arriboFlags.add(key);
+        }
+      }
+      continue;
+    }
+
+    if (currentService === 'arribo' && inLimits) {
+      const memMatch = /^memory:\s*([^\s#]+)/.exec(trimmed);
+      if (memMatch) {
+        const parsed = parseMemoryMb(memMatch[1]);
+        if (parsed !== null) memoryLimitMb = parsed;
+      }
+    }
+  }
+
+  return { gogc, gomemlimit, memoryLimitMb, envVars, arriboFlags };
+}
+
+function discoverGoEnvVars(root) {
+  const appDir = path.join(root, 'app');
+  if (!fs.existsSync(appDir)) return null;
+  const goFiles = fs.readdirSync(appDir, { withFileTypes: true })
+    .filter(e => e.isFile() && e.name.endsWith('.go') && !e.name.endsWith('_test.go'));
+  if (goFiles.length === 0) return null;
+
+  const envVars = new Set();
+  for (const entry of goFiles) {
+    const text = fs.readFileSync(path.join(appDir, entry.name), 'utf8');
+    for (const match of text.matchAll(/os\.(?:Getenv|LookupEnv)\(\s*"([A-Z][A-Z0-9_]*)"\s*\)/g)) {
+      envVars.add(match[1]);
+    }
+  }
+  return envVars;
+}
+
+function compileRoutePattern(route) {
+  const segments = route.split('/').filter(Boolean);
+  const regexStr = '^/' + segments.map(seg => (seg.startsWith(':') ? '[^/]+' : escapeRegExp(seg))).join('/') + '$';
+  return new RegExp(regexStr);
+}
+
+function discoverServerRoutes(root) {
+  const serverPath = path.join(root, 'app', 'server.go');
+  if (!fs.existsSync(serverPath)) return null;
+
+  const serverText = fs.readFileSync(serverPath, 'utf8');
+  const routes = new Set();
+
+  for (const match of serverText.matchAll(/\b(?:p|compileRoute)\(([^)]*)\)/g)) {
+    for (const strMatch of match[1].matchAll(/"(\/api\/[^"]*)"/g)) {
+      const route = strMatch[1];
+      if (route === '/api/*') continue;
+      routes.add(route);
+    }
+  }
+
+  const mcpPath = path.join(root, 'app', 'mcp.go');
+  if (fs.existsSync(mcpPath) || /"\/mcp"/.test(serverText)) {
+    routes.add('/mcp');
+  }
+
+  return [...routes].map(route => ({
+    route,
+    re: compileRoutePattern(route)
+  }));
+}
+
+function checkBacktickedPaths(root, file, nonFencedLines, fail) {
+  const historicalAllow = GUIDE_HISTORICAL_PATH_ALLOWLIST[file] || null;
+
+  for (let i = 0; i < nonFencedLines.length; i++) {
+    const line = nonFencedLines[i];
+    if (!line) continue;
 
     for (const match of line.matchAll(/`([^`]+)`/g)) {
       const raw = match[1].trim();
@@ -200,12 +429,13 @@ function checkBacktickedPaths(root, file, lines, fail) {
       if (raw.startsWith('/') || raw.includes(' ') || raw.includes('*') || raw.includes('{') || raw.includes('<') || raw.includes('...')) {
         continue;
       }
-      if (!/^(?:\.?[a-zA-Z0-9_-]+\/)+[a-zA-Z0-9_.-]*$/.test(raw)) continue;
-      const firstSeg = raw.split('/')[0];
+      const target = raw.replace(/:L?\d+(?:-L?\d+)?$/, '');
+      if (!/^(?:\.?[a-zA-Z0-9_-]+\/)+[a-zA-Z0-9_.-]*$/.test(target)) continue;
+      const firstSeg = target.split('/')[0];
       if (!REPO_ROOT_PREFIXES.has(firstSeg)) continue;
-      if (RUNTIME_PATH_ALLOWLIST.has(raw)) continue;
-      if (historicalAllow && historicalAllow.has(raw)) continue;
-      if (!fs.existsSync(path.resolve(root, raw))) {
+      if (RUNTIME_PATH_ALLOWLIST.has(target)) continue;
+      if (historicalAllow && historicalAllow.has(target)) continue;
+      if (!fs.existsSync(path.resolve(root, target))) {
         fail(file, `Missing backticked path at line ${i + 1}: ${raw}`);
       }
     }
@@ -255,15 +485,249 @@ function checkFrontendParity(root, guideTexts, fail) {
   }
 
   const i18nNamespaces = discoverI18nNamespaces(root);
-  if (i18nNamespaces.length > 0 && guideTexts.has('AGENTS.md')) {
-    const agentsText = guideTexts.get('AGENTS.md');
-    const i18nSection = extractI18nDocSection(agentsText);
-    if (!i18nSection) {
-      fail('AGENTS.md', 'Missing public/js/i18n/ namespace documentation');
-    } else {
+  if (i18nNamespaces.length > 0) {
+    for (const file of GUIDES) {
+      const text = guideTexts.get(file);
+      if (text === undefined) continue;
+      const i18nSection = extractI18nDocSection(text);
+      if (!i18nSection) {
+        if (file === 'AGENTS.md') {
+          fail('AGENTS.md', 'Missing public/js/i18n/ namespace documentation');
+        }
+        continue;
+      }
       for (const ns of i18nNamespaces) {
         if (!hasDocToken(i18nSection, ns)) {
-          fail('AGENTS.md', `Missing public/js/i18n/ namespace reference: ${ns}`);
+          fail(file, `Missing public/js/i18n/ namespace reference: ${ns}`);
+        }
+      }
+    }
+  }
+}
+
+function checkMarkdownLinksAndAnchors(root, file, nonFencedLines, slugCache, fail) {
+  function getSlugs(absPath) {
+    if (slugCache.has(absPath)) return slugCache.get(absPath);
+    const slugs = extractMarkdownSlugs(fs.readFileSync(absPath, 'utf8'));
+    slugCache.set(absPath, slugs);
+    return slugs;
+  }
+
+  for (let i = 0; i < nonFencedLines.length; i++) {
+    const rawLine = nonFencedLines[i];
+    if (!rawLine || !rawLine.includes('](')) continue;
+    const line = rawLine.replace(/`[^`]*`/g, '');
+
+    for (const match of line.matchAll(/\[[^\]]*\]\(([^\s)]+)\)/g)) {
+      const href = match[1];
+      if (!href || /^[a-z]+:/i.test(href)) continue;
+
+      const hashIdx = href.indexOf('#');
+      const targetPart = hashIdx >= 0 ? href.slice(0, hashIdx) : href;
+      const anchor = hashIdx >= 0 ? href.slice(hashIdx + 1) : '';
+
+      let targetAbs;
+      if (targetPart) {
+        targetAbs = path.resolve(root, path.dirname(file), targetPart);
+        if (!fs.existsSync(targetAbs)) {
+          fail(file, `Missing link: ${targetPart}`);
+          continue;
+        }
+      } else {
+        targetAbs = path.join(root, file);
+      }
+
+      if (anchor && /\.md$/i.test(targetAbs) && fs.statSync(targetAbs).isFile()) {
+        let decoded = anchor;
+        try {
+          decoded = decodeURIComponent(anchor);
+        } catch {
+          decoded = anchor;
+        }
+        const slugs = getSlugs(targetAbs);
+        if (!slugs.has(decoded.toLowerCase())) {
+          fail(file, `Broken anchor link at line ${i + 1}: ${href}`);
+        }
+      }
+    }
+  }
+}
+
+function checkFrontendBracePaths(root, file, nonFencedLines, fail) {
+  for (let i = 0; i < nonFencedLines.length; i++) {
+    const line = nonFencedLines[i];
+    if (!line || !line.includes('{')) continue;
+
+    for (const match of line.matchAll(/`(public\/(?:js|css)\/[^`\s)]+)`/g)) {
+      const raw = match[1].replace(/(?::L?\d+(?:-L?\d+)?|#.*)$/, '');
+      if (/[*?]/.test(raw) || isRetiredMonolithicI18nPath(raw)) continue;
+      if (!raw.includes('{')) continue;
+      const candidates = expandBraces(raw, MAX_BRACE_CANDIDATES);
+      for (const relPath of candidates) {
+        if (!fs.existsSync(path.join(root, relPath))) {
+          fail(file, `Missing frontend path at line ${i + 1}: ${relPath}`);
+        }
+      }
+    }
+  }
+}
+
+function normalizeMemUnit(val) {
+  return String(val || '').replace(/\s+/g, '').toLowerCase();
+}
+
+function checkComposeParity(guideLinesMap, composeCfg, goEnvVars, fail) {
+  if (!composeCfg) return;
+  const knownFlags = new Set(composeCfg.envVars);
+  if (goEnvVars) {
+    for (const k of goEnvVars) knownFlags.add(k);
+  }
+
+  for (const file of COMPOSE_PARITY_GUIDES) {
+    const nonFencedLines = guideLinesMap.get(file);
+    if (!nonFencedLines) continue;
+
+    for (let i = 0; i < nonFencedLines.length; i++) {
+      const line = nonFencedLines[i];
+      if (!line) continue;
+      const lineNo = i + 1;
+
+      if (composeCfg.gogc !== null) {
+        for (const m of line.matchAll(/\bGOGC=(\d+)\b/g)) {
+          if (m[1] !== composeCfg.gogc) {
+            fail(file, `Mismatched GOGC at line ${lineNo}: documented ${m[1]}, compose.yaml has ${composeCfg.gogc}`);
+          }
+        }
+      }
+
+      if (composeCfg.gomemlimit !== null) {
+        for (const m of line.matchAll(/\bGOMEMLIMIT=(\d+\s*[KMG]i?B)\b/gi)) {
+          if (normalizeMemUnit(m[1]) !== normalizeMemUnit(composeCfg.gomemlimit)) {
+            fail(file, `Mismatched GOMEMLIMIT at line ${lineNo}: documented ${m[1]}, compose.yaml has ${composeCfg.gomemlimit}`);
+          }
+        }
+      }
+
+      if (composeCfg.gogc !== null && composeCfg.gomemlimit !== null) {
+        const tableMatch = /\|\s*`GOGC`\s*\/\s*`GOMEMLIMIT`\s*\|\s*`(\d+)`\s*\/\s*`(\d+\s*[KMG]i?B)`/i.exec(line);
+        if (tableMatch) {
+          if (tableMatch[1] !== composeCfg.gogc) {
+            fail(file, `Mismatched GOGC at line ${lineNo}: documented ${tableMatch[1]}, compose.yaml has ${composeCfg.gogc}`);
+          }
+          if (normalizeMemUnit(tableMatch[2]) !== normalizeMemUnit(composeCfg.gomemlimit)) {
+            fail(file, `Mismatched GOMEMLIMIT at line ${lineNo}: documented ${tableMatch[2]}, compose.yaml has ${composeCfg.gomemlimit}`);
+          }
+        }
+      }
+
+      if (composeCfg.memoryLimitMb !== null) {
+        const limitPatterns = [
+          /\b(\d+(?:\.\d+)?\s*[MG]i?B?)\s+Compose\s+limit\b/gi,
+          /\bCompose(?:\s+retains|:)\s+(?:a\s+)?(\d+(?:\.\d+)?\s*[MG]i?B?)\s+limit\b/gi
+        ];
+        for (const re of limitPatterns) {
+          for (const m of line.matchAll(re)) {
+            const docMb = parseMemoryMb(m[1]);
+            if (docMb !== null && docMb !== composeCfg.memoryLimitMb) {
+              fail(file, `Mismatched Compose memory limit at line ${lineNo}: documented ${m[1]}, compose.yaml has ${composeCfg.memoryLimitMb}M`);
+            }
+          }
+        }
+      }
+
+      for (const m of line.matchAll(/\b(ARRIBO_[A-Z0-9_]+)\b/g)) {
+        const flag = m[1];
+        if (!knownFlags.has(flag)) {
+          fail(file, `Unknown ARRIBO_* flag at line ${lineNo}: ${flag}`);
+        }
+      }
+    }
+  }
+}
+
+function checkEnvVarParity(guideLinesMap, composeCfg, goEnvVars, fail) {
+  if (!composeCfg && !goEnvVars) return;
+  const knownEnvVars = new Set();
+  if (composeCfg) {
+    for (const k of composeCfg.envVars) knownEnvVars.add(k);
+  }
+  if (goEnvVars) {
+    for (const k of goEnvVars) knownEnvVars.add(k);
+  }
+
+  for (const [file, nonFencedLines] of guideLinesMap.entries()) {
+    let inEnvTable = false;
+
+    for (let i = 0; i < nonFencedLines.length; i++) {
+      const line = nonFencedLines[i].trim();
+      if (!line.startsWith('|')) {
+        inEnvTable = false;
+        continue;
+      }
+
+      const cells = line.split('|').slice(1, -1).map(c => c.trim());
+      if (cells.length === 0) continue;
+
+      if (!inEnvTable) {
+        if (/^Variable$/i.test(cells[0])) {
+          inEnvTable = true;
+        }
+        continue;
+      }
+
+      if (/^:?-+:?$/.test(cells[0].replace(/\s+/g, ''))) continue;
+
+      const firstCell = cells[0];
+      let basePrefix = null;
+      for (const m of firstCell.matchAll(/`([^`]+)`/g)) {
+        const rawTok = m[1].trim();
+        let varName = null;
+        if (/^[A-Z][A-Z0-9_]{1,}$/.test(rawTok)) {
+          varName = rawTok;
+          if (!basePrefix) basePrefix = rawTok;
+        } else if (/^_[A-Z0-9_]+$/.test(rawTok) && basePrefix) {
+          varName = `${basePrefix}${rawTok}`;
+        }
+        if (varName && !knownEnvVars.has(varName)) {
+          fail(file, `Unknown documented env var at line ${i + 1}: ${varName}`);
+        }
+      }
+    }
+  }
+}
+
+function isRouteRegistered(candidate, registeredRoutes) {
+  if (candidate === '/api/*') return true;
+  if (candidate.endsWith('*')) {
+    const prefix = candidate.slice(0, -1);
+    return registeredRoutes.some(r => r.route.startsWith(prefix));
+  }
+  return registeredRoutes.some(r => r.re.test(candidate));
+}
+
+function checkRouteParity(guideLinesMap, registeredRoutes, fail) {
+  if (!registeredRoutes || registeredRoutes.length === 0) return;
+
+  const routeRe = /(?:^|[\s(`'"]|localhost:\d+)(\/(?:api\/(?:[^\s`'")|,;{}]|\{[^{}\s`'")|;]+\})+|mcp(?=$|[\s`'")|,;?.])))/g;
+
+  for (const [file, nonFencedLines] of guideLinesMap.entries()) {
+    for (let i = 0; i < nonFencedLines.length; i++) {
+      const line = nonFencedLines[i];
+      if (!line || (!line.includes('/api/') && !line.includes('/mcp'))) continue;
+
+      for (const match of line.matchAll(routeRe)) {
+        let token = match[1];
+        token = token.split('?')[0].split('#')[0].replace(/[.,;]+$/, '');
+        if (!token || token === '/api/' || token === '/api/*') continue;
+
+        const candidates = token.includes('{')
+          ? expandBraces(token, MAX_BRACE_CANDIDATES)
+          : [token];
+
+        for (const candidate of candidates) {
+          if (!isRouteRegistered(candidate, registeredRoutes)) {
+            fail(file, `Unregistered API route at line ${i + 1}: ${candidate}`);
+          }
         }
       }
     }
@@ -352,6 +816,8 @@ function checkDocs(root = path.join(__dirname, '..')) {
   const actualSuiteCount = discoverNodeTestSuiteCount(root);
   const errors = [];
   const guideTexts = new Map();
+  const guideLinesMap = new Map();
+  const slugCache = new Map();
 
   function fail(file, message) {
     errors.push(`${file}: ${message}`);
@@ -365,15 +831,11 @@ function checkDocs(root = path.join(__dirname, '..')) {
     }
     const text = fs.readFileSync(abs, 'utf8');
     const lines = text.split(/\r?\n/);
+    const nonFencedLines = stripFencedCodeBlocks(lines);
     guideTexts.set(file, text);
+    guideLinesMap.set(file, nonFencedLines);
 
-    for (const match of text.matchAll(/\[[^\]]*\]\(([^\s)]+)\)/g)) {
-      const target = match[1].split('#')[0];
-      if (!target || /^[a-z]+:/i.test(target)) continue;
-      if (!fs.existsSync(path.resolve(root, path.dirname(file), target))) {
-        fail(file, `Missing link: ${target}`);
-      }
-    }
+    checkMarkdownLinksAndAnchors(root, file, nonFencedLines, slugCache, fail);
     for (const match of text.matchAll(/\bnpm run ([\w:-]+)/g)) {
       if (!Object.hasOwn(scripts, match[1])) fail(file, `Unknown npm script: ${match[1]}`);
     }
@@ -382,23 +844,20 @@ function checkDocs(root = path.join(__dirname, '..')) {
     }
 
     checkCodeFences(file, lines, fail);
-    checkBacktickedPaths(root, file, lines, fail);
+    checkBacktickedPaths(root, file, nonFencedLines, fail);
     checkStaleBuildClaims(file, lines, fail);
-    for (const match of text.matchAll(/`(public\/(?:js|css)\/[^`\s)]+)`/g)) {
-      const raw = match[1].replace(/(?::L?\d.*|#.*)$/, '');
-      if (/[*?]/.test(raw) || isRetiredMonolithicI18nPath(raw)) continue;
-      const brace = /^([^{]*)\{([^{}]+)\}(.*)$/.exec(raw);
-      if (!brace) continue;
-      const candidates = brace[2].split(',').map(part => `${brace[1]}${part}${brace[3]}`);
-      for (const relPath of candidates) {
-        if (/[{}]/.test(relPath)) continue;
-        if (!fs.existsSync(path.join(root, relPath))) fail(file, `Missing frontend path: ${relPath}`);
-      }
-    }
+    checkFrontendBracePaths(root, file, nonFencedLines, fail);
     checkTestSuiteCounts(file, text, actualSuiteCount, fail);
   }
 
+  const composeCfg = parseComposeConfig(root);
+  const goEnvVars = discoverGoEnvVars(root);
+  const registeredRoutes = discoverServerRoutes(root);
+
   checkFrontendParity(root, guideTexts, fail);
+  checkComposeParity(guideLinesMap, composeCfg, goEnvVars, fail);
+  checkEnvVarParity(guideLinesMap, composeCfg, goEnvVars, fail);
+  checkRouteParity(guideLinesMap, registeredRoutes, fail);
   checkBannedMonoliths(root, fail);
 
   return { errors, failures: errors.length };
