@@ -5,10 +5,18 @@ import (
 	"time"
 )
 
-// ambDelayMaxApproachSec limits AMB GPS delay observations to buses close to
-// the next stop so GPS-based arrival estimates stay accurate without needing
-// moventis.es GetTiemposParada predictions to be online.
-const ambDelayMaxApproachSec = 180.0
+const (
+	// ambDelayMaxApproachSec limits AMB GPS delay observations to buses close to
+	// the next stop so GPS-based arrival estimates stay accurate without needing
+	// moventis.es GetTiemposParada predictions to be online.
+	ambDelayMaxApproachSec = 180.0
+	// ambDelayMaxOffRouteKm rejects GPS fixes more than 200 m from the route polyline.
+	ambDelayMaxOffRouteKm = 0.20
+	// ambDelayMaxBearingDiff rejects GPS fixes travelling >65 deg away from the route segment.
+	ambDelayMaxBearingDiff = 65.0
+	// ambDelayMaxStationary rejects buses that have not moved for more than 2 minutes anywhere on the route.
+	ambDelayMaxStationary = 2 * time.Minute
+)
 
 // recordAmbDelays logs timetable-matched delay observations from fresh,
 // identified AMB GPS pings into movDelayTracker so C-10/C-20/C-30 punctuality
@@ -47,16 +55,19 @@ func recordAmbVehDelay(mp *movPoller, s *movStatic, lineID int, lineCode string,
 	if v.VehID == "" || !v.ObservedAt.Equal(now) {
 		return // live identified fixes only
 	}
+	if v.MoveAt.IsZero() || now.Sub(v.MoveAt) > ambDelayMaxStationary {
+		return // stationary or unmoved bus anywhere on route
+	}
 	rt := movSelectRouteForAmb(routes, v)
 	if rt == nil || len(rt.Stops) < 2 {
 		return
 	}
-	busKm, _, _, ok := movKmNearDir(*rt, v.Lat, v.Lon, v.Bearing, v.HasBearing)
-	if !ok || busKm <= rt.Stops[0].Km+0.15 {
+	busKm, distKm, segBrg, ok := movKmNearDir(*rt, v.Lat, v.Lon, v.Bearing, v.HasBearing)
+	if !ok || distKm > ambDelayMaxOffRouteKm || busKm <= rt.Stops[0].Km+0.15 {
 		return // off-route or still at origin departure bay
 	}
-	if !v.MoveAt.IsZero() && now.Sub(v.MoveAt) > 2*time.Minute && ambAtTerminus(rt, v.Lat, v.Lon) {
-		return // regulating at terminus
+	if v.HasBearing && movAngleDiff(v.Bearing, segBrg) > ambDelayMaxBearingDiff {
+		return // wrong heading relative to route segment
 	}
 	nextIdx := -1
 	for i := 1; i < len(rt.Stops); i++ {

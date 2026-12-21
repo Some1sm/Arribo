@@ -4,9 +4,17 @@ package main
 // countdowns vs the Generalitat GTFS timetable or moventis.es scheduled times).
 //
 // Telemetry honesty:
-//   - Every delay comes from a predicted arrival ("real":"S") matched against
-//     a published scheduled departure, never from GPS.
-//   - Always labelled tier="predicted", source="prediction_vs_timetable".
+//   - Delays come primarily from live predicted arrivals ("real":"S",
+//     "gencat_gtfs" / "moventis_sched") matched against a published scheduled
+//     departure, with filtered AMB GPS approach estimates ("amb_gps_gtfs" /
+//     "amb_gps_sched") as a lower-precedence fallback when stop predictions are
+//     absent.
+//   - Operator predictions always outrank AMB GPS estimates for the same trip.
+//   - Reports label each window honestly: tier="predicted" /
+//     source="prediction_vs_timetable" when no GPS observations are present,
+//     tier="estimated" / source="amb_gps_vs_timetable" for GPS-only windows,
+//     and tier="mixed" / source="prediction_and_amb_gps_vs_timetable" when both
+//     sources appear in the window.
 //   - Kept in memory (7-day rolling window, max 10 000 entries) and persisted
 //     atomically to DATA_DIR/moventis/delays.json so restarts keep Dades stats
 //     without the server world ever touching SQLite.
@@ -194,6 +202,10 @@ func (t *movDelayTracker) observeDir(lineID int, lineCode string, stopID, dirID 
 	t.recordObs(lineID, lineCode, stopID, matched, etaSec, at, src)
 }
 
+func isAmbGpsDelaySource(src string) bool {
+	return src == "amb_gps_gtfs" || src == "amb_gps_sched"
+}
+
 func (t *movDelayTracker) recordObs(lineID int, lineCode string, stopID int, matched time.Time, etaSec float64, at time.Time, src string) {
 	if t == nil || matched.IsZero() || lineID <= 0 || stopID <= 0 {
 		return
@@ -220,8 +232,27 @@ func (t *movDelayTracker) recordObs(lineID int, lineCode string, stopID int, mat
 
 	t.mu.Lock()
 	prev, exists := t.byKey[key]
-	// Update when new, or when this observation is closer to arrival (smaller ETA).
-	if !exists || etaSec <= prev.EtaSec {
+	newIsGps := isAmbGpsDelaySource(src)
+	prevIsGps := exists && isAmbGpsDelaySource(prev.Source)
+	shouldUpdate := false
+	switch {
+	case !exists:
+		shouldUpdate = true
+	case newIsGps && !prevIsGps:
+		// Never let AMB GPS estimates overwrite operator predictions.
+		shouldUpdate = false
+	case !newIsGps && prevIsGps:
+		// Operator predictions always replace AMB GPS estimates.
+		shouldUpdate = true
+	case newIsGps && prevIsGps:
+		// Require strictly closer approach so identical stationary GPS ETAs
+		// cannot refresh ObservedAt.
+		shouldUpdate = etaSec < prev.EtaSec
+	default:
+		// Update when this prediction is closer to (or equal to) arrival.
+		shouldUpdate = etaSec <= prev.EtaSec
+	}
+	if shouldUpdate {
 		t.byKey[key] = obs
 		t.dirty = true
 	}
@@ -368,11 +399,17 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 
 	var allCounts statCounts
 	var bEarly, bOnTime, bLate15, bLate30, bLate60, bLateOver60 int
+	var predObs, gpsObs int
 	byLine := map[string]*statCounts{}
 	var byHourCounts [24]statCounts
 	byStop := map[stopKey]*stopAgg{}
 
 	for _, o := range obs {
+		if isAmbGpsDelaySource(o.Source) {
+			gpsObs++
+		} else {
+			predObs++
+		}
 		addCount(&allCounts, o.DelaySec)
 		switch {
 		case o.DelaySec < movDelayEarlySec:
@@ -413,6 +450,17 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 		}
 	}
 
+	tier := "predicted"
+	source := "prediction_vs_timetable"
+	switch {
+	case gpsObs > 0 && predObs > 0:
+		tier = "mixed"
+		source = "prediction_and_amb_gps_vs_timetable"
+	case gpsObs > 0:
+		tier = "estimated"
+		source = "amb_gps_vs_timetable"
+	}
+
 	avg, med, maxM, earlyPct, onPct, latePct, severePct := calcCounts(&allCounts)
 	summary := O(
 		"hours", hours,
@@ -427,8 +475,8 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 		"maxDelayMins", maxM,
 		"onTimeThresholdSec", float64(movDelayOnTimeSec),
 		"onTimeMaxMins", float64(movDelayOnTimeSec/60),
-		"tier", "predicted",
-		"source", "prediction_vs_timetable",
+		"tier", tier,
+		"source", source,
 		"buckets", O(
 			"early", float64(bEarly),
 			"onTime", float64(bOnTime),

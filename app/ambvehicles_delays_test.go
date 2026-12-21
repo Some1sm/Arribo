@@ -154,3 +154,137 @@ func TestRecordAmbDelays(t *testing.T) {
 		t.Fatalf("expected bus far from next stop to be skipped, got %d", len(tr3.byKey))
 	}
 }
+
+func TestRecordAmbDelaysFiltering(t *testing.T) {
+	prevMov := movLive.Load()
+	prevGC := gcLoaded
+	defer func() {
+		movLive.Store(prevMov)
+		gcLoaded = prevGC
+	}()
+
+	now := time.Date(2026, 12, 20, 14, 0, 0, 0, madrid)
+	// Route runs due south (bearing 180 deg) from 41.5500 to 41.5400 at lon 2.4300.
+	rt := movRoute{
+		LineID:   53,
+		Trayecto: 1,
+		Dest:     "Barcelona",
+		Stops: []movStop{
+			{ID: 7340, Lat: 41.5500, Lon: 2.4300, Km: 0},
+			{ID: 7164, Lat: 41.5400, Lon: 2.4300, Km: 1.11},
+			{ID: 7001, Lat: 41.4000, Lon: 2.1800, Km: 25.0},
+		},
+	}
+	s := &movStatic{
+		Lines:  map[int]movLine{53: {ID: 53, Code: "C-10"}},
+		Routes: map[int][]movRoute{53: {rt}},
+	}
+	depSec := 13*3600 + 58*60 + 30
+	svcKey := "SVC1"
+	gcLoaded = &gcData{
+		Services: map[string]gcService{
+			svcKey: {
+				Start: now.AddDate(0, 0, -1).Format("20060102"),
+				End:   now.AddDate(0, 0, 1).Format("20060102"),
+				Days:  [7]int{1, 1, 1, 1, 1, 1, 1},
+			},
+		},
+		byMovLine: map[int]*gcLine{
+			53: {
+				Code: "C-10",
+				Directions: []gcDir{
+					{
+						DirectionID: 0,
+						Stops: []gcStop{
+							{ID: "7340", Lat: rt.Stops[0].Lat, Lon: rt.Stops[0].Lon},
+							{ID: "7164", Lat: rt.Stops[1].Lat, Lon: rt.Stops[1].Lon},
+							{ID: "7001", Lat: rt.Stops[2].Lat, Lon: rt.Stops[2].Lon},
+						},
+					},
+				},
+			},
+		},
+		lineSvc: map[int]map[string]bool{53: {svcKey: true}},
+		times: map[[4]int][]gcStopTime{
+			{53, 7164, -1, 0}: {{service: svcKey, sec: depSec}},
+			{53, 7164, 0, 1}:  {{service: svcKey, sec: depSec}},
+		},
+		added:   map[string]map[string]bool{},
+		removed: map[string]map[string]bool{},
+		effDate: map[[2]string]string{},
+	}
+
+	// Mid-route position (~0.86 km from origin, ~0.25 km before stop 7164, >0.15 km from any terminus).
+	busLat, busLon, _ := movAt(rt, 0.86)
+
+	runOne := func(v ambVeh) int {
+		tr := newMovDelayTracker("")
+		mp := &movPoller{delays: tr, sched: newMovSchedStore("")}
+		mp.snap.Store(&movSnapshot{Static: s, Lines: []int{53}})
+		movLive.Store(mp)
+		recordAmbDelays(map[string][]ambVeh{"c10": {v}}, now)
+		return len(tr.byKey)
+	}
+
+	// 1. Mid-route stationary rejection: MoveAt.IsZero() or now.Sub(MoveAt) > 2m.
+	if n := runOne(ambVeh{
+		Line: "C-10", Dir: 1, Lat: busLat, Lon: busLon, VehID: "1104",
+		ObservedAt: now, MoveAt: time.Time{}, SpeedKmh: 30,
+	}); n != 0 {
+		t.Fatalf("expected zero MoveAt mid-route ping to be rejected, got %d", n)
+	}
+	if n := runOne(ambVeh{
+		Line: "C-10", Dir: 1, Lat: busLat, Lon: busLon, VehID: "1104",
+		ObservedAt: now, MoveAt: now.Add(-2*time.Minute - time.Second), SpeedKmh: 30,
+	}); n != 0 {
+		t.Fatalf("expected stationary >2m mid-route ping to be rejected, got %d", n)
+	}
+	// Fresh first ping (MoveAt == now, HasBearing == false) and exact 2m boundary must be accepted.
+	if n := runOne(ambVeh{
+		Line: "C-10", Dir: 1, Lat: busLat, Lon: busLon, VehID: "1104",
+		ObservedAt: now, MoveAt: now, HasBearing: false, SpeedKmh: 30,
+	}); n != 1 {
+		t.Fatalf("expected fresh first ping (MoveAt==now, HasBearing==false) to be accepted, got %d", n)
+	}
+	if n := runOne(ambVeh{
+		Line: "C-10", Dir: 1, Lat: busLat, Lon: busLon, VehID: "1104",
+		ObservedAt: now, MoveAt: now.Add(-2 * time.Minute), SpeedKmh: 30,
+	}); n != 1 {
+		t.Fatalf("expected MoveAt exactly 2m ago to be accepted, got %d", n)
+	}
+
+	// 2. Off-route distance rejection (> 0.20 km east of route, still well inside 2 km movKmNearDir limit).
+	// At lat ~41.54, 0.006 deg lon is ~0.50 km; 0.001 deg lon is ~0.08 km.
+	if n := runOne(ambVeh{
+		Line: "C-10", Dir: 1, Lat: busLat, Lon: busLon + 0.006, VehID: "1104",
+		ObservedAt: now, MoveAt: now, SpeedKmh: 30,
+	}); n != 0 {
+		t.Fatalf("expected ~0.50 km off-route ping to be rejected, got %d", n)
+	}
+	if n := runOne(ambVeh{
+		Line: "C-10", Dir: 1, Lat: busLat, Lon: busLon + 0.001, VehID: "1104",
+		ObservedAt: now, MoveAt: now, SpeedKmh: 30,
+	}); n != 1 {
+		t.Fatalf("expected ~0.08 km near-route ping to be accepted, got %d", n)
+	}
+
+	// 3. Opposite-heading and perpendicular-heading rejection when HasBearing is true.
+	if n := runOne(ambVeh{
+		Line: "C-10", Dir: 1, Lat: busLat, Lon: busLon, VehID: "1104",
+		ObservedAt: now, MoveAt: now, Bearing: 0, HasBearing: true, SpeedKmh: 30,
+	}); n != 0 {
+		t.Fatalf("expected opposite-heading (180 deg diff) ping to be rejected, got %d", n)
+	}
+	if n := runOne(ambVeh{
+		Line: "C-10", Dir: 1, Lat: busLat, Lon: busLon, VehID: "1104",
+		ObservedAt: now, MoveAt: now, Bearing: 90, HasBearing: true, SpeedKmh: 30,
+	}); n != 0 {
+		t.Fatalf("expected perpendicular-heading (90 deg diff > 65 deg) ping to be rejected, got %d", n)
+	}
+	if n := runOne(ambVeh{
+		Line: "C-10", Dir: 1, Lat: busLat, Lon: busLon, VehID: "1104",
+		ObservedAt: now, MoveAt: now, Bearing: 180, HasBearing: true, SpeedKmh: 30,
+	}); n != 1 {
+		t.Fatalf("expected aligned-heading (0 deg diff) ping to be accepted, got %d", n)
+	}
+}

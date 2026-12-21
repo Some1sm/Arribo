@@ -449,3 +449,109 @@ func TestMovDelayPersistenceMalformedLoadAndSaveRetryFailure(t *testing.T) {
 		t.Fatalf("expected false for invalid HH:MM sched")
 	}
 }
+
+func TestMovDelaySourcePrecedenceAndGpsProgress(t *testing.T) {
+	tr := newMovDelayTracker("")
+	base := time.Date(2026, 12, 20, 14, 0, 0, 0, madrid)
+	sched := base.Add(-2 * time.Minute) // scheduled 13:58:00
+	key := [3]int64{53, 7164, sched.Unix()}
+
+	// 1. Operator prediction (gencat_gtfs) must NOT be overwritten by AMB GPS even with smaller ETA.
+	tr.recordObs(53, "C-10", 7164, sched, 180, base, "gencat_gtfs")
+	tr.recordObs(53, "C-10", 7164, sched, 30, base.Add(2*time.Minute), "amb_gps_gtfs")
+	tr.recordObs(53, "C-10", 7164, sched, 15, base.Add(3*time.Minute), "amb_gps_sched")
+	got := tr.byKey[key]
+	if got.Source != "gencat_gtfs" || got.EtaSec != 180 || got.ObservedAt != base.Unix() {
+		t.Fatalf("AMB GPS overwrote gencat_gtfs prediction: %+v", got)
+	}
+
+	// Same protection for moventis_sched.
+	sched2 := base.Add(-1 * time.Minute)
+	key2 := [3]int64{53, 7164, sched2.Unix()}
+	tr.recordObs(53, "C-10", 7164, sched2, 120, base, "moventis_sched")
+	tr.recordObs(53, "C-10", 7164, sched2, 20, base.Add(time.Minute), "amb_gps_gtfs")
+	got2 := tr.byKey[key2]
+	if got2.Source != "moventis_sched" || got2.EtaSec != 120 {
+		t.Fatalf("AMB GPS overwrote moventis_sched prediction: %+v", got2)
+	}
+
+	// 2. AMB GPS entry must NOT be refreshed by an identical ETA at a later timestamp,
+	//    but MUST be updated by a strictly smaller ETA.
+	sched3 := base.Add(-3 * time.Minute)
+	key3 := [3]int64{53, 7164, sched3.Unix()}
+	tr.recordObs(53, "C-10", 7164, sched3, 60, base, "amb_gps_gtfs")
+	initial := tr.byKey[key3]
+	// Same ETA 5 minutes later (stationary GPS ping) -> must be rejected.
+	tr.recordObs(53, "C-10", 7164, sched3, 60, base.Add(5*time.Minute), "amb_gps_gtfs")
+	afterEqual := tr.byKey[key3]
+	if afterEqual.ObservedAt != initial.ObservedAt || afterEqual.DelaySec != initial.DelaySec {
+		t.Fatalf("equal-ETA AMB GPS refreshed observation: before=%+v after=%+v", initial, afterEqual)
+	}
+	// Strictly smaller ETA -> accepted.
+	tCloser := base.Add(30 * time.Second)
+	tr.recordObs(53, "C-10", 7164, sched3, 30, tCloser, "amb_gps_gtfs")
+	afterCloser := tr.byKey[key3]
+	if afterCloser.EtaSec != 30 || afterCloser.ObservedAt != tCloser.Unix() {
+		t.Fatalf("strictly smaller AMB GPS ETA should update: %+v", afterCloser)
+	}
+
+	// 3. Operator prediction ALWAYS replaces an existing AMB GPS entry, even with a larger ETA.
+	tPred := base.Add(40 * time.Second)
+	tr.recordObs(53, "C-10", 7164, sched3, 240, tPred, "gencat_gtfs")
+	afterPred := tr.byKey[key3]
+	if afterPred.Source != "gencat_gtfs" || afterPred.EtaSec != 240 || afterPred.ObservedAt != tPred.Unix() {
+		t.Fatalf("operator prediction should replace AMB GPS entry: %+v", afterPred)
+	}
+}
+
+func TestMovDelayReportTelemetryLabels(t *testing.T) {
+	now := time.Date(2026, 12, 20, 14, 0, 0, 0, madrid)
+
+	// Empty window keeps predicted / prediction_vs_timetable.
+	empty := newMovDelayTracker("")
+	emptySum := empty.reportWithStatic(24, now, nil).ObjAt("summary")
+	if emptySum.Str("tier") != "predicted" || emptySum.Str("source") != "prediction_vs_timetable" {
+		t.Fatalf("empty window labels = (%q, %q), want (predicted, prediction_vs_timetable)",
+			emptySum.Str("tier"), emptySum.Str("source"))
+	}
+
+	// Prediction-only window.
+	predOnly := newMovDelayTracker("")
+	predOnly.recordObs(53, "C-10", 7164, now.Add(-10*time.Minute), 60, now.Add(-9*time.Minute), "gencat_gtfs")
+	predOnly.recordObs(53, "C-10", 7164, now.Add(-20*time.Minute), 60, now.Add(-19*time.Minute), "moventis_sched")
+	predSum := predOnly.reportWithStatic(24, now, nil).ObjAt("summary")
+	if predSum.Str("tier") != "predicted" || predSum.Str("source") != "prediction_vs_timetable" {
+		t.Fatalf("prediction-only labels = (%q, %q), want (predicted, prediction_vs_timetable)",
+			predSum.Str("tier"), predSum.Str("source"))
+	}
+
+	// GPS-only window.
+	gpsOnly := newMovDelayTracker("")
+	gpsOnly.recordObs(53, "C-10", 7164, now.Add(-10*time.Minute), 60, now.Add(-9*time.Minute), "amb_gps_gtfs")
+	gpsOnly.recordObs(53, "C-10", 7164, now.Add(-20*time.Minute), 60, now.Add(-19*time.Minute), "amb_gps_sched")
+	gpsSum := gpsOnly.reportWithStatic(24, now, nil).ObjAt("summary")
+	if gpsSum.Str("tier") != "estimated" || gpsSum.Str("source") != "amb_gps_vs_timetable" {
+		t.Fatalf("GPS-only labels = (%q, %q), want (estimated, amb_gps_vs_timetable)",
+			gpsSum.Str("tier"), gpsSum.Str("source"))
+	}
+
+	// Mixed window (prediction + AMB GPS).
+	mixed := newMovDelayTracker("")
+	mixed.recordObs(53, "C-10", 7164, now.Add(-10*time.Minute), 60, now.Add(-9*time.Minute), "gencat_gtfs")
+	mixed.recordObs(53, "C-10", 7164, now.Add(-20*time.Minute), 60, now.Add(-19*time.Minute), "amb_gps_gtfs")
+	mixedSum := mixed.reportWithStatic(24, now, nil).ObjAt("summary")
+	if mixedSum.Str("tier") != "mixed" || mixedSum.Str("source") != "prediction_and_amb_gps_vs_timetable" {
+		t.Fatalf("mixed window labels = (%q, %q), want (mixed, prediction_and_amb_gps_vs_timetable)",
+			mixedSum.Str("tier"), mixedSum.Str("source"))
+	}
+
+	// Window scoping: an older GPS obs outside the requested window does not make a prediction-only window mixed.
+	scoped := newMovDelayTracker("")
+	scoped.recordObs(53, "C-10", 7164, now.Add(-30*time.Hour), 60, now.Add(-30*time.Hour), "amb_gps_gtfs")
+	scoped.recordObs(53, "C-10", 7164, now.Add(-1*time.Hour), 60, now.Add(-1*time.Hour), "gencat_gtfs")
+	scopedSum := scoped.reportWithStatic(24, now, nil).ObjAt("summary")
+	if scopedSum.Str("tier") != "predicted" || scopedSum.Str("source") != "prediction_vs_timetable" {
+		t.Fatalf("scoped 24h window labels = (%q, %q), want (predicted, prediction_vs_timetable)",
+			scopedSum.Str("tier"), scopedSum.Str("source"))
+	}
+}
