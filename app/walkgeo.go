@@ -73,6 +73,14 @@ func validLatLon(p []float64) bool {
 	return len(p) == 2 && isFinite(p[0]) && isFinite(p[1]) && math.Abs(p[0]) <= 90 && math.Abs(p[1]) <= 180
 }
 
+// validNonZeroLatLon reports whether (lat, lon) is a finite coordinate within
+// valid WGS84 bounds and not the null-island sentinel (0, 0).
+func validNonZeroLatLon(lat, lon float64) bool {
+	return isFinite(lat) && isFinite(lon) &&
+		math.Abs(lat) <= 90 && math.Abs(lon) <= 180 &&
+		!(lat == 0 && lon == 0)
+}
+
 func latLonArr(p []float64) []any { return []any{p[0], p[1]} }
 
 func (pr *pedestrianRouter) cacheSet(key string, e *walkCacheEntry) {

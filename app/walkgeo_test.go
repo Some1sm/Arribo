@@ -902,3 +902,41 @@ func TestStreetGeocoderCacheEvictionAndRefreshNoRetention(t *testing.T) {
 		}
 	}
 }
+
+func TestValidNonZeroLatLon(t *testing.T) {
+	valid := [][2]float64{
+		{41.5388, 2.4445},
+		{41.2, 0.0}, // prime meridian
+		{0.0, 2.4},  // equator
+		{-90, -180},
+		{90, 180},
+	}
+	for _, p := range valid {
+		if !validNonZeroLatLon(p[0], p[1]) {
+			t.Errorf("validNonZeroLatLon(%v, %v) = false, want true", p[0], p[1])
+		}
+	}
+
+	invalid := [][2]float64{
+		{0.0, 0.0},
+		{math.Copysign(0, -1), 0.0},
+		{math.NaN(), 2.4445},
+		{41.5388, math.NaN()},
+		{math.Inf(1), 2.4445},
+		{41.5388, math.Inf(-1)},
+		{90.1, 2.4445},
+		{-90.1, 2.4445},
+		{41.5388, 180.1},
+		{41.5388, -180.1},
+	}
+	for _, p := range invalid {
+		if validNonZeroLatLon(p[0], p[1]) {
+			t.Errorf("validNonZeroLatLon(%v, %v) = true, want false", p[0], p[1])
+		}
+	}
+
+	// validLatLon remains backward compatible and still accepts [0, 0].
+	if !validLatLon([]float64{0, 0}) {
+		t.Errorf("validLatLon([0, 0]) = false, want true for backward compatibility")
+	}
+}

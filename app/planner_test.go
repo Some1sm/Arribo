@@ -3402,3 +3402,127 @@ func TestEvaluateJourneysStage5RankingFairnessAndTransferDetour(t *testing.T) {
 		}
 	})
 }
+
+func TestBuildGraphNoPhantomTransferWithoutCoords(t *testing.T) {
+	// Route 1: 1001 ("Origin1") -> 1002 ("NoCoordA", missing coords) -> 1003 ("ZeroCoordA", 0,0) -> 1004 ("SharedStop", missing coords)
+	// Route 2: 2001 ("NoCoordB", missing coords) -> 2002 ("ZeroCoordB", 0,0) -> 1004 ("SharedStop", missing coords) -> 2004 ("Dest2")
+	routes := O(
+		"1", []any{
+			O("name", "Line 1", "stops", []any{
+				O("id", "1001", "name", "Origin1", "latitude", 41.5400, "longitude", 2.4400),
+				O("id", "1002", "name", "NoCoordA"),
+				O("id", "1003", "name", "ZeroCoordA", "latitude", 0.0, "longitude", 0.0),
+				O("id", "1004", "name", "SharedStop"),
+			}),
+		},
+		"2", []any{
+			O("name", "Line 2", "stops", []any{
+				O("id", "2001", "name", "NoCoordB"),
+				O("id", "2002", "name", "ZeroCoordB", "latitude", 0.0, "longitude", 0.0),
+				O("id", "1004", "name", "SharedStop"),
+				O("id", "2004", "name", "Dest2", "latitude", 41.5500, "longitude", 2.4500),
+			}),
+		},
+	)
+
+	trk := newSyntheticTracker(routes)
+	r := newTransitRouter(trk)
+	if len(r.routesGraph) != 2 {
+		t.Fatalf("expected 2 graph routes, got %d", len(r.routesGraph))
+	}
+
+	// Verify explicit hasCoords flags on route 0 stops.
+	r0 := r.routesGraph[0]
+	if !r0.stops[0].hasCoords {
+		t.Fatalf("expected Origin1 hasCoords=true")
+	}
+	if r0.stops[1].hasCoords || r0.stops[2].hasCoords || r0.stops[3].hasCoords {
+		t.Fatalf("expected coordinate-less and (0,0) stops to have hasCoords=false")
+	}
+
+	// Unrelated stops without coordinates (1002) or at (0,0) (1003) must have NO transfer edges.
+	if edges := r.transfers[0][1]; len(edges) != 0 {
+		t.Fatalf("expected no transfer edges from NoCoordA, got %+v", edges)
+	}
+	if edges := r.transfers[0][2]; len(edges) != 0 {
+		t.Fatalf("expected no transfer edges from ZeroCoordA, got %+v", edges)
+	}
+
+	// Same-ID stop 1004 without coordinates MUST still produce a 0m transfer edge to route 1 stop index 2.
+	sharedEdges := r.transfers[0][3]
+	if len(sharedEdges) != 1 || sharedEdges[0].r2Idx != 1 || sharedEdges[0].s2Idx != 2 || sharedEdges[0].dist != 0 {
+		t.Fatalf("expected exact same-ID 0m transfer edge at 1004, got %+v", sharedEdges)
+	}
+
+	// Verify buildCandidates produces the same-ID transfer and never pairs NoCoordA/ZeroCoordA with NoCoordB/ZeroCoordB.
+	orig, err := r.resolveStopCandidates("1001")
+	if err != nil {
+		t.Fatalf("resolveStopCandidates(1001): %v", err)
+	}
+	dest, err := r.resolveStopCandidates("2004")
+	if err != nil {
+		t.Fatalf("resolveStopCandidates(2004): %v", err)
+	}
+	cands := r.buildCandidates(orig, dest)
+	if len(cands) != 1 {
+		t.Fatalf("expected exactly 1 transfer candidate via same-ID stop 1004, got %d", len(cands))
+	}
+	if ts := cands[0].itin.ObjAt("transferStop"); ts == nil || ts.Str("id") != "1004" {
+		t.Fatalf("expected transfer at 1004, got %v", ts)
+	}
+}
+
+func TestPlanQueryWithNaNOrMissingStopCoordsNoHTTP500(t *testing.T) {
+	resetWalkRouter(t, "")
+	resetStreetGeocoder(t, streetGeocoder)
+
+	// Set up an offline test server with a synthetic Mataró route containing:
+	// - 9001 ("BrokenStop"): NaN coordinates
+	// - 9002 ("BrokenStop"): valid coordinates (same clean name as 9001, triggers requestedStop walkTo)
+	// - 9003 ("MissingStop"): missing coordinates
+	// - 9004 ("GoodDest"): valid coordinates
+	s := newOfflineAPITestServer(t, func(op string, args any, timeoutMs float64) (any, error) {
+		return O("itineraries", []any{}, "originFound", false, "destFound", false), nil
+	})
+
+	routes := O(
+		"1", []any{
+			O("name", "Line 1", "stops", []any{
+				O("id", "9001", "name", "BrokenStop", "latitude", math.NaN(), "longitude", math.NaN()),
+				O("id", "9002", "name", "BrokenStop", "latitude", 41.5400, "longitude", 2.4400),
+				O("id", "9003", "name", "MissingStop"),
+				O("id", "9004", "name", "GoodDest", "latitude", 41.5450, "longitude", 2.4450),
+			}),
+		},
+	)
+	trk := newSyntheticTracker(routes)
+	trk.linesData = []*Obj{O("id", "1", "color", "#009485")}
+
+	s.w.mu.Lock()
+	s.w.tracker = trk
+	s.router = newTransitRouter(trk)
+	s.w.mu.Unlock()
+
+	for _, from := range []string{"BrokenStop", "MissingStop"} {
+		t.Run("planJourney_"+from, func(t *testing.T) {
+			plan, err := s.router.planJourney(nil, from, "GoodDest", planOptions{
+				preference:    "fastest",
+				departureDate: "2026-10-06",
+				departureTime: "10:00",
+			})
+			if err != nil {
+				t.Fatalf("planJourney(%q -> GoodDest) returned error: %v", from, err)
+			}
+			if plan == nil || !truthy(plan.Get("success")) {
+				t.Fatalf("planJourney(%q -> GoodDest) unexpected response: %s", from, toJSON(plan))
+			}
+		})
+
+		t.Run("hPlan_"+from, func(t *testing.T) {
+			rec := serveReq(s, http.MethodGet, "/api/plan?from="+from+"&to=GoodDest&departureDate=2026-10-06&departureTime=10:00", nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET /api/plan?from=%s status = %d, want 200; body=%s", from, rec.Code, rec.Body.String())
+			}
+		})
+	}
+}

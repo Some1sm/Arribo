@@ -2631,6 +2631,8 @@ func railLegsQueryBaselineIN(ctx context.Context, tt *rtTimetable, agency string
 					continue
 				}
 				l.Agency = agency
+				l.BoardHasCoords = validNonZeroLatLon(l.BoardLat, l.BoardLon)
+				l.AlightHasCoords = validNonZeroLatLon(l.AlightLat, l.AlightLon)
 				l.BoardKey, l.AlightKey = agency+":"+l.BoardKey, agency+":"+l.AlightKey
 				l.Board, l.Alight = ref.Unix()+bsec.Int64, ref.Unix()+asec.Int64
 				out = append(out, l)
@@ -4341,6 +4343,150 @@ func TestRailLegsQueryBusDedupSuppressionAndWebPolledFallback(t *testing.T) {
 					t.Fatalf("expected gencat_bus leg preserved when catalog winner is web-polled %s, got %d legs", tc.winnerID, len(gcLegs))
 				}
 			})
+		}
+	})
+}
+
+func TestRailPlanCoordinateValidity(t *testing.T) {
+	const t0 = int64(1_800_000_000)
+
+	t.Run("no_cross_station_transfer_for_missing_or_zero_coords", func(t *testing.T) {
+		spots := []railTransferSpot{
+			{key: "fgc:ZERO", lat: 0, lon: 0, hasCoords: false},
+			{key: "fgc:MISSING", lat: 0, lon: 0, hasCoords: false},
+			{key: "fgc:VALID", lat: 41.3863, lon: 2.1698, hasCoords: true},
+		}
+		cache := map[string][]railReachableSpot{}
+		if reach := reachableTransferSpots(cache, "renfe:ZERO", 0, 0, false, spots, 80); len(reach) != 0 {
+			t.Fatalf("expected no cross-station transfers from coordinate-less stop, got %+v", reach)
+		}
+		if reach := reachableTransferSpots(cache, "renfe:ZERO2", 0, 0, true, spots, 80); len(reach) != 0 {
+			t.Fatalf("expected no cross-station transfers from (0,0) stop, got %+v", reach)
+		}
+		// Valid origin must not pair with coordinate-less destination spot.
+		reachValid := reachableTransferSpots(cache, "renfe:VALID", 41.3858, 2.1700, true, spots, 80)
+		if len(reachValid) != 1 || spots[reachValid[0].idx].key != "fgc:VALID" {
+			t.Fatalf("expected only fgc:VALID reachable, got %+v", reachValid)
+		}
+	})
+
+	t.Run("same_station_key_transfer_succeeds_without_coords", func(t *testing.T) {
+		origins := map[string]railEnd{"renfe\x00A": {Agency: "renfe", StopID: "A", Name: "Origin"}}
+		dests := map[string]railEnd{"renfe\x00C": {Agency: "renfe", StopID: "C", Name: "Dest"}}
+		first := []railLeg{{
+			Agency: "renfe", Trip: "t1", Line: "R1",
+			BoardStop: "A", BoardKey: "renfe:A", BoardName: "Origin",
+			AlightStop: "B_P1", AlightKey: "renfe:HUB", AlightName: "Hub",
+			Board: t0 + 600, Alight: t0 + 1800, Stops: 3,
+		}}
+		second := []railLeg{
+			{
+				Agency: "renfe", Trip: "t2", Line: "R2",
+				BoardStop: "B_P2", BoardKey: "renfe:HUB", BoardName: "Hub",
+				AlightStop: "C", AlightKey: "renfe:C", AlightName: "Dest",
+				Board: t0 + 2400, Alight: t0 + 3600, Stops: 3,
+			},
+			// Unrelated station also lacking coords must NOT be paired.
+			{
+				Agency: "renfe", Trip: "t3", Line: "R3",
+				BoardStop: "OTHER", BoardKey: "renfe:OTHER", BoardName: "Other",
+				AlightStop: "C", AlightKey: "renfe:C", AlightName: "Dest",
+				Board: t0 + 2100, Alight: t0 + 3000, Stops: 2,
+			},
+		}
+		got := combineRailLegs(first, second, origins, dests, t0, 80, railDefaultMaxWalkM, "fastest")
+		if len(got) != 1 {
+			t.Fatalf("expected 1 same-station-key transfer, got %d: %+v", len(got), got)
+		}
+		if len(got[0].Legs) != 2 || got[0].Legs[1].Trip != "t2" || got[0].ChangeWalkM != 0 {
+			t.Fatalf("expected transfer via same-key trip t2 with 0m walk, got %+v", got[0])
+		}
+	})
+
+	t.Run("sqlite_nullable_coords_and_partial_nulls", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "nullcoords.sqlite")
+		db, err := sql.Open("sqlite", dbPath)
+		if err != nil {
+			t.Fatalf("sql.Open: %v", err)
+		}
+		t.Cleanup(func() { db.Close() })
+		schema := `
+			CREATE TABLE routes (route_id TEXT PRIMARY KEY, short_name TEXT);
+			CREATE TABLE trips (trip_id TEXT PRIMARY KEY, route_id TEXT, service_id TEXT, headsign TEXT, direction_id INTEGER);
+			CREATE TABLE stops (stop_id TEXT PRIMARY KEY, name TEXT, parent_station TEXT, lat REAL, lon REAL);
+			CREATE TABLE stop_times (trip_id TEXT, stop_id TEXT, stop_sequence INTEGER, arrival_sec INTEGER, departure_sec INTEGER);
+			CREATE TABLE calendar (service_id TEXT PRIMARY KEY, monday INTEGER, tuesday INTEGER, wednesday INTEGER, thursday INTEGER, friday INTEGER, saturday INTEGER, sunday INTEGER, start_date TEXT, end_date TEXT);
+			CREATE TABLE calendar_dates (service_id TEXT, date TEXT, exception_type INTEGER);
+			INSERT INTO routes VALUES ('R1', 'R1');
+			INSERT INTO calendar VALUES ('S1', 1,1,1,1,1,1,1, '20200101', '20301231');
+			INSERT INTO stops VALUES ('NULL_BOTH', 'NullBoth', '', NULL, NULL);
+			INSERT INTO stops VALUES ('NULL_LON', 'NullLon', '', 41.2, NULL);
+			INSERT INTO stops VALUES ('ZERO_BOTH', 'ZeroBoth', '', 0.0, 0.0);
+			INSERT INTO stops VALUES ('MERIDIAN', 'Meridian', '', 41.2, 0.0);
+			INSERT INTO trips VALUES ('tr_null', 'R1', 'S1', 'Test', 0);
+			INSERT INTO stop_times VALUES ('tr_null', 'NULL_BOTH', 1, 36000, 36000);
+			INSERT INTO stop_times VALUES ('tr_null', 'NULL_LON', 2, 36600, 36600);
+			INSERT INTO stop_times VALUES ('tr_null', 'ZERO_BOTH', 3, 37200, 37200);
+			INSERT INTO stop_times VALUES ('tr_null', 'MERIDIAN', 4, 37800, 37800);
+		`
+		if _, err := db.Exec(schema); err != nil {
+			t.Fatalf("exec schema: %v", err)
+		}
+		tt := &rtTimetable{db: db}
+		ref, err := gtfsServiceDayRef("20261006")
+		if err != nil {
+			t.Fatalf("gtfsServiceDayRef: %v", err)
+		}
+		legs, err := tt.railLegsQueryWithPlatforms(context.Background(), "renfe_rodalies", []string{"NULL_BOTH"}, true, ref.Unix()+35000, ref.Unix()+39000)
+		if err != nil {
+			t.Fatalf("railLegsQueryWithPlatforms: %v", err)
+		}
+		if len(legs) != 3 {
+			t.Fatalf("expected 3 legs from NULL_BOTH, got %d", len(legs))
+		}
+		byAlight := map[string]railLeg{}
+		for _, l := range legs {
+			if l.BoardHasCoords {
+				t.Errorf("NULL_BOTH should have BoardHasCoords=false, got %+v", l)
+			}
+			byAlight[l.AlightStop] = l
+		}
+		if byAlight["NULL_LON"].AlightHasCoords {
+			t.Errorf("NULL_LON (41.2, NULL) should have AlightHasCoords=false, got %+v", byAlight["NULL_LON"])
+		}
+		if byAlight["ZERO_BOTH"].AlightHasCoords {
+			t.Errorf("ZERO_BOTH (0, 0) should have AlightHasCoords=false, got %+v", byAlight["ZERO_BOTH"])
+		}
+		if m := byAlight["MERIDIAN"]; !m.AlightHasCoords || m.AlightLat != 41.2 || m.AlightLon != 0.0 {
+			t.Errorf("MERIDIAN (41.2, 0.0) should have AlightHasCoords=true, got %+v", m)
+		}
+	})
+
+	t.Run("bridge_anchor_clustering_skips_coordless_stops", func(t *testing.T) {
+		setTestRTCatalogOp(t, "fgc", &rtCatalogOp{
+			AgencyID: "fgc",
+			Mode:     "rail",
+			Lines:    []rtRoute{{Code: "S1", Name: "S1"}},
+			Profiles: map[string]*rtLineProfile{
+				"S1": {
+					Directions: []rtLineDirection{{
+						Stops: []rtLineStop{
+							{ID: "NULL_ISLAND_STOP", Name: "Null Island", Lat: 0.0, Lon: 0.0},
+							{ID: "REAL_STOP", Name: "Real Stop", Lat: 41.3860, Lon: 2.1700},
+						},
+					}},
+				},
+			},
+		})
+		second := []railLeg{
+			{Agency: "renfe_rodalies", BoardStop: "NO_COORD", BoardKey: "renfe_rodalies:NO_COORD", BoardLat: 0, BoardLon: 0},
+		}
+		got := bridgeStopsForSecond(second)
+		if len(got["fgc"]) != 0 {
+			t.Fatalf("expected no FGC null-island stop clustered from coordinate-less second leg, got %v", got["fgc"])
+		}
+		if len(got["renfe_rodalies"]) != 1 || got["renfe_rodalies"][0] != "NO_COORD" {
+			t.Fatalf("expected NO_COORD itself preserved as bridge stop, got %v", got["renfe_rodalies"])
 		}
 	})
 }

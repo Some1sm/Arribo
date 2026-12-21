@@ -19,11 +19,16 @@ import (
 )
 
 type graphStop struct {
-	obj      *Obj
-	id, sh   string
-	name     string
-	lname    string // jsLower(name), compared per stop pair in buildCandidates
-	lat, lon float64
+	obj       *Obj
+	id, sh    string
+	name      string
+	lname     string // jsLower(name), compared per stop pair in buildCandidates
+	lat, lon  float64
+	hasCoords bool
+}
+
+func (s *graphStop) coordsValid() bool {
+	return s != nil && validNonZeroLatLon(s.lat, s.lon)
 }
 
 const maxTransferWalkMeters = 160
@@ -132,10 +137,14 @@ func (r *TransitRouter) buildGraph() {
 				}
 				id := jsString(s.Get("id"))
 				coords := s.Get("coords")
-				lat := parseFloatJS(coalesce(coalesce(s.Get("latitude"), andJS(coords, fieldOf(coords, "lat"))), 0.0))
-				lon := parseFloatJS(coalesce(coalesce(s.Get("longitude"), andJS(coords, fieldOf(coords, "lon"))), 0.0))
+				lat, okLat := pickCoord(s.Get("latitude"), s.Get("lat"), andJS(coords, fieldOf(coords, "lat")))
+				lon, okLon := pickCoord(s.Get("longitude"), s.Get("lon"), andJS(coords, fieldOf(coords, "lon")))
+				hasCoords := okLat && okLon && validNonZeroLatLon(lat, lon)
+				if !hasCoords {
+					lat, lon = math.NaN(), math.NaN()
+				}
 				name := cleanName(s.Get("name"))
-				gs := &graphStop{id: id, sh: reShorthand.ReplaceAllString(id, ""), name: name, lname: jsLower(name), lat: lat, lon: lon}
+				gs := &graphStop{id: id, sh: reShorthand.ReplaceAllString(id, ""), name: name, lname: jsLower(name), lat: lat, lon: lon, hasCoords: hasCoords}
 				gs.obj = O("seq", float64(idx), "id", gs.id, "shorthandId", gs.sh, "name", gs.name, "lat", lat, "lon", lon)
 				stops = append(stops, gs)
 			}
@@ -191,10 +200,16 @@ func (r *TransitRouter) buildGraph() {
 				for s2Idx, s2 := range r2.stops {
 					if s2.id == ts.id || s2.sh == ts.id {
 						edges = append(edges, transferEdge{r2Idx: r2Idx, s2Idx: s2Idx, dist: 0})
-					} else if s2.lname == ts.lname {
-						edges = append(edges, transferEdge{r2Idx: r2Idx, s2Idx: s2Idx, dist: distM(ts.lat, ts.lon, s2.lat, s2.lon)})
-					} else if dist := distM(ts.lat, ts.lon, s2.lat, s2.lon); dist <= maxTransferWalkMeters {
+					} else if s2.lname != "" && s2.lname == ts.lname {
+						dist := 0.0
+						if ts.hasCoords && s2.hasCoords {
+							dist = distM(ts.lat, ts.lon, s2.lat, s2.lon)
+						}
 						edges = append(edges, transferEdge{r2Idx: r2Idx, s2Idx: s2Idx, dist: dist})
+					} else if ts.hasCoords && s2.hasCoords {
+						if dist := distM(ts.lat, ts.lon, s2.lat, s2.lon); isFinite(dist) && dist <= maxTransferWalkMeters {
+							edges = append(edges, transferEdge{r2Idx: r2Idx, s2Idx: s2Idx, dist: dist})
+						}
 					}
 				}
 			}
@@ -255,7 +270,7 @@ func polylineMeters(n int, at func(int) []float64) float64 {
 // the route has no usable stretch between the stops.
 func (r *TransitRouter) sliceRoutePolyline(raw [][]float64, from, to *graphStop) any {
 	fallback := [][]float64{{from.lat, from.lon}, {to.lat, to.lon}}
-	if len(raw) < 2 {
+	if len(raw) < 2 || !validNonZeroLatLon(from.lat, from.lon) || !validNonZeroLatLon(to.lat, to.lon) {
 		return fallback
 	}
 	closest := func(lat, lon float64, start int) int {
@@ -318,7 +333,7 @@ func (r *TransitRouter) resolveStopCandidates(query any) ([]*stopCand, error) {
 				continue
 			}
 			sLat, sLon := stopLat(s), stopLon(s)
-			if !isFinite(sLat) || !isFinite(sLon) {
+			if !validNonZeroLatLon(sLat, sLon) {
 				continue
 			}
 			d := distM(nLat, nLon, sLat, sLon)
@@ -410,6 +425,7 @@ func (r *TransitRouter) resolveStopCandidates(query any) ([]*stopCand, error) {
 	}
 	for _, b := range base {
 		bLat, bLon := stopLat(b), stopLon(b)
+		bValid := validNonZeroLatLon(bLat, bLon)
 		bClean := jsLower(cleanName(b.Get("name")))
 		ro := reqObj(b)
 		for _, k := range all.Keys() {
@@ -424,17 +440,22 @@ func (r *TransitRouter) resolveStopCandidates(query any) ([]*stopCand, error) {
 			}
 			sClean := jsLower(cleanName(s.Get("name")))
 			sLat, sLon := stopLat(s), stopLon(s)
+			sValid := validNonZeroLatLon(sLat, sLon)
 			mk := func(dist float64) *stopCand {
 				return &stopCand{id: sID, obj: O("id", sID, "shorthandId", reShorthand.ReplaceAllString(sID, ""),
 					"name", cleanName(s.Get("name")), "lat", sLat, "lon", sLon, "distanceMeters", jsRound(dist),
 					"walkingMinutes", walkMinutesFor(dist), "requestedStop", ro)}
 			}
 			if sClean != "" && sClean == bClean {
-				cands.Set(sID, mk(distM(bLat, bLon, sLat, sLon)))
+				dist := 0.0
+				if bValid && sValid {
+					dist = distM(bLat, bLon, sLat, sLon)
+				}
+				cands.Set(sID, mk(dist))
 				continue
 			}
-			if isFinite(bLat) && isFinite(sLat) {
-				if dist := distM(bLat, bLon, sLat, sLon); dist <= 150 {
+			if bValid && sValid {
+				if dist := distM(bLat, bLon, sLat, sLon); isFinite(dist) && dist <= 150 {
 					cands.Set(sID, mk(dist))
 				}
 			}
@@ -462,7 +483,7 @@ func (r *TransitRouter) findNearestStop(lat, lon, maxD float64) (*stopCand, erro
 			continue
 		}
 		sLat, sLon := stopLat(s), stopLon(s)
-		if !isFinite(sLat) || !isFinite(sLon) {
+		if !validNonZeroLatLon(sLat, sLon) {
 			continue
 		}
 		d := distM(lat, lon, sLat, sLon)
@@ -500,92 +521,6 @@ func trimStrict(v any) (string, error) {
 		return "", errTrim
 	}
 	return jsTrim(s), nil
-}
-
-func latLonOf(o *Obj) []float64       { return []float64{o.Num("lat"), o.Num("lon")} }
-func gsLatLon(s *graphStop) []float64 { return []float64{s.lat, s.lon} }
-
-// walkTo builds walkToFirstStop for candidate o boarding at first.
-func walkTo(o *stopCand, first *graphStop, opt planOptions, origin any) (any, error) {
-	if truthy(o.obj.Get("pointCoord")) && truthy(o.obj.Get("distanceMeters")) {
-		rawV := or(or(or(o.obj.Get("pointName"), opt.originName), objectName(origin)), "")
-		raw, err := trimStrict(rawV)
-		if err != nil {
-			return nil, err
-		}
-		fromName := "l'origen"
-		if raw != "" && !reAllDigitsPl.MatchString(raw) {
-			fromName = raw
-		}
-		pc := o.obj.ObjAt("pointCoord")
-		dm := o.obj.Num("distanceMeters")
-		return O("from", latLonOf(pc), "to", gsLatLon(first), "fromName", fromName, "toName", first.name,
-			"distanceMeters", o.obj.Get("distanceMeters"),
-			"walkingMinutes", or(o.obj.Get("walkingMinutes"), math.Max(1, jsRound(dm/80)))), nil
-	}
-	if rq := o.obj.ObjAt("requestedStop"); rq != nil && o.id != rq.Str("id") {
-		var dist float64
-		if dmv, isNum := o.obj.Get("distanceMeters").(float64); isNum && isFinite(dmv) {
-			dist = dmv
-		} else {
-			dist = jsRound(distM(rq.Num("lat"), rq.Num("lon"), first.lat, first.lon))
-		}
-		return O("from", latLonOf(rq), "to", gsLatLon(first), "fromStop", rq, "toStop", first.obj,
-			"fromName", rq.Get("name"), "toName", first.name, "distanceMeters", dist, "walkingMinutes", walkMinutesFor(dist)), nil
-	}
-	return nil, nil
-}
-
-func walkFrom(d *stopCand, last *graphStop, opt planOptions, destination any) (any, error) {
-	if truthy(d.obj.Get("pointCoord")) && truthy(d.obj.Get("distanceMeters")) {
-		rawV := or(or(or(d.obj.Get("pointName"), opt.destName), objectName(destination)), "")
-		raw, err := trimStrict(rawV)
-		if err != nil {
-			return nil, err
-		}
-		toName := "la destinació"
-		if raw != "" && !reAllDigitsPl.MatchString(raw) {
-			toName = raw
-		}
-		pc := d.obj.ObjAt("pointCoord")
-		dm := d.obj.Num("distanceMeters")
-		return O("from", gsLatLon(last), "to", latLonOf(pc), "fromName", last.name, "toName", toName,
-			"distanceMeters", d.obj.Get("distanceMeters"),
-			"walkingMinutes", or(d.obj.Get("walkingMinutes"), math.Max(1, jsRound(dm/80)))), nil
-	}
-	if rq := d.obj.ObjAt("requestedStop"); rq != nil && d.id != rq.Str("id") {
-		var dist float64
-		if dmv, isNum := d.obj.Get("distanceMeters").(float64); isNum && isFinite(dmv) {
-			dist = dmv
-		} else {
-			dist = jsRound(distM(last.lat, last.lon, rq.Num("lat"), rq.Num("lon")))
-		}
-		return O("from", gsLatLon(last), "to", latLonOf(rq), "fromStop", last.obj, "toStop", rq,
-			"fromName", last.name, "toName", rq.Get("name"), "distanceMeters", dist, "walkingMinutes", walkMinutesFor(dist)), nil
-	}
-	return nil, nil
-}
-
-// objectName is (typeof x === 'object' ? x.name : ”).
-func objectName(x any) any {
-	switch v := x.(type) {
-	case *Obj:
-		return v.Get("name")
-	case []any:
-		return Undefined
-	case nil:
-		return Undefined // typeof null is 'object'; null.name throws, but origin is never null here
-	}
-	return ""
-}
-
-func walkMins(w any) float64 {
-	if o, ok := w.(*Obj); ok {
-		if v := o.Get("walkingMinutes"); truthy(v) {
-			return jsNumber(v)
-		}
-	}
-	return 0
 }
 
 func stopObjs(s []*graphStop) []any {
@@ -887,7 +822,11 @@ func (r *TransitRouter) buildCandidates(orig, dest []*stopCand) []cachedCandidat
 						ride1 := math.Max(2, jsRound(n1*1.8))
 						ride2 := math.Max(2, jsRound(n2*1.8))
 						l1last, l2first := leg1[len(leg1)-1], leg2[0]
-						tw := O("from", gsLatLon(l1last), "to", gsLatLon(l2first), "fromStop", l1last.obj, "toStop", l2first.obj,
+						var fromCoord, toCoord any = nil, nil
+						if l1last.hasCoords && l2first.hasCoords {
+							fromCoord, toCoord = gsLatLon(l1last), gsLatLon(l2first)
+						}
+						tw := O("from", fromCoord, "to", toCoord, "fromStop", l1last.obj, "toStop", l2first.obj,
 							"distanceMeters", jsRound(edge.dist), "walkingMinutes", math.Max(0, jsRound(edge.dist/80)))
 						base := ride1 + 5 + ride2 + tw.Num("walkingMinutes")
 						transfer = append(transfer, cachedCandidate{
@@ -1160,7 +1099,7 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 	boards := map[string]*Obj{}
 	budget := &walkBudget{remaining: 12}
 	speed := jsNumber(opt.walkingSpeed)
-	if !truthyNum(speed) {
+	if !truthyNum(speed) || speed <= 0 {
 		speed = 80
 	}
 	maxWalk := jsNumber(opt.maxWalkingDist)
@@ -1194,6 +1133,7 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 	filtered := make([]walkCandidate, 0, len(candidates))
 	for _, itin := range candidates {
 		walkMeters := 0.0
+		invalidWalk := false
 		for _, field := range walkFields {
 			wo := objField(itin, field)
 			if wo == nil {
@@ -1201,7 +1141,7 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 			}
 			from, _ := wo.Get("from").([]float64)
 			to, _ := wo.Get("to").([]float64)
-			if len(from) < 2 || len(to) < 2 {
+			if len(from) < 2 || len(to) < 2 || !validNonZeroLatLon(from[0], from[1]) || !validNonZeroLatLon(to[0], to[1]) {
 				if dm := jsNumber(wo.Get("distanceMeters")); isFinite(dm) && dm > 0 {
 					walkMeters += dm
 				}
@@ -1209,11 +1149,15 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 			}
 			res, werr := approximateWalk(from, to, speed)
 			if werr != nil {
+				if errors.Is(werr, errInvalidWalk) {
+					invalidWalk = true
+					break
+				}
 				return nil, werr
 			}
 			walkMeters += applyWalkResult(wo, res)
 		}
-		if walkMeters > maxWalk {
+		if invalidWalk || walkMeters > maxWalk {
 			continue
 		}
 		legs := itin.Arr("legs")
@@ -1730,7 +1674,7 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 				}
 				from, _ := wo.Get("from").([]float64)
 				to, _ := wo.Get("to").([]float64)
-				if len(from) < 2 || len(to) < 2 {
+				if len(from) < 2 || len(to) < 2 || !validNonZeroLatLon(from[0], from[1]) || !validNonZeroLatLon(to[0], to[1]) {
 					continue
 				}
 				key := walkLegKey(from, to)
@@ -1783,6 +1727,9 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 			routedByKey := make(map[string]*walkResult, len(walkReqs))
 			for i, req := range walkReqs {
 				if routeErrs[i] != nil {
+					if errors.Is(routeErrs[i], errInvalidWalk) {
+						continue
+					}
 					return nil, routeErrs[i]
 				}
 				routedByKey[req.key] = routed[i]
@@ -1801,7 +1748,7 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 					}
 					from, _ := wo.Get("from").([]float64)
 					to, _ := wo.Get("to").([]float64)
-					if len(from) < 2 || len(to) < 2 {
+					if len(from) < 2 || len(to) < 2 || !validNonZeroLatLon(from[0], from[1]) || !validNonZeroLatLon(to[0], to[1]) {
 						if dm := jsNumber(wo.Get("distanceMeters")); isFinite(dm) && dm > 0 {
 							walkMeters += dm
 						}
