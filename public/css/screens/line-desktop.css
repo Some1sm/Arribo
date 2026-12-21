@@ -247,8 +247,12 @@ html:has(body.is-active-line-view.is-line-map-explore) { overflow: hidden; }
     transition: left 200ms var(--ease-out), top 200ms var(--ease-out);
   }
 
-  body.is-active-line-view .map-resize-controls {
-    display: none;
+  body.is-active-line-view #map-container .user-location-badge {
+    bottom: auto;
+    left: calc(var(--line-rail-width) + (var(--space-4) * 2));
+    top: min(calc(var(--space-3) + 112px + var(--line-banner-offset)), calc(44vh - var(--header-height) - 72px));
+    max-width: calc(100vw - var(--line-rail-width) - (var(--space-4) * 3));
+    transition: left 200ms var(--ease-out), top 200ms var(--ease-out);
   }
 
   /* Floating top-right map HUD pills (bus count, traffic, explore toggle) */
@@ -263,14 +267,6 @@ html:has(body.is-active-line-view.is-line-map-explore) { overflow: hidden; }
     pointer-events: auto;
     position: relative;
     z-index: 25;
-  }
-
-  body.is-active-line-view .map-header > div:first-child {
-    display: none;
-  }
-
-  body.is-active-line-view .map-controls-group {
-    gap: var(--space-2);
   }
 
   body.is-active-line-view .map-bus-counter-tag,
@@ -491,4 +487,5 @@ html:has(body.is-active-line-view.is-line-map-explore) { overflow: hidden; }
 
   body.is-active-line-view.is-line-map-explore #map-container .leaflet-top.leaflet-left { left: var(--space-4); top: var(--space-3); }
   body.is-active-line-view.is-line-map-explore #map-container .route-source-badge { left: var(--space-4); top: calc(var(--space-3) + 78px); }
+  body.is-active-line-view.is-line-map-explore #map-container .user-location-badge { left: var(--space-4); top: calc(var(--space-3) + 112px); max-width: calc(100vw - (var(--space-4) * 2)); }
 }

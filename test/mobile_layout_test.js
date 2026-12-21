@@ -306,4 +306,29 @@ console.log('🧪 Testing phone-width layout rules...');
   ok('desktop map HUD controls stack below foreground cards by default and elevate for explore mode / help tooltip');
 }
 
+// Desktop (>= 1081px) active-line view must offset #map-container .user-location-badge
+// into the open right-hand map pane (and realign it in explore mode) so the left rail
+// and bottom schedule dock never occlude the geolocation prompt or its action buttons.
+{
+  const desktopLine = mediaBlock('(min-width: 1081px)');
+  const badge = rule(desktopLine, 'body.is-active-line-view #map-container .user-location-badge') || '';
+  assert.ok(/bottom:\s*auto\b/.test(badge), 'desktop active-line .user-location-badge resets bottom: auto');
+  assert.ok(/left:\s*calc\(var\(--line-rail-width\)\s*\+\s*\(var\(--space-4\)\s*\*\s*2\)\)/.test(badge),
+    'desktop active-line .user-location-badge offsets left past --line-rail-width');
+  assert.ok(badge.includes('var(--line-banner-offset)'),
+    'desktop active-line .user-location-badge accounts for --line-banner-offset');
+  assert.ok(/max-width:\s*calc\(100vw\s*-\s*var\(--line-rail-width\)\s*-\s*\(var\(--space-4\)\s*\*\s*3\)\)/.test(badge),
+    'desktop active-line .user-location-badge constrains max-width to the open map pane');
+
+  const exploreBadge = rule(desktopLine, 'body.is-active-line-view.is-line-map-explore #map-container .user-location-badge') || '';
+  assert.ok(/left:\s*var\(--space-4\)/.test(exploreBadge),
+    'desktop explore-mode .user-location-badge aligns left with var(--space-4)');
+  assert.ok(/top:\s*calc\(var\(--space-3\)\s*\+\s*112px\)/.test(exploreBadge),
+    'desktop explore-mode .user-location-badge aligns under zoom controls and route-source-badge');
+  assert.ok(/max-width:\s*calc\(100vw\s*-\s*\(var\(--space-4\)\s*\*\s*2\)\)/.test(exploreBadge),
+    'desktop explore-mode .user-location-badge constrains max-width to the full viewport map');
+
+  ok('desktop active-line and explore-mode rules offset .user-location-badge clear of left rail and schedule dock');
+}
+
 console.log('🎉 ALL MOBILE LAYOUT ASSERTIONS PASSED!');
