@@ -838,11 +838,11 @@ func movNapPickHubStops(agencyID string, op *rtCatalogOp, maxHubs int) []movNapH
 }
 
 func startMovNapLivePoller() (stop func()) {
-	napOn := os.Getenv("ARRIBO_MOVENTIS_ALL") == "1"
-	vallesOn := os.Getenv("ARRIBO_MOVENTIS_VALLES") == "1"
-	if !napOn && !vallesOn {
+	if !movNapEnabled() {
 		return func() {}
 	}
+	napOn := os.Getenv("ARRIBO_MOVENTIS_ALL") == "1"
+	vallesOn := os.Getenv("ARRIBO_MOVENTIS_VALLES") == "1"
 	ctx, cancel := context.WithCancel(context.Background())
 	var staticWG sync.WaitGroup
 	if vallesOn {

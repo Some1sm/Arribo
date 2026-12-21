@@ -236,3 +236,67 @@ func TestTMBMetroAndBusLineProvenance(t *testing.T) {
 		t.Fatalf("TMB Bus H12 source = %q, want tmb_bus_predictions", got)
 	}
 }
+
+func TestAMBOperatorProvenanceRuntimeToggle(t *testing.T) {
+	prevAmb := ambVehLive.Load()
+	t.Cleanup(func() { ambVehLive.Store(prevAmb) })
+
+	ambOp := &rtCatalogOp{
+		AgencyID: ambAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "L80", Name: "Gavà - Barcelona"}},
+		Profiles: map[string]*rtLineProfile{
+			"L80": {
+				Code: "L80",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Barcelona",
+					Stops: []rtLineStop{
+						{ID: "S1", Name: "Gavà", Lat: 41.306, Lon: 2.001},
+						{ID: "S2", Name: "Pl. Espanya", Lat: 41.375, Lon: 2.149},
+					},
+				}},
+			},
+		},
+	}
+	setTestRTCatalogOp(t, ambAgencyID, ambOp)
+
+	findAmbCatalogOp := func() *Obj {
+		t.Helper()
+		_, ops := railCatalog()
+		for _, raw := range ops {
+			o := raw.(*Obj)
+			if o.Str("id") == ambAgencyID {
+				return o
+			}
+		}
+		t.Fatalf("railCatalog missing %q", ambAgencyID)
+		return nil
+	}
+
+	// 1. AMB vehicle poller disabled (ambVehLive == nil).
+	ambVehLive.Store(nil)
+	if ambVehiclesActive() {
+		t.Fatalf("ambVehiclesActive() = true when ambVehLive is nil, want false")
+	}
+	provOff := operatorProvenanceFor(ambOperator)
+	if provOff.Realtime != catalogRealtimePredicted || provOff.Positions != catalogPositionsNone || provOff.RailPositionSource != "amb_predictions" {
+		t.Fatalf("operatorProvenanceFor(amb) when off = %+v, want realtime=predicted positions=none source=amb_predictions", provOff)
+	}
+	if catOff := findAmbCatalogOp(); catOff.Str("realtime") != catalogRealtimePredicted || catOff.Str("positions") != catalogPositionsNone {
+		t.Fatalf("railCatalog amb when off = %s, want realtime=predicted positions=none", toJSON(catOff))
+	}
+
+	// 2. AMB vehicle poller enabled (ambVehLive != nil).
+	ambVehLive.Store(&ambVehPoller{})
+	if !ambVehiclesActive() {
+		t.Fatalf("ambVehiclesActive() = false when ambVehLive is non-nil, want true")
+	}
+	provOn := operatorProvenanceFor(ambOperator)
+	if provOn.Realtime != catalogRealtimeGPS || provOn.Positions != catalogPositionsGPS || provOn.RailPositionSource != "amb_gps_unofficial" {
+		t.Fatalf("operatorProvenanceFor(amb) when on = %+v, want realtime=gps positions=gps source=amb_gps_unofficial", provOn)
+	}
+	if catOn := findAmbCatalogOp(); catOn.Str("realtime") != catalogRealtimeGPS || catOn.Str("positions") != catalogPositionsGPS {
+		t.Fatalf("railCatalog amb when on = %s, want realtime=gps positions=gps", toJSON(catOn))
+	}
+}

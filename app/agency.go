@@ -926,7 +926,7 @@ type operatorProvenance struct {
 	Realtime               string // "gps" | "positions" | "estimated" | "predicted" | "timetable"
 	Positions              string // "gps" | "positions" | "estimated" | "none"
 	RailPositionsEstimated bool   // true for projected rail/train feeds (TMB Metro, TRAM)
-	RailPositionSource     string // "gtfsrt" | "metro_predictions" | "tram_predictions" | "gtfs_schedule"
+	RailPositionSource     string // "gtfsrt" | "metro_predictions" | "tram_predictions" | "gtfs_schedule" | "amb_gps_unofficial" | "amb_predictions"
 }
 
 func operatorProvenanceFor(info operatorInfo) operatorProvenance {
@@ -939,7 +939,7 @@ func operatorProvenanceFor(info operatorInfo) operatorProvenance {
 	switch {
 	case info.Tier == "timetable":
 		prov.Realtime = catalogRealtimeTimetable
-	case info.ID == "mataro" || info.Method == "gps" || info.Method == "operator_gps":
+	case info.ID == "mataro" || info.Method == "gps" || info.Method == "operator_gps" || (info.ID == ambAgencyID && ambVehiclesActive()):
 		prov.Realtime = catalogRealtimeGPS
 	case info.ID == movAgencyID:
 		prov.Realtime = catalogRealtimeEstimated
@@ -950,21 +950,16 @@ func operatorProvenanceFor(info operatorInfo) operatorProvenance {
 	}
 
 	switch {
-	case info.ID == "mataro" || info.Method == "gps" || info.Method == "operator_gps" || info.ID == ambAgencyID:
+	case info.ID == "mataro" || info.Method == "gps" || info.Method == "operator_gps" || (info.ID == ambAgencyID && ambVehiclesActive()):
 		prov.Positions = catalogPositionsGPS
 	case (info.Mode == "rail" || info.ID == "renfe_rodalies" || info.ID == "fgc") && info.Tier != "timetable":
 		prov.Positions = catalogPositionsPositions
 	case info.ID == movAgencyID,
 		info.ID == gironaAgencyID,
 		info.ID == movLleidaAgencyID,
-		info.ID == movSarfaAgencyID,
-		info.ID == movCostaAgencyID,
-		info.ID == movTccAgencyID,
-		info.ID == movSarbusAgencyID,
-		info.ID == movVallesAgencyID,
+		isMovNapLiveAgency(info.ID),
 		info.ID == reusAgencyID,
-		info.ID == tramTbxAgencyID,
-		info.ID == tramTbsAgencyID,
+		isTramAgency(info.ID),
 		info.ID == tmbAgencyID:
 		prov.Positions = catalogPositionsEstimated
 	default:
@@ -978,6 +973,8 @@ func operatorProvenanceFor(info operatorInfo) operatorProvenance {
 	case isTramAgency(info.ID):
 		prov.RailPositionsEstimated = true
 		prov.RailPositionSource = "tram_predictions"
+	case info.ID == ambAgencyID:
+		prov.RailPositionSource = ambPositionSource()
 	case info.Tier == "timetable":
 		prov.RailPositionSource = "gtfs_schedule"
 	default:

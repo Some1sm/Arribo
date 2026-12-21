@@ -673,7 +673,7 @@ type reusFleetSnap struct {
 var reusFleetLive atomic.Pointer[reusFleetSnap]
 
 func startReusPoller() (stop func()) {
-	if os.Getenv("ARRIBO_REUS") != "1" {
+	if !reusEnabled() {
 		return func() {}
 	}
 	ctx, cancel := context.WithCancel(context.Background())

@@ -394,12 +394,12 @@ func TestFeedsSummaryDifferentialParity(t *testing.T) {
 			}
 		}
 		countSnap("moventis_mataro", "Moventis Mataró & Maresme", movP != nil, movVehs, movExtra)
-		countSnap("amb_vehicles", "AMB Bus GPS (app API)", ambVehLive.Load() != nil, ambCatalogVehicles(at, nil), nil)
+		countSnap("amb_vehicles", "AMB Bus GPS (app API)", ambVehiclesActive(), ambCatalogVehicles(at, nil), nil)
 		countSnap("sagales", "Sagalés Live GPS", sagalesLive.Load() != nil, sagalesAllVehicles(at, nil), nil)
-		countSnap("girona", "TMG Girona", gironaFleetLive.Load() != nil, gironaAllVehicles(at, nil), nil)
-		countSnap("lleida", "Moventis Autobusos de Lleida", lleidaFleetLive.Load() != nil, lleidaAllVehicles(at, nil), nil)
-		countSnap("moventis_nap", "Moventis Sarfa / Costa / TCC / Sarbus", movNapFleetLive.Load() != nil, movNapAllVehicles(at, nil), nil)
-		countSnap("reus", "Reus Transport", reusFleetLive.Load() != nil, reusAllVehicles(at, nil), nil)
+		countSnap("girona", "TMG Girona", gironaEnabled(), gironaAllVehicles(at, nil), nil)
+		countSnap("lleida", "Moventis Autobusos de Lleida", lleidaEnabled(), lleidaAllVehicles(at, nil), nil)
+		countSnap("moventis_nap", "Moventis Sarfa / Costa / TCC / Sarbus / Vallès", movNapEnabled(), movNapAllVehicles(at, nil), nil)
+		countSnap("reus", "Reus Transport", reusEnabled(), reusAllVehicles(at, nil), nil)
 		return O("timestamp", float64(at.UnixMilli()), "gtfsRtAndRail", tr.Get("operators"), "busPollers", busFeeds)
 	}(now)
 	if !bytes.Equal(toJSON(gotMCP), toJSON(legacyMCP)) {
@@ -660,5 +660,97 @@ func BenchmarkFeedsOverfetch_HMoventisIncludeVehiclesFalse_LegacyRef(b *testing.
 			}
 		}
 		_ = count
+	}
+}
+
+func TestMCPCataloniaFeedsStatusStartupEnablementAndLabels(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+
+	prevRT := rtLivePollers.Load()
+	prevMov := movLive.Load()
+	prevAmb := ambVehLive.Load()
+	prevSag := sagalesLive.Load()
+	prevGir := gironaFleetLive.Load()
+	prevLle := lleidaFleetLive.Load()
+	prevNap := movNapFleetLive.Load()
+	prevReus := reusFleetLive.Load()
+	t.Cleanup(func() {
+		rtLivePollers.Store(prevRT)
+		movLive.Store(prevMov)
+		ambVehLive.Store(prevAmb)
+		sagalesLive.Store(prevSag)
+		gironaFleetLive.Store(prevGir)
+		lleidaFleetLive.Store(prevLle)
+		movNapFleetLive.Store(prevNap)
+		reusFleetLive.Store(prevReus)
+	})
+
+	// Simulate startup before any bus poller has stored its first snapshot.
+	rtLivePollers.Store(nil)
+	movLive.Store(nil)
+	ambVehLive.Store(nil)
+	sagalesLive.Store(nil)
+	gironaFleetLive.Store(nil)
+	lleidaFleetLive.Store(nil)
+	movNapFleetLive.Store(nil)
+	reusFleetLive.Store(nil)
+
+	s := &Server{}
+	busByID := func() map[string]*Obj {
+		res := s.mcpBuildCataloniaFeedsStatusAt(now)
+		out := map[string]*Obj{}
+		for _, raw := range res.Arr("busPollers") {
+			o := raw.(*Obj)
+			out[o.Str("id")] = o
+		}
+		return out
+	}
+
+	// 1. All env flags off -> enabled=false, moventis_nap label includes Vallès.
+	t.Setenv("ARRIBO_GIRONA", "0")
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "0")
+	t.Setenv("ARRIBO_MOVENTIS_VALLES", "0")
+	t.Setenv("ARRIBO_REUS", "0")
+	off := busByID()
+	for _, id := range []string{"girona", "lleida", "moventis_nap", "reus"} {
+		e := off[id]
+		if e == nil {
+			t.Fatalf("missing busPoller entry %q", id)
+		}
+		if e.Get("enabled") != false {
+			t.Errorf("flags off: %s enabled = %v, want false", id, e.Get("enabled"))
+		}
+		if e.Num("totalVehicles") != 0 {
+			t.Errorf("flags off: %s totalVehicles = %v, want 0", id, e.Num("totalVehicles"))
+		}
+	}
+	if got := off["moventis_nap"].Str("name"); got != "Moventis Sarfa / Costa / TCC / Sarbus / Vallès" {
+		t.Fatalf("moventis_nap name = %q, want %q", got, "Moventis Sarfa / Costa / TCC / Sarbus / Vallès")
+	}
+
+	// 2. All env flags on with nil *FleetLive pointers (startup window) -> enabled=true with 0 vehicles.
+	t.Setenv("ARRIBO_GIRONA", "1")
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+	t.Setenv("ARRIBO_REUS", "1")
+	on := busByID()
+	for _, id := range []string{"girona", "lleida", "moventis_nap", "reus"} {
+		e := on[id]
+		if e.Get("enabled") != true {
+			t.Errorf("startup flags on: %s enabled = %v, want true", id, e.Get("enabled"))
+		}
+		if e.Num("totalVehicles") != 0 || e.Num("liveGps") != 0 || e.Num("estimated") != 0 {
+			t.Errorf("startup flags on: %s counts = %s, want all 0", id, toJSON(e))
+		}
+	}
+
+	// 3. ARRIBO_MOVENTIS_VALLES=1 alone enables moventis_nap while leaving lleida disabled.
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "0")
+	t.Setenv("ARRIBO_MOVENTIS_VALLES", "1")
+	vallesOnly := busByID()
+	if vallesOnly["moventis_nap"].Get("enabled") != true {
+		t.Errorf("valles-only: moventis_nap enabled = %v, want true", vallesOnly["moventis_nap"].Get("enabled"))
+	}
+	if vallesOnly["lleida"].Get("enabled") != false {
+		t.Errorf("valles-only: lleida enabled = %v, want false", vallesOnly["lleida"].Get("enabled"))
 	}
 }

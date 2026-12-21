@@ -850,7 +850,7 @@ func lleidaPickHubStops(op *rtCatalogOp) []lleidaHubStop {
 }
 
 func startLleidaPoller() (stop func()) {
-	if os.Getenv("ARRIBO_MOVENTIS_ALL") != "1" {
+	if !lleidaEnabled() {
 		return func() {}
 	}
 	ctx, cancel := context.WithCancel(context.Background())

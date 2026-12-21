@@ -96,6 +96,8 @@ type ambVehPoller struct {
 
 var ambVehLive atomic.Pointer[ambVehPoller]
 
+func ambVehiclesActive() bool { return ambVehLive.Load() != nil }
+
 var ambVehHTTP = &http.Client{
 	Timeout:       20 * time.Second,
 	Transport:     newTransport(nil),

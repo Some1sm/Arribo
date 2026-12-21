@@ -220,7 +220,7 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		source = "sagales_gps_unofficial"
 	case ambAgencyID:
 		// AMB Bus Metropolità: live GPS from AMB's vehicles feed.
-		if ambBuses, ambStale := ambLineBuses(info.ID, code, direction, now); len(ambBuses) > 0 || ambVehLive.Load() != nil {
+		if ambBuses, ambStale := ambLineBuses(info.ID, code, direction, now); len(ambBuses) > 0 || ambVehiclesActive() {
 			buses, stale = ambBuses, ambStale
 			source = "amb_gps_unofficial"
 		}
@@ -343,7 +343,7 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 			"stopsFrom", "longest_trip",
 			"staleAfterSec", trainStaleAfter(info.ID),
 			"staleTrains", float64(stale),
-			"liveFeed", feeds != nil && source != "timetable",
+			"liveFeed", feeds != nil && isLivePositionSource(source),
 			"profileAvailable", prof != nil,
 		),
 	)

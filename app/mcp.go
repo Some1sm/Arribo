@@ -722,12 +722,12 @@ func (s *Server) mcpBuildCataloniaFeedsStatusAt(now time.Time) *Obj {
 		}
 	}
 	addBusFeed("moventis_mataro", "Moventis Mataró & Maresme", movP != nil, movCounts, movExtra)
-	addBusFeed("amb_vehicles", "AMB Bus GPS (app API)", ambVehLive.Load() != nil, ambCatalogVehicleCounts(now, nil), nil)
+	addBusFeed("amb_vehicles", "AMB Bus GPS (app API)", ambVehiclesActive(), ambCatalogVehicleCounts(now, nil), nil)
 	addBusFeed("sagales", "Sagalés Live GPS", sagalesLive.Load() != nil, sagalesVehicleCounts(now, nil), nil)
-	addBusFeed("girona", "TMG Girona", gironaFleetLive.Load() != nil, gironaVehicleCounts(now, nil), nil)
-	addBusFeed("lleida", "Moventis Autobusos de Lleida", lleidaFleetLive.Load() != nil, lleidaVehicleCounts(now, nil), nil)
-	addBusFeed("moventis_nap", "Moventis Sarfa / Costa / TCC / Sarbus", movNapFleetLive.Load() != nil, movNapVehicleCounts(now, nil), nil)
-	addBusFeed("reus", "Reus Transport", reusFleetLive.Load() != nil, reusVehicleCounts(now, nil), nil)
+	addBusFeed("girona", "TMG Girona", gironaEnabled(), gironaVehicleCounts(now, nil), nil)
+	addBusFeed("lleida", "Moventis Autobusos de Lleida", lleidaEnabled(), lleidaVehicleCounts(now, nil), nil)
+	addBusFeed("moventis_nap", "Moventis Sarfa / Costa / TCC / Sarbus / Vallès", movNapEnabled(), movNapVehicleCounts(now, nil), nil)
+	addBusFeed("reus", "Reus Transport", reusEnabled(), reusVehicleCounts(now, nil), nil)
 
 	return O(
 		"timestamp", float64(now.UnixMilli()),

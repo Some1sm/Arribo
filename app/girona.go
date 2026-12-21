@@ -1860,7 +1860,7 @@ func (b *gironaPollerBackoff) pickNext(targets []gironaPollTarget, cursor *int, 
 }
 
 func startGironaPoller() (stop func()) {
-	if os.Getenv("ARRIBO_GIRONA") != "1" {
+	if !gironaEnabled() {
 		return func() {}
 	}
 	// Load any cached app_index.php catalog from disk immediately so handlers

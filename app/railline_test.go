@@ -2049,3 +2049,100 @@ func TestRailLineDetailsGencatAndAmbAttribution(t *testing.T) {
 		t.Fatalf("amb empty-vehicles activeBuses = %d, want 0", len(resAmbEmpty.Arr("activeBuses")))
 	}
 }
+
+func TestRailLineDetailsAMBToggleAndTimetableLiveFeed(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	prevAmb := ambVehLive.Load()
+	t.Cleanup(func() { ambVehLive.Store(prevAmb) })
+
+	dummyFeeds := []trainFeed{{info: operatorInfo{ID: "fgc", Mode: "rail"}}}
+
+	mkOp := func(agencyID, code string, onDemand bool) *rtCatalogOp {
+		return &rtCatalogOp{
+			AgencyID: agencyID,
+			Mode:     "bus",
+			Lines:    []rtRoute{{Code: code, DisplayCode: code, Name: "Test " + code}},
+			Profiles: map[string]*rtLineProfile{
+				code: {
+					Code:              code,
+					IsOnDemandService: onDemand,
+					Directions: []rtLineDirection{{
+						DirectionID: 0,
+						Headsign:    "Dest",
+						Stops: []rtLineStop{
+							{ID: "S1", Name: "Start", Lat: 41.38, Lon: 2.17},
+							{ID: "S2", Name: "End", Lat: 41.39, Lon: 2.18},
+						},
+						Geometry: [][2]float64{{41.38, 2.17}, {41.39, 2.18}},
+					}},
+				},
+			},
+		}
+	}
+
+	// 1. AMB with ambVehLive == nil -> source="amb_predictions", positionsEstimated=false, liveFeed=false.
+	ambVehLive.Store(nil)
+	ambOp := mkOp(ambAgencyID, "H10", false)
+	resAmbOff := railLineDetails(ambOperator, ambOp, "H10", "0", dummyFeeds, now)
+	rdAmbOff := resAmbOff.ObjAt("railData")
+	if got := rdAmbOff.Str("source"); got != "amb_predictions" {
+		t.Fatalf("AMB off source = %q, want amb_predictions", got)
+	}
+	if rdAmbOff.Get("positionsEstimated") != false {
+		t.Fatalf("AMB off positionsEstimated = %v, want false", rdAmbOff.Get("positionsEstimated"))
+	}
+	if rdAmbOff.Get("liveFeed") != false {
+		t.Fatalf("AMB off liveFeed = %v, want false", rdAmbOff.Get("liveFeed"))
+	}
+
+	// 2. AMB with ambVehLive != nil (even with zero vehicles) -> source="amb_gps_unofficial", positionsEstimated=false, liveFeed=true.
+	ambVehLive.Store(&ambVehPoller{})
+	resAmbOn := railLineDetails(ambOperator, ambOp, "H10", "0", dummyFeeds, now)
+	rdAmbOn := resAmbOn.ObjAt("railData")
+	if got := rdAmbOn.Str("source"); got != "amb_gps_unofficial" {
+		t.Fatalf("AMB on source = %q, want amb_gps_unofficial", got)
+	}
+	if rdAmbOn.Get("positionsEstimated") != false {
+		t.Fatalf("AMB on positionsEstimated = %v, want false", rdAmbOn.Get("positionsEstimated"))
+	}
+	if rdAmbOn.Get("liveFeed") != true {
+		t.Fatalf("AMB on liveFeed = %v, want true", rdAmbOn.Get("liveFeed"))
+	}
+
+	// 3. Timetable-only bus operators -> source="gtfs_schedule", positionsEstimated=false, liveFeed=false.
+	timetableOps := []operatorInfo{
+		emtTarragonaOperator,
+		tusSabadellOperator,
+		tmesaTerrassaOperator,
+		rubibusOperator,
+		atmUrbanOperator,
+	}
+	for _, info := range timetableOps {
+		op := mkOp(info.ID, "L1", false)
+		res := railLineDetails(info, op, "L1", "0", dummyFeeds, now)
+		rd := res.ObjAt("railData")
+		if got := rd.Str("source"); got != "gtfs_schedule" {
+			t.Errorf("%s source = %q, want gtfs_schedule", info.ID, got)
+		}
+		if rd.Get("positionsEstimated") != false {
+			t.Errorf("%s positionsEstimated = %v, want false", info.ID, rd.Get("positionsEstimated"))
+		}
+		if rd.Get("liveFeed") != false {
+			t.Errorf("%s liveFeed = %v, want false", info.ID, rd.Get("liveFeed"))
+		}
+	}
+
+	// 4. Non-live moventis_sarbus route (e.g. on-demand TAD) -> source="gtfs_schedule", positionsEstimated=false, liveFeed=false.
+	sarbusOp := mkOp(movSarbusAgencyID, "TAD1", true)
+	resSarbus := railLineDetails(movSarbusOperator, sarbusOp, "TAD1", "0", dummyFeeds, now)
+	rdSarbus := resSarbus.ObjAt("railData")
+	if got := rdSarbus.Str("source"); got != "gtfs_schedule" {
+		t.Fatalf("non-live moventis_sarbus source = %q, want gtfs_schedule", got)
+	}
+	if rdSarbus.Get("positionsEstimated") != false {
+		t.Fatalf("non-live moventis_sarbus positionsEstimated = %v, want false", rdSarbus.Get("positionsEstimated"))
+	}
+	if rdSarbus.Get("liveFeed") != false {
+		t.Fatalf("non-live moventis_sarbus liveFeed = %v, want false", rdSarbus.Get("liveFeed"))
+	}
+}
