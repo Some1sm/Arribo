@@ -7,7 +7,7 @@ package main
 //   - Urbans de Catalunya (atm_urban): 26 municipal urban networks via ATM/T-mobilitat CGIM (NAP 2059):
 //       Barcelona: Vilafranca del Penedès (VFP_), Martorell (SSL_), Cubelles (CUB_), Abrera (ABR_),
 //                  Tordera (TRD_), Piera (PIE_), Súria (SUR_), Fogars de la Selva (FOG_)
-//       Girona:    Figueres (FIG_), Olot (OLO_, TEI_530..TEI_532), Banyoles (TEI_1648), Roses (ROS_),
+//       Girona:    Figueres (FIG_), Olot (OLO_, TEI_529..TEI_532), Banyoles (TEI_1648), Roses (ROS_),
 //                  Castelló d'Empúries/Empuriabrava (EMP_), Puigcerdà (PUI_), Maçanet de la Selva (MAC_)
 //       Tarragona: Tortosa (TTS_), Calafell (CAL_), Valls (VAL_), Amposta (AMP_),
 //                  Torredembarra (TOR_), Cunit (CUN_), Mont-roig del Camp (MON_),
@@ -36,7 +36,7 @@ const (
 
 	tusSabadellFilter = "agency:TUS_"
 	rubibusFilter     = "agency:RUB_"
-	atmUrbanFilter    = "agency:VFP_,CUB_,SSL_,ABR_,FIG_,OLO_,ROS_,EMP_,PUI_,TTS_,CAL_,VAL_,AMP_,TRD_,TOR_,CUN_,MON_,PIE_,VHI_,MAC_,SUR_,FOG_,BIS_,MOR_;route:TEI_1648,TEI_530,TEI_531,TEI_532,ALS_3229,ALS_3703"
+	atmUrbanFilter    = "agency:VFP_,CUB_,SSL_,ABR_,FIG_,OLO_,ROS_,EMP_,PUI_,TTS_,CAL_,VAL_,AMP_,TRD_,TOR_,CUN_,MON_,PIE_,VHI_,MAC_,SUR_,FOG_,BIS_,MOR_;route:TEI_1648,TEI_529,TEI_530,TEI_531,TEI_532,ALS_3229,ALS_3703"
 )
 
 var (
@@ -158,6 +158,7 @@ type atmUrbanCityMeta struct {
 // (Banyoles vs. Olot weekdays).
 var atmUrbanRouteOverride = map[string]atmUrbanCityMeta{
 	"TEI_1648": {"BAN", "Banyoles"},
+	"TEI_529":  {"OLO", "Olot"},
 	"TEI_530":  {"OLO", "Olot"},
 	"TEI_531":  {"OLO", "Olot"},
 	"TEI_532":  {"OLO", "Olot"},
