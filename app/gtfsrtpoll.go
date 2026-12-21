@@ -602,37 +602,26 @@ func (p *rtPoller) syncTimetable(ctx context.Context) {
 	}
 	p.tt, p.ttMod = tt, fi.ModTime()
 	if routes, err := tt.catalogRoutes(ctx); err == nil {
-		op := &rtCatalogOp{AgencyID: p.src.AgencyID, Mode: p.src.Mode, Lines: routes}
-		// Line profiles (stations and geometry per direction) for the line
-		// view; a failure leaves the catalog without them, not without lines.
-		if profiles, err := tt.lineProfiles(ctx); err == nil {
-			op.Profiles = map[string]*rtLineProfile{}
-			for i := range profiles {
-				op.Profiles[profiles[i].Code] = &profiles[i]
-			}
+		if len(routes) == 0 && hasNonEmptyRtCatalog(p.src.AgencyID) {
+			log.Printf("[GTFS-RT] %s: timetable has 0 routes; preserving existing catalog", p.src.AgencyID)
 		} else {
-			log.Printf("[GTFS-RT] %s: line profiles not read: %v", p.src.AgencyID, err)
-		}
-		if p.src.AgencyID == movLleidaAgencyID {
-			op = mergeLleidaInterurbanCatalog(op)
-		}
-		if p.src.AgencyID == movSarbusAgencyID {
-			op = normalizeMovSarbusCatalog(op)
-		}
-		rtCatalog.Store(p.src.AgencyID, op)
-		if p.src.AgencyID == movSarbusAgencyID {
-			// NAP 1581 now owns Sarbus: shrink moventis_valles to the lines it
-			// does not publish (Cerdanyola CV1-CV5), or drop it if none loaded.
-			if st := movLleidaInterurbanStatic.Load(); st != nil {
-				publishMovVallesAndLleidaStatic(st)
+			op := &rtCatalogOp{AgencyID: p.src.AgencyID, Mode: p.src.Mode, Lines: routes}
+			if profiles, err := tt.lineProfiles(ctx); err == nil {
+				op.Profiles = map[string]*rtLineProfile{}
+				for i := range profiles {
+					op.Profiles[profiles[i].Code] = &profiles[i]
+				}
 			} else {
-				rtCatalog.Delete(movVallesAgencyID)
+				log.Printf("[GTFS-RT] %s: line profiles not read: %v", p.src.AgencyID, err)
 			}
-		}
-		if p.src.AgencyID == gencatBusAgencyID {
-			if st := movLleidaInterurbanStatic.Load(); st != nil {
-				publishMovVallesAndLleidaStatic(st)
+			if p.src.AgencyID == movLleidaAgencyID {
+				op = mergeLleidaInterurbanCatalog(op)
 			}
+			if p.src.AgencyID == movSarbusAgencyID {
+				op = normalizeMovSarbusCatalog(op)
+			}
+			rtCatalog.Store(p.src.AgencyID, op)
+			syncSecondaryRtCatalogs(p.src.AgencyID)
 		}
 	} else {
 		log.Printf("[GTFS-RT] %s: timetable lines not read: %v", p.src.AgencyID, err)

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -2745,13 +2746,32 @@ func TestCachedGencatScheduleIndexEviction(t *testing.T) {
 		t.Fatal("cachedGencatScheduleIndex(nil) != nil")
 	}
 	prev, had := rtCatalog.Load(gencatBusAgencyID)
+	gencatSchedIdxMu.Lock()
+	prevCache := gencatSchedIdxCache
+	gencatSchedIdxCache = map[*rtCatalogOp]*gencatScheduleIndex{}
+	gencatSchedIdxMu.Unlock()
 	t.Cleanup(func() {
 		if had {
 			rtCatalog.Store(gencatBusAgencyID, prev)
 		} else {
 			rtCatalog.Delete(gencatBusAgencyID)
 		}
+		gencatSchedIdxMu.Lock()
+		gencatSchedIdxCache = prevCache
+		gencatSchedIdxMu.Unlock()
 	})
+
+	// Empty catalog returns nil and must not be cached.
+	emptyOp := &rtCatalogOp{AgencyID: gencatBusAgencyID}
+	if cachedGencatScheduleIndex(emptyOp) != nil {
+		t.Fatal("expected nil index for empty catalog")
+	}
+	gencatSchedIdxMu.RLock()
+	emptyLen := len(gencatSchedIdxCache)
+	gencatSchedIdxMu.RUnlock()
+	if emptyLen != 0 {
+		t.Fatalf("expected nil index build not to cache emptyOp, got cacheLen=%d", emptyLen)
+	}
 
 	liveOp := &rtCatalogOp{
 		AgencyID: gencatBusAgencyID,
@@ -2766,6 +2786,31 @@ func TestCachedGencatScheduleIndexEviction(t *testing.T) {
 	if idx1 == nil || idx1 != idx2 {
 		t.Fatal("expected cachedGencatScheduleIndex cache hit for same *rtCatalogOp")
 	}
+
+	// Rotating gencat_bus in rtCatalog must immediately evict liveOp on the next miss.
+	liveOp2 := &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Lines:    []rtRoute{{Code: "L1818", DisplayCode: "551 553"}},
+		Profiles: map[string]*rtLineProfile{
+			"L1818": mkTestStopProfile("L1818", [2]float64{41.5381, 2.4447}, [2]float64{41.5550, 2.4010}),
+		},
+	}
+	rtCatalog.Store(gencatBusAgencyID, liveOp2)
+	if cachedGencatScheduleIndex(liveOp2) == nil {
+		t.Fatal("expected non-nil index for rotated liveOp2")
+	}
+	gencatSchedIdxMu.RLock()
+	_, live1StillCached := gencatSchedIdxCache[liveOp]
+	_, live2Cached := gencatSchedIdxCache[liveOp2]
+	rotLen := len(gencatSchedIdxCache)
+	gencatSchedIdxMu.RUnlock()
+	if live1StillCached {
+		t.Fatal("expected superseded liveOp to be immediately evicted on rotation")
+	}
+	if !live2Cached || rotLen != 1 {
+		t.Fatalf("expected only liveOp2 in cache after rotation, got live2Cached=%v len=%d", live2Cached, rotLen)
+	}
+
 	for i := 0; i < 40; i++ {
 		staleOp := &rtCatalogOp{
 			AgencyID: gencatBusAgencyID,
@@ -2777,14 +2822,53 @@ func TestCachedGencatScheduleIndexEviction(t *testing.T) {
 		_ = cachedGencatScheduleIndex(staleOp)
 	}
 	gencatSchedIdxMu.RLock()
-	_, liveSurvived := gencatSchedIdxCache[liveOp]
+	_, liveSurvived := gencatSchedIdxCache[liveOp2]
 	cacheLen := len(gencatSchedIdxCache)
 	gencatSchedIdxMu.RUnlock()
 	if !liveSurvived {
 		t.Fatal("expected live rtCatalog op to survive cachedGencatScheduleIndex eviction")
 	}
-	if cacheLen > 34 {
-		t.Fatalf("expected stale entries to be evicted, got cacheLen=%d", cacheLen)
+	if cacheLen > 2 {
+		t.Fatalf("expected stale entries to be evicted immediately, got cacheLen=%d", cacheLen)
+	}
+
+	// Concurrent misses for the same cold *rtCatalogOp must converge on one canonical pointer.
+	concOp := &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Lines:    []rtRoute{{Code: "L2000", DisplayCode: "E1"}},
+		Profiles: map[string]*rtLineProfile{
+			"L2000": mkTestStopProfile("L2000", [2]float64{41.430, 2.183}, [2]float64{41.546, 2.108}),
+		},
+	}
+	rtCatalog.Store(gencatBusAgencyID, concOp)
+	const workers = 16
+	start := make(chan struct{})
+	results := make([]*gencatScheduleIndex, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func(slot int) {
+			defer wg.Done()
+			<-start
+			results[slot] = cachedGencatScheduleIndex(concOp)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	if results[0] == nil {
+		t.Fatal("expected non-nil index from concurrent cachedGencatScheduleIndex")
+	}
+	for i := 1; i < workers; i++ {
+		if results[i] != results[0] {
+			t.Fatalf("concurrent miss worker %d got distinct index pointer %p != %p", i, results[i], results[0])
+		}
+	}
+	gencatSchedIdxMu.RLock()
+	concLen := len(gencatSchedIdxCache)
+	_, concCached := gencatSchedIdxCache[concOp]
+	gencatSchedIdxMu.RUnlock()
+	if !concCached || concLen != 1 {
+		t.Fatalf("expected only concOp in cache after concurrent build, got concCached=%v len=%d", concCached, concLen)
 	}
 }
 
@@ -3496,4 +3580,230 @@ func TestMovSarbusCatalogTADClassificationAndZeroStopOmission(t *testing.T) {
 	if !sawOp {
 		t.Fatalf("expected moventis_sarbus operator in railCatalog")
 	}
+}
+
+func TestRegionalHolidayScopeForCataloniaGTFSSchedules(t *testing.T) {
+	prevData := holidaysData
+	prevSummer := summerWindows
+	holidayCacheM.Lock()
+	holidayCache = map[int]map[string]bool{}
+	regionalHolidayCache = map[int]map[string]bool{}
+	holidayCacheM.Unlock()
+
+	loadHolidays("../src/data/holidays.json")
+	t.Cleanup(func() {
+		holidaysData = prevData
+		summerWindows = prevSummer
+		holidayCacheM.Lock()
+		holidayCache = map[int]map[string]bool{}
+		regionalHolidayCache = map[int]map[string]bool{}
+		holidayCacheM.Unlock()
+	})
+
+	firaMataro := time.Date(2027, time.May, 17, 12, 0, 0, 0, madrid)    // Monday, Mataró local holiday
+	lesSantes := time.Date(2027, time.July, 27, 12, 0, 0, 0, madrid)    // Tuesday, Mataró local holiday
+	diada := time.Date(2027, time.September, 11, 12, 0, 0, 0, madrid)   // Saturday, Catalonia regional holiday
+	nadal := time.Date(2027, time.December, 25, 12, 0, 0, 0, madrid)    // Saturday, Catalonia regional holiday
+	santJoan := time.Date(2027, time.June, 24, 12, 0, 0, 0, madrid)     // Thursday, Catalonia regional holiday
+	totsSants := time.Date(2027, time.November, 1, 12, 0, 0, 0, madrid) // Monday, Catalonia regional holiday
+
+	t.Run("day_type_mataro_vs_regional", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			day  time.Time
+		}{
+			{"Fira a Mataró (2027-05-17)", firaMataro},
+			{"Les Santes (2027-07-27)", lesSantes},
+		} {
+			if got := todayScheduleDayType(tc.day); got != "sunday" {
+				t.Errorf("%s: todayScheduleDayType = %q, want \"sunday\"", tc.name, got)
+			}
+			if got := resolveDayType(tc.day.UnixMilli()).DayType; got != "sunday" {
+				t.Errorf("%s: resolveDayType.DayType = %q, want \"sunday\"", tc.name, got)
+			}
+			if got := todayRegionalScheduleDayType(tc.day); got != "weekday" {
+				t.Errorf("%s: todayRegionalScheduleDayType = %q, want \"weekday\"", tc.name, got)
+			}
+		}
+
+		for _, tc := range []struct {
+			name string
+			day  time.Time
+		}{
+			{"Diada (2027-09-11)", diada},
+			{"Nadal (2027-12-25)", nadal},
+			{"Sant Joan (2027-06-24)", santJoan},
+			{"Tots Sants (2027-11-01)", totsSants},
+		} {
+			if got := todayScheduleDayType(tc.day); got != "sunday" {
+				t.Errorf("%s: todayScheduleDayType = %q, want \"sunday\"", tc.name, got)
+			}
+			if got := resolveDayType(tc.day.UnixMilli()).DayType; got != "sunday" {
+				t.Errorf("%s: resolveDayType.DayType = %q, want \"sunday\"", tc.name, got)
+			}
+			if got := todayRegionalScheduleDayType(tc.day); got != "sunday" {
+				t.Errorf("%s: todayRegionalScheduleDayType = %q, want \"sunday\"", tc.name, got)
+			}
+		}
+	})
+
+	t.Run("weekday_probe_dates_keep_mataro_local_and_skip_regional", func(t *testing.T) {
+		candsFira := candidateWeekdayDates(firaMataro)
+		if len(candsFira) == 0 || candsFira[0].Format("20060102") != "20270517" {
+			t.Fatalf("candidateWeekdayDates(2027-05-17) first = %v, want 20270517", candsFira)
+		}
+		candsSantes := candidateWeekdayDates(lesSantes)
+		if len(candsSantes) == 0 || candsSantes[0].Format("20060102") != "20270727" {
+			t.Fatalf("candidateWeekdayDates(2027-07-27) first = %v, want 20270727", candsSantes)
+		}
+		candsTotsSants := candidateWeekdayDates(totsSants)
+		for _, d := range candsTotsSants {
+			if d.Format("20060102") == "20271101" {
+				t.Fatalf("candidateWeekdayDates(2027-11-01) included regional holiday 20271101: %v", candsTotsSants)
+			}
+		}
+
+		// resolveWeekdayProbeDates shifts out-of-window weekdays back by weeks:
+		// Mataró local holidays must be accepted; Catalonia regional holidays must be skipped.
+		monAfterFira := time.Date(2027, time.May, 24, 12, 0, 0, 0, madrid)
+		shiftedFira := resolveWeekdayProbeDates(monAfterFira, true, "20270521")
+		if len(shiftedFira) == 0 || shiftedFira[0].Format("20060102") != "20270517" {
+			t.Fatalf("resolveWeekdayProbeDates(2027-05-24, end=20270521) first = %v, want 20270517", shiftedFira)
+		}
+		tueAfterSantes := time.Date(2027, time.August, 3, 12, 0, 0, 0, madrid)
+		shiftedSantes := resolveWeekdayProbeDates(tueAfterSantes, true, "20270730")
+		if len(shiftedSantes) == 0 || shiftedSantes[0].Format("20060102") != "20270727" {
+			t.Fatalf("resolveWeekdayProbeDates(2027-08-03, end=20270730) first = %v, want 20270727", shiftedSantes)
+		}
+		monAfterTotsSants := time.Date(2027, time.November, 8, 12, 0, 0, 0, madrid)
+		shiftedTotsSants := resolveWeekdayProbeDates(monAfterTotsSants, true, "20271105")
+		if len(shiftedTotsSants) == 0 || shiftedTotsSants[0].Format("20060102") != "20271025" {
+			t.Fatalf("resolveWeekdayProbeDates(2027-11-08, end=20271105) first = %v, want 20271025 (skipping regional holiday 20271101)", shiftedTotsSants)
+		}
+	})
+
+	t.Run("calendar_date_fallbacks_keep_mataro_local_and_skip_regional", func(t *testing.T) {
+		feed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+				"A1,Regional Op,http://example.com,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+				"R1,A1,R1,Line R1,2\n",
+			"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				"ST1,Origin,41.50,2.10,0,\n" +
+				"ST2,End,41.51,2.11,0,\n",
+			"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+				"R1,SVC_ALL,T1,End,0\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"T1,08:00:00,08:00:00,ST1,1\n" +
+				"T1,08:15:00,08:15:00,ST2,2\n",
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				"SVC_ALL,0,0,0,0,0,0,0,20270101,20271231\n",
+			"calendar_dates.txt": "service_id,date,exception_type\n" +
+				"SVC_ALL,20270517,1\n" + // Monday, Fira a Mataró (local)
+				"SVC_ALL,20270524,1\n" + // Monday, regular
+				"SVC_ALL,20270727,1\n" + // Tuesday, Les Santes (local)
+				"SVC_ALL,20270803,1\n" + // Tuesday, regular
+				"SVC_ALL,20271101,1\n" + // Monday, Tots Sants (regional)
+				"SVC_ALL,20271108,1\n", // Monday, regular
+		}
+		tt, _ := importTestTimetable(t, "test_regional_holiday_scope", feed)
+		ctx := context.Background()
+
+		// 1. findNearestMatchingCalendarDateOpts
+		if got, past := tt.findNearestMatchingCalendarDateOpts(ctx, "R1", "ST1", 0, firaMataro, true, true); got != "20270517" || past {
+			t.Errorf("findNearestMatchingCalendarDateOpts(2027-05-17) = (%q, %v), want (\"20270517\", false)", got, past)
+		}
+		if got, past := tt.findNearestMatchingCalendarDateOpts(ctx, "R1", "ST1", 0, lesSantes, true, true); got != "20270727" || past {
+			t.Errorf("findNearestMatchingCalendarDateOpts(2027-07-27) = (%q, %v), want (\"20270727\", false)", got, past)
+		}
+		if got, past := tt.findNearestMatchingCalendarDateOpts(ctx, "R1", "ST1", 0, totsSants, true, true); got != "20271108" || past {
+			t.Errorf("findNearestMatchingCalendarDateOpts(2027-11-01) = (%q, %v), want (\"20271108\", false)", got, past)
+		}
+
+		// 2. stopScheduleBatch.findNearestDateOpts
+		batch, err := tt.loadStopScheduleBatch(ctx, "R1", "ST1", 0)
+		if err != nil {
+			t.Fatalf("loadStopScheduleBatch: %v", err)
+		}
+		if got, past := batch.findNearestDateOpts("20270517", time.Monday, true, true); got != "20270517" || past {
+			t.Errorf("batch.findNearestDateOpts(20270517) = (%q, %v), want (\"20270517\", false)", got, past)
+		}
+		if got, past := batch.findNearestDateOpts("20270727", time.Tuesday, true, true); got != "20270727" || past {
+			t.Errorf("batch.findNearestDateOpts(20270727) = (%q, %v), want (\"20270727\", false)", got, past)
+		}
+		if got, past := batch.findNearestDateOpts("20271101", time.Monday, true, true); got != "20271108" || past {
+			t.Errorf("batch.findNearestDateOpts(20271101) = (%q, %v), want (\"20271108\", false)", got, past)
+		}
+
+		// 3. nearestMatchingCalendarDates (used by app/railplan.go)
+		calDates := tt.activeCalendarDates(ctx)
+		if got := nearestMatchingCalendarDates(calDates, time.Date(2027, time.May, 10, 12, 0, 0, 0, madrid), true, false, 1); !slices.Equal(got, []string{"20270517"}) {
+			t.Errorf("nearestMatchingCalendarDates(2027-05-10) = %v, want [20270517]", got)
+		}
+		if got := nearestMatchingCalendarDates(calDates, time.Date(2027, time.July, 20, 12, 0, 0, 0, madrid), true, false, 1); !slices.Equal(got, []string{"20270727"}) {
+			t.Errorf("nearestMatchingCalendarDates(2027-07-20) = %v, want [20270727]", got)
+		}
+		if got := nearestMatchingCalendarDates(calDates, time.Date(2027, time.October, 25, 12, 0, 0, 0, madrid), true, false, 1); !slices.Equal(got, []string{"20271108"}) {
+			t.Errorf("nearestMatchingCalendarDates(2027-10-25) = %v, want [20271108] (skipping regional holiday 20271101)", got)
+		}
+	})
+
+	t.Run("raildepartures_mode3_treats_mataro_local_holidays_as_weekdays", func(t *testing.T) {
+		// Expired calendar_dates-only feed with:
+		// - Regular Monday 20270322 (T_WD_MON) and regional holiday Monday 20270329 (Easter Monday, T_HOL_MON)
+		// - Regular Tuesday 20261201 (T_WD_TUE) and regional holiday Tuesday 20261208 (Immaculada, T_HOL_TUE)
+		// Because the holiday dates are more recent than the regular weekday dates,
+		// Mode 3 picks T_WD_* only when skipHolidays=true (regular weekday) and
+		// picks T_HOL_* only when skipHolidays=false (regional holiday).
+		feed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+				"A1,Regional Op,http://example.com,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+				"R1,A1,R1,Line R1,2\n",
+			"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				"ST1,Origin,41.50,2.10,0,\n" +
+				"ST2,End,41.51,2.11,0,\n",
+			"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+				"R1,SVC_WD_MON,T_WD_MON,WeekdayMon,0\n" +
+				"R1,SVC_HOL_MON,T_HOL_MON,HolidayMon,0\n" +
+				"R1,SVC_WD_TUE,T_WD_TUE,WeekdayTue,0\n" +
+				"R1,SVC_HOL_TUE,T_HOL_TUE,HolidayTue,0\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"T_WD_MON,09:00:00,09:00:00,ST1,1\n" +
+				"T_WD_MON,09:15:00,09:15:00,ST2,2\n" +
+				"T_HOL_MON,09:00:00,09:00:00,ST1,1\n" +
+				"T_HOL_MON,09:15:00,09:15:00,ST2,2\n" +
+				"T_WD_TUE,09:00:00,09:00:00,ST1,1\n" +
+				"T_WD_TUE,09:15:00,09:15:00,ST2,2\n" +
+				"T_HOL_TUE,09:00:00,09:00:00,ST1,1\n" +
+				"T_HOL_TUE,09:15:00,09:15:00,ST2,2\n",
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				"SVC_WD_MON,0,0,0,0,0,0,0,20260101,20270331\n",
+			"calendar_dates.txt": "service_id,date,exception_type\n" +
+				"SVC_WD_MON,20270322,1\n" +
+				"SVC_HOL_MON,20270329,1\n" +
+				"SVC_WD_TUE,20261201,1\n" +
+				"SVC_HOL_TUE,20261208,1\n",
+		}
+		tt, _ := importTestTimetable(t, "test_mode3_regional_holiday", feed)
+		ctx := context.Background()
+
+		// Fira a Mataró (2027-05-17, Monday): non-Mataró Mode 3 must skip regional holiday 20270329 and use weekday 20270322.
+		depsFira, expired, err := tt.departuresWithStatus(ctx, "R1", "ST1", 0, time.Date(2027, time.May, 17, 8, 30, 0, 0, madrid))
+		if err != nil || !expired || len(depsFira) != 1 || depsFira[0].TripID != "T_WD_MON" {
+			t.Fatalf("Mode 3 on 2027-05-17 (Fira a Mataró): got deps=%+v expired=%v err=%v, want [T_WD_MON] expired=true", depsFira, expired, err)
+		}
+
+		// Les Santes (2027-07-27, Tuesday): non-Mataró Mode 3 must skip regional holiday 20261208 and use weekday 20261201.
+		depsSantes, expired, err := tt.departuresWithStatus(ctx, "R1", "ST1", 0, time.Date(2027, time.July, 27, 8, 30, 0, 0, madrid))
+		if err != nil || !expired || len(depsSantes) != 1 || depsSantes[0].TripID != "T_WD_TUE" {
+			t.Fatalf("Mode 3 on 2027-07-27 (Les Santes): got deps=%+v expired=%v err=%v, want [T_WD_TUE] expired=true", depsSantes, expired, err)
+		}
+
+		// Tots Sants (2027-11-01, Monday, regional holiday): Mode 3 allows regional holiday match 20270329.
+		depsTotsSants, expired, err := tt.departuresWithStatus(ctx, "R1", "ST1", 0, time.Date(2027, time.November, 1, 8, 30, 0, 0, madrid))
+		if err != nil || !expired || len(depsTotsSants) != 1 || depsTotsSants[0].TripID != "T_HOL_MON" {
+			t.Fatalf("Mode 3 on 2027-11-01 (Tots Sants): got deps=%+v expired=%v err=%v, want [T_HOL_MON] expired=true", depsTotsSants, expired, err)
+		}
+	})
 }

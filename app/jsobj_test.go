@@ -154,40 +154,41 @@ func TestObjNilReceiverAndIndexedDelete(t *testing.T) {
 		t.Fatalf("Spread(nil) mutated base: len=%d", base.Len())
 	}
 
-	// Build an indexed Obj (> objIndexMin = 16) with mixed array-index and string keys.
+	// Build an indexed Obj (> objIndexMin) with mixed array-index and string keys.
 	o := O()
 	o.Set("10", "ten")
 	o.Set("2", "two")
 	o.Set("0", "zero")
-	for i := range 16 {
+	for i := range objIndexMin {
 		o.Set("k"+itoa(i), i)
 	}
+	wantLen := objIndexMin + 3
 	if o.index == nil {
-		t.Fatal("expected Obj with 19 keys to build map index")
+		t.Fatalf("expected Obj with %d keys to build map index", wantLen)
 	}
 	if !o.Has("10") || o.Has("missing") || o.Get("missing") != Undefined {
 		t.Fatal("indexed Has/Get mismatch")
 	}
 	// Updating an existing key in an indexed object keeps length unchanged.
 	o.Set("k0", 99)
-	if o.Len() != 19 || o.Num("k0") != 99 {
+	if o.Len() != wantLen || o.Num("k0") != 99 {
 		t.Fatalf("unexpected len=%d or k0=%v after update", o.Len(), o.Get("k0"))
 	}
 
 	// Verify ECMAScript ordering via Keys() and each().
 	ks := o.Keys()
-	if len(ks) != 19 || ks[0] != "0" || ks[1] != "2" || ks[2] != "10" || ks[3] != "k0" {
+	if len(ks) != wantLen || ks[0] != "0" || ks[1] != "2" || ks[2] != "10" || ks[3] != "k0" {
 		t.Fatalf("unexpected Keys order: %v", ks[:5])
 	}
 	var visited []string
 	o.each(func(k string, _ any) { visited = append(visited, k) })
-	if len(visited) != 19 || visited[0] != "0" || visited[1] != "2" || visited[2] != "10" {
+	if len(visited) != wantLen || visited[0] != "0" || visited[1] != "2" || visited[2] != "10" {
 		t.Fatalf("unexpected each order: %v", visited[:5])
 	}
 
 	// Clone and Spread preserve keys and index.
 	cp := o.Clone()
-	if cp.Len() != 19 || cp.index == nil || cp.Str("10") != "ten" {
+	if cp.Len() != wantLen || cp.index == nil || cp.Str("10") != "ten" {
 		t.Fatalf("Clone mismatch: len=%d index=%v", cp.Len(), cp.index != nil)
 	}
 	merged := O("pre", true).Spread(O("2", "override", "post", false))
@@ -195,19 +196,19 @@ func TestObjNilReceiverAndIndexedDelete(t *testing.T) {
 		t.Fatalf("Spread mismatch: %s", toJSON(merged))
 	}
 
-	// Delete missing key is a no-op; Delete existing keys rebuilds and then drops index at <= 16.
+	// Delete missing key is a no-op; Delete existing keys rebuilds and then drops index at <= objIndexMin.
 	o.Delete("does-not-exist")
-	if o.Len() != 19 {
+	if o.Len() != wantLen {
 		t.Fatalf("Delete missing key changed len to %d", o.Len())
 	}
-	o.Delete("2") // array index while remaining > 16
-	if o.Has("2") || o.Len() != 18 || o.index == nil || o.nIdx != 2 {
+	o.Delete("2") // array index while remaining > objIndexMin
+	if o.Has("2") || o.Len() != wantLen-1 || o.index == nil || o.nIdx != 2 {
 		t.Fatalf("Delete('2') state: has=%v len=%d indexed=%v nIdx=%d", o.Has("2"), o.Len(), o.index != nil, o.nIdx)
 	}
 	o.Delete("k1")
-	o.Delete("k2") // drops to 16 -> index cleared
-	if o.Len() != 16 || o.index != nil {
-		t.Fatalf("expected index to be nil at len=16, got len=%d indexed=%v", o.Len(), o.index != nil)
+	o.Delete("k2") // drops to objIndexMin -> index cleared
+	if o.Len() != objIndexMin || o.index != nil {
+		t.Fatalf("expected index to be nil at len=%d, got len=%d indexed=%v", objIndexMin, o.Len(), o.index != nil)
 	}
 	if o.Str("10") != "ten" || o.Str("0") != "zero" {
 		t.Fatalf("remaining values corrupted after Delete: 0=%q 10=%q", o.Str("0"), o.Str("10"))
@@ -622,19 +623,20 @@ func TestToJSONPoolOwnershipPanicAndOversizeCap(t *testing.T) {
 }
 
 func TestObjDeleteInPlaceAndIndexUpdate(t *testing.T) {
+	total := objIndexMin + 8
 	o := O()
-	for i := 0; i < 24; i++ {
+	for i := 0; i < total; i++ {
 		o.Set("k"+itoa(i), "val-"+itoa(i))
 	}
 	if o.index == nil {
-		t.Fatal("expected Obj with 24 keys to have map index")
+		t.Fatalf("expected Obj with %d keys to have map index", total)
 	}
 	origCap := cap(o.kvs)
 	origIndexPtr := reflect.ValueOf(o.index).Pointer()
 
 	// Delete middle key while remaining > objIndexMin: updates index in place without reallocating map or slice.
 	o.Delete("k5")
-	if o.Has("k5") || o.Len() != 23 {
+	if o.Has("k5") || o.Len() != total-1 {
 		t.Fatalf("Delete('k5') failed: has=%v len=%d", o.Has("k5"), o.Len())
 	}
 	if reflect.ValueOf(o.index).Pointer() != origIndexPtr {
@@ -649,7 +651,7 @@ func TestObjDeleteInPlaceAndIndexUpdate(t *testing.T) {
 		t.Fatalf("vacated tail slot not cleared: %#v", backing[len(o.kvs)])
 	}
 	// All shifted keys must resolve to their exact values and preserve order.
-	for i := 0; i < 24; i++ {
+	for i := 0; i < total; i++ {
 		if i == 5 {
 			continue
 		}
@@ -663,12 +665,12 @@ func TestObjDeleteInPlaceAndIndexUpdate(t *testing.T) {
 	for round := 0; round < 50; round++ {
 		k := "churn-" + itoa(round)
 		o.Set(k, round)
-		if o.Len() != 24 {
-			t.Fatalf("round %d: len=%d, want 24", round, o.Len())
+		if o.Len() != total {
+			t.Fatalf("round %d: len=%d, want %d", round, o.Len(), total)
 		}
 		o.Delete(k)
-		if o.Len() != 23 {
-			t.Fatalf("round %d: len=%d after delete, want 23", round, o.Len())
+		if o.Len() != total-1 {
+			t.Fatalf("round %d: len=%d after delete, want %d", round, o.Len(), total-1)
 		}
 	}
 	if cap(o.kvs) != origCap {
@@ -684,6 +686,44 @@ func TestObjDeleteInPlaceAndIndexUpdate(t *testing.T) {
 	}
 	if o.index != nil {
 		t.Fatalf("expected o.index == nil at len=%d", o.Len())
+	}
+}
+
+func TestObjIndexThresholdForVehicleAndLargeObjects(t *testing.T) {
+	// Vehicle-sized objects (28 keys) must stay unindexed across Set, Clone, and snapshotVehicleForIPC.
+	veh := O("latitude", 41.54, "longitude", 2.44)
+	for i := 0; i < 24; i++ {
+		veh.Set("f"+itoa(i), i)
+	}
+	if veh.Len() != 26 || veh.index != nil {
+		t.Fatalf("26-key vehicle should not build index: len=%d indexed=%v", veh.Len(), veh.index != nil)
+	}
+	snap := snapshotVehicleForIPC(veh)
+	if snap.Len() != 28 || snap.index != nil || !snap.fleetSnapshot {
+		t.Fatalf("28-key vehicle snapshot should stay unindexed: len=%d indexed=%v fleetSnapshot=%v", snap.Len(), snap.index != nil, snap.fleetSnapshot)
+	}
+	if snap.Num("lat") != 41.54 || snap.Num("lon") != 2.44 {
+		t.Fatalf("snapshot lat/lon normalization failed: lat=%v lon=%v", snap.Get("lat"), snap.Get("lon"))
+	}
+	if cloned := snap.Clone(); cloned.Len() != 28 || cloned.index != nil {
+		t.Fatalf("cloned 28-key vehicle should stay unindexed: len=%d indexed=%v", cloned.Len(), cloned.index != nil)
+	}
+
+	// Objects at exactly objIndexMin stay unindexed; objIndexMin+1 allocates o.index.
+	o := O()
+	for i := 0; i < objIndexMin; i++ {
+		o.Set("k"+itoa(i), i)
+	}
+	if o.Len() != objIndexMin || o.index != nil {
+		t.Fatalf("Obj at objIndexMin (%d) should stay unindexed: len=%d indexed=%v", objIndexMin, o.Len(), o.index != nil)
+	}
+	o.Set("overflow", true)
+	if o.Len() != objIndexMin+1 || o.index == nil {
+		t.Fatalf("Obj at objIndexMin+1 (%d) should allocate index: len=%d indexed=%v", objIndexMin+1, o.Len(), o.index != nil)
+	}
+	largeSnap := snapshotVehicleForIPC(o)
+	if largeSnap.index == nil || !largeSnap.fleetSnapshot {
+		t.Fatalf("large snapshot (> objIndexMin) should build index before fleetSnapshot=true: indexed=%v fleetSnapshot=%v", largeSnap.index != nil, largeSnap.fleetSnapshot)
 	}
 }
 

@@ -38,19 +38,36 @@
       }
       this._heatmapVisibleHours = visibleHours;
 
+      const num = v => (v === null || v === undefined || v === '' ? null : Number.isFinite(+v) ? +v : null);
+      const op = this.railOpInScope?.();
+      const opOn = num(op?.onTimeMaxMins);
+      const opSev = num(op?.severeLateMins);
+      const bands = stops.map(s => {
+        const onTime = num(s?.onTimeMaxMins) ?? opOn ?? 3;
+        return { onTime, severe: num(s?.severeLateMins) ?? opSev ?? (onTime > 3 ? 15 : 5) };
+      });
+      const b0 = bands[0];
+      const legendKeys = bands.every(b => b.onTime === b0.onTime && b.severe === b0.severe)
+        ? ['dades.heatLegendLow', 'dades.heatLegendMid', 'dades.heatLegendHigh']
+        : ['dades.heatLegendMixedLow', 'dades.heatLegendMixedMid', 'dades.heatLegendMixedHigh'];
+      const [legendLow, legendMid, legendHigh] = legendKeys.map(k => this.t(k, b0));
+
       const cell = (bucket, stop, stopIdx, h) => {
         const b = bucket || { sampleCount: 0 };
-        const label = b.sampleCount
+        const avg = num(b.avgDelay);
+        const hasVal = Boolean(b.sampleCount) && avg !== null;
+        const { onTime, severe } = bands[stopIdx];
+        const label = hasVal
           ? this.t('dades.heatCellLabel', { avg: b.avgDelay, n: b.sampleCount, max: b.maxDelay, severe: b.severeLatePct })
           : this.t('dades.gpsNoDataShort');
-        const level = !b.sampleCount ? 'empty' : b.avgDelay >= 5 ? 'late' : b.avgDelay >= 3 ? 'moderate' : 'regular';
+        const level = !hasVal ? 'empty' : avg > severe ? 'late' : avg > onTime ? 'moderate' : 'regular';
         const padH = String(h).padStart(2, '0');
         const btn = this.renderCellButton({
           className: 'stop-heat-cell-btn',
           attrs: `data-stop-idx="${stopIdx}" data-hour="${h}"`,
           title: this.t('dades.heatCellTip', { label }),
           ariaLabel: `${stop.stopName} (${stop.lineCode}) ${padH}:00 — ${label}`,
-          content: `<span>${b.sampleCount ? this.esc(b.avgDelay) : '—'}</span>${b.sampleCount > 0 && b.sampleCount < 5 ? '<small aria-hidden="true"> *</small>' : ''}`
+          content: `<span>${hasVal ? this.esc(b.avgDelay) : '—'}</span>${b.sampleCount > 0 && b.sampleCount < 5 ? '<small aria-hidden="true"> *</small>' : ''}`
         });
         return `<td class="stop-heat-cell heat-${level}">${btn}</td>`;
       };
@@ -68,7 +85,7 @@
         : `aria-expanded="false" aria-label="${this.esc(heatColExpandLabel)}" title="${this.esc(heatColExpandLabel)}" aria-controls="${heatTableId}"`;
       return `<section class="stop-hourly-section"><h3>${this.esc(this.t('dades.heatTitle'))}</h3>
         <p>${this.t('dades.heatDesc')}</p>
-        <p class="stop-heat-legend"><span class="heat-regular">${this.esc(this.t('dades.heatLegendLow'))}</span> <span class="heat-moderate">${this.esc(this.t('dades.heatLegendMid'))}</span> <span class="heat-late">${this.esc(this.t('dades.heatLegendHigh'))}</span> <span>${this.esc(this.t('dades.heatLegendEmpty'))}</span></p>
+        <p class="stop-heat-legend"><span class="heat-regular">${this.esc(legendLow)}</span> <span class="heat-moderate">${this.esc(legendMid)}</span> <span class="heat-late">${this.esc(legendHigh)}</span> <span>${this.esc(this.t('dades.heatLegendEmpty'))}</span></p>
         ${this.renderScrollableTableWrapper({
           label: this.t('dades.heatCaption'),
           className: 'observatori-table-wrapper stop-heatmap-wrapper',
@@ -178,35 +195,12 @@
         lineBadgeHtml = `<span class="stop-drilldown-line-badge"${inlineColor}>${this.esc(stop.lineCode)}</span>`;
       }
 
-      const bodyHtml = `
-        ${selH !== null && selectedBucket ? `
-          <div class="drilldown-hour-highlight">
-            <div class="drilldown-kpi">
-              <span class="drilldown-kpi-label">${this.esc(this.t('dades.modalHourRange'))}</span>
-              <strong class="drilldown-kpi-val">${String(selH).padStart(2, '0')}:00 - ${String(selH).padStart(2, '0')}:59</strong>
-            </div>
-            <div class="drilldown-kpi">
-              <span class="drilldown-kpi-label">${this.esc(this.t('dades.peakAvgDelay'))}</span>
-              <strong class="drilldown-kpi-val" style="color:${this.delayColor(selectedBucket.sampleCount ? selectedBucket.avgDelay : null, onTimeMaxMins)};">
-                ${selectedBucket.sampleCount ? this.formatSignedDelay(selectedBucket.avgDelay) : this.esc(this.t('dades.gpsNoDataShort'))}
-              </strong>
-            </div>
-            <div class="drilldown-kpi">
-              <span class="drilldown-kpi-label">${this.esc(this.t('dades.modalSamples'))}</span>
-              <strong class="drilldown-kpi-val">${selectedBucket.sampleCount || 0}</strong>
-            </div>
-            <div class="drilldown-kpi">
-              <span class="drilldown-kpi-label">${this.esc(this.t('dades.colMaxDelay'))}</span>
-              <strong class="drilldown-kpi-val">${this.formatSignedDelay(selectedBucket.maxDelay)}</strong>
-            </div>
-            <div class="drilldown-kpi">
-              <span class="drilldown-kpi-label">${this.esc(this.t('dades.modalSevereTrips'))}</span>
-              <strong class="drilldown-kpi-val ${selectedBucket.severeLatePct >= 30 ? 'severe' : selectedBucket.severeLatePct >= 15 ? 'warning' : 'ok'}">
-                ${selectedBucket.severeLatePct !== null ? `${selectedBucket.severeLatePct}%` : '—'}
-              </strong>
-            </div>
-          </div>
-        ` : ''}
+      const sev = selectedBucket?.severeLatePct;
+      const hasSev = sev !== null && sev !== undefined;
+      const kpi = (lbl, val, cls = '', sty = '') => `<div class="drilldown-kpi"><span class="drilldown-kpi-label">${this.esc(this.t(lbl))}</span><strong class="drilldown-kpi-val${cls}"${sty}>${val}</strong></div>`;
+      const padSelH = selH !== null ? String(selH).padStart(2, '0') : '';
+
+      const bodyHtml = `${selH !== null && selectedBucket ? `<div class="drilldown-hour-highlight">${kpi('dades.modalHourRange', `${padSelH}:00 - ${padSelH}:59`)}${kpi('dades.peakAvgDelay', selectedBucket.sampleCount ? this.formatSignedDelay(selectedBucket.avgDelay) : this.esc(this.t('dades.gpsNoDataShort')), '', ` style="color:${this.delayColor(selectedBucket.sampleCount ? selectedBucket.avgDelay : null, onTimeMaxMins)};"`)}${kpi('dades.modalSamples', selectedBucket.sampleCount || 0)}${kpi('dades.colMaxDelay', this.formatSignedDelay(selectedBucket.maxDelay))}${kpi('dades.modalSevereTrips', hasSev ? `${sev}%` : '—', ` ${hasSev && sev >= 30 ? 'severe' : hasSev && sev >= 15 ? 'warning' : 'ok'}`)}</div>` : ''}
 
         <div class="stop-drilldown-hint-bar">
           <span>${this.esc(this.t('dades.modalClickHourHint'))}</span>

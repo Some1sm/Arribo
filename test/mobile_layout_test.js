@@ -263,4 +263,47 @@ console.log('🧪 Testing phone-width layout rules...');
   ok('active landing search dropdown lifts .landing-hero-card above map HUD pills and below header');
 }
 
+// Mobile landscape zoom controls clear the map toolbar and lay out horizontally.
+{
+  const landscape = mediaBlock('(max-height: 500px) and (max-width: 959px)');
+  const zoomPos = rule(landscape, 'body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-top.leaflet-left') || '';
+  const topPx = /top:\s*(\d+)px/.exec(zoomPos);
+  assert.ok(topPx && Number(topPx[1]) >= 252, `landscape .leaflet-top.leaflet-left must clear the map toolbar (top >= 252px), got ${topPx && topPx[1]}`);
+  assert.ok(!landscape.includes('.leaflet-bottom.leaflet-right'), 'landscape media query does not redundantly position hidden .leaflet-bottom.leaflet-right');
+
+  const zoomBar = rule(landscape, 'body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-control-zoom') || '';
+  assert.ok(/display:\s*flex/.test(zoomBar) && /margin-top:\s*0\b/.test(zoomBar), 'landscape .leaflet-control-zoom lays out horizontally with margin-top: 0');
+
+  const zoomIn = rule(landscape, 'body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-control-zoom-in') || '';
+  assert.ok(/border-bottom:\s*none/.test(zoomIn) && /border-right:\s*1px solid var\(--map-ctrl-border\)/.test(zoomIn), 'landscape .leaflet-control-zoom-in moves divider to right edge using --map-ctrl-border');
+  ok('mobile landscape zoom controls clear the map toolbar and render horizontally');
+}
+
+// Desktop (>= 960px) map HUD controls must layer between the fixed map canvas (z-index: 1)
+// and foreground cards (.landing-discovery-sheet / .app-footer at 15, .landing-hero-card at 20),
+// while elevating in explore mode and when the bus-routes help tooltip is open.
+{
+  const d = mediaBlock('(min-width: 960px)');
+  const hudHeader = rule(d, 'body.is-landing-view .landing-network-map-section .landing-group-header') || '';
+  const hudHeaderZ = /z-index:\s*(\d+)/.exec(hudHeader);
+  assert.ok(hudHeaderZ && Number(hudHeaderZ[1]) > 1 && Number(hudHeaderZ[1]) < 15,
+    `expected desktop .landing-group-header z-index between 2 and 14, got ${hudHeaderZ && hudHeaderZ[1]}`);
+
+  const fsBtn = rule(d, 'body.is-landing-view .network-map-fullscreen-btn') || '';
+  const fsBtnZ = /z-index:\s*(\d+)/.exec(fsBtn);
+  assert.ok(fsBtnZ && Number(fsBtnZ[1]) > 1 && Number(fsBtnZ[1]) < 15,
+    `expected desktop .network-map-fullscreen-btn z-index between 2 and 14, got ${fsBtnZ && fsBtnZ[1]}`);
+
+  const exploreMatch = /body\.is-landing-view\.is-map-explore\s+\.landing-network-map-section\s+:is\(\.landing-group-header,\s*\.network-map-fullscreen-btn\)\s*\{([^}]*)\}/.exec(d);
+  assert.ok(exploreMatch && /z-index:\s*520\b/.test(exploreMatch[1]),
+    'explore mode must restore desktop map HUD controls to z-index: 520');
+
+  const tooltipMatch = /\.landing-group-header:has\(\.network-map-help-tooltip:not\(\[hidden\]\)\)\s*\{([^}]*)\}/.exec(d);
+  const tooltipZ = tooltipMatch && /z-index:\s*(\d+)/.exec(tooltipMatch[1]);
+  assert.ok(tooltipZ && Number(tooltipZ[1]) > 20 && Number(tooltipZ[1]) < 600,
+    `expected desktop tooltip-open .landing-group-header z-index between 21 and 599, got ${tooltipZ && tooltipZ[1]}`);
+
+  ok('desktop map HUD controls stack below foreground cards by default and elevate for explore mode / help tooltip');
+}
+
 console.log('🎉 ALL MOBILE LAYOUT ASSERTIONS PASSED!');

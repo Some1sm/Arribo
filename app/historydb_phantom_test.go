@@ -1186,3 +1186,73 @@ func TestLoadVehicleSampleCacheTruncationAndEmptyDeadheadPairs(t *testing.T) {
 		t.Fatalf("expected empty deadheads for non-qualifying pairs, got len=%d err=%v", len(dhs), err)
 	}
 }
+
+func TestVehicleSampleCacheSliceSamples(t *testing.T) {
+	h := openPhantomTestDB(t)
+	base := float64(time.Date(2026, 11, 10, 10, 0, 0, 0, madrid).UnixMilli())
+	insertPhantomDelayLog(t, h, "2601", "L1", "0", "Rodalies", 2, base, "10:00")
+	insertPhantomDelayLog(t, h, "2601", "L1", "0", "Pl. Tereses", 4, base+2*60*1000, "10:02")
+	insertPhantomDelayLog(t, h, "2601", "L1", "0", "Parc Central", 6, base+4*60*1000, "10:04")
+	insertPhantomDelayLog(t, h, "2601", "L1", "0", "La Coma", 8, base+6*60*1000, "10:06")
+
+	r, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer r.close()
+
+	ws := []vehicleTimeWindow{{vehicleID: "2601", fromTs: base, toTs: base + 6*60*1000}}
+	cacheNoSched, err := r.loadVehicleSampleCache(ws, false)
+	if err != nil {
+		t.Fatalf("loadVehicleSampleCache(false): %v", err)
+	}
+
+	// Cache hit: 0 SQL queries, 3-index sub-slice (cap == len), no scheduledTime.
+	var sqlQueries int
+	h.queryHook = func(string) { sqlQueries++ }
+	sliced, err := cacheNoSched.sliceSamples(r, "2601", base+2*60*1000, base+4*60*1000, false)
+	h.queryHook = nil
+	if err != nil {
+		t.Fatalf("sliceSamples(false): %v", err)
+	}
+	if sqlQueries != 0 {
+		t.Fatalf("expected 0 SQL queries on cache hit, got %d", sqlQueries)
+	}
+	if len(sliced) != 2 || cap(sliced) != 2 {
+		t.Fatalf("expected 3-index sub-slice len=2 cap=2, got len=%d cap=%d", len(sliced), cap(sliced))
+	}
+	if sliced[0].stopName != "Pl. Tereses" || sliced[1].stopName != "Parc Central" || sliced[0].hasSchedTime {
+		t.Fatalf("unexpected cached sub-slice: %+v", sliced)
+	}
+
+	// Requesting needSchedTime=true from a cache without scheduledTime falls back to queryRows.
+	sqlQueries = 0
+	h.queryHook = func(string) { sqlQueries++ }
+	fallback, err := cacheNoSched.sliceSamples(r, "2601", base+2*60*1000, base+4*60*1000, true)
+	h.queryHook = nil
+	if err != nil {
+		t.Fatalf("sliceSamples(true fallback): %v", err)
+	}
+	if sqlQueries != 1 {
+		t.Fatalf("expected 1 SQL fallback query, got %d", sqlQueries)
+	}
+	if len(fallback) != 2 || !fallback[0].hasSchedTime || fallback[0].scheduledTime != "10:02" {
+		t.Fatalf("unexpected scheduledTime fallback: %+v", fallback)
+	}
+
+	// Nil cache and truncated cache both fall back to queryRows.
+	var nilCache *vehicleSampleCache
+	fromNil, err := nilCache.sliceSamples(r, "2601", base, base+6*60*1000, false)
+	if err != nil || len(fromNil) != 4 {
+		t.Fatalf("nil cache sliceSamples: len=%d err=%v", len(fromNil), err)
+	}
+	truncCache := &vehicleSampleCache{
+		byVehicle: map[string][]mergedVehicleRange{
+			"2601": {{vehicleID: "2601", fromTs: base - 1000, toTs: base + 10*60*1000, truncated: true}},
+		},
+	}
+	fromTrunc, err := truncCache.sliceSamples(r, "2601", base, base+6*60*1000, true)
+	if err != nil || len(fromTrunc) != 4 || fromTrunc[3].scheduledTime != "10:06" {
+		t.Fatalf("truncated cache sliceSamples: len=%d err=%v rows=%+v", len(fromTrunc), err, fromTrunc)
+	}
+}

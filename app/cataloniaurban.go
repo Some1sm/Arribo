@@ -7,7 +7,7 @@ package main
 //   - Urbans de Catalunya (atm_urban): 26 municipal urban networks via ATM/T-mobilitat CGIM (NAP 2059):
 //       Barcelona: Vilafranca del Penedès (VFP_), Martorell (SSL_), Cubelles (CUB_), Abrera (ABR_),
 //                  Tordera (TRD_), Piera (PIE_), Súria (SUR_), Fogars de la Selva (FOG_)
-//       Girona:    Figueres (FIG_), Olot (OLO_, TEI_530..TEI_532), Banyoles (TEI_1648), Roses (ROS_),
+//       Girona:    Figueres (FIG_), Olot (OLO_, TEI_529..TEI_532), Banyoles (TEI_1648), Roses (ROS_),
 //                  Castelló d'Empúries/Empuriabrava (EMP_), Puigcerdà (PUI_), Maçanet de la Selva (MAC_)
 //       Tarragona: Tortosa (TTS_), Calafell (CAL_), Valls (VAL_), Amposta (AMP_),
 //                  Torredembarra (TOR_), Cunit (CUN_), Mont-roig del Camp (MON_),
@@ -20,7 +20,10 @@ package main
 // and requires NAP_API_KEY.
 
 import (
+	"fmt"
+	"log"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -35,8 +38,8 @@ const (
 	tmesaTerrassaNapURL = "https://nap.transportes.gob.es/api/Fichero/download/1175"
 
 	tusSabadellFilter = "agency:TUS_"
-	rubibusFilter     = "agency:RUB_"
-	atmUrbanFilter    = "agency:VFP_,CUB_,SSL_,ABR_,FIG_,OLO_,ROS_,EMP_,PUI_,TTS_,CAL_,VAL_,AMP_,TRD_,TOR_,CUN_,MON_,PIE_,VHI_,MAC_,SUR_,FOG_,BIS_,MOR_;route:TEI_1648,TEI_530,TEI_531,TEI_532,ALS_3229,ALS_3703"
+	rubibusFilter     = "agency:RUB_;agency_name:rubí,rubibus"
+	atmUrbanFilter    = "agency:VFP_,CUB_,SSL_,ABR_,FIG_,OLO_,ROS_,EMP_,PUI_,TTS_,CAL_,VAL_,AMP_,TRD_,TOR_,CUN_,MON_,PIE_,VHI_,MAC_,SUR_,FOG_,BIS_,MOR_;route:TEI_1648,TEI_529,TEI_530,TEI_531,TEI_532,ALS_3229,ALS_3703"
 )
 
 var (
@@ -105,7 +108,7 @@ func cataloniaUrbanSources() []rtSource {
 			tripEvery:         time.Minute,
 			staticURL:         atmCGIMNapURL,
 			staticHeaders:     hdr,
-			staticRouteFilter: rubibusFilter,
+			staticRouteFilter: effectiveRubibusFilter(),
 			noHistory:         true,
 		},
 		{
@@ -121,11 +124,25 @@ func cataloniaUrbanSources() []rtSource {
 	}
 }
 
+// effectiveRubibusFilter returns ARRIBO_RUBIBUS_FILTER when set, otherwise the
+// default rubibusFilter.
+func effectiveRubibusFilter() string {
+	if v := strings.TrimSpace(os.Getenv("ARRIBO_RUBIBUS_FILTER")); v != "" {
+		return v
+	}
+	return rubibusFilter
+}
+
 // matchGtfsRouteFilter evaluates a semicolon-separated filter spec like
-// "agency:VFP_,FIG_;route:TEI_1648,ALS_3229" against a route's agency_id and route_id.
-func matchGtfsRouteFilter(spec, gtfsAgencyID, routeID string) bool {
+// "agency:VFP_,FIG_;route:TEI_1648,ALS_3229;agency_name:rubí,rubibus" against
+// a route's agency_id, route_id, and optional agency_name from agency.txt.
+func matchGtfsRouteFilter(spec, gtfsAgencyID, routeID string, agencyName ...string) bool {
 	if spec == "" {
 		return true
+	}
+	var lowerName string
+	if len(agencyName) > 0 {
+		lowerName = strings.ToLower(strings.TrimSpace(agencyName[0]))
 	}
 	for _, clause := range strings.Split(spec, ";") {
 		clause = strings.TrimSpace(clause)
@@ -143,9 +160,90 @@ func matchGtfsRouteFilter(spec, gtfsAgencyID, routeID string) bool {
 					return true
 				}
 			}
+		} else if strings.HasPrefix(clause, "agency_name:") {
+			if lowerName == "" {
+				continue
+			}
+			for _, tok := range strings.Split(strings.TrimPrefix(clause, "agency_name:"), ",") {
+				tok = strings.ToLower(strings.TrimSpace(tok))
+				if tok != "" && strings.Contains(lowerName, tok) {
+					return true
+				}
+			}
 		}
 	}
 	return false
+}
+
+func sanitizeGtfsLogToken(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			b.WriteByte(' ')
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	out := strings.Join(strings.Fields(b.String()), " ")
+	if len(out) > 80 {
+		out = out[:80]
+	}
+	return out
+}
+
+func gtfsAgencyPrefix(gid string) string {
+	gid = sanitizeGtfsLogToken(gid)
+	if gid == "" {
+		return ""
+	}
+	if i := strings.IndexByte(gid, '_'); i >= 0 {
+		return gid[:i+1]
+	}
+	return gid
+}
+
+func formatGtfsLogList(items []string, limit int) string {
+	if len(items) == 0 {
+		return ""
+	}
+	slices.Sort(items)
+	if len(items) > limit {
+		return strings.Join(items[:limit], ", ") + fmt.Sprintf(" (+%d more)", len(items)-limit)
+	}
+	return strings.Join(items, ", ")
+}
+
+func logUnmatchedGtfsRouteFilter(agencyID, routeFilter string, routeCount int, seenAgencyIDs idSet, agencyNames map[string]string) {
+	prefSet := make(map[string]struct{})
+	nameSet := make(map[string]struct{})
+	for gid := range seenAgencyIDs {
+		if p := gtfsAgencyPrefix(gid); p != "" {
+			prefSet[p] = struct{}{}
+		}
+	}
+	for gid, name := range agencyNames {
+		if p := gtfsAgencyPrefix(gid); p != "" {
+			prefSet[p] = struct{}{}
+		}
+		if n := sanitizeGtfsLogToken(name); n != "" {
+			nameSet[n] = struct{}{}
+		}
+	}
+	prefs := make([]string, 0, len(prefSet))
+	for p := range prefSet {
+		prefs = append(prefs, p)
+	}
+	names := make([]string, 0, len(nameSet))
+	for n := range nameSet {
+		names = append(names, n)
+	}
+	log.Printf("[GTFS] %s: routeFilter %q matched 0 of %d routes; agency_prefixes=[%s] agency_names=[%s]",
+		sanitizeGtfsLogToken(agencyID), sanitizeGtfsLogToken(routeFilter), routeCount,
+		formatGtfsLogList(prefs, 60), formatGtfsLogList(names, 60))
 }
 
 type atmUrbanCityMeta struct {
@@ -158,6 +256,7 @@ type atmUrbanCityMeta struct {
 // (Banyoles vs. Olot weekdays).
 var atmUrbanRouteOverride = map[string]atmUrbanCityMeta{
 	"TEI_1648": {"BAN", "Banyoles"},
+	"TEI_529":  {"OLO", "Olot"},
 	"TEI_530":  {"OLO", "Olot"},
 	"TEI_531":  {"OLO", "Olot"},
 	"TEI_532":  {"OLO", "Olot"},

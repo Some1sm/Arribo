@@ -296,6 +296,7 @@ func eachCSV(zf *zip.File, budget *gtfsReadBudget, fn func(*csvRow) error) error
 		}
 		hmap[h] = i
 	}
+	cr.ReuseRecord = true
 	row := &csvRow{header: hmap}
 	for {
 		rec, err := cr.Read()
@@ -333,20 +334,6 @@ func findZipFile(zr *zip.Reader, name string) *zip.File {
 	return nil
 }
 
-func parseGTFSTime(s string) (int, error) {
-	parts := strings.Split(strings.TrimSpace(s), ":")
-	if len(parts) != 3 {
-		return 0, fmt.Errorf("invalid time: %q", s)
-	}
-	h, err1 := strconv.Atoi(parts[0])
-	m, err2 := strconv.Atoi(parts[1])
-	sec, err3 := strconv.Atoi(parts[2])
-	if err1 != nil || err2 != nil || err3 != nil || h < 0 || m < 0 || m >= 60 || sec < 0 || sec >= 60 {
-		return 0, fmt.Errorf("invalid time: %q", s)
-	}
-	return h*3600 + m*60 + sec, nil
-}
-
 type idSet map[string]struct{}
 
 func (s idSet) has(id string) bool {
@@ -358,7 +345,8 @@ func (s idSet) has(id string) bool {
 }
 
 const (
-	gtfsSchema = `
+	gtfsImportPragmas = "PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; PRAGMA cache_size = -4096; PRAGMA temp_store = FILE; "
+	gtfsSchema        = `
 CREATE TABLE gtfs_meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE agencies (agency_id TEXT, gtfs_agency_id TEXT, name TEXT, url TEXT, timezone TEXT);
 CREATE TABLE routes (agency_id TEXT, route_id TEXT, gtfs_agency_id TEXT, short_name TEXT, long_name TEXT, route_type INTEGER, color TEXT, text_color TEXT);
@@ -452,7 +440,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 		}
 	}()
 
-	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; "+gtfsSchema); err != nil {
+	if _, err := db.ExecContext(ctx, gtfsImportPragmas+gtfsSchema); err != nil {
 		return fmt.Errorf("init db: %w", err)
 	}
 
@@ -503,10 +491,26 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 	filtered := bbox != nil || routeFilter != ""
 
 	if routeFilter != "" {
+		agencyNamesByID := make(map[string]string)
+		if err := eachCSV(agencyFile, budget, func(r *csvRow) error {
+			if name := strings.TrimSpace(r.get("agency_name")); name != "" {
+				agencyNamesByID[r.get("agency_id")] = name
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
 		keptRouteIDs, keptGtfsAgencyIDs = make(idSet), make(idSet)
+		seenRouteCount, seenRouteAgencyIDs := 0, make(idSet)
 		if err := eachCSV(routesFile, budget, func(r *csvRow) error {
 			rid, gid := r.get("route_id"), r.get("agency_id")
-			if rid != "" && matchGtfsRouteFilter(routeFilter, gid, rid) {
+			if rid != "" {
+				seenRouteCount++
+				if gid != "" {
+					seenRouteAgencyIDs[gid] = struct{}{}
+				}
+			}
+			if rid != "" && matchGtfsRouteFilter(routeFilter, gid, rid, agencyNamesByID[gid]) {
 				keptRouteIDs[rid] = struct{}{}
 				if gid != "" {
 					keptGtfsAgencyIDs[gid] = struct{}{}
@@ -515,6 +519,10 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 			return nil
 		}); err != nil {
 			return err
+		}
+		if len(keptRouteIDs) == 0 {
+			logUnmatchedGtfsRouteFilter(agencyID, routeFilter, seenRouteCount, seenRouteAgencyIDs, agencyNamesByID)
+			return fmt.Errorf("empty GTFS import for %s: routeFilter %q matched 0 routes", agencyID, routeFilter)
 		}
 		keptTripIDs, keptServiceIDs, keptShapeIDs = make(idSet), make(idSet), make(idSet)
 		if err := eachCSV(tripsFile, budget, func(r *csvRow) error {
@@ -654,6 +662,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 			}
 		}
 	}
+	usedStopIDs, parentOf = nil, nil
 
 	if err := eachCSV(stopsFile, budget, func(r *csvRow) error {
 		id := r.get("stop_id")
@@ -681,6 +690,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 	}); err != nil {
 		return fmt.Errorf("stops: %w", err)
 	}
+	keptStopIDs = nil
 
 	seenGencatShort := map[string]bool{}
 	if err := eachCSV(routesFile, budget, func(r *csvRow) error {
@@ -713,6 +723,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 	}); err != nil {
 		return fmt.Errorf("routes: %w", err)
 	}
+	seenGencatShort = nil
 
 	if err := eachCSV(agencyFile, budget, func(r *csvRow) error {
 		name := r.get("agency_name")
@@ -733,6 +744,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 	}); err != nil {
 		return fmt.Errorf("agency: %w", err)
 	}
+	keptRouteIDs, keptGtfsAgencyIDs = nil, nil
 
 	if err := eachCSV(calFile, budget, func(r *csvRow) error {
 		id, sd, ed := r.get("service_id"), r.get("start_date"), r.get("end_date")
@@ -775,6 +787,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 	}); err != nil {
 		return fmt.Errorf("calendar_dates: %w", err)
 	}
+	keptServiceIDs = nil
 
 	if err := eachCSV(freqFile, budget, func(r *csvRow) error {
 		id, hwStr := r.get("trip_id"), r.get("headway_secs")
@@ -803,6 +816,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 	}); err != nil {
 		return fmt.Errorf("frequencies: %w", err)
 	}
+	keptTripIDs = nil
 
 	if err := eachCSV(shapesFile, budget, func(r *csvRow) error {
 		id := r.get("shape_id")
@@ -822,6 +836,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 	}); err != nil {
 		return fmt.Errorf("shapes: %w", err)
 	}
+	keptShapeIDs = nil
 
 	var feedVersion, feedStartDate, feedEndDate string
 	if err := eachCSV(feedInfoFile, budget, func(r *csvRow) error {
@@ -870,6 +885,9 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 		}
 	}
 
+	if kept["routes"] == 0 || kept["trips"] == 0 {
+		return fmt.Errorf("empty GTFS import for %s: kept %d routes, %d trips", agencyID, kept["routes"], kept["trips"])
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit tx: %w", err)
 	}

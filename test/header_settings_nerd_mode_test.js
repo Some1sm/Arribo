@@ -68,6 +68,50 @@ console.log('🧪 Testing header Settings popover, Nerd mode lifecycle, and HTML
     'base.css hides .nerd-only unless :root[data-nerd-mode="on"] is set'
   );
 
+  // .header-settings-menu must cap height to the remaining viewport and scroll vertically.
+  const menuRuleMatch = /(?:^|\n)\.header-settings-menu\s*\{([^}]*)\}/s.exec(baseCss);
+  assert.ok(menuRuleMatch, 'base.css defines .header-settings-menu rule');
+  const menuRuleBody = menuRuleMatch[1];
+  assert.ok(
+    /max-height:\s*calc\(100vh\s*-\s*var\(--header-height,\s*56px\)\s*-\s*1rem\)\s*;/s.test(menuRuleBody),
+    'base.css .header-settings-menu defines 100vh fallback max-height using --header-height'
+  );
+  assert.ok(
+    /max-height:\s*calc\(100dvh\s*-\s*var\(--header-height,\s*56px\)\s*-\s*1rem\)\s*;/s.test(menuRuleBody),
+    'base.css .header-settings-menu defines 100dvh max-height using --header-height'
+  );
+  assert.ok(
+    /overflow-x:\s*hidden\s*;/s.test(menuRuleBody),
+    'base.css .header-settings-menu sets overflow-x: hidden'
+  );
+  assert.ok(
+    /overflow-y:\s*auto\s*;/s.test(menuRuleBody),
+    'base.css .header-settings-menu enables vertical scrolling via overflow-y: auto'
+  );
+  assert.ok(
+    /overscroll-behavior:\s*contain\s*;/s.test(menuRuleBody),
+    'base.css .header-settings-menu contains scroll chaining via overscroll-behavior: contain'
+  );
+  assert.ok(
+    !/(?:^|[;\s])overflow:\s*hidden\s*;/s.test(menuRuleBody),
+    'base.css .header-settings-menu must not set overflow: hidden'
+  );
+
+  for (const childSel of ['.header-settings-head', '.header-settings-row', '.header-settings-links']) {
+    const escaped = childSel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const childMatch = new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`, 's').exec(baseCss);
+    assert.ok(childMatch, `base.css defines ${childSel} rule`);
+    assert.ok(
+      /flex-shrink:\s*0\s*;/s.test(childMatch[1]),
+      `base.css ${childSel} sets flex-shrink: 0 to prevent compression while scrolling`
+    );
+  }
+
+  assert.ok(
+    /@media\s*\(max-height:\s*500px\)\s*\{[^@]*\.header-settings-head[^@]*\.header-settings-row[^@]*\.header-settings-links/s.test(baseCss),
+    'base.css tightens vertical padding on short viewports via @media (max-height: 500px)'
+  );
+
   const dadesHtml = read('public/dades.html');
   const telemetryBeaconMatch = /<div\b[^>]*class="[^"]*\btelemetry-beacon\b[^"]*"[^>]*>/.exec(dadesHtml);
   assert.ok(telemetryBeaconMatch, 'public/dades.html renders .telemetry-beacon');

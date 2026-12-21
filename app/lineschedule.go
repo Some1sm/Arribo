@@ -33,17 +33,7 @@ var lineScheduleCache = struct {
 }{entries: map[string]lineScheduleCacheEntry{}}
 
 func todayScheduleDayType(now time.Time) string {
-	if isHoliday(now.UnixMilli()) {
-		return "sunday"
-	}
-	switch now.In(madrid).Weekday() {
-	case time.Saturday:
-		return "saturday"
-	case time.Sunday:
-		return "sunday"
-	default:
-		return "weekday"
-	}
+	return scheduleDayType(now, isHoliday(now.UnixMilli()))
 }
 
 // nextWeekdayDate returns the next date (including today) whose weekday equals target.
@@ -71,7 +61,7 @@ func candidateWeekdayDates(now time.Time) []time.Time {
 	for offset := 0; offset < 28 && len(out) < 5; offset++ {
 		d := base.AddDate(0, 0, offset)
 		wd := d.Weekday()
-		if !isRegularWeekday(d) || seen[wd] || isHoliday(d.UnixMilli()) {
+		if !isRegularWeekday(d) || seen[wd] || isRegionalHoliday(d.UnixMilli()) {
 			continue
 		}
 		seen[wd] = true
@@ -100,7 +90,7 @@ func resolveWeekdayProbeDates(now time.Time, feedActive bool, effectiveEndDate s
 		found := false
 		for w := 1; w <= 6; w++ {
 			prev := d.AddDate(0, 0, -7*w)
-			if prev.Format("20060102") <= effectiveEndDate && !isHoliday(prev.UnixMilli()) {
+			if prev.Format("20060102") <= effectiveEndDate && !isRegionalHoliday(prev.UnixMilli()) {
 				shifted = append(shifted, prev)
 				found = true
 				break
@@ -372,7 +362,7 @@ func (t *rtTimetable) findNearestMatchingCalendarDateOpts(ctx context.Context, c
 		}
 		if skipHolidays {
 			noon := time.Date(parsed.Year(), parsed.Month(), parsed.Day(), 12, 0, 0, 0, madrid)
-			if isHoliday(noon.UnixMilli()) {
+			if isRegionalHoliday(noon.UnixMilli()) {
 				continue
 			}
 		}
@@ -672,7 +662,7 @@ func (b *stopScheduleBatch) findNearestDateOpts(wantStr string, wantWD time.Week
 		if skipHolidays {
 			if parsed, err := time.ParseInLocation("20060102", cd.date, madrid); err == nil {
 				noon := time.Date(parsed.Year(), parsed.Month(), parsed.Day(), 12, 0, 0, 0, madrid)
-				if isHoliday(noon.UnixMilli()) {
+				if isRegionalHoliday(noon.UnixMilli()) {
 					continue
 				}
 			}
@@ -953,24 +943,23 @@ func cachedGencatScheduleIndex(op *rtCatalogOp) *gencatScheduleIndex {
 	if idx != nil {
 		return idx
 	}
-	idx = buildGencatScheduleIndex(op)
+	if idx = buildGencatScheduleIndex(op); idx == nil {
+		return nil
+	}
 	gencatSchedIdxMu.Lock()
-	if len(gencatSchedIdxCache) > 32 {
-		liveOps := map[*rtCatalogOp]bool{}
-		rtCatalog.Range(func(_, v any) bool {
-			if c, ok := v.(*rtCatalogOp); ok && c != nil {
-				liveOps[c] = true
-			}
-			return true
-		})
+	defer gencatSchedIdxMu.Unlock()
+	if existing := gencatSchedIdxCache[op]; existing != nil {
+		return existing
+	}
+	if len(gencatSchedIdxCache) > 0 {
+		liveOps := liveRTCatalogOps()
 		for k := range gencatSchedIdxCache {
-			if !liveOps[k] {
+			if _, live := liveOps[k]; !live {
 				delete(gencatSchedIdxCache, k)
 			}
 		}
 	}
 	gencatSchedIdxCache[op] = idx
-	gencatSchedIdxMu.Unlock()
 	return idx
 }
 
@@ -1334,7 +1323,7 @@ func buildMoventisGencatSchedule(info operatorInfo, code, reqStopID string, now 
 		"name", line.Name,
 		"agency", info.Name,
 		"source", "gencat_casas",
-		"todayDayType", todayScheduleDayType(now),
+		"todayDayType", todayRegionalScheduleDayType(now),
 		"calendarExpired", false,
 		"directions", dirs,
 	)
@@ -1458,7 +1447,7 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 		"name", route.Name,
 		"agency", info.Name,
 		"source", "gtfs_timetable",
-		"todayDayType", todayScheduleDayType(now),
+		"todayDayType", todayRegionalScheduleDayType(now),
 		"calendarExpired", calExpired,
 		"directions", dirs,
 	)

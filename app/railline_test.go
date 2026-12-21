@@ -472,9 +472,11 @@ func TestRailDeparturesCancelled(t *testing.T) {
 		O("tripId", "past_cancelled", "headsign", "Pl. Catalunya", "directionId", 0.0, "departUnix", float64(now.Unix()-60)),
 	}
 	snap := &rtSnapshot{
-		Vehicles:   []rtVehicle{{TripID: "gone"}, {TripID: "past_cancelled"}},
-		TripDelays: map[string]int32{"gone": 120, "past_cancelled": 180},
-		Canceled:   map[string]bool{"gone": true, "past_cancelled": true},
+		TripsFetchedAt:    now,
+		TripFeedTimestamp: uint64(now.Unix()),
+		Vehicles:          []rtVehicle{{TripID: "gone"}, {TripID: "past_cancelled"}},
+		TripDelays:        map[string]int32{"gone": 120, "past_cancelled": 180},
+		Canceled:          map[string]bool{"gone": true, "past_cancelled": true},
 	}
 	o := railDeparturesResponse(reportOperators[1], rtLineStop{ID: "A", Name: "Sarrià"}, sched, snap, nil, nil, now)
 	deps := o.Get("departures").([]any)
@@ -484,6 +486,24 @@ func TestRailDeparturesCancelled(t *testing.T) {
 	d := deps[0].(*Obj)
 	if d.Get("isCancelled") != true || d.Get("delayStatus") != "cancelled" || d.Get("isRealTime") != false || d.Get("delayMins") != nil || d.Get("isTheoretical") != false || d.Get("minutesAway") != 10.0 {
 		t.Errorf("cancelled: %s", string(toJSON(d)))
+	}
+
+	// Stale trip_updates feed must not mark departures cancelled.
+	staleSnap := &rtSnapshot{
+		TripsFetchedAt:    now.Add(-10 * time.Minute),
+		TripFeedTimestamp: uint64(now.Add(-10 * time.Minute).Unix()),
+		Vehicles:          []rtVehicle{{TripID: "gone"}},
+		TripDelays:        map[string]int32{"gone": 120},
+		Canceled:          map[string]bool{"gone": true},
+	}
+	staleOut := railDeparturesResponse(reportOperators[1], rtLineStop{ID: "A", Name: "Sarrià"}, sched[:1], staleSnap, nil, nil, now)
+	staleDeps := staleOut.Get("departures").([]any)
+	if len(staleDeps) != 1 {
+		t.Fatalf("expected 1 scheduled departure for stale cancel feed, got %d: %s", len(staleDeps), string(toJSON(staleOut)))
+	}
+	sd := staleDeps[0].(*Obj)
+	if sd.Get("isCancelled") != false || sd.Get("delayStatus") != "scheduled" || sd.Get("isTheoretical") != true || sd.Get("isRealTime") != false {
+		t.Errorf("stale cancelled should fall back to scheduled: %s", string(toJSON(sd)))
 	}
 }
 
@@ -865,18 +885,20 @@ func TestRailDeparturesHandlerAndOperators(t *testing.T) {
 				},
 			},
 		},
-		preds: map[string][]sagalesStopPred{
-			"7:SG1": {{
-				LineCode:  "e11.1",
-				DirID:     0,
-				Headsign:  "Barcelona",
-				VehicleID: "V7",
-				TripID:    "ST1",
-				StopID:    "SG1",
-				ArriveMs:  now.Add(4 * time.Minute).UnixMilli(),
-				DelaySec:  &delay60,
-				RealTime:  true,
-			}},
+		preds: map[int]map[string][]sagalesStopPred{
+			7: {
+				"SG1": {{
+					LineCode:  "e11.1",
+					DirID:     0,
+					Headsign:  "Barcelona",
+					VehicleID: "V7",
+					TripID:    "ST1",
+					StopID:    "SG1",
+					ArriveMs:  now.Add(4 * time.Minute).UnixMilli(),
+					DelaySec:  &delay60,
+					RealTime:  true,
+				}},
+			},
 		},
 	})
 	_, res, payload = invokeRailLineHandler(t, sFGC, sagalesAgencyID+":e11.1", "departures", O("stopId", "SG1"), O("direction", "0"))

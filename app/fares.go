@@ -189,8 +189,9 @@ func isZone1DefaultAgency(agency string) bool {
 }
 
 // stopSector resolves an ATM sector for a stop, preferring the exact
-// agency:stopId entry from stop_areas.txt, falling back to folded station
-// name, and defaulting TMB and TRAM urban stops to ATM sector "1".
+// agency:stopId entry from stop_areas.txt, then defaulting TMB and TRAM urban
+// stops to ATM sector "1", and falling back to folded station name for rail
+// agencies.
 func (t *fareTable) stopSector(agency, stopID, name string) (string, bool) {
 	if key := canonicalFareStopKey(agency, stopID); key != "" {
 		if sec, ok := t.StopSectors[key]; ok {
@@ -206,11 +207,11 @@ func (t *fareTable) stopSector(agency, stopID, name string) (string, bool) {
 			}
 		}
 	}
-	if sec, ok := t.Stations[foldStationName(name)]; ok {
-		return sec, true
-	}
 	if isZone1DefaultAgency(agency) {
 		return "1", true
+	}
+	if sec, ok := t.Stations[foldStationName(name)]; ok {
+		return sec, true
 	}
 	return "", false
 }
@@ -303,6 +304,15 @@ func (t *fareTable) isAirportMetroLeg(l fareLeg) bool {
 		return t.airportMetroLineSet[code]
 	}
 	return code == "L9S" || code == "L9 SUD"
+}
+
+func isTMBMetroLeg(l fareLeg) bool {
+	mode := strings.ToLower(strings.TrimSpace(l.mode))
+	if mode != "metro" && mode != "rail" {
+		return false
+	}
+	ag := strings.ToLower(strings.TrimSpace(l.agency))
+	return ag == "tmb" || ag == "tmb_metro"
 }
 
 type fareLeg struct {
@@ -422,8 +432,15 @@ func itineraryFare(itin *Obj) any {
 	// Override 2: Airport Metro L9 Sud (Bitllet Aeroport; T-casual not valid).
 	for _, l := range legs {
 		if t.isAirportMetroLeg(l) {
-			if n != 1 || t.Overrides.AirportMetro.Single <= 0 {
+			if t.Overrides.AirportMetro.Single <= 0 {
 				return nil
+			}
+			if n > 1 {
+				for _, leg := range legs {
+					if !isTMBMetroLeg(leg) {
+						return nil
+					}
+				}
 			}
 			s := fareOpt("tmb_airport_single", "tmb", "single", t.Overrides.AirportMetro.Single, 1, t.Overrides.AirportMetro.Note)
 			return O(

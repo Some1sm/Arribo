@@ -5,6 +5,7 @@ package main
 
 import (
 	"container/heap"
+	"database/sql"
 	"log"
 	"math"
 	"regexp"
@@ -164,38 +165,9 @@ type incTrack struct {
 // values the clustering reads, as the row object would have returned them.
 type incRow struct {
 	vehicleID, lineCode, agency, stopName, direction any
-	delayMins, timestamp, formattedDate, hourOfDay   any
+	delayMins, hourOfDay                             any
+	formattedDate                                    sql.NullString
 	ts, delay                                        float64
-}
-
-func newIncRow(cols []string, vals []any) *incRow {
-	r := &incRow{}
-	// A repeated column name takes the last value, as in rows.
-	for i, c := range cols {
-		switch c {
-		case "vehicleId":
-			r.vehicleID = vals[i]
-		case "lineCode":
-			r.lineCode = vals[i]
-		case "agency":
-			r.agency = vals[i]
-		case "stopName":
-			r.stopName = vals[i]
-		case "direction":
-			r.direction = vals[i]
-		case "delayMins":
-			r.delayMins = vals[i]
-		case "timestamp":
-			r.timestamp = vals[i]
-		case "formattedDate":
-			r.formattedDate = vals[i]
-		case "hourOfDay":
-			r.hourOfDay = vals[i]
-		}
-	}
-	r.ts = jsNumber(r.timestamp)
-	r.delay = jsNumber(r.delayMins)
-	return r
 }
 
 const incidentColumns = `
@@ -284,7 +256,8 @@ func (h *incidentTopKHeap) consider(c incidentCand) {
 		return
 	}
 	if len(h.items) < h.maxCap {
-		heap.Push(h, c)
+		h.items = append(h.items, c)
+		heap.Fix(h, len(h.items)-1)
 		return
 	}
 	if incidentCandBetter(c, h.items[0]) {
@@ -409,11 +382,11 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		fallbackHourCounts                                      map[string]float64
 		scanSeq                                                 int
 		scanErr                                                 error
-		clusterRowsDesc                                         []*incRow
+		clusterRowsDesc                                         []incRow
 	)
 
 	if err := rdr.withDeferredTx(func() error {
-		sc := lineScope{since: cutoff, until: now}
+		sc := lineScope{since: cutoff - phantomLookbackMs, until: now}
 		if isAll {
 			sc.lineWhereSQL = mataroScopeSQL
 		} else {
@@ -424,7 +397,10 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		if err != nil {
 			return err
 		}
-		relinks, deadheads, jumps, backs = ph.relinks, ph.deadheads, ph.jumps, ph.backs
+		relinks = filterEpisodesSince(ph.relinks, "staleToTs", cutoff)
+		deadheads = filterEpisodesSince(ph.deadheads, "phantomToTs", cutoff)
+		jumps = filterEpisodesSince(ph.jumps, "staleToTs", cutoff)
+		backs = filterEpisodesSince(ph.backs, "staleToTs", cutoff)
 		relinkIdx = newAnomalyIndex(relinks, "staleFromTs", "staleToTs")
 		deadheadIdx = newDeadheadIndex(deadheads)
 		jumpIdx = newAnomalyIndex(jumps, "staleFromTs", "staleToTs")
@@ -494,81 +470,99 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 			fallbackHourCounts = map[string]float64{}
 		}
 
-		err = rdr.each(`
+		err = func() error {
+			rows, cancel, err := rdr.queryRows(`
         SELECT `+incidentRawColumns+`
         FROM delay_logs
         WHERE `+sqlWhere+`
-      `, baseParams, func(_ []string, vals []any) bool {
-			tsVal := vals[10]
-			delayVal := vals[8]
-			stopNameVal := vals[6]
-			lineCodeVal := vals[3]
-			vehicleIDVal := vals[1]
-			delayNum := jsNumber(delayVal)
-			tsNum := jsNumber(tsVal)
-			cand := incidentCand{
-				id:         vals[0],
-				vehicleID:  vehicleIDVal,
-				lineID:     vals[2],
-				lineCode:   lineCodeVal,
-				agency:     vals[4],
-				stopID:     vals[5],
-				stopName:   stopNameVal,
-				direction:  vals[7],
-				delayMins:  delayVal,
-				isRealTime: vals[9],
-				timestamp:  tsVal,
-				delay:      delayNum,
-				ts:         tsNum,
-				seq:        scanSeq,
+      `, baseParams...)
+			if err != nil {
+				return err
 			}
-			scanSeq++
+			defer cancel()
+			defer rows.Close()
 
-			if isTelemetryAnomalyAny(tsVal, delayVal, stopNameVal, lineCodeVal) {
-				rawAnomalyHeap.consider(cand)
-				return true
+			var (
+				idVal, delayVal, isRtVal, tsVal                                    numScan
+				vehNS, lineIDNS, lineCodeNS, agencyNS, stopIDNS, stopNameNS, dirNS sql.NullString
+				lastLineNS                                                         sql.NullString
+				lastLineAny                                                        any
+				lineCacheInit                                                      bool
+				hourCache                                                          madridHourCache
+			)
+			buildCand := func(seq int) incidentCand {
+				return incidentCand{
+					id: numScanToAny(idVal), vehicleID: nullStrToAny(vehNS), lineID: nullStrToAny(lineIDNS),
+					lineCode: lastLineAny, agency: nullStrToAny(agencyNS), stopID: nullStrToAny(stopIDNS),
+					stopName: nullStrToAny(stopNameNS), direction: nullStrToAny(dirNS),
+					delayMins: numScanToAny(delayVal), isRealTime: numScanToAny(isRtVal),
+					timestamp: numScanToAny(tsVal), delay: delayVal.f, ts: tsVal.f, seq: seq,
+				}
 			}
-			if allWindowsIdx.covering(vehicleIDVal, lineCodeVal, tsVal) != nil {
-				relinkHeap.consider(cand)
-				return true
-			}
+			for rows.Next() {
+				if err := rows.Scan(&idVal, &vehNS, &lineIDNS, &lineCodeNS, &agencyNS, &stopIDNS, &stopNameNS, &dirNS, &delayVal, &isRtVal, &tsVal); err != nil {
+					return err
+				}
+				if !lineCacheInit || lineCodeNS != lastLineNS {
+					lastLineNS, lastLineAny, lineCacheInit = lineCodeNS, nullStrToAny(lineCodeNS), true
+				}
+				delayNum, tsNum := delayVal.f, tsVal.f
+				seq := scanSeq
+				scanSeq++
 
-			aggTotalCount++
-			if !aggHasMaxDelay || delayNum > aggMaxDelay {
-				aggMaxDelay = delayNum
-				aggHasMaxDelay = true
-			}
-			if delayNum < incidentSevereDelayMin {
-				if !aggHasMaxCommercialDelay || delayNum > aggMaxCommercialDelay {
-					aggMaxCommercialDelay = delayNum
-					aggHasMaxCommercialDelay = true
+				if isTelemetryAnomalyValues(tsVal.valid && truthyNum(tsNum), tsNum, delayNum, stopNameNS.String, lastLineAny) {
+					if rawAnomalyHeap.wouldAccept(delayNum, tsNum, seq) {
+						rawAnomalyHeap.consider(buildCand(seq))
+					}
+					continue
+				}
+				if vehNS.Valid && vehNS.String != "" && allWindowsIdx.hasCovering(vehNS.String, lineCodeNS.String, tsNum) {
+					if relinkHeap.wouldAccept(delayNum, tsNum, seq) {
+						relinkHeap.consider(buildCand(seq))
+					}
+					continue
+				}
+
+				aggTotalCount++
+				if !aggHasMaxDelay || delayNum > aggMaxDelay {
+					aggMaxDelay, aggHasMaxDelay = delayNum, true
+				}
+				if delayNum < incidentSevereDelayMin {
+					if !aggHasMaxCommercialDelay || delayNum > aggMaxCommercialDelay {
+						aggMaxCommercialDelay, aggHasMaxCommercialDelay = delayNum, true
+					}
+				}
+				if isRtVal.valid && isRtVal.f == 0 {
+					aggNonRealtimeCount++
+				}
+				if !hasVisits {
+					sk := "null"
+					if stopNameNS.Valid {
+						sk = "s" + stopNameNS.String
+					}
+					sa := fallbackStopCounts[sk]
+					if sa == nil {
+						sa = &stopCountAgg{stopName: nullStrToAny(stopNameNS), key: sk}
+						fallbackStopCounts[sk] = sa
+					}
+					sa.cnt++
+					_, hr, _, herr := hourCache.lookupFloat(tsNum, tsVal.valid)
+					if herr != nil {
+						scanErr = herr
+						break
+					}
+					fallbackHourCounts[hr]++
+				}
+				if delayNum < incidentSevereDelayMin {
+					if regularHeap.wouldAccept(delayNum, tsNum, seq) {
+						regularHeap.consider(buildCand(seq))
+					}
+				} else if investigationHeap.wouldAccept(delayNum, tsNum, seq) {
+					investigationHeap.consider(buildCand(seq))
 				}
 			}
-			if !isNullish(vals[9]) && jsNumber(vals[9]) == 0 {
-				aggNonRealtimeCount++
-			}
-			if !hasVisits {
-				sk := valueKey(stopNameVal)
-				sa := fallbackStopCounts[sk]
-				if sa == nil {
-					sa = &stopCountAgg{stopName: stopNameVal, key: sk}
-					fallbackStopCounts[sk] = sa
-				}
-				sa.cnt++
-				hr, herr := madridHourAny(tsVal)
-				if herr != nil {
-					scanErr = herr
-					return false
-				}
-				fallbackHourCounts[hr]++
-			}
-			if delayNum < incidentSevereDelayMin {
-				regularHeap.consider(cand)
-			} else {
-				investigationHeap.consider(cand)
-			}
-			return true
-		})
+			return rows.Err()
+		}()
 		if err != nil {
 			return err
 		}
@@ -578,16 +572,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 
 		// Up to 30 000 samples feed the clustering; fetch 30 001 so an exact
 		// 30 000-row result is not misreported as truncated.
-		err = rdr.each(`
-        SELECT `+incidentColumns+`
-        FROM delay_logs
-        WHERE `+sqlWhere+`
-        ORDER BY timestamp DESC
-        LIMIT 30001
-      `, baseParams, func(cols []string, vals []any) bool {
-			clusterRowsDesc = append(clusterRowsDesc, newIncRow(cols, vals))
-			return len(clusterRowsDesc) < 30001
-		})
+		clusterRowsDesc, err = scanDelayIncidentClusterRows(rdr, sqlWhere, baseParams, scanSeq)
 		return err
 	}); err != nil {
 		return nil, err
@@ -853,14 +838,15 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 	}
 	var clusterRows []*incRow
 	for i := len(clusterRowsDesc) - 1; i >= 0; i-- {
-		r := clusterRowsDesc[i]
-		if deadheadIdx.covering(r.vehicleID, r.lineCode, r.timestamp) == nil &&
-			backIdx.covering(r.vehicleID, r.lineCode, r.timestamp) == nil &&
-			jumpIdx.covering(r.vehicleID, r.lineCode, r.timestamp) == nil {
+		r := &clusterRowsDesc[i]
+		vehStr, _ := r.vehicleID.(string)
+		lineStr, _ := r.lineCode.(string)
+		if !(vehStr != "" && (deadheadIdx.hasCovering(vehStr, lineStr, r.ts) ||
+			backIdx.hasCovering(vehStr, lineStr, r.ts) ||
+			jumpIdx.hasCovering(vehStr, lineStr, r.ts))) {
 			clusterRows = append(clusterRows, r)
 		}
 	}
-	clusterRowsDesc = nil
 	sort.SliceStable(clusterRows, func(i, j int) bool {
 		a, b := clusterRows[i], clusterRows[j]
 		return orF(float64(localeCompareJS(jsString(a.lineCode), jsString(b.lineCode), false)), a.ts-b.ts) < 0
@@ -945,7 +931,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 				if !truthy(bestTrack.direction) && truthy(r.direction) {
 					bestTrack.direction = r.direction
 				}
-				bestTrack.endTime = r.formattedDate
+				bestTrack.endTime = nullStrToAny(r.formattedDate)
 				bestTrack.sampleCount++
 				bestTrack.delaySum += rDelay
 				bestTrack.lastDelay = r.delayMins
@@ -974,8 +960,8 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 					closeReason:     nil,
 					firstTs:         rts,
 					lastTs:          rts,
-					startTime:       r.formattedDate,
-					endTime:         r.formattedDate,
+					startTime:       nullStrToAny(r.formattedDate),
+					endTime:         nullStrToAny(r.formattedDate),
 					hourOfDay:       r.hourOfDay,
 					maxDelay:        rDelay,
 					delaySum:        rDelay,
@@ -995,6 +981,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		}
 	}
 	clusterRows = nil
+	clusterRowsDesc = nil
 	byLine = nil
 
 	resetRecovered := func(ps []*Obj) []*Obj {

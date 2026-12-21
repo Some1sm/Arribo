@@ -32,17 +32,17 @@ func ambAtTerminus(rt *movRoute, lat, lon float64) bool {
 		haversineKm(lat, lon, rt.Stops[len(rt.Stops)-1].Lat, rt.Stops[len(rt.Stops)-1].Lon) <= 0.15
 }
 
-// ambNextTerminalDeparture finds the earliest upcoming departure at or near the
-// parked terminus coordinates (checking both the route's own terminus and any
-// opposite-direction origin stop within 150 m). It returns (dep, true) when a
-// departure source (gcLoaded timetable or fresh Moventis prediction) is known;
-// a zero dep with known=true means no trip departs before the end of service.
+// ambNextTerminalDeparture finds the earliest upcoming boardable departure at
+// or near the parked terminus coordinates (checking origin stops within 150 m).
+// It returns (dep, true) when a departure source (gencatData timetable or fresh
+// Moventis prediction) is known; a zero dep with known=true means no trip
+// departs before the end of service.
 func ambNextTerminalDeparture(s *movStatic, lineID int, lat, lon float64, preds map[[3]int]movPrediction, obsAt, now time.Time) (dep time.Time, known bool) {
 	if s == nil {
 		return time.Time{}, false
 	}
 	routes := s.Routes[lineID]
-	if g := gcLoaded; g != nil {
+	if g := gencatData(); g != nil {
 		seen := map[int]bool{}
 		var best time.Time
 		anyKnown := false
@@ -50,19 +50,18 @@ func ambNextTerminalDeparture(s *movStatic, lineID int, lat, lon float64, preds 
 			if len(rt.Stops) < 2 {
 				continue
 			}
-			for _, st := range []movStop{rt.Stops[0], rt.Stops[len(rt.Stops)-1]} {
-				if seen[st.ID] || haversineKm(lat, lon, st.Lat, st.Lon) > 0.15 {
-					continue
-				}
-				seen[st.ID] = true
-				d, ok := g.nextDeparture(lineID, st.ID, obsAt)
-				if !ok {
-					continue
-				}
-				anyKnown = true
-				if !d.IsZero() && (best.IsZero() || d.Before(best)) {
-					best = d
-				}
+			st := rt.Stops[0]
+			if seen[st.ID] || haversineKm(lat, lon, st.Lat, st.Lon) > 0.15 {
+				continue
+			}
+			seen[st.ID] = true
+			d, ok := g.nextBoardableDeparture(lineID, st.ID, obsAt)
+			if !ok {
+				continue
+			}
+			anyKnown = true
+			if !d.IsZero() && (best.IsZero() || d.Before(best)) {
+				best = d
 			}
 		}
 		if anyKnown {

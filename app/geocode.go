@@ -3,7 +3,7 @@ package main
 // Catalonia-bounded address & place geocoder for /api/geocode?q=...
 // Combines instant catalog station/stop matches with OpenStreetMap Nominatim
 // (bounded to Catalonia's bounding box, 1 req/s rate limit, 15 min cache)
-// and falls back to the local street index when offline or rate-limited.
+// and falls back to the Catalonia-wide Photon street geocoder when offline or rate-limited.
 
 import (
 	"context"
@@ -42,8 +42,24 @@ func truncateGeocodeQuery(q string) string {
 	return q[:cut]
 }
 
-// Catalonia bounding box: west,north,east,south for Nominatim viewbox.
-const cataloniaViewbox = "0.15,42.87,3.35,40.52"
+// Catalonia bounding box coordinates shared between Nominatim and Photon.
+const (
+	cataloniaMinLon = 0.15
+	cataloniaMaxLon = 3.35
+	cataloniaMinLat = 40.52
+	cataloniaMaxLat = 42.87
+
+	// Catalonia bounding box: west,north,east,south for Nominatim viewbox.
+	cataloniaViewbox = "0.15,42.87,3.35,40.52"
+	// Catalonia bounding box: minLon,minLat,maxLon,maxLat for Photon bbox.
+	cataloniaPhotonBBox = "0.15,40.52,3.35,42.87"
+)
+
+func inCataloniaBBox(lat, lon float64) bool {
+	return isFinite(lat) && isFinite(lon) &&
+		lat >= cataloniaMinLat && lat <= cataloniaMaxLat &&
+		lon >= cataloniaMinLon && lon <= cataloniaMaxLon
+}
 
 type geocodeHit struct {
 	Name     string  `json:"name"`
@@ -128,7 +144,7 @@ func (s *Server) geocodeCataloniaWithAwait(ctx context.Context, query string, li
 		hits = append(hits, nomHits...)
 	}
 
-	// 2. Fallback / supplement with local street index if Nominatim returned few/no hits.
+	// 2. Fallback / supplement with Catalonia-wide Photon street search if Nominatim returned few/no hits.
 	if len(hits) < 3 && s != nil {
 		if streets, serr := s.searchStreets(query, 4); serr == nil {
 			for _, st := range streets {
@@ -211,6 +227,52 @@ func hasNearbyGeocodeHit(hits []geocodeHit, lat, lon, radiusM float64) bool {
 		}
 	}
 	return false
+}
+
+func hasNearbyStreetObj(streets []any, lat, lon, radiusM float64) bool {
+	for _, raw := range streets {
+		st, _ := raw.(*Obj)
+		if st == nil {
+			continue
+		}
+		sLat, sLon := st.Num("lat"), st.Num("lon")
+		if sLat == 0 && sLon == 0 {
+			continue
+		}
+		if distM(sLat, sLon, lat, lon) <= radiusM {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) appendCataloniaStreetHits(baseCtx context.Context, geoQ string, streets []any, maxStreets int) []any {
+	var awaitFn func(func())
+	if s.w != nil {
+		awaitFn = s.w.await
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 3*time.Second)
+	catHits := s.geocodeCataloniaWithAwait(ctx, geoQ, maxStreets, awaitFn)
+	cancel()
+	for _, h := range catHits {
+		if h.Type == "stop" {
+			continue
+		}
+		if hasNearbyStreetObj(streets, h.Lat, h.Lon, 120) {
+			continue
+		}
+		streets = append(streets, O(
+			"name", h.Name,
+			"subtitle", h.Subtitle,
+			"cityName", h.Subtitle,
+			"lat", h.Lat,
+			"lon", h.Lon,
+		))
+		if len(streets) >= maxStreets {
+			break
+		}
+	}
+	return streets
 }
 
 func acquireNominatimSlot(ctx context.Context) error {

@@ -543,6 +543,46 @@ async function testRenderItinerary() {
   assert.ok(originBadgeHtml.includes('--node-color:#10b981'), 'unsafe origin color should fall back to #10b981');
   assert.ok(originBadgeHtml.includes('Origin &lt;Plaza&gt;'));
   assert.ok(originBadgeHtml.includes('14:10'));
+  assert.ok(
+    originBadgeHtml.includes('<div class="node-name node-name--row"><span class="node-name-text">Origin &lt;Plaza&gt;</span><span class="itinerary-node-rt '),
+    'boarding badge must render .node-name-text beside .itinerary-node-rt inside .node-name--row'
+  );
+
+  const transferBadgeHtml = env.mapInst._itineraryBadgeMarkers[1].marker.options.icon.html;
+  assert.ok(
+    transferBadgeHtml.includes('<div class="node-name node-name--row"><span class="node-name-text">Transfer Hub</span><span class="itinerary-node-rt '),
+    'transfer badge must render .node-name-text beside .itinerary-node-rt inside .node-name--row'
+  );
+
+  const destBadgeHtml = env.mapInst._itineraryBadgeMarkers[2].marker.options.icon.html;
+  assert.ok(destBadgeHtml.includes('<div class="node-name">'), 'alight badge keeps plain .node-name');
+  assert.ok(!destBadgeHtml.includes('node-name--row'), 'alight badge must not use .node-name--row');
+
+  // CSS contract: .node-name-text truncates with ellipsis and .itinerary-node-rt never shrinks/wraps
+  const itineraryCss = fl.read('public/css/components/itinerary.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const extractRule = (selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const blocks = [...itineraryCss.matchAll(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`, 'g'))].map((m) => m[1]);
+    assert.ok(blocks.length > 0, `missing CSS rule for ${selector}`);
+    return blocks.join('\n');
+  };
+  const nameTextRule = extractRule('.itinerary-node-badge .node-name-text');
+  assert.match(nameTextRule, /min-width:\s*0\b/, '.node-name-text must set min-width: 0');
+  assert.match(nameTextRule, /overflow:\s*hidden\b/, '.node-name-text must set overflow: hidden');
+  assert.match(nameTextRule, /text-overflow:\s*ellipsis\b/, '.node-name-text must set text-overflow: ellipsis');
+  assert.match(nameTextRule, /white-space:\s*nowrap\b/, '.node-name-text must set white-space: nowrap');
+
+  const rtRule = extractRule('.itinerary-node-rt');
+  assert.match(rtRule, /flex-shrink:\s*0\b/, '.itinerary-node-rt must set flex-shrink: 0');
+  assert.match(rtRule, /white-space:\s*nowrap\b/, '.itinerary-node-rt must set white-space: nowrap');
+
+  const rowRule = extractRule('.itinerary-node-badge .node-name--row');
+  const rowMax = Number(rowRule.match(/max-width:\s*(\d+)px/)?.[1]);
+  assert.ok(rowMax > 140, `expected widened .node-name--row max-width > 140px, got ${rowMax}`);
+
+  const compactRowRule = extractRule('.itinerary-node-badge.is-compact .node-name--row');
+  const compactRowMax = Number(compactRowRule.match(/max-width:\s*(\d+)px/)?.[1]);
+  assert.ok(compactRowMax > 115, `expected widened compact .node-name--row max-width > 115px, got ${compactRowMax}`);
 
   // fitBounds called by default
   assert.equal(env.leaflet.fitBoundsCalls.length, 1);

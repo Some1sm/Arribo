@@ -392,7 +392,6 @@ func snapshotVehicleForIPC(o *Obj) *Obj {
 	} else {
 		o.each(appendEntry)
 	}
-	cp.buildIndex()
 	if cp.IsUndef("lat") {
 		if rawLat := cp.Get("latitude"); !isNullish(rawLat) {
 			if n := jsNumber(rawLat); isFinite(n) {
@@ -420,6 +419,9 @@ func snapshotVehicleForIPC(o *Obj) *Obj {
 				cp.Set("longitude", n)
 			}
 		}
+	}
+	if cp.index == nil {
+		cp.buildIndex()
 	}
 	cp.fleetSnapshot = true
 	return cp

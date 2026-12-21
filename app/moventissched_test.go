@@ -53,3 +53,34 @@ func TestMovSchedStoreRollingExpiryAndDayType(t *testing.T) {
 		t.Fatalf("expected entry to expire after 25h, got %v", exp)
 	}
 }
+
+func TestMovSchedStoreLookupForDayMidnightRolloverAndExpiry(t *testing.T) {
+	st := newMovSchedStore("")
+	// Friday 2026-11-27 (wkd) -> Saturday 2026-11-28 (sat).
+	fri := time.Date(2026, 11, 27, 23, 0, 0, 0, madrid)
+	sat := time.Date(2026, 11, 28, 0, 5, 0, 0, madrid)
+
+	st.record(7018, []movStopETA{
+		{LineID: 53, Dest: "Mataró", Sched: []string{"23:55"}},
+	}, fri)
+	st.record(7018, []movStopETA{
+		{LineID: 53, Dest: "Mataró", Sched: []string{"23:40"}},
+	}, sat)
+
+	// After midnight on Saturday, lookupForDay(fri, sat) returns Friday's wkd
+	// schedule while lookup(sat) returns Saturday's sat schedule.
+	gotFri := st.lookupForDay(53, 7018, fri, sat)
+	if len(gotFri["Mataró"]) != 1 || gotFri["Mataró"][0] != "23:55" {
+		t.Fatalf("lookupForDay(fri, sat) = %v, want [23:55]", gotFri)
+	}
+	gotSat := st.lookup(53, 7018, sat)
+	if len(gotSat["Mataró"]) != 1 || gotSat["Mataró"][0] != "23:40" {
+		t.Fatalf("lookup(sat) = %v, want [23:40]", gotSat)
+	}
+
+	// Once Friday's entry expires, lookupForDay(fri, afterExpiry) returns nil
+	// instead of substituting Saturday's schedule.
+	if gotExp := st.lookupForDay(53, 7018, fri, fri.Add(25*time.Hour)); gotExp != nil {
+		t.Fatalf("expired Friday lookupForDay returned %v, want nil", gotExp)
+	}
+}

@@ -276,39 +276,10 @@ func movCleanDest(rawDest string, matched *movRoute) string {
 }
 
 // movMatchRoute finds the best direction index and clean destination label
-// for a Moventis trayecto string (handling both short destinations like
-// "Barcelona" and full route labels like "(C10) BCN - MATARÓ (PER LA NII)").
+// for a Moventis trayecto string, falling back to direction "0" when unmatched.
 func movMatchRoute(routes []movRoute, dest string) (string, string) {
-	// If the label has "ORIGIN - DEST", match the destination side first so
-	// "(C10) BCN - MATARÓ" matches Mataró rather than BCN.
-	destSide := dest
-	if idx := strings.Index(dest, " - "); idx >= 0 {
-		destSide = dest[idx+3:]
-	}
-	matchIn := func(candidate string) *movRoute {
-		norm := foldStationName(candidate)
-		if norm == "" {
-			return nil
-		}
-		for i := range routes {
-			rd := foldStationName(routes[i].Dest)
-			if rd == "" {
-				continue
-			}
-			if rd == norm || strings.Contains(norm, rd) || strings.Contains(rd, norm) ||
-				(rd == "bcn" && strings.Contains(norm, "barcelona")) ||
-				(rd == "barcelona" && strings.Contains(norm, "bcn")) {
-				return &routes[i]
-			}
-		}
-		return nil
-	}
-	rt := matchIn(destSide)
-	if rt == nil && destSide != dest {
-		rt = matchIn(dest)
-	}
-	if rt != nil {
-		return numToString(float64(movDirectionOf(routes, rt.Trayecto))), movCleanDest(dest, rt)
+	if dir, clean, ok := movMatchRouteStrict(routes, dest); ok {
+		return dir, clean
 	}
 	return "0", movCleanDest(dest, nil)
 }
@@ -419,21 +390,11 @@ func movEstimateDelay(p *movPoller, lineID, stopID int, dirStr string, routes []
 	badgeText = "Previsió de Moventis"
 	delaySource = "operator_prediction"
 
-	var cachedDirTimes []string
 	if len(extraSched) > 0 {
-		matched, hasMatch = matchMovSched(extraSched, expected, movDelayMaxEarly, movStopMatchLate)
+		matched, hasMatch = matchMovSchedByDay(movSchedForDirDay(nil, 0, 0, "", nil, extraSched, now), expected, movDelayMaxEarly, movStopMatchLate)
 	}
 	if !hasMatch && p != nil && p.sched != nil {
-		if byDest := p.sched.lookup(lineID, stopID, now); len(byDest) > 0 {
-			for dest, list := range byDest {
-				if d, _ := movMatchRoute(routes, dest); d == dirStr {
-					cachedDirTimes = append(cachedDirTimes, list...)
-				}
-			}
-			if len(cachedDirTimes) > 0 {
-				matched, hasMatch = matchMovSched(cachedDirTimes, expected, movDelayMaxEarly, movStopMatchLate)
-			}
-		}
+		matched, hasMatch = matchMovSchedByDay(movSchedForDirDay(p.sched, lineID, stopID, dirStr, routes, nil, now), expected, movDelayMaxEarly, movStopMatchLate)
 	}
 	gc := gencatData()
 	if !hasMatch && gc != nil {
@@ -447,6 +408,10 @@ func movEstimateDelay(p *movPoller, lineID, stopID int, dirStr string, routes []
 		matched, hasMatch = gc.nearestDepartureForDir(lineID, stopID, gcDir, expected, movDelayMaxEarly, movStopMatchLate)
 	}
 	if !hasMatch {
+		var cachedDirTimes []string
+		if p != nil && p.sched != nil {
+			cachedDirTimes = movCachedSchedForDirDay(p.sched, lineID, stopID, dirStr, routes, now, now)
+		}
 		combined := make([]string, 0, len(extraSched)+len(cachedDirTimes))
 		combined = append(combined, extraSched...)
 		combined = append(combined, cachedDirTimes...)
@@ -760,7 +725,10 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 			if p != nil && p.sched != nil {
 				if byDest := p.sched.lookup(id, stopNum, now); len(byDest) > 0 {
 					for dest, hhList := range byDest {
-						dirStr, cleanDest := movMatchRoute(routes, dest)
+						dirStr, cleanDest, ok := movMatchRouteStrict(routes, dest)
+						if !ok {
+							continue
+						}
 						destTitle := strOrNil(cleanDest)
 						for _, hhmm := range hhList {
 							at, ok := movSchedTime(hhmm, now)

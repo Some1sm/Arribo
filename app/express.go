@@ -172,17 +172,18 @@ type fileBody struct {
 }
 
 type xres struct {
-	w        http.ResponseWriter
-	h        http.Header
-	req      *xreq
-	status   int
-	ended    bool
-	body     []byte
-	file     *fileBody
-	compress bool // compression() runs before this response's handler
-	endLen   int  // compression's `length` (-1 = undefined)
-	sse      *sseClient
-	noETag   bool // disables automatic ETag generation and 304 revalidation
+	w          http.ResponseWriter
+	h          http.Header
+	req        *xreq
+	status     int
+	ended      bool
+	body       []byte
+	gunzipBody []byte
+	file       *fileBody
+	compress   bool // compression() runs before this response's handler
+	endLen     int  // compression's `length` (-1 = undefined)
+	sse        *sseClient
+	noETag     bool // disables automatic ETag generation and 304 revalidation
 }
 
 func newXres(w http.ResponseWriter, q *xreq) *xres {
@@ -991,10 +992,6 @@ const brotliPoolMaxPayload = 1 << 20 // 1 MiB
 var brotliPool = sync.Pool{New: func() any {
 	return brotli.NewWriterOptions(io.Discard, brotli.WriterOptions{Quality: 2, LGWin: 18})
 }}
-var gzipPool = sync.Pool{New: func() any {
-	w, _ := gzip.NewWriterLevel(io.Discard, gzip.DefaultCompression)
-	return w
-}}
 var deflatePool = sync.Pool{New: func() any {
 	w, _ := zlib.NewWriterLevel(io.Discard, zlib.DefaultCompression)
 	return w
@@ -1024,7 +1021,7 @@ func (res *xres) flush() error {
 		res.h.Del("Content-Length")
 	}
 	res.w.WriteHeader(res.status)
-	if res.req.method == "HEAD" || (res.body == nil && res.file == nil) {
+	if res.req.method == "HEAD" || (res.body == nil && res.file == nil && res.gunzipBody == nil) {
 		return nil
 	}
 	payloadSize := int64(len(res.body))
@@ -1069,6 +1066,8 @@ func (res *xres) flush() error {
 	var err error
 	if res.file != nil {
 		err = copyFileRegion(out, res.file)
+	} else if res.gunzipBody != nil {
+		payloadSize, err = writeGunzipped(out, res.gunzipBody)
 	} else {
 		_, err = out.Write(res.body)
 	}

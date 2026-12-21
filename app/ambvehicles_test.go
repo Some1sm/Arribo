@@ -2104,7 +2104,7 @@ func TestAmbResolveVehEstimateDelayAndAngleDiff(t *testing.T) {
 			byMovLine: map[int]*gcLine{53: {Code: "C-10"}},
 			lineSvc:   map[int]map[string]bool{53: {svcKey: true}},
 			times: map[[4]int][]gcStopTime{
-				{53, rt.Stops[0].ID, -1, 0}: {
+				{53, rt.Stops[0].ID, -1, 1}: {
 					{service: svcKey, sec: depSec},
 					{service: svcKey, sec: lastSec},
 				},
@@ -2536,4 +2536,281 @@ func TestCachedAmbRouteIndexImmediateEviction(t *testing.T) {
 	if !op2Cached || cacheLen != 1 {
 		t.Fatalf("expected only op2 in ambRouteIdxCache, got op2Cached=%v len=%d", op2Cached, cacheLen)
 	}
+}
+
+func TestAmbNextTerminalDepartureBoardableAndConcurrentInit(t *testing.T) {
+	today := time.Date(2026, 12, 16, 14, 0, 0, 0, madrid)
+	dayStart := today.AddDate(0, 0, -1).Format("20060102")
+	dayEnd := today.AddDate(0, 0, 1).Format("20060102")
+
+	rtOut := movRoute{
+		LineID: 53, Trayecto: 1, Dest: "BCN",
+		Stops: []movStop{
+			{ID: 7100, Name: "Start", Lat: 41.5500, Lon: 2.4500, Km: 0.0},
+			{ID: 7101, Name: "Mid", Lat: 41.5000, Lon: 2.4000, Km: 7.0},
+			{ID: 7102, Name: "End", Lat: 41.4500, Lon: 2.3500, Km: 14.0},
+		},
+	}
+	rtInSeparate := movRoute{
+		LineID: 53, Trayecto: 2, Dest: "Mataro",
+		Stops: []movStop{
+			rtOut.Stops[2],
+			rtOut.Stops[1],
+			{ID: 99999, Name: "DropOff", Lat: rtOut.Stops[0].Lat, Lon: rtOut.Stops[0].Lon, Km: 14.0},
+		},
+	}
+	rtInShared := movRoute{
+		LineID: 53, Trayecto: 2, Dest: "Mataro",
+		Stops: []movStop{
+			rtOut.Stops[2],
+			rtOut.Stops[1],
+			{ID: 7100, Name: "Start", Lat: rtOut.Stops[0].Lat, Lon: rtOut.Stops[0].Lon, Km: 14.0},
+		},
+	}
+	sSeparate := &movStatic{
+		Lines:  map[int]movLine{53: {ID: 53, Code: "C-10"}},
+		Routes: map[int][]movRoute{53: {rtOut, rtInSeparate}},
+	}
+	sShared := &movStatic{
+		Lines:  map[int]movLine{53: {ID: 53, Code: "C-10"}},
+		Routes: map[int][]movRoute{53: {rtOut, rtInShared}},
+	}
+
+	t.Run("ignores_dropoff_arrivals_at_separate_stop_during_layover_and_eos", func(t *testing.T) {
+		gcOnce.Do(func() {})
+		prevGC := gcLoaded
+		t.Cleanup(func() { gcLoaded = prevGC })
+
+		svcKey := "SVC1"
+		gcLoaded = &gcData{
+			Services: map[string]gcService{
+				svcKey: {
+					Start: dayStart,
+					End:   dayEnd,
+					Days:  [7]int{1, 1, 1, 1, 1, 1, 1},
+				},
+			},
+			byMovLine: map[int]*gcLine{53: {Code: "C-10"}},
+			lineSvc:   map[int]map[string]bool{53: {svcKey: true}},
+			times: map[[4]int][]gcStopTime{
+				// Outgoing boardable departures at origin stop 7100: 14:02 and 22:00.
+				{53, 7100, -1, 1}: {
+					{service: svcKey, sec: 14*3600 + 2*60},
+					{service: svcKey, sec: 22 * 3600},
+				},
+				// Incoming drop-off arrivals at stop 99999: 13:35 (mid-day) and 22:25 (post-EOS).
+				{53, 99999, -1, 0}: {
+					{service: svcKey, sec: 13*3600 + 35*60},
+					{service: svcKey, sec: 22*3600 + 25*60},
+				},
+				{53, 99999, -1, 1}: {
+					{service: svcKey, sec: 13*3600 + 35*60},
+					{service: svcKey, sec: 22*3600 + 25*60},
+				},
+			},
+			added:   map[string]map[string]bool{},
+			removed: map[string]map[string]bool{},
+			effDate: map[[2]string]string{},
+		}
+
+		// Mid-day layover: bus arrives at 13:20. Incoming drop-off at 13:35 on stop 99999
+		// must NOT override the real 14:02 outgoing departure at stop 7100.
+		obsMid := time.Date(today.Year(), today.Month(), today.Day(), 13, 20, 0, 0, madrid)
+		wantDep := time.Date(today.Year(), today.Month(), today.Day(), 14, 2, 0, 0, madrid)
+		dep, known := ambNextTerminalDeparture(sSeparate, 53, rtOut.Stops[0].Lat, rtOut.Stops[0].Lon, nil, obsMid, today)
+		if !known || !dep.Equal(wantDep) {
+			t.Fatalf("mid-day ambNextTerminalDeparture = (%v, %v), want (%v, true)", dep, known, wantDep)
+		}
+		if res, ok := ambResolveVeh(sSeparate, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
+			Line: "C-10", Dir: 2, Lat: rtOut.Stops[0].Lat, Lon: rtOut.Stops[0].Lon, VehID: "V20",
+			ObservedAt: obsMid, MoveAt: obsMid.Add(-3 * time.Minute),
+		}, nil, obsMid.Add(25*time.Minute), obsMid.Add(25*time.Minute)); !ok || !res.isTerminalLayover {
+			t.Fatalf("expected bus to stay held at 13:45 (past 13:35 drop-off arrival), got ok=%v res=%+v", ok, res)
+		}
+
+		// End-of-service: bus arrives at 22:10 after the 22:00 last outgoing trip.
+		// Incoming drop-off at 22:25 on stop 99999 must NOT keep the bus ghosting.
+		obsEOS := time.Date(today.Year(), today.Month(), today.Day(), 22, 10, 0, 0, madrid)
+		depEOS, knownEOS := ambNextTerminalDeparture(sSeparate, 53, rtOut.Stops[0].Lat, rtOut.Stops[0].Lon, nil, obsEOS, obsEOS.Add(3*time.Minute))
+		if !knownEOS {
+			t.Fatalf("EOS ambNextTerminalDeparture expected known=true, got false")
+		}
+		if !depEOS.IsZero() && depEOS.Sub(obsEOS) <= ambVehTerminalHoldMax {
+			t.Fatalf("EOS ambNextTerminalDeparture picked drop-off arrival %v within hold max", depEOS)
+		}
+		if _, ok := ambResolveVeh(sSeparate, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
+			Line: "C-10", Dir: 2, Lat: rtOut.Stops[0].Lat, Lon: rtOut.Stops[0].Lon, VehID: "V21",
+			ObservedAt: obsEOS, MoveAt: obsEOS.Add(-3 * time.Minute),
+		}, nil, obsEOS.Add(3*time.Minute), obsEOS.Add(3*time.Minute)); ok {
+			t.Fatalf("expected EOS bus to drop promptly instead of ghosting on 22:25 drop-off arrival")
+		}
+	})
+
+	t.Run("shared_origin_and_dropoff_stop_id_excludes_final_arrivals", func(t *testing.T) {
+		gcOnce.Do(func() {})
+		prevGC := gcLoaded
+		t.Cleanup(func() { gcLoaded = prevGC })
+
+		g := &gcData{
+			Services: map[string]gcService{
+				"1": {Start: dayStart, End: dayEnd, Days: [7]int{1, 1, 1, 1, 1, 1, 1}},
+			},
+			Lines: []gcLine{
+				{
+					Code: "C-10",
+					Directions: []gcDir{
+						{
+							DirectionID: 0,
+							Stops: []gcStop{
+								{ID: "S_SHARED", Lat: rtOut.Stops[0].Lat, Lon: rtOut.Stops[0].Lon},
+								{ID: "S_END", Lat: rtOut.Stops[2].Lat, Lon: rtOut.Stops[2].Lon},
+							},
+							Patterns: []gcPattern{{Trips: 2, Stops: []int{0, 1}}},
+							Trips: []gcTrip{
+								{Service: "1", Pattern: 0, Times: []string{"14:02:00", "14:40:00"}},
+								{Service: "1", Pattern: 0, Times: []string{"22:00:00", "22:35:00"}},
+							},
+						},
+						{
+							DirectionID: 1,
+							Stops: []gcStop{
+								{ID: "S_END", Lat: rtOut.Stops[2].Lat, Lon: rtOut.Stops[2].Lon},
+								{ID: "S_SHARED", Lat: rtOut.Stops[0].Lat, Lon: rtOut.Stops[0].Lon},
+							},
+							Patterns: []gcPattern{{Trips: 2, Stops: []int{0, 1}}},
+							Trips: []gcTrip{
+								{Service: "1", Pattern: 0, Times: []string{"13:00:00", "13:35:00"}},
+								{Service: "1", Pattern: 0, Times: []string{"21:50:00", "22:25:00"}},
+							},
+						},
+					},
+				},
+			},
+		}
+		g.Crosswalk.LineIds = map[string]int{"C-10": 53}
+		g.Crosswalk.Stops = map[string]struct {
+			Gtfs string `json:"gtfs"`
+			Code string `json:"code"`
+		}{
+			"7100": {Gtfs: "S_SHARED"},
+		}
+		g.index()
+		gcLoaded = g
+
+		obsMid := time.Date(today.Year(), today.Month(), today.Day(), 13, 20, 0, 0, madrid)
+		wantArr := time.Date(today.Year(), today.Month(), today.Day(), 13, 35, 0, 0, madrid)
+		wantDep := time.Date(today.Year(), today.Month(), today.Day(), 14, 2, 0, 0, madrid)
+
+		// Existing nextDeparture keeps including final drop-off arrivals (for movDueFunc).
+		if got, ok := g.nextDeparture(53, 7100, obsMid); !ok || !got.Equal(wantArr) {
+			t.Fatalf("nextDeparture = (%v, %v), want (%v, true)", got, ok, wantArr)
+		}
+		// nextBoardableDeparture excludes final drop-off arrivals at the shared stop.
+		if got, ok := g.nextBoardableDeparture(53, 7100, obsMid); !ok || !got.Equal(wantDep) {
+			t.Fatalf("nextBoardableDeparture = (%v, %v), want (%v, true)", got, ok, wantDep)
+		}
+		// ambNextTerminalDeparture uses nextBoardableDeparture on the shared stop ID.
+		if got, known := ambNextTerminalDeparture(sShared, 53, rtOut.Stops[0].Lat, rtOut.Stops[0].Lon, nil, obsMid, today); !known || !got.Equal(wantDep) {
+			t.Fatalf("shared-stop ambNextTerminalDeparture = (%v, %v), want (%v, true)", got, known, wantDep)
+		}
+
+		// End-of-service at shared stop: 22:25 incoming arrival must be excluded.
+		obsEOS := time.Date(today.Year(), today.Month(), today.Day(), 22, 10, 0, 0, madrid)
+		if _, ok := ambResolveVeh(sShared, 53, movLine{ID: 53, Code: "C-10"}, ambVeh{
+			Line: "C-10", Dir: 2, Lat: rtOut.Stops[0].Lat, Lon: rtOut.Stops[0].Lon, VehID: "V22",
+			ObservedAt: obsEOS, MoveAt: obsEOS.Add(-3 * time.Minute),
+		}, nil, obsEOS.Add(3*time.Minute), obsEOS.Add(3*time.Minute)); ok {
+			t.Fatalf("expected EOS bus at shared origin/drop-off stop to drop instead of holding until 22:25 arrival")
+		}
+	})
+
+	t.Run("concurrent_ambNextTerminalDeparture_and_gencatData_lazy_init", func(t *testing.T) {
+		prevRoot := appRoot
+		prevGC := gcLoaded
+		t.Cleanup(func() {
+			appRoot = prevRoot
+			gcOnce = sync.Once{}
+			gcOnce.Do(func() {})
+			gcLoaded = prevGC
+		})
+
+		tmpDir := t.TempDir()
+		dataDir := filepath.Join(tmpDir, "src", "data")
+		if err := os.MkdirAll(dataDir, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dataDir, err)
+		}
+		fixture := map[string]any{
+			"lines": []map[string]any{
+				{
+					"code": "C-10",
+					"directions": []map[string]any{
+						{
+							"directionId": 0,
+							"stops": []map[string]any{
+								{"id": "S_ORIGIN", "lat": rtOut.Stops[0].Lat, "lon": rtOut.Stops[0].Lon},
+								{"id": "S_END", "lat": rtOut.Stops[2].Lat, "lon": rtOut.Stops[2].Lon},
+							},
+							"patterns": []map[string]any{{"trips": 1, "stops": []int{0, 1}}},
+							"trips":    []map[string]any{{"service": "1", "pattern": 0, "times": []string{"14:02:00", "14:40:00"}}},
+						},
+					},
+				},
+			},
+			"services": map[string]any{
+				"1": map[string]any{
+					"start": dayStart,
+					"end":   dayEnd,
+					"days":  []int{1, 1, 1, 1, 1, 1, 1},
+				},
+			},
+			"crosswalk": map[string]any{
+				"lineIds": map[string]int{"C-10": 53},
+				"stops": map[string]any{
+					"7100": map[string]string{"gtfs": "S_ORIGIN"},
+				},
+			},
+		}
+		raw, err := json.Marshal(fixture)
+		if err != nil {
+			t.Fatalf("marshal fixture: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dataDir, "gencat_casas.json"), raw, 0o644); err != nil {
+			t.Fatalf("write fixture: %v", err)
+		}
+
+		appRoot = tmpDir
+		gcOnce = sync.Once{}
+		gcLoaded = nil
+
+		obsMid := time.Date(today.Year(), today.Month(), today.Day(), 13, 20, 0, 0, madrid)
+		wantDep := time.Date(today.Year(), today.Month(), today.Day(), 14, 2, 0, 0, madrid)
+
+		const workers = 16
+		start := make(chan struct{})
+		errCh := make(chan string, workers)
+		var wg sync.WaitGroup
+		for i := 0; i < workers; i++ {
+			wg.Add(1)
+			go func(id int) {
+				defer wg.Done()
+				<-start
+				if id%2 == 0 {
+					if g := gencatData(); g == nil {
+						errCh <- "gencatData() returned nil"
+					}
+					return
+				}
+				dep, known := ambNextTerminalDeparture(sSeparate, 53, rtOut.Stops[0].Lat, rtOut.Stops[0].Lon, nil, obsMid, today)
+				if !known || !dep.Equal(wantDep) {
+					errCh <- "ambNextTerminalDeparture missed lazy-loaded departure"
+				}
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+		close(errCh)
+		for msg := range errCh {
+			t.Error(msg)
+		}
+	})
 }

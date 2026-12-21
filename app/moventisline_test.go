@@ -2406,3 +2406,112 @@ func BenchmarkMovTurnaround24Lines(b *testing.B) {
 		}
 	})
 }
+
+func TestMovMatchRouteStrictEstimateDelayAndStopDepartures(t *testing.T) {
+	gcOnce.Do(func() {})
+	prevGC := gcLoaded
+	gcLoaded = nil
+	prevMov := movLive.Load()
+	prevAmb := ambVehLive.Load()
+	t.Cleanup(func() {
+		gcLoaded = prevGC
+		movLive.Store(prevMov)
+		ambVehLive.Store(prevAmb)
+	})
+
+	routes := []movRoute{
+		{
+			LineID: 53, Trayecto: 1, Dest: "MATARÓ",
+			Stops: []movStop{
+				{ID: 7101, Name: "Origin", Km: 0},
+				{ID: 7102, Name: "Terminus", Km: 5},
+			},
+		},
+		{
+			LineID: 53, Trayecto: 2, Dest: "BCN",
+			Stops: []movStop{
+				{ID: 7102, Name: "Terminus", Km: 0},
+				{ID: 7101, Name: "Origin", Km: 5},
+			},
+		},
+	}
+
+	t.Run("movMatchRouteStrict_vs_movMatchRoute", func(t *testing.T) {
+		if dir, clean, ok := movMatchRouteStrict(routes, "ESTACIO DEL NORD"); ok || dir != "" || clean != "Estacio del Nord" {
+			t.Fatalf("movMatchRouteStrict(unmatched) = (%q, %q, %v), want (\"\", \"Estacio del Nord\", false)", dir, clean, ok)
+		}
+		if dir, clean, ok := movMatchRouteStrict(routes, ""); ok || dir != "" || clean != "" {
+			t.Fatalf("movMatchRouteStrict(empty) = (%q, %q, %v), want (\"\", \"\", false)", dir, clean, ok)
+		}
+		if dir, _, ok := movMatchRouteStrict(routes, "(C10) BCN - MATARÓ"); !ok || dir != "0" {
+			t.Fatalf("movMatchRouteStrict(MATARÓ) = (%q, %v), want (\"0\", true)", dir, ok)
+		}
+		if dir, _ := movMatchRoute(routes, "ESTACIO DEL NORD"); dir != "0" {
+			t.Fatalf("movMatchRoute wrapper must preserve \"0\" fallback, got %q", dir)
+		}
+	})
+
+	t.Run("movEstimateDelay_rollover_and_strict_filter", func(t *testing.T) {
+		fri := time.Date(2026, 11, 27, 23, 0, 0, 0, madrid)
+		sat := time.Date(2026, 11, 28, 0, 2, 0, 0, madrid)
+		expected := sat.Add(3 * time.Minute) // Saturday 00:05
+		wantSched := time.Date(2026, 11, 27, 23, 55, 0, 0, madrid)
+
+		p := &movPoller{sched: newMovSchedStore("")}
+		p.sched.record(7101, []movStopETA{
+			{LineID: 53, Dest: "Mataró", Sched: []string{"23:55"}},
+		}, fri)
+		p.sched.record(7101, []movStopETA{
+			{LineID: 53, Dest: "Mataró", Sched: []string{"23:40"}},
+		}, sat)
+
+		// Live extraSched from Saturday ("23:40") must not be applied to Friday;
+		// cached Friday wkd ("23:55") should match with +10 min.
+		matched, hasMatch, _, _, delayMins, _, _, _ := movEstimateDelay(p, 53, 7101, "0", routes, expected, sat, []string{"23:40"})
+		if !hasMatch || !matched.Equal(wantSched) || delayMins != 10.0 {
+			t.Fatalf("movEstimateDelay rollover = (%v, %v, %v), want (%v, true, 10)", matched.In(madrid), hasMatch, delayMins, wantSched)
+		}
+
+		// Unrecognized cached destination must not match direction "0".
+		pLeak := &movPoller{sched: newMovSchedStore("")}
+		now := time.Date(2026, 11, 25, 18, 0, 0, 0, madrid)
+		pLeak.sched.record(7101, []movStopETA{
+			{LineID: 53, Dest: "ESTACIO DEL NORD", Sched: []string{"18:04"}},
+		}, now)
+		if _, hasMatch, _, _, _, _, _, _ := movEstimateDelay(pLeak, 53, 7101, "0", routes, now.Add(10*time.Minute), now, nil); hasMatch {
+			t.Fatalf("movEstimateDelay matched unrecognized cached destination into dir 0")
+		}
+	})
+
+	t.Run("movStopDepartures_skips_unmatched_cached_destinations", func(t *testing.T) {
+		now := time.Date(2026, 11, 25, 18, 0, 0, 0, madrid)
+		p := &movPoller{
+			lineIDs: []int{53},
+			sched:   newMovSchedStore(""),
+			preds:   map[[3]int]movPrediction{},
+		}
+		p.snap.Store(&movSnapshot{
+			Lines: []int{53},
+			Static: &movStatic{
+				Lines:  map[int]movLine{53: {ID: 53, Code: "C-10", Name: "MATARÓ - BARCELONA"}},
+				Routes: map[int][]movRoute{53: routes},
+			},
+		})
+		p.sched.record(7101, []movStopETA{
+			{LineID: 53, Dest: "ESTACIO DEL NORD", Sched: []string{"18:10"}},
+			{LineID: 53, Dest: "Mataró", Sched: []string{"18:20"}},
+		}, now)
+		movLive.Store(p)
+		ambVehLive.Store(nil)
+
+		res := movStopDepartures(nil, rtLineStop{ID: "7101", Name: "Origin"}, "C-10", "0", now)
+		deps := res.Arr("departures")
+		if len(deps) != 1 {
+			t.Fatalf("expected 1 matched dir 0 cached departure (skipping ESTACIO DEL NORD), got %d: %s", len(deps), toJSON(res))
+		}
+		dep := deps[0].(*Obj)
+		if dep.Str("destination") != "Mataró" || dep.Str("scheduledTime") != "18:20" {
+			t.Fatalf("unexpected cached departure: %s", toJSON(dep))
+		}
+	})
+}

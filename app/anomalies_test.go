@@ -426,3 +426,194 @@ func TestScheduleFallbackHelpers(t *testing.T) {
 		}
 	})
 }
+
+func testSamplesToObjs(samples []vehicleSample) []*Obj {
+	out := make([]*Obj, len(samples))
+	for i, s := range samples {
+		o := O(
+			"vehicleId", s.vehicleID,
+			"lineCode", s.lineCode,
+			"direction", s.direction,
+			"delayMins", s.delayMins,
+			"timestamp", s.timestamp,
+			"stopName", s.stopName,
+		)
+		if s.hasSchedTime {
+			o.Set("scheduledTime", s.scheduledTime)
+		}
+		out[i] = o
+	}
+	return out
+}
+
+func TestTypedAnomalyDetectorsParity(t *testing.T) {
+	base := 1700000000000.0
+	min := 60000.0
+
+	t.Run("delayJumps parity and input immutability", func(t *testing.T) {
+		// Deliberately unsorted, multi-vehicle, includes sentinel delay <= -15, NaN, empty vehicleId, and lowercase lineCode.
+		samples := []vehicleSample{
+			{vehicleID: "2602", lineCode: "l2", direction: "1", delayMins: 16, timestamp: base + 5*min, stopName: "StopY"},
+			{vehicleID: "2601", lineCode: "l1", direction: "0", delayMins: 15, timestamp: base + 6*min, stopName: "StopB"},
+			{vehicleID: "2601", lineCode: "L1", direction: "0", delayMins: -15, timestamp: base + 1*min, stopName: "Sentinel"},
+			{vehicleID: "", lineCode: "L1", direction: "0", delayMins: 20, timestamp: base + 2*min, stopName: "NoVeh"},
+			{vehicleID: "2601", lineCode: "L1", direction: "0", delayMins: 2, timestamp: base + 0*min, stopName: "StopA"},
+			{vehicleID: "2601", lineCode: "l1", direction: "0", delayMins: 14, timestamp: base + 3*min, stopName: "StopB"},
+			{vehicleID: "2601", lineCode: "L1", direction: "0", delayMins: 16, timestamp: base + 9*min, stopName: "StopC"},
+			{vehicleID: "2602", lineCode: "L2", direction: "1", delayMins: 1, timestamp: base + 0*min, stopName: "StopX"},
+			{vehicleID: "2601", lineCode: "L1", direction: "0", delayMins: math.NaN(), timestamp: base + 4*min, stopName: "NaNDelay"},
+		}
+		orig := append([]vehicleSample(nil), samples...)
+
+		got := findDelayJumpsSamples(samples)
+		want := findDelayJumps(testSamplesToObjs(samples))
+		if string(toJSON(got)) != string(toJSON(want)) {
+			t.Fatalf("findDelayJumpsSamples mismatch:\ngot:  %s\nwant: %s", toJSON(got), toJSON(want))
+		}
+		if len(got) != 2 {
+			t.Fatalf("expected 2 delay jumps, got %d: %s", len(got), toJSON(got))
+		}
+		// Verify input slice was not mutated in place.
+		for i := range samples {
+			if math.IsNaN(orig[i].delayMins) {
+				if !math.IsNaN(samples[i].delayMins) {
+					t.Fatalf("sample[%d].delayMins mutated", i)
+				}
+				continue
+			}
+			if samples[i] != orig[i] {
+				t.Fatalf("sample[%d] mutated: got %+v, want %+v", i, samples[i], orig[i])
+			}
+		}
+	})
+
+	t.Run("tripRelinks parity and input immutability", func(t *testing.T) {
+		stopIdx := func(lineCode, direction, stopName any) *StopPos {
+			switch strOr(stopName, "") {
+			case "Origin":
+				return &StopPos{Indexes: []int{0}, LastIndex: 5}
+			case "Mid1":
+				return &StopPos{Indexes: []int{2}, LastIndex: 5}
+			case "Mid2":
+				return &StopPos{Indexes: []int{3}, LastIndex: 5}
+			case "Mid3":
+				return &StopPos{Indexes: []int{4}, LastIndex: 5}
+			case "End":
+				return &StopPos{Indexes: []int{5}, LastIndex: 5}
+			default:
+				return nil
+			}
+		}
+		samples := []vehicleSample{
+			// Bus 2601: valid mid-route relink (unsorted order).
+			{vehicleID: "2601", lineCode: "L1", direction: "0", delayMins: 1, timestamp: base + 6*min, stopName: "Mid3"},
+			{vehicleID: "2601", lineCode: "l1", direction: "0", delayMins: 22, timestamp: base + 0*min, stopName: "Mid1"},
+			{vehicleID: "2601", lineCode: "L1", direction: "0", delayMins: -18, timestamp: base + 1*min, stopName: "Mid1"},
+			{vehicleID: "2601", lineCode: "L1", direction: "0", delayMins: 21, timestamp: base + 2*min, stopName: "Mid2"},
+			// Bus 2602: drop at Origin -> excluded when stopIndex != nil.
+			{vehicleID: "2602", lineCode: "L1", direction: "0", delayMins: 20, timestamp: base + 0*min, stopName: "Origin"},
+			{vehicleID: "2602", lineCode: "L1", direction: "0", delayMins: 1, timestamp: base + 3*min, stopName: "Mid1"},
+		}
+		orig := append([]vehicleSample(nil), samples...)
+
+		got := findTripRelinksSamples(samples, stopIdx)
+		want := findTripRelinks(testSamplesToObjs(samples), stopIdx)
+		if string(toJSON(got)) != string(toJSON(want)) {
+			t.Fatalf("findTripRelinksSamples mismatch:\ngot:  %s\nwant: %s", toJSON(got), toJSON(want))
+		}
+		if len(got) != 1 {
+			t.Fatalf("expected 1 relink with stopIndex, got %d: %s", len(got), toJSON(got))
+		}
+
+		// Also verify nil stopIndex parity.
+		gotNil := findTripRelinksSamples(samples, nil)
+		wantNil := findTripRelinks(testSamplesToObjs(samples), nil)
+		if string(toJSON(gotNil)) != string(toJSON(wantNil)) {
+			t.Fatalf("findTripRelinksSamples(nil) mismatch:\ngot:  %s\nwant: %s", toJSON(gotNil), toJSON(wantNil))
+		}
+		if !reflect.DeepEqual(samples, orig) {
+			t.Fatalf("findTripRelinksSamples mutated input slice")
+		}
+	})
+
+	t.Run("deadheadReturns parity and input immutability", func(t *testing.T) {
+		stopIdx := func(lineCode, direction, stopName any) *StopPos {
+			dir := jsString(direction)
+			if dir == "0" {
+				switch strOr(stopName, "") {
+				case "S0":
+					return &StopPos{Indexes: []int{0}, LastIndex: 10}
+				case "S1":
+					return &StopPos{Indexes: []int{1}, LastIndex: 10}
+				case "S2":
+					return &StopPos{Indexes: []int{2}, LastIndex: 10}
+				case "S7":
+					return &StopPos{Indexes: []int{7}, LastIndex: 10}
+				case "S8":
+					return &StopPos{Indexes: []int{8}, LastIndex: 10}
+				case "S9":
+					return &StopPos{Indexes: []int{9}, LastIndex: 10}
+				}
+			}
+			if dir == "1" && strOr(stopName, "") == "Opp1" {
+				return &StopPos{Indexes: []int{1}, LastIndex: 10}
+			}
+			return nil
+		}
+		tripMins := func(lineCode, direction string) any { return 30.0 }
+
+		// Unsorted, includes empty direction and sentinel delay.
+		samples := []vehicleSample{
+			{vehicleID: "2669", lineCode: "L8", direction: "0", delayMins: 2, timestamp: base + 14*min, stopName: "S2", hasSchedTime: true},
+			{vehicleID: "2669", lineCode: "l8", direction: "0", delayMins: 18, timestamp: base + 0*min, stopName: "S7", hasSchedTime: true},
+			{vehicleID: "2669", lineCode: "L8", direction: "", delayMins: 5, timestamp: base + 1*min, stopName: "S8", hasSchedTime: true},
+			{vehicleID: "2669", lineCode: "L8", direction: "0", delayMins: -20, timestamp: base + 1*min, stopName: "S8", hasSchedTime: true},
+			{vehicleID: "2669", lineCode: "L8", direction: "0", delayMins: 20, timestamp: base + 2*min, stopName: "S8", hasSchedTime: true},
+			{vehicleID: "2669", lineCode: "L8", direction: "0", delayMins: 24, timestamp: base + 4*min, stopName: "S9", hasSchedTime: true},
+			{vehicleID: "2669", lineCode: "L8", direction: "1", delayMins: 32, timestamp: base + 6*min, stopName: "Opp1", scheduledTime: "10:15", hasSchedTime: true},
+			{vehicleID: "2669", lineCode: "L8", direction: "1", delayMins: 35, timestamp: base + 8*min, stopName: "Opp1", scheduledTime: "10:15", hasSchedTime: true},
+			{vehicleID: "2669", lineCode: "L8", direction: "0", delayMins: 2, timestamp: base + 10*min, stopName: "S0", hasSchedTime: true},
+			{vehicleID: "2669", lineCode: "L8", direction: "0", delayMins: 2, timestamp: base + 12*min, stopName: "S1", hasSchedTime: true},
+		}
+		orig := append([]vehicleSample(nil), samples...)
+
+		got := findDeadheadReturnsSamples(samples, stopIdx, tripMins)
+		want := findDeadheadReturns(testSamplesToObjs(samples), stopIdx, tripMins)
+		if string(toJSON(got)) != string(toJSON(want)) {
+			t.Fatalf("findDeadheadReturnsSamples mismatch:\ngot:  %s\nwant: %s", toJSON(got), toJSON(want))
+		}
+		if len(got) != 1 {
+			t.Fatalf("expected 1 deadhead return, got %d: %s", len(got), toJSON(got))
+		}
+		if !reflect.DeepEqual(samples, orig) {
+			t.Fatalf("findDeadheadReturnsSamples mutated input slice")
+		}
+	})
+}
+
+func TestScheduleStopIndexMemoization(t *testing.T) {
+	ensureIncidentTestSchedules(t)
+	ds := getDirectionSchedule("1", "0", "weekday", "")
+	if ds == nil || len(ds.Stops) < 3 {
+		t.Fatalf("unexpected L1 dir 0 schedule: %v", ds)
+	}
+	stopName := strOr(ds.Stops[2].Raw.Get("name"), "")
+
+	cache := newStopIndexCache()
+	idx := cache.lookup
+	first := idx("L1", "0", stopName)
+	if first == nil || len(first.Indexes) == 0 {
+		t.Fatalf("expected non-nil StopPos for %q", stopName)
+	}
+	second := idx("L1", "0", stopName)
+	if first != second {
+		t.Fatalf("expected cached *StopPos pointer reuse, got %p vs %p", first, second)
+	}
+	// Missing line/direction is cached as nil without panicking.
+	if got := idx("L999", "0", stopName); got != nil {
+		t.Fatalf("expected nil for missing line, got %+v", got)
+	}
+	if _, loaded := cache.byDir[stopIndexDirKey{lineCode: "L999", direction: "0"}]; !loaded {
+		t.Fatalf("expected missing direction lookup to be cached")
+	}
+}

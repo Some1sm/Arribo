@@ -64,6 +64,32 @@ func TestReportCacheLoadReportFileAndDiskRecovery(t *testing.T) {
 		t.Fatalf("expected error for missing file")
 	}
 
+	// Pretty-printed legacy JSON file -> compacted and parsed directly without *Obj round-trip.
+	prettyPath := filepath.Join(dir, "legacy_pretty.json")
+	prettyBytes := []byte("{\n  \"summary\": {\n    \"totalRecordedArrivals\": 99\n  },\n  \"meta\": {\n    \"generatedTimestamp\": 1794304900000\n  }\n}\n")
+	if err := os.WriteFile(prettyPath, prettyBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ePretty, err := loadReportFile(reportFile{filename: "legacy_pretty.json", fullPath: prettyPath, mtime: 1005})
+	if err != nil || ePretty == nil {
+		t.Fatalf("loadReportFile(pretty) = (%v, %v)", ePretty, err)
+	}
+	if !ePretty.hasMetaTs || ePretty.metaTs != 1794304900000 || !ePretty.hasSummary {
+		t.Fatalf("unexpected pretty metadata: hasMetaTs=%v ts=%v hasSummary=%v", ePretty.hasMetaTs, ePretty.metaTs, ePretty.hasSummary)
+	}
+	if sum, _ := ePretty.get("summary").(*Obj); sum == nil || sum.Num("totalRecordedArrivals") != 99 {
+		t.Fatalf("unexpected pretty summary: %s", toJSON(sum))
+	}
+
+	// Trailing tokens -> error.
+	trailingPath := filepath.Join(dir, "trailing.json")
+	if err := os.WriteFile(trailingPath, []byte(`{"summary":{"totalRecordedArrivals":1}}{"extra":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadReportFile(reportFile{filename: "trailing.json", fullPath: trailingPath, mtime: 1006}); err == nil {
+		t.Fatalf("expected error for trailing JSON tokens")
+	}
+
 	// Fill >8 entries in reportFileCache to exercise cache clear path.
 	for i := 0; i < 9; i++ {
 		p := filepath.Join(dir, fmt.Sprintf("fill_%d.json", i))
@@ -382,6 +408,10 @@ func TestReportEntryPrecompressedMetadataAndBytes(t *testing.T) {
 	large := newReportEntry(O(
 		"summary", O("totalRecordedArrivals", 420.0, "avgDelaySec", 35.5),
 		"meta", O("generatedTimestamp", float64(nowMs())),
+		"rankingMostDelayed", []any{O("lineCode", "L1", "avgDelaySec", 42.0)},
+		"agencyStats", []any{O("agencyId", "mataro", "visits", 420.0)},
+		"termometre", O("grade", "B", "punctualityPct", 84.5),
+		"hourlyDelays", []any{O("hour", 8.0, "avgDelaySec", 30.0)},
 		"allStopDelays", stops,
 	))
 	if large == nil {
@@ -399,6 +429,18 @@ func TestReportEntryPrecompressedMetadataAndBytes(t *testing.T) {
 	if large.respRaw != nil {
 		t.Errorf("expected respRaw=nil when respGz is populated, got len=%d", len(large.respRaw))
 	}
+	// Precompressed entry must drop bulky fields like allStopDelays/hourlyDelays from e.fields
+	// while retaining summary, meta, rankingMostDelayed, agencyStats, and termometre.
+	for _, dropped := range []string{"allStopDelays", "hourlyDelays"} {
+		if large.get(dropped) != Undefined {
+			t.Errorf("expected precompressed reportEntry to drop %q from fields", dropped)
+		}
+	}
+	for _, kept := range []string{"summary", "meta", "rankingMostDelayed", "agencyStats", "termometre"} {
+		if large.get(kept) == Undefined {
+			t.Errorf("expected precompressed reportEntry to retain %q in fields", kept)
+		}
+	}
 	if !strings.HasPrefix(large.respETagGz, `W/"`) || large.respETagGz != weakETagBytes(large.respGz) {
 		t.Errorf("unexpected respETagGz=%q", large.respETagGz)
 	}
@@ -415,6 +457,9 @@ func TestReportEntryPrecompressedMetadataAndBytes(t *testing.T) {
 	}
 	if len(decoded) != 2 || decoded["success"] != true || decoded["report"] == nil {
 		t.Fatalf("expected single-copy {success:true, report:{...}}, got keys=%v", decoded)
+	}
+	if rep, ok := decoded["report"].(map[string]any); !ok || rep["allStopDelays"] == nil || rep["hourlyDelays"] == nil {
+		t.Fatalf("expected gunzipped respGz to still contain full report including allStopDelays and hourlyDelays")
 	}
 
 	// 2. Small valid report (< 1024 bytes): skips gzip and keeps respRaw directly.

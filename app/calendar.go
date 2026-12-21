@@ -232,6 +232,26 @@ func isRegionalHoliday(ms int64) bool {
 	return regionalHolidaysForYear(c.Year)[ymd(c.Year, c.Month, c.Day)]
 }
 
+func scheduleDayType(now time.Time, holiday bool) string {
+	if holiday {
+		return "sunday"
+	}
+	switch now.In(madrid).Weekday() {
+	case time.Saturday:
+		return "saturday"
+	case time.Sunday:
+		return "sunday"
+	default:
+		return "weekday"
+	}
+}
+
+// todayRegionalScheduleDayType returns the schedule day type using only
+// Catalonia-wide/national public holidays (excluding Mataró-only local holidays).
+func todayRegionalScheduleDayType(now time.Time) string {
+	return scheduleDayType(now, isRegionalHoliday(now.UnixMilli()))
+}
+
 // holidayInfo returns nil when the date is not a modelled holiday.
 func holidayInfo(ms int64) *Obj {
 	c := getDateComponents(ms)

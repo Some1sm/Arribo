@@ -1,7 +1,4 @@
-/**
- * Arribo! i18n dictionary: ES (dades).
- * Loaded on demand by public/js/i18n/i18n.js.
- */
+/* Arribo! i18n dictionary: ES (dades). Loaded on demand by public/js/i18n/i18n.js. */
 (function (global) {
   'use strict';
   const dict = {
@@ -416,9 +413,12 @@
     'dades.heatCellTip': "{label} (Haz clic para abrir el menú de detalle)",
     'dades.heatTitle': "Retraso por parada y hora",
     'dades.heatDesc': "Observaciones registradas, no viajes únicos ni causas de congestión. Hora local: Europe/Madrid. Valores en minutos. * Menos de 5 muestras. <strong>Haz clic en cualquier franja horaria o parada para abrir el menú de detalle.</strong>",
-    'dades.heatLegendLow': "Menos de 3 min",
-    'dades.heatLegendMid': "3–5 min",
-    'dades.heatLegendHigh': "5 min o más",
+    'dades.heatLegendLow': "Hasta {onTime} min",
+    'dades.heatLegendMid': ">{onTime}–{severe} min",
+    'dades.heatLegendHigh': "Más de {severe} min",
+    'dades.heatLegendMixedLow': "Puntual (según operador)",
+    'dades.heatLegendMixedMid': "Retraso moderado",
+    'dades.heatLegendMixedHigh': "Retraso grave",
     'dades.heatLegendEmpty': "— Sin datos",
     'dades.heatCaption': "Retraso medio por hora (haz clic en una franja para ver el detalle)",
     'dades.heatColStopLine': "Parada / línea",

@@ -32,6 +32,11 @@ type jsonParser struct {
 // strings repeat; long free text rarely does.
 const internMaxLen = 64
 
+// eachOnInternMaxEntries caps the per-scan string intern map in eachOn so
+// high-cardinality columns (such as formatted timestamps) cannot grow memory
+// without bound.
+const eachOnInternMaxEntries = 4096
+
 func parseJSON(b []byte) (any, error) {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()

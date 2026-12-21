@@ -1546,10 +1546,9 @@ func eachOn(qr sqlQueryer, q string, args []any, fn func(cols []string, vals []a
 		ptrs[i] = &raw[i]
 	}
 	vals := make([]any, len(cols))
-	// Short text values (line codes, vehicle and stop ids, enum-like flags)
-	// repeat on most rows; keeping one copy each makes a large result much
-	// smaller while it is held. The map keeps the boxed value, so a repeat
-	// is not boxed again.
+	// Short text values (line codes, vehicle/stop ids, enum flags) repeat on
+	// most rows; keeping one boxed copy up to eachOnInternMaxEntries avoids
+	// repeated boxing without letting high-cardinality scans grow unbounded.
 	intern := map[string]any{}
 	for rows.Next() {
 		if err := rows.Scan(ptrs...); err != nil {
@@ -1560,7 +1559,7 @@ func eachOn(qr sqlQueryer, q string, args []any, fn func(cols []string, vals []a
 			if str, ok := v.(string); ok && len(str) <= internMaxLen {
 				if kept, ok := intern[str]; ok {
 					v = kept
-				} else {
+				} else if len(intern) < eachOnInternMaxEntries {
 					intern[str] = v
 				}
 			}

@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -173,9 +174,10 @@ func downloadFileConditional(ctx context.Context, url, path string, headers map[
 }
 
 // gtfsConditionalValidators reports whether a non-stale local timetable is
-// eligible for an hourly conditional HTTP check (expiring_soon, expired, or
-// active cutover window) and has at least one stored HTTP validator (ETag or
-// Last-Modified). Feeds without validators fall back to gtfsStaleAfter (20h).
+// eligible for an hourly conditional HTTP check (expiring_soon, expired,
+// unknown, or active cutover window) and has at least one stored HTTP validator
+// (ETag or Last-Modified). Feeds without validators fall back to gtfsStaleAfter
+// (20h).
 func gtfsConditionalValidators(ctx context.Context, agencyID, dbPath string, now time.Time) (gtfsHTTPValidators, bool) {
 	tt, err := openRtTimetable(dbPath)
 	if err != nil || tt == nil {
@@ -188,13 +190,39 @@ func gtfsConditionalValidators(ctx context.Context, agencyID, dbPath string, now
 	}
 	h := tt.feedHorizon(ctx)
 	_, status := classifyGtfsFeedHorizon(h.EffectiveEndDate, now, gtfsExpiringSoonThreshold(h))
-	if status == "expiring_soon" || status == "expired" {
+	if status == "expiring_soon" || status == "expired" || status == "unknown" {
 		return v, true
 	}
 	if evaluateGtfsCutover(ctx, agencyID, tt, now) != nil {
 		return v, true
 	}
 	return gtfsHTTPValidators{}, false
+}
+
+func hasNonEmptyRtCatalog(agencyID string) bool {
+	prev, ok := rtCatalog.Load(agencyID)
+	if !ok {
+		return false
+	}
+	op, ok := prev.(*rtCatalogOp)
+	return ok && len(op.Lines) > 0
+}
+
+func syncSecondaryRtCatalogs(agencyID string) {
+	if agencyID == movSarbusAgencyID {
+		// NAP 1581 now owns Sarbus: shrink moventis_valles to the lines it
+		// does not publish (Cerdanyola CV1-CV5), or drop it if none loaded.
+		if st := movLleidaInterurbanStatic.Load(); st != nil {
+			publishMovVallesAndLleidaStatic(st)
+		} else {
+			rtCatalog.Delete(movVallesAgencyID)
+		}
+	}
+	if agencyID == gencatBusAgencyID {
+		if st := movLleidaInterurbanStatic.Load(); st != nil {
+			publishMovVallesAndLleidaStatic(st)
+		}
+	}
 }
 
 // refreshTimetableWithZip downloads and imports one operator's static GTFS.
@@ -366,4 +394,20 @@ func runTimetableRefresher(ctx context.Context, srcs []rtSource) {
 			safeCheck()
 		}
 	}
+}
+
+func parseGTFSTime(s string) (int, error) {
+	t := strings.TrimSpace(s)
+	hStr, rest, ok1 := strings.Cut(t, ":")
+	mStr, secStr, ok2 := strings.Cut(rest, ":")
+	if !ok1 || !ok2 || strings.IndexByte(secStr, ':') >= 0 {
+		return 0, fmt.Errorf("invalid time: %q", s)
+	}
+	h, err1 := strconv.Atoi(hStr)
+	m, err2 := strconv.Atoi(mStr)
+	sec, err3 := strconv.Atoi(secStr)
+	if err1 != nil || err2 != nil || err3 != nil || h < 0 || m < 0 || m >= 60 || sec < 0 || sec >= 60 {
+		return 0, fmt.Errorf("invalid time: %q", s)
+	}
+	return h*3600 + m*60 + sec, nil
 }

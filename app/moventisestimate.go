@@ -662,6 +662,11 @@ type movDelayReportCacheEnt struct {
 	data any
 }
 
+const (
+	movDelayReportCacheTTL        = 60 * time.Second
+	movDelayReportCacheMaxEntries = 8
+)
+
 var (
 	movDelayReportCacheMu sync.Mutex
 	movDelayReportCache   = map[float64]movDelayReportCacheEnt{}
@@ -669,14 +674,41 @@ var (
 
 func cachedMovDelayReport(t *movDelayTracker, hours float64, now time.Time, st *movStatic) any {
 	movDelayReportCacheMu.Lock()
-	if ent, ok := movDelayReportCache[hours]; ok && now.Sub(ent.at) < 60*time.Second {
-		movDelayReportCacheMu.Unlock()
-		return ent.data
+	if ent, ok := movDelayReportCache[hours]; ok {
+		if now.Sub(ent.at) < movDelayReportCacheTTL {
+			movDelayReportCacheMu.Unlock()
+			return ent.data
+		}
+		delete(movDelayReportCache, hours)
 	}
 	movDelayReportCacheMu.Unlock()
 	data := t.reportWithStatic(hours, now, st)
 	movDelayReportCacheMu.Lock()
+	for k, e := range movDelayReportCache {
+		if now.Sub(e.at) >= movDelayReportCacheTTL {
+			delete(movDelayReportCache, k)
+		}
+	}
 	movDelayReportCache[hours] = movDelayReportCacheEnt{at: now, data: data}
+	for len(movDelayReportCache) > movDelayReportCacheMaxEntries {
+		var oldestKey float64
+		var oldestAt time.Time
+		found := false
+		for k, e := range movDelayReportCache {
+			if k == hours {
+				continue
+			}
+			if !found || e.at.Before(oldestAt) || (e.at.Equal(oldestAt) && k < oldestKey) {
+				oldestKey = k
+				oldestAt = e.at
+				found = true
+			}
+		}
+		if !found {
+			break
+		}
+		delete(movDelayReportCache, oldestKey)
+	}
 	movDelayReportCacheMu.Unlock()
 	return data
 }

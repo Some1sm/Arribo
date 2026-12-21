@@ -107,6 +107,146 @@ func TestCachedMovDelayReportTTLAndKeys(t *testing.T) {
 	}
 }
 
+func TestCachedMovDelayReportSweepsExpiredEntries(t *testing.T) {
+	resetMovDelayReportCacheForTest(t)
+
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, madrid)
+	tr := newMovDelayTracker("")
+	st := &movStatic{}
+
+	cachedMovDelayReport(tr, 12, now, st)
+	cachedMovDelayReport(tr, 24, now.Add(10*time.Second), st)
+	cachedMovDelayReport(tr, 48, now.Add(40*time.Second), st)
+
+	// At now+60s, hours=12 is expired while hours=24 and hours=48 are still fresh.
+	// Writing a new key (hours=168) must sweep expired hours=12 without removing fresh keys.
+	cachedMovDelayReport(tr, 168, now.Add(movDelayReportCacheTTL), st)
+
+	movDelayReportCacheMu.Lock()
+	_, has12 := movDelayReportCache[12]
+	_, has24 := movDelayReportCache[24]
+	_, has48 := movDelayReportCache[48]
+	_, has168 := movDelayReportCache[168]
+	size := len(movDelayReportCache)
+	movDelayReportCacheMu.Unlock()
+
+	if has12 {
+		t.Fatalf("expected expired hours=12 to be swept")
+	}
+	if !has24 || !has48 || !has168 || size != 3 {
+		t.Fatalf("cache keys after first sweep: has24=%v has48=%v has168=%v size=%d, want all true and size=3", has24, has48, has168, size)
+	}
+
+	// At now+120s, all previous entries except the newly written hours=6 are expired and swept.
+	cachedMovDelayReport(tr, 6, now.Add(2*movDelayReportCacheTTL), st)
+
+	movDelayReportCacheMu.Lock()
+	size = len(movDelayReportCache)
+	_, has6 := movDelayReportCache[6]
+	movDelayReportCacheMu.Unlock()
+
+	if !has6 || size != 1 {
+		t.Fatalf("expected only fresh hours=6 to remain after full expiry sweep, got has6=%v size=%d", has6, size)
+	}
+}
+
+func TestCachedMovDelayReportEvictsOldestAboveCap(t *testing.T) {
+	resetMovDelayReportCacheForTest(t)
+
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, madrid)
+	tr := newMovDelayTracker("")
+	st := &movStatic{}
+
+	// Fill cache to capacity with distinct timestamps: key 10 is oldest, key 80 is newest.
+	for i := 1; i <= movDelayReportCacheMaxEntries; i++ {
+		cachedMovDelayReport(tr, float64(i*10), now.Add(time.Duration(i)*time.Second), st)
+	}
+
+	// Inserting a 9th key must evict the oldest key (10).
+	cachedMovDelayReport(tr, 90, now.Add(20*time.Second), st)
+
+	movDelayReportCacheMu.Lock()
+	if len(movDelayReportCache) != movDelayReportCacheMaxEntries {
+		movDelayReportCacheMu.Unlock()
+		t.Fatalf("cache size = %d, want %d", len(movDelayReportCache), movDelayReportCacheMaxEntries)
+	}
+	if _, has10 := movDelayReportCache[10]; has10 {
+		movDelayReportCacheMu.Unlock()
+		t.Fatalf("expected oldest key 10 to be evicted")
+	}
+	if _, has90 := movDelayReportCache[90]; !has90 {
+		movDelayReportCacheMu.Unlock()
+		t.Fatalf("expected newly inserted key 90 to be retained")
+	}
+	movDelayReportCacheMu.Unlock()
+
+	// Non-monotonic now: inserting key 5 with an earlier timestamp than all existing entries
+	// must never evict key 5 itself; it must evict the oldest other key (20).
+	cachedMovDelayReport(tr, 5, now, st)
+
+	movDelayReportCacheMu.Lock()
+	_, has5 := movDelayReportCache[5]
+	_, has20 := movDelayReportCache[20]
+	size := len(movDelayReportCache)
+	movDelayReportCacheMu.Unlock()
+
+	if !has5 || has20 || size != movDelayReportCacheMaxEntries {
+		t.Fatalf("non-monotonic write: has5=%v has20=%v size=%d, want has5=true has20=false size=%d", has5, has20, size, movDelayReportCacheMaxEntries)
+	}
+
+	// Deterministic tie-breaking: reset and fill with identical timestamps.
+	resetMovDelayReportCacheForTest(t)
+	keys := []float64{50, 10, 40, 20, 80, 30, 70, 60}
+	for _, k := range keys {
+		cachedMovDelayReport(tr, k, now, st)
+	}
+	// Inserting 90 at the same timestamp must evict the smallest tied key (10).
+	cachedMovDelayReport(tr, 90, now, st)
+
+	movDelayReportCacheMu.Lock()
+	_, hasTied10 := movDelayReportCache[10]
+	_, hasTied20 := movDelayReportCache[20]
+	_, hasTied90 := movDelayReportCache[90]
+	tiedSize := len(movDelayReportCache)
+	movDelayReportCacheMu.Unlock()
+
+	if hasTied10 || !hasTied20 || !hasTied90 || tiedSize != movDelayReportCacheMaxEntries {
+		t.Fatalf("tie-break eviction: has10=%v has20=%v has90=%v size=%d, want has10=false has20=true has90=true size=%d", hasTied10, hasTied20, hasTied90, tiedSize, movDelayReportCacheMaxEntries)
+	}
+}
+
+func TestCachedMovDelayReportBoundedAcross168HoursKeys(t *testing.T) {
+	resetMovDelayReportCacheForTest(t)
+
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, madrid)
+	tr := newMovDelayTracker("")
+	st := &movStatic{}
+
+	for h := 1; h <= 168; h++ {
+		cachedMovDelayReport(tr, float64(h), now, st)
+		movDelayReportCacheMu.Lock()
+		n := len(movDelayReportCache)
+		movDelayReportCacheMu.Unlock()
+		if n > movDelayReportCacheMaxEntries {
+			t.Fatalf("after hours=%d, cache size = %d exceeds cap %d", h, n, movDelayReportCacheMaxEntries)
+		}
+	}
+
+	movDelayReportCacheMu.Lock()
+	finalSize := len(movDelayReportCache)
+	for h := 168 - movDelayReportCacheMaxEntries + 1; h <= 168; h++ {
+		if _, ok := movDelayReportCache[float64(h)]; !ok {
+			movDelayReportCacheMu.Unlock()
+			t.Fatalf("expected recent hours=%d to remain in cache", h)
+		}
+	}
+	movDelayReportCacheMu.Unlock()
+
+	if finalSize != movDelayReportCacheMaxEntries {
+		t.Fatalf("final cache size = %d, want %d", finalSize, movDelayReportCacheMaxEntries)
+	}
+}
+
 func TestHMoventisDisabledBackoffAndDelays(t *testing.T) {
 	resetMovDelayReportCacheForTest(t)
 

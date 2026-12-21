@@ -107,6 +107,9 @@ type MataroTracker struct {
 	w              *World
 	agencyTimezone string
 
+	static       *mataroStaticData
+	staticFrozen bool
+
 	linesData      []*Obj
 	routesData     *Obj
 	routesByID     map[string][]*Obj  // routesData[lId] when it is an array
@@ -138,28 +141,11 @@ type MataroTracker struct {
 }
 
 func newMataroTracker(w *World) *MataroTracker {
-	t := &MataroTracker{
-		w:                         w,
-		agencyTimezone:            "Europe/Madrid",
-		routesData:                O(),
-		routesByID:                map[string][]*Obj{},
-		coordsCache:               map[*Obj][]LatLon{},
-		polyTableCache:            map[*Obj]PolyTable{},
-		allStopsMap:               newJSMap(),
-		staticLineCache:           newJSMap(),
-		vehicleHistory:            newJSMap(),
-		ghostHysteresisMemory:     newJSMap(),
-		stopDeparturesMemoryCache: newJSMap(),
-		stopCacheTtlMs:            35000,
-		avisosCacheTtlMs:          5 * 60 * 1000,
-		lineDetailsCache:          newJSMap(),
-		lineDetailsInflight:       map[string]*inflight{},
-		fleetSummaryCache:         newJSMap(),
-		fleetSummaryInflight:      map[string]*inflight{},
-	}
-	t.loadDatasets()
-	t.precompileStaticRoutes()
-	return t
+	return newMataroTrackerWithStatic(w, nil)
+}
+
+func (t *MataroTracker) isStaticFrozen() bool {
+	return t.staticFrozen || (t.static != nil && t.static.frozen)
 }
 
 // routes is this.routesData[lId] || [].
@@ -171,51 +157,41 @@ func (t *MataroTracker) routeCoords(r *Obj) []LatLon {
 	if r == nil {
 		return nil
 	}
-	if t.coordsCache == nil {
-		t.coordsCache = map[*Obj][]LatLon{}
-	}
-	if c, ok := t.coordsCache[r]; ok {
-		return c
-	}
-	raw, _ := r.Get("coords").([]any)
-	out := make([]LatLon, 0, len(raw))
-	for _, x := range raw {
-		c, _ := x.(*Obj)
-		if c == nil {
-			continue
-		}
-		la := c.Get("Latitude")
-		if isUndef(la) {
-			la = or(c.Get("lat"), 0.0)
-		}
-		lo := c.Get("Longitude")
-		if isUndef(lo) {
-			lo = or(c.Get("lon"), 0.0)
-		}
-		lat, lon := parseFloatJS(la), parseFloatJS(lo)
-		if !math.IsNaN(lat) && !math.IsNaN(lon) && (lat != 0 || lon != 0) {
-			out = append(out, LatLon{lat, lon})
+	if t.coordsCache != nil {
+		if c, ok := t.coordsCache[r]; ok {
+			return c
 		}
 	}
-	t.coordsCache[r] = out
+	out := parseRouteCoords(r)
+	if !t.isStaticFrozen() {
+		if t.coordsCache == nil {
+			t.coordsCache = map[*Obj][]LatLon{}
+		}
+		t.coordsCache[r] = out
+	}
 	return out
 }
 
 // routePolyTable returns the cached parsed coordinates and cumulative distance
-// table for route r, computing and caching both on first access.
+// table for route r, computing and caching both on first access unless the
+// static snapshot is frozen.
 func (t *MataroTracker) routePolyTable(r *Obj) ([]LatLon, PolyTable) {
 	raw := t.routeCoords(r)
 	if r == nil || len(raw) < 2 {
 		return raw, PolyTable{}
 	}
-	if t.polyTableCache == nil {
-		t.polyTableCache = map[*Obj]PolyTable{}
-	}
-	if tbl, ok := t.polyTableCache[r]; ok {
-		return raw, tbl
+	if t.polyTableCache != nil {
+		if tbl, ok := t.polyTableCache[r]; ok {
+			return raw, tbl
+		}
 	}
 	tbl := buildPolylineDistanceTable(raw)
-	t.polyTableCache[r] = tbl
+	if !t.isStaticFrozen() {
+		if t.polyTableCache == nil {
+			t.polyTableCache = map[*Obj]PolyTable{}
+		}
+		t.polyTableCache[r] = tbl
+	}
 	return raw, tbl
 }
 
@@ -252,248 +228,10 @@ func (t *MataroTracker) lineInfo(lID string) *Obj {
 	return nil
 }
 
-func (t *MataroTracker) loadDatasets() {
-	getFilePath := func(name string) string {
-		pCity := filepath.Join(appRoot, "data", "cities", "mataro", name)
-		if _, err := os.Stat(pCity); err == nil {
-			return pCity
-		}
-		p1 := filepath.Join(appRoot, "data", name)
-		if _, err := os.Stat(p1); err == nil {
-			return p1
-		}
-		return pCity
-	}
-	readJSON := func(p string) (*Obj, bool) {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return nil, false
-		}
-		v, err := parseJSON(b)
-		if err != nil {
-			log.Printf("[MataroTracker] Error loading datasets: %v", err)
-			return nil, false
-		}
-		o, _ := v.(*Obj)
-		return o, true
-	}
-
-	if raw, ok := readJSON(getFilePath("mataro_lineas.json")); ok {
-		t.linesData = objList(raw.Get("message"))
-	}
-	if raw, ok := readJSON(getFilePath("mataro_routes_full.json")); ok && raw != nil {
-		t.routesData = raw
-		for _, k := range raw.Keys() {
-			if arr, ok := raw.Get(k).([]any); ok {
-				_ = arr
-				t.routesByID[k] = objList(raw.Get(k))
-			}
-		}
-	}
-
-	stopDirections := newJSMap() // sId -> []string (insertion-ordered set)
-	for _, k := range t.routesData.Keys() {
-		if _, ok := t.routesData.Get(k).([]any); !ok {
-			continue
-		}
-		for _, route := range t.routesByID[k] {
-			stops, ok := route.Get("stops").([]any)
-			if !ok {
-				continue
-			}
-			term := ""
-			if len(stops) > 0 {
-				if last, _ := stops[len(stops)-1].(*Obj); last != nil {
-					if n, ok := last.Get("name").(string); ok {
-						term = reStopSuffix.ReplaceAllLiteralString(n, "")
-					}
-				}
-			}
-			if term == "" {
-				term = jsString(or(route.Get("name"), ""))
-			}
-			for _, x := range stops {
-				st, _ := x.(*Obj)
-				if st == nil {
-					continue
-				}
-				sID := jsString(st.Get("id"))
-				if !stopDirections.Has(sID) {
-					stopDirections.Set(sID, []string{})
-				}
-				if term != "" {
-					cur, _ := stopDirections.Get(sID)
-					set := cur.([]string)
-					found := false
-					for _, s := range set {
-						if s == term {
-							found = true
-							break
-						}
-					}
-					if !found {
-						stopDirections.Set(sID, append(set, term))
-					}
-				}
-			}
-		}
-	}
-
-	if raw, ok := readJSON(getFilePath("mataro_paradas.json")); ok {
-		for _, p := range objList(raw.Get("message")) {
-			sID := jsString(p.Get("id"))
-			var rawDests []string
-			if v, ok := stopDirections.Get(sID); ok {
-				rawDests = v.([]string)
-			}
-			var clean []string
-			for _, d := range rawDests {
-				clean = append(clean, jsTrim(reStopSuffix.ReplaceAllLiteralString(d, "")))
-			}
-			clean = uniqueStrings(clean)
-			dests := []string{}
-			for _, d := range clean {
-				if d != "" {
-					dests = append(dests, d)
-				}
-			}
-			dirText := ""
-			if len(dests) > 0 {
-				n := min(2, len(dests))
-				dirText = "Sentit " + strings.Join(dests[:n], " / ")
-			}
-			lineas := or(p.Get("lineas"), []any{})
-			t.allStopsMap.Set(sID, O(
-				"id", sID,
-				"name", reStopSuffix.ReplaceAllLiteralString(jsString(p.Get("name")), ""),
-				"lat", p.Get("latitude"),
-				"lon", p.Get("longitude"),
-				"lineas", lineas,
-				"directionText", dirText,
-				"destinations", stringsToAny(dests),
-			))
-		}
-	}
-	log.Printf("[MataroTracker] Loaded %d lines, %d stops.", len(t.linesData), t.allStopsMap.Len())
-}
-
 func (t *MataroTracker) stopObj(sID string) *Obj {
 	v, _ := t.allStopsMap.Get(sID)
 	o, _ := v.(*Obj)
 	return o
-}
-
-func (t *MataroTracker) staticStops(route *Obj, line *Obj) []any {
-	out := []any{}
-	for idx, s := range objList(route.Get("stops")) {
-		g := t.stopObj(jsString(s.Get("id")))
-		out = append(out, O(
-			"id", jsString(s.Get("id")),
-			"seq", float64(idx+1),
-			"name", reStopSuffix.ReplaceAllLiteralString(jsString(s.Get("name")), ""),
-			"lat", or(s.Get("latitude"), g.Get("lat")),
-			"lon", or(s.Get("longitude"), g.Get("lon")),
-			"code", jsString(s.Get("id")),
-			"zone", "Mataró Urbà",
-			"color", line.Get("color"),
-		))
-	}
-	return out
-}
-
-func (t *MataroTracker) precompileStaticRoutes() {
-	// A route's polyline is the same in every variant of its line; the
-	// templates are only read (responses copy them), so they share one slice.
-	polylines := map[*Obj][]any{}
-	routePolyline := func(r *Obj) []any {
-		if p, ok := polylines[r]; ok {
-			return p
-		}
-		p := polylinePairs(r)
-		polylines[r] = p
-		return p
-	}
-	for _, line := range t.linesData {
-		lID := jsString(line.Get("id"))
-		routes := t.routes(lID)
-		for _, r := range routes {
-			t.routePolyTable(r)
-		}
-		for _, dir := range []string{"0", "1", "both"} {
-			isBoth := dir == "both"
-			dirIdx := 0
-			if !isBoth {
-				dirIdx = int(parseIntOr(dir, 0))
-			}
-			var selected *Obj
-			if dirIdx < len(routes) && routes[dirIdx] != nil {
-				selected = routes[dirIdx]
-			} else if len(routes) > 0 && routes[0] != nil {
-				selected = routes[0]
-			} else {
-				selected = O("coords", []any{}, "stops", []any{})
-			}
-			polyline := routePolyline(selected)
-			stops := t.staticStops(selected, line)
-			allDirections := []any{}
-			for idx, r := range routes {
-				allDirections = append(allDirections, O(
-					"dirId", numToString(float64(idx)),
-					"name", r.Get("name"),
-					"polyline", routePolyline(r),
-					"stops", t.staticStops(r, line),
-				))
-			}
-			directions := []any{}
-			for idx, r := range routes {
-				sc := 0.0
-				if st, ok := r.Get("stops").([]any); ok {
-					sc = float64(len(st))
-				} else if truthy(r.Get("stops")) {
-					sc = jsNumber(lengthOf(r.Get("stops")))
-				}
-				directions = append(directions, O(
-					"dirId", numToString(float64(idx)),
-					"routeId", r.Get("id"),
-					"name", r.Get("name"),
-					"stopsCount", sc,
-				))
-			}
-			direction := "both"
-			directionName := any("Ambdós sentits")
-			if !isBoth {
-				direction = numToString(float64(dirIdx))
-				directionName = or(selected.Get("name"), jsString(line.Get("name")))
-			}
-			var secCoords, secStops any = nil, nil
-			if isBoth && len(allDirections) > 1 {
-				secCoords = allDirections[1].(*Obj).Get("polyline")
-				secStops = allDirections[1].(*Obj).Get("stops")
-			}
-			t.staticLineCache.Set(lID+"_"+dir, O(
-				"lineId", lID,
-				"code", "L"+lID,
-				"name", jsTrim(jsString(line.Get("name"))),
-				"color", or(line.Get("color"), "#009485"),
-				"agency", "Mataró Bus (Avanza)",
-				"group", "mataro",
-				"direction", direction,
-				"directionName", directionName,
-				"directions", directions,
-				"totalStops", float64(len(stops)),
-				"stops", stops,
-				"coords", polyline,
-				"polyline", polyline,
-				"geometrySource", "gtfs",
-				"geometryEstimated", false,
-				"secondaryCoords", secCoords,
-				"secondaryStops", secStops,
-				"secondaryColor", "#38bdf8",
-				"allDirections", allDirections,
-			))
-		}
-	}
-	log.Printf("[MataroTracker] ⚡ Pre-compiled %d static line route variants in memory.", t.staticLineCache.Len())
 }
 
 // lengthOf is v.length for a string or array (undefined otherwise).

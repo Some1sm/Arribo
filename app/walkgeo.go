@@ -11,8 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -276,11 +274,9 @@ func (pr *pedestrianRouter) fetchRoute(ctx context.Context, from, to []float64) 
 // ---------------------------------------------------------------- street geocoder
 
 const (
-	mataroLat         = 41.5388
-	mataroLon         = 2.4445
-	geocodeMaxRadiusM = 12000.0
-	geocodeCacheMax   = 250
-	geocodeCacheTTLms = 3600 * 1000.0
+	nearestStopMaxRadiusM = 2000.0
+	geocodeCacheMax       = 250
+	geocodeCacheTTLms     = 3600 * 1000.0
 )
 
 type geocodeEntry struct {
@@ -360,7 +356,7 @@ func sliceObjs(list []*Obj, limit int) []*Obj {
 	return append([]*Obj(nil), list...)
 }
 
-// searchStreets queries Photon around Mataró; errors yield an empty list.
+// searchStreets queries Photon across Catalonia; errors yield an empty list.
 func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() []*Obj) []*Obj {
 	rawQ := truncateGeocodeQuery(jsTrim(query))
 	if utf16Count(rawQ) < 2 {
@@ -385,7 +381,7 @@ func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() 
 		g.setStopsCatalog(catalog())
 	}
 
-	u := "https://photon.komoot.io/api/?q=" + encodeURIComponent(rawQ) + "&lat=" + strconv.FormatFloat(mataroLat, 'f', -1, 64) + "&lon=" + strconv.FormatFloat(mataroLon, 'f', -1, 64) + "&bbox=2.30,41.48,2.58,41.62&limit=15"
+	u := "https://photon.komoot.io/api/?q=" + encodeURIComponent(rawQ) + "&bbox=" + cataloniaPhotonBBox + "&limit=15"
 	backoffKey := "photon:" + upstreamHostKey(u)
 	if upstreamGuard.inCooldown(backoffKey) {
 		return []*Obj{}
@@ -445,7 +441,7 @@ func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() 
 		}
 		lon := jsNumber(coords[0])
 		lat := jsNumber(coords[1])
-		if distM(mataroLat, mataroLon, lat, lon) > geocodeMaxRadiusM {
+		if !inCataloniaBBox(lat, lon) {
 			continue
 		}
 		rawName := or(p.Get("name"), p.Get("street"))
@@ -460,10 +456,14 @@ func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() 
 		if cleanName == "" {
 			continue
 		}
-		cityV := or(or(p.Get("city"), p.Get("locality")), "Mataró")
-		city, isStr := cityV.(string)
-		if !isStr {
-			city = "Mataró"
+		city := ""
+		for _, k := range []string{"city", "locality", "district", "county"} {
+			if s, ok := p.Get(k).(string); ok {
+				if trimmed := jsTrim(s); trimmed != "" {
+					city = trimmed
+					break
+				}
+			}
 		}
 		dedupe := jsLower(cleanName) + "_" + jsLower(city)
 		if seen[dedupe] {
@@ -471,7 +471,13 @@ func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() 
 		}
 		seen[dedupe] = true
 		nearest := g.findNearestStop(lat, lon)
-		subtitle := "Carrer • " + city
+		if nearest != nil && nearest.Num("distMeters") > nearestStopMaxRadiusM {
+			nearest = nil
+		}
+		subtitle := "Carrer"
+		if city != "" {
+			subtitle = "Carrer • " + city
+		}
 		if nearest != nil {
 			subtitle = "A " + jsString(nearest.Get("distMeters")) + "m de parada " + nearest.Str("name") + " (" + jsString(nearest.Get("walkingMinutes")) + " min a peu)"
 		}
@@ -495,22 +501,6 @@ func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() 
 			"nearestStop", nearestV,
 		))
 	}
-	distOf := func(o *Obj) float64 {
-		n := o.ObjAt("nearestStop")
-		if n == nil {
-			return 99999
-		}
-		return n.Num("distMeters")
-	}
-	sort.SliceStable(results, func(i, j int) bool {
-		a, b := results[i], results[j]
-		aM := strings.Contains(jsLower(a.Str("cityName")), "matar")
-		bM := strings.Contains(jsLower(b.Str("cityName")), "matar")
-		if aM != bM {
-			return aM
-		}
-		return distOf(a)-distOf(b) < 0
-	})
 	g.mu.Lock()
 	if len(g.cache) >= geocodeCacheMax && len(g.order) > 0 {
 		delete(g.cache, g.order[0])

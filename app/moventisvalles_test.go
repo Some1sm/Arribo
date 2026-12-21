@@ -2775,3 +2775,206 @@ func TestMoventisVallesCerdanyolaHubsProvenanceAndRealN(t *testing.T) {
 		t.Fatalf("unexpected CV1 real:N departure: %s", toJSON(dep))
 	}
 }
+
+func TestMovVallesProfileCacheEviction(t *testing.T) {
+	prevValles, hadValles := rtCatalog.Load(movVallesAgencyID)
+	prevLleida, hadLleida := rtCatalog.Load(movLleidaAgencyID)
+	prevSarbus, hadSarbus := rtCatalog.Load(movSarbusAgencyID)
+	prevGencat, hadGencat := rtCatalog.Load(gencatBusAgencyID)
+	prevInter := movLleidaInterurbanStatic.Load()
+	movVallesProfileCache.reset()
+	t.Cleanup(func() {
+		movLleidaInterurbanStatic.Store(prevInter)
+		movVallesProfileCache.reset()
+		restore := func(id string, v any, had bool) {
+			if had {
+				rtCatalog.Store(id, v)
+			} else {
+				rtCatalog.Delete(id)
+			}
+		}
+		restore(movVallesAgencyID, prevValles, hadValles)
+		restore(movLleidaAgencyID, prevLleida, hadLleida)
+		restore(movSarbusAgencyID, prevSarbus, hadSarbus)
+		restore(gencatBusAgencyID, prevGencat, hadGencat)
+	})
+
+	snapshotCache := func() map[int]movEnrichedLineEntry {
+		movVallesProfileCache.mu.Lock()
+		defer movVallesProfileCache.mu.Unlock()
+		out := make(map[int]movEnrichedLineEntry, len(movVallesProfileCache.entries))
+		for k, v := range movVallesProfileCache.entries {
+			out[k] = v
+		}
+		return out
+	}
+
+	makeStatic := func(includeCV1 bool) *movStatic {
+		st := &movStatic{
+			FetchedAt: time.Now(),
+			Lines: map[int]movLine{
+				297: {ID: 297, Code: "e1", Name: "BARCELONA - SABADELL"},
+				178: {ID: 178, Code: "120", Name: "LLEIDA - L'ALBAGÉS"},
+			},
+			Routes: map[int][]movRoute{
+				297: {{LineID: 297, Trayecto: 1, Dest: "SABADELL", Stops: []movStop{
+					{ID: 12839, Name: "Fabra i Puig", Lat: 41.430, Lon: 2.183},
+					{ID: 12840, Name: "Sabadell", Lat: 41.546, Lon: 2.108},
+				}}},
+				178: {{LineID: 178, Trayecto: 1, Dest: "L'ALBAGÉS", Stops: []movStop{
+					{ID: 55001, Name: "Lleida Estació", Lat: 41.617, Lon: 0.620},
+					{ID: 55002, Name: "L'Albagés", Lat: 41.450, Lon: 0.740},
+				}}},
+			},
+		}
+		if includeCV1 {
+			st.Lines[719] = movLine{ID: 719, Code: "CV1", Name: "CERDANYOLA: CAP CANALETES - CAN COLL"}
+			st.Routes[719] = []movRoute{{LineID: 719, Trayecto: 1, Dest: "CAN COLL", Stops: []movStop{
+				{ID: 27301, Name: "CAP Canaletes", Lat: 41.486, Lon: 2.144},
+				{ID: 27358, Name: "Pl. Marconi", Lat: 41.491, Lon: 2.141},
+			}}}
+		}
+		return st
+	}
+
+	t.Run("sarbus_seed_shrinkage_evicts_retired_valles_and_preserves_lleida", func(t *testing.T) {
+		movVallesProfileCache.reset()
+		t.Setenv("ARRIBO_MOVENTIS_ALL", "")
+		t.Setenv("NAP_API_KEY", "")
+		rtCatalog.Delete(movSarbusAgencyID)
+		gencatOp := &rtCatalogOp{AgencyID: gencatBusAgencyID, Mode: "bus"}
+		rtCatalog.Store(gencatBusAgencyID, gencatOp)
+
+		st := makeStatic(true)
+		publishMovVallesAndLleidaStatic(st)
+		snap := snapshotCache()
+		if _, ok := snap[297]; !ok {
+			t.Fatalf("expected Sarbus seed 297 cached before NAP activation, got %v", snap)
+		}
+		if _, ok := snap[719]; !ok {
+			t.Fatalf("expected Cerdanyola seed 719 cached, got %v", snap)
+		}
+		if _, ok := snap[178]; !ok {
+			t.Fatalf("expected Lleida interurban seed 178 cached, got %v", snap)
+		}
+
+		// Activate NAP 1581: moventis_valles shrinks to Cerdanyola CV1-CV5.
+		t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+		t.Setenv("NAP_API_KEY", "test-key")
+		rtCatalog.Store(movSarbusAgencyID, &rtCatalogOp{AgencyID: movSarbusAgencyID, Mode: "bus"})
+		syncMovVallesOnCatalogStore(movSarbusAgencyID)
+
+		snap = snapshotCache()
+		if _, ok := snap[297]; ok {
+			t.Fatalf("expected retired Sarbus seed 297 to be evicted from movVallesProfileCache")
+		}
+		if e, ok := snap[719]; !ok || e.agencyID != movVallesAgencyID {
+			t.Fatalf("expected active Cerdanyola seed 719 to survive shrinkage, got ok=%v entry=%+v", ok, e)
+		}
+		if e, ok := snap[178]; !ok || e.agencyID != movLleidaAgencyID {
+			t.Fatalf("expected moventis_lleida seed 178 to survive Vallès shrinkage, got ok=%v entry=%+v", ok, e)
+		}
+	})
+
+	t.Run("valles_deletion_with_and_without_static_preserves_lleida", func(t *testing.T) {
+		movVallesProfileCache.reset()
+		t.Setenv("ARRIBO_MOVENTIS_ALL", "")
+		t.Setenv("NAP_API_KEY", "")
+		rtCatalog.Delete(movSarbusAgencyID)
+		gencatOp := &rtCatalogOp{AgencyID: gencatBusAgencyID, Mode: "bus"}
+		rtCatalog.Store(gencatBusAgencyID, gencatOp)
+
+		// Publish without CV1 so NAP 1581 deletes moventis_valles completely.
+		stNoCV := makeStatic(false)
+		publishMovVallesAndLleidaStatic(stNoCV)
+		if _, ok := snapshotCache()[297]; !ok {
+			t.Fatalf("expected seed 297 cached before deletion")
+		}
+
+		t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+		t.Setenv("NAP_API_KEY", "test-key")
+		rtCatalog.Store(movSarbusAgencyID, &rtCatalogOp{AgencyID: movSarbusAgencyID, Mode: "bus"})
+		publishMovVallesAndLleidaStatic(stNoCV)
+
+		if _, ok := rtCatalog.Load(movVallesAgencyID); ok {
+			t.Fatalf("expected moventis_valles deleted from rtCatalog")
+		}
+		snap := snapshotCache()
+		if _, ok := snap[297]; ok {
+			t.Fatalf("expected moventis_valles seed 297 evicted when publishMovVallesAndLleidaStatic deletes agency")
+		}
+		if e, ok := snap[178]; !ok || e.agencyID != movLleidaAgencyID {
+			t.Fatalf("expected moventis_lleida seed 178 preserved on Vallès deletion, got ok=%v entry=%+v", ok, e)
+		}
+
+		// Now verify syncMovVallesOnCatalogStore(movSarbusAgencyID) when movLleidaInterurbanStatic is nil.
+		movVallesProfileCache.getOrBuild(movVallesAgencyID, 297, stNoCV.Lines[297], stNoCV.Routes[297], gencatOp)
+		rtCatalog.Store(movVallesAgencyID, &rtCatalogOp{AgencyID: movVallesAgencyID, Mode: "bus"})
+		movLleidaInterurbanStatic.Store(nil)
+		syncMovVallesOnCatalogStore(movSarbusAgencyID)
+
+		if _, ok := rtCatalog.Load(movVallesAgencyID); ok {
+			t.Fatalf("expected moventis_valles deleted from rtCatalog without static data")
+		}
+		snap = snapshotCache()
+		if _, ok := snap[297]; ok {
+			t.Fatalf("expected moventis_valles seed 297 evicted when syncTimetable deletes agency without static data")
+		}
+		if e, ok := snap[178]; !ok || e.agencyID != movLleidaAgencyID {
+			t.Fatalf("expected moventis_lleida seed 178 preserved when Vallès deleted without static data, got ok=%v entry=%+v", ok, e)
+		}
+	})
+
+	t.Run("gencat_bus_rotation_and_nil_catalog", func(t *testing.T) {
+		movVallesProfileCache.reset()
+		t.Setenv("ARRIBO_MOVENTIS_ALL", "")
+		t.Setenv("NAP_API_KEY", "")
+		rtCatalog.Delete(movSarbusAgencyID)
+
+		st := makeStatic(true)
+		// Seed 177 built while gencat_bus is absent (gencatOp == nil).
+		rtCatalog.Delete(gencatBusAgencyID)
+		line121 := movLine{ID: 177, Code: "121", Name: "LLEIDA - EL COGUL"}
+		routes121 := []movRoute{{LineID: 177, Trayecto: 1, Dest: "EL COGUL", Stops: []movStop{
+			{ID: 55011, Name: "Lleida", Lat: 41.617, Lon: 0.620},
+			{ID: 55012, Name: "El Cogul", Lat: 41.466, Lon: 0.690},
+		}}}
+		movVallesProfileCache.getOrBuild(movLleidaAgencyID, 177, line121, routes121, nil)
+
+		// Seeds 719 and 178 built while gencatOp1 is live.
+		gencatOp1 := &rtCatalogOp{AgencyID: gencatBusAgencyID, Mode: "bus"}
+		rtCatalog.Store(gencatBusAgencyID, gencatOp1)
+		movVallesProfileCache.getOrBuild(movVallesAgencyID, 719, st.Lines[719], st.Routes[719], gencatOp1)
+		movVallesProfileCache.getOrBuild(movLleidaAgencyID, 178, st.Lines[178], st.Routes[178], gencatOp1)
+
+		// Rotate gencat_bus to gencatOp2 with movLleidaInterurbanStatic == nil.
+		gencatOp2 := &rtCatalogOp{AgencyID: gencatBusAgencyID, Mode: "bus"}
+		rtCatalog.Store(gencatBusAgencyID, gencatOp2)
+		movLleidaInterurbanStatic.Store(nil)
+		syncMovVallesOnCatalogStore(gencatBusAgencyID)
+
+		snap := snapshotCache()
+		if _, ok := snap[719]; ok {
+			t.Fatalf("expected seed 719 pinning superseded gencatOp1 to be evicted")
+		}
+		if _, ok := snap[178]; ok {
+			t.Fatalf("expected seed 178 pinning superseded gencatOp1 to be evicted")
+		}
+		if e, ok := snap[177]; !ok || e.gencatOp != nil {
+			t.Fatalf("expected nil-gencatOp seed 177 to remain valid on rotation, got ok=%v entry=%+v", ok, e)
+		}
+
+		// Re-populate seed 719 with gencatOp2, then remove gencat_bus (live == nil).
+		movVallesProfileCache.getOrBuild(movVallesAgencyID, 719, st.Lines[719], st.Routes[719], gencatOp2)
+		rtCatalog.Delete(gencatBusAgencyID)
+		syncMovVallesOnCatalogStore(gencatBusAgencyID)
+
+		snap = snapshotCache()
+		if _, ok := snap[719]; ok {
+			t.Fatalf("expected seed 719 pinning removed gencatOp2 to be evicted when gencat_bus is nil")
+		}
+		if e, ok := snap[177]; !ok || e.gencatOp != nil {
+			t.Fatalf("expected nil-gencatOp seed 177 to remain valid when gencat_bus is nil, got ok=%v entry=%+v", ok, e)
+		}
+	})
+}

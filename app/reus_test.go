@@ -113,6 +113,8 @@ func TestMatchGtfsRouteFilterAndAtmUrbanFormat(t *testing.T) {
 		{"TOR_1", "TOR_abcd"},
 		{"TEI_1", "TEI_1648"},
 		{"TEI_1", "TEI_1648.1"},
+		{"TEI_1", "TEI_529"},
+		{"TEI_1", "TEI_529.1"},
 		{"TEI_1", "TEI_530"},
 		{"TEI_1", "TEI_531"},
 		{"TEI_1", "TEI_532"},
@@ -128,6 +130,24 @@ func TestMatchGtfsRouteFilterAndAtmUrbanFormat(t *testing.T) {
 		if !matchGtfsRouteFilter(atmUrbanFilter, tc.agencyID, tc.routeID) {
 			t.Errorf("expected (%q, %q) to match atmUrbanFilter", tc.agencyID, tc.routeID)
 		}
+	}
+	if !matchGtfsRouteFilter(rubibusFilter, "RUB_12", "RUB_L1") {
+		t.Error("expected RUB_12 to match rubibusFilter by prefix")
+	}
+	if !matchGtfsRouteFilter(rubibusFilter, "AVZ_99", "AVZ_L1", "Autobusos Urbans de Rubí") {
+		t.Error("expected renamed prefix with agency_name containing Rubí to match rubibusFilter")
+	}
+	if !matchGtfsRouteFilter(rubibusFilter, "AVZ_99", "AVZ_L1", "RUBIBUS S.A.") {
+		t.Error("expected renamed prefix with agency_name containing RUBIBUS to match rubibusFilter")
+	}
+	if matchGtfsRouteFilter(rubibusFilter, "TUS_109", "TUS_979", "TUS Sabadell") {
+		t.Error("expected TUS Sabadell not to match rubibusFilter")
+	}
+	if matchGtfsRouteFilter(tusSabadellFilter, "AVZ_99", "AVZ_L1", "Rubíbus") {
+		t.Error("expected Rubíbus not to match tusSabadellFilter")
+	}
+	if matchGtfsRouteFilter(atmUrbanFilter, "AVZ_99", "AVZ_L1", "Rubíbus") {
+		t.Error("expected Rubíbus not to match atmUrbanFilter")
 	}
 
 	formatCases := []struct {
@@ -146,6 +166,8 @@ func TestMatchGtfsRouteFilterAndAtmUrbanFormat(t *testing.T) {
 		{"TTS_1", "TTS_2", "L2", "Línia 2", "TOR-L2", "Tortosa · Línia 2"},
 		{"TEI_1", "TEI_1648", "L053", "Bus Banyoles", "BAN-L053", "Bus Banyoles"},
 		{"TEI_1", "TEI_1648.2", "L053", "Circular", "BAN-L053", "Banyoles · Circular"},
+		{"TEI_1", "TEI_529", "LA", "Les Tries - Estació Autobus - Bonavista", "OLO-LA", "Olot · Les Tries - Estació Autobus - Bonavista"},
+		{"TEI_1", "TEI_529.1", "LA", "Les Tries - Estació Autobus - Bonavista", "OLO-LA", "Olot · Les Tries - Estació Autobus - Bonavista"},
 		{"TEI_1", "TEI_530", "LB", "Sant Miquel - Hospital - Pla de Dalt", "OLO-LB", "Olot · Sant Miquel - Hospital - Pla de Dalt"},
 		{"TEI_1", "TEI_531", "LC", "Les Tries - Hospital - Hostal del Sol", "OLO-LC", "Olot · Les Tries - Hospital - Hostal del Sol"},
 		{"TEI_1", "TEI_532.1", "LD", "Sant Pere Màrtir - Estació - Hospital", "OLO-LD", "Olot · Sant Pere Màrtir - Estació - Hospital"},
@@ -177,6 +199,36 @@ func TestCataloniaUrbanSourcesGate(t *testing.T) {
 	got := cataloniaUrbanSources()
 	if len(got) != 4 {
 		t.Fatalf("expected 4 Catalonia urban sources, got %d", len(got))
+	}
+}
+
+func TestRubibusFilterEnvOverride(t *testing.T) {
+	t.Setenv("ARRIBO_CATALONIA_URBAN", "1")
+	t.Setenv("NAP_API_KEY", "testkey")
+	t.Setenv("ARRIBO_RUBIBUS_FILTER", "")
+	if got := effectiveRubibusFilter(); got != rubibusFilter {
+		t.Fatalf("default effectiveRubibusFilter() = %q, want %q", got, rubibusFilter)
+	}
+
+	const custom = "agency:AVZ_;route:RUB_1"
+	t.Setenv("ARRIBO_RUBIBUS_FILTER", "  "+custom+"  ")
+	if got := effectiveRubibusFilter(); got != custom {
+		t.Fatalf("overridden effectiveRubibusFilter() = %q, want %q", got, custom)
+	}
+	var rubibusSrc rtSource
+	for _, src := range cataloniaUrbanSources() {
+		if src.AgencyID == rubibusAgencyID {
+			rubibusSrc = src
+		}
+	}
+	if rubibusSrc.staticRouteFilter != custom {
+		t.Fatalf("rubibus staticRouteFilter = %q, want %q", rubibusSrc.staticRouteFilter, custom)
+	}
+	if !matchGtfsRouteFilter(rubibusSrc.staticRouteFilter, "AVZ_10", "AVZ_L1") {
+		t.Error("expected overridden filter to match AVZ_10")
+	}
+	if matchGtfsRouteFilter(rubibusSrc.staticRouteFilter, "RUB_10", "RUB_L1") {
+		t.Error("expected overridden filter not to match RUB_10 when replaced")
 	}
 }
 
@@ -876,5 +928,445 @@ func TestReusLiveDeparturesMonotonicCountdown(t *testing.T) {
 	reusStopCache.mu.Unlock()
 	if deps := reusMergeLiveAndGTFSAt(0, t0.Add(-20*time.Second), "0", nil, t0); deps[0].(*Obj).Num("minutesAway") != 0 {
 		t.Errorf("reusMergeLiveAndGTFSAt at +20s minutesAway = %v, want 0", deps[0].(*Obj).Num("minutesAway"))
+	}
+}
+
+func TestReusFetchAndLineStatusSeparation(t *testing.T) {
+	resetReusStateForTest(t)
+	t.Setenv("ARRIBO_REUS", "1")
+	ctx := context.Background()
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, madrid)
+	backoffKey := "reus:" + upstreamHostKey(reusLiveBaseURL)
+
+	var handler func(*http.Request) (*http.Response, error)
+	rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return handler(r)
+	})
+
+	// 1. Valid HTTP 200 JSON replies (numeric, CONSULTEU HORARI, null) and fresh cache hits are healthy.
+	handler = func(r *http.Request) (*http.Response, error) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/L31/1"):
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"timetoarrival":"CONSULTEU HORARI"}`))}, nil
+		case strings.HasSuffix(r.URL.Path, "/L31/2"):
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"timetoarrival":null}`))}, nil
+		case strings.HasSuffix(r.URL.Path, "/L10/1"):
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"timetoarrival":5}`))}, nil
+		default:
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{malformed`))}, nil
+		}
+	}
+	if m, _, live, healthy := fetchReusStopETAWithStatus(ctx, "L31", "1", now); !healthy || live || m != 0 {
+		t.Fatalf("CONSULTEU HORARI = (%d, live=%v, healthy=%v), want (0, false, true)", m, live, healthy)
+	}
+	// Fresh cache hit of CONSULTEU HORARI stays healthy.
+	if m, _, live, healthy := fetchReusStopETAWithStatus(ctx, "L31", "1", now.Add(5*time.Second)); !healthy || live || m != 0 {
+		t.Fatalf("cached CONSULTEU HORARI = (%d, live=%v, healthy=%v), want (0, false, true)", m, live, healthy)
+	}
+	if m, _, live, healthy := fetchReusStopETAWithStatus(ctx, "L31", "2", now); !healthy || live || m != 0 {
+		t.Fatalf("null reply = (%d, live=%v, healthy=%v), want (0, false, true)", m, live, healthy)
+	}
+	if m, _, live, healthy := fetchReusStopETAWithStatus(ctx, "L10", "1", now); !healthy || !live || m != 5 {
+		t.Fatalf("numeric reply = (%d, live=%v, healthy=%v), want (5, true, true)", m, live, healthy)
+	}
+	if _, _, live, healthy := fetchReusStopETAWithStatus(ctx, "L10", "99", now); healthy || live {
+		t.Fatalf("malformed JSON = (live=%v, healthy=%v), want (false, false)", live, healthy)
+	}
+	if _, _, live, healthy := fetchReusStopETAWithStatus(ctx, "L10", "99", now.Add(5*time.Second)); healthy || live {
+		t.Fatalf("cached malformed JSON = (live=%v, healthy=%v), want (false, false)", live, healthy)
+	}
+
+	// 2. Non-200, upstreamGuard cooldown, and transport errors are unhealthy.
+	handler = func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("down"))}, nil
+	}
+	if _, _, _, healthy := fetchReusStopETAWithStatus(ctx, "L10", "10", now); healthy {
+		t.Fatal("expected HTTP 503 to be unhealthy")
+	}
+	if !upstreamGuard.inCooldown(backoffKey) {
+		t.Fatal("expected upstreamGuard cooldown after HTTP 503")
+	}
+	if _, _, _, healthy := fetchReusStopETAWithStatus(ctx, "L10", "11", now); healthy {
+		t.Fatal("expected upstreamGuard cooldown hit to be unhealthy")
+	}
+	upstreamGuard.reset(backoffKey)
+
+	handler = func(r *http.Request) (*http.Response, error) {
+		return nil, errors.New("dial timeout")
+	}
+	if _, _, _, healthy := fetchReusStopETAWithStatus(ctx, "L10", "12", now); healthy {
+		t.Fatal("expected transport error to be unhealthy")
+	}
+
+	// 3. reusBusLineBusRecordsWithStatus reports upstreamErr only when zero sampled stops get a healthy reply.
+	// Note: tmbSampleStopIndices skips index 0 when len(Stops) > 1, so include 3 stops (samples "2" and "3").
+	op := &rtCatalogOp{
+		AgencyID: reusAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "L31", Name: "Escolar"}},
+		Profiles: map[string]*rtLineProfile{
+			"L31": {
+				Code: "L31",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Stops: []rtLineStop{
+						{ID: "1", Name: "S1", Lat: 41.145, Lon: 1.100},
+						{ID: "2", Name: "S2", Lat: 41.155, Lon: 1.105},
+						{ID: "3", Name: "S3", Lat: 41.165, Lon: 1.110},
+					},
+				}},
+			},
+		},
+	}
+	// All sampled stops return HTTP 200 CONSULTEU HORARI -> 0 buses, upstreamErr=false.
+	handler = func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"timetoarrival":"CONSULTEU HORARI"}`))}, nil
+	}
+	t1 := now.Add(time.Minute)
+	recs, upstreamErr := reusBusLineBusRecordsWithStatus(ctx, op, "L31", "both", t1)
+	if len(recs) != 0 || upstreamErr {
+		t.Fatalf("off-service line = (len=%d, upstreamErr=%v), want (0, false)", len(recs), upstreamErr)
+	}
+
+	// Partial failure (stop 2 healthy CONSULTEU HORARI, stop 3 transport error) -> upstreamErr=false.
+	handler = func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, "/L31/2") {
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"timetoarrival":"CONSULTEU HORARI"}`))}, nil
+		}
+		return nil, errors.New("partial network error")
+	}
+	t2 := t1.Add(time.Minute)
+	recs, upstreamErr = reusBusLineBusRecordsWithStatus(ctx, op, "L31", "both", t2)
+	if len(recs) != 0 || upstreamErr {
+		t.Fatalf("partial healthy line = (len=%d, upstreamErr=%v), want (0, false)", len(recs), upstreamErr)
+	}
+
+	// Total failure (HTTP 503 + cooldown) -> upstreamErr=true, preserved on fresh line cache hit.
+	handler = func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("503"))}, nil
+	}
+	t3 := t2.Add(time.Minute)
+	recs, upstreamErr = reusBusLineBusRecordsWithStatus(ctx, op, "L31", "both", t3)
+	if len(recs) != 0 || !upstreamErr {
+		t.Fatalf("all-503 line = (len=%d, upstreamErr=%v), want (0, true)", len(recs), upstreamErr)
+	}
+	recsCached, errCached := reusBusLineBusRecordsWithStatus(ctx, op, "L31", "both", t3.Add(5*time.Second))
+	if len(recsCached) != 0 || !errCached {
+		t.Fatalf("cached all-503 line = (len=%d, upstreamErr=%v), want (0, true)", len(recsCached), errCached)
+	}
+}
+
+func makeSyntheticReusCatalog(codes []string) *rtCatalogOp {
+	op := &rtCatalogOp{
+		AgencyID: reusAgencyID,
+		Mode:     "bus",
+		Lines:    make([]rtRoute, 0, len(codes)),
+		Profiles: make(map[string]*rtLineProfile, len(codes)),
+	}
+	for i, code := range codes {
+		op.Lines = append(op.Lines, rtRoute{Code: code, Name: "Line " + code, Color: "#c8102e"})
+		baseID := (i + 1) * 10
+		op.Profiles[code] = &rtLineProfile{
+			Code: code,
+			Directions: []rtLineDirection{{
+				DirectionID: 0,
+				Headsign:    "Dest " + code,
+				Stops: []rtLineStop{
+					{ID: fmt.Sprintf("%d", baseID+1), Name: code + "-S1", Lat: 41.145, Lon: 1.100},
+					{ID: fmt.Sprintf("%d", baseID+2), Name: code + "-S2", Lat: 41.155, Lon: 1.105},
+					{ID: fmt.Sprintf("%d", baseID+3), Name: code + "-S3", Lat: 41.165, Lon: 1.110},
+				},
+			}},
+		}
+	}
+	return op
+}
+
+func TestReusPollerNoBackoffOnOffServiceLinesAndActiveRetention(t *testing.T) {
+	resetReusStateForTest(t)
+	t.Setenv("ARRIBO_REUS", "1")
+	ctx := context.Background()
+
+	// 16-line catalog matching Reus order with 9+ contiguous off-service lines (L31..L50, L81).
+	codes := []string{
+		"L10", "L11", "L20", "L21", "L30",
+		"L31", "L32", "L33", "L40", "L41", "L42", "L44", "L50", "L81",
+		"L60", "L80",
+	}
+	activeLines := map[string]bool{
+		"L10": true, "L11": true, "L20": true, "L21": true, "L30": true, "L60": true, "L80": true,
+	}
+	op := makeSyntheticReusCatalog(codes)
+
+	pollCounts := map[string]int{}
+	rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		lineCode := ""
+		if len(parts) >= 2 {
+			lineCode = parts[len(parts)-2]
+		}
+		body := `{"timetoarrival":"CONSULTEU HORARI"}`
+		if activeLines[lineCode] {
+			body = `{"timetoarrival":4}`
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}, nil
+	})
+
+	state := newReusPollerState()
+	now := time.Date(2026, 12, 21, 11, 0, 0, 0, madrid)
+	fetchFn := func(c context.Context, o *rtCatalogOp, code string, ts time.Time) ([]estimatedBusRecord, bool) {
+		pollCounts[code]++
+		return reusBusLineBusRecordsWithStatus(c, o, code, "both", ts)
+	}
+
+	// Simulate 60 steps (~12 minutes of virtual time, multiple full rotations).
+	for step := 0; step < 60; step++ {
+		wait := state.step(ctx, op, now, fetchFn)
+		if wait != reusPollStep {
+			t.Fatalf("step %d: wait = %v, want %v (errStreak=%d)", step, wait, reusPollStep, state.sched.errStreak)
+		}
+		if state.sched.errStreak != 0 {
+			t.Fatalf("step %d: errStreak = %d, want 0 for healthy off-service lines", step, state.sched.errStreak)
+		}
+		// After the initial cold-start pass (16 steps), all 7 active urban lines must stay continuously visible.
+		if step >= len(codes)-1 {
+			vehs := reusAllVehicles(now, nil)
+			seen := map[string]bool{}
+			for _, raw := range vehs {
+				seen[raw.(*Obj).Str("lineCode")] = true
+			}
+			for code := range activeLines {
+				if !seen[code] {
+					t.Fatalf("step %d (t=+%v): active urban line %s evicted from reusFleetLive (seen=%v)", step, now.Sub(time.Date(2026, 12, 21, 11, 0, 0, 0, madrid)), code, seen)
+				}
+			}
+		}
+		now = now.Add(wait)
+	}
+
+	// Off-service lines must be throttled below active urban lines over 12 minutes.
+	if pollCounts["L31"] > 3 {
+		t.Errorf("off-service L31 polled %d times in 12m, expected <= 3 with %v cooldown", pollCounts["L31"], reusEmptyLineCooldown)
+	}
+	if pollCounts["L10"] <= pollCounts["L31"] {
+		t.Errorf("active L10 polled %d times <= off-service L31 polled %d times", pollCounts["L10"], pollCounts["L31"])
+	}
+}
+
+func TestReusPollerErrorBackoffAndRecovery(t *testing.T) {
+	resetReusStateForTest(t)
+	t.Setenv("ARRIBO_REUS", "1")
+	ctx := context.Background()
+	op := makeSyntheticReusCatalog([]string{"L10", "L20", "L30"})
+	state := newReusPollerState()
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, madrid)
+
+	// Seed L10 with an active vehicle first.
+	rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"timetoarrival":5}`))}, nil
+	})
+	if wait := state.step(ctx, op, now, func(c context.Context, o *rtCatalogOp, code string, ts time.Time) ([]estimatedBusRecord, bool) {
+		return reusBusLineBusRecordsWithStatus(c, o, code, "both", ts)
+	}); wait != reusPollStep {
+		t.Fatalf("initial active step wait = %v, want %v", wait, reusPollStep)
+	}
+	now = now.Add(reusPollStep)
+
+	// Trigger consecutive upstream failures (HTTP 503 + upstreamGuard cooldown) and verify 12s -> 24s -> 48s -> 96s.
+	rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("503"))}, nil
+	})
+	wantWaits := []time.Duration{
+		12 * time.Second, // streak 1
+		12 * time.Second, // streak 2
+		12 * time.Second, // streak 3
+		12 * time.Second, // streak 4
+		24 * time.Second, // streak 5
+		48 * time.Second, // streak 6
+		96 * time.Second, // streak 7
+		96 * time.Second, // streak 8 (capped)
+	}
+	for i, want := range wantWaits {
+		got := state.step(ctx, op, now, func(c context.Context, o *rtCatalogOp, code string, ts time.Time) ([]estimatedBusRecord, bool) {
+			return reusBusLineBusRecordsWithStatus(c, o, code, "both", ts)
+		})
+		if got != want {
+			t.Fatalf("error step %d (streak=%d): wait = %v, want %v", i+1, state.sched.errStreak, got, want)
+		}
+		// Transient first error must not immediately wipe L10's cached bus before reusLineMaxAge.
+		if i == 0 && len(reusAllVehicles(now, nil)) == 0 {
+			t.Fatal("transient upstream error wiped L10 cached bus immediately")
+		}
+		now = now.Add(got)
+	}
+
+	// Upstream recovers with healthy HTTP 200 CONSULTEU HORARI -> errStreak resets to 0 and wait returns to 12s.
+	upstreamGuard.reset("reus:" + upstreamHostKey(reusLiveBaseURL))
+	rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"timetoarrival":"CONSULTEU HORARI"}`))}, nil
+	})
+	got := state.step(ctx, op, now, func(c context.Context, o *rtCatalogOp, code string, ts time.Time) ([]estimatedBusRecord, bool) {
+		return reusBusLineBusRecordsWithStatus(c, o, code, "both", ts)
+	})
+	if got != reusPollStep || state.sched.errStreak != 0 {
+		t.Fatalf("recovery step = (wait=%v, errStreak=%d), want (%v, 0)", got, state.sched.errStreak, reusPollStep)
+	}
+}
+
+func TestReusPollerEmptyCooldownExpiryAndOvernight(t *testing.T) {
+	resetReusStateForTest(t)
+	t.Setenv("ARRIBO_REUS", "1")
+	ctx := context.Background()
+	op := makeSyntheticReusCatalog([]string{"L10", "L31"})
+	state := newReusPollerState()
+	now := time.Date(2026, 12, 21, 4, 0, 0, 0, madrid)
+
+	liveL31 := false
+	var httpCalls atomic.Int32
+	rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		httpCalls.Add(1)
+		if liveL31 && strings.Contains(r.URL.Path, "/L31/") {
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"timetoarrival":6}`))}, nil
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"timetoarrival":"CONSULTEU HORARI"}`))}, nil
+	})
+	fetchFn := func(c context.Context, o *rtCatalogOp, code string, ts time.Time) ([]estimatedBusRecord, bool) {
+		return reusBusLineBusRecordsWithStatus(c, o, code, "both", ts)
+	}
+
+	// Both lines return CONSULTEU HORARI -> both enter 3m per-line cooldown.
+	if w := state.step(ctx, op, now, fetchFn); w != reusPollStep {
+		t.Fatalf("L10 empty wait = %v, want %v", w, reusPollStep)
+	}
+	now = now.Add(reusPollStep)
+	if w := state.step(ctx, op, now, fetchFn); w != reusPollStep {
+		t.Fatalf("L31 empty wait = %v, want %v", w, reusPollStep)
+	}
+	now = now.Add(reusPollStep)
+
+	// Overnight: all lines in cooldown -> no HTTP calls, bounded wait in [12s, 96s], heartbeat refreshed.
+	callsBefore := httpCalls.Load()
+	overnightWait := state.step(ctx, op, now, fetchFn)
+	if httpCalls.Load() != callsBefore {
+		t.Fatalf("expected 0 HTTP calls when all lines in cooldown, got %d new calls", httpCalls.Load()-callsBefore)
+	}
+	if overnightWait < reusPollStep || overnightWait > reusPollStep*8 {
+		t.Fatalf("overnight wait = %v, want within [%v, %v]", overnightWait, reusPollStep, reusPollStep*8)
+	}
+	snap := reusFleetLive.Load()
+	if snap == nil || !snap.at.Equal(now) {
+		t.Fatalf("expected reusFleetLive heartbeat refreshed at %v, got %+v", now, snap)
+	}
+
+	// Advance past L31's 3m cooldown and start service on L31 -> L31 is re-polled and emits a vehicle.
+	liveL31 = true
+	now = now.Add(reusEmptyLineCooldown)
+	// First due line is L10 (still empty), next step polls L31 (now live).
+	state.step(ctx, op, now, fetchFn)
+	now = now.Add(reusPollStep)
+	state.step(ctx, op, now, fetchFn)
+	vehs := reusAllVehicles(now, nil)
+	if len(vehs) == 0 || vehs[0].(*Obj).Str("lineCode") != "L31" {
+		t.Fatalf("expected L31 vehicle after cooldown expiry, got %s", toJSON(vehs))
+	}
+	if _, stillCooling := state.sched.emptyUntil["L31"]; stillCooling {
+		t.Error("expected L31 removed from emptyUntil once live")
+	}
+}
+
+func TestReusLongRouteL50PredictionsAndDelaySampling(t *testing.T) {
+	resetReusStateForTest(t)
+	t.Setenv("ARRIBO_REUS", "1")
+	ctx := context.Background()
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, madrid)
+
+	// Short urban loop (~2.5 km, implied duration ~11 min <= 25 min).
+	shortRoute := rtRoute{Code: "L10", Name: "Urban Loop", Color: "#c8102e"}
+	shortProf := &rtLineProfile{
+		Code: "L10",
+		Directions: []rtLineDirection{{
+			DirectionID: 0,
+			Headsign:    "Centre",
+			Stops: []rtLineStop{
+				{ID: "1", Name: "Start", Lat: 41.145, Lon: 1.100},
+				{ID: "2", Name: "Mid", Lat: 41.155, Lon: 1.105},
+				{ID: "3", Name: "End", Lat: 41.165, Lon: 1.110},
+			},
+		}},
+	}
+	if recs := reusEstimateLineBusRecords(shortRoute, shortProf, "0", map[string]reusStopSample{"3": {mins: 38, at: now}}, now); len(recs) != 0 {
+		t.Fatalf("short urban loop accepted 38m ETA, want 0 records, got %d", len(recs))
+	}
+	if recs := reusEstimateLineBusRecords(shortRoute, shortProf, "0", map[string]reusStopSample{"3": {mins: 15, at: now}}, now); len(recs) != 1 {
+		t.Fatalf("short urban loop rejected 15m ETA, want 1 record, got %d", len(recs))
+	}
+
+	// Long hourly airport route L50 (~11.1 km, implied duration ~47.6 min > 25 min).
+	l50Route := rtRoute{Code: "L50", Name: "Aeroport", Color: "#0055a5"}
+	l50Prof := &rtLineProfile{
+		Code: "L50",
+		Directions: []rtLineDirection{{
+			DirectionID: 0,
+			Headsign:    "Aeroport de Reus",
+			Stops: []rtLineStop{
+				{ID: "1", Name: "Estació", Lat: 41.150, Lon: 1.100},
+				{ID: "2", Name: "Centre", Lat: 41.150, Lon: 1.150},
+				{ID: "3", Name: "Aeroport", Lat: 41.150, Lon: 1.235},
+			},
+		}},
+	}
+	// Downstream stop (cum ~= 11.3 km >= backKm ~= 8.87 km for 38m): valid vehicle along route, not clamped to stop 0.
+	recsDownstream := reusEstimateLineBusRecords(l50Route, l50Prof, "0", map[string]reusStopSample{"3": {mins: 38, at: now}}, now)
+	if len(recsDownstream) != 1 {
+		t.Fatalf("L50 downstream 38m ETA = %d records, want 1", len(recsDownstream))
+	}
+	lon := recsDownstream[0].base.Num("lon")
+	if lon <= 1.101 || lon >= 1.234 {
+		t.Errorf("L50 downstream 38m bus lon = %v, want strictly between origin (1.100) and terminus (1.235)", lon)
+	}
+
+	// Unstarted trip at terminal stop 0 (cum[0] = 0 < backKm): rejected so no phantom bus piles up at stop 0.
+	recsTerminal := reusEstimateLineBusRecords(l50Route, l50Prof, "0", map[string]reusStopSample{"1": {mins: 38, at: now}}, now)
+	if len(recsTerminal) != 0 {
+		t.Fatalf("L50 terminal 38m ETA = %d records, want 0 (unstarted trip rejected)", len(recsTerminal))
+	}
+
+	// Above 60m cap: rejected.
+	if recs := reusEstimateLineBusRecords(l50Route, l50Prof, "0", map[string]reusStopSample{"3": {mins: 65, at: now}}, now); len(recs) != 0 {
+		t.Fatalf("L50 65m ETA = %d records, want 0", len(recs))
+	}
+
+	// /dades delay sampling records 38-minute L50 prediction (up to 60m threshold) even when
+	// backKm > cum[si] rejects vehicle placement (stop "2" has cum ~= 4.2 km < backKm ~= 8.87 km).
+	registerSyntheticBusTimetable(t, reusAgencyID, []syntheticGTFSTrip{
+		{RouteCode: "L50", DirectionID: 0, Headsign: "Aeroport de Reus", StopID: "2", DepartHHMM: "10:35:00"},
+	})
+	resetLiveDelaysForAgency(t, reusAgencyID)
+	rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, "/L50/2") {
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"timetoarrival":38}`))}, nil
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"timetoarrival":"CONSULTEU HORARI"}`))}, nil
+	})
+	op := &rtCatalogOp{
+		AgencyID: reusAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{l50Route},
+		Profiles: map[string]*rtLineProfile{"L50": l50Prof},
+	}
+	recs, upstreamErr := reusBusLineBusRecordsWithStatus(ctx, op, "L50", "0", now)
+	if upstreamErr {
+		t.Fatal("expected L50 poll to be healthy (upstreamErr=false)")
+	}
+	if len(recs) != 0 {
+		t.Fatalf("expected 0 vehicle records when backKm > cum[si] at stop 2, got %d", len(recs))
+	}
+	delaySamples := snapshotLiveDelaySamples(reusAgencyID)
+	if len(delaySamples) != 1 || delaySamples[0].Line != "L50" || delaySamples[0].DelayMins != 3 {
+		t.Fatalf("expected 1 L50 /dades delay sample (+3 min vs 10:35), got %+v", delaySamples)
 	}
 }
