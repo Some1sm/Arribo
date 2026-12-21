@@ -491,20 +491,18 @@
         if (!dot) return;
 
         if (meta.isCancelled) {
-          dot.style.background = 'linear-gradient(135deg, #ef4444 0%, #b91c1c 100%)';
-          dot.style.border = '2px solid #ffffff';
-          dot.style.boxShadow = '0 0 0 3px rgba(220, 38, 38, 0.45), 0 0 14px rgba(239, 68, 68, 0.9)';
-          dot.style.width = '20px';
-          dot.style.height = '20px';
+          dot.classList.toggle('cancelled', true);
+          dot.classList.toggle('target', false);
+          dot.style.removeProperty?.('--stop-color');
           return;
         }
         const isTarget = !!targetStr && meta.id === targetStr;
         dot.classList.toggle('target', isTarget);
-        dot.style.width = isTarget ? '22px' : '14px';
-        dot.style.height = isTarget ? '22px' : '14px';
-        dot.style.backgroundColor = isTarget ? meta.lineColor : '#06b6d4';
-        dot.style.boxShadow = isTarget ? `0 0 10px ${meta.lineColor}` : '0 0 10px rgba(0,0,0,0.5)';
-        dot.style.animation = isTarget ? 'pulse-dot 1.5s infinite' : '';
+        if (isTarget && meta.lineColor) {
+          dot.style.setProperty?.('--stop-color', meta.lineColor);
+        } else {
+          dot.style.removeProperty?.('--stop-color');
+        }
       });
     },
 

@@ -587,8 +587,7 @@ async function testApplyFleetSnapshotAndGhostMerge() {
   const baseTime = 1700000000000;
   h.setNow(baseTime);
 
-  const banner = h.ensureEl('upstream-outage-banner');
-  banner.style.display = 'none';
+  const banner = h.ensureEl('upstream-outage-banner', { classes: ['disruption-banner-card', 'u-hidden'] });
 
   const app = h.createApp({
     activeLineId: '1',
@@ -666,7 +665,7 @@ async function testApplyFleetSnapshotAndGhostMerge() {
     anomaly: 'no_vehicles_during_service',
     vehicles: [{ vehicleId: '2699', lineId: '1', direction: '0' }]
   });
-  assert.equal(banner.style.display, 'none', 'hidden tab must ignore snapshot');
+  assert.equal(banner.classList.contains('u-hidden'), true, 'hidden tab must ignore snapshot');
 
   // Visible landing page with networkMapInView tops up networkMap & updates outage banner
   app.isTabVisible = true;
@@ -681,7 +680,7 @@ async function testApplyFleetSnapshotAndGhostMerge() {
   });
   assert.equal(app._calls.networkMapSnapshots.length, 1);
   assert.equal(app._calls.updateNetworkMapBadge, 1);
-  assert.equal(banner.style.display, 'flex');
+  assert.equal(banner.classList.contains('u-hidden'), false);
 
   console.log('  ✓ applyFleetSnapshot 150s GHOST_TTL_MS merge/expiry, direction filter, rail exclusion, & network map');
 }
@@ -737,8 +736,7 @@ async function testSetupPageVisibility() {
 // ============================================================================
 async function testUpstreamOutageBannerAndReadyCheck() {
   const h = createAppHarness();
-  const banner = h.ensureEl('upstream-outage-banner');
-  banner.style.display = 'none';
+  const banner = h.ensureEl('upstream-outage-banner', { classes: ['disruption-banner-card', 'u-hidden'] });
   h.ensureEl('upstream-outage-banner-title', { textContent: 'Servei en directe afectat' });
   h.ensureEl('upstream-outage-banner-desc', { textContent: 'Mostrant horaris previstos' });
 
@@ -746,7 +744,8 @@ async function testUpstreamOutageBannerAndReadyCheck() {
 
   // Hidden -> visible announces once assertively
   app.renderUpstreamOutageBanner(true);
-  assert.equal(banner.style.display, 'flex');
+  assert.equal(banner.classList.contains('u-hidden'), false);
+  assert.equal(banner.style.display, undefined);
   assert.equal(h.announcements.length, 1);
   assert.equal(h.announcements[0].politeness, 'assertive');
   assert.equal(h.announcements[0].msg, 'Servei en directe afectat. Mostrant horaris previstos');
@@ -758,48 +757,48 @@ async function testUpstreamOutageBannerAndReadyCheck() {
   // Rail line suppresses banner and emits zero announcements
   app.activeLineId = 'rodalies:R1';
   app.renderUpstreamOutageBanner(true);
-  assert.equal(banner.style.display, 'none', 'outage banner must be suppressed on rail lines');
+  assert.equal(banner.classList.contains('u-hidden'), true, 'outage banner must be suppressed on rail lines');
   assert.equal(h.announcements.length, 1);
 
   // Returning to Mataró bus line and showing outage re-announces (hidden -> visible transition)
   app.activeLineId = '1';
   app.renderUpstreamOutageBanner(true);
-  assert.equal(banner.style.display, 'flex');
+  assert.equal(banner.classList.contains('u-hidden'), false);
   assert.equal(h.announcements.length, 2);
 
   // checkUpstreamStatus: /api/ready degraded + no_vehicles_during_service -> shows banner
   app.renderUpstreamOutageBanner(false);
-  assert.equal(banner.style.display, 'none');
+  assert.equal(banner.classList.contains('u-hidden'), true);
 
   const p1 = app.checkUpstreamStatus();
   assert.equal(h.pendingFetches[0].url, '/api/ready');
   h.pendingFetches[0].resolveJson({ status: 'degraded', fleet: { anomaly: 'no_vehicles_during_service' } });
   await p1;
-  assert.equal(banner.style.display, 'flex');
+  assert.equal(banner.classList.contains('u-hidden'), false);
 
   // /api/ready ok -> hides banner
   const p2 = app.checkUpstreamStatus();
   h.pendingFetches[1].resolveJson({ status: 'ok', fleet: { anomaly: null }, upstream: { canaryOk: true } });
   await p2;
-  assert.equal(banner.style.display, 'none');
+  assert.equal(banner.classList.contains('u-hidden'), true);
 
   // /api/ready degraded + canaryOk: false -> shows banner
   const p3 = app.checkUpstreamStatus();
   h.pendingFetches[2].resolveJson({ status: 'degraded', upstream: { canaryOk: false } });
   await p3;
-  assert.equal(banner.style.display, 'flex');
+  assert.equal(banner.classList.contains('u-hidden'), false);
 
   // /api/ready degraded without outage signal -> hides banner
   const p4 = app.checkUpstreamStatus();
   h.pendingFetches[3].resolveJson({ status: 'degraded', fleet: { anomaly: 'minor_lag' }, upstream: { canaryOk: true } });
   await p4;
-  assert.equal(banner.style.display, 'none');
+  assert.equal(banner.classList.contains('u-hidden'), true);
 
   // Network error is caught silently without throwing or altering banner
   const p5 = app.checkUpstreamStatus();
   h.pendingFetches[4].rejectWith(new Error('offline'));
   await p5;
-  assert.equal(banner.style.display, 'none');
+  assert.equal(banner.classList.contains('u-hidden'), true);
 
   console.log('  ✓ renderUpstreamOutageBanner (rail suppression, single assertive announce) & checkUpstreamStatus');
 }

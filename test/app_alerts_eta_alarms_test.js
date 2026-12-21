@@ -1016,7 +1016,7 @@ function testDecodeHtmlAndSafeUrl() {
 
 function testRenderDisruptionsBannerAndRailAlertsBanner() {
   const h = createAppHarness({ startNow: new Date(2026, 8, 5, 14, 0, 0).getTime() });
-  const banner = h.ensureEl('route-disruption-banner');
+  const banner = h.ensureEl('route-disruption-banner', { classes: ['disruption-banner-card', 'u-hidden'] });
   const contentEl = h.makeEl('', { classes: ['disruption-banner-content'] });
   banner.setSubElement('.disruption-banner-content', contentEl);
   const titleEl = h.ensureEl('disruption-banner-title');
@@ -1038,7 +1038,8 @@ function testRenderDisruptionsBannerAndRailAlertsBanner() {
       { title: 'Global alert', description: 'Fins nou avís', severity: 'warning', linesAffected: [] }
     ]
   });
-  assert.equal(banner.style.display, 'flex');
+  assert.equal(banner.classList.contains('u-hidden'), false);
+  assert.equal(banner.style.display, '');
   assert.equal(chipCount.textContent, 'Avisos', 'header incidents button stays network-level without per-line count');
   assert.equal(titleEl.textContent, 'banner.alert(title=Tall Riera)');
   assert.equal(descEl.textContent, 'Fins nou avís');
@@ -1057,7 +1058,8 @@ function testRenderDisruptionsBannerAndRailAlertsBanner() {
 
   // Empty bus disruptions hides banner
   app.renderDisruptionsBanner({ id: '1', disruptions: [] });
-  assert.equal(banner.style.display, 'none');
+  assert.equal(banner.classList.contains('u-hidden'), true);
+  assert.equal(banner.style.display, '');
   assert.equal(chipCount.textContent, 'Avisos');
 
   // Rail line routes renderDisruptionsBanner -> renderRailAlertsBanner
@@ -1082,7 +1084,8 @@ function testRenderDisruptionsBannerAndRailAlertsBanner() {
     ]
   });
 
-  assert.equal(banner.style.display, 'flex');
+  assert.equal(banner.classList.contains('u-hidden'), false);
+  assert.equal(banner.style.display, '');
   assert.equal(chipCount.textContent, 'Avisos', 'rail alerts must not overwrite header incidents button with per-line count');
   assert.equal(titleEl.textContent, 'banner.alert(title=Circulació interrompuda) [ES]', 'Foreign alert language must get [ES] tag');
   assert.equal(
@@ -1110,7 +1113,8 @@ function testRenderDisruptionsBannerAndRailAlertsBanner() {
 
   // Empty rail alerts hides banner, removes is-expanded and drawer
   app.renderDisruptionsBanner({ id: 'R1', railAlerts: [] });
-  assert.equal(banner.style.display, 'none');
+  assert.equal(banner.classList.contains('u-hidden'), true);
+  assert.equal(banner.style.display, '');
   assert.equal(banner.classList.contains('is-expanded'), false);
   assert.equal(drawer.removed, true);
   assert.equal(h.documentObj.getElementById('rail-alerts-drawer'), null);
@@ -1337,13 +1341,13 @@ function testStopFilters() {
   h.selectorLists.set('#stops-schematic-scroll .schematic-stop-block', [b1, b2]);
 
   app.filterSchematicStops('202');
-  assert.equal(clearBtn.style.display, 'flex');
+  assert.equal(clearBtn.hidden, false);
   assert.equal(b1.classList.contains('schematic-dimmed'), true);
   assert.equal(b2.classList.contains('schematic-match'), true);
   assert.equal(b2.scrolledIntoView.length, 1);
 
   app.filterSchematicStops('');
-  assert.equal(clearBtn.style.display, 'none');
+  assert.equal(clearBtn.hidden, true);
   assert.equal(b1.classList.contains('schematic-dimmed'), false);
   assert.equal(b2.classList.contains('schematic-match'), false);
 
@@ -1357,21 +1361,21 @@ function testStopFilters() {
   h.selectorLists.set('#stops-list-scroll .stops-dir-section', [sec1, sec2]);
 
   app.filterListStops('sud');
-  assert.equal(r1.style.display, 'none');
-  assert.equal(sec1.style.display, 'none');
-  assert.equal(r2.style.display, 'flex');
-  assert.equal(sec2.style.display, 'flex');
+  assert.equal(r1.hidden, true);
+  assert.equal(sec1.hidden, true);
+  assert.equal(r2.hidden, false);
+  assert.equal(sec2.hidden, false);
 
   app.filterListStops('');
-  assert.equal(sec1.style.display, 'flex');
-  assert.equal(r1.style.display, 'flex');
+  assert.equal(sec1.hidden, false);
+  assert.equal(r1.hidden, false);
 
   // filterListStops flat fallback (no sections)
   h.selectorLists.set('#stops-list-scroll .stops-dir-section', []);
   h.selectorLists.set('#stops-list-scroll .stop-row-item', [r1, r2]);
   app.filterListStops('nord');
-  assert.equal(r1.style.display, 'flex');
-  assert.equal(r2.style.display, 'none');
+  assert.equal(r1.hidden, false);
+  assert.equal(r2.hidden, true);
 }
 
 async function testShareLiveBusFallback() {

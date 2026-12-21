@@ -25,7 +25,7 @@
       let mb = hb;
       for (const id of BN) {
         const el = $(id);
-        if (!el || el.hidden || el.classList?.contains?.('u-hidden') || el.style?.display === 'none') continue;
+        if (!el || el.classList?.contains?.('u-hidden')) continue;
         const r = el.getBoundingClientRect?.();
         if (r && r.height > 0 && r.bottom > mb) mb = r.bottom;
       }
@@ -119,7 +119,7 @@
 
     bindDisruptionBannerDismiss(bn, sig) {
       const s = (this._dds ||= new Set());
-      const hide = () => { bn.classList?.add?.('u-hidden'); bn.style.display = 'none'; this.syncLineBannerOffset(); };
+      const hide = () => { bn.classList?.add?.('u-hidden'); this.syncLineBannerOffset(); };
       const cb = $('btn-dismiss-disruption-banner');
       if (cb) cb.onclick = (e) => {
         e.preventDefault(); s.add(sig); hide(); bn.classList?.remove?.('is-expanded');

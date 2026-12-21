@@ -119,8 +119,8 @@
   function buildBusMarkerDom(bus, { isSelected, isGhost, isEst, bearingAngle, pinBg, pinInk }) {
     const isHeadingWest = bearingAngle > 180 && bearingAngle < 360;
     const iconHtml = isGhost ? '<span aria-hidden="true">⚡</span>' : vehicleIconForMode(resolveBusMode(bus));
-    const html = bus.isTerminalLayover ? `<div class="live-bus-marker-wrap ${isSelected ? 'selected' : ''} ${isGhost ? 'ghost-bus' : ''}" aria-hidden="true"><div class="bus-selection-ring" style="${isSelected ? '' : 'display:none;'}"></div><div class="live-bus-pin" style="background: ${isGhost ? 'rgba(15, 23, 42, 0.88)' : 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)'}; color: ${pinInk};"><span class="bus-icon-inner" aria-hidden="true">${isGhost ? '<span aria-hidden="true">⚡</span>' : '<span aria-hidden="true">🅿️</span>'}</span>${isGhost ? '<span class="bus-status-dot ghost"></span>' : ''}</div></div>`
-      : `<div class="live-bus-marker-wrap ${isSelected ? 'selected' : ''} ${isGhost ? 'ghost-bus' : ''} ${(bus.positionSource === 'gtfsrt' || bus.positionSource === 'metro_predictions') ? 'is-train' : ''}" aria-hidden="true"><div class="bus-selection-ring" style="${isSelected ? '' : 'display:none;'}"></div><div class="bus-heading-cone" style="transform: rotate(${bearingAngle}deg);"><div class="bus-heading-arrow"></div></div><div class="live-bus-pin" style="background: ${pinBg}; color: ${pinInk};"><span class="bus-icon-inner" aria-hidden="true" style="transform: scaleX(${isHeadingWest ? -1 : 1});">${iconHtml}</span><span class="bus-status-dot ${isGhost ? 'ghost' : (isEst ? 'estimated' : 'live')}"></span></div></div>`;
+    const html = bus.isTerminalLayover ? `<div class="live-bus-marker-wrap ${isSelected ? 'selected' : ''} ${isGhost ? 'ghost-bus' : ''}" aria-hidden="true"><div class="bus-selection-ring"></div><div class="live-bus-pin" style="background: ${isGhost ? 'rgba(15, 23, 42, 0.88)' : 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)'}; color: ${pinInk};"><span class="bus-icon-inner" aria-hidden="true">${isGhost ? '<span aria-hidden="true">⚡</span>' : '<span aria-hidden="true">🅿️</span>'}</span>${isGhost ? '<span class="bus-status-dot ghost"></span>' : ''}</div></div>`
+      : `<div class="live-bus-marker-wrap ${isSelected ? 'selected' : ''} ${isGhost ? 'ghost-bus' : ''} ${(bus.positionSource === 'gtfsrt' || bus.positionSource === 'metro_predictions') ? 'is-train' : ''}" aria-hidden="true"><div class="bus-selection-ring"></div><div class="bus-heading-cone" style="transform: rotate(${bearingAngle}deg);"><div class="bus-heading-arrow"></div></div><div class="live-bus-pin" style="background: ${pinBg}; color: ${pinInk};"><span class="bus-icon-inner" aria-hidden="true" style="transform: scaleX(${isHeadingWest ? -1 : 1});">${iconHtml}</span><span class="bus-status-dot ${isGhost ? 'ghost' : (isEst ? 'estimated' : 'live')}"></span></div></div>`;
     return { html, isHeadingWest };
   }
 
@@ -157,7 +157,7 @@
         if (obj.busData) obj.busData.isEstimated = true;
         if (obj.popupCtx) obj.popupCtx.isEst = true;
         const pinEl = obj.marker.getElement()?.querySelector('.live-bus-pin');
-        if (pinEl) pinEl.style.background = 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)';
+        if (pinEl) pinEl.classList?.toggle?.('is-stale-estimated', true);
         const dotEl = obj.marker.getElement()?.querySelector('.bus-status-dot');
         if (dotEl) dotEl.className = 'bus-status-dot estimated';
         if (obj.busData) {
@@ -211,8 +211,6 @@
           const wrapEl = el.querySelector('.live-bus-marker-wrap');
           if (wrapEl) {
             wrapEl.classList.toggle('selected', isSel);
-            const ringEl = el.querySelector('.bus-selection-ring');
-            if (ringEl) ringEl.style.display = isSel ? 'block' : 'none';
           }
           obj.marker.setZIndexOffset(isSel ? 5000 : 2000);
         }
@@ -514,11 +512,13 @@
             if (wrapEl) {
               wrapEl.classList.toggle('selected', isSelected);
               wrapEl.classList.toggle('ghost-bus', isGhost);
-              const ringEl = obj.ringEl || (obj.ringEl = el.querySelector('.bus-selection-ring'));
-              if (ringEl) ringEl.style.display = isSelected ? 'block' : 'none';
             }
             const pinEl = obj.pinEl || (obj.pinEl = el.querySelector('.live-bus-pin'));
-            if (pinEl) { pinEl.style.background = pinBg; pinEl.style.color = pinInk; }
+            if (pinEl) {
+              pinEl.classList?.toggle?.('is-stale-estimated', false);
+              pinEl.style.background = pinBg;
+              pinEl.style.color = pinInk;
+            }
             const dotEl = obj.dotEl || (obj.dotEl = el.querySelector('.bus-status-dot'));
             if (dotEl) dotEl.className = `bus-status-dot ${isGhost ? 'ghost' : (isEst ? 'estimated' : 'live')}`;
             const iconInner = obj.iconEl || (obj.iconEl = el.querySelector('.bus-icon-inner'));
@@ -551,7 +551,6 @@
             targetPolyline: followRoute ? targetPolyline : null,
             _lastIconKey: isGhost ? 'ghost' : (bus.isTerminalLayover ? 'layover' : vModeInit),
             wrapEl: busRoot ? busRoot.querySelector('.live-bus-marker-wrap') : null,
-            ringEl: busRoot ? busRoot.querySelector('.bus-selection-ring') : null,
             pinEl: busRoot ? busRoot.querySelector('.live-bus-pin') : null,
             dotEl: busRoot ? busRoot.querySelector('.bus-status-dot') : null,
             coneEl: busRoot ? busRoot.querySelector('.bus-heading-cone') : null,
@@ -742,10 +741,8 @@
         try { match.openTooltip(); } catch {}
         const dot = match._dotEl || (match.getElement() ? match.getElement().querySelector('.stop-marker-dot') : null);
         if (dot) {
-          dot.style.transform = 'scale(2.2)';
-          dot.style.boxShadow = '0 0 16px var(--c10-primary, #009485)';
-          dot.style.transition = 'transform 0.4s ease, box-shadow 0.4s ease';
-          setTimeout(() => { if (dot) { dot.style.transform = ''; dot.style.boxShadow = ''; } }, 3000);
+          dot.classList?.toggle?.('is-focused', true);
+          setTimeout(() => { dot.classList?.toggle?.('is-focused', false); }, 3000);
         }
       }, 450);
     },

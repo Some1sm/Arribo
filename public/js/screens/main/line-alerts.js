@@ -104,7 +104,7 @@
       const d = disruptions[0];
       const sig = `${lId}|${disruptions.length}|${d.title || ''}`;
       if (this.bindDisruptionBannerDismiss?.(banner, sig)) return;
-      const wasVisible = banner.style.display === 'flex';
+      const wasVisible = !banner.classList?.contains?.('u-hidden');
       titleEl.textContent = window.TransitUtils.t('banner.alert', { title: this.decodeHtml(d.title) });
       descEl.textContent = this.decodeHtml(d.description || d.affectedStops || window.TransitUtils.t('banner.defaultDesc'));
 
@@ -117,7 +117,6 @@
         };
       }
       banner.classList?.remove?.('u-hidden');
-      banner.style.display = 'flex';
       this.syncLineBannerOffset?.();
       const announcement = [titleEl.textContent, descEl.textContent].filter(Boolean).join('. ');
       if (!wasVisible || this._lastDisruptionAnnouncement !== announcement) {
@@ -126,7 +125,6 @@
       }
     } else {
       banner.classList?.add?.('u-hidden');
-      banner.style.display = 'none';
       this._lastDisruptionAnnouncement = null;
       this.syncLineBannerOffset?.();
     }
@@ -138,7 +136,6 @@
     let drawer = document.getElementById('rail-alerts-drawer');
     if (alerts.length === 0) {
       banner.classList?.add?.('u-hidden');
-      banner.style.display = 'none';
       banner.classList.remove('is-expanded');
       drawer?.remove();
       this._lastDisruptionAnnouncement = null;
@@ -146,7 +143,7 @@
     }
     const sig = `${String(this.activeLineId || '')}|${alerts.length}|${alerts[0].header || alerts[0].description || ''}`;
     if (this.bindDisruptionBannerDismiss?.(banner, sig)) return;
-    const wasVisible = banner.style.display === 'flex';
+    const wasVisible = !banner.classList?.contains?.('u-hidden');
     const lang = window.ArriboI18n?.lang || 'ca';
     const firstSentence = (s) => {
       const m = String(s || '').match(/^(.{20,140}?[.!?])(\s|$)/);
@@ -211,7 +208,6 @@
       };
     }
     banner.classList?.remove?.('u-hidden');
-    banner.style.display = 'flex';
     this.syncLineBannerOffset?.();
     const announcement = [titleEl.textContent, descEl.textContent].filter(Boolean).join('. ');
     if (!wasVisible || this._lastDisruptionAnnouncement !== announcement) {
@@ -225,10 +221,9 @@
     if (!banner) return;
     // The banner is about Mataró's bus feed; a rail line's data is its own.
     const onRail = window.TransitUtils?.isRailLineId?.(this.activeLineId);
-    const wasVisible = banner.style.display === 'flex';
+    const wasVisible = !banner.classList?.contains?.('u-hidden');
     const shouldShow = Boolean(isOutage && !onRail);
     banner.classList?.toggle?.('u-hidden', !shouldShow);
-    banner.style.display = shouldShow ? 'flex' : 'none';
     this.syncLineBannerOffset?.();
     if (shouldShow && !wasVisible) {
       const title = document.getElementById('upstream-outage-banner-title')?.textContent?.trim() || window.TransitUtils.t('line.outageTitle');

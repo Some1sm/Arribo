@@ -86,8 +86,8 @@
     setActive(schedBtn, mode === 'schedule');
 
     if (mode === 'schedule') {
-      if (listScroll) listScroll.style.display = 'none';
-      if (schematicScroll) schematicScroll.style.display = 'none';
+      if (listScroll) listScroll.hidden = true;
+      if (schematicScroll) schematicScroll.hidden = true;
       if (schedScroll) schedScroll.hidden = false;
       if (searchWrapper) searchWrapper.hidden = true;
       this.loadLineSchedule();
@@ -98,22 +98,22 @@
     if (searchWrapper) searchWrapper.hidden = false;
 
     if (mode === 'schematic') {
-      if (listScroll) listScroll.style.display = 'none';
-      if (schematicScroll) schematicScroll.style.display = 'block';
+      if (listScroll) listScroll.hidden = true;
+      if (schematicScroll) schematicScroll.hidden = false;
       if (searchInput) {
-        searchInput.style.display = 'block';
+        searchInput.hidden = false;
         searchInput.placeholder = window.TransitUtils.t('stops.searchSchematic');
         if (searchInput.value) this.filterSchematicStops(searchInput.value.toLowerCase().trim());
       }
       this.renderSchematicThermometer(this.activeLineData, this.activeLineId);
     } else {
-      if (schematicScroll) schematicScroll.style.display = 'none';
-      if (listScroll) listScroll.style.display = 'block';
+      if (schematicScroll) schematicScroll.hidden = true;
+      if (listScroll) listScroll.hidden = false;
       if (this.activeLineData) {
         this.renderStopsBrowser(this.activeLineData, this.activeLineId);
       }
       if (searchInput) {
-        searchInput.style.display = 'block';
+        searchInput.hidden = false;
         searchInput.placeholder = window.TransitUtils.t('stops.searchList');
         if (searchInput.value) this.filterListStops(searchInput.value.toLowerCase().trim());
       }
@@ -345,7 +345,7 @@
   filterSchematicStops(q) {
     const blocks = document.querySelectorAll('#stops-schematic-scroll .schematic-stop-block');
     const clearBtn = document.getElementById('btn-clear-stop-search');
-    if (clearBtn) clearBtn.style.display = q ? 'flex' : 'none';
+    if (clearBtn) clearBtn.hidden = !q;
 
     if (!q) {
       blocks.forEach(b => {
@@ -378,7 +378,7 @@
 
   filterListStops(q) {
     const clearBtn = document.getElementById('btn-clear-stop-search');
-    if (clearBtn) clearBtn.style.display = q ? 'flex' : 'none';
+    if (clearBtn) clearBtn.hidden = !q;
 
     const sections = document.querySelectorAll('#stops-list-scroll .stops-dir-section');
     if (sections.length > 0) {
@@ -387,15 +387,15 @@
         sec.querySelectorAll('.stop-row-item').forEach(row => {
           const text = row.textContent.toLowerCase();
           const matches = !q || text.includes(q);
-          row.style.display = matches ? 'flex' : 'none';
+          row.hidden = !matches;
           if (matches) visibleInSec++;
         });
-        sec.style.display = (visibleInSec > 0 || !q) ? 'flex' : 'none';
+        sec.hidden = !(visibleInSec > 0 || !q);
       });
     } else {
       document.querySelectorAll('#stops-list-scroll .stop-row-item').forEach(row => {
         const text = row.textContent.toLowerCase();
-        row.style.display = (!q || text.includes(q)) ? 'flex' : 'none';
+        row.hidden = Boolean(q && !text.includes(q));
       });
     }
   },

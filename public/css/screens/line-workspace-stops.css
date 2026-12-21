@@ -190,6 +190,15 @@
   padding-right: 0.25rem;
 }
 
+.stops-list-scroll[hidden],
+.stops-schematic-scroll[hidden],
+.stops-dir-section[hidden],
+.stop-row-item[hidden],
+.stops-search-wrapper[hidden],
+.btn-clear-search[hidden] {
+  display: none;
+}
+
 /* Multi-Direction Stops Browser Styles */
 .stops-directions-nav {
   display: flex;

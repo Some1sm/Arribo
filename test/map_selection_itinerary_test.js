@@ -18,13 +18,18 @@ function createMockElement(html = '', id = '') {
   const attrs = new Map();
   const classes = new Set();
   const children = [];
+  const styleProps = new Map();
   const el = {
     id,
     innerHTML: html,
     textContent: '',
     title: '',
     className: '',
-    style: {},
+    style: {
+      setProperty(k, v) { styleProps.set(String(k), String(v)); },
+      getPropertyValue(k) { return styleProps.get(String(k)) || ''; },
+      removeProperty(k) { styleProps.delete(String(k)); }
+    },
     attributes: attrs,
     children,
     classList: {
@@ -347,10 +352,10 @@ function runTests() {
     assert.equal(map.selectedVehicleId, '2675');
     assert.equal(map.isBusSelected(busA), true, 'uses this.selectedVehicleId by default');
     assert.equal(wrapA.classList.contains('selected'), true, 'bus A wrap gets .selected');
-    assert.equal(ringA.style.display, 'block', 'bus A selection ring shown');
+    assert.equal(ringA.style.display, undefined, 'bus A selection ring visibility is CSS-driven, not inline style');
     assert.equal(entryA.marker.options.zIndexOffset, 5000, 'selected bus gets zIndexOffset 5000');
     assert.equal(wrapB.classList.contains('selected'), false, 'bus B wrap not selected');
-    assert.equal(ringB.style.display, 'none', 'bus B selection ring hidden');
+    assert.equal(ringB.style.display, undefined, 'bus B selection ring visibility is CSS-driven, not inline style');
     assert.equal(entryB.marker.options.zIndexOffset, 2000, 'unselected bus gets zIndexOffset 2000');
     assert.equal(env.setViewCalls.length, 0, 'shouldPan=false does not pan map');
 
@@ -360,10 +365,10 @@ function runTests() {
     map.map.setZoomForTest(13);
     map.highlightBus('mataro_2680', true);
     assert.equal(wrapA.classList.contains('selected'), false, 'bus A deselected on switch');
-    assert.equal(ringA.style.display, 'none', 'bus A ring hidden on switch');
+    assert.equal(ringA.style.display, undefined, 'bus A ring stays free of inline display overrides');
     assert.equal(entryA.marker.options.zIndexOffset, 2000, 'bus A zIndexOffset reset to 2000');
     assert.equal(wrapB.classList.contains('selected'), true, 'bus B selected on switch');
-    assert.equal(ringB.style.display, 'block', 'bus B ring shown on switch');
+    assert.equal(ringB.style.display, undefined, 'bus B ring stays free of inline display overrides');
     assert.equal(entryB.marker.options.zIndexOffset, 5000, 'bus B zIndexOffset raised to 5000');
     assert.equal(env.setViewCalls.length, 1, 'shouldPan=true calls map.setView');
     assert.deepEqual({ ...env.setViewCalls[0].latlng }, { lat: 41.545, lng: 2.448 });
@@ -387,10 +392,10 @@ function runTests() {
     // Deselect all
     map.highlightBus(null, false);
     assert.equal(wrapA.classList.contains('selected'), false);
-    assert.equal(ringA.style.display, 'none');
+    assert.equal(ringA.style.display, undefined);
     assert.equal(entryA.marker.options.zIndexOffset, 2000);
     assert.equal(wrapB.classList.contains('selected'), false);
-    assert.equal(ringB.style.display, 'none');
+    assert.equal(ringB.style.display, undefined);
     assert.equal(entryB.marker.options.zIndexOffset, 2000);
 
     env.setOsReducedMotion(false);
@@ -425,34 +430,31 @@ function runTests() {
     // Switch target to stop 102
     map.applyStopTargetStyles('102');
     assert.equal(dotA.classList.contains('target'), false, 'non-target stop A loses .target class');
-    assert.equal(dotA.style.width, '14px');
-    assert.equal(dotA.style.height, '14px');
-    assert.equal(dotA.style.backgroundColor, '#06b6d4');
-    assert.equal(dotA.style.animation, '');
+    assert.equal(dotA.style.getPropertyValue('--stop-color'), '', 'non-target stop A clears --stop-color');
+    assert.equal(dotA.style.width, undefined, 'stop A uses CSS class sizing without inline width');
 
     assert.equal(dotB.classList.contains('target'), true, 'target stop B gets .target class');
-    assert.equal(dotB.style.width, '22px');
-    assert.equal(dotB.style.height, '22px');
-    assert.equal(dotB.style.backgroundColor, '#009485');
-    assert.equal(dotB.style.boxShadow, '0 0 10px #009485');
-    assert.equal(dotB.style.animation, 'pulse-dot 1.5s infinite');
+    assert.equal(dotB.style.getPropertyValue('--stop-color'), '#009485', 'target stop B sets --stop-color to lineColor');
+    assert.equal(dotB.style.width, undefined, 'stop B uses CSS class sizing without inline width');
 
-    assert.equal(dotC.style.width, '20px', 'cancelled stop C stays 20px');
-    assert.equal(dotC.style.height, '20px');
-    assert.equal(dotC.style.background, 'linear-gradient(135deg, #ef4444 0%, #b91c1c 100%)');
-    assert.equal(dotC.style.border, '2px solid #ffffff');
+    assert.equal(dotC.classList.contains('cancelled'), true, 'cancelled stop C keeps .cancelled class');
+    assert.equal(dotC.classList.contains('target'), false, 'cancelled stop C does not receive .target class');
+    assert.equal(dotC.style.getPropertyValue('--stop-color'), '', 'cancelled stop C has no --stop-color');
+    assert.equal(dotC.style.width, undefined, 'cancelled stop C uses CSS class sizing without inline width');
 
     // Targeting cancelled stop 103 must keep cancelled styling intact
     map.applyStopTargetStyles('103');
     assert.equal(dotB.classList.contains('target'), false, 'previous target stop B cleared');
-    assert.equal(dotB.style.width, '14px');
-    assert.equal(dotC.style.width, '20px', 'cancelled stop ignores target sizing');
+    assert.equal(dotB.style.getPropertyValue('--stop-color'), '');
+    assert.equal(dotC.classList.contains('cancelled'), true, 'cancelled stop keeps .cancelled class');
     assert.equal(dotC.classList.contains('target'), false, 'cancelled stop does not receive .target class');
 
     // Clearing target resets all regular stops
     map.applyStopTargetStyles('');
-    assert.equal(dotA.style.width, '14px');
-    assert.equal(dotB.style.width, '14px');
+    assert.equal(dotA.classList.contains('target'), false);
+    assert.equal(dotB.classList.contains('target'), false);
+    assert.equal(dotA.style.getPropertyValue('--stop-color'), '');
+    assert.equal(dotB.style.getPropertyValue('--stop-color'), '');
 
     ok('applyStopTargetStyles mutates target, regular, and cancelled stop dots deterministically');
   }
