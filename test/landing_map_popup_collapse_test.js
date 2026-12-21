@@ -573,6 +573,8 @@ function loadAppSandbox(opts = {}) {
 
   const landingView = addElement('view-landing', { classes: ['active'] });
   const activeLineView = addElement('view-active-line');
+  const mapContainer = addElement('network-map-container');
+  const heroSearch = addElement('landing-hero-search-input', { tagName: 'INPUT' });
   const fleetPill = addElement('network-map-fleet-pill', { tagName: 'BUTTON' });
   const badgeEl = addElement('network-map-fleet-badge', { tagName: 'SPAN' });
   const compactEl = addElement('network-map-fleet-compact', { tagName: 'SPAN' });
@@ -712,6 +714,8 @@ function loadAppSandbox(opts = {}) {
     elements,
     landingView,
     activeLineView,
+    mapContainer,
+    heroSearch,
     fleetPill,
     badgeEl,
     compactEl,
@@ -1069,9 +1073,14 @@ async function testLandingMapCollapseAndClearPaths() {
     env.sandbox.scrollY = 41;
     env.fireWindowScroll();
     assert.equal(env.body.classList.contains('is-map-collapsed'), true, 'y > 40 on landing view must collapse');
+    assert.equal(env.mapContainer.inert, true, 'collapsed landing map container must be inert');
+    assert.equal(env.mapContainer.getAttribute('aria-hidden'), 'true', 'collapsed landing map container must set aria-hidden');
 
     // pageYOffset fallback when scrollY is not a number
     env.body.classList.remove('is-map-collapsed');
+    app.syncLandingMapInert();
+    assert.equal(env.mapContainer.inert, false);
+    assert.equal(env.mapContainer.getAttribute('aria-hidden'), null);
     env.sandbox.scrollY = undefined;
     env.sandbox.pageYOffset = 0;
     env.fireWindowScroll();
@@ -1088,6 +1097,8 @@ async function testLandingMapCollapseAndClearPaths() {
     env.fireWindowScroll();
     app.scrollToLandingTop();
     assert.equal(env.body.classList.contains('is-map-collapsed'), false, 'scrollToLandingTop must clear is-map-collapsed');
+    assert.equal(env.mapContainer.inert, false, 'scrollToLandingTop must clear map container inert');
+    assert.equal(env.mapContainer.getAttribute('aria-hidden'), null, 'scrollToLandingTop must clear map container aria-hidden');
     assert.equal(app._scrollingToLandingTop, true, 'scrollToLandingTop must arm _scrollingToLandingTop guard');
     assert.deepEqual(env.scrollToCalls, [{ top: 0, behavior: 'smooth' }]);
 
@@ -1108,6 +1119,8 @@ async function testLandingMapCollapseAndClearPaths() {
     env.sandbox.scrollY = 0;
     env.fireWindowEvent('wheel', { deltaY: -50 });
     assert.equal(env.body.classList.contains('is-map-collapsed'), false, 'upward wheel at y=0 clears is-map-collapsed');
+    assert.equal(env.mapContainer.inert, false, 'upward wheel expand must clear map container inert');
+    assert.equal(env.mapContainer.getAttribute('aria-hidden'), null, 'upward wheel expand must clear aria-hidden');
     ok('scrollToLandingTop scrolls smoothly to top with upward guard and overscroll wheel expands at top');
 
     // 3c. Fleet pill is-expanded and aria-expanded toggling (+ dataset.ready guard across instances)
@@ -1133,26 +1146,36 @@ async function testLandingMapCollapseAndClearPaths() {
     });
     const app = env.createApp();
     app.setupNetworkMapFullscreen();
+    assert.equal(env.mapContainer.inert, true, 'initial setup with is-map-collapsed marks map container inert');
+    assert.equal(env.mapContainer.getAttribute('aria-hidden'), 'true');
 
-    // Entering Explore Map removes is-map-collapsed
+    // Entering Explore Map removes is-map-collapsed and restores map container interactivity
     await env.fsBtn.clickAsync();
     assert.equal(env.body.classList.contains('is-map-explore'), true, 'fullscreen button on landing enters Explore Map');
     assert.equal(env.body.classList.contains('is-map-collapsed'), false, 'entering Explore Map must clear is-map-collapsed');
+    assert.equal(env.mapContainer.inert, false, 'entering Explore Map must restore map container inert = false');
+    assert.equal(env.mapContainer.getAttribute('aria-hidden'), null, 'entering Explore Map must clear aria-hidden');
 
     // Leaving Explore Map stays uncollapsed
     await env.fsBtn.clickAsync();
     assert.equal(env.body.classList.contains('is-map-explore'), false);
     assert.equal(env.body.classList.contains('is-map-collapsed'), false);
+    assert.equal(env.mapContainer.inert, false);
 
-    // Re-set landing + explore + collapsed, then leave via showActiveLineView()
-    env.body.classList.add('is-landing-view', 'is-map-explore', 'is-map-collapsed');
+    // Re-set landing + collapsed (not explore), then leave via showActiveLineView()
+    env.body.classList.add('is-landing-view', 'is-map-collapsed');
+    app.syncLandingMapInert();
+    assert.equal(env.mapContainer.inert, true);
+    env.body.classList.add('is-map-explore');
     app.showActiveLineView();
     assert.equal(env.body.classList.contains('is-landing-view'), false);
     assert.equal(env.body.classList.contains('is-map-explore'), false);
     assert.equal(env.body.classList.contains('is-map-collapsed'), false, 'showActiveLineView must clear is-map-collapsed');
+    assert.equal(env.mapContainer.inert, false, 'showActiveLineView must restore map container inert = false');
+    assert.equal(env.mapContainer.getAttribute('aria-hidden'), null, 'showActiveLineView must clear aria-hidden');
     assert.equal(env.landingView.classList.contains('active'), false);
     assert.equal(env.activeLineView.classList.contains('active'), true);
-    ok('is-map-collapsed is cleared on Explore Map entry and showActiveLineView');
+    ok('is-map-collapsed and map inert state are cleared on Explore Map entry and showActiveLineView');
   }
 }
 

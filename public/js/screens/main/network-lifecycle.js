@@ -3,22 +3,18 @@
   'use strict';
   Object.assign(TransitApp.prototype, {
   setupMapResizeControls() {
-    const expandWidthBtn = document.getElementById('btn-map-expand-width');
-    const expandLabel = document.getElementById('map-expand-label') || expandWidthBtn?.querySelector('span');
-    const mapContainer = document.getElementById('map-container');
-    const explorerGrid = document.querySelector('.explorer-grid');
-    const resizeBar = document.getElementById('map-resize-bar');
-    const decreaseHeightBtn = document.getElementById('btn-map-height-decrease');
-    const increaseHeightBtn = document.getElementById('btn-map-height-increase');
+    const d = document;
+    const w = window;
+    const expandWidthBtn = d.getElementById('btn-map-expand-width');
+    const expandLabel = d.getElementById('map-expand-label') || expandWidthBtn?.querySelector('span');
+    const mapContainer = d.getElementById('map-container');
+    const explorerGrid = d.querySelector('.explorer-grid');
+    const resizeBar = d.getElementById('map-resize-bar');
+    const decreaseHeightBtn = d.getElementById('btn-map-height-decrease');
+    const increaseHeightBtn = d.getElementById('btn-map-height-increase');
 
-    const MIN_HEIGHT = 260;
-    const MAX_HEIGHT = 900;
-    const DEFAULT_HEIGHT = 480;
-    const EXPANDED_HEIGHT = 560;
-    const KEY_STEP = 40;
-    const PAGE_STEP = 120;
-    const BUTTON_STEP = 80;
-    const DRAG_THRESHOLD_PX = 4;
+    const MIN_HEIGHT = 260, MAX_HEIGHT = 900, DEFAULT_HEIGHT = 480, EXPANDED_HEIGHT = 560;
+    const KEY_STEP = 40, PAGE_STEP = 120, BUTTON_STEP = 80, DRAG_THRESHOLD_PX = 4;
     const HEIGHT_PRESETS = [260, 480, 700, 900];
 
     const clampHeight = (heightPx) => Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, Math.round(heightPx)));
@@ -39,12 +35,8 @@
         resizeBar.setAttribute('aria-valuenow', String(clamped));
         resizeBar.setAttribute('aria-valuetext', `${clamped} px`);
       }
-      if (decreaseHeightBtn) {
-        decreaseHeightBtn.disabled = clamped <= MIN_HEIGHT;
-      }
-      if (increaseHeightBtn) {
-        increaseHeightBtn.disabled = clamped >= MAX_HEIGHT;
-      }
+      if (decreaseHeightBtn) decreaseHeightBtn.disabled = clamped <= MIN_HEIGHT;
+      if (increaseHeightBtn) increaseHeightBtn.disabled = clamped >= MAX_HEIGHT;
       return clamped;
     };
 
@@ -64,11 +56,8 @@
       const startTime = performance.now();
       const tick = (now) => {
         this.mapController?.invalidateSize();
-        if (now - startTime < durationMs) {
-          requestAnimationFrame(tick);
-        } else {
-          this.mapController?.invalidateSize();
-        }
+        if (now - startTime < durationMs) requestAnimationFrame(tick);
+        else this.mapController?.invalidateSize();
       };
       requestAnimationFrame(tick);
     };
@@ -105,26 +94,17 @@
       };
 
       if (typeof document.startViewTransition === 'function' && !window.TransitUtils?.prefersReducedMotion?.()) {
-        const transition = document.startViewTransition(() => {
-          performToggle();
-        });
+        const transition = document.startViewTransition(() => performToggle());
         animateResize(480);
-        transition.finished.finally(() => {
-          this.mapController?.invalidateSize();
-        });
+        transition.finished.finally(() => this.mapController?.invalidateSize());
       } else {
         performToggle();
         animateResize(480);
       }
     });
 
-    mapContainer?.addEventListener('transitionend', () => {
-      this.mapController?.invalidateSize();
-    });
-
-    explorerGrid?.addEventListener('transitionend', () => {
-      this.mapController?.invalidateSize();
-    });
+    mapContainer?.addEventListener('transitionend', () => this.mapController?.invalidateSize());
+    explorerGrid?.addEventListener('transitionend', () => this.mapController?.invalidateSize());
 
     if (resizeBar && mapContainer) {
       let isDragging = false;
@@ -144,13 +124,13 @@
         startHeight = getCurrentHeight();
         resizeBar.classList.add('dragging');
         mapContainer.classList.add('is-resizing');
-        document.body.style.cursor = 'ns-resize';
-        document.body.style.userSelect = 'none';
-        window.addEventListener('mousemove', onMove);
-        window.addEventListener('touchmove', onMove, { passive: false });
-        window.addEventListener('mouseup', onEnd);
-        window.addEventListener('touchend', onEnd);
-        window.addEventListener('touchcancel', onEnd);
+        d.body.style.cursor = 'ns-resize';
+        d.body.style.userSelect = 'none';
+        w.addEventListener('mousemove', onMove);
+        w.addEventListener('touchmove', onMove, { passive: false });
+        w.addEventListener('mouseup', onEnd);
+        w.addEventListener('touchend', onEnd);
+        w.addEventListener('touchcancel', onEnd);
       };
 
       const onMove = (e) => {
@@ -160,12 +140,8 @@
         if (typeof clientY !== 'number') return;
 
         const delta = clientY - startY;
-        if (Math.abs(delta) >= DRAG_THRESHOLD_PX) {
-          didDrag = true;
-        }
-        if (didDrag) {
-          applyMapHeight(startHeight + delta);
-        }
+        if (Math.abs(delta) >= DRAG_THRESHOLD_PX) didDrag = true;
+        if (didDrag) applyMapHeight(startHeight + delta);
       };
 
       const onEnd = () => {
@@ -182,14 +158,14 @@
           didDrag = false;
           resizeBar.classList.remove('dragging');
           mapContainer.classList.remove('is-resizing');
-          document.body.style.cursor = '';
-          document.body.style.userSelect = '';
+          d.body.style.cursor = '';
+          d.body.style.userSelect = '';
           this.mapController?.invalidateSize();
-          window.removeEventListener('mousemove', onMove);
-          window.removeEventListener('touchmove', onMove);
-          window.removeEventListener('mouseup', onEnd);
-          window.removeEventListener('touchend', onEnd);
-          window.removeEventListener('touchcancel', onEnd);
+          w.removeEventListener('mousemove', onMove);
+          w.removeEventListener('touchmove', onMove);
+          w.removeEventListener('mouseup', onEnd);
+          w.removeEventListener('touchend', onEnd);
+          w.removeEventListener('touchcancel', onEnd);
         }
       };
 
@@ -397,41 +373,61 @@
   },
 
   setLandingForegroundInert(isInert, focusTarget = null) {
+    const d = document;
     const inert = Boolean(isInert);
     const containers = [
-      document.querySelector('#view-landing .landing-hero-card') || document.querySelector('.landing-hero-card'),
-      document.getElementById('landing-discovery-sheet') || document.querySelector('.landing-discovery-sheet'),
-      document.querySelector('.app-footer'),
+      d.querySelector('#view-landing .landing-hero-card') || d.querySelector('.landing-hero-card'),
+      d.getElementById('landing-discovery-sheet') || d.querySelector('.landing-discovery-sheet'),
+      d.querySelector('.app-footer'),
     ].filter(Boolean);
-    const activeEl = document.activeElement;
+    const activeEl = d.activeElement;
     let focusTrapped = false;
     for (const el of containers) {
       if (inert && activeEl && typeof el.contains === 'function' && el.contains(activeEl)) {
         focusTrapped = true;
       }
-      el.inert = inert;
+      try { el.inert = inert; } catch { /* ignore unsupported inert */ }
     }
     if (inert && focusTrapped && focusTarget && typeof focusTarget.focus === 'function') {
-      focusTarget.focus();
+      try { focusTarget.focus(); } catch { /* ignore focus errors */ }
     }
   },
 
+  syncLandingMapInert() {
+    const d = document;
+    const container = d.getElementById('network-map-container');
+    if (!container) return;
+    const cl = d.body?.classList;
+    const collapsed = Boolean(cl?.contains('is-landing-view') && cl.contains('is-map-collapsed') && !cl.contains('is-map-explore'));
+    const activeEl = d.activeElement;
+    if (collapsed && activeEl && container.contains?.(activeEl)) {
+      const target = d.getElementById('btn-landing-expand-map') || d.getElementById('landing-hero-search-input');
+      if (target?.focus) {
+        try { target.focus({ preventScroll: true }); } catch { try { target.focus(); } catch { /* ignore */ } }
+      }
+    }
+    try { container.inert = collapsed; } catch { /* ignore unsupported inert */ }
+    if (collapsed) container.setAttribute?.('aria-hidden', 'true');
+    else container.removeAttribute?.('aria-hidden');
+  },
+
   setupNetworkMapFullscreen() {
-    const btn = document.getElementById('network-map-fullscreen');
+    const d = document;
+    const btn = d.getElementById('network-map-fullscreen');
     const frame = btn?.closest('.network-map-frame');
     if (!btn || !frame || btn.dataset.ready) return;
     btn.dataset.ready = '1';
-    const native = typeof frame.requestFullscreen === 'function' && document.fullscreenEnabled !== false;
-    const isLandingBg = () => Boolean(document.body?.classList?.contains('is-landing-view'));
+    const native = typeof frame.requestFullscreen === 'function' && d.fullscreenEnabled !== false;
+    const isLandingBg = () => Boolean(d.body?.classList?.contains('is-landing-view'));
     const isOn = () => (
-      document.fullscreenElement === frame
+      d.fullscreenElement === frame
       || frame.classList.contains('is-pseudo-fullscreen')
-      || Boolean(document.body?.classList?.contains('is-map-explore'))
+      || Boolean(d.body?.classList?.contains('is-map-explore'))
     );
     const syncWheelZoom = () => {
       const wheel = this.networkMap?.map?.scrollWheelZoom;
       if (!wheel) return;
-      if (isLandingBg() && !document.body?.classList?.contains('is-map-explore')) {
+      if (isLandingBg() && !d.body?.classList?.contains('is-map-explore')) {
         if (typeof wheel.disable === 'function') wheel.disable();
       } else if (typeof wheel.enable === 'function') {
         wheel.enable();
@@ -439,27 +435,11 @@
     };
     const syncExploreOverlays = () => {
       const landingBg = isLandingBg();
-      if (!landingBg && document.body?.classList?.contains('is-map-explore')) {
-        document.body.classList.remove('is-map-explore');
+      if (!landingBg && d.body?.classList?.contains('is-map-explore')) {
+        d.body.classList.remove('is-map-explore');
       }
-      const exploreActive = landingBg && Boolean(document.body?.classList?.contains('is-map-explore'));
-      const overlays = [
-        document.querySelector?.('.landing-hero-card'),
-        document.querySelector?.('.landing-discovery-sheet'),
-        document.querySelector?.('.app-footer')
-      ];
-      const activeEl = document.activeElement;
-      const focusWasInOverlay = exploreActive && Boolean(
-        activeEl && overlays.some((el) => el && typeof el.contains === 'function' && el.contains(activeEl))
-      );
-      for (const el of overlays) {
-        if (!el) continue;
-        try { el.inert = exploreActive; } catch { /* ignore unsupported inert */ }
-      }
-      if (focusWasInOverlay && typeof btn.focus === 'function') {
-        try { btn.focus(); } catch { /* ignore focus errors */ }
-      }
-      const legend = document.getElementById('network-map-legend');
+      const exploreActive = landingBg && Boolean(d.body?.classList?.contains('is-map-explore'));
+      const legend = d.getElementById('network-map-legend');
       if (legend) {
         const legendHidden = landingBg && !exploreActive;
         try { legend.inert = legendHidden; } catch { /* ignore unsupported inert */ }
@@ -479,8 +459,9 @@
       const label = window.TransitUtils?.t ? window.TransitUtils.t(key) : key;
       btn.title = label;
       btn.setAttribute('aria-label', label);
-      document.body?.classList?.toggle('network-map-fullscreen-open', frame.classList.contains('is-pseudo-fullscreen'));
-      this.setLandingForegroundInert(isLandingBg() && Boolean(document.body?.classList?.contains('is-map-explore')), btn);
+      d.body?.classList?.toggle('network-map-fullscreen-open', frame.classList.contains('is-pseudo-fullscreen'));
+      this.setLandingForegroundInert(isLandingBg() && Boolean(d.body?.classList?.contains('is-map-explore')), btn);
+      this.syncLandingMapInert?.();
       syncWheelZoom();
       if (typeof requestAnimationFrame === 'function') {
         requestAnimationFrame(() => this.networkMap?.map?.invalidateSize?.());
@@ -490,19 +471,19 @@
     const leavePseudo = () => frame.classList.remove('is-pseudo-fullscreen');
     btn.addEventListener('click', async () => {
       if (isLandingBg()) {
-        document.body?.classList?.toggle('is-map-explore');
-        if (document.body?.classList?.contains('is-map-explore')) {
-          document.body.classList.remove('is-map-collapsed');
+        d.body?.classList?.toggle('is-map-explore');
+        if (d.body?.classList?.contains('is-map-explore')) {
+          d.body.classList.remove('is-map-collapsed');
         }
         sync();
         return;
       }
       if (isOn()) {
-        if (document.fullscreenElement === frame) {
-          try { await document.exitFullscreen(); } catch { /* already left */ }
+        if (d.fullscreenElement === frame) {
+          try { await d.exitFullscreen(); } catch { /* already left */ }
         }
         leavePseudo();
-        document.body?.classList?.remove('is-map-explore');
+        d.body?.classList?.remove('is-map-explore');
       } else if (native) {
         // Some browsers refuse, or never settle the request (embedded views
         // without fullscreen permission): if the frame is not full screen
@@ -513,20 +494,20 @@
             new Promise((resolve) => setTimeout(resolve, 700)),
           ]);
         } catch { /* refused: overlay below */ }
-        if (document.fullscreenElement !== frame) frame.classList.add('is-pseudo-fullscreen');
+        if (d.fullscreenElement !== frame) frame.classList.add('is-pseudo-fullscreen');
       } else {
         frame.classList.add('is-pseudo-fullscreen');
       }
       sync();
     });
-    document.addEventListener('fullscreenchange', sync);
-    document.addEventListener('keydown', (e) => {
+    d.addEventListener('fullscreenchange', sync);
+    d.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         if (e.defaultPrevented
             || window.TransitUtils?.ModalFocusManager?.isOpen?.()
             || window.TransitUtils?.OverlayCoordinator?.hasOpen?.()) return;
-        if (document.body?.classList?.contains('is-map-explore')) {
-          document.body.classList.remove('is-map-explore');
+        if (d.body?.classList?.contains('is-map-explore')) {
+          d.body.classList.remove('is-map-explore');
           sync();
           if (typeof btn.focus === 'function') {
             try { btn.focus(); } catch { /* ignore focus errors */ }
@@ -545,8 +526,8 @@
       if (typeof mq?.addEventListener === 'function') {
         mq.addEventListener('change', () => {
           if (isLandingBg()) {
-            if (document.fullscreenElement === frame && typeof document.exitFullscreen === 'function') {
-              document.exitFullscreen().catch(() => {});
+            if (d.fullscreenElement === frame && typeof d.exitFullscreen === 'function') {
+              d.exitFullscreen().catch(() => {});
             }
             leavePseudo();
           }
@@ -588,6 +569,7 @@
       if (body.classList.contains('is-map-explore') || body.classList.contains('is-map-collapsed')) return;
       if (scrollingDown && y > 40) {
         body.classList.add('is-map-collapsed');
+        this.syncLandingMapInert?.();
       }
     };
     const onScrollEnd = () => {
@@ -610,6 +592,7 @@
         const body = document.body;
         if (!body?.classList?.contains('is-map-collapsed')) return;
         body.classList.remove('is-map-collapsed');
+        this.syncLandingMapInert?.();
         this._scrollingToLandingTop = false;
         this._lastLandingScrollY = 0;
         if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this.networkMap?.map?.invalidateSize?.());
@@ -665,6 +648,7 @@
         }
       }
     }
+    this.syncLandingMapInert?.();
   },
 
   startNetworkMapTimer() {

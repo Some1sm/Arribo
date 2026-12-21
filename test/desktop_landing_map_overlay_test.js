@@ -197,6 +197,9 @@ function createHarness({ desktop = true } = {}) {
   const footerLink = makeEl('footer-link-home');
   footer.append(footerLink);
   const frame = makeEl('', ['network-map-frame']);
+  const mapContainer = makeEl('network-map-container');
+  const mapZoomBtn = makeEl('leaflet-zoom-in');
+  mapContainer.append(mapZoomBtn);
   const fullscreenBtn = makeEl('network-map-fullscreen', ['network-map-fullscreen-btn']);
   fullscreenBtn.closest = (sel) => (sel === '.network-map-frame' ? frame : null);
 
@@ -205,6 +208,7 @@ function createHarness({ desktop = true } = {}) {
     ['view-active-line', activeLineView],
     ['landing-discovery-sheet', discoverySheet],
     ['landing-hero-search-input', heroInput],
+    ['network-map-container', mapContainer],
     ['network-map-fullscreen', fullscreenBtn],
   ]);
   const bySelector = new Map([
@@ -273,6 +277,7 @@ function createHarness({ desktop = true } = {}) {
       pauseNetworkMap() {}
       ${extractMethod(appJs, '\n  showActiveLineView() {')}
       ${extractMethod(appJs, '\n  setLandingForegroundInert(')}
+      ${extractMethod(appJs, '\n  syncLandingMapInert(')}
       ${extractMethod(appJs, '\n  _preferredScrollBehavior(')}
       ${extractMethod(appJs, '\n  scrollToLandingTop(')}
       ${extractMethod(appJs, '\n  setupNetworkMapFullscreen() {')}
@@ -302,8 +307,11 @@ function createHarness({ desktop = true } = {}) {
     heroCard,
     heroInput,
     discoverySheet,
+    sheetBtn,
     footer,
     frame,
+    mapContainer,
+    mapZoomBtn,
     fullscreenBtn,
     scrollCalls,
     win,
@@ -465,22 +473,62 @@ console.log('🧪 Testing desktop landing map stacking, focus containment, and r
   assert.ok(/white-space:\s*nowrap/.test(lineOperator) && /overflow:\s*hidden/.test(lineOperator) && /text-overflow:\s*ellipsis/.test(lineOperator), '.landing-line-operator keeps nowrap, hidden overflow, and ellipsis');
   ok('mobile CSS (< 960px) defines floating map, zoom offsets, sheet peek window, 2-column line grid, and block operator ellipsis');
 
-  // Verify upward overscroll at scrollY <= 0 removes is-map-collapsed without stealing focus
+  // Verify collapsed landing map sets inert + aria-hidden, relocates map focus, and restores cleanly
   h.app.setupLandingMapCollapse();
-  h.body.classList.add('is-landing-view', 'is-map-collapsed');
+  h.body.classList.add('is-landing-view');
+  h.body.classList.remove('is-map-explore', 'is-map-collapsed');
+  h.win.scrollY = 0;
+  h.win.dispatch('scroll');
+  assert.equal(h.mapContainer.inert, false);
+  assert.equal(h.mapContainer.getAttribute('aria-hidden'), null);
+
+  // Collapsing while focus is inside #network-map-container relocates focus to #landing-hero-search-input
+  h.mapZoomBtn.focus();
+  h.win.scrollY = 80;
+  h.win.dispatch('scroll');
+  assert.equal(h.body.classList.contains('is-map-collapsed'), true);
+  assert.equal(h.mapContainer.inert, true, 'collapsed map container becomes inert');
+  assert.equal(h.mapContainer.getAttribute('aria-hidden'), 'true', 'collapsed map container sets aria-hidden="true"');
+  assert.equal(h.doc.activeElement, h.heroInput, 'trapped focus inside collapsed map moves to #landing-hero-search-input');
+  assert.deepEqual({ ...h.heroInput.lastFocusOpts }, { preventScroll: true });
+
+  // Entering Explore Map clears collapse and restores map container interactivity
+  await h.fullscreenBtn.dispatch('click');
+  assert.equal(h.body.classList.contains('is-map-explore'), true);
+  assert.equal(h.body.classList.contains('is-map-collapsed'), false);
+  assert.equal(h.mapContainer.inert, false, 'Explore Map restores map container inert = false');
+  assert.equal(h.mapContainer.getAttribute('aria-hidden'), null, 'Explore Map removes aria-hidden from map container');
+  await h.fullscreenBtn.dispatch('click');
+
+  // Collapsing while focus is inside #landing-discovery-sheet keeps focus on the sheet button
+  h.win.scrollY = 0;
+  h.win.dispatch('scroll');
+  h.sheetBtn.focus();
+  h.win.scrollY = 90;
+  h.win.dispatch('scroll');
+  assert.equal(h.mapContainer.inert, true);
+  assert.equal(h.doc.activeElement, h.sheetBtn, 'collapse does not steal focus from discovery sheet');
+
+  // Verify upward overscroll at scrollY <= 0 removes is-map-collapsed and restores map inert without stealing focus
   h.win.scrollY = 0;
   h.doc.activeElement = h.footer;
   h.win.dispatch('wheel', { deltaY: -60 });
   assert.equal(h.body.classList.contains('is-map-collapsed'), false, 'upward wheel at top removes is-map-collapsed');
+  assert.equal(h.mapContainer.inert, false, 'upward wheel expand restores map container inert = false');
+  assert.equal(h.mapContainer.getAttribute('aria-hidden'), null, 'upward wheel expand removes aria-hidden');
   assert.equal(h.doc.activeElement, h.footer, 'upward overscroll expand does not steal focus');
 
   h.body.classList.add('is-map-collapsed');
+  h.app.syncLandingMapInert();
+  assert.equal(h.mapContainer.inert, true);
   h.win.dispatch('touchstart', { touches: [{ clientY: 100 }] });
   h.win.dispatch('touchmove', { touches: [{ clientY: 140 }] });
   h.win.dispatch('touchend');
   assert.equal(h.body.classList.contains('is-map-collapsed'), false, 'upward overscroll touch at top removes is-map-collapsed');
+  assert.equal(h.mapContainer.inert, false, 'touch overscroll expand restores map container inert = false');
+  assert.equal(h.mapContainer.getAttribute('aria-hidden'), null);
   assert.equal(h.doc.activeElement, h.footer, 'touch overscroll expand does not steal focus');
-  ok('upward overscroll at top removes is-map-collapsed without stealing focus');
+  ok('collapsed map inert sync, focus relocation, and overscroll expand restoration pass');
 
 
   // 4. Explore Map Escape ordering (Filter modal & Settings popover) and showActiveLineView Filter cleanup

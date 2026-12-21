@@ -577,6 +577,7 @@ constructor() {
     window.TransitUtils?.OverlayCoordinator?.dismissAll?.();
     this._syncNetworkMapFullscreen?.();
     this.setLandingForegroundInert(false);
+    this.syncLandingMapInert?.();
     this.updateDocumentTitle?.();
 
     // The landing map is now off-screen; stop its poll and drop it out of the
@@ -596,6 +597,7 @@ constructor() {
 
   scrollToLandingTop() {
     document.body?.classList?.remove('is-map-collapsed');
+    this.syncLandingMapInert?.();
     const y = typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0);
     const behavior = this._preferredScrollBehavior();
     this._lastLandingScrollY = y;

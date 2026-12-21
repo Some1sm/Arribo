@@ -54,13 +54,17 @@ function makeClassList(initial = []) {
 function makeEl(id, extra = {}) {
   const listeners = new Map();
   const attrs = new Map();
-  return {
+  const children = [];
+  const el = {
     id,
     innerHTML: '',
     textContent: '',
     className: '',
     dataset: {},
     style: {},
+    inert: false,
+    focusCount: 0,
+    lastFocusOpts: null,
     classList: makeClassList(extra.classes || []),
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, []);
@@ -75,10 +79,24 @@ function makeEl(id, extra = {}) {
     click() {
       for (const fn of listeners.get('click') || []) fn({ target: this });
     },
+    focus(opts) {
+      el.focusCount++;
+      el.lastFocusOpts = opts || null;
+      if (typeof extra.onFocus === 'function') extra.onFocus(el);
+    },
+    append(child) {
+      children.push(child);
+      return child;
+    },
+    contains(target) {
+      if (target === el) return true;
+      return children.some((c) => c.contains(target));
+    },
     setAttribute(k, v) { attrs.set(k, String(v)); },
     getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
     removeAttribute(k) { attrs.delete(k); }
   };
+  return el;
 }
 
 function createHarness({ initialScrollY = 0, osReduced = false, reducedAttr = false, autoJumpOnAutoScroll = true } = {}) {
@@ -104,13 +122,16 @@ function createHarness({ initialScrollY = 0, osReduced = false, reducedAttr = fa
   const documentObj = {
     title: '',
     body,
+    activeElement: null,
     documentElement: {
       setAttribute(k, v) { docAttrs.set(k, String(v)); },
       getAttribute(k) { return docAttrs.has(k) ? docAttrs.get(k) : null; },
       removeAttribute(k) { docAttrs.delete(k); }
     },
     getElementById(id) {
-      if (!elements.has(id)) elements.set(id, makeEl(id));
+      if (!elements.has(id)) {
+        elements.set(id, makeEl(id, { onFocus: (el) => { documentObj.activeElement = el; } }));
+      }
       return elements.get(id);
     },
     querySelector() { return null; },
@@ -248,6 +269,7 @@ function createHarness({ initialScrollY = 0, osReduced = false, reducedAttr = fa
     sandbox,
     body,
     documentObj,
+    elements,
     scrollCalls,
     fireScroll,
     fireScrollEnd,
@@ -662,6 +684,76 @@ console.log('🧪 Testing landing map collapse scroll guard & reduced-motion scr
   assert.equal(zoomOutCalls, 1, 'falls back to map.zoomOut(1)');
 
   ok('scroll-up zoom-in, shift+scroll down zoom-out, reset view chip, and guards all pass');
+}
+
+// 10. Collapsed landing map sets inert + aria-hidden, relocates trapped focus, and restores on expand / active-line.
+{
+  const h = createHarness({ initialScrollY: 0 });
+  h.body.classList.add('is-landing-view');
+  const mapEl = h.documentObj.getElementById('network-map-container');
+  const zoomInBtn = makeEl('leaflet-zoom-in', { onFocus: (el) => { h.documentObj.activeElement = el; } });
+  mapEl.append(zoomInBtn);
+  const sheetEl = h.documentObj.getElementById('landing-discovery-sheet');
+  const sheetCardBtn = makeEl('sheet-line-card', { onFocus: (el) => { h.documentObj.activeElement = el; } });
+  sheetEl.append(sheetCardBtn);
+  const expandBtn = h.documentObj.getElementById('btn-landing-expand-map');
+  const heroSearch = h.documentObj.getElementById('landing-hero-search-input');
+
+  // Initial expanded state is interactive
+  assert.equal(mapEl.inert, false);
+  assert.equal(mapEl.getAttribute('aria-hidden'), null);
+
+  // Focus inside #network-map-container moves to #btn-landing-expand-map with preventScroll on collapse
+  zoomInBtn.focus();
+  assert.equal(h.documentObj.activeElement, zoomInBtn);
+  h.fireScroll(80);
+  assert.equal(h.body.classList.contains('is-map-collapsed'), true);
+  assert.equal(mapEl.inert, true, 'collapsed landing map container is marked inert');
+  assert.equal(mapEl.getAttribute('aria-hidden'), 'true', 'collapsed landing map container has aria-hidden="true"');
+  assert.equal(h.documentObj.activeElement, expandBtn, 'focus inside map moves to #btn-landing-expand-map');
+  assert.deepEqual({ ...expandBtn.lastFocusOpts }, { preventScroll: true });
+
+  // scrollToLandingTop() restores inert = false and removes aria-hidden
+  h.app.scrollToLandingTop();
+  assert.equal(h.body.classList.contains('is-map-collapsed'), false);
+  assert.equal(mapEl.inert, false, 'scrollToLandingTop restores map container inert = false');
+  assert.equal(mapEl.getAttribute('aria-hidden'), null, 'scrollToLandingTop removes aria-hidden');
+
+  // Without #btn-landing-expand-map, focus falls back to #landing-hero-search-input
+  h.fireScroll(0);
+  const origGetById = h.documentObj.getElementById.bind(h.documentObj);
+  h.documentObj.getElementById = (id) => (id === 'btn-landing-expand-map' ? null : origGetById(id));
+  zoomInBtn.focus();
+  h.fireScroll(90);
+  assert.equal(mapEl.inert, true);
+  assert.equal(h.documentObj.activeElement, heroSearch, 'falls back to #landing-hero-search-input when expand button is absent');
+  assert.deepEqual({ ...heroSearch.lastFocusOpts }, { preventScroll: true });
+  h.documentObj.getElementById = origGetById;
+
+  // Upward overscroll at top restores inert = false and removes aria-hidden
+  h.setScrollY(0);
+  h.fireWindowEvent('wheel', { deltaY: -60 });
+  assert.equal(h.body.classList.contains('is-map-collapsed'), false);
+  assert.equal(mapEl.inert, false, 'upward overscroll expand restores map container inert = false');
+  assert.equal(mapEl.getAttribute('aria-hidden'), null, 'upward overscroll expand removes aria-hidden');
+
+  // Focus inside #landing-discovery-sheet is NOT stolen on collapse
+  sheetCardBtn.focus();
+  const prevExpandCount = expandBtn.focusCount;
+  const prevSearchCount = heroSearch.focusCount;
+  h.fireScroll(100);
+  assert.equal(mapEl.inert, true);
+  assert.equal(h.documentObj.activeElement, sheetCardBtn, 'focus in discovery sheet is not stolen on collapse');
+  assert.equal(expandBtn.focusCount, prevExpandCount);
+  assert.equal(heroSearch.focusCount, prevSearchCount);
+
+  // showActiveLineView() restores inert = false and removes aria-hidden
+  h.app.showActiveLineView();
+  assert.equal(h.body.classList.contains('is-map-collapsed'), false);
+  assert.equal(mapEl.inert, false, 'showActiveLineView restores map container inert = false');
+  assert.equal(mapEl.getAttribute('aria-hidden'), null, 'showActiveLineView removes aria-hidden');
+
+  ok('collapsed landing map sets inert + aria-hidden, relocates trapped focus safely, and restores on expand/active-line');
 }
 
 console.log('🎉 ALL LANDING MAP COLLAPSE ASSERTIONS PASSED!');
