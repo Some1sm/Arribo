@@ -606,6 +606,167 @@ func TestFareAirportMetroModeAndLines(t *testing.T) {
 		}
 	}
 
+	// isTMBMetroLeg helper: accepts TMB metro/rail legs, rejects bus/tram/empty/other agencies.
+	for _, tc := range []struct {
+		name string
+		leg  fareLeg
+		want bool
+	}{
+		{name: "tmb metro", leg: fareLeg{agency: "tmb", mode: "metro"}, want: true},
+		{name: "tmb_metro metro", leg: fareLeg{agency: "tmb_metro", mode: "metro"}, want: true},
+		{name: "tmb legacy rail", leg: fareLeg{agency: "tmb", mode: "rail"}, want: true},
+		{name: "trimmed uppercase", leg: fareLeg{agency: " TMB_METRO ", mode: " METRO "}, want: true},
+		{name: "tmb bus mode", leg: fareLeg{agency: "tmb", mode: "bus"}, want: false},
+		{name: "tmb_bus agency", leg: fareLeg{agency: "tmb_bus", mode: "metro"}, want: false},
+		{name: "tmb tram mode", leg: fareLeg{agency: "tmb", mode: "tram"}, want: false},
+		{name: "empty mode", leg: fareLeg{agency: "tmb", mode: ""}, want: false},
+		{name: "rodalies rail", leg: fareLeg{agency: "rodalies", mode: "rail"}, want: false},
+		{name: "fgc rail", leg: fareLeg{agency: "fgc", mode: "rail"}, want: false},
+		{name: "empty agency", leg: fareLeg{agency: "", mode: "metro"}, want: false},
+	} {
+		if got := isTMBMetroLeg(tc.leg); got != tc.want {
+			t.Errorf("isTMBMetroLeg(%s) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	// Multi-leg TMB Metro transfers onto L9S return one 5.90 EUR Bitllet Aeroport ticket.
+	for _, tc := range []struct {
+		name string
+		legs []*Obj
+	}{
+		{
+			name: "2-leg L3 to L9S (T1)",
+			legs: []*Obj{
+				fareLegFull("metro", "tmb", "L3", "1.318", "Liceu", "1.111", "Zona Universitària",
+					"2026-11-24T10:00:00.000Z", "2026-11-24T10:20:00.000Z"),
+				fareLegFull("metro", "tmb", "L9S", "1.111", "Zona Universitària", "1.901", "Aeroport T1",
+					"2026-11-24T10:25:00.000Z", "2026-11-24T10:57:00.000Z"),
+			},
+		},
+		{
+			name: "2-leg L9S (T2) to L1 with tmb_metro and legacy rail",
+			legs: []*Obj{
+				fareLegFull("rail", "tmb_metro", "L9S", "1.903", "Aeroport T2", "1.112", "Torrassa",
+					"2026-11-24T10:00:00.000Z", "2026-11-24T10:25:00.000Z"),
+				fareLegFull("metro", "tmb", "L1", "1.112", "Torrassa", "1.120", "Catalunya",
+					"2026-11-24T10:30:00.000Z", "2026-11-24T10:45:00.000Z"),
+			},
+		},
+		{
+			name: "3-leg L4 to L3 to L9S (T1)",
+			legs: []*Obj{
+				fareLegFull("metro", "tmb", "L4", "1.410", "Barceloneta", "1.412", "Passeig de Gràcia",
+					"2026-11-24T10:00:00.000Z", "2026-11-24T10:08:00.000Z"),
+				fareLegFull("metro", "tmb_metro", "L3", "1.320", "Passeig de Gràcia", "1.111", "Zona Universitària",
+					"2026-11-24T10:12:00.000Z", "2026-11-24T10:30:00.000Z"),
+				fareLegFull("metro", "tmb", "L9S", "1.111", "Zona Universitària", "1.901", "Aeroport T1",
+					"2026-11-24T10:35:00.000Z", "2026-11-24T11:07:00.000Z"),
+			},
+		},
+	} {
+		f := fareOf(t, tc.legs...)
+		if f == nil {
+			t.Fatalf("%s: expected Airport Metro fare, got nil", tc.name)
+		}
+		if s := f.ObjAt("cheapestSingle"); s == nil || s.Str("product") != "tmb_airport_single" || s.Num("price") != 5.9 || s.Num("tickets") != 1 {
+			t.Errorf("%s: expected 5.90 tmb_airport_single / 1 ticket, got %v", tc.name, s)
+		}
+		if f.Get("perTripWithTen") != nil {
+			t.Errorf("%s: expected nil perTripWithTen, got %v", tc.name, f.Get("perTripWithTen"))
+		}
+		if f.Get("needsRevalidation") != false {
+			t.Errorf("%s: expected needsRevalidation=false, got %v", tc.name, f.Get("needsRevalidation"))
+		}
+		if z := f.ObjAt("zones"); z == nil || z.Str("basis") != "Bitllet Aeroport (L9 Sud)" {
+			t.Errorf("%s: expected Bitllet Aeroport (L9 Sud) basis, got %v", tc.name, z)
+		}
+	}
+
+	// Mixed itineraries pairing L9S with non-TMB-Metro legs must still return nil.
+	for _, tc := range []struct {
+		name string
+		legs []*Obj
+	}{
+		{
+			name: "TMB Bus (tmb) + L9S",
+			legs: []*Obj{
+				fareLegFull("bus", "tmb", "H10", "2.108", "Pl. Espanya", "2.200", "Zona Universitària",
+					"2026-11-24T10:00:00.000Z", "2026-11-24T10:20:00.000Z"),
+				fareLegFull("metro", "tmb", "L9S", "1.111", "Zona Universitària", "1.901", "Aeroport T1",
+					"2026-11-24T10:25:00.000Z", "2026-11-24T10:57:00.000Z"),
+			},
+		},
+		{
+			name: "TMB Bus (tmb_bus) + L9S",
+			legs: []*Obj{
+				fareLegFull("bus", "tmb_bus", "V7", "2.108", "Pl. Espanya", "2.200", "Zona Universitària",
+					"2026-11-24T10:00:00.000Z", "2026-11-24T10:20:00.000Z"),
+				fareLegFull("metro", "tmb", "L9S", "1.111", "Zona Universitària", "1.901", "Aeroport T1",
+					"2026-11-24T10:25:00.000Z", "2026-11-24T10:57:00.000Z"),
+			},
+		},
+		{
+			name: "FGC + L9S",
+			legs: []*Obj{
+				fareLegFull("rail", "fgc", "L8", "PE", "Pl. Espanya", "EF", "Europa | Fira",
+					"2026-11-24T10:00:00.000Z", "2026-11-24T10:10:00.000Z"),
+				fareLegFull("metro", "tmb", "L9S", "1.915", "Europa | Fira", "1.901", "Aeroport T1",
+					"2026-11-24T10:15:00.000Z", "2026-11-24T10:40:00.000Z"),
+			},
+		},
+		{
+			name: "TRAM + L9S",
+			legs: []*Obj{
+				fareLegFull("tram", "tram_tbx", "T1", "10", "Francesc Macià", "15", "Zona Universitària",
+					"2026-11-24T10:00:00.000Z", "2026-11-24T10:15:00.000Z"),
+				fareLegFull("metro", "tmb", "L9S", "1.111", "Zona Universitària", "1.901", "Aeroport T1",
+					"2026-11-24T10:20:00.000Z", "2026-11-24T10:52:00.000Z"),
+			},
+		},
+		{
+			name: "empty mode TMB + L9S",
+			legs: []*Obj{
+				fareLegFull("", "tmb", "L3", "1.318", "Liceu", "1.111", "Zona Universitària",
+					"2026-11-24T10:00:00.000Z", "2026-11-24T10:20:00.000Z"),
+				fareLegFull("metro", "tmb", "L9S", "1.111", "Zona Universitària", "1.901", "Aeroport T1",
+					"2026-11-24T10:25:00.000Z", "2026-11-24T10:57:00.000Z"),
+			},
+		},
+	} {
+		if got := fareOf(t, tc.legs...); got != nil {
+			t.Errorf("%s: mixed Airport Metro itinerary must return nil, got %v", tc.name, got)
+		}
+	}
+
+	// Zero-price override guard still returns nil on multi-leg TMB Metro + L9S.
+	zeroPriceJSON := `{
+		"validFrom": "2026-01-01",
+		"currency": "EUR",
+		"atm": {
+			"single": [2.9, 4.15, 5.4, 6.9, 8.5, 9.8, 11.2],
+			"tCasual": [13.0, 25.5, 34.7, 44.5, 51.0, 54.0, 60.0],
+			"tCasualTrips": 10,
+			"transfer": { "windowSeconds": [4500, 5400, 6300, 7200, 8100, 9000, 9900] }
+		},
+		"overrides": {
+			"airportMetro": {
+				"lines": ["L9S"],
+				"stopIds": ["1.901"],
+				"stopNames": ["Aeroport T1"],
+				"single": 0
+			}
+		}
+	}`
+	useSyntheticFareTable(t, zeroPriceJSON)
+	if got := fareOf(t,
+		fareLegFull("metro", "tmb", "L3", "1.318", "Liceu", "1.111", "Zona Universitària",
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:20:00.000Z"),
+		fareLegFull("metro", "tmb", "L9S", "1.111", "Zona Universitària", "1.901", "Aeroport T1",
+			"2026-11-24T10:25:00.000Z", "2026-11-24T10:57:00.000Z"),
+	); got != nil {
+		t.Errorf("zero-price multi-leg Airport Metro override must return nil, got %v", got)
+	}
+
 	// Synthetic table with AirportMetro.Lines omitted falls back to L9S / L9 SUD.
 	noLinesJSON := `{
 		"validFrom": "2026-01-01",

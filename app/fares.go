@@ -305,6 +305,15 @@ func (t *fareTable) isAirportMetroLeg(l fareLeg) bool {
 	return code == "L9S" || code == "L9 SUD"
 }
 
+func isTMBMetroLeg(l fareLeg) bool {
+	mode := strings.ToLower(strings.TrimSpace(l.mode))
+	if mode != "metro" && mode != "rail" {
+		return false
+	}
+	ag := strings.ToLower(strings.TrimSpace(l.agency))
+	return ag == "tmb" || ag == "tmb_metro"
+}
+
 type fareLeg struct {
 	mode              string
 	agency            string
@@ -422,8 +431,15 @@ func itineraryFare(itin *Obj) any {
 	// Override 2: Airport Metro L9 Sud (Bitllet Aeroport; T-casual not valid).
 	for _, l := range legs {
 		if t.isAirportMetroLeg(l) {
-			if n != 1 || t.Overrides.AirportMetro.Single <= 0 {
+			if t.Overrides.AirportMetro.Single <= 0 {
 				return nil
+			}
+			if n > 1 {
+				for _, leg := range legs {
+					if !isTMBMetroLeg(leg) {
+						return nil
+					}
+				}
 			}
 			s := fareOpt("tmb_airport_single", "tmb", "single", t.Overrides.AirportMetro.Single, 1, t.Overrides.AirportMetro.Note)
 			return O(
