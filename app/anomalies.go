@@ -1078,37 +1078,7 @@ func lineIDFromCode(lineCode any) string {
 
 // scheduleStopIndex returns a cached stop-position lookup on the weekday grid.
 func scheduleStopIndex() StopIndexFn {
-	cache := map[string][]string{}
-	known := map[string]bool{}
-	return func(lineCode, direction, stopName any) *StopPos {
-		key := jsString(lineCode) + "|" + jsString(direction)
-		if !known[key] {
-			ds := getDirectionSchedule(lineIDFromCode(lineCode), dirArg(direction), "weekday", "")
-			if ds != nil && len(ds.Stops) > 0 {
-				names := make([]string, len(ds.Stops))
-				for i, s := range ds.Stops {
-					names[i] = normalizeStopName(strOr(s.Raw.Get("name"), ""))
-				}
-				cache[key] = names
-				known[key] = true
-			}
-		}
-		names := cache[key]
-		if names == nil {
-			return nil
-		}
-		wanted := normalizeStopName(strOr(stopName, ""))
-		var idx []int
-		for i, n := range names {
-			if n == wanted {
-				idx = append(idx, i)
-			}
-		}
-		if len(idx) == 0 {
-			return nil
-		}
-		return &StopPos{Indexes: idx, LastIndex: len(names) - 1}
-	}
+	return newStopIndexCache().lookup
 }
 
 func directionTerminus(lineCode, direction any) string {

@@ -4,7 +4,7 @@
   "goMaxLines": {
     "app/agency.go": 1019,
     "app/ambvehicles.go": 2179,
-    "app/anomalies.go": 1145,
+    "app/anomalies.go": 1115,
     "app/express.go": 1242,
     "app/geo.go": 1247,
     "app/girona.go": 2004,
@@ -12,7 +12,7 @@
     "app/gtfsrtpoll.go": 1219,
     "app/historydb.go": 2299,
     "app/historydb_incidents.go": 2342,
-    "app/historydb_phantom.go": 1690,
+    "app/historydb_phantom.go": 1503,
     "app/historydb_report.go": 1582,
     "app/httpguard.go": 1049,
     "app/ingestion.go": 1193,

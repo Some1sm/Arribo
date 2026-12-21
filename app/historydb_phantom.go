@@ -34,213 +34,6 @@ func hhmm(v any) string {
 	return formatTimeToTimezone(d.ms(), d.Valid())
 }
 
-const (
-	phantomSampleCap      = 3000
-	phantomBatchMaxRanges = 32
-	phantomBatchRangeCap  = 15000
-)
-
-const samplesByVehicleSQL = `
-      SELECT vehicle_id AS vehicleId, line_code AS lineCode, direction, delay_mins AS delayMins, timestamp, stop_name AS stopName
-      FROM delay_logs
-      WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ? AND ` + validDelaySQL + `
-      ORDER BY timestamp ASC
-      LIMIT 3000
-    `
-
-const samplesByVehicleWithSchedSQL = `
-      SELECT vehicle_id AS vehicleId, line_code AS lineCode, direction, delay_mins AS delayMins, timestamp,
-        stop_name AS stopName, scheduled_time AS scheduledTime
-      FROM delay_logs
-      WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ? AND ` + validDelaySQL + `
-      ORDER BY timestamp ASC
-      LIMIT 3000
-    `
-
-type vehicleTimeWindow struct {
-	vehicleID string
-	fromTs    float64
-	toTs      float64
-}
-
-type vehicleSample struct {
-	vehicleID     string
-	lineCode      string
-	direction     string
-	delayMins     float64
-	timestamp     float64
-	stopName      string
-	scheduledTime string
-	hasSchedTime  bool
-}
-
-type mergedVehicleRange struct {
-	vehicleID string
-	fromTs    float64
-	toTs      float64
-	count     int
-	rows      []vehicleSample
-	truncated bool
-}
-
-type vehicleSampleCache struct {
-	byVehicle    map[string][]mergedVehicleRange
-	hasSchedTime bool
-}
-
-func (rdr *dbReader) loadVehicleSampleCache(windows []vehicleTimeWindow, needSchedTime bool) (*vehicleSampleCache, error) {
-	cache := &vehicleSampleCache{
-		byVehicle:    map[string][]mergedVehicleRange{},
-		hasSchedTime: needSchedTime,
-	}
-	if len(windows) == 0 {
-		return cache, nil
-	}
-	byVeh := map[string][]vehicleTimeWindow{}
-	for _, w := range windows {
-		byVeh[w.vehicleID] = append(byVeh[w.vehicleID], w)
-	}
-	vehs := make([]string, 0, len(byVeh))
-	for v := range byVeh {
-		vehs = append(vehs, v)
-	}
-	sort.Strings(vehs)
-
-	var allRanges []mergedVehicleRange
-	for _, v := range vehs {
-		ws := byVeh[v]
-		sort.Slice(ws, func(i, j int) bool {
-			if ws[i].fromTs != ws[j].fromTs {
-				return ws[i].fromTs < ws[j].fromTs
-			}
-			return ws[i].toTs < ws[j].toTs
-		})
-		cur := mergedVehicleRange{vehicleID: v, fromTs: ws[0].fromTs, toTs: ws[0].toTs, count: 1}
-		for _, w := range ws[1:] {
-			if w.fromTs <= cur.toTs {
-				if w.toTs > cur.toTs {
-					cur.toTs = w.toTs
-				}
-				cur.count++
-			} else {
-				allRanges = append(allRanges, cur)
-				cur = mergedVehicleRange{vehicleID: v, fromTs: w.fromTs, toTs: w.toTs, count: 1}
-			}
-		}
-		allRanges = append(allRanges, cur)
-	}
-
-	colsSQL := "vehicle_id AS vehicleId, line_code AS lineCode, direction, delay_mins AS delayMins, timestamp, stop_name AS stopName"
-	if needSchedTime {
-		colsSQL += ", scheduled_time AS scheduledTime"
-	}
-
-	for start := 0; start < len(allRanges); start += phantomBatchMaxRanges {
-		end := start + phantomBatchMaxRanges
-		if end > len(allRanges) {
-			end = len(allRanges)
-		}
-		chunk := allRanges[start:end]
-		limits := make([]int, len(chunk))
-		var b strings.Builder
-		args := make([]any, 0, len(chunk)*5)
-		for i, r := range chunk {
-			lim := phantomSampleCap
-			if r.count > 1 {
-				lim = r.count * phantomSampleCap
-				if lim > phantomBatchRangeCap {
-					lim = phantomBatchRangeCap
-				}
-			}
-			limits[i] = lim
-			if i > 0 {
-				b.WriteString("\nUNION ALL\n")
-			}
-			b.WriteString("SELECT * FROM (SELECT ? AS _rangeIdx, " + colsSQL + " FROM delay_logs WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ? AND " + validDelaySQL + " ORDER BY timestamp ASC LIMIT ?)")
-			args = append(args, float64(i), r.vehicleID, r.fromTs, r.toTs, float64(lim))
-		}
-		err := rdr.each(b.String(), args, func(_ []string, vals []any) bool {
-			idx := int(jsNumber(vals[0]))
-			if idx < 0 || idx >= len(chunk) {
-				return true
-			}
-			s := vehicleSample{
-				vehicleID: sqlStr(vals[1]),
-				lineCode:  sqlStr(vals[2]),
-				direction: sqlStr(vals[3]),
-				delayMins: jsNumber(vals[4]),
-				timestamp: jsNumber(vals[5]),
-				stopName:  sqlStr(vals[6]),
-			}
-			if needSchedTime && len(vals) > 7 {
-				s.scheduledTime = sqlStr(vals[7])
-				s.hasSchedTime = true
-			}
-			chunk[idx].rows = append(chunk[idx].rows, s)
-			return true
-		})
-		if err != nil {
-			return nil, err
-		}
-		for i := range chunk {
-			if chunk[i].count > 1 && len(chunk[i].rows) >= limits[i] {
-				chunk[i].truncated = true
-			}
-			cache.byVehicle[chunk[i].vehicleID] = append(cache.byVehicle[chunk[i].vehicleID], chunk[i])
-		}
-	}
-	return cache, nil
-}
-
-func (c *vehicleSampleCache) slice(rdr *dbReader, vehicleID string, fromTs, toTs float64, needSchedTime bool) ([]*Obj, error) {
-	if c != nil && (!needSchedTime || c.hasSchedTime) {
-		for i := range c.byVehicle[vehicleID] {
-			r := &c.byVehicle[vehicleID][i]
-			if fromTs >= r.fromTs && toTs <= r.toTs {
-				if r.truncated {
-					break
-				}
-				start := sort.Search(len(r.rows), func(j int) bool {
-					return r.rows[j].timestamp >= fromTs
-				})
-				end := start
-				for end < len(r.rows) && r.rows[end].timestamp <= toTs && end-start < phantomSampleCap {
-					end++
-				}
-				out := make([]*Obj, end-start)
-				for k, s := range r.rows[start:end] {
-					if s.hasSchedTime {
-						out[k] = O(
-							"vehicleId", s.vehicleID,
-							"lineCode", s.lineCode,
-							"direction", s.direction,
-							"delayMins", s.delayMins,
-							"timestamp", s.timestamp,
-							"stopName", s.stopName,
-							"scheduledTime", s.scheduledTime,
-						)
-					} else {
-						out[k] = O(
-							"vehicleId", s.vehicleID,
-							"lineCode", s.lineCode,
-							"direction", s.direction,
-							"delayMins", s.delayMins,
-							"timestamp", s.timestamp,
-							"stopName", s.stopName,
-						)
-					}
-				}
-				return out, nil
-			}
-		}
-	}
-	q := samplesByVehicleSQL
-	if needSchedTime {
-		q = samplesByVehicleWithSchedSQL
-	}
-	return rdr.all(q, vehicleID, fromTs, toTs)
-}
-
 func delayLogsLagSubquerySQL(lineWhereSQL string) string {
 	return `
         SELECT vehicle_id AS vehicleId, UPPER(line_code) AS lineCode, direction, timestamp, delay_mins AS delayMins,
@@ -254,6 +47,10 @@ func delayLogsLagSubquerySQL(lineWhereSQL string) string {
 }
 
 func (r *dbReader) findTripRelinksDBWithCache(sc lineScope, candidates []*Obj, cache *vehicleSampleCache) ([]*Obj, error) {
+	return r.findTripRelinksDBWith(sc, candidates, cache, nil)
+}
+
+func (r *dbReader) findTripRelinksDBWith(sc lineScope, candidates []*Obj, cache *vehicleSampleCache, stopIndex StopIndexFn) ([]*Obj, error) {
 	drops := candidates
 	if drops == nil {
 		var err error
@@ -284,16 +81,18 @@ func (r *dbReader) findTripRelinksDBWithCache(sc lineScope, candidates []*Obj, c
 			return nil, err
 		}
 	}
-	stopIndex := scheduleStopIndex()
+	if stopIndex == nil {
+		stopIndex = scheduleStopIndex()
+	}
 	for _, d := range drops {
 		ts := jsNumber(d.Get("timestamp"))
-		rows, err := cache.slice(r, jsString(d.Get("vehicleId")), ts-3*3600*1000, ts, false)
+		rows, err := cache.sliceSamples(r, jsString(d.Get("vehicleId")), ts-3*3600*1000, ts, false)
 		if err != nil {
 			return nil, err
 		}
-		for _, r := range findTripRelinks(rows, stopIndex) {
-			if strictEq(r.Get("relinkTs"), d.Get("timestamp")) {
-				relinks = append(relinks, r)
+		for _, rl := range findTripRelinksSamples(rows, stopIndex) {
+			if strictEq(rl.Get("relinkTs"), d.Get("timestamp")) {
+				relinks = append(relinks, rl)
 				break
 			}
 		}
@@ -331,6 +130,10 @@ func qualifyingDeadheadPairs(changes []*Obj) []deadheadPair {
 }
 
 func (r *dbReader) findDeadheadReturnsDBWithCache(sc lineScope, candidates []*Obj, cache *vehicleSampleCache) ([]*Obj, error) {
+	return r.findDeadheadReturnsDBWith(sc, candidates, cache, nil)
+}
+
+func (r *dbReader) findDeadheadReturnsDBWith(sc lineScope, candidates []*Obj, cache *vehicleSampleCache, stopIndex StopIndexFn) ([]*Obj, error) {
 	changes := candidates
 	if changes == nil {
 		var err error
@@ -368,14 +171,16 @@ func (r *dbReader) findDeadheadReturnsDBWithCache(sc lineScope, candidates []*Ob
 			return nil, err
 		}
 	}
-	stopIndex := scheduleStopIndex()
+	if stopIndex == nil {
+		stopIndex = scheduleStopIndex()
+	}
 	found := newJSMap()
 	for _, p := range pairs {
-		rows, err := cache.slice(r, p.vehicleID, p.fromTs, p.toTs, true)
+		rows, err := cache.sliceSamples(r, p.vehicleID, p.fromTs, p.toTs, true)
 		if err != nil {
 			return nil, err
 		}
-		for _, d := range findDeadheadReturns(rows, stopIndex, scheduleTripMinutes) {
+		for _, d := range findDeadheadReturnsSamples(rows, stopIndex, scheduleTripMinutes) {
 			if jsNumber(d.Get("phantomFromTs")) <= p.outTs && jsNumber(d.Get("phantomToTs")) >= p.outTs {
 				found.Set(jsString(d.Get("vehicleId"))+"|"+jsString(d.Get("resumeTs")), d)
 			}
@@ -620,11 +425,11 @@ func (r *dbReader) findDelayJumpsDBWithCache(sc lineScope, candidates []*Obj, ca
 	found := newJSMap()
 	for _, row := range rises {
 		pts := jsNumber(row.Get("prevTs"))
-		rows, err := cache.slice(r, jsString(row.Get("vehicleId")), pts, math.Min(sc.until, pts+3*3600*1000), false)
+		rows, err := cache.sliceSamples(r, jsString(row.Get("vehicleId")), pts, math.Min(sc.until, pts+3*3600*1000), false)
 		if err != nil {
 			return nil, err
 		}
-		for _, j := range findDelayJumps(rows) {
+		for _, j := range findDelayJumpsSamples(rows) {
 			k := jsString(j.Get("vehicleId")) + "|" + jsString(j.Get("jumpTs"))
 			if !found.Has(k) {
 				found.Set(k, j)
@@ -834,10 +639,17 @@ func phantomScanQuerySQL(lineWhereSQL string) string {
 }
 
 func (r *dbReader) scanPhantomCandidates(sc lineScope, collectBacks bool) (phantomCands, []*Obj, error) {
+	return r.scanPhantomCandidatesWithStopIndex(sc, collectBacks, nil)
+}
+
+func (r *dbReader) scanPhantomCandidatesWithStopIndex(sc lineScope, collectBacks bool, stopIndex StopIndexFn) (phantomCands, []*Obj, error) {
 	pc := phantomCands{drops: []*Obj{}, changes: []*Obj{}, rises: []*Obj{}}
 	var backScanner *backwardLegScanner
 	if collectBacks {
-		backScanner = newBackwardLegScanner(scheduleStopIndex())
+		if stopIndex == nil {
+			stopIndex = scheduleStopIndex()
+		}
+		backScanner = newBackwardLegScanner(stopIndex)
 	}
 
 	var (
@@ -956,7 +768,8 @@ type phantomStretches struct {
 }
 
 func (r *dbReader) findPhantomStretches(sc lineScope) (*phantomStretches, error) {
-	c, backs, err := r.scanPhantomCandidates(sc, true)
+	stopIndex := scheduleStopIndex()
+	c, backs, err := r.scanPhantomCandidatesWithStopIndex(sc, true, stopIndex)
 	if err != nil {
 		return nil, err
 	}
@@ -979,10 +792,10 @@ func (r *dbReader) findPhantomStretches(sc lineScope) (*phantomStretches, error)
 	}
 
 	p := &phantomStretches{backs: backs}
-	if p.relinks, err = r.findTripRelinksDBWithCache(sc, c.drops, cache); err != nil {
+	if p.relinks, err = r.findTripRelinksDBWith(sc, c.drops, cache, stopIndex); err != nil {
 		return nil, err
 	}
-	if p.deadheads, err = r.findDeadheadReturnsDBWithCache(sc, c.changes, cache); err != nil {
+	if p.deadheads, err = r.findDeadheadReturnsDBWith(sc, c.changes, cache, stopIndex); err != nil {
 		return nil, err
 	}
 	if p.jumps, err = r.findDelayJumpsDBWithCache(sc, c.rises, cache); err != nil {
