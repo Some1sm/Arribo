@@ -135,7 +135,13 @@ console.log('🧪 Testing phone-width layout rules...');
   assert.ok(/flex-shrink:\s*0/.test(fixedSections), '.modal-hub-connections and .modal-actions-footer-bar do not shrink');
 
   const navRight = rule(css, '.stop-modal-nav-right') || '';
-  assert.ok(/min-width:\s*0/.test(navRight), '.stop-modal-nav-right allows flex shrinking with min-width: 0');
+  assert.ok(/min-width:\s*0/.test(navRight) && /flex:\s*0 1 auto/.test(navRight), '.stop-modal-nav-right allows flex shrinking with min-width: 0 and flex: 0 1 auto');
+
+  const navBtn = rule(css, '.btn-stop-nav') || '';
+  assert.ok(/min-width:\s*0/.test(navBtn) && /flex:\s*0 1 auto/.test(navBtn) && /box-sizing:\s*border-box/.test(navBtn), 'base .btn-stop-nav allows flex shrinking with min-width: 0, flex: 0 1 auto, and border-box sizing');
+
+  const navSeqBadge = rule(css, '.stop-nav-seq-badge') || '';
+  assert.ok(/white-space:\s*nowrap/.test(navSeqBadge) && /flex-shrink:\s*0/.test(navSeqBadge), 'base .stop-nav-seq-badge stays on one line without shrinking');
 
   const navSvg = rule(css, '.btn-stop-nav svg') || '';
   assert.ok(/flex-shrink:\s*0/.test(navSvg), '.btn-stop-nav svg protects chevron icons from shrinking');

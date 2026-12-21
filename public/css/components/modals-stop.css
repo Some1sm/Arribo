@@ -25,6 +25,7 @@
   align-items: center;
   gap: 0.65rem;
   min-width: 0;
+  flex: 0 1 auto;
 }
 
 .stop-modal-close-btn {
@@ -47,6 +48,9 @@
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
+  min-width: 0;
+  flex: 0 1 auto;
+  box-sizing: border-box;
   cursor: pointer;
   transition: all var(--transition-fast);
 }
@@ -77,6 +81,8 @@
   font-size: 0.78rem;
   font-weight: 700;
   color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 /* Modal Set Target Stop Button */
