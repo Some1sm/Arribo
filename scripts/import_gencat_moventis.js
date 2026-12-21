@@ -687,4 +687,7 @@ if (require.main === module) {
   main().catch((e) => { console.error(e.message); process.exit(1); });
 }
 
-module.exports = { zipEntries, eachRow, simplify, nameSimilarity, parseGencatNote };
+module.exports = {
+  zipEntries, eachRow, simplify, nameSimilarity, parseGencatNote,
+  parseArgs, cutLines, feedYears, buildLines, buildServices, buildCrosswalk,
+};

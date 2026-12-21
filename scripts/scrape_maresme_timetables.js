@@ -631,8 +631,8 @@ if (require.main === module) {
 }
 
 module.exports = {
-  fetchPage, parseSlotArrays, parseColumnNames, parseFirstOriginName, resolveBlocks,
+  fetchPage, decodeEntities, parseSlotArrays, parseColumnNames, parseFirstOriginName, resolveBlocks,
   buildSeason, scrapeSeasons, medianOffsetSec, toSec, isTime, pad2, normName, realDirectionKeys,
-  diffAgainstShipped, OUTPUT_PATH, CURRENT_PATH,
+  diffAgainstCurrent, diffAgainstShipped, OUTPUT_PATH, CURRENT_PATH,
   SEASONS, DAY_KEYS
 };

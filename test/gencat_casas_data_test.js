@@ -120,19 +120,12 @@ assert.ok(matched >= 170, `crosswalk covers at least 170 Moventis stop ids (got 
 assert.ok(cw.perLine['C-10'].matched >= 80, 'C-10 crosswalk covers at least 80 stop ids');
 
 // Importer helpers
-const zlib = require('node:zlib');
-function tinyZip(name, content) {
-  const raw = Buffer.from(content);
-  const def = zlib.deflateRawSync(raw);
-  const nm = Buffer.from(name);
-  const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(8, 8); lh.writeUInt32LE(def.length, 18); lh.writeUInt32LE(raw.length, 22); lh.writeUInt16LE(nm.length, 26);
-  const ch = Buffer.alloc(46); ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(8, 10); ch.writeUInt32LE(def.length, 20); ch.writeUInt32LE(raw.length, 24); ch.writeUInt16LE(nm.length, 28); ch.writeUInt32LE(0, 42);
-  const body = Buffer.concat([lh, nm, def]);
-  const cd = Buffer.concat([ch, nm]);
-  const eo = Buffer.alloc(22); eo.writeUInt32LE(0x06054b50, 0); eo.writeUInt16LE(1, 8); eo.writeUInt16LE(1, 10); eo.writeUInt32LE(cd.length, 12); eo.writeUInt32LE(body.length, 16);
-  return Buffer.concat([body, cd, eo]);
-}
-assert.equal(zipEntries(tinyZip('a.txt', 'hello')).read('a.txt').toString(), 'hello', 'minimal ZIP reader inflates an entry');
+const { buildZip } = require('./helpers/importerFixtures.cjs');
+assert.equal(
+  zipEntries(buildZip([{ name: 'a.txt', content: 'hello', method: 8 }])).read('a.txt').toString(),
+  'hello',
+  'minimal ZIP reader inflates an entry'
+);
 const line = [[41, 2], [41.00001, 2.00001], [41.00002, 2.00002], [41.01, 2.01]];
 assert.ok(simplify(line, 5).length < line.length, 'Douglas-Peucker drops near-collinear points');
 assert.ok(nameSimilarity('Camí Ral (Sant Simó)', 'cami ral - sant simo') > 0.9);

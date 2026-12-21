@@ -8,58 +8,10 @@
  */
 
 const assert = require('node:assert/strict');
-const zlib = require('node:zlib');
 const { zipEntries, splitCsvLine, eachRow, readCsv } = require('../scripts/lib/gtfsZipCsv');
 const gencatImporter = require('../scripts/import_gencat_moventis');
 const gtfsImporter = require('../scripts/gtfs_import');
-
-/**
- * Builds a minimal synthetic ZIP archive from an array of entries:
- * `{ name: string, content: string | Buffer, method?: number }`.
- */
-function buildZip(entries) {
-  const localParts = [];
-  const cdParts = [];
-  let offset = 0;
-
-  for (const entry of entries) {
-    const method = entry.method === undefined ? 0 : entry.method;
-    const raw = Buffer.isBuffer(entry.content) ? entry.content : Buffer.from(entry.content, 'utf8');
-    const data = method === 8 ? zlib.deflateRawSync(raw) : raw;
-    const nameBuf = Buffer.from(entry.name, 'utf8');
-
-    const lh = Buffer.alloc(30);
-    lh.writeUInt32LE(0x04034b50, 0);
-    lh.writeUInt16LE(method, 8);
-    lh.writeUInt32LE(data.length, 18);
-    lh.writeUInt32LE(raw.length, 22);
-    lh.writeUInt16LE(nameBuf.length, 26);
-
-    const ch = Buffer.alloc(46);
-    ch.writeUInt32LE(0x02014b50, 0);
-    ch.writeUInt16LE(method, 10);
-    ch.writeUInt32LE(data.length, 20);
-    ch.writeUInt32LE(raw.length, 24);
-    ch.writeUInt16LE(nameBuf.length, 28);
-    ch.writeUInt32LE(offset, 42);
-
-    const localChunk = Buffer.concat([lh, nameBuf, data]);
-    localParts.push(localChunk);
-    cdParts.push(Buffer.concat([ch, nameBuf]));
-    offset += localChunk.length;
-  }
-
-  const body = Buffer.concat(localParts);
-  const cd = Buffer.concat(cdParts);
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(entries.length, 8);
-  eocd.writeUInt16LE(entries.length, 10);
-  eocd.writeUInt32LE(cd.length, 12);
-  eocd.writeUInt32LE(body.length, 16);
-
-  return Buffer.concat([body, cd, eocd]);
-}
+const { buildZip } = require('./helpers/importerFixtures.cjs');
 
 // 1. ZIP reading: stored (0) and deflated (8) entries, names list, missing entries
 {
