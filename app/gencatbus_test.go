@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestGencatBusImportPreservesCollidingRoutes(t *testing.T) {
@@ -705,6 +706,219 @@ func TestGencatBusDuplicateSupersederScheduleAliasAndCodeFallback(t *testing.T) 
 		w, dup := busCatalogDuplicateSuperseder(gencatBusAgencyID, "L0885", "ALT9", "", prof("L0885", pts...), idx)
 		if !dup || w != sagalesAgencyID {
 			t.Errorf("gencat_bus secondary code fallback: got (%q, %v), want (%q, true)", w, dup, sagalesAgencyID)
+		}
+	})
+}
+
+func TestMonbusCorridorsNormalizationBrandingAndTimetableTier(t *testing.T) {
+	t.Run("route code parsing for Monbus and La Hispano Igualadina corridors", func(t *testing.T) {
+		cases := []struct {
+			shortName string
+			longName  string
+			wantCode  string
+			wantName  string
+		}{
+			{"L1114", "Esparreguera - Martorell", "L1114", "Esparreguera - Martorell"},
+			{"L1114", "L1114 Esparreguera - Martorell", "L1114", "Esparreguera - Martorell"},
+			{"L1826", "L1826 - Aeroport de Reus - Tarragona", "L1826", "Aeroport de Reus - Tarragona"},
+			{"L0311", "(e5) Igualada - Barcelona", "e5", "Igualada - Barcelona"},
+			{"L0311", "Exprés.cat (e5) Igualada - Barcelona", "e5", "Igualada - Barcelona"},
+			{"L1114", "L1114", "L1114", "L1114"},
+		}
+		for _, tc := range cases {
+			gotCode, gotName := parseGencatBusRouteCode(tc.shortName, tc.longName)
+			if gotCode != tc.wantCode || gotName != tc.wantName {
+				t.Errorf("parseGencatBusRouteCode(%q, %q) = (%q, %q), want (%q, %q)",
+					tc.shortName, tc.longName, gotCode, gotName, tc.wantCode, tc.wantName)
+			}
+		}
+	})
+
+	t.Run("Abrera ABR_ normalization and Monbus magenta color mapping", func(t *testing.T) {
+		abrCases := []struct {
+			agencyID, routeID, shortName, longName string
+			wantCode, wantName                     string
+		}{
+			{"ABR_1", "ABR_1", "1", "Urbà d'Abrera", "ABR-1", "Urbà d'Abrera"},
+			{"ABR_1", "ABR_1", "", "Urbà d'Abrera", "ABR-1", "Urbà d'Abrera"},
+			{"ABR_1", "ABR_1", "ABR_1", "Línia 1", "ABR-1", "Abrera · Línia 1"},
+			{"ABR_1", "ABR_2", "ABR_2", "Línia 2", "ABR-2", "Abrera · Línia 2"},
+		}
+		for _, tc := range abrCases {
+			gotCode, gotName := formatAtmUrbanRoute(tc.agencyID, tc.routeID, tc.shortName, tc.longName)
+			if gotCode != tc.wantCode || gotName != tc.wantName {
+				t.Errorf("formatAtmUrbanRoute(%q, %q, %q, %q) = (%q, %q), want (%q, %q)",
+					tc.agencyID, tc.routeID, tc.shortName, tc.longName, gotCode, gotName, tc.wantCode, tc.wantName)
+			}
+		}
+
+		colorCases := []struct {
+			agencyID, subAgency, code, name, want string
+		}{
+			{gencatBusAgencyID, "La Hispano Igualadina, SL", "L1114", "Esparreguera - Martorell", "#D50055"},
+			{gencatBusAgencyID, "La Hispano Igualadina", "L1826", "Aeroport de Reus - Tarragona", "#D50055"},
+			{gencatBusAgencyID, "Hispano-Igualadina, SL", "L0311", "Igualada - Barcelona", "#D50055"},
+			{gencatBusAgencyID, "Monbus Catalunya", "L0400", "Manresa - Barcelona", "#D50055"},
+			{gencatBusAgencyID, "Bus Manresa", "L1", "Urbà de Manresa", "#D50055"},
+			{gencatBusAgencyID, "Castromil SA", "L0500", "Vilafranca - Barcelona", "#D50055"},
+			{atmUrbanAgencyID, "", "ABR-1", "Urbà d'Abrera", "#D50055"},
+			{atmUrbanAgencyID, "La Hispano Igualadina", "ABR-2", "Abrera · Línia 2", "#D50055"},
+		}
+		for _, tc := range colorCases {
+			if got := defaultRouteColor(tc.agencyID, tc.subAgency, tc.code, tc.name); got != tc.want {
+				t.Errorf("defaultRouteColor(%q, %q, %q, %q) = %q, want %q",
+					tc.agencyID, tc.subAgency, tc.code, tc.name, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("sub-operator label, attribution, timetable tier, and AMB live GPS enrichment without duplication", func(t *testing.T) {
+		if got := catalogRealtime(gencatBusOperator); got != catalogRealtimeTimetable {
+			t.Fatalf("catalogRealtime(gencat_bus) = %q, want %q", got, catalogRealtimeTimetable)
+		}
+		if got := catalogRealtime(atmUrbanOperator); got != catalogRealtimeTimetable {
+			t.Fatalf("catalogRealtime(atm_urban) = %q, want %q", got, catalogRealtimeTimetable)
+		}
+		if got := gencatBusLineAttribution("La Hispano Igualadina, SL"); got != "Monbus (La Hispano Igualadina) · "+gencatBusAttribution {
+			t.Fatalf("gencatBusLineAttribution = %q", got)
+		}
+
+		gcOp := &rtCatalogOp{
+			AgencyID: gencatBusAgencyID,
+			Mode:     "bus",
+			Lines: []rtRoute{
+				{Code: "L1826", DisplayCode: "L1826", Name: "Aeroport de Reus - Tarragona", Color: "#D50055", SubAgency: "La Hispano Igualadina, SL"},
+				{Code: "L1114", DisplayCode: "L1114", Name: "Esparreguera - Barcelona", Color: "#D50055", SubAgency: "La Hispano Igualadina, SL"},
+			},
+			Profiles: map[string]*rtLineProfile{
+				"L1826": {
+					Code: "L1826",
+					Directions: []rtLineDirection{{
+						DirectionID: 0,
+						Headsign:    "Tarragona",
+						Stops: []rtLineStop{
+							{ID: "REU1", Name: "Aeroport de Reus", Lat: 41.147, Lon: 1.167},
+							{ID: "TAR1", Name: "Tarragona", Lat: 41.119, Lon: 1.245},
+						},
+						Geometry: [][2]float64{{41.147, 1.167}, {41.119, 1.245}},
+					}},
+				},
+				"L1114": {
+					Code: "L1114",
+					Directions: []rtLineDirection{{
+						DirectionID: 0,
+						Headsign:    "Barcelona",
+						Stops: []rtLineStop{
+							{ID: "ESP1", Name: "Esparreguera", Lat: 41.538, Lon: 1.870},
+							{ID: "BCN1", Name: "Barcelona Zona Universitària", Lat: 41.384, Lon: 2.112},
+						},
+						Geometry: [][2]float64{{41.538, 1.870}, {41.384, 2.112}},
+					}},
+				},
+			},
+		}
+		atmOp := &rtCatalogOp{
+			AgencyID: atmUrbanAgencyID,
+			Mode:     "bus",
+			Lines: []rtRoute{
+				{Code: "ABR-1", DisplayCode: "ABR-1", Name: "Urbà d'Abrera", Color: "#D50055", SubAgency: "La Hispano Igualadina"},
+			},
+			Profiles: map[string]*rtLineProfile{
+				"ABR-1": {
+					Code: "ABR-1",
+					Directions: []rtLineDirection{{
+						DirectionID: 0,
+						Headsign:    "Abrera Centre",
+						Stops: []rtLineStop{
+							{ID: "AB1", Name: "Abrera Estació", Lat: 41.515, Lon: 1.901},
+							{ID: "AB2", Name: "Abrera Centre", Lat: 41.518, Lon: 1.905},
+						},
+						Geometry: [][2]float64{{41.515, 1.901}, {41.518, 1.905}},
+					}},
+				},
+			},
+		}
+		setTestRTCatalogOp(t, gencatBusAgencyID, gcOp)
+		setTestRTCatalogOp(t, atmUrbanAgencyID, atmOp)
+
+		// Verify railCatalog emits sub-operator branding, attribution, and timetable tier without duplicates.
+		catLines, catOps := railCatalog()
+		gcCount := map[string]int{}
+		var l1826Cat, abrCat *Obj
+		for _, raw := range catLines {
+			o := raw.(*Obj)
+			switch o.Str("lineRef") {
+			case "gencat_bus:L1826":
+				gcCount["L1826"]++
+				l1826Cat = o
+			case "gencat_bus:L1114":
+				gcCount["L1114"]++
+			case "atm_urban:ABR-1":
+				abrCat = o
+			}
+		}
+		if gcCount["L1826"] != 1 || gcCount["L1114"] != 1 {
+			t.Fatalf("unexpected gencat_bus catalog counts: %+v", gcCount)
+		}
+		if l1826Cat == nil || l1826Cat.Str("color") != "#D50055" ||
+			l1826Cat.Str("subAgency") != "Monbus (La Hispano Igualadina)" ||
+			l1826Cat.Str("realtime") != catalogRealtimeTimetable ||
+			l1826Cat.Str("attribution") != "Monbus (La Hispano Igualadina) · "+gencatBusAttribution {
+			t.Fatalf("unexpected L1826 catalog entry: %s", toJSON(l1826Cat))
+		}
+		if abrCat == nil || abrCat.Str("color") != "#D50055" ||
+			abrCat.Str("subAgency") != "Monbus (La Hispano Igualadina)" ||
+			abrCat.Str("realtime") != catalogRealtimeTimetable {
+			t.Fatalf("unexpected ABR-1 catalog entry: %s", toJSON(abrCat))
+		}
+		for _, raw := range catOps {
+			o := raw.(*Obj)
+			if o.Str("id") == gencatBusAgencyID && o.Str("realtime") != catalogRealtimeTimetable {
+				t.Fatalf("gencat_bus operator realtime = %q, want timetable", o.Str("realtime"))
+			}
+		}
+
+		// Simulate active AMB GPS vehicle on L1114 (entering AMB) while L1826 (Reus) has none.
+		now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+		prevAmb := ambVehLive.Load()
+		p := &ambVehPoller{}
+		p.snap.Store(&ambVehSnapshot{
+			At: now,
+			ByLine: map[string][]ambVeh{
+				ambNormLine("L1114"): {{
+					Line:       "L1114",
+					Dir:        1,
+					Lat:        41.384,
+					Lon:        2.112,
+					VehID:      "MONBUS-1114-1",
+					ObservedAt: now,
+				}},
+			},
+		})
+		ambVehLive.Store(p)
+		t.Cleanup(func() { ambVehLive.Store(prevAmb) })
+
+		dummyFeeds := []trainFeed{{info: operatorInfo{ID: "fgc", Mode: "rail"}}}
+
+		// Non-AMB route L1826 stays strictly timetable-only.
+		res1826 := railLineDetails(gencatBusOperator, gcOp, "L1826", "0", dummyFeeds, now)
+		rd1826 := res1826.ObjAt("railData")
+		if rd1826.Str("source") != "timetable" || rd1826.Get("liveFeed") != false || rd1826.Get("positionsEstimated") != false {
+			t.Fatalf("non-AMB Monbus L1826 misclassified: %s", toJSON(rd1826))
+		}
+		if res1826.Str("subAgency") != "Monbus (La Hispano Igualadina)" {
+			t.Fatalf("L1826 subAgency = %q, want Monbus (La Hispano Igualadina)", res1826.Str("subAgency"))
+		}
+		if rd1826.Str("attribution") != "Monbus (La Hispano Igualadina) · "+gencatBusAttribution {
+			t.Fatalf("L1826 attribution = %q", rd1826.Str("attribution"))
+		}
+
+		// AMB-overlapping route L1114 receives AMB live GPS enrichment without duplicating catalog entries.
+		res1114 := railLineDetails(gencatBusOperator, gcOp, "L1114", "0", dummyFeeds, now)
+		rd1114 := res1114.ObjAt("railData")
+		if rd1114.Str("source") != "amb_gps_unofficial" || rd1114.Get("positionsEstimated") != false || len(res1114.Arr("activeBuses")) != 1 {
+			t.Fatalf("AMB-overlapping Monbus L1114 missing live GPS enrichment: source=%q buses=%d",
+				rd1114.Str("source"), len(res1114.Arr("activeBuses")))
 		}
 	})
 }

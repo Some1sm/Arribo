@@ -874,12 +874,12 @@ func railCatalog() (lines []any, ops []any) {
 			}
 			// lineRef opens the line view (/api/line/<agency>:<key>);
 			// openable says a line profile exists to draw it.
-			lines = append(lines, O(
+			lines = append(lines, enrichCatalogLineMeta(O(
 				"id", r.Code, "code", disp, "name", r.Name, "color", color, "textColor", ink,
 				"agency", info.Name, "agencyId", info.ID, "group", info.ID, "mode", catalogLineModeLabel(info, disp),
 				"directions", []any{}, "trackable", false,
 				"lineRef", info.ID+":"+r.Code, "openable", hasProfile,
-			))
+			), info, r, disp))
 			emitted++
 		}
 		if emitted == 0 {
