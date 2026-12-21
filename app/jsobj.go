@@ -46,7 +46,7 @@ type objKV struct {
 	v any
 }
 
-const objIndexMin = 16
+const objIndexMin = 64
 
 func (o *Obj) find(k string) int {
 	if o.index != nil {
