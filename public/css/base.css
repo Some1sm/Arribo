@@ -5,19 +5,19 @@
    the browser does the same natively in development.
    =================================================================== */
 
-@import './core/tokens.css?v=9.4.253';
-@import './core/reset.css?v=9.4.253';
-@import './components/header.css?v=9.4.253';
-@import './components/header-settings.css?v=9.4.253';
-@import './components/modals.css?v=9.4.253';
-@import './components/footer.css?v=9.4.253';
-@import './components/header-responsive.css?v=9.4.253';
-@import './components/buttons.css?v=9.4.253';
-@import './components/notices.css?v=9.4.253';
-@import './components/page-shell.css?v=9.4.253';
-@import './components/telemetry-components.css?v=9.4.253';
-@import './components/design-system.css?v=9.4.253';
-@import './core/motion.css?v=9.4.253';
-@import './components/native-cards.css?v=9.4.253';
-@import './components/shell-helpers.css?v=9.4.253';
-@import './core/utilities.css?v=9.4.253';
+@import './core/tokens.css';
+@import './core/reset.css';
+@import './components/header.css';
+@import './components/header-settings.css';
+@import './components/modals.css';
+@import './components/footer.css';
+@import './components/header-responsive.css';
+@import './components/buttons.css';
+@import './components/notices.css';
+@import './components/page-shell.css';
+@import './components/telemetry-components.css';
+@import './components/design-system.css';
+@import './core/motion.css';
+@import './components/native-cards.css';
+@import './components/shell-helpers.css';
+@import './core/utilities.css';

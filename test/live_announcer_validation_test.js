@@ -192,7 +192,7 @@ console.log('🧪 Testing live announcer utility and inline planner validation..
 {
   for (const htmlFile of fl.HTML_PAGE_FILES) {
     const html = fl.read(htmlFile);
-    assert.match(html, /\/js\/(?:shared\/)?utils\.js\?v=/, `${htmlFile} loads shared/utils.js`);
+    assert.match(html, /src="\/js\/(?:shared\/)?utils\.js"/, `${htmlFile} loads shared/utils.js`);
   }
 
   const indexHtml = fl.read('public/index.html');

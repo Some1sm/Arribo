@@ -18,16 +18,16 @@ const pwaSrc = fl.read(fl.PWA_FILE);
 const swVer = swSrc.match(/const VERSION = '([^']+)';/)?.[1];
 const swCacheName = swSrc.match(/const CACHE_NAME = '([^']+)';/)?.[1];
 
-assert.ok(swVer, 'public/sw.js must define VERSION');
-assert.ok(swCacheName, 'public/sw.js must define CACHE_NAME');
+assert.equal(swVer, 'dev', 'source public/sw.js must define VERSION as dev sentinel');
+assert.equal(swCacheName, 'arribo-mataro-cache-dev', 'source public/sw.js must define CACHE_NAME as arribo-mataro-cache-dev');
 
 const EXPECTED_HOME_SHELL = [
   '/index.html',
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
-  `/css/base.css?v=${swVer}`,
-  `/css/index.css?v=${swVer}`,
+  '/css/base.css',
+  '/css/index.css',
   ...[
     ...fl.SHARED_UTILS_FILES,
     ...fl.I18N_LOCALE_FILES('ca', ['common', 'main']),
@@ -42,7 +42,7 @@ const EXPECTED_HOME_SHELL = [
     ...fl.NETWORK_MAP_FILES,
     ...fl.MAIN_APP_CORE_FILES,
     fl.MAIN_APP_BOOT_FILE
-  ].map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`)
+  ].map(rel => `/${rel.replace(/^public\//, '')}`)
 ];
 
 const FORBIDDEN_PRECACHE = [
@@ -55,22 +55,22 @@ const FORBIDDEN_PRECACHE = [
   '/fonts.html',
   '/sobre',
   '/sobre.html',
-  `/css/plan.css?v=${swVer}`,
-  `/css/dades.css?v=${swVer}`,
-  ...fl.PLANNER_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
-  `/${fl.PLANNER_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
-  ...fl.OBSERVATORI_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
-  `/${fl.OBSERVATORI_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
-  `/${fl.OPERATORS_FILE.replace(/^public\//, '')}?v=${swVer}`,
-  `/${fl.SOURCES_FILE.replace(/^public\//, '')}?v=${swVer}`,
-  `/${fl.ABOUT_FILE.replace(/^public\//, '')}?v=${swVer}`,
-  `/js/i18n/dades/ca.js?v=${swVer}`,
-  `/js/i18n/plan/ca.js?v=${swVer}`,
-  `/js/i18n/static/ca.js?v=${swVer}`,
-  `/js/i18n/common/es.js?v=${swVer}`,
-  `/js/i18n/main/es.js?v=${swVer}`,
-  `/js/i18n/common/en.js?v=${swVer}`,
-  `/js/i18n/main/en.js?v=${swVer}`
+  '/css/plan.css',
+  '/css/dades.css',
+  ...fl.PLANNER_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}`),
+  `/${fl.PLANNER_BOOT_FILE.replace(/^public\//, '')}`,
+  ...fl.OBSERVATORI_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}`),
+  `/${fl.OBSERVATORI_BOOT_FILE.replace(/^public\//, '')}`,
+  `/${fl.OPERATORS_FILE.replace(/^public\//, '')}`,
+  `/${fl.SOURCES_FILE.replace(/^public\//, '')}`,
+  `/${fl.ABOUT_FILE.replace(/^public\//, '')}`,
+  '/js/i18n/dades/ca.js',
+  '/js/i18n/plan/ca.js',
+  '/js/i18n/static/ca.js',
+  '/js/i18n/common/es.js',
+  '/js/i18n/main/es.js',
+  '/js/i18n/common/en.js',
+  '/js/i18n/main/en.js'
 ];
 
 function createSwHarness({ initialCaches = {}, failUrl = null } = {}) {
@@ -352,7 +352,13 @@ async function run() {
       assert.ok(res, `SW must respond to precached asset ${asset}`);
       assert.equal(res.status, 200, `Offline fetch for ${asset} must return 200`);
     }
-    console.log(`  ✓ cold offline boot of / returns HTTP 200 for all ${EXPECTED_HOME_SHELL.length} home shell assets and icons`);
+
+    // In dev mode (VERSION === 'dev'), online local shell requests must use network-first so local edits are never stale.
+    shell.set('/css/base.css', new Response('stale-cached-css', { status: 200 }));
+    sw.setOnline(true);
+    const devRes = await sw.swFetch('/css/base.css');
+    assert.equal(await devRes.text(), 'net:/css/base.css', 'Dev mode must serve fresh network copy instead of stale cache');
+    console.log(`  ✓ cold offline boot of / returns HTTP 200 for all ${EXPECTED_HOME_SHELL.length} home shell assets and dev mode uses network-first online`);
   }
 
   // 2. Atomic install rejects on any single failed asset and preserves previous cache
@@ -362,7 +368,7 @@ async function run() {
       initialCaches: {
         [prevCacheName]: { '/index.html': new Response('prev-shell', { status: 200 }) }
       },
-      failUrl: `/js/screens/main/app-core.js?v=${swVer}`
+      failUrl: '/js/screens/main/app-core.js'
     });
 
     await assert.rejects(
@@ -426,15 +432,15 @@ async function run() {
     await sw.message({ type: 'WARM_LOCALE', lang: 'en', namespaces: ['common', 'static'] });
     sw.setOnline(false);
     for (const url of [
-      `/js/i18n/common/es.js?v=${swVer}`,
-      `/js/i18n/plan/es.js?v=${swVer}`,
-      `/js/i18n/common/en.js?v=${swVer}`,
-      `/js/i18n/static/en.js?v=${swVer}`
+      '/js/i18n/common/es.js',
+      '/js/i18n/plan/es.js',
+      '/js/i18n/common/en.js',
+      '/js/i18n/static/en.js'
     ]) {
       const res = await sw.swFetch(url);
       assert.equal(res.status, 200, `Warmed namespace ${url} must return 200 offline`);
     }
-    const unrequested = await sw.swFetch(`/js/i18n/dades/es.js?v=${swVer}`);
+    const unrequested = await sw.swFetch('/js/i18n/dades/es.js');
     assert.equal(unrequested.status, 503, 'Unrequested namespace must not be warmed');
     console.log('  ✓ WARM_LOCALE validates strictly against [ca, es, en] + allowed namespaces and caches only requested slices');
   }

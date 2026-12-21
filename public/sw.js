@@ -1,7 +1,9 @@
 // Arribo shell versions stay isolated until the user accepts an update.
-const CACHE_NAME = 'arribo-mataro-cache-v253';
+const CACHE_NAME = 'arribo-mataro-cache-dev';
 const DATA_CACHE = `${CACHE_NAME}-data`;
-const VERSION = '9.4.253';
+const VERSION = 'dev';
+const IS_DEV = VERSION === 'dev';
+const ASSET_QUERY = IS_DEV ? '' : `?v=${VERSION}`;
 const DATA_CACHE_TTL_MS = 86400000;
 const PER_ENDPOINT_CAP = 32;
 const ALLOWED_LOCALES = ['ca', 'es', 'en'];
@@ -11,8 +13,8 @@ const STATIC_SHELL_ASSETS = [
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
-  `/css/base.css?v=${VERSION}`,
-  `/css/index.css?v=${VERSION}`,
+  `/css/base.css${ASSET_QUERY}`,
+  `/css/index.css${ASSET_QUERY}`,
   ...[
     'shared/formatters',
     'shared/fetchCache',
@@ -57,7 +59,7 @@ const STATIC_SHELL_ASSETS = [
     'screens/main/line-mobile',
     'screens/main/network-filters',
     'screens/main/main-boot'
-  ].map(name => `/js/${name}.js?v=${VERSION}`)
+  ].map(name => `/js/${name}.js${ASSET_QUERY}`)
 ];
 
 const canonicalRoute = pathname => {
@@ -71,8 +73,10 @@ const canonicalRoute = pathname => {
 };
 
 const isVersionedAsset = url => {
-  if (url.searchParams.get('v') !== VERSION) return false;
-  return !url.pathname.includes('..') && (/^\/css\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.css$/.test(url.pathname) || /^\/js\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.js$/.test(url.pathname));
+  const isLocal = !url.pathname.includes('..') && (/^\/css\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.css$/.test(url.pathname) || /^\/js\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.js$/.test(url.pathname));
+  if (!isLocal) return false;
+  if (VERSION === 'dev') return url.search === '';
+  return url.searchParams.get('v') === VERSION;
 };
 
 const isModularCssSlice = url => {
@@ -96,7 +100,7 @@ self.addEventListener('message', event => {
     const uniqueRaw = rawNs === undefined ? ['common', 'main'] : [...new Set(rawNs)];
     const namespaces = uniqueRaw.filter(ns => typeof ns === 'string' && ALLOWED_I18N_NAMESPACES.includes(ns));
     if (!namespaces.length || namespaces.length !== uniqueRaw.length) return;
-    const urls = namespaces.map(ns => `/js/i18n/${ns}/${lang}.js?v=${VERSION}`);
+    const urls = namespaces.map(ns => `/js/i18n/${ns}/${lang}.js${ASSET_QUERY}`);
     const task = caches.open(CACHE_NAME).then(async cache => {
       await Promise.all(urls.map(async url => {
         if (await cache.match(url)) return;
@@ -201,8 +205,17 @@ self.addEventListener('fetch', event => {
     })());
     return;
   }
-  if (STATIC_SHELL_ASSETS.includes(url.pathname + url.search) || isVersionedAsset(url) || isModularCssSlice(url)) {
+  if (!request.url.includes('..') && !/%2e%2e/i.test(request.url) && (STATIC_SHELL_ASSETS.includes(url.pathname + url.search) || isVersionedAsset(url) || isModularCssSlice(url))) {
     event.respondWith(caches.open(CACHE_NAME).then(async cache => {
+      if (IS_DEV) {
+        try {
+          const res = await fetch(request);
+          if (res.ok) cache.put(request, res.clone()).catch(() => {});
+          return res;
+        } catch {
+          return await cache.match(request) || offline();
+        }
+      }
       const cached = await cache.match(request);
       if (cached) return cached;
       try {

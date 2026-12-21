@@ -215,22 +215,23 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
   console.log(`  ✓ public/css/base.css imports only ${baseImports.length} allowlisted shared slices; index.css and plan.css scope feature slices before screen rules`);
 }
 
-// 2. HTML page stylesheet links.
+// 2. HTML page stylesheet links (unversioned in source; stamped at build time by scripts/minify_public.js).
 {
   const pageExpectations = [
-    { page: 'index.html', expected: [`/css/base.css?v=${VERSION}`, `/css/index.css?v=${VERSION}`] },
-    { page: 'dades.html', expected: [`/css/base.css?v=${VERSION}`, `/css/dades.css?v=${VERSION}`] },
-    { page: 'plan.html', expected: [`/css/base.css?v=${VERSION}`, `/css/plan.css?v=${VERSION}`] },
-    { page: 'fonts.html', expected: [`/css/base.css?v=${VERSION}`] },
-    { page: 'sobre.html', expected: [`/css/base.css?v=${VERSION}`] }
+    { page: 'index.html', expected: ['/css/base.css', '/css/index.css'] },
+    { page: 'dades.html', expected: ['/css/base.css', '/css/dades.css'] },
+    { page: 'plan.html', expected: ['/css/base.css', '/css/plan.css'] },
+    { page: 'fonts.html', expected: ['/css/base.css'] },
+    { page: 'sobre.html', expected: ['/css/base.css'] }
   ];
   for (const { page, expected } of pageExpectations) {
     const html = fs.readFileSync(path.join(ROOT, 'public', page), 'utf8');
     const localLinks = [...html.matchAll(/<link\b[^>]*rel="stylesheet"[^>]*href="(\/css\/[^"]+)"[^>]*>/gi)]
       .map((m) => m[1]);
     assert.deepEqual(localLinks, expected, `${page} local CSS links must be ${expected.join(', ')}`);
+    assert.ok(!/\?v=/.test(html), `${page} source must not contain hardcoded ?v= query strings`);
   }
-  console.log('  ✓ all 5 HTML pages load only their scoped CSS entrypoints at VERSION ' + VERSION);
+  console.log('  ✓ all 5 HTML pages load only their unversioned scoped CSS entrypoints (zero hardcoded ?v=)');
 }
 
 // 3. No CSS file under public/css/ exceeds 500 lines.
@@ -248,12 +249,16 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
   console.log(`  ✓ all ${allFiles.length} CSS files under public/css/ are <= ${MAX_LINES} lines`);
 }
 
-// 4. Every relative @import in root entrypoints carries ?v=VERSION and passes isVersionedAsset().
+// 4. Every relative @import in root entrypoints omits ?v= in source and passes isVersionedAsset() in dev mode.
 {
+  assert.equal(VERSION, 'dev', 'source public/sw.js VERSION must be the dev sentinel');
+  const prodSandbox = { URL };
+  vm.runInNewContext(`const VERSION = 'a1b2c3d4e5f6';\n${isVersionedMatch[0]}\nthis.isVersionedAsset = isVersionedAsset;`, prodSandbox);
   let totalImports = 0;
   for (const name of ROOT_ENTRYPOINTS) {
     const abs = path.join(CSS_DIR, name);
     const src = fs.readFileSync(abs, 'utf8');
+    assert.ok(!/\?v=/.test(src), `public/css/${name} source must not contain hardcoded ?v= query strings`);
     const specs = [...src.matchAll(IMPORT_RE)].map((m) => m[1] ?? m[2]);
     assert.ok(specs.length > 0, `public/css/${name} must declare at least one @import`);
     for (const spec of specs) {
@@ -261,18 +266,29 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
       totalImports++;
       const resolvedUrl = new URL(spec, `https://arribo.example/css/${name}`);
       assert.equal(
-        resolvedUrl.searchParams.get('v'),
-        VERSION,
-        `${name} @import "${spec}" must carry ?v=${VERSION}`
+        resolvedUrl.search,
+        '',
+        `${name} @import "${spec}" must not carry a query string in source`
       );
       assert.equal(
         isVersionedAsset(resolvedUrl),
         true,
-        `sw.js isVersionedAsset() must return true for ${resolvedUrl.pathname}${resolvedUrl.search}`
+        `sw.js isVersionedAsset() must return true in dev mode for ${resolvedUrl.pathname}`
+      );
+      const prodUrl = new URL(`${resolvedUrl.pathname}?v=a1b2c3d4e5f6`, 'https://arribo.example');
+      assert.equal(
+        prodSandbox.isVersionedAsset(prodUrl),
+        true,
+        `sw.js isVersionedAsset() must return true in prod mode for ${prodUrl.pathname}${prodUrl.search}`
+      );
+      assert.equal(
+        prodSandbox.isVersionedAsset(resolvedUrl),
+        false,
+        `sw.js isVersionedAsset() must return false in prod mode for unversioned ${resolvedUrl.pathname}`
       );
     }
   }
-  console.log(`  ✓ all ${totalImports} relative @import rules across ${ROOT_ENTRYPOINTS.length} entrypoints carry ?v=${VERSION} and pass isVersionedAsset()`);
+  console.log(`  ✓ all ${totalImports} relative @import rules across ${ROOT_ENTRYPOINTS.length} entrypoints are unversioned in source and pass isVersionedAsset()`);
 }
 
 // 5. bundleCss() resolves all 4 root entrypoints cleanly.

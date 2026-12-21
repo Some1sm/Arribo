@@ -30,6 +30,7 @@
  * Usage: node scripts/minify_public.js <publicDir>
  */
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -37,6 +38,7 @@ const esbuild = require('esbuild');
 const { bundleCss } = require('./lib/css_bundle');
 
 const SOURCE_PUBLIC = path.resolve(__dirname, '..', 'public');
+const ASSET_HASH_LENGTH = 12;
 const PRESERVED_LOCALE_FILES = [
   'js/i18n/common/es.js',
   'js/i18n/common/en.js',
@@ -50,6 +52,8 @@ const PRESERVED_LOCALE_FILES = [
   'js/i18n/static/en.js'
 ];
 const LOCAL_DEFER_SCRIPT_RE = /^([ \t]*)<script\s+defer\s+src="(\/js\/[^"?#]+\.js)(\?[^"]*)?"\s*><\/script>[ \t]*(\r?\n)?/gm;
+const LOCAL_CSS_HREF_RE = /(<link\b[^>]*\bhref=")(\/css\/[^"?#]+\.css)(?:\?[^"]*)?(")/gi;
+const LOCAL_BUNDLE_SRC_RE = /(<script\b[^>]*\bsrc=")(\/js\/bundles\/[^"?#]+\.bundle\.js)(?:\?[^"]*)?(")/gi;
 
 function samePath(a, b) {
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
@@ -249,22 +253,21 @@ function buildPageBundles(root) {
 
     const bundleSrcs = [];
     if (commonBundle) {
-      bundleSrcs.push(`${commonBundle.bundleUrlPath}${p.query}`);
+      bundleSrcs.push(commonBundle.bundleUrlPath);
     }
     if (usesFeatureMap) {
-      bundleSrcs.push(`${featureMapBundle.bundleUrlPath}${p.query}`);
+      bundleSrcs.push(featureMapBundle.bundleUrlPath);
     }
 
     if (remainingScripts.length > 0) {
       const pageBundle = emitBundle(root, bundlesDir, p.page, remainingScripts);
       pageBundle.page = p.page;
       pageBundle.htmlFile = p.htmlFile;
-      pageBundle.query = p.query;
       pageBundle.shared = false;
       bundles.push(pageBundle);
       bytesBefore += pageBundle.bytesBefore;
       bytesAfter += pageBundle.bytesAfter;
-      bundleSrcs.push(`${pageBundle.bundleUrlPath}${p.query}`);
+      bundleSrcs.push(pageBundle.bundleUrlPath);
     }
 
     const rewrittenHtml = rewriteHtmlScripts(p.html, bundleSrcs);
@@ -316,13 +319,46 @@ function pruneSupersededJs(root, keptFiles) {
   walk(jsDir);
 }
 
-function rewriteServiceWorker(root, bundles) {
+function computeAssetHash(root, filePaths) {
+  const uniqueEntries = new Map();
+  for (const filePath of filePaths) {
+    if (!fs.existsSync(filePath)) continue;
+    const rel = path.relative(root, filePath).split(path.sep).join('/');
+    uniqueEntries.set(rel, filePath);
+  }
+  const sortedRels = [...uniqueEntries.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const hash = crypto.createHash('sha256');
+  for (const rel of sortedRels) {
+    hash.update(rel);
+    hash.update('\0');
+    hash.update(fs.readFileSync(uniqueEntries.get(rel)));
+    hash.update('\0');
+  }
+  return hash.digest('hex').slice(0, ASSET_HASH_LENGTH);
+}
+
+function stampHtmlAssetVersions(htmlFiles, assetHash) {
+  for (const htmlFile of htmlFiles) {
+    const html = fs.readFileSync(htmlFile, 'utf8');
+    const stamped = html
+      .replace(LOCAL_CSS_HREF_RE, `$1$2?v=${assetHash}$3`)
+      .replace(LOCAL_BUNDLE_SRC_RE, `$1$2?v=${assetHash}$3`);
+    fs.writeFileSync(htmlFile, stamped);
+  }
+}
+
+function rewriteServiceWorker(root, bundles, assetHash) {
   const swPath = path.join(root, 'sw.js');
   if (!fs.existsSync(swPath)) return;
 
   const swSrc = fs.readFileSync(swPath, 'utf8');
-  if (!/const VERSION = '[^']+';/.test(swSrc)) {
+  const versionRe = /const VERSION = '[^']+';/;
+  const cacheNameRe = /const CACHE_NAME = '[^']+';/;
+  if (!versionRe.test(swSrc)) {
     throw new Error('sw.js does not define VERSION');
+  }
+  if (!cacheNameRe.test(swSrc)) {
+    throw new Error('sw.js does not define CACHE_NAME');
   }
 
   const coreShell = [];
@@ -365,7 +401,10 @@ function rewriteServiceWorker(root, bundles) {
   if (!staticAssetsRe.test(swSrc)) {
     throw new Error('sw.js does not contain expected STATIC_SHELL_ASSETS block');
   }
-  let rewritten = swSrc.replace(staticAssetsRe, staticAssetsDecl);
+  let rewritten = swSrc
+    .replace(versionRe, `const VERSION = '${assetHash}';`)
+    .replace(cacheNameRe, `const CACHE_NAME = 'arribo-mataro-cache-${assetHash}';`)
+    .replace(staticAssetsRe, staticAssetsDecl);
 
   const installRe = /self\.addEventListener\('install',\s*event\s*=>\s*\{\s*event\.waitUntil\(caches\.open\(CACHE_NAME\)\.then\(cache\s*=>\s*cache\.addAll\(STATIC_SHELL_ASSETS\)\)\);\s*\}\);/;
   if (!installRe.test(rewritten)) {
@@ -391,6 +430,7 @@ function minifyPublicDir(dir) {
     throw new Error('refusing to minify the source public/ directory; pass a copy');
   }
 
+  const htmlFiles = listHtmlPages(root);
   const cssTargets = listCssEntrypoints(root);
   const { bundles, bytesBefore: bundleBefore, bytesAfter: bundleAfter } = buildPageBundles(root);
   const { kept: keptLocales, files: localeCount, bytesBefore: localeBefore, bytesAfter: localeAfter } = minifyPreservedLocales(root);
@@ -420,13 +460,22 @@ function minifyPublicDir(dir) {
   }
   removeCssSubdirs(root);
 
+  const assetHash = computeAssetHash(root, [
+    ...cssTargets,
+    ...bundles.map((b) => b.bundlePath),
+    ...keptLocales,
+    ...htmlFiles
+  ]);
+  stampHtmlAssetVersions(htmlFiles, assetHash);
+
   if (bundles.length > 0) {
-    rewriteServiceWorker(root, bundles);
+    rewriteServiceWorker(root, bundles, assetHash);
   }
 
   return {
     files: bundles.length + localeCount + cssTargets.length,
     bundles: bundles.length,
+    version: assetHash,
     bytesBefore,
     bytesAfter
   };

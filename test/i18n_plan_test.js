@@ -1063,27 +1063,22 @@ async function run() {
     assert.deepEqual(styleViolations, [], `i18n copy-style violations:\n${styleViolations.join('\n')}`);
   }
 
-  // 6. Asset version sync: sw.js VERSION and CACHE_NAME stay aligned with every ?v= in all five pages
-  // (any version; a literal here would fail on every bump).
+  // 6. Source shell versioning: sw.js uses the dev sentinel and source HTML pages carry zero hardcoded ?v=
+  // (production ?v=<hash> stamping is performed at build time by scripts/minify_public.js).
   const swSrc = fl.read('public/sw.js');
   const swVer = swSrc.match(/const VERSION = '([^']+)';/)?.[1];
-  assert.ok(/^\d+\.\d+\.\d+$/.test(swVer || ''), `sw.js VERSION missing or malformed: ${swVer}`);
-  const swPatch = swVer.split('.')[2];
+  assert.equal(swVer, 'dev', `source sw.js VERSION must be 'dev' (got ${swVer})`);
   const swCacheName = swSrc.match(/const CACHE_NAME = '([^']+)';/)?.[1];
-  assert.equal(swCacheName, `arribo-mataro-cache-v${swPatch}`, `sw.js CACHE_NAME (${swCacheName}) must match VERSION patch (${swVer})`);
+  assert.equal(swCacheName, 'arribo-mataro-cache-dev', `source sw.js CACHE_NAME (${swCacheName}) must be arribo-mataro-cache-dev`);
   for (const { rel: htmlFile, expectedNs } of htmlFiles) {
     const html = fl.read(htmlFile);
-    const versions = [...html.matchAll(/\?v=([0-9.]+)/g)].map(m => m[1]);
-    assert.ok(versions.length > 0, `No ?v= assets found in ${htmlFile}`);
-    for (const v of versions) {
-      assert.equal(v, swVer, `${htmlFile} has mismatched ?v=${v} (expected ${swVer})`);
-    }
-    const verEsc = swVer.replace(/\./g, '\\.');
+    const versions = [...html.matchAll(/\?v=[^\s"'>]+/g)].map(m => m[0]);
+    assert.deepEqual(versions, [], `${htmlFile} source must not contain hardcoded ?v= query strings`);
     const deferredI18nSeq = new RegExp(
-      expectedNs.map(ns => `<script\\s+defer\\s+src="/js/i18n/${ns}/ca\\.js\\?v=${verEsc}"><\\/script>\\s*`).join('') +
-      `<script\\s+defer\\s+src="/js/i18n/i18n\\.js\\?v=${verEsc}"><\\/script>`
+      expectedNs.map(ns => `<script\\s+defer\\s+src="/js/i18n/${ns}/ca\\.js"><\\/script>\\s*`).join('') +
+      '<script\\s+defer\\s+src="/js/i18n/i18n\\.js"><\\/script>'
     );
-    assert.match(html, deferredI18nSeq, `${htmlFile} must defer ${expectedNs.map(ns => `/js/i18n/${ns}/ca.js?v=${swVer}`).join(' and ')} immediately before /js/i18n/i18n.js?v=${swVer}`);
+    assert.match(html, deferredI18nSeq, `${htmlFile} must defer ${expectedNs.map(ns => `/js/i18n/${ns}/ca.js`).join(' and ')} immediately before /js/i18n/i18n.js`);
   }
 
   // 7. AUTO_DETECT language precedence & zero-flash synchronous application
@@ -1753,8 +1748,8 @@ async function run() {
       '/manifest.webmanifest',
       '/icons/icon-192.png',
       '/icons/icon-512.png',
-      `/css/base.css?v=${swVer}`,
-      `/css/index.css?v=${swVer}`,
+      '/css/base.css',
+      '/css/index.css',
       ...[
         ...fl.SHARED_UTILS_FILES,
         ...fl.I18N_LOCALE_FILES('ca', ['common', 'main']),
@@ -1769,7 +1764,7 @@ async function run() {
         ...fl.NETWORK_MAP_FILES,
         ...fl.MAIN_APP_CORE_FILES,
         fl.MAIN_APP_BOOT_FILE
-      ].map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`)
+      ].map(rel => `/${rel.replace(/^public\//, '')}`)
     ];
     assert.equal(precached.length, expectedHomeShell.length, `Expected ${expectedHomeShell.length} home shell precache entries, got ${precached.length}: ${precached.join(', ')}`);
     for (const asset of expectedHomeShell) {
@@ -1786,22 +1781,22 @@ async function run() {
       '/fonts.html',
       '/sobre',
       '/sobre.html',
-      ...fl.OBSERVATORI_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
-      `/${fl.OBSERVATORI_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
-      `/${fl.OPERATORS_FILE.replace(/^public\//, '')}?v=${swVer}`,
-      ...fl.PLANNER_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
-      `/${fl.PLANNER_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
-      `/${fl.SOURCES_FILE.replace(/^public\//, '')}?v=${swVer}`,
-      `/${fl.ABOUT_FILE.replace(/^public\//, '')}?v=${swVer}`,
-      `/css/plan.css?v=${swVer}`,
-      `/css/dades.css?v=${swVer}`,
-      `/js/i18n/dades/ca.js?v=${swVer}`,
-      `/js/i18n/plan/ca.js?v=${swVer}`,
-      `/js/i18n/static/ca.js?v=${swVer}`,
-      `/js/i18n/common/es.js?v=${swVer}`,
-      `/js/i18n/main/es.js?v=${swVer}`,
-      `/js/i18n/common/en.js?v=${swVer}`,
-      `/js/i18n/main/en.js?v=${swVer}`
+      ...fl.OBSERVATORI_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}`),
+      `/${fl.OBSERVATORI_BOOT_FILE.replace(/^public\//, '')}`,
+      `/${fl.OPERATORS_FILE.replace(/^public\//, '')}`,
+      ...fl.PLANNER_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}`),
+      `/${fl.PLANNER_BOOT_FILE.replace(/^public\//, '')}`,
+      `/${fl.SOURCES_FILE.replace(/^public\//, '')}`,
+      `/${fl.ABOUT_FILE.replace(/^public\//, '')}`,
+      '/css/plan.css',
+      '/css/dades.css',
+      '/js/i18n/dades/ca.js',
+      '/js/i18n/plan/ca.js',
+      '/js/i18n/static/ca.js',
+      '/js/i18n/common/es.js',
+      '/js/i18n/main/es.js',
+      '/js/i18n/common/en.js',
+      '/js/i18n/main/en.js'
     ];
     for (const forbidden of forbiddenAssets) {
       assert.ok(!precached.includes(forbidden), `STATIC_SHELL_ASSETS must not precache ${forbidden}`);
@@ -1816,13 +1811,13 @@ async function run() {
       return responsePromise ? await responsePromise : null;
     }
 
-    // Online visits to /plan, /dades, /fonts and their versioned assets cache them for offline reload
+    // Online visits to /plan, /dades, /fonts and their local assets cache them for offline reload
     online = true;
     for (const route of ['/plan', '/dades', '/fonts']) {
       const res = await swFetch(route, 'navigate');
       assert.equal(res.status, 200);
     }
-    for (const asset of [`/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`, `/js/screens/planner/planner-core.js?v=${swVer}`, `/js/i18n/common/es.js?v=${swVer}`, `/js/i18n/plan/es.js?v=${swVer}`]) {
+    for (const asset of ['/css/plan.css', '/css/dades.css', '/js/screens/planner/planner-core.js', '/js/i18n/common/es.js', '/js/i18n/plan/es.js']) {
       const res = await swFetch(asset);
       assert.equal(res.status, 200);
     }
@@ -1833,13 +1828,13 @@ async function run() {
       assert.equal(res.status, 200, `Offline reload of ${route} must succeed`);
       assert.equal(await res.text(), expectedBody);
     }
-    for (const asset of [`/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`, `/js/screens/planner/planner-core.js?v=${swVer}`, `/js/i18n/common/es.js?v=${swVer}`, `/js/i18n/plan/es.js?v=${swVer}`]) {
+    for (const asset of ['/css/plan.css', '/css/dades.css', '/js/screens/planner/planner-core.js', '/js/i18n/common/es.js', '/js/i18n/plan/es.js']) {
       const res = await swFetch(asset);
       assert.equal(res.status, 200, `Offline fetch of ${asset} must succeed`);
     }
 
     // Unversioned modular CSS slices are cached online and served offline,
-    // while top-level entrypoints, unversioned JS, mismatched versions, and `..` paths remain rejected.
+    // while mismatched versions and `..` traversal paths remain rejected.
     online = true;
     const modularSlices = ['/css/core/tokens.css', '/css/plan/layout.css'];
     for (const slice of modularSlices) {
@@ -1849,16 +1844,16 @@ async function run() {
       assert.equal(await res.text(), `net:https://arribo.example${slice}`);
     }
 
-    const rejectedUnversioned = [
-      '/css/base.css',
-      '/css/plan.css',
-      '/js/shared/utils.js',
+    const rejectedAssets = [
+      '/css/base.css?v=0.0.0',
+      '/css/plan.css?v=0.0.0',
+      '/js/shared/utils.js?v=0.0.0',
       '/css/core/tokens.css?v=0.0.0',
       '/css/core/../base.css',
       '/css/core/..tokens.css',
       '/css/core/%2e%2e/tokens.css'
     ];
-    for (const bad of rejectedUnversioned) {
+    for (const bad of rejectedAssets) {
       const res = await swFetch(bad);
       assert.equal(res, null, `SW must bypass ${bad}`);
     }

@@ -128,7 +128,7 @@ console.log('🧪 Testing global reduced-motion policy, finite beacons, and moti
 {
   const pages = fl.HTML_PAGE_FILES;
   const swVer = /const VERSION = '([^']+)';/.exec(swSrc)?.[1];
-  assert.ok(swVer, 'sw.js declares VERSION');
+  assert.equal(swVer, 'dev', 'source sw.js declares dev VERSION');
 
   for (const page of pages) {
     const html = read(page);
@@ -145,9 +145,10 @@ console.log('🧪 Testing global reduced-motion policy, finite beacons, and moti
     assert.ok(tag.includes('aria-pressed="false"'), `${page} motion toggle initializes aria-pressed="false"`);
     assert.ok(tag.includes('data-i18n-aria-label="motion.reduceAria"'), `${page} motion toggle has localized aria-label`);
     assert.ok(!tag.includes('style="'), `${page} motion toggle has no inline style attribute`);
-    assert.ok(html.includes(`/css/base.css?v=${swVer}`), `${page} loads base.css?v=${swVer}`);
+    assert.ok(html.includes('href="/css/base.css"'), `${page} loads unversioned /css/base.css`);
+    assert.ok(!/\?v=/.test(html), `${page} contains no hardcoded ?v= query strings`);
   }
-  ok('all five HTML pages include the shared .btn-icon motion toggle and aligned shell asset versions');
+  ok('all five HTML pages include the shared .btn-icon motion toggle and clean unversioned shell links');
 }
 
 // 4. Shared utils persistence, aria-pressed sync, and OS fallback without localStorage.

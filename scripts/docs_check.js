@@ -67,6 +67,14 @@ const STALE_BUILD_CLAIM_PATTERNS = [
   {
     re: /\b(?:html\b[^.\n]{0,30}\bsw\.js|\bsw\.js\b[^.\n]{0,30}\bhtml)\b[^.\n]{0,40}\b(?:served\s+)?unchanged\b/i,
     reason: 'stale unchanged HTML/sw.js claim (minify_public.js rewrites HTML script tags and sw.js)'
+  },
+  {
+    re: /\b61\s+`?\?v=<VERSION>`?\s+CSS\s+`?@import`?\s+rules\b/i,
+    reason: 'stale manual CSS @import version-bump claim (minify_public.js stamps ?v=<hash> at build time)'
+  },
+  {
+    re: /\bfour things move together\b/i,
+    reason: 'stale manual 4-part version-bump claim (minify_public.js stamps ?v=<hash> at build time)'
   }
 ];
 

@@ -366,23 +366,19 @@ console.log('🧪 Testing shared JS coordinate helpers and zero-coordinate prese
   ok('main app modules serializes "0" in data-lat/data-lon and focuses zero-coordinate stops on click');
 }
 
-// 4. Service worker & HTML shell asset versions stay aligned
+// 4. Source service worker uses dev sentinel and HTML shells carry zero hardcoded ?v= stamps
 {
   const sw = read('public/sw.js');
-  const cacheMatch = sw.match(/const CACHE_NAME = 'arribo-mataro-cache-v(\d+)';/);
+  const cacheMatch = sw.match(/const CACHE_NAME = '([^']+)';/);
   const verMatch = sw.match(/const VERSION = '([^']+)';/);
-  assert.ok(cacheMatch, 'public/sw.js defines CACHE_NAME');
-  assert.ok(verMatch, 'public/sw.js defines VERSION');
-  const version = verMatch[1];
+  assert.equal(cacheMatch?.[1], 'arribo-mataro-cache-dev', 'source public/sw.js defines dev CACHE_NAME');
+  assert.equal(verMatch?.[1], 'dev', 'source public/sw.js defines dev VERSION');
   for (const htmlPath of ['public/index.html', 'public/plan.html', 'public/dades.html', 'public/fonts.html', 'public/sobre.html']) {
     const html = read(htmlPath);
-    const refs = [...html.matchAll(/\?v=([0-9.]+)/g)].map(m => m[1]);
-    assert.ok(refs.length > 0, `${htmlPath} has versioned assets`);
-    for (const ref of refs) {
-      assert.equal(ref, version, `${htmlPath} asset version ${ref} matches sw.js VERSION ${version}`);
-    }
+    const refs = [...html.matchAll(/\?v=[^\s"'>]+/g)].map(m => m[0]);
+    assert.deepEqual(refs, [], `${htmlPath} source must have zero hardcoded ?v= stamps`);
   }
-  ok('public/sw.js and all five HTML shells share the same bumped asset version');
+  ok('source public/sw.js uses dev sentinel and all five HTML shells carry zero hardcoded ?v= stamps');
 }
 
 console.log('🎉 ALL ZERO COORDINATE TESTS PASSED!');

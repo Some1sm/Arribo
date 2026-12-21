@@ -175,6 +175,8 @@ async function run() {
 
     const cssFiles = listCssFiles(SOURCE);
     const result = minifyPublicDir(copy);
+    assert.match(result.version, /^[0-9a-f]{12}$/, `emitted build version must be a 12-char lowercase hex hash (got ${result.version})`);
+    assert.notEqual(result.version, 'dev', 'emitted build version must replace dev sentinel');
     const expectedBundleCount = SHARED_CHUNKS.length + PAGES.length;
     assert.equal(result.bundles, expectedBundleCount, 'must emit 2 shared chunks + 5 per-page JS bundles');
     assert.equal(
@@ -272,9 +274,20 @@ async function run() {
         const chunk = expectedChunks[i];
         const m = copyLocal[i].match(new RegExp(`^/js/bundles/${chunk}\\.bundle\\.js\\?v=([^&]+)$`));
         assert.ok(m, `${page}.html chunk #${i} must reference /js/bundles/${chunk}.bundle.js?v=... (got ${copyLocal[i]})`);
+        assert.equal(m[1], result.version, `${page}.html chunk #${i} must carry build hash ${result.version}`);
         versions.add(m[1]);
       }
       assert.equal(versions.size, 1, `${page}.html local chunks must share matching ?v= query parameter`);
+
+      const copyCssLinks = [...copyHtml.matchAll(/<link\b[^>]*rel="stylesheet"[^>]*href="(\/css\/[^"]+)"[^>]*>/gi)]
+        .map((m) => m[1]);
+      assert.ok(copyCssLinks.length > 0, `${page}.html must include at least one local CSS stylesheet link`);
+      for (const href of copyCssLinks) {
+        assert.ok(
+          href.endsWith(`.css?v=${result.version}`),
+          `${page}.html CSS link ${href} must carry ?v=${result.version}`
+        );
+      }
 
       if (copyExternal.length > 0) {
         assert.ok(
@@ -399,7 +412,8 @@ async function run() {
     new vm.Script(swSrc, { filename: 'dist/public/sw.js' });
     const swVer = swSrc.match(/const VERSION = '([^']+)';/)?.[1];
     const swCacheName = swSrc.match(/const CACHE_NAME = '([^']+)';/)?.[1];
-    assert.ok(swVer && swCacheName, 'generated sw.js must preserve VERSION and CACHE_NAME');
+    assert.equal(swVer, result.version, `generated sw.js VERSION (${swVer}) must equal build hash ${result.version}`);
+    assert.equal(swCacheName, `arribo-mataro-cache-${result.version}`, `generated sw.js CACHE_NAME (${swCacheName}) must match build hash`);
     assert.ok(!swSrc.includes('screens/main/app-core'), 'generated sw.js must not list unbundled individual scripts');
 
     // Extract evaluated STATIC_SHELL_ASSETS and OPTIONAL_SHELL_ASSETS
@@ -475,7 +489,47 @@ async function run() {
       await assert.rejects(() => sw.install(), /network-fail/, `SW install must fail atomically if ${criticalChunk}.bundle.js fails`);
     }
 
-    // 7. Safeguard: refusing to overwrite source public/
+    // 7. Determinism: identical inputs emit the exact same hash across HTML, VERSION, and CACHE_NAME
+    {
+      const copy2 = path.join(scratch, 'public-determinism');
+      fs.cpSync(SOURCE, copy2, { recursive: true });
+      const result2 = minifyPublicDir(copy2);
+      assert.equal(result2.version, result.version, 'identical inputs must emit deterministic asset hash');
+      const sw2 = fs.readFileSync(path.join(copy2, 'sw.js'), 'utf8');
+      assert.equal(sw2.match(/const VERSION = '([^']+)';/)?.[1], result.version);
+      assert.equal(sw2.match(/const CACHE_NAME = '([^']+)';/)?.[1], `arribo-mataro-cache-${result.version}`);
+      assert.equal(
+        fs.readFileSync(path.join(copy2, 'index.html'), 'utf8'),
+        fs.readFileSync(path.join(copy, 'index.html'), 'utf8'),
+        'built index.html must be byte-identical across repeated builds'
+      );
+    }
+
+    // 8. Hash sensitivity: editing any CSS slice, JS module, or preserved locale changes the hash and CACHE_NAME
+    const sensitivityCases = [
+      { label: 'CSS slice', rel: 'css/core/tokens.css', append: '\n/* hash-bust-test */ .hash-test-only { opacity: 0.99; }\n' },
+      { label: 'JS module', rel: 'js/shared/utils.js', append: '\nglobalThis.__hashBustTest = 1;\n' },
+      { label: 'preserved locale', rel: 'js/i18n/common/es.js', append: '\nglobalThis.__hashBustLocale = 1;\n' }
+    ];
+    for (const tc of sensitivityCases) {
+      const mutCopy = path.join(scratch, `public-mut-${tc.label.replace(/\s+/g, '-')}`);
+      fs.cpSync(SOURCE, mutCopy, { recursive: true });
+      fs.appendFileSync(path.join(mutCopy, ...tc.rel.split('/')), tc.append);
+      const mutRes = minifyPublicDir(mutCopy);
+      assert.notEqual(
+        mutRes.version,
+        result.version,
+        `modifying ${tc.label} (${tc.rel}) must change the emitted asset hash`
+      );
+      const mutSw = fs.readFileSync(path.join(mutCopy, 'sw.js'), 'utf8');
+      assert.equal(
+        mutSw.match(/const CACHE_NAME = '([^']+)';/)?.[1],
+        `arribo-mataro-cache-${mutRes.version}`,
+        `modifying ${tc.label} must update built sw.js CACHE_NAME`
+      );
+    }
+
+    // 9. Safeguard: refusing to overwrite source public/
     assert.throws(() => minifyPublicDir(SOURCE), /refusing to minify the source public\/ directory/);
 
     console.log(

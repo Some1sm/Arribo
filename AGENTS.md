@@ -339,20 +339,21 @@ backend was removed on 2026-11-13 after the port was verified against it).
 - Preserve unbuffered SSE (200 streams, 8 per client address; a refused browser
   polls) and close its clients/timers on shutdown. Dynamic arrivals,
   fleet and planner responses stay out of offline caches.
-- Keep HTML script order/versions aligned with the service-worker shell across all five pages.
-- **Four things move together for any shell asset change** (modular CSS entrypoints
-  `base.css`, `index.css`, `dades.css`, `plan.css` — or slices under
-  `public/css/{core,components,screens,dades,plan}/` — and any `public/js/**/*.js`):
-  the `?v=` query in all five HTML files (`index.html`, `plan.html`, `dades.html`,
-  `fonts.html`, `sobre.html`), the 61 `?v=<VERSION>` CSS `@import` rules across
-  `public/css/base.css`, `public/css/index.css`, `public/css/dades.css`, and
-  `public/css/plan.css`, `VERSION` in [sw.js](public/sw.js), **and** `CACHE_NAME`.
-  Bumping only the HTML `?v=` is not enough — the worker precaches
-  `/css/base.css?v=VERSION` (and validates relative CSS `@import` `?v=` versions),
-  so an unchanged URL keeps serving the stale copy and the fix appears to do nothing
-  in the browser. The `CACHE_NAME` bump is what evicts the old shell on activate;
-  `VERSION` alone does not. When a CSS/JS change mysteriously has no effect locally,
-  check for a precached shell before re-debugging.
+- Keep HTML script order aligned with the service-worker shell across all five pages.
+- **Asset cache-busting is stamped at build time** by [scripts/minify_public.js](scripts/minify_public.js):
+  source HTML (`public/*.html`) and root CSS `@import` entrypoints
+  (`public/css/base.css`, `public/css/index.css`, `public/css/dades.css`,
+  `public/css/plan.css`) carry zero hardcoded `?v=` query strings, and source
+  [sw.js](public/sw.js) uses the dev sentinel `VERSION = 'dev'` /
+  `CACHE_NAME = 'arribo-mataro-cache-dev'` with network-first handling for local
+  shell assets so local development reloads never serve stale cached copies.
+  During production builds, `scripts/minify_public.js` computes a deterministic
+  SHA-256 short hash over the minified CSS, JS bundles, preserved locales, and
+  HTML shells, stamps `?v=<hash>` onto every local `/css/*.css` link and
+  `/js/bundles/*.bundle.js` script tag, and rewrites `VERSION`, `CACHE_NAME`,
+  `STATIC_SHELL_ASSETS`, and `OPTIONAL_SHELL_ASSETS` in built `sw.js` with that
+  same hash so browsers and PWAs fetch fresh assets and evict old caches on
+  activate.
 - **Observatori rates are per stop visit (one bus, one stop), use the shared punctuality bands (`anomalies.go`), and report early running separately. Raw sample counts are only ever labelled as samples.** Consolidated stop visits (`stop_visits`) eliminate dwell/congestion sampling bias. The platform punctuality contract is: early (< -1 min), on-time (-1..+3 min), late (> 3 min), severe late (>= 5 min). Delays <= -15 min are sentinels, not genuine time-travel.
 - The planner is a full-bleed app shell: `body.planner-page-body .header-container`
   spans the viewport while the map and Observatori pages keep a centred
