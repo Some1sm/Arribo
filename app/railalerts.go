@@ -10,6 +10,7 @@ package main
 
 import (
 	"context"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -277,11 +278,34 @@ func railAlertsJSON(agencyID, line string, lineStops map[string]bool, now time.T
 	return out
 }
 
+// disruptionSeverity normalizes a GTFS-RT effect enum (and fallback text) into
+// the two-tier severity contract ("warning" | "info") shared with Mataró Bus.
+func disruptionSeverity(effect, title, desc string) string {
+	switch strings.ToUpper(strings.TrimSpace(effect)) {
+	case "NO_SERVICE", "REDUCED_SERVICE", "SIGNIFICANT_DELAYS", "DETOUR", "MODIFIED_SERVICE", "STOP_MOVED", "ACCESSIBILITY_ISSUE":
+		return "warning"
+	case "NO_EFFECT", "ADDITIONAL_SERVICE":
+		return "info"
+	}
+	if reTestI(reIsWarning, title+" "+desc) || reTestI(reRailWarnText, title+" "+desc) {
+		return "warning"
+	}
+	return "info"
+}
+
+var reRailWarnText = regexp.MustCompile(`(?i)retard|retras|incid[eè]nci|interromp|supress|suprim|avaria|aver[ií]a|demora|restricci|servei\s+parcial|servicio\s+parcial`)
+
 // disruptionAlerts formats active Catalonia-wide GTFS-RT, Moventis, and Sagalés
 // alerts into the disruption card shape expected by /api/disruptions so the
 // "Avisos de servei" modal is populated across all operators, not only Mataró.
 func disruptionAlerts(now time.Time) []any {
-	raw := railAlertsJSON("", "", nil, now)
+	return disruptionAlertsFor("", "", now)
+}
+
+// disruptionAlertsFor formats active Catalonia-wide GTFS-RT, Moventis, and
+// Sagalés alerts optionally scoped to an agencyID and/or line code.
+func disruptionAlertsFor(agencyID, line string, now time.Time) []any {
+	raw := railAlertsJSON(agencyID, line, nil, now)
 	if len(raw) == 0 {
 		return nil
 	}
@@ -298,7 +322,7 @@ func disruptionAlerts(now time.Time) []any {
 		if !ok || o == nil {
 			continue
 		}
-		agencyID := strings.TrimSpace(o.Str("agencyId"))
+		cardAgencyID := strings.TrimSpace(o.Str("agencyId"))
 		header := ""
 		if s, ok := o.Get("header").(string); ok {
 			header = strings.TrimSpace(s)
@@ -361,24 +385,27 @@ func disruptionAlerts(now time.Time) []any {
 			}
 		}
 
-		dedupKey := agencyID + "|" + title + "|" + body + "|" + affectedLines
+		dedupKey := cardAgencyID + "|" + title + "|" + body + "|" + strings.Join(lineStrs, ",")
 		if seen[dedupKey] {
 			continue
 		}
 		seen[dedupKey] = true
 
-		agencyLabel := opNames[agencyID]
+		agencyLabel := opNames[cardAgencyID]
 		if agencyLabel == "" {
-			agencyLabel = agencyID
+			agencyLabel = cardAgencyID
 		}
+		severity := disruptionSeverity(o.Str("effect"), title, body)
 		out = append(out, O(
 			"id", o.Str("id"),
-			"agencyId", agencyID,
+			"agencyId", cardAgencyID,
 			"title", title,
 			"description", body,
+			"linesAffected", stringsToAny(lineStrs),
 			"affectedLines", affectedLines,
 			"affectedCities", agencyLabel,
 			"affectedStops", affectedStops,
+			"severity", severity,
 			"url", o.Get("url"),
 			"active", true,
 		))
@@ -393,4 +420,118 @@ func (s *Server) hRailAlerts(q *xreq, res *xres) error {
 	alerts := railAlertsJSON(jsTrim(agency), jsTrim(line), nil, time.Now())
 	res.json(O("success", true, "count", float64(len(alerts)), "alerts", alerts))
 	return nil
+}
+
+func normalizeDisruptionCard(item any, defaultAgencyID string) any {
+	o, ok := item.(*Obj)
+	if !ok || o == nil {
+		return item
+	}
+	needsAgency := strings.TrimSpace(o.Str("agencyId")) == "" && defaultAgencyID != ""
+	needsLines := o.Get("linesAffected") == nil
+	sev := strings.ToLower(strings.TrimSpace(o.Str("severity")))
+	needsSev := sev != "warning" && sev != "info"
+	if !needsAgency && !needsLines && !needsSev {
+		return o
+	}
+	c := o.Clone()
+	if needsAgency {
+		c.Set("agencyId", defaultAgencyID)
+	}
+	if needsLines {
+		c.Set("linesAffected", []any{})
+	}
+	if needsSev {
+		c.Set("severity", disruptionSeverity("", c.Str("title"), c.Str("description")))
+	}
+	return c
+}
+
+func isMataroLineCode(raw string) bool {
+	s := strings.ToUpper(strings.TrimSpace(raw))
+	s = strings.TrimPrefix(s, "L")
+	return len(s) == 1 && s[0] >= '1' && s[0] <= '8'
+}
+
+// getLineNotices returns all active Mataró notices (warning and info) that
+// explicitly affect lineID, sorted with warnings before info notices.
+func (t *MataroTracker) getLineNotices(lineID any) []any {
+	all := t.getDisruptionsCtx(t.w.context(), nil)
+	cleanID := t.normalizeLineId(lineID)
+	if cleanID == "" {
+		return all
+	}
+	warnings := []any{}
+	infos := []any{}
+	for _, x := range all {
+		a, ok := x.(*Obj)
+		if !ok || a == nil {
+			continue
+		}
+		la, ok := a.Get("linesAffected").([]any)
+		if !ok {
+			continue
+		}
+		matched := false
+		for _, l := range la {
+			if s, ok := l.(string); ok && s == cleanID {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		if a.Get("severity") == "warning" {
+			warnings = append(warnings, a)
+		} else {
+			infos = append(infos, a)
+		}
+	}
+	return append(warnings, infos...)
+}
+
+func (s *Server) queryDisruptions(q *xreq) []any {
+	agency := strings.ToLower(jsTrim(qvStr(q, "agency")))
+	rawLine := jsTrim(qvStr(q, "line"))
+	if idx := strings.IndexByte(rawLine, ':'); idx > 0 {
+		prefix := strings.ToLower(strings.TrimSpace(rawLine[:idx]))
+		suffix := strings.TrimSpace(rawLine[idx+1:])
+		if agency == "" {
+			agency = prefix
+		}
+		rawLine = suffix
+	}
+	if agency == "rodalies" || agency == "renfe" {
+		agency = "renfe_rodalies"
+	}
+
+	now := time.Now()
+	d := []any{}
+	includeMataro := agency == "" && (rawLine == "" || isMataroLineCode(rawLine)) || agency == "mataro"
+	if includeMataro {
+		var lineArg any
+		cleanLine := ""
+		if rawLine != "" {
+			cleanLine = s.w.tracker.normalizeLineId(rawLine)
+			lineArg = cleanLine
+		}
+		if m := s.w.tracker.getDisruptions(lineArg); len(m) > 0 {
+			for _, item := range m {
+				d = append(d, normalizeDisruptionCard(item, "mataro"))
+			}
+		}
+		for _, item := range calendarNotices(cleanLine, nowMs()) {
+			d = append(d, normalizeDisruptionCard(item, "mataro"))
+		}
+	}
+
+	if agency == "" && rawLine == "" {
+		d = append(d, disruptionAlertsFor("", "", now)...)
+	} else if agency != "" && agency != "mataro" {
+		d = append(d, disruptionAlertsFor(agency, rawLine, now)...)
+	} else if agency == "" && rawLine != "" && !isMataroLineCode(rawLine) {
+		d = append(d, disruptionAlertsFor("", rawLine, now)...)
+	}
+	return d
 }

@@ -1682,6 +1682,109 @@ function testProximityAlarmAndAudioLifecycle() {
   assert.equal(h.consoleWarns.length, 1);
 }
 
+async function testContextAwareDisruptionsScopeTabsAndBadge() {
+  const h = createAppHarness();
+  const backdrop = h.ensureEl('disruptions-modal-backdrop');
+  const container = h.ensureEl('disruptions-list-container');
+  h.ensureEl('disruptions-search-input', { tagName: 'INPUT' });
+  const tablist = h.ensureEl('disruptions-scope-tabs', { attrs: { role: 'tablist' } });
+  const tabCurrent = h.ensureEl('disruptions-tab-current', { tagName: 'BUTTON', classes: ['disruptions-scope-tab'], attrs: { role: 'tab', 'data-scope': 'current' } });
+  const tabFavs = h.ensureEl('disruptions-tab-favorites', { tagName: 'BUTTON', classes: ['disruptions-scope-tab'], attrs: { role: 'tab', 'data-scope': 'favorites' } });
+  const tabAll = h.ensureEl('disruptions-tab-all', { tagName: 'BUTTON', classes: ['disruptions-scope-tab'], attrs: { role: 'tab', 'data-scope': 'all' } });
+  for (const b of [tabCurrent, tabFavs, tabAll]) {
+    b.closest = (sel) => (sel === '.disruptions-scope-tab' ? b : null);
+    tablist.appendChild(b);
+  }
+  tablist.setSubElementList('.disruptions-scope-tab', [tabCurrent, tabFavs, tabAll]);
+
+  const openBtn = h.ensureEl('btn-open-incidents', { tagName: 'BUTTON' });
+  const chipCount = h.ensureEl('incidents-count-text');
+  const banner = h.ensureEl('route-disruption-banner');
+  const titleEl = h.ensureEl('disruption-banner-title');
+  const descEl = h.ensureEl('disruption-banner-desc');
+  const bannerBtn = h.ensureEl('btn-view-disruption-details', { tagName: 'BUTTON' });
+
+  const sampleDisruptions = [
+    { id: 'm1', agencyId: 'mataro', title: 'Tall Mataró L1', description: 'Desviament L1', linesAffected: ['1'], affectedLines: 'L1', affectedCities: 'Mataró Bus', severity: 'warning', active: true },
+    { id: 'm1-info', agencyId: 'mataro', title: 'Avís informatiu L1', description: 'Reforç horari', linesAffected: ['1'], affectedLines: 'L1', affectedCities: 'Mataró Bus', severity: 'info', active: true },
+    { id: 'metro1', agencyId: 'tmb_metro', title: 'Incidència Metro L1', description: 'Retards TMB L1', linesAffected: ['L1'], affectedLines: 'L1', affectedCities: 'TMB Metro', severity: 'warning', active: true },
+    { id: 'fgc6', agencyId: 'fgc', title: 'Obres FGC L6', description: 'Circulació parcial FGC L6', linesAffected: ['L6'], affectedLines: 'L6', affectedCities: 'FGC', severity: 'warning', active: true }
+  ];
+
+  // 1. Header badge populates on initial refresh, caches within TTL, and preserves count across language switches
+  const app = h.createApp({
+    activeLineId: null,
+    favoriteLines: [{ id: 'fgc:L6', code: 'L6', agencyId: 'fgc' }]
+  });
+  app._bindDisruptionsScopeTabs();
+  const pBadge = app.refreshIncidentsBadge();
+  assert.equal(h.pendingFetches.length, 1);
+  h.pendingFetches[0].resolveJson({ disruptions: sampleDisruptions });
+  await pBadge;
+  assert.equal(chipCount.textContent, 'banner.noticesCount(n=4)');
+  assert.equal(openBtn.classList.contains('has-alerts'), true);
+
+  // Cached reuse does not trigger a second fetch
+  await app.refreshIncidentsBadge();
+  assert.equal(h.pendingFetches.length, 1, 'refreshIncidentsBadge should reuse fresh cache');
+
+  // Language switch preserves active alert count
+  app.updateHeaderIncidentsBadge();
+  assert.equal(chipCount.textContent, 'banner.noticesCount(n=4)');
+
+  // 2. Opening from landing with active favorite alerts defaults to My favorites without cross-operator collisions
+  const pLanding = app.openDisruptionsModal('', { lineId: null });
+  h.pendingFetches[1].resolveJson({ disruptions: sampleDisruptions });
+  await pLanding;
+  assert.equal(backdrop.classList.contains('active'), true);
+  assert.equal(tabCurrent.hidden, true);
+  assert.equal(tabFavs.getAttribute('aria-selected'), 'true');
+  assert.equal(tabAll.getAttribute('aria-selected'), 'false');
+  assert.ok(container.innerHTML.includes('Obres FGC L6'));
+  assert.ok(!container.innerHTML.includes('Tall Mataró L1'));
+  assert.ok(!container.innerHTML.includes('Incidència Metro L1'));
+
+  // Keyboard navigation on scope tablist (ArrowRight -> All)
+  tablist.dispatchEvent({ type: 'keydown', key: 'ArrowRight', target: tabFavs });
+  assert.equal(tabAll.getAttribute('aria-selected'), 'true');
+  assert.equal(tabAll.focused, true);
+  assert.ok(container.innerHTML.includes('Tall Mataró L1'));
+  assert.ok(container.innerHTML.includes('Incidència Metro L1'));
+
+  // 3. Opening from active bus line selects Current line and excludes TMB Metro L1 collision
+  app.activeLineId = '1';
+  const pActive = app.openDisruptionsModal('', { lineId: '1' });
+  h.pendingFetches[2].resolveJson({ disruptions: sampleDisruptions });
+  await pActive;
+  assert.equal(tabCurrent.hidden, false);
+  assert.equal(tabCurrent.getAttribute('aria-selected'), 'true');
+  assert.ok(container.innerHTML.includes('Tall Mataró L1'));
+  assert.ok(container.innerHTML.includes('Avís informatiu L1'));
+  assert.ok(!container.innerHTML.includes('Incidència Metro L1'), 'Mataró L1 must not collide with TMB Metro L1');
+
+  // 4. Multi-alert bus banner includes info notices sorted behind warning, indicates total count, and opens scoped to active line
+  app.renderDisruptionsBanner({
+    id: '1',
+    disruptions: [
+      { title: 'Avís informatiu L1', description: 'Reforç', severity: 'info', linesAffected: ['1'] },
+      { title: 'Tall Mataró L1', description: 'Desviament', severity: 'warning', linesAffected: ['1'] }
+    ]
+  });
+  assert.equal(banner.style.display, 'flex');
+  assert.equal(titleEl.textContent, 'banner.alert(title=Tall Mataró L1)', 'warning must sort ahead of info');
+  assert.equal(descEl.textContent, 'Desviament');
+  assert.equal(bannerBtn.textContent, 'railAlert.showAll(n=2)');
+
+  // Clicking banner button opens modal scoped to current line
+  bannerBtn.onclick({ preventDefault() {} });
+  assert.equal(h.pendingFetches.length, 4);
+  h.pendingFetches[3].resolveJson({ disruptions: sampleDisruptions });
+  await h.flushMicrotasks();
+  assert.equal(tabCurrent.getAttribute('aria-selected'), 'true');
+  assert.ok(container.innerHTML.includes('Tall Mataró L1'));
+  assert.ok(!container.innerHTML.includes('Incidència Metro L1'));
+}
+
 (async () => {
   testIsDisruptionActiveTimeWindows();
   await testOpenDisruptionsModalAndRenderList();
@@ -1697,7 +1800,8 @@ function testProximityAlarmAndAudioLifecycle() {
   testLinePicker();
   await testFleetPollingAndActiveBusesCount();
   testProximityAlarmAndAudioLifecycle();
-  console.log('PASS app_alerts_eta_alarms_test.js (14 tests)');
+  await testContextAwareDisruptionsScopeTabsAndBadge();
+  console.log('PASS app_alerts_eta_alarms_test.js (15 tests)');
 })().catch(err => {
   console.error(err);
   process.exitCode = 1;

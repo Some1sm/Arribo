@@ -74,6 +74,7 @@ const MAIN_APP_CORE_FILES = [
   'public/js/screens/main/landing-search.js',
   'public/js/screens/main/line-status.js',
   'public/js/screens/main/line-alerts.js',
+  'public/js/screens/main/disruptions-modal.js',
   'public/js/screens/main/departures.js',
   'public/js/screens/main/telemetry-timeline.js',
   'public/js/screens/main/stops-browser.js',

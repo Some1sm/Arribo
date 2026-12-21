@@ -2469,19 +2469,7 @@ func (s *Server) hTraffic(q *xreq, res *xres) error {
 
 func (s *Server) hDisruptions(q *xreq, res *xres) error {
 	err := tryJS(func() {
-		d := s.w.tracker.getDisruptions(or(qv(q, "line"), nil))
-		if d == nil {
-			d = []any{}
-		}
-		// Dated diversions (mataroevents.go), for the same line filter.
-		line := ""
-		if lv := qv(q, "line"); truthy(lv) {
-			line = s.w.tracker.normalizeLineId(lv)
-		}
-		d = append(d, calendarNotices(line, nowMs())...)
-		if line == "" {
-			d = append(d, disruptionAlerts(time.Now())...)
-		}
+		d := s.queryDisruptions(q)
 		res.json(O("success", true, "count", float64(len(d)), "disruptions", d))
 	})
 	if err != nil {

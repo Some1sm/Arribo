@@ -206,3 +206,76 @@
   border-radius: 4px;
 }
 
+.disruptions-scope-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: 0.75rem;
+}
+
+.disruptions-scope-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: var(--target-size-min);
+  padding: 0.35rem 0.8rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.disruptions-scope-tab[hidden] {
+  display: none;
+}
+
+.disruptions-scope-tab:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.disruptions-scope-tab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.disruptions-scope-tab.active {
+  background: var(--action);
+  color: var(--on-action);
+  border-color: var(--action);
+}
+
+.disruptions-scope-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.3rem;
+  padding: 0.05rem 0.35rem;
+  border-radius: var(--radius-full);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.72rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.disruptions-scope-tab.active .disruptions-scope-count {
+  background: var(--bg-main);
+  color: var(--text-primary);
+}
+
+.incidents-btn.has-alerts {
+  border-color: var(--alert-border);
+  background: var(--alert-surface);
+  color: var(--alert-fg);
+}
+
+.disruption-item-card.is-info .disruption-body-text {
+  border-left-color: var(--brand);
+}
+

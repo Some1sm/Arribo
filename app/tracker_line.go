@@ -491,7 +491,7 @@ func (t *MataroTracker) assembleLineDetails(lineID any, direction any, opts *Obj
 		polyline = polylinePairs(setup.selected)
 	}
 
-	disruptions := t.getDisruptions(lID)
+	disruptions := t.getLineNotices(lID)
 	cancelled := t.getCancelledStopsForLine(lID, disruptions, float64(targetMs), nil)
 	// Dated diversions from src/data/mataro_events.json (mataroevents.go):
 	// added after Avanza's notices are read, so their text is never parsed.

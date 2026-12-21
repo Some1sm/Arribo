@@ -520,6 +520,13 @@ func TestDisruptionAlerts(t *testing.T) {
 				if c.Str("affectedLines") != wantLines {
 					t.Errorf("affectedLines = %q, want %q", c.Str("affectedLines"), wantLines)
 				}
+				la := c.Arr("linesAffected")
+				if len(la) != 14 || la[0] != "L1" || la[13] != "L14" {
+					t.Errorf("linesAffected = %v (len=%d), want all 14 untruncated lines", la, len(la))
+				}
+				if c.Str("severity") != "warning" {
+					t.Errorf("severity = %q, want warning", c.Str("severity"))
+				}
 				wantStops := "S1, S2, S3, S4, S5, S6…"
 				if c.Str("affectedStops") != wantStops {
 					t.Errorf("affectedStops = %q, want %q", c.Str("affectedStops"), wantStops)

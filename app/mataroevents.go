@@ -137,6 +137,7 @@ func (e *mataroEvent) notice() *Obj {
 	}
 	return O(
 		"id", "calendar_"+e.ID,
+		"agencyId", "mataro",
 		"title", e.Title,
 		"description", e.Description,
 		"linesAffected", stringsToAny(e.Lines),

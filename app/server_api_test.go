@@ -705,6 +705,40 @@ func TestHTrafficDisruptionsVehiclesTrailStatsAndTermometre(t *testing.T) {
 		t.Errorf("/api/disruptions?line=1 unexpected IDs=%v body=%s", lineIDs, recDisLine.Body.String())
 	}
 
+	// Structured metadata present on every operator card in /api/disruptions
+	for id, card := range allIDs {
+		if card.Str("agencyId") == "" {
+			t.Errorf("/api/disruptions card %q missing agencyId: %s", id, toJSON(card))
+		}
+		if card.Get("linesAffected") == nil {
+			t.Errorf("/api/disruptions card %q missing linesAffected: %s", id, toJSON(card))
+		}
+		if sev := card.Str("severity"); sev != "warning" && sev != "info" {
+			t.Errorf("/api/disruptions card %q invalid severity=%q: %s", id, sev, toJSON(card))
+		}
+	}
+
+	// Operator-aware line filtering: composite agency:line, explicit agency+line, agency-only, and non-Mataró line
+	for _, path := range []string{"/api/disruptions?line=fgc:L6", "/api/disruptions?agency=fgc&line=L6", "/api/disruptions?agency=fgc"} {
+		rec := serveReq(s, http.MethodGet, path, nil)
+		if rec.Code != 200 {
+			t.Fatalf("%s status=%d body=%s", path, rec.Code, rec.Body.String())
+		}
+		obj := decodeObj(t, rec.Body.Bytes())
+		cards := obj.Arr("disruptions")
+		if len(cards) != 1 || cards[0].(*Obj).Str("id") != "fgc-api-1" {
+			t.Errorf("%s expected [fgc-api-1], got %s", path, rec.Body.String())
+		}
+	}
+	recMov := serveReq(s, http.MethodGet, "/api/disruptions?line=C-10", nil)
+	if recMov.Code != 200 {
+		t.Fatalf("/api/disruptions?line=C-10 status=%d body=%s", recMov.Code, recMov.Body.String())
+	}
+	movCards := decodeObj(t, recMov.Body.Bytes()).Arr("disruptions")
+	if len(movCards) != 1 || movCards[0].(*Obj).Str("id") != "mov-api-1" || movCards[0].(*Obj).Str("agencyId") != movAgencyID {
+		t.Errorf("/api/disruptions?line=C-10 expected [mov-api-1], got %s", recMov.Body.String())
+	}
+
 	// hVehicles (unfiltered and filtered by line=1 / line=L2)
 	recVehAll := serveReq(s, http.MethodGet, "/api/vehicles", nil)
 	if recVehAll.Code != 200 || decodeObj(t, recVehAll.Body.Bytes()).Get("count") != 2.0 {

@@ -439,9 +439,9 @@
       e.preventDefault(); 
       this.navigateToLanding(); 
     });
-    document.getElementById('footer-link-incidents')?.addEventListener('click', (e) => { 
-      e.preventDefault(); 
-      this.openDisruptionsModal(''); 
+    document.getElementById('footer-link-incidents')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      this.openDisruptionsModal('', { lineId: this.activeLineId || null });
     });
     document.getElementById('footer-link-journalism')?.addEventListener('click', (e) => { 
       e.preventDefault(); 
@@ -819,8 +819,10 @@
 
     openBtn?.addEventListener('click', (e) => {
       e.preventDefault();
-      this.openDisruptionsModal('');
+      this.openDisruptionsModal('', { lineId: this.activeLineId || null });
     });
+
+    this._bindDisruptionsScopeTabs?.();
 
     closeBtn?.addEventListener('click', () => {
       this._closeModalBackdrop(backdrop);

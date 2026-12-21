@@ -332,6 +332,7 @@ constructor() {
 
       // 5. Start Polling
       this.checkUpstreamStatus();
+      this.refreshIncidentsBadge?.();
       this.startAutoRefresh();
     } catch (err) {
       console.error('Fatal initialization error:', err);

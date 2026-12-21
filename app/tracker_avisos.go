@@ -681,7 +681,7 @@ func buildAvisoNotice(idx int, title, plain, noticeURL string) *Obj {
 		severity = "warning"
 	}
 	return O(
-		"id", "aviso_"+strconv.Itoa(idx+1),
+		"id", "aviso_"+strconv.Itoa(idx+1), "agencyId", "mataro",
 		"title", title,
 		"description", desc,
 		"linesAffected", stringsToAny(lines),
