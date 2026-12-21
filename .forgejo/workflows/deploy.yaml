@@ -76,7 +76,8 @@ jobs:
     container:
       image: golang:1.26-alpine
     env:
-      CGO_ENABLED: "0"
+      CGO_ENABLED: "1" # SQLite is a C library
+      GOFLAGS: -tags=sqlite_stat4 # as in app/build.sh
       GOCACHE: /root/.cache/go-build
       GOMODCACHE: /go/pkg/mod
     steps:
@@ -89,6 +90,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           set -e
+          apk add --no-cache gcc musl-dev >/dev/null
           if [ -d /home/server/containers ]; then
             export GOMODCACHE=/home/server/containers/.ci-cache/arribo/gomod
             export GOCACHE=/home/server/containers/.ci-cache/arribo/gobuild
@@ -100,9 +102,9 @@ jobs:
             echo "gofmt would change:"; echo "$unformatted"; exit 1
           fi
           go vet ./...
-          go test -count=1
+          go test -count=1 ./...
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            go build -trimpath -ldflags="-s -w" -o /tmp/arribo .
+            sh build.sh /tmp/arribo
           fi
 
   go-race:
@@ -114,6 +116,7 @@ jobs:
       image: golang:1.26
     env:
       CGO_ENABLED: "1"
+      GOFLAGS: -tags=sqlite_stat4
       GOCACHE: /root/.cache/go-build
       GOMODCACHE: /go/pkg/mod
     steps:
@@ -130,6 +133,7 @@ jobs:
             mkdir -p "$GOMODCACHE" "$GOCACHE"
           fi
           cd app
+          go test -race -count=1 ./internal/...
           go test -race -c -o /tmp/arribo.test .
           tests=$(/tmp/arribo.test -test.list='^Test' | sort)
           total=$(printf '%s\n' "$tests" | grep -c . || true)

@@ -14,6 +14,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  GOFLAGS: -tags=sqlite_stat4 # as in app/build.sh
+
 jobs:
   go:
     runs-on: ubuntu-latest
@@ -45,13 +48,9 @@ jobs:
         run: go vet ./...
 
       - name: Test
-        env:
-          CGO_ENABLED: "0"
-        run: go test -v -count=1
+        run: go test -v -count=1 ./...
 
       - name: Build
-        env:
-          CGO_ENABLED: "0"
         run: go build -trimpath -ldflags="-s -w" -o /tmp/arribo .
 
   go-race:
@@ -74,7 +73,7 @@ jobs:
       - name: Test with race detector
         env:
           CGO_ENABLED: "1"
-        run: go test -race -v -count=1
+        run: go test -race -v -count=1 ./...
 
   node:
     runs-on: ubuntu-latest

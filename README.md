@@ -2,7 +2,7 @@
 
 Real-time public transit tracking, multimodal journey planning, and punctuality observatory for **Catalonia** — originally built for **Mataró Bus Urbà (L1–L8)** and expanded across regional rail, metro, tram, and metropolitan/interurban bus networks.
 
-Arribo! runs as a single static **Go 1.26** binary serving a vanilla HTML/CSS/JavaScript PWA with Leaflet maps and a pure-Go SQLite history store. The interface is available in **Catalan, Spanish, and English** (`ca`, `es`, `en`).
+Arribo! runs as a single static **Go 1.26** binary serving a vanilla HTML/CSS/JavaScript PWA with Leaflet maps and a SQLite history store (the C library, compiled in). The interface is available in **Catalan, Spanish, and English** (`ca`, `es`, `en`).
 
 See [OPERATIONS.md](OPERATIONS.md) for planner tuning, OpenRouteService configuration, TLS chain maintenance, backups, and feed notes, and [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md) for engineering invariants and deployment workflow.
 
@@ -83,11 +83,11 @@ Browser (vanilla JS/CSS/HTML PWA + Leaflet canvas maps)
    Ingestion worker (worker world — app/worker.go)
    - Mataró SIRI poller, notices & schedule-drift checks
    - Catalonia GTFS-RT, AMB, Moventis, Sagalés, TMB, TRAM, Girona, Reus pollers
-   - Pure-Go SQLite history store (modernc.org/sqlite, WAL)
+   - SQLite history store (the C library through mattn/go-sqlite3, WAL)
    - Cached analytics & multimodal rail/bus planning
 ```
 
-- **Backend:** Single static Go 1.26 binary (`CGO_ENABLED=0`, pure-Go SQLite, no cgo). See [app/README.md](app/README.md).
+- **Backend:** Single static Go 1.26 binary with SQLite's C library linked in ([app/build.sh](app/build.sh); needs `gcc`). See [app/README.md](app/README.md).
 - **Frontend:** Vanilla HTML/CSS/JS with zero build step for local development across 5 HTML shells (`index.html`, `plan.html`, `dades.html`, `fonts.html`, `sobre.html`), modular JS (`public/js/{i18n,shared,features,screens}/`, with `screens/{main,planner,observatori,sources,about}/`), and modular CSS (`public/css/{core,components,screens,dades,plan}/`) exposed via `@import`-only entrypoints (`base.css`, `index.css`, `dades.css`, `plan.css`). During the Docker build, [scripts/lib/css_bundle.js](scripts/lib/css_bundle.js) resolves CSS `@import` graphs and [scripts/minify_public.js](scripts/minify_public.js) emits shared esbuild JS chunks (`js/bundles/common.bundle.js`, `js/bundles/feature-map.bundle.js`) plus slim per-page bundles (`js/bundles/<page>.bundle.js`), preserves and minifies the split on-demand locale files (`public/js/i18n/{common,main,dades,plan,static}/{es,en}.js`), minifies the bundled CSS entrypoints, and rewrites the HTML `<script>` tags plus `public/sw.js` precache arrays.
 - **Container:** Minimal `FROM scratch` image ([Dockerfile](Dockerfile)) running as uid `1000` with read-only rootfs and dropped capabilities.
 - **CI/CD:** GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) and Forgejo Actions ([.forgejo/workflows/deploy.yaml](.forgejo/workflows/deploy.yaml)) run Go (`gofmt`, `go vet`, `go test`, `go test -race`) and Node (`test:syntax`, `eslint`, `npm test`, `docs_check.js`) checks on every push/PR; GitHub Actions also verifies the Docker build, and Forgejo Actions deploys pushes to `main`.
@@ -132,7 +132,7 @@ Custom helper commands included in the shell:
 ### Without Docker (Go 1.26 toolchain)
 
 ```bash
-cd app && CGO_ENABLED=0 go build -o arribo . && cd ..
+cd app && CGO_ENABLED=1 go build -tags sqlite_stat4 -o arribo . && cd ..   # needs gcc
 ARRIBO_ROOT=$PWD app/arribo
 ```
 
@@ -191,8 +191,8 @@ All REST API endpoints are read-only (`GET` / `HEAD`); `/mcp` serves read-only S
 cd app
 gofmt -l .                       # must output nothing
 go vet ./...
-go test -count=1 ./...           # unit & integration tests
-CGO_ENABLED=1 go test -race -count=1 ./...  # race detector
+CGO_ENABLED=1 go test -tags sqlite_stat4 -count=1 ./...           # unit & integration tests
+CGO_ENABLED=1 go test -tags sqlite_stat4 -race -count=1 ./...  # race detector
 ```
 
 ### Frontend, data & docs checks (Node ≥ 22.5)

@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	_ "arribo/internal/sqlitec"
 )
 
 // runGtfsImport handles CLI dispatch for:

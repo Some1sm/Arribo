@@ -61,7 +61,7 @@
               echo "$unformatted"
               exit 1
             fi
-            CGO_ENABLED=0 go vet ./...
+            CGO_ENABLED=1 go vet ./...
           )
 
           echo "All lint checks passed."
@@ -87,7 +87,7 @@
             shift
             exec env CGO_ENABLED=1 go test -race -count=1 "''${@:-./...}"
           fi
-          exec env CGO_ENABLED=0 go test -count=1 "''${@:-./...}"
+          exec env CGO_ENABLED=1 go test -count=1 "''${@:-./...}"
         '';
 
         arriboCheck = pkgs.writeShellScriptBin "arribo-check" ''
@@ -104,7 +104,7 @@
           cd "$root"
 
           echo "Building app/arribo..."
-          (cd app && CGO_ENABLED=0 go build -trimpath -o arribo .)
+          (cd app && CGO_ENABLED=1 go build -trimpath -o arribo .)
 
           echo "Starting Arribo! on http://127.0.0.1:''${PORT:-3000} (ARRIBO_ROOT=$root)"
           exec env ARRIBO_ROOT="$root" TZ="''${TZ:-Europe/Madrid}" ./app/arribo "$@"
@@ -126,6 +126,7 @@
         devShells.default = pkgs.mkShell {
           packages = with pkgs; [
             goPkg
+            gcc
             nodePkg
             pythonPkg
             sqlite
@@ -145,6 +146,7 @@
 
           env = {
             TZ = "Europe/Madrid";
+            GOFLAGS = "-tags=sqlite_stat4";
             GOTOOLCHAIN = "local";
             PYTHONUNBUFFERED = "1";
             PYTHONDONTWRITEBYTECODE = "1";

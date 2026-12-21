@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	_ "modernc.org/sqlite"
+	_ "arribo/internal/sqlitec"
 )
 
 func writeTestZip(t testing.TB, path string, files map[string]string) {

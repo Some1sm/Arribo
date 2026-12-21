@@ -4,7 +4,7 @@ This file provides guidance to AI coding agents (Claude Code, Antigravity/Gemini
 
 ## Project
 
-Arribo! is a real-time transit platform for **Catalonia** — originating from **Mataró Bus Urbà L1–L8** (8 lines, 155 stops) and expanded across regional rail, metro, tram, and metropolitan/interurban bus networks: live map/arrivals, multimodal journey planner, and historical punctuality "Observatori". The server is one static **Go** binary (`app/`, Go 1.26, pure-Go SQLite via modernc.org/sqlite, no cgo); the frontend is vanilla JS/CSS in `public/`, with no build step for development (Docker runs `scripts/minify_public.js` in a Node stage to bundle CSS entrypoints via `scripts/lib/css_bundle.js`, emit shared esbuild JS chunks `js/bundles/common.bundle.js` and `js/bundles/feature-map.bundle.js` plus slim per-page bundles `js/bundles/<page>.bundle.js`, preserve split on-demand locale files, and rewrite HTML `<script>` tags plus `public/sw.js`). Node is only used for that build step, the 86 browser/data test suites, and maintenance scripts.
+Arribo! is a real-time transit platform for **Catalonia** — originating from **Mataró Bus Urbà L1–L8** (8 lines, 155 stops) and expanded across regional rail, metro, tram, and metropolitan/interurban bus networks: live map/arrivals, multimodal journey planner, and historical punctuality "Observatori". The server is one static **Go** binary (`app/`, Go 1.26, SQLite's C library via mattn/go-sqlite3, linked statically by `app/build.sh`); the frontend is vanilla JS/CSS in `public/`, with no build step for development (Docker runs `scripts/minify_public.js` in a Node stage to bundle CSS entrypoints via `scripts/lib/css_bundle.js`, emit shared esbuild JS chunks `js/bundles/common.bundle.js` and `js/bundles/feature-map.bundle.js` plus slim per-page bundles `js/bundles/<page>.bundle.js`, preserve split on-demand locale files, and rewrite HTML `<script>` tags plus `public/sw.js`). Node is only used for that build step, the 86 browser/data test suites, and maintenance scripts.
 
 The Go server was ported from a Node/Express backend (removed 2026-11-13) and kept its HTTP contract byte for byte: JSON key order, number formatting, headers and error texts. [app/README.md](app/README.md) explains how (the `Obj` ordered object, the `World` lock standing in for the event loop) and lists transport-level differences.
 
@@ -22,7 +22,7 @@ The Go server was ported from a Node/Express backend (removed 2026-11-13) and ke
 There is no Go toolchain on the Windows machine; build and vet in a container (on the VPS, under `/var/tmp`):
 
 ```bash
-docker run --rm -v "$PWD/app":/src -w /src -e CGO_ENABLED=0 golang:1.26-alpine sh -c 'go vet ./... && go build -trimpath -ldflags="-s -w" -o arribo .'
+docker run --rm -v "$PWD/app":/src -w /src golang:1.26-alpine sh -c 'apk add --no-cache gcc musl-dev && go vet -tags sqlite_stat4 ./... && sh build.sh arribo'
 docker compose up -d --build      # full stack (requires CLOUDFLARE_TUNNEL_TOKEN in .env; cloudflared waits for arribo service_healthy, ./data mounted)
 CLOUDFLARE_TUNNEL_TOKEN=local docker compose up -d --build arribo   # app only when no tunnel token is configured
 ```
@@ -152,8 +152,8 @@ The binary does **not** load `.env` — set real environment variables (or Compo
 Validate before reporting done — a run is not finished while a check is red:
 
 ```bash
-# Go (in app/: golang:1.26-alpine for CGO_ENABLED=0; golang:1.26 for -race):
-#   gofmt -l . must print nothing; go vet ./...; CGO_ENABLED=0 go test -count=1 ./...; CGO_ENABLED=1 go test -race -count=1 ./...; go build
+# Go (in app/: golang:1.26-alpine with `apk add gcc musl-dev`; golang:1.26 for -race; GOFLAGS=-tags=sqlite_stat4 in both):
+#   gofmt -l . must print nothing; go vet ./...; CGO_ENABLED=1 go test -count=1 ./...; CGO_ENABLED=1 go test -race -count=1 ./...; go build
 npm run test:syntax && npm run lint && npm test && node scripts/docs_check.js
 ```
 

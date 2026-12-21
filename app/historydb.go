@@ -26,7 +26,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	sqlite "modernc.org/sqlite"
+	"arribo/internal/sqlitec"
 )
 
 const (
@@ -444,32 +444,13 @@ func isTelemetryAnomalyAny(ts, delay, stopName, lineCode any) bool {
 
 func registerSQLFunctions() {
 	sqlFuncsOnce.Do(func() {
-		must := func(err error) {
-			if err != nil {
-				panic(err)
+		one := func(f func(any) (string, error)) sqlitec.Function {
+			return func(args []driver.Value) (driver.Value, error) {
+				return f(sqlArgToJS(args[0]))
 			}
 		}
-		must(sqlite.RegisterDeterministicScalarFunction("madrid_hour", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
-			if !argTruthy(args[0]) {
-				return "00", nil
-			}
-			ms, ok := jsDateMs(argNum(args[0]))
-			if !ok {
-				return nil, errInvalidTime
-			}
-			return pad2(madridTime(ms).Hour()), nil
-		}))
-		must(sqlite.RegisterDeterministicScalarFunction("madrid_datetime", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
-			if !argTruthy(args[0]) {
-				return "", nil
-			}
-			ms, ok := jsDateMs(argNum(args[0]))
-			if !ok {
-				return nil, errInvalidTime
-			}
-			return madridTime(ms).Format("2006-01-02 15:04:05"), nil
-		}))
-		must(sqlite.RegisterDeterministicScalarFunction("is_telemetry_anomaly", 4, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		sqlitec.RegisterLocalTime("madrid_hour", "madrid_datetime", madrid, one(madridHourAny), one(madridDatetimeAny))
+		sqlitec.RegisterFunction("is_telemetry_anomaly", 4, func(args []driver.Value) (driver.Value, error) {
 			if !argTruthy(args[0]) {
 				return 0.0, nil
 			}
@@ -483,7 +464,7 @@ func registerSQLFunctions() {
 				return 1.0, nil
 			}
 			return 0.0, nil
-		}))
+		})
 	})
 }
 

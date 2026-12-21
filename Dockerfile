@@ -10,15 +10,16 @@ COPY scripts/lib/css_bundle.js ./scripts/lib/css_bundle.js
 COPY public ./dist/public
 RUN node scripts/minify_public.js dist/public
 
-# Stage 2: the server, one static binary (app/; pure Go SQLite, no cgo).
+# Stage 2: the server, one static binary (app/; SQLite is compiled in from C, hence gcc).
 FROM golang:1.26-alpine AS build
+RUN apk add --no-cache gcc musl-dev
 WORKDIR /src
 COPY app/go.mod app/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY app/ ./
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/arribo . \
+    sh build.sh /out/arribo \
  && mkdir -p /rootfs/tmp && chmod 1777 /rootfs/tmp
 
 # Stage 3: runtime. No shell, no package manager: the binary, the CA bundle

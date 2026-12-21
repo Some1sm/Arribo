@@ -15,7 +15,7 @@ names the module it came from), for reading the git history before the removal.
 | `server.js` (Express app, routes, SSE) | `server.go`, `server_probes.go` (lock-free probe snapshots), `express.go` (Express / send / compression behaviour), `qs.go` (query parser) |
 | `src/core/WorkerBridge.js`, `src/worker.js` (forked process) | `bridge.go`, `worker.go`, `worker_shutdown.go` (bounded worker persistence shutdown): the worker is a second *world* in the same process |
 | `src/mataroTracker.js`, `mataroSiriClient.js`, `flightRecorder.js` | `tracker*.go`, `siri.go`, `flightrecorder.go` |
-| `src/historyDb.js` | `historydb*.go` (modernc.org/sqlite, no cgo) |
+| `src/historyDb.js` | `historydb*.go` , `internal/sqlitec/` (the driver: SQLite's C library via mattn/go-sqlite3, rows fetched in batches) |
 | schedules, calendar, geo, planner | `schedules.go`, `schedlogic.go`, `calendar.go`, `geo.go`, `planner.go`, `walkgeo.go` |
 
 Each Node process is a `World` with one lock that stands for the event loop:
@@ -64,7 +64,7 @@ Modules added after the Mataró port (all in `app/`):
 There is no Go toolchain on the Windows machine; build in a container:
 
 ```bash
-docker run --rm -v "$PWD/app":/src -w /src -e CGO_ENABLED=0 golang:1.26-alpine go build -trimpath -ldflags="-s -w" -o arribo .
+docker run --rm -v "$PWD/app":/src -w /src golang:1.26-alpine sh -c 'apk add --no-cache gcc musl-dev && sh build.sh arribo'
 ```
 
 The `Dockerfile` builds the image: its `assets` stage runs

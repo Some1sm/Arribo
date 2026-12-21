@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func ensureIncidentTestSchedules(tb testing.TB) {
@@ -2508,7 +2509,14 @@ func TestDelayDataQualityAccumulatorEdgeCases(t *testing.T) {
 		ensureIncidentTestSchedules(t)
 
 		now := float64(nowMs())
-		base := now - 20*60*1000
+		// The last midday that has passed: L1 has to be in service, whatever
+		// the time of day the tests run at.
+		noon := madridTime(int64(now))
+		noon = time.Date(noon.Year(), noon.Month(), noon.Day(), 12, 0, 0, 0, madrid)
+		if float64(noon.UnixMilli())+2*min > now {
+			noon = noon.AddDate(0, 0, -1)
+		}
+		base := float64(noon.UnixMilli())
 		// Normal commercial delay row with full provenance.
 		if _, err := h.run(
 			`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed, scheduled_time, actual_time)
@@ -2526,7 +2534,7 @@ func TestDelayDataQualityAccumulatorEdgeCases(t *testing.T) {
 			t.Fatalf("insert anomaly row: %v", err)
 		}
 
-		res := h.getDelayIncidents(O("lineCode", "L1", "hours", 1.0, "limit", 20.0, "minDelay", 5.0))
+		res := h.getDelayIncidents(O("lineCode", "L1", "hours", 30.0, "limit", 20.0, "minDelay", 5.0))
 		sum := asObj(res.Get("summary"))
 		dq := asObj(sum.Get("dataQuality"))
 		// The depot anomaly row is excluded from totalRecordedIncidents...

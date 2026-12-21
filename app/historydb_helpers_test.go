@@ -382,10 +382,11 @@ func TestEachOnInternCap(t *testing.T) {
 	}
 	defer r.close()
 
-	// Emit eachOnInternMaxEntries + 10 distinct short strings, then repeat
+	// Emit 3 * eachOnInternMaxEntries distinct short strings, then repeat
 	// one string from below the cap (index 0) and one from above the cap
-	// (index eachOnInternMaxEntries + 5).
-	totalDistinct := eachOnInternMaxEntries + 10
+	// (index eachOnInternMaxEntries + 5). The thousands of other strings in
+	// between also push both out of the driver's small table of recent strings.
+	totalDistinct := 3 * eachOnInternMaxEntries
 	q := `
 		WITH RECURSIVE cnt(x) AS (
 			SELECT 0

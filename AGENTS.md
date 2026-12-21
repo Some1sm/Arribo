@@ -607,10 +607,10 @@ Inside the Nix dev shell ([flake.nix](flake.nix) / [.envrc](.envrc) via `nix-dir
 `.github/workflows/ci.yml` and `.forgejo/workflows/deploy.yaml`):
 
 ```bash
-# Go, in app/ (golang:1.26-alpine for CGO_ENABLED=0; golang:1.26 for -race):
-#   gofmt -l . (no output), go vet ./..., CGO_ENABLED=0 go test -count=1 ./...,
+# Go, in app/ (golang:1.26-alpine with `apk add gcc musl-dev`; golang:1.26 for -race; GOFLAGS=-tags=sqlite_stat4 in both):
+#   gofmt -l . (no output), go vet ./..., CGO_ENABLED=1 go test -count=1 ./...,
 #   CGO_ENABLED=1 go test -race -count=1 ./...,
-#   CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/arribo .
+#   sh build.sh /tmp/arribo
 npm run test:syntax
 npm run lint
 npm test
