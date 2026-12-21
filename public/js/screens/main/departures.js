@@ -208,7 +208,7 @@
     if (etaBigEl) etaBigEl.classList.toggle('is-empty-state', !next);
     if (next) {
       const rawClock = (next.expectedIso && !next.expectedIso.startsWith('0001-') && !next.expectedIso.startsWith('1970-'))
-        ? new Date(next.expectedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+        ? window.TransitUtils.formatClock(next.expectedIso)
         : (next.departureTime || '--:--');
       const clockTime = this.formatTimeHHMM(rawClock);
 
@@ -238,7 +238,7 @@
           : (next.formattedStatus || clockTime);
 
         const rawSched = next.aimedIso
-          ? new Date(next.aimedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+          ? window.TransitUtils.formatClock(next.aimedIso, { fallback: null })
           : (next.departureTime || null);
         const schedTime = rawSched ? this.formatTimeHHMM(rawSched) : null;
         const isDiff = schedTime && schedTime !== clockTime && (next.isRealTime || next.isEstimated);
@@ -325,13 +325,13 @@
 
     const itemsHtml = departures.map((dep, idx) => {
       const rawTime = (dep.expectedIso && !dep.expectedIso.startsWith('0001-') && !dep.expectedIso.startsWith('1970-'))
-        ? new Date(dep.expectedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+        ? window.TransitUtils.formatClock(dep.expectedIso)
         : (dep.departureTime || '--:--');
       const clockTime = this.formatTimeHHMM(String(rawTime).replace(/^[A-Za-zÀ-ÿ\.]+\s*(a\s*les\s*)?/i, '').trim());
 
       const rawSched = dep.scheduledTime ||
         ((dep.aimedIso && !dep.isEstimated && !dep.aimedIso.startsWith('0001-') && !dep.aimedIso.startsWith('1970-'))
-          ? new Date(dep.aimedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+          ? window.TransitUtils.formatClock(dep.aimedIso, { fallback: null })
           : (dep.isRealTime && dep.scheduledTime ? dep.scheduledTime : null));
       const schedTime = rawSched ? this.formatTimeHHMM(String(rawSched).replace(/^[A-Za-zÀ-ÿ\.]+\s*(a\s*les\s*)?/i, '').trim()) : null;
 

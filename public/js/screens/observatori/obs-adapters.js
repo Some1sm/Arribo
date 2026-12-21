@@ -50,7 +50,7 @@
       const cols = [];
       for (const hr of shown) {
         const h = byHour.get(hr);
-        const label = `${String(hr).padStart(2, '0')}h`;
+        const label = window.TransitUtils.formatHourLabel(hr, { suffix: 'h' });
         if (!h) {
           cols.push(`<div class="hourly-bar-col" title="${this.esc(this.t('ops.hourNoData', { hour: hr }))}"><div class="hourly-bar-track"><span class="hourly-bar-val">—</span><div class="hourly-bar-fill op-fill-none" data-bar-h="4"></div></div><span class="hourly-bar-label">${label}</span></div>`);
           continue;
@@ -171,12 +171,11 @@
       const lineMeta = new Map((m?.lines || []).map(l => [l.code, l]));
       const byHourRaw = new Map((delays.byHour || []).map(h => [Number(h.hour), h]));
       const hourlyDelays = Array.from({ length: 24 }, (_, hr) => {
-        const hh = String(hr).padStart(2, '0');
-        const next = String((hr + 1) % 24).padStart(2, '0');
+        const hh = window.TransitUtils.formatHourLabel(hr);
         const r = byHourRaw.get(hr);
         return {
           hour: hh,
-          timeWindow: r?.timeWindow || `${hh}:00 - ${next}:00`,
+          timeWindow: r?.timeWindow || window.TransitUtils.formatHourWindow(hr),
           visitCount: r ? (Number(r.observations) || 0) : 0,
           sampleCount: r ? (Number(r.observations) || 0) : 0,
           avgDelay: r ? Number(r.avgDelayMins) : null,
@@ -325,7 +324,7 @@
       let dailyHtml = '';
       if (daily.length > 0) {
         const todayIso = new Date().toISOString().slice(0, 10);
-        const fmtDay = iso => new Date(`${iso}T12:00:00Z`).toLocaleDateString(this.locale(), { day: 'numeric', month: 'short', timeZone: 'UTC' });
+        const fmtDay = iso => window.TransitUtils.formatShortDate(iso, { locale: this.locale() });
         const cols = daily.map(r => {
           const pct = Number(r.onTimePct) || 0;
           const tone = pct >= 85 ? 'good' : pct >= 65 ? 'mid' : 'bad';

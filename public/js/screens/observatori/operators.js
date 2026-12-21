@@ -225,16 +225,7 @@
     return out;
   }
 
-  const dayFormatters = new Map();
-  const fmtDay = iso => {
-    const loc = locale();
-    let fmt = dayFormatters.get(loc);
-    if (!fmt) {
-      fmt = new Intl.DateTimeFormat(loc, { day: 'numeric', month: 'short', timeZone: 'UTC' });
-      dayFormatters.set(loc, fmt);
-    }
-    return fmt.format(new Date(`${iso}T12:00:00Z`));
-  };
+  const fmtDay = iso => window.TransitUtils.formatShortDate(iso, { locale: locale() });
 
   function trendHtml(d, failed) {
     const pills = [30, 90].map(n => `<button type="button" class="pill${n === trendDays ? ' is-active' : ''}" aria-pressed="${n === trendDays}" data-op-trend-days="${n}">${window.TransitUtils.esc(window.TransitUtils.t('dades.gpsPeriodDays', { n }))}</button>`).join('');
@@ -712,7 +703,7 @@
 
   function updateTimestamp() {
     if (updated && lastGeneratedAt) {
-      updated.textContent = new Date(lastGeneratedAt).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+      updated.textContent = window.TransitUtils.formatClock(lastGeneratedAt, { locale: locale(), fallback: '' });
     }
   }
 

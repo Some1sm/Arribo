@@ -138,15 +138,10 @@
     // Default time & date inputs
     const nowD = new Date();
     if (timeInputVal && !timeInputVal.value) {
-      const hh = String(nowD.getHours()).padStart(2, '0');
-      const mm = String(nowD.getMinutes()).padStart(2, '0');
-      timeInputVal.value = `${hh}:${mm}`;
+      timeInputVal.value = window.TransitUtils.formatClock(nowD);
     }
     if (dateInputVal && !dateInputVal.value) {
-      const yyyy = nowD.getFullYear();
-      const mm = String(nowD.getMonth() + 1).padStart(2, '0');
-      const dd = String(nowD.getDate()).padStart(2, '0');
-      dateInputVal.value = `${yyyy}-${mm}-${dd}`;
+      dateInputVal.value = window.TransitUtils.formatShortDate(nowD, { style: 'iso' });
     }
 
     if (timeTabs) {

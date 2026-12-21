@@ -9,9 +9,11 @@
 
   function available() {
     try {
+      const ls = global.localStorage;
+      if (!ls || typeof ls.setItem !== 'function' || typeof ls.getItem !== 'function') return false;
       const probe = `${PREFIX}__probe`;
-      global.localStorage.setItem(probe, '1');
-      global.localStorage.removeItem(probe);
+      ls.setItem(probe, '1');
+      if (typeof ls.removeItem === 'function') ls.removeItem(probe);
       return true;
     } catch { return false; }
   }
@@ -19,34 +21,53 @@
   const memory = new Map();
   const usable = available();
 
-  function readRaw(key) {
+  function get(key, fallback = null) {
     if (memory.has(key)) return memory.get(key);
-    if (!usable) return null;
-    try { return global.localStorage.getItem(PREFIX + key); } catch { return null; }
+    try {
+      const value = global.localStorage?.getItem?.(key);
+      return value === null || value === undefined ? fallback : value;
+    } catch { return fallback; }
   }
 
-  function writeRaw(key, value) {
-    if (!usable) { memory.set(key, value); return; }
+  function set(key, value) {
+    const str = String(value);
+    if (!usable) { memory.set(key, str); return false; }
     try {
-      global.localStorage.setItem(PREFIX + key, value);
+      global.localStorage.setItem(key, str);
       memory.delete(key);
+      return true;
     } catch {
-      memory.set(key, value);
+      memory.set(key, str);
       if (typeof console !== 'undefined' && console.warn) {
         console.warn(`[TransitStore] localStorage quota exceeded for "${key}"; kept in memory`);
       }
+      return false;
     }
   }
 
-  function remove(key) {
+  function removeKey(key) {
     memory.delete(key);
-    if (!usable) return;
-    try { global.localStorage.removeItem(PREFIX + key); } catch {}
+    try { global.localStorage?.removeItem?.(key); } catch {}
   }
+
+  function getJSON(key, fallback = null) {
+    const raw = get(key, null);
+    if (raw === null || raw === '') return fallback;
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed === null || parsed === undefined ? fallback : parsed;
+    } catch { return fallback; }
+  }
+
+  function setJSON(key, value) {
+    try { return set(key, JSON.stringify(value)); } catch { return false; }
+  }
+
+  function remove(key) { removeKey(PREFIX + key); }
 
   function read(key, fallback, validate, maxEntries = 50) {
     let parsed;
-    try { parsed = JSON.parse(readRaw(key) || 'null'); } catch { parsed = null; }
+    try { parsed = JSON.parse(get(PREFIX + key, null) || 'null'); } catch { parsed = null; }
     if (!Array.isArray(parsed)) return fallback;
     const valid = parsed.filter(entry => {
       if (typeof entry !== 'object' || entry === null || typeof entry.id !== 'string' || !entry.id) return false;
@@ -57,11 +78,11 @@
 
   function write(key, entries, limit = 50) {
     const bounded = entries.slice(0, limit);
-    try { writeRaw(key, JSON.stringify(bounded)); } catch {}
+    setJSON(PREFIX + key, bounded);
     return bounded;
   }
 
-  const TransitStore = { available, read, write, remove };
+  const TransitStore = { available, read, write, remove, get, set, getJSON, setJSON, removeKey };
   global.TransitStore = Object.freeze(TransitStore);
 
   function readCookie(name) {

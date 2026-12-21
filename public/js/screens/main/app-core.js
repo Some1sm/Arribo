@@ -16,7 +16,8 @@ constructor() {
     this.availableLines = [];
     this.activeLineData = null;
     
-    try { this.targetStopsByLine = JSON.parse(localStorage.getItem('bad_amb_target_stops') || '{}') || {}; } catch { this.targetStopsByLine = {}; }
+    const savedTargets = window.TransitStore?.getJSON?.('bad_amb_target_stops', null);
+    this.targetStopsByLine = savedTargets && typeof savedTargets === 'object' && !Array.isArray(savedTargets) ? savedTargets : {};
     this.favoriteStops = this.loadFavoriteStops();
     this.favoriteLines = this.loadFavoriteLines();
     this.currentNearbyStops = [];
@@ -78,7 +79,7 @@ constructor() {
     this.landingFavRefreshSec = 60;
     this._landingFavRefreshElapsed = 0;
     
-    try { this.soundEnabled = localStorage.getItem('c10_sound') === 'true'; } catch { this.soundEnabled = false; }
+    this.soundEnabled = window.TransitStore?.get?.('c10_sound') === 'true';
     this.audioContext = null;
     this.lastAlertedTrip = null;
 
@@ -219,9 +220,7 @@ constructor() {
     if (typeof window !== 'undefined' && window.TransitUtils && typeof window.TransitUtils.getStoredTheme === 'function') {
       return window.TransitUtils.getStoredTheme();
     }
-    const saved = localStorage.getItem('arribo_theme') || localStorage.getItem('bad_amb_theme');
-    if (saved === 'light' || saved === 'dark') return saved;
-    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
+    if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
       return 'light';
     }
     return 'dark';
@@ -232,7 +231,7 @@ constructor() {
     this.updateThemeButton();
     if (window.matchMedia) {
       window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
-        const hasSaved = localStorage.getItem('arribo_theme') || localStorage.getItem('bad_amb_theme');
+        const hasSaved = Boolean(window.TransitUtils?.hasStoredTheme?.());
         if (!hasSaved) {
           this.setTheme(e.matches ? 'dark' : 'light', false);
         }
@@ -246,10 +245,6 @@ constructor() {
       window.TransitUtils.setStoredTheme(theme);
     } else {
       document.documentElement.setAttribute('data-theme', theme);
-      if (save) {
-        localStorage.setItem('arribo_theme', theme);
-        localStorage.setItem('bad_amb_theme', theme);
-      }
     }
     this.updateThemeButton();
     if (this.mapController) {
@@ -632,24 +627,18 @@ constructor() {
       { id: '8', code: 'L8', name: 'Línia 8 - Estació Rodalies - Galícia', color: '#008040', textColor: '#ffffff', agency: 'Mataró Bus (Avanza)', agencyId: 'mataro', group: 'mataro', directions: [{ dirId: '0', name: 'Cap a Galícia' }, { dirId: '1', name: 'Cap a Estació' }] }
     ];
 
-    const cachedLinesStr = localStorage.getItem('arribo_lines_cache');
-    if (cachedLinesStr) {
-      try {
-        const cached = JSON.parse(cachedLinesStr);
-        if (Array.isArray(cached) && cached.length > 0) {
-          this.availableLines = cached.filter(l => l.trackable !== false);
-          this.catalogAllLines = cached;
-        }
-      } catch {}
+    const store = window.TransitStore;
+    const cached = store?.getJSON?.('arribo_lines_cache', null);
+    if (Array.isArray(cached) && cached.length > 0) {
+      this.availableLines = cached.filter(l => l.trackable !== false);
+      this.catalogAllLines = cached;
     }
 
     if (!this.availableLines || this.availableLines.length === 0) {
       this.availableLines = defaultEmergencyLines;
     }
-    try {
-      const cachedOps = JSON.parse(localStorage.getItem('arribo_operators_cache') || 'null');
-      if (Array.isArray(cachedOps)) this.availableOperators = cachedOps;
-    } catch {}
+    const cachedOps = store?.getJSON?.('arribo_operators_cache', null);
+    if (Array.isArray(cachedOps)) this.availableOperators = cachedOps;
     this.applyCatalog();
 
     // Fast non-blocking fetch to update the catalog in background
@@ -662,10 +651,8 @@ constructor() {
         this.catalogAllLines = json.lines;
         this.availableLines = json.lines.filter(l => l.trackable !== false);
         if (Array.isArray(json.operators)) this.availableOperators = json.operators;
-        try {
-          localStorage.setItem('arribo_lines_cache', JSON.stringify(json.lines));
-          if (Array.isArray(json.operators)) localStorage.setItem('arribo_operators_cache', JSON.stringify(json.operators));
-        } catch {}
+        store?.setJSON?.('arribo_lines_cache', json.lines);
+        if (Array.isArray(json.operators)) store?.setJSON?.('arribo_operators_cache', json.operators);
         this.applyCatalog();
         if (this.activeLineId) {
           this.renderDirectionButtons?.(this.activeLineData?.directions, this.activeDirection);

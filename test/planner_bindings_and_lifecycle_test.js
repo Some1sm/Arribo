@@ -235,7 +235,7 @@ console.log('Planner Bindings & Lifecycle Suite');
 // 2. Presets, Preferences, and Departure Time Controls
 // ============================================================================
 {
-  const fixedClock = new Date(2026, 4, 15, 9, 7, 0).getTime(); // 2026-05-15 09:07 local
+  const fixedClock = Date.parse('2026-05-15T07:07:00Z'); // 2026-05-15 09:07 Europe/Madrid (CEST)
   const { harness, app, calls } = createAppWithSpies({ nowMs: fixedClock });
   const {
     originInput, destInput, presetsContainer, presetChipStationLabel, presetChipHospital,
@@ -723,7 +723,7 @@ console.log('Planner Bindings & Lifecycle Suite');
   initThemeToggleCalls[0].onChange('light');
   assert.deepEqual(harnessA.mapInstances[0].themeCalls, ['light'], 'initThemeToggle callback applies theme to mapController');
 
-  // 7b. initTheme fallback without TransitUtils.initThemeToggle (pure localStorage path)
+  // 7b. initTheme does not touch localStorage directly when TransitUtils.initThemeToggle is absent
   const harnessB = createPlannerDomHarness({
     TransitUtils: {
       esc: s => String(s ?? ''),
@@ -732,39 +732,7 @@ console.log('Planner Bindings & Lifecycle Suite');
     initialStorage: { arribo_theme: 'light' }
   });
   const appB = new harnessB.PlannerPageApp();
-  assert.equal(harnessB.elements.documentElement.getAttribute('data-theme'), 'light');
-  assert.equal(harnessB.localStorage.getItem('arribo_theme'), 'light');
-  assert.equal(harnessB.localStorage.getItem('transit-theme'), 'light');
-
-  harnessB.dispatch(harnessB.elements.btnTheme, 'click');
-  assert.equal(harnessB.elements.documentElement.getAttribute('data-theme'), 'dark');
-  assert.equal(harnessB.localStorage.getItem('arribo_theme'), 'dark');
-  assert.equal(harnessB.localStorage.getItem('transit-theme'), 'dark');
-  assert.deepEqual(harnessB.mapInstances[0].themeCalls, ['dark']);
-
-  harnessB.dispatch(harnessB.elements.btnTheme, 'click');
-  assert.equal(harnessB.elements.documentElement.getAttribute('data-theme'), 'light');
-  assert.deepEqual(harnessB.mapInstances[0].themeCalls, ['dark', 'light']);
-
-  // 7c. initTheme fallback with TransitUtils.getStoredTheme / setStoredTheme (without initThemeToggle)
-  let stored = 'dark';
-  const setStoredCalls = [];
-  const harnessC = createPlannerDomHarness({
-    TransitUtils: {
-      esc: s => String(s ?? ''),
-      attachCombobox: () => ({ open() {}, close() {} }),
-      getStoredTheme: () => stored,
-      setStoredTheme: (t) => {
-        stored = t;
-        setStoredCalls.push(t);
-        harnessC.elements.documentElement.setAttribute('data-theme', t);
-      }
-    }
-  });
-  new harnessC.PlannerPageApp();
-  assert.deepEqual(setStoredCalls, ['dark']);
-  harnessC.dispatch(harnessC.elements.btnTheme, 'click');
-  assert.deepEqual(setStoredCalls, ['dark', 'light']);
+  assert.equal(harnessB.localStorage.getItem('transit-theme'), null, 'planner-core must not write legacy transit-theme directly');
 
   // 7d. initMap catch path when TransitMap constructor throws
   const harnessD = createPlannerDomHarness({

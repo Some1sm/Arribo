@@ -201,7 +201,7 @@
       agencies = applySort(agencies, this.sorts.agencies);
 
       const compiledTime = report.meta?.generatedAt
-        ? new Date(report.meta.generatedAt).toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' })
+        ? window.TransitUtils.formatClock(report.meta.generatedAt, { locale: loc, fallback: '' })
         : '';
 
       let html = `
@@ -272,8 +272,8 @@
           const comp = s.delayMeasurementComparison;
           // A report cached by an older build lacks the operator_trip fields; skip the panel until it is regenerated.
           if (!comp || !comp.hasData || !comp.comparedVisits || comp.method !== 'operator_trip') return '';
-          const signed = v => (v === null || v === undefined ? '—' : `${v > 0 ? '+' : ''}${Number(v).toLocaleString(loc)} min`);
-          const pctStr = v => (v === null || v === undefined ? '—' : `${Number(v).toLocaleString(loc)}%`);
+          const signed = v => window.TransitUtils.formatSignedDelay(v, ' min', { dec: true });
+          const pctStr = v => window.TransitUtils.formatPct(v, { dec: true });
           const tone = v => (v === null || v === undefined ? 'var(--text-muted)' : v >= 75 ? 'var(--accent-live)' : v >= 60 ? 'var(--accent-warning)' : 'var(--accent-danger)');
           const chipTone = v => (v === null || v === undefined ? 'chip-neutral' : v >= 75 ? 'chip-live' : v >= 60 ? 'chip-estimated' : 'chip-danger');
           const num = v => (Number(v) || 0).toLocaleString(loc);

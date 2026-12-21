@@ -40,7 +40,7 @@
       if (!grid) return;
       const timeEl = document.getElementById('data-health-timestamp');
       if (timeEl) {
-        timeEl.textContent = new Date().toLocaleTimeString(this.locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        timeEl.textContent = window.TransitUtils.formatClock(Date.now(), { locale: this.locale(), seconds: true });
       }
       const count = tone => items.filter(i => i.tone === tone).length;
       const problems = count('warn') + count('bad');

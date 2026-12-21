@@ -112,6 +112,7 @@
 
     // Theme, motion, nerd-mode & header/footer chrome
     renderFooterSources: s.renderFooterSources,
+    hasStoredTheme: s.hasStoredTheme,
     getStoredTheme: s.getStoredTheme,
     setStoredTheme: s.setStoredTheme,
     initThemeToggle: s.initThemeToggle,
@@ -163,6 +164,11 @@
     freshness: s.freshness,
     timeStringToSeconds: s.timeStringToSeconds,
     formatTimeHHMM: s.formatTimeHHMM,
+    formatClock: s.formatClock,
+    formatDateTime: s.formatDateTime,
+    formatShortDate: s.formatShortDate,
+    formatHourLabel: s.formatHourLabel,
+    formatHourWindow: s.formatHourWindow,
     formatSignedDelay: s.formatSignedDelay,
     formatPct: s.formatPct,
     resolveDirection: s.resolveDirection,

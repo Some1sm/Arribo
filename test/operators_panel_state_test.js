@@ -1389,7 +1389,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     await flushMicrotasks(25);
 
     assert.equal(toLocaleDateCalls, 0, 'fmtDay must never call Date.prototype.toLocaleDateString');
-    assert.deepEqual(dtfConstructedLocales, ['ca-ES'], 'Intl.DateTimeFormat constructed once for ca-ES and reused');
+    assert.deepEqual(dtfConstructedLocales, ['ca-ES', 'ca-ES'], 'Intl.DateTimeFormat constructed once per format (shortDate + clock) for ca-ES and reused');
     assert.equal(trendOverwrites, 0, 'initial load with op.trend must not double-render #op-trend-*');
 
     // Trigger 120s poll
@@ -1400,7 +1400,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     await flushMicrotasks(25);
 
     assert.equal(toLocaleDateCalls, 0, '120s poll makes zero toLocaleDateString calls');
-    assert.deepEqual(dtfConstructedLocales, ['ca-ES'], '120s poll reuses cached ca-ES Intl.DateTimeFormat');
+    assert.deepEqual(dtfConstructedLocales, ['ca-ES', 'ca-ES'], '120s poll reuses cached ca-ES Intl.DateTimeFormat instances');
     assert.equal(trendOverwrites, 0, '120s poll with op.trend must not double-render #op-trend-*');
 
     // Switch UI language to es and en
@@ -1413,7 +1413,7 @@ function jsonResponse(payload, { ok: isOk = true, status = 200 } = {}) {
     await flushMicrotasks(15);
 
     assert.equal(toLocaleDateCalls, 0, 'language switches make zero toLocaleDateString calls');
-    assert.deepEqual(dtfConstructedLocales, ['ca-ES', 'es-ES', 'en-GB'], 'each locale constructs Intl.DateTimeFormat once and caches it');
+    assert.deepEqual(dtfConstructedLocales, ['ca-ES', 'ca-ES', 'es-ES', 'es-ES', 'en-GB', 'en-GB'], 'each locale constructs Intl.DateTimeFormat once per format and caches it');
     assert.equal(trendOverwrites, 0, 'language re-renders with fresh cache perform zero duplicate #op-trend-* writes');
     ok('cached Intl.DateTimeFormat across polls & arribo:lang switches and single-render fresh trends verified');
   }

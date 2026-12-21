@@ -228,10 +228,40 @@ function ensureTransitRequest(target) {
   }
 }
 
+function ensureTransitStore(target) {
+  if (!target) return;
+  const hasStore = Boolean(
+    (target.TransitStore && typeof target.TransitStore.get === 'function')
+    || (target.window && target.window.TransitStore && typeof target.window.TransitStore.get === 'function')
+  );
+  if (!hasStore) {
+    vm.runInContext(read(STORAGE_FILE), target, { filename: STORAGE_FILE });
+  }
+}
+
+function ensureTransitFormatters(target) {
+  if (!target) return;
+  const utils = target.window?.TransitUtils || target.TransitUtils;
+  if (!utils || typeof utils.formatClock === 'function') return;
+  if (Object.isFrozen(utils)) return;
+  const helperCtx = vm.createContext({ Intl, Date, Number, String, Math, Map, Object, Array, RegExp, Boolean, Error, ArriboI18n: target.ArriboI18n || target.window?.ArriboI18n });
+  helperCtx.window = helperCtx;
+  helperCtx.globalThis = helperCtx;
+  vm.runInContext(read('public/js/shared/formatters.js'), helperCtx, { filename: 'public/js/shared/formatters.js' });
+  const shared = helperCtx.__ArriboShared || {};
+  for (const name of ['formatClock', 'formatDateTime', 'formatShortDate', 'formatHourLabel', 'formatHourWindow', 'formatSignedDelay', 'formatPct']) {
+    if (typeof utils[name] !== 'function' && typeof shared[name] === 'function') {
+      utils[name] = shared[name];
+    }
+  }
+}
+
 function runFilesInContext(files, ctx) {
   const target = ctx && vm.isContext(ctx) ? ctx : vm.createContext(ctx || {});
   if (files.some(f => f.startsWith('public/js/screens/') || f.startsWith('public/js/features/'))) {
     ensureTransitRequest(target);
+    ensureTransitStore(target);
+    ensureTransitFormatters(target);
   }
   for (const rel of files) {
     vm.runInContext(read(rel), target, { filename: rel });

@@ -118,25 +118,7 @@ class ObservatoriApp {
   }
 
   initTheme() {
-    if (typeof window.TransitUtils?.initThemeToggle === 'function') {
-      window.TransitUtils.initThemeToggle('#btn-page-theme-toggle');
-      return;
-    }
-    const savedTheme = window.TransitUtils?.getStoredTheme
-      ? window.TransitUtils.getStoredTheme()
-      : (localStorage.getItem('arribo_theme') || 'dark');
-    document.documentElement.setAttribute('data-theme', savedTheme);
-    const themeBtn = document.getElementById('btn-page-theme-toggle');
-    themeBtn?.addEventListener('click', () => {
-      const current = document.documentElement.getAttribute('data-theme') || 'dark';
-      const next = current === 'dark' ? 'light' : 'dark';
-      document.documentElement.setAttribute('data-theme', next);
-      if (window.TransitUtils?.setStoredTheme) {
-        window.TransitUtils.setStoredTheme(next);
-      } else {
-        localStorage.setItem('arribo_theme', next);
-      }
-    });
+    window.TransitUtils?.initThemeToggle?.('#btn-page-theme-toggle');
   }
 
   initUrlState() {

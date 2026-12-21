@@ -25,18 +25,27 @@
     }
   }
 
-  function getStoredTheme() {
+  function readSavedTheme(migrate) {
     try {
-      const stored = global.localStorage?.getItem?.(THEME_STORAGE_KEY);
+      const ls = global.localStorage;
+      const stored = ls?.getItem?.(THEME_STORAGE_KEY);
       if (stored === 'light' || stored === 'dark') return stored;
       for (const legacyKey of LEGACY_THEME_KEYS) {
-        const legacy = global.localStorage?.getItem?.(legacyKey);
+        const legacy = ls?.getItem?.(legacyKey);
         if (legacy === 'light' || legacy === 'dark') {
-          try { global.localStorage?.setItem?.(THEME_STORAGE_KEY, legacy); } catch {}
+          if (migrate) { try { ls?.setItem?.(THEME_STORAGE_KEY, legacy); } catch {} }
           return legacy;
         }
       }
     } catch {}
+    return null;
+  }
+
+  function hasStoredTheme() { return readSavedTheme(false) !== null; }
+
+  function getStoredTheme() {
+    const saved = readSavedTheme(true);
+    if (saved) return saved;
     if (typeof global.matchMedia === 'function' && global.matchMedia('(prefers-color-scheme: light)').matches) {
       return 'light';
     }
@@ -357,6 +366,7 @@
     MOTION_STORAGE_KEY,
     NERD_STORAGE_KEY,
     renderFooterSources,
+    hasStoredTheme,
     getStoredTheme,
     setStoredTheme,
     initThemeToggle,

@@ -4,31 +4,12 @@
 (() => {
   'use strict';
 
-  const STAMP_FORMAT_OPTIONS = {
-    timeZone: 'Europe/Madrid',
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23'
-  };
-  const _stampFormatters = new Map();
-
-  function getStampFormatter(locale) {
-    let fmt = _stampFormatters.get(locale);
-    if (!fmt) {
-      fmt = new Intl.DateTimeFormat(locale, STAMP_FORMAT_OPTIONS);
-      _stampFormatters.set(locale, fmt);
-    }
-    return fmt;
-  }
-
   Object.assign(globalThis.ObservatoriApp.prototype, {
     /** "02/10 18:23" (Madrid) of an epoch-ms timestamp, '' when it is not one. */
     _stampOf(ts) {
       const n = Number(ts);
       return Number.isFinite(n) && n > 0
-        ? getStampFormatter(this.locale()).format(n).replace(',', '')
+        ? window.TransitUtils.formatDateTime(n, { locale: this.locale(), style: 'compact', fallback: '' })
         : '';
     },
 
@@ -235,7 +216,7 @@
         : this._currentIncidentLine;
       let text = `${this.t('dades.repAnomHead')}\n`;
       text += `${this.t('dades.repPeriodLine', { h: this._currentIncidentHours || 168, line: lineLabel })}\n`;
-      text += `${this.t('dades.repExtracted', { date: new Date().toLocaleString(this.locale()) })}\n`;
+      text += `${this.t('dades.repExtracted', { date: window.TransitUtils.formatDateTime(Date.now(), { locale: this.locale() }) })}\n`;
       text += `${this.t('dades.repAnomTotal', { n: list.length })}\n\n`;
       text += `${this.t('dades.repAnomDesc')}\n\n`;
       text += `${this.t('dades.repAnomList')}\n`;
@@ -276,7 +257,7 @@
         : this._currentIncidentLine;
       let text = `${this.t('dades.repInvHead')}\n`;
       text += `${this.t('dades.repPeriodLine', { h: this._currentIncidentHours || 168, line: lineLabel })}\n`;
-      text += `${this.t('dades.repExtracted', { date: new Date().toLocaleString(this.locale()) })}\n`;
+      text += `${this.t('dades.repExtracted', { date: window.TransitUtils.formatDateTime(Date.now(), { locale: this.locale() }) })}\n`;
       text += `${this.t('dades.repInvTotal', { n: list.length })}\n\n`;
       text += `${this.t('dades.repInvDesc')}\n\n`;
       text += `${this.t('dades.repInvList')}\n`;

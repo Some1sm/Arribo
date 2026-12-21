@@ -205,6 +205,68 @@
     return timeStr.replace(/^(\d{1,2}:\d{2}):\d{2}$/, '$1');
   }
 
+  const TZ = 'Europe/Madrid';
+  const D2 = '2-digit';
+  const HM = { hour: D2, minute: D2, hourCycle: 'h23' };
+  const _dtf = new Map();
+  const dateLocale = l => (l && typeof l === 'string' ? l : ({ es: 'es-ES', en: 'en-GB' }[global.ArriboI18n?.lang] || 'ca-ES'));
+  const dtf = (k, l, o) => { let f = _dtf.get(k); if (!f) { f = new Intl.DateTimeFormat(l, o); _dtf.set(k, f); } return f; };
+  const toDate = (v, dateOnly) => {
+    if (v === null || v === undefined || v === '') return null;
+    const d = v instanceof Date ? v : new Date(dateOnly && typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? `${v.trim()}T12:00:00Z` : v);
+    return Number.isFinite(d.getTime()) ? d : null;
+  };
+  const normH = h => (h === null || h === undefined || h === '' || !Number.isFinite(Number(h)) ? null : ((Math.trunc(Number(h)) % 24) + 24) % 24);
+
+  function formatClock(v, o = {}) {
+    const fb = o.fallback !== undefined ? o.fallback : '--:--';
+    const d = toDate(v);
+    if (!d) return fb;
+    const l = dateLocale(o.locale), tz = o.timeZone || TZ, s = Boolean(o.seconds);
+    try { return dtf(`c|${l}|${tz}|${s}`, l, { timeZone: tz, ...HM, ...(s ? { second: D2 } : {}) }).format(d); } catch { return fb; }
+  }
+
+  function formatDateTime(v, o = {}) {
+    const fb = o.fallback !== undefined ? o.fallback : '—';
+    const d = toDate(v);
+    if (!d) return fb;
+    const l = dateLocale(o.locale), tz = o.timeZone || TZ, st = o.style || 'full';
+    const opt = st === 'compact'
+      ? { timeZone: tz, day: D2, month: D2, ...HM }
+      : st === 'short'
+        ? { timeZone: tz, day: 'numeric', month: 'short', ...HM }
+        : { timeZone: tz, year: 'numeric', month: D2, day: D2, ...HM, second: D2 };
+    try {
+      const out = dtf(`d|${st}|${l}|${tz}`, l, opt).format(d);
+      return st === 'compact' ? out.replace(',', '') : out;
+    } catch { return fb; }
+  }
+
+  function formatShortDate(v, o = {}) {
+    const fb = o.fallback !== undefined ? o.fallback : '';
+    const d = toDate(v, true);
+    if (!d) return fb;
+    const tz = o.timeZone || TZ;
+    try {
+      if (o.style === 'iso') return dtf(`i|${tz}`, 'en-CA', { timeZone: tz, year: 'numeric', month: D2, day: D2 }).format(d);
+      const l = dateLocale(o.locale);
+      return dtf(`s|${l}|${tz}`, l, { timeZone: tz, day: 'numeric', month: 'short' }).format(d);
+    } catch { return fb; }
+  }
+
+  function formatHourLabel(hour, o = {}) {
+    const h = normH(hour);
+    if (h === null) return o.fallback !== undefined ? o.fallback : '--';
+    return `${String(h).padStart(2, '0')}${o.suffix !== undefined ? String(o.suffix) : ''}`;
+  }
+
+  function formatHourWindow(hour, o = {}) {
+    const h = normH(hour);
+    if (h === null) return o.fallback !== undefined ? o.fallback : '--';
+    const hh = String(h).padStart(2, '0');
+    return o.inclusiveEnd ? `${hh}:00 - ${hh}:59` : `${hh}:00 - ${String((h + 1) % 24).padStart(2, '0')}:00`;
+  }
+
   function formatLocalizedNumber(val, opts = {}) {
     if (val === null || val === undefined || val === '') return null;
     const raw = Number(val);
@@ -269,6 +331,11 @@
     freshness,
     timeStringToSeconds,
     formatTimeHHMM,
+    formatClock,
+    formatDateTime,
+    formatShortDate,
+    formatHourLabel,
+    formatHourWindow,
     formatSignedDelay,
     formatPct,
     resolveDirection,

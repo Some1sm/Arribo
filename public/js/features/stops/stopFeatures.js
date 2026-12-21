@@ -27,19 +27,12 @@
 
   global.TransitStopFeatures = {
   loadFavoriteStops() {
-    try {
-      const raw = localStorage.getItem('arribo_mataro_fav_stops');
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed.filter(stop => stop && stop.id).slice(0, 100) : [];
-    } catch {
-      return [];
-    }
+    const parsed = global.TransitStore?.getJSON?.('arribo_mataro_fav_stops', []);
+    return Array.isArray(parsed) ? parsed.filter(stop => stop && stop.id).slice(0, 100) : [];
   },
 
   saveFavoriteStops() {
-    try {
-      localStorage.setItem('arribo_mataro_fav_stops', JSON.stringify(this.favoriteStops));
-    } catch {}
+    global.TransitStore?.setJSON?.('arribo_mataro_fav_stops', this.favoriteStops);
     this.updateHeaderFavoritesBadge();
     this.updateTargetFavButton?.();
   },
@@ -85,20 +78,13 @@
   },
 
   loadFavoriteLines() {
-    try {
-      const raw = localStorage.getItem('arribo_mataro_fav_lines');
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed.filter(l => l && l.id).slice(0, 50) : [];
-    } catch {
-      return [];
-    }
+    const parsed = global.TransitStore?.getJSON?.('arribo_mataro_fav_lines', []);
+    return Array.isArray(parsed) ? parsed.filter(l => l && l.id).slice(0, 50) : [];
   },
 
   saveFavoriteLines() {
     this._favLineIdSet = null;
-    try {
-      localStorage.setItem('arribo_mataro_fav_lines', JSON.stringify(this.favoriteLines || []));
-    } catch {}
+    global.TransitStore?.setJSON?.('arribo_mataro_fav_lines', this.favoriteLines || []);
     this.updateHeaderFavoritesBadge();
     this.updateActiveLineFavButton?.();
   },

@@ -33,13 +33,12 @@
     // route below it. Each browser remembers whether it was opened.
     const telemetryToggle = document.getElementById('telemetry-toggle');
     if (telemetryToggle) {
-      let telemetryOpen = false;
-      try { telemetryOpen = localStorage.getItem('arribo_telemetry_open') === '1'; } catch { telemetryOpen = false; }
+      const telemetryOpen = window.TransitStore?.get?.('arribo_telemetry_open') === '1';
       this.setTelemetryExpanded(telemetryOpen);
       telemetryToggle.addEventListener('click', () => {
         const open = telemetryToggle.getAttribute('aria-expanded') !== 'true';
         this.setTelemetryExpanded(open);
-        try { localStorage.setItem('arribo_telemetry_open', open ? '1' : '0'); } catch { /* storage unavailable: still toggles */ }
+        window.TransitStore?.set?.('arribo_telemetry_open', open ? '1' : '0');
       });
     }
 
@@ -492,12 +491,10 @@
     const RIGHT_IDS = new Set(['map', 'schedule', 'telemetry']);
 
     const loadOrder = () => {
-      try {
-        const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-        if (Array.isArray(raw) && raw.length === DEFAULT_ORDER.length && DEFAULT_ORDER.every(id => raw.includes(id))) {
-          return raw;
-        }
-      } catch {}
+      const raw = window.TransitStore?.getJSON?.(STORAGE_KEY, null);
+      if (Array.isArray(raw) && raw.length === DEFAULT_ORDER.length && DEFAULT_ORDER.every(id => raw.includes(id))) {
+        return raw;
+      }
       return [...DEFAULT_ORDER];
     };
 
@@ -576,7 +573,7 @@
     };
 
     const saveOrder = () => {
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(order)); } catch {}
+      window.TransitStore?.setJSON?.(STORAGE_KEY, order);
     };
 
     const announce = (msg) => {

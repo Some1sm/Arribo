@@ -2109,7 +2109,7 @@ for (const lang of ['ca', 'es', 'en']) {
     location: { search: '', pathname: '/dades' },
     addEventListener() {},
     ObservatoriApp: function ObservatoriApp() { this.t = t; this.esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); },
-    TransitUtils: { esc: s => String(s ?? '') }
+    TransitUtils: { esc: s => String(s ?? ''), formatHourLabel: h => String(h).padStart(2, '0') }
   };
   win.ObservatoriApp.prototype.renderCellButton = ({ className, attrs, title, ariaLabel, label, content }) =>
     `<button type="button" class="${className}" ${attrs || ''} title="${title || ''}" aria-label="${ariaLabel || ''}">${content || label || ''}</button>`;

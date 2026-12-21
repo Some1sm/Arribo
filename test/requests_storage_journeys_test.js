@@ -401,6 +401,74 @@ function testTransitStoreAndCookies() {
     ok('recovers from corrupt JSON, filters invalid entries, and enforces maxEntries/limit');
   }
 
+  // 2c-ii. Unprefixed scalar & JSON helpers (get, set, getJSON, setJSON, removeKey)
+  {
+    // Normal storage preserves exact unprefixed keys and does not collide with prefixed read/write
+    const ls = createMockLocalStorage();
+    const { sandbox } = createStorageSandbox({ localStorage: ls });
+    const { TransitStore } = sandbox;
+
+    assert.equal(TransitStore.get('c10_sound'), null);
+    assert.equal(TransitStore.get('c10_sound', 'false'), 'false');
+    assert.equal(TransitStore.set('c10_sound', true), true);
+    assert.equal(ls._data.get('c10_sound'), 'true', 'writes exact unprefixed key');
+    assert.equal(TransitStore.get('c10_sound'), 'true');
+
+    assert.equal(TransitStore.setJSON('bad_amb_target_stops', { '1_1': '101' }), true);
+    assert.equal(ls._data.get('bad_amb_target_stops'), '{"1_1":"101"}');
+    assert.deepEqual(TransitStore.getJSON('bad_amb_target_stops', {}), { '1_1': '101' });
+
+    // Corrupt JSON and null return fallback
+    ls._data.set('corrupt_json', '{not-json');
+    ls._data.set('null_json', 'null');
+    assert.deepEqual(TransitStore.getJSON('corrupt_json', { ok: false }), { ok: false });
+    assert.deepEqual(TransitStore.getJSON('null_json', []), []);
+
+    // Circular object in setJSON never throws
+    const circ = {};
+    circ.self = circ;
+    assert.equal(TransitStore.setJSON('circ_key', circ), false);
+
+    // No collision between prefixed 'saved' and unprefixed 'saved'
+    TransitStore.write('saved', [{ id: 'j1' }]);
+    TransitStore.set('saved', 'scalar');
+    assert.deepEqual(TransitStore.read('saved', []), [{ id: 'j1' }]);
+    assert.equal(TransitStore.get('saved'), 'scalar');
+
+    TransitStore.removeKey('c10_sound');
+    assert.equal(ls._data.has('c10_sound'), false);
+    assert.equal(TransitStore.get('c10_sound', 'fallback'), 'fallback');
+
+    // Disabled storage (SecurityError) never throws and falls back to memory Map
+    const disabledLs = createMockLocalStorage({ disabled: true });
+    const { sandbox: disabledSb } = createStorageSandbox({ localStorage: disabledLs });
+    const disabledStore = disabledSb.TransitStore;
+    assert.equal(disabledStore.get('c10_sound', 'off'), 'off');
+    assert.equal(disabledStore.set('c10_sound', 'true'), false);
+    assert.equal(disabledStore.get('c10_sound'), 'true');
+    assert.equal(disabledStore.setJSON('arribo_mataro_fav_stops', [{ id: '101' }]), false);
+    assert.deepEqual(disabledStore.getJSON('arribo_mataro_fav_stops', []), [{ id: '101' }]);
+    disabledStore.removeKey('arribo_mataro_fav_stops');
+    assert.deepEqual(disabledStore.getJSON('arribo_mataro_fav_stops', ['empty']), ['empty']);
+
+    // QuotaExceededError never throws, warns, falls back to memory Map, and recovers
+    const quotaLs = createMockLocalStorage();
+    const { sandbox: quotaSb, warnings: quotaWarnings } = createStorageSandbox({ localStorage: quotaLs });
+    const quotaStore = quotaSb.TransitStore;
+    quotaStore.setJSON('arribo_operators_cache', [{ id: 'mataro' }]);
+    quotaLs._setQuotaFail(true);
+    assert.equal(quotaStore.set('arribo_telemetry_open', '1'), false);
+    assert.equal(quotaStore.setJSON('arribo_operators_cache', [{ id: 'tmb' }]), false);
+    assert.ok(quotaWarnings.length >= 2, 'logs quota warning on set/setJSON failure');
+    assert.equal(quotaStore.get('arribo_telemetry_open'), '1', 'reads in-memory scalar after quota error');
+    assert.deepEqual(quotaStore.getJSON('arribo_operators_cache', []), [{ id: 'tmb' }], 'reads in-memory JSON after quota error');
+    quotaLs._setQuotaFail(false);
+    assert.equal(quotaStore.setJSON('arribo_operators_cache', [{ id: 'fgc' }]), true);
+    assert.equal(quotaLs._data.get('arribo_operators_cache'), '[{"id":"fgc"}]');
+    assert.deepEqual(quotaStore.getJSON('arribo_operators_cache', []), [{ id: 'fgc' }]);
+    ok('unprefixed get/set/getJSON/setJSON/removeKey handle normal, SecurityError, and QuotaExceededError cleanly');
+  }
+
   // 2d. TransitCookies: 3400-byte encoded cap, JSON recovery, and Secure attribute toggling
   {
     const ls = createMockLocalStorage();

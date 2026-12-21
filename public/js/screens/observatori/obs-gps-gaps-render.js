@@ -47,7 +47,7 @@
       const hasBack = typeof L !== 'undefined' && Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lon)) && Number.isFinite(Number(c.regainedLat)) && Number.isFinite(Number(c.regainedLon));
       const back = hasBack ? Math.round(L.latLng(c.lat, c.lon).distanceTo(L.latLng(c.regainedLat, c.regainedLon))) : null;
       const lastMs = this.parseEpochMs(c.lastTs);
-      const last = lastMs !== null ? new Date(lastMs).toLocaleString(this.locale(), { timeZone: 'Europe/Madrid', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
+      const last = lastMs !== null ? window.TransitUtils.formatDateTime(lastMs, { locale: this.locale(), style: 'short', fallback: '—' }) : '—';
       const unitWord = isStopMode
         ? this.t(c.vehicles === 1 ? 'dades.gpsStopTripOne' : 'dades.gpsStopTripMany')
         : this.t(isRail ? (c.vehicles === 1 ? 'dades.gpsTrainOne' : 'dades.gpsTrainMany') : (c.vehicles === 1 ? 'dades.gpsBusOne' : 'dades.gpsBusMany'));
@@ -197,7 +197,7 @@
         // One row per loss: which bus, when, how long, and the street it drove.
         const rows = (cell.gapIds || []).map(id => this.gpsGapPathCache.get(id)).filter(Boolean)
           .sort((a, b) => (b.lostTs || 0) - (a.lostTs || 0));
-        const hhmm = ts => (Number.isFinite(ts) ? new Date(ts).toLocaleTimeString(this.locale(), { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' }) : '');
+        const hhmm = ts => (Number.isFinite(ts) ? window.TransitUtils.formatClock(ts, { locale: this.locale(), fallback: '' }) : '');
         const drawn = p => Array.isArray(p.path) && p.lengthM >= 25;
         const what = p => (!Array.isArray(p.path) ? this.t('dades.gpsPathNotPlaced') : drawn(p) ? `${p.lengthM} m` : this.t('dades.gpsPathStopped'));
         const row = p => {

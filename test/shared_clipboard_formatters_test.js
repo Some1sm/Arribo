@@ -485,6 +485,101 @@ async function testScreenDelegations() {
   ok('screen clipboard and formatSignedDelay delegations work with zero regressions');
 }
 
+function testEuropeMadridFormattersAndThemeGuard() {
+  const storageMap = new Map();
+  const env = createSharedUtilsEnv({
+    localStorage: {
+      getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+      setItem: (k, v) => { storageMap.set(String(k), String(v)); },
+      removeItem: (k) => { storageMap.delete(String(k)); }
+    }
+  });
+  const { TransitUtils } = env;
+
+  // 1. formatClock always renders Europe/Madrid regardless of host timezone
+  // Winter CET (UTC+1): 2026-01-15T23:30:45Z -> 00:30 (24h h23, never 24:30)
+  const winterUtc = '2026-01-15T23:30:45Z';
+  assert.equal(TransitUtils.formatClock(winterUtc), '00:30');
+  assert.equal(TransitUtils.formatClock(winterUtc, { seconds: true }), '00:30:45');
+  // Summer CEST (UTC+2): 2026-07-15T07:05:09Z -> 09:05
+  const summerUtc = '2026-07-15T07:05:09Z';
+  assert.equal(TransitUtils.formatClock(summerUtc), '09:05');
+  assert.equal(TransitUtils.formatClock(summerUtc, { seconds: true }), '09:05:09');
+  assert.equal(TransitUtils.formatClock(null), '--:--');
+  assert.equal(TransitUtils.formatClock('invalid', { fallback: '' }), '');
+
+  // 2. formatDateTime renders Europe/Madrid in full, compact, and short styles
+  const compact = TransitUtils.formatDateTime(Date.parse('2026-10-02T16:23:00Z'), { locale: 'ca-ES', style: 'compact' });
+  assert.match(compact, /^02\/10 18:23$/);
+  const full = TransitUtils.formatDateTime(Date.parse('2026-07-15T07:05:09Z'), { locale: 'ca-ES' });
+  assert.ok(full.includes('09:05:09'), `expected 09:05:09 Madrid time in "${full}"`);
+  const shortDt = TransitUtils.formatDateTime(Date.parse('2026-07-15T07:05:09Z'), { locale: 'en-GB', style: 'short' });
+  assert.ok(shortDt.includes('09:05'), `expected 09:05 Madrid time in "${shortDt}"`);
+  assert.equal(TransitUtils.formatDateTime(null), '—');
+  assert.equal(TransitUtils.formatDateTime('bad', { fallback: '--' }), '--');
+
+  // 3. formatShortDate renders Europe/Madrid short and ISO dates
+  assert.equal(TransitUtils.formatShortDate(Date.parse('2026-01-15T23:30:00Z'), { style: 'iso' }), '2026-01-16');
+  assert.equal(TransitUtils.formatShortDate(Date.parse('2026-07-15T07:05:00Z'), { style: 'iso' }), '2026-07-15');
+  const shortDay = TransitUtils.formatShortDate('2026-05-15', { locale: 'en-GB' });
+  assert.ok(shortDay.includes('15') && /May/i.test(shortDay), `unexpected short date "${shortDay}"`);
+  assert.equal(TransitUtils.formatShortDate('', { fallback: '' }), '');
+
+  // 4. formatHourLabel and formatHourWindow
+  assert.equal(TransitUtils.formatHourLabel(7), '07');
+  assert.equal(TransitUtils.formatHourLabel(7, { suffix: 'h' }), '07h');
+  assert.equal(TransitUtils.formatHourLabel(23), '23');
+  assert.equal(TransitUtils.formatHourLabel(null), '--');
+  assert.equal(TransitUtils.formatHourWindow(8), '08:00 - 09:00');
+  assert.equal(TransitUtils.formatHourWindow(23), '23:00 - 00:00');
+  assert.equal(TransitUtils.formatHourWindow(8, { inclusiveEnd: true }), '08:00 - 08:59');
+  assert.equal(TransitUtils.formatHourWindow('bad'), '--');
+
+  // 5. hasStoredTheme checks primary and legacy keys safely
+  assert.equal(TransitUtils.hasStoredTheme(), false);
+  storageMap.set('arribo_theme', 'sepia');
+  assert.equal(TransitUtils.hasStoredTheme(), false);
+  storageMap.set('bad_amb_theme', 'light');
+  assert.equal(TransitUtils.hasStoredTheme(), true);
+  storageMap.clear();
+  storageMap.set('transit-theme', 'dark');
+  assert.equal(TransitUtils.hasStoredTheme(), true);
+  storageMap.clear();
+  storageMap.set('arribo_theme', 'dark');
+  assert.equal(TransitUtils.hasStoredTheme(), true);
+
+  // Disabled localStorage in hasStoredTheme never throws
+  const disabledEnv = createSharedUtilsEnv({
+    localStorage: {
+      getItem() { throw new Error('SecurityError'); }
+    }
+  });
+  assert.equal(disabledEnv.TransitUtils.hasStoredTheme(), false);
+
+  // 6. All 9 previously timezone-omitted screen calls now use TransitUtils.formatClock / formatDateTime
+  const migratedScreens = [
+    'public/js/screens/main/departures.js',
+    'public/js/screens/observatori/obs-incidents-export.js',
+    'public/js/screens/observatori/obs-report-render.js',
+    'public/js/screens/observatori/operators.js',
+    'public/js/screens/observatori/obs-health.js'
+  ];
+  for (const rel of migratedScreens) {
+    const src = fl.read(rel);
+    assert.doesNotMatch(src, /\.toLocaleTimeString\s*\(/, `${rel} must not call toLocaleTimeString directly`);
+    assert.doesNotMatch(src, /new Date\([^)]*\)\.toLocaleString\s*\(/, `${rel} must not call Date.toLocaleString directly`);
+  }
+
+  // 7. Zero direct localStorage references remain in public/js/screens/ or public/js/features/
+  for (const rel of fl.listJsFiles()) {
+    if (!rel.startsWith('public/js/screens/') && !rel.startsWith('public/js/features/')) continue;
+    const src = fl.read(rel);
+    assert.doesNotMatch(src, /\blocalStorage\b/, `${rel} must not access localStorage directly`);
+  }
+
+  ok('Europe/Madrid formatters, hasStoredTheme, and screen localStorage/timezone migrations verified');
+}
+
 (async () => {
   console.log('🧪 Testing shared clipboard and formatter utilities...');
   await testCopyTextWithFeedbackClipboardApi();
@@ -493,6 +588,7 @@ async function testScreenDelegations() {
   await testCopyTextWithFeedbackWeakMapDeduplication();
   testFormatSignedDelayAndFormatPct();
   await testScreenDelegations();
+  testEuropeMadridFormattersAndThemeGuard();
   console.log('🎉 ALL SHARED CLIPBOARD & FORMATTER TESTS PASSED!');
 })().catch((err) => {
   console.error(err);

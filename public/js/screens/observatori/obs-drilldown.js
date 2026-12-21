@@ -443,7 +443,7 @@
     _clockOf(ts) {
       const n = Number(ts);
       return Number.isFinite(n) && n > 0
-        ? new Date(n).toLocaleTimeString(this.locale(), { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+        ? window.TransitUtils.formatClock(n, { locale: this.locale(), fallback: '' })
         : '';
     },
 

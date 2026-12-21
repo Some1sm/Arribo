@@ -84,7 +84,8 @@ module.exports = [
   },
 
   // Screen and feature modules must use window.TransitRequest (public/js/shared/requests.js)
-  // instead of raw fetch() or manual AbortController allocation.
+  // instead of raw fetch() or manual AbortController allocation, and window.TransitStore /
+  // window.TransitUtils instead of direct localStorage access.
   {
     files: ['public/js/screens/**/*.js', 'public/js/features/**/*.js'],
     rules: {
@@ -105,6 +106,14 @@ module.exports = [
         {
           selector: 'NewExpression[callee.type="MemberExpression"][callee.property.name="AbortController"][callee.object.name=/^(window|globalThis|self)$/]',
           message: 'Use window.TransitRequest instead of manual new AbortController() in screen/feature modules.'
+        },
+        {
+          selector: 'MemberExpression[object.name="localStorage"]',
+          message: 'Use window.TransitStore or window.TransitUtils instead of direct localStorage access in screen/feature modules.'
+        },
+        {
+          selector: 'MemberExpression[property.name="localStorage"][object.name=/^(window|globalThis|self)$/]',
+          message: 'Use window.TransitStore or window.TransitUtils instead of direct localStorage access in screen/feature modules.'
         }
       ]
     }

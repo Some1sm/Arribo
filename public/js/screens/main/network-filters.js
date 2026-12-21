@@ -230,8 +230,7 @@
     const ho = Array.isArray(raw?.ho) ? raw.ho.map(String) : [];
     const ol = Array.isArray(raw?.ol) ? raw.ol.map(String) : [];
     if (!hm) {
-      let legacyOff = false;
-      try { legacyOff = localStorage.getItem('arribo_network_trains') === 'off'; } catch {}
+      const legacyOff = window.TransitStore?.get?.('arribo_network_trains') === 'off';
       hm = legacyOff ? ['rail'] : [];
     }
     return {
@@ -247,7 +246,7 @@
     const ol = Array.from(state?.onlyLines || []).slice(0, 30);
     if (hm.length === 0 && ho.length === 0 && ol.length === 0) {
       window.TransitCookies?.remove?.('arribo_netmap_filter');
-      try { localStorage.removeItem('arribo_network_trains'); } catch {}
+      window.TransitStore?.removeKey?.('arribo_network_trains');
     } else {
       window.TransitCookies?.setJSON?.('arribo_netmap_filter', { hm, ho, ol });
     }

@@ -125,7 +125,7 @@
       const loc = this.locale();
 
       const genDate = data.generationTimestamp
-        ? new Date(data.generationTimestamp).toLocaleString(loc, { timeZone: 'Europe/Madrid' })
+        ? window.TransitUtils.formatDateTime(data.generationTimestamp, { locale: loc, fallback: '--' })
         : '--';
 
       const linesRows = lines.map(l => {

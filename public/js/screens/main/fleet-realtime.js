@@ -244,7 +244,7 @@
 
   toggleSound() {
     this.soundEnabled = !this.soundEnabled;
-    localStorage.setItem('c10_sound', this.soundEnabled);
+    window.TransitStore?.set?.('c10_sound', String(this.soundEnabled));
     this.updateSoundIcons();
     if (this.soundEnabled) this.playChime();
   },

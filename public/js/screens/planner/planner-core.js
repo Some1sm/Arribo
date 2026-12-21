@@ -88,11 +88,7 @@ class PlannerPageApp {
 
   fmtClock(isoOrMs) {
     if (!isoOrMs) return '--:--';
-    try {
-      return new Date(isoOrMs).toLocaleTimeString(this.lang(), { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit', hour12: false });
-    } catch {
-      return '--:--';
-    }
+    return window.TransitUtils.formatClock(isoOrMs, { locale: this.lang(), fallback: '--:--' });
   }
 
   fmtCo2(it) {
@@ -196,33 +192,7 @@ class PlannerPageApp {
     const applyToMap = (theme) => {
       if (this.mapController) this.mapController.setTheme(theme);
     };
-    if (window.TransitUtils && typeof window.TransitUtils.initThemeToggle === 'function') {
-      window.TransitUtils.initThemeToggle('#btn-page-theme-toggle', applyToMap);
-      return;
-    }
-    // Fallback when the shared theme helpers are not loaded.
-    const readStored = () => (typeof window.TransitUtils?.getStoredTheme === 'function'
-      ? window.TransitUtils.getStoredTheme()
-      : (localStorage.getItem('arribo_theme') || localStorage.getItem('transit-theme') || 'dark'));
-    const writeStored = (theme) => {
-      if (typeof window.TransitUtils?.setStoredTheme === 'function') {
-        window.TransitUtils.setStoredTheme(theme);
-      } else {
-        document.documentElement.setAttribute('data-theme', theme);
-        localStorage.setItem('arribo_theme', theme);
-        localStorage.setItem('transit-theme', theme);
-      }
-    };
-    writeStored(readStored());
-    const btnTheme = document.getElementById('btn-page-theme-toggle');
-    if (btnTheme) {
-      btnTheme.addEventListener('click', () => {
-        const cur = document.documentElement.getAttribute('data-theme') || 'dark';
-        const next = cur === 'dark' ? 'light' : 'dark';
-        writeStored(next);
-        applyToMap(next);
-      });
-    }
+    window.TransitUtils?.initThemeToggle?.('#btn-page-theme-toggle', applyToMap);
   }
 
   initMap() {

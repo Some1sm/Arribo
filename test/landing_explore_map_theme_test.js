@@ -901,29 +901,15 @@ function testTransitAppThemeLifecycle() {
     assert.equal(called, 1, 'calls TransitUtils.getStoredTheme exactly once');
   }
 
-  // 3c. getInitialTheme fallback precedence without TransitUtils.getStoredTheme:
-  //     arribo_theme > bad_amb_theme > prefers-color-scheme: light > dark default.
+  // 3c. getInitialTheme without TransitUtils falls back to prefers-color-scheme: light > dark default (no direct localStorage).
   {
     const env = createVmHarness({ loadUtils: false, loadMaps: false, prefersLight: true });
     const app = makeStubApp(env.sandbox);
 
-    // arribo_theme wins over bad_amb_theme and prefers-color-scheme: light.
-    env.localStorage.setItem('arribo_theme', 'dark');
-    env.localStorage.setItem('bad_amb_theme', 'light');
-    assert.equal(app.getInitialTheme(), 'dark', 'arribo_theme takes precedence over bad_amb_theme and media query');
+    assert.equal(app.getInitialTheme(), 'light', 'falls back to prefers-color-scheme: light when TransitUtils is unavailable');
 
-    // Invalid arribo_theme falls through (non-empty invalid string is truthy in ||, so test absent arribo_theme).
-    env.localStorage.removeItem('arribo_theme');
-    assert.equal(app.getInitialTheme(), 'light', 'legacy bad_amb_theme is used when arribo_theme is absent');
-
-    // Invalid saved value falls through to prefers-color-scheme: light.
-    env.localStorage.setItem('bad_amb_theme', 'sepia');
-    assert.equal(app.getInitialTheme(), 'light', 'invalid stored theme falls back to prefers-color-scheme: light');
-
-    // No saved preference and prefers-color-scheme: light false -> dark default.
-    env.localStorage.clear();
     env.setMediaMatch('(prefers-color-scheme: light)', false, { fireChange: false });
-    assert.equal(app.getInitialTheme(), 'dark', 'defaults to dark when nothing saved and prefers-color-scheme: light is false');
+    assert.equal(app.getInitialTheme(), 'dark', 'defaults to dark when TransitUtils is unavailable and prefers-color-scheme: light is false');
   }
 
   // 3d. initTheme sets data-theme, listens to prefers-color-scheme: dark change, honors saved preferences.
@@ -991,17 +977,16 @@ function testTransitAppThemeLifecycle() {
     assert.deepEqual(mapCalls, ['light', 'dark'], 'second toggle propagates to mapController');
     assert.deepEqual(netCalls, ['light', 'dark'], 'second toggle propagates to networkMap');
 
-    // Fallback direct storage path when TransitUtils.setStoredTheme is unavailable.
+    // Without TransitUtils.setStoredTheme, setTheme updates data-theme without touching localStorage directly.
     const envNoUtils = createVmHarness({ loadUtils: false, loadMaps: false });
     const appNoUtils = makeStubApp(envNoUtils.sandbox);
     appNoUtils.mapController = null;
     appNoUtils.networkMap = null;
     appNoUtils.setTheme('light', true);
-    assert.equal(envNoUtils.document.documentElement.getAttribute('data-theme'), 'light', 'fallback setTheme updates data-theme');
-    assert.equal(envNoUtils.localStorage.getItem('arribo_theme'), 'light', 'fallback setTheme writes arribo_theme');
-    assert.equal(envNoUtils.localStorage.getItem('bad_amb_theme'), 'light', 'fallback setTheme writes bad_amb_theme');
+    assert.equal(envNoUtils.document.documentElement.getAttribute('data-theme'), 'light', 'setTheme updates data-theme');
+    assert.equal(envNoUtils.localStorage.getItem('arribo_theme'), null, 'setTheme without TransitUtils does not write arribo_theme directly');
+    assert.equal(envNoUtils.localStorage.getItem('bad_amb_theme'), null, 'setTheme without TransitUtils does not write legacy bad_amb_theme');
 
-    envNoUtils.localStorage.clear();
     appNoUtils.setTheme('dark', false);
     assert.equal(envNoUtils.document.documentElement.getAttribute('data-theme'), 'dark', 'setTheme(theme, false) still updates data-theme');
     assert.equal(envNoUtils.localStorage.getItem('arribo_theme'), null, 'setTheme(theme, false) skips localStorage');

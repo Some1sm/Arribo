@@ -44,7 +44,7 @@
           ? this.t('dades.heatCellLabel', { avg: b.avgDelay, n: b.sampleCount, max: b.maxDelay, severe: b.severeLatePct })
           : this.t('dades.gpsNoDataShort');
         const level = !b.sampleCount ? 'empty' : b.avgDelay >= 5 ? 'late' : b.avgDelay >= 3 ? 'moderate' : 'regular';
-        const padH = String(h).padStart(2, '0');
+        const padH = window.TransitUtils.formatHourLabel(h);
         const btn = this.renderCellButton({
           className: 'stop-heat-cell-btn',
           attrs: `data-stop-idx="${stopIdx}" data-hour="${h}"`,
@@ -73,7 +73,7 @@
           label: this.t('dades.heatCaption'),
           className: 'observatori-table-wrapper stop-heatmap-wrapper',
           content: `<table id="${heatTableId}" class="observatori-table stop-heatmap"><caption>${this.esc(this.t('dades.heatCaption'))}</caption><thead><tr><th scope="col" class="stop-heat-corner-th"><div class="stop-heat-corner-inner"><span>${this.esc(this.t('dades.heatColStopLine'))}</span><button type="button" class="stop-heat-col-expand" ${heatColDisclosureAttrs}><svg class="stop-heat-col-expand-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></button></div></th>${visibleHours.map(h => {
-            const padH = String(h).padStart(2, '0');
+            const padH = window.TransitUtils.formatHourLabel(h);
             return `<th scope="col">${this.renderCellButton({
               className: 'stop-heat-col-btn',
               attrs: `data-hour="${h}"`,
@@ -183,7 +183,7 @@
           <div class="drilldown-hour-highlight">
             <div class="drilldown-kpi">
               <span class="drilldown-kpi-label">${this.esc(this.t('dades.modalHourRange'))}</span>
-              <strong class="drilldown-kpi-val">${String(selH).padStart(2, '0')}:00 - ${String(selH).padStart(2, '0')}:59</strong>
+              <strong class="drilldown-kpi-val">${window.TransitUtils.formatHourWindow(selH, { inclusiveEnd: true })}</strong>
             </div>
             <div class="drilldown-kpi">
               <span class="drilldown-kpi-label">${this.esc(this.t('dades.peakAvgDelay'))}</span>
@@ -270,7 +270,7 @@
         .filter(s => (s.bucket?.sampleCount || 0) > 0)
         .sort((a, b) => (b.bucket.avgDelay || 0) - (a.bucket.avgDelay || 0));
 
-      const padH = String(h).padStart(2, '0');
+      const padH = window.TransitUtils.formatHourLabel(h);
       const scopeOnTimeMaxMins = this.railOpInScope()?.onTimeMaxMins ?? 3;
       const bodyHtml = `
         <div class="stop-drilldown-hint">
