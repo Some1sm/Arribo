@@ -8,7 +8,9 @@ package main
 // whole row ({...s}) and read optional columns such as scheduledTime.
 
 import (
+	"cmp"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -784,10 +786,9 @@ type anomalyEntry struct {
 	obj        *Obj
 	from       float64
 	to         float64
-	maxTo      float64
 	lastServed float64
-	minStart   float64
-	maxEnd     float64
+	sortStart  float64
+	prefixMax  float64
 	origIdx    int
 }
 
@@ -796,6 +797,27 @@ type anomalyEntry struct {
 type anomalyIndex struct {
 	byKey         map[anomalyKey][]anomalyEntry
 	touchingByKey map[anomalyKey][]anomalyEntry
+}
+
+func finalizeAnomalyBuckets(buckets map[anomalyKey][]anomalyEntry) {
+	for _, bucket := range buckets {
+		if len(bucket) == 0 {
+			continue
+		}
+		slices.SortFunc(bucket, func(a, b anomalyEntry) int {
+			if c := cmp.Compare(a.sortStart, b.sortStart); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.origIdx, b.origIdx)
+		})
+		maxEnd := bucket[0].prefixMax
+		for i := range bucket {
+			if bucket[i].prefixMax > maxEnd {
+				maxEnd = bucket[i].prefixMax
+			}
+			bucket[i].prefixMax = maxEnd
+		}
+	}
 }
 
 func newAnomalyIndex(list []*Obj, fromKey, toKey string) *anomalyIndex {
@@ -810,28 +832,15 @@ func newAnomalyIndex(list []*Obj, fromKey, toKey string) *anomalyIndex {
 			continue
 		}
 		byKey[k] = append(byKey[k], anomalyEntry{
-			obj:     j,
-			from:    from,
-			to:      to,
-			origIdx: i,
+			obj:       j,
+			from:      from,
+			to:        to,
+			sortStart: from,
+			prefixMax: to,
+			origIdx:   i,
 		})
 	}
-	for k, bucket := range byKey {
-		sort.Slice(bucket, func(i, j int) bool {
-			if bucket[i].from != bucket[j].from {
-				return bucket[i].from < bucket[j].from
-			}
-			return bucket[i].origIdx < bucket[j].origIdx
-		})
-		maxTo := bucket[0].to
-		for i := range bucket {
-			if bucket[i].to > maxTo {
-				maxTo = bucket[i].to
-			}
-			bucket[i].maxTo = maxTo
-		}
-		byKey[k] = bucket
-	}
+	finalizeAnomalyBuckets(byKey)
 	return &anomalyIndex{byKey: byKey}
 }
 
@@ -864,27 +873,12 @@ func newDeadheadIndex(list []*Obj) *anomalyIndex {
 			from:       from,
 			to:         to,
 			lastServed: ls,
-			minStart:   minStart,
-			maxEnd:     maxEnd,
+			sortStart:  minStart,
+			prefixMax:  maxEnd,
 			origIdx:    i,
 		})
 	}
-	for k, bucket := range touchingByKey {
-		sort.Slice(bucket, func(i, j int) bool {
-			if bucket[i].minStart != bucket[j].minStart {
-				return bucket[i].minStart < bucket[j].minStart
-			}
-			return bucket[i].origIdx < bucket[j].origIdx
-		})
-		maxEnd := bucket[0].maxEnd
-		for i := range bucket {
-			if bucket[i].maxEnd > maxEnd {
-				maxEnd = bucket[i].maxEnd
-			}
-			bucket[i].maxEnd = maxEnd
-		}
-		touchingByKey[k] = bucket
-	}
+	finalizeAnomalyBuckets(touchingByKey)
 	idx.touchingByKey = touchingByKey
 	return idx
 }
@@ -911,49 +905,31 @@ func newRelinkWindowIndex(n int, get func(i int) (vehicleID, lineCode string, fr
 		}
 		k := anomalyKey{vehicleID: vid, lineCode: lc}
 		byKey[k] = append(byKey[k], anomalyEntry{
-			from:    from,
-			to:      to,
-			origIdx: i,
+			from:      from,
+			to:        to,
+			sortStart: from,
+			prefixMax: to,
+			origIdx:   i,
 		})
 	}
-	for k, bucket := range byKey {
-		sort.Slice(bucket, func(i, j int) bool {
-			if bucket[i].from != bucket[j].from {
-				return bucket[i].from < bucket[j].from
-			}
-			return bucket[i].origIdx < bucket[j].origIdx
-		})
-		maxTo := bucket[0].to
-		for i := range bucket {
-			if bucket[i].to > maxTo {
-				maxTo = bucket[i].to
-			}
-			bucket[i].maxTo = maxTo
-		}
-		byKey[k] = bucket
-	}
+	finalizeAnomalyBuckets(byKey)
 	return &anomalyIndex{byKey: byKey}
 }
 
-func (idx *anomalyIndex) hasCovering(vehicleID, lineCode string, ts float64) bool {
-	if idx == nil || len(idx.byKey) == 0 || math.IsNaN(ts) {
-		return false
-	}
-	bucket := idx.byKey[anomalyKey{vehicleID: vehicleID, lineCode: upperStringFast(lineCode)}]
+func intervalCandidates(bucket []anomalyEntry, from, to float64) []anomalyEntry {
 	if len(bucket) == 0 {
-		return false
+		return nil
 	}
-	hi := sort.Search(len(bucket), func(i int) bool { return bucket[i].from > ts })
-	if hi == 0 || bucket[hi-1].maxTo < ts {
-		return false
+	hi := sort.Search(len(bucket), func(i int) bool { return bucket[i].sortStart > to })
+	if hi == 0 || bucket[hi-1].prefixMax < from {
+		return nil
 	}
-	lo := sort.Search(hi, func(i int) bool { return bucket[i].maxTo >= ts })
-	for i := lo; i < hi; i++ {
-		if ts >= bucket[i].from && ts <= bucket[i].to {
-			return true
-		}
-	}
-	return false
+	lo := sort.Search(hi, func(i int) bool { return bucket[i].prefixMax >= from })
+	return bucket[lo:hi]
+}
+
+func (idx *anomalyIndex) hasCovering(vehicleID, lineCode string, ts float64) bool {
+	return idx.hasOverlapping(vehicleID, lineCode, ts, ts)
 }
 
 func (idx *anomalyIndex) hasOverlapping(vehicleID, lineCode string, fromTs, toTs float64) bool {
@@ -961,113 +937,54 @@ func (idx *anomalyIndex) hasOverlapping(vehicleID, lineCode string, fromTs, toTs
 		return false
 	}
 	bucket := idx.byKey[anomalyKey{vehicleID: vehicleID, lineCode: upperStringFast(lineCode)}]
-	if len(bucket) == 0 {
-		return false
-	}
-	hi := sort.Search(len(bucket), func(i int) bool { return bucket[i].from > toTs })
-	if hi == 0 || bucket[hi-1].maxTo < fromTs {
-		return false
-	}
-	lo := sort.Search(hi, func(i int) bool { return bucket[i].maxTo >= fromTs })
-	for i := lo; i < hi; i++ {
-		if bucket[i].from <= toTs && bucket[i].to >= fromTs {
+	for _, e := range intervalCandidates(bucket, fromTs, toTs) {
+		if e.from <= toTs && e.to >= fromTs {
 			return true
 		}
 	}
 	return false
 }
 
+func findEarliest(buckets map[anomalyKey][]anomalyEntry, vehicleID, lineCode any, from, to float64, includeLastServed bool) *Obj {
+	if len(buckets) == 0 || !truthy(vehicleID) || math.IsNaN(from) || math.IsNaN(to) {
+		return nil
+	}
+	bucket := buckets[anomalyKey{vehicleID: jsString(vehicleID), lineCode: upperLine(lineCode)}]
+	var best *Obj
+	bestIdx := 0
+	for _, e := range intervalCandidates(bucket, from, to) {
+		matched := e.from <= to && e.to >= from
+		if !matched && includeLastServed {
+			matched = e.lastServed >= from && e.lastServed <= to
+		}
+		if matched && (best == nil || e.origIdx < bestIdx) {
+			best = e.obj
+			bestIdx = e.origIdx
+		}
+	}
+	return best
+}
+
 func (idx *anomalyIndex) covering(vehicleID, lineCode, ts any) *Obj {
-	if idx == nil || len(idx.byKey) == 0 || !truthy(vehicleID) {
+	if idx == nil {
 		return nil
 	}
 	t := jsNumber(ts)
-	if math.IsNaN(t) {
-		return nil
-	}
-	bucket := idx.byKey[anomalyKey{vehicleID: jsString(vehicleID), lineCode: upperLine(lineCode)}]
-	if len(bucket) == 0 {
-		return nil
-	}
-	hi := sort.Search(len(bucket), func(i int) bool { return bucket[i].from > t })
-	if hi == 0 || bucket[hi-1].maxTo < t {
-		return nil
-	}
-	lo := sort.Search(hi, func(i int) bool { return bucket[i].maxTo >= t })
-	var best *Obj
-	bestIdx := 0
-	for i := lo; i < hi; i++ {
-		e := bucket[i]
-		if t >= e.from && t <= e.to {
-			if best == nil || e.origIdx < bestIdx {
-				best = e.obj
-				bestIdx = e.origIdx
-			}
-		}
-	}
-	return best
+	return findEarliest(idx.byKey, vehicleID, lineCode, t, t, false)
 }
 
 func (idx *anomalyIndex) overlapping(vehicleID, lineCode, fromTs, toTs any) *Obj {
-	if idx == nil || len(idx.byKey) == 0 || !truthy(vehicleID) {
+	if idx == nil {
 		return nil
 	}
-	from, to := jsNumber(fromTs), jsNumber(toTs)
-	if math.IsNaN(from) || math.IsNaN(to) {
-		return nil
-	}
-	bucket := idx.byKey[anomalyKey{vehicleID: jsString(vehicleID), lineCode: upperLine(lineCode)}]
-	if len(bucket) == 0 {
-		return nil
-	}
-	hi := sort.Search(len(bucket), func(i int) bool { return bucket[i].from > to })
-	if hi == 0 || bucket[hi-1].maxTo < from {
-		return nil
-	}
-	lo := sort.Search(hi, func(i int) bool { return bucket[i].maxTo >= from })
-	var best *Obj
-	bestIdx := 0
-	for i := lo; i < hi; i++ {
-		e := bucket[i]
-		if e.from <= to && e.to >= from {
-			if best == nil || e.origIdx < bestIdx {
-				best = e.obj
-				bestIdx = e.origIdx
-			}
-		}
-	}
-	return best
+	return findEarliest(idx.byKey, vehicleID, lineCode, jsNumber(fromTs), jsNumber(toTs), false)
 }
 
 func (idx *anomalyIndex) touching(vehicleID, lineCode, fromTs, toTs any) *Obj {
-	if idx == nil || len(idx.touchingByKey) == 0 || !truthy(vehicleID) {
+	if idx == nil {
 		return nil
 	}
-	from, to := jsNumber(fromTs), jsNumber(toTs)
-	if math.IsNaN(from) || math.IsNaN(to) {
-		return nil
-	}
-	bucket := idx.touchingByKey[anomalyKey{vehicleID: jsString(vehicleID), lineCode: upperLine(lineCode)}]
-	if len(bucket) == 0 {
-		return nil
-	}
-	hi := sort.Search(len(bucket), func(i int) bool { return bucket[i].minStart > to })
-	if hi == 0 || bucket[hi-1].maxEnd < from {
-		return nil
-	}
-	lo := sort.Search(hi, func(i int) bool { return bucket[i].maxEnd >= from })
-	var best *Obj
-	bestIdx := 0
-	for i := lo; i < hi; i++ {
-		e := bucket[i]
-		if (e.lastServed >= from && e.lastServed <= to) || (e.from <= to && e.to >= from) {
-			if best == nil || e.origIdx < bestIdx {
-				best = e.obj
-				bestIdx = e.origIdx
-			}
-		}
-	}
-	return best
+	return findEarliest(idx.touchingByKey, vehicleID, lineCode, jsNumber(fromTs), jsNumber(toTs), true)
 }
 
 // ---------------------------------------------------------------- schedule lookups (historyDb helpers)

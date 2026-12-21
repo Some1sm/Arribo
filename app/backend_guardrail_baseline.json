@@ -4,7 +4,7 @@
   "goMaxLines": {
     "app/agency.go": 1019,
     "app/ambvehicles.go": 2179,
-    "app/anomalies.go": 1145,
+    "app/anomalies.go": 1062,
     "app/express.go": 1242,
     "app/geo.go": 1247,
     "app/girona.go": 2004,

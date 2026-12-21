@@ -376,6 +376,127 @@ func TestAnomalyAndDeadheadIndex(t *testing.T) {
 			t.Errorf("touching lsOnly = %v, want lsOnly", got)
 		}
 	})
+
+	t.Run("newRelinkWindowIndex hasCovering and hasOverlapping boundary and NaN cases", func(t *testing.T) {
+		var nilIdx *anomalyIndex
+		if nilIdx.hasCovering("2601", "L1", 1000.0) {
+			t.Error("nil index hasCovering should be false")
+		}
+		if nilIdx.hasOverlapping("2601", "L1", 1000.0, 1100.0) {
+			t.Error("nil index hasOverlapping should be false")
+		}
+		if nilIdx.covering("2601", "L1", 1000.0) != nil || nilIdx.overlapping("2601", "L1", 1000.0, 1100.0) != nil || nilIdx.touching("2601", "L1", 1000.0, 1100.0) != nil {
+			t.Error("nil index covering/overlapping/touching should be nil")
+		}
+
+		emptyIdx := newRelinkWindowIndex(0, nil)
+		if emptyIdx.hasCovering("2601", "L1", 1000.0) || emptyIdx.hasOverlapping("2601", "L1", 1000.0, 1100.0) {
+			t.Error("empty relink index should return false")
+		}
+
+		type win struct {
+			vid, lc  string
+			from, to float64
+		}
+		wins := []win{
+			{vid: "2601", lc: "L1", from: math.NaN(), to: 1200.0},
+			{vid: "2601", lc: "L1", from: 1000.0, to: math.NaN()},
+			{vid: "2601", lc: "L1", from: 5000.0, to: 6000.0},
+			{vid: "2601", lc: "L1", from: 1000.0, to: 2000.0},
+			{vid: "2601", lc: "L1", from: 1500.0, to: 3500.0},
+			{vid: "2601", lc: "L1", from: 1800.0, to: 2200.0},
+			{vid: "2602", lc: "L2", from: 1000.0, to: 2000.0},
+		}
+		idx := newRelinkWindowIndex(len(wins), func(i int) (string, string, float64, float64) {
+			w := wins[i]
+			return w.vid, w.lc, w.from, w.to
+		})
+
+		// NaN query guards.
+		if idx.hasCovering("2601", "L1", math.NaN()) {
+			t.Error("hasCovering(NaN) should be false")
+		}
+		if idx.hasOverlapping("2601", "L1", math.NaN(), 1500.0) {
+			t.Error("hasOverlapping(NaN from) should be false")
+		}
+		if idx.hasOverlapping("2601", "L1", 1500.0, math.NaN()) {
+			t.Error("hasOverlapping(NaN to) should be false")
+		}
+
+		// hasCovering boundary, interior, gap, case-insensitive, and missing-key cases.
+		for _, tc := range []struct {
+			vid, lc string
+			ts      float64
+			want    bool
+		}{
+			{"2601", "L1", 999.0, false},
+			{"2601", "L1", 1000.0, true},
+			{"2601", "l1", 2000.0, true},
+			{"2601", "L1", 3500.0, true},
+			{"2601", "L1", 3501.0, false},
+			{"2601", "L1", 4999.0, false},
+			{"2601", "L1", 5000.0, true},
+			{"2601", "L1", 6000.0, true},
+			{"2601", "L1", 6001.0, false},
+			{"2601", "L2", 1500.0, false},
+			{"9999", "L1", 1500.0, false},
+		} {
+			if got := idx.hasCovering(tc.vid, tc.lc, tc.ts); got != tc.want {
+				t.Errorf("hasCovering(%q, %q, %v) = %v, want %v", tc.vid, tc.lc, tc.ts, got, tc.want)
+			}
+		}
+
+		// hasOverlapping boundary, interior, gap, and multi-interval cases.
+		for _, tc := range []struct {
+			vid, lc  string
+			from, to float64
+			want     bool
+		}{
+			{"2601", "L1", 0, 999, false},
+			{"2601", "L1", 500, 1000, true},
+			{"2601", "l1", 2100, 2300, true},
+			{"2601", "L1", 3500, 4000, true},
+			{"2601", "L1", 3501, 4999, false},
+			{"2601", "L1", 4500, 5000, true},
+			{"2601", "L1", 6000, 7000, true},
+			{"2601", "L1", 6001, 7000, false},
+			{"2601", "L1", 0, 10000, true},
+			{"2602", "l2", 1500, 1600, true},
+			{"2602", "L1", 1500, 1600, false},
+		} {
+			if got := idx.hasOverlapping(tc.vid, tc.lc, tc.from, tc.to); got != tc.want {
+				t.Errorf("hasOverlapping(%q, %q, %v, %v) = %v, want %v", tc.vid, tc.lc, tc.from, tc.to, got, tc.want)
+			}
+		}
+	})
+}
+
+func BenchmarkAnomalyIndexHasCovering(b *testing.B) {
+	idx := newRelinkWindowIndex(64, func(i int) (string, string, float64, float64) {
+		base := float64(i * 1000)
+		return "2675", "L1", base, base + 500
+	})
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if !idx.hasCovering("2675", "L1", 32250.0) {
+			b.Fatal("expected hit")
+		}
+	}
+}
+
+func BenchmarkAnomalyIndexHasOverlapping(b *testing.B) {
+	idx := newRelinkWindowIndex(64, func(i int) (string, string, float64, float64) {
+		base := float64(i * 1000)
+		return "2675", "L1", base, base + 500
+	})
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if !idx.hasOverlapping("2675", "L1", 32100.0, 32600.0) {
+			b.Fatal("expected hit")
+		}
+	}
 }
 
 func TestScheduleFallbackHelpers(t *testing.T) {
