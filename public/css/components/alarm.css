@@ -106,3 +106,204 @@
   background: #065f46;
 }
 
+/* Persistent Active Alarm & GPS Error Banner */
+.active-alarm-banner {
+  position: relative;
+  z-index: 30;
+  pointer-events: auto;
+  max-width: 1200px;
+  margin: var(--space-3) auto 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--bg-surface);
+  border: 1px solid var(--status-estimated);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.active-alarm-banner[hidden] {
+  display: none;
+}
+
+.active-alarm-banner.is-error-only {
+  border-color: var(--danger);
+  background: var(--bg-surface);
+}
+
+.alarm-banner-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.alarm-banner-item + .alarm-banner-item {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.alarm-banner-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.alarm-banner-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-full);
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: var(--status-estimated-tint);
+  color: var(--status-estimated);
+}
+
+.alarm-banner-mode--arrival {
+  background: var(--brand-tint);
+  color: var(--brand);
+}
+
+.alarm-banner-stop {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.alarm-banner-meta {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.alarm-banner-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.alarm-preset-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.alarm-preset-btn {
+  min-height: var(--target-size-min);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-control);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: var(--btn-transition);
+}
+
+.alarm-preset-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.alarm-preset-btn.active {
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--on-action);
+}
+
+.alarm-banner-cancel-btn,
+.alarm-banner-retry-btn {
+  min-height: var(--target-size-min);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: var(--btn-transition);
+}
+
+.alarm-banner-cancel-btn {
+  background: var(--danger-tint);
+  border: 1px solid var(--danger);
+  color: var(--danger);
+}
+
+.alarm-banner-cancel-btn:hover {
+  background: var(--bg-surface-hover);
+}
+
+.alarm-banner-retry-btn {
+  background: var(--action);
+  border: 1px solid var(--action);
+  color: var(--on-action);
+}
+
+.alarm-banner-retry-btn:hover {
+  background: var(--action-hover);
+  border-color: var(--action-hover);
+}
+
+.alarm-banner-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--danger-tint);
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.alarm-banner-error-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.alarm-banner-warning {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--alert-surface);
+  border: 1px solid var(--alert-border);
+  color: var(--alert-fg);
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
+.modal-alarm-config {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.settings-alarm-lead-row {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+@media (max-width: 640px) {
+  .active-alarm-banner {
+    margin: var(--space-2) var(--space-3) 0;
+    padding: var(--space-3);
+  }
+
+  .alarm-banner-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+

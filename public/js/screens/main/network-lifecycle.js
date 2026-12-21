@@ -235,15 +235,17 @@
           this.refreshNetworkMap(false);
           this.startNetworkMapTimer();
         }
+        this.syncAlarmUI?.();
       } else if (!this.isTabVisible) {
         // User switched to another of their 15 tabs: cancel RAF loop immediately to free up GPU & CPU RAM
         if (this.animFrameId) {
           cancelAnimationFrame(this.animFrameId);
           this.animFrameId = null;
         }
-        // Suspend the SSE stream while hidden: the browser reopens it on
-        // return with a full fresh snapshot.
-        this.closeFleetStream();
+        // Suspend the SSE stream while hidden unless an alarm is armed.
+        if (!this.hasActiveAlarm?.()) {
+          this.closeFleetStream();
+        }
         this.stopNetworkMapTimer();
       }
     });

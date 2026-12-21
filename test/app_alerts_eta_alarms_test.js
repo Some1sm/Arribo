@@ -1682,6 +1682,260 @@ function testProximityAlarmAndAudioLifecycle() {
   assert.equal(h.consoleWarns.length, 1);
 }
 
+async function testUnifiedAlarmBannerPresetsAndErrors() {
+  const h = createAppHarness();
+  const app = h.createApp();
+
+  const banner = h.ensureEl('active-alarm-banner', { hidden: true });
+  const alarmBtn = h.ensureEl('modal-proximity-alarm-btn', { tagName: 'BUTTON' });
+  const alarmBtnText = h.ensureEl('modal-alarm-btn-text');
+  const alertBackdrop = h.ensureEl('alarm-alert-backdrop');
+  h.ensureEl('alarm-alert-stop-name');
+  h.ensureEl('btn-alarm-dismiss', { tagName: 'BUTTON' });
+
+  app.setupProximityAlarmEvents();
+
+  // 1. Missing navigator.geolocation keeps alarm inactive and surfaces localized error
+  const origGeo = h.navigatorObj.geolocation;
+  h.navigatorObj.geolocation = undefined;
+  app.toggleProximityAlarm({ id: 'S1', name: 'Pl. Tereses', lat: 10.0, lon: 20.0 });
+  assert.equal(app.activeProximityAlarm, null);
+  assert.equal(alarmBtn.classList.contains('active'), false);
+  assert.equal(banner.hidden, false);
+  assert.equal(banner.getAttribute('role'), 'alert');
+  assert.ok(banner.innerHTML.includes('alarm.errUnsupported'));
+  h.navigatorObj.geolocation = origGeo;
+
+  // 2. Permission API returning 'denied' keeps alarm inactive and shows guidance + retry
+  h.navigatorObj.permissions = {
+    query: async () => ({ state: 'denied' })
+  };
+  app.toggleProximityAlarm({ id: 'S1', name: 'Pl. Tereses', lat: 10.0, lon: 20.0 });
+  await h.flushMicrotasks();
+  assert.equal(app.activeProximityAlarm, null);
+  assert.equal(h.geoWatches.length, 0);
+  assert.equal(banner.hidden, false);
+  assert.ok(banner.innerHTML.includes('alarm.errDenied'));
+  assert.ok(banner.innerHTML.includes('data-alarm-action="retry-proximity"'));
+
+  // 3. Permission granted -> arms alarm, shows persistent banner with stop name, threshold, live distance
+  h.navigatorObj.permissions = {
+    query: async () => ({ state: 'granted' })
+  };
+  h.FakeNotification.permission = 'denied';
+  app.toggleProximityAlarm({ id: 'S1', name: 'Pl. Tereses', lat: 10.0, lon: 20.0 });
+  await h.flushMicrotasks();
+  assert.equal(app.activeProximityAlarm.stopId, 'S1');
+  assert.equal(banner.hidden, false);
+  assert.equal(banner.getAttribute('role'), 'status');
+  assert.ok(banner.innerHTML.includes('Pl. Tereses'));
+  assert.ok(banner.innerHTML.includes('350 m'));
+  assert.ok(banner.innerHTML.includes('alarm.warnNoNotif'), 'Must warn when Notification permission is denied');
+
+  // Closing stop modal keeps persistent banner visible
+  app.closeStopModal();
+  assert.equal(banner.hidden, false);
+  assert.ok(banner.innerHTML.includes('Pl. Tereses'));
+
+  // Geolocation update updates live distance in banner
+  const watch1 = h.geoWatches[h.geoWatches.length - 1];
+  watch1.success({ coords: { latitude: 10.005, longitude: 20.0 } }); // ~556 m
+  assert.ok(banner.innerHTML.includes('556 m'));
+  assert.equal(alertBackdrop.classList.contains('active'), false);
+
+  // Changing proximity radius preset to 1000 m persists in localStorage and triggers immediately since 556 m < 1000 m
+  app.setProximityRadiusMeters(1000);
+  assert.equal(h.storageMap.get('arribo_alarm_radius_m'), '1000');
+  assert.equal(alertBackdrop.classList.contains('active'), true);
+  assert.equal(app.activeProximityAlarm, null);
+  app.dismissProximityAlert();
+
+  // Re-arming reads persisted 1000 m radius
+  const appReloaded = h.createApp();
+  assert.equal(appReloaded.getProximityRadiusMeters(), 1000);
+
+  // 4. watchPosition error codes (1, 2, 3) clear alarm and show actionable error banner
+  delete h.navigatorObj.permissions;
+  for (const [code, expectedKey] of [[1, 'alarm.errDenied'], [2, 'alarm.errUnavailable'], [3, 'alarm.errTimeout']]) {
+    app.toggleProximityAlarm({ id: 'S2', name: 'Rodalies', lat: 10.0, lon: 20.0 });
+    assert.equal(app.activeProximityAlarm.stopId, 'S2');
+    const w = h.geoWatches[h.geoWatches.length - 1];
+    w.error({ code });
+    assert.equal(app.activeProximityAlarm, null);
+    assert.equal(app.alarmWatchId, null);
+    assert.equal(alarmBtn.classList.contains('active'), false);
+    assert.ok(banner.innerHTML.includes(expectedKey), `Expected ${expectedKey} for code ${code}`);
+  }
+
+  // Clicking Retry in banner re-arms the failed stop
+  banner.dispatchEvent({
+    type: 'click',
+    target: {
+      closest(sel) {
+        if (sel === '[data-alarm-action]') {
+          return { getAttribute: () => 'retry-proximity' };
+        }
+        return null;
+      }
+    }
+  });
+  assert.equal(app.activeProximityAlarm.stopId, 'S2');
+
+  // Clicking Cancel in banner clears alarm and syncs modal button
+  banner.dispatchEvent({
+    type: 'click',
+    target: {
+      closest(sel) {
+        if (sel === '[data-alarm-action]') {
+          return { getAttribute: () => 'cancel-proximity' };
+        }
+        return null;
+      }
+    }
+  });
+  assert.equal(app.activeProximityAlarm, null);
+  assert.equal(banner.hidden, true);
+  assert.equal(alarmBtn.classList.contains('active'), false);
+  assert.equal(alarmBtnText.textContent, 'modal.alarmOff');
+}
+
+async function testArrivalAlertsCompositeDedupAudioResumeAndBackground() {
+  const h = createAppHarness();
+  const app = h.createApp({
+    allStops: [{ id: 'ST1', name: 'Parc Central', lat: 10.0, lon: 20.0 }],
+    targetStopsByLine: { '1_0': 'ST1' }
+  });
+
+  const banner = h.ensureEl('active-alarm-banner', { hidden: true });
+  h.ensureEl('sound-icon-on');
+  h.ensureEl('sound-icon-off');
+  app.setupProximityAlarmEvents();
+
+  // 1. Suspended AudioContext calls resume() before creating/starting oscillator
+  let resumeCalls = 0;
+  const suspendedCtx = {
+    state: 'suspended',
+    currentTime: 2.0,
+    destination: { kind: 'dest' },
+    oscillators: [],
+    resume() {
+      resumeCalls++;
+      this.state = 'running';
+      return Promise.resolve();
+    },
+    createOscillator() {
+      const osc = {
+        type: null,
+        started: false,
+        stoppedAt: null,
+        frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+        connect() {},
+        start() { this.started = true; },
+        stop(at) { this.stoppedAt = at; }
+      };
+      this.oscillators.push(osc);
+      return osc;
+    },
+    createGain() {
+      return {
+        gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+        connect() {}
+      };
+    }
+  };
+  app.audioContext = suspendedCtx;
+  app.playChime();
+  assert.equal(resumeCalls, 1, 'Suspended AudioContext must call resume() before playback');
+  await h.flushMicrotasks();
+  assert.equal(suspendedCtx.oscillators.length, 1);
+  assert.equal(suspendedCtx.oscillators[0].started, true);
+
+  // 2. Arrival lead-time preset persistence & composite deduplication (stopId::vehicleId)
+  app.setArrivalLeadTimeMinutes(5);
+  assert.equal(h.storageMap.get('arribo_alarm_lead_min'), '5');
+  app.toggleSound(); // enable arrival alerts
+  assert.equal(app.soundEnabled, true);
+  assert.equal(banner.hidden, false);
+  assert.ok(banner.innerHTML.includes('5 min'));
+
+  const oscBefore = suspendedCtx.oscillators.length;
+  // Bus 2670 is 240s away (<= 5 min preset) -> triggers chime
+  app.checkArrivalAlerts({
+    activeBuses: [{ vehicleId: '2670', toStopId: 'ST1', secondsToNextStop: 240 }]
+  }, 'ST1');
+  assert.equal(suspendedCtx.oscillators.length, oscBefore + 1);
+
+  // Same Bus 2670 still approaching -> does NOT double-chime
+  app.checkArrivalAlerts({
+    activeBuses: [{ vehicleId: '2670', toStopId: 'ST1', secondsToNextStop: 200 }]
+  }, 'ST1');
+  assert.equal(suspendedCtx.oscillators.length, oscBefore + 1);
+
+  // Consecutive Bus 2671 approaching the SAME target stop -> triggers a fresh chime!
+  app.checkArrivalAlerts({
+    activeBuses: [
+      { vehicleId: '2670', toStopId: 'ST1', secondsToNextStop: 120 },
+      { vehicleId: '2671', toStopId: 'ST1', secondsToNextStop: 290 }
+    ]
+  }, 'ST1');
+  assert.equal(suspendedCtx.oscillators.length, oscBefore + 2, 'Second bus approaching same stop must trigger fresh chime');
+
+  // After Bus 2670 departs, its composite key is expired so a later trip can trigger again
+  app.checkArrivalAlerts({
+    activeBuses: [{ vehicleId: '2671', toStopId: 'ST1', secondsToNextStop: 200 }]
+  }, 'ST1');
+  assert.equal(app._alertedArrivalKeys.has('ST1::2670'), false, 'Departed bus key must be cleared');
+
+  // 3. Page visibility: hidden tab with active alarm retains SSE stream, cancels RAF, polls at reduced cadence, and fires Notification
+  let closeStreamCalls = 0;
+  let refreshCalls = 0;
+  let cancelRafCalls = 0;
+  h.sandbox.cancelAnimationFrame = () => { cancelRafCalls++; };
+  app.closeFleetStream = () => { closeStreamCalls++; };
+  app.stopNetworkMapTimer = () => {};
+  app.setupFleetStream = () => {};
+  app.startAnimationLoop = () => {};
+  app.refreshAllData = () => { refreshCalls++; };
+  app.animFrameId = 42;
+  app.setupPageVisibility();
+  app.startAutoRefresh();
+
+  h.documentObj.hidden = true;
+  h.documentObj.dispatchEvent({ type: 'visibilitychange' });
+  assert.equal(app.isTabVisible, false);
+  assert.equal(cancelRafCalls, 1, 'RAF must always be cancelled when tab is hidden');
+  assert.equal(closeStreamCalls, 0, 'SSE stream stays open while an alarm is armed');
+
+  // Reduced-cadence background poll (60s) fires when alarm is armed
+  await h.advance(59000);
+  assert.equal(refreshCalls, 0);
+  await h.advance(1000);
+  assert.equal(refreshCalls, 1);
+
+  // Background arrival triggers browser Notification when granted
+  h.FakeNotification.permission = 'granted';
+  app.checkArrivalAlerts({
+    activeBuses: [{ vehicleId: '2675', toStopId: 'ST1', secondsToNextStop: 110 }]
+  }, 'ST1');
+  assert.equal(h.notifications.length, 1);
+  assert.equal(h.notifications[0].title, 'alarm.arrivalNotifTitle');
+
+  // 4. Hidden tab with NO alarm armed closes SSE stream and pauses polling as before
+  app.toggleSound(); // disarm
+  assert.equal(app.hasActiveAlarm(), false);
+  assert.equal(closeStreamCalls, 1, 'Disarming last alarm while hidden closes SSE stream');
+
+  h.documentObj.hidden = false;
+  h.documentObj.dispatchEvent({ type: 'visibilitychange' });
+  refreshCalls = 0;
+  closeStreamCalls = 0;
+  h.documentObj.hidden = true;
+  h.documentObj.dispatchEvent({ type: 'visibilitychange' });
+  assert.equal(closeStreamCalls, 1, 'Hiding tab with no alarm closes SSE stream');
+  await h.advance(120000);
+  assert.equal(refreshCalls, 0, 'Hiding tab with no alarm pauses polling');
+}
+
 (async () => {
   testIsDisruptionActiveTimeWindows();
   await testOpenDisruptionsModalAndRenderList();
@@ -1697,7 +1951,9 @@ function testProximityAlarmAndAudioLifecycle() {
   testLinePicker();
   await testFleetPollingAndActiveBusesCount();
   testProximityAlarmAndAudioLifecycle();
-  console.log('PASS app_alerts_eta_alarms_test.js (14 tests)');
+  await testUnifiedAlarmBannerPresetsAndErrors();
+  await testArrivalAlertsCompositeDedupAudioResumeAndBackground();
+  console.log('PASS app_alerts_eta_alarms_test.js (16 tests)');
 })().catch(err => {
   console.error(err);
   process.exitCode = 1;

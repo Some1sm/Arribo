@@ -126,6 +126,7 @@
     this.currentTargetStop = stop;
     this.currentTargetStopData = data;
     this.currentTargetLineData = lData;
+    if (this.soundEnabled) this.renderAlarmBanner?.();
     const next = data.nextBus || (data.upcomingDepartures && data.upcomingDepartures[0]) || null;
 
     if (titleEl) titleEl.textContent = stop.name || window.TransitUtils.t('stop.fallbackName');

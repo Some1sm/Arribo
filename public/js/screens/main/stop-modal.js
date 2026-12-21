@@ -141,6 +141,7 @@
     }
 
     this._openModalBackdrop(modal, null, { onClose: () => this.closeStopModal() });
+    this._bindModalProximityAlarm(stopId, currStop, { name: displayName });
     this.loadModalHubConnections(currStop, stopId);
 
     if (setTargetBtn) {
@@ -256,12 +257,14 @@
       mapsLink.href = `https://www.google.com/maps/search/?api=1&query=${stopObj.lat},${stopObj.lon}`;
     }
 
+    const currStop = (currIndex >= 0 && stopsList) ? stopsList[currIndex] : null;
+    this._bindModalProximityAlarm(stopId, currStop, stopObj);
+
     if (deps.length === 0) {
       listEl.innerHTML = `<div class="modal-departures-empty">${this.esc(window.TransitUtils.t('modal.none'))}</div>`;
       return;
     }
 
-    const currStop = (currIndex >= 0 && stopsList) ? stopsList[currIndex] : null;
     const stopSeq = currStop?.seq || (currIndex >= 0 ? currIndex + 1 : null);
 
     listEl.innerHTML = this.buildDepartureRowsHtml(deps, {
@@ -270,24 +273,24 @@
       showLineBadge: true,
       fallbackLineId: ''
     });
+  },
 
-    // Configure Proximity Wake-Up Alarm Button
+  _bindModalProximityAlarm(stopId, currStop, stopObj) {
     const alarmBtn = document.getElementById('modal-proximity-alarm-btn');
-    const alarmBtnText = document.getElementById('modal-alarm-btn-text');
-    if (alarmBtn && alarmBtnText) {
-      const isAlarmActive = this.activeProximityAlarm && this.activeProximityAlarm.stopId === String(stopId);
-      alarmBtn.classList.toggle('active', Boolean(isAlarmActive));
-      alarmBtnText.textContent = isAlarmActive ? window.TransitUtils.t('modal.alarmOn') : window.TransitUtils.t('modal.alarmOff');
+    const stopPayload = {
+      id: String(stopId),
+      name: currStop?.name || stopObj?.name || window.TransitUtils.t('stop.fallbackName'),
+      lat: stopObj?.lat ?? currStop?.lat,
+      lon: stopObj?.lon ?? currStop?.lon
+    };
+    this._activeInspectStopObj = stopPayload;
+    if (alarmBtn) {
       alarmBtn.onclick = (e) => {
         e.preventDefault();
-        this.toggleProximityAlarm({
-          id: String(stopId),
-          name: currStop?.name || stopObj?.name || window.TransitUtils.t('stop.fallbackName'),
-          lat: stopObj?.lat || currStop?.lat,
-          lon: stopObj?.lon || currStop?.lon
-        });
+        this.toggleProximityAlarm(stopPayload);
       };
     }
+    this.syncAlarmUI?.();
   },
 
   closeStopModal() {

@@ -48,7 +48,22 @@
   },
 
   applyFleetSnapshot(snapshot) {
-    if (!this.isTabVisible) return;
+    if (!this.isTabVisible) {
+      if (this.soundEnabled && this.activeLineId && Array.isArray(snapshot?.vehicles)) {
+        const lId = this.activeLineId;
+        const dir = this.activeDirection;
+        const routeKey = `${lId}_${dir}`;
+        const targetId = this.targetStopsByLine?.[routeKey] || this.allStops?.[0]?.id || null;
+        if (targetId) {
+          const buses = snapshot.vehicles.filter(v =>
+            String(v.lineId) === String(lId) &&
+            (dir === 'both' || v.direction === undefined || String(v.direction) === String(dir))
+          );
+          this.checkArrivalAlerts({ activeBuses: buses }, targetId);
+        }
+      }
+      return;
+    }
 
     if (snapshot.anomaly !== undefined || snapshot.upstreamCanary !== undefined) {
       const isOutage = snapshot.anomaly === 'no_vehicles_during_service' || Boolean(snapshot.upstreamCanary && !snapshot.upstreamCanary.ok);
@@ -144,10 +159,19 @@
   startAutoRefresh() {
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.pollTimer = setInterval(() => {
-      // Inactive Tab Sleep: pause all polling when hidden.
+      // Inactive Tab Sleep: pause all polling when hidden unless an alarm is armed.
       if (!this.isTabVisible) {
+        if (this.hasActiveAlarm?.() && this.soundEnabled && this.activeLineId) {
+          const bgInterval = this.backgroundAlarmPollSec || 60;
+          this._bgAlarmElapsed = (this._bgAlarmElapsed || 0) + 1;
+          if (this._bgAlarmElapsed >= bgInterval) {
+            this._bgAlarmElapsed = 0;
+            this.refreshAllData(false, { background: true });
+          }
+        }
         return;
       }
+      this._bgAlarmElapsed = 0;
       // On visible landing view, periodically refresh favorite stop departures in place.
       if (!this.activeLineId) {
         if (this.favoriteStops && this.favoriteStops.length > 0) {
@@ -240,13 +264,42 @@
 
   setupAudio() {
     this.updateSoundIcons();
+    this.renderAlarmBanner?.();
+  },
+
+  unlockAudio() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      if (!this.audioContext) {
+        this.audioContext = new AudioCtx();
+      }
+      if (this.audioContext.state === 'suspended' && typeof this.audioContext.resume === 'function') {
+        const res = this.audioContext.resume();
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      }
+      return this.audioContext;
+    } catch {
+      return null;
+    }
   },
 
   toggleSound() {
     this.soundEnabled = !this.soundEnabled;
     localStorage.setItem('c10_sound', this.soundEnabled);
+    if (this.soundEnabled) {
+      this.unlockAudio();
+      this._requestAlarmNotificationPermission?.();
+      this.playChime();
+    } else {
+      this._alertedArrivalKeys?.clear?.();
+      this._arrivalCountdownInfo = null;
+      if (!this.isTabVisible && !this.hasActiveAlarm?.()) {
+        this.closeFleetStream();
+      }
+    }
     this.updateSoundIcons();
-    if (this.soundEnabled) this.playChime();
+    this.syncAlarmUI?.();
   },
 
   updateSoundIcons() {
@@ -268,31 +321,103 @@
         this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
       }
       const ctx = this.audioContext;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(587.33, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.3);
-      gain.gain.setValueAtTime(0.15, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.4);
+      const startTone = () => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.3);
+        gain.gain.setValueAtTime(0.15, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.4);
+      };
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        const res = ctx.resume();
+        if (res && typeof res.then === 'function') {
+          res.then(startTone).catch((e) => console.warn('Audio play error:', e));
+          return;
+        }
+      }
+      startTone();
     } catch (e) {
       console.warn('Audio play error:', e);
     }
   },
 
   checkArrivalAlerts(lineData, activeTargetId) {
-    if (!this.soundEnabled) return;
-    const buses = lineData.activeBuses || [];
-    const approaching = buses.some(b => String(b.toStopId || b.nextStopId) === String(activeTargetId) && b.secondsToNextStop && b.secondsToNextStop <= 180);
+    if (!this.soundEnabled || !activeTargetId) return;
+    const targetKey = String(activeTargetId);
+    const buses = Array.isArray(lineData?.activeBuses) ? lineData.activeBuses : [];
+    const leadMinutes = this.getArrivalLeadTimeMinutes ? this.getArrivalLeadTimeMinutes() : 3;
+    const thresholdSec = leadMinutes * 60;
+    const now = Date.now();
+    const KEY_TTL_MS = 15 * 60 * 1000;
 
-    if (approaching && this.lastAlertedTrip !== activeTargetId) {
-      this.lastAlertedTrip = activeTargetId;
-      this.playChime();
+    if (!(this._alertedArrivalKeys instanceof Map)) {
+      this._alertedArrivalKeys = new Map();
     }
+
+    const matchingForStop = buses.filter((b) =>
+      b &&
+      String(b.toStopId || b.nextStopId) === targetKey &&
+      b.secondsToNextStop !== null &&
+      b.secondsToNextStop !== undefined &&
+      Number.isFinite(Number(b.secondsToNextStop)) &&
+      Number(b.secondsToNextStop) >= 0
+    );
+
+    const activeCompositeKeys = new Set();
+    let closestSec = Infinity;
+    let closestVehicle = null;
+    const newlyTriggered = [];
+
+    for (const b of matchingForStop) {
+      const sec = Number(b.secondsToNextStop);
+      const vehicleKey = String(b.tripId || b.vehicleId || b.id || b.plate || 'unknown');
+      const compositeKey = `${targetKey}::${vehicleKey}`;
+      activeCompositeKeys.add(compositeKey);
+      if (sec < closestSec) {
+        closestSec = sec;
+        closestVehicle = vehicleKey;
+      }
+      if (sec <= thresholdSec && !this._alertedArrivalKeys.has(compositeKey)) {
+        this._alertedArrivalKeys.set(compositeKey, now);
+        this.lastAlertedTrip = compositeKey;
+        newlyTriggered.push({ compositeKey, sec, vehicleKey });
+      }
+    }
+
+    // Expire keys for vehicles that have departed the target stop or aged out.
+    for (const [key, ts] of this._alertedArrivalKeys.entries()) {
+      const isSameStop = key.startsWith(`${targetKey}::`);
+      if ((isSameStop && !activeCompositeKeys.has(key)) || (now - ts > KEY_TTL_MS)) {
+        this._alertedArrivalKeys.delete(key);
+      }
+    }
+
+    const stopObj = (this.allStops || []).find(s => String(s.id || s.mouteStopId || s.code) === targetKey);
+    const stopName = stopObj?.name || this.currentTargetStopData?.targetStop?.name || window.TransitUtils.t('alarm.activeStopFallback');
+    this._arrivalCountdownInfo = Number.isFinite(closestSec)
+      ? { stopId: targetKey, stopName, seconds: closestSec, vehicleId: closestVehicle }
+      : { stopId: targetKey, stopName, seconds: null, vehicleId: null };
+
+    if (newlyTriggered.length > 0) {
+      this.playChime();
+      if (!this.isTabVisible && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        const minAway = Math.max(1, Math.ceil(newlyTriggered[0].sec / 60));
+        try {
+          new Notification(window.TransitUtils.t('alarm.arrivalNotifTitle'), {
+            body: window.TransitUtils.t('alarm.arrivalNotifBody', { stop: stopName, min: minAway }),
+            icon: '/favicon.ico'
+          });
+        } catch {}
+      }
+    }
+
+    this.renderAlarmBanner?.();
   }
   });
 })();
