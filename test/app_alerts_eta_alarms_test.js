@@ -926,6 +926,128 @@ function testDisruptionsSearchBenchmark100Items() {
   );
 }
 
+function testPrepareDisruptionsCardHeuristics() {
+  const h = createAppHarness({ startNow: new Date(2026, 8, 5, 14, 0, 0).getTime() });
+  const container = h.ensureEl('disruptions-list-container');
+  const app = h.createApp({ activeLineId: null, activeLineData: null });
+  const RAIL_SVG_MARKER = '<rect x="4" y="3" width="16" height="16" rx="2"/>';
+
+  const renderCard = (item) => {
+    const prepared = app._prepareDisruptions([item]);
+    assert.equal(prepared.length, 1, `expected active disruption for "${item.title}"`);
+    app.renderDisruptionsList(prepared, '');
+    return container.innerHTML;
+  };
+
+  // 1. Rail SVG selection by mode ('rail', 'metro', 'tram')
+  for (const mode of ['rail', 'metro', 'tram']) {
+    const html = renderCard({
+      title: 'Avís de servei',
+      affectedLines: 'R1',
+      description: 'Retards puntuals',
+      mode,
+      active: true
+    });
+    assert.ok(html.includes(RAIL_SVG_MARKER), `mode="${mode}" must select rail SVG`);
+  }
+
+  // 2. Rail SVG selection by keywords in affectedCities or title (Rodalies, Renfe, FGC, TRAM, Metro)
+  for (const [cities, title] of [
+    ['Rodalies de Catalunya', 'Incidència general'],
+    ['', 'Avís Renfe R1'],
+    ['FGC Vallès', 'Modificació'],
+    ['', 'Servei TRAM afectat'],
+    ['Barcelona', 'Talls al Metro']
+  ]) {
+    const html = renderCard({
+      title,
+      affectedCities: cities,
+      affectedLines: 'S1',
+      description: 'Fins nou avís',
+      active: true
+    });
+    assert.ok(html.includes(RAIL_SVG_MARKER), `keyword in "${cities} ${title}" must select rail SVG`);
+  }
+
+  // 3. Bus disruption without rail mode or keywords uses canonical bus SVG
+  {
+    const html = renderCard({
+      title: 'Obres a la Riera',
+      affectedLines: 'L1',
+      description: 'Desviament temporal',
+      active: true
+    });
+    assert.ok(!html.includes(RAIL_SVG_MARKER), 'bus disruption must not use rail SVG');
+    assert.ok(html.includes('<svg '), 'bus disruption must still render bus SVG icon');
+  }
+
+  // 4. Mataró Bus operator fallback for L1..L8 when affectedCities is empty, explicit cities preserved, non-matching lines omit tag
+  for (let n = 1; n <= 8; n++) {
+    const html = renderCard({
+      title: `Tall L${n}`,
+      affectedLines: `l${n}, L1`,
+      affectedCities: '   ',
+      description: 'Fins nou avís',
+      active: true
+    });
+    assert.ok(
+      html.includes('<span class="disruption-tag">Mataró Bus</span>'),
+      `L${n} with empty affectedCities must fall back to Mataró Bus tag`
+    );
+  }
+  {
+    const htmlExplicit = renderCard({
+      title: 'Tall L1',
+      affectedLines: 'L1',
+      affectedCities: 'Argentona',
+      description: 'Fins nou avís',
+      active: true
+    });
+    assert.ok(htmlExplicit.includes('<span class="disruption-tag">Argentona</span>'), 'explicit affectedCities must override Mataró Bus fallback');
+    assert.ok(!htmlExplicit.includes('Mataró Bus'));
+  }
+  for (const nonMataro of ['L9', 'L10', 'R1', 'C10', '']) {
+    const html = renderCard({
+      title: `Avís ${nonMataro || 'general'}`,
+      affectedLines: nonMataro,
+      affectedCities: '',
+      description: 'Fins nou avís',
+      active: true
+    });
+    assert.ok(!html.includes('disruption-tag'), `non-matching affectedLines="${nonMataro}" with empty affectedCities must omit .disruption-tag`);
+  }
+
+  // 5. lang="es" heuristic tagging on both .disruption-title and .disruption-body-text for Spanish trigger phrases only
+  const esTriggers = [
+    { title: 'Circulación interrumpida', description: 'Detalls en català' },
+    { title: 'Aviso general', description: 'Incidencia en la circulacion actual' },
+    { title: 'Red ferroviaria', description: 'Sin servicio' },
+    { title: 'Corte en el tramo norte', description: 'Bus alternativo' },
+    { title: 'Alternativa', description: 'Servicio cubierto mediante autobús' },
+    { title: 'Aviso', description: 'Afectación en los servicios de la línea R1' },
+    { title: 'Aviso', description: 'Modificados servicios de la linea' },
+    { title: 'Desvío', description: 'Válido hasta nuevo aviso' }
+  ];
+  for (const trig of esTriggers) {
+    const html = renderCard({ ...trig, affectedLines: 'R1', active: true });
+    assert.ok(html.includes('<span class="disruption-title" lang="es">'), `Spanish trigger "${trig.title} / ${trig.description}" must add lang="es" to .disruption-title`);
+    assert.ok(html.includes('<div class="disruption-body-text" lang="es">'), `Spanish trigger "${trig.title} / ${trig.description}" must add lang="es" to .disruption-body-text`);
+  }
+
+  // Non-Spanish Catalan alert must NOT get lang="es"
+  {
+    const htmlCa = renderCard({
+      title: 'Circulació interrompuda per obres',
+      affectedLines: 'L2',
+      description: 'Servei alternatiu fins nou avís',
+      active: true
+    });
+    assert.ok(htmlCa.includes('<span class="disruption-title">'), 'Catalan title must omit lang="es"');
+    assert.ok(htmlCa.includes('<div class="disruption-body-text">'), 'Catalan body must omit lang="es"');
+    assert.ok(!htmlCa.includes('lang="es"'), 'Catalan alert must not contain lang="es"');
+  }
+}
+
 // ============================================================================
 // 2. Rail alerts banner, delay stats, decodeHtml, safeUrl
 // ============================================================================
@@ -1687,6 +1809,7 @@ function testProximityAlarmAndAudioLifecycle() {
   await testOpenDisruptionsModalAndRenderList();
   await testDisruptionsModalSearchOptimizationAndDebounce();
   testDisruptionsSearchBenchmark100Items();
+  testPrepareDisruptionsCardHeuristics();
   await testRenderLineDelayStats();
   testDecodeHtmlAndSafeUrl();
   testRenderDisruptionsBannerAndRailAlertsBanner();
@@ -1697,7 +1820,7 @@ function testProximityAlarmAndAudioLifecycle() {
   testLinePicker();
   await testFleetPollingAndActiveBusesCount();
   testProximityAlarmAndAudioLifecycle();
-  console.log('PASS app_alerts_eta_alarms_test.js (14 tests)');
+  console.log('PASS app_alerts_eta_alarms_test.js (15 tests)');
 })().catch(err => {
   console.error(err);
   process.exitCode = 1;

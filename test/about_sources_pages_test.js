@@ -786,6 +786,118 @@ async function testSourcesCanonicalCatalogRealtimeTokenParity() {
   ok('sources.js handles every canonical catalogRealtime token emitted by Go');
 }
 
+async function testSourcesDatesTiersOpenableAndLocaleCounts() {
+  const openableLines = Array.from({ length: 10500 }, (_, i) => ({
+    id: `L_${i}`,
+    agencyId: i === 0 ? 'mataro' : (i < 4 ? 'fgc' : 'moventis')
+  }));
+  const nonOpenableLines = [
+    { id: 'HIDDEN_MATARO', agencyId: 'mataro', openable: false },
+    { id: 'HIDDEN_STATIC_1', agencyId: 'static_only', openable: false },
+    { id: 'HIDDEN_STATIC_2', agencyId: 'static_only', openable: false }
+  ];
+
+  const catalog = {
+    operators: [
+      { id: 'mataro', name: 'Mataró Bus', dataUpdatedAt: '2026-04-09' },
+      { id: 'fgc', name: 'FGC', realtime: 'gtfsrt', dataUpdatedAt: '2026-12-31' },
+      { id: 'rodalies', name: 'Rodalies', realtime: 'positions', dataUpdatedAt: '2026-01-05' },
+      { id: 'tmb', name: 'TMB', realtime: 'predicted', dataUpdatedAt: 'Q1 2026' },
+      { id: 'amb', name: 'AMB', realtime: 'predictions' },
+      { id: 'sagales', name: 'Sagalés', realtime: 'unofficial' },
+      { id: 'moventis', name: 'Moventis', realtime: 'estimated' },
+      { id: 'static_only', name: 'Static Op', realtime: 'timetable' },
+      { id: 'unknown_rt', name: 'Unknown RT' }
+    ],
+    lines: [...openableLines, ...nonOpenableLines]
+  };
+
+  const i18n = createI18nMock('ca', {
+    es: {
+      'sources.summary': '{ops} operadores · {lines} líneas',
+      'sources.updated': 'Actualizado {date}',
+      'landing.linesOne': '{n} línea',
+      'landing.linesMany': '{n} líneas'
+    }
+  });
+  const { dom, sandbox, announcements } = createSharedSandbox({
+    i18n,
+    fetchImpl: async () => ({ ok: true, json: async () => catalog })
+  });
+  const grid = dom.makeEl('div', 'sources-operators-grid');
+  const summary = dom.makeEl('span', 'sources-summary-pill');
+  dom.body.appendChild(grid);
+  dom.body.appendChild(summary);
+
+  fl.runFilesInContext([fl.SOURCES_FILE], sandbox);
+  dom.doc.dispatchEvent({ type: 'DOMContentLoaded' });
+  await flushAsync();
+
+  // Catalan: DD/MM/YYYY ISO dates, non-ISO passthrough, all 4 data-tier classes, openable:false exclusion, locale summary
+  const caCards = grid.innerHTML.split('<article class="source-card">').slice(1);
+  assert.equal(caCards.length, catalog.operators.length);
+
+  // All 4 data-tier values
+  const expectedTiers = [
+    'is-gps',       // mataro default
+    'is-gps',       // gtfsrt
+    'is-gps',       // positions
+    'is-live',      // predicted
+    'is-live',      // predictions
+    'is-live',      // unofficial
+    'is-estimated', // estimated
+    'is-static',    // timetable
+    'is-static'     // unknown/empty
+  ];
+  expectedTiers.forEach((tier, idx) => {
+    assert.ok(
+      caCards[idx].includes(`<div class="source-card-meta" data-tier="${tier}">`),
+      `operator ${catalog.operators[idx].id} must have data-tier="${tier}"`
+    );
+  });
+
+  // ISO dates in Catalan (DD/MM/YYYY) and non-ISO passthrough
+  assert.ok(caCards[0].includes('Actualitzat 09/04/2026'), 'Catalan ISO date must format as DD/MM/YYYY');
+  assert.ok(caCards[1].includes('Actualitzat 31/12/2026'));
+  assert.ok(caCards[2].includes('Actualitzat 05/01/2026'));
+  assert.ok(caCards[3].includes('Actualitzat Q1 2026'), 'non-ISO dataUpdatedAt must pass through unchanged');
+
+  // openable: false lines excluded from operator counts and summary pill
+  assert.ok(caCards[0].includes('<span class="source-card-lines">1 línia</span>'), 'mataro must exclude openable:false line and count 1');
+  assert.ok(caCards[1].includes('<span class="source-card-lines">3 línies</span>'), 'fgc must count 3 openable lines');
+  assert.ok(!caCards[7].includes('source-card-lines'), 'operator with only openable:false lines must omit .source-card-lines');
+  const expectedCaFmt = (10500).toLocaleString('ca-ES');
+  assert.equal(summary.textContent, `9 operadors · ${expectedCaFmt} línies`);
+  assert.deepEqual(announcements, [
+    { msg: "S'han carregat 9 operadors de transport i 10500 línies.", priority: 'polite' }
+  ]);
+
+  // Spanish: DD/MM/YYYY ISO dates and es-ES multi-digit formatting
+  i18n.setLang('es');
+  dom.doc.dispatchEvent({ type: 'arribo:lang' });
+  await flushAsync();
+  const esCards = grid.innerHTML.split('<article class="source-card">').slice(1);
+  assert.ok(esCards[0].includes('Actualizado 09/04/2026'), 'Spanish ISO date must format as DD/MM/YYYY');
+  assert.ok(esCards[3].includes('Actualizado Q1 2026'), 'non-ISO date must pass through in Spanish');
+  const expectedEsFmt = (10500).toLocaleString('es-ES');
+  assert.equal(summary.textContent, `9 operadores · ${expectedEsFmt} líneas`);
+
+  // English: MM/DD/YYYY ISO dates and en-GB multi-digit formatting
+  i18n.setLang('en');
+  dom.doc.dispatchEvent({ type: 'arribo:lang' });
+  await flushAsync();
+  const enCards = grid.innerHTML.split('<article class="source-card">').slice(1);
+  assert.ok(enCards[0].includes('Updated 04/09/2026'), 'English ISO date must format as MM/DD/YYYY');
+  assert.ok(enCards[1].includes('Updated 12/31/2026'));
+  assert.ok(enCards[2].includes('Updated 01/05/2026'));
+  assert.ok(enCards[3].includes('Updated Q1 2026'), 'non-ISO date must pass through in English');
+  const expectedEnFmt = (10500).toLocaleString('en-GB');
+  assert.equal(summary.textContent, `9 operators · ${expectedEnFmt} lines`);
+  assert.notEqual(expectedEnFmt, expectedCaFmt, 'en-GB and ca-ES must produce distinct thousands formatting for 5-digit counts');
+
+  ok('sources.js formats ISO dates by locale, emits all 4 data-tier classes, filters openable:false lines, and formats multi-digit summary counts');
+}
+
 async function main() {
   const unhandled = [];
   const onUnhandled = (err) => unhandled.push(err);
@@ -798,6 +910,7 @@ async function main() {
     await testSourcesCatalogEscapingTiersAndLangRerender();
     await testSourcesEmptyStateAndFallbacks();
     await testSourcesCanonicalCatalogRealtimeTokenParity();
+    await testSourcesDatesTiersOpenableAndLocaleCounts();
     await flushAsync();
     assert.deepEqual(unhandled, [], `Unexpected unhandled promise rejections: ${unhandled.map(String).join('; ')}`);
   } finally {

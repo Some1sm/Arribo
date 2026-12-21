@@ -186,6 +186,7 @@ function createMockElement(tag) {
     textContent: '',
     hidden: false,
     type: '',
+    style: {},
     classList: {
       toggle(cls, force) {
         if (force === undefined) {
@@ -221,7 +222,8 @@ function createPwaClientHarness({
   active = null,
   controller = null,
   readyPromise = undefined,
-  updateReject = false
+  updateReject = false,
+  requestAnimationFrame = undefined
 } = {}) {
   const docListeners = new Map();
   const winListeners = new Map();
@@ -240,6 +242,9 @@ function createPwaClientHarness({
     addEventListener(type, fn) {
       if (!regListeners.has(type)) regListeners.set(type, []);
       regListeners.get(type).push(fn);
+    },
+    dispatchEvent(type) {
+      for (const fn of regListeners.get(type) || []) fn();
     },
     update() {
       updateCalls++;
@@ -301,9 +306,13 @@ function createPwaClientHarness({
       reload() { reloadCalls++; }
     },
     ArriboI18n: i18n,
+    requestAnimationFrame,
     addEventListener(type, fn) {
       if (!winListeners.has(type)) winListeners.set(type, []);
       winListeners.get(type).push(fn);
+    },
+    dispatchEvent(type) {
+      for (const fn of winListeners.get(type) || []) fn();
     }
   };
   windowObj.window = windowObj;
@@ -322,7 +331,8 @@ function createPwaClientHarness({
     get updateCalls() { return updateCalls; },
     get reloadCalls() { return reloadCalls; },
     get offlineBanner() { return bodyChildren.find(el => el.className === 'connection-banner'); },
-    get updateButton() { return bodyChildren.find(el => el.className === 'update-banner'); }
+    get updateButton() { return bodyChildren.find(el => el.className === 'update-banner'); },
+    get dismissButton() { return bodyChildren.find(el => el.className === 'update-banner-dismiss'); }
   };
 }
 
@@ -544,6 +554,133 @@ async function run() {
     primary.serviceWorker.dispatchEvent('controllerchange');
     assert.equal(primary.reloadCalls, 1, 'accepting tab must reload exactly once on controllerchange');
     console.log('  ✓ controllerchange hides stale update button in secondary tabs and reloads accepting tab once');
+  }
+
+  // 8b. Update banner dismiss button: creation, aria-label localization, syncDismissPos, resize/lang/rAF, worker suppression & re-display
+  {
+    let lang = 'ca';
+    const labelsByLang = {
+      ca: {
+        'pwa.updateAvailable': 'Nova versió disponible · Actualitzar',
+        'pwa.dismissUpdate': "Amaga l'avís d'actualització",
+        'pwa.offlineBanner': 'Sense connexió'
+      },
+      en: {
+        'pwa.updateAvailable': 'New version available · Update',
+        'pwa.dismissUpdate': 'Dismiss update notice',
+        'pwa.offlineBanner': 'Offline'
+      }
+    };
+    const i18n = {
+      get lang() { return lang; },
+      t(key) { return labelsByLang[lang][key] || key; }
+    };
+
+    const rafQueue = [];
+    const workerListeners = new Map();
+    const makeWorker = (id) => ({
+      id,
+      postMessage() {},
+      addEventListener(type, fn) {
+        if (!workerListeners.has(id)) workerListeners.set(id, new Map());
+        const m = workerListeners.get(id);
+        if (!m.has(type)) m.set(type, []);
+        m.get(type).push(fn);
+      },
+      dispatchEvent(type) {
+        for (const fn of workerListeners.get(id)?.get(type) || []) fn();
+      }
+    });
+
+    const workerA = makeWorker('sw-v1');
+    const h = createPwaClientHarness({
+      onLine: true,
+      i18n,
+      waiting: null,
+      requestAnimationFrame(fn) { rafQueue.push(fn); }
+    });
+
+    h.windowObj.TransitPwa.init();
+    await flushMicrotasks();
+
+    // Button creation, initial hidden state, fallback/localized aria-label
+    assert.ok(h.dismissButton, 'init() must append .update-banner-dismiss button');
+    assert.equal(h.dismissButton.type, 'button');
+    assert.equal(h.dismissButton.textContent, '×');
+    assert.equal(h.dismissButton.hidden, true, 'dismiss button starts hidden when no waiting worker');
+    assert.equal(h.dismissButton.getAttribute('aria-label'), "Amaga l'avís d'actualització");
+
+    // No-op when hidden: resize must not touch style
+    let rect = { right: 320, top: 640, height: 40, width: 280 };
+    h.updateButton.getBoundingClientRect = () => rect;
+    h.windowObj.dispatchEvent('resize');
+    assert.equal(h.dismissButton.style.left, undefined, 'syncDismissPos must no-op while dismiss button is hidden');
+
+    // No-op when rect has zero width
+    h.registration.waiting = workerA;
+    h.registration.dispatchEvent('updatefound');
+    assert.equal(h.updateButton.hidden, false);
+    assert.equal(h.dismissButton.hidden, false);
+    assert.equal(rafQueue.length, 1, 'inspect() must schedule syncDismissPos via requestAnimationFrame when available');
+
+    rect = { right: 320, top: 640, height: 40, width: 0 };
+    rafQueue.shift()();
+    assert.equal(h.dismissButton.style.left, undefined, 'syncDismissPos must no-op when update banner width is 0');
+
+    // Valid rect via resize positions dismiss button precisely
+    rect = { right: 320.4, top: 640.2, height: 41, width: 280 };
+    h.windowObj.dispatchEvent('resize');
+    assert.equal(h.dismissButton.style.left, `${Math.round(320.4 - 34)}px`);
+    assert.equal(h.dismissButton.style.top, `${Math.round(640.2 + (41 - 28) / 2)}px`);
+    assert.equal(h.dismissButton.style.bottom, 'auto');
+    assert.equal(h.dismissButton.style.right, 'auto');
+    assert.equal(h.dismissButton.style.transform, 'none');
+
+    // Language change updates aria-label and repositions when visible
+    lang = 'en';
+    rect = { right: 410, top: 500, height: 36, width: 300 };
+    h.documentObj.dispatchEvent('arribo:lang');
+    assert.equal(h.dismissButton.getAttribute('aria-label'), 'Dismiss update notice');
+    assert.equal(h.dismissButton.style.left, `${Math.round(410 - 34)}px`);
+    assert.equal(h.dismissButton.style.top, `${Math.round(500 + (36 - 28) / 2)}px`);
+
+    // Clicking dismiss hides both update banner and dismiss button and suppresses same worker
+    h.dismissButton.click();
+    assert.equal(h.updateButton.hidden, true, 'dismiss click must hide update banner');
+    assert.equal(h.dismissButton.hidden, true, 'dismiss click must hide dismiss button');
+
+    // Subsequent inspect() for the same waiting worker keeps banner suppressed
+    h.setHidden(false);
+    h.documentObj.dispatchEvent('visibilitychange');
+    h.registration.dispatchEvent('updatefound');
+    workerA.dispatchEvent('statechange');
+    assert.equal(h.updateButton.hidden, true, 'same waiting worker must remain suppressed after dismiss');
+    assert.equal(h.dismissButton.hidden, true, 'dismiss button must remain hidden for dismissed worker');
+
+    // New waiting worker re-displays banner & dismiss button and schedules repositioning via rAF
+    const workerB = makeWorker('sw-v2');
+    h.registration.waiting = workerB;
+    rect = { right: 500, top: 700, height: 44, width: 310 };
+    h.registration.dispatchEvent('updatefound');
+    assert.equal(h.updateButton.hidden, false, 'new waiting worker must re-display update banner');
+    assert.equal(h.dismissButton.hidden, false, 'new waiting worker must re-display dismiss button');
+    assert.equal(rafQueue.length, 1, 'new waiting worker inspect() must schedule rAF syncDismissPos');
+    rafQueue.shift()();
+    assert.equal(h.dismissButton.style.left, `${Math.round(500 - 34)}px`);
+    assert.equal(h.dismissButton.style.top, `${Math.round(700 + (44 - 28) / 2)}px`);
+
+    // Synchronous fallback when requestAnimationFrame is absent & fallback aria-label without ArriboI18n
+    const syncH = createPwaClientHarness({ onLine: true, i18n: undefined, waiting: makeWorker('sw-sync') });
+    syncH.windowObj.TransitPwa.init();
+    assert.equal(syncH.dismissButton.getAttribute('aria-label'), "Amaga l'avís d'actualització");
+    syncH.updateButton.getBoundingClientRect = () => ({ right: 200, top: 100, height: 32, width: 180 });
+    await flushMicrotasks();
+    assert.equal(syncH.updateButton.hidden, false);
+    assert.equal(syncH.dismissButton.hidden, false);
+    assert.equal(syncH.dismissButton.style.left, `${Math.round(200 - 34)}px`);
+    assert.equal(syncH.dismissButton.style.top, `${Math.round(100 + (32 - 28) / 2)}px`);
+
+    console.log('  ✓ update-banner dismiss button positions on resize/lang/rAF, suppresses dismissed worker, and re-shows for new worker');
   }
 
   // 9. Static info pages (/fonts, /sobre, ...) initialize TransitPwa and persist theme via TransitUtils

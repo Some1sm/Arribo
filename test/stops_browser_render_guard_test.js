@@ -48,8 +48,13 @@ function createHarness(opts = {}) {
         attrs.set(aMatch[1], aMatch[2]);
       }
       let slotHtml = html.slice(contentStart, endIdx);
+      const classList = makeClassList();
+      for (const cls of String(attrs.get('class') || '').split(/\s+/)) {
+        if (cls) classList.add(cls);
+      }
       const node = {
         isConnected: true,
+        classList,
         getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
         setAttribute(k, v) { attrs.set(k, String(v)); }
       };
@@ -695,6 +700,170 @@ function makeTwoDirectionLineData(stopsPerDir = 50) {
     `PASS 8: 30-tick moving-bus benchmark (80 stops, 10 buses) -> fullWrites=1, filterCalls=1, sqrtCalls=0, ` +
     `patchKB=${(patchBytesTotal / 1024).toFixed(1)}KB vs fullBaselineKB=${(fullRebuildBaselineBytes / 1024).toFixed(1)}KB (${elapsedMs}ms)`
   );
+}
+
+// 9. Estimated-fleet counts, .is-estimated classes, synthetic chips, single-dir badge hiding, hub dedup, fingerprint, and in-place .is-estimated patching
+{
+  const h = createHarness();
+  h.app.stopsViewMode = 'schematic';
+  h.app.activeDirection = 'both';
+
+  // Custom two-direction line with hub stops (one matching hub.label verbatim, one distinct)
+  const dir0Stops = [
+    { id: 'H1', code: '1016', name: 'Rodalies Renfe R1/RG1', zone: 'Mataró', latitude: 41.5400, longitude: 2.4450 },
+    { id: 'H2', code: '1015', name: 'Estació Rodalies', zone: 'Mataró', latitude: 41.5410, longitude: 2.4458 },
+    { id: 'H3', code: 'S3', name: 'Parada Centre', zone: 'Mataró', latitude: 41.5420, longitude: 2.4466 }
+  ];
+  const dir1Stops = [
+    { id: 'R1', code: 'R1', name: 'Parada Nord', zone: 'Mataró', latitude: 41.5600, longitude: 2.4460 },
+    { id: 'R2', code: 'R2', name: 'Parada Sud', zone: 'Mataró', latitude: 41.5610, longitude: 2.4468 }
+  ];
+  const lineData = {
+    id: 'L1',
+    code: 'L1',
+    direction: 'both',
+    lineColor: '#009485',
+    secondaryColor: '#38bdf8',
+    stops: dir0Stops,
+    allDirections: [
+      { dirId: '0', name: 'Anada', stops: dir0Stops },
+      { dirId: '1', name: 'Tornada', stops: dir1Stops }
+    ]
+  };
+  h.app.activeLineData = lineData;
+
+  // All-estimated fleet: 1 docked synthetic bus in dir 0, 1 in-transit synthetic bus with speed in dir 1
+  const synthDir0 = {
+    vehicleId: 'EST_L1_0_0815',
+    vehicleRef: 'EST_L1_0_0815',
+    latitude: 41.5400,
+    longitude: 2.4450,
+    direction: '0',
+    isRealTime: false,
+    isEstimated: true,
+    tripStartTime: '08:15:00',
+    speedKmh: 0
+  };
+  const synthDir1 = {
+    vehicleId: 'EST_L1_1_0930',
+    vehicleRef: 'EST_L1_1_0930',
+    latitude: 41.5594,
+    longitude: 2.4472,
+    direction: '1',
+    isRealTime: false,
+    isGhostVehicle: true,
+    speedKmh: 24.4
+  };
+  h.app.activeBuses = [synthDir0, synthDir1];
+  h.app.renderStopsBrowser(lineData, 'L1');
+
+  const html = h.getEl('stops-schematic-scroll').innerHTML;
+
+  // Header & track count badges: timeline.estMany (2 total), timeline.estOne (1 per dir), and .is-estimated classes
+  const headerCount = h.getSchematicCountEl('__header__');
+  const dir0Count = h.getSchematicCountEl('0');
+  const dir1Count = h.getSchematicCountEl('1');
+  assert.ok(headerCount && headerCount.classList.contains('is-estimated'), 'header badge must carry .is-estimated when all vehicles are estimated');
+  assert.ok(headerCount.innerHTML.includes('ca:timeline.estMany:{&quot;n&quot;:2}'), 'header must use timeline.estMany for 2 estimated buses');
+  assert.ok(dir0Count && dir0Count.classList.contains('is-estimated'), 'dir 0 badge must carry .is-estimated');
+  assert.ok(dir0Count.innerHTML.includes('ca:timeline.estOne:{&quot;n&quot;:1}'), 'dir 0 must use timeline.estOne for 1 estimated bus');
+  assert.ok(dir1Count && dir1Count.classList.contains('is-estimated'), 'dir 1 badge must carry .is-estimated');
+  assert.ok(dir1Count.innerHTML.includes('ca:timeline.estOne:{&quot;n&quot;:1}'), 'dir 1 must use timeline.estOne for 1 estimated bus');
+
+  // Synthetic bus chip markup: .schematic-friendly-id, .nerd-only ID, .nerd-only ~speed, timeline.sharePlannedTitle
+  const dockedHtml = h.getSchematicDockedSlot('0', 0).innerHTML;
+  assert.ok(dockedHtml.includes('schematic-friendly-id'), 'synthetic docked chip must render .schematic-friendly-id');
+  assert.ok(dockedHtml.includes('ca:timeline.plannedDep:{&quot;time&quot;:&quot;08:15&quot;}'), 'synthetic chip must render friendly planned departure');
+  assert.ok(dockedHtml.includes('<strong class="schematic-bus-id nerd-only">#EST_L1_0_0815</strong>'), 'synthetic chip must mark raw ID as .nerd-only');
+  assert.ok(dockedHtml.includes('title="ca:timeline.sharePlannedTitle"'), 'synthetic chip share button must use timeline.sharePlannedTitle');
+  assert.ok(!dockedHtml.includes('schematic-bus-speed'), 'docked synthetic chip must omit speed span');
+
+  const segHtml = h.getSchematicSegmentSlot('1', 0).innerHTML;
+  assert.ok(segHtml.includes('schematic-friendly-id'), 'in-transit synthetic chip must render .schematic-friendly-id');
+  assert.ok(segHtml.includes('ca:timeline.plannedDep:{&quot;time&quot;:&quot;09:30&quot;}'), 'in-transit synthetic chip must extract time from EST_ ID');
+  assert.ok(segHtml.includes('<span class="schematic-bus-speed nerd-only">~24 km/h</span>'), 'in-transit synthetic chip must mark approximate speed as .nerd-only');
+  assert.ok(segHtml.includes('aria-label="ca:timeline.sharePlannedTitle"'), 'in-transit synthetic chip share aria-label must use timeline.sharePlannedTitle');
+
+  // Duplicate hub badge suppression: H1 ("Rodalies Renfe R1/RG1") suppressed; H2 ("Estació Rodalies") rendered
+  const hubMatches = html.match(/class="schematic-hub-badge"/g) || [];
+  assert.equal(hubMatches.length, 1, 'duplicate hub badge matching stop name must be suppressed while distinct hub renders');
+  const h1BlockStart = html.indexOf('data-stop-id="H1"');
+  const h2BlockStart = html.indexOf('data-stop-id="H2"');
+  assert.ok(h1BlockStart !== -1 && h2BlockStart > h1BlockStart);
+  assert.ok(!html.slice(h1BlockStart, h2BlockStart).includes('schematic-hub-badge'), 'stop whose name equals hub.label must omit .schematic-hub-badge');
+  assert.ok(html.slice(h2BlockStart).includes('schematic-hub-badge'), 'stop whose name differs from hub.label must render .schematic-hub-badge');
+
+  // _buildSchematicVehiclesFingerprint sensitivity to isEstimated, isGhostVehicle, and isTheoretical
+  const baseBus = { vehicleId: '2680', vehicleRef: '2680', latitude: 41.54, longitude: 2.445, direction: '0', isRealTime: false };
+  const fpBase = h.app._buildSchematicVehiclesFingerprint([baseBus]);
+  const fpEst = h.app._buildSchematicVehiclesFingerprint([{ ...baseBus, isEstimated: true }]);
+  const fpGhost = h.app._buildSchematicVehiclesFingerprint([{ ...baseBus, isGhostVehicle: true }]);
+  const fpTheo = h.app._buildSchematicVehiclesFingerprint([{ ...baseBus, isTheoretical: true }]);
+  assert.notEqual(fpEst, fpBase, 'fingerprint must change when isEstimated toggles');
+  assert.notEqual(fpGhost, fpBase, 'fingerprint must change when isGhostVehicle toggles');
+  assert.notEqual(fpTheo, fpBase, 'fingerprint must change when isTheoretical toggles');
+
+  // In-place patching: dir 0 becomes live (fleet becomes mixed -> header loses .is-estimated, dir 0 loses .is-estimated, dir 1 keeps .is-estimated)
+  const writesBeforePatch = h.writeCounts['stops-schematic-scroll'];
+  h.app.activeBuses = [
+    {
+      vehicleId: '2670',
+      vehicleRef: '2670',
+      latitude: 41.5400,
+      longitude: 2.4450,
+      direction: '0',
+      isRealTime: true,
+      delayMins: 0,
+      speedKmh: 0
+    },
+    synthDir1
+  ];
+  h.app.renderStopsBrowser(lineData, 'L1');
+  assert.equal(h.writeCounts['stops-schematic-scroll'], writesBeforePatch, 'mixed-fleet transition must patch in place');
+  assert.equal(headerCount.classList.contains('is-estimated'), false, 'header must drop .is-estimated for mixed fleet');
+  assert.ok(headerCount.innerHTML.includes('ca:timeline.activeMany:{&quot;n&quot;:2}'), 'header must switch to timeline.activeMany');
+  assert.equal(dir0Count.classList.contains('is-estimated'), false, 'dir 0 must drop .is-estimated for live bus');
+  assert.ok(dir0Count.innerHTML.includes('ca:timeline.activeOne:{&quot;n&quot;:1}'), 'dir 0 must switch to timeline.activeOne');
+  assert.equal(dir1Count.classList.contains('is-estimated'), true, 'dir 1 must retain .is-estimated while all its buses remain estimated');
+  assert.ok(h.getSchematicDockedSlot('0', 0).innerHTML.includes('title="ca:timeline.shareTitle:{&quot;id&quot;:&quot;2670&quot;}"'), 'live bus chip must use timeline.shareTitle');
+
+  // In-place patching back to all-estimated restores .is-estimated on header and dir 0
+  h.app.activeBuses = [synthDir0, synthDir1];
+  h.app.renderStopsBrowser(lineData, 'L1');
+  assert.equal(h.writeCounts['stops-schematic-scroll'], writesBeforePatch, 'returning to all-estimated must patch in place');
+  assert.equal(headerCount.classList.contains('is-estimated'), true, 'header must re-add .is-estimated in place');
+  assert.equal(dir0Count.classList.contains('is-estimated'), true, 'dir 0 must re-add .is-estimated in place');
+
+  // Single-direction mode (isBoth === false): per-direction count badge is hidden, only __header__ exists, and in-place patching still works
+  const singleH = createHarness();
+  singleH.app.stopsViewMode = 'schematic';
+  singleH.app.activeDirection = '0';
+  const singleLine = {
+    id: 'L1',
+    code: 'L1',
+    direction: '0',
+    directionName: 'Anada',
+    lineColor: '#009485',
+    stops: dir0Stops
+  };
+  singleH.app.activeLineData = singleLine;
+  singleH.app.activeBuses = [synthDir0];
+  singleH.app.renderStopsBrowser(singleLine, 'L1');
+  assert.equal(singleH.writeCounts['stops-schematic-scroll'], 1);
+  assert.ok(singleH.getSchematicCountEl('__header__'), 'single-direction schematic must render __header__ count badge');
+  assert.equal(singleH.getSchematicCountEl('0'), null, 'single-direction schematic must omit per-direction count badge when isBoth is false');
+  assert.equal(singleH.getSchematicCountEl('__header__').classList.contains('is-estimated'), true);
+
+  // In-place patch in single-direction mode toggles .is-estimated without rebuilding container
+  singleH.app.activeBuses = [
+    { vehicleId: '2670', vehicleRef: '2670', latitude: 41.5400, longitude: 2.4450, direction: '0', isRealTime: true, delayMins: 1 }
+  ];
+  singleH.app.renderStopsBrowser(singleLine, 'L1');
+  assert.equal(singleH.writeCounts['stops-schematic-scroll'], 1, 'single-direction vehicle update must patch in place');
+  assert.equal(singleH.getSchematicCountEl('__header__').classList.contains('is-estimated'), false);
+  assert.ok(singleH.getSchematicCountEl('__header__').innerHTML.includes('ca:timeline.activeOne:{&quot;n&quot;:1}'));
+
+  console.log('PASS 9: estimated-fleet counts, .is-estimated patching, synthetic chips, single-dir badge hiding, hub dedup, and fingerprint verified');
 }
 
 console.log('ALL STOPS BROWSER RENDER GUARD TESTS PASSED');

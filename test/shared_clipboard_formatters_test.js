@@ -371,6 +371,99 @@ function testFormatSignedDelayAndFormatPct() {
   ok('TransitUtils.formatSignedDelay and TransitUtils.formatPct handle rounding, -0, locale decimals, and fallbacks');
 }
 
+function testEstimatedVehicleAndDisplayNameHelpers() {
+  const env = createSharedUtilsEnv();
+  const {
+    isEstimatedVehicle,
+    formatFriendlyBusLabel,
+    allEstimatedVehicles,
+    normalizeDisplayLineName
+  } = env.TransitUtils;
+
+  // isEstimatedVehicle: null/undefined, flags, EST_ prefixes, and live-vs-estimated precedence
+  assert.equal(isEstimatedVehicle(null), false);
+  assert.equal(isEstimatedVehicle(undefined), false);
+  assert.equal(isEstimatedVehicle({}), false);
+  assert.equal(isEstimatedVehicle({ vehicleId: '2670', isRealTime: true }), false);
+  assert.equal(isEstimatedVehicle({ vehicleRef: '2670', isRealTime: false }), false);
+  assert.equal(isEstimatedVehicle({ vehicleId: '2670', isRealTime: true, isEstimated: true }), false, 'live isRealTime takes precedence over isEstimated');
+  assert.equal(isEstimatedVehicle({ vehicleId: '2670', isRealTime: false, isEstimated: true }), true);
+  assert.equal(isEstimatedVehicle({ vehicleId: '2670', isEstimated: true }), true);
+  assert.equal(isEstimatedVehicle({ vehicleId: '2670', isGhostVehicle: true, isRealTime: true }), true, 'isGhostVehicle marks vehicle as estimated');
+  assert.equal(isEstimatedVehicle({ vehicleId: '2670', isTheoretical: true, isRealTime: true }), true, 'isTheoretical marks vehicle as estimated');
+  assert.equal(isEstimatedVehicle({ vehicleRef: 'EST_L1_0_0830', isRealTime: true }), true, 'EST_ vehicleRef prefix marks vehicle as estimated');
+  assert.equal(isEstimatedVehicle({ vehicleId: 'EST_L1_0_0830', isRealTime: true }), true, 'EST_ vehicleId prefix marks vehicle as estimated');
+  assert.equal(isEstimatedVehicle({ vehicleRef: '2670', vehicleId: 'EST_L1_0_0830' }), false, 'vehicleRef takes precedence over vehicleId when checking EST_ prefix');
+
+  // formatFriendlyBusLabel: tripStartTime, departureTime, EST_ regex fallback, plannedBus fallback, custom translate
+  assert.equal(
+    formatFriendlyBusLabel({ tripStartTime: '08:30:00', departureTime: '09:00' }),
+    'timeline.plannedDep:time=08:30',
+    'tripStartTime takes precedence over departureTime and slices to HH:MM'
+  );
+  assert.equal(
+    formatFriendlyBusLabel({ tripStartTime: ' 9:05 ' }),
+    'timeline.plannedDep:time=9:05',
+    'single-digit hour tripStartTime is trimmed and formatted'
+  );
+  assert.equal(
+    formatFriendlyBusLabel({ departureTime: '14:15:30' }),
+    'timeline.plannedDep:time=14:15',
+    'departureTime is used when tripStartTime is absent'
+  );
+  assert.equal(
+    formatFriendlyBusLabel({ tripStartTime: 'invalid', vehicleId: 'EST_L1_0_1645' }),
+    'timeline.plannedDep:time=16:45',
+    'EST_ vehicleId regex fallback extracts HH:MM when time fields are invalid'
+  );
+  assert.equal(
+    formatFriendlyBusLabel({ vehicleId: 'EST_C10_1_0705' }),
+    'timeline.plannedDep:time=07:05'
+  );
+  assert.equal(
+    formatFriendlyBusLabel({ vehicleId: 'EST_BAD_FORMAT' }),
+    'timeline.plannedBus',
+    'malformed EST_ vehicleId falls back to timeline.plannedBus'
+  );
+  assert.equal(formatFriendlyBusLabel(null), 'timeline.plannedBus');
+  assert.equal(formatFriendlyBusLabel({}), 'timeline.plannedBus');
+  const customT = (key, vars) => (vars ? `${key}[${vars.time}]` : `${key}[]`);
+  assert.equal(formatFriendlyBusLabel({ departureTime: '11:20' }, customT), 'timeline.plannedDep[11:20]');
+  assert.equal(formatFriendlyBusLabel({}, customT), 'timeline.plannedBus[]');
+
+  // allEstimatedVehicles: non-arrays, empty, all-estimated, mixed, all-live
+  assert.equal(allEstimatedVehicles(null), false);
+  assert.equal(allEstimatedVehicles(undefined), false);
+  assert.equal(allEstimatedVehicles('not-an-array'), false);
+  assert.equal(allEstimatedVehicles([]), false);
+  assert.equal(allEstimatedVehicles([
+    { vehicleId: 'EST_L1_0_0800' },
+    { vehicleId: '2671', isGhostVehicle: true },
+    { vehicleId: '2672', isTheoretical: true },
+    { vehicleId: '2673', isEstimated: true, isRealTime: false }
+  ]), true);
+  assert.equal(allEstimatedVehicles([
+    { vehicleId: 'EST_L1_0_0800' },
+    { vehicleId: '2670', isRealTime: true }
+  ]), false, 'mixed fleet must return false');
+  assert.equal(allEstimatedVehicles([
+    { vehicleId: '2670', isRealTime: true },
+    { vehicleId: '2671', isRealTime: true, isEstimated: true }
+  ]), false);
+
+  // normalizeDisplayLineName: Catalan spelling and dash normalization
+  assert.equal(normalizeDisplayLineName(null), '');
+  assert.equal(normalizeDisplayLineName(undefined), '');
+  assert.equal(normalizeDisplayLineName(''), '');
+  assert.equal(normalizeDisplayLineName('Sant Vicenc de Montalt'), 'Sant Vicenç de Montalt');
+  assert.equal(normalizeDisplayLineName('Circuït Urbà'), 'Circuit Urbà');
+  assert.equal(normalizeDisplayLineName('Mataró -Barcelona'), 'Mataró – Barcelona');
+  assert.equal(normalizeDisplayLineName('Sant Vicenc -Circuït -Centre'), 'Sant Vicenç – Circuit – Centre');
+  assert.equal(normalizeDisplayLineName('C-10 Mataró - Barcelona'), 'C-10 Mataró - Barcelona', 'hyphenated codes and already-spaced dashes remain unchanged');
+
+  ok('TransitUtils.isEstimatedVehicle, formatFriendlyBusLabel, allEstimatedVehicles, and normalizeDisplayLineName cover all branches');
+}
+
 async function testScreenDelegations() {
   // 1. Main app stops-browser.js: copyToClipboard delegates to TransitUtils.copyTextWithFeedback & fallbackCopyText removed
   {
@@ -492,6 +585,7 @@ async function testScreenDelegations() {
   await testCopyTextWithFeedbackPromptFallback();
   await testCopyTextWithFeedbackWeakMapDeduplication();
   testFormatSignedDelayAndFormatPct();
+  testEstimatedVehicleAndDisplayNameHelpers();
   await testScreenDelegations();
   console.log('🎉 ALL SHARED CLIPBOARD & FORMATTER TESTS PASSED!');
 })().catch((err) => {
