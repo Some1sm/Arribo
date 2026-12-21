@@ -586,9 +586,13 @@ func TestLiveDelaysBinarySearchBoundaryEquivalence(t *testing.T) {
 	}
 	lineFilters := []string{"", "B25", " b25 ", "h10", "   ", "NOPE"}
 
+	scratch := make([]liveDelaySample, 2)
 	for _, cutoff := range cutoffs {
 		for _, lf := range lineFilters {
-			got, _ := s.samplesSince(ambAgencyID, cutoff, lf)
+			var got []liveDelaySample
+			s.forEachSampleSince(ambAgencyID, cutoff, lf, scratch, func(sm *liveDelaySample) {
+				got = append(got, *sm)
+			})
 			norm := strings.ToUpper(strings.TrimSpace(lf))
 			var want []liveDelaySample
 			for _, sm := range all {
@@ -601,11 +605,11 @@ func TestLiveDelaysBinarySearchBoundaryEquivalence(t *testing.T) {
 				want = append(want, sm)
 			}
 			if len(got) != len(want) {
-				t.Fatalf("samplesSince(cutoff=%d, line=%q) len=%d, want %d", cutoff, lf, len(got), len(want))
+				t.Fatalf("forEachSampleSince(cutoff=%d, line=%q) len=%d, want %d", cutoff, lf, len(got), len(want))
 			}
 			for i := range want {
 				if got[i] != want[i] {
-					t.Fatalf("samplesSince(cutoff=%d, line=%q)[%d] = %+v, want %+v", cutoff, lf, i, got[i], want[i])
+					t.Fatalf("forEachSampleSince(cutoff=%d, line=%q)[%d] = %+v, want %+v", cutoff, lf, i, got[i], want[i])
 				}
 			}
 		}
@@ -747,18 +751,19 @@ func TestLiveDelaysConcurrentAccessRace(t *testing.T) {
 			}
 		}(w)
 	}
-	// Concurrent readers (samplesSince, lineStats24h, operatorActive, operatorReports, networkReports)
+	// Concurrent readers (forEachSampleSince, lineStats24h, operatorActive, operatorReports, networkReports)
 	for r := 0; r < 4; r++ {
 		wg.Add(1)
 		go func(r int) {
 			defer wg.Done()
 			cutoff := base.Add(-time.Hour).UnixMilli()
 			now := base.Add(10 * time.Minute)
+			scratch := make([]liveDelaySample, liveDelaySaveChunkSize)
 			for i := 0; i < 60; i++ {
 				agency := agencies[(r+i)%len(agencies)]
 				s.operatorActive(agency, nil)
-				s.samplesSince(agency, cutoff, "")
-				s.samplesSince(agency, cutoff, "l1")
+				s.forEachSampleSince(agency, cutoff, "", scratch, func(*liveDelaySample) {})
+				s.forEachSampleSince(agency, cutoff, "l1", scratch, func(*liveDelaySample) {})
 				s.lineStats24h(agency, "L1", now)
 				if i%15 == 0 {
 					s.operatorReports(24, nil, now)
@@ -924,44 +929,21 @@ func BenchmarkLiveDelaysNetworkReports168(b *testing.B) {
 	}
 }
 
-func BenchmarkLiveDelaysSamplesSince168h(b *testing.B) {
+func BenchmarkLiveDelaysForEachSampleSince168h(b *testing.B) {
 	s, now := newBenchLiveDelaysStore()
 	cutoff := now.Add(-168 * time.Hour).UnixMilli()
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
+		scratch := make([]liveDelaySample, liveDelaySaveChunkSize)
 		for _, op := range liveDelayOperators() {
-			list, _ := s.samplesSince(op.ID, cutoff, "")
-			if len(list) == 0 {
-				b.Fatalf("empty samplesSince for %s", op.ID)
+			count := 0
+			s.forEachSampleSince(op.ID, cutoff, "", scratch, func(*liveDelaySample) {
+				count++
+			})
+			if count == 0 {
+				b.Fatalf("empty forEachSampleSince for %s", op.ID)
 			}
-		}
-	}
-}
-
-func BenchmarkLiveDelaysSaveSnapshot(b *testing.B) {
-	s, now := newBenchLiveDelaysStore()
-	wantOps := len(liveDelayOperators())
-	cutoff := now.Add(-liveDelayMaxAge).UnixMilli()
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		s.mu.RLock()
-		snap := liveDelayDiskFile{
-			Samples: make(map[string][]liveDelaySample, len(s.byAgency)),
-			Dropped: make(map[string]int, len(s.byAgency)),
-		}
-		for agency, bkt := range s.byAgency {
-			start := firstLiveDelayIndex(bkt.samples, cutoff)
-			if n := len(bkt.samples) - start; n > 0 {
-				kept := make([]liveDelaySample, n)
-				copy(kept, bkt.samples[start:])
-				snap.Samples[agency] = kept
-			}
-		}
-		s.mu.RUnlock()
-		if len(snap.Samples) != wantOps {
-			b.Fatalf("expected %d agencies in snapshot, got %d", wantOps, len(snap.Samples))
 		}
 	}
 }
@@ -1516,8 +1498,13 @@ func TestLiveDelaysPruneNegativeMaxSamplesSinceNilAndFilePath(t *testing.T) {
 	}
 
 	var nilStore *liveDelaysStore
-	if list, dropped := nilStore.samplesSince(ambAgencyID, 0, ""); list != nil || dropped != 0 {
-		t.Fatalf("nil samplesSince = (%v, %d), want (nil, 0)", list, dropped)
+	called := 0
+	if dropped := nilStore.forEachSampleSince(ambAgencyID, 0, "", nil, func(*liveDelaySample) { called++ }); dropped != 0 || called != 0 {
+		t.Fatalf("nil forEachSampleSince = (dropped=%d, called=%d), want (0, 0)", dropped, called)
+	}
+	nilLineRep := nilStore.lineReport(ambAgencyID, "B25", 24, time.Date(2026, 11, 25, 12, 0, 0, 0, madrid))
+	if nilLineRep == nil || nilLineRep.Num("visits") != 0 {
+		t.Fatalf("nil lineReport = %s, want visits=0", toJSON(nilLineRep))
 	}
 
 	customDir := filepath.Join(t.TempDir(), "custom-data")
@@ -1530,4 +1517,244 @@ func TestLiveDelaysPruneNegativeMaxSamplesSinceNilAndFilePath(t *testing.T) {
 	if got, want := liveDelaysFilePath(), filepath.Join(appRoot, "data", "live_delays.json"); got != want {
 		t.Fatalf("liveDelaysFilePath() with empty DATA_DIR = %q, want %q", got, want)
 	}
+}
+
+func TestLiveDelaysReportsAllocationBudget(t *testing.T) {
+	s, now := newBenchLiveDelaysStore()
+	wantOps := len(liveDelayOperators())
+
+	// Warm up any one-time package state before measuring allocations.
+	if reps := s.operatorReports(168, nil, now); len(reps) != wantOps {
+		t.Fatalf("warmup operatorReports len=%d, want %d", len(reps), wantOps)
+	}
+	if reps := s.networkReports(168, nil, now); len(reps) != wantOps {
+		t.Fatalf("warmup networkReports len=%d, want %d", len(reps), wantOps)
+	}
+
+	runtime.GC()
+	var beforeOp, afterOp runtime.MemStats
+	runtime.ReadMemStats(&beforeOp)
+	opReps := s.operatorReports(168, nil, now)
+	runtime.ReadMemStats(&afterOp)
+	if len(opReps) != wantOps {
+		t.Fatalf("operatorReports(168) len=%d, want %d", len(opReps), wantOps)
+	}
+	opAlloc := afterOp.TotalAlloc - beforeOp.TotalAlloc
+	t.Logf("operatorReports(168) 660k samples: TotalAlloc delta = %d bytes (%.2f MiB)", opAlloc, float64(opAlloc)/(1024*1024))
+	const maxOpAllocBytes = 4 * 1024 * 1024 // 4 MiB budget (down from ~52.3 MiB)
+	if opAlloc >= maxOpAllocBytes {
+		t.Fatalf("operatorReports(168) allocated %d bytes (%.2f MiB), want < 4 MiB", opAlloc, float64(opAlloc)/(1024*1024))
+	}
+
+	runtime.GC()
+	var beforeNet, afterNet runtime.MemStats
+	runtime.ReadMemStats(&beforeNet)
+	netReps := s.networkReports(168, nil, now)
+	runtime.ReadMemStats(&afterNet)
+	if len(netReps) != wantOps {
+		t.Fatalf("networkReports(168) len=%d, want %d", len(netReps), wantOps)
+	}
+	netAlloc := afterNet.TotalAlloc - beforeNet.TotalAlloc
+	t.Logf("networkReports(168) 660k samples: TotalAlloc delta = %d bytes (%.2f MiB)", netAlloc, float64(netAlloc)/(1024*1024))
+	const maxNetAllocBytes = 2 * 1024 * 1024 // 2 MiB budget (down from ~45.7 MiB)
+	if netAlloc >= maxNetAllocBytes {
+		t.Fatalf("networkReports(168) allocated %d bytes (%.2f MiB), want < 2 MiB", netAlloc, float64(netAlloc)/(1024*1024))
+	}
+}
+
+func TestLiveDelaysChunkedStreamingEquivalence(t *testing.T) {
+	// Build >2.5 chunks (5,200 samples) across the 2048 and 4096 chunk boundaries,
+	// including duplicate timestamps straddling both boundaries, exact cutoff
+	// boundary samples, spring-forward DST timestamps, and madridDay==0 fallbacks.
+	s := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	now := time.Date(2026, 3, 29, 12, 0, 0, 0, time.UTC)
+	const hours = 24.0
+	cutoff := now.UnixMilli() - int64(hours*3600000)
+
+	const totalSamples = liveDelaySaveChunkSize*2 + 1104 // 5,200 samples
+	samples := make([]liveDelaySample, 0, totalSamples+4)
+
+	// 2 samples strictly before cutoff (must be excluded).
+	samples = append(samples,
+		liveDelaySample{TsMs: cutoff - 1000, Line: "B25", Stop: "OldStop", TripKey: "old-1", DelayMins: 10},
+		liveDelaySample{TsMs: cutoff - 1, Line: "B25", Stop: "OldStop", TripKey: "old-2", DelayMins: 10},
+	)
+	// 2 samples at exact cutoff (must be included, duplicate timestamp at start).
+	dayCut, hrCut := madridDayHour(cutoff)
+	samples = append(samples,
+		liveDelaySample{TsMs: cutoff, Line: "B25", Stop: "CutStop", TripKey: "cut-1", DelayMins: 1.0, madridDay: dayCut, madridHour: hrCut},
+		liveDelaySample{TsMs: cutoff, Line: "H10", Stop: "CutStop", TripKey: "cut-2", DelayMins: 4.0, madridDay: dayCut, madridHour: hrCut},
+	)
+
+	// 5,200 in-window samples spanning spring-forward DST (2026-03-28 22:00 UTC -> 2026-03-29 03:00 UTC)
+	// with clusters of 12 identical timestamps straddling indices 2048 and 4096.
+	dstStart := time.Date(2026, 3, 28, 22, 0, 0, 0, time.UTC).UnixMilli()
+	lines := []string{"B25", "H10", "V15"}
+	stops := []string{"Pomar", "Centre", "Estació", ""}
+	for i := 0; i < totalSamples; i++ {
+		ts := dstStart + int64(i)*3000
+		// Force duplicate timestamp clusters across both chunk boundaries (2048 and 4096).
+		if i >= liveDelaySaveChunkSize-8 && i <= liveDelaySaveChunkSize+6 {
+			ts = dstStart + int64(liveDelaySaveChunkSize-8)*3000
+		} else if i >= 2*liveDelaySaveChunkSize-8 && i <= 2*liveDelaySaveChunkSize+6 {
+			ts = dstStart + int64(2*liveDelaySaveChunkSize-8)*3000
+		}
+		day, hr := madridDayHour(ts)
+		// Leave madridDay == 0 on every 11th sample to test fallback path across chunks.
+		if i%11 == 0 {
+			day, hr = 0, 0
+		}
+		samples = append(samples, liveDelaySample{
+			TsMs:       ts,
+			Line:       lines[i%len(lines)],
+			Stop:       stops[i%len(stops)],
+			TripKey:    fmt.Sprintf("trip-%d", i%300),
+			DelayMins:  float64((i%16)-3) * 0.5,
+			madridDay:  day,
+			madridHour: hr,
+		})
+	}
+	s.byAgency[ambAgencyID] = &liveDelayBucket{
+		samples:  samples,
+		lastSeen: map[string]int64{},
+		dropped:  9,
+	}
+
+	// Verify forEachSampleSince visits every in-window sample exactly once in order,
+	// with both default chunk size and a small custom scratch slice.
+	wantWindow := samples[2:] // skip the 2 samples < cutoff
+	for _, bufSize := range []int{0, 7, liveDelaySaveChunkSize} {
+		var scratch []liveDelaySample
+		if bufSize > 0 {
+			scratch = make([]liveDelaySample, bufSize)
+		}
+		var got []liveDelaySample
+		dropped := s.forEachSampleSince(ambAgencyID, cutoff, "", scratch, func(sm *liveDelaySample) {
+			got = append(got, *sm)
+		})
+		if dropped != 9 {
+			t.Fatalf("bufSize=%d: dropped=%d, want 9", bufSize, dropped)
+		}
+		if len(got) != len(wantWindow) {
+			t.Fatalf("bufSize=%d: visited %d samples, want %d", bufSize, len(got), len(wantWindow))
+		}
+		for i := range wantWindow {
+			if got[i] != wantWindow[i] {
+				t.Fatalf("bufSize=%d: sample[%d] = %+v, want %+v", bufSize, i, got[i], wantWindow[i])
+			}
+		}
+	}
+
+	// Verify whitespace-only line filter, unknown agency, and zero-sample window.
+	wsCount := 0
+	if d := s.forEachSampleSince(ambAgencyID, cutoff, "   ", nil, func(*liveDelaySample) { wsCount++ }); d != 9 || wsCount != 0 {
+		t.Fatalf("whitespace line filter: dropped=%d count=%d, want (9, 0)", d, wsCount)
+	}
+	if d := s.forEachSampleSince("unknown_agency", cutoff, "", nil, func(*liveDelaySample) { wsCount++ }); d != 0 || wsCount != 0 {
+		t.Fatalf("unknown agency: dropped=%d count=%d, want (0, 0)", d, wsCount)
+	}
+	if lr := s.lineReport(ambAgencyID, "   ", hours, now); lr.Num("visits") != 0 || len(lr.Arr("stations")) != 0 {
+		t.Fatalf("whitespace lineReport: %s", toJSON(lr))
+	}
+
+	// Verify operatorReports, networkReports, and lineReport counts match wantWindow exactly.
+	opReps := s.operatorReports(hours, nil, now)
+	if len(opReps) != 1 {
+		t.Fatalf("expected 1 operator report, got %d", len(opReps))
+	}
+	op := opReps[0].(*Obj)
+	if op.Num("visits") != float64(len(wantWindow)) {
+		t.Fatalf("operatorReports visits=%v, want %d", op.Num("visits"), len(wantWindow))
+	}
+	if op.Num("firstTs") != float64(wantWindow[0].TsMs) || op.Num("lastTs") != float64(wantWindow[len(wantWindow)-1].TsMs) {
+		t.Fatalf("operatorReports ts bounds=(%v, %v), want (%d, %d)",
+			op.Num("firstTs"), op.Num("lastTs"), wantWindow[0].TsMs, wantWindow[len(wantWindow)-1].TsMs)
+	}
+
+	netReps := s.networkReports(hours, nil, now)
+	if len(netReps) != 1 {
+		t.Fatalf("expected 1 network report, got %d", len(netReps))
+	}
+	netStats := netReps[0].(*Obj).ObjAt("agencyStats")
+	if netStats.Num("totalVisits") != float64(len(wantWindow)) {
+		t.Fatalf("networkReports totalVisits=%v, want %d", netStats.Num("totalVisits"), len(wantWindow))
+	}
+	// Verify skipped DST hour 02 has 0 visits.
+	if h02 := netReps[0].(*Obj).Arr("hourlyDelays")[2].(*Obj).Num("visitCount"); h02 != 0 {
+		t.Fatalf("expected 0 visits at skipped DST hour 02, got %v", h02)
+	}
+
+	// Count B25 visits directly and compare with case-insensitive lineReport(" b25 ").
+	wantB25 := 0
+	for _, sm := range wantWindow {
+		if sm.Line == "B25" {
+			wantB25++
+		}
+	}
+	lr := s.lineReport(ambAgencyID, " b25 ", hours, now)
+	if lr.Num("visits") != float64(wantB25) {
+		t.Fatalf("lineReport(' b25 ') visits=%v, want %d", lr.Num("visits"), wantB25)
+	}
+}
+
+func TestLiveDelaysConcurrentChunkedReportsAndRecord(t *testing.T) {
+	s := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	agencies := []string{ambAgencyID, tramTbxAgencyID, sagalesAgencyID}
+	base := time.Now().Add(-2 * time.Hour)
+
+	// Seed >2.5 chunks per agency so readers cross multiple chunk boundaries while writers mutate.
+	for _, agency := range agencies {
+		samples := make([]liveDelaySample, liveDelaySaveChunkSize*2+1000)
+		for i := range samples {
+			ts := base.Add(time.Duration(i/4) * time.Second).UnixMilli()
+			day, hr := madridDayHour(ts)
+			samples[i] = liveDelaySample{
+				TsMs:       ts,
+				Line:       fmt.Sprintf("L%d", i%3),
+				Stop:       fmt.Sprintf("Stop-%d", i%5),
+				TripKey:    fmt.Sprintf("init-%d", i%200),
+				DelayMins:  float64((i%10)-2) * 0.5,
+				madridDay:  day,
+				madridHour: hr,
+			}
+		}
+		s.byAgency[agency] = &liveDelayBucket{
+			samples:  samples,
+			lastSeen: map[string]int64{},
+		}
+	}
+
+	var wg sync.WaitGroup
+	// Concurrent writers appending and inserting out-of-order samples.
+	for w := 0; w < 3; w++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 300; i++ {
+				agency := agencies[(id+i)%len(agencies)]
+				ts := base.Add(time.Duration(1400+i)*time.Second - time.Duration(i%7)*time.Second)
+				s.record(agency, "L1", "Stop-1", fmt.Sprintf("w%d-%d", id, i), int32((i%12)*30), ts)
+			}
+		}(w)
+	}
+	// Concurrent report builders streaming across chunk boundaries.
+	now := time.Now()
+	for r := 0; r < 3; r++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 8; i++ {
+				if reps := s.operatorReports(24, nil, now); len(reps) != len(agencies) {
+					t.Errorf("operatorReports len=%d, want %d", len(reps), len(agencies))
+				}
+				if reps := s.networkReports(24, nil, now); len(reps) != len(agencies) {
+					t.Errorf("networkReports len=%d, want %d", len(reps), len(agencies))
+				}
+				if lr := s.lineReport(agencies[id%len(agencies)], "L1", 24, now); lr.Num("visits") == 0 {
+					t.Errorf("lineReport visits=0 for %s", agencies[id%len(agencies)])
+				}
+			}
+		}(r)
+	}
+	wg.Wait()
 }
