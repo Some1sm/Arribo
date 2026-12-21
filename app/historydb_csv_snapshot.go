@@ -336,6 +336,7 @@ func (h *HistoryDB) getCsvFilterSnapshotCtx(ctx context.Context, hoursBack float
 
 	var maxID int64
 	var excludedIDs []int64
+	var excludedOverLimit bool
 	total := 0.0
 	if err := rdr.withDeferredTx(func() error {
 		if err := rdr.setRelinkWindowsCached(snap.windows); err != nil {
@@ -352,7 +353,7 @@ func (h *HistoryDB) getCsvFilterSnapshotCtx(ctx context.Context, hoursBack float
 		if m != nil {
 			maxID = int64(jsNumber(or(m.Get("max_id"), 0.0)))
 		}
-		excludedIDs, err = rdr.populateExcludedTable(tempName, srcTable, tsCol, scopeSQL, []any{snap.cutoff, snap.until}, isVisits, idx)
+		excludedIDs, excludedOverLimit, err = rdr.populateExcludedTable(tempName, srcTable, tsCol, scopeSQL, []any{snap.cutoff, snap.until}, isVisits, idx, h.csvFilterMaxIDs())
 		if err != nil {
 			return err
 		}
@@ -374,7 +375,7 @@ func (h *HistoryDB) getCsvFilterSnapshotCtx(ctx context.Context, hoursBack float
 	var assignedGen uint64
 	h.csvSnapMu.Lock()
 	h.pruneExpiredCsvSnapsLocked(time.Now(), h.csvFilterTTL())
-	if len(excludedIDs) <= h.csvFilterMaxIDs() && h.totalCsvCachedIDsLocked()+len(excludedIDs) <= h.csvFilterMaxTotalIDs() {
+	if !excludedOverLimit && len(excludedIDs) <= h.csvFilterMaxIDs() && h.totalCsvCachedIDsLocked()+len(excludedIDs) <= h.csvFilterMaxTotalIDs() {
 		h.csvSnapGen++
 		assignedGen = h.csvSnapGen
 		tSnap.excludedIDs = excludedIDs

@@ -7,9 +7,10 @@ import (
 )
 
 const (
-	phantomSampleCap      = 3000
-	phantomBatchMaxRanges = 32
-	phantomBatchRangeCap  = 15000
+	phantomSampleCap         = 3000
+	phantomBatchMaxRanges    = 32
+	phantomBatchRangeCap     = 15000
+	phantomCacheMaxTotalRows = 100000
 )
 
 const samplesByVehicleSQL = `
@@ -58,14 +59,19 @@ type mergedVehicleRange struct {
 type vehicleSampleCache struct {
 	byVehicle    map[string][]mergedVehicleRange
 	hasSchedTime bool
+	totalRows    int
 }
 
 func (rdr *dbReader) loadVehicleSampleCache(windows []vehicleTimeWindow, needSchedTime bool) (*vehicleSampleCache, error) {
+	return rdr.loadVehicleSampleCacheWithCap(windows, needSchedTime, phantomCacheMaxTotalRows)
+}
+
+func (rdr *dbReader) loadVehicleSampleCacheWithCap(windows []vehicleTimeWindow, needSchedTime bool, maxTotalRows int) (*vehicleSampleCache, error) {
 	cache := &vehicleSampleCache{
 		byVehicle:    map[string][]mergedVehicleRange{},
 		hasSchedTime: needSchedTime,
 	}
-	if len(windows) == 0 {
+	if len(windows) == 0 || maxTotalRows <= 0 {
 		return cache, nil
 	}
 	byVeh := map[string][]vehicleTimeWindow{}
@@ -110,6 +116,10 @@ func (rdr *dbReader) loadVehicleSampleCache(windows []vehicleTimeWindow, needSch
 	rangeSQL := "SELECT * FROM (SELECT ? AS _rangeIdx, " + colsSQL + " FROM delay_logs WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ? AND " + validDelaySQL + " ORDER BY timestamp ASC LIMIT ?)"
 
 	for start := 0; start < len(allRanges); start += phantomBatchMaxRanges {
+		remaining := maxTotalRows - cache.totalRows
+		if remaining <= 0 {
+			break
+		}
 		end := start + phantomBatchMaxRanges
 		if end > len(allRanges) {
 			end = len(allRanges)
@@ -134,14 +144,19 @@ func (rdr *dbReader) loadVehicleSampleCache(windows []vehicleTimeWindow, needSch
 			b.WriteString(rangeSQL)
 			args = append(args, float64(i), r.vehicleID, r.fromTs, r.toTs, float64(lim))
 		}
-		if err := scanVehicleSampleChunk(rdr, b.String(), args, chunk, needSchedTime); err != nil {
+		completed, budgetHit, err := scanVehicleSampleChunk(rdr, b.String(), args, chunk, needSchedTime, remaining)
+		if err != nil {
 			return nil, err
 		}
-		for i := range chunk {
+		for i := 0; i < completed; i++ {
 			if chunk[i].count > 1 && len(chunk[i].rows) >= limits[i] {
 				chunk[i].truncated = true
 			}
 			cache.byVehicle[chunk[i].vehicleID] = append(cache.byVehicle[chunk[i].vehicleID], chunk[i])
+			cache.totalRows += len(chunk[i].rows)
+		}
+		if budgetHit {
+			break
 		}
 	}
 	return cache, nil

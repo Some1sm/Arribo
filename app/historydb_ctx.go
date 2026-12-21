@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log"
 	"math"
@@ -246,6 +247,25 @@ func (h *HistoryDB) eachCtx(ctx context.Context, q string, args []any, fn func(c
 	stmtCtx, cancel := deriveStmtContext(ctx, h.readContext(), historyDBQueryTimeout)
 	defer cancel()
 	return eachOn(stmtCtx, rdb, q, args, fn)
+}
+
+func (h *HistoryDB) queryRowsCtx(ctx context.Context, q string, args ...any) (*sql.Rows, context.CancelFunc, error) {
+	h.fireQueryHooks(q)
+	rdb, err := h.readPool()
+	if err != nil {
+		return nil, nil, err
+	}
+	b, err := bindArgs(args)
+	if err != nil {
+		return nil, nil, err
+	}
+	stmtCtx, cancel := deriveStmtContext(ctx, h.readContext(), historyDBQueryTimeout)
+	rows, err := rdb.QueryContext(stmtCtx, q, b...)
+	if err != nil {
+		cancel()
+		return nil, nil, normalizeCtxErr(stmtCtx, err)
+	}
+	return rows, cancel, nil
 }
 
 func (h *HistoryDB) getCtx(ctx context.Context, q string, args ...any) (*Obj, error) {

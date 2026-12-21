@@ -5,6 +5,7 @@ package main
 // _serviceFilter / _setRelinkWindows.
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"log"
@@ -30,18 +31,20 @@ func (r *dbReader) findTripRelinksDBWithCache(sc lineScope, candidates []*Obj, c
 }
 
 func (r *dbReader) findTripRelinksDBWith(sc lineScope, candidates []*Obj, cache *vehicleSampleCache, stopIndex StopIndexFn) ([]*Obj, error) {
-	drops := candidates
-	if drops == nil {
+	var drops []relinkDropCand
+	if candidates == nil {
 		var err error
-		drops, err = r.all(`
-      SELECT vehicleId, timestamp FROM (`+delayLogsLagSubquerySQL(sc.lineWhereSQL)+`
-      )
-      WHERE prevDelay - delayMins >= ? AND timestamp - prevTs <= ?
-        AND lineCode = prevLine AND direction <> '' AND direction = prevDirection
-      ORDER BY vehicleId, timestamp
-    `, sc.args(relinkDropMins, relinkWindowMs)...)
+		drops, err = r.scanTripRelinkCandidates(sc)
 		if err != nil {
 			return nil, err
+		}
+	} else {
+		drops = make([]relinkDropCand, len(candidates))
+		for i, d := range candidates {
+			drops[i] = relinkDropCand{
+				vehicleID: jsString(d.Get("vehicleId")),
+				timestamp: jsNumber(d.Get("timestamp")),
+			}
 		}
 	}
 	relinks := []*Obj{}
@@ -51,8 +54,7 @@ func (r *dbReader) findTripRelinksDBWith(sc lineScope, candidates []*Obj, cache 
 	if cache == nil {
 		ws := make([]vehicleTimeWindow, 0, len(drops))
 		for _, d := range drops {
-			ts := jsNumber(d.Get("timestamp"))
-			ws = append(ws, vehicleTimeWindow{vehicleID: jsString(d.Get("vehicleId")), fromTs: ts - 3*3600*1000, toTs: ts})
+			ws = append(ws, vehicleTimeWindow{vehicleID: d.vehicleID, fromTs: d.timestamp - 3*3600*1000, toTs: d.timestamp})
 		}
 		var err error
 		cache, err = r.loadVehicleSampleCache(ws, false)
@@ -64,13 +66,12 @@ func (r *dbReader) findTripRelinksDBWith(sc lineScope, candidates []*Obj, cache 
 		stopIndex = scheduleStopIndex()
 	}
 	for _, d := range drops {
-		ts := jsNumber(d.Get("timestamp"))
-		rows, err := cache.sliceSamples(r, jsString(d.Get("vehicleId")), ts-3*3600*1000, ts, false)
+		rows, err := cache.sliceSamples(r, d.vehicleID, d.timestamp-3*3600*1000, d.timestamp, false)
 		if err != nil {
 			return nil, err
 		}
 		for _, rl := range findTripRelinksSamples(rows, stopIndex) {
-			if strictEq(rl.Get("relinkTs"), d.Get("timestamp")) {
+			if strictEq(rl.Get("relinkTs"), d.timestamp) {
 				relinks = append(relinks, rl)
 				break
 			}
@@ -113,29 +114,22 @@ func (r *dbReader) findDeadheadReturnsDBWithCache(sc lineScope, candidates []*Ob
 }
 
 func (r *dbReader) findDeadheadReturnsDBWith(sc lineScope, candidates []*Obj, cache *vehicleSampleCache, stopIndex StopIndexFn) ([]*Obj, error) {
-	changes := candidates
-	if changes == nil {
-		var err error
-		changes, err = r.all(`
-      SELECT vehicleId, lineCode, direction, timestamp FROM (
-        SELECT vehicle_id AS vehicleId, UPPER(line_code) AS lineCode, direction, timestamp,
-          LAG(direction) OVER w AS prevDirection,
-          LAG(UPPER(line_code)) OVER w AS prevLine
-        FROM delay_logs
-        WHERE vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?`+sc.lineWhereSQL+` AND `+validDelaySQL+`
-        WINDOW w AS (PARTITION BY vehicle_id ORDER BY timestamp)
-      )
-      WHERE direction <> '' AND prevDirection <> '' AND direction <> prevDirection AND lineCode = prevLine
-      ORDER BY vehicleId, timestamp
-    `, sc.args()...)
+	var pairs []deadheadPair
+	if candidates == nil {
+		changes, err := r.scanDeadheadReturnCandidates(sc)
 		if err != nil {
 			return nil, err
 		}
+		if len(changes) < 2 {
+			return []*Obj{}, nil
+		}
+		pairs = qualifyingDeadheadPairsTyped(changes)
+	} else {
+		if len(candidates) < 2 {
+			return []*Obj{}, nil
+		}
+		pairs = qualifyingDeadheadPairs(candidates)
 	}
-	if len(changes) < 2 {
-		return []*Obj{}, nil
-	}
-	pairs := qualifyingDeadheadPairs(changes)
 	if len(pairs) == 0 {
 		return []*Obj{}, nil
 	}
@@ -286,7 +280,7 @@ func (h *HistoryDB) skippedTrip(d *Obj) (*Obj, error) {
 		due = b
 	}
 	probeName := normalizeStopName(strOr(ds.Stops[probe].Raw.Get("name"), ""))
-	rows, err := h.all(`
+	rows, cancel, err := h.queryRowsCtx(context.Background(), `
       SELECT vehicle_id AS vehicleId, stop_name AS stopName, timestamp
       FROM delay_logs
       WHERE line_code = ? AND direction = ? AND vehicle_id <> '' AND timestamp >= ? AND timestamp <= ? AND `+validDelaySQL+`
@@ -295,23 +289,36 @@ func (h *HistoryDB) skippedTrip(d *Obj) (*Obj, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer cancel()
+	defer rows.Close()
 	pf, pt := jsNumber(d.Get("phantomFromTs")), jsNumber(d.Get("phantomToTs"))
+	dVeh := d.Get("vehicleId")
 	var passes []float64
 	lastByBus := map[string]float64{}
-	for _, r := range rows {
-		if normalizeStopName(strOr(r.Get("stopName"), "")) != probeName {
+	var (
+		vehNS, stopNS sql.NullString
+		tsVal         numScan
+	)
+	for rows.Next() {
+		if err := rows.Scan(&vehNS, &stopNS, &tsVal); err != nil {
+			return nil, err
+		}
+		if normalizeStopName(stopNS.String) != probeName {
 			continue
 		}
-		ts := jsNumber(r.Get("timestamp"))
-		if strictEq(r.Get("vehicleId"), d.Get("vehicleId")) && ts >= pf && ts <= pt {
+		ts := tsVal.f
+		if strictEq(nullStrToAny(vehNS), dVeh) && ts >= pf && ts <= pt {
 			continue
 		}
-		vid := jsString(r.Get("vehicleId"))
+		vid := vehNS.String
 		prev, ok := lastByBus[vid]
 		if !ok || ts-prev > 10*60*1000 {
 			passes = append(passes, ts)
 		}
 		lastByBus[vid] = ts
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	sort.Float64s(passes)
 	before, after := math.NaN(), math.NaN()
@@ -365,25 +372,20 @@ func (h *HistoryDB) skippedTrip(d *Obj) (*Obj, error) {
 }
 
 func (r *dbReader) findDelayJumpsDBWithCache(sc lineScope, candidates []*Obj, cache *vehicleSampleCache) ([]*Obj, error) {
-	rises := candidates
-	if rises == nil {
+	var rises []delayJumpRiseCand
+	if candidates == nil {
 		var err error
-		rises, err = r.all(`
-      SELECT vehicleId, prevTs FROM (
-        SELECT vehicle_id AS vehicleId, UPPER(line_code) AS lineCode, timestamp, delay_mins AS delayMins,
-          LAG(delay_mins) OVER w AS prevDelay,
-          LAG(timestamp) OVER w AS prevTs,
-          LAG(UPPER(line_code)) OVER w AS prevLine
-        FROM delay_logs
-        WHERE vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?`+sc.lineWhereSQL+` AND `+validDelaySQL+`
-        WINDOW w AS (PARTITION BY vehicle_id ORDER BY timestamp)
-      )
-      WHERE lineCode = prevLine AND prevDelay >= ? AND delayMins - prevDelay >= ?
-        AND timestamp - prevTs <= ? AND (delayMins - prevDelay) * 60000 > (timestamp - prevTs) + ?
-      ORDER BY vehicleId, timestamp
-    `, sc.args(jumpFromMinMins, jumpMinMins, jumpMaxGapMs, jumpSlackMins*60000)...)
+		rises, err = r.scanDelayJumpCandidates(sc)
 		if err != nil {
 			return nil, err
+		}
+	} else {
+		rises = make([]delayJumpRiseCand, len(candidates))
+		for i, row := range candidates {
+			rises[i] = delayJumpRiseCand{
+				vehicleID: jsString(row.Get("vehicleId")),
+				prevTs:    jsNumber(row.Get("prevTs")),
+			}
 		}
 	}
 	if len(rises) == 0 {
@@ -391,9 +393,8 @@ func (r *dbReader) findDelayJumpsDBWithCache(sc lineScope, candidates []*Obj, ca
 	}
 	if cache == nil {
 		ws := make([]vehicleTimeWindow, 0, len(rises))
-		for _, r := range rises {
-			pts := jsNumber(r.Get("prevTs"))
-			ws = append(ws, vehicleTimeWindow{vehicleID: jsString(r.Get("vehicleId")), fromTs: pts, toTs: math.Min(sc.until, pts+3*3600*1000)})
+		for _, row := range rises {
+			ws = append(ws, vehicleTimeWindow{vehicleID: row.vehicleID, fromTs: row.prevTs, toTs: math.Min(sc.until, row.prevTs+3*3600*1000)})
 		}
 		var err error
 		cache, err = r.loadVehicleSampleCache(ws, false)
@@ -403,8 +404,7 @@ func (r *dbReader) findDelayJumpsDBWithCache(sc lineScope, candidates []*Obj, ca
 	}
 	found := newJSMap()
 	for _, row := range rises {
-		pts := jsNumber(row.Get("prevTs"))
-		rows, err := cache.sliceSamples(r, jsString(row.Get("vehicleId")), pts, math.Min(sc.until, pts+3*3600*1000), false)
+		rows, err := cache.sliceSamples(r, row.vehicleID, row.prevTs, math.Min(sc.until, row.prevTs+3*3600*1000), false)
 		if err != nil {
 			return nil, err
 		}
@@ -798,144 +798,11 @@ type serviceFilterOpts struct {
 
 type serviceSQL struct{ visits, logs string }
 
-func (r *dbReader) insertExcludedIDs(tempName string, ids []int64) error {
-	r.usedTemp = true
-	r.clearExcludedGen(tempName)
-	if err := r.exec("CREATE TEMP TABLE IF NOT EXISTS " + tempName + " (id INTEGER PRIMARY KEY)"); err != nil {
-		return err
-	}
-	if err := r.exec("DELETE FROM temp." + tempName); err != nil {
-		return err
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	return r.withDeferredTx(func() error {
-		for start := 0; start < len(ids); start += csvFilterInsertBatchSize {
-			end := start + csvFilterInsertBatchSize
-			if end > len(ids) {
-				end = len(ids)
-			}
-			chunk := ids[start:end]
-			var qb strings.Builder
-			qb.WriteString("INSERT INTO temp.")
-			qb.WriteString(tempName)
-			qb.WriteString(" (id) VALUES ")
-			args := make([]any, len(chunk))
-			for i, id := range chunk {
-				if i > 0 {
-					qb.WriteByte(',')
-				}
-				qb.WriteString("(?)")
-				args[i] = id
-			}
-			if err := r.exec(qb.String(), args...); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
 func (r *dbReader) relinkIndex() (*anomalyIndex, error) {
 	if r.relinkIdxValid {
 		return r.relinkIdx, nil
 	}
 	return nil, errors.New("relink index not initialized")
-}
-
-// isVisitRowExcluded mirrors populateExcludedTable for a single stop_visits row
-// scanned into sql.NullString/numScan values.
-func isVisitRowExcluded(idx *anomalyIndex, vehicleID, lineCode, stopName sql.NullString, firstTs, lastTs, delay numScan) bool {
-	if vehicleID.Valid && lineCode.Valid && firstTs.valid {
-		if idx.hasOverlapping(vehicleID.String, lineCode.String, firstTs.f, lastTs.f) {
-			return true
-		}
-	}
-	var lineCodeAny any
-	if lineCode.Valid {
-		lineCodeAny = lineCode.String
-	}
-	return isTelemetryAnomalyValues(lastTs.valid && truthyNum(lastTs.f), lastTs.f, delay.f, stopName.String, lineCodeAny)
-}
-
-// isLogRowExcluded mirrors populateExcludedTable for a single delay_logs row
-// scanned into sql.NullString/numScan values.
-func isLogRowExcluded(idx *anomalyIndex, vehicleID, lineCode, stopName sql.NullString, ts, delay numScan) bool {
-	if vehicleID.Valid && lineCode.Valid {
-		if idx.hasCovering(vehicleID.String, lineCode.String, ts.f) {
-			return true
-		}
-	}
-	var lineCodeAny any
-	if lineCode.Valid {
-		lineCodeAny = lineCode.String
-	}
-	return isTelemetryAnomalyValues(ts.valid && truthyNum(ts.f), ts.f, delay.f, stopName.String, lineCodeAny)
-}
-
-func (r *dbReader) populateExcludedTable(tempName, table, tsCol, filterSQL string, args []any, isVisits bool, idx *anomalyIndex) ([]int64, error) {
-	var q string
-	if isVisits {
-		q = `SELECT id, vehicle_id, line_code, first_ts, last_ts, delay_mins, stop_name FROM ` + table +
-			` WHERE ` + tsCol + ` >= ? AND ` + tsCol + ` <= ?` + filterSQL
-	} else {
-		q = `SELECT id, vehicle_id, line_code, timestamp, delay_mins, stop_name FROM ` + table +
-			` WHERE ` + tsCol + ` >= ? AND ` + tsCol + ` <= ?` + filterSQL
-	}
-	rows, cancel, err := r.queryRows(q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer cancel()
-	defer rows.Close()
-	var (
-		excludedIDs                            []int64
-		idVal                                  int64
-		vehNS, lineNS, stopNS, lastLineNS      sql.NullString
-		firstTsVal, lastTsVal, tsVal, delayVal numScan
-		lastLineAny                            any
-		lineCacheInit                          bool
-	)
-	for rows.Next() {
-		if isVisits {
-			err = rows.Scan(&idVal, &vehNS, &lineNS, &firstTsVal, &lastTsVal, &delayVal, &stopNS)
-		} else {
-			err = rows.Scan(&idVal, &vehNS, &lineNS, &tsVal, &delayVal, &stopNS)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if !lineCacheInit || lineNS != lastLineNS {
-			lastLineNS, lastLineAny, lineCacheInit = lineNS, nullStrToAny(lineNS), true
-		}
-		excluded := false
-		if isVisits {
-			if vehNS.Valid && lineNS.Valid && firstTsVal.valid {
-				excluded = idx.hasOverlapping(vehNS.String, lineNS.String, firstTsVal.f, lastTsVal.f)
-			}
-			if !excluded {
-				excluded = isTelemetryAnomalyValues(lastTsVal.valid && truthyNum(lastTsVal.f), lastTsVal.f, delayVal.f, stopNS.String, lastLineAny)
-			}
-		} else {
-			if vehNS.Valid && lineNS.Valid {
-				excluded = idx.hasCovering(vehNS.String, lineNS.String, tsVal.f)
-			}
-			if !excluded {
-				excluded = isTelemetryAnomalyValues(tsVal.valid && truthyNum(tsVal.f), tsVal.f, delayVal.f, stopNS.String, lastLineAny)
-			}
-		}
-		if excluded {
-			excludedIDs = append(excludedIDs, idVal)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if err := r.insertExcludedIDs(tempName, excludedIDs); err != nil {
-		return nil, err
-	}
-	return excludedIDs, nil
 }
 
 func resolveServiceFilterScope(o serviceFilterOpts) (lineCodes, lineIDs []string, buildDelayLogsScope func() (string, []any)) {
@@ -1015,7 +882,7 @@ func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 			filter += " AND id <= ?"
 			args = append(args, o.maxID)
 		}
-		if _, err := r.populateExcludedTable(name, table, tsCol, filter, args, isVisits, idx); err != nil {
+		if _, _, err := r.populateExcludedTable(name, table, tsCol, filter, args, isVisits, idx, 0); err != nil {
 			return "", err
 		}
 		return " AND id NOT IN (SELECT id FROM temp." + name + ")", nil

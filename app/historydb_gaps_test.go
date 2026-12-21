@@ -453,3 +453,55 @@ func TestGetLineDelayStatsDefaultsAndFallbacks(t *testing.T) {
 		}
 	})
 }
+
+func TestClusterGapHotspotRowsMatchesClusterPoints(t *testing.T) {
+	// Include a merge chain, ties, and an invalid/NaN coordinate row.
+	pts := []struct {
+		id       int64
+		lat, lon float64
+		valid    bool
+	}{
+		{10, 41.5400, 2.4400, true},
+		{9, 41.5408, 2.4400, true}, // ~89 m from 10
+		{8, 41.5416, 2.4400, true}, // ~89 m from 9 -> triggers centroid merge
+		{7, math.NaN(), 2.4400, true},
+		{6, 0, 0, false}, // NULL coordinate
+		{5, 41.5500, 2.4500, true},
+		{4, 41.5502, 2.4501, true},
+	}
+	objs := make([]*Obj, len(pts))
+	typed := make([]gapHotspotRow, len(pts))
+	for i, p := range pts {
+		var latAny, lonAny any
+		if p.valid {
+			latAny, lonAny = p.lat, p.lon
+		}
+		objs[i] = O("id", float64(p.id), "lostLat", latAny, "lostLon", lonAny)
+		typed[i] = gapHotspotRow{
+			id:      p.id,
+			lostLat: numScan{f: p.lat, valid: p.valid},
+			lostLon: numScan{f: p.lon, valid: p.valid},
+		}
+	}
+
+	want := clusterPoints(clusterInput(objs), 100)
+	got := clusterGapHotspotRows(typed, 100)
+	if len(got) != len(want) {
+		t.Fatalf("cluster count = %d, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i].lat != want[i].Lat || got[i].lon != want[i].Lon {
+			t.Errorf("cluster[%d] centroid = (%v,%v), want (%v,%v)", i, got[i].lat, got[i].lon, want[i].Lat, want[i].Lon)
+		}
+		if len(got[i].members) != len(want[i].Members) {
+			t.Fatalf("cluster[%d] members len = %d, want %d", i, len(got[i].members), len(want[i].Members))
+		}
+		for j := range want[i].Members {
+			gotID := float64(typed[got[i].members[j]].id)
+			wantID := want[i].Members[j].Num("id")
+			if gotID != wantID {
+				t.Errorf("cluster[%d].member[%d] id = %v, want %v", i, j, gotID, wantID)
+			}
+		}
+	}
+}
