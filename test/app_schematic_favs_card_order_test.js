@@ -689,7 +689,7 @@ async function testFavArrivalsWorkflow() {
   app.renderFavArrivals('101', { status: 'ok', departures: [] });
   assert.match(favEl.innerHTML, /ca:fav\.none/);
 
-  // 4. Top-2 truncation, "Cap a " stripping, status badges, and countdown text
+  // 4. Top-4 truncation, "Cap a " stripping, status badges (including delayMins & isEstimated), and countdown text
   app.renderFavArrivals('101', {
     status: 'ok',
     departures: [
@@ -706,25 +706,39 @@ async function testFavArrivalsWorkflow() {
         destination: 'cap a Plaça Nord',
         minutesAway: 1,
         isRealTime: true,
-        delayMinutes: 5
+        delayMins: 5
       },
       {
         lineId: '3',
+        destination: 'Estació Renfe',
+        minutesAway: 6,
+        isRealTime: false,
+        isEstimated: true
+      },
+      {
+        lineId: '4',
+        destination: 'Cirera',
+        minutesAway: 9,
+        isRealTime: false
+      },
+      {
+        lineId: '5',
         destination: 'Should Be Truncated',
-        minutesAway: 8,
+        minutesAway: 14,
         isRealTime: false
       }
     ]
   });
 
   const pillMatches = favEl.innerHTML.match(/class="landing-fav-arrival-pill"/g) || [];
-  assert.equal(pillMatches.length, 2, 'must truncate to top 2 departures');
+  assert.equal(pillMatches.length, 4, 'must truncate to top 4 departures');
   assert.doesNotMatch(favEl.innerHTML, /Should Be Truncated/);
   assert.doesNotMatch(favEl.innerHTML, /Cap a/i, 'leading "Cap a " prefix must be stripped');
   assert.match(favEl.innerHTML, /Hospital Comarcal/);
   assert.match(favEl.innerHTML, /Plaça Nord/);
   assert.match(favEl.innerHTML, /status-regulation">ca:fav\.regulation/);
   assert.match(favEl.innerHTML, /status-delay">\+5m/);
+  assert.match(favEl.innerHTML, /status-estimated">ca:dep\.estUpstreamTag/);
   assert.match(favEl.innerHTML, /countdown-now">ca:common\.now/);
   assert.match(favEl.innerHTML, /countdown-now">1 min/);
 
@@ -1133,13 +1147,129 @@ function testSetupWorkspaceCardOrder() {
   }
 }
 
+async function testCommuterFavoritesHub() {
+  const { app, registerEl, sandbox } = createHarness({ lang: 'ca' });
+  const favSection = registerEl('landing-favorites-section');
+  const favGrid = registerEl('landing-favorites-grid');
+  registerEl('fav-stops-count-badge');
+  registerEl('landing-favorite-lines-section');
+  const favLinesGrid = registerEl('landing-favorite-lines-grid');
+  registerEl('fav-lines-count-badge');
+
+  app.favoriteStops = [];
+  app.favoriteLines = [];
+  app.availableLines = [
+    { id: '1', code: 'L1', name: 'Circular 1', agencyId: 'mataro', color: '#E1001A', stops: [{ id: '101', code: '101' }, { id: '202', code: '202' }] },
+    { id: '2', code: 'L2', name: 'Circular 2', agencyId: 'mataro', color: '#0066CC', stops: [{ id: '101', code: '101' }] },
+    { id: '3', code: 'L3', name: 'Rocafonda', agencyId: 'mataro', color: '#008A3E', stops: [{ id: '101', code: '101' }] }
+  ];
+  app.saveFavoriteStops = () => {};
+  app.saveFavoriteLines = () => {};
+
+  // 1. Empty state keeps section visible and renders onboarding card
+  app.renderLandingFavorites({ reuseCache: true });
+  assert.equal(favSection.style.display, 'block');
+  assert.match(favGrid.innerHTML, /landing-favorites-empty/);
+  assert.match(favGrid.innerHTML, /data-fav-onboard="home"/);
+  assert.match(favGrid.innerHTML, /data-fav-onboard="work"/);
+  assert.match(favGrid.innerHTML, /data-fav-onboard="search"/);
+  assert.match(favGrid.innerHTML, /data-fav-onboard="nearby"/);
+
+  // 2. Legacy record normalization + multi-line backfill
+  const normalized = app.sortNormalizedFavoriteStops([
+    app.normalizeFavoriteStopRecord({ id: '202', name: 'Second', lines: ['1'], order: 1 }, 0),
+    app.normalizeFavoriteStopRecord({ id: '101', name: 'Legacy Stop', lines: ['1'], aliasType: 'home', order: 0 }, 1)
+  ]);
+  assert.equal(normalized[0].id, '101', 'must sort by explicit order');
+  assert.equal(normalized[0].aliasType, 'home');
+  app.favoriteStops = normalized;
+  const backfilled = app.backfillFavoriteStopLines();
+  assert.equal(backfilled, true, 'must backfill missing lines from catalog');
+  assert.deepEqual(Array.from(app.favoriteStops[0].lines), ['1', '2', '3']);
+
+  // 3. Alias editing and reorder controls
+  app.setFavoriteStopAlias('202', { aliasType: 'work' });
+  assert.equal(app.favoriteStops[1].aliasType, 'work');
+  app.setFavoriteStopAlias('202', { alias: 'Gimnàs', aliasType: 'custom' });
+  assert.equal(app.favoriteStops[1].alias, 'Gimnàs');
+  assert.equal(app.favoriteStops[1].aliasType, 'custom');
+  app.moveFavoriteStop('202', -1);
+  assert.equal(app.favoriteStops[0].id, '202', 'moveFavoriteStop up must swap card order');
+  assert.equal(app.favoriteStops[0].order, 0);
+  assert.equal(app.favoriteStops[1].order, 1);
+
+  // 4. Bounded concurrency (<= 4 in-flight) for external stop departure fetches
+  let inflight = 0;
+  let maxInflight = 0;
+  const pendingResolvers = [];
+  const extStops = Array.from({ length: 7 }, (_, i) => ({ id: `ext:${i}`, code: `ext:${i}`, name: `Ext ${i}`, lines: [`rodalies:R${i + 1}`] }));
+  for (const s of extStops) registerEl(`fav-arrivals-${s.id}`);
+  app.favoriteStops = extStops;
+  app._favArrivalsCache = new Map();
+  app._createRequest = () => ({
+    cancel() {},
+    json() {
+      return new Promise((resolve) => {
+        inflight++;
+        if (inflight > maxInflight) maxInflight = inflight;
+        pendingResolvers.push(() => { inflight--; resolve({ success: true, data: { departures: [] } }); });
+      });
+    }
+  });
+  const batchPromise = app.fetchAndRenderFavArrivalsBatch(extStops.map(s => s.id));
+  assert.equal(inflight, 4, 'bounded pool should start exactly 4 concurrent external requests synchronously');
+  while (pendingResolvers.length > 0) {
+    pendingResolvers.shift()();
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+  await batchPromise;
+  assert.equal(maxInflight, 4, 'bounded pool must never exceed 4 concurrent external requests');
+
+  // 5. Favorite line live count & disruption pills without per-line polling
+  app.favoriteLines = [{ id: '1', code: 'L1', name: 'Circular 1', agencyId: 'mataro', color: '#E1001A' }];
+  app._lastFleetVehicles = [{ lineId: '1', lineCode: 'L1' }, { lineId: '1', lineCode: 'L1' }];
+  app._lastDisruptions = [{ linesAffected: ['1'], title: 'Obres', active: true }];
+  app._landingDisruptionsLoadedAt = Date.now();
+  app.renderLandingFavoriteLines();
+  assert.match(favLinesGrid.innerHTML, /fav-line-live-pill/);
+  assert.match(favLinesGrid.innerHTML, /ca:fav\.liveMany/);
+  assert.match(favLinesGrid.innerHTML, /fav-line-alert-pill/);
+  assert.match(favLinesGrid.innerHTML, /ca:fav\.alertOne/);
+
+  // 6. Inline search favorite toggle without navigation
+  const btnHtml = app.renderSearchFavButton('stop', { stopId: '303', stopName: 'Plaça Espanya', lines: ['1', '2'] });
+  assert.match(btnHtml, /data-combobox-ignore="true"/);
+  assert.match(btnHtml, /aria-pressed="false"/);
+  let navigated = false;
+  app.openStopModal = () => { navigated = true; };
+  app.toggleFavoriteStop = (id) => { app.favoriteStops.push({ id, code: id, name: 'Plaça Espanya', lines: ['1', '2'] }); };
+  app.isFavoriteStop = (id) => app.favoriteStops.some(s => String(s.id) === String(id));
+  const attrs = new Map([
+    ['data-fav-stop-id', '303'],
+    ['data-fav-stop-name', 'Plaça Espanya'],
+    ['data-fav-stop-lines', '1,2']
+  ]);
+  const fakeBtn = {
+    classList: createClassList(),
+    textContent: '☆',
+    getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+    setAttribute: (k, v) => attrs.set(k, String(v))
+  };
+  sandbox.document.querySelectorAll = () => [fakeBtn];
+  app.handleSearchFavToggle(fakeBtn);
+  assert.equal(navigated, false, 'inline search star toggle must not navigate');
+  assert.equal(fakeBtn.getAttribute('aria-pressed'), 'true');
+}
+
 async function main() {
   testHighlightSchematicBus();
   testRenderSingleSchematicTrack();
   testSchematicFingerprintAndThermometer();
   await testFavArrivalsWorkflow();
+  await testCommuterFavoritesHub();
   testSetupWorkspaceCardOrder();
-  console.log('PASS app_schematic_favs_card_order_test (all 8 audited public/js/screens/main/ methods verified)');
+  console.log('PASS app_schematic_favs_card_order_test (all 9 audited public/js/screens/main/ methods verified)');
 }
 
 main().catch((err) => {

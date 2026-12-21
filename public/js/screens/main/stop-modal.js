@@ -176,7 +176,9 @@
 
     const handleFavToggle = (e) => {
       e.preventDefault();
-      this.toggleFavoriteStop(stopId, displayName, this.activeLineId ? [this.activeLineId] : []);
+      const extraLines = [...(currStop?.lines || []), ...(this.activeLineId ? [this.activeLineId] : [])];
+      const allLines = this.resolveStopServingLines ? this.resolveStopServingLines(stopId, extraLines) : extraLines;
+      this.toggleFavoriteStop(stopId, displayName, allLines);
       updateFavBtnState();
     };
 

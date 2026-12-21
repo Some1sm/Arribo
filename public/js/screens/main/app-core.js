@@ -669,13 +669,11 @@ constructor() {
           if (Array.isArray(json.operators)) localStorage.setItem('arribo_operators_cache', JSON.stringify(json.operators));
         } catch {}
         this.applyCatalog();
+        this.backfillFavoriteStopLines?.();
         if (this.activeLineId) {
           this.renderDirectionButtons?.(this.activeLineData?.directions, this.activeDirection);
           if (this._scheduleData) this.renderLineSchedule?.();
-        }
-        if (!this.activeLineId) {
-          this.renderLandingLines();
-        }
+        } else { this.renderLandingFavorites?.({ reuseCache: true, fetchMissing: true }); this.renderLandingLines(); }
       }
     } catch (e) {
       if (e?.name === 'AbortError') return;

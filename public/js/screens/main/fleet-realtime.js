@@ -55,6 +55,8 @@
       this.renderUpstreamOutageBanner(isOutage);
     }
 
+    this._lastFleetVehicles = snapshot.vehicles;
+
     // The landing page has no activeLineId, but its network map still wants the
     // live positions — and the stream is already open, so this costs no extra
     // request. The stream is physical-only, so this is a top-up over the ghosts
@@ -63,6 +65,9 @@
       this.networkMap.applyVehicleSnapshot(snapshot.vehicles);
       this.updateNetworkMapBadge();
       this.wakeAnimationLoop();
+    }
+    if (!this.activeLineId && this.favoriteLines?.length > 0) {
+      this.renderLandingFavoriteLines?.();
     }
 
     const lId = this.activeLineId;

@@ -165,6 +165,7 @@
       if (mov !== undefined && trainSeq === this.networkTrainsSeq) map.applyMoventis(mov);
       this.renderNetworkTrainToggle();
       this.updateNetworkMapBadge();
+      if (!this.activeLineId && this.favoriteLines?.length > 0) this.renderLandingFavoriteLines?.();
     } finally {
       this._isRefreshingNetwork = false;
     }

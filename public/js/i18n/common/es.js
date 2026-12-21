@@ -73,6 +73,8 @@
     'stopFeat.stopFallback': "Parada {id}",
     'stopFeat.favCount': "Favoritas ({n})",
     'stopFeat.favLabel': "Favoritas",
+    'stopFeat.favAdd': "Guardar parada en favoritas",
+    'stopFeat.favRemove': "Quitar parada de favoritas",
     'stopFeat.yourGps': "Tu posición GPS 📍",
     'stopFeat.nearbyDefault': "Cerca",
     'stopFeat.loadingNearby': "Buscando paradas cercanas y horarios en directo...",

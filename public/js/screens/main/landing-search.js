@@ -252,18 +252,12 @@
 
     document.getElementById('btn-header-favorites')?.addEventListener('click', (e) => {
       e.preventDefault();
-      if (this.activeLineId) {
-        this.navigateToLanding();
-      }
+      if (this.activeLineId) this.navigateToLanding();
       const favLinesSection = document.getElementById('landing-favorite-lines-section');
       const favSection = document.getElementById('landing-favorites-section');
-      if (favLinesSection && this.favoriteLines?.length > 0) {
-        favLinesSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      } else if (favSection && this.favoriteStops.length > 0) {
-        favSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      } else {
-        this.openZonePicker();
-      }
+      if (favLinesSection && this.favoriteLines?.length > 0) favLinesSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      else if (favSection) favSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      else this.openZonePicker();
     });
 
     document.getElementById('btn-active-line-fav')?.addEventListener('click', (e) => {
@@ -304,6 +298,7 @@
 
     // Favorites Grid Event Delegation
     favGrid?.addEventListener('click', (e) => {
+      if (this.handleFavoritesGridAction?.(e)) return;
       const removeBtn = e.target.closest('.btn-fav-remove');
       if (removeBtn) {
         e.stopPropagation();
@@ -321,28 +316,29 @@
         const stopName = card.getAttribute('data-stop-name');
         if (lineId && lineId.includes(':')) {
           this.switchLine(lineId);
-          if (stopId) {
-            this.setTargetStop(stopId);
-            this.inspectStop(stopId, stopName);
-          }
+          if (stopId) { this.setTargetStop(stopId); this.inspectStop(stopId, stopName); }
           return;
         }
-        if (stopId) {
-          this.inspectStop(stopId, stopName);
-        }
+        if (stopId) this.inspectStop(stopId, stopName);
       }
+    });
+    favGrid?.addEventListener('keydown', (e) => {
+      const inp = e.target.closest?.('.landing-fav-alias-input');
+      if (!inp) return;
+      if (e.key === 'Enter') { e.preventDefault(); const sid = inp.getAttribute('data-stop-id'); const v = String(inp.value || '').trim(); this.setFavoriteStopAlias?.(sid, v ? { alias: v, aliasType: 'custom' } : { alias: '', aliasType: '' }); }
+      else if (e.key === 'Escape') { e.preventDefault(); this._editingFavAliasStopId = null; this.renderLandingFavorites({ reuseCache: true }); }
     });
 
     // Nearby Grid Event Delegation
     nearbyGrid?.addEventListener('click', (e) => {
+      const favBtn = e.target.closest('.btn-stop-card-fav');
+      if (favBtn) { e.preventDefault(); e.stopPropagation(); this.handleSearchFavToggle?.(favBtn); return; }
       const lineBtn = e.target.closest('[data-nearby-line-id]');
       if (lineBtn) {
         e.preventDefault();
         e.stopPropagation();
         const lineId = lineBtn.getAttribute('data-nearby-line-id');
-        if (lineId) {
-          this.switchLine(lineId);
-        }
+        if (lineId) this.switchLine(lineId);
         return;
       }
       const card = e.target.closest('.landing-nearby-card');
@@ -353,15 +349,10 @@
         const stopName = card.getAttribute('data-stop-name');
         if (lineId && lineId.includes(':')) {
           this.switchLine(lineId);
-          if (stopId) {
-            this.setTargetStop(stopId);
-            this.inspectStop(stopId, stopName);
-          }
+          if (stopId) { this.setTargetStop(stopId); this.inspectStop(stopId, stopName); }
           return;
         }
-        if (stopId) {
-          this.inspectStop(stopId, stopName);
-        }
+        if (stopId) this.inspectStop(stopId, stopName);
       }
     });
 
@@ -600,6 +591,7 @@
     const renderLineItem = (r) => {
       const color = safeColor(r.lineColor);
       const ink = window.TransitUtils?.contrastInk?.(color) || '#ffffff';
+      const favBtn = this.renderSearchFavButton ? this.renderSearchFavButton('line', r) : '';
       return `
         <div class="search-result-item line-item" data-type="line" data-line-id="${this.esc(r.lineId)}" style="border-left:3px solid ${this.esc(color)};">
           <div class="search-result-left">
@@ -609,9 +601,8 @@
               <div class="search-result-zone">${this.esc(r.zone || r.agency || window.TransitUtils.t('app.searchLineFallback'))}</div>
             </div>
           </div>
-          <span class="search-result-action">${this.esc(window.TransitUtils.t(this.activeLineId ? 'app.searchSwitch' : 'app.searchView'))}</span>
-        </div>
-      `;
+          <div class="search-result-right">${favBtn}<span class="search-result-action">${this.esc(window.TransitUtils.t(this.activeLineId ? 'app.searchSwitch' : 'app.searchView'))}</span></div>
+        </div>`;
     };
 
     const stopPinSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12Z"/><circle cx="12" cy="10" r="2.5"/></svg>';
@@ -622,9 +613,8 @@
       const zoneText = String(r.zone || '');
       const lineCode = String(r.lineCode || '').trim();
       const zoneHasCode = lineCode && new RegExp(`(^|[^a-zA-Z0-9])${lineCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-zA-Z0-9]|$)`, 'i').test(zoneText);
-      const miniBadge = (lineCode && !zoneHasCode)
-        ? `<span class="search-result-mini-badge" style="background:${this.esc(color)};color:${this.esc(ink)};">${this.esc(lineCode)}</span> `
-        : '';
+      const miniBadge = (lineCode && !zoneHasCode) ? `<span class="search-result-mini-badge" style="background:${this.esc(color)};color:${this.esc(ink)};">${this.esc(lineCode)}</span> ` : '';
+      const favBtn = this.renderSearchFavButton ? this.renderSearchFavButton('stop', r) : '';
       return `
         <div class="search-result-item stop-item" data-type="stop" data-line-id="${this.esc(r.lineId)}" data-stop-id="${this.esc(r.stopId)}" data-name="${this.esc(r.stopName || '')}" data-lat="${this.esc(window.TransitUtils.formatCoordAttr(r.lat))}" data-lon="${this.esc(window.TransitUtils.formatCoordAttr(r.lon))}">
           <div class="search-result-left">
@@ -634,9 +624,8 @@
               <div class="search-result-zone">${miniBadge}${this.esc(zoneText)}${r.code && !r.isTrain ? ` • ${this.esc(window.TransitUtils.t('app.searchCode', { code: r.code }))}` : ''}</div>
             </div>
           </div>
-          <span class="search-result-action">${this.esc(window.TransitUtils.t('app.searchView'))}</span>
-        </div>
-      `;
+          <div class="search-result-right">${favBtn}<span class="search-result-action">${this.esc(window.TransitUtils.t('app.searchView'))}</span></div>
+        </div>`;
     };
 
     const parts = [];
@@ -649,6 +638,13 @@
       parts.push(...stops.map(renderStopItem));
     }
     dropdown.innerHTML = parts.join('');
+    if (!dropdown._hasFavDelegation) {
+      dropdown._hasFavDelegation = true;
+      dropdown.addEventListener('click', (e) => {
+        const favBtn = e.target.closest?.('.btn-search-fav');
+        if (favBtn) { e.preventDefault(); e.stopPropagation(); this.handleSearchFavToggle?.(favBtn); }
+      });
+    }
 
     if (combobox) {
       combobox.open({ announce: true });
@@ -657,6 +653,7 @@
       if (!dropdown._hasItemDelegation) {
         dropdown._hasItemDelegation = true;
         dropdown.addEventListener('click', (e) => {
+          if (e.target.closest?.('.btn-search-fav')) return;
           const item = e.target.closest('.search-result-item');
           if (item) this.selectSearchResultItem(item, input);
         });

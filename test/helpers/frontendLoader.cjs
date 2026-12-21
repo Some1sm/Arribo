@@ -71,6 +71,7 @@ const MAIN_APP_CORE_FILES = [
   'public/js/screens/main/fleet-realtime.js',
   'public/js/screens/main/landing-catalog.js',
   'public/js/screens/main/landing-favorites.js',
+  'public/js/screens/main/landing-favorites-hub.js',
   'public/js/screens/main/landing-search.js',
   'public/js/screens/main/line-status.js',
   'public/js/screens/main/line-alerts.js',

@@ -460,7 +460,12 @@
     'modal.hubToggleCollapse': "Mostrar menys connexions",
     'modal.hubToggleExpand': "Mostrar {count} connexions més",
     'header.subtitleSingle': "Mataró Bus Urbà en directe",
-    'landing.defaultZone': "Mataró Urbà"
+    'landing.defaultZone': "Mataró Urbà", 'landing.favCountZero': "0 parades",
+    'fav.onboardTitle': "Desa les teves parades habituals", 'fav.onboardSubtitle': "Fixa Casa o Feina per veure les properes sortides a l'instant sense cercar cada dia.", 'fav.onboardHome': "Fixar Casa", 'fav.onboardWork': "Fixar Feina", 'fav.onboardSearch': "Cercar parada", 'fav.onboardNearby': "Parades a prop",
+    'fav.onboardPendingHome': "Tria o marca amb ★ una parada per desar-la com a Casa.", 'fav.onboardPendingWork': "Tria o marca amb ★ una parada per desar-la com a Feina.",
+    'fav.aliasHome': "Casa", 'fav.aliasWork': "Feina", 'fav.aliasClear': "Sense etiqueta", 'fav.aliasPlaceholder': "Etiqueta personalitzada...", 'fav.aliasInputAria': "Etiqueta personalitzada per a la parada", 'fav.aliasSave': "Desa", 'fav.editAliasAria': "Editar etiqueta de la parada",
+    'fav.moveUpAria': "Pujar parada preferida", 'fav.moveDownAria': "Baixar parada preferida", 'fav.movedStatus': "{stop} moguda a la posició {pos} de {total}",
+    'fav.liveOne': "1 en directe", 'fav.liveMany': "{n} en directe", 'fav.alertOne': "1 avís", 'fav.alertMany': "{n} avisos"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('ca', dict);

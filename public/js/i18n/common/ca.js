@@ -57,6 +57,8 @@
     'stopFeat.stopFallback': "Parada {id}",
     'stopFeat.favCount': "Preferides ({n})",
     'stopFeat.favLabel': "Preferides",
+    'stopFeat.favAdd': "Desa la parada a preferides",
+    'stopFeat.favRemove': "Treu la parada de preferides",
     'stopFeat.yourGps': "La teva posició GPS 📍",
     'stopFeat.nearbyDefault': "A prop",
     'stopFeat.loadingNearby': "Cercant parades properes i horaris en directe...",

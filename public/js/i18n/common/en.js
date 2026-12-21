@@ -73,6 +73,8 @@
     'stopFeat.stopFallback': "Stop {id}",
     'stopFeat.favCount': "Favourites ({n})",
     'stopFeat.favLabel': "Favourites",
+    'stopFeat.favAdd': "Save stop to favourites",
+    'stopFeat.favRemove': "Remove stop from favourites",
     'stopFeat.yourGps': "Your GPS location 📍",
     'stopFeat.nearbyDefault': "Nearby",
     'stopFeat.loadingNearby': "Finding nearby stops and live departures...",

@@ -30,7 +30,7 @@ const SOURCE = path.join(__dirname, '..', 'public');
 const PAGES = ['dades', 'fonts', 'index', 'plan', 'sobre'];
 const SHARED_CHUNKS = ['common', 'feature-map'];
 const FEATURE_MAP_PAGES = new Set(['index', 'plan']);
-const MAX_TOTAL_BUNDLE_BYTES = 910 * 1024;
+const MAX_TOTAL_BUNDLE_BYTES = 930 * 1024;
 const PRESERVED_LOCALES = [
   'js/i18n/common/en.js',
   'js/i18n/common/es.js',
@@ -221,7 +221,7 @@ async function run() {
     }
     assert.ok(
       totalBundleBytes < MAX_TOTAL_BUNDLE_BYTES,
-      `total emitted JS bundles must be under 910 KB (got ${totalBundleBytes} bytes)`
+      `total emitted JS bundles must be under 930 KB (got ${totalBundleBytes} bytes)`
     );
 
     const commonRaw = commonScripts

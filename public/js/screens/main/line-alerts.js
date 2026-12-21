@@ -533,9 +533,9 @@
         merged.push(d);
       }
       const disruptions = this._prepareDisruptions(merged);
-      this._lastDisruptions = disruptions;
+      this._lastDisruptions = disruptions; this._landingDisruptionsLoadedAt = Date.now();
+      if (!this.activeLineId && this.favoriteLines?.length > 0) this.renderLandingFavoriteLines?.();
       this.renderDisruptionsList(disruptions, searchInput ? searchInput.value : '');
-
       if (searchInput) {
         searchInput.oninput = (e) => {
           const val = e.target.value;

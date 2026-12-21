@@ -30,18 +30,21 @@
     try {
       const raw = localStorage.getItem('arribo_mataro_fav_stops');
       const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed.filter(stop => stop && stop.id).slice(0, 100) : [];
-    } catch {
-      return [];
-    }
+      if (!Array.isArray(parsed)) return [];
+      const valid = parsed.filter(stop => stop && stop.id).slice(0, 100);
+      if (this.normalizeFavoriteStopRecord && this.sortNormalizedFavoriteStops) {
+        return this.sortNormalizedFavoriteStops(valid.map((s, i) => this.normalizeFavoriteStopRecord(s, i)).filter(Boolean));
+      }
+      const hasOrder = valid.some(s => Number.isFinite(Number(s.order)));
+      return hasOrder ? valid.map((s, i) => ({ s, i })).sort((a, b) => (Number.isFinite(Number(a.s.order)) ? Number(a.s.order) : Infinity) - (Number.isFinite(Number(b.s.order)) ? Number(b.s.order) : Infinity) || a.i - b.i).map(x => x.s) : valid;
+    } catch { return []; }
   },
 
   saveFavoriteStops() {
-    try {
-      localStorage.setItem('arribo_mataro_fav_stops', JSON.stringify(this.favoriteStops));
-    } catch {}
+    try { localStorage.setItem('arribo_mataro_fav_stops', JSON.stringify(this.favoriteStops)); } catch {}
     this.updateHeaderFavoritesBadge();
     this.updateTargetFavButton?.();
+    this.syncStopFavButtons?.();
   },
 
   isFavoriteStop(stopId) {
@@ -54,20 +57,17 @@
     if (!stopId) return;
     const sId = String(stopId).trim();
     const idx = this.favoriteStops.findIndex(s => String(s.id).trim() === sId || String(s.code).trim() === sId);
-
     const removed = idx >= 0;
     if (removed) {
       this.favoriteStops.splice(idx, 1);
     } else {
-      this.favoriteStops.push({
-        id: sId,
-        code: sId,
-        name: stopName || (global.ArriboI18n ? global.ArriboI18n.t('stopFeat.stopFallback', { id: sId }) : `Parada ${sId}`),
-        lines: lines || [],
-        addedAt: Date.now()
-      });
+      const resolvedLines = this.resolveStopServingLines ? this.resolveStopServingLines(sId, lines || []) : (lines || []);
+      const pending = this.consumePendingFavAlias ? this.consumePendingFavAlias() : null;
+      const rec = { id: sId, code: sId, name: stopName || (global.ArriboI18n ? global.ArriboI18n.t('stopFeat.stopFallback', { id: sId }) : `Parada ${sId}`), lines: resolvedLines, addedAt: Date.now() };
+      if (pending) Object.assign(rec, pending);
+      if (this.favoriteStops.some(s => Number.isFinite(Number(s.order)))) rec.order = this.favoriteStops.length;
+      this.favoriteStops.push(rec);
     }
-
     this.saveFavoriteStops();
     this.renderLandingFavorites(removed ? { reuseCache: true } : { reuseCache: true, fetchMissing: true });
   },
@@ -76,9 +76,7 @@
     const btn = document.getElementById('btn-header-favorites');
     const badge = document.getElementById('header-favs-count-text');
     const count = (this.favoriteStops?.length || 0) + (this.favoriteLines?.length || 0);
-    if (btn) {
-      btn.hidden = count === 0;
-    }
+    if (btn) btn.hidden = false;
     if (badge) {
       badge.textContent = count > 0 ? global.TransitUtils.t('stopFeat.favCount', { n: count }, `Preferides (${count})`) : global.TransitUtils.t('stopFeat.favLabel', null, 'Preferides');
     }
@@ -181,13 +179,7 @@
     const defaultLon = this.activeNearbyZone?.lon ?? 2.4445;
     const defaultRadius = this.activeNearbyZone?.radius ?? 800;
     const defaultLabel = this.activeNearbyZone?.baseLabel || 'Mataró';
-
-    this._zonePickerState = {
-      lat: defaultLat,
-      lon: defaultLon,
-      radius: defaultRadius,
-      label: defaultLabel
-    };
+    this._zonePickerState = { lat: defaultLat, lon: defaultLon, radius: defaultRadius, label: defaultLabel };
 
     const slider = document.getElementById('zone-radius-slider');
     const valEl = document.getElementById('zone-radius-value');
@@ -587,6 +579,10 @@
         : `<div class="u-text-xs u-text-muted">${this.esc(window.TransitUtils.t('stopFeat.clickFull', null, 'Fes clic per veure sortides completes'))}</div>`;
       const agencyTag = s.agency ? `<span class="nearby-agency-tag">${this.esc(s.agency)}</span>` : '';
       const distLabel = s.distanceMeters >= 1000 ? `${(s.distanceMeters / 1000).toFixed(1)} km` : `${s.distanceMeters} m`;
+      const isFav = this.isFavoriteStop ? this.isFavoriteStop(s.id) : false;
+      const favLabel = global.TransitUtils.t(isFav ? 'stopFeat.favRemove' : 'stopFeat.favAdd', null, isFav ? 'Treu la parada de preferides' : 'Desa la parada a preferides');
+      const lineIds = (s.lines || []).map(l => (typeof l === 'object' && l !== null ? (l.lineRef || l.id || l.code || '') : String(l || ''))).filter(Boolean);
+      if (s.lineId && !lineIds.includes(String(s.lineId))) lineIds.push(String(s.lineId));
       return `
         <div class="landing-nearby-card" data-stop-id="${this.esc(s.id)}" data-stop-name="${this.esc(s.name)}" ${s.lineId ? `data-line-id="${this.esc(s.lineId)}"` : ''}>
           <div class="landing-nearby-card-header">
@@ -594,7 +590,10 @@
               <span class="landing-nearby-title">${this.esc(s.name)}</span>
               <span class="landing-nearby-code">${agencyTag}<span>${this.esc(global.TransitUtils.t('stopFeat.code', { code: s.code || s.id }, `Codi #${s.code || s.id}`))}</span></span>
             </button>
-            <span class="nearby-dist-badge">🚶 ${this.esc(distLabel)} • ${this.esc(s.walkingMinutes)} min</span>
+            <div class="nearby-card-header-right">
+              <span class="nearby-dist-badge">🚶 ${this.esc(distLabel)} • ${this.esc(s.walkingMinutes)} min</span>
+              <button type="button" class="btn-stop-card-fav ${isFav ? 'is-favorite' : ''}" data-fav-stop-id="${this.esc(s.id)}" data-fav-stop-name="${this.esc(s.name)}" data-fav-stop-lines="${this.esc(lineIds.join(','))}" aria-pressed="${isFav}" title="${this.esc(favLabel)}" aria-label="${this.esc(favLabel)}">${isFav ? '★' : '☆'}</button>
+            </div>
           </div>
           <div class="landing-nearby-lines">${linePills}</div>
           <div class="landing-fav-arrivals">${arrivalsHtml}</div>

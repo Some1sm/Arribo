@@ -602,7 +602,12 @@
     'header.subtitleSingle': "Mataró Bus Urbà en directo",
     'landing.defaultZone': "Mataró Urbano",
     'netMap.fleetPillAria': "Estado de la flota en directo",
-    'zones.radiusAria': "Radio en metros", 'mobile.sheetTabsAria': "Secciones de la línea", 'mobile.tabDepartures': "Salidas", 'mobile.tabSchedule': "Horario", 'mobile.tabStops': "Paradas"
+    'zones.radiusAria': "Radio en metros", 'mobile.sheetTabsAria': "Secciones de la línea", 'mobile.tabDepartures': "Salidas", 'mobile.tabSchedule': "Horario", 'mobile.tabStops': "Paradas",
+    'fav.onboardTitle': "Guarda tus paradas habituales", 'fav.onboardSubtitle': "Fija Casa o Trabajo para ver las próximas salidas al instante sin buscar cada día.", 'fav.onboardHome': "Fijar Casa", 'fav.onboardWork': "Fijar Trabajo", 'fav.onboardSearch': "Buscar parada", 'fav.onboardNearby': "Paradas cerca",
+    'fav.onboardPendingHome': "Elige o marca con ★ una parada para guardarla como Casa.", 'fav.onboardPendingWork': "Elige o marca con ★ una parada para guardarla como Trabajo.",
+    'fav.aliasHome': "Casa", 'fav.aliasWork': "Trabajo", 'fav.aliasClear': "Sin etiqueta", 'fav.aliasPlaceholder': "Etiqueta personalizada...", 'fav.aliasInputAria': "Etiqueta personalizada para la parada", 'fav.aliasSave': "Guardar", 'fav.editAliasAria': "Editar etiqueta de la parada",
+    'fav.moveUpAria': "Subir parada favorita", 'fav.moveDownAria': "Bajar parada favorita", 'fav.movedStatus': "{stop} movida a la posición {pos} de {total}",
+    'fav.liveOne': "1 en directo", 'fav.liveMany': "{n} en directo", 'fav.alertOne': "1 aviso", 'fav.alertMany': "{n} avisos"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('es', dict);

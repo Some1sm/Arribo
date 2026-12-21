@@ -553,7 +553,7 @@ async function testFavoriteStopsAndHeaderBadge() {
   host.favoriteStops = [];
   host.favoriteLines = [];
   host.updateHeaderFavoritesBadge();
-  assert.equal(btn.hidden, true, 'header favorites button must be hidden at zero count');
+  assert.equal(btn.hidden, false, 'header favorites button must stay visible at zero count');
   assert.equal(badge.textContent, 'Preferides');
 
   host.toggleFavoriteStop(''); // ignored
@@ -602,10 +602,10 @@ async function testFavoriteStopsAndHeaderBadge() {
   );
   h.setStorageThrowOnSet(false);
 
-  // Removing last stop hides header button
+  // Removing last stop keeps header button visible with base label
   host.toggleFavoriteStop('202');
   assert.equal(host.favoriteStops.length, 0);
-  assert.equal(btn.hidden, true, 'header favorites button must hide when count returns to zero');
+  assert.equal(btn.hidden, false, 'header favorites button must stay visible when count returns to zero');
   assert.equal(badge.textContent, 'Preferides');
 
   // Verify ArriboI18n integration in updateHeaderFavoritesBadge
@@ -702,9 +702,9 @@ async function testFavoriteLines() {
   assert.equal(badge.textContent, 'Preferides (1)');
   assert.equal(btn.hidden, false);
 
-  // Remove remaining stop -> badge hides at zero
+  // Remove remaining stop -> button stays visible at zero with base label
   host.toggleFavoriteStop('10');
-  assert.equal(btn.hidden, true);
+  assert.equal(btn.hidden, false);
   assert.equal(badge.textContent, 'Preferides');
 
   // Explicit meta override & storage error tolerance

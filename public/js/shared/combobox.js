@@ -227,6 +227,7 @@
     const onListboxMousedown = (e) => { e.preventDefault(); };
     const onListboxClick = (e) => {
       const target = e.target;
+      if (target && typeof target.closest === 'function' && target.closest('[data-combobox-ignore]')) return;
       const option = target && typeof target.closest === 'function' ? target.closest(optionSelector) : null;
       if (!option) return;
       if (typeof listbox.contains === 'function' && !listbox.contains(option)) return;

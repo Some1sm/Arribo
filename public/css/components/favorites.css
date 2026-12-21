@@ -139,8 +139,14 @@
 
 .fav-status-badge.status-scheduled {
   color: var(--text-muted);
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--bg-surface-elevated);
   border: 1px solid var(--border-subtle);
+}
+
+.fav-status-badge.status-estimated {
+  color: var(--accent-warning);
+  background: color-mix(in srgb, var(--accent-warning) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-warning) 30%, transparent);
 }
 
 .fav-countdown-badge {
@@ -371,4 +377,102 @@
   padding: 0.75rem 0.9rem;
   font-size: 0.8rem;
   color: var(--text-muted);
+}
+
+/* Commuter Favorites Hub: Onboarding, Aliases & Reorder Controls */
+.landing-fav-empty-card {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem 1rem;
+  padding: 1rem 1.15rem;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card-gradient);
+  border: 1px dashed var(--border-strong);
+}
+
+.fav-onboard-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: min(100%, 240px);
+  flex: 1 1 260px;
+}
+
+.fav-onboard-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.fav-onboard-subtitle {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.fav-onboard-pending {
+  margin: 0.2rem 0 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--accent-warning);
+}
+
+.fav-onboard-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.btn-fav-onboard {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 36px;
+  padding: 0.4rem 0.8rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-control);
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background var(--transition-fast), color var(--transition-fast);
+}
+
+.btn-fav-onboard:hover {
+  border-color: var(--action);
+  background: var(--chip-tonal-bg);
+  color: var(--chip-tonal-fg);
+}
+
+.fav-alias-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-bottom: 0.2rem;
+  padding: 0.1rem 0.48rem;
+  border-radius: var(--radius-full);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  background: var(--chip-tonal-bg);
+  color: var(--chip-tonal-fg);
+  border: 1px solid var(--border-strong);
+}
+
+.fav-alias-pill.is-home {
+  color: var(--accent-live);
+  background: color-mix(in srgb, var(--accent-live) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent-live) 32%, transparent);
+}
+
+.fav-alias-pill.is-work {
+  color: var(--action);
+  background: color-mix(in srgb, var(--action) 14%, transparent);
+  border-color: color-mix(in srgb, var(--action) 32%, transparent);
 }

@@ -602,7 +602,12 @@
     'header.subtitleSingle': "Mataró Bus Urbà live",
     'landing.defaultZone': "Mataró Urban",
     'netMap.fleetPillAria': "Live fleet status",
-    'zones.radiusAria': "Radius in metres", 'mobile.sheetTabsAria': "Line sections", 'mobile.tabDepartures': "Departures", 'mobile.tabSchedule': "Schedule", 'mobile.tabStops': "Stops"
+    'zones.radiusAria': "Radius in metres", 'mobile.sheetTabsAria': "Line sections", 'mobile.tabDepartures': "Departures", 'mobile.tabSchedule': "Schedule", 'mobile.tabStops': "Stops",
+    'fav.onboardTitle': "Save your regular stops", 'fav.onboardSubtitle': "Pin Home or Work to see upcoming departures immediately without searching every day.", 'fav.onboardHome': "Pin Home", 'fav.onboardWork': "Pin Work", 'fav.onboardSearch': "Search stop", 'fav.onboardNearby': "Nearby stops",
+    'fav.onboardPendingHome': "Pick or star ★ a stop to save it as Home.", 'fav.onboardPendingWork': "Pick or star ★ a stop to save it as Work.",
+    'fav.aliasHome': "Home", 'fav.aliasWork': "Work", 'fav.aliasClear': "No label", 'fav.aliasPlaceholder': "Custom label...", 'fav.aliasInputAria': "Custom label for stop", 'fav.aliasSave': "Save", 'fav.editAliasAria': "Edit stop label",
+    'fav.moveUpAria': "Move favourite stop up", 'fav.moveDownAria': "Move favourite stop down", 'fav.movedStatus': "Moved {stop} to position {pos} of {total}",
+    'fav.liveOne': "1 live", 'fav.liveMany': "{n} live", 'fav.alertOne': "1 alert", 'fav.alertMany': "{n} alerts"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('en', dict);

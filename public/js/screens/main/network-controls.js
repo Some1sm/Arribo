@@ -335,7 +335,9 @@
       const sId = stopObj?.id || stopObj?.code;
       const sName = stopObj?.name || document.getElementById('target-stop-title')?.textContent || window.TransitUtils.t('stopFeat.stopFallback', { id: sId });
       if (sId) {
-        this.toggleFavoriteStop(sId, sName, [this.activeLineId || 'L1']);
+        const extraLines = [...(stopObj?.lines || []), this.activeLineId || 'L1'];
+        const allLines = this.resolveStopServingLines ? this.resolveStopServingLines(sId, extraLines) : extraLines;
+        this.toggleFavoriteStop(sId, sName, allLines);
         this.updateTargetFavButton(sId);
       }
     });
