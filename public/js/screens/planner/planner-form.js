@@ -34,6 +34,8 @@
         }
         if (item.dataset.direction) {
           inputElem.dataset.direction = item.dataset.direction;
+        } else {
+          delete inputElem.dataset.direction;
         }
       }
     };
