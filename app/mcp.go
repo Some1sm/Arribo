@@ -763,7 +763,13 @@ func (s *Server) mcpBuildPunctualitySummary(ctx context.Context, hours int) (*Ob
 		"hours", h,
 		"mataro", mataroReport,
 	)
-	if opErr == nil && truthy(opReport) {
+	if opErr != nil {
+		msg := opErr.Error()
+		if msg == "" {
+			msg = "rail operator query failed"
+		}
+		out.Set("railOperators", O("error", msg))
+	} else if truthy(opReport) {
 		out.Set("railOperators", opReport)
 	}
 	return out, nil

@@ -1233,6 +1233,95 @@ func TestMCPResourceAndToolErrorContracts(t *testing.T) {
 	}
 }
 
+func TestMCPPunctualityCachedMataroOperatorGoError(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+
+	var opErr error = errors.New("operator query timed out")
+	var opCalls atomic.Int32
+	s := newTestMCPServer(t, func(op string, _ any, _ float64) (any, error) {
+		if op == "getOperatorReport" {
+			opCalls.Add(1)
+			if opErr != nil {
+				return nil, opErr
+			}
+			return O("operators", []any{O("id", "renfe_rodalies", "visits", 12.0)}), nil
+		}
+		t.Fatalf("unexpected worker op %q when Mataró report is cached", op)
+		return nil, nil
+	})
+	s.reports.cached["24"] = newReportEntry(O(
+		"summary", O("totalVisits", 42.0),
+		"meta", O("generatedTimestamp", float64(nowMs())),
+	))
+
+	reqBody := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_punctuality_summary","arguments":{"hours":24}}}`
+	rec := doMCPReq(t, s, "POST", reqBody, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	env := decodeObj(t, rec.Body.Bytes())
+	resObj, _ := env.Get("result").(*Obj)
+	if resObj == nil || !truthy(resObj.Get("isError")) {
+		t.Fatalf("expected isError=true when cachedOperatorReport returns Go error, got: %s", rec.Body.String())
+	}
+	content, _ := resObj.Get("content").([]any)
+	if len(content) != 1 {
+		t.Fatalf("expected 1 content item, got %d", len(content))
+	}
+	payloadRaw, err := parseJSON([]byte(jsString(field(content[0], "text"))))
+	if err != nil {
+		t.Fatalf("invalid tool payload JSON: %v", err)
+	}
+	payload, _ := payloadRaw.(*Obj)
+	if payload == nil {
+		t.Fatalf("expected JSON object tool payload, got %T", payloadRaw)
+	}
+	if jsNumber(payload.Get("hours")) != 24 {
+		t.Fatalf("expected hours=24, got %v", payload.Get("hours"))
+	}
+	if jsNumber(field(field(payload.Get("mataro"), "summary"), "totalVisits")) != 42 {
+		t.Fatalf("expected cached mataro summary preserved, got %s", toJSON(payload.Get("mataro")))
+	}
+	if gotErr := jsString(field(payload.Get("railOperators"), "error")); gotErr != "operator query timed out" {
+		t.Fatalf("expected railOperators.error=%q, got %q (payload: %s)", "operator query timed out", gotErr, toJSON(payload))
+	}
+
+	// Empty Go error must still surface as isError=true with a non-empty error string.
+	opErr = errors.New("")
+	rec = doMCPReq(t, s, "POST", reqBody, nil)
+	env = decodeObj(t, rec.Body.Bytes())
+	resObj, _ = env.Get("result").(*Obj)
+	if resObj == nil || !truthy(resObj.Get("isError")) {
+		t.Fatalf("expected isError=true for empty Go error, got: %s", rec.Body.String())
+	}
+	content, _ = resObj.Get("content").([]any)
+	payloadRaw, err = parseJSON([]byte(jsString(field(content[0], "text"))))
+	if err != nil {
+		t.Fatalf("invalid tool payload JSON: %v", err)
+	}
+	if gotErr := jsString(field(field(payloadRaw, "railOperators"), "error")); gotErr == "" {
+		t.Fatalf("expected non-empty railOperators.error for empty Go error, got %s", toJSON(payloadRaw))
+	}
+
+	// Subsequent call after operator recovery must not serve a cached error and must return isError=false.
+	opErr = nil
+	okPayload := decodeMCPToolPayload(t, doMCPReq(t, s, "POST", reqBody, nil))
+	if jsNumber(okPayload.Get("hours")) != 24 {
+		t.Fatalf("expected hours=24 on recovery, got %v", okPayload.Get("hours"))
+	}
+	if jsNumber(field(field(okPayload.Get("mataro"), "summary"), "totalVisits")) != 42 {
+		t.Fatalf("expected cached mataro summary on recovery, got %s", toJSON(okPayload.Get("mataro")))
+	}
+	ops, _ := field(okPayload.Get("railOperators"), "operators").([]any)
+	if len(ops) != 1 || jsString(field(ops[0], "id")) != "renfe_rodalies" {
+		t.Fatalf("expected recovered railOperators payload, got %s", toJSON(okPayload.Get("railOperators")))
+	}
+	if opCalls.Load() != 3 {
+		t.Fatalf("expected 3 getOperatorReport worker calls (Go errors must not be cached), got %d", opCalls.Load())
+	}
+}
+
 type failingReader struct {
 	err error
 }
