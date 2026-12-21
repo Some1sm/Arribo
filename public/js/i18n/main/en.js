@@ -554,6 +554,8 @@
     'trainPopup.posUnknown': "Position time unknown",
     'trainPopup.delayDiscarded': "Unreliable forecast",
     'dep.cancelled': "Cancelled",
+    'dep.cancelledSub': "Service cancelled by the operator",
+    'dep.cancelledSubTitle': "The operator marked this trip as cancelled in its real-time feed (GTFS-RT)",
     'dep.platform': "Platform {n}",
     'dep.platformMoved': "Platform {n} (changed)",
     'dep.platformChanged': "The operator changed the platform (was {from})",

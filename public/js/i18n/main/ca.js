@@ -415,6 +415,8 @@
     'trainPopup.posUnknown': "Hora de la posició desconeguda",
     'trainPopup.delayDiscarded': "Previsió no fiable",
     'dep.cancelled': "Cancel·lat",
+    'dep.cancelledSub': "Circulació cancel·lada per l'operador",
+    'dep.cancelledSubTitle': "L'operador ha marcat aquesta circulació com a cancel·lada al seu canal en temps real (GTFS-RT)",
     'dep.platform': "Via {n}",
     'dep.platformMoved': "Via {n} (canvi)",
     'dep.platformChanged': "L'operador ha canviat la via (era la {from})",

@@ -554,6 +554,8 @@
     'trainPopup.posUnknown': "Hora de la posición desconocida",
     'trainPopup.delayDiscarded': "Previsión no fiable",
     'dep.cancelled': "Cancelado",
+    'dep.cancelledSub': "Circulación cancelada por el operador",
+    'dep.cancelledSubTitle': "El operador ha marcado esta circulación como cancelada en su canal en tiempo real (GTFS-RT)",
     'dep.platform': "Vía {n}",
     'dep.platformMoved': "Vía {n} (cambio)",
     'dep.platformChanged': "El operador ha cambiado la vía (era la {from})",

@@ -322,7 +322,7 @@
       showDestination = true,
       fallbackLineId = ''
     } = options;
-
+    const shared = window.TransitUtils;
     const itemsHtml = departures.map((dep, idx) => {
       const rawTime = (dep.expectedIso && !dep.expectedIso.startsWith('0001-') && !dep.expectedIso.startsWith('1970-'))
         ? new Date(dep.expectedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
@@ -343,8 +343,8 @@
       const isDelayedBand = dep.delayStatus ? dep.delayStatus === 'delayed' : rawDelayMins >= 2;
       const isEarlyBand = dep.delayStatus ? dep.delayStatus === 'early' : rawDelayMins <= -1;
       const delayText = isDelayedBand
-        ? window.TransitUtils.t('dep.late', { n: rawDelayMins })
-        : (isEarlyBand ? window.TransitUtils.t('dep.early', { n: Math.abs(rawDelayMins) }) : (rawDelayMins > 0 ? `+${rawDelayMins} min` : (rawDelayMins < 0 ? `${rawDelayMins} min` : window.TransitUtils.t('dep.onTime'))));
+        ? shared.t('dep.late', { n: rawDelayMins })
+        : (isEarlyBand ? shared.t('dep.early', { n: Math.abs(rawDelayMins) }) : (rawDelayMins > 0 ? `+${rawDelayMins} min` : (rawDelayMins < 0 ? `${rawDelayMins} min` : shared.t('dep.onTime'))));
 
       const isLiveOrEstimated = Boolean(dep.isRealTime || dep.isEstimated || dep.vehicleId);
       const matchedBus = isLiveOrEstimated ? this.resolveBusForDeparture(dep, stopSeq, stopId, idx) : null;
@@ -354,13 +354,13 @@
       const hasActiveBus = Boolean(matchedBus && (resolvedVehicleId || (resolvedLat && resolvedLon)));
 
       const minsText = isFirstMorning
-        ? `🌅 ${window.TransitUtils.t('dep.tomorrow', { time: clockTime })}`
+        ? `🌅 ${shared.t('dep.tomorrow', { time: clockTime })}`
         : (isTomorrow
-            ? window.TransitUtils.t('dep.tomorrow', { time: clockTime })
+            ? shared.t('dep.tomorrow', { time: clockTime })
             : (isFirstToday && (dep.minutesAway === undefined || dep.minutesAway > 180)
                 ? `🌅 ${clockTime}`
                 : ((dep.minutesAway !== undefined && dep.minutesAway >= 0 && dep.minutesAway <= 180)
-                    ? (dep.minutesAway <= 0 ? window.TransitUtils.t('common.now') : (dep.minutesAway === 1 ? '1 min' : `${dep.minutesAway} min`))
+                    ? (dep.minutesAway <= 0 ? shared.t('common.now') : (dep.minutesAway === 1 ? '1 min' : `${dep.minutesAway} min`))
                     : `${clockTime}`)));
 
       const isRegulating = Boolean(dep.delayStatus === 'regulating' || dep.isRegulating || dep.isTerminalLayover || dep.arrivalTime);
@@ -396,30 +396,30 @@
       const isApproachingTerminal = isRegulating && arrMinsAway !== null && arrMinsAway > 0;
       const isParkedAtTerminal = isRegulating && arrMinsAway !== null && arrMinsAway <= 0;
 
-      const tagLabel = isParkedAtTerminal
+      const tagLabel = (dep.isCancelled || isParkedAtTerminal)
         ? ''
         : ((isFirstMorning || isFirstToday)
-            ? `🌅 ${window.TransitUtils.t('stop.firstService')}`
-            : (isTomorrow ? window.TransitUtils.t('dep.scheduled') : (dep.isEstimated ? `⚡ ${window.TransitUtils.t(dep.delaySource === 'upstream_propagated' ? 'dep.estUpstreamTag' : 'dep.enRoute')}` : (dep.isRealTime ? `🟢 ${window.TransitUtils.t('dep.realtime')}` : window.TransitUtils.t('dep.scheduled')))));
+            ? `🌅 ${shared.t('stop.firstService')}`
+            : (isTomorrow ? shared.t('dep.scheduled') : (dep.isEstimated ? `⚡ ${shared.t(dep.delaySource === 'upstream_propagated' ? 'dep.estUpstreamTag' : 'dep.enRoute')}` : (dep.isRealTime ? `🟢 ${shared.t('dep.realtime')}` : shared.t('dep.scheduled')))));
 
       let regBadgeText = '';
       let regBadgeTitle = '';
       if (isRegulating) {
         if (isParkedAtTerminal) {
-          regBadgeText = `🅿️ ${window.TransitUtils.t('dep.atStop')}`;
-          regBadgeTitle = arrTime ? window.TransitUtils.t('dep.atStopSince', { time: arrTime }) : window.TransitUtils.t('dep.atStopReg');
+          regBadgeText = `🅿️ ${shared.t('dep.atStop')}`;
+          regBadgeTitle = arrTime ? shared.t('dep.atStopSince', { time: arrTime }) : shared.t('dep.atStopReg');
         } else if (isApproachingTerminal) {
-          regBadgeText = `⏱️ ${window.TransitUtils.t('dep.onWay')}`;
-          regBadgeTitle = `${window.TransitUtils.t('dep.termArrival', { time: arrTime })}${arrMinsAway !== null ? ` (${arrMinsAway <= 0 ? window.TransitUtils.t('common.now') : (arrMinsAway === 1 ? '1 min' : `${arrMinsAway} min`)})` : ''}`;
+          regBadgeText = `⏱️ ${shared.t('dep.onWay')}`;
+          regBadgeTitle = `${shared.t('dep.termArrival', { time: arrTime })}${arrMinsAway !== null ? ` (${arrMinsAway <= 0 ? shared.t('common.now') : (arrMinsAway === 1 ? '1 min' : `${arrMinsAway} min`)})` : ''}`;
         } else if (dep.originTerminalName) {
-          regBadgeText = `⏱️ ${window.TransitUtils.t('dep.regulating')}`;
-          regBadgeTitle = (dep.originDepartureTime ? window.TransitUtils.t('dep.regAtDep', { name: dep.originTerminalName, time: dep.originDepartureTime }) : window.TransitUtils.t('dep.regAt', { name: dep.originTerminalName }));
+          regBadgeText = `⏱️ ${shared.t('dep.regulating')}`;
+          regBadgeTitle = (dep.originDepartureTime ? shared.t('dep.regAtDep', { name: dep.originTerminalName, time: dep.originDepartureTime }) : shared.t('dep.regAt', { name: dep.originTerminalName }));
         } else {
-          regBadgeText = `⏱️ ${window.TransitUtils.t('dep.regulating')}`;
-          regBadgeTitle = window.TransitUtils.t('dep.regLine');
+          regBadgeText = `⏱️ ${shared.t('dep.regulating')}`;
+          regBadgeTitle = shared.t('dep.regLine');
         }
         if (schedTime && isDiff) {
-          regBadgeTitle += window.TransitUtils.t('dep.officialSuffix', { time: schedTime });
+          regBadgeTitle += shared.t('dep.officialSuffix', { time: schedTime });
         }
       }
 
@@ -428,93 +428,93 @@
         if (isDelayedBand) {
           pillLabel = delayText;
         } else if (isEarlyBand) {
-          pillLabel = window.TransitUtils.t('dep.early', { n: Math.abs(rawDelayMins) });
+          pillLabel = shared.t('dep.early', { n: Math.abs(rawDelayMins) });
         } else {
-          pillLabel = `⏱️ ${window.TransitUtils.t('dep.regulation')}`;
+          pillLabel = `⏱️ ${shared.t('dep.regulation')}`;
         }
       } else if (isFirstMorning || isFirstToday) {
-        pillLabel = window.TransitUtils.t('stop.firstService');
+        pillLabel = shared.t('stop.firstService');
       } else if (isTomorrow) {
-        pillLabel = window.TransitUtils.t('dep.scheduled');
+        pillLabel = shared.t('dep.scheduled');
       } else if (dep.isEstimated) {
-        pillLabel = (isDelayedBand || isEarlyBand) ? delayText : `⚡ ${window.TransitUtils.t(dep.delaySource === 'upstream_propagated' ? 'dep.estUpstreamTag' : 'dep.enRoute')}`;
+        pillLabel = (isDelayedBand || isEarlyBand) ? delayText : `⚡ ${shared.t(dep.delaySource === 'upstream_propagated' ? 'dep.estUpstreamTag' : 'dep.enRoute')}`;
       } else if (dep.delayDiscarded) {
         // The operator published an impossible delay: say so, never "on time".
-        pillLabel = window.TransitUtils.t('trainPopup.delayDiscarded');
+        pillLabel = shared.t('trainPopup.delayDiscarded');
       } else if (dep.delayMins === null || dep.delayMins === undefined || !dep.isRealTime || dep.delayStatus === 'scheduled') {
         // No live delay for this departure (or backend sent delayMins: 0 on scheduled-only): never "on time".
-        pillLabel = (dep.isRealTime && (dep.delayMins === null || dep.delayMins === undefined)) ? window.TransitUtils.t('trainPopup.noDelay') : window.TransitUtils.t('dep.scheduled');
+        pillLabel = (dep.isRealTime && (dep.delayMins === null || dep.delayMins === undefined)) ? shared.t('trainPopup.noDelay') : shared.t('dep.scheduled');
       } else {
         pillLabel = delayText;
       }
 
       // The operator cancelled this trip: say so whatever else is known.
-      if (dep.isCancelled) pillLabel = window.TransitUtils.t('dep.cancelled');
-
-      const pillClass = isRegulating
-        ? (isDelayedBand ? 'delayed' : (isEarlyBand ? 'early' : 'regulating'))
-        : ((isTomorrow || isFirstToday || !dep.isRealTime) ? 'scheduled' : (isDelayedBand ? 'delayed' : (isEarlyBand ? 'early' : (dep.delayStatus || 'on-time'))));
-
-      const cleanDest = (dep.destination || window.TransitUtils.t('common.destination')).replace(/^Cap a\s+/i, '').trim() || window.TransitUtils.t('common.destination');
-      let subtextHtml = '';
-      let subtextTitle = '';
-
-      const minsLabel = (n) => (n <= 0 ? window.TransitUtils.t('common.now') : (n === 1 ? '1 min' : `${n} min`));
-      const offBr = (schedTime && isDiff) ? window.TransitUtils.t('dep.officialBracket', { time: schedTime }) : '';
-      const layPause = layoverMins > 0 ? window.TransitUtils.t('dep.pause', { n: layoverMins }) : '';
-      const layMins = layoverMins > 0 ? ` • ${this.esc(window.TransitUtils.t('dep.regMins', { n: layoverMins }))}` : '';
-      const inDep = depMinsAway !== null ? window.TransitUtils.t('dep.inMin', { n: depMinsAway }) : '';
-      const leavesFor = window.TransitUtils.t('dep.leavesFor', { dest: cleanDest, time: depTime }) + inDep;
-
-      if (isRegulating) {
+      if (dep.isCancelled) pillLabel = shared.t('dep.cancelled');
+      const pillClass = dep.isCancelled
+        ? 'cancelled'
+        : (isRegulating
+            ? (isDelayedBand ? 'delayed' : (isEarlyBand ? 'early' : 'regulating'))
+            : ((isTomorrow || isFirstToday || !dep.isRealTime) ? 'scheduled' : (isDelayedBand ? 'delayed' : (isEarlyBand ? 'early' : (dep.delayStatus || 'on-time')))));
+      const cleanDest = (dep.destination || shared.t('common.destination')).replace(/^Cap a\s+/i, '').trim() || shared.t('common.destination');
+      let subtextHtml = '', subtextTitle = '';
+      const minsLabel = (n) => (n <= 0 ? shared.t('common.now') : (n === 1 ? '1 min' : `${n} min`));
+      const offBr = (schedTime && isDiff) ? shared.t('dep.officialBracket', { time: schedTime }) : '';
+      const layPause = layoverMins > 0 ? shared.t('dep.pause', { n: layoverMins }) : '';
+      const layMins = layoverMins > 0 ? ` • ${this.esc(shared.t('dep.regMins', { n: layoverMins }))}` : '';
+      const inDep = depMinsAway !== null ? shared.t('dep.inMin', { n: depMinsAway }) : '';
+      const leavesFor = shared.t('dep.leavesFor', { dest: cleanDest, time: depTime }) + inDep;
+      if (dep.isCancelled) {
+        subtextHtml = `<span>⛔ ${this.esc(shared.t('dep.cancelledSub'))}</span>`;
+        subtextTitle = shared.t('dep.cancelledSubTitle');
+      } else if (isRegulating) {
         if (hasValidLayoverInterval) {
           if (isApproachingTerminal) {
-            subtextHtml = `<span>⏱️ ${this.esc(window.TransitUtils.t('dep.arrivalShort', { time: arrTime }))}${arrMinsAway !== null ? ` (${this.esc(minsLabel(arrMinsAway))})` : ''}${layMins}</span>`;
-            subtextTitle = `${window.TransitUtils.t('dep.tTermReg', { time: arrTime })}${arrMinsAway !== null ? window.TransitUtils.t('dep.inMin', { n: arrMinsAway <= 0 ? '0' : arrMinsAway }) : ''}${layPause}${leavesFor}${offBr}`;
+            subtextHtml = `<span>⏱️ ${this.esc(shared.t('dep.arrivalShort', { time: arrTime }))}${arrMinsAway !== null ? ` (${this.esc(minsLabel(arrMinsAway))})` : ''}${layMins}</span>`;
+            subtextTitle = `${shared.t('dep.tTermReg', { time: arrTime })}${arrMinsAway !== null ? shared.t('dep.inMin', { n: arrMinsAway <= 0 ? '0' : arrMinsAway }) : ''}${layPause}${leavesFor}${offBr}`;
           } else {
-            subtextHtml = `<span>⏱️ ${this.esc(window.TransitUtils.t('dep.atStopSinceShort', { time: arrTime }))}${layMins}</span>`;
-            subtextTitle = `${window.TransitUtils.t('dep.tTermAtStop', { time: arrTime })}${layPause}${leavesFor}${offBr}`;
+            subtextHtml = `<span>⏱️ ${this.esc(shared.t('dep.atStopSinceShort', { time: arrTime }))}${layMins}</span>`;
+            subtextTitle = `${shared.t('dep.tTermAtStop', { time: arrTime })}${layPause}${leavesFor}${offBr}`;
           }
         } else if (dep.originTerminalName) {
-          subtextHtml = `<span>⏱️ ${this.esc(window.TransitUtils.t('dep.regulatingAtShort', { name: dep.originTerminalName }))}${dep.originDepartureTime ? ` • ${this.esc(window.TransitUtils.t('dep.leavesAt', { time: dep.originDepartureTime }))}` : ''}</span>`;
-          subtextTitle = `${window.TransitUtils.t('dep.tOriginReg', { name: dep.originTerminalName })}${dep.originDepartureTime ? window.TransitUtils.t('dep.tOriginDep', { time: dep.originDepartureTime }) : ''}${window.TransitUtils.t('dep.arrivesHereAt', { time: depTime })}${inDep}${offBr}`;
+          subtextHtml = `<span>⏱️ ${this.esc(shared.t('dep.regulatingAtShort', { name: dep.originTerminalName }))}${dep.originDepartureTime ? ` • ${this.esc(shared.t('dep.leavesAt', { time: dep.originDepartureTime }))}` : ''}</span>`;
+          subtextTitle = `${shared.t('dep.tOriginReg', { name: dep.originTerminalName })}${dep.originDepartureTime ? shared.t('dep.tOriginDep', { time: dep.originDepartureTime }) : ''}${shared.t('dep.arrivesHereAt', { time: depTime })}${inDep}${offBr}`;
         } else {
-          subtextHtml = `<span>⏱️ ${this.esc(window.TransitUtils.t('dep.regAtTerminal', { time: depTime }))}</span>`;
-          subtextTitle = `${window.TransitUtils.t('dep.tRegTerminal', { time: depTime })}${inDep}${offBr}`;
+          subtextHtml = `<span>⏱️ ${this.esc(shared.t('dep.regAtTerminal', { time: depTime }))}</span>`;
+          subtextTitle = `${shared.t('dep.tRegTerminal', { time: depTime })}${inDep}${offBr}`;
         }
       } else if (isFirstMorning) {
-        subtextHtml = `<span>📅 ${this.esc(window.TransitUtils.t('dep.firstMorningSub', { time: clockTime }))}</span>`;
-        subtextTitle = window.TransitUtils.t('dep.firstMorningTitle', { time: clockTime });
+        subtextHtml = `<span>📅 ${this.esc(shared.t('dep.firstMorningSub', { time: clockTime }))}</span>`;
+        subtextTitle = shared.t('dep.firstMorningTitle', { time: clockTime });
       } else if (isFirstToday) {
-        subtextHtml = `<span>📅 ${this.esc(window.TransitUtils.t('dep.firstTodaySub', { time: clockTime }))}</span>`;
-        subtextTitle = window.TransitUtils.t('dep.firstTodayTitle', { time: clockTime });
+        subtextHtml = `<span>📅 ${this.esc(shared.t('dep.firstTodaySub', { time: clockTime }))}</span>`;
+        subtextTitle = shared.t('dep.firstTodayTitle', { time: clockTime });
       } else if (isTomorrow) {
-        subtextHtml = `<span>📅 ${this.esc(window.TransitUtils.t('dep.timetableLabel'))} <strong class="sched-strong">${this.esc(window.TransitUtils.t('dep.tomorrowAt', { time: clockTime }))}</strong></span>`;
-        subtextTitle = window.TransitUtils.t('dep.tomorrowTitle', { time: clockTime });
+        subtextHtml = `<span>📅 ${this.esc(shared.t('dep.timetableLabel'))} <strong class="sched-strong">${this.esc(shared.t('dep.tomorrowAt', { time: clockTime }))}</strong></span>`;
+        subtextTitle = shared.t('dep.tomorrowTitle', { time: clockTime });
       } else if (dep.isRealTime) {
         if (schedTime && isDiff) {
-          subtextHtml = `<span>📅 ${this.esc(window.TransitUtils.t('dep.timetableLabel'))} <strong class="sched-strong">${this.esc(schedTime)}</strong> <span class="dep-delay-note ${isDelayedBand ? 'delay' : (isEarlyBand ? 'early' : 'on-time')}">(${this.esc(delayText)})</span></span>`;
-          subtextTitle = window.TransitUtils.t(this.rtSourceKey('dep.tRealDiff'), { time: schedTime, delay: delayText });
+          subtextHtml = `<span>📅 ${this.esc(shared.t('dep.timetableLabel'))} <strong class="sched-strong">${this.esc(schedTime)}</strong> <span class="dep-delay-note ${isDelayedBand ? 'delay' : (isEarlyBand ? 'early' : 'on-time')}">(${this.esc(delayText)})</span></span>`;
+          subtextTitle = shared.t(this.rtSourceKey('dep.tRealDiff'), { time: schedTime, delay: delayText });
         } else {
-          subtextHtml = `<span>🟢 ${this.esc(window.TransitUtils.t(this.rtSourceKey('dep.realtimeSub')))}</span>`;
-          subtextTitle = window.TransitUtils.t(this.rtSourceKey('dep.realtimeTitle'));
+          subtextHtml = `<span>🟢 ${this.esc(shared.t(this.rtSourceKey('dep.realtimeSub')))}</span>`;
+          subtextTitle = shared.t(this.rtSourceKey('dep.realtimeTitle'));
         }
       } else if (dep.isEstimated) {
         if (dep.delaySource === 'upstream_propagated' && schedTime) {
-          subtextHtml = `<span>⚡ ${this.esc(window.TransitUtils.t('dep.estUpstreamSub', { time: schedTime, delay: delayText }))}</span>`;
-          subtextTitle = window.TransitUtils.t('dep.estUpstreamTitle', { time: schedTime, delay: delayText });
+          subtextHtml = `<span>⚡ ${this.esc(shared.t('dep.estUpstreamSub', { time: schedTime, delay: delayText }))}</span>`;
+          subtextTitle = shared.t('dep.estUpstreamTitle', { time: schedTime, delay: delayText });
         } else {
-          subtextHtml = `<span>⚡ ${this.esc(window.TransitUtils.t('dep.estSub'))}</span>`;
-          subtextTitle = window.TransitUtils.t('dep.estTitle');
+          subtextHtml = `<span>⚡ ${this.esc(shared.t('dep.estSub'))}</span>`;
+          subtextTitle = shared.t('dep.estTitle');
         }
       } else {
-        subtextHtml = `<span>📅 ${this.esc(window.TransitUtils.t('dep.schedSub'))}</span>`;
-        subtextTitle = window.TransitUtils.t('dep.schedTitle');
+        subtextHtml = `<span>📅 ${this.esc(shared.t('dep.schedSub'))}</span>`;
+        subtextTitle = shared.t('dep.schedTitle');
       }
 
       const safePillClass = /^[a-z0-9_-]+$/i.test(String(pillClass || '')) ? pillClass : 'scheduled';
       const effectiveLineId = dep.lineId || fallbackLineId;
-      const linePrefix = effectiveLineId ? window.TransitUtils.t('dep.linePrefix', { id: effectiveLineId }) : '';
+      const linePrefix = effectiveLineId ? shared.t('dep.linePrefix', { id: effectiveLineId }) : '';
       const etaSuffix = minsText ? `, ${minsText}` : '';
       const lineBadgeHtml = (showLineBadge && dep.lineId)
         ? `<span class="line-badge-sm">${this.esc(dep.lineId)}</span>`
@@ -529,22 +529,22 @@
              data-stop-id="${this.esc(stopId || '')}"
              data-dep-index="${idx}"
              ${hasActiveBus ? 'tabindex="0" role="button"' : 'role="group"'}
-             aria-label="${this.esc(window.TransitUtils.t(hasActiveBus ? 'dep.ariaLocate' : 'dep.ariaPlain', { prefix: linePrefix, time: depTime, dest: cleanDest, eta: etaSuffix }))}"
-             title="${hasActiveBus ? this.esc(window.TransitUtils.t('dep.locateTitle')) : ''}">
+             aria-label="${this.esc(shared.t(hasActiveBus ? 'dep.ariaLocate' : 'dep.ariaPlain', { prefix: linePrefix, time: depTime, dest: cleanDest, eta: etaSuffix }))}"
+             title="${hasActiveBus ? this.esc(shared.t('dep.locateTitle')) : ''}">
           <div class="dep-time-group">
             <div class="dep-time-row">
               <span class="dep-clock">${this.esc(depTime)}</span>
               ${isRegulating
                 ? `<span class="dep-regulating-pill" title="${this.esc(regBadgeTitle)}">${this.esc(regBadgeText)}</span>`
-                : (isDiff ? `<span class="dep-sched-pill" title="${this.esc(window.TransitUtils.t('dep.officialTitle', { time: schedTime }))}">${this.esc(window.TransitUtils.t('dep.officialPill', { time: schedTime }))}</span>` : '')}
+                : (isDiff ? `<span class="dep-sched-pill" title="${this.esc(shared.t('dep.officialTitle', { time: schedTime }))}">${this.esc(shared.t('dep.officialPill', { time: schedTime }))}</span>` : '')}
               ${(!isParkedAtTerminal && tagLabel) ? `<span class="dep-tag-sub ${(isFirstMorning || isFirstToday) ? 'first-service' : ''}" title="${this.esc(tagLabel)}">${this.esc(tagLabel)}</span>` : ''}
               ${this.platformChip(dep)}
               ${this.accessibleChip(dep)}
               ${this.turnaroundDelayChip(dep)}
             </div>
-            ${showDestination ? `<div class="dep-dest" title="${this.esc(window.TransitUtils.t('dep.towards'))} ${this.esc(cleanDest)}">
+            ${showDestination ? `<div class="dep-dest" title="${this.esc(shared.t('dep.towards'))} ${this.esc(cleanDest)}">
               ${lineBadgeHtml}
-              ${this.esc(window.TransitUtils.t('dep.towards'))} <strong>${this.esc(cleanDest)}</strong>
+              ${this.esc(shared.t('dep.towards'))} <strong>${this.esc(cleanDest)}</strong>
             </div>` : ''}
             <div class="dep-time-sub" title="${this.esc(subtextTitle)}">
               ${subtextHtml}
@@ -558,7 +558,7 @@
             ${hasActiveBus ? `
               <span class="dep-map-cta">
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><polygon points="12 8 8 12 12 16 12 8"/></svg>
-                ${this.esc(window.TransitUtils.t('dep.viewMap'))}
+                ${this.esc(shared.t('dep.viewMap'))}
               </span>
             ` : ''}
           </div>
@@ -568,7 +568,7 @@
 
     const footerHint = departures.length > 5 ? `
       <div class="dep-scroll-footer">
-        📜 ${this.esc(window.TransitUtils.t('dep.footer'))}
+        📜 ${this.esc(shared.t('dep.footer'))}
       </div>
     ` : '';
 
