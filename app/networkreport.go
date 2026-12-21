@@ -317,7 +317,7 @@ func (h *HistoryDB) getNetworkReportCtx(ctx context.Context, hours float64, feed
 					    SUM(early) AS early, SUM(on_time) AS on_time,
 					    SUM(late15 + late30 + late60 + late_over60) AS late,
 					    SUM(late30 + late60 + late_over60) AS severe
-					  FROM rail_hourly_stats
+					  FROM rail_hourly_stats INDEXED BY idx_rail_hourly_agency_hour
 					  WHERE agency_id IN (`+inPlaceholders+`) AND date_hour > ?
 					  GROUP BY agency_id, line_code, substr(date_hour, 12, 2)`, hourlyArgs...)
 					if err != nil {
@@ -354,7 +354,7 @@ func (h *HistoryDB) getNetworkReportCtx(ctx context.Context, hours float64, feed
 					rows, cancel, err := r.queryRows(`SELECT agency_id, line_code, stop_name, substr(date_hour, 12, 2) AS hour,
 					    SUM(visits) AS visits, SUM(delay_sum) AS delay_sum, MAX(max_delay) AS max_delay,
 					    SUM(severe) AS severe
-					  FROM rail_hourly_station_stats
+					  FROM rail_hourly_station_stats INDEXED BY idx_rail_hourly_station_agency_hour
 					  WHERE agency_id IN (`+inPlaceholders+`) AND date_hour > ?
 					  GROUP BY agency_id, line_code, stop_name, substr(date_hour, 12, 2)`, hourlyArgs...)
 					if err != nil {

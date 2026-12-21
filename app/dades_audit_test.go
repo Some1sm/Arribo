@@ -492,6 +492,7 @@ func TestGetLineDelayStatsFallbackOrder(t *testing.T) {
 		anchor = anchor.Add(-12 * 3600 * 1e9)
 	}
 	ts := float64(anchor.UnixMilli()) - 60000
+	dateHour, _ := railHourCutoff(ts)
 	windowHours := 48.0
 
 	// 0. Empty -> noLineStatsDB
@@ -503,8 +504,8 @@ func TestGetLineDelayStatsFallbackOrder(t *testing.T) {
 	// 4. Lowest priority: hourly_line_stats
 	if _, err := h.run(
 		`INSERT INTO hourly_line_stats (timestamp, date_hour, agency_id, line_code, sample_count, avg_delay_mins, delay_sum, max_delay_mins, on_time_count, early_count, late_count)
-		 VALUES (?, '2026-12-15 10', 'mataro', 'L1', 10, 2.0, 20.0, 6.0, 7, 1, 2)`,
-		ts,
+		 VALUES (?, ?, 'mataro', 'L1', 10, 2.0, 20.0, 6.0, 7, 1, 2)`,
+		ts, dateHour,
 	); err != nil {
 		t.Fatalf("insert hourly_line_stats: %v", err)
 	}
@@ -516,8 +517,8 @@ func TestGetLineDelayStatsFallbackOrder(t *testing.T) {
 	// 3. Next priority: hourly_line_visit_stats overrides hourly_line_stats
 	if _, err := h.run(
 		`INSERT INTO hourly_line_visit_stats (timestamp, date_hour, agency_id, line_code, visit_count, sample_count, delay_sum, max_delay_mins, on_time_count, early_count, late_count)
-		 VALUES (?, '2026-12-15 10', 'mataro', 'L1', 5, 15, 10.0, 4.0, 4, 0, 1)`,
-		ts,
+		 VALUES (?, ?, 'mataro', 'L1', 5, 15, 10.0, 4.0, 4, 0, 1)`,
+		ts, dateHour,
 	); err != nil {
 		t.Fatalf("insert hourly_line_visit_stats: %v", err)
 	}

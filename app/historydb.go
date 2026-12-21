@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -866,20 +867,12 @@ func (h *HistoryDB) migrate() error {
 	if err != nil {
 		return err
 	}
-	has := func(c string) bool {
-		for _, x := range visitCols {
-			if x == c {
-				return true
-			}
-		}
-		return false
-	}
-	if !has("measured_method") {
+	if !slices.Contains(visitCols, "measured_method") {
 		if err := h.exec("ALTER TABLE stop_visits ADD COLUMN measured_method TEXT DEFAULT '';"); err != nil {
 			return err
 		}
 	}
-	if !has("trip_agrees") {
+	if !slices.Contains(visitCols, "trip_agrees") {
 		if err := h.exec("ALTER TABLE stop_visits ADD COLUMN trip_agrees INTEGER;"); err != nil {
 			return err
 		}
@@ -961,6 +954,7 @@ func (h *HistoryDB) migrate() error {
             first_ts INTEGER NOT NULL,
             PRIMARY KEY (agency_id, line_code, date_hour)
           );
+          CREATE INDEX IF NOT EXISTS idx_rail_hourly_agency_hour ON rail_hourly_stats(agency_id, date_hour);
           CREATE TABLE IF NOT EXISTS rail_daily_station_stats (
             agency_id TEXT NOT NULL,
             line_code TEXT NOT NULL,
@@ -1026,6 +1020,7 @@ func (h *HistoryDB) migrate() error {
             cancelled INTEGER NOT NULL,
             PRIMARY KEY (agency_id, line_code, service_date)
           );
+          CREATE INDEX IF NOT EXISTS idx_rail_daily_cancels_agency_date ON rail_daily_cancellations(agency_id, service_date);
           CREATE TABLE IF NOT EXISTS rail_cancel_rollup_progress (
             singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
             last_id INTEGER NOT NULL
@@ -1044,6 +1039,8 @@ func (h *HistoryDB) migrate() error {
           CREATE INDEX IF NOT EXISTS idx_delay_line_time ON delay_logs(line_code, timestamp);
           CREATE INDEX IF NOT EXISTS idx_rail_cancels_seen ON rail_cancellations(last_seen);
           CREATE INDEX IF NOT EXISTS idx_rail_platforms_seen ON rail_platforms(last_seen);
+          CREATE INDEX IF NOT EXISTS idx_hourly_visits_agency_hour ON hourly_line_visit_stats(agency_id, date_hour);
+          CREATE INDEX IF NOT EXISTS idx_hourly_logs_agency_hour ON hourly_line_stats(agency_id, date_hour);
         `); err != nil {
 		return err
 	}

@@ -403,11 +403,12 @@ func TestGetLineDelayStatsDefaultsAndFallbacks(t *testing.T) {
 
 	t.Run("hourly_line_visit_stats_fallback", func(t *testing.T) {
 		h := openGapsTestDB(t)
+		dateHour, _ := railHourCutoff(ts)
 		h.writeMu.Lock()
 		_, err := h.run(`
 			INSERT INTO hourly_line_visit_stats
 			  (line_code, date_hour, visit_count, sample_count, delay_sum, max_delay_mins, on_time_count, early_count, late_count, timestamp, agency_id)
-			VALUES ('L3', '2026-11-10T12', 10, 20, 25.0, 6, 7, 1, 2, ?, 'mataro')`, ts)
+			VALUES ('L3', ?, 10, 20, 25.0, 6, 7, 1, 2, ?, 'mataro')`, dateHour, ts)
 		h.writeMu.Unlock()
 		if err != nil {
 			t.Fatalf("insert hourly_line_visit_stats: %v", err)
@@ -423,11 +424,12 @@ func TestGetLineDelayStatsDefaultsAndFallbacks(t *testing.T) {
 
 	t.Run("hourly_line_stats_modern_and_legacy", func(t *testing.T) {
 		h := openGapsTestDB(t)
+		dateHour, _ := railHourCutoff(ts)
 		h.writeMu.Lock()
 		_, err := h.run(`
 			INSERT INTO hourly_line_stats
 			  (line_code, agency, date_hour, sample_count, avg_delay_mins, max_delay_mins, on_time_count, late_count, delay_sum, early_count, timestamp, agency_id)
-			VALUES ('L4', 'Mataró Bus', '2026-11-10T12', 10, 2.0, 5, 8, 1, 20.0, 1, ?, 'mataro')`, ts)
+			VALUES ('L4', 'Mataró Bus', ?, 10, 2.0, 5, 8, 1, 20.0, 1, ?, 'mataro')`, dateHour, ts)
 		h.writeMu.Unlock()
 		if err != nil {
 			t.Fatalf("insert modern hourly_line_stats: %v", err)
@@ -442,7 +444,7 @@ func TestGetLineDelayStatsDefaultsAndFallbacks(t *testing.T) {
 		_, err = h.run(`
 			INSERT INTO hourly_line_stats
 			  (line_code, agency, date_hour, sample_count, avg_delay_mins, max_delay_mins, on_time_count, late_count, delay_sum, early_count, timestamp, agency_id)
-			VALUES ('L5', 'Mataró Bus', '2026-11-10T12', 10, 2.0, 5, 8, 2, NULL, NULL, ?, 'mataro')`, ts)
+			VALUES ('L5', 'Mataró Bus', ?, 10, 2.0, 5, 8, 2, NULL, NULL, ?, 'mataro')`, dateHour, ts)
 		h.writeMu.Unlock()
 		if err != nil {
 			t.Fatalf("insert legacy hourly_line_stats: %v", err)

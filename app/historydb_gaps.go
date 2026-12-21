@@ -691,6 +691,7 @@ func lineDelayStatsDelayLogsByIDQuery(ids []string, cutoff, until float64, servi
 }
 
 func lineDelayStatsHourlyVisitsQuery(codes []string, cutoff float64) (string, []any) {
+	cutoffHour, _ := railHourCutoff(cutoff)
 	sql := `
         SELECT
           'hourly_visits' as src,
@@ -707,16 +708,17 @@ func lineDelayStatsHourlyVisitsQuery(codes []string, cutoff float64) (string, []
           NULL as severeLateCount,
           0 as legacyHours
         FROM hourly_line_visit_stats
-        WHERE agency_id = ? AND line_code IN (` + sqlPlaceholders(len(codes)) + `) AND timestamp >= ?
+        WHERE agency_id = ? AND line_code IN (` + sqlPlaceholders(len(codes)) + `) AND date_hour >= ? AND timestamp >= ?
         HAVING SUM(visit_count) > 0`
-	args := make([]any, 0, len(codes)+2)
+	args := make([]any, 0, len(codes)+3)
 	args = append(args, mataroAgency.ID)
 	args = append(args, stringsToAny(codes)...)
-	args = append(args, cutoff)
+	args = append(args, cutoffHour, cutoff)
 	return sql, args
 }
 
 func lineDelayStatsHourlyLogsQuery(codes []string, cutoff float64) (string, []any) {
+	cutoffHour, _ := railHourCutoff(cutoff)
 	sql := `
         SELECT
           'hourly_logs' as src,
@@ -731,12 +733,12 @@ func lineDelayStatsHourlyLogsQuery(codes []string, cutoff float64) (string, []an
           NULL as severeLateCount,
           SUM(CASE WHEN early_count IS NULL OR delay_sum IS NULL THEN 1 ELSE 0 END) as legacyHours
         FROM hourly_line_stats
-        WHERE agency_id = ? AND line_code IN (` + sqlPlaceholders(len(codes)) + `) AND timestamp >= ?
+        WHERE agency_id = ? AND line_code IN (` + sqlPlaceholders(len(codes)) + `) AND date_hour >= ? AND timestamp >= ?
         HAVING SUM(sample_count) > 0`
-	args := make([]any, 0, len(codes)+2)
+	args := make([]any, 0, len(codes)+3)
 	args = append(args, mataroAgency.ID)
 	args = append(args, stringsToAny(codes)...)
-	args = append(args, cutoff)
+	args = append(args, cutoffHour, cutoff)
 	return sql, args
 }
 
