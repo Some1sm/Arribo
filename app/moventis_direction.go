@@ -1,6 +1,12 @@
 package main
 
-import "strings"
+import (
+	"context"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+)
 
 // rtLookupProfile finds a line's profile in an rtCatalogOp, checking the exact
 // code first and falling back to an uppercased, trimmed key.
@@ -202,4 +208,132 @@ func rtDropOnlyDirs(prof *rtLineProfile, stopID string) (map[int]bool, bool) {
 		}
 	}
 	return dropOnlyDirs, hasBoardingDir
+}
+
+// movDirFilter resolves and filters live arrival directions for a single
+// stop-board query, including drop-off-only terminus suppression when "both"
+// or "" is requested.
+type movDirFilter struct {
+	prof           *rtLineProfile
+	stopID         string
+	direction      string
+	hasProfile     bool
+	specificDir    bool
+	reqDir         int
+	reqDirValid    bool
+	dropOnlyDirs   map[int]bool
+	hasBoardingDir bool
+}
+
+func newMovDirFilter(prof *rtLineProfile, stopID, direction string) movDirFilter {
+	hasProfile := prof != nil && len(prof.Directions) > 0
+	specificDir := direction != "" && direction != "both"
+	reqDir, reqDirErr := strconv.Atoi(direction)
+	f := movDirFilter{
+		prof:        prof,
+		stopID:      stopID,
+		direction:   direction,
+		hasProfile:  hasProfile,
+		specificDir: specificDir,
+		reqDir:      reqDir,
+		reqDirValid: specificDir && reqDirErr == nil,
+	}
+	if !specificDir && hasProfile {
+		f.dropOnlyDirs, f.hasBoardingDir = rtDropOnlyDirs(prof, stopID)
+	}
+	return f
+}
+
+func (f movDirFilter) resolve(headsign string) (int, string, bool) {
+	if !f.hasProfile {
+		if f.reqDirValid {
+			return f.reqDir, f.direction, true
+		}
+		return -1, f.direction, true
+	}
+	resolvedDir, ok := resolveMovDirection(f.prof, f.stopID, headsign)
+	if !ok {
+		return -1, "", false
+	}
+	if f.specificDir {
+		if f.reqDirValid && resolvedDir != f.reqDir {
+			return -1, "", false
+		}
+	} else if f.hasBoardingDir && f.dropOnlyDirs[resolvedDir] {
+		return -1, "", false
+	}
+	return resolvedDir, strconv.Itoa(resolvedDir), true
+}
+
+// movLoadGTFSDepsByDir loads GTFS timetable departures per distinct resolved
+// direction for live delay-badge matching.
+func movLoadGTFSDepsByDir(ctx context.Context, agencyID, lineCode, stopID string, dirs []int, now time.Time) map[int][]railDeparture {
+	out := map[int][]railDeparture{}
+	tt, err := sharedRailTT.get(agencyID)
+	if err != nil || tt == nil {
+		return out
+	}
+	loaded := map[int]bool{}
+	for _, dir := range dirs {
+		if loaded[dir] {
+			continue
+		}
+		loaded[dir] = true
+		if list, calExpired, derr := tt.departuresWithStatus(ctx, lineCode, stopID, dir, now); derr == nil && !calExpired {
+			out[dir] = list
+		}
+	}
+	return out
+}
+
+// movMatchGTFSDelay matches a live expected arrival time against scheduled
+// GTFS departures within [-5m, +25m], returning the closest scheduled time and
+// rounded delay in minutes.
+func movMatchGTFSDelay(exp time.Time, gtfsDeps []railDeparture) (time.Time, float64, bool) {
+	bestIdx := -1
+	bestDiff := int64(25 * 60)
+	for i, d := range gtfsDeps {
+		diff := exp.Unix() - d.DepartUnix
+		absDiff := diff
+		if absDiff < 0 {
+			absDiff = -absDiff
+		}
+		if diff >= -5*60 && diff <= 25*60 && absDiff < bestDiff {
+			bestDiff = absDiff
+			bestIdx = i
+		}
+	}
+	if bestIdx < 0 {
+		return time.Time{}, 0, false
+	}
+	schedAt := time.Unix(gtfsDeps[bestIdx].DepartUnix, 0)
+	return schedAt, math.Round(exp.Sub(schedAt).Minutes()), true
+}
+
+type movPollerLineDirKey struct {
+	code string
+	dir  int
+}
+
+// movPollerDelayRecorder deduplicates and records resolved live-vs-GTFS
+// punctuality samples per (lineCode, direction) for a polled hub stop.
+type movPollerDelayRecorder struct {
+	scored map[movPollerLineDirKey]bool
+}
+
+func newMovPollerDelayRecorder() movPollerDelayRecorder {
+	return movPollerDelayRecorder{scored: map[movPollerLineDirKey]bool{}}
+}
+
+func (r movPollerDelayRecorder) record(ctx context.Context, op *rtCatalogOp, agencyID, lineCode, stopID, stopName, headsign string, arrivalTime, now time.Time) {
+	dir, resolved := resolveMovDirection(rtLookupProfile(op, lineCode), stopID, headsign)
+	if !resolved || dir < 0 {
+		return
+	}
+	key := movPollerLineDirKey{code: lineCode, dir: dir}
+	if r.scored[key] {
+		return
+	}
+	r.scored[key] = true
+	recordScheduleLiveDelay(ctx, agencyID, lineCode, stopID, stopName, dir, arrivalTime, now)
 }

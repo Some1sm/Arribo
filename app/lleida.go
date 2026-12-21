@@ -486,72 +486,37 @@ func lleidaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 	if v, ok := rtCatalog.Load(movLleidaAgencyID); ok {
 		prof = rtLookupProfile(v.(*rtCatalogOp), lineCode)
 	}
-	hasProfile := prof != nil && len(prof.Directions) > 0
-	specificDir := direction != "" && direction != "both"
-	reqDir, reqDirErr := strconv.Atoi(direction)
-	reqDirValid := specificDir && reqDirErr == nil
-	var dropOnlyDirs map[int]bool
-	var hasBoardingDir bool
-	if !specificDir && hasProfile {
-		dropOnlyDirs, hasBoardingDir = rtDropOnlyDirs(prof, stop.ID)
-	}
+	dirFilter := newMovDirFilter(prof, stop.ID, direction)
 	type matchedArrival struct {
 		arr    lleidaArrival
 		dir    int
 		dirStr string
 	}
 	var matching []matchedArrival
-	hasLive := false
+	var liveDirs []int
 	for _, a := range arrs {
 		if !strings.EqualFold(a.LineCode, lineCode) {
 			continue
 		}
-		exp := fetchedAt.Add(time.Duration(a.EtaSec) * time.Second)
-		if exp.Sub(now).Seconds() < estimatedBusElapsedGraceSec {
+		if fetchedAt.Add(time.Duration(a.EtaSec)*time.Second).Sub(now).Seconds() < estimatedBusElapsedGraceSec {
 			continue
 		}
-		dirInt := -1
-		dirStr := direction
-		if hasProfile {
-			resolvedDir, resolved := resolveMovDirection(prof, stop.ID, a.Headsign)
-			if !resolved {
-				continue
-			}
-			if specificDir {
-				if reqDirValid && resolvedDir != reqDir {
-					continue
-				}
-			} else if hasBoardingDir && dropOnlyDirs[resolvedDir] {
-				continue
-			}
-			dirInt = resolvedDir
-			dirStr = strconv.Itoa(resolvedDir)
-		} else if reqDirValid {
-			dirInt = reqDir
+		dirInt, dirStr, ok := dirFilter.resolve(a.Headsign)
+		if !ok {
+			continue
 		}
 		matching = append(matching, matchedArrival{arr: a, dir: dirInt, dirStr: dirStr})
 		if a.RealTime {
-			hasLive = true
+			liveDirs = append(liveDirs, dirInt)
 		}
 	}
-	if len(matching) == 0 || (!hasLive && !interurban) {
+	if len(matching) == 0 || (len(liveDirs) == 0 && !interurban) {
 		return nil
 	}
 	sort.Slice(matching, func(i, j int) bool { return matching[i].arr.EtaSec < matching[j].arr.EtaSec })
-	gtfsDepsByDir := map[int][]railDeparture{}
-	if hasLive && !interurban {
-		if tt, err := sharedRailTT.get(movLleidaAgencyID); err == nil && tt != nil {
-			loaded := map[int]bool{}
-			for _, m := range matching {
-				if !m.arr.RealTime || loaded[m.dir] {
-					continue
-				}
-				loaded[m.dir] = true
-				if list, calExpired, derr := tt.departuresWithStatus(ctx, lineCode, stop.ID, m.dir, now); derr == nil && !calExpired {
-					gtfsDepsByDir[m.dir] = list
-				}
-			}
-		}
+	var gtfsDepsByDir map[int][]railDeparture
+	if len(liveDirs) > 0 && !interurban {
+		gtfsDepsByDir = movLoadGTFSDepsByDir(ctx, movLleidaAgencyID, lineCode, stop.ID, liveDirs, now)
 	}
 	deps := make([]any, 0, len(matching))
 	for _, m := range matching {
@@ -571,22 +536,7 @@ func lleidaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 		var src any = nil
 		if a.RealTime {
 			status, badge, src = "live", "Temps real", "moventis_lleida_unofficial"
-			bestIdx := -1
-			bestDiff := int64(25 * 60)
-			for i, d := range gtfsDeps {
-				diff := exp.Unix() - d.DepartUnix
-				absDiff := diff
-				if absDiff < 0 {
-					absDiff = -absDiff
-				}
-				if diff >= -5*60 && diff <= 25*60 && absDiff < bestDiff {
-					bestDiff = absDiff
-					bestIdx = i
-				}
-			}
-			if bestIdx >= 0 {
-				schedAt := time.Unix(gtfsDeps[bestIdx].DepartUnix, 0)
-				dMin := math.Round(exp.Sub(schedAt).Minutes())
+			if schedAt, dMin, ok := movMatchGTFSDelay(exp, gtfsDeps); ok {
 				schedTime = schedAt.In(madrid).Format("15:04")
 				aimedIso = isoString(schedAt.UnixMilli())
 				delayMins = dMin
@@ -948,26 +898,11 @@ func startLleidaPoller() (stop func()) {
 							}()
 
 							// Record live vs GTFS timetable delays into /dades (in-memory only).
-							type lineDirKey struct {
-								code string
-								dir  int
-							}
-							scored := map[lineDirKey]bool{}
+							rec := newMovPollerDelayRecorder()
 							for _, a := range arrs {
-								if !a.RealTime {
-									continue
+								if a.RealTime {
+									rec.record(pctx, op, movLleidaAgencyID, a.LineCode, hub.stopID, hub.stopName, a.Headsign, at.Add(time.Duration(a.EtaSec)*time.Second), now)
 								}
-								prof := rtLookupProfile(op, a.LineCode)
-								dir, resolved := resolveMovDirection(prof, hub.stopID, a.Headsign)
-								if !resolved || dir < 0 {
-									continue
-								}
-								key := lineDirKey{code: a.LineCode, dir: dir}
-								if scored[key] {
-									continue
-								}
-								scored[key] = true
-								recordScheduleLiveDelay(pctx, movLleidaAgencyID, a.LineCode, hub.stopID, hub.stopName, dir, at.Add(time.Duration(a.EtaSec)*time.Second), now)
 							}
 
 							// Rebuild estimated fleet across all Lleida lines.
