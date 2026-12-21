@@ -30,18 +30,11 @@ func numOrZeroOr(v any) any {
 }
 
 func (h *HistoryDB) rollup(progressTable, maxSQL, batchSQL string, visits bool) (*Obj, error) {
-	h.writeMu.Lock()
-	defer h.writeMu.Unlock()
-	if h.conn == nil {
-		return nil, errors.New("database unavailable")
-	}
-	if err := h.exec("BEGIN IMMEDIATE"); err != nil {
-		return nil, err
-	}
-	res, err := func() (*Obj, error) {
+	var res *Obj
+	if err := h.withWriteTx(func() error {
 		progress, err := h.getWriter("SELECT last_id FROM " + progressTable + " WHERE singleton = 1")
 		if err != nil {
-			return nil, err
+			return err
 		}
 		lastID := 0.0
 		if progress != nil && truthy(progress.Get("last_id")) {
@@ -49,12 +42,12 @@ func (h *HistoryDB) rollup(progressTable, maxSQL, batchSQL string, visits bool) 
 		}
 		mx, err := h.getWriter(maxSQL)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		maxID := math.Max(lastID, jsNumber(mx.Get("id")))
 		batches, err := h.allWriter(batchSQL, lastID, maxID)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		table := "hourly_line_stats"
 		if visits {
@@ -64,7 +57,7 @@ func (h *HistoryDB) rollup(progressTable, maxSQL, batchSQL string, visits bool) 
 		for _, b := range batches {
 			previous, err := h.getWriter("SELECT * FROM "+table+" WHERE agency_id = ? AND line_code = ? AND date_hour = ?", b.Get("agency_id"), b.Get("line_code"), b.Get("date_hour"))
 			if err != nil {
-				return nil, err
+				return err
 			}
 			countKey, batchCount := "sample_count", "samples"
 			if visits {
@@ -124,7 +117,7 @@ func (h *HistoryDB) rollup(progressTable, maxSQL, batchSQL string, visits bool) 
 					early,
 					jsPlus(numOrZeroOr(bget("late_count")), b.Get("late")),
 					minTs); err != nil {
-					return nil, err
+					return err
 				}
 				upserted++
 			} else {
@@ -145,7 +138,7 @@ func (h *HistoryDB) rollup(progressTable, maxSQL, batchSQL string, visits bool) 
 					jsPlus(numOrZeroOr(bget("early_count")), b.Get("early")),
 					jsPlus(numOrZeroOr(bget("late_count")), b.Get("late")),
 					minTs); err != nil {
-					return nil, err
+					return err
 				}
 				upserted++
 			}
@@ -154,15 +147,11 @@ func (h *HistoryDB) rollup(progressTable, maxSQL, batchSQL string, visits bool) 
         INSERT INTO `+progressTable+` (singleton, last_id) VALUES (1, ?)
         ON CONFLICT(singleton) DO UPDATE SET last_id = excluded.last_id
       `, maxID); err != nil {
-			return nil, err
+			return err
 		}
-		if err := h.exec("COMMIT"); err != nil {
-			return nil, err
-		}
-		return O("bucketsUpdated", float64(upserted), "lastId", maxID), nil
-	}()
-	if err != nil {
-		_ = h.exec("ROLLBACK")
+		res = O("bucketsUpdated", float64(upserted), "lastId", maxID)
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	return res, nil
@@ -228,26 +217,15 @@ func (h *HistoryDB) pruneTableBatched(table, tsCol string, cutoff any, batchSize
 		if h.isClosed() {
 			return total, errors.New("database unavailable")
 		}
-		deleted, err := func() (float64, error) {
-			h.writeMu.Lock()
-			defer h.writeMu.Unlock()
-			if h.conn == nil {
-				return 0, errors.New("database unavailable")
-			}
-			if err := h.exec("BEGIN IMMEDIATE"); err != nil {
-				return 0, err
-			}
+		var deleted float64
+		err := h.withWriteTx(func() error {
 			res, txErr := h.run(q, cutoff)
 			if txErr != nil {
-				_ = h.exec("ROLLBACK")
-				return 0, txErr
+				return txErr
 			}
-			if err := h.exec("COMMIT"); err != nil {
-				_ = h.exec("ROLLBACK")
-				return 0, err
-			}
-			return res.changes, nil
-		}()
+			deleted = res.changes
+			return nil
+		})
 		if err != nil {
 			return total, err
 		}

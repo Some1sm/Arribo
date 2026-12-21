@@ -305,7 +305,7 @@ func jsDateMs(n float64) (int64, bool) {
 	return int64(math.Trunc(n)), true
 }
 
-func sqlArgToJS(v driver.Value) any {
+func sqlToJS(v any, timeAsMillis bool) any {
 	switch x := v.(type) {
 	case nil:
 		return nil
@@ -323,10 +323,15 @@ func sqlArgToJS(v driver.Value) any {
 		}
 		return 0.0
 	case time.Time:
-		return float64(x.UnixMilli())
+		if timeAsMillis {
+			return float64(x.UnixMilli())
+		}
+		return x.Format(time.RFC3339Nano)
 	}
 	return v
 }
+
+func sqlArgToJS(v driver.Value) any { return sqlToJS(v, true) }
 
 // argTruthy and argNum are truthy / Number() of a SQL function argument as
 // the JS callback sees it (sqlArgToJS), without boxing the common numbers.
@@ -1091,27 +1096,32 @@ func (h *HistoryDB) repairSentinelRollups() error {
 	if done != nil {
 		return nil
 	}
-	if err := h.exec("BEGIN IMMEDIATE"); err != nil {
-		return err
-	}
-	needRollback := true
-	defer func() {
-		if needRollback {
-			_ = h.exec("ROLLBACK")
+	return h.withTxLocked(func() error {
+		if err := h.repairHourlyLineStatsLocked(); err != nil {
+			return err
 		}
-	}()
-	if err := h.repairHourlyLineStatsLocked(); err != nil {
+		if err := h.repairRailRollupsLocked(); err != nil {
+			return err
+		}
+		_, err := h.run(`INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)`,
+			validDelayRollupRepairMigration, float64(nowMs()))
 		return err
+	})
+}
+
+func (h *HistoryDB) rollupRepairWatermarkLocked(progressTable, rawTable string) (float64, error) {
+	prog, err := h.getWriter("SELECT last_id FROM " + progressTable + " WHERE singleton = 1")
+	if err != nil {
+		return 0, err
 	}
-	if err := h.repairRailRollupsLocked(); err != nil {
-		return err
+	if prog != nil && !isNullish(prog.Get("last_id")) {
+		return jsNumber(prog.Get("last_id")), nil
 	}
-	if _, err := h.run(`INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)`,
-		validDelayRollupRepairMigration, float64(nowMs())); err != nil {
-		return err
+	mx, err := h.getWriter("SELECT COALESCE(MAX(id), 0) AS id FROM " + rawTable)
+	if err != nil {
+		return 0, err
 	}
-	needRollback = false
-	return h.exec("COMMIT")
+	return jsNumber(mx.Get("id")), nil
 }
 
 func (h *HistoryDB) repairHourlyLineStatsLocked() error {
@@ -1119,22 +1129,9 @@ func (h *HistoryDB) repairHourlyLineStatsLocked() error {
 	if err != nil || hasStats == nil {
 		return err
 	}
-	prog, err := h.getWriter("SELECT last_id FROM hourly_rollup_progress WHERE singleton = 1")
-	if err != nil {
+	maxID, err := h.rollupRepairWatermarkLocked("hourly_rollup_progress", "delay_logs")
+	if err != nil || maxID <= 0 {
 		return err
-	}
-	var maxID float64
-	if prog != nil && !isNullish(prog.Get("last_id")) {
-		maxID = jsNumber(prog.Get("last_id"))
-	} else {
-		mx, err := h.getWriter("SELECT COALESCE(MAX(id), 0) AS id FROM delay_logs")
-		if err != nil {
-			return err
-		}
-		maxID = jsNumber(mx.Get("id"))
-	}
-	if maxID <= 0 {
-		return nil
 	}
 	type hourlyKey struct{ agencyID, lineCode, dateHour string }
 	affected := map[hourlyKey]bool{}
@@ -1248,22 +1245,9 @@ func (h *HistoryDB) repairRailRollupsLocked() error {
 	if hasHourly == nil && hasDaily == nil {
 		return nil
 	}
-	prog, err := h.getWriter("SELECT last_id FROM rail_rollup_progress WHERE singleton = 1")
-	if err != nil {
+	maxID, err := h.rollupRepairWatermarkLocked("rail_rollup_progress", "stop_visits")
+	if err != nil || maxID <= 0 {
 		return err
-	}
-	var maxID float64
-	if prog != nil && !isNullish(prog.Get("last_id")) {
-		maxID = jsNumber(prog.Get("last_id"))
-	} else {
-		mx, err := h.getWriter("SELECT COALESCE(MAX(id), 0) AS id FROM stop_visits")
-		if err != nil {
-			return err
-		}
-		maxID = jsNumber(mx.Get("id"))
-	}
-	if maxID <= 0 {
-		return nil
 	}
 	in, on := railHistoryAgencies()
 	cols := railBucketsSQL(on)
@@ -1375,16 +1359,9 @@ func (h *HistoryDB) repairRailRollupsLocked() error {
 	return nil
 }
 
-// withTx runs fn inside a single IMMEDIATE transaction with panic-safe rollback.
-func (h *HistoryDB) withTx(fn func() error) error {
-	if !h.ensureOpen() {
-		return errors.New("database unavailable")
-	}
-	h.writeMu.Lock()
-	defer h.writeMu.Unlock()
-	if h.conn == nil {
-		return errors.New("database unavailable")
-	}
+// withTxLocked runs fn inside a single IMMEDIATE transaction with panic-safe
+// rollback. Caller must hold h.writeMu and have verified h.conn != nil.
+func (h *HistoryDB) withTxLocked(fn func() error) error {
 	if err := h.exec("BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
@@ -1397,11 +1374,30 @@ func (h *HistoryDB) withTx(fn func() error) error {
 	if err := fn(); err != nil {
 		return err
 	}
-	needRollback = false
 	if err := h.exec("COMMIT"); err != nil {
 		return err
 	}
+	needRollback = false
 	return nil
+}
+
+// withWriteTx acquires h.writeMu, checks h.conn != nil, and runs fn inside an
+// IMMEDIATE transaction without calling ensureOpen.
+func (h *HistoryDB) withWriteTx(fn func() error) error {
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
+	if h.conn == nil {
+		return errors.New("database unavailable")
+	}
+	return h.withTxLocked(fn)
+}
+
+// withTx runs fn inside a single IMMEDIATE transaction with panic-safe rollback.
+func (h *HistoryDB) withTx(fn func() error) error {
+	if !h.ensureOpen() {
+		return errors.New("database unavailable")
+	}
+	return h.withWriteTx(fn)
 }
 
 // ---------------------------------------------------------------- helpers
@@ -1501,28 +1497,7 @@ func (h *HistoryDB) run(q string, args ...any) (runResult, error) {
 	return runOn(h.conn, q, args...)
 }
 
-func sqlValueToJS(v any) any {
-	switch x := v.(type) {
-	case nil:
-		return nil
-	case int64:
-		return float64(x)
-	case float64:
-		return x
-	case string:
-		return v // already boxed
-	case []byte:
-		return string(x)
-	case bool:
-		if x {
-			return 1.0
-		}
-		return 0.0
-	case time.Time:
-		return x.Format(time.RFC3339Nano)
-	}
-	return v
-}
+func sqlValueToJS(v any) any { return sqlToJS(v, false) }
 
 func eachOn(qr sqlQueryer, q string, args []any, fn func(cols []string, vals []any) bool) error {
 	b, err := bindArgs(args)

@@ -537,7 +537,7 @@ type journalismStopHourKey struct {
 	stop journalismStopKey
 }
 
-type journalismStopAgg struct {
+type journalismStopMetrics struct {
 	stopId         any
 	recordedLineId any
 	stopName       any
@@ -546,27 +546,58 @@ type journalismStopAgg struct {
 	lineCodeNS     sql.NullString
 	agency         any
 	cnt            float64
-	rawSampleCount float64
 	delaySum       float64
 	maxDelay       float64
 	hasMax         bool
 	severe         float64
 }
 
+func (m *journalismStopMetrics) addRow(agency, lineCode, recLineID, stopID, stopName sql.NullString, delay, severe float64, hasMax bool) {
+	if m.cnt == 0 {
+		m.stopId = nullStrToAny(stopID)
+		m.recordedLineId = nullStrToAny(recLineID)
+		m.stopName = nullStrToAny(stopName)
+		m.stopNameNS = stopName
+		m.lineCode = nullStrToAny(lineCode)
+		m.lineCodeNS = lineCode
+		m.agency = nullStrToAny(agency)
+	} else {
+		if next := nullStrMax(m.stopNameNS, stopName); next != m.stopNameNS {
+			m.stopNameNS = next
+			m.stopName = nullStrToAny(next)
+		}
+		if next := nullStrMax(m.lineCodeNS, lineCode); next != m.lineCodeNS {
+			m.lineCodeNS = next
+			m.lineCode = nullStrToAny(next)
+		}
+	}
+	m.cnt++
+	m.delaySum += delay
+	if hasMax && (!m.hasMax || delay > m.maxDelay) {
+		m.maxDelay = delay
+		m.hasMax = true
+	}
+	m.severe += severe
+}
+
+func compareJournalismStopTieBreak(a, b *journalismStopMetrics) bool {
+	if c := sqlValCmp(a.agency, b.agency); c != 0 {
+		return c < 0
+	}
+	if c := sqlValCmp(a.recordedLineId, b.recordedLineId); c != 0 {
+		return c < 0
+	}
+	return sqlValCmp(a.stopId, b.stopId) < 0
+}
+
+type journalismStopAgg struct {
+	journalismStopMetrics
+	rawSampleCount float64
+}
+
 type journalismStopHourAgg struct {
-	hourOfDay      string
-	stopId         any
-	recordedLineId any
-	stopName       any
-	stopNameNS     sql.NullString
-	lineCode       any
-	lineCodeNS     sql.NullString
-	agency         any
-	cnt            float64
-	delaySum       float64
-	maxDelay       float64
-	hasMax         bool
-	severe         float64
+	hourOfDay string
+	journalismStopMetrics
 }
 
 type journalismHourAgg struct {
@@ -688,66 +719,19 @@ func (r *dbReader) scanJournalismReport(cutoff, until float64, useVisits bool, s
 		shk := journalismStopHourKey{hour: uint8(hourIdx), stop: sk}
 		sha := sc.stopHours[shk]
 		if sha == nil {
-			sha = &journalismStopHourAgg{
-				hourOfDay:      hourOfDay,
-				stopId:         nullStrToAny(stopID),
-				recordedLineId: nullStrToAny(recLineID),
-				stopName:       nullStrToAny(stopName),
-				stopNameNS:     stopName,
-				lineCode:       nullStrToAny(lineCode),
-				lineCodeNS:     lineCode,
-				agency:         nullStrToAny(agency),
-			}
+			sha = &journalismStopHourAgg{hourOfDay: hourOfDay}
 			sc.stopHours[shk] = sha
-		} else {
-			if next := nullStrMax(sha.stopNameNS, stopName); next != sha.stopNameNS {
-				sha.stopNameNS = next
-				sha.stopName = nullStrToAny(next)
-			}
-			if next := nullStrMax(sha.lineCodeNS, lineCode); next != sha.lineCodeNS {
-				sha.lineCodeNS = next
-				sha.lineCode = nullStrToAny(next)
-			}
 		}
-		sha.cnt++
-		sha.delaySum += delay
-		if hasMax && (!sha.hasMax || delay > sha.maxDelay) {
-			sha.maxDelay = delay
-			sha.hasMax = true
-		}
-		sha.severe += severe
+		sha.addRow(agency, lineCode, recLineID, stopID, stopName, delay, severe, hasMax)
 
 		// Per-stop rollup (non-night)
 		sa := sc.allStops[sk]
 		if sa == nil {
-			sa = &journalismStopAgg{
-				stopId:         nullStrToAny(stopID),
-				recordedLineId: nullStrToAny(recLineID),
-				stopName:       nullStrToAny(stopName),
-				stopNameNS:     stopName,
-				lineCode:       nullStrToAny(lineCode),
-				lineCodeNS:     lineCode,
-				agency:         nullStrToAny(agency),
-			}
+			sa = &journalismStopAgg{}
 			sc.allStops[sk] = sa
-		} else {
-			if next := nullStrMax(sa.stopNameNS, stopName); next != sa.stopNameNS {
-				sa.stopNameNS = next
-				sa.stopName = nullStrToAny(next)
-			}
-			if next := nullStrMax(sa.lineCodeNS, lineCode); next != sa.lineCodeNS {
-				sa.lineCodeNS = next
-				sa.lineCode = nullStrToAny(next)
-			}
 		}
-		sa.cnt++
+		sa.addRow(agency, lineCode, recLineID, stopID, stopName, delay, severe, hasMax)
 		sa.rawSampleCount += rawSampleCount
-		sa.delaySum += delay
-		if hasMax && (!sa.hasMax || delay > sa.maxDelay) {
-			sa.maxDelay = delay
-			sa.hasMax = true
-		}
-		sa.severe += severe
 
 		// Per-hour rollup (non-night)
 		ha := sc.hours[hourIdx]
@@ -1131,13 +1115,7 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 		if a.cnt != b.cnt {
 			return a.cnt > b.cnt
 		}
-		if c := sqlValCmp(a.agency, b.agency); c != 0 {
-			return c < 0
-		}
-		if c := sqlValCmp(a.recordedLineId, b.recordedLineId); c != 0 {
-			return c < 0
-		}
-		return sqlValCmp(a.stopId, b.stopId) < 0
+		return compareJournalismStopTieBreak(&a.journalismStopMetrics, &b.journalismStopMetrics)
 	})
 	stopHoursMap := map[string][]*Obj{}
 	hourlyStopsMap := map[string][]*Obj{}
@@ -1180,13 +1158,7 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 		if a.maxDelay != b.maxDelay {
 			return a.maxDelay > b.maxDelay
 		}
-		if c := sqlValCmp(a.agency, b.agency); c != 0 {
-			return c < 0
-		}
-		if c := sqlValCmp(a.recordedLineId, b.recordedLineId); c != 0 {
-			return c < 0
-		}
-		return sqlValCmp(a.stopId, b.stopId) < 0
+		return compareJournalismStopTieBreak(&a.journalismStopMetrics, &b.journalismStopMetrics)
 	})
 	var allStopDelays []*Obj
 	for _, sa := range allStopList {

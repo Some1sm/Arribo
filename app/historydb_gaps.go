@@ -864,34 +864,10 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
 		switch row.Str("src") {
 		case "stop_visits":
 			total := row.Get("totalVisits")
-			return O(
-				"totalVisits", total,
-				"totalSamples", or(row.Get("totalSamples"), total),
-				"sampleCount", or(row.Get("totalSamples"), total),
-				"avgDelayMins", jsRound(jsNumber(or(row.Get("avgDelayMins"), 0.0))*10)/10,
-				"maxDelayMins", or(row.Get("maxDelayMins"), 0.0),
-				"onTimePct", pctOf(row.Get("onTimeCount"), total),
-				"earlyPct", pctOf(row.Get("earlyCount"), total),
-				"latePct", pctOf(row.Get("lateCount"), total),
-				"moderateLatePct", pctOf(row.Get("moderateLateCount"), total),
-				"severeLatePct", pctOf(row.Get("severeLateCount"), total),
-				"severitySplitMeasured", true,
-			), nil
+			return buildMeasuredLineDelayStats(row, total, or(row.Get("totalSamples"), total)), nil
 		case "delay_logs":
 			total := row.Get("totalSamples")
-			return O(
-				"totalVisits", total,
-				"totalSamples", total,
-				"sampleCount", total,
-				"avgDelayMins", jsRound(jsNumber(or(row.Get("avgDelayMins"), 0.0))*10)/10,
-				"maxDelayMins", or(row.Get("maxDelayMins"), 0.0),
-				"onTimePct", pctOf(row.Get("onTimeCount"), total),
-				"earlyPct", pctOf(row.Get("earlyCount"), total),
-				"latePct", pctOf(row.Get("lateCount"), total),
-				"moderateLatePct", pctOf(row.Get("moderateLateCount"), total),
-				"severeLatePct", pctOf(row.Get("severeLateCount"), total),
-				"severitySplitMeasured", true,
-			), nil
+			return buildMeasuredLineDelayStats(row, total, total), nil
 		case "hourly_visits":
 			total := row.Get("totalVisits")
 			return O(
@@ -941,4 +917,20 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
 		return noLineStatsDB()
 	}
 	return res
+}
+
+func buildMeasuredLineDelayStats(row *Obj, total, totalSamples any) *Obj {
+	return O(
+		"totalVisits", total,
+		"totalSamples", totalSamples,
+		"sampleCount", totalSamples,
+		"avgDelayMins", jsRound(jsNumber(or(row.Get("avgDelayMins"), 0.0))*10)/10,
+		"maxDelayMins", or(row.Get("maxDelayMins"), 0.0),
+		"onTimePct", pctOf(row.Get("onTimeCount"), total),
+		"earlyPct", pctOf(row.Get("earlyCount"), total),
+		"latePct", pctOf(row.Get("lateCount"), total),
+		"moderateLatePct", pctOf(row.Get("moderateLateCount"), total),
+		"severeLatePct", pctOf(row.Get("severeLateCount"), total),
+		"severitySplitMeasured", true,
+	)
 }
