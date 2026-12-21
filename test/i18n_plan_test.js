@@ -876,7 +876,8 @@ async function run() {
       ['data-i18n-placeholder', 'placeholder'],
       ['data-i18n-title', 'title'],
       ['data-i18n-aria-label', 'aria-label'],
-      ['data-i18n-href', 'href']
+      ['data-i18n-href', 'href'],
+      ['data-i18n-tooltip', 'data-tooltip']
     ];
     const htmlCaMismatches = [];
     let checkedPairs = 0;
@@ -1870,6 +1871,377 @@ async function run() {
       assert.equal(res.status, 200, `Offline fetch of ${slice} must succeed`);
       assert.equal(await res.text(), `net:https://arribo.example${slice}`);
     }
+  }
+
+  // 9. Observatori error state re-renders on arribo:lang (termometre, incidents, monthly, operators)
+  {
+    const makeObsEl = (id = '') => {
+      const attrs = new Map();
+      const listeners = new Map();
+      return {
+        id,
+        innerHTML: '',
+        textContent: '',
+        hidden: false,
+        style: {},
+        dataset: {},
+        classList: {
+          _s: new Set(),
+          add(c) { this._s.add(c); },
+          remove(c) { this._s.delete(c); },
+          toggle(c, f) { if (f === undefined) { if (this._s.has(c)) this._s.delete(c); else this._s.add(c); } else if (f) this._s.add(c); else this._s.delete(c); },
+          contains(c) { return this._s.has(c); }
+        },
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, new Set());
+          listeners.get(type).add(fn);
+        },
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        closest: () => null,
+        contains: () => false
+      };
+    };
+
+    const obsEls = new Map();
+    for (const id of [
+      'journalism-content-container',
+      'journalism-termometre-container',
+      'journalism-incidents-container',
+      'journalism-monthly-container',
+      'journalism-search-bar-wrap',
+      'journalism-line-filter',
+      'btn-retry-incidents-tab',
+      'btn-retry-monthly-report'
+    ]) {
+      obsEls.set(id, makeObsEl(id));
+    }
+
+    const obsEnv = loadI18nAndUtils({
+      preloadAllLocales: true,
+      namespaces: ['common', 'dades'],
+      languages: ['ca-ES']
+    });
+    const sb = obsEnv.sandbox;
+    sb.document.getElementById = (id) => obsEls.get(id) || null;
+    sb.document.body = { dataset: { dadesScope: 'bus' }, classList: makeObsEl().classList };
+    sb.setTimeout = setTimeout;
+    sb.clearTimeout = clearTimeout;
+    sb.AbortController = AbortController;
+    sb.URL = URL;
+    sb.window = sb;
+    sb.globalThis = sb;
+    vm.runInContext(fl.read('public/js/shared/requests.js'), sb, { filename: 'public/js/shared/requests.js' });
+    vm.runInContext(fl.read('public/js/screens/observatori/obs-core.js'), sb, { filename: 'public/js/screens/observatori/obs-core.js' });
+    vm.runInContext(fl.read('public/js/screens/observatori/obs-termometre.js'), sb, { filename: 'public/js/screens/observatori/obs-termometre.js' });
+    vm.runInContext(fl.read('public/js/screens/observatori/obs-incidents.js'), sb, { filename: 'public/js/screens/observatori/obs-incidents.js' });
+    vm.runInContext(fl.read('public/js/screens/observatori/obs-monthly.js'), sb, { filename: 'public/js/screens/observatori/obs-monthly.js' });
+
+    const app = Object.create(sb.ObservatoriApp.prototype);
+    app.currentTab = 'termometre';
+    app.availableLines = [];
+    app._incidentCache = new Map();
+    app._journalismCache = new Map();
+    app._termometreCache = new Map();
+    app._monthlyCache = new Map();
+    app._termometreStatus = null;
+    app._incidentsStatus = null;
+    app._monthlyStatus = null;
+    app.showGpsGaps = () => {};
+    app.renderLineFilter = () => {};
+    app.updateScopeHeader = () => {};
+    app._activeScopeKey = () => 'bus';
+
+    // 9a. Termòmetre error state re-renders on language switch and clears on success
+    app._termometreReq = {
+      cancel() {},
+      async json() { throw new Error('network down'); }
+    };
+    await app.loadTermometre(24, true);
+    assert.ok(obsEls.get('journalism-termometre-container').innerHTML.includes(STRINGS.ca['dades.termConnError']));
+    await sb.ArriboI18n.setLang('en');
+    app.onLangChange();
+    assert.ok(obsEls.get('journalism-termometre-container').innerHTML.includes(STRINGS.en['dades.termConnError']));
+    await sb.ArriboI18n.setLang('es');
+    app.onLangChange();
+    assert.ok(obsEls.get('journalism-termometre-container').innerHTML.includes(STRINGS.es['dades.termConnError']));
+
+    // Subsequent success clears _termometreStatus
+    app.renderTermometreScorecard = () => {
+      app._termometreStatus = null;
+      obsEls.get('journalism-termometre-container').innerHTML = 'OK_TERMOMETRE';
+    };
+    app._termometreReq = {
+      cancel() {},
+      async json() { return { success: true, termometre: { grade: 'A', totalTripsAnalyzed: 10 } }; }
+    };
+    await app.loadTermometre(24, true);
+    assert.equal(app._termometreStatus, null);
+    assert.equal(obsEls.get('journalism-termometre-container').innerHTML, 'OK_TERMOMETRE');
+
+    // 9b. Incidents error state re-renders on language switch and clears on success
+    app.currentTab = 'incidents';
+    await sb.ArriboI18n.setLang('ca');
+    app._incidentReq = {
+      cancel() {},
+      async json() { throw new Error('incidents down'); }
+    };
+    await app.openDelayIncidentsView('L1', 168, 'top', 1, true);
+    assert.ok(obsEls.get('journalism-incidents-container').innerHTML.includes(STRINGS.ca['dades.incErrText']));
+    await sb.ArriboI18n.setLang('en');
+    app.onLangChange();
+    assert.ok(obsEls.get('journalism-incidents-container').innerHTML.includes(STRINGS.en['dades.incErrText']));
+    assert.ok(obsEls.get('journalism-incidents-container').innerHTML.includes(STRINGS.en['dades.incErrRetry']));
+
+    // 9c. Monthly error state (including mUnavailable and TimeoutError) re-renders on language switch
+    app.currentTab = 'monthly';
+    await sb.ArriboI18n.setLang('ca');
+    app._monthlyReq = {
+      cancel() {},
+      async json() { return { success: false }; }
+    };
+    await app.loadMonthlyReport('2026-10', true);
+    assert.ok(obsEls.get('journalism-monthly-container').innerHTML.includes(STRINGS.ca['dades.mUnavailable']));
+    await sb.ArriboI18n.setLang('en');
+    app.onLangChange();
+    assert.ok(obsEls.get('journalism-monthly-container').innerHTML.includes(STRINGS.en['dades.mUnavailable']));
+    assert.ok(obsEls.get('journalism-monthly-container').innerHTML.includes(STRINGS.en['dades.mRetryBtn']));
+
+    const timeoutErr = new Error('timeout');
+    timeoutErr.name = 'TimeoutError';
+    app._monthlyReq = {
+      cancel() {},
+      async json() { throw timeoutErr; }
+    };
+    await app.loadMonthlyReport('2026-10', true);
+    assert.ok(obsEls.get('journalism-monthly-container').innerHTML.includes(STRINGS.en['dades.mTimeoutError']));
+    await sb.ArriboI18n.setLang('es');
+    app.onLangChange();
+    assert.ok(obsEls.get('journalism-monthly-container').innerHTML.includes(STRINGS.es['dades.mTimeoutError']));
+
+    // 9d. observatori/operators.js re-renders ops.loadError on arribo:lang when initial fetch fails (lastOps empty)
+    const opsEls = new Map();
+    for (const id of ['operators-section', 'operators-body', 'operators-updated']) {
+      opsEls.set(id, makeObsEl(id));
+    }
+    opsEls.get('operators-section').hidden = true;
+    const opsEnv = loadI18nAndUtils({
+      preloadAllLocales: true,
+      namespaces: ['common', 'dades'],
+      languages: ['ca-ES']
+    });
+    const opSb = opsEnv.sandbox;
+    opSb.document.getElementById = (id) => opsEls.get(id) || null;
+    opSb.document.body = { dataset: {} };
+    opSb.document.visibilityState = 'visible';
+    opSb.location = { search: '' };
+    opSb.setInterval = () => 1;
+    opSb.clearInterval = () => {};
+    opSb.setTimeout = setTimeout;
+    opSb.clearTimeout = clearTimeout;
+    opSb.AbortController = AbortController;
+    opSb.fetch = async (url) => {
+      if (String(url).includes('/api/analytics/operators')) throw new Error('network error');
+      return { ok: true, json: async () => ({ enabled: false, lines: [], operators: [] }) };
+    };
+    vm.runInContext(fl.read('public/js/shared/requests.js'), opSb, { filename: 'public/js/shared/requests.js' });
+    vm.runInContext(fl.read('public/js/screens/observatori/operators.js'), opSb, { filename: 'public/js/screens/observatori/operators.js' });
+    await new Promise(r => setImmediate(r));
+    await new Promise(r => setImmediate(r));
+    assert.equal(opsEls.get('operators-section').hidden, false);
+    assert.ok(opsEls.get('operators-body').innerHTML.includes(opSb.TransitUtils.esc(STRINGS.ca['ops.loadError'])));
+    await opSb.ArriboI18n.setLang('en');
+    assert.ok(opsEls.get('operators-body').innerHTML.includes(opSb.TransitUtils.esc(STRINGS.en['ops.loadError'])));
+    await opSb.ArriboI18n.setLang('es');
+    assert.ok(opsEls.get('operators-body').innerHTML.includes(opSb.TransitUtils.esc(STRINGS.es['ops.loadError'])));
+  }
+
+  // 10. Mobile drag handle, vehicle modal language switch, schedule dock entry, and footer mailto across pages
+  {
+    const createdById = new Map();
+    const allDomEls = [];
+    const makeDomEl = (tag = 'div', id = '') => {
+      const attrs = new Map();
+      const classes = new Set();
+      const listeners = new Map();
+      const children = [];
+      const el = {
+        tagName: tag.toUpperCase(),
+        id,
+        className: '',
+        _innerHTML: '',
+        textContent: '',
+        dataset: {},
+        style: {
+          setProperty() {},
+          removeProperty() {},
+          getPropertyValue() { return ''; }
+        },
+        classList: {
+          add(...cs) { cs.forEach(c => classes.add(c)); },
+          remove(...cs) { cs.forEach(c => classes.delete(c)); },
+          toggle(c, f) { if (f === undefined) { if (classes.has(c)) classes.delete(c); else classes.add(c); } else if (f) classes.add(c); else classes.delete(c); },
+          contains(c) { return classes.has(c); }
+        },
+        setAttribute(k, v) {
+          attrs.set(k, String(v));
+          if (k === 'data-i18n-aria-label') el.dataset.i18nAriaLabel = String(v);
+        },
+        getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, new Set());
+          listeners.get(type).add(fn);
+        },
+        appendChild(child) {
+          children.push(child);
+          if (child.id) createdById.set(child.id, child);
+          allDomEls.push(child);
+          return child;
+        },
+        matches(sel) {
+          if (sel === '[data-i18n-aria-label]') return attrs.has('data-i18n-aria-label') || el.dataset.i18nAriaLabel !== undefined;
+          return false;
+        },
+        querySelector(sel) {
+          if (sel === '.mobile-sheet-drag-handle') return children.find(c => c.className === 'mobile-sheet-drag-handle') || null;
+          return null;
+        },
+        querySelectorAll(sel) {
+          if (sel === '[data-i18n-aria-label]') return children.filter(c => c.matches(sel));
+          return [];
+        },
+        get innerHTML() { return this._innerHTML; },
+        set innerHTML(val) {
+          this._innerHTML = String(val);
+          if (this._innerHTML.includes('id="vehicle-modal-close-btn"') && !createdById.has('vehicle-modal-close-btn')) {
+            const closeBtn = makeDomEl('button', 'vehicle-modal-close-btn');
+            const bodyDiv = makeDomEl('div', 'vehicle-modal-body');
+            createdById.set('vehicle-modal-close-btn', closeBtn);
+            createdById.set('vehicle-modal-body', bodyDiv);
+            allDomEls.push(closeBtn, bodyDiv);
+          }
+        }
+      };
+      if (id) createdById.set(id, el);
+      return el;
+    };
+
+    const card = makeDomEl('div', 'target-card');
+    const bodyEl = makeDomEl('body', 'body');
+    const mainEnv = loadI18nAndUtils({
+      preloadAllLocales: true,
+      namespaces: ['common', 'main'],
+      languages: ['en-GB']
+    });
+    const sb = mainEnv.sandbox;
+    sb.document.body = bodyEl;
+    sb.document.createElement = (tag) => makeDomEl(tag);
+    sb.document.getElementById = (id) => createdById.get(id) || null;
+    sb.document.querySelector = (sel) => (sel === '#view-active-line .target-card' ? card : null);
+    sb.document.querySelectorAll = (sel) => {
+      if (sel === '[data-i18n-aria-label]') return allDomEls.filter(e => e.matches(sel));
+      return [];
+    };
+    sb.TransitApp = function TransitApp() {};
+    vm.runInContext(fl.read('public/js/screens/main/line-mobile.js'), sb, { filename: 'public/js/screens/main/line-mobile.js' });
+    vm.runInContext(fl.read('public/js/screens/main/line-desktop.js'), sb, { filename: 'public/js/screens/main/line-desktop.js' });
+
+    const app = new sb.TransitApp();
+    app.mapController = {
+      buildVehicleAriaLabel(bus) {
+        return sb.ArriboI18n.t('map.vehicle.ariaLabel', { line: bus.lineCode, id: bus.vehicleRef, status: sb.ArriboI18n.t('map.vehicle.statusLive') });
+      },
+      buildBusPopupHtml(bus) {
+        return `<div class="popup">${sb.ArriboI18n.lang}:${bus.lineCode || bus.mode || 'generic'}</div>`;
+      }
+    };
+    app._openModalBackdrop = (m) => m.classList.add('active');
+    app._closeModalBackdrop = (m) => m.classList.remove('active');
+
+    // 10a. Mobile sheet drag handle gets data-i18n-aria-label and updates across languages
+    app.setupMobileSheetDrag();
+    const dragHandle = card.querySelector('.mobile-sheet-drag-handle');
+    assert.ok(dragHandle, 'mobile sheet drag handle must be created');
+    assert.equal(dragHandle.getAttribute('data-i18n-aria-label'), 'line.resizeAria');
+    assert.equal(dragHandle.getAttribute('aria-label'), STRINGS.en['line.resizeAria']);
+    await sb.ArriboI18n.setLang('es');
+    assert.equal(dragHandle.getAttribute('aria-label'), STRINGS.es['line.resizeAria']);
+    await sb.ArriboI18n.setLang('ca');
+    assert.equal(dragHandle.getAttribute('aria-label'), STRINGS.ca['line.resizeAria']);
+
+    // 10b. Vehicle modal dialog aria-label, close button, and refresh on language switch
+    app.openVehicleModal({ lineCode: 'R1', vehicleRef: '447-01', mode: 'rail' }, {});
+    const modal = createdById.get('vehicle-modal-backdrop');
+    const closeBtn = createdById.get('vehicle-modal-close-btn');
+    const modalBody = createdById.get('vehicle-modal-body');
+    assert.equal(closeBtn.getAttribute('data-i18n-aria-label'), 'common.closeWindow');
+    assert.equal(closeBtn.getAttribute('aria-label'), STRINGS.ca['common.closeWindow']);
+    assert.ok(modal.getAttribute('aria-label').includes('Vehicle línia R1'));
+    assert.equal(modalBody.innerHTML, '<div class="popup">ca:R1</div>');
+
+    await sb.ArriboI18n.setLang('en');
+    app.refreshVehicleModal();
+    assert.equal(closeBtn.getAttribute('aria-label'), STRINGS.en['common.closeWindow']);
+    assert.ok(modal.getAttribute('aria-label').includes('Vehicle line R1'));
+    assert.equal(modalBody.innerHTML, '<div class="popup">en:R1</div>');
+
+    // Rail mode without identity and missing-mode fallback
+    app.openVehicleModal({ mode: 'rail' }, {});
+    assert.equal(modal.getAttribute('aria-label'), STRINGS.en['netMap.modeRail']);
+    app.openVehicleModal({}, {});
+    assert.equal(modal.getAttribute('aria-label'), STRINGS.en['line.vehicleAria']);
+    await sb.ArriboI18n.setLang('es');
+    app.refreshVehicleModal();
+    assert.equal(modal.getAttribute('aria-label'), STRINGS.es['line.vehicleAria']);
+
+    // closeVehicleModal clears active vehicle modal so closed modal is not redrawn
+    app.closeVehicleModal();
+    assert.equal(app._activeVehicleModal, null);
+    modalBody.innerHTML = 'CLOSED';
+    await sb.ArriboI18n.setLang('en');
+    app.refreshVehicleModal();
+    assert.equal(modalBody.innerHTML, 'CLOSED');
+
+    // 10c. enterActiveLineDesktop calls _applyScheduleDockLabels
+    let dockCalls = 0;
+    app._applyScheduleDockLabels = () => { dockCalls++; };
+    app._applyMapExpandLabels = () => {};
+    app.setupMobileSheetTabs = () => {};
+    app.enterActiveLineDesktop();
+    assert.equal(dockCalls, 1, 'enterActiveLineDesktop must call _applyScheduleDockLabels');
+
+    // 10d. Footer mailto: links across index.html, dades.html, fonts.html, sobre.html all wire about.supportMailto (from common namespace)
+    assert.ok('about.supportMailto' in BY_NAMESPACE.common.ca, 'about.supportMailto must live in common/ca.js');
+    assert.ok('about.supportMailto' in BY_NAMESPACE.common.es, 'about.supportMailto must live in common/es.js');
+    assert.ok('about.supportMailto' in BY_NAMESPACE.common.en, 'about.supportMailto must live in common/en.js');
+    for (const rel of ['public/index.html', 'public/dades.html', 'public/fonts.html', 'public/sobre.html']) {
+      const html = fl.read(rel);
+      assert.match(html, /data-i18n-href="about\.supportMailto"/, `${rel} must wire data-i18n-href="about.supportMailto"`);
+    }
+    const footerLink = {
+      dataset: { i18nHref: 'about.supportMailto' },
+      href: 'mailto:suport@arribo.cat?subject=Incid%C3%A8ncia%20Arribo!'
+    };
+    const commonMailEnv = loadI18nAndUtils({
+      i18nOnly: true,
+      readyState: 'loading',
+      languages: ['ca-ES'],
+      namespaces: ['common', 'main'],
+      staticEls: [footerLink]
+    });
+    await commonMailEnv.sandbox.ArriboI18n.ready;
+    assert.equal(footerLink.href, STRINGS.ca['about.supportMailto']);
+    await commonMailEnv.sandbox.ArriboI18n.setLang('en');
+    assert.equal(footerLink.href, STRINGS.en['about.supportMailto']);
+    await commonMailEnv.sandbox.ArriboI18n.setLang('es');
+    assert.equal(footerLink.href, STRINGS.es['about.supportMailto']);
+
+    // 10e. Health strip hint has no hardcoded est./prev. in English
+    assert.equal(STRINGS.ca['dades.healthStripEstCount'], '{n} est./prev.');
+    assert.equal(STRINGS.es['dades.healthStripEstCount'], '{n} est./prev.');
+    assert.equal(STRINGS.en['dades.healthStripEstCount'], '{n} est./pred.');
   }
 
   console.log(`i18n_plan_test: OK (${allStaticKeys.size} static keys across ${htmlFiles.length} HTML files, ${foundJsKeys.size} JS keys across ${jsFiles.length} JS files, ${allKeys.size} total STRINGS, ${detectCases.length} auto-detect cases, 4 operator tier scenarios checked)`);

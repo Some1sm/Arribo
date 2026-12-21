@@ -49,8 +49,7 @@
     'sources.tierEst': "Posición estimada",
     'sources.tierUnofficial': "Tiempo real (no oficial)",
     'sources.tierSchedule': "Horario GTFS",
-    'about.generalMailto': "mailto:contacte@arribo.cat?subject=Contacto%20Arribo!",
-    'about.supportMailto': "mailto:suport@arribo.cat?subject=Incidencia%20Arribo!"
+    'about.generalMailto': "mailto:contacte@arribo.cat?subject=Contacto%20Arribo!"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('es', dict);

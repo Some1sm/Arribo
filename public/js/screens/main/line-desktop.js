@@ -41,6 +41,7 @@
       clear($('map-container'));
       this.syncLineBannerOffset();
       this._applyMapExpandLabels?.();
+      this._applyScheduleDockLabels?.();
     },
 
     exitActiveLineDesktop() {

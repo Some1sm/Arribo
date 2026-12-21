@@ -49,8 +49,7 @@
     'sources.tierEst': "Estimated position",
     'sources.tierUnofficial': "Live (unofficial)",
     'sources.tierSchedule': "GTFS schedule",
-    'about.generalMailto': "mailto:contacte@arribo.cat?subject=Contact%20Arribo!",
-    'about.supportMailto': "mailto:suport@arribo.cat?subject=Arribo!%20Issue%20Report"
+    'about.generalMailto': "mailto:contacte@arribo.cat?subject=Contact%20Arribo!"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('en', dict);

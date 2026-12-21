@@ -7,6 +7,12 @@
   const qs = (s) => document.querySelector?.(s);
   const sa = (el, o) => { for (const [k, v] of Object.entries(o)) el?.setAttribute?.(k, v); };
   const cl = () => document.body?.classList;
+  const bindAria = (el, key, ca, fb) => {
+    sa(el, { 'data-i18n-aria-label': key, 'aria-label': ca });
+    if (el.dataset) el.dataset.i18nAriaLabel = key;
+    if (window.ArriboI18n?.apply) window.ArriboI18n.apply(el);
+    else el.setAttribute?.('aria-label', window.ArriboI18n?.t?.(key) || fb || ca);
+  };
 
   Object.assign(TransitApp.prototype, {
     isMobileLineView() {
@@ -74,8 +80,9 @@
       if (!h && document.createElement && card.appendChild) {
         h = document.createElement('div');
         h.className = 'mobile-sheet-drag-handle';
-        sa(h, { role: 'separator', 'aria-orientation': 'horizontal', tabindex: '0', 'aria-label': $('map-resize-bar')?.getAttribute('aria-label') || 'Alçada del mapa' });
+        sa(h, { role: 'separator', 'aria-orientation': 'horizontal', tabindex: '0' });
         card.appendChild(h);
+        bindAria(h, 'line.resizeAria', 'Alçada del mapa', $('map-resize-bar')?.getAttribute('aria-label'));
       }
       if (!h?.addEventListener) return;
       const bs = document.body?.style, inv = () => this.mapController?.invalidateSize?.();
@@ -91,26 +98,52 @@
       h.addEventListener('keydown', (e) => { if (!this.isMobileLineView()) return; const { min, max } = bnd(), nx = { ArrowDown: cur() + 32, ArrowUp: cur() - 32, Home: min, End: max }[e.key]; if (nx === undefined) return; e.preventDefault(); put(nx); inv(); });
     },
 
+    _resolveVehicleModalLabel(bus, ctx = {}) {
+      const mc = this.mapController;
+      if ((bus?.lineCode || bus?.lineId || ctx?.lineCode || mc?.currentLineId || bus?.vehicleRef || bus?.vehicleId) && typeof mc?.buildVehicleAriaLabel === 'function') {
+        return mc.buildVehicleAriaLabel(bus, ctx);
+      }
+      const mode = bus?.mode || (bus?.positionSource === 'gtfsrt' ? 'rail' : (bus?.positionSource === 'metro_predictions' ? 'metro' : ''));
+      const key = { rail: 'netMap.modeRail', metro: 'netMap.modeMetro', tram: 'netMap.modeTram', bus: 'netMap.modeBus' }[mode] || 'line.vehicleAria';
+      return window.ArriboI18n?.t ? window.ArriboI18n.t(key) : ({ rail: 'Tren', metro: 'Metro', tram: 'Tramvia', bus: 'Bus' }[mode] || 'Vehicle');
+    },
+
     openVehicleModal(bus, ctx) {
       if (!bus || !this.mapController?.buildBusPopupHtml) return;
+      this._activeVehicleModal = { bus, ctx };
       let m = $('vehicle-modal-backdrop');
       if (!m) {
         m = document.createElement('div');
         m.id = 'vehicle-modal-backdrop'; m.className = 'stop-modal-backdrop';
-        sa(m, { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Bus' });
+        sa(m, { role: 'dialog', 'aria-modal': 'true' });
         m.innerHTML = '<div class="stop-modal vehicle-modal"><button type="button" class="modal-close-btn vehicle-modal-close" id="vehicle-modal-close-btn">&times;</button><div class="vehicle-modal-body" id="vehicle-modal-body"></div></div>';
         document.body.appendChild(m);
         const cb = $('vehicle-modal-close-btn');
-        cb?.setAttribute('aria-label', $('modal-close-btn')?.getAttribute('aria-label') || 'Tancar finestra');
+        if (cb) {
+          bindAria(cb, 'common.closeWindow', 'Tancar finestra', $('modal-close-btn')?.getAttribute('aria-label'));
+          cb.addEventListener('click', () => this.closeVehicleModal());
+        }
         m.addEventListener('click', (e) => { if (e.target === m) this.closeVehicleModal(); });
-        cb?.addEventListener('click', () => this.closeVehicleModal());
       }
+      m.setAttribute?.('aria-label', this._resolveVehicleModalLabel(bus, ctx));
       const body = $('vehicle-modal-body');
       body.innerHTML = this.mapController.buildBusPopupHtml(bus, ctx);
       window.TransitUtils?.bindMapPopupHandlers?.(body);
       this._openModalBackdrop?.(m, $('vehicle-modal-close-btn'), { onClose: () => this.closeVehicleModal() });
     },
 
-    closeVehicleModal() { const m = $('vehicle-modal-backdrop'); if (m) this._closeModalBackdrop?.(m); }
+    refreshVehicleModal() {
+      const m = $('vehicle-modal-backdrop');
+      if (!m?.classList?.contains?.('active') || !this._activeVehicleModal) return;
+      const { bus, ctx } = this._activeVehicleModal;
+      m.setAttribute?.('aria-label', this._resolveVehicleModalLabel(bus, ctx));
+      const body = $('vehicle-modal-body');
+      if (body && this.mapController?.buildBusPopupHtml) {
+        body.innerHTML = this.mapController.buildBusPopupHtml(bus, ctx);
+        window.TransitUtils?.bindMapPopupHandlers?.(body);
+      }
+    },
+
+    closeVehicleModal() { this._activeVehicleModal = null; const m = $('vehicle-modal-backdrop'); if (m) this._closeModalBackdrop?.(m); }
   });
 })();

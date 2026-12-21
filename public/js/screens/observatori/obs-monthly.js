@@ -2,16 +2,16 @@
  * Observatori monthly Ajuntament report.
  */
 (() => {
-  'use strict';
+  'use strict'; const byId = id => document.getElementById(id);
 
   Object.assign(globalThis.ObservatoriApp.prototype, {
     async loadMonthlyReport(month = null, force = false) {
       this.currentTab = 'monthly';
-      const contentContainer = document.getElementById('journalism-content-container');
-      const termometreContainer = document.getElementById('journalism-termometre-container');
-      const incidentsContainer = document.getElementById('journalism-incidents-container');
-      const monthlyContainer = document.getElementById('journalism-monthly-container');
-      const searchBarWrap = document.getElementById('journalism-search-bar-wrap');
+      const contentContainer = byId('journalism-content-container');
+      const termometreContainer = byId('journalism-termometre-container');
+      const incidentsContainer = byId('journalism-incidents-container');
+      const monthlyContainer = byId('journalism-monthly-container');
+      const searchBarWrap = byId('journalism-search-bar-wrap');
 
       if (searchBarWrap) searchBarWrap.style.display = 'none';
       this.renderLineFilter();
@@ -32,6 +32,7 @@
         const cached = this._monthlyCache.get(lookupKey);
         if (cached && (Date.now() - cached.timestamp < 300000)) {
           if (monthlyContainer) monthlyContainer.setAttribute('aria-busy', 'false');
+          this._monthlyStatus = null;
           this._monthlyData = cached.data;
           const resolvedMonth = cached.data.month || lookupKey;
           this._currentMonthlyMonth = resolvedMonth;
@@ -59,6 +60,7 @@
         const res = await this._monthlyReq.json(url, { timeoutMs, parseErrorBody: true });
         if (reqSeq !== this._monthlySeq) return;
         if (res && res.success === true && !res.error) {
+          this._monthlyStatus = null;
           const resolvedKey = res.month || qMonth || 'default';
           if (!qMonth && res.month) {
             this._defaultMonthlyKey = res.month;
@@ -70,31 +72,38 @@
           this._renderedMonthly = this._makeRenderState(resolvedKey);
         } else {
           this._renderedMonthly = null;
+          this._monthlyStatus = { type: 'load', errDetail: res?.error || null, month: qMonth };
           if (monthlyContainer) {
-            const errDetail = res?.error || this.t('dades.mUnavailable');
-            this.renderMonthlyErrorState(monthlyContainer, this.t('dades.mLoadError', { err: errDetail }), qMonth);
+            this.renderMonthlyErrorState(monthlyContainer, this._formatMonthlyErrorMessage(this._monthlyStatus), qMonth);
           }
         }
       } catch (e) {
         if (reqSeq !== this._monthlySeq || e?.name === 'AbortError') return;
         this._renderedMonthly = null;
+        if (e?.name === 'TimeoutError') {
+          this._monthlyStatus = { type: 'timeout', errDetail: null, month: qMonth };
+        } else if (typeof e?.status === 'number') {
+          this._monthlyStatus = { type: 'load', errDetail: e.body?.error || e.message || `HTTP ${e.status}`, month: qMonth };
+        } else {
+          this._monthlyStatus = { type: 'conn', errDetail: e?.message || null, month: qMonth };
+        }
         if (monthlyContainer) {
-          let msg;
-          if (e?.name === 'TimeoutError') {
-            msg = this.t('dades.mTimeoutError');
-          } else if (typeof e?.status === 'number') {
-            const errDetail = e.body?.error || e.message || `HTTP ${e.status}`;
-            msg = this.t('dades.mLoadError', { err: errDetail });
-          } else {
-            msg = this.t('dades.mConnError', { err: e?.message || this.t('dades.mUnavailable') });
-          }
-          this.renderMonthlyErrorState(monthlyContainer, msg, qMonth);
+          this.renderMonthlyErrorState(monthlyContainer, this._formatMonthlyErrorMessage(this._monthlyStatus), qMonth);
         }
       } finally {
         if (reqSeq === this._monthlySeq && monthlyContainer) {
           monthlyContainer.setAttribute('aria-busy', 'false');
         }
       }
+    },
+
+    _formatMonthlyErrorMessage(status) {
+      if (!status) return '';
+      if (status.type === 'timeout') return this.t('dades.mTimeoutError');
+      if (status.type === 'conn') {
+        return this.t('dades.mConnError', { err: status.errDetail || this.t('dades.mUnavailable') });
+      }
+      return this.t('dades.mLoadError', { err: status.errDetail || this.t('dades.mUnavailable') });
     },
 
     renderMonthlyErrorState(container, message, month) {
@@ -107,14 +116,15 @@
           </button>
         </div>
       `;
-      document.getElementById('btn-retry-monthly-report')?.addEventListener('click', () => {
+      byId('btn-retry-monthly-report')?.addEventListener('click', () => {
         this.loadMonthlyReport(month || null, true);
       });
     },
 
     renderMonthlyReport(data) {
-      const monthlyContainer = document.getElementById('journalism-monthly-container');
+      const monthlyContainer = byId('journalism-monthly-container');
       if (!monthlyContainer) return;
+      this._monthlyStatus = null;
       this._renderedMonthly = this._makeRenderState(String(data?.month || this._currentMonthlyMonth || ''));
 
       const s = data.summary || {};
@@ -299,7 +309,7 @@
       this.initObservatoriTableScrolls();
 
       // Bind controls
-      document.getElementById('monthly-report-month-input')?.addEventListener('change', (e) => {
+      byId('monthly-report-month-input')?.addEventListener('change', (e) => {
         const newMonth = e.target.value;
         if (newMonth && /^\d{4}-\d{2}$/.test(newMonth)) {
           this._currentMonthlyMonth = newMonth;
@@ -308,7 +318,7 @@
         }
       });
 
-      document.getElementById('btn-print-monthly-report')?.addEventListener('click', () => {
+      byId('btn-print-monthly-report')?.addEventListener('click', () => {
         window.print();
       });
     }

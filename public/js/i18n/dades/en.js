@@ -1,7 +1,4 @@
-/**
- * Arribo! i18n dictionary: EN (dades).
- * Loaded on demand by public/js/i18n/i18n.js.
- */
+/* Arribo! i18n dictionary: EN (dades). Loaded on demand by public/js/i18n/i18n.js. */
 (function (global) {
   'use strict';
   const dict = {
@@ -31,6 +28,7 @@
     'dades.allKpiCancelled': "Cancelled trains",
     'dades.allKpiCancelledSub': "Rodalies & FGC in this period",
     'dades.healthStripTitle': "On-time rate by operator (24 h)",
+    'dades.healthStripEstCount': "{n} est./pred.",
     'dades.healthStripHint': "Tap an operator to inspect",
     'dades.hourlySelectAria': "Operator for hourly chart",
     'dades.tierFilterMeasured': "Measured only",
@@ -45,6 +43,7 @@
     'dades.tabIncidentsTitle': "Traffic incident investigator (0–24 min) and telemetry audit",
     'dades.tabIncidents': "Top Incidents",
     'dades.tabIncidentsCompact': "Incidents",
+    'dades.tabIncidentsBadge': "≥5 min",
     'dades.tabMonthlyTitle': "Official monthly punctuality report for Mataró City Council",
     'dades.tabMonthly': "Monthly Report",
     'dades.tabMonthlyCompact': "Monthly",
@@ -360,7 +359,7 @@
     'dades.peakTrips': "Trips",
     'dades.peakBottlenecks': "Bottlenecks in this hour:",
     'dades.linesTitle': "Lines Most Affected by Delays",
-    'dades.clickToSort': "Click column headers to sort ↕",
+    'dades.clickToSort': "Tap or click column headers to sort ↕",
     'dades.linesEmpty': "No line matches the filter or not enough delay data.",
     'dades.scrollHint': "Scroll horizontally to see all columns",
     'dades.colOnTimePct': "% On Time",

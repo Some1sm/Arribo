@@ -1,11 +1,11 @@
 /* global TransitApp */
 (() => {
-  'use strict';
+  'use strict'; const byId = id => document.getElementById(id);
   Object.assign(TransitApp.prototype, {
   setupLandingControls() {
-    const heroInput = document.getElementById('landing-hero-search-input');
-    const clearBtn = document.getElementById('btn-landing-search-clear');
-    const filterDock = document.getElementById('landing-filter-tabs');
+    const heroInput = byId('landing-hero-search-input');
+    const clearBtn = byId('btn-landing-search-clear');
+    const filterDock = byId('landing-filter-tabs');
     // Language change (public/js/i18n/i18n.js): redraw the texts built from the catalog.
     document.addEventListener('arribo:lang', () => {
       this.updateDocumentTitle?.(this.activeLineData);
@@ -29,15 +29,15 @@
         for (const code of this.networkMap.busesByLine?.keys?.() || []) this.networkMap.redrawLineBuses(code);
         this.wakeAnimationLoop();
       }
-      const chipCount = document.getElementById('incidents-count-text');
+      const chipCount = byId('incidents-count-text');
       if (chipCount) chipCount.textContent = window.TransitUtils.t('banner.notices');
       if (this.activeLineId) {
         this.renderDirectionButtons?.(this.activeLineData?.directions, this.activeDirection);
         if (this._scheduleData) this.renderLineSchedule?.();
       }
-      const disruptionsModal = document.getElementById('disruptions-modal-backdrop');
+      const disruptionsModal = byId('disruptions-modal-backdrop');
       if (disruptionsModal?.classList.contains('active') && Array.isArray(this._lastDisruptions)) {
-        const q = document.getElementById('disruptions-search-input')?.value || '';
+        const q = byId('disruptions-search-input')?.value || '';
         this.renderDisruptionsList(this._lastDisruptions, q);
       }
       this._syncLineNotFoundModal?.();
@@ -49,7 +49,7 @@
         this.updateTargetFavButton();
         this.updateCountdownLabel();
         if (this.refreshLineDesktopI18n) this.refreshLineDesktopI18n(); else this._applyMapExpandLabels?.();
-        const telemetryToggle = document.getElementById('telemetry-toggle');
+        const telemetryToggle = byId('telemetry-toggle');
         if (telemetryToggle) this.setTelemetryExpanded(telemetryToggle.getAttribute('aria-expanded') === 'true');
         const lData = this.activeLineData;
         if (lData) {
@@ -65,7 +65,7 @@
           const targetId = savedStopId && stops.some(s => String(s.id || s.mouteStopId || s.code) === String(savedStopId))
             ? savedStopId
             : (stops[0]?.id || stops[0]?.mouteStopId || stops[0]?.code || null);
-          const timeline = document.getElementById('corridor-timeline-container');
+          const timeline = byId('corridor-timeline-container');
           if (timeline) delete timeline.dataset.routeKey;
           this.populateSelect('target-stop-select', lData, targetId);
           this.renderRouteTimeline(lData, targetId);
@@ -76,14 +76,14 @@
       }
       this._syncWorkspaceReorderI18n?.();
       // An open stop window is redrawn from the departures cache (works from both line view and landing).
-      const stopModal = document.getElementById('stop-modal-backdrop');
-      if (stopModal?.classList.contains('active') && this._inspectArgs) this.inspectStop(...this._inspectArgs);
+      if (byId('stop-modal-backdrop')?.classList.contains('active') && this._inspectArgs) this.inspectStop(...this._inspectArgs);
+      this.refreshVehicleModal?.();
     });
-    const container = document.getElementById('landing-lines-container');
-    const favLinesGrid = document.getElementById('landing-favorite-lines-grid');
-    const favGrid = document.getElementById('landing-favorites-grid');
-    const nearbyGrid = document.getElementById('landing-nearby-grid');
-    const dropdown = document.getElementById('landing-search-results-dropdown');
+    const container = byId('landing-lines-container');
+    const favLinesGrid = byId('landing-favorite-lines-grid');
+    const favGrid = byId('landing-favorites-grid');
+    const nearbyGrid = byId('landing-nearby-grid');
+    const dropdown = byId('landing-search-results-dropdown');
     this._landingSearchCombobox = (heroInput && dropdown && window.TransitUtils?.attachCombobox)
       ? window.TransitUtils.attachCombobox({
           input: heroInput,
@@ -229,34 +229,34 @@
     });
 
     // Action buttons: Nearby Stops GPS & Mataró Zones
-    document.getElementById('btn-hero-geo')?.addEventListener('click', (e) => {
+    byId('btn-hero-geo')?.addEventListener('click', (e) => {
       e.preventDefault();
       this.handleNearbyStopsRequest();
     });
 
-    document.getElementById('btn-hero-zones')?.addEventListener('click', (e) => {
+    byId('btn-hero-zones')?.addEventListener('click', (e) => {
       e.preventDefault();
       this.openZonePicker();
     });
 
-    document.getElementById('btn-nearby-change-zone')?.addEventListener('click', (e) => {
+    byId('btn-nearby-change-zone')?.addEventListener('click', (e) => {
       e.preventDefault();
       this.openZonePicker();
     });
 
-    document.getElementById('btn-nearby-close')?.addEventListener('click', (e) => {
+    byId('btn-nearby-close')?.addEventListener('click', (e) => {
       e.preventDefault();
-      const sec = document.getElementById('landing-nearby-section');
+      const sec = byId('landing-nearby-section');
       if (sec) sec.style.display = 'none';
     });
 
-    document.getElementById('btn-header-favorites')?.addEventListener('click', (e) => {
+    byId('btn-header-favorites')?.addEventListener('click', (e) => {
       e.preventDefault();
       if (this.activeLineId) {
         this.navigateToLanding();
       }
-      const favLinesSection = document.getElementById('landing-favorite-lines-section');
-      const favSection = document.getElementById('landing-favorites-section');
+      const favLinesSection = byId('landing-favorite-lines-section');
+      const favSection = byId('landing-favorites-section');
       if (favLinesSection && this.favoriteLines?.length > 0) {
         favLinesSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
       } else if (favSection && this.favoriteStops.length > 0) {
@@ -266,7 +266,7 @@
       }
     });
 
-    document.getElementById('btn-active-line-fav')?.addEventListener('click', (e) => {
+    byId('btn-active-line-fav')?.addEventListener('click', (e) => {
       e.preventDefault();
       if (this.activeLineId) {
         this.toggleFavoriteLine(this.activeLineId);
@@ -291,12 +291,12 @@
       }
     });
 
-    document.getElementById('zone-picker-close-btn')?.addEventListener('click', (e) => {
+    byId('zone-picker-close-btn')?.addEventListener('click', (e) => {
       e.preventDefault();
       this.closeZonePicker();
     });
 
-    document.getElementById('zone-picker-modal-backdrop')?.addEventListener('click', (e) => {
+    byId('zone-picker-modal-backdrop')?.addEventListener('click', (e) => {
       if (e.target.id === 'zone-picker-modal-backdrop') {
         this.closeZonePicker();
       }
@@ -474,8 +474,8 @@
   },
 
   setupGlobalSearch() {
-    const input = document.getElementById('global-search-input');
-    const dropdown = document.getElementById('search-results-dropdown');
+    const input = byId('global-search-input');
+    const dropdown = byId('search-results-dropdown');
     if (!input || !dropdown) return;
     this._globalSearchSeq = 0;
     this._landingSearchSeq = this._landingSearchSeq || 0;
@@ -538,16 +538,16 @@
     if (input) {
       input.value = '';
     }
-    const searchInput = document.getElementById('global-search-input');
+    const searchInput = byId('global-search-input');
     if (searchInput) searchInput.value = '';
-    const heroInput = document.getElementById('landing-hero-search-input');
+    const heroInput = byId('landing-hero-search-input');
     if (heroInput) heroInput.value = '';
-    const clearBtn = document.getElementById('btn-landing-search-clear');
+    const clearBtn = byId('btn-landing-search-clear');
     if (clearBtn) clearBtn.style.display = 'none';
     if (this._landingSearchCombobox) this._landingSearchCombobox.close({ clearStatus: true });
-    else document.getElementById('landing-search-results-dropdown')?.classList.remove('active');
+    else byId('landing-search-results-dropdown')?.classList.remove('active');
     if (this._globalSearchCombobox) this._globalSearchCombobox.close({ clearStatus: true });
-    else document.getElementById('search-results-dropdown')?.classList.remove('active');
+    else byId('search-results-dropdown')?.classList.remove('active');
     this.landingSearch = '';
     this.landingSearchResults = null;
     this.landingGroupLimits?.clear();

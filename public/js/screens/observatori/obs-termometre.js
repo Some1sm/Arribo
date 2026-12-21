@@ -2,20 +2,20 @@
  * Observatori Termòmetre scorecard and infographic.
  */
 (() => {
-  'use strict';
+  'use strict'; const byId = id => document.getElementById(id);
 
   Object.assign(globalThis.ObservatoriApp.prototype, {
     async loadTermometre(hours = 24, force = false) {
-      const termometreContainer = document.getElementById('journalism-termometre-container');
-      const contentContainer = document.getElementById('journalism-content-container');
-      const incidentsContainer = document.getElementById('journalism-incidents-container');
-      const searchBarWrap = document.getElementById('journalism-search-bar-wrap');
+      const termometreContainer = byId('journalism-termometre-container');
+      const contentContainer = byId('journalism-content-container');
+      const incidentsContainer = byId('journalism-incidents-container');
+      const searchBarWrap = byId('journalism-search-bar-wrap');
 
       if (searchBarWrap) searchBarWrap.style.display = 'none';
       this.renderLineFilter();
       if (contentContainer) contentContainer.style.display = 'none';
       if (incidentsContainer) incidentsContainer.style.display = 'none';
-      const monthlyContainer = document.getElementById('journalism-monthly-container');
+      const monthlyContainer = byId('journalism-monthly-container');
       if (monthlyContainer) monthlyContainer.style.display = 'none';
       if (termometreContainer) {
         termometreContainer.style.display = 'block';
@@ -30,6 +30,7 @@
         const cached = this._termometreCache.get(cacheKey);
         if (cached && (Date.now() - cached.timestamp < 45000)) {
           if (termometreContainer) termometreContainer.setAttribute('aria-busy', 'false');
+          this._termometreStatus = null;
           this.termometreData = cached.data;
           this._termometreHours = hours;
           const renderState = this._makeRenderState(cacheKey);
@@ -52,6 +53,7 @@
         const res = await this._termometreReq.json(`/api/analytics/termometre?hours=${hours}`);
         if (reqSeq !== this._termometreSeq) return;
         if (res && res.success === true && res.termometre) {
+          this._termometreStatus = null;
           this._setBoundedCache(this._termometreCache, cacheKey, { data: res.termometre, timestamp: Date.now() });
           this.termometreData = res.termometre;
           this._termometreHours = hours;
@@ -59,16 +61,14 @@
           this._renderedTermometre = this._makeRenderState(cacheKey);
         } else {
           this._renderedTermometre = null;
-          if (termometreContainer) {
-            termometreContainer.innerHTML = `<div class="u-state-box u-state-box-error">${this.esc(this.t('dades.termGenError'))}</div>`;
-          }
+          this._termometreStatus = { key: 'dades.termGenError' };
+          this._renderTermometreErrorState(termometreContainer, this._termometreStatus.key);
         }
       } catch (err) {
         if (err?.name === 'AbortError' || reqSeq !== this._termometreSeq) return;
         this._renderedTermometre = null;
-        if (termometreContainer) {
-          termometreContainer.innerHTML = `<div class="u-state-box u-state-box-error">${this.esc(this.t('dades.termConnError'))}</div>`;
-        }
+        this._termometreStatus = { key: 'dades.termConnError' };
+        this._renderTermometreErrorState(termometreContainer, this._termometreStatus.key);
       } finally {
         if (reqSeq === this._termometreSeq && termometreContainer) {
           termometreContainer.setAttribute('aria-busy', 'false');
@@ -76,9 +76,15 @@
       }
     },
 
+    _renderTermometreErrorState(container, key) {
+      if (!container || !key) return;
+      container.innerHTML = `<div class="u-state-box u-state-box-error">${this.esc(this.t(key))}</div>`;
+    },
+
     renderTermometreScorecard(t) {
-      const container = document.getElementById('journalism-termometre-container');
+      const container = byId('journalism-termometre-container');
       if (!container || !t) return;
+      this._termometreStatus = null;
       this._renderedTermometre = this._makeRenderState(String(this._termometreHours || 24));
 
       // An empty window is NOT a perfect score. The API sends explicit nulls and
@@ -180,7 +186,7 @@
         </div>
       `;
 
-      document.getElementById('btn-termometre-share')?.addEventListener('click', (e) => {
+      byId('btn-termometre-share')?.addEventListener('click', (e) => {
         e.preventDefault();
         const shareText = this.t('dades.termShareText', {
           h: t.timeframeHours || 24,
@@ -202,7 +208,7 @@
         });
       });
 
-      document.getElementById('btn-termometre-download')?.addEventListener('click', (e) => {
+      byId('btn-termometre-download')?.addEventListener('click', (e) => {
         e.preventDefault();
         const svg = `
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420" width="800" height="420" font-family="sans-serif">

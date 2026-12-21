@@ -202,6 +202,7 @@
     'settings.off': "Inactiu",
     'footer.sources': "Fonts de dades",
     'footer.sourcesCount': "Fonts de dades ({n} operadors)",
+    'about.supportMailto': "mailto:suport@arribo.cat?subject=Incid%C3%A8ncia%20Arribo!",
     'timeline.dir1': "Sentit 1",
     'timeline.dir2': "Sentit 2",
     'trainPopup.noDelay': "Sense dada de retard"

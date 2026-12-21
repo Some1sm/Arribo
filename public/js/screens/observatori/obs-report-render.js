@@ -155,7 +155,7 @@
         }).join('');
         const measuredN = kpiSummary ? kpiSummary.measuredOpsCount : 0;
         const estN = Math.max(0, agencies.length - measuredN);
-        const stripHint = estN > 0 ? `${this.t('dades.allKpiMeasuredSub', { n: measuredN })} · ${estN} est./prev. · ${this.t('dades.healthStripHint')}` : this.t('dades.healthStripHint');
+        const stripHint = estN > 0 ? `${this.t('dades.allKpiMeasuredSub', { n: measuredN })} · ${this.t('dades.healthStripEstCount', { n: estN })} · ${this.t('dades.healthStripHint')}` : this.t('dades.healthStripHint');
         return `<section class="dades-health-strip" aria-label="${this.esc(this.t('dades.healthStripTitle'))}"><div class="dades-health-strip-head"><span class="dades-health-strip-title">${this.esc(this.t('dades.healthStripTitle'))}</span><span class="dades-health-strip-hint">${this.esc(stripHint)}</span></div><div class="dades-health-pills">${pills}</div></section>`;
       })();
 

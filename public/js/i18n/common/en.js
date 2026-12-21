@@ -225,6 +225,7 @@
     'settings.off': "Off",
     'footer.about': "About & contact",
     'footer.reportIssue': "Report an issue",
+    'about.supportMailto': "mailto:suport@arribo.cat?subject=Arribo!%20Issue%20Report",
     'footer.sources': "Data sources",
     'footer.sourcesCount': "Data sources ({n} operators)",
     'timeline.dir1': "Direction 1",

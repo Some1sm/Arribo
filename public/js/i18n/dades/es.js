@@ -1,7 +1,4 @@
-/**
- * Arribo! i18n dictionary: ES (dades).
- * Loaded on demand by public/js/i18n/i18n.js.
- */
+/* Arribo! i18n dictionary: ES (dades). Loaded on demand by public/js/i18n/i18n.js. */
 (function (global) {
   'use strict';
   const dict = {
@@ -31,6 +28,7 @@
     'dades.allKpiCancelled': "Trenes cancelados",
     'dades.allKpiCancelledSub': "Rodalies y FGC en este periodo",
     'dades.healthStripTitle': "Puntualidad por operador (24 h)",
+    'dades.healthStripEstCount': "{n} est./prev.",
     'dades.healthStripHint': "Toca un operador para ver su detalle",
     'dades.hourlySelectAria': "Operador del gráfico horario",
     'dades.tierFilterMeasured': "Solo medidos",
@@ -45,6 +43,7 @@
     'dades.tabIncidentsTitle': "Investigador de incidentes de tráfico (0–24 min) y auditoría de telemetría",
     'dades.tabIncidents': "Top Incidentes",
     'dades.tabIncidentsCompact': "Incidentes",
+    'dades.tabIncidentsBadge': "≥5 min",
     'dades.tabMonthlyTitle': "Informe mensual oficial de puntualidad para el Ayuntamiento de Mataró",
     'dades.tabMonthly': "Informe Mensual",
     'dades.tabMonthlyCompact': "Mensual",
@@ -360,7 +359,7 @@
     'dades.peakTrips': "Expediciones",
     'dades.peakBottlenecks': "Cuellos de botella en esta hora:",
     'dades.linesTitle': "Líneas Más Afectadas por Retrasos",
-    'dades.clickToSort': "Haz clic en las cabeceras para ordenar ↕",
+    'dades.clickToSort': "Toca o haz clic en las cabeceras para ordenar ↕",
     'dades.linesEmpty': "Ninguna línea coincide con el filtro o no hay retrasos suficientes.",
     'dades.scrollHint': "Desplaza en horizontal para ver todos los datos",
     'dades.colOnTimePct': "% Puntual",

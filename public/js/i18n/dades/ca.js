@@ -13,6 +13,7 @@
     'dades.allKpiCancelled': "Trens cancel·lats",
     'dades.allKpiCancelledSub': "Rodalies i FGC en aquest període",
     'dades.healthStripTitle': "Puntualitat per operador (24 h)",
+    'dades.healthStripEstCount': "{n} est./prev.",
     'dades.healthStripHint': "Toca un operador per veure el detall",
     'dades.hourlySelectAria': "Operador del gràfic horari",
     'dades.tierFilterMeasured': "Només mesurats",

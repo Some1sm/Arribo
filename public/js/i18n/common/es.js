@@ -225,6 +225,7 @@
     'settings.off': "Inactivo",
     'footer.about': "Acerca y contacto",
     'footer.reportIssue': "Reportar un error",
+    'about.supportMailto': "mailto:suport@arribo.cat?subject=Incidencia%20Arribo!",
     'footer.sources': "Fuentes de datos",
     'footer.sourcesCount': "Fuentes de datos ({n} operadores)",
     'timeline.dir1': "Sentido 1",

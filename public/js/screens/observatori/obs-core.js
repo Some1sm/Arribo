@@ -1,6 +1,4 @@
-/**
- * Arribo! Mataró — Observatori core controller, state, formatting, and URL/toolbar sync.
- */
+/* Arribo! Mataró — Observatori core controller, state, formatting, and URL/toolbar sync. */
 'use strict';
 
 class ObservatoriApp {
@@ -30,9 +28,8 @@ class ObservatoriApp {
     this._termometreCache = new Map();
     this._monthlyCache = new Map();
     this._defaultMonthlyKey = null;
-    this._renderedJournalism = null;
-    this._renderedTermometre = null;
-    this._renderedMonthly = null;
+    this._renderedJournalism = this._renderedTermometre = this._renderedMonthly = null;
+    this._termometreStatus = this._incidentsStatus = this._monthlyStatus = null;
     this._currentIncidentLine = 'all';
     this._currentIncidentHours = 168;
     this._currentIncidentMode = 'top';
@@ -438,16 +435,19 @@ class ObservatoriApp {
         else if (this._journalismStatus.type === 'error') this._setStatusMessage(contentContainer, this.t('dades.reportLoadError', { err: this._journalismStatus.err }), true);
       }
     } else if (this.currentTab === 'termometre') {
-      if (this.termometreData) this.renderTermometreScorecard(this.termometreData);
+      if (this._termometreStatus) this._renderTermometreErrorState?.(document.getElementById('journalism-termometre-container'), this._termometreStatus.key);
+      else if (this.termometreData) this.renderTermometreScorecard(this.termometreData);
     } else if (this.currentTab === 'incidents') {
-      if (this.lastIncidentData) {
+      if (this._incidentsStatus) {
+        const s = this._incidentsStatus;
+        this.renderIncidentErrorState?.(document.getElementById('journalism-incidents-container'), s.lineCode, s.hours, s.viewMode);
+      } else if (this.lastIncidentData) {
         this.renderDelayIncidentsView(this.lastIncidentData, this._currentIncidentLine || 'all', this._currentIncidentHours || 168, this._currentIncidentMode || 'top');
-        if (this._lastIncidentInspect) {
-          this._renderIncidentDrilldown(this._lastIncidentInspect.data, this._lastIncidentInspect.lineCode, this._lastIncidentInspect.stopName, false);
-        }
+        if (this._lastIncidentInspect) this._renderIncidentDrilldown(this._lastIncidentInspect.data, this._lastIncidentInspect.lineCode, this._lastIncidentInspect.stopName, false);
       }
     } else if (this.currentTab === 'monthly') {
-      if (this._monthlyData) this.renderMonthlyReport(this._monthlyData);
+      if (this._monthlyStatus) this.renderMonthlyErrorState?.(document.getElementById('journalism-monthly-container'), this._formatMonthlyErrorMessage?.(this._monthlyStatus), this._monthlyStatus.month);
+      else if (this._monthlyData) this.renderMonthlyReport(this._monthlyData);
     }
   }
 

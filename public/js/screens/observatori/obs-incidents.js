@@ -2,20 +2,20 @@
  * Observatori incidents loader, KPIs, top/investigation/trips views.
  */
 (() => {
-  'use strict';
+  'use strict'; const byId = id => document.getElementById(id);
 
   Object.assign(globalThis.ObservatoriApp.prototype, {
     openDelayIncidentsTab(lineCode = 'all', force = false) {
-      const incidentsContainer = document.getElementById('journalism-incidents-container');
-      const termometreContainer = document.getElementById('journalism-termometre-container');
-      const contentContainer = document.getElementById('journalism-content-container');
-      const searchBarWrap = document.getElementById('journalism-search-bar-wrap');
+      const incidentsContainer = byId('journalism-incidents-container');
+      const termometreContainer = byId('journalism-termometre-container');
+      const contentContainer = byId('journalism-content-container');
+      const searchBarWrap = byId('journalism-search-bar-wrap');
 
       if (searchBarWrap) searchBarWrap.style.display = 'none';
       this.renderLineFilter();
       if (contentContainer) contentContainer.style.display = 'none';
       if (termometreContainer) termometreContainer.style.display = 'none';
-      const monthlyContainer = document.getElementById('journalism-monthly-container');
+      const monthlyContainer = byId('journalism-monthly-container');
       if (monthlyContainer) monthlyContainer.style.display = 'none';
       if (incidentsContainer) incidentsContainer.style.display = 'block';
       this.showGpsGaps(false);
@@ -33,7 +33,7 @@
       this._currentIncidentHours = hours;
       this._currentIncidentMode = viewMode;
 
-      const container = document.getElementById('journalism-incidents-container');
+      const container = byId('journalism-incidents-container');
       if (!container) return;
 
       const seq = (this._incidentSeq = (this._incidentSeq || 0) + 1);
@@ -45,6 +45,7 @@
         const cached = this._incidentCache.get(cacheKey);
         if (cached && (Date.now() - cached.timestamp < 45000)) {
           container.setAttribute('aria-busy', 'false');
+          this._incidentsStatus = null;
           this.lastIncidentData = cached.data;
           this.renderDelayIncidentsView(cached.data, lineCode, hours, viewMode);
           return;
@@ -86,6 +87,7 @@
               this._incidentCache.delete(this._incidentCache.keys().next().value);
             }
           }
+          this._incidentsStatus = null;
           this.lastIncidentData = res;
           this.renderDelayIncidentsView(res, lineCode, hours, viewMode);
         } else {
@@ -141,6 +143,8 @@
     },
 
     renderIncidentErrorState(container, lineCode, hours, viewMode) {
+      this._incidentsStatus = { lineCode, hours, viewMode };
+      if (!container) return;
       container.innerHTML = `
         <div class="inc-error-card">
           <div class="inc-error-icon">⏱️</div>
@@ -154,7 +158,7 @@
           </button>
         </div>
       `;
-      document.getElementById('btn-retry-incidents-tab')?.addEventListener('click', (e) => {
+      byId('btn-retry-incidents-tab')?.addEventListener('click', (e) => {
         e.preventDefault();
         const cacheKey = `${lineCode}:${hours}`;
         this._incidentCache?.delete(cacheKey);
@@ -248,7 +252,7 @@
     },
 
     renderDelayIncidentsView(data, selectedLine = 'all', selectedHours = 168, activeTab = 'top') {
-      const container = document.getElementById('journalism-incidents-container');
+      const container = byId('journalism-incidents-container');
       if (!container || !data) return;
       this.lastIncidentData = data;
 
@@ -667,7 +671,7 @@
         this.openDelayIncidentsView(this._currentIncidentLine || 'all', this._currentIncidentHours || 168, activeTab);
         return;
       }
-      const panel = document.getElementById('incident-tab-panel');
+      const panel = byId('incident-tab-panel');
       if (!panel) {
         this.renderDelayIncidentsView(this.lastIncidentData, this._currentIncidentLine || 'all', this._currentIncidentHours || 168, activeTab);
         return;
@@ -676,7 +680,7 @@
       this._lastIncidentInspect = null;
       this._inspectTriggerEl = null;
 
-      const container = document.getElementById('journalism-incidents-container');
+      const container = byId('journalism-incidents-container');
       const containerTabs = container && typeof container.querySelectorAll === 'function'
         ? container.querySelectorAll('.incident-view-mode-tab')
         : [];
