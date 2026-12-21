@@ -462,6 +462,7 @@
       } else {
         this.showLandingView();
         this.renderLandingLines();
+        this.consumePendingHashAction?.();
       }
     };
 

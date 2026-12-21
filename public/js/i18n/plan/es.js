@@ -6,14 +6,7 @@
   'use strict';
   const dict = {
     'plan.pageTitle': "Planificador de rutas en Cataluña | Arribo!",
-    'plan.brandTitle': "Arribo! - Volver al mapa en tiempo real",
     'plan.headerPill': "Rutas",
-    'plan.navMapTitle': "Volver al mapa en tiempo real",
-    'plan.navMap': "Mapa general",
-    'plan.navDadesTitle': "Ver análisis de retrasos históricos, puntualidad y datos",
-    'plan.navDades': "Datos",
-    'plan.themeTitle': "Cambiar tema claro / oscuro",
-    'plan.themeAria': "Cambiar tema claro u oscuro",
     'plan.sheetBarTitle': "Arrastra o pulsa para cambiar el tamaño",
     'plan.sheetMapTitle': "Ver mapa ampliado",
     'plan.sheetMap': "Mapa",

@@ -913,7 +913,25 @@ async function testUrlRoutingAndLineNotFoundModal() {
   assert.equal(app._calls.showLandingView, 2);
   assert.equal(app._calls.renderLandingLines, 2);
 
-  console.log('  ✓ parseUrlHash, showLineNotFoundModal (Escape & replaceState), & handleRouteNav (hashchange/popstate)');
+  // #alerts and #favorites deep-link hashes resolve to landing view + pendingHashAction
+  const openedDisruptions = [];
+  let openedFavorites = 0;
+  app.openDisruptionsModal = (q) => { openedDisruptions.push(q); };
+  app.openFavoritesView = () => { openedFavorites++; };
+
+  h.sandbox.location.hash = '#alerts';
+  h.sandbox.dispatchEvent('hashchange');
+  assert.equal(app.activeLineId, null);
+  assert.equal(app.pendingHashAction, null);
+  assert.deepEqual(openedDisruptions, ['']);
+
+  h.sandbox.location.hash = '#favorites';
+  h.sandbox.dispatchEvent('hashchange');
+  assert.equal(app.activeLineId, null);
+  assert.equal(app.pendingHashAction, null);
+  assert.equal(openedFavorites, 1);
+
+  console.log('  ✓ parseUrlHash, showLineNotFoundModal (Escape & replaceState), & handleRouteNav (hashchange/popstate/#alerts/#favorites)');
 }
 
 // ============================================================================

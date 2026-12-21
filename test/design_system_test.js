@@ -455,4 +455,112 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
   ok(`--target-size-min (${consts['--target-size-min']} desktop / ${mobileTargetVal[1].trim()} mobile) enforced on ${sharedControls.length} shared controls and ${mobileControls.length} mobile controls`);
 }
 
+// 6. Static HTML chrome parity across all five shells.
+{
+  const EXPECTED_HEADER_HREFS = ['/', '/plan', '/dades'];
+  const EXPECTED_FOOTER_HREFS = [
+    '/',
+    '/plan',
+    '/dades',
+    '/fonts',
+    '/sobre',
+    'mailto:suport@arribo.cat?subject=Incid%C3%A8ncia%20Arribo!'
+  ];
+  const SHELL_ROUTES = {
+    'public/index.html': { headerCurrent: '/', footerCurrent: '/', expectBadge: false, expectDeepLinks: false },
+    'public/plan.html': { headerCurrent: '/plan', footerCurrent: '/plan', expectBadge: true, expectDeepLinks: true },
+    'public/dades.html': { headerCurrent: '/dades', footerCurrent: '/dades', expectBadge: true, expectDeepLinks: true },
+    'public/fonts.html': { headerCurrent: null, footerCurrent: '/fonts', expectBadge: true, expectDeepLinks: true },
+    'public/sobre.html': { headerCurrent: null, footerCurrent: '/sobre', expectBadge: true, expectDeepLinks: true }
+  };
+  const CANONICAL_DADES_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>';
+
+  const extractLinks = (fragment) => {
+    const out = [];
+    for (const m of fragment.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+      const attrs = m[1];
+      const inner = m[2];
+      const href = /\bhref="([^"]+)"/i.exec(attrs)?.[1] || '';
+      const ariaCurrent = /\baria-current="([^"]+)"/i.exec(attrs)?.[1] || null;
+      const svg = /<svg\b[\s\S]*?<\/svg>/i.exec(inner)?.[0]?.replace(/\s+/g, ' ').trim() || null;
+      out.push({ href, ariaCurrent, svg });
+    }
+    return out;
+  };
+
+  assert.equal(fl.HTML_PAGE_FILES.length, 5, 'expected 5 HTML shells in fl.HTML_PAGE_FILES');
+  const seenNavSvgs = new Map();
+
+  for (const rel of fl.HTML_PAGE_FILES) {
+    const cfg = SHELL_ROUTES[rel];
+    assert.ok(cfg, `missing SHELL_ROUTES config for ${rel}`);
+    const html = read(rel);
+
+    // Header <nav class="header-nav">
+    const navMatch = /<nav\b[^>]*class="[^"]*\bheader-nav\b[^"]*"[^>]*>([\s\S]*?)<\/nav>/i.exec(html);
+    assert.ok(navMatch, `${rel} must render <nav class="header-nav">`);
+    const navLinks = extractLinks(navMatch[1]);
+    assert.deepEqual(
+      navLinks.map(l => l.href),
+      EXPECTED_HEADER_HREFS,
+      `${rel} <nav class="header-nav"> must render ${EXPECTED_HEADER_HREFS.join(', ')} in fixed order`
+    );
+
+    const activeNavLinks = navLinks.filter(l => l.ariaCurrent === 'page');
+    if (cfg.headerCurrent) {
+      assert.deepEqual(
+        activeNavLinks.map(l => l.href),
+        [cfg.headerCurrent],
+        `${rel} <nav class="header-nav"> must set aria-current="page" only on ${cfg.headerCurrent}`
+      );
+    } else {
+      assert.deepEqual(activeNavLinks, [], `${rel} <nav class="header-nav"> must not set aria-current="page" on primary links`);
+    }
+
+    for (const link of navLinks) {
+      assert.ok(link.svg, `${rel} nav link ${link.href} must include an inline SVG icon`);
+      if (link.href === '/dades') {
+        assert.equal(link.svg, CANONICAL_DADES_SVG, `${rel} /dades nav link must use the canonical 3-bar chart SVG`);
+      }
+      if (!seenNavSvgs.has(link.href)) {
+        seenNavSvgs.set(link.href, link.svg);
+      } else {
+        assert.equal(link.svg, seenNavSvgs.get(link.href), `${rel} nav icon for ${link.href} diverged from canonical SVG`);
+      }
+    }
+
+    // .brand-badge-pill presence on all non-home shells
+    const headerMatch = /<header\b[^>]*>([\s\S]*?)<\/header>/i.exec(html);
+    assert.ok(headerMatch, `${rel} must render <header>`);
+    const hasBadge = /class="[^"]*\bbrand-badge-pill\b[^"]*"/.test(headerMatch[1]);
+    if (cfg.expectBadge) {
+      assert.ok(hasBadge, `${rel} header must render .brand-badge-pill`);
+    }
+
+    // Lightweight /#favorites and /#alerts deep-links on non-home shells
+    if (cfg.expectDeepLinks) {
+      const headerLinks = extractLinks(headerMatch[1]).map(l => l.href);
+      assert.ok(headerLinks.includes('/#favorites'), `${rel} header must include /#favorites deep-link`);
+      assert.ok(headerLinks.includes('/#alerts'), `${rel} header must include /#alerts deep-link`);
+    }
+
+    // Footer <footer class="app-footer">
+    const footerMatch = /<footer\b[^>]*class="[^"]*\bapp-footer\b[^"]*"[^>]*>([\s\S]*?)<\/footer>/i.exec(html);
+    assert.ok(footerMatch, `${rel} must render <footer class="app-footer">`);
+    const footerLinks = extractLinks(footerMatch[1]);
+    assert.deepEqual(
+      footerLinks.map(l => l.href),
+      EXPECTED_FOOTER_HREFS,
+      `${rel} <footer class="app-footer"> must render all 6 canonical links in fixed order`
+    );
+    const activeFooterLinks = footerLinks.filter(l => l.ariaCurrent === 'page');
+    assert.deepEqual(
+      activeFooterLinks.map(l => l.href),
+      [cfg.footerCurrent],
+      `${rel} <footer class="app-footer"> must set aria-current="page" only on ${cfg.footerCurrent}`
+    );
+  }
+  ok(`static HTML chrome parity holds across all ${fl.HTML_PAGE_FILES.length} shells (3-link nav, aria-current, canonical /dades SVG, .brand-badge-pill, deep-links, 6-link footer)`);
+}
+
 console.log('🎉 ALL DESIGN SYSTEM ASSERTIONS PASSED!');

@@ -6,14 +6,7 @@
   'use strict';
   const dict = {
     'plan.pageTitle': "Catalonia Journey Planner | Arribo!",
-    'plan.brandTitle': "Arribo! - Back to live map",
     'plan.headerPill': "Routes",
-    'plan.navMapTitle': "Back to live map",
-    'plan.navMap': "Network map",
-    'plan.navDadesTitle': "View historical delay analysis, punctuality and data",
-    'plan.navDades': "Data",
-    'plan.themeTitle': "Switch light / dark theme",
-    'plan.themeAria': "Switch light or dark theme",
     'plan.sheetBarTitle': "Drag or tap to resize",
     'plan.sheetMapTitle': "Expand map view",
     'plan.sheetMap': "Map",

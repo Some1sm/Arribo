@@ -430,6 +430,31 @@
     }
 
     await Promise.all(tasks);
+  },
+
+  openFavoritesView() {
+    if (this.activeLineId) {
+      this.navigateToLanding();
+    }
+    const favLinesSection = document.getElementById('landing-favorite-lines-section');
+    const favSection = document.getElementById('landing-favorites-section');
+    if (favLinesSection && this.favoriteLines?.length > 0) {
+      favLinesSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else if (favSection && this.favoriteStops?.length > 0) {
+      favSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else {
+      this.openZonePicker();
+    }
+  },
+
+  consumePendingHashAction() {
+    const action = this.pendingHashAction;
+    this.pendingHashAction = null;
+    if (action === 'alerts') {
+      this.openDisruptionsModal('');
+    } else if (action === 'favorites') {
+      this.openFavoritesView();
+    }
   }
   });
 })();

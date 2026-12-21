@@ -178,7 +178,7 @@ console.log('🧪 Testing phone-width layout rules...');
   for (const page of ['public/fonts.html', 'public/sobre.html']) {
     const html = fl.read(page);
     const navLinks = [...html.matchAll(/<a\b[^>]*class="[^"]*\bbtn-header-nav\b[^"]*"[^>]*>/g)];
-    assert.equal(navLinks.length, 3, `${page} has 3 .btn-header-nav links`);
+    assert.equal(navLinks.length, 5, `${page} has 5 .btn-header-nav links`);
     for (const m of navLinks) {
       assert.ok(/\bu-link-plain\b/.test(m[0]), `${page} header nav link includes u-link-plain: ${m[0]}`);
     }

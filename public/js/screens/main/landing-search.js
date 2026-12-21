@@ -252,18 +252,7 @@
 
     document.getElementById('btn-header-favorites')?.addEventListener('click', (e) => {
       e.preventDefault();
-      if (this.activeLineId) {
-        this.navigateToLanding();
-      }
-      const favLinesSection = document.getElementById('landing-favorite-lines-section');
-      const favSection = document.getElementById('landing-favorites-section');
-      if (favLinesSection && this.favoriteLines?.length > 0) {
-        favLinesSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      } else if (favSection && this.favoriteStops.length > 0) {
-        favSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      } else {
-        this.openZonePicker();
-      }
+      this.openFavoritesView();
     });
 
     document.getElementById('btn-active-line-fav')?.addEventListener('click', (e) => {

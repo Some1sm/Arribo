@@ -328,6 +328,7 @@ constructor() {
       } else {
         this.showLandingView();
         this.renderLandingLines();
+        this.consumePendingHashAction?.();
       }
 
       // 5. Start Polling
@@ -362,13 +363,12 @@ constructor() {
     if (stopParam) this.pendingFocusStopId = String(stopParam).trim();
     if (dirParam) this.pendingDirection = String(dirParam).trim();
     if (qParam) this.pendingSearchQuery = String(qParam).trim();
-
-    if (!rawHash && lineParam) {
-      rawHash = String(lineParam).trim();
-    }
+    if (!rawHash && lineParam) rawHash = String(lineParam).trim();
 
     const hash = rawHash.toLowerCase().trim();
-    if (!hash || ['home', 'inici', 'lines', 'linies', 'totes', 'index'].includes(hash)) {
+    this.pendingHashAction = ['alerts', 'avisos', 'incidents'].includes(hash) ? 'alerts'
+      : (['favorites', 'preferides', 'favoritas'].includes(hash) ? 'favorites' : null);
+    if (!hash || this.pendingHashAction || ['home', 'inici', 'lines', 'linies', 'totes', 'index'].includes(hash)) {
       this.activeLineId = null;
       return;
     }
