@@ -338,4 +338,78 @@ func TestDataSourcesContract(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("BusGapsPersistenceDisclosure", func(t *testing.T) {
+		wantDays := fmt.Sprintf("%d-day", int(busGapRetention/(24*time.Hour)))
+		wantSave := formatDurationDoc(busGapSaveEvery)
+
+		var busGapIDs []string
+		for id := range byAgency {
+			if isBusGapStoreAgency(id) {
+				busGapIDs = append(busGapIDs, id)
+			}
+		}
+		sort.Strings(busGapIDs)
+		if len(busGapIDs) == 0 {
+			t.Fatal("expected at least one isBusGapStoreAgency entry in docs/DATA_SOURCES.md")
+		}
+
+		for _, id := range busGapIDs {
+			row := byAgency[id]
+			for _, token := range []string{"noHistory", "bus_gaps.json", wantDays, wantSave} {
+				if !strings.Contains(row.PacingCache, token) {
+					t.Errorf("docs/DATA_SOURCES.md:%d (%s): Pacing/Cache %q missing %q", row.LineNo, id, row.PacingCache, token)
+				}
+			}
+		}
+
+		var retentionNote string
+		for _, line := range strings.Split(docText, "\n") {
+			if strings.Contains(line, "Retention note") {
+				retentionNote = line
+				break
+			}
+		}
+		if retentionNote == "" {
+			t.Fatal("docs/DATA_SOURCES.md: missing Retention note line")
+		}
+		for _, token := range append([]string{"bus_gaps.json", wantDays, wantSave}, busGapIDs...) {
+			if !strings.Contains(retentionNote, token) {
+				t.Errorf("docs/DATA_SOURCES.md: Retention note %q missing %q", retentionNote, token)
+			}
+		}
+	})
+
+	t.Run("SecondaryMetadataAndNoStalePrecedence", func(t *testing.T) {
+		movRow := byAgency[movAgencyID]
+		if !strings.Contains(movRow.PacingCache, "noHistory") {
+			t.Errorf("docs/DATA_SOURCES.md:%d (moventis): Pacing/Cache %q missing %q", movRow.LineNo, movRow.PacingCache, "noHistory")
+		}
+		for _, mod := range []string{"`app/moventisalerts.go`", "`app/moventisgencat.go`"} {
+			if !strings.Contains(movRow.Code, mod) {
+				t.Errorf("docs/DATA_SOURCES.md:%d (moventis): Code %q missing %q", movRow.LineNo, movRow.Code, mod)
+			}
+		}
+
+		ambRow := byAgency[ambAgencyID]
+		if strings.Contains(ambRow.StaticSource, "AMB Sud") {
+			t.Errorf("docs/DATA_SOURCES.md:%d (amb): Static/Schedule Source %q must not contain stale %q precedence claim", ambRow.LineNo, ambRow.StaticSource, "AMB Sud")
+		}
+
+		optionalFlags := map[string][]string{
+			mataroAgency.ID:   {"ARRIBO_SPECIAL_LINES", "MATARO_SIRI_ACCOUNT_ID", "MATARO_SIRI_ACCOUNT_KEY"},
+			sagalesAgencyID:   {"ARRIBO_SAGALES_LINES"},
+			movAgencyID:       {"ARRIBO_MOVENTIS_LINES"},
+			movLleidaAgencyID: {"optional `ARRIBO_MOVENTIS_VALLES=1`"},
+			gencatBusAgencyID: {"ARRIBO_AMB_VEHICLES", "AMB_API_KEY"},
+		}
+		for agencyID, tokens := range optionalFlags {
+			row := byAgency[agencyID]
+			for _, token := range tokens {
+				if !strings.Contains(row.Flags, token) {
+					t.Errorf("docs/DATA_SOURCES.md:%d (%s): Flag(s) %q missing %q", row.LineNo, agencyID, row.Flags, token)
+				}
+			}
+		}
+	})
 }
