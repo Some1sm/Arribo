@@ -13,8 +13,10 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 func TestCombineRailLegs(t *testing.T) {
@@ -4343,4 +4345,168 @@ func TestRailLegsQueryBusDedupSuppressionAndWebPolledFallback(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestRailLegsQueryStringInterningAndScope(t *testing.T) {
+	tt := buildMultiStopRailTimetable(t, 5, 10, 5)
+	ctx := context.Background()
+	from := time.Date(2026, 5, 12, 8, 0, 0, 0, madrid).Unix()
+	to := time.Date(2026, 5, 12, 18, 0, 0, 0, madrid).Unix()
+	ids := []string{"S0", "S1", "S2"}
+
+	legs1, err := tt.railLegsQueryWithPlatforms(ctx, "renfe", ids, true, from, to)
+	if err != nil {
+		t.Fatalf("railLegsQueryWithPlatforms(1): %v", err)
+	}
+	if len(legs1) < 20 {
+		t.Fatalf("expected >= 20 legs, got %d", len(legs1))
+	}
+
+	// Verify all repeated strings within one query share identical backing pointers.
+	seenPtr := map[string]*byte{}
+	checkInterned := func(field, val string) {
+		if val == "" {
+			return
+		}
+		ptr := unsafe.StringData(val)
+		if prev, ok := seenPtr[val]; ok {
+			if prev != ptr {
+				t.Fatalf("%s=%q was not interned within query (different backing pointers %p != %p)", field, val, prev, ptr)
+			}
+		} else {
+			seenPtr[val] = ptr
+		}
+	}
+	for _, l := range legs1 {
+		if !strings.HasPrefix(l.BoardKey, "renfe:") || !strings.HasPrefix(l.AlightKey, "renfe:") {
+			t.Fatalf("unexpected key prefix: BoardKey=%q AlightKey=%q", l.BoardKey, l.AlightKey)
+		}
+		checkInterned("Trip", l.Trip)
+		checkInterned("Line", l.Line)
+		checkInterned("Headsign", l.Headsign)
+		checkInterned("BoardStop", l.BoardStop)
+		checkInterned("BoardName", l.BoardName)
+		checkInterned("BoardKey", l.BoardKey)
+		checkInterned("AlightStop", l.AlightStop)
+		checkInterned("AlightName", l.AlightName)
+		checkInterned("AlightKey", l.AlightKey)
+	}
+
+	// Verify a second call produces identical logical values using its own query-scoped map
+	// (i.e. agency-prefixed keys are allocated freshly per query, not retained globally).
+	legs2, err := tt.railLegsQueryWithPlatforms(ctx, "renfe", ids, true, from, to)
+	if err != nil {
+		t.Fatalf("railLegsQueryWithPlatforms(2): %v", err)
+	}
+	if !reflect.DeepEqual(legs1, legs2) {
+		t.Fatalf("second query returned different legs: len %d vs %d", len(legs1), len(legs2))
+	}
+	if unsafe.StringData(legs1[0].BoardKey) == unsafe.StringData(legs2[0].BoardKey) {
+		t.Fatalf("expected query-scoped interning for BoardKey, but two separate calls shared backing pointer %p", unsafe.StringData(legs1[0].BoardKey))
+	}
+}
+
+func TestMergeRailLegSlices(t *testing.T) {
+	t.Run("empty returns nil", func(t *testing.T) {
+		byIdx := make([][]railLeg, 3)
+		if got := mergeRailLegSlices(byIdx); got != nil {
+			t.Fatalf("expected nil, got %v", got)
+		}
+	})
+
+	t.Run("single non-empty agency transfers ownership without copying and clears slot", func(t *testing.T) {
+		orig := []railLeg{{Trip: "t1"}, {Trip: "t2"}}
+		origPtr := &orig[0]
+		byIdx := [][]railLeg{nil, orig, {}}
+		got := mergeRailLegSlices(byIdx)
+		if len(got) != 2 || &got[0] != origPtr {
+			t.Fatalf("expected zero-copy ownership transfer of single agency slice")
+		}
+		for i, s := range byIdx {
+			if s != nil {
+				t.Fatalf("expected byIdx[%d] to be cleared, got len=%d", i, len(s))
+			}
+		}
+	})
+
+	t.Run("multiple agencies pre-size exactly and clear all slots", func(t *testing.T) {
+		byIdx := [][]railLeg{
+			{{Trip: "a1"}, {Trip: "a2"}},
+			nil,
+			{{Trip: "b1"}},
+			{{Trip: "c1"}, {Trip: "c2"}, {Trip: "c3"}},
+		}
+		got := mergeRailLegSlices(byIdx)
+		if len(got) != 6 || cap(got) != 6 {
+			t.Fatalf("expected len=6 cap=6, got len=%d cap=%d", len(got), cap(got))
+		}
+		wantTrips := []string{"a1", "a2", "b1", "c1", "c2", "c3"}
+		for i, want := range wantTrips {
+			if got[i].Trip != want {
+				t.Fatalf("got[%d].Trip = %q, want %q", i, got[i].Trip, want)
+			}
+		}
+		for i, s := range byIdx {
+			if s != nil {
+				t.Fatalf("expected byIdx[%d] to be cleared after merge, got len=%d", i, len(s))
+			}
+		}
+	})
+}
+
+func TestAppendRailLegGrowth(t *testing.T) {
+	var dst []railLeg
+	const n = 20050
+	for i := 0; i < n; i++ {
+		dst = appendRailLeg(dst, railLeg{Dir: i})
+		if i == 0 && cap(dst) != 64 {
+			t.Fatalf("expected initial cap 64 on first append, got %d", cap(dst))
+		}
+		if i == 16384 && cap(dst) != 20000 {
+			t.Fatalf("expected cap 20000 after 16384, got %d", cap(dst))
+		}
+	}
+	if len(dst) != n {
+		t.Fatalf("len=%d, want %d", len(dst), n)
+	}
+	for i := 0; i < n; i++ {
+		if dst[i].Dir != i {
+			t.Fatalf("dst[%d].Dir=%d, want %d", i, dst[i].Dir, i)
+		}
+	}
+}
+
+func TestRailLegsQueryConcurrentSafety(t *testing.T) {
+	tt := buildMultiStopRailTimetable(t, 5, 10, 5)
+	ctx := context.Background()
+	from := time.Date(2026, 5, 12, 8, 0, 0, 0, madrid).Unix()
+	to := time.Date(2026, 5, 12, 18, 0, 0, 0, madrid).Unix()
+	ids := []string{"S0", "S1", "S2"}
+
+	want, err := tt.railLegsQueryWithPlatforms(ctx, "renfe", ids, true, from, to)
+	if err != nil {
+		t.Fatalf("baseline query: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, railPlanMaxConcurrency)
+	for g := 0; g < railPlanMaxConcurrency; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got, err := tt.railLegsQueryWithPlatforms(ctx, "renfe", ids, true, from, to)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if !reflect.DeepEqual(got, want) {
+				errs <- fmt.Errorf("concurrent legs mismatch: got %d, want %d", len(got), len(want))
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
 }

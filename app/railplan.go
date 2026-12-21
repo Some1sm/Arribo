@@ -908,28 +908,34 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 		    UNION SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 1
 		    EXCEPT SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 2`
 	}
-	queryDay := func(day time.Time, activeCTE string, activeArgs []any) ([]railLeg, error) {
+	interner := newRailStringInterner(agency)
+	queryDay := func(dst *[]railLeg, day time.Time, activeCTE string, activeArgs []any) error {
 		date := day.Format("20060102")
 		ref, err := gtfsServiceDayRef(date)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		lo, hi := from-ref.Unix(), to-ref.Unix()
+		refUnix := ref.Unix()
+		lo, hi := from-refUnix, to-refUnix
 		q, args := buildRailLegsSQL(activeCTE, activeArgs, ids, leaving, lo, hi)
 		railLegsSQLQueryCount.Add(1)
 		rows, err := t.db.QueryContext(ctx, q, args...)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		var out []railLeg
+		var l railLeg
+		var bsec, asec sql.NullInt64
+		scanDst := []any{
+			&l.Trip, &l.Line, &l.Headsign, &l.Dir,
+			&l.BoardStop, &l.BoardName, &l.BoardKey, &l.BoardLat, &l.BoardLon, &bsec,
+			&l.AlightStop, &l.AlightName, &l.AlightKey, &l.AlightLat, &l.AlightLon, &asec, &l.Stops,
+		}
 		for rows.Next() {
-			var l railLeg
-			var bsec, asec sql.NullInt64
-			if err := rows.Scan(&l.Trip, &l.Line, &l.Headsign, &l.Dir,
-				&l.BoardStop, &l.BoardName, &l.BoardKey, &l.BoardLat, &l.BoardLon, &bsec,
-				&l.AlightStop, &l.AlightName, &l.AlightKey, &l.AlightLat, &l.AlightLon, &asec, &l.Stops); err != nil {
+			l = railLeg{}
+			bsec, asec = sql.NullInt64{}, sql.NullInt64{}
+			if err := rows.Scan(scanDst...); err != nil {
 				rows.Close()
-				return nil, err
+				return err
 			}
 			if !bsec.Valid || !asec.Valid {
 				continue
@@ -951,16 +957,18 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 				}
 			}
 			l.Agency = agency
-			l.BoardKey, l.AlightKey = agency+":"+l.BoardKey, agency+":"+l.AlightKey
-			l.Board, l.Alight = ref.Unix()+bsec.Int64, ref.Unix()+asec.Int64
-			out = append(out, l)
+			l.Trip = interner.intern(l.Trip)
+			l.Line = interner.intern(l.Line)
+			l.Headsign = interner.intern(l.Headsign)
+			l.BoardStop, l.BoardName = interner.intern(l.BoardStop), interner.intern(l.BoardName)
+			l.AlightStop, l.AlightName = interner.intern(l.AlightStop), interner.intern(l.AlightName)
+			l.BoardKey, l.AlightKey = interner.internKey(l.BoardKey), interner.internKey(l.AlightKey)
+			l.Board, l.Alight = refUnix+bsec.Int64, refUnix+asec.Int64
+			*dst = appendRailLeg(*dst, l)
 		}
 		err = rows.Err()
 		rows.Close()
-		if err != nil {
-			return nil, err
-		}
-		return out, nil
+		return err
 	}
 
 	// Pass 1: strict active calendar + calendar_dates on each queried service day.
@@ -969,11 +977,9 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 		day := serviceDay(back)
 		date := day.Format("20060102")
 		col := gtfsWeekdayColumn[day.Weekday()]
-		dayLegs, err := queryDay(day, standardActiveCTE(col), []any{date, date, date, date})
-		if err != nil {
+		if err := queryDay(&out, day, standardActiveCTE(col), []any{date, date, date, date}); err != nil {
 			return nil, err
 		}
-		out = append(out, dayLegs...)
 	}
 	if len(out) > 0 {
 		return out, nil
@@ -994,12 +1000,10 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 				continue
 			}
 			col := gtfsWeekdayColumn[day.Weekday()]
-			dayLegs, err := queryDay(day, `SELECT service_id FROM calendar WHERE `+col+` = 1`, nil)
-			if err != nil {
+			if err := queryDay(&fb, day, `SELECT service_id FROM calendar WHERE `+col+` = 1`, nil); err != nil {
 				ferr = err
 				break
 			}
-			fb = append(fb, dayLegs...)
 		}
 		if ferr != nil {
 			log.Printf("[RailPlan] fallback pass failed for %s: %v", agency, ferr)
@@ -1039,16 +1043,17 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 		col := gtfsWeekdayColumn[day.Weekday()]
 		cte := standardActiveCTE(col)
 		for _, repDate := range candidates {
-			dayLegs, err := queryDay(day, cte, []any{repDate, repDate, repDate, repDate})
-			if err != nil {
+			before := len(fb3)
+			if err := queryDay(&fb3, day, cte, []any{repDate, repDate, repDate, repDate}); err != nil {
+				clear(fb3[before:])
+				fb3 = fb3[:before]
 				log.Printf("[RailPlan] calendar_dates fallback pass failed for %s (%s): %v", agency, repDate, err)
 				if ctx.Err() != nil {
 					break
 				}
 				continue
 			}
-			if len(dayLegs) > 0 {
-				fb3 = append(fb3, dayLegs...)
+			if len(fb3) > before {
 				break
 			}
 		}
@@ -1566,12 +1571,8 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 			if queryErr != nil {
 				return
 			}
-			for _, ls := range firstByIdx {
-				first = append(first, ls...)
-			}
-			for _, ls := range secondByIdx {
-				second = append(second, ls...)
-			}
+			first = mergeRailLegSlices(firstByIdx)
+			second = mergeRailLegSlices(secondByIdx)
 			if needOriginExp {
 				groupsMap := make(map[string]map[string][]string, len(originAgencies))
 				originPlatforms = make(map[string][]string, len(originAgencies))
@@ -1684,9 +1685,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 						if midErr != nil {
 							return
 						}
-						for _, ls := range midByIdx {
-							middle = append(middle, ls...)
-						}
+						middle = mergeRailLegSlices(midByIdx)
 					}
 					if k.w != nil {
 						k.w.await(runMid)
