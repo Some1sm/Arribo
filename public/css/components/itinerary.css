@@ -10,6 +10,17 @@
   pointer-events: none;
 }
 
+.custom-itinerary-marker:focus-visible,
+.custom-itinerary-pin:focus-visible {
+  outline: none;
+}
+
+.custom-itinerary-marker:focus-visible .itinerary-node-badge,
+.custom-itinerary-pin:focus-visible .itinerary-walk-pin {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
 .itinerary-node-badge {
   display: inline-flex;
   align-items: center;

@@ -491,4 +491,75 @@ console.log('🧪 Testing PlannerPageApp.toggleSearchForm focus relocation...');
   ok('desktop resize listener relocates focus from hidden summary and preserves outside focus');
 }
 
+// 9. Mobile sheet-peek hides & marks .plan-results-wrapper inert, rescues focus, and restores on expand or desktop resize
+{
+  const env = createPlannerMockEnv({ innerWidth: 390 });
+  const { sandbox, document, makeNode, nodes } = env;
+
+  const btnSheetMap = makeNode('button', { id: 'btn-sheet-map' });
+  const resultsWrapper = makeNode('div', { id: 'plan-results-wrapper' });
+  resultsWrapper.classList.add('plan-results-wrapper');
+  const attrs = new Map();
+  resultsWrapper.setAttribute = (k, v) => attrs.set(k, String(v));
+  resultsWrapper.getAttribute = (k) => (attrs.has(k) ? attrs.get(k) : null);
+  resultsWrapper.removeAttribute = (k) => attrs.delete(k);
+  const routeCardBtn = makeNode('button', { id: 'route-card-1' });
+  resultsWrapper.appendChild(routeCardBtn);
+  nodes.sidebar.appendChild(btnSheetMap);
+  nodes.sidebar.appendChild(resultsWrapper);
+  const origQuerySelector = document.querySelector.bind(document);
+  document.querySelector = (sel) => (sel === '.plan-results-wrapper' ? resultsWrapper : origQuerySelector(sel));
+
+  const app = Object.create(sandbox.PlannerPageApp.prototype);
+  app.currentItineraries = [{ durationSec: 600 }];
+  app.currentSheetState = 'split';
+  app.mapController = null;
+  app.initTheme = () => {};
+  app.initMap = () => {};
+  app.bindEvents = () => {};
+  app.checkUrlParams = () => {};
+  app.handleVisibilityChange = () => {};
+  sandbox.JourneyControls = function JourneyControls() {};
+  app.init();
+
+  // Focus inside route results, then collapse sheet to peek
+  routeCardBtn.focus();
+  assert.equal(document.activeElement, routeCardBtn);
+
+  app.setSheetState('peek');
+  assert.equal(resultsWrapper.hidden, true, 'sheet-peek hides .plan-results-wrapper on mobile');
+  assert.equal(resultsWrapper.inert, true, 'sheet-peek marks .plan-results-wrapper inert on mobile');
+  assert.equal(resultsWrapper.getAttribute('aria-hidden'), 'true', 'sheet-peek sets aria-hidden="true" on .plan-results-wrapper');
+  assert.equal(document.activeElement, btnSheetMap, 'focus inside collapsed results is rescued to #btn-sheet-map');
+
+  // Expand to split restores access
+  app.setSheetState('split');
+  assert.equal(resultsWrapper.hidden, false, 'sheet-split restores .plan-results-wrapper hidden=false');
+  assert.equal(resultsWrapper.inert, false, 'sheet-split restores .plan-results-wrapper inert=false');
+  assert.equal(resultsWrapper.getAttribute('aria-hidden'), null, 'sheet-split removes aria-hidden');
+
+  // Collapse again, then resize above 768px restores access
+  app.setSheetState('peek');
+  assert.equal(resultsWrapper.inert, true);
+  sandbox.innerWidth = 1024;
+  sandbox.dispatchWindowEvent('resize');
+  assert.equal(resultsWrapper.hidden, false, 'desktop resize restores .plan-results-wrapper hidden=false');
+  assert.equal(resultsWrapper.inert, false, 'desktop resize restores .plan-results-wrapper inert=false');
+  assert.equal(resultsWrapper.getAttribute('aria-hidden'), null, 'desktop resize removes aria-hidden');
+
+  // Clean up sheet resize timer
+  if (app._sheetResizeTimer) clearTimeout(app._sheetResizeTimer);
+  ok('mobile sheet-peek removes collapsed route results from Tab order/AT, rescues focus, and restores on expand or desktop resize');
+}
+
+// 10. Mobile planner autocomplete stacking isolation: .plan-map-view creates z-index: 1 isolated stacking context
+{
+  const layoutCss = fl.read('public/css/plan/layout.css');
+  const mapViewRule = /\.plan-map-view\s*\{([^}]*)\}/.exec(layoutCss);
+  assert.ok(mapViewRule, 'public/css/plan/layout.css must define .plan-map-view');
+  assert.match(mapViewRule[1], /z-index:\s*1\s*;/, '.plan-map-view must set z-index: 1 below .plan-sidebar (500)');
+  assert.match(mapViewRule[1], /isolation:\s*isolate\s*;/, '.plan-map-view must isolate its stacking context');
+  ok('.plan-map-view isolates map overlays below .plan-sidebar autocomplete dropdowns');
+}
+
 console.log('✅ All PlannerPageApp.toggleSearchForm focus tests passed!');

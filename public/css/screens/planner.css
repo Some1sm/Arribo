@@ -80,6 +80,7 @@
 .planner-input {
   flex: 1;
   min-width: 0;
+  min-height: var(--target-size-min);
   height: 100%;
   background: transparent;
   border: none;

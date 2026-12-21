@@ -125,6 +125,7 @@ class PlannerPageApp {
     window.TransitPwa?.init();
     document.addEventListener('arribo:lang', () => this.onLangChange());
     this.checkUrlParams();
+    this._syncResultsSheetAccessibility(this.currentSheetState);
 
     // Suspend polling when tab is hidden, resume with cooldown when visible
     document.addEventListener('visibilitychange', () => this.handleVisibilityChange());
@@ -141,6 +142,7 @@ class PlannerPageApp {
         }
         if (summary) summary.style.display = 'none';
       }
+      this._syncResultsSheetAccessibility(this.currentSheetState);
     });
   }
 
@@ -260,6 +262,8 @@ class PlannerPageApp {
       floatBtn.style.display = (state === 'peek' && this.currentItineraries.length > 0) ? 'flex' : 'none';
     }
 
+    this._syncResultsSheetAccessibility(state);
+
     if (state === 'peek') {
       if (typeof this.closeOpenAutocompletes === 'function') this.closeOpenAutocompletes();
     } else if (typeof this.repositionOpenAutocompletes === 'function') {
@@ -290,6 +294,46 @@ class PlannerPageApp {
         } catch {}
       }
     }, 320);
+  }
+
+  _syncResultsSheetAccessibility(state = this.currentSheetState) {
+    const wrapper = document.querySelector('.plan-results-wrapper');
+    if (!wrapper) return;
+
+    const sidebar = document.getElementById('plan-sidebar');
+    const isMobile = typeof window.innerWidth === 'number' && window.innerWidth <= 768;
+    const effectiveState = state || (sidebar?.classList?.contains('sheet-peek') ? 'peek' : 'split');
+    const isCollapsed = isMobile && effectiveState === 'peek';
+
+    if (isCollapsed) {
+      if (this._containsActiveElement(wrapper)) {
+        const rescueRoot = sidebar || document.body;
+        const rescued = this._focusContainerTarget(rescueRoot, [
+          'btn-sheet-map',
+          'btn-sheet-split',
+          'btn-sheet-routes',
+          'btn-edit-trip',
+          'page-planner-origin'
+        ]);
+        if (!rescued) {
+          const floatBtn = document.getElementById('btn-floating-routes');
+          if (floatBtn && typeof floatBtn.focus === 'function' && floatBtn.style.display !== 'none') {
+            try { floatBtn.focus(); } catch {}
+          }
+        }
+      }
+      wrapper.hidden = true;
+      wrapper.inert = true;
+      if (typeof wrapper.setAttribute === 'function') {
+        wrapper.setAttribute('aria-hidden', 'true');
+      }
+    } else {
+      wrapper.hidden = false;
+      wrapper.inert = false;
+      if (typeof wrapper.removeAttribute === 'function') {
+        wrapper.removeAttribute('aria-hidden');
+      }
+    }
   }
 
   _containsActiveElement(container) {

@@ -109,6 +109,16 @@
       activeIndex = -1;
       input.removeAttribute('aria-activedescendant');
 
+      if (openState) {
+        if (optionEls.length > 0) {
+          listbox.setAttribute('role', 'listbox');
+          input.setAttribute('aria-expanded', 'true');
+        } else {
+          listbox.setAttribute('role', 'note');
+          input.setAttribute('aria-expanded', 'false');
+        }
+      }
+
       if (shouldAnnounce) {
         if (optionEls.length === 0) {
           announce(emptyMessage || shared.t('util.combobox.noResults', null, 'Cap resultat trobat'));
@@ -122,11 +132,17 @@
     };
 
     const open = ({ announce: shouldAnnounce = true, emptyMessage = null } = {}) => {
-      sync({ announce: shouldAnnounce, emptyMessage });
+      const count = sync({ announce: shouldAnnounce, emptyMessage });
       if (openClass) listbox.classList.add(openClass);
       if (useDisplayToggle || !openClass) listbox.style.display = 'block';
       openState = true;
-      input.setAttribute('aria-expanded', 'true');
+      if (count > 0) {
+        listbox.setAttribute('role', 'listbox');
+        input.setAttribute('aria-expanded', 'true');
+      } else {
+        listbox.setAttribute('role', 'note');
+        input.setAttribute('aria-expanded', 'false');
+      }
       if (typeof onOpen === 'function') onOpen();
     };
 
@@ -138,6 +154,7 @@
         el.setAttribute('aria-selected', 'false');
         el.classList.remove(activeClass);
       }
+      listbox.setAttribute('role', 'listbox');
       input.setAttribute('aria-expanded', 'false');
       input.removeAttribute('aria-activedescendant');
       if (openClass) listbox.classList.remove(openClass);

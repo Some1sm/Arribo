@@ -23,7 +23,7 @@ const cssFiles = ['public/css/base.css', 'public/css/index.css', 'public/css/pla
 const css = fl.readAllCss().replace(/\r\n/g, '\n');
 const sources = [...fl.HTML_PAGE_FILES, ...fl.listJsFiles()];
 
-const CEILING = { hex: 218, rgba: 275, lightRules: 17, inlineStyles: 62 };
+const CEILING = { hex: 198, rgba: 250, lightRules: 17, inlineStyles: 61 };
 
 console.log('🧪 Testing the design system foundation...');
 
@@ -405,8 +405,41 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     { selector: '.network-map-filter-close', requireWidth: true, requireHeight: true },
     { selector: '.network-map-filter-toggle-all', requireWidth: false, requireHeight: true },
     { selector: '.network-map-filter-chip', requireWidth: false, requireHeight: true },
-    { selector: '.network-map-filter-row', requireWidth: false, requireHeight: true }
+    { selector: '.network-map-filter-row', requireWidth: false, requireHeight: true },
+    { selector: '.planner-input', requireWidth: false, requireHeight: true },
+    { selector: '.landing-search-clear-btn', requireWidth: true, requireHeight: true },
+    { selector: '.btn-clear-search', requireWidth: true, requireHeight: true },
+    { selector: '.zone-address-clear', requireWidth: true, requireHeight: true },
+    { selector: '.app-toast-close', requireWidth: true, requireHeight: true }
   ];
+
+  // Stop search clear button in index.html must expose an accessible name (SC 4.1.2)
+  const indexHtml = read('public/index.html');
+  const clearStopBtn = /<button[^>]*id="btn-clear-stop-search"[^>]*>/.exec(indexHtml);
+  assert.ok(clearStopBtn, 'missing #btn-clear-stop-search in public/index.html');
+  assert.match(clearStopBtn[0], /aria-label="/, '#btn-clear-stop-search must declare aria-label');
+  assert.match(clearStopBtn[0], /data-i18n-aria-label="/, '#btn-clear-stop-search must declare data-i18n-aria-label');
+
+  // Migrated Observatory & notice contrast selectors must use semantic tokens (no hardcoded hex)
+  for (const sel of [
+    '.termometre-scorecard',
+    '.termometre-grade-letter',
+    '.termometre-metric-tile',
+    '.drilldown-delay.is-high',
+    '.drilldown-delay.is-mid',
+    '.drilldown-kpi-val.severe',
+    '.drilldown-kpi-val.warning',
+    '.drilldown-kpi-val.ok',
+    '.trajectory-end.is-recovered',
+    '.gps-gaps-rank',
+    '.app-toast-item',
+    '.app-toast-close'
+  ]) {
+    const decls = ruleDecls(sel);
+    const joined = Object.values(decls).join(' ');
+    assert.ok(joined.includes('var(--'), `${sel} must use semantic CSS tokens`);
+    assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(joined), `${sel} must not hardcode hex colors: ${joined}`);
+  }
 
   for (const { selector, requireWidth, requireHeight } of mobileControls) {
     const decls = ruleDecls(selector);

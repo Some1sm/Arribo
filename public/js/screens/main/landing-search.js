@@ -99,7 +99,7 @@
     heroInput?.addEventListener('input', (e) => {
       const rawVal = e.target.value;
       const q = rawVal.trim();
-      if (clearBtn) clearBtn.style.display = rawVal ? 'block' : 'none';
+      if (clearBtn) clearBtn.style.display = rawVal ? 'inline-flex' : 'none';
       this.cancelLandingSearch();
       const seq = ++this._landingSearchSeq;
 

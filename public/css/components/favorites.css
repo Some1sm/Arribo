@@ -263,14 +263,18 @@
 
 .zone-address-clear {
   position: absolute;
-  right: 0.5rem;
-  width: 24px;
-  height: 24px;
+  right: 0.35rem;
+  min-width: var(--target-size-min);
+  min-height: var(--target-size-min);
+  width: var(--target-size-min);
+  height: var(--target-size-min);
   border-radius: 50%;
   border: none;
   background: var(--bg-surface-elevated);
   color: var(--text-secondary);
-  font-size: 0.72rem;
+  font-size: 0.78rem;
+  line-height: 1;
+  padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;

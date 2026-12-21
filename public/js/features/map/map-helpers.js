@@ -96,6 +96,26 @@ function mapSafeLegColor(rawColor, fallback) {
     : fallback;
 }
 
+function buildItineraryWalkPinLabel(pin, pinMeta) {
+  const rawName = (pin && pin.rawName) || mapT(pin?.fallbackKey, null, pin?.fallbackText || '');
+  const header = String(mapT(pin?.headerKey, { name: rawName }, rawName) || '').replace(/<[^>]*>/g, '').trim();
+  const meta = String(pinMeta || '').trim();
+  return [header, meta].filter(Boolean).join(' · ');
+}
+
+function buildItineraryNodeLabel(cfg) {
+  const line = cfg?.leg?.lineCode || '';
+  const stopName = cfg?.stop?.name || '';
+  const action = cfg?.role === 'alight'
+    ? mapT('map.itin.alightLine', { line }, `Baixar de ${line}`)
+    : mapT('map.itin.boardLine', { line }, `Pujar a ${line}`);
+  const parts = [action, stopName];
+  if (cfg?.role !== 'alight' && cfg?.leg?.departureTime && cfg.leg.departureTime !== 'En breu') {
+    parts.push(cfg.leg.departureTime);
+  }
+  return parts.filter(Boolean).join(' · ');
+}
+
 function fitItineraryBoundsOnMap(map, points) {
   if (!map || !Array.isArray(points) || points.length < 2) return false;
   if (typeof L === 'undefined' || typeof L.latLngBounds !== 'function') return false;
@@ -464,6 +484,8 @@ if (typeof window !== 'undefined') {
     calculateDistanceMeters: mapDistanceMeters,
     calculateBearing: mapBearing,
     safeLegColor: mapSafeLegColor,
+    buildItineraryWalkPinLabel,
+    buildItineraryNodeLabel,
     fitItineraryBoundsOnMap,
     layoutItineraryBadgeList,
     sourceToggleLabels,

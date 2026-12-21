@@ -389,11 +389,12 @@
 
       // Close inline incident forensic drill-down panel on Escape
       document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') {
-          const incPanel = document.getElementById('incident-drilldown-panel');
-          if (incPanel && incPanel.style.display !== 'none') {
-            this.closeIncidentDrilldown();
-          }
+        if (e.key !== 'Escape' || e.defaultPrevented) return;
+        if (window.TransitUtils?.ModalFocusManager?.isOpen?.()) return;
+        const incPanel = document.getElementById('incident-drilldown-panel');
+        if (this.isIncidentDrilldownOpen(incPanel)) {
+          e.preventDefault?.();
+          this.closeIncidentDrilldown();
         }
       });
 
@@ -404,6 +405,55 @@
           this._handleTablistKeydown(e);
         }
       });
+    },
+
+    isIncidentDrilldownOpen(panel = document.getElementById('incident-drilldown-panel')) {
+      return Boolean(panel && !panel.hidden && !panel.classList?.contains('u-hidden') && panel.style.display !== 'none');
+    },
+
+    _focusActiveIncidentSubTab() {
+      const container = document.getElementById('journalism-incidents-container');
+      const activeTab = container?.querySelector?.('.incident-view-mode-tab.active, .incident-view-mode-tab[aria-selected="true"]')
+        || document.querySelector?.('.incident-view-mode-tab.active, .incident-view-mode-tab[aria-selected="true"]');
+      if (activeTab && typeof activeTab.focus === 'function') {
+        activeTab.focus();
+        return activeTab;
+      }
+      return null;
+    },
+
+    _rerenderIncidentsOnLangChange() {
+      const prevPanel = document.getElementById('incident-drilldown-panel');
+      const activeEl = document.activeElement;
+      const wasInDrilldown = Boolean(prevPanel && activeEl && typeof prevPanel.contains === 'function' && prevPanel.contains(activeEl));
+      const focusedId = wasInDrilldown && activeEl?.id ? activeEl.id : null;
+
+      this.renderDelayIncidentsView(
+        this.lastIncidentData,
+        this._currentIncidentLine || 'all',
+        this._currentIncidentHours || 168,
+        this._currentIncidentMode || 'top'
+      );
+
+      if (this._lastIncidentInspect) {
+        this._renderIncidentDrilldown(
+          this._lastIncidentInspect.data,
+          this._lastIncidentInspect.lineCode,
+          this._lastIncidentInspect.stopName,
+          false
+        );
+        if (wasInDrilldown) {
+          const target = (focusedId && document.getElementById(focusedId))
+            || document.getElementById('incident-drilldown-title');
+          if (target && typeof target.focus === 'function') {
+            target.focus({ preventScroll: true });
+          } else {
+            this._focusActiveIncidentSubTab();
+          }
+        }
+      } else if (wasInDrilldown) {
+        this._focusActiveIncidentSubTab();
+      }
     }
   });
 

@@ -6,14 +6,17 @@
 
   Object.assign(globalThis.ObservatoriApp.prototype, {
     closeIncidentDrilldown() {
+      this._inspectSeq = (this._inspectSeq || 0) + 1;
       this._inspectReq?.cancel();
       this._lastIncidentInspect = null;
       const panel = document.getElementById('incident-drilldown-panel');
-      if (panel) panel.style.display = 'none';
+      if (panel) { panel.classList?.add('u-hidden'); panel.hidden = true; panel.style.display = 'none'; }
       const trigger = this._inspectTriggerEl;
       this._inspectTriggerEl = null;
       if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
         trigger.focus();
+      } else if (typeof this._focusActiveIncidentSubTab === 'function') {
+        this._focusActiveIncidentSubTab();
       }
     },
 
@@ -22,13 +25,14 @@
       const content = document.getElementById('drilldown-content');
       const summary = document.getElementById('drilldown-summary');
       if (!panel || !content || !summary) return;
-      if (panel.style.display === 'none') {
-        this._inspectTriggerEl = document.activeElement || null;
-      }
+      const wasOpen = typeof this.isIncidentDrilldownOpen === 'function'
+        ? this.isIncidentDrilldownOpen(panel)
+        : Boolean(!panel.hidden && !panel.classList?.contains('u-hidden') && panel.style.display !== 'none');
+      if (!wasOpen) this._inspectTriggerEl = document.activeElement || null;
       const seq = (this._inspectSeq = (this._inspectSeq || 0) + 1);
       if (!this._inspectReq) this._inspectReq = new window.TransitRequest();
       this._lastIncidentInspect = null;
-      panel.style.display = 'block';
+      panel.classList?.remove('u-hidden'); panel.hidden = false; panel.style.display = 'block';
       content.innerHTML = `<span class="u-text-muted">${this.esc(this.t('dades.invLoading'))}</span>`;
       summary.innerHTML = '';
       panel.scrollIntoView({ behavior: 'smooth' });
@@ -36,9 +40,6 @@
       try {
         const params = new URLSearchParams({ line: lineCode, stop: stopName });
         if (at > 0) params.set('at', String(at));
-        // The vehicle is what makes the episode a single bus. Sending it is what
-        // stops the drill-down from resolving to a neighbour that touched the
-        // same stop inside the window.
         if (vehicleId) params.set('vehicle', vehicleId);
         const data = await this._inspectReq.json(`/api/analytics/incidents/inspect?${params}`);
         if (seq !== this._inspectSeq) return;
@@ -60,7 +61,7 @@
       const content = document.getElementById('drilldown-content');
       const summary = document.getElementById('drilldown-summary');
       if (!panel || !content || !summary || !data) return;
-      panel.style.display = 'block';
+      panel.classList?.remove('u-hidden'); panel.hidden = false; panel.style.display = 'block';
       if (scrollIntoView) panel.scrollIntoView({ behavior: 'smooth' });
 
       const ep = data.episode || {};

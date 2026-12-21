@@ -362,8 +362,8 @@
 .drilldown-delay {
   font-weight: 700;
 }
-.drilldown-delay.is-high { color: #ef4444; }
-.drilldown-delay.is-mid  { color: #f59e0b; }
+.drilldown-delay.is-high { color: var(--danger); }
+.drilldown-delay.is-mid  { color: var(--status-estimated); }
 .drilldown-delay.is-low  { color: var(--text-secondary); }
 /* Records logged during a deadhead return: shown, but visibly not stop visits. */
 .drilldown-delay.is-phantom { color: var(--text-muted); text-decoration: line-through; }

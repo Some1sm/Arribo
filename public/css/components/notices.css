@@ -17,10 +17,10 @@
   align-items: center;
   gap: 10px;
   padding: 10px 18px;
-  background: rgba(15, 23, 42, 0.95);
-  color: #f8fafc;
-  border: 1px solid rgba(56, 189, 248, 0.4);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5), 0 0 15px rgba(56, 189, 248, 0.15);
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
   border-radius: 12px;
   font-size: 0.86rem;
   font-weight: 500;
@@ -44,16 +44,23 @@
 .app-toast-close {
   background: transparent;
   border: none;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   cursor: pointer;
   font-size: 14px;
-  padding: 2px 4px;
+  min-width: var(--target-size-min);
+  min-height: var(--target-size-min);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  padding: 0;
   margin-left: 6px;
   line-height: 1;
 }
 
 .app-toast-close:hover {
-  color: #fff;
+  color: var(--text-primary);
+  background: var(--bg-hover-strong);
 }
 
 
@@ -170,15 +177,15 @@
 
 @keyframes pulse-opacity {
   0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
+  50% { opacity: 0.78; }
 }
 
 .loading-spinner-inline {
   display: inline-block;
   width: 14px;
   height: 14px;
-  border: 2px solid rgba(255, 255, 255, 0.2);
-  border-top-color: var(--c10-primary, #009485);
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--brand);
   border-radius: 50%;
   animation: spinner-rotate 0.75s linear infinite;
   vertical-align: middle;
@@ -204,7 +211,7 @@
   color: var(--text-secondary);
   font-size: 0.84rem;
   font-weight: 600;
-  background: rgba(255, 255, 255, 0.02);
+  background: var(--bg-surface-elevated);
   border-radius: var(--radius-sm);
   border: 1px dashed var(--border-subtle);
   animation: pulse-opacity 1.4s ease-in-out infinite;
@@ -215,7 +222,7 @@
   align-items: center;
   gap: 4px;
   font-size: 0.8rem;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   animation: pulse-opacity 1.2s ease-in-out infinite;
 }
 

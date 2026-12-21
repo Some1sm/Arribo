@@ -246,9 +246,10 @@ function loadUtils() {
   assert.equal(combo.liveRegion.getAttribute('aria-atomic'), 'true');
   assert.equal(combo.liveRegion.className, 'sr-only');
 
-  // Empty state announcement
+  // Empty state announcement: must not expose non-option notice inside an open role="listbox"
   combo.open({ announce: true, emptyMessage: 'No stops found' });
-  assert.equal(input.getAttribute('aria-expanded'), 'true');
+  assert.equal(input.getAttribute('aria-expanded'), 'false');
+  assert.equal(listbox.getAttribute('role'), 'note');
   assert.equal(combo.liveRegion.textContent, 'No stops found');
 
   // Populate 3 selectable options + 1 non-option header
@@ -265,6 +266,8 @@ function loadUtils() {
   });
 
   combo.open({ announce: true });
+  assert.equal(input.getAttribute('aria-expanded'), 'true');
+  assert.equal(listbox.getAttribute('role'), 'listbox');
   assert.equal(combo.liveRegion.textContent, '3 suggestions available');
   assert.equal(header.getAttribute('role'), null, 'non-option headers must not get role="option"');
   opts.forEach((o, i) => {
@@ -355,11 +358,12 @@ function loadUtils() {
     onSelect: (el) => selected.push(el.getAttribute('data-geo-idx'))
   });
 
-  // Loading state opens dropdown via class only (preserves flex layout) without false empty announcement
+  // Loading state opens dropdown via class only (preserves flex layout) without exposing non-option notice inside role="listbox"
   combo.open({ announce: false });
   assert.equal(listbox.classList.contains('open'), true, 'openClass "open" is added');
   assert.equal(listbox.style.display, undefined, 'useDisplayToggle: false must not set inline style.display');
-  assert.equal(input.getAttribute('aria-expanded'), 'true');
+  assert.equal(input.getAttribute('aria-expanded'), 'false');
+  assert.equal(listbox.getAttribute('role'), 'note');
   assert.equal(combo.liveRegion.textContent, '', 'announce: false suppresses empty-state announcement during fetch');
 
   // Escape during loading closes dropdown and stops propagation so parent modal stays open
@@ -367,6 +371,7 @@ function loadUtils() {
   assert.equal(escLoading.defaultPrevented, true);
   assert.equal(escLoading.propagationStopped, true);
   assert.equal(listbox.classList.contains('open'), false);
+  assert.equal(listbox.getAttribute('role'), 'listbox', 'closing restores role="listbox"');
   assert.equal(listbox.style.display, undefined, 'closing with useDisplayToggle: false leaves style.display unset');
 
   // Populate rendered geocode options
@@ -380,6 +385,8 @@ function loadUtils() {
   });
 
   combo.open({ announce: true });
+  assert.equal(input.getAttribute('aria-expanded'), 'true');
+  assert.equal(listbox.getAttribute('role'), 'listbox');
   assert.equal(combo.liveRegion.textContent, '2 suggestions available');
   assert.equal(listbox.classList.contains('open'), true);
   assert.equal(listbox.style.display, undefined);

@@ -3,16 +3,14 @@
 (function () {
   'use strict';
 
-  const { escHtml, mapT, mapFmtMeters, snapStopToPolyline, safeLegColor, fitItineraryBoundsOnMap, layoutItineraryBadgeList } = window.TransitMapHelpers;
+  const { escHtml, mapT, mapFmtMeters, snapStopToPolyline, safeLegColor, buildItineraryWalkPinLabel, buildItineraryNodeLabel, fitItineraryBoundsOnMap, layoutItineraryBadgeList } = window.TransitMapHelpers;
 
   function createStopMarker(mapInstance, latLng, { stop, stopIdentifier, stopSeq, icon, tooltipHtml, tooltipOffset, className, meta, onStopClick }) {
     const stopLabel = mapInstance.buildStopAriaLabel(stop, stopSeq, { isCancelled: meta.isCancelled, isSecondary: meta.isSecondary });
     const marker = L.marker(latLng, { icon, title: stopLabel }).addTo(mapInstance.map);
     mapInstance.applyMarkerAccessibleName(marker, stopLabel);
     marker.bindTooltip(tooltipHtml, {
-      direction: 'top',
-      offset: tooltipOffset,
-      className: className || 'stop-hover-tooltip',
+      direction: 'top', offset: tooltipOffset, className: className || 'stop-hover-tooltip',
       opacity: 0.95
     });
     marker.on('click', () => {
@@ -76,15 +74,15 @@
       iconSize: [28, 28],
       iconAnchor: [14, 14]
     });
-    const pinMarker = L.marker(pinCoord, { icon: pinIcon, zIndexOffset: 2500 });
     const pinHeader = mapT(opts.pin.headerKey, { name: escHtml(opts.pin.rawName || mapT(opts.pin.fallbackKey, null, opts.pin.fallbackText)) });
     const pinMeta = mapT(approx ? 'map.itin.walkPinMetaApprox' : 'map.itin.walkPinMeta', { dist, min });
+    const pinLabel = buildItineraryWalkPinLabel(opts.pin, pinMeta);
+    const pinMarker = L.marker(pinCoord, { icon: pinIcon, zIndexOffset: 2500, title: pinLabel });
     pinMarker.bindTooltip(`${pinHeader}<br><span class="stop-tooltip-meta">${escHtml(pinMeta)}</span>`, {
-      direction: 'top',
-      offset: [0, -12],
-      className: 'stop-hover-tooltip'
+      direction: 'top', offset: [0, -12], className: 'stop-hover-tooltip'
     });
     mapInstance.itineraryLayerGroup.addLayer(pinMarker);
+    mapInstance.applyMarkerAccessibleName(pinMarker, pinLabel);
   }
 
   function addItineraryNodeBadge(mapInstance, allPoints, cfg) {
@@ -108,13 +106,15 @@
     }
 
     const icon = L.divIcon({ className: 'custom-itinerary-marker', html, iconSize: cfg.iconSize, iconAnchor: cfg.iconAnchor });
-    const m = L.marker([lat, lon], { icon, zIndexOffset: 2000 });
+    const nodeLabel = buildItineraryNodeLabel(cfg);
+    const m = L.marker([lat, lon], { icon, zIndexOffset: 2000, title: nodeLabel });
     m.on('click', () => {
       const info = { stop: cfg.stop, leg: cfg.leg, role: cfg.role };
       if (cfg.prevLeg) info.prevLeg = cfg.prevLeg;
       mapInstance.openItineraryStopPopup([lat, lon], info);
     });
     mapInstance.itineraryLayerGroup.addLayer(m);
+    mapInstance.applyMarkerAccessibleName(m, nodeLabel);
     mapInstance._itineraryBadgeMarkers.push({ marker: m, anchorX: cfg.iconAnchor[0], anchorY: cfg.iconAnchor[1] });
   }
 

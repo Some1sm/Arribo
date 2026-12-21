@@ -1311,6 +1311,142 @@ function jsonRes(payload, { ok: isOk = true, status = 200, headers = {} } = {}) 
     ok('Monthly report (loadMonthlyReport, renderMonthlyReport, month picker, print) and clipboard exports (+ prompt fallback) verified');
   }
 
+  // ═════════════════════════════════════════════════════════════════════════
+  // 6. Inline Incident Drilldown Accessibility Lifecycle (WCAG 2.1.2/2.4.3/4.1.2)
+  // ═════════════════════════════════════════════════════════════════════════
+  {
+    const env = createObservatoriEnv({});
+    const { sandbox } = env;
+    const document = sandbox.document;
+    Object.assign(document, makeEventTarget());
+    fl.runFilesInContext(['public/js/screens/observatori/obs-boot.js'], sandbox);
+
+    const app = Object.create(sandbox.ObservatoriApp.prototype);
+    app.t = (k) => k;
+    app.esc = (s) => String(s ?? '');
+    app.initObservatoriTableScrolls = () => {};
+
+    const triggerBtn = makeEl('btn-inspect-row-1');
+    const activeSubTab = makeEl('tab-incidents-top');
+    activeSubTab.classList.add('incident-view-mode-tab');
+    activeSubTab.classList.add('active');
+    activeSubTab.setAttribute('aria-selected', 'true');
+
+    const titleEl = makeEl('incident-drilldown-title');
+    const closeBtn = makeEl('btn-close-incident-drilldown');
+    const contentEl = makeEl('drilldown-content');
+    const summaryEl = makeEl('drilldown-summary');
+    const panelEl = makeEl('incident-drilldown-panel', { hidden: true });
+    panelEl.classList.add('drilldown-panel');
+    panelEl.classList.add('u-hidden');
+    panelEl.contains = (node) => node === panelEl || node === titleEl || node === closeBtn;
+
+    const containerEl = makeEl('journalism-incidents-container');
+    containerEl.querySelector = (sel) => (sel.includes('incident-view-mode-tab') ? activeSubTab : null);
+
+    const byId = new Map([
+      ['incident-drilldown-panel', panelEl],
+      ['incident-drilldown-title', titleEl],
+      ['btn-close-incident-drilldown', closeBtn],
+      ['drilldown-content', contentEl],
+      ['drilldown-summary', summaryEl],
+      ['journalism-incidents-container', containerEl],
+      ['btn-inspect-row-1', triggerBtn],
+      ['tab-incidents-top', activeSubTab]
+    ]);
+    document.getElementById = (id) => byId.get(id) || null;
+    document.querySelector = (sel) => (sel.includes('incident-view-mode-tab') ? activeSubTab : null);
+
+    let activeEl = triggerBtn;
+    Object.defineProperty(document, 'activeElement', {
+      configurable: true,
+      get: () => activeEl,
+      set: (v) => { activeEl = v; }
+    });
+    for (const el of [triggerBtn, activeSubTab, titleEl, closeBtn]) {
+      const origFocus = el.focus.bind(el);
+      el.focus = () => { origFocus(); activeEl = el; };
+    }
+
+    // Initial closed state via u-hidden + hidden
+    assert.equal(app.isIncidentDrilldownOpen(panelEl), false, 'panel with u-hidden + hidden starts closed');
+
+    // Mock TransitRequest so openIncidentDrilldown resolves cleanly
+    let cancelCalls = 0;
+    app._inspectReq = {
+      cancel() { cancelCalls++; },
+      async json() { return { found: true, episode: { distinctVehicles: ['2601'], run: { stops: [], trips: [], summary: {} } } }; }
+    };
+
+    // First open captures trigger focus and clears u-hidden + hidden
+    await app.openIncidentDrilldown('L1', 'Pl. Tereses', 1700000000, '2601');
+    assert.equal(app.isIncidentDrilldownOpen(panelEl), true, 'openIncidentDrilldown opens panel consistently');
+    assert.equal(panelEl.hidden, false);
+    assert.equal(panelEl.classList.contains('u-hidden'), false);
+    assert.equal(panelEl.style.display, 'block');
+    assert.equal(document.activeElement, titleEl, 'opening moves focus to drilldown title');
+
+    // First close returns focus to original trigger and restores u-hidden + hidden + display:none
+    app.closeIncidentDrilldown();
+    assert.equal(app.isIncidentDrilldownOpen(panelEl), false, 'closeIncidentDrilldown closes panel consistently');
+    assert.equal(panelEl.hidden, true);
+    assert.equal(panelEl.classList.contains('u-hidden'), true);
+    assert.equal(panelEl.style.display, 'none');
+    assert.equal(document.activeElement, triggerBtn, 'first close restores focus to trigger');
+    assert.ok(cancelCalls >= 1, 'close cancels in-flight inspect request');
+
+    // Language switch re-render preserves focus inside drilldown, and close falls back to active sub-tab if trigger detached
+    triggerBtn.focus();
+    await app.openIncidentDrilldown('L1', 'Pl. Tereses', 1700000000, '2601');
+    closeBtn.focus();
+    app.lastIncidentData = { summary: {}, topIncidents: [] };
+    app.renderDelayIncidentsView = () => {
+      // Simulate full container innerHTML replacement detaching original trigger
+      triggerBtn.isConnected = false;
+    };
+    app._rerenderIncidentsOnLangChange();
+    assert.equal(document.activeElement, closeBtn, 'language switch re-render preserves focus on close button inside drilldown');
+
+    app.closeIncidentDrilldown();
+    assert.equal(document.activeElement, activeSubTab, 'closing after trigger detach falls back safely to active sub-tab');
+
+    // Sub-tab switch cancels pending _inspectReq and bumps _inspectSeq
+    const tabPanel = makeEl('incident-tab-panel');
+    byId.set('incident-tab-panel', tabPanel);
+    const seqBefore = app._inspectSeq || 0;
+    const cancelBefore = cancelCalls;
+    app.switchIncidentSubTab('investigation');
+    assert.equal(cancelCalls, cancelBefore + 1, 'switchIncidentSubTab cancels _inspectReq');
+    assert.ok(app._inspectSeq > seqBefore, 'switchIncidentSubTab bumps _inspectSeq');
+
+    // Escape guard: ignored when closed or behind an open modal, closes when open and no modal active
+    let modalOpen = true;
+    sandbox.window.TransitUtils = {
+      ...(sandbox.window.TransitUtils || {}),
+      ModalFocusManager: { isOpen: () => modalOpen }
+    };
+    app.bindEvents();
+
+    // Closed panel: Escape does nothing
+    const closedBefore = cancelCalls;
+    document.dispatchEvent({ type: 'keydown', key: 'Escape', defaultPrevented: false, preventDefault() {} });
+    assert.equal(cancelCalls, closedBefore, 'Escape ignored when drilldown is closed');
+
+    // Open panel behind modal: Escape ignored
+    triggerBtn.isConnected = true;
+    triggerBtn.focus();
+    await app.openIncidentDrilldown('L1', 'Pl. Tereses', 1700000000, '2601');
+    document.dispatchEvent({ type: 'keydown', key: 'Escape', defaultPrevented: false, preventDefault() {} });
+    assert.equal(app.isIncidentDrilldownOpen(panelEl), true, 'Escape ignored when a modal is open');
+
+    // Open panel with no modal: Escape closes panel
+    modalOpen = false;
+    document.dispatchEvent({ type: 'keydown', key: 'Escape', defaultPrevented: false, preventDefault() {} });
+    assert.equal(app.isIncidentDrilldownOpen(panelEl), false, 'Escape closes open non-modal drilldown when no modal is open');
+
+    ok('Incident drilldown visibility, trigger focus return, language re-render focus preservation, Escape guard, and request cancellation verified');
+  }
+
   console.log('🎉 ALL OBSERVATORI DRILLDOWN STATE TESTS PASSED!');
 })().catch(err => {
   console.error('❌ Test failed:', err);

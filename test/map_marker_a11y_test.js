@@ -347,4 +347,57 @@ const { __STRINGS: STRINGS, ArriboI18n, TransitMap } = sandbox;
   ok('CSS defines 24px flex-centered .c10-stop-marker and var(--focus-ring) :focus-visible outlines');
 }
 
+// 5. Decorative arrows & map-pick pins skip keyboard focus; itinerary pins & node badges expose names + :focus-visible rings
+{
+  ArriboI18n.setLang('ca');
+  const map = new TransitMap('map');
+
+  // 5a. Directional polyline arrows are non-interactive and non-focusable
+  const arrows = map.createDirectionalArrows([[41.534, 2.444], [41.542, 2.448], [41.552, 2.452]], '#009485', 200);
+  assert.ok(arrows.length > 0, 'createDirectionalArrows should create at least one arrow');
+  for (const a of arrows) {
+    assert.equal(a.options.interactive, false, 'direction arrow must set interactive: false');
+    assert.equal(a.options.keyboard, false, 'direction arrow must set keyboard: false');
+    assert.ok(a.options.icon.html.includes('aria-hidden="true"'), 'direction arrow glyph must be aria-hidden');
+  }
+
+  // 5b. Map-pick pins in planner-form.js set interactive: false and keyboard: false
+  const plannerFormSrc = fl.read('public/js/screens/planner/planner-form.js');
+  assert.match(
+    plannerFormSrc,
+    /placePickMarker[\s\S]*?interactive:\s*false,\s*keyboard:\s*false/,
+    'placePickMarker must pass interactive: false, keyboard: false to L.marker'
+  );
+
+  // 5c. Itinerary node badges and walking pins expose localized accessible names via title + aria-label
+  const { buildItineraryWalkPinLabel, buildItineraryNodeLabel } = sandbox.TransitMapHelpers;
+  const walkLabel = buildItineraryWalkPinLabel(
+    { headerKey: 'map.itin.originPin', rawName: 'Plaça Santa Anna', fallbackKey: 'map.itin.originFallback', fallbackText: "Punt d'origen" },
+    '120 m · 2 min'
+  );
+  assert.ok(!walkLabel.includes('<'), 'walking pin label strips HTML tags');
+  assert.ok(walkLabel.includes('Plaça Santa Anna') && walkLabel.includes('120 m'), 'walking pin label includes name and distance');
+  const boardLabel = buildItineraryNodeLabel({
+    role: 'board',
+    leg: { lineCode: 'L1', departureTime: '08:15' },
+    stop: { name: 'Estació Rodalies' }
+  });
+  assert.ok(boardLabel.includes('L1') && boardLabel.includes('Estació Rodalies') && boardLabel.includes('08:15'), 'board node label includes line, stop, and time');
+  const alightLabel = buildItineraryNodeLabel({
+    role: 'alight',
+    leg: { lineCode: 'L1' },
+    stop: { name: 'Hospital de Mataró' }
+  });
+  assert.ok(alightLabel.includes('L1') && alightLabel.includes('Hospital de Mataró'), 'alight node label includes line and stop');
+
+  // 5d. itinerary.css defines visible :focus-visible rings for itinerary markers and walking pins
+  const itineraryCss = fl.read('public/css/components/itinerary.css');
+  assert.match(
+    itineraryCss,
+    /\.custom-itinerary-marker:focus-visible \.itinerary-node-badge,\s*\.custom-itinerary-pin:focus-visible \.itinerary-walk-pin\s*\{[^}]*outline:\s*3px solid var\(--focus-ring\);/,
+    'itinerary markers and walking pins must define :focus-visible rings using var(--focus-ring)'
+  );
+  ok('decorative arrows & pick pins skip keyboard focus; itinerary pins & node badges expose accessible names and :focus-visible rings');
+}
+
 console.log('🎉 ALL MAP MARKER ACCESSIBILITY ASSERTIONS PASSED!');

@@ -229,7 +229,7 @@
 
     _renderIncidentDrilldownPanel() {
       return `
-        <div id="incident-drilldown-panel" class="drilldown-panel u-hidden">
+        <div id="incident-drilldown-panel" class="drilldown-panel u-hidden" hidden>
           <div class="drilldown-layout">
             <div class="drilldown-main">
               <div class="drilldown-header">
@@ -672,6 +672,8 @@
         this.renderDelayIncidentsView(this.lastIncidentData, this._currentIncidentLine || 'all', this._currentIncidentHours || 168, activeTab);
         return;
       }
+      this._inspectSeq = (this._inspectSeq || 0) + 1;
+      this._inspectReq?.cancel();
       this._inspectAbort?.abort();
       this._lastIncidentInspect = null;
       this._inspectTriggerEl = null;

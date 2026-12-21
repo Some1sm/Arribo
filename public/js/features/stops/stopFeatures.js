@@ -317,9 +317,10 @@
           return;
         }
         if (addrDropdown && !autoPickFirst) {
-          addrDropdown.innerHTML = `<div class="zone-address-empty">${this.esc(global.TransitUtils.t('zones.addressSearching', null, 'Cercant adreces...'))}</div>`;
+          const loadingMsg = global.TransitUtils.t('zones.addressSearching', null, 'Cercant adreces...');
+          addrDropdown.innerHTML = `<div class="zone-address-empty">${this.esc(loadingMsg)}</div>`;
           if (this._zoneAddrCombo) {
-            this._zoneAddrCombo.open({ announce: false });
+            this._zoneAddrCombo.open({ announce: true, emptyMessage: loadingMsg });
           } else {
             addrDropdown.classList.add('open');
           }
