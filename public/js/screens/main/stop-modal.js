@@ -1,6 +1,20 @@
 /* global TransitApp */
 (() => {
   'use strict';
+
+  function parseValidCoords(stop) {
+    if (!stop) return null;
+    const rawLat = stop.lat ?? stop.latitude;
+    const rawLon = stop.lon ?? stop.longitude;
+    if (rawLat === null || rawLat === undefined || rawLat === '' || rawLon === null || rawLon === undefined || rawLon === '') {
+      return null;
+    }
+    const lat = Number(rawLat);
+    const lon = Number(rawLon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) return null;
+    return { lat, lon };
+  }
+
   Object.assign(TransitApp.prototype, {
   rtSourceKey(key) {
     return window.TransitUtils?.isRailLineId?.(this.activeLineId) ? `${key}Rail` : key;
@@ -58,6 +72,14 @@
 
     if (titleEl) titleEl.textContent = displayName;
     if (subEl) subEl.textContent = window.TransitUtils.t('inspect.codeId', { code: displayCode });
+
+    const initialStopMeta = {
+      name: stopName || currStop?.name || '',
+      lat: currStop?.lat ?? currStop?.latitude,
+      lon: currStop?.lon ?? currStop?.longitude
+    };
+    this.syncModalFooterActions(stopId, initialStopMeta, currStop);
+    this.loadModalHubConnections(currStop, stopId);
 
     // SWR Cache Lookup for Instant 0ms Rendering
     const stopCacheKey = `${this.activeLineId}_${this.activeDirection}_${stopId}`;
@@ -141,7 +163,6 @@
     }
 
     this._openModalBackdrop(modal, null, { onClose: () => this.closeStopModal() });
-    this.loadModalHubConnections(currStop, stopId);
 
     if (setTargetBtn) {
       setTargetBtn.onclick = () => {
@@ -241,19 +262,64 @@
     }
   },
 
+  syncModalFooterActions(stopId, stopObj = null, currStop = null) {
+    const inspectName = String(this._inspectArgs?.[0]) === String(stopId) ? (this._inspectArgs?.[1] || '') : '';
+    const resolvedName = stopObj?.name || currStop?.name || inspectName || '';
+    const alarmName = resolvedName || window.TransitUtils.t('stop.fallbackName');
+    const coords = parseValidCoords(stopObj) || parseValidCoords(currStop);
+
+    const mapsLink = document.getElementById('modal-maps-link');
+    if (mapsLink) {
+      if (coords) {
+        mapsLink.href = `https://www.google.com/maps/search/?api=1&query=${coords.lat},${coords.lon}`;
+      } else {
+        const query = encodeURIComponent((resolvedName || 'Mataró') + ' Mataró');
+        mapsLink.href = `https://www.google.com/maps/search/?api=1&query=${query}`;
+      }
+    }
+
+    const planLink = document.getElementById('modal-plan-from-link');
+    if (planLink) {
+      planLink.href = `/plan?from=${encodeURIComponent(resolvedName)}`;
+      planLink.title = resolvedName
+        ? window.TransitUtils.t('stop.planFrom', { name: resolvedName })
+        : window.TransitUtils.t('stop.planTitle');
+    }
+
+    const alarmBtn = document.getElementById('modal-proximity-alarm-btn');
+    const alarmBtnText = document.getElementById('modal-alarm-btn-text');
+    if (alarmBtn && alarmBtnText) {
+      const isAlarmActive = Boolean(this.activeProximityAlarm && this.activeProximityAlarm.stopId === String(stopId));
+      alarmBtn.classList.toggle('active', isAlarmActive);
+      alarmBtnText.textContent = isAlarmActive ? window.TransitUtils.t('modal.alarmOn') : window.TransitUtils.t('modal.alarmOff');
+      alarmBtn.onclick = (e) => {
+        e.preventDefault();
+        this.toggleProximityAlarm({
+          id: String(stopId),
+          name: alarmName,
+          lat: coords?.lat,
+          lon: coords?.lon
+        });
+      };
+    }
+  },
+
   renderModalDepartures(data, stopId, currIndex, stopsList) {
     const listEl = document.getElementById('modal-departures-list');
     const countBadge = document.getElementById('modal-departures-count-badge');
-    const mapsLink = document.getElementById('modal-maps-link');
     if (!listEl) return;
 
     const deps = data?.departures || [];
     const stopObj = data?.stop || {};
+    const currStop = (currIndex >= 0 && stopsList) ? stopsList[currIndex] : null;
 
     if (countBadge) countBadge.textContent = window.TransitUtils.t(deps.length === 1 ? 'dep.countOne' : 'dep.count', { n: deps.length });
 
-    if (mapsLink && stopObj.lat && stopObj.lon) {
-      mapsLink.href = `https://www.google.com/maps/search/?api=1&query=${stopObj.lat},${stopObj.lon}`;
+    this.syncModalFooterActions(stopId, stopObj, currStop);
+
+    if (this._hubLookupPending && parseValidCoords(stopObj)) {
+      this._hubLookupPending = false;
+      this.loadModalHubConnections(stopObj, stopId);
     }
 
     if (deps.length === 0) {
@@ -261,7 +327,6 @@
       return;
     }
 
-    const currStop = (currIndex >= 0 && stopsList) ? stopsList[currIndex] : null;
     const stopSeq = currStop?.seq || (currIndex >= 0 ? currIndex + 1 : null);
 
     listEl.innerHTML = this.buildDepartureRowsHtml(deps, {
@@ -270,29 +335,12 @@
       showLineBadge: true,
       fallbackLineId: ''
     });
-
-    // Configure Proximity Wake-Up Alarm Button
-    const alarmBtn = document.getElementById('modal-proximity-alarm-btn');
-    const alarmBtnText = document.getElementById('modal-alarm-btn-text');
-    if (alarmBtn && alarmBtnText) {
-      const isAlarmActive = this.activeProximityAlarm && this.activeProximityAlarm.stopId === String(stopId);
-      alarmBtn.classList.toggle('active', Boolean(isAlarmActive));
-      alarmBtnText.textContent = isAlarmActive ? window.TransitUtils.t('modal.alarmOn') : window.TransitUtils.t('modal.alarmOff');
-      alarmBtn.onclick = (e) => {
-        e.preventDefault();
-        this.toggleProximityAlarm({
-          id: String(stopId),
-          name: currStop?.name || stopObj?.name || window.TransitUtils.t('stop.fallbackName'),
-          lat: stopObj?.lat || currStop?.lat,
-          lon: stopObj?.lon || currStop?.lon
-        });
-      };
-    }
   },
 
   closeStopModal() {
     this._inspectStopSeq = (this._inspectStopSeq || 0) + 1;
     this._activeInspectStopId = null;
+    this._hubLookupPending = false;
     this._inspectStopReq?.cancel();
     this._hubConnSeq = (this._hubConnSeq || 0) + 1;
     this._hubConnReq?.cancel();
@@ -302,19 +350,22 @@
   async loadModalHubConnections(currStop, stopId) {
     const box = document.getElementById('modal-hub-connections');
     if (!box) {
+      this._hubLookupPending = false;
       this._hubConnSeq = (this._hubConnSeq || 0) + 1;
       this._hubConnReq?.cancel();
       return;
     }
     box.hidden = true;
     box.innerHTML = '';
-    const lat = Number(currStop?.lat ?? currStop?.latitude);
-    const lon = Number(currStop?.lon ?? currStop?.longitude);
-    if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) {
+    const coords = parseValidCoords(currStop);
+    if (!coords) {
+      this._hubLookupPending = true;
       this._hubConnSeq = (this._hubConnSeq || 0) + 1;
       this._hubConnReq?.cancel();
       return;
     }
+    this._hubLookupPending = false;
+    const { lat, lon } = coords;
     const reqSeq = (this._hubConnSeq = (this._hubConnSeq || 0) + 1);
     this._hubConnReq ||= this._createRequest();
     const exclude = this.activeLineId ? `&excludeLineId=${encodeURIComponent(this.activeLineId)}` : '';
@@ -404,7 +455,9 @@
         btn.addEventListener('click', () => {
           this.closeStopModal();
           if (c.lineId) {
-            this.switchLine(c.lineId, c.stopId || null);
+            const focusTarget = c.stopId || c.stopName || null;
+            this.pendingFocusStopId = focusTarget ? String(focusTarget) : null;
+            this.switchLine(c.lineId, null);
           }
         });
         pills.appendChild(btn);
