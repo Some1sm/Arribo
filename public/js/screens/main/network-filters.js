@@ -46,7 +46,7 @@
       return this[inflightKey].promise;
     }
     const reqKey = `${inflightKey}Req`;
-    this[reqKey] = this[reqKey] || this._createRequest();
+    this[reqKey] ||= this._createRequest();
     const req = { url, seq, promise: this[reqKey].json(url).catch(err => (typeof err?.status === 'number' ? null : undefined)) };
     req.promise.finally(() => {
       if (this[inflightKey] === req) this[inflightKey] = null;
@@ -86,11 +86,29 @@
 
     const startViewportFeeds = () => {
       const trainSeq = ++this.networkTrainsSeq;
-      return {
-        trainSeq,
-        trainsReq: this._fetchNetworkFeedDeduped(this.networkTrainsUrl(), '_networkTrainsInflight', trainSeq),
-        movReq: this._fetchNetworkFeedDeduped(this.networkBusesUrl(), '_networkBusesInflight', trainSeq),
-      };
+      const isFresh = () => seq === this.networkMapSeq && map === this.networkMap && trainSeq === this.networkTrainsSeq;
+      const applyFeed = (promise, applyFn) => promise.then((data) => {
+        if (!isFresh()) return;
+        if (data !== undefined) applyFn(data);
+        this.renderNetworkTrainToggle();
+        this.updateNetworkMapBadge();
+      });
+      return Promise.all([
+        applyFeed(this._fetchNetworkFeedDeduped(this.networkTrainsUrl(), '_networkTrainsInflight', trainSeq), (d) => map.applyTrains(d)),
+        applyFeed(this._fetchNetworkFeedDeduped(this.networkBusesUrl(), '_networkBusesInflight', trainSeq), (d) => map.applyMoventis(d)),
+      ]);
+    };
+
+    const fitWithoutMoveend = (swallowErr) => {
+      this._suppressNetworkMoveend = true;
+      try {
+        map.fitToNetwork?.({ animate: false });
+      } catch (err) {
+        if (!swallowErr) throw err;
+      } finally {
+        this._suppressNetworkMoveend = false;
+        clearTimeout(this._networkTrainsTimer);
+      }
     };
 
     try {
@@ -99,8 +117,14 @@
       let anyVehicles = false;
 
       if (loadGeometry) {
+        const isDefaultAllFilter = (map.mapFilter?.kind || 'all') === 'all';
+        if (isDefaultAllFilter) {
+          fitWithoutMoveend(true);
+          // Default Catalonia view uses fixed bounds, so start viewport feeds concurrently.
+          viewportFeeds = startViewportFeeds();
+        }
         // Initial reveal: fetch batched Mataró bus geometry and vehicles in parallel.
-        this._networkInitialReq = this._networkInitialReq || this._createRequest();
+        this._networkInitialReq ||= this._createRequest();
         const settled = await this._networkInitialReq.allSettled(['/api/network/bus-routes?enc=1', '/api/network/vehicles'])
           .catch(err => (err?.name === 'AbortError' ? null : []));
         if (settled === null) return;
@@ -124,22 +148,14 @@
         // Badge first, re-frame second. fitToNetwork() is cosmetic, and when it
         // threw, the badge write after it was skipped entirely.
         this.updateNetworkMapBadge();
-        if (anyGeometry) {
-          this._suppressNetworkMoveend = true;
-          try {
-            map.fitToNetwork({ animate: false });
-          } finally {
-            this._suppressNetworkMoveend = false;
-            clearTimeout(this._networkTrainsTimer);
-          }
-        }
+        if (anyGeometry && !isDefaultAllFilter) fitWithoutMoveend(false);
 
-        // Fetch viewport-scoped trains & regional buses once against the settled viewport.
-        viewportFeeds = startViewportFeeds();
+        // For non-default filters, fetch viewport feeds once against the fitted bounds.
+        if (!viewportFeeds) viewportFeeds = startViewportFeeds();
       } else {
         // Background 30 s poll: fetch trains, regional buses, and Mataró vehicles in parallel.
         viewportFeeds = startViewportFeeds();
-        if (!this._networkVehiclesReq) this._networkVehiclesReq = this._createRequest();
+        this._networkVehiclesReq ||= this._createRequest();
         const vehicleLines = await this._networkVehiclesReq.json('/api/network/vehicles')
           .then(json => (Array.isArray(json?.lines) ? json.lines : []).filter(matchesCatalog))
           .catch(() => []);
@@ -154,17 +170,7 @@
       }
       if (anyVehicles) this.wakeAnimationLoop();
 
-      const { trainSeq, trainsReq, movReq } = viewportFeeds;
-      const trains = await trainsReq;
-      if (seq !== this.networkMapSeq || map !== this.networkMap) return;
-      // undefined = network error: keep the last trains (each says how old it is).
-      // A pan refetch (refreshNetworkTrains) may have drawn a newer area meanwhile.
-      if (trains !== undefined && trainSeq === this.networkTrainsSeq) map.applyTrains(trains);
-      const mov = await movReq;
-      if (seq !== this.networkMapSeq || map !== this.networkMap) return;
-      if (mov !== undefined && trainSeq === this.networkTrainsSeq) map.applyMoventis(mov);
-      this.renderNetworkTrainToggle();
-      this.updateNetworkMapBadge();
+      await viewportFeeds;
     } finally {
       this._isRefreshingNetwork = false;
     }
@@ -422,9 +428,7 @@
     const emptyEl = document.getElementById('network-map-filter-empty');
     if (!wrap || !btn || !menu || !modesEl || !opsEl || !linesEl) return;
 
-    if (!this.networkMapUserFilter) {
-      this.networkMapUserFilter = this.readNetworkMapFilter();
-    }
+    this.networkMapUserFilter ||= this.readNetworkMapFilter();
     const state = this.networkMapUserFilter;
     this.updateNetworkMapFilterHeader(state, btn, countEl, resetBtn);
 

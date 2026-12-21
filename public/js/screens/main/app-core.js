@@ -323,6 +323,8 @@ constructor() {
           if (!this.isMapWidthExpanded() || this.stopsViewMode === 'schedule') {
             this.loadLineSchedule();
           }
+          this.updateHeaderBrand(lineObj);
+          this.renderLineBanner(lineObj);
           await this.refreshAllData(true);
         }
       } else {
@@ -858,8 +860,8 @@ constructor() {
       }
     }
 
-    // 3. Fetch fresh data
-    const refreshPromise = this.refreshAllData(true);
+    // 3. Fetch fresh data (or hydrate directly from probed payload)
+    const refreshPromise = this.refreshAllData(true, opts);
     const expectedSeq = this.activeRequestSeq;
     refreshPromise.finally(() => {
       if (this.activeRequestSeq === expectedSeq) {

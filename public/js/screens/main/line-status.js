@@ -127,7 +127,7 @@
     // Fetch and render historical GPS breadcrumb trail for this bus
     if (vehicleId) {
       const requestedVehicleId = vehicleId;
-      if (!this._vehicleTrailReq) this._vehicleTrailReq = this._createRequest();
+      this._vehicleTrailReq ||= this._createRequest();
       this._vehicleTrailReq.json(`/api/vehicle/${encodeURIComponent(vehicleId)}/trail`)
         .then(res => {
           // Discard stale trail responses if user switched vehicle or line meanwhile
@@ -199,8 +199,10 @@
         this.populateSelect('target-stop-select', this.allStops, savedStopId || this.allStops[0]?.id);
       }
 
-      // 1. Kick off Line details and Target ETA in parallel
-      const linePromise = this._lineDetailsReq.json(`/api/line/${encodeURIComponent(lId)}?direction=${dir}`);
+      // 1. Kick off Line details (or hydrate from preloaded probe) and Target ETA in parallel
+      const linePromise = opts?.preloaded
+        ? (this._lineDetailsReq.cancel(), Promise.resolve({ success: true, data: opts.preloaded }))
+        : this._lineDetailsReq.json(`/api/line/${encodeURIComponent(lId)}?direction=${dir}`);
       const isRail = Boolean(window.TransitUtils?.isRailLineId?.(lId));
       // Rail lines have no stop ETA yet; their panel is built from the live trains.
       let etaPromise;
@@ -466,21 +468,25 @@
     if (!lId) return;
 
     if (!stats) {
-      this._lineStatsCache = this._lineStatsCache || new Map();
+      this._lineStatsCache ||= new Map();
       const cacheKey = String(lId).toLowerCase();
       const cached = this._lineStatsCache.get(cacheKey);
       if (cached && (Date.now() - cached.at) < 5 * 60 * 1000) {
         stats = cached.stats;
       } else {
+        let inflight = this._statsInflight;
+        if (!inflight || inflight.key !== cacheKey) {
+          this._lineStatsReq ||= this._createRequest();
+          inflight = { key: cacheKey, promise: this._lineStatsReq.json(`/api/line/${encodeURIComponent(lId)}/stats`) };
+          this._statsInflight = inflight;
+        }
         try {
-          if (!this._lineStatsReq) this._lineStatsReq = this._createRequest();
-          const res = await this._lineStatsReq.json(`/api/line/${encodeURIComponent(lId)}/stats`);
-          // Discard stale response if the user switched lines while fetching
+          const res = await inflight.promise;
           if (String(this.activeLineId || '').toLowerCase() !== cacheKey) return;
           stats = (res.success && res.stats) ? res.stats : null;
           this._lineStatsCache.set(cacheKey, { at: Date.now(), stats });
-        } catch {
-          // Silently continue
+        } catch { /* ignore */ } finally {
+          if (this._statsInflight === inflight) this._statsInflight = null;
         }
       }
     }
@@ -516,14 +522,14 @@
     const others = dirs.filter(d => d !== String(currentDir));
     if (others.length === 0) return;
 
-    if (!this._autoDirReq) this._autoDirReq = this._createRequest();
+    this._autoDirReq ||= this._createRequest();
     let settled = [];
     try {
       settled = await this._autoDirReq.allSettled(others.map((otherDir) => ({ json }) =>
         json(`/api/line/${encodeURIComponent(lId)}?direction=${otherDir}`).then((res) => {
           if (res && res.success && res.data) {
             this.setLineCache(`${lId}_${otherDir}`, res.data);
-            return { dir: otherDir, count: countActive(res.data.activeBuses) };
+            return { dir: otherDir, count: countActive(res.data.activeBuses), data: res.data };
           }
           return { dir: otherDir, count: 0 };
         })
@@ -538,7 +544,7 @@
     if (this.activeLineId !== String(lId) || this.activeDirection !== String(currentDir)) return;
     const activeOthers = results.filter(r => r.count > 0);
     if (activeOthers.length === 1) {
-      this.switchDirection(activeOthers[0].dir, { auto: true });
+      this.switchDirection(activeOthers[0].dir, { auto: true, preloaded: activeOthers[0].data });
     }
   },
 

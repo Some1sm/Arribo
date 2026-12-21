@@ -316,7 +316,7 @@ async function runDirectionHelperTests() {
     );
     assert.equal(app.lineCache.get('L2_0'), probeData, 'caches probed direction data via setLineCache');
     assert.equal(switched.length, 1, 'auto-switches when exactly one other direction has active buses');
-    assert.deepEqual(switched[0], { dir: '0', opts: { auto: true } });
+    assert.deepEqual(switched[0], { dir: '0', opts: { auto: true, preloaded: probeData } });
 
     // 1d. Stale-line cancellation: if user switches line while probe is in flight, do not switch
     const staleDef = createDeferred();
