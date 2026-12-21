@@ -22,7 +22,7 @@
       const hb = Math.max(0, Math.round(qs('.app-header')?.getBoundingClientRect?.().bottom || 56));
       bs.setProperty('--mobile-header-h', `${hb}px`);
       const dr = cl()?.contains?.('is-line-map-explore') ? null : qs('#view-active-line .direction-bar')?.getBoundingClientRect?.();
-      bs.setProperty('--mobile-map-ctrl-top', `${dr && dr.height > 0 ? Math.max(8, Math.round(dr.bottom - hb + 8)) : 8}px`);
+      bs.setProperty('--mobile-map-ctrl-top', `${dr && dr.height > 0 ? Math.round(dr.bottom - hb + 12) : 12}px`);
     },
 
     setMobileSheetTab(tab) {
@@ -58,7 +58,7 @@
         (this._mobileStopsCountObserver = new MutationObserver(sync)).observe(src, { childList: true, characterData: true, subtree: true });
       }
       const onR = () => { if (this.isMobileLineView()) this.syncMobileLineMetrics(); };
-      if (typeof window?.addEventListener === 'function' && !this._mobileResizeBound) { this._mobileResizeBound = true; window.addEventListener('resize', onR); }
+      if (typeof window?.addEventListener === 'function' && !this._mobileResizeBound) { this._mobileResizeBound = true; window.addEventListener('resize', onR); window.addEventListener('scroll', onR, { passive: true }); }
       this.setupMobileSheetDrag();
       if (typeof ResizeObserver === 'function' && !this._mobileBannerObserver) {
         const els = [qs('.app-header'), qs('#view-active-line .direction-bar'), $('route-disruption-banner'), $('upstream-outage-banner')].filter(Boolean);

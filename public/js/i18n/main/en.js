@@ -201,7 +201,6 @@
     'dep.officialPill': "Official: {time}",
     'dep.towards': "To",
     'dep.viewMap': "Show on map",
-    'dep.footer': "Showing the full official timetable for the day • Scroll to see all departures",
     'dep.inMin': " (in {n} min)",
     'dep.pause': " • Holding pause of {n} min",
     'dep.leavesFor': " • Departs for {dest} at {time}",

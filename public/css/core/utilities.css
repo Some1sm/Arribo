@@ -185,15 +185,6 @@ body .u-hidden {
   color: var(--on-action);
 }
 
-.dep-scroll-footer {
-  text-align: center;
-  padding: 0.6rem 0.5rem;
-  font-size: 0.72rem;
-  color: var(--text-muted);
-  border-top: 1px dashed var(--border-subtle);
-  margin-top: 0.25rem;
-}
-
 .departure-item--empty {
   justify-content: center;
   color: var(--text-muted);

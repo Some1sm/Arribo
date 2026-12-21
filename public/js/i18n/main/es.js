@@ -201,7 +201,6 @@
     'dep.officialPill': "Oficial: {time}",
     'dep.towards': "Hacia",
     'dep.viewMap': "Ver en el mapa",
-    'dep.footer': "Se muestra todo el horario teórico oficial del día • Desplázate para ver todas las salidas",
     'dep.inMin': " (en {n} min)",
     'dep.pause': " • Pausa de regulación de {n} min",
     'dep.leavesFor': " • Salida hacia {dest} a las {time}",

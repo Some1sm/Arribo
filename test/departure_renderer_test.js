@@ -303,16 +303,18 @@ function loadTransitApp() {
   app.renderModalDepartures({ departures: [], stop: {} }, 'S200', 1, []);
   assert.ok(modalContainer.innerHTML.includes('modal.none'));
 
-  // Footer hint appears only when departures.length > 5
-  const fiveDeps = Array.from({ length: 5 }, (_, i) => ({
+  // Scroll footer removed and page board capped at 5 departures
+  const sixDeps = Array.from({ length: 6 }, (_, i) => ({
     departureTime: `15:0${i}`,
     minutesAway: i + 1,
     destination: 'Dest'
   }));
-  const sixDeps = [...fiveDeps, { departureTime: '15:05', minutesAway: 6, destination: 'Dest' }];
-  assert.ok(!app.buildDepartureRowsHtml(fiveDeps).includes('dep-scroll-footer'), 'no footer for 5 rows');
-  assert.ok(app.buildDepartureRowsHtml(sixDeps).includes('dep-scroll-footer'), 'footer shown for >5 rows');
-  ok('intentional view differences, empty states, mapsLink, alarm handler, and footer hint preserved');
+  assert.ok(!app.buildDepartureRowsHtml(sixDeps).includes('dep-scroll-footer'), 'scroll footer omitted even for >5 rows');
+  const depBadge = getOrCreate('dep-count-badge');
+  app.renderDeparturesInto('departures-list-container', 'dep-count-badge', sixDeps);
+  assert.equal((boardContainer.innerHTML.match(/class="departure-item /g) || []).length, 5, 'page board caps departures at 5 rows');
+  assert.ok(depBadge.textContent.includes('5'), 'page board badge reflects capped count of 5');
+  ok('intentional view differences, empty states, mapsLink, alarm handler, no scroll footer, and 5-row cap preserved');
 }
 
 // 3. Sanitization of malicious schedTime, stopSeq, depTime, pillClass, and lineId in BOTH surfaces

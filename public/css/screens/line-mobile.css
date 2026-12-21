@@ -12,7 +12,7 @@
   body.is-active-line-view.is-mobile-line-view {
     --mobile-header-h: var(--header-height);
     --mobile-map-ctrl-top: 170px;
-    --mobile-map-window: clamp(160px, 26vh, 230px);
+    --mobile-map-window: clamp(220px, 35vh, 315px);
   }
 
   body.is-active-line-view.is-mobile-line-view .app-header .telemetry-beacon { display: none; }
@@ -193,11 +193,10 @@
     pointer-events: auto;
   }
 
-  /* Leaflet zoom controls clear of the floating line card */
+  /* Leaflet zoom controls locked beneath the floating line card */
   body.is-active-line-view.is-mobile-line-view #map-container .leaflet-top.leaflet-left {
     left: var(--space-3);
     top: var(--mobile-map-ctrl-top);
-    transition: top 200ms var(--ease-out);
   }
   body.is-active-line-view.is-mobile-line-view #map-container .leaflet-top.leaflet-left .leaflet-control {
     margin: 0;
@@ -205,7 +204,6 @@
   body.is-active-line-view.is-mobile-line-view #map-container .route-source-badge {
     left: var(--space-3);
     top: calc(var(--mobile-map-ctrl-top) + 78px);
-    transition: top 200ms var(--ease-out);
   }
 
   body.is-active-line-view.is-mobile-line-view .map-resize-controls { display: none; }
@@ -461,7 +459,7 @@
 
   /* Mobile explore-map mode (Ampliar button): lock scroll & hide banners, line card, sheet & footer */
   body.is-active-line-view.is-mobile-line-view.is-line-map-explore {
-    --mobile-map-ctrl-top: 8px;
+    --mobile-map-ctrl-top: 12px;
     overflow: hidden;
     height: 100dvh;
   }

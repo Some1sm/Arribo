@@ -566,13 +566,7 @@
       `;
     }).join('');
 
-    const footerHint = departures.length > 5 ? `
-      <div class="dep-scroll-footer">
-        📜 ${this.esc(window.TransitUtils.t('dep.footer'))}
-      </div>
-    ` : '';
-
-    return itemsHtml + footerHint;
+    return itemsHtml;
   },
 
   renderDeparturesInto(containerId, badgeId, departures) {
@@ -580,9 +574,10 @@
     const badge = document.getElementById(badgeId);
     if (!container) return;
 
-    if (badge) badge.textContent = window.TransitUtils.t(departures.length === 1 ? 'dep.countOne' : 'dep.count', { n: departures.length });
+    const visible = Array.isArray(departures) ? departures.slice(0, 5) : [];
+    if (badge) badge.textContent = window.TransitUtils.t(visible.length === 1 ? 'dep.countOne' : 'dep.count', { n: visible.length });
 
-    if (!departures || departures.length === 0) {
+    if (visible.length === 0) {
       container.innerHTML = `
         <div class="departure-item departure-item--empty">
           ${this.esc(window.TransitUtils.t('dep.none'))}
@@ -601,7 +596,7 @@
       </div>
     ` : '';
 
-    container.innerHTML = cancelledBanner + this.buildDepartureRowsHtml(departures, {
+    container.innerHTML = cancelledBanner + this.buildDepartureRowsHtml(visible, {
       stopSeq: targetStopSeq,
       stopId: targetStopId,
       showLineBadge: false,

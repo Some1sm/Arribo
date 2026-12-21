@@ -118,7 +118,6 @@
     'dep.officialPill': "Oficial: {time}",
     'dep.towards': "Cap a",
     'dep.viewMap': "Veure al mapa",
-    'dep.footer': "Mostrant tot l'horari teòric oficial del dia • Desplaça per consultar totes les sortides",
     'dep.inMin': " (en {n} min)",
     'dep.pause': " • Pausa de regulació de {n} min",
     'dep.leavesFor': " • Sortida cap a {dest} a les {time}",
