@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1093,7 +1094,7 @@ func TestGtfsImport_ZipEntryTotalLimitsAndMultiPassBudget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseBBox: %v", err)
 	}
-	err = importGTFSContextWithLimits(context.Background(), "test_agency", zipPath, outMulti, bbox, "41.50,41.60,2.40,2.50", "A1", gtfsZipLimits{
+	err = importGTFSContextWithLimits(context.Background(), "test_agency", zipPath, outMulti, bbox, "41.50,41.60,2.40,2.50", "agency:A1", gtfsZipLimits{
 		maxEntryBytes: maxEntry,
 		maxTotalBytes: totalBytes,
 	})
@@ -1181,6 +1182,35 @@ func (c *failOnNthErrCtx) Err() error {
 		return context.Canceled
 	}
 	return nil
+}
+
+func TestGtfsImport_UnmatchedRouteFilterDiagnosticLog(t *testing.T) {
+	tmpDir := t.TempDir()
+	zipPath := filepath.Join(tmpDir, "nomatch_diag.zip")
+	outDB := filepath.Join(tmpDir, "nomatch_diag.db")
+	feed := baseValidFeed()
+	feed["agency.txt"] = "agency_id,agency_name,agency_url,agency_timezone\nTUS_109,TUS Sabadell,https://tus.cat,Europe/Madrid\nAVZ_7,Avanza Rubí,https://avanza.es,Europe/Madrid\n"
+	feed["routes.txt"] = "route_id,agency_id,route_short_name,route_long_name,route_type\nR1,TUS_109,L1,Sabadell L1,3\n"
+	writeTestZip(t, zipPath, feed)
+
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&logBuf)
+	defer log.SetOutput(origOut)
+
+	err := importGTFSContext(context.Background(), "test_nomatch", zipPath, outDB, nil, "", "agency:NO_SUCH_")
+	if err == nil {
+		t.Fatal("expected error for zero-route filtered import, got nil")
+	}
+	lines := strings.Split(strings.TrimSpace(logBuf.String()), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("expected 1 diagnostic log line, got %d: %q", len(lines), logBuf.String())
+	}
+	for _, want := range []string{"test_nomatch", "agency:NO_SUCH_", "AVZ_", "TUS_", "Avanza Rubí", "TUS Sabadell"} {
+		if !strings.Contains(lines[0], want) {
+			t.Errorf("diagnostic log %q missing %q", lines[0], want)
+		}
+	}
 }
 
 func TestGtfsImport_RouteFilterMacOSXAndCancellation(t *testing.T) {
@@ -1292,26 +1322,145 @@ func TestGtfsImport_RouteFilterMacOSXAndCancellation(t *testing.T) {
 		}
 	})
 
-	// 2. routeFilter matching zero routes also drops all agencies.
+	// 2. routeFilter matching zero routes rejects the import and removes .tmp.
 	t.Run("routeFilter_no_match_drops_agencies", func(t *testing.T) {
 		zipPath := filepath.Join(tmpDir, "nomatch.zip")
 		outDB := filepath.Join(tmpDir, "nomatch.db")
 		writeTestZip(t, zipPath, baseValidFeed())
 
-		if err := importGTFSContext(context.Background(), "test_nomatch", zipPath, outDB, nil, "", "agency:NO_SUCH_"); err != nil {
-			t.Fatalf("importGTFSContext: %v", err)
+		err := importGTFSContext(context.Background(), "test_nomatch", zipPath, outDB, nil, "", "agency:NO_SUCH_")
+		if err == nil {
+			t.Fatal("expected error for zero-route filtered import, got nil")
+		}
+		if _, statErr := os.Stat(outDB); !os.IsNotExist(statErr) {
+			t.Errorf("expected %s not to exist after rejected import, stat err=%v", outDB, statErr)
+		}
+		if _, statErr := os.Stat(outDB + ".tmp"); !os.IsNotExist(statErr) {
+			t.Errorf("expected %s.tmp to be removed after rejected import, stat err=%v", outDB, statErr)
+		}
+	})
+
+	// 2b. Zero-route filtered import preserves an existing valid database.
+	t.Run("routeFilter_no_match_preserves_existing_db", func(t *testing.T) {
+		zipPath := filepath.Join(tmpDir, "preserve_routes.zip")
+		outDB := filepath.Join(tmpDir, "preserve_routes.db")
+		writeTestZip(t, zipPath, baseValidFeed())
+
+		if err := importGTFSContext(context.Background(), "rubibus", zipPath, outDB, nil, "", ""); err != nil {
+			t.Fatalf("seed valid db: %v", err)
+		}
+		fiBefore, err := os.Stat(outDB)
+		if err != nil {
+			t.Fatalf("stat seed db: %v", err)
+		}
+
+		err = importGTFSContext(context.Background(), "rubibus", zipPath, outDB, nil, "", "agency:NO_SUCH_")
+		if err == nil {
+			t.Fatal("expected error when routeFilter matches 0 routes")
+		}
+		if _, statErr := os.Stat(outDB + ".tmp"); !os.IsNotExist(statErr) {
+			t.Errorf("expected .tmp removed, stat err=%v", statErr)
+		}
+		fiAfter, err := os.Stat(outDB)
+		if err != nil {
+			t.Fatalf("stat preserved db: %v", err)
+		}
+		if !fiAfter.ModTime().Equal(fiBefore.ModTime()) {
+			t.Errorf("existing db mtime changed: %v -> %v", fiBefore.ModTime(), fiAfter.ModTime())
+		}
+		db, err := sql.Open("sqlite", outDB)
+		if err != nil {
+			t.Fatalf("open preserved db: %v", err)
+		}
+		defer db.Close()
+		var routes, trips int
+		_ = db.QueryRow("SELECT COUNT(*) FROM routes").Scan(&routes)
+		_ = db.QueryRow("SELECT COUNT(*) FROM trips").Scan(&trips)
+		if routes == 0 || trips == 0 {
+			t.Fatalf("preserved db was emptied: routes=%d trips=%d", routes, trips)
+		}
+	})
+
+	// 2c. Zero-trip import rejects and preserves an existing valid database.
+	t.Run("zero_trips_preserves_existing_db", func(t *testing.T) {
+		validZip := filepath.Join(tmpDir, "preserve_trips_valid.zip")
+		emptyTripsZip := filepath.Join(tmpDir, "preserve_trips_empty.zip")
+		outDB := filepath.Join(tmpDir, "preserve_trips.db")
+		writeTestZip(t, validZip, baseValidFeed())
+		noTripsFeed := baseValidFeed()
+		noTripsFeed["trips.txt"] = "route_id,service_id,trip_id,trip_headsign,direction_id\n"
+		writeTestZip(t, emptyTripsZip, noTripsFeed)
+
+		if err := importGTFSContext(context.Background(), "rubibus", validZip, outDB, nil, "", ""); err != nil {
+			t.Fatalf("seed valid db: %v", err)
+		}
+		err := importGTFSContext(context.Background(), "rubibus", emptyTripsZip, outDB, nil, "", "")
+		if err == nil {
+			t.Fatal("expected error when import keeps 0 trips")
+		}
+		if _, statErr := os.Stat(outDB + ".tmp"); !os.IsNotExist(statErr) {
+			t.Errorf("expected .tmp removed, stat err=%v", statErr)
+		}
+		db, err := sql.Open("sqlite", outDB)
+		if err != nil {
+			t.Fatalf("open preserved db: %v", err)
+		}
+		defer db.Close()
+		var trips int
+		_ = db.QueryRow("SELECT COUNT(*) FROM trips").Scan(&trips)
+		if trips == 0 {
+			t.Fatal("expected existing trips to be preserved")
+		}
+	})
+
+	// 2d. Rubíbus agency-name fallback imports routes when agency_id prefix is renamed.
+	t.Run("rubibus_agency_name_fallback", func(t *testing.T) {
+		zipPath := filepath.Join(tmpDir, "rubibus_renamed.zip")
+		outDB := filepath.Join(tmpDir, "rubibus_renamed.db")
+		feed := baseValidFeed()
+		feed["agency.txt"] = strings.Join([]string{
+			"agency_id,agency_name,agency_url,agency_timezone",
+			"TUS_109,TUS Sabadell,https://tus.cat,Europe/Madrid",
+			"AVZ_99,Autobusos Urbans de Rubí,https://rubi.avanzagrupo.com,Europe/Madrid",
+			"FIG_47,TEISA Figueres,https://teisa-bus.com,Europe/Madrid",
+		}, "\n") + "\n"
+		feed["routes.txt"] = strings.Join([]string{
+			"route_id,agency_id,route_short_name,route_long_name,route_type",
+			"TUS_R1,TUS_109,L1,Sabadell L1,3",
+			"AVZ_L1,AVZ_99,L1,Can Serrafossà - El Pinar,3",
+			"FIG_R1,FIG_47,L1,Figueres L1,3",
+		}, "\n") + "\n"
+		feed["trips.txt"] = strings.Join([]string{
+			"route_id,service_id,trip_id,trip_headsign,direction_id",
+			"TUS_R1,S1,T_TUS,Sabadell,0",
+			"AVZ_L1,S1,T_RUB,El Pinar,0",
+			"FIG_R1,S1,T_FIG,Figueres,0",
+		}, "\n") + "\n"
+		feed["stop_times.txt"] = strings.Join([]string{
+			"trip_id,arrival_time,departure_time,stop_id,stop_sequence",
+			"T_TUS,08:00:00,08:00:00,ST1,1",
+			"T_TUS,08:10:00,08:10:00,ST2,2",
+			"T_RUB,08:00:00,08:00:00,ST1,1",
+			"T_RUB,08:10:00,08:10:00,ST2,2",
+			"T_FIG,08:00:00,08:00:00,ST1,1",
+			"T_FIG,08:10:00,08:10:00,ST2,2",
+		}, "\n") + "\n"
+		writeTestZip(t, zipPath, feed)
+
+		if err := importGTFSContext(context.Background(), rubibusAgencyID, zipPath, outDB, nil, "", rubibusFilter); err != nil {
+			t.Fatalf("importGTFSContext(rubibus fallback): %v", err)
 		}
 		db, err := sql.Open("sqlite", outDB)
 		if err != nil {
 			t.Fatalf("open outDB: %v", err)
 		}
 		defer db.Close()
-
-		var agencies, routes int
-		_ = db.QueryRow("SELECT COUNT(*) FROM agencies").Scan(&agencies)
-		_ = db.QueryRow("SELECT COUNT(*) FROM routes").Scan(&routes)
-		if agencies != 0 || routes != 0 {
-			t.Errorf("got agencies=%d routes=%d, want 0, 0", agencies, routes)
+		var keptRoute string
+		var routeCount int
+		_ = db.QueryRow("SELECT COUNT(*) FROM routes").Scan(&routeCount)
+		_ = db.QueryRow("SELECT route_id FROM routes LIMIT 1").Scan(&keptRoute)
+		if routeCount != 1 || keptRoute != "AVZ_L1" {
+			t.Fatalf("got routeCount=%d keptRoute=%q, want 1 and AVZ_L1", routeCount, keptRoute)
 		}
 	})
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -775,5 +776,119 @@ func TestConditionalRefreshSharedZipDeduplication(t *testing.T) {
 	runSingleRefresherPass(t, srcs)
 	if hits.Load() != 2 {
 		t.Fatalf("shared conditional 304 hits = %d, want 2 (1 per pass)", hits.Load())
+	}
+}
+
+func TestUnknownStatusHourlyConditionalRefresh(t *testing.T) {
+	gtfsTmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", gtfsTmpDir)
+	now := time.Date(2026, 12, 19, 14, 0, 0, 0, madrid)
+	origNow := gtfsRefreshNow
+	gtfsRefreshNow = func() time.Time { return now }
+	t.Cleanup(func() { gtfsRefreshNow = origNow })
+
+	const (
+		agency    = rubibusAgencyID
+		etagV1    = `"nap-2059-empty"`
+		lastModV1 = "Sat, 19 Dec 2026 12:00:00 GMT"
+		etagV2    = `"nap-2059-fixed"`
+		lastModV2 = "Sat, 19 Dec 2026 15:00:00 GMT"
+	)
+
+	// Seed an empty "unknown" SQLite DB (0 routes, 0 calendar rows) with stored
+	// HTTP validators and current import_format + route_filter metadata.
+	dbPath := gtfsTimetablePath(agency)
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open empty db: %v", err)
+	}
+	if _, err := db.Exec(gtfsSchema); err != nil {
+		_ = db.Close()
+		t.Fatalf("init schema: %v", err)
+	}
+	metaRows := [][2]string{
+		{"agency_id", agency},
+		{"import_format", gtfsImportFormat},
+		{"route_filter", rubibusFilter},
+		{"http_etag", etagV1},
+		{"http_last_modified", lastModV1},
+	}
+	for _, m := range metaRows {
+		if _, err := db.Exec("INSERT INTO gtfs_meta (key, value) VALUES (?, ?)", m[0], m[1]); err != nil {
+			_ = db.Close()
+			t.Fatalf("insert meta %s: %v", m[0], err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close empty db: %v", err)
+	}
+
+	// Verify gtfsConditionalValidators enables hourly conditional checks for unknown status.
+	v, ok := gtfsConditionalValidators(context.Background(), agency, dbPath, now)
+	if !ok {
+		t.Fatal("expected gtfsConditionalValidators to return ok=true for unknown status with validators")
+	}
+	if v.ETag != etagV1 || v.LastModified != lastModV1 {
+		t.Fatalf("validators = %+v, want ETag=%q LastModified=%q", v, etagV1, lastModV1)
+	}
+
+	// Prepare a recovered valid ZIP for pass 2.
+	fixtureDir := t.TempDir()
+	recoveredZipPath := filepath.Join(fixtureDir, "recovered.zip")
+	feed := makeExpiringFeed([]string{"L1", "L2"}, "20270630")
+	feed["agency.txt"] = "agency_id,agency_name,agency_url,agency_timezone\nRUB_1,Rubíbus,https://rubi.avanzagrupo.com,Europe/Madrid\n"
+	feed["routes.txt"] = strings.ReplaceAll(feed["routes.txt"], ",A1,", ",RUB_1,")
+	writeTestZip(t, recoveredZipPath, feed)
+	recoveredZip, err := os.ReadFile(recoveredZipPath)
+	if err != nil {
+		t.Fatalf("read recovered zip: %v", err)
+	}
+
+	var mode atomic.Int32 // 1 = 304 Not Modified, 2 = 200 OK recovered feed
+	mode.Store(1)
+	var hits atomic.Int32
+	var notModHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if mode.Load() == 1 && r.Header.Get("If-None-Match") == etagV1 {
+			notModHits.Add(1)
+			w.Header().Set("ETag", etagV1)
+			w.Header().Set("Last-Modified", lastModV1)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", etagV2)
+		w.Header().Set("Last-Modified", lastModV2)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(recoveredZip)
+	}))
+	defer srv.Close()
+
+	src := rtSource{
+		AgencyID:          agency,
+		staticURL:         srv.URL + "/2059.zip",
+		staticRouteFilter: rubibusFilter,
+	}
+
+	// Pass 1: fresh (<20h) unknown DB triggers conditional GET -> 304 Not Modified.
+	runSingleRefresherPass(t, []rtSource{src})
+	if hits.Load() != 1 || notModHits.Load() != 1 {
+		t.Fatalf("pass 1 hits=%d notModHits=%d, want 1 and 1", hits.Load(), notModHits.Load())
+	}
+
+	// Pass 2: upstream publishes fixed feed -> 200 OK re-imports and recovers routes.
+	mode.Store(2)
+	runSingleRefresherPass(t, []rtSource{src})
+	if hits.Load() != 2 {
+		t.Fatalf("pass 2 hits=%d, want 2", hits.Load())
+	}
+	tt, err := openRtTimetable(dbPath)
+	if err != nil || tt == nil {
+		t.Fatalf("open recovered db: %v", err)
+	}
+	routes := tt.routeShortNames(context.Background())
+	_ = tt.db.Close()
+	if _, ok := routes["L1"]; !ok {
+		t.Fatalf("recovered routes = %v, want L1", routes)
 	}
 }

@@ -503,10 +503,26 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 	filtered := bbox != nil || routeFilter != ""
 
 	if routeFilter != "" {
+		agencyNamesByID := make(map[string]string)
+		if err := eachCSV(agencyFile, budget, func(r *csvRow) error {
+			if name := strings.TrimSpace(r.get("agency_name")); name != "" {
+				agencyNamesByID[r.get("agency_id")] = name
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
 		keptRouteIDs, keptGtfsAgencyIDs = make(idSet), make(idSet)
+		seenRouteCount, seenRouteAgencyIDs := 0, make(idSet)
 		if err := eachCSV(routesFile, budget, func(r *csvRow) error {
 			rid, gid := r.get("route_id"), r.get("agency_id")
-			if rid != "" && matchGtfsRouteFilter(routeFilter, gid, rid) {
+			if rid != "" {
+				seenRouteCount++
+				if gid != "" {
+					seenRouteAgencyIDs[gid] = struct{}{}
+				}
+			}
+			if rid != "" && matchGtfsRouteFilter(routeFilter, gid, rid, agencyNamesByID[gid]) {
 				keptRouteIDs[rid] = struct{}{}
 				if gid != "" {
 					keptGtfsAgencyIDs[gid] = struct{}{}
@@ -515,6 +531,10 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 			return nil
 		}); err != nil {
 			return err
+		}
+		if len(keptRouteIDs) == 0 {
+			logUnmatchedGtfsRouteFilter(agencyID, routeFilter, seenRouteCount, seenRouteAgencyIDs, agencyNamesByID)
+			return fmt.Errorf("empty GTFS import for %s: routeFilter %q matched 0 routes", agencyID, routeFilter)
 		}
 		keptTripIDs, keptServiceIDs, keptShapeIDs = make(idSet), make(idSet), make(idSet)
 		if err := eachCSV(tripsFile, budget, func(r *csvRow) error {
@@ -870,6 +890,9 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 		}
 	}
 
+	if kept["routes"] == 0 || kept["trips"] == 0 {
+		return fmt.Errorf("empty GTFS import for %s: kept %d routes, %d trips", agencyID, kept["routes"], kept["trips"])
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit tx: %w", err)
 	}

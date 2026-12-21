@@ -1986,6 +1986,48 @@ func TestPollSyncTimetableErrorsAndCatalogMerges(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("empty routes db preserves existing non-empty rtCatalog", func(t *testing.T) {
+		const agency = "sync_preserve_nonempty"
+		dbPath := filepath.Join(gtfsDir, agency+".db")
+		db, err := sql.Open("sqlite", dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`CREATE TABLE routes (route_id TEXT, short_name TEXT, long_name TEXT, color TEXT, text_color TEXT, route_type INTEGER, agency_id TEXT);`); err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
+		_ = db.Close()
+
+		existing := &rtCatalogOp{
+			AgencyID: agency,
+			Mode:     "bus",
+			Lines: []rtRoute{
+				{Code: "L1", Name: "Can Serrafossà - El Pinar"},
+				{Code: "L2", Name: "Can Vallhonrat - El Pinar"},
+			},
+		}
+		rtCatalog.Store(agency, existing)
+		p := &rtPoller{src: rtSource{AgencyID: agency, Mode: "bus"}}
+		t.Cleanup(func() {
+			rtCatalog.Delete(agency)
+			if p.tt != nil {
+				_ = p.tt.db.Close()
+			}
+		})
+
+		p.syncTimetable(context.Background())
+
+		v, ok := rtCatalog.Load(agency)
+		if !ok {
+			t.Fatal("expected rtCatalog entry preserved")
+		}
+		got := v.(*rtCatalogOp)
+		if len(got.Lines) != 2 || got.Lines[0].Code != "L1" {
+			t.Fatalf("rtCatalog lines overwritten: got %+v, want 2 preserved lines", got.Lines)
+		}
+	})
 }
 
 func TestDefaultRtSourcesEnvToggles(t *testing.T) {

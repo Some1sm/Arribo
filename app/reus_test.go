@@ -129,6 +129,24 @@ func TestMatchGtfsRouteFilterAndAtmUrbanFormat(t *testing.T) {
 			t.Errorf("expected (%q, %q) to match atmUrbanFilter", tc.agencyID, tc.routeID)
 		}
 	}
+	if !matchGtfsRouteFilter(rubibusFilter, "RUB_12", "RUB_L1") {
+		t.Error("expected RUB_12 to match rubibusFilter by prefix")
+	}
+	if !matchGtfsRouteFilter(rubibusFilter, "AVZ_99", "AVZ_L1", "Autobusos Urbans de Rubí") {
+		t.Error("expected renamed prefix with agency_name containing Rubí to match rubibusFilter")
+	}
+	if !matchGtfsRouteFilter(rubibusFilter, "AVZ_99", "AVZ_L1", "RUBIBUS S.A.") {
+		t.Error("expected renamed prefix with agency_name containing RUBIBUS to match rubibusFilter")
+	}
+	if matchGtfsRouteFilter(rubibusFilter, "TUS_109", "TUS_979", "TUS Sabadell") {
+		t.Error("expected TUS Sabadell not to match rubibusFilter")
+	}
+	if matchGtfsRouteFilter(tusSabadellFilter, "AVZ_99", "AVZ_L1", "Rubíbus") {
+		t.Error("expected Rubíbus not to match tusSabadellFilter")
+	}
+	if matchGtfsRouteFilter(atmUrbanFilter, "AVZ_99", "AVZ_L1", "Rubíbus") {
+		t.Error("expected Rubíbus not to match atmUrbanFilter")
+	}
 
 	formatCases := []struct {
 		agencyID  string
@@ -177,6 +195,36 @@ func TestCataloniaUrbanSourcesGate(t *testing.T) {
 	got := cataloniaUrbanSources()
 	if len(got) != 4 {
 		t.Fatalf("expected 4 Catalonia urban sources, got %d", len(got))
+	}
+}
+
+func TestRubibusFilterEnvOverride(t *testing.T) {
+	t.Setenv("ARRIBO_CATALONIA_URBAN", "1")
+	t.Setenv("NAP_API_KEY", "testkey")
+	t.Setenv("ARRIBO_RUBIBUS_FILTER", "")
+	if got := effectiveRubibusFilter(); got != rubibusFilter {
+		t.Fatalf("default effectiveRubibusFilter() = %q, want %q", got, rubibusFilter)
+	}
+
+	const custom = "agency:AVZ_;route:RUB_1"
+	t.Setenv("ARRIBO_RUBIBUS_FILTER", "  "+custom+"  ")
+	if got := effectiveRubibusFilter(); got != custom {
+		t.Fatalf("overridden effectiveRubibusFilter() = %q, want %q", got, custom)
+	}
+	var rubibusSrc rtSource
+	for _, src := range cataloniaUrbanSources() {
+		if src.AgencyID == rubibusAgencyID {
+			rubibusSrc = src
+		}
+	}
+	if rubibusSrc.staticRouteFilter != custom {
+		t.Fatalf("rubibus staticRouteFilter = %q, want %q", rubibusSrc.staticRouteFilter, custom)
+	}
+	if !matchGtfsRouteFilter(rubibusSrc.staticRouteFilter, "AVZ_10", "AVZ_L1") {
+		t.Error("expected overridden filter to match AVZ_10")
+	}
+	if matchGtfsRouteFilter(rubibusSrc.staticRouteFilter, "RUB_10", "RUB_L1") {
+		t.Error("expected overridden filter not to match RUB_10 when replaced")
 	}
 }
 
