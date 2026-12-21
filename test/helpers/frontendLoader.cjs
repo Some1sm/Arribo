@@ -153,7 +153,7 @@ const CSS_IMPORT_RE = /^[ \t]*@import[ \t]+(?:url\([ \t]*)?(?:"([^"]+)"|'([^']+)
 function readAllCss() {
   const seen = new Set();
   const chunks = [];
-  for (const entry of ['public/css/base.css', 'public/css/index.css', 'public/css/plan.css', 'public/css/dades.css']) {
+  for (const entry of ['public/css/base.css', 'public/css/feature-map.css', 'public/css/index.css', 'public/css/plan.css', 'public/css/dades.css']) {
     const absEntry = path.resolve(ROOT, entry);
     const src = fs.readFileSync(absEntry, 'utf8');
     const dir = path.dirname(absEntry);

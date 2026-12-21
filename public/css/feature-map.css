@@ -1,0 +1,11 @@
+/* ===================================================================
+   Arribo! shared map & itinerary stylesheet entrypoint — @import-only,
+   cascade order is the contract. Loaded after base.css and before page
+   stylesheets on index.html and plan.html so both routes share one cached
+   map CSS chunk with zero duplication in production bundles.
+   =================================================================== */
+
+@import './components/map-popups.css?v=9.4.254';
+@import './components/map-markers.css?v=9.4.254';
+@import './components/disruptions.css?v=9.4.254';
+@import './components/itinerary.css?v=9.4.254';

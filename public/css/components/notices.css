@@ -152,10 +152,6 @@
 .is-offline .update-banner-dismiss {
   bottom: 4.5rem;
 }
-.journey-row { display: flex; gap: .4rem; margin: .4rem 0; }
-.journey-row button:first-child { flex: 1; text-align: left; }
-#journey-library { margin: 1rem 0; font-size: .85rem; }
-#journey-library button { padding: .4rem; cursor: pointer; }
 .is-offline .fav-countdown-badge { visibility: hidden; }
 
 

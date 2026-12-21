@@ -135,6 +135,8 @@
 }
 
 .planner-itinerary-card {
+  position: relative;
+  cursor: pointer;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
@@ -222,10 +224,79 @@
   display: inline-block;
 }
 
+.planner-itinerary-select-btn {
+  appearance: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  display: block;
+  width: 100%;
+  min-height: 32px;
+}
+
+.planner-itinerary-select-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+}
+
+.planner-itinerary-select-btn .planner-card-header {
+  width: 100%;
+}
+
+.planner-itinerary-card .planner-itinerary-notices a,
+.planner-itinerary-card .btn-start-guided-nav,
+.planner-itinerary-card .btn-view-itinerary-map {
+  position: relative;
+  z-index: 2;
+}
+
+button.trip-summary-content {
+  appearance: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  min-height: 32px;
+  border-radius: var(--radius-xs);
+}
+
+button.trip-summary-content:focus-visible,
+.planner-itinerary-select-btn:focus-visible,
+.btn-start-guided-nav:focus-visible,
+.btn-view-itinerary-map:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.plan-results-area:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
 @media (max-width: 768px) {
   .planner-itinerary-card {
     padding: 0.75rem;
     margin-bottom: 0.6rem;
+  }
+
+  button.trip-summary-content,
+  .planner-itinerary-select-btn {
+    min-height: 40px;
   }
 
   .planner-card-header {

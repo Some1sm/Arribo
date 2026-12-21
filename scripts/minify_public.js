@@ -334,6 +334,9 @@ function rewriteServiceWorker(root, bundles) {
   if (fs.existsSync(path.join(root, 'css', 'base.css'))) {
     coreShell.push('  `/css/base.css?v=${VERSION}`');
   }
+  if (fs.existsSync(path.join(root, 'css', 'feature-map.css'))) {
+    coreShell.push('  `/css/feature-map.css?v=${VERSION}`');
+  }
   if (fs.existsSync(path.join(root, 'css', 'index.css'))) {
     coreShell.push('  `/css/index.css?v=${VERSION}`');
   }

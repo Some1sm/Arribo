@@ -189,6 +189,8 @@
   padding: 0.16rem 0.5rem;
   border-radius: var(--radius-xs);
   transition: transform var(--transition-fast), filter var(--transition-fast);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .nearby-line-jump:hover {
@@ -264,6 +266,8 @@
   cursor: pointer;
   flex-shrink: 0;
   transition: color var(--transition-fast), border-color var(--transition-fast), background var(--transition-fast), transform var(--transition-fast);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .btn-line-card-fav:hover {
@@ -293,6 +297,7 @@
 
 .landing-fav-code,
 .landing-nearby-code {
+  display: block;
   font-size: 0.72rem;
   font-family: var(--font-mono);
   color: var(--text-muted);
@@ -309,9 +314,66 @@
   border-radius: var(--radius-xs);
   transition: all var(--transition-fast);
   line-height: 1;
+  min-width: 32px;
+  min-height: 32px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .btn-fav-remove:hover {
   color: var(--accent-danger, #ef4444);
   background: rgba(239, 68, 68, 0.15);
+}
+
+.landing-fav-card-main,
+.landing-nearby-card-main {
+  appearance: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+}
+
+.landing-fav-card-main::after,
+.landing-nearby-card-main::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+}
+
+.landing-fav-card .btn-fav-remove,
+.landing-nearby-card .nearby-line-jump {
+  position: relative;
+  z-index: 2;
+}
+
+.btn-line-card-fav:focus-visible,
+.btn-fav-remove:focus-visible,
+.landing-fav-card-main:focus-visible,
+.landing-nearby-card-main:focus-visible,
+.nearby-line-jump:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@media (max-width: 768px) {
+  .landing-fav-card-main,
+  .landing-nearby-card-main,
+  .btn-fav-remove { min-height: 40px; }
+  .btn-fav-remove { min-width: 40px; }
 }

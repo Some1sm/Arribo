@@ -43,6 +43,7 @@
 
 .landing-fav-title,
 .landing-nearby-title {
+  display: block;
   font-size: 0.96rem;
   font-weight: 800;
   color: var(--text-primary);

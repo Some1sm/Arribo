@@ -18,7 +18,7 @@ const appJs = fl.readConcat(fl.MAIN_APP_CORE_FILES);
 const mapJs = fl.readConcat(fl.MAP_FILES);
 const stopFeaturesJs = fl.read(fl.STOP_FEATURES_FILE);
 const planJs = fl.readConcat(fl.PLANNER_CORE_FILES);
-const css = fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/index.css');
+const css = fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/index.css') + '\n' + fl.bundleCss('public/css/plan.css');
 
 // 1. Single-action controls converted to native <button type="button">
 assert.match(indexHtml, /<button\s+type="button"\s+class="line-selector-current"\s+id="line-selector-current-info"/, '#line-selector-current-info is a native button');

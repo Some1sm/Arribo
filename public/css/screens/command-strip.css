@@ -287,7 +287,64 @@
   transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
   text-decoration: none;
   position: relative;
-  overflow: hidden;
+  overflow: visible;
+}
+
+.landing-line-card-main {
+  appearance: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  border-radius: var(--radius-lg);
+}
+
+.landing-line-card-main::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+}
+
+.landing-line-card .btn-line-card-fav,
+.landing-line-card .btn-fav-remove {
+  position: relative;
+  z-index: 2;
+}
+
+button.landing-stop-card {
+  appearance: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  width: 100%;
+  min-height: 32px;
+}
+
+button.landing-stop-card:focus-visible,
+.landing-line-card-main:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@media (max-width: 768px) {
+  button.landing-stop-card,
+  .landing-line-card-main { min-height: 40px; }
 }
 
 .landing-line-card:hover {
@@ -298,6 +355,7 @@
 
 .landing-line-badge {
   font-family: var(--font-sans);
+  font-feature-settings: "tnum" 1;
   font-variant-numeric: tabular-nums;
   font-size: 0.92rem;
   font-weight: 700;
@@ -313,11 +371,13 @@
 }
 
 .landing-line-info {
+  display: block;
   flex: 1;
   min-width: 0;
 }
 
 .landing-line-title {
+  display: block;
   font-size: 0.92rem;
   font-weight: 700;
   color: var(--text-primary);
@@ -340,6 +400,7 @@
   color: var(--text-muted);
   transition: transform 0.2s ease, color 0.2s ease;
   flex-shrink: 0;
+  pointer-events: none;
 }
 
 .landing-line-card:hover .landing-line-arrow {

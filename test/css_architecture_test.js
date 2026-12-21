@@ -5,21 +5,25 @@
  *
  * Guards the modular CSS architecture invariants:
  *  1. public/css/base.css imports only allowlisted shared core/ and cross-page
- *     components/ slices (zero screens/* or feature-only slices), while
- *     index.css and plan.css load their moved feature slices before screen rules.
- *  2. public/index.html loads base.css and index.css; fonts.html and sobre.html
- *     load only base.css; dades.html loads base.css + dades.css; plan.html loads
- *     base.css + plan.css — all pinned to sw.js VERSION.
+ *     components/ slices (zero screens/* or feature-only slices, zero landing/
+ *     planner/stop-modal leakage), public/css/feature-map.css owns the 4 shared
+ *     map/disruptions/itinerary slices, and index.css and plan.css share zero
+ *     @import targets.
+ *  2. public/index.html loads base.css + feature-map.css + index.css;
+ *     plan.html loads base.css + feature-map.css + plan.css;
+ *     dades.html loads base.css + dades.css;
+ *     fonts.html and sobre.html load only base.css — all pinned to sw.js VERSION.
  *  3. No stylesheet under public/css/ exceeds 500 lines.
  *  4. Every relative @import in public/css/*.css carries ?v=<VERSION> matching
  *     public/sw.js and passes sw.js's isVersionedAsset() predicate.
- *  5. bundleCss() resolves all 4 root CSS entrypoints with zero missing imports.
+ *  5. bundleCss() resolves all 5 root CSS entrypoints with zero missing imports.
  *  6. public/css/index.css imports ./screens/responsive.css after base component
  *     and screen stylesheets and before landing-mode viewport overrides.
- *  6. public/css/core/tokens.css is the only stylesheet declaring bare :root.
- *  7. Internal !important declarations across public/css/ stay <= 116
- *     (excluding .leaflet-*, @media print, and prefers-reduced-motion).
- *  8. Cross-file selector splits stay <= 49 top-level and <= 202 all-context.
+ *  7. public/css/core/tokens.css is the only stylesheet declaring bare :root.
+ *  8. Internal !important declarations across public/css/ (excluding .leaflet-*,
+ *     @media print, and prefers-reduced-motion) and cross-file selector splits
+ *     (top-level and all-context) enforce upper bounds and downward ratchets
+ *     against scripts/frontend_guardrail_baseline.json.
  */
 
 const assert = require('node:assert/strict');
@@ -30,11 +34,10 @@ const { bundleCss } = require('../scripts/lib/css_bundle');
 
 const ROOT = path.resolve(__dirname, '..');
 const CSS_DIR = path.join(ROOT, 'public', 'css');
+const BASELINE_REL = 'scripts/frontend_guardrail_baseline.json';
+const BASELINE_PATH = path.join(ROOT, BASELINE_REL);
 const MAX_LINES = 500;
-const MAX_INTERNAL_IMPORTANT = 119;
-const MAX_TOP_LEVEL_SPLIT_SELECTORS = 51;
-const MAX_ALL_CONTEXT_SPLIT_SELECTORS = 203;
-const ROOT_ENTRYPOINTS = ['base.css', 'index.css', 'dades.css', 'plan.css'];
+const ROOT_ENTRYPOINTS = ['base.css', 'feature-map.css', 'index.css', 'dades.css', 'plan.css'];
 const IMPORT_RE = /^[ \t]*@import[ \t]+(?:url\([ \t]*)?(?:"([^"]+)"|'([^']+)')[ \t]*\)?[ \t]*;[ \t]*$/gm;
 
 const BASE_CSS_ALLOWLIST = new Set([
@@ -42,16 +45,15 @@ const BASE_CSS_ALLOWLIST = new Set([
   'core/reset.css',
   'components/header.css',
   'components/header-settings.css',
+  'components/telemetry-components.css',
   'components/modals.css',
   'components/footer.css',
   'components/header-responsive.css',
   'components/buttons.css',
   'components/notices.css',
   'components/page-shell.css',
-  'components/telemetry-components.css',
   'components/design-system.css',
   'core/motion.css',
-  'components/native-cards.css',
   'components/shell-helpers.css',
   'core/utilities.css'
 ]);
@@ -63,9 +65,18 @@ const SHARED_LEAFLET_SLICES = [
   'components/itinerary.css'
 ];
 
-const INDEX_ONLY_MOVED_SLICES = [
-  'components/modals-stop.css',
-  ...SHARED_LEAFLET_SLICES
+const FORBIDDEN_BASE_SELECTORS = [
+  '.landing-line-card',
+  '.landing-line-badge',
+  '.landing-fav-card-main',
+  '.btn-planner-search',
+  '#journey-library',
+  '.journey-row',
+  '.planner-itinerary-card',
+  '.stop-modal',
+  '.stop-modal-backdrop',
+  '.modal-hub-connections',
+  '.bus-id-badge'
 ];
 
 const swSrc = fs.readFileSync(path.join(ROOT, 'public', 'sw.js'), 'utf8');
@@ -183,7 +194,7 @@ function parseStyleRules(cssSrc) {
 
 console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and cascade ratchets...');
 
-// 1. base.css allowlist & page-scoped feature slice placement.
+// 1. base.css allowlist, feature-map.css ownership, and zero shared imports across index.css and plan.css.
 {
   const baseImports = extractRelativeImports('base.css');
   const screenImports = baseImports.filter((spec) => /(?:^|\/)screens\//.test(spec));
@@ -197,30 +208,59 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
   );
   assert.equal(baseImports.length, BASE_CSS_ALLOWLIST.size, `base.css must import ${BASE_CSS_ALLOWLIST.size} shared slices`);
 
-  const indexImports = extractRelativeImports('index.css');
+  const bundledBase = bundleCss(path.join(CSS_DIR, 'base.css'));
+  const baseSelectors = new Set();
+  for (const rule of parseStyleRules(bundledBase)) {
+    for (const sel of splitSelectorList(rule.selector)) {
+      baseSelectors.add(sel);
+    }
+  }
+  const leakedBaseSelectors = FORBIDDEN_BASE_SELECTORS.filter((sel) => baseSelectors.has(sel));
   assert.deepEqual(
-    indexImports.slice(0, INDEX_ONLY_MOVED_SLICES.length),
-    INDEX_ONLY_MOVED_SLICES,
-    'index.css must load the five moved feature slices first in cascade order'
+    leakedBaseSelectors,
+    [],
+    `base.css must not contain screen-specific selectors: found ${leakedBaseSelectors.join(', ')}`
+  );
+
+  const featureMapImports = extractRelativeImports('feature-map.css');
+  assert.deepEqual(
+    featureMapImports,
+    SHARED_LEAFLET_SLICES,
+    'feature-map.css must import only the four shared map/disruptions/itinerary slices in cascade order'
+  );
+
+  const indexImports = extractRelativeImports('index.css');
+  assert.equal(
+    indexImports[0],
+    'components/modals-stop.css',
+    'index.css must load components/modals-stop.css first before screen rules'
   );
 
   const planImports = extractRelativeImports('plan.css');
-  assert.deepEqual(
-    planImports.slice(0, SHARED_LEAFLET_SLICES.length),
-    SHARED_LEAFLET_SLICES,
-    'plan.css must load the four shared map/disruptions/itinerary slices first in cascade order'
-  );
   assert.ok(!planImports.includes('components/modals-stop.css'), 'plan.css must not import index-only components/modals-stop.css');
 
-  console.log(`  ✓ public/css/base.css imports only ${baseImports.length} allowlisted shared slices; index.css and plan.css scope feature slices before screen rules`);
+  const planImportSet = new Set(planImports);
+  const duplicatedImports = indexImports.filter((spec) => planImportSet.has(spec));
+  assert.deepEqual(
+    duplicatedImports,
+    [],
+    `index.css and plan.css must share zero @import targets; duplicated: ${duplicatedImports.join(', ')}`
+  );
+
+  for (const slice of SHARED_LEAFLET_SLICES) {
+    assert.ok(!indexImports.includes(slice), `index.css must not duplicate feature-map.css slice ${slice}`);
+    assert.ok(!planImports.includes(slice), `plan.css must not duplicate feature-map.css slice ${slice}`);
+  }
+
+  console.log(`  ✓ public/css/base.css imports only ${baseImports.length} clean shared slices; feature-map.css owns shared map slices with zero index.css/plan.css overlap`);
 }
 
 // 2. HTML page stylesheet links.
 {
   const pageExpectations = [
-    { page: 'index.html', expected: [`/css/base.css?v=${VERSION}`, `/css/index.css?v=${VERSION}`] },
+    { page: 'index.html', expected: [`/css/base.css?v=${VERSION}`, `/css/feature-map.css?v=${VERSION}`, `/css/index.css?v=${VERSION}`] },
     { page: 'dades.html', expected: [`/css/base.css?v=${VERSION}`, `/css/dades.css?v=${VERSION}`] },
-    { page: 'plan.html', expected: [`/css/base.css?v=${VERSION}`, `/css/plan.css?v=${VERSION}`] },
+    { page: 'plan.html', expected: [`/css/base.css?v=${VERSION}`, `/css/feature-map.css?v=${VERSION}`, `/css/plan.css?v=${VERSION}`] },
     { page: 'fonts.html', expected: [`/css/base.css?v=${VERSION}`] },
     { page: 'sobre.html', expected: [`/css/base.css?v=${VERSION}`] }
   ];
@@ -326,8 +366,35 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
   console.log('  ✓ public/css/index.css imports ./screens/responsive.css after base sheets and before landing overrides');
 }
 
-// 6-8. Single-file :root ownership, internal !important ceiling, and cross-file selector split ceilings.
+// 7-8. Single-file :root ownership and ratcheting CSS debt guardrails against frontend_guardrail_baseline.json.
+function auditCssDebt(actual, baseline) {
+  const errors = [];
+  const margin = baseline.cssDebtRatchetMargin ?? 5;
+  const caps = baseline.cssDebt || {};
+  const metrics = [
+    ['internalImportant', 'internal !important count'],
+    ['topLevelSplitSelectors', 'top-level cross-file split selectors'],
+    ['allContextSplitSelectors', 'all-context cross-file split selectors']
+  ];
+  for (const [key, label] of metrics) {
+    assert.equal(typeof caps[key], 'number', `${BASELINE_REL} must define numeric cssDebt.${key}`);
+    const cap = caps[key];
+    const value = actual[key];
+    if (value > cap) {
+      errors.push(`${label} (${value}) exceeds baseline ceiling (${cap}) in ${BASELINE_REL}`);
+    } else if (cap - value > margin) {
+      errors.push(
+        `CSS debt ratchet required: ${label} dropped to ${value} ` +
+        `(more than ${margin} below ceiling ${cap}); lower cssDebt.${key} in ${BASELINE_REL} from ${cap} to ${value}.`
+      );
+    }
+  }
+  return errors;
+}
+
 {
+  assert.ok(fs.existsSync(BASELINE_PATH), `Missing baseline file: ${BASELINE_REL}`);
+  const baseline = JSON.parse(fs.readFileSync(BASELINE_PATH, 'utf8'));
   const allFiles = listAllCssFiles(CSS_DIR);
   const bareRootOwners = new Set();
   let internalImportantCount = 0;
@@ -368,7 +435,7 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
     }
   }
 
-  // 6. Single-file :root ownership.
+  // 7. Single-file :root ownership.
   assert.deepEqual(
     [...bareRootOwners].sort(),
     ['core/tokens.css'],
@@ -376,10 +443,19 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
   );
   console.log('  ✓ public/css/core/tokens.css is the sole stylesheet declaring :root');
 
-  // 7. Internal !important ceiling.
-  assert.ok(
-    internalImportantCount <= MAX_INTERNAL_IMPORTANT,
-    `internal !important count (${internalImportantCount}) exceeds ceiling (${MAX_INTERNAL_IMPORTANT}); top files: ${
+  // 8. Internal !important and cross-file selector split ratchets.
+  const topLevelSplits = [...topLevelSelectors.entries()].filter(([, files]) => files.size >= 2);
+  const allContextSplits = [...allContextSelectors.entries()].filter(([, files]) => files.size >= 2);
+  const actualDebt = {
+    internalImportant: internalImportantCount,
+    topLevelSplitSelectors: topLevelSplits.length,
+    allContextSplitSelectors: allContextSplits.length
+  };
+  const debtErrors = auditCssDebt(actualDebt, baseline);
+  assert.deepEqual(
+    debtErrors,
+    [],
+    `CSS debt guardrail violations:\n- ${debtErrors.join('\n- ')}\nTop !important files: ${
       [...internalImportantByFile.entries()]
         .sort((a, b) => b[1] - a[1])
         .slice(0, 8)
@@ -387,24 +463,36 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
         .join(', ')
     }`
   );
-  console.log(`  ✓ internal !important count (${internalImportantCount}) is within ceiling (<= ${MAX_INTERNAL_IMPORTANT})`);
-
-  // 8. Cross-file selector split ceilings.
-  const topLevelSplits = [...topLevelSelectors.entries()].filter(([, files]) => files.size >= 2);
-  const allContextSplits = [...allContextSelectors.entries()].filter(([, files]) => files.size >= 2);
-
-  assert.ok(
-    topLevelSplits.length <= MAX_TOP_LEVEL_SPLIT_SELECTORS,
-    `top-level cross-file split selectors (${topLevelSplits.length}) exceed ceiling (${MAX_TOP_LEVEL_SPLIT_SELECTORS})`
-  );
-  assert.ok(
-    allContextSplits.length <= MAX_ALL_CONTEXT_SPLIT_SELECTORS,
-    `all-context cross-file split selectors (${allContextSplits.length}) exceed ceiling (${MAX_ALL_CONTEXT_SPLIT_SELECTORS})`
-  );
+  const { cssDebt: caps, cssDebtRatchetMargin: margin = 5 } = baseline;
   console.log(
-    `  ✓ cross-file selector splits (${topLevelSplits.length} top-level <= ${MAX_TOP_LEVEL_SPLIT_SELECTORS}, ` +
-    `${allContextSplits.length} all-context <= ${MAX_ALL_CONTEXT_SPLIT_SELECTORS})`
+    `  ✓ CSS debt within ratcheted baseline (margin ${margin}): ` +
+    `!important ${actualDebt.internalImportant}/${caps.internalImportant}, ` +
+    `top-level splits ${actualDebt.topLevelSplitSelectors}/${caps.topLevelSplitSelectors}, ` +
+    `all-context splits ${actualDebt.allContextSplitSelectors}/${caps.allContextSplitSelectors}`
   );
+
+  // Self-test both upper-bound and downward-ratchet failure modes.
+  const sampleBaseline = {
+    cssDebtRatchetMargin: 5,
+    cssDebt: { internalImportant: 100, topLevelSplitSelectors: 20, allContextSplitSelectors: 150 }
+  };
+  assert.deepEqual(
+    auditCssDebt({ internalImportant: 96, topLevelSplitSelectors: 18, allContextSplitSelectors: 147 }, sampleBaseline),
+    [],
+    'counts within ratchet margin must pass'
+  );
+  const overErrs = auditCssDebt(
+    { internalImportant: 101, topLevelSplitSelectors: 21, allContextSplitSelectors: 151 },
+    sampleBaseline
+  );
+  assert.equal(overErrs.length, 3, 'exceeding all 3 ceilings must report 3 errors');
+  const ratchetErrs = auditCssDebt(
+    { internalImportant: 94, topLevelSplitSelectors: 14, allContextSplitSelectors: 144 },
+    sampleBaseline
+  );
+  assert.equal(ratchetErrs.length, 3, 'dropping more than margin below all 3 ceilings must require ratchet');
+  assert.ok(ratchetErrs.every((e) => e.includes('ratchet required')), 'ratchet errors must prompt lowering baseline');
+  console.log('  ✓ CSS debt upper-bound and downward-ratchet self-tests passed');
 }
 
 console.log('🎉 ALL CSS ARCHITECTURE ASSERTIONS PASSED!');

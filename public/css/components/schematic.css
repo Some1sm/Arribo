@@ -38,25 +38,10 @@
   user-select: none;
 }
 
-.btn-stops-view-mode > span {
-  pointer-events: none;
-}
-
-.btn-stops-view-mode:hover {
-  background: var(--action);
-  color: var(--on-action);
-  border-color: var(--c10-primary);
-}
-
-.btn-stops-view-mode:active {
-  transform: scale(0.97);
-}
-
-.btn-stops-view-mode:focus-visible {
-  outline: 2px solid var(--c10-primary);
-  outline-offset: 2px;
-}
-
+.btn-stops-view-mode > span { pointer-events: none; }
+.btn-stops-view-mode:hover { background: var(--action); color: var(--on-action); border-color: var(--c10-primary); }
+.btn-stops-view-mode:active { transform: scale(0.97); }
+.btn-stops-view-mode:focus-visible { outline: 2px solid var(--c10-primary); outline-offset: 2px; }
 .btn-stops-view-mode.active {
   background: var(--action);
   color: var(--on-action);
@@ -64,31 +49,11 @@
   border-color: var(--c10-primary);
   box-shadow: 0 2px 8px var(--c10-primary-glow);
 }
-
-.stops-schematic-scroll {
-  padding: 10px 12px;
-  max-height: 520px;
-  overflow-y: auto;
-}
-
-.schematic-container {
-  display: flex;
-  flex-direction: column;
-}
-
-.schematic-dir-section {
-  display: flex;
-  flex-direction: column;
-  margin-bottom: 1.5rem;
-}
-
-.schematic-dir-section:last-child {
-  margin-bottom: 0.5rem;
-}
-
-.schematic-dir-section .stops-dir-header {
-  margin-bottom: 0.75rem;
-}
+.stops-schematic-scroll { padding: 10px 12px; max-height: 520px; overflow-y: auto; }
+.schematic-container { display: flex; flex-direction: column; }
+.schematic-dir-section { display: flex; flex-direction: column; margin-bottom: 1.5rem; }
+.schematic-dir-section:last-child { margin-bottom: 0.5rem; }
+.schematic-dir-section .stops-dir-header { margin-bottom: 0.75rem; }
 
 .schematic-header-summary {
   display: flex;
@@ -157,9 +122,11 @@
   position: relative;
   z-index: 2;
   margin-bottom: 4px;
+  transition: opacity 0.2s ease, background 0.2s ease, border-color 0.2s ease;
 }
 
 .schematic-station-item {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 12px;
@@ -169,19 +136,16 @@
   transition: background 0.15s ease;
 }
 
-.schematic-station-item:hover {
-  background: rgba(255, 255, 255, 0.04);
-}
-
-.schematic-station-item.is-target {
-  background: rgba(14, 165, 233, 0.08);
-}
+.schematic-station-item:hover { background: rgba(255, 255, 255, 0.04); }
+.schematic-station-item.is-target { background: rgba(14, 165, 233, 0.08); }
+.schematic-station-item .schematic-docked-buses-container { position: relative; z-index: 2; }
 
 .schematic-node-col {
   width: 28px;
   display: flex;
   justify-content: center;
   flex-shrink: 0;
+  pointer-events: none;
 }
 
 .schematic-node-circle {
@@ -285,24 +249,18 @@
 }
 
 .schematic-stop-meta {
+  display: block;
   font-size: 0.72rem;
   color: var(--text-muted);
   margin-top: 1px;
 }
 
 /* Docked Buses at Station */
-.schematic-docked-buses-container {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 6px;
-}
-
-.schematic-docked-buses-container:empty {
-  display: none;
-}
+.schematic-docked-buses-container { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.schematic-docked-buses-container:empty { display: none; }
 
 .schematic-bus-chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -316,6 +274,8 @@
   box-sizing: border-box;
   flex-wrap: wrap;
 }
+
+.schematic-bus-chip .btn-share-bus { position: relative; z-index: 2; }
 
 .schematic-bus-chip:hover {
   transform: translateX(3px);
@@ -439,10 +399,6 @@
 }
 
 /* Thermometer Search Match & Dimmed Transitions */
-.schematic-stop-block {
-  transition: opacity 0.2s ease, background 0.2s ease, border-color 0.2s ease;
-}
-
 .schematic-stop-block.schematic-match {
   opacity: 1 !important;
   background: rgba(56, 189, 248, 0.1) !important;
@@ -478,6 +434,8 @@
   flex-shrink: 0;
   transition: all 0.15s ease;
   margin-left: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .btn-share-bus:hover {
@@ -485,6 +443,34 @@
   border-color: #38bdf8;
   color: #38bdf8;
   transform: scale(1.08);
+}
+
+.schematic-station-btn,
+.schematic-bus-chip-main {
+  appearance: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  min-height: 32px;
+}
+.schematic-station-btn { display: flex; flex-direction: column; align-items: flex-start; width: 100%; }
+.schematic-bus-chip-main { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.schematic-station-btn::after,
+.schematic-bus-chip-main::after { content: ''; position: absolute; inset: 0; z-index: 1; border-radius: inherit; }
+.schematic-station-btn:focus-visible,
+.schematic-bus-chip-main:focus-visible,
+.btn-share-bus:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+@media (max-width: 768px) {
+  .schematic-station-btn,
+  .schematic-bus-chip-main { min-height: 40px; }
 }
 
 /* Spotlight Focus Pulse for Shared Bus */

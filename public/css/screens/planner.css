@@ -275,14 +275,29 @@
 
 .btn-planner-search {
   width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: var(--action);
+  color: var(--on-action);
+  border: none;
   padding: 0.75rem;
+  font-family: inherit;
   font-size: 0.95rem;
   font-weight: 700;
   border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all var(--transition-fast);
   margin-top: 0.25rem;
-  justify-content: center;
+  box-shadow: var(--shadow-sm);
   position: relative;
   z-index: 1;
+}
+
+.btn-planner-search:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
 }
 
 @media (max-width: 768px) {

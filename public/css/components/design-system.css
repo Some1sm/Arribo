@@ -34,9 +34,8 @@
 .btn svg { width: 16px; height: 16px; flex: none; }
 .btn.btn-primary { background: var(--action); color: var(--on-action); box-shadow: none; }
 .btn.btn-primary:hover { background: var(--action-hover); }
-/* !important only to outrank the old .btn-secondary label colour, which is !important */
-.btn.btn-secondary { background: var(--bg-surface-elevated); color: var(--text-primary) !important; border-color: var(--border-strong); }
-.btn.btn-secondary:hover { background: var(--bg-hover-strong); color: var(--text-primary) !important; border-color: var(--focus-ring); }
+.btn.btn-secondary { background: var(--bg-surface-elevated); color: var(--text-primary); border-color: var(--border-strong); }
+.btn.btn-secondary:hover { background: var(--bg-hover-strong); color: var(--text-primary); border-color: var(--focus-ring); }
 .btn.btn-ghost { background: transparent; color: var(--text-secondary); }
 .btn.btn-ghost:hover { background: var(--bg-hover); color: var(--text-primary); }
 .btn.btn-sm { min-height: 28px; padding: 0 10px; font-size: 0.72rem; border-radius: var(--radius-sm); }
@@ -219,6 +218,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  font-feature-settings: "tnum" 1;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-sans);
   min-width: 30px;
   height: 22px;
   padding: 0 6px;

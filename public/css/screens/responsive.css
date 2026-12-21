@@ -158,7 +158,6 @@
   }
 
   .line-picker-modal,
-  .stop-modal,
   .modal-card {
     padding: 1.15rem;
     max-width: 95vw;
@@ -200,11 +199,6 @@
     flex: 1;
     min-width: 0;
     overflow: hidden;
-  }
-  .line-selector-title {
-    white-space: normal;
-    line-height: 1.25;
-    font-size: 1rem;
   }
   .disruption-banner-card {
     flex-wrap: wrap;

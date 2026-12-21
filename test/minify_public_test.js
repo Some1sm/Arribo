@@ -180,7 +180,7 @@ async function run() {
     assert.equal(
       result.files,
       expectedBundleCount + PRESERVED_LOCALES.length + cssFiles.length,
-      'must count 7 bundles + 10 preserved split locales + 4 css files'
+      'must count 7 bundles + 10 preserved split locales + 5 css files'
     );
     assert.ok(result.bytesAfter < result.bytesBefore, 'minified total must be smaller');
 
@@ -377,13 +377,22 @@ async function run() {
       new vm.Script(minified, { filename: rel });
     }
 
-    // 4. Verify CSS bundling/minification and subdirectory cleanup
+    // 4. Verify CSS bundling/minification, zero map-CSS duplication, and subdirectory cleanup
+    assert.ok(cssFiles.includes('css/feature-map.css'), 'public/css/feature-map.css must be present');
     for (const rel of cssFiles) {
       const minified = fs.readFileSync(path.join(copy, ...rel.split('/')), 'utf8');
       const bundled = bundleCss(path.join(SOURCE, ...rel.split('/')));
       assert.ok(minified.length < bundled.length, `${rel} must shrink relative to bundled CSS`);
       const withoutComments = minified.replace(/\/\*[\s\S]*?\*\//g, '');
       assert.ok(!/(?:^|[;{}])\s*@import\b/i.test(withoutComments), `${rel} must not contain active @import`);
+    }
+    const minFeatureMapCss = fs.readFileSync(path.join(copy, 'css', 'feature-map.css'), 'utf8');
+    const minIndexCss = fs.readFileSync(path.join(copy, 'css', 'index.css'), 'utf8');
+    const minPlanCss = fs.readFileSync(path.join(copy, 'css', 'plan.css'), 'utf8');
+    for (const marker of ['.map-popup-card', '.c10-stop-marker', '.disruption-banner-icon', '.itinerary-node-badge']) {
+      assert.ok(minFeatureMapCss.includes(marker), `feature-map.css must include ${marker}`);
+      assert.ok(!minIndexCss.includes(marker), `index.css must not duplicate ${marker}`);
+      assert.ok(!minPlanCss.includes(marker), `plan.css must not duplicate ${marker}`);
     }
     const remainingCssDirs = fs.readdirSync(path.join(copy, 'css'), { withFileTypes: true }).filter((e) => e.isDirectory());
     assert.equal(remainingCssDirs.length, 0, 'CSS module subdirectories must be removed from the minified copy');
@@ -418,6 +427,7 @@ async function run() {
       '/icons/icon-192.png',
       '/icons/icon-512.png',
       `/css/base.css?v=${swVer}`,
+      `/css/feature-map.css?v=${swVer}`,
       `/css/index.css?v=${swVer}`,
       `/js/bundles/common.bundle.js?v=${swVer}`,
       `/js/bundles/feature-map.bundle.js?v=${swVer}`,

@@ -24,7 +24,8 @@ Stylesheets are organized into modular slices behind four `@import`-only entrypo
 
 - **Entrypoints**:
   - `public/css/base.css` — shared `core/` and cross-page `components/` slices only (zero `screens/*` imports; imported on all pages).
-  - `public/css/index.css` — main screen (`index.html`) component and screen slices loaded after `base.css`.
+  - `public/css/feature-map.css` — shared map popup, marker, disruption, and itinerary slices loaded after `base.css` on `index.html` and `plan.html`.
+  - `public/css/index.css` — main screen (`index.html`) component and screen slices loaded after `feature-map.css`.
   - `public/css/plan.css` — journey planner layout and advanced-option slices (`public/css/plan/`).
   - `public/css/dades.css` — Observatori heatmap, scorecard, table, chart, incident, health, GPS-gap, monthly, and rail slices (`public/css/dades/`).
 - **Slice directories**:

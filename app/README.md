@@ -69,7 +69,7 @@ docker run --rm -v "$PWD/app":/src -w /src -e CGO_ENABLED=0 golang:1.26-alpine g
 
 The `Dockerfile` builds the image: its `assets` stage runs
 `scripts/minify_public.js`, which bundles each top-level CSS entrypoint's
-(`public/css/base.css`, `index.css`, `dades.css`, `plan.css`) `@import` graph
+(`public/css/base.css`, `feature-map.css`, `index.css`, `dades.css`, `plan.css`) `@import` graph
 through `scripts/lib/css_bundle.js` and minifies it with esbuild, emits
 per-page esbuild JS bundles (`js/bundles/<page>.bundle.js`), preserves and
 minifies the split on-demand locale files, and rewrites the HTML `<script>`

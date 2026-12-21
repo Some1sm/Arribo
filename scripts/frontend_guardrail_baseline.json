@@ -32,6 +32,12 @@
     "public/js/shared/a11y.js": 646
   },
   "cssMaxLines": {},
+  "cssDebtRatchetMargin": 5,
+  "cssDebt": {
+    "internalImportant": 108,
+    "topLevelSplitSelectors": 16,
+    "allContextSplitSelectors": 169
+  },
   "topLevelBindingScripts": [
     "public/js/features/map/map-core.js",
     "public/js/features/map/map-helpers.js",

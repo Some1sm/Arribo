@@ -115,6 +115,7 @@ backend was removed on 2026-11-13 after the port was verified against it).
   `public/js/screens/{main,planner,observatori,sources,about}/`. Modular CSS lives under
   `public/css/{core,components,screens,dades,plan}/` and is imported in cascade order
   via `@import`-only entrypoints [base.css](public/css/base.css),
+  [feature-map.css](public/css/feature-map.css),
   [index.css](public/css/index.css), [dades.css](public/css/dades.css), and
   [plan.css](public/css/plan.css).
 - [app-core.js](public/js/screens/main/app-core.js) coordinates the main UI;
@@ -341,11 +342,11 @@ backend was removed on 2026-11-13 after the port was verified against it).
   fleet and planner responses stay out of offline caches.
 - Keep HTML script order/versions aligned with the service-worker shell across all five pages.
 - **Four things move together for any shell asset change** (modular CSS entrypoints
-  `base.css`, `index.css`, `dades.css`, `plan.css` — or slices under
+  `base.css`, `feature-map.css`, `index.css`, `dades.css`, `plan.css` — or slices under
   `public/css/{core,components,screens,dades,plan}/` — and any `public/js/**/*.js`):
   the `?v=` query in all five HTML files (`index.html`, `plan.html`, `dades.html`,
-  `fonts.html`, `sobre.html`), the 61 `?v=<VERSION>` CSS `@import` rules across
-  `public/css/base.css`, `public/css/index.css`, `public/css/dades.css`, and
+  `fonts.html`, `sobre.html`), the `?v=<VERSION>` CSS `@import` rules across
+  `public/css/base.css`, `public/css/feature-map.css`, `public/css/index.css`, `public/css/dades.css`, and
   `public/css/plan.css`, `VERSION` in [sw.js](public/sw.js), **and** `CACHE_NAME`.
   Bumping only the HTML `?v=` is not enough — the worker precaches
   `/css/base.css?v=VERSION` (and validates relative CSS `@import` `?v=` versions),
