@@ -263,4 +263,174 @@ console.log('🧪 Testing phone-width layout rules...');
   ok('active landing search dropdown lifts .landing-hero-card above map HUD pills and below header');
 }
 
+// 8. Short-viewport mobile landscape compaction and aligned sheet drag bounds.
+{
+  const vm = require('node:vm');
+  const mobileCss = fl.read('public/css/screens/line-mobile.css').replace(/\r\n/g, '\n');
+  assert.ok(mobileCss.includes('@media (max-height: 500px)'), 'line-mobile.css defines short-viewport @media (max-height: 500px) block');
+  const shortBlock = mediaBlock('(max-height: 500px)');
+  assert.ok(/--mobile-map-window:\s*clamp\(64px,\s*18vh,\s*96px\)/.test(shortBlock),
+    'short-viewport landscape lowers --mobile-map-window below the 160px portrait floor');
+  assert.ok(/\.line-selector-card\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto\s+auto/.test(shortBlock),
+    'short-viewport landscape arranges .line-selector-card into a single compact row');
+  assert.ok(/\.direction-bar\s*\{[^}]*flex-direction:\s*row/.test(shortBlock),
+    'short-viewport landscape places .direction-toggle-group beside .direction-bar-end');
+
+  // Behavioral VM test of line-mobile.js drag bounds, ArrowDown, Home, End, pointer drag, and resize re-clamping.
+  function runMobileLineVm(init) {
+    const props = new Map();
+    const bodyClasses = new Set(['is-active-line-view', 'is-mobile-line-view']);
+    const listeners = { window: {}, handle: {} };
+    const attrs = {};
+    let state = { ...init };
+
+    const makeEl = (key) => ({
+      hidden: Boolean(state[key]?.hidden),
+      dataset: {},
+      classList: {
+        _set: new Set(),
+        add(c) { this._set.add(c); },
+        remove(c) { this._set.delete(c); },
+        contains(c) { return this._set.has(c); }
+      },
+      getBoundingClientRect: () => ({ ...(state[key] || { bottom: 0, height: 0 }) }),
+      querySelector: () => null,
+      appendChild(child) { this._child = child; return child; }
+    });
+
+    const handleEl = {
+      className: '',
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return attrs[k] ?? null; },
+      addEventListener(type, fn) { (listeners.handle[type] ||= []).push(fn); },
+      setPointerCapture() {},
+      releasePointerCapture() {}
+    };
+    const els = {
+      header: makeEl('header'),
+      dirBar: makeEl('dirBar'),
+      mapHeader: makeEl('mapHeader'),
+      legend: makeEl('legend'),
+      card: makeEl('card')
+    };
+
+    const sandbox = {
+      TransitApp: function TransitApp() {},
+      Number,
+      Math,
+      Object,
+      Array,
+      String,
+      Boolean,
+      parseFloat,
+      getComputedStyle: () => {
+        const inlineVal = props.get('--mobile-map-window');
+        return { marginTop: inlineVal || `${state.cssDefault}px` };
+      },
+      document: {
+        body: {
+          dataset: {},
+          classList: {
+            contains: (c) => bodyClasses.has(c),
+            toggle: (c, v) => { if (v) bodyClasses.add(c); else bodyClasses.delete(c); }
+          },
+          style: {
+            setProperty: (k, v) => props.set(k, v),
+            getPropertyValue: (k) => props.get(k) || '',
+            removeProperty: (k) => props.delete(k)
+          }
+        },
+        getElementById: (id) => (id === 'map-direction-legend' ? els.legend : null),
+        querySelector: (sel) => ({
+          '.app-header': els.header,
+          '#view-active-line .direction-bar': els.dirBar,
+          '#view-active-line .map-header': els.mapHeader,
+          '#view-active-line .target-card': els.card
+        })[sel] || null,
+        querySelectorAll: () => [],
+        createElement: () => handleEl
+      }
+    };
+    sandbox.window = sandbox.globalThis = sandbox.self = sandbox;
+    Object.defineProperties(sandbox, {
+      innerHeight: { get: () => state.vh, enumerable: true },
+      scrollY: { get: () => state.scrollY || 0, enumerable: true }
+    });
+    sandbox.matchMedia = () => ({ matches: state.vw <= 1080 });
+    sandbox.addEventListener = (type, fn) => { (listeners.window[type] ||= []).push(fn); };
+
+    vm.runInNewContext(fl.read('public/js/screens/main/line-mobile.js'), sandbox);
+    const app = new sandbox.TransitApp();
+    app.mapController = { invalidateSize() {} };
+    app.setupMobileSheetDrag();
+    return {
+      app,
+      props,
+      attrs,
+      setState(next) {
+        state = { ...state, ...next };
+        els.legend.hidden = Boolean(state.legend?.hidden);
+      },
+      fireKey(key) {
+        for (const fn of listeners.handle.keydown || []) fn({ key, preventDefault() {} });
+      },
+      dragBy(dy) {
+        for (const fn of listeners.handle.pointerdown || []) fn({ pointerType: 'touch', clientY: 200, pointerId: 1, preventDefault() {} });
+        for (const fn of listeners.handle.pointermove || []) fn({ clientY: 200 + dy });
+        for (const fn of listeners.handle.pointerup || []) fn({ pointerId: 1 });
+      },
+      dblclick() {
+        for (const fn of listeners.handle.dblclick || []) fn();
+      }
+    };
+  }
+
+  // Landscape 667x375 single-direction and Both-directions
+  const vm667 = runMobileLineVm({
+    vw: 667, vh: 375, cssDefault: 68,
+    header: { bottom: 57, height: 57 },
+    dirBar: { bottom: 143, height: 38 },
+    mapHeader: { bottom: 173, height: 26 },
+    legend: { bottom: 0, height: 0, hidden: true }
+  });
+  assert.equal(Number(vm667.attrs['aria-valuemin']), 16);
+  assert.equal(Number(vm667.attrs['aria-valuenow']), 68);
+  assert.equal(Number(vm667.attrs['aria-valuemax']), 122);
+
+  // ArrowDown moves downward (68 -> 100), never snaps upward
+  vm667.fireKey('ArrowDown');
+  assert.equal(vm667.props.get('--mobile-map-window'), '100px');
+  assert.ok(Number(vm667.attrs['aria-valuemin']) <= Number(vm667.attrs['aria-valuenow']) &&
+    Number(vm667.attrs['aria-valuenow']) <= Number(vm667.attrs['aria-valuemax']));
+
+  // Home expands cleanly to min (16px)
+  vm667.fireKey('Home');
+  assert.equal(vm667.props.get('--mobile-map-window'), '16px');
+
+  // Double-click resets inline override and restores default ARIA value
+  vm667.dblclick();
+  assert.equal(vm667.props.get('--mobile-map-window'), undefined);
+  assert.equal(Number(vm667.attrs['aria-valuenow']), 68);
+
+  // Enable Both directions legend -> max shrinks from 122 to 94, downward drag stays >= default
+  vm667.setState({ legend: { bottom: 201, height: 24, hidden: false } });
+  vm667.app.syncMobileLineMetrics();
+  assert.equal(Number(vm667.attrs['aria-valuemax']), 94);
+  vm667.dragBy(20);
+  assert.equal(vm667.props.get('--mobile-map-window'), '88px');
+
+  // Portrait-to-landscape resize re-clamps stale 360px inline override
+  vm667.setState({ vw: 390, vh: 844, cssDefault: 219, dirBar: { bottom: 277, height: 73 }, mapHeader: { bottom: 349, height: 64 }, legend: { bottom: 0, height: 0, hidden: true } });
+  vm667.app.syncMobileLineMetrics();
+  vm667.fireKey('End');
+  assert.equal(vm667.props.get('--mobile-map-window'), '385px');
+  vm667.setState({ vw: 844, vh: 390, cssDefault: 70, dirBar: { bottom: 138, height: 38 }, mapHeader: { bottom: 168, height: 26 } });
+  vm667.app.syncMobileLineMetrics();
+  assert.equal(vm667.props.get('--mobile-map-window'), '142px');
+  assert.equal(Number(vm667.attrs['aria-valuemax']), 142);
+  assert.equal(Number(vm667.attrs['aria-valuenow']), 142);
+
+  ok('short-viewport mobile landscape compaction and dynamic sheet drag bounds hold');
+}
+
 console.log('🎉 ALL MOBILE LAYOUT ASSERTIONS PASSED!');
