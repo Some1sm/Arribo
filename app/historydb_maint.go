@@ -446,17 +446,7 @@ func (h *HistoryDB) closeDBLocked() {
 }
 
 func (h *HistoryDB) closeDBLockedCtx(ctx context.Context) bool {
-	h.csvSnapMu.Lock()
-	for _, snap := range h.csvSnaps {
-		if snap != nil && snap.evictTimer != nil {
-			snap.evictTimer.Stop()
-			snap.evictTimer = nil
-		}
-	}
-	h.csvSnaps = nil
-	h.csvSnapFlights = nil
-	h.readerSnaps = nil
-	h.csvSnapMu.Unlock()
+	h.clearCsvSnaps()
 
 	h.handleMu.Lock()
 	rdb := h.readDB

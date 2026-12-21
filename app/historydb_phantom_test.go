@@ -1252,6 +1252,102 @@ func TestVehicleSampleCacheSliceSamples(t *testing.T) {
 	}
 }
 
+func TestVehicleSampleCacheGlobalRowCapAndPhantomFallback(t *testing.T) {
+	h := openPhantomTestDB(t)
+	base := float64(time.Date(2026, 11, 10, 10, 0, 0, 0, madrid).UnixMilli())
+
+	// Seed 4 vehicles, each with a real trip-relink drop (+20 -> +1 within 2 min)
+	// surrounded by 10 samples (10 rows per vehicle = 40 rows total).
+	vehs := []string{"2601", "2602", "2603", "2604"}
+	for vi, vid := range vehs {
+		vBase := base + float64(vi)*30*60*1000
+		for j := 0; j < 9; j++ {
+			insertPhantomDelayLog(t, h, vid, "L1", "0", "Parc Central", 20, vBase+float64(j)*60*1000, "10:00")
+		}
+		// Relink drop at j=9 (1 min after j=8, delay drops 20 -> 1).
+		insertPhantomDelayLog(t, h, vid, "L1", "0", "Pl. Tereses", 1, vBase+9*60*1000, "10:09")
+	}
+
+	r, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer r.close()
+
+	ws := make([]vehicleTimeWindow, 0, len(vehs))
+	for vi, vid := range vehs {
+		vBase := base + float64(vi)*30*60*1000
+		ws = append(ws, vehicleTimeWindow{vehicleID: vid, fromTs: vBase - 60*1000, toTs: vBase + 15*60*1000})
+	}
+
+	// Global budget of 25 rows fits 2 full vehicles (20 rows); the 3rd vehicle
+	// exceeds the budget and must be discarded, leaving 2603 and 2604 uncached.
+	capped, err := r.loadVehicleSampleCacheWithCap(ws, false, 25)
+	if err != nil {
+		t.Fatalf("loadVehicleSampleCacheWithCap: %v", err)
+	}
+	if capped.totalRows > 25 {
+		t.Fatalf("capped.totalRows = %d, want <= 25", capped.totalRows)
+	}
+	if capped.totalRows != 20 {
+		t.Fatalf("capped.totalRows = %d, want 20 (2 full vehicles)", capped.totalRows)
+	}
+	if len(capped.byVehicle["2601"]) != 1 || len(capped.byVehicle["2602"]) != 1 {
+		t.Fatalf("expected 2601 and 2602 cached, got byVehicle=%+v", capped.byVehicle)
+	}
+	if len(capped.byVehicle["2603"]) != 0 || len(capped.byVehicle["2604"]) != 0 {
+		t.Fatalf("expected 2603 and 2604 uncached after global budget hit, got byVehicle=%+v", capped.byVehicle)
+	}
+
+	// Cached vehicles hit memory with 0 SQL queries; uncached vehicles fall back cleanly.
+	var sqlQueries int
+	h.queryHook = func(string) { sqlQueries++ }
+	got1, err := capped.sliceSamples(r, "2601", ws[0].fromTs, ws[0].toTs, false)
+	h.queryHook = nil
+	if err != nil || len(got1) != 10 || sqlQueries != 0 {
+		t.Fatalf("cached 2601 sliceSamples: len=%d sql=%d err=%v", len(got1), sqlQueries, err)
+	}
+
+	sqlQueries = 0
+	h.queryHook = func(string) { sqlQueries++ }
+	got3, err := capped.sliceSamples(r, "2603", ws[2].fromTs, ws[2].toTs, false)
+	h.queryHook = nil
+	if err != nil || len(got3) != 10 || sqlQueries != 1 {
+		t.Fatalf("uncached 2603 fallback sliceSamples: len=%d sql=%d err=%v", len(got3), sqlQueries, err)
+	}
+
+	// Phantom detection must return identical results with capped vs uncapped cache.
+	sc := lineScope{since: base - 3*3600*1000, until: base + 4*3600*1000, lineWhereSQL: mataroScopeSQL}
+	uncapped, err := r.loadVehicleSampleCache(ws, false)
+	if err != nil {
+		t.Fatalf("loadVehicleSampleCache: %v", err)
+	}
+	stopIdx := func(_, _, stopName any) *StopPos {
+		switch jsString(stopName) {
+		case "Parc Central":
+			return &StopPos{Indexes: []int{2}}
+		case "Pl. Tereses":
+			return &StopPos{Indexes: []int{3}}
+		default:
+			return nil
+		}
+	}
+	wantRelinks, err := r.findTripRelinksDBWith(sc, nil, uncapped, stopIdx)
+	if err != nil {
+		t.Fatalf("findTripRelinksDBWith(uncapped): %v", err)
+	}
+	gotRelinks, err := r.findTripRelinksDBWith(sc, nil, capped, stopIdx)
+	if err != nil {
+		t.Fatalf("findTripRelinksDBWith(capped): %v", err)
+	}
+	if len(wantRelinks) != 4 {
+		t.Fatalf("expected 4 trip relinks, got %d", len(wantRelinks))
+	}
+	if string(toJSON(gotRelinks)) != string(toJSON(wantRelinks)) {
+		t.Fatalf("capped cache phantom detection mismatch:\ngot:  %s\nwant: %s", toJSON(gotRelinks), toJSON(wantRelinks))
+	}
+}
+
 func TestCsvFilterSnapshotEmptyTableAndOverflowMaxID(t *testing.T) {
 	t.Run("empty tables freeze maxID at 0 across cache window", func(t *testing.T) {
 		h := openPhantomTestDB(t)

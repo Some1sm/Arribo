@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -2246,4 +2247,304 @@ func TestHistoryDBStartupIndexesAndGpsGapLowerBound(t *testing.T) {
 	if !strings.Contains(edgePlan, "idx_gps_gaps_veh") || !strings.Contains(edgePlan, "lost_ts>?") || !strings.Contains(edgePlan, "lost_ts<?") {
 		t.Fatalf("buildEdgeCases query plan must use bounded idx_gps_gaps_veh scan, got:\n%s", edgePlan)
 	}
+}
+
+func TestDelayIncidentsNoSeparateDataQualityQueries(t *testing.T) {
+	h := newTestHistoryDB(t)
+	ensureIncidentTestSchedules(t)
+
+	now := float64(nowMs())
+	base := now - 20*60*1000
+	const min = 60 * 1000.0
+
+	// Seed rows across L1 and L2 (including one with provenance and one without vehicle_id).
+	if _, err := h.run(
+		`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed, scheduled_time, actual_time)
+		 VALUES (?, '2670', '1', 'L1', '0', 'Mataró Bus', 'mataro', 'Rodalies', 8, 1, 1, '12:00', '12:08')`,
+		base+0*min,
+	); err != nil {
+		t.Fatalf("insert row 1: %v", err)
+	}
+	insertDelayRow(t, h, base+2*min, "2670", "1", "L1", "0", "Pl. Tereses", 9)
+	insertDelayRow(t, h, base+4*min, "", "2", "L2", "0", "Parc Central", 7)
+
+	rdr, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer rdr.close()
+
+	for _, line := range []string{"ALL", "L1"} {
+		t.Run("line="+line, func(t *testing.T) {
+			var dqQueries []string
+			var rawStreamQueries int
+			h.onQuery = func(q string) {
+				if !strings.Contains(q, "FROM delay_logs") {
+					return
+				}
+				// Separate delayDataQualityOn queries select only the 6 DQ columns (or old COUNT/LAG).
+				if strings.Contains(q, "SELECT line_code, stop_name, vehicle_id, timestamp, scheduled_time, actual_time FROM delay_logs") ||
+					strings.Contains(q, "LAG(timestamp)") ||
+					strings.Contains(q, "as noVeh") {
+					dqQueries = append(dqQueries, q)
+				}
+				if strings.Contains(q, "scheduled_time") && strings.Contains(q, "is_realtime") {
+					rawStreamQueries++
+				}
+			}
+			res := h.getDelayIncidents(O("lineCode", line, "hours", 1.0, "limit", 20.0, "minDelay", 5.0))
+			h.onQuery = nil
+
+			if len(dqQueries) != 0 {
+				t.Fatalf("getDelayIncidents(%s) executed %d separate delayDataQuality queries, want 0:\n%s",
+					line, len(dqQueries), strings.Join(dqQueries, "\n---\n"))
+			}
+			if rawStreamQueries != 1 {
+				t.Fatalf("getDelayIncidents(%s) executed %d main streaming delay_logs scans, want 1", line, rawStreamQueries)
+			}
+
+			// Verify 100% parity with standalone delayDataQuality and inspectDelayIncident.
+			incDQ := asObj(asObj(res.Get("summary")).Get("dataQuality"))
+			standaloneDQ := rdr.delayDataQuality(1.0, line, 5.0)
+			insp := h.inspectDelayIncident(O("lineCode", line, "at", base+10*min, "windowMins", 60.0, "minDelay", 5.0))
+			inspDQ := asObj(insp.Get("dataQuality"))
+
+			for _, k := range []string{"totalRawRows", "rowsWithoutVehicleId", "rowsWithoutProvenance", "distinctEpisodes", "episodeGapMinutes"} {
+				if incDQ.Num(k) != standaloneDQ.Num(k) {
+					t.Errorf("line=%s %s mismatch: folded=%v standalone=%v", line, k, incDQ.Num(k), standaloneDQ.Num(k))
+				}
+			}
+			if incDQ.Num("distinctEpisodes") != inspDQ.Num("episodesInWindow") {
+				t.Errorf("line=%s distinctEpisodes=%v != inspectDelayIncident episodesInWindow=%v",
+					line, incDQ.Num("distinctEpisodes"), inspDQ.Num("episodesInWindow"))
+			}
+		})
+	}
+}
+
+func TestDelayDataQualityExplainQueryPlan(t *testing.T) {
+	h := newTestHistoryDB(t)
+	stops0 := l1Stops(t, "0")
+	now := float64(nowMs())
+	base := now - 20*60*1000
+	insertDelayRow(t, h, base, "2601", "1", "L1", "0", stops0[1], 12)
+	insertDelayRow(t, h, base+60*1000, "2602", "2", "L2", "0", "Parc Central", 10)
+
+	rdr, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer rdr.close()
+
+	cutoff := now - 168*3600*1000
+	assertCleanPlan := func(t *testing.T, label, query string, args []any, wantAnyIdx ...string) {
+		t.Helper()
+		planRows, err := rdr.all("EXPLAIN QUERY PLAN "+query, args...)
+		if err != nil {
+			t.Fatalf("%s: EXPLAIN QUERY PLAN failed: %v\nquery: %s", label, err, query)
+		}
+		var lines []string
+		for _, r := range planRows {
+			lines = append(lines, r.Str("detail"))
+		}
+		plan := strings.Join(lines, "\n")
+		matchedIdx := false
+		for _, idx := range wantAnyIdx {
+			if strings.Contains(plan, idx) {
+				matchedIdx = true
+				break
+			}
+		}
+		if !matchedIdx {
+			t.Errorf("%s: expected one of %v in plan:\n%s\nquery: %s", label, wantAnyIdx, plan, query)
+		}
+		if strings.Contains(plan, "SCAN delay_logs") {
+			t.Errorf("%s: unexpected full table scan in plan:\n%s", label, plan)
+		}
+		if strings.Contains(plan, "ANY(vehicle_id)") {
+			t.Errorf("%s: unexpected ANY(vehicle_id) skip-scan in plan:\n%s", label, plan)
+		}
+		if strings.Contains(plan, "TEMP B-TREE") {
+			t.Errorf("%s: unexpected TEMP B-TREE sort in plan:\n%s", label, plan)
+		}
+	}
+
+	// 1) delayIncidentsCtx streaming scan: single-line (L1) and all-lines (ALL).
+	for _, tc := range []struct {
+		line       string
+		wantAnyIdx []string
+		args       []any
+	}{
+		{"L1", []string{"idx_delay_line_time"}, []any{cutoff, now, 5.0, "L1", "1"}},
+		{"ALL", []string{"idx_delay_time_line", "idx_delay_line_time"}, []any{cutoff, now, 5.0}},
+	} {
+		var streamSQL string
+		h.onQuery = func(q string) {
+			if strings.Contains(q, "FROM delay_logs") && strings.Contains(q, "scheduled_time") && strings.Contains(q, "is_realtime") {
+				streamSQL = q
+			}
+		}
+		_ = h.getDelayIncidents(O("lineCode", tc.line, "hours", 168.0, "limit", 20.0, "minDelay", 5.0))
+		h.onQuery = nil
+		if streamSQL == "" {
+			t.Fatalf("failed to capture delayIncidentsCtx streaming query for line=%s", tc.line)
+		}
+		assertCleanPlan(t, "delayIncidentsCtx/"+tc.line, streamSQL, tc.args, tc.wantAnyIdx...)
+	}
+
+	// 2) Standalone delayDataQualityOn scan: single-line (L1) and all-lines (ALL).
+	for _, tc := range []struct {
+		line       string
+		wantAnyIdx []string
+		args       []any
+	}{
+		{"L1", []string{"idx_delay_line_time"}, []any{cutoff, 5.0, "L1", "1"}},
+		{"ALL", []string{"idx_delay_time_line", "idx_delay_line_time"}, []any{cutoff, 5.0}},
+	} {
+		var dqSQL string
+		h.onQuery = func(q string) {
+			if strings.Contains(q, "SELECT line_code, stop_name, vehicle_id, timestamp, scheduled_time, actual_time FROM delay_logs") {
+				dqSQL = q
+			}
+		}
+		_ = rdr.delayDataQuality(168.0, tc.line, 5.0)
+		h.onQuery = nil
+		if dqSQL == "" {
+			t.Fatalf("failed to capture standalone delayDataQualityOn query for line=%s", tc.line)
+		}
+		assertCleanPlan(t, "delayDataQualityOn/"+tc.line, dqSQL, tc.args, tc.wantAnyIdx...)
+	}
+}
+
+func TestDelayDataQualityAccumulatorEdgeCases(t *testing.T) {
+	ns := func(s string) sql.NullString { return sql.NullString{String: s, Valid: true} }
+	nullNS := sql.NullString{Valid: false}
+	const min = 60 * 1000.0
+
+	t.Run("out_of_order_timestamps", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			ts      []float64
+			wantEps int
+		}{
+			{"reversed_single_episode", []float64{10 * min, 0, 5 * min}, 1},
+			{"bridging_two_episodes", []float64{0, 7 * min, 3 * min}, 1},
+			{"non_bridging_two_episodes", []float64{0, 12 * min, 10 * min}, 2},
+			{"multi_sample_episode_then_inside", []float64{0, 4 * min, 8 * min, 5 * min}, 1},
+			{"multi_sample_episode_then_before_gap", []float64{10 * min, 14 * min, 18 * min, 0}, 2},
+			{"exact_gap_boundary_out_of_order", []float64{episodeGapMs, 0, 2*episodeGapMs + 1}, 2},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var acc delayDataQualityAcc
+				for _, ts := range tc.ts {
+					acc.add(ns("L1"), ns("Rodalies"), ns("2670"), ts, ns("12:00"), ns("12:06"))
+				}
+				if got := acc.distinctEpisodes(); got != tc.wantEps {
+					t.Errorf("%s: distinctEpisodes = %d, want %d", tc.name, got, tc.wantEps)
+				}
+				if acc.totalRawRows != len(tc.ts) {
+					t.Errorf("%s: totalRawRows = %d, want %d", tc.name, acc.totalRawRows, len(tc.ts))
+				}
+			})
+		}
+	})
+
+	t.Run("empty_vehicle_id_and_provenance", func(t *testing.T) {
+		var acc delayDataQualityAcc
+		// Vehicle-less rows on L1 at different stops within episodeGapMs -> 2 episodes.
+		acc.add(ns("L1"), ns("Rodalies"), nullNS, 0, ns("12:00"), ns("12:06"))
+		acc.add(ns("L1"), ns("Rodalies"), ns(""), 2*min, nullNS, ns("12:08"))    // same line+stop episode, missing scheduled_time
+		acc.add(ns("L1"), ns("Pl. Tereses"), ns(""), 1*min, ns("12:01"), ns("")) // different stop -> new episode, missing actual_time
+		// Vehicle whose ID equals a stop name must not collide with vehicle-less stop key.
+		acc.add(ns("L1"), ns("Other"), ns("Rodalies"), 1*min, ns("12:01"), ns("12:07"))
+
+		dq := acc.build()
+		if dq.Num("totalRawRows") != 4 {
+			t.Errorf("totalRawRows = %v, want 4", dq.Num("totalRawRows"))
+		}
+		if dq.Num("rowsWithoutVehicleId") != 3 {
+			t.Errorf("rowsWithoutVehicleId = %v, want 3", dq.Num("rowsWithoutVehicleId"))
+		}
+		if dq.Num("rowsWithoutProvenance") != 2 {
+			t.Errorf("rowsWithoutProvenance = %v, want 2", dq.Num("rowsWithoutProvenance"))
+		}
+		if dq.Num("distinctEpisodes") != 3 {
+			t.Errorf("distinctEpisodes = %v, want 3", dq.Num("distinctEpisodes"))
+		}
+
+		// Verify exact JSON key order and static note fields.
+		wantKeys := []string{
+			"totalRawRows",
+			"rowsWithoutVehicleId",
+			"rowsWithoutProvenance",
+			"distinctEpisodes",
+			"episodeGapMinutes",
+			"episodesNote",
+			"feedTailCap",
+		}
+		gotKeys := dq.Keys()
+		if len(gotKeys) != len(wantKeys) {
+			t.Fatalf("dataQuality keys = %v, want %v", gotKeys, wantKeys)
+		}
+		for i, want := range wantKeys {
+			if gotKeys[i] != want {
+				t.Errorf("dataQuality key[%d] = %q, want %q", i, gotKeys[i], want)
+			}
+		}
+		if dq.Num("episodeGapMinutes") != 5 {
+			t.Errorf("episodeGapMinutes = %v, want 5", dq.Num("episodeGapMinutes"))
+		}
+		if !strings.Contains(dq.Str("episodesNote"), "distinctEpisodes counts groups") {
+			t.Errorf("unexpected episodesNote: %q", dq.Str("episodesNote"))
+		}
+		if !strings.Contains(dq.Str("feedTailCap"), "Delays ≥ 25 min") {
+			t.Errorf("unexpected feedTailCap: %q", dq.Str("feedTailCap"))
+		}
+	})
+
+	t.Run("telemetry_anomaly_rows_included_in_data_quality", func(t *testing.T) {
+		h := newTestHistoryDB(t)
+		ensureIncidentTestSchedules(t)
+
+		now := float64(nowMs())
+		base := now - 20*60*1000
+		// Normal commercial delay row with full provenance.
+		if _, err := h.run(
+			`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed, scheduled_time, actual_time)
+			 VALUES (?, '2670', '1', 'L1', '0', 'Mataró Bus', 'mataro', 'Rodalies', 8, 1, 1, '12:00', '12:08')`,
+			base,
+		); err != nil {
+			t.Fatalf("insert normal row: %v", err)
+		}
+		// Telemetry anomaly row (depot stop name "Cotxeres") with missing provenance and no vehicle_id.
+		if _, err := h.run(
+			`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed, scheduled_time, actual_time)
+			 VALUES (?, '', '1', 'L1', '0', 'Mataró Bus', 'mataro', 'Cotxeres', 12, 1, 1, '', '')`,
+			base+min,
+		); err != nil {
+			t.Fatalf("insert anomaly row: %v", err)
+		}
+
+		res := h.getDelayIncidents(O("lineCode", "L1", "hours", 1.0, "limit", 20.0, "minDelay", 5.0))
+		sum := asObj(res.Get("summary"))
+		dq := asObj(sum.Get("dataQuality"))
+		// The depot anomaly row is excluded from totalRecordedIncidents...
+		if sum.Num("totalRecordedIncidents") != 1 {
+			t.Errorf("totalRecordedIncidents = %v, want 1 (anomaly excluded)", sum.Num("totalRecordedIncidents"))
+		}
+		// ...but MUST be counted in dataQuality.totalRawRows, rowsWithoutVehicleId, rowsWithoutProvenance, and distinctEpisodes.
+		if dq.Num("totalRawRows") != 2 {
+			t.Errorf("dataQuality.totalRawRows = %v, want 2 (includes telemetry anomaly)", dq.Num("totalRawRows"))
+		}
+		if dq.Num("rowsWithoutVehicleId") != 1 {
+			t.Errorf("dataQuality.rowsWithoutVehicleId = %v, want 1", dq.Num("rowsWithoutVehicleId"))
+		}
+		if dq.Num("rowsWithoutProvenance") != 1 {
+			t.Errorf("dataQuality.rowsWithoutProvenance = %v, want 1", dq.Num("rowsWithoutProvenance"))
+		}
+		if dq.Num("distinctEpisodes") != 2 {
+			t.Errorf("dataQuality.distinctEpisodes = %v, want 2", dq.Num("distinctEpisodes"))
+		}
+	})
 }

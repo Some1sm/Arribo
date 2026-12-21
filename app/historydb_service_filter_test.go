@@ -616,9 +616,102 @@ func BenchmarkServiceFilter30dSinglePassAndGoExclude(b *testing.B) {
 
 	b.Run("GoAnomalyIndexExcludeVisits", func(b *testing.B) {
 		for range b.N {
-			if _, err := r.populateExcludedTable("excluded_visits", "stop_visits", "last_ts", mataroVisitsScopeSQL, []any{since, until}, true, idx); err != nil {
+			if _, _, err := r.populateExcludedTable("excluded_visits", "stop_visits", "last_ts", mataroVisitsScopeSQL, []any{since, until}, true, idx, 0); err != nil {
 				b.Fatalf("populateExcludedTable: %v", err)
 			}
 		}
 	})
+}
+
+func TestPopulateExcludedTableChunkedFlushAndRetentionCap(t *testing.T) {
+	loadSchedules("../src/data/mataro_schedules.seasons.json", "../src/data/mataro_schedules.json")
+	h := openPhantomTestDB(t)
+
+	// 03:00 Madrid is outside L1 revenue service -> excluded by isTelemetryAnomalyValues.
+	// 12:00 Madrid is inside L1 revenue service -> kept.
+	offHours := float64(time.Date(2026, 11, 10, 3, 0, 0, 0, madrid).UnixMilli())
+	inHours := float64(time.Date(2026, 11, 10, 12, 0, 0, 0, madrid).UnixMilli())
+	const excludedRows = 1250 // > 2 * csvFilterInsertBatchSize (500)
+	const keptRows = 25
+
+	if err := h.withTx(func() error {
+		for i := 0; i < excludedRows; i++ {
+			ts := offHours + float64(i)*1000
+			if _, err := h.run(`
+				INSERT INTO stop_visits
+				  (vehicle_id, line_code, direction, stop_name, first_ts, last_ts, delay_mins, sample_count, agency_id, mode)
+				VALUES ('2675', 'L1', '0', 'Parc Central', ?, ?, 2, 1, 'mataro', 'bus')`,
+				ts, ts); err != nil {
+				return err
+			}
+		}
+		for i := 0; i < keptRows; i++ {
+			ts := inHours + float64(i)*1000
+			if _, err := h.run(`
+				INSERT INTO stop_visits
+				  (vehicle_id, line_code, direction, stop_name, first_ts, last_ts, delay_mins, sample_count, agency_id, mode)
+				VALUES ('2675', 'L1', '0', 'Parc Central', ?, ?, 2, 1, 'mataro', 'bus')`,
+				ts, ts); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed stop_visits: %v", err)
+	}
+
+	since := offHours - 60*1000
+	until := inHours + 60*60*1000
+
+	r, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer r.close()
+	idx := &anomalyIndex{}
+
+	countTemp := func() int {
+		row, err := r.get("SELECT COUNT(*) AS n FROM temp.excluded_visits")
+		if err != nil {
+			t.Fatalf("count temp.excluded_visits: %v", err)
+		}
+		return int(row.Num("n"))
+	}
+
+	// 1. maxRetainIDs=0 (serviceFilter path): flushes all 1250 rows in chunks, retains 0 IDs.
+	retained, overLimit, err := r.populateExcludedTable("excluded_visits", "stop_visits", "last_ts", mataroVisitsScopeSQL, []any{since, until}, true, idx, 0)
+	if err != nil {
+		t.Fatalf("populateExcludedTable(maxRetain=0): %v", err)
+	}
+	if retained != nil || overLimit {
+		t.Fatalf("maxRetain=0: retained=%d overLimit=%v, want nil/false", len(retained), overLimit)
+	}
+	if n := countTemp(); n != excludedRows {
+		t.Fatalf("temp.excluded_visits count = %d, want %d", n, excludedRows)
+	}
+
+	// 2. maxRetainIDs=2000 (within cap): retains all 1250 IDs and sets overLimit=false.
+	retained, overLimit, err = r.populateExcludedTable("excluded_visits", "stop_visits", "last_ts", mataroVisitsScopeSQL, []any{since, until}, true, idx, 2000)
+	if err != nil {
+		t.Fatalf("populateExcludedTable(maxRetain=2000): %v", err)
+	}
+	if len(retained) != excludedRows || overLimit {
+		t.Fatalf("maxRetain=2000: len=%d overLimit=%v, want %d/false", len(retained), overLimit, excludedRows)
+	}
+	if n := countTemp(); n != excludedRows {
+		t.Fatalf("temp.excluded_visits count = %d, want %d", n, excludedRows)
+	}
+
+	// 3. maxRetainIDs=600 (over cap, crossing batch boundary): discards slice, sets overLimit=true,
+	//    and still flushes all 1250 excluded IDs into temp.excluded_visits.
+	retained, overLimit, err = r.populateExcludedTable("excluded_visits", "stop_visits", "last_ts", mataroVisitsScopeSQL, []any{since, until}, true, idx, 600)
+	if err != nil {
+		t.Fatalf("populateExcludedTable(maxRetain=600): %v", err)
+	}
+	if retained != nil || !overLimit {
+		t.Fatalf("maxRetain=600: retained=%v overLimit=%v, want nil/true", len(retained), overLimit)
+	}
+	if n := countTemp(); n != excludedRows {
+		t.Fatalf("temp.excluded_visits count = %d, want %d", n, excludedRows)
+	}
 }

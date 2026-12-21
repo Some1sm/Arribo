@@ -683,7 +683,113 @@ withFixture(dir => {
   assert.ok(res.errors.some(e => e.startsWith('README.md:') && e.includes('ARRIBO_MOVENTIS_LINES')));
 });
 
-// 21. Cleaned repository passes via both checkDocs() and CLI
+// 21. UI_GUIDE.md token parity against public/css/core/tokens.css (including var() aliases and graceful skip)
+withFixture(dir => {
+  // Minimal fixture without public/css/core/tokens.css skips token parity gracefully
+  writeFile(
+    path.join(dir, 'UI_GUIDE.md'),
+    [
+      '# UI Guide',
+      '| Token | Dark Mode Value | Light Mode Value | Description |',
+      '|---|---|---|---|',
+      '| `--bg-main` | `#09090b` | `#f4f4f5` | Page root background |'
+    ].join('\n') + '\n'
+  );
+  const skipped = checkDocs(dir);
+  assert.equal(skipped.failures, 0, `expected graceful skip without tokens.css, got:\n${skipped.errors.join('\n')}`);
+
+  // Add tokens.css with dark, light (including var() aliases), and button tokens
+  writeFile(
+    path.join(dir, 'public', 'css', 'core', 'tokens.css'),
+    [
+      ':root,',
+      '[data-theme="dark"] {',
+      '  --c10-primary: #34d399;',
+      '  --bg-main: #111315;',
+      '  --brand: #34d399;',
+      '  --brand-tint: rgba(52, 211, 153, 0.14);',
+      '  --btn-font-weight: 600;',
+      '  --btn-radius-md: 12px;',
+      '  --btn-primary-bg: var(--action);',
+      '  --btn-primary-shadow: none;',
+      '  --action: #34d399;',
+      '}',
+      '',
+      '[data-theme="light"] {',
+      '  --c10-primary: var(--brand);',
+      '  --bg-main: #f3f4f6;',
+      '  --brand: #006950;',
+      '  --brand-tint: rgba(0, 105, 80, 0.09);',
+      '  --btn-font-weight: 600;',
+      '  --btn-radius-md: 12px;',
+      '  --btn-primary-bg: var(--action);',
+      '  --btn-primary-shadow: none;',
+      '  --action: #006950;',
+      '}'
+    ].join('\n') + '\n'
+  );
+
+  // Stale hex, stale resolved light alias, and stale button tokens fail
+  writeFile(
+    path.join(dir, 'UI_GUIDE.md'),
+    [
+      '# UI Guide',
+      'Core: `tokens.css`.',
+      '',
+      '| Token | Dark | Light | Use |',
+      '|---|---|---|---|',
+      '| `--brand` / `--brand-tint` | `#10b981` / 12% | `#047857` / 10% | Brand |',
+      '',
+      '| Token | Dark Mode Value | Light Mode Value | Description |',
+      '|---|---|---|---|',
+      '| `--c10-primary` | `#34d399` | `#047857` | Brand alias |',
+      '| `--bg-main` | `#09090b` | `#f3f4f6` | Background |',
+      '',
+      '| Token | Value | Description |',
+      '|---|---|---|',
+      '| `--btn-font-weight` | `700` | Weight |',
+      '| `--btn-radius-md` | `8px` | Radius |',
+      '| `--btn-primary-shadow` | `0 2px 8px var(--c10-primary-glow)` | Shadow |'
+    ].join('\n') + '\n'
+  );
+  const bad = checkDocs(dir);
+  assert.ok(bad.failures >= 6, `expected token parity failures, got (${bad.failures}):\n${bad.errors.join('\n')}`);
+  assert.ok(bad.errors.some(e => e.includes('--brand (dark)') && e.includes('#10b981') && e.includes('#34d399')));
+  assert.ok(bad.errors.some(e => e.includes('--c10-primary (light)') && e.includes('#047857') && e.includes('#006950')));
+  assert.ok(bad.errors.some(e => e.includes('--bg-main (dark)') && e.includes('#09090b') && e.includes('#111315')));
+  assert.ok(bad.errors.some(e => e.includes('--btn-font-weight') && e.includes('700') && e.includes('600')));
+  assert.ok(bad.errors.some(e => e.includes('--btn-radius-md') && e.includes('8px') && e.includes('12px')));
+  assert.ok(bad.errors.some(e => e.includes('--btn-primary-shadow') && e.includes('none')));
+
+  // Synchronized UI_GUIDE.md passes with 0 errors
+  writeFile(
+    path.join(dir, 'UI_GUIDE.md'),
+    [
+      '# UI Guide',
+      'Core: `tokens.css`.',
+      '',
+      '| Token | Dark | Light | Use |',
+      '|---|---|---|---|',
+      '| `--brand` / `--brand-tint` | `#34d399` / 14% | `#006950` / 9% | Brand |',
+      '',
+      '| Token | Dark Mode Value | Light Mode Value | Description |',
+      '|---|---|---|---|',
+      '| `--c10-primary` | `#34d399` | `#006950` | Brand alias |',
+      '| `--bg-main` | `#111315` | `#f3f4f6` | Background |',
+      '',
+      '| Token | Value | Description |',
+      '|---|---|---|',
+      '| `--btn-font-weight` | `600` | Weight |',
+      '| `--btn-radius-md` | `12px` | Radius |',
+      '| `--btn-primary-bg` | `var(--action)` | Fill |',
+      '| `--btn-primary-shadow` | `none` | Shadow |'
+    ].join('\n') + '\n'
+  );
+  const good = checkDocs(dir);
+  assert.equal(good.failures, 0, `expected 0 errors for synced tokens, got:\n${good.errors.join('\n')}`);
+});
+
+// 22. Cleaned repository passes via both checkDocs() and CLI
 {
   const res = checkDocs(ROOT);
   assert.equal(res.failures, 0, `repository failed docs_check:\n${res.errors.join('\n')}`);

@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"log"
 	"math"
 	"regexp"
@@ -126,50 +127,28 @@ func (h *HistoryDB) getGpsGapHotspotsCtx(ctx context.Context, o gapOpts) (*Obj, 
 			lineSQL += " AND line_code = ?"
 			params = append(params, code)
 		}
-		rows, err := h.allCtx(ctx, `
-        SELECT id, vehicle_id AS vehicleId, line_code AS lineCode, lost_ts AS lostTs, gap_sec AS gapSec,
-               lost_lat AS lostLat, lost_lon AS lostLon, regained_lat AS regainedLat, regained_lon AS regainedLon,
-               stop_name AS stopName, at_terminal AS atTerminal, feed_wide AS feedWide
-        FROM gps_gaps
-        WHERE lost_ts >= ? AND lost_ts < ?`+lineSQL+`
-        ORDER BY lost_ts DESC
-      `, params...)
+		rows, lineMapped, err := h.scanGapHotspotRowsCtx(ctx, lineSQL, params)
 		if err != nil {
 			return nil, err
 		}
-		var lineMapped []*Obj
-		for _, r := range rows {
-			if !truthy(r.Get("atTerminal")) && !truthy(r.Get("feedWide")) {
-				lineMapped = append(lineMapped, r)
-			}
-		}
-		shared := map[string]bool{}
-		allGroups := clusterPoints(clusterInput(lineMapped), 100)
+		shared := map[int64]bool{}
+		allGroups := clusterGapHotspotRows(lineMapped, 100)
 		for _, c := range allGroups {
 			vs := map[string]bool{}
-			for _, m := range c.Members {
-				vs[jsString(m.Get("vehicleId"))] = true
+			for _, idx := range c.members {
+				vs[lineMapped[idx].vehicleID.String] = true
 			}
 			if len(vs) >= 2 {
-				for _, m := range c.Members {
-					shared[jsString(m.Get("id"))] = true
+				for _, idx := range c.members {
+					shared[lineMapped[idx].id] = true
 				}
 			}
 		}
-		visitRows, err := h.allCtx(ctx, `
-        SELECT vehicle_id AS vehicleId, line_code AS lineCode, COUNT(*) AS n
-        FROM stop_visits
-        WHERE last_ts >= ? AND last_ts < ?`+lineSQL+`
-        GROUP BY vehicle_id, line_code
-      `, params...)
+		visits, err := h.scanGapVisitCountsCtx(ctx, lineSQL, params)
 		if err != nil {
 			return nil, err
 		}
-		visits := make([]VisitRow, len(visitRows))
-		for i, v := range visitRows {
-			visits[i] = VisitRow{VehicleID: jsString(v.Get("vehicleId")), LineCode: jsString(v.Get("lineCode")), N: jsNumber(v.Get("n"))}
-		}
-		ranked := rankBuses(gapRowsFor(lineMapped, shared), visits)
+		ranked := rankBuses(gapRowsFromHotspots(lineMapped, shared), visits)
 		buses, _ := anyList(ranked.Get("buses"))
 
 		vehicle := ""
@@ -203,46 +182,47 @@ func (h *HistoryDB) getGpsGapHotspotsCtx(ctx context.Context, o gapOpts) (*Obj, 
 				}
 			}
 		}
-		keep := func(r *Obj) bool {
+		keep := func(r *gapHotspotRow) bool {
 			if vehicle != "" {
-				return r.Get("vehicleId") == vehicle
+				return r.vehicleID.Valid && r.vehicleID.String == vehicle
 			}
-			return !hiddenSet[jsString(r.Get("vehicleId"))]
+			return !hiddenSet[r.vehicleID.String]
 		}
 		narrowed := vehicle != "" || len(hidden) > 0
 		shown, mapped := rows, lineMapped
 		if narrowed {
 			shown, mapped = nil, nil
-			for _, r := range rows {
-				if keep(r) {
-					shown = append(shown, r)
+			for i := range rows {
+				if keep(&rows[i]) {
+					shown = append(shown, rows[i])
 				}
 			}
-			for _, r := range lineMapped {
-				if keep(r) {
-					mapped = append(mapped, r)
+			for i := range lineMapped {
+				if keep(&lineMapped[i]) {
+					mapped = append(mapped, lineMapped[i])
 				}
 			}
 		}
 		groupsC := allGroups
 		if narrowed {
-			groupsC = clusterPoints(clusterInput(mapped), 100)
+			groupsC = clusterGapHotspotRows(mapped, 100)
 		}
-		mode := func(xs []any) any {
-			counts := newJSMap()
+		mode := func(xs []string) string {
+			counts := make(map[string]int, len(xs))
+			order := make([]string, 0, len(xs))
 			for _, x := range xs {
-				if truthy(x) {
-					k := jsString(x)
-					c, _ := counts.Get(k)
-					n, _ := c.(float64)
-					counts.Set(k, n+1)
+				if x == "" {
+					continue
 				}
+				if _, ok := counts[x]; !ok {
+					order = append(order, x)
+				}
+				counts[x]++
 			}
-			best, n := "", 0.0
-			for _, k := range counts.Keys() {
-				c, _ := counts.Get(k)
-				if c.(float64) > n {
-					best, n = k, c.(float64)
+			best, n := "", 0
+			for _, k := range order {
+				if counts[k] > n {
+					best, n = k, counts[k]
 				}
 			}
 			return best
@@ -252,41 +232,45 @@ func (h *HistoryDB) getGpsGapHotspotsCtx(ctx context.Context, o gapOpts) (*Obj, 
 			count     float64
 			vehicles  float64
 			lastTs    float64
-			memberIDs []any
+			memberIDs []int64
 		}
 		var cells []*cellT
 		for _, g := range groupsC {
-			rs := g.Members
+			rs := g.members
 			vs := map[string]bool{}
-			var lines []string
-			var gaps []float64
-			var names []any
+			lines := make([]string, 0, len(rs))
+			gaps := make([]float64, 0, len(rs))
+			names := make([]string, 0, len(rs))
 			maxGap, lastTs := math.Inf(-1), math.Inf(-1)
-			var ids []any
-			sums := map[string]float64{}
-			for _, r := range rs {
-				vs[jsString(r.Get("vehicleId"))] = true
-				lines = append(lines, jsString(r.Get("lineCode")))
-				gs := jsNumber(r.Get("gapSec"))
+			ids := make([]int64, 0, len(rs))
+			var sumLostLat, sumLostLon, sumRegLat, sumRegLon float64
+			for _, idx := range rs {
+				r := &mapped[idx]
+				vs[r.vehicleID.String] = true
+				lines = append(lines, r.lineCode.String)
+				gs := r.gapSec.f
 				gaps = append(gaps, gs)
 				maxGap = math.Max(maxGap, gs)
-				lastTs = math.Max(lastTs, jsNumber(r.Get("lostTs")))
-				names = append(names, r.Get("stopName"))
-				ids = append(ids, r.Get("id"))
-				for _, f := range []string{"lostLat", "lostLon", "regainedLat", "regainedLon"} {
-					sums[f] = sums[f] + jsNumber(r.Get(f))
+				lastTs = math.Max(lastTs, r.lostTs.f)
+				if r.stopName.Valid && r.stopName.String != "" {
+					names = append(names, r.stopName.String)
 				}
+				ids = append(ids, r.id)
+				sumLostLat += r.lostLat.f
+				sumLostLon += r.lostLon.f
+				sumRegLat += r.regainedLat.f
+				sumRegLon += r.regainedLon.f
 			}
 			n := float64(len(rs))
-			mean := func(f string) float64 { return jsRound(sums[f]/n*1e6) / 1e6 }
-			byTs := append([]*Obj(nil), rs...)
-			sort.SliceStable(byTs, func(i, j int) bool { return byTs[i].Num("lostTs") > byTs[j].Num("lostTs") })
+			meanVal := func(sum float64) float64 { return jsRound(sum/n*1e6) / 1e6 }
+			byTs := append([]int(nil), rs...)
+			sort.SliceStable(byTs, func(i, j int) bool { return mapped[byTs[i]].lostTs.f > mapped[byTs[j]].lostTs.f })
 			var gapIDs []any
-			for i, r := range byTs {
+			for i, idx := range byTs {
 				if i >= 12 {
 					break
 				}
-				gapIDs = append(gapIDs, r.Get("id"))
+				gapIDs = append(gapIDs, boxNumber(float64(mapped[idx].id)))
 			}
 			if gapIDs == nil {
 				gapIDs = []any{}
@@ -294,10 +278,10 @@ func (h *HistoryDB) getGpsGapHotspotsCtx(ctx context.Context, o gapOpts) (*Obj, 
 			nv := float64(len(vs))
 			c := &cellT{count: n, vehicles: nv, lastTs: lastTs, memberIDs: ids}
 			c.o = O(
-				"lat", mean("lostLat"),
-				"lon", mean("lostLon"),
-				"regainedLat", mean("regainedLat"),
-				"regainedLon", mean("regainedLon"),
+				"lat", meanVal(sumLostLat),
+				"lon", meanVal(sumLostLon),
+				"regainedLat", meanVal(sumRegLat),
+				"regainedLon", meanVal(sumRegLon),
 				"count", n,
 				"vehicles", nv,
 				"lines", sortedUniqueStrings(lines),
@@ -326,14 +310,14 @@ func (h *HistoryDB) getGpsGapHotspotsCtx(ctx context.Context, o gapOpts) (*Obj, 
 				inRecurrent += c.count
 			}
 		}
-		cellOf := map[string]float64{}
+		cellOf := map[int64]float64{}
 		top := cells
 		if len(top) > 80 {
 			top = top[:80]
 		}
 		for i, c := range top {
 			for _, id := range c.memberIDs {
-				cellOf[jsString(id)] = float64(i)
+				cellOf[id] = float64(i)
 			}
 		}
 		cellsOut := make([]any, len(top))
@@ -341,18 +325,18 @@ func (h *HistoryDB) getGpsGapHotspotsCtx(ctx context.Context, o gapOpts) (*Obj, 
 			cellsOut[i] = c.o
 		}
 		atTerminal, feedWide := 0.0, 0.0
-		for _, r := range shown {
-			if truthy(r.Get("atTerminal")) {
+		for i := range shown {
+			if shown[i].atTerminal {
 				atTerminal++
-			} else if truthy(r.Get("feedWide")) {
+			} else if shown[i].feedWide {
 				feedWide++
 			}
 		}
 		mv := map[string]bool{}
-		var mgaps []float64
-		for _, r := range mapped {
-			mv[jsString(r.Get("vehicleId"))] = true
-			mgaps = append(mgaps, jsNumber(r.Get("gapSec")))
+		mgaps := make([]float64, 0, len(mapped))
+		for i := range mapped {
+			mv[mapped[i].vehicleID.String] = true
+			mgaps = append(mgaps, mapped[i].gapSec.f)
 		}
 		var share any
 		if len(mapped) > 0 {
@@ -371,16 +355,17 @@ func (h *HistoryDB) getGpsGapHotspotsCtx(ctx context.Context, o gapOpts) (*Obj, 
 			busesOut = busesOut[:20]
 		}
 		gapsOut := []any{}
-		for i, r := range mapped {
+		for i := range mapped {
 			if i >= 400 {
 				break
 			}
+			r := &mapped[i]
 			var cell any
-			if c, ok := cellOf[jsString(r.Get("id"))]; ok {
+			if c, ok := cellOf[r.id]; ok {
 				cell = c
 			}
-			gapsOut = append(gapsOut, O("cell", cell, "vehicleId", r.Get("vehicleId"), "lineCode", r.Get("lineCode"), "gapSec", r.Get("gapSec"),
-				"lostLat", r.Get("lostLat"), "lostLon", r.Get("lostLon"), "regainedLat", r.Get("regainedLat"), "regainedLon", r.Get("regainedLon")))
+			gapsOut = append(gapsOut, O("cell", cell, "vehicleId", nullStrToAny(r.vehicleID), "lineCode", nullStrToAny(r.lineCode), "gapSec", numScanToAny(r.gapSec),
+				"lostLat", numScanToAny(r.lostLat), "lostLon", numScanToAny(r.lostLon), "regainedLat", numScanToAny(r.regainedLat), "regainedLon", numScanToAny(r.regainedLon)))
 		}
 		return O(
 			"days", d,
@@ -452,28 +437,35 @@ func (h *HistoryDB) getGpsGapPassesCtx(ctx context.Context, ids any, days any, n
 		marks := sqlPlaceholders(len(stops))
 		isFleet := func(v any) bool { return reAnyDigit.MatchString(jsString(or(v, ""))) }
 		args := stringsToAny(stops)
-		visitRows, err := h.allCtx(ctx, `
-        SELECT vehicle_id AS vehicleId, line_code AS lineCode, stop_name AS stopName, first_ts AS firstTs, last_ts AS lastTs
-        FROM stop_visits WHERE stop_name IN (`+marks+`) AND last_ts >= ? AND last_ts < ?`+mataroAgencySQL+`
-      `, append(append([]any{}, args...), since, now)...)
-		if err != nil {
-			return nil, err
-		}
-		gapRows, err := h.allCtx(ctx, `
+		onTheWay := map[string][]float64{}
+		if err := func() error {
+			rows, cancel, err := h.queryRowsCtx(ctx, `
         SELECT vehicle_id AS vehicleId, stop_name AS stopName, lost_ts AS lostTs
         FROM gps_gaps WHERE stop_name IN (`+marks+`) AND lost_ts >= ? AND lost_ts < ?`+mataroAgencySQL+`
       `, append(append([]any{}, args...), since-gpsGapPassMarginMs, now)...)
-		if err != nil {
+			if err != nil {
+				return err
+			}
+			defer cancel()
+			defer rows.Close()
+			var (
+				vehNS, stopNS sql.NullString
+				lostTs        numScan
+			)
+			for rows.Next() {
+				if err := rows.Scan(&vehNS, &stopNS, &lostTs); err != nil {
+					return normalizeCtxErr(ctx, err)
+				}
+				k := vehNS.String + "|" + stopNS.String
+				onTheWay[k] = append(onTheWay[k], lostTs.f)
+			}
+			return normalizeCtxErr(ctx, rows.Err())
+		}(); err != nil {
 			return nil, err
 		}
-		onTheWay := map[string][]float64{}
-		for _, g := range gapRows {
-			k := jsString(g.Get("vehicleId")) + "|" + jsString(g.Get("stopName"))
-			onTheWay[k] = append(onTheWay[k], jsNumber(g.Get("lostTs")))
-		}
-		lostBefore := func(v *Obj) bool {
-			for _, t := range onTheWay[jsString(v.Get("vehicleId"))+"|"+jsString(v.Get("stopName"))] {
-				if t >= jsNumber(v.Get("firstTs"))-gpsGapPassMarginMs && t <= jsNumber(v.Get("lastTs"))+gpsGapPassTailMs {
+		lostBefore := func(vehID, stopName string, firstTs, lastTs float64) bool {
+			for _, t := range onTheWay[vehID+"|"+stopName] {
+				if t >= firstTs-gpsGapPassMarginMs && t <= lastTs+gpsGapPassTailMs {
 					return true
 				}
 			}
@@ -503,13 +495,34 @@ func (h *HistoryDB) getGpsGapPassesCtx(ctx context.Context, ids any, days any, n
 				b.lines = append(b.lines, s)
 			}
 		}
-		for _, v := range visitRows {
-			if !isFleet(v.Get("vehicleId")) || lostBefore(v) {
-				continue
+		if err := func() error {
+			rows, cancel, err := h.queryRowsCtx(ctx, `
+        SELECT vehicle_id AS vehicleId, line_code AS lineCode, stop_name AS stopName, first_ts AS firstTs, last_ts AS lastTs
+        FROM stop_visits WHERE stop_name IN (`+marks+`) AND last_ts >= ? AND last_ts < ?`+mataroAgencySQL+`
+      `, append(append([]any{}, args...), since, now)...)
+			if err != nil {
+				return err
 			}
-			b := bus(v.Get("vehicleId"))
-			b.gpsPasses++
-			addLine(b, v.Get("lineCode"))
+			defer cancel()
+			defer rows.Close()
+			var (
+				vehNS, lineNS, stopNS sql.NullString
+				firstTs, lastTs       numScan
+			)
+			for rows.Next() {
+				if err := rows.Scan(&vehNS, &lineNS, &stopNS, &firstTs, &lastTs); err != nil {
+					return normalizeCtxErr(ctx, err)
+				}
+				if !vehNS.Valid || !reAnyDigit.MatchString(vehNS.String) || lostBefore(vehNS.String, stopNS.String, firstTs.f, lastTs.f) {
+					continue
+				}
+				b := bus(vehNS.String)
+				b.gpsPasses++
+				addLine(b, nullStrToAny(lineNS))
+			}
+			return normalizeCtxErr(ctx, rows.Err())
+		}(); err != nil {
+			return nil, err
 		}
 		for _, g := range here {
 			if !isFleet(g.Get("vehicleId")) {
@@ -691,6 +704,7 @@ func lineDelayStatsDelayLogsByIDQuery(ids []string, cutoff, until float64, servi
 }
 
 func lineDelayStatsHourlyVisitsQuery(codes []string, cutoff float64) (string, []any) {
+	cutoffHour, _ := railHourCutoff(cutoff)
 	sql := `
         SELECT
           'hourly_visits' as src,
@@ -707,16 +721,17 @@ func lineDelayStatsHourlyVisitsQuery(codes []string, cutoff float64) (string, []
           NULL as severeLateCount,
           0 as legacyHours
         FROM hourly_line_visit_stats
-        WHERE agency_id = ? AND line_code IN (` + sqlPlaceholders(len(codes)) + `) AND timestamp >= ?
+        WHERE agency_id = ? AND line_code IN (` + sqlPlaceholders(len(codes)) + `) AND date_hour >= ? AND timestamp >= ?
         HAVING SUM(visit_count) > 0`
-	args := make([]any, 0, len(codes)+2)
+	args := make([]any, 0, len(codes)+3)
 	args = append(args, mataroAgency.ID)
 	args = append(args, stringsToAny(codes)...)
-	args = append(args, cutoff)
+	args = append(args, cutoffHour, cutoff)
 	return sql, args
 }
 
 func lineDelayStatsHourlyLogsQuery(codes []string, cutoff float64) (string, []any) {
+	cutoffHour, _ := railHourCutoff(cutoff)
 	sql := `
         SELECT
           'hourly_logs' as src,
@@ -731,12 +746,12 @@ func lineDelayStatsHourlyLogsQuery(codes []string, cutoff float64) (string, []an
           NULL as severeLateCount,
           SUM(CASE WHEN early_count IS NULL OR delay_sum IS NULL THEN 1 ELSE 0 END) as legacyHours
         FROM hourly_line_stats
-        WHERE agency_id = ? AND line_code IN (` + sqlPlaceholders(len(codes)) + `) AND timestamp >= ?
+        WHERE agency_id = ? AND line_code IN (` + sqlPlaceholders(len(codes)) + `) AND date_hour >= ? AND timestamp >= ?
         HAVING SUM(sample_count) > 0`
-	args := make([]any, 0, len(codes)+2)
+	args := make([]any, 0, len(codes)+3)
 	args = append(args, mataroAgency.ID)
 	args = append(args, stringsToAny(codes)...)
-	args = append(args, cutoff)
+	args = append(args, cutoffHour, cutoff)
 	return sql, args
 }
 

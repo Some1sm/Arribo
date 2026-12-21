@@ -386,7 +386,7 @@ func (h *HistoryDB) getOperatorReportCtx(ctx context.Context, hours float64, fee
 				    MIN(first_ts) AS first_ts
 				  FROM rail_hourly_stats
 				  WHERE agency_id = ? AND date_hour > ?
-				  GROUP BY line_code`, op.ID, cutoffHour)
+				  GROUP BY +line_code`, op.ID, cutoffHour)
 				if err != nil {
 					return err
 				}
@@ -802,7 +802,7 @@ func (h *HistoryDB) getOperatorLineReportCtx(ctx context.Context, agencyID, line
 			    MAX(max_delay) AS max_delay, SUM(on_time) AS on_time
 			  FROM rail_daily_station_stats
 			  WHERE agency_id = ? AND line_code = ? AND service_date > ?
-			  GROUP BY stop_name`, agencyID, line, cutoffDate)
+			  GROUP BY +stop_name`, agencyID, line, cutoffDate)
 			if err != nil {
 				return err
 			}

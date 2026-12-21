@@ -243,6 +243,61 @@ func TestDBReaderCloseCleansTempTablesAfterContextCanceled(t *testing.T) {
 			t.Fatalf("connection %d still had %v leftover temp tables after canceled dbReader.close()", i, got)
 		}
 	}
+
+	// Close the held connections so we can verify that an active cached CSV generation
+	// preserves temp.excluded_logs across dbReader.close() while still dropping
+	// temp.relink_windows and uncached temp.excluded_visits.
+	for _, rd := range conns {
+		rd.close()
+	}
+
+	rCached, err := h.acquireReaderCtx(context.Background())
+	if err != nil {
+		t.Fatalf("acquireReaderCtx(cached): %v", err)
+	}
+	if err := rCached.insertExcludedIDs("excluded_logs", []int64{1, 2}); err != nil {
+		rCached.close()
+		t.Fatalf("insertExcludedIDs(logs): %v", err)
+	}
+	if err := rCached.insertExcludedIDs("excluded_visits", []int64{3}); err != nil {
+		rCached.close()
+		t.Fatalf("insertExcludedIDs(visits): %v", err)
+	}
+	if err := rCached.exec("CREATE TEMP TABLE temp.relink_windows (vehicle_id TEXT, line_code TEXT, stale_from_ts REAL, stale_to_ts REAL)"); err != nil {
+		rCached.close()
+		t.Fatalf("create relink_windows: %v", err)
+	}
+	gen := h.nextCsvSnapGen()
+	h.csvSnapMu.Lock()
+	h.csvSnaps = map[float64]*csvPhantomSnapshot{
+		24: {
+			hoursBack: 24,
+			createdAt: time.Now(),
+			logs:      &csvTableSnapshot{hasIDs: true, excludedIDs: []int64{1, 2}, gen: gen},
+		},
+	}
+	h.csvSnapMu.Unlock()
+	rCached.setExcludedGen("logs", gen)
+	rCached.close()
+
+	// Verify temp.excluded_logs survived on the cached connection, while temp.excluded_visits
+	// and temp.relink_windows were dropped.
+	h.readDB.SetMaxOpenConns(1)
+	rCheck, err := h.acquireReaderCtx(context.Background())
+	if err != nil {
+		t.Fatalf("acquireReaderCtx(check): %v", err)
+	}
+	defer rCheck.close()
+	if !rCheck.hasExcludedGen("logs", gen) {
+		t.Fatalf("expected warm pooled connection to preserve cached logs generation %d", gen)
+	}
+	rows, err := rCheck.all(`SELECT name FROM sqlite_temp_master WHERE type = 'table' AND name IN ('excluded_logs', 'excluded_visits', 'relink_windows') ORDER BY name`)
+	if err != nil {
+		t.Fatalf("query sqlite_temp_master(cached): %v", err)
+	}
+	if len(rows) != 1 || rows[0].Str("name") != "excluded_logs" {
+		t.Fatalf("expected only temp.excluded_logs preserved, got %+v", rows)
+	}
 }
 
 func TestWorkerShutdownCancelsActiveReadQueryBeforeDeadline(t *testing.T) {

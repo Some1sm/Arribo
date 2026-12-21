@@ -1308,12 +1308,12 @@ func newServer() (*Server, error) {
 
 	s.bridge.start()
 	s.w.fr.setAutoExtrapolation(false)
-	s.w.fr.setHistoryGateway(func(op string, args *Obj) (any, error) {
+	s.w.fr.setHistoryGatewayCtx(func(ctx context.Context, op string, args *Obj) (any, error) {
 		timeout := 10000.0
 		if op == "getLineDelayStats" {
 			timeout = 25000
 		}
-		return s.bridge.historyQuery(context.Background(), op, args, timeout)
+		return s.bridge.historyQuery(ctx, op, args, timeout)
 	})
 	s.w.siri.setRpcBackend(func(op string, args *Obj) (any, error) {
 		return s.bridge.historyQuery(context.Background(), op, args, 1200)
@@ -2739,11 +2739,11 @@ func (s *Server) storeMonthly(key string, data any, at float64) {
 
 func (s *Server) singleflightCsv(ctx context.Context, which string, hours, page float64, raw bool) (any, error) {
 	key := csvFlightKey{which: which, hours: hours, page: page, raw: raw}
-	return singleflightDo(s, ctx, &s.csvFlights, key, func(_ context.Context) (any, error) {
+	return singleflightDo(s, ctx, &s.csvFlights, key, func(flightCtx context.Context) (any, error) {
 		if which == "exportCsv" {
-			return s.w.fr.exportCsv(hours, page, raw)
+			return s.w.fr.exportCsvCtx(flightCtx, hours, page, raw)
 		}
-		return s.w.fr.exportVisitsCsv(hours, page, raw)
+		return s.w.fr.exportVisitsCsvCtx(flightCtx, hours, page, raw)
 	})
 }
 

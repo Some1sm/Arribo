@@ -404,11 +404,12 @@ func TestGetLineDelayStatsDefaultsAndFallbacks(t *testing.T) {
 
 	t.Run("hourly_line_visit_stats_fallback", func(t *testing.T) {
 		h := openGapsTestDB(t)
+		dateHour, _ := railHourCutoff(ts)
 		h.writeMu.Lock()
 		_, err := h.run(`
 			INSERT INTO hourly_line_visit_stats
 			  (line_code, date_hour, visit_count, sample_count, delay_sum, max_delay_mins, on_time_count, early_count, late_count, timestamp, agency_id)
-			VALUES ('L3', '2026-11-10T12', 10, 20, 25.0, 6, 7, 1, 2, ?, 'mataro')`, ts)
+			VALUES ('L3', ?, 10, 20, 25.0, 6, 7, 1, 2, ?, 'mataro')`, dateHour, ts)
 		h.writeMu.Unlock()
 		if err != nil {
 			t.Fatalf("insert hourly_line_visit_stats: %v", err)
@@ -424,11 +425,12 @@ func TestGetLineDelayStatsDefaultsAndFallbacks(t *testing.T) {
 
 	t.Run("hourly_line_stats_modern_and_legacy", func(t *testing.T) {
 		h := openGapsTestDB(t)
+		dateHour, _ := railHourCutoff(ts)
 		h.writeMu.Lock()
 		_, err := h.run(`
 			INSERT INTO hourly_line_stats
 			  (line_code, agency, date_hour, sample_count, avg_delay_mins, max_delay_mins, on_time_count, late_count, delay_sum, early_count, timestamp, agency_id)
-			VALUES ('L4', 'Mataró Bus', '2026-11-10T12', 10, 2.0, 5, 8, 1, 20.0, 1, ?, 'mataro')`, ts)
+			VALUES ('L4', 'Mataró Bus', ?, 10, 2.0, 5, 8, 1, 20.0, 1, ?, 'mataro')`, dateHour, ts)
 		h.writeMu.Unlock()
 		if err != nil {
 			t.Fatalf("insert modern hourly_line_stats: %v", err)
@@ -443,7 +445,7 @@ func TestGetLineDelayStatsDefaultsAndFallbacks(t *testing.T) {
 		_, err = h.run(`
 			INSERT INTO hourly_line_stats
 			  (line_code, agency, date_hour, sample_count, avg_delay_mins, max_delay_mins, on_time_count, late_count, delay_sum, early_count, timestamp, agency_id)
-			VALUES ('L5', 'Mataró Bus', '2026-11-10T12', 10, 2.0, 5, 8, 2, NULL, NULL, ?, 'mataro')`, ts)
+			VALUES ('L5', 'Mataró Bus', ?, 10, 2.0, 5, 8, 2, NULL, NULL, ?, 'mataro')`, dateHour, ts)
 		h.writeMu.Unlock()
 		if err != nil {
 			t.Fatalf("insert legacy hourly_line_stats: %v", err)
@@ -516,5 +518,57 @@ func TestGetGpsGapPassesIndexAndQueryPlan(t *testing.T) {
 				t.Fatalf("getGpsGapPassesCtx query did not use idx_gps_gaps_agency_stop_time:\n%s", plan)
 			}
 		})
+	}
+}
+
+func TestClusterGapHotspotRowsMatchesClusterPoints(t *testing.T) {
+	// Include a merge chain, ties, and an invalid/NaN coordinate row.
+	pts := []struct {
+		id       int64
+		lat, lon float64
+		valid    bool
+	}{
+		{10, 41.5400, 2.4400, true},
+		{9, 41.5408, 2.4400, true}, // ~89 m from 10
+		{8, 41.5416, 2.4400, true}, // ~89 m from 9 -> triggers centroid merge
+		{7, math.NaN(), 2.4400, true},
+		{6, 0, 0, false}, // NULL coordinate
+		{5, 41.5500, 2.4500, true},
+		{4, 41.5502, 2.4501, true},
+	}
+	objs := make([]*Obj, len(pts))
+	typed := make([]gapHotspotRow, len(pts))
+	for i, p := range pts {
+		var latAny, lonAny any
+		if p.valid {
+			latAny, lonAny = p.lat, p.lon
+		}
+		objs[i] = O("id", float64(p.id), "lostLat", latAny, "lostLon", lonAny)
+		typed[i] = gapHotspotRow{
+			id:      p.id,
+			lostLat: numScan{f: p.lat, valid: p.valid},
+			lostLon: numScan{f: p.lon, valid: p.valid},
+		}
+	}
+
+	want := clusterPoints(clusterInput(objs), 100)
+	got := clusterGapHotspotRows(typed, 100)
+	if len(got) != len(want) {
+		t.Fatalf("cluster count = %d, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i].lat != want[i].Lat || got[i].lon != want[i].Lon {
+			t.Errorf("cluster[%d] centroid = (%v,%v), want (%v,%v)", i, got[i].lat, got[i].lon, want[i].Lat, want[i].Lon)
+		}
+		if len(got[i].members) != len(want[i].Members) {
+			t.Fatalf("cluster[%d] members len = %d, want %d", i, len(got[i].members), len(want[i].Members))
+		}
+		for j := range want[i].Members {
+			gotID := float64(typed[got[i].members[j]].id)
+			wantID := want[i].Members[j].Num("id")
+			if gotID != wantID {
+				t.Errorf("cluster[%d].member[%d] id = %v, want %v", i, j, gotID, wantID)
+			}
+		}
 	}
 }
