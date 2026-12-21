@@ -23,7 +23,7 @@ const cssFiles = ['public/css/base.css', 'public/css/index.css', 'public/css/pla
 const css = fl.readAllCss().replace(/\r\n/g, '\n');
 const sources = [...fl.HTML_PAGE_FILES, ...fl.listJsFiles()];
 
-const CEILING = { hex: 218, rgba: 275, lightRules: 17, inlineStyles: 62 };
+const CEILING = { hex: 217, rgba: 272, lightRules: 16, inlineStyles: 62 };
 
 console.log('🧪 Testing the design system foundation...');
 
@@ -223,6 +223,7 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     { sel: '.btn-toggle-favorite-action:hover', bg: '--status-estimated-tint', fg: '--status-estimated' },
     { sel: '.btn-toggle-favorite-action.is-favorite', bg: '--status-estimated-tint', fg: '--status-estimated' },
     { sel: '.map-popup-chip.pmr', bg: '--status-scheduled-tint', fg: '--status-scheduled' },
+    { sel: '.map-popup-chip.electric', bg: '--status-live-tint', fg: '--status-live' },
     { sel: '.map-popup-chip.hybrid', bg: '--status-live-tint', fg: '--status-live' },
     { sel: '.map-popup-btn-share', bg: '--btn-secondary-bg', fg: '--btn-secondary-color' },
     { sel: '.map-popup-btn-share:hover', bg: '--btn-secondary-bg-hover', fg: '--btn-secondary-color-hover' },
@@ -298,6 +299,8 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     '@keyframes pulseHint must not modulate opacity below 1');
   assert.equal(getRuleBodies('.map-popup-btn-share').length, 1,
     '.map-popup-btn-share declarations must stay consolidated');
+  assert.ok(!/\[data-theme="light"\]\s*\.map-popup-chip\b/.test(cssNoComments),
+    '[data-theme="light"] .map-popup-chip override must not flatten semantic chip tints');
 
   ok(`${secondaryControls.length} secondary form controls guarded on --border-control; .stop-drilldown-line-badge and ${semanticPairedGuards.length + semanticTokenGuards.length} migrated status/action selectors guarded on semantic tokens`);
 }

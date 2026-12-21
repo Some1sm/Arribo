@@ -38,9 +38,9 @@
 }
 
 .map-popup-chip.electric {
-  color: #10b981;
-  background: rgba(16, 185, 129, 0.1);
-  border-color: rgba(16, 185, 129, 0.25);
+  color: var(--status-live);
+  background: var(--status-live-tint);
+  border-color: var(--status-live);
 }
 
 .map-popup-chip.hybrid {
@@ -199,8 +199,7 @@
 }
 
 [data-theme="light"] .map-popup-route-ribbon,
-[data-theme="light"] .map-popup-metric-tile,
-[data-theme="light"] .map-popup-chip {
+[data-theme="light"] .map-popup-metric-tile {
   background: #f8fafc;
   border-color: rgba(15, 23, 42, 0.08);
 }
