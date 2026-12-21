@@ -4,7 +4,7 @@
 FROM node:22.23.4-alpine@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS assets
 WORKDIR /build
 COPY package*.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts --no-audit --no-fund
 COPY scripts/minify_public.js ./scripts/minify_public.js
 COPY scripts/lib/css_bundle.js ./scripts/lib/css_bundle.js
 COPY public ./dist/public
@@ -18,7 +18,7 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY app/ ./
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/arribo . \
+    CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-s -w" -o /out/arribo . \
  && mkdir -p /rootfs/tmp && chmod 1777 /rootfs/tmp
 
 # Stage 3: runtime. No shell, no package manager: the binary, the CA bundle

@@ -8,9 +8,11 @@ const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
 const COMPOSE_PATH = path.join(ROOT, 'compose.yaml');
+const DOCKERFILE_PATH = path.join(ROOT, 'Dockerfile');
 const DEPLOY_PATH = path.join(ROOT, '.forgejo', 'workflows', 'deploy.yaml');
 
 const composeText = fs.readFileSync(COMPOSE_PATH, 'utf8');
+const dockerfileText = fs.readFileSync(DOCKERFILE_PATH, 'utf8');
 const deployText = fs.readFileSync(DEPLOY_PATH, 'utf8');
 
 function extractServiceBlock(yamlText, serviceName) {
@@ -54,9 +56,31 @@ function extractWaitStepScript(workflowText) {
   return scriptLines.join('\n').trimEnd() + '\n';
 }
 
-// 1. compose.yaml contract checks
+// 1. compose.yaml and Dockerfile contract checks
 {
+  const arriboBlock = extractServiceBlock(composeText, 'arribo');
   const cloudflaredBlock = extractServiceBlock(composeText, 'cloudflared');
+
+  assert.match(
+    arriboBlock,
+    /tmpfs:\s*\r?\n\s+-\s*\/tmp:size=64m,noexec,nosuid,nodev\b/,
+    'arribo must mount /tmp tmpfs with size=64m,noexec,nosuid,nodev'
+  );
+  assert.match(
+    arriboBlock,
+    /healthcheck:[\s\S]*?\r?\n\s+start_interval:\s*3s\b/,
+    'arribo healthcheck must define start_interval: 3s to match Dockerfile'
+  );
+  assert.match(
+    arriboBlock,
+    /stop_grace_period:\s*15s\b/,
+    'arribo must keep stop_grace_period: 15s'
+  );
+  assert.match(
+    arriboBlock,
+    /ulimits:\s*\r?\n\s+core:\s*\r?\n\s+soft:\s*0\s*\r?\n\s+hard:\s*0\b/,
+    'arribo must keep ulimits.core soft/hard set to 0'
+  );
 
   assert.match(
     cloudflaredBlock,
@@ -75,12 +99,35 @@ function extractWaitStepScript(workflowText) {
   );
 
   // Preserve container hardening and memory limits; do not add an in-container healthcheck
+  assert.match(cloudflaredBlock, /stop_grace_period:\s*15s\b/, 'cloudflared must define stop_grace_period: 15s');
+  assert.match(
+    cloudflaredBlock,
+    /ulimits:\s*\r?\n\s+core:\s*\r?\n\s+soft:\s*0\s*\r?\n\s+hard:\s*0\b/,
+    'cloudflared must define ulimits.core soft/hard set to 0'
+  );
   assert.match(cloudflaredBlock, /cap_drop:\s*\r?\n\s+-\s*ALL/, 'cloudflared must keep cap_drop: [ALL]');
   assert.match(cloudflaredBlock, /no-new-privileges:true/, 'cloudflared must keep no-new-privileges:true');
   assert.match(cloudflaredBlock, /read_only:\s*true/, 'cloudflared must keep read_only: true');
   assert.match(cloudflaredBlock, /memory:\s*128M/, 'cloudflared must keep 128M memory limit');
   assert.match(cloudflaredBlock, /memory:\s*32M/, 'cloudflared must keep 32M memory reservation');
   assert.doesNotMatch(cloudflaredBlock, /^\s+healthcheck:/m, 'cloudflared must not define an in-container healthcheck');
+
+  // Dockerfile build reproducibility and script-free install checks
+  assert.match(
+    dockerfileText,
+    /^RUN\s+[^\r\n]*\bnpm ci\b[^\r\n]*--ignore-scripts\b/m,
+    'Dockerfile must run npm ci with --ignore-scripts'
+  );
+  assert.match(
+    dockerfileText,
+    /^\s+CGO_ENABLED=0\s+go build\b[^\r\n]*-buildvcs=false\b/m,
+    'Dockerfile must run go build with -buildvcs=false'
+  );
+  assert.match(
+    dockerfileText,
+    /^HEALTHCHECK\b[^\r\n]*--start-interval=3s\b/m,
+    'Dockerfile HEALTHCHECK must define --start-interval=3s'
+  );
 }
 
 // 2. .forgejo/workflows/deploy.yaml static contract checks
@@ -137,6 +184,25 @@ const waitScript = extractWaitStepScript(deployText);
     });
     assert.equal(validRes.status, 0, `docker compose config must succeed with token: ${validRes.stderr}`);
     assert.match(validRes.stdout, /condition:\s*service_healthy/, 'rendered compose config must include service_healthy');
+
+    const renderedArribo = extractServiceBlock(validRes.stdout, 'arribo');
+    const renderedCloudflared = extractServiceBlock(validRes.stdout, 'cloudflared');
+    assert.match(renderedArribo, /start_interval:\s*3s\b/, 'rendered arribo config must include start_interval: 3s');
+    assert.match(
+      renderedArribo,
+      /\/tmp:size=64m,noexec,nosuid,nodev\b/,
+      'rendered arribo config must include hardened /tmp tmpfs options'
+    );
+    assert.match(
+      renderedCloudflared,
+      /stop_grace_period:\s*15s\b/,
+      'rendered cloudflared config must include stop_grace_period: 15s'
+    );
+    assert.match(
+      renderedCloudflared,
+      /ulimits:\s*\r?\n\s+core:\s*\r?\n\s+soft:\s*0\s*\r?\n\s+hard:\s*0\b/,
+      'rendered cloudflared config must include ulimits.core soft/hard 0'
+    );
   }
 }
 

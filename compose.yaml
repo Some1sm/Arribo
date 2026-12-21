@@ -15,7 +15,7 @@ services:
       - no-new-privileges:true
     read_only: true
     tmpfs:
-      - /tmp
+      - /tmp:size=64m,noexec,nosuid,nodev
     environment:
       - PORT=3000
       - TZ=Europe/Madrid
@@ -100,6 +100,7 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+      start_interval: 3s
     volumes:
       - ./data:/app/data
     logging:
@@ -112,6 +113,7 @@ services:
     image: cloudflare/cloudflared:latest
     container_name: arribo-cloudflared
     restart: unless-stopped
+    stop_grace_period: 15s
     command: tunnel --no-autoupdate run
     cap_drop:
       - ALL
@@ -123,6 +125,10 @@ services:
     depends_on:
       arribo:
         condition: service_healthy
+    ulimits:
+      core:
+        soft: 0
+        hard: 0
     deploy:
       resources:
         limits:
