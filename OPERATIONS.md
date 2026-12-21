@@ -161,12 +161,17 @@ The `assets` stage runs a full locked `npm ci` (dev dependencies included) and r
 
 ## Consistent backup and isolated restore
 
-The administrative CLI uses SQLite VACUUM INTO from a read-only source, including
-committed WAL contents, verifies integrity/required tables and atomically publishes
-via a same-directory hard link. The target filesystem must support hard links.
-Existing targets are refused. Create destination directories yourself, restrict
-access (history includes GPS), and allow disk space for staging plus retained copies.
-A five-second busy timeout bounds lock waits, not total copy duration.
+The administrative CLI uses SQLite `VACUUM INTO` from a read-only source, including
+committed WAL contents, sets `0600` permissions on POSIX staging files before
+publication, syncs the staging file with `fsync`, verifies integrity/required tables
+in immutable read-only mode (`immutable=1`, full `PRAGMA integrity_check`, and all
+core Arribo history tables), atomically publishes via a same-directory hard link, and
+syncs the destination parent directory on POSIX. The target filesystem must support
+hard links. Existing targets and any destination with adjacent `-wal`, `-shm`, or
+`-journal` sidecars are automatically refused before staging. Create destination
+directories yourself, keep directory access restricted (history includes GPS), and
+allow disk space for staging plus retained copies. A five-second busy timeout bounds
+lock waits, not total copy duration.
 
 ```bash
 node scripts/history_backup.js backup data/transit_history.db /backups/history-2026-09-17.db
@@ -270,9 +275,14 @@ notices rather than serving nothing.
 
 ## Promoting a restore
 
-Verification returns counts for delay_logs and vehicle_snapshots. Restore writes a
-**new isolated target**, never replacing live storage. Never copy only the main file
-of a running WAL database. To promote a restore:
+Verification opens the archive in immutable read-only mode (without creating `-shm`
+sidecars), checks every row of `PRAGMA integrity_check` plus all core Arribo history
+tables (`delay_logs`, `vehicle_snapshots`, `stop_visits`, `gps_gaps`, rollup tables,
+rail history tables, and `schema_migrations`), and returns counts for `delay_logs`,
+`vehicle_snapshots`, and `stop_visits`. Restore writes a **new isolated target** with
+`0600` permissions on POSIX, never replacing live storage and automatically rejecting
+destinations that already have `-wal`, `-shm`, or `-journal` sidecars. Never copy only
+the main file of a running WAL database. To promote a restore:
 1. Verify and restore to a new directory. Inspect counts; use a read-only SQLite
    client on that scratch copy for additional read queries if needed.
 2. Obtain operator approval and stop the application; confirm the worker exited.
