@@ -4344,3 +4344,475 @@ func TestRailLegsQueryBusDedupSuppressionAndWebPolledFallback(t *testing.T) {
 		}
 	})
 }
+
+func TestPlannerScopedRouteIDDedupAndStopIndex(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	t.Setenv("DATA_DIR", dataDir)
+	t.Setenv("ARRIBO_GTFS_DIR", "")
+	sharedRailTT.close()
+	t.Cleanup(func() { sharedRailTT.close() })
+
+	depart := time.Date(2026, 5, 12, 8, 0, 0, 0, madrid).Unix()
+
+	importFeed := func(agencyID string, feed map[string]string) *rtTimetable {
+		t.Helper()
+		dbPath := gtfsTimetablePath(agencyID)
+		if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dbPath, err)
+		}
+		zipPath := filepath.Join(t.TempDir(), agencyID+".zip")
+		writeTestZip(t, zipPath, feed)
+		if code := runGtfsImport([]string{agencyID, zipPath, dbPath}); code != 0 {
+			t.Fatalf("runGtfsImport(%s) = %d", agencyID, code)
+		}
+		tt, err := openRtTimetable(dbPath)
+		if err != nil {
+			t.Fatalf("openRtTimetable(%s): %v", agencyID, err)
+		}
+		t.Cleanup(func() { _ = tt.db.Close() })
+		return tt
+	}
+
+	makeProf := func(code string, stops ...rtLineStop) *rtLineProfile {
+		geom := make([][2]float64, len(stops))
+		for i, st := range stops {
+			geom[i] = [2]float64{st.Lat, st.Lon}
+		}
+		return &rtLineProfile{
+			Code:       code,
+			Directions: []rtLineDirection{{DirectionID: 0, Stops: stops, Geometry: geom}},
+		}
+	}
+
+	// 1. Colliding gencat_bus routes with the same short_name suppress only the
+	// duplicate route_id and retain the unrelated town route.
+	t.Run("colliding gencat_bus short_name suppresses only duplicate route_id", func(t *testing.T) {
+		pDupA, pDupB := [2]float64{41.3900, 2.1700}, [2]float64{41.4000, 2.1800}
+		pTownA, pTownB := [2]float64{41.1500, 1.1100}, [2]float64{41.1600, 1.1200}
+
+		ambFeed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nA,AMB,http://example.invalid,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\nAMB_L1,A,L1,AMB L1,3\n",
+			"stops.txt": fmt.Sprintf("stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n"+
+				"AMB_A,AMB A,%.4f,%.4f,0,\nAMB_B,AMB B,%.4f,%.4f,0,\n",
+				pDupA[0], pDupA[1], pDupB[0], pDupB[1]),
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,20200101,20351231\n",
+			"trips.txt":    "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\nAMB_L1,ALL,T_AMB,AMB B,0,\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"T_AMB,08:10:00,08:10:00,AMB_A,1\nT_AMB,08:25:00,08:25:00,AMB_B,2\n",
+		}
+		importFeed(ambAgencyID, ambFeed)
+		setTestRTCatalogOp(t, ambAgencyID, &rtCatalogOp{
+			AgencyID: ambAgencyID,
+			Mode:     "bus",
+			Lines:    []rtRoute{{Code: "L1", Name: "AMB L1", RouteIDs: []string{"AMB_L1"}}},
+			Profiles: map[string]*rtLineProfile{
+				"L1": makeProf("L1",
+					rtLineStop{ID: "AMB_A", Name: "AMB A", Lat: pDupA[0], Lon: pDupA[1]},
+					rtLineStop{ID: "AMB_B", Name: "AMB B", Lat: pDupB[0], Lon: pDupB[1]},
+				),
+			},
+		})
+
+		cases := []struct {
+			name     string
+			dupRID   string
+			otherRID string
+			dupFirst bool
+		}{
+			{name: "duplicate first with route_id equal to short_name", dupRID: "L1", otherRID: "L1_TOWN", dupFirst: true},
+			{name: "duplicate second rekeyed from short_name to route_id", dupRID: "L1_DUP", otherRID: "L1_TOWN", dupFirst: false},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				routesTxt := "route_id,agency_id,route_short_name,route_long_name,route_type\n"
+				if tc.dupFirst {
+					routesTxt += fmt.Sprintf("%s,A,L1,Dup L1,3\n%s,A,L1,Town L1,3\n", tc.dupRID, tc.otherRID)
+				} else {
+					routesTxt += fmt.Sprintf("%s,A,L1,Town L1,3\n%s,A,L1,Dup L1,3\n", tc.otherRID, tc.dupRID)
+				}
+				gcFeed := map[string]string{
+					"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nA,Gencat,http://example.invalid,Europe/Madrid\n",
+					"routes.txt": routesTxt,
+					"stops.txt": fmt.Sprintf("stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n"+
+						"DUP_A,Dup A,%.4f,%.4f,0,\nDUP_B,Dup B,%.4f,%.4f,0,\n"+
+						"TOWN_A,Town A,%.4f,%.4f,0,\nTOWN_B,Town B,%.4f,%.4f,0,\n",
+						pDupA[0], pDupA[1], pDupB[0], pDupB[1], pTownA[0], pTownA[1], pTownB[0], pTownB[1]),
+					"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,20200101,20351231\n",
+					"trips.txt": fmt.Sprintf("route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n"+
+						"%s,ALL,T_DUP,Dup B,0,\n%s,ALL,T_TOWN,Town B,0,\n", tc.dupRID, tc.otherRID),
+					"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+						"T_DUP,08:10:00,08:10:00,DUP_A,1\nT_DUP,08:25:00,08:25:00,DUP_B,2\n" +
+						"T_TOWN,08:12:00,08:12:00,TOWN_A,1\nT_TOWN,08:28:00,08:28:00,TOWN_B,2\n",
+				}
+				gcTT := importFeed(gencatBusAgencyID, gcFeed)
+				// Ensure both rows share short_name="L1" in SQLite so suppression MUST match by route_id, not short_name.
+				rwDB, err := sql.Open("sqlite", gtfsTimetablePath(gencatBusAgencyID))
+				if err != nil {
+					t.Fatalf("open rw sqlite: %v", err)
+				}
+				if _, err := rwDB.Exec(`UPDATE routes SET short_name = 'L1'`); err != nil {
+					_ = rwDB.Close()
+					t.Fatalf("update short_name: %v", err)
+				}
+				_ = rwDB.Close()
+				_ = gcTT.db.Close()
+				gcTT, err = openRtTimetable(gtfsTimetablePath(gencatBusAgencyID))
+				if err != nil {
+					t.Fatalf("reopen gencat_bus tt: %v", err)
+				}
+				t.Cleanup(func() { _ = gcTT.db.Close() })
+
+				dupCode, otherCode := "L1", tc.otherRID
+				if !tc.dupFirst {
+					otherCode, dupCode = "L1", tc.dupRID
+				}
+				dupRoute := rtRoute{Code: dupCode, DisplayCode: "L1", Name: "Dup L1", RouteIDs: []string{tc.dupRID}}
+				otherRoute := rtRoute{Code: otherCode, DisplayCode: "L1", Name: "Town L1", RouteIDs: []string{tc.otherRID}}
+				lines := []rtRoute{dupRoute, otherRoute}
+				if !tc.dupFirst {
+					lines = []rtRoute{otherRoute, dupRoute}
+				}
+				setTestRTCatalogOp(t, gencatBusAgencyID, &rtCatalogOp{
+					AgencyID: gencatBusAgencyID,
+					Mode:     "bus",
+					Lines:    lines,
+					Profiles: map[string]*rtLineProfile{
+						dupCode: makeProf(dupCode,
+							rtLineStop{ID: "DUP_A", Name: "Dup A", Lat: pDupA[0], Lon: pDupA[1]},
+							rtLineStop{ID: "DUP_B", Name: "Dup B", Lat: pDupB[0], Lon: pDupB[1]},
+						),
+						otherCode: makeProf(otherCode,
+							rtLineStop{ID: "TOWN_A", Name: "Town A", Lat: pTownA[0], Lon: pTownA[1]},
+							rtLineStop{ID: "TOWN_B", Name: "Town B", Lat: pTownB[0], Lon: pTownB[1]},
+						),
+					},
+				})
+
+				suppressed := plannerSuppressedLinesForAgency(gencatBusAgencyID)
+				if _, ok := suppressed[tc.dupRID]; !ok {
+					t.Fatalf("expected duplicate route_id %q in plannerSuppressedLinesForAgency, got %v", tc.dupRID, suppressed)
+				}
+				if _, ok := suppressed[tc.otherRID]; ok {
+					t.Fatalf("expected unrelated route_id %q not to be suppressed, got %v", tc.otherRID, suppressed)
+				}
+
+				dupLegs, err := gcTT.railLegsQueryWithPlatforms(ctx, gencatBusAgencyID, []string{"DUP_A"}, true, depart, depart+3600)
+				if err != nil {
+					t.Fatalf("railLegsQueryWithPlatforms(DUP_A): %v", err)
+				}
+				if len(dupLegs) != 0 {
+					t.Fatalf("expected duplicate route_id %q leg to be suppressed, got %+v", tc.dupRID, dupLegs)
+				}
+
+				townLegs, err := gcTT.railLegsQueryWithPlatforms(ctx, gencatBusAgencyID, []string{"TOWN_A"}, true, depart, depart+3600)
+				if err != nil {
+					t.Fatalf("railLegsQueryWithPlatforms(TOWN_A): %v", err)
+				}
+				if len(townLegs) != 1 || townLegs[0].Trip != "T_TOWN" || townLegs[0].Line != "L1" {
+					t.Fatalf("expected unrelated town route_id %q leg retained with Line=L1, got %+v", tc.otherRID, townLegs)
+				}
+			})
+		}
+	})
+
+	// 2. plannerSuppressedLinesForAgency("gencat_bus") does not suppress Lleida
+	// interurban routes L0425, L0271, L0756, L0755 when moventis_lleida SQLite
+	// contains only urban routes.
+	t.Run("Lleida interurban gencat_bus routes stay unsuppressed in planner", func(t *testing.T) {
+		sharedRailTT.close()
+		pUrbA, pUrbB := [2]float64{41.6176, 0.6200}, [2]float64{41.6250, 0.6300}
+		lleidaUrbanFeed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nA,Autobusos de Lleida,http://example.invalid,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n129,A,1,Lleida Urban 1,3\n",
+			"stops.txt": fmt.Sprintf("stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n"+
+				"LU_A,Lleida Estacio,%.4f,%.4f,0,\nLU_B,Lleida Centre,%.4f,%.4f,0,\n",
+				pUrbA[0], pUrbA[1], pUrbB[0], pUrbB[1]),
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,20200101,20351231\n",
+			"trips.txt":    "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n129,ALL,T_LU1,Lleida Centre,0,\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"T_LU1,08:05:00,08:05:00,LU_A,1\nT_LU1,08:15:00,08:15:00,LU_B,2\n",
+		}
+		importFeed(movLleidaAgencyID, lleidaUrbanFeed)
+
+		interurbans := []struct {
+			movCode  string
+			movID    string
+			gcRID    string
+			pA, pB   [2]float64
+			stopName string
+		}{
+			{"120", "178", "L0425", [2]float64{41.6176, 0.6200}, [2]float64{41.4500, 0.7380}, "L'Albagés Plaça"},
+			{"121", "177", "L0271", [2]float64{41.6176, 0.6200}, [2]float64{41.4660, 0.6880}, "El Cogul Centre"},
+			{"122", "180", "L0756", [2]float64{41.6176, 0.6200}, [2]float64{41.5340, 0.5140}, "Torres de Segre Sud"},
+			{"401", "181", "L0755", [2]float64{41.5630, 0.5240}, [2]float64{41.5340, 0.5140}, "Alcarràs Nord"},
+		}
+
+		lleidaLines := []rtRoute{{Code: "1", Name: "Lleida Urban 1", RouteIDs: []string{"129"}}}
+		lleidaProfs := map[string]*rtLineProfile{
+			"1": makeProf("1",
+				rtLineStop{ID: "LU_A", Name: "Lleida Estacio", Lat: pUrbA[0], Lon: pUrbA[1]},
+				rtLineStop{ID: "LU_B", Name: "Lleida Centre", Lat: pUrbB[0], Lon: pUrbB[1]},
+			),
+		}
+		gcLines := []rtRoute{{Code: "L_URB_1", DisplayCode: "1", Name: "Gencat Lleida Urban 1", SubAgency: "Autobusos de Lleida", RouteIDs: []string{"L_URB_1"}}}
+		gcProfs := map[string]*rtLineProfile{
+			"L_URB_1": makeProf("L_URB_1",
+				rtLineStop{ID: "GC_LU_A", Name: "Lleida Estacio", Lat: pUrbA[0], Lon: pUrbA[1]},
+				rtLineStop{ID: "GC_LU_B", Name: "Lleida Centre", Lat: pUrbB[0], Lon: pUrbB[1]},
+			),
+		}
+
+		var gcRoutesBuf, gcStopsBuf, gcTripsBuf, gcStopTimesBuf strings.Builder
+		gcRoutesBuf.WriteString("route_id,agency_id,route_short_name,route_long_name,route_type\nL_URB_1,A,1,Gencat Lleida Urban 1,3\n")
+		gcStopsBuf.WriteString(fmt.Sprintf("stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\nGC_LU_A,Lleida Estacio,%.4f,%.4f,0,\nGC_LU_B,Lleida Centre,%.4f,%.4f,0,\n",
+			pUrbA[0], pUrbA[1], pUrbB[0], pUrbB[1]))
+		gcTripsBuf.WriteString("route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\nL_URB_1,ALL,T_GC_URB,Lleida Centre,0,\n")
+		gcStopTimesBuf.WriteString("trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT_GC_URB,08:10:00,08:10:00,GC_LU_A,1\nT_GC_URB,08:20:00,08:20:00,GC_LU_B,2\n")
+
+		for _, iu := range interurbans {
+			lleidaLines = append(lleidaLines, rtRoute{Code: iu.movCode, Name: "Lleida " + iu.movCode, RouteIDs: []string{iu.movID}})
+			lleidaProfs[iu.movCode] = makeProf(iu.movCode,
+				rtLineStop{ID: "ML_" + iu.movCode + "_A", Name: "Lleida", Lat: iu.pA[0], Lon: iu.pA[1]},
+				rtLineStop{ID: "ML_" + iu.movCode + "_B", Name: "Dest " + iu.movCode, Lat: iu.pB[0], Lon: iu.pB[1]},
+			)
+			gcLines = append(gcLines, rtRoute{Code: iu.gcRID, DisplayCode: iu.gcRID, Name: "Gencat " + iu.gcRID, SubAgency: "Autobusos de Lleida", RouteIDs: []string{iu.gcRID}})
+			gcProfs[iu.gcRID] = makeProf(iu.gcRID,
+				rtLineStop{ID: "GC_" + iu.gcRID + "_A", Name: "Lleida", Lat: iu.pA[0], Lon: iu.pA[1]},
+				rtLineStop{ID: "GC_" + iu.gcRID + "_B", Name: iu.stopName, Lat: iu.pB[0], Lon: iu.pB[1]},
+			)
+			gcRoutesBuf.WriteString(fmt.Sprintf("%s,A,%s,Gencat %s,3\n", iu.gcRID, iu.gcRID, iu.gcRID))
+			gcStopsBuf.WriteString(fmt.Sprintf("GC_%s_A,Lleida,%.4f,%.4f,0,\nGC_%s_B,%s,%.4f,%.4f,0,\n",
+				iu.gcRID, iu.pA[0], iu.pA[1], iu.gcRID, iu.stopName, iu.pB[0], iu.pB[1]))
+			gcTripsBuf.WriteString(fmt.Sprintf("%s,ALL,T_%s,%s,0,\n", iu.gcRID, iu.gcRID, iu.stopName))
+			gcStopTimesBuf.WriteString(fmt.Sprintf("T_%s,08:15:00,08:15:00,GC_%s_A,1\nT_%s,08:45:00,08:45:00,GC_%s_B,2\n",
+				iu.gcRID, iu.gcRID, iu.gcRID, iu.gcRID))
+		}
+
+		gcTT := importFeed(gencatBusAgencyID, map[string]string{
+			"agency.txt":     "agency_id,agency_name,agency_url,agency_timezone\nA,Gencat,http://example.invalid,Europe/Madrid\n",
+			"routes.txt":     gcRoutesBuf.String(),
+			"stops.txt":      gcStopsBuf.String(),
+			"calendar.txt":   "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,20200101,20351231\n",
+			"trips.txt":      gcTripsBuf.String(),
+			"stop_times.txt": gcStopTimesBuf.String(),
+		})
+		setTestRTCatalogOp(t, movLleidaAgencyID, &rtCatalogOp{
+			AgencyID: movLleidaAgencyID,
+			Mode:     "bus",
+			Lines:    lleidaLines,
+			Profiles: lleidaProfs,
+		})
+		setTestRTCatalogOp(t, gencatBusAgencyID, &rtCatalogOp{
+			AgencyID: gencatBusAgencyID,
+			Mode:     "bus",
+			Lines:    gcLines,
+			Profiles: gcProfs,
+		})
+
+		// Rider-facing catalog dedup still suppresses all 4 Lleida interurban gencat_bus routes.
+		catDedup := getBusDedupSnapshot()
+		for _, iu := range interurbans {
+			if w, ok := catDedup.superseder(gencatBusAgencyID, iu.gcRID); !ok || w != movLleidaAgencyID {
+				t.Fatalf("expected catalog dedup to suppress gencat_bus:%s in favor of moventis_lleida, got (%q, %v)", iu.gcRID, w, ok)
+			}
+		}
+
+		// Planner dedup suppresses urban L_URB_1 but does NOT suppress L0425, L0271, L0756, L0755.
+		plannerSuppressed := plannerSuppressedLinesForAgency(gencatBusAgencyID)
+		if _, ok := plannerSuppressed["L_URB_1"]; !ok {
+			t.Fatalf("expected urban route L_URB_1 to be suppressed by moventis_lleida SQLite, got %v", plannerSuppressed)
+		}
+		for _, iu := range interurbans {
+			if _, ok := plannerSuppressed[iu.gcRID]; ok {
+				t.Fatalf("expected Lleida interurban route %s NOT to be suppressed in planner, got %v", iu.gcRID, plannerSuppressed)
+			}
+			legs, err := gcTT.railLegsQueryWithPlatforms(ctx, gencatBusAgencyID, []string{"GC_" + iu.gcRID + "_A"}, true, depart, depart+3600)
+			if err != nil {
+				t.Fatalf("railLegsQueryWithPlatforms(%s): %v", iu.gcRID, err)
+			}
+			if len(legs) != 1 || legs[0].Line != iu.gcRID {
+				t.Fatalf("expected 1 scheduled gencat_bus leg for %s, got %+v", iu.gcRID, legs)
+			}
+		}
+	})
+
+	// 3 & 4. railEndsFor resolves stops served exclusively by retained gencat_bus
+	// fallback routes (for moventis, sagales, moventis_valles, and Lleida interurban)
+	// for both named and coordinate queries, while searchCatalogStops and
+	// nearbyCatalogStops continue hiding them from rider-facing catalog endpoints.
+	t.Run("planner stop index resolves fallback gencat_bus stops while catalog hides them", func(t *testing.T) {
+		sharedRailTT.close()
+		pUrbA, pUrbB := [2]float64{41.6176, 0.6200}, [2]float64{41.6250, 0.6300}
+		importFeed(movLleidaAgencyID, map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nA,Autobusos de Lleida,http://example.invalid,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n129,A,1,Lleida Urban 1,3\n",
+			"stops.txt": fmt.Sprintf("stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n"+
+				"LU_A,Lleida Estacio,%.4f,%.4f,0,\nLU_B,Lleida Centre,%.4f,%.4f,0,\n",
+				pUrbA[0], pUrbA[1], pUrbB[0], pUrbB[1]),
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,20200101,20351231\n",
+			"trips.txt":    "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n129,ALL,T_LU1,Lleida Centre,0,\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"T_LU1,08:05:00,08:05:00,LU_A,1\nT_LU1,08:15:00,08:15:00,LU_B,2\n",
+		})
+
+		corridors := []struct {
+			name        string
+			winnerID    string
+			winnerCode  string
+			winnerRID   string
+			gcCode      string
+			gcDisp      string
+			subAgency   string
+			sharedA     [2]float64
+			sharedB     [2]float64
+			exclusiveID string
+			exclusiveNm string
+			exclusivePt [2]float64
+		}{
+			{
+				name:        "moventis",
+				winnerID:    movAgencyID,
+				winnerCode:  "C-10",
+				gcCode:      "0010",
+				gcDisp:      "C10",
+				subAgency:   "Empresa Casas, SA",
+				sharedA:     [2]float64{41.5385, 2.4450},
+				sharedB:     [2]float64{41.3910, 2.1810},
+				exclusiveID: "GC_MOV_EXCL",
+				exclusiveNm: "Vilassar Fallback Exclusiva",
+				exclusivePt: [2]float64{41.5050, 2.3900},
+			},
+			{
+				name:        "sagales",
+				winnerID:    sagalesAgencyID,
+				winnerCode:  "e4",
+				gcCode:      "L0885",
+				gcDisp:      "E4",
+				subAgency:   "Barcelona Bus, SL",
+				sharedA:     [2]float64{41.9790, 2.8170},
+				sharedB:     [2]float64{41.7000, 2.8460},
+				exclusiveID: "GC_SAG_EXCL",
+				exclusiveNm: "Caldes Malavella Fallback",
+				exclusivePt: [2]float64{41.8380, 2.8090},
+			},
+			{
+				name:        "moventis_valles",
+				winnerID:    movVallesAgencyID,
+				winnerCode:  "CV1",
+				gcCode:      "L0999",
+				gcDisp:      "L0999",
+				subAgency:   "Marfina Bus, SA",
+				sharedA:     [2]float64{41.4730, 2.0860},
+				sharedB:     [2]float64{41.4910, 2.1030},
+				exclusiveID: "GC_VAL_EXCL",
+				exclusiveNm: "Canaletes Fallback Vallès",
+				exclusivePt: [2]float64{41.4820, 2.0940},
+			},
+			{
+				name:        "moventis_lleida_interurban",
+				winnerID:    movLleidaAgencyID,
+				winnerCode:  "120",
+				winnerRID:   "178",
+				gcCode:      "L0425",
+				gcDisp:      "L0425",
+				subAgency:   "Autobusos de Lleida",
+				sharedA:     [2]float64{41.6176, 0.6200},
+				sharedB:     [2]float64{41.4500, 0.7380},
+				exclusiveID: "GC_LLE_EXCL",
+				exclusiveNm: "Aspa Fallback Segrià",
+				exclusivePt: [2]float64{41.4970, 0.6710},
+			},
+		}
+
+		var gcLines []rtRoute
+		gcProfs := map[string]*rtLineProfile{}
+		for _, c := range corridors {
+			var winnerRIDs []string
+			if c.winnerRID != "" {
+				winnerRIDs = []string{c.winnerRID}
+			}
+			setTestRTCatalogOp(t, c.winnerID, &rtCatalogOp{
+				AgencyID: c.winnerID,
+				Mode:     "bus",
+				Lines:    []rtRoute{{Code: c.winnerCode, Name: "Live " + c.winnerCode, RouteIDs: winnerRIDs}},
+				Profiles: map[string]*rtLineProfile{
+					c.winnerCode: makeProf(c.winnerCode,
+						rtLineStop{ID: c.winnerID + "_A", Name: "Hub A " + c.name, Lat: c.sharedA[0], Lon: c.sharedA[1]},
+						rtLineStop{ID: c.winnerID + "_B", Name: "Hub B " + c.name, Lat: c.sharedB[0], Lon: c.sharedB[1]},
+					),
+				},
+			})
+			gcLines = append(gcLines, rtRoute{
+				Code:        c.gcCode,
+				DisplayCode: c.gcDisp,
+				Name:        "Gencat " + c.gcDisp,
+				SubAgency:   c.subAgency,
+				RouteIDs:    []string{c.gcCode},
+			})
+			gcProfs[c.gcCode] = makeProf(c.gcCode,
+				rtLineStop{ID: c.gcCode + "_A", Name: "Hub A " + c.name, Lat: c.sharedA[0], Lon: c.sharedA[1]},
+				rtLineStop{ID: c.exclusiveID, Name: c.exclusiveNm, Lat: c.exclusivePt[0], Lon: c.exclusivePt[1]},
+				rtLineStop{ID: c.gcCode + "_B", Name: "Hub B " + c.name, Lat: c.sharedB[0], Lon: c.sharedB[1]},
+			)
+		}
+		setTestRTCatalogOp(t, gencatBusAgencyID, &rtCatalogOp{
+			AgencyID: gencatBusAgencyID,
+			Mode:     "bus",
+			Lines:    gcLines,
+			Profiles: gcProfs,
+		})
+
+		for _, c := range corridors {
+			t.Run(c.name, func(t *testing.T) {
+				// Named query in planner resolves the exclusive gencat_bus stop.
+				namedEnds := railEndsFor(c.exclusiveNm, 0, 0, false, 800)
+				if _, ok := namedEnds[gencatBusAgencyID+"\x00"+c.exclusiveID]; !ok {
+					t.Fatalf("railEndsFor(named=%q) did not resolve gencat_bus:%s, got %+v", c.exclusiveNm, c.exclusiveID, namedEnds)
+				}
+
+				// Coordinate query in planner resolves the exclusive gencat_bus stop.
+				coordEnds := railEndsFor("", c.exclusivePt[0], c.exclusivePt[1], true, 800)
+				if _, ok := coordEnds[gencatBusAgencyID+"\x00"+c.exclusiveID]; !ok {
+					t.Fatalf("railEndsFor(coords) did not resolve gencat_bus:%s, got %+v", c.exclusiveID, coordEnds)
+				}
+
+				// Transfer bridge lookup also finds the exclusive gencat_bus stop.
+				bridges := bridgeStopsForSecond([]railLeg{{
+					Agency:    "fgc",
+					BoardStop: "FGC_NEAR",
+					BoardLat:  c.exclusivePt[0] + 0.0005,
+					BoardLon:  c.exclusivePt[1],
+				}})
+				foundBridge := false
+				for _, sid := range bridges[gencatBusAgencyID] {
+					if sid == c.exclusiveID {
+						foundBridge = true
+						break
+					}
+				}
+				if !foundBridge {
+					t.Fatalf("bridgeStopsForSecond did not include gencat_bus:%s, got %+v", c.exclusiveID, bridges[gencatBusAgencyID])
+				}
+
+				// Rider-facing catalog stop search continues hiding the deduplicated gencat_bus stop.
+				catSearch := searchCatalogStops(c.exclusiveNm, 10)
+				for _, raw := range catSearch {
+					if obj, ok := raw.(*Obj); ok && obj.Str("agencyId") == gencatBusAgencyID && obj.Str("stopId") == c.exclusiveID {
+						t.Fatalf("searchCatalogStops leaked deduplicated gencat_bus:%s", c.exclusiveID)
+					}
+				}
+
+				// Rider-facing nearby stop lookup continues hiding the deduplicated gencat_bus stop.
+				catNearby := nearbyCatalogStops(c.exclusivePt[0], c.exclusivePt[1], 300, 10)
+				for _, obj := range catNearby {
+					if obj.Str("agencyId") == gencatBusAgencyID && obj.Str("id") == c.exclusiveID {
+						t.Fatalf("nearbyCatalogStops leaked deduplicated gencat_bus:%s", c.exclusiveID)
+					}
+				}
+			})
+		}
+	})
+}

@@ -21,7 +21,6 @@ import (
 	"database/sql"
 	"log"
 	"math"
-	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -626,7 +625,7 @@ func bridgeStopsForSecond(second []railLeg) map[string][]string {
 		maxCLon := int(math.Floor((pt.lon + dLon) * 100))
 		for cLat := minCLat; cLat <= maxCLat; cLat++ {
 			for cLon := minCLon; cLon <= maxCLon; cLon++ {
-				for _, st := range snap.spatialMap[[2]int{cLat, cLon}] {
+				for _, st := range snap.plannerSpatialMap[[2]int{cLat, cLon}] {
 					if !allowed[st.agency.ID] {
 						continue
 					}
@@ -750,7 +749,7 @@ func buildRailLegsSQL(activeCTE string, activeArgs []any, ids []string, leaving 
 		      ` + boardTimeExpr + `,
 		      b.stop_id, COALESCE(sb.name, b.stop_id), COALESCE(NULLIF(sb.parent_station, ''), b.stop_id), COALESCE(sb.lat, 0), COALESCE(sb.lon, 0),
 		      ` + alightTimeExpr + `,
-		      b.stop_sequence - a.stop_sequence
+		      b.stop_sequence - a.stop_sequence, r.route_id
 		    FROM stop_times ` + anchor + `
 		    JOIN trips tr ON tr.trip_id = ` + anchor + `.trip_id
 		    JOIN routes r ON r.route_id = tr.route_id
@@ -818,45 +817,12 @@ func buildRailLegsSQL(activeCTE string, activeArgs []any, ids []string, leaving 
 
 const railPlanCalDateFallbackCandidates = 3
 
-// plannerSuppressedLinesForAgency returns the set of route codes for agency
-// that are suppressed in the shared bus deduplication snapshot AND whose
-// superseding higher-precedence operator also participates in railPlanOperators
-// with a loaded local SQLite timetable. Returns nil when nothing is suppressed.
+// plannerSuppressedLinesForAgency returns the set of GTFS route_ids for agency
+// that are suppressed in the planner-scoped bus deduplication snapshot (which
+// registers only dedicated bus routes backed by a loaded local GTFS SQLite
+// timetable). Returns nil when nothing is suppressed.
 func plannerSuppressedLinesForAgency(agency string) map[string]struct{} {
-	dedup := getBusDedupSnapshot()
-	if dedup == nil {
-		return nil
-	}
-	agSuppressed := dedup.byAgency[agency]
-	if len(agSuppressed) == 0 {
-		return nil
-	}
-	planOps := railPlanOperators()
-	planOpSet := make(map[string]bool, len(planOps))
-	for _, op := range planOps {
-		planOpSet[op.ID] = true
-	}
-	winnerHasTT := make(map[string]bool, 4)
-	var suppressed map[string]struct{}
-	for routeCode, winner := range agSuppressed {
-		hasTT, checked := winnerHasTT[winner]
-		if !checked {
-			if planOpSet[winner] {
-				if fi, err := os.Stat(gtfsTimetablePath(winner)); err == nil && !fi.IsDir() {
-					hasTT = true
-				}
-			}
-			winnerHasTT[winner] = hasTT
-		}
-		if !hasTT {
-			continue
-		}
-		if suppressed == nil {
-			suppressed = make(map[string]struct{}, len(agSuppressed))
-		}
-		suppressed[routeCode] = struct{}{}
-	}
-	return suppressed
+	return getPlannerBusDedupSnapshot().suppressedForAgency(agency)
 }
 
 // railLegsQueryWithPlatforms executes railLegsQuery using pre-expanded platform
@@ -865,7 +831,7 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	suppressedLines := plannerSuppressedLinesForAgency(agency)
+	suppressedRouteIDs, suppressedFallback := getPlannerBusDedupSnapshot().suppressedRouteSets(agency)
 	var movSnap *movSnapshot
 	if agency == gencatBusAgencyID || strings.HasPrefix(agency, "moventis") {
 		if p := movLive.Load(); p != nil {
@@ -925,17 +891,23 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 		for rows.Next() {
 			var l railLeg
 			var bsec, asec sql.NullInt64
+			var routeID string
 			if err := rows.Scan(&l.Trip, &l.Line, &l.Headsign, &l.Dir,
 				&l.BoardStop, &l.BoardName, &l.BoardKey, &l.BoardLat, &l.BoardLon, &bsec,
-				&l.AlightStop, &l.AlightName, &l.AlightKey, &l.AlightLat, &l.AlightLon, &asec, &l.Stops); err != nil {
+				&l.AlightStop, &l.AlightName, &l.AlightKey, &l.AlightLat, &l.AlightLon, &asec, &l.Stops, &routeID); err != nil {
 				rows.Close()
 				return nil, err
 			}
 			if !bsec.Valid || !asec.Valid {
 				continue
 			}
-			if suppressedLines != nil {
-				if _, suppressed := suppressedLines[l.Line]; suppressed {
+			if suppressedRouteIDs != nil {
+				if _, suppressed := suppressedRouteIDs[routeID]; suppressed {
+					continue
+				}
+			}
+			if suppressedFallback != nil {
+				if _, suppressed := suppressedFallback[l.Line]; suppressed {
 					continue
 				}
 			}
@@ -1191,7 +1163,7 @@ func railPlanOperators() []operatorInfo {
 func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) map[string]railEnd {
 	ends := map[string]railEnd{}
 	if !hasPoint {
-		hits := searchOperatorStops(railPlanOperators(), name, 8)
+		hits := searchPlannerOperatorStops(railPlanOperators(), name, 8)
 		if len(hits) == 0 {
 			return ends
 		}
@@ -1244,7 +1216,7 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 	seenStop := map[string]bool{}
 	for cLat := minCLat; cLat <= maxCLat; cLat++ {
 		for cLon := minCLon; cLon <= maxCLon; cLon++ {
-			for _, st := range snap.spatialMap[[2]int{cLat, cLon}] {
+			for _, st := range snap.plannerSpatialMap[[2]int{cLat, cLon}] {
 				if !allowed[st.agency.ID] {
 					continue
 				}

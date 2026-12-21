@@ -40,11 +40,13 @@ type indexedCatalogStop struct {
 }
 
 type catalogSearchSnapshot struct {
-	key        string
-	lines      []indexedCatalogLine
-	stops      []*indexedCatalogStop
-	stopsByOp  map[string][]*indexedCatalogStop
-	spatialMap map[[2]int][]*indexedCatalogStop // 0.01° cells (~1.1 km)
+	key               string
+	lines             []indexedCatalogLine
+	stops             []*indexedCatalogStop
+	stopsByOp         map[string][]*indexedCatalogStop
+	spatialMap        map[[2]int][]*indexedCatalogStop // 0.01° cells (~1.1 km)
+	plannerStopsByOp  map[string][]*indexedCatalogStop
+	plannerSpatialMap map[[2]int][]*indexedCatalogStop // 0.01° cells (~1.1 km)
 }
 
 var (
@@ -70,13 +72,80 @@ func getCatalogSearchSnapshot() *catalogSearchSnapshot {
 	return snap
 }
 
+func indexCatalogRouteStops(
+	info operatorInfo,
+	r rtRoute,
+	mode string,
+	prof *rtLineProfile,
+	byKey map[string]*indexedCatalogStop,
+	allStops *[]*indexedCatalogStop,
+	stopsByOp map[string][]*indexedCatalogStop,
+	spatialMap map[[2]int][]*indexedCatalogStop,
+) {
+	for _, d := range prof.Directions {
+		for _, st := range d.Stops {
+			f := foldStationName(st.Name)
+			nameKey := f
+			if nameKey == "" {
+				nameKey = st.ID
+			}
+			stopKey := mode + "\x00" + nameKey
+			if st.Lat != 0 || st.Lon != 0 {
+				cellLat := int(math.Round(st.Lat * 250))
+				cellLon := int(math.Round(st.Lon * 250))
+				stopKey += "\x00" + itoa(cellLat) + "," + itoa(cellLon)
+			}
+			h := byKey[stopKey]
+			if h == nil {
+				h = &indexedCatalogStop{
+					agency: info,
+					mode:   mode,
+					stopID: st.ID,
+					name:   st.Name,
+					fold:   f,
+					fID:    foldStationName(st.ID),
+					lat:    st.Lat,
+					lon:    st.Lon,
+					stopBy: map[string]string{r.Code: st.ID},
+				}
+				byKey[stopKey] = h
+				if allStops != nil {
+					*allStops = append(*allStops, h)
+				}
+				stopsByOp[info.ID] = append(stopsByOp[info.ID], h)
+				if st.Lat != 0 || st.Lon != 0 {
+					cell := [2]int{int(math.Floor(st.Lat * 100)), int(math.Floor(st.Lon * 100))}
+					spatialMap[cell] = append(spatialMap[cell], h)
+				}
+			} else if _, exists := h.stopBy[r.Code]; !exists {
+				h.stopBy[r.Code] = st.ID
+			}
+			if n := len(h.lines); n == 0 || h.lines[n-1].Code != r.Code {
+				dup := false
+				for _, existing := range h.lines {
+					if existing.Code == r.Code {
+						dup = true
+						break
+					}
+				}
+				if !dup {
+					h.lines = append(h.lines, r)
+				}
+			}
+		}
+	}
+}
+
 func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCatalogOp) *catalogSearchSnapshot {
 	snap := &catalogSearchSnapshot{
-		key:        key,
-		stopsByOp:  map[string][]*indexedCatalogStop{},
-		spatialMap: map[[2]int][]*indexedCatalogStop{},
+		key:               key,
+		stopsByOp:         map[string][]*indexedCatalogStop{},
+		spatialMap:        map[[2]int][]*indexedCatalogStop{},
+		plannerStopsByOp:  map[string][]*indexedCatalogStop{},
+		plannerSpatialMap: map[[2]int][]*indexedCatalogStop{},
 	}
 	dedup := getBusDedupSnapshotFor(ops, loaded)
+	plannerDedup := getPlannerBusDedupSnapshotWithKey(key, ops, loaded)
 	lineIdx := 0
 	for i, info := range ops {
 		op := loaded[i]
@@ -86,6 +155,8 @@ func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCata
 		fAgency := foldStationName(info.Name)
 		fShort := foldStationName(info.ShortName)
 		byKey := map[string]*indexedCatalogStop{}
+		plannerByKey := map[string]*indexedCatalogStop{}
+		plannerEligibleOp := !isWebPolledBusOperator(info.ID)
 		for _, r := range op.Lines {
 			lineIdx++
 			prof := op.Profiles[r.Code]
@@ -94,70 +165,24 @@ func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCata
 			}
 			disp := r.displayCode()
 			mode := routeModeFor(info, disp)
-			if mode == "bus" && dedup.isSuppressed(info.ID, r.Code) {
-				continue
+			catalogSuppressed := mode == "bus" && dedup.isSuppressed(info.ID, r.Code)
+			if !catalogSuppressed {
+				fCode := foldStationName(disp)
+				snap.lines = append(snap.lines, indexedCatalogLine{
+					info:         info,
+					r:            r,
+					mode:         mode,
+					fCode:        fCode,
+					fCodeCompact: strings.ReplaceAll(fCode, " ", ""),
+					fName:        foldStationName(r.Name),
+					fAgency:      fAgency,
+					fShort:       fShort,
+					idx:          lineIdx,
+				})
+				indexCatalogRouteStops(info, r, mode, prof, byKey, &snap.stops, snap.stopsByOp, snap.spatialMap)
 			}
-			fCode := foldStationName(disp)
-			snap.lines = append(snap.lines, indexedCatalogLine{
-				info:         info,
-				r:            r,
-				mode:         mode,
-				fCode:        fCode,
-				fCodeCompact: strings.ReplaceAll(fCode, " ", ""),
-				fName:        foldStationName(r.Name),
-				fAgency:      fAgency,
-				fShort:       fShort,
-				idx:          lineIdx,
-			})
-			for _, d := range prof.Directions {
-				for _, st := range d.Stops {
-					f := foldStationName(st.Name)
-					nameKey := f
-					if nameKey == "" {
-						nameKey = st.ID
-					}
-					stopKey := mode + "\x00" + nameKey
-					if st.Lat != 0 || st.Lon != 0 {
-						cellLat := int(math.Round(st.Lat * 250))
-						cellLon := int(math.Round(st.Lon * 250))
-						stopKey += "\x00" + itoa(cellLat) + "," + itoa(cellLon)
-					}
-					h := byKey[stopKey]
-					if h == nil {
-						h = &indexedCatalogStop{
-							agency: info,
-							mode:   mode,
-							stopID: st.ID,
-							name:   st.Name,
-							fold:   f,
-							fID:    foldStationName(st.ID),
-							lat:    st.Lat,
-							lon:    st.Lon,
-							stopBy: map[string]string{r.Code: st.ID},
-						}
-						byKey[stopKey] = h
-						snap.stops = append(snap.stops, h)
-						snap.stopsByOp[info.ID] = append(snap.stopsByOp[info.ID], h)
-						if st.Lat != 0 || st.Lon != 0 {
-							cell := [2]int{int(math.Floor(st.Lat * 100)), int(math.Floor(st.Lon * 100))}
-							snap.spatialMap[cell] = append(snap.spatialMap[cell], h)
-						}
-					} else if _, exists := h.stopBy[r.Code]; !exists {
-						h.stopBy[r.Code] = st.ID
-					}
-					if n := len(h.lines); n == 0 || h.lines[n-1].Code != r.Code {
-						dup := false
-						for _, existing := range h.lines {
-							if existing.Code == r.Code {
-								dup = true
-								break
-							}
-						}
-						if !dup {
-							h.lines = append(h.lines, r)
-						}
-					}
-				}
+			if plannerEligibleOp && !(mode == "bus" && plannerDedup.isRouteSuppressed(info.ID, r)) {
+				indexCatalogRouteStops(info, r, mode, prof, plannerByKey, nil, snap.plannerStopsByOp, snap.plannerSpatialMap)
 			}
 		}
 	}
@@ -379,14 +404,21 @@ func searchCatalogLines(q string, limit int) []any {
 }
 
 func searchOperatorStops(ops []operatorInfo, q string, limit int) []any {
+	return searchOperatorStopsFrom(getCatalogSearchSnapshot().stopsByOp, ops, q, limit)
+}
+
+func searchPlannerOperatorStops(ops []operatorInfo, q string, limit int) []any {
+	return searchOperatorStopsFrom(getCatalogSearchSnapshot().plannerStopsByOp, ops, q, limit)
+}
+
+func searchOperatorStopsFrom(stopsByOp map[string][]*indexedCatalogStop, ops []operatorInfo, q string, limit int) []any {
 	fq := foldStationName(q)
 	if utf16Count(fq) < 2 || limit <= 0 {
 		return nil
 	}
-	snap := getCatalogSearchSnapshot()
 	var hits []*indexedCatalogStop
 	for _, info := range ops {
-		for _, st := range snap.stopsByOp[info.ID] {
+		for _, st := range stopsByOp[info.ID] {
 			if st.fold == "" || (!strings.Contains(st.fold, fq) && (st.fID == "" || !strings.HasPrefix(st.fID, fq))) {
 				continue
 			}
