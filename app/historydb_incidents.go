@@ -196,7 +196,9 @@ const incidentRawColumns = `
           direction,
           delay_mins,
           is_realtime,
-          timestamp`
+          timestamp,
+          scheduled_time,
+          actual_time`
 
 type incidentCand struct {
 	id         any
@@ -372,6 +374,7 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 		scanSeq                                                 int
 		scanErr                                                 error
 		clusterRowsDesc                                         []incRow
+		dataQualityAcc                                          delayDataQualityAcc
 	)
 
 	if err := rdr.withDeferredTx(func() error {
@@ -489,6 +492,7 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 			var (
 				idVal, delayVal, isRtVal, tsVal                                    numScan
 				vehNS, lineIDNS, lineCodeNS, agencyNS, stopIDNS, stopNameNS, dirNS sql.NullString
+				schedTimeNS, actualTimeNS                                          sql.NullString
 				lastLineNS                                                         sql.NullString
 				lastLineAny                                                        any
 				lineCacheInit                                                      bool
@@ -504,13 +508,14 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 				}
 			}
 			for rows.Next() {
-				if err := rows.Scan(&idVal, &vehNS, &lineIDNS, &lineCodeNS, &agencyNS, &stopIDNS, &stopNameNS, &dirNS, &delayVal, &isRtVal, &tsVal); err != nil {
+				if err := rows.Scan(&idVal, &vehNS, &lineIDNS, &lineCodeNS, &agencyNS, &stopIDNS, &stopNameNS, &dirNS, &delayVal, &isRtVal, &tsVal, &schedTimeNS, &actualTimeNS); err != nil {
 					return err
 				}
 				if !lineCacheInit || lineCodeNS != lastLineNS {
 					lastLineNS, lastLineAny, lineCacheInit = lineCodeNS, nullStrToAny(lineCodeNS), true
 				}
 				delayNum, tsNum := delayVal.f, tsVal.f
+				dataQualityAcc.add(lineCodeNS, stopNameNS, vehNS, tsNum, schedTimeNS, actualTimeNS)
 				seq := scanSeq
 				scanSeq++
 
@@ -1324,7 +1329,7 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 			"deadheadReturns", float64(len(deadheads)),
 			"delayJumps", float64(len(jumps)),
 			"backwardLegs", float64(len(backs)),
-			"dataQuality", rdr.delayDataQuality(hoursNum, lineCode, minDelayNum),
+			"dataQuality", dataQualityAcc.build(),
 		),
 		"topIncidents", enrichedTop,
 		"investigationIncidents", enrichedInvestigation,
@@ -2268,72 +2273,4 @@ func jsMathMax(a, b float64) float64 {
 		return math.NaN()
 	}
 	return math.Max(a, b)
-}
-
-func emptyDataQuality() *Obj {
-	return O("totalRawRows", 0.0, "distinctEpisodes", 0.0, "episodeGapMinutes", float64(episodeGapMs)/60000, "episodesNote", "",
-		"rowsWithoutVehicleId", 0.0, "rowsWithoutProvenance", 0.0, "feedTailCap", "")
-}
-
-func (r *dbReader) delayDataQuality(hours, lineCode, minDelay any) *Obj {
-	ctx, cancel := r.stmtContext()
-	defer cancel()
-	return delayDataQualityOn(ctx, r.conn, hours, lineCode, minDelay)
-}
-
-func delayDataQualityOn(ctx context.Context, qr sqlQueryer, hours, lineCode, minDelay any) *Obj {
-	res, err := func() (*Obj, error) {
-		cutoff := float64(nowMs()) - math.Max(1, math.Min(720, orF(jsNumber(hours), 168)))*3600*1000
-		minDelayNum := math.Max(1, orF(jsNumber(minDelay), 5))
-		cleanCode := jsTrim(jsUpper(jsString(or(lineCode, ""))))
-		isAll := cleanCode == "" || cleanCode == "ALL" || cleanCode == "TOTES"
-		codeWithL := cleanCode
-		if !strings.HasPrefix(cleanCode, "L") {
-			codeWithL = "L" + cleanCode
-		}
-		codeWithoutL := reLeadingUpperL.ReplaceAllLiteralString(cleanCode, "")
-		wh := "timestamp >= ? AND " + validDelaySQL + " AND delay_mins >= ?"
-		wp := []any{cutoff, minDelayNum}
-		if !isAll {
-			wh += " AND (line_code = ? OR line_code = ? OR line_id = ?)"
-			wp = append(wp, codeWithL, codeWithoutL, codeWithoutL)
-		}
-		wh = appendMataroScope(wh, isAll)
-		agg, err := getOn(ctx, qr, `SELECT COUNT(*) as n, SUM(CASE WHEN vehicle_id = '' OR vehicle_id IS NULL THEN 1 ELSE 0 END) as noVeh, SUM(CASE WHEN scheduled_time = '' OR scheduled_time IS NULL OR actual_time = '' OR actual_time IS NULL THEN 1 ELSE 0 END) as noProv, COUNT(DISTINCT CASE WHEN vehicle_id != '' AND vehicle_id IS NOT NULL THEN vehicle_id END) as vehIds FROM delay_logs WHERE `+wh, wp...)
-		if err != nil {
-			return nil, err
-		}
-		ep, err := getOn(ctx, qr, `
-        WITH scoped AS (
-          SELECT line_code, stop_name, vehicle_id, timestamp,
-            CASE WHEN vehicle_id IS NULL OR vehicle_id = ''
-              THEN COALESCE(line_code, '') || '|__novehicle__:' || COALESCE(stop_name, '')
-              ELSE COALESCE(line_code, '') || '|veh:' || vehicle_id
-            END AS epKey
-          FROM delay_logs WHERE `+wh+`
-        ),
-        marked AS (
-          SELECT epKey, timestamp,
-            LAG(timestamp) OVER (PARTITION BY epKey ORDER BY timestamp) AS prevTs
-          FROM scoped
-        )
-        SELECT COUNT(*) as n FROM marked WHERE prevTs IS NULL OR (timestamp - prevTs) > ?
-      `, append(append([]any{}, wp...), float64(episodeGapMs))...)
-		if err != nil {
-			return nil, err
-		}
-		return O(
-			"totalRawRows", or(agg.Get("n"), 0.0),
-			"rowsWithoutVehicleId", or(agg.Get("noVeh"), 0.0),
-			"rowsWithoutProvenance", or(agg.Get("noProv"), 0.0),
-			"distinctEpisodes", or(ep.Get("n"), 0.0),
-			"episodeGapMinutes", float64(episodeGapMs)/60000,
-			"episodesNote", "distinctEpisodes counts groups of consecutive samples that are ≤ 5 min apart, grouped by line+vehicle — the same key and the same boundary inspectDelayIncident uses, so this figure and the drill-down table agree. Rows with no stored vehicle_id (before the 2026-09-19 column existed) fall back to line+stop. It is NOT a count of delay causes.",
-			"feedTailCap", "Delays ≥ 25 min appear to be the upstream SIRI feed tail cap, not real-world outliers",
-		), nil
-	}()
-	if err != nil {
-		return emptyDataQuality()
-	}
-	return res
 }
