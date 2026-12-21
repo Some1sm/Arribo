@@ -46,7 +46,7 @@ services:
       - ARRIBO_MOVENTIS_MARESME=${ARRIBO_MOVENTIS_MARESME:-1}
       # Additional Moventis Catalonia networks via NAP GTFS (Sarfa, Costa, Lleida, TCC, Sarbus; app/moventisnap.go). Needs ARRIBO_GTFSRT + NAP_API_KEY.
       - ARRIBO_MOVENTIS_ALL=${ARRIBO_MOVENTIS_ALL:-1}
-      # Vallès Occidental Sarbus (moventis_valles) + 4 Lleida interurban lines (120, 121, 122, 401): GetTrayectos 20 h cache, on-demand stop boards (60 s cache), and bounded <=8 hub poller sharing movLive (app/moventisvalles.go). 0 to turn off.
+      # Vallès Occidental Sarbus (moventis_valles) + 4 Lleida interurban lines (120, 121, 122, 401): GetTrayectos 20 h cache, on-demand stop boards (60 s cache), and bounded <=12 hubs combined (max 2 Lleida interurban) poller sharing movLive (app/moventisvalles.go). 0 to turn off.
       - ARRIBO_MOVENTIS_VALLES=${ARRIBO_MOVENTIS_VALLES:-1}
       # AMB Bus Metropolità (open trip updates, no positions; app/amb.go). Needs ARRIBO_GTFSRT.
       - ARRIBO_AMB=${ARRIBO_AMB:-1}

@@ -89,11 +89,11 @@ setup and contracts; verify disagreements against source, not fixed source-line 
 The server is the Go program in [app/](app/README.md) (one binary; the former Node
 backend was removed on 2026-11-13 after the port was verified against it).
 
-- [server.go](app/server.go) (+ [express.go](app/express.go), [qs.go](app/qs.go)):
-  routes, compatibility APIs, fleet SSE, readiness, shutdown.
+- [server.go](app/server.go) (+ [server_probes.go](app/server_probes.go), [express.go](app/express.go), [qs.go](app/qs.go)):
+  routes, compatibility APIs, fleet SSE, lock-free probe snapshots, readiness, shutdown.
 - [bridge.go](app/bridge.go): worker supervisor and historical RPC.
-- [worker.go](app/worker.go) and [ingestion.go](app/ingestion.go): SIRI polling,
-  notices, reports, persistence. The worker is a second *world* in the same process.
+- [worker.go](app/worker.go), [worker_shutdown.go](app/worker_shutdown.go), and [ingestion.go](app/ingestion.go): SIRI polling,
+  notices, reports, persistence, bounded worker persistence shutdown. The worker is a second *world* in the same process.
 - [historydb.go](app/historydb.go) and `app/historydb_*.go`: SQLite WAL, worker-owned
   during service. The server world never opens SQLite; DB_REQUEST/DB_RESPONSE proxy
   historical operations, and the HTTP side never blocks on SQLite.

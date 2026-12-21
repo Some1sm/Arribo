@@ -59,13 +59,13 @@ node scripts/history_backup.js backup <src.db> <dest.db>   # also: verify | rest
 ```
 Browser (vanilla JS + Leaflet)
       │  /api/* (GET/HEAD only, read-only guard + rate limit)
-Server world  ── app/server.go (+ express.go, qs.go)
+Server world  ── app/server.go (+ server_probes.go, express.go, qs.go)
       │  • serves public/, owns in-memory fleet + report caches
       │  • flight recorder = server-side MEMORY replica only
       │  WorkerBridge (app/bridge.go): start, heartbeat, watchdog, restart
       │  DB_REQUEST / DB_RESPONSE  +  REPORT / INGEST_* messages (JSON round trip)
       ▼
-Worker world  ── app/worker.go + app/ingestion.go
+Worker world  ── app/worker.go + app/worker_shutdown.go + app/ingestion.go
         • SIRI polling (vehicles 20s, notices 5min, reports 30min)
         • THE ONLY side that opens SQLite (app/historydb*.go, WAL mode)
         • notices, analytics reports, delay logs, vehicle snapshots
@@ -141,7 +141,7 @@ The binary does **not** load `.env` — set real environment variables (or Compo
 - SSE (`/api/fleet/events`) is unbuffered, capped at 200 streams and 8 per client address (a refused browser falls back to polling); its clients and timers must be closed on shutdown.
 - Never log or return endpoint queries, coordinates, or key values. Planner requests may carry home/workplace coordinates — do not log them. Transport errors are logged in Node's wording without URLs (`nodeErrMessage`, `describeChainFailure`).
 - Never disable TLS verification (`InsecureSkipVerify`); the Avanza portal's incomplete chain is repaired with vendored CAs in `src/data/certs/` (see OPERATIONS.md).
-- SIGINT/SIGTERM: mark not-ready → close SSE → drain HTTP ≤5 s → await worker shutdown ≤5 s, under Compose's 15 s grace.
+- SIGINT/SIGTERM: mark not-ready → close SSE → drain HTTP ≤3 s → bounded worker shutdown with the remaining budget within the 12 s total deadline (`app/server.go`, `app/worker_shutdown.go`), under Compose's 15 s grace.
 - Compose: 600 MB limit, 80 MB reservation, `GOGC=50`, `GOMEMLIMIT=384MiB`, uid 1000 with all capabilities dropped and no-new-privileges, `Europe/Madrid`, a `scratch` image (no shell).
 
 ## Delivery
@@ -197,12 +197,12 @@ Issues can be closed automatically by referencing `Closes #N` / `Fixes #N` in co
 
 A re-run of an old job redeploys that old commit. `workflow_dispatch` redeploys `main` from the Actions tab. Job logs are in the repository's Actions tab, or on the host under `/home/server/containers/infra/services/forgejo/data/gitea/actions_log/Some1sm/arribo/<nn>/<task>.log.zst` (capital S: Forgejo keeps the owner's original spelling; read with `zstd -dc`). A run takes about 1½ minutes from push to healthy container.
 
-**The live stack** is `/home/server/containers/apps-dave/arribo` on the VPS (`ssh vps`, Windows OpenSSH; compose project and container `arribo`, port 3000). It holds `compose.yaml`, `.env` (the ORS settings; the repository never overwrites it) and `data/`: `transit_history.db` (~200 MB, WAL), `reports/`, `cache/`, `snapshots/` and the city files. Nothing else belongs there: until 2026-11-13 this folder was a git checkout deployed by hand, and that checkout (`.git`, sources, the old `docker-compose.yml`) was moved to `/var/tmp/arribo-old-checkout-20261113` once the workflow had deployed. Touching files there by hand counts as deploying.
+**The live stack** is `/home/server/containers/apps-dave/arribo` on the VPS (`ssh vps`, Windows OpenSSH; compose project and container `arribo`, port 3000). It holds `compose.yaml`, `.env` (the ORS settings; the repository never overwrites it) and `data/`: `transit_history.db` (~635 MB, WAL), `reports/`, `cache/`, `snapshots/` and the city files. Nothing else belongs there: until 2026-11-13 this folder was a git checkout deployed by hand, and that checkout (`.git`, sources, the old `docker-compose.yml`) was moved to `/var/tmp/arribo-old-checkout-20261113` once the workflow had deployed. Touching files there by hand counts as deploying.
 
 `./data` is mounted over the image's `/app/data`, so the repository's `data/cities/mataro/*.json` reach production only because the workflow syncs that folder. A new file elsewhere under `data/` needs adding to `sync_files`. Files deleted from the repository are not deleted on the server. The synced files end up owned by root (mode 644): the container only reads them, and `server` can still delete them because it owns the folder.
 
 **Rolling back**, on the host in the stack folder: `docker tag arribo-arribo:previous arribo-arribo:latest && docker compose up -d` (the next push replaces it again), or revert the commit and push. Kept by hand: `arribo-arribo:go-1dda103` (first Go deploy) and `arribo-arribo:node-100f254` (the last Node image; it needs the Node-era `docker-compose.yml` and `Dockerfile`, saved with a database copy in `/var/tmp/arribo-backup-20261113`, which may not survive). The deploy action prunes untagged images, so an image is only kept if it has a tag.
 
-**After a deploy** check `docker ps` (`arribo` healthy, `arribo-cloudflared` running), `docker logs arribo` (no `error` / `panic`), `docker logs arribo-cloudflared` (tunnel connected without restart loops), and `/api/ready` (`ready`, fleet `fresh`). Memory is ~55–65 MiB in normal service and ~105–120 MiB with every cache full (Node used ~100 MiB in service); see *Memory* in [app/README.md](app/README.md).
+**After a deploy** check `docker ps` (`arribo` healthy, `arribo-cloudflared` running), `docker logs arribo` (no `error` / `panic`), `docker logs arribo-cloudflared` (tunnel connected without restart loops), and `/api/ready` (`ready`, fleet `fresh`). Memory with all Catalonia feeds enabled is ~192 MiB live anon RSS plus ~132 MiB page cache (inside `GOMEMLIMIT=384MiB` / 600 MiB Compose limit); see *Memory* in [app/README.md](app/README.md).
 
 Base images: the Node pin (digest) is repeated in the Dockerfile and the workflow — change both together. `golang:1.26-alpine` and `docker:latest` float.
