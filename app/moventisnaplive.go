@@ -460,7 +460,22 @@ func movNapLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 	if fetchedAt.IsZero() {
 		fetchedAt = now
 	}
-	var matching []movNapArrival
+	prof := rtLookupProfile(op, lineCode)
+	hasProfile := prof != nil && len(prof.Directions) > 0
+	specificDir := direction != "" && direction != "both"
+	reqDir, reqDirErr := strconv.Atoi(direction)
+	reqDirValid := specificDir && reqDirErr == nil
+	var dropOnlyDirs map[int]bool
+	var hasBoardingDir bool
+	if !specificDir && hasProfile {
+		dropOnlyDirs, hasBoardingDir = rtDropOnlyDirs(prof, stop.ID)
+	}
+	type matchedArrival struct {
+		arr    movNapArrival
+		dir    int
+		dirStr string
+	}
+	var matching []matchedArrival
 	hasLive := false
 	for _, a := range arrs {
 		if a.MovLineID != movID {
@@ -470,7 +485,26 @@ func movNapLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 		if exp.Sub(now).Seconds() < estimatedBusElapsedGraceSec {
 			continue
 		}
-		matching = append(matching, a)
+		dirInt := -1
+		dirStr := direction
+		if hasProfile {
+			resolvedDir, resolved := resolveMovDirection(prof, stop.ID, a.Headsign)
+			if !resolved {
+				continue
+			}
+			if specificDir {
+				if reqDirValid && resolvedDir != reqDir {
+					continue
+				}
+			} else if hasBoardingDir && dropOnlyDirs[resolvedDir] {
+				continue
+			}
+			dirInt = resolvedDir
+			dirStr = strconv.Itoa(resolvedDir)
+		} else if reqDirValid {
+			dirInt = reqDir
+		}
+		matching = append(matching, matchedArrival{arr: a, dir: dirInt, dirStr: dirStr})
 		if a.RealTime {
 			hasLive = true
 		}
@@ -478,23 +512,26 @@ func movNapLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 	if len(matching) == 0 || (!hasLive && agencyID != movVallesAgencyID) {
 		return nil
 	}
-	sort.Slice(matching, func(i, j int) bool { return matching[i].EtaSec < matching[j].EtaSec })
-	var gtfsDeps []railDeparture
+	sort.Slice(matching, func(i, j int) bool { return matching[i].arr.EtaSec < matching[j].arr.EtaSec })
+	gtfsDepsByDir := map[int][]railDeparture{}
 	if hasLive && agencyID != movVallesAgencyID {
 		if tt, err := sharedRailTT.get(agencyID); err == nil && tt != nil {
-			dirInt := -1
-			if direction == "0" {
-				dirInt = 0
-			} else if direction == "1" {
-				dirInt = 1
-			}
-			if list, calExpired, derr := tt.departuresWithStatus(ctx, lineCode, stop.ID, dirInt, now); derr == nil && !calExpired {
-				gtfsDeps = list
+			loaded := map[int]bool{}
+			for _, m := range matching {
+				if !m.arr.RealTime || loaded[m.dir] {
+					continue
+				}
+				loaded[m.dir] = true
+				if list, calExpired, derr := tt.departuresWithStatus(ctx, lineCode, stop.ID, m.dir, now); derr == nil && !calExpired {
+					gtfsDepsByDir[m.dir] = list
+				}
 			}
 		}
 	}
 	deps := make([]any, 0, len(matching))
-	for _, a := range matching {
+	for _, m := range matching {
+		a := m.arr
+		gtfsDeps := gtfsDepsByDir[m.dir]
 		exp := fetchedAt.Add(time.Duration(a.EtaSec) * time.Second)
 		remSec := exp.Sub(now).Seconds()
 		if remSec < 0 {
@@ -536,7 +573,7 @@ func movNapLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 			"tripId", nil,
 			"vehicleId", nil,
 			"destination", strOrNil(a.Headsign),
-			"direction", strOrNil(direction),
+			"direction", strOrNil(m.dirStr),
 			"departureTime", hhmm,
 			"scheduledTime", schedTime,
 			"aimedIso", aimedIso,
@@ -638,6 +675,10 @@ func movNapEstimateLineBusRecords(cfg movNapLiveCfg, route rtRoute, movID int, p
 			}
 			for _, a := range o.arrivals {
 				if !a.RealTime || a.MovLineID != movID {
+					continue
+				}
+				resolvedDir, resolved := resolveMovDirection(prof, st.ID, a.Headsign)
+				if !resolved || resolvedDir != d.DirectionID {
 					continue
 				}
 				remSec := a.EtaSec - ageSec
@@ -980,17 +1021,30 @@ func startMovNapLivePoller() (stop func()) {
 							if v, ok := rtCatalog.Load(hub.agencyID); ok {
 								op := v.(*rtCatalogOp)
 								byID, _ := movNapLineMaps(op)
-								scoredLine := map[string]bool{}
+								type lineDirKey struct {
+									code string
+									dir  int
+								}
+								scored := map[lineDirKey]bool{}
 								for _, a := range arrs {
 									if !a.RealTime {
 										continue
 									}
 									code, ok := byID[a.MovLineID]
-									if !ok || scoredLine[code] {
+									if !ok {
 										continue
 									}
-									scoredLine[code] = true
-									recordScheduleLiveDelay(pctx, hub.agencyID, code, hub.stopID, hub.stopName, -1, at.Add(time.Duration(a.EtaSec)*time.Second), now)
+									prof := rtLookupProfile(op, code)
+									dir, resolved := resolveMovDirection(prof, hub.stopID, a.Headsign)
+									if !resolved || dir < 0 {
+										continue
+									}
+									key := lineDirKey{code: code, dir: dir}
+									if scored[key] {
+										continue
+									}
+									scored[key] = true
+									recordScheduleLiveDelay(pctx, hub.agencyID, code, hub.stopID, hub.stopName, dir, at.Add(time.Duration(a.EtaSec)*time.Second), now)
 								}
 							}
 						}

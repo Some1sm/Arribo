@@ -953,8 +953,8 @@ func TestMovNapBusLineBusesDirectionFilterAndStandalonePacing(t *testing.T) {
 		}))
 
 		buses := movNapBusLineBuses(context.Background(), movSarfaAgencyID, makeTwoDirOp("10002"), "1", "both", now)
-		if len(buses) != 2 {
-			t.Fatalf("shared mid-stop both: got %d buses, want 2", len(buses))
+		if len(buses) != 1 || buses[0].(*Obj).Str("direction") != "0" {
+			t.Fatalf("shared mid-stop both: got %d buses (%+v), want 1 bus in direction 0", len(buses), buses)
 		}
 		if calls.Load() != 1 {
 			t.Fatalf("shared mid-stop should be deduplicated to 1 HTTP call, got %d", calls.Load())
@@ -2003,3 +2003,354 @@ type movErrReadCloser struct{}
 
 func (movErrReadCloser) Read([]byte) (int, error) { return 0, errors.New("simulated body read error") }
 func (movErrReadCloser) Close() error             { return nil }
+
+func TestMovNapLiveDeparturesDirectionResolution(t *testing.T) {
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+	resetMovNapStopCache(t)
+	sharedRailTT.close()
+	t.Cleanup(func() { sharedRailTT.close() })
+
+	prevCat, hadPrev := rtCatalog.Load(movSarfaAgencyID)
+	t.Cleanup(func() {
+		if hadPrev {
+			rtCatalog.Store(movSarfaAgencyID, prevCat)
+		} else {
+			rtCatalog.Delete(movSarfaAgencyID)
+		}
+	})
+
+	// Shared mid-stop 10545 and shared terminal 10999 (final stop of dir 0, origin of dir 1).
+	registerSyntheticBusTimetable(t, movSarfaAgencyID, []syntheticGTFSTrip{
+		{RouteCode: "1", DirectionID: 0, Headsign: "Palafrugell", StopID: "10545", DepartHHMM: "10:10:00"},
+		{RouteCode: "1", DirectionID: 1, Headsign: "Girona", StopID: "10545", DepartHHMM: "10:20:00"},
+		{RouteCode: "1", DirectionID: 0, Headsign: "Palafrugell", StopID: "10999", DepartHHMM: "10:15:00"},
+		{RouteCode: "1", DirectionID: 1, Headsign: "Girona", StopID: "10999", DepartHHMM: "10:25:00"},
+	})
+
+	rtCatalog.Store(movSarfaAgencyID, &rtCatalogOp{
+		AgencyID: movSarfaAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{RouteIDs: []string{"73"}, Code: "1", Name: "Girona - Palafrugell"}},
+		Profiles: map[string]*rtLineProfile{
+			"1": {
+				Code: "1",
+				Directions: []rtLineDirection{
+					{
+						DirectionID: 0,
+						Headsign:    "Palafrugell",
+						Stops: []rtLineStop{
+							{ID: "10001", Name: "Girona Estació", Lat: 41.979, Lon: 2.817},
+							{ID: "10545", Name: "Palamós Centre", Lat: 41.848, Lon: 3.129},
+							{ID: "10999", Name: "Palafrugell", Lat: 41.917, Lon: 3.163},
+						},
+					},
+					{
+						DirectionID: 1,
+						Headsign:    "Girona",
+						Stops: []rtLineStop{
+							{ID: "10999", Name: "Palafrugell", Lat: 41.917, Lon: 3.163},
+							{ID: "10545", Name: "Palamós Centre", Lat: 41.848, Lon: 3.129},
+							{ID: "10001", Name: "Girona Estació", Lat: 41.979, Lon: 2.817},
+						},
+					},
+				},
+			},
+		},
+	})
+
+	now := time.Date(2026, 10, 7, 10, 0, 0, 0, madrid)
+	sharedStop := rtLineStop{ID: "10545", Name: "Palamós Centre", Lat: 41.848, Lon: 3.129}
+	termStop := rtLineStop{ID: "10999", Name: "Palafrugell", Lat: 41.917, Lon: 3.163}
+
+	movNapStopCache.mu.Lock()
+	movNapStopCache.entries[sharedStop.ID] = movNapStopCacheEntry{
+		at: now,
+		arrivals: []movNapArrival{
+			{MovLineID: 73, Headsign: "GIRONA - PALAFRUGELL", EtaSec: 780, RealTime: true},  // 10:13 -> dir 0 (+3m vs 10:10)
+			{MovLineID: 73, Headsign: "PALAFRUGELL - GIRONA", EtaSec: 1080, RealTime: true}, // 10:18 -> dir 1 (-2m vs 10:20)
+			{MovLineID: 73, Headsign: "", EtaSec: 900, RealTime: true},                      // ambiguous -> excluded
+		},
+	}
+	movNapStopCache.entries[termStop.ID] = movNapStopCacheEntry{
+		at: now,
+		arrivals: []movNapArrival{
+			{MovLineID: 73, Headsign: "GIRONA - PALAFRUGELL", EtaSec: 900, RealTime: true},  // dir 0 terminating (drop-only)
+			{MovLineID: 73, Headsign: "PALAFRUGELL - GIRONA", EtaSec: 1500, RealTime: true}, // dir 1 boarding
+		},
+	}
+	movNapStopCache.mu.Unlock()
+
+	// Requesting direction "0" filters out dir 1 and ambiguous arrivals, matches dir 0 GTFS (+3m vs 10:10), stamps "0".
+	out0 := movNapLiveDepartures(context.Background(), movSarfaAgencyID, sharedStop, "1", "0", now)
+	if out0 == nil {
+		t.Fatal("expected non-nil dir 0 departures")
+	}
+	deps0 := out0.Arr("departures")
+	if len(deps0) != 1 {
+		t.Fatalf("dir 0: expected 1 departure, got %d (%s)", len(deps0), toJSON(deps0))
+	}
+	d0 := deps0[0].(*Obj)
+	if d0.Str("direction") != "0" || d0.Str("scheduledTime") != "10:10" || d0.Num("delayMins") != 3 {
+		t.Fatalf("dir 0 mismatch: %s", toJSON(d0))
+	}
+
+	// Requesting direction "1" filters out dir 0 and ambiguous arrivals, matches dir 1 GTFS (-2m vs 10:20), stamps "1".
+	out1 := movNapLiveDepartures(context.Background(), movSarfaAgencyID, sharedStop, "1", "1", now)
+	if out1 == nil {
+		t.Fatal("expected non-nil dir 1 departures")
+	}
+	deps1 := out1.Arr("departures")
+	if len(deps1) != 1 {
+		t.Fatalf("dir 1: expected 1 departure, got %d (%s)", len(deps1), toJSON(deps1))
+	}
+	d1 := deps1[0].(*Obj)
+	if d1.Str("direction") != "1" || d1.Str("scheduledTime") != "10:20" || d1.Num("delayMins") != -2 {
+		t.Fatalf("dir 1 mismatch: %s", toJSON(d1))
+	}
+
+	// Requesting "both" keeps both resolved directions, scores each against its own GTFS direction, stamps "0" and "1".
+	outBoth := movNapLiveDepartures(context.Background(), movSarfaAgencyID, sharedStop, "1", "both", now)
+	if outBoth == nil {
+		t.Fatal("expected non-nil both departures")
+	}
+	depsBoth := outBoth.Arr("departures")
+	if len(depsBoth) != 2 {
+		t.Fatalf("both: expected 2 departures, got %d (%s)", len(depsBoth), toJSON(depsBoth))
+	}
+	b0, b1 := depsBoth[0].(*Obj), depsBoth[1].(*Obj)
+	if b0.Str("direction") != "0" || b0.Str("scheduledTime") != "10:10" || b0.Num("delayMins") != 3 {
+		t.Fatalf("both[0] mismatch: %s", toJSON(b0))
+	}
+	if b1.Str("direction") != "1" || b1.Str("scheduledTime") != "10:20" || b1.Num("delayMins") != -2 {
+		t.Fatalf("both[1] mismatch: %s", toJSON(b1))
+	}
+
+	// At shared terminal 10999, "both" and "" suppress drop-off-only dir 0 arrivals and keep boardable dir 1.
+	for _, reqDir := range []string{"both", ""} {
+		outTerm := movNapLiveDepartures(context.Background(), movSarfaAgencyID, termStop, "1", reqDir, now)
+		if outTerm == nil {
+			t.Fatalf("term %q: expected non-nil departures", reqDir)
+		}
+		termDeps := outTerm.Arr("departures")
+		if len(termDeps) != 1 || termDeps[0].(*Obj).Str("direction") != "1" {
+			t.Fatalf("term %q: expected only boardable dir 1, got %s", reqDir, toJSON(termDeps))
+		}
+	}
+
+	// Only ambiguous or opposite-direction arrivals -> nil so caller falls back to GTFS timetable.
+	movNapStopCache.mu.Lock()
+	movNapStopCache.entries[sharedStop.ID] = movNapStopCacheEntry{
+		at: now,
+		arrivals: []movNapArrival{
+			{MovLineID: 73, Headsign: "PALAFRUGELL - GIRONA", EtaSec: 600, RealTime: true},
+			{MovLineID: 73, Headsign: "", EtaSec: 900, RealTime: true},
+		},
+	}
+	movNapStopCache.mu.Unlock()
+	if fb := movNapLiveDepartures(context.Background(), movSarfaAgencyID, sharedStop, "1", "0", now); fb != nil {
+		t.Fatalf("expected nil GTFS fallback when no unambiguous dir 0 arrival exists, got %s", toJSON(fb))
+	}
+}
+
+func TestMovNapEstimateLineBusRecordsSharedHubNoGhosts(t *testing.T) {
+	cfg := movNapLiveCfgs[movSarfaAgencyID]
+	now := time.Date(2026, 10, 7, 10, 0, 0, 0, madrid)
+	route := rtRoute{Code: "1", Name: "Girona - Palafrugell"}
+	prof := &rtLineProfile{
+		Code: "1",
+		Directions: []rtLineDirection{
+			{
+				DirectionID: 0,
+				Headsign:    "Palafrugell",
+				Stops: []rtLineStop{
+					{ID: "G0", Name: "Girona", Lat: 41.970, Lon: 2.820},
+					{ID: "HUB", Name: "Palamós", Lat: 41.970, Lon: 2.840},
+					{ID: "P0", Name: "Palafrugell", Lat: 41.970, Lon: 2.860},
+				},
+			},
+			{
+				DirectionID: 1,
+				Headsign:    "Girona",
+				Stops: []rtLineStop{
+					{ID: "P0", Name: "Palafrugell", Lat: 41.970, Lon: 2.860},
+					{ID: "HUB", Name: "Palamós", Lat: 41.970, Lon: 2.840},
+					{ID: "G0", Name: "Girona", Lat: 41.970, Lon: 2.820},
+				},
+			},
+		},
+	}
+
+	obs := map[string]movNapHubObs{
+		"HUB": {
+			stopID: "HUB",
+			at:     now,
+			arrivals: []movNapArrival{
+				{MovLineID: 73, Headsign: "GIRONA - PALAFRUGELL", EtaSec: 180, RealTime: true},
+				{MovLineID: 73, Headsign: "", EtaSec: 240, RealTime: true},
+				{MovLineID: 73, Headsign: "FIGUERES", EtaSec: 300, RealTime: true},
+			},
+		},
+	}
+
+	recs := movNapEstimateLineBusRecords(cfg, route, 73, prof, "both", obs, now)
+	if len(recs) != 1 {
+		t.Fatalf("expected 1 vehicle in dir 0 and 0 opposite-direction ghosts, got %d", len(recs))
+	}
+	if recs[0].base.Str("direction") != "0" || recs[0].base.Str("destination") != "Palafrugell" {
+		t.Fatalf("unexpected vehicle: %s", toJSON(recs[0].base))
+	}
+	if dir1Recs := movNapEstimateLineBusRecords(cfg, route, 73, prof, "1", obs, now); len(dir1Recs) != 0 {
+		t.Fatalf("expected 0 vehicles for opposite dir 1, got %d", len(dir1Recs))
+	}
+}
+
+func TestStartMovNapLivePollerDirectionScopedDelays(t *testing.T) {
+	resetMovNapStopCache(t)
+	resetLiveDelaysForAgency(t, movSarfaAgencyID)
+	sharedRailTT.close()
+	t.Cleanup(func() { sharedRailTT.close() })
+
+	prevLive := movLive.Load()
+	prevNow := movNapNow
+	prevStartup := movNapStartupDelay
+	prevStep := movNapHubPollStep
+	prevJitter := movGapJitterMaxMs
+	prevFleet := movNapFleetLive.Load()
+	prevCatalog := map[string]any{}
+	allAgencies := append(append([]string{}, movNapLiveOrder...), movVallesAgencyID, movLleidaAgencyID)
+	for _, agID := range allAgencies {
+		if v, ok := rtCatalog.Load(agID); ok {
+			prevCatalog[agID] = v
+		}
+		rtCatalog.Delete(agID)
+	}
+	t.Cleanup(func() {
+		movLive.Store(prevLive)
+		movNapNow = prevNow
+		movNapStartupDelay = prevStartup
+		movNapHubPollStep = prevStep
+		movGapJitterMaxMs = prevJitter
+		movNapFleetLive.Store(prevFleet)
+		for _, agID := range allAgencies {
+			if v, ok := prevCatalog[agID]; ok {
+				rtCatalog.Store(agID, v)
+			} else {
+				rtCatalog.Delete(agID)
+			}
+		}
+		movNapObsState.mu.Lock()
+		movNapObsState.byStp = map[string]movNapHubObs{}
+		movNapObsState.mu.Unlock()
+	})
+
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+	t.Setenv("ARRIBO_MOVENTIS_VALLES", "0")
+
+	baseNow := time.Date(2026, 12, 16, 11, 0, 0, 0, madrid)
+	movNapNow = func() time.Time { return baseNow }
+
+	// Distinct schedules per direction at shared hub stop 10545:
+	// dir 0: 11:10, dir 1: 11:20.
+	registerSyntheticBusTimetable(t, movSarfaAgencyID, []syntheticGTFSTrip{
+		{RouteCode: "1", DirectionID: 0, Headsign: "Palafrugell", StopID: "10545", DepartHHMM: "11:10:00"},
+		{RouteCode: "1", DirectionID: 1, Headsign: "Girona", StopID: "10545", DepartHHMM: "11:20:00"},
+	})
+
+	rtCatalog.Store(movSarfaAgencyID, &rtCatalogOp{
+		AgencyID: movSarfaAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "1", Name: "Girona - Palafrugell", RouteIDs: []string{"73"}}},
+		Profiles: map[string]*rtLineProfile{
+			"1": {
+				Code: "1",
+				Directions: []rtLineDirection{
+					{
+						DirectionID: 0,
+						Headsign:    "Palafrugell",
+						Stops: []rtLineStop{
+							{ID: "10001", Name: "Girona", Lat: 41.970, Lon: 2.820},
+							{ID: "10545", Name: "Palamós Hub", Lat: 41.848, Lon: 3.129},
+							{ID: "10999", Name: "Palafrugell", Lat: 41.917, Lon: 3.163},
+						},
+					},
+					{
+						DirectionID: 1,
+						Headsign:    "Girona",
+						Stops: []rtLineStop{
+							{ID: "10999", Name: "Palafrugell", Lat: 41.917, Lon: 3.163},
+							{ID: "10545", Name: "Palamós Hub", Lat: 41.848, Lon: 3.129},
+							{ID: "10001", Name: "Girona", Lat: 41.970, Lon: 2.820},
+						},
+					},
+				},
+			},
+		},
+	})
+
+	// Hub response includes:
+	// - dir 0 arrival #1 at +14m (11:14 -> +4m vs 11:10)
+	// - dir 0 arrival #2 at +17m (deduplicated per line+dir)
+	// - dir 1 arrival at +18m (11:18 -> -2m vs 11:20)
+	// - ambiguous arrival ("") at +11m (must be skipped, never recorded with dir=-1)
+	const hubBody = `[{"idLinea":73,"trayectos":{
+		"GIRONA - PALAFRUGELL":[{"minutos":"14 min 00 s","real":"S"},{"minutos":"17 min 00 s","real":"S"}],
+		"PALAFRUGELL - GIRONA":[{"minutos":"18 min 00 s","real":"S"}],
+		"":[{"minutos":"11 min 00 s","real":"S"}]
+	}}]`
+
+	polled := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(hubBody))
+		select {
+		case polled <- struct{}{}:
+		default:
+		}
+	}))
+	defer srv.Close()
+
+	movGapJitterMaxMs = 0
+	movNapStartupDelay = 1 * time.Millisecond
+	movNapHubPollStep = 50 * time.Millisecond
+	movLive.Store(&movPoller{
+		baseURL: srv.URL,
+		client:  srv.Client(),
+		guard:   newUpstreamBackoff(),
+		minGap:  time.Millisecond,
+		preds:   map[[3]int]movPrediction{},
+	})
+
+	stop := startMovNapLivePoller()
+	select {
+	case <-polled:
+	case <-time.After(3 * time.Second):
+		stop()
+		t.Fatal("startMovNapLivePoller did not poll hub in time")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	var samples []liveDelaySample
+	for time.Now().Before(deadline) {
+		samples = snapshotLiveDelaySamples(movSarfaAgencyID)
+		if len(samples) >= 2 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	stop()
+
+	if len(samples) != 2 {
+		t.Fatalf("expected 2 direction-scoped delay samples (dir 0 + dir 1, skipping ambiguous), got %d: %+v", len(samples), samples)
+	}
+	byTrip := map[string]liveDelaySample{}
+	for _, s := range samples {
+		byTrip[s.TripKey] = s
+	}
+	keyDir0 := fmt.Sprintf("1\x00%d\x0010545", time.Date(2026, 12, 16, 11, 10, 0, 0, madrid).Unix())
+	keyDir1 := fmt.Sprintf("1\x00%d\x0010545", time.Date(2026, 12, 16, 11, 20, 0, 0, madrid).Unix())
+	if s0, ok := byTrip[keyDir0]; !ok || s0.DelayMins != 4 {
+		t.Errorf("dir 0 sample = %+v (ok=%v), want tripKey=%q delay=+4", s0, ok, keyDir0)
+	}
+	if s1, ok := byTrip[keyDir1]; !ok || s1.DelayMins != -2 {
+		t.Errorf("dir 1 sample = %+v (ok=%v), want tripKey=%q delay=-2", s1, ok, keyDir1)
+	}
+}

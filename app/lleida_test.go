@@ -983,8 +983,8 @@ func TestLleidaBusLineBusesDirectionFilterAndStandalonePacing(t *testing.T) {
 		}))
 
 		buses := lleidaBusLineBuses(context.Background(), makeTwoDirOp("10380"), "1", "both", now)
-		if len(buses) != 2 {
-			t.Fatalf("shared mid-stop both: got %d buses, want 2", len(buses))
+		if len(buses) != 1 || buses[0].(*Obj).Str("direction") != "0" {
+			t.Fatalf("shared mid-stop both: got %d buses (%+v), want 1 bus in direction 0", len(buses), buses)
 		}
 		if calls.Load() != 1 {
 			t.Fatalf("shared mid-stop should be deduplicated to 1 HTTP call, got %d", calls.Load())
@@ -1218,5 +1218,300 @@ func TestLleidaLiveDeparturesMonotonicCountdown(t *testing.T) {
 	}
 	if d0[1].(*Obj).Num("minutesAway") != 5 || d55[0].(*Obj).Num("minutesAway") != 4 {
 		t.Errorf("minutesAway = (%v -> %v), want (5 -> 4)", d0[1].(*Obj).Num("minutesAway"), d55[0].(*Obj).Num("minutesAway"))
+	}
+}
+
+func TestLleidaLiveDeparturesDirectionResolution(t *testing.T) {
+	resetLleidaStateForTest(t)
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+	sharedRailTT.close()
+	t.Cleanup(func() { sharedRailTT.close() })
+
+	ctx := context.Background()
+	now := time.Date(2026, 12, 16, 11, 0, 0, 0, madrid)
+	sharedStop := rtLineStop{ID: "10380", Name: "Universitat", Lat: 41.615, Lon: 0.623}
+	termStop := rtLineStop{ID: "10002", Name: "Estació", Lat: 41.620, Lon: 0.626}
+
+	registerSyntheticBusTimetable(t, movLleidaAgencyID, []syntheticGTFSTrip{
+		{RouteCode: "1", DirectionID: 0, Headsign: "Estació", StopID: "10380", DepartHHMM: "11:10:00"},
+		{RouteCode: "1", DirectionID: 1, Headsign: "Mariola", StopID: "10380", DepartHHMM: "11:20:00"},
+		{RouteCode: "1", DirectionID: 0, Headsign: "Estació", StopID: "10002", DepartHHMM: "11:15:00"},
+		{RouteCode: "1", DirectionID: 1, Headsign: "Mariola", StopID: "10002", DepartHHMM: "11:25:00"},
+	})
+
+	rtCatalog.Store(movLleidaAgencyID, &rtCatalogOp{
+		AgencyID: movLleidaAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "1", Name: "Interior"}},
+		Profiles: map[string]*rtLineProfile{
+			"1": {
+				Code: "1",
+				Directions: []rtLineDirection{
+					{
+						DirectionID: 0,
+						Headsign:    "Estació",
+						Stops: []rtLineStop{
+							{ID: "10001", Name: "Mariola", Lat: 41.610, Lon: 0.620},
+							{ID: "10380", Name: "Universitat", Lat: 41.615, Lon: 0.623},
+							{ID: "10002", Name: "Estació", Lat: 41.620, Lon: 0.626},
+						},
+					},
+					{
+						DirectionID: 1,
+						Headsign:    "Mariola",
+						Stops: []rtLineStop{
+							{ID: "10002", Name: "Estació", Lat: 41.620, Lon: 0.626},
+							{ID: "10380", Name: "Universitat", Lat: 41.615, Lon: 0.623},
+							{ID: "10001", Name: "Mariola", Lat: 41.610, Lon: 0.620},
+						},
+					},
+				},
+			},
+		},
+	})
+
+	lleidaStopCache.mu.Lock()
+	lleidaStopCache.entries[sharedStop.ID] = lleidaStopCacheEntry{
+		at: now,
+		arrivals: []lleidaArrival{
+			{LineCode: "1", Headsign: "MARIOLA - ESTACIO", EtaSec: 780, RealTime: true},  // 11:13 -> dir 0 (+3m vs 11:10)
+			{LineCode: "1", Headsign: "ESTACIO - MARIOLA", EtaSec: 1080, RealTime: true}, // 11:18 -> dir 1 (-2m vs 11:20)
+			{LineCode: "1", Headsign: "", EtaSec: 900, RealTime: true},                   // ambiguous -> excluded
+		},
+	}
+	lleidaStopCache.entries[termStop.ID] = lleidaStopCacheEntry{
+		at: now,
+		arrivals: []lleidaArrival{
+			{LineCode: "1", Headsign: "ESTACIO", EtaSec: 900, RealTime: true},  // dir 0 terminating (drop-only)
+			{LineCode: "1", Headsign: "MARIOLA", EtaSec: 1500, RealTime: true}, // dir 1 boarding
+		},
+	}
+	lleidaStopCache.mu.Unlock()
+
+	// Direction "0": keeps only dir 0, matches 11:10 (+3m), stamps "0".
+	out0 := lleidaLiveDepartures(ctx, sharedStop, "1", "0", now)
+	if out0 == nil {
+		t.Fatal("expected non-nil Lleida dir 0 departures")
+	}
+	deps0 := out0.Arr("departures")
+	if len(deps0) != 1 || deps0[0].(*Obj).Str("direction") != "0" || deps0[0].(*Obj).Str("scheduledTime") != "11:10" || deps0[0].(*Obj).Num("delayMins") != 3 {
+		t.Fatalf("dir 0 mismatch: %s", toJSON(deps0))
+	}
+
+	// Direction "1": keeps only dir 1, matches 11:20 (-2m), stamps "1".
+	out1 := lleidaLiveDepartures(ctx, sharedStop, "1", "1", now)
+	if out1 == nil {
+		t.Fatal("expected non-nil Lleida dir 1 departures")
+	}
+	deps1 := out1.Arr("departures")
+	if len(deps1) != 1 || deps1[0].(*Obj).Str("direction") != "1" || deps1[0].(*Obj).Str("scheduledTime") != "11:20" || deps1[0].(*Obj).Num("delayMins") != -2 {
+		t.Fatalf("dir 1 mismatch: %s", toJSON(deps1))
+	}
+
+	// Direction "both": keeps both resolved directions, matches each against its own GTFS direction, stamps "0" and "1".
+	outBoth := lleidaLiveDepartures(ctx, sharedStop, "1", "both", now)
+	if outBoth == nil {
+		t.Fatal("expected non-nil Lleida both departures")
+	}
+	depsBoth := outBoth.Arr("departures")
+	if len(depsBoth) != 2 {
+		t.Fatalf("both: expected 2 departures, got %d (%s)", len(depsBoth), toJSON(depsBoth))
+	}
+	if depsBoth[0].(*Obj).Str("direction") != "0" || depsBoth[0].(*Obj).Num("delayMins") != 3 ||
+		depsBoth[1].(*Obj).Str("direction") != "1" || depsBoth[1].(*Obj).Num("delayMins") != -2 {
+		t.Fatalf("both mismatch: %s", toJSON(depsBoth))
+	}
+
+	// Shared terminal 10002: "both" and "" suppress drop-off-only dir 0 and keep boardable dir 1.
+	for _, reqDir := range []string{"both", ""} {
+		outTerm := lleidaLiveDepartures(ctx, termStop, "1", reqDir, now)
+		if outTerm == nil {
+			t.Fatalf("term %q: expected non-nil departures", reqDir)
+		}
+		termDeps := outTerm.Arr("departures")
+		if len(termDeps) != 1 || termDeps[0].(*Obj).Str("direction") != "1" {
+			t.Fatalf("term %q: expected only boardable dir 1, got %s", reqDir, toJSON(termDeps))
+		}
+	}
+
+	// Only opposite-direction / ambiguous arrivals for dir 0 -> nil (GTFS fallback).
+	lleidaStopCache.mu.Lock()
+	lleidaStopCache.entries[sharedStop.ID] = lleidaStopCacheEntry{
+		at: now,
+		arrivals: []lleidaArrival{
+			{LineCode: "1", Headsign: "MARIOLA", EtaSec: 600, RealTime: true},
+			{LineCode: "1", Headsign: "", EtaSec: 900, RealTime: true},
+		},
+	}
+	lleidaStopCache.mu.Unlock()
+	if fb := lleidaLiveDepartures(ctx, sharedStop, "1", "0", now); fb != nil {
+		t.Fatalf("expected nil GTFS fallback when no unambiguous dir 0 arrival exists, got %s", toJSON(fb))
+	}
+}
+
+func TestLleidaEstimateLineBusRecordsSharedHubNoGhosts(t *testing.T) {
+	now := time.Date(2026, 12, 16, 11, 0, 0, 0, madrid)
+	route := rtRoute{Code: "1", Name: "Interior", Color: "#007a5a"}
+	prof := &rtLineProfile{
+		Code: "1",
+		Directions: []rtLineDirection{
+			{
+				DirectionID: 0,
+				Headsign:    "Estació",
+				Stops: []rtLineStop{
+					{ID: "S0", Name: "Mariola", Lat: 41.610, Lon: 0.620},
+					{ID: "HUB", Name: "Universitat", Lat: 41.615, Lon: 0.625},
+					{ID: "S2", Name: "Estació", Lat: 41.620, Lon: 0.630},
+				},
+			},
+			{
+				DirectionID: 1,
+				Headsign:    "Mariola",
+				Stops: []rtLineStop{
+					{ID: "S2", Name: "Estació", Lat: 41.620, Lon: 0.630},
+					{ID: "HUB", Name: "Universitat", Lat: 41.615, Lon: 0.625},
+					{ID: "S0", Name: "Mariola", Lat: 41.610, Lon: 0.620},
+				},
+			},
+		},
+	}
+
+	obs := map[string]lleidaHubObs{
+		"HUB": {
+			stopID: "HUB",
+			at:     now,
+			arrivals: []lleidaArrival{
+				{LineCode: "1", Headsign: "MARIOLA - ESTACIO", EtaSec: 180, RealTime: true},
+				{LineCode: "1", Headsign: "", EtaSec: 240, RealTime: true},
+				{LineCode: "1", Headsign: "UNKNOWN", EtaSec: 300, RealTime: true},
+			},
+		},
+	}
+
+	recs := lleidaEstimateLineBusRecords(route, prof, "both", obs, now)
+	if len(recs) != 1 {
+		t.Fatalf("expected 1 vehicle in dir 0 and 0 opposite-direction ghosts, got %d", len(recs))
+	}
+	if recs[0].base.Str("direction") != "0" || recs[0].base.Str("destination") != "Estació" {
+		t.Fatalf("unexpected vehicle: %s", toJSON(recs[0].base))
+	}
+	if dir1Recs := lleidaEstimateLineBusRecords(route, prof, "1", obs, now); len(dir1Recs) != 0 {
+		t.Fatalf("expected 0 vehicles for opposite dir 1, got %d", len(dir1Recs))
+	}
+}
+
+func TestStartLleidaPollerDirectionScopedDelays(t *testing.T) {
+	resetLleidaStateForTest(t)
+	resetLiveDelaysForAgency(t, movLleidaAgencyID)
+	sharedRailTT.close()
+	t.Cleanup(func() { sharedRailTT.close() })
+
+	prevStartup := lleidaStartupDelay
+	prevStep := lleidaHubPollStep
+	prevNow := lleidaNow
+	prevJitter := movGapJitterMaxMs
+	t.Cleanup(func() {
+		lleidaStartupDelay = prevStartup
+		lleidaHubPollStep = prevStep
+		lleidaNow = prevNow
+		movGapJitterMaxMs = prevJitter
+	})
+
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+	baseNow := time.Date(2026, 12, 16, 11, 0, 0, 0, madrid)
+	lleidaNow = func() time.Time { return baseNow }
+
+	registerSyntheticBusTimetable(t, movLleidaAgencyID, []syntheticGTFSTrip{
+		{RouteCode: "1", DirectionID: 0, Headsign: "Estació", StopID: "10380", DepartHHMM: "11:10:00"},
+		{RouteCode: "1", DirectionID: 1, Headsign: "Mariola", StopID: "10380", DepartHHMM: "11:20:00"},
+	})
+
+	rtCatalog.Store(movLleidaAgencyID, &rtCatalogOp{
+		AgencyID: movLleidaAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{{Code: "1", Name: "Interior"}},
+		Profiles: map[string]*rtLineProfile{
+			"1": {
+				Code: "1",
+				Directions: []rtLineDirection{
+					{
+						DirectionID: 0,
+						Headsign:    "Estació",
+						Stops: []rtLineStop{
+							{ID: "10001", Name: "Mariola", Lat: 41.610, Lon: 0.620},
+							{ID: "10380", Name: "Universitat", Lat: 41.615, Lon: 0.623},
+							{ID: "10002", Name: "Estació", Lat: 41.620, Lon: 0.626},
+						},
+					},
+					{
+						DirectionID: 1,
+						Headsign:    "Mariola",
+						Stops: []rtLineStop{
+							{ID: "10002", Name: "Estació", Lat: 41.620, Lon: 0.626},
+							{ID: "10380", Name: "Universitat", Lat: 41.615, Lon: 0.623},
+							{ID: "10001", Name: "Mariola", Lat: 41.610, Lon: 0.620},
+						},
+					},
+				},
+			},
+		},
+	})
+
+	const hubBody = `[{"idLinea":129,"trayectos":{
+		"MARIOLA - ESTACIO":[{"minutos":"14 min 00 s","real":"S"},{"minutos":"17 min 00 s","real":"S"}],
+		"ESTACIO - MARIOLA":[{"minutos":"18 min 00 s","real":"S"}],
+		"":[{"minutos":"11 min 00 s","real":"S"}]
+	}}]`
+
+	polled := make(chan struct{}, 1)
+	swapMovHTTP(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		select {
+		case polled <- struct{}{}:
+		default:
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(hubBody)),
+		}, nil
+	}))
+
+	movGapJitterMaxMs = 0
+	lleidaStartupDelay = 1 * time.Millisecond
+	lleidaHubPollStep = 50 * time.Millisecond
+
+	stop := startLleidaPoller()
+	select {
+	case <-polled:
+	case <-time.After(3 * time.Second):
+		stop()
+		t.Fatal("startLleidaPoller did not poll hub in time")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	var samples []liveDelaySample
+	for time.Now().Before(deadline) {
+		samples = snapshotLiveDelaySamples(movLleidaAgencyID)
+		if len(samples) >= 2 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	stop()
+
+	if len(samples) != 2 {
+		t.Fatalf("expected 2 direction-scoped Lleida delay samples (dir 0 + dir 1, skipping ambiguous), got %d: %+v", len(samples), samples)
+	}
+	byTrip := map[string]liveDelaySample{}
+	for _, s := range samples {
+		byTrip[s.TripKey] = s
+	}
+	keyDir0 := fmt.Sprintf("1\x00%d\x0010380", time.Date(2026, 12, 16, 11, 10, 0, 0, madrid).Unix())
+	keyDir1 := fmt.Sprintf("1\x00%d\x0010380", time.Date(2026, 12, 16, 11, 20, 0, 0, madrid).Unix())
+	if s0, ok := byTrip[keyDir0]; !ok || s0.DelayMins != 4 {
+		t.Errorf("dir 0 sample = %+v (ok=%v), want tripKey=%q delay=+4", s0, ok, keyDir0)
+	}
+	if s1, ok := byTrip[keyDir1]; !ok || s1.DelayMins != -2 {
+		t.Errorf("dir 1 sample = %+v (ok=%v), want tripKey=%q delay=-2", s1, ok, keyDir1)
 	}
 }
