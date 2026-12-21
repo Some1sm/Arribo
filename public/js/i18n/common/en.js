@@ -229,7 +229,20 @@
     'footer.sourcesCount': "Data sources ({n} operators)",
     'timeline.dir1': "Direction 1",
     'timeline.dir2': "Direction 2",
-    'trainPopup.noDelay': "No delay data"
+    'trainPopup.noDelay': "No delay data",
+    'stop.firstService': "First service",
+    'dep.late': "+{n} min late",
+    'dep.early': "{n} min early",
+    'dep.onTime': "On time",
+    'dep.scheduled': "Scheduled",
+    'dep.enRoute': "En route",
+    'dep.realtime': "Real time",
+    'dep.regulation': "Holding",
+    'dep.estUpstreamTag': "Estimated",
+    'fav.regulation': "Holding",
+    'fav.scheduled': "Timetable",
+    'trainPopup.delayDiscarded': "Unreliable forecast",
+    'dep.cancelled': "Cancelled"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('en', dict);

@@ -371,6 +371,181 @@ function testFormatSignedDelayAndFormatPct() {
   ok('TransitUtils.formatSignedDelay and TransitUtils.formatPct handle rounding, -0, locale decimals, and fallbacks');
 }
 
+function testClassifyDepartureProvenance() {
+  const env = createSharedUtilsEnv();
+  const { classifyDepartureProvenance } = env.TransitUtils;
+
+  // 1. Strict priority: isCancelled overrides delayDiscarded, regulating, estimated, and live delay
+  const cancelled = classifyDepartureProvenance({
+    isCancelled: true,
+    delayDiscarded: true,
+    isRegulating: true,
+    isEstimated: true,
+    isRealTime: true,
+    delayMins: 5
+  }, { mode: 'compact' });
+  assert.equal(cancelled.kind, 'cancelled');
+  assert.equal(cancelled.tone, 'cancelled');
+  assert.equal(cancelled.label, 'dep.cancelled');
+  assert.equal(cancelled.pillClass, 'cancelled');
+
+  // 2. delayDiscarded overrides regulating, estimated, and live
+  const discarded = classifyDepartureProvenance({
+    delayDiscarded: true,
+    isRegulating: true,
+    isEstimated: true,
+    isRealTime: false,
+    delayMins: 0
+  }, { mode: 'compact' });
+  assert.equal(discarded.kind, 'delay_discarded');
+  assert.equal(discarded.label, 'trainPopup.delayDiscarded');
+  assert.equal(discarded.fullLabel, 'trainPopup.delayDiscarded');
+
+  // 3. Regulating via delayStatus, isRegulating, isTerminalLayover, arrivalTime, or badge text
+  for (const regDep of [
+    { delayStatus: 'regulating', isRealTime: true },
+    { isRegulating: true, isRealTime: true },
+    { isTerminalLayover: true, isRealTime: true },
+    { arrivalTime: '12:00', isRealTime: true },
+    { delayBadgeText: '⏱️ En regulació', isRealTime: true }
+  ]) {
+    const resCompact = classifyDepartureProvenance(regDep, { mode: 'compact' });
+    assert.equal(resCompact.kind, 'regulating');
+    assert.equal(resCompact.label, 'fav.regulation');
+    const resFull = classifyDepartureProvenance(regDep, { mode: 'full' });
+    assert.equal(resFull.kind, 'regulating');
+    assert.equal(resFull.pillClass, 'regulating');
+  }
+
+  // 4. Estimated (en-route and upstream_propagated)
+  const estEnRoute = classifyDepartureProvenance({ isEstimated: true, isRealTime: false }, { mode: 'compact' });
+  assert.equal(estEnRoute.kind, 'estimated');
+  assert.equal(estEnRoute.label, 'dep.enRoute');
+  assert.equal(estEnRoute.fullLabel, '⚡ dep.enRoute');
+
+  const estUpstream = classifyDepartureProvenance({
+    isEstimated: true,
+    isRealTime: false,
+    delaySource: 'upstream_propagated',
+    delayMins: 3
+  }, { mode: 'compact' });
+  assert.equal(estUpstream.kind, 'estimated');
+  assert.equal(estUpstream.label, 'dep.estUpstreamTag');
+  assert.equal(estUpstream.fullLabel, 'dep.late:n=3');
+
+  // 5. Live delay bands: delayed, early, verified on-time (numeric 0), minor positive delay
+  const delayedCompact = classifyDepartureProvenance({ isRealTime: true, delayMinutes: 5 }, { mode: 'compact' });
+  assert.equal(delayedCompact.kind, 'delayed');
+  assert.equal(delayedCompact.label, '+5m');
+  assert.equal(delayedCompact.fullLabel, 'dep.late:n=5');
+
+  const minorCompact = classifyDepartureProvenance({ isRealTime: true, delayMinutes: 2 }, { mode: 'compact' });
+  assert.equal(minorCompact.kind, 'on_time');
+  assert.equal(minorCompact.label, '+2m');
+
+  const earlyCompact = classifyDepartureProvenance({ isRealTime: true, delayMinutes: -2 }, { mode: 'compact' });
+  assert.equal(earlyCompact.kind, 'early');
+  assert.equal(earlyCompact.label, 'dep.early:n=2');
+  assert.equal(earlyCompact.pillClass, 'early');
+
+  const earlyByStatus = classifyDepartureProvenance({ isRealTime: true, delayStatus: 'early', delayMinutes: null }, { mode: 'compact' });
+  assert.equal(earlyByStatus.kind, 'early');
+  assert.equal(earlyByStatus.label, 'dep.early:n=0');
+
+  const verifiedOnTime = classifyDepartureProvenance({ isRealTime: true, delayMinutes: 0 }, { mode: 'compact' });
+  assert.equal(verifiedOnTime.kind, 'on_time');
+  assert.equal(verifiedOnTime.label, 'dep.onTime');
+  assert.equal(verifiedOnTime.fullLabel, 'dep.onTime');
+
+  // 6. Null-delay live (TMB, Sagalés, Girona, Reus, Lleida, Moventis NAP) never claims on-time
+  const nullDelayLive = classifyDepartureProvenance({
+    isRealTime: true,
+    delayMinutes: null,
+    delayMins: null,
+    delayStatus: 'live',
+    delayBadgeText: 'Temps real'
+  }, { mode: 'compact' });
+  assert.equal(nullDelayLive.kind, 'live_no_delay');
+  assert.equal(nullDelayLive.tone, 'live');
+  assert.equal(nullDelayLive.label, 'dep.realtime');
+  assert.equal(nullDelayLive.fullLabel, 'trainPopup.noDelay');
+  assert.notEqual(nullDelayLive.label, 'dep.onTime');
+
+  // 7. Scheduled (including scheduled with backend delayMins: 0)
+  const sched = classifyDepartureProvenance({ isRealTime: false, delayMins: 0, delayStatus: 'scheduled' }, { mode: 'compact' });
+  assert.equal(sched.kind, 'scheduled');
+  assert.equal(sched.label, 'fav.scheduled');
+  assert.equal(sched.fullLabel, 'dep.scheduled');
+
+  const firstSvc = classifyDepartureProvenance({ isRealTime: false }, { mode: 'full', isFirstService: true });
+  assert.equal(firstSvc.kind, 'scheduled');
+  assert.equal(firstSvc.label, 'stop.firstService');
+
+  ok('TransitUtils.classifyDepartureProvenance enforces strict priority order across full and compact modes');
+}
+
+function testReageCachedDepartures() {
+  const env = createSharedUtilsEnv();
+  const { reageDepartureMinutes, reageCachedDepartures } = env.TransitUtils;
+
+  const t0 = Date.UTC(2026, 5, 1, 12, 0, 0);
+  const tPlus3m = t0 + 3 * 60000;
+  const tPlus5m = t0 + 5 * 60000;
+
+  // expectedIso takes precedence over raw minutesAway
+  const isoDep = {
+    expectedIso: new Date(t0 + 6 * 60000).toISOString(),
+    minutesAway: 6
+  };
+  assert.deepEqual(
+    { ...reageDepartureMinutes(isoDep, { nowMs: tPlus3m, fetchedAt: t0 }) },
+    { minutesAway: 3, departed: false, source: 'expectedIso' }
+  );
+
+  // Sentinel and invalid ISO fall back to fetchedAt elapsed minutes
+  const sentinelDep = { expectedIso: '0001-01-01T00:00:00Z', minutesAway: 8 };
+  assert.deepEqual(
+    { ...reageDepartureMinutes(sentinelDep, { nowMs: tPlus3m, fetchedAt: t0 }) },
+    { minutesAway: 5, departed: false, source: 'fetchedAt' }
+  );
+  const invalidIsoDep = { expectedIso: 'not-a-date', minutesAway: 2 };
+  assert.deepEqual(
+    { ...reageDepartureMinutes(invalidIsoDep, { nowMs: tPlus3m, fetchedAt: t0 }) },
+    { minutesAway: -1, departed: true, source: 'fetchedAt' }
+  );
+
+  // Missing both expectedIso and minutesAway preserves null without dropping
+  assert.deepEqual(
+    { ...reageDepartureMinutes({ departureTime: '14:30' }, { nowMs: tPlus3m, fetchedAt: t0 }) },
+    { minutesAway: null, departed: false, source: 'none' }
+  );
+
+  // reageCachedDepartures drops departed non-cancelled entries, keeps cancelled, and does not mutate input
+  const cachedList = [
+    { id: 'gone', expectedIso: new Date(t0 + 2 * 60000).toISOString(), minutesAway: 2 },
+    { id: 'cancelled-past', expectedIso: new Date(t0 + 1 * 60000).toISOString(), minutesAway: 1, isCancelled: true },
+    { id: 'future-iso', expectedIso: new Date(t0 + 6 * 60000).toISOString(), minutesAway: 6 },
+    { id: 'fallback', minutesAway: 9 }
+  ];
+
+  const aged1 = reageCachedDepartures(cachedList, { nowMs: tPlus3m, fetchedAt: t0 });
+  assert.deepEqual(Array.from(aged1, d => [d.id, d.minutesAway]), [
+    ['cancelled-past', -2],
+    ['future-iso', 3],
+    ['fallback', 6]
+  ]);
+  // Re-running later at t+5m does not double-subtract because cachedList was never mutated
+  const aged2 = reageCachedDepartures(cachedList, { nowMs: tPlus5m, fetchedAt: t0 });
+  assert.deepEqual(Array.from(aged2, d => [d.id, d.minutesAway]), [
+    ['cancelled-past', -4],
+    ['future-iso', 1],
+    ['fallback', 4]
+  ]);
+  assert.equal(cachedList[3].minutesAway, 9, 'original cached departure object must remain unmutated');
+
+  ok('TransitUtils.reageDepartureMinutes and reageCachedDepartures recompute from expectedIso/fetchedAt without mutating cache');
+}
+
 async function testScreenDelegations() {
   // 1. Main app stops-browser.js: copyToClipboard delegates to TransitUtils.copyTextWithFeedback & fallbackCopyText removed
   {
@@ -492,6 +667,8 @@ async function testScreenDelegations() {
   await testCopyTextWithFeedbackPromptFallback();
   await testCopyTextWithFeedbackWeakMapDeduplication();
   testFormatSignedDelayAndFormatPct();
+  testClassifyDepartureProvenance();
+  testReageCachedDepartures();
   await testScreenDelegations();
   console.log('🎉 ALL SHARED CLIPBOARD & FORMATTER TESTS PASSED!');
 })().catch((err) => {

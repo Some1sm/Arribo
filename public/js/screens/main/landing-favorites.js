@@ -1,12 +1,13 @@
 /* global TransitApp */
 (() => {
   'use strict';
+  const tr = (k, v) => window.TransitUtils.t(k, v);
   Object.assign(TransitApp.prototype, {
   syncLandingLineFavButtons() {
     for (const btn of document.querySelectorAll('#landing-lines-container .btn-line-card-fav[data-fav-line-id]')) {
       const id = btn.getAttribute('data-fav-line-id');
       const isFav = this.isFavoriteLine(id);
-      const label = window.TransitUtils.t(isFav ? 'line.favRemoveTitle' : 'line.favAddTitle');
+      const label = tr(isFav ? 'line.favRemoveTitle' : 'line.favAddTitle');
       btn.classList.toggle('is-favorite', isFav);
       btn.setAttribute('aria-pressed', String(isFav));
       btn.setAttribute('title', label);
@@ -21,13 +22,13 @@
     const label = document.getElementById('active-line-star-label');
     if (!btn) return;
     const isFav = this.isFavoriteLine(this.activeLineId);
-    const tip = window.TransitUtils.t(isFav ? 'line.favRemoveTitle' : 'line.favAddTitle');
+    const tip = tr(isFav ? 'line.favRemoveTitle' : 'line.favAddTitle');
     btn.classList.toggle('is-favorite', isFav);
     btn.setAttribute('aria-pressed', String(isFav));
     btn.setAttribute('title', tip);
     btn.setAttribute('aria-label', tip);
     if (icon) icon.textContent = isFav ? '★' : '☆';
-    if (label) label.textContent = window.TransitUtils.t('fav.label');
+    if (label) label.textContent = tr('fav.label');
   },
 
   renderLandingFavoriteLines() {
@@ -39,13 +40,13 @@
     if (!this.favoriteLines || this.favoriteLines.length === 0) {
       section.hidden = true;
       grid.innerHTML = '';
-      if (badge) badge.textContent = window.TransitUtils.t('landing.favLinesCountZero');
+      if (badge) badge.textContent = tr('landing.favLinesCountZero');
       return;
     }
 
     section.hidden = false;
     if (badge) {
-      badge.textContent = window.TransitUtils.t(this.favoriteLines.length === 1 ? 'landing.linesOne' : 'landing.linesMany', { n: this.favoriteLines.length });
+      badge.textContent = tr(this.favoriteLines.length === 1 ? 'landing.linesOne' : 'landing.linesMany', { n: this.favoriteLines.length });
     }
 
     grid.innerHTML = this.favoriteLines.map(fav => {
@@ -54,10 +55,10 @@
       const code = liveMeta.code || fav.code || fav.id;
       const name = liveMeta.name || fav.name || code;
       const agency = liveMeta.agency || fav.agency || '';
-      const sub = liveMeta.mode || (liveMeta.directions ? window.TransitUtils.t('common.directions', { n: liveMeta.directions.length }) : '');
+      const sub = liveMeta.mode || (liveMeta.directions ? tr('common.directions', { n: liveMeta.directions.length }) : '');
       return `
         <div class="landing-line-card landing-fav-line-card" data-line-id="${this.esc(openId)}">
-          <button type="button" class="landing-line-card-main" data-line-id="${this.esc(openId)}" title="${this.esc(window.TransitUtils.t('landing.followLine', { code }))}">
+          <button type="button" class="landing-line-card-main" data-line-id="${this.esc(openId)}" title="${this.esc(tr('landing.followLine', { code }))}">
             <span class="landing-line-badge"${this.lineAttr(liveMeta)}>${this.esc(code)}</span>
             <span class="landing-line-info">
               <span class="landing-line-title">${this.esc(name)}</span>
@@ -68,7 +69,7 @@
               </span>
             </span>
           </button>
-          <button type="button" class="btn-fav-remove btn-fav-line-remove" data-fav-line-id="${this.esc(fav.id)}" title="${this.esc(window.TransitUtils.t('landing.favRemove'))}" aria-label="${this.esc(window.TransitUtils.t('landing.favRemove'))}">&times;</button>
+          <button type="button" class="btn-fav-remove btn-fav-line-remove" data-fav-line-id="${this.esc(fav.id)}" title="${this.esc(tr('landing.favRemove'))}" aria-label="${this.esc(tr('landing.favRemove'))}">&times;</button>
           <span class="landing-line-arrow" aria-hidden="true">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
           </span>
@@ -119,7 +120,7 @@
     }
 
     section.style.display = 'block';
-    if (badge) badge.textContent = window.TransitUtils.t(this.favoriteStops.length === 1 ? 'landing.stopsOne' : 'landing.stopsMany', { n: this.favoriteStops.length });
+    if (badge) badge.textContent = tr(this.favoriteStops.length === 1 ? 'landing.stopsOne' : 'landing.stopsMany', { n: this.favoriteStops.length });
 
     grid.innerHTML = this.favoriteStops.map(stop => {
       const linePills = (stop.lines && stop.lines.length > 0)
@@ -141,14 +142,14 @@
           <div class="landing-fav-card-header">
             <button type="button" class="landing-fav-card-main" data-stop-id="${this.esc(stop.id)}" data-stop-name="${this.esc(stop.name)}"${lineIdAttr}>
               <span class="landing-fav-title">${this.esc(stop.name)}</span>
-              <span class="landing-fav-code">${this.esc(window.TransitUtils.t('landing.favCode', { code: stop.code || stop.id }))}</span>
+              <span class="landing-fav-code">${this.esc(tr('landing.favCode', { code: stop.code || stop.id }))}</span>
             </button>
-            <button type="button" class="btn-fav-remove" data-stop-id="${this.esc(stop.id)}" title="${this.esc(window.TransitUtils.t('landing.favRemove'))}" aria-label="${this.esc(window.TransitUtils.t('landing.favRemove'))}">&times;</button>
+            <button type="button" class="btn-fav-remove" data-stop-id="${this.esc(stop.id)}" title="${this.esc(tr('landing.favRemove'))}" aria-label="${this.esc(tr('landing.favRemove'))}">&times;</button>
           </div>
           <div class="landing-fav-lines">${linePills}</div>
           <div class="landing-fav-arrivals" id="fav-arrivals-${this.esc(stop.id)}">
             <div class="u-text-xs u-text-muted u-flex-center u-gap-xs">
-              <span class="loading-spinner-inline loading-spinner-inline--xs"></span> ${this.esc(window.TransitUtils.t('landing.favLoading'))}
+              <span class="loading-spinner-inline loading-spinner-inline--xs"></span> ${this.esc(tr('landing.favLoading'))}
             </div>
           </div>
         </div>
@@ -181,15 +182,31 @@
     if (!el || !cached) return;
 
     if (cached.status === 'error') {
-      el.innerHTML = `<div class="u-text-xs u-text-muted">${this.esc(window.TransitUtils.t('fav.fallback'))}</div>`;
+      el.innerHTML = `<div class="u-text-xs u-text-muted">${this.esc(tr('fav.fallback'))}</div>`;
       return;
     }
 
-    const deps = cached.departures || [];
+    const rawDeps = cached.departures || [];
+    const deps = window.TransitUtils.reageCachedDepartures(rawDeps, {
+      nowMs: Date.now(),
+      fetchedAt: cached.fetchedAt
+    });
     if (deps.length === 0) {
-      el.innerHTML = `<div class="u-text-xs u-text-muted">${this.esc(window.TransitUtils.t('fav.none'))}</div>`;
+      el.innerHTML = `<div class="u-text-xs u-text-muted">${this.esc(tr('fav.none'))}</div>`;
       return;
     }
+
+    const favBadgeClass = {
+      cancelled: 'status-cancelled',
+      delay_discarded: 'status-discarded',
+      regulating: 'status-regulation',
+      estimated: 'status-estimated',
+      delayed: 'status-delay',
+      early: 'status-early',
+      on_time: 'status-ontime',
+      live_no_delay: 'status-live',
+      scheduled: 'status-scheduled'
+    };
 
     const topDeps = deps.slice(0, 2);
     el.innerHTML = topDeps.map(d => {
@@ -213,27 +230,15 @@
 
       const minsAway = d.minutesAway !== undefined && d.minutesAway !== null ? d.minutesAway : null;
       const minsText = minsAway !== null
-        ? (minsAway <= 0 ? window.TransitUtils.t('common.now') : (minsAway === 1 ? '1 min' : `${minsAway} min`))
+        ? (minsAway <= 0 ? tr('common.now') : (minsAway === 1 ? '1 min' : `${minsAway} min`))
         : (d.departureTime || '--:--');
 
-      // Clean delay badge without duplicated emojis or wrapping
-      let delayBadge = '';
-      if (d.isRealTime) {
-        const rawText = String(d.delayBadgeText || '').replace(/^[🟢⏱️⚠️]\s*/, '').trim();
-        if (rawText.toLowerCase().includes('regulaci') || (d.delayBadgeText && d.delayBadgeText.includes('⏱️'))) {
-          delayBadge = `<span class="fav-status-badge status-regulation">${this.esc(window.TransitUtils.t('fav.regulation'))}</span>`;
-        } else if (rawText.toLowerCase().includes('retard') || (d.delayMinutes && d.delayMinutes > 3)) {
-          delayBadge = `<span class="fav-status-badge status-delay">+${d.delayMinutes || 4}m</span>`;
-        } else if (d.delayMinutes && d.delayMinutes > 0) {
-          delayBadge = `<span class="fav-status-badge status-ontime">+${d.delayMinutes}m</span>`;
-        } else {
-          delayBadge = `<span class="fav-status-badge status-ontime">${this.esc(window.TransitUtils.t('dep.onTime'))}</span>`;
-        }
-      } else {
-        delayBadge = `<span class="fav-status-badge status-scheduled">${this.esc(window.TransitUtils.t('fav.scheduled'))}</span>`;
-      }
+      const provenance = window.TransitUtils.classifyDepartureProvenance(d, { mode: 'compact' });
+      const badgeClass = favBadgeClass[provenance.kind] || 'status-scheduled';
+      const delayBadge = `<span class="fav-status-badge ${badgeClass}">${this.esc(provenance.label)}</span>`;
+      const isNow = provenance.kind !== 'cancelled' && minsAway !== null && minsAway <= 1;
 
-      const cleanDest = (d.destination || window.TransitUtils.t('common.destination')).replace(/^Cap a\s+/i, '').trim();
+      const cleanDest = (d.destination || tr('common.destination')).replace(/^Cap a\s+/i, '').trim();
 
       return `
         <div class="landing-fav-arrival-pill">
@@ -242,7 +247,7 @@
             <span class="fav-dest-text" title="${this.esc(cleanDest)}">${this.esc(cleanDest)}</span>
           </div>
           ${delayBadge}
-          <span class="fav-countdown-badge ${minsAway !== null && minsAway <= 1 ? 'countdown-now' : ''}">${this.esc(minsText)}</span>
+          <span class="fav-countdown-badge ${isNow ? 'countdown-now' : ''}">${this.esc(minsText)}</span>
         </div>
       `;
     }).join('');
@@ -316,8 +321,9 @@
 
     const writeEntry = (stopId, entry) => {
       if (!isActiveFav(stopId)) return;
-      this._favArrivalsCache.set(stopId, entry);
-      this.renderFavArrivals(stopId, entry);
+      const stamped = { ...entry, fetchedAt: Number.isFinite(entry?.fetchedAt) ? entry.fetchedAt : Date.now() };
+      this._favArrivalsCache.set(stopId, stamped);
+      this.renderFavArrivals(stopId, stamped);
     };
 
     const mixedMataroResults = new Map();

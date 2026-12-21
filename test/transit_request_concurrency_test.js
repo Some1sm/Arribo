@@ -85,10 +85,23 @@ function createHarness() {
   }
 
   // Deterministic virtual clock
+  const baseEpoch = Date.now();
   let now = 0;
   let nextTimerId = 1;
   const timers = new Map();
   const intervals = new Map();
+
+  function FakeDate(...args) {
+    if (!(this instanceof FakeDate)) {
+      return new Date(baseEpoch + now).toString();
+    }
+    if (args.length === 0) return new Date(baseEpoch + now);
+    return new Date(...args);
+  }
+  FakeDate.now = () => baseEpoch + now;
+  FakeDate.parse = Date.parse;
+  FakeDate.UTC = Date.UTC;
+  FakeDate.prototype = Date.prototype;
 
   function fakeSetTimeout(fn, delay) {
     const id = nextTimerId++;
@@ -239,7 +252,7 @@ function createHarness() {
     URLSearchParams,
     Map,
     Set,
-    Date,
+    Date: FakeDate,
     Math,
     JSON,
     Array,
@@ -391,6 +404,7 @@ function createHarness() {
     createApp,
     flushMicrotasks,
     advance,
+    nowMs: () => baseEpoch + now,
     makeEl,
     setDirButtons(btns) { dirButtonEls = btns; },
     setIgnoreAbortInFetch(v) { ignoreAbortInFetch = Boolean(v); }
@@ -928,7 +942,110 @@ async function testFlow5FavoriteArrivals() {
   assert.ok(multiHtml.indexOf('12 min') < multiHtml.indexOf('40 min'), 'merged external departures sorted soonest first');
   assert.ok(multiHtml.includes('>C-20<') && multiHtml.includes('>C-10<'), 'both line chips rendered without L prefix');
 
-  console.log('  ✓ Flow 5 (Favorite arrivals): batched URLs, external lines, merge/sort, cancel, chunking (50+10), isolation, and live DOM re-query pass');
+  // 5i. Provenance badge honesty across TMB/regional null-delay live, cancelled, discarded-delay, early, and estimated
+  app.favoriteStops = [
+    { id: 'tmb-1', code: 'tmb-1', name: 'TMB Stop', lines: ['tmb:H6'] },
+    { id: 'rail-1', code: 'rail-1', name: 'Rodalies Mataró', lines: ['rodalies:R1'] },
+    { id: 'est-1', code: 'est-1', name: 'Estimated Stop', lines: ['sagales:e11'] }
+  ];
+  const beforeProvCount = h.pendingFetches.length;
+  app.renderLandingFavorites();
+  const provReqs = h.pendingFetches.slice(beforeProvCount);
+  assert.equal(provReqs.length, 3, 'issues 3 external favorite requests for provenance scenarios');
+
+  // TMB null-delay live + early live
+  provReqs[0].resolveJson({
+    success: true,
+    data: {
+      departures: [
+        { minutesAway: 4, destination: 'Zona Universitària', isRealTime: true, delayMinutes: null, delayStatus: 'live', delayBadgeText: 'Temps real' },
+        { minutesAway: 9, destination: 'Fabra i Puig', isRealTime: true, delayMinutes: -2, delayStatus: 'early' }
+      ]
+    }
+  });
+  // Rodalies cancelled (minutesAway: 0 must not get countdown-now) + discarded delay
+  provReqs[1].resolveJson({
+    success: true,
+    data: {
+      departures: [
+        { minutesAway: 0, departureTime: '12:00', destination: 'L\'Hospitalet', isRealTime: false, isCancelled: true, delayStatus: 'cancelled' },
+        { minutesAway: 7, departureTime: '12:07', destination: 'Maçanet', isRealTime: false, delayDiscarded: true }
+      ]
+    }
+  });
+  // Estimated en-route + upstream_propagated
+  provReqs[2].resolveJson({
+    success: true,
+    data: {
+      departures: [
+        { minutesAway: 6, departureTime: '12:06', destination: 'Granollers', isRealTime: false, isEstimated: true },
+        { minutesAway: 14, departureTime: '12:14', destination: 'Barcelona', isRealTime: false, isEstimated: true, delaySource: 'upstream_propagated' }
+      ]
+    }
+  });
+  await h.flushMicrotasks();
+
+  const htmlTmb = h.documentObj.getElementById('fav-arrivals-tmb-1').innerHTML;
+  assert.ok(htmlTmb.includes('status-live">dep.realtime'), 'null-delay live arrival renders dep.realtime with status-live');
+  assert.equal(htmlTmb.includes('dep.onTime'), false, 'null-delay and early live arrivals must never render dep.onTime');
+  assert.ok(htmlTmb.includes('status-early">dep.early'), 'early live arrival renders dep.early with status-early');
+
+  const htmlRail = h.documentObj.getElementById('fav-arrivals-rail-1').innerHTML;
+  assert.ok(htmlRail.includes('status-cancelled">dep.cancelled'), 'cancelled rail train renders dep.cancelled with status-cancelled');
+  assert.equal(htmlRail.includes('fav.scheduled'), false, 'cancelled and discarded-delay rail trains must not render fav.scheduled');
+  assert.equal(htmlRail.includes('countdown-now'), false, 'cancelled train at 0 min must not get countdown-now emphasis');
+  assert.ok(htmlRail.includes('status-discarded">trainPopup.delayDiscarded'), 'discarded-delay train renders trainPopup.delayDiscarded');
+
+  const htmlEst = h.documentObj.getElementById('fav-arrivals-est-1').innerHTML;
+  assert.ok(htmlEst.includes('status-estimated">dep.enRoute'), 'estimated arrival renders dep.enRoute with status-estimated');
+  assert.ok(htmlEst.includes('status-estimated">dep.estUpstreamTag'), 'upstream estimated arrival renders dep.estUpstreamTag');
+  assert.equal(htmlEst.includes('fav.scheduled'), false, 'estimated arrivals must not render fav.scheduled');
+
+  // 5j. Cache timestamps and re-aging on renderLandingFavorites({ reuseCache: true })
+  const tFetch = h.nowMs();
+  app.favoriteStops = [
+    { id: 'age-1', code: 'age-1', name: 'Aged Stop', lines: ['tmb:D20'] }
+  ];
+  const beforeAgeCount = h.pendingFetches.length;
+  app.renderLandingFavorites();
+  const ageReq = h.pendingFetches[beforeAgeCount];
+  ageReq.resolveJson({
+    success: true,
+    data: {
+      departures: [
+        { minutesAway: 2, expectedIso: new Date(tFetch + 2 * 60000).toISOString(), destination: 'Gone Soon', isRealTime: true, delayMinutes: null },
+        { minutesAway: 6, expectedIso: new Date(tFetch + 6 * 60000).toISOString(), destination: 'Middle Bus', isRealTime: true, delayMinutes: null },
+        { minutesAway: 10, destination: 'Fallback Bus', isRealTime: true, delayMinutes: 0 }
+      ]
+    }
+  });
+  await h.flushMicrotasks();
+
+  const cachedAgeEntry = app._favArrivalsCache.get('age-1');
+  assert.equal(cachedAgeEntry.fetchedAt, tFetch, 'writeEntry records fetchedAt timestamp on cache entry');
+  const htmlAge0 = h.documentObj.getElementById('fav-arrivals-age-1').innerHTML;
+  assert.ok(htmlAge0.includes('Gone Soon') && htmlAge0.includes('2 min'), 'initial render shows 2 min departure');
+  assert.ok(htmlAge0.includes('Middle Bus') && htmlAge0.includes('6 min'), 'initial render shows 6 min departure');
+  assert.equal(htmlAge0.includes('Fallback Bus'), false, '3rd departure is initially sliced out');
+
+  // Advance virtual clock by 3 minutes and re-render from cache without new fetches
+  await h.advance(3 * 60000);
+  const fetchesBeforeReuse = h.pendingFetches.length;
+  app.renderLandingFavorites({ reuseCache: true });
+  assert.equal(h.pendingFetches.length, fetchesBeforeReuse, 'reuseCache: true issues no network requests');
+  const htmlAge3 = h.documentObj.getElementById('fav-arrivals-age-1').innerHTML;
+  assert.equal(htmlAge3.includes('Gone Soon'), false, 'departed non-cancelled entry is excluded after clock advance');
+  assert.ok(htmlAge3.includes('Middle Bus') && htmlAge3.includes('3 min'), 'expectedIso departure re-ages from 6 min to 3 min');
+  assert.ok(htmlAge3.includes('Fallback Bus') && htmlAge3.includes('7 min'), 'fetchedAt fallback departure re-ages from 10 min to 7 min and promotes into top-2');
+
+  // Advance another 2 minutes and re-render again to ensure repeated reuseCache calls do not double-age
+  await h.advance(2 * 60000);
+  app.renderLandingFavorites({ reuseCache: true });
+  const htmlAge5 = h.documentObj.getElementById('fav-arrivals-age-1').innerHTML;
+  assert.ok(htmlAge5.includes('Middle Bus') && htmlAge5.includes('1 min'), 'repeated reuseCache re-ages accurately to 1 min');
+  assert.ok(htmlAge5.includes('Fallback Bus') && htmlAge5.includes('5 min'), 'repeated reuseCache does not double-subtract fetchedAt elapsed time');
+
+  console.log('  ✓ Flow 5 (Favorite arrivals): batched URLs, external lines, provenance badges, cache re-aging, merge/sort, cancel, chunking (50+10), isolation, and live DOM re-query pass');
 }
 
 async function testFlow6RailPanelDepartures() {

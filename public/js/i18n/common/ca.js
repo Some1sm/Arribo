@@ -204,7 +204,20 @@
     'footer.sourcesCount': "Fonts de dades ({n} operadors)",
     'timeline.dir1': "Sentit 1",
     'timeline.dir2': "Sentit 2",
-    'trainPopup.noDelay': "Sense dada de retard"
+    'trainPopup.noDelay': "Sense dada de retard",
+    'stop.firstService': "1r Servei",
+    'dep.late': "+{n} min retard",
+    'dep.early': "{n} min avançat",
+    'dep.onTime': "Puntual",
+    'dep.scheduled': "Programat",
+    'dep.enRoute': "En ruta",
+    'dep.realtime': "Temps Real",
+    'dep.regulation': "Regulació",
+    'dep.estUpstreamTag': "Estimat",
+    'fav.regulation': "Regulació",
+    'fav.scheduled': "Teòric",
+    'trainPopup.delayDiscarded': "Previsió no fiable",
+    'dep.cancelled': "Cancel·lat"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('ca', dict);

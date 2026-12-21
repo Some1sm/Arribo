@@ -252,6 +252,131 @@
   function normalizeDisplayLineName(s) {
     return String(s || '').replace(/\bSant Vicenc\b/g, 'Sant Vicenç').replace(/\bCircuït\b/g, 'Circuit').replace(/\s+-(?=\S)/g, ' – ');
   }
+
+  function classifyDepartureProvenance(dep, opts = {}) {
+    const d = dep && typeof dep === 'object' ? dep : {};
+    const tr = typeof opts.translate === 'function' ? opts.translate : t;
+    const compact = opts.mode === 'compact';
+    const isFirst = Boolean(opts.isFirstService);
+    const isTmrw = Boolean(opts.isTomorrow);
+
+    const ds = typeof d.delayStatus === 'string' ? d.delayStatus : '';
+    const rawText = String(d.delayBadgeText || '').replace(/^[🟢⏱️⚠️]\s*/, '').trim();
+    const rawVal = (d.delayMins !== undefined && d.delayMins !== null && d.delayMins !== '')
+      ? d.delayMins
+      : ((d.delayMinutes !== undefined && d.delayMinutes !== null && d.delayMinutes !== '') ? d.delayMinutes : null);
+    const num = (rawVal === null || typeof rawVal === 'boolean') ? NaN : Number(rawVal);
+    const hasNumericDelay = Number.isFinite(num);
+    const delayMins = hasNumericDelay ? (Object.is(num, -0) ? 0 : num) : null;
+    const rawDelay = hasNumericDelay ? delayMins : 0;
+
+    const isRegulating = Boolean(
+      ds === 'regulating' || d.isRegulating || d.isTerminalLayover || d.arrivalTime
+      || rawText.toLowerCase().includes('regulaci')
+      || (typeof d.delayBadgeText === 'string' && d.delayBadgeText.includes('⏱️'))
+    );
+    const isRT = Boolean(d.isRealTime);
+    const isDelayedBand = ds ? ds === 'delayed' : (hasNumericDelay && delayMins >= 2);
+    const isEarlyBand = ds ? ds === 'early' : (hasNumericDelay && delayMins < 0);
+    const isCompactDelayed = ds === 'delayed' || rawText.toLowerCase().includes('retard') || (hasNumericDelay && delayMins > 3);
+
+    const delayText = isDelayedBand
+      ? tr('dep.late', { n: rawDelay })
+      : (isEarlyBand
+        ? tr('dep.early', { n: Math.abs(rawDelay) })
+        : (rawDelay > 0 ? `+${rawDelay} min` : (rawDelay < 0 ? `${rawDelay} min` : tr('dep.onTime'))));
+
+    const out = (kind, tone, fullLabel, compactLabel, pillClass) => ({
+      kind,
+      tone,
+      label: compact ? compactLabel : fullLabel,
+      fullLabel,
+      compactLabel,
+      pillClass,
+      delayText,
+      isRegulating,
+      isDelayedBand,
+      isEarlyBand,
+      hasNumericDelay,
+      delayMins
+    });
+
+    if (d.isCancelled) {
+      const lbl = tr('dep.cancelled');
+      return out('cancelled', 'cancelled', lbl, lbl, 'cancelled');
+    }
+    if (d.delayDiscarded) {
+      const lbl = tr('trainPopup.delayDiscarded');
+      return out('delay_discarded', 'warning', lbl, lbl, 'scheduled');
+    }
+    if (isRegulating) {
+      const full = isDelayedBand
+        ? delayText
+        : (isEarlyBand ? tr('dep.early', { n: Math.abs(rawDelay) }) : `⏱️ ${tr('dep.regulation')}`);
+      return out('regulating', 'regulating', full, tr('fav.regulation'), isDelayedBand ? 'delayed' : (isEarlyBand ? 'early' : 'regulating'));
+    }
+    if (d.isEstimated) {
+      const cLbl = tr(d.delaySource === 'upstream_propagated' ? 'dep.estUpstreamTag' : 'dep.enRoute');
+      const fLbl = (isDelayedBand || isEarlyBand) ? delayText : `⚡ ${cLbl}`;
+      return out('estimated', 'estimated', fLbl, cLbl, !isRT ? 'scheduled' : (isDelayedBand ? 'delayed' : (isEarlyBand ? 'early' : (ds || 'on-time'))));
+    }
+    if (isRT && ds !== 'scheduled' && !isFirst && !isTmrw) {
+      if (compact ? isCompactDelayed : isDelayedBand) {
+        return out('delayed', 'delayed', delayText, `+${delayMins || 4}m`, 'delayed');
+      }
+      if (isEarlyBand) {
+        const lbl = tr('dep.early', { n: Math.abs(rawDelay) });
+        return out('early', 'early', lbl, lbl, 'early');
+      }
+      if (hasNumericDelay) {
+        return out('on_time', 'on_time', delayText, delayMins > 0 ? `+${delayMins}m` : tr('dep.onTime'), isDelayedBand ? 'delayed' : (ds || 'on-time'));
+      }
+      return out('live_no_delay', 'live', tr('trainPopup.noDelay'), tr('dep.realtime'), ds || 'on-time');
+    }
+    return out('scheduled', 'scheduled', isFirst ? tr('stop.firstService') : tr('dep.scheduled'), tr('fav.scheduled'), 'scheduled');
+  }
+
+  function reageDepartureMinutes(dep, opts = {}) {
+    const d = dep && typeof dep === 'object' ? dep : {};
+    const nowMs = Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now();
+    const fetchedAt = Number.isFinite(opts.fetchedAt) ? opts.fetchedAt : null;
+
+    const iso = typeof d.expectedIso === 'string' ? d.expectedIso.trim() : '';
+    if (iso && !iso.startsWith('0001-') && !iso.startsWith('1970-')) {
+      const ms = Date.parse(iso);
+      if (Number.isFinite(ms)) {
+        const r = Math.round((ms - nowMs) / 60000);
+        const minutesAway = Object.is(r, -0) ? 0 : r;
+        return { minutesAway, departed: minutesAway < 0, source: 'expectedIso' };
+      }
+    }
+    if (d.minutesAway !== undefined && d.minutesAway !== null && d.minutesAway !== '' && typeof d.minutesAway !== 'boolean') {
+      const base = Number(d.minutesAway);
+      if (Number.isFinite(base)) {
+        const elapsed = (fetchedAt !== null && fetchedAt > 0 && nowMs > fetchedAt)
+          ? Math.floor((nowMs - fetchedAt) / 60000)
+          : 0;
+        const minutesAway = base - elapsed;
+        return { minutesAway, departed: minutesAway < 0, source: elapsed > 0 ? 'fetchedAt' : 'raw' };
+      }
+    }
+    return { minutesAway: null, departed: false, source: 'none' };
+  }
+
+  function reageCachedDepartures(departures, opts = {}) {
+    if (!Array.isArray(departures) || !departures.length) return [];
+    const drop = opts.dropDeparted !== false;
+    const res = [];
+    for (let i = 0; i < departures.length; i++) {
+      const dep = departures[i];
+      if (!dep || typeof dep !== 'object') continue;
+      const aged = reageDepartureMinutes(dep, opts);
+      if (drop && aged.departed && !dep.isCancelled) continue;
+      res.push({ ...dep, minutesAway: aged.minutesAway });
+    }
+    return res;
+  }
+
   Object.assign(shared, {
     t,
     esc,
@@ -275,6 +400,9 @@
     isEstimatedVehicle,
     formatFriendlyBusLabel,
     allEstimatedVehicles,
-    normalizeDisplayLineName
+    normalizeDisplayLineName,
+    classifyDepartureProvenance,
+    reageDepartureMinutes,
+    reageCachedDepartures
   });
 })(typeof window !== 'undefined' ? window : globalThis);

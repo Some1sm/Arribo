@@ -170,6 +170,9 @@
     formatFriendlyBusLabel: s.formatFriendlyBusLabel,
     allEstimatedVehicles: s.allEstimatedVehicles,
     normalizeDisplayLineName: s.normalizeDisplayLineName,
+    classifyDepartureProvenance: s.classifyDepartureProvenance,
+    reageDepartureMinutes: s.reageDepartureMinutes,
+    reageCachedDepartures: s.reageCachedDepartures,
 
     // Fetch cache, service area, season provenance, tiles & lazy Leaflet
     fetchSharedJson: s.fetchSharedJson,

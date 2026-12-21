@@ -229,7 +229,20 @@
     'footer.sourcesCount': "Fuentes de datos ({n} operadores)",
     'timeline.dir1': "Sentido 1",
     'timeline.dir2': "Sentido 2",
-    'trainPopup.noDelay': "Sin dato de retraso"
+    'trainPopup.noDelay': "Sin dato de retraso",
+    'stop.firstService': "1.er servicio",
+    'dep.late': "+{n} min de retraso",
+    'dep.early': "{n} min adelantado",
+    'dep.onTime': "Puntual",
+    'dep.scheduled': "Programado",
+    'dep.enRoute': "En ruta",
+    'dep.realtime': "Tiempo real",
+    'dep.regulation': "Regulación",
+    'dep.estUpstreamTag': "Estimado",
+    'fav.regulation': "Regulación",
+    'fav.scheduled': "Teórico",
+    'trainPopup.delayDiscarded': "Previsión no fiable",
+    'dep.cancelled': "Cancelado"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('es', dict);

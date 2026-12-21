@@ -143,6 +143,31 @@
   border: 1px solid var(--border-subtle);
 }
 
+.fav-status-badge.status-cancelled {
+  color: var(--danger);
+  background: var(--danger-tint);
+  border: 1px solid var(--danger);
+}
+
+.fav-status-badge.status-discarded,
+.fav-status-badge.status-estimated {
+  color: var(--status-estimated);
+  background: var(--status-estimated-tint);
+  border: 1px solid var(--status-estimated);
+}
+
+.fav-status-badge.status-early {
+  color: var(--status-scheduled);
+  background: var(--status-scheduled-tint);
+  border: 1px solid var(--status-scheduled);
+}
+
+.fav-status-badge.status-live {
+  color: var(--status-live);
+  background: var(--status-live-tint);
+  border: 1px solid var(--status-live);
+}
+
 .fav-countdown-badge {
   flex-shrink: 0;
   white-space: nowrap;
