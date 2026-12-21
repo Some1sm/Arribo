@@ -6,11 +6,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -997,11 +1000,11 @@ func TestGtfsImport_ZipBombSpoofedHeaderCaughtDuringStream(t *testing.T) {
 		t.Fatalf("open zip: %v", err)
 	}
 	stopsFile := findZipFile(&zr.Reader, "stops.txt")
-	if err := eachCSV(stopsFile, newGTFSReadBudget(defaultGTFSZipLimits), func(*csvRow) error { return nil }); err == nil || !strings.Contains(err.Error(), "compression ratio") {
+	if err := eachCSV(context.Background(), stopsFile, newGTFSReadBudget(defaultGTFSZipLimits), func(*csvRow) error { return nil }); err == nil || !strings.Contains(err.Error(), "compression ratio") {
 		zr.Close()
 		t.Fatalf("expected eachCSV streaming compression ratio error, got %v", err)
 	}
-	if err := eachCSV(stopsFile, newGTFSReadBudget(gtfsZipLimits{maxEntryBytes: 1024, maxTotalBytes: 1 << 20}), func(*csvRow) error { return nil }); err == nil || !strings.Contains(err.Error(), "uncompressed size") {
+	if err := eachCSV(context.Background(), stopsFile, newGTFSReadBudget(gtfsZipLimits{maxEntryBytes: 1024, maxTotalBytes: 1 << 20}), func(*csvRow) error { return nil }); err == nil || !strings.Contains(err.Error(), "uncompressed size") {
 		zr.Close()
 		t.Fatalf("expected eachCSV streaming per-entry size error, got %v", err)
 	}
@@ -1116,7 +1119,7 @@ func TestGtfsImport_ZipEntryTotalLimitsAndMultiPassBudget(t *testing.T) {
 	})
 	var streamErr error
 	for _, zf := range zr.File {
-		if err := eachCSV(zf, budget, func(*csvRow) error { return nil }); err != nil {
+		if err := eachCSV(context.Background(), zf, budget, func(*csvRow) error { return nil }); err != nil {
 			streamErr = err
 			break
 		}
@@ -1172,15 +1175,28 @@ func TestGtfsImport_EmptyStoredEntryAndZeroCompressedGuard(t *testing.T) {
 type failOnNthErrCtx struct {
 	context.Context
 	failAt int
-	calls  int
+	calls  atomic.Int64
 }
 
 func (c *failOnNthErrCtx) Err() error {
-	c.calls++
-	if c.calls >= c.failAt {
+	if int(c.calls.Add(1)) >= c.failAt {
 		return context.Canceled
 	}
 	return nil
+}
+
+type cancelOnNthDoneCtx struct {
+	context.Context
+	cancel context.CancelFunc
+	failAt int
+	calls  atomic.Int64
+}
+
+func (c *cancelOnNthDoneCtx) Done() <-chan struct{} {
+	if int(c.calls.Add(1)) >= c.failAt {
+		c.cancel()
+	}
+	return c.Context.Done()
 }
 
 func TestGtfsImport_RouteFilterMacOSXAndCancellation(t *testing.T) {
@@ -1344,12 +1360,13 @@ func TestGtfsImport_RouteFilterMacOSXAndCancellation(t *testing.T) {
 		if err := importGTFSContextWithMeta(probeCtx, "test_agency", zipPath, probeDB, nil, "", "", defaultGTFSZipLimits, gtfsHTTPValidators{}); err != nil {
 			t.Fatalf("probe import failed: %v", err)
 		}
-		if probeCtx.calls < 2 {
-			t.Fatalf("expected at least 2 ctx.Err() checks, got %d", probeCtx.calls)
+		totalCalls := int(probeCtx.calls.Load())
+		if totalCalls < 2 {
+			t.Fatalf("expected at least 2 ctx.Err() checks, got %d", totalCalls)
 		}
 
-		// Cancel on the final ctx.Err() check (the post-index check at L879).
-		cancelCtx := &failOnNthErrCtx{Context: context.Background(), failAt: probeCtx.calls}
+		// Cancel on the final ctx.Err() check (the pre-rename check).
+		cancelCtx := &failOnNthErrCtx{Context: context.Background(), failAt: totalCalls}
 		err := importGTFSContextWithMeta(cancelCtx, "test_agency", zipPath, outDB, nil, "", "", defaultGTFSZipLimits, gtfsHTTPValidators{})
 		if err != context.Canceled {
 			t.Fatalf("got err=%v, want context.Canceled", err)
@@ -1361,6 +1378,219 @@ func TestGtfsImport_RouteFilterMacOSXAndCancellation(t *testing.T) {
 			t.Errorf("expected %s.tmp not to exist after cancellation", outDB)
 		}
 	})
+
+	// 5. Cancellation inside eachCSV stops scanning immediately.
+	t.Run("eachCSV_cancellation", func(t *testing.T) {
+		zipPath := filepath.Join(tmpDir, "cancel_eachcsv.zip")
+		feed := baseValidFeed()
+		feed["stops.txt"] = "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"S1,Stop 1,41.38,2.17,0,\n" +
+			"S2,Stop 2,41.39,2.18,0,\n" +
+			"S3,Stop 3,41.40,2.19,0,\n"
+		writeTestZip(t, zipPath, feed)
+
+		zr, err := zip.OpenReader(zipPath)
+		if err != nil {
+			t.Fatalf("open zip: %v", err)
+		}
+		defer zr.Close()
+		stopsFile := findZipFile(&zr.Reader, "stops.txt")
+
+		ctx, cancel := context.WithCancel(context.Background())
+		rows := 0
+		err = eachCSV(ctx, stopsFile, newGTFSReadBudget(defaultGTFSZipLimits), func(*csvRow) error {
+			rows++
+			cancel()
+			return nil
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("got err=%v, want context.Canceled", err)
+		}
+		if rows != 1 {
+			t.Fatalf("scanned %d rows after cancellation, want 1", rows)
+		}
+	})
+
+	// 6. Cancellation across every stage: eachCSV pre-filter scans (routeFilter + bbox),
+	//    table inserts, inferDirections, gtfs_meta, ANALYZE, and pre-rename guard.
+	t.Run("all_stages_cancellation_and_cleanup", func(t *testing.T) {
+		stageDir := t.TempDir()
+		zipPath := filepath.Join(stageDir, "stages.zip")
+		feed := baseValidFeed()
+		feed["agency.txt"] = "agency_id,agency_name,agency_url,agency_timezone\nA1,Agency 1,http://example.com,Europe/Madrid\n"
+		feed["routes.txt"] = "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+			"R1,A1,L1,Line 1,3,FF0000,FFFFFF\n" +
+			"R2,A1,L2,Line 2,3,00FF00,FFFFFF\n"
+		feed["stops.txt"] = "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"S1,Stop 1,41.38,2.17,0,\n" +
+			"S2,Stop 2,41.39,2.18,0,\n"
+		// Omit direction_id so inferDirections processes both routes R1 and R2.
+		feed["trips.txt"] = "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+			"R1,SVC1,T1,, ,SH1\n" +
+			"R1,SVC1,T2,, ,SH1\n" +
+			"R2,SVC1,T3,, ,SH1\n" +
+			"R2,SVC1,T4,, ,SH1\n"
+		feed["stop_times.txt"] = "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T1,08:00:00,08:00:00,S1,1\n" +
+			"T1,08:10:00,08:10:00,S2,2\n" +
+			"T2,09:00:00,09:00:00,S2,1\n" +
+			"T2,09:10:00,09:10:00,S1,2\n" +
+			"T3,10:00:00,10:00:00,S1,1\n" +
+			"T3,10:10:00,10:10:00,S2,2\n" +
+			"T4,11:00:00,11:00:00,S2,1\n" +
+			"T4,11:10:00,11:10:00,S1,2\n"
+		writeTestZip(t, zipPath, feed)
+
+		bbox, err := parseBBox("41.0,42.0,2.0,3.0")
+		if err != nil {
+			t.Fatalf("parseBBox: %v", err)
+		}
+
+		probeDB := filepath.Join(stageDir, "probe.db")
+		probeCtx := &failOnNthErrCtx{Context: context.Background(), failAt: 1 << 30}
+		if err := importGTFSContextWithMeta(probeCtx, "test_agency", zipPath, probeDB, bbox, "41.0,42.0,2.0,3.0", "agency:A1", defaultGTFSZipLimits, gtfsHTTPValidators{}); err != nil {
+			t.Fatalf("probe import failed: %v", err)
+		}
+		totalErrChecks := int(probeCtx.calls.Load())
+		if totalErrChecks < 10 {
+			t.Fatalf("expected many ctx.Err() checks across all stages, got %d", totalErrChecks)
+		}
+
+		var sawInfer, sawMeta, sawAnalyze, sawPreRename bool
+		// Sweep explicit ctx.Err() checkpoints (eachCSV, inferDirections, pre-commit, post-index, pre-rename).
+		for failAt := 1; failAt <= totalErrChecks; failAt++ {
+			runDir := filepath.Join(stageDir, fmt.Sprintf("fail_err_%d", failAt))
+			outDB := filepath.Join(runDir, "out.db")
+			cancelCtx := &failOnNthErrCtx{Context: context.Background(), failAt: failAt}
+			err := importGTFSContextWithMeta(cancelCtx, "test_agency", zipPath, outDB, bbox, "41.0,42.0,2.0,3.0", "agency:A1", defaultGTFSZipLimits, gtfsHTTPValidators{})
+			if err == nil && int(cancelCtx.calls.Load()) < failAt {
+				// Async sql.Rows.awaitDone can add +/-1 ctx.Err() call on the probe run.
+				continue
+			}
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("failAt=%d: got err=%v, want context.Canceled", failAt, err)
+			}
+			msg := err.Error()
+			switch {
+			case strings.Contains(msg, "infer directions:"):
+				sawInfer = true
+			case err == context.Canceled && failAt >= totalErrChecks-2:
+				sawPreRename = true
+			}
+			if _, statErr := os.Stat(outDB); !os.IsNotExist(statErr) {
+				t.Fatalf("failAt=%d: expected %s not to exist", failAt, outDB)
+			}
+			if entries, rdErr := os.ReadDir(runDir); rdErr == nil {
+				for _, e := range entries {
+					if isGTFSTempFile(e.Name()) {
+						t.Fatalf("failAt=%d: leftover temp file %s", failAt, e.Name())
+					}
+				}
+			}
+		}
+
+		// Sweep real context.WithCancel via ctx.Done() checkpoints to verify SQL ExecContext
+		// cancellation in prepared inserts, inferDirections, gtfs_meta, and ANALYZE.
+		doneProbeBase, doneProbeCancel := context.WithCancel(context.Background())
+		defer doneProbeCancel()
+		doneProbeCtx := &cancelOnNthDoneCtx{Context: doneProbeBase, cancel: doneProbeCancel, failAt: 1 << 30}
+		if err := importGTFSContextWithMeta(doneProbeCtx, "test_agency", zipPath, filepath.Join(stageDir, "done_probe.db"), bbox, "41.0,42.0,2.0,3.0", "agency:A1", defaultGTFSZipLimits, gtfsHTTPValidators{}); err != nil {
+			t.Fatalf("done probe import failed: %v", err)
+		}
+		totalDoneChecks := int(doneProbeCtx.calls.Load())
+		if totalDoneChecks < 10 {
+			t.Fatalf("expected many ctx.Done() checks across SQL stages, got %d", totalDoneChecks)
+		}
+		for failAt := 1; failAt <= totalDoneChecks; failAt++ {
+			runDir := filepath.Join(stageDir, fmt.Sprintf("fail_done_%d", failAt))
+			outDB := filepath.Join(runDir, "out.db")
+			baseCtx, cancel := context.WithCancel(context.Background())
+			cancelCtx := &cancelOnNthDoneCtx{Context: baseCtx, cancel: cancel, failAt: failAt}
+			err := importGTFSContextWithMeta(cancelCtx, "test_agency", zipPath, outDB, bbox, "41.0,42.0,2.0,3.0", "agency:A1", defaultGTFSZipLimits, gtfsHTTPValidators{})
+			canceled := baseCtx.Err() == context.Canceled
+			cancel()
+			if err == nil && !canceled {
+				continue
+			}
+			if err == nil {
+				t.Fatalf("done failAt=%d: import succeeded despite canceled context", failAt)
+			}
+			// Concurrent tx rollback on ctx cancel can return sql: statement is closed / sql.ErrTxDone.
+			if !errors.Is(err, context.Canceled) && !canceled {
+				t.Fatalf("done failAt=%d: got err=%v, want context.Canceled", failAt, err)
+			}
+			msg := err.Error()
+			switch {
+			case strings.Contains(msg, "infer directions:"):
+				sawInfer = true
+			case strings.Contains(msg, "meta:"):
+				sawMeta = true
+			case strings.Contains(msg, "analyze:"):
+				sawAnalyze = true
+			}
+			if _, statErr := os.Stat(outDB); !os.IsNotExist(statErr) {
+				t.Fatalf("done failAt=%d: expected %s not to exist", failAt, outDB)
+			}
+			if entries, rdErr := os.ReadDir(runDir); rdErr == nil {
+				for _, e := range entries {
+					if isGTFSTempFile(e.Name()) {
+						t.Fatalf("done failAt=%d: leftover temp file %s", failAt, e.Name())
+					}
+				}
+			}
+		}
+		if !sawInfer || !sawMeta || !sawAnalyze || !sawPreRename {
+			t.Fatalf("missing stage cancellation coverage: infer=%v meta=%v analyze=%v preRename=%v",
+				sawInfer, sawMeta, sawAnalyze, sawPreRename)
+		}
+	})
+}
+
+func TestGtfsImport_ConcurrentUniqueTempFiles(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	zipPath := filepath.Join(dir, "feed.zip")
+	outDB := filepath.Join(dir, "concurrent.db")
+	writeTestZip(t, zipPath, baseValidFeed())
+
+	const workers = 6
+	var wg sync.WaitGroup
+	errs := make([]error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			errs[idx] = importGTFSContextWithMeta(context.Background(), "test_agency", zipPath, outDB, nil, "", "", defaultGTFSZipLimits, gtfsHTTPValidators{})
+		}(i)
+	}
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("worker %d failed: %v", i, err)
+		}
+	}
+	db, err := sql.Open("sqlite", outDB)
+	if err != nil {
+		t.Fatalf("open outDB: %v", err)
+	}
+	defer db.Close()
+	var stops int
+	if err := db.QueryRow("SELECT COUNT(*) FROM stops").Scan(&stops); err != nil {
+		t.Fatalf("query stops: %v", err)
+	}
+	if stops != 2 {
+		t.Fatalf("stops = %d, want 2", stops)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("readdir: %v", err)
+	}
+	for _, e := range entries {
+		if isGTFSTempFile(e.Name()) {
+			t.Errorf("leftover temp file after concurrent imports: %s", e.Name())
+		}
+	}
 }
 
 func TestGtfsImport_MalformedCSVRowSkipCounters(t *testing.T) {

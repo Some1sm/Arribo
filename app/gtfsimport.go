@@ -267,7 +267,10 @@ func (r *boundedZipReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func eachCSV(zf *zip.File, budget *gtfsReadBudget, fn func(*csvRow) error) error {
+func eachCSV(ctx context.Context, zf *zip.File, budget *gtfsReadBudget, fn func(*csvRow) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if zf == nil {
 		return nil
 	}
@@ -298,6 +301,9 @@ func eachCSV(zf *zip.File, budget *gtfsReadBudget, fn func(*csvRow) error) error
 	}
 	row := &csvRow{header: hmap}
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		rec, err := cr.Read()
 		if err == io.EOF {
 			break
@@ -430,18 +436,20 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 	}
 	budget := newGTFSReadBudget(limits)
 
-	tmpPath := outPath + ".tmp"
-	_ = os.Remove(tmpPath)
-	if err := os.MkdirAll(filepath.Dir(tmpPath), 0o755); err != nil {
+	outDir := filepath.Dir(outPath)
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return fmt.Errorf("create dir: %w", err)
 	}
-	db, err := sql.Open("sqlite", tmpPath)
+	tmpFile, err := os.CreateTemp(outDir, filepath.Base(outPath)+".tmp-*")
 	if err != nil {
-		return fmt.Errorf("open sqlite: %w", err)
+		return fmt.Errorf("create temp db: %w", err)
 	}
-	// One connection, so the PRAGMAs below apply to the connection the import
-	// transaction runs on.
-	db.SetMaxOpenConns(1)
+	tmpPath := tmpFile.Name()
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("close temp db: %w", err)
+	}
+	var db *sql.DB
 	success := false
 	defer func() {
 		if db != nil {
@@ -451,6 +459,13 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 			_ = os.Remove(tmpPath)
 		}
 	}()
+	db, err = sql.Open("sqlite", tmpPath)
+	if err != nil {
+		return fmt.Errorf("open sqlite: %w", err)
+	}
+	// One connection, so the PRAGMAs below apply to the connection the import
+	// transaction runs on.
+	db.SetMaxOpenConns(1)
 
 	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; "+gtfsSchema); err != nil {
 		return fmt.Errorf("init db: %w", err)
@@ -477,7 +492,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 			return nil
 		}
 		var s *sql.Stmt
-		if s, err = tx.Prepare(q); err == nil {
+		if s, err = tx.PrepareContext(ctx, q); err == nil {
 			stmts = append(stmts, s)
 		}
 		return s
@@ -504,7 +519,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 
 	if routeFilter != "" {
 		keptRouteIDs, keptGtfsAgencyIDs = make(idSet), make(idSet)
-		if err := eachCSV(routesFile, budget, func(r *csvRow) error {
+		if err := eachCSV(ctx, routesFile, budget, func(r *csvRow) error {
 			rid, gid := r.get("route_id"), r.get("agency_id")
 			if rid != "" && matchGtfsRouteFilter(routeFilter, gid, rid) {
 				keptRouteIDs[rid] = struct{}{}
@@ -517,7 +532,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 			return err
 		}
 		keptTripIDs, keptServiceIDs, keptShapeIDs = make(idSet), make(idSet), make(idSet)
-		if err := eachCSV(tripsFile, budget, func(r *csvRow) error {
+		if err := eachCSV(ctx, tripsFile, budget, func(r *csvRow) error {
 			tid, rid := r.get("trip_id"), r.get("route_id")
 			if tid != "" && keptRouteIDs.has(rid) {
 				keptTripIDs[tid] = struct{}{}
@@ -526,7 +541,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 		}); err != nil {
 			return err
 		}
-		if err := eachCSV(stopsFile, budget, func(r *csvRow) error {
+		if err := eachCSV(ctx, stopsFile, budget, func(r *csvRow) error {
 			id := r.get("stop_id")
 			if p := r.get("parent_station"); id != "" && p != "" {
 				parentOf[id] = p
@@ -539,7 +554,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 
 	if bbox != nil {
 		insideStops := make(map[string]bool)
-		if err := eachCSV(stopsFile, budget, func(r *csvRow) error {
+		if err := eachCSV(ctx, stopsFile, budget, func(r *csvRow) error {
 			id := r.get("stop_id")
 			lat, ok1 := parseFloat(r.get("stop_lat"))
 			lon, ok2 := parseFloat(r.get("stop_lon"))
@@ -558,7 +573,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 		}
 
 		bboxTrips := make(idSet)
-		if err := eachCSV(stopTimesFile, budget, func(r *csvRow) error {
+		if err := eachCSV(ctx, stopTimesFile, budget, func(r *csvRow) error {
 			tid, sid := r.get("trip_id"), r.get("stop_id")
 			if tid != "" && sid != "" && insideStops[sid] && (keptTripIDs == nil || keptTripIDs.has(tid)) {
 				bboxTrips[tid] = struct{}{}
@@ -571,7 +586,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 		keptRouteIDs, keptServiceIDs, keptShapeIDs, keptGtfsAgencyIDs = make(idSet), make(idSet), make(idSet), make(idSet)
 	}
 
-	if err := eachCSV(tripsFile, budget, func(r *csvRow) error {
+	if err := eachCSV(ctx, tripsFile, budget, func(r *csvRow) error {
 		id, rid, sid := r.get("trip_id"), r.get("route_id"), r.get("service_id")
 		if id == "" || rid == "" || sid == "" {
 			skipped["trips"]++
@@ -597,14 +612,14 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 			}
 		}
 		kept["trips"]++
-		_, err := stmtTrip.Exec(agencyID, id, rid, sid, r.get("trip_headsign"), dir, sh)
+		_, err := stmtTrip.ExecContext(ctx, agencyID, id, rid, sid, r.get("trip_headsign"), dir, sh)
 		return err
 	}); err != nil {
 		return fmt.Errorf("trips: %w", err)
 	}
 
 	usedStopIDs := make(idSet)
-	if err := eachCSV(stopTimesFile, budget, func(r *csvRow) error {
+	if err := eachCSV(ctx, stopTimesFile, budget, func(r *csvRow) error {
 		tid, sid := r.get("trip_id"), r.get("stop_id")
 		seq, ok := parseInt(r.get("stop_sequence"))
 		if tid == "" || sid == "" || !ok {
@@ -637,7 +652,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 			usedStopIDs[sid] = struct{}{}
 		}
 		kept["stop_times"]++
-		_, err := stmtStopTime.Exec(agencyID, tid, seq, sid, arrSec, depSec)
+		_, err := stmtStopTime.ExecContext(ctx, agencyID, tid, seq, sid, arrSec, depSec)
 		return err
 	}); err != nil {
 		return fmt.Errorf("stop_times: %w", err)
@@ -655,7 +670,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 		}
 	}
 
-	if err := eachCSV(stopsFile, budget, func(r *csvRow) error {
+	if err := eachCSV(ctx, stopsFile, budget, func(r *csvRow) error {
 		id := r.get("stop_id")
 		lat, ok1 := parseFloat(r.get("stop_lat"))
 		lon, ok2 := parseFloat(r.get("stop_lon"))
@@ -676,14 +691,14 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 			return nil
 		}
 		kept["stops"]++
-		_, err := stmtStop.Exec(agencyID, id, r.get("stop_name"), lat, lon, locType, r.get("parent_station"), r.get("platform_code"), r.get("stop_code"))
+		_, err := stmtStop.ExecContext(ctx, agencyID, id, r.get("stop_name"), lat, lon, locType, r.get("parent_station"), r.get("platform_code"), r.get("stop_code"))
 		return err
 	}); err != nil {
 		return fmt.Errorf("stops: %w", err)
 	}
 
 	seenGencatShort := map[string]bool{}
-	if err := eachCSV(routesFile, budget, func(r *csvRow) error {
+	if err := eachCSV(ctx, routesFile, budget, func(r *csvRow) error {
 		id := r.get("route_id")
 		rt, ok := parseInt(r.get("route_type"))
 		if id == "" || !ok {
@@ -708,13 +723,13 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 		} else if agencyID == atmUrbanAgencyID {
 			shortName, longName = formatAtmUrbanRoute(gid, id, shortName, longName)
 		}
-		_, err := stmtRoute.Exec(agencyID, id, gid, shortName, longName, rt, r.get("route_color"), r.get("route_text_color"))
+		_, err := stmtRoute.ExecContext(ctx, agencyID, id, gid, shortName, longName, rt, r.get("route_color"), r.get("route_text_color"))
 		return err
 	}); err != nil {
 		return fmt.Errorf("routes: %w", err)
 	}
 
-	if err := eachCSV(agencyFile, budget, func(r *csvRow) error {
+	if err := eachCSV(ctx, agencyFile, budget, func(r *csvRow) error {
 		name := r.get("agency_name")
 		if name == "" {
 			skipped["agencies"]++
@@ -728,13 +743,13 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 			return nil
 		}
 		kept["agencies"]++
-		_, err := stmtAgency.Exec(agencyID, gid, name, r.get("agency_url"), r.get("agency_timezone"))
+		_, err := stmtAgency.ExecContext(ctx, agencyID, gid, name, r.get("agency_url"), r.get("agency_timezone"))
 		return err
 	}); err != nil {
 		return fmt.Errorf("agency: %w", err)
 	}
 
-	if err := eachCSV(calFile, budget, func(r *csvRow) error {
+	if err := eachCSV(ctx, calFile, budget, func(r *csvRow) error {
 		id, sd, ed := r.get("service_id"), r.get("start_date"), r.get("end_date")
 		if id == "" || sd == "" || ed == "" {
 			skipped["calendar"]++
@@ -753,13 +768,13 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 			return nil
 		}
 		kept["calendar"]++
-		_, err := stmtCalendar.Exec(append([]any{agencyID, id}, append(days, sd, ed)...)...)
+		_, err := stmtCalendar.ExecContext(ctx, append([]any{agencyID, id}, append(days, sd, ed)...)...)
 		return err
 	}); err != nil {
 		return fmt.Errorf("calendar: %w", err)
 	}
 
-	if err := eachCSV(calDatesFile, budget, func(r *csvRow) error {
+	if err := eachCSV(ctx, calDatesFile, budget, func(r *csvRow) error {
 		id, d := r.get("service_id"), r.get("date")
 		et, ok := parseInt(r.get("exception_type"))
 		if id == "" || d == "" || !ok {
@@ -770,13 +785,13 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 			return nil
 		}
 		kept["calendar_dates"]++
-		_, err := stmtCalendarDate.Exec(agencyID, id, d, et)
+		_, err := stmtCalendarDate.ExecContext(ctx, agencyID, id, d, et)
 		return err
 	}); err != nil {
 		return fmt.Errorf("calendar_dates: %w", err)
 	}
 
-	if err := eachCSV(freqFile, budget, func(r *csvRow) error {
+	if err := eachCSV(ctx, freqFile, budget, func(r *csvRow) error {
 		id, hwStr := r.get("trip_id"), r.get("headway_secs")
 		hw, ok := parseInt(hwStr)
 		startSec, err1 := parseGTFSTime(r.get("start_time"))
@@ -798,13 +813,13 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 			return nil
 		}
 		kept["frequencies"]++
-		_, err := stmtFreq.Exec(agencyID, id, startSec, endSec, hw, et)
+		_, err := stmtFreq.ExecContext(ctx, agencyID, id, startSec, endSec, hw, et)
 		return err
 	}); err != nil {
 		return fmt.Errorf("frequencies: %w", err)
 	}
 
-	if err := eachCSV(shapesFile, budget, func(r *csvRow) error {
+	if err := eachCSV(ctx, shapesFile, budget, func(r *csvRow) error {
 		id := r.get("shape_id")
 		seq, ok1 := parseInt(r.get("shape_pt_sequence"))
 		lat, ok2 := parseFloat(r.get("shape_pt_lat"))
@@ -817,14 +832,14 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 			return nil
 		}
 		kept["shapes"]++
-		_, err := stmtShape.Exec(agencyID, id, seq, lat, lon)
+		_, err := stmtShape.ExecContext(ctx, agencyID, id, seq, lat, lon)
 		return err
 	}); err != nil {
 		return fmt.Errorf("shapes: %w", err)
 	}
 
 	var feedVersion, feedStartDate, feedEndDate string
-	if err := eachCSV(feedInfoFile, budget, func(r *csvRow) error {
+	if err := eachCSV(ctx, feedInfoFile, budget, func(r *csvRow) error {
 		if feedVersion == "" && feedStartDate == "" && feedEndDate == "" {
 			feedVersion, feedStartDate, feedEndDate = r.get("feed_version"), r.get("feed_start_date"), r.get("feed_end_date")
 		}
@@ -865,11 +880,14 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 		meta = append(meta, [2]string{"rows_" + tbl, c}, [2]string{"count_" + tbl, c})
 	}
 	for _, p := range meta {
-		if _, err := stmtMeta.Exec(p[0], p[1]); err != nil {
+		if _, err := stmtMeta.ExecContext(ctx, p[0], p[1]); err != nil {
 			return err
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit tx: %w", err)
 	}
@@ -879,7 +897,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	inferred, err := inferDirections(db)
+	inferred, err := inferDirections(ctx, db)
 	if err != nil {
 		return fmt.Errorf("infer directions: %w", err)
 	}
@@ -897,16 +915,26 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 		return fmt.Errorf("fill headsigns: %w", err)
 	}
 	nFilled, _ := filled.RowsAffected()
-	if _, err := db.Exec(`INSERT OR REPLACE INTO gtfs_meta (key, value) VALUES ('import_format', ?), ('directions_inferred', ?), ('headsigns_from_last_stop', ?)`,
+	if _, err := db.ExecContext(ctx, `INSERT OR REPLACE INTO gtfs_meta (key, value) VALUES ('import_format', ?), ('directions_inferred', ?), ('headsigns_from_last_stop', ?)`,
 		gtfsImportFormat, strconv.Itoa(inferred), strconv.FormatInt(nFilled, 10)); err != nil {
 		return fmt.Errorf("meta: %w", err)
 	}
-	_, _ = db.ExecContext(ctx, "ANALYZE")
+	if _, err := db.ExecContext(ctx, "ANALYZE"); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return fmt.Errorf("analyze: %w", ctxErr)
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("analyze: %w", err)
+		}
+	}
 	if err := db.Close(); err != nil {
 		return fmt.Errorf("close db: %w", err)
 	}
 	db = nil
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := os.Rename(tmpPath, outPath); err != nil {
 		return fmt.Errorf("rename to %s: %w", outPath, err)
 	}

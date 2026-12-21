@@ -14,6 +14,7 @@ package main
 // direction_id are left as the operator sent them.
 
 import (
+	"context"
 	"database/sql"
 	"math"
 	"sort"
@@ -43,25 +44,31 @@ const (
 
 // inferDirections fills trips.direction_id for routes where no trip has
 // one, and returns how many trips got a direction.
-func inferDirections(db *sql.DB) (int, error) {
-	lines, err := queryStrings(db, `SELECT `+gtfsLineKeySQL+` FROM trips t JOIN routes r ON r.route_id = t.route_id
+func inferDirections(ctx context.Context, db *sql.DB) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	lines, err := queryStrings(ctx, db, `SELECT `+gtfsLineKeySQL+` FROM trips t JOIN routes r ON r.route_id = t.route_id
 	  GROUP BY `+gtfsLineKeySQL+` HAVING COUNT(t.direction_id) = 0`)
 	if err != nil {
 		return 0, err
 	}
-	tx, err := db.Begin()
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	upd, err := tx.Prepare(`UPDATE trips SET direction_id = ? WHERE trip_id = ?`)
+	upd, err := tx.PrepareContext(ctx, `UPDATE trips SET direction_id = ? WHERE trip_id = ?`)
 	if err != nil {
 		return 0, err
 	}
 	defer upd.Close()
 	set := 0
 	for _, line := range lines {
-		seqs, coords, err := tripStopSequences(tx, line)
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		seqs, coords, err := tripStopSequences(ctx, tx, line)
 		if err != nil {
 			return 0, err
 		}
@@ -72,11 +79,14 @@ func inferDirections(db *sql.DB) (int, error) {
 		}
 		sort.Strings(ids)
 		for _, id := range ids {
-			if _, err := upd.Exec(dirs[id], id); err != nil {
+			if _, err := upd.ExecContext(ctx, dirs[id], id); err != nil {
 				return 0, err
 			}
 			set++
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
@@ -466,8 +476,8 @@ const gtfsLineKeySQL = "COALESCE(NULLIF(r.short_name, ''), r.route_id)"
 // is the stop's parent station when it has one: FGC gives each direction its
 // own platform (GR1, GR2 under GR), so trips running opposite ways share no
 // stop id, only the station.
-func tripStopSequences(tx *sql.Tx, line string) (map[string][]string, map[string]LatLon, error) {
-	rows, err := tx.Query(`SELECT st.trip_id, COALESCE(NULLIF(s.parent_station, ''), st.stop_id),
+func tripStopSequences(ctx context.Context, tx *sql.Tx, line string) (map[string][]string, map[string]LatLon, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT st.trip_id, COALESCE(NULLIF(s.parent_station, ''), st.stop_id),
 	    COALESCE(ps.lat, s.lat), COALESCE(ps.lon, s.lon)
 	  FROM stop_times st
 	  JOIN trips t ON t.trip_id = st.trip_id
@@ -482,6 +492,9 @@ func tripStopSequences(tx *sql.Tx, line string) (map[string][]string, map[string
 	out := map[string][]string{}
 	coords := map[string]LatLon{}
 	for rows.Next() {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		var trip, stop string
 		var lat, lon sql.NullFloat64
 		if err := rows.Scan(&trip, &stop, &lat, &lon); err != nil {
@@ -498,14 +511,17 @@ func tripStopSequences(tx *sql.Tx, line string) (map[string][]string, map[string
 	return out, coords, rows.Err()
 }
 
-func queryStrings(db *sql.DB, q string, args ...any) ([]string, error) {
-	rows, err := db.Query(q, args...)
+func queryStrings(ctx context.Context, db *sql.DB, q string, args ...any) ([]string, error) {
+	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []string
 	for rows.Next() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		var s sql.NullString
 		if err := rows.Scan(&s); err != nil {
 			return nil, err
