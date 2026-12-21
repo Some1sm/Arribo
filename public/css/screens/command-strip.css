@@ -216,6 +216,7 @@
 }
 .rail-alerts-list p { margin: var(--space-1) 0 0; color: var(--text-secondary); font-size: 0.82rem; line-height: 1.4; }
 .rail-alerts-list .rail-alerts-stops { font-size: 0.78rem; color: var(--text-muted); }
+.rail-alerts-list .rail-alerts-meta { font-size: 0.75rem; color: var(--text-muted); }
 .rail-alerts-list a,
 .rail-alerts-link {
   display: inline-flex;

@@ -41,6 +41,7 @@
     'railAlert.stations': "Estacions: {names}",
     'railAlert.showAll': "Veure els {n} avisos",
     'railAlert.more': "Més informació",
+    'railAlert.updated': "Actualitzat {time}",
     'landing.stopsOne': "{n} parada",
     'landing.stopsMany': "{n} parades",
     'landing.noResults': "Cap línia ni parada trobada",

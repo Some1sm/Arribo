@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newOfflineAPITestServer(t *testing.T, queryFn func(op string, args any, timeoutMs float64) (any, error)) *Server {
@@ -646,14 +647,14 @@ func TestHTrafficDisruptionsVehiclesTrailStatsAndTermometre(t *testing.T) {
 		{ID: "fgc-api-1", AgencyID: "fgc", Header: "Tall FGC L6", Description: "Servei parcial", Lines: []string{"L6"}},
 	}
 	pFGC := &rtPoller{src: rtSource{AgencyID: "fgc"}}
-	pFGC.alerts.Store(&fgcAlerts)
+	pFGC.alerts.Store(newAlertSnapshot(fgcAlerts, time.Now(), 0, gtfsRTAlertMaxAge))
 	pollers := []*rtPoller{pFGC}
 	rtLivePollers.Store(&pollers)
 
 	movAlerts := []railAlert{
 		{ID: "mov-api-1", AgencyID: movAgencyID, Header: "Desviament C-10", Description: "Afectació a Mataró", Lines: []string{"C-10"}},
 	}
-	movAlertsLive.Store(&movAlerts)
+	movAlertsLive.Store(newAlertSnapshot(movAlerts, time.Now(), 0, movAlertsMaxAge))
 	sagalesLive.Store(nil)
 
 	recDisAll := serveReq(s, http.MethodGet, "/api/disruptions", nil)

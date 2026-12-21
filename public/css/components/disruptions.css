@@ -197,6 +197,12 @@
   border-left: 3px solid #fbbf24;
 }
 
+.disruption-freshness {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  margin-top: var(--space-1);
+}
+
 #disruptions-list-container::-webkit-scrollbar {
   width: 6px;
 }

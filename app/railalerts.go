@@ -35,6 +35,7 @@ type railAlert struct {
 	Lines               []string
 	Stops               []railAlertStop
 	Featured            bool
+	Ambiguous           bool
 }
 
 // pickText returns the text in the preferred language and that language.
@@ -196,7 +197,7 @@ func (p *rtPoller) pollAlerts(ctx context.Context) error {
 		return err
 	}
 	list := buildRailAlerts(ctx, p.src.AgencyID, p.tt, fm)
-	p.alerts.Store(&list)
+	p.alerts.Store(newAlertSnapshot(list, time.Now(), fm.Header.Timestamp, gtfsRTAlertMaxAge))
 	return nil
 }
 
@@ -211,12 +212,13 @@ func railAlertsJSON(agencyID, line string, lineStops map[string]bool, now time.T
 			if agencyID != "" && p.src.AgencyID != agencyID {
 				continue
 			}
-			lp := p.alerts.Load()
-			if lp == nil {
+			snap := p.alerts.Load()
+			if snap == nil || !snap.fresh(now, gtfsRTAlertMaxAge) {
 				continue
 			}
-			for i := range *lp {
-				a := &(*lp)[i]
+			fetchedAt := alertFetchedAtISO(snap.FetchedAt)
+			for i := range snap.Alerts {
+				a := &snap.Alerts[i]
 				if !railAlertActive(a, now.Unix()) {
 					continue
 				}
@@ -263,6 +265,7 @@ func railAlertsJSON(agencyID, line string, lineStops map[string]bool, now time.T
 					"lang", strOrNil(a.Lang), "url", strOrNil(a.URL),
 					"cause", a.Cause, "effect", a.Effect,
 					"featured", a.Featured,
+					"fetchedAt", fetchedAt,
 					"lines", lines, "stops", stops, "activePeriods", periods,
 				))
 			}
@@ -271,7 +274,7 @@ func railAlertsJSON(agencyID, line string, lineStops map[string]bool, now time.T
 	if mov := moventisAlertsFor(agencyID, line, now); len(mov) > 0 {
 		out = append(out, mov...)
 	}
-	if sag := sagalesAlertsFor(agencyID, line); len(sag) > 0 {
+	if sag := sagalesAlertsFor(agencyID, line, now); len(sag) > 0 {
 		out = append(out, sag...)
 	}
 	return out
@@ -286,6 +289,12 @@ func disruptionAlerts(now time.Time) []any {
 		return nil
 	}
 	opNames := map[string]string{}
+	knownOps := append([]operatorInfo{movOperator, sagalesOperator, movVallesOperator}, moventisNapOperators...)
+	for _, op := range knownOps {
+		if op.ID != "" && op.Name != "" {
+			opNames[op.ID] = op.Name
+		}
+	}
 	for _, op := range lineOperators() {
 		if op.ID != "" && op.Name != "" {
 			opNames[op.ID] = op.Name
@@ -380,6 +389,7 @@ func disruptionAlerts(now time.Time) []any {
 			"affectedCities", agencyLabel,
 			"affectedStops", affectedStops,
 			"url", o.Get("url"),
+			"fetchedAt", o.Get("fetchedAt"),
 			"active", true,
 		))
 	}

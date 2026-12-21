@@ -37,11 +37,13 @@ func TestParseMovAlertsDedupAndMatch(t *testing.T) {
 		t.Errorf("lines = %v", a.Lines)
 	}
 
-	movAlertsLive.Store(&alerts)
+	movAlertsLive.Store(newAlertSnapshot(alerts, now, 0, movAlertsMaxAge))
 	t.Cleanup(func() { movAlertsLive.Store(nil) })
 
 	if got := moventisAlertsFor("moventis", "c10", now); len(got) != 1 {
 		t.Fatalf("expected C-10 match, got %d", len(got))
+	} else if got[0].(*Obj).Str("fetchedAt") != now.UTC().Format(time.RFC3339) {
+		t.Errorf("fetchedAt = %q, want %q", got[0].(*Obj).Str("fetchedAt"), now.UTC().Format(time.RFC3339))
 	}
 	if got := moventisAlertsFor("moventis", "e11.1", now); len(got) != 0 {
 		t.Fatalf("unexpected match for e11.1: %d", len(got))
@@ -74,7 +76,7 @@ func TestMovAlertsBodyAndRecovery(t *testing.T) {
 		t.Fatalf("expected lastErr to clear on recovery, got %q", lastErr)
 	}
 	stored := movAlertsLive.Load()
-	if stored == nil || len(*stored) != 1 || (*stored)[0].ID != "moventis:9001" {
+	if stored == nil || len(stored.Alerts) != 1 || stored.Alerts[0].ID != "moventis:9001" || stored.FetchedAt.IsZero() {
 		t.Fatalf("unexpected stored alerts: %+v", stored)
 	}
 
@@ -84,7 +86,7 @@ func TestMovAlertsBodyAndRecovery(t *testing.T) {
 		t.Fatalf("expected lastErr to remain empty, got %q", lastErr)
 	}
 	stored = movAlertsLive.Load()
-	if stored == nil || len(*stored) != 0 {
+	if stored == nil || len(stored.Alerts) != 0 {
 		t.Fatalf("expected empty alerts slice, got %+v", stored)
 	}
 }
@@ -174,7 +176,7 @@ func TestParseMovAlertsStrikeAndFeaturedPromotion(t *testing.T) {
 			Periods:  []TimeRange{{End: uint64(now.Add(-time.Hour).Unix())}},
 		},
 	}
-	movAlertsLive.Store(&stored)
+	movAlertsLive.Store(newAlertSnapshot(stored, now, 0, movAlertsMaxAge))
 	if got := moventisAlertsFor("moventis", "C-10", now); len(got) != 0 {
 		t.Fatalf("expected expired stored alert to be filtered out, got %d", len(got))
 	}
@@ -209,7 +211,7 @@ func TestPollMovAlertsDirectDefaultsErrorsAndStatus(t *testing.T) {
 	if wait != movAlertsGap || defaultHits.Load() != 1 {
 		t.Fatalf("default fallback: wait=%v hits=%d, want %v and 1", wait, defaultHits.Load(), movAlertsGap)
 	}
-	if stored := movAlertsLive.Load(); stored == nil || len(*stored) != 0 {
+	if stored := movAlertsLive.Load(); stored == nil || len(stored.Alerts) != 0 {
 		t.Fatalf("expected empty alerts published on 200 OK, got %+v", stored)
 	}
 
@@ -342,7 +344,7 @@ func TestStartMovAlertsPollerThrottledErrorDedupAndPublish(t *testing.T) {
 	go func() {
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
-			if lp := movAlertsLive.Load(); lp != nil && len(*lp) == 1 && (*lp)[0].ID == "moventis:77001" {
+			if snap := movAlertsLive.Load(); snap != nil && len(snap.Alerts) == 1 && snap.Alerts[0].ID == "moventis:77001" {
 				closePubOnce.Do(func() { close(published) })
 				return
 			}
@@ -360,4 +362,176 @@ func TestStartMovAlertsPollerThrottledErrorDedupAndPublish(t *testing.T) {
 
 	cancel()
 	wg.Wait()
+}
+
+func TestParseMovAlertsSubAgencyScopingAndCollisions(t *testing.T) {
+	saved := map[string]any{}
+	for _, agID := range movAllAgencyIDs {
+		if v, ok := rtCatalog.Load(agID); ok {
+			saved[agID] = v
+		}
+		rtCatalog.Delete(agID)
+	}
+	prevAlerts := movAlertsLive.Load()
+	t.Cleanup(func() {
+		movAlertsLive.Store(prevAlerts)
+		for _, agID := range movAllAgencyIDs {
+			if v, ok := saved[agID]; ok {
+				rtCatalog.Store(agID, v)
+			} else {
+				rtCatalog.Delete(agID)
+			}
+		}
+	})
+
+	rtCatalog.Store(movAgencyID, &rtCatalogOp{
+		AgencyID: movAgencyID, Mode: "bus",
+		Lines: []rtRoute{{Code: "C-10", Name: "MATARÓ - BARCELONA"}},
+	})
+	rtCatalog.Store(movSarfaAgencyID, &rtCatalogOp{
+		AgencyID: movSarfaAgencyID, Mode: "bus",
+		Lines: []rtRoute{
+			{Code: "1", Name: "BARCELONA - GIRONA - FIGUERES"},
+			{Code: "3", Name: "PALAFRUGELL - GIRONA"},
+			{Code: "5", Name: "PALAMÓS - PLATJA D'ARO - GIRONA"},
+		},
+	})
+	rtCatalog.Store(movLleidaAgencyID, &rtCatalogOp{
+		AgencyID: movLleidaAgencyID, Mode: "bus",
+		Lines: []rtRoute{
+			{Code: "1", Name: "INTERIOR"},
+			{Code: "3", Name: "EXTERIOR - HOSPITALS"},
+			{Code: "5", Name: "DOCTORA CASTELLS - ARNAU DE VILANOVA"},
+		},
+	})
+	rtCatalog.Store(movSarbusAgencyID, &rtCatalogOp{
+		AgencyID: movSarbusAgencyID, Mode: "bus",
+		Lines: []rtRoute{{Code: "L5", Name: "SANT CUGAT: LES PLANES"}},
+	})
+	rtCatalog.Store(movCostaAgencyID, &rtCatalogOp{
+		AgencyID: movCostaAgencyID, Mode: "bus",
+		Lines: []rtRoute{{Code: "L5", Name: "URBÀ DE PALAFOLLS"}},
+	})
+	rtCatalog.Store(movTccAgencyID, &rtCatalogOp{
+		AgencyID: movTccAgencyID, Mode: "bus",
+		Lines: []rtRoute{{Code: "SL1", Name: "SITGES - VILANOVA"}},
+	})
+	rtCatalog.Store(movVallesAgencyID, &rtCatalogOp{
+		AgencyID: movVallesAgencyID, Mode: "bus",
+		Lines: []rtRoute{{Code: "CV1", Name: "CERDANYOLA: CAP CANALETES - CAN COLL"}},
+	})
+
+	now := time.Date(2026, 11, 25, 15, 0, 0, 0, madrid)
+	body := []byte(`[
+		{"nid":"s1","TITLE_INCIDENCIA":"Tall Girona L1","RESUMEN_INCIDENCIA":"Obres","CODE_LINEA":"1","TITLE_LINEA":"Barcelona - Girona - Figueres"},
+		{"nid":"s3","TITLE_INCIDENCIA":"Tall Palafrugell L3","RESUMEN_INCIDENCIA":"Obres","CODE_LINEA":"3","TITLE_LINEA":"Palafrugell - Girona"},
+		{"nid":"s5","TITLE_INCIDENCIA":"Tall Palamós L5","RESUMEN_INCIDENCIA":"Obres","CODE_LINEA":"5","TITLE_LINEA":"Palamós - Platja d'Aro - Girona"},
+		{"nid":"sbL5","TITLE_INCIDENCIA":"Desviament Les Planes","RESUMEN_INCIDENCIA":"Parada anul·lada","CODE_LINEA":"L5","TITLE_LINEA":"L5 Sant Cugat: Les Planes"},
+		{"nid":"ll3","TITLE_INCIDENCIA":"Tall Hospitals Lleida","RESUMEN_INCIDENCIA":"Obres","CODE_LINEA":"3","TITLE_LINEA":"Exterior - Hospitals"},
+		{"nid":"amb3","TITLE_INCIDENCIA":"Avís genèric línia 3","RESUMEN_INCIDENCIA":"Sense títol de línia","CODE_LINEA":"3","TITLE_LINEA":""},
+		{"nid":"ambL5","TITLE_INCIDENCIA":"Avís genèric L5","RESUMEN_INCIDENCIA":"Sense coincidència","CODE_LINEA":"L5","TITLE_LINEA":"Servei especial"},
+		{"nid":"tcc1","TITLE_INCIDENCIA":"Tall Sitges","RESUMEN_INCIDENCIA":"Festa","CODE_LINEA":"SL1","TITLE_LINEA":"Sitges - Vilanova"},
+		{"nid":"cv1","TITLE_INCIDENCIA":"Tall Cerdanyola","RESUMEN_INCIDENCIA":"Obres","CODE_LINEA":"CV1","TITLE_LINEA":"Cerdanyola: CAP Canaletes - Can Coll"}
+	]`)
+	alerts, err := parseMovAlerts(body, now)
+	if err != nil {
+		t.Fatalf("parseMovAlerts: %v", err)
+	}
+	byID := map[string]railAlert{}
+	for _, a := range alerts {
+		byID[a.ID] = a
+	}
+	wantAg := map[string]string{
+		"moventis:s1":    movSarfaAgencyID,
+		"moventis:s3":    movSarfaAgencyID,
+		"moventis:s5":    movSarfaAgencyID,
+		"moventis:sbL5":  movSarbusAgencyID,
+		"moventis:ll3":   movLleidaAgencyID,
+		"moventis:amb3":  movAgencyID,
+		"moventis:ambL5": movAgencyID,
+		"moventis:tcc1":  movTccAgencyID,
+		"moventis:cv1":   movVallesAgencyID,
+	}
+	for id, want := range wantAg {
+		a, ok := byID[id]
+		if !ok {
+			t.Fatalf("missing parsed alert %s", id)
+		}
+		if a.AgencyID != want {
+			t.Errorf("%s AgencyID = %q, want %q", id, a.AgencyID, want)
+		}
+	}
+	if !byID["moventis:amb3"].Ambiguous || !byID["moventis:ambL5"].Ambiguous {
+		t.Errorf("expected unresolved colliding alerts to be marked Ambiguous")
+	}
+
+	movAlertsLive.Store(newAlertSnapshot(alerts, now, 0, movAlertsMaxAge))
+
+	// Sarfa alerts on 1, 3, 5 must never match moventis_lleida.
+	if got := moventisAlertsFor(movLleidaAgencyID, "1", now); len(got) != 0 {
+		t.Fatalf("moventis_lleida:1 leaked alerts: %+v", got)
+	}
+	if got := moventisAlertsFor(movLleidaAgencyID, "5", now); len(got) != 0 {
+		t.Fatalf("moventis_lleida:5 leaked alerts: %+v", got)
+	}
+	// moventis_lleida:3 must match ONLY ll3 (never Sarfa s3 or ambiguous amb3) and preserve agencyId.
+	ll3Got := moventisAlertsFor(movLleidaAgencyID, "3", now)
+	if len(ll3Got) != 1 || ll3Got[0].(*Obj).Str("id") != "moventis:ll3" || ll3Got[0].(*Obj).Str("agencyId") != movLleidaAgencyID {
+		t.Fatalf("moventis_lleida:3 = %+v, want only moventis:ll3 with agencyId=%s", ll3Got, movLleidaAgencyID)
+	}
+
+	// Sarbus L5 must NOT match moventis_costa:L5; unresolved ambL5 must NOT match either.
+	if got := moventisAlertsFor(movCostaAgencyID, "L5", now); len(got) != 0 {
+		t.Fatalf("moventis_costa:L5 leaked alerts: %+v", got)
+	}
+	sbGot := moventisAlertsFor(movSarbusAgencyID, "L5", now)
+	if len(sbGot) != 1 || sbGot[0].(*Obj).Str("id") != "moventis:sbL5" || sbGot[0].(*Obj).Str("agencyId") != movSarbusAgencyID {
+		t.Fatalf("moventis_sarbus:L5 = %+v, want only moventis:sbL5 with agencyId=%s", sbGot, movSarbusAgencyID)
+	}
+
+	// Unresolved colliding-code alerts must not attach to parent moventis line queries either,
+	// but must stay visible in network-wide unfiltered queries under parent "moventis".
+	if got := moventisAlertsFor(movAgencyID, "3", now); len(got) != 0 {
+		t.Fatalf("moventis:3 should omit ambiguous colliding alert, got %+v", got)
+	}
+	all := moventisAlertsFor("", "", now)
+	allByID := map[string]*Obj{}
+	for _, raw := range all {
+		o := raw.(*Obj)
+		allByID[o.Str("id")] = o
+	}
+	if allByID["moventis:amb3"] == nil || allByID["moventis:amb3"].Str("agencyId") != movAgencyID {
+		t.Fatalf("network-wide query missing ambiguous amb3 under moventis: %+v", allByID["moventis:amb3"])
+	}
+	if allByID["moventis:s3"] == nil || allByID["moventis:s3"].Str("agencyId") != movSarfaAgencyID {
+		t.Fatalf("network-wide query rewrote s3 agencyId: %+v", allByID["moventis:s3"])
+	}
+}
+
+func TestMoventisAlertsSnapshotExpiryAndFetchedAt(t *testing.T) {
+	prevAlerts := movAlertsLive.Load()
+	t.Cleanup(func() { movAlertsLive.Store(prevAlerts) })
+
+	fetchedAt := time.Date(2026, 11, 25, 14, 0, 0, 0, time.UTC)
+	openEnded := []railAlert{
+		{ID: "moventis:open1", AgencyID: movAgencyID, Header: "Sense data fi", Lines: []string{"C-10"}},
+		{ID: "moventis:open2", AgencyID: movAgencyID, Header: "End zero", Lines: []string{"C-10"}, Periods: []TimeRange{{Start: uint64(fetchedAt.Unix() - 60), End: 0}}},
+	}
+	movAlertsLive.Store(newAlertSnapshot(openEnded, fetchedAt, 0, movAlertsMaxAge))
+
+	// Within max-age window: both open-ended alerts returned with fetchedAt.
+	freshNow := fetchedAt.Add(movAlertsMaxAge)
+	got := moventisAlertsFor(movAgencyID, "C-10", freshNow)
+	if len(got) != 2 {
+		t.Fatalf("expected 2 alerts at exact max-age boundary, got %d", len(got))
+	}
+	if got[0].(*Obj).Str("fetchedAt") != "2026-11-25T14:00:00Z" {
+		t.Errorf("fetchedAt = %q, want 2026-11-25T14:00:00Z", got[0].(*Obj).Str("fetchedAt"))
+	}
+
+	// Past max-age window: open-ended alerts expire automatically.
+	staleNow := fetchedAt.Add(movAlertsMaxAge + time.Second)
+	if stale := moventisAlertsFor(movAgencyID, "C-10", staleNow); len(stale) != 0 {
+		t.Fatalf("expected 0 alerts after max-age exceeded, got %d", len(stale))
+	}
 }

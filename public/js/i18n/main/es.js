@@ -79,6 +79,7 @@
     'railAlert.stations': "Estaciones: {names}",
     'railAlert.showAll': "Ver los {n} avisos",
     'railAlert.more': "Más información",
+    'railAlert.updated': "Actualizado {time}",
     'landing.stopsOne': "{n} parada",
     'landing.stopsMany': "{n} paradas",
     'landing.noResults': "No se ha encontrado ninguna línea ni parada",

@@ -181,12 +181,12 @@ func TestPollAlerts(t *testing.T) {
 		tt: tt,
 	}
 
-	// Valid fetch populates p.alerts.
+	// Valid fetch populates p.alerts with alertSnapshot.
 	if err := p.pollAlerts(ctx); err != nil {
 		t.Fatalf("valid pollAlerts failed: %v", err)
 	}
 	got := p.alerts.Load()
-	if got == nil || len(*got) != 1 || (*got)[0].ID != "al1" || (*got)[0].Header != "Servei modificat" || len((*got)[0].Lines) != 1 || (*got)[0].Lines[0] != "L6" {
+	if got == nil || len(got.Alerts) != 1 || got.Alerts[0].ID != "al1" || got.Alerts[0].Header != "Servei modificat" || len(got.Alerts[0].Lines) != 1 || got.Alerts[0].Lines[0] != "L6" || got.FetchedAt.IsZero() || got.FeedTimestamp != 1_800_000_000 {
 		t.Fatalf("unexpected alerts after valid poll: %+v", got)
 	}
 
@@ -196,7 +196,7 @@ func TestPollAlerts(t *testing.T) {
 		t.Fatal("expected error on HTTP 500")
 	}
 	afterErr := p.alerts.Load()
-	if afterErr == nil || len(*afterErr) != 1 || (*afterErr)[0].ID != "al1" {
+	if afterErr == nil || len(afterErr.Alerts) != 1 || afterErr.Alerts[0].ID != "al1" {
 		t.Fatalf("HTTP error did not preserve prior alerts: %+v", afterErr)
 	}
 
@@ -206,7 +206,7 @@ func TestPollAlerts(t *testing.T) {
 		t.Fatal("expected error on malformed protobuf")
 	}
 	afterMalformed := p.alerts.Load()
-	if afterMalformed == nil || len(*afterMalformed) != 1 || (*afterMalformed)[0].ID != "al1" {
+	if afterMalformed == nil || len(afterMalformed.Alerts) != 1 || afterMalformed.Alerts[0].ID != "al1" {
 		t.Fatalf("decode error did not preserve prior alerts: %+v", afterMalformed)
 	}
 }
@@ -251,7 +251,7 @@ func TestRailAlertsJSONFilteringAndMerges(t *testing.T) {
 		},
 	}
 	pFGC := &rtPoller{src: rtSource{AgencyID: "fgc"}}
-	pFGC.alerts.Store(&fgcAlerts)
+	pFGC.alerts.Store(newAlertSnapshot(fgcAlerts, now, 0, gtfsRTAlertMaxAge))
 
 	renfeAlerts := []railAlert{
 		{
@@ -262,9 +262,9 @@ func TestRailAlertsJSONFilteringAndMerges(t *testing.T) {
 		},
 	}
 	pRenfe := &rtPoller{src: rtSource{AgencyID: "renfe_rodalies"}}
-	pRenfe.alerts.Store(&renfeAlerts)
+	pRenfe.alerts.Store(newAlertSnapshot(renfeAlerts, now, 0, gtfsRTAlertMaxAge))
 
-	// Poller with nil alerts exercises the lp == nil branch.
+	// Poller with nil alerts exercises the snap == nil branch.
 	pEmpty := &rtPoller{src: rtSource{AgencyID: ambAgencyID}}
 
 	pollers := []*rtPoller{pFGC, pRenfe, pEmpty}
@@ -279,15 +279,16 @@ func TestRailAlertsJSONFilteringAndMerges(t *testing.T) {
 			Periods:  []TimeRange{{Start: uint64(now.Unix() - 30), End: uint64(now.Unix() + 300)}},
 		},
 	}
-	movAlertsLive.Store(&movAlerts)
+	movAlertsLive.Store(newAlertSnapshot(movAlerts, now, 0, movAlertsMaxAge))
 
 	sagPoller := &sagalesPoller{
 		lineIDs: []int{42},
 		byCode:  map[string][]int{"E11.1": {42}},
 		lines: map[int]*sagalesLineMeta{
 			42: {
-				RouteID: 42,
-				Code:    "e11.1",
+				RouteID:         42,
+				Code:            "e11.1",
+				AlertsFetchedAt: now,
 				Dirs: [2]*sagalesDirMeta{
 					{
 						DirID: 0,
@@ -375,12 +376,12 @@ func TestHRailAlerts(t *testing.T) {
 		sagalesLive.Store(prevSag)
 	})
 
-	// Alerts with empty Periods are always active regardless of wall clock.
+	// Alerts with empty Periods are active within the snapshot freshness window.
 	fgcAlerts := []railAlert{
 		{ID: "h1", AgencyID: "fgc", Header: "Tall L6", Lines: []string{"L6"}},
 	}
 	pFGC := &rtPoller{src: rtSource{AgencyID: "fgc"}}
-	pFGC.alerts.Store(&fgcAlerts)
+	pFGC.alerts.Store(newAlertSnapshot(fgcAlerts, time.Now(), 0, gtfsRTAlertMaxAge))
 	pollers := []*rtPoller{pFGC}
 	rtLivePollers.Store(&pollers)
 	movAlertsLive.Store(nil)
@@ -613,7 +614,7 @@ func TestDisruptionAlerts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := &rtPoller{src: rtSource{AgencyID: tc.agencyID}}
 			alertsCopy := append([]railAlert(nil), tc.alerts...)
-			p.alerts.Store(&alertsCopy)
+			p.alerts.Store(newAlertSnapshot(alertsCopy, now, 0, gtfsRTAlertMaxAge))
 			pollers := []*rtPoller{p}
 			rtLivePollers.Store(&pollers)
 			movAlertsLive.Store(nil)
@@ -701,7 +702,7 @@ func TestBuildRailAlertsAndHandlerDeterminism(t *testing.T) {
 		}
 
 		p := &rtPoller{src: rtSource{AgencyID: "fgc"}}
-		p.alerts.Store(&alerts)
+		p.alerts.Store(newAlertSnapshot(alerts, time.Now().Truncate(time.Hour), 0, 2*time.Hour))
 		pollers := []*rtPoller{p}
 		rtLivePollers.Store(&pollers)
 
@@ -718,5 +719,59 @@ func TestBuildRailAlertsAndHandlerDeterminism(t *testing.T) {
 		} else if got != baseline {
 			t.Fatalf("hRailAlerts drifted on iter %d:\ngot:  %s\nwant: %s", iter, got, baseline)
 		}
+	}
+}
+
+func TestRailAlertsSnapshotExpiryAndFetchedAt(t *testing.T) {
+	prevPollers := rtLivePollers.Load()
+	prevMov := movAlertsLive.Load()
+	prevSag := sagalesLive.Load()
+	t.Cleanup(func() {
+		rtLivePollers.Store(prevPollers)
+		movAlertsLive.Store(prevMov)
+		sagalesLive.Store(prevSag)
+	})
+	movAlertsLive.Store(nil)
+	sagalesLive.Store(nil)
+
+	fetchedAt := time.Date(2026, 11, 25, 10, 15, 0, 0, time.UTC)
+	alerts := []railAlert{
+		{ID: "open-empty", AgencyID: "fgc", Header: "Sense període", Lines: []string{"L6"}},
+		{ID: "open-end0", AgencyID: "fgc", Header: "Fi oberta", Lines: []string{"L6"}, Periods: []TimeRange{{Start: uint64(fetchedAt.Unix() - 60), End: 0}}},
+	}
+	p := &rtPoller{src: rtSource{AgencyID: "fgc"}}
+	p.alerts.Store(newAlertSnapshot(alerts, fetchedAt, uint64(fetchedAt.Unix()), gtfsRTAlertMaxAge))
+	pollers := []*rtPoller{p}
+	rtLivePollers.Store(&pollers)
+
+	// Fresh snapshot emits alerts with fetchedAt in railAlertsJSON and disruptionAlerts.
+	freshNow := fetchedAt.Add(gtfsRTAlertMaxAge)
+	got := railAlertsJSON("fgc", "L6", nil, freshNow)
+	if len(got) != 2 {
+		t.Fatalf("expected 2 alerts within max-age, got %d", len(got))
+	}
+	wantISO := "2026-11-25T10:15:00Z"
+	for _, raw := range got {
+		if raw.(*Obj).Str("fetchedAt") != wantISO {
+			t.Errorf("railAlertsJSON fetchedAt = %q, want %q", raw.(*Obj).Str("fetchedAt"), wantISO)
+		}
+	}
+	cards := disruptionAlerts(freshNow)
+	if len(cards) != 2 {
+		t.Fatalf("expected 2 disruption cards within max-age, got %d", len(cards))
+	}
+	for _, raw := range cards {
+		if raw.(*Obj).Str("fetchedAt") != wantISO {
+			t.Errorf("disruptionAlerts fetchedAt = %q, want %q", raw.(*Obj).Str("fetchedAt"), wantISO)
+		}
+	}
+
+	// Once now.Sub(fetchedAt) exceeds gtfsRTAlertMaxAge, open-ended alerts expire.
+	staleNow := fetchedAt.Add(gtfsRTAlertMaxAge + time.Second)
+	if stale := railAlertsJSON("fgc", "L6", nil, staleNow); len(stale) != 0 {
+		t.Fatalf("expected 0 rail alerts after max-age exceeded, got %d", len(stale))
+	}
+	if staleCards := disruptionAlerts(staleNow); len(staleCards) != 0 {
+		t.Fatalf("expected 0 disruption cards after max-age exceeded, got %d", len(staleCards))
 	}
 }

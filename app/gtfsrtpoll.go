@@ -118,7 +118,7 @@ type rtSource struct {
 type rtPoller struct {
 	src                                      rtSource
 	snap                                     atomic.Pointer[rtSnapshot]
-	alerts                                   atomic.Pointer[[]railAlert]        // latest service alerts (railalerts.go)
+	alerts                                   atomic.Pointer[alertSnapshot]      // latest service alerts (railalerts.go)
 	geotren                                  atomic.Pointer[map[string]fgcUnit] // FGC units by vehicle id (fgcgeotren.go)
 	renfeMap                                 atomic.Pointer[renfeMapSnapshot]   // Renfe visor platforms/units/accessibility (renfemap.go)
 	mu                                       sync.Mutex                         // guards trips between the two loops

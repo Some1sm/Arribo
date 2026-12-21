@@ -102,7 +102,7 @@ func TestMoventisAdaptadaAndFeaturedAlerts(t *testing.T) {
 	if parsed[0].Featured || !parsed[1].Featured {
 		t.Fatalf("expected featured flag on nid 2: %+v", parsed)
 	}
-	prevAlerts := movAlertsLive.Swap(&parsed)
+	prevAlerts := movAlertsLive.Swap(newAlertSnapshot(parsed, time.Now(), 0, movAlertsMaxAge))
 	defer movAlertsLive.Store(prevAlerts)
 	out := moventisAlertsFor(movAgencyID, "C-10", time.Now())
 	if len(out) != 2 || out[0].(*Obj).Get("id") != "moventis:2" {

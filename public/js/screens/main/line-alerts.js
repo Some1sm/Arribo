@@ -2,68 +2,73 @@
 (() => {
   'use strict';
   const PREPARED_DISRUPTION = Symbol('preparedDisruption'), PREPARED_DISRUPTION_LIST = Symbol('preparedDisruptionList');
+  const U = () => window.TransitUtils, $ = (id) => document.getElementById(id);
   let htmlDecoderEl = null;
   Object.assign(TransitApp.prototype, {
   platformChip(d) {
     if (!d || !d.platform) return '';
-    let cls = 'dep-platform';
-    let label = window.TransitUtils.t('dep.platform', { n: d.platform });
-    let title = window.TransitUtils.t('dep.platformTimetable');
+    let cls = 'dep-platform', label = U().t('dep.platform', { n: d.platform }), title = U().t('dep.platformTimetable');
     if (d.platformChanged) {
       cls += ' is-changed';
-      label = window.TransitUtils.t('dep.platformMoved', { n: d.platform });
-      title = window.TransitUtils.t('dep.platformChanged', { from: d.scheduledPlatform });
+      label = U().t('dep.platformMoved', { n: d.platform });
+      title = U().t('dep.platformChanged', { from: d.scheduledPlatform });
     } else if (d.platformSource === 'usual') {
       cls += ' is-usual';
-      label = window.TransitUtils.t('dep.platformUsual', { n: d.platform });
-      title = window.TransitUtils.t('dep.platformUsualHint');
+      label = U().t('dep.platformUsual', { n: d.platform });
+      title = U().t('dep.platformUsualHint');
     } else if (d.platformSource === 'live') {
-      title = window.TransitUtils.t('dep.platformLive');
+      title = U().t('dep.platformLive');
     }
     return `<span class="${cls}" title="${this.esc(title)}">${this.esc(label)}</span>`;
   },
 
   accessibleChip(d) {
     if (!d || d.accessible !== true) return '';
-    return `<span class="dep-accessible" title="${this.esc(window.TransitUtils.t('dep.accessibleTitle'))}" aria-label="${this.esc(window.TransitUtils.t('dep.accessibleTitle'))}">♿ ${this.esc(window.TransitUtils.t('dep.accessible'))}</span>`;
+    const ttl = this.esc(U().t('dep.accessibleTitle'));
+    return `<span class="dep-accessible" title="${ttl}" aria-label="${ttl}">♿ ${this.esc(U().t('dep.accessible'))}</span>`;
   },
 
   turnaroundDelayChip(d) {
     const late = Number(d?.turnaroundDelayMins);
     if (!Number.isFinite(late) || late < 2) return '';
-    return `<span class="dep-turnaround-late" title="${this.esc(window.TransitUtils.t('dep.turnaroundLateTitle', { n: late }))}">${this.esc(window.TransitUtils.t('dep.turnaroundLate', { n: late }))}</span>`;
+    return `<span class="dep-turnaround-late" title="${this.esc(U().t('dep.turnaroundLateTitle', { n: late }))}">${this.esc(U().t('dep.turnaroundLate', { n: late }))}</span>`;
   },
 
   stopRestrictionChip(s) {
     if (!s || (!s.boardOnly && !s.alightOnly)) return '';
-    const key = s.alightOnly ? 'stop.alightOnly' : 'stop.boardOnly';
-    const cls = s.alightOnly ? 'is-alight-only' : 'is-board-only';
-    return `<span class="stop-restriction-badge ${cls}">${this.esc(window.TransitUtils.t(key))}</span>`;
+    return `<span class="stop-restriction-badge ${s.alightOnly ? 'is-alight-only' : 'is-board-only'}">${this.esc(U().t(s.alightOnly ? 'stop.alightOnly' : 'stop.boardOnly'))}</span>`;
   },
 
-  esc(value) {
-    return window.TransitUtils.esc(value);
+  esc(value) { return U().esc(value); },
+  safeUrl(value) { return U().safeUrl(value); },
+  formatAlertFetchedAt(fetchedAt, tFn) {
+    if (!fetchedAt) return '';
+    const d = new Date(fetchedAt);
+    if (Number.isNaN(d.getTime())) return '';
+    let hhmm = '';
+    try { hhmm = new Intl.DateTimeFormat('ca-ES', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Europe/Madrid' }).format(d); } catch { hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }
+    const tr = typeof tFn === 'function' ? tFn : U()?.t;
+    const lbl = typeof tr === 'function' ? tr('railAlert.updated', { time: hhmm }) : '';
+    return lbl && lbl !== 'railAlert.updated' ? lbl : hhmm;
   },
-
+  _alertOperatorLabel(a) {
+    const exp = String(a?.agencyName || a?.agency || '').trim();
+    if (exp) return exp;
+    const id = String(a?.agencyId || '').trim();
+    if (!id) return this.activeLineData?.agency || '';
+    const op = Array.isArray(this.availableOperators) ? this.availableOperators.find(o => o && o.id === id) : null;
+    return op?.name || op?.shortName || id.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+  },
   timeStringToSeconds(value) {
-    if (typeof window !== 'undefined' && window.TransitUtils && typeof window.TransitUtils.timeStringToSeconds === 'function') {
-      return window.TransitUtils.timeStringToSeconds(value);
-    }
+    if (typeof window !== 'undefined' && U()?.timeStringToSeconds) return U().timeStringToSeconds(value);
     if (!value || typeof value !== 'string' || !value.includes(':')) return 0;
     const [h, m] = value.split(':').map(Number);
     return (isNaN(h) || isNaN(m)) ? 0 : (h * 3600 + m * 60);
   },
-
   formatTimeHHMM(value) {
-    if (typeof window !== 'undefined' && window.TransitUtils && typeof window.TransitUtils.formatTimeHHMM === 'function') {
-      return window.TransitUtils.formatTimeHHMM(value);
-    }
+    if (typeof window !== 'undefined' && U()?.formatTimeHHMM) return U().formatTimeHHMM(value);
     if (!value || typeof value !== 'string') return value || '--:--';
     return value.replace(/^(\d{1,2}:\d{2}):\d{2}$/, '$1');
-  },
-
-  safeUrl(value) {
-    return window.TransitUtils.safeUrl(value);
   },
 
   decodeHtml(str) {
@@ -78,14 +83,12 @@
   },
 
   renderDisruptionsBanner(lData) {
-    const banner = document.getElementById('route-disruption-banner');
-    const titleEl = document.getElementById('disruption-banner-title');
-    const descEl = document.getElementById('disruption-banner-desc');
+    const banner = $('route-disruption-banner'), titleEl = $('disruption-banner-title'), descEl = $('disruption-banner-desc');
 
     // A train line shows its operator's GTFS-RT service alerts (railAlerts
     // from /api/line/<agency>:<code>), in the operator's own words.
-    if (window.TransitUtils?.isRailLineId?.(this.activeLineId)) {
-      this.renderRailAlertsBanner(lData, { banner, titleEl, descEl, t: window.TransitUtils.t });
+    if (U()?.isRailLineId?.(this.activeLineId)) {
+      this.renderRailAlertsBanner(lData, { banner, titleEl, descEl, t: U().t });
       return;
     }
 
@@ -105,37 +108,25 @@
       const sig = `${lId}|${disruptions.length}|${d.title || ''}`;
       if (this.bindDisruptionBannerDismiss?.(banner, sig)) return;
       const wasVisible = banner.style.display === 'flex';
-      titleEl.textContent = window.TransitUtils.t('banner.alert', { title: this.decodeHtml(d.title) });
-      descEl.textContent = this.decodeHtml(d.description || d.affectedStops || window.TransitUtils.t('banner.defaultDesc'));
+      titleEl.textContent = U().t('banner.alert', { title: this.decodeHtml(d.title) });
+      descEl.textContent = this.decodeHtml(d.description || d.affectedStops || U().t('banner.defaultDesc'));
 
-      const btn = document.getElementById('btn-view-disruption-details');
-      if (btn) {
-        btn.textContent = window.TransitUtils.t('banner.details');
-        btn.onclick = (e) => {
-          e.preventDefault();
-          this.openDisruptionsModal();
-        };
-      }
+      const btn = $('btn-view-disruption-details');
+      if (btn) { btn.textContent = U().t('banner.details'); btn.onclick = (e) => { e.preventDefault(); this.openDisruptionsModal(); }; }
       banner.classList?.remove?.('u-hidden');
       banner.style.display = 'flex';
       this.syncLineBannerOffset?.();
       const announcement = [titleEl.textContent, descEl.textContent].filter(Boolean).join('. ');
-      if (!wasVisible || this._lastDisruptionAnnouncement !== announcement) {
-        this._lastDisruptionAnnouncement = announcement;
-        window.TransitUtils?.announceStatus?.(announcement, 'assertive');
-      }
+      if (!wasVisible || this._lastDisruptionAnnouncement !== announcement) { this._lastDisruptionAnnouncement = announcement; U()?.announceStatus?.(announcement, 'assertive'); }
     } else {
-      banner.classList?.add?.('u-hidden');
-      banner.style.display = 'none';
-      this._lastDisruptionAnnouncement = null;
-      this.syncLineBannerOffset?.();
+      banner.classList?.add?.('u-hidden'); banner.style.display = 'none'; this._lastDisruptionAnnouncement = null; this.syncLineBannerOffset?.();
     }
   },
 
   renderRailAlertsBanner(lData, { banner, titleEl, descEl, t }) {
     const alerts = Array.isArray(lData?.railAlerts) ? lData.railAlerts : [];
     if (!banner || !titleEl || !descEl) return;
-    let drawer = document.getElementById('rail-alerts-drawer');
+    let drawer = $('rail-alerts-drawer');
     if (alerts.length === 0) {
       banner.classList?.add?.('u-hidden');
       banner.style.display = 'none';
@@ -165,9 +156,11 @@
     };
     // The link comes from the operator's feed: web links only.
     const safeUrl = (u) => /^https?:\/\//i.test(String(u || ''));
+    const freshOf = (a) => this.formatAlertFetchedAt(a?.fetchedAt, t);
+    const opOf = (a) => (a && (a.agencyName || a.agency || a.agencyId) ? this._alertOperatorLabel(a) : '');
     const first = alerts[0];
     titleEl.textContent = t('banner.alert', { title: titleOf(first) }) + langTag(first);
-    descEl.textContent = [extraDescOf(first), stopsOf(first)].filter(Boolean).join(' · ');
+    descEl.textContent = [extraDescOf(first), stopsOf(first), freshOf(first)].filter(Boolean).join(' · ');
 
     const contentEl = banner.querySelector('.disruption-banner-content');
     const wasOpen = Boolean(drawer && drawer.classList.contains('is-open'));
@@ -181,9 +174,8 @@
     const list = drawer?.querySelector('#rail-alerts-list');
     if (list) {
       list.innerHTML = alerts.map(a => {
-        const extra = extraDescOf(a);
-        const stops = stopsOf(a);
-        return `<li><strong>${this.esc(titleOf(a))}${this.esc(langTag(a))}</strong>${extra ? `<p>${this.esc(extra)}</p>` : ''}${stops ? `<p class="rail-alerts-stops">${this.esc(stops)}</p>` : ''}${safeUrl(a.url) ? `<a class="rail-alerts-link" href="${this.esc(a.url)}" target="_blank" rel="noopener noreferrer">${this.esc(t('railAlert.more'))}<span aria-hidden="true">↗</span></a>` : ''}</li>`;
+        const extra = extraDescOf(a), stops = stopsOf(a), meta = [opOf(a), freshOf(a)].filter(Boolean).join(' · ');
+        return `<li><strong>${this.esc(titleOf(a))}${this.esc(langTag(a))}</strong>${extra ? `<p>${this.esc(extra)}</p>` : ''}${stops ? `<p class="rail-alerts-stops">${this.esc(stops)}</p>` : ''}${meta ? `<p class="rail-alerts-meta">${this.esc(meta)}</p>` : ''}${safeUrl(a.url) ? `<a class="rail-alerts-link" href="${this.esc(a.url)}" target="_blank" rel="noopener noreferrer">${this.esc(t('railAlert.more'))}<span aria-hidden="true">↗</span></a>` : ''}</li>`;
       }).join('');
     }
     if (drawer) {
@@ -192,7 +184,7 @@
     }
     banner.classList.toggle('is-expanded', wasOpen);
 
-    const btn = document.getElementById('btn-view-disruption-details');
+    const btn = $('btn-view-disruption-details');
     if (btn) {
       btn.hidden = false;
       const btnLabel = alerts.length > 1 ? t('railAlert.showAll', { n: alerts.length }) : t('banner.details');
@@ -201,7 +193,7 @@
       btn.setAttribute('aria-controls', 'rail-alerts-drawer');
       btn.onclick = (e) => {
         e.preventDefault();
-        const curDrawer = document.getElementById('rail-alerts-drawer');
+        const curDrawer = $('rail-alerts-drawer');
         if (!curDrawer) return;
         const nextOpen = !curDrawer.classList.contains('is-open');
         curDrawer.classList.toggle('is-open', nextOpen);
@@ -216,24 +208,24 @@
     const announcement = [titleEl.textContent, descEl.textContent].filter(Boolean).join('. ');
     if (!wasVisible || this._lastDisruptionAnnouncement !== announcement) {
       this._lastDisruptionAnnouncement = announcement;
-      window.TransitUtils?.announceStatus?.(announcement, 'assertive');
+      U()?.announceStatus?.(announcement, 'assertive');
     }
   },
 
   renderUpstreamOutageBanner(isOutage) {
-    const banner = document.getElementById('upstream-outage-banner');
+    const banner = $('upstream-outage-banner');
     if (!banner) return;
     // The banner is about Mataró's bus feed; a rail line's data is its own.
-    const onRail = window.TransitUtils?.isRailLineId?.(this.activeLineId);
+    const onRail = U()?.isRailLineId?.(this.activeLineId);
     const wasVisible = banner.style.display === 'flex';
     const shouldShow = Boolean(isOutage && !onRail);
     banner.classList?.toggle?.('u-hidden', !shouldShow);
     banner.style.display = shouldShow ? 'flex' : 'none';
     this.syncLineBannerOffset?.();
     if (shouldShow && !wasVisible) {
-      const title = document.getElementById('upstream-outage-banner-title')?.textContent?.trim() || window.TransitUtils.t('line.outageTitle');
-      const desc = document.getElementById('upstream-outage-banner-desc')?.textContent?.trim() || window.TransitUtils.t('line.outageDesc');
-      window.TransitUtils?.announceStatus?.([title, desc].filter(Boolean).join('. '), 'assertive');
+      const title = $('upstream-outage-banner-title')?.textContent?.trim() || U().t('line.outageTitle');
+      const desc = $('upstream-outage-banner-desc')?.textContent?.trim() || U().t('line.outageDesc');
+      U()?.announceStatus?.([title, desc].filter(Boolean).join('. '), 'assertive');
     }
   },
 
@@ -258,12 +250,12 @@
       }
       return i18n.t(k, v);
     };
-    const rail = window.TransitUtils?.isRailLineId?.(this.activeLineId);
-    const title = document.getElementById('departures-card-title');
-    const telemetry = document.getElementById('telemetry-card');
+    const rail = U()?.isRailLineId?.(this.activeLineId);
+    const title = $('departures-card-title');
+    const telemetry = $('telemetry-card');
     if (telemetry) telemetry.hidden = Boolean(rail);
     if (title) title.textContent = rail ? t('rail.trainsNow') : t('dep.nextTitle');
-    const corridorSub = document.getElementById('corridor-subtitle-text');
+    const corridorSub = $('corridor-subtitle-text');
     if (corridorSub) {
       corridorSub.textContent = rail
         ? t('timeline.subtitleRail', { approx: lData?.geometryEstimated ? t('timeline.approxTrace') : '' })
@@ -278,35 +270,35 @@
     const trains = (Array.isArray(lData?.activeBuses) ? lData.activeBuses : []).filter(b => b && !b.isGhostVehicle);
     const n = trains.length;
     const staleN = Number(lData?.railData?.staleTrains) || 0;
-    const etaBigEl = document.getElementById('eta-big-display');
-    const etaClockEl = document.getElementById('eta-clock-display');
-    const etaPillEl = document.getElementById('eta-status-pill');
-    const etaStatusText = document.getElementById('eta-status-text');
-    const destEl = document.getElementById('next-bus-dest');
-    const badge = document.getElementById('dep-count-badge');
-    const container = document.getElementById('departures-list-container');
+    const etaBigEl = $('eta-big-display');
+    const etaClockEl = $('eta-clock-display');
+    const etaPillEl = $('eta-status-pill');
+    const etaStatusText = $('eta-status-text');
+    const destEl = $('next-bus-dest');
+    const badge = $('dep-count-badge');
+    const container = $('departures-list-container');
 
     // The trains on the line now, kept under the station's departures.
     const chipFor = (b) => {
       const cls = b.delayStatus === 'delayed' ? (Number(b.delayMins) > 15 ? 'chip-severe' : 'chip-late')
         : (b.delayStatus === 'on_time' ? 'chip-on-time' : (b.delayStatus === 'early' ? 'chip-on-time' : 'chip-neutral chip-plain'));
-      return `<span class="chip ${cls}">${window.TransitUtils.esc(b.delayBadgeText || t('rail.noDelay'))}</span>`;
+      return `<span class="chip ${cls}">${this.esc(b.delayBadgeText || t('rail.noDelay'))}</span>`;
     };
     const ageText = (s) => (Number.isFinite(Number(s)) ? (Number(s) < 60 ? t('rail.ageSec', { n: Math.round(s) }) : t('rail.ageMin', { n: Math.round(s / 60) })) : t('rail.ageUnknown'));
     const ta = lData?.turnaround || null;
     const turnaroundHtml = (n === 0 && ta)
-      ? `<div class="rail-turnaround-hint" role="status"><div class="rail-train-main"><strong>↩ ${window.TransitUtils.esc(t('rail.turnaroundTitle'))}</strong><span class="rail-train-sub">${window.TransitUtils.esc(t('rail.turnaroundSub', { dest: ta.fromDestination || '--', terminus: ta.terminusName || '--', mins: ta.etaMinutes ?? 0, time: ta.etaTime || '--' }))}</span></div><span class="chip chip-neutral chip-plain">${window.TransitUtils.esc(t('rail.turnaroundChip', { mins: ta.etaMinutes ?? 0 }))}</span></div>`
+      ? `<div class="rail-turnaround-hint" role="status"><div class="rail-train-main"><strong>↩ ${this.esc(t('rail.turnaroundTitle'))}</strong><span class="rail-train-sub">${this.esc(t('rail.turnaroundSub', { dest: ta.fromDestination || '--', terminus: ta.terminusName || '--', mins: ta.etaMinutes ?? 0, time: ta.etaTime || '--' }))}</span></div><span class="chip chip-neutral chip-plain">${this.esc(t('rail.turnaroundChip', { mins: ta.etaMinutes ?? 0 }))}</span></div>`
       : '';
-    const trainsHtml = () => `<h4 class="rail-section-title">${window.TransitUtils.esc(t('rail.trainsOnLine', { n }))}</h4>` + (n === 0
-      ? `<p class="rail-departures-note">${window.TransitUtils.esc(t('rail.listNone') + (staleN > 0 ? t(staleN === 1 ? 'rail.staleOne' : 'rail.staleMany', { n: staleN }) : ''))}</p>${turnaroundHtml}`
+    const trainsHtml = () => `<h4 class="rail-section-title">${this.esc(t('rail.trainsOnLine', { n }))}</h4>` + (n === 0
+      ? `<p class="rail-departures-note">${this.esc(t('rail.listNone') + (staleN > 0 ? t(staleN === 1 ? 'rail.staleOne' : 'rail.staleMany', { n: staleN }) : ''))}</p>${turnaroundHtml}`
       : trains.map(b => `
       <div class="rail-train-row">
         <div class="rail-train-main">
-          <strong>${window.TransitUtils.esc(b.toStop ? t(b.currentStatus === 'STOPPED_AT' ? 'rail.at' : 'rail.toward', { name: b.toStop }) : t('rail.noStation'))}${b.platform ? window.TransitUtils.esc(` · ${t('dep.platform', { n: b.platform })}`) : ''}</strong>
-          <span class="rail-train-sub">${window.TransitUtils.esc(b.destination ? t('rail.dest', { name: b.destination }) : '')}${b.destination ? ' · ' : ''}${window.TransitUtils.esc(t('rail.position', { age: ageText(b.ageSec) }))}${b.delaySource === 'timetable' ? window.TransitUtils.esc(` · ${t('rail.delayTimetable')}`) : ''}</span>
+          <strong>${this.esc(b.toStop ? t(b.currentStatus === 'STOPPED_AT' ? 'rail.at' : 'rail.toward', { name: b.toStop }) : t('rail.noStation'))}${b.platform ? this.esc(` · ${t('dep.platform', { n: b.platform })}`) : ''}</strong>
+          <span class="rail-train-sub">${this.esc(b.destination ? t('rail.dest', { name: b.destination }) : '')}${b.destination ? ' · ' : ''}${this.esc(t('rail.position', { age: ageText(b.ageSec) }))}${b.delaySource === 'timetable' ? this.esc(` · ${t('rail.delayTimetable')}`) : ''}</span>
         </div>
         ${chipFor(b)}
-      </div>`).join('')) + (lData?.railData?.attribution ? `<p class="rail-departures-note nerd-only">${window.TransitUtils.esc(lData.railData.attribution)}</p>` : '');
+      </div>`).join('')) + (lData?.railData?.attribution ? `<p class="rail-departures-note nerd-only">${this.esc(lData.railData.attribution)}</p>` : '');
 
     // The station the visitor picked: its next departures in this direction,
     // as the bus view shows the chosen stop's arrivals.
@@ -487,12 +479,13 @@
       const searchText = [title, affectedLines, affectedCities, description].join('\0').toLowerCase();
       const isRail = d.mode === 'rail' || d.mode === 'metro' || d.mode === 'tram' || /\b(rodalies|renfe|fgc|tram|metro)\b/i.test(`${affectedCities} ${title}`);
       const iconSvg = isRail ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="16" rx="2"/><path d="M4 11h16M12 3v8m-4 8-2 3m10 0-2-3"/></svg>' : CANONICAL_BUS_ICON_SVG;
-      const opLabel = affectedCities || (/^L[1-8]\b/i.test(affectedLines) ? 'Mataró Bus' : '');
+      const opLabel = affectedCities || (d.agencyId ? this._alertOperatorLabel(d) : '') || (/^L[1-8]\b/i.test(affectedLines) ? 'Mataró Bus' : '');
+      const fresh = this.formatAlertFetchedAt(d.fetchedAt);
       const langAttr = /\b(circulaci[oó]n|ferroviaria|tramo|mediante|servicios de la l[ií]nea|hasta nuevo aviso)\b/i.test(`${title} ${description}`) ? ' lang="es"' : '';
       const cardHtml = `<div class="disruption-item-card">`
         + `<div class="disruption-header-row"><span class="disruption-title"${langAttr}>⚠️ ${this.esc(title)}</span>${opLabel ? `<span class="disruption-tag">${this.esc(opLabel)}</span>` : ''}</div>`
         + `${d.affectedLines ? `<div class="disruption-lines-badge">${iconSvg} ${this.esc(affectedLines)}</div>` : ''}${d.affectedStops ? `<div class="disruption-affected-stops">🚏 ${this.esc(affectedStops)}</div>` : ''}`
-        + `<div class="disruption-body-text"${langAttr}>${this.esc(description)}</div></div>`;
+        + `<div class="disruption-body-text"${langAttr}>${this.esc(description)}</div>${fresh ? `<div class="disruption-freshness">${this.esc(fresh)}</div>` : ''}</div>`;
       prepared.push({ ...d, [PREPARED_DISRUPTION]: { searchText, cardHtml } });
     }
     prepared[PREPARED_DISRUPTION_LIST] = true;
@@ -500,9 +493,9 @@
   },
 
   async openDisruptionsModal(filterQuery = '') {
-    const backdrop = document.getElementById('disruptions-modal-backdrop');
-    const container = document.getElementById('disruptions-list-container');
-    const searchInput = document.getElementById('disruptions-search-input');
+    const backdrop = $('disruptions-modal-backdrop');
+    const container = $('disruptions-list-container');
+    const searchInput = $('disruptions-search-input');
     if (!backdrop || !container) return;
 
     this._clearDisruptionsSearchDebounce();
@@ -513,7 +506,7 @@
     if (!this._disruptionsReqHandle) this._disruptionsReqHandle = this._createRequest();
     try {
       this._lastRenderedDisruptionCards = null;
-      container.innerHTML = `<div class="u-state-box">${this.esc(window.TransitUtils.t('app.disruptionsLoading'))}</div>`;
+      container.innerHTML = `<div class="u-state-box">${this.esc(U().t('app.disruptionsLoading'))}</div>`;
       const res = await this._disruptionsReqHandle.json('/api/disruptions');
       if (reqId !== this._disruptionsReq) return;
       const mataroDisruptions = res.disruptions || [];
@@ -521,7 +514,7 @@
         ? this.activeLineData.railAlerts.map(a => ({
             title: a.header || a.title || '', description: a.description || '',
             affectedLines: Array.isArray(a.lines) && a.lines.length ? a.lines.join(', ') : (this.activeLineData?.code || ''),
-            affectedCities: this.activeLineData?.agency || '', url: a.url || '', active: true
+            affectedCities: this._alertOperatorLabel(a), agencyId: a.agencyId || '', fetchedAt: a.fetchedAt || '', url: a.url || '', active: true
           }))
         : [];
       const seenKeys = new Set(railAlerts.map(a => `${a.title}|${a.description}`));
@@ -551,12 +544,12 @@
     } catch (err) {
       if (err?.name === 'AbortError' || reqId !== this._disruptionsReq) return;
       this._lastRenderedDisruptionCards = null;
-      container.innerHTML = `<div class="u-state-box">${this.esc(window.TransitUtils.t('app.disruptionsError', { err: err.message }))}</div>`;
+      container.innerHTML = `<div class="u-state-box">${this.esc(U().t('app.disruptionsError', { err: err.message }))}</div>`;
     }
   },
 
   renderDisruptionsList(disruptions, query = '') {
-    const container = document.getElementById('disruptions-list-container');
+    const container = $('disruptions-list-container');
     if (!container) return;
     const prepared = this._prepareDisruptions(disruptions);
     const q = (query || '').toLowerCase().trim();
@@ -565,7 +558,7 @@
     if (filtered.length === 0) {
       this._lastRenderedDisruptionCards = null;
       this._lastRenderedDisruptionsContainer = container;
-      container.innerHTML = `<div class="u-state-box">${this.esc(window.TransitUtils.t('app.disruptionsEmpty'))}</div>`;
+      container.innerHTML = `<div class="u-state-box">${this.esc(U().t('app.disruptionsEmpty'))}</div>`;
       return;
     }
 
@@ -583,12 +576,9 @@
   openJournalismModal(hours = 24, initialFilter = null, agencyId = null) {
     const params = new URLSearchParams();
     if (hours && Number(hours) !== 24) params.set('h', String(hours));
-    if (agencyId && agencyId !== 'mataro') {
-      params.set('xarxa', String(agencyId));
-    }
+    if (agencyId && agencyId !== 'mataro') params.set('xarxa', String(agencyId));
     if (initialFilter) params.set('q', String(initialFilter));
-    const qs = params.toString() ? '?' + params.toString() : '';
-    window.location.href = `/dades${qs}`;
+    window.location.href = `/dades${params.toString() ? '?' + params.toString() : ''}`;
   }
   });
 })();

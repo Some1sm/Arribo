@@ -110,14 +110,15 @@ type sagalesDirMeta struct {
 }
 
 type sagalesLineMeta struct {
-	RouteID   int
-	Code      string // shortName (e.g. "550", "e4", "L011")
-	Name      string // longName
-	Color     string
-	TextColor string
-	ClicCat   bool
-	Dirs      [2]*sagalesDirMeta
-	FetchedAt time.Time
+	RouteID         int
+	Code            string // shortName (e.g. "550", "e4", "L011")
+	Name            string // longName
+	Color           string
+	TextColor       string
+	ClicCat         bool
+	Dirs            [2]*sagalesDirMeta
+	FetchedAt       time.Time
+	AlertsFetchedAt time.Time `json:"-"`
 }
 
 type sagalesBus struct {
@@ -638,6 +639,7 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 			}
 		}
 		lm.FetchedAt = now
+		lm.AlertsFetchedAt = now.UTC()
 		if lm.Code != "" {
 			up := strings.ToUpper(lm.Code)
 			exists := false
@@ -918,10 +920,10 @@ func (p *sagalesPoller) shouldPollDir(routeID, dirID, cycle int, now time.Time) 
 		return false, false
 	}
 	if last, ok := p.lastActive[dirKey]; ok && now.Sub(last) <= sagalesActiveTTL {
-		return true, false
+		return true, sagalesNeedsAlertRefresh(lm, now)
 	}
 	if routeID%sagalesIdleEvery == cycle%sagalesIdleEvery {
-		return true, false
+		return true, sagalesNeedsAlertRefresh(lm, now)
 	}
 	return false, false
 }
@@ -1504,7 +1506,7 @@ func sagalesStopDepartures(stop rtLineStop, code, direction string, now time.Tim
 
 // sagalesAlertsFor returns active inline alerts parsed from Sagalés
 // real-time-bus schedule.incidencies, formatted identically to railAlertsJSON.
-func sagalesAlertsFor(agencyID, line string) []any {
+func sagalesAlertsFor(agencyID, line string, now time.Time) []any {
 	if agencyID != "" && agencyID != sagalesAgencyID {
 		return nil
 	}
@@ -1532,30 +1534,7 @@ func sagalesAlertsFor(agencyID, line string) []any {
 		}
 	}
 	for _, lm := range targets {
-		for d := 0; d < 2; d++ {
-			dm := lm.Dirs[d]
-			if dm == nil {
-				continue
-			}
-			for _, a := range dm.Alerts {
-				if seen[a.ID] {
-					continue
-				}
-				seen[a.ID] = true
-				lines := make([]any, len(a.Lines))
-				for i, l := range a.Lines {
-					lines[i] = l
-				}
-				out = append(out, O(
-					"id", a.ID, "agencyId", sagalesAgencyID,
-					"header", strOrNil(a.Header), "description", strOrNil(a.Description),
-					"lang", strOrNil(a.Lang), "url", nil,
-					"cause", a.Cause, "effect", a.Effect,
-					"featured", false,
-					"lines", lines, "stops", []any{}, "activePeriods", []any{},
-				))
-			}
-		}
+		out = appendSagalesLineAlerts(out, seen, lm, now)
 	}
 	return out
 }

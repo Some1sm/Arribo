@@ -1014,7 +1014,7 @@ function testDecodeHtmlAndSafeUrl() {
   assert.equal(app.safeUrl('//evil.example/a'), '#');
 }
 
-function testRenderDisruptionsBannerAndRailAlertsBanner() {
+async function testRenderDisruptionsBannerAndRailAlertsBanner() {
   const h = createAppHarness({ startNow: new Date(2026, 8, 5, 14, 0, 0).getTime() });
   const banner = h.ensureEl('route-disruption-banner');
   const contentEl = h.makeEl('', { classes: ['disruption-banner-content'] });
@@ -1114,6 +1114,65 @@ function testRenderDisruptionsBannerAndRailAlertsBanner() {
   assert.equal(banner.classList.contains('is-expanded'), false);
   assert.equal(drawer.removed, true);
   assert.equal(h.documentObj.getElementById('rail-alerts-drawer'), null);
+
+  // Freshness timestamp (fetchedAt) and operator attribution in banner + disruptions modal
+  app.activeLineId = 'moventis_lleida:3';
+  app.activeLineData = {
+    code: '3',
+    agency: 'Moventis Lleida',
+    railAlerts: [
+      {
+        header: 'Tall Palafrugell',
+        description: 'Obres',
+        agencyId: 'moventis_sarfa',
+        fetchedAt: '2026-11-25T13:15:00Z',
+        lines: ['3']
+      }
+    ]
+  };
+  app.renderDisruptionsBanner(app.activeLineData);
+  assert.ok(descEl.textContent.includes('railAlert.updated(time=14:15)'), 'Banner description must display fetchedAt freshness timestamp in Europe/Madrid');
+  const freshList = h.documentObj.getElementById('rail-alerts-list');
+  assert.ok(freshList.innerHTML.includes('Moventis Sarfa'), 'Drawer must render alert operator attribution');
+  assert.ok(freshList.innerHTML.includes('railAlert.updated(time=14:15)'), 'Drawer must render alert freshness timestamp');
+
+  const preparedModal = app._prepareDisruptions([
+    {
+      title: 'Tall Hospitals',
+      description: 'Obres Lleida',
+      affectedLines: '3',
+      agencyId: 'moventis_lleida',
+      fetchedAt: '2026-11-25T13:15:00Z',
+      active: true
+    }
+  ]);
+  const modalCard = preparedModal[0][Object.getOwnPropertySymbols(preparedModal[0])[0]].cardHtml;
+  assert.ok(modalCard.includes('Moventis Lleida'), 'Disruption card must show operator attribution from agencyId');
+  assert.ok(modalCard.includes('railAlert.updated(time=14:15)'), 'Disruption card must display fetchedAt freshness timestamp');
+
+  // openDisruptionsModal must use alert agencyId attribution rather than unconditionally labeling with activeLineData.agency
+  const modalApp = h.createApp({
+    activeLineId: 'moventis_lleida:3',
+    activeLineData: {
+      code: '3',
+      agency: 'Moventis Lleida',
+      railAlerts: [
+        { header: 'Avís xarxa', description: 'Detall', agencyId: 'moventis_sarfa', fetchedAt: '2026-11-25T13:15:00Z', lines: ['3'] }
+      ]
+    }
+  });
+  const modalBackdrop = h.makeEl('disruptions-modal-backdrop');
+  const modalContainer = h.makeEl('disruptions-list-container');
+  const modalSearch = h.makeEl('disruptions-search-input');
+  h.elements.set('disruptions-modal-backdrop', modalBackdrop);
+  h.elements.set('disruptions-list-container', modalContainer);
+  h.elements.set('disruptions-search-input', modalSearch);
+  const pModal = modalApp.openDisruptionsModal('');
+  h.pendingFetches[h.pendingFetches.length - 1].resolveJson({ disruptions: [] });
+  await pModal;
+  assert.equal(modalApp._lastDisruptions[0].affectedCities, 'Moventis Sarfa', 'openDisruptionsModal must prefer alert agencyId attribution over activeLineData.agency');
+  assert.ok(modalContainer.innerHTML.includes('Moventis Sarfa'));
+  assert.ok(modalContainer.innerHTML.includes('railAlert.updated(time=14:15)'));
 }
 
 // ============================================================================
@@ -1689,7 +1748,7 @@ function testProximityAlarmAndAudioLifecycle() {
   testDisruptionsSearchBenchmark100Items();
   await testRenderLineDelayStats();
   testDecodeHtmlAndSafeUrl();
-  testRenderDisruptionsBannerAndRailAlertsBanner();
+  await testRenderDisruptionsBannerAndRailAlertsBanner();
   testRenderEtaDisplay();
   testRenderTelemetryFields();
   testStopFilters();

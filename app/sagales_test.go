@@ -639,7 +639,7 @@ func TestSagalesStopDeparturesAndAlertsFor(t *testing.T) {
 	if empty.Str("source") != "sagales_unofficial" || len(empty.Arr("departures")) != 0 {
 		t.Fatalf("expected empty departures when sagalesLive is nil, got %s", toJSON(empty))
 	}
-	if alerts := sagalesAlertsFor(sagalesAgencyID, "691"); alerts != nil {
+	if alerts := sagalesAlertsFor(sagalesAgencyID, "691", now); alerts != nil {
 		t.Fatalf("expected nil alerts when sagalesLive is nil, got %v", alerts)
 	}
 
@@ -649,6 +649,7 @@ func TestSagalesStopDeparturesAndAlertsFor(t *testing.T) {
 		lines: map[int]*sagalesLineMeta{
 			691: {
 				RouteID: 691, Code: "691", Name: "Pineda - Calella",
+				AlertsFetchedAt: now.UTC(),
 				Dirs: [2]*sagalesDirMeta{
 					{
 						DirID: 0,
@@ -708,20 +709,43 @@ func TestSagalesStopDeparturesAndAlertsFor(t *testing.T) {
 		t.Fatalf("expected 2 dir=0 departures, got %d", len(dir0Deps))
 	}
 
-	// 4. sagalesAlertsFor: wrong agency -> nil; line filter and unfiltered deduplicate A1.
-	if got := sagalesAlertsFor("other_agency", "691"); got != nil {
+	// 4. sagalesAlertsFor: wrong agency -> nil; line filter and unfiltered deduplicate A1 and emit fetchedAt.
+	if got := sagalesAlertsFor("other_agency", "691", now); got != nil {
 		t.Fatalf("expected nil for non-sagales agency, got %v", got)
 	}
-	lineAlerts := sagalesAlertsFor(sagalesAgencyID, "691")
+	lineAlerts := sagalesAlertsFor(sagalesAgencyID, "691", now)
 	if len(lineAlerts) != 2 {
 		t.Fatalf("expected 2 deduplicated alerts for line 691, got %d (%s)", len(lineAlerts), toJSON(lineAlerts))
 	}
 	if lineAlerts[0].(*Obj).Str("id") != "A1" || lineAlerts[1].(*Obj).Str("id") != "A2" {
 		t.Errorf("unexpected alert IDs: %s", toJSON(lineAlerts))
 	}
-	allAlerts := sagalesAlertsFor("", "")
+	if lineAlerts[0].(*Obj).Str("fetchedAt") != now.UTC().Format(time.RFC3339) {
+		t.Errorf("fetchedAt = %q, want %q", lineAlerts[0].(*Obj).Str("fetchedAt"), now.UTC().Format(time.RFC3339))
+	}
+	allAlerts := sagalesAlertsFor("", "", now)
 	if len(allAlerts) != 2 {
 		t.Fatalf("expected 2 deduplicated alerts across all lines, got %d", len(allAlerts))
+	}
+
+	// 5. Alerts expire once now.Sub(AlertsFetchedAt) exceeds sagalesAlertMaxAge.
+	if stale := sagalesAlertsFor(sagalesAgencyID, "691", now.Add(sagalesAlertMaxAge+time.Second)); len(stale) != 0 {
+		t.Fatalf("expected 0 stale sagales alerts, got %d", len(stale))
+	}
+
+	// 6. shouldPollDir decouples alert refresh from 20h sagalesStaticMaxAge without extra off-turn polls.
+	p.staticTried = map[string]bool{"691:0": true}
+	p.lines[691].FetchedAt = now
+	p.lines[691].AlertsFetchedAt = now.Add(-(sagalesAlertRefreshEvery + time.Minute))
+	p.lastActive = map[string]time.Time{"691:0": now}
+	if poll, wantStatic := p.shouldPollDir(691, 0, 0, now); !poll || !wantStatic {
+		t.Fatalf("expected active dir past sagalesAlertRefreshEvery to refresh alerts (wantStatic=true), got poll=%v wantStatic=%v", poll, wantStatic)
+	}
+	// Idle off-turn direction does not trigger an extra poll just for alerts.
+	delete(p.lastActive, "691:0")
+	offCycle := (691 + 1) % sagalesIdleEvery
+	if poll, wantStatic := p.shouldPollDir(691, 0, offCycle, now); poll || wantStatic {
+		t.Fatalf("off-turn idle dir should wait for its cycle, got poll=%v wantStatic=%v", poll, wantStatic)
 	}
 }
 
