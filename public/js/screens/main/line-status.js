@@ -364,7 +364,10 @@
             this.setTargetEtaCache(`${routeKey}_${targetStopId}`, etaRes.data);
           }
           this.renderTargetCard(etaRes.data, lineContext);
-          this.renderTelemetryCockpit(lineContext, etaRes.data);
+          this._lastCockpitTargetData = etaRes.data;
+          if (lineContext && (!lineContext.activeBuses || lineContext.activeBuses.length === 0)) {
+            this.renderTelemetryCockpit(lineContext, etaRes.data);
+          }
           this.checkArrivalAlerts(lineContext, activeTargetId);
         } else {
           // Fallback if target-eta returned unready or error
@@ -572,71 +575,61 @@
       ? directions 
       : this.getDirectionsForLine(this.activeLineId, this.activeLineData);
 
+    const setDirHtml = (el, html) => {
+      if (el && el._lastDirHtml !== html) { el.innerHTML = html; el._lastDirHtml = html; }
+    };
+
     if (container) {
+      let containerHtml;
       if (!resolvedDirs || resolvedDirs.length === 0) {
-        container.innerHTML = `
-          <button type="button" class="btn-direction active" data-dir-id="1">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m9 18 6-6-6-6"/></svg>
-            <span>${this.esc(window.TransitUtils.t('line.singleDir'))}</span>
-          </button>
-        `;
+        containerHtml = `<button type="button" class="btn-direction active" data-dir-id="1">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m9 18 6-6-6-6"/></svg>
+<span>${this.esc(window.TransitUtils.t('line.singleDir'))}</span>
+</button>`;
       } else {
         let html = resolvedDirs.map((d, i) => {
           const dirId = String(d.dirId || d.id);
           const isActive = dirId === String(currentDir);
           const label = this.localizeDirName(d.name);
-          return `
-            <button type="button" class="btn-direction ${isActive ? 'active' : ''}" data-dir-id="${dirId}" title="${this.esc(label)}">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="${i === 0 ? 'm9 18 6-6-6-6' : 'm15 18-6-6 6-6'}"/></svg>
-              <span>${this.esc(label)}</span>
-            </button>
-          `;
+          return `<button type="button" class="btn-direction ${isActive ? 'active' : ''}" data-dir-id="${dirId}" title="${this.esc(label)}">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="${i === 0 ? 'm9 18 6-6-6-6' : 'm15 18-6-6 6-6'}"/></svg>
+<span>${this.esc(label)}</span>
+</button>`;
         }).join('');
 
         const isBothActive = String(currentDir) === 'both';
-        html += `
-          <button type="button" class="btn-direction ${isBothActive ? 'active' : ''}" data-dir-id="both" title="${this.esc(window.TransitUtils.t('line.bothTitle'))}">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
-            <span>${this.esc(window.TransitUtils.t('line.both'))}</span>
-          </button>
-        `;
+        html += `<button type="button" class="btn-direction ${isBothActive ? 'active' : ''}" data-dir-id="both" title="${this.esc(window.TransitUtils.t('line.bothTitle'))}">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+<span>${this.esc(window.TransitUtils.t('line.both'))}</span>
+</button>`;
 
-        container.innerHTML = html;
+        containerHtml = html;
       }
+      setDirHtml(container, containerHtml);
     }
 
     if (toolbarContainer) {
       if (!resolvedDirs || resolvedDirs.length === 0) {
-        toolbarContainer.style.display = 'none';
-        toolbarContainer.innerHTML = '';
+        if (toolbarContainer.style.display !== 'none') toolbarContainer.style.display = 'none';
+        setDirHtml(toolbarContainer, '');
       } else {
         let tabsHtml = resolvedDirs.map((d, i) => {
           const dirId = String(d.dirId || d.id);
           const isActive = dirId === String(currentDir);
           const icon = i === 0 ? '➔' : '⬅';
           const label = this.localizeDirName(d.name);
-          return `
-            <button type="button" class="btn-stops-dir-tab ${isActive ? 'active' : ''}" data-dir-id="${dirId}" title="${this.esc(window.TransitUtils.t('line.stopsOfDir', { name: label }))}">
-              <span>${icon} ${this.esc(label)}</span>
-            </button>
-          `;
+          return `<button type="button" class="btn-stops-dir-tab ${isActive ? 'active' : ''}" data-dir-id="${dirId}" title="${this.esc(window.TransitUtils.t('line.stopsOfDir', { name: label }))}"><span>${icon} ${this.esc(label)}</span></button>`;
         }).join('');
 
         const isBothActive = String(currentDir) === 'both';
-        tabsHtml += `
-          <button type="button" class="btn-stops-dir-tab ${isBothActive ? 'active' : ''}" data-dir-id="both" title="${this.esc(window.TransitUtils.t('line.stopsBothTitle'))}">
-            <span>⇄ ${this.esc(window.TransitUtils.t('line.both'))}</span>
-          </button>
-        `;
+        tabsHtml += `<button type="button" class="btn-stops-dir-tab ${isBothActive ? 'active' : ''}" data-dir-id="both" title="${this.esc(window.TransitUtils.t('line.stopsBothTitle'))}"><span>⇄ ${this.esc(window.TransitUtils.t('line.both'))}</span></button>`;
 
-        toolbarContainer.style.display = 'flex';
-        toolbarContainer.innerHTML = tabsHtml;
+        if (toolbarContainer.style.display !== 'flex') toolbarContainer.style.display = 'flex';
+        setDirHtml(toolbarContainer, tabsHtml);
       }
     }
 
-    if (cardPillsContainer) {
-      cardPillsContainer.innerHTML = '';
-    }
+    setDirHtml(cardPillsContainer, '');
   }
   });
 })();
