@@ -21,7 +21,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -391,143 +390,38 @@ var reusLineCache = struct {
 }{entries: map[string]reusLineCacheEntry{}}
 
 func reusEstimateLineBusRecords(route rtRoute, prof *rtLineProfile, direction string, samples map[string]reusStopSample, now time.Time) []estimatedBusRecord {
-	var records []estimatedBusRecord
 	if prof == nil || len(prof.Directions) == 0 || len(samples) == 0 {
-		return records
+		return nil
 	}
-	ref := reusAgencyID + ":" + route.Code
-	color := route.Color
-	if color == "" {
-		color = "#c8102e"
-	}
-	textColor := route.TextColor
-	if textColor == "" {
-		textColor = "#FFFFFF"
-	}
-	type cand struct {
-		dir        *rtLineDirection
-		stopIdx    int
-		obsAt      time.Time
-		baseEtaSec float64
-		etaSec     float64
-		ageSec     float64
-		busKm      float64
-	}
-	for di := range prof.Directions {
-		d := &prof.Directions[di]
-		dirStr := strconv.Itoa(d.DirectionID)
-		if direction != "both" && direction != "" && dirStr != direction {
-			continue
-		}
-		if len(d.Stops) == 0 {
-			continue
-		}
-		cum := tmbCumKm(d.Stops)
-		var cands []cand
+	return estimateStopPredictionBusRecords(stopPredictionEstimateCfg{
+		agencyID:            reusAgencyID,
+		agencyName:          reusOperator.Name,
+		idPrefix:            "REUS_BUS_",
+		defaultColor:        "#c8102e",
+		positionSource:      "reus_stop_predictions",
+		attribution:         reusAttribution,
+		unofficial:          true,
+		commercialKmh:       reusCommercialKmh,
+		dedupKm:             reusDedupKm,
+		maxEtaSec:           25 * 60,
+		obsMaxAge:           reusLineMaxAge,
+		stoppedThresholdSec: 0,
+		approachKm:          movMaxApproachKm,
+	}, route, prof, direction, now, func(d *rtLineDirection, _ string) []stopPredictionObs {
+		var out []stopPredictionObs
 		for si, st := range d.Stops {
 			sample, ok := samples[st.ID]
 			if !ok || sample.mins < 0 || sample.mins > 25 {
 				continue
 			}
-			obsAt := sample.at
-			if obsAt.IsZero() {
-				obsAt = now
-			}
-			ageSec := now.Sub(obsAt).Seconds()
-			if ageSec < 0 {
-				ageSec = 0
-			}
-			if ageSec > reusLineMaxAge.Seconds() {
-				continue
-			}
-			baseEtaSec := float64(sample.mins * 60)
-			remSec := baseEtaSec - ageSec
-			if remSec < estimatedBusElapsedGraceSec || remSec > 25*60 {
-				continue
-			}
-			if remSec < 0 {
-				remSec = 0
-			}
-			backKm := (remSec / 3600.0) * reusCommercialKmh
-			busKm := cum[si] - backKm
-			if busKm < 0 {
-				busKm = 0
-			}
-			cands = append(cands, cand{
-				dir:        d,
-				stopIdx:    si,
-				obsAt:      obsAt,
-				baseEtaSec: baseEtaSec,
-				etaSec:     remSec,
-				ageSec:     ageSec,
-				busKm:      busKm,
+			out = append(out, stopPredictionObs{
+				stopIdx:   si,
+				obsAt:     sample.at,
+				obsEtaSec: float64(sample.mins * 60),
 			})
 		}
-		sort.Slice(cands, func(i, j int) bool { return cands[i].etaSec < cands[j].etaSec })
-		var kept []cand
-		for _, c := range cands {
-			dup := false
-			for _, k := range kept {
-				if math.Abs(c.busKm-k.busKm) <= reusDedupKm {
-					dup = true
-					break
-				}
-			}
-			if !dup {
-				kept = append(kept, c)
-			}
-		}
-		for idx, c := range kept {
-			lat, lon, brg, nextIdx := tmbInterpolateStops(d.Stops, cum, c.busKm)
-			status := "IN_TRANSIT_TO"
-			if c.etaSec == 0 {
-				status = "STOPPED_AT"
-				nextIdx = c.stopIdx
-				lat = d.Stops[c.stopIdx].Lat
-				lon = d.Stops[c.stopIdx].Lon
-			}
-			nextStop := d.Stops[nextIdx]
-			vid := fmt.Sprintf("EST_%s_%d", dirStr, idx+1)
-			obj := O(
-				"id", "REUS_BUS_"+route.Code+"_"+vid,
-				"agencyId", reusAgencyID,
-				"agency", reusOperator.Name,
-				"mode", "bus",
-				"vehicleId", vid,
-				"vehicleRef", vid,
-				"label", route.Code+"-"+vid,
-				"lineId", ref,
-				"lineCode", route.Code,
-				"lineRef", ref,
-				"lineName", strOrNil(route.Name),
-				"color", color,
-				"textColor", textColor,
-				"direction", dirStr,
-				"directionId", dirStr,
-				"destination", strOrNil(d.Headsign),
-				"lat", jsRound(lat*1e6)/1e6, "lon", jsRound(lon*1e6)/1e6,
-				"latitude", jsRound(lat*1e6)/1e6, "longitude", jsRound(lon*1e6)/1e6,
-				"bearing", jsRound(brg),
-				"stopId", strOrNil(nextStop.ID),
-				"stopName", strOrNil(nextStop.Name),
-				"toStop", strOrNil(nextStop.Name),
-				"nextStopEtaSec", jsRound(c.etaSec),
-				"currentStatus", status,
-				"isEstimated", true,
-				"isRealTime", false,
-				"isTheoretical", false,
-				"isGhostVehicle", false,
-				"unofficial", true,
-				"positionSource", "reus_stop_predictions",
-				"predictionAgeSec", jsRound(c.ageSec),
-				"delayMins", nil,
-				"stale", false,
-				"attribution", reusAttribution,
-			)
-			records = append(records, newEstimatedBusRecord(obj, c.obsAt, c.baseEtaSec, true, reusLineMaxAge))
-		}
-	}
-	return records
+		return out
+	})
 }
 
 func reusEstimateLineBusesFromSamples(route rtRoute, prof *rtLineProfile, direction string, samples map[string]int, now time.Time) []any {

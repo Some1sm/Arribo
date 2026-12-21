@@ -1222,7 +1222,7 @@ func TestRailLineDetailsFallbacksAndOperatorLiveDispatchOffline(t *testing.T) {
 	tmbBusLineCache.mu.Lock()
 	origTmbEntries := tmbBusLineCache.entries
 	tmbBusLineCache.entries = map[string]tmbBusLineCacheEntry{
-		"H12\x000": {at: now, buses: []any{O("id", "tmb:H12:1", "lat", 41.39, "lon", 2.17)}},
+		"H12\x000": {at: now, buses: []estimatedBusRecord{newEstimatedBusRecord(O("id", "tmb:H12:1", "lat", 41.39, "lon", 2.17), now, 180, true, tmbBusCacheTTL)}},
 	}
 	tmbBusLineCache.mu.Unlock()
 	t.Cleanup(func() {

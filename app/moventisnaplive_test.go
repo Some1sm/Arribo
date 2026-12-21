@@ -895,16 +895,16 @@ func TestMovNapBusLineBusesDirectionFilterAndStandalonePacing(t *testing.T) {
 							Headsign:    "Palafrugell",
 							Stops: []rtLineStop{
 								{ID: "10001", Name: "Origin 0", Lat: 41.970, Lon: 2.820},
-								{ID: "10002", Name: "Mid 0", Lat: 41.970, Lon: 2.835},
-								{ID: "10003", Name: "End 0", Lat: 41.970, Lon: 2.850},
+								{ID: "10002", Name: "Mid 0", Lat: 41.970, Lon: 2.860},
+								{ID: "10003", Name: "End 0", Lat: 41.970, Lon: 2.900},
 							},
 						},
 						{
 							DirectionID: 1,
 							Headsign:    "Girona",
 							Stops: []rtLineStop{
-								{ID: "20001", Name: "Origin 1", Lat: 41.970, Lon: 2.850},
-								{ID: dir1MidID, Name: "Mid 1", Lat: 41.970, Lon: 2.835},
+								{ID: "20001", Name: "Origin 1", Lat: 41.970, Lon: 2.900},
+								{ID: dir1MidID, Name: "Mid 1", Lat: 41.970, Lon: 2.860},
 								{ID: "20003", Name: "End 1", Lat: 41.970, Lon: 2.820},
 							},
 						},
@@ -1900,8 +1900,8 @@ func TestStartMovNapLivePollerGuardsAndPanicRecovery(t *testing.T) {
 						Headsign:    "Centre",
 						Stops: []rtLineStop{
 							{ID: "SYN_SB_0", Name: "Orig", Lat: 41.470, Lon: 2.080},
-							{ID: "SYN_SB_1", Name: "Hub", Lat: 41.475, Lon: 2.085},
-							{ID: "SYN_SB_2", Name: "End", Lat: 41.480, Lon: 2.090},
+							{ID: "SYN_SB_1", Name: "Hub", Lat: 41.482, Lon: 2.092},
+							{ID: "SYN_SB_2", Name: "End", Lat: 41.494, Lon: 2.104},
 						},
 					}},
 				},
@@ -2003,3 +2003,57 @@ type movErrReadCloser struct{}
 
 func (movErrReadCloser) Read([]byte) (int, error) { return 0, errors.New("simulated body read error") }
 func (movErrReadCloser) Close() error             { return nil }
+
+func TestMovNapEstimateApproachFilterAndNextStopEtaAlignment(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 12, 21, 10, 0, 0, 0, madrid)
+	cfg := movNapLiveCfgs[movTccAgencyID] // commercialKmh = 18.0 (0.005 km/s)
+	route := rtRoute{Code: "L1", Name: "Sitges", Color: "#FF6B00"}
+	prof := &rtLineProfile{
+		Code: "L1",
+		Directions: []rtLineDirection{{
+			DirectionID: 0,
+			Headsign:    "End",
+			Stops: []rtLineStop{
+				{ID: "100", Name: "Origin", Lat: 41.235, Lon: 1.800},
+				{ID: "101", Name: "Stop 1", Lat: 41.235, Lon: 1.812},
+				{ID: "102", Name: "Stop 2", Lat: 41.235, Lon: 1.824},
+				{ID: "103", Name: "End", Lat: 41.235, Lon: 1.836},
+			},
+		}},
+	}
+	cum := tmbCumKm(prof.Directions[0].Stops)
+
+	// 1. Undeparted candidate (busKm < -0.3 km) is dropped; within 0.3 km of stops[0] is kept at stops[0].
+	obs := map[string]movNapHubObs{
+		"100": {stopID: "100", at: t0, arrivals: []movNapArrival{
+			{MovLineID: 73, EtaSec: 300, RealTime: true}, // backKm=1.5 km -> busKm=-1.5 < -0.3 -> dropped
+			{MovLineID: 73, EtaSec: 40, RealTime: true},  // backKm=0.2 km -> busKm=-0.2 >= -0.3 -> kept at Origin
+		}},
+	}
+	buses := movNapEstimateLineBuses(cfg, route, 73, prof, "0", obs, t0)
+	if len(buses) != 1 {
+		t.Fatalf("expected 1 approach bus (undeparted dropped), got %d", len(buses))
+	}
+	if buses[0].Str("stopId") != "100" || buses[0].Str("toStop") != "Origin" {
+		t.Errorf("expected origin stop 100/Origin, got %s/%s", buses[0].Str("stopId"), buses[0].Str("toStop"))
+	}
+
+	// 2. Multi-stop back-projection aligns toStop and nextStopEtaSec to Stops[1], not Stops[3].
+	obsMulti := map[string]movNapHubObs{
+		"103": {stopID: "103", at: t0, arrivals: []movNapArrival{
+			{MovLineID: 73, EtaSec: 450, RealTime: true}, // backKm=2.25 km -> between Stop 0 and Stop 1
+		}},
+	}
+	multi := movNapEstimateLineBuses(cfg, route, 73, prof, "0", obsMulti, t0)
+	if len(multi) != 1 {
+		t.Fatalf("expected 1 bus, got %d", len(multi))
+	}
+	wantEta := jsRound(((cum[1] - (cum[3] - (450.0/3600.0)*cfg.commercialKmh)) / cfg.commercialKmh) * 3600.0)
+	if multi[0].Str("stopId") != "101" || multi[0].Str("stopName") != "Stop 1" || multi[0].Str("toStop") != "Stop 1" {
+		t.Fatalf("expected Stop 1, got %s", toJSON(multi[0]))
+	}
+	if multi[0].Num("nextStopEtaSec") != wantEta {
+		t.Fatalf("nextStopEtaSec=%v, want %v (not 450)", multi[0].Num("nextStopEtaSec"), wantEta)
+	}
+}

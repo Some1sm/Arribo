@@ -740,7 +740,7 @@ func TestGironaReadTimeAgingAndExpiration(t *testing.T) {
 				{ID: "10", Name: "Montjuïc", Lat: 41.990, Lon: 2.835},
 				{ID: "11", Name: "Plaça Independència", Lat: 41.984, Lon: 2.824},
 				{ID: "12", Name: "Estació", Lat: 41.979, Lon: 2.817},
-				{ID: "13", Name: "Avellaneda", Lat: 41.972, Lon: 2.808},
+				{ID: "13", Name: "Avellaneda", Lat: 41.968, Lon: 2.805},
 			},
 		}},
 	}
@@ -949,7 +949,7 @@ func TestGironaInvertedInferredDirectionFallback(t *testing.T) {
 				Headsign:    "Avellaneda",
 				Stops: []rtLineStop{
 					{ID: "15001", StopCode: "15001", Name: "Montjuïc", Lat: 41.990, Lon: 2.835},
-					{ID: "15002", StopCode: "15002", Name: "Centre", Lat: 41.984, Lon: 2.824},
+					{ID: "15002", StopCode: "15002", Name: "Centre", Lat: 41.978, Lon: 2.816},
 				},
 			},
 		},
@@ -1536,5 +1536,48 @@ func TestGironaPollerBackoffIsolationAndInterleaving(t *testing.T) {
 	b.recordResult(gironaAgencyID, "girona:L1", 2, now)
 	if !b.agencyReady(gironaAgencyID, now) || b.agencyReady(gencatBusAgencyID, now) {
 		t.Fatal("expected only girona backoff cleared after live buses returned")
+	}
+}
+
+func TestGironaEstimateApproachFilterAndNextStopEtaAlignment(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 12, 21, 10, 0, 0, 0, madrid)
+	route := rtRoute{Code: "L1", Name: "Montjuïc - Avellaneda", Color: "#E2001A"}
+	prof := &rtLineProfile{
+		Code: "L1",
+		Directions: []rtLineDirection{{
+			DirectionID: 0,
+			Headsign:    "End",
+			Stops: []rtLineStop{
+				{ID: "10", Name: "Origin", Lat: 41.980, Lon: 2.800},
+				{ID: "11", Name: "Stop 1", Lat: 41.980, Lon: 2.812},
+				{ID: "12", Name: "Stop 2", Lat: 41.980, Lon: 2.824},
+				{ID: "13", Name: "End", Lat: 41.980, Lon: 2.836},
+			},
+		}},
+	}
+	cum := tmbCumKm(prof.Directions[0].Stops)
+
+	samples := map[string][]gironaArrival{
+		"0\x0010": {
+			{MinutesAway: 5, RealTime: true, Direction: "0", FetchedAt: t0}, // -1.17 km -> dropped
+			{MinutesAway: 1, RealTime: true, Direction: "0", FetchedAt: t0}, // -0.233 km -> kept at Origin
+		},
+	}
+	buses := gironaEstimateLineBusesFromSamples(gironaAgencyID, route, prof, "0", samples, t0)
+	if len(buses) != 1 || buses[0].(*Obj).Str("stopId") != "10" || buses[0].(*Obj).Str("toStop") != "Origin" {
+		t.Fatalf("expected 1 approach bus at Origin, got %s", toJSON(buses))
+	}
+
+	multi := gironaEstimateLineBusesFromSamples(gironaAgencyID, route, prof, "0", map[string][]gironaArrival{
+		"0\x0013": {{MinutesAway: 10, RealTime: true, Direction: "0", FetchedAt: t0}}, // 600s -> 2.33 km back -> before Stop 1
+	}, t0)
+	if len(multi) != 1 {
+		t.Fatalf("expected 1 bus, got %d", len(multi))
+	}
+	o := multi[0].(*Obj)
+	wantEta := jsRound(((cum[1] - (cum[3] - (600.0/3600.0)*gironaCommercialKmh)) / gironaCommercialKmh) * 3600.0)
+	if o.Str("stopId") != "11" || o.Str("toStop") != "Stop 1" || o.Num("nextStopEtaSec") != wantEta {
+		t.Fatalf("expected Stop 1 with eta=%v, got %s", wantEta, toJSON(o))
 	}
 }

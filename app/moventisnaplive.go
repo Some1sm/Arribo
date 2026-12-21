@@ -596,138 +596,40 @@ func movNapEstimateLineBusRecords(cfg movNapLiveCfg, route rtRoute, movID int, p
 	if prof == nil || len(prof.Directions) == 0 || len(obs) == 0 || movID <= 0 {
 		return nil
 	}
-	ref := cfg.agencyID + ":" + route.Code
-	color := route.Color
-	if color == "" {
-		color = cfg.defaultColor
-	}
-	textColor := route.TextColor
-	if textColor == "" {
-		textColor = "#FFFFFF"
-	}
-
-	type cand struct {
-		dir        *rtLineDirection
-		stopIdx    int
-		obsAt      time.Time
-		baseEtaSec float64
-		etaSec     float64
-		ageSec     float64
-		busKm      float64
-	}
-	var out []estimatedBusRecord
-	for di := range prof.Directions {
-		d := &prof.Directions[di]
-		dirStr := strconv.Itoa(d.DirectionID)
-		if direction != "both" && direction != "" && dirStr != direction {
-			continue
-		}
-		if len(d.Stops) == 0 {
-			continue
-		}
-		cum := tmbCumKm(d.Stops)
-		var cands []cand
+	return estimateStopPredictionBusRecords(stopPredictionEstimateCfg{
+		agencyID:            cfg.agencyID,
+		agencyName:          cfg.agencyName,
+		idPrefix:            cfg.idPrefix,
+		defaultColor:        cfg.defaultColor,
+		positionSource:      cfg.sourceTag,
+		attribution:         cfg.attribution,
+		unofficial:          true,
+		commercialKmh:       cfg.commercialKmh,
+		dedupKm:             cfg.dedupKm,
+		maxEtaSec:           cfg.maxEtaSec,
+		obsMaxAge:           cfg.obsMaxAge,
+		stoppedThresholdSec: 25,
+		approachKm:          movMaxApproachKm,
+	}, route, prof, direction, now, func(d *rtLineDirection, _ string) []stopPredictionObs {
+		var out []stopPredictionObs
 		for si, st := range d.Stops {
 			o, ok := obs[st.ID]
 			if !ok {
-				continue
-			}
-			ageSec := now.Sub(o.at).Seconds()
-			if ageSec < 0 || ageSec > cfg.obsMaxAge.Seconds() {
 				continue
 			}
 			for _, a := range o.arrivals {
 				if !a.RealTime || a.MovLineID != movID {
 					continue
 				}
-				remSec := a.EtaSec - ageSec
-				if remSec < estimatedBusElapsedGraceSec || remSec > cfg.maxEtaSec {
-					continue
-				}
-				if remSec < 0 {
-					remSec = 0
-				}
-				backKm := (remSec / 3600.0) * cfg.commercialKmh
-				busKm := cum[si] - backKm
-				if busKm < 0 {
-					busKm = 0
-				}
-				cands = append(cands, cand{
-					dir:        d,
-					stopIdx:    si,
-					obsAt:      o.at,
-					baseEtaSec: a.EtaSec,
-					etaSec:     remSec,
-					ageSec:     ageSec,
-					busKm:      busKm,
+				out = append(out, stopPredictionObs{
+					stopIdx:   si,
+					obsAt:     o.at,
+					obsEtaSec: a.EtaSec,
 				})
 			}
 		}
-		sort.Slice(cands, func(i, j int) bool { return cands[i].etaSec < cands[j].etaSec })
-		var kept []cand
-		for _, c := range cands {
-			dup := false
-			for _, k := range kept {
-				if math.Abs(c.busKm-k.busKm) <= cfg.dedupKm {
-					dup = true
-					break
-				}
-			}
-			if !dup {
-				kept = append(kept, c)
-			}
-		}
-		for idx, c := range kept {
-			lat, lon, brg, nextIdx := tmbInterpolateStops(d.Stops, cum, c.busKm)
-			status := "IN_TRANSIT_TO"
-			if c.etaSec <= 25 {
-				status = "STOPPED_AT"
-				nextIdx = c.stopIdx
-				lat = d.Stops[c.stopIdx].Lat
-				lon = d.Stops[c.stopIdx].Lon
-			}
-			nextStop := d.Stops[nextIdx]
-			vid := fmt.Sprintf("EST_%s_%d", dirStr, idx+1)
-			obj := O(
-				"id", cfg.idPrefix+route.Code+"_"+vid,
-				"agencyId", cfg.agencyID,
-				"agency", cfg.agencyName,
-				"mode", "bus",
-				"vehicleId", vid,
-				"vehicleRef", vid,
-				"label", route.Code+"-"+vid,
-				"lineId", ref,
-				"lineCode", route.Code,
-				"lineRef", ref,
-				"lineName", strOrNil(route.Name),
-				"color", color,
-				"textColor", textColor,
-				"direction", dirStr,
-				"directionId", dirStr,
-				"destination", strOrNil(d.Headsign),
-				"lat", jsRound(lat*1e6)/1e6, "lon", jsRound(lon*1e6)/1e6,
-				"latitude", jsRound(lat*1e6)/1e6, "longitude", jsRound(lon*1e6)/1e6,
-				"bearing", jsRound(brg),
-				"stopId", strOrNil(nextStop.ID),
-				"stopName", strOrNil(nextStop.Name),
-				"toStop", strOrNil(nextStop.Name),
-				"nextStopEtaSec", jsRound(c.etaSec),
-				"currentStatus", status,
-				"isEstimated", true,
-				"isRealTime", false,
-				"isTheoretical", false,
-				"isGhostVehicle", false,
-				"unofficial", true,
-				"positionSource", cfg.sourceTag,
-				"predictionAgeSec", jsRound(c.ageSec),
-				"delayMins", nil,
-				"stale", false,
-				"attribution", cfg.attribution,
-			)
-			out = append(out, newEstimatedBusRecord(obj, c.obsAt, c.baseEtaSec, true, cfg.obsMaxAge))
-		}
-	}
-	return out
+		return out
+	})
 }
 
 // movNapEstimateLineBuses back-projects live ("real":"S") Moventis stop ETAs

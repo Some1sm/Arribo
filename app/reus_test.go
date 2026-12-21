@@ -772,7 +772,7 @@ func TestReusReadTimeAgingAndExpiration(t *testing.T) {
 			Stops: []rtLineStop{
 				{ID: "1", Name: "Montserrat", Lat: 41.145, Lon: 1.100},
 				{ID: "2", Name: "Oques", Lat: 41.155, Lon: 1.105},
-				{ID: "3", Name: "Barri Gaudí", Lat: 41.165, Lon: 1.110},
+				{ID: "3", Name: "Barri Gaudí", Lat: 41.170, Lon: 1.113},
 			},
 		}},
 	}
@@ -876,5 +876,46 @@ func TestReusLiveDeparturesMonotonicCountdown(t *testing.T) {
 	reusStopCache.mu.Unlock()
 	if deps := reusMergeLiveAndGTFSAt(0, t0.Add(-20*time.Second), "0", nil, t0); deps[0].(*Obj).Num("minutesAway") != 0 {
 		t.Errorf("reusMergeLiveAndGTFSAt at +20s minutesAway = %v, want 0", deps[0].(*Obj).Num("minutesAway"))
+	}
+}
+
+func TestReusEstimateApproachFilterAndNextStopEtaAlignment(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 12, 21, 10, 0, 0, 0, madrid)
+	route := rtRoute{Code: "L10", Name: "Montserrat - Barri Gaudí", Color: "#c8102e"}
+	prof := &rtLineProfile{
+		Code: "L10",
+		Directions: []rtLineDirection{{
+			DirectionID: 0,
+			Headsign:    "End",
+			Stops: []rtLineStop{
+				{ID: "1", Name: "Origin", Lat: 41.150, Lon: 1.100},
+				{ID: "2", Name: "Stop 1", Lat: 41.150, Lon: 1.112},
+				{ID: "3", Name: "Stop 2", Lat: 41.150, Lon: 1.124},
+				{ID: "4", Name: "End", Lat: 41.150, Lon: 1.136},
+			},
+		}},
+	}
+	cum := tmbCumKm(prof.Directions[0].Stops)
+
+	// Undeparted at Origin (5 min -> 1.17 km before stops[0]) is dropped.
+	if dropped := reusEstimateLineBusesFromSamples(route, prof, "0", map[string]int{"1": 5}, t0); len(dropped) != 0 {
+		t.Fatalf("expected undeparted Reus bus dropped, got %d", len(dropped))
+	}
+	// Approach within 0.3 km of Origin (1 min -> 0.233 km before stops[0]) is kept at Origin.
+	kept := reusEstimateLineBusesFromSamples(route, prof, "0", map[string]int{"1": 1}, t0)
+	if len(kept) != 1 || kept[0].(*Obj).Str("stopId") != "1" || kept[0].(*Obj).Str("toStop") != "Origin" {
+		t.Fatalf("expected 1 approach bus at Origin, got %s", toJSON(kept))
+	}
+
+	// Multi-stop back-projection from Stop 4 (10 min = 600s -> 2.33 km back -> between Stop 0 and Stop 1).
+	multi := reusEstimateLineBusesFromSamples(route, prof, "0", map[string]int{"4": 10}, t0)
+	if len(multi) != 1 {
+		t.Fatalf("expected 1 bus, got %d", len(multi))
+	}
+	o := multi[0].(*Obj)
+	wantEta := jsRound(((cum[1] - (cum[3] - (600.0/3600.0)*reusCommercialKmh)) / reusCommercialKmh) * 3600.0)
+	if o.Str("stopId") != "2" || o.Str("toStop") != "Stop 1" || o.Num("nextStopEtaSec") != wantEta {
+		t.Fatalf("expected Stop 1 with eta=%v, got %s", wantEta, toJSON(o))
 	}
 }

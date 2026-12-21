@@ -716,7 +716,12 @@ func abs64(n int64) int64 {
 // Per-line TTL cache for estimated TMB city bus positions on single-line view.
 type tmbBusLineCacheEntry struct {
 	at    time.Time
-	buses []any
+	buses []estimatedBusRecord
+}
+
+type tmbBusStopSample struct {
+	at       time.Time
+	arrivals []tmbArrival
 }
 
 var tmbBusLineCache = struct {
@@ -797,165 +802,89 @@ func tmbInterpolateStops(stops []rtLineStop, cum []float64, targetKm float64) (l
 	return stops[last].Lat, stops[last].Lon, 0, last
 }
 
-// tmbEstimateLineBusesFromSamples synthesizes estimated TMB city bus positions
-// from sampled per-stop iTransit arrivals (each carrying a unique id_bus).
-// Every bus is marked honestly as estimated (isEstimated: true, isRealTime: false,
-// positionSource: "tmb_stop_predictions").
-func tmbEstimateLineBusesFromSamples(route rtRoute, prof *rtLineProfile, direction string, samples map[string][]tmbArrival, now time.Time) []any {
-	buses := []any{}
+// tmbEstimateLineBusRecords synthesizes read-time ageable estimated TMB city
+// bus records from sampled per-stop iTransit arrivals (each carrying a unique
+// id_bus) anchored to each stop's observation timestamp.
+func tmbEstimateLineBusRecords(route rtRoute, prof *rtLineProfile, direction string, samples map[string]tmbBusStopSample, now time.Time) []estimatedBusRecord {
 	if prof == nil || len(prof.Directions) == 0 || len(samples) == 0 {
-		return buses
+		return nil
 	}
 	wantCode := strings.ToUpper(strings.TrimSpace(route.Code))
-	nowMs := now.UnixMilli()
-	ref := tmbAgencyID + ":" + route.Code
-	color := route.Color
-	if color == "" {
-		color = "#E2001A"
-	}
-	textColor := route.TextColor
-	if textColor == "" {
-		textColor = "#FFFFFF"
-	}
-	attr := tmbAttributionWithDate(now)
-
-	type bestObs struct {
-		dir      *rtLineDirection
-		stopIdx  int
-		etaSec   float64
-		arriveMs int64
-		arr      tmbArrival
-	}
-	bestByBus := map[string]bestObs{}
-
-	for di := range prof.Directions {
-		d := &prof.Directions[di]
-		dirStr := strconv.Itoa(d.DirectionID)
-		if direction != "both" && direction != "" && dirStr != direction {
-			continue
-		}
+	return estimateStopPredictionBusRecords(stopPredictionEstimateCfg{
+		agencyID:            tmbAgencyID,
+		agencyName:          tmbOperator.Name,
+		idPrefix:            "TMB_BUS_",
+		defaultColor:        "#E2001A",
+		positionSource:      "tmb_stop_predictions",
+		attribution:         tmbAttributionWithDate(now),
+		unofficial:          false,
+		commercialKmh:       tmbBusCommercialKmh,
+		dedupKm:             0,
+		maxEtaSec:           tmbBusMaxEtaSec,
+		obsMaxAge:           tmbBusCacheTTL,
+		stoppedThresholdSec: 15,
+		approachKm:          movMaxApproachKm,
+	}, route, prof, direction, now, func(d *rtLineDirection, dirStr string) []stopPredictionObs {
+		var out []stopPredictionObs
 		for si, st := range d.Stops {
 			sc := tmbBusStopCode(st.ID)
 			if sc == "" {
 				continue
 			}
-			arrs, ok := samples[sc]
-			if !ok || len(arrs) == 0 {
+			sample, ok := samples[sc]
+			if !ok || len(sample.arrivals) == 0 {
 				continue
 			}
-			for _, a := range arrs {
+			obsAt := sample.at
+			if obsAt.IsZero() {
+				obsAt = now
+			}
+			obsMs := obsAt.UnixMilli()
+			for _, a := range sample.arrivals {
 				if strings.ToUpper(strings.TrimSpace(a.Line)) != wantCode {
 					continue
 				}
 				if a.Direction != "" && a.Direction != dirStr {
 					continue
 				}
-				etaSec := float64(a.ArriveMs-nowMs) / 1000.0
-				if etaSec < -30 || etaSec > tmbBusMaxEtaSec {
-					continue
-				}
 				vid := a.VehicleID
-				if vid == "" {
-					vid = fmtCoordKey(st.Lat, st.Lon) + "_" + strconv.FormatInt(a.ArriveMs/60000, 10)
+				keyPart := vid
+				if keyPart == "" {
+					keyPart = fmtCoordKey(st.Lat, st.Lon) + "_" + strconv.FormatInt(a.ArriveMs/60000, 10)
 				}
-				key := dirStr + "\x00" + vid
-				if prev, exists := bestByBus[key]; !exists || etaSec < prev.etaSec {
-					bestByBus[key] = bestObs{
-						dir:      d,
-						stopIdx:  si,
-						etaSec:   etaSec,
-						arriveMs: a.ArriveMs,
-						arr:      a,
-					}
-				}
+				out = append(out, stopPredictionObs{
+					stopIdx:    si,
+					obsAt:      obsAt,
+					obsEtaSec:  float64(a.ArriveMs-obsMs) / 1000.0,
+					dedupKey:   dirStr + "\x00" + keyPart,
+					vehicleID:  vid,
+					dest:       a.Dest,
+					wheelchair: a.Wheelchair,
+				})
 			}
 		}
-	}
+		return out
+	})
+}
 
-	if len(bestByBus) == 0 {
-		return buses
+// tmbEstimateLineBusesFromSamples synthesizes estimated TMB city bus positions
+// from sampled per-stop iTransit arrivals (each carrying a unique id_bus).
+// Every bus is marked honestly as estimated (isEstimated: true, isRealTime: false,
+// positionSource: "tmb_stop_predictions").
+func tmbEstimateLineBusesFromSamples(route rtRoute, prof *rtLineProfile, direction string, samples map[string][]tmbArrival, now time.Time) []any {
+	if prof == nil || len(prof.Directions) == 0 || len(samples) == 0 {
+		return []any{}
 	}
-
-	cumByDir := map[int][]float64{}
-	keys := make([]string, 0, len(bestByBus))
-	for k := range bestByBus {
-		keys = append(keys, k)
+	wrapped := make(map[string]tmbBusStopSample, len(samples))
+	for sc, arrs := range samples {
+		wrapped[sc] = tmbBusStopSample{at: now, arrivals: arrs}
 	}
-	sort.Strings(keys)
-
-	for _, k := range keys {
-		obs := bestByBus[k]
-		d := obs.dir
-		cum, ok := cumByDir[d.DirectionID]
-		if !ok {
-			cum = tmbCumKm(d.Stops)
-			cumByDir[d.DirectionID] = cum
-		}
-		clampedEta := math.Max(0, obs.etaSec)
-		backKm := (clampedEta / 3600.0) * tmbBusCommercialKmh
-		targetKm := cum[obs.stopIdx] - backKm
-		if targetKm < 0 {
-			targetKm = 0
-		}
-		lat, lon, brg, nextIdx := tmbInterpolateStops(d.Stops, cum, targetKm)
-		status := "IN_TRANSIT_TO"
-		if obs.etaSec <= 15 {
-			status = "STOPPED_AT"
-			nextIdx = obs.stopIdx
-			lat = d.Stops[obs.stopIdx].Lat
-			lon = d.Stops[obs.stopIdx].Lon
-		}
-		nextStop := d.Stops[nextIdx]
-		dest := obs.arr.Dest
-		if dest == "" {
-			dest = d.Headsign
-		}
-		dirStr := strconv.Itoa(d.DirectionID)
-		vid := obs.arr.VehicleID
-		if vid == "" {
-			vid = "EST_" + strconv.Itoa(obs.stopIdx)
-		}
-		obj := O(
-			"id", "TMB_BUS_"+route.Code+"_"+vid,
-			"agencyId", tmbAgencyID,
-			"agency", tmbOperator.Name,
-			"mode", "bus",
-			"vehicleId", vid,
-			"vehicleRef", vid,
-			"label", route.Code+"-"+vid,
-			"lineId", ref,
-			"lineCode", route.Code,
-			"lineRef", ref,
-			"lineName", strOrNil(route.Name),
-			"color", color,
-			"textColor", textColor,
-			"direction", dirStr,
-			"directionId", dirStr,
-			"destination", strOrNil(dest),
-			"lat", jsRound(lat*1e6)/1e6, "lon", jsRound(lon*1e6)/1e6,
-			"latitude", jsRound(lat*1e6)/1e6, "longitude", jsRound(lon*1e6)/1e6,
-			"bearing", jsRound(brg),
-			"stopId", strOrNil(nextStop.ID),
-			"stopName", strOrNil(nextStop.Name),
-			"toStop", strOrNil(nextStop.Name),
-			"nextStopEtaSec", jsRound(clampedEta),
-			"currentStatus", status,
-			"isEstimated", true,
-			"isRealTime", false,
-			"isTheoretical", false,
-			"isGhostVehicle", false,
-			"positionSource", "tmb_stop_predictions",
-			"predictionAgeSec", 0.0,
-			"delayMins", nil,
-			"stale", false,
-			"attribution", attr,
-		)
-		if obs.arr.Wheelchair != nil {
-			obj.Set("wheelchairAccessible", *obs.arr.Wheelchair)
-		}
-		buses = append(buses, obj)
+	records := tmbEstimateLineBusRecords(route, prof, direction, wrapped, now)
+	out := materializeEstimatedBusRecords(records, now, nil)
+	if out == nil {
+		return []any{}
 	}
-	return buses
+	return out
 }
 
 // tmbBusLineBuses samples up to tmbBusSamplePerDir stops per visible direction
@@ -970,14 +899,18 @@ func tmbBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction strin
 		return []any{}
 	}
 	cacheKey := strings.ToUpper(strings.TrimSpace(code)) + "\x00" + direction
-	if out, hit := func() ([]any, bool) {
+	if recs, hit := func() ([]estimatedBusRecord, bool) {
 		tmbBusLineCache.mu.Lock()
 		defer tmbBusLineCache.mu.Unlock()
 		if e, ok := tmbBusLineCache.entries[cacheKey]; ok && now.Sub(e.at) <= tmbBusCacheTTL {
-			return append([]any(nil), e.buses...), true
+			return append([]estimatedBusRecord(nil), e.buses...), true
 		}
 		return nil, false
 	}(); hit {
+		out := materializeEstimatedBusRecords(recs, now, nil)
+		if out == nil {
+			return []any{}
+		}
 		return out
 	}
 
@@ -1012,7 +945,7 @@ func tmbBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction strin
 		return []any{}
 	}
 
-	samples := make(map[string][]tmbArrival, len(stopCodes))
+	samples := make(map[string]tmbBusStopSample, len(stopCodes))
 	var smu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
@@ -1027,19 +960,19 @@ func tmbBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction strin
 				case <-ctx.Done():
 					return
 				}
-				arr, _, ok := fetchTmbBusStop(ctx, stopCode, now)
+				arr, obsAt, ok := fetchTmbBusStop(ctx, stopCode, now)
 				if !ok || len(arr) == 0 {
 					return
 				}
 				smu.Lock()
 				defer smu.Unlock()
-				samples[stopCode] = arr
+				samples[stopCode] = tmbBusStopSample{at: obsAt, arrivals: arr}
 			})
 		}(sc)
 	}
 	wg.Wait()
 
-	buses := tmbEstimateLineBusesFromSamples(route, prof, direction, samples, now)
+	records := tmbEstimateLineBusRecords(route, prof, direction, samples, now)
 
 	func() {
 		tmbBusLineCache.mu.Lock()
@@ -1054,8 +987,12 @@ func tmbBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction strin
 				tmbBusLineCache.entries = map[string]tmbBusLineCacheEntry{}
 			}
 		}
-		tmbBusLineCache.entries[cacheKey] = tmbBusLineCacheEntry{at: now, buses: append([]any(nil), buses...)}
+		tmbBusLineCache.entries[cacheKey] = tmbBusLineCacheEntry{at: now, buses: append([]estimatedBusRecord(nil), records...)}
 	}()
 
-	return buses
+	out := materializeEstimatedBusRecords(records, now, nil)
+	if out == nil {
+		return []any{}
+	}
+	return out
 }

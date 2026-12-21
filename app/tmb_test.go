@@ -1173,3 +1173,149 @@ func TestTmbBusNegCacheBoundedAndPruned(t *testing.T) {
 		t.Fatalf("tmbBusCache.negUntil grew to %d, want <= %d", finalLen, tmbBusCacheMaxSize)
 	}
 }
+
+func TestTmbEstimateApproachFilterAlignmentAndCacheAging(t *testing.T) {
+	resetTmbStateForTest(t)
+	t.Setenv("ARRIBO_TMB", "1")
+	t.Setenv("TMB_APP_ID", "test-id")
+	t.Setenv("TMB_APP_KEY", "test-key")
+
+	t0 := time.Date(2026, 12, 21, 10, 0, 0, 0, madrid)
+	route := rtRoute{Code: "H10", Name: "Pl. Sants - Olímpic", Color: "#0072CE"}
+	prof := &rtLineProfile{
+		Code: "H10",
+		Directions: []rtLineDirection{{
+			DirectionID: 0,
+			Headsign:    "Olímpic de Badalona",
+			Stops: []rtLineStop{
+				{ID: "2.100", Name: "Origin", Lat: 41.380, Lon: 2.100},
+				{ID: "2.101", Name: "Stop 1", Lat: 41.380, Lon: 2.112},
+				{ID: "2.102", Name: "Stop 2", Lat: 41.380, Lon: 2.124},
+				{ID: "2.103", Name: "End", Lat: 41.380, Lon: 2.136},
+			},
+		}},
+	}
+	cum := tmbCumKm(prof.Directions[0].Stops)
+
+	// 1. Undeparted (busKm < -0.3 km) is dropped; within 0.3 km of stops[0] renders at stops[0].
+	approachBuses := tmbEstimateLineBusesFromSamples(route, prof, "0", map[string][]tmbArrival{
+		"100": {
+			{Line: "H10", Direction: "0", ArriveMs: t0.Add(5 * time.Minute).UnixMilli(), VehicleID: "undeparted"},   // -1.08 km -> dropped
+			{Line: "H10", Direction: "0", ArriveMs: t0.Add(60 * time.Second).UnixMilli(), VehicleID: "approaching"}, // -0.217 km -> kept at Origin
+		},
+	}, t0)
+	if len(approachBuses) != 1 || approachBuses[0].(*Obj).Str("vehicleId") != "approaching" || approachBuses[0].(*Obj).Str("stopId") != "2.100" {
+		t.Fatalf("expected only approaching bus at 2.100, got %s", toJSON(approachBuses))
+	}
+
+	// 2. Multi-stop back-projection aligns stopId/stopName/toStop with proportional nextStopEtaSec.
+	multiBuses := tmbEstimateLineBusesFromSamples(route, prof, "0", map[string][]tmbArrival{
+		"103": {
+			{Line: "H10", Direction: "0", ArriveMs: t0.Add(600 * time.Second).UnixMilli(), VehicleID: "mid"}, // 2.17 km back -> between Stop 0 and Stop 1
+		},
+	}, t0)
+	if len(multiBuses) != 1 {
+		t.Fatalf("expected 1 bus, got %d", len(multiBuses))
+	}
+	mo := multiBuses[0].(*Obj)
+	wantEta := jsRound(((cum[1] - (cum[3] - (600.0/3600.0)*tmbBusCommercialKmh)) / tmbBusCommercialKmh) * 3600.0)
+	if mo.Str("stopId") != "2.101" || mo.Str("stopName") != "Stop 1" || mo.Str("toStop") != "Stop 1" || mo.Num("nextStopEtaSec") != wantEta {
+		t.Fatalf("expected Stop 1 with eta=%v, got %s", wantEta, toJSON(mo))
+	}
+
+	// 3. Cached tmbBusLineBuses ages predictionAgeSec and decrements nextStopEtaSec on read,
+	// preserves base *Obj immutability, and drops vehicles past estimatedBusElapsedGraceSec.
+	var calls atomic.Int32
+	rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		if strings.HasSuffix(r.URL.Path, "/parades/101") {
+			body := fmt.Sprintf(`{
+				"timestamp": %d,
+				"parades": [{
+					"codi_parada": "101",
+					"linies_trajectes": [{
+						"transit_namespace": "bus",
+						"nom_linia": "H10",
+						"id_sentit": 1,
+						"desti_trajecte": "Olímpic de Badalona",
+						"propers_busos": [
+							{"temps_arribada": %d, "id_bus": 2001},
+							{"temps_arribada": %d, "id_bus": 2002}
+						]
+					}]
+				}]
+			}`, t0.UnixMilli(), t0.Add(180*time.Second).UnixMilli(), t0.Add(10*time.Second).UnixMilli())
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(body)),
+			}, nil
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"timestamp":0,"parades":[]}`)),
+		}, nil
+	})
+
+	op := &rtCatalogOp{
+		AgencyID: tmbAgencyID,
+		Mode:     "bus",
+		Lines:    []rtRoute{route},
+		Profiles: map[string]*rtLineProfile{"H10": prof},
+	}
+	ctx := context.Background()
+
+	got0 := tmbBusLineBuses(ctx, op, "H10", "0", t0)
+	if len(got0) != 2 {
+		t.Fatalf("at t0: expected 2 buses, got %d (%s)", len(got0), toJSON(got0))
+	}
+	if got0[0].(*Obj).Str("vehicleId") != "2001" || got0[0].(*Obj).Num("predictionAgeSec") != 0 || got0[0].(*Obj).Num("nextStopEtaSec") != 180 {
+		t.Fatalf("at t0 bus 2001: got %s", toJSON(got0[0]))
+	}
+	if got0[1].(*Obj).Str("vehicleId") != "2002" || got0[1].(*Obj).Str("currentStatus") != "STOPPED_AT" || got0[1].(*Obj).Num("nextStopEtaSec") != 0 {
+		t.Fatalf("at t0 bus 2002: got %s", toJSON(got0[1]))
+	}
+	callsAfterFetch := calls.Load()
+
+	// Read 5 seconds later from line cache: zero new HTTP calls, age=+5s, eta=-5s.
+	got5 := tmbBusLineBuses(ctx, op, "H10", "0", t0.Add(5*time.Second))
+	if calls.Load() != callsAfterFetch {
+		t.Fatalf("expected cache hit with no new HTTP calls: got %d vs %d", calls.Load(), callsAfterFetch)
+	}
+	if len(got5) != 2 {
+		t.Fatalf("at +5s: expected 2 buses, got %d", len(got5))
+	}
+	if got5[0].(*Obj).Num("predictionAgeSec") != 5 || got5[0].(*Obj).Num("nextStopEtaSec") != 175 {
+		t.Errorf("at +5s bus 2001: age=%v eta=%v, want 5/175", got5[0].(*Obj).Num("predictionAgeSec"), got5[0].(*Obj).Num("nextStopEtaSec"))
+	}
+	if got5[1].(*Obj).Num("predictionAgeSec") != 5 || got5[1].(*Obj).Num("nextStopEtaSec") != 0 {
+		t.Errorf("at +5s bus 2002: age=%v eta=%v, want 5/0", got5[1].(*Obj).Num("predictionAgeSec"), got5[1].(*Obj).Num("nextStopEtaSec"))
+	}
+
+	// Cached base *Obj must never be mutated by read-time aging.
+	tmbBusLineCache.mu.Lock()
+	entry := tmbBusLineCache.entries["H10\x000"]
+	baseAge := entry.buses[0].base.Num("predictionAgeSec")
+	baseEta := entry.buses[0].base.Num("nextStopEtaSec")
+	tmbBusLineCache.mu.Unlock()
+	if baseAge != 0 || baseEta != 180 {
+		t.Errorf("cached base *Obj mutated: age=%v eta=%v, want 0/180", baseAge, baseEta)
+	}
+
+	// Vehicle past estimatedBusElapsedGraceSec (-30s) is dropped on read even if line cache entry is still present.
+	tmbBusLineCache.mu.Lock()
+	// Simulate a stop observation fetched 35s earlier while the line cache entry is fresh:
+	// bus 2002 (baseEta=0 at obsAt) has remSec=-35 < -30 -> dropped, while bus 2001 (maxAge extended for grace test) stays.
+	graceRecs := []estimatedBusRecord{
+		newEstimatedBusRecord(entry.buses[0].base, t0, 180, true, time.Minute),
+		newEstimatedBusRecord(entry.buses[1].base, t0, 0, true, time.Minute),
+	}
+	tmbBusLineCache.entries["H10\x000"] = tmbBusLineCacheEntry{at: t0.Add(30 * time.Second), buses: graceRecs}
+	tmbBusLineCache.mu.Unlock()
+
+	got35 := tmbBusLineBuses(ctx, op, "H10", "0", t0.Add(35*time.Second))
+	if len(got35) != 1 || got35[0].(*Obj).Str("vehicleId") != "2001" || got35[0].(*Obj).Num("predictionAgeSec") != 35 || got35[0].(*Obj).Num("nextStopEtaSec") != 145 {
+		t.Fatalf("at +35s: expected only bus 2001 (age=35, eta=145) with bus 2002 dropped past grace, got %s", toJSON(got35))
+	}
+}

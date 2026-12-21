@@ -1220,3 +1220,48 @@ func TestLleidaLiveDeparturesMonotonicCountdown(t *testing.T) {
 		t.Errorf("minutesAway = (%v -> %v), want (5 -> 4)", d0[1].(*Obj).Num("minutesAway"), d55[0].(*Obj).Num("minutesAway"))
 	}
 }
+
+func TestLleidaEstimateApproachFilterAndNextStopEtaAlignment(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 12, 21, 10, 0, 0, 0, madrid)
+	route := rtRoute{Code: "1", Name: "Interior", Color: "#007a5a"}
+	prof := &rtLineProfile{
+		Code: "1",
+		Directions: []rtLineDirection{{
+			DirectionID: 0,
+			Headsign:    "End",
+			Stops: []rtLineStop{
+				{ID: "100", Name: "Origin", Lat: 41.615, Lon: 0.610},
+				{ID: "101", Name: "Stop 1", Lat: 41.615, Lon: 0.622},
+				{ID: "102", Name: "Stop 2", Lat: 41.615, Lon: 0.634},
+				{ID: "103", Name: "End", Lat: 41.615, Lon: 0.646},
+			},
+		}},
+	}
+	cum := tmbCumKm(prof.Directions[0].Stops)
+
+	obs := map[string]lleidaHubObs{
+		"100": {stopID: "100", at: t0, arrivals: []lleidaArrival{
+			{LineCode: "1", EtaSec: 300, RealTime: true}, // backKm=1.25 km -> busKm=-1.25 < -0.3 -> dropped
+			{LineCode: "1", EtaSec: 50, RealTime: true},  // backKm=0.21 km -> busKm=-0.21 >= -0.3 -> kept at Origin
+		}},
+	}
+	buses := lleidaEstimateLineBuses(route, prof, "0", obs, t0)
+	if len(buses) != 1 || buses[0].Str("stopId") != "100" || buses[0].Str("toStop") != "Origin" {
+		t.Fatalf("expected 1 approach bus at Origin, got %d (%v)", len(buses), buses)
+	}
+
+	obsMulti := map[string]lleidaHubObs{
+		"103": {stopID: "103", at: t0, arrivals: []lleidaArrival{
+			{LineCode: "1", EtaSec: 540, RealTime: true}, // backKm=2.25 km -> between Stop 0 and Stop 1
+		}},
+	}
+	multi := lleidaEstimateLineBuses(route, prof, "0", obsMulti, t0)
+	if len(multi) != 1 {
+		t.Fatalf("expected 1 bus, got %d", len(multi))
+	}
+	wantEta := jsRound(((cum[1] - (cum[3] - (540.0/3600.0)*lleidaCommercialKmh)) / lleidaCommercialKmh) * 3600.0)
+	if multi[0].Str("stopId") != "101" || multi[0].Str("toStop") != "Stop 1" || multi[0].Num("nextStopEtaSec") != wantEta {
+		t.Fatalf("expected Stop 1 with eta=%v, got %s", wantEta, toJSON(multi[0]))
+	}
+}

@@ -613,138 +613,40 @@ func lleidaEstimateLineBusRecords(route rtRoute, prof *rtLineProfile, direction 
 	if prof == nil || len(prof.Directions) == 0 || len(obs) == 0 {
 		return nil
 	}
-	ref := movLleidaAgencyID + ":" + route.Code
-	color := route.Color
-	if color == "" {
-		color = "#007a5a"
-	}
-	textColor := route.TextColor
-	if textColor == "" {
-		textColor = "#FFFFFF"
-	}
-
-	type cand struct {
-		dir        *rtLineDirection
-		stopIdx    int
-		obsAt      time.Time
-		baseEtaSec float64
-		etaSec     float64
-		ageSec     float64
-		busKm      float64
-	}
-	var out []estimatedBusRecord
-	for di := range prof.Directions {
-		d := &prof.Directions[di]
-		dirStr := strconv.Itoa(d.DirectionID)
-		if direction != "both" && direction != "" && dirStr != direction {
-			continue
-		}
-		if len(d.Stops) == 0 {
-			continue
-		}
-		cum := tmbCumKm(d.Stops)
-		var cands []cand
+	return estimateStopPredictionBusRecords(stopPredictionEstimateCfg{
+		agencyID:            movLleidaAgencyID,
+		agencyName:          "Moventis Lleida",
+		idPrefix:            "LLEIDA_BUS_",
+		defaultColor:        "#007a5a",
+		positionSource:      "moventis_lleida_predictions",
+		attribution:         lleidaAttribution,
+		unofficial:          true,
+		commercialKmh:       lleidaCommercialKmh,
+		dedupKm:             lleidaDedupKm,
+		maxEtaSec:           30 * 60,
+		obsMaxAge:           lleidaObsMaxAge,
+		stoppedThresholdSec: 25,
+		approachKm:          movMaxApproachKm,
+	}, route, prof, direction, now, func(d *rtLineDirection, _ string) []stopPredictionObs {
+		var out []stopPredictionObs
 		for si, st := range d.Stops {
 			o, ok := obs[st.ID]
 			if !ok {
-				continue
-			}
-			ageSec := now.Sub(o.at).Seconds()
-			if ageSec < 0 || ageSec > lleidaObsMaxAge.Seconds() {
 				continue
 			}
 			for _, a := range o.arrivals {
 				if !a.RealTime || !strings.EqualFold(a.LineCode, route.Code) {
 					continue
 				}
-				remSec := a.EtaSec - ageSec
-				if remSec < estimatedBusElapsedGraceSec || remSec > 30*60 {
-					continue
-				}
-				if remSec < 0 {
-					remSec = 0
-				}
-				backKm := (remSec / 3600.0) * lleidaCommercialKmh
-				busKm := cum[si] - backKm
-				if busKm < 0 {
-					busKm = 0
-				}
-				cands = append(cands, cand{
-					dir:        d,
-					stopIdx:    si,
-					obsAt:      o.at,
-					baseEtaSec: a.EtaSec,
-					etaSec:     remSec,
-					ageSec:     ageSec,
-					busKm:      busKm,
+				out = append(out, stopPredictionObs{
+					stopIdx:   si,
+					obsAt:     o.at,
+					obsEtaSec: a.EtaSec,
 				})
 			}
 		}
-		sort.Slice(cands, func(i, j int) bool { return cands[i].etaSec < cands[j].etaSec })
-		var kept []cand
-		for _, c := range cands {
-			dup := false
-			for _, k := range kept {
-				if math.Abs(c.busKm-k.busKm) <= lleidaDedupKm {
-					dup = true
-					break
-				}
-			}
-			if !dup {
-				kept = append(kept, c)
-			}
-		}
-		for idx, c := range kept {
-			lat, lon, brg, nextIdx := tmbInterpolateStops(d.Stops, cum, c.busKm)
-			status := "IN_TRANSIT_TO"
-			if c.etaSec <= 25 {
-				status = "STOPPED_AT"
-				nextIdx = c.stopIdx
-				lat = d.Stops[c.stopIdx].Lat
-				lon = d.Stops[c.stopIdx].Lon
-			}
-			nextStop := d.Stops[nextIdx]
-			vid := fmt.Sprintf("EST_%s_%d", dirStr, idx+1)
-			obj := O(
-				"id", "LLEIDA_BUS_"+route.Code+"_"+vid,
-				"agencyId", movLleidaAgencyID,
-				"agency", "Moventis Lleida",
-				"mode", "bus",
-				"vehicleId", vid,
-				"vehicleRef", vid,
-				"label", route.Code+"-"+vid,
-				"lineId", ref,
-				"lineCode", route.Code,
-				"lineRef", ref,
-				"lineName", strOrNil(route.Name),
-				"color", color,
-				"textColor", textColor,
-				"direction", dirStr,
-				"directionId", dirStr,
-				"destination", strOrNil(d.Headsign),
-				"lat", jsRound(lat*1e6)/1e6, "lon", jsRound(lon*1e6)/1e6,
-				"latitude", jsRound(lat*1e6)/1e6, "longitude", jsRound(lon*1e6)/1e6,
-				"bearing", jsRound(brg),
-				"stopId", strOrNil(nextStop.ID),
-				"stopName", strOrNil(nextStop.Name),
-				"toStop", strOrNil(nextStop.Name),
-				"nextStopEtaSec", jsRound(c.etaSec),
-				"currentStatus", status,
-				"isEstimated", true,
-				"isRealTime", false,
-				"isTheoretical", false,
-				"isGhostVehicle", false,
-				"unofficial", true,
-				"positionSource", "moventis_lleida_predictions",
-				"predictionAgeSec", jsRound(c.ageSec),
-				"delayMins", nil,
-				"stale", false,
-				"attribution", lleidaAttribution,
-			)
-			out = append(out, newEstimatedBusRecord(obj, c.obsAt, c.baseEtaSec, true, lleidaObsMaxAge))
-		}
-	}
-	return out
+		return out
+	})
 }
 
 // lleidaEstimateLineBuses back-projects live ("real":"S") Moventis Lleida stop
