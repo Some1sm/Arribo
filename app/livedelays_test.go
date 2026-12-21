@@ -424,16 +424,165 @@ func TestLiveDelaysSortingTieBreakingAndMinStopFilter(t *testing.T) {
 		}
 	}
 
-	netReps := s.networkReports(24, nil, t0.Add(5*time.Minute))
-	if len(netReps) != 1 {
-		t.Fatalf("expected 1 network report, got %d", len(netReps))
+	for run := 0; run < 20; run++ {
+		netReps := s.networkReports(24, nil, t0.Add(5*time.Minute))
+		if len(netReps) != 1 {
+			t.Fatalf("run %d: expected 1 network report, got %d", run, len(netReps))
+		}
+		net := netReps[0].(*Obj)
+		netLines := net.Arr("rankingMostDelayed")
+		if len(netLines) != len(wantLines) {
+			t.Fatalf("run %d: expected %d network lines, got %d", run, len(wantLines), len(netLines))
+		}
+		for i, want := range wantLines {
+			if got := netLines[i].(*Obj).Str("lineCode"); got != want {
+				t.Fatalf("run %d: rankingMostDelayed[%d] = %q, want %q (all: %s)", run, i, got, want, toJSON(net))
+			}
+		}
+		netStops := net.Arr("allStopDelays")
+		if len(netStops) != len(wantStops) {
+			t.Fatalf("run %d: expected %d network stops (>=2 visits), got %d", run, len(wantStops), len(netStops))
+		}
+		for i, want := range wantStops {
+			if got := netStops[i].(*Obj).Str("stopName"); got != want {
+				t.Fatalf("run %d: allStopDelays[%d] = %q, want %q (all: %s)", run, i, got, want, toJSON(net))
+			}
+		}
 	}
-	netStops := netReps[0].(*Obj).Arr("allStopDelays")
-	if len(netStops) != 3 {
-		t.Fatalf("expected 3 network stops (>=2 visits), got %d", len(netStops))
+}
+
+func TestLiveDelaysNetworkReportsTieBreakingAndTruncationDeterminism(t *testing.T) {
+	s := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	t0 := time.Date(2026, 11, 25, 10, 0, 0, 0, madrid)
+	ts := t0
+	add := func(line, stop string, delaySec int32) {
+		ts = ts.Add(5 * time.Second)
+		s.record(ambAgencyID, line, stop, fmt.Sprintf("t-%d", ts.UnixMilli()), delaySec, ts)
 	}
-	if netStops[0].(*Obj).Str("stopName") != "Worst" {
-		t.Fatalf("expected Worst first in network allStopDelays, got %s", netStops[0].(*Obj).Str("stopName"))
+
+	// Single-visit stop on line L0 (+20m): line L0 must appear first (minCount=1),
+	// while its stop must be excluded from allStopDelays (minCount=2).
+	add("L0", "OnlyOnce", 1200)
+
+	// Tied avgDelay = +4.0m across lines B2 and B1:
+	// - B2/MaxHigh: (+6m, +2m) -> avg +4.0m, max +6.0m
+	// - B2/RawMaxHi: direct samples (4.04m, 3.96m) -> avg +4.0m, raw max 4.04m (round1 = 4.0)
+	// - B1/RawMaxLo: direct samples (4.02m, 3.98m) -> avg +4.0m, raw max 4.02m (round1 = 4.0)
+	// - B2/Shared: (+4m, +4m) -> avg +4.0m, max +4.0m, line B2
+	// - B1/Shared: (+4m, +4m) -> avg +4.0m, max +4.0m, line B1 (beats B2/Shared by line ascending)
+	// - B1/Alpha & B1/Zebra: (+4m, +4m) -> avg +4.0m, max +4.0m, line B1 (Alpha < Shared < Zebra)
+	add("B2", "MaxHigh", 360)
+	add("B2", "MaxHigh", 120)
+	add("B2", "Shared", 240)
+	add("B2", "Shared", 240)
+	add("B1", "Zebra", 240)
+	add("B1", "Zebra", 240)
+	add("B1", "Shared", 240)
+	add("B1", "Shared", 240)
+	add("B1", "Alpha", 240)
+	add("B1", "Alpha", 240)
+	addRaw := func(line, stop string, delayMins float64) {
+		ts = ts.Add(5 * time.Second)
+		s.byAgency[ambAgencyID].samples = append(s.byAgency[ambAgencyID].samples, liveDelaySample{
+			TsMs: ts.UnixMilli(), Line: line, Stop: stop, TripKey: fmt.Sprintf("raw-%d", ts.UnixMilli()), DelayMins: delayMins,
+		})
+	}
+	addRaw("B2", "RawMaxHi", 4.04)
+	addRaw("B2", "RawMaxHi", 3.96)
+	addRaw("B1", "RawMaxLo", 4.02)
+	addRaw("B1", "RawMaxLo", 3.98)
+
+	// Negative avgDelay = -2.0m ties:
+	// - N2/NegMaxHi: (-3m, -1m) -> avg -2.0m, max -1.0m (beats max -2.0m)
+	// - N1/NegMaxLo: (-2m, -2m) -> avg -2.0m, max -2.0m
+	add("N2", "NegMaxHi", -180)
+	add("N2", "NegMaxHi", -60)
+	add("N1", "NegMaxLo", -120)
+	add("N1", "NegMaxLo", -120)
+
+	wantLines := []string{"L0", "B1", "B2", "N1", "N2"}
+	wantStops := []string{
+		"B2|MaxHigh",
+		"B2|RawMaxHi",
+		"B1|RawMaxLo",
+		"B1|Alpha",
+		"B1|Shared",
+		"B1|Zebra",
+		"B2|Shared",
+		"N2|NegMaxHi",
+		"N1|NegMaxLo",
+	}
+
+	now := ts.Add(2 * time.Minute)
+	for run := 0; run < 25; run++ {
+		netReps := s.networkReports(24, nil, now)
+		if len(netReps) != 1 {
+			t.Fatalf("run %d: expected 1 network report, got %d", run, len(netReps))
+		}
+		net := netReps[0].(*Obj)
+
+		netLines := net.Arr("rankingMostDelayed")
+		if len(netLines) != len(wantLines) {
+			t.Fatalf("run %d: rankingMostDelayed len = %d, want %d", run, len(netLines), len(wantLines))
+		}
+		for i, want := range wantLines {
+			if got := netLines[i].(*Obj).Str("lineCode"); got != want {
+				t.Fatalf("run %d: rankingMostDelayed[%d] = %q, want %q", run, i, got, want)
+			}
+		}
+
+		netStops := net.Arr("allStopDelays")
+		if len(netStops) != len(wantStops) {
+			t.Fatalf("run %d: allStopDelays len = %d, want %d", run, len(netStops), len(wantStops))
+		}
+		for i, want := range wantStops {
+			row := netStops[i].(*Obj)
+			got := row.Str("lineCode") + "|" + row.Str("stopName")
+			if got != want {
+				t.Fatalf("run %d: allStopDelays[%d] = %q, want %q", run, i, got, want)
+			}
+		}
+	}
+
+	// Truncation determinism: seed railNetworkStops + 25 stops all tied at avgDelay = 3.0m
+	// and verify identical allStopDelays membership and order across repeated runs.
+	truncStore := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	truncTs := t0
+	const totalTied = railNetworkStops + 25
+	for i := totalTied; i >= 1; i-- {
+		line := fmt.Sprintf("L%02d", (i%3)+1)
+		stop := fmt.Sprintf("Stop-%03d", i)
+		spread := int32((i % 4) * 30) // produces maxDelay 3.0m, 3.5m, 4.0m, 4.5m while keeping avgDelay == 3.0m
+		truncTs = truncTs.Add(2 * time.Second)
+		truncStore.record(ambAgencyID, line, stop, fmt.Sprintf("a-%d", i), 180+spread, truncTs)
+		truncTs = truncTs.Add(2 * time.Second)
+		truncStore.record(ambAgencyID, line, stop, fmt.Sprintf("b-%d", i), 180-spread, truncTs)
+	}
+	var baseline []string
+	truncNow := truncTs.Add(2 * time.Minute)
+	for run := 0; run < 25; run++ {
+		reps := truncStore.networkReports(24, nil, truncNow)
+		if len(reps) != 1 {
+			t.Fatalf("trunc run %d: expected 1 report, got %d", run, len(reps))
+		}
+		stops := reps[0].(*Obj).Arr("allStopDelays")
+		if len(stops) != railNetworkStops {
+			t.Fatalf("trunc run %d: len(allStopDelays) = %d, want %d", run, len(stops), railNetworkStops)
+		}
+		got := make([]string, len(stops))
+		for i, raw := range stops {
+			row := raw.(*Obj)
+			got[i] = row.Str("lineCode") + "|" + row.Str("stopName")
+		}
+		if run == 0 {
+			baseline = got
+		} else {
+			for i := range baseline {
+				if got[i] != baseline[i] {
+					t.Fatalf("trunc run %d: allStopDelays[%d] = %q, want %q (nondeterministic truncation)", run, i, got[i], baseline[i])
+				}
+			}
+		}
 	}
 }
 
@@ -1491,18 +1640,39 @@ func TestLiveDelaysReportsSevereBucketsFallbacksTruncationAndSagalesFeed(t *test
 		t.Fatalf("unexpected lineReport byHour for madridDay==0 fallback: %s", toJSON(lr))
 	}
 
-	// networkReports with madridDay == 0 fallback and railNetworkStops truncation.
-	netReps := s.networkReports(24, nil, t0)
-	if len(netReps) != 1 {
-		t.Fatalf("expected 1 network report, got %d", len(netReps))
-	}
-	net := netReps[0].(*Obj)
-	if got := len(net.Arr("allStopDelays")); got != railNetworkStops {
-		t.Fatalf("expected allStopDelays truncated to %d, got %d", railNetworkStops, got)
-	}
-	hourly := net.Arr("hourlyDelays")
-	if hourly[wantHour].(*Obj).Num("visitCount") != float64(len(samples)) {
-		t.Fatalf("expected hourlyDelays[%d].visitCount=%d, got %v", wantHour, len(samples), hourly[wantHour].(*Obj).Num("visitCount"))
+	// networkReports with madridDay == 0 fallback and deterministic railNetworkStops truncation.
+	var wantNetStops []string
+	for run := 0; run < 20; run++ {
+		netReps := s.networkReports(24, nil, t0)
+		if len(netReps) != 1 {
+			t.Fatalf("run %d: expected 1 network report, got %d", run, len(netReps))
+		}
+		net := netReps[0].(*Obj)
+		netStops := net.Arr("allStopDelays")
+		if got := len(netStops); got != railNetworkStops {
+			t.Fatalf("run %d: expected allStopDelays truncated to %d, got %d", run, railNetworkStops, got)
+		}
+		gotStops := make([]string, len(netStops))
+		for i, raw := range netStops {
+			row := raw.(*Obj)
+			gotStops[i] = row.Str("lineCode") + "|" + row.Str("stopName")
+		}
+		if run == 0 {
+			wantNetStops = gotStops
+			if wantNetStops[0] != "400|Stop-000" {
+				t.Fatalf("expected 400|Stop-000 first in allStopDelays, got %q", wantNetStops[0])
+			}
+			hourly := net.Arr("hourlyDelays")
+			if hourly[wantHour].(*Obj).Num("visitCount") != float64(len(samples)) {
+				t.Fatalf("expected hourlyDelays[%d].visitCount=%d, got %v", wantHour, len(samples), hourly[wantHour].(*Obj).Num("visitCount"))
+			}
+		} else {
+			for i := range wantNetStops {
+				if gotStops[i] != wantNetStops[i] {
+					t.Fatalf("run %d: allStopDelays[%d] = %q, want %q", run, i, gotStops[i], wantNetStops[i])
+				}
+			}
+		}
 	}
 }
 
