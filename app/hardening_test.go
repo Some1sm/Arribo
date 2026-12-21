@@ -741,7 +741,7 @@ func TestAmbAndSagalesPollersRecoverPanics(t *testing.T) {
 			lines:       map[int]*sagalesLineMeta{},
 			byCode:      map[string][]int{},
 			buses:       map[string][]sagalesBus{},
-			preds:       map[string][]sagalesStopPred{},
+			preds:       map[int]map[string][]sagalesStopPred{},
 			stopName:    map[string]string{},
 			lastActive:  map[string]time.Time{},
 			staticTried: map[string]bool{},

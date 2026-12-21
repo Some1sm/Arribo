@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -524,7 +525,7 @@ func TestSagalesFetchAndPollOneOffline(t *testing.T) {
 		lines:       map[int]*sagalesLineMeta{},
 		byCode:      map[string][]int{},
 		buses:       map[string][]sagalesBus{},
-		preds:       map[string][]sagalesStopPred{},
+		preds:       map[int]map[string][]sagalesStopPred{},
 		stopName:    map[string]string{},
 		lastActive:  map[string]time.Time{},
 		staticTried: map[string]bool{},
@@ -554,7 +555,7 @@ func TestSagalesFetchAndPollOneOffline(t *testing.T) {
 	stopName280 := p.stopName["280"]
 	byCode691 := append([]int(nil), p.byCode["691"]...)
 	busesDir0 := append([]sagalesBus(nil), p.buses["691:0"]...)
-	preds280 := append([]sagalesStopPred(nil), p.preds["691:280"]...)
+	preds280 := append([]sagalesStopPred(nil), p.preds[691]["280"]...)
 	ver1 := p.catalogVer
 	p.mu.RUnlock()
 	if lm == nil || lm.Code != "691" || lm.Name != "Pineda - Calella" || lm.Dirs[0] == nil || len(lm.Dirs[0].Stops) != 2 {
@@ -573,7 +574,7 @@ func TestSagalesFetchAndPollOneOffline(t *testing.T) {
 	// 3. Seed dir 1 fresh prediction + stale dir 1 prediction; live-only pollOne(dir=0) must
 	//    replace dir 0 prediction, keep fresh dir 1 prediction, and prune stale dir 1 prediction.
 	p.mu.Lock()
-	p.preds["691:280"] = append(p.preds["691:280"],
+	p.preds[691]["280"] = append(p.preds[691]["280"],
 		sagalesStopPred{LineCode: "691", DirID: 1, StopID: "280", ArriveMs: nowMs + 600_000, RealTime: true},
 		sagalesStopPred{LineCode: "691", DirID: 1, StopID: "280", ArriveMs: nowMs - 120_000, RealTime: true}, // stale
 	)
@@ -584,7 +585,7 @@ func TestSagalesFetchAndPollOneOffline(t *testing.T) {
 		t.Fatalf("pollOne live-only failed: %v", err)
 	}
 	p.mu.RLock()
-	merged := append([]sagalesStopPred(nil), p.preds["691:280"]...)
+	merged := append([]sagalesStopPred(nil), p.preds[691]["280"]...)
 	busesUpdated := append([]sagalesBus(nil), p.buses["691:0"]...)
 	p.mu.RUnlock()
 	if len(merged) != 2 || merged[0].DirID != 0 || merged[1].DirID != 1 {
@@ -675,14 +676,18 @@ func TestSagalesStopDeparturesAndAlertsFor(t *testing.T) {
 			},
 		},
 		byCode: map[string][]int{"691": {691, 692}},
-		preds: map[string][]sagalesStopPred{
-			"691:280": {
-				{LineCode: "691", DirID: 0, Headsign: "Calella", VehicleID: "0930", TripID: "T_PAST", StopID: "280", ArriveMs: nowMs - 120_000, RealTime: true},
-				{LineCode: "691", DirID: 0, Headsign: "Calella", VehicleID: "0930", TripID: "T_SCHED", StopID: "280", ArriveMs: nowMs + 900_000, RealTime: false},
-				{LineCode: "691", DirID: 1, Headsign: "Pineda", VehicleID: "0931", TripID: "T_DIR1", StopID: "280", ArriveMs: nowMs + 600_000, RealTime: true},
+		preds: map[int]map[string][]sagalesStopPred{
+			691: {
+				"280": {
+					{LineCode: "691", DirID: 0, Headsign: "Calella", VehicleID: "0930", TripID: "T_PAST", StopID: "280", ArriveMs: nowMs - 120_000, RealTime: true},
+					{LineCode: "691", DirID: 0, Headsign: "Calella", VehicleID: "0930", TripID: "T_SCHED", StopID: "280", ArriveMs: nowMs + 900_000, RealTime: false},
+					{LineCode: "691", DirID: 1, Headsign: "Pineda", VehicleID: "0931", TripID: "T_DIR1", StopID: "280", ArriveMs: nowMs + 600_000, RealTime: true},
+				},
 			},
-			"692:280": {
-				{LineCode: "691", DirID: 0, Headsign: "Calella", VehicleID: "0932", TripID: "T_LIVE", StopID: "280", ArriveMs: nowMs + 240_000, DelaySec: &delay180, RealTime: true},
+			692: {
+				"280": {
+					{LineCode: "691", DirID: 0, Headsign: "Calella", VehicleID: "0932", TripID: "T_LIVE", StopID: "280", ArriveMs: nowMs + 240_000, DelaySec: &delay180, RealTime: true},
+				},
 			},
 		},
 	}
@@ -1059,4 +1064,299 @@ func TestCrossAgencyBusDedupMoventisVsSagales(t *testing.T) {
 			t.Errorf("expected fallback %s when moventis is absent", want)
 		}
 	}
+}
+
+func TestSagalesMergePredsRouteAndDirIsolationAndCleanup(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
+	nowMs := now.UnixMilli()
+
+	// Zero-value poller: nil p.preds must be safe for reads and lazily initialized on write.
+	p := &sagalesPoller{
+		byCode: map[string][]int{"691": {691}},
+	}
+	prev := sagalesLive.Swap(p)
+	t.Cleanup(func() { sagalesLive.Store(prev) })
+
+	stop := rtLineStop{ID: "280", Name: "Calella"}
+	if got := sagalesStopDepartures(stop, "691", "", now).Arr("departures"); len(got) != 0 {
+		t.Fatalf("expected 0 departures on nil preds map, got %d", len(got))
+	}
+
+	// Empty update on nil map must not allocate p.preds.
+	p.mergePredsLocked(691, 0, nowMs, nil)
+	if p.preds != nil {
+		t.Fatalf("expected p.preds to remain nil after empty merge, got %v", p.preds)
+	}
+
+	// Write predictions for route 691 (dir 0) and route 692 (dir 0).
+	p.mergePredsLocked(691, 0, nowMs, map[string][]sagalesStopPred{
+		"280": {
+			{LineCode: "691", DirID: 0, TripID: "R691_D0_OLD", StopID: "280", ArriveMs: nowMs + 300_000, RealTime: true},
+		},
+	})
+	p.mergePredsLocked(692, 0, nowMs, map[string][]sagalesStopPred{
+		"280": {
+			{LineCode: "692", DirID: 0, TripID: "R692_D0", StopID: "280", ArriveMs: nowMs + 400_000, RealTime: true},
+		},
+	})
+	// Seed dir 1 fresh + stale predictions on route 691.
+	p.preds[691]["280"] = append(p.preds[691]["280"],
+		sagalesStopPred{LineCode: "691", DirID: 1, TripID: "R691_D1_FRESH", StopID: "280", ArriveMs: nowMs + 500_000, RealTime: true},
+		sagalesStopPred{LineCode: "691", DirID: 1, TripID: "R691_D1_STALE", StopID: "280", ArriveMs: nowMs - 61_000, RealTime: true},
+	)
+	p.preds[691]["281"] = []sagalesStopPred{
+		{LineCode: "691", DirID: 0, TripID: "R691_D0_GONE", StopID: "281", ArriveMs: nowMs + 200_000, RealTime: true},
+	}
+
+	// Update route 691 dir 0: replaces dir 0, keeps fresh dir 1, drops stale dir 1,
+	// removes stop 281 (no remaining preds), and leaves route 692 untouched.
+	p.mergePredsLocked(691, 0, nowMs, map[string][]sagalesStopPred{
+		"280": {
+			{LineCode: "691", DirID: 0, TripID: "R691_D0_NEW", StopID: "280", ArriveMs: nowMs + 180_000, RealTime: true},
+		},
+	})
+	got691 := p.preds[691]["280"]
+	if len(got691) != 2 || got691[0].TripID != "R691_D0_NEW" || got691[1].TripID != "R691_D1_FRESH" {
+		t.Fatalf("unexpected route 691 stop 280 preds: %+v", got691)
+	}
+	if _, ok := p.preds[691]["281"]; ok {
+		t.Errorf("expected stop 281 to be removed from route 691 map")
+	}
+	if got692 := p.preds[692]["280"]; len(got692) != 1 || got692[0].TripID != "R692_D0" {
+		t.Fatalf("route 692 should be untouched, got %+v", got692)
+	}
+
+	// Prune remaining predictions on route 691 (dir 0 empty, then dir 1 empty):
+	// route 691 entry must be deleted from outer p.preds map.
+	p.mergePredsLocked(691, 0, nowMs, nil)
+	if _, ok := p.preds[691]; !ok {
+		t.Fatalf("route 691 should still exist while dir 1 pred is fresh")
+	}
+	p.mergePredsLocked(691, 1, nowMs, nil)
+	if _, ok := p.preds[691]; ok {
+		t.Fatalf("expected empty route 691 map to be deleted from p.preds, got %+v", p.preds[691])
+	}
+	if _, ok := p.preds[692]; !ok {
+		t.Fatalf("expected route 692 to remain in p.preds")
+	}
+}
+
+func TestSagalesPollOneReleasesLockBeforeTrackerCalls(t *testing.T) {
+	ctx := context.Background()
+	nowMs := time.Now().UnixMilli()
+	payload := fmt.Sprintf(`{
+		"bus": {
+			"entities": [{
+				"id": "280",
+				"tripUpdate": {"stopTimeUpdate": [{"stopId":"280","realTime":true,"arrival":{"delay":240,"time":%d}}]},
+				"vehicle": {
+					"currentStatus": "IN_TRANSIT_TO",
+					"stopId": "280",
+					"timestamp": %d,
+					"postion": {"latitude": 41.615, "longitude": 2.662, "bearing": 270, "speed": 4.5},
+					"trip": {"tripId": "TRIP_LOCK", "directionId": "0", "headSign": "Calella"},
+					"vehicle": {"id": "0930"}
+				}
+			}]
+		}
+	}`, nowMs+240_000, nowMs-2_000)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(payload))
+	}))
+	defer srv.Close()
+
+	newPoller := func() *sagalesPoller {
+		return &sagalesPoller{
+			lineIDs: []int{691},
+			baseURL: srv.URL,
+			client:  srv.Client(),
+			guard:   newUpstreamBackoff(),
+			lines: map[int]*sagalesLineMeta{
+				691: {
+					RouteID: 691,
+					Code:    "691",
+					Dirs: [2]*sagalesDirMeta{
+						{DirID: 0, Stops: []sagalesStop{{ID: "280", Name: "Calella", Lat: 41.613, Lon: 2.660}}},
+					},
+				},
+			},
+			byCode:      map[string][]int{"691": {691}},
+			buses:       map[string][]sagalesBus{},
+			preds:       map[int]map[string][]sagalesStopPred{},
+			stopName:    map[string]string{"280": "Calella"},
+			lastActive:  map[string]time.Time{},
+			staticTried: map[string]bool{},
+		}
+	}
+
+	// 1. Block inside liveDelaysLive.record by holding liveDelaysLive.mu.
+	p1 := newPoller()
+	prevLive := sagalesLive.Swap(p1)
+	t.Cleanup(func() { sagalesLive.Store(prevLive) })
+
+	liveDelaysLive.mu.Lock()
+	done1 := make(chan error, 1)
+	go func() {
+		done1 <- p1.pollOne(ctx, 691, 0, false)
+	}()
+
+	// Wait until pollOne has updated p1.buses and released p1.mu.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if p1.mu.TryRLock() {
+			n := len(p1.buses["691:0"])
+			p1.mu.RUnlock()
+			if n == 1 {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			liveDelaysLive.mu.Unlock()
+			t.Fatal("timed out waiting for pollOne to release p.mu before liveDelaysLive.record")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	// Verify pollOne is still blocked on liveDelaysLive.mu while readers succeed.
+	select {
+	case err := <-done1:
+		liveDelaysLive.mu.Unlock()
+		t.Fatalf("pollOne returned before liveDelaysLive.mu was unlocked (err=%v)", err)
+	default:
+	}
+	if deps := sagalesStopDepartures(rtLineStop{ID: "280"}, "691", "", time.Now()).Arr("departures"); len(deps) != 1 {
+		liveDelaysLive.mu.Unlock()
+		t.Fatalf("expected 1 departure while tracker is blocked, got %d", len(deps))
+	}
+	liveDelaysLive.mu.Unlock()
+	if err := <-done1; err != nil {
+		t.Fatalf("pollOne failed after unlocking liveDelaysLive.mu: %v", err)
+	}
+
+	// 2. Block inside busGapsLive.observeGPS by holding bg.mu.
+	bg := newBusGapStore(t.TempDir())
+	prevBG := busGapsLive.Swap(bg)
+	t.Cleanup(func() { busGapsLive.Store(prevBG) })
+
+	p2 := newPoller()
+	sagalesLive.Store(p2)
+
+	bg.mu.Lock()
+	done2 := make(chan error, 1)
+	go func() {
+		done2 <- p2.pollOne(ctx, 691, 0, false)
+	}()
+
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		if p2.mu.TryRLock() {
+			n := len(p2.buses["691:0"])
+			p2.mu.RUnlock()
+			if n == 1 {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			bg.mu.Unlock()
+			t.Fatal("timed out waiting for pollOne to release p.mu before busGapsLive.observeGPS")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	select {
+	case err := <-done2:
+		bg.mu.Unlock()
+		t.Fatalf("pollOne returned before bg.mu was unlocked (err=%v)", err)
+	default:
+	}
+	if !p2.mu.TryRLock() {
+		bg.mu.Unlock()
+		t.Fatal("p.mu.TryRLock() blocked while busGapsLive.observeGPS was running")
+	}
+	p2.mu.RUnlock()
+	bg.mu.Unlock()
+	if err := <-done2; err != nil {
+		t.Fatalf("pollOne failed after unlocking bg.mu: %v", err)
+	}
+}
+
+func BenchmarkSagalesPreds(b *testing.B) {
+	const (
+		numRoutes       = 273
+		stopsPerRoute   = 40
+		predsPerStopDir = 2
+	)
+	nowMs := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid).UnixMilli()
+
+	seedPoller := func() *sagalesPoller {
+		p := &sagalesPoller{
+			preds: make(map[int]map[string][]sagalesStopPred, numRoutes),
+		}
+		for r := 1; r <= numRoutes; r++ {
+			rm := make(map[string][]sagalesStopPred, stopsPerRoute)
+			for s := 0; s < stopsPerRoute; s++ {
+				sid := strconv.Itoa(r*100 + s)
+				list := make([]sagalesStopPred, 0, predsPerStopDir*2)
+				for d := 0; d < 2; d++ {
+					for k := 0; k < predsPerStopDir; k++ {
+						list = append(list, sagalesStopPred{
+							DirID:    d,
+							StopID:   sid,
+							ArriveMs: nowMs + int64((k+1)*300_000),
+							RealTime: true,
+						})
+					}
+				}
+				rm[sid] = list
+			}
+			p.preds[r] = rm
+		}
+		return p
+	}
+
+	buildUpdate := func(routeID, dirID int) map[string][]sagalesStopPred {
+		byStop := make(map[string][]sagalesStopPred, stopsPerRoute)
+		for s := 0; s < stopsPerRoute; s++ {
+			sid := strconv.Itoa(routeID*100 + s)
+			byStop[sid] = []sagalesStopPred{
+				{DirID: dirID, StopID: sid, ArriveMs: nowMs + 240_000, RealTime: true},
+				{DirID: dirID, StopID: sid, ArriveMs: nowMs + 540_000, RealTime: true},
+			}
+		}
+		return byStop
+	}
+
+	b.Run("PerPoll_273Routes", func(b *testing.B) {
+		p := seedPoller()
+		updates := make([]map[string][]sagalesStopPred, numRoutes)
+		for r := 1; r <= numRoutes; r++ {
+			updates[r-1] = buildUpdate(r, 0)
+		}
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			r := (i % numRoutes) + 1
+			p.mu.Lock()
+			p.mergePredsLocked(r, 0, nowMs, updates[r-1])
+			p.mu.Unlock()
+		}
+	})
+
+	b.Run("FullCycle_273Routes", func(b *testing.B) {
+		p := seedPoller()
+		updates := make([][2]map[string][]sagalesStopPred, numRoutes)
+		for r := 1; r <= numRoutes; r++ {
+			updates[r-1][0] = buildUpdate(r, 0)
+			updates[r-1][1] = buildUpdate(r, 1)
+		}
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			for r := 1; r <= numRoutes; r++ {
+				for d := 0; d < 2; d++ {
+					p.mu.Lock()
+					p.mergePredsLocked(r, d, nowMs, updates[r-1][d])
+					p.mu.Unlock()
+				}
+			}
+		}
+	})
 }

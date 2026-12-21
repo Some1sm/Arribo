@@ -159,12 +159,12 @@ type sagalesPoller struct {
 	mu          sync.RWMutex
 	catalogVer  uint64
 	lines       map[int]*sagalesLineMeta
-	byCode      map[string][]int             // uppercase code -> routeIDs (primary + variants)
-	buses       map[string][]sagalesBus      // "routeID:dir" -> deduplicated active buses
-	preds       map[string][]sagalesStopPred // "routeID:stopID" -> upcoming stop predictions
-	stopName    map[string]string            // stopID -> name
-	lastActive  map[string]time.Time         // "routeID:dir" -> last time a live bus/pred was seen
-	staticTried map[string]bool              // "routeID:dir" -> static fetch already attempted
+	byCode      map[string][]int                     // uppercase code -> routeIDs (primary + variants)
+	buses       map[string][]sagalesBus              // "routeID:dir" -> deduplicated active buses
+	preds       map[int]map[string][]sagalesStopPred // routeID -> stopID -> upcoming stop predictions
+	stopName    map[string]string                    // stopID -> name
+	lastActive  map[string]time.Time                 // "routeID:dir" -> last time a live bus/pred was seen
+	staticTried map[string]bool                      // "routeID:dir" -> static fetch already attempted
 	lastPoll    time.Time
 	lastErr     string
 	cycles      int
@@ -571,107 +571,108 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 	}
 	body, err := p.fetch(ctx, routeID, dirID, !wantStatic)
 	if err != nil {
-		func() {
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			p.lastErr = err.Error()
-		}()
+		msg := err.Error()
+		p.mu.Lock()
+		p.lastErr = msg
+		p.mu.Unlock()
 		return err
 	}
 	now := time.Now()
 	var fallbackCode string
 	var snames map[string]string
-	func() {
-		p.mu.RLock()
-		defer p.mu.RUnlock()
-		if lm := p.lines[routeID]; lm != nil {
-			fallbackCode = lm.Code
-		}
-		snames = p.stopName
-	}()
-
+	p.mu.RLock()
+	if lm := p.lines[routeID]; lm != nil {
+		fallbackCode = lm.Code
+	}
+	snames = p.stopName
+	p.mu.RUnlock()
 	meta, code, name, color, textColor, buses, preds, err := parseSagalesResponse(routeID, dirID, fallbackCode, snames, body, now)
 	if err != nil {
-		func() {
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			p.lastErr = err.Error()
-		}()
+		msg := err.Error()
+		p.mu.Lock()
+		p.lastErr = msg
+		p.mu.Unlock()
 		return err
 	}
-
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.lastPoll = now
-	p.lastErr = ""
-
 	dirKey := fmt.Sprintf("%d:%d", routeID, dirID)
-	if wantStatic {
-		if p.staticTried == nil {
-			p.staticTried = map[string]bool{}
-		}
-		p.staticTried[dirKey] = true
-		lm := p.lines[routeID]
-		if lm == nil {
-			lm = &sagalesLineMeta{RouteID: routeID, Code: code}
-			p.lines[routeID] = lm
-		}
-		if code != "" {
-			lm.Code = code
-		}
-		if name != "" {
-			lm.Name = name
-		}
-		if color != "" {
-			lm.Color = color
-		}
-		if textColor != "" {
-			lm.TextColor = textColor
-		}
-		if meta != nil {
-			lm.Dirs[dirID] = meta
-			if meta.ClicCat {
-				lm.ClicCat = true
-			}
-			for _, s := range meta.Stops {
-				p.stopName[s.ID] = s.Name
-			}
-		}
-		lm.FetchedAt = now
-		if lm.Code != "" {
-			up := strings.ToUpper(lm.Code)
-			exists := false
-			for _, existingID := range p.byCode[up] {
-				if existingID == routeID {
-					exists = true
-					break
-				}
-			}
-			if !exists {
-				p.byCode[up] = append(p.byCode[up], routeID)
-			}
-		}
-		p.catalogVer++
-	}
-
-	if buses != nil {
-		p.buses[dirKey] = buses
-	}
+	nowMs := now.UnixMilli()
 	hasLive := len(buses) > 0
-	if !hasLive {
+	var byStop map[string][]sagalesStopPred
+	if len(preds) > 0 {
+		byStop = make(map[string][]sagalesStopPred)
 		for _, pr := range preds {
 			if pr.RealTime {
 				hasLive = true
-				break
 			}
+			byStop[pr.StopID] = append(byStop[pr.StopID], pr)
 		}
 	}
-	if hasLive {
-		if p.lastActive == nil {
-			p.lastActive = map[string]time.Time{}
+	func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.lastPoll = now
+		p.lastErr = ""
+		if wantStatic {
+			if p.staticTried == nil {
+				p.staticTried = map[string]bool{}
+			}
+			p.staticTried[dirKey] = true
+			lm := p.lines[routeID]
+			if lm == nil {
+				lm = &sagalesLineMeta{RouteID: routeID, Code: code}
+				p.lines[routeID] = lm
+			}
+			if code != "" {
+				lm.Code = code
+			}
+			if name != "" {
+				lm.Name = name
+			}
+			if color != "" {
+				lm.Color = color
+			}
+			if textColor != "" {
+				lm.TextColor = textColor
+			}
+			if meta != nil {
+				lm.Dirs[dirID] = meta
+				if meta.ClicCat {
+					lm.ClicCat = true
+				}
+				for _, s := range meta.Stops {
+					p.stopName[s.ID] = s.Name
+				}
+			}
+			lm.FetchedAt = now
+			if lm.Code != "" {
+				up := strings.ToUpper(lm.Code)
+				exists := false
+				for _, existingID := range p.byCode[up] {
+					if existingID == routeID {
+						exists = true
+						break
+					}
+				}
+				if !exists {
+					p.byCode[up] = append(p.byCode[up], routeID)
+				}
+			}
+			p.catalogVer++
 		}
-		p.lastActive[dirKey] = now
-	}
+		if buses != nil {
+			p.buses[dirKey] = buses
+		}
+		if hasLive {
+			if p.lastActive == nil {
+				p.lastActive = map[string]time.Time{}
+			}
+			p.lastActive[dirKey] = now
+		}
+		p.mergePredsLocked(routeID, dirID, nowMs, byStop)
+	}()
+
+	bg := busGapsLive.Load()
+	dirStr := strconv.Itoa(dirID)
 	for _, b := range buses {
 		if b.DelaySec != nil && b.LineCode != "" {
 			tk := b.TripID
@@ -680,34 +681,22 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 			}
 			liveDelaysLive.record(sagalesAgencyID, b.LineCode, b.StopName, tk, *b.DelaySec, now)
 		}
-	}
-	if bg := busGapsLive.Load(); bg != nil {
-		dirStr := strconv.Itoa(dirID)
-		for _, b := range buses {
-			if b.VehicleID == "" || (b.Lat == 0 && b.Lon == 0) {
-				continue
-			}
+		if bg != nil && b.VehicleID != "" && (b.Lat != 0 || b.Lon != 0) {
 			obsMs := float64(b.ObservedMs)
 			if obsMs <= 0 {
-				obsMs = float64(now.UnixMilli())
+				obsMs = float64(nowMs)
 			}
 			bg.observeGPS(sagalesAgencyID, b.VehicleID, b.LineCode, dirStr, b.StopName, b.Lat, b.Lon, obsMs)
 		}
 	}
+	return nil
+}
 
-	// Rebuild predictions for this (routeID, dirID) across stops.
-	byStop := map[string][]sagalesStopPred{}
-	for _, pr := range preds {
-		key := fmt.Sprintf("%d:%s", routeID, pr.StopID)
-		byStop[key] = append(byStop[key], pr)
-	}
-	// Replace only entries belonging to this direction, and drop stale predictions.
-	nowMs := now.UnixMilli()
-	prefix := strconv.Itoa(routeID) + ":"
-	for k, existing := range p.preds {
-		if !strings.HasPrefix(k, prefix) {
-			continue
-		}
+// mergePredsLocked replaces predictions for (routeID, dirID), drops stale entries,
+// and removes the route map when it becomes empty. Caller must hold p.mu.Lock().
+func (p *sagalesPoller) mergePredsLocked(routeID, dirID int, nowMs int64, byStop map[string][]sagalesStopPred) {
+	routePreds := p.preds[routeID]
+	for stopID, existing := range routePreds {
 		var kept []sagalesStopPred
 		for _, e := range existing {
 			if e.DirID != dirID && e.ArriveMs >= nowMs-60_000 {
@@ -715,17 +704,27 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 			}
 		}
 		if len(kept) == 0 {
-			delete(p.preds, k)
+			delete(routePreds, stopID)
 		} else {
-			p.preds[k] = kept
+			routePreds[stopID] = kept
 		}
 	}
-	for k, list := range byStop {
-		merged := append(p.preds[k], list...)
-		sort.Slice(merged, func(i, j int) bool { return merged[i].ArriveMs < merged[j].ArriveMs })
-		p.preds[k] = merged
+	if len(byStop) > 0 {
+		if p.preds == nil {
+			p.preds = map[int]map[string][]sagalesStopPred{}
+		}
+		if routePreds == nil {
+			routePreds = make(map[string][]sagalesStopPred, len(byStop))
+			p.preds[routeID] = routePreds
+		}
+		for stopID, list := range byStop {
+			merged := append(routePreds[stopID], list...)
+			sort.Slice(merged, func(i, j int) bool { return merged[i].ArriveMs < merged[j].ArriveMs })
+			routePreds[stopID] = merged
+		}
+	} else if len(routePreds) == 0 {
+		delete(p.preds, routeID)
 	}
-	return nil
 }
 
 func sagalesLineStopCount(lm *sagalesLineMeta) int {
@@ -1183,7 +1182,7 @@ func startSagalesPoller() (stop func()) {
 		lines:       map[int]*sagalesLineMeta{},
 		byCode:      map[string][]int{},
 		buses:       map[string][]sagalesBus{},
-		preds:       map[string][]sagalesStopPred{},
+		preds:       map[int]map[string][]sagalesStopPred{},
 		stopName:    map[string]string{},
 		lastActive:  map[string]time.Time{},
 		staticTried: map[string]bool{},
@@ -1435,7 +1434,7 @@ func sagalesStopDepartures(stop rtLineStop, code, direction string, now time.Tim
 		routeIDs := p.routesForCodeLocked(code)
 		var list []sagalesStopPred
 		for _, routeID := range routeIDs {
-			list = append(list, p.preds[fmt.Sprintf("%d:%s", routeID, stop.ID)]...)
+			list = append(list, p.preds[routeID][stop.ID]...)
 		}
 		p.mu.RUnlock()
 		if len(routeIDs) > 1 && len(list) > 1 {

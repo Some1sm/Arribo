@@ -865,18 +865,20 @@ func TestRailDeparturesHandlerAndOperators(t *testing.T) {
 				},
 			},
 		},
-		preds: map[string][]sagalesStopPred{
-			"7:SG1": {{
-				LineCode:  "e11.1",
-				DirID:     0,
-				Headsign:  "Barcelona",
-				VehicleID: "V7",
-				TripID:    "ST1",
-				StopID:    "SG1",
-				ArriveMs:  now.Add(4 * time.Minute).UnixMilli(),
-				DelaySec:  &delay60,
-				RealTime:  true,
-			}},
+		preds: map[int]map[string][]sagalesStopPred{
+			7: {
+				"SG1": {{
+					LineCode:  "e11.1",
+					DirID:     0,
+					Headsign:  "Barcelona",
+					VehicleID: "V7",
+					TripID:    "ST1",
+					StopID:    "SG1",
+					ArriveMs:  now.Add(4 * time.Minute).UnixMilli(),
+					DelaySec:  &delay60,
+					RealTime:  true,
+				}},
+			},
 		},
 	})
 	_, res, payload = invokeRailLineHandler(t, sFGC, sagalesAgencyID+":e11.1", "departures", O("stopId", "SG1"), O("direction", "0"))
