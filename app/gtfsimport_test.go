@@ -1623,6 +1623,10 @@ func TestGtfsImport_RouteFilterMacOSXAndCancellation(t *testing.T) {
 			switch {
 			case strings.Contains(msg, "infer directions:"):
 				sawInfer = true
+			case strings.Contains(msg, "meta:"):
+				sawMeta = true
+			case strings.Contains(msg, "analyze:"):
+				sawAnalyze = true
 			case err == context.Canceled && failAt >= totalErrChecks-2:
 				sawPreRename = true
 			}

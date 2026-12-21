@@ -888,9 +888,15 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 		return fmt.Errorf("fill headsigns: %w", err)
 	}
 	nFilled, _ := filled.RowsAffected()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("meta: %w", err)
+	}
 	if _, err := db.ExecContext(ctx, `INSERT OR REPLACE INTO gtfs_meta (key, value) VALUES ('import_format', ?), ('directions_inferred', ?), ('headsigns_from_last_stop', ?)`,
 		gtfsImportFormat, strconv.Itoa(inferred), strconv.FormatInt(nFilled, 10)); err != nil {
 		return fmt.Errorf("meta: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("analyze: %w", err)
 	}
 	if _, err := db.ExecContext(ctx, "ANALYZE"); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
