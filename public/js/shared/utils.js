@@ -164,6 +164,7 @@
     timeStringToSeconds: s.timeStringToSeconds,
     formatTimeHHMM: s.formatTimeHHMM,
     formatSignedDelay: s.formatSignedDelay,
+    formatDelayBadge: s.formatDelayBadge,
     formatPct: s.formatPct,
     resolveDirection: s.resolveDirection,
     isEstimatedVehicle: s.isEstimatedVehicle,

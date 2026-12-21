@@ -1156,7 +1156,7 @@ function testRenderEtaDisplay() {
   assert.equal(etaBig.textContent, '🌅 07:00');
   assert.equal(etaStatus.textContent, 'stop.firstService');
 
-  // 4. Imminent & delayed pill (strips "retard")
+  // 4. Imminent & delayed pill (formats structured delayMins, ignoring raw delayBadgeText)
   const expIso = new Date(2026, 8, 5, 14, 5, 0).toISOString();
   const aimedIso = new Date(2026, 8, 5, 14, 0, 0).toISOString();
   app.renderEtaDisplay(
@@ -1166,7 +1166,8 @@ function testRenderEtaDisplay() {
       aimedIso,
       isRealTime: true,
       delayStatus: 'delayed',
-      delayBadgeText: '+5 min retard',
+      delayMins: 5,
+      delayBadgeText: '+99 min retard',
       freshness: { source: 'live', fetchedAt: now - 5000 }
     },
     etaBig, etaClock, etaPill, etaStatus
@@ -1219,7 +1220,7 @@ function testRenderEtaDisplay() {
 
   // 7. Early pill and theoretical fallback
   app.renderEtaDisplay(
-    { minutesAway: 3, departureTime: '14:03', delayStatus: 'early', delayBadgeText: '-2 min avançat' },
+    { minutesAway: 3, departureTime: '14:03', delayStatus: 'early', delayMins: -2, delayBadgeText: '-99 min avançat' },
     etaBig, etaClock, etaPill, etaStatus
   );
   assert.equal(etaPill.classList.contains('early'), true);

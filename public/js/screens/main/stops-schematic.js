@@ -264,9 +264,7 @@
     const modeClass = isInTransit ? 'in-transit' : 'docked';
     const hasDelay = b.delayMins !== undefined && b.delayMins !== null;
     const delayClass = !hasDelay ? 'delay-neutral' : ((b.delayMins > 3) ? 'delay-late' : (b.delayMins > 0 ? 'delay-warning' : 'delay-on-time'));
-    const badgeText = hasDelay
-      ? (b.delayBadgeText || (b.delayMins > 0 ? `+${b.delayMins} min` : t('timeline.onTime')))
-      : (b.isRealTime ? t('map.popup.statusLive') : t('map.popup.statusEstimated'));
+    const badgeText = window.TransitUtils.formatDelayBadge(b, { mode: 'bus', style: 'compact', t });
     const isSynth = window.TransitUtils.isEstimatedVehicle(b);
     const chipId = b.vehicleRef || b.vehicleId;
     const idHtml = isSynth ? `<strong class="schematic-bus-id schematic-friendly-id">${this.esc(window.TransitUtils.formatFriendlyBusLabel(b, t))}</strong><strong class="schematic-bus-id nerd-only">#${this.esc(chipId)}</strong>` : `<strong class="schematic-bus-id">#${this.esc(chipId)}</strong>`;
@@ -334,7 +332,7 @@
     const vehiclesPart = list.map(b => {
       const lat = b.latitude ?? b.lat ?? '';
       const lon = b.longitude ?? b.lon ?? '';
-      return `${b.vehicleId ?? ''}\x1f${b.vehicleRef ?? ''}\x1f${lat}\x1f${lon}\x1f${b.direction ?? ''}\x1f${b.destination ?? ''}\x1f${b.delayMins ?? ''}\x1f${b.delayBadgeText ?? ''}\x1f${b.isRealTime ? 1 : 0}\x1f${b.isEstimated ? 1 : 0}\x1f${b.isGhostVehicle ? 1 : 0}\x1f${b.isTheoretical ? 1 : 0}\x1f${b.speedKmh ?? ''}\x1f${b.isHybrid ? 1 : 0}\x1f${b.propulsion ?? ''}\x1f${b.propulsionBadge ?? ''}`;
+      return `${b.vehicleId ?? ''}\x1f${b.vehicleRef ?? ''}\x1f${lat}\x1f${lon}\x1f${b.direction ?? ''}\x1f${b.destination ?? ''}\x1f${b.delayMins ?? ''}\x1f${b.delayStatus ?? ''}\x1f${b.delayDiscarded ? 1 : 0}\x1f${b.isCancelled ? 1 : 0}\x1f${b.isRegulating ? 1 : 0}\x1f${b.isTerminalLayover ? 1 : 0}\x1f${b.isRealTime ? 1 : 0}\x1f${b.isEstimated ? 1 : 0}\x1f${b.isGhostVehicle ? 1 : 0}\x1f${b.isTheoretical ? 1 : 0}\x1f${b.speedKmh ?? ''}\x1f${b.isHybrid ? 1 : 0}\x1f${b.propulsion ?? ''}\x1f${b.propulsionBadge ?? ''}`;
     }).join('\x1e');
 
     return `v:${list.length}:${vehiclesPart}`;

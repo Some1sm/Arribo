@@ -286,27 +286,27 @@
     const badge = document.getElementById('dep-count-badge');
     const container = document.getElementById('departures-list-container');
 
-    // The trains on the line now, kept under the station's departures.
+    const tu = window.TransitUtils;
     const chipFor = (b) => {
       const cls = b.delayStatus === 'delayed' ? (Number(b.delayMins) > 15 ? 'chip-severe' : 'chip-late')
         : (b.delayStatus === 'on_time' ? 'chip-on-time' : (b.delayStatus === 'early' ? 'chip-on-time' : 'chip-neutral chip-plain'));
-      return `<span class="chip ${cls}">${window.TransitUtils.esc(b.delayBadgeText || t('rail.noDelay'))}</span>`;
+      return `<span class="chip ${cls}">${tu.esc(tu.formatDelayBadge(b, { mode: 'rail', style: 'compact', t }))}</span>`;
     };
     const ageText = (s) => (Number.isFinite(Number(s)) ? (Number(s) < 60 ? t('rail.ageSec', { n: Math.round(s) }) : t('rail.ageMin', { n: Math.round(s / 60) })) : t('rail.ageUnknown'));
     const ta = lData?.turnaround || null;
     const turnaroundHtml = (n === 0 && ta)
-      ? `<div class="rail-turnaround-hint" role="status"><div class="rail-train-main"><strong>↩ ${window.TransitUtils.esc(t('rail.turnaroundTitle'))}</strong><span class="rail-train-sub">${window.TransitUtils.esc(t('rail.turnaroundSub', { dest: ta.fromDestination || '--', terminus: ta.terminusName || '--', mins: ta.etaMinutes ?? 0, time: ta.etaTime || '--' }))}</span></div><span class="chip chip-neutral chip-plain">${window.TransitUtils.esc(t('rail.turnaroundChip', { mins: ta.etaMinutes ?? 0 }))}</span></div>`
+      ? `<div class="rail-turnaround-hint" role="status"><div class="rail-train-main"><strong>↩ ${tu.esc(t('rail.turnaroundTitle'))}</strong><span class="rail-train-sub">${tu.esc(t('rail.turnaroundSub', { dest: ta.fromDestination || '--', terminus: ta.terminusName || '--', mins: ta.etaMinutes ?? 0, time: ta.etaTime || '--' }))}</span></div><span class="chip chip-neutral chip-plain">${tu.esc(t('rail.turnaroundChip', { mins: ta.etaMinutes ?? 0 }))}</span></div>`
       : '';
-    const trainsHtml = () => `<h4 class="rail-section-title">${window.TransitUtils.esc(t('rail.trainsOnLine', { n }))}</h4>` + (n === 0
-      ? `<p class="rail-departures-note">${window.TransitUtils.esc(t('rail.listNone') + (staleN > 0 ? t(staleN === 1 ? 'rail.staleOne' : 'rail.staleMany', { n: staleN }) : ''))}</p>${turnaroundHtml}`
+    const trainsHtml = () => `<h4 class="rail-section-title">${tu.esc(t('rail.trainsOnLine', { n }))}</h4>` + (n === 0
+      ? `<p class="rail-departures-note">${tu.esc(t('rail.listNone') + (staleN > 0 ? t(staleN === 1 ? 'rail.staleOne' : 'rail.staleMany', { n: staleN }) : ''))}</p>${turnaroundHtml}`
       : trains.map(b => `
       <div class="rail-train-row">
         <div class="rail-train-main">
-          <strong>${window.TransitUtils.esc(b.toStop ? t(b.currentStatus === 'STOPPED_AT' ? 'rail.at' : 'rail.toward', { name: b.toStop }) : t('rail.noStation'))}${b.platform ? window.TransitUtils.esc(` · ${t('dep.platform', { n: b.platform })}`) : ''}</strong>
-          <span class="rail-train-sub">${window.TransitUtils.esc(b.destination ? t('rail.dest', { name: b.destination }) : '')}${b.destination ? ' · ' : ''}${window.TransitUtils.esc(t('rail.position', { age: ageText(b.ageSec) }))}${b.delaySource === 'timetable' ? window.TransitUtils.esc(` · ${t('rail.delayTimetable')}`) : ''}</span>
+          <strong>${tu.esc(b.toStop ? t(b.currentStatus === 'STOPPED_AT' ? 'rail.at' : 'rail.toward', { name: b.toStop }) : t('rail.noStation'))}${b.platform ? tu.esc(` · ${t('dep.platform', { n: b.platform })}`) : ''}</strong>
+          <span class="rail-train-sub">${tu.esc(b.destination ? t('rail.dest', { name: b.destination }) : '')}${b.destination ? ' · ' : ''}${tu.esc(t('rail.position', { age: ageText(b.ageSec) }))}${b.delaySource === 'timetable' ? tu.esc(` · ${t('rail.delayTimetable')}`) : ''}</span>
         </div>
         ${chipFor(b)}
-      </div>`).join('')) + (lData?.railData?.attribution ? `<p class="rail-departures-note nerd-only">${window.TransitUtils.esc(lData.railData.attribution)}</p>` : '');
+      </div>`).join('')) + (lData?.railData?.attribution ? `<p class="rail-departures-note nerd-only">${tu.esc(lData.railData.attribution)}</p>` : '');
 
     // The station the visitor picked: its next departures in this direction,
     // as the bus view shows the chosen stop's arrivals.
@@ -327,7 +327,7 @@
         if (next) {
           etaClockEl.textContent = t('rail.nextAt', { time: next.departureTime, dest: next.destination || '--' }) + (next.scheduledTime && next.scheduledTime !== next.departureTime ? ` · ${t('dep.officialBracket', { time: next.scheduledTime }).trim()}` : '');
         } else {
-          etaClockEl.innerHTML = `<span class="eta-notice-callout"><span class="eta-notice-icon" aria-hidden="true">!</span><span>${window.TransitUtils.esc(failed ? t('rail.departuresError') : t('rail.noDeparturesHint'))}</span></span>`;
+          etaClockEl.innerHTML = `<span class="eta-notice-callout"><span class="eta-notice-icon" aria-hidden="true">!</span><span>${tu.esc(failed ? t('rail.departuresError') : t('rail.noDeparturesHint'))}</span></span>`;
         }
       }
       if (etaPillEl && etaStatusText) {
@@ -337,10 +337,9 @@
         const rawDelay = next?.delayMins !== undefined && next?.delayMins !== null ? Number(next.delayMins) : 0;
         const pillCls = live ? 'live' : (est ? (rawDelay >= 2 ? 'delayed' : (rawDelay <= -1 ? 'early' : 'estimated')) : 'scheduled');
         etaPillEl.className = `eta-status-pill ${pillCls}`;
+        const estDelay = (est && next?.delayMins != null && (next.delayStatus !== 'estimated' || Number(next.delayMins) !== 0)) ? tu.formatDelayBadge(next, { mode: 'rail', style: 'compact', t }) : '';
         etaStatusText.textContent = !next ? t('rail.noneReported')
-          : (next.delayDiscarded ? t('trainPopup.delayDiscarded')
-            : (live ? t('rail.forecast')
-              : (est ? (next.delayBadgeText ? `${t('dep.estUpstreamTag')} (${next.delayBadgeText})` : t('dep.estUpstreamTag')) : t('rail.scheduled'))));
+          : (next.delayDiscarded ? t('trainPopup.delayDiscarded') : (live ? t('rail.forecast') : (est ? (estDelay ? `${t('dep.estUpstreamTag')} (${estDelay})` : t('dep.estUpstreamTag')) : t('rail.scheduled'))));
       }
       if (destEl) {
         const d = (lData?.directions || []).find(x => String(x.dirId) === String(this.activeDirection));
@@ -351,7 +350,7 @@
         this.renderDeparturesInto('departures-list-container', 'dep-count-badge', deps.slice(0, 12));
       } else {
         if (badge) badge.textContent = '0';
-        container.innerHTML = `<p class="rail-departures-note">${window.TransitUtils.esc(failed ? t('rail.departuresError') : t('rail.noDepartures'))}</p>`;
+        container.innerHTML = `<p class="rail-departures-note">${tu.esc(failed ? t('rail.departuresError') : t('rail.noDepartures'))}</p>`;
       }
       container.insertAdjacentHTML('beforeend', trainsHtml());
     };

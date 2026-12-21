@@ -1419,6 +1419,275 @@ async function run() {
   }
   assert.equal(env.getFetchCalls(), 1, 'Language switching must NOT refetch /api/health for season pill');
 
+  // 8b. TransitUtils.formatDelayBadge and main-screen delay localization across ca, es, en
+  {
+    const badgeEnv = loadI18nAndUtils({ preloadAllLocales: true, namespaces: ['common', 'main'] });
+    const { TransitUtils: TU, ArriboI18n: I18N } = badgeEnv.sandbox;
+    assert.equal(typeof TU.formatDelayBadge, 'function', 'TransitUtils must export formatDelayBadge');
+
+    // Static guard: main-screen modules must not read delayBadgeText
+    for (const rel of [
+      'public/js/screens/main/line-alerts.js',
+      'public/js/screens/main/stops-schematic.js',
+      'public/js/screens/main/departures.js'
+    ]) {
+      assert.equal(fl.read(rel).includes('delayBadgeText'), false, `${rel} must not read raw delayBadgeText`);
+    }
+
+    const rawCatalanNoise = 'RAW_CATALAN_DELAY_BADGE_TEXT';
+    const badgeCases = [
+      {
+        name: 'bus descriptive delayed',
+        item: { delayStatus: 'delayed', delayMins: 5, isRealTime: true, delayBadgeText: rawCatalanNoise },
+        opts: { mode: 'bus', style: 'descriptive' },
+        expected: { ca: '+5 min retard', es: '+5 min de retraso', en: '+5 min late' }
+      },
+      {
+        name: 'bus descriptive early',
+        item: { delayStatus: 'early', delayMins: -3, isRealTime: true, delayBadgeText: rawCatalanNoise },
+        opts: { mode: 'bus', style: 'descriptive' },
+        expected: { ca: '3 min avançat', es: '3 min adelantado', en: '3 min early' }
+      },
+      {
+        name: 'bus descriptive on-time',
+        item: { delayStatus: 'on_time', delayMins: 0, isRealTime: true, delayBadgeText: rawCatalanNoise },
+        opts: { mode: 'bus', style: 'descriptive' },
+        expected: { ca: 'Puntual', es: 'Puntual', en: 'On time' }
+      },
+      {
+        name: 'bus compact on-time',
+        item: { delayStatus: 'on_time', delayMins: 0, isRealTime: true, delayBadgeText: rawCatalanNoise },
+        opts: { mode: 'bus', style: 'compact' },
+        expected: { ca: "A l'hora", es: 'A tiempo', en: 'On time' }
+      },
+      {
+        name: 'bus compact live missing delay',
+        item: { isRealTime: true, delayMins: null, delayBadgeText: rawCatalanNoise },
+        opts: { mode: 'bus', style: 'compact' },
+        expected: { ca: 'En directe', es: 'En directo', en: 'Live' }
+      },
+      {
+        name: 'bus regulating',
+        item: { isRegulating: true, delayStatus: 'regulating', delayMins: 0, delayBadgeText: rawCatalanNoise },
+        opts: { mode: 'bus', style: 'descriptive' },
+        expected: { ca: 'En regulació', es: 'En regulación', en: 'Holding' }
+      },
+      {
+        name: 'bus terminal layover',
+        item: { isTerminalLayover: true, delayMins: 0, delayBadgeText: rawCatalanNoise },
+        opts: { mode: 'bus', style: 'compact' },
+        expected: { ca: 'En regulació', es: 'En regulación', en: 'Holding' }
+      },
+      {
+        name: 'estimated without delay',
+        item: { isRealTime: false, isEstimated: true, delayMins: null, delayBadgeText: rawCatalanNoise },
+        opts: { mode: 'bus', style: 'compact' },
+        expected: { ca: 'Estimació', es: 'Estimación', en: 'Estimated' }
+      },
+      {
+        name: 'scheduled with delayMins 0 must never say on time',
+        item: { isRealTime: false, isEstimated: false, delayStatus: 'scheduled', delayMins: 0, delayBadgeText: rawCatalanNoise },
+        opts: { mode: 'bus', style: 'descriptive' },
+        expected: { ca: 'Programat', es: 'Programado', en: 'Scheduled' }
+      },
+      {
+        name: 'discarded delay',
+        item: { delayDiscarded: true, delayMins: 42, delayBadgeText: rawCatalanNoise },
+        opts: { mode: 'rail', style: 'compact' },
+        expected: { ca: 'Previsió no fiable', es: 'Previsión no fiable', en: 'Unreliable forecast' }
+      },
+      {
+        name: 'cancelled',
+        item: { isCancelled: true, delayMins: 0, delayBadgeText: rawCatalanNoise },
+        opts: { mode: 'rail', style: 'compact' },
+        expected: { ca: 'Cancel·lat', es: 'Cancelado', en: 'Cancelled' }
+      },
+      {
+        name: 'rail missing delay',
+        item: { delayStatus: 'unknown', delayMins: null, delayBadgeText: rawCatalanNoise },
+        opts: { mode: 'rail', style: 'compact' },
+        expected: { ca: 'Sense dada de retard', es: 'Sin dato de retraso', en: 'No delay data' }
+      },
+      {
+        name: 'rail on-time',
+        item: { delayStatus: 'on_time', delayMins: 0, isRealTime: true, delayBadgeText: rawCatalanNoise },
+        opts: { mode: 'rail', style: 'compact' },
+        expected: { ca: "A l'hora", es: 'En hora', en: 'On time' }
+      },
+      {
+        name: 'rail delayed signed minutes',
+        item: { delayStatus: 'delayed', delayMins: 7, isRealTime: true, delayBadgeText: rawCatalanNoise },
+        opts: { mode: 'rail', style: 'compact' },
+        expected: { ca: '+7 min', es: '+7 min', en: '+7 min' }
+      },
+      {
+        name: 'rail early signed minutes',
+        item: { delayStatus: 'early', delayMins: -2, isRealTime: true, delayBadgeText: rawCatalanNoise },
+        opts: { mode: 'rail', style: 'compact' },
+        expected: { ca: '-2 min', es: '-2 min', en: '-2 min' }
+      },
+      {
+        name: 'bus missing delay never says on time',
+        item: { delayMins: undefined, delayBadgeText: rawCatalanNoise },
+        opts: { mode: 'bus', style: 'descriptive' },
+        expected: { ca: 'Sense dada de retard', es: 'Sin dato de retraso', en: 'No delay data' }
+      }
+    ];
+
+    for (const lang of ['ca', 'es', 'en']) {
+      I18N.setLang(lang);
+      for (const tc of badgeCases) {
+        const out = TU.formatDelayBadge(tc.item, tc.opts);
+        assert.equal(out, tc.expected[lang], `formatDelayBadge [${tc.name}] in ${lang}`);
+        assert.ok(!out.includes(rawCatalanNoise), `formatDelayBadge [${tc.name}] must never leak delayBadgeText`);
+      }
+    }
+
+    // Safe fallback when ArriboI18n is unavailable
+    const noI18nCtx = { window: {}, globalThis: {} };
+    noI18nCtx.window = noI18nCtx;
+    noI18nCtx.globalThis = noI18nCtx;
+    fl.loadSharedUtils(noI18nCtx);
+    assert.equal(noI18nCtx.TransitUtils.formatDelayBadge({ delayMins: null }, { mode: 'rail' }), 'Sense dada de retard');
+    assert.equal(noI18nCtx.TransitUtils.formatDelayBadge({ delayDiscarded: true }, { mode: 'rail' }), 'Previsió no fiable');
+    assert.equal(noI18nCtx.TransitUtils.formatDelayBadge({ isCancelled: true }), 'Cancel·lat');
+    assert.equal(noI18nCtx.TransitUtils.formatDelayBadge({ delayMins: 4 }, { mode: 'rail' }), '+4 min');
+
+    // Main-screen modules integration: line-alerts.js, stops-schematic.js, departures.js across ca, es, en
+    badgeEnv.sandbox.TransitApp = function TransitApp() {};
+    fl.runFilesInContext([
+      'public/js/screens/main/line-alerts.js',
+      'public/js/screens/main/stops-schematic.js',
+      'public/js/screens/main/departures.js'
+    ], badgeEnv.sandbox);
+
+    const app = new badgeEnv.sandbox.TransitApp();
+    app.esc = TU.esc;
+    app.formatTimeHHMM = TU.formatTimeHHMM;
+    app.timeStringToSeconds = TU.timeStringToSeconds;
+    app.rtSourceKey = k => k;
+    app.resolveBusForDeparture = () => null;
+    app.platformChip = () => '';
+    app.accessibleChip = () => '';
+    app.turnaroundDelayChip = () => '';
+    app._cancelRailStationRequest = () => {};
+    app.renderUpstreamOutageBanner = () => {};
+    app.renderDeparturesInto = () => {};
+    app.activeLineId = 'rodalies:R1';
+    app.activeDirection = '0';
+    app.currentTargetStop = { id: 'S1', name: 'Mataró' };
+
+    const depsContainer = badgeEnv.documentObj.getElementById('departures-list-container');
+    depsContainer.innerHTML = '';
+    depsContainer.insertAdjacentHTML = function (_pos, html) { this.innerHTML += html; };
+    const etaStatusText = badgeEnv.documentObj.getElementById('eta-status-text');
+    const etaBigEl = badgeEnv.documentObj.getElementById('eta-big-display');
+    const etaClockEl = badgeEnv.documentObj.getElementById('eta-clock-display');
+    const railDeps = [
+      {
+        departureTime: '10:15',
+        scheduledTime: '10:11',
+        minutesAway: 4,
+        destination: 'Barcelona',
+        isRealTime: false,
+        isEstimated: true,
+        delayMins: 4,
+        delayStatus: 'delayed',
+        delayBadgeText: '+4 min retard'
+      }
+    ];
+    app._railStationCache = { key: 'rodalies:R1|S1|0', deps: railDeps };
+    app._railStationReq = { json: () => new Promise(() => {}) };
+
+    const railLineData = {
+      activeBuses: [
+        { vehicleId: 'T1', toStop: 'Mataró', delayStatus: 'on_time', delayMins: 0, delayBadgeText: "A l'hora", ageSec: 10 },
+        { vehicleId: 'T2', toStop: 'Vilassar', delayStatus: 'unknown', delayMins: null, delayDiscarded: true, delayBadgeText: 'Previsió no fiable', ageSec: 15 },
+        { vehicleId: 'T3', toStop: 'Premià', delayStatus: 'unknown', delayMins: null, delayBadgeText: 'Sense dada de retard', ageSec: 20 }
+      ]
+    };
+
+    for (const lang of ['ca', 'es', 'en']) {
+      I18N.setLang(lang);
+      depsContainer.innerHTML = '';
+      app.renderRailPanel(railLineData);
+
+      // Rail chips localized
+      assert.ok(depsContainer.innerHTML.includes(TU.esc(STRINGS[lang]['trainPopup.onTime'])), `rail on-time chip in ${lang}`);
+      assert.ok(depsContainer.innerHTML.includes(TU.esc(STRINGS[lang]['trainPopup.delayDiscarded'])), `rail discarded chip in ${lang}`);
+      assert.ok(depsContainer.innerHTML.includes(TU.esc(STRINGS[lang]['rail.noDelay'])), `rail no-delay chip in ${lang}`);
+      if (lang !== 'ca') {
+        assert.ok(!depsContainer.innerHTML.includes('Previsió no fiable'), `rail chips must not leak Catalan in ${lang}`);
+        assert.ok(!depsContainer.innerHTML.includes('Sense dada de retard'), `rail chips must not leak Catalan in ${lang}`);
+      }
+
+      // Upstream estimate status pill localized without raw delayBadgeText
+      assert.equal(etaStatusText.textContent, `${STRINGS[lang]['dep.estUpstreamTag']} (+4 min)`, `upstream pill in ${lang}`);
+      assert.ok(!etaStatusText.textContent.includes('retard'), `upstream pill must not leak Catalan in ${lang}`);
+
+      // Schematic bus chip localized
+      const busChipOnTime = app._renderSchematicBusChip(
+        { vehicleId: 'B1', delayMins: 0, delayStatus: 'on_time', isRealTime: true, delayBadgeText: 'Puntual' },
+        'docked',
+        TU.t
+      );
+      const busChipLive = app._renderSchematicBusChip(
+        { vehicleId: 'B2', delayMins: null, isRealTime: true, delayBadgeText: 'En directe' },
+        'in-transit',
+        TU.t
+      );
+      const busChipEst = app._renderSchematicBusChip(
+        { vehicleId: 'B3', delayMins: null, isRealTime: false, isEstimated: true, delayBadgeText: '⚡ En ruta' },
+        'in-transit',
+        TU.t
+      );
+      assert.ok(busChipOnTime.includes(`>${TU.esc(STRINGS[lang]['timeline.onTime'])}<`), `schematic on-time chip in ${lang}`);
+      assert.ok(busChipLive.includes(`>${TU.esc(STRINGS[lang]['map.popup.statusLive'])}<`), `schematic live chip in ${lang}`);
+      assert.ok(busChipEst.includes(`>${TU.esc(STRINGS[lang]['map.popup.statusEstimated'])}<`), `schematic estimated chip in ${lang}`);
+      assert.ok(!busChipEst.includes('En ruta'), `schematic chip must not leak raw delayBadgeText in ${lang}`);
+
+      // Departures pill tooltip matches localized pillLabel (never Catalan delayBadgeText)
+      const depHtml = app.buildDepartureRowsHtml([
+        {
+          departureTime: '10:20',
+          scheduledTime: '10:15',
+          minutesAway: 5,
+          delayMins: 5,
+          delayStatus: 'delayed',
+          delayBadgeText: '+5 min retard',
+          isToday: true,
+          isRealTime: true,
+          destination: 'Hospital'
+        }
+      ]);
+      const expectedDepLate = I18N.t('dep.late', { n: 5 });
+      assert.ok(depHtml.includes(`title="${TU.esc(expectedDepLate)}"`), `departure pill title must match localized pillLabel in ${lang}`);
+      if (lang !== 'ca') {
+        assert.ok(!depHtml.includes('+5 min retard'), `departure tooltip must not leak Catalan delayBadgeText in ${lang}`);
+      }
+
+      // Main ETA status pill formats structured delayMins instead of stripping Catalan delayBadgeText
+      const etaPillMock = {
+        className: '',
+        title: '',
+        classList: { add(c) { this._c = c; } }
+      };
+      const etaStatusMock = { textContent: '' };
+      app.renderEtaDisplay(
+        { minutesAway: 4, departureTime: '10:20', delayStatus: 'delayed', delayMins: 5, delayBadgeText: '+99 min retard', isRealTime: true },
+        etaBigEl, etaClockEl, etaPillMock, etaStatusMock
+      );
+      assert.equal(etaStatusMock.textContent, I18N.t('stop.delayedTag', { delay: '+5 min' }), `ETA delayed pill in ${lang}`);
+    }
+
+    // Schematic vehicle fingerprint tracks structured delay fields rather than delayBadgeText
+    const fpA = app._buildSchematicVehiclesFingerprint([{ vehicleId: 'B1', delayMins: null, delayStatus: 'unknown', delayDiscarded: false, delayBadgeText: 'A' }]);
+    const fpB = app._buildSchematicVehiclesFingerprint([{ vehicleId: 'B1', delayMins: null, delayStatus: 'unknown', delayDiscarded: false, delayBadgeText: 'B' }]);
+    const fpC = app._buildSchematicVehiclesFingerprint([{ vehicleId: 'B1', delayMins: null, delayStatus: 'unknown', delayDiscarded: true, delayBadgeText: 'A' }]);
+    assert.equal(fpA, fpB, 'schematic vehicle fingerprint must ignore delayBadgeText');
+    assert.notEqual(fpA, fpC, 'schematic vehicle fingerprint must change when delayDiscarded changes');
+  }
+
   // Verify default (no summer window covers this date) localization
   env.setMockSchedule({ season: 'winter', seasonSource: 'default (no summer window covers this date)', seasonKnown: true });
   await TransitUtils.showSeasonPill('header-season-pill');

@@ -226,6 +226,66 @@
     return `${sign}${res.text}${unit}`;
   }
 
+  const DELAY_FALLBACKS = {
+    'rail.noDelay': 'Sense dada de retard',
+    'trainPopup.noDelay': 'Sense dada de retard',
+    'dep.cancelled': 'Cancel·lat',
+    'trainPopup.delayDiscarded': 'Previsió no fiable',
+    'dep.regulating': 'En regulació',
+    'dep.scheduled': 'Programat',
+    'map.popup.statusEstimated': 'Estimació',
+    'map.popup.statusLive': 'En directe',
+    'trainPopup.onTime': "A l'hora",
+    'timeline.onTime': "A l'hora",
+    'dep.onTime': 'Puntual',
+    'dep.late': '+{n} min retard',
+    'dep.early': '{n} min avançat'
+  };
+
+  function formatDelayBadge(item, opts = {}) {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const mode = o.mode === 'rail' ? 'rail' : 'bus';
+    const style = (o.style === 'compact' || o.style === 'descriptive') ? o.style : (mode === 'rail' ? 'compact' : 'descriptive');
+    const lk = (key, vars) => {
+      const fb = DELAY_FALLBACKS[key];
+      if (typeof o.t === 'function') return o.t(key, vars, fb);
+      const val = t(key, vars, fb);
+      if (val !== key || fb === undefined) return val;
+      return vars ? fb.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m)) : fb;
+    };
+    if (!item || typeof item !== 'object') return lk(mode === 'rail' ? 'rail.noDelay' : 'trainPopup.noDelay');
+    if (item.isCancelled || item.delayStatus === 'cancelled') return lk('dep.cancelled');
+    if (item.delayDiscarded) return lk('trainPopup.delayDiscarded');
+    if (item.delayStatus === 'regulating' || item.isRegulating || item.isTerminalLayover) return lk('dep.regulating');
+    const raw = item.delayMins ?? item.delayMinutes;
+    const num = (raw === null || raw === undefined || raw === '') ? null : Number(raw);
+    const hasDelay = num !== null && Number.isFinite(num);
+    const mins = hasDelay ? (Object.is(num, -0) ? 0 : num) : null;
+    if (item.delayStatus === 'scheduled' || (item.isRealTime === false && !item.isEstimated && !(mode === 'bus' && style === 'compact' && !hasDelay))) {
+      return lk('dep.scheduled');
+    }
+    if ((item.isEstimated || item.delayStatus === 'estimated') && (!hasDelay || (item.delayStatus === 'estimated' && mins === 0))) {
+      return lk('map.popup.statusEstimated');
+    }
+    if (!hasDelay) {
+      if (mode === 'rail') return lk('rail.noDelay');
+      if (style === 'compact') {
+        if (item.isRealTime) return lk('map.popup.statusLive');
+        if (item.isRealTime === false) return lk('map.popup.statusEstimated');
+      }
+      return lk('trainPopup.noDelay');
+    }
+    if (mode === 'rail') {
+      if (mins === 0) return lk('trainPopup.onTime');
+      if (style === 'descriptive') return mins > 0 ? lk('dep.late', { n: mins }) : lk('dep.early', { n: Math.abs(mins) });
+      return formatSignedDelay(mins, ' min');
+    }
+    if (style === 'compact') return mins === 0 ? lk('timeline.onTime') : formatSignedDelay(mins, ' min');
+    if (item.delayStatus === 'delayed' || (!item.delayStatus && mins >= 2)) return lk('dep.late', { n: Math.abs(mins) });
+    if (item.delayStatus === 'early' || (!item.delayStatus && mins <= -1)) return lk('dep.early', { n: Math.abs(mins) });
+    return mins !== 0 ? formatSignedDelay(mins, ' min') : lk('dep.onTime');
+  }
+
   function formatPct(val, opts = {}) {
     const o = opts || {};
     const res = formatLocalizedNumber(val, o);
@@ -270,6 +330,7 @@
     timeStringToSeconds,
     formatTimeHHMM,
     formatSignedDelay,
+    formatDelayBadge,
     formatPct,
     resolveDirection,
     isEstimatedVehicle,
