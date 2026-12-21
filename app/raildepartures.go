@@ -330,6 +330,9 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 	if snap != nil {
 		for i := range snap.Vehicles {
 			v := &snap.Vehicles[i]
+			if !rtVehicleFresh(info.ID, snap, v, now) {
+				continue
+			}
 			if _, code := labelPlatform(v.Label); code != "" && v.TripID != "" && v.StopID != "" {
 				labelPlatforms[v.TripID] = labelPlat{v.StopID, code}
 			}
@@ -364,7 +367,7 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 			}
 		}
 		// The operator cancelled this trip: shown as cancelled, never as running.
-		cancelled := snap != nil && snap.Canceled[trip]
+		cancelled := tripsFresh && snap.Canceled[trip]
 		if cancelled {
 			delayMins, isRT, discarded, delaySource = nil, false, false, nil
 			expected = aimed
@@ -408,7 +411,7 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 		if p, ok := labelPlatforms[trip]; ok && !cancelled && (p.stop == stop.ID || p.stop == jsString(o.Get("stopId"))) {
 			platform, platformSource = p.code, "live"
 		}
-		if snap != nil && platforms != nil && !cancelled {
+		if tripsFresh && platforms != nil && !cancelled {
 			for _, sid := range snap.TripStops[trip] {
 				if platforms.Has(sid) && jsString(platforms.Get(sid)) != "" {
 					code := platforms.Get(sid)

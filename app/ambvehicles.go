@@ -1655,7 +1655,7 @@ var (
 
 // ambLiveTripMap resolves the active AMB GTFS-RT trip-to-vehicle map once per
 // request so callers do not scan liveLineFeeds() inside per-vehicle loops.
-func ambLiveTripMap() map[string]ambVehTripLive {
+func ambLiveTripMap(now time.Time) map[string]ambVehTripLive {
 	var snap *rtSnapshot
 	for _, f := range liveLineFeeds() {
 		if f.info.ID == ambAgencyID {
@@ -1663,7 +1663,7 @@ func ambLiveTripMap() map[string]ambVehTripLive {
 			break
 		}
 	}
-	if snap == nil || len(snap.TripVehicles) == 0 {
+	if snap == nil || len(snap.TripVehicles) == 0 || !rtTripsFresh(ambAgencyID, snap, now) {
 		return nil
 	}
 	ambVehLiveJoinMu.RLock()
@@ -1985,7 +1985,7 @@ func ambCatalogVehicles(now time.Time, box *trainBox) []any {
 	if len(precomputed) == 0 {
 		return nil
 	}
-	liveTrips := ambLiveTripMap()
+	liveTrips := ambLiveTripMap(now)
 	var out []any
 	for i := range precomputed {
 		rec := &precomputed[i]
@@ -2120,7 +2120,7 @@ func ambLineBuses(agencyID, code, direction string, now time.Time) (buses []any,
 			prof = op.Profiles[code]
 		}
 	}
-	liveTrips := ambLiveTripMap()
+	liveTrips := ambLiveTripMap(now)
 	lookupKeys := []string{code}
 	if inCatalog {
 		if disp := route.displayCode(); disp != "" && !strings.EqualFold(disp, code) {

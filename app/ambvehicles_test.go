@@ -1004,9 +1004,11 @@ func TestAmbCatalogVehiclesLiveTripsStayFreshOnWarmCache(t *testing.T) {
 
 	rtp := &rtPoller{src: rtSource{AgencyID: ambAgencyID}}
 	rtp.snap.Store(&rtSnapshot{
-		TripVehicles: map[string]string{"T1": "4501"},
-		TripDelays:   map[string]int32{"T1": 180}, // +3 min
-		TripStops:    map[string][]string{"T1": {"S1"}},
+		TripsFetchedAt:    now,
+		TripFeedTimestamp: uint64(now.Unix()),
+		TripVehicles:      map[string]string{"T1": "4501"},
+		TripDelays:        map[string]int32{"T1": 180}, // +3 min
+		TripStops:         map[string][]string{"T1": {"S1"}},
 	})
 	pollers := []*rtPoller{rtp}
 	prevRT := rtLivePollers.Swap(&pollers)
@@ -1021,9 +1023,11 @@ func TestAmbCatalogVehiclesLiveTripsStayFreshOnWarmCache(t *testing.T) {
 	// without re-running spatial catalog matches.
 	mBefore := ambResolveMatchCalls.Load()
 	rtp.snap.Store(&rtSnapshot{
-		TripVehicles: map[string]string{"T1": "4501"},
-		TripDelays:   map[string]int32{"T1": 420}, // +7 min
-		TripStops:    map[string][]string{"T1": {"S2"}},
+		TripsFetchedAt:    now.Add(5 * time.Second),
+		TripFeedTimestamp: uint64(now.Add(5 * time.Second).Unix()),
+		TripVehicles:      map[string]string{"T1": "4501"},
+		TripDelays:        map[string]int32{"T1": 420}, // +7 min
+		TripStops:         map[string][]string{"T1": {"S2"}},
 	})
 	second := ambCatalogVehicles(now.Add(5*time.Second), nil)
 	if len(second) != 1 || second[0].(*Obj).Num("delayMins") != 7 || second[0].(*Obj).Str("stopName") != "Rda. St. Pere" {
@@ -1696,17 +1700,20 @@ func TestAmbHelpersDelayTextBearingCacheAndCatalogLookup(t *testing.T) {
 	}
 
 	// 7. ambLiveTripMap & ambCatalogVehicleJSONWithTrips
+	now := time.Now().Truncate(time.Second)
 	rtp := &rtPoller{src: rtSource{AgencyID: ambAgencyID}}
 	rtp.snap.Store(&rtSnapshot{
-		TripVehicles: map[string]string{"T99": "4501"},
-		TripDelays:   map[string]int32{"T99": 240}, // +4 min
-		TripStops:    map[string][]string{"T99": {"S1"}},
+		TripsFetchedAt:    now,
+		TripFeedTimestamp: uint64(now.Unix()),
+		TripVehicles:      map[string]string{"T99": "4501"},
+		TripDelays:        map[string]int32{"T99": 240}, // +4 min
+		TripStops:         map[string][]string{"T99": {"S1"}},
 	})
 	pollers := []*rtPoller{rtp}
 	prevRT := rtLivePollers.Swap(&pollers)
 	t.Cleanup(func() { rtLivePollers.Store(prevRT) })
 
-	liveTrips := ambLiveTripMap()
+	liveTrips := ambLiveTripMap(now)
 	if _, ok := liveTrips[""]; ok {
 		t.Error("ambLiveTripMap()[\"\"] should return false")
 	}
@@ -1718,7 +1725,6 @@ func TestAmbHelpersDelayTextBearingCacheAndCatalogLookup(t *testing.T) {
 		t.Error("ambLiveTripMap()[\"unknown-veh\"] should return false")
 	}
 
-	now := time.Now().Truncate(time.Second)
 	freshObj := ambCatalogVehicleJSONWithTrips(
 		ambVeh{Line: "B25", Dir: 1, Lat: 41.448, Lon: 2.246, VehID: "4501", ObservedAt: now},
 		now, now, ambOperator, liveOp, liveOp.Lines[0], true, liveTrips,

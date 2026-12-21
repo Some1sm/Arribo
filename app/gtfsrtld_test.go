@@ -68,8 +68,9 @@ func TestLDMergeAndDedupe(t *testing.T) {
 	}
 	tt := openRailTestTimetableWith(t, feed)
 	const d = "2026-11-23"
+	freshTS := uint64(time.Now().Unix())
 	vsrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write(ldTestFeedBytes(1795526876,
+		_, _ = w.Write(ldTestFeedBytes(freshTS,
 			ldVP("15916", "1", d, 41.98, 2.82, "15916"),   // LD only, matches R11
 			ldVP("15916", "2", d, 41.98, 2.82, "15916"),   // second segment: one train
 			ldVP("15012", "1", d, 41.40, 2.17, "15012"),   // also in the commuter feed
@@ -80,7 +81,7 @@ func TestLDMergeAndDedupe(t *testing.T) {
 	}))
 	defer vsrv.Close()
 	tsrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write(ldTestFeedBytes(1795530476, ldTU("15916", "1", d, 240), ldTU("15012", "1", d, 60)))
+		_, _ = w.Write(ldTestFeedBytes(freshTS, ldTU("15916", "1", d, 240), ldTU("15012", "1", d, 60)))
 	}))
 	defer tsrv.Close()
 	withTestRTTransport(t, vsrv.Client().Transport)
@@ -98,15 +99,15 @@ func TestLDMergeAndDedupe(t *testing.T) {
 		t.Errorf("commuter entity must be kept untouched: %+v", c)
 	}
 	v := snap.Vehicles[1]
-	if v.Feed != "ld" || v.TripID != "5127M15916R11" || v.LineCode != "R11" || v.DelaySec == nil || *v.DelaySec != 240 || v.FeedTS != 1795526876 || v.ObservedAt != 0 {
+	if v.Feed != "ld" || v.TripID != "5127M15916R11" || v.LineCode != "R11" || v.DelaySec == nil || *v.DelaySec != 240 || v.FeedTS != freshTS || v.ObservedAt != 0 {
 		t.Errorf("LD train: %+v", v)
 	}
 	// Its position time is the LD feed's header, labelled as the feed's.
-	o := trainJSON(reportOperators[0], snap, &v, time.Unix(1795526876+30, 0))
+	o := trainJSON(reportOperators[0], snap, &v, time.Unix(int64(freshTS)+30, 0))
 	if o.Get("feedVariant") != "ld" || o.Get("positionTimeSource") != "feed" || o.Get("isEstimated") != false {
 		t.Errorf("trainJSON: %s", toJSON(o))
 	}
-	if c := trainJSON(reportOperators[0], snap, &snap.Vehicles[0], time.Unix(1795526900, 0)); c.Has("feedVariant") {
+	if c := trainJSON(reportOperators[0], snap, &snap.Vehicles[0], time.Unix(int64(freshTS)+30, 0)); c.Has("feedVariant") {
 		t.Errorf("commuter train must not carry feedVariant")
 	}
 }
@@ -240,7 +241,7 @@ func TestLDSubfeedBackoff429And5xxAndRecovery(t *testing.T) {
 			tripHits.Add(1)
 			switch tripMode.Load() {
 			case 0:
-				_, _ = w.Write(ldTestFeedBytes(1795530476, ldTU("15916", "1", d, 240)))
+				_, _ = w.Write(ldTestFeedBytes(uint64(time.Now().Unix()), ldTU("15916", "1", d, 240)))
 			case 1:
 				w.Header().Set("Retry-After", "120")
 				http.Error(w, "rate limited", http.StatusTooManyRequests)

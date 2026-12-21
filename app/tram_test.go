@@ -584,14 +584,15 @@ func TestTramVehiclesFromFeedGuardsAndFallbacks(t *testing.T) {
 
 	t.Run("timestamp_fallback_and_clock_skew_clamping", func(t *testing.T) {
 		cases := []struct {
-			name   string
-			feedTS uint64
-			wantTS int64
+			name    string
+			feedTS  uint64
+			wantLen int
+			wantTS  int64
 		}{
-			{"zero_timestamp_uses_now", 0, now.Unix()},
-			{"future_skew_over_300s_clamps_to_now", uint64(now.Unix() + 600), now.Unix()},
-			{"past_skew_over_300s_preserved", uint64(now.Unix() - 600), now.Unix() - 600},
-			{"within_300s_keeps_feed_timestamp", uint64(now.Unix() - 120), now.Unix() - 120},
+			{"zero_timestamp_fails_closed", 0, 0, 0},
+			{"future_skew_over_300s_clamps_to_now", uint64(now.Unix() + 600), 1, now.Unix()},
+			{"past_skew_over_300s_preserved", uint64(now.Unix() - 600), 1, now.Unix() - 600},
+			{"within_300s_keeps_feed_timestamp", uint64(now.Unix() - 120), 1, now.Unix() - 120},
 		}
 		for _, tcCase := range cases {
 			t.Run(tcCase.name, func(t *testing.T) {
@@ -606,8 +607,11 @@ func TestTramVehiclesFromFeedGuardsAndFallbacks(t *testing.T) {
 					}},
 				}
 				vs := tramVehiclesFromFeed(context.Background(), tramTbxAgencyID, nil, fm, nil, nil, now)
-				if len(vs) != 1 || vs[0].ObservedAt != tcCase.wantTS {
-					t.Fatalf("%s: got %+v, want 1 vehicle with ObservedAt=%d", tcCase.name, vs, tcCase.wantTS)
+				if len(vs) != tcCase.wantLen {
+					t.Fatalf("%s: got %d vehicles (%+v), want %d", tcCase.name, len(vs), vs, tcCase.wantLen)
+				}
+				if tcCase.wantLen > 0 && vs[0].ObservedAt != tcCase.wantTS {
+					t.Fatalf("%s: got ObservedAt=%d, want %d", tcCase.name, vs[0].ObservedAt, tcCase.wantTS)
 				}
 			})
 		}

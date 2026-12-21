@@ -72,7 +72,7 @@ type tmbMetroSnapshot struct {
 }
 
 func (s *tmbMetroSnapshot) fresh(now time.Time) bool {
-	return s != nil && !s.At.IsZero() && now.Sub(s.At) <= tmbMetroMaxAge
+	return s != nil && !s.At.IsZero() && now.Sub(s.At) <= tmbMetroMaxAge && tmbServerTimestampFresh(s.ServerMs, tmbMetroMaxAge, now)
 }
 
 // tmbMetroLive holds the latest iTransit Metro snapshot (written by the tmb poller).
@@ -346,6 +346,7 @@ func (p *rtPoller) pollTmbMetro(ctx context.Context) error {
 // Per-stop TTL cache for on-demand TMB bus predictions.
 type tmbBusCacheEntry struct {
 	at       time.Time
+	serverMs int64
 	arrivals []tmbArrival
 }
 
@@ -386,8 +387,8 @@ func fetchTmbBusStop(ctx context.Context, stopCode string, now time.Time) ([]tmb
 		func() {
 			tmbBusCache.mu.Lock()
 			defer tmbBusCache.mu.Unlock()
-			if e, hit := tmbBusCache.entries[stopCode]; hit && now.Sub(e.at) <= tmbBusCacheTTL {
-				hitArr, hitAt, status = e.arrivals, e.at, 1
+			if e, hit := tmbBusCache.entries[stopCode]; hit && now.Sub(e.at) <= tmbBusCacheTTL && tmbServerTimestampFresh(e.serverMs, tmbMetroMaxAge, now) {
+				hitArr, hitAt, status = e.arrivals, time.UnixMilli(e.serverMs), 1
 				return
 			}
 			if until, neg := tmbBusCache.negUntil[stopCode]; neg {
@@ -459,9 +460,11 @@ func fetchTmbBusStop(ctx context.Context, stopCode string, now time.Time) ([]tmb
 	}
 	upstreamGuard.recordSuccess(backoffKey)
 	skipAmb := os.Getenv("ARRIBO_AMB") == "1"
-	arr, _, err := parseTmbBusStop(b, skipAmb)
-	if err != nil {
-		logTmbErr("bus parse "+stopCode, err)
+	arr, serverMs, err := parseTmbBusStop(b, skipAmb)
+	if err != nil || !tmbServerTimestampFresh(serverMs, tmbMetroMaxAge, now) {
+		if err != nil {
+			logTmbErr("bus parse "+stopCode, err)
+		}
 		func() {
 			tmbBusCache.mu.Lock()
 			defer tmbBusCache.mu.Unlock()
@@ -495,12 +498,15 @@ func fetchTmbBusStop(ctx context.Context, stopCode string, now time.Time) ([]tmb
 				delete(tmbBusCache.entries, oldestKey)
 			}
 		}
-		tmbBusCache.entries[stopCode] = tmbBusCacheEntry{at: now, arrivals: arr}
+		tmbBusCache.entries[stopCode] = tmbBusCacheEntry{at: now, serverMs: serverMs, arrivals: arr}
 	}()
-	return arr, now, true
+	return arr, time.UnixMilli(serverMs), true
 }
 
 func tmbDeparturesResponse(stop rtLineStop, arrivals []tmbArrival, direction string, fetchedAt, now time.Time) *Obj {
+	if fetchedAt.IsZero() || !tmbServerTimestampFresh(fetchedAt.UnixMilli(), tmbMetroMaxAge, now) {
+		return nil
+	}
 	deps := []any{}
 	nowMs := now.UnixMilli()
 	for _, a := range arrivals {
@@ -572,8 +578,8 @@ func tmbLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direction
 		if len(arr) == 0 {
 			return nil
 		}
-		res := tmbDeparturesResponse(stop, arr, direction, snap.At, now)
-		if len(res.Arr("departures")) == 0 {
+		res := tmbDeparturesResponse(stop, arr, direction, time.UnixMilli(snap.ServerMs), now)
+		if res == nil || len(res.Arr("departures")) == 0 {
 			return nil
 		}
 		return res
@@ -594,7 +600,7 @@ func tmbLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direction
 			return nil
 		}
 		res := tmbDeparturesResponse(stop, filtered, direction, at, now)
-		if len(res.Arr("departures")) == 0 {
+		if res == nil || len(res.Arr("departures")) == 0 {
 			return nil
 		}
 		return res
@@ -617,10 +623,8 @@ func tmbMetroTrainFeed(now time.Time) (trainFeed, bool) {
 	}
 	op := v.(*rtCatalogOp)
 
-	nowMs := now.UnixMilli()
-	if snap.ServerMs > 0 && abs64(nowMs-snap.ServerMs) < 300_000 {
-		nowMs = snap.ServerMs + now.Sub(snap.At).Milliseconds()
-	}
+	obsUnix := min(snap.ServerMs/1000, now.Unix())
+	nowMs := snap.ServerMs + max(int64(0), now.Sub(snap.At).Milliseconds())
 
 	type nextCand struct {
 		line     string
@@ -690,7 +694,7 @@ func tmbMetroTrainFeed(now time.Time) (trainFeed, bool) {
 			CurrentStatus: p.Status,
 			Lat:           p.Lat,
 			Lon:           p.Lon,
-			ObservedAt:    snap.At.Unix(),
+			ObservedAt:    obsUnix,
 		})
 	}
 	if len(vehicles) == 0 {
@@ -699,18 +703,12 @@ func tmbMetroTrainFeed(now time.Time) (trainFeed, bool) {
 	return trainFeed{
 		info: tmbOperator,
 		snap: &rtSnapshot{
-			AgencyID:  tmbAgencyID,
-			FetchedAt: snap.At,
-			Vehicles:  vehicles,
+			AgencyID:      tmbAgencyID,
+			FetchedAt:     snap.At,
+			FeedTimestamp: uint64(obsUnix),
+			Vehicles:      vehicles,
 		},
 	}, true
-}
-
-func abs64(n int64) int64 {
-	if n < 0 {
-		return -n
-	}
-	return n
 }
 
 // Per-line TTL cache for estimated TMB city bus positions on single-line view.

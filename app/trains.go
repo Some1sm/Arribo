@@ -42,8 +42,32 @@ func trainStaleAfter(agencyID string) float64 {
 	return trainStaleSec
 }
 
+// rtTimestampFresh reports whether an upstream unix-second timestamp is
+// positive and within trainStaleAfter(agencyID) of now.
+func rtTimestampFresh(agencyID string, tsUnix int64, now time.Time) bool {
+	if tsUnix <= 0 {
+		return false
+	}
+	age := math.Max(0, float64(now.Unix()-tsUnix))
+	return age <= trainStaleAfter(agencyID)
+}
+
+// tmbServerTimestampFresh reports whether a TMB iTransit millisecond server
+// timestamp is positive and within maxAge of now.
+func tmbServerTimestampFresh(serverMs int64, maxAge time.Duration, now time.Time) bool {
+	if serverMs <= 0 || maxAge <= 0 {
+		return false
+	}
+	age := now.Sub(time.UnixMilli(serverMs))
+	if age < 0 {
+		age = 0
+	}
+	return age <= maxAge
+}
+
 // rtVehicleObservedAt returns a vehicle's observation timestamp (unix seconds)
 // and its source ("vehicle" or "feed"), or (0, nil) when neither is available.
+// Long-distance vehicles ("ld") never inherit the commuter feed's FeedTimestamp.
 func rtVehicleObservedAt(s *rtSnapshot, v *rtVehicle) (int64, any) {
 	if v == nil {
 		return 0, nil
@@ -51,8 +75,11 @@ func rtVehicleObservedAt(s *rtSnapshot, v *rtVehicle) (int64, any) {
 	switch {
 	case v.ObservedAt > 0:
 		return v.ObservedAt, "vehicle"
-	case v.Feed == "ld" && v.FeedTS > 0:
-		return int64(v.FeedTS), "feed" // the LD feed's own header time
+	case v.Feed == "ld":
+		if v.FeedTS > 0 {
+			return int64(v.FeedTS), "feed" // the LD feed's own header time
+		}
+		return 0, nil
 	case s != nil && s.FeedTimestamp > 0:
 		return int64(s.FeedTimestamp), "feed"
 	}
@@ -77,21 +104,15 @@ func rtVehicleFresh(agencyID string, s *rtSnapshot, v *rtVehicle, now time.Time)
 	return !stale
 }
 
-// rtTripFeedFresh reports whether a GTFS-RT trip_updates feed is within
-// trainStaleAfter(agencyID) of now, checking both its header timestamp (when
-// present) and its fetch timestamp (when present). Missing both is stale.
+// rtTripFeedFresh reports whether a GTFS-RT trip_updates feed carries a
+// positive upstream header timestamp within trainStaleAfter(agencyID) of now,
+// and (when present) was also fetched within that bound. Missing header
+// timestamps fail closed as stale.
 func rtTripFeedFresh(agencyID string, fetchedAt time.Time, feedTS uint64, now time.Time) bool {
-	if feedTS == 0 && fetchedAt.IsZero() {
+	if !rtTimestampFresh(agencyID, int64(feedTS), now) {
 		return false
 	}
-	bound := trainStaleAfter(agencyID)
-	if feedTS > 0 {
-		age := math.Max(0, float64(now.Unix()-int64(feedTS)))
-		if age > bound {
-			return false
-		}
-	}
-	if !fetchedAt.IsZero() && now.Sub(fetchedAt).Seconds() > bound {
+	if !fetchedAt.IsZero() && now.Sub(fetchedAt).Seconds() > trainStaleAfter(agencyID) {
 		return false
 	}
 	return true
@@ -103,6 +124,30 @@ func rtTripsFresh(agencyID string, s *rtSnapshot, now time.Time) bool {
 		return false
 	}
 	return rtTripFeedFresh(agencyID, s.TripsFetchedAt, s.TripFeedTimestamp, now)
+}
+
+// rtLDTripsFresh reports whether snap's LD trip_updates feed is fresh at now.
+func rtLDTripsFresh(agencyID string, s *rtSnapshot, now time.Time) bool {
+	if s == nil {
+		return false
+	}
+	return rtTripFeedFresh(agencyID, s.LDTripsFetchedAt, s.LDTripFeedTimestamp, now)
+}
+
+// rtVehicleTripsFresh checks the appropriate trip_updates feed freshness for v.
+func rtVehicleTripsFresh(agencyID string, s *rtSnapshot, v *rtVehicle, now time.Time) bool {
+	if s == nil || v == nil {
+		return false
+	}
+	if v.Feed == "ld" {
+		return rtLDTripsFresh(agencyID, s, now)
+	}
+	return rtTripsFresh(agencyID, s, now)
+}
+
+func (p *rtPoller) clearTripsLocked() {
+	p.trip, p.trips, p.computed, p.computedTrips, p.canceled = nil, 0, 0, nil, nil
+	p.tripVehicles, p.tripStops, p.synthVehicles = nil, nil, nil
 }
 
 // trainAttribution is the credit each operator's licence (CC BY 4.0)
@@ -202,11 +247,17 @@ func trainOperatorMeta(f trainFeed, now time.Time) *Obj {
 	)
 	if s := f.snap; s != nil {
 		total := float64(len(s.Vehicles))
+		fresh := 0
+		for i := range s.Vehicles {
+			if rtVehicleFresh(f.info.ID, s, &s.Vehicles[i], now) {
+				fresh++
+			}
+		}
 		op.Set("vehicles", total)
 		if prov.RailPositionsEstimated {
-			op.Set("estimatedPositions", total)
+			op.Set("estimatedPositions", float64(fresh))
 		} else {
-			op.Set("livePositions", total)
+			op.Set("livePositions", float64(fresh))
 		}
 		op.Set("fetchedAt", float64(s.FetchedAt.UnixMilli()))
 		op.Set("fetchAgeSec", math.Max(0, math.Round(now.Sub(s.FetchedAt).Seconds())))
@@ -278,7 +329,7 @@ func trainJSON(info operatorInfo, s *rtSnapshot, v *rtVehicle, now time.Time) *O
 
 	delaySec, delayMins, delaySource := any(nil), any(nil), any(nil)
 	discarded := false
-	if v.HasDelayFromTripUpdate && v.DelaySec != nil {
+	if v.HasDelayFromTripUpdate && v.DelaySec != nil && rtVehicleTripsFresh(info.ID, s, v, now) {
 		d := int(*v.DelaySec)
 		if d < railMinDelaySec || d > railMaxDelaySec {
 			discarded = true

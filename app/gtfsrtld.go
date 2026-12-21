@@ -243,6 +243,12 @@ func (p *rtPoller) pollLDTrips(ctx context.Context) {
 		}
 		return
 	}
+	if !rtTripFeedFresh(p.src.AgencyID, now, feedTS, now) {
+		p.ldDelays, p.ldTripsErr = nil, ""
+		p.ldTripsFetchedAt = now
+		p.ldTripFeedTS = feedTS
+		return
+	}
 	p.ldDelays, p.ldTripsErr = delays, ""
 	p.ldTripsFetchedAt = now
 	p.ldTripFeedTS = feedTS
@@ -272,13 +278,21 @@ func (p *rtPoller) appendLDVehicles(ctx context.Context, snap *rtSnapshot) {
 	// Seen on 2026-11-24: the LD header an hour behind the commuter feed, and
 	// its positions an hour old too (trains in both feeds were 4-75 km from
 	// where the commuter feed had them). Such positions would only draw old
-	// pins, so the whole feed is left out while it lags more than a train is
-	// allowed to (trainStaleAfter); the lag is logged.
-	if snap.FeedTimestamp > 0 && fm.Header.Timestamp > 0 && snap.FeedTimestamp > fm.Header.Timestamp &&
+	// pins, so undated or lagging LD feeds are left out; the lag is logged.
+	if fm.Header.Timestamp == 0 {
+		snap.LDErr = "missing ld feed timestamp"
+		return
+	}
+	if snap.FeedTimestamp > 0 && snap.FeedTimestamp > fm.Header.Timestamp &&
 		float64(snap.FeedTimestamp-fm.Header.Timestamp) > trainStaleAfter(p.src.AgencyID) {
 		snap.LDLagSec = int64(snap.FeedTimestamp - fm.Header.Timestamp)
 		return
 	}
+	ldNow := snap.FetchedAt
+	if ldNow.IsZero() {
+		ldNow = time.Now()
+	}
+	ldTripsFresh := rtLDTripsFresh(p.src.AgencyID, snap, ldNow)
 	known := commuterTrainNumbers(snap.Vehicles)
 	taken := map[string]bool{}
 	for _, e := range fm.Entities {
@@ -317,9 +331,11 @@ func (p *rtPoller) appendLDVehicles(ctx context.Context, snap *rtSnapshot) {
 		if vp.hasTimestamp {
 			v.ObservedAt = int64(vp.Timestamp)
 		}
-		if d, ok := delays[num]; ok {
-			d := d
-			v.DelaySec, v.HasDelayFromTripUpdate = &d, true
+		if ldTripsFresh {
+			if d, ok := delays[num]; ok {
+				d := d
+				v.DelaySec, v.HasDelayFromTripUpdate = &d, true
+			}
 		}
 		p.describeVehicle(ctx, &v)
 		snap.Vehicles = append(snap.Vehicles, v)

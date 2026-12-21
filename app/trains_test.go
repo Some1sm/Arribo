@@ -12,7 +12,8 @@ func i32(v int32) *int32 { return &v }
 func testTrainFeeds(now time.Time) []trainFeed {
 	renfe := &rtSnapshot{
 		AgencyID: "renfe_rodalies", FetchedAt: now.Add(-10 * time.Second),
-		FeedTimestamp: uint64(now.Unix() - 40),
+		FeedTimestamp:  uint64(now.Unix() - 40),
+		TripsFetchedAt: now.Add(-10 * time.Second), TripFeedTimestamp: uint64(now.Unix() - 30),
 		Vehicles: []rtVehicle{
 			{ // fresh, delay sent by the feed
 				AgencyID: "renfe_rodalies", Mode: "rail", VehicleID: "28385", Label: "R2S-28385",
@@ -29,6 +30,7 @@ func testTrainFeeds(now time.Time) []trainFeed {
 	}
 	fgc := &rtSnapshot{
 		AgencyID: "fgc", FetchedAt: now.Add(-5 * time.Second), VehiclesErr: "HTTP 503",
+		TripsFetchedAt: now.Add(-5 * time.Second), TripFeedTimestamp: uint64(now.Unix() - 20),
 		Vehicles: []rtVehicle{
 			{ // no vehicle timestamp, no feed timestamp: age unknown; computed delay
 				AgencyID: "fgc", Mode: "rail", TripID: "f1", LineCode: "S1", Lat: 41.4, Lon: 2.1,

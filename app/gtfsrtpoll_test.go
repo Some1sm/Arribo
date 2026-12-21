@@ -434,7 +434,7 @@ func TestPollTrips(t *testing.T) {
 		tdCan = append(tdCan, encVarintField(4, gtfsTripCanceled)...)
 		entCan := append(encStringField(1, "E_CAN"), encMsgField(3, encMsgField(1, tdCan))...)
 
-		histFeed := pollTestFeed(uint64(ref.Unix()+9*3600), entLong, entCan)
+		histFeed := pollTestFeed(uint64(time.Now().Unix()), entLong, entCan)
 		hsrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write(histFeed)
 		}))
@@ -527,6 +527,7 @@ func TestPollVehicles(t *testing.T) {
 		defer srv.Close()
 		withTestRTTransport(t, srv.Client().Transport)
 
+		nowTrip := time.Now()
 		p := &rtPoller{
 			src: rtSource{
 				AgencyID:   "renfe_test",
@@ -535,10 +536,12 @@ func TestPollVehicles(t *testing.T) {
 				bounds:     &cataloniaBounds,
 				noHistory:  true,
 			},
-			trip:          map[string]int32{"T1": 180},
-			trips:         1,
-			computed:      1,
-			computedTrips: map[string]bool{"T1": true},
+			trip:           map[string]int32{"T1": 180},
+			trips:          1,
+			computed:       1,
+			computedTrips:  map[string]bool{"T1": true},
+			tripsFetchedAt: nowTrip,
+			tripFeedTS:     uint64(nowTrip.Unix()),
 		}
 		units := map[string]fgcUnit{"VEH-1": {Series: "113"}}
 		p.geotren.Store(&units)
@@ -1731,7 +1734,7 @@ func TestPollTripsAMBAndTRAM(t *testing.T) {
 			liveDelaysLive.mu.Unlock()
 		})
 
-		const feedTS uint64 = 1795546700
+		feedTS := uint64(time.Now().Unix())
 		soonArr := int64(feedTS + 300) // 5 min ahead (within 30 min)
 		fbArr := int64(feedTS + 600)   // 10 min ahead (within 30 min, routeLine fallback)
 		farArr := int64(feedTS + 3600) // 60 min ahead (filtered out by tripUpdateSoon)

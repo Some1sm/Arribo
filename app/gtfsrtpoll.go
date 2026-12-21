@@ -673,6 +673,9 @@ func (p *rtPoller) pollTrips(ctx context.Context) error {
 			return nil, err
 		}
 		tripFeedTS = fm.Header.Timestamp
+		if !rtTripFeedFresh(p.src.AgencyID, time.Now(), tripFeedTS, time.Now()) {
+			return nil, nil
+		}
 		if !p.src.noHistory {
 			p.trackVisits(ctx, fm)
 		}
@@ -765,22 +768,17 @@ func (p *rtPoller) pollTrips(ctx context.Context) error {
 	if err != nil {
 		p.terr = err.Error()
 		if !rtTripFeedFresh(p.src.AgencyID, p.tripsFetchedAt, p.tripFeedTS, now) {
-			p.trip = nil
-			p.trips = 0
-			p.computed = 0
-			p.computedTrips = nil
-			p.canceled = nil
-			p.tripVehicles = nil
-			p.tripStops = nil
-			p.synthVehicles = nil
+			p.clearTripsLocked()
 		}
 		return err
 	}
+	if !rtTripFeedFresh(p.src.AgencyID, now, tripFeedTS, now) {
+		p.clearTripsLocked()
+		p.terr, p.tripsFetchedAt, p.tripFeedTS = "", now, tripFeedTS
+		return nil
+	}
 	p.trip, p.trips, p.computed, p.computedTrips, p.canceled, p.terr = delays, total, computed, computedTrips, canceled, ""
-	p.tripVehicles = tripVehicles
-	p.tripStops = tripStops
-	p.tripsFetchedAt = now
-	p.tripFeedTS = tripFeedTS
+	p.tripVehicles, p.tripStops, p.tripsFetchedAt, p.tripFeedTS = tripVehicles, tripStops, now, tripFeedTS
 	if isTramAgency(p.src.AgencyID) {
 		p.synthVehicles = synthVeh
 	}
@@ -856,6 +854,7 @@ func (p *rtPoller) pollVehicles(ctx context.Context) error {
 		return err
 	}
 	snap.FeedTimestamp = fm.Header.Timestamp
+	commuterTripsFresh := rtTripsFresh(p.src.AgencyID, snap, snap.FetchedAt)
 	for _, e := range fm.Entities {
 		vp := e.Vehicle
 		if e.IsDeleted || vp == nil || vp.Position == nil {
@@ -878,10 +877,11 @@ func (p *rtPoller) pollVehicles(ctx context.Context) error {
 		if vp.hasTimestamp {
 			v.ObservedAt = int64(vp.Timestamp)
 		}
-		if d, ok := snap.TripDelays[v.TripID]; ok && v.TripID != "" {
-			d := d
-			v.DelaySec, v.HasDelayFromTripUpdate = &d, true
-			v.DelayComputed = snap.ComputedTrips[v.TripID]
+		if commuterTripsFresh && v.TripID != "" {
+			if d, ok := snap.TripDelays[v.TripID]; ok {
+				dCopy := d
+				v.DelaySec, v.HasDelayFromTripUpdate, v.DelayComputed = &dCopy, true, snap.ComputedTrips[v.TripID]
+			}
 		}
 		p.describeVehicle(ctx, &v)
 		snap.Vehicles = append(snap.Vehicles, v)

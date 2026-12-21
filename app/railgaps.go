@@ -37,13 +37,11 @@ func (p *rtPoller) noteGaps(snap *rtSnapshot) {
 		if key == "" || (v.Lat == 0 && v.Lon == 0) {
 			continue
 		}
-		t := float64(v.ObservedAt) * 1000
-		if v.ObservedAt == 0 {
-			t = float64(snap.FeedTimestamp) * 1000 // the feed's time when the train has none
-			if v.Feed == "ld" && v.FeedTS > 0 {
-				t = float64(v.FeedTS) * 1000 // a long-distance train: its own feed's time
-			}
+		obs, _ := rtVehicleObservedAt(snap, v)
+		if obs <= 0 {
+			continue
 		}
+		t := float64(obs) * 1000
 		dir := ""
 		if v.DirectionID >= 0 {
 			dir = numToString(float64(v.DirectionID))

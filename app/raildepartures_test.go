@@ -281,6 +281,8 @@ func TestRailDeparturesResponseEdgeCases(t *testing.T) {
 	accessible := true
 
 	snap := &rtSnapshot{
+		TripsFetchedAt:    now,
+		TripFeedTimestamp: uint64(now.Unix()),
 		Canceled: map[string]bool{
 			"5127M10003R1": true,
 		},

@@ -85,7 +85,7 @@ func TestRailDeparturesUsualPlatform(t *testing.T) {
 		O("tripId", "t2", "headsign", "Y", "directionId", 1.0, "departUnix", float64(now.Unix()+600), "stopId", "79500", "platform", ""),
 		O("tripId", "t3", "headsign", "X", "directionId", 0.0, "departUnix", float64(now.Unix()+900), "stopId", "79500", "platform", ""),
 	}
-	snap := &rtSnapshot{Vehicles: []rtVehicle{{TripID: "t3", StopID: "79500", Label: "R1-1-PLATF.(4)"}}}
+	snap := &rtSnapshot{FeedTimestamp: uint64(now.Unix()), Vehicles: []rtVehicle{{TripID: "t3", StopID: "79500", Label: "R1-1-PLATF.(4)"}}}
 	usual := O("0", "1")
 	deps := railDeparturesResponse(reportOperators[0], rtLineStop{ID: "79500", Name: "Mataró"}, sched, snap, nil, usual, now).Get("departures").([]any)
 	if d := deps[0].(*Obj); d.Get("platform") != "1" || d.Get("platformSource") != "usual" || d.Get("platformChanged") != false {

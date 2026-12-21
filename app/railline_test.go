@@ -122,7 +122,7 @@ func TestRailLineDetails(t *testing.T) {
 		t.Fatal("not resolved")
 	}
 	now := time.Unix(1_800_000_000, 0)
-	snap := &rtSnapshot{AgencyID: "fgc", FetchedAt: now, Vehicles: []rtVehicle{
+	snap := &rtSnapshot{AgencyID: "fgc", FetchedAt: now, TripsFetchedAt: now, TripFeedTimestamp: uint64(now.Unix()), Vehicles: []rtVehicle{
 		{TripID: "long", LineCode: "L6", DirectionID: 0, Lat: 41.39, Lon: 2.15, StopName: "Gràcia", ObservedAt: now.Unix() - 10, DelaySec: i32(120), HasDelayFromTripUpdate: true, DelayComputed: true},
 		{TripID: "back", LineCode: "L6", DirectionID: 1, Lat: 41.385, Lon: 2.16, ObservedAt: now.Unix() - 15},
 		{TripID: "old", LineCode: "L6", DirectionID: 0, Lat: 41.4, Lon: 2.12, ObservedAt: now.Unix() - 900},
@@ -472,9 +472,11 @@ func TestRailDeparturesCancelled(t *testing.T) {
 		O("tripId", "past_cancelled", "headsign", "Pl. Catalunya", "directionId", 0.0, "departUnix", float64(now.Unix()-60)),
 	}
 	snap := &rtSnapshot{
-		Vehicles:   []rtVehicle{{TripID: "gone"}, {TripID: "past_cancelled"}},
-		TripDelays: map[string]int32{"gone": 120, "past_cancelled": 180},
-		Canceled:   map[string]bool{"gone": true, "past_cancelled": true},
+		TripsFetchedAt:    now,
+		TripFeedTimestamp: uint64(now.Unix()),
+		Vehicles:          []rtVehicle{{TripID: "gone"}, {TripID: "past_cancelled"}},
+		TripDelays:        map[string]int32{"gone": 120, "past_cancelled": 180},
+		Canceled:          map[string]bool{"gone": true, "past_cancelled": true},
 	}
 	o := railDeparturesResponse(reportOperators[1], rtLineStop{ID: "A", Name: "Sarrià"}, sched, snap, nil, nil, now)
 	deps := o.Get("departures").([]any)
@@ -499,7 +501,7 @@ func TestRailDeparturesPlatform(t *testing.T) {
 		O("tripId", "renfe", "headsign", "X", "directionId", 0.0, "departUnix", float64(now.Unix()+1200), "stopId", "79500", "platform", ""),
 	}
 	// Other stations' stops come first: they must not be taken for a platform here.
-	snap := &rtSnapshot{TripStops: map[string][]string{"same": {"SR1", "GR1", "PC1"}, "moved": {"SR2", "GR3"}, "plain": {"PC2"}}}
+	snap := &rtSnapshot{TripsFetchedAt: now, TripFeedTimestamp: uint64(now.Unix()), TripStops: map[string][]string{"same": {"SR1", "GR1", "PC1"}, "moved": {"SR2", "GR3"}, "plain": {"PC2"}}}
 	platforms := O("GR1", "1", "GR2", "2", "GR3", "3")
 	deps := railDeparturesResponse(reportOperators[1], rtLineStop{ID: "GR1", Name: "Gràcia"}, sched, snap, platforms, nil, now).Get("departures").([]any)
 	get := func(i int, k string) any { return deps[i].(*Obj).Get(k) }
@@ -531,7 +533,7 @@ func TestRenfeLabelPlatform(t *testing.T) {
 		O("tripId", "t1", "headsign", "X", "directionId", 0.0, "departUnix", float64(now.Unix()+300), "stopId", "71801", "platform", ""),
 		O("tripId", "t2", "headsign", "X", "directionId", 0.0, "departUnix", float64(now.Unix()+600), "stopId", "71801", "platform", ""),
 	}
-	snap := &rtSnapshot{Vehicles: []rtVehicle{
+	snap := &rtSnapshot{FeedTimestamp: uint64(now.Unix()), Vehicles: []rtVehicle{
 		{TripID: "t1", StopID: "71801", Label: "R2S-25547-PLATF.(11)"}, // approaching Sants
 		{TripID: "t2", StopID: "71802", Label: "R2S-25549-PLATF.(3)"},  // approaching another station
 	}}
@@ -891,7 +893,8 @@ func TestRailDeparturesHandlerAndOperators(t *testing.T) {
 	// 5. TMB dispatch: live Metro cache hit AND GTFS fallback with TMB attribution.
 	regSingleOp(tmbAgencyID, "metro", "L1", nil, rtLineStop{ID: "1.101", Name: "Catalunya"})
 	tmbMetroLive.Store(&tmbMetroSnapshot{
-		At: now,
+		At:       now,
+		ServerMs: now.UnixMilli(),
 		ByLineStation: map[string][]tmbArrival{
 			"L1\x00101": {{
 				Line:      "L1",
