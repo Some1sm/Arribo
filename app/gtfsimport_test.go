@@ -1572,10 +1572,18 @@ func TestParseGTFSTime(t *testing.T) {
 	}{
 		{name: "midnight", input: "00:00:00", wantSec: 0},
 		{name: "trimmed valid", input: " 08:15:30 ", wantSec: 8*3600 + 15*60 + 30},
+		{name: "tab padded valid", input: "\t 09:05:07 \r\n", wantSec: 9*3600 + 5*60 + 7},
+		{name: "single digit components", input: "8:5:9", wantSec: 8*3600 + 5*60 + 9},
 		{name: "post-midnight", input: "25:59:59", wantSec: 25*3600 + 59*60 + 59},
+		{name: "multi-day hours", input: "100:00:00", wantSec: 100 * 3600},
 		{name: "empty", input: "", wantErr: true},
+		{name: "whitespace only", input: "   ", wantErr: true},
 		{name: "too few parts", input: "08:15", wantErr: true},
 		{name: "too many parts", input: "08:15:00:00", wantErr: true},
+		{name: "empty hour", input: ":00:00", wantErr: true},
+		{name: "empty minute", input: "08::00", wantErr: true},
+		{name: "empty second", input: "08:00:", wantErr: true},
+		{name: "internal space", input: "08 :00:00", wantErr: true},
 		{name: "non-numeric hour", input: "ab:00:00", wantErr: true},
 		{name: "non-numeric minute", input: "08:cd:00", wantErr: true},
 		{name: "non-numeric second", input: "08:00:ef", wantErr: true},
@@ -1584,6 +1592,7 @@ func TestParseGTFSTime(t *testing.T) {
 		{name: "minute 60", input: "08:60:00", wantErr: true},
 		{name: "negative second", input: "08:00:-1", wantErr: true},
 		{name: "second 60", input: "08:00:60", wantErr: true},
+		{name: "overflow hour", input: "99999999999999999999:00:00", wantErr: true},
 	}
 
 	for _, tc := range cases {
@@ -1702,5 +1711,244 @@ func TestGtfsImport_AtmUrbanTorredembarraAndTorderaIsolation(t *testing.T) {
 	}
 	if savedFilter != atmUrbanFilter {
 		t.Errorf("gtfs_meta route_filter = %q, want %q", savedFilter, atmUrbanFilter)
+	}
+}
+
+func TestParseGTFSTimeZeroAllocs(t *testing.T) {
+	inputs := []string{"00:00:00", " 08:15:30 ", "25:59:59", "100:00:00"}
+	for _, in := range inputs {
+		allocs := testing.AllocsPerRun(100, func() {
+			if _, err := parseGTFSTime(in); err != nil {
+				t.Fatalf("parseGTFSTime(%q): %v", in, err)
+			}
+		})
+		if allocs != 0 {
+			t.Errorf("parseGTFSTime(%q) allocated %.1f times/call, want 0", in, allocs)
+		}
+	}
+}
+
+func TestGtfsImport_SQLitePragmas(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "pragmas.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+
+	if _, err := db.Exec(gtfsImportPragmas + gtfsSchema); err != nil {
+		t.Fatalf("exec pragmas+schema: %v", err)
+	}
+	var cacheSize, tempStore int
+	if err := db.QueryRow("PRAGMA cache_size").Scan(&cacheSize); err != nil {
+		t.Fatalf("PRAGMA cache_size: %v", err)
+	}
+	if err := db.QueryRow("PRAGMA temp_store").Scan(&tempStore); err != nil {
+		t.Fatalf("PRAGMA temp_store: %v", err)
+	}
+	if cacheSize >= 0 {
+		t.Errorf("PRAGMA cache_size = %d, want negative KiB limit", cacheSize)
+	}
+	// SQLite temp_store=FILE is 1.
+	if tempStore != 1 {
+		t.Errorf("PRAGMA temp_store = %d, want 1 (FILE)", tempStore)
+	}
+}
+
+func TestEachCSVReuseRecordAndMalformedRows(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	zipPath := filepath.Join(tmpDir, "eachcsv.zip")
+
+	// Include BOM, quoted commas, and rows with varying column counts so we
+	// verify ReuseRecord=true never leaks fields from a longer row into a
+	// subsequent shorter row.
+	csvContent := "\xef\xbb\xbfid,name,extra\n" +
+		"1,\"Alpha, One\",a\n" +
+		"2,Beta\n" +
+		"3,\"Gamma, Three\",c,ignored_extra\n" +
+		"4,Delta\n" +
+		"5,Epsilon,e\n"
+	writeTestZip(t, zipPath, map[string]string{"sample.txt": csvContent})
+
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		t.Fatalf("open zip: %v", err)
+	}
+	defer zr.Close()
+
+	zf := findZipFile(&zr.Reader, "sample.txt")
+	if zf == nil {
+		t.Fatal("sample.txt not found")
+	}
+
+	type parsedRow struct {
+		id, name, extra string
+	}
+	var got []parsedRow
+	if err := eachCSV(zf, newGTFSReadBudget(defaultGTFSZipLimits), func(r *csvRow) error {
+		got = append(got, parsedRow{
+			id:    r.get("id"),
+			name:  r.get("name"),
+			extra: r.get("extra"),
+		})
+		return nil
+	}); err != nil {
+		t.Fatalf("eachCSV: %v", err)
+	}
+
+	want := []parsedRow{
+		{id: "1", name: "Alpha, One", extra: "a"},
+		{id: "2", name: "Beta", extra: ""},
+		{id: "3", name: "Gamma, Three", extra: "c"},
+		{id: "4", name: "Delta", extra: ""},
+		{id: "5", name: "Epsilon", extra: "e"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d rows (%+v), want %d", len(got), got, len(want))
+	}
+	for i, w := range want {
+		if got[i] != w {
+			t.Errorf("row[%d] = %+v, want %+v", i, got[i], w)
+		}
+	}
+}
+
+func BenchmarkParseGTFSTime(b *testing.B) {
+	inputs := []string{"00:00:00", " 08:15:30 ", "25:59:59", "14:05:00"}
+	b.ReportAllocs()
+	b.ResetTimer()
+	var sink int
+	for i := 0; i < b.N; i++ {
+		sec, err := parseGTFSTime(inputs[i&3])
+		if err != nil {
+			b.Fatal(err)
+		}
+		sink += sec
+	}
+	if sink < 0 {
+		b.Fatal("unexpected negative sink")
+	}
+}
+
+func BenchmarkEachCSV(b *testing.B) {
+	tmpDir := b.TempDir()
+	zipPath := filepath.Join(tmpDir, "bench_csv.zip")
+	var sb strings.Builder
+	sb.WriteString("trip_id,arrival_time,departure_time,stop_id,stop_sequence\n")
+	for i := 0; i < 5000; i++ {
+		fmt.Fprintf(&sb, "T%04d,08:%02d:%02d,08:%02d:%02d,ST%03d,%d\n", i/20, (i/60)%60, i%60, (i/60)%60, i%60, i%200, (i%20)+1)
+	}
+	writeTestZip(b, zipPath, map[string]string{"stop_times.txt": sb.String()})
+
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		b.Fatalf("open zip: %v", err)
+	}
+	defer zr.Close()
+	zf := findZipFile(&zr.Reader, "stop_times.txt")
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		var rows int
+		if err := eachCSV(zf, newGTFSReadBudget(defaultGTFSZipLimits), func(r *csvRow) error {
+			if r.get("trip_id") != "" && r.get("stop_id") != "" {
+				rows++
+			}
+			return nil
+		}); err != nil {
+			b.Fatal(err)
+		}
+		if rows != 5000 {
+			b.Fatalf("rows = %d, want 5000", rows)
+		}
+	}
+}
+
+func buildBenchGTFSZip(tb testing.TB, zipPath string, routes, tripsPerRoute, stopsPerTrip int) {
+	tb.Helper()
+	var agencies, routesBuf, stopsBuf, tripsBuf, stBuf, calBuf, calDatesBuf, freqBuf, shapesBuf strings.Builder
+	agencies.WriteString("agency_id,agency_name,agency_url,agency_timezone\n")
+	agencies.WriteString("A_IN,Inside Agency,http://example.com,Europe/Madrid\n")
+	agencies.WriteString("A_OUT,Outside Agency,http://example.com,Europe/Madrid\n")
+
+	routesBuf.WriteString("route_id,agency_id,route_short_name,route_long_name,route_type\n")
+	stopsBuf.WriteString("stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n")
+	tripsBuf.WriteString("route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n")
+	stBuf.WriteString("trip_id,arrival_time,departure_time,stop_id,stop_sequence\n")
+	calBuf.WriteString("service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n")
+	calDatesBuf.WriteString("service_id,date,exception_type\n")
+	freqBuf.WriteString("trip_id,start_time,end_time,headway_secs,exact_times\n")
+	shapesBuf.WriteString("shape_id,shape_pt_sequence,shape_pt_lat,shape_pt_lon\n")
+
+	for s := 0; s < stopsPerTrip*2; s++ {
+		lat, lon := 41.52+float64(s)*0.001, 2.42+float64(s)*0.001
+		if s >= stopsPerTrip {
+			lat, lon = 40.10+float64(s)*0.001, 1.10+float64(s)*0.001
+		}
+		fmt.Fprintf(&stopsBuf, "P_%03d,Parent %d,%.4f,%.4f,1,\n", s, s, lat, lon)
+		fmt.Fprintf(&stopsBuf, "ST_%03d,Stop %d,%.4f,%.4f,0,P_%03d\n", s, s, lat, lon, s)
+	}
+	for r := 0; r < routes; r++ {
+		ag := "A_IN"
+		stopOffset := 0
+		if r%2 == 1 {
+			ag = "A_OUT"
+			stopOffset = stopsPerTrip
+		}
+		fmt.Fprintf(&routesBuf, "R_%03d,%s,L%d,Line %d,3\n", r, ag, r, r)
+		fmt.Fprintf(&calBuf, "SVC_%03d,1,1,1,1,1,0,0,20260101,20261231\n", r)
+		fmt.Fprintf(&calDatesBuf, "SVC_%03d,20260501,2\n", r)
+		for pt := 1; pt <= 10; pt++ {
+			fmt.Fprintf(&shapesBuf, "SH_%03d,%d,%.4f,%.4f\n", r, pt, 41.52+float64(pt)*0.001, 2.42+float64(pt)*0.001)
+		}
+		for t := 0; t < tripsPerRoute; t++ {
+			tid := fmt.Sprintf("T_%03d_%03d", r, t)
+			fmt.Fprintf(&tripsBuf, "R_%03d,SVC_%03d,%s,Dest %d,%d,SH_%03d\n", r, r, tid, r, t%2, r)
+			if t == 0 {
+				fmt.Fprintf(&freqBuf, "%s,06:00:00,22:00:00,900,0\n", tid)
+			}
+			base := 6*3600 + t*600
+			for seq := 0; seq < stopsPerTrip; seq++ {
+				sec := base + seq*180
+				ts := fmt.Sprintf("%02d:%02d:%02d", sec/3600, (sec%3600)/60, sec%60)
+				fmt.Fprintf(&stBuf, "%s,%s,%s,ST_%03d,%d\n", tid, ts, ts, stopOffset+seq, seq+1)
+			}
+		}
+	}
+
+	writeTestZip(tb, zipPath, map[string]string{
+		"agency.txt":         agencies.String(),
+		"routes.txt":         routesBuf.String(),
+		"stops.txt":          stopsBuf.String(),
+		"trips.txt":          tripsBuf.String(),
+		"stop_times.txt":     stBuf.String(),
+		"calendar.txt":       calBuf.String(),
+		"calendar_dates.txt": calDatesBuf.String(),
+		"frequencies.txt":    freqBuf.String(),
+		"shapes.txt":         shapesBuf.String(),
+	})
+}
+
+func BenchmarkImportGTFSFiltered(b *testing.B) {
+	tmpDir := b.TempDir()
+	zipPath := filepath.Join(tmpDir, "bench_gtfs.zip")
+	buildBenchGTFSZip(b, zipPath, 20, 25, 15)
+	bbox, err := parseBBox("41.50,41.60,2.40,2.50")
+	if err != nil {
+		b.Fatalf("parseBBox: %v", err)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		outDB := filepath.Join(tmpDir, fmt.Sprintf("out_%d.db", i))
+		if err := importGTFSContextWithMeta(context.Background(), "bench_agency", zipPath, outDB, bbox, "41.50,41.60,2.40,2.50", "agency:A_IN", defaultGTFSZipLimits, gtfsHTTPValidators{}); err != nil {
+			b.Fatal(err)
+		}
+		_ = os.Remove(outDB)
 	}
 }
