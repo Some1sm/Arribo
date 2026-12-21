@@ -715,6 +715,168 @@ func TestBridgeHandleWorkerExit(t *testing.T) {
 				b.restarts, b.consecutiveRestarts, scheduled, statusCalls)
 		}
 	})
+
+	t.Run("wedged worker holding k.w.mu does not deadlock b.s.mu on watchdog forced replacement", func(t *testing.T) {
+		b := newLifecycleTestBridge(t)
+		var mu sync.Mutex
+		var restartCB func()
+		var booted []*Worker
+		b.afterFunc = func(d time.Duration, fn func()) *time.Timer {
+			mu.Lock()
+			// spawnWorker schedules a 30s stabilityTimer; scheduleRestart schedules <=15s backoff.
+			if d < 30*time.Second {
+				restartCB = fn
+			}
+			mu.Unlock()
+			return newStoppedTimer()
+		}
+		b.bootWorkerFn = func(k *Worker) {
+			mu.Lock()
+			booted = append(booted, k)
+			mu.Unlock()
+		}
+
+		b.s.mu.Lock()
+		b.spawnWorker()
+		b.s.mu.Unlock()
+
+		mu.Lock()
+		if len(booted) != 1 {
+			mu.Unlock()
+			t.Fatalf("expected 1 spawned worker, got %d", len(booted))
+		}
+		wedged := booted[0]
+		mu.Unlock()
+
+		// Simulate a wedged worker still holding k.w.mu while watchdog forces replacement.
+		wedged.w.mu.Lock()
+		defer wedged.w.mu.Unlock()
+
+		b.s.mu.Lock()
+		b.pendingReplacement = true
+		b.pendingReplacementSince = float64(nowMs()) - 4*60*1000
+		b.watchdog()
+		b.s.mu.Unlock()
+
+		// Wait for wedged.exited to be closed by forceStop and give the exit watcher a turn.
+		select {
+		case <-wedged.exited:
+		case <-time.After(time.Second):
+			t.Fatal("expected watchdog forceStop to close wedged.exited")
+		}
+		time.Sleep(10 * time.Millisecond)
+
+		// Verify b.s.mu is not deadlocked while wedged.w.mu is still held.
+		lockDone := make(chan struct{})
+		go func() {
+			b.s.mu.Lock()
+			b.s.mu.Unlock()
+			close(lockDone)
+		}()
+		select {
+		case <-lockDone:
+		case <-time.After(time.Second):
+			t.Fatal("b.s.mu deadlocked after watchdog forced replacement of wedged worker")
+		}
+
+		// Verify scheduleRestart callback acquires b.s.mu and spawns a replacement worker.
+		mu.Lock()
+		cb := restartCB
+		mu.Unlock()
+		if cb == nil {
+			t.Fatal("expected watchdog forced replacement to schedule a restart callback")
+		}
+		respawnDone := make(chan struct{})
+		go func() {
+			cb()
+			close(respawnDone)
+		}()
+		select {
+		case <-respawnDone:
+		case <-time.After(time.Second):
+			t.Fatal("scheduleRestart callback deadlocked on b.s.mu")
+		}
+
+		mu.Lock()
+		bootCount := len(booted)
+		var replacement *Worker
+		if bootCount >= 2 {
+			replacement = booted[bootCount-1]
+		}
+		mu.Unlock()
+		if bootCount != 2 || replacement == nil || replacement == wedged || !b.isRunning() {
+			t.Fatalf("expected replacement worker spawned, got bootCount=%d running=%v same=%v",
+				bootCount, b.isRunning(), replacement == wedged)
+		}
+
+		// Verify WorkerBridge.shutdown completes promptly while wedged.w.mu is still held.
+		go func() {
+			if msg, ok := replacement.inbox.pop(); ok && msg.typ == "SHUTDOWN" {
+				replacement.exit()
+			}
+		}()
+		shutdownDone := make(chan struct{})
+		go func() {
+			b.s.mu.Lock()
+			b.shutdown(time.Second)
+			b.s.mu.Unlock()
+			close(shutdownDone)
+		}()
+		select {
+		case <-shutdownDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("WorkerBridge.shutdown deadlocked while wedged worker held k.w.mu")
+		}
+		if b.isRunning() {
+			t.Fatal("expected bridge worker cleared after shutdown")
+		}
+	})
+
+	t.Run("active worker exiting while holding k.w.mu does not deadlock handleWorkerExit", func(t *testing.T) {
+		b := newLifecycleTestBridge(t)
+		var mu sync.Mutex
+		var booted *Worker
+		scheduledRestart := make(chan struct{}, 1)
+		b.afterFunc = func(d time.Duration, fn func()) *time.Timer {
+			if d < 30*time.Second {
+				select {
+				case scheduledRestart <- struct{}{}:
+				default:
+				}
+			}
+			return newStoppedTimer()
+		}
+		b.bootWorkerFn = func(k *Worker) {
+			mu.Lock()
+			booted = k
+			mu.Unlock()
+		}
+
+		b.s.mu.Lock()
+		b.spawnWorker()
+		b.s.mu.Unlock()
+
+		mu.Lock()
+		active := booted
+		mu.Unlock()
+		if active == nil {
+			t.Fatal("expected spawned worker")
+		}
+
+		// Simulate Worker.boot calling k.exit() before unlocking k.w.mu.
+		active.w.mu.Lock()
+		defer active.w.mu.Unlock()
+		active.exit()
+
+		select {
+		case <-scheduledRestart:
+		case <-time.After(time.Second):
+			t.Fatal("handleWorkerExit deadlocked while active worker held k.w.mu")
+		}
+		if b.isRunning() {
+			t.Fatal("expected exited active worker to be cleared")
+		}
+	})
 }
 
 func TestBridgeStartAndSpawnWorkerLifecycle(t *testing.T) {

@@ -320,10 +320,9 @@ func (b *WorkerBridge) handleWorkerMessage(m serverMsg) {
 	}
 }
 
+// handleWorkerExit runs under b.s.mu and must never acquire k.w.mu (a wedged
+// worker may still hold k.w.mu after forceStop closes k.exited).
 func (b *WorkerBridge) handleWorkerExit(k *Worker) {
-	k.w.mu.Lock()
-	k.w.fr.setAutoExtrapolation(false)
-	k.w.mu.Unlock()
 	b.mu.Lock()
 	if b.worker != k {
 		b.mu.Unlock()
