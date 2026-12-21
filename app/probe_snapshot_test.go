@@ -786,3 +786,156 @@ func TestProbeStalenessCeilings(t *testing.T) {
 		}
 	})
 }
+
+func TestProbeStartupCrashLoop(t *testing.T) {
+	simulateStartupExit := func(s *Server) {
+		k := newWorker(func(serverMsg) {})
+		s.w.mu.Lock()
+		s.bridge.mu.Lock()
+		s.bridge.worker = k
+		s.bridge.mu.Unlock()
+		s.bridge.restartTimer = nil
+		s.bridge.handleWorkerExit(k)
+		s.w.mu.Unlock()
+	}
+
+	noopAfterFunc := func(_ time.Duration, _ func()) *time.Timer {
+		tm := time.NewTimer(time.Hour)
+		tm.Stop()
+		return tm
+	}
+
+	t.Run("below-threshold startup restarts keep /api/health 200 and /api/ready starting", func(t *testing.T) {
+		s := newTestProbeServer(t)
+		s.bridge.afterFunc = noopAfterFunc
+
+		for attempt := 1; attempt < int(startupCrashLoopRestartThreshold); attempt++ {
+			simulateStartupExit(s)
+
+			for _, p := range []string{"/api/health", "/health"} {
+				rec := doProbeReq(s, http.MethodGet, p, "10.0.0.20:1234")
+				if rec.Code != http.StatusOK {
+					t.Fatalf("attempt %d %s status=%d, want 200 (body=%s)", attempt, p, rec.Code, rec.Body.String())
+				}
+				if m := decodeJSONMap(t, rec.Body.Bytes()); m["status"] != "ok" {
+					t.Fatalf("attempt %d %s status field=%v, want ok", attempt, p, m["status"])
+				}
+			}
+			for _, p := range []string{"/api/ready", "/ready"} {
+				rec := doProbeReq(s, http.MethodGet, p, "10.0.0.20:1234")
+				if rec.Code != http.StatusServiceUnavailable {
+					t.Fatalf("attempt %d %s status=%d, want 503 (body=%s)", attempt, p, rec.Code, rec.Body.String())
+				}
+				m := decodeJSONMap(t, rec.Body.Bytes())
+				if m["ready"] != false || m["status"] != "starting" {
+					t.Fatalf("attempt %d %s payload=%v, want ready=false status=starting", attempt, p, m)
+				}
+			}
+		}
+	})
+
+	t.Run("at-threshold startup restarts return 503 unhealthy on health and ready probes", func(t *testing.T) {
+		s := newTestProbeServer(t)
+		s.bridge.afterFunc = noopAfterFunc
+
+		for attempt := 0; attempt < int(startupCrashLoopRestartThreshold); attempt++ {
+			simulateStartupExit(s)
+		}
+
+		snap := s.probeSnap.Load()
+		if snap.workerConsecutiveRestarts != startupCrashLoopRestartThreshold {
+			t.Fatalf("workerConsecutiveRestarts=%v, want %v", snap.workerConsecutiveRestarts, startupCrashLoopRestartThreshold)
+		}
+
+		for _, p := range []string{"/api/health", "/health"} {
+			rec := doProbeReq(s, http.MethodGet, p, "10.0.0.21:1234")
+			if rec.Code != http.StatusServiceUnavailable {
+				t.Fatalf("crash-loop %s status=%d, want 503 (body=%s)", p, rec.Code, rec.Body.String())
+			}
+			if m := decodeJSONMap(t, rec.Body.Bytes()); m["status"] != "unhealthy" {
+				t.Fatalf("crash-loop %s status field=%v, want unhealthy", p, m["status"])
+			}
+		}
+		for _, p := range []string{"/api/ready", "/ready"} {
+			rec := doProbeReq(s, http.MethodGet, p, "10.0.0.21:1234")
+			if rec.Code != http.StatusServiceUnavailable {
+				t.Fatalf("crash-loop %s status=%d, want 503 (body=%s)", p, rec.Code, rec.Body.String())
+			}
+			m := decodeJSONMap(t, rec.Body.Bytes())
+			if m["ready"] != false || m["status"] != "unhealthy" {
+				t.Fatalf("crash-loop %s payload=%v, want ready=false status=unhealthy", p, m)
+			}
+		}
+	})
+
+	t.Run("WORKER_READY clears startup crash-loop state immediately", func(t *testing.T) {
+		s := newTestProbeServer(t)
+		s.bridge.afterFunc = noopAfterFunc
+
+		for attempt := 0; attempt < int(startupCrashLoopRestartThreshold); attempt++ {
+			simulateStartupExit(s)
+		}
+
+		recBefore := doProbeReq(s, http.MethodGet, "/api/health", "10.0.0.22:1234")
+		if recBefore.Code != http.StatusServiceUnavailable {
+			t.Fatalf("expected 503 before recovery, got %d", recBefore.Code)
+		}
+
+		// Worker starts and sends WORKER_READY; hasBeenReady flips to true even
+		// while consecutiveRestarts is still at threshold before stabilityTimer fires.
+		k := newWorker(func(serverMsg) {})
+		s.w.mu.Lock()
+		s.bridge.mu.Lock()
+		s.bridge.worker = k
+		s.bridge.mu.Unlock()
+		s.bridge.handleWorkerMessage(serverMsg{typ: "WORKER_READY", sender: k})
+		s.w.mu.Unlock()
+
+		for _, p := range []string{"/api/health", "/health"} {
+			rec := doProbeReq(s, http.MethodGet, p, "10.0.0.22:1234")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("recovered %s status=%d, want 200 (body=%s)", p, rec.Code, rec.Body.String())
+			}
+			if m := decodeJSONMap(t, rec.Body.Bytes()); m["status"] != "ok" {
+				t.Fatalf("recovered %s status field=%v, want ok", p, m["status"])
+			}
+		}
+		for _, p := range []string{"/api/ready", "/ready"} {
+			rec := doProbeReq(s, http.MethodGet, p, "10.0.0.22:1234")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("recovered %s status=%d, want 200 (body=%s)", p, rec.Code, rec.Body.String())
+			}
+			if m := decodeJSONMap(t, rec.Body.Bytes()); m["ready"] != true {
+				t.Fatalf("recovered %s payload=%v, want ready=true", p, m)
+			}
+		}
+	})
+
+	t.Run("shutdown during startup crash loop returns stopping instead of unhealthy", func(t *testing.T) {
+		s := newTestProbeServer(t)
+		now := float64(nowMs())
+		s.probeSnap.Store(&probeSnapshot{
+			publishedAt:               now,
+			heartbeatTimeoutMs:        60_000,
+			workerHealthy:             false,
+			workerRunning:             false,
+			workerRestarts:            startupCrashLoopRestartThreshold,
+			workerConsecutiveRestarts: startupCrashLoopRestartThreshold,
+			catalogReady:              true,
+			shuttingDown:              true,
+			hasBeenReady:              false,
+		})
+
+		if s.probeSnap.Load().isWedged(now) {
+			t.Fatal("expected isWedged=false when shuttingDown during startup crash loop")
+		}
+
+		recR := doProbeReq(s, http.MethodGet, "/api/ready", "10.0.0.23:1234")
+		if recR.Code != http.StatusServiceUnavailable {
+			t.Fatalf("shutdown crash-loop /api/ready status=%d, want 503 (body=%s)", recR.Code, recR.Body.String())
+		}
+		if m := decodeJSONMap(t, recR.Body.Bytes()); m["ready"] != false || m["status"] != "stopping" {
+			t.Fatalf("shutdown crash-loop /api/ready payload=%v, want ready=false status=stopping", m)
+		}
+	})
+}
