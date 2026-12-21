@@ -472,9 +472,10 @@ func TestGencatBusMultiOperatorSubAgencyAndAtmUrbanUnprefixedDedup(t *testing.T)
 	// 3. atm_urban unprefixed code deduplication with geographic proximity guard.
 	t.Run("atm_urban unprefixed municipal codes match same town only", func(t *testing.T) {
 		idx := newDedicatedBusIndex()
+		hospitalVendrell := [2]float64{41.22734, 1.55322}
 		figL1Pts := [][2]float64{{42.2660, 2.9610}, {42.2710, 2.9680}}
-		calL1Pts := [][2]float64{{41.1910, 1.5690}, {41.1980, 1.5760}}
-		vendrellL1Pts := [][2]float64{{41.2200, 1.5350}, {41.2160, 1.5400}}
+		calL1Pts := [][2]float64{{41.1910, 1.5690}, {41.1980, 1.5760}, hospitalVendrell}
+		vendrellL1Pts := [][2]float64{{41.2200, 1.5350}, {41.2160, 1.5400}, hospitalVendrell}
 
 		recordDedicatedBus(idx, atmUrbanAgencyID, "FIG-L1", prof("FIG-L1", figL1Pts...))
 		recordDedicatedBus(idx, atmUrbanAgencyID, "CAL-L1", prof("CAL-L1", calL1Pts...))
@@ -485,8 +486,23 @@ func TestGencatBusMultiOperatorSubAgencyAndAtmUrbanUnprefixedDedup(t *testing.T)
 		if w, dup := gencatBusDuplicateSuperseder("L1", "", prof("L0902", calL1Pts...), idx); !dup || w != atmUrbanAgencyID {
 			t.Errorf("expected Calafell gencat_bus L1 deduplicated against CAL-L1, got (%q, %v)", w, dup)
 		}
-		if isGencatBusDuplicate("L1", "", prof("L0801", vendrellL1Pts...), idx) {
-			t.Error("expected El Vendrell gencat_bus L1 NOT to be shadowed by Calafell CAL-L1")
+		vendrellBothDirs := &rtLineProfile{
+			Code: "L1673",
+			Directions: []rtLineDirection{
+				{Stops: []rtLineStop{
+					{ID: "v0", Lat: vendrellL1Pts[0][0], Lon: vendrellL1Pts[0][1]},
+					{ID: "v1", Lat: vendrellL1Pts[1][0], Lon: vendrellL1Pts[1][1]},
+					{ID: "vh0", Lat: hospitalVendrell[0], Lon: hospitalVendrell[1]},
+				}},
+				{Stops: []rtLineStop{
+					{ID: "vh1", Lat: hospitalVendrell[0] + 0.0001, Lon: hospitalVendrell[1] + 0.0001},
+					{ID: "v1r", Lat: vendrellL1Pts[1][0], Lon: vendrellL1Pts[1][1]},
+					{ID: "v0r", Lat: vendrellL1Pts[0][0], Lon: vendrellL1Pts[0][1]},
+				}},
+			},
+		}
+		if w, dup := gencatBusDuplicateSuperseder("L1", "Autocars del Penedes SA", vendrellBothDirs, idx); dup {
+			t.Errorf("expected El Vendrell gencat_bus L1 NOT to be shadowed by Calafell CAL-L1 at shared hospital stop, got winner=%q", w)
 		}
 	})
 
@@ -542,4 +558,59 @@ func TestGencatBusMultiOperatorSubAgencyAndAtmUrbanUnprefixedDedup(t *testing.T)
 			t.Fatal("expected moventis_sarbus:B1 restored when AMB is unloaded")
 		}
 	})
+}
+
+func TestGencatBusLPrefixRoutesNotShadowedByTMBBareNumbers(t *testing.T) {
+	prof := func(code string, pts ...[2]float64) *rtLineProfile {
+		stops := make([]rtLineStop, len(pts))
+		for i, p := range pts {
+			stops[i] = rtLineStop{ID: code + "_" + itoa(i), Name: code + " Stop " + itoa(i), Lat: p[0], Lon: p[1]}
+		}
+		return &rtLineProfile{Code: code, Directions: []rtLineDirection{{Stops: stops, Geometry: pts}}}
+	}
+
+	// Shared Av. Diagonal corridor stops in Barcelona used by both TMB 63/67/68
+	// and Generalitat interurban L63/L67/L68.
+	avDiagonalPts := [][2]float64{
+		{41.3924, 2.1445}, // Francesc Macià
+		{41.3877, 2.1292}, // Maria Cristina
+		{41.3847, 2.1149}, // Zona Universitària
+	}
+	idx := newDedicatedBusIndex()
+	recordDedicatedBus(idx, tmbAgencyID, "63", prof("63", avDiagonalPts...))
+	recordDedicatedBus(idx, tmbAgencyID, "67", prof("67", avDiagonalPts...))
+	recordDedicatedBus(idx, tmbAgencyID, "68", prof("68", avDiagonalPts...))
+
+	cases := []struct {
+		code        string
+		displayCode string
+		subAgency   string
+		pts         [][2]float64
+	}{
+		{
+			code:        "L1081",
+			displayCode: "L63",
+			subAgency:   "Soler i Sauret SA",
+			pts:         append(append([][2]float64{}, avDiagonalPts...), [2]float64{41.4545, 1.9702}),
+		},
+		{
+			code:        "L0085",
+			displayCode: "L67",
+			subAgency:   "Transportes Generales de Olesa SA",
+			pts:         append(append([][2]float64{}, avDiagonalPts...), [2]float64{41.4754, 1.9817}),
+		},
+		{
+			code:        "L1095",
+			displayCode: "L68",
+			subAgency:   "Soler i Sauret SA",
+			pts:         append(append([][2]float64{}, avDiagonalPts...), [2]float64{41.4744, 1.9306}),
+		},
+	}
+
+	for _, tc := range cases {
+		if w, dup := gencatBusDuplicateSuperseder(tc.displayCode, tc.subAgency, prof(tc.code, tc.pts...), idx); dup {
+			t.Errorf("expected gencat_bus %s (%s) NOT to be suppressed by TMB along Av. Diagonal, got winner=%q",
+				tc.code, tc.displayCode, w)
+		}
+	}
 }

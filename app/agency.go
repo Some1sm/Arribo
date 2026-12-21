@@ -319,7 +319,7 @@ func hasASCIIEdgeDigit(s string) bool {
 
 // gencatNormCodeCandidates returns normalized lookup keys for a gencat_bus
 // display code, supporting compound multi-token codes (e.g. "424 425",
-// "591 BUC", "L5-L6") and L-prefix variants (e.g. "1361" <-> "L1361").
+// "591 BUC", "L5-L6") and one-way numeric-to-L expansion (e.g. "1361" -> "L1361").
 func gencatNormCodeCandidates(displayCode string) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -335,9 +335,7 @@ func gencatNormCodeCandidates(displayCode string) []string {
 			return
 		}
 		add(norm)
-		if len(norm) >= 2 && norm[0] == 'l' && norm[1] >= '0' && norm[1] <= '9' {
-			add(norm[1:])
-		} else if norm[0] >= '0' && norm[0] <= '9' {
+		if norm[0] >= '0' && norm[0] <= '9' {
 			add("l" + norm)
 		}
 	}
@@ -412,7 +410,7 @@ func recordDedicatedBus(idx *dedicatedBusIndex, agencyID, code string, prof *rtL
 	if idx == nil {
 		return
 	}
-	pts := profileStopPoints(prof)
+	pts := dedupGeoPoints(profileStopPoints(prof), gencatStopDedupRadiusKm)
 	if len(pts) == 0 {
 		// Never shadow unrelated gencat_bus lines across Catalonia when a
 		// dedicated operator line has no geometry to prove geographic overlap.
@@ -438,41 +436,41 @@ func recordDedicatedBus(idx *dedicatedBusIndex, agencyID, code string, prof *rtL
 		}
 	}
 	if agencyID != "" {
-		deduped := dedupGeoPoints(pts, gencatStopDedupRadiusKm)
-		if len(deduped) > 0 {
-			idx.byAgency[agencyID] = append(idx.byAgency[agencyID], dedicatedBusLine{
-				code:   code,
-				stops:  deduped,
-				bounds: geoBoundsForPoints(deduped, gencatStopBoundsPadDeg),
-			})
+		idx.byAgency[agencyID] = append(idx.byAgency[agencyID], dedicatedBusLine{
+			code:   code,
+			stops:  pts,
+			bounds: geoBoundsForPoints(pts, gencatStopBoundsPadDeg),
+		})
+	}
+}
+
+func countMatchedGeoPoints(pts, ref [][2]float64, radiusKm float64) int {
+	matched := 0
+	for _, cp := range pts {
+		for _, dp := range ref {
+			if haversineKm(cp[0], cp[1], dp[0], dp[1]) <= radiusKm {
+				matched++
+				break
+			}
 		}
 	}
+	return matched
 }
 
 func hasCodeGeographicOverlap(prof *rtLineProfile, candSamples, candStops, dedPts [][2]float64) bool {
 	if len(dedPts) == 0 || len(candSamples) == 0 {
 		return false
 	}
-	matchedSamples := 0
-	for _, cp := range candSamples {
-		for _, dp := range dedPts {
-			if haversineKm(cp[0], cp[1], dp[0], dp[1]) <= 2.0 {
-				matchedSamples++
-				break
-			}
-		}
-	}
-	if matchedSamples >= 2 {
+	if countMatchedGeoPoints(candSamples, dedPts, 2.0) >= 2 && countMatchedGeoPoints(dedPts, candSamples, 2.0) >= 2 {
 		return true
 	}
-	for _, cp := range candStops {
-		for _, dp := range dedPts {
-			if haversineKm(cp[0], cp[1], dp[0], dp[1]) <= gencatStopMatchRadiusKm {
-				return true
-			}
-		}
+	distinctStops := dedupGeoPoints(candStops, gencatStopDedupRadiusKm)
+	if len(distinctStops) == 0 {
+		return false
 	}
-	return false
+	minStops := min(gencatMinStopOverlapCount, len(distinctStops))
+	matchedStops := countMatchedGeoPoints(distinctStops, dedPts, gencatStopMatchRadiusKm)
+	return matchedStops >= minStops && float64(matchedStops)/float64(len(distinctStops)) >= gencatMinStopOverlapRatio
 }
 
 func findDedicatedCodeOverlap(agencyID, norm string, prof *rtLineProfile, candSamples, candStops [][2]float64, dedicated *dedicatedBusIndex) (string, bool) {
@@ -610,10 +608,10 @@ func gencatBusDuplicateSuperseder(displayCode, subAgency string, prof *rtLinePro
 // registered dedicated bus line.
 //
 // First, it checks normalized code candidates (including multi-token splits
-// such as "424 425" / "591 BUC" and L-prefix variants such as "1361" vs
-// "L1361") with geographic proximity guards so neighboring towns reusing
-// generic codes (e.g. Vila-seca L11/L33 vs Reus, El Vendrell L1/L2 vs Calafell)
-// are never shadowed.
+// such as "424 425" / "591 BUC" and one-way numeric-to-L expansion such as
+// "1361" -> "L1361") with geographic proximity guards so neighboring towns
+// reusing generic codes (e.g. Vila-seca L11/L33 vs Reus, El Vendrell L1/L2 vs
+// Calafell) are never shadowed.
 //
 // Second, when the route's GTFS sub-agency maps to loaded dedicated operators,
 // it checks stop-level overlap against each single dedicated line of those
