@@ -4613,3 +4613,73 @@ func TestRailLegsQueryConcurrentSafety(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStitchBridgeItinerary(t *testing.T) {
+	departMs := float64(time.Date(2026, 6, 15, 10, 0, 0, 0, time.UTC).UnixMilli())
+	busLeg := O(
+		"lineId", "5", "lineCode", "L5", "lineColor", "#00ea00",
+		"fromStop", O("id", "1002", "name", "Mataró Parc", "lat", 41.5546, "lon", 2.43132),
+		"toStop", O("id", "1058", "name", "Rodalies", "lat", 41.5331, "lon", 2.4449),
+		"stopsCount", 12.0, "durationMinutes", 15.0,
+	)
+	railLeg := O(
+		"mode", "rail", "agencyId", "renfe_rodalies", "lineId", "renfe_rodalies:R1", "lineCode", "R1",
+		"fromStop", O("id", "79500", "name", "Mataró", "lat", 41.5333852, "lon", 2.44553025),
+		"toStop", O("id", "71801", "name", "Barcelona-Sants", "lat", 41.3798632, "lon", 2.14101688),
+		"stopsCount", 13.0, "durationMinutes", 46.0,
+	)
+	busItin := O(
+		"id", "bus:L5", "type", "direct", "transfersCount", 0.0,
+		"originStop", busLeg.Get("fromStop"), "destStop", busLeg.Get("toStop"),
+		"walkToFirstStop", nil, "walkFromLastStop", nil,
+		"legs", []any{busLeg}, "initialWaitMinutes", 3.0,
+		"walkingMinutes", 0.0, "walkingDistanceMeters", 0.0,
+		"departureTime", "12:03", "nextDepartureMinutes", 3.0,
+		"arrivalAt", "2026-06-15T10:18:00.000Z",
+		"isRealTime", true, "isFutureSchedule", false, "timingSource", "live",
+		"notices", []any{},
+	)
+	railItin := O(
+		"id", "rail:R1", "type", "direct", "mode", "rail", "transfersCount", 0.0,
+		"originStop", railLeg.Get("fromStop"), "destStop", railLeg.Get("toStop"),
+		"walkToFirstStop", nil, "walkFromLastStop", nil,
+		"legs", []any{railLeg},
+		"walkingMinutes", 0.0, "walkingDistanceMeters", 0.0,
+		"arrivalAt", "2026-06-15T11:10:00.000Z",
+		"isRealTime", false, "isFutureSchedule", false, "timingSource", "timetable",
+		"notices", []any{},
+	)
+	bw, bwM, bwSec := mataroBridgeWalkObj(41.5331, 2.4449, 41.5333852, 2.44553025, "Rodalies", "Mataró", 80)
+	stitched := stitchBridgeItinerary(busItin, railItin, bw, bwM, bwSec, departMs, true)
+	if stitched == nil {
+		t.Fatal("expected stitched itinerary, got nil")
+	}
+	if stitched.Str("type") != "transfer" || stitched.Num("transfersCount") != 1 {
+		t.Fatalf("unexpected transfer metadata: %s", toJSON(stitched))
+	}
+	if stitched.Num("stopsCount") != 25 || stitched.Num("rideMinutes") != 61 || stitched.Num("totalDurationMinutes") != 70 {
+		t.Fatalf("unexpected totals: stops=%v ride=%v total=%v",
+			stitched.Num("stopsCount"), stitched.Num("rideMinutes"), stitched.Num("totalDurationMinutes"))
+	}
+	if truthy(stitched.Get("isRealTime")) || stitched.Str("timingSource") != "timetable" {
+		t.Fatalf("mixed live+timetable should downgrade to timetable, got live=%v src=%q",
+			stitched.Get("isRealTime"), stitched.Str("timingSource"))
+	}
+	legs := stitched.Arr("legs")
+	if len(legs) != 2 {
+		t.Fatalf("expected 2 legs, got %d", len(legs))
+	}
+	if l0 := legs[0].(*Obj); l0.Str("agencyId") != "mataro" || l0.Str("mode") != "bus" {
+		t.Fatalf("expected Mataró bus leg tagged, got %s", toJSON(l0))
+	}
+	// Original bus leg must not be mutated.
+	if busLeg.Has("agencyId") {
+		t.Fatalf("stitchBridgeItinerary mutated original bus leg")
+	}
+	if stitched.ObjAt("transferWalk") == nil || stitched.Num("walkingDistanceMeters") <= 0 {
+		t.Fatalf("expected bridge transferWalk and positive walkingDistanceMeters: %s", toJSON(stitched))
+	}
+	if !stitched.Has("fare") {
+		t.Fatalf("expected fare field on stitched itinerary")
+	}
+}

@@ -431,3 +431,136 @@ func TestSearchOperatorStopsTieBreakersAndFallbacks(t *testing.T) {
 		t.Errorf("zone = %q, want prefix %q", zone, movOperator.Name+" · ")
 	}
 }
+
+func TestSearchOperatorStopsRanksHubsAboveLocalBusStops(t *testing.T) {
+	rtCatalog.Store("tus_sabadell", &rtCatalogOp{
+		AgencyID: "tus_sabadell", Mode: "bus",
+		Lines: []rtRoute{{Code: "L1", Name: "Sab1"}},
+		Profiles: map[string]*rtLineProfile{
+			"L1": {Code: "L1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+				{ID: "TUS_14255", Name: "Barcelona", Lat: 41.5316, Lon: 2.1158},
+			}}}},
+		},
+	})
+	rtCatalog.Store("sagales", &rtCatalogOp{
+		AgencyID: "sagales", Mode: "bus",
+		Lines: []rtRoute{{Code: "L2", Name: "Manresa"}},
+		Profiles: map[string]*rtLineProfile{
+			"L2": {Code: "L2", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+				{ID: "8133", Name: "Barcelona", Lat: 41.7334, Lon: 1.8227},
+			}}}},
+		},
+	})
+	rtCatalog.Store("renfe_rodalies", &rtCatalogOp{
+		AgencyID: "renfe_rodalies", Mode: "rail",
+		Lines: []rtRoute{{Code: "R1", Name: "R1"}, {Code: "R2", Name: "R2"}},
+		Profiles: map[string]*rtLineProfile{
+			"R1": {Code: "R1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+				{ID: "71801", Name: "Barcelona-Sants", Lat: 41.3799, Lon: 2.1410},
+			}}}},
+			"R2": {Code: "R2", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+				{ID: "71801", Name: "Barcelona-Sants", Lat: 41.3799, Lon: 2.1410},
+			}}}},
+		},
+	})
+	rtCatalog.Store("fgc", &rtCatalogOp{
+		AgencyID: "fgc", Mode: "rail",
+		Lines: []rtRoute{{Code: "L6", Name: "L6"}},
+		Profiles: map[string]*rtLineProfile{
+			"L6": {Code: "L6", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+				{ID: "PC1", Name: "Barcelona - Plaça Catalunya", Lat: 41.3856, Lon: 2.1687},
+			}}}},
+		},
+	})
+	rtCatalog.Store("gencat_bus", &rtCatalogOp{
+		AgencyID: "gencat_bus", Mode: "bus",
+		Lines: []rtRoute{{Code: "L0415", Name: "Interurbà"}},
+		Profiles: map[string]*rtLineProfile{
+			"L0415": {Code: "L0415", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+				{ID: "PF08019212", Name: "Barcelona Nord (estació d'autobusos)", Lat: 41.3940, Lon: 2.1823},
+			}}}},
+		},
+	})
+	t.Cleanup(func() {
+		rtCatalog.Delete("tus_sabadell")
+		rtCatalog.Delete("sagales")
+		rtCatalog.Delete("renfe_rodalies")
+		rtCatalog.Delete("fgc")
+		rtCatalog.Delete("gencat_bus")
+		catSearchMu.Lock()
+		catSearchCache = nil
+		catSearchMu.Unlock()
+	})
+	catSearchMu.Lock()
+	catSearchCache = nil
+	catSearchMu.Unlock()
+
+	got := searchCatalogStops("Barcelona", 10)
+	want := []string{
+		"Barcelona-Sants",
+		"Barcelona - Plaça Catalunya",
+		"Barcelona Nord (estació d'autobusos)",
+		"Barcelona",
+		"Barcelona",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d stops, want %d: %s", len(got), len(want), toJSON(got))
+	}
+	for i, w := range want {
+		name := jsString(got[i].(*Obj).Get("stopName"))
+		if name != w {
+			t.Errorf("stop[%d] = %q, want %q (all: %s)", i, name, w, toJSON(got))
+		}
+	}
+}
+
+func TestPlanSpatialMapIncludesSuppressedGTFSBusStops(t *testing.T) {
+	c10Pts := []rtLineStop{
+		{ID: "MP", Name: "Mataró Parc (c. Brussel·les) (AH)", Lat: 41.5549, Lon: 2.4320},
+		{ID: "BCN", Name: "Ronda Universitat", Lat: 41.3865, Lon: 2.1670},
+	}
+	rtCatalog.Store(movAgencyID, &rtCatalogOp{
+		AgencyID: movAgencyID, Mode: "bus",
+		Lines: []rtRoute{{Code: "C-10", Name: "Mataró - Barcelona"}},
+		Profiles: map[string]*rtLineProfile{
+			"C-10": {Code: "C-10", Directions: []rtLineDirection{{DirectionID: 0, Stops: c10Pts}}},
+		},
+	})
+	rtCatalog.Store(gencatBusAgencyID, &rtCatalogOp{
+		AgencyID: gencatBusAgencyID, Mode: "bus",
+		Lines: []rtRoute{{Code: "L0498", DisplayCode: "C10", Name: "(C10) Mataró - Barcelona"}},
+		Profiles: map[string]*rtLineProfile{
+			"L0498": {Code: "L0498", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+				{ID: "PF08121098", Name: "Mataró Parc (c. Brussel·les) (AH)", Lat: 41.5549, Lon: 2.4320},
+				{ID: "PF08019210", Name: "Ronda Universitat", Lat: 41.3865, Lon: 2.1670},
+			}}}},
+		},
+	})
+	t.Cleanup(func() {
+		rtCatalog.Delete(movAgencyID)
+		rtCatalog.Delete(gencatBusAgencyID)
+		catSearchMu.Lock()
+		catSearchCache = nil
+		catSearchMu.Unlock()
+	})
+	catSearchMu.Lock()
+	catSearchCache = nil
+	catSearchMu.Unlock()
+
+	// Display catalog stays deduplicated: only moventis appears in search & nearby.
+	for _, raw := range searchCatalogStops("Brussel", 10) {
+		if o := raw.(*Obj); jsString(o.Get("agencyId")) == gencatBusAgencyID {
+			t.Fatalf("suppressed gencat_bus stop leaked into searchCatalogStops: %s", toJSON(o))
+		}
+	}
+	for _, o := range nearbyCatalogStops(41.5546, 2.4313, 300, 10) {
+		if jsString(o.Get("agencyId")) == gencatBusAgencyID {
+			t.Fatalf("suppressed gencat_bus stop leaked into nearbyCatalogStops: %s", toJSON(o))
+		}
+	}
+	// Planner endpoint lookup DOES find the suppressed GTFS-backed gencat_bus stop.
+	ends := railEndsFor("Mataró Parc", 41.5546, 2.4313, true, 2000)
+	if _, ok := ends[gencatBusAgencyID+"\x00PF08121098"]; !ok {
+		t.Fatalf("expected railEndsFor to include suppressed gencat_bus stop PF08121098, got %+v", ends)
+	}
+}

@@ -629,3 +629,64 @@ func BenchmarkEvaluateJourneysParallelDeferredWalk(b *testing.B) {
 	b.StopTimer()
 	b.ReportMetric(float64(totalORSCalls.Load())/float64(b.N), "ors_calls/op")
 }
+
+func TestHPlanReportsAccurateOriginOrDestNotFound(t *testing.T) {
+	w, router := setupMinimalRouterWorld(t)
+
+	cases := []struct {
+		name        string
+		originFound bool
+		destFound   bool
+		wantErr     string
+		wantOK      bool
+	}{
+		{
+			name:        "origin_missing_dest_found",
+			originFound: false,
+			destFound:   true,
+			wantErr:     "No hem trobat cap parada de connexió a prop de l'origen.",
+			wantOK:      false,
+		},
+		{
+			name:        "origin_found_dest_missing",
+			originFound: true,
+			destFound:   false,
+			wantErr:     "No hem trobat cap parada de connexió a prop de la destinació.",
+			wantOK:      false,
+		},
+		{
+			name:        "both_found_empty_itins",
+			originFound: true,
+			destFound:   true,
+			wantOK:      true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &Server{
+				w:        w,
+				router:   router,
+				registry: newTrackerRegistry(w.tracker),
+				historyQueryFn: func(ctx context.Context, op string, args any, timeoutMs float64) (any, error) {
+					return O("itineraries", []any{}, "originFound", tc.originFound, "destFound", tc.destFound), nil
+				},
+			}
+			// Both points far outside Mataró so bridgeMataroRail does not fire.
+			target := "/api/plan?from=OriginPlace&to=DestPlace&fromLat=41.98&fromLon=2.82&toLat=41.12&toLon=1.24&departureDate=2026-06-15&departureTime=12:00"
+			res := runHandlerReq(t, s, "GET", target, nil, s.hPlan)
+			var parsed map[string]any
+			if err := json.Unmarshal(res.body, &parsed); err != nil {
+				t.Fatalf("invalid JSON: %v (%s)", err, string(res.body))
+			}
+			if ok, _ := parsed["success"].(bool); ok != tc.wantOK {
+				t.Fatalf("success=%v, want %v (body=%s)", ok, tc.wantOK, string(res.body))
+			}
+			if !tc.wantOK {
+				if gotErr, _ := parsed["error"].(string); gotErr != tc.wantErr {
+					t.Fatalf("error=%q, want %q", gotErr, tc.wantErr)
+				}
+			}
+		})
+	}
+}

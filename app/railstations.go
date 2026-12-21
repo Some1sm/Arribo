@@ -40,11 +40,12 @@ type indexedCatalogStop struct {
 }
 
 type catalogSearchSnapshot struct {
-	key        string
-	lines      []indexedCatalogLine
-	stops      []*indexedCatalogStop
-	stopsByOp  map[string][]*indexedCatalogStop
-	spatialMap map[[2]int][]*indexedCatalogStop // 0.01° cells (~1.1 km)
+	key            string
+	lines          []indexedCatalogLine
+	stops          []*indexedCatalogStop
+	stopsByOp      map[string][]*indexedCatalogStop
+	spatialMap     map[[2]int][]*indexedCatalogStop // 0.01° cells (~1.1 km), display-deduplicated
+	planSpatialMap map[[2]int][]*indexedCatalogStop // 0.01° cells (~1.1 km), includes suppressed GTFS bus routes
 }
 
 var (
@@ -72,9 +73,10 @@ func getCatalogSearchSnapshot() *catalogSearchSnapshot {
 
 func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCatalogOp) *catalogSearchSnapshot {
 	snap := &catalogSearchSnapshot{
-		key:        key,
-		stopsByOp:  map[string][]*indexedCatalogStop{},
-		spatialMap: map[[2]int][]*indexedCatalogStop{},
+		key:            key,
+		stopsByOp:      map[string][]*indexedCatalogStop{},
+		spatialMap:     map[[2]int][]*indexedCatalogStop{},
+		planSpatialMap: map[[2]int][]*indexedCatalogStop{},
 	}
 	dedup := getBusDedupSnapshotFor(ops, loaded)
 	lineIdx := 0
@@ -86,6 +88,7 @@ func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCata
 		fAgency := foldStationName(info.Name)
 		fShort := foldStationName(info.ShortName)
 		byKey := map[string]*indexedCatalogStop{}
+		planByKey := map[string]*indexedCatalogStop{}
 		for _, r := range op.Lines {
 			lineIdx++
 			prof := op.Profiles[r.Code]
@@ -94,21 +97,21 @@ func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCata
 			}
 			disp := r.displayCode()
 			mode := routeModeFor(info, disp)
-			if mode == "bus" && dedup.isSuppressed(info.ID, r.Code) {
-				continue
+			suppressed := mode == "bus" && dedup.isSuppressed(info.ID, r.Code)
+			if !suppressed {
+				fCode := foldStationName(disp)
+				snap.lines = append(snap.lines, indexedCatalogLine{
+					info:         info,
+					r:            r,
+					mode:         mode,
+					fCode:        fCode,
+					fCodeCompact: strings.ReplaceAll(fCode, " ", ""),
+					fName:        foldStationName(r.Name),
+					fAgency:      fAgency,
+					fShort:       fShort,
+					idx:          lineIdx,
+				})
 			}
-			fCode := foldStationName(disp)
-			snap.lines = append(snap.lines, indexedCatalogLine{
-				info:         info,
-				r:            r,
-				mode:         mode,
-				fCode:        fCode,
-				fCodeCompact: strings.ReplaceAll(fCode, " ", ""),
-				fName:        foldStationName(r.Name),
-				fAgency:      fAgency,
-				fShort:       fShort,
-				idx:          lineIdx,
-			})
 			for _, d := range prof.Directions {
 				for _, st := range d.Stops {
 					f := foldStationName(st.Name)
@@ -121,6 +124,51 @@ func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCata
 						cellLat := int(math.Round(st.Lat * 250))
 						cellLon := int(math.Round(st.Lon * 250))
 						stopKey += "\x00" + itoa(cellLat) + "," + itoa(cellLon)
+					}
+					if suppressed {
+						// Keep display-deduplicated GTFS bus routes (e.g. gencat_bus C10/e11/557)
+						// out of snap.lines/stops/spatialMap, while still indexing their stops in
+						// planSpatialMap so the multimodal planner can route from them.
+						if info.ID == movAgencyID || info.ID == sagalesAgencyID || info.ID == movVallesAgencyID {
+							continue
+						}
+						if _, exists := byKey[stopKey]; exists {
+							continue
+						}
+						ph := planByKey[stopKey]
+						if ph == nil {
+							ph = &indexedCatalogStop{
+								agency: info,
+								mode:   mode,
+								stopID: st.ID,
+								name:   st.Name,
+								fold:   f,
+								fID:    foldStationName(st.ID),
+								lat:    st.Lat,
+								lon:    st.Lon,
+								stopBy: map[string]string{r.Code: st.ID},
+							}
+							planByKey[stopKey] = ph
+							if st.Lat != 0 || st.Lon != 0 {
+								cell := [2]int{int(math.Floor(st.Lat * 100)), int(math.Floor(st.Lon * 100))}
+								snap.planSpatialMap[cell] = append(snap.planSpatialMap[cell], ph)
+							}
+						} else if _, exists := ph.stopBy[r.Code]; !exists {
+							ph.stopBy[r.Code] = st.ID
+						}
+						if n := len(ph.lines); n == 0 || ph.lines[n-1].Code != r.Code {
+							dup := false
+							for _, existing := range ph.lines {
+								if existing.Code == r.Code {
+									dup = true
+									break
+								}
+							}
+							if !dup {
+								ph.lines = append(ph.lines, r)
+							}
+						}
+						continue
 					}
 					h := byKey[stopKey]
 					if h == nil {
@@ -141,6 +189,7 @@ func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCata
 						if st.Lat != 0 || st.Lon != 0 {
 							cell := [2]int{int(math.Floor(st.Lat * 100)), int(math.Floor(st.Lon * 100))}
 							snap.spatialMap[cell] = append(snap.spatialMap[cell], h)
+							snap.planSpatialMap[cell] = append(snap.planSpatialMap[cell], h)
 						}
 					} else if _, exists := h.stopBy[r.Code]; !exists {
 						h.stopBy[r.Code] = st.ID
@@ -378,6 +427,42 @@ func searchCatalogLines(q string, limit int) []any {
 	return out
 }
 
+func isMajorBusHubName(fold string) bool {
+	return strings.Contains(fold, "estacio d autobusos") ||
+		strings.Contains(fold, "estacio autobusos") ||
+		strings.Contains(fold, "estacio intermodal") ||
+		strings.Contains(fold, "estacio del nord")
+}
+
+// stopSearchTier orders stop matches so major city/rail stations (e.g.
+// Barcelona-Sants, Barcelona - Plaça Catalunya) and bus stations rank ahead of
+// small local bus stops in other towns that share the city's name.
+func stopSearchTier(h *indexedCatalogStop, fq string) int {
+	exact := h.fold == fq
+	prefix := strings.HasPrefix(h.fold, fq)
+	isHub := h.mode == "bus" && isMajorBusHubName(h.fold)
+	switch {
+	case exact && h.mode != "bus":
+		return 0
+	case prefix && h.mode == "rail":
+		return 1
+	case exact && isHub:
+		return 2
+	case prefix && (h.mode == "metro" || h.mode == "tram"):
+		return 2
+	case prefix && isHub:
+		return 3
+	case exact && h.mode == "bus":
+		return 4
+	case prefix && h.mode == "bus":
+		return 5
+	case h.mode == "rail":
+		return 6
+	default:
+		return 7
+	}
+}
+
 func searchOperatorStops(ops []operatorInfo, q string, limit int) []any {
 	fq := foldStationName(q)
 	if utf16Count(fq) < 2 || limit <= 0 {
@@ -394,6 +479,10 @@ func searchOperatorStops(ops []operatorInfo, q string, limit int) []any {
 		}
 	}
 	sort.SliceStable(hits, func(i, j int) bool {
+		ti, tj := stopSearchTier(hits[i], fq), stopSearchTier(hits[j], fq)
+		if ti != tj {
+			return ti < tj
+		}
 		ei, ej := hits[i].fold == fq, hits[j].fold == fq
 		if ei != ej {
 			return ei

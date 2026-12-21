@@ -621,7 +621,7 @@ func bridgeStopsForSecond(second []railLeg) map[string][]string {
 		maxCLon := int(math.Floor((pt.lon + dLon) * 100))
 		for cLat := minCLat; cLat <= maxCLat; cLat++ {
 			for cLon := minCLon; cLon <= maxCLon; cLon++ {
-				for _, st := range snap.spatialMap[[2]int{cLat, cLon}] {
+				for _, st := range snap.planSpatialMap[[2]int{cLat, cLon}] {
 					if !allowed[st.agency.ID] {
 						continue
 					}
@@ -1191,7 +1191,7 @@ func railPlanOperators() []operatorInfo {
 func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) map[string]railEnd {
 	ends := map[string]railEnd{}
 	if !hasPoint {
-		hits := searchOperatorStops(railPlanOperators(), name, 8)
+		hits := searchOperatorStops(railPlanOperators(), name, 24)
 		if len(hits) == 0 {
 			return ends
 		}
@@ -1244,7 +1244,7 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 	seenStop := map[string]bool{}
 	for cLat := minCLat; cLat <= maxCLat; cLat++ {
 		for cLon := minCLon; cLon <= maxCLon; cLon++ {
-			for _, st := range snap.spatialMap[[2]int{cLat, cLon}] {
+			for _, st := range snap.planSpatialMap[[2]int{cLat, cLon}] {
 				if !allowed[st.agency.ID] {
 					continue
 				}
@@ -2013,7 +2013,7 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 // endpoints (a name, or an *Obj with lat/lon/name after geocoding). Nothing
 // when the endpoints are points less than railPlanMinTripM apart: a trip
 // across one town is the bus planner's.
-func (s *Server) railPlanFor(ctx context.Context, typedFrom, typedTo, origin, destination any, explicitFrom, explicitTo bool, departMs float64, speed, maxWalk, preference any) ([]any, bool) {
+func (s *Server) railPlanFor(ctx context.Context, typedFrom, typedTo, origin, destination any, explicitFrom, explicitTo bool, departMs float64, speed, maxWalk, preference any) ([]any, bool, bool) {
 	end := func(typed, v any, explicit bool) *Obj {
 		e := O("typed", jsString(or(typed, "")), "explicitPoint", explicit)
 		if o, ok := v.(*Obj); ok {
@@ -2034,14 +2034,14 @@ func (s *Server) railPlanFor(ctx context.Context, typedFrom, typedTo, origin, de
 		"preference", jsString(or(preference, "fastest")))
 	data, err := s.historyQuery(ctx, "planRail", args, 12000)
 	if err != nil {
-		return nil, false
+		return nil, false, false
 	}
 	o, _ := data.(*Obj)
 	if o == nil {
-		return nil, false
+		return nil, false, false
 	}
 	list, _ := o.Get("itineraries").([]any)
-	return list, truthy(o.Get("originFound")) && truthy(o.Get("destFound"))
+	return list, truthy(o.Get("originFound")), truthy(o.Get("destFound"))
 }
 
 const railPlanMinTripM = 3000.0
