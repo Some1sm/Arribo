@@ -127,18 +127,76 @@ type indexedRailLeg struct {
 	destWalk float64
 }
 
-type indexedLegGroup struct {
-	key         string
-	legs        []indexedRailLeg
-	minArrive   []int64
-	minDestWalk []float64
+type railTransferGroup[T any] struct {
+	key       string
+	items     []T
+	minArrive []int64
+	minWalk   []float64
 }
 
-func indexSecondRailLegs(second []railLeg, dests map[string]railEnd, speed float64) ([]railTransferSpot, []indexedLegGroup) {
+func railEndFor(m map[string]railEnd, agency, stop string) (railEnd, bool) {
+	e, ok := m[agency+"\x00"+stop]
+	return e, ok
+}
+
+func buildRailTransferGroups[T any](
+	byKey map[string][]T,
+	coords func(T) (float64, float64),
+	boardAt func(T) int64,
+	arrive func(T) int64,
+	walk func(T) float64,
+) ([]railTransferSpot, []railTransferGroup[T]) {
+	if len(byKey) == 0 {
+		return nil, nil
+	}
+	keys := make([]string, 0, len(byKey))
+	for k := range byKey {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	spots := make([]railTransferSpot, len(keys))
+	groups := make([]railTransferGroup[T], len(keys))
+	for i, k := range keys {
+		items := byKey[k]
+		lat, lon := coords(items[0])
+		spots[i] = railTransferSpot{key: k, lat: lat, lon: lon}
+		slices.SortStableFunc(items, func(a, b T) int {
+			ba, bb := boardAt(a), boardAt(b)
+			if ba < bb {
+				return -1
+			}
+			if ba > bb {
+				return 1
+			}
+			return 0
+		})
+		minArr := make([]int64, len(items))
+		minW := make([]float64, len(items))
+		last := len(items) - 1
+		minArr[last] = arrive(items[last])
+		minW[last] = walk(items[last])
+		for j := last - 1; j >= 0; j-- {
+			if a := arrive(items[j]); a < minArr[j+1] {
+				minArr[j] = a
+			} else {
+				minArr[j] = minArr[j+1]
+			}
+			if w := walk(items[j]); w < minW[j+1] {
+				minW[j] = w
+			} else {
+				minW[j] = minW[j+1]
+			}
+		}
+		groups[i] = railTransferGroup[T]{key: k, items: items, minArrive: minArr, minWalk: minW}
+	}
+	return spots, groups
+}
+
+func indexSecondRailLegs(second []railLeg, dests map[string]railEnd, speed float64) ([]railTransferSpot, []railTransferGroup[indexedRailLeg]) {
 	byKey := map[string][]indexedRailLeg{}
 	for i := range second {
 		s := &second[i]
-		d, ok := dests[s.Agency+"\x00"+s.AlightStop]
+		d, ok := railEndFor(dests, s.Agency, s.AlightStop)
 		if !ok {
 			continue
 		}
@@ -149,48 +207,117 @@ func indexSecondRailLegs(second []railLeg, dests map[string]railEnd, speed float
 			destWalk: d.WalkM,
 		})
 	}
-	if len(byKey) == 0 {
-		return nil, nil
+	return buildRailTransferGroups(
+		byKey,
+		func(l indexedRailLeg) (float64, float64) {
+			leg := &second[l.idx]
+			return leg.BoardLat, leg.BoardLon
+		},
+		func(l indexedRailLeg) int64 { return l.boardAt },
+		func(l indexedRailLeg) int64 { return l.arrive },
+		func(l indexedRailLeg) float64 { return l.destWalk },
+	)
+}
+
+type railFirstLegMatcher[T any] struct {
+	boardAt         func(T) int64
+	arrive          func(T) int64
+	extraChangeWalk func(T) float64
+	destWalk        func(T) float64
+	tailWalk        func(T) float64
+	sameTrip        func(firstTrip string, item T) bool
+	buildItin       func(f railLeg, o railEnd, leave int64, item T, walk1, changeWalk float64, arrive int64) railItin
+}
+
+func matchFirstRailLegs[T any](
+	out []railItin,
+	first []railLeg,
+	origins map[string]railEnd,
+	spots []railTransferSpot,
+	groups []railTransferGroup[T],
+	depart int64,
+	speed, maxWalk float64,
+	leastWalking bool,
+	m railFirstLegMatcher[T],
+) []railItin {
+	if len(groups) == 0 {
+		return out
 	}
-	keys := make([]string, 0, len(byKey))
-	for k := range byKey {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	spots := make([]railTransferSpot, len(keys))
-	groups := make([]indexedLegGroup, len(keys))
-	for i, k := range keys {
-		ls := byKey[k]
-		firstLeg := &second[ls[0].idx]
-		spots[i] = railTransferSpot{key: k, lat: firstLeg.BoardLat, lon: firstLeg.BoardLon}
-		slices.SortStableFunc(ls, func(a, b indexedRailLeg) int {
-			if a.boardAt < b.boardAt {
-				return -1
+	reachCache := map[string][]railReachableSpot{}
+	for _, f := range first {
+		o, ok := railEndFor(origins, f.Agency, f.BoardStop)
+		if !ok {
+			continue
+		}
+		if railWalkExceedsMax(o.WalkM, maxWalk) {
+			continue
+		}
+		leave := f.boardAt() - int64(walkSecsFor(o.WalkM, speed)) - 60
+		if leave < depart {
+			continue
+		}
+		reach := reachableTransferSpots(reachCache, f.AlightKey, f.AlightLat, f.AlightLon, spots, speed)
+		hasBest := false
+		var bestItem T
+		var bestWalk1 float64
+		var bestChangeWalk float64
+		var bestJourneyWalk float64
+		var bestArrive int64
+		fAlight := f.alightAt()
+		for _, r := range reach {
+			if railWalkExceedsMax(o.WalkM+r.walk, maxWalk) {
+				break
 			}
-			if a.boardAt > b.boardAt {
-				return 1
+			g := &groups[r.idx]
+			if g.key == f.BoardKey {
+				continue
 			}
-			return 0
-		})
-		minArr := make([]int64, len(ls))
-		minWalk := make([]float64, len(ls))
-		minArr[len(ls)-1] = ls[len(ls)-1].arrive
-		minWalk[len(ls)-1] = ls[len(ls)-1].destWalk
-		for j := len(ls) - 2; j >= 0; j-- {
-			if ls[j].arrive < minArr[j+1] {
-				minArr[j] = ls[j].arrive
-			} else {
-				minArr[j] = minArr[j+1]
-			}
-			if ls[j].destWalk < minWalk[j+1] {
-				minWalk[j] = ls[j].destWalk
-			} else {
-				minWalk[j] = minWalk[j+1]
+			ready := fAlight + railChangeSec + r.walkSecs
+			idx := sort.Search(len(g.items), func(i int) bool { return m.boardAt(g.items[i]) >= ready })
+			for i := idx; i < len(g.items); i++ {
+				if hasBest {
+					if leastWalking {
+						minWalk := r.walk + g.minWalk[i]
+						if minWalk > bestJourneyWalk || (minWalk == bestJourneyWalk && g.minArrive[i] >= bestArrive) {
+							break
+						}
+					} else if g.minArrive[i] > bestArrive || (g.minArrive[i] == bestArrive && r.walk >= bestChangeWalk) {
+						break
+					}
+				}
+				item := g.items[i]
+				if m.sameTrip(f.Trip, item) {
+					continue
+				}
+				extraWalk := m.extraChangeWalk(item)
+				if railWalkExceedsMax(o.WalkM+r.walk+extraWalk+m.destWalk(item), maxWalk) {
+					continue
+				}
+				changeWalk := r.walk + extraWalk
+				itemArrive := m.arrive(item)
+				if leastWalking {
+					candWalk := r.walk + m.tailWalk(item)
+					if !hasBest || candWalk < bestJourneyWalk || (candWalk == bestJourneyWalk && itemArrive < bestArrive) {
+						hasBest, bestItem, bestWalk1, bestChangeWalk, bestJourneyWalk, bestArrive = true, item, r.walk, changeWalk, candWalk, itemArrive
+					}
+				} else if !hasBest || itemArrive < bestArrive || (itemArrive == bestArrive && changeWalk < bestChangeWalk) {
+					hasBest, bestItem, bestWalk1, bestChangeWalk, bestArrive = true, item, r.walk, changeWalk, itemArrive
+				}
 			}
 		}
-		groups[i] = indexedLegGroup{key: k, legs: ls, minArrive: minArr, minDestWalk: minWalk}
+		if !hasBest {
+			continue
+		}
+		out = append(out, m.buildItin(f, o, leave, bestItem, bestWalk1, bestChangeWalk, bestArrive))
 	}
-	return spots, groups
+	return out
+}
+
+func finalizeRailItins(out []railItin, speed float64, preference string) []railItin {
+	for i := range out {
+		out[i].WalkSecs = walkSecsFor(out[i].WalkM, speed)
+	}
+	return pickRailItins(out, preference)
 }
 
 func reachableTransferSpots(cache map[string][]railReachableSpot, key string, lat, lon float64, spots []railTransferSpot, speed float64) []railReachableSpot {
@@ -230,14 +357,10 @@ func combineRailLegs(first, second []railLeg, origins, dests map[string]railEnd,
 	maxWalk = effectiveRailMaxWalk(maxWalk)
 	leastWalking := preference == "least_walking"
 	var out []railItin
-	endOf := func(m map[string]railEnd, agency, stop string) (railEnd, bool) {
-		e, ok := m[agency+"\x00"+stop]
-		return e, ok
-	}
 	// Direct: a leg from an origin station that alights at a destination station.
 	for _, l := range first {
-		o, ok1 := endOf(origins, l.Agency, l.BoardStop)
-		d, ok2 := endOf(dests, l.Agency, l.AlightStop)
+		o, ok1 := railEndFor(origins, l.Agency, l.BoardStop)
+		d, ok2 := railEndFor(dests, l.Agency, l.AlightStop)
 		if !ok1 || !ok2 || l.BoardKey == l.AlightKey {
 			continue
 		}
@@ -254,77 +377,23 @@ func combineRailLegs(first, second []railLeg, origins, dests map[string]railEnd,
 	// One change: index the second legs by boarding station, sorted by boardAt
 	// with suffix-minimum arrival times (and destination walks) for pruning.
 	spots, groups := indexSecondRailLegs(second, dests, speed)
-	if len(groups) > 0 {
-		reachCache := map[string][]railReachableSpot{}
-		for _, f := range first {
-			o, ok := endOf(origins, f.Agency, f.BoardStop)
-			if !ok {
-				continue
+	out = matchFirstRailLegs(out, first, origins, spots, groups, depart, speed, maxWalk, leastWalking, railFirstLegMatcher[indexedRailLeg]{
+		boardAt:         func(sl indexedRailLeg) int64 { return sl.boardAt },
+		arrive:          func(sl indexedRailLeg) int64 { return sl.arrive },
+		extraChangeWalk: func(indexedRailLeg) float64 { return 0 },
+		destWalk:        func(sl indexedRailLeg) float64 { return sl.destWalk },
+		tailWalk:        func(sl indexedRailLeg) float64 { return sl.destWalk },
+		sameTrip:        func(firstTrip string, sl indexedRailLeg) bool { return second[sl.idx].Trip == firstTrip },
+		buildItin: func(f railLeg, o railEnd, leave int64, sl indexedRailLeg, _, changeWalk float64, arrive int64) railItin {
+			bestLeg := second[sl.idx]
+			d, _ := railEndFor(dests, bestLeg.Agency, bestLeg.AlightStop)
+			return railItin{
+				Legs: []railLeg{f, bestLeg}, From: o, To: d, ChangeWalkM: changeWalk,
+				Leave: leave, Arrive: arrive, WalkM: o.WalkM + d.WalkM + changeWalk,
 			}
-			if railWalkExceedsMax(o.WalkM, maxWalk) {
-				continue
-			}
-			leave := f.boardAt() - int64(walkSecsFor(o.WalkM, speed)) - 60
-			if leave < depart {
-				continue
-			}
-			reach := reachableTransferSpots(reachCache, f.AlightKey, f.AlightLat, f.AlightLon, spots, speed)
-			bestIdx := -1
-			var bestWalk float64
-			var bestTotalWalk float64
-			var bestArrive int64
-			fAlight := f.alightAt()
-			for _, r := range reach {
-				if railWalkExceedsMax(o.WalkM+r.walk, maxWalk) {
-					break
-				}
-				g := &groups[r.idx]
-				if g.key == f.BoardKey {
-					continue
-				}
-				ready := fAlight + railChangeSec + r.walkSecs
-				idx := sort.Search(len(g.legs), func(i int) bool { return g.legs[i].boardAt >= ready })
-				for i := idx; i < len(g.legs); i++ {
-					if bestIdx >= 0 {
-						if leastWalking {
-							minWalk := r.walk + g.minDestWalk[i]
-							if minWalk > bestTotalWalk || (minWalk == bestTotalWalk && g.minArrive[i] >= bestArrive) {
-								break
-							}
-						} else if g.minArrive[i] > bestArrive || (g.minArrive[i] == bestArrive && r.walk >= bestWalk) {
-							break
-						}
-					}
-					sl := g.legs[i]
-					if second[sl.idx].Trip == f.Trip {
-						continue
-					}
-					if railWalkExceedsMax(o.WalkM+r.walk+sl.destWalk, maxWalk) {
-						continue
-					}
-					if leastWalking {
-						candWalk := r.walk + sl.destWalk
-						if bestIdx < 0 || candWalk < bestTotalWalk || (candWalk == bestTotalWalk && sl.arrive < bestArrive) {
-							bestIdx, bestWalk, bestTotalWalk, bestArrive = sl.idx, r.walk, candWalk, sl.arrive
-						}
-					} else if bestIdx < 0 || sl.arrive < bestArrive || (sl.arrive == bestArrive && r.walk < bestWalk) {
-						bestIdx, bestWalk, bestArrive = sl.idx, r.walk, sl.arrive
-					}
-				}
-			}
-			if bestIdx < 0 {
-				continue
-			}
-			bestLeg := second[bestIdx]
-			d, _ := endOf(dests, bestLeg.Agency, bestLeg.AlightStop)
-			out = append(out, railItin{Legs: []railLeg{f, bestLeg}, From: o, To: d, ChangeWalkM: bestWalk,
-				Leave: leave, Arrive: bestArrive, WalkM: o.WalkM + d.WalkM + bestWalk})
-		}
-	}
-	for i := range out {
-		out[i].WalkSecs = walkSecsFor(out[i].WalkM, speed)
-	}
-	return pickRailItins(out, preference)
+		},
+	})
+	return finalizeRailItins(out, speed, preference)
 }
 
 // combineRailLegs3 builds 2-transfer (3-leg) journeys: origin -> bridge -> dest,
@@ -335,10 +404,6 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 	}
 	maxWalk = effectiveRailMaxWalk(maxWalk)
 	leastWalking := preference == "least_walking"
-	endOf := func(m map[string]railEnd, agency, stop string) (railEnd, bool) {
-		e, ok := m[agency+"\x00"+stop]
-		return e, ok
-	}
 	// Index valid second legs by boarding station, sorted by boardAt with suffix-min arrive/walk.
 	secSpots, secGroups := indexSecondRailLegs(second, dests, speed)
 	if len(secGroups) == 0 {
@@ -384,12 +449,12 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 				continue
 			}
 			ready := mAlight + railChangeSec + r.walkSecs
-			idx := sort.Search(len(g.legs), func(i int) bool { return g.legs[i].boardAt >= ready })
-			for i := idx; i < len(g.legs); i++ {
-				if dominatedByCands(g.minArrive[i], r.walk, r.walk+g.minDestWalk[i]) {
+			idx := sort.Search(len(g.items), func(i int) bool { return g.items[i].boardAt >= ready })
+			for i := idx; i < len(g.items); i++ {
+				if dominatedByCands(g.minArrive[i], r.walk, r.walk+g.minWalk[i]) {
 					break
 				}
-				sl := g.legs[i]
+				sl := g.items[i]
 				if second[sl.idx].Trip == m.Trip {
 					continue
 				}
@@ -447,135 +512,45 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 			tailsByKey[m.BoardKey] = append(tailsByKey[m.BoardKey], cands...)
 		}
 	}
-	if len(tailsByKey) == 0 {
+	midSpots, midGroups := buildRailTransferGroups(
+		tailsByKey,
+		func(t tail) (float64, float64) {
+			m := &middle[t.midIdx]
+			return m.BoardLat, m.BoardLon
+		},
+		func(t tail) int64 { return t.boardAt },
+		func(t tail) int64 { return t.arrive },
+		func(t tail) float64 { return t.tailWalk },
+	)
+	if len(midGroups) == 0 {
 		return nil
 	}
-	type tailGroup struct {
-		key         string
-		tails       []tail
-		minArrive   []int64
-		minTailWalk []float64
-	}
-	midKeys := make([]string, 0, len(tailsByKey))
-	for k := range tailsByKey {
-		midKeys = append(midKeys, k)
-	}
-	sort.Strings(midKeys)
-	midSpots := make([]railTransferSpot, len(midKeys))
-	midGroups := make([]tailGroup, len(midKeys))
-	for i, k := range midKeys {
-		ts := tailsByKey[k]
-		firstMid := &middle[ts[0].midIdx]
-		midSpots[i] = railTransferSpot{key: k, lat: firstMid.BoardLat, lon: firstMid.BoardLon}
-		slices.SortStableFunc(ts, func(a, b tail) int {
-			if a.boardAt < b.boardAt {
-				return -1
-			}
-			if a.boardAt > b.boardAt {
-				return 1
-			}
-			return 0
-		})
-		minArr := make([]int64, len(ts))
-		minTW := make([]float64, len(ts))
-		minArr[len(ts)-1] = ts[len(ts)-1].arrive
-		minTW[len(ts)-1] = ts[len(ts)-1].tailWalk
-		for j := len(ts) - 2; j >= 0; j-- {
-			if ts[j].arrive < minArr[j+1] {
-				minArr[j] = ts[j].arrive
-			} else {
-				minArr[j] = minArr[j+1]
-			}
-			if ts[j].tailWalk < minTW[j+1] {
-				minTW[j] = ts[j].tailWalk
-			} else {
-				minTW[j] = minTW[j+1]
-			}
-		}
-		midGroups[i] = tailGroup{key: k, tails: ts, minArrive: minArr, minTailWalk: minTW}
-	}
 
-	var out []railItin
-	midReachCache := map[string][]railReachableSpot{}
-	for _, f := range first {
-		o, ok := endOf(origins, f.Agency, f.BoardStop)
-		if !ok {
-			continue
-		}
-		if railWalkExceedsMax(o.WalkM, maxWalk) {
-			continue
-		}
-		leave := f.boardAt() - int64(walkSecsFor(o.WalkM, speed)) - 60
-		if leave < depart {
-			continue
-		}
-		reach := reachableTransferSpots(midReachCache, f.AlightKey, f.AlightLat, f.AlightLon, midSpots, speed)
-		best := -1
-		var bestTail tail
-		var bestWalk1 float64
-		var bestTotalWalk float64
-		var bestJourneyWalk float64
-		var bestArrive int64
-		fAlight := f.alightAt()
-		for _, r := range reach {
-			if railWalkExceedsMax(o.WalkM+r.walk, maxWalk) {
-				break
+	out := matchFirstRailLegs(nil, first, origins, midSpots, midGroups, depart, speed, maxWalk, leastWalking, railFirstLegMatcher[tail]{
+		boardAt:         func(tl tail) int64 { return tl.boardAt },
+		arrive:          func(tl tail) int64 { return tl.arrive },
+		extraChangeWalk: func(tl tail) float64 { return tl.walk2 },
+		destWalk:        func(tl tail) float64 { return tl.destWalk },
+		tailWalk:        func(tl tail) float64 { return tl.tailWalk },
+		sameTrip: func(firstTrip string, tl tail) bool {
+			return middle[tl.midIdx].Trip == firstTrip || second[tl.secIdx].Trip == firstTrip
+		},
+		buildItin: func(f railLeg, o railEnd, leave int64, tl tail, walk1, changeWalk float64, arrive int64) railItin {
+			bestMid, bestSec := middle[tl.midIdx], second[tl.secIdx]
+			dest, _ := railEndFor(dests, bestSec.Agency, bestSec.AlightStop)
+			return railItin{
+				Legs:        []railLeg{f, bestMid, bestSec},
+				From:        o,
+				To:          dest,
+				ChangeWalkM: changeWalk,
+				ChangeWalks: []float64{walk1, tl.walk2},
+				Leave:       leave,
+				Arrive:      arrive,
+				WalkM:       o.WalkM + dest.WalkM + changeWalk,
 			}
-			g := &midGroups[r.idx]
-			if g.key == f.BoardKey {
-				continue
-			}
-			ready := fAlight + railChangeSec + r.walkSecs
-			idx := sort.Search(len(g.tails), func(i int) bool { return g.tails[i].boardAt >= ready })
-			for i := idx; i < len(g.tails); i++ {
-				if best >= 0 {
-					if leastWalking {
-						minWalk := r.walk + g.minTailWalk[i]
-						if minWalk > bestJourneyWalk || (minWalk == bestJourneyWalk && g.minArrive[i] >= bestArrive) {
-							break
-						}
-					} else if g.minArrive[i] > bestArrive || (g.minArrive[i] == bestArrive && r.walk >= bestTotalWalk) {
-						break
-					}
-				}
-				tl := g.tails[i]
-				if middle[tl.midIdx].Trip == f.Trip || second[tl.secIdx].Trip == f.Trip {
-					continue
-				}
-				if railWalkExceedsMax(o.WalkM+r.walk+tl.walk2+tl.destWalk, maxWalk) {
-					continue
-				}
-				totalWalk := r.walk + tl.walk2
-				if leastWalking {
-					candWalk := r.walk + tl.tailWalk
-					if best < 0 || candWalk < bestJourneyWalk || (candWalk == bestJourneyWalk && tl.arrive < bestArrive) {
-						best, bestTail, bestWalk1, bestTotalWalk, bestJourneyWalk, bestArrive = 1, tl, r.walk, totalWalk, candWalk, tl.arrive
-					}
-				} else if best < 0 || tl.arrive < bestArrive || (tl.arrive == bestArrive && totalWalk < bestTotalWalk) {
-					best, bestTail, bestWalk1, bestTotalWalk, bestArrive = 1, tl, r.walk, totalWalk, tl.arrive
-				}
-			}
-		}
-		if best < 0 {
-			continue
-		}
-		bestMid, bestSec := middle[bestTail.midIdx], second[bestTail.secIdx]
-		dest, _ := endOf(dests, bestSec.Agency, bestSec.AlightStop)
-		out = append(out, railItin{
-			Legs:        []railLeg{f, bestMid, bestSec},
-			From:        o,
-			To:          dest,
-			ChangeWalkM: bestTotalWalk,
-			ChangeWalks: []float64{bestWalk1, bestTail.walk2},
-			Leave:       leave,
-			Arrive:      bestArrive,
-			WalkM:       o.WalkM + dest.WalkM + bestTotalWalk,
-		})
-	}
-	for i := range out {
-		out[i].WalkSecs = walkSecsFor(out[i].WalkM, speed)
-	}
-	return pickRailItins(out, preference)
+		},
+	})
+	return finalizeRailItins(out, speed, preference)
 }
 
 // bridgeStopsForSecond collects boarding stations from second legs plus nearby
