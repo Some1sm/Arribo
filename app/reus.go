@@ -677,6 +677,7 @@ func startReusPoller() (stop func()) {
 		return func() {}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	gen := reusOwner.claim()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -696,7 +697,7 @@ func startReusPoller() (stop func()) {
 				}
 				out = append(out, v.buses...)
 			}
-			reusFleetLive.Store(&reusFleetSnap{at: now, vehicles: out})
+			storeReusFleetOwned(gen, &reusFleetSnap{at: now, vehicles: out})
 		}
 		select {
 		case <-ctx.Done():
@@ -752,7 +753,7 @@ func startReusPoller() (stop func()) {
 	return func() {
 		cancel()
 		<-done
-		reusFleetLive.Store(nil)
+		clearReusFleetOwned(gen)
 	}
 }
 

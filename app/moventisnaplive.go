@@ -844,12 +844,13 @@ func startMovNapLivePoller() (stop func()) {
 		return func() {}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	gen := movNapOwner.claim()
 	var staticWG sync.WaitGroup
 	if vallesOn {
 		staticWG.Add(1)
 		go func() {
 			defer staticWG.Done()
-			runMovVallesStaticSync(ctx)
+			runMovVallesStaticSyncOwned(ctx, gen)
 		}()
 	}
 	done := make(chan struct{})
@@ -971,7 +972,7 @@ func startMovNapLivePoller() (stop func()) {
 
 						// Feed Lleida interurban hub observations into lleidaObsState / lleidaFleetLive
 						// so vehicles are surfaced cleanly without duplicating between pollers.
-						if hub.agencyID == movLleidaAgencyID {
+						if hub.agencyID == movLleidaAgencyID && movNapOwner.isOwner(gen) {
 							lleidaIngestExternalHubObs(hub.stopID, at, arrs, now)
 						}
 
@@ -1042,7 +1043,7 @@ func startMovNapLivePoller() (stop func()) {
 							byAgency[agID] = agVeh
 							all = append(all, agVeh...)
 						}
-						movNapFleetLive.Store(&movNapFleetSnap{at: now, byAgency: byAgency, vehicles: all})
+						storeMovNapFleetOwned(gen, &movNapFleetSnap{at: now, byAgency: byAgency, vehicles: all})
 						errStreak = 0
 					} else {
 						errStreak++
@@ -1076,11 +1077,7 @@ func startMovNapLivePoller() (stop func()) {
 		cancel()
 		<-done
 		staticWG.Wait()
-		movNapFleetLive.Store(nil)
-		if vallesOn {
-			rtCatalog.Delete(movVallesAgencyID)
-			movLleidaInterurbanStatic.Store(nil)
-		}
+		clearMovNapPollerState(gen, vallesOn)
 	}
 }
 

@@ -1868,8 +1868,8 @@ func startGironaPoller() (stop func()) {
 	loadGironaCatalogFromDisk()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	catDone := make(chan struct{})
+	gen := gironaOwner.claim()
+	done, catDone := make(chan struct{}), make(chan struct{})
 
 	// Daily app_index.php catalog sync (13 requests per 24 h with polite spacing).
 	go func() {
@@ -1914,7 +1914,7 @@ func startGironaPoller() (stop func()) {
 				}
 				out = append(out, v.buses...)
 			}
-			gironaFleetLive.Store(&gironaFleetSnap{at: now, vehicles: out})
+			storeGironaFleetOwned(gen, &gironaFleetSnap{at: now, vehicles: out})
 		}
 		// Short initial delay so GTFS catalog finishes loading first.
 		select {
@@ -1979,7 +1979,7 @@ func startGironaPoller() (stop func()) {
 		cancel()
 		<-done
 		<-catDone
-		gironaFleetLive.Store(nil)
+		clearGironaFleetOwned(gen)
 	}
 }
 

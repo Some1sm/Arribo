@@ -675,9 +675,9 @@ func TestIngestionGenerateJournalismReportAndRailVisitSkip(t *testing.T) {
 			{AgencyID: "renfe_rodalies", Mode: "rail", TripID: "t2", LineCode: "R1", StopName: ""},
 		},
 	}
-	origPollers := gtfsRtPollers
-	gtfsRtPollers = []*rtPoller{p}
-	t.Cleanup(func() { gtfsRtPollers = origPollers })
+	pollers := []*rtPoller{p}
+	origPollers := rtLivePollers.Swap(&pollers)
+	t.Cleanup(func() { rtLivePollers.Store(origPollers) })
 
 	d.w.mu.Lock()
 	d.writeRailVisits()

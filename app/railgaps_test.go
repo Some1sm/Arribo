@@ -155,12 +155,11 @@ func TestWriteRailGaps(t *testing.T) {
 	t.Setenv("DB_PATH", dbPath)
 	h := openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 
-	prevPollers := gtfsRtPollers
-	t.Cleanup(func() { gtfsRtPollers = prevPollers })
-
 	pRenfe := &rtPoller{src: rtSource{AgencyID: "renfe_rodalies", Mode: "rail"}}
 	pFGC := &rtPoller{src: rtSource{AgencyID: "fgc", Mode: "rail"}}
-	gtfsRtPollers = []*rtPoller{pRenfe, pFGC}
+	pollers := []*rtPoller{pRenfe, pFGC}
+	prevPollers := rtLivePollers.Swap(&pollers)
+	t.Cleanup(func() { rtLivePollers.Store(prevPollers) })
 
 	w := &World{}
 	d := &IngestionDaemon{w: w, db: h}

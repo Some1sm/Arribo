@@ -517,9 +517,9 @@ func TestServerAndWorkerShutdownFitsShared12SecondDeadline(t *testing.T) {
 
 	// Seed a pending rail visit to verify writeRailVisits() runs before db.close().
 	railPoller := &rtPoller{}
-	prevPollers := gtfsRtPollers
-	gtfsRtPollers = []*rtPoller{railPoller}
-	t.Cleanup(func() { gtfsRtPollers = prevPollers })
+	pollers := []*rtPoller{railPoller}
+	prevPollers := rtLivePollers.Swap(&pollers)
+	t.Cleanup(func() { rtLivePollers.Store(prevPollers) })
 	nowUnix := time.Now().Unix()
 	railPoller.mu.Lock()
 	railPoller.pending = []railVisit{

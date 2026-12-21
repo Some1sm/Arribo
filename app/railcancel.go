@@ -99,7 +99,7 @@ func (p *rtPoller) takeRailCancels() []railCancel {
 // under the worker lock.
 func (d *IngestionDaemon) writeRailCancels() {
 	var batch []railCancel
-	for _, p := range gtfsRtPollers {
+	for _, p := range currentRtLivePollers() {
 		for _, c := range p.takeRailCancels() {
 			if c.Line == "" {
 				continue

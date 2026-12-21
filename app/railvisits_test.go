@@ -318,9 +318,9 @@ func TestWriteRailVisitsRollbackAndRetry(t *testing.T) {
 	d := newIngestionDaemon(w, h, nil)
 
 	poller := &rtPoller{}
-	prevPollers := gtfsRtPollers
-	gtfsRtPollers = []*rtPoller{poller}
-	t.Cleanup(func() { gtfsRtPollers = prevPollers })
+	pollers := []*rtPoller{poller}
+	prevPollers := rtLivePollers.Swap(&pollers)
+	t.Cleanup(func() { rtLivePollers.Store(prevPollers) })
 
 	now := time.Now().Unix()
 	poller.mu.Lock()

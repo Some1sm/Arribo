@@ -252,6 +252,7 @@ type movPoller struct {
 	dir       string       // cache directory
 	baseURL   string       // optional override for tests (defaults to movBase)
 	client    *http.Client // optional override for tests (defaults to movHTTP)
+	ownerGen  uint64
 	guard     *upstreamBackoff
 	lastRetry time.Time // last retryMissing (poller goroutine only)
 	delays    *movDelayTracker
@@ -309,34 +310,33 @@ func startMoventisPoller() (stop func()) {
 		ids = append(ids, movMaresmeExtraLines...)
 	}
 	dir := movCacheDir()
+	gen := movOwner.claim()
 	p := &movPoller{
-		lineIDs: ids,
-		primary: primary,
-		dir:     dir,
-		delays:  newMovDelayTracker(dir),
-		sched:   newMovSchedStore(dir),
-		preds:   map[[3]int]movPrediction{},
-		minGap:  movMinGap,
+		lineIDs:  ids,
+		primary:  primary,
+		dir:      dir,
+		ownerGen: gen,
+		delays:   newMovDelayTracker(dir),
+		sched:    newMovSchedStore(dir),
+		preds:    map[[3]int]movPrediction{},
+		minGap:   movMinGap,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var alertsWG sync.WaitGroup
-	startMovAlertsPoller(ctx, &alertsWG)
+	startMovAlertsPollerOwned(ctx, &alertsWG, gen)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		recoverRun("Moventis", func() {
-			p.run(ctx)
-		})
+		recoverRun("Moventis", func() { p.run(ctx) })
 	}()
 	movLive.Store(p)
 	log.Printf("[Moventis] following %d lines (ARRIBO_MOVENTIS=1)", len(ids))
 	return func() {
 		movLive.CompareAndSwap(p, nil)
-		movAlertsLive.Store(nil)
-		rtCatalog.Delete(movAgencyID)
 		cancel()
 		<-done
 		alertsWG.Wait()
+		clearMovPollerState(gen)
 		if p.delays != nil {
 			p.delays.save(true)
 		}
@@ -1578,7 +1578,7 @@ func (p *movPoller) run(ctx context.Context) {
 				defer p.mu.Unlock()
 				p.static = static
 			}()
-			static.publishCatalog(p.lineIDs)
+			publishMovCatalogOwned(p.ownerGen, static, p.lineIDs)
 		}
 		p.publish(time.Now())
 	})
@@ -1614,7 +1614,7 @@ func (p *movPoller) run(ctx context.Context) {
 				defer p.mu.Unlock()
 				p.static = static
 			}()
-			static.publishCatalog(p.lineIDs)
+			publishMovCatalogOwned(p.ownerGen, static, p.lineIDs)
 			p.publish(time.Now())
 			samples = movSamples(static, p.lineIDs)
 			func() {

@@ -1102,12 +1102,8 @@ func (p *rtPoller) logSnapshot() {
 	log.Print(msg)
 }
 
-// gtfsRtPollers holds the running pollers (nil unless ARRIBO_GTFSRT=1).
-// Worker-side: read under the worker lock.
-var gtfsRtPollers []*rtPoller
-
-// rtLivePollers publishes the running pollers to the server world, which
-// reads their snapshots (/api/trains) without any lock or database access.
+// rtLivePollers publishes the running pollers atomically to both the server
+// world (/api/trains) and worker report/daemon readers without locking.
 // nil while the pollers are off or stopped.
 var rtLivePollers atomic.Pointer[[]*rtPoller]
 
@@ -1119,13 +1115,11 @@ func startGtfsRtPollers() (stop func()) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
-	// A restarted worker starts a fresh set; the stopped pollers of the
-	// previous one must not be counted or drained again.
-	gtfsRtPollers = nil
 	srcs := defaultRtSources()
+	live := make([]*rtPoller, 0, len(srcs))
 	for _, src := range srcs {
 		p := &rtPoller{src: src}
-		gtfsRtPollers = append(gtfsRtPollers, p)
+		live = append(live, p)
 		wg.Add(1)
 		go p.run(ctx, &wg)
 	}
@@ -1134,9 +1128,8 @@ func startGtfsRtPollers() (stop func()) {
 		defer wg.Done()
 		runTimetableRefresher(ctx, srcs)
 	}(srcs)
-	live := append([]*rtPoller(nil), gtfsRtPollers...)
 	rtLivePollers.Store(&live)
-	log.Printf("[GTFS-RT] polling %d operators (ARRIBO_GTFSRT=1)", len(gtfsRtPollers))
+	log.Printf("[GTFS-RT] polling %d operators (ARRIBO_GTFSRT=1)", len(live))
 	return func() {
 		rtLivePollers.CompareAndSwap(&live, nil)
 		cancel()

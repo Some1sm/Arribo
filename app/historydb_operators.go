@@ -635,7 +635,7 @@ func (h *HistoryDB) getOperatorReport(hours float64, feeds map[string]*Obj) (*Ob
 // (empty when the pollers are off). Called on the worker, which owns them.
 func gtfsRtFeedStats() map[string]*Obj {
 	out := map[string]*Obj{}
-	for _, p := range gtfsRtPollers {
+	for _, p := range currentRtLivePollers() {
 		s := p.snap.Load()
 		p.mu.Lock()
 		o := O(

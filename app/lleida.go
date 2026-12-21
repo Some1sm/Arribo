@@ -854,6 +854,7 @@ func startLleidaPoller() (stop func()) {
 		return func() {}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	gen := lleidaOwner.claim()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -863,8 +864,7 @@ func startLleidaPoller() (stop func()) {
 		case <-time.After(15 * time.Second):
 		}
 		var hubs []lleidaHubStop
-		idx := 0
-		errStreak := 0
+		idx, errStreak := 0, 0
 		var lastErrLog time.Time
 		for {
 			if recoverRun("Lleida", func() {
@@ -915,7 +915,7 @@ func startLleidaPoller() (stop func()) {
 									vehicles = append(vehicles, lleidaEstimateLineBusRecords(r, prof, "both", obsCopy, now)...)
 								}
 							}
-							lleidaFleetLive.Store(&lleidaFleetSnap{at: now, vehicles: vehicles})
+							storeLleidaFleetOwned(gen, &lleidaFleetSnap{at: now, vehicles: vehicles})
 							errStreak = 0
 						} else {
 							errStreak++
@@ -949,7 +949,7 @@ func startLleidaPoller() (stop func()) {
 	return func() {
 		cancel()
 		<-done
-		lleidaFleetLive.Store(nil)
+		clearLleidaFleetOwned(gen)
 	}
 }
 

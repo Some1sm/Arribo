@@ -551,27 +551,41 @@ func mergeLleidaInterurbanCatalog(base *rtCatalogOp) *rtCatalogOp {
 }
 
 func publishMovVallesAndLleidaStatic(s *movStatic) {
+	publishMovVallesAndLleidaStaticOwned(s, 0)
+}
+
+func publishMovVallesAndLleidaStaticOwned(s *movStatic, gen uint64) {
 	if s == nil {
 		return
 	}
-	movVallesPublishCalls.Add(1)
-	snap := cloneMovStaticShallow(s)
-	movLleidaInterurbanStatic.Store(snap)
-	// With NAP 1581 active only the lines it does not publish (Cerdanyola
-	// CV1-CV5) remain here, so Sarbus routes are never listed twice.
-	vallesOp := buildMovCatalogFromStatic(movVallesAgencyID, movVallesActiveSeedLines(), snap)
-	if len(vallesOp.Lines) > 0 {
-		rtCatalog.Store(movVallesAgencyID, vallesOp)
-	} else if movSarbusNapActive() {
-		rtCatalog.Delete(movVallesAgencyID)
+	if gen != 0 && !movNapOwner.isOwner(gen) {
+		return
 	}
-	var baseLleida *rtCatalogOp
-	if v, ok := rtCatalog.Load(movLleidaAgencyID); ok {
-		baseLleida = v.(*rtCatalogOp)
+	publish := func() {
+		movVallesPublishCalls.Add(1)
+		snap := cloneMovStaticShallow(s)
+		movLleidaInterurbanStatic.Store(snap)
+		// With NAP 1581 active only the lines it does not publish (Cerdanyola
+		// CV1-CV5) remain here, so Sarbus routes are never listed twice.
+		vallesOp := buildMovCatalogFromStatic(movVallesAgencyID, movVallesActiveSeedLines(), snap)
+		if len(vallesOp.Lines) > 0 {
+			rtCatalog.Store(movVallesAgencyID, vallesOp)
+		} else if movSarbusNapActive() {
+			rtCatalog.Delete(movVallesAgencyID)
+		}
+		var baseLleida *rtCatalogOp
+		if v, ok := rtCatalog.Load(movLleidaAgencyID); ok {
+			baseLleida = v.(*rtCatalogOp)
+		}
+		if merged := mergeLleidaInterurbanCatalog(baseLleida); merged != nil && len(merged.Lines) > 0 {
+			rtCatalog.Store(movLleidaAgencyID, merged)
+		}
 	}
-	if merged := mergeLleidaInterurbanCatalog(baseLleida); merged != nil && len(merged.Lines) > 0 {
-		rtCatalog.Store(movLleidaAgencyID, merged)
+	if gen != 0 {
+		movNapOwner.ifOwner(gen, publish)
+		return
 	}
+	publish()
 }
 
 // movVallesFetchStaticPath performs a polite background GET against moventis.es
@@ -671,6 +685,10 @@ func fetchMovVallesLineRoutes(ctx context.Context, id int, fetch func(context.Co
 // and Lleida interurban lines, reusing fresh cached routes and persisting the
 // updated cache to disk.
 func refreshMovVallesStatic(ctx context.Context, cachePath string, prev *movStatic, fetch func(context.Context, string) ([]byte, error)) *movStatic {
+	return refreshMovVallesStaticOwned(ctx, cachePath, prev, fetch, 0)
+}
+
+func refreshMovVallesStaticOwned(ctx context.Context, cachePath string, prev *movStatic, fetch func(context.Context, string) ([]byte, error), gen uint64) *movStatic {
 	s := &movStatic{
 		FetchedAt: time.Now(),
 		Lines:     map[int]movLine{},
@@ -731,7 +749,7 @@ func refreshMovVallesStatic(ctx context.Context, cachePath string, prev *movStat
 			// During a warm 20-hour refresh with a complete prev cache, keep serving the
 			// existing catalog and publish/persist once at completion, cancellation, or abort.
 			if !warmRefresh && loaded%5 == 0 {
-				publishMovVallesAndLleidaStatic(s)
+				publishMovVallesAndLleidaStaticOwned(s, gen)
 				saveMovVallesStaticCache(cachePath, s)
 			}
 		} else if ctx.Err() != nil {
@@ -746,7 +764,7 @@ func refreshMovVallesStatic(ctx context.Context, cachePath string, prev *movStat
 				}
 			}
 			if len(s.Routes) > 0 {
-				publishMovVallesAndLleidaStatic(s)
+				publishMovVallesAndLleidaStaticOwned(s, gen)
 				saveMovVallesStaticCache(cachePath, s)
 			}
 			return s
@@ -766,14 +784,14 @@ func refreshMovVallesStatic(ctx context.Context, cachePath string, prev *movStat
 			}
 		}
 		if loaded > 0 {
-			publishMovVallesAndLleidaStatic(s)
+			publishMovVallesAndLleidaStaticOwned(s, gen)
 			saveMovVallesStaticCache(cachePath, s)
 			return s
 		}
 		return prev
 	}
 	if len(s.Routes) > 0 {
-		publishMovVallesAndLleidaStatic(s)
+		publishMovVallesAndLleidaStaticOwned(s, gen)
 		saveMovVallesStaticCache(cachePath, s)
 		log.Printf("[MoventisValles] static routes ready: %d/%d lines cached", len(s.Routes), len(seeds))
 	}
@@ -781,19 +799,23 @@ func refreshMovVallesStatic(ctx context.Context, cachePath string, prev *movStat
 }
 
 func runMovVallesStaticSync(ctx context.Context) {
+	runMovVallesStaticSyncOwned(ctx, 0)
+}
+
+func runMovVallesStaticSyncOwned(ctx context.Context, gen uint64) {
 	cachePath := movVallesCachePath()
 	var cur *movStatic
 	recoverRun("MoventisValles:init", func() {
 		cur = loadMovVallesStaticCache(cachePath)
 		if cur != nil {
-			publishMovVallesAndLleidaStatic(cur)
+			publishMovVallesAndLleidaStaticOwned(cur, gen)
 		}
 	})
 	for {
 		wait := time.Hour
 		recoverRun("MoventisValles:sync", func() {
 			if movVallesStaticNeedsRefresh(cur, time.Now()) {
-				cur = refreshMovVallesStatic(ctx, cachePath, cur, movVallesFetchStaticPath)
+				cur = refreshMovVallesStaticOwned(ctx, cachePath, cur, movVallesFetchStaticPath, gen)
 			}
 			if cur != nil && !cur.FetchedAt.IsZero() && !movVallesStaticNeedsRefresh(cur, time.Now()) {
 				if rem := movStaticMaxAge - time.Since(cur.FetchedAt); rem > time.Minute {

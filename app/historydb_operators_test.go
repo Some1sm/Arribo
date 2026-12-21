@@ -1317,11 +1317,10 @@ func TestGetOperatorLineReportWALSnapshotIsolation(t *testing.T) {
 }
 
 func TestGtfsRtFeedStats(t *testing.T) {
-	prevPollers := gtfsRtPollers
-	t.Cleanup(func() { gtfsRtPollers = prevPollers })
+	prevPollers := rtLivePollers.Swap(nil)
+	t.Cleanup(func() { rtLivePollers.Store(prevPollers) })
 
 	// Empty pollers slice returns an empty map.
-	gtfsRtPollers = nil
 	if got := gtfsRtFeedStats(); len(got) != 0 {
 		t.Fatalf("empty pollers: got %d entries, want 0", len(got))
 	}
@@ -1356,7 +1355,8 @@ func TestGtfsRtFeedStats(t *testing.T) {
 		TripsErr:    "trips 503",
 	})
 
-	gtfsRtPollers = []*rtPoller{nilSnapPoller, activePoller, errPoller}
+	pollers := []*rtPoller{nilSnapPoller, activePoller, errPoller}
+	rtLivePollers.Store(&pollers)
 	stats := gtfsRtFeedStats()
 	if len(stats) != 3 {
 		t.Fatalf("stats len = %d, want 3", len(stats))

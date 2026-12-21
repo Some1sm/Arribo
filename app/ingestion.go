@@ -1139,7 +1139,7 @@ func (d *IngestionDaemon) checkScheduleDriftCtx(parent context.Context) any {
 func (d *IngestionDaemon) writeRailVisits() {
 	batch := d.retryRailVisits
 	d.retryRailVisits = nil
-	for _, p := range gtfsRtPollers {
+	for _, p := range currentRtLivePollers() {
 		for _, v := range p.takeRailVisits() {
 			if v.LineCode == "" || v.StopName == "" {
 				continue

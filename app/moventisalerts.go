@@ -142,6 +142,10 @@ func parseMovAlerts(body []byte, now time.Time) ([]railAlert, error) {
 // applying local exponential backoff with jitter and Retry-After parsing on
 // HTTP 429 and 5xx responses and returning the next sleep duration.
 func pollMovAlertsDirect(ctx context.Context, guard *upstreamBackoff, client *http.Client, baseURL string, lastErr *string) time.Duration {
+	return pollMovAlertsDirectOwned(ctx, guard, client, baseURL, lastErr, 0)
+}
+
+func pollMovAlertsDirectOwned(ctx context.Context, guard *upstreamBackoff, client *http.Client, baseURL string, lastErr *string, gen uint64) time.Duration {
 	if guard == nil {
 		guard = upstreamGuard
 	}
@@ -188,12 +192,16 @@ func pollMovAlertsDirect(ctx context.Context, guard *upstreamBackoff, client *ht
 	}
 	guard.recordSuccess(backoffKey)
 	if lastErr != nil {
-		movAlertsBody(body, lastErr)
+		movAlertsBodyOwned(body, lastErr, gen)
 	}
 	return movAlertsGap
 }
 
 func startMovAlertsPoller(ctx context.Context, wg *sync.WaitGroup) {
+	startMovAlertsPollerOwned(ctx, wg, 0)
+}
+
+func startMovAlertsPollerOwned(ctx context.Context, wg *sync.WaitGroup, gen uint64) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -204,6 +212,9 @@ func startMovAlertsPoller(ctx context.Context, wg *sync.WaitGroup) {
 		// across endpoints). Before the poller exists (first poll at startup)
 		// it falls back to a direct request with local exponential backoff.
 		poll := func() time.Duration {
+			if gen != 0 && !movOwner.isOwner(gen) {
+				return movAlertsGap
+			}
 			p := movLive.Load()
 			if p != nil {
 				var throttled bool
@@ -228,10 +239,10 @@ func startMovAlertsPoller(ctx context.Context, wg *sync.WaitGroup) {
 					}
 					return movAlertsGap
 				}
-				movAlertsBody(body, &lastErr)
+				movAlertsBodyOwned(body, &lastErr, gen)
 				return movAlertsGap
 			}
-			return pollMovAlertsDirect(ctx, upstreamGuard, movHTTP, movBase, &lastErr)
+			return pollMovAlertsDirectOwned(ctx, upstreamGuard, movHTTP, movBase, &lastErr, gen)
 		}
 		safePoll := func() time.Duration {
 			wait := movAlertsGap
@@ -250,11 +261,21 @@ func startMovAlertsPoller(ctx context.Context, wg *sync.WaitGroup) {
 // movAlertsBody parses a raw alerts JSON body and publishes it, logging the
 // recovery once the previous fetch had failed.
 func movAlertsBody(body []byte, lastErr *string) {
+	movAlertsBodyOwned(body, lastErr, 0)
+}
+
+func movAlertsBodyOwned(body []byte, lastErr *string, gen uint64) {
 	alerts, err := parseMovAlerts(body, time.Now())
 	if err != nil {
 		return
 	}
-	movAlertsLive.Store(&alerts)
+	if gen != 0 {
+		if !movOwner.ifOwner(gen, func() { movAlertsLive.Store(&alerts) }) {
+			return
+		}
+	} else {
+		movAlertsLive.Store(&alerts)
+	}
 	if *lastErr != "" {
 		log.Printf("[Moventis-Alerts] recovered (%d active alerts)", len(alerts))
 		*lastErr = ""

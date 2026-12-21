@@ -124,11 +124,10 @@ func TestWriteRailCancels(t *testing.T) {
 	t.Setenv("DB_PATH", dbPath)
 	h := openSeededTestHistoryDB(t, dbPath, defaultSnapshotHours, 30)
 
-	prevPollers := gtfsRtPollers
-	t.Cleanup(func() { gtfsRtPollers = prevPollers })
-
 	p := &rtPoller{}
-	gtfsRtPollers = []*rtPoller{p}
+	pollers := []*rtPoller{p}
+	prevPollers := rtLivePollers.Swap(&pollers)
+	t.Cleanup(func() { rtLivePollers.Store(prevPollers) })
 	w := &World{}
 	d := &IngestionDaemon{w: w, db: h}
 

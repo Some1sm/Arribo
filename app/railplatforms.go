@@ -83,7 +83,7 @@ func (p *rtPoller) takeRailPlatforms() []railPlatformSighting {
 // under the worker lock.
 func (d *IngestionDaemon) writeRailPlatforms() {
 	var batch []railPlatformSighting
-	for _, p := range gtfsRtPollers {
+	for _, p := range currentRtLivePollers() {
 		batch = append(batch, p.takeRailPlatforms()...)
 	}
 	if len(batch) == 0 {

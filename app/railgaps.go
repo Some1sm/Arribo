@@ -91,7 +91,7 @@ func (p *rtPoller) takeRailGaps() []*Obj {
 // Runs as a daemon task under the worker lock.
 func (d *IngestionDaemon) writeRailGaps() {
 	var batch []*Obj
-	for _, p := range gtfsRtPollers {
+	for _, p := range currentRtLivePollers() {
 		batch = append(batch, p.takeRailGaps()...)
 	}
 	if len(batch) == 0 {

@@ -2043,10 +2043,8 @@ func TestDefaultRtSourcesEnvToggles(t *testing.T) {
 }
 
 func TestStartGtfsRtPollersLifecycle(t *testing.T) {
-	origPollers := gtfsRtPollers
 	origLive := rtLivePollers.Swap(nil)
 	t.Cleanup(func() {
-		gtfsRtPollers = origPollers
 		rtLivePollers.Store(origLive)
 	})
 
