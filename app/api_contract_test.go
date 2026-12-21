@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -305,4 +306,186 @@ func TestAPIContractRailTargetEtaMatchesVehicles404(t *testing.T) {
 			t.Fatalf("%s: unexpected body = %v", path, body)
 		}
 	}
+}
+
+func TestAPIContractIncidentsRealDBErrorsAndCacheBehavior(t *testing.T) {
+	routes := []string{
+		"/api/analytics/incidents?line=L2&hours=168",
+		"/api/retards/incidents?line=L2&hours=168",
+		"/api/analytics/line/L2/incidents?hours=168",
+	}
+
+	makeRealDBServer := func(t *testing.T, h *HistoryDB, onQuery func()) *Server {
+		t.Helper()
+		return newOfflineAPITestServer(t, func(op string, args any, _ float64) (any, error) {
+			if op != "getDelayIncidents" {
+				return nil, nil
+			}
+			if onQuery != nil {
+				defer onQuery()
+			}
+			opts, _ := args.(*Obj)
+			return h.getDelayIncidents(opts), nil
+		})
+	}
+
+	for _, tc := range []struct {
+		name      string
+		setupDB   func(t *testing.T) *HistoryDB
+		wantError string
+	}{
+		{
+			name: "closed_db",
+			setupDB: func(t *testing.T) *HistoryDB {
+				h := newIsolatedTestHistoryDB(t)
+				h.close()
+				return h
+			},
+			wantError: "History database unavailable",
+		},
+		{
+			name: "dropped_delay_logs_table",
+			setupDB: func(t *testing.T) *HistoryDB {
+				h := newIsolatedTestHistoryDB(t)
+				if _, err := h.run("DROP TABLE delay_logs"); err != nil {
+					t.Fatalf("DROP TABLE delay_logs: %v", err)
+				}
+				return h
+			},
+			wantError: "Incidents query failed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := tc.setupDB(t)
+			dbPath := h.dbPath
+			calls := 0
+			s := makeRealDBServer(t, h, func() { calls++ })
+
+			for i, path := range routes {
+				rec := serveReq(s, http.MethodGet, path, nil)
+				if rec.Code != http.StatusServiceUnavailable {
+					t.Fatalf("%s: status = %d, want 503 (body=%s)", path, rec.Code, rec.Body.String())
+				}
+				if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+					t.Errorf("%s: Cache-Control = %q, want no-store", path, cc)
+				}
+				if xc := rec.Header().Get("X-Cache"); xc != "MISS" {
+					t.Errorf("%s: X-Cache = %q, want MISS", path, xc)
+				}
+				body := decodeContractJSON(t, rec.Body.Bytes())
+				if body["success"] != false {
+					t.Errorf("%s: success = %v, want false", path, body["success"])
+				}
+				errStr, _ := body["error"].(string)
+				if errStr != tc.wantError {
+					t.Errorf("%s: error = %q, want %q", path, errStr, tc.wantError)
+				}
+				if strings.Contains(errStr, "no such table") || strings.Contains(errStr, dbPath) || strings.Contains(strings.ToLower(errStr), "sqlite") {
+					t.Errorf("%s: error leaked raw SQLite detail: %q", path, errStr)
+				}
+				if _, ok := body["summary"].(map[string]any); !ok {
+					t.Errorf("%s: missing fallback summary object: %#v", path, body["summary"])
+				}
+				for _, k := range []string{"topIncidents", "investigationIncidents", "telemetryAnomalies", "incidentTrips"} {
+					if _, ok := body[k].([]any); !ok {
+						t.Errorf("%s: missing fallback %s array: %#v", path, k, body[k])
+					}
+				}
+				s.w.mu.Lock()
+				cacheLen := s.incidentCache.Len()
+				s.w.mu.Unlock()
+				if cacheLen != 0 {
+					t.Errorf("%s: expected empty incidentCache after error, got len=%d", path, cacheLen)
+				}
+				if calls != i+1 {
+					t.Errorf("%s: expected uncached query count %d, got %d", path, i+1, calls)
+				}
+			}
+		})
+	}
+
+	t.Run("stale_while_revalidate_error_preserves_valid_cache_entry", func(t *testing.T) {
+		h := newIsolatedTestHistoryDB(t)
+		h.close()
+
+		refreshDone := make(chan struct{}, 1)
+		s := makeRealDBServer(t, h, func() {
+			select {
+			case refreshDone <- struct{}{}:
+			default:
+			}
+		})
+
+		const cacheKey = "L2_168_20_5"
+		prior := incidentsShell("L2", 168.0, 5.0, true).Set("sentinel", "valid-prior")
+		staleAt := float64(nowMs()) - 2*60*1000
+		s.w.mu.Lock()
+		s.storeIncidents(cacheKey, prior, staleAt)
+		s.w.mu.Unlock()
+
+		rec := serveReq(s, http.MethodGet, "/api/analytics/incidents?line=L2&hours=168", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+		}
+		if xc := rec.Header().Get("X-Cache"); xc != "STALE" {
+			t.Errorf("X-Cache = %q, want STALE", xc)
+		}
+		body := decodeContractJSON(t, rec.Body.Bytes())
+		if body["success"] != true || body["sentinel"] != "valid-prior" {
+			t.Fatalf("unexpected stale response body: %v", body)
+		}
+
+		select {
+		case <-refreshDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("background incident refresh did not execute")
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			s.refreshMu.Lock()
+			busy := s.incidentRefresh[cacheKey]
+			s.refreshMu.Unlock()
+			if !busy {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+
+		s.w.mu.Lock()
+		v, ok := s.incidentCache.Get(cacheKey)
+		s.w.mu.Unlock()
+		if !ok {
+			t.Fatalf("expected prior cached entry %q to remain in incidentCache", cacheKey)
+		}
+		entry := v.(*cachedData)
+		if jsString(field(entry.data, "sentinel")) != "valid-prior" || !isUndef(field(entry.data, "error")) {
+			t.Fatalf("cached entry was corrupted by failed refresh: %s", toJSON(entry.data))
+		}
+	})
+
+	t.Run("healthy_empty_db_returns_200_success_true_and_caches", func(t *testing.T) {
+		h := newIsolatedTestHistoryDB(t)
+		calls := 0
+		s := makeRealDBServer(t, h, func() { calls++ })
+
+		rec1 := serveReq(s, http.MethodGet, "/api/analytics/incidents?line=L2&hours=168", nil)
+		if rec1.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body=%s)", rec1.Code, rec1.Body.String())
+		}
+		if cc := rec1.Header().Get("Cache-Control"); cc != "public, max-age=30" {
+			t.Errorf("Cache-Control = %q, want %q", cc, "public, max-age=30")
+		}
+		body := decodeContractJSON(t, rec1.Body.Bytes())
+		if body["success"] != true {
+			t.Fatalf("success = %v, want true", body["success"])
+		}
+		if _, hasErr := body["error"]; hasErr {
+			t.Errorf("unexpected error key on healthy empty response: %v", body["error"])
+		}
+
+		rec2 := serveReq(s, http.MethodGet, "/api/analytics/line/L2/incidents?hours=168", nil)
+		if rec2.Code != http.StatusOK || rec2.Header().Get("X-Cache") != "HIT" || calls != 1 {
+			t.Errorf("expected cached HIT on second request: status=%d X-Cache=%q calls=%d", rec2.Code, rec2.Header().Get("X-Cache"), calls)
+		}
+	})
 }

@@ -2084,3 +2084,70 @@ func TestFetchFallbackRowsBatchCap10AndChunkNormalization(t *testing.T) {
 		}
 	}
 }
+
+func TestGetDelayIncidentsErrorPropagation(t *testing.T) {
+	assertFallbackFields := func(t *testing.T, res *Obj, wantLine string, wantHours, wantMinDelay float64) {
+		t.Helper()
+		if jsString(res.Get("lineCode")) != wantLine {
+			t.Errorf("lineCode = %v, want %q", res.Get("lineCode"), wantLine)
+		}
+		if jsNumber(res.Get("hoursAnalyzed")) != wantHours {
+			t.Errorf("hoursAnalyzed = %v, want %v", res.Get("hoursAnalyzed"), wantHours)
+		}
+		if jsNumber(res.Get("minDelayThreshold")) != wantMinDelay {
+			t.Errorf("minDelayThreshold = %v, want %v", res.Get("minDelayThreshold"), wantMinDelay)
+		}
+		if _, ok := res.Get("summary").(*Obj); !ok {
+			t.Errorf("missing summary object: %T", res.Get("summary"))
+		}
+		for _, k := range []string{"topIncidents", "investigationIncidents", "telemetryAnomalies", "incidentTrips"} {
+			if arr, ok := res.Get(k).([]any); !ok || len(arr) != 0 {
+				t.Errorf("%s = %#v, want empty slice", k, res.Get(k))
+			}
+		}
+	}
+
+	t.Run("closed database sets sanitized unavailable error", func(t *testing.T) {
+		h := newIsolatedTestHistoryDB(t)
+		dbPath := h.dbPath
+		h.close()
+
+		res := h.getDelayIncidents(O("lineCode", "L2", "hours", 48.0, "limit", 10.0, "minDelay", 5.0))
+		errMsg := jsString(res.Get("error"))
+		if errMsg != "History database unavailable" {
+			t.Fatalf("error = %q, want %q", errMsg, "History database unavailable")
+		}
+		if strings.Contains(errMsg, dbPath) || strings.Contains(strings.ToLower(errMsg), "sqlite") {
+			t.Errorf("error leaked raw DB detail: %q", errMsg)
+		}
+		assertFallbackFields(t, res, "L2", 48.0, 5.0)
+	})
+
+	t.Run("failing SQLite query sets sanitized query error", func(t *testing.T) {
+		h := newIsolatedTestHistoryDB(t)
+		dbPath := h.dbPath
+		if _, err := h.run("DROP TABLE delay_logs"); err != nil {
+			t.Fatalf("DROP TABLE delay_logs: %v", err)
+		}
+
+		res := h.getDelayIncidents(O("lineCode", "L1", "hours", 24.0, "limit", 20.0, "minDelay", 5.0))
+		errMsg := jsString(res.Get("error"))
+		if errMsg != "Incidents query failed" {
+			t.Fatalf("error = %q, want %q", errMsg, "Incidents query failed")
+		}
+		if strings.Contains(errMsg, "no such table") || strings.Contains(errMsg, dbPath) || strings.Contains(strings.ToLower(errMsg), "sqlite") {
+			t.Errorf("error leaked raw SQLite detail: %q", errMsg)
+		}
+		assertFallbackFields(t, res, "L1", 24.0, 5.0)
+	})
+
+	t.Run("healthy empty database omits error field", func(t *testing.T) {
+		h := newIsolatedTestHistoryDB(t)
+
+		res := h.getDelayIncidents(O("lineCode", "ALL", "hours", 24.0, "limit", 20.0, "minDelay", 5.0))
+		if !isUndef(res.Get("error")) {
+			t.Fatalf("expected undefined error on healthy empty DB, got %v", res.Get("error"))
+		}
+		assertFallbackFields(t, res, "ALL", 24.0, 5.0)
+	})
+}

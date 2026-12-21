@@ -336,12 +336,12 @@ func (h *HistoryDB) getDelayIncidents(opts *Obj) *Obj {
 	limit := optOr(opts, "limit", 20.0)
 	minDelay := optOr(opts, "minDelay", 5.0)
 	if !h.ensureOpen() {
-		return incidentsShell(lineCode, hours, minDelay, false)
+		return incidentsShell(lineCode, hours, minDelay, false).Set("error", "History database unavailable")
 	}
 	res, err := h.delayIncidents(lineCode, hours, limit, minDelay)
 	if err != nil {
 		log.Printf("[HistoryDB] getDelayIncidents error: %s", err.Error())
-		return incidentsShell(lineCode, hours, minDelay, true)
+		return incidentsShell(lineCode, hours, minDelay, true).Set("error", "Incidents query failed")
 	}
 	return res
 }

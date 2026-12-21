@@ -1233,6 +1233,109 @@ func TestMCPResourceAndToolErrorContracts(t *testing.T) {
 	}
 }
 
+func TestMCPGetRecentIncidentsRealDBErrors(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+
+	makeMCPServer := func(t *testing.T, h *HistoryDB) *Server {
+		t.Helper()
+		return newTestMCPServer(t, func(op string, args any, _ float64) (any, error) {
+			if op != "getDelayIncidents" {
+				return nil, nil
+			}
+			opts, _ := args.(*Obj)
+			return h.getDelayIncidents(opts), nil
+		})
+	}
+
+	for _, tc := range []struct {
+		name      string
+		setupDB   func(t *testing.T) *HistoryDB
+		wantError string
+	}{
+		{
+			name: "closed_db",
+			setupDB: func(t *testing.T) *HistoryDB {
+				h := newIsolatedTestHistoryDB(t)
+				h.close()
+				return h
+			},
+			wantError: "History database unavailable",
+		},
+		{
+			name: "dropped_delay_logs_table",
+			setupDB: func(t *testing.T) *HistoryDB {
+				h := newIsolatedTestHistoryDB(t)
+				if _, err := h.run("DROP TABLE delay_logs"); err != nil {
+					t.Fatalf("DROP TABLE delay_logs: %v", err)
+				}
+				return h
+			},
+			wantError: "Incidents query failed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := tc.setupDB(t)
+			dbPath := h.dbPath
+			s := makeMCPServer(t, h)
+
+			rec := doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"limit":10}}}`, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected HTTP 200, got %d: %s", rec.Code, rec.Body.String())
+			}
+			env := decodeObj(t, rec.Body.Bytes())
+			resObj, _ := env.Get("result").(*Obj)
+			if resObj == nil || !truthy(resObj.Get("isError")) {
+				t.Fatalf("expected isError=true, got: %s", rec.Body.String())
+			}
+			content, _ := resObj.Get("content").([]any)
+			if len(content) == 0 {
+				t.Fatalf("expected non-empty content in MCP error result: %s", rec.Body.String())
+			}
+			payloadText := jsString(field(content[0], "text"))
+			payload := decodeObj(t, []byte(payloadText))
+			errMsg := jsString(field(payload.Get("incidents"), "error"))
+			if errMsg != tc.wantError {
+				t.Fatalf("incidents.error = %q, want %q (payload=%s)", errMsg, tc.wantError, toJSON(payload))
+			}
+			if strings.Contains(rec.Body.String(), "no such table") || strings.Contains(rec.Body.String(), dbPath) || strings.Contains(strings.ToLower(errMsg), "sqlite") {
+				t.Fatalf("response leaked raw SQLite detail: %s", rec.Body.String())
+			}
+			s.w.mu.Lock()
+			cacheLen := s.incidentCache.Len()
+			s.w.mu.Unlock()
+			if cacheLen != 0 {
+				t.Fatalf("expected empty incidentCache after error, got len=%d", cacheLen)
+			}
+		})
+	}
+
+	t.Run("healthy_empty_db_returns_isError_false", func(t *testing.T) {
+		h := newIsolatedTestHistoryDB(t)
+		s := makeMCPServer(t, h)
+
+		rec := doMCPReq(t, s, "POST", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_recent_incidents","arguments":{"hours":24,"limit":10}}}`, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected HTTP 200, got %d: %s", rec.Code, rec.Body.String())
+		}
+		env := decodeObj(t, rec.Body.Bytes())
+		resObj, _ := env.Get("result").(*Obj)
+		if resObj == nil || truthy(resObj.Get("isError")) {
+			t.Fatalf("expected isError=false on healthy empty DB, got: %s", rec.Body.String())
+		}
+		payload := decodeMCPToolPayload(t, rec)
+		if !isUndef(field(payload.Get("incidents"), "error")) {
+			t.Fatalf("unexpected incidents.error on healthy empty DB: %s", toJSON(payload))
+		}
+		s.w.mu.Lock()
+		cacheLen := s.incidentCache.Len()
+		s.w.mu.Unlock()
+		if cacheLen != 1 {
+			t.Fatalf("expected 1 cached entry after healthy query, got len=%d", cacheLen)
+		}
+	})
+}
+
 type failingReader struct {
 	err error
 }
