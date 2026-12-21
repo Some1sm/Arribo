@@ -4,9 +4,9 @@ package main
 // getAnomalyContext.
 
 import (
+	"context"
 	"database/sql"
 	"errors"
-	"log"
 	"math"
 	"regexp"
 	"sort"
@@ -182,18 +182,7 @@ func emptyJournalism() *Obj {
 }
 
 func (h *HistoryDB) getJournalismReport(hoursBack any, allLinesCatalog any) *Obj {
-	if isUndef(hoursBack) {
-		hoursBack = 24.0
-	}
-	catalog, _ := allLinesCatalog.([]any)
-	if !h.ensureOpen() {
-		return emptyJournalism().Set("error", "History database unavailable")
-	}
-	res, err := h.journalismReport(hoursBack, catalog)
-	if err != nil {
-		log.Printf("[HistoryDB] getJournalismReport error: %s", err.Error())
-		return emptyJournalism().Set("error", "Journalism report query failed")
-	}
+	res, _ := h.getJournalismReportCtx(context.Background(), hoursBack, allLinesCatalog)
 	return res
 }
 
@@ -905,7 +894,7 @@ func (r *dbReader) scanJournalismReport(cutoff, until float64, useVisits bool, s
 	return sc, nil
 }
 
-func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error) {
+func (h *HistoryDB) journalismReportCtx(ctx context.Context, hoursBack any, catalog []any) (*Obj, error) {
 	hb := jsNumber(hoursBack)
 	if !isFinite(hb) || hb <= 0 {
 		hb = 24
@@ -915,7 +904,7 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 	now := float64(nowMs())
 	cutoff := now - hb*3600*1000
 
-	r, err := h.acquireReader()
+	r, err := h.acquireReaderCtx(ctx)
 	if err != nil {
 		return nil, err
 	}

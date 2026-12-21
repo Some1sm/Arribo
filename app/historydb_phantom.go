@@ -5,6 +5,7 @@ package main
 // _serviceFilter / _setRelinkWindows.
 
 import (
+	"context"
 	"log"
 	"math"
 	"sort"
@@ -1375,22 +1376,10 @@ func (h *HistoryDB) totalCsvCachedIDsLocked() int {
 	return total
 }
 
-func (h *HistoryDB) nextCsvSnapGen() uint64 {
-	h.csvSnapMu.Lock()
-	h.csvSnapGen++
-	gen := h.csvSnapGen
-	h.csvSnapMu.Unlock()
-	return gen
-}
-
-func (r *dbReader) setRelinkWindowsCached(rs []relinkWindow) error {
-	return r.writeRelinkWindows(len(rs), func(i int) (any, any, any, any) {
-		row := rs[i]
-		return row.vehicleID, row.lineCode, row.staleFromTs, row.staleToTs
-	})
-}
-
-func (h *HistoryDB) getOrComputeCsvPhantomSnapshot(hoursBack float64) (*csvPhantomSnapshot, *dbReader, error) {
+func (h *HistoryDB) getOrComputeCsvPhantomSnapshotCtx(ctx context.Context, hoursBack float64) (*csvPhantomSnapshot, *dbReader, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
 	cacheable := isFinite(hoursBack)
 	ttl := h.csvFilterTTL()
 	nowTime := time.Now()
@@ -1405,7 +1394,9 @@ func (h *HistoryDB) getOrComputeCsvPhantomSnapshot(hoursBack float64) (*csvPhant
 		}
 		if f := h.csvSnapFlights[hoursBack]; f != nil {
 			h.csvSnapMu.Unlock()
-			<-f.done
+			if err := waitFlightCtx(ctx, f.done); err != nil {
+				return nil, nil, err
+			}
 			return f.snap, nil, f.err
 		}
 		if h.csvSnapFlights == nil {
@@ -1431,7 +1422,7 @@ func (h *HistoryDB) getOrComputeCsvPhantomSnapshot(hoursBack float64) (*csvPhant
 		}()
 	}
 
-	r, err := h.acquireReader()
+	r, err := h.acquireReaderCtx(ctx)
 	if err != nil {
 		outErr = err
 		return nil, nil, err
@@ -1504,8 +1495,8 @@ func (h *HistoryDB) getOrComputeCsvPhantomSnapshot(hoursBack float64) (*csvPhant
 	return snap, r, nil
 }
 
-func (h *HistoryDB) getCsvFilterSnapshot(hoursBack float64, table string) (*csvPhantomSnapshot, *csvTableSnapshot, *dbReader, bool, error) {
-	snap, rdr, err := h.getOrComputeCsvPhantomSnapshot(hoursBack)
+func (h *HistoryDB) getCsvFilterSnapshotCtx(ctx context.Context, hoursBack float64, table string) (*csvPhantomSnapshot, *csvTableSnapshot, *dbReader, bool, error) {
+	snap, rdr, err := h.getOrComputeCsvPhantomSnapshotCtx(ctx, hoursBack)
 	if err != nil {
 		return nil, nil, nil, false, err
 	}
@@ -1530,7 +1521,9 @@ func (h *HistoryDB) getCsvFilterSnapshot(hoursBack float64, table string) (*csvP
 			rdr.close()
 			rdr = nil
 		}
-		<-existingFlight.done
+		if err := waitFlightCtx(ctx, existingFlight.done); err != nil {
+			return nil, nil, nil, false, err
+		}
 		if existingFlight.err != nil {
 			return nil, nil, nil, false, existingFlight.err
 		}
@@ -1560,7 +1553,7 @@ func (h *HistoryDB) getCsvFilterSnapshot(hoursBack float64, table string) (*csvP
 	}()
 
 	if rdr == nil {
-		rdr, err = h.acquireReader()
+		rdr, err = h.acquireReaderCtx(ctx)
 		if err != nil {
 			outErr = err
 			return nil, nil, nil, false, err

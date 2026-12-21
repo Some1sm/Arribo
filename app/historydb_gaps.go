@@ -4,7 +4,7 @@ package main
 // getLineDelayStats.
 
 import (
-	"errors"
+	"context"
 	"log"
 	"math"
 	"regexp"
@@ -84,7 +84,10 @@ func clusterInput(rows []*Obj) []*Obj {
 	return out
 }
 
-func (h *HistoryDB) getGpsGapHotspots(o gapOpts) *Obj {
+func (h *HistoryDB) getGpsGapHotspotsCtx(ctx context.Context, o gapOpts) (*Obj, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if isUndef(o.days) {
 		o.days = 7.0
 	}
@@ -100,7 +103,7 @@ func (h *HistoryDB) getGpsGapHotspots(o gapOpts) *Obj {
 	now := o.now
 	empty := h.emptyGapHotspots(o.days, now)
 	if !h.ensureOpen() {
-		return empty
+		return empty, nil
 	}
 	res, err := func() (*Obj, error) {
 		d := math.Min(30, math.Max(1, jsRound(jsNumber(or(o.days, 0.0)))))
@@ -123,7 +126,7 @@ func (h *HistoryDB) getGpsGapHotspots(o gapOpts) *Obj {
 			lineSQL += " AND line_code = ?"
 			params = append(params, code)
 		}
-		rows, err := h.all(`
+		rows, err := h.allCtx(ctx, `
         SELECT id, vehicle_id AS vehicleId, line_code AS lineCode, lost_ts AS lostTs, gap_sec AS gapSec,
                lost_lat AS lostLat, lost_lon AS lostLon, regained_lat AS regainedLat, regained_lon AS regainedLon,
                stop_name AS stopName, at_terminal AS atTerminal, feed_wide AS feedWide
@@ -153,7 +156,7 @@ func (h *HistoryDB) getGpsGapHotspots(o gapOpts) *Obj {
 				}
 			}
 		}
-		visitRows, err := h.all(`
+		visitRows, err := h.allCtx(ctx, `
         SELECT vehicle_id AS vehicleId, line_code AS lineCode, COUNT(*) AS n
         FROM stop_visits
         WHERE last_ts >= ? AND last_ts < ?`+lineSQL+`
@@ -403,21 +406,27 @@ func (h *HistoryDB) getGpsGapHotspots(o gapOpts) *Obj {
 		), nil
 	}()
 	if err != nil {
+		if isCtxErr(err) {
+			return nil, err
+		}
 		log.Printf("[HistoryDB] getGpsGapHotspots error: %s", err.Error())
-		return empty
+		return empty, nil
 	}
-	return res
+	return res, nil
 }
 
-func (h *HistoryDB) getGpsGapPasses(ids any, days any, now float64) *Obj {
+func (h *HistoryDB) getGpsGapPassesCtx(ctx context.Context, ids any, days any, now float64) (*Obj, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	empty := func() *Obj {
 		return O("stops", []any{}, "buses", []any{}, "totals", O("buses", 0.0, "lossBuses", 0.0, "cleanBuses", 0.0, "gpsPasses", 0.0, "lost", 0.0))
 	}
 	if !h.ensureOpen() {
-		return empty().Set("error", "History database unavailable")
+		return empty().Set("error", "History database unavailable"), nil
 	}
 	res, err := func() (*Obj, error) {
-		here, err := h.getGpsGapsByIdsE(ids)
+		here, err := h.getGpsGapsByIdsECtx(ctx, ids)
 		if err != nil {
 			return nil, err
 		}
@@ -443,14 +452,14 @@ func (h *HistoryDB) getGpsGapPasses(ids any, days any, now float64) *Obj {
 		marks := sqlPlaceholders(len(stops))
 		isFleet := func(v any) bool { return reAnyDigit.MatchString(jsString(or(v, ""))) }
 		args := stringsToAny(stops)
-		visitRows, err := h.all(`
+		visitRows, err := h.allCtx(ctx, `
         SELECT vehicle_id AS vehicleId, line_code AS lineCode, stop_name AS stopName, first_ts AS firstTs, last_ts AS lastTs
         FROM stop_visits WHERE stop_name IN (`+marks+`) AND last_ts >= ? AND last_ts < ?`+mataroAgencySQL+`
       `, append(append([]any{}, args...), since, now)...)
 		if err != nil {
 			return nil, err
 		}
-		gapRows, err := h.all(`
+		gapRows, err := h.allCtx(ctx, `
         SELECT vehicle_id AS vehicleId, stop_name AS stopName, lost_ts AS lostTs
         FROM gps_gaps WHERE stop_name IN (`+marks+`) AND lost_ts >= ? AND lost_ts < ?`+mataroAgencySQL+`
       `, append(append([]any{}, args...), since-gpsGapPassMarginMs, now)...)
@@ -540,54 +549,13 @@ func (h *HistoryDB) getGpsGapPasses(ids any, days any, now float64) *Obj {
 			"buses", float64(len(busesOut)), "lossBuses", lossBuses, "cleanBuses", cleanBuses, "gpsPasses", gpsPasses, "lost", lost)), nil
 	}()
 	if err != nil {
+		if isCtxErr(err) {
+			return nil, err
+		}
 		log.Printf("[HistoryDB] getGpsGapPasses error: %s", err.Error())
-		return empty().Set("error", "GPS gap passes query failed")
+		return empty().Set("error", "GPS gap passes query failed"), nil
 	}
-	return res
-}
-
-func cleanGapIDs(ids any) []any {
-	list, _ := ids.([]any)
-	seen := map[float64]bool{}
-	var out []any
-	for _, x := range list {
-		n := jsNumber(x)
-		if !isFinite(n) || n != math.Trunc(n) || n <= 0 || seen[n] {
-			continue
-		}
-		seen[n] = true
-		out = append(out, n)
-		if len(out) == 12 {
-			break
-		}
-	}
-	return out
-}
-
-func (h *HistoryDB) getGpsGapsByIdsE(ids any) ([]*Obj, error) {
-	if !h.ensureOpen() {
-		return nil, errors.New("History database unavailable")
-	}
-	clean := cleanGapIDs(ids)
-	if len(clean) == 0 {
-		return []*Obj{}, nil
-	}
-	marks := sqlPlaceholders(len(clean))
-	return h.all(`
-        SELECT id, vehicle_id AS vehicleId, line_code AS lineCode, direction, lost_ts AS lostTs, gap_sec AS gapSec, stop_name AS stopName,
-               lost_lat AS lostLat, lost_lon AS lostLon, regained_lat AS regainedLat, regained_lon AS regainedLon
-        FROM gps_gaps WHERE id IN (`+marks+`)
-      `, clean...)
-}
-
-// getGpsGapsByIds returns the matching gps_gaps rows or propagates the DB error.
-func (h *HistoryDB) getGpsGapsByIds(ids any) ([]*Obj, error) {
-	rows, err := h.getGpsGapsByIdsE(ids)
-	if err != nil {
-		log.Printf("[HistoryDB] getGpsGapsByIds error: %s", err.Error())
-		return nil, err
-	}
-	return rows, nil
+	return res, nil
 }
 
 var reHyphenWS = jsRe(`[-_\s]`)
@@ -772,7 +740,10 @@ func lineDelayStatsHourlyLogsQuery(codes []string, cutoff float64) (string, []an
 	return sql, args
 }
 
-func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
+func (h *HistoryDB) getLineDelayStatsCtx(ctx context.Context, lineCode, hoursBack, lineID any) (*Obj, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if isUndef(hoursBack) {
 		hoursBack = 24.0
 	}
@@ -780,14 +751,14 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
 		lineID = nil
 	}
 	if !h.ensureOpen() {
-		return noLineStatsDB()
+		return noLineStatsDB(), nil
 	}
 	res, err := func() (*Obj, error) {
 		now := float64(nowMs())
 		cutoff := now - jsNumber(hoursBack)*3600*1000
 		until := now
 		cand := buildLineStatsCandidates(lineCode, lineID)
-		r, err := h.acquireReader()
+		r, err := h.acquireReaderCtx(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -937,8 +908,11 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
 		return noLineStatsDB(), nil
 	}()
 	if err != nil {
+		if isCtxErr(err) {
+			return nil, err
+		}
 		log.Printf("[HistoryDB] getLineDelayStats error: %s", err.Error())
-		return noLineStatsDB()
+		return noLineStatsDB(), nil
 	}
-	return res
+	return res, nil
 }

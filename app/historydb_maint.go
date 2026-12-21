@@ -4,6 +4,7 @@ package main
 // WAL checkpoints and close.
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -29,17 +30,32 @@ func numOrZeroOr(v any) any {
 	return 0.0
 }
 
+func (h *HistoryDB) rollbackWriterCleanup() {
+	if h.conn == nil {
+		return
+	}
+	rbCtx, cancel := context.WithTimeout(context.Background(), dbReaderCleanupTimeout)
+	defer cancel()
+	_ = execOn(rbCtx, h.conn, "ROLLBACK")
+}
+
 func (h *HistoryDB) rollup(progressTable, maxSQL, batchSQL string, visits bool) (*Obj, error) {
-	h.writeMu.Lock()
+	mctx := h.maintContext()
+	if err := mctx.Err(); err != nil {
+		return nil, err
+	}
+	if !tryLockMutexCtx(mctx, &h.writeMu) {
+		return nil, mctx.Err()
+	}
 	defer h.writeMu.Unlock()
 	if h.conn == nil {
 		return nil, errors.New("database unavailable")
 	}
-	if err := h.exec("BEGIN IMMEDIATE"); err != nil {
+	if err := h.execCtx(mctx, "BEGIN IMMEDIATE"); err != nil {
 		return nil, err
 	}
 	res, err := func() (*Obj, error) {
-		progress, err := h.getWriter("SELECT last_id FROM " + progressTable + " WHERE singleton = 1")
+		progress, err := h.getWriterCtx(mctx, "SELECT last_id FROM "+progressTable+" WHERE singleton = 1")
 		if err != nil {
 			return nil, err
 		}
@@ -47,12 +63,12 @@ func (h *HistoryDB) rollup(progressTable, maxSQL, batchSQL string, visits bool) 
 		if progress != nil && truthy(progress.Get("last_id")) {
 			lastID = jsNumber(progress.Get("last_id"))
 		}
-		mx, err := h.getWriter(maxSQL)
+		mx, err := h.getWriterCtx(mctx, maxSQL)
 		if err != nil {
 			return nil, err
 		}
 		maxID := math.Max(lastID, jsNumber(mx.Get("id")))
-		batches, err := h.allWriter(batchSQL, lastID, maxID)
+		batches, err := h.allWriterCtx(mctx, batchSQL, lastID, maxID)
 		if err != nil {
 			return nil, err
 		}
@@ -62,7 +78,10 @@ func (h *HistoryDB) rollup(progressTable, maxSQL, batchSQL string, visits bool) 
 		}
 		upserted := 0
 		for _, b := range batches {
-			previous, err := h.getWriter("SELECT * FROM "+table+" WHERE agency_id = ? AND line_code = ? AND date_hour = ?", b.Get("agency_id"), b.Get("line_code"), b.Get("date_hour"))
+			if err := mctx.Err(); err != nil {
+				return nil, err
+			}
+			previous, err := h.getWriterCtx(mctx, "SELECT * FROM "+table+" WHERE agency_id = ? AND line_code = ? AND date_hour = ?", b.Get("agency_id"), b.Get("line_code"), b.Get("date_hour"))
 			if err != nil {
 				return nil, err
 			}
@@ -110,7 +129,7 @@ func (h *HistoryDB) rollup(progressTable, maxSQL, batchSQL string, visits bool) 
 				} else {
 					early = jsPlus(numOrZeroOr(bget("early_count")), b.Get("early"))
 				}
-				if _, err := h.run(`
+				if _, err := h.runCtx(mctx, `
         INSERT INTO hourly_line_stats
           (agency_id, line_code, agency, date_hour, sample_count, delay_sum, avg_delay_mins, max_delay_mins, on_time_count, early_count, late_count, timestamp)
         VALUES (?, ?, ?, ?, ?, ?, ROUND(? * 1.0 / ?, 2), ?, ?, ?, ?, ?)
@@ -130,7 +149,7 @@ func (h *HistoryDB) rollup(progressTable, maxSQL, batchSQL string, visits bool) 
 			} else {
 				vis := jsPlus(numOrZeroOr(bget("visit_count")), b.Get("visits"))
 				samples := jsPlus(numOrZeroOr(bget("sample_count")), or(b.Get("samples"), b.Get("visits")))
-				if _, err := h.run(`
+				if _, err := h.runCtx(mctx, `
         INSERT INTO hourly_line_visit_stats
           (agency_id, line_code, agency, date_hour, visit_count, sample_count, delay_sum, avg_delay_mins, max_delay_mins, on_time_count, early_count, late_count, timestamp)
         VALUES (?, ?, 'Mataró Bus (Avanza)', ?, ?, ?, ?, ROUND(? * 1.0 / ?, 2), ?, ?, ?, ?, ?)
@@ -150,19 +169,19 @@ func (h *HistoryDB) rollup(progressTable, maxSQL, batchSQL string, visits bool) 
 				upserted++
 			}
 		}
-		if _, err := h.run(`
+		if _, err := h.runCtx(mctx, `
         INSERT INTO `+progressTable+` (singleton, last_id) VALUES (1, ?)
         ON CONFLICT(singleton) DO UPDATE SET last_id = excluded.last_id
       `, maxID); err != nil {
 			return nil, err
 		}
-		if err := h.exec("COMMIT"); err != nil {
+		if err := h.execCtx(mctx, "COMMIT"); err != nil {
 			return nil, err
 		}
 		return O("bucketsUpdated", float64(upserted), "lastId", maxID), nil
 	}()
 	if err != nil {
-		_ = h.exec("ROLLBACK")
+		h.rollbackWriterCleanup()
 		return nil, err
 	}
 	return res, nil
@@ -222,28 +241,34 @@ func (h *HistoryDB) pruneTableBatched(table, tsCol string, cutoff any, batchSize
 	if batchSize <= 0 {
 		batchSize = pruneBatchSize
 	}
+	mctx := h.maintContext()
 	q := fmt.Sprintf("DELETE FROM %s WHERE rowid IN (SELECT rowid FROM %s WHERE %s < ? LIMIT %d)", table, table, tsCol, batchSize)
 	var total float64
 	for {
 		if h.isClosed() {
 			return total, errors.New("database unavailable")
 		}
+		if err := mctx.Err(); err != nil {
+			return total, err
+		}
 		deleted, err := func() (float64, error) {
-			h.writeMu.Lock()
+			if !tryLockMutexCtx(mctx, &h.writeMu) {
+				return 0, mctx.Err()
+			}
 			defer h.writeMu.Unlock()
 			if h.conn == nil {
 				return 0, errors.New("database unavailable")
 			}
-			if err := h.exec("BEGIN IMMEDIATE"); err != nil {
+			if err := h.execCtx(mctx, "BEGIN IMMEDIATE"); err != nil {
 				return 0, err
 			}
-			res, txErr := h.run(q, cutoff)
+			res, txErr := h.runCtx(mctx, q, cutoff)
 			if txErr != nil {
-				_ = h.exec("ROLLBACK")
+				h.rollbackWriterCleanup()
 				return 0, txErr
 			}
-			if err := h.exec("COMMIT"); err != nil {
-				_ = h.exec("ROLLBACK")
+			if err := h.execCtx(mctx, "COMMIT"); err != nil {
+				h.rollbackWriterCleanup()
 				return 0, err
 			}
 			return res.changes, nil
@@ -255,7 +280,13 @@ func (h *HistoryDB) pruneTableBatched(table, tsCol string, cutoff any, batchSize
 		if deleted < float64(batchSize) {
 			return total, nil
 		}
-		time.Sleep(pruneBatchYield)
+		t := time.NewTimer(pruneBatchYield)
+		select {
+		case <-mctx.Done():
+			t.Stop()
+			return total, mctx.Err()
+		case <-t.C:
+		}
 	}
 }
 
@@ -305,21 +336,27 @@ func (h *HistoryDB) pruneOldRecords() {
 		// Bounded vacuum loop: a single pass reclaims at most ~2000 pages,
 		// which stalls behind large prune backlogs. Cap iterations so the
 		// maintenance pass cannot hang indefinitely.
+		mctx := h.maintContext()
 		for i := 0; i < 10; i++ {
+			if err := mctx.Err(); err != nil {
+				return err
+			}
 			done, err := func() (bool, error) {
-				h.writeMu.Lock()
+				if !tryLockMutexCtx(mctx, &h.writeMu) {
+					return true, mctx.Err()
+				}
 				defer h.writeMu.Unlock()
 				if h.conn == nil {
 					return true, errors.New("database unavailable")
 				}
-				before, err := h.getWriter("PRAGMA freelist_count")
+				before, err := h.getWriterCtx(mctx, "PRAGMA freelist_count")
 				if err != nil {
 					return true, err
 				}
 				if !truthy(before.Get("freelist_count")) || jsNumber(before.Get("freelist_count")) <= 0 {
 					return true, nil
 				}
-				if _, err := h.run("PRAGMA incremental_vacuum(2000)"); err != nil {
+				if _, err := h.runCtx(mctx, "PRAGMA incremental_vacuum(2000)"); err != nil {
 					return true, err
 				}
 				return false, nil
@@ -332,13 +369,21 @@ func (h *HistoryDB) pruneOldRecords() {
 			}
 		}
 		if err := func() error {
-			h.writeMu.Lock()
+			if err := mctx.Err(); err != nil {
+				return err
+			}
+			if !tryLockMutexCtx(mctx, &h.writeMu) {
+				return mctx.Err()
+			}
 			defer h.writeMu.Unlock()
 			if h.conn == nil {
 				return errors.New("database unavailable")
 			}
-			return h.exec("PRAGMA optimize; PRAGMA shrink_memory;")
+			return h.execCtx(mctx, "PRAGMA optimize; PRAGMA shrink_memory;")
 		}(); err != nil {
+			return err
+		}
+		if err := mctx.Err(); err != nil {
 			return err
 		}
 		h.checkpointPassive()
@@ -353,7 +398,13 @@ func (h *HistoryDB) pruneOldRecords() {
 }
 
 func (h *HistoryDB) checkpointPassive() bool {
-	h.writeMu.Lock()
+	mctx := h.maintContext()
+	if mctx.Err() != nil {
+		return false
+	}
+	if !tryLockMutexCtx(mctx, &h.writeMu) {
+		return false
+	}
 	defer h.writeMu.Unlock()
 	return h.checkpointPassiveLocked()
 }
@@ -362,7 +413,7 @@ func (h *HistoryDB) checkpointPassiveLocked() bool {
 	if h.conn == nil {
 		return false
 	}
-	if err := h.exec("PRAGMA wal_checkpoint(PASSIVE); PRAGMA shrink_memory;"); err != nil {
+	if err := h.execCtx(h.maintContext(), "PRAGMA wal_checkpoint(PASSIVE); PRAGMA shrink_memory;"); err != nil {
 		log.Printf("[HistoryDB] checkpointPassive error: %s", err.Error())
 		return false
 	}
@@ -371,10 +422,18 @@ func (h *HistoryDB) checkpointPassiveLocked() bool {
 }
 
 func (h *HistoryDB) checkpointTruncateLocked() bool {
+	return h.checkpointTruncateLockedCtx(context.Background())
+}
+
+func (h *HistoryDB) checkpointTruncateLockedCtx(ctx context.Context) bool {
 	if h.conn == nil {
 		return false
 	}
-	if err := h.exec("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA shrink_memory;"); err != nil {
+	if ctx != nil && ctx.Err() != nil {
+		log.Printf("[HistoryDB] checkpointTruncate skipped: %s", ctx.Err().Error())
+		return false
+	}
+	if err := h.execCtx(ctx, "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA shrink_memory;"); err != nil {
 		log.Printf("[HistoryDB] checkpointTruncate error: %s", err.Error())
 		return false
 	}
@@ -383,6 +442,10 @@ func (h *HistoryDB) checkpointTruncateLocked() bool {
 }
 
 func (h *HistoryDB) closeDBLocked() {
+	h.closeDBLockedCtx(context.Background())
+}
+
+func (h *HistoryDB) closeDBLockedCtx(ctx context.Context) bool {
 	h.csvSnapMu.Lock()
 	for _, snap := range h.csvSnaps {
 		if snap != nil && snap.evictTimer != nil {
@@ -408,10 +471,11 @@ func (h *HistoryDB) closeDBLocked() {
 		}
 	}
 	if !hasConn && !hasDB {
-		return
+		return true
 	}
+	checkpointOK := true
 	if hasConn && hasDB {
-		h.checkpointTruncateLocked()
+		checkpointOK = h.checkpointTruncateLockedCtx(ctx)
 	}
 
 	h.handleMu.Lock()
@@ -429,4 +493,5 @@ func (h *HistoryDB) closeDBLocked() {
 			log.Printf("[HistoryDB] close error: %s", err.Error())
 		}
 	}
+	return checkpointOK
 }

@@ -474,6 +474,9 @@ func (k *Worker) dispatch() {
 		switch m.typ {
 		case "SHUTDOWN":
 			k.shuttingDown.Store(true)
+			if k.db != nil {
+				k.db.cancelReadsAndMaintenance()
+			}
 			close(dbQueueStop)
 			dbQueue.close()
 			go k.runMessage(m)
@@ -573,6 +576,9 @@ func (k *Worker) handleMasterMessage(m workerMsg, replied *bool) {
 		log.Printf("[Worker] Graceful shutdown requested by master...")
 		k.shuttingDown.Store(true)
 		k.inbox.close()
+		if k.db != nil {
+			k.db.cancelReadsAndMaintenance()
+		}
 		clampStage := func(capDur time.Duration) time.Duration {
 			if m.deadline.IsZero() {
 				return capDur
@@ -662,25 +668,8 @@ func (k *Worker) handleMasterMessage(m workerMsg, replied *bool) {
 				log.Printf("[Worker] Shutdown handler drain timed out after %s; continuing", handlerBudget)
 			}
 		})
-		// Reserved persistence flush window: flush stores and visits, then close timetables and SQLite (WAL checkpoint).
-		stopLiveD, stopBusG := k.claimStores()
-		if stopLiveD != nil {
-			stopLiveD()
-		}
-		if stopBusG != nil {
-			stopBusG()
-		}
-		if k.daemon != nil {
-			k.daemon.flushAllVisits()
-			k.daemon.writeRailVisits()
-			log.Printf("[IngestionDaemon] Ingestion Daemon Stopped.")
-		}
-		if k.railTT != nil {
-			k.railTT.close()
-		}
-		if k.db != nil {
-			k.db.close()
-		}
+		// Reserved persistence flush window: flush stores and visits, then close timetables and SQLite (WAL checkpoint) within m.deadline.
+		k.shutdownPersistence(m.deadline)
 		k.exit()
 	default:
 		log.Printf("[Worker] Unhandled master message type: %s", m.typ)
@@ -788,14 +777,14 @@ func (k *Worker) executeDbOperation(ctx context.Context, op string, rawArgs any)
 	case "getVehicleTrail":
 		vid := args.Get("vehicleId")
 		mins := jsNumber(coalesce(args.Get("minutesBack"), 60.0))
-		k.w.await(func() { res = db.getVehicleTrail(vid, mins) })
-		return res, nil
+		k.w.await(func() { res, err = db.getVehicleTrailCtx(ctx, vid, mins) })
+		return res, err
 	case "getLineDelayStats":
 		lc := args.Get("lineCode")
 		hrs := coalesce(args.Get("hours"), 24.0)
 		lid := args.Get("lineId")
-		k.w.await(func() { res = db.getLineDelayStats(lc, hrs, lid) })
-		return res, nil
+		k.w.await(func() { res, err = db.getLineDelayStatsCtx(ctx, lc, hrs, lid) })
+		return res, err
 	case "getMataroAvisos":
 		avisos := k.w.tracker.fetchAvisos()
 		return O("avisos", avisos, "timestamp", k.w.tracker.avisosCacheTime), nil
@@ -822,31 +811,31 @@ func (k *Worker) executeDbOperation(ctx context.Context, op string, rawArgs any)
 	case "getJournalismReport":
 		hrs := args.Get("hours")
 		cat := k.catalogArg(args)
-		k.w.await(func() { res = db.getJournalismReport(hrs, cat) })
-		return res, nil
+		k.w.await(func() { res, err = db.getJournalismReportCtx(ctx, hrs, cat) })
+		return res, err
 	case "getMonthlyReport":
 		month := args.Get("month")
 		cat := k.catalogArg(args)
-		k.w.await(func() { res = db.getMonthlyReport(month, cat) })
-		return res, nil
+		k.w.await(func() { res, err = db.getMonthlyReportCtx(ctx, month, cat) })
+		return res, err
 	case "exportDelayLogsCsv":
 		hrs, page, pageSize, raw := args.Get("hours"), args.Get("page"), args.Get("pageSize"), args.Get("raw")
-		k.w.await(func() { res = db.exportDelayLogsCsv(hrs, page, pageSize, raw) })
-		return res, nil
+		k.w.await(func() { res, err = db.exportDelayLogsCsvCtx(ctx, hrs, page, pageSize, raw) })
+		return res, err
 	case "exportStopVisitsCsv":
 		hrs, page, pageSize, raw := args.Get("hours"), args.Get("page"), args.Get("pageSize"), args.Get("raw")
-		k.w.await(func() { res = db.exportStopVisitsCsv(hrs, page, pageSize, raw) })
-		return res, nil
+		k.w.await(func() { res, err = db.exportStopVisitsCsvCtx(ctx, hrs, page, pageSize, raw) })
+		return res, err
 	case "getDelayIncidents":
-		k.w.await(func() { res = db.getDelayIncidents(args) })
-		return res, nil
+		k.w.await(func() { res, err = db.getDelayIncidentsCtx(ctx, args) })
+		return res, err
 	case "inspectDelayIncident":
-		k.w.await(func() { res = db.inspectDelayIncident(args) })
-		return res, nil
+		k.w.await(func() { res, err = db.inspectDelayIncidentCtx(ctx, args) })
+		return res, err
 	case "getRailLineStats":
 		agencyID, line, hrs := jsString(args.Get("agencyId")), jsString(args.Get("line")), jsNumber(args.Get("hours"))
 		var st *Obj
-		k.w.await(func() { st, err = db.getRailLineStats(agencyID, line, hrs) })
+		k.w.await(func() { st, err = db.getRailLineStatsCtx(ctx, agencyID, line, hrs) })
 		if st == nil {
 			return nil, err // an untyped nil: the answer is null
 		}
@@ -854,16 +843,16 @@ func (k *Worker) executeDbOperation(ctx context.Context, op string, rawArgs any)
 	case "getNetworkReport":
 		hrs := jsNumber(args.Get("hours"))
 		k.w.await(func() {
-			res, err = db.getNetworkReport(hrs, gtfsRtFeedStats(), k.railScheduledHours(ctx, hrs))
+			res, err = db.getNetworkReportCtx(ctx, hrs, gtfsRtFeedStats(), k.railScheduledHours(ctx, hrs))
 		})
 		return res, err
 	case "getRailHistory":
 		agencyID, line, days := jsString(args.Get("agencyId")), jsString(args.Get("line")), jsNumber(args.Get("days"))
-		k.w.await(func() { res, err = db.getRailHistory(agencyID, line, days) })
+		k.w.await(func() { res, err = db.getRailHistoryCtx(ctx, agencyID, line, days) })
 		return res, err
 	case "getOperatorLineReport":
 		agencyID, line, hrs := jsString(args.Get("agencyId")), jsString(args.Get("line")), jsNumber(args.Get("hours"))
-		k.w.await(func() { res, err = db.getOperatorLineReport(agencyID, line, hrs) })
+		k.w.await(func() { res, err = db.getOperatorLineReportCtx(ctx, agencyID, line, hrs) })
 		return res, err
 	case "planRail":
 		return k.railPlanOp(ctx, args)
@@ -873,42 +862,20 @@ func (k *Worker) executeDbOperation(ctx context.Context, op string, rawArgs any)
 	case "getOperatorReport":
 		hrs := jsNumber(args.Get("hours"))
 		td := jsNumber(args.Get("trendDays"))
-		k.w.await(func() {
-			var rep *Obj
-			rep, err = db.getOperatorReport(hrs, gtfsRtFeedStats())
-			if err != nil || rep == nil {
-				res = rep
-				return
-			}
-			if td > 0 {
-				for _, raw := range rep.Arr("operators") {
-					op, ok := raw.(*Obj)
-					if !ok || op == nil || op.Str("tier") == "timetable" || op.Get("hasHistory") == false {
-						continue
-					}
-					id := op.Str("id")
-					if hist, herr := db.getRailHistory(id, "", td); herr == nil && hist != nil {
-						hist.Set("name", op.Get("name"))
-						hist.Set("shortName", op.Get("shortName"))
-						op.Set("trend", hist)
-					}
-				}
-			}
-			res = rep
-		})
+		k.w.await(func() { res, err = k.operatorReportOp(ctx, hrs, td) })
 		return res, err
 	case "getGpsGapHotspots":
 		opts := gapOpts{days: args.Get("days"), lineCode: args.Get("lineCode"),
 			vehicleID: args.Get("vehicleId"), hide: args.Get("hide"), now: float64(nowMs()), agency: jsString(or(args.Get("agency"), ""))}
-		k.w.await(func() { res = db.getGpsGapHotspots(opts) })
-		return res, nil
+		k.w.await(func() { res, err = db.getGpsGapHotspotsCtx(ctx, opts) })
+		return res, err
 	case "getGpsGapPasses":
 		ids, days := args.Get("ids"), args.Get("days")
 		now := float64(nowMs())
-		k.w.await(func() { res = db.getGpsGapPasses(ids, days, now) })
-		return res, nil
+		k.w.await(func() { res, err = db.getGpsGapPassesCtx(ctx, ids, days, now) })
+		return res, err
 	case "getGpsGapPaths":
-		return k.gpsGapPaths(args.Get("ids"))
+		return k.gpsGapPaths(ctx, args.Get("ids"))
 	case "getGtfsFeedHealth":
 		ttPool := k.railTT
 		if ttPool == nil {
@@ -976,11 +943,14 @@ func gapNorm(c any) LatLon {
 	return LatLon{jsNumber(lat), jsNumber(lon)}
 }
 
-func (k *Worker) gpsGapPaths(ids any) ([]any, error) {
+func (k *Worker) gpsGapPaths(ctx context.Context, ids any) ([]any, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	var gaps []*Obj
 	var err error
 	k.w.await(func() {
-		gaps, err = k.db.getGpsGapsByIds(ids)
+		gaps, err = k.db.getGpsGapsByIdsCtx(ctx, ids)
 	})
 	if err != nil {
 		return nil, err

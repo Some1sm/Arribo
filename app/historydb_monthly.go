@@ -3,6 +3,7 @@ package main
 // Port of src/historyDb.js: getMonthlyReport and the CSV exports.
 
 import (
+	"context"
 	"database/sql"
 	"log"
 	"math"
@@ -30,16 +31,29 @@ func monthlyShell(mr monthRange, errMsg *string) *Obj {
 }
 
 func (h *HistoryDB) getMonthlyReport(monthStr any, allLinesCatalog any) *Obj {
-	if !h.ensureOpen() {
-		return monthlyShell(getMadridMonthRange(monthStr), nil)
+	res, _ := h.getMonthlyReportCtx(context.Background(), monthStr, allLinesCatalog)
+	return res
+}
+
+func (h *HistoryDB) getMonthlyReportCtx(ctx context.Context, monthStr any, allLinesCatalog any) (*Obj, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
-	res, err := h.monthlyReport(monthStr)
+	if !h.ensureOpen() {
+		return monthlyShell(getMadridMonthRange(monthStr), nil), nil
+	}
+	res, err := h.monthlyReportCtx(ctx, monthStr)
 	if err != nil {
+		if isCtxErr(err) {
+			return nil, err
+		}
 		log.Printf("[HistoryDB] getMonthlyReport error: %s", err.Error())
 		msg := "Monthly report query failed"
-		return monthlyShell(getMadridMonthRange(monthStr), &msg)
+		return monthlyShell(getMadridMonthRange(monthStr), &msg), nil
 	}
-	return res
+	return res, nil
 }
 
 func pct1(n any, total float64) float64 { return jsRound(jsNumber(n)*1000/total) / 10 }
@@ -200,10 +214,10 @@ func (r *dbReader) scanMonthlyReport(tbl, tsCol, where string, startTs, endTs, e
 	return sc, nil
 }
 
-func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
+func (h *HistoryDB) monthlyReportCtx(ctx context.Context, monthStr any) (*Obj, error) {
 	mr := getMadridMonthRange(monthStr)
 	startTs, endTs := mr.StartTs, mr.EndTs
-	rdr, err := h.acquireReader()
+	rdr, err := h.acquireReaderCtx(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -469,14 +483,19 @@ type csvExportSpec struct {
 	formatRow  func(b *strings.Builder, vals []any)
 }
 
-func (h *HistoryDB) exportCsvTable(spec csvExportSpec, hoursBack, page, pageSize any, raw ...any) *Obj {
+func (h *HistoryDB) exportCsvTableCtx(ctx context.Context, spec csvExportSpec, hoursBack, page, pageSize any, raw ...any) (*Obj, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if isUndef(hoursBack) {
 		hoursBack = 48.0
 	}
 	rawMode := len(raw) > 0 && truthy(raw[0])
 	pageNum, limit, offset := csvPaging(page, pageSize)
 	if !h.ensureOpen() {
-		return O("csv", spec.header, "total", 0.0, "page", pageNum, "totalPages", 1.0, "error", "History database unavailable")
+		return O("csv", spec.header, "total", 0.0, "page", pageNum, "totalPages", 1.0, "error", "History database unavailable"), nil
 	}
 	res, err := func() (*Obj, error) {
 		var rdr *dbReader
@@ -486,14 +505,14 @@ func (h *HistoryDB) exportCsvTable(spec csvExportSpec, hoursBack, page, pageSize
 		whereBounds := spec.tsCol + " >= ?"
 		queryArgsPrefix := []any{}
 		if !rawMode {
-			snap, tbl, snapRdr, alreadyApplied, err := h.getCsvFilterSnapshot(jsNumber(hoursBack), spec.snapTable)
+			snap, tbl, snapRdr, alreadyApplied, err := h.getCsvFilterSnapshotCtx(ctx, jsNumber(hoursBack), spec.snapTable)
 			if err != nil {
 				return nil, err
 			}
 			if snapRdr != nil {
 				rdr = snapRdr
 			} else {
-				rdr, err = h.acquireReader()
+				rdr, err = h.acquireReaderCtx(ctx)
 				if err != nil {
 					return nil, err
 				}
@@ -509,7 +528,7 @@ func (h *HistoryDB) exportCsvTable(spec csvExportSpec, hoursBack, page, pageSize
 			whereBounds = spec.tsCol + " >= ? AND " + spec.tsCol + " <= ?"
 			queryArgsPrefix = []any{cutoff, until}
 		} else {
-			rdr, err = h.acquireReader()
+			rdr, err = h.acquireReaderCtx(ctx)
 			if err != nil {
 				return nil, err
 			}
@@ -550,14 +569,22 @@ func (h *HistoryDB) exportCsvTable(spec csvExportSpec, hoursBack, page, pageSize
 		return O("csv", b.String(), "total", total, "page", pageNum, "totalPages", totalPages), nil
 	}()
 	if err != nil {
+		if isCtxErr(err) {
+			return nil, err
+		}
 		log.Printf("[HistoryDB] %s error: %s", spec.methodName, err.Error())
-		return O("csv", "", "total", 0.0, "page", pageNum, "totalPages", 1.0, "error", "CSV export query failed")
+		return O("csv", "", "total", 0.0, "page", pageNum, "totalPages", 1.0, "error", "CSV export query failed"), nil
 	}
-	return res
+	return res, nil
 }
 
 func (h *HistoryDB) exportDelayLogsCsv(hoursBack, page, pageSize any, raw ...any) *Obj {
-	return h.exportCsvTable(csvExportSpec{
+	res, _ := h.exportDelayLogsCsvCtx(context.Background(), hoursBack, page, pageSize, raw...)
+	return res
+}
+
+func (h *HistoryDB) exportDelayLogsCsvCtx(ctx context.Context, hoursBack, page, pageSize any, raw ...any) (*Obj, error) {
+	return h.exportCsvTableCtx(ctx, csvExportSpec{
 		methodName: "exportDelayLogsCsv",
 		header:     delayLogsCsvHeader,
 		snapTable:  "logs",
@@ -585,7 +612,12 @@ func (h *HistoryDB) exportDelayLogsCsv(hoursBack, page, pageSize any, raw ...any
 }
 
 func (h *HistoryDB) exportStopVisitsCsv(hoursBack, page, pageSize any, raw ...any) *Obj {
-	return h.exportCsvTable(csvExportSpec{
+	res, _ := h.exportStopVisitsCsvCtx(context.Background(), hoursBack, page, pageSize, raw...)
+	return res
+}
+
+func (h *HistoryDB) exportStopVisitsCsvCtx(ctx context.Context, hoursBack, page, pageSize any, raw ...any) (*Obj, error) {
+	return h.exportCsvTableCtx(ctx, csvExportSpec{
 		methodName: "exportStopVisitsCsv",
 		header:     stopVisitsCsvHeader,
 		snapTable:  "visits",

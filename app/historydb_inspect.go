@@ -3,6 +3,7 @@ package main
 // Port of src/historyDb.js: inspectDelayIncident.
 
 import (
+	"context"
 	"log"
 	"math"
 	"strings"
@@ -46,18 +47,31 @@ func jsGreater(a, b any) bool {
 }
 
 func (h *HistoryDB) inspectDelayIncident(opts *Obj) *Obj {
-	if !h.ensureOpen() {
-		return O("found", false, "error", "database unavailable", "episode", nil, "dataQuality", O())
-	}
-	res, err := h.inspectIncident(opts)
-	if err != nil {
-		log.Printf("[HistoryDB] inspectDelayIncident error: %s", err.Error())
-		return O("found", false, "error", "incident inspection failed", "episode", nil, "dataQuality", O())
-	}
+	res, _ := h.inspectDelayIncidentCtx(context.Background(), opts)
 	return res
 }
 
-func (h *HistoryDB) inspectIncident(opts *Obj) (*Obj, error) {
+func (h *HistoryDB) inspectDelayIncidentCtx(ctx context.Context, opts *Obj) (*Obj, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	if !h.ensureOpen() {
+		return O("found", false, "error", "database unavailable", "episode", nil, "dataQuality", O()), nil
+	}
+	res, err := h.inspectIncidentCtx(ctx, opts)
+	if err != nil {
+		if isCtxErr(err) {
+			return nil, err
+		}
+		log.Printf("[HistoryDB] inspectDelayIncident error: %s", err.Error())
+		return O("found", false, "error", "incident inspection failed", "episode", nil, "dataQuality", O()), nil
+	}
+	return res, nil
+}
+
+func (h *HistoryDB) inspectIncidentCtx(ctx context.Context, opts *Obj) (*Obj, error) {
 	lineCode := optOr(opts, "lineCode", "all")
 	stopName := optOr(opts, "stopName", "")
 	vehicleID := optOr(opts, "vehicleId", "")
@@ -98,7 +112,7 @@ func (h *HistoryDB) inspectIncident(opts *Obj) (*Obj, error) {
 		sqlWhere += " AND vehicle_id = ?"
 		params = append(params, wantedVehicle)
 	}
-	rows, err := h.all(`
+	rows, err := h.allCtx(ctx, `
         SELECT id, vehicle_id as vehicleId, line_id as lineId, line_code as lineCode,
           agency, stop_id as stopId, stop_name as stopName, delay_mins as delayMins,
           direction, times_source as timesSource,
@@ -210,7 +224,10 @@ func (h *HistoryDB) inspectIncident(opts *Obj) (*Obj, error) {
 	episodeTimesProvenance := summariseTimesProvenance(prov)
 	var snapshotRows []*Obj
 	if len(vehicleIDs) > 0 {
-		snapshotRows = h.snapshotTrail(vehicleIDs[0], first.Num("timestamp")-snapshotContextMs, last.Num("timestamp")+snapshotContextMs)
+		snapshotRows = h.snapshotTrailCtx(ctx, vehicleIDs[0], first.Num("timestamp")-snapshotContextMs, last.Num("timestamp")+snapshotContextMs)
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 	}
 	hasVehicleID := len(vehicleIDs) > 0
 	vehicleIDColumnAddedMs, _ := parseDateJS("2026-09-19T00:00:00Z")
@@ -232,7 +249,7 @@ func (h *HistoryDB) inspectIncident(opts *Obj) (*Obj, error) {
 	var run any = nil
 	if len(vehicleIDs) == 1 {
 		vid := vehicleIDs[0]
-		vehicleRows, err := h.all(`
+		vehicleRows, err := h.allCtx(ctx, `
           SELECT vehicle_id AS vehicleId, line_code AS lineCode, direction, delay_mins AS delayMins, timestamp, stop_name AS stopName,
             madrid_datetime(timestamp) AS formattedDate, is_realtime AS isRealTime,
             scheduled_time AS scheduledTime, actual_time AS actualTime, times_source AS timesSource
@@ -299,7 +316,10 @@ func (h *HistoryDB) inspectIncident(opts *Obj) (*Obj, error) {
 			} else {
 				fromTs = firstStop.firstTs - 10*60*1000
 			}
-			jm.Set("evidence", h.signalEvidence(vid, fromTs, firstStop.firstTs))
+			jm.Set("evidence", h.signalEvidenceCtx(ctx, vid, fromTs, firstStop.firstTs))
+			if ctx != nil && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 		}
 		run = ir.toObj()
 	}
