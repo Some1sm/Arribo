@@ -3,13 +3,15 @@
   'use strict';
   Object.assign(TransitApp.prototype, {
   setupMapResizeControls() {
-    const expandWidthBtn = document.getElementById('btn-map-expand-width');
-    const expandLabel = document.getElementById('map-expand-label') || expandWidthBtn?.querySelector('span');
-    const mapContainer = document.getElementById('map-container');
+    const $ = (id) => document.getElementById(id);
+    const inv = () => this.mapController?.invalidateSize();
+    const expandWidthBtn = $('btn-map-expand-width');
+    const expandLabel = $('map-expand-label') || expandWidthBtn?.querySelector('span');
+    const mapContainer = $('map-container');
     const explorerGrid = document.querySelector('.explorer-grid');
-    const resizeBar = document.getElementById('map-resize-bar');
-    const decreaseHeightBtn = document.getElementById('btn-map-height-decrease');
-    const increaseHeightBtn = document.getElementById('btn-map-height-increase');
+    const resizeBar = $('map-resize-bar');
+    const decreaseHeightBtn = $('btn-map-height-decrease');
+    const increaseHeightBtn = $('btn-map-height-increase');
 
     const MIN_HEIGHT = 260;
     const MAX_HEIGHT = 900;
@@ -39,12 +41,8 @@
         resizeBar.setAttribute('aria-valuenow', String(clamped));
         resizeBar.setAttribute('aria-valuetext', `${clamped} px`);
       }
-      if (decreaseHeightBtn) {
-        decreaseHeightBtn.disabled = clamped <= MIN_HEIGHT;
-      }
-      if (increaseHeightBtn) {
-        increaseHeightBtn.disabled = clamped >= MAX_HEIGHT;
-      }
+      if (decreaseHeightBtn) decreaseHeightBtn.disabled = clamped <= MIN_HEIGHT;
+      if (increaseHeightBtn) increaseHeightBtn.disabled = clamped >= MAX_HEIGHT;
       return clamped;
     };
 
@@ -56,18 +54,18 @@
         mapContainer.style.maxHeight = 'none';
       }
       syncResizeState(clamped);
-      this.mapController?.invalidateSize();
+      inv();
       return clamped;
     };
 
     const animateResize = (durationMs = 400) => {
       const startTime = performance.now();
       const tick = (now) => {
-        this.mapController?.invalidateSize();
+        inv();
         if (now - startTime < durationMs) {
           requestAnimationFrame(tick);
         } else {
-          this.mapController?.invalidateSize();
+          inv();
         }
       };
       requestAnimationFrame(tick);
@@ -109,22 +107,15 @@
           performToggle();
         });
         animateResize(480);
-        transition.finished.finally(() => {
-          this.mapController?.invalidateSize();
-        });
+        transition.finished.finally(inv);
       } else {
         performToggle();
         animateResize(480);
       }
     });
 
-    mapContainer?.addEventListener('transitionend', () => {
-      this.mapController?.invalidateSize();
-    });
-
-    explorerGrid?.addEventListener('transitionend', () => {
-      this.mapController?.invalidateSize();
-    });
+    mapContainer?.addEventListener('transitionend', inv);
+    explorerGrid?.addEventListener('transitionend', inv);
 
     if (resizeBar && mapContainer) {
       let isDragging = false;
@@ -136,6 +127,8 @@
 
       syncResizeState(getCurrentHeight());
 
+      const onW = (t, f, o) => window.addEventListener(t, f, o);
+      const offW = (t, f) => window.removeEventListener(t, f);
       const onStart = (e) => {
         if (e.type === 'mousedown') e.preventDefault();
         isDragging = true;
@@ -146,11 +139,11 @@
         mapContainer.classList.add('is-resizing');
         document.body.style.cursor = 'ns-resize';
         document.body.style.userSelect = 'none';
-        window.addEventListener('mousemove', onMove);
-        window.addEventListener('touchmove', onMove, { passive: false });
-        window.addEventListener('mouseup', onEnd);
-        window.addEventListener('touchend', onEnd);
-        window.addEventListener('touchcancel', onEnd);
+        onW('mousemove', onMove);
+        onW('touchmove', onMove, { passive: false });
+        onW('mouseup', onEnd);
+        onW('touchend', onEnd);
+        onW('touchcancel', onEnd);
       };
 
       const onMove = (e) => {
@@ -160,12 +153,8 @@
         if (typeof clientY !== 'number') return;
 
         const delta = clientY - startY;
-        if (Math.abs(delta) >= DRAG_THRESHOLD_PX) {
-          didDrag = true;
-        }
-        if (didDrag) {
-          applyMapHeight(startHeight + delta);
-        }
+        if (Math.abs(delta) >= DRAG_THRESHOLD_PX) didDrag = true;
+        if (didDrag) applyMapHeight(startHeight + delta);
       };
 
       const onEnd = () => {
@@ -174,22 +163,19 @@
           if (didDrag) {
             suppressClick = true;
             if (suppressClickTimer) clearTimeout(suppressClickTimer);
-            suppressClickTimer = setTimeout(() => {
-              suppressClick = false;
-              suppressClickTimer = null;
-            }, 0);
+            suppressClickTimer = setTimeout(() => { suppressClick = false; suppressClickTimer = null; }, 0);
           }
           didDrag = false;
           resizeBar.classList.remove('dragging');
           mapContainer.classList.remove('is-resizing');
           document.body.style.cursor = '';
           document.body.style.userSelect = '';
-          this.mapController?.invalidateSize();
-          window.removeEventListener('mousemove', onMove);
-          window.removeEventListener('touchmove', onMove);
-          window.removeEventListener('mouseup', onEnd);
-          window.removeEventListener('touchend', onEnd);
-          window.removeEventListener('touchcancel', onEnd);
+          inv();
+          offW('mousemove', onMove);
+          offW('touchmove', onMove);
+          offW('mouseup', onEnd);
+          offW('touchend', onEnd);
+          offW('touchcancel', onEnd);
         }
       };
 
@@ -199,10 +185,7 @@
       resizeBar.addEventListener('click', () => {
         if (suppressClick) {
           suppressClick = false;
-          if (suppressClickTimer) {
-            clearTimeout(suppressClickTimer);
-            suppressClickTimer = null;
-          }
+          if (suppressClickTimer) { clearTimeout(suppressClickTimer); suppressClickTimer = null; }
           return;
         }
         const current = getCurrentHeight();
@@ -212,34 +195,18 @@
 
       resizeBar.addEventListener('keydown', (e) => {
         const current = getCurrentHeight();
-        if (e.key === 'ArrowDown') {
-          e.preventDefault();
-          applyMapHeight(current + KEY_STEP);
-        } else if (e.key === 'ArrowUp') {
-          e.preventDefault();
-          applyMapHeight(current - KEY_STEP);
-        } else if (e.key === 'PageDown') {
-          e.preventDefault();
-          applyMapHeight(current + PAGE_STEP);
-        } else if (e.key === 'PageUp') {
-          e.preventDefault();
-          applyMapHeight(current - PAGE_STEP);
-        } else if (e.key === 'Home') {
-          e.preventDefault();
-          applyMapHeight(MIN_HEIGHT);
-        } else if (e.key === 'End') {
-          e.preventDefault();
-          applyMapHeight(MAX_HEIGHT);
-        }
+        const next = {
+          ArrowDown: current + KEY_STEP, ArrowUp: current - KEY_STEP,
+          PageDown: current + PAGE_STEP, PageUp: current - PAGE_STEP,
+          Home: MIN_HEIGHT, End: MAX_HEIGHT,
+        }[e.key];
+        if (next === undefined) return;
+        e.preventDefault();
+        applyMapHeight(next);
       });
 
-      decreaseHeightBtn?.addEventListener('click', () => {
-        applyMapHeight(getCurrentHeight() - BUTTON_STEP);
-      });
-
-      increaseHeightBtn?.addEventListener('click', () => {
-        applyMapHeight(getCurrentHeight() + BUTTON_STEP);
-      });
+      decreaseHeightBtn?.addEventListener('click', () => applyMapHeight(getCurrentHeight() - BUTTON_STEP));
+      increaseHeightBtn?.addEventListener('click', () => applyMapHeight(getCurrentHeight() + BUTTON_STEP));
     }
   },
 
@@ -482,6 +449,7 @@
       document.body?.classList?.toggle('network-map-fullscreen-open', frame.classList.contains('is-pseudo-fullscreen'));
       this.setLandingForegroundInert(isLandingBg() && Boolean(document.body?.classList?.contains('is-map-explore')), btn);
       syncWheelZoom();
+      this.syncMobileLandingZoomTop?.();
       if (typeof requestAnimationFrame === 'function') {
         requestAnimationFrame(() => this.networkMap?.map?.invalidateSize?.());
       }
@@ -558,113 +526,128 @@
     sync();
   },
 
+  syncMobileLandingZoomTop() {
+    const apply = () => {
+      this._zPending = false;
+      const el = document.getElementById('network-map-container'), ms = el?.style;
+      if (!ms?.setProperty) return;
+      const c = document.body?.classList, k = '--mobile-landing-zoom-top';
+      const d = typeof window?.matchMedia === 'function' && window.matchMedia('(min-width: 960px)')?.matches;
+      if (d || !c?.contains('is-landing-view') || c.contains('is-map-explore')) { ms.removeProperty?.(k); return; }
+      const hr = document.querySelector?.('.landing-network-map-section .landing-group-header')?.getBoundingClientRect?.();
+      const mr = el.getBoundingClientRect?.();
+      if (!hr || !mr || hr.height <= 0) { ms.removeProperty?.(k); return; }
+      ms.setProperty(k, `${Math.ceil(Math.max(0, hr.bottom - mr.top) + 10)}px`);
+    };
+    if (typeof requestAnimationFrame !== 'function') { apply(); return; }
+    if (this._zPending) return;
+    this._zPending = true;
+    requestAnimationFrame(apply);
+  },
+
   setupLandingMapCollapse() {
     if (this._landingMapCollapseBound) return;
     this._landingMapCollapseBound = true;
     this._scrollingToLandingTop = false;
-    this._lastLandingScrollY = typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0);
+    const getY = () => (typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0));
+    const syncZoom = () => this.syncMobileLandingZoomTop?.();
+    const onWin = (t, f) => window.addEventListener(t, f, { passive: true });
+    const C_LAND = 'is-landing-view', C_EXPL = 'is-map-explore', C_COLL = 'is-map-collapsed';
+    this._lastLandingScrollY = getY();
 
     const onScroll = () => {
-      const y = typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0);
+      const y = getY();
       const prevY = typeof this._lastLandingScrollY === 'number' ? this._lastLandingScrollY : y;
       this._lastLandingScrollY = y;
 
-      const body = document.body;
-      if (!body || !body.classList?.contains('is-landing-view')) {
-        this._scrollingToLandingTop = false;
-        return;
-      }
-
-      if (y <= 0) {
-        this._scrollingToLandingTop = false;
-      }
-
+      const cl = document.body?.classList;
+      if (!cl?.contains(C_LAND)) { this._scrollingToLandingTop = false; return; }
+      if (y <= 0) this._scrollingToLandingTop = false;
       const scrollingDown = y > prevY;
       if (this._scrollingToLandingTop) {
         if (!scrollingDown) return;
         this._scrollingToLandingTop = false;
       }
-
-      if (body.classList.contains('is-map-explore') || body.classList.contains('is-map-collapsed')) return;
-      if (scrollingDown && y > 40) {
-        body.classList.add('is-map-collapsed');
-      }
+      if (cl.contains(C_EXPL) || cl.contains(C_COLL)) return;
+      if (scrollingDown && y > 40) { cl.add(C_COLL); syncZoom(); }
     };
     const onScrollEnd = () => {
       this._scrollingToLandingTop = false;
-      this._lastLandingScrollY = typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0);
+      this._lastLandingScrollY = getY();
     };
     if (typeof window.addEventListener === 'function') {
-      window.addEventListener('scroll', onScroll, { passive: true });
-      window.addEventListener('scrollend', onScrollEnd, { passive: true });
+      onWin('scroll', onScroll);
+      onWin('scrollend', onScrollEnd);
 
       const OVERSCROLL_BLOCK_SEL = '.modal-backdrop.active, .landing-search-results-dropdown, .landing-op-row.is-expanded, .network-map-filter-menu';
       const canExpandAtTop = (target) => {
-        const body = document.body;
-        if (!body || !body.classList?.contains('is-landing-view') || !body.classList?.contains('is-map-collapsed') || body.classList?.contains('is-map-explore')) return false;
+        const cl = document.body?.classList;
+        if (!cl?.contains(C_LAND) || !cl.contains(C_COLL) || cl.contains(C_EXPL)) return false;
         if (window.TransitUtils?.ModalFocusManager?.isOpen?.()) return false;
         if (target && typeof target.closest === 'function' && target.closest(OVERSCROLL_BLOCK_SEL)) return false;
-        return (typeof window.scrollY === 'number' ? window.scrollY : (window.pageYOffset || 0)) <= 0;
+        return getY() <= 0;
       };
       const expandMapWindow = () => {
-        const body = document.body;
-        if (!body?.classList?.contains('is-map-collapsed')) return;
-        body.classList.remove('is-map-collapsed');
+        const cl = document.body?.classList;
+        if (!cl?.contains(C_COLL)) return;
+        cl.remove(C_COLL);
         this._scrollingToLandingTop = false;
         this._lastLandingScrollY = 0;
+        syncZoom();
         if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this.networkMap?.map?.invalidateSize?.());
       };
       let touchStartY = null, wheelUpAcc = 0, wheelResetTimer = null;
       const clearTouch = () => { touchStartY = null; };
       const resetWheel = () => { wheelUpAcc = 0; clearTimeout(wheelResetTimer); wheelResetTimer = null; };
-      window.addEventListener('touchstart', (e) => {
+      onWin('touchstart', (e) => {
         touchStartY = (canExpandAtTop(e?.target) && e?.touches?.[0]) ? e.touches[0].clientY : null;
-      }, { passive: true });
-      window.addEventListener('touchmove', (e) => {
+      });
+      onWin('touchmove', (e) => {
         const cy = e?.touches?.[0]?.clientY;
         if (typeof cy !== 'number' || !canExpandAtTop(e?.target)) return clearTouch();
         if (touchStartY === null) { touchStartY = cy; return; }
         if (cy - touchStartY >= 36) { clearTouch(); expandMapWindow(); }
-      }, { passive: true });
-      window.addEventListener('touchend', clearTouch, { passive: true });
-      window.addEventListener('touchcancel', clearTouch, { passive: true });
-      window.addEventListener('wheel', (e) => {
+      });
+      onWin('touchend', clearTouch);
+      onWin('touchcancel', clearTouch);
+      onWin('wheel', (e) => {
         const dy = Number(e?.deltaY);
         if (!Number.isFinite(dy) || dy >= 0 || !canExpandAtTop(e?.target)) return resetWheel();
         wheelUpAcc += -dy;
         clearTimeout(wheelResetTimer);
         wheelResetTimer = setTimeout(resetWheel, 300);
         if (wheelUpAcc >= 40) { resetWheel(); expandMapWindow(); }
-      }, { passive: true });
+      });
+      onWin('resize', syncZoom);
       window.TransitMapHelpers?.bindLandingScrollUpZoom?.(this);
     }
 
     const fleetPill = document.getElementById('network-map-fleet-pill');
     if (fleetPill && !fleetPill.dataset.ready) {
       fleetPill.dataset.ready = '1';
-      const isDesktopViewport = () => (
-        typeof window.matchMedia === 'function'
-          ? Boolean(window.matchMedia('(min-width: 960px)')?.matches)
-          : false
-      );
+      const mq = '(min-width: 960px)';
+      const isDesktopViewport = () => typeof window.matchMedia === 'function' && Boolean(window.matchMedia(mq)?.matches);
       fleetPill.addEventListener('click', () => {
         if (isDesktopViewport()) return;
         const expanded = fleetPill.classList.toggle('is-expanded');
         fleetPill.setAttribute('aria-expanded', String(expanded));
+        syncZoom();
       });
-      if (typeof window.matchMedia === 'function') {
-        const desktopMq = window.matchMedia('(min-width: 960px)');
-        if (typeof desktopMq?.addEventListener === 'function') {
-          desktopMq.addEventListener('change', (e) => {
-            const isDesktop = e && typeof e.matches === 'boolean' ? e.matches : Boolean(desktopMq.matches);
-            if (isDesktop) {
-              fleetPill.classList.remove('is-expanded');
-              fleetPill.setAttribute('aria-expanded', 'false');
-            }
-          });
+      const desktopMq = typeof window.matchMedia === 'function' ? window.matchMedia(mq) : null;
+      desktopMq?.addEventListener?.('change', (e) => {
+        if (e && typeof e.matches === 'boolean' ? e.matches : Boolean(desktopMq.matches)) {
+          fleetPill.classList.remove('is-expanded');
+          fleetPill.setAttribute('aria-expanded', 'false');
         }
-      }
+        syncZoom();
+      });
     }
+
+    if (typeof ResizeObserver === 'function' && !this._zObs) {
+      const targets = [document.querySelector?.('.landing-hero-card'), document.querySelector?.('.landing-network-map-section .landing-group-header')].filter(Boolean);
+      if (targets.length) { this._zObs = new ResizeObserver(syncZoom); targets.forEach((el) => this._zObs.observe(el)); }
+    }
+    syncZoom();
   },
 
   startNetworkMapTimer() {

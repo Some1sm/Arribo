@@ -451,9 +451,16 @@ console.log('🧪 Testing desktop landing map stacking, focus containment, and r
   // Verify mobile (< 960px) CSS defines floating map, zoom offsets, map window peek, and 2-col line grid
   const mobile = mediaBlock('(max-width: 959px)');
   assert.ok(/position:\s*fixed/.test(rule(mobile, 'body.is-landing-view #network-map-container') || ''), 'mobile #network-map-container is fixed full-viewport');
+  const mobileLandingVar = rule(mobile, 'body.is-landing-view') || '';
+  assert.ok(/--mobile-landing-zoom-top:\s*280px/.test(mobileLandingVar), 'mobile body.is-landing-view defines --mobile-landing-zoom-top: 280px');
   const mobileZoom = rule(mobile, 'body.is-landing-view #network-map-container .leaflet-top.leaflet-left') || '';
-  const mobileZoomTop = /top:\s*(\d+)px/.exec(mobileZoom);
-  assert.ok(mobileZoomTop && Number(mobileZoomTop[1]) >= 280, 'mobile .leaflet-top.leaflet-left clears the hero card and HUD row in default mode');
+  assert.ok(/top:\s*var\(--mobile-landing-zoom-top,\s*280px\)/.test(mobileZoom), 'mobile .leaflet-top.leaflet-left uses var(--mobile-landing-zoom-top, 280px)');
+  assert.ok(/transition:\s*top\s+200ms\s+var\(--ease-out\)/.test(mobileZoom), 'mobile .leaflet-top.leaflet-left transitions top smoothly');
+  const landscape = mediaBlock('(max-height: 500px) and (max-width: 959px)');
+  const landscapeZoom = rule(landscape, 'body.is-landing-view #network-map-container .leaflet-top.leaflet-left') || '';
+  assert.ok(/top:\s*var\(--mobile-landing-zoom-top,\s*280px\)/.test(landscapeZoom), 'mobile landscape .leaflet-top.leaflet-left uses var(--mobile-landing-zoom-top, 280px)');
+  const reducedMotion = mediaBlock('(prefers-reduced-motion: reduce)');
+  assert.ok(/transition:\s*none\s*!important/.test(reducedMotion), 'unified prefers-reduced-motion policy disables .leaflet-top.leaflet-left transition');
   const mobileExploreZoom = rule(mobile, 'body.is-landing-view.is-map-explore #network-map-container .leaflet-top.leaflet-left') || '';
   assert.ok(/top:\s*auto/.test(mobileExploreZoom) && /bottom:\s*24px/.test(mobileExploreZoom), 'mobile Explore Map pins .leaflet-top.leaflet-left near the bottom');
   const mobileMapWindow = rule(mobile, 'body.is-landing-view .landing-map-window') || '';
@@ -776,6 +783,189 @@ console.log('🧪 Testing desktop landing map stacking, focus containment, and r
     assert.equal(heroCard.inert, false, 'showActiveLineView restores heroCard inert');
     assert.equal(discoverySheet.inert, false, 'showActiveLineView restores discoverySheet inert');
     ok('Explore Map Escape ordering (Filter & Settings) and showActiveLineView Filter cleanup verified');
+  }
+
+  // ── 5. syncMobileLandingZoomTop() dynamic offset & cleanup ────────────
+  {
+    const makeEl = (id, classes = []) => {
+      const attrs = new Map();
+      const listeners = new Map();
+      return {
+        id,
+        dataset: {},
+        textContent: '',
+        classList: makeClassList(classes),
+        setAttribute: (k, v) => attrs.set(k, String(v)),
+        getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+        removeAttribute: (k) => attrs.delete(k),
+        addEventListener: (t, fn) => {
+          if (!listeners.has(t)) listeners.set(t, []);
+          listeners.get(t).push(fn);
+        },
+        dispatch: (t, evt = {}) => Promise.all((listeners.get(t) || []).map((fn) => fn(evt))),
+      };
+    };
+    const body = makeEl('body', ['is-landing-view']);
+    let headerRect = { top: 260, bottom: 294.2, height: 34.2 };
+    const mapRect = { top: 56, bottom: 800, height: 744 };
+    const mapProps = new Map();
+    const mapContainer = Object.assign(makeEl('network-map-container'), {
+      style: {
+        setProperty: (k, v) => mapProps.set(k, String(v)),
+        removeProperty: (k) => mapProps.delete(k),
+        getPropertyValue: (k) => mapProps.get(k) || '',
+      },
+      getBoundingClientRect: () => mapRect,
+    });
+    const heroCard = makeEl('hero');
+    const groupHeader = Object.assign(makeEl('group-header'), {
+      getBoundingClientRect: () => headerRect,
+    });
+    const fleetPill = makeEl('network-map-fleet-pill');
+    const fleetBadge = makeEl('network-map-fleet-badge');
+    const fleetFull = makeEl('network-map-fleet-full');
+    const fleetCompact = makeEl('network-map-fleet-compact');
+    const frame = makeEl('frame');
+    const fullscreenBtn = Object.assign(makeEl('network-map-fullscreen'), {
+      closest: (sel) => (sel === '.network-map-frame' ? frame : null),
+    });
+
+    const byId = new Map([
+      ['network-map-container', mapContainer],
+      ['network-map-fleet-pill', fleetPill],
+      ['network-map-fleet-badge', fleetBadge],
+      ['network-map-fleet-full', fleetFull],
+      ['network-map-fleet-compact', fleetCompact],
+      ['network-map-fullscreen', fullscreenBtn],
+    ]);
+    const doc = {
+      body,
+      fullscreenEnabled: false,
+      fullscreenElement: null,
+      activeElement: null,
+      getElementById: (id) => byId.get(id) || null,
+      querySelector: (sel) => {
+        if (sel === '.landing-hero-card') return heroCard;
+        if (sel === '.landing-network-map-section .landing-group-header') return groupHeader;
+        return null;
+      },
+      addEventListener: () => {},
+    };
+
+    let isDesktop = false;
+    const mqListeners = [];
+    const winListeners = new Map();
+    const win = {
+      scrollY: 0,
+      matchMedia: (q) => ({
+        matches: q === '(min-width: 960px)' ? isDesktop : !isDesktop,
+        addEventListener: (type, fn) => { if (type === 'change') mqListeners.push(fn); },
+      }),
+      addEventListener: (type, fn) => {
+        if (!winListeners.has(type)) winListeners.set(type, []);
+        winListeners.get(type).push(fn);
+      },
+      dispatch: (type, evt = {}) => { for (const fn of winListeners.get(type) || []) fn(evt); },
+      TransitUtils: { t: (k, vars) => (vars ? `${k}:${JSON.stringify(vars)}` : k) },
+    };
+
+    const rafQueue = [];
+    const flushRaf = () => {
+      while (rafQueue.length) {
+        const fn = rafQueue.shift();
+        fn();
+      }
+    };
+    const observed = [];
+    let roCallback = null;
+    class FakeResizeObserver {
+      constructor(cb) { roCallback = cb; }
+      observe(el) { observed.push(el); }
+      disconnect() {}
+    }
+
+    const snippet = `
+      class ZoomApp {
+        constructor() {
+          this.networkMap = {
+            lineFilter: 'all',
+            fleetCounts: () => ({ live: 120, estimated: 45, total: 165 }),
+            trainCounts: () => ({ total: 12, inView: true, stale: 0 }),
+            map: { invalidateSize: () => {} },
+          };
+        }
+        setLandingForegroundInert() {}
+        ${extractMethod(appJs, '\n  syncMobileLandingZoomTop() {')}
+        ${extractMethod(appJs, '\n  setupNetworkMapFullscreen() {')}
+        ${extractMethod(appJs, '\n  setupLandingMapCollapse() {')}
+        ${extractMethod(appJs, '\n  updateNetworkMapBadge() {')}
+      }
+      new ZoomApp();
+    `;
+    const app = vm.runInNewContext(snippet, {
+      document: doc,
+      window: win,
+      requestAnimationFrame: (fn) => rafQueue.push(fn),
+      ResizeObserver: FakeResizeObserver,
+      setTimeout,
+      clearTimeout,
+      Promise,
+    });
+
+    app.setupNetworkMapFullscreen();
+    assert.equal(rafQueue.length >= 1, true, 'syncMobileLandingZoomTop batches work inside requestAnimationFrame');
+    flushRaf();
+    // Math.ceil(Math.max(0, 294.2 - 56) + 10) = Math.ceil(248.2) = 249px
+    assert.equal(mapProps.get('--mobile-landing-zoom-top'), '249px', 'initial mobile preview computes ceil(header.bottom - map.top + 10)');
+    assert.deepEqual(observed, [heroCard, groupHeader], 'ResizeObserver observes .landing-hero-card and .landing-group-header');
+
+    // Expanding fleet pill increases header height and updates offset in next RAF
+    headerRect = { top: 260, bottom: 326.6, height: 66.6 };
+    fleetPill.dispatch('click');
+    assert.equal(fleetPill.classList.contains('is-expanded'), true, 'fleet pill expands on mobile tap');
+    flushRaf();
+    // Math.ceil(Math.max(0, 326.6 - 56) + 10) = Math.ceil(280.6) = 281px
+    assert.equal(mapProps.get('--mobile-landing-zoom-top'), '281px', 'fleet pill expansion updates --mobile-landing-zoom-top');
+
+    // ResizeObserver callback triggers resync when hero wraps
+    headerRect = { top: 292, bottom: 358.1, height: 66.1 };
+    roCallback();
+    flushRaf();
+    assert.equal(mapProps.get('--mobile-landing-zoom-top'), '313px', 'ResizeObserver updates --mobile-landing-zoom-top on hero wrap');
+
+    // updateNetworkMapBadge triggers resync
+    headerRect = { top: 292, bottom: 370.4, height: 78.4 };
+    app.updateNetworkMapBadge();
+    flushRaf();
+    assert.equal(mapProps.get('--mobile-landing-zoom-top'), '325px', 'updateNetworkMapBadge updates --mobile-landing-zoom-top');
+
+    // Entering Explore Map removes --mobile-landing-zoom-top
+    await fullscreenBtn.dispatch('click');
+    flushRaf();
+    assert.equal(body.classList.contains('is-map-explore'), true, 'entered Explore Map');
+    assert.equal(mapProps.has('--mobile-landing-zoom-top'), false, 'entering is-map-explore clears --mobile-landing-zoom-top');
+
+    // Exiting Explore Map restores --mobile-landing-zoom-top
+    await fullscreenBtn.dispatch('click');
+    flushRaf();
+    assert.equal(mapProps.get('--mobile-landing-zoom-top'), '325px', 'exiting is-map-explore restores --mobile-landing-zoom-top');
+
+    // Switching to desktop (>= 960px) clears --mobile-landing-zoom-top
+    isDesktop = true;
+    for (const fn of mqListeners) fn({ matches: true });
+    flushRaf();
+    assert.equal(mapProps.has('--mobile-landing-zoom-top'), false, 'switching to (min-width: 960px) clears --mobile-landing-zoom-top');
+
+    // Returning to mobile restores --mobile-landing-zoom-top, then leaving is-landing-view clears it
+    isDesktop = false;
+    for (const fn of mqListeners) fn({ matches: false });
+    flushRaf();
+    assert.equal(mapProps.get('--mobile-landing-zoom-top'), '325px', 'returning to mobile restores --mobile-landing-zoom-top');
+    body.classList.remove('is-landing-view');
+    app._syncNetworkMapFullscreen();
+    flushRaf();
+    assert.equal(mapProps.has('--mobile-landing-zoom-top'), false, 'leaving body.is-landing-view clears --mobile-landing-zoom-top');
+    ok('syncMobileLandingZoomTop() measures header height in RAF, reacts to pill/ResizeObserver/badge updates, and clears on explore/desktop/active-line');
   }
 
   console.log('🎉 ALL DESKTOP & MOBILE LANDING MAP OVERLAY ASSERTIONS PASSED!');

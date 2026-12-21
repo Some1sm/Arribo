@@ -206,6 +206,7 @@
       if (fullEl) fullEl.textContent = full;
       if (compact) compact.textContent = `${scope}${window.TransitUtils.t('netMap.noBusesNow')}`;
       if (pill && typeof pill.removeAttribute === 'function') pill.removeAttribute('aria-label');
+      this.syncMobileLandingZoomTop?.();
       return;
     }
     const langCode = window.ArriboI18n?.lang || 'ca';
@@ -222,6 +223,7 @@
       compact.textContent = scope + shortBus;
     }
     if (pill && typeof pill.removeAttribute === 'function') pill.removeAttribute('aria-label');
+    this.syncMobileLandingZoomTop?.();
   },
 
   readNetworkMapFilter() {
