@@ -382,9 +382,11 @@ func trainJSON(info operatorInfo, s *rtSnapshot, v *rtVehicle, now time.Time) *O
 }
 
 // hTrains serves /api/trains. Not cached server-side (the snapshot is
-// already in memory and changes every poll); /api/* responses carry
-// Cache-Control: no-store and the service worker never caches them.
+// already in memory and changes every poll); hTrains sets
+// Cache-Control: private, no-store directly (suppressing ETag/304) and the
+// service worker never caches it.
 func (s *Server) hTrains(q *xreq, res *xres) error {
+	setNoStorePrivacyHeaders(res)
 	param := func(k string) string {
 		v := qv(q, k)
 		if isUndef(v) {

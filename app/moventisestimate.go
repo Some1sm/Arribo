@@ -520,6 +520,7 @@ func movErrText(err error) string {
 // returned empty, and vehicleCount + vehicleCountsByLine report active tracked
 // Moventis buses. No lock, no database: it reads the pollers' published snapshots.
 func (s *Server) hMoventis(q *xreq, res *xres) error {
+	setNoStorePrivacyHeaders(res)
 	p := movLive.Load()
 	box := parseTrainBox(qvStr(q, "bbox"))
 	includeVehicles := qvStr(q, "includeVehicles") != "false"

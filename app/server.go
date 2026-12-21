@@ -264,13 +264,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if q.method != "GET" && q.method != "HEAD" {
+		res.h.Set("Cache-Control", "no-store")
 		res.status = 405
 		res.json(O("success", false, "error", "Method Not Allowed: This transit service is strictly read-only."))
 		_ = res.flush()
 		return
 	}
 	q.query = parseQuery(rawQuery)
-
 	if handled, err := s.serveStatic(q, res); handled {
 		if err != nil {
 			s.w.mu.Lock()

@@ -381,3 +381,103 @@ func TestOversizedGeocoderQueriesTruncatedOffline(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivacyHeadersLiveMapAnd405Offline(t *testing.T) {
+	// Save and restore all global live bus poller pointers so disabled and
+	// active /api/moventis subtests are deterministic and isolated.
+	prevMov := movLive.Swap(nil)
+	prevAmb := ambVehLive.Swap(nil)
+	prevSagales := sagalesLive.Swap(nil)
+	prevGirona := gironaFleetLive.Swap(nil)
+	prevLleida := lleidaFleetLive.Swap(nil)
+	prevMovNap := movNapFleetLive.Swap(nil)
+	prevReus := reusFleetLive.Swap(nil)
+	t.Cleanup(func() {
+		movLive.Store(prevMov)
+		ambVehLive.Store(prevAmb)
+		sagalesLive.Store(prevSagales)
+		gironaFleetLive.Store(prevGirona)
+		lleidaFleetLive.Store(prevLleida)
+		movNapFleetLive.Store(prevMovNap)
+		reusFleetLive.Store(prevReus)
+	})
+
+	s := newOfflineAPITestServer(t, nil)
+
+	assertNoStore := func(t *testing.T, method, target string, wantStatus int, wantCacheControl, wantBodySubstr string, checkExactBody bool) {
+		t.Helper()
+		rec := serveReq(s, method, target, nil)
+		if rec.Code != wantStatus {
+			t.Fatalf("%s %s: status = %d, want %d; body=%s", method, target, rec.Code, wantStatus, rec.Body.String())
+		}
+		if got := rec.Header().Get("Cache-Control"); got != wantCacheControl {
+			t.Fatalf("%s %s: Cache-Control = %q, want %q", method, target, got, wantCacheControl)
+		}
+		if got := rec.Header().Get("ETag"); got != "" {
+			t.Fatalf("%s %s: ETag = %q, want empty", method, target, got)
+		}
+		if wantBodySubstr != "" && !strings.Contains(rec.Body.String(), wantBodySubstr) {
+			t.Fatalf("%s %s: body %q missing %q", method, target, rec.Body.String(), wantBodySubstr)
+		}
+
+		firstBody := rec.Body.Bytes()
+		for _, inm := range []string{bodyETag(firstBody), "*"} {
+			recCond := serveReq(s, method, target, map[string]string{
+				"If-None-Match": inm,
+			})
+			if recCond.Code != wantStatus {
+				t.Fatalf("%s %s (If-None-Match=%q): status = %d, want %d (must not be 304)", method, target, inm, recCond.Code, wantStatus)
+			}
+			if got := recCond.Header().Get("Cache-Control"); got != wantCacheControl {
+				t.Fatalf("%s %s (If-None-Match=%q): Cache-Control = %q, want %q", method, target, inm, got, wantCacheControl)
+			}
+			if got := recCond.Header().Get("ETag"); got != "" {
+				t.Fatalf("%s %s (If-None-Match=%q): ETag = %q, want empty", method, target, inm, got)
+			}
+			if checkExactBody {
+				if !bytes.Equal(recCond.Body.Bytes(), firstBody) {
+					t.Fatalf("%s %s (If-None-Match=%q): body mismatch", method, target, inm)
+				}
+			} else if len(recCond.Body.Bytes()) == 0 {
+				t.Fatalf("%s %s (If-None-Match=%q): empty body", method, target, inm)
+			}
+		}
+	}
+
+	t.Run("trains_without_bbox", func(t *testing.T) {
+		assertNoStore(t, http.MethodGet, "/api/trains", http.StatusOK, "private, no-store", `"bbox":null`, false)
+	})
+
+	t.Run("trains_with_bbox", func(t *testing.T) {
+		assertNoStore(t, http.MethodGet, "/api/trains?bbox=41.5200,2.4100,41.5600,2.4700", http.StatusOK, "private, no-store", `"bbox":[41.52,2.41,41.56,2.47]`, false)
+	})
+
+	t.Run("moventis_disabled", func(t *testing.T) {
+		assertNoStore(t, http.MethodGet, "/api/moventis", http.StatusOK, "private, no-store", `"enabled":false`, true)
+	})
+
+	t.Run("moventis_disabled_include_vehicles_false", func(t *testing.T) {
+		assertNoStore(t, http.MethodGet, "/api/moventis?includeVehicles=false", http.StatusOK, "private, no-store", `"enabled":false`, true)
+	})
+
+	t.Run("moventis_active_with_bbox_and_summary", func(t *testing.T) {
+		mp := &movPoller{}
+		mp.snap.Store(&movSnapshot{
+			Lines:  []int{53},
+			Static: &movStatic{Lines: map[int]movLine{53: {ID: 53, Code: "C-10", Name: "Mataró - Barcelona"}}},
+		})
+		movLive.Store(mp)
+		defer movLive.Store(nil)
+
+		assertNoStore(t, http.MethodGet, "/api/moventis?bbox=41.5200,2.4100,41.5600,2.4700", http.StatusOK, "private, no-store", `"bbox":[41.52,2.41,41.56,2.47]`, true)
+		assertNoStore(t, http.MethodGet, "/api/moventis?includeVehicles=false", http.StatusOK, "private, no-store", `"enabled":true`, true)
+	})
+
+	t.Run("method_not_allowed_405_post_plan", func(t *testing.T) {
+		assertNoStore(t, http.MethodPost, "/api/plan?fromLat=41.5390&fromLon=2.4445", http.StatusMethodNotAllowed, "no-store", `"Method Not Allowed`, true)
+	})
+
+	t.Run("method_not_allowed_405_post_moventis", func(t *testing.T) {
+		assertNoStore(t, http.MethodPost, "/api/moventis", http.StatusMethodNotAllowed, "no-store", `"Method Not Allowed`, true)
+	})
+}
