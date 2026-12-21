@@ -158,9 +158,8 @@
       this.selectItinerary(selectIdx);
       this.startPolling();
 
-      // Update URL without reload (uses originVal and destVal)
-      const newUrl = `${window.location.pathname}?from=${encodeURIComponent(originVal)}&to=${encodeURIComponent(destVal)}&itin=${selectIdx}`;
-      window.history.replaceState({}, '', newUrl);
+      // Update URL without reload (persists endpoints, coords, IDs, preference, time, and itinerary)
+      this._syncPlanHistory(selectIdx);
 
     } catch (err) {
       if (err.name === 'AbortError' || requestId !== this.searchGeneration) return;
@@ -305,10 +304,16 @@
         <span class="planner-results-count">
           ${this.esc(this.t(itineraries.length === 1 ? 'plan.optionsOne' : 'plan.optionsMany', { n: itineraries.length }))}
         </span>
-        <span class="planner-results-status">
-          <span class="planner-live-dot${offline ? ' is-offline' : ''}" data-planner-status-dot></span>
-          <span data-planner-status-label>${this.esc(statusLabel)}</span>
-        </span>
+        <div class="planner-results-header-actions">
+          <span class="planner-results-status">
+            <span class="planner-live-dot${offline ? ' is-offline' : ''}" data-planner-status-dot></span>
+            <span data-planner-status-label>${this.esc(statusLabel)}</span>
+          </span>
+          <button type="button" class="btn-planner-share" id="btn-planner-share" title="${this.esc(this.t('plan.shareTitle'))}">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+            <span>${this.esc(this.t('plan.shareBtn'))}</span>
+          </button>
+        </div>
       </div>
       ${itineraries.map((it, idx) => {
         const isDirect = it.type === 'direct';
@@ -490,6 +495,7 @@
     });
 
     if (repaintMap) {
+      this._syncPlanHistory?.(index);
       const it = this.currentItineraries[index];
       if (this.mapController && typeof this.mapController.renderItinerary === 'function') {
         this.mapController.renderItinerary(it);
@@ -500,10 +506,15 @@
       }
       // Reset backoff and idle timer on user card selection, resuming polling if eligible
       this.resetPollingState();
-      if (this.lastSearchUrl && this.currentItineraries.length > 0 && !this._pollInFlight && !document.hidden && this.timeMode !== 'future' && !this.isOffline()) {
-        this.startPolling();
-      }
+      if (this.lastSearchUrl && this.currentItineraries.length > 0 && !this._pollInFlight && !document.hidden && this.timeMode !== 'future' && !this.isOffline()) this.startPolling();
     }
+  },
+
+  _syncPlanHistory(selectIdx) {
+    if (typeof window === 'undefined' || !window.history?.replaceState) return;
+    const o = document.getElementById('page-planner-origin'), d = document.getElementById('page-planner-dest');
+    const url = typeof this._buildCurrentPlanUrl === 'function' ? this._buildCurrentPlanUrl(selectIdx) : `${window.location.pathname || '/plan'}?from=${encodeURIComponent(o?.value?.trim() || '')}&to=${encodeURIComponent(d?.value?.trim() || '')}&itin=${selectIdx || 0}`;
+    try { window.history.replaceState({}, '', url); } catch {}
   }
   });
 })();

@@ -170,6 +170,11 @@
     formatFriendlyBusLabel: s.formatFriendlyBusLabel,
     allEstimatedVehicles: s.allEstimatedVehicles,
     normalizeDisplayLineName: s.normalizeDisplayLineName,
+    buildWalkingMapsUrl: s.buildWalkingMapsUrl,
+    buildPlanHandoffUrl: s.buildPlanHandoffUrl,
+    buildPlanUrl: s.buildPlanUrl,
+    findOppositeStop: s.findOppositeStop,
+    sortAndMergeStopDepartures: s.sortAndMergeStopDepartures,
 
     // Fetch cache, service area, season provenance, tiles & lazy Leaflet
     fetchSharedJson: s.fetchSharedJson,
@@ -182,8 +187,10 @@
     ensureLeafletLoaded: s.ensureLeafletLoaded,
     bindMapPopupHandlers: s.bindMapPopupHandlers,
 
-    // Clipboard
-    copyTextWithFeedback: s.copyTextWithFeedback
+    // Clipboard & sharing
+    copyTextWithFeedback: s.copyTextWithFeedback,
+    shareContent: s.shareContent,
+    showToast: s.showToast
   };
 
   global.TransitUtils = Object.freeze(TransitUtils);

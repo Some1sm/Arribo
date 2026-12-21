@@ -282,7 +282,7 @@ function loadTransitApp() {
   // Badge singular count, mapsLink, and alarm button handler
   assert.equal(boardBadge.textContent, 'dep.countOne[n=1]');
   assert.equal(modalBadge.textContent, 'dep.countOne[n=1]');
-  assert.equal(mapsLink.href, 'https://www.google.com/maps/search/?api=1&query=41.533,2.445');
+  assert.equal(mapsLink.href, 'https://www.google.com/maps/dir/?api=1&destination=41.533,2.445&travelmode=walking');
   assert.equal(alarmBtnText.textContent, 'modal.alarmOff');
   assert.equal(alarmBtn.classList.contains('active'), false);
   assert.equal(typeof alarmBtn.onclick, 'function');

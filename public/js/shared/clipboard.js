@@ -115,7 +115,79 @@
     return false;
   }
 
+  function showToast(message, duration = 3500) {
+    const doc = global.document || (typeof document !== 'undefined' ? document : null);
+    if (!doc || !doc.body || typeof doc.createElement !== 'function') return;
+    let toast = doc.getElementById?.('app-toast-container');
+    if (!toast) {
+      toast = doc.createElement('div');
+      toast.id = 'app-toast-container';
+      toast.className = 'app-toast-container';
+      doc.body.appendChild(toast);
+    }
+    const item = doc.createElement('div');
+    item.className = 'app-toast-item';
+    const esc = shared.esc || ((v) => String(v ?? ''));
+    const closeLabel = shared.t ? shared.t('map.loc.closeAria', null, 'Tancar') : 'Tancar';
+    item.innerHTML = `<span class="app-toast-msg">${esc(message)}</span><button type="button" class="app-toast-close" aria-label="${esc(closeLabel)}">✕</button>`;
+    item.querySelector?.('.app-toast-close')?.addEventListener?.('click', () => {
+      item.classList.add('hide');
+      setTimeout(() => item.remove?.(), 250);
+    });
+    toast.appendChild(item);
+    shared.announceStatus?.(message, 'polite');
+    const raf = global.requestAnimationFrame || ((fn) => setTimeout(fn, 0));
+    raf(() => item.classList?.add?.('show'));
+    setTimeout(() => {
+      if (item.parentNode) {
+        item.classList?.remove?.('show');
+        item.classList?.add?.('hide');
+        setTimeout(() => item.remove?.(), 300);
+      }
+    }, duration);
+  }
+
+  async function shareContent(opts = {}) {
+    const o = opts || {};
+    const nav = global.navigator || (typeof navigator !== 'undefined' ? navigator : null);
+    const notify = typeof o.onToast === 'function' ? o.onToast : showToast;
+    const shareUrl = String(o.url || '');
+    const clipboardText = String(o.clipboardText || shareUrl);
+    const copiedMsg = o.copiedMessage || (shared.t ? shared.t('share.stopCopied', null, 'Enllaç copiat!') : 'Enllaç copiat!');
+    const sharedMsg = o.sharedMessage || (shared.t ? shared.t('share.stopShared', null, 'Enllaç compartit!') : 'Enllaç compartit!');
+
+    const copyFallback = () => {
+      if (typeof o.copyFn === 'function') {
+        return o.copyFn(clipboardText, copiedMsg);
+      }
+      return copyTextWithFeedback(clipboardText, o.button || null, {
+        promptLabel: o.promptLabel || (shared.t ? shared.t('app.sharePrompt', null, 'Copia aquest enllaç:') : 'Copia aquest enllaç:'),
+        onSuccess: () => notify(copiedMsg)
+      });
+    };
+
+    if (nav && typeof nav.share === 'function') {
+      try {
+        const payload = {};
+        if (o.title) payload.title = String(o.title);
+        if (o.text) payload.text = String(o.text);
+        if (shareUrl) payload.url = shareUrl;
+        await nav.share(payload);
+        notify(sharedMsg);
+        return 'shared';
+      } catch (err) {
+        if (err && err.name === 'AbortError') return 'aborted';
+        await copyFallback();
+        return 'copied';
+      }
+    }
+    await copyFallback();
+    return 'copied';
+  }
+
   Object.assign(shared, {
-    copyTextWithFeedback
+    copyTextWithFeedback,
+    shareContent,
+    showToast
   });
 })(typeof window !== 'undefined' ? window : globalThis);

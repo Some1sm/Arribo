@@ -204,7 +204,17 @@
     'footer.sourcesCount': "Fonts de dades ({n} operadors)",
     'timeline.dir1': "Sentit 1",
     'timeline.dir2': "Sentit 2",
-    'trainPopup.noDelay': "Sense dada de retard"
+    'trainPopup.noDelay': "Sense dada de retard",
+    'action.directionsToHere': "Com arribar-hi",
+    'action.departFromStopTitle': "Planificar ruta des de {name}",
+    'action.directionsToStopTitle': "Planificar ruta fins a {name}",
+    'share.stopCopied': "Enllaç de la parada copiat al porta-retalls",
+    'share.stopShared': "Parada compartida!",
+    'share.stopText': "Properes sortides a {stop} ({line}){eta}",
+    'dep.showMore': "Mostra'n més (+{n})",
+    'dep.showLess': "Mostra'n menys",
+    'modal.allLines': "Totes les línies",
+    'modal.partialError': "No s'han pogut carregar les sortides d'algunes línies: {lines}"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('ca', dict);

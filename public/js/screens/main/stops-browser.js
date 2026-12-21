@@ -400,6 +400,16 @@
     }
   },
 
+  syncLineHash(lineId, dir, stopId) {
+    if (!lineId || typeof window === 'undefined' || !window.history?.replaceState) return;
+    const params = new URLSearchParams();
+    if (dir !== null && dir !== undefined && String(dir) !== '') params.set('dir', String(dir));
+    if (stopId !== null && stopId !== undefined && String(stopId) !== '') params.set('stop', String(stopId));
+    const qs = params.toString();
+    const nextHash = `#l${lineId}${qs ? `?${qs}` : ''}`;
+    try { window.history.replaceState(null, '', `${window.location.pathname || '/'}${nextHash}`); } catch {}
+  },
+
   shareLiveBus(vehicleId, lineHint) {
     if (!vehicleId) return;
     let resolvedLineId = (this.activeLineId !== null && this.activeLineId !== undefined && String(this.activeLineId).trim() !== '')
@@ -409,33 +419,21 @@
       const rawHint = String(lineHint).trim();
       resolvedLineId = /^l\d+$/i.test(rawHint) ? rawHint.slice(1) : rawHint;
     }
-    const line = this.activeLineData || {};
-    const lineCode = line.code || (resolvedLineId ? (/^\d+$/.test(resolvedLineId) ? `L${resolvedLineId}` : resolvedLineId) : '');
-
-    // Dynamically derive current origin and pathname (works on arribo.cat, localhost, or domain)
+    const lineCode = this.activeLineData?.code || (resolvedLineId ? (/^\d+$/.test(resolvedLineId) ? `L${resolvedLineId}` : resolvedLineId) : '');
     const origin = window.location.origin || `${window.location.protocol}//${window.location.host}`;
     const shareUrl = resolvedLineId
       ? `${origin}${window.location.pathname}#l${resolvedLineId}?bus=${encodeURIComponent(vehicleId)}`
       : `${origin}${window.location.pathname}`;
-
-    const shareTitle = lineCode ? `Arribo! — Bus #${vehicleId} (${lineCode})` : `Arribo! — Bus #${vehicleId}`;
-    const shareText = window.TransitUtils.t('app.shareText', { id: vehicleId, line: lineCode });
-
-    if (navigator.share && /mobile|android|iphone|ipad/i.test(navigator.userAgent)) {
-      navigator.share({
-        title: shareTitle,
-        text: shareText,
-        url: shareUrl
-      }).then(() => {
-        this.showToast(window.TransitUtils.t('app.shareDone'));
-      }).catch((err) => {
-        if (err.name !== 'AbortError') {
-          this.copyToClipboard(shareUrl, window.TransitUtils.t('app.shareCopiedBus', { id: vehicleId }));
-        }
-      });
-    } else {
-      this.copyToClipboard(shareUrl, window.TransitUtils.t('app.shareCopied'));
-    }
+    const hasNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+    window.TransitUtils.shareContent({
+      title: lineCode ? `Arribo! — Bus #${vehicleId} (${lineCode})` : `Arribo! — Bus #${vehicleId}`,
+      text: window.TransitUtils.t('app.shareText', { id: vehicleId, line: lineCode }),
+      url: shareUrl,
+      sharedMessage: window.TransitUtils.t('app.shareDone'),
+      copiedMessage: hasNativeShare ? window.TransitUtils.t('app.shareCopiedBus', { id: vehicleId }) : window.TransitUtils.t('app.shareCopied'),
+      copyFn: (txt, msg) => this.copyToClipboard(txt, msg),
+      onToast: (msg) => this.showToast(msg)
+    });
   },
 
   copyToClipboard(text, successMsg) {
@@ -447,6 +445,10 @@
   },
 
   showToast(message, duration = 3500) {
+    if (typeof window.TransitUtils?.showToast === 'function') {
+      window.TransitUtils.showToast(message, duration);
+      return;
+    }
     let toast = document.getElementById('app-toast-container');
     if (!toast) {
       toast = document.createElement('div');
@@ -456,24 +458,12 @@
     }
     const item = document.createElement('div');
     item.className = 'app-toast-item';
-    item.innerHTML = `
-      <span class="app-toast-msg">${this.esc(message)}</span>
-      <button type="button" class="app-toast-close" aria-label="${this.esc(window.TransitUtils.t('common.close'))}">✕</button>
-    `;
-    item.querySelector('.app-toast-close')?.addEventListener('click', () => {
-      item.classList.add('hide');
-      setTimeout(() => item.remove(), 250);
-    });
+    item.innerHTML = `<span class="app-toast-msg">${this.esc(message)}</span><button type="button" class="app-toast-close" aria-label="${this.esc(window.TransitUtils.t('common.close'))}">✕</button>`;
+    item.querySelector('.app-toast-close')?.addEventListener('click', () => { item.classList.add('hide'); setTimeout(() => item.remove(), 250); });
     toast.appendChild(item);
     window.TransitUtils?.announceStatus?.(message, 'polite');
     requestAnimationFrame(() => item.classList.add('show'));
-    setTimeout(() => {
-      if (item.parentNode) {
-        item.classList.remove('show');
-        item.classList.add('hide');
-        setTimeout(() => item.remove(), 300);
-      }
-    }, duration);
+    setTimeout(() => { if (item.parentNode) { item.classList.remove('show'); item.classList.add('hide'); setTimeout(() => item.remove(), 300); } }, duration);
   },
 
   processPendingSharedFocus(lData) {
@@ -722,6 +712,7 @@
     this.targetStopsByLine[routeKey] = resolvedId;
     this.targetStopsByLine[this.activeLineId] = resolvedId;
     localStorage.setItem('bad_amb_target_stops', JSON.stringify(this.targetStopsByLine));
+    this.syncLineHash(this.activeLineId, this.activeDirection, resolvedId);
 
     // Instant SWR Target Card render from client cache if available (<0ms)
     const etaCacheKey = `${routeKey}_${resolvedId}`;

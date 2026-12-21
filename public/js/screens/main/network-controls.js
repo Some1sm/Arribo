@@ -329,6 +329,13 @@
       }
     });
 
+    document.getElementById('btn-target-share')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      const stopObj = this.getCurrentTargetStop();
+      const etaText = document.getElementById('eta-big-display')?.textContent?.trim() || '';
+      this.shareStop(stopObj, { nextEta: etaText && etaText !== '-- min' ? etaText : '', button: e.currentTarget });
+    });
+
     document.getElementById('btn-target-toggle-fav')?.addEventListener('click', (e) => {
       e.preventDefault();
       const stopObj = this.getCurrentTargetStop();

@@ -530,12 +530,20 @@
                 </button>
                 <a href="/plan" class="btn-target-action" id="btn-target-plan-from" data-i18n-title="stop.planTitle" title="Planificar ruta des d'aquesta parada">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
-                  <span data-i18n="stop.plan">Planificar</span>
+                  <span data-i18n="action.departFromHere">Sortir d'aquí</span>
                 </a>
-                <a id="target-maps-link" href="#" target="_blank" rel="noopener noreferrer" class="btn-target-action" data-i18n-title="stop.mapsTitle" title="Obrir la ubicació a Google Maps">
+                <a href="/plan" class="btn-target-action" id="btn-target-plan-to" data-i18n-title="action.directionsToHere" title="Com arribar-hi">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+                  <span data-i18n="action.directionsToHere">Com arribar-hi</span>
+                </a>
+                <a id="target-maps-link" href="#" target="_blank" rel="noopener noreferrer" class="btn-target-action" data-i18n-title="action.walkDirectionsTitle" title="Indicacions a peu fins a aquesta parada a Google Maps">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
                   <span>Google Maps</span>
                 </a>
+                <button type="button" class="btn-target-action" id="btn-target-share" data-i18n-title="action.shareStopTitle" title="Compartir aquesta parada i les properes sortides">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+                  <span data-i18n="action.share">Compartir</span>
+                </button>
                 <button type="button" class="btn-target-action" id="btn-target-toggle-fav" data-i18n-title="modal.favAddTitle" title="Afegir a parades preferides" data-i18n-aria-label="modal.favAddTitle" aria-label="Afegir a parades preferides">
                   <span id="target-fav-star">⭐</span>
                   <span id="target-fav-text" data-i18n="fav.label">Preferida</span>
@@ -822,6 +830,8 @@
           </h4>
           <span class="dep-type-badge" id="modal-departures-count-badge">Carregant...</span>
         </div>
+        <div id="modal-line-filters" class="modal-line-filters" role="group" data-i18n-aria-label="modal.lineFiltersAria" aria-label="Filtrar sortides per línia" hidden></div>
+        <div id="modal-partial-note" class="modal-partial-note" role="status" hidden></div>
         <div class="departures-list stop-modal-departures-list" id="modal-departures-list" tabindex="0" role="region" aria-labelledby="modal-arrivals-heading"></div>
       </div>
 
@@ -832,6 +842,14 @@
           <button type="button" class="btn-set-favorite-target" id="modal-set-target-btn" data-i18n="modal.setTarget" data-i18n-title="modal.setTargetTitle" title="Fixar com a parada principal per al seguiment d'aquesta línia">
             📌 Fixar Principal
           </button>
+          <a id="modal-plan-from-link" href="/plan" class="maps-link modal-action-link" data-i18n-title="stop.planTitle" title="Planificar ruta des d'aquesta parada">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+            <span data-i18n="action.departFromHere">Sortir d'aquí</span>
+          </a>
+          <a id="modal-plan-to-link" href="/plan" class="maps-link modal-action-link" data-i18n-title="action.directionsToHere" title="Com arribar-hi">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+            <span data-i18n="action.directionsToHere">Com arribar-hi</span>
+          </a>
           <button type="button" class="btn-toggle-favorite-action" id="modal-footer-fav-btn" data-i18n-title="modal.favAddTitle" title="Afegir a parades preferides" data-i18n-aria-label="modal.favAddTitle" aria-label="Afegir a parades preferides">
             <span class="fav-action-icon" id="modal-footer-fav-icon">☆</span>
             <span id="modal-footer-fav-text" data-i18n="fav.label">Preferida</span>
@@ -840,10 +858,14 @@
             <span class="alarm-icon">⏰</span>
             <span id="modal-alarm-btn-text" data-i18n="modal.alarmOff">Avisa'm en arribar</span>
           </button>
-          <a id="modal-maps-link" href="#" target="_blank" rel="noopener noreferrer" class="maps-link" data-i18n-title="stop.mapsTitle" title="Obrir la ubicació a Google Maps">
+          <a id="modal-maps-link" href="#" target="_blank" rel="noopener noreferrer" class="maps-link" data-i18n-title="action.walkDirectionsTitle" title="Indicacions a peu fins a aquesta parada a Google Maps">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
             <span>Google Maps</span>
           </a>
+          <button type="button" class="btn-toggle-favorite-action" id="modal-share-btn" data-i18n-title="action.shareStopTitle" title="Compartir aquesta parada i les properes sortides">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+            <span data-i18n="action.share">Compartir</span>
+          </button>
         </div>
       </div>
     </div>
@@ -1044,6 +1066,7 @@
   <script defer src="/js/screens/main/stops-browser.js?v=9.4.258"></script>
   <script defer src="/js/screens/main/stops-schematic.js?v=9.4.258"></script>
   <script defer src="/js/screens/main/stop-modal.js?v=9.4.258"></script>
+  <script defer src="/js/screens/main/stop-modal-board.js?v=9.4.258"></script>
   <script defer src="/js/screens/main/traffic-overlay.js?v=9.4.258"></script>
   <script defer src="/js/screens/main/proximity-alarm.js?v=9.4.258"></script>
   <script defer src="/js/screens/main/network-controls.js?v=9.4.258"></script>

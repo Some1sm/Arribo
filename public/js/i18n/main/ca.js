@@ -58,7 +58,6 @@
     'stop.selected': "Parada seleccionada",
     'stop.fallbackName': "Parada",
     'stop.operatorFallback': "Operador de Transport",
-    'stop.planFrom': "Planificar ruta des de {name}",
     'line.singleDir': "Sentit Únic / Circular",
     'line.bothTitle': "Mostrar tots dos sentits al mapa",
     'line.both': "Ambdós sentits",

@@ -157,7 +157,12 @@
     'plan.guideStepCounter': "Paso {cur} de {total}",
     'plan.guideFinish': "Completar viaje 🎉",
     'plan.guideNext': "Siguiente paso ➔",
-    'plan.gpsLoading': "Localizando..."
+    'plan.gpsLoading': "Localizando...",
+    'plan.shareBtn': "Compartir",
+    'plan.shareTitle': "Compartir este itinerario",
+    'plan.shareCopied': "Enlace de la ruta copiado al portapapeles",
+    'plan.shareDone': "¡Ruta compartida!",
+    'plan.shareText': "Ruta Arribo!: {from} → {to} (~{mins} min)"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('es', dict);

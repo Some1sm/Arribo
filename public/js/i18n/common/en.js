@@ -229,7 +229,22 @@
     'footer.sourcesCount': "Data sources ({n} operators)",
     'timeline.dir1': "Direction 1",
     'timeline.dir2': "Direction 2",
-    'trainPopup.noDelay': "No delay data"
+    'trainPopup.noDelay': "No delay data",
+    'action.departFromHere': "Depart from here",
+    'action.directionsToHere': "Directions to here",
+    'action.departFromStopTitle': "Plan a trip from {name}",
+    'action.directionsToStopTitle': "Get directions to {name}",
+    'action.walkDirectionsTitle': "Walking directions to this stop in Google Maps",
+    'action.share': "Share",
+    'action.shareStopTitle': "Share this stop and upcoming departures",
+    'share.stopCopied': "Stop link copied to clipboard",
+    'share.stopShared': "Stop shared!",
+    'share.stopText': "Upcoming departures at {stop} ({line}){eta}",
+    'dep.showMore': "Show more (+{n})",
+    'dep.showLess': "Show less",
+    'modal.allLines': "All lines",
+    'modal.lineFiltersAria': "Filter departures by line",
+    'modal.partialError': "Could not load departures for some lines: {lines}"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('en', dict);

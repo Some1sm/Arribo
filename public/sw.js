@@ -49,6 +49,7 @@ const STATIC_SHELL_ASSETS = [
     'screens/main/stops-browser',
     'screens/main/stops-schematic',
     'screens/main/stop-modal',
+    'screens/main/stop-modal-board',
     'screens/main/traffic-overlay',
     'screens/main/proximity-alarm',
     'screens/main/network-controls',

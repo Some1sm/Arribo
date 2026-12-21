@@ -157,7 +157,12 @@
     'plan.guideStepCounter': "Step {cur} of {total}",
     'plan.guideFinish': "Finish trip 🎉",
     'plan.guideNext': "Next step ➔",
-    'plan.gpsLoading': "Locating..."
+    'plan.gpsLoading': "Locating...",
+    'plan.shareBtn': "Share",
+    'plan.shareTitle': "Share this itinerary",
+    'plan.shareCopied': "Route link copied to clipboard",
+    'plan.shareDone': "Route shared!",
+    'plan.shareText': "Arribo! route: {from} → {to} (~{mins} min)"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('en', dict);

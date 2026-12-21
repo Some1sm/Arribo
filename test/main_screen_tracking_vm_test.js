@@ -709,9 +709,9 @@ function runTargetCardTests() {
     assert.equal(destEl.textContent, 'Parc Central');
     assert.equal(opEl.textContent, 'Mataró Bus');
     assert.equal(targetSelect.value, 'S_ID_1', 'synchronizes target-stop-select by stop.id');
-    assert.equal(mapsLinkEl.href, 'https://www.google.com/maps/search/?api=1&query=41.54,2.44', 'builds coordinate-based Google Maps URL');
-    assert.equal(planAction.href, '/plan?from=Estaci%C3%B3%20Central', 'builds quick-plan link from stop name');
-    assert.equal(planAction.title, 'stop.planFrom[name=Estació Central]', 'sets localized quick-plan title');
+    assert.equal(mapsLinkEl.href, 'https://www.google.com/maps/dir/?api=1&destination=41.54,2.44&travelmode=walking', 'builds coordinate-based Google Maps walking URL');
+    assert.equal(planAction.href, '/plan?from=Estaci%C3%B3+Central&fromId=S_ID_1&fromLat=41.54&fromLon=2.44', 'builds quick-plan link with stop name, id, and coordinates');
+    assert.equal(planAction.title, 'action.departFromStopTitle[name=Estació Central]', 'sets localized quick-plan title');
     assert.equal(favBtn.classList.contains('is-favorite'), true, 'marks favorite button active');
     assert.equal(favBtn.getAttribute('aria-pressed'), 'true');
     assert.equal(favStar.textContent, '⭐');
@@ -735,8 +735,8 @@ function runTargetCardTests() {
     assert.equal(targetSelect.value, 'S_CODE_2', 'synchronizes target-stop-select by stop.code');
     assert.equal(
       mapsLinkEl.href,
-      `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('Plaça Nord Mataró')}`,
-      'falls back to name-based Google Maps link when coordinates are missing'
+      `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent('Plaça Nord Mataró')}&travelmode=walking`,
+      'falls back to name-based Google Maps walking link when coordinates are missing'
     );
     assert.equal(favBtn.classList.contains('is-favorite'), false, 'unmarks non-favorite stop');
     assert.equal(favBtn.getAttribute('aria-pressed'), 'false');
@@ -758,7 +758,7 @@ function runTargetCardTests() {
     assert.equal(titleEl.textContent, 'stop.fallbackName', 'uses stop.fallbackName when stop.name is absent');
     assert.equal(codeEl.textContent, 'UNLISTED', 'falls back to stop.id when stop.code is absent');
     assert.equal(targetSelect.value, 'S_MOUTE_3', 'synchronizes target-stop-select by stop.mouteStopId');
-    assert.equal(planAction.href, '/plan?from=', 'encodes empty stop name in quick-plan link');
+    assert.equal(planAction.href, '/plan?fromId=UNLISTED', 'passes stopId in quick-plan link when stop name is absent');
     assert.equal(planAction.title, 'stop.planTitle', 'uses generic quick-plan title when stop name is missing');
     assert.equal(etaBigEl.classList.contains('is-empty-state'), false, 'removes is-empty-state during _railPending');
     assert.ok(etaBigEl.innerHTML.includes('loading-spinner-inline--lg'), 'renders large spinner during _railPending');

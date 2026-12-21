@@ -252,6 +252,144 @@
   function normalizeDisplayLineName(s) {
     return String(s || '').replace(/\bSant Vicenc\b/g, 'Sant Vicenç').replace(/\bCircuït\b/g, 'Circuit').replace(/\s+-(?=\S)/g, ' – ');
   }
+
+  function buildWalkingMapsUrl(stop) {
+    const pair = parseCoordPair(stop?.lat ?? stop?.latitude, stop?.lon ?? stop?.longitude);
+    if (pair && !(pair.lat === 0 && pair.lon === 0)) {
+      return `https://www.google.com/maps/dir/?api=1&destination=${pair.lat},${pair.lon}&travelmode=walking`;
+    }
+    const query = encodeURIComponent(`${stop?.name || 'Mataró'} Mataró`);
+    return `https://www.google.com/maps/dir/?api=1&destination=${query}&travelmode=walking`;
+  }
+
+  function buildPlanHandoffUrl(role, stop) {
+    const dir = role === 'to' ? 'to' : 'from';
+    const params = new URLSearchParams();
+    const name = String(stop?.name || '').trim();
+    const stopId = String(stop?.id || stop?.code || stop?.mouteStopId || '').trim();
+    if (name) params.set(dir, name);
+    if (stopId) params.set(`${dir}Id`, stopId);
+    const pair = parseCoordPair(stop?.lat ?? stop?.latitude, stop?.lon ?? stop?.longitude);
+    if (pair && !(pair.lat === 0 && pair.lon === 0)) {
+      params.set(`${dir}Lat`, String(pair.lat));
+      params.set(`${dir}Lon`, String(pair.lon));
+    }
+    const qs = params.toString();
+    return qs ? `/plan?${qs}` : '/plan';
+  }
+
+  function buildPlanUrl(pathname, state = {}) {
+    const params = new URLSearchParams();
+    if (state.from) params.set('from', String(state.from));
+    if (state.to) params.set('to', String(state.to));
+    if (state.fromId) params.set('fromId', String(state.fromId));
+    if (state.toId) params.set('toId', String(state.toId));
+    const fPair = parseCoordPair(state.fromLat, state.fromLon);
+    if (fPair && !(fPair.lat === 0 && fPair.lon === 0)) {
+      params.set('fromLat', String(fPair.lat));
+      params.set('fromLon', String(fPair.lon));
+    }
+    const tPair = parseCoordPair(state.toLat, state.toLon);
+    if (tPair && !(tPair.lat === 0 && tPair.lon === 0)) {
+      params.set('toLat', String(tPair.lat));
+      params.set('toLon', String(tPair.lon));
+    }
+    if (state.preference) params.set('preference', String(state.preference));
+    if (state.timeMode === 'future') {
+      if (state.departureTime) params.set('departureTime', String(state.departureTime));
+      if (state.departureDate) params.set('departureDate', String(state.departureDate));
+    }
+    if (Number.isInteger(state.itin) && state.itin >= 0) params.set('itin', String(state.itin));
+    const qs = params.toString().replace(/\+/g, '%20');
+    return qs ? `${pathname || '/plan'}?${qs}` : (pathname || '/plan');
+  }
+
+  function normalizeStopName(name) {
+    return String(name || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  }
+
+  function haversineMeters(lat1, lon1, lat2, lon2) {
+    const R = 6371000;
+    const toRad = (d) => (d * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  function findOppositeStop(currentStop, candidateStops, maxRadiusMeters = 250) {
+    if (!currentStop || !Array.isArray(candidateStops) || candidateStops.length === 0) return null;
+    const ids = new Set([currentStop.id, currentStop.mouteStopId, currentStop.code].filter((v) => v !== null && v !== undefined && String(v).trim() !== '').map((v) => String(v).trim()));
+    if (ids.size > 0) {
+      const byId = candidateStops.find((s) => [s?.id, s?.mouteStopId, s?.code].some((v) => v !== null && v !== undefined && ids.has(String(v).trim())));
+      if (byId) return byId;
+    }
+    const normName = normalizeStopName(currentStop.name);
+    if (normName) {
+      const byName = candidateStops.find((s) => normalizeStopName(s?.name) === normName);
+      if (byName) return byName;
+    }
+    const curPair = parseCoordPair(currentStop.lat ?? currentStop.latitude, currentStop.lon ?? currentStop.longitude);
+    if (curPair && !(curPair.lat === 0 && curPair.lon === 0)) {
+      let best = null;
+      let bestDist = maxRadiusMeters;
+      for (const s of candidateStops) {
+        const pair = parseCoordPair(s?.lat ?? s?.latitude, s?.lon ?? s?.longitude);
+        if (!pair || (pair.lat === 0 && pair.lon === 0)) continue;
+        const d = haversineMeters(curPair.lat, curPair.lon, pair.lat, pair.lon);
+        if (d <= bestDist) {
+          bestDist = d;
+          best = s;
+        }
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+
+  function departureSortKey(dep) {
+    if (dep && dep.minutesAway !== undefined && dep.minutesAway !== null && Number.isFinite(Number(dep.minutesAway))) {
+      return Number(dep.minutesAway) * 60;
+    }
+    if (dep?.expectedIso && !String(dep.expectedIso).startsWith('0001-') && !String(dep.expectedIso).startsWith('1970-')) {
+      const ms = Date.parse(dep.expectedIso);
+      if (Number.isFinite(ms)) return Math.round((ms - Date.now()) / 1000);
+    }
+    const hhmm = formatTimeHHMM(dep?.departureTime || '');
+    const sec = timeStringToSeconds(hhmm);
+    return sec >= 0 ? (dep?.isToday === false ? 86400 + sec : sec) : Number.MAX_SAFE_INTEGER;
+  }
+
+  function sortAndMergeStopDepartures(groups) {
+    const merged = [];
+    const seen = new Set();
+    for (const g of (Array.isArray(groups) ? groups : [])) {
+      if (!g || !Array.isArray(g.departures)) continue;
+      for (const dep of g.departures) {
+        if (!dep) continue;
+        const lineId = String(dep.lineId || g.lineId || '');
+        const lineCode = String(dep.lineCode || g.lineCode || lineId);
+        const key = `${lineId.toLowerCase()}|${dep.tripId || ''}|${dep.expectedIso || dep.departureTime || ''}|${dep.destination || ''}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push({
+          ...dep,
+          lineId: lineCode || lineId,
+          _filterLineId: lineId || lineCode,
+          lineColor: dep.lineColor || g.color || '',
+          lineTextColor: dep.lineTextColor || g.textColor || ''
+        });
+      }
+    }
+    merged.sort((a, b) => departureSortKey(a) - departureSortKey(b));
+    return merged;
+  }
+
   Object.assign(shared, {
     t,
     esc,
@@ -275,6 +413,11 @@
     isEstimatedVehicle,
     formatFriendlyBusLabel,
     allEstimatedVehicles,
-    normalizeDisplayLineName
+    normalizeDisplayLineName,
+    buildWalkingMapsUrl,
+    buildPlanHandoffUrl,
+    buildPlanUrl,
+    findOppositeStop,
+    sortAndMergeStopDepartures
   });
 })(typeof window !== 'undefined' ? window : globalThis);

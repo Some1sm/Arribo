@@ -465,6 +465,34 @@
       return false;
     }
     return true;
+  },
+
+  _buildCurrentPlanUrl(selectIdx) {
+    const o = document.getElementById('page-planner-origin'), d = document.getElementById('page-planner-dest');
+    const idx = Number.isInteger(selectIdx) && selectIdx >= 0 ? selectIdx : (this.activeItineraryIndex || 0);
+    const state = {
+      from: o?.value?.trim() || '', to: d?.value?.trim() || '', fromId: o?.dataset?.stopId || '', toId: d?.dataset?.stopId || '',
+      fromLat: o?.dataset?.lat, fromLon: o?.dataset?.lon, toLat: d?.dataset?.lat, toLon: d?.dataset?.lon,
+      preference: this.selectedPreference || 'fastest', timeMode: this.timeMode || 'now',
+      departureTime: document.getElementById('plan-time-val')?.value || '', departureDate: document.getElementById('plan-date-val')?.value || '', itin: idx
+    };
+    const base = window.location.pathname || '/plan';
+    if (typeof window.TransitUtils?.buildPlanUrl === 'function') return window.TransitUtils.buildPlanUrl(base, state);
+    const parts = [state.from && `from=${encodeURIComponent(state.from)}`, state.to && `to=${encodeURIComponent(state.to)}`, idx > 0 && `itin=${idx}`].filter(Boolean);
+    return parts.length ? `${base}?${parts.join('&')}` : base;
+  },
+
+  shareCurrentPlan(btn = null) {
+    const fromVal = document.getElementById('page-planner-origin')?.value?.trim() || this.t('plan.originFallback');
+    const toVal = document.getElementById('page-planner-dest')?.value?.trim() || this.t('plan.destFallback');
+    const mins = this.currentItineraries?.[this.activeItineraryIndex || 0]?.totalDurationMins ?? '?';
+    const origin = window.location.origin || `${window.location.protocol}//${window.location.host}`;
+    const fullUrl = `${origin}${this._buildCurrentPlanUrl(this.activeItineraryIndex || 0)}`;
+    const summary = this.t('plan.shareText', { from: fromVal, to: toVal, mins });
+    return window.TransitUtils?.shareContent?.({
+      title: `Arribo! — ${fromVal} → ${toVal}`, text: summary, url: fullUrl, clipboardText: `${summary} ${fullUrl}`,
+      button: btn, sharedMessage: this.t('plan.shareDone'), copiedMessage: this.t('plan.shareCopied')
+    });
   }
   });
 })();

@@ -229,7 +229,22 @@
     'footer.sourcesCount': "Fuentes de datos ({n} operadores)",
     'timeline.dir1': "Sentido 1",
     'timeline.dir2': "Sentido 2",
-    'trainPopup.noDelay': "Sin dato de retraso"
+    'trainPopup.noDelay': "Sin dato de retraso",
+    'action.departFromHere': "Salir de aquí",
+    'action.directionsToHere': "Cómo llegar",
+    'action.departFromStopTitle': "Planificar ruta desde {name}",
+    'action.directionsToStopTitle': "Planificar ruta hasta {name}",
+    'action.walkDirectionsTitle': "Indicaciones a pie hasta esta parada en Google Maps",
+    'action.share': "Compartir",
+    'action.shareStopTitle': "Compartir esta parada y las próximas salidas",
+    'share.stopCopied': "Enlace de la parada copiado al portapapeles",
+    'share.stopShared': "¡Parada compartida!",
+    'share.stopText': "Próximas salidas en {stop} ({line}){eta}",
+    'dep.showMore': "Mostrar más (+{n})",
+    'dep.showLess': "Mostrar menos",
+    'modal.allLines': "Todas las líneas",
+    'modal.lineFiltersAria': "Filtrar salidas por línea",
+    'modal.partialError': "No se han podido cargar las salidas de algunas líneas: {lines}"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('es', dict);

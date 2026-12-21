@@ -1420,6 +1420,7 @@ async function testShareLiveBusFallback() {
   // Landing network map (activeLineId is null): lineHint resolves #l<id> instead of #lnull
   const landingApp = h.createApp({ activeLineId: null, activeLineData: null });
   h.navigatorObj.userAgent = 'Mozilla/5.0 (X11; Linux x86_64)';
+  delete h.navigatorObj.share;
   const landingCopied = [];
   landingApp.copyToClipboard = (text, msg) => landingCopied.push({ text, msg });
   landingApp.shareLiveBus('2662', 'L1');

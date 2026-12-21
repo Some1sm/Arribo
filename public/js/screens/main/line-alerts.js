@@ -348,7 +348,7 @@
       }
       if (!container) return;
       if (Array.isArray(deps) && deps.length) {
-        this.renderDeparturesInto('departures-list-container', 'dep-count-badge', deps.slice(0, 12));
+        this.renderDeparturesInto('departures-list-container', 'dep-count-badge', deps, { initialLimit: 12, _wrapRows: true });
       } else {
         if (badge) badge.textContent = '0';
         container.innerHTML = `<p class="rail-departures-note">${window.TransitUtils.esc(failed ? t('rail.departuresError') : t('rail.noDepartures'))}</p>`;

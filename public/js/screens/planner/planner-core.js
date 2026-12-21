@@ -447,18 +447,39 @@ class PlannerPageApp {
     const params = new URLSearchParams(window.location.search);
     const from = params.get('from') || params.get('origin');
     const to = params.get('to') || params.get('dest') || params.get('destination');
+    const fromPair = window.TransitUtils?.parseCoordPair?.(params.get('fromLat'), params.get('fromLon'));
+    const toPair = window.TransitUtils?.parseCoordPair?.(params.get('toLat'), params.get('toLon'));
+    const pref = params.get('preference');
+    const depTime = params.get('departureTime');
+    const depDate = params.get('departureDate');
     const itin = params.get('itin');
     const itinIdx = itin !== null && !isNaN(parseInt(itin, 10)) ? parseInt(itin, 10) : 0;
-
-    const originInput = document.getElementById('page-planner-origin');
-    const destInput = document.getElementById('page-planner-dest');
-
-    if (from && originInput) originInput.value = from;
-    if (to && destInput) destInput.value = to;
-
-    if (from && to) {
-      this.runSearch(itinIdx);
+    const applyEp = (id, val, stopId, pair) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (val) el.value = val;
+      if (stopId) el.dataset.stopId = stopId;
+      if (pair && !(pair.lat === 0 && pair.lon === 0)) { el.dataset.lat = String(pair.lat); el.dataset.lon = String(pair.lon); }
+    };
+    applyEp('page-planner-origin', from, params.get('fromId'), fromPair);
+    applyEp('page-planner-dest', to, params.get('toId'), toPair);
+    if (pref && ['fastest', 'least_walking', 'direct_only'].includes(pref)) {
+      this.selectedPreference = pref;
+      document.querySelectorAll?.('.plan-pref-pill')?.forEach(p => {
+        const active = p.dataset?.pref === pref;
+        p.classList?.toggle?.('active', active);
+        p.setAttribute?.('aria-pressed', active ? 'true' : 'false');
+      });
     }
+    if (depTime || depDate) {
+      this.timeMode = 'future';
+      const tEl = document.getElementById('plan-time-val'), dEl = document.getElementById('plan-date-val'), box = document.getElementById('planner-time-inputs');
+      if (depTime && tEl) tEl.value = depTime;
+      if (depDate && dEl) dEl.value = depDate;
+      if (box) { box.classList?.remove?.('u-hidden'); box.style.display = 'block'; }
+      document.querySelectorAll?.('.plan-time-tab')?.forEach(t => t.classList?.toggle?.('active', t.dataset?.timeMode === 'future'));
+    }
+    if (from && to) this.runSearch(itinIdx);
   }
 
   esc(str) {

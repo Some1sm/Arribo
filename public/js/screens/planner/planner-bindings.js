@@ -120,8 +120,12 @@
       prefsGroup.addEventListener('click', (e) => {
         const pill = e.target.closest('.plan-pref-pill');
         if (!pill) return;
-        document.querySelectorAll('.plan-pref-pill').forEach(p => p.classList.remove('active'));
+        document.querySelectorAll('.plan-pref-pill').forEach(p => {
+          p.classList.remove('active');
+          p.setAttribute?.('aria-pressed', 'false');
+        });
         pill.classList.add('active');
+        pill.setAttribute?.('aria-pressed', 'true');
         this.selectedPreference = pill.dataset.pref || 'fastest';
         if (originInput && originInput.value.trim() && destInput && destInput.value.trim()) {
           this.runSearch();
@@ -227,6 +231,12 @@
       resultsContainer.addEventListener('click', (e) => {
         if (e.target.closest('.plan-retry-btn')) {
           this.runSearch();
+          return;
+        }
+        const shareBtn = e.target.closest('.btn-planner-share');
+        if (shareBtn) {
+          e.stopPropagation();
+          this.shareCurrentPlan(shareBtn);
           return;
         }
         if (e.target.closest('a')) return;

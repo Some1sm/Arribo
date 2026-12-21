@@ -156,20 +156,17 @@
       }
     }
 
-    if (mapsLinkEl) {
-      if (stop.lat && stop.lon) {
-        mapsLinkEl.href = `https://www.google.com/maps/search/?api=1&query=${stop.lat},${stop.lon}`;
-      } else {
-        const query = encodeURIComponent((stop.name || 'Mataró') + ' Mataró');
-        mapsLinkEl.href = `https://www.google.com/maps/search/?api=1&query=${query}`;
-      }
-    }
+    if (mapsLinkEl) mapsLinkEl.href = window.TransitUtils.buildWalkingMapsUrl(stop);
 
-    // Update target stop quick actions
-    const planAction = document.getElementById('btn-target-plan-from');
-    if (planAction) {
-      planAction.href = `/plan?from=${encodeURIComponent(stop.name || '')}`;
-      planAction.title = stop.name ? window.TransitUtils.t('stop.planFrom', { name: stop.name }) : window.TransitUtils.t('stop.planTitle');
+    const planFromEl = document.getElementById('btn-target-plan-from');
+    if (planFromEl) {
+      planFromEl.href = window.TransitUtils.buildPlanHandoffUrl('from', stop);
+      planFromEl.title = stop.name ? window.TransitUtils.t('action.departFromStopTitle', { name: stop.name }) : window.TransitUtils.t('stop.planTitle');
+    }
+    const planToEl = document.getElementById('btn-target-plan-to');
+    if (planToEl) {
+      planToEl.href = window.TransitUtils.buildPlanHandoffUrl('to', stop);
+      planToEl.title = stop.name ? window.TransitUtils.t('action.directionsToStopTitle', { name: stop.name }) : window.TransitUtils.t('action.directionsToHere');
     }
     this.updateTargetFavButton(stop.id || stop.code);
 
@@ -518,9 +515,9 @@
       const effectiveLineId = dep.lineId || fallbackLineId;
       const linePrefix = effectiveLineId ? shared.t('dep.linePrefix', { id: effectiveLineId }) : '';
       const etaSuffix = minsText ? `, ${minsText}` : '';
-      const lineBadgeHtml = (showLineBadge && dep.lineId)
-        ? `<span class="line-badge-sm">${this.esc(dep.lineId)}</span>`
-        : '';
+      const badgeBg = dep.lineColor ? shared.safeCssColor(dep.lineColor) : '';
+      const badgeAttrs = badgeBg ? ` data-badge-bg="${badgeBg}" data-badge-fg="${shared.contrastInk(badgeBg, dep.lineTextColor)}"` : '';
+      const lineBadgeHtml = (showLineBadge && dep.lineId) ? `<span class="line-badge-sm"${badgeAttrs}>${this.esc(dep.lineId)}</span>` : '';
 
       return `
         <div class="departure-item ${idx === 0 ? 'highlight-next' : ''} ${hasActiveBus ? 'clickable-bus-dep' : ''}"
@@ -571,40 +568,39 @@
     return itemsHtml;
   },
 
-  renderDeparturesInto(containerId, badgeId, departures) {
-    const container = document.getElementById(containerId);
-    const badge = document.getElementById(badgeId);
-    if (!container) return;
-
-    const visible = Array.isArray(departures) ? departures.slice(0, 5) : [];
-    if (badge) badge.textContent = window.TransitUtils.t(visible.length === 1 ? 'dep.countOne' : 'dep.count', { n: visible.length });
-
-    if (visible.length === 0) {
-      container.innerHTML = `
-        <div class="departure-item departure-item--empty">
-          ${this.esc(window.TransitUtils.t('dep.none'))}
-        </div>
-      `;
-      return;
-    }
-
-    const targetStopSeq = this.activeLineData?.targetStop?.seq || null;
-    const targetStopId = this.targetStopId || this.activeLineData?.targetStop?.id || null;
-    const targetStop = (this.activeLineData?.stops || []).find(s => String(s.id) === String(targetStopId)) || this.activeLineData?.targetStop || null;
-    const cancelledBanner = targetStop?.isCancelled ? `
-      <div class="cancelled-stop-banner">
-        <span class="cancelled-stop-banner-icon">⚠️</span>
-        <div><strong>${this.esc(window.TransitUtils.t('dep.cancelledTitle'))}</strong> ${this.esc(window.TransitUtils.t('dep.cancelledText'))}</div>
-      </div>
-    ` : '';
-
-    container.innerHTML = cancelledBanner + this.buildDepartureRowsHtml(visible, {
-      stopSeq: targetStopSeq,
-      stopId: targetStopId,
-      showLineBadge: false,
-      showDestination: this.activeDirection === 'both' || this.activeLineData?.direction === 'both',
-      fallbackLineId: this.activeLineId || ''
+  applyBadgeColors(root) {
+    root?.querySelectorAll?.('.line-badge-sm[data-badge-bg]')?.forEach(el => {
+      el.style.background = el.dataset.badgeBg;
+      if (el.dataset.badgeFg) el.style.color = el.dataset.badgeFg;
     });
+  },
+
+  renderDeparturesInto(containerId, badgeId, departures, opts = {}) {
+    const container = document.getElementById(containerId), badge = document.getElementById(badgeId);
+    if (!container) return;
+    const allDeps = Array.isArray(departures) ? departures : [];
+    const initialLimit = Number.isInteger(opts.initialLimit) && opts.initialLimit > 0 ? opts.initialLimit : (window.TransitUtils?.isRailLineId?.(this.activeLineId) ? 12 : 5);
+    const expandKey = `${containerId}|${this.activeLineId || ''}|${this.targetStopId || this.activeLineData?.targetStop?.id || ''}`;
+    const isExpanded = Boolean(this._expandedBoards?.get(expandKey));
+    const visible = (isExpanded || allDeps.length <= initialLimit) ? allDeps : allDeps.slice(0, initialLimit);
+    if (badge) badge.textContent = window.TransitUtils.t(visible.length === 1 ? 'dep.countOne' : 'dep.count', { n: visible.length });
+    if (allDeps.length === 0) { container.innerHTML = `<div class="departure-item departure-item--empty">${this.esc(window.TransitUtils.t('dep.none'))}</div>`; return; }
+    const targetStopSeq = this.activeLineData?.targetStop?.seq || null, targetStopId = this.targetStopId || this.activeLineData?.targetStop?.id || null;
+    const targetStop = (this.activeLineData?.stops || []).find(s => String(s.id) === String(targetStopId)) || this.activeLineData?.targetStop || null;
+    const cancelledBanner = targetStop?.isCancelled ? `<div class="cancelled-stop-banner"><span class="cancelled-stop-banner-icon">⚠️</span><div><strong>${this.esc(window.TransitUtils.t('dep.cancelledTitle'))}</strong> ${this.esc(window.TransitUtils.t('dep.cancelledText'))}</div></div>` : '';
+    const extraCount = allDeps.length - initialLimit;
+    const toggleHtml = extraCount > 0 ? `<button type="button" class="btn-departures-toggle" data-dep-toggle="${this.esc(containerId)}" aria-expanded="${isExpanded ? 'true' : 'false'}" aria-controls="${this.esc(containerId)}">${this.esc(window.TransitUtils.t(isExpanded ? 'dep.showLess' : 'dep.showMore', { n: extraCount }))}</button>` : '';
+    const rowsHtml = cancelledBanner + this.buildDepartureRowsHtml(visible, { stopSeq: targetStopSeq, stopId: targetStopId, showLineBadge: false, showDestination: this.activeDirection === 'both' || this.activeLineData?.direction === 'both', fallbackLineId: this.activeLineId || '' }) + toggleHtml;
+    const existingWrap = opts._preserveSiblings && container.querySelector?.('.departures-rows-wrap');
+    if (existingWrap) existingWrap.innerHTML = rowsHtml;
+    else container.innerHTML = opts._wrapRows ? `<div class="departures-rows-wrap">${rowsHtml}</div>` : rowsHtml;
+    this.applyBadgeColors(container);
+    const toggleBtn = container.querySelector?.('.btn-departures-toggle');
+    if (toggleBtn) toggleBtn.onclick = () => {
+      this._expandedBoards ||= new Map();
+      this._expandedBoards.set(expandKey, !isExpanded);
+      this.renderDeparturesInto(containerId, badgeId, allDeps, { ...opts, _preserveSiblings: Boolean(opts._wrapRows) });
+    };
   }
   });
 })();

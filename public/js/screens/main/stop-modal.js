@@ -189,10 +189,36 @@
 
     // Silent background fetch / SWR revalidation
     this._inspectStopReq ||= this._createRequest();
+    this._cancelHubLineDeps?.();
     const reqSeq = (this._inspectStopSeq = (this._inspectStopSeq || 0) + 1);
     const reqStopId = String(stopId);
     const reqLineId = this.activeLineId;
     this._activeInspectStopId = reqStopId;
+
+    const lineMeta = this.activeLineData || this.availableLines?.find?.(l => String(l.id) === String(reqLineId)) || {};
+    this._modalBoard = {
+      reqSeq,
+      stopId: reqStopId,
+      currIndex,
+      stopsList,
+      currStop,
+      primaryLine: {
+        lineId: String(reqLineId || ''),
+        code: lineMeta.code || (reqLineId ? (/^\d+$/.test(String(reqLineId)) ? `L${reqLineId}` : String(reqLineId)) : ''),
+        color: lineMeta.color || '#0ea5e9',
+        textColor: lineMeta.textColor || ''
+      },
+      primaryDeps: Array.isArray(cachedEntry?.data?.departures) ? cachedEntry.data.departures : [],
+      hubLines: [],
+      hubDepsByLine: new Map(),
+      failedLines: [],
+      filterLineId: 'all'
+    };
+    const filterBar = document.getElementById('modal-line-filters');
+    if (filterBar) { filterBar.hidden = true; filterBar.innerHTML = ''; }
+    const partialNote = document.getElementById('modal-partial-note');
+    if (partialNote) { partialNote.hidden = true; partialNote.textContent = ''; }
+    this._syncModalActionLinks(currStop || { id: stopId, name: displayName }, cachedEntry?.data?.departures || []);
 
     const isCurrentInspect = () => (
       this._inspectStopSeq === reqSeq &&
@@ -244,32 +270,34 @@
   renderModalDepartures(data, stopId, currIndex, stopsList) {
     const listEl = document.getElementById('modal-departures-list');
     const countBadge = document.getElementById('modal-departures-count-badge');
-    const mapsLink = document.getElementById('modal-maps-link');
     if (!listEl) return;
 
     const deps = data?.departures || [];
     const stopObj = data?.stop || {};
-
-    if (countBadge) countBadge.textContent = window.TransitUtils.t(deps.length === 1 ? 'dep.countOne' : 'dep.count', { n: deps.length });
-
-    if (mapsLink && stopObj.lat && stopObj.lon) {
-      mapsLink.href = `https://www.google.com/maps/search/?api=1&query=${stopObj.lat},${stopObj.lon}`;
-    }
-
-    if (deps.length === 0) {
-      listEl.innerHTML = `<div class="modal-departures-empty">${this.esc(window.TransitUtils.t('modal.none'))}</div>`;
-      return;
-    }
-
     const currStop = (currIndex >= 0 && stopsList) ? stopsList[currIndex] : null;
-    const stopSeq = currStop?.seq || (currIndex >= 0 ? currIndex + 1 : null);
+    const mergedStop = {
+      id: stopObj.id || currStop?.id || stopId,
+      code: stopObj.code || currStop?.code,
+      name: stopObj.name || currStop?.name || window.TransitUtils.t('stop.fallbackName'),
+      lat: stopObj.lat ?? currStop?.lat,
+      lon: stopObj.lon ?? currStop?.lon
+    };
+    this._syncModalActionLinks(mergedStop, deps);
 
-    listEl.innerHTML = this.buildDepartureRowsHtml(deps, {
-      stopSeq,
-      stopId,
-      showLineBadge: true,
-      fallbackLineId: ''
-    });
+    if (this._modalBoard && String(this._modalBoard.stopId) === String(stopId)) {
+      this._modalBoard.primaryDeps = deps;
+      this._modalBoard.currIndex = currIndex;
+      this._modalBoard.stopsList = stopsList;
+      this._renderModalBoard();
+    } else {
+      if (countBadge) countBadge.textContent = window.TransitUtils.t(deps.length === 1 ? 'dep.countOne' : 'dep.count', { n: deps.length });
+      if (deps.length === 0) {
+        listEl.innerHTML = `<div class="modal-departures-empty">${this.esc(window.TransitUtils.t('modal.none'))}</div>`;
+      } else {
+        const stopSeq = currStop?.seq || (currIndex >= 0 ? currIndex + 1 : null);
+        listEl.innerHTML = this.buildDepartureRowsHtml(deps, { stopSeq, stopId, showLineBadge: true, fallbackLineId: '' });
+      }
+    }
 
     // Configure Proximity Wake-Up Alarm Button
     const alarmBtn = document.getElementById('modal-proximity-alarm-btn');
@@ -296,6 +324,8 @@
     this._inspectStopReq?.cancel();
     this._hubConnSeq = (this._hubConnSeq || 0) + 1;
     this._hubConnReq?.cancel();
+    this._cancelHubLineDeps?.();
+    this._modalBoard = null;
     this._closeModalBackdrop(document.getElementById('stop-modal-backdrop'));
   },
 
@@ -402,8 +432,10 @@
         btn.appendChild(badge);
         btn.appendChild(meta);
         btn.addEventListener('click', () => {
-          this.closeStopModal();
-          if (c.lineId) {
+          if (this._modalBoard && String(this._modalBoard.stopId) === String(stopId) && c.lineId) {
+            this.setModalLineFilter(c.lineId);
+          } else if (c.lineId) {
+            this.closeStopModal();
             this.switchLine(c.lineId, c.stopId || null);
           }
         });
@@ -413,6 +445,12 @@
       box.appendChild(header);
       box.appendChild(pills);
       box.hidden = false;
+
+      if (this._modalBoard && String(this._modalBoard.stopId) === String(stopId)) {
+        this._modalBoard.hubLines = visible;
+        this._renderModalLineFilters();
+        this._fetchHubLineDepartures(visible, reqSeq);
+      }
     } catch (err) {
       if (err?.name === 'AbortError') return;
       // Non-critical enhancement; ignore network errors.

@@ -258,11 +258,17 @@
         this.activeBuses = lData.activeBuses || [];
         this.setLineCache(routeKey, lData);
 
-        // Validate if savedStopId is in current route's stops; if not (or if not set), default to the 1st stop
+        const pend = this._pendingOppositeStop;
+        const oppStop = (pend && String(pend.lineId) === String(lId) && String(pend.dir) === String(dir))
+          ? (this._pendingOppositeStop = null, window.TransitUtils?.findOppositeStop?.(pend.stop, this.allStops) || null) : null;
         const isSavedValid = savedStopId && this.allStops.some(s => String(s.id || s.mouteStopId || s.code) === String(savedStopId));
-        activeTargetId = isSavedValid 
-          ? savedStopId 
-          : (this.allStops[0]?.id || this.allStops[0]?.mouteStopId || this.allStops[0]?.code || null);
+        activeTargetId = oppStop ? String(oppStop.id || oppStop.mouteStopId || oppStop.code)
+          : (isSavedValid ? savedStopId : (this.allStops[0]?.id || this.allStops[0]?.mouteStopId || this.allStops[0]?.code || null));
+        if (oppStop && activeTargetId) {
+          this.targetStopsByLine[routeKey] = this.targetStopsByLine[lId] = activeTargetId;
+          try { localStorage.setItem('bad_amb_target_stops', JSON.stringify(this.targetStopsByLine)); } catch {}
+          this.currentTargetStop = oppStop; this.syncLineHash?.(lId, dir, activeTargetId);
+        }
 
         // 1. Update Header, Banner & Directions immediately
         this.updateHeaderBrand(lData);

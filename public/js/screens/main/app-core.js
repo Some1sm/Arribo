@@ -360,7 +360,7 @@ constructor() {
 
     if (busParam) this.pendingFocusBusId = String(busParam).trim();
     if (stopParam) this.pendingFocusStopId = String(stopParam).trim();
-    if (dirParam) this.pendingDirection = String(dirParam).trim();
+    if (dirParam) { this.pendingDirection = String(dirParam).trim(); this.activeDirection = this.pendingDirection; }
     if (qParam) this.pendingSearchQuery = String(qParam).trim();
 
     if (!rawHash && lineParam) {
@@ -772,12 +772,9 @@ constructor() {
 
   switchDirection(dirId, opts = {}) {
     if (!dirId || dirId === this.activeDirection) return;
-    if (this.activeDirection !== 'both') {
-      this._lastSingleDir = this.activeDirection;
-    }
-    if (!opts.auto) {
-      this._autoPickActiveDirLine = null;
-    }
+    const prevStop = this.getCurrentTargetStop?.() || this.currentTargetStop || null;
+    if (this.activeDirection !== 'both') this._lastSingleDir = this.activeDirection;
+    if (!opts.auto) this._autoPickActiveDirLine = null;
     this.activeDirection = String(dirId);
     this._cancelRailStationRequest();
     if (this.activeDirection !== 'both') {
@@ -786,21 +783,12 @@ constructor() {
     }
     this.selectedVehicleId = null;
     this.mapController?.clearVehicleTrail();
-
-    // 1. Immediately toggle active and loading classes on all direction buttons & tabs (0ms response)
     const dirButtons = document.querySelectorAll('.btn-direction, .btn-stops-dir-tab');
     dirButtons.forEach(btn => {
-      const bDir = btn.getAttribute('data-dir-id') || btn.getAttribute('data-direction');
-      const isMatch = String(bDir) === String(dirId);
+      const isMatch = String(btn.getAttribute('data-dir-id') || btn.getAttribute('data-direction')) === String(dirId);
       btn.classList.toggle('active', isMatch);
-      if (isMatch) {
-        btn.classList.add('loading');
-      } else {
-        btn.classList.remove('loading');
-      }
+      btn.classList.toggle('loading', isMatch);
     });
-
-    // 2. Instant Optimistic Render from cached route data if available
     const lId = this.activeLineId;
     const routeKey = `${lId}_${this.activeDirection}`;
     const cached = this.lineCache.get(routeKey);
@@ -812,55 +800,46 @@ constructor() {
         for (const dir of cached.allDirections) {
           for (const s of (dir.stops || [])) {
             const last = merged[merged.length - 1];
-            if (!last || String(last.id || last.mouteStopId || last.code) !== String(s.id || s.mouteStopId || s.code)) {
-              merged.push(s);
-            }
+            if (!last || String(last.id || last.mouteStopId || last.code) !== String(s.id || s.mouteStopId || s.code)) merged.push(s);
           }
         }
         this.allStops = merged.map((s, idx) => ({ ...s, seq: idx + 1 }));
       } else {
         this.allStops = cached.stops || [];
       }
-
+      const matchedOpp = window.TransitUtils?.findOppositeStop?.(prevStop, this.allStops) || null;
       const savedStopId = this.targetStopsByLine[routeKey] || null;
       const isSavedValid = savedStopId && this.allStops.some(s => String(s.id || s.mouteStopId || s.code) === String(savedStopId));
-      const activeTargetId = isSavedValid ? savedStopId : (this.allStops[0]?.id || this.allStops[0]?.mouteStopId || this.allStops[0]?.code || null);
-
+      const activeTargetId = matchedOpp ? String(matchedOpp.id || matchedOpp.mouteStopId || matchedOpp.code)
+        : (isSavedValid ? savedStopId : (this.allStops[0]?.id || this.allStops[0]?.mouteStopId || this.allStops[0]?.code || null));
+      if (matchedOpp && activeTargetId) {
+        this.targetStopsByLine[routeKey] = activeTargetId;
+        this.targetStopsByLine[lId] = activeTargetId;
+        try { localStorage.setItem('bad_amb_target_stops', JSON.stringify(this.targetStopsByLine)); } catch {}
+        this.currentTargetStop = matchedOpp;
+      }
+      this._pendingOppositeStop = null;
+      this.syncLineHash?.(lId, this.activeDirection, activeTargetId);
       this.updateHeaderBrand(cached);
       this.renderLineBanner(cached);
       this.populateSelect('target-stop-select', cached, activeTargetId);
       this.renderRouteTimeline(cached, activeTargetId);
       this.renderStopsBrowser(cached, lId);
-
       const lineColor = cached.color || '#009485';
       const coords = cached.coords || cached.polyline || cached.allDirections?.[0]?.coords || cached.allDirections?.[0]?.polyline || [];
       const secondaryCoords = isBoth ? (cached.secondaryCoords || cached.allDirections?.[1]?.coords || cached.allDirections?.[1]?.polyline || null) : null;
       const secondaryStops = isBoth ? (cached.secondaryStops || cached.allDirections?.[1]?.stops || null) : null;
       const secondaryColor = isBoth ? (cached.secondaryColor || '#38bdf8') : '#38bdf8';
-
-      this.mapController.renderStops(
-        cached.stops || [],
-        activeTargetId,
-        (s) => this.inspectStop(s.id || s.mouteStopId, s.name),
-        true,
-        lineColor,
-        coords,
-        secondaryCoords,
-        secondaryStops,
-        secondaryColor,
-        lId,
-        this.activeDirection,
-        cached.geometryEstimated === undefined ? null : { estimated: Boolean(cached.geometryEstimated), source: String(cached.geometrySource || '') }
-      );
+      this.mapController.renderStops(cached.stops || [], activeTargetId, (s) => this.inspectStop(s.id || s.mouteStopId, s.name), true, lineColor, coords, secondaryCoords, secondaryStops, secondaryColor, lId, this.activeDirection, cached.geometryEstimated === undefined ? null : { estimated: Boolean(cached.geometryEstimated), source: String(cached.geometrySource || '') });
       this.renderMapDirectionLegend(cached, isBoth, lineColor, secondaryColor);
-    } else if (this.activeLineData) {
-      const etaMins = document.getElementById('target-countdown');
-      if (etaMins) {
-        etaMins.innerHTML = '<span class="loading-spinner-inline loading-spinner-inline--lg loading-spinner-inline--gap-sm"></span>';
+    } else {
+      this._pendingOppositeStop = prevStop ? { lineId: lId, dir: this.activeDirection, stop: prevStop } : null;
+      this.syncLineHash?.(lId, this.activeDirection, this.targetStopsByLine[routeKey] || null);
+      if (this.activeLineData) {
+        const etaMins = document.getElementById('target-countdown');
+        if (etaMins) etaMins.innerHTML = '<span class="loading-spinner-inline loading-spinner-inline--lg loading-spinner-inline--gap-sm"></span>';
       }
     }
-
-    // 3. Fetch fresh data
     const refreshPromise = this.refreshAllData(true);
     const expectedSeq = this.activeRequestSeq;
     refreshPromise.finally(() => {

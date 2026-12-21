@@ -92,7 +92,12 @@
     'plan.guideStepCounter': "Pas {cur} de {total}",
     'plan.guideFinish': "Completar viatge 🎉",
     'plan.guideNext': "Següent pas ➔",
-    'plan.gpsLoading': "Localitzant..."
+    'plan.gpsLoading': "Localitzant...",
+    'plan.shareBtn': "Compartir",
+    'plan.shareTitle': "Compartir aquest itinerari",
+    'plan.shareCopied': "Enllaç de la ruta copiat al porta-retalls",
+    'plan.shareDone': "Ruta compartida!",
+    'plan.shareText': "Ruta Arribo!: {from} → {to} (~{mins} min)"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {
     global.ArriboI18n._register('ca', dict);

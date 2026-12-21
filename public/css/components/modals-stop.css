@@ -151,7 +151,53 @@
 }
 
 .modal-hub-toggle:focus-visible,
-.modal-hub-pill:focus-visible {
+.modal-hub-pill:focus-visible,
+.modal-line-filter-pill:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+
+.modal-line-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 0.65rem;
+}
+
+.modal-line-filter-pill {
+  min-height: var(--target-size-min);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background var(--transition-fast), color var(--transition-fast);
+}
+
+.modal-line-filter-pill.active {
+  border-color: var(--c10-primary);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.modal-partial-note {
+  margin-bottom: 0.55rem;
+  padding: 0.4rem 0.65rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--accent-warning);
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  font-size: 0.74rem;
+  line-height: 1.35;
+}
+
+.modal-action-link {
+  text-decoration: none;
 }
