@@ -243,7 +243,12 @@
           if (readTarget(el, prop) !== value) writeTarget(el, prop, value);
         });
       }
-      if (global.document) global.document.documentElement.lang = lang;
+      if (global.document) {
+        global.document.documentElement.lang = lang;
+        if (root === global.document) {
+          global.document.documentElement.removeAttribute?.('data-i18n-pending');
+        }
+      }
     },
 
     setLang(next) {
@@ -303,12 +308,16 @@
     const bootLang = lang;
     const bootSeq = switchSeq;
     I18n.ready = loadLocale(bootLang).then(ok => {
-      if (!ok || bootSeq !== switchSeq || lang !== bootLang) return;
+      if (!ok || bootSeq !== switchSeq || lang !== bootLang) {
+        global.document?.documentElement?.removeAttribute?.('data-i18n-pending');
+        return;
+      }
       I18n.apply();
       I18n.mountPickers();
       global.document?.dispatchEvent(new CustomEvent('arribo:lang', { detail: { lang } }));
     });
   } else {
+    global.document?.documentElement?.removeAttribute?.('data-i18n-pending');
     I18n.ready = Promise.resolve();
   }
 })(window);

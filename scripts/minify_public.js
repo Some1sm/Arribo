@@ -38,6 +38,9 @@ const esbuild = require('esbuild');
 const { bundleCss } = require('./lib/css_bundle');
 
 const SOURCE_PUBLIC = path.resolve(__dirname, '..', 'public');
+const PRESERVED_STANDALONE_SCRIPTS = [
+  'js/shared/boot-prefs.js'
+];
 const PRESERVED_LOCALE_FILES = [
   'js/i18n/common/es.js',
   'js/i18n/common/en.js',
@@ -275,13 +278,13 @@ function buildPageBundles(root) {
   return { bundles, bytesBefore, bytesAfter };
 }
 
-function minifyPreservedLocales(root) {
+function minifyPreservedFiles(root, relFiles) {
   const kept = new Set();
   let files = 0;
   let bytesBefore = 0;
   let bytesAfter = 0;
 
-  for (const rel of PRESERVED_LOCALE_FILES) {
+  for (const rel of relFiles) {
     const file = path.join(root, ...rel.split('/'));
     if (!fs.existsSync(file)) continue;
     const source = fs.readFileSync(file, 'utf8');
@@ -294,6 +297,14 @@ function minifyPreservedLocales(root) {
   }
 
   return { kept, files, bytesBefore, bytesAfter };
+}
+
+function minifyPreservedLocales(root) {
+  return minifyPreservedFiles(root, PRESERVED_LOCALE_FILES);
+}
+
+function minifyPreservedStandaloneScripts(root) {
+  return minifyPreservedFiles(root, PRESERVED_STANDALONE_SCRIPTS);
 }
 
 function pruneSupersededJs(root, keptFiles) {
@@ -337,6 +348,11 @@ function rewriteServiceWorker(root, bundles) {
   }
   if (fs.existsSync(path.join(root, 'css', 'index.css'))) {
     coreShell.push('  `/css/index.css?v=${VERSION}`');
+  }
+  for (const rel of PRESERVED_STANDALONE_SCRIPTS) {
+    if (fs.existsSync(path.join(root, ...rel.split('/')))) {
+      coreShell.push(`  \`/${rel}?v=\${VERSION}\``);
+    }
   }
 
   const coreBundleNames = ['common', 'feature-map', 'index'];
@@ -407,18 +423,19 @@ function minifyPublicDir(dir) {
 
   const cssTargets = listCssEntrypoints(root);
   const { bundles, bytesBefore: bundleBefore, bytesAfter: bundleAfter } = buildPageBundles(root);
+  const { kept: keptStandalone, files: standaloneCount, bytesBefore: standaloneBefore, bytesAfter: standaloneAfter } = minifyPreservedStandaloneScripts(root);
   const { kept: keptLocales, files: localeCount, bytesBefore: localeBefore, bytesAfter: localeAfter } = minifyPreservedLocales(root);
 
-  if (bundles.length === 0 && localeCount === 0 && cssTargets.length === 0) {
+  if (bundles.length === 0 && standaloneCount === 0 && localeCount === 0 && cssTargets.length === 0) {
     throw new Error('no js/css files found to minify');
   }
 
-  const keptJs = new Set(keptLocales);
+  const keptJs = new Set([...keptStandalone, ...keptLocales]);
   for (const b of bundles) keptJs.add(b.bundlePath);
   pruneSupersededJs(root, keptJs);
 
-  let bytesBefore = bundleBefore + localeBefore;
-  let bytesAfter = bundleAfter + localeAfter;
+  let bytesBefore = bundleBefore + standaloneBefore + localeBefore;
+  let bytesAfter = bundleAfter + standaloneAfter + localeAfter;
 
   for (const file of cssTargets) {
     const expanded = bundleCss(file);
@@ -439,7 +456,7 @@ function minifyPublicDir(dir) {
   }
 
   return {
-    files: bundles.length + localeCount + cssTargets.length,
+    files: bundles.length + standaloneCount + localeCount + cssTargets.length,
     bundles: bundles.length,
     bytesBefore,
     bytesAfter

@@ -114,6 +114,7 @@
     renderFooterSources: s.renderFooterSources,
     getStoredTheme: s.getStoredTheme,
     setStoredTheme: s.setStoredTheme,
+    syncThemeColor: s.syncThemeColor,
     initThemeToggle: s.initThemeToggle,
     initStaticPageShell: s.initStaticPageShell,
     getStoredMotion: s.getStoredMotion,

@@ -90,6 +90,7 @@ const MAIN_APP_CORE_FILES = [
 
 const MAIN_APP_BOOT_FILE = 'public/js/screens/main/main-boot.js';
 
+const BOOT_PREFS_FILE = 'public/js/shared/boot-prefs.js';
 const STORAGE_FILE = 'public/js/shared/storage.js';
 const REQUESTS_FILE = 'public/js/shared/requests.js';
 const PWA_FILE = 'public/js/shared/pwa.js';
@@ -290,6 +291,7 @@ module.exports = {
   PLANNER_BOOT_FILE,
   MAIN_APP_CORE_FILES,
   MAIN_APP_BOOT_FILE,
+  BOOT_PREFS_FILE,
   STORAGE_FILE,
   REQUESTS_FILE,
   PWA_FILE,

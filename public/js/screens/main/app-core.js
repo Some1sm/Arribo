@@ -216,48 +216,48 @@ constructor() {
   },
 
   getInitialTheme() {
-    if (typeof window !== 'undefined' && window.TransitUtils && typeof window.TransitUtils.getStoredTheme === 'function') {
+    if (typeof window !== 'undefined' && window.TransitUtils?.getStoredTheme) {
       return window.TransitUtils.getStoredTheme();
     }
     const saved = localStorage.getItem('arribo_theme') || localStorage.getItem('bad_amb_theme');
     if (saved === 'light' || saved === 'dark') return saved;
-    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
-      return 'light';
-    }
-    return 'dark';
+    return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   },
 
   initTheme() {
     document.documentElement.setAttribute('data-theme', this.currentTheme);
+    this._syncThemeMeta(this.currentTheme);
     this.updateThemeButton();
-    if (window.matchMedia) {
-      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
-        const hasSaved = localStorage.getItem('arribo_theme') || localStorage.getItem('bad_amb_theme');
-        if (!hasSaved) {
-          this.setTheme(e.matches ? 'dark' : 'light', false);
-        }
-      });
-    }
+    window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+      if (!(localStorage.getItem('arribo_theme') || localStorage.getItem('bad_amb_theme'))) {
+        this.setTheme(e.matches ? 'dark' : 'light', false);
+      }
+    });
+  },
+
+  _syncThemeMeta(theme) {
+    if (typeof window !== 'undefined' && window.TransitUtils?.syncThemeColor) return window.TransitUtils.syncThemeColor(theme);
+    const col = theme === 'light' ? '#f3f4f6' : '#111315';
+    const sel = 'meta[name="theme-color"]';
+    const ms = document.querySelectorAll ? [...document.querySelectorAll(sel)] : [document.querySelector?.(sel)].filter(Boolean);
+    ms.forEach((m, i) => { m.setAttribute?.('content', col); if (i) m.remove?.(); else m.removeAttribute?.('media'); });
   },
 
   setTheme(theme, save = true) {
     this.currentTheme = theme;
-    if (save && typeof window !== 'undefined' && window.TransitUtils && typeof window.TransitUtils.setStoredTheme === 'function') {
+    if (save && typeof window !== 'undefined' && window.TransitUtils?.setStoredTheme) {
       window.TransitUtils.setStoredTheme(theme);
     } else {
       document.documentElement.setAttribute('data-theme', theme);
+      this._syncThemeMeta(theme);
       if (save) {
         localStorage.setItem('arribo_theme', theme);
         localStorage.setItem('bad_amb_theme', theme);
       }
     }
     this.updateThemeButton();
-    if (this.mapController) {
-      this.mapController.setTheme(theme);
-    }
-    if (this.networkMap) {
-      this.networkMap.setTheme(theme);
-    }
+    this.mapController?.setTheme(theme);
+    this.networkMap?.setTheme(theme);
   },
 
   toggleTheme() {

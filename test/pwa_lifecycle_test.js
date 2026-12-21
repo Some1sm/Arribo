@@ -29,6 +29,7 @@ const EXPECTED_HOME_SHELL = [
   `/css/base.css?v=${swVer}`,
   `/css/index.css?v=${swVer}`,
   ...[
+    fl.BOOT_PREFS_FILE,
     ...fl.SHARED_UTILS_FILES,
     ...fl.I18N_LOCALE_FILES('ca', ['common', 'main']),
     fl.I18N_ENGINE_FILE,

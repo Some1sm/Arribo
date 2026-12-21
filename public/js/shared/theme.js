@@ -43,6 +43,30 @@
     return 'dark';
   }
 
+  function syncThemeColor(theme) {
+    const doc = global.document;
+    if (!doc) return;
+    const color = theme === 'light' ? '#f3f4f6' : '#111315';
+    const metas = typeof doc.querySelectorAll === 'function'
+      ? doc.querySelectorAll('meta[name="theme-color"]')
+      : [];
+    if (metas && metas.length) {
+      for (let i = 0; i < metas.length; i++) {
+        metas[i].setAttribute?.('content', color);
+        if (i === 0) metas[i].removeAttribute?.('media');
+        else metas[i].remove?.();
+      }
+      return;
+    }
+    const meta = typeof doc.querySelector === 'function'
+      ? doc.querySelector('meta[name="theme-color"]')
+      : null;
+    if (meta) {
+      meta.setAttribute?.('content', color);
+      meta.removeAttribute?.('media');
+    }
+  }
+
   function setStoredTheme(theme) {
     if (theme !== 'light' && theme !== 'dark') return;
     try {
@@ -52,6 +76,7 @@
       }
     } catch {}
     global.document?.documentElement?.setAttribute?.('data-theme', theme);
+    syncThemeColor(theme);
   }
 
   function resolveButton(doc, target) {
@@ -68,6 +93,7 @@
     const doc = global.document;
     const saved = getStoredTheme();
     doc?.documentElement?.setAttribute?.('data-theme', saved);
+    syncThemeColor(saved);
 
     const btn = resolveButton(doc, buttonSelector);
     if (btn && !boundThemeButtons.has(btn) && typeof btn.addEventListener === 'function') {
@@ -359,6 +385,7 @@
     renderFooterSources,
     getStoredTheme,
     setStoredTheme,
+    syncThemeColor,
     initThemeToggle,
     initStaticPageShell,
     getStoredMotion,

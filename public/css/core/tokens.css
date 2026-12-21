@@ -393,3 +393,9 @@
   }
 }
 
+/* Suppress untranslated Catalan text briefly while es/en dictionaries apply (fails open in 200 ms) */
+html[data-i18n-pending="1"] [data-i18n] {
+  visibility: hidden;
+}
+
+

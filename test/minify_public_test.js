@@ -31,6 +31,9 @@ const PAGES = ['dades', 'fonts', 'index', 'plan', 'sobre'];
 const SHARED_CHUNKS = ['common', 'feature-map'];
 const FEATURE_MAP_PAGES = new Set(['index', 'plan']);
 const MAX_TOTAL_BUNDLE_BYTES = 910 * 1024;
+const PRESERVED_STANDALONE_SCRIPTS = [
+  'js/shared/boot-prefs.js'
+];
 const PRESERVED_LOCALES = [
   'js/i18n/common/en.js',
   'js/i18n/common/es.js',
@@ -187,17 +190,18 @@ async function run() {
     assert.equal(result.bundles, expectedBundleCount, 'must emit 2 shared chunks + 5 per-page JS bundles');
     assert.equal(
       result.files,
-      expectedBundleCount + PRESERVED_LOCALES.length + cssFiles.length,
-      'must count 7 bundles + 10 preserved split locales + 4 css files'
+      expectedBundleCount + PRESERVED_STANDALONE_SCRIPTS.length + PRESERVED_LOCALES.length + cssFiles.length,
+      'must count 7 bundles + 1 standalone boot script + 10 preserved split locales + 4 css files'
     );
     assert.ok(result.bytesAfter < result.bytesBefore, 'minified total must be smaller');
 
-    // Compute expected shared scripts from source HTML pages
+    // Compute expected shared defer scripts from source HTML pages (excluding standalone head bootstrap)
+    const standaloneUrlSet = new Set(PRESERVED_STANDALONE_SCRIPTS.map((rel) => `/${rel}`));
     const pageSourceLocal = {};
     for (const page of PAGES) {
       const sourceHtml = fs.readFileSync(path.join(SOURCE, `${page}.html`), 'utf8');
       pageSourceLocal[page] = parseScriptTags(sourceHtml)
-        .filter((s) => s.startsWith('/js/'))
+        .filter((s) => s.startsWith('/js/') && !standaloneUrlSet.has(s.split('?')[0]))
         .map((s) => s.split('?')[0]);
     }
     const commonScripts = pageSourceLocal.index.filter((u) => PAGES.every((p) => pageSourceLocal[p].includes(u)));
@@ -266,23 +270,26 @@ async function run() {
 
       const copyScripts = parseScriptTags(copyHtml);
       const copyExternal = copyScripts.filter((s) => !s.startsWith('/js/'));
-      const copyLocal = copyScripts.filter((s) => s.startsWith('/js/'));
+      const copyStandalone = copyScripts.filter((s) => standaloneUrlSet.has(s.split('?')[0]));
+      const copyLocal = copyScripts.filter((s) => s.startsWith('/js/') && !standaloneUrlSet.has(s.split('?')[0]));
 
       assert.deepEqual(copyExternal, sourceExternal, `${page}.html must preserve external <script> tags`);
+      assert.equal(copyStandalone.length, PRESERVED_STANDALONE_SCRIPTS.length, `${page}.html must preserve synchronous head bootstrap script`);
+      assert.match(copyStandalone[0], /^\/js\/shared\/boot-prefs\.js\?v=[^&]+$/, `${page}.html must reference /js/shared/boot-prefs.js?v=...`);
 
       const expectedChunks = FEATURE_MAP_PAGES.has(page)
         ? ['common', 'feature-map', page]
         : ['common', page];
       assert.equal(copyLocal.length, expectedChunks.length, `${page}.html must load ${expectedChunks.length} local JS chunks`);
 
-      const versions = new Set();
+      const versions = new Set([copyStandalone[0].split('?v=')[1]]);
       for (let i = 0; i < expectedChunks.length; i++) {
         const chunk = expectedChunks[i];
         const m = copyLocal[i].match(new RegExp(`^/js/bundles/${chunk}\\.bundle\\.js\\?v=([^&]+)$`));
         assert.ok(m, `${page}.html chunk #${i} must reference /js/bundles/${chunk}.bundle.js?v=... (got ${copyLocal[i]})`);
         versions.add(m[1]);
       }
-      assert.equal(versions.size, 1, `${page}.html local chunks must share matching ?v= query parameter`);
+      assert.equal(versions.size, 1, `${page}.html local chunks and boot-prefs.js must share matching ?v= query parameter`);
 
       if (copyExternal.length > 0) {
         assert.ok(
@@ -369,14 +376,24 @@ async function run() {
       );
     }
 
-    // 3. Verify preserved locale files and removal of superseded individual JS files
+    // 3. Verify preserved standalone + locale files and removal of superseded individual JS files
     const remainingJs = listJsFiles(copy);
     const expectedJs = [
       ...SHARED_CHUNKS.map((chunk) => `js/bundles/${chunk}.bundle.js`),
       ...PAGES.map((page) => `js/bundles/${page}.bundle.js`),
+      ...PRESERVED_STANDALONE_SCRIPTS,
       ...PRESERVED_LOCALES
     ].sort();
-    assert.deepEqual(remainingJs, expectedJs, 'only shared chunks, page bundles, and es/en locale files must remain under js/');
+    assert.deepEqual(remainingJs, expectedJs, 'only shared chunks, page bundles, boot-prefs.js, and es/en locale files must remain under js/');
+
+    for (const rel of PRESERVED_STANDALONE_SCRIPTS) {
+      const original = fs.readFileSync(path.join(SOURCE, ...rel.split('/')), 'utf8');
+      const minified = fs.readFileSync(path.join(copy, ...rel.split('/')), 'utf8');
+      assert.ok(minified.length < original.length, `${rel} must shrink`);
+      assert.ok(Buffer.byteLength(minified) < 1024, `${rel} must stay under 1 KB minified (got ${Buffer.byteLength(minified)} bytes)`);
+      new vm.Script(minified, { filename: rel });
+      assert.ok(!bundleCodeByName.common.includes('i18nPending'), 'boot-prefs.js must stay out of common.bundle.js');
+    }
 
     for (const rel of PRESERVED_LOCALES) {
       const original = fs.readFileSync(path.join(SOURCE, ...rel.split('/')), 'utf8');
@@ -427,6 +444,7 @@ async function run() {
       '/icons/icon-512.png',
       `/css/base.css?v=${swVer}`,
       `/css/index.css?v=${swVer}`,
+      `/js/shared/boot-prefs.js?v=${swVer}`,
       `/js/bundles/common.bundle.js?v=${swVer}`,
       `/js/bundles/feature-map.bundle.js?v=${swVer}`,
       `/js/bundles/index.bundle.js?v=${swVer}`
@@ -483,6 +501,8 @@ async function run() {
           assert.equal(res.status, 200, `WARM_LOCALE ${ns}/${lang} must serve 200 offline`);
         }
       }
+      const bootRes = await sw.swFetch(`/js/shared/boot-prefs.js?v=${swVer}`);
+      assert.equal(bootRes.status, 200, 'boot-prefs.js must serve 200 offline');
       for (const chunk of ['common', 'feature-map', 'index', 'plan', 'dades', 'fonts', 'sobre']) {
         const bundleRes = await sw.swFetch(`/js/bundles/${chunk}.bundle.js?v=${swVer}`);
         assert.equal(bundleRes.status, 200, `${chunk}.bundle.js must serve 200 offline`);
