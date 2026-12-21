@@ -263,4 +263,20 @@ console.log('🧪 Testing phone-width layout rules...');
   ok('active landing search dropdown lifts .landing-hero-card above map HUD pills and below header');
 }
 
+// Mobile landscape zoom controls clear the map toolbar and lay out horizontally.
+{
+  const landscape = mediaBlock('(max-height: 500px) and (max-width: 959px)');
+  const zoomPos = rule(landscape, 'body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-top.leaflet-left') || '';
+  const topPx = /top:\s*(\d+)px/.exec(zoomPos);
+  assert.ok(topPx && Number(topPx[1]) >= 252, `landscape .leaflet-top.leaflet-left must clear the map toolbar (top >= 252px), got ${topPx && topPx[1]}`);
+  assert.ok(!landscape.includes('.leaflet-bottom.leaflet-right'), 'landscape media query does not redundantly position hidden .leaflet-bottom.leaflet-right');
+
+  const zoomBar = rule(landscape, 'body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-control-zoom') || '';
+  assert.ok(/display:\s*flex/.test(zoomBar) && /margin-top:\s*0\b/.test(zoomBar), 'landscape .leaflet-control-zoom lays out horizontally with margin-top: 0');
+
+  const zoomIn = rule(landscape, 'body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-control-zoom-in') || '';
+  assert.ok(/border-bottom:\s*none/.test(zoomIn) && /border-right:\s*1px solid var\(--map-ctrl-border\)/.test(zoomIn), 'landscape .leaflet-control-zoom-in moves divider to right edge using --map-ctrl-border');
+  ok('mobile landscape zoom controls clear the map toolbar and render horizontally');
+}
+
 console.log('🎉 ALL MOBILE LAYOUT ASSERTIONS PASSED!');
