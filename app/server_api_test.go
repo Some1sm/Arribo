@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newOfflineAPITestServer(t *testing.T, queryFn func(op string, args any, timeoutMs float64) (any, error)) *Server {
@@ -354,7 +355,7 @@ func TestHSearchStopsOffline(t *testing.T) {
 	// Stub Nominatim so 3+ char street fallback never touches the network.
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`[{"lat":"41.5390","lon":"2.4445","name":"La Riera, 1","display_name":"La Riera, 1, Mataró","address":{"road":"La Riera","house_number":"1","city":"Mataró"}}]`))
+		_, _ = w.Write([]byte(`[{"lat":"41.5420","lon":"2.4445","name":"La Riera, 1","display_name":"La Riera, 1, Mataró","address":{"road":"La Riera","house_number":"1","city":"Mataró"}}]`))
 	}))
 	defer ts.Close()
 	resetGeocodeState(t, ts.URL)
@@ -810,12 +811,17 @@ func TestGeocodeEndpointBranchesOffline(t *testing.T) {
 	defer nomSrv.Close()
 	resetGeocodeState(t, nomSrv.URL)
 
-	// Stub Photon transport for local street search.
+	// Stub Photon transport for Catalonia-wide street search.
 	stubDefaultTransport(t, func(r *http.Request) (*http.Response, error) {
 		q := r.URL.Query().Get("q")
 		body := `{"features":[]}`
 		if strings.Contains(q, "La Riera") {
 			body = `{"features":[{"properties":{"name":"La Riera","city":"Mataró","osm_id":777},"geometry":{"coordinates":[2.4445,41.5390]}}]}`
+		} else if strings.Contains(q, "Balmes") {
+			body = `{"features":[
+				{"properties":{"name":"Carrer de Balmes","city":"Barcelona","osm_id":778},"geometry":{"coordinates":[2.1598,41.3912]}},
+				{"properties":{"name":"Carrer de Balmes","city":"Mataró","osm_id":779},"geometry":{"coordinates":[2.4446,41.5390]}}
+			]}`
 		}
 		return &http.Response{
 			StatusCode: http.StatusOK,
@@ -855,7 +861,7 @@ func TestGeocodeEndpointBranchesOffline(t *testing.T) {
 		t.Fatalf("canonical stop resolution = %v, want %q", gotCanonical, sampleStopName)
 	}
 
-	// 3. Local street search hit via stubbed Photon transport.
+	// 3. Local Mataró street search hit via stubbed Photon transport.
 	s.w.mu.Lock()
 	gotStreet := s.geocodeEndpoint(context.Background(), "La Riera 55")
 	s.w.mu.Unlock()
@@ -864,7 +870,19 @@ func TestGeocodeEndpointBranchesOffline(t *testing.T) {
 		t.Fatalf("street geocodeEndpoint = %v, want *Obj for La Riera", gotStreet)
 	}
 
-	// 4. Catalonia-wide Nominatim fallback (with nil baseCtx to cover nil-ctx guard).
+	// 3b. Catalonia query with explicit city outside Mataró resolves to Barcelona even when Mataró shares the name.
+	s.w.mu.Lock()
+	gotBcn := s.geocodeEndpoint(context.Background(), "Carrer de Balmes, Barcelona")
+	s.w.mu.Unlock()
+	bcnObj, ok := gotBcn.(*Obj)
+	if !ok || bcnObj.Str("name") != "Carrer de Balmes" || bcnObj.Num("lat") != 41.3912 || bcnObj.Num("lon") != 2.1598 {
+		t.Fatalf("Barcelona geocodeEndpoint = %v, want Barcelona coords (41.3912, 2.1598)", gotBcn)
+	}
+
+	// 4. Catalonia-wide Nominatim fallback (with nil baseCtx to cover nil-ctx guard), including when Photon is in cooldown.
+	upstreamGuard.recordResponse(photonKey, &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}}, upstreamBackoffConfig{
+		Base: time.Minute, Min: time.Minute, Max: time.Minute,
+	})
 	s.w.mu.Lock()
 	gotCat := s.geocodeEndpoint(nil, "Estació de Girona")
 	s.w.mu.Unlock()
@@ -875,6 +893,7 @@ func TestGeocodeEndpointBranchesOffline(t *testing.T) {
 	if nomHits == 0 {
 		t.Fatal("expected Nominatim httptest server to be called")
 	}
+	upstreamGuard.recordSuccess(photonKey)
 
 	// 5. Unresolved query falls back to returning original string.
 	s.w.mu.Lock()
@@ -882,6 +901,121 @@ func TestGeocodeEndpointBranchesOffline(t *testing.T) {
 	s.w.mu.Unlock()
 	if gotUnresolved != "LlocInexistentXYZ" {
 		t.Fatalf("unresolved geocodeEndpoint = %v, want original string", gotUnresolved)
+	}
+}
+
+func TestHSearchStopsCataloniaStreetsAndFallbackDedupOffline(t *testing.T) {
+	const photonKey = "photon:photon.komoot.io"
+	t.Cleanup(func() { upstreamGuard.recordSuccess(photonKey) })
+	upstreamGuard.recordSuccess(photonKey)
+	resetStreetGeocoder(t, streetGeocoder)
+
+	nomSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("q")
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(q, "Balmes"):
+			// Return one hit ~15m from the Photon hit (must be deduplicated) and one distinct Barcelona hit.
+			_, _ = w.Write([]byte(`[
+				{"lat":"41.3913","lon":"2.1598","name":"Carrer de Balmes","display_name":"Carrer de Balmes, Barcelona","address":{"city":"Barcelona"}},
+				{"lat":"41.3960","lon":"2.1550","name":"Carrer de Balmes Alt","display_name":"Carrer de Balmes Alt, Barcelona","address":{"city":"Barcelona"}}
+			]`))
+		case strings.Contains(q, "Girona"):
+			_, _ = w.Write([]byte(`[
+				{"lat":"41.9794","lon":"2.8214","name":"Plaça de la Independència","display_name":"Plaça de la Independència, Girona","address":{"city":"Girona"}}
+			]`))
+		default:
+			_, _ = w.Write([]byte(`[]`))
+		}
+	}))
+	defer nomSrv.Close()
+	resetGeocodeState(t, nomSrv.URL)
+
+	stubDefaultTransport(t, func(r *http.Request) (*http.Response, error) {
+		q := r.URL.Query().Get("q")
+		body := `{"features":[]}`
+		switch {
+		case strings.Contains(q, "Balmes"):
+			// Single Photon hit (< 2) triggers Nominatim supplementation + proximity dedup.
+			body = `{"features":[{"properties":{"name":"Carrer de Balmes","city":"Barcelona","osm_id":801},"geometry":{"coordinates":[2.1598,41.3912]}}]}`
+		case strings.Contains(q, "La Riera"):
+			body = `{"features":[
+				{"properties":{"name":"La Riera","city":"Mataró","osm_id":802},"geometry":{"coordinates":[2.4445,41.5390]}},
+				{"properties":{"name":"La Riera Alta","city":"Mataró","osm_id":803},"geometry":{"coordinates":[2.4446,41.5400]}}
+			]}`
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}, nil
+	})
+
+	s := newOfflineAPITestServer(t, nil)
+
+	type streetResp struct {
+		Name        string         `json:"name"`
+		CityName    string         `json:"cityName"`
+		Subtitle    string         `json:"subtitle"`
+		Lat         float64        `json:"lat"`
+		Lon         float64        `json:"lon"`
+		NearestStop map[string]any `json:"nearestStop"`
+	}
+	type searchResp struct {
+		Success bool         `json:"success"`
+		Streets []streetResp `json:"streets"`
+	}
+
+	// 1. Catalonia address outside Mataró: accurate Barcelona subtitle, no bogus nearestStop,
+	// and Nominatim duplicate within 120m is deduplicated while distinct hit is appended.
+	recBcn := serveReq(s, http.MethodGet, "/api/search/stops?q="+url.QueryEscape("Carrer de Balmes, Barcelona"), nil)
+	if recBcn.Code != http.StatusOK {
+		t.Fatalf("Barcelona /api/search/stops status = %d, want 200", recBcn.Code)
+	}
+	var bcnData searchResp
+	if err := json.Unmarshal(recBcn.Body.Bytes(), &bcnData); err != nil {
+		t.Fatalf("unmarshal Barcelona response: %v", err)
+	}
+	if len(bcnData.Streets) != 2 {
+		t.Fatalf("expected 2 deduplicated Barcelona streets, got %d: %+v", len(bcnData.Streets), bcnData.Streets)
+	}
+	if bcnData.Streets[0].Name != "Carrer de Balmes" || bcnData.Streets[0].Subtitle != "Carrer • Barcelona" || bcnData.Streets[0].NearestStop != nil {
+		t.Fatalf("unexpected Barcelona street[0]: %+v", bcnData.Streets[0])
+	}
+	if bcnData.Streets[1].Name != "Carrer de Balmes Alt" || bcnData.Streets[1].CityName != "Barcelona" {
+		t.Fatalf("unexpected deduplicated Nominatim street[1]: %+v", bcnData.Streets[1])
+	}
+
+	// 2. Mataró street near a Mataró bus stop keeps nearestStop walking metadata.
+	recMat := serveReq(s, http.MethodGet, "/api/search/stops?q="+url.QueryEscape("La Riera"), nil)
+	if recMat.Code != http.StatusOK {
+		t.Fatalf("Mataró /api/search/stops status = %d, want 200", recMat.Code)
+	}
+	var matData searchResp
+	if err := json.Unmarshal(recMat.Body.Bytes(), &matData); err != nil {
+		t.Fatalf("unmarshal Mataró response: %v", err)
+	}
+	if len(matData.Streets) < 1 || matData.Streets[0].NearestStop == nil || !strings.Contains(matData.Streets[0].Subtitle, "min a peu") {
+		t.Fatalf("expected Mataró street with nearestStop walking subtitle, got %+v", matData.Streets)
+	}
+
+	// 3. When Photon is in cooldown, /api/search/stops falls back to Nominatim and resolves Catalonia addresses.
+	geocodeMu.Lock()
+	geocodeNext = time.Time{}
+	geocodeMu.Unlock()
+	upstreamGuard.recordResponse(photonKey, &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}}, upstreamBackoffConfig{
+		Base: time.Minute, Min: time.Minute, Max: time.Minute,
+	})
+	recGir := serveReq(s, http.MethodGet, "/api/search/stops?q="+url.QueryEscape("Independència Girona"), nil)
+	if recGir.Code != http.StatusOK {
+		t.Fatalf("Girona cooldown fallback status = %d, want 200", recGir.Code)
+	}
+	var girData searchResp
+	if err := json.Unmarshal(recGir.Body.Bytes(), &girData); err != nil {
+		t.Fatalf("unmarshal Girona response: %v", err)
+	}
+	if len(girData.Streets) != 1 || girData.Streets[0].Name != "Plaça de la Independència" || girData.Streets[0].CityName != "Girona" {
+		t.Fatalf("expected Girona fallback hit during Photon cooldown, got %+v", girData.Streets)
 	}
 }
 

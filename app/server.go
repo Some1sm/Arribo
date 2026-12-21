@@ -2042,31 +2042,8 @@ func (s *Server) hSearchStops(q *xreq, res *xres) error {
 		if found, err := s.searchStreets(geoQ, 4); err == nil {
 			streets = objsAny(found)
 		}
-		// Supplement with Catalonia-wide geocoding when Mataró local streets
-		// return few/no hits so /plan autocomplete works across all of Catalonia.
 		if len(streets) < 2 {
-			var awaitFn func(func())
-			if s.w != nil {
-				awaitFn = s.w.await
-			}
-			ctx, cancel := context.WithTimeout(q.r.Context(), 3*time.Second)
-			catHits := s.geocodeCataloniaWithAwait(ctx, geoQ, 4, awaitFn)
-			cancel()
-			for _, h := range catHits {
-				if h.Type == "stop" {
-					continue
-				}
-				streets = append(streets, O(
-					"name", h.Name,
-					"subtitle", h.Subtitle,
-					"cityName", h.Subtitle,
-					"lat", h.Lat,
-					"lon", h.Lon,
-				))
-				if len(streets) >= 4 {
-					break
-				}
-			}
+			streets = s.appendCataloniaStreetHits(q.r.Context(), geoQ, streets, 4)
 		}
 	}
 	res.json(O("success", true, "query", qs, "results", results, "stops", stops, "streets", streets))

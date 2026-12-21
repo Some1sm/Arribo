@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -471,5 +472,56 @@ func TestGeocodeCataloniaLocalStreetAndCatalogFallbackAndDedup(t *testing.T) {
 	cachedLimited := s.geocodeCataloniaWithAwait(context.Background(), "la riera", 2, nil)
 	if len(cachedLimited) != 2 {
 		t.Fatalf("expected cached limit=2 to return 2 hits, got %d", len(cachedLimited))
+	}
+}
+
+func TestGeocodeCataloniaUsesExpandedPhotonFallbackWhenNominatimBusy(t *testing.T) {
+	const photonKey = "photon:photon.komoot.io"
+	t.Cleanup(func() { upstreamGuard.recordSuccess(photonKey) })
+	upstreamGuard.recordSuccess(photonKey)
+	resetStreetGeocoder(t, streetGeocoder)
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("Nominatim should not be called while queue is busy")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer ts.Close()
+	resetGeocodeState(t, ts.URL)
+
+	// Force Nominatim queue busy so geocodeCataloniaWithAwait falls back to Photon searchStreets.
+	geocodeMu.Lock()
+	geocodeNext = time.Now().Add(catGeocodeMaxWait + time.Second)
+	geocodeMu.Unlock()
+
+	stubDefaultTransport(t, func(r *http.Request) (*http.Response, error) {
+		if r.URL.Query().Get("bbox") != cataloniaPhotonBBox {
+			t.Errorf("Photon fallback bbox = %q, want %q", r.URL.Query().Get("bbox"), cataloniaPhotonBBox)
+		}
+		payload := `{
+			"features": [
+				{"properties": {"name": "Carrer de Balmes", "city": "Barcelona", "osm_id": 601}, "geometry": {"coordinates": [2.1598, 41.3912]}},
+				{"properties": {"name": "Rambla Nova", "city": "Tarragona", "osm_id": 602}, "geometry": {"coordinates": [1.2445, 41.1189]}}
+			]
+		}`
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(payload)),
+		}, nil
+	})
+
+	s := newTestServer(t, nil)
+	s.w.mu.Lock()
+	hits := s.geocodeCataloniaWithAwait(context.Background(), "Carrer de Balmes Barcelona", 4, s.w.await)
+	s.w.mu.Unlock()
+
+	if len(hits) != 2 {
+		t.Fatalf("expected 2 Catalonia Photon fallback hits, got %d: %+v", len(hits), hits)
+	}
+	if hits[0].Name != "Carrer de Balmes" || hits[0].Subtitle != "Barcelona" || hits[0].Lat != 41.3912 || hits[0].Lon != 2.1598 {
+		t.Errorf("unexpected hit[0]: %+v", hits[0])
+	}
+	if hits[1].Name != "Rambla Nova" || hits[1].Subtitle != "Tarragona" {
+		t.Errorf("unexpected hit[1]: %+v", hits[1])
 	}
 }
