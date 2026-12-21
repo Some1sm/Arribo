@@ -189,8 +189,9 @@ func isZone1DefaultAgency(agency string) bool {
 }
 
 // stopSector resolves an ATM sector for a stop, preferring the exact
-// agency:stopId entry from stop_areas.txt, falling back to folded station
-// name, and defaulting TMB and TRAM urban stops to ATM sector "1".
+// agency:stopId entry from stop_areas.txt, then defaulting TMB and TRAM urban
+// stops to ATM sector "1", and falling back to folded station name for rail
+// agencies.
 func (t *fareTable) stopSector(agency, stopID, name string) (string, bool) {
 	if key := canonicalFareStopKey(agency, stopID); key != "" {
 		if sec, ok := t.StopSectors[key]; ok {
@@ -206,11 +207,11 @@ func (t *fareTable) stopSector(agency, stopID, name string) (string, bool) {
 			}
 		}
 	}
-	if sec, ok := t.Stations[foldStationName(name)]; ok {
-		return sec, true
-	}
 	if isZone1DefaultAgency(agency) {
 		return "1", true
+	}
+	if sec, ok := t.Stations[foldStationName(name)]; ok {
+		return sec, true
 	}
 	return "", false
 }

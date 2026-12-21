@@ -783,11 +783,69 @@ func TestFareATMIntegratedModesAndZone1Defaults(t *testing.T) {
 		t.Errorf("mixed Mataró Bus + TMB Metro must return nil, got %v", got)
 	}
 
-	// 8. Explicit stopSectors / stations entry takes precedence over Zone 1 default.
+	// 8. Colliding TMB and TRAM stop names (matching outer rail stations in stations map)
+	// must still resolve to Zone 1 instead of outer sectors (2C', 3E, 3A, 6F).
+	for _, tc := range []struct {
+		mode, agency, line, fromID, fromName, toID, toName string
+	}{
+		{"tram", "tram_tbx", "T1", "101", "Francesc Macià", "118", "Sant Joan"},
+		{"bus", "tmb_bus", "H10", "2.108", "Pl. Sants", "2.901", "Mataró"},
+		{"bus", "tmb", "V15", "2.108", "Pl. Sants", "2.902", "Sitges"},
+		{"metro", "tmb_metro", "L3", "1.318", "Liceu", "1.903", "Vic"},
+		{"tram", "tram_tbs", "T4", "201", "Ciutadella | Vila Olímpica", "210", "Mataró"},
+	} {
+		got := fareOf(t, fareLegFull(tc.mode, tc.agency, tc.line, tc.fromID, tc.fromName, tc.toID, tc.toName,
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:15:00.000Z"))
+		if got == nil {
+			t.Fatalf("expected ATM fare for %s (%s) -> %s", tc.agency, tc.mode, tc.toName)
+		}
+		if z := got.ObjAt("zones"); z == nil || z.Num("count") != 1 || z.Str("from") != "1" || z.Str("to") != "1" {
+			t.Errorf("%s -> %s zones = %v, want 1 zone (1 -> 1)", tc.agency, tc.toName, z)
+		}
+		if s := got.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 2.9 || s.Str("product") != "atm_single" {
+			t.Errorf("%s -> %s single = %v, want 2.90 atm_single", tc.agency, tc.toName, s)
+		}
+		if ten := got.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 1.3 || ten.Str("product") != "atm_t_casual" {
+			t.Errorf("%s -> %s T-casual = %v, want 1.30 atm_t_casual", tc.agency, tc.toName, ten)
+		}
+	}
+
+	// 9. Multimodal Rodalies (3E -> 1) + TRAM to colliding stop "Sant Joan" (must stay Zone 1, not 2C').
+	// 3 zones (3E -> 1), 3.47 EUR T-casual, 8.30 EUR single (5.40 + 2.90), NOT 4 zones (3E -> 2C').
+	rodTramSantJoan := fareOf(t,
+		fareLegFull("rail", "renfe_rodalies", "R1", "79500", "Mataró", "79009", "Barcelona-El Clot",
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:35:00.000Z"),
+		fareLegFull("tram", "tram_tbx", "T1", "101", "Francesc Macià", "118", "Sant Joan",
+			"2026-11-24T10:50:00.000Z", "2026-11-24T11:10:00.000Z"),
+	)
+	if rodTramSantJoan == nil {
+		t.Fatal("expected ATM fare for Rodalies + TRAM to Sant Joan")
+	}
+	if z := rodTramSantJoan.ObjAt("zones"); z == nil || z.Num("count") != 3 || z.Str("from") != "3E" || z.Str("to") != "1" {
+		t.Errorf("Rodalies+TRAM (Sant Joan) zones = %v, want 3 zones (3E -> 1)", z)
+	}
+	if ten := rodTramSantJoan.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 3.47 || ten.Num("tickets") != 1 {
+		t.Errorf("Rodalies+TRAM (Sant Joan) T-casual = %v, want 3.47 / 1 ticket", ten)
+	}
+	if s := rodTramSantJoan.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 8.3 || s.Num("tickets") != 2 {
+		t.Errorf("Rodalies+TRAM (Sant Joan) single = %v, want 8.30 / 2 tickets", s)
+	}
+
+	// 10. Explicit stopSectors entry takes precedence over Zone 1 default, while Zone 1
+	// default takes precedence over rail stations name fallback.
 	tbl := useSyntheticFareTable(t, syntheticFareTableJSON)
 	tbl.StopSectors["tmb:9.999"] = "2A"
 	if sec, ok := tbl.stopSector("tmb", "9.999", "Custom Stop"); !ok || sec != "2A" {
 		t.Errorf("explicit tmb stopSector = (%q, %v), want ('2A', true)", sec, ok)
+	}
+	if sec, ok := tbl.stopSector("tmb_bus", "9.999", "Estació Gamma"); !ok || sec != "2A" {
+		t.Errorf("explicit tmb_bus stopSector override = (%q, %v), want ('2A', true)", sec, ok)
+	}
+	if sec, ok := tbl.stopSector("tmb_bus", "unknown", "Estació Gamma"); !ok || sec != "1" {
+		t.Errorf("colliding tmb_bus stopSector = (%q, %v), want ('1', true)", sec, ok)
+	}
+	if sec, ok := tbl.stopSector("tram_tbx", "unknown", "Estació Gamma"); !ok || sec != "1" {
+		t.Errorf("colliding tram_tbx stopSector = (%q, %v), want ('1', true)", sec, ok)
 	}
 	if sec, ok := tbl.stopSector("tmb_bus", "unknown", "Unmapped Stop"); !ok || sec != "1" {
 		t.Errorf("default tmb_bus stopSector = (%q, %v), want ('1', true)", sec, ok)
