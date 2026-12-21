@@ -181,10 +181,7 @@ func (s *Server) geocodeCataloniaWithAwait(ctx context.Context, query string, li
 		hits = hits[:limit]
 	}
 
-	skipCache := ctx.Err() != nil ||
-		errors.Is(err, context.Canceled) ||
-		errors.Is(err, context.DeadlineExceeded) ||
-		errors.Is(err, errGeocodeQueueBusy)
+	skipCache := err != nil || ctx.Err() != nil
 
 	if !skipCache {
 		geocodeMu.Lock()

@@ -20,11 +20,14 @@ func resetGeocodeState(t *testing.T, baseURL string) {
 	if baseURL != "" {
 		geocodeBase = baseURL
 	}
+	backoffKey := "nominatim:" + upstreamHostKey(geocodeBase)
+	upstreamGuard.reset(backoffKey)
 	geocodeMu.Lock()
 	geocodeCache = map[string]geocodeCacheEntry{}
 	geocodeNext = time.Time{}
 	geocodeMu.Unlock()
 	t.Cleanup(func() {
+		upstreamGuard.reset(backoffKey)
 		geocodeBase = origBase
 		geocodeMu.Lock()
 		geocodeCache = map[string]geocodeCacheEntry{}
@@ -471,5 +474,279 @@ func TestGeocodeCataloniaLocalStreetAndCatalogFallbackAndDedup(t *testing.T) {
 	cachedLimited := s.geocodeCataloniaWithAwait(context.Background(), "la riera", 2, nil)
 	if len(cachedLimited) != 2 {
 		t.Fatalf("expected cached limit=2 to return 2 hits, got %d", len(cachedLimited))
+	}
+}
+
+func TestGeocodeCataloniaSkipsCacheOnNominatimErrors(t *testing.T) {
+	const (
+		query   = "Carrer Major 15 Girona"
+		hitJSON = `[{"lat":"41.9818","lon":"2.8237","name":"","display_name":"Carrer Major, 15, Girona","address":{"road":"Carrer Major","house_number":"15","city":"Girona"}}]`
+	)
+	key := foldStationName(query)
+
+	cases := []struct {
+		name           string
+		failStatus     int
+		failBody       string
+		preCooldown    bool
+		transportError bool
+		wantFailCalls  int32
+		wantCooldown   bool
+	}{
+		{
+			name:          "http_429",
+			failStatus:    http.StatusTooManyRequests,
+			failBody:      `rate limited`,
+			wantFailCalls: 1,
+			wantCooldown:  true,
+		},
+		{
+			name:          "http_5xx",
+			failStatus:    http.StatusServiceUnavailable,
+			failBody:      `upstream unavailable`,
+			wantFailCalls: 1,
+			wantCooldown:  true,
+		},
+		{
+			name:          "upstream_cooldown",
+			preCooldown:   true,
+			wantFailCalls: 0,
+			wantCooldown:  true,
+		},
+		{
+			name:           "transport_error",
+			transportError: true,
+			wantFailCalls:  0,
+			wantCooldown:   false,
+		},
+		{
+			name:          "invalid_json",
+			failStatus:    http.StatusOK,
+			failBody:      `{"not":"an array"`,
+			wantFailCalls: 1,
+			wantCooldown:  false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			var healthy atomic.Bool
+
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if !healthy.Load() {
+					w.WriteHeader(tc.failStatus)
+					_, _ = w.Write([]byte(tc.failBody))
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(hitJSON))
+			}))
+			defer ts.Close()
+
+			resetGeocodeState(t, ts.URL)
+			backoffKey := "nominatim:" + upstreamHostKey(ts.URL)
+
+			if tc.preCooldown {
+				upstreamGuard.recordFailure(backoffKey, http.StatusTooManyRequests, "", upstreamBackoffConfig{
+					Base: 10 * time.Second,
+					Min:  5 * time.Second,
+					Max:  5 * time.Minute,
+				})
+			}
+
+			if tc.transportError {
+				origClient := geocodeHTTP
+				geocodeHTTP = &http.Client{
+					Timeout: 2 * time.Second,
+					Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+						if !healthy.Load() {
+							return nil, errors.New("dial tcp: connection reset by peer")
+						}
+						return ts.Client().Transport.RoundTrip(req)
+					}),
+				}
+				t.Cleanup(func() { geocodeHTTP = origClient })
+			}
+
+			var s *Server
+			// 1. Failed Nominatim lookup must not populate geocodeCache.
+			failHits := s.geocodeCataloniaWithAwait(context.Background(), query, 5, nil)
+			if len(failHits) != 0 {
+				t.Fatalf("expected no hits on %s failure, got %+v", tc.name, failHits)
+			}
+			if got := calls.Load(); got != tc.wantFailCalls {
+				t.Fatalf("upstream calls on failure = %d, want %d", got, tc.wantFailCalls)
+			}
+			if got := upstreamGuard.inCooldown(backoffKey); got != tc.wantCooldown {
+				t.Fatalf("inCooldown(%s) = %v, want %v", backoffKey, got, tc.wantCooldown)
+			}
+
+			geocodeMu.Lock()
+			_, cachedAfterFail := geocodeCache[key]
+			geocodeMu.Unlock()
+			if cachedAfterFail {
+				t.Fatalf("geocodeCache must not be populated after %s failure", tc.name)
+			}
+
+			// 2. Once Nominatim and upstreamGuard recover, next call fetches live hits and caches them.
+			healthy.Store(true)
+			upstreamGuard.reset(backoffKey)
+			geocodeMu.Lock()
+			geocodeNext = time.Time{}
+			geocodeMu.Unlock()
+
+			recovered := s.geocodeCataloniaWithAwait(context.Background(), query, 5, nil)
+			if len(recovered) != 1 || recovered[0].Name != "Carrer Major, 15" || recovered[0].Subtitle != "Girona" {
+				t.Fatalf("expected live Nominatim hit after recovery, got %+v", recovered)
+			}
+			callsAfterRecovery := calls.Load()
+			if callsAfterRecovery != tc.wantFailCalls+1 {
+				t.Fatalf("upstream calls after recovery = %d, want %d", callsAfterRecovery, tc.wantFailCalls+1)
+			}
+
+			// 3. Subsequent call must serve from geocodeCache without hitting Nominatim again.
+			geocodeMu.Lock()
+			geocodeNext = time.Time{}
+			ent, cachedAfterRecovery := geocodeCache[key]
+			geocodeMu.Unlock()
+			if !cachedAfterRecovery || len(ent.hits) != 1 {
+				t.Fatalf("expected recovered hit in geocodeCache, cached=%v hits=%+v", cachedAfterRecovery, ent.hits)
+			}
+			cached := s.geocodeCataloniaWithAwait(context.Background(), strings.ToLower(query), 5, nil)
+			if len(cached) != 1 || calls.Load() != callsAfterRecovery {
+				t.Fatalf("expected cached response without extra upstream call, len=%d calls=%d (want %d)", len(cached), calls.Load(), callsAfterRecovery)
+			}
+		})
+	}
+}
+
+func TestGeocodeCataloniaReturnsFallbackWithoutCachingOnNominatimError(t *testing.T) {
+	var calls atomic.Int32
+	var healthy atomic.Bool
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if !healthy.Load() {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"lat":"41.5390","lon":"2.4445","name":"Estació Nord, 1","display_name":"Estació Nord, 1, Granollers","address":{"road":"Estació Nord","house_number":"1","city":"Granollers"}}]`))
+	}))
+	defer ts.Close()
+
+	resetGeocodeState(t, ts.URL)
+	backoffKey := "nominatim:" + upstreamHostKey(ts.URL)
+
+	setTestRTCatalogOp(t, "fgc", &rtCatalogOp{
+		Lines: []rtRoute{{Code: "R2", Name: "Estació Nord Line"}},
+		Profiles: map[string]*rtLineProfile{
+			"R2": {
+				Code: "R2",
+				Directions: []rtLineDirection{
+					{
+						Stops: []rtLineStop{
+							{ID: "ST_FALLBACK", Name: "Estació Nord", Lat: 41.6075, Lon: 2.2875},
+						},
+					},
+				},
+			},
+		},
+	})
+
+	const query = "Estació Nord"
+	key := foldStationName(query)
+
+	var s *Server
+	// 1. Nominatim 429 still returns catalog stop fallback, without caching it.
+	fallbackHits := s.geocodeCataloniaWithAwait(context.Background(), query, 5, nil)
+	if len(fallbackHits) != 1 || fallbackHits[0].Name != "Estació Nord" || fallbackHits[0].Type != "stop" {
+		t.Fatalf("expected catalog stop fallback during Nominatim 429, got %+v", fallbackHits)
+	}
+	geocodeMu.Lock()
+	_, cached := geocodeCache[key]
+	geocodeMu.Unlock()
+	if cached {
+		t.Fatal("fallback-only result during Nominatim error must not be written to geocodeCache")
+	}
+
+	// 2. After Nominatim and cooldown recover, next call returns live Nominatim hit + fallback and caches it.
+	healthy.Store(true)
+	upstreamGuard.reset(backoffKey)
+	geocodeMu.Lock()
+	geocodeNext = time.Time{}
+	geocodeMu.Unlock()
+
+	recovered := s.geocodeCataloniaWithAwait(context.Background(), query, 5, nil)
+	if len(recovered) != 2 || recovered[0].Name != "Estació Nord, 1" || recovered[0].Type != "address" || recovered[1].Type != "stop" {
+		t.Fatalf("expected live Nominatim hit plus catalog stop after recovery, got %+v", recovered)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("expected 2 upstream calls (1 failed + 1 recovered), got %d", calls.Load())
+	}
+
+	// 3. Subsequent call hits cache.
+	geocodeMu.Lock()
+	geocodeNext = time.Time{}
+	geocodeMu.Unlock()
+	again := s.geocodeCataloniaWithAwait(context.Background(), query, 5, nil)
+	if len(again) != 2 || calls.Load() != 2 {
+		t.Fatalf("expected cached hits after recovery, len=%d calls=%d", len(again), calls.Load())
+	}
+}
+
+func TestGeocodeCataloniaCachesZeroHitResponse(t *testing.T) {
+	var calls atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer ts.Close()
+
+	resetGeocodeState(t, ts.URL)
+
+	const query = "Zzz Nonexistent Address Nowhere 99999"
+	key := foldStationName(query)
+
+	var s *Server
+	// 1. Healthy zero-hit Nominatim response caches for catGeocodeCacheTTL (15 minutes).
+	h1 := s.geocodeCataloniaWithAwait(context.Background(), query, 5, nil)
+	if len(h1) != 0 {
+		t.Fatalf("expected 0 hits on empty Nominatim response, got %+v", h1)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected 1 upstream call, got %d", calls.Load())
+	}
+
+	geocodeMu.Lock()
+	ent, ok := geocodeCache[key]
+	geocodeNext = time.Time{}
+	geocodeMu.Unlock()
+	if !ok {
+		t.Fatal("expected healthy zero-hit response to be cached")
+	}
+	if len(ent.hits) != 0 {
+		t.Fatalf("expected empty cached hits slice, got %+v", ent.hits)
+	}
+
+	// 2. Second call within TTL must hit cache without calling Nominatim.
+	h2 := s.geocodeCataloniaWithAwait(context.Background(), strings.ToLower(query), 5, nil)
+	if len(h2) != 0 || calls.Load() != 1 {
+		t.Fatalf("expected cached zero-hit response (calls=1), got len=%d calls=%d", len(h2), calls.Load())
+	}
+
+	// 3. After catGeocodeCacheTTL expires, next call queries Nominatim again.
+	geocodeMu.Lock()
+	ent.at = time.Now().Add(-catGeocodeCacheTTL - time.Second)
+	geocodeCache[key] = ent
+	geocodeNext = time.Time{}
+	geocodeMu.Unlock()
+
+	h3 := s.geocodeCataloniaWithAwait(context.Background(), query, 5, nil)
+	if len(h3) != 0 || calls.Load() != 2 {
+		t.Fatalf("expected expired zero-hit entry to re-query Nominatim (calls=2), got len=%d calls=%d", len(h3), calls.Load())
 	}
 }
