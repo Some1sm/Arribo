@@ -198,6 +198,7 @@ function createDrilldownEnv({
     sandbox,
     windowObj,
     documentObj,
+    register,
     app,
     panel,
     titleEl,
@@ -275,18 +276,20 @@ async function runTests() {
     app._inspectTriggerEl = connectedTrigger;
     panel.style.display = 'block';
 
+    const seqBeforeClose = app._inspectSeq || 0;
     app.closeIncidentDrilldown();
 
     assert.equal(aborted, 1, 'aborts in-flight inspect request');
+    assert.equal(app._inspectSeq, seqBeforeClose + 1, 'advances _inspectSeq on close');
     assert.equal(app._lastIncidentInspect, null, 'clears _lastIncidentInspect');
     assert.equal(panel.style.display, 'none', 'hides drilldown panel');
     assert.equal(app._inspectTriggerEl, null, 'clears _inspectTriggerEl');
     assert.equal(connectedTrigger.focused, 1, 'restores focus to connected trigger');
 
-    // Disconnected trigger must NOT be focused
+    // Disconnected trigger must NOT be focused; null _inspectReq remains safe
     const disconnectedTrigger = makeEl('btn-inv-2', { isConnected: false });
     app._inspectTriggerEl = disconnectedTrigger;
-    app._inspectAbort = null;
+    app._inspectReq = null;
     app.closeIncidentDrilldown();
     assert.equal(disconnectedTrigger.focused, 0, 'skips focus for disconnected trigger');
     assert.equal(app._inspectTriggerEl, null, 'clears disconnected trigger reference');
@@ -379,6 +382,77 @@ async function runTests() {
     await p1;
     assert.equal(app._lastIncidentInspect?.stopName, 'Parada Nova', 'stale response does not overwrite newer state');
     assert.ok(!content.innerHTML.includes('STALE'), 'stale response does not overwrite DOM');
+
+    // 2e. closeIncidentDrilldown cancels pending inspect request and blocks stale response
+    let resolveAfterClose;
+    const afterClosePromise = new Promise(r => { resolveAfterClose = r; });
+    nextHandler = () => afterClosePromise;
+    const closePending = app.openIncidentDrilldown('L1', 'Plaça Sud', 0, 'BUS-101');
+    const closeSignal = requests.at(-1).signal;
+    const seqBeforeClosePending = app._inspectSeq;
+    app.closeIncidentDrilldown();
+    assert.equal(closeSignal.aborted, true, 'closeIncidentDrilldown aborts pending fetch signal');
+    assert.equal(app._inspectSeq, seqBeforeClosePending + 1, 'closeIncidentDrilldown increments _inspectSeq');
+    assert.equal(panel.style.display, 'none', 'panel stays hidden after close');
+    resolveAfterClose({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        found: true,
+        stopName: 'Plaça Sud',
+        episode: { verdict: 'corroborated', distinctVehicles: ['BUS-101'], peakDelayMins: 14, run: makeBaseRun() }
+      })
+    });
+    await closePending;
+    assert.equal(panel.style.display, 'none', 'stale response after close does not un-hide panel');
+    assert.equal(app._lastIncidentInspect, null, 'stale response after close leaves _lastIncidentInspect null');
+
+    // 2f. switchIncidentSubTab cancels pending inspect request and keeps new sub-tab panel hidden
+    const tabPanel = env.register('incident-tab-panel');
+    let tabPanelHtml = '';
+    Object.defineProperty(tabPanel, 'innerHTML', {
+      get: () => tabPanelHtml,
+      set: v => {
+        tabPanelHtml = String(v);
+        // Simulate re-rendering a fresh hidden #incident-drilldown-panel in the new sub-tab
+        panel.style.display = 'none';
+        content.innerHTML = '';
+        summary.innerHTML = '';
+      }
+    });
+    app.getLineColor = () => '#2563eb';
+    app.chipInk = () => '#ffffff';
+    app.lastIncidentData = {
+      summary: { maxDelayMins: 28, maxCommercialDelayMins: 14, minDelayThreshold: 5 },
+      topIncidents: [{ lineCode: 'L1', stopName: 'Plaça Sud', delayMins: 14, timestamp: Date.parse('2026-10-02T16:23:00Z'), vehicleId: 'BUS-101', isRealTime: true }],
+      investigationIncidents: [{ lineCode: 'L2', stopName: 'Estació Nord', delayMins: 28, timestamp: Date.parse('2026-10-02T16:23:00Z'), vehicleId: 'BUS-202', isRealTime: true }],
+      telemetryAnomalies: [],
+      incidentTrips: [],
+      edgeCases: []
+    };
+    let resolveStaleSubTab;
+    const staleSubTabPromise = new Promise(r => { resolveStaleSubTab = r; });
+    nextHandler = () => staleSubTabPromise;
+    const subTabPending = app.openIncidentDrilldown('L1', 'Plaça Sud', 0, 'BUS-101');
+    const subTabSignal = requests.at(-1).signal;
+    const seqBeforeSubTab = app._inspectSeq;
+    app.switchIncidentSubTab('investigation');
+    assert.equal(subTabSignal.aborted, true, 'switchIncidentSubTab aborts in-flight inspect signal');
+    assert.equal(app._inspectSeq, seqBeforeSubTab + 1, 'switchIncidentSubTab increments _inspectSeq');
+    assert.equal(panel.style.display, 'none', 'new sub-tab drilldown panel starts hidden');
+    resolveStaleSubTab({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        found: true,
+        stopName: 'Plaça Sud',
+        episode: { verdict: 'corroborated', distinctVehicles: ['BUS-101'], peakDelayMins: 14, run: makeBaseRun() }
+      })
+    });
+    await subTabPending;
+    assert.equal(panel.style.display, 'none', 'stale inspect response does not un-hide panel in new sub-tab');
+    assert.equal(app._lastIncidentInspect, null, 'stale inspect response leaves _lastIncidentInspect null after sub-tab switch');
+    assert.equal(content.innerHTML, '', 'stale inspect response does not write content or error into new sub-tab');
 
     ok('openIncidentDrilldown handles found:false, rejected fetch, AbortError suppression, and stale guards');
   }

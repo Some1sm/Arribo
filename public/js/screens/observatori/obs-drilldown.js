@@ -6,6 +6,7 @@
 
   Object.assign(globalThis.ObservatoriApp.prototype, {
     closeIncidentDrilldown() {
+      this._inspectSeq = (this._inspectSeq || 0) + 1;
       this._inspectReq?.cancel();
       this._lastIncidentInspect = null;
       const panel = document.getElementById('incident-drilldown-panel');

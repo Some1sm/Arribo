@@ -1143,8 +1143,9 @@ function makeEl(extra = {}) {
     };
 
     // Click investigation sub-tab via delegated click handler
-    const inspectAbort = new AbortController();
-    app._inspectAbort = inspectAbort;
+    let inspectCancelCalls = 0;
+    app._inspectReq = { cancel() { inspectCancelCalls++; } };
+    const seqBeforeSwitch = app._inspectSeq || 0;
     app._lastIncidentInspect = { data: {}, lineCode: 'L1', stopName: 'Pl. Tereses' };
     for (const fn of (mainListeners.get('click') || [])) {
       fn({ preventDefault() {}, target: { closest: sel => (sel === '[data-incident-tab]' ? tabInv : null) } });
@@ -1152,7 +1153,8 @@ function makeEl(extra = {}) {
     assert.equal(fullRenderCalls, 0, 'in-place sub-tab switch does not call renderDelayIncidentsView');
     assert.equal(containerWrites, 0, 'in-place sub-tab switch preserves #journalism-incidents-container DOM');
     assert.ok(container.innerHTML.includes('id="edge-cases-table"'), 'edge-cases table remains untouched in container');
-    assert.equal(inspectAbort.signal.aborted, true, 'sub-tab switch aborts in-flight inspect request');
+    assert.equal(inspectCancelCalls, 1, 'sub-tab switch cancels in-flight inspect request');
+    assert.equal(app._inspectSeq, seqBeforeSwitch + 1, 'sub-tab switch advances _inspectSeq');
     assert.equal(app._lastIncidentInspect, null, 'sub-tab switch clears stale _lastIncidentInspect');
     assert.equal(tabTop.classList.contains('active'), false);
     assert.equal(tabTop.getAttribute('aria-selected'), 'false');
@@ -1186,13 +1188,19 @@ function makeEl(extra = {}) {
       }
     }, 'Escape handler is safe when #incident-drilldown-panel is absent');
 
-    // Missing #incident-tab-panel falls back to full renderDelayIncidentsView
+    // Missing #incident-tab-panel falls back to full renderDelayIncidentsView and still cancels pending inspect
+    const cancelBeforePanelFallback = inspectCancelCalls;
+    const seqBeforePanelFallback = app._inspectSeq;
+    app._lastIncidentInspect = { data: {}, lineCode: 'L1', stopName: 'Pl. Tereses' };
     panelPresent = false;
     app.switchIncidentSubTab('top');
+    assert.equal(inspectCancelCalls, cancelBeforePanelFallback + 1, 'missing #incident-tab-panel fallback cancels inspect request');
+    assert.equal(app._inspectSeq, seqBeforePanelFallback + 1, 'missing #incident-tab-panel fallback advances _inspectSeq');
+    assert.equal(app._lastIncidentInspect, null, 'missing #incident-tab-panel fallback clears _lastIncidentInspect');
     assert.equal(fullRenderCalls, 1, 'missing #incident-tab-panel falls back to renderDelayIncidentsView');
     assert.equal(containerWrites, 1, 'fallback writes #journalism-incidents-container');
 
-    // Missing lastIncidentData falls back to openDelayIncidentsView
+    // Missing lastIncidentData falls back to openDelayIncidentsView via delegated click
     let openViewArgs = null;
     app.lastIncidentData = null;
     app.openDelayIncidentsView = (...args) => { openViewArgs = args; };
@@ -1200,6 +1208,17 @@ function makeEl(extra = {}) {
       fn({ preventDefault() {}, target: { closest: sel => (sel === '[data-incident-tab]' ? tabInv : null) } });
     }
     assert.deepEqual(openViewArgs, ['all', 168, 'investigation'], 'missing lastIncidentData falls back to openDelayIncidentsView');
+
+    // Calling switchIncidentSubTab directly when lastIncidentData is missing still cancels pending inspect before fallback
+    openViewArgs = null;
+    const cancelBeforeDataFallback = inspectCancelCalls;
+    const seqBeforeDataFallback = app._inspectSeq;
+    app._lastIncidentInspect = { data: {}, lineCode: 'L1', stopName: 'Pl. Tereses' };
+    app.switchIncidentSubTab('investigation');
+    assert.equal(inspectCancelCalls, cancelBeforeDataFallback + 1, 'direct switchIncidentSubTab fallback cancels inspect request');
+    assert.equal(app._inspectSeq, seqBeforeDataFallback + 1, 'direct switchIncidentSubTab fallback advances _inspectSeq');
+    assert.equal(app._lastIncidentInspect, null, 'direct switchIncidentSubTab fallback clears _lastIncidentInspect');
+    assert.deepEqual(openViewArgs, ['all', 168, 'investigation'], 'direct switchIncidentSubTab falls back to openDelayIncidentsView');
 
     // _stampOf caches Intl.DateTimeFormat per locale and matches toLocaleString().replace(',', '')
     const ts1 = Date.parse('2026-10-02T16:23:00Z');
