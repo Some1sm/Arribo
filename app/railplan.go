@@ -65,17 +65,17 @@ type railEnd struct {
 
 // railLeg is one trip ridden between two stops (absolute unix seconds).
 type railLeg struct {
-	Agency, Trip, Line, Headsign string
-	Dir                          int
-	BoardStop, AlightStop        string
-	BoardName, AlightName        string
-	BoardKey, AlightKey          string // station identity: agency + parent station (or stop id)
-	BoardLat, BoardLon           float64
-	AlightLat, AlightLon         float64
-	Board, Alight                int64 // scheduled
-	Stops                        int   // stops ridden
-	Delay                        int64 // live delay (seconds) when the train is running, else 0
-	Live                         bool
+	Agency, Trip, Line, DisplayLine, Headsign string
+	Dir                                       int
+	BoardStop, AlightStop                     string
+	BoardName, AlightName                     string
+	BoardKey, AlightKey                       string // station identity: agency + parent station (or stop id)
+	BoardLat, BoardLon                        float64
+	AlightLat, AlightLon                      float64
+	Board, Alight                             int64 // scheduled
+	Stops                                     int   // stops ridden
+	Delay                                     int64 // live delay (seconds) when the train is running, else 0
+	Live                                      bool
 }
 
 func (l railLeg) boardAt() int64  { return l.Board + l.Delay }
@@ -750,7 +750,8 @@ func buildRailLegsSQL(activeCTE string, activeArgs []any, ids []string, leaving 
 		      ` + boardTimeExpr + `,
 		      b.stop_id, COALESCE(sb.name, b.stop_id), COALESCE(NULLIF(sb.parent_station, ''), b.stop_id), COALESCE(sb.lat, 0), COALESCE(sb.lon, 0),
 		      ` + alightTimeExpr + `,
-		      b.stop_sequence - a.stop_sequence
+		      b.stop_sequence - a.stop_sequence,
+		      COALESCE(r.route_id, '')
 		    FROM stop_times ` + anchor + `
 		    JOIN trips tr ON tr.trip_id = ` + anchor + `.trip_id
 		    JOIN routes r ON r.route_id = tr.route_id
@@ -865,6 +866,7 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 	if len(ids) == 0 {
 		return nil, nil
 	}
+	routeMetaByID := plannerRouteMetaByID(agency)
 	suppressedLines := plannerSuppressedLinesForAgency(agency)
 	var movSnap *movSnapshot
 	if agency == gencatBusAgencyID || strings.HasPrefix(agency, "moventis") {
@@ -924,26 +926,29 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 		var out []railLeg
 		for rows.Next() {
 			var l railLeg
+			var shortName, routeID string
 			var bsec, asec sql.NullInt64
-			if err := rows.Scan(&l.Trip, &l.Line, &l.Headsign, &l.Dir,
+			if err := rows.Scan(&l.Trip, &shortName, &l.Headsign, &l.Dir,
 				&l.BoardStop, &l.BoardName, &l.BoardKey, &l.BoardLat, &l.BoardLon, &bsec,
-				&l.AlightStop, &l.AlightName, &l.AlightKey, &l.AlightLat, &l.AlightLon, &asec, &l.Stops); err != nil {
+				&l.AlightStop, &l.AlightName, &l.AlightKey, &l.AlightLat, &l.AlightLon, &asec, &l.Stops, &routeID); err != nil {
 				rows.Close()
 				return nil, err
 			}
 			if !bsec.Valid || !asec.Valid {
 				continue
 			}
+			l.Line, l.DisplayLine = resolvePlannerLegRoute(routeMetaByID, routeID, shortName)
 			if suppressedLines != nil {
 				if _, suppressed := suppressedLines[l.Line]; suppressed {
 					continue
 				}
 			}
 			if movSnap != nil {
-				key := movLegKey{line: l.Line, boardStop: l.BoardStop, alightStop: l.AlightStop}
+				movLine := l.displayLine()
+				key := movLegKey{line: movLine, boardStop: l.BoardStop, alightStop: l.AlightStop}
 				allowed, ok := movAllowedCache[key]
 				if !ok {
-					allowed = movLegAllowedInSnapshot(movSnap, l.Line, l.BoardLat, l.BoardLon, l.AlightLat, l.AlightLon)
+					allowed = movLegAllowedInSnapshot(movSnap, movLine, l.BoardLat, l.BoardLon, l.AlightLat, l.AlightLon)
 					movAllowedCache[key] = allowed
 				}
 				if !allowed {
@@ -1898,14 +1903,7 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 	accessWalkSec := int64(walkSecsFor(it.From.WalkM, speed))
 	for i, l := range it.Legs {
 		ref := l.Agency + ":" + l.Line
-		color := any(nil)
-		if v, ok := rtCatalog.Load(l.Agency); ok {
-			for _, r := range v.(*rtCatalogOp).Lines {
-				if r.Code == l.Line && r.Color != "" {
-					color = r.Color
-				}
-			}
-		}
+		color, lineCode := plannerLegCatalogInfo(l.Agency, l.Line, l.DisplayLine)
 		wait := l.boardAt() - (depart + accessWalkSec)
 		if i > 0 {
 			wait = l.boardAt() - prevAlight
@@ -1926,14 +1924,14 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 		legMode := "rail"
 		for _, info := range lineOperators() {
 			if info.ID == l.Agency {
-				legMode = routeModeFor(info, l.Line)
+				legMode = routeModeFor(info, lineCode)
 				break
 			}
 		}
 		interStops, poly, geomEst := railLegGeometryAndStops(l.Agency, l.Line, l.BoardStop, l.AlightStop, l.BoardLat, l.BoardLon, l.AlightLat, l.AlightLon, stopObj, pt)
 		legs = append(legs, O(
 			"mode", legMode, "agencyId", l.Agency,
-			"lineId", ref, "lineCode", l.Line, "lineColor", color, "color", color,
+			"lineId", ref, "lineCode", lineCode, "lineColor", color, "color", color,
 			"direction", dir, "destination", strOrNil(l.Headsign), "tripId", l.Trip,
 			"fromStop", stopObj(l.BoardStop, l.BoardName, l.BoardLat, l.BoardLon),
 			"toStop", stopObj(l.AlightStop, l.AlightName, l.AlightLat, l.AlightLon),

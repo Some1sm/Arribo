@@ -4344,3 +4344,302 @@ func TestRailLegsQueryBusDedupSuppressionAndWebPolledFallback(t *testing.T) {
 		}
 	})
 }
+
+func TestRailLegsQueryGencatCollidingShortNameResolution(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	t.Setenv("DATA_DIR", dataDir)
+	t.Setenv("ARRIBO_GTFS_DIR", "")
+
+	// Two distant towns in Catalonia so geographic dedup only matches the town served by moventis_sarfa.
+	townA := [3][2]float64{
+		{41.3940, 2.1830}, // A1
+		{41.4020, 2.1910}, // A_MID
+		{41.4100, 2.2000}, // A2
+	}
+	townB := [3][2]float64{
+		{41.8490, 3.1280}, // B1
+		{41.8560, 3.1350}, // B_MID
+		{41.8630, 3.1420}, // B2
+	}
+
+	importTT := func(t *testing.T, agencyID string, feed map[string]string, postSQL string) *rtTimetable {
+		t.Helper()
+		dbPath := gtfsTimetablePath(agencyID)
+		if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dbPath, err)
+		}
+		zipPath := filepath.Join(t.TempDir(), agencyID+".zip")
+		writeTestZip(t, zipPath, feed)
+		if code := runGtfsImport([]string{agencyID, zipPath, dbPath}); code != 0 {
+			t.Fatalf("runGtfsImport(%s) = %d", agencyID, code)
+		}
+		if postSQL != "" {
+			rw, err := sql.Open("sqlite", dbPath)
+			if err != nil {
+				t.Fatalf("sql.Open(%s): %v", dbPath, err)
+			}
+			if _, err := rw.ExecContext(ctx, postSQL); err != nil {
+				_ = rw.Close()
+				t.Fatalf("postSQL(%s): %v", agencyID, err)
+			}
+			_ = rw.Close()
+		}
+		tt, err := openRtTimetable(dbPath)
+		if err != nil {
+			t.Fatalf("openRtTimetable(%s): %v", agencyID, err)
+		}
+		t.Cleanup(func() { _ = tt.db.Close() })
+		return tt
+	}
+
+	buildGencatCollidingTT := func(t *testing.T) (*rtTimetable, *rtCatalogOp) {
+		t.Helper()
+		feed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+				"A1,SARFA SL,http://example.invalid,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\n" +
+				"R1,A1,L1,Town A Local,3,112233,FFFFFF\n" +
+				"R2,A1,L1,Town B Local,3,445566,FFFFFF\n",
+			"stops.txt": fmt.Sprintf("stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n"+
+				"A1,Town A Start,%.4f,%.4f,0,\n"+
+				"A_MID,Town A Mid,%.4f,%.4f,0,\n"+
+				"A2,Town A End,%.4f,%.4f,0,\n"+
+				"B1,Town B Start,%.4f,%.4f,0,\n"+
+				"B_MID,Town B Mid,%.4f,%.4f,0,\n"+
+				"B2,Town B End,%.4f,%.4f,0,\n",
+				townA[0][0], townA[0][1], townA[1][0], townA[1][1], townA[2][0], townA[2][1],
+				townB[0][0], townB[0][1], townB[1][0], townB[1][1], townB[2][0], townB[2][1]),
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				"ALL,1,1,1,1,1,1,1,20200101,20351231\n",
+			"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+				"R1,ALL,T_R1,Town A End,0,SH_R1\n" +
+				"R2,ALL,T_R2,Town B End,0,SH_R2\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"T_R1,08:10:00,08:10:00,A1,1\n" +
+				"T_R1,08:20:00,08:20:00,A_MID,2\n" +
+				"T_R1,08:30:00,08:30:00,A2,3\n" +
+				"T_R2,08:15:00,08:15:00,B1,1\n" +
+				"T_R2,08:25:00,08:25:00,B_MID,2\n" +
+				"T_R2,08:35:00,08:35:00,B2,3\n",
+			"shapes.txt": fmt.Sprintf("shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\n"+
+				"SH_R1,%.4f,%.4f,1\nSH_R1,%.4f,%.4f,2\nSH_R1,%.4f,%.4f,3\n"+
+				"SH_R2,%.4f,%.4f,1\nSH_R2,%.4f,%.4f,2\nSH_R2,%.4f,%.4f,3\n",
+				townA[0][0], townA[0][1], townA[1][0], townA[1][1], townA[2][0], townA[2][1],
+				townB[0][0], townB[0][1], townB[1][0], townB[1][1], townB[2][0], townB[2][1]),
+		}
+		// Simulate an existing SQLite timetable where both colliding routes still
+		// store short_name = "L1" (no re-import required).
+		tt := importTT(t, gencatBusAgencyID, feed, `UPDATE routes SET short_name = 'L1' WHERE route_id IN ('R1', 'R2')`)
+		lines, err := tt.catalogRoutes(ctx)
+		if err != nil {
+			t.Fatalf("catalogRoutes: %v", err)
+		}
+		profs, err := tt.lineProfiles(ctx)
+		if err != nil {
+			t.Fatalf("lineProfiles: %v", err)
+		}
+		profMap := make(map[string]*rtLineProfile, len(profs))
+		for i := range profs {
+			p := profs[i]
+			profMap[p.Code] = &p
+		}
+		return tt, &rtCatalogOp{
+			AgencyID: gencatBusAgencyID,
+			Mode:     "bus",
+			Lines:    lines,
+			Profiles: profMap,
+		}
+	}
+
+	buildSarfaShadow := func(t *testing.T, pts [3][2]float64) *rtCatalogOp {
+		t.Helper()
+		feed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nS,SARFA,http://example.invalid,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\nSR1,S,L1,SARFA L1,3\n",
+			"stops.txt": fmt.Sprintf("stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n"+
+				"SA1,Start,%.4f,%.4f,0,\nSA2,End,%.4f,%.4f,0,\n",
+				pts[0][0], pts[0][1], pts[2][0], pts[2][1]),
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,20200101,20351231\n",
+			"trips.txt":    "route_id,service_id,trip_id,trip_headsign,direction_id\nSR1,ALL,TS1,End,0\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"TS1,08:10:00,08:10:00,SA1,1\nTS1,08:30:00,08:30:00,SA2,2\n",
+		}
+		tt := importTT(t, movSarfaAgencyID, feed, "")
+		lines, err := tt.catalogRoutes(ctx)
+		if err != nil {
+			t.Fatalf("sarfa catalogRoutes: %v", err)
+		}
+		profs, err := tt.lineProfiles(ctx)
+		if err != nil {
+			t.Fatalf("sarfa lineProfiles: %v", err)
+		}
+		profMap := make(map[string]*rtLineProfile, len(profs))
+		for i := range profs {
+			p := profs[i]
+			profMap[p.Code] = &p
+		}
+		return &rtCatalogOp{
+			AgencyID: movSarfaAgencyID,
+			Mode:     "bus",
+			Lines:    lines,
+			Profiles: profMap,
+		}
+	}
+
+	depart := time.Date(2026, 5, 12, 8, 0, 0, 0, madrid).Unix()
+
+	t.Run("R1 unshadowed and R2 shadowed returns R1 and suppresses R2", func(t *testing.T) {
+		gcTT, gcOp := buildGencatCollidingTT(t)
+		sarfaOp := buildSarfaShadow(t, townB)
+		setTestRTCatalogOp(t, gencatBusAgencyID, gcOp)
+		setTestRTCatalogOp(t, movSarfaAgencyID, sarfaOp)
+
+		legs, err := gcTT.railLegsQueryWithPlatforms(ctx, gencatBusAgencyID, []string{"A1", "B1"}, true, depart, depart+3600)
+		if err != nil {
+			t.Fatalf("railLegsQueryWithPlatforms: %v", err)
+		}
+		if len(legs) == 0 {
+			t.Fatalf("expected unshadowed R1 legs, got 0")
+		}
+		for _, l := range legs {
+			if l.Trip != "T_R1" {
+				t.Errorf("expected shadowed R2 trip to be suppressed, got trip %q (line=%q, display=%q)", l.Trip, l.Line, l.DisplayLine)
+			}
+			if l.Line != "L1" || l.displayLine() != "L1" {
+				t.Errorf("R1 leg = (Line=%q, displayLine=%q), want (L1, L1)", l.Line, l.displayLine())
+			}
+		}
+	})
+
+	t.Run("R1 shadowed and R2 unshadowed suppresses R1 and resolves R2 color geometry and display label", func(t *testing.T) {
+		gcTT, gcOp := buildGencatCollidingTT(t)
+		sarfaOp := buildSarfaShadow(t, townA)
+		setTestRTCatalogOp(t, gencatBusAgencyID, gcOp)
+		setTestRTCatalogOp(t, movSarfaAgencyID, sarfaOp)
+
+		legs, err := gcTT.railLegsQueryWithPlatforms(ctx, gencatBusAgencyID, []string{"A1", "B1"}, true, depart, depart+3600)
+		if err != nil {
+			t.Fatalf("railLegsQueryWithPlatforms: %v", err)
+		}
+		var fullLeg *railLeg
+		for i := range legs {
+			l := &legs[i]
+			if l.Trip != "T_R2" {
+				t.Errorf("expected shadowed R1 trip to be suppressed, got trip %q (line=%q, display=%q)", l.Trip, l.Line, l.DisplayLine)
+			}
+			if l.Line != "R2" {
+				t.Errorf("R2 canonical Line = %q, want R2", l.Line)
+			}
+			if l.DisplayLine != "L1" {
+				t.Errorf("R2 DisplayLine = %q, want L1", l.DisplayLine)
+			}
+			if l.BoardStop == "B1" && l.AlightStop == "B2" {
+				fullLeg = l
+			}
+		}
+		if fullLeg == nil {
+			t.Fatalf("expected B1->B2 leg on unshadowed R2, got %+v", legs)
+		}
+
+		it := railItin{
+			Legs:   []railLeg{*fullLeg},
+			From:   railEnd{StopID: fullLeg.BoardStop, Name: fullLeg.BoardName, Lat: fullLeg.BoardLat, Lon: fullLeg.BoardLon},
+			To:     railEnd{StopID: fullLeg.AlightStop, Name: fullLeg.AlightName, Lat: fullLeg.AlightLat, Lon: fullLeg.AlightLon},
+			Leave:  fullLeg.Board,
+			Arrive: fullLeg.Alight,
+		}
+		js := railItinJSON(it, depart, depart, 80)
+		jsLegs, _ := js.Get("legs").([]any)
+		if len(jsLegs) != 1 {
+			t.Fatalf("serialized legs len = %d, want 1", len(jsLegs))
+		}
+		legObj := jsLegs[0].(*Obj)
+		if got := legObj.Str("lineId"); got != "gencat_bus:R2" {
+			t.Errorf("lineId = %q, want gencat_bus:R2", got)
+		}
+		if got := legObj.Str("lineCode"); got != "L1" {
+			t.Errorf("lineCode = %q, want L1", got)
+		}
+		if got := legObj.Str("lineColor"); got != "#445566" {
+			t.Errorf("lineColor = %q, want #445566 (R2 color, not R1 #112233)", got)
+		}
+		if got := legObj.Str("color"); got != "#445566" {
+			t.Errorf("color = %q, want #445566", got)
+		}
+		if est, _ := legObj.Get("geometryEstimated").(bool); est {
+			t.Errorf("geometryEstimated = true, want false (resolved from R2 profile)")
+		}
+		interStops, _ := legObj.Get("intermediateStops").([]any)
+		if len(interStops) != 1 || interStops[0].(*Obj).Str("id") != "B_MID" {
+			t.Errorf("intermediateStops = %v, want [B_MID]", interStops)
+		}
+		poly, _ := legObj.Get("polyline").([]any)
+		if len(poly) < 3 {
+			t.Errorf("polyline len = %d, want >= 3 points from R2 shape", len(poly))
+		}
+	})
+
+	t.Run("colliding gencat_bus route preserves Moventis snapshot matching via display label", func(t *testing.T) {
+		feed := map[string]string{
+			"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nA,Bus,http://example.invalid,Europe/Madrid\n",
+			"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+				"RC10_1,A,C-10,Other Corridor,3\n" +
+				"RC10_2,A,C-10,(C-10) Mataro - Barcelona,3\n",
+			"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+				"O1,Other1,42.0000,2.8000,0,\n" +
+				"O2,Other2,42.0100,2.8100,0,\n" +
+				"S1,BoardOnly1,41.5500,2.4300,0,\n" +
+				"S2,BoardOnly2,41.5400,2.4400,0,\n" +
+				"S3,AlightOnly1,41.4200,2.2000,0,\n",
+			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,20200101,20351231\n",
+			"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id\n" +
+				"RC10_1,ALL,T1,Other2,0\n" +
+				"RC10_2,ALL,T2,Barcelona,0\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+				"T1,08:10:00,08:10:00,O1,1\n" +
+				"T1,08:20:00,08:20:00,O2,2\n" +
+				"T2,08:10:00,08:10:00,S1,1\n" +
+				"T2,08:15:00,08:15:00,S2,2\n" +
+				"T2,08:45:00,08:45:00,S3,3\n",
+		}
+		gcTT := importTT(t, gencatBusAgencyID, feed, "")
+		lines, err := gcTT.catalogRoutes(ctx)
+		if err != nil {
+			t.Fatalf("catalogRoutes: %v", err)
+		}
+		setTestRTCatalogOp(t, gencatBusAgencyID, &rtCatalogOp{
+			AgencyID: gencatBusAgencyID,
+			Mode:     "bus",
+			Lines:    lines,
+		})
+
+		mp := &movPoller{}
+		mp.snap.Store(&movSnapshot{
+			Lines: []int{53},
+			Static: &movStatic{
+				Lines: map[int]movLine{53: {ID: 53, Code: "C-10"}},
+				Routes: map[int][]movRoute{53: {{
+					Stops: []movStop{
+						{ID: 1, Lat: 41.5500, Lon: 2.4300, SubeBaja: movSubeBajaBoardOnly},
+						{ID: 2, Lat: 41.5400, Lon: 2.4400, SubeBaja: movSubeBajaBoardOnly},
+						{ID: 3, Lat: 41.4200, Lon: 2.2000, SubeBaja: movSubeBajaAlightOnly},
+					},
+				}}},
+			},
+		})
+		prevMov := movLive.Swap(mp)
+		t.Cleanup(func() { movLive.Store(prevMov) })
+
+		legs, err := gcTT.railLegsQueryWithPlatforms(ctx, gencatBusAgencyID, []string{"S1"}, true, depart, depart+3600)
+		if err != nil {
+			t.Fatalf("railLegsQueryWithPlatforms: %v", err)
+		}
+		if len(legs) != 1 || legs[0].AlightStop != "S3" {
+			t.Fatalf("expected only S1->S3 allowed (S1->S2 filtered by Moventis snapshot), got %+v", legs)
+		}
+		if legs[0].Line != "RC10_2" || legs[0].DisplayLine != "C-10" {
+			t.Errorf("leg = (Line=%q, DisplayLine=%q), want (RC10_2, C-10)", legs[0].Line, legs[0].DisplayLine)
+		}
+	})
+}
