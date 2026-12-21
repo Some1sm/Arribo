@@ -209,13 +209,24 @@ function loadMapHarness(opts = {}) {
     removeItem(k) { sessionMap.delete(k); }
   };
 
+  let permissionState = opts.permissionState || null;
+  let permissionQueryCalls = 0;
   const navigatorStub = {
     geolocation: opts.hasGeolocation === false ? null : {
       getCurrentPosition(success, error, options) {
         geoCalls.push({ success, error, options });
         if (typeof geoBehavior === 'function') geoBehavior(success, error, options);
       }
-    }
+    },
+    ...(permissionState !== null ? {
+      permissions: {
+        query(desc) {
+          permissionQueryCalls += 1;
+          if (permissionState === 'reject') return Promise.reject(new Error('unsupported'));
+          return Promise.resolve({ name: desc?.name, state: permissionState });
+        }
+      }
+    } : {})
   };
 
   const i18n = {
@@ -279,6 +290,7 @@ function loadMapHarness(opts = {}) {
     i18n,
     MockMarker,
     getGeoCalls: () => geoCalls,
+    getPermissionQueryCalls: () => permissionQueryCalls,
     resetGeoCalls: () => { geoCalls = []; },
     setGeoBehavior: (fn) => { geoBehavior = fn; },
     setGeolocation: (val) => { navigatorStub.geolocation = val; },
@@ -326,20 +338,56 @@ function testSnapStopToPolyline() {
   assert.equal(snapStopToPolyline(41.5000, 2.4000, allInvalid), null);
 }
 
-function testUserLocationAndPermissionHints() {
-  // 1. Respects sessionStorage dismissal
-  {
-    const h = loadMapHarness({ initialSession: { arribo_loc_hint_dismissed: '1' } });
+async function testUserLocationAndPermissionHints() {
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+  // 1. Passive startup without navigator.permissions or with prompt/denied does NOT request location or show toast
+  for (const permissionState of [null, 'prompt', 'denied', 'reject']) {
+    const h = loadMapHarness({ isSecureContext: true, permissionState });
+    h.setGeoBehavior((_ok, err) => err({ code: 1 }));
     const tm = new h.TransitMap('map');
-    assert.equal(h.getGeoCalls().length, 0, 'dismissed hint must prevent geolocation request');
+    await flush();
+    assert.equal(h.getGeoCalls().length, 0, `passive startup (permission=${permissionState}) must not call getCurrentPosition`);
+    assert.equal(h.elements.get('user-location-badge'), undefined, `passive startup (permission=${permissionState}) must not create #user-location-badge`);
+    assert.equal(tm._lastLocHintState, null);
+  }
+
+  // 1b. Passive startup in insecure or unsupported browser stays silent (no toast)
+  {
+    const h = loadMapHarness({ isSecureContext: false, permissionState: 'granted' });
+    const tm = new h.TransitMap('map');
+    await flush();
+    assert.equal(h.getGeoCalls().length, 0);
     assert.equal(h.elements.get('user-location-badge'), undefined);
     assert.equal(tm._lastLocHintState, null);
   }
 
-  // 2. Insecure context shows 'insecure' hint without calling geolocation
+  // 1c. Passive startup when permission is 'granted' plots user location automatically and suppresses hints on error
+  {
+    const h = loadMapHarness({ isSecureContext: true, permissionState: 'granted' });
+    h.setGeoBehavior((ok) => ok({ coords: { latitude: 41.54, longitude: 2.44, accuracy: 35 } }));
+    const tm = new h.TransitMap('map');
+    await flush();
+    assert.equal(h.getPermissionQueryCalls(), 1);
+    assert.equal(h.getGeoCalls().length, 1, 'granted permission must fetch position passively on startup');
+    assert.ok(tm.userLocationMarker, 'granted passive startup must render userLocationMarker');
+    assert.equal(h.elements.get('user-location-badge'), undefined, 'granted passive startup must not show hint badge');
+  }
+  {
+    const h = loadMapHarness({ isSecureContext: true, permissionState: 'granted' });
+    h.setGeoBehavior((_ok, err) => err({ code: 2 }));
+    const tm = new h.TransitMap('map');
+    await flush();
+    assert.equal(h.getGeoCalls().length, 1);
+    assert.equal(h.elements.get('user-location-badge'), undefined, 'passive startup failure must suppress #user-location-badge');
+    assert.equal(tm._lastLocHintState, null);
+  }
+
+  // 2. Explicit user-initiated request in insecure context shows 'insecure' hint without calling geolocation
   {
     const h = loadMapHarness({ isSecureContext: false });
     const tm = new h.TransitMap('map');
+    tm.requestUserLocation({ userInitiated: true });
     assert.equal(h.getGeoCalls().length, 0);
     const badge = h.elements.get('user-location-badge');
     assert.ok(badge, 'location permission badge must be created');
@@ -349,10 +397,11 @@ function testUserLocationAndPermissionHints() {
     assert.match(badge.innerHTML, /ca:map\.loc\.insecure/);
   }
 
-  // 3. Unsupported browser (secure context, no navigator.geolocation) shows 'unsupported'
+  // 3. Explicit user-initiated request in unsupported browser shows 'unsupported'
   {
     const h = loadMapHarness({ isSecureContext: true, hasGeolocation: false });
     const tm = new h.TransitMap('map');
+    tm.requestUserLocation({ userInitiated: true });
     const badge = h.elements.get('user-location-badge');
     assert.equal(tm._lastLocHintState, 'unsupported');
     assert.match(badge.innerHTML, /ca:map\.loc\.unsupported/);
@@ -363,6 +412,7 @@ function testUserLocationAndPermissionHints() {
     const h = loadMapHarness({ isSecureContext: true });
     h.setGeoBehavior((_ok, err) => err({ code: 1 }));
     const tm = new h.TransitMap('map');
+    tm.requestUserLocation({ userInitiated: true });
 
     const badge = h.elements.get('user-location-badge');
     assert.equal(tm._lastLocHintState, 'denied');
@@ -553,12 +603,15 @@ function testOnLangChange() {
   assert.equal(busMarker._popupHtml, '<div data-lang="es">2670</div>');
 }
 
-function main() {
+async function main() {
   testSnapStopToPolyline();
-  testUserLocationAndPermissionHints();
+  await testUserLocationAndPermissionHints();
   testCongestionHeatmap();
   testOnLangChange();
   console.log('PASS map_location_heatmap_i18n_test (all 8 audited public/js/features/map/ functions verified)');
 }
 
-main();
+main().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});

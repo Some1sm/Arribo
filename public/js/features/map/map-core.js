@@ -42,7 +42,7 @@ class TransitMap {
     this.itineraryLayerGroup = L.layerGroup().addTo(this.map);
     this.updateTileLayer();
     this.setupResizeObserver();
-    this.requestUserLocation();
+    this.initPassiveUserLocation();
 
     this._onLang = () => this.onLangChange();
     document.addEventListener('arribo:lang', this._onLang);
@@ -183,20 +183,24 @@ class TransitMap {
     );
   }
 
-  /**
-   * Requests the browser's geolocation and shows the user's position on the
-   * map as a pulsing blue dot. If permission is denied or geolocation is
-   * unavailable, shows a small hint badge in the map corner (dismissible).
-   */
-  requestUserLocation() {
-    if (!this.map) return;
-    // Respect a previous manual dismissal of the hint bubble.
+  // Passively check geolocation permission on startup; only fetch position if already granted.
+  initPassiveUserLocation() {
+    if (!this.map || !navigator.geolocation || !window.isSecureContext) return;
+    if (!navigator.permissions || typeof navigator.permissions.query !== 'function') return;
     try {
-      if (sessionStorage.getItem('arribo_loc_hint_dismissed') === '1') return;
+      Promise.resolve(navigator.permissions.query({ name: 'geolocation' }))
+        .then((status) => {
+          if (this.map && status && status.state === 'granted') this.requestUserLocation({ userInitiated: false });
+        })
+        .catch(() => {});
     } catch {}
+  }
+
+  // Request geolocation and render the pulsing blue dot; show hints only on user-initiated calls.
+  requestUserLocation({ userInitiated = true } = {}) {
+    if (!this.map) return;
     if (!navigator.geolocation || !window.isSecureContext) {
-      // Geolocation only works in secure contexts (HTTPS or localhost).
-      this.showLocationPermissionHint(!window.isSecureContext ? 'insecure' : 'unsupported');
+      if (userInitiated) this.showLocationPermissionHint(!window.isSecureContext ? 'insecure' : 'unsupported');
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -205,10 +209,7 @@ class TransitMap {
         this.renderUserLocationMarker(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
       },
       (err) => {
-        // PERMISSION_DENIED = 1, POSITION_UNAVAILABLE = 2, TIMEOUT = 3.
-        // Note: after an explicit denial browsers NEVER re-prompt from JS;
-        // the user must unblock the site via the padlock in the address bar.
-        this.showLocationPermissionHint(err && err.code === 1 ? 'denied' : 'error');
+        if (userInitiated) this.showLocationPermissionHint(err && err.code === 1 ? 'denied' : 'error');
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
     );
@@ -276,7 +277,7 @@ class TransitMap {
         }
         if (e.target && e.target.closest('.user-location-badge-retry')) {
           badge.style.display = 'none';
-          this.requestUserLocation();
+          this.requestUserLocation({ userInitiated: true });
         }
       });
     }

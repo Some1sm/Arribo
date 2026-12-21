@@ -306,4 +306,36 @@ console.log('🧪 Testing phone-width layout rules...');
   ok('desktop map HUD controls stack below foreground cards by default and elevate for explore mode / help tooltip');
 }
 
+// /plan location controls & compact mobile split sheet:
+// - #btn-page-planner-gps uses crosshair SVG, visible GPS label, and localized aria-label
+// - #btn-page-planner-pick-origin and #btn-page-planner-pick-dest use map-pin SVG and localized plan.pickMapShort label
+// - .plan-sidebar.sheet-split raises to clamp(430px, 60%, 70%) on mobile so CTA + More options fit above the fold
+{
+  const planHtml = fl.read('public/plan.html');
+  const gpsBtnMatch = /<button\b[^>]*id="btn-page-planner-gps"[^>]*>([\s\S]*?)<\/button>/.exec(planHtml);
+  assert.ok(gpsBtnMatch, 'public/plan.html defines #btn-page-planner-gps');
+  assert.match(gpsBtnMatch[0], /aria-label="[^"]+"/, '#btn-page-planner-gps declares aria-label');
+  assert.match(gpsBtnMatch[0], /data-i18n-aria-label="plan\.gpsTitle"/, '#btn-page-planner-gps localizes aria-label');
+  assert.match(gpsBtnMatch[1], /<circle cx="12" cy="12" r="7"/, '#btn-page-planner-gps uses crosshair SVG icon');
+  assert.match(gpsBtnMatch[1], /<span>GPS<\/span>/, '#btn-page-planner-gps keeps visible GPS label');
+
+  for (const id of ['btn-page-planner-pick-origin', 'btn-page-planner-pick-dest']) {
+    const pickMatch = new RegExp(`<button\\b[^>]*id="${id}"[^>]*>([\\s\\S]*?)<\\/button>`).exec(planHtml);
+    assert.ok(pickMatch, `public/plan.html defines #${id}`);
+    assert.match(pickMatch[1], /M20 10c0 6-8 12-8 12s-8-6-8-12/, `#${id} uses map-pin SVG icon`);
+    assert.match(pickMatch[1], /<span data-i18n="plan\.pickMapShort">Mapa<\/span>/, `#${id} renders localized Map label`);
+  }
+
+  const m = mediaBlock('(max-width: 768px)');
+  const splitRule = rule(m, '.plan-sidebar.sheet-split') || '';
+  assert.ok(/height:\s*clamp\(430px,\s*60%,\s*70%\)\s*!important/.test(splitRule),
+    '.plan-sidebar.sheet-split uses clamp(430px, 60%, 70%) on mobile');
+  const mapPickMobile = rule(m, '.btn-planner-map-pick') || '';
+  assert.ok(/min-width:\s*var\(--target-size-min\)/.test(mapPickMobile) && /min-height:\s*var\(--target-size-min\)/.test(mapPickMobile),
+    '.btn-planner-map-pick preserves --target-size-min on mobile');
+  assert.ok(/width:\s*auto/.test(mapPickMobile), '.btn-planner-map-pick expands horizontally for its visible label on mobile');
+
+  ok('/plan GPS/Map buttons and compact mobile sheet-split rules hold');
+}
+
 console.log('🎉 ALL MOBILE LAYOUT ASSERTIONS PASSED!');

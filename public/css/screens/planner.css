@@ -105,12 +105,16 @@
   color: var(--text-secondary);
   min-width: 36px;
   min-height: 36px;
-  padding: 0.34rem 0.45rem;
+  padding: 0.32rem 0.55rem;
   border-radius: var(--radius-xs);
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 4px;
   flex-shrink: 0;
   transition: all var(--transition-fast);
   user-select: none;
@@ -286,20 +290,72 @@
   z-index: 1;
 }
 
+.plan-origin-group {
+  margin-bottom: 0.6rem;
+}
+
+.plan-dest-group {
+  margin-bottom: 0.75rem;
+}
+
+.plan-swap-row {
+  display: flex;
+  justify-content: flex-end;
+  margin: -6px 4px 2px 0;
+}
+
+.plan-search-submit-btn {
+  padding: 0.75rem;
+  font-size: 0.92rem;
+  margin-top: 0.6rem;
+}
+
 @media (max-width: 768px) {
+  .plan-search-form .planner-form-container {
+    gap: 0.4rem;
+  }
+
+  .plan-origin-group,
+  .plan-dest-group {
+    margin-bottom: 0;
+  }
+
+  .plan-swap-row {
+    margin: -6px 4px -22px 0;
+    position: relative;
+    z-index: 20;
+    pointer-events: none;
+  }
+
+  .plan-swap-row .btn-planner-swap {
+    pointer-events: auto;
+    margin: 0;
+    box-shadow: var(--shadow-sm);
+  }
+
+  .plan-search-submit-btn {
+    min-height: var(--target-size-min);
+    padding: 0.65rem 0.75rem;
+    margin-top: 0.2rem;
+  }
+
+  .planner-input-group {
+    gap: 0.2rem;
+  }
+
   .planner-input-wrapper {
-    min-height: 52px;
+    min-height: 46px;
     height: auto;
-    padding: 0.3rem 0.35rem 0.3rem 0.75rem;
-    gap: var(--space-2);
+    padding: 0.18rem 0.25rem 0.18rem 0.65rem;
+    gap: var(--space-1);
   }
 
   .btn-planner-map-pick {
-    width: var(--target-size-min);
-    height: var(--target-size-min);
+    width: auto;
+    height: auto;
     min-width: var(--target-size-min);
     min-height: var(--target-size-min);
-    padding: 0;
+    padding: 0 0.55rem;
     border-radius: var(--radius-md);
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
@@ -308,7 +364,8 @@
   .btn-planner-geo,
   .btn-planner-gps {
     min-height: var(--target-size-min);
-    padding: 0 0.7rem;
+    padding: 0 0.55rem;
+    gap: 4px;
     border-radius: var(--radius-md);
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;

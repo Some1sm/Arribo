@@ -168,6 +168,10 @@ input#plan-max-walk:focus {
     gap: var(--space-3);
   }
 
+  .planner-options-toggle-bar {
+    margin-top: 0.15rem;
+  }
+
   .plan-pref-pill,
   .plan-time-tab,
   .plan-preset-chip,

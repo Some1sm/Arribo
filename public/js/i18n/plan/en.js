@@ -31,6 +31,7 @@
     'plan.gpsTitle': "Use my current location",
     'plan.pickOriginTitle': "Pick origin on map",
     'plan.pickDestTitle': "Pick destination on map",
+    'plan.pickMapShort': "Map",
     'plan.pickOriginBanner': "Click on the map to set origin",
     'plan.pickDestBanner': "Click on the map to set destination",
     'plan.pickCancel': "Cancel",

@@ -164,7 +164,7 @@
         display: flex;
         flex-direction: column;
         align-items: center;
-        padding: 8px 12px 6px 12px;
+        padding: 6px 12px 6px 12px;
         background: var(--bg-surface-elevated, #1a2337);
         border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
         cursor: grab;
@@ -182,7 +182,7 @@
         height: 4.5px;
         background: var(--border-strong);
         border-radius: 3px;
-        margin-bottom: 7px;
+        margin-bottom: 5px;
       }
 
       .sheet-view-toggles {
@@ -239,7 +239,7 @@
       }
 
       .plan-sidebar.sheet-split {
-        height: 55% !important;
+        height: clamp(430px, 60%, 70%) !important;
       }
 
       .plan-sidebar.sheet-expanded {
@@ -253,7 +253,10 @@
       }
 
       .plan-search-box {
-        padding: 0.65rem 0.85rem;
+        padding: 0.5rem 0.75rem 0.55rem;
+        max-height: calc(100% - 64px);
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
       }
 
       .plan-trip-summary {
@@ -312,12 +315,6 @@
         color: var(--text-muted);
         font-size: 0.8rem;
         flex-shrink: 0;
-      }
-
-      .plan-search-box {
-        max-height: calc(100% - 70px);
-        overflow-y: auto;
-        -webkit-overflow-scrolling: touch;
       }
 
       .btn-trip-edit {
@@ -456,26 +453,6 @@
       background: transparent;
       border: none;
       box-shadow: none;
-    }
-
-    .plan-origin-group {
-      margin-bottom: 0.6rem;
-    }
-
-    .plan-dest-group {
-      margin-bottom: 0.75rem;
-    }
-
-    .plan-swap-row {
-      display: flex;
-      justify-content: flex-end;
-      margin: -6px 4px 2px 0;
-    }
-
-    .plan-search-submit-btn {
-      padding: 0.75rem;
-      font-size: 0.92rem;
-      margin-top: 0.6rem;
     }
 
     .plan-options-toggle-label {

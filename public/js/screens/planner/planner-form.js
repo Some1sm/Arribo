@@ -364,6 +364,7 @@
         try {
           const lat = pos.coords.latitude;
           const lon = pos.coords.longitude;
+          this.mapController?.renderUserLocationMarker?.(lat, lon, pos.coords.accuracy);
           const originInput = document.getElementById('page-planner-origin');
           if (originInput) {
             originInput.dataset.lat = String(lat);
