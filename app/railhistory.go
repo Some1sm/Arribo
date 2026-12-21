@@ -212,7 +212,11 @@ func (h *HistoryDB) foldRailCancels() error {
 		h.rollbackWriterCleanup()
 		return err
 	}
-	return h.execCtx(mctx, "COMMIT")
+	if err := h.execCtx(mctx, "COMMIT"); err != nil {
+		h.rollbackWriterCleanup()
+		return err
+	}
+	return nil
 }
 
 // foldRailChunk folds visit ids (from, to] in one transaction. When
@@ -277,7 +281,11 @@ func (h *HistoryDB) foldRailChunkOpts(in, cols string, from, to float64, include
 		h.rollbackWriterCleanup()
 		return err
 	}
-	return h.execCtx(mctx, "COMMIT")
+	if err := h.execCtx(mctx, "COMMIT"); err != nil {
+		h.rollbackWriterCleanup()
+		return err
+	}
+	return nil
 }
 
 // foldRailTripLastSeenChunk folds visit ids (from, to] into rail_trip_last_seen
@@ -307,7 +315,11 @@ func (h *HistoryDB) foldRailTripLastSeenChunk(in string, from, to float64) error
 		h.rollbackWriterCleanup()
 		return err
 	}
-	return h.execCtx(mctx, "COMMIT")
+	if err := h.execCtx(mctx, "COMMIT"); err != nil {
+		h.rollbackWriterCleanup()
+		return err
+	}
+	return nil
 }
 
 func (h *HistoryDB) upsertRailTripLastSeenLocked(ctx context.Context, in string, from, to float64) error {
@@ -346,7 +358,11 @@ func (h *HistoryDB) foldRailStationHourlyChunk(in string, from, to float64) erro
 		h.rollbackWriterCleanup()
 		return err
 	}
-	return h.execCtx(mctx, "COMMIT")
+	if err := h.execCtx(mctx, "COMMIT"); err != nil {
+		h.rollbackWriterCleanup()
+		return err
+	}
+	return nil
 }
 
 func (h *HistoryDB) upsertRailStationHourlyLocked(ctx context.Context, in string, from, to float64) error {
