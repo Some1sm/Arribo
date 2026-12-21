@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -1529,5 +1530,525 @@ func TestLiveDelaysPruneNegativeMaxSamplesSinceNilAndFilePath(t *testing.T) {
 	t.Setenv("DATA_DIR", "")
 	if got, want := liveDelaysFilePath(), filepath.Join(appRoot, "data", "live_delays.json"); got != want {
 		t.Fatalf("liveDelaysFilePath() with empty DATA_DIR = %q, want %q", got, want)
+	}
+}
+
+func TestLiveDelaysSkipJSONTokenValue(t *testing.T) {
+	// Scalar tokens are no-ops.
+	for _, tok := range []json.Token{"hello", float64(42), true, nil} {
+		dec := json.NewDecoder(strings.NewReader(""))
+		if err := skipJSONTokenValue(dec, tok); err != nil {
+			t.Fatalf("skipJSONTokenValue scalar %T(%v): unexpected err %v", tok, tok, err)
+		}
+	}
+
+	// Valid nested objects and arrays are skipped completely, leaving trailing token readable.
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{"nested_object", `{"a":1,"b":[true,null,"x",{"c":[2,3]}],"d":{}} "after"`},
+		{"nested_array", `[1,{"k":["v",false,null]},[]] "after"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dec := json.NewDecoder(strings.NewReader(tc.raw))
+			first, err := dec.Token()
+			if err != nil {
+				t.Fatalf("first token: %v", err)
+			}
+			if err := skipJSONTokenValue(dec, first); err != nil {
+				t.Fatalf("skipJSONTokenValue(%s): %v", tc.name, err)
+			}
+			next, err := dec.Token()
+			if err != nil || next != "after" {
+				t.Fatalf("expected trailing token \"after\", got tok=%v err=%v", next, err)
+			}
+		})
+	}
+
+	// Unexpected closing delimiter passed as firstTok.
+	for _, delim := range []json.Delim{'}', ']'} {
+		dec := json.NewDecoder(strings.NewReader(""))
+		if err := skipJSONTokenValue(dec, delim); err == nil {
+			t.Fatalf("expected error for unexpected delimiter %q", delim)
+		}
+	}
+
+	// Non-string object key (decoder positioned inside array, caller claims '{').
+	{
+		dec := json.NewDecoder(strings.NewReader(`[123]`))
+		if _, err := dec.Token(); err != nil {
+			t.Fatal(err)
+		}
+		if err := skipJSONTokenValue(dec, json.Delim('{')); err == nil || !strings.Contains(err.Error(), "expected object key") {
+			t.Fatalf("expected object key type error, got %v", err)
+		}
+	}
+
+	// Mismatched closing delimiter (decoder positioned inside empty array, caller claims '{').
+	{
+		dec := json.NewDecoder(strings.NewReader(`[]`))
+		if _, err := dec.Token(); err != nil {
+			t.Fatal(err)
+		}
+		if err := skipJSONTokenValue(dec, json.Delim('{')); err == nil || !strings.Contains(err.Error(), "expected closing") {
+			t.Fatalf("expected closing delimiter mismatch error, got %v", err)
+		}
+	}
+
+	// Malformed / truncated streams covering key error, value error, recursive error, and missing close delimiter.
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{"bad_object_key", `{123}`},
+		{"truncated_object_value", `{"a":`},
+		{"bad_array_value", `[bad]`},
+		{"truncated_nested_value", `{"a":{"b":[1,2`},
+		{"truncated_object_close", `{"a":1`},
+		{"truncated_array_close", `[1,2`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dec := json.NewDecoder(strings.NewReader(tc.raw))
+			first, err := dec.Token()
+			if err != nil {
+				t.Fatalf("first token: %v", err)
+			}
+			if err := skipJSONTokenValue(dec, first); err == nil {
+				t.Fatalf("expected error for %s (%q)", tc.name, tc.raw)
+			}
+		})
+	}
+}
+
+func TestLiveDelaysDecodeSampleArrayErrors(t *testing.T) {
+	// Malformed sample element inside array.
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{"wrong_field_type", `[{"t":"not-int","l":"B25","d":1.5}]`},
+		{"scalar_element", `["bad"]`},
+		{"truncated_before_close", `[{"t":1000,"l":"B25","d":1.5}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dec := json.NewDecoder(strings.NewReader(tc.raw))
+			tok, err := dec.Token()
+			if err != nil || tok != json.Delim('[') {
+				t.Fatalf("expected '[' token, got %v err=%v", tok, err)
+			}
+			if _, err := decodeLiveDelaySampleArray(dec, ambAgencyID, 0); err == nil {
+				t.Fatalf("expected error for %s (%q)", tc.name, tc.raw)
+			}
+		})
+	}
+
+	// Wrong closing delimiter (decoder positioned inside empty object '{}').
+	dec := json.NewDecoder(strings.NewReader(`{}`))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		t.Fatalf("expected '{' token, got %v err=%v", tok, err)
+	}
+	if _, err := decodeLiveDelaySampleArray(dec, ambAgencyID, 0); err == nil || !strings.Contains(err.Error(), "expected closing ']'") {
+		t.Fatalf("expected closing ']' mismatch error, got %v", err)
+	}
+}
+
+func TestLiveDelaysDecodeDiskStreamRecoveryAndErrors(t *testing.T) {
+	now := time.Now()
+	freshTs := now.Add(-30 * time.Minute).UnixMilli()
+	cutoff := now.Add(-liveDelayMaxAge).UnixMilli()
+
+	// Valid recovery cases: null samples, legacy flat-map array under "samples",
+	// null agency arrays, null unknown keys, and unknown nested objects/scalars.
+	t.Run("null_samples_and_unknown_fields", func(t *testing.T) {
+		raw := fmt.Sprintf(`{
+			"samples": null,
+			"extraNull": null,
+			"meta": {"version": 2, "tags": ["a", {"b": true}], "count": 9},
+			"flag": false,
+			"samples": {
+				%q: null,
+				%q: [{"t": %d, "l": " b25 ", "s": "Pomar", "k": "k1", "d": 2.5}]
+			},
+			"dropped": {%q: 4}
+		}`, tramTbxAgencyID, ambAgencyID, freshTs, ambAgencyID)
+		samples, dropped, err := decodeLiveDelayDiskStream(bytes.NewReader([]byte(raw)), cutoff)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if _, ok := samples[tramTbxAgencyID]; !ok || samples[tramTbxAgencyID] != nil {
+			t.Fatalf("expected nil slice for null agency array, got %#v", samples[tramTbxAgencyID])
+		}
+		if len(samples[ambAgencyID]) != 1 || samples[ambAgencyID][0].Line != "B25" || dropped[ambAgencyID] != 4 {
+			t.Fatalf("unexpected decoded samples=%+v dropped=%+v", samples, dropped)
+		}
+	})
+
+	t.Run("legacy_flat_array_under_samples_key", func(t *testing.T) {
+		raw := fmt.Sprintf(`{"samples":[{"t":%d,"l":"t1","d":1.5}]}`, freshTs)
+		samples, dropped, err := decodeLiveDelayDiskStream(bytes.NewReader([]byte(raw)), cutoff)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if dropped != nil {
+			t.Fatalf("expected nil dropped map for legacy payload, got %+v", dropped)
+		}
+		if len(samples["samples"]) != 1 || samples["samples"][0].Line != "T1" {
+			t.Fatalf("unexpected legacy samples under 'samples' key: %+v", samples)
+		}
+	})
+
+	// Error cases covering every malformed/truncated/trailing-token branch.
+	errorCases := []struct {
+		name string
+		raw  string
+	}{
+		{"empty_stream", ``},
+		{"non_object_root_array", `[]`},
+		{"non_object_root_scalar", `"hello"`},
+		{"truncated_samples_value", `{"samples":`},
+		{"legacy_samples_array_bad_element", `{"samples":["bad"]}`},
+		{"samples_non_object", `{"samples":123}`},
+		{"samples_bad_agency_key", `{"samples":{123}}`},
+		{"samples_truncated_agency_value", `{"samples":{"amb":`},
+		{"samples_non_array_agency_value", `{"samples":{"amb":{}}}`},
+		{"samples_bad_agency_array_element", `{"samples":{"amb":["bad"]}}`},
+		{"samples_truncated_close", `{"samples":{"amb":[]`},
+		{"malformed_dropped_map", `{"samples":{},"dropped":"not-a-map"}`},
+		{"truncated_unknown_key_value", `{"extra":`},
+		{"legacy_agency_bad_array_element", `{"amb":["bad"]}`},
+		{"unknown_nested_object_truncated", `{"meta":{"nested":[1,2`},
+		{"truncated_top_level_close", `{"samples":{}`},
+		{"trailing_json_token", `{"samples":{}} {}`},
+	}
+	for _, tc := range errorCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, err := decodeLiveDelayDiskStream(bytes.NewReader([]byte(tc.raw)), cutoff); err == nil {
+				t.Fatalf("expected error for %s (%q)", tc.name, tc.raw)
+			}
+		})
+	}
+}
+
+func TestLiveDelaysInitPathMergeAppendSortAndPrune(t *testing.T) {
+	now := time.Now()
+	staleTs := now.Add(-liveDelayMaxAge - 2*time.Hour).UnixMilli()
+	olderTs := now.Add(-2 * time.Hour).UnixMilli()
+	middleTs := now.Add(-1 * time.Hour).UnixMilli()
+	newerTs := now.Add(-10 * time.Minute).UnixMilli()
+
+	// Pre-populate bucket with a stale sample and a newer sample so initPath hits
+	// the merge-append branch (len(bkt.samples) > 0), sorts combined samples, and prunes stale ones.
+	s := &liveDelaysStore{
+		byAgency: map[string]*liveDelayBucket{
+			ambAgencyID: {
+				samples: []liveDelaySample{
+					{TsMs: staleTs, Line: "B25", DelayMins: 1.0},
+					{TsMs: newerTs, Line: "B25", Stop: "Newer", DelayMins: 4.0},
+				},
+				lastSeen: map[string]int64{},
+			},
+		},
+	}
+
+	snapPath := filepath.Join(t.TempDir(), "merge_snapshot.json")
+	env := liveDelayDiskFile{
+		Samples: map[string][]liveDelaySample{
+			ambAgencyID: {
+				{TsMs: middleTs, Line: "B25", Stop: "Middle", DelayMins: 2.0},
+				{TsMs: olderTs, Line: "B25", Stop: "Older", DelayMins: 1.5},
+			},
+		},
+		Dropped: map[string]int{ambAgencyID: 5},
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(snapPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s.initPath(snapPath)
+
+	bkt := s.byAgency[ambAgencyID]
+	if bkt == nil {
+		t.Fatal("expected AMB bucket after initPath")
+	}
+	if bkt.dropped != 5 {
+		t.Fatalf("expected dropped=5, got %d", bkt.dropped)
+	}
+	if len(bkt.samples) != 3 {
+		t.Fatalf("expected 3 merged fresh samples (stale pruned), got %d: %+v", len(bkt.samples), bkt.samples)
+	}
+	if bkt.samples[0].TsMs != olderTs || bkt.samples[1].TsMs != middleTs || bkt.samples[2].TsMs != newerTs {
+		t.Fatalf("expected samples sorted ascending by TsMs, got %+v", bkt.samples)
+	}
+}
+
+func TestLiveDelaysFormatSampleJSONAndSaveInvalidDelay(t *testing.T) {
+	var buf bytes.Buffer
+	var numBuf [32]byte
+
+	// Non-finite delays must be rejected.
+	for _, tc := range []struct {
+		name string
+		val  float64
+	}{
+		{"NaN", math.NaN()},
+		{"+Inf", math.Inf(1)},
+		{"-Inf", math.Inf(-1)},
+	} {
+		t.Run("format_"+tc.name, func(t *testing.T) {
+			buf.Reset()
+			sm := liveDelaySample{TsMs: 1700000000000, Line: "B25", DelayMins: tc.val}
+			if err := formatLiveDelaySampleJSON(&buf, numBuf[:0], &sm); err == nil {
+				t.Fatalf("expected error formatting %s delay", tc.name)
+			}
+		})
+	}
+
+	// Valid sample with Stop and TripKey formats cleanly.
+	buf.Reset()
+	valid := liveDelaySample{TsMs: 1700000000000, Line: "B25", Stop: "Pomar", TripKey: "k1", DelayMins: 2.5}
+	if err := formatLiveDelaySampleJSON(&buf, numBuf[:0], &valid); err != nil {
+		t.Fatalf("unexpected format error: %v", err)
+	}
+	var roundTrip liveDelaySample
+	if err := json.Unmarshal(buf.Bytes(), &roundTrip); err != nil || roundTrip != valid {
+		t.Fatalf("round-trip mismatch: got=%+v want=%+v err=%v", roundTrip, valid, err)
+	}
+
+	// save() encountering a non-finite delay aborts atomic write, preserves prior file,
+	// removes .tmp, and resets retry state (dirty=true, lastSave=zero).
+	now := time.Now()
+	freshTs := now.Add(-5 * time.Minute).UnixMilli()
+	for _, tc := range []struct {
+		name string
+		val  float64
+	}{
+		{"NaN", math.NaN()},
+		{"+Inf", math.Inf(1)},
+		{"-Inf", math.Inf(-1)},
+	} {
+		t.Run("save_"+tc.name, func(t *testing.T) {
+			savePath := filepath.Join(t.TempDir(), "live_delays.json")
+			sentinel := []byte(`{"samples":{}}` + "\n")
+			if err := os.WriteFile(savePath, sentinel, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			s := &liveDelaysStore{
+				path:     savePath,
+				dirty:    true,
+				lastSave: now,
+				byAgency: map[string]*liveDelayBucket{
+					ambAgencyID: {
+						samples: []liveDelaySample{
+							{TsMs: freshTs, Line: "B25", DelayMins: tc.val},
+						},
+					},
+				},
+			}
+			s.save(true)
+
+			if !s.dirty || !s.lastSave.IsZero() {
+				t.Fatalf("expected retry reset (dirty=true, lastSave=zero), got dirty=%v lastSave=%v", s.dirty, s.lastSave)
+			}
+			if _, err := os.Stat(savePath + ".tmp"); !os.IsNotExist(err) {
+				t.Fatalf("expected .tmp file cleaned up on formatter error")
+			}
+			got, err := os.ReadFile(savePath)
+			if err != nil {
+				t.Fatalf("read preserved file: %v", err)
+			}
+			if !bytes.Equal(got, sentinel) {
+				t.Fatalf("expected original file preserved, got %q", string(got))
+			}
+		})
+	}
+}
+
+func TestLiveDelaysCopySampleChunkEdgesAndSameTimestampPagination(t *testing.T) {
+	now := time.Now()
+	sameTs := now.Add(-15 * time.Minute).UnixMilli()
+	totalSame := liveDelaySaveChunkSize + 452 // 2500 samples sharing one timestamp
+
+	samples := make([]liveDelaySample, totalSame)
+	for i := range samples {
+		samples[i] = liveDelaySample{
+			TsMs:      sameTs,
+			Line:      "B25",
+			TripKey:   fmt.Sprintf("same-%d", i),
+			DelayMins: float64(i%5) * 0.5,
+		}
+	}
+
+	s := &liveDelaysStore{
+		path:  filepath.Join(t.TempDir(), "same_ts.json"),
+		dirty: true,
+		byAgency: map[string]*liveDelayBucket{
+			tramTbxAgencyID: {samples: nil},
+			ambAgencyID:     {samples: samples},
+		},
+	}
+
+	scratch := make([]liveDelaySample, liveDelaySaveChunkSize)
+
+	// Missing agency bucket and empty agency bucket return n=0, preserving cursor.
+	if n, nextTs, nextSkip := s.copySampleChunk("unknown_agency", scratch, sameTs, 3); n != 0 || nextTs != sameTs || nextSkip != 3 {
+		t.Fatalf("missing bucket: got (%d, %d, %d), want (0, %d, 3)", n, nextTs, nextSkip, sameTs)
+	}
+	if n, nextTs, nextSkip := s.copySampleChunk(tramTbxAgencyID, scratch, sameTs, 2); n != 0 || nextTs != sameTs || nextSkip != 2 {
+		t.Fatalf("empty bucket: got (%d, %d, %d), want (0, %d, 2)", n, nextTs, nextSkip, sameTs)
+	}
+
+	// Zero-length scratch slice returns n=0, preserving cursor.
+	if n, nextTs, nextSkip := s.copySampleChunk(ambAgencyID, make([]liveDelaySample, 0), sameTs, 0); n != 0 || nextTs != sameTs || nextSkip != 0 {
+		t.Fatalf("zero scratch: got (%d, %d, %d), want (0, %d, 0)", n, nextTs, nextSkip, sameTs)
+	}
+
+	// Paginate >2048 samples sharing the same timestamp: exercises lastTs == minTs branch.
+	n1, ts1, skip1 := s.copySampleChunk(ambAgencyID, scratch, sameTs, 0)
+	if n1 != liveDelaySaveChunkSize || ts1 != sameTs || skip1 != liveDelaySaveChunkSize {
+		t.Fatalf("chunk 1: got (%d, %d, %d), want (%d, %d, %d)", n1, ts1, skip1, liveDelaySaveChunkSize, sameTs, liveDelaySaveChunkSize)
+	}
+	n2, ts2, skip2 := s.copySampleChunk(ambAgencyID, scratch, ts1, skip1)
+	if n2 != totalSame-liveDelaySaveChunkSize || ts2 != sameTs || skip2 != totalSame {
+		t.Fatalf("chunk 2: got (%d, %d, %d), want (%d, %d, %d)", n2, ts2, skip2, totalSame-liveDelaySaveChunkSize, sameTs, totalSame)
+	}
+	if scratch[0].TripKey != fmt.Sprintf("same-%d", liveDelaySaveChunkSize) || scratch[n2-1].TripKey != fmt.Sprintf("same-%d", totalSame-1) {
+		t.Fatalf("chunk 2 boundary mismatch: first=%q last=%q", scratch[0].TripKey, scratch[n2-1].TripKey)
+	}
+	n3, _, _ := s.copySampleChunk(ambAgencyID, scratch, ts2, skip2)
+	if n3 != 0 {
+		t.Fatalf("chunk 3: expected 0, got %d", n3)
+	}
+
+	// End-to-end save + reload preserves all 2,500 same-timestamp samples.
+	s.save(true)
+	reloaded := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	reloaded.initPath(s.path)
+	if bkt := reloaded.byAgency[ambAgencyID]; bkt == nil || len(bkt.samples) != totalSame {
+		t.Fatalf("expected %d reloaded same-timestamp samples, got %+v", totalSame, bkt)
+	}
+}
+
+func TestLiveDelaysSaveMaxEmitPerAgencyTruncation(t *testing.T) {
+	const totalSamples = liveDelayMaxPerAgency + 1500 // 61,500 > maxEmitPerAgency (61,000)
+	const wantCapped = liveDelayMaxPerAgency + 1000   // 61,000
+
+	baseTs := time.Now().Add(-2 * time.Hour).UnixMilli()
+	samples := make([]liveDelaySample, totalSamples)
+	for i := range samples {
+		samples[i] = liveDelaySample{
+			TsMs:      baseTs + int64(i),
+			Line:      "B25",
+			DelayMins: 1.5,
+		}
+	}
+
+	savePath := filepath.Join(t.TempDir(), "capped_live_delays.json")
+	s := &liveDelaysStore{
+		path:  savePath,
+		dirty: true,
+		byAgency: map[string]*liveDelayBucket{
+			ambAgencyID: {samples: samples},
+		},
+	}
+
+	s.save(true)
+
+	raw, err := os.ReadFile(savePath)
+	if err != nil {
+		t.Fatalf("read saved file: %v", err)
+	}
+	assertNoDuplicateAgencyKeysInLiveDelayJSON(t, raw)
+
+	var decoded liveDelayDiskFile
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal capped JSON: %v", err)
+	}
+	if got := len(decoded.Samples[ambAgencyID]); got != wantCapped {
+		t.Fatalf("expected emitted samples capped at %d, got %d", wantCapped, got)
+	}
+}
+
+func TestLiveDelaysStartLiveDelayStoreLifecycle(t *testing.T) {
+	// Snapshot and restore package-level liveDelaysLive state so other tests remain isolated.
+	liveDelaysLive.saveMu.Lock()
+	liveDelaysLive.mu.Lock()
+	origPath := liveDelaysLive.path
+	origDirty := liveDelaysLive.dirty
+	origWriteSeq := liveDelaysLive.writeSeq
+	origLastSave := liveDelaysLive.lastSave
+	origByAgency := liveDelaysLive.byAgency
+	liveDelaysLive.path = ""
+	liveDelaysLive.dirty = false
+	liveDelaysLive.writeSeq = 0
+	liveDelaysLive.lastSave = time.Time{}
+	liveDelaysLive.byAgency = map[string]*liveDelayBucket{}
+	liveDelaysLive.mu.Unlock()
+	liveDelaysLive.saveMu.Unlock()
+
+	t.Cleanup(func() {
+		liveDelaysLive.saveMu.Lock()
+		liveDelaysLive.mu.Lock()
+		liveDelaysLive.path = origPath
+		liveDelaysLive.dirty = origDirty
+		liveDelaysLive.writeSeq = origWriteSeq
+		liveDelaysLive.lastSave = origLastSave
+		liveDelaysLive.byAgency = origByAgency
+		liveDelaysLive.mu.Unlock()
+		liveDelaysLive.saveMu.Unlock()
+	})
+
+	dataDir := t.TempDir()
+	t.Setenv("DATA_DIR", dataDir)
+
+	now := time.Now()
+	seedTs := now.Add(-20 * time.Minute).UnixMilli()
+	seedFile := filepath.Join(dataDir, "live_delays.json")
+	seedRaw, err := json.Marshal(liveDelayDiskFile{
+		Samples: map[string][]liveDelaySample{
+			ambAgencyID: {
+				{TsMs: seedTs, Line: "B25", Stop: "Pomar", TripKey: "seed-1", DelayMins: 2.0},
+			},
+		},
+		Dropped: map[string]int{ambAgencyID: 2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(seedFile, seedRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	stop := startLiveDelayStore()
+
+	// Startup must have loaded the seeded snapshot.
+	liveDelaysLive.mu.RLock()
+	loadedBkt := liveDelaysLive.byAgency[ambAgencyID]
+	loadedCount := 0
+	loadedDropped := 0
+	if loadedBkt != nil {
+		loadedCount = len(loadedBkt.samples)
+		loadedDropped = loadedBkt.dropped
+	}
+	liveDelaysLive.mu.RUnlock()
+	if loadedCount != 1 || loadedDropped != 2 {
+		t.Fatalf("expected 1 loaded sample and dropped=2 after startLiveDelayStore, got count=%d dropped=%d", loadedCount, loadedDropped)
+	}
+
+	// Record a new sample and invoke the shutdown flusher.
+	liveDelaysLive.record(tramTbxAgencyID, "T1", "Francesc Macià", "live-1", 180, now.Add(-1*time.Minute))
+	stop()
+
+	reloaded := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	reloaded.initPath(seedFile)
+	if bkt := reloaded.byAgency[ambAgencyID]; bkt == nil || len(bkt.samples) != 1 {
+		t.Fatalf("expected seeded AMB sample persisted after shutdown flush, got %+v", bkt)
+	}
+	if bkt := reloaded.byAgency[tramTbxAgencyID]; bkt == nil || len(bkt.samples) != 1 || bkt.samples[0].Line != "T1" {
+		t.Fatalf("expected newly recorded TRAM sample persisted after shutdown flush, got %+v", bkt)
 	}
 }
