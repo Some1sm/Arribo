@@ -222,6 +222,10 @@ Used for theme toggle, audio alarms, refresh, and dialog close controls.
 
 ---
 
+### 3.5b Location permission
+
+Never open the browser's location dialog on page load. `TransitMap.autoLocateUser()` locates only when permission is already granted; otherwise the map shows a dismissible "Enable your location" button. Every other request must also start from a button the user presses (GPS in the planner, nearby stops, arrival alarm), never from a plain click on the map.
+
 ### 3.6 Contextual Table & Report Actions (`.btn-locate-incident-stop`, `.btn-report-action`)
 
 Used for in-table geographic stop locator and report exports with semantic color coding and verified WCAG AA contrast.

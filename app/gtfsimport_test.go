@@ -12,6 +12,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1215,6 +1216,28 @@ func TestGtfsImport_UnmatchedRouteFilterDiagnosticLog(t *testing.T) {
 	}
 }
 
+// failOnNthImportErrCtx counts only the Err() calls written in gtfsimport.go.
+// database/sql also calls Err(), from its own goroutines, a varying number of
+// times, so a position in the full count does not name a checkpoint reliably.
+type failOnNthImportErrCtx struct {
+	context.Context
+	failAt int
+	calls  atomic.Int64
+	onFail func()
+}
+
+func (c *failOnNthImportErrCtx) Err() error {
+	if _, file, _, ok := runtime.Caller(1); ok && filepath.Base(file) == "gtfsimport.go" {
+		if int(c.calls.Add(1)) >= c.failAt {
+			if c.onFail != nil {
+				c.onFail()
+			}
+			return context.Canceled
+		}
+	}
+	return c.Context.Err()
+}
+
 type cancelOnNthDoneCtx struct {
 	context.Context
 	cancel context.CancelFunc
@@ -1623,8 +1646,6 @@ func TestGtfsImport_RouteFilterMacOSXAndCancellation(t *testing.T) {
 			switch {
 			case strings.Contains(msg, "infer directions:"):
 				sawInfer = true
-			case err == context.Canceled && failAt >= totalErrChecks-2:
-				sawPreRename = true
 			}
 			if _, statErr := os.Stat(outDB); !os.IsNotExist(statErr) {
 				t.Fatalf("failAt=%d: expected %s not to exist", failAt, outDB)
@@ -1634,6 +1655,46 @@ func TestGtfsImport_RouteFilterMacOSXAndCancellation(t *testing.T) {
 					if isGTFSTempFile(e.Name()) {
 						t.Fatalf("failAt=%d: leftover temp file %s", failAt, e.Name())
 					}
+				}
+			}
+		}
+
+		// The importer's own last checkpoint is the one right before the rename.
+		importProbe := &failOnNthImportErrCtx{Context: context.Background(), failAt: 1 << 30}
+		if err := importGTFSContextWithMeta(importProbe, "test_agency", zipPath, filepath.Join(stageDir, "import_probe.db"), bbox, "41.0,42.0,2.0,3.0", "agency:A1", defaultGTFSZipLimits, gtfsHTTPValidators{}); err != nil {
+			t.Fatalf("import probe failed: %v", err)
+		}
+		preRenameDir := filepath.Join(stageDir, "fail_pre_rename")
+		preRenameDB := filepath.Join(preRenameDir, "out.db")
+		preRenameCtx := &failOnNthImportErrCtx{Context: context.Background(), failAt: int(importProbe.calls.Load())}
+		preRenameCtx.onFail = func() {
+			// ANALYZE is the last SQL stage; its table proves nothing but the rename is left.
+			entries, _ := os.ReadDir(preRenameDir)
+			for _, e := range entries {
+				if !isGTFSTempFile(e.Name()) || strings.HasSuffix(e.Name(), "-wal") || strings.HasSuffix(e.Name(), "-shm") {
+					continue
+				}
+				db, err := sql.Open("sqlite", filepath.Join(preRenameDir, e.Name()))
+				if err != nil {
+					continue
+				}
+				var n int
+				if db.QueryRow("SELECT COUNT(*) FROM sqlite_stat1").Scan(&n) == nil && n > 0 {
+					sawPreRename = true
+				}
+				db.Close()
+			}
+		}
+		if err := importGTFSContextWithMeta(preRenameCtx, "test_agency", zipPath, preRenameDB, bbox, "41.0,42.0,2.0,3.0", "agency:A1", defaultGTFSZipLimits, gtfsHTTPValidators{}); err != context.Canceled {
+			t.Fatalf("pre-rename: got err=%v, want a bare context.Canceled", err)
+		}
+		if _, statErr := os.Stat(preRenameDB); !os.IsNotExist(statErr) {
+			t.Fatalf("pre-rename: expected %s not to exist", preRenameDB)
+		}
+		if entries, rdErr := os.ReadDir(preRenameDir); rdErr == nil {
+			for _, e := range entries {
+				if isGTFSTempFile(e.Name()) {
+					t.Fatalf("pre-rename: leftover temp file %s", e.Name())
 				}
 			}
 		}
@@ -2488,5 +2549,19 @@ func TestGtfsImport_AtmUrbanPyreneesRoutesAndExclusions(t *testing.T) {
 		if _, ok := got[excluded]; ok {
 			t.Errorf("excluded route %q was unexpectedly imported", excluded)
 		}
+	}
+}
+
+// Renfe's stop_times.txt covers all of Spain and outgrew the first limit
+// (273 MB on 2026-12-21), which stopped the Rodalies timetable from refreshing.
+func TestGTFSLimitsFitTheRodaliesTimetable(t *testing.T) {
+	entry := func(name string, size, compressed uint64) *zip.File {
+		return &zip.File{FileHeader: zip.FileHeader{Name: name, UncompressedSize64: size, CompressedSize64: compressed}}
+	}
+	if err := validateGTFSZipEntries(defaultGTFSZipLimits, entry("stop_times.txt", 273296561, 13652669), entry("trips.txt", 19744156, 809124)); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateGTFSZipEntries(defaultGTFSZipLimits, entry("stop_times.txt", 600<<20, 30<<20)); err == nil {
+		t.Fatal("an oversized file must still be refused")
 	}
 }
