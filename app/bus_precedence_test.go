@@ -627,3 +627,32 @@ func TestMovVallesSingleLinePrefersAmbGpsAndFallsBack(t *testing.T) {
 		t.Fatalf("without AMB GPS: got (source=%q, buses=%d, positionsEstimated=%v), want (\"moventis_valles_predictions\", >0, true)", src, n, est)
 	}
 }
+
+func TestBusCatalogDuplicateSupersederSecondaryCodeAndSameAgencySkip(t *testing.T) {
+	pts := [][2]float64{{41.538, 2.444}, {41.555, 2.401}}
+	idx := newDedicatedBusIndex()
+	recordDedicatedBus(idx, movAgencyID, "808", mkTestBusProfile("808", pts...))
+
+	t.Run("same-agency skip in findDedicatedCodeOverlap", func(t *testing.T) {
+		sameProf := mkTestBusProfile("808", pts...)
+		if w, dup := busCatalogDuplicateSuperseder(movAgencyID, "808", "808", "", sameProf, idx); dup {
+			t.Errorf("same-agency code should not self-suppress, got (%q, %v)", w, dup)
+		}
+		samples := profileSamplePoints(sameProf)
+		stops := profileStopPoints(sameProf)
+		if w, ok := findDedicatedCodeOverlap(movAgencyID, "808", sameProf, samples, stops, idx); ok {
+			t.Errorf("findDedicatedCodeOverlap same-agency: got (%q, %v), want (\"\", false)", w, ok)
+		}
+		if w, ok := findDedicatedCodeOverlap(sagalesAgencyID, "808", sameProf, samples, stops, idx); !ok || w != movAgencyID {
+			t.Errorf("findDedicatedCodeOverlap cross-agency: got (%q, %v), want (%q, true)", w, ok, movAgencyID)
+		}
+	})
+
+	t.Run("dedicated operator secondary code != displayCode fallback", func(t *testing.T) {
+		sagProf := mkTestBusProfile("808", pts...)
+		// displayCode "M808" misses, so busCatalogDuplicateSuperseder falls back to code "808".
+		if w, dup := busCatalogDuplicateSuperseder(sagalesAgencyID, "808", "M808", "", sagProf, idx); !dup || w != movAgencyID {
+			t.Errorf("dedicated secondary code fallback: got (%q, %v), want (%q, true)", w, dup, movAgencyID)
+		}
+	})
+}
