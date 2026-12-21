@@ -57,6 +57,7 @@ const OBSERVATORI_BOOT_FILE = 'public/js/screens/observatori/obs-boot.js';
 
 const PLANNER_CORE_FILES = [
   'public/js/screens/planner/planner-core.js',
+  'public/js/screens/planner/planner-state.js',
   'public/js/screens/planner/planner-bindings.js',
   'public/js/screens/planner/planner-form.js',
   'public/js/screens/planner/planner-guide.js',

@@ -111,6 +111,8 @@
       this.lastDestStop = data.destStop;
       this.lastResultView = null;
       this._lastPlanFetchAt = fetchCompletedAt;
+      this._pollStale = false;
+      this.freshnessState = this.timeMode === 'future' ? 'scheduled' : 'live';
       this.resetPollingState(fetchCompletedAt);
 
       // Update mobile trip summary text
@@ -158,9 +160,8 @@
       this.selectItinerary(selectIdx);
       this.startPolling();
 
-      // Update URL without reload (uses originVal and destVal)
-      const newUrl = `${window.location.pathname}?from=${encodeURIComponent(originVal)}&to=${encodeURIComponent(destVal)}&itin=${selectIdx}`;
-      window.history.replaceState({}, '', newUrl);
+      // Update URL without reload (serializes full trip state)
+      this.syncPlannerUrl?.(selectIdx);
 
     } catch (err) {
       if (err.name === 'AbortError' || requestId !== this.searchGeneration) return;
@@ -270,26 +271,6 @@
     return navigator.onLine === false;
   },
 
-  getResultsStatusLabel(offline = this.isOffline()) {
-    if (offline) {
-      return this.t('plan.statusOfflineCached');
-    }
-    return this.timeMode === 'future'
-      ? this.t('plan.statusScheduled')
-      : this.t('plan.statusUpdating');
-  },
-
-  updateConnectivityStatus(offline = this.isOffline()) {
-    const labelEl = document.querySelector?.('[data-planner-status-label]');
-    if (labelEl) {
-      labelEl.textContent = this.getResultsStatusLabel(offline);
-    }
-    const dotEl = document.querySelector?.('[data-planner-status-dot]');
-    if (dotEl) {
-      dotEl.classList.toggle('is-offline', Boolean(offline));
-    }
-  },
-
   renderItineraries(itineraries, originStop, destStop) {
     const originVal = originStop?.name || document.getElementById('page-planner-origin')?.value || '';
     const destVal = destStop?.name || document.getElementById('page-planner-dest')?.value || '';
@@ -298,7 +279,11 @@
     this._lastRenderedFingerprint = this.computeItinerariesFingerprint(itineraries);
 
     const offline = this.isOffline();
+    const freshness = typeof this.getFreshnessState === 'function' ? this.getFreshnessState(offline) : (offline ? 'offline' : 'live');
+    const isFuture = freshness === 'scheduled';
+    const liveStateClass = freshness === 'offline' ? ' is-offline' : (freshness === 'stale' ? ' is-stale' : '');
     const statusLabel = this.getResultsStatusLabel(offline);
+    const updatedLabel = typeof this.getResultsUpdatedLabel === 'function' ? this.getResultsUpdatedLabel(offline) : '';
 
     container.innerHTML = `
       <div class="planner-results-header">
@@ -306,27 +291,28 @@
           ${this.esc(this.t(itineraries.length === 1 ? 'plan.optionsOne' : 'plan.optionsMany', { n: itineraries.length }))}
         </span>
         <span class="planner-results-status">
-          <span class="planner-live-dot${offline ? ' is-offline' : ''}" data-planner-status-dot></span>
+          ${isFuture ? '' : `<span class="planner-live-dot${liveStateClass}" data-planner-status-dot></span>`}
           <span data-planner-status-label>${this.esc(statusLabel)}</span>
+          <span class="planner-status-updated" data-planner-status-updated${updatedLabel ? '' : ' hidden'}>${this.esc(updatedLabel)}</span>
         </span>
       </div>
       ${itineraries.map((it, idx) => {
         const isDirect = it.type === 'direct';
         const transferCount = Math.max(1, (it.legs?.length || 2) - 1);
         const firstLeg = it.legs[0];
-        const waitMin = Number.isFinite(firstLeg?.nextDepartureMins) 
-          ? firstLeg.nextDepartureMins 
-          : (Number.isFinite(it.nextDepartureMinutes) 
-              ? it.nextDepartureMinutes 
+        const waitMin = Number.isFinite(firstLeg?.nextDepartureMins)
+          ? firstLeg.nextDepartureMins
+          : (Number.isFinite(it.nextDepartureMinutes)
+              ? it.nextDepartureMinutes
               : (Number.isFinite(it.nextDepartureMins) ? it.nextDepartureMins : null));
 
-        const isRealTime = Boolean(firstLeg?.isRealTime ?? it.isRealTime);
+        const isRealTime = !isFuture && Boolean(firstLeg?.isRealTime ?? it.isRealTime);
         const schedVal = firstLeg?.departureTime
           ? this.fmtDepartureTime(firstLeg.departureTime)
           : (Number.isFinite(waitMin) ? `${waitMin} min` : this.t('plan.theoretical'));
         const waitBadge = isRealTime
-          ? `<span class="planner-status-badge planner-wait-badge is-live">
-               <span class="planner-live-dot"></span>
+          ? `<span class="planner-status-badge planner-wait-badge is-live${liveStateClass}" data-planner-live-badge>
+               <span class="planner-live-dot${liveStateClass}" data-planner-live-dot></span>
                ${this.esc(Number.isFinite(waitMin) ? this.t('plan.rtInMins', { n: waitMin }) : this.t('plan.rtLabel'))}
              </span>`
           : `<span class="planner-status-badge planner-wait-badge is-scheduled">
@@ -385,6 +371,9 @@
                 const destText = leg.destination || (leg.toStop && leg.toStop.name) || '';
                 const stopsN = Number(leg.stopsCount || leg.stopCount || 0);
                 const rideMin = Math.round(leg.travelTimeMins || leg.durationMinutes || 0);
+                const legIsLive = !isFuture && Boolean(leg.isRealTime);
+                const liveUrl = typeof this.buildLiveTrackerUrl === 'function' ? this.buildLiveTrackerUrl(leg) : '';
+                const liveTitle = this.t('plan.trackLiveTitle', { line: leg.lineCode || leg.lineId || '', stop: leg.fromStop?.name || '' });
                 return `
                   ${lIdx > 0 && it.transferWalk && it.transferWalk.distanceMeters > 15 ? `
                     <div class="planner-transfer-walk">
@@ -404,8 +393,8 @@
                           </span>
                         </div>
                         ${leg.departureTime && leg.departureTime !== 'En breu' ? `
-                          <span class="planner-status-badge ${leg.isRealTime ? 'is-live' : 'is-scheduled'}">
-                            ${this.esc(leg.departureTime)}${this.esc(leg.isRealTime ? this.t('plan.legLive') : this.t('plan.legTimetable'))}
+                          <span class="planner-status-badge ${legIsLive ? `is-live${liveStateClass}` : 'is-scheduled'}"${legIsLive ? ' data-planner-live-badge' : ''}>
+                            ${this.esc(leg.departureTime)}${this.esc(legIsLive ? this.t('plan.legLive') : this.t('plan.legTimetable'))}
                           </span>
                         ` : ''}
                       </div>
@@ -415,6 +404,11 @@
                       <div class="planner-leg-stop">
                         ${this.t(stopsN === 1 ? 'plan.alightAtOne' : 'plan.alightAtMany', { stop: `<strong>${this.esc(leg.toStop.name)}</strong>`, n: stopsN, min: rideMin })}
                       </div>
+                      ${liveUrl ? `
+                        <div class="planner-leg-actions">
+                          <a href="${this.safeUrl(liveUrl)}" class="planner-leg-live-link" data-planner-live-link title="${this.esc(liveTitle)}">${this.esc(this.t('plan.trackLive'))} ↗</a>
+                        </div>
+                      ` : ''}
                     </div>
                   </div>
                 `;
@@ -504,6 +498,7 @@
         this.startPolling();
       }
     }
+    this.syncPlannerUrl?.(index);
   }
   });
 })();

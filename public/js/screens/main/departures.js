@@ -168,7 +168,9 @@
     // Update target stop quick actions
     const planAction = document.getElementById('btn-target-plan-from');
     if (planAction) {
-      planAction.href = `/plan?from=${encodeURIComponent(stop.name || '')}`;
+      const sid = stop.id ?? stop.code;
+      const hasCoord = v => v !== undefined && v !== null && String(v).trim() !== '' && Number.isFinite(Number(v));
+      planAction.href = `/plan?from=${encodeURIComponent(stop.name || '')}${sid !== undefined && sid !== null && String(sid).trim() !== '' ? `&fromId=${encodeURIComponent(String(sid).trim())}` : ''}${hasCoord(stop.lat) && hasCoord(stop.lon) ? `&fromLat=${encodeURIComponent(String(stop.lat))}&fromLon=${encodeURIComponent(String(stop.lon))}` : ''}`;
       planAction.title = stop.name ? window.TransitUtils.t('stop.planFrom', { name: stop.name }) : window.TransitUtils.t('stop.planTitle');
     }
     this.updateTargetFavButton(stop.id || stop.code);

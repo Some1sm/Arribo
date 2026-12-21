@@ -36,12 +36,17 @@
       const safeColor = window.TransitUtils.safeCssColor(leg.lineColor);
       const badgeHtml = `<span class="planner-leg-badge planner-leg-badge-inline" style="background:${safeColor};">${this.esc(leg.lineCode)}</span>`;
 
+      const liveUrl = typeof this.buildLiveTrackerUrl === 'function' ? this.buildLiveTrackerUrl(leg) : '';
+      const liveTitle = this.t('plan.trackLiveTitle', { line: leg.lineCode || leg.lineId || '', stop: leg.fromStop?.name || '' });
+
       steps.push({
         type: 'bus_board',
         title: this.esc(this.t('plan.guideBoardTitle', { line: leg.lineCode })),
         icon: '•',
         lineColor: safeColor,
         lineCode: leg.lineCode,
+        liveUrl,
+        liveTitle,
         desc: this.t('plan.guideBoardDesc', {
           badge: badgeHtml,
           stop: `<strong>${this.esc(leg.fromStop.name)}</strong>`,
@@ -146,6 +151,11 @@
             <h2 class="nav-step-title">${this.esc(step.title)}</h2>
             <div class="nav-step-desc">${step.desc}</div>
             <div class="nav-step-details">${step.details}</div>
+            ${step.liveUrl ? `
+              <div class="nav-step-actions">
+                <a href="${this.safeUrl(step.liveUrl)}" class="planner-leg-live-link nav-step-live-link" data-planner-live-link title="${this.esc(step.liveTitle || '')}">${this.esc(this.t('plan.trackLive'))} ↗</a>
+              </div>
+            ` : ''}
           </div>
         </div>
       `;

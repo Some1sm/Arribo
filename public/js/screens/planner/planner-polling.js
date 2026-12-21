@@ -124,10 +124,14 @@
     try {
       const data = await this._pollReq.json(this.lastSearchUrl, { timeoutMs: 10000 });
       if (generation !== this.searchGeneration) return;
-      this._lastPlanFetchAt = Date.now();
-      if (!data.success || !Array.isArray(data.itineraries) || data.itineraries.length === 0) return;
+      if (!data.success || !Array.isArray(data.itineraries) || data.itineraries.length === 0) {
+        this.setFreshnessState?.(this.isOffline() ? 'offline' : 'stale');
+        return;
+      }
 
+      this._lastPlanFetchAt = Date.now();
       succeeded = true;
+      this.setFreshnessState?.('live');
       window.ArriboConnectivity?.markOnline?.();
       this.updateConnectivityStatus?.(false);
       const selected = data.itineraries.findIndex(it => it.id === selectedId);
@@ -166,7 +170,11 @@
 
       // Preserve active card without re-fitting map bounds
       this.selectItinerary(this.activeItineraryIndex, false);
-    } catch {} finally {
+    } catch (err) {
+      if (err?.name !== 'AbortError' && generation === this.searchGeneration) {
+        this.setFreshnessState?.(this.isOffline() ? 'offline' : 'stale');
+      }
+    } finally {
       this._pollInFlight = false;
       if (generation === this.searchGeneration) {
         if (!succeeded) {

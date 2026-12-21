@@ -27,6 +27,8 @@ class PlannerPageApp {
     this._lastPlanFetchAt = null;
     this._lastInteractionAt = null;
     this._lastRenderedFingerprint = null;
+    this._pollStale = false;
+    this.freshnessState = 'live';
     this.lastSearchUrl = null;
     this.lastOriginStop = null;
     this.lastDestStop = null;
@@ -444,20 +446,8 @@ class PlannerPageApp {
   }
 
   checkUrlParams() {
-    const params = new URLSearchParams(window.location.search);
-    const from = params.get('from') || params.get('origin');
-    const to = params.get('to') || params.get('dest') || params.get('destination');
-    const itin = params.get('itin');
-    const itinIdx = itin !== null && !isNaN(parseInt(itin, 10)) ? parseInt(itin, 10) : 0;
-
-    const originInput = document.getElementById('page-planner-origin');
-    const destInput = document.getElementById('page-planner-dest');
-
-    if (from && originInput) originInput.value = from;
-    if (to && destInput) destInput.value = to;
-
-    if (from && to) {
-      this.runSearch(itinIdx);
+    if (typeof this.hydrateFromUrl === 'function') {
+      this.hydrateFromUrl(window.location.search);
     }
   }
 
