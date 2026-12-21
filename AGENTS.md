@@ -537,7 +537,7 @@ backend was removed on 2026-11-13 after the port was verified against it).
 
 ## 4. Runtime, configuration and privacy
 
-Compose retains 400 MB limit, 80 MB reservation, `GOGC=50` and `GOMEMLIMIT=128MiB`,
+Compose retains 600 MB limit, 80 MB reservation, `GOGC=50` and `GOMEMLIMIT=384MiB`,
 uid 1000 with all capabilities dropped and no-new-privileges, a `scratch` image,
 15-second stop grace and the data volume. `services.cloudflared` (`arribo-cloudflared`)
 requires `CLOUDFLARE_TUNNEL_TOKEN` (Compose fails fast via `:?` interpolation when unset

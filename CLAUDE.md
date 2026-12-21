@@ -126,7 +126,7 @@ Timetables (`src/data/mataro_schedules*.json`), routes and stops (`data/cities/m
 | `TRUSTED_PROXIES` | unset | Feeds the trusted-proxy check |
 | `MATARO_SIRI_ACCOUNT_ID` / `MATARO_SIRI_ACCOUNT_KEY` | built-in Avanza defaults | Override the SIRI account; public well-known values, not secrets |
 | `ARRIBO_ROOT` | the binary's directory | Holds `public/`, `src/data/` and `data/` |
-| `GOGC` / `GOMEMLIMIT` | `50` / `128MiB` in compose | See *Memory* in [app/README.md](app/README.md) |
+| `GOGC` / `GOMEMLIMIT` | `50` / `384MiB` in compose | See *Memory* in [app/README.md](app/README.md) |
 | `ARRIBO_MOVENTIS` / `_LINES` / `_MARESME` / `_ALL` / `_VALLES` | `1` in compose | Moventis stop-prediction pollers (`moventis.go`, ≥11s crawl-delay + backoff, `/api/moventis`), NAP feeds (`moventisnap*.go`), Vallès Sarbus + Lleida `120/121/122/401` (`moventisvalles.go`) |
 | `ARRIBO_AMB` / `ARRIBO_AMB_VEHICLES` / `AMB_API_KEY` | `1` / `1` / unset | AMB GTFS-RT trip updates (`amb.go`, `noHistory`) & Maresme/Casas live GPS (`ambvehicles.go`, requires `AMB_API_KEY`) |
 | `ARRIBO_MCP` / `ARRIBO_MCP_TOKEN` | `1` in compose / unset | Read-only Streamable HTTP MCP endpoint (`/mcp`, `mcp.go`); token requires `Authorization: Bearer` |
@@ -142,7 +142,7 @@ The binary does **not** load `.env` — set real environment variables (or Compo
 - Never log or return endpoint queries, coordinates, or key values. Planner requests may carry home/workplace coordinates — do not log them. Transport errors are logged in Node's wording without URLs (`nodeErrMessage`, `describeChainFailure`).
 - Never disable TLS verification (`InsecureSkipVerify`); the Avanza portal's incomplete chain is repaired with vendored CAs in `src/data/certs/` (see OPERATIONS.md).
 - SIGINT/SIGTERM: mark not-ready → close SSE → drain HTTP ≤5 s → await worker shutdown ≤5 s, under Compose's 15 s grace.
-- Compose: 400 MB limit, 80 MB reservation, `GOGC=50`, `GOMEMLIMIT=128MiB`, uid 1000 with all capabilities dropped and no-new-privileges, `Europe/Madrid`, a `scratch` image (no shell).
+- Compose: 600 MB limit, 80 MB reservation, `GOGC=50`, `GOMEMLIMIT=384MiB`, uid 1000 with all capabilities dropped and no-new-privileges, `Europe/Madrid`, a `scratch` image (no shell).
 
 ## Delivery
 

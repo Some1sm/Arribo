@@ -82,7 +82,7 @@ variables apply (`PORT`, `TZ`, `DATA_DIR`, `DB_PATH`, `REPORTS_DIR`,
 
 - `ARRIBO_ROOT`: the directory holding `public/`, `src/data/` and `data/`
   (default: the binary's directory).
-- `GOGC=50`, `GOMEMLIMIT=128MiB` (set in compose): a tighter collector than
+- `GOGC=50`, `GOMEMLIMIT=384MiB` (set in compose): a tighter collector than
   Go's default, which would let the heap grow to twice the live data. See
   *Memory*.
 - `ARRIBO_PPROF=127.0.0.1:6060`: optional pprof listener on its own mux, for
@@ -106,7 +106,9 @@ requests; container memory as `docker stats` reports it):
 What keeps it there:
 
 - `GOGC=50`: collect when the heap is 1.5× the live data instead of 2×;
-  `GOMEMLIMIT=128MiB` as a soft ceiling (compose).
+  `GOMEMLIMIT=384MiB` as a soft ceiling inside the 600 MiB Compose limit
+  (raised from 128 MiB / 400 MiB after Catalonia-wide feeds and a ~635 MB
+  history DB pushed live anon RSS to ~192 MiB + ~132 MiB page cache).
 - `memtrim.go`: freed heap goes back to the kernel within 30 s instead of
   staying resident after a burst.
 - Parsed JSON is compact (`jsonparse.go`): interned keys and short strings,
