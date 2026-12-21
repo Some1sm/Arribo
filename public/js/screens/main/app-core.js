@@ -1,12 +1,6 @@
-/* exported CANONICAL_BUS_ICON_SVG, NETWORK_MAP_FILTER_COLLATOR, NETWORK_MAP_FILTER_SEARCH_DEBOUNCE_MS */
+/* exported CANONICAL_BUS_ICON_SVG */
 
 const CANONICAL_BUS_ICON_SVG = '<svg class="canonical-bus-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/><path d="M9.3 17.5h5.4"/><path d="M2 11.6h20"/><path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4"/><circle cx="7" cy="17.5" r="2.3"/><circle cx="17" cy="17.5" r="2.3"/></svg>';
-
-const NETWORK_MAP_FILTER_COLLATOR = typeof Intl !== 'undefined' && typeof Intl.Collator === 'function'
-  ? new Intl.Collator(undefined, { numeric: true })
-  : null;
-
-const NETWORK_MAP_FILTER_SEARCH_DEBOUNCE_MS = 120;
 
 class TransitApp {
 constructor() {
@@ -54,7 +48,7 @@ constructor() {
     this.activeBuses = [];
     this.selectedVehicleId = null;
 
-    this.landingFilter = 'all';
+    this.landingFilter = typeof this.readNetworkMapFilter === 'function' ? this.readNetworkMapFilter() : 'all';
     this.landingSearch = '';
     this.LANDING_SEARCH_CAP = 60; // max cards rendered per group during active search
     this.expandedGroups = new Set(); // Group IDs expanded by user on landing page

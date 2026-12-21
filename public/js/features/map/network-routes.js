@@ -54,16 +54,10 @@ function normalizeCoords(coords) {
       this.renderLegend();
     },
 
-    /** Whether a train/metro/tram/bus line passes the active and user map filters. */
+    /** Whether a train/metro/tram/bus line passes the unified active map filter. */
     isRailLineVisible(agencyId, code, mode = null, lineRef = null) {
       const m = mode || (agencyId === 'tmb' ? 'metro' : 'rail');
       const ref = lineRef || `${agencyId}:${code}`;
-      const uf = this.userFilter;
-      if (uf) {
-        if (uf.hiddenModes?.has(m)) return false;
-        if (uf.hiddenOps?.has(agencyId)) return false;
-        if (uf.onlyLines?.size > 0 && !uf.onlyLines.has(ref) && !uf.onlyLines.has(`${agencyId}:${code}`)) return false;
-      }
       const f = this.mapFilter || { kind: 'all' };
       if (f.kind === 'all') return true;
       if (f.kind === 'mode') return m === f.mode;
@@ -79,20 +73,6 @@ function normalizeCoords(coords) {
     applyTrains(feed) {
       this.trainFeed = feed && feed.enabled && Array.isArray(feed.trains) ? feed : null;
       this.renderTrains();
-    },
-
-    /** Applies user-selected map filter checkboxes (modes, operators, lines) persisted in cookies. */
-    setUserFilter(cfg) {
-      this.userFilter = {
-        hiddenModes: new Set(cfg?.hiddenModes || []),
-        hiddenOps: new Set(cfg?.hiddenOps || []),
-        onlyLines: new Set(cfg?.onlyLines || [])
-      };
-      this.applyLineVisibility();
-      this.renderTrains();
-      this.renderMoventis();
-      this.renderRailRoutes();
-      this.renderLegend();
     },
 
     /** Whether the filter lets any rail/metro/tram/catalog line through: everything, a mode, a train operator, or a train line. */
@@ -267,15 +247,9 @@ function normalizeCoords(coords) {
       this.renderRailRoutes();
     },
 
-    /** Whether a Mataró bus line passes the active and user map filters. */
+    /** Whether a Mataró bus line passes the unified active map filter. */
     isLineVisible(code) {
       const norm = canonicalLineCode(code);
-      const uf = this.userFilter;
-      if (uf) {
-        if (uf.hiddenModes?.has('bus')) return false;
-        if (uf.hiddenOps?.has('mataro')) return false;
-        if (uf.onlyLines?.size > 0 && !uf.onlyLines.has(`mataro:${norm}`)) return false;
-      }
       const f = this.mapFilter || { kind: 'all' };
       if (f.kind === 'all') return true;
       if (f.kind === 'mode') return f.mode === 'bus';

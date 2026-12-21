@@ -5,6 +5,7 @@
   setupLandingControls() {
     const heroInput = document.getElementById('landing-hero-search-input');
     const clearBtn = document.getElementById('btn-landing-search-clear');
+    const shortcutHint = document.getElementById('landing-search-shortcut-hint');
     const filterDock = document.getElementById('landing-filter-tabs');
     // Language change (public/js/i18n/i18n.js): redraw the texts built from the catalog.
     document.addEventListener('arribo:lang', () => {
@@ -100,6 +101,7 @@
       const rawVal = e.target.value;
       const q = rawVal.trim();
       if (clearBtn) clearBtn.style.display = rawVal ? 'inline-flex' : 'none';
+      if (shortcutHint) shortcutHint.hidden = Boolean(rawVal);
       this.cancelLandingSearch();
       const seq = ++this._landingSearchSeq;
 
@@ -173,6 +175,7 @@
         else dropdown.classList.remove('active');
       }
       clearBtn.style.display = 'none';
+      if (shortcutHint) shortcutHint.hidden = false;
       this.landingSearch = '';
       this.landingSearchResults = null;
       this.landingGroupLimits?.clear();
@@ -180,9 +183,20 @@
     });
 
     // The dock is rebuilt from the catalog (renderLandingFilterTabs), so one
-    // delegated listener. The pills filter the network map, not the line
-    // cards: the grid is the full catalogue and every line stays one click away.
+    // delegated listener drives both the live network map and the landing line catalog grid.
     filterDock?.addEventListener('click', (e) => {
+      const resetBtn = e.target.closest('[data-filter-reset]') || e.target.closest('[data-filter-chip-remove]');
+      if (resetBtn) {
+        e.preventDefault();
+        this.landingOpRowExpanded = false;
+        this.landingOpLinesExpanded = false;
+        this.landingFilter = 'all';
+        this.saveNetworkMapFilter?.('all');
+        this.renderLandingFilterTabs();
+        this.renderLandingLines();
+        this.applyLandingFilterToNetworkMap();
+        return;
+      }
       const rowToggleBtn = e.target.closest('[data-op-row-toggle]');
       if (rowToggleBtn) {
         e.preventDefault();
@@ -212,31 +226,19 @@
       const prevOp = this.landingFilterOpKey?.(this.landingFilter);
       const nextOp = this.landingFilterOpKey?.(next);
       if (prevOp !== nextOp) {
-        this.landingOpLineQuery = '';
         this.landingOpLinesExpanded = false;
       }
       this.landingFilter = next;
+      this.saveNetworkMapFilter?.(next);
       this.renderLandingFilterTabs();
       this.renderLandingLines();
       this.applyLandingFilterToNetworkMap();
     });
 
-    filterDock?.addEventListener('input', (e) => {
-      const inp = e.target.closest('[data-op-line-filter]');
-      if (!inp) return;
-      this.landingOpLineQuery = inp.value || '';
-      this.updateLandingOpLinePills();
-    });
-
-    // Action buttons: Nearby Stops GPS & Mataró Zones
+    // Action button: Nearby Stops GPS
     document.getElementById('btn-hero-geo')?.addEventListener('click', (e) => {
       e.preventDefault();
       this.handleNearbyStopsRequest();
-    });
-
-    document.getElementById('btn-hero-zones')?.addEventListener('click', (e) => {
-      e.preventDefault();
-      this.openZonePicker();
     });
 
     document.getElementById('btn-nearby-change-zone')?.addEventListener('click', (e) => {
@@ -252,18 +254,14 @@
 
     document.getElementById('btn-header-favorites')?.addEventListener('click', (e) => {
       e.preventDefault();
-      if (this.activeLineId) {
-        this.navigateToLanding();
-      }
-      const favLinesSection = document.getElementById('landing-favorite-lines-section');
-      const favSection = document.getElementById('landing-favorites-section');
-      if (favLinesSection && this.favoriteLines?.length > 0) {
-        favLinesSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      } else if (favSection && this.favoriteStops.length > 0) {
-        favSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      } else {
-        this.openZonePicker();
-      }
+      const hasFavLines = this.favoriteLines?.length > 0;
+      const hasFavStops = this.favoriteStops?.length > 0;
+      if (!hasFavLines && !hasFavStops) return;
+      if (this.activeLineId) this.navigateToLanding();
+      const target = hasFavLines
+        ? document.getElementById('landing-favorite-lines-section')
+        : document.getElementById('landing-favorites-section');
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
 
     document.getElementById('btn-active-line-fav')?.addEventListener('click', (e) => {

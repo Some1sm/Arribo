@@ -87,8 +87,7 @@
   }
 
   body.is-landing-view .landing-network-map-section .landing-group-badge,
-  body.is-landing-view .landing-network-map-section .network-map-bus-routes-wrap,
-  body.is-landing-view .landing-network-map-section .network-map-filter-btn {
+  body.is-landing-view .landing-network-map-section .network-map-bus-routes-wrap {
     min-height: 34px;
     display: inline-flex;
     align-items: center;
@@ -149,12 +148,12 @@
     transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
   }
 
-  /* Centered floating frosted-glass hero command card */
+  /* Compact top-docked frosted-glass search & filter bar */
   body.is-landing-view .landing-hero-card {
     width: 100%;
-    max-width: 720px;
+    max-width: min(740px, calc(100vw - 30rem));
     margin: 2.75rem auto 0;
-    padding: 0.95rem 1.35rem 0.9rem;
+    padding: 0.65rem 0.95rem 0.6rem;
     background: var(--bg-surface-glass);
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-lg);
@@ -165,20 +164,27 @@
     transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
   }
 
-  body.is-landing-view .landing-hero-bus {
-    width: 82px;
-    margin-bottom: 0.35rem;
+  body.is-landing-view .landing-filter-tabs {
+    margin-top: 0.5rem;
+    padding-top: 0.45rem;
+    border-top: 1px solid var(--border-subtle);
   }
 
-  body.is-landing-view .landing-hero-badge,
-  body.is-landing-view .landing-hero-subtitle {
-    display: none;
+  body.is-landing-view #landing-filter-tabs {
+    background: transparent;
+    border: 0;
+    padding: 0;
+    min-height: 32px;
   }
 
-  /* Unobstructed live Catalonia map window between floating hero and discovery sheet */
+  body.is-landing-view #landing-filter-tabs .landing-op-row {
+    gap: 5px;
+  }
+
+  /* Unobstructed live Catalonia map window between top-docked bar and discovery sheet */
   body.is-landing-view .landing-map-window {
     display: block;
-    height: clamp(220px, calc(100vh - 500px), 640px);
+    height: clamp(320px, calc(100vh - 280px), 740px);
     pointer-events: none;
     transition: height 280ms var(--ease-out);
   }

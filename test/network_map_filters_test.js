@@ -919,59 +919,12 @@ function runTests() {
     ok('setLineFilter, isLineVisible, isRailLineVisible, and applyLineVisibility cover all/mode/op/rail/bus');
   }
 
-  // 2. setUserFilter (hiddenModes, hiddenOps, onlyLines)
+  // 2. Single unified filter source: setUserFilter retired from NetworkMap
   {
     const nm = buildPopulatedNetworkMap(NetworkMap);
-    const l1Bus = nm.busMarkersMap.get('L1|2680').marker;
-    const l2Bus = nm.busMarkersMap.get('L2|2681').marker;
-    const r1Route = nm.railRoutes.find(r => r.agencyId === 'renfe_rodalies' && r.code === 'R1').polyline;
-    const tmbRoute = nm.railRoutes.find(r => r.agencyId === 'tmb' && r.code === 'L1').polyline;
-    const movRoute = nm.railRoutes.find(r => r.agencyId === 'moventis' && r.code === 'C10').polyline;
-
-    // setUserFilter with hiddenModes: ['rail'] hides rail mode while preserving metro and bus
-    nm.setUserFilter({ hiddenModes: ['rail'], hiddenOps: [], onlyLines: [] });
-    assert.equal(nm.userFilter.hiddenModes.has('rail'), true);
-    assert.equal(nm.isRailLineVisible('renfe_rodalies', 'R1', 'rail'), false);
-    assert.equal(nm.isRailLineVisible('tmb', 'L1', 'metro'), true);
-    assert.equal(nm.isRailLineVisible('moventis', 'C10', 'bus'), true);
-    assert.equal(nm.railRouteLayer.hasLayer(r1Route), false, 'R1 polyline hidden when rail hidden');
-    assert.equal(nm.railRouteLayer.hasLayer(tmbRoute), true, 'TMB metro polyline stays visible when rail hidden');
-    assert.equal(nm.railRouteLayer.hasLayer(movRoute), true, 'in-view Moventis bus polyline stays visible when rail hidden');
-    assert.equal(nm.trainMarkers.has('TR_R1'), false);
-    assert.equal(nm.trainMarkers.has('TR_M1'), true);
-
-    // setUserFilter with hiddenModes: [] restores rail mode
-    nm.setUserFilter({ hiddenModes: [], hiddenOps: [], onlyLines: [] });
-    assert.equal(nm.userFilter.hiddenModes.has('rail'), false);
-    assert.equal(nm.railRouteLayer.hasLayer(r1Route), true);
-    assert.equal(nm.trainMarkers.has('TR_R1'), true);
-
-    // setUserFilter with hiddenModes: ['bus'] detaches Mataró & regional buses
-    nm.setUserFilter({ hiddenModes: ['bus'], hiddenOps: [], onlyLines: [] });
-    assert.equal(nm.isLineVisible('L1'), false);
-    assert.equal(nm.busLayer.hasLayer(l1Bus), false);
-    assert.equal(nm.busLayer.hasLayer(l2Bus), false);
-    assert.equal(nm.isRailLineVisible('moventis', 'C10', 'bus'), false);
-    assert.equal(nm.isRailLineVisible('renfe_rodalies', 'R1', 'rail'), true);
-
-    // setUserFilter with hiddenOps: ['mataro', 'fgc'] and hiddenModes: ['rail']
-    nm.setUserFilter({ hiddenModes: ['rail'], hiddenOps: ['mataro', 'fgc'], onlyLines: [] });
-    assert.equal(nm.isLineVisible('L1'), false, 'mataro hidden via hiddenOps');
-    assert.equal(nm.isRailLineVisible('fgc', 'S1', 'rail'), false);
-    assert.equal(nm.isRailLineVisible('moventis', 'C10', 'bus'), true);
-
-    // setUserFilter with onlyLines isolating one Mataró line + one rail line
-    nm.setUserFilter({ hiddenModes: [], hiddenOps: [], onlyLines: ['mataro:L1', 'renfe_rodalies:R1'] });
-    assert.equal(nm.isLineVisible('L1'), true);
-    assert.equal(nm.isLineVisible('L2'), false);
-    assert.equal(nm.busLayer.hasLayer(l1Bus), true, 'onlyLines keeps L1 bus attached');
-    assert.equal(nm.busLayer.hasLayer(l2Bus), false, 'onlyLines detaches L2 bus');
-    assert.equal(nm.isRailLineVisible('renfe_rodalies', 'R1', 'rail'), true);
-    assert.equal(nm.isRailLineVisible('fgc', 'S1', 'rail'), false);
-    assert.equal(nm.isRailLineVisible('moventis', 'C10', 'bus'), false);
-
+    assert.equal(typeof nm.setUserFilter, 'undefined', 'NetworkMap.setUserFilter is retired in favor of unified setLineFilter');
     nm.destroy();
-    ok('setUserFilter enforces multi-mode, operator, and onlyLines rules');
+    ok('NetworkMap relies solely on unified setLineFilter without parallel userFilter state');
   }
 
   // 3. renderRailRoutes & setAllBusRoutesShown: zoom-11 gating and padded viewport bounds clipping
@@ -1036,98 +989,68 @@ function runTests() {
     ok('renderRailRoutes and setAllBusRoutesShown enforce zoom-11 gating, padded bounds clipping, and filter overrides');
   }
 
-  // 4. TransitApp.readNetworkMapFilter & saveNetworkMapFilter: legacy migration, 30-line cap, empty cleanup
+  // 4. TransitApp.readNetworkMapFilter & saveNetworkMapFilter: unified persistence & legacy migration
   {
     const app = Object.create(TransitApp.prototype);
 
-    // Clean state -> empty sets
+    // Clean state -> 'all'
     cookies.clear();
     localStorageMock.clear();
-    const emptyState = app.readNetworkMapFilter();
-    assert.deepEqual(Array.from(emptyState.hiddenModes), []);
-    assert.deepEqual(Array.from(emptyState.hiddenOps), []);
-    assert.deepEqual(Array.from(emptyState.onlyLines), []);
+    assert.equal(app.readNetworkMapFilter(), 'all', 'clean state defaults to all');
 
-    // Legacy localStorage('arribo_network_trains') === 'off' migrates to hiddenModes: {'rail'}
+    // Legacy localStorage('arribo_network_trains') === 'off' migrates to 'mode:bus'
     localStorageMock.setItem('arribo_network_trains', 'off');
-    const migrated = app.readNetworkMapFilter();
-    assert.equal(migrated.hiddenModes.has('rail'), true, 'legacy arribo_network_trains=off migrates to hiddenModes rail');
-    assert.equal(migrated.hiddenModes.size, 1);
-    assert.equal(migrated.hiddenOps.size, 0);
-    assert.equal(migrated.onlyLines.size, 0);
+    assert.equal(app.readNetworkMapFilter(), 'mode:bus', 'legacy arribo_network_trains=off migrates to mode:bus');
 
-    // Explicit cookie with hm: [] takes precedence over legacy localStorage flag
+    // Legacy v1 cookie with onlyLines[0] migrates cleanly to single line filter
+    TransitCookies.setJSON('arribo_netmap_filter', { hm: [], ho: [], ol: ['mataro:L1'] });
+    assert.equal(app.readNetworkMapFilter(), '1', 'legacy Mataró onlyLines migrates to Mataró line ID');
+    TransitCookies.setJSON('arribo_netmap_filter', { hm: [], ho: [], ol: ['renfe_rodalies:R1'] });
+    assert.equal(app.readNetworkMapFilter(), 'renfe_rodalies:R1', 'legacy rail onlyLines preserves lineRef');
+
+    // Legacy v1 cookie hiding 3 modes migrates to the single remaining mode
+    TransitCookies.setJSON('arribo_netmap_filter', { hm: ['rail', 'metro', 'tram'], ho: [], ol: [] });
+    assert.equal(app.readNetworkMapFilter(), 'mode:bus', 'legacy hiddenModes leaving one mode migrates to that mode');
+
+    // Legacy v1 cookie with ambiguous/multi-op exclusions safely falls back to 'all'
     TransitCookies.setJSON('arribo_netmap_filter', { hm: [], ho: ['fgc'], ol: [] });
-    const fromCookie = app.readNetworkMapFilter();
-    assert.equal(fromCookie.hiddenModes.has('rail'), false, 'explicit cookie hm:[] does not trigger legacy migration');
-    assert.deepEqual(Array.from(fromCookie.hiddenOps), ['fgc']);
+    assert.equal(app.readNetworkMapFilter(), 'all', 'ambiguous legacy cookie falls back to all');
 
     // Corrupt/throwing localStorage is handled safely
     cookies.clear();
     localStorageMock.throwOnRead = true;
-    const safeFallback = app.readNetworkMapFilter();
-    assert.equal(safeFallback.hiddenModes.size, 0, 'throwing localStorage falls back to empty hiddenModes');
+    assert.equal(app.readNetworkMapFilter(), 'all', 'throwing localStorage falls back to all');
     localStorageMock.throwOnRead = false;
 
-    // saveNetworkMapFilter caps onlyLines at 30 entries
-    const thirtyFiveLines = Array.from({ length: 35 }, (_, i) => `mataro:L${i + 1}`);
-    app.saveNetworkMapFilter({
-      hiddenModes: new Set(['tram']),
-      hiddenOps: new Set(['fgc']),
-      onlyLines: new Set(thirtyFiveLines)
-    });
+    // saveNetworkMapFilter persists unified v2 cookie and round-trips accurately
+    app.saveNetworkMapFilter('op:tmb');
     const savedJson = TransitCookies.getJSON('arribo_netmap_filter', null);
-    assert.ok(savedJson, 'filter cookie written');
-    assert.deepEqual(Array.from(savedJson.hm), ['tram']);
-    assert.deepEqual(Array.from(savedJson.ho), ['fgc']);
-    assert.equal(savedJson.ol.length, 30, 'onlyLines capped at 30 entries');
-    assert.equal(savedJson.ol[0], 'mataro:L1');
-    assert.equal(savedJson.ol[29], 'mataro:L30');
+    assert.deepEqual(savedJson, { v: 2, f: 'op:tmb' }, 'unified v2 cookie written');
+    assert.equal(app.readNetworkMapFilter(), 'op:tmb', 'round-trip read restores op:tmb');
 
-    // Round-trip readNetworkMapFilter restores persisted cookie accurately
-    const restored = app.readNetworkMapFilter();
-    assert.deepEqual(Array.from(restored.hiddenModes), ['tram']);
-    assert.deepEqual(Array.from(restored.hiddenOps), ['fgc']);
-    assert.equal(restored.onlyLines.size, 30);
-
-    // Empty filter state clears both arribo_netmap_filter cookie and legacy arribo_network_trains key
+    // Resetting to 'all' clears both arribo_netmap_filter cookie and legacy arribo_network_trains key
     localStorageMock.setItem('arribo_network_trains', 'off');
-    app.saveNetworkMapFilter({
-      hiddenModes: new Set(),
-      hiddenOps: new Set(),
-      onlyLines: new Set()
-    });
-    assert.equal(TransitCookies.getJSON('arribo_netmap_filter', null), null, 'empty filter removes arribo_netmap_filter cookie');
-    assert.equal(localStorageMock.getItem('arribo_network_trains'), null, 'empty filter removes legacy arribo_network_trains key');
+    app.saveNetworkMapFilter('all');
+    assert.equal(TransitCookies.getJSON('arribo_netmap_filter', null), null, 'all filter removes arribo_netmap_filter cookie');
+    assert.equal(localStorageMock.getItem('arribo_network_trains'), null, 'all filter removes legacy arribo_network_trains key');
 
-    ok('readNetworkMapFilter and saveNetworkMapFilter handle legacy migration, 30-line cap, round-trip, and empty cleanup');
+    ok('readNetworkMapFilter and saveNetworkMapFilter handle v2 persistence, legacy migration, and cleanup');
   }
 
-  // 5. TransitApp.renderNetworkTrainToggle & renderNetworkMapFilter UI state synchronization
+  // 5. TransitApp.renderNetworkTrainToggle: bus-route toggle & accessible help tooltip
   {
     cookies.clear();
     localStorageMock.clear();
-    localStorageMock.setItem('arribo_network_trains', 'off');
 
     const nm = buildPopulatedNetworkMap(NetworkMap);
     const app = Object.create(TransitApp.prototype);
     app.networkMap = nm;
-    app.networkMapUserFilter = null;
-    app.renderNetworkMapFilterBody = () => {};
 
     const busBtn = domElements.get('network-map-bus-routes-toggle');
     const helpBtn = domElements.get('network-map-bus-routes-help');
     const helpTooltip = domElements.get('network-map-bus-routes-tooltip');
-    const filterBtn = domElements.get('network-map-filter-btn');
-    const countEl = domElements.get('network-map-filter-count');
-    const resetBtn = domElements.get('network-map-filter-reset');
 
     app.renderNetworkTrainToggle();
-    assert.equal(app.networkMapUserFilter.hiddenModes.has('rail'), true, 'initializes networkMapUserFilter via readNetworkMapFilter');
-    assert.equal(filterBtn.classList.contains('active'), true, 'filter button active when 1 filter is set');
-    assert.equal(countEl.textContent, '1');
-    assert.equal(countEl.hidden, false);
-    assert.equal(resetBtn.hidden, false);
     assert.equal(busBtn.getAttribute('aria-pressed'), 'false');
     assert.equal(busBtn.classList.contains('active'), false);
     assert.equal(helpBtn.getAttribute('aria-label'), 'netMap.busRoutesHelp');
@@ -1135,12 +1058,10 @@ function runTests() {
     assert.equal(helpTooltip.textContent, 'netMap.busRoutesHelp', 'syncs DOM tooltip text');
     assert.equal(helpTooltip.hidden, true, 'DOM tooltip starts hidden');
 
-    // Hover opens tooltip, moving pointer onto tooltip keeps it open, leaving both closes it
     helpBtn.dispatchEvent('mouseenter');
     assert.equal(helpTooltip.hidden, false, 'mouseenter on help button opens tooltip');
     assert.equal(TransitUtils.OverlayCoordinator.hasOpen(), true, 'open tooltip registers with OverlayCoordinator');
 
-    // Repeated renderNetworkTrainToggle (e.g. 30s feed refresh) keeps open tooltip visible without rebinding
     app.renderNetworkTrainToggle();
     assert.equal(helpTooltip.hidden, false, 'refresh does not hide an open tooltip');
     assert.equal(helpBtn.dataset.bound, '1', 'help tooltip listeners are bound once');
@@ -1153,7 +1074,6 @@ function runTests() {
     assert.equal(helpTooltip.hidden, true, 'leaving both button and tooltip closes it');
     assert.equal(TransitUtils.OverlayCoordinator.hasOpen(), false, 'closed tooltip clears OverlayCoordinator state');
 
-    // Focus opens tooltip; Escape dismisses it with defaultPrevented without blurring helpBtn
     helpBtn.focus();
     helpBtn.dispatchEvent('focus');
     assert.equal(helpTooltip.hidden, false, 'focus opens tooltip');
@@ -1164,7 +1084,6 @@ function runTests() {
     assert.equal(helpTooltip.hidden, true, 'Escape hides tooltip');
     assert.equal(documentMock.activeElement, helpBtn, 'Escape keeps keyboard focus on help button');
 
-    // Hover reopen is suppressed after Escape while pointer remains on button until pointer leaves
     documentMock.body.focus();
     helpBtn.dispatchEvent('mouseenter');
     assert.equal(helpTooltip.hidden, false, 'mouseenter opens tooltip');
@@ -1179,7 +1098,6 @@ function runTests() {
     helpBtn.dispatchEvent('mouseleave', { relatedTarget: documentMock.body });
     assert.equal(helpTooltip.hidden, true);
 
-    // Click opens tooltip; outside click closes it; blur closes it; OverlayCoordinator.dismissAll closes it
     const btnClickEv = helpBtn.dispatchClick();
     assert.equal(btnClickEv.propagationStopped, true, 'help button click stops propagation');
     assert.equal(helpTooltip.hidden, false, 'click opens tooltip');
@@ -1196,663 +1114,13 @@ function runTests() {
     TransitUtils.OverlayCoordinator.dismissAll('other-overlay');
     assert.equal(helpTooltip.hidden, true, 'OverlayCoordinator.dismissAll hides open tooltip');
 
-    // Clicking bus routes toggle flips allBusRoutesShown and updates button state
     busBtn.dispatchClick();
     assert.equal(nm.allBusRoutesShown, true);
     assert.equal(busBtn.getAttribute('aria-pressed'), 'true');
     assert.equal(busBtn.classList.contains('active'), true);
 
-    // Clearing user filters hides badge & reset button
-    app.networkMapUserFilter = { hiddenModes: new Set(), hiddenOps: new Set(), onlyLines: new Set() };
-    app.renderNetworkMapFilter();
-    assert.equal(filterBtn.classList.contains('active'), false);
-    assert.equal(countEl.textContent, '0');
-    assert.equal(countEl.hidden, true);
-    assert.equal(resetBtn.hidden, true);
-
     nm.destroy();
-    ok('renderNetworkTrainToggle and renderNetworkMapFilter sync badge counts, ARIA states, and bus-route toggle');
-  }
-
-  // 6. Unstubbed renderNetworkMapFilter modal lifecycle & renderNetworkMapFilterBody search, sorting, cap, and checkbox changes
-  {
-    const fresh = loadSandbox();
-    const nm = buildPopulatedNetworkMap(fresh.NetworkMap);
-    const app = Object.create(fresh.TransitApp.prototype);
-    app.networkMap = nm;
-    app.networkMapUserFilter = null;
-    app.availableOperators = [
-      { id: 'mataro', name: 'Mataró Bus', shortName: 'Mataró' },
-      { id: 'renfe_rodalies', name: 'Rodalies de Catalunya', shortName: 'Rodalies' },
-      { id: 'fgc', name: 'FGC', shortName: 'FGC' }
-    ];
-    app.availableLines = [
-      { id: '1', code: 'L1', name: 'Circular Mataró', agencyId: 'mataro', agency: 'Mataró Bus' },
-      { id: '2', code: 'L2', name: 'Rocafonda', agencyId: 'mataro', agency: 'Mataró Bus' }
-    ];
-    // Include a duplicate of mataro:L1 to verify deduplication, plus 35 bus lines to verify 30-line cap
-    const manyCatalogLines = [
-      { id: 'dup1', lineRef: 'mataro:L1', code: 'L1', name: 'Duplicate L1', agencyId: 'mataro', agency: 'Mataró Bus' },
-      { id: 'r1', lineRef: 'renfe_rodalies:R1', code: 'R1', name: 'Maresme Coast', agencyId: 'renfe_rodalies', agency: 'Rodalies' },
-      { id: 's1', lineRef: 'fgc:S1', code: 'S1', name: 'Terrassa', agencyId: 'fgc', agency: 'FGC' },
-      { id: 't1', lineRef: 'tram:T1', code: 'T1', name: 'Trambaix', agencyId: 'tram', agency: 'TRAM' }
-    ];
-    for (let i = 1; i <= 35; i++) {
-      manyCatalogLines.push({
-        id: `m${i}`,
-        lineRef: `moventis:M${i}`,
-        code: `M${i}`,
-        name: `Moventis Line ${i}`,
-        agencyId: 'moventis',
-        agency: 'Moventis'
-      });
-    }
-    app.catalogAllLines = manyCatalogLines;
-
-    let badgeUpdates = 0;
-    app.updateNetworkMapBadge = () => { badgeUpdates++; };
-
-    const dom = fresh.domElements;
-    const doc = fresh.documentMock;
-    const btn = dom.get('network-map-filter-btn');
-    const menu = dom.get('network-map-filter-menu');
-    const backdrop = dom.get('network-map-filter-backdrop');
-    const closeBtn = dom.get('network-map-filter-close');
-    const resetBtn = dom.get('network-map-filter-reset');
-    const searchInput = dom.get('network-map-filter-search');
-    const modesEl = dom.get('network-map-filter-modes');
-    const opsEl = dom.get('network-map-filter-ops');
-    const linesEl = dom.get('network-map-filter-lines');
-    const modesSec = dom.get('network-map-filter-modes-section');
-    const opsSec = dom.get('network-map-filter-ops-section');
-    const linesSec = dom.get('network-map-filter-lines-section');
-    const emptyEl = dom.get('network-map-filter-empty');
-    const countEl = dom.get('network-map-filter-count');
-
-    // Initial closed state matches real HTML
-    menu.hidden = true;
-    backdrop.hidden = true;
-    menu.addDescendant(searchInput);
-    menu.addDescendant(closeBtn);
-    menu.addDescendant(resetBtn);
-
-    app.renderNetworkMapFilter();
-    assert.equal(menu.hidden, true);
-    assert.equal(backdrop.hidden, true);
-    assert.equal(doc.body.classList.contains('network-map-filter-open'), false);
-    assert.ok(modesEl.innerHTML.includes('data-filter-val="bus"'), 'initial render populates modes when empty');
-    assert.ok(opsEl.innerHTML.includes('data-filter-val="moventis"'), 'operators include fallback agencies from lines');
-    assert.equal(linesSec.hidden, true, 'lines section hidden when query is empty and onlyLines is empty');
-    assert.equal(emptyEl.hidden, true, 'empty state hidden when modes/ops are visible');
-
-    // Open menu via filter button
-    btn.dispatchClick();
-    assert.equal(menu.hidden, false, 'openMenu unhides menu');
-    assert.equal(backdrop.hidden, false, 'openMenu unhides backdrop');
-    assert.equal(doc.body.classList.contains('network-map-filter-open'), true, 'openMenu adds body lock class');
-    assert.equal(btn.getAttribute('aria-expanded'), 'true');
-    assert.equal(doc.activeElement, searchInput, 'openMenu focuses search input');
-
-    // Inside-menu click does NOT close menu; backdrop click closes it
-    menu.dispatchClick({ target: searchInput });
-    assert.equal(menu.hidden, false, 'click inside menu keeps menu open');
-    backdrop.dispatchClick();
-    assert.equal(menu.hidden, true, 'backdrop click closes menu');
-    assert.equal(backdrop.hidden, true, 'closeMenu hides backdrop');
-    assert.equal(doc.body.classList.contains('network-map-filter-open'), false, 'closeMenu removes body lock class');
-    assert.equal(btn.getAttribute('aria-expanded'), 'false');
-
-    // Open again, close via close button
-    btn.dispatchClick();
-    assert.equal(menu.hidden, false);
-    closeBtn.dispatchClick();
-    assert.equal(menu.hidden, true, 'close button closes menu');
-    assert.equal(backdrop.hidden, true);
-    assert.equal(doc.body.classList.contains('network-map-filter-open'), false);
-
-    // Open again, close via close button
-    btn.dispatchClick();
-    assert.equal(menu.hidden, false);
-    closeBtn.dispatchClick();
-    assert.equal(menu.hidden, true, 'close button closes menu');
-
-    // Open again, non-Escape key does not close, Escape closes and returns focus to btn
-    btn.dispatchClick();
-    doc.dispatchKeydown({ key: 'Enter' });
-    assert.equal(menu.hidden, false, 'non-Escape key leaves modal open');
-    doc.dispatchKeydown({ key: 'Escape' });
-    assert.equal(menu.hidden, true, 'Escape closes modal');
-    assert.equal(backdrop.hidden, true);
-    assert.equal(doc.body.classList.contains('network-map-filter-open'), false);
-    assert.equal(doc.activeElement, btn, 'Escape returns focus to filter button');
-
-    // Reopen and test search filtering: modes, operators, deduplicated lines, 30-line cap, empty state
-    btn.dispatchClick();
-
-    // Mode + operator search (debounced)
-    searchInput.value = 'tram';
-    searchInput.dispatchInput();
-    fresh.flushTimers();
-    assert.equal(modesSec.hidden, false);
-    assert.ok(modesEl.innerHTML.includes('data-filter-val="tram"'));
-    assert.ok(!modesEl.innerHTML.includes('data-filter-val="bus"'));
-    assert.equal(opsSec.hidden, false);
-    assert.ok(opsEl.innerHTML.includes('data-filter-val="tram"'));
-    assert.equal(linesSec.hidden, false);
-    assert.ok(linesEl.innerHTML.includes('data-filter-val="tram:T1"'));
-    assert.equal(emptyEl.hidden, true);
-
-    // Deduplicated line search: mataro:L1 appears only once despite being in availableLines & catalogAllLines
-    searchInput.value = 'mataro:l1';
-    searchInput.dispatchInput();
-    fresh.flushTimers();
-    const l1Matches = linesEl.innerHTML.match(/data-filter-val="mataro:L1"/g) || [];
-    assert.equal(l1Matches.length, 1, 'duplicate mataro:L1 across availableLines and catalogAllLines is deduplicated');
-
-    // 30-line cap and selected-first sorting
-    app.networkMapUserFilter.onlyLines.add('moventis:M35');
-    searchInput.value = 'moventis';
-    searchInput.dispatchInput();
-    fresh.flushTimers();
-    const moventisVals = Array.from(linesEl.innerHTML.matchAll(/data-filter-val="([^"]+)"/g), m => m[1]);
-    assert.equal(moventisVals.length, 30, 'visible lines capped at 30');
-    assert.equal(moventisVals[0], 'moventis:M35', 'selected line sorted first ahead of M1..M29');
-    assert.equal(moventisVals[1], 'moventis:M1', 'unselected lines sorted numerically by code');
-
-    // Selected line remains visible even on an unmatched query, so emptyEl stays hidden
-    searchInput.value = 'zzzz-unmatched-query';
-    searchInput.dispatchInput();
-    fresh.flushTimers();
-    assert.equal(modesSec.hidden, true);
-    assert.equal(opsSec.hidden, true);
-    assert.equal(linesSec.hidden, false, 'selected onlyLines item stays visible during search');
-    assert.equal(emptyEl.hidden, true, 'emptyEl stays hidden while lines section is visible');
-
-    // Empty state visibility when nothing matches and no lines are pinned
-    app.networkMapUserFilter.onlyLines.clear();
-    searchInput.dispatchInput();
-    fresh.flushTimers();
-    assert.equal(modesSec.hidden, true);
-    assert.equal(opsSec.hidden, true);
-    assert.equal(linesSec.hidden, true);
-    assert.equal(emptyEl.hidden, false, 'emptyEl shown when all three sections are hidden');
-
-    // Change propagation for input[data-filter-kind] across mode, op, and line
-    const makeCheckboxEvent = (kind, val, checked) => {
-      const inputNode = {
-        dataset: { filterKind: kind, filterVal: val },
-        checked,
-        closest(sel) { return sel === 'input[data-filter-kind]' ? inputNode : null; }
-      };
-      return { target: inputNode };
-    };
-
-    // Uncheck mode 'rail' -> added to hiddenModes; recheck -> removed
-    modesEl.dispatchChange(makeCheckboxEvent('mode', 'rail', false));
-    assert.equal(app.networkMapUserFilter.hiddenModes.has('rail'), true);
-    assert.equal(nm.userFilter.hiddenModes.has('rail'), true, 'change propagates to networkMap.setUserFilter');
-    assert.ok(fresh.TransitCookies.getJSON('arribo_netmap_filter', null).hm.includes('rail'), 'change persists cookie');
-    assert.ok(badgeUpdates >= 1);
-
-    modesEl.dispatchChange(makeCheckboxEvent('mode', 'rail', true));
-    assert.equal(app.networkMapUserFilter.hiddenModes.has('rail'), false);
-
-    // Uncheck op 'fgc' -> added to hiddenOps; check line 'renfe_rodalies:R1' -> added to onlyLines
-    opsEl.dispatchChange(makeCheckboxEvent('op', 'fgc', false));
-    assert.equal(app.networkMapUserFilter.hiddenOps.has('fgc'), true);
-
-    linesEl.dispatchChange(makeCheckboxEvent('line', 'renfe_rodalies:R1', true));
-    assert.equal(app.networkMapUserFilter.onlyLines.has('renfe_rodalies:R1'), true);
-    assert.equal(countEl.textContent, '2', 'badge count reflects 1 hiddenOp + 1 onlyLine');
-    assert.equal(resetBtn.hidden, false);
-
-    // Uncheck line 'renfe_rodalies:R1' -> removed from onlyLines
-    linesEl.dispatchChange(makeCheckboxEvent('line', 'renfe_rodalies:R1', false));
-    assert.equal(app.networkMapUserFilter.onlyLines.has('renfe_rodalies:R1'), false);
-
-    // Reset button clears all sets, clears search input, persists empty filter, and updates UI
-    resetBtn.dispatchClick();
-    assert.equal(app.networkMapUserFilter.hiddenModes.size, 0);
-    assert.equal(app.networkMapUserFilter.hiddenOps.size, 0);
-    assert.equal(app.networkMapUserFilter.onlyLines.size, 0);
-    assert.equal(searchInput.value, '', 'reset clears search input');
-    assert.equal(fresh.TransitCookies.getJSON('arribo_netmap_filter', null), null, 'reset clears persisted filter cookie');
-    assert.equal(countEl.hidden, true);
-    assert.equal(resetBtn.hidden, true);
-
-    nm.destroy();
-    ok('unstubbed renderNetworkMapFilter & renderNetworkMapFilterBody verify modal lifecycle, search, cap, sorting, and checkbox propagation');
-  }
-
-  // 7. Cached filter catalog index, zero per-keystroke localeCompare, debounce/cancellation, cache invalidation, and in-place checkbox updates
-  {
-    const fresh = loadSandbox();
-    const nm = buildPopulatedNetworkMap(fresh.NetworkMap);
-    const app = Object.create(fresh.TransitApp.prototype);
-    app.networkMap = nm;
-    app.networkMapUserFilter = null;
-    app.updateNetworkMapBadge = () => {};
-    app.renderLandingHeader = () => {};
-    app.renderLandingFilterTabs = () => {};
-    app.renderPickerFilterTabs = () => {};
-    app.loadNetworkRailRoutes = () => {};
-
-    app.availableOperators = [
-      { id: 'mataro', name: 'Mataró Bus', shortName: 'Mataró' },
-      { id: 'moventis', name: 'Moventis', shortName: 'Moventis' },
-      { id: 'fgc', name: 'FGC', shortName: 'FGC' }
-    ];
-    app.availableLines = [
-      { id: '1', code: 'L1', name: 'Circular Mataró', agencyId: 'mataro', agency: 'Mataró Bus' },
-      { id: '2', code: 'L2', name: 'Rocafonda', agencyId: 'mataro', agency: 'Mataró Bus' }
-    ];
-    const largeCatalog = [
-      { id: 'dup1', lineRef: 'mataro:L1', code: 'L1', name: 'Duplicate L1', agencyId: 'mataro', agency: 'Mataró Bus' },
-      { id: 'fgc1', lineRef: 'fgc:S1', code: 'S1', name: 'Terrassa', agencyId: 'fgc', agency: 'FGC' }
-    ];
-    for (let i = 1; i <= 250; i++) {
-      largeCatalog.push({
-        id: `m${i}`,
-        lineRef: `moventis:M${i}`,
-        code: `M${i}`,
-        name: `Moventis Route ${i}`,
-        agencyId: 'moventis',
-        agency: 'Moventis'
-      });
-    }
-    app.catalogAllLines = largeCatalog;
-
-    const dom = fresh.domElements;
-    const doc = fresh.documentMock;
-    const btn = dom.get('network-map-filter-btn');
-    const menu = dom.get('network-map-filter-menu');
-    const backdrop = dom.get('network-map-filter-backdrop');
-    const closeBtn = dom.get('network-map-filter-close');
-    const resetBtn = dom.get('network-map-filter-reset');
-    const searchInput = dom.get('network-map-filter-search');
-    const modesEl = dom.get('network-map-filter-modes');
-    const opsEl = dom.get('network-map-filter-ops');
-    const linesEl = dom.get('network-map-filter-lines');
-    const linesSec = dom.get('network-map-filter-lines-section');
-
-    menu.hidden = true;
-    backdrop.hidden = true;
-    menu.addDescendant(searchInput);
-    menu.addDescendant(closeBtn);
-    menu.addDescendant(resetBtn);
-
-    app.renderNetworkMapFilter();
-    btn.dispatchClick();
-    assert.equal(menu.hidden, false, 'modal opened');
-
-    // 7a. Cached index reuse & zero localeCompare calls during search
-    const firstCatalog = app.getNetworkMapFilterCatalog();
-    assert.equal(app.getNetworkMapFilterCatalog(), firstCatalog, 'catalog index is cached across calls');
-
-    let localeCompareCalls = 0;
-    const origLocaleCompare = fresh.sandbox.String.prototype.localeCompare;
-    fresh.sandbox.String.prototype.localeCompare = function trackedLocaleCompare(...args) {
-      localeCompareCalls++;
-      return origLocaleCompare.apply(this, args);
-    };
-
-    try {
-      app.networkMapUserFilter.onlyLines.add('moventis:M200');
-      app.networkMapUserFilter.onlyLines.add('moventis:M50');
-      searchInput.value = 'm';
-      searchInput.dispatchInput();
-      assert.equal(fresh.pendingTimerCount(), 1, 'search input schedules a single debounce timer');
-      const [scheduled] = Array.from(fresh.timers.values());
-      assert.equal(scheduled.ms, 120, 'search input debounce delay is 120 ms');
-
-      // Rapid typing coalesces into a single pending timer and does not rebuild yet
-      const beforeDebounceSets = linesEl.innerHTMLSetCount;
-      searchInput.value = 'mo';
-      searchInput.dispatchInput();
-      searchInput.value = 'moventis';
-      searchInput.dispatchInput();
-      assert.equal(fresh.pendingTimerCount(), 1, 'rapid keystrokes coalesce into one pending timer');
-      assert.equal(linesEl.innerHTMLSetCount, beforeDebounceSets, 'body is not rebuilt before debounce fires');
-
-      fresh.flushTimers();
-      assert.equal(localeCompareCalls, 0, 'search performs zero localeCompare calls');
-      const shownVals = Array.from(linesEl.innerHTML.matchAll(/data-filter-val="([^"]+)"/g), m => m[1]);
-      assert.equal(shownVals.length, 30, 'cached search caps output at 30 lines');
-      assert.equal(shownVals[0], 'moventis:M50', 'selected lines sorted numerically first (M50 before M200)');
-      assert.equal(shownVals[1], 'moventis:M200', 'second selected line follows in numeric order');
-      assert.equal(shownVals[2], 'moventis:M1', 'unselected matches follow in numeric collator order');
-      assert.equal(shownVals[29], 'moventis:M28', '30th visible line is M28');
-    } finally {
-      fresh.sandbox.String.prototype.localeCompare = origLocaleCompare;
-    }
-
-    // 7b. Timer cancellation on reset and modal close
-    searchInput.value = 'fgc';
-    searchInput.dispatchInput();
-    assert.equal(fresh.pendingTimerCount(), 1, 'pending timer scheduled before reset');
-    resetBtn.dispatchClick();
-    assert.equal(fresh.pendingTimerCount(), 0, 'reset cancels pending search timer');
-    assert.equal(searchInput.value, '', 'reset clears search input');
-    assert.equal(fresh.flushTimers(), 0, 'no stale timer fires after reset');
-
-    searchInput.value = 'mataro';
-    searchInput.dispatchInput();
-    assert.equal(fresh.pendingTimerCount(), 1, 'pending timer scheduled before close');
-    closeBtn.dispatchClick();
-    assert.equal(menu.hidden, true, 'close button hides modal');
-    assert.equal(fresh.pendingTimerCount(), 0, 'closing modal cancels pending search timer');
-    assert.equal(fresh.flushTimers(), 0, 'no stale timer fires after close');
-
-    // 7c. Cache invalidation on applyCatalog() and reference changes, plus live re-render while open
-    btn.dispatchClick();
-    searchInput.value = 'sagales';
-    searchInput.dispatchInput();
-    fresh.flushTimers();
-    assert.equal(opsEl.innerHTML.includes('data-filter-val="sagales"'), false, 'new operator not present before catalog update');
-
-    app.availableOperators = [
-      ...app.availableOperators,
-      { id: 'sagales', name: 'Sagalés', shortName: 'Sagalés' }
-    ];
-    app.catalogAllLines = [
-      ...app.catalogAllLines,
-      { id: 'sag1', lineRef: 'sagales:E1', code: 'E1', name: 'Sagalés Exprés', agencyId: 'sagales', agency: 'Sagalés' }
-    ];
-    app.applyCatalog();
-    const updatedCatalog = app.getNetworkMapFilterCatalog();
-    assert.notEqual(updatedCatalog, firstCatalog, 'applyCatalog invalidates cached index');
-    assert.ok(updatedCatalog.version > firstCatalog.version, 'catalog version increments on rebuild');
-    assert.equal(opsEl.innerHTML.includes('data-filter-val="sagales"'), true, 'open modal re-renders with new operator after applyCatalog');
-    assert.equal(linesEl.innerHTML.includes('data-filter-val="sagales:E1"'), true, 'open modal re-renders with new line after applyCatalog');
-
-    // Reference change without calling applyCatalog() also invalidates cache automatically
-    app.catalogAllLines = [...app.catalogAllLines];
-    const refUpdatedCatalog = app.getNetworkMapFilterCatalog();
-    assert.notEqual(refUpdatedCatalog, updatedCatalog, 'changing catalogAllLines reference invalidates cache');
-
-    // 7d. In-place checkbox updates keep DOM nodes & focus intact across clicks and background refreshes
-    searchInput.value = 'm';
-    searchInput.dispatchInput();
-    fresh.flushTimers();
-
-    const modeInputs = modesEl.querySelectorAll('input[data-filter-kind="mode"]');
-    const opInputs = opsEl.querySelectorAll('input[data-filter-kind="op"]');
-    const lineInputs = linesEl.querySelectorAll('input[data-filter-kind="line"]');
-    const metroInput = modeInputs.find(i => i.dataset.filterVal === 'metro');
-    const metroChip = metroInput.closest('.network-map-filter-chip');
-    const movOpInput = opInputs.find(i => i.dataset.filterVal === 'moventis');
-    const m1Input = lineInputs.find(i => i.dataset.filterVal === 'moventis:M1');
-    const m2Input = lineInputs.find(i => i.dataset.filterVal === 'moventis:M2');
-    assert.ok(metroInput && metroChip && movOpInput && m1Input && m2Input, 'parsed checkbox nodes exist');
-
-    const modesSetsBefore = modesEl.innerHTMLSetCount;
-    const opsSetsBefore = opsEl.innerHTMLSetCount;
-    const linesSetsBefore = linesEl.innerHTMLSetCount;
-
-    // Focus and toggle mode checkbox in place
-    metroInput.focus();
-    metroInput.checked = false;
-    modesEl.dispatchChange({ target: metroInput });
-    assert.equal(modesEl.innerHTMLSetCount, modesSetsBefore, 'mode click does not rewrite modesEl innerHTML');
-    assert.equal(opsEl.innerHTMLSetCount, opsSetsBefore, 'mode click does not rewrite opsEl innerHTML');
-    assert.equal(linesEl.innerHTMLSetCount, linesSetsBefore, 'mode click does not rewrite linesEl innerHTML');
-    assert.equal(metroChip.classList.contains('is-checked'), false, 'mode chip .is-checked synced in place');
-    assert.equal(doc.activeElement, metroInput, 'keyboard focus stays on mode checkbox');
-    assert.equal(modesEl.querySelectorAll('input[data-filter-kind="mode"]').find(i => i.dataset.filterVal === 'metro'), metroInput, 'DOM node identity preserved');
-
-    // Focus and toggle operator checkbox in place
-    movOpInput.focus();
-    movOpInput.checked = false;
-    opsEl.dispatchChange({ target: movOpInput });
-    assert.equal(opsEl.innerHTMLSetCount, opsSetsBefore, 'op click does not rewrite opsEl innerHTML');
-    assert.equal(movOpInput.checked, false, 'op checkbox stays unchecked');
-    assert.equal(doc.activeElement, movOpInput, 'keyboard focus stays on op checkbox');
-
-    // Focus and check two line checkboxes in place
-    m1Input.focus();
-    m1Input.checked = true;
-    linesEl.dispatchChange({ target: m1Input });
-    assert.equal(linesEl.innerHTMLSetCount, linesSetsBefore, 'line click does not rewrite linesEl innerHTML');
-    assert.equal(doc.activeElement, m1Input, 'keyboard focus stays on line checkbox');
-
-    m2Input.checked = true;
-    linesEl.dispatchChange({ target: m2Input });
-    assert.equal(linesEl.innerHTMLSetCount, linesSetsBefore, 'second line click does not rewrite linesEl innerHTML');
-
-    // Background renderNetworkMapFilter() while modal is open syncs in place without wiping DOM or focus
-    app.renderNetworkMapFilter();
-    assert.equal(modesEl.innerHTMLSetCount, modesSetsBefore, 'background refresh does not rewrite modesEl');
-    assert.equal(opsEl.innerHTMLSetCount, opsSetsBefore, 'background refresh does not rewrite opsEl');
-    assert.equal(linesEl.innerHTMLSetCount, linesSetsBefore, 'background refresh does not rewrite linesEl');
-    assert.equal(doc.activeElement, m1Input, 'background refresh preserves keyboard focus');
-
-    // Edge case: when search is empty, unchecking a selected line removes its row and hides linesSec when empty
-    searchInput.value = '';
-    searchInput.dispatchInput();
-    fresh.flushTimers();
-    assert.equal(linesSec.hidden, false, 'lines section visible with 2 selected lines when search is empty');
-    const emptySearchLines = linesEl.querySelectorAll('input[data-filter-kind="line"]');
-    assert.equal(emptySearchLines.length, 2, 'two selected line rows rendered');
-    const emptyM1 = emptySearchLines.find(i => i.dataset.filterVal === 'moventis:M1');
-    const emptyM2 = emptySearchLines.find(i => i.dataset.filterVal === 'moventis:M2');
-    const linesSetsEmpty = linesEl.innerHTMLSetCount;
-
-    emptyM1.focus();
-    emptyM1.checked = false;
-    linesEl.dispatchChange({ target: emptyM1 });
-    assert.equal(linesEl.innerHTMLSetCount, linesSetsEmpty, 'unchecking selected line with empty search removes row in place without innerHTML rewrite');
-    assert.equal(linesEl.querySelectorAll('input[data-filter-kind="line"]').length, 1, 'unchecked line row removed from linesEl');
-    assert.equal(linesEl.querySelectorAll('input[data-filter-kind="line"]')[0], emptyM2, 'remaining selected line node kept intact');
-    assert.equal(linesSec.hidden, false, 'linesSec remains visible while one selected line remains');
-    assert.equal(doc.activeElement, emptyM2, 'unchecking focused first line moves focus to next remaining line checkbox');
-
-    emptyM2.checked = false;
-    linesEl.dispatchChange({ target: emptyM2 });
-    assert.equal(app.networkMapUserFilter.onlyLines.size, 0, 'onlyLines is now empty');
-    assert.equal(linesSec.hidden, true, 'linesSec hidden when last selected line is unchecked under empty search');
-    assert.equal(doc.activeElement, searchInput, 'unchecking last focused line moves focus to #network-map-filter-search');
-
-    // Unchecking the last of two selected lines moves focus to the previous remaining line checkbox
-    app.networkMapUserFilter.onlyLines.add('moventis:M1');
-    app.networkMapUserFilter.onlyLines.add('moventis:M2');
-    app.renderNetworkMapFilterBody();
-    const twoLines = linesEl.querySelectorAll('input[data-filter-kind="line"]');
-    const prevLine = twoLines.find(i => i.dataset.filterVal === 'moventis:M1');
-    const lastLine = twoLines.find(i => i.dataset.filterVal === 'moventis:M2');
-    lastLine.focus();
-    lastLine.checked = false;
-    linesEl.dispatchChange({ target: lastLine });
-    assert.equal(doc.activeElement, prevLine, 'unchecking focused last line moves focus to previous remaining line checkbox');
-
-    // Programmatic sync when focus is outside #network-map-filter-lines does not steal focus
-    closeBtn.focus();
-    app.networkMapUserFilter.onlyLines.clear();
-    app.syncNetworkMapFilterCheckboxes();
-    assert.equal(doc.activeElement, closeBtn, 'programmatic line removal does not steal focus from outside control');
-
-    nm.destroy();
-    ok('cached filter catalog, debounce/cancellation, cache invalidation, and in-place checkbox updates verified');
-  }
-
-  // 8. HTML contract & behavioral tests for #network-map-filter-ops-toggle-all (full and search-filtered lists)
-  {
-    const indexHtml = fl.read('public/index.html');
-    const opsSecIdx = indexHtml.indexOf('id="network-map-filter-ops-section"');
-    const toggleBtnMatch = /<button\b[^>]*id="network-map-filter-ops-toggle-all"[^>]*>/.exec(indexHtml);
-    assert.ok(opsSecIdx >= 0, 'public/index.html renders #network-map-filter-ops-section');
-    assert.ok(toggleBtnMatch, 'public/index.html renders <button id="network-map-filter-ops-toggle-all">');
-    assert.ok(toggleBtnMatch.index > opsSecIdx, 'public/index.html places #network-map-filter-ops-toggle-all inside #network-map-filter-ops-section');
-
-    const fresh = loadSandbox();
-    const nm = buildPopulatedNetworkMap(fresh.NetworkMap);
-    const app = Object.create(fresh.TransitApp.prototype);
-    app.networkMap = nm;
-    app.networkMapUserFilter = null;
-    let badgeUpdates = 0;
-    app.updateNetworkMapBadge = () => { badgeUpdates++; };
-    app.renderLandingHeader = () => {};
-    app.renderLandingFilterTabs = () => {};
-    app.renderPickerFilterTabs = () => {};
-    app.loadNetworkRailRoutes = () => {};
-
-    let saveCalls = 0;
-    const origSave = app.saveNetworkMapFilter.bind(app);
-    app.saveNetworkMapFilter = (st) => {
-      saveCalls++;
-      return origSave(st);
-    };
-    let setUserFilterCalls = 0;
-    const origSetUserFilter = nm.setUserFilter.bind(nm);
-    nm.setUserFilter = (st) => {
-      setUserFilterCalls++;
-      return origSetUserFilter(st);
-    };
-
-    app.availableOperators = [
-      { id: 'mataro', name: 'Mataró Bus', shortName: 'Mataró' },
-      { id: 'moventis', name: 'Moventis', shortName: 'Moventis' },
-      { id: 'fgc', name: 'FGC', shortName: 'FGC' },
-      { id: 'renfe_rodalies', name: 'Rodalies', shortName: 'Rodalies' }
-    ];
-    app.availableLines = [
-      { id: '1', code: 'L1', name: 'Circular Mataró', agencyId: 'mataro', agency: 'Mataró Bus' }
-    ];
-    app.catalogAllLines = [
-      { id: 'mov1', lineRef: 'moventis:C10', code: 'C10', name: 'Mataró - Barcelona', agencyId: 'moventis', agency: 'Moventis' },
-      { id: 'fgc1', lineRef: 'fgc:S1', code: 'S1', name: 'Terrassa', agencyId: 'fgc', agency: 'FGC' },
-      { id: 'r1', lineRef: 'renfe_rodalies:R1', code: 'R1', name: 'Maresme', agencyId: 'renfe_rodalies', agency: 'Rodalies' }
-    ];
-
-    const dom = fresh.domElements;
-    const btn = dom.get('network-map-filter-btn');
-    const menu = dom.get('network-map-filter-menu');
-    const backdrop = dom.get('network-map-filter-backdrop');
-    const searchInput = dom.get('network-map-filter-search');
-    const opsEl = dom.get('network-map-filter-ops');
-    const opsToggleAllBtn = dom.get('network-map-filter-ops-toggle-all');
-    const countEl = dom.get('network-map-filter-count');
-    const resetBtn = dom.get('network-map-filter-reset');
-
-    menu.hidden = true;
-    backdrop.hidden = true;
-    menu.addDescendant(searchInput);
-    menu.addDescendant(opsToggleAllBtn);
-
-    // 8a. Fallback Catalan labels without ArriboI18n on initial render (all selected -> deselect)
-    app.renderNetworkMapFilter();
-    btn.dispatchClick();
-    assert.equal(opsToggleAllBtn.dataset.action, 'deselect', 'all operators selected sets dataset.action=deselect');
-    assert.equal(opsToggleAllBtn.textContent, 'Desmarca-ho tot', 'fallback deselect-all label applied without ArriboI18n');
-
-    // Click to deselect all operators (full list)
-    const opsSetsBeforeToggle = opsEl.innerHTMLSetCount;
-    opsToggleAllBtn.dispatchClick();
-    assert.equal(app.networkMapUserFilter.hiddenOps.size, 4, 'deselect-all hides all 4 operators');
-    for (const id of ['mataro', 'moventis', 'fgc', 'renfe_rodalies']) {
-      assert.equal(app.networkMapUserFilter.hiddenOps.has(id), true, `hiddenOps contains ${id}`);
-      assert.equal(nm.userFilter.hiddenOps.has(id), true, `networkMap.setUserFilter synced ${id}`);
-    }
-    assert.equal(saveCalls, 1, 'deselect-all calls saveNetworkMapFilter');
-    assert.equal(setUserFilterCalls, 1, 'deselect-all calls networkMap.setUserFilter');
-    assert.ok(badgeUpdates >= 1, 'deselect-all updates network map badge');
-    assert.deepEqual(
-      fresh.TransitCookies.getJSON('arribo_netmap_filter', null).ho.slice().sort(),
-      ['fgc', 'mataro', 'moventis', 'renfe_rodalies'],
-      'deselect-all persists all hidden operators in cookie'
-    );
-    assert.equal(opsEl.innerHTMLSetCount, opsSetsBeforeToggle, 'toggle-all syncs operator checkboxes in place');
-    const opsAfterDeselect = opsEl.querySelectorAll('input[data-filter-kind="op"]');
-    assert.equal(opsAfterDeselect.length, 4);
-    assert.ok(opsAfterDeselect.every(i => i.checked === false), 'all operator checkboxes unchecked after deselect-all');
-    assert.equal(opsToggleAllBtn.dataset.action, 'select', 'action flips to select after deselect-all');
-    assert.equal(opsToggleAllBtn.textContent, 'Seleccionar-ho tot', 'fallback select-all label applied after deselect-all');
-    assert.equal(countEl.textContent, '4', 'filter badge count reflects 4 hidden operators');
-    assert.equal(resetBtn.hidden, false, 'reset button visible when operators are hidden');
-
-    // Click again to restore all operators (full list)
-    opsToggleAllBtn.dispatchClick();
-    assert.equal(app.networkMapUserFilter.hiddenOps.size, 0, 'select-all restores all operators');
-    assert.equal(nm.userFilter.hiddenOps.size, 0, 'networkMap.setUserFilter cleared hiddenOps');
-    assert.equal(saveCalls, 2, 'select-all calls saveNetworkMapFilter');
-    assert.equal(setUserFilterCalls, 2, 'select-all calls networkMap.setUserFilter');
-    assert.equal(fresh.TransitCookies.getJSON('arribo_netmap_filter', null), null, 'select-all clears filter cookie when empty');
-    assert.ok(opsEl.querySelectorAll('input[data-filter-kind="op"]').every(i => i.checked === true), 'all operator checkboxes checked after select-all');
-    assert.equal(opsToggleAllBtn.dataset.action, 'deselect', 'action flips back to deselect');
-    assert.equal(opsToggleAllBtn.textContent, 'Desmarca-ho tot');
-    assert.equal(countEl.hidden, true);
-    assert.equal(resetBtn.hidden, true);
-
-    // 8b. Localized labels via window.ArriboI18n and partial selection state
-    fresh.sandbox.ArriboI18n = {
-      lang: 'en',
-      t(key) {
-        if (key === 'netMap.deselectAll') return 'Deselect all';
-        if (key === 'netMap.selectAll') return 'Select all';
-        return key;
-      }
-    };
-    const fgcInput = opsEl.querySelectorAll('input[data-filter-kind="op"]').find(i => i.dataset.filterVal === 'fgc');
-    fgcInput.checked = false;
-    opsEl.dispatchChange({ target: fgcInput });
-    assert.equal(app.networkMapUserFilter.hiddenOps.has('fgc'), true);
-    assert.equal(opsToggleAllBtn.dataset.action, 'select', 'partial selection switches toggle-all to select');
-    assert.equal(opsToggleAllBtn.textContent, 'Select all', 'localized select-all text rendered via ArriboI18n');
-
-    opsToggleAllBtn.dispatchClick();
-    assert.equal(app.networkMapUserFilter.hiddenOps.size, 0, 'clicking select-all on partial selection restores missing operator');
-    assert.equal(opsToggleAllBtn.dataset.action, 'deselect');
-    assert.equal(opsToggleAllBtn.textContent, 'Deselect all', 'localized deselect-all text rendered via ArriboI18n');
-
-    // 8c. Search-filtered operator list mutates only matched operators and preserves unmatched state
-    // Hide 'fgc' (unmatched by query 'm') while leaving 'renfe_rodalies' (also unmatched) visible
-    app.networkMapUserFilter.hiddenOps.add('fgc');
-    searchInput.value = 'm';
-    searchInput.dispatchInput();
-    fresh.flushTimers();
-    const matchedInputs = opsEl.querySelectorAll('input[data-filter-kind="op"]');
-    assert.deepEqual(
-      matchedInputs.map(i => i.dataset.filterVal).sort(),
-      ['mataro', 'moventis'],
-      'search "m" matches only mataro and moventis'
-    );
-    assert.equal(opsToggleAllBtn.dataset.action, 'deselect', 'all matched operators are selected despite unmatched fgc being hidden');
-    assert.equal(opsToggleAllBtn.textContent, 'Deselect all');
-
-    const saveBeforeFiltered = saveCalls;
-    const setFilterBeforeFiltered = setUserFilterCalls;
-    opsToggleAllBtn.dispatchClick();
-    assert.equal(app.networkMapUserFilter.hiddenOps.has('mataro'), true, 'filtered deselect hides mataro');
-    assert.equal(app.networkMapUserFilter.hiddenOps.has('moventis'), true, 'filtered deselect hides moventis');
-    assert.equal(app.networkMapUserFilter.hiddenOps.has('fgc'), true, 'filtered deselect preserves previously hidden unmatched fgc');
-    assert.equal(app.networkMapUserFilter.hiddenOps.has('renfe_rodalies'), false, 'filtered deselect leaves unmatched visible renfe_rodalies visible');
-    assert.equal(saveCalls, saveBeforeFiltered + 1, 'filtered deselect persists filter');
-    assert.equal(setUserFilterCalls, setFilterBeforeFiltered + 1, 'filtered deselect updates networkMap.setUserFilter');
-    assert.ok(opsEl.querySelectorAll('input[data-filter-kind="op"]').every(i => i.checked === false), 'filtered operator checkboxes unchecked');
-    assert.equal(opsToggleAllBtn.dataset.action, 'select', 'filtered toggle flips to select');
-    assert.equal(opsToggleAllBtn.textContent, 'Select all');
-
-    // Click again to restore only matched operators while keeping unmatched fgc hidden
-    opsToggleAllBtn.dispatchClick();
-    assert.equal(app.networkMapUserFilter.hiddenOps.has('mataro'), false, 'filtered select restores mataro');
-    assert.equal(app.networkMapUserFilter.hiddenOps.has('moventis'), false, 'filtered select restores moventis');
-    assert.equal(app.networkMapUserFilter.hiddenOps.has('fgc'), true, 'filtered select keeps unmatched fgc hidden');
-    assert.equal(app.networkMapUserFilter.hiddenOps.has('renfe_rodalies'), false, 'filtered select keeps unmatched renfe_rodalies visible');
-    assert.ok(opsEl.querySelectorAll('input[data-filter-kind="op"]').every(i => i.checked === true), 'filtered operator checkboxes re-checked');
-    assert.equal(opsToggleAllBtn.dataset.action, 'deselect');
-    assert.equal(opsToggleAllBtn.textContent, 'Deselect all');
-
-    // Unmatched search query -> opsList empty -> action='select', click leaves hiddenOps unchanged
-    searchInput.value = 'no-such-operator';
-    searchInput.dispatchInput();
-    fresh.flushTimers();
-    assert.equal(opsToggleAllBtn.dataset.action, 'select', 'empty matched operator list sets dataset.action=select');
-    assert.equal(opsToggleAllBtn.textContent, 'Select all');
-    const hiddenBeforeEmptyClick = Array.from(app.networkMapUserFilter.hiddenOps).sort();
-    opsToggleAllBtn.dispatchClick();
-    assert.deepEqual(Array.from(app.networkMapUserFilter.hiddenOps).sort(), hiddenBeforeEmptyClick, 'clicking toggle-all with zero matched operators leaves hiddenOps unchanged');
-
-    nm.destroy();
-    ok('index.html #network-map-filter-ops-toggle-all contract, syncNetworkMapFilterOpsToggleAll, and full/filtered click toggles verified');
+    ok('renderNetworkTrainToggle syncs bus-route toggle and accessible help tooltip');
   }
 
   console.log('🎉 ALL NETWORK MAP FILTER TESTS PASSED!');

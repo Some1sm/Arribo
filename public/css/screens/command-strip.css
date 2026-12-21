@@ -80,17 +80,56 @@
   line-height: 1.45;
 }
 
+body.is-landing-view .landing-hero-bus,
+body.is-landing-view .landing-hero-subtitle,
+body.is-landing-view .landing-hero-badge {
+  display: none;
+}
+
+/* Keep H1 accessible to screen readers while docking the landing bar compactly */
+body.is-landing-view .landing-hero-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.landing-hero-top-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.landing-hero-compact-icon {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  background: var(--brand-tint);
+  color: var(--brand);
+}
+
 .landing-hero-search-wrapper {
   position: relative;
-  max-width: 640px;
-  margin: 0 auto 0.85rem auto;
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
 }
 
 .landing-search-icon-svg {
   position: absolute;
-  left: 1.15rem;
+  left: 0.9rem;
   color: var(--text-muted);
   pointer-events: none;
 }
@@ -101,9 +140,9 @@
   border: 1px solid var(--border-control);
   color: var(--text-primary);
   font-family: inherit;
-  font-size: 0.95rem;
+  font-size: 0.88rem;
   font-weight: 500;
-  padding: 0.72rem 2.8rem 0.72rem 3rem;
+  padding: 0.52rem 3.4rem 0.52rem 2.45rem;
   border-radius: var(--radius-full);
   box-shadow: var(--shadow-sm);
   transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
@@ -112,6 +151,26 @@
 .landing-hero-search-input:focus {
   border-color: var(--border-focus);
   box-shadow: var(--shadow-md);
+}
+
+.landing-search-shortcut-hint {
+  display: none;
+  position: absolute;
+  right: 0.7rem;
+  pointer-events: none;
+}
+
+.landing-search-shortcut-hint[hidden] {
+  display: none;
+}
+
+@media (min-width: 960px) {
+  .landing-hero-compact-icon {
+    display: inline-flex;
+  }
+  .landing-search-shortcut-hint:not([hidden]) {
+    display: inline-flex;
+  }
 }
 
 .landing-search-clear-btn {

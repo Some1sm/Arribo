@@ -350,10 +350,8 @@
     this.networkMap.setLineCatalog(this.availableLines || []);
     this.networkMap.setOperatorNames(this.catalogOperators());
     this.networkMap.setTrainCatalog(this.catalogAllLines || []);
-    this.networkMapUserFilter = this.readNetworkMapFilter();
-    this.networkMap.setUserFilter(this.networkMapUserFilter);
     this.loadNetworkRailRoutes();
-    // Honour a filter the visitor picked before scrolling the map into view.
+    // Honour the unified persisted filter (or any filter picked before scrolling the map into view).
     this.networkMap.setLineFilter(this.landingFilter || 'all');
     if (this.currentTheme) this.networkMap.setTheme(this.currentTheme);
     this.renderNetworkTrainToggle();
@@ -580,7 +578,7 @@
       window.addEventListener('scroll', onScroll, { passive: true });
       window.addEventListener('scrollend', onScrollEnd, { passive: true });
 
-      const OVERSCROLL_BLOCK_SEL = '.modal-backdrop.active, .landing-search-results-dropdown, .landing-op-row.is-expanded, .network-map-filter-menu';
+      const OVERSCROLL_BLOCK_SEL = '.modal-backdrop.active, .landing-search-results-dropdown, .landing-op-row.is-expanded';
       const canExpandAtTop = (target) => {
         const body = document.body;
         if (!body || !body.classList?.contains('is-landing-view') || !body.classList?.contains('is-map-collapsed') || body.classList?.contains('is-map-explore')) return false;

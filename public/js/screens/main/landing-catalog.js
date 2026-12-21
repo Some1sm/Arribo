@@ -1,4 +1,4 @@
-/* global TransitApp, NETWORK_MAP_FILTER_COLLATOR */
+/* global TransitApp */
 (() => {
   'use strict';
 
@@ -95,76 +95,6 @@
       return this._cachedCatalogOperators;
     }
     return buildCatalogOperatorsCache(this, availOps, availLines);
-  },
-
-  invalidateNetworkMapFilterCatalog() { this._networkMapFilterCatalog = null; },
-
-  getNetworkMapFilterCatalog() {
-    const { availableLines, catalogAllLines, availableOperators, _networkMapFilterCatalog: cached } = this;
-    if (cached && cached.availableLines === availableLines && cached.catalogAllLines === catalogAllLines && cached.availableOperators === availableOperators) return cached;
-
-    const opMap = new Map();
-    for (const o of this.catalogOperators()) {
-      if (o?.id && !opMap.has(o.id)) opMap.set(o.id, o.shortName || o.name || o.id);
-    }
-
-    const lines = [];
-    const seenKeys = new Set();
-    const sources = [availableLines, catalogAllLines];
-    for (let s = 0; s < sources.length; s++) {
-      const list = sources[s];
-      if (!Array.isArray(list)) continue;
-      for (let i = 0; i < list.length; i++) {
-        const l = list[i];
-        if (!l) continue;
-        const agencyId = String(l.agencyId || 'mataro');
-        if (!opMap.has(agencyId)) opMap.set(agencyId, String(l.agency || agencyId));
-        const code = String(l.code || (l.id ? `L${l.id}` : '')).trim();
-        if (!code) continue;
-        const key = l.lineRef ? String(l.lineRef) : `${agencyId}:${code.toUpperCase()}`;
-        if (seenKeys.has(key)) continue;
-        seenKeys.add(key);
-        const name = String(l.name || '');
-        const agency = String(l.agency || opMap.get(agencyId) || agencyId);
-        lines.push({
-          key,
-          code,
-          name,
-          agency,
-          codeLower: code.toLowerCase(),
-          nameLower: name.toLowerCase(),
-          agencyLower: agency.toLowerCase(),
-          keyLower: key.toLowerCase()
-        });
-      }
-    }
-
-    const ops = Array.from(opMap.entries(), ([id, name]) => ({
-      id,
-      name,
-      idLower: id.toLowerCase(),
-      nameLower: name.toLowerCase()
-    }));
-
-    if (NETWORK_MAP_FILTER_COLLATOR) {
-      lines.sort((a, b) => NETWORK_MAP_FILTER_COLLATOR.compare(a.code, b.code));
-    } else {
-      lines.sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
-    }
-
-    const version = (this._networkMapFilterCatalogVersion || 0) + 1;
-    this._networkMapFilterCatalogVersion = version;
-    const index = {
-      version,
-      availableLines,
-      catalogAllLines,
-      availableOperators,
-      ops,
-      lines,
-      lineKeys: seenKeys
-    };
-    this._networkMapFilterCatalog = index;
-    return index;
   },
 
   linesByOperator(lines, ops = null) {
@@ -285,17 +215,12 @@
 
   applyCatalog() {
     this._rebuildCatalogCaches();
-    this.invalidateNetworkMapFilterCatalog();
     this.renderLandingHeader();
     window.TransitUtils?.applyLineColors?.(this.catalogAllLines || this.availableLines || []);
     this.networkMap?.setTrainCatalog?.(this.catalogAllLines || []);
     this.renderLandingFilterTabs();
     this.renderPickerFilterTabs();
     this.loadNetworkRailRoutes();
-    const filterMenu = typeof document !== 'undefined' ? document.getElementById('network-map-filter-menu') : null;
-    if (filterMenu && !filterMenu.hidden) {
-      this.renderNetworkMapFilterBody();
-    }
   },
 
   async loadNetworkRailRoutes() {
@@ -327,35 +252,22 @@
       const on = i.value === this.landingFilter;
       return `<button type="button" class="pill${on ? ' is-active' : ''}" aria-pressed="${on}" data-filter="${this.esc(i.value)}" title="${this.esc(i.line?.name || i.label)}">${this.esc(i.label)}</button>`;
     };
-    const q = (this.landingOpLineQuery || '').trim().toLowerCase();
-    const filtered = q
-      ? lineItems.filter(i => i.label.toLowerCase().includes(q) || String(i.line?.name || '').toLowerCase().includes(q))
-      : lineItems;
-    if (filtered.length === 0) {
-      return `<span class="landing-op-empty">${this.esc(window.TransitUtils.t('filter.noMatchingLines', null, 'Cap línia trobada'))}</span>`;
-    }
     const COLLAPSE_MAX = 24;
-    const expanded = Boolean(this.landingOpLinesExpanded) || Boolean(q) || filtered.length <= COLLAPSE_MAX;
-    let shown = expanded ? filtered : filtered.slice(0, COLLAPSE_MAX);
+    const expanded = Boolean(this.landingOpLinesExpanded) || lineItems.length <= COLLAPSE_MAX;
+    let shown = expanded ? lineItems : lineItems.slice(0, COLLAPSE_MAX);
     if (!expanded && this.landingFilter && !shown.some(i => i.value === this.landingFilter)) {
-      const activeItem = filtered.find(i => i.value === this.landingFilter);
+      const activeItem = lineItems.find(i => i.value === this.landingFilter);
       if (activeItem) shown = [activeItem, ...shown.filter(x => x !== activeItem).slice(0, COLLAPSE_MAX - 1)];
     }
     let html = shown.map(pill).join('');
-    if (!q && filtered.length > COLLAPSE_MAX) {
-      const remaining = filtered.length - shown.length;
+    if (lineItems.length > COLLAPSE_MAX) {
+      const remaining = lineItems.length - shown.length;
       const label = expanded
         ? window.TransitUtils.t('filter.showFewerLines', null, 'Mostra menys')
         : window.TransitUtils.t('filter.showAllLines', { n: remaining }, `+${remaining} més`);
       html += `<button type="button" class="pill landing-op-more-btn" data-op-lines-toggle="1">${this.esc(label)}</button>`;
     }
     return html;
-  },
-
-  updateLandingOpLinePills() {
-    const host = document.querySelector('#landing-filter-tabs .landing-op-subdock-pills');
-    if (!host || !Array.isArray(this._landingOpLineItems)) return;
-    host.innerHTML = this.renderLandingOpLinePillsHtml(this._landingOpLineItems);
   },
 
   syncLandingOpRowOverflow(dock = document.getElementById('landing-filter-tabs')) {
@@ -451,8 +363,9 @@
       { id: 'tram', label: window.TransitUtils.t('filter.modeTram', null, '🚊 Tramvia') },
       { id: 'bus', label: window.TransitUtils.t('filter.modeBus', null, '🚌 Bus') }
     ];
-    for (const m of modeDefs) {
-      if (lines.some(l => modeOf(l) === m.id)) {
+    const presentModes = modeDefs.filter(m => lines.some(l => modeOf(l) === m.id));
+    if (ops.length > 1 || presentModes.length > 1) {
+      for (const m of presentModes) {
         items.push({ value: `mode:${m.id}`, label: m.label });
       }
     }
@@ -471,35 +384,50 @@
           : (lines.find(l => value(l) === f)?.agencyId || (lines.some(l => value(l) === f) ? 'mataro' : null));
         if (picked) lineItems = lines.filter(l => (l.agencyId || 'mataro') === picked).map(l => ({ value: value(l), label: l.code || String(l.id), line: l }));
       }
+      lineItems.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' }));
     } else {
-      lineItems = lines.map(l => ({ value: value(l), label: l.code || String(l.id), line: l }));
+      const singleOpLines = lines
+        .map(l => ({ value: value(l), label: l.code || String(l.id), line: l }))
+        .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' }));
+      items.push(...singleOpLines);
     }
-    lineItems.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' }));
     this._landingOpLineItems = lineItems;
     const all = [...items, ...lineItems];
-    if (!all.some(i => i.value === this.landingFilter)) this.landingFilter = 'all';
+    if (!all.some(i => i.value === this.landingFilter)) {
+      this.landingFilter = 'all';
+      if (lines.length > 0) this.saveNetworkMapFilter?.('all');
+    }
     const pill = i => {
       const on = i.value === this.landingFilter;
-      return `<button type="button" class="pill${on ? ' is-active' : ''}" aria-pressed="${on}" data-filter="${this.esc(i.value)}">${this.esc(i.label)}</button>`;
+      const titleAttr = i.line?.name ? ` title="${this.esc(i.line.name)}"` : '';
+      return `<button type="button" class="pill${on ? ' is-active' : ''}" aria-pressed="${on}" data-filter="${this.esc(i.value)}"${titleAttr}>${this.esc(i.label)}</button>`;
     };
-    const showSearch = lineItems.length > 24;
     const subDock = lineItems.length
       ? `<div class="landing-op-subdock${this.landingOpLinesExpanded ? ' is-expanded' : ''}">` +
-          (showSearch
-            ? `<div class="landing-op-subdock-bar"><input type="search" class="landing-op-filter-input" data-op-line-filter="1" value="${this.esc(this.landingOpLineQuery || '')}" placeholder="${this.esc(window.TransitUtils.t('filter.searchLines', { n: lineItems.length }, `Filtrar línies (${lineItems.length})…`))}" aria-label="${this.esc(window.TransitUtils.t('filter.searchLines', { n: lineItems.length }, `Filtrar línies (${lineItems.length})…`))}"></div>`
-            : '') +
           `<div class="landing-op-subdock-pills">${this.renderLandingOpLinePillsHtml(lineItems)}</div>` +
         '</div>'
       : '';
     const opRowExpanded = Boolean(this.landingOpRowExpanded);
-    const hasRowToggle = items.length > 6;
+    const hasRowToggle = ops.length > 1 && items.length > 6;
     const expandLabel = opRowExpanded
       ? window.TransitUtils.t('filter.lessOperators', null, 'Mostra menys operadors')
       : window.TransitUtils.t('filter.moreOperators', null, 'Mostra tots els operadors');
     const rowToggleHtml = hasRowToggle
       ? `<button type="button" class="pill landing-op-row-toggle" data-op-row-toggle="1" aria-expanded="${opRowExpanded}" aria-label="${this.esc(expandLabel)}" title="${this.esc(expandLabel)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>`
       : '';
-    dock.innerHTML = `<div class="landing-op-row-wrap${opRowExpanded ? ' is-expanded' : ''}${hasRowToggle ? ' has-toggle' : ''}"><div class="landing-op-row">${items.map(pill).join('')}</div>${rowToggleHtml}</div>${subDock}`;
+    const isFiltered = Boolean(this.landingFilter && this.landingFilter !== 'all');
+    const activeItem = isFiltered ? all.find(i => i.value === this.landingFilter) : null;
+    const resetLabel = window.TransitUtils.t('filter.reset', null, 'Restablir');
+    const activeBarHtml = isFiltered && activeItem
+      ? `<div class="landing-active-filters" role="region" aria-label="${this.esc(window.TransitUtils.t('filter.activeAria', null, 'Filtre actiu'))}">` +
+          `<button type="button" class="landing-active-filter-chip" data-filter-chip-remove="1" aria-label="${this.esc(window.TransitUtils.t('filter.clearAria', { label: activeItem.label }, `Treure filtre ${activeItem.label}`))}">` +
+            `<span>${this.esc(activeItem.label)}</span>` +
+            '<span class="landing-active-filter-chip-x" aria-hidden="true">&times;</span>' +
+          '</button>' +
+          `<button type="button" class="landing-filter-reset-btn" data-filter-reset="1">${this.esc(resetLabel)}</button>` +
+        '</div>'
+      : '';
+    dock.innerHTML = `<div class="landing-op-row-wrap${opRowExpanded ? ' is-expanded' : ''}${hasRowToggle ? ' has-toggle' : ''}"><div class="landing-op-row">${items.map(pill).join('')}</div>${rowToggleHtml}</div>${subDock}${activeBarHtml}`;
     const overlayOpen = Boolean(hasRowToggle && opRowExpanded);
     dock.classList?.toggle?.('is-op-expanded', overlayOpen);
     document.querySelector?.('.landing-hero-card')?.classList?.toggle?.('is-op-expanded', overlayOpen);
@@ -918,7 +846,18 @@
     document.addEventListener('keydown', (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        this.openLinePicker();
+        const heroInput = document.getElementById('landing-hero-search-input');
+        const globalInput = document.getElementById('global-search-input');
+        const onLanding = !this.activeLineId || document.body?.classList?.contains('is-landing-view');
+        const target = (onLanding && heroInput && !heroInput.disabled)
+          ? heroInput
+          : ((globalInput && !globalInput.disabled) ? globalInput : heroInput);
+        if (target && typeof target.focus === 'function') {
+          target.focus();
+          if (typeof target.select === 'function') target.select();
+        } else {
+          this.openLinePicker();
+        }
       }
     });
   }

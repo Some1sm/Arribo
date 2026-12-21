@@ -282,35 +282,6 @@
 #network-map-bus-routes-toggle:hover {
   background: transparent;
 }
-.network-map-filter-wrap .network-map-filter-btn {
-  height: 30px;
-  min-height: 30px;
-  padding: 0 0.75rem;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface-elevated);
-  color: var(--text-primary);
-  font-size: 0.76rem;
-  font-weight: 600;
-  gap: 0.4rem;
-}
-.network-map-filter-wrap .network-map-filter-btn:hover {
-  background: var(--bg-surface-hover);
-  border-color: var(--border-strong);
-}
-.network-map-filter-wrap .network-map-filter-btn.active {
-  border-color: var(--brand-strong);
-  background: var(--brand-tint);
-  color: var(--text-primary);
-}
-.network-map-filter-menu .network-map-filter-reset {
-  height: 26px;
-  min-height: 26px;
-  padding: 0 0.55rem;
-  font-size: 0.72rem;
-  line-height: 1;
-  border-radius: var(--radius-full);
-}
 .network-map-help-wrap {
   position: relative;
   display: inline-flex;

@@ -405,8 +405,10 @@ function runTests() {
     assert.equal(h.app.landingFilter, 'op:tmb');
     assert.equal(h.app.applyCalls, 1);
     assert.equal(h.app.renderLandingLinesCalls, 1, 'filter-tab click refreshes #landing-lines-container to match the selected filter');
-    assert.ok(h.dock.innerHTML.includes('data-op-line-filter="1"'), 'sub-dock search input renders for >24 lines');
+    assert.ok(!h.dock.innerHTML.includes('data-op-line-filter'), 'sub-dock search input is retired');
     assert.ok(h.dock.innerHTML.includes('data-op-lines-toggle="1"'), 'sub-dock expand toggle renders for >24 lines');
+    assert.ok(h.dock.innerHTML.includes('data-filter-chip-remove="1"'), 'active filter renders removable chip');
+    assert.ok(h.dock.innerHTML.includes('data-filter-reset="1"'), 'active filter renders Reset button');
 
     // 3c. [data-op-lines-toggle] toggles landingOpLinesExpanded
     const linesToggleEv = h.dock.dispatch('click', {
@@ -417,34 +419,40 @@ function runTests() {
     assert.ok(h.dock.innerHTML.includes('landing-op-subdock is-expanded'));
     assert.ok(h.dock.innerHTML.includes('Mostra menys'));
 
-    // 3d. [data-op-line-filter] input updates query and refreshes sub-dock pills
-    h.dock.dispatch('input', {
-      target: makeDelegatedTarget('[data-op-line-filter]', { value: 'diagonal' })
-    });
-    assert.equal(h.app.landingOpLineQuery, 'diagonal');
-    assert.ok(h.subdockPills.innerHTML.includes('data-filter="tmb:L28"'), 'sub-dock pills filtered to matching line');
-    assert.ok(!h.subdockPills.innerHTML.includes('data-filter="tmb:L1"'), 'non-matching lines excluded');
-
-    // 3e. Selecting a line within the SAME operator preserves landingOpLineQuery and landingOpLinesExpanded
+    // 3d. Selecting a line within the SAME operator preserves landingOpLinesExpanded
     h.dock.dispatch('click', {
       target: makeDelegatedTarget('[data-filter]', { attrs: { 'data-filter': 'tmb:L28' } })
     });
     assert.equal(h.app.landingFilter, 'tmb:L28');
-    assert.equal(h.app.landingOpLineQuery, 'diagonal', 'same-operator line selection preserves query');
     assert.equal(h.app.landingOpLinesExpanded, true, 'same-operator line selection preserves expanded state');
 
-    // 3f. Switching to a DIFFERENT operator resets landingOpLineQuery and landingOpLinesExpanded
+    // 3e. Switching to a DIFFERENT operator resets landingOpLinesExpanded
     h.dock.dispatch('click', {
       target: makeDelegatedTarget('[data-filter]', { attrs: { 'data-filter': 'op:mataro' } })
     });
     assert.equal(h.app.landingFilter, 'op:mataro');
-    assert.equal(h.app.landingOpLineQuery, '', 'switching operators resets landingOpLineQuery');
     assert.equal(h.app.landingOpLinesExpanded, false, 'switching operators resets landingOpLinesExpanded');
 
-    ok('delegated dock handlers manage row/line toggles, auto-collapse, operator reset, and line search input');
+    // 3f. Clicking Reset or removable active-filter chip clears filter back to 'all'
+    h.dock.dispatch('click', {
+      target: makeDelegatedTarget('[data-filter-reset]')
+    });
+    assert.equal(h.app.landingFilter, 'all', 'Reset button restores landingFilter to all');
+    assert.ok(!h.dock.innerHTML.includes('data-filter-reset'), 'Reset button hidden when filter is all');
+
+    h.dock.dispatch('click', {
+      target: makeDelegatedTarget('[data-filter]', { attrs: { 'data-filter': 'op:mataro' } })
+    });
+    assert.equal(h.app.landingFilter, 'op:mataro');
+    h.dock.dispatch('click', {
+      target: makeDelegatedTarget('[data-filter-chip-remove]')
+    });
+    assert.equal(h.app.landingFilter, 'all', 'Active filter chip click restores landingFilter to all');
+
+    ok('delegated dock handlers manage row/line toggles, auto-collapse, operator reset, and active-filter chip/reset');
   }
 
-  // 4. renderLandingOpLinePillsHtml & updateLandingOpLinePills: 24-line cap, active pinning, search, empty state
+  // 4. renderLandingOpLinePillsHtml: 24-line cap, active pinning, and expanded toggle
   {
     const tmbLines = buildManyLines(30, 'tmb');
     const lineItems = tmbLines.map(l => ({ value: l.lineRef, label: l.code, line: l }));
@@ -452,7 +460,6 @@ function runTests() {
 
     // 4a. Collapsed 24-line cap + "+6 més" toggle
     h.app.landingOpLinesExpanded = false;
-    h.app.landingOpLineQuery = '';
     const collapsedHtml = h.app.renderLandingOpLinePillsHtml(lineItems);
     const collapsedPills = collapsedHtml.match(/data-filter="[^"]+"/g) || [];
     assert.equal(collapsedPills.length, 24, 'collapsed state renders exactly 24 line pills');
@@ -474,38 +481,7 @@ function runTests() {
     assert.equal(expandedPills.length, 30, 'expanded state renders all 30 line pills');
     assert.ok(expandedHtml.includes('Mostra menys'), 'expanded toggle label switches to Mostra menys');
 
-    // 4d. Search filters by label (code) and by line name (case-insensitive, trimmed) and hides toggle
-    h.app.landingOpLinesExpanded = false;
-    h.app.landingOpLineQuery = '  EXPRESS  ';
-    const byNameHtml = h.app.renderLandingOpLinePillsHtml(lineItems);
-    const byNamePills = byNameHtml.match(/data-filter="[^"]+"/g) || [];
-    assert.deepEqual(byNamePills, ['data-filter="tmb:L28"'], 'search matches line.name case-insensitively');
-    assert.ok(!byNameHtml.includes('data-op-lines-toggle'), 'search hides +N més toggle button');
-
-    h.app.landingOpLineQuery = 'l29';
-    const byCodeHtml = h.app.renderLandingOpLinePillsHtml(lineItems);
-    const byCodePills = byCodeHtml.match(/data-filter="[^"]+"/g) || [];
-    assert.deepEqual(byCodePills, ['data-filter="tmb:L29"'], 'search matches line code case-insensitively');
-
-    // 4e. Empty-match rendering
-    h.app.landingOpLineQuery = 'zzz-no-match';
-    const emptyHtml = h.app.renderLandingOpLinePillsHtml(lineItems);
-    assert.ok(emptyHtml.includes('class="landing-op-empty"'), 'empty match renders .landing-op-empty');
-    assert.ok(emptyHtml.includes('Cap línia trobada'), 'empty match renders fallback label');
-
-    // 4f. updateLandingOpLinePills writes to host and safely no-ops when missing host/items
-    h.app._landingOpLineItems = lineItems;
-    h.app.landingOpLineQuery = 'diagonal';
-    h.app.updateLandingOpLinePills();
-    assert.ok(h.subdockPills.innerHTML.includes('data-filter="tmb:L28"'));
-
-    const hMissing = createHarness({ omitSubdockPills: true });
-    hMissing.app._landingOpLineItems = lineItems;
-    hMissing.app.updateLandingOpLinePills(); // must not throw when host is absent
-    h.app._landingOpLineItems = null;
-    h.app.updateLandingOpLinePills(); // must not throw when _landingOpLineItems is null
-
-    ok('renderLandingOpLinePillsHtml and updateLandingOpLinePills handle 24-line cap, active pinning, search, and empty state');
+    ok('renderLandingOpLinePillsHtml handles 24-line cap, active pinning, and expand toggle');
   }
 
   console.log('🎉 ALL LANDING FILTER CONTROLS TESTS PASSED!');

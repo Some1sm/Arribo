@@ -73,48 +73,21 @@
     transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
   }
 
-  body.is-landing-view .landing-hero-bus,
-  body.is-landing-view .landing-hero-subtitle,
-  body.is-landing-view .landing-hero-badge {
-    display: none;
-  }
-
-  /* Preserve H1 for screen readers while matching compact mobile hero layout */
-  body.is-landing-view .landing-hero-title {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-  }
-
   body.is-landing-view .landing-hero-search-wrapper {
-    margin-bottom: 0.6rem;
+    flex: 1 1 180px;
+    margin-bottom: 0;
   }
 
   body.is-landing-view .landing-hero-search-input {
-    padding: 0.62rem 2.2rem 0.62rem 2.35rem;
-    font-size: 0.88rem;
+    padding: 0.56rem 2.2rem 0.56rem 2.3rem;
+    font-size: 0.86rem;
   }
 
-  body.is-landing-view .landing-hero-actions-row {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0.45rem;
-    margin-top: 0;
-    margin-bottom: 0.6rem;
-  }
-
-  body.is-landing-view .landing-hero-actions-row .btn-hero-action {
-    width: 100%;
-    justify-content: center;
-    padding: 0.5rem 0.55rem;
+  body.is-landing-view .btn-hero-action {
+    flex: 0 0 auto;
+    min-height: 36px;
+    padding: 0.42rem 0.72rem;
     font-size: 0.78rem;
-    white-space: nowrap;
   }
 
   body.is-landing-view .landing-filter-tabs {
@@ -225,17 +198,6 @@
 
   body.is-landing-view .network-map-fleet-pill.is-expanded .network-map-fleet-chevron {
     transform: rotate(180deg);
-  }
-
-  body.is-landing-view .landing-network-map-section .network-map-filter-btn {
-    height: 34px;
-    min-height: 34px;
-    padding: 0 0.75rem;
-    font-size: 0.78rem;
-    background: var(--bg-surface-glass);
-    border: 1px solid var(--border-strong);
-    box-shadow: var(--shadow-sm);
-    border-radius: var(--radius-full);
   }
 
   /* Fullscreen / Explore toggle aligned pixel-perfectly on the right edge of the HUD row */
@@ -431,8 +393,8 @@
 }
 
 @media (max-width: 340px) {
-  body.is-landing-view .landing-hero-actions-row .btn-hero-action {
-    padding: 0.45rem 0.35rem;
+  body.is-landing-view .btn-hero-action {
+    padding: 0.4rem 0.5rem;
     font-size: 0.72rem;
     gap: 0.25rem;
   }
@@ -446,11 +408,9 @@ body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-contro
 }
 @media (max-height: 500px) and (max-width: 959px) {
   body.is-landing-view .landing-hero-card { margin-top: 0.35rem; padding: 0.45rem 0.65rem; }
-  body.is-landing-view .landing-hero-search-wrapper { margin-bottom: 0.4rem; }
   body.is-landing-view .landing-hero-search-input { padding: 0.45rem 2.2rem; font-size: 0.84rem; }
-  body.is-landing-view .landing-hero-actions-row { display: flex; justify-content: center; gap: 0.45rem; margin-bottom: 0.4rem; }
-  body.is-landing-view .landing-hero-actions-row .btn-hero-action { width: auto; min-width: 0; padding: 0.35rem 0.85rem; }
-  body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-top.leaflet-left { top: 254px; }
+  body.is-landing-view .btn-hero-action { width: auto; min-width: 0; padding: 0.35rem 0.75rem; }
+  body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-top.leaflet-left { top: 252px; }
   body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-control-zoom { display: flex; margin-top: 0; }
   body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-control-zoom-in { border-bottom: none; border-right: 1px solid var(--map-ctrl-border); }
   body.is-landing-view .landing-map-window { height: 150px; }

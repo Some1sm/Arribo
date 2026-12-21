@@ -769,30 +769,10 @@ console.log('🧪 Testing desktop landing map stacking, focus containment, and r
     app.saveNetworkMapFilter = () => {};
     app.updateNetworkMapBadge = () => {};
     app.setupNetworkMapFullscreen();
-    app.renderNetworkMapFilter();
 
-    // 4a. Enter Explore Map -> open Filter modal -> first Escape closes Filter only; second Escape exits Explore Map
+    // 4a. Enter Explore Map -> open Settings -> first Escape closes Settings only; second Escape exits Explore Map
     await fullscreenBtn.dispatch('click');
     assert.equal(body.classList.contains('is-map-explore'), true, 'entered Explore Map');
-
-    filterBtn.focus();
-    await filterBtn.dispatch('click');
-    assert.equal(filterMenu.hidden, false, 'Filter opens inside Explore Map');
-    assert.equal(doc.activeElement, filterSearch, 'focus moves into Filter search');
-
-    doc.dispatch('keydown', { key: 'Escape' });
-    assert.equal(filterMenu.hidden, true, 'first Escape closes Filter modal');
-    assert.equal(body.classList.contains('network-map-filter-open'), false, 'first Escape removes body.network-map-filter-open');
-    assert.equal(body.classList.contains('is-map-explore'), true, 'first Escape keeps Explore Map active');
-    assert.equal(doc.activeElement, filterBtn, 'first Escape restores focus to #network-map-filter-btn, not #network-map-fullscreen');
-
-    doc.dispatch('keydown', { key: 'Escape' });
-    assert.equal(body.classList.contains('is-map-explore'), false, 'second Escape exits Explore Map');
-    assert.equal(doc.activeElement, fullscreenBtn, 'second Escape restores focus to #network-map-fullscreen');
-
-    // 4b. Enter Explore Map -> open Settings -> first Escape closes Settings only; second Escape exits Explore Map
-    await fullscreenBtn.dispatch('click');
-    assert.equal(body.classList.contains('is-map-explore'), true, 're-entered Explore Map');
 
     settingsBtn.focus();
     await settingsBtn.dispatch('click');
@@ -807,25 +787,15 @@ console.log('🧪 Testing desktop landing map stacking, focus containment, and r
     assert.equal(body.classList.contains('is-map-explore'), false, 'second Escape exits Explore Map after Settings closed');
     assert.equal(doc.activeElement, fullscreenBtn, 'second Escape restores focus to #network-map-fullscreen');
 
-    // 4c. showActiveLineView() while Filter modal is open (even inside Explore Map) closes Filter, clears scroll-lock & inert
+    // 4b. showActiveLineView() while inside Explore Map clears inert cleanly
     await fullscreenBtn.dispatch('click');
-    await filterBtn.dispatch('click');
-    assert.equal(body.classList.contains('network-map-filter-open'), true, 'precondition: Filter scroll-lock active');
-    assert.equal(sandbox.TransitUtils.ModalFocusManager.isOpen(), true, 'precondition: ModalFocusManager open');
-
     app.showActiveLineView();
-    assert.equal(filterModal.hidden, true, 'showActiveLineView hides #network-map-filter-modal');
-    assert.equal(filterMenu.hidden, true, 'showActiveLineView hides #network-map-filter-menu');
-    assert.equal(filterBackdrop.hidden, true, 'showActiveLineView hides #network-map-filter-backdrop');
-    assert.equal(body.classList.contains('network-map-filter-open'), false, 'showActiveLineView removes body.network-map-filter-open');
-    assert.equal(filterBtn.getAttribute('aria-expanded'), 'false', 'showActiveLineView resets filter aria-expanded');
-    assert.equal(sandbox.TransitUtils.ModalFocusManager.isOpen(), false, 'showActiveLineView releases ModalFocusManager');
     assert.equal(header.inert, false, 'showActiveLineView restores header inert');
     assert.equal(main.inert, false, 'showActiveLineView restores main inert');
-    assert.equal(footer.inert, false, 'showActiveLineView restores footer inert even when leaving Explore Map + Filter');
+    assert.equal(footer.inert, false, 'showActiveLineView restores footer inert');
     assert.equal(heroCard.inert, false, 'showActiveLineView restores heroCard inert');
     assert.equal(discoverySheet.inert, false, 'showActiveLineView restores discoverySheet inert');
-    ok('Explore Map Escape ordering (Filter & Settings) and showActiveLineView Filter cleanup verified');
+    ok('Explore Map Escape ordering (Settings) and showActiveLineView cleanup verified');
   }
 
   console.log('🎉 ALL DESKTOP & MOBILE LANDING MAP OVERLAY ASSERTIONS PASSED!');

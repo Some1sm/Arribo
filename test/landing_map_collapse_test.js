@@ -540,7 +540,7 @@ console.log('🧪 Testing landing map collapse scroll guard & reduced-motion scr
   assert.equal(h.body.classList.contains('is-map-collapsed'), true, 'blocked when modal is open');
   h.setModalOpen(false);
 
-  for (const blockedSel of ['.landing-search-results-dropdown', '.modal-backdrop.active', '.landing-op-row.is-expanded', '.network-map-filter-menu']) {
+  for (const blockedSel of ['.landing-search-results-dropdown', '.modal-backdrop.active', '.landing-op-row.is-expanded']) {
     const target = { closest: (sel) => sel.split(',').map(s => s.trim()).includes(blockedSel) ? {} : null };
     h.fireWindowEvent('wheel', { deltaY: -100, target });
     assert.equal(h.body.classList.contains('is-map-collapsed'), true, `blocked inside ${blockedSel}`);
