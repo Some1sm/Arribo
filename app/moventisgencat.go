@@ -541,13 +541,13 @@ func (g *gcData) forEachServiceDeparture(lineID int, sts []gcStopTime, ref time.
 	return true
 }
 
-// nextDeparture is the first published departure of the line at the stop at
+// nextDepartureFor is the first published stop time of the line at stopID at
 // or after now (searching the service days from yesterday to tomorrow, for
 // trips past midnight); zero time when none in that span. ok is false when
 // the timetable does not know the line at that stop, or has no trip of the
 // line at all for today's weekday (see effectiveDate).
-func (g *gcData) nextDeparture(lineID, stopID int, now time.Time) (time.Time, bool) {
-	sts, ok := g.stopTimes(lineID, stopID)
+func (g *gcData) nextDepartureFor(lineID, stopID int, now time.Time, excludeTerminus bool) (time.Time, bool) {
+	sts, ok := g.stopTimesFor(lineID, stopID, -1, excludeTerminus)
 	if !ok {
 		return time.Time{}, false
 	}
@@ -563,6 +563,18 @@ func (g *gcData) nextDeparture(lineID, stopID int, now time.Time) (time.Time, bo
 		return time.Time{}, false // no trip of the line for this weekday in the feed
 	}
 	return best, true
+}
+
+// nextDeparture is the first published departure of the line at the stop at
+// or after now (including final drop-off arrivals).
+func (g *gcData) nextDeparture(lineID, stopID int, now time.Time) (time.Time, bool) {
+	return g.nextDepartureFor(lineID, stopID, now, false)
+}
+
+// nextBoardableDeparture is the first published boardable departure of the line
+// at the stop at or after now, excluding final drop-off terminus arrivals.
+func (g *gcData) nextBoardableDeparture(lineID, stopID int, now time.Time) (time.Time, bool) {
+	return g.nextDepartureFor(lineID, stopID, now, true)
 }
 
 // upcomingDeparturesForDir returns all published boardable departures of
