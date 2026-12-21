@@ -62,8 +62,6 @@
     'line.singleDir': "Sentit Únic / Circular",
     'line.bothTitle': "Mostrar tots dos sentits al mapa",
     'line.both': "Ambdós sentits",
-    'line.stopsOfDir': "Veure parades de {name}",
-    'line.stopsBothTitle': "Veure parades de tots dos sentits dividides en blocs",
     'stop.firstTomorrow': "1r pas previst demà: {time}",
     'stop.resumesMorning': "Represa al matí",
     'stop.firstToday': "1r servei d'avui: {time}",
@@ -214,11 +212,6 @@
     'map.estPredMany': "⚡ {n} busos amb posició estimada per previsions (sense GPS)",
     'map.none': "🌙 Sense busos en servei ara mateix",
     'map.noPositions': "Sense posició dels busos ({op})",
-    'map.hdrMixed': "🟢 {live} GPS + ⚡ {est} est. (de {total})",
-    'map.hdrLive': "🟢 {n} en directe (100% flota amb GPS)",
-    'map.hdrEstOne': "⚡ {n} estimat (sense GPS)",
-    'map.hdrEstMany': "⚡ {n} estimats (sense GPS)",
-    'map.hdrNone': "🌙 {n} busos en servei ara",
     'dep.nextTitle': "Properes sortides",
     'rail.trainsNow': "Trens a la línia ara",
     'rail.trainsNow.bus': "Busos a la línia ara",
@@ -458,7 +451,6 @@
     'line.reorderResetDone': "Ordre de seccions restablert",
     'modal.hubToggleCollapse': "Mostrar menys connexions",
     'modal.hubToggleExpand': "Mostrar {count} connexions més",
-    'header.subtitleSingle': "Mataró Bus Urbà en directe",
     'landing.defaultZone': "Mataró Urbà"
   };
   if (global.ArriboI18n && typeof global.ArriboI18n._register === 'function') {

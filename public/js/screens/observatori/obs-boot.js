@@ -51,14 +51,6 @@
       });
       document.addEventListener('arribo:scope', (e) => this.onScopeChange(e));
 
-      // Refresh Button
-      document.getElementById('btn-observatori-refresh')?.addEventListener('click', (e) => {
-        e.preventDefault();
-        this._clearReportCaches();
-        this.loadActiveTab(true);
-        this.fetchDataHealth();
-      });
-
       // View tabs (Overview, Lines & Stops, GPS & Health, Termòmetre, Incidents, Monthly)
       document.querySelectorAll('#dades-view-tabs button').forEach(btn => {
         btn.addEventListener('click', (e) => {

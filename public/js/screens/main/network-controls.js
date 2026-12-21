@@ -159,8 +159,8 @@
         return;
       }
 
-      // 2. Direction selection action buttons delegation (from Stops Browser, Header Pills, Toolbar & Timeline)
-      const dirBtn = e.target.closest('.btn-select-dir-view, .btn-timeline-select-dir, .btn-stops-card-pill, .btn-stops-dir-tab');
+      // 2. Direction selection action buttons delegation (from Stops Browser, Header Pills & Timeline)
+      const dirBtn = e.target.closest('.btn-select-dir-view, .btn-timeline-select-dir, .btn-stops-card-pill');
       if (dirBtn) {
         e.preventDefault();
         const dirId = dirBtn.getAttribute('data-dir-id');
@@ -340,12 +340,6 @@
       }
     });
 
-    // Refresh Button
-    document.getElementById('btn-refresh')?.addEventListener('click', (e) => { 
-      e.preventDefault(); 
-      this.refreshAllData(false); 
-    });
-
     // Sound Alarm Button
     document.getElementById('btn-sound')?.addEventListener('click', (e) => { 
       e.preventDefault(); 
@@ -425,17 +419,8 @@
       });
     }
 
-    document.getElementById('btn-back-to-landing')?.addEventListener('click', (e) => {
-      e.preventDefault();
-      this.navigateToLanding();
-    });
-
     // Footer Quick Links
     document.getElementById('footer-link-home')?.addEventListener('click', (e) => { 
-      e.preventDefault(); 
-      this.navigateToLanding(); 
-    });
-    document.getElementById('footer-link-lines')?.addEventListener('click', (e) => { 
       e.preventDefault(); 
       this.navigateToLanding(); 
     });

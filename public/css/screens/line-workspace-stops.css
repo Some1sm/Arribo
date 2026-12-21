@@ -100,59 +100,6 @@
   font-weight: 700;
 }
 
-/* Direction Switcher Toolbar inside Stops Card */
-.stops-card-dir-toolbar {
-  display: flex;
-  align-items: stretch;
-  gap: 0.35rem;
-  padding: 0.3rem;
-  background: var(--bg-input);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  margin-bottom: 0.75rem;
-  flex-wrap: wrap;
-  width: 100%;
-  max-width: 100%;
-  box-sizing: border-box;
-}
-
-.btn-stops-dir-tab {
-  flex: 1 1 0;
-  min-width: 85px;
-  min-height: 36px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.4rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-  padding: 0.35rem 0.5rem;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: all var(--transition-fast);
-  text-align: center;
-  user-select: none;
-  box-sizing: border-box;
-  line-height: 1.2;
-}
-
-.btn-stops-dir-tab:hover {
-  background: var(--bg-surface-elevated);
-  color: var(--text-primary);
-  border-color: var(--border-subtle);
-}
-
-.btn-stops-dir-tab.active {
-  background: var(--action);
-  color: var(--on-action);
-  border-color: var(--c10-primary);
-  box-shadow: 0 2px 8px var(--c10-primary-glow);
-  font-weight: 700;
-}
-
 .stops-search-wrapper {
   position: relative;
   width: 100%;

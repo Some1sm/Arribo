@@ -321,8 +321,6 @@ function createVmHarness(opts = {}) {
   viewLanding.classList.add('active');
   registerEl('view-active-line');
   registerEl('header-line-badge');
-  registerEl('header-mode-badge');
-  registerEl('header-subtitle');
   registerEl('btn-theme-toggle', 'button');
   registerEl('map-container');
   registerEl('network-map-container');

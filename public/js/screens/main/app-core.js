@@ -534,8 +534,6 @@ constructor() {
 
     // Reset Header to Arribo! Brand State
     const badge = document.getElementById('header-line-badge');
-    const modeBadge = document.getElementById('header-mode-badge');
-    const subtitle = document.getElementById('header-subtitle');
 
     if (badge) {
       badge.innerHTML = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -548,11 +546,6 @@ constructor() {
       </svg>`;
       badge.removeAttribute('style');
     }
-    if (modeBadge) {
-      modeBadge.textContent = window.TransitUtils?.t ? window.TransitUtils.t('dep.realtime') : 'Temps Real';
-      modeBadge.className = 'header-mode-badge universal';
-    }
-    if (subtitle) subtitle.textContent = window.TransitUtils?.t ? window.TransitUtils.t('header.subtitleSingle') : 'Mataró Bus Urbà en directe';
 
     this.updateDocumentTitle?.();
     this._landingFavRefreshElapsed = 0;
@@ -785,8 +778,8 @@ constructor() {
     this.selectedVehicleId = null;
     this.mapController?.clearVehicleTrail();
 
-    // 1. Immediately toggle active and loading classes on all direction buttons & tabs (0ms response)
-    const dirButtons = document.querySelectorAll('.btn-direction, .btn-stops-dir-tab');
+    // 1. Immediately toggle active and loading classes on all direction buttons (0ms response)
+    const dirButtons = document.querySelectorAll('.btn-direction');
     dirButtons.forEach(btn => {
       const bDir = btn.getAttribute('data-dir-id') || btn.getAttribute('data-direction');
       const isMatch = String(bDir) === String(dirId);
@@ -851,11 +844,6 @@ constructor() {
         cached.geometryEstimated === undefined ? null : { estimated: Boolean(cached.geometryEstimated), source: String(cached.geometrySource || '') }
       );
       this.renderMapDirectionLegend(cached, isBoth, lineColor, secondaryColor);
-    } else if (this.activeLineData) {
-      const etaMins = document.getElementById('target-countdown');
-      if (etaMins) {
-        etaMins.innerHTML = '<span class="loading-spinner-inline loading-spinner-inline--lg loading-spinner-inline--gap-sm"></span>';
-      }
     }
 
     // 3. Fetch fresh data
@@ -863,7 +851,7 @@ constructor() {
     const expectedSeq = this.activeRequestSeq;
     refreshPromise.finally(() => {
       if (this.activeRequestSeq === expectedSeq) {
-        document.querySelectorAll('.btn-direction.loading, .btn-stops-dir-tab.loading').forEach(b => b.classList.remove('loading'));
+        document.querySelectorAll('.btn-direction.loading').forEach(b => b.classList.remove('loading'));
       }
     });
   },

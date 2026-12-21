@@ -211,7 +211,6 @@ function createBootEnv({ fetchImpl = async () => ({ ok: true, json: async () => 
     return el;
   };
 
-  const refreshBtn = register('btn-observatori-refresh', { tag: 'button' });
   const lineFilterDock = register('journalism-line-filter');
   const searchInput = register('journalism-search-input', { tag: 'input' });
   const journalismContainer = register('journalism-content-container');
@@ -367,7 +366,6 @@ function createBootEnv({ fetchImpl = async () => ({ ok: true, json: async () => 
     calls,
     scrollCalls,
     dispatchedDocEvents,
-    refreshBtn,
     lineFilterDock,
     searchInput,
     journalismContainer,
@@ -515,21 +513,13 @@ async function runTests() {
     ok('Moventis interval guards, refresh branches, and pagehide cleanup work');
   }
 
-  // ── 3. Toolbar controls: refresh, view tabs, timeframe, line pills, search
+  // ── 3. Toolbar controls: view tabs, timeframe, line pills, search
   {
     const env = createBootEnv();
     const {
-      app, calls, timers, refreshBtn, lineFilterDock, searchInput,
+      app, calls, timers, lineFilterDock, searchInput,
       viewTabOverview, viewTabIncidents, viewTabFallback, tf168
     } = env;
-
-    // Refresh button
-    const refEv = clickEvent(refreshBtn);
-    refreshBtn.dispatchEvent(refEv);
-    assert.equal(refEv.prevented, true);
-    assert.ok(calls.some(c => c.name === '_clearReportCaches'), 'refresh clears caches');
-    assert.ok(calls.some(c => c.name === 'loadActiveTab' && c.args[0] === true), 'refresh reloads active tab with force=true');
-    assert.ok(calls.some(c => c.name === 'fetchDataHealth'), 'refresh fetches data health');
 
     // View tabs (data-view, data-tab, fallback 'overview')
     calls.length = 0;

@@ -851,11 +851,6 @@
       }
     });
 
-    document.getElementById('open-line-picker-btn')?.addEventListener('click', (e) => {
-      e.preventDefault();
-      this.openLinePicker();
-    });
-
     document.getElementById('line-selector-current-info')?.addEventListener('click', (e) => {
       if (e.target.closest('a')) {
         return; // Allow clicking links inside (e.g. PDF link) without opening picker

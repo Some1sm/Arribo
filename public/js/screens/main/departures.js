@@ -11,24 +11,12 @@
       etaClockEl: document.getElementById('eta-clock-display'),
       etaPillEl: document.getElementById('eta-status-pill'),
       etaStatusText: document.getElementById('eta-status-text'),
-      lineTagEl: document.getElementById('target-line-tag'),
-      destEl: document.getElementById('next-bus-dest'),
       opEl: document.getElementById('target-operator-name')
     };
   }
 
-  function applyTargetLineTag(lineTagEl, lData) {
-    if (!lineTagEl || !lData) return;
-    lineTagEl.textContent = lData.code || lData.id || 'C-10';
-    lineTagEl.classList.add('target-line-pill');
-    if (lData.color) {
-      lineTagEl.style.background = lData.color;
-      lineTagEl.style.color = window.TransitUtils?.contrastInk?.(lData.color, lData.textColor) || '#111315';
-    }
-  }
-
   Object.assign(TransitApp.prototype, {
-  renderTargetCardLoading(lData, stopName, stopCode = '...', destName = null) {
+  renderTargetCardLoading(lData, stopName, stopCode = '...') {
     if (stopName === undefined) stopName = window.TransitUtils.t('stop.selected');
     const {
       titleEl,
@@ -38,8 +26,6 @@
       etaClockEl,
       etaPillEl,
       etaStatusText,
-      lineTagEl,
-      destEl,
       opEl
     } = getTargetCardElements();
     const depContainer = document.getElementById('departures-list-container');
@@ -48,8 +34,6 @@
     if (titleEl) titleEl.textContent = stopName;
     if (codeEl) codeEl.textContent = stopCode;
     if (dirSubEl) dirSubEl.textContent = lData?.directions?.[0]?.name || window.TransitUtils.t('stop.loadSchedules');
-    applyTargetLineTag(lineTagEl, lData);
-    if (destEl) destEl.textContent = destName || lData?.directions?.[0]?.name || window.TransitUtils.t('stop.loadSync');
     if (opEl && lData) opEl.textContent = lData.agency || window.TransitUtils.t('stop.operatorFallback');
 
     if (etaBigEl) {
@@ -116,8 +100,6 @@
       etaClockEl,
       etaPillEl,
       etaStatusText,
-      lineTagEl,
-      destEl,
       opEl
     } = getTargetCardElements();
     const mapsLinkEl = document.getElementById('target-maps-link');
@@ -138,9 +120,6 @@
       }
     }
 
-    applyTargetLineTag(lineTagEl, lData);
-
-    if (destEl) destEl.textContent = next?.destination || data.directionName || lData?.directions?.[0]?.name || '—';
     if (opEl && lData) opEl.textContent = lData.agency || window.TransitUtils.t('stop.operatorFallback');
 
     // Synchronize target-stop-select dropdown to match the target stop code/id

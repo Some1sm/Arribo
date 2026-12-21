@@ -1529,7 +1529,6 @@ async function testFleetPollingAndActiveBusesCount() {
   assert.equal(refreshCalls.length, 2);
 
   // updateActiveBusesCount branches
-  const headerEl = h.ensureEl('header-active-buses-text');
   const mapEl = h.ensureEl('map-bus-counter-tag');
 
   // Mixed live + estimated/ghost
@@ -1540,12 +1539,10 @@ async function testFleetPollingAndActiveBusesCount() {
       { vehicleId: '2676', isEstimated: true }
     ]
   });
-  assert.equal(headerEl.innerHTML, 'map.hdrMixed(est=<strong>2</strong>,live=<strong>1</strong>,total=3)');
   assert.equal(mapEl.innerHTML, 'map.mixedMany(est=2,live=1,total=3)');
 
   // Live only (1 vs many)
   app.updateActiveBusesCount(1, { activeBuses: [{ vehicleId: '2675' }] });
-  assert.equal(headerEl.innerHTML, 'map.hdrLive(n=<strong>1</strong>)');
   assert.equal(mapEl.innerHTML, 'map.liveOne(n=1)');
 
   // Estimated only: Moventis prediction-based vs timetable
@@ -1560,12 +1557,10 @@ async function testFleetPollingAndActiveBusesCount() {
 
   // Zero buses on operator with positions: 'none' (AMB)
   app.updateActiveBusesCount(0, { agencyId: 'amb', activeBuses: [] });
-  assert.equal(headerEl.textContent, 'map.noPositions(op=AMB)');
   assert.equal(mapEl.textContent, 'map.noPositions(op=AMB)');
 
   // Zero buses on normal operator
   app.updateActiveBusesCount(0, { agencyId: 'mataro', activeBuses: [] });
-  assert.equal(headerEl.innerHTML, 'map.hdrNone(n=<strong>0</strong>)');
   assert.equal(mapEl.innerHTML, 'map.none');
 }
 

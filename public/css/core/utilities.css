@@ -134,10 +134,6 @@ body .u-hidden {
   border-width: 3px;
 }
 
-.loading-spinner-inline--gap-sm {
-  margin-right: 6px;
-}
-
 .canonical-bus-icon {
   display: inline-block;
   vertical-align: -1.5px;

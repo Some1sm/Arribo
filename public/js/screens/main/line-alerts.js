@@ -282,7 +282,6 @@
     const etaClockEl = document.getElementById('eta-clock-display');
     const etaPillEl = document.getElementById('eta-status-pill');
     const etaStatusText = document.getElementById('eta-status-text');
-    const destEl = document.getElementById('next-bus-dest');
     const badge = document.getElementById('dep-count-badge');
     const container = document.getElementById('departures-list-container');
 
@@ -341,10 +340,6 @@
           : (next.delayDiscarded ? t('trainPopup.delayDiscarded')
             : (live ? t('rail.forecast')
               : (est ? (next.delayBadgeText ? `${t('dep.estUpstreamTag')} (${next.delayBadgeText})` : t('dep.estUpstreamTag')) : t('rail.scheduled'))));
-      }
-      if (destEl) {
-        const d = (lData?.directions || []).find(x => String(x.dirId) === String(this.activeDirection));
-        destEl.textContent = next?.destination || (d ? d.name.replace(/^Cap a /, '') : t('line.both'));
       }
       if (!container) return;
       if (Array.isArray(deps) && deps.length) {

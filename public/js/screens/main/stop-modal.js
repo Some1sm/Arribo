@@ -150,18 +150,9 @@
       };
     }
 
-    const favBtn = document.getElementById('modal-toggle-fav-btn');
     const footerFavBtn = document.getElementById('modal-footer-fav-btn');
     const updateFavBtnState = () => {
       const isFav = this.isFavoriteStop(stopId);
-      if (favBtn) {
-        favBtn.classList.toggle('is-favorite', isFav);
-        const starIcon = favBtn.querySelector('#modal-star-icon') || favBtn.querySelector('.star-icon');
-        const starLabel = favBtn.querySelector('#modal-star-label') || favBtn.querySelector('.star-label');
-        if (starIcon) starIcon.textContent = isFav ? '⭐' : '☆';
-        if (starLabel) starLabel.textContent = window.TransitUtils.t('fav.label');
-        favBtn.setAttribute('title', window.TransitUtils.t(isFav ? 'modal.favRemoveTitle' : 'modal.favAddTitle'));
-      }
       if (footerFavBtn) {
         footerFavBtn.classList.toggle('is-favorite', isFav);
         const footerIcon = footerFavBtn.querySelector('#modal-footer-fav-icon') || footerFavBtn.querySelector('.fav-action-icon');
@@ -180,9 +171,6 @@
       updateFavBtnState();
     };
 
-    if (favBtn) {
-      favBtn.onclick = handleFavToggle;
-    }
     if (footerFavBtn) {
       footerFavBtn.onclick = handleFavToggle;
     }

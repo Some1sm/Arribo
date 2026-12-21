@@ -182,9 +182,6 @@
   },
 
   updateActiveBusesCount(count, lData = null) {
-    // The header counts are bold: the numbers are integers, so they go in as markup.
-    const strong = (n) => `<strong>${n}</strong>`;
-    const headerEl = document.getElementById('header-active-buses-text');
     const mapEl = document.getElementById('map-bus-counter-tag');
 
     // Count physical live GPS vs estimated/theoretical buses directly from the active bus list
@@ -205,17 +202,14 @@
 
     if (total > 0) {
       if (live > 0 && est > 0) {
-        if (headerEl) headerEl.innerHTML = window.TransitUtils.t('map.hdrMixed', { live: strong(live), est: strong(est), total });
         if (mapEl) mapEl.innerHTML = this.esc(window.TransitUtils.t(est === 1 ? 'map.mixedOne' : 'map.mixedMany', { live, est, total }));
         return;
       } else if (live > 0 && est === 0) {
-        if (headerEl) headerEl.innerHTML = window.TransitUtils.t('map.hdrLive', { n: strong(live) });
         if (mapEl) mapEl.innerHTML = this.esc(window.TransitUtils.t(live === 1 ? 'map.liveOne' : 'map.liveMany', { n: live }));
         return;
       } else if (live === 0 && est > 0) {
         const fromPreds = lData?.agencyId === 'moventis' ||
           (Array.isArray(lData?.activeBuses) && lData.activeBuses.some(b => b?.positionSource === 'stop_predictions' || b?.positionSource === 'gps_extrapolated'));
-        if (headerEl) headerEl.innerHTML = window.TransitUtils.t(est === 1 ? 'map.hdrEstOne' : 'map.hdrEstMany', { n: strong(est) });
         if (mapEl) mapEl.innerHTML = this.esc(window.TransitUtils.t(fromPreds ? (est === 1 ? 'map.estPredOne' : 'map.estPredMany') : (est === 1 ? 'map.estOne' : 'map.estMany'), { n: est }));
         return;
       }
@@ -226,12 +220,8 @@
     const op = lData?.agencyId ? this.catalogOperators().find(o => o.id === String(lData.agencyId)) : null;
     if (op && op.positions === 'none') {
       const name = op.shortName || op.name;
-      if (headerEl) headerEl.textContent = window.TransitUtils.t('map.noPositions', { op: name });
       if (mapEl) mapEl.textContent = window.TransitUtils.t('map.noPositions', { op: name });
       return;
-    }
-    if (headerEl) {
-      headerEl.innerHTML = window.TransitUtils.t('map.hdrNone', { n: strong(0) });
     }
     if (mapEl) {
       mapEl.innerHTML = this.esc(window.TransitUtils.t('map.none'));

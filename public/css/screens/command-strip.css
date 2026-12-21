@@ -398,14 +398,6 @@
   line-height: 1.4;
 }
 
-.header-mode-badge.universal {
-  background: rgba(16, 185, 129, 0.15);
-  color: #10b981;
-  border: 1px solid rgba(16, 185, 129, 0.3);
-}
-
-
-
 /* Estimated-route badge: shown when the drawn polyline is calculated
    (OSRM / interpolation) rather than official operator shape data. */
 .route-source-badge {

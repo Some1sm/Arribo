@@ -10,7 +10,7 @@
  *  3. Default Monthly requests (month=null/empty) alias to res.month so return visits hit cache.
  *  4. Timeframe (24 -> 168 -> 24) and Monthly (2026-11 -> 2026-10 -> 2026-11) switches fetch
  *     uncached keys, cache both keys, and serve earlier keys from cache with re-render.
- *  5. Clicking #btn-observatori-refresh or calling loadActiveTab(true) clears all report caches
+ *  5. Calling _clearReportCaches() or loadActiveTab(true) clears all report caches
  *     and fetches fresh data.
  *  6. HTTP errors (503), network rejections, aborted requests, and success !== true responses
  *     are never cached and retry on next visit.
@@ -100,7 +100,6 @@ function createObservatoriEnv({ search = '', fetchImpl, startNow = 1_700_000_000
   register('journalism-line-filter');
   register('data-health-grid');
   register('data-health-timestamp');
-  register('btn-observatori-refresh');
   register('dades-tab-status');
 
   const body = makeEl('body');
@@ -494,15 +493,16 @@ function attachRenderSpies(app) {
     assert.equal(app._monthlyCache.size, 1);
     assert.equal(app._incidentCache.size, 1);
 
-    // Click #btn-observatori-refresh while on Monthly
-    env.elements.get('btn-observatori-refresh').dispatchEvent({ type: 'click', preventDefault() {} });
+    // Call _clearReportCaches() and force-reload while on Monthly
+    app._clearReportCaches();
+    app.loadActiveTab(true);
     await flushMicrotasks();
 
-    assert.equal(app._journalismCache.size, 0, 'refresh button clears journalism cache');
-    assert.equal(app._termometreCache.size, 0, 'refresh button clears termometre cache');
-    assert.equal(app._incidentCache.size, 0, 'refresh button clears incident cache');
-    assert.equal(app._monthlyCache.size, 1, 'refresh button repopulates active Monthly cache with fresh fetch');
-    assert.equal(calls.filter(c => c.url.startsWith('/api/analytics/report/monthly')).length, 2, 'refresh button issues fresh Monthly request');
+    assert.equal(app._journalismCache.size, 0, '_clearReportCaches clears journalism cache');
+    assert.equal(app._termometreCache.size, 0, '_clearReportCaches clears termometre cache');
+    assert.equal(app._incidentCache.size, 0, '_clearReportCaches clears incident cache');
+    assert.equal(app._monthlyCache.size, 1, 'loadActiveTab(true) repopulates active Monthly cache with fresh fetch');
+    assert.equal(calls.filter(c => c.url.startsWith('/api/analytics/report/monthly')).length, 2, 'loadActiveTab(true) issues fresh Monthly request');
 
     // Repopulate Overview cache, then call loadActiveTab(true) directly
     app.setView('overview');
@@ -516,7 +516,7 @@ function attachRenderSpies(app) {
     assert.equal(app._journalismCache.size, 1, 'loadActiveTab(true) repopulates active Overview cache');
     assert.equal(calls.filter(c => c.url.startsWith('/api/analytics/journalism')).length, 3, 'loadActiveTab(true) issues fresh journalism fetch');
 
-    ok('manual refresh button and loadActiveTab(true) clear all report caches and issue fresh requests');
+    ok('_clearReportCaches() and loadActiveTab(true) clear all report caches and issue fresh requests');
   }
 
   // ── 5. Failed HTTP (503), network errors, and success: false are never cached ──

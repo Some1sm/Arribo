@@ -394,11 +394,10 @@ async function runDirectionHelperTests() {
     ok('getDirectionsForLine and localizeDirName cover metadata fallback and Cap a localization');
   }
 
-  // 3. renderDirectionButtons (single-direction fallback vs multi-direction + toolbar + pills)
+  // 3. renderDirectionButtons (single-direction fallback vs multi-direction + pills)
   {
     const h = createMainScreenHarness();
     const container = h.getOrCreate('direction-toggle-group');
-    const toolbar = h.getOrCreate('stops-card-dir-toolbar');
     const pills = h.getOrCreate('stops-card-dir-pills');
     pills.innerHTML = '<span>stale-pill</span>';
 
@@ -408,12 +407,10 @@ async function runDirectionHelperTests() {
       availableLines: []
     });
 
-    // 3a. Empty directions -> single-direction button, hidden toolbar, cleared pills
+    // 3a. Empty directions -> single-direction button, cleared pills
     app.renderDirectionButtons([], '1');
     assert.ok(container.innerHTML.includes('data-dir-id="1"'), 'single-direction fallback sets data-dir-id="1"');
     assert.ok(container.innerHTML.includes('line.singleDir'), 'single-direction fallback renders localized label');
-    assert.equal(toolbar.style.display, 'none', 'hides toolbar for single-direction line');
-    assert.equal(toolbar.innerHTML, '', 'clears toolbar HTML for single-direction line');
     assert.equal(pills.innerHTML, '', 'clears stops-card-dir-pills');
 
     // 3b. Multi-direction via getDirectionsForLine fallback, with XSS escaping and 'both' active
@@ -432,15 +429,10 @@ async function runDirectionHelperTests() {
     assert.ok(container.innerHTML.includes('rail.toward[name=Centre &lt;A&gt;]'), 'escapes localized direction label');
     assert.ok(container.innerHTML.includes('Estació &quot;Nord&quot;'), 'escapes quotes in direction label');
     assert.ok(container.innerHTML.includes('class="btn-direction active" data-dir-id="both"'), 'marks both button active when currentDir is both');
-    assert.equal(toolbar.style.display, 'flex', 'shows toolbar for multi-direction line');
-    assert.ok(toolbar.innerHTML.includes('➔ '), 'uses forward arrow icon for first direction tab');
-    assert.ok(toolbar.innerHTML.includes('⬅ '), 'uses reverse arrow icon for subsequent direction tab');
-    assert.ok(toolbar.innerHTML.includes('⇄ line.both'), 'includes both-directions tab in toolbar');
 
     // 3c. Active state on specific direction
     app.renderDirectionButtons(app.availableLines[0].directions, '0');
     assert.ok(container.innerHTML.includes('class="btn-direction active" data-dir-id="0"'), 'marks matching dirId button active');
-    assert.ok(toolbar.innerHTML.includes('class="btn-stops-dir-tab active" data-dir-id="0"'), 'marks matching dirId toolbar tab active');
     ok('renderDirectionButtons renders single-direction fallback and multi-direction DOM output');
   }
 }
@@ -586,7 +578,7 @@ async function runTrafficOverlayTests() {
 }
 
 function runTargetCardTests() {
-  // 1. renderTargetCardLoading (exercises getTargetCardElements & applyTargetLineTag)
+  // 1. renderTargetCardLoading (exercises getTargetCardElements)
   {
     const h = createMainScreenHarness();
     const titleEl = h.getOrCreate('target-stop-title');
@@ -596,24 +588,17 @@ function runTargetCardTests() {
     const etaClockEl = h.getOrCreate('eta-clock-display');
     const etaPillEl = h.getOrCreate('eta-status-pill');
     const etaStatusText = h.getOrCreate('eta-status-text');
-    const lineTagEl = h.getOrCreate('target-line-tag');
-    const destEl = h.getOrCreate('next-bus-dest');
     const opEl = h.getOrCreate('target-operator-name');
     const depContainer = h.getOrCreate('departures-list-container');
     const depBadge = h.getOrCreate('dep-count-badge');
 
     const app = h.createApp();
 
-    // 1a. Default stopName/stopCode, explicit color with contrastInk styling, fallback agency & direction
+    // 1a. Default stopName/stopCode, fallback agency & direction
     app.renderTargetCardLoading({ id: 'L9', color: '#004488' });
     assert.equal(titleEl.textContent, 'stop.selected', 'uses default localized stopName when undefined');
     assert.equal(codeEl.textContent, '...', 'uses default "..." stopCode');
     assert.equal(dirSubEl.textContent, 'stop.loadSchedules', 'falls back to stop.loadSchedules when directions missing');
-    assert.equal(lineTagEl.textContent, 'L9', 'uses lData.id when code is absent');
-    assert.equal(lineTagEl.classList.contains('target-line-pill'), true, 'adds target-line-pill class');
-    assert.equal(lineTagEl.style.background, '#004488', 'applies line color background');
-    assert.equal(lineTagEl.style.color, '#ffffff', 'applies high-contrast ink for dark background');
-    assert.equal(destEl.textContent, 'stop.loadSync', 'falls back to stop.loadSync when destName and directions missing');
     assert.equal(opEl.textContent, 'stop.operatorFallback', 'falls back to stop.operatorFallback when agency missing');
     assert.equal(etaBigEl.classList.contains('is-empty-state'), false, 'removes is-empty-state during loading');
     assert.ok(etaBigEl.innerHTML.includes('eta-loading-box') && etaBigEl.innerHTML.includes('stop.loadSync'), 'renders ETA loading box');
@@ -623,25 +608,18 @@ function runTargetCardTests() {
     assert.ok(depContainer.innerHTML.includes('departures-loading-placeholder') && depContainer.innerHTML.includes('stop.loadDepartures'), 'renders departures loading placeholder');
     assert.equal(depBadge.textContent, '...', 'sets dep-count-badge to "..."');
 
-    // 1b. Explicit stopName/stopCode/destName, light line color contrast, code & agency fields
+    // 1b. Explicit stopName/stopCode, agency & direction fields
     app.renderTargetCardLoading(
       { code: 'C-1', color: '#ffee00', agency: 'Mataró Bus', directions: [{ name: 'Dir A' }] },
       'Plaça Central',
-      '402',
-      'Hospital'
+      '402'
     );
     assert.equal(titleEl.textContent, 'Plaça Central');
     assert.equal(codeEl.textContent, '402');
     assert.equal(dirSubEl.textContent, 'Dir A');
-    assert.equal(destEl.textContent, 'Hospital');
     assert.equal(opEl.textContent, 'Mataró Bus');
-    assert.equal(lineTagEl.textContent, 'C-1');
-    assert.equal(lineTagEl.style.color, '#111315', 'applies dark contrast ink for bright yellow background');
 
-    // 1c. Fallback 'C-10' when neither code nor id is present on lData
-    app.renderTargetCardLoading({}, 'Stop X');
-    assert.equal(lineTagEl.textContent, 'C-10', 'falls back to C-10 tag text when code and id are missing');
-    ok('renderTargetCardLoading covers default labels, line-tag contrast styling, and loading placeholders');
+    ok('renderTargetCardLoading covers default labels and loading placeholders');
   }
 
   // 2. renderTargetCard (populated state, calendar escaping, select sync, links, favs, _railPending, renderRailPanel)
@@ -654,8 +632,6 @@ function runTargetCardTests() {
     const etaClockEl = h.getOrCreate('eta-clock-display');
     h.getOrCreate('eta-status-pill');
     h.getOrCreate('eta-status-text');
-    const lineTagEl = h.getOrCreate('target-line-tag');
-    const destEl = h.getOrCreate('next-bus-dest');
     const opEl = h.getOrCreate('target-operator-name');
     const mapsLinkEl = h.getOrCreate('target-maps-link');
     const planAction = h.getOrCreate('btn-target-plan-from');
@@ -705,8 +681,6 @@ function runTargetCardTests() {
     assert.equal(codeEl.textContent, 'C01');
     assert.ok(dirSubEl.innerHTML.includes('Cap a &lt;Centre&gt;'), 'escapes directionName when calendarTag is present');
     assert.ok(dirSubEl.innerHTML.includes('calendar-tag-badge') && dirSubEl.innerHTML.includes('FEINER &lt;2026&gt;'), 'renders escaped calendarTag badge');
-    assert.equal(lineTagEl.textContent, 'L1');
-    assert.equal(destEl.textContent, 'Parc Central');
     assert.equal(opEl.textContent, 'Mataró Bus');
     assert.equal(targetSelect.value, 'S_ID_1', 'synchronizes target-stop-select by stop.id');
     assert.equal(mapsLinkEl.href, 'https://www.google.com/maps/search/?api=1&query=41.54,2.44', 'builds coordinate-based Google Maps URL');

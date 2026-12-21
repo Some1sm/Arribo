@@ -565,7 +565,6 @@
 
   renderDirectionButtons(directions, currentDir) {
     const container = document.getElementById('direction-toggle-group');
-    const toolbarContainer = document.getElementById('stops-card-dir-toolbar');
     const cardPillsContainer = document.getElementById('stops-card-dir-pills');
 
     const resolvedDirs = (directions && directions.length > 0) 
@@ -602,35 +601,6 @@
         `;
 
         container.innerHTML = html;
-      }
-    }
-
-    if (toolbarContainer) {
-      if (!resolvedDirs || resolvedDirs.length === 0) {
-        toolbarContainer.style.display = 'none';
-        toolbarContainer.innerHTML = '';
-      } else {
-        let tabsHtml = resolvedDirs.map((d, i) => {
-          const dirId = String(d.dirId || d.id);
-          const isActive = dirId === String(currentDir);
-          const icon = i === 0 ? '➔' : '⬅';
-          const label = this.localizeDirName(d.name);
-          return `
-            <button type="button" class="btn-stops-dir-tab ${isActive ? 'active' : ''}" data-dir-id="${dirId}" title="${this.esc(window.TransitUtils.t('line.stopsOfDir', { name: label }))}">
-              <span>${icon} ${this.esc(label)}</span>
-            </button>
-          `;
-        }).join('');
-
-        const isBothActive = String(currentDir) === 'both';
-        tabsHtml += `
-          <button type="button" class="btn-stops-dir-tab ${isBothActive ? 'active' : ''}" data-dir-id="both" title="${this.esc(window.TransitUtils.t('line.stopsBothTitle'))}">
-            <span>⇄ ${this.esc(window.TransitUtils.t('line.both'))}</span>
-          </button>
-        `;
-
-        toolbarContainer.style.display = 'flex';
-        toolbarContainer.innerHTML = tabsHtml;
       }
     }
 

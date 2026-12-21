@@ -228,15 +228,10 @@
       this.updateLandingOpLinePills();
     });
 
-    // Action buttons: Nearby Stops GPS & Mataró Zones
+    // Action buttons: Nearby Stops GPS
     document.getElementById('btn-hero-geo')?.addEventListener('click', (e) => {
       e.preventDefault();
       this.handleNearbyStopsRequest();
-    });
-
-    document.getElementById('btn-hero-zones')?.addEventListener('click', (e) => {
-      e.preventDefault();
-      this.openZonePicker();
     });
 
     document.getElementById('btn-nearby-change-zone')?.addEventListener('click', (e) => {
