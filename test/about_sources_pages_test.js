@@ -712,20 +712,7 @@ async function testSourcesEmptyStateAndFallbacks() {
 }
 
 async function testSourcesCanonicalCatalogRealtimeTokenParity() {
-  const fs = require('node:fs');
-  const path = require('node:path');
-
-  // Verify every canonical token consumed by landing-catalog.js is handled by sources.js.
-  const landingSrc = fs.readFileSync(
-    path.join(__dirname, '..', 'public', 'js', 'screens', 'main', 'landing-catalog.js'),
-    'utf8'
-  );
-  const liveLoopMatch = landingSrc.match(/for\s*\(\s*const\s+kind\s+of\s*\[([^\]]+)\]\s*\)/);
-  assert.ok(liveLoopMatch, 'landing-catalog.js must enumerate live catalogRealtime tokens');
-  const liveTokens = [...liveLoopMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
-  assert.deepEqual(liveTokens, ['gps', 'positions', 'estimated', 'predicted']);
-  assert.ok(landingSrc.includes("of('timetable')"), 'landing-catalog.js must handle timetable token');
-
+  // Verify every canonical catalogRealtime token emitted by Go is handled by sources.js.
   const canonicalCatalog = {
     operators: [
       { id: 'mataro', name: 'Mataró Bus', realtime: 'gps', attribution: 'Mataró' },
@@ -796,7 +783,7 @@ async function testSourcesCanonicalCatalogRealtimeTokenParity() {
   assert.ok(enCards[4].includes('<span class="source-card-tier">Live predictions</span>'));
   assert.ok(enCards[7].includes('<span class="source-card-tier">GTFS schedule</span>'));
 
-  ok('sources.js handles every canonical catalogRealtime token emitted by Go and consumed by landing-catalog.js');
+  ok('sources.js handles every canonical catalogRealtime token emitted by Go');
 }
 
 async function main() {

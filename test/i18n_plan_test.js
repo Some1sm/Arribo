@@ -817,8 +817,7 @@ async function run() {
     'rail.trainsNow.amb', 'rail.trainsOnLine.amb', 'rail.listNone.amb', 'rail.noneReported.amb',
     'rail.noDeparturesHint.amb', 'rail.forecast.amb', 'timeline.subtitleRail.amb',
     'tier.measured', 'tier.predicted', 'tier.timetable',
-    'tier.method.gps', 'tier.method.operator_gps', 'tier.method.operator_delay', 'tier.method.operator_prediction',
-    'feat.rt.gps', 'feat.rt.positions', 'feat.rt.estimated', 'feat.rt.predicted'
+    'tier.method.gps', 'tier.method.operator_gps', 'tier.method.operator_delay', 'tier.method.operator_prediction'
   ]);
   const jsReferencedLiterals = new Set();
   {

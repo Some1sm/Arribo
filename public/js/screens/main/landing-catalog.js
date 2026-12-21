@@ -281,19 +281,6 @@
     const shown = names.length > 6 ? [...names.slice(0, 5), window.TransitUtils.t('feat.lines.more', { n: names.length - 5 })] : names;
     set('feat-lines-title', window.TransitUtils.t('feat.lines.title', { n: this.catalogLineTotal(ops) }));
     set('feat-lines-desc', window.TransitUtils.t('feat.lines.desc', { n: ops.length, ops: list(shown) }));
-    const of = kind => ops.filter(o => (o.realtime || (o.id === 'mataro' ? 'gps' : '')) === kind).map(short);
-    const parts = [];
-    for (const kind of ['gps', 'positions', 'estimated', 'predicted']) {
-      const k = of(kind);
-      if (k.length) parts.push(window.TransitUtils.t(`feat.rt.${kind}`, { ops: list(k) }));
-    }
-    set('feat-rt-title', window.TransitUtils.t('feat.rt.title'));
-    set('feat-rt-desc', parts.join('. ') + (parts.length ? '.' : ''));
-    const ttOnly = of('timetable');
-    set('feat-tt-title', window.TransitUtils.t('feat.tt.title'));
-    set('feat-tt-desc', window.TransitUtils.t('feat.tt.desc') + (ttOnly.length ? ' ' + window.TransitUtils.t('feat.tt.only', { ops: list(ttOnly) }) : ''));
-    set('feat-alerts-title', window.TransitUtils.t('feat.alerts.title'));
-    set('feat-alerts-desc', window.TransitUtils.t('feat.alerts.desc'));
   },
 
   applyCatalog() {
