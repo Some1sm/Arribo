@@ -143,6 +143,30 @@
   border: 1px solid var(--border-subtle);
 }
 
+.fav-status-badge.status-cancelled {
+  color: var(--accent-danger);
+  background: transparent;
+  border: 1px solid var(--accent-danger);
+}
+
+.fav-status-badge.status-early {
+  color: var(--status-scheduled);
+  background: var(--status-scheduled-tint);
+  border: 1px solid color-mix(in srgb, var(--status-scheduled) 30%, transparent);
+}
+
+.fav-status-badge.status-unreliable {
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px dashed var(--border-strong);
+}
+
+.fav-status-badge.status-live {
+  color: var(--accent-live);
+  background: var(--status-live-tint);
+  border: 1px solid color-mix(in srgb, var(--accent-live) 28%, transparent);
+}
+
 .fav-countdown-badge {
   flex-shrink: 0;
   white-space: nowrap;

@@ -698,7 +698,8 @@ async function testFavArrivalsWorkflow() {
         destination: 'Cap a  Hospital Comarcal',
         minutesAway: 0,
         isRealTime: true,
-        delayBadgeText: '⏱️ En regulació'
+        isRegulating: true,
+        delayStatus: 'regulating'
       },
       {
         lineId: 'L2',
@@ -751,6 +752,146 @@ async function testFavArrivalsWorkflow() {
   assert.match(favEl.innerHTML, />Bus</);
   assert.match(favEl.innerHTML, /status-ontime">ca:dep\.onTime/);
   assert.match(favEl.innerHTML, /--:--/);
+
+  // 5b. Structured multi-operator telemetry badges (never match localized delayBadgeText or invent +4m)
+  // Case 1 & 2: Unknown live delay (Sagalés/rail) vs live countdown without schedule delay (TMB/Girona/Reus/Lleida/Moventis NAP)
+  app.renderFavArrivals('101', {
+    status: 'ok',
+    departures: [
+      {
+        lineId: 'sagales:e11',
+        lineCode: 'e11',
+        destination: 'Barcelona',
+        minutesAway: 6,
+        isRealTime: true,
+        delayMins: null,
+        delayMinutes: null,
+        delayStatus: 'unknown',
+        delayBadgeText: 'Sense dada de retard'
+      },
+      {
+        lineId: 'tmb:M:L1',
+        lineCode: 'L1',
+        destination: 'Fondo',
+        minutesAway: 3,
+        isRealTime: true,
+        delayMins: null,
+        delayMinutes: null,
+        delayStatus: 'live',
+        delayBadgeText: 'Temps real'
+      }
+    ]
+  });
+  assert.match(favEl.innerHTML, /status-unreliable">ca:trainPopup\.noDelay</);
+  assert.match(favEl.innerHTML, /status-live">ca:dep\.realtime</);
+  assert.doesNotMatch(favEl.innerHTML, /\+4m/);
+  assert.doesNotMatch(favEl.innerHTML, /ca:dep\.onTime/);
+
+  // Case 3 & 4: Cancelled rail trip and discarded rail delay with isRealTime: false
+  app.renderFavArrivals('101', {
+    status: 'ok',
+    departures: [
+      {
+        lineId: 'rodalies:R1',
+        lineCode: 'R1',
+        destination: 'Molins de Rei',
+        minutesAway: 5,
+        isRealTime: false,
+        isCancelled: true,
+        delayMins: null,
+        delayStatus: 'cancelled',
+        delayBadgeText: 'Cancel·lat'
+      },
+      {
+        lineId: 'rodalies:R1',
+        lineCode: 'R1',
+        destination: 'Blanes',
+        minutesAway: 9,
+        isRealTime: false,
+        delayDiscarded: true,
+        delayMins: null,
+        delayStatus: 'unknown',
+        delayBadgeText: 'Previsió no fiable'
+      }
+    ]
+  });
+  assert.match(favEl.innerHTML, /status-cancelled">ca:dep\.cancelled</);
+  assert.match(favEl.innerHTML, /status-unreliable">ca:trainPopup\.delayDiscarded</);
+  assert.doesNotMatch(favEl.innerHTML, /status-scheduled/);
+
+  // Case 5 & 6: Discarded delay with isRealTime: true and early -3m departure
+  app.renderFavArrivals('101', {
+    status: 'ok',
+    departures: [
+      {
+        lineId: 'fgc:S1',
+        lineCode: 'S1',
+        destination: 'Terrassa',
+        minutesAway: 4,
+        isRealTime: true,
+        delayDiscarded: true,
+        delayMins: null
+      },
+      {
+        lineId: 'rodalies:R1',
+        lineCode: 'R1',
+        destination: 'Mataró',
+        minutesAway: 7,
+        isRealTime: true,
+        delayMins: -3,
+        delayMinutes: -3,
+        delayStatus: 'early'
+      }
+    ]
+  });
+  assert.match(favEl.innerHTML, /status-unreliable">ca:trainPopup\.delayDiscarded</);
+  assert.match(favEl.innerHTML, /status-early">-3m</);
+
+  // Case 7 & edge cases: delayMins-only +6m, regulating with delayed status, undefined delays
+  app.renderFavArrivals('101', {
+    status: 'ok',
+    departures: [
+      {
+        lineId: 'rodalies:R1',
+        lineCode: 'R1',
+        destination: 'L\'Hospitalet',
+        minutesAway: 8,
+        isRealTime: true,
+        delayMins: 6,
+        delayStatus: 'delayed'
+      },
+      {
+        lineId: '1',
+        destination: 'Hospital',
+        minutesAway: 5,
+        isRealTime: true,
+        isRegulating: true,
+        delayMins: 5,
+        delayMinutes: 5,
+        delayStatus: 'delayed'
+      }
+    ]
+  });
+  assert.match(favEl.innerHTML, /status-delay">\+6m</);
+  assert.match(favEl.innerHTML, /status-delay">\+5m</);
+  assert.doesNotMatch(favEl.innerHTML, /status-regulation/);
+
+  // Edge case: isRealTime: true with undefined delayMins/delayMinutes and misleading delayBadgeText
+  app.renderFavArrivals('101', {
+    status: 'ok',
+    departures: [
+      {
+        lineId: '1',
+        destination: 'Centre',
+        minutesAway: 3,
+        isRealTime: true,
+        delayBadgeText: '⏱️ En regulació amb retard'
+      }
+    ]
+  });
+  assert.match(favEl.innerHTML, /status-unreliable">ca:trainPopup\.noDelay</);
+  assert.doesNotMatch(favEl.innerHTML, /\+4m/);
+  assert.doesNotMatch(favEl.innerHTML, /status-regulation/);
 
   // 6. cancelFavArrivalBatchRequests: increments sequence, cancels every request, clears map
   let cancelCount = 0;

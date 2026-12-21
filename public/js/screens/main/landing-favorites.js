@@ -180,14 +180,15 @@
     const el = document.getElementById(`fav-arrivals-${stopId}`);
     if (!el || !cached) return;
 
+    const tu = window.TransitUtils;
     if (cached.status === 'error') {
-      el.innerHTML = `<div class="u-text-xs u-text-muted">${this.esc(window.TransitUtils.t('fav.fallback'))}</div>`;
+      el.innerHTML = `<div class="u-text-xs u-text-muted">${this.esc(tu.t('fav.fallback'))}</div>`;
       return;
     }
 
     const deps = cached.departures || [];
     if (deps.length === 0) {
-      el.innerHTML = `<div class="u-text-xs u-text-muted">${this.esc(window.TransitUtils.t('fav.none'))}</div>`;
+      el.innerHTML = `<div class="u-text-xs u-text-muted">${this.esc(tu.t('fav.none'))}</div>`;
       return;
     }
 
@@ -207,33 +208,56 @@
         : this.availableLines?.find(l => String(l.id) === rawLineId || String(l.code) === lineCode);
       const lineColor = lineObj?.color || d.lineColor || '#0ea5e9';
       const lineTextColor = lineObj?.textColor || d.lineTextColor || d.textColor || null;
-      const contrastColor = window.TransitUtils?.contrastInk
-        ? window.TransitUtils.contrastInk(lineColor, lineTextColor)
+      const contrastColor = tu?.contrastInk
+        ? tu.contrastInk(lineColor, lineTextColor)
         : this.getContrastColor(lineColor, lineTextColor);
 
       const minsAway = d.minutesAway !== undefined && d.minutesAway !== null ? d.minutesAway : null;
       const minsText = minsAway !== null
-        ? (minsAway <= 0 ? window.TransitUtils.t('common.now') : (minsAway === 1 ? '1 min' : `${minsAway} min`))
+        ? (minsAway <= 0 ? tu.t('common.now') : (minsAway === 1 ? '1 min' : `${minsAway} min`))
         : (d.departureTime || '--:--');
 
-      // Clean delay badge without duplicated emojis or wrapping
-      let delayBadge = '';
-      if (d.isRealTime) {
-        const rawText = String(d.delayBadgeText || '').replace(/^[🟢⏱️⚠️]\s*/, '').trim();
-        if (rawText.toLowerCase().includes('regulaci') || (d.delayBadgeText && d.delayBadgeText.includes('⏱️'))) {
-          delayBadge = `<span class="fav-status-badge status-regulation">${this.esc(window.TransitUtils.t('fav.regulation'))}</span>`;
-        } else if (rawText.toLowerCase().includes('retard') || (d.delayMinutes && d.delayMinutes > 3)) {
-          delayBadge = `<span class="fav-status-badge status-delay">+${d.delayMinutes || 4}m</span>`;
-        } else if (d.delayMinutes && d.delayMinutes > 0) {
-          delayBadge = `<span class="fav-status-badge status-ontime">+${d.delayMinutes}m</span>`;
-        } else {
-          delayBadge = `<span class="fav-status-badge status-ontime">${this.esc(window.TransitUtils.t('dep.onTime'))}</span>`;
-        }
-      } else {
-        delayBadge = `<span class="fav-status-badge status-scheduled">${this.esc(window.TransitUtils.t('fav.scheduled'))}</span>`;
-      }
+      // Resolve badge strictly from structured telemetry fields (never localized display text)
+      const rawDelay = (d.delayMins !== null && d.delayMins !== undefined && d.delayMins !== '')
+        ? d.delayMins
+        : ((d.delayMinutes !== null && d.delayMinutes !== undefined && d.delayMinutes !== '') ? d.delayMinutes : null);
+      const delayVal = (rawDelay !== null && Number.isFinite(Number(rawDelay))) ? Number(rawDelay) : null;
+      const isDelayed = delayVal !== null && (delayVal > 3 || (d.delayStatus === 'delayed' && delayVal > 0));
+      const isEarly = delayVal !== null && delayVal < 0;
+      const isRegulating = Boolean(d.isRegulating || d.delayStatus === 'regulating' || d.isTerminalLayover || d.arrivalTime);
 
-      const cleanDest = (d.destination || window.TransitUtils.t('common.destination')).replace(/^Cap a\s+/i, '').trim();
+      let badgeCls = 'status-ontime';
+      let badgeText = '';
+      if (d.isCancelled || d.delayStatus === 'cancelled') {
+        badgeCls = 'status-cancelled';
+        badgeText = tu.t('dep.cancelled');
+      } else if (d.delayDiscarded) {
+        badgeCls = 'status-unreliable';
+        badgeText = tu.t('trainPopup.delayDiscarded');
+      } else if (!d.isRealTime || d.delayStatus === 'scheduled') {
+        badgeCls = 'status-scheduled';
+        badgeText = tu.t('fav.scheduled');
+      } else if (isEarly) {
+        badgeCls = 'status-early';
+        badgeText = `-${Math.abs(delayVal)}m`;
+      } else if (isDelayed) {
+        badgeCls = 'status-delay';
+        badgeText = `+${delayVal}m`;
+      } else if (isRegulating) {
+        badgeCls = 'status-regulation';
+        badgeText = tu.t('fav.regulation');
+      } else if (delayVal === null) {
+        const isLive = d.delayStatus === 'live';
+        badgeCls = isLive ? 'status-live' : 'status-unreliable';
+        badgeText = tu.t(isLive ? 'dep.realtime' : 'trainPopup.noDelay');
+      } else if (delayVal > 0) {
+        badgeText = `+${delayVal}m`;
+      } else {
+        badgeText = tu.t('dep.onTime');
+      }
+      const delayBadge = `<span class="fav-status-badge ${badgeCls}">${this.esc(badgeText)}</span>`;
+
+      const cleanDest = (d.destination || tu.t('common.destination')).replace(/^Cap a\s+/i, '').trim();
 
       return `
         <div class="landing-fav-arrival-pill">
