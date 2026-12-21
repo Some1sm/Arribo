@@ -80,6 +80,9 @@ type railLeg struct {
 
 func (l railLeg) boardAt() int64  { return l.Board + l.Delay }
 func (l railLeg) alightAt() int64 { return l.Alight + l.Delay }
+func (l railLeg) sameTrip(other railLeg) bool {
+	return l.Agency == other.Agency && l.Trip == other.Trip
+}
 
 // railItin is a candidate journey.
 type railItin struct {
@@ -296,7 +299,7 @@ func combineRailLegs(first, second []railLeg, origins, dests map[string]railEnd,
 						}
 					}
 					sl := g.legs[i]
-					if second[sl.idx].Trip == f.Trip {
+					if second[sl.idx].sameTrip(f) {
 						continue
 					}
 					if railWalkExceedsMax(o.WalkM+r.walk+sl.destWalk, maxWalk) {
@@ -390,7 +393,7 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 					break
 				}
 				sl := g.legs[i]
-				if second[sl.idx].Trip == m.Trip {
+				if second[sl.idx].sameTrip(*m) {
 					continue
 				}
 				if railWalkExceedsMax(r.walk+sl.destWalk, maxWalk) {
@@ -481,16 +484,8 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 		minArr[len(ts)-1] = ts[len(ts)-1].arrive
 		minTW[len(ts)-1] = ts[len(ts)-1].tailWalk
 		for j := len(ts) - 2; j >= 0; j-- {
-			if ts[j].arrive < minArr[j+1] {
-				minArr[j] = ts[j].arrive
-			} else {
-				minArr[j] = minArr[j+1]
-			}
-			if ts[j].tailWalk < minTW[j+1] {
-				minTW[j] = ts[j].tailWalk
-			} else {
-				minTW[j] = minTW[j+1]
-			}
+			minArr[j] = min(ts[j].arrive, minArr[j+1])
+			minTW[j] = min(ts[j].tailWalk, minTW[j+1])
 		}
 		midGroups[i] = tailGroup{key: k, tails: ts, minArrive: minArr, minTailWalk: minTW}
 	}
@@ -539,7 +534,7 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 					}
 				}
 				tl := g.tails[i]
-				if middle[tl.midIdx].Trip == f.Trip || second[tl.secIdx].Trip == f.Trip {
+				if middle[tl.midIdx].sameTrip(f) || second[tl.secIdx].sameTrip(f) {
 					continue
 				}
 				if railWalkExceedsMax(o.WalkM+r.walk+tl.walk2+tl.destWalk, maxWalk) {

@@ -185,7 +185,7 @@ func combineRailLegsRef(first, second []railLeg, origins, dests map[string]railE
 			}
 			ready := f.alightAt() + railChangeSec + int64(walkSecsFor(walk, speed))
 			for _, s := range byKey[sp.key] {
-				if s.Trip == f.Trip || s.boardAt() < ready || s.BoardKey == f.BoardKey {
+				if s.sameTrip(f) || s.boardAt() < ready || s.BoardKey == f.BoardKey {
 					continue
 				}
 				d, _ := endOf(dests, s.Agency, s.AlightStop)
@@ -267,7 +267,7 @@ func combineRailLegs3Ref(first, middle, second []railLeg, origins, dests map[str
 			}
 			ready := m.alightAt() + railChangeSec + int64(walkSecsFor(walk2, speed))
 			for _, s := range secByKey[sp.key] {
-				if s.Trip == m.Trip || s.boardAt() < ready || s.BoardKey == m.BoardKey {
+				if s.sameTrip(m) || s.boardAt() < ready || s.BoardKey == m.BoardKey {
 					continue
 				}
 				d, _ := endOf(dests, s.Agency, s.AlightStop)
@@ -323,7 +323,7 @@ func combineRailLegs3Ref(first, middle, second []railLeg, origins, dests map[str
 			}
 			ready := f.alightAt() + railChangeSec + int64(walkSecsFor(walk1, speed))
 			for _, tl := range tailsByKey[sp.key] {
-				if tl.mid.Trip == f.Trip || tl.sec.Trip == f.Trip || tl.mid.boardAt() < ready || tl.mid.BoardKey == f.BoardKey {
+				if tl.mid.sameTrip(f) || tl.sec.sameTrip(f) || tl.mid.boardAt() < ready || tl.mid.BoardKey == f.BoardKey {
 					continue
 				}
 				totalWalk := walk1 + tl.walk2
@@ -548,6 +548,7 @@ func TestCombineRailLegs_GuardsAndBoundaries(t *testing.T) {
 		}
 		dests := map[string]railEnd{
 			"renfe\x00TER": {Agency: "renfe", StopID: "TER", Name: "Terrassa", Lat: 41.56, Lon: 2.02},
+			"fgc\x00TER":   {Agency: "fgc", StopID: "TER", Name: "Terrassa", Lat: 41.56, Lon: 2.02},
 		}
 		first := []railLeg{{
 			Agency: "renfe", Trip: "same-trip", Line: "R1",
@@ -563,6 +564,17 @@ func TestCombineRailLegs_GuardsAndBoundaries(t *testing.T) {
 		}}
 		if got := combineRailLegs(first, sameTripSecond, origins, dests, t0, speed, railDefaultMaxWalkM, "fastest"); len(got) != 0 {
 			t.Fatalf("expected same-trip transfer to be rejected, got %+v", got)
+		}
+
+		// Cross-agency transfer with colliding Trip ID succeeds.
+		crossAgencySecond := []railLeg{{
+			Agency: "fgc", Trip: "same-trip", Line: "S1",
+			BoardStop: "SAN", BoardKey: "fgc:SAN", BoardName: "Sants", BoardLat: 41.379, BoardLon: 2.140,
+			AlightStop: "TER", AlightKey: "fgc:TER", AlightName: "Terrassa", AlightLat: 41.56, AlightLon: 2.02,
+			Board: t0 + 2400, Alight: t0 + 4200, Stops: 6,
+		}}
+		if got := combineRailLegs(first, crossAgencySecond, origins, dests, t0, speed, railDefaultMaxWalkM, "fastest"); len(got) != 1 || len(got[0].Legs) != 2 || got[0].Legs[1].Agency != "fgc" || got[0].Legs[1].Trip != "same-trip" {
+			t.Fatalf("expected cross-agency transfer with identical Trip ID to succeed, got %+v", got)
 		}
 
 		// Control: a different trip at the exact same time and station succeeds.
@@ -2967,25 +2979,31 @@ func TestCombineRailLegs3GuardsAndEdgeCases(t *testing.T) {
 		t.Fatalf("unmatched second = %+v, want nil", got)
 	}
 
-	// 3. Duplicate trip between middle and second (and unreachable middle) -> len(tailsByKey) == 0.
+	// 3. Duplicate same-agency trip between middle and second (and unreachable middle) -> len(tailsByKey) == 0.
 	secSameTrip := []railLeg{leg("renfe", "dupTrip", "R3", "C", "renfe:C", "D", "renfe:D", t0+4000, t0+5000, 41.56, 2.46, 41.60, 2.50)}
-	midSameTrip := []railLeg{leg("bus", "dupTrip", "B1", "B", "bus:B", "C", "bus:C", t0+1800, t0+3000, 41.53, 2.43, 41.56, 2.46)}
+	midSameTrip := []railLeg{leg("renfe", "dupTrip", "R2", "B", "renfe:B", "C", "renfe:C", t0+1800, t0+3000, 41.53, 2.43, 41.56, 2.46)}
 	if got := combineRailLegs3([]railLeg{sampleLeg}, midSameTrip, secSameTrip, origins, dests, t0, 80, railDefaultMaxWalkM, "fastest"); got != nil {
-		t.Fatalf("duplicate middle/second trip = %+v, want nil", got)
+		t.Fatalf("duplicate same-agency middle/second trip = %+v, want nil", got)
 	}
 
-	// 4. Multiple middle tails with equal boardAt, unknown origin leg, g.key == f.BoardKey, and duplicate first/middle/second trips.
+	// Cross-agency middle and second with colliding Trip ID succeed.
+	midCrossAgency := []railLeg{leg("bus", "dupTrip", "B1", "B", "bus:B", "C", "bus:C", t0+1800, t0+3000, 41.53, 2.43, 41.56, 2.46)}
+	if got := combineRailLegs3([]railLeg{sampleLeg}, midCrossAgency, secSameTrip, origins, dests, t0, 80, railDefaultMaxWalkM, "fastest"); len(got) != 1 || len(got[0].Legs) != 3 || got[0].Legs[1].Agency != "bus" || got[0].Legs[2].Agency != "renfe" {
+		t.Fatalf("expected cross-agency middle/second trip collision to succeed, got %+v", got)
+	}
+
+	// 4. Multiple middle tails with equal boardAt, unknown origin leg, g.key == f.BoardKey, and duplicate same-agency first/middle trips.
 	first := []railLeg{
 		// Unknown origin (not in origins map) -> skipped.
 		leg("renfe", "f_unk", "R1", "UNKNOWN", "renfe:UNKNOWN", "B", "renfe:B", t0+600, t0+1200, 41.50, 2.40, 41.53, 2.43),
-		// Valid first leg sharing trip ID with one middle leg and one second leg.
+		// Valid first leg sharing trip ID with one same-agency middle leg.
 		leg("renfe", "t_first", "R1", "A", "renfe:A", "B", "renfe:B", t0+600, t0+1200, 41.50, 2.40, 41.53, 2.43),
 	}
 	middle := []railLeg{
 		// BoardKey == f.BoardKey ("renfe:A") -> skipped in first->middle loop.
 		leg("renfe", "m_loop", "R2", "A", "renfe:A", "C", "renfe:C", t0+1800, t0+3000, 41.53, 2.43, 41.56, 2.46),
-		// Same trip as first -> skipped.
-		leg("bus", "t_first", "B1", "B", "bus:B", "C", "bus:C", t0+1800, t0+2900, 41.53, 2.43, 41.56, 2.46),
+		// Same agency and trip as first -> skipped.
+		leg("renfe", "t_first", "R2", "B", "renfe:B", "C", "renfe:C", t0+1800, t0+2900, 41.53, 2.43, 41.56, 2.46),
 		// Two valid middle legs with identical boardAt (exercises equal-boardAt sort branch).
 		leg("bus", "m_ok1", "B1", "B", "bus:B", "C", "bus:C", t0+1800, t0+3100, 41.53, 2.43, 41.56, 2.46),
 		leg("bus", "m_ok2", "B2", "B", "bus:B", "C", "bus:C", t0+1800, t0+3000, 41.53, 2.43, 41.56, 2.46),
@@ -2995,7 +3013,23 @@ func TestCombineRailLegs3GuardsAndEdgeCases(t *testing.T) {
 	}
 	got := combineRailLegs3(first, middle, second, origins, dests, t0, 80, railDefaultMaxWalkM, "fastest")
 	if len(got) != 1 || got[0].Legs[1].Trip == "t_first" {
-		t.Fatalf("expected 1 valid 3-leg itin not reusing t_first, got %+v", got)
+		t.Fatalf("expected 1 valid 3-leg itin not reusing same-agency t_first, got %+v", got)
+	}
+
+	// 5. Cross-agency colliding Trip ID across all 3 legs succeeds, while a same-agency first-to-third cycle is still rejected.
+	crossDests := map[string]railEnd{
+		"renfe\x00D": {Agency: "renfe", StopID: "D", Name: "Stop D", Lat: 41.60, Lon: 2.50},
+		"fgc\x00D":   {Agency: "fgc", StopID: "D", Name: "Stop D", Lat: 41.60, Lon: 2.50},
+	}
+	f101 := []railLeg{leg("renfe", "101", "R1", "A", "renfe:A", "B", "renfe:B", t0+600, t0+1200, 41.50, 2.40, 41.53, 2.43)}
+	m101 := []railLeg{leg("bus", "101", "B1", "B", "bus:B", "C", "bus:C", t0+1800, t0+3000, 41.53, 2.43, 41.56, 2.46)}
+	s101Cross := []railLeg{leg("fgc", "101", "S1", "C", "fgc:C", "D", "fgc:D", t0+3600, t0+4600, 41.56, 2.46, 41.60, 2.50)}
+	if got := combineRailLegs3(f101, m101, s101Cross, origins, crossDests, t0, 80, railDefaultMaxWalkM, "fastest"); len(got) != 1 || len(got[0].Legs) != 3 || got[0].Legs[0].Trip != "101" || got[0].Legs[1].Trip != "101" || got[0].Legs[2].Trip != "101" {
+		t.Fatalf("expected cross-agency 3-leg journey with colliding Trip ID to succeed, got %+v", got)
+	}
+	s101Cycle := []railLeg{leg("renfe", "101", "R1", "C", "renfe:C", "D", "renfe:D", t0+3600, t0+4600, 41.56, 2.46, 41.60, 2.50)}
+	if got := combineRailLegs3(f101, m101, s101Cycle, origins, crossDests, t0, 80, railDefaultMaxWalkM, "fastest"); len(got) != 0 {
+		t.Fatalf("expected same-agency first-to-third trip cycle to be rejected, got %+v", got)
 	}
 }
 
