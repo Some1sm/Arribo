@@ -638,7 +638,7 @@
       }, { passive: true });
       window.TransitMapHelpers?.bindLandingScrollUpZoom?.(this);
     }
-
+    window.TransitMapHelpers?.bindLandingExpandMapButton?.(this);
     const fleetPill = document.getElementById('network-map-fleet-pill');
     if (fleetPill && !fleetPill.dataset.ready) {
       fleetPill.dataset.ready = '1';

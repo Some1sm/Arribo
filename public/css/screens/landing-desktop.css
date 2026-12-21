@@ -5,6 +5,7 @@
 
 .landing-map-window,
 .landing-sheet-handle,
+.landing-sheet-expand-map-btn,
 .network-map-fleet-full,
 .network-map-fleet-compact,
 .network-map-fleet-chevron {
@@ -267,4 +268,39 @@
 .network-map-reset-view-btn { display: inline-flex; align-items: center; gap: 0.3rem; min-height: 30px; padding: 0.2rem 0.65rem; border-radius: var(--radius-full); border: 1px solid var(--border-strong); background: var(--bg-surface-glass); color: var(--text-primary); font-size: 0.74rem; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background 150ms var(--ease-out), border-color 150ms var(--ease-out); }
 .network-map-reset-view-btn:hover { background: var(--bg-surface-hover); border-color: var(--brand); }
 .network-map-reset-view-btn[hidden] { display: none; }
+
+body.is-landing-view.is-map-collapsed .landing-sheet-expand-map-btn {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  margin: 0 auto 0.8rem;
+  padding: 0.38rem 0.9rem;
+  min-height: max(32px, var(--target-size-min));
+  border-radius: var(--radius-full);
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-control);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+
+body.is-landing-view.is-map-collapsed .landing-sheet-expand-map-btn:hover,
+body.is-landing-view.is-map-collapsed .landing-sheet-expand-map-btn:focus-visible {
+  background: var(--bg-surface-hover);
+  border-color: var(--brand);
+  color: var(--text-primary);
+}
+
+body.is-landing-view.is-map-collapsed .landing-sheet-expand-map-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
 

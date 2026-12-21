@@ -492,6 +492,7 @@
     'app.searchView': "Ver ➔",
     'netMap.noBusesNow': "Sin autobuses ahora",
     'netMap.fullscreen': "Mapa a pantalla completa",
+    'netMap.showMapWindow': "Mostrar el mapa",
     'netMap.resetView': "Vista inicial",
     'netMap.resetViewAria': "Volver a la vista inicial del mapa",
     'settings.sound': "Alarma sonora",
