@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -898,9 +900,33 @@ func TestBridgeLifecycleEdgeCases(t *testing.T) {
 		}
 	})
 
-	t.Run("shutdown idempotency, stabilityTimer stop, timeout inbox close, and pending query failure", func(t *testing.T) {
+	t.Run("shutdown idempotency, stabilityTimer stop, timeout forceStop teardown, and pending query failure", func(t *testing.T) {
 		b := newLifecycleTestBridge(t)
 		k := newWorker(nil)
+		dir := t.TempDir()
+		h := openSeededTestHistoryDB(t, filepath.Join(dir, "history.db"), 2, 10)
+		k.db = h
+		rawTT, err := sql.Open("sqlite", filepath.Join(dir, "tt.db"))
+		if err != nil {
+			t.Fatalf("open test timetable db: %v", err)
+		}
+		if err := rawTT.Ping(); err != nil {
+			t.Fatalf("ping test timetable db: %v", err)
+		}
+		k.railTT = &railTimetables{
+			open: map[string]*rtTimetable{"test_rail": {db: rawTT}},
+			mod:  map[string]time.Time{},
+		}
+		var pollerStopped atomic.Bool
+		var storeStopped atomic.Bool
+		k.stopMov = func() { pollerStopped.Store(true) }
+		k.stopLiveD = func() { storeStopped.Store(true) }
+		k.storeStopTimeout = 100 * time.Millisecond
+
+		// Hold k.w.mu to simulate a wedged worker goroutine: timeout forceStop must not deadlock.
+		k.w.mu.Lock()
+		defer k.w.mu.Unlock()
+
 		pendingCh := make(chan dbResult, 1)
 		b.mu.Lock()
 		b.worker = k
@@ -927,6 +953,23 @@ func TestBridgeLifecycleEdgeCases(t *testing.T) {
 		}
 		if k.inbox.push(workerMsg{typ: "PING"}) {
 			t.Fatal("expected worker inbox closed after shutdown timeout")
+		}
+		select {
+		case <-k.exited:
+		default:
+			t.Fatal("expected k.exited closed by forceStop after shutdown timeout")
+		}
+		if !pollerStopped.Load() {
+			t.Fatal("expected poller stop hook invoked by forceStop on shutdown timeout")
+		}
+		if !storeStopped.Load() {
+			t.Fatal("expected live store stop hook invoked by forceStop on shutdown timeout")
+		}
+		if !k.db.isClosed() {
+			t.Fatal("expected k.db force-closed on shutdown timeout")
+		}
+		if err := rawTT.Ping(); err == nil {
+			t.Fatal("expected k.railTT handle closed on final bridge shutdown timeout")
 		}
 		select {
 		case r := <-pendingCh:

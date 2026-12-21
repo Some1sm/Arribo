@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -782,5 +784,182 @@ func TestWorkerShutdownReservesPersistenceWindowWhenBudgetTight(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("expected 1 flushed open visit under tight budget, got %d", count)
+	}
+}
+
+func TestServerShutdownCancelsHTTPRequestContexts(t *testing.T) {
+	t.Parallel()
+
+	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
+	w := newWorld("server")
+	s := &Server{
+		w:              w,
+		fleet:          &fleetBroadcaster{},
+		shutdownCtx:    shutdownCtx,
+		shutdownCancel: shutdownCancel,
+	}
+
+	reqStarted := make(chan struct{})
+	reqCanceled := make(chan error, 1)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	httpSrv := newHTTPServer(ln.Addr().String(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(reqStarted)
+		<-r.Context().Done()
+		reqCanceled <- r.Context().Err()
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}), s.shutdownContext())
+	go httpSrv.Serve(ln)
+
+	clientDone := make(chan struct{})
+	go func() {
+		defer close(clientDone)
+		resp, reqErr := http.Get("http://" + ln.Addr().String() + "/inflight")
+		if reqErr == nil && resp != nil {
+			resp.Body.Close()
+		}
+	}()
+	<-reqStarted
+
+	start := time.Now()
+	s.shutdown(httpSrv, start.Add(shutdownDeadline))
+	elapsed := time.Since(start)
+
+	if elapsed >= 1500*time.Millisecond {
+		t.Fatalf("expected HTTP drain to finish quickly after BaseContext cancel (well below 3s cap), took %v", elapsed)
+	}
+	select {
+	case ctxErr := <-reqCanceled:
+		if !errors.Is(ctxErr, context.Canceled) {
+			t.Fatalf("expected handler r.Context() to be canceled, got %v", ctxErr)
+		}
+	default:
+		t.Fatal("expected in-flight HTTP handler to observe r.Context().Done() before shutdown returned")
+	}
+	<-clientDone
+}
+
+func TestServerShutdownCancelsStaleCacheRefreshers(t *testing.T) {
+	t.Parallel()
+
+	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
+	w := newWorld("server")
+	var queryCalls atomic.Int32
+	startedOps := make(chan string, 4)
+	canceledOps := make(chan string, 4)
+
+	s := &Server{
+		w:               w,
+		registry:        newTrackerRegistry(w.tracker),
+		fleet:           &fleetBroadcaster{},
+		shutdownCtx:     shutdownCtx,
+		shutdownCancel:  shutdownCancel,
+		monthlyCache:    newJSMap(),
+		monthlyRefresh:  map[string]bool{},
+		incidentCache:   newJSMap(),
+		incidentRefresh: map[string]bool{},
+		historyQueryFn: func(ctx context.Context, op string, args any, timeoutMs float64) (any, error) {
+			queryCalls.Add(1)
+			var err error
+			w.await(func() {
+				startedOps <- op
+				<-ctx.Done()
+				canceledOps <- op
+				err = ctx.Err()
+			})
+			return nil, err
+		},
+	}
+
+	now := float64(nowMs())
+	// Seed stale (past fresh TTL, within stale TTL) entries for both caches.
+	s.monthlyCache.Set("2026-11", &cachedData{
+		data:      O("month", "2026-11", "summary", O("totalVisits", 10)),
+		timestamp: now - monthlyFreshMs - 1000,
+	})
+	incKey := "ALL_168_20_5"
+	s.incidentCache.Set(incKey, &cachedData{
+		data:      O("incidents", []any{}, "summary", O()),
+		timestamp: now - 120_000,
+	})
+
+	// 1. Trigger stale-while-revalidate refreshers before shutdown.
+	w.mu.Lock()
+	mReq := httptest.NewRequest(http.MethodGet, "/api/reports/monthly?month=2026-11", nil)
+	mq := &xreq{r: mReq, method: http.MethodGet, url: mReq.URL.RequestURI(), pathname: "/api/reports/monthly", query: O("month", "2026-11")}
+	mRes := newXres(httptest.NewRecorder(), mq)
+	if err := s.hMonthly(mq, mRes); err != nil {
+		w.mu.Unlock()
+		t.Fatalf("hMonthly stale hit failed: %v", err)
+	}
+	if got := mRes.h.Get("X-Cache"); got != "STALE" {
+		w.mu.Unlock()
+		t.Fatalf("expected X-Cache=STALE from hMonthly, got %q", got)
+	}
+
+	_, incCache, incErr := s.cachedDelayIncidents(context.Background(), "all", 168, 20, 5)
+	w.mu.Unlock()
+	if incErr != nil || incCache != cacheStale {
+		t.Fatalf("expected stale hit from cachedDelayIncidents, got status=%v err=%v", incCache, incErr)
+	}
+
+	// Wait for both detached refreshers to enter historyQuery.
+	seenStarted := map[string]bool{}
+	for len(seenStarted) < 2 {
+		select {
+		case op := <-startedOps:
+			seenStarted[op] = true
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for stale refreshers to start; started=%v", seenStarted)
+		}
+	}
+
+	// 2. Starting shutdown must cancel both in-flight stale refreshers immediately.
+	s.shutdown(nil, time.Now().Add(shutdownDeadline))
+
+	seenCanceled := map[string]bool{}
+	for len(seenCanceled) < 2 {
+		select {
+		case op := <-canceledOps:
+			seenCanceled[op] = true
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for stale refreshers to cancel on shutdown; canceled=%v", seenCanceled)
+		}
+	}
+
+	// Wait briefly for refresh maps to clear via defer.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		s.refreshMu.Lock()
+		empty := len(s.monthlyRefresh) == 0 && len(s.incidentRefresh) == 0
+		s.refreshMu.Unlock()
+		if empty {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// 3. After shutdown context is canceled, stale hits must still serve cached data
+	// without spawning additional background historyQuery work.
+	beforeCalls := queryCalls.Load()
+	w.mu.Lock()
+	mRes2 := newXres(httptest.NewRecorder(), mq)
+	if err := s.hMonthly(mq, mRes2); err != nil {
+		w.mu.Unlock()
+		t.Fatalf("post-shutdown hMonthly stale hit failed: %v", err)
+	}
+	if got := mRes2.h.Get("X-Cache"); got != "STALE" {
+		w.mu.Unlock()
+		t.Fatalf("expected post-shutdown X-Cache=STALE, got %q", got)
+	}
+	_, incCache2, incErr2 := s.cachedDelayIncidents(context.Background(), "all", 168, 20, 5)
+	w.mu.Unlock()
+	if incErr2 != nil || incCache2 != cacheStale {
+		t.Fatalf("expected post-shutdown cachedDelayIncidents stale hit, got status=%v err=%v", incCache2, incErr2)
+	}
+	if got := queryCalls.Load(); got != beforeCalls {
+		t.Fatalf("expected no new stale refresh queries after shutdown cancel, calls went %d -> %d", beforeCalls, got)
 	}
 }

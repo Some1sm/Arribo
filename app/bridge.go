@@ -594,7 +594,11 @@ func (b *WorkerBridge) shutdown(timeout time.Duration) {
 	b.mu.Unlock()
 	if k != nil {
 		log.Printf("[WorkerBridge] Initiating graceful shutdown of ingestion worker...")
+		const workerForceStopReserve = 600 * time.Millisecond
 		waitBudget := max(0, timeout)
+		if waitBudget > 2*workerForceStopReserve {
+			waitBudget -= workerForceStopReserve
+		}
 		k.inbox.push(workerMsg{typ: "SHUTDOWN", deadline: time.Now().Add(waitBudget)})
 		b.s.await(func() {
 			t := time.NewTimer(waitBudget)
@@ -603,7 +607,10 @@ func (b *WorkerBridge) shutdown(timeout time.Duration) {
 			case <-k.exited:
 			case <-t.C:
 				log.Printf("[WorkerBridge] Worker did not exit gracefully within timeout.")
-				k.inbox.close()
+				k.forceStop()
+				if k.railTT != nil {
+					k.railTT.close()
+				}
 			}
 		})
 	}

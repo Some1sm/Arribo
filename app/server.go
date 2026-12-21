@@ -13,14 +13,12 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 )
 
@@ -47,6 +45,8 @@ type Server struct {
 	trust             []netip.Prefix
 	limiter           *apiLimiter
 	publicDir         string
+	shutdownCtx       context.Context
+	shutdownCancel    context.CancelFunc
 	shuttingDown      bool
 	hasBeenReady      bool
 	probeSnap         atomic.Pointer[probeSnapshot]
@@ -1285,10 +1285,13 @@ func newServer() (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
 	s := &Server{
 		trust:           trust,
 		limiter:         newAPILimiter(),
 		publicDir:       filepath.Join(appRoot, "public"),
+		shutdownCtx:     shutdownCtx,
+		shutdownCancel:  shutdownCancel,
 		incidentCache:   newJSMap(),
 		incidentRefresh: map[string]bool{},
 		inspectCache:    newJSMap(),
@@ -1349,131 +1352,6 @@ func newServer() (*Server, error) {
 	s.buildRoutes()
 	s.publishProbeSnapshot()
 	return s, nil
-}
-
-var reCoreDump = regexp.MustCompile(`^core(\.\d+)?$`)
-
-func cleanCoreDumps() {
-	entries, err := os.ReadDir(appRoot)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if reCoreDump.MatchString(e.Name()) {
-			if os.Remove(filepath.Join(appRoot, e.Name())) == nil {
-				log.Printf("[Startup] Cleaned residual core dump file: %s", e.Name())
-			}
-		}
-	}
-}
-
-const (
-	serverReadHeaderTimeout = 10 * time.Second
-	serverReadTimeout       = 15 * time.Second
-	serverIdleTimeout       = 5 * time.Second
-)
-
-func newHTTPServer(addr string, handler http.Handler) *http.Server {
-	return &http.Server{
-		Addr:              addr,
-		Handler:           handler,
-		ReadHeaderTimeout: serverReadHeaderTimeout,
-		ReadTimeout:       serverReadTimeout,
-		IdleTimeout:       serverIdleTimeout,
-		MaxHeaderBytes:    16 << 10,
-		ErrorLog:          log.New(os.Stderr, "", 0),
-	}
-}
-
-func runServer() int {
-	log.SetFlags(0)
-	log.SetOutput(os.Stdout)
-	cleanCoreDumps()
-	startPprof()
-	stopMemTrim := startMemTrimmer()
-	defer stopMemTrim()
-	loadHolidays(filepath.Join(srcDataDir(), "holidays.json"))
-	loadFares(filepath.Join(srcDataDir(), "fares.json"))
-	if err := loadSchedules(filepath.Join(srcDataDir(), "mataro_schedules.seasons.json"), filepath.Join(srcDataDir(), "mataro_schedules.json")); err != nil {
-		fmt.Fprintln(os.Stderr, "[MataroSchedules] Could not load timetables:", err)
-		return 1
-	}
-	s, err := newServer()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	s.stopMemTrim = stopMemTrim
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "3000"
-	}
-	httpSrv := newHTTPServer(":"+port, s)
-	listenErr := make(chan error, 1)
-	go func() { listenErr <- httpSrv.ListenAndServe() }()
-	fmt.Println("\n======================================================")
-	fmt.Println("🚌 Arribo! Mataró Bus Tracker HTTP Server")
-	fmt.Println("📡 URL: http://localhost:" + port)
-	fmt.Println("📊 Lines: Mataró Bus Urbà (L1 - L8)")
-	fmt.Println("🛰️ SIRI: sirimataro.avanzagrupo.com")
-	fmt.Print("======================================================\n\n")
-
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	select {
-	case err := <-listenErr:
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	case <-sig:
-	}
-	deadline := time.Now().Add(shutdownDeadline)
-	done := make(chan struct{})
-	go func() {
-		s.shutdown(httpSrv, deadline)
-		close(done)
-	}()
-	timer := time.NewTimer(time.Until(deadline))
-	defer timer.Stop()
-	select {
-	case <-done:
-		return 0
-	case <-timer.C:
-		return 1
-	}
-}
-
-const (
-	shutdownDeadline    = 12 * time.Second
-	httpShutdownTimeout = 3 * time.Second
-)
-
-func (s *Server) shutdown(httpSrv *http.Server, deadline time.Time) {
-	if deadline.IsZero() {
-		deadline = time.Now().Add(shutdownDeadline)
-	}
-	s.w.mu.Lock()
-	s.shuttingDown = true
-	s.publishProbeSnapshot()
-	s.fleet.shutdown()
-	s.w.mu.Unlock()
-	if s.stopMemTrim != nil {
-		s.stopMemTrim()
-	}
-	if httpSrv != nil {
-		httpBudget := min(httpShutdownTimeout, max(0, time.Until(deadline)))
-		ctx, cancel := context.WithTimeout(context.Background(), httpBudget)
-		if err := httpSrv.Shutdown(ctx); err != nil {
-			httpSrv.Close()
-		}
-		cancel()
-	}
-	if s.bridge != nil {
-		workerBudget := max(0, time.Until(deadline))
-		s.w.mu.Lock()
-		s.bridge.shutdown(workerBudget)
-		s.w.mu.Unlock()
-	}
-	consoleLog([]byte(`{"event":"shutdown_complete"}`))
 }
 
 // ---------------------------------------------------------------- routes
@@ -2922,23 +2800,29 @@ func (s *Server) hMonthly(q *xreq, res *xres) error {
 			res.json(spreadAny(O("success", true), e.data))
 			return nil
 		case age < monthlyStaleMs:
-			s.refreshMu.Lock()
-			refreshing := s.monthlyRefresh[key]
-			s.monthlyRefresh[key] = true
-			s.refreshMu.Unlock()
-			if !refreshing {
-				a := args()
-				s.w.spawn(func() {
-					defer func() {
-						s.refreshMu.Lock()
-						delete(s.monthlyRefresh, key)
-						s.refreshMu.Unlock()
-					}()
-					fresh, err := s.historyQuery(context.Background(), "getMonthlyReport", a, 30000)
-					if err == nil && reportTruthy(fresh) && isUndef(field(fresh, "error")) {
-						s.storeMonthly(key, fresh, float64(nowMs()))
-					}
-				})
+			refreshCtx := s.shutdownContext()
+			if refreshCtx.Err() == nil {
+				s.refreshMu.Lock()
+				if s.monthlyRefresh == nil {
+					s.monthlyRefresh = map[string]bool{}
+				}
+				refreshing := s.monthlyRefresh[key]
+				s.monthlyRefresh[key] = true
+				s.refreshMu.Unlock()
+				if !refreshing {
+					a := args()
+					s.w.spawn(func() {
+						defer func() {
+							s.refreshMu.Lock()
+							delete(s.monthlyRefresh, key)
+							s.refreshMu.Unlock()
+						}()
+						fresh, err := s.historyQuery(refreshCtx, "getMonthlyReport", a, 30000)
+						if err == nil && reportTruthy(fresh) && isUndef(field(fresh, "error")) {
+							s.storeMonthly(key, fresh, float64(nowMs()))
+						}
+					})
+				}
 			}
 			res.h.Set("X-Cache", "STALE")
 			res.h.Set("Cache-Control", "public, max-age=60")
@@ -3209,25 +3093,28 @@ func (s *Server) cachedDelayIncidents(ctx context.Context, lineCode string, hour
 	if s.incidentCache != nil {
 		if v, ok := s.incidentCache.Get(cacheKey); ok {
 			if e := v.(*cachedData); now-e.timestamp < incidentStaleMs {
-				s.refreshMu.Lock()
-				if s.incidentRefresh == nil {
-					s.incidentRefresh = map[string]bool{}
-				}
-				refreshing := s.incidentRefresh[cacheKey]
-				s.incidentRefresh[cacheKey] = true
-				s.refreshMu.Unlock()
-				if !refreshing {
-					s.w.spawn(func() {
-						defer func() {
-							s.refreshMu.Lock()
-							delete(s.incidentRefresh, cacheKey)
-							s.refreshMu.Unlock()
-						}()
-						fresh, err := s.historyQuery(context.Background(), "getDelayIncidents", args, 35000)
-						if err == nil && truthy(fresh) && isUndef(field(fresh, "error")) {
-							s.storeIncidents(cacheKey, fresh, float64(nowMs()))
-						}
-					})
+				refreshCtx := s.shutdownContext()
+				if refreshCtx.Err() == nil {
+					s.refreshMu.Lock()
+					if s.incidentRefresh == nil {
+						s.incidentRefresh = map[string]bool{}
+					}
+					refreshing := s.incidentRefresh[cacheKey]
+					s.incidentRefresh[cacheKey] = true
+					s.refreshMu.Unlock()
+					if !refreshing {
+						s.w.spawn(func() {
+							defer func() {
+								s.refreshMu.Lock()
+								delete(s.incidentRefresh, cacheKey)
+								s.refreshMu.Unlock()
+							}()
+							fresh, err := s.historyQuery(refreshCtx, "getDelayIncidents", args, 35000)
+							if err == nil && truthy(fresh) && isUndef(field(fresh, "error")) {
+								s.storeIncidents(cacheKey, fresh, float64(nowMs()))
+							}
+						})
+					}
 				}
 				return e.data, cacheStale, nil
 			}

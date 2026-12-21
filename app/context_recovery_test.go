@@ -76,7 +76,8 @@ func TestXresFlushClearsWriteDeadline(t *testing.T) {
 }
 
 func TestHTTPServerConfiguresReadTimeout(t *testing.T) {
-	srv := newHTTPServer(":0", http.NotFoundHandler())
+	baseCtx, cancel := context.WithCancel(context.Background())
+	srv := newHTTPServer(":0", http.NotFoundHandler(), baseCtx)
 	if srv.ReadTimeout <= 0 {
 		t.Fatalf("expected positive ReadTimeout, got %v", srv.ReadTimeout)
 	}
@@ -88,6 +89,25 @@ func TestHTTPServerConfiguresReadTimeout(t *testing.T) {
 	}
 	if srv.WriteTimeout != 0 {
 		t.Fatalf("expected WriteTimeout=0 so long-lived SSE streams are not interrupted, got %v", srv.WriteTimeout)
+	}
+	if srv.BaseContext == nil {
+		t.Fatal("expected BaseContext to be configured on HTTP server")
+	}
+	gotCtx := srv.BaseContext(nil)
+	if gotCtx.Err() != nil {
+		t.Fatalf("expected uncanceled BaseContext before cancel, got %v", gotCtx.Err())
+	}
+	cancel()
+	if !errors.Is(gotCtx.Err(), context.Canceled) {
+		t.Fatalf("expected BaseContext to propagate cancellation, got %v", gotCtx.Err())
+	}
+
+	fallbackSrv := newHTTPServer(":0", http.NotFoundHandler(), nil)
+	if fallbackSrv.BaseContext == nil {
+		t.Fatal("expected BaseContext to be non-nil even when baseCtx is nil")
+	}
+	if fallbackCtx := fallbackSrv.BaseContext(nil); fallbackCtx == nil || fallbackCtx.Err() != nil {
+		t.Fatalf("expected active fallback BaseContext, got %v", fallbackCtx)
 	}
 }
 
