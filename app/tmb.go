@@ -893,9 +893,9 @@ func tmbEstimateLineBusesFromSamples(route rtRoute, prof *rtLineProfile, directi
 		}
 		clampedEta := math.Max(0, obs.etaSec)
 		backKm := (clampedEta / 3600.0) * tmbBusCommercialKmh
-		targetKm := cum[obs.stopIdx] - backKm
-		if targetKm < 0 {
-			targetKm = 0
+		targetKm, onRoute := estimatedKmFromOrigin(cum[obs.stopIdx], backKm)
+		if !onRoute {
+			continue
 		}
 		lat, lon, brg, nextIdx := tmbInterpolateStops(d.Stops, cum, targetKm)
 		status := "IN_TRANSIT_TO"

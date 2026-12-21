@@ -2782,6 +2782,19 @@ ok('.stop-heat-col-expand exposes localized expand/collapse labels and updates o
     title: 'Arrossega o prem per canviar l\'alçada del mapa'
   });
 
+  const winListeners = new Map();
+  const frames = [];
+  const mapVars = new Map();
+  let mapWrites = 0;
+  const mapContainer = {
+    style: {
+      setProperty: (k, v) => { mapWrites++; mapVars.set(k, String(v)); },
+      getPropertyValue: (k) => mapVars.get(k) || '',
+      removeProperty: (k) => mapVars.delete(k)
+    }
+  };
+  const sheetTabs = makeNode('div');
+
   let dirBarBottom = 180;
   const dirBar = { getBoundingClientRect: () => ({ bottom: dirBarBottom, height: 48 }) };
   const appHeader = { getBoundingClientRect: () => ({ bottom: 56, height: 56 }) };
@@ -2790,15 +2803,16 @@ ok('.stop-heat-col-expand exposes localized expand/collapse labels and updates o
     innerHeight: 812,
     scrollY: 0,
     matchMedia: () => ({ matches: true }),
-    addEventListener() {}
+    addEventListener(type, fn) { winListeners.set(type, fn); }
   };
 
   const sandbox = {
     window: win,
+    requestAnimationFrame: (fn) => frames.push(fn),
     document: {
       body,
       createElement: (tag) => makeNode(tag),
-      getElementById: (id) => (id === 'map-resize-bar' ? resizeBar : null),
+      getElementById: (id) => ({ 'map-resize-bar': resizeBar, 'map-container': mapContainer, 'mobile-sheet-tabs': sheetTabs }[id] || null),
       querySelector: (sel) => {
         if (sel === '#view-active-line .target-card') return card;
         if (sel === '#view-active-line .direction-bar') return dirBar;
@@ -2861,6 +2875,34 @@ ok('.stop-heat-col-expand exposes localized expand/collapse labels and updates o
   dirBarBottom = 180;
   app.syncMobileLineMetrics();
   assert.equal(handle.getAttribute('aria-valuemax'), '522', 'restored viewport updates aria-valuemax back to 522');
+
+  // Scrolling moves the map controls once per frame, scoped to the map, and skips unchanged values
+  app.setupMobileSheetTabs();
+  const drain = () => frames.splice(0).forEach((fn) => fn());
+  dirBarBottom = 100;
+  mapWrites = 0;
+  for (let i = 0; i < 5; i++) winListeners.get('scroll')();
+  assert.equal(frames.length, 1, 'scroll events in one frame share one update');
+  drain();
+  assert.equal(mapVars.get('--mobile-map-ctrl-top'), '56px', 'controls follow the direction bar (100 - 56 + 12)');
+  assert.equal(cssVars.has('--mobile-map-ctrl-top'), false, 'the variable is not written on <body>');
+  winListeners.get('scroll')();
+  drain();
+  assert.equal(mapWrites, 1, 'an unchanged offset is not written again');
+  dirBarBottom = 180;
+  app.syncMobileLineMetrics();
+
+  // Periodic refreshes keep identical markup (and so keyboard focus), unless another writer changed it
+  let writes = 0;
+  const box = { firstChild: null, lastChild: null, set innerHTML(v) { writes++; this.firstChild = this.lastChild = { v }; } };
+  app.setHtmlIfChanged(box, '<b>1</b>');
+  app.setHtmlIfChanged(box, '<b>1</b>');
+  assert.equal(writes, 1, 'identical markup is not rebuilt');
+  app.setHtmlIfChanged(box, '<b>2</b>');
+  assert.equal(writes, 2, 'changed markup is');
+  box.lastChild = { appended: true };
+  app.setHtmlIfChanged(box, '<b>2</b>');
+  assert.equal(writes, 3, 'content appended by another writer is replaced');
 
   // 4. Single-pointer click preset cycling: [56, 289, 522] (WCAG 2.5.7)
   // Current is 200 -> next preset above 208 is 289 -> then 522 -> wraps to 56 -> 289

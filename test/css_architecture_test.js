@@ -407,4 +407,11 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
   );
 }
 
+// Blurring what is behind a panel makes the phone redraw it on every map move.
+for (const file of fs.readdirSync(CSS_DIR, { recursive: true }).filter(f => f.endsWith('.css'))) {
+  const css = fs.readFileSync(path.join(CSS_DIR, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.ok(!/backdrop-filter/.test(css), `${file}: use an opaque or tinted background instead of backdrop-filter`);
+}
+console.log('  ✓ no stylesheet uses backdrop-filter');
+
 console.log('🎉 ALL CSS ARCHITECTURE ASSERTIONS PASSED!');

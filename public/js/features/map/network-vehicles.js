@@ -383,9 +383,11 @@ function buildMoventisPopupHtml(b, feed) {
       const { ring, liveDot, estDot, neutral } = this.themeTokens();
       const radius = this._vehRadius || vehicleRadiusForZoom(this.map.getZoom());
 
-      for (const bus of buses) {
-        const key = networkBusMarkerKey(bus);
+      for (const incoming of buses) {
+        const key = networkBusMarkerKey(incoming);
         if (!key.endsWith('|') && key !== '|') liveKeys.add(key);
+        const existing = this.busMarkersMap.get(key);
+        const bus = window.__ArriboShared?.newestGpsFix?.(incoming, existing?.busData) || incoming;
 
         const bLat = bus.lat !== undefined ? bus.lat : bus.latitude;
         const bLon = bus.lon !== undefined ? bus.lon : bus.longitude;
@@ -399,7 +401,6 @@ function buildMoventisPopupHtml(b, feed) {
           ? geom.secondary
           : (geom.primary && geom.primary.length > 1 ? geom.primary : []);
         const followRoute = !bus.offRoute && targetPolyline.length > 1;
-        const existing = this.busMarkersMap.get(key);
         let snapped = { lat, lon, bearing: bus.bearing || 0 };
         if (followRoute) {
           const hintIndex = (existing && existing.targetPolyline === targetPolyline && Number.isInteger(existing._segIdx)) ? existing._segIdx : -1;

@@ -9,7 +9,7 @@ Authoritative reference for user interface patterns, button aesthetics, design t
 Arribo! is a high-precision transit telemetry platform for Catalonia-wide public transit (originating from Mataró Bus Urbà L1–L8). The interface is built on three core visual pillars:
 
 1. **Telemetry Precision (Emerald Accent)**: The signature brand color is Emerald (`--brand`: `#34d399` in Dark mode, `#006950` in Light mode), representing live, real-time GPS telemetry and what is selected or interactive.
-2. **Glassmorphism & Depth**: Surfaces utilize multi-layered elevation tokens (`--bg-surface`, `--bg-surface-elevated`, `--bg-surface-glass`) paired with subtle backdrop blurs (`16px`) and crisp micro-borders (`1px solid var(--border-subtle)`).
+2. **Opaque Depth**: Surfaces utilize multi-layered elevation tokens (`--bg-surface`, `--bg-surface-elevated`, `--bg-surface-glass`, `--bg-surface-panel`), shadows and crisp micro-borders (`1px solid var(--border-subtle)`). Never use `backdrop-filter`: the live map moves under these surfaces, so the GPU would redo the blur every frame. Overlays use a darker scrim instead.
 3. **Tactile Micro-Interactions**: Interactive buttons respond to user intent with property-specific transitions (`150ms cubic-bezier(0.2, 0, 0, 1)` via `--btn-transition`, while general motion tokens use `--ease-out: cubic-bezier(0.16, 1, 0.3, 1)`), subtle hover elevation (`translateY(-1px)`), active press compression (`translateY(0)`), and high-contrast accessible `:focus-visible` rings.
 
 ---

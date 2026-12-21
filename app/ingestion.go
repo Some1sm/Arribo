@@ -620,7 +620,7 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 	if truthy(b.Get("offRoute")) {
 		offRouteM = b.Get("offRouteM")
 	}
-	d.w.fr.ingestVehicle(O(
+	snap := O(
 		"vehicleId", or(vehicleIDRaw, "mataro_"+lID+"_"+jsString(or(b.Get("plateNumber"), "bus"))),
 		"lineId", lID,
 		"lineCode", lineCode,
@@ -650,7 +650,11 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 		"toSeq", b.Get("toSeq"),
 		"totalProgress", b.Get("totalProgress"),
 		"distanceToNextMeters", b.Get("distanceToNextMeters"),
-	))
+	)
+	if truthy(b.Get("isHeldPosition")) {
+		snap.Set("isHeldPosition", true)
+	}
+	d.w.fr.ingestVehicle(snap)
 	if d.stopping.Load() {
 		return
 	}

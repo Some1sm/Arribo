@@ -59,8 +59,6 @@ html:has(body.is-active-line-view.is-line-map-explore) { overflow: hidden; }
     z-index: 25;
     margin: 0 0 var(--space-3);
     pointer-events: auto;
-    backdrop-filter: blur(var(--blur-md));
-    -webkit-backdrop-filter: blur(var(--blur-md));
     box-shadow: var(--shadow-md);
   }
 
@@ -79,8 +77,6 @@ html:has(body.is-active-line-view.is-line-map-explore) { overflow: hidden; }
 
   body.is-active-line-view .line-selector-card {
     background: var(--bg-surface-panel);
-    backdrop-filter: blur(var(--blur-md));
-    -webkit-backdrop-filter: blur(var(--blur-md));
     border-color: var(--border-strong);
     border-bottom: none;
     border-bottom-left-radius: 0;
@@ -115,8 +111,6 @@ html:has(body.is-active-line-view.is-line-map-explore) { overflow: hidden; }
     z-index: 20;
     margin-top: 0;
     background: var(--bg-surface-panel);
-    backdrop-filter: blur(var(--blur-md));
-    -webkit-backdrop-filter: blur(var(--blur-md));
     border-color: var(--border-strong);
     border-top: none;
     border-top-left-radius: 0;
@@ -172,8 +166,6 @@ html:has(body.is-active-line-view.is-line-map-explore) { overflow: hidden; }
   body.is-active-line-view .departures-card,
   body.is-active-line-view .stops-browser-card {
     background: var(--bg-surface-panel);
-    backdrop-filter: blur(var(--blur-md));
-    -webkit-backdrop-filter: blur(var(--blur-md));
     border-color: var(--border-strong);
     box-shadow: var(--shadow-md);
   }
@@ -276,8 +268,6 @@ html:has(body.is-active-line-view.is-line-map-explore) { overflow: hidden; }
   body.is-active-line-view .map-bus-counter-tag,
   body.is-active-line-view .btn-map-control {
     background: var(--bg-surface-panel);
-    backdrop-filter: blur(var(--blur-md));
-    -webkit-backdrop-filter: blur(var(--blur-md));
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-full);
     box-shadow: var(--shadow-sm);
@@ -305,8 +295,6 @@ html:has(body.is-active-line-view.is-line-map-explore) { overflow: hidden; }
     padding: 0.3rem 0.78rem;
     margin: 0 0 0 52px;
     background: var(--bg-surface-panel);
-    backdrop-filter: blur(var(--blur-md));
-    -webkit-backdrop-filter: blur(var(--blur-md));
     border-color: var(--border-strong);
     border-radius: var(--radius-full);
     box-shadow: var(--shadow-sm);
@@ -322,8 +310,6 @@ html:has(body.is-active-line-view.is-line-map-explore) { overflow: hidden; }
     min-height: 0;
     max-height: 56vh;
     background: var(--bg-surface-panel);
-    backdrop-filter: blur(var(--blur-md));
-    -webkit-backdrop-filter: blur(var(--blur-md));
     border-color: var(--border-strong);
     border-radius: var(--radius-xl) var(--radius-xl) var(--radius-lg) var(--radius-lg);
     padding: var(--space-3) var(--space-5) var(--space-4);
@@ -450,8 +436,6 @@ html:has(body.is-active-line-view.is-line-map-explore) { overflow: hidden; }
 
   body.is-active-line-view #view-explorer-grid .telemetry-card {
     background: var(--bg-surface-panel);
-    backdrop-filter: blur(var(--blur-md));
-    -webkit-backdrop-filter: blur(var(--blur-md));
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-md);
   }
@@ -468,8 +452,6 @@ html:has(body.is-active-line-view.is-line-map-explore) { overflow: hidden; }
     margin: 0 var(--space-4) var(--space-4);
     border-radius: var(--radius-xl);
     background: var(--bg-surface-panel);
-    backdrop-filter: blur(var(--blur-md));
-    -webkit-backdrop-filter: blur(var(--blur-md));
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-md);
     pointer-events: auto;

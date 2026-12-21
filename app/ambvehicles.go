@@ -844,8 +844,13 @@ func ambVehicleJSONWithPreds(s *movStatic, id int, line movLine, v ambVeh, preds
 	busKm := 0.0
 	busIdx := -1
 	if rt != nil && len(rt.Stops) >= 2 {
-		if km, _, _, ok := movKmNearDir(*rt, lat, lon, v.Bearing, v.HasBearing); ok {
+		if km, _, segBearing, ok := movKmNearDir(*rt, lat, lon, v.Bearing, v.HasBearing); ok {
 			busKm = km
+			if !res.hasBearing {
+				// Heading of the stretch the bus is on, not of the nearest stop: on
+				// a road used both ways that stop can belong to the other direction.
+				bearingVal = segBearing
+			}
 			endKm := rt.Stops[len(rt.Stops)-1].Km
 			if endKm > rt.Stops[0].Km {
 				pct := math.Round((km - rt.Stops[0].Km) / (endKm - rt.Stops[0].Km) * 100)
@@ -1273,48 +1278,6 @@ var (
 	ambBearingScanCalls  atomic.Int64
 )
 
-// ambBearingNearProfile estimates the road heading near (lat, lon) using the
-// AMB GTFS line profile's geometry (or stop sequence).
-func ambBearingNearProfile(d *rtLineDirection, lat, lon float64) float64 {
-	ambBearingScanCalls.Add(1)
-	if d == nil {
-		return 0
-	}
-	if len(d.Geometry) >= 2 {
-		best, bd := 0, 1e18
-		for i, pt := range d.Geometry {
-			dist := (pt[0]-lat)*(pt[0]-lat) + (pt[1]-lon)*(pt[1]-lon)
-			if dist < bd {
-				bd, best = dist, i
-			}
-		}
-		a, b := d.Geometry[best], d.Geometry[best]
-		if best+1 < len(d.Geometry) {
-			b = d.Geometry[best+1]
-		} else if best > 0 {
-			a = d.Geometry[best-1]
-		}
-		return bearing(a[0], a[1], b[0], b[1])
-	}
-	if len(d.Stops) >= 2 {
-		best, bd := 0, 1e18
-		for i, st := range d.Stops {
-			dist := (st.Lat-lat)*(st.Lat-lat) + (st.Lon-lon)*(st.Lon-lon)
-			if dist < bd {
-				bd, best = dist, i
-			}
-		}
-		a, b := d.Stops[best], d.Stops[best]
-		if best+1 < len(d.Stops) {
-			b = d.Stops[best+1]
-		} else if best > 0 {
-			a = d.Stops[best-1]
-		}
-		return bearing(a.Lat, a.Lon, b.Lat, b.Lon)
-	}
-	return 0
-}
-
 type ambCatalogEntry struct {
 	info     operatorInfo
 	op       *rtCatalogOp
@@ -1520,7 +1483,7 @@ func precomputeAmbCatalogVeh(v ambVeh, snapAt time.Time, info operatorInfo, op *
 			}
 			if sel != nil {
 				dest = sel.Headsign
-				bearingVal = ambBearingNearProfile(sel, v.Lat, v.Lon)
+				bearingVal = ambBearingNearProfile(sel, v.Lat, v.Lon, v.Bearing, v.HasBearing)
 			}
 		}
 	}

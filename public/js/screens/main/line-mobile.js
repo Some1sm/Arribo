@@ -5,6 +5,8 @@
   const doc = document;
   const MQ = '(max-width: 1080px)';
   const MW = '--mobile-map-window';
+  const HH = '--mobile-header-h';
+  const CT = '--mobile-map-ctrl-top';
   const DB = '#view-active-line .direction-bar';
   const $ = (id) => doc.getElementById(id);
   const qs = (s) => doc.querySelector?.(s);
@@ -15,23 +17,27 @@
   const cl = () => doc.body?.classList;
   const fin = Number.isFinite;
   const { max: mx, min: mn, round: rd } = Math;
+  // Skips unchanged values: a custom property restyles everything below it.
+  const setVar = (s, k, v) => { if (s?.setProperty && s.getPropertyValue?.(k) !== v) s.setProperty(k, v); };
 
   Object.assign(TransitApp.prototype, {
     isMobileLineView() {
       return Boolean(window?.matchMedia?.(MQ)?.matches && cl()?.contains?.('is-active-line-view'));
     },
 
-    syncMobileLineMetrics() {
+    syncMobileLineMetrics({ aria = true } = {}) {
       const bs = doc.body?.style;
       if (!bs?.setProperty) return;
       const m = this.isMobileLineView();
       cl()?.toggle?.('is-mobile-line-view', m);
-      if (!m) { ['--mobile-header-h', '--mobile-map-ctrl-top', MW].forEach((k) => bs.removeProperty(k)); return; }
+      // Only the map's controls read CT, so it lives there and not on <body>.
+      const map = $('map-container')?.style;
+      if (!m) { [HH, MW].forEach((k) => bs.removeProperty(k)); map?.removeProperty?.(CT); return; }
       const hb = mx(0, rd(rect(qs('.app-header'))?.bottom || 56));
-      bs.setProperty('--mobile-header-h', `${hb}px`);
       const dr = cl()?.contains?.('is-line-map-explore') ? null : qs('#view-active-line .direction-bar')?.getBoundingClientRect?.();
-      bs.setProperty('--mobile-map-ctrl-top', `${dr && dr.height > 0 ? Math.round(dr.bottom - hb + 12) : 12}px`);
-      this._syncMobileSheetAria?.();
+      setVar(bs, HH, `${hb}px`);
+      setVar(map, CT, `${dr && dr.height > 0 ? Math.round(dr.bottom - hb + 12) : 12}px`);
+      if (aria) this._syncMobileSheetAria?.();
     },
 
     setMobileSheetTab(tab) {
@@ -67,7 +73,11 @@
         (this._mobileStopsCountObserver = new MutationObserver(sync)).observe(src, { childList: true, characterData: true, subtree: true });
       }
       const onR = () => { if (this.isMobileLineView()) this.syncMobileLineMetrics(); };
-      if (typeof window?.addEventListener === 'function' && !this._mobileResizeBound) { this._mobileResizeBound = true; window.addEventListener('resize', onR); window.addEventListener('scroll', onR, { passive: true }); }
+      // Scrolling only moves the controls (the sheet's ARIA range is
+      // scroll-invariant): at most once a frame, without the ARIA pass.
+      let raf = 0;
+      const onS = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (this.isMobileLineView()) this.syncMobileLineMetrics({ aria: false }); }); };
+      if (typeof window?.addEventListener === 'function' && !this._mobileResizeBound) { this._mobileResizeBound = true; window.addEventListener('resize', onR); window.addEventListener('scroll', onS, { passive: true }); }
       this.setupMobileSheetDrag();
       if (typeof ResizeObserver === 'function' && !this._mobileBannerObserver) {
         const els = [qs('.app-header'), qs(DB), $('route-disruption-banner'), $('upstream-outage-banner')].filter(Boolean);

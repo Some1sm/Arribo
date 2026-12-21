@@ -165,6 +165,7 @@
     'map.popup.ghostDep': " (salida <strong>{time}</strong>)",
     'map.popup.offRouteNotice': "<strong>Fuera de recorrido:</strong> el GPS lo sitúa a {m} m de la ruta de la línea (desvío, atajo u obras). Se muestra donde está, no sobre la ruta.",
     'map.popup.offRouteFallback': "más de 75",
+    'map.popup.heldNotice': "<strong>Sin señal GPS:</strong> se muestra la última posición conocida, donde el bus estaba parado. Puede haber vuelto a arrancar.",
     'map.popup.headingLabel': "Rumbo",
     'map.popup.headingTitle': "Rumbo: {compass} ({deg}°)",
     'map.popup.progressLabel': "Progreso",

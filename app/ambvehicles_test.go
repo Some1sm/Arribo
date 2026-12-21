@@ -1618,25 +1618,25 @@ func TestAmbHelpersDelayTextBearingCacheAndCatalogLookup(t *testing.T) {
 	}
 
 	// 4. ambBearingNearProfile (nil, geometry mid/end, stops mid/end, <2 points)
-	if got := ambBearingNearProfile(nil, 41.40, 2.17); got != 0 {
+	if got := ambBearingNearProfile(nil, 41.40, 2.17, 0, false); got != 0 {
 		t.Errorf("ambBearingNearProfile(nil) = %v, want 0", got)
 	}
 	geomDir := &rtLineDirection{
 		Geometry: [][2]float64{{41.40, 2.17}, {41.41, 2.17}, {41.42, 2.17}},
 	}
-	if got := ambBearingNearProfile(geomDir, 41.40, 2.17); got > 5 && got < 355 {
+	if got := ambBearingNearProfile(geomDir, 41.40, 2.17, 0, false); got > 5 && got < 355 {
 		t.Errorf("ambBearingNearProfile(geom start) = %v, want ~0 (North)", got)
 	}
-	if got := ambBearingNearProfile(geomDir, 41.42, 2.17); got > 5 && got < 355 {
+	if got := ambBearingNearProfile(geomDir, 41.42, 2.17, 0, false); got > 5 && got < 355 {
 		t.Errorf("ambBearingNearProfile(geom end) = %v, want ~0 (North)", got)
 	}
 	stopsDir := &rtLineDirection{
 		Stops: []rtLineStop{{Lat: 41.40, Lon: 2.17}, {Lat: 41.40, Lon: 2.18}},
 	}
-	if got := ambBearingNearProfile(stopsDir, 41.40, 2.18); got < 80 || got > 100 {
+	if got := ambBearingNearProfile(stopsDir, 41.40, 2.18, 0, false); got < 80 || got > 100 {
 		t.Errorf("ambBearingNearProfile(stops end) = %v, want ~90 (East)", got)
 	}
-	if got := ambBearingNearProfile(&rtLineDirection{Stops: []rtLineStop{{Lat: 41.40, Lon: 2.17}}}, 41.40, 2.17); got != 0 {
+	if got := ambBearingNearProfile(&rtLineDirection{Stops: []rtLineStop{{Lat: 41.40, Lon: 2.17}}}, 41.40, 2.17, 0, false); got != 0 {
 		t.Errorf("ambBearingNearProfile(<2 stops) = %v, want 0", got)
 	}
 

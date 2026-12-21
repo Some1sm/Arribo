@@ -122,6 +122,7 @@ type MataroTracker struct {
 	allStopsMap               *JSMap // sId -> *Obj
 	staticLineCache           *JSMap // `${lId}_${dir}` -> *Obj
 	vehicleHistory            *JSMap // vId -> *Obj
+	stopPosCache              map[stopsKey][]float64
 	ghostHysteresisMemory     *JSMap // ghost key -> float64 ms
 	stopDeparturesMemoryCache *JSMap // key -> *stopDepCacheEntry
 	stopCacheTtlMs            float64
@@ -369,7 +370,8 @@ func (t *MataroTracker) recordVehicleStateWithLastSeen(v *Obj, lastSeenOverride 
 	if isUndef(lastSeen) {
 		lastSeen = or(v.Get("lastSeen"), or(v.Get("timestamp"), now))
 	}
-	t.vehicleHistory.Set(vID, O(
+	streak, streakFix := t.offRouteStreakOf(vID, v)
+	entry := O(
 		"vehicleId", vID,
 		"lineId", lID,
 		"direction", jsString(dir),
@@ -386,7 +388,12 @@ func (t *MataroTracker) recordVehicleStateWithLastSeen(v *Obj, lastSeenOverride 
 		"origin", or(v.Get("origin"), ""),
 		"destination", or(v.Get("destination"), ""),
 		"isEstimated", truthy(v.Get("isEstimated")),
-	))
+	)
+	if streak > 0 {
+		entry.Set("offRouteStreak", streak)
+		entry.Set("offRouteFixAt", streakFix)
+	}
+	t.vehicleHistory.Set(vID, entry)
 }
 
 // objGet reads a property of any value (undefined unless it is an object).

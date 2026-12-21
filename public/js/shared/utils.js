@@ -7,6 +7,17 @@
 
   const s = global.__ArriboShared || {};
 
+  // Whether the page may read the position: 'granted', 'prompt' (not asked yet,
+  // or the browser will not say), 'denied' or 'unavailable'. Asking opens no dialog.
+  async function geolocationPermission() {
+    if (!navigator.geolocation || !window.isSecureContext) return 'unavailable';
+    try {
+      return (await navigator.permissions.query({ name: 'geolocation' })).state;
+    } catch {
+      return 'prompt';
+    }
+  }
+
   function bindAccessibleTooltip(triggerEl, tooltipEl, overlayId, text) {
     if (!triggerEl) return;
     triggerEl.removeAttribute('data-tooltip');
@@ -139,6 +150,7 @@
     syncDisclosureButton: s.syncDisclosureButton,
     disclosureAttrs: s.disclosureAttrs,
     bindAccessibleTooltip,
+    geolocationPermission,
     refreshMarkerPopup: s.refreshMarkerPopup,
     clearMarkerPopupState: s.clearMarkerPopupState,
     renderScrollableRegion: s.renderScrollableRegion,

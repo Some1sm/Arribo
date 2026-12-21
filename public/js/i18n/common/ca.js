@@ -149,6 +149,7 @@
     'map.popup.ghostDep': " (sortida <strong>{time}</strong>)",
     'map.popup.offRouteNotice': "<strong>Fora del recorregut:</strong> el GPS el situa a {m} m de la ruta de la línia (desviament, drecera o obres). Es mostra on és, no sobre la ruta.",
     'map.popup.offRouteFallback': "més de 75",
+    'map.popup.heldNotice': "<strong>Sense senyal GPS:</strong> es mostra l'última posició coneguda, on el bus estava aturat. Pot haver tornat a arrencar.",
     'map.popup.headingLabel': "Rumb",
     'map.popup.headingTitle': "Rumb: {compass} ({deg}°)",
     'map.popup.progressLabel': "Progrés",

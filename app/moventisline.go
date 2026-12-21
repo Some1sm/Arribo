@@ -839,25 +839,9 @@ func movAmbGpsStopDeps(p *movPoller, id int, code string, stopNum int, routes []
 		if age > ambVehMaxAge {
 			continue
 		}
-		var rt *movRoute
-		for i := range routes {
-			if routes[i].Trayecto == v.Dir {
-				rt = &routes[i]
-				break
-			}
-		}
-		if rt == nil && len(routes) > 0 {
-			bestKm := 1.5
-			for i := range routes {
-				cand := &routes[i]
-				for _, st := range cand.Stops {
-					if d := haversineKm(v.Lat, v.Lon, st.Lat, st.Lon); d < bestKm {
-						bestKm = d
-						rt = cand
-					}
-				}
-			}
-		}
+		// Same route choice as the map, so a bus counts for the direction it is
+		// drawn in. A bus too far from the route is dropped by movKmNearDir below.
+		rt := movSelectRouteForAmb(routes, v)
 		if rt == nil || len(rt.Stops) < 2 {
 			continue
 		}
@@ -871,7 +855,7 @@ func movAmbGpsStopDeps(p *movPoller, id int, code string, stopNum int, routes []
 		if stopIdx < 0 {
 			continue
 		}
-		busKm, ok := movKmNear(*rt, v.Lat, v.Lon)
+		busKm, _, _, ok := movKmNearDir(*rt, v.Lat, v.Lon, v.Bearing, v.HasBearing)
 		if !ok {
 			continue
 		}

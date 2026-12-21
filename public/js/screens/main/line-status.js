@@ -601,7 +601,7 @@
           </button>
         `;
 
-        container.innerHTML = html;
+        this.setHtmlIfChanged(container, html);
       }
     }
 
@@ -630,7 +630,7 @@
         `;
 
         toolbarContainer.style.display = 'flex';
-        toolbarContainer.innerHTML = tabsHtml;
+        this.setHtmlIfChanged(toolbarContainer, tabsHtml);
       }
     }
 

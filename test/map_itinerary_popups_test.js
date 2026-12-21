@@ -890,6 +890,12 @@ async function testBuildBusPopupHtml() {
   assert.ok(liveHtml.includes('+6'));
   assert.ok(liveHtml.includes('map-popup-offroute-notice'));
   assert.ok(liveHtml.includes('120'));
+  assert.ok(!liveHtml.includes('GPS:</strong>'), 'no lost-signal warning on a live bus');
+  const heldHtml = mapInst.buildBusPopupHtml(
+    { vehicleId: '2671', lineCode: 'L1', lat: 41.53612, lon: 2.44234, speedKmh: 0, isEstimated: true, isHeldPosition: true },
+    { isGhost: false, isEst: true, busColor: '#ef4444', bearingAngle: 90 }
+  );
+  assert.ok(heldHtml.includes('Sense senyal GPS'), 'a stopped bus that lost its GPS says so');
   assert.ok(liveHtml.includes('Stop &lt;A&gt;'));
   assert.ok(liveHtml.includes('Stop &lt;B&gt;'));
   assert.ok(liveHtml.includes('64%'));

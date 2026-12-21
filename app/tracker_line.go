@@ -587,7 +587,7 @@ func (t *MataroTracker) assembleLineDetails(lineID any, direction any, opts *Obj
 // and projects recently lost ones along the route.
 func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Obj, stops []*Obj, dirID string, allLineLive []any, now float64, lineRoutes []*Obj) []*Obj {
 	var result []*Obj
-	polyCoords := t.routeCoords(route)
+	polyCoords, polyTable := t.routePolyTable(route)
 	src := lineRoutes
 	if len(src) == 0 {
 		src = []*Obj{route}
@@ -603,7 +603,7 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 	for _, x := range liveBuses {
 		b := asObj(x)
 		p := ptAny(b.Get("lat"), b.Get("lon"))
-		snapped := snapPointToPolyline(p, polyCoords)
+		snapped := snapToRoutePass(p, b.Get("bearing"), polyCoords, polyTable.Cum)
 		vKey := jsString(b.Get("vehicleId"))
 		pv, hasPrev := t.vehicleHistory.Get(vKey)
 		var prevHist *Obj
@@ -678,7 +678,7 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 			"offRouteFixAt", fixAt,
 		))
 
-		seg := t.findNearestSegment(roadLat, roadLon, stops)
+		seg := t.findSegmentOnPass(roadLat, roadLon, stops, polyCoords, polyTable.Cum, snapped.Along, snapped.Ambiguous)
 		speedCmp := 0.0
 		if f, ok := speedKmh.(float64); ok {
 			speedCmp = f
@@ -730,7 +730,7 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 		var statusText string
 		switch {
 		case isEst && isStaleFix:
-			statusText = "⚡ Estimació (" + numToString(jsRound(busAgeSec)) + "s sense GPS)"
+			statusText = staleFixLabel(speedKmh, numToString(jsRound(busAgeSec))+"s")
 		case isEst:
 			statusText = "⚡ Estimació per pèrdua temporal de senyal"
 		case isGhostDelay:
@@ -820,6 +820,7 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 			"origin", or(b.Get("origin"), ""),
 			"destination", or(b.Get("destination"), ""),
 			"statusText", statusText,
+			"isHeldPosition", heldAtLastFix(isEst, speedKmh),
 			"tripStartTime", tripStartTime,
 			"tripStartStop", tripStartStop,
 			"tripStartSource", tss,
@@ -875,7 +876,8 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 			continue
 		}
 		hSpeed := jsNumber(hist.Get("speedKmh"))
-		est, ok := extrapolatePolylinePosition(normalizeCoordAny(hist), hist.Get("bearing"), elapsed, hSpeed, polyCoords)
+		held := hSpeed <= stoppedKmh
+		est, ok := lostBusPosition(hist, elapsed, hSpeed, polyCoords)
 		if !ok {
 			continue
 		}
@@ -898,7 +900,7 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 		if bunched {
 			continue
 		}
-		seg := t.findNearestSegment(est.Lat, est.Lon, stops)
+		seg := t.estimatedSegment(est, stops, polyCoords, polyTable.Cum)
 		elapsedMin := math.Floor(elapsed / 60)
 		elapsedText := numToString(jsRound(elapsed)) + "s"
 		if elapsedMin > 0 {
@@ -916,6 +918,7 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 				delayFmt = "Puntual"
 			}
 		}
+		shownSpeed, statusText := lostBusLabel(held, hSpeed, elapsedText)
 		recMs := jsNumber(or(obs, hist.Get("lastSeen")))
 		var tss any
 		if truthy(hist.Get("tripStartTime")) {
@@ -933,7 +936,7 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 			"longitude", est.Lon,
 			"bearing", est.BearingRaw,
 			"compass", getCompassDirection(jsNumber(est.BearingRaw)),
-			"speedKmh", math.Max(15, math.Min(45, hSpeed)),
+			"speedKmh", shownSpeed,
 			"hasSpeed", true,
 			"delayMins", delay,
 			"hasDelay", hasDelay,
@@ -946,7 +949,7 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 			"timestamp", hist.Get("lastSeen"),
 			"origin", or(hist.Get("origin"), ""),
 			"destination", or(hist.Get("destination"), ""),
-			"statusText", "⚡ Estimació de posició ("+elapsedText+" sense GPS)",
+			"statusText", statusText, "isHeldPosition", held,
 			"tripStartTime", or(hist.Get("tripStartTime"), nil),
 			"tripStartStop", or(hist.Get("tripStartStop"), nil),
 			"tripStartSource", tss,
@@ -987,18 +990,14 @@ func stopCoord(s *Obj, long, short string) any {
 
 // findNearestSegment finds the stop segment a position is on and its progress.
 func (t *MataroTracker) findNearestSegment(lat, lon float64, stops []*Obj) *Obj {
+	return t.segmentFromStop(lat, lon, stops, nearestStopIndex(lat, lon, stops))
+}
+
+// segmentFromStop describes the stretch from the given stop to the next one.
+func (t *MataroTracker) segmentFromStop(lat, lon float64, stops []*Obj, minIdx int) *Obj {
 	if len(stops) == 0 {
 		return O("fromStop", "Mataró", "toStop", "Destí", "fromSeq", 1.0, "toSeq", 1.0,
 			"totalProgress", 50.0, "secondsToNextStop", 60.0, "distanceToNextMeters", 300.0)
-	}
-	minIdx := 0
-	minDist := math.Inf(1)
-	for i, s := range stops {
-		d := distM(lat, lon, jsNumber(stopCoord(s, "latitude", "lat")), jsNumber(stopCoord(s, "longitude", "lon")))
-		if !math.IsNaN(d) && d < minDist {
-			minDist = d
-			minIdx = i
-		}
 	}
 	fromIdx := max(0, min(len(stops)-2, minIdx))
 	toIdx := min(len(stops)-1, fromIdx+1)
@@ -1441,7 +1440,8 @@ func (t *MataroTracker) synthesizeMissingScheduledBuses(lID string, direction an
 			} else if sched.StopsRaw != nil {
 				stopsForDir = stopsList(any(sched.StopsRaw))
 			}
-			seg := t.findNearestSegment(lat, lon, stopsForDir)
+			along := trip.progress * tbl.Total
+			seg := t.findSegmentOnPass(lat, lon, stopsForDir, raw, tbl.Cum, along, hasPassBeside(LatLon{lat, lon}, along, raw, tbl.Cum))
 			fromStop, toStop = seg.Get("fromStop"), seg.Get("toStop")
 			fromSeq, toSeq = seg.Get("fromSeq"), seg.Get("toSeq")
 

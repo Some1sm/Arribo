@@ -504,7 +504,7 @@
         dot.style.height = isTarget ? '22px' : '14px';
         dot.style.backgroundColor = isTarget ? meta.lineColor : '#06b6d4';
         dot.style.boxShadow = isTarget ? `0 0 10px ${meta.lineColor}` : '0 0 10px rgba(0,0,0,0.5)';
-        dot.style.animation = isTarget ? 'pulse-dot 1.5s infinite' : '';
+        dot.style.animation = isTarget ? 'pulse-dot 1.5s 2' : '';
       });
     },
 

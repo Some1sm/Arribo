@@ -169,9 +169,7 @@ body.network-map-filter-open {
   inset: 0;
   z-index: 2490;
   background: var(--bg-main);
-  opacity: 0.76;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  opacity: 0.88;
   pointer-events: auto;
 }
 .network-map-filter-menu {

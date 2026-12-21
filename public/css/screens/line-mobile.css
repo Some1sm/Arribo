@@ -38,7 +38,7 @@
   /* Compact 1-line frosted top banners (disruption / outage / reorder) */
   body.is-active-line-view.is-mobile-line-view #upstream-outage-banner,
   body.is-active-line-view.is-mobile-line-view #route-disruption-banner,
-  body.is-active-line-view.is-mobile-line-view #reorder-mode-banner { position: relative; z-index: 25; margin: 0 0 var(--space-2); padding: 0.36rem 0.62rem; flex-wrap: nowrap; align-items: center; gap: 0.45rem; border-radius: var(--radius-lg); backdrop-filter: blur(var(--blur-md)); -webkit-backdrop-filter: blur(var(--blur-md)); box-shadow: var(--shadow-sm); pointer-events: auto; }
+  body.is-active-line-view.is-mobile-line-view #reorder-mode-banner { position: relative; z-index: 25; margin: 0 0 var(--space-2); padding: 0.36rem 0.62rem; flex-wrap: nowrap; align-items: center; gap: 0.45rem; border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); pointer-events: auto; }
   body.is-active-line-view.is-mobile-line-view #upstream-outage-banner { order: 1; }
   body.is-active-line-view.is-mobile-line-view #route-disruption-banner { order: 2; }
   body.is-active-line-view.is-mobile-line-view #reorder-mode-banner { order: 3; }
@@ -60,8 +60,6 @@
 
   body.is-active-line-view.is-mobile-line-view .line-selector-card {
     background: var(--bg-surface-panel);
-    backdrop-filter: blur(var(--blur-md));
-    -webkit-backdrop-filter: blur(var(--blur-md));
     border-color: var(--border-strong);
     border-bottom: none;
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
@@ -123,8 +121,6 @@
     z-index: 20;
     margin-top: 0;
     background: var(--bg-surface-panel);
-    backdrop-filter: blur(var(--blur-md));
-    -webkit-backdrop-filter: blur(var(--blur-md));
     border-color: var(--border-strong);
     border-top: none;
     border-radius: 0 0 var(--radius-lg) var(--radius-lg);
@@ -216,8 +212,6 @@
   body.is-active-line-view.is-mobile-line-view .map-bus-counter-tag,
   body.is-active-line-view.is-mobile-line-view .btn-map-control {
     background: var(--bg-surface-panel);
-    backdrop-filter: blur(var(--blur-md));
-    -webkit-backdrop-filter: blur(var(--blur-md));
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-full);
     box-shadow: var(--shadow-sm);
@@ -261,8 +255,6 @@
     padding: 0.22rem 0.62rem;
     font-size: 0.68rem;
     background: var(--bg-surface-panel);
-    backdrop-filter: blur(var(--blur-md));
-    -webkit-backdrop-filter: blur(var(--blur-md));
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-full);
     box-shadow: var(--shadow-sm);
@@ -283,8 +275,6 @@
     margin-left: calc(var(--space-3) * -1);
     margin-right: calc(var(--space-3) * -1);
     background: var(--bg-surface-panel);
-    backdrop-filter: blur(var(--blur-md));
-    -webkit-backdrop-filter: blur(var(--blur-md));
     border-left: none;
     border-right: none;
     border-radius: 0;
@@ -452,8 +442,6 @@
     border-bottom: none;
     border-top: 1px solid var(--border-subtle);
     background: var(--bg-surface-panel);
-    backdrop-filter: blur(var(--blur-md));
-    -webkit-backdrop-filter: blur(var(--blur-md));
     pointer-events: auto;
   }
 

@@ -79,12 +79,19 @@ func TestRollupCompositeIndexesCreatedFreshAndUpgraded(t *testing.T) {
 			t.Fatalf("drop %s: %v", idx, err)
 		}
 	}
+	// Databases from before 9.4.259 still carry the index no query reads.
+	if err := h.exec("CREATE INDEX idx_delay_stop ON delay_logs(stop_id, timestamp)"); err != nil {
+		t.Fatalf("create idx_delay_stop: %v", err)
+	}
 	h.close()
 
 	h2 := openMigratedRollupTestDB(t, dbPath)
 	defer h2.close()
 
 	checkAll("upgraded", h2)
+	if row, err := h2.getWriter(`SELECT 1 AS n FROM sqlite_master WHERE name = 'idx_delay_stop'`); err != nil || row != nil {
+		t.Fatalf("idx_delay_stop must be dropped on upgrade (row %v, err %v)", row, err)
+	}
 }
 
 func TestRollupQueriesExplainQueryPlanWithStat1(t *testing.T) {

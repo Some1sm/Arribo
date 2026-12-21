@@ -141,8 +141,22 @@
     }
   },
 
+  // Periodic refreshes mostly produce the same markup. Skipping an identical
+  // write keeps focus and avoids a repaint; comparing the end nodes detects
+  // content another writer put there since.
+  setHtmlIfChanged(el, html) {
+    if (el._htmlSrc === html && el._htmlFirst === el.firstChild && el._htmlLast === el.lastChild) return;
+    el.innerHTML = html;
+    el._htmlSrc = html;
+    el._htmlFirst = el.firstChild;
+    el._htmlLast = el.lastChild;
+  },
+
   startAutoRefresh() {
     if (this.pollTimer) clearInterval(this.pollTimer);
+    // This timer covers polling from here on: drop the one a stream error may
+    // have started while the page was still loading.
+    this.stopFleetPolling();
     this.pollTimer = setInterval(() => {
       // Inactive Tab Sleep: pause all polling when hidden.
       if (!this.isTabVisible) {

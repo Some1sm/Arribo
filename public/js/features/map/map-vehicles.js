@@ -168,16 +168,18 @@
   }
 
   Object.assign(window.TransitMap.prototype, {
+    _removeBusMarkers() {
+      for (const { marker } of [...this.busMarkersMap.values()].filter(o => o.marker)) {
+        window.__ArriboShared?.clearMarkerPopupState?.(marker);
+        this.map.removeLayer(marker);
+      }
+      this.busMarkersMap.clear();
+    },
+
     clearAllBusMarkers() {
       if (!this.map) return;
       this.clearVehicleTrail();
-      for (const [, obj] of this.busMarkersMap.entries()) {
-        if (obj.marker) {
-          window.__ArriboShared?.clearMarkerPopupState?.(obj.marker);
-          this.map.removeLayer(obj.marker);
-        }
-      }
-      this.busMarkersMap.clear();
+      this._removeBusMarkers();
       this.selectedVehicleId = null;
       this.lastStopsFingerprint = null;
       this._hasFittedInitialBounds = false;
@@ -343,7 +345,7 @@
         ghostNoticeOpen,
         sourceNoticeId,
         sourceNoticeOpen
-      })}${isGhost ? `<div id="${escHtml(ghostNoticeId)}" class="map-popup-ghost-notice${ghostNoticeOpen ? ' is-open' : ''}"><span class="ghost-icon">⚡</span><span>${mapT('map.popup.ghostNotice', { dep: ghostDepHtml })}</span></div>` : sourceNotice}${bus.offRoute ? `<div class="map-popup-offroute-notice"><span class="ghost-icon">↯</span><span>${mapT('map.popup.offRouteNotice', { m: Number(bus.offRouteM) || mapT('map.popup.offRouteFallback', null, 'més de 75') })}</span></div>` : ''}${ribbonHtml}<div class="map-popup-metrics-grid">${popupMetricTile(mapT('map.popup.speedTitle', { val: speedValue }), MAP_POPUP_SVGS.speed, speedLabel, `<span>${escHtml(speedValue)}</span>`, '', '', 'nerd-only')}${popupMetricTile(mapT('map.popup.statusTitle', { val: delayBadgeText }), MAP_POPUP_SVGS.clock, statusLabel, `<span>${escHtml(delayBadgeText)}</span>`, delayClass)}${popupMetricTile(mapT('map.popup.headingTitle', { compass: compassLabel, deg: bearingAngle }), MAP_POPUP_SVGS.compass, escHtml(mapT('map.popup.headingLabel', null, 'Rumb')), `<svg class="map-popup-compass-arrow" style="transform: rotate(${bearingAngle}deg);" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 19 21 12 17 5 21 12 2"/></svg><span class="map-popup-compass-text">${escHtml(compassLabel)} <span class="map-popup-bearing-deg">(${bearingAngle}°)</span></span>`, 'map-popup-compass-val', '', 'nerd-only')}${(isSpecial || !hasProgress) ? '' : popupMetricTile(mapT('map.popup.progressTitle', { pct: progressNum }), MAP_POPUP_SVGS.progress, escHtml(mapT('map.popup.progressLabel', null, 'Progrés')), `<span>${progressNum}%</span>`, '', `<div class="map-popup-progress-track"><div class="map-popup-progress-fill" style="width: ${progressNum}%;"></div></div>`)}</div>${hasChips ? `<div class="map-popup-fleet-chips">${bus.isAccessible ? `<span class="map-popup-chip pmr" title="${escHtml(mapT('map.popup.chipPmrTitle', null, 'Vehicle Adaptat PMR'))}"><span class="chip-icon">♿</span> ${escHtml(mapT('map.popup.chipPmr', null, 'Adaptat PMR'))}</span>` : ''}${propulsionChip}${bus.modelName ? `<span class="map-popup-chip model nerd-only" title="${escHtml(bus.modelName)}"><span class="chip-icon">🚍</span> ${escHtml(bus.modelName)}</span>` : ''}${bus.tripStartTime || bus.departureTime ? `<span class="map-popup-chip start-time"><span class="chip-icon">🕐</span> ${escHtml(mapT('map.popup.chipDeparture', { time: bus.tripStartTime || bus.departureTime }))}</span>` : ''}</div>` : ''}<div class="map-popup-coords-footer nerd-only"><div class="coords-item nerd-only"><span class="radar-dot ${isGhost ? 'ghost' : (isEst ? 'estimated' : '')}"></span><span>${coordsText}</span></div>${sourceTagText ? `<span class="source-tag">${escHtml(sourceTagText)}</span>` : ''}</div><div class="map-popup-actions">${ctx.showLineLink && lineBadge ? `<button type="button" class="map-popup-btn-share map-popup-btn-primary" data-open-line="${escHtml(lineBadge)}">${MAP_POPUP_SVGS.openLine}<span>${escHtml(mapT('map.popup.openLine', { line: lineBadge }, `Obre la línia ${lineBadge}`))}</span></button>` : ''}${popupShareButton(bus.vehicleId, lineBadge, shareBusLabel)}</div></div>`;
+      })}${isGhost ? `<div id="${escHtml(ghostNoticeId)}" class="map-popup-ghost-notice${ghostNoticeOpen ? ' is-open' : ''}"><span class="ghost-icon">⚡</span><span>${mapT('map.popup.ghostNotice', { dep: ghostDepHtml })}</span></div>` : sourceNotice}${bus.offRoute ? `<div class="map-popup-offroute-notice"><span class="ghost-icon">↯</span><span>${mapT('map.popup.offRouteNotice', { m: Number(bus.offRouteM) || mapT('map.popup.offRouteFallback', null, 'més de 75') })}</span></div>` : ''}${bus.isHeldPosition ? `<div class="map-popup-offroute-notice"><span class="ghost-icon">⚠️</span><span>${mapT('map.popup.heldNotice')}</span></div>` : ''}${ribbonHtml}<div class="map-popup-metrics-grid">${popupMetricTile(mapT('map.popup.speedTitle', { val: speedValue }), MAP_POPUP_SVGS.speed, speedLabel, `<span>${escHtml(speedValue)}</span>`, '', '', 'nerd-only')}${popupMetricTile(mapT('map.popup.statusTitle', { val: delayBadgeText }), MAP_POPUP_SVGS.clock, statusLabel, `<span>${escHtml(delayBadgeText)}</span>`, delayClass)}${popupMetricTile(mapT('map.popup.headingTitle', { compass: compassLabel, deg: bearingAngle }), MAP_POPUP_SVGS.compass, escHtml(mapT('map.popup.headingLabel', null, 'Rumb')), `<svg class="map-popup-compass-arrow" style="transform: rotate(${bearingAngle}deg);" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 19 21 12 17 5 21 12 2"/></svg><span class="map-popup-compass-text">${escHtml(compassLabel)} <span class="map-popup-bearing-deg">(${bearingAngle}°)</span></span>`, 'map-popup-compass-val', '', 'nerd-only')}${(isSpecial || !hasProgress) ? '' : popupMetricTile(mapT('map.popup.progressTitle', { pct: progressNum }), MAP_POPUP_SVGS.progress, escHtml(mapT('map.popup.progressLabel', null, 'Progrés')), `<span>${progressNum}%</span>`, '', `<div class="map-popup-progress-track"><div class="map-popup-progress-fill" style="width: ${progressNum}%;"></div></div>`)}</div>${hasChips ? `<div class="map-popup-fleet-chips">${bus.isAccessible ? `<span class="map-popup-chip pmr" title="${escHtml(mapT('map.popup.chipPmrTitle', null, 'Vehicle Adaptat PMR'))}"><span class="chip-icon">♿</span> ${escHtml(mapT('map.popup.chipPmr', null, 'Adaptat PMR'))}</span>` : ''}${propulsionChip}${bus.modelName ? `<span class="map-popup-chip model nerd-only" title="${escHtml(bus.modelName)}"><span class="chip-icon">🚍</span> ${escHtml(bus.modelName)}</span>` : ''}${bus.tripStartTime || bus.departureTime ? `<span class="map-popup-chip start-time"><span class="chip-icon">🕐</span> ${escHtml(mapT('map.popup.chipDeparture', { time: bus.tripStartTime || bus.departureTime }))}</span>` : ''}</div>` : ''}<div class="map-popup-coords-footer nerd-only"><div class="coords-item nerd-only"><span class="radar-dot ${isGhost ? 'ghost' : (isEst ? 'estimated' : '')}"></span><span>${coordsText}</span></div>${sourceTagText ? `<span class="source-tag">${escHtml(sourceTagText)}</span>` : ''}</div><div class="map-popup-actions">${ctx.showLineLink && lineBadge ? `<button type="button" class="map-popup-btn-share map-popup-btn-primary" data-open-line="${escHtml(lineBadge)}">${MAP_POPUP_SVGS.openLine}<span>${escHtml(mapT('map.popup.openLine', { line: lineBadge }, `Obre la línia ${lineBadge}`))}</span></button>` : ''}${popupShareButton(bus.vehicleId, lineBadge, shareBusLabel)}</div></div>`;
     },
 
     // Update active bus markers and attach road subpaths
@@ -356,16 +358,7 @@
       if (lineId) this.currentLineId = String(lineId);
       if (selectedVehicleId !== null) this.selectedVehicleId = selectedVehicleId;
 
-      if (!activeBuses || activeBuses.length === 0) {
-        for (const [, obj] of this.busMarkersMap.entries()) {
-          if (obj.marker) {
-            window.__ArriboShared?.clearMarkerPopupState?.(obj.marker);
-            this.map.removeLayer(obj.marker);
-          }
-        }
-        this.busMarkersMap.clear();
-        return;
-      }
+      if (!activeBuses || activeBuses.length === 0) return void this._removeBusMarkers();
 
       const now = Date.now();
       const currentTripIds = new Set(activeBuses.map(b => this.busMarkerKey(b)));
@@ -404,7 +397,7 @@
       };
       const removeBusMarker = (key) => {
         const existingObj = this.busMarkersMap.get(key);
-        if (!existingObj) { ghostMarkerKeys.delete(key); return; }
+        if (!existingObj) return void ghostMarkerKeys.delete(key);
         window.__ArriboShared?.clearMarkerPopupState?.(existingObj.marker);
         this.map.removeLayer(existingObj.marker);
         this.busMarkersMap.delete(key);
@@ -414,10 +407,12 @@
         indexMarker(existingKey, existingObj.busData, true);
       }
 
-      (activeBuses || []).forEach(bus => {
+      (activeBuses || []).forEach(incoming => {
+        const markerKey = this.busMarkerKey(incoming);
+        const bus = window.__ArriboShared?.newestGpsFix?.(incoming, this.busMarkersMap.get(markerKey)?.busData) || incoming;
         const bLat = bus.lat !== undefined ? bus.lat : bus.latitude;
         const bLon = bus.lon !== undefined ? bus.lon : bus.longitude;
-        if (bLat === undefined || bLon === undefined || bLat === null || bLon === null) return;
+        if (bLat == null || bLon == null) return;
         bus.lat = Number(bLat);
         bus.lon = Number(bLon);
 
@@ -443,8 +438,7 @@
 
         const targetPolyline = isSecDir ? secondaryCoords : (this.activePolylineCoords || []);
         const busColor = isSecDir ? secondaryColor : lineColor;
-        const markerKey = this.busMarkerKey(bus);
-        const followRoute = !bus.offRoute && bus.positionSource !== 'gtfsrt' && targetPolyline && targetPolyline.length > 1;
+        let followRoute = !bus.offRoute && bus.positionSource !== 'gtfsrt' && targetPolyline && targetPolyline.length > 1;
         let snapped = { lat: bus.lat, lon: bus.lon, bearing: bus.bearing || 0 };
         if (followRoute) {
           const prevSeg = this.busMarkersMap.get(markerKey)?._segIdx ?? -1;
@@ -453,6 +447,11 @@
 
         const isGhost = isTimetableGhost(bus);
         const isEst = Boolean(bus.isEstimated);
+        // Only Mataró's buses carry the server's offRoute verdict; draw any other fix this far out as is.
+        if (followRoute && bus.offRoute === undefined && !isGhost && !isEst && snapped.distanceMeters > 75) {
+          followRoute = false;
+          snapped = { lat: bus.lat, lon: bus.lon, bearing: bus.bearing || 0 };
+        }
         const reportedBearing = (bus.bearing !== undefined && bus.bearing !== null && Number.isFinite(Number(bus.bearing))) ? Number(bus.bearing) : null;
         const roadBearing = (snapped.bearing !== undefined && snapped.bearing !== null && Number.isFinite(Number(snapped.bearing))) ? Number(snapped.bearing) : null;
         const bearingAngle = Math.round(reportedBearing !== null ? reportedBearing : (roadBearing !== null ? roadBearing : 0));
@@ -478,7 +477,8 @@
           }
           if (!bus.isEstimated && ghostMarkerKeys.size > 0) {
             for (const existingKey of ghostMarkerKeys) {
-              if (existingKey === markerKey) continue;
+              // Ghosts still in this update would only be rebuilt below, losing focus, popup and glide.
+              if (existingKey === markerKey || currentTripIds.has(existingKey)) continue;
               const existingObj = this.busMarkersMap.get(existingKey);
               if (!existingObj) { ghostMarkerKeys.delete(existingKey); continue; }
               const exData = existingObj.busData;

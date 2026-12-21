@@ -624,9 +624,9 @@ func lleidaEstimateLineBusRecords(route rtRoute, prof *rtLineProfile, direction 
 					remSec = 0
 				}
 				backKm := (remSec / 3600.0) * lleidaCommercialKmh
-				busKm := cum[si] - backKm
-				if busKm < 0 {
-					busKm = 0
+				busKm, onRoute := estimatedKmFromOrigin(cum[si], backKm)
+				if !onRoute {
+					continue
 				}
 				cands = append(cands, cand{
 					dir:        d,

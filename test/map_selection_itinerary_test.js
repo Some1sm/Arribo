@@ -435,7 +435,7 @@ function runTests() {
     assert.equal(dotB.style.height, '22px');
     assert.equal(dotB.style.backgroundColor, '#009485');
     assert.equal(dotB.style.boxShadow, '0 0 10px #009485');
-    assert.equal(dotB.style.animation, 'pulse-dot 1.5s infinite');
+    assert.equal(dotB.style.animation, 'pulse-dot 1.5s 2');
 
     assert.equal(dotC.style.width, '20px', 'cancelled stop C stays 20px');
     assert.equal(dotC.style.height, '20px');

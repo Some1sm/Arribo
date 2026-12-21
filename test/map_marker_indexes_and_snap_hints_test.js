@@ -500,6 +500,65 @@ function runTests() {
     console.log('  ✓ NetworkMap busKeysByLine tracks inserts/deletes/destroy, honors 90s hold, and avoids full-map scans');
   }
 
+  // 5. A hinted snap follows the bus out of its window instead of clamping to the edge
+  {
+    const tm = new TransitMap('map');
+    let updates = 0;
+    let worst = 0;
+    for (const dirs of Object.values(MATARO_ROUTES)) {
+      for (const dir of Object.values(dirs)) {
+        const poly = toPolyline(dir);
+        if (poly.length <= 60) continue;
+        let hint = -1;
+        let travelled = 0;
+        for (let i = 1; i < poly.length; i++) {
+          travelled += tm.calculateDistanceMeters(...poly[i - 1], ...poly[i]);
+          if (travelled < 180) continue; // about one 20 s poll at 32 km/h
+          travelled = 0;
+          const snap = tm.snapToPolyline(poly[i][0], poly[i][1], poly, hint);
+          worst = Math.max(worst, tm.calculateDistanceMeters(...poly[i], snap.lat, snap.lon));
+          hint = snap.index;
+          updates++;
+        }
+      }
+    }
+    assert.ok(updates > 300, `routes exercised (${updates} updates)`);
+    assert.ok(worst <= 15, `an on-route bus must not be drawn ${worst.toFixed(0)} m away`);
+    console.log('  ✓ snapToPolyline follows a bus that outran its hint window');
+  }
+
+  // 6. Older fixes, still-present ghosts and far operator GPS
+  {
+    const tm = new TransitMap('map');
+    const poly = toPolyline(MATARO_ROUTES['1']['0']);
+    tm.activePolylineCoords = poly;
+    const at = (i, extra) => ({ vehicleId: '2680', direction: 0, lat: poly[i][0], lon: poly[i][1], isEstimated: false, offRoute: false, ...extra });
+    const ghost = () => ({ vehicleId: 'EST_1_0_0930', isGhostVehicle: true, isEstimated: true, direction: 0, lat: poly[90][0], lon: poly[90][1] });
+    const update = (...buses) => tm.updateBusMarkers(buses, '#009485', '#38bdf8', null, null, '1');
+    const T = env.getNowMs();
+
+    update(at(40, { observedAt: T }), ghost());
+    const live = tm.busMarkersMap.get('2680');
+    const ghostEntry = tm.busMarkersMap.get('EST_1_0_0930');
+    const [lat40, lon40] = [live.targetLat, live.targetLon];
+
+    update(at(20, { observedAt: T - 20000 }), ghost());
+    assert.deepEqual([live.targetLat, live.targetLon], [lat40, lon40], 'a fix one poll older does not move the bus back');
+    assert.equal(tm.busMarkersMap.get('EST_1_0_0930'), ghostEntry, 'a ghost still in the update keeps its marker');
+
+    update(at(50, { observedAt: T + 20000 }), ghost());
+    assert.notEqual(live.targetLat, lat40, 'a newer fix moves it');
+    update(at(20, { observedAt: null, isEstimated: true }), ghost());
+    assert.equal(live.busData.isEstimated, true, 'a report without a fix time is taken as is');
+
+    const far = { vehicleId: 'amb-1', direction: 0, lat: poly[40][0] + 0.01, lon: poly[40][1] + 0.01, isEstimated: false };
+    update({ ...far });
+    const farEntry = tm.busMarkersMap.get('amb-1');
+    assert.deepEqual([farEntry.targetLat, farEntry.targetLon], [far.lat, far.lon], 'operator GPS far from the line is not pulled onto it');
+    assert.equal(farEntry.targetPolyline, null, 'nor glided along it');
+    console.log('  ✓ older fixes, present ghosts and far operator GPS keep their honest position');
+  }
+
   console.log('🎉 ALL MARKER INDEX AND SNAP HINT REGRESSION TESTS PASSED!');
 }
 

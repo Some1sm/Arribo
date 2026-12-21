@@ -1,7 +1,9 @@
 package main
 
 import (
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestFlightRecorderIngestExclusions(t *testing.T) {
@@ -138,5 +140,52 @@ func TestFlightRecorderRetainsPhysicalAndDeadReckonedMetadata(t *testing.T) {
 	}
 	if got := fr.getLineVehicles("L1"); len(got) != 2 {
 		t.Fatalf("getLineVehicles(L1) len = %d, want 2", len(got))
+	}
+}
+
+func TestGetLineStatsSharesConcurrentMisses(t *testing.T) {
+	w := newWorld("test")
+	fr := newFlightRecorder(w)
+	var calls atomic.Int32
+	release := make(chan struct{})
+	fr.setHistoryGateway(func(op string, args *Obj) (any, error) {
+		calls.Add(1)
+		<-release
+		return O("line", args.Get("lineCode")), nil
+	})
+	const n = 8
+	got := make(chan any, n)
+	var entered atomic.Int32
+	for range n {
+		go func() {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			entered.Add(1)
+			got <- fr.getLineStats("L1", "1")
+		}()
+	}
+	// Every caller has released the lock again: one queries, the rest wait.
+	for {
+		w.mu.Lock()
+		in := entered.Load()
+		w.mu.Unlock()
+		if in == n {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(release)
+	for range n {
+		if s := string(toJSON(<-got)); s != `{"line":"L1"}` {
+			t.Fatalf("stats = %s", s)
+		}
+	}
+	if c := calls.Load(); c != 1 {
+		t.Fatalf("%d history queries for %d concurrent requests, want 1", c, n)
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(fr.statsInflight) != 0 {
+		t.Fatalf("%d flights left behind", len(fr.statsInflight))
 	}
 }

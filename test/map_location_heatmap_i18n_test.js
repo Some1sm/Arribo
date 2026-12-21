@@ -215,7 +215,9 @@ function loadMapHarness(opts = {}) {
         geoCalls.push({ success, error, options });
         if (typeof geoBehavior === 'function') geoBehavior(success, error, options);
       }
-    }
+    },
+    // `null`: a browser without the Permissions API.
+    permissions: opts.permission === null ? undefined : { query: async () => ({ state: opts.permission || 'prompt' }) }
   };
 
   const i18n = {
@@ -326,13 +328,43 @@ function testSnapStopToPolyline() {
   assert.equal(snapStopToPolyline(41.5000, 2.4000, allInvalid), null);
 }
 
-function testUserLocationAndPermissionHints() {
-  // 1. Respects sessionStorage dismissal
-  {
-    const h = loadMapHarness({ initialSession: { arribo_loc_hint_dismissed: '1' } });
+async function testUserLocationAndPermissionHints() {
+  const settled = () => new Promise(resolve => setImmediate(resolve));
+  const loadPage = async (opts) => {
+    const h = loadMapHarness(opts);
+    h.setGeoBehavior((ok) => ok({ coords: { latitude: 41.5, longitude: 2.4, accuracy: 20 } }));
     const tm = new h.TransitMap('map');
-    assert.equal(h.getGeoCalls().length, 0, 'dismissed hint must prevent geolocation request');
-    assert.equal(h.elements.get('user-location-badge'), undefined);
+    await settled();
+    return { h, tm, badge: h.elements.get('user-location-badge') };
+  };
+
+  // 1. Opening the page never opens the browser's permission dialog
+  for (const permission of ['prompt', 'denied', null]) {
+    const { h, tm, badge } = await loadPage({ permission });
+    assert.equal(h.getGeoCalls().length, 0, `permission ${permission}: the position must not be requested on load`);
+    if (permission === 'denied') {
+      assert.equal(badge, undefined, 'someone who refused is not asked again');
+      continue;
+    }
+    assert.equal(badge.style.display, 'flex', 'a button offers to locate the user');
+    assert.match(badge.innerHTML, /ca:map\.loc\.error/);
+    const button = createDomNode('button');
+    button.className = 'user-location-badge-retry';
+    badge.dispatchEvent({ type: 'click', target: button });
+    assert.equal(h.getGeoCalls().length, 1, 'pressing the button requests it');
+    assert.ok(tm.userLocationMarker);
+  }
+  {
+    const { h, tm, badge } = await loadPage({ permission: 'granted' });
+    assert.equal(h.getGeoCalls().length, 1, 'already allowed: located on load');
+    assert.ok(tm.userLocationMarker);
+    assert.equal(badge, undefined);
+  }
+  // Dismissed, insecure or unsupported: nothing on load
+  for (const opts of [{ initialSession: { arribo_loc_hint_dismissed: '1' } }, { isSecureContext: false }, { hasGeolocation: false }]) {
+    const { h, tm, badge } = await loadPage(opts);
+    assert.equal(h.getGeoCalls().length, 0);
+    assert.equal(badge, undefined);
     assert.equal(tm._lastLocHintState, null);
   }
 
@@ -340,6 +372,7 @@ function testUserLocationAndPermissionHints() {
   {
     const h = loadMapHarness({ isSecureContext: false });
     const tm = new h.TransitMap('map');
+    tm.requestUserLocation();
     assert.equal(h.getGeoCalls().length, 0);
     const badge = h.elements.get('user-location-badge');
     assert.ok(badge, 'location permission badge must be created');
@@ -353,6 +386,7 @@ function testUserLocationAndPermissionHints() {
   {
     const h = loadMapHarness({ isSecureContext: true, hasGeolocation: false });
     const tm = new h.TransitMap('map');
+    tm.requestUserLocation();
     const badge = h.elements.get('user-location-badge');
     assert.equal(tm._lastLocHintState, 'unsupported');
     assert.match(badge.innerHTML, /ca:map\.loc\.unsupported/);
@@ -360,9 +394,10 @@ function testUserLocationAndPermissionHints() {
 
   // 4. Denied (code 1) vs error (code 2/3), delegated retry & close clicks, and success marker/circle updates
   {
-    const h = loadMapHarness({ isSecureContext: true });
+    const h = loadMapHarness({ isSecureContext: true, permission: 'denied' });
     h.setGeoBehavior((_ok, err) => err({ code: 1 }));
     const tm = new h.TransitMap('map');
+    tm.requestUserLocation();
 
     const badge = h.elements.get('user-location-badge');
     assert.equal(tm._lastLocHintState, 'denied');
@@ -553,12 +588,12 @@ function testOnLangChange() {
   assert.equal(busMarker._popupHtml, '<div data-lang="es">2670</div>');
 }
 
-function main() {
+async function main() {
   testSnapStopToPolyline();
-  testUserLocationAndPermissionHints();
+  await testUserLocationAndPermissionHints();
   testCongestionHeatmap();
   testOnLangChange();
   console.log('PASS map_location_heatmap_i18n_test (all 8 audited public/js/features/map/ functions verified)');
 }
 
-main();
+main().catch(err => { console.error(err); process.exit(1); });

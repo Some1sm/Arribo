@@ -115,8 +115,8 @@ func (r *csvRow) get(col string) string {
 }
 
 const (
-	gtfsMaxEntryBytes       = 256 << 20 // 256 MiB max uncompressed size per GTFS ZIP entry
-	gtfsMaxTotalBytes       = 512 << 20 // 512 MiB max aggregate uncompressed size across GTFS ZIP entries
+	gtfsMaxEntryBytes       = 512 << 20 // 512 MiB max uncompressed size per GTFS ZIP entry
+	gtfsMaxTotalBytes       = 768 << 20 // 768 MiB max aggregate uncompressed size across GTFS ZIP entries
 	gtfsMaxCompressionRatio = 100       // max uncompressed/compressed ratio for entries above gtfsRatioMinBytes
 	gtfsRatioMinBytes       = 1 << 20   // 1 MiB minimum uncompressed bytes before enforcing compression ratio
 )

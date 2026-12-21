@@ -635,8 +635,8 @@ const historySchema = `
 
           -- idx_delay_line / idx_delay_line_timestamp (exact duplicates of each
           -- other) and idx_delay_timestamp (prefix-covered by idx_delay_time_line)
-          -- removed as redundant.
-          CREATE INDEX IF NOT EXISTS idx_delay_stop ON delay_logs(stop_id, timestamp);
+          -- removed as redundant; idx_delay_stop because no query filters or
+          -- sorts delay_logs by stop_id.
           CREATE INDEX IF NOT EXISTS idx_delay_time_line ON delay_logs(timestamp, line_code);
 
           -- Stop Visits: One row per bus per stop (Phase 6.4)
@@ -1049,6 +1049,7 @@ func (h *HistoryDB) migrate() error {
           DROP INDEX IF EXISTS idx_delay_timestamp;
           DROP INDEX IF EXISTS idx_delay_line_timestamp;
           DROP INDEX IF EXISTS idx_delay_stop_timestamp;
+          DROP INDEX IF EXISTS idx_delay_stop;
           DROP INDEX IF EXISTS idx_hourly_stats;
           DROP INDEX IF EXISTS idx_line_time;
         `); err != nil {

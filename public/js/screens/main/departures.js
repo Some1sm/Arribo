@@ -598,13 +598,13 @@
       </div>
     ` : '';
 
-    container.innerHTML = cancelledBanner + this.buildDepartureRowsHtml(visible, {
+    this.setHtmlIfChanged(container, cancelledBanner + this.buildDepartureRowsHtml(visible, {
       stopSeq: targetStopSeq,
       stopId: targetStopId,
       showLineBadge: false,
       showDestination: this.activeDirection === 'both' || this.activeLineData?.direction === 'both',
       fallbackLineId: this.activeLineId || ''
-    });
+    }));
   }
   });
 })();

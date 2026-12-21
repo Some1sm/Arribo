@@ -1423,9 +1423,9 @@ func gironaEstimateLineBusRecords(agencyID string, route rtRoute, prof *rtLinePr
 					remSec = 0
 				}
 				backKm := (remSec / 3600.0) * gironaCommercialKmh
-				busKm := cum[si] - backKm
-				if busKm < 0 {
-					busKm = 0
+				busKm, onRoute := estimatedKmFromOrigin(cum[si], backKm)
+				if !onRoute {
+					continue
 				}
 				cands = append(cands, cand{
 					dir:        d,

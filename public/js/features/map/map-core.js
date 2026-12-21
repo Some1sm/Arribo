@@ -1,5 +1,5 @@
 // Leaflet Map Module for Multi-Line Transit Platform (C-10 + Mataró Bus)
-// Core TransitMap class: lifecycle, i18n relabeling, geolocation, tile layer, snapping & arrows.
+// TransitMap class: lifecycle, i18n relabeling, geolocation, tile layer, snapping & arrows.
 
 class TransitMap {
   constructor(containerId) {
@@ -42,7 +42,7 @@ class TransitMap {
     this.itineraryLayerGroup = L.layerGroup().addTo(this.map);
     this.updateTileLayer();
     this.setupResizeObserver();
-    this.requestUserLocation();
+    this.autoLocateUser();
 
     this._onLang = () => this.onLangChange();
     document.addEventListener('arribo:lang', this._onLang);
@@ -183,19 +183,21 @@ class TransitMap {
     );
   }
 
-  /**
-   * Requests the browser's geolocation and shows the user's position on the
-   * map as a pulsing blue dot. If permission is denied or geolocation is
-   * unavailable, shows a small hint badge in the map corner (dismissible).
-   */
-  requestUserLocation() {
-    if (!this.map) return;
-    // Respect a previous manual dismissal of the hint bubble.
+  // On load, locate only if already allowed; else a button, never the browser's dialog.
+  async autoLocateUser() {
     try {
       if (sessionStorage.getItem('arribo_loc_hint_dismissed') === '1') return;
     } catch {}
+    const state = await window.TransitUtils?.geolocationPermission?.();
+    if (!this.map) return;
+    if (state === 'granted') this.requestUserLocation();
+    else if (state === 'prompt') this.showLocationPermissionHint('error');
+  }
+
+  // Shows the user as a blue dot, or a dismissible hint if that is not possible.
+  requestUserLocation() {
+    if (!this.map) return;
     if (!navigator.geolocation || !window.isSecureContext) {
-      // Geolocation only works in secure contexts (HTTPS or localhost).
       this.showLocationPermissionHint(!window.isSecureContext ? 'insecure' : 'unsupported');
       return;
     }
@@ -205,9 +207,7 @@ class TransitMap {
         this.renderUserLocationMarker(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
       },
       (err) => {
-        // PERMISSION_DENIED = 1, POSITION_UNAVAILABLE = 2, TIMEOUT = 3.
-        // Note: after an explicit denial browsers NEVER re-prompt from JS;
-        // the user must unblock the site via the padlock in the address bar.
+        // 1 = denied: browsers never ask again; it is unblocked in the address bar.
         this.showLocationPermissionHint(err && err.code === 1 ? 'denied' : 'error');
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
@@ -428,13 +428,19 @@ class TransitMap {
     };
 
     const maxSeg = polyline.length - 2;
-    if (hintIndex >= 0 && polyline.length > 60) {
-      const lo = Math.max(0, hintIndex - 15);
-      const hi = Math.min(maxSeg, hintIndex + 30);
-      const local = scanRange(lo, hi);
-      if (local.distanceMeters < 60) {
-        return local;
+    if (hintIndex >= 0 && hintIndex <= maxSeg && polyline.length > 60) {
+      let lo = Math.max(0, hintIndex - 15), hi = Math.min(maxSeg, hintIndex + 30);
+      let local = scanRange(lo, hi);
+      // Best match on the window's edge: the bus is past it (30 segments can be under 50 m), so follow it.
+      while ((local.index === lo && lo > 0) || (local.index === hi && hi < maxSeg)) {
+        if (local.index === lo) lo = Math.max(0, lo - 45);
+        else hi = Math.min(maxSeg, hi + 45);
+        local = scanRange(lo, hi);
       }
+      // Any other match must not be clearly beaten by the rest of the route.
+      if (local.distanceMeters < 15) return local;
+      const full = scanRange(0, maxSeg), gain = local.distanceMeters - full.distanceMeters;
+      return local.distanceMeters < 60 && gain < 15 ? local : full;
     }
     return scanRange(0, maxSeg);
   }

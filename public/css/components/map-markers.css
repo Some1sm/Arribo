@@ -468,7 +468,7 @@
   background-color: var(--stop-color, var(--brand-primary));
   border-color: white;
   box-shadow: 0 0 10px var(--stop-color, var(--brand-primary));
-  animation: pulse-dot 1.5s infinite;
+  animation: pulse-dot 1.5s 2;
 }
 
 .stop-marker-dot.cancelled {

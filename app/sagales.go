@@ -131,7 +131,7 @@ type sagalesBus struct {
 	StopName   string
 	Status     string
 	Lat, Lon   float64
-	Bearing    float64
+	Bearing    *float64 // nil when the feed sends none; 0 is a real north
 	Speed      float64
 	ObservedMs int64
 	DelaySec   *int32
@@ -228,10 +228,10 @@ type sagalesRawPayload struct {
 				StopID        string `json:"stopId"`
 				Timestamp     int64  `json:"timestamp"`
 				Postion       *struct {
-					Latitude  float64 `json:"latitude"`
-					Longitude float64 `json:"longitude"`
-					Bearing   float64 `json:"bearing"`
-					Speed     float64 `json:"speed"`
+					Latitude  float64  `json:"latitude"`
+					Longitude float64  `json:"longitude"`
+					Bearing   *float64 `json:"bearing"`
+					Speed     float64  `json:"speed"`
 				} `json:"postion"`
 				Trip *struct {
 					TripID         string `json:"tripId"`
@@ -418,7 +418,7 @@ func parseSagalesResponse(routeID, dirID int, lineCodeFallback string, stopNames
 	for _, e := range raw.Bus.Entities {
 		var delay *int32
 		var earliestMs int64
-		vehID, tripID, hs := "", "", ""
+		vehID, tripID, hs, ownDir := "", "", "", dirID
 		if e.Vehicle != nil {
 			if e.Vehicle.Vehicle != nil {
 				vehID = strings.TrimSpace(e.Vehicle.Vehicle.ID)
@@ -429,6 +429,7 @@ func parseSagalesResponse(routeID, dirID int, lineCodeFallback string, stopNames
 			if e.Vehicle.Trip != nil {
 				tripID = strings.TrimSpace(e.Vehicle.Trip.TripID)
 				hs = strings.TrimSpace(e.Vehicle.Trip.HeadSign)
+				ownDir = sagalesTripDir(e.Vehicle.Trip.DirectionID, dirID)
 			}
 		}
 		if e.TripUpdate != nil {
@@ -464,7 +465,7 @@ func parseSagalesResponse(routeID, dirID int, lineCodeFallback string, stopNames
 					if stu.StopID != "" {
 						preds = append(preds, sagalesStopPred{
 							LineCode:  code,
-							DirID:     dirID,
+							DirID:     ownDir,
 							Headsign:  hs,
 							VehicleID: vehID,
 							TripID:    tripID,
@@ -503,7 +504,7 @@ func parseSagalesResponse(routeID, dirID int, lineCodeFallback string, stopNames
 			VehicleID:  vehID,
 			LineCode:   code,
 			RouteID:    routeID,
-			DirID:      dirID,
+			DirID:      ownDir,
 			TripID:     tripID,
 			Headsign:   hs,
 			StopID:     e.Vehicle.StopID,
@@ -594,16 +595,19 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 		p.mu.Unlock()
 		return err
 	}
-	dirKey := fmt.Sprintf("%d:%d", routeID, dirID)
+	dirKey := sagalesDirKey(routeID, dirID)
 	nowMs := now.UnixMilli()
 	hasLive := len(buses) > 0
+	for _, pr := range preds {
+		hasLive = hasLive || pr.RealTime
+	}
+	p.mu.RLock()
+	buses, preds = p.keepOwnDirectionLocked(routeID, dirID, buses, preds)
+	p.mu.RUnlock()
 	var byStop map[string][]sagalesStopPred
 	if len(preds) > 0 {
 		byStop = make(map[string][]sagalesStopPred)
 		for _, pr := range preds {
-			if pr.RealTime {
-				hasLive = true
-			}
 			byStop[pr.StopID] = append(byStop[pr.StopID], pr)
 		}
 	}
@@ -1226,7 +1230,7 @@ func sagalesLineBuses(code, direction string, now time.Time) (buses []any, stale
 			if direction != "both" && direction != "" && direction != dirStr {
 				continue
 			}
-			for _, b := range p.buses[fmt.Sprintf("%d:%d", routeID, d)] {
+			for _, b := range p.dirBusesLocked(routeID, d) {
 				if b.VehicleID != "" && seenVeh[b.VehicleID] {
 					continue
 				}
@@ -1265,7 +1269,7 @@ func sagalesLineBuses(code, direction string, now time.Time) (buses []any, stale
 					"lon", b.Lon,
 					"latitude", b.Lat,
 					"longitude", b.Lon,
-					"bearing", b.Bearing,
+					"bearing", sagalesBearing(b.Bearing, false),
 					"speed", b.Speed,
 					"stopId", strOrNil(b.StopID),
 					"stopName", strOrNil(b.StopName),
@@ -1327,7 +1331,7 @@ func sagalesAllVehicles(now time.Time, box *trainBox) []any {
 		}
 		for d := 0; d < 2; d++ {
 			dirStr := strconv.Itoa(d)
-			for _, b := range p.buses[fmt.Sprintf("%d:%d", routeID, d)] {
+			for _, b := range p.dirBusesLocked(routeID, d) {
 				if b.LineCode != "" && prec.isSuppressed(sagalesAgencyID, b.LineCode) {
 					continue
 				}
@@ -1361,7 +1365,7 @@ func sagalesAllVehicles(now time.Time, box *trainBox) []any {
 					"destination", strOrNil(b.Headsign),
 					"lat", jsRound(b.Lat*1e6)/1e6, "lon", jsRound(b.Lon*1e6)/1e6,
 					"latitude", jsRound(b.Lat*1e6)/1e6, "longitude", jsRound(b.Lon*1e6)/1e6,
-					"bearing", jsRound(b.Bearing),
+					"bearing", sagalesBearing(b.Bearing, true),
 					"stopName", strOrNil(b.StopName),
 					"currentStatus", strOrNil(b.Status),
 					"isEstimated", false,
@@ -1397,13 +1401,8 @@ func sagalesVehicleCounts(now time.Time, box *trainBox) feedVehicleCounts {
 		if lm := p.lines[routeID]; lm != nil && prec.isSuppressed(sagalesAgencyID, lm.Code) {
 			continue
 		}
-		prefix := strconv.Itoa(routeID) + ":"
 		for d := 0; d < 2; d++ {
-			key := prefix + "0"
-			if d == 1 {
-				key = prefix + "1"
-			}
-			for _, b := range p.buses[key] {
+			for _, b := range p.dirBusesLocked(routeID, d) {
 				if b.LineCode != "" && prec.isSuppressed(sagalesAgencyID, b.LineCode) {
 					continue
 				}

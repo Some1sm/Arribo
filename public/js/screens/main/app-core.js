@@ -793,6 +793,7 @@ constructor() {
       const bDir = btn.getAttribute('data-dir-id') || btn.getAttribute('data-direction');
       const isMatch = String(bDir) === String(dirId);
       btn.classList.toggle('active', isMatch);
+      if (btn.parentElement) btn.parentElement._htmlSrc = null;
       if (isMatch) {
         btn.classList.add('loading');
       } else {

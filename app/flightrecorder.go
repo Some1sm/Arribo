@@ -39,6 +39,7 @@ type FlightRecorder struct {
 	snapshotIntervalMs     float64
 	statsCache             *JSMap
 	statsCacheTtlMs        float64
+	statsInflight          map[string]*statsFlight
 	autoExtrapolation      bool
 	db                     frPersistence
 	gateway                func(op string, args *Obj) (any, error)
@@ -290,6 +291,12 @@ func (f *FlightRecorder) ingestVehicle(snap *Obj) {
 		}
 		f.vehicles.Set(vID, v)
 	}
+	// Lost while stopped: the map warns that this is the last known position.
+	if truthy(snap.Get("isHeldPosition")) {
+		v.Set("isHeldPosition", true)
+	} else {
+		v.Delete("isHeldPosition")
+	}
 
 	hist, _ := v.Get("history").([]any)
 	hist = append(hist, O("lat", v.Get("lat"), "lon", v.Get("lon"), "speedKmh", v.Get("speedKmh"), "bearing", v.Get("bearing"), "timestamp", now))
@@ -478,6 +485,14 @@ func (f *FlightRecorder) getVehicleTrail(vehicleID any) (any, error) {
 	return []any{}, nil
 }
 
+// statsFlight is one pending getLineDelayStats query and its result.
+type statsFlight struct {
+	done chan struct{}
+	data any
+}
+
+// getLineStats caches each line's 24 h delay stats for 30 s. Concurrent misses
+// share one query: each costs the worker a scan of the line's day.
 func (f *FlightRecorder) getLineStats(lineCode, lineID any) any {
 	key := jsUpper(jsString(or(lineCode, ""))) + "|" + jsString(or(lineID, ""))
 	now := float64(nowMs())
@@ -487,6 +502,19 @@ func (f *FlightRecorder) getLineStats(lineCode, lineID any) any {
 			return c.data
 		}
 	}
+	if fl := f.statsInflight[key]; fl != nil {
+		f.w.await(func() { <-fl.done })
+		return fl.data
+	}
+	fl := &statsFlight{done: make(chan struct{}), data: noLineStats()}
+	if f.statsInflight == nil {
+		f.statsInflight = map[string]*statsFlight{}
+	}
+	f.statsInflight[key] = fl
+	defer func() {
+		delete(f.statsInflight, key)
+		close(fl.done)
+	}()
 	var data any
 	if f.gateway != nil {
 		res, err := f.callGateway("getLineDelayStats", O("lineCode", lineCode, "hours", 24.0, "lineId", lineID))
@@ -499,6 +527,7 @@ func (f *FlightRecorder) getLineStats(lineCode, lineID any) any {
 	} else {
 		data = noLineStats()
 	}
+	fl.data = data
 	f.statsCache.Set(key, &statsEntry{data: data, timestamp: now})
 	if f.statsCache.Len() > 500 {
 		f.statsCache.DeleteOldest()
@@ -687,6 +716,9 @@ func (f *FlightRecorder) syncFleetFromWorker(vehicles any) {
 				"totalProgress", fromExisting("totalProgress"),
 				"distanceToNextMeters", fromExisting("distanceToNextMeters"),
 			)
+			if truthy(v.Get("isHeldPosition")) {
+				state.Set("isHeldPosition", true)
+			}
 		}
 		nextVehicles.Set(vID, state)
 		if lineCode != "" {

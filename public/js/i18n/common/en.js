@@ -165,6 +165,7 @@
     'map.popup.ghostDep': " (departure <strong>{time}</strong>)",
     'map.popup.offRouteNotice': "<strong>Off route:</strong> GPS places it {m} m off the line's route (detour, shortcut or roadworks). Shown at its real position, not snapped to the route.",
     'map.popup.offRouteFallback': "over 75",
+    'map.popup.heldNotice': "<strong>No GPS signal:</strong> showing the last known position, where the bus was stopped. It may have moved off since.",
     'map.popup.headingLabel': "Heading",
     'map.popup.headingTitle': "Heading: {compass} ({deg}°)",
     'map.popup.progressLabel': "Progress",

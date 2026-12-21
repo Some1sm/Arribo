@@ -169,6 +169,16 @@
     return parsed === null ? '' : String(parsed);
   }
 
+  // The SSE stream and the REST refresh race, and REST can answer from a cache
+  // one poll older. Of two reports of one vehicle, keep the newer GPS fix so
+  // its marker never steps back. Estimates never win over a new report.
+  function newestGpsFix(bus, prev) {
+    if (!prev || prev.isEstimated) return bus;
+    const at = b => Number(b.observedAt || b.freshness?.observedAt || NaN);
+    const lead = at(prev) - at(bus);
+    return lead > 0 && lead <= 90000 ? prev : bus;
+  }
+
   function freshness(item, now = Date.now(), offline = global.navigator?.onLine === false) {
     const f = item?.freshness;
     const source = f?.source || (item?.isRealTime ? 'live' : item?.isEstimated ? 'position' : 'timetable');
@@ -267,6 +277,7 @@
     parseCoordPair,
     formatCoordAttr,
     freshness,
+    newestGpsFix,
     timeStringToSeconds,
     formatTimeHHMM,
     formatSignedDelay,

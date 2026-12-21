@@ -3,7 +3,7 @@
   "ratchetMargin": 20,
   "goMaxLines": {
     "app/agency.go": 1019,
-    "app/ambvehicles.go": 2179,
+    "app/ambvehicles.go": 2139,
     "app/anomalies.go": 1115,
     "app/express.go": 1242,
     "app/geo.go": 1247,

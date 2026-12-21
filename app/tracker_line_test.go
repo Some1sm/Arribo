@@ -855,3 +855,47 @@ func TestProcessBusesWithDeadReckoningObservationTimeStaleness(t *testing.T) {
 		}
 	})
 }
+
+// A FLEET_UPDATE between two off-route fixes used to erase the streak, so the
+// server kept drawing a detouring bus on its line while the stream did not.
+func TestOffRouteStreakSurvivesFleetUpdate(t *testing.T) {
+	baseMs := localTimeToUtcDate(2026, 2, 18, 12, 30, 0)
+	now := float64(baseMs)
+	setup := func() (*MataroTracker, func(fix *Obj, at float64) *Obj) {
+		w, routes, _ := newSyntheticLine1World(t, baseMs, []string{"12:10"}, []string{"12:10"}, 40*60, 40*60, 0.01)
+		stops := objList(routes[0].Get("stops"))
+		return w.tracker, func(fix *Obj, at float64) *Obj {
+			return w.tracker.processBusesWithDeadReckoning([]any{fix}, routes[0], stops, "0", []any{fix}, at, routes)[0]
+		}
+	}
+	fix := func(observedAt float64) *Obj {
+		return makeSyntheticVehicle("2690", "1", "0", 41.5420, 2.4650, 25, 2, observedAt, observedAt, "bearing", 135.0)
+	}
+	update := func(extra ...any) []any {
+		v := fix(now - 20000)
+		v.Set("agency", "Mataró Bus (Avanza)")
+		for i := 0; i+1 < len(extra); i += 2 {
+			v.Set(extra[i].(string), extra[i+1])
+		}
+		return []any{v}
+	}
+
+	tr, process := setup()
+	if truthy(process(fix(now-20000), now).Get("offRoute")) {
+		t.Fatal("one far fix must not be enough")
+	}
+	tr.syncFleetVehicles(update())
+	if !truthy(process(fix(now-2000), now+5000).Get("offRoute")) {
+		t.Fatal("the second far fix must count after a fleet update")
+	}
+
+	tr, process = setup()
+	tr.syncFleetVehicles(update("offRoute", true))
+	if !truthy(process(fix(now-20000), now).Get("offRoute")) {
+		t.Fatal("the worker's off-route verdict must be kept")
+	}
+	back := makeSyntheticVehicle("2690", "1", "0", 41.5400, 2.4650, 25, 2, now, now, "bearing", 90.0)
+	if truthy(process(back, now+5000).Get("offRoute")) {
+		t.Fatal("a fix back on the line must clear it")
+	}
+}
