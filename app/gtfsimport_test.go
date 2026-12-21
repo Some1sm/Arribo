@@ -1662,7 +1662,21 @@ func TestGtfsImport_RouteFilterMacOSXAndCancellation(t *testing.T) {
 				continue
 			}
 			if err == nil {
-				t.Fatalf("done failAt=%d: import succeeded despite canceled context", failAt)
+				// database/sql calls ctx.Done() from its own awaitDone goroutines, so the
+				// Nth call (and the cancel) can land after the import's last checkpoint;
+				// the synchronous ctx.Err() sweep above covers every checkpoint. A late
+				// cancel is fine as long as the import really completed.
+				db, oerr := sql.Open("sqlite", outDB)
+				if oerr != nil {
+					t.Fatalf("done failAt=%d: open completed import: %v", failAt, oerr)
+				}
+				var trips int
+				qerr := db.QueryRow("SELECT COUNT(*) FROM trips").Scan(&trips)
+				db.Close()
+				if qerr != nil || trips == 0 {
+					t.Fatalf("done failAt=%d: import returned nil after cancel but output is incomplete (trips=%d, err=%v)", failAt, trips, qerr)
+				}
+				continue
 			}
 			// Concurrent tx rollback on ctx cancel can return sql: statement is closed / sql.ErrTxDone.
 			if !errors.Is(err, context.Canceled) && !canceled {
