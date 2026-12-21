@@ -11,83 +11,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { bundleCss } = require('../../scripts/lib/css_bundle');
+const { parseLocalScriptPaths } = require('../../scripts/lib/html_scripts');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 
-const SHARED_UTILS_FILES = [
-  'public/js/shared/formatters.js',
-  'public/js/shared/fetchCache.js',
-  'public/js/shared/theme.js',
-  'public/js/shared/clipboard.js',
-  'public/js/shared/a11y.js',
-  'public/js/shared/combobox.js',
-  'public/js/shared/utils.js'
-];
-
-const MAP_FILES = [
-  'public/js/features/map/map-helpers.js',
-  'public/js/features/map/map-core.js',
-  'public/js/features/map/map-stops.js',
-  'public/js/features/map/map-vehicles.js'
-];
-
-const NETWORK_MAP_FILES = [
-  'public/js/features/map/network-core.js',
-  'public/js/features/map/network-routes.js',
-  'public/js/features/map/network-vehicles.js'
-];
-
-const OBSERVATORI_CORE_FILES = [
-  'public/js/screens/observatori/obs-core.js',
-  'public/js/screens/observatori/obs-health.js',
-  'public/js/screens/observatori/obs-gps-gaps.js',
-  'public/js/screens/observatori/obs-gps-gaps-render.js',
-  'public/js/screens/observatori/obs-adapters.js',
-  'public/js/screens/observatori/obs-report.js',
-  'public/js/screens/observatori/obs-report-render.js',
-  'public/js/screens/observatori/obs-heatmap.js',
-  'public/js/screens/observatori/obs-termometre.js',
-  'public/js/screens/observatori/obs-incidents.js',
-  'public/js/screens/observatori/obs-incidents-export.js',
-  'public/js/screens/observatori/obs-drilldown.js',
-  'public/js/screens/observatori/obs-monthly.js'
-];
-
 const OBSERVATORI_BOOT_FILE = 'public/js/screens/observatori/obs-boot.js';
-
-const PLANNER_CORE_FILES = [
-  'public/js/screens/planner/planner-core.js',
-  'public/js/screens/planner/planner-bindings.js',
-  'public/js/screens/planner/planner-form.js',
-  'public/js/screens/planner/planner-guide.js',
-  'public/js/screens/planner/planner-polling.js',
-  'public/js/screens/planner/planner-results.js'
-];
-
 const PLANNER_BOOT_FILE = 'public/js/screens/planner/planner-boot.js';
-
-const MAIN_APP_CORE_FILES = [
-  'public/js/screens/main/app-core.js',
-  'public/js/screens/main/fleet-realtime.js',
-  'public/js/screens/main/landing-catalog.js',
-  'public/js/screens/main/landing-favorites.js',
-  'public/js/screens/main/landing-search.js',
-  'public/js/screens/main/line-status.js',
-  'public/js/screens/main/line-alerts.js',
-  'public/js/screens/main/departures.js',
-  'public/js/screens/main/telemetry-timeline.js',
-  'public/js/screens/main/stops-browser.js',
-  'public/js/screens/main/stops-schematic.js',
-  'public/js/screens/main/stop-modal.js',
-  'public/js/screens/main/traffic-overlay.js',
-  'public/js/screens/main/proximity-alarm.js',
-  'public/js/screens/main/network-controls.js',
-  'public/js/screens/main/network-lifecycle.js',
-  'public/js/screens/main/line-desktop.js',
-  'public/js/screens/main/line-mobile.js',
-  'public/js/screens/main/network-filters.js'
-];
-
 const MAIN_APP_BOOT_FILE = 'public/js/screens/main/main-boot.js';
 
 const STORAGE_FILE = 'public/js/shared/storage.js';
@@ -147,6 +76,45 @@ const STATIC_PAGE_INIT_SCRIPTS = HTML_PAGE_MANIFEST
 function read(rel) {
   return fs.readFileSync(path.resolve(ROOT, rel), 'utf8');
 }
+
+const HTML_PAGE_SCRIPTS = Object.freeze(
+  Object.fromEntries(
+    HTML_PAGE_FILES.map((pageFile) => [pageFile, Object.freeze(parseLocalScriptPaths(read(pageFile)))])
+  )
+);
+
+function getPageScripts(pageFile) {
+  if (!Object.hasOwn(HTML_PAGE_SCRIPTS, pageFile)) {
+    throw new Error(`Unknown HTML page in HTML_PAGE_SCRIPTS: ${pageFile}`);
+  }
+  return [...HTML_PAGE_SCRIPTS[pageFile]];
+}
+
+const NON_UTIL_SHARED_FILES = new Set([STORAGE_FILE, PWA_FILE, REQUESTS_FILE]);
+
+const SHARED_UTILS_FILES = HTML_PAGE_SCRIPTS['public/index.html'].filter(
+  (file) => file.startsWith('public/js/shared/') && !NON_UTIL_SHARED_FILES.has(file)
+);
+
+const MAP_FILES = HTML_PAGE_SCRIPTS['public/index.html'].filter(
+  (file) => file.startsWith('public/js/features/map/map-')
+);
+
+const NETWORK_MAP_FILES = HTML_PAGE_SCRIPTS['public/index.html'].filter(
+  (file) => file.startsWith('public/js/features/map/network-')
+);
+
+const OBSERVATORI_CORE_FILES = HTML_PAGE_SCRIPTS['public/dades.html'].filter(
+  (file) => file.startsWith('public/js/screens/observatori/obs-') && file !== OBSERVATORI_BOOT_FILE
+);
+
+const PLANNER_CORE_FILES = HTML_PAGE_SCRIPTS['public/plan.html'].filter(
+  (file) => file.startsWith('public/js/screens/planner/') && file !== PLANNER_BOOT_FILE
+);
+
+const MAIN_APP_CORE_FILES = HTML_PAGE_SCRIPTS['public/index.html'].filter(
+  (file) => file.startsWith('public/js/screens/main/') && file !== MAIN_APP_BOOT_FILE
+);
 
 const CSS_IMPORT_RE = /^[ \t]*@import[ \t]+(?:url\([ \t]*)?(?:"([^"]+)"|'([^']+)')[ \t]*\)?[ \t]*;[ \t]*$/gm;
 
@@ -280,6 +248,8 @@ module.exports = {
   listHtmlFiles,
   HTML_PAGE_MANIFEST,
   HTML_PAGE_FILES,
+  HTML_PAGE_SCRIPTS,
+  getPageScripts,
   STATIC_PAGE_INIT_SCRIPTS,
   SHARED_UTILS_FILES,
   MAP_FILES,

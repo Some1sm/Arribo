@@ -35,6 +35,11 @@ const path = require('node:path');
 const vm = require('node:vm');
 const esbuild = require('esbuild');
 const { bundleCss } = require('./lib/css_bundle');
+const {
+  LOCAL_DEFER_SCRIPT_RE,
+  parseLocalScripts,
+  assertConsistentOrder
+} = require('./lib/html_scripts');
 
 const SOURCE_PUBLIC = path.resolve(__dirname, '..', 'public');
 const PRESERVED_LOCALE_FILES = [
@@ -49,7 +54,6 @@ const PRESERVED_LOCALE_FILES = [
   'js/i18n/static/es.js',
   'js/i18n/static/en.js'
 ];
-const LOCAL_DEFER_SCRIPT_RE = /^([ \t]*)<script\s+defer\s+src="(\/js\/[^"?#]+\.js)(\?[^"]*)?"\s*><\/script>[ \t]*(\r?\n)?/gm;
 
 function samePath(a, b) {
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
@@ -97,20 +101,6 @@ function resolveLocalScriptPath(root, urlPath) {
   return candidate;
 }
 
-function parseLocalScripts(html) {
-  const matches = [];
-  for (const match of html.matchAll(LOCAL_DEFER_SCRIPT_RE)) {
-    matches.push({
-      fullMatch: match[0],
-      indent: match[1] || '',
-      urlPath: match[2],
-      query: match[3] || '',
-      newline: match[4] || ''
-    });
-  }
-  return matches;
-}
-
 function rewriteHtmlScripts(html, bundleSrcs) {
   let index = 0;
   return html.replace(LOCAL_DEFER_SCRIPT_RE, (_fullMatch, indent, _urlPath, _query, newline) => {
@@ -134,23 +124,6 @@ function transformAndValidateJs(source, filename) {
   });
   new vm.Script(code, { filename });
   return code;
-}
-
-function assertConsistentOrder(pages, scriptList, chunkName) {
-  if (scriptList.length <= 1) return;
-  const targetSet = new Set(scriptList);
-  for (const p of pages) {
-    const pageOrder = p.matches.map((m) => m.urlPath).filter((u) => targetSet.has(u));
-    if (pageOrder.length !== scriptList.length) continue;
-    for (let i = 0; i < scriptList.length; i++) {
-      if (pageOrder[i] !== scriptList[i]) {
-        throw new Error(
-          `inconsistent script order for ${chunkName} chunk in ${p.page}.html: ` +
-          `expected ${scriptList[i]} at position ${i}, found ${pageOrder[i]}`
-        );
-      }
-    }
-  }
 }
 
 function emitBundle(root, bundlesDir, name, urlPaths) {

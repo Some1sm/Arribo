@@ -12,6 +12,8 @@
  *     so teams ratchet scripts/frontend_guardrail_baseline.json down permanently.
  *  5. No new classic script under public/js/ may leak top-level lexical bindings
  *     (const/let/var/function/class outside an IIFE).
+ *  6. No new hardcoded public/js/... loads or reads under test/ outside the
+ *     ratcheting directTestScriptAllowlist in scripts/frontend_guardrail_baseline.json.
  */
 
 const assert = require('node:assert/strict');
@@ -296,6 +298,39 @@ function findTopLevelBindings(source) {
   return bindings;
 }
 
+function stripJsComments(source) {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
+    .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
+}
+
+/**
+ * Scans a test file for direct hardcoded `public/js/...` loads or reads
+ * (bypassing frontendLoader.cjs group loaders) and returns a sorted map of
+ * `{ [scriptPath]: count }`.
+ */
+function findDirectTestScriptRefs(source) {
+  const clean = stripJsComments(source);
+  const counts = {};
+  const add = (scriptRel) => {
+    counts[scriptRel] = (counts[scriptRel] || 0) + 1;
+  };
+
+  for (const m of clean.matchAll(/\b(?:fl\.)?read\(\s*['"`](public\/js\/[^'"`\s$]+\.js)['"`]\s*\)/g)) {
+    add(m[1]);
+  }
+  for (const m of clean.matchAll(/\b(?:fs\.)?readFileSync\([^)]*['"`](public\/js\/[^'"`\s$]+\.js)['"`][^)]*\)/g)) {
+    add(m[1]);
+  }
+  for (const m of clean.matchAll(/\b(?:fl\.)?(?:runFilesInContext|readConcat)\(\s*\[([\s\S]*?)\]/g)) {
+    for (const s of m[1].matchAll(/['"`](public\/js\/[^'"`\s$]+\.js)['"`]/g)) {
+      add(s[1]);
+    }
+  }
+
+  return Object.fromEntries(Object.keys(counts).sort().map((k) => [k, counts[k]]));
+}
+
 function auditFrontendArchitecture(rootDir, baseline) {
   const errors = [];
   const maxLines = baseline.maxLines ?? 500;
@@ -384,6 +419,53 @@ function auditFrontendArchitecture(rootDir, baseline) {
     }
   }
 
+  // 5. Enforce ratcheting allowlist for direct hardcoded public/js/ loads or reads in test/**/*.js.
+  const directAllowlist = baseline.directTestScriptAllowlist || {};
+  const testFiles = walkFiles(rootDir, 'test', '.js');
+  const testFileSet = new Set(testFiles);
+
+  for (const testRel of testFiles) {
+    const src = fs.readFileSync(path.join(rootDir, testRel), 'utf8');
+    const actualCounts = findDirectTestScriptRefs(src);
+    const allowedCounts = directAllowlist[testRel] || {};
+
+    for (const [scriptRel, actual] of Object.entries(actualCounts)) {
+      if (!Object.hasOwn(allowedCounts, scriptRel)) {
+        errors.push(
+          `Unallowlisted direct script load/read in ${testRel}: ${scriptRel} (${actual}x). ` +
+          'Use a frontendLoader.cjs group loader instead of hardcoding public/js/ paths.'
+        );
+      } else if (actual > allowedCounts[scriptRel]) {
+        errors.push(
+          `Direct script load/read count grew in ${testRel} for ${scriptRel}: ` +
+          `found ${actual}, allowlist ceiling is ${allowedCounts[scriptRel]}. ` +
+          'Use frontendLoader.cjs instead of adding direct public/js/ paths.'
+        );
+      }
+    }
+
+    for (const [scriptRel, allowed] of Object.entries(allowedCounts)) {
+      const actual = actualCounts[scriptRel] || 0;
+      if (actual < allowed) {
+        const hint = actual === 0
+          ? `remove "${scriptRel}" from directTestScriptAllowlist["${testRel}"] in ${BASELINE_REL}`
+          : `lower "${scriptRel}" in directTestScriptAllowlist["${testRel}"] from ${allowed} to ${actual}`;
+        errors.push(
+          `Direct test script allowlist ratchet required for ${testRel} (${scriptRel}): ` +
+          `dropped from ${allowed} to ${actual}; ${hint}.`
+        );
+      }
+    }
+  }
+
+  for (const testRel of Object.keys(directAllowlist)) {
+    if (!testFileSet.has(testRel)) {
+      errors.push(
+        `Stale directTestScriptAllowlist entry: ${testRel} no longer exists; remove it from ${BASELINE_REL}.`
+      );
+    }
+  }
+
   return errors;
 }
 
@@ -400,10 +482,13 @@ assert.deepEqual(
   [],
   `Frontend architecture guardrail violations:\n- ${repoErrors.join('\n- ')}`
 );
+const totalDirectAllowlisted = Object.values(baseline.directTestScriptAllowlist || {})
+  .reduce((sum, map) => sum + Object.values(map).reduce((s, n) => s + n, 0), 0);
 console.log(
   `  ✓ Repository passes all guardrails (${Object.keys(baseline.jsMaxLines).length} JS baseline caps, ` +
   `${Object.keys(baseline.cssMaxLines).length} CSS baseline caps, ` +
-  `${baseline.topLevelBindingScripts.length} top-level binding scripts)`
+  `${baseline.topLevelBindingScripts.length} top-level binding scripts, ` +
+  `${totalDirectAllowlisted} allowlisted legacy direct test script refs across ${Object.keys(baseline.directTestScriptAllowlist || {}).length} suites)`
 );
 
 // ── 2. Self-tests for all guardrail failure modes on isolated temp fixtures ──
@@ -424,7 +509,12 @@ try {
     ratchetMargin: 20,
     jsMaxLines: { 'public/js/screens/main/big.js': 600 },
     cssMaxLines: { 'public/css/screens/big.css': 550 },
-    topLevelBindingScripts: ['public/js/screens/main/legacy.js']
+    topLevelBindingScripts: ['public/js/screens/main/legacy.js'],
+    directTestScriptAllowlist: {
+      'test/legacy_bypass_test.js': {
+        'public/js/screens/main/clean.js': 1
+      }
+    }
   };
 
   // Baseline passing fixture (includes comment/string/regex false-positive traps)
@@ -445,6 +535,13 @@ try {
   );
   writeFixture(tmpDir, 'public/js/screens/main/legacy.js', 'const LEGACY_OK = 1;\nwindow.__l = LEGACY_OK;\n');
   writeFixture(tmpDir, 'public/css/screens/big.css', makeLines(550, '.x { color: inherit; }'));
+  const readFn = 'fl.' + 'read';
+  const runFn = 'fl.' + 'runFilesInContext';
+  writeFixture(
+    tmpDir,
+    'test/legacy_bypass_test.js',
+    `const src = ${readFn}('public/js/screens/main/clean.js');\n`
+  );
 
   assert.deepEqual(auditFrontendArchitecture(tmpDir, sampleBaseline), [], 'clean fixture must pass');
 
@@ -502,7 +599,28 @@ try {
   );
   fs.rmSync(path.join(tmpDir, 'public/js/shared/leaky.js'));
 
-  console.log('  ✓ All 6 guardrail failure-mode self-tests passed');
+  // 2g. Adding a new unallowlisted direct public/js/ load in a test fails
+  writeFixture(
+    tmpDir,
+    'test/new_bypass_test.js',
+    `${runFn}(['public/js/screens/main/big.js'], {});\n`
+  );
+  const newBypassErrs = auditFrontendArchitecture(tmpDir, sampleBaseline);
+  assert.ok(
+    newBypassErrs.some(e => e.includes('Unallowlisted direct script load/read') && e.includes('test/new_bypass_test.js') && e.includes('public/js/screens/main/big.js')),
+    `expected unallowlisted direct test script error, got: ${newBypassErrs.join('; ')}`
+  );
+  fs.rmSync(path.join(tmpDir, 'test/new_bypass_test.js'));
+
+  // 2h. Removing an allowlisted direct public/js/ load fails with a ratchet reminder
+  writeFixture(tmpDir, 'test/legacy_bypass_test.js', '// migrated to frontendLoader group loader\n');
+  const staleAllowlistErrs = auditFrontendArchitecture(tmpDir, sampleBaseline);
+  assert.ok(
+    staleAllowlistErrs.some(e => e.includes('Direct test script allowlist ratchet required') && e.includes('test/legacy_bypass_test.js') && e.includes('public/js/screens/main/clean.js')),
+    `expected stale directTestScriptAllowlist ratchet error, got: ${staleAllowlistErrs.join('; ')}`
+  );
+
+  console.log('  ✓ All 8 guardrail failure-mode self-tests passed');
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
