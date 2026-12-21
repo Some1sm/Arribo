@@ -611,7 +611,6 @@ const historySchema = `
           );
 
           CREATE INDEX IF NOT EXISTS idx_veh_time ON vehicle_snapshots(vehicle_id, timestamp);
-          CREATE INDEX IF NOT EXISTS idx_line_time ON vehicle_snapshots(line_code, timestamp);
           CREATE INDEX IF NOT EXISTS idx_veh_timestamp ON vehicle_snapshots(timestamp);
 
           CREATE TABLE IF NOT EXISTS delay_logs (
@@ -1040,6 +1039,7 @@ func (h *HistoryDB) migrate() error {
           -- Indexes for incident signal lookup, per-line operator queries, and hourly pruning.
           CREATE INDEX IF NOT EXISTS idx_gps_gaps_veh ON gps_gaps(agency_id, vehicle_id, lost_ts, regained_ts);
           CREATE INDEX IF NOT EXISTS idx_gps_gaps_agency_time ON gps_gaps(agency_id, lost_ts, line_code);
+          CREATE INDEX IF NOT EXISTS idx_gps_gaps_agency_stop_time ON gps_gaps(agency_id, stop_name, lost_ts);
           CREATE INDEX IF NOT EXISTS idx_visits_agency_line_time ON stop_visits(agency_id, line_code, last_ts);
           CREATE INDEX IF NOT EXISTS idx_delay_line_time ON delay_logs(line_code, timestamp);
           CREATE INDEX IF NOT EXISTS idx_rail_cancels_seen ON rail_cancellations(last_seen);
@@ -1101,7 +1101,7 @@ func (h *HistoryDB) repairSentinelRollups() error {
 	needRollback := true
 	defer func() {
 		if needRollback {
-			_ = h.exec("ROLLBACK")
+			h.rollbackWriterCleanup()
 		}
 	}()
 	if err := h.repairHourlyLineStatsLocked(); err != nil {
@@ -1114,8 +1114,11 @@ func (h *HistoryDB) repairSentinelRollups() error {
 		validDelayRollupRepairMigration, float64(nowMs())); err != nil {
 		return err
 	}
+	if err := h.exec("COMMIT"); err != nil {
+		return err
+	}
 	needRollback = false
-	return h.exec("COMMIT")
+	return nil
 }
 
 func (h *HistoryDB) repairHourlyLineStatsLocked() error {
@@ -1395,16 +1398,16 @@ func (h *HistoryDB) withTx(fn func() error) error {
 	needRollback := true
 	defer func() {
 		if needRollback {
-			_ = h.exec("ROLLBACK")
+			h.rollbackWriterCleanup()
 		}
 	}()
 	if err := fn(); err != nil {
 		return err
 	}
-	needRollback = false
 	if err := h.exec("COMMIT"); err != nil {
 		return err
 	}
+	needRollback = false
 	return nil
 }
 
@@ -1683,21 +1686,6 @@ func (r *dbReader) get(q string, args ...any) (*Obj, error) {
 	return getOn(ctx, r.conn, q, args...)
 }
 
-func (r *dbReader) queryRows(q string, args ...any) (*sql.Rows, context.CancelFunc, error) {
-	r.h.fireQueryHooks(q)
-	b, err := bindArgs(args)
-	if err != nil {
-		return nil, nil, err
-	}
-	ctx, cancel := r.stmtContext()
-	rows, err := r.conn.QueryContext(ctx, q, b...)
-	if err != nil {
-		cancel()
-		return nil, nil, normalizeCtxErr(ctx, err)
-	}
-	return rows, cancel, nil
-}
-
 func (r *dbReader) queryInt64s(q string, args ...any) ([]int64, error) {
 	r.h.fireQueryHooks(q)
 	b, err := bindArgs(args)
@@ -1837,8 +1825,11 @@ func (r *dbReader) withDeferredTx(fn func() error) error {
 	if err := fn(); err != nil {
 		return err
 	}
+	if err := r.exec("COMMIT"); err != nil {
+		return err
+	}
 	needRollback = false
-	return r.exec("COMMIT")
+	return nil
 }
 
 func (h *HistoryDB) allWriter(q string, args ...any) ([]*Obj, error) {

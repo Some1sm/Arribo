@@ -4,7 +4,7 @@ This file provides guidance to AI coding agents (Claude Code, Antigravity/Gemini
 
 ## Project
 
-Arribo! is a real-time transit platform for **Catalonia** — originating from **Mataró Bus Urbà L1–L8** (8 lines, 155 stops) and expanded across regional rail, metro, tram, and metropolitan/interurban bus networks: live map/arrivals, multimodal journey planner, and historical punctuality "Observatori". The server is one static **Go** binary (`app/`, Go 1.26, pure-Go SQLite via modernc.org/sqlite, no cgo); the frontend is vanilla JS/CSS in `public/`, with no build step for development (Docker runs `scripts/minify_public.js` in a Node stage to bundle CSS entrypoints via `scripts/lib/css_bundle.js`, emit per-page esbuild JS bundles `js/bundles/<page>.bundle.js`, preserve split on-demand locale files, and rewrite HTML `<script>` tags plus `public/sw.js`). Node is only used for that build step, the 84 browser/data test suites, and maintenance scripts.
+Arribo! is a real-time transit platform for **Catalonia** — originating from **Mataró Bus Urbà L1–L8** (8 lines, 155 stops) and expanded across regional rail, metro, tram, and metropolitan/interurban bus networks: live map/arrivals, multimodal journey planner, and historical punctuality "Observatori". The server is one static **Go** binary (`app/`, Go 1.26, pure-Go SQLite via modernc.org/sqlite, no cgo); the frontend is vanilla JS/CSS in `public/`, with no build step for development (Docker runs `scripts/minify_public.js` in a Node stage to bundle CSS entrypoints via `scripts/lib/css_bundle.js`, emit shared esbuild JS chunks `js/bundles/common.bundle.js` and `js/bundles/feature-map.bundle.js` plus slim per-page bundles `js/bundles/<page>.bundle.js`, preserve split on-demand locale files, and rewrite HTML `<script>` tags plus `public/sw.js`). Node is only used for that build step, the 86 browser/data test suites, and maintenance scripts.
 
 The Go server was ported from a Node/Express backend (removed 2026-11-13) and kept its HTTP contract byte for byte: JSON key order, number formatting, headers and error texts. [app/README.md](app/README.md) explains how (the `Obj` ordered object, the `World` lock standing in for the event loop) and lists transport-level differences.
 
@@ -61,13 +61,13 @@ node scripts/history_backup.js backup <src.db> <dest.db>   # also: verify | rest
 ```
 Browser (vanilla JS + Leaflet)
       │  /api/* (GET/HEAD only, read-only guard + rate limit)
-Server world  ── app/server.go (+ express.go, qs.go)
+Server world  ── app/server.go (+ server_probes.go, express.go, qs.go)
       │  • serves public/, owns in-memory fleet + report caches
       │  • flight recorder = server-side MEMORY replica only
       │  WorkerBridge (app/bridge.go): start, heartbeat, watchdog, restart
       │  DB_REQUEST / DB_RESPONSE  +  REPORT / INGEST_* messages (JSON round trip)
       ▼
-Worker world  ── app/worker.go + app/ingestion.go
+Worker world  ── app/worker.go + app/worker_shutdown.go + app/ingestion.go
         • SIRI polling (vehicles 20s, notices 5min, reports 30min)
         • THE ONLY side that opens SQLite (app/historydb*.go, WAL mode)
         • notices, analytics reports, delay logs, vehicle snapshots
@@ -108,7 +108,7 @@ The platform distinguishes three things and must not conflate them: **fresh GPS*
 
 ### Frontend
 
-`public/` has 5 HTML shells (`index.html`, `plan.html`, `dades.html`, `fonts.html`, `sobre.html`), modular JS in `public/js/{i18n,shared,features,screens}/` (`screens/{main,planner,observatori,sources,about}/`), and modular CSS in `public/css/{core,components,screens,dades,plan}/` imported via `@import`-only entrypoints (`base.css`, `index.css`, `dades.css`, `plan.css`). `scripts/lib/css_bundle.js` bundles CSS entrypoints and `scripts/minify_public.js` emits per-page esbuild JS bundles (`js/bundles/<page>.bundle.js`), preserves split on-demand locale files, minifies bundled CSS, and rewrites HTML `<script>` tags plus `public/sw.js`; `test/helpers/frontendLoader.cjs` loads modular slices for the 84 Node test suites. `public/sw.js` **and** HTML `?v=` asset versions move together. Dynamic arrivals, fleet, and planner responses stay out of offline caches; catalog and stop search may cache (32 entries, 24h TTL).
+`public/` has 5 HTML shells (`index.html`, `plan.html`, `dades.html`, `fonts.html`, `sobre.html`), modular JS in `public/js/{i18n,shared,features,screens}/` (`screens/{main,planner,observatori,sources,about}/`), and modular CSS in `public/css/{core,components,screens,dades,plan}/` imported via `@import`-only entrypoints (`base.css`, `index.css`, `dades.css`, `plan.css`). `scripts/lib/css_bundle.js` bundles CSS entrypoints and `scripts/minify_public.js` emits shared esbuild JS chunks (`js/bundles/common.bundle.js`, `js/bundles/feature-map.bundle.js`) plus slim per-page bundles (`js/bundles/<page>.bundle.js`), preserves split on-demand locale files, minifies bundled CSS, and rewrites HTML `<script>` tags plus `public/sw.js`; `test/helpers/frontendLoader.cjs` loads modular slices for the 86 Node test suites. `public/sw.js` **and** HTML `?v=` asset versions move together. Dynamic arrivals, fleet, and planner responses stay out of offline caches; catalog and stop search may cache (32 entries, 24h TTL).
 
 Vanilla-JS constraints: Leaflet canvas renderer, event delegation, bounded caches, visibility deep sleep, async state guards (stale-search invalidation in `planner-core.js`), scrollable departure boards. [UI_GUIDE.md](UI_GUIDE.md) defines tokens (`--c10-primary`, `--bg-surface*`, `--btn-*`), `150 ms` `cubic-bezier(0.16, 1, 0.3, 1)`, and button hierarchy.
 
@@ -121,7 +121,7 @@ Timetables (`src/data/mataro_schedules*.json`), routes and stops (`data/cities/m
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `PORT` | `3000` | |
-| `DATA_DIR` | `./data` | History DB directory only — **not** a global cache override |
+| `DATA_DIR` | `./data` | Base directory for SQLite history (`transit_history.db`), GTFS timetables (`gtfs/` unless `ARRIBO_GTFS_DIR` is set), poller caches (`moventis/`, `sagales/`, `girona/`), `bus_gaps.json`, `live_delays.json`, and `fgc_ridership.json` |
 | `REPORTS_DIR` | `./data/reports` | Independent of `DATA_DIR` |
 | `DB_PATH` | `transit_history.db` under `DATA_DIR` | |
 | `ORS_BASE_URL` / `ORS_API_KEY` | unset | Walking is **disabled** without these; there is no silent public-provider default |
@@ -129,7 +129,8 @@ Timetables (`src/data/mataro_schedules*.json`), routes and stops (`data/cities/m
 | `MATARO_SIRI_ACCOUNT_ID` / `MATARO_SIRI_ACCOUNT_KEY` | built-in Avanza defaults | Override the SIRI account; public well-known values, not secrets |
 | `ARRIBO_ROOT` | the binary's directory | Holds `public/`, `src/data/` and `data/` |
 | `GOGC` / `GOMEMLIMIT` | `50` / `384MiB` in compose | See *Memory* in [app/README.md](app/README.md) |
-| `ARRIBO_MOVENTIS` / `_LINES` / `_MARESME` / `_ALL` / `_VALLES` | `1` in compose | Moventis stop-prediction pollers (`moventis.go`, ≥11s crawl-delay + backoff, `/api/moventis`), NAP feeds (`moventisnap*.go`), Vallès Sarbus + Lleida `120/121/122/401` (`moventisvalles.go`) |
+| `ARRIBO_MOVENTIS` / `_MARESME` / `_ALL` / `_VALLES` | `1` in compose | Moventis stop-prediction pollers (`moventis.go`, ≥11s crawl-delay + backoff, `/api/moventis`), NAP feeds (`moventisnap*.go`), Vallès Sarbus + Lleida `120/121/122/401` (`moventisvalles.go`) |
+| `ARRIBO_MOVENTIS_LINES` | unset | Optional comma-separated Moventis line IDs overriding the default Mataró/Maresme list (`moventis.go`) |
 | `ARRIBO_AMB` / `ARRIBO_AMB_VEHICLES` / `AMB_API_KEY` | `1` / `1` / unset | AMB GTFS-RT trip updates (`amb.go`, `noHistory`) & Maresme/Casas live GPS (`ambvehicles.go`, requires `AMB_API_KEY`) |
 | `ARRIBO_MCP` / `ARRIBO_MCP_TOKEN` | `1` in compose / unset | Read-only Streamable HTTP MCP endpoint (`/mcp`, `mcp.go`); token requires `Authorization: Bearer` |
 
@@ -139,11 +140,11 @@ The binary does **not** load `.env` — set real environment variables (or Compo
 
 ## Health, logging, privacy
 
-- `/api/health` = liveness (the container healthcheck runs `/app/arribo healthcheck`, which GETs it). `/api/ready` = 503 during startup/shutdown, else 200 with `ready` or `degraded`; **probes must never query providers or SQLite**. An empty overnight fleet alone is not degraded; fleet fetch age >60 s or unknown is.
+- `/api/health` = liveness (the container healthcheck runs `/app/arribo healthcheck`, which GETs it): returns HTTP 200 `"ok"` normally, or HTTP 503 `"unhealthy"` when `probeSnapshot.isWedged` detects a wedged worker, startup crash loop, or stale heartbeat. `/api/ready` = 503 during startup/shutdown, else 200 with `ready` or `degraded`; **probes read in-memory state and must never query providers or SQLite**. An empty overnight fleet alone is not degraded; fleet fetch age >60 s or unknown is.
 - SSE (`/api/fleet/events`) is unbuffered, capped at 200 streams and 8 per client address (a refused browser falls back to polling); its clients and timers must be closed on shutdown.
 - Never log or return endpoint queries, coordinates, or key values. Planner requests may carry home/workplace coordinates — do not log them. Transport errors are logged in Node's wording without URLs (`nodeErrMessage`, `describeChainFailure`).
 - Never disable TLS verification (`InsecureSkipVerify`); the Avanza portal's incomplete chain is repaired with vendored CAs in `src/data/certs/` (see OPERATIONS.md).
-- SIGINT/SIGTERM: mark not-ready → close SSE → drain HTTP ≤5 s → await worker shutdown ≤5 s, under Compose's 15 s grace.
+- SIGINT/SIGTERM: mark not-ready → close SSE → drain HTTP ≤3 s → bounded worker shutdown with the remaining budget within the 12 s total deadline (`app/server.go`, `app/worker_shutdown.go`), under Compose's 15 s grace.
 - Compose: 600 MB limit, 80 MB reservation, `GOGC=50`, `GOMEMLIMIT=384MiB`, uid 1000 with all capabilities dropped and no-new-privileges, `Europe/Madrid`, a `scratch` image (no shell).
 
 ## Delivery
@@ -199,12 +200,12 @@ Issues can be closed automatically by referencing `Closes #N` / `Fixes #N` in co
 
 A re-run of an old job redeploys that old commit. `workflow_dispatch` redeploys `main` from the Actions tab. Job logs are in the repository's Actions tab, or on the host under `/home/server/containers/infra/services/forgejo/data/gitea/actions_log/Some1sm/arribo/<nn>/<task>.log.zst` (capital S: Forgejo keeps the owner's original spelling; read with `zstd -dc`). A run takes about 1½ minutes from push to healthy container.
 
-**The live stack** is `/home/server/containers/apps-dave/arribo` on the VPS (`ssh vps`, Windows OpenSSH; compose project and container `arribo`, port 3000). It holds `compose.yaml`, `.env` (the ORS settings; the repository never overwrites it) and `data/`: `transit_history.db` (~200 MB, WAL), `reports/`, `cache/`, `snapshots/` and the city files. Nothing else belongs there: until 2026-11-13 this folder was a git checkout deployed by hand, and that checkout (`.git`, sources, the old `docker-compose.yml`) was moved to `/var/tmp/arribo-old-checkout-20261113` once the workflow had deployed. Touching files there by hand counts as deploying.
+**The live stack** is `/home/server/containers/apps-dave/arribo` on the VPS (`ssh vps`, Windows OpenSSH; compose project and container `arribo`, port 3000). It holds `compose.yaml`, `.env` (the ORS settings; the repository never overwrites it) and `data/`: `transit_history.db` (~635 MB, WAL), `reports/`, `cache/`, `snapshots/` and the city files. Nothing else belongs there: until 2026-11-13 this folder was a git checkout deployed by hand, and that checkout (`.git`, sources, the old `docker-compose.yml`) was moved to `/var/tmp/arribo-old-checkout-20261113` once the workflow had deployed. Touching files there by hand counts as deploying.
 
 `./data` is mounted over the image's `/app/data`, so the repository's `data/cities/mataro/*.json` reach production only because the workflow syncs that folder. A new file elsewhere under `data/` needs adding to `sync_files`. Files deleted from the repository are not deleted on the server. The synced files end up owned by root (mode 644): the container only reads them, and `server` can still delete them because it owns the folder.
 
 **Rolling back**, on the host in the stack folder: `docker tag arribo-arribo:previous arribo-arribo:latest && docker compose up -d` (the next push replaces it again), or revert the commit and push. Kept by hand: `arribo-arribo:go-1dda103` (first Go deploy) and `arribo-arribo:node-100f254` (the last Node image; it needs the Node-era `docker-compose.yml` and `Dockerfile`, saved with a database copy in `/var/tmp/arribo-backup-20261113`, which may not survive). The deploy action prunes untagged images, so an image is only kept if it has a tag.
 
-**After a deploy** check `docker ps` (`arribo` healthy, `arribo-cloudflared` running), `docker logs arribo` (no `error` / `panic`), `docker logs arribo-cloudflared` (tunnel connected without restart loops), and `/api/ready` (`ready`, fleet `fresh`). Memory is ~55–65 MiB in normal service and ~105–120 MiB with every cache full (Node used ~100 MiB in service); see *Memory* in [app/README.md](app/README.md).
+**After a deploy** check `docker ps` (`arribo` healthy, `arribo-cloudflared` running), `docker logs arribo` (no `error` / `panic`), `docker logs arribo-cloudflared` (tunnel connected without restart loops), and `/api/ready` (`ready`, fleet `fresh`). Memory with all Catalonia feeds enabled is ~192 MiB live anon RSS plus ~132 MiB page cache (inside `GOMEMLIMIT=384MiB` / 600 MiB Compose limit); see *Memory* in [app/README.md](app/README.md).
 
 Base images: the Node pin (digest) is repeated in the Dockerfile and the workflow — change both together. `golang:1.26-alpine` and `docker:latest` float.

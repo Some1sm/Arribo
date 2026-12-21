@@ -315,10 +315,16 @@ func formatAtmUrbanRoute(gtfsAgencyID, routeID, shortName, longName string) (str
 		shortName = routeID
 	}
 	apply := func(meta atmUrbanCityMeta) (string, string) {
-		code := meta.tag + "-" + shortName
+		sn := shortName
+		if pref := meta.tag + "_"; len(sn) > len(pref) && strings.EqualFold(sn[:len(pref)], pref) {
+			if trimmed := strings.TrimSpace(sn[len(pref):]); trimmed != "" {
+				sn = trimmed
+			}
+		}
+		code := meta.tag + "-" + sn
 		name := longName
 		if name == "" {
-			name = meta.city + " · " + shortName
+			name = meta.city + " · " + sn
 		} else if !strings.Contains(strings.ToLower(name), strings.ToLower(meta.city)) {
 			name = meta.city + " · " + name
 		}

@@ -224,13 +224,8 @@ func (r rtRoute) displayCode() string {
 func defaultRouteColor(agencyID, subAgency, code, name string) string {
 	switch agencyID {
 	case "emt_tarragona":
-		switch strings.TrimSpace(code) {
-		case "71":
-			return "#00A6A6"
-		case "72":
-			return "#D6006E"
-		case "73":
-			return "#F39200"
+		if col, ok := emtTarragonaLineColors[strings.TrimSpace(code)]; ok {
+			return col
 		}
 	case "gencat_bus":
 		c := strings.TrimSpace(code)
@@ -261,7 +256,7 @@ func defaultRouteColor(agencyID, subAgency, code, name string) string {
 			return "#E85D04" // Empresa Plana orange-red
 		case strings.Contains(ag, "teisa") || strings.Contains(ag, "transports elèctrics interurbans"):
 			return "#C8102E" // TEISA red
-		case strings.Contains(ag, "hispano igualadina") || strings.Contains(ag, "monbus") || strings.Contains(ag, "castromil"):
+		case isMonbusSubAgency(subAgency):
 			return "#D50055" // Monbus magenta
 		case strings.Contains(ag, "hife") || strings.Contains(ag, "fuente en segures"):
 			return "#D94E1F" // HIFE terracotta
@@ -282,6 +277,8 @@ func defaultRouteColor(agencyID, subAgency, code, name string) string {
 		default:
 			return "#475569" // Generalitat interurban neutral slate
 		}
+	case atmUrbanAgencyID:
+		return defaultAtmUrbanRouteColor(subAgency, code)
 	}
 	return ""
 }

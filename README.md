@@ -88,9 +88,9 @@ Browser (vanilla JS/CSS/HTML PWA + Leaflet canvas maps)
 ```
 
 - **Backend:** Single static Go 1.26 binary (`CGO_ENABLED=0`, pure-Go SQLite, no cgo). See [app/README.md](app/README.md).
-- **Frontend:** Vanilla HTML/CSS/JS with zero build step for local development across 5 HTML shells (`index.html`, `plan.html`, `dades.html`, `fonts.html`, `sobre.html`), modular JS (`public/js/{i18n,shared,features,screens}/`, with `screens/{main,planner,observatori,sources,about}/`), and modular CSS (`public/css/{core,components,screens,dades,plan}/`) exposed via `@import`-only entrypoints (`base.css`, `index.css`, `dades.css`, `plan.css`). During the Docker build, [scripts/lib/css_bundle.js](scripts/lib/css_bundle.js) resolves CSS `@import` graphs and [scripts/minify_public.js](scripts/minify_public.js) emits per-page esbuild JS bundles (`js/bundles/<page>.bundle.js`), preserves and minifies the split on-demand locale files (`public/js/i18n/{common,main,dades,plan,static}/{es,en}.js`), minifies the bundled CSS entrypoints, and rewrites the HTML `<script>` tags plus `public/sw.js` precache arrays.
+- **Frontend:** Vanilla HTML/CSS/JS with zero build step for local development across 5 HTML shells (`index.html`, `plan.html`, `dades.html`, `fonts.html`, `sobre.html`), modular JS (`public/js/{i18n,shared,features,screens}/`, with `screens/{main,planner,observatori,sources,about}/`), and modular CSS (`public/css/{core,components,screens,dades,plan}/`) exposed via `@import`-only entrypoints (`base.css`, `index.css`, `dades.css`, `plan.css`). During the Docker build, [scripts/lib/css_bundle.js](scripts/lib/css_bundle.js) resolves CSS `@import` graphs and [scripts/minify_public.js](scripts/minify_public.js) emits shared esbuild JS chunks (`js/bundles/common.bundle.js`, `js/bundles/feature-map.bundle.js`) plus slim per-page bundles (`js/bundles/<page>.bundle.js`), preserves and minifies the split on-demand locale files (`public/js/i18n/{common,main,dades,plan,static}/{es,en}.js`), minifies the bundled CSS entrypoints, and rewrites the HTML `<script>` tags plus `public/sw.js` precache arrays.
 - **Container:** Minimal `FROM scratch` image ([Dockerfile](Dockerfile)) running as uid `1000` with read-only rootfs and dropped capabilities.
-- **CI/CD:** Forgejo Actions ([.forgejo/workflows/deploy.yaml](.forgejo/workflows/deploy.yaml)) runs Go (`gofmt`, `go vet`, `go test`, `go test -race`) and Node (`test:syntax`, `eslint`, `npm test`, `docs_check.js`) checks on every push/PR and deploys pushes to `main`.
+- **CI/CD:** GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) and Forgejo Actions ([.forgejo/workflows/deploy.yaml](.forgejo/workflows/deploy.yaml)) run Go (`gofmt`, `go vet`, `go test`, `go test -race`) and Node (`test:syntax`, `eslint`, `npm test`, `docs_check.js`) checks on every push/PR; GitHub Actions also verifies the Docker build, and Forgejo Actions deploys pushes to `main`.
 
 ---
 
@@ -152,7 +152,8 @@ See [compose.yaml](compose.yaml) and [.env.example](.env.example) for the comple
 | `ORS_BASE_URL` / `ORS_API_KEY` | Unset | Optional OpenRouteService foot-routing endpoint (straight-line fallback without it) |
 | `ARRIBO_GTFSRT` | `1` in compose | Rodalies, FGC & GTFS-RT pollers |
 | `ARRIBO_AMB` / `ARRIBO_AMB_VEHICLES` / `AMB_API_KEY` | `1` / `1` / unset | AMB Bus Metropolità trip updates & Maresme live GPS |
-| `ARRIBO_MOVENTIS` / `ARRIBO_MOVENTIS_LINES` / `ARRIBO_MOVENTIS_MARESME` / `ARRIBO_MOVENTIS_ALL` / `ARRIBO_MOVENTIS_VALLES` | `1` in compose | Moventis stop-prediction pollers, NAP networks, Vallès Sarbus (`moventis_valles`), and Lleida `120/121/122/401` |
+| `ARRIBO_MOVENTIS` / `ARRIBO_MOVENTIS_MARESME` / `ARRIBO_MOVENTIS_ALL` / `ARRIBO_MOVENTIS_VALLES` | `1` in compose | Moventis stop-prediction pollers, NAP networks, Vallès Sarbus (`moventis_valles`), and Lleida `120/121/122/401` |
+| `ARRIBO_MOVENTIS_LINES` | Unset | Optional comma-separated Moventis line IDs overriding the default Mataró/Maresme list |
 | `ARRIBO_MCP` / `ARRIBO_MCP_TOKEN` | `1` in compose / unset | Read-only Streamable HTTP MCP endpoint at `/mcp` (`ARRIBO_MCP_TOKEN` requires `Authorization: Bearer <token>`) |
 | `ARRIBO_SAGALES` / `ARRIBO_GIRONA` / `ARRIBO_REUS` / `ARRIBO_TARRAGONA` / `ARRIBO_GENCAT_BUS` / `ARRIBO_CATALONIA_URBAN` | `1` in compose | Regional & urban Catalonia bus feeds |
 | `ARRIBO_TMB` / `TMB_APP_ID` / `TMB_APP_KEY` | `1` / unset | TMB Metro & Bus iTransit + GTFS |
@@ -164,20 +165,21 @@ See [compose.yaml](compose.yaml) and [.env.example](.env.example) for the comple
 
 ## Main API Endpoints
 
-All REST API endpoints are read-only (`GET` / `HEAD`); `/mcp` serves read-only Streamable HTTP JSON-RPC 2.0 (`POST`). See [app/server.go](app/server.go) and [app/mcp.go](app/mcp.go) for the authoritative route table.
+All REST API endpoints are read-only (`GET` / `HEAD`); `/mcp` serves read-only Streamable HTTP JSON-RPC 2.0 (`POST`, `DELETE`, and CORS `OPTIONS`; unsupported methods such as `GET` return `405`). See [app/server.go](app/server.go) and [app/mcp.go](app/mcp.go) for the authoritative route table.
 
 | Endpoint | Purpose |
 | --- | --- |
 | `/api/health`, `/api/ready`, `/api/data-health` | Process health, subsystem readiness, seasonal timetable provenance & drift status |
 | `/api/lines`, `/api/search/stops`, `/api/geocode`, `/api/stops/nearby` | Multi-operator line catalog, stop/street search, geocoding & nearby stops |
-| `/api/line/:lineId` (+ `/vehicles`, `/target-eta`, `/stop/:stopId/departures`, `/traffic`, `/stats`, `/schedule`) | Single-line geometry, live vehicles, stop boards, congestion segments & stats |
+| `/api/line/:lineId` (+ `/vehicles`, `/target-eta`, `/stop/:stopId/departures`, `/stats`, `/schedule`) | Single-line geometry, live vehicles, stop boards, stats & schedules |
+| `/api/mataro/line/:lineId/traffic`, `/api/mataro/stops/departures` | Mataró line congestion segments & batch multi-stop departure boards |
 | `/api/plan?from=...&to=...` | Multimodal bus + rail + walking journey planner |
 | `/api/network/vehicles`, `/api/network/bus-routes`, `/api/network/rail-routes`, `/api/fleet/events` (SSE) | Catalonia-wide live vehicle feed, Mataró bus route geometry, rail polylines, and real-time SSE stream |
 | `/api/vehicles`, `/api/fleet/live`, `/api/trains`, `/api/vehicle/:id/trail`, `/api/moventis` | Recorder-backed fleet state, rail snapshots, trails & Moventis status |
 | `/api/disruptions`, `/api/rail/alerts`, `/api/hub/connections`, `/api/fgc/ridership`, `/api/fgc/accessibility` | Service notices, rail alerts, interchange connections & FGC station metadata |
-| `/api/analytics/{journalism,report/monthly,ranking,termometre,incidents,incidents/inspect,gps-gaps,gps-gaps/paths,gps-gaps/passes,operators,operators/line,operators/history,network,export/csv,export/visits.csv}` | Observatori delay reports, incident inspection, GPS gap forensics, operator comparisons & CSV exports |
-| `/api/diagnostics/upstream` | Passive upstream circuit-breaker and canary status |
-| `/mcp` | Read-only Streamable HTTP MCP server (`POST` JSON-RPC 2.0) for telemetry, feed health, schedule drift & Observatori analytics |
+| `/api/analytics/{journalism,report/monthly,ranking,termometre,incidents,incidents/inspect,gps-gaps,gps-gaps/paths,gps-gaps/passes,operators,operators/line,operators/history,network,export/csv,export/visits.csv}`, `/api/analytics/line/:lineId/incidents` | Observatori delay reports, per-line & network incident inspection, GPS gap forensics, operator comparisons & CSV exports |
+| `/api/diagnostics/upstream`, `/api/diagnostics/test` | Passive upstream circuit-breaker/canary status & active Mataró SIRI connectivity check |
+| `/mcp` | Read-only Streamable HTTP MCP server (`POST` JSON-RPC 2.0, `DELETE`, CORS `OPTIONS`; unsupported methods like `GET` return `405`) for telemetry, feed health, schedule drift & Observatori analytics |
 
 ---
 
@@ -214,11 +216,12 @@ app/            Go 1.26 server, trackers, planner, operator pollers, SQLite stor
 public/         Modular vanilla PWA: 5 HTML shells (index, plan, dades, fonts, sobre), js/{i18n,shared,features,screens}/, css/{core,components,screens,dades,plan}/ (@import entrypoints base.css, index.css, dades.css, plan.css), sw.js, manifest.webmanifest
 data/           Runtime & city geometry/stop files (cities/mataro/), poller caches (e.g. sagales/static.json), generated reports/
 src/data/       Published timetables (mataro_schedules*.json, gencat_casas.json, fares.json, holidays.json, certs/)
-scripts/        AI codebase index (ai_index.js), CSS bundler (lib/css_bundle.js), per-page esbuild bundler/minifier (minify_public.js), timetable scrapers, GTFS importers, SQLite backup/verify, docs check
-test/           84 Node test suites (AI index, design system ratchet, i18n, portal TLS, data format, minification, UI checks) + test/helpers/frontendLoader.cjs
+scripts/        AI codebase index (ai_index.js), CSS bundler (lib/css_bundle.js), shared-chunk & per-page esbuild bundler/minifier (minify_public.js), timetable scrapers, GTFS importers, SQLite backup/verify, docs check
+test/           86 Node test suites (AI index, design system ratchet, i18n, portal TLS, data format, minification, UI checks) + test/helpers/frontendLoader.cjs
 flake.nix       Nix dev shell (Go 1.26, Node 22, Python 3, arribo-* helpers) + .envrc for nix-direnv
 docs/           Architecture history, Catalonia integration research & implementation plans
-.forgejo/       CI/CD workflow (deploy.yaml)
+.github/        GitHub Actions CI workflow (workflows/ci.yml)
+.forgejo/       Forgejo Actions CI/CD workflow (workflows/deploy.yaml)
 ```
 
 ---

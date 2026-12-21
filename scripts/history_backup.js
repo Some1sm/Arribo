@@ -1,47 +1,224 @@
+'use strict';
+
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { pathToFileURL } = require('node:url');
 const { DatabaseSync } = require('node:sqlite');
 
-function verify(file) {
-  const db = new DatabaseSync(file, { readOnly: true });
+const SIDECAR_SUFFIXES = Object.freeze(['-wal', '-shm', '-journal']);
+
+// Tables an archive must hold to be accepted at all: the raw history the
+// worker cannot rebuild. Every other table in EXPECTED_TABLES is created by
+// app/historydb.go on open (CREATE TABLE IF NOT EXISTS) or rebuilt from the raw
+// rows, so an archive taken before it existed (e.g. schema_migrations, added
+// 2026-12-16) must still verify and restore; its absence is reported instead.
+const REQUIRED_TABLES = Object.freeze(['vehicle_snapshots', 'delay_logs', 'stop_visits']);
+
+// Every table app/historydb.go creates (kept in sync by test/history_backup_test.js).
+const EXPECTED_TABLES = Object.freeze([
+  'vehicle_snapshots',
+  'delay_logs',
+  'stop_visits',
+  'hourly_visit_rollup_progress',
+  'hourly_line_visit_stats',
+  'hourly_rollup_progress',
+  'hourly_line_stats',
+  'gps_gaps',
+  'rail_cancellations',
+  'rail_platforms',
+  'rail_hourly_stats',
+  'rail_daily_station_stats',
+  'rail_rollup_progress',
+  'rail_hourly_station_stats',
+  'rail_station_hourly_progress',
+  'rail_trip_last_seen',
+  'rail_trip_rollup_progress',
+  'rail_daily_cancellations',
+  'rail_cancel_rollup_progress',
+  'schema_migrations'
+]);
+
+const DIR_FSYNC_UNSUPPORTED_CODES = new Set([
+  'EINVAL',
+  'EROFS',
+  'EPERM',
+  'EBADF',
+  'EISDIR',
+  'ENOTSUP',
+  'EOPNOTSUPP'
+]);
+
+function pathExists(targetPath) {
   try {
-    if (db.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok') throw new Error('Database integrity check failed');
-    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name);
-    if (!tables.includes('delay_logs') || !tables.includes('vehicle_snapshots')) throw new Error('Not an Arribo history database');
-    return { delays: db.prepare('SELECT count(*) AS count FROM delay_logs').get().count, snapshots: db.prepare('SELECT count(*) AS count FROM vehicle_snapshots').get().count };
-  } finally { db.close(); }
+    fs.lstatSync(targetPath);
+    return true;
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return false;
+    throw err;
+  }
 }
 
-function backup(source, destination) {
-  source = path.resolve(source);
-  destination = path.resolve(destination);
-  if (!fs.statSync(source).isFile()) throw new Error('Source must be an existing database');
-  if (!fs.statSync(path.dirname(destination)).isDirectory()) throw new Error('Destination parent must exist');
-  if (source === destination || fs.existsSync(destination)) throw new Error('Refusing to overwrite destination');
-  const staging = `${destination}.${crypto.randomUUID()}.partial`;
+function toImmutableUri(filePath) {
+  const url = pathToFileURL(path.resolve(filePath));
+  url.searchParams.set('immutable', '1');
+  return url.href;
+}
+
+function fsyncFile(filePath) {
+  const fd = fs.openSync(filePath, 'r+');
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function fsyncDirectory(dirPath) {
+  if (process.platform === 'win32') return;
+  let fd;
+  try {
+    fd = fs.openSync(dirPath, 'r');
+    fs.fsyncSync(fd);
+  } catch (err) {
+    if (!err || !DIR_FSYNC_UNSUPPORTED_CODES.has(err.code)) {
+      throw err;
+    }
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+function assertExistingFile(filePath, label) {
+  let stat;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    throw new Error(`${label} must be an existing database`);
+  }
+  if (!stat.isFile()) {
+    throw new Error(`${label} must be an existing database`);
+  }
+}
+
+function assertCleanDestination(source, destination) {
+  const parentDir = path.dirname(destination);
+  let parentStat;
+  try {
+    parentStat = fs.statSync(parentDir);
+  } catch {
+    throw new Error('Destination parent must exist');
+  }
+  if (!parentStat.isDirectory()) {
+    throw new Error('Destination parent must exist');
+  }
+  if (source === destination || pathExists(destination)) {
+    throw new Error('Refusing to overwrite destination');
+  }
+  for (const suffix of SIDECAR_SUFFIXES) {
+    const sidecar = `${destination}${suffix}`;
+    if (pathExists(sidecar)) {
+      throw new Error(`Refusing to write destination while sidecar exists: ${sidecar}`);
+    }
+  }
+}
+
+function verify(file) {
+  const resolved = path.resolve(file);
+  assertExistingFile(resolved, 'Target');
+  const db = new DatabaseSync(toImmutableUri(resolved), { readOnly: true });
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    const integrityRows = db.prepare('PRAGMA integrity_check').all();
+    if (integrityRows.length !== 1 || integrityRows[0].integrity_check !== 'ok') {
+      const details = integrityRows
+        .map(row => row && row.integrity_check)
+        .filter(Boolean)
+        .join('; ');
+      throw new Error(details ? `Database integrity check failed: ${details}` : 'Database integrity check failed');
+    }
+    const tables = new Set(
+      db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name)
+    );
+    const missingTables = REQUIRED_TABLES.filter(name => !tables.has(name));
+    if (missingTables.length > 0) {
+      throw new Error(`Not an Arribo history database (missing tables: ${missingTables.join(', ')})`);
+    }
+    const summary = {
+      delays: db.prepare('SELECT count(*) AS count FROM delay_logs').get().count,
+      snapshots: db.prepare('SELECT count(*) AS count FROM vehicle_snapshots').get().count,
+      visits: db.prepare('SELECT count(*) AS count FROM stop_visits').get().count
+    };
+    const absentTables = EXPECTED_TABLES.filter(name => !tables.has(name));
+    if (absentTables.length > 0) summary.missingTables = absentTables;
+    return summary;
+  } finally {
+    db.close();
+  }
+}
+
+function publishVerifiedCopy(source, destination) {
+  const resolvedSource = path.resolve(source);
+  const resolvedDestination = path.resolve(destination);
+  assertExistingFile(resolvedSource, 'Source');
+  assertCleanDestination(resolvedSource, resolvedDestination);
+  const staging = `${resolvedDestination}.${crypto.randomUUID()}.partial`;
   let db;
   try {
-    db = new DatabaseSync(source, { readOnly: true });
+    db = new DatabaseSync(resolvedSource, { readOnly: true });
     db.exec('PRAGMA busy_timeout = 5000');
     db.prepare('VACUUM INTO ?').run(staging);
-    db.close(); db = null;
+    db.close();
+    db = null;
+    if (process.platform !== 'win32') {
+      fs.chmodSync(staging, 0o600);
+    }
+    fsyncFile(staging);
     const summary = verify(staging);
     // Hard-link publication is atomic and fails if destination appeared meanwhile.
-    fs.linkSync(staging, destination);
+    fs.linkSync(staging, resolvedDestination);
+    fsyncDirectory(path.dirname(resolvedDestination));
     return summary;
   } finally {
     if (db) db.close();
-    if (fs.existsSync(staging)) fs.unlinkSync(staging);
+    if (pathExists(staging)) fs.unlinkSync(staging);
   }
+}
+
+function backup(source, destination) {
+  return publishVerifiedCopy(source, destination);
+}
+
+function restore(source, destination) {
+  return publishVerifiedCopy(source, destination);
 }
 
 if (require.main === module) {
   const [mode, source, target] = process.argv.slice(2);
   try {
-    if (!['backup', 'restore', 'verify'].includes(mode) || !source || (mode !== 'verify' && !target)) throw new Error('Usage: node scripts/history_backup.js backup|restore SOURCE NEW_TARGET; or verify FILE');
-    const result = mode === 'verify' ? verify(path.resolve(source)) : backup(source, target);
+    if (!['backup', 'restore', 'verify'].includes(mode) || !source || (mode !== 'verify' && !target)) {
+      throw new Error('Usage: node scripts/history_backup.js backup|restore SOURCE NEW_TARGET; or verify FILE');
+    }
+    let result;
+    if (mode === 'verify') {
+      result = verify(path.resolve(source));
+    } else if (mode === 'restore') {
+      result = restore(source, target);
+    } else {
+      result = backup(source, target);
+    }
     console.log(JSON.stringify({ operation: mode, ...result }));
-  } catch (error) { console.error(error.message); process.exitCode = 1; }
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 }
-module.exports = { backup, verify };
+
+module.exports = {
+  backup,
+  restore,
+  verify,
+  REQUIRED_TABLES,
+  EXPECTED_TABLES,
+  SIDECAR_SUFFIXES
+};

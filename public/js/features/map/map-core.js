@@ -473,7 +473,7 @@ class TransitMap {
             text-shadow: 0 0 3px #000, 0 0 6px #000;
             pointer-events: none;
             user-select: none;
-          ">▲</div>
+          " aria-hidden="true">▲</div>
         `;
 
         const icon = L.divIcon({
@@ -483,7 +483,7 @@ class TransitMap {
           iconAnchor: [7, 7]
         });
 
-        const marker = L.marker([midLat, midLon], { icon, interactive: false }).addTo(this.map);
+        const marker = L.marker([midLat, midLon], { icon, interactive: false, keyboard: false }).addTo(this.map);
         arrows.push(marker);
       }
     }

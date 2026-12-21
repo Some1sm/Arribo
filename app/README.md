@@ -12,8 +12,8 @@ names the module it came from), for reading the git history before the removal.
 
 | Node | Go |
 | --- | --- |
-| `server.js` (Express app, routes, SSE) | `server.go`, `express.go` (Express / send / compression behaviour), `qs.go` (query parser) |
-| `src/core/WorkerBridge.js`, `src/worker.js` (forked process) | `bridge.go`, `worker.go`: the worker is a second *world* in the same process |
+| `server.js` (Express app, routes, SSE) | `server.go`, `server_probes.go` (lock-free probe snapshots), `express.go` (Express / send / compression behaviour), `qs.go` (query parser) |
+| `src/core/WorkerBridge.js`, `src/worker.js` (forked process) | `bridge.go`, `worker.go`, `worker_shutdown.go` (bounded worker persistence shutdown): the worker is a second *world* in the same process |
 | `src/mataroTracker.js`, `mataroSiriClient.js`, `flightRecorder.js` | `tracker*.go`, `siri.go`, `flightrecorder.go` |
 | `src/historyDb.js` | `historydb*.go` (modernc.org/sqlite, no cgo) |
 | schedules, calendar, geo, planner | `schedules.go`, `schedlogic.go`, `calendar.go`, `geo.go`, `planner.go`, `walkgeo.go` |
@@ -71,7 +71,9 @@ The `Dockerfile` builds the image: its `assets` stage runs
 `scripts/minify_public.js`, which bundles each top-level CSS entrypoint's
 (`public/css/base.css`, `index.css`, `dades.css`, `plan.css`) `@import` graph
 through `scripts/lib/css_bundle.js` and minifies it with esbuild, emits
-per-page esbuild JS bundles (`js/bundles/<page>.bundle.js`), preserves and
+shared esbuild JS chunks (`js/bundles/common.bundle.js`,
+`js/bundles/feature-map.bundle.js`) plus slim per-page bundles
+(`js/bundles/<page>.bundle.js`), preserves and
 minifies the split on-demand locale files, and rewrites the HTML `<script>`
 tags plus `public/sw.js` precache arrays; the `build` stage compiles the Go binary;
 the `scratch` runtime copies the minified `public/`, `src/data/` and the
@@ -90,7 +92,11 @@ variables apply (`PORT`, `TZ`, `DATA_DIR`, `DB_PATH`, `REPORTS_DIR`,
 - `ARRIBO_FAKE_EPOCH_MS`, `ARRIBO_FAKE_RATE`: a fake clock, for tests.
 
 Subcommands: `arribo` (the server), `arribo healthcheck` (the container probe:
-exit 0 when `/api/health` answers 200).
+exit 0 when `/api/health` answers 200),
+`arribo gtfs-import <agency_id> <gtfs.zip> <out.db> [--bbox minLat,maxLat,minLon,maxLon]`
+(import static GTFS into a per-agency SQLite timetable; `gtfsimport.go`), and
+`arribo gtfsrt-dump <file.pb | http(s)://url> [--json]` (decode and inspect a
+GTFS-RT protobuf feed; `gtfsrt.go`).
 
 ## Memory
 

@@ -26,6 +26,7 @@ data/cache/
 data/reports/
 data/snapshots/
 data/test_scratch/
+data/monbus_nap_check_state.json
 tmp/
 # One-off timetable migration snapshots. These are the "before" copies kept
 # while a data repair is being validated; they are never a build input, and

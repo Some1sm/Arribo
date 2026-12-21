@@ -109,11 +109,14 @@ With `ARRIBO_MOVENTIS=1` the poller asks moventis.es for one stop at a time, at 
 
 ## Health, logs and shutdown
 
-- `/api/health` remains HTTP-200 liveness and the Docker healthcheck target. It also
-  reports `schedule`: the active timetable season, why it was chosen, whether the
-  server considers the date covered, and `drift`: `{ drift, checkedAt, differencesCount }`
-  (or null before the first check). The read is in-memory and touches neither a provider
-  nor SQLite, so it does not weaken the probe contract.
+- `/api/health` is the liveness probe and Docker healthcheck target. It normally returns
+  HTTP 200 with `"status": "ok"`, and returns HTTP 503 with `"status": "unhealthy"` when
+  `probeSnapshot.isWedged` detects a wedged worker, stalled replacement, startup crash
+  loop, or stale heartbeat/snapshot. It also reports `schedule`: the active timetable
+  season, why it was chosen, whether the server considers the date covered, and `drift`:
+  `{ drift, checkedAt, differencesCount }` (or null before the first check). The read is
+  in-memory and touches neither a provider nor SQLite, so it does not weaken the probe
+  contract.
 - `/api/ready` returns 503 before catalog/worker usability and while stopping,
   otherwise 200 with `ready` or `degraded` status. Fleet fetch age over 60 seconds
   (or unknown) marks degraded; an empty overnight fleet alone does not.
@@ -145,6 +148,47 @@ on Linux or in the container.
 
 It exposes only read-only tools: `get_service_health`, `get_mataro_fleet_status`, `get_catalonia_feeds_status`, `get_punctuality_summary` (`hours` 1–168), `get_recent_incidents` (`hours`, optional `lineId`, `limit` 1–50), and `get_gps_gaps` (`days` 1–30, optional `lineCode`); plus resources `arribo://health` and `arribo://feeds`. Historical tools go through the worker bridge; the server never opens SQLite. Requests are capped at 16 KiB (`413`), notifications return `202`, responses set `Cache-Control: no-store` and `X-Robots-Tag: noindex, nofollow`, and requests share the API rate limiter.
 
+## Environment variables
+
+The Go binary does not read `.env` files itself; export variables in the shell or pass them through `compose.yaml` and host `.env` (see [.env.example](.env.example)).
+
+### Core server, storage, and SIRI
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `3000` | HTTP listen port (`app/main.go`, `app/server.go`) |
+| `DATA_DIR` | `./data` | Base directory for `transit_history.db`, imported GTFS timetables (`gtfs/` unless `ARRIBO_GTFS_DIR` is set), poller caches (`moventis/`, `sagales/`, `girona/`), `bus_gaps.json`, `live_delays.json`, and `fgc_ridership.json` |
+| `DB_PATH` | `DATA_DIR/transit_history.db` | Explicit SQLite history database file path (`app/historydb.go`) |
+| `ARRIBO_GTFS_DIR` | `DATA_DIR/gtfs` | Override directory for imported GTFS SQLite timetables (`app/gtfsrefresh.go`) |
+| `REPORTS_DIR` | `./data/reports` | Generated report directory, independent of `DATA_DIR` (`app/reportcache.go`) |
+| `SNAPSHOT_RETENTION_HOURS` | `6` | SQLite `vehicle_snapshots` retention window in hours (`app/historydb.go`) |
+| `VEHICLE_SNAPSHOT_INTERVAL_MS` | `60000` | Flight recorder vehicle snapshot interval in milliseconds (`app/flightrecorder.go`) |
+| `DELAY_RETENTION_DAYS` | `30` | SQLite `delay_logs` retention window in days (`app/historydb.go`) |
+| `ARRIBO_DATA_VERSION` | `package.json` `version` | Optional override for the reported application/data version string (`app/historydb.go`) |
+| `MATARO_SIRI_ACCOUNT_ID` / `MATARO_SIRI_ACCOUNT_KEY` | Built-in Avanza defaults | Override the Avanza SIRI client account; public well-known defaults when unset (`app/siri.go`) |
+| `MATARO_CANARY_STOP_ID` | `1016` | Mataró stop ID polled by the passive SIRI canary check (`app/ingestion.go`) |
+
+### Catalonia operator flags and API credentials
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `ARRIBO_MOVENTIS_MARESME` | `1` in compose | Enables extra Maresme/Casas lines (C-12..C-22) in the Moventis poller when `ARRIBO_MOVENTIS_LINES` is unset (`app/moventis.go`) |
+| `ARRIBO_GENCAT_BUS` | `1` in compose | Generalitat de Catalunya interurban bus GTFS (requires `ARRIBO_GTFSRT=1`; `app/gencatbus.go`) |
+| `ARRIBO_TARRAGONA` | `1` in compose | EMT Tarragona static GTFS via NAP 1694 (requires `ARRIBO_GTFSRT=1` + `NAP_API_KEY`; `app/tarragona.go`) |
+| `ARRIBO_CATALONIA_URBAN` | `1` in compose | Catalonia municipal urban bus networks via NAP 2059/1175 (`app/cataloniaurban.go`) |
+| `ARRIBO_RUBIBUS_FILTER` | Built-in filter | Optional semicolon-separated GTFS route filter spec overriding the default Rubíbus filter (`app/cataloniaurban.go`) |
+| `ARRIBO_AMB_VEHICLES` / `AMB_API_KEY` | `1` in compose / unset | AMB app API real GPS for Maresme/Casas lines; inactive unless both are set (`app/ambvehicles.go`) |
+
+### Rate limiting and benchmark controls
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `BENCHMARK_MODE` | Unset | When `"true"`, raises the default analytics rate limit from `12` to `120` req/min (`app/httpguard.go`) |
+| `RATE_LIMIT_ANALYTICS_MAX` | `12` (`120` in benchmark mode) | Per-client analytics requests per minute (`app/httpguard.go`) |
+| `RATE_LIMIT_MAP_MAX` | `60` | Per-client map endpoint requests per minute (`app/httpguard.go`) |
+| `RATE_LIMIT_GEOCODE_MAX` | `30` | Per-client geocoding requests per minute (`app/httpguard.go`) |
+| `RATE_LIMIT_FGC_ACCESS_MAX` | `30` | Per-client FGC PRM accessibility requests per minute (`app/httpguard.go`) |
+
 ## Reproducible installation
 
 The Dockerfile has three stages. `assets` uses the pinned official
@@ -157,16 +201,20 @@ security fixes, run the tests and container boot/shutdown checks, then update th
 Non-root operation (uid 1000, all capabilities dropped, no-new-privileges),
 `GOGC=50` / `GOMEMLIMIT=384MiB` and the 600 MB Compose limit remain.
 
-The `assets` stage runs a full locked `npm ci` (dev dependencies included) and runs `scripts/minify_public.js` on a copy of `public/`: each HTML page's ordered local `<script defer>` tags are concatenated and minified with esbuild into a per-page bundle (`js/bundles/<page>.bundle.js`), the 10 split on-demand locale files (`public/js/i18n/{common,main,dades,plan,static}/{es,en}.js`) are minified and preserved while superseded individual JS source files are removed, and each top-level CSS entrypoint (`public/css/base.css`, `public/css/index.css`, `public/css/dades.css`, `public/css/plan.css`) has its relative `@import` graph expanded in declaration order by `scripts/lib/css_bundle.js` before esbuild minifies it; the modular CSS subdirectories (`core/`, `components/`, `dades/`, `plan/`, `screens/`) are removed from the copy. The HTML pages are rewritten to load their single per-page bundle (preserving external scripts such as Leaflet), `public/sw.js` is rewritten so its precache arrays reference the emitted bundles and core shell, and the manifest is served unchanged. The runtime stage copies this built `public/` output over the readable sources. To debug a browser error with readable stack traces, run the binary from a checkout (see README, *Run locally*), which serves the unminified sources.
+The `assets` stage runs a full locked `npm ci` (dev dependencies included) and runs `scripts/minify_public.js` on a copy of `public/`: ordered local `<script defer>` tags shared across all HTML pages are concatenated and minified with esbuild into `js/bundles/common.bundle.js`, non-common scripts shared by `index.html` and `plan.html` into `js/bundles/feature-map.bundle.js`, and each page's remaining local scripts into a slim per-page bundle (`js/bundles/<page>.bundle.js`); the 10 split on-demand locale files (`public/js/i18n/{common,main,dades,plan,static}/{es,en}.js`) are minified and preserved while superseded individual JS source files are removed, and each top-level CSS entrypoint (`public/css/base.css`, `public/css/index.css`, `public/css/dades.css`, `public/css/plan.css`) has its relative `@import` graph expanded in declaration order by `scripts/lib/css_bundle.js` before esbuild minifies it; the modular CSS subdirectories (`core/`, `components/`, `dades/`, `plan/`, `screens/`) are removed from the copy. The HTML pages are rewritten to load 2 to 3 script tags per page — the applicable shared chunks (`js/bundles/common.bundle.js` and, for `index.html`/`plan.html`, `js/bundles/feature-map.bundle.js`) plus their slim per-page bundle (preserving external scripts such as Leaflet) — `public/sw.js` is rewritten so its precache arrays reference the emitted bundles and core shell, and the manifest is served unchanged. The runtime stage copies this built `public/` output over the readable sources. To debug a browser error with readable stack traces, run the binary from a checkout (see README, *Run locally*), which serves the unminified sources.
 
 ## Consistent backup and isolated restore
 
-The administrative CLI uses SQLite VACUUM INTO from a read-only source, including
-committed WAL contents, verifies integrity/required tables and atomically publishes
-via a same-directory hard link. The target filesystem must support hard links.
-Existing targets are refused. Create destination directories yourself, restrict
-access (history includes GPS), and allow disk space for staging plus retained copies.
-A five-second busy timeout bounds lock waits, not total copy duration.
+The administrative CLI uses SQLite `VACUUM INTO` from a read-only source, including
+committed WAL contents, sets `0600` permissions on POSIX staging files before
+publication, syncs the staging file with `fsync`, verifies the copy (see *Promoting a
+restore*), atomically publishes via a same-directory hard link, and syncs the
+destination parent directory on POSIX. The target filesystem must support hard links.
+Existing targets and any destination with adjacent `-wal`, `-shm`, or `-journal`
+sidecars are refused before staging. Create destination directories yourself, keep
+directory access restricted (history includes GPS), and allow disk space for staging
+plus retained copies. A five-second busy timeout bounds lock waits, not total copy
+duration.
 
 ```bash
 node scripts/history_backup.js backup data/transit_history.db /backups/history-2026-09-17.db
@@ -270,8 +318,15 @@ notices rather than serving nothing.
 
 ## Promoting a restore
 
-Verification returns counts for delay_logs and vehicle_snapshots. Restore writes a
-**new isolated target**, never replacing live storage. Never copy only the main file
+Verification opens the archive in immutable read-only mode (`immutable=1`: it creates
+no `-shm` sidecar and ignores any `-wal` beside it, so verify archives, not the live
+database), requires every row of `PRAGMA integrity_check` to be `ok`, refuses a file
+without the raw history tables (`delay_logs`, `vehicle_snapshots`, `stop_visits`), and
+returns counts for those three. Tables the worker creates or rebuilds itself (rollups,
+rail history, `schema_migrations`) may be absent from an older archive: they are listed
+in `missingTables` rather than refused. Restore writes a **new isolated target** with
+`0600` permissions on POSIX, never replacing live storage and refusing destinations
+that already have `-wal`, `-shm`, or `-journal` sidecars. Never copy only the main file
 of a running WAL database. To promote a restore:
 1. Verify and restore to a new directory. Inspect counts; use a read-only SQLite
    client on that scratch copy for additional read queries if needed.
@@ -537,8 +592,10 @@ Limits of the proxy:
 ## Documentation checks and credentials
 
 Run `node scripts/docs_check.js` for relative links and npm script references in the
-current guides. Historical ARCHITECTURE prose is not a current contract. No CI or
-browser framework is introduced.
+current guides. Historical ARCHITECTURE prose is not a current contract. Active CI
+workflows in `.github/workflows/ci.yml` (GitHub Actions) and
+`.forgejo/workflows/deploy.yaml` (Forgejo Actions) run Go, Node, and documentation checks
+automatically.
 
 Credential values were removed from the agent guide and historical architecture.
 This does not erase git history or remaining legacy source defaults. Review historical
@@ -566,7 +623,7 @@ Each runs as its own poller or GTFS-RT source with `noHistory: true` (never writ
 - **TMB Metro & Bus (`app/tmb.go`, `ARRIBO_TMB=1`)**: requires `TMB_APP_ID` and `TMB_APP_KEY` in `.env`. Daily GTFS import (`api.tmb.cat/v1/static/datasets/gtfs.zip`, URLs never logged) provides Metro (L1–L5, L9N/S, L10N/S, L11, FM) and TMB Bus (105 lines). Single-call Metro iTransit (`itransit/metro/estacions`) polls every 30 s; TMB Bus stops query `itransit/bus/parades/{code}` on demand with a 20 s TTL cache (dropping `transit_namespace="amb"` duplicates when `ARRIBO_AMB=1`). Cites "Transports Metropolitans de Barcelona (TMB)" with the update date.
 - **Sagalés (`app/sagales.go`, `ARRIBO_SAGALES=1`)**: unofficial public JSON (`sagales.com/es/real-time-bus/{id}/{dir}`), covering 279 Catalonia routes (`exprés.cat`, night `N70–N73`/`N82`/`N83`, urban, interurban; overridable via `ARRIBO_SAGALES_LINES`) with adaptive active-first polling (`900 ms + 0–250 ms` jitter, exponential backoff up to `60 s`). Static route metadata (line code/name/colour, both directions' stops, headsigns and encoded shapes, plus attempted-fetch flags) is cached atomically at `DATA_DIR/sagales/static.json`, reloaded at startup, refetched when older than 20 h, and stale alerts are never restored from disk. Gives real GPS (`postion` key), nearest-upcoming-stop delays, stops, and encoded polylines; geo-fences multi-variant code merges to 15 km; labelled "font no oficial".
 - **Moventis NAP live networks (`app/lleida.go`, `app/moventisnaplive.go`, `ARRIBO_MOVENTIS_ALL=1`)**: official NAP static GTFS (`1579` Lleida, `1576` Sarfa, `1577` Costa, `1580` TCC; `NAP_API_KEY` in `.env`) paired with unofficial `moventis.es/api/json/GetTiemposParada/ca/{stopID}/{movLineID}/0` hub polling (45 s/stop for Lleida, 40 s/stop round-robin for Sarfa/Costa/TCC) and 60 s cached on-demand stop lookups. All requests serialize through `movLive` (`Crawl-delay: 10`, adaptive backoff on `"A"` placeholder or HTTP 429). Estimates bus positions from `"real":"S"` predictions only (labelled "font no oficial", `noHistory: true`).
-- **Moventis Sarbus Vallès and Lleida interurban (`app/moventisvalles.go`, `app/moventisnaplive.go`, `ARRIBO_MOVENTIS_VALLES=1`)**: unofficial `moventis.es` `GetTrayectos` profiles (20 h atomic disk cache at `DATA_DIR/moventis/valles_static.json`) for 33 Vallès Occidental Sarbus interurban routes, 15 Sant Cugat del Vallès urban lines (`L1`–`L11`/`R9`/`PR`), and 4 Lleida interurban routes (`120`, `121`, `122`, `401`); matched interurban routes borrow official `gencat_bus` schedules, road shapes and stop-board fallbacks. Live ETAs come from `GetTiemposParada` on-demand stop boards (60 s cache, retaining `real:"N"` as timetable/`Horari`, falling back to `gencat_bus` or an empty HTTP 200) plus a bounded greedy set-cover hub poller (up to 10 hubs combined, at most 2 for Lleida interurban, interleaved into the NAP live poller). All requests share `movLive` (≥ 11 s + 0–2 s jitter, `Crawl-delay: 10`, 1–10 min backoff on `"A"` placeholders or HTTP 429); positions are estimated from `"real":"S"` predictions only, labelled "font no oficial", `noHistory: true`.
+- **Moventis Sarbus Vallès and Lleida interurban (`app/moventisvalles.go`, `app/moventisnaplive.go`, `ARRIBO_MOVENTIS_VALLES=1`)**: unofficial `moventis.es` `GetTrayectos` profiles (20 h atomic disk cache at `DATA_DIR/moventis/valles_static.json`) for 33 Vallès Occidental Sarbus interurban routes, 15 Sant Cugat del Vallès urban lines (`L1`–`L11`/`R9`/`PR`), and 4 Lleida interurban routes (`120`, `121`, `122`, `401`); matched interurban routes borrow official `gencat_bus` schedules, road shapes and stop-board fallbacks. Live ETAs come from `GetTiemposParada` on-demand stop boards (60 s cache, retaining `real:"N"` as timetable/`Horari`, falling back to `gencat_bus` or an empty HTTP 200) plus a bounded greedy set-cover hub poller (up to 12 hubs combined, at most 2 for Lleida interurban, interleaved into the NAP live poller). All requests share `movLive` (≥ 11 s + 0–2 s jitter, `Crawl-delay: 10`, 1–10 min backoff on `"A"` placeholders or HTTP 429); positions are estimated from `"real":"S"` predictions only, labelled "font no oficial", `noHistory: true`.
 - **TMG Girona (`app/girona.go`, `ARRIBO_GIRONA=1`)**: static GTFS from NAP feed `1570` (`NAP_API_KEY` in `.env`) plus on-demand unofficial live stop predictions (`web2.girona.cat/appbus/cat/busos_json.php`, 20 s TTL cache, falls back to GTFS when "(sense informació)"). Labelled "font no oficial".
 - **Reus Transport (`app/reus.go`, `ARRIBO_REUS=1`)**: static GTFS from NAP feed `1788` (`NAP_API_KEY` in `.env`) plus unofficial live stop predictions (`rtp.amersam.net/timetoarrival_real_time/{route}/{stopId}`, 25 s TTL cache). Labelled "font no oficial".
 

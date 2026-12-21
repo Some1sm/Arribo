@@ -2,11 +2,11 @@
 /* "EL TERMÒMETRE DEL BUS" SCORECARD INFOGRAPHIC            */
 /* ======================================================== */
 .termometre-scorecard {
-  background: linear-gradient(145deg, rgba(30, 41, 59, 0.95), rgba(15, 23, 42, 0.95));
-  border: 1.5px solid rgba(56, 189, 248, 0.35);
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border-strong);
   border-radius: var(--radius-lg);
   padding: 1.25rem;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-md);
   position: relative;
   overflow: hidden;
 }
@@ -18,7 +18,7 @@
   right: -50px;
   width: 140px;
   height: 140px;
-  background: radial-gradient(circle, rgba(56, 189, 248, 0.25) 0%, transparent 70%);
+  background: radial-gradient(circle, var(--status-scheduled-tint) 0%, transparent 70%);
   pointer-events: none;
 }
 
@@ -35,8 +35,8 @@
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  background: rgba(16, 185, 129, 0.15);
-  border: 1.5px solid #10b981;
+  background: var(--status-live-tint);
+  border: 1.5px solid var(--status-live);
   padding: 0.35rem 0.85rem;
   border-radius: var(--radius-sm);
 }
@@ -44,7 +44,7 @@
 .termometre-grade-letter {
   font-size: 1.6rem;
   font-weight: 900;
-  color: #10b981;
+  color: var(--status-live);
   line-height: 1;
 }
 
@@ -56,7 +56,7 @@
 }
 
 .termometre-metric-tile {
-  background: rgba(15, 23, 42, 0.75);
+  background: var(--bg-surface-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   padding: 0.85rem;

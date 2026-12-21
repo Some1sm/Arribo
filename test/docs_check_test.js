@@ -262,7 +262,428 @@ withFixture(dir => {
   assert.ok(res.errors.some(e => e.startsWith('docs/plan/ACTIVE_PLAN.md:') && e.includes(legacy('networkMap'))));
 });
 
-// 11. Cleaned repository passes via both checkDocs() and CLI
+// 11. Recursive multi-brace expansion detects missing files and stays bounded
+withFixture(dir => {
+  writeFile(path.join(dir, 'public', 'js', 'i18n', 'common', 'es.js'), '// common es\n');
+  writeFile(path.join(dir, 'public', 'js', 'i18n', 'common', 'en.js'), '// common en\n');
+  writeFile(path.join(dir, 'public', 'js', 'i18n', 'main', 'es.js'), '// main es\n');
+  // Intentionally omit public/js/i18n/main/en.js
+  writeFile(
+    path.join(dir, 'AGENTS.md'),
+    '# AGENTS\n- Uses `public/js/i18n/` (`common`, `main`).\n'
+  );
+  writeFile(
+    path.join(dir, 'README.md'),
+    '# README\nLocale files: `public/js/i18n/{common,main}/{es,en}.js`.\n'
+  );
+
+  const bad = checkDocs(dir);
+  assert.equal(bad.failures, 1, `expected 1 missing multi-brace path error, got:\n${bad.errors.join('\n')}`);
+  assert.ok(bad.errors[0].includes('README.md') && bad.errors[0].includes('public/js/i18n/main/en.js'));
+
+  // Add the missing file and also verify a huge brace expression stays bounded without hanging
+  writeFile(path.join(dir, 'public', 'js', 'i18n', 'main', 'en.js'), '// main en\n');
+  const good = checkDocs(dir);
+  assert.equal(good.failures, 0, `expected 0 errors once multi-brace files exist, got:\n${good.errors.join('\n')}`);
+
+  writeFile(
+    path.join(dir, 'OPERATIONS.md'),
+    '# OPERATIONS\nBounded: `public/js/{a,b}/{c,d}/{e,f}/{g,h}/{i,j}/{k,l}/{m,n}/{o,p}.js`.\n'
+  );
+  const bounded = checkDocs(dir);
+  assert.ok(bounded.failures > 0 && bounded.failures <= 128, `expected bounded failures (1..128), got ${bounded.failures}`);
+});
+
+// 12. Backticked :line, :Lline, and :line-line path suffixes are validated on disk
+withFixture(dir => {
+  writeFile(
+    path.join(dir, 'README.md'),
+    [
+      '# README',
+      'Valid: `scripts/helper.js:1`, `scripts/helper.js:L1`, `scripts/helper.js:1-10`, `scripts/helper.js:L1-L10`.',
+      'Missing: `scripts/ghost.js:42`, `scripts/missing.js:L10-L20`.'
+    ].join('\n') + '\n'
+  );
+
+  const res = checkDocs(dir);
+  assert.equal(res.failures, 2, `expected 2 missing :line path errors, got:\n${res.errors.join('\n')}`);
+  assert.ok(res.errors.some(e => e.includes('README.md') && e.includes('scripts/ghost.js:42')));
+  assert.ok(res.errors.some(e => e.includes('README.md') && e.includes('scripts/missing.js:L10-L20')));
+});
+
+// 13. Markdown #anchor links (cross-file and same-file) validate against target headings
+withFixture(dir => {
+  writeFile(
+    path.join(dir, 'OPERATIONS.md'),
+    [
+      '# Operations Guide',
+      '## Certificate chain rotations',
+      '### Repeated Heading',
+      '### Repeated Heading',
+      '```markdown',
+      '## Heading Inside Fence',
+      '```'
+    ].join('\n') + '\n'
+  );
+  writeFile(
+    path.join(dir, 'README.md'),
+    [
+      '# README',
+      '## Local Section',
+      'Valid cross-file: [certs](OPERATIONS.md#certificate-chain-rotations) and [dup](OPERATIONS.md#repeated-heading-1).',
+      'Valid same-file: [local](#local-section).',
+      'Broken cross-file: [missing](OPERATIONS.md#no-such-heading) and [fenced](OPERATIONS.md#heading-inside-fence).',
+      'Broken same-file: [bad-local](#nonexistent-anchor).',
+      '```markdown',
+      '[ignored-in-fence](OPERATIONS.md#ignored-broken-anchor)',
+      '```'
+    ].join('\n') + '\n'
+  );
+
+  const bad = checkDocs(dir);
+  assert.equal(bad.failures, 3, `expected 3 broken anchor errors, got:\n${bad.errors.join('\n')}`);
+  assert.ok(bad.errors.some(e => e.includes('README.md') && e.includes('OPERATIONS.md#no-such-heading')));
+  assert.ok(bad.errors.some(e => e.includes('README.md') && e.includes('OPERATIONS.md#heading-inside-fence')));
+  assert.ok(bad.errors.some(e => e.includes('README.md') && e.includes('#nonexistent-anchor')));
+
+  writeFile(
+    path.join(dir, 'README.md'),
+    [
+      '# README',
+      '## Local Section',
+      'Valid: [certs](OPERATIONS.md#certificate-chain-rotations), [dup](OPERATIONS.md#repeated-heading-1), [local](#local-section).'
+    ].join('\n') + '\n'
+  );
+  const good = checkDocs(dir);
+  assert.equal(good.failures, 0, `expected 0 errors with valid anchors, got:\n${good.errors.join('\n')}`);
+});
+
+// 14. Cross-guide public/js/i18n/ namespace parity flags omissions in README.md and OPERATIONS.md
+withFixture(dir => {
+  writeFile(path.join(dir, 'public', 'js', 'i18n', 'common', 'es.js'), '// common\n');
+  writeFile(path.join(dir, 'public', 'js', 'i18n', 'main', 'es.js'), '// main\n');
+  writeFile(path.join(dir, 'public', 'js', 'i18n', 'dades', 'es.js'), '// dades\n');
+
+  writeFile(path.join(dir, 'AGENTS.md'), '# AGENTS\n- Uses `public/js/i18n/` (`common`, `main`, `dades`).\n');
+  writeFile(path.join(dir, 'README.md'), '# README\nLocales: `public/js/i18n/{common,main}/es.js`.\n');
+  writeFile(path.join(dir, 'OPERATIONS.md'), '# OPERATIONS\nLocales: `public/js/i18n/{common,dades}/es.js`.\n');
+
+  const bad = checkDocs(dir);
+  assert.equal(bad.failures, 2, `expected 2 cross-guide i18n parity errors, got:\n${bad.errors.join('\n')}`);
+  assert.ok(bad.errors.some(e => e.startsWith('README.md:') && e.includes('dades')));
+  assert.ok(bad.errors.some(e => e.startsWith('OPERATIONS.md:') && e.includes('main')));
+
+  writeFile(path.join(dir, 'README.md'), '# README\nLocales: `public/js/i18n/{common,main,dades}/es.js`.\n');
+  writeFile(path.join(dir, 'OPERATIONS.md'), '# OPERATIONS\nLocales: `public/js/i18n/{common,main,dades}/es.js`.\n');
+  const good = checkDocs(dir);
+  assert.equal(good.failures, 0, `expected 0 errors once cross-guide i18n synced, got:\n${good.errors.join('\n')}`);
+});
+
+// 15. compose.yaml memory limits and ARRIBO_* flag parity
+withFixture(dir => {
+  writeFile(
+    path.join(dir, 'compose.yaml'),
+    [
+      'services:',
+      '  arribo:',
+      '    environment:',
+      '      - PORT=3000',
+      '      - GOGC=50',
+      '      - GOMEMLIMIT=384MiB',
+      '      - ARRIBO_GTFSRT=${ARRIBO_GTFSRT:-1}',
+      '      - ARRIBO_MCP=${ARRIBO_MCP:-1}',
+      '    deploy:',
+      '      resources:',
+      '        limits:',
+      '          memory: 600M',
+      '        reservations:',
+      '          memory: 80M'
+    ].join('\n') + '\n'
+  );
+  writeFile(
+    path.join(dir, 'OPERATIONS.md'),
+    '# OPERATIONS\n`GOGC=100` / `GOMEMLIMIT=256MiB` and the 400 MB Compose limit remain. Toggle `ARRIBO_PHANTOM_BUS=1`. Also `PORT`, `ARRIBO_GTFSRT`, `ARRIBO_MCP`.\n'
+  );
+  writeFile(
+    path.join(dir, 'CLAUDE.md'),
+    '# CLAUDE\n| `GOGC` / `GOMEMLIMIT` | `75` / `512MiB` in compose | Note |\n- Compose: 512 MB limit.\n'
+  );
+
+  const bad = checkDocs(dir);
+  assert.equal(bad.failures, 7, `expected 7 compose parity errors, got:\n${bad.errors.join('\n')}`);
+  assert.ok(bad.errors.some(e => e.startsWith('OPERATIONS.md:') && e.includes('Mismatched GOGC')));
+  assert.ok(bad.errors.some(e => e.startsWith('OPERATIONS.md:') && e.includes('Mismatched GOMEMLIMIT')));
+  assert.ok(bad.errors.some(e => e.startsWith('OPERATIONS.md:') && e.includes('Mismatched Compose memory limit')));
+  assert.ok(bad.errors.some(e => e.startsWith('OPERATIONS.md:') && e.includes('ARRIBO_PHANTOM_BUS')));
+  assert.ok(bad.errors.some(e => e.startsWith('CLAUDE.md:') && e.includes('Mismatched GOGC')));
+  assert.ok(bad.errors.some(e => e.startsWith('CLAUDE.md:') && e.includes('Mismatched GOMEMLIMIT')));
+  assert.ok(bad.errors.some(e => e.startsWith('CLAUDE.md:') && e.includes('Mismatched Compose memory limit')));
+
+  writeFile(
+    path.join(dir, 'OPERATIONS.md'),
+    '# OPERATIONS\n`GOGC=50` / `GOMEMLIMIT=384MiB` and the 600 MB Compose limit remain. Toggle `ARRIBO_GTFSRT=1`. Also `PORT`, `ARRIBO_MCP`.\n'
+  );
+  writeFile(
+    path.join(dir, 'CLAUDE.md'),
+    '# CLAUDE\n| `GOGC` / `GOMEMLIMIT` | `50` / `384MiB` in compose | Note |\n- Compose: 600 MB limit.\n'
+  );
+  const good = checkDocs(dir);
+  assert.equal(good.failures, 0, `expected 0 errors when compose parity matches, got:\n${good.errors.join('\n')}`);
+});
+
+// 16. Environment variable table parity against app/*.go and compose.yaml
+withFixture(dir => {
+  writeFile(
+    path.join(dir, 'app', 'config.go'),
+    [
+      'package main',
+      'import "os"',
+      'func readCfg() {',
+      '  _ = os.Getenv("PORT")',
+      '  _, _ = os.LookupEnv("DATA_DIR")',
+      '  _ = os.Getenv("ARRIBO_MOVENTIS")',
+      '  _ = os.Getenv("ARRIBO_MOVENTIS_ALL")',
+      '}'
+    ].join('\n') + '\n'
+  );
+  writeFile(
+    path.join(dir, 'app', 'config_test.go'),
+    'package main\nimport "os"\nfunc testOnly() { _ = os.Getenv("TEST_ONLY_ENV") }\n'
+  );
+  writeFile(
+    path.join(dir, 'compose.yaml'),
+    'services:\n  arribo:\n    environment:\n      - GOGC=50\n'
+  );
+  // Full names in OPERATIONS.md keep the compose/Go env coverage check quiet;
+  // this fixture exercises only env-table parity.
+  writeFile(
+    path.join(dir, 'OPERATIONS.md'),
+    '# OPERATIONS\nCovers `GOGC` and `ARRIBO_MOVENTIS_ALL`.\n'
+  );
+  writeFile(
+    path.join(dir, 'README.md'),
+    [
+      '# README',
+      '| Variable | Default | Purpose |',
+      '| --- | --- | --- |',
+      '| `PORT` / `DATA_DIR` / `GOGC` | `3000` | Valid |',
+      '| `STALE_REMOVED_VAR` | unset | Removed |',
+      '| `TEST_ONLY_ENV` | unset | Only in _test.go |'
+    ].join('\n') + '\n'
+  );
+  writeFile(
+    path.join(dir, 'CLAUDE.md'),
+    [
+      '# CLAUDE',
+      '| Variable | Default | Notes |',
+      '| --- | --- | --- |',
+      '| `ARRIBO_MOVENTIS` / `_ALL` / `_NONEXISTENT` | `1` | Shorthand test |'
+    ].join('\n') + '\n'
+  );
+
+  const bad = checkDocs(dir);
+  assert.equal(bad.failures, 3, `expected 3 unknown env var errors, got:\n${bad.errors.join('\n')}`);
+  assert.ok(bad.errors.some(e => e.startsWith('README.md:') && e.includes('STALE_REMOVED_VAR')));
+  assert.ok(bad.errors.some(e => e.startsWith('README.md:') && e.includes('TEST_ONLY_ENV')));
+  assert.ok(bad.errors.some(e => e.startsWith('CLAUDE.md:') && e.includes('ARRIBO_MOVENTIS_NONEXISTENT')));
+
+  writeFile(
+    path.join(dir, 'README.md'),
+    [
+      '# README',
+      '| Variable | Default | Purpose |',
+      '| --- | --- | --- |',
+      '| `PORT` / `DATA_DIR` / `GOGC` | `3000` | Valid |'
+    ].join('\n') + '\n'
+  );
+  writeFile(
+    path.join(dir, 'CLAUDE.md'),
+    [
+      '# CLAUDE',
+      '| Variable | Default | Notes |',
+      '| --- | --- | --- |',
+      '| `ARRIBO_MOVENTIS` / `_ALL` | `1` | Valid |'
+    ].join('\n') + '\n'
+  );
+  const good = checkDocs(dir);
+  assert.equal(good.failures, 0, `expected 0 errors with valid env var tables, got:\n${good.errors.join('\n')}`);
+});
+
+// 17. HTTP route parity against app/server.go and app/mcp.go
+withFixture(dir => {
+  writeFile(
+    path.join(dir, 'app', 'server.go'),
+    [
+      'package main',
+      'func (s *Server) buildRoutes() {',
+      '  s.sseRoute = &routeEntry{paths: []*route{compileRoute("/api/fleet/events")}}',
+      '  s.get(p("/api/health", "/health"), s.hHealth)',
+      '  s.get(p("/api/line/:lineId"), s.hLine)',
+      '  s.get(p("/api/analytics/ranking", "/api/analytics/termometre"), s.hAnalytics)',
+      '  s.get(p("/api/*"), s.hNotFound)',
+      '}'
+    ].join('\n') + '\n'
+  );
+  writeFile(path.join(dir, 'app', 'mcp.go'), 'package main\n');
+  writeFile(
+    path.join(dir, 'README.md'),
+    [
+      '# README',
+      'Valid: `/api/health`, `/api/fleet/events`, `/api/line/:id`, `/api/line/1`, `/api/analytics/{ranking,termometre}`, `/mcp`.',
+      'Invalid: `/api/removed/endpoint` and `/api/analytics/{ranking,missing}`.',
+      '```bash',
+      'curl http://localhost:3000/api/fenced/ignored',
+      '```'
+    ].join('\n') + '\n'
+  );
+
+  const bad = checkDocs(dir);
+  assert.equal(bad.failures, 2, `expected 2 unregistered route errors, got:\n${bad.errors.join('\n')}`);
+  assert.ok(bad.errors.some(e => e.startsWith('README.md:') && e.includes('/api/removed/endpoint')));
+  assert.ok(bad.errors.some(e => e.startsWith('README.md:') && e.includes('/api/analytics/missing')));
+
+  writeFile(
+    path.join(dir, 'README.md'),
+    '# README\nValid: `/api/health`, `/api/fleet/events`, `/api/line/:id`, `/api/analytics/{ranking,termometre}`, `/mcp`.\n'
+  );
+  const good = checkDocs(dir);
+  assert.equal(good.failures, 0, `expected 0 errors with registered routes, got:\n${good.errors.join('\n')}`);
+});
+
+// 18. Environment variable parity: passing fixture (Go, compose.yaml, .env.example, OPERATIONS.md)
+withFixture(dir => {
+  writeFile(
+    path.join(dir, 'app', 'config.go'),
+    [
+      'package main',
+      'import "os"',
+      'func readCfg() {',
+      '  _ = os.Getenv("PORT")',
+      '  _ = os.Getenv("SNAPSHOT_RETENTION_HOURS")',
+      '  _ = os.Getenv("ARRIBO_MCP_TOKEN")',
+      '  _, _ = os.LookupEnv("ARRIBO_SPECIAL_LINES")',
+      '  _ = envNumberOr("RATE_LIMIT_ANALYTICS_MAX", 12)',
+      '}'
+    ].join('\n') + '\n'
+  );
+  // Test files must be ignored by the Go env scanner.
+  writeFile(
+    path.join(dir, 'app', 'config_test.go'),
+    'package main\nimport "os"\nfunc testOnly() { _ = os.Getenv("TEST_ONLY_UNDOC_VAR") }\n'
+  );
+  writeFile(
+    path.join(dir, 'compose.yaml'),
+    [
+      'services:',
+      '  arribo:',
+      '    environment:',
+      '      - PORT=3000',
+      '      - TZ=Europe/Madrid',
+      '      - SNAPSHOT_RETENTION_HOURS=${SNAPSHOT_RETENTION_HOURS:-6}',
+      '      - ARRIBO_MCP=${ARRIBO_MCP:-1}',
+      '      - ARRIBO_MCP_TOKEN=${ARRIBO_MCP_TOKEN:-}',
+      '  cloudflared:',
+      '    environment:',
+      '      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:?required}'
+    ].join('\n') + '\n'
+  );
+  writeFile(
+    path.join(dir, '.env.example'),
+    [
+      'PORT=3000',
+      'SNAPSHOT_RETENTION_HOURS=6',
+      'ARRIBO_MCP_TOKEN=',
+      'CLOUDFLARE_TUNNEL_TOKEN='
+    ].join('\n') + '\n'
+  );
+  writeFile(
+    path.join(dir, 'OPERATIONS.md'),
+    [
+      '# Operations',
+      'Vars: `PORT`, `SNAPSHOT_RETENTION_HOURS`, `ARRIBO_MCP`, `ARRIBO_MCP_TOKEN`, `RATE_LIMIT_ANALYTICS_MAX`.'
+    ].join('\n') + '\n'
+  );
+  writeFile(path.join(dir, 'README.md'), '# README\nUses `ARRIBO_SPECIAL_LINES`.\n');
+
+  const res = checkDocs(dir);
+  assert.equal(res.failures, 0, `expected 0 errors on synced env parity fixture, got:\n${res.errors.join('\n')}`);
+});
+
+// 19. Environment variable parity: fails on undocumented Go vars, missing OPERATIONS.md compose vars, and .env.example drift
+withFixture(dir => {
+  writeFile(
+    path.join(dir, 'app', 'server.go'),
+    [
+      'package main',
+      'import "os"',
+      'func readCfg() {',
+      '  _ = os.Getenv("UNDOC_GO_FLAG")',
+      '  _ = envNumberOr("UNDOC_RATE_LIMIT", 30)',
+      '}'
+    ].join('\n') + '\n'
+  );
+  writeFile(
+    path.join(dir, 'compose.yaml'),
+    [
+      'services:',
+      '  arribo:',
+      '    environment:',
+      '      - TZ=Europe/Madrid',
+      '      - SNAPSHOT_RETENTION_HOURS=${SNAPSHOT_RETENTION_HOURS:-6}',
+      '      - ARRIBO_MISSING_IN_OPS=${ARRIBO_MISSING_IN_OPS:-1}',
+      '      - ARRIBO_MCP_TOKEN=${ARRIBO_MCP_TOKEN:-}'
+    ].join('\n') + '\n'
+  );
+  writeFile(
+    path.join(dir, '.env.example'),
+    'SNAPSHOT_RETENTION_HOURS=2\n'
+  );
+  writeFile(
+    path.join(dir, 'OPERATIONS.md'),
+    '# Operations\nDocuments `SNAPSHOT_RETENTION_HOURS` and `ARRIBO_MCP_TOKEN`.\n'
+  );
+
+  const res = checkDocs(dir);
+  assert.equal(res.failures, 5, `expected 5 env parity errors, got:\n${res.errors.join('\n')}`);
+  assert.ok(res.errors.some(e => e.includes('Undocumented Go environment variable: UNDOC_GO_FLAG')));
+  assert.ok(res.errors.some(e => e.includes('Undocumented Go environment variable: UNDOC_RATE_LIMIT')));
+  assert.ok(res.errors.some(e => e.startsWith('OPERATIONS.md:') && e.includes('ARRIBO_MISSING_IN_OPS')));
+  assert.ok(res.errors.some(e => e.startsWith('.env.example:') && e.includes('ARRIBO_MCP_TOKEN')));
+  assert.ok(res.errors.some(e => e.startsWith('.env.example:') && e.includes('SNAPSHOT_RETENTION_HOURS')));
+});
+
+// 20. Stale DATA_DIR history-only and ARRIBO_MOVENTIS_LINES boolean-default claims fail in GUIDES
+withFixture(dir => {
+  writeFile(
+    path.join(dir, 'CLAUDE.md'),
+    [
+      '# CLAUDE',
+      '| `DATA_DIR` | `./data` | History DB directory only — **not** a global cache override |',
+      '| `ARRIBO_MOVENTIS` / `_LINES` / `_MARESME` | `1` in compose | Moventis pollers |'
+    ].join('\n') + '\n'
+  );
+  writeFile(
+    path.join(dir, 'AGENTS.md'),
+    [
+      '# AGENTS',
+      'DATA_DIR controls',
+      'history placement, not all caches; REPORTS_DIR independently controls reports.'
+    ].join('\n') + '\n'
+  );
+  writeFile(
+    path.join(dir, 'README.md'),
+    '# README\n| `ARRIBO_MOVENTIS` / `ARRIBO_MOVENTIS_LINES` | `1` in compose | Moventis pollers |\n'
+  );
+
+  const res = checkDocs(dir);
+  assert.equal(res.failures, 4, `expected 4 stale env claim errors, got:\n${res.errors.join('\n')}`);
+  assert.ok(res.errors.some(e => e.startsWith('CLAUDE.md:') && e.includes('DATA_DIR')));
+  assert.ok(res.errors.some(e => e.startsWith('CLAUDE.md:') && e.includes('ARRIBO_MOVENTIS_LINES')));
+  assert.ok(res.errors.some(e => e.startsWith('AGENTS.md:') && e.includes('DATA_DIR')));
+  assert.ok(res.errors.some(e => e.startsWith('README.md:') && e.includes('ARRIBO_MOVENTIS_LINES')));
+});
+
+// 21. Cleaned repository passes via both checkDocs() and CLI
 {
   const res = checkDocs(ROOT);
   assert.equal(res.failures, 0, `repository failed docs_check:\n${res.errors.join('\n')}`);

@@ -304,10 +304,19 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		name = disp
 	}
 	attribution := railAttribution(info.ID)
-	if source == "girona_bus_predictions" {
+	subLabel := catalogSubOperatorLabel(info, route.SubAgency, disp)
+	switch {
+	case source == "girona_bus_predictions":
+		// TMG Girona and the 5 TEISA lines under gencat_bus.
 		attribution = gironaAttribution
+	case info.ID == gencatBusAgencyID:
+		attribution = gencatBusLineAttribution(route.SubAgency)
+	case info.ID == atmUrbanAgencyID && subLabel != "":
+		if base, ok := attribution.(string); ok && base != "" {
+			attribution = subLabel + " · " + base
+		}
 	}
-	return O(
+	details := O(
 		"lineId", ref,
 		"id", ref,
 		"code", disp,
@@ -347,6 +356,10 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 			"profileAvailable", prof != nil,
 		),
 	)
+	if subLabel != "" {
+		details.Set("subAgency", subLabel)
+	}
+	return details
 }
 
 func railLinePositionsEstimated(info operatorInfo, code string, prof *rtLineProfile, source string, buses []any) bool {

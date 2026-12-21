@@ -18,6 +18,10 @@ const (
 	emtTarragonaAttribution = "EMT Tarragona · Dades GTFS (NAP 1694)"
 )
 
+// emtTarragonaLineColors fills in route colors the EMT Tarragona GTFS leaves
+// out (see defaultRouteColor).
+var emtTarragonaLineColors = map[string]string{"71": "#00A6A6", "72": "#D6006E", "73": "#F39200"}
+
 var emtTarragonaOperator = operatorInfo{
 	ID: emtTarragonaAgencyID, Name: "EMT Tarragona", ShortName: "Tarragona",
 	Mode: "bus", Tier: "timetable", Method: "timetable",

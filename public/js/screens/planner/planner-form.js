@@ -257,11 +257,11 @@
     const label = target === 'dest' ? 'B' : 'A';
     const icon = L.divIcon({
       className: '',
-      html: `<div class="plan-pick-pin plan-pick-pin-${target}">${label}</div>`,
+      html: `<div class="plan-pick-pin plan-pick-pin-${target}" aria-hidden="true">${label}</div>`,
       iconSize: [26, 26],
       iconAnchor: [13, 13],
     });
-    this.mapPickMarkers[target] = L.marker([lat, lon], { icon, zIndexOffset: 600 }).addTo(map);
+    this.mapPickMarkers[target] = L.marker([lat, lon], { icon, zIndexOffset: 600, interactive: false, keyboard: false }).addTo(map);
   },
 
   async handleMapPickClick(e) {

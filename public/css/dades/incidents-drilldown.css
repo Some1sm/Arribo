@@ -263,15 +263,15 @@
 }
 
 .drilldown-trip-stop.is-recovered {
-  opacity: 0.7;
+  color: var(--text-secondary);
 }
 
 .drilldown-trip-delay {
   font-weight: 700;
   font-size: 0.7rem;
 }
-.drilldown-trip-delay.is-high { color: #ef4444; }
-.drilldown-trip-delay.is-mid  { color: #f59e0b; }
+.drilldown-trip-delay.is-high { color: var(--danger); }
+.drilldown-trip-delay.is-mid  { color: var(--status-estimated); }
 .drilldown-trip-delay.is-recovered { color: var(--status-live); }
 
 .drilldown-trip-arrow {
@@ -292,9 +292,9 @@
 }
 
 .incident-badge-maintenance {
-  background: rgba(234, 179, 8, 0.16);
-  color: #eab308;
-  border: 1px solid rgba(234, 179, 8, 0.35);
+  background: var(--status-estimated-tint);
+  color: var(--status-estimated);
+  border: 1px solid var(--status-estimated);
 }
 
 .incident-badge-traffic {
@@ -370,21 +370,21 @@
 }
 
 .delay-chip.delay-low {
-  background: rgba(16, 185, 129, 0.15);
-  color: var(--accent-live);
-  border: 1px solid rgba(16, 185, 129, 0.3);
+  background: var(--status-live-tint);
+  color: var(--status-live);
+  border: 1px solid var(--status-live);
 }
 
 .delay-chip.delay-mid {
-  background: rgba(245, 158, 11, 0.15);
-  color: var(--accent-warning);
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  background: var(--status-estimated-tint);
+  color: var(--status-estimated);
+  border: 1px solid var(--status-estimated);
 }
 
 .delay-chip.delay-high {
-  background: rgba(244, 63, 94, 0.15);
-  color: var(--accent-danger);
-  border: 1px solid rgba(244, 63, 94, 0.3);
+  background: var(--danger-tint);
+  color: var(--danger);
+  border: 1px solid var(--danger);
 }
 
 .signal-badge {

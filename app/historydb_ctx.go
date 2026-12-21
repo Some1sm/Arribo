@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log"
 	"math"
@@ -170,6 +171,57 @@ func (h *HistoryDB) cancelLifecycle() {
 	}
 }
 
+// ctxRows wraps *sql.Rows with its derived statement context so mid-scan
+// cancellation or deadline errors (such as SQLITE_INTERRUPT) returned by
+// Scan or Err are normalized to standard context errors.
+type ctxRows struct {
+	rows *sql.Rows
+	ctx  context.Context
+}
+
+func (r *ctxRows) Close() error {
+	if r == nil || r.rows == nil {
+		return nil
+	}
+	return r.rows.Close()
+}
+
+func (r *ctxRows) Next() bool {
+	if r == nil || r.rows == nil {
+		return false
+	}
+	return r.rows.Next()
+}
+
+func (r *ctxRows) Scan(dest ...any) error {
+	if r == nil || r.rows == nil {
+		return nil
+	}
+	return normalizeCtxErr(r.ctx, r.rows.Scan(dest...))
+}
+
+func (r *ctxRows) Err() error {
+	if r == nil || r.rows == nil {
+		return nil
+	}
+	return normalizeCtxErr(r.ctx, r.rows.Err())
+}
+
+func (r *dbReader) queryRows(q string, args ...any) (*ctxRows, context.CancelFunc, error) {
+	r.h.fireQueryHooks(q)
+	b, err := bindArgs(args)
+	if err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := r.stmtContext()
+	rows, err := r.conn.QueryContext(ctx, q, b...)
+	if err != nil {
+		cancel()
+		return nil, nil, normalizeCtxErr(ctx, err)
+	}
+	return &ctxRows{rows: rows, ctx: ctx}, cancel, nil
+}
+
 func (r *dbReader) stmtContext() (context.Context, context.CancelFunc) {
 	var lifeCtx context.Context
 	if r != nil && r.h != nil {
@@ -303,16 +355,17 @@ func (h *HistoryDB) withTxCtx(ctx context.Context, fn func() error) error {
 	needRollback := true
 	defer func() {
 		if needRollback {
-			rbCtx, rbCancel := context.WithTimeout(context.Background(), dbReaderCleanupTimeout)
-			defer rbCancel()
-			_ = execOn(rbCtx, h.conn, "ROLLBACK")
+			h.rollbackWriterCleanup()
 		}
 	}()
 	if err := fn(); err != nil {
 		return err
 	}
+	if err := h.execCtx(ctx, "COMMIT"); err != nil {
+		return err
+	}
 	needRollback = false
-	return h.execCtx(ctx, "COMMIT")
+	return nil
 }
 
 func (h *HistoryDB) recordStopVisitCtx(ctx context.Context, v *Obj) error {

@@ -425,3 +425,284 @@ func TestHistoryDBMaintenanceStopsPromptlyOnCancelReadsAndMaintenance(t *testing
 		t.Fatalf("expected pruneTableBatched to stop early after cancel, deleted=%v", deleted)
 	}
 }
+
+func TestHistoryDBRollbackOnCommitError(t *testing.T) {
+	t.Parallel()
+
+	t.Run("withTxCtx", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		h := openSeededTestHistoryDB(t, filepath.Join(dir, "withtxctx_commit_err.db"), 2, 30)
+		t.Cleanup(func() { h.close() })
+
+		ctx, cancel := context.WithCancel(context.Background())
+		now := float64(nowMs())
+		err := h.withTxCtx(ctx, func() error {
+			if _, err := h.runCtx(ctx, `
+				INSERT INTO delay_logs (vehicle_id, line_id, line_code, agency, stop_id, stop_name, delay_mins, timestamp, agency_id, mode)
+				VALUES ('ROLLBACK_CTX', '1', 'L1', 'Mataró Bus', 'S1', 'Pl. Tereses', 3, ?, 'mataro', 'bus')
+			`, now); err != nil {
+				return err
+			}
+			// Cancel context after writes succeed so COMMIT fails with context.Canceled.
+			cancel()
+			return nil
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled on COMMIT, got: %v", err)
+		}
+
+		// A subsequent BEGIN IMMEDIATE must succeed (no wedged open transaction).
+		if err := h.withTx(func() error {
+			_, err := h.run(`
+				INSERT INTO delay_logs (vehicle_id, line_id, line_code, agency, stop_id, stop_name, delay_mins, timestamp, agency_id, mode)
+				VALUES ('AFTER_CTX', '1', 'L1', 'Mataró Bus', 'S1', 'Pl. Tereses', 2, ?, 'mataro', 'bus')
+			`, now+1000)
+			return err
+		}); err != nil {
+			t.Fatalf("subsequent withTx after failed COMMIT: %v", err)
+		}
+
+		row, err := h.get("SELECT COUNT(*) AS n FROM delay_logs WHERE vehicle_id = 'ROLLBACK_CTX'")
+		if err != nil {
+			t.Fatalf("check rolled back row: %v", err)
+		}
+		if got := row.Num("n"); got != 0 {
+			t.Fatalf("expected uncommitted row to be rolled back, found %v", got)
+		}
+	})
+
+	t.Run("withTx", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		h := openSeededTestHistoryDB(t, filepath.Join(dir, "withtx_commit_err.db"), 2, 30)
+		t.Cleanup(func() { h.close() })
+
+		if err := h.exec(`
+			PRAGMA foreign_keys = ON;
+			CREATE TABLE tx_fk_parent (id INTEGER PRIMARY KEY);
+			CREATE TABLE tx_fk_child (
+				id INTEGER PRIMARY KEY,
+				parent_id INTEGER NOT NULL REFERENCES tx_fk_parent(id) DEFERRABLE INITIALLY DEFERRED
+			);
+		`); err != nil {
+			t.Fatalf("setup deferred FK tables: %v", err)
+		}
+
+		err := h.withTx(func() error {
+			// Deferred FK check passes INSERT and fails at COMMIT, leaving the
+			// SQLite transaction active unless ROLLBACK runs.
+			_, err := h.run("INSERT INTO tx_fk_child (id, parent_id) VALUES (1, 999)")
+			return err
+		})
+		if err == nil {
+			t.Fatal("expected deferred foreign key error on COMMIT, got nil")
+		}
+
+		if err := h.withTx(func() error {
+			_, err := h.run("INSERT INTO tx_fk_parent (id) VALUES (42)")
+			return err
+		}); err != nil {
+			t.Fatalf("subsequent withTx after failed COMMIT: %v", err)
+		}
+	})
+
+	t.Run("dbReader.withDeferredTx", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		h := openSeededTestHistoryDB(t, filepath.Join(dir, "deferred_commit_err.db"), 2, 30)
+		t.Cleanup(func() { h.close() })
+
+		ctx, cancel := context.WithCancel(context.Background())
+		r, err := h.acquireReaderCtx(ctx)
+		if err != nil {
+			t.Fatalf("acquireReaderCtx: %v", err)
+		}
+		defer r.close()
+
+		err = r.withDeferredTx(func() error {
+			// Execute a read so SQLite actually activates the deferred transaction.
+			if _, err := r.get("SELECT COUNT(*) AS n FROM delay_logs"); err != nil {
+				return err
+			}
+			cancel()
+			return nil
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled on deferred COMMIT, got: %v", err)
+		}
+
+		// Restore an active context on the same pinned reader connection and
+		// verify a new BEGIN/COMMIT succeeds (no wedged transaction).
+		r.ctx = context.Background()
+		if err := r.withDeferredTx(func() error {
+			_, err := r.get("SELECT COUNT(*) AS n FROM delay_logs")
+			return err
+		}); err != nil {
+			t.Fatalf("subsequent withDeferredTx after failed COMMIT: %v", err)
+		}
+	})
+
+	railCases := []struct {
+		name string
+		run  func(h *HistoryDB) error
+	}{
+		{
+			name: "foldRailCancels",
+			run: func(h *HistoryDB) error {
+				return h.foldRailCancels()
+			},
+		},
+		{
+			name: "foldRailChunkOpts",
+			run: func(h *HistoryDB) error {
+				in, on := railHistoryAgencies()
+				return h.foldRailChunkOpts(in, railBucketsSQL(on), 0, 1000, true, true)
+			},
+		},
+		{
+			name: "foldRailTripLastSeenChunk",
+			run: func(h *HistoryDB) error {
+				in, _ := railHistoryAgencies()
+				return h.foldRailTripLastSeenChunk(in, 0, 1000)
+			},
+		},
+		{
+			name: "foldRailStationHourlyChunk",
+			run: func(h *HistoryDB) error {
+				in, _ := railHistoryAgencies()
+				return h.foldRailStationHourlyChunk(in, 0, 1000)
+			},
+		},
+	}
+
+	for _, tc := range railCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			h := openSeededTestHistoryDB(t, filepath.Join(dir, tc.name+".db"), 2, 30)
+			t.Cleanup(func() { h.close() })
+
+			now := float64(nowMs())
+			if err := h.withTx(func() error {
+				if _, err := h.run(`
+					INSERT INTO stop_visits (vehicle_id, line_code, direction, stop_name, first_ts, last_ts, delay_mins, sample_count, agency_id, mode)
+					VALUES ('FGC-1', 'S2', '0', 'Sabadell', ?, ?, 2, 1, 'fgc', 'rail')
+				`, now-60_000, now); err != nil {
+					return err
+				}
+				_, err := h.run(`
+					INSERT INTO rail_cancellations (agency_id, trip_id, service_date, line_code, scheduled_start, first_seen, last_seen)
+					VALUES ('fgc', 'T1', '2026-10-01', 'S2', ?, ?, ?)
+				`, now, now, now)
+				return err
+			}); err != nil {
+				t.Fatalf("seed rail data: %v", err)
+			}
+
+			// Cancel maintenance context right as COMMIT executes so COMMIT fails
+			// with context.Canceled while h.lifeCtx stays active.
+			h.onQuery = func(q string) {
+				if q == "COMMIT" {
+					h.cancelReadsAndMaintenance()
+				}
+			}
+			err := tc.run(h)
+			h.onQuery = nil
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("%s expected context.Canceled on COMMIT, got: %v", tc.name, err)
+			}
+
+			// Subsequent BEGIN IMMEDIATE via withTx must succeed.
+			if err := h.withTx(func() error {
+				_, err := h.run(`
+					INSERT INTO delay_logs (vehicle_id, line_id, line_code, agency, stop_id, stop_name, delay_mins, timestamp, agency_id, mode)
+					VALUES ('AFTER_RAIL', '1', 'L1', 'Mataró Bus', 'S1', 'Pl. Tereses', 1, ?, 'mataro', 'bus')
+				`, now+1000)
+				return err
+			}); err != nil {
+				t.Fatalf("subsequent BEGIN IMMEDIATE after %s failed COMMIT: %v", tc.name, err)
+			}
+		})
+	}
+}
+
+func TestDBReaderQueryRowsNormalizesMidScanCancellation(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	h := openSeededTestHistoryDB(t, filepath.Join(dir, "queryrows_cancel.db"), 2, 30)
+	t.Cleanup(func() { h.close() })
+
+	t.Run("mid_scan_cancel", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		r, err := h.acquireReaderCtx(ctx)
+		if err != nil {
+			t.Fatalf("acquireReaderCtx: %v", err)
+		}
+		defer r.close()
+
+		rows, stmtCancel, err := r.queryRows(`
+			WITH RECURSIVE cnt(x) AS (
+				SELECT 1
+				UNION ALL
+				SELECT x + 1 FROM cnt WHERE x < 5000000
+			)
+			SELECT x FROM cnt
+		`)
+		if err != nil {
+			t.Fatalf("queryRows: %v", err)
+		}
+		defer stmtCancel()
+		defer rows.Close()
+
+		var seen int
+		var scanErr error
+		for rows.Next() {
+			var x int64
+			if err := rows.Scan(&x); err != nil {
+				scanErr = err
+				break
+			}
+			seen++
+			if seen == 5 {
+				cancel()
+			}
+		}
+		gotErr := scanErr
+		if gotErr == nil {
+			gotErr = rows.Err()
+		}
+		if !errors.Is(gotErr, context.Canceled) {
+			t.Fatalf("expected context.Canceled on mid-scan cancellation, got: %v (seen=%d)", gotErr, seen)
+		}
+	})
+
+	t.Run("non_canceled_scan_error_preserved", func(t *testing.T) {
+		r, err := h.acquireReaderCtx(context.Background())
+		if err != nil {
+			t.Fatalf("acquireReaderCtx: %v", err)
+		}
+		defer r.close()
+
+		rows, stmtCancel, err := r.queryRows("SELECT 'not-a-number'")
+		if err != nil {
+			t.Fatalf("queryRows: %v", err)
+		}
+		defer stmtCancel()
+		defer rows.Close()
+
+		if !rows.Next() {
+			t.Fatalf("expected 1 row, rows.Err()=%v", rows.Err())
+		}
+		var n int64
+		scanErr := rows.Scan(&n)
+		if scanErr == nil {
+			t.Fatal("expected scan error converting string to int64, got nil")
+		}
+		if isCtxErr(scanErr) {
+			t.Fatalf("expected non-context scan error, got context error: %v", scanErr)
+		}
+	})
+}

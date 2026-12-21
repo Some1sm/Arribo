@@ -89,11 +89,11 @@ setup and contracts; verify disagreements against source, not fixed source-line 
 The server is the Go program in [app/](app/README.md) (one binary; the former Node
 backend was removed on 2026-11-13 after the port was verified against it).
 
-- [server.go](app/server.go) (+ [express.go](app/express.go), [qs.go](app/qs.go)):
-  routes, compatibility APIs, fleet SSE, readiness, shutdown.
+- [server.go](app/server.go) (+ [server_probes.go](app/server_probes.go), [express.go](app/express.go), [qs.go](app/qs.go)):
+  routes, compatibility APIs, fleet SSE, lock-free probe snapshots, readiness, shutdown.
 - [bridge.go](app/bridge.go): worker supervisor and historical RPC.
-- [worker.go](app/worker.go) and [ingestion.go](app/ingestion.go): SIRI polling,
-  notices, reports, persistence. The worker is a second *world* in the same process.
+- [worker.go](app/worker.go), [worker_shutdown.go](app/worker_shutdown.go), and [ingestion.go](app/ingestion.go): SIRI polling,
+  notices, reports, persistence, bounded worker persistence shutdown. The worker is a second *world* in the same process.
 - [historydb.go](app/historydb.go) and `app/historydb_*.go`: SQLite WAL, worker-owned
   during service. The server world never opens SQLite; DB_REQUEST/DB_RESPONSE proxy
   historical operations, and the HTTP side never blocks on SQLite.
@@ -273,9 +273,9 @@ backend was removed on 2026-11-13 after the port was verified against it).
   a rendering fault — never hide a bus the timetable says is running to tidy a
   count. Measured over a 42-instant, 8-line sweep with 60% GPS coverage: the old
   guard left 34 scheduled buses undrawn (L2 alone, 16); at 100 m it leaves 15,
-  every one of them a genuine sub-100 m overlap. `fleet_direction_balance_test.js`
-  tests 7 and 8 pin both halves — a bus 450 m away must not hide a ghost, and a
-  ghost on a real bus's exact position must still be refused.
+  every one of them a genuine sub-100 m overlap. Both halves of the co-location
+  invariant must hold: a bus 450 m away must not hide a ghost, and a ghost on a
+  real bus's exact position must still be refused.
 - **Hysteresis sticks the suppression; it never resurrects a served trip.**
   Ghosts are recomputed from scratch each poll against wherever the real buses
   are *now*, so a bus drifting beside a ghost used to delete a scheduled bus from
@@ -344,7 +344,7 @@ backend was removed on 2026-11-13 after the port was verified against it).
   `base.css`, `index.css`, `dades.css`, `plan.css` — or slices under
   `public/css/{core,components,screens,dades,plan}/` — and any `public/js/**/*.js`):
   the `?v=` query in all five HTML files (`index.html`, `plan.html`, `dades.html`,
-  `fonts.html`, `sobre.html`), the 61 `?v=<VERSION>` CSS `@import` rules across
+  `fonts.html`, `sobre.html`), the 67 `?v=<VERSION>` CSS `@import` rules across
   `public/css/base.css`, `public/css/index.css`, `public/css/dades.css`, and
   `public/css/plan.css`, `VERSION` in [sw.js](public/sw.js), **and** `CACHE_NAME`.
   Bumping only the HTML `?v=` is not enough — the worker precaches
@@ -543,12 +543,16 @@ uid 1000 with all capabilities dropped and no-new-privileges, a `scratch` image,
 requires `CLOUDFLARE_TUNNEL_TOKEN` (Compose fails fast via `:?` interpolation when unset
 or empty) and waits for `arribo` via `depends_on: { arribo: { condition: service_healthy } }`;
 to start only `arribo` locally when no tunnel token is configured, run
-`CLOUDFLARE_TUNNEL_TOKEN=local docker compose up -d --build arribo`. DATA_DIR controls
-history placement, not all caches; REPORTS_DIR independently controls reports.
+`CLOUDFLARE_TUNNEL_TOKEN=local docker compose up -d --build arribo`. `DATA_DIR` controls
+SQLite history (`transit_history.db`), GTFS timetables (`gtfs/` unless `ARRIBO_GTFS_DIR`
+is set), poller caches (`moventis/`, `sagales/`, `girona/`), `bus_gaps.json`,
+`live_delays.json`, and `fgc_ridership.json`; `REPORTS_DIR` independently controls reports.
 
-/api/health is liveness. /api/ready returns 503 during startup/shutdown and 200 when
-usable (including degraded timetable-only operation). Probes must not query providers
-or SQLite. Preserve aliases; inspect app/server.go rather than restoring retired contracts.
+/api/health is liveness: it normally returns HTTP 200 (`"ok"`), and returns HTTP 503
+(`"unhealthy"`) when `probeSnapshot.isWedged` detects a wedged worker, startup crash loop,
+or stale heartbeat. /api/ready returns 503 during startup/shutdown and 200 when
+usable (including degraded timetable-only operation). Probes read in-memory state and must
+not query providers or SQLite. Preserve aliases; inspect app/server.go rather than restoring retired contracts.
 
 Never publish credential values or log endpoint queries, coordinates or keys.
 ORS_BASE_URL / ORS_API_KEY configure walking; `AMB_API_KEY` is active for Maresme / Empresa Casas GPS (`ARRIBO_AMB_VEHICLES=1`, `app/ambvehicles.go`); `ARRIBO_MOVENTIS_VALLES=1` enables Vallès Sarbus + Lleida `120/121/122/401`; `ARRIBO_MCP` / `ARRIBO_MCP_TOKEN` configure the read-only `/mcp` endpoint.

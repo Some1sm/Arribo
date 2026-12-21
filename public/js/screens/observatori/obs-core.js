@@ -440,12 +440,7 @@ class ObservatoriApp {
     } else if (this.currentTab === 'termometre') {
       if (this.termometreData) this.renderTermometreScorecard(this.termometreData);
     } else if (this.currentTab === 'incidents') {
-      if (this.lastIncidentData) {
-        this.renderDelayIncidentsView(this.lastIncidentData, this._currentIncidentLine || 'all', this._currentIncidentHours || 168, this._currentIncidentMode || 'top');
-        if (this._lastIncidentInspect) {
-          this._renderIncidentDrilldown(this._lastIncidentInspect.data, this._lastIncidentInspect.lineCode, this._lastIncidentInspect.stopName, false);
-        }
-      }
+      if (this.lastIncidentData) this._rerenderIncidentsOnLangChange();
     } else if (this.currentTab === 'monthly') {
       if (this._monthlyData) this.renderMonthlyReport(this._monthlyData);
     }
