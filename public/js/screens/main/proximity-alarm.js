@@ -44,23 +44,56 @@
     if (alarmBtn) alarmBtn.classList.add('active');
     if (alarmBtnText) alarmBtnText.textContent = window.TransitUtils.t('modal.alarmOn');
 
-    if (navigator.geolocation) {
-      this.alarmWatchId = navigator.geolocation.watchPosition(
-        (pos) => {
-          if (!this.activeProximityAlarm) return;
-          const userLat = pos.coords.latitude;
-          const userLon = pos.coords.longitude;
-          if (stop.lat && stop.lon) {
-            const dist = this.calculateDistMeters(userLat, userLon, stop.lat, stop.lon);
-            if (dist < 350) {
-              this.triggerProximityAlert(this.activeProximityAlarm);
-            }
-          }
-        },
-        () => {},
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
-      );
+    const handleAlarmGpsError = (err) => {
+      this.clearProximityAlarm();
+      if (alarmBtn) alarmBtn.classList.remove('active');
+      if (alarmBtnText) alarmBtnText.textContent = window.TransitUtils.t('modal.alarmOff');
+      const key = !navigator?.geolocation
+        ? 'error.gpsUnavailable'
+        : err?.code === 1
+          ? 'error.gpsDenied'
+          : err?.code === 3
+            ? 'error.gpsTimeout'
+            : 'error.gpsFailed';
+      const msg = window.TransitUtils.t(key, null, 'No s’ha pogut obtenir la ubicació GPS.');
+      const title = window.TransitUtils.t('error.alarmGpsTitle', null, 'Alarma de proximitat interrompuda');
+      const hint = window.TransitUtils.t('error.alarmGpsHint', null, 'Pots tornar-ho a provar o seguir les parades manualment.');
+      if (typeof window.TransitUtils?.showErrorBanner === 'function') {
+        window.TransitUtils.showErrorBanner('proximity-alarm-error-banner', {
+          title,
+          message: msg,
+          hint,
+          errorCode: 'proximity_gps_error',
+          priority: 'assertive',
+          onRetry: () => this.toggleProximityAlarm(stop),
+          context: { screen: 'stop', lineId: this.activeLineId || '', stopId: sId, stopName: stop.name || '' }
+        });
+      } else {
+        window.TransitUtils?.announceStatus?.(`${title}. ${msg} ${hint}`, 'assertive');
+      }
+    };
+
+    if (!navigator?.geolocation) {
+      handleAlarmGpsError(null);
+      return;
     }
+
+    window.TransitUtils?.clearErrorBanner?.('proximity-alarm-error-banner');
+    this.alarmWatchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        if (!this.activeProximityAlarm) return;
+        const userLat = pos.coords.latitude;
+        const userLon = pos.coords.longitude;
+        if (stop.lat && stop.lon) {
+          const dist = this.calculateDistMeters(userLat, userLon, stop.lat, stop.lon);
+          if (dist < 350) {
+            this.triggerProximityAlert(this.activeProximityAlarm);
+          }
+        }
+      },
+      (err) => handleAlarmGpsError(err),
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
+    );
   },
 
   calculateDistMeters(lat1, lon1, lat2, lon2) {

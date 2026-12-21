@@ -265,12 +265,11 @@
         }
       });
       gpsBtn?.addEventListener('click', () => {
-        if (!navigator?.geolocation || window.isSecureContext === false) return;
+        const showErr = (k, fb) => { const m = global.TransitUtils.t(k, null, fb); const p = document.getElementById('zone-preview-pill'); if (p) p.textContent = m; global.TransitUtils?.setLastError?.('zone_gps_error', { screen: 'landing' }); global.TransitUtils?.announceStatus?.(m, 'assertive'); };
+        if (!navigator?.geolocation || window.isSecureContext === false) { showErr('error.gpsUnavailable', 'GPS no disponible.'); return; }
         navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            setCenter(pos.coords.latitude, pos.coords.longitude, global.TransitUtils.t('stopFeat.yourGps', null, 'GPS 📍'), true, 'stopFeat.yourGps');
-          },
-          () => {},
+          (pos) => setCenter(pos.coords.latitude, pos.coords.longitude, global.TransitUtils.t('stopFeat.yourGps', null, 'GPS 📍'), true, 'stopFeat.yourGps'),
+          (err) => showErr(err?.code === 1 ? 'error.gpsDenied' : (err?.code === 3 ? 'error.gpsTimeout' : 'error.gpsFailed'), 'Error GPS.'),
           { timeout: 5000, maximumAge: 60000, enableHighAccuracy: false }
         );
       });

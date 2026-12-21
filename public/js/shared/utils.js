@@ -183,7 +183,21 @@
     bindMapPopupHandlers: s.bindMapPopupHandlers,
 
     // Clipboard
-    copyTextWithFeedback: s.copyTextWithFeedback
+    copyTextWithFeedback: s.copyTextWithFeedback,
+
+    // Error recovery & contextual report drawer
+    setLastError: s.setLastError,
+    getLastError: s.getLastError,
+    clearLastError: s.clearLastError,
+    buildErrorStateHtml: s.buildErrorStateHtml,
+    renderErrorState: s.renderErrorState,
+    showErrorBanner: s.showErrorBanner,
+    clearErrorBanner: s.clearErrorBanner,
+    collectReportDiagnostics: s.collectReportDiagnostics,
+    formatReportDiagnostics: s.formatReportDiagnostics,
+    openReportDrawer: s.openReportDrawer,
+    closeReportDrawer: s.closeReportDrawer,
+    initReportDrawer: s.initReportDrawer
   };
 
   global.TransitUtils = Object.freeze(TransitUtils);

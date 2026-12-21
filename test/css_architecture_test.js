@@ -53,6 +53,7 @@ const BASE_CSS_ALLOWLIST = new Set([
   'core/motion.css',
   'components/native-cards.css',
   'components/shell-helpers.css',
+  'components/error-recovery.css',
   'core/utilities.css'
 ]);
 

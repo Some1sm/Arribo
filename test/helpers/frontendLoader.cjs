@@ -21,6 +21,8 @@ const SHARED_UTILS_FILES = [
   'public/js/shared/clipboard.js',
   'public/js/shared/a11y.js',
   'public/js/shared/combobox.js',
+  'public/js/shared/errorRecovery.js',
+  'public/js/shared/reportDrawer.js',
   'public/js/shared/utils.js'
 ];
 

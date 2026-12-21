@@ -98,7 +98,11 @@
         this._journalismStatus = { type: 'error', err: err.message };
         this._renderedJournalism = null;
         this.clearOperatorComparison();
-        this._setStatusMessage(contentContainer, this.t('dades.reportLoadError', { err: err.message }), true);
+        if (typeof window.TransitUtils?.renderErrorState === 'function' && contentContainer) {
+          window.TransitUtils.renderErrorState(contentContainer, { message: this.t('dades.reportLoadError', { err: err.message }), errorCode: 'observatori_report_failed', priority: 'assertive', onRetry: () => this.loadJournalismReport(this.currentHours, { force: true }), context: { screen: 'observatori' } });
+        } else {
+          this._setStatusMessage(contentContainer, this.t('dades.reportLoadError', { err: err.message }), true);
+        }
       } finally {
         if (reqSeq === this._reportSeq && contentContainer) {
           contentContainer.setAttribute('aria-busy', 'false');

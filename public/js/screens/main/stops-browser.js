@@ -185,7 +185,7 @@
       if (err?.name === 'AbortError') return;
       const targetBox = this.getActiveScheduleContainer();
       if (this._scheduleSeq === reqSeq && this.activeLineId === reqLine && this._scheduleStopId === reqStop && targetBox) {
-        targetBox.innerHTML = `<div class="sched-empty">${this.esc(window.TransitUtils.t('schedule.unavailable'))}</div>`;
+        if (typeof window.TransitUtils?.renderErrorState === 'function') window.TransitUtils.renderErrorState(targetBox, { message: window.TransitUtils.t('schedule.unavailable'), errorCode: 'schedule_load_failed', onRetry: () => { this._scheduleData = null; this.loadLineSchedule(reqStop); }, context: { screen: 'line', lineId: reqLine, lineCode: this.activeLineData?.code || '', stopId: reqStop } }); else targetBox.innerHTML = `<div class="sched-empty">${this.esc(window.TransitUtils.t('schedule.unavailable'))}</div>`;
       }
     }
   },

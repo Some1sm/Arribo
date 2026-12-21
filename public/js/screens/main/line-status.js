@@ -383,11 +383,13 @@
         console.error('Target ETA async handler error:', err);
       });
 
+      window.TransitUtils?.clearErrorBanner?.('line-refresh-error-banner');
       this.secondsRemaining = this.fleetStreamOk ? this.sseRestRefreshSec : this.pollInterval;
       this.updateCountdownLabel();
     } catch (err) {
       if (err?.name === 'AbortError') return;
       console.error('Data refresh error:', err);
+      window.TransitUtils?.showErrorBanner?.('line-refresh-error-banner', { title: window.TransitUtils.t('error.lineRefreshTitle'), message: window.TransitUtils.t('error.lineRefreshDesc'), errorCode: 'line_refresh_failed', onRetry: () => this.refreshAllData(true), context: { screen: 'line', lineId: this.activeLineId || '', lineCode: this.activeLineData?.code || '' } });
     }
   },
 

@@ -638,10 +638,12 @@ async function testSourcesEmptyStateAndFallbacks() {
     dom.doc.dispatchEvent({ type: 'DOMContentLoaded' });
     await flushAsync();
 
-    assert.equal(
-      grid.innerHTML,
-      '<div class="source-card"><p class="source-card-attribution">Failed &lt;img src=x onerror=alert(1)&gt; &amp; &quot;quote&quot;</p></div>',
-      'error message must be HTML-escaped with real TransitUtils.esc'
+    assert.ok(
+      grid.innerHTML.includes('arribo-error-state') &&
+      grid.innerHTML.includes('Failed &lt;img src=x onerror=alert(1)&gt; &amp; &quot;quote&quot;') &&
+      grid.innerHTML.includes('data-error-retry="1"') &&
+      grid.innerHTML.includes('data-open-report-drawer="1"'),
+      'error message must be HTML-escaped with real TransitUtils.esc inside recoverable error card'
     );
     assert.deepEqual(announcements, [{ msg: xssErr, priority: 'polite' }]);
   }
@@ -660,7 +662,11 @@ async function testSourcesEmptyStateAndFallbacks() {
     dom.doc.dispatchEvent({ type: 'DOMContentLoaded' });
     await flushAsync();
 
-    assert.equal(grid.innerHTML, '<div class="source-card"><p class="source-card-attribution">Could not load data sources.</p></div>');
+    assert.ok(
+      grid.innerHTML.includes('arribo-error-state') &&
+      grid.innerHTML.includes('Could not load data sources.') &&
+      grid.innerHTML.includes('data-error-retry="1"')
+    );
     assert.deepEqual(announcements, [{ msg: 'Could not load data sources.', priority: 'polite' }]);
   }
 
@@ -678,7 +684,11 @@ async function testSourcesEmptyStateAndFallbacks() {
     dom.doc.dispatchEvent({ type: 'DOMContentLoaded' });
     await flushAsync();
 
-    assert.equal(grid.innerHTML, '<div class="source-card"><p class="source-card-attribution">No s’han pogut carregar les fonts de dades.</p></div>');
+    assert.ok(
+      grid.innerHTML.includes('arribo-error-state') &&
+      grid.innerHTML.includes('No s’han pogut carregar les fonts de dades.') &&
+      grid.innerHTML.includes('data-error-retry="1"')
+    );
     assert.deepEqual(announcements, [{ msg: 'No s’han pogut carregar les fonts de dades.', priority: 'polite' }]);
   }
 

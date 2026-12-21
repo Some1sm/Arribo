@@ -5,6 +5,7 @@
 (function (global) {
   'use strict';
   const dict = {
+    'sources.loading': "Carregant operadors…",
     'sources.empty': "Cap operador actiu.",
     'sources.loadError': "No s’han pogut carregar les fonts de dades.",
     'sources.summary': "{ops} operadors · {lines} línies",

@@ -30,7 +30,7 @@ const SOURCE = path.join(__dirname, '..', 'public');
 const PAGES = ['dades', 'fonts', 'index', 'plan', 'sobre'];
 const SHARED_CHUNKS = ['common', 'feature-map'];
 const FEATURE_MAP_PAGES = new Set(['index', 'plan']);
-const MAX_TOTAL_BUNDLE_BYTES = 910 * 1024;
+const MAX_TOTAL_BUNDLE_BYTES = 960 * 1024;
 const PRESERVED_LOCALES = [
   'js/i18n/common/en.js',
   'js/i18n/common/es.js',
@@ -204,7 +204,7 @@ async function run() {
     const featureMapScripts = pageSourceLocal.index.filter(
       (u) => !commonScripts.includes(u) && pageSourceLocal.plan.includes(u)
     );
-    assert.equal(commonScripts.length, 11, 'all 5 pages must share 11 common scripts');
+    assert.equal(commonScripts.length, 13, 'all 5 pages must share 13 common scripts');
     assert.equal(featureMapScripts.length, 8, 'index and plan must share 8 feature-map scripts');
 
     // 1. Verify emitted shared chunks exist, shrink, parse cleanly, and total bundle size < 900 KB
@@ -221,7 +221,7 @@ async function run() {
     }
     assert.ok(
       totalBundleBytes < MAX_TOTAL_BUNDLE_BYTES,
-      `total emitted JS bundles must be under 910 KB (got ${totalBundleBytes} bytes)`
+      `total emitted JS bundles must be under 960 KB (got ${totalBundleBytes} bytes)`
     );
 
     const commonRaw = commonScripts

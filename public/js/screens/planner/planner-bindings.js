@@ -229,6 +229,30 @@
           this.runSearch();
           return;
         }
+        const recoveryBtn = e.target.closest('[data-plan-recovery]');
+        if (recoveryBtn) {
+          const action = recoveryBtn.getAttribute('data-plan-recovery');
+          if (action === 'swap') {
+            swapBtn?.click();
+          } else if (action === 'pick-map') {
+            const pickTarget = (!originInput?.value?.trim() || (destInput?.value?.trim() && !originInput?.dataset?.stopId)) ? 'origin' : 'dest';
+            this.setMapPickMode(pickTarget);
+          } else if (action === 'adjust-time') {
+            if (typeof this.setSecondaryOptionsVisibility === 'function') {
+              this.setSecondaryOptionsVisibility(true);
+            }
+            const futureTab = document.getElementById('btn-time-future');
+            if (futureTab) {
+              document.querySelectorAll('.plan-time-tab').forEach(t => t.classList.remove('active'));
+              futureTab.classList.add('active');
+            }
+            this.timeMode = 'future';
+            if (timeInputs) timeInputs.style.display = 'block';
+            if (timeInputVal && typeof timeInputVal.focus === 'function') timeInputVal.focus();
+          }
+          return;
+        }
+        if (e.target.closest('[data-open-report-drawer]')) return;
         if (e.target.closest('a')) return;
         const btnGuide = e.target.closest('.btn-start-guided-nav');
         if (btnGuide) {

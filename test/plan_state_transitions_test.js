@@ -649,13 +649,14 @@ async function testSetupAutocomplete() {
   assert.match(dropdown.innerHTML, /No matching stops or streets\./);
   assert.equal(comboboxEvents.at(-1).opts.emptyMessage, 'No matching stops or streets.');
 
-  // 2e. Non-AbortError closes dropdown; AbortError does not
+  // 2e. Non-AbortError surfaces inline error state in dropdown instead of silently closing
   input.value = 'ErrQuery';
   input.dispatchEvent({ type: 'input' });
   timers.advanceBy(180);
   fetches[3].deferred.reject(new Error('network glitch'));
   await flushMicrotasks();
-  assert.equal(dropdown.style.display, 'none', 'closes dropdown on non-AbortError');
+  assert.equal(dropdown.style.display, 'block', 'keeps dropdown visible with inline error on non-AbortError');
+  assert.match(dropdown.innerHTML, /error\.autocompleteFailed|suggeriments|suggestions/i, 'renders autocomplete error message');
 
   ok('debounces 180ms, aborts in-flight requests, and suppresses stale autocomplete responses');
 }

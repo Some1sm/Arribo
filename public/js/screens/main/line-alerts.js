@@ -347,11 +347,10 @@
         destEl.textContent = next?.destination || (d ? d.name.replace(/^Cap a /, '') : t('line.both'));
       }
       if (!container) return;
-      if (Array.isArray(deps) && deps.length) {
-        this.renderDeparturesInto('departures-list-container', 'dep-count-badge', deps.slice(0, 12));
-      } else {
+      if (Array.isArray(deps) && deps.length) { this.renderDeparturesInto('departures-list-container', 'dep-count-badge', deps.slice(0, 12)); } else {
         if (badge) badge.textContent = '0';
-        container.innerHTML = `<p class="rail-departures-note">${window.TransitUtils.esc(failed ? t('rail.departuresError') : t('rail.noDepartures'))}</p>`;
+        if (failed && typeof window.TransitUtils?.renderErrorState === 'function') window.TransitUtils.renderErrorState(container, { message: t('rail.departuresError'), errorCode: 'rail_departures_failed', onRetry: () => this.renderRailPanel(lData), context: { screen: 'line', lineId, lineCode: lData?.code || '', stopId: stopId ? String(stopId) : '', stopName: stop?.name || '' } });
+        else container.innerHTML = `<p class="rail-departures-note">${window.TransitUtils.esc(failed ? t('rail.departuresError') : t('rail.noDepartures'))}</p>`;
       }
       container.insertAdjacentHTML('beforeend', trainsHtml());
     };
@@ -551,7 +550,8 @@
     } catch (err) {
       if (err?.name === 'AbortError' || reqId !== this._disruptionsReq) return;
       this._lastRenderedDisruptionCards = null;
-      container.innerHTML = `<div class="u-state-box">${this.esc(window.TransitUtils.t('app.disruptionsError', { err: err.message }))}</div>`;
+      if (typeof window.TransitUtils?.renderErrorState === 'function') window.TransitUtils.renderErrorState(container, { message: window.TransitUtils.t('app.disruptionsError', { err: err.message }), errorCode: 'disruptions_load_failed', onRetry: () => this.openDisruptionsModal(), context: { screen: this.activeLineId ? 'line' : 'landing', lineId: this.activeLineId || '' } });
+      else container.innerHTML = `<div class="u-state-box">${this.esc(window.TransitUtils.t('app.disruptionsError', { err: err.message }))}</div>`;
     }
   },
 

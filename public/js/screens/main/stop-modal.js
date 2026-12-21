@@ -180,6 +180,20 @@
       updateFavBtnState();
     };
 
+    const reportBtn = document.getElementById('modal-report-issue-btn');
+    if (reportBtn) {
+      reportBtn.onclick = (e) => {
+        e.preventDefault();
+        window.TransitUtils?.openReportDrawer?.({
+          screen: 'stop',
+          lineId: this.activeLineId || '',
+          lineCode: this.activeLineData?.code || '',
+          stopId: String(stopId),
+          stopName: displayName
+        }, reportBtn);
+      };
+    }
+
     if (favBtn) {
       favBtn.onclick = handleFavToggle;
     }
@@ -215,7 +229,18 @@
       // A rail station whose timetable cannot be read: say so, rather than
       // an error or an empty board, which would read as "no trains".
       if (!(res.success && res.data) && window.TransitUtils?.isRailLineId?.(reqLineId)) {
-        if (listEl) listEl.innerHTML = `<p class="rail-departures-note">${this.esc(window.TransitUtils.t('inspect.railError'))}</p>`;
+        if (listEl) {
+          if (typeof window.TransitUtils?.renderErrorState === 'function') {
+            window.TransitUtils.renderErrorState(listEl, {
+              message: window.TransitUtils.t('inspect.railError'),
+              errorCode: 'stop_rail_departures_failed',
+              onRetry: () => this.inspectStop(stopId, stopName, stopSeq, dirId),
+              context: { screen: 'stop', lineId: this.activeLineId || '', lineCode: this.activeLineData?.code || '', stopId: String(stopId), stopName: displayName }
+            });
+          } else {
+            listEl.innerHTML = `<p class="rail-departures-note">${this.esc(window.TransitUtils.t('inspect.railError'))}</p>`;
+          }
+        }
         if (countBadge) countBadge.textContent = '—';
         return;
       }
@@ -236,7 +261,16 @@
       if (!isCurrentInspect()) return;
       console.error('Stop departures fetch error:', e);
       if (!cachedEntry && listEl) {
-        listEl.innerHTML = `<div class="modal-departures-error">${this.esc(window.TransitUtils.t('inspect.fetchError'))}</div>`;
+        if (typeof window.TransitUtils?.renderErrorState === 'function') {
+          window.TransitUtils.renderErrorState(listEl, {
+            message: window.TransitUtils.t('inspect.fetchError'),
+            errorCode: 'stop_departures_failed',
+            onRetry: () => this.inspectStop(stopId, stopName, stopSeq, dirId),
+            context: { screen: 'stop', lineId: this.activeLineId || '', lineCode: this.activeLineData?.code || '', stopId: String(stopId), stopName: displayName }
+          });
+        } else {
+          listEl.innerHTML = `<div class="modal-departures-error">${this.esc(window.TransitUtils.t('inspect.fetchError'))}</div>`;
+        }
       }
     }
   },

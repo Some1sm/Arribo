@@ -331,10 +331,9 @@ constructor() {
       }
 
       // 5. Start Polling
-      this.checkUpstreamStatus();
-      this.startAutoRefresh();
+      window.TransitUtils?.clearErrorBanner?.('app-startup-error-banner'); this.checkUpstreamStatus(); this.startAutoRefresh();
     } catch (err) {
-      console.error('Fatal initialization error:', err);
+      console.error('Fatal initialization error:', err); window.TransitUtils?.showErrorBanner?.('app-startup-error-banner', { title: window.TransitUtils.t('error.startupTitle'), message: window.TransitUtils.t('error.startupDesc'), errorCode: 'startup_init_failed', onRetry: () => this.init(), context: { screen: this.activeLineId ? 'line' : 'landing', lineId: this.activeLineId || '' } });
     }
   },
 

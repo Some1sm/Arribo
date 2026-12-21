@@ -215,25 +215,14 @@
 
     if (view.kind === 'not_found') {
       const errorReason = view.serverMessage || this.t('plan.notFoundFallback');
-      resultsContainer.innerHTML = `
-        <div class="planner-state-card">
-          <div class="planner-state-badge planner-state-badge--danger">!</div>
-          <div class="planner-state-title">${this.esc(this.t('plan.notFoundTitle'))}</div>
-          <div class="planner-state-desc">${this.esc(errorReason)}</div>
-          <div class="planner-state-hint">${this.esc(this.t('plan.notFoundHint'))}</div>
-        </div>
-      `;
+      window.TransitUtils?.setLastError?.('planner_not_found', { screen: 'planner' });
+      resultsContainer.innerHTML = `<div class="planner-state-card"><div class="planner-state-badge planner-state-badge--danger">!</div><div class="planner-state-title">${this.esc(this.t('plan.notFoundTitle'))}</div><div class="planner-state-desc">${this.esc(errorReason)}</div><div class="planner-state-hint">${this.esc(this.t('plan.notFoundHint'))}</div><div class="planner-state-actions"><button type="button" class="planner-state-action-btn" data-plan-recovery="pick-map">${this.esc(this.t('plan.recoveryPickMap'))}</button><button type="button" class="planner-state-action-btn" data-plan-recovery="swap">${this.esc(this.t('plan.recoverySwap'))}</button><button type="button" class="planner-state-action-btn" data-open-report-drawer="1" data-report-screen="planner" data-report-error-code="planner_not_found">${this.esc(this.t('report.openAction'))}</button></div></div>`;
       return;
     }
 
     if (view.kind === 'no_routes') {
-      resultsContainer.innerHTML = `
-        <div class="planner-state-card planner-state-card--muted">
-          <div class="planner-state-badge planner-state-badge--muted">?</div>
-          <div class="planner-state-title">${this.esc(this.t('plan.noRoutesTitle'))}</div>
-          <div class="planner-state-desc--tight">${this.esc(view.serverMessage || this.t('plan.noRoutesFallback'))}</div>
-        </div>
-      `;
+      window.TransitUtils?.setLastError?.('planner_no_routes', { screen: 'planner' });
+      resultsContainer.innerHTML = `<div class="planner-state-card planner-state-card--muted"><div class="planner-state-badge planner-state-badge--muted">?</div><div class="planner-state-title">${this.esc(this.t('plan.noRoutesTitle'))}</div><div class="planner-state-desc--tight">${this.esc(view.serverMessage || this.t('plan.noRoutesFallback'))}</div><div class="planner-state-actions"><button type="button" class="planner-state-action-btn" data-plan-recovery="adjust-time">${this.esc(this.t('plan.recoveryAdjustTime'))}</button><button type="button" class="planner-state-action-btn" data-plan-recovery="swap">${this.esc(this.t('plan.recoverySwap'))}</button><button type="button" class="planner-state-action-btn" data-plan-recovery="pick-map">${this.esc(this.t('plan.recoveryPickMap'))}</button><button type="button" class="planner-state-action-btn" data-open-report-drawer="1" data-report-screen="planner" data-report-error-code="planner_no_routes">${this.esc(this.t('report.openAction'))}</button></div></div>`;
       return;
     }
 
@@ -250,17 +239,9 @@
     } else if (view.serverMessage) {
       errorDesc = view.serverMessage;
     }
-
-    resultsContainer.innerHTML = `
-      <div class="planner-error-card">
-        <div class="planner-error-icon">!</div>
-        <div class="planner-error-title planner-error-title--lg">${this.esc(errorTitle)}</div>
-        <div class="planner-error-desc planner-error-desc--spaced">${this.esc(errorDesc)}</div>
-        <button type="button" class="btn-primary plan-retry-btn">
-          <span>${this.esc(this.t('plan.retryConn'))}</span>
-        </button>
-      </div>
-    `;
+    const errCode = `planner_${view.errKind || 'network'}_error`;
+    window.TransitUtils?.setLastError?.(errCode, { screen: 'planner' });
+    resultsContainer.innerHTML = `<div class="planner-error-card"><div class="planner-error-icon">!</div><div class="planner-error-title planner-error-title--lg">${this.esc(errorTitle)}</div><div class="planner-error-desc planner-error-desc--spaced">${this.esc(errorDesc)}</div><div class="planner-state-actions"><button type="button" class="btn-primary plan-retry-btn"><span>${this.esc(this.t('plan.retryConn'))}</span></button><button type="button" class="planner-state-action-btn" data-open-report-drawer="1" data-report-screen="planner" data-report-error-code="${this.esc(errCode)}">${this.esc(this.t('report.openAction'))}</button></div></div>`;
   },
 
   isOffline() {
@@ -468,6 +449,9 @@
           </div>
         `;
       }).join('')}
+      <div class="planner-state-actions">
+        <button type="button" class="btn-report-contextual" data-open-report-drawer="1" data-report-screen="planner">${this.esc(this.t('report.openAction'))}</button>
+      </div>
     `;
   },
 

@@ -53,12 +53,48 @@
     }
   }
 
+  function retryLoadLines() {
+    const grid = document.getElementById('sources-operators-grid');
+    if (grid) {
+      grid.innerHTML = `<div class="source-card"><p class="source-card-attribution">${window.TransitUtils.esc(window.TransitUtils.t('sources.loading', null, 'Carregant operadors…'))}</p></div>`;
+    }
+    const fetchFn = window.TransitUtils?.fetchLines;
+    if (typeof fetchFn !== 'function') return;
+    fetchFn({ force: true })
+      .then((data) => {
+        if (data && Array.isArray(data.operators)) {
+          loadFailed = false;
+          cachedCatalog = data;
+          render({ announce: true });
+        } else {
+          loadFailed = true;
+          cachedCatalog = null;
+          renderError({ announce: true });
+        }
+      })
+      .catch(() => {
+        loadFailed = true;
+        cachedCatalog = null;
+        renderError({ announce: true });
+      });
+  }
+
   function renderError({ announce = false } = {}) {
     const grid = document.getElementById('sources-operators-grid');
     const errMsg = window.TransitUtils.t('sources.loadError', null, 'No s’han pogut carregar les fonts de dades.');
-    if (grid) grid.innerHTML = `<div class="source-card"><p class="source-card-attribution">${window.TransitUtils.esc(errMsg)}</p></div>`;
-    if (announce) {
-      window.TransitUtils?.announceStatus?.(errMsg, 'polite');
+    if (grid && typeof window.TransitUtils?.renderErrorState === 'function') {
+      window.TransitUtils.renderErrorState(grid, {
+        message: errMsg,
+        errorCode: 'sources_load_failed',
+        announce,
+        onRetry: retryLoadLines,
+        context: { screen: 'sources' }
+      });
+    } else {
+      if (grid) grid.innerHTML = `<div class="source-card"><p class="source-card-attribution">${window.TransitUtils.esc(errMsg)}</p></div>`;
+      if (announce) {
+        window.TransitUtils?.announceStatus?.(errMsg, 'polite');
+      }
     }
   }
 

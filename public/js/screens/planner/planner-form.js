@@ -188,7 +188,25 @@
           else dropdownElem.style.display = 'block';
           this.positionAutocompleteDropdown(inputElem, dropdownElem);
         } catch (err) {
-          if (err.name !== 'AbortError') closeDropdown();
+          if (err.name !== 'AbortError') {
+            const errMsg = this.t('error.autocompleteFailed');
+            window.TransitUtils?.setLastError?.('planner_autocomplete_failed', { screen: 'planner' });
+            if (typeof window.TransitUtils?.renderErrorState === 'function') {
+              window.TransitUtils.renderErrorState(dropdownElem, {
+                variant: 'inline',
+                message: errMsg,
+                errorCode: 'planner_autocomplete_failed',
+                showReport: false,
+                onRetry: () => inputElem.dispatchEvent?.(new Event('input', { bubbles: true }))
+              });
+            } else {
+              dropdownElem.innerHTML = `<div class="planner-dropdown-empty">${this.esc(errMsg)}</div>`;
+              window.TransitUtils?.announceStatus?.(errMsg, 'polite');
+            }
+            if (combobox) combobox.open({ announce: false });
+            else dropdownElem.style.display = 'block';
+            this.positionAutocompleteDropdown(inputElem, dropdownElem);
+          }
         }
       }, 180);
     });
@@ -380,8 +398,16 @@
               originInput.dataset.stopId = nearest.id;
               this.clearFieldError('page-planner-origin', 'page-planner-origin-error');
             }
+          } else {
+            window.TransitUtils?.setLastError?.('planner_nearby_empty', { screen: 'planner' });
+            this.showGeoFieldError(this.t('plan.geoNoNearbyStops'));
           }
-        } catch {}
+        } catch (err) {
+          if (err?.name !== 'AbortError') {
+            window.TransitUtils?.setLastError?.('planner_nearby_error', { screen: 'planner' });
+            this.showGeoFieldError(this.t('plan.geoNearbyError'));
+          }
+        }
         restoreBtn();
       },
       (err) => {

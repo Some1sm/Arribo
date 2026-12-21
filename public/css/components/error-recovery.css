@@ -1,0 +1,346 @@
+/* ===================================================================
+   Shared Error Recovery Component & Contextual Report Drawer
+   Token-only styles (no hardcoded colors or theme-specific overrides)
+   =================================================================== */
+
+.arribo-error-banner-host:empty {
+  display: none;
+}
+
+.arribo-error-state {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--danger);
+  background: var(--danger-tint);
+  color: var(--text-primary);
+}
+
+.arribo-error-state--banner {
+  margin: var(--space-3) auto;
+  max-width: 1200px;
+}
+
+.arribo-error-state--inline {
+  padding: var(--space-3);
+  gap: var(--space-2);
+}
+
+.arribo-error-body {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.arribo-error-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.arribo-error-title {
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--danger);
+}
+
+.arribo-error-message {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+
+.arribo-error-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.arribo-error-dismiss-btn {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-control);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.arribo-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.arribo-error-retry-btn,
+.arribo-error-action-btn,
+.arribo-error-report-btn,
+.btn-report-contextual,
+.planner-state-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.arribo-error-retry-btn {
+  border: 1px solid var(--action);
+  background: var(--action);
+  color: var(--on-action);
+}
+
+.arribo-error-retry-btn:hover {
+  background: var(--action-hover);
+}
+
+.arribo-error-action-btn,
+.arribo-error-report-btn,
+.btn-report-contextual,
+.planner-state-action-btn {
+  border: 1px solid var(--border-control);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.arribo-error-action-btn:hover,
+.arribo-error-report-btn:hover,
+.btn-report-contextual:hover,
+.planner-state-action-btn:hover {
+  border-color: var(--brand);
+  background: var(--bg-surface-elevated);
+}
+
+.planner-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.plan-support-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  font-size: 0.78rem;
+}
+
+.plan-support-link {
+  color: var(--text-secondary);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.plan-support-link:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+
+/* Contextual Report Drawer */
+.report-drawer-backdrop {
+  align-items: flex-end;
+  justify-content: center;
+  padding: var(--space-4);
+}
+
+.report-drawer {
+  width: 100%;
+  max-width: 540px;
+  max-height: 90vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.report-drawer-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.report-drawer-title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.report-drawer-subtitle {
+  margin: var(--space-1) 0 0;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
+
+.report-drawer-close {
+  position: static;
+  flex-shrink: 0;
+}
+
+.report-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.report-drawer-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.report-drawer-cat-btn {
+  min-height: 34px;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--border-control);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.report-drawer-cat-btn.active {
+  border-color: var(--brand);
+  background: var(--brand-tint);
+  color: var(--brand);
+}
+
+.report-drawer-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.report-drawer-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.report-drawer-textarea {
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-control);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.88rem;
+  resize: vertical;
+}
+
+.report-drawer-diag-box {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-elevated);
+}
+
+.report-drawer-diag-head {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-bottom: var(--space-2);
+}
+
+.report-drawer-diag-list {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-3);
+}
+
+.report-drawer-diag-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.report-drawer-diag-row dt {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.report-drawer-diag-row dd {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.report-drawer-privacy {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.report-drawer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.report-drawer-copy-btn,
+.report-drawer-mailto-btn {
+  min-height: 40px;
+}
+
+@media (max-width: 768px) {
+  .report-drawer-backdrop {
+    padding: 0;
+  }
+
+  .report-drawer {
+    max-width: 100%;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+    padding: var(--space-4);
+  }
+
+  .report-drawer-diag-list {
+    grid-template-columns: 1fr;
+  }
+
+  .report-drawer-actions {
+    flex-direction: column;
+  }
+
+  .report-drawer-copy-btn,
+  .report-drawer-mailto-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
