@@ -25,7 +25,7 @@
     "app/moventisnaplive.go": 1251,
     "app/planner.go": 1916,
     "app/railplan.go": 2181,
-    "app/rttimetable.go": 1387,
+    "app/rttimetable.go": 1342,
     "app/sagales.go": 1561,
     "app/schedules.go": 1077,
     "app/server.go": 3746,

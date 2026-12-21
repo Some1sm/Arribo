@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -739,8 +740,8 @@ func TestLineProfilesZeroBasedTwoStopAndSparseSequence(t *testing.T) {
 		t.Fatalf("importGTFS: %v", err)
 	}
 
-	if gtfsImportFormat != "7" {
-		t.Fatalf("gtfsImportFormat = %q, want %q", gtfsImportFormat, "7")
+	if gtfsImportFormat != "8" {
+		t.Fatalf("gtfsImportFormat = %q, want %q", gtfsImportFormat, "8")
 	}
 	if !gtfsImportCurrent(dbPath, "", "") {
 		t.Fatal("expected format-6 DB to be reported current by gtfsImportCurrent")
@@ -856,5 +857,209 @@ func TestLineProfilesZeroBasedTwoStopAndSparseSequence(t *testing.T) {
 	}
 	if got := qCount.Load(); got != 1 {
 		t.Errorf("hasStopCount + hasMaxStopSeq ran %d SQLite queries, want 1", got)
+	}
+}
+
+func TestServiceHoursPrecomputeFallbackAndLRU(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	zipPath := filepath.Join(dir, "feed.zip")
+	dbPath := filepath.Join(dir, "format8.db")
+
+	feed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"A,Rail,http://example.invalid,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+			"R1,A,R1,Line R1,2\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"S1,Stop 1,41.50,2.40,0,\n" +
+			"S2,Stop 2,41.51,2.41,0,\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"WD,1,1,1,1,1,0,0,20260101,20261231\n" +
+			"WE,0,0,0,0,0,1,1,20260101,20261231\n",
+		"calendar_dates.txt": "service_id,date,exception_type\n" +
+			"WD,20260106,2\n" +
+			"WE,20260106,1\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+			"R1,WD,T1,Stop 2,0,\n" +
+			"R1,WD,T2,Stop 2,0,\n" +
+			"R1,WE,T3,Stop 2,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T1,05:10:00,05:10:00,S1,1\n" +
+			"T1,06:05:00,,S2,2\n" + // arrival-only fallback via COALESCE
+			"T2,23:50:00,23:55:00,S1,1\n" +
+			"T2,24:15:00,24:15:00,S2,2\n" + // post-midnight hour 24
+			"T3,08:00:00,08:00:00,S1,1\n" +
+			"T3,25:30:00,25:30:00,S2,2\n", // post-midnight hour 25
+	}
+
+	writeTestZip(t, zipPath, feed)
+	if err := importGTFS("renfe_rodalies", zipPath, dbPath, nil, ""); err != nil {
+		t.Fatalf("importGTFS: %v", err)
+	}
+
+	tt, err := openRtTimetable(dbPath)
+	if err != nil || tt == nil {
+		t.Fatalf("openRtTimetable: %v", err)
+	}
+	defer tt.db.Close()
+
+	// 1. Verify canceled context does not poison hasServiceHours probe.
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := tt.scheduledHoursOn(canceledCtx, time.Date(2026, 1, 5, 12, 0, 0, 0, madrid)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled on cold call, got %v", err)
+	}
+	if tt.serviceHoursChecked {
+		t.Fatal("canceled call must not cache serviceHoursChecked")
+	}
+
+	// 2. Verify EXPLAIN QUERY PLAN uses SEARCH sh USING PRIMARY KEY (service_id=?).
+	rows, err := tt.db.QueryContext(ctx, `EXPLAIN QUERY PLAN
+	  WITH active(service_id) AS (
+	    SELECT service_id FROM calendar WHERE start_date <= ?1 AND end_date >= ?1 AND monday = 1
+	    UNION SELECT service_id FROM calendar_dates WHERE date = ?1 AND exception_type = 1
+	    EXCEPT SELECT service_id FROM calendar_dates WHERE date = ?1 AND exception_type = 2
+	  )
+	  SELECT DISTINCT sh.hour AS h
+	    FROM active a JOIN service_hours sh ON sh.service_id = a.service_id
+	   ORDER BY h`, "20260105")
+	if err != nil {
+		t.Fatalf("EXPLAIN QUERY PLAN: %v", err)
+	}
+	var planLines []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			rows.Close()
+			t.Fatalf("scan plan: %v", err)
+		}
+		planLines = append(planLines, detail)
+	}
+	rows.Close()
+	planText := strings.Join(planLines, "\n")
+	if !strings.Contains(planText, "SEARCH sh USING PRIMARY KEY (service_id=?)") {
+		t.Fatalf("expected query plan to use SEARCH sh USING PRIMARY KEY (service_id=?), got:\n%s", planText)
+	}
+
+	// 3. Verify scheduledHoursOn returns expected hours including arrival-only and post-midnight hours.
+	monday := time.Date(2026, 1, 5, 12, 0, 0, 0, madrid)
+	tuesdayHoliday := time.Date(2026, 1, 6, 12, 0, 0, 0, madrid)
+	gotMon, err := tt.scheduledHoursOn(ctx, monday)
+	if err != nil {
+		t.Fatalf("scheduledHoursOn(monday): %v", err)
+	}
+	if want := []int{5, 6, 23, 24}; !reflect.DeepEqual(gotMon, want) {
+		t.Fatalf("monday hours = %v, want %v", gotMon, want)
+	}
+	gotHol, err := tt.scheduledHoursOn(ctx, tuesdayHoliday)
+	if err != nil {
+		t.Fatalf("scheduledHoursOn(holiday): %v", err)
+	}
+	if want := []int{8, 25}; !reflect.DeepEqual(gotHol, want) {
+		t.Fatalf("holiday hours = %v, want %v", gotHol, want)
+	}
+
+	// Warm-cache call must still honor a canceled context.
+	if _, err := tt.scheduledHoursOn(canceledCtx, monday); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled on warm cache call, got %v", err)
+	}
+
+	// 4. Verify format-7 fallback (no service_hours table) returns identical hours and reports non-current.
+	raw, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatalf("read format8 DB: %v", err)
+	}
+	format7DB := filepath.Join(dir, "format7.db")
+	if err := os.WriteFile(format7DB, raw, 0600); err != nil {
+		t.Fatalf("write format7 DB: %v", err)
+	}
+	wdb, err := sql.Open("sqlite", format7DB)
+	if err != nil {
+		t.Fatalf("open format7 DB: %v", err)
+	}
+	if _, err := wdb.Exec(`DROP TABLE service_hours`); err != nil {
+		wdb.Close()
+		t.Fatalf("drop service_hours: %v", err)
+	}
+	if _, err := wdb.Exec(`UPDATE gtfs_meta SET value = '7' WHERE key = 'import_format'`); err != nil {
+		wdb.Close()
+		t.Fatalf("downgrade import_format: %v", err)
+	}
+	wdb.Close()
+
+	if gtfsImportCurrent(format7DB, "", "") {
+		t.Fatal("expected format-7 DB to return false from gtfsImportCurrent")
+	}
+	ttF7, err := openRtTimetable(format7DB)
+	if err != nil || ttF7 == nil {
+		t.Fatalf("openRtTimetable(format7): %v", err)
+	}
+	defer ttF7.db.Close()
+
+	gotMonF7, err := ttF7.scheduledHoursOn(ctx, monday)
+	if err != nil {
+		t.Fatalf("format-7 scheduledHoursOn(monday): %v", err)
+	}
+	if !reflect.DeepEqual(gotMonF7, gotMon) {
+		t.Fatalf("format-7 monday hours = %v, want %v", gotMonF7, gotMon)
+	}
+	gotHolF7, err := ttF7.scheduledHoursOn(ctx, tuesdayHoliday)
+	if err != nil {
+		t.Fatalf("format-7 scheduledHoursOn(holiday): %v", err)
+	}
+	if !reflect.DeepEqual(gotHolF7, gotHol) {
+		t.Fatalf("format-7 holiday hours = %v, want %v", gotHolF7, gotHol)
+	}
+
+	// 5. Verify hasServiceHours is checked once per handle and LRU evicts only the oldest entry past capacity.
+	ttLRU, qCount := wrapCountingTimetable(t, dbPath)
+	baseDay := time.Date(2026, 2, 1, 12, 0, 0, 0, madrid)
+	for i := range scheduledHoursCacheMax {
+		if _, err := ttLRU.scheduledHoursOn(ctx, baseDay.AddDate(0, 0, i)); err != nil {
+			t.Fatalf("day %d: %v", i, err)
+		}
+	}
+	// 1 sqlite_master probe + 32 day queries = 33 queries.
+	if got := qCount.Load(); got != int64(scheduledHoursCacheMax+1) {
+		t.Fatalf("after %d cold dates: SQLite queries = %d, want %d", scheduledHoursCacheMax, got, scheduledHoursCacheMax+1)
+	}
+	// Touch day 0 so it becomes MRU (day 1 becomes LRU).
+	beforeTouch := qCount.Load()
+	if _, err := ttLRU.scheduledHoursOn(ctx, baseDay); err != nil {
+		t.Fatalf("touch day 0: %v", err)
+	}
+	if qCount.Load() != beforeTouch {
+		t.Fatalf("expected cache hit for day 0, ran %d extra queries", qCount.Load()-beforeTouch)
+	}
+	// Query 33rd and 34th distinct dates: cache size must remain at scheduledHoursCacheMax (32),
+	// evicting only day 1 and day 2 while preserving day 0 and all other recent dates.
+	for i := scheduledHoursCacheMax; i < scheduledHoursCacheMax+2; i++ {
+		if _, err := ttLRU.scheduledHoursOn(ctx, baseDay.AddDate(0, 0, i)); err != nil {
+			t.Fatalf("day %d: %v", i, err)
+		}
+	}
+	ttLRU.mu.Lock()
+	cacheLen := len(ttLRU.hours)
+	listLen := ttLRU.hoursOrder.Len()
+	_, hasDay0 := ttLRU.hours[baseDay.Format("20060102")]
+	_, hasDay1 := ttLRU.hours[baseDay.AddDate(0, 0, 1).Format("20060102")]
+	_, hasDay2 := ttLRU.hours[baseDay.AddDate(0, 0, 2).Format("20060102")]
+	_, hasDay3 := ttLRU.hours[baseDay.AddDate(0, 0, 3).Format("20060102")]
+	_, hasDay33 := ttLRU.hours[baseDay.AddDate(0, 0, scheduledHoursCacheMax+1).Format("20060102")]
+	ttLRU.mu.Unlock()
+
+	if cacheLen != scheduledHoursCacheMax || listLen != scheduledHoursCacheMax {
+		t.Fatalf("after 34th distinct date: cacheLen=%d listLen=%d, want %d", cacheLen, listLen, scheduledHoursCacheMax)
+	}
+	if !hasDay0 {
+		t.Error("expected hot day 0 to remain cached")
+	}
+	if hasDay1 || hasDay2 {
+		t.Errorf("expected LRU days 1 and 2 to be evicted (hasDay1=%v hasDay2=%v)", hasDay1, hasDay2)
+	}
+	if !hasDay3 || !hasDay33 {
+		t.Errorf("expected days 3 and 33 to remain cached (hasDay3=%v hasDay33=%v)", hasDay3, hasDay33)
 	}
 }

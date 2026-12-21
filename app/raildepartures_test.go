@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -786,4 +787,178 @@ func TestRailDeparturesFreshnessAndVisorProvenance(t *testing.T) {
 	if d := visorDeps[0].(*Obj); d.Get("isRealTime") != true || d.Str("delaySource") != renfeMapSourceTag || d.Get("unofficial") != true {
 		t.Errorf("visor-backed departure must set unofficial=true: %s", toJSON(d))
 	}
+}
+
+func TestRailScheduledHoursParallelAndPostMidnight(t *testing.T) {
+	renfeFeed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nA,Renfe,http://example.invalid,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\nR1,A,R1,R1,2\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"S1,A,41.50,2.40,0,\nS2,B,41.51,2.41,0,\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+			"R1,ALL,T1,B,0,\nR1,ALL,T2,B,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T1,06:15:00,06:15:00,S1,1\nT1,06:30:00,06:30:00,S2,2\n" +
+			"T2,23:50:00,23:50:00,S1,1\nT2,24:30:00,24:30:00,S2,2\n",
+	}
+	fgcFeed := map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nF,FGC,http://example.invalid,Europe/Madrid\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\nS1,F,S1,S1,2\n",
+		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+			"F1,A,41.40,2.10,0,\nF2,B,41.41,2.11,0,\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+		"trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n" +
+			"S1,ALL,FT1,B,0,\nS1,ALL,FT2,B,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"FT1,05:10:00,05:10:00,F1,1\nFT1,05:25:00,05:25:00,F2,2\n" +
+			"FT2,25:15:00,25:15:00,F1,1\nFT2,25:35:00,25:35:00,F2,2\n",
+	}
+
+	tmpDir := t.TempDir()
+	t.Setenv("DATA_DIR", tmpDir)
+	t.Setenv("ARRIBO_GTFS_DIR", "")
+
+	importToDataDir := func(agencyID string, feed map[string]string) string {
+		t.Helper()
+		zp := filepath.Join(tmpDir, agencyID+".zip")
+		writeTestZip(t, zp, feed)
+		out := gtfsTimetablePath(agencyID)
+		if err := os.MkdirAll(filepath.Dir(out), 0755); err != nil {
+			t.Fatalf("mkdir %s: %v", out, err)
+		}
+		if err := importGTFS(agencyID, zp, out, nil, ""); err != nil {
+			t.Fatalf("importGTFS(%s): %v", agencyID, err)
+		}
+		return out
+	}
+
+	renfePath := importToDataDir("renfe_rodalies", renfeFeed)
+	fgcPath := importToDataDir("fgc", fgcFeed)
+
+	k := &Worker{w: newWorld("worker-rail-sched-parallel"), railTT: &railTimetables{}}
+	t.Cleanup(func() { k.railTT.close() })
+
+	// Include DST spring-forward boundary (2026-03-29 in Europe/Madrid).
+	now := time.Date(2026, 3, 30, 10, 30, 0, 0, madrid)
+	gotF8 := k.railScheduledHoursAt(context.Background(), 168, now)
+	if want := []int{0, 6, 23}; !reflect.DeepEqual(gotF8["renfe_rodalies"], want) {
+		t.Fatalf("format-8 renfe_rodalies = %v, want %v", gotF8["renfe_rodalies"], want)
+	}
+	if want := []int{1, 5}; !reflect.DeepEqual(gotF8["fgc"], want) {
+		t.Fatalf("format-8 fgc = %v, want %v", gotF8["fgc"], want)
+	}
+
+	// Downgrade both DBs to format-7 (drop service_hours) and verify exact parity.
+	k.railTT.close()
+	for _, p := range []string{renfePath, fgcPath} {
+		db, err := sql.Open("sqlite", p)
+		if err != nil {
+			t.Fatalf("open %s: %v", p, err)
+		}
+		if _, err := db.Exec(`DROP TABLE service_hours`); err != nil {
+			db.Close()
+			t.Fatalf("drop service_hours in %s: %v", p, err)
+		}
+		db.Close()
+	}
+
+	gotF7 := k.railScheduledHoursAt(context.Background(), 168, now)
+	if !reflect.DeepEqual(gotF7, gotF8) {
+		t.Fatalf("format-7 vs format-8 mismatch:\nformat-7: %v\nformat-8: %v", gotF7, gotF8)
+	}
+}
+
+func buildSynthRailBenchFeed(prefix string, numServices, tripsPerService, stopsPerTrip int) map[string]string {
+	var stops strings.Builder
+	stops.WriteString("stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n")
+	for s := range stopsPerTrip {
+		fmt.Fprintf(&stops, "%s_S%d,Stop %d,%.4f,%.4f,0,\n", prefix, s, s, 41.38+float64(s)*0.005, 2.15+float64(s)*0.005)
+	}
+	var cal strings.Builder
+	cal.WriteString("service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n")
+	for svc := range numServices {
+		fmt.Fprintf(&cal, "%s_SVC%d,1,1,1,1,1,1,1,20260101,20261231\n", prefix, svc)
+	}
+	var trips strings.Builder
+	trips.WriteString("route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n")
+	var st strings.Builder
+	st.WriteString("trip_id,arrival_time,departure_time,stop_id,stop_sequence\n")
+	for svc := range numServices {
+		for tr := range tripsPerService {
+			tid := fmt.Sprintf("%s_T_%d_%d", prefix, svc, tr)
+			fmt.Fprintf(&trips, "%s_R1,%s_SVC%d,%s,Dest,0,\n", prefix, prefix, svc, tid)
+			baseMin := 5*60 + (tr*17)%(19*60)
+			for s := range stopsPerTrip {
+				mins := baseMin + s*2
+				ts := fmt.Sprintf("%02d:%02d:00", mins/60, mins%60)
+				fmt.Fprintf(&st, "%s,%s,%s,%s_S%d,%d\n", tid, ts, ts, prefix, s, s+1)
+			}
+		}
+	}
+	return map[string]string{
+		"agency.txt":     fmt.Sprintf("agency_id,agency_name,agency_url,agency_timezone\n%s,%s,http://example.invalid,Europe/Madrid\n", prefix, prefix),
+		"routes.txt":     fmt.Sprintf("route_id,agency_id,route_short_name,route_long_name,route_type\n%s_R1,%s,R1,Line 1,2\n", prefix, prefix),
+		"stops.txt":      stops.String(),
+		"calendar.txt":   cal.String(),
+		"trips.txt":      trips.String(),
+		"stop_times.txt": st.String(),
+	}
+}
+
+func BenchmarkRailScheduledHours168hCold(b *testing.B) {
+	tmpDir := b.TempDir()
+	b.Setenv("DATA_DIR", tmpDir)
+	b.Setenv("ARRIBO_GTFS_DIR", "")
+
+	// ~2,000 trips x 20 stops = 40,000 stop_times per operator (2 operators = 80,000 stop_times).
+	for _, op := range []struct{ id, prefix string }{
+		{"renfe_rodalies", "RN"},
+		{"fgc", "FG"},
+	} {
+		zp := filepath.Join(tmpDir, op.id+".zip")
+		writeTestZip(b, zp, buildSynthRailBenchFeed(op.prefix, 10, 200, 20))
+		out := gtfsTimetablePath(op.id)
+		if err := os.MkdirAll(filepath.Dir(out), 0755); err != nil {
+			b.Fatalf("mkdir: %v", err)
+		}
+		if err := importGTFS(op.id, zp, out, nil, ""); err != nil {
+			b.Fatalf("importGTFS(%s): %v", op.id, err)
+		}
+	}
+
+	now := time.Date(2026, 6, 15, 14, 0, 0, 0, madrid)
+	ctx := context.Background()
+	w := newWorld("bench")
+
+	runCold := func(b *testing.B) {
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			k := &Worker{w: w, railTT: &railTimetables{}}
+			res := k.railScheduledHoursAt(ctx, 168, now)
+			k.railTT.close()
+			if len(res) != 2 || len(res["renfe_rodalies"]) == 0 || len(res["fgc"]) == 0 {
+				b.Fatalf("unexpected bench result: %v", res)
+			}
+		}
+	}
+
+	b.Run("format8_service_hours", runCold)
+
+	// Drop service_hours to benchmark format-7 legacy fallback on identical data.
+	for _, opID := range []string{"renfe_rodalies", "fgc"} {
+		db, err := sql.Open("sqlite", gtfsTimetablePath(opID))
+		if err != nil {
+			b.Fatalf("open %s: %v", opID, err)
+		}
+		if _, err := db.Exec(`DROP TABLE service_hours`); err != nil {
+			db.Close()
+			b.Fatalf("drop service_hours: %v", err)
+		}
+		db.Close()
+	}
+
+	b.Run("format7_fallback", runCold)
 }

@@ -369,6 +369,7 @@ CREATE TABLE calendar (agency_id TEXT, service_id TEXT, monday INTEGER, tuesday 
 CREATE TABLE calendar_dates (agency_id TEXT, service_id TEXT, date TEXT, exception_type INTEGER);
 CREATE TABLE frequencies (agency_id TEXT, trip_id TEXT, start_sec INTEGER, end_sec INTEGER, headway_secs INTEGER, exact_times INTEGER);
 CREATE TABLE shapes (agency_id TEXT, shape_id TEXT, seq INTEGER, lat REAL, lon REAL);
+CREATE TABLE service_hours (service_id TEXT NOT NULL, hour INTEGER NOT NULL, PRIMARY KEY (service_id, hour)) WITHOUT ROWID;
 `
 	gtfsIndexes = `
 CREATE INDEX idx_stop_times_stop ON stop_times(stop_id, departure_sec);
@@ -897,6 +898,15 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 		return fmt.Errorf("fill headsigns: %w", err)
 	}
 	nFilled, _ := filled.RowsAffected()
+	// Precompute distinct scheduled clock hours per service_id so
+	// scheduledHoursOn avoids scanning stop_times on every cache miss.
+	if _, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO service_hours (service_id, hour)
+	  SELECT DISTINCT tr.service_id, COALESCE(st.departure_sec, st.arrival_sec) / 3600
+	    FROM stop_times st JOIN trips tr ON tr.trip_id = st.trip_id
+	   WHERE COALESCE(st.departure_sec, st.arrival_sec) IS NOT NULL
+	     AND tr.service_id IS NOT NULL`); err != nil {
+		return fmt.Errorf("fill service_hours: %w", err)
+	}
 	if _, err := db.Exec(`INSERT OR REPLACE INTO gtfs_meta (key, value) VALUES ('import_format', ?), ('directions_inferred', ?), ('headsigns_from_last_stop', ?)`,
 		gtfsImportFormat, strconv.Itoa(inferred), strconv.FormatInt(nFilled, 10)); err != nil {
 		return fmt.Errorf("meta: %w", err)

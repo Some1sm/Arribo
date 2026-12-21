@@ -27,7 +27,8 @@ import (
 // 5: stops.stop_code (Generalitat GTFS stop_code matches Girona appbus codi).
 // 6: trips.stop_count (exact stop count per trip for lineProfiles).
 // 7: spatial stop pairing and endpoint-reversal direction inference.
-const gtfsImportFormat = "7"
+// 8: service_hours(service_id, hour) precomputed table for scheduledHoursOn.
+const gtfsImportFormat = "8"
 
 const (
 	// spatialStopPairMaxM is the maximum distance between opposite-curb stops

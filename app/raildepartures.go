@@ -14,6 +14,7 @@ import (
 	"os"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -528,6 +529,10 @@ func (k *Worker) railScheduledHours(ctx context.Context, hours float64) map[stri
 	return k.railScheduledHoursAt(ctx, hours, time.UnixMilli(nowMs()))
 }
 
+// railScheduledHoursDayWorkers bounds per-operator concurrent service-day
+// queries in railScheduledHoursAt to match openRtTimetable's MaxOpenConns(2).
+const railScheduledHoursDayWorkers = 2
+
 func (k *Worker) railScheduledHoursAt(ctx context.Context, hours float64, now time.Time) map[string][]int {
 	if ctx == nil {
 		ctx = context.Background()
@@ -539,40 +544,95 @@ func (k *Worker) railScheduledHoursAt(ctx context.Context, hours float64, now ti
 	start := now.Add(-time.Duration(hours * float64(time.Hour)))
 	first := start.AddDate(0, 0, -1)
 	end := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, madrid)
-	for _, op := range reportOperators {
-		tt, err := k.railTT.get(op.ID)
-		if err != nil || tt == nil {
-			continue
-		}
-		seen := map[int]bool{}
-		ok := true
-		for d := time.Date(first.Year(), first.Month(), first.Day(), 12, 0, 0, 0, madrid); !d.After(end); d = d.AddDate(0, 0, 1) {
-			hs, err := tt.scheduledHoursOn(ctx, d)
-			if err == nil {
-				var ref time.Time
-				ref, err = gtfsServiceDayRef(d.Format("20060102"))
-				for _, h := range hs {
-					from := ref.Add(time.Duration(h) * time.Hour)
-					if err == nil && from.Add(time.Hour).After(start) && !from.After(now) {
-						seen[from.In(madrid).Hour()] = true
+
+	var days []time.Time
+	for d := time.Date(first.Year(), first.Month(), first.Day(), 12, 0, 0, 0, madrid); !d.After(end); d = d.AddDate(0, 0, 1) {
+		days = append(days, d)
+	}
+
+	results := make([][]int, len(reportOperators))
+	hasResult := make([]bool, len(reportOperators))
+
+	var opWG sync.WaitGroup
+	for i, op := range reportOperators {
+		opWG.Add(1)
+		go func(idx int, opID string) {
+			defer opWG.Done()
+			tt, err := k.railTT.get(opID)
+			if err != nil || tt == nil {
+				return
+			}
+			opCtx, opCancel := context.WithCancel(ctx)
+			defer opCancel()
+
+			workers := min(railScheduledHoursDayWorkers, len(days))
+			workerSeen := make([][24]bool, workers)
+			var nextDay atomic.Int64
+			var failed atomic.Bool
+
+			var dayWG sync.WaitGroup
+			for w := range workers {
+				dayWG.Add(1)
+				go func(workerIdx int) {
+					defer dayWG.Done()
+					for {
+						di := int(nextDay.Add(1) - 1)
+						if di >= len(days) {
+							return
+						}
+						if opCtx.Err() != nil {
+							failed.Store(true)
+							return
+						}
+						d := days[di]
+						hs, err := tt.scheduledHoursOn(opCtx, d)
+						if err == nil {
+							var ref time.Time
+							ref, err = gtfsServiceDayRef(d.Format("20060102"))
+							for _, h := range hs {
+								from := ref.Add(time.Duration(h) * time.Hour)
+								if err == nil && from.Add(time.Hour).After(start) && !from.After(now) {
+									workerSeen[workerIdx][from.In(madrid).Hour()] = true
+								}
+							}
+						}
+						if err != nil {
+							failed.Store(true)
+							opCancel()
+							return
+						}
+					}
+				}(w)
+			}
+			dayWG.Wait()
+			if failed.Load() {
+				return
+			}
+
+			var seen [24]bool
+			for w := range workers {
+				for h := range 24 {
+					if workerSeen[w][h] {
+						seen[h] = true
 					}
 				}
 			}
-			if err != nil {
-				ok = false
-				break
+			list := []int{}
+			for h := range 24 {
+				if seen[h] {
+					list = append(list, h)
+				}
 			}
+			results[idx] = list
+			hasResult[idx] = true
+		}(i, op.ID)
+	}
+	opWG.Wait()
+
+	for i, op := range reportOperators {
+		if hasResult[i] {
+			out[op.ID] = results[i]
 		}
-		if !ok {
-			continue
-		}
-		list := []int{}
-		for h := 0; h < 24; h++ {
-			if seen[h] {
-				list = append(list, h)
-			}
-		}
-		out[op.ID] = list
 	}
 	return out
 }
