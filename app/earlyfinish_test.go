@@ -76,7 +76,18 @@ func TestParseAndRegisterEarlyFinishNotice(t *testing.T) {
 	}
 
 	// End-to-end: live Dec 24 cutoff trims getDirectionScheduleOn without mataro_events.json,
-	// while verified mataro_events.json wins on Dec 31 L2.
+	// while verified mataro_events.json wins on Dec 31 L2. Install the real file explicitly:
+	// other tests consume mataroEventsOnce (or load under a temp root), so the lazy load
+	// cannot be relied on when the suite is sharded.
+	events, err := readMataroEvents("../src/data/mataro_events.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mataroEventsOnce.Do(func() {})
+	savedEvents := mataroEventList
+	mataroEventList = events
+	defer func() { mataroEventList = savedEvents }()
+
 	liveCutoffsM.Lock()
 	savedLive := liveLastDepByDate
 	liveLastDepByDate = map[string]map[string]map[string]float64{"2026-12-24": parsed, "2026-12-31": {"2": {"11": 20*3600 + 38*60}}}
