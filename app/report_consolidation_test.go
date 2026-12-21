@@ -1362,8 +1362,11 @@ func TestReportSQLStatementCountRegression(t *testing.T) {
 	if jStats.excludedLogsTouch != 0 {
 		t.Errorf("journalismReport touched temp.excluded_logs %d times when stop_visits has rows, want 0", jStats.excludedLogsTouch)
 	}
+	if jStats.excludedVisTouch != 0 {
+		t.Errorf("journalismReport touched temp.excluded_visits %d times, want 0", jStats.excludedVisTouch)
+	}
 
-	// 2. monthlyReport: <= 1 stop_visits scan, 0 excluded_logs touches
+	// 2. monthlyReport: <= 1 stop_visits scan, 0 excluded_logs and 0 excluded_visits touches
 	mStats := captureSQL(h, func() {
 		if _, err := h.monthlyReport(monthStr); err != nil {
 			t.Fatalf("monthlyReport: %v", err)
@@ -1377,6 +1380,9 @@ func TestReportSQLStatementCountRegression(t *testing.T) {
 	}
 	if mStats.excludedLogsTouch != 0 {
 		t.Errorf("monthlyReport touched temp.excluded_logs %d times when stop_visits has rows, want 0", mStats.excludedLogsTouch)
+	}
+	if mStats.excludedVisTouch != 0 {
+		t.Errorf("monthlyReport touched temp.excluded_visits %d times, want 0", mStats.excludedVisTouch)
 	}
 
 	// 3. getNetworkReport: exactly 1 stop_visits scan across all rail operators

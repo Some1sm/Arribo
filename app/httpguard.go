@@ -608,7 +608,7 @@ func nodeRequestClient(host, dataDir string, idle time.Duration) *http.Client {
 		hsTimeout = 10 * time.Second
 	}
 	tr.TLSHandshakeTimeout = hsTimeout
-	tr.ResponseHeaderTimeout = 0 // idleConn deadline governs response timing
+	tr.ResponseHeaderTimeout = idle
 	dialFn := dialer.DialContext
 	if dialContextGuard != nil {
 		dialFn = dialContextGuard(dialFn)

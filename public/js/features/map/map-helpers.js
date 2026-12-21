@@ -25,23 +25,25 @@ function mapFmtMeters(meters) {
   }
 }
 
+const _svg = (a, b) => `<svg ${a} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${b}</svg>`;
+const _cap = ' stroke-linecap="round" stroke-linejoin="round">';
 const CANONICAL_BUS_ICON_INNER_SVG = '<svg class="canonical-bus-icon--mid" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/><path d="M9.3 17.5h5.4"/><path d="M2 11.6h20"/><path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4"/><circle cx="7" cy="17.5" r="2.3"/><circle cx="17" cy="17.5" r="2.3"/></svg>';
 // Trains (GTFS-RT, Rodalies / FGC) get their own front-view drawing, so a
 // train on a rail line never looks like a bus.
-const TRAIN_ICON_INNER_SVG = '<svg class="train-icon-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 10h14"/><path d="M12 3v7"/><circle cx="9" cy="13.5" r="0.7"/><circle cx="15" cy="13.5" r="0.7"/><path d="M8 21l2-4"/><path d="M16 21l-2-4"/></svg>';
-const METRO_ICON_INNER_SVG = '<svg class="metro-icon-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 22 12 12 22 2 12"/><path d="M8.5 15.5V8.5l3.5 4.2 3.5-4.2v7"/></svg>';
-const TRAM_ICON_INNER_SVG = '<svg class="tram-icon-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M12 3v3"/><rect x="5" y="6" width="14" height="12" rx="2.5"/><path d="M5 12h14"/><circle cx="9" cy="15" r="0.7"/><circle cx="15" cy="15" r="0.7"/><path d="M8 21l1.5-3M16 21l-1.5-3"/></svg>';
+const TRAIN_ICON_INNER_SVG = _svg('class="train-icon-svg" width="14" height="14"', `2.2"${_cap}<rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 10h14"/><path d="M12 3v7"/><circle cx="9" cy="13.5" r="0.7"/><circle cx="15" cy="13.5" r="0.7"/><path d="M8 21l2-4"/><path d="M16 21l-2-4"/>`);
+const METRO_ICON_INNER_SVG = _svg('class="metro-icon-svg" width="14" height="14"', `2.3"${_cap}<polygon points="12 2 22 12 12 22 2 12"/><path d="M8.5 15.5V8.5l3.5 4.2 3.5-4.2v7"/>`);
+const TRAM_ICON_INNER_SVG = _svg('class="tram-icon-svg" width="14" height="14"', `2.1"${_cap}<path d="M9 3h6M12 3v3"/><rect x="5" y="6" width="14" height="12" rx="2.5"/><path d="M5 12h14"/><circle cx="9" cy="15" r="0.7"/><circle cx="15" cy="15" r="0.7"/><path d="M8 21l1.5-3M16 21l-1.5-3"/>`);
 const vehicleIconForMode = (mode) => (mode === 'metro' ? METRO_ICON_INNER_SVG : (mode === 'tram' ? TRAM_ICON_INNER_SVG : (mode === 'rail' ? TRAIN_ICON_INNER_SVG : CANONICAL_BUS_ICON_INNER_SVG)));
 
 const MAP_POPUP_SVGS = {
-  bus18: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3"/><path d="M9.3 17.5h5.4"/><path d="M2 11.6h20"/><path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4"/><circle cx="7" cy="17.5" r="2.3"/><circle cx="17" cy="17.5" r="2.3"/></svg>',
-  speed: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>',
-  clock: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
-  compass: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 19 21 12 17 5 21 12 2"/></svg>',
-  progress: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>',
-  share: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>',
-  arrowRight: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>',
-  openLine: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"></polygon></svg>'
+  bus18: CANONICAL_BUS_ICON_INNER_SVG.replace('class="canonical-bus-icon--mid" width="14" height="14"', 'width="18" height="18"').replace('stroke-width="2.2"', 'stroke-width="2"'),
+  speed: _svg('width="12" height="12"', '2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>'),
+  clock: _svg('width="12" height="12"', '2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>'),
+  compass: _svg('width="12" height="12"', '2"><polygon points="12 2 19 21 12 17 5 21 12 2"/>'),
+  progress: _svg('width="12" height="12"', '2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>'),
+  share: _svg('width="14" height="14"', `2"${_cap}<circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>`),
+  arrowRight: _svg('width="14" height="14"', `2.5"${_cap}<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>`),
+  openLine: _svg('width="14" height="14"', `2"${_cap}<polygon points="3 11 22 2 13 21 11 13 3 11"></polygon>`)
 };
 
 /**
@@ -420,6 +422,32 @@ function bindLandingScrollUpZoom(app) {
   }, { passive: false });
 }
 
+function bindLandingExpandMapButton(app) {
+  const d = typeof document !== 'undefined' ? document : null;
+  const g = (id) => d && d.getElementById(id);
+  const btn = g('btn-landing-expand-map');
+  if (!btn || btn.dataset?.ready) return;
+  if (btn.dataset) btn.dataset.ready = '1';
+  const focusNoScroll = (el) => {
+    if (!el || typeof el.focus !== 'function' || el.disabled || el.hidden || el.inert || el.getAttribute?.('aria-hidden') === 'true') return false;
+    if (typeof window.getComputedStyle === 'function' && typeof Element === 'function' && el instanceof Element) {
+      const s = window.getComputedStyle(el);
+      if (s.display === 'none' || s.visibility === 'hidden') return false;
+    }
+    try { el.focus({ preventScroll: true }); } catch { try { el.focus(); } catch { return false; } }
+    return d.activeElement === el;
+  };
+  btn.addEventListener('click', () => {
+    const ae = d.activeElement;
+    const hadFocus = Boolean(ae && (ae === btn || btn.contains?.(ae)));
+    app.scrollToLandingTop();
+    const inv = () => app.networkMap?.map?.invalidateSize?.();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(inv);
+    else inv();
+    if (hadFocus && !focusNoScroll(g('network-map-fullscreen'))) focusNoScroll(g('landing-hero-search-input'));
+  });
+}
+
 if (typeof window !== 'undefined') {
   window.vehicleIconForMode = vehicleIconForMode;
   window.TransitMapHelpers = {
@@ -442,6 +470,7 @@ if (typeof window !== 'undefined') {
     resolveSourceInfo,
     sourceNoticeHtml,
     bindPopupNoticeToggle,
-    bindLandingScrollUpZoom
+    bindLandingScrollUpZoom,
+    bindLandingExpandMapButton
   };
 }

@@ -1740,7 +1740,11 @@ async function run() {
     };
     swSandbox.self = swSandbox;
     vm.createContext(swSandbox);
-    vm.runInContext(swSrc, swSandbox, { filename: 'public/sw.js' });
+    vm.runInContext(
+      `${swSrc}\nthis.__STATIC_SHELL_ASSETS__ = STATIC_SHELL_ASSETS; this.__OPTIONAL_SHELL_ASSETS__ = OPTIONAL_SHELL_ASSETS;`,
+      swSandbox,
+      { filename: 'public/sw.js' }
+    );
 
     let installDone;
     swListeners.install({ waitUntil(p) { installDone = p; } });
@@ -1748,6 +1752,8 @@ async function run() {
 
     const shellCacheName = [...cacheStore.keys()][0];
     const precached = [...cacheStore.get(shellCacheName).keys()];
+    const staticAssets = Array.from(swSandbox.__STATIC_SHELL_ASSETS__);
+    const optionalAssets = Array.from(swSandbox.__OPTIONAL_SHELL_ASSETS__);
     const expectedHomeShell = [
       '/index.html',
       '/manifest.webmanifest',
@@ -1771,11 +1777,22 @@ async function run() {
         fl.MAIN_APP_BOOT_FILE
       ].map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`)
     ];
-    assert.equal(precached.length, expectedHomeShell.length, `Expected ${expectedHomeShell.length} home shell precache entries, got ${precached.length}: ${precached.join(', ')}`);
-    for (const asset of expectedHomeShell) {
-      assert.ok(precached.includes(asset), `STATIC_SHELL_ASSETS must precache ${asset}`);
+    const expectedOptionalShell = [
+      '/plan.html',
+      '/dades.html',
+      '/fonts.html',
+      '/sobre.html',
+      `/css/plan.css?v=${swVer}`,
+      `/css/dades.css?v=${swVer}`
+    ];
+    assert.deepEqual(staticAssets, expectedHomeShell, 'STATIC_SHELL_ASSETS must stay strictly scoped to home shell');
+    assert.deepEqual(optionalAssets, expectedOptionalShell, 'OPTIONAL_SHELL_ASSETS must warm secondary HTML shells and CSS');
+    const expectedInstalled = [...expectedHomeShell, ...expectedOptionalShell];
+    assert.equal(precached.length, expectedInstalled.length, `Expected ${expectedInstalled.length} home + optional precache entries, got ${precached.length}: ${precached.join(', ')}`);
+    for (const asset of expectedInstalled) {
+      assert.ok(precached.includes(asset), `SW install must precache ${asset}`);
     }
-    const forbiddenAssets = [
+    const forbiddenStaticAssets = [
       '/',
       '/plan',
       '/plan.html',
@@ -1803,8 +1820,11 @@ async function run() {
       `/js/i18n/common/en.js?v=${swVer}`,
       `/js/i18n/main/en.js?v=${swVer}`
     ];
-    for (const forbidden of forbiddenAssets) {
-      assert.ok(!precached.includes(forbidden), `STATIC_SHELL_ASSETS must not precache ${forbidden}`);
+    for (const forbidden of forbiddenStaticAssets) {
+      assert.ok(!staticAssets.includes(forbidden), `STATIC_SHELL_ASSETS must not precache ${forbidden}`);
+    }
+    for (const forbidden of forbiddenStaticAssets.filter(a => !expectedOptionalShell.includes(a))) {
+      assert.ok(!precached.includes(forbidden), `SW install must not precache ${forbidden}`);
     }
 
     async function swFetch(pathAndQuery, mode = 'cors') {

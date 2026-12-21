@@ -4,20 +4,14 @@ package main
 // windows, affected lines, season windows) and stop cancellations.
 
 import (
-	"errors"
-	"fmt"
+	"context"
 	"html"
-	"log"
-	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 )
 
 var gridLabel = map[string]string{
@@ -235,11 +229,26 @@ func (t *MataroTracker) avisosList() []any {
 // caller holds the world lock; it is released while the network or the RPC
 // is in flight.
 func (t *MataroTracker) fetchAvisos() []any {
+	return t.fetchAvisosCtx(t.w.context())
+}
+
+func (t *MataroTracker) fetchAvisosCtx(ctx context.Context) []any {
+	if ctx == nil {
+		ctx = t.w.context()
+	}
 	if t.hasAvisos && float64(nowMs())-t.avisosCacheTime < t.avisosCacheTtlMs {
 		return t.avisosCache
 	}
 	if inf := t.avisosInflight; inf != nil {
-		t.w.await(func() { <-inf.done })
+		t.w.await(func() {
+			select {
+			case <-inf.done:
+			case <-ctx.Done():
+			}
+		})
+		if ctx.Err() != nil {
+			return t.avisosList()
+		}
 		v, _ := inf.val.([]any)
 		return v
 	}
@@ -253,7 +262,7 @@ func (t *MataroTracker) fetchAvisos() []any {
 	}()
 	var result []any
 	if t.avisosRpcBackend == nil {
-		result = t.fetchAvisosDirect()
+		result = t.fetchAvisosDirectCtx(ctx)
 	} else {
 		previousGen := t.avisosGen
 		var res *Obj
@@ -268,13 +277,6 @@ func (t *MataroTracker) fetchAvisos() []any {
 	inf.val = result
 	return result
 }
-
-var (
-	avisosURL              = "https://mataro.avanzagrupo.com/ca/avisos"
-	avisosHTTPClient       *http.Client
-	avisosMaxDetailFetches = 15
-	avisosDetailCacheTTL   = 5 * time.Minute
-)
 
 const avisosDetailCacheMaxEntries = 64
 
@@ -732,205 +734,6 @@ func parseAvisosHTML(data string) []any {
 	return parseLegacyAvisosHTML(data)
 }
 
-// fetchAvisosDirect is _fetchAvisos: the portal, then the bundled fallback.
-func (t *MataroTracker) fetchAvisosDirect() []any {
-	now := float64(nowMs())
-	if t.hasAvisos && now-t.avisosCacheTime < t.avisosCacheTtlMs {
-		return t.avisosCache
-	}
-
-	var online []any
-	t.w.await(func() { online = fetchAvisosOnline() })
-	if len(online) > 0 {
-		t.setAvisosCache(online, now)
-		return online
-	}
-
-	p := filepath.Join(appRoot, "data", "cities", "mataro", "mataro_avisos.json")
-	if b, err := os.ReadFile(p); err == nil {
-		raw, err := parseJSON(b)
-		if err == nil {
-			ro, _ := raw.(*Obj)
-			if msgs, ok := ro.Get("message").([]any); ok {
-				fallback := make([]any, 0, len(msgs))
-				for _, m := range msgs {
-					a, _ := m.(*Obj)
-					title := or(a.Get("title_ca"), or(a.Get("title_es"), "Avís Mataró Bus"))
-					desc := or(a.Get("text_ca"), or(a.Get("text_es"), ""))
-					validity := parseAvisoValidity(title, desc, nowMs())
-					registerNoticeCalendars(title, desc, validity)
-					fallback = append(fallback, O(
-						"id", jsString(a.Get("id")),
-						"title", title,
-						"description", desc,
-						"agency", "Mataró Bus (Avanza)",
-						"linesAffected", mataroAgency.lineIDsAny(),
-						"affectedLines", "Totes les línies",
-						"severity", "info",
-						"url", avisosURL,
-						"expiresAt", validity.expiryISO(),
-						"active", !validity.IsExpired,
-					))
-				}
-				t.setAvisosCache(fallback, now)
-				return fallback
-			}
-		}
-	}
-	return t.avisosList()
-}
-
-func newAvisosRequest(rawURL string) (*http.Request, error) {
-	req, err := http.NewRequest("GET", rawURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-	req.Header.Set("Cookie", "GUEST_LANGUAGE_ID=ca_ES")
-	return req, nil
-}
-
-// fetchAvisoDetailPage fetches a single Liferay detail page, following at most
-// one same-host 301/302 redirect while rejecting cross-host redirects.
-func fetchAvisoDetailPage(client *http.Client, detailURL string) (string, string, bool, error) {
-	curURL, err := url.Parse(detailURL)
-	if err != nil {
-		return "", "", false, err
-	}
-	for attempt := 0; attempt < 2; attempt++ {
-		req, err := newAvisosRequest(curURL.String())
-		if err != nil {
-			return "", "", false, err
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return "", "", false, errors.New(describeChainFailure(err))
-		}
-		if (resp.StatusCode == http.StatusMovedPermanently || resp.StatusCode == http.StatusFound) && attempt == 0 {
-			loc := resp.Header.Get("Location")
-			_ = resp.Body.Close()
-			if loc == "" {
-				return "", "", false, fmt.Errorf("HTTP %d without Location", resp.StatusCode)
-			}
-			ref, err := url.Parse(loc)
-			if err != nil {
-				return "", "", false, err
-			}
-			nextURL := curURL.ResolveReference(ref)
-			scheme := strings.ToLower(nextURL.Scheme)
-			if (scheme != "http" && scheme != "https") ||
-				(strings.EqualFold(curURL.Scheme, "https") && scheme != "https") ||
-				!strings.EqualFold(nextURL.Hostname(), curURL.Hostname()) {
-				return "", "", false, errors.New("refused cross-host or invalid redirect")
-			}
-			curURL = nextURL
-			continue
-		}
-		if resp.StatusCode != http.StatusOK {
-			_ = resp.Body.Close()
-			return "", "", false, fmt.Errorf("HTTP %d", resp.StatusCode)
-		}
-		body, err := readBoundedBody(resp.Body, defaultMaxBodyBytes)
-		_ = resp.Body.Close()
-		if err != nil {
-			return "", "", false, err
-		}
-		title, plain, ok := parseLiferayDetailHTML(body)
-		return title, plain, ok, nil
-	}
-	return "", "", false, errors.New("too many redirects")
-}
-
-// fetchAvisosOnline downloads and parses the portal page; nil on any failure.
-func fetchAvisosOnline() []any {
-	const backoffKey = "avisos:mataro.avanzagrupo.com"
-	if upstreamGuard.inCooldown(backoffKey) {
-		return nil
-	}
-	client := avisosHTTPClient
-	if client == nil {
-		client = nodeRequestClient("mataro.avanzagrupo.com", srcDataDir(), 6000*time.Millisecond)
-	}
-	req, err := newAvisosRequest(avisosURL)
-	if err != nil {
-		return nil
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		// A timeout is req.destroy() in Node, which still emits "socket hang up".
-		log.Printf("[MataroTracker] Avisos fetch failed — %s", describeChainFailure(err))
-		return nil
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		upstreamGuard.recordResponse(backoffKey, resp, upstreamBackoffConfig{
-			Base: 30 * time.Second,
-			Min:  15 * time.Second,
-			Max:  10 * time.Minute,
-		})
-		log.Printf("[MataroTracker] Avisos fetch HTTP %d", resp.StatusCode)
-		return nil
-	}
-	upstreamGuard.recordSuccess(backoffKey)
-	data, err := readBoundedBody(resp.Body, defaultMaxBodyBytes)
-	if err != nil {
-		msg := err.Error()
-		var ne interface{ Timeout() bool }
-		if errors.As(err, &ne) && ne.Timeout() {
-			msg = "aborted" // the response stream after req.destroy()
-		}
-		log.Printf("[MataroTracker] Avisos fetch failed — %s", msg)
-		return nil
-	}
-
-	if cards := parseLiferayAvisosList(data, avisosURL); len(cards) > 0 {
-		now := nowMs()
-		fetches := 0
-		avisos := make([]any, 0, len(cards))
-		for idx, c := range cards {
-			title := c.title
-			plain := c.summary
-			noticeURL := c.url
-			if noticeURL == "" {
-				noticeURL = avisosURL
-			}
-			if c.url != "" {
-				if cached, ok := getCachedAvisoDetail(c.url, now); ok {
-					if cached.title != "" {
-						title = cached.title
-					}
-					if cached.plain != "" {
-						plain = cached.plain
-					}
-				} else if fetches < avisosMaxDetailFetches {
-					fetches++
-					dTitle, dPlain, ok, dErr := fetchAvisoDetailPage(client, c.url)
-					if dErr != nil {
-						log.Printf("[MataroTracker] Avisos detail fetch failed (url=%s) — %s", c.url, dErr.Error())
-					} else if ok {
-						setCachedAvisoDetail(c.url, dTitle, dPlain, now)
-						if dTitle != "" {
-							title = dTitle
-						}
-						if dPlain != "" {
-							plain = dPlain
-						}
-					}
-				}
-			}
-			avisos = append(avisos, buildAvisoNotice(idx, title, plain, noticeURL))
-		}
-		return avisos
-	}
-
-	parsed := parseLegacyAvisosHTML(data)
-	if len(parsed) == 0 && len(strings.TrimSpace(data)) > 0 {
-		log.Printf("[MataroTracker] Avisos parse-zero warning: HTTP 200 (%d bytes) yielded 0 notices (url=%s)", len(data), avisosURL)
-	}
-	return parsed
-}
-
 // registerSeasonNotice feeds a seasonal-timetable notice to the season calendar.
 func registerSeasonNotice(title, description any, v *AvisoValidity) bool {
 	text := jsLower(stripMarks(jsString(title) + " " + jsString(description)))
@@ -1273,7 +1076,11 @@ func parseAvisoValidity(title, description any, refMs int64) *AvisoValidity {
 // getDisruptions returns the active notices, or a line's active warnings.
 // It marks expired cached notices inactive, as the source does.
 func (t *MataroTracker) getDisruptions(lineID any) []any {
-	all := t.fetchAvisos()
+	return t.getDisruptionsCtx(t.w.context(), lineID)
+}
+
+func (t *MataroTracker) getDisruptionsCtx(ctx context.Context, lineID any) []any {
+	all := t.fetchAvisosCtx(ctx)
 	now := nowMs()
 	active := []any{}
 	for _, x := range all {

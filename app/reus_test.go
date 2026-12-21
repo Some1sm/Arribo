@@ -125,6 +125,20 @@ func TestMatchGtfsRouteFilterAndAtmUrbanFormat(t *testing.T) {
 		{"FOG_1", "FOG_1"},
 		{"BIS_1", "BIS_ny71"},
 		{"MOR_1", "MOR_1"},
+		{"BLB_1", "BLB_1"},
+		{"BLB_1", "BLB_2"},
+		{"ALS_720", "ALS_9403"},
+		{"ALS_720", "ALS_9404"},
+		{"ALS_720", "ALS_9405"},
+		{"ALS_720", "ALS_2241"},
+		{"ALS_720", "ALS_2251"},
+		{"ALS_720", "ALS_2267"},
+		{"ALS_720", "ALS_2209"},
+		{"ALS_720", "ALS_2219"},
+		{"ALS_720", "ALS_2241.1"},
+		{"LIO_31", "LIO_395"},
+		{"LIO_66", "LIO_566"},
+		{"LIO_66", "LIO_569"},
 	}
 	for _, tc := range matchCases {
 		if !matchGtfsRouteFilter(atmUrbanFilter, tc.agencyID, tc.routeID) {
@@ -148,6 +162,24 @@ func TestMatchGtfsRouteFilterAndAtmUrbanFormat(t *testing.T) {
 	}
 	if matchGtfsRouteFilter(atmUrbanFilter, "AVZ_99", "AVZ_L1", "Rubíbus") {
 		t.Error("expected Rubíbus not to match atmUrbanFilter")
+	}
+
+	rejectCases := []struct {
+		agencyID string
+		routeID  string
+	}{
+		{"ALS_720", "ALS_2244"},
+		{"ALS_720", "ALS_2225"},
+		{"ALS_720", "ALS_2235"},
+		{"ALS_720", "ALS_1234"},
+		{"BLB_1", "BLB_3"},
+		{"LIO_31", "LIO_999"},
+		{"LIO_66", "LIO_5660"},
+	}
+	for _, tc := range rejectCases {
+		if matchGtfsRouteFilter(atmUrbanFilter, tc.agencyID, tc.routeID) {
+			t.Errorf("expected (%q, %q) NOT to match atmUrbanFilter", tc.agencyID, tc.routeID)
+		}
 	}
 
 	formatCases := []struct {
@@ -179,12 +211,39 @@ func TestMatchGtfsRouteFilterAndAtmUrbanFormat(t *testing.T) {
 		{"FOG_1", "FOG_1", "R1", "Ruta 1", "FOG-R1", "Fogars de la Selva · Ruta 1"},
 		{"BIS_1", "BIS_ny71", "L1", "Línia 1", "BIS-L1", "la Bisbal del Penedès · Línia 1"},
 		{"MOR_1", "MOR_1", "M1", "La Figuera - Móra d'Ebre (Hospital) - La Figuera", "MOR-M1", "La Figuera - Móra d'Ebre (Hospital) - La Figuera"},
+		{"ALS_720", "ALS_3229", "L1-L4", "Urb. Balaguer Ruta Principal Linea 1 Y 4", "BAL-L1-L4", "Urb. Balaguer Ruta Principal Linea 1 Y 4"},
+		{"ALS_720", "ALS_3703", "L2-L3", "Urb. Balaguer Escolar Linea 2 Y 3", "BAL-L2-L3", "Urb. Balaguer Escolar Linea 2 Y 3"},
+		{"BLB_1", "BLB_1", "Bos-Bau", "Bossòst - Les - Bausen", "ARAN-Bos-Bau", "Val d'Aran · Bossòst - Les - Bausen"},
+		{"BLB_1", "BLB_2", "Bau-Bos", "Basuen - Les - Bossòst", "ARAN-Bau-Bos", "Val d'Aran · Basuen - Les - Bossòst"},
+		{"ALS_720", "ALS_9403", "Arro", "Arro-Arros-Vila-Vielha", "ARAN-Arro", "Val d'Aran · Arro-Arros-Vila-Vielha"},
+		{"ALS_720", "ALS_9404", "Canejan", "Canejan-Les-Bossost", "ARAN-Canejan", "Val d'Aran · Canejan-Les-Bossost"},
+		{"ALS_720", "ALS_9405", "Arros", "Arros-Vila-Vielha", "ARAN-Arros", "Val d'Aran · Arros-Vila-Vielha"},
+		{"ALS_720", "ALS_2241", "Bcn-Andor", "Barcelona-Andorra Internaciona", "AND-Bcn-Andor", "Barcelona-Andorra Internaciona"},
+		{"ALS_720", "ALS_2251", "And-Bcn I", "Andorra-Barcelona Intern.", "AND-And-Bcn I", "Andorra-Barcelona Intern."},
+		{"ALS_720", "ALS_2267", "Bcn-Ball-A", "Barcelona-Balltarga-Andorra", "AND-Bcn-Ball-A", "Barcelona-Balltarga-Andorra"},
+		{"ALS_720", "ALS_2209", "Llei-Andor", "Lleida-Andorra Int", "AND-Llei-Andor", "Lleida-Andorra Int"},
+		{"ALS_720", "ALS_2219", "And-Lleida", "Andorra-Lleida Int.", "AND-And-Lleida", "Andorra-Lleida Int."},
+		{"LIO_31", "LIO_395", "395", "LES (VAL D'ARAN) - BARBAZAN - SAINT-GAUDENS", "LIO-395", "liO Occitanie · LES (VAL D'ARAN) - BARBAZAN - SAINT-GAUDENS"},
+		{"LIO_66", "LIO_566", "566", "BOURG MADAME - MONT LOUIS", "LIO-566", "liO Occitanie · BOURG MADAME - MONT LOUIS"},
+		{"LIO_66", "LIO_569", "569", "FORMIGUERES - ERR", "LIO-569", "liO Occitanie · FORMIGUERES - ERR"},
 	}
 	for _, tc := range formatCases {
 		code, name := formatAtmUrbanRoute(tc.agencyID, tc.routeID, tc.shortName, tc.longName)
 		if code != tc.wantCode || name != tc.wantName {
 			t.Errorf("formatAtmUrbanRoute(%q, %q, %q, %q) = (%q, %q), want (%q, %q)",
 				tc.agencyID, tc.routeID, tc.shortName, tc.longName, code, name, tc.wantCode, tc.wantName)
+		}
+	}
+
+	if got := atmUrbanUnprefixedCode("FIG-L1"); got != "L1" {
+		t.Errorf("atmUrbanUnprefixedCode(FIG-L1) = %q, want L1", got)
+	}
+	if got := atmUrbanUnprefixedCode("BAL-L1-L4"); got != "L1-L4" {
+		t.Errorf("atmUrbanUnprefixedCode(BAL-L1-L4) = %q, want L1-L4", got)
+	}
+	for _, crossBorder := range []string{"LIO-566", "LIO-395", "AND-Bcn-Andor", "AND-Llei-Andor"} {
+		if got := atmUrbanUnprefixedCode(crossBorder); got != "" {
+			t.Errorf("atmUrbanUnprefixedCode(%q) = %q, want empty", crossBorder, got)
 		}
 	}
 }
@@ -1368,5 +1427,77 @@ func TestReusLongRouteL50PredictionsAndDelaySampling(t *testing.T) {
 	delaySamples := snapshotLiveDelaySamples(reusAgencyID)
 	if len(delaySamples) != 1 || delaySamples[0].Line != "L50" || delaySamples[0].DelayMins != 3 {
 		t.Fatalf("expected 1 L50 /dades delay sample (+3 min vs 10:35), got %+v", delaySamples)
+	}
+}
+
+func TestReusBusLineBusRecordsSkipsSharedStopLiveDelay(t *testing.T) {
+	resetReusStateForTest(t)
+	resetLiveDelaysForAgency(t, reusAgencyID)
+	t.Setenv("ARRIBO_REUS", "1")
+
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, madrid)
+	at := func(hh, mm, ss int) time.Time {
+		return time.Date(2026, 12, 16, hh, mm, ss, 0, madrid)
+	}
+
+	registerSyntheticBusTimetable(t, reusAgencyID, []syntheticGTFSTrip{
+		{RouteCode: "L10", DirectionID: 0, Headsign: "Barri Gaudí", StopID: "1", DepartHHMM: "10:10:00"},
+		{RouteCode: "L10", DirectionID: 0, Headsign: "Barri Gaudí", StopID: "2", DepartHHMM: "10:12:00"},
+		{RouteCode: "L10", DirectionID: 1, Headsign: "Montserrat", StopID: "2", DepartHHMM: "10:18:00"},
+		{RouteCode: "L10", DirectionID: 1, Headsign: "Montserrat", StopID: "3", DepartHHMM: "10:15:00"},
+	})
+
+	// Seed stop cache so reusBusLineBusRecords runs completely offline.
+	reusStopCache.mu.Lock()
+	reusStopCache.entries["L10|1"] = reusCacheEntry{at: now, mins: 13, live: true} // +3m vs 10:10 (dir 0 only)
+	reusStopCache.entries["L10|2"] = reusCacheEntry{at: now, mins: 14, live: true} // shared stop (dir 0 & dir 1) -> must be skipped
+	reusStopCache.entries["L10|3"] = reusCacheEntry{at: now, mins: 17, live: true} // +2m vs 10:15 (dir 1 only)
+	reusStopCache.entries["L10|4"] = reusCacheEntry{at: now, mins: 0, live: false}
+	reusStopCache.entries["L10|5"] = reusCacheEntry{at: now, mins: 0, live: false}
+	reusStopCache.mu.Unlock()
+
+	route := rtRoute{Code: "L10", Name: "Montserrat - Barri Gaudí", Color: "#c8102e"}
+	prof := &rtLineProfile{
+		Code: "L10",
+		Directions: []rtLineDirection{
+			{
+				DirectionID: 0,
+				Headsign:    "Barri Gaudí",
+				Stops: []rtLineStop{
+					{ID: "4", Name: "Origen 0", Lat: 41.140, Lon: 1.095},
+					{ID: "1", Name: "Montserrat", Lat: 41.145, Lon: 1.100},
+					{ID: "2", Name: "Oques", Lat: 41.155, Lon: 1.105},
+				},
+			},
+			{
+				DirectionID: 1,
+				Headsign:    "Montserrat",
+				Stops: []rtLineStop{
+					{ID: "5", Name: "Origen 1", Lat: 41.170, Lon: 1.115},
+					{ID: "2", Name: "Oques", Lat: 41.155, Lon: 1.105},
+					{ID: "3", Name: "Barri Gaudí", Lat: 41.165, Lon: 1.110},
+				},
+			},
+		},
+	}
+	op := &rtCatalogOp{
+		AgencyID: reusAgencyID,
+		Lines:    []rtRoute{route},
+		Profiles: map[string]*rtLineProfile{"L10": prof},
+	}
+
+	_ = reusBusLineBusRecords(context.Background(), op, "L10", "both", now)
+
+	samples := snapshotLiveDelaySamples(reusAgencyID)
+	if len(samples) != 2 {
+		t.Fatalf("expected 2 live delay samples (single-dir stops only, skipping shared stop 2), got %d (%+v)", len(samples), samples)
+	}
+	wantDir0 := fmt.Sprintf("L10\x000\x00%d\x001", at(10, 10, 0).Unix())
+	wantDir1 := fmt.Sprintf("L10\x001\x00%d\x003", at(10, 15, 0).Unix())
+	if samples[0].TripKey != wantDir0 || samples[0].DelayMins != 3 {
+		t.Errorf("sample[0] = %+v, want tripKey=%q delay=3", samples[0], wantDir0)
+	}
+	if samples[1].TripKey != wantDir1 || samples[1].DelayMins != 2 {
+		t.Errorf("sample[1] = %+v, want tripKey=%q delay=2", samples[1], wantDir1)
 	}
 }

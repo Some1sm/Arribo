@@ -24,6 +24,7 @@ import (
 
 const (
 	gtfsStaleAfter         = 20 * time.Hour // re-import a timetable older than this
+	gtfsStaleTempMaxAge    = 30 * time.Minute
 	gtfsMaxZipBytes        = 128 << 20
 	gtfsDownloadTime       = 5 * time.Minute
 	gtfsResponseHeaderTime = 60 * time.Second
@@ -70,7 +71,46 @@ func gtfsStale(path string, maxAge time.Duration) bool {
 	return err != nil || time.Since(fi.ModTime()) > maxAge
 }
 
-// downloadFileHeaders streams url into path (via path.tmp and a rename), at most
+// isGTFSTempFile reports whether name matches a temporary file produced by
+// GTFS downloads or SQLite imports (both unique CreateTemp patterns and legacy
+// fixed suffixes). Valid timetable files (<agency>.db) never match.
+func isGTFSTempFile(name string) bool {
+	return strings.HasSuffix(name, ".tmp") ||
+		strings.Contains(name, ".tmp-") ||
+		strings.HasSuffix(name, ".db.zip") ||
+		strings.Contains(name, ".db.zip-") ||
+		strings.HasSuffix(name, ".db.shared.zip") ||
+		strings.Contains(name, ".db.shared.zip-")
+}
+
+// cleanupStaleGTFSTempFiles removes temporary files in dir older than maxAge.
+// Fresh temporary files (within maxAge) and valid .db files are preserved so a
+// replacement worker never deletes an unwinding worker's active temp file.
+func cleanupStaleGTFSTempFiles(dir string, maxAge time.Duration, now time.Time) int {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, entry := range entries {
+		if entry.IsDir() || !isGTFSTempFile(entry.Name()) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		if now.Sub(info.ModTime()) <= maxAge {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, entry.Name())); err == nil {
+			removed++
+		}
+	}
+	return removed
+}
+
+// downloadFileHeaders streams url into path (via a unique temp file and a rename), at most
 // gtfsMaxZipBytes. Errors never include the URL or headers.
 type gtfsDownloadResult struct {
 	NotModified  bool
@@ -151,11 +191,11 @@ func downloadFileConditional(ctx context.Context, url, path string, headers map[
 		ETag:         strings.TrimSpace(res.Header.Get("ETag")),
 		LastModified: strings.TrimSpace(res.Header.Get("Last-Modified")),
 	}
-	tmp := path + ".tmp"
-	f, err := os.Create(tmp)
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return gtfsDownloadResult{}, err
 	}
+	tmp := f.Name()
 	n, err := io.Copy(f, io.LimitReader(res.Body, gtfsMaxZipBytes+1))
 	if cerr := f.Close(); err == nil {
 		err = cerr
@@ -163,11 +203,15 @@ func downloadFileConditional(ctx context.Context, url, path string, headers map[
 	if err == nil && n > gtfsMaxZipBytes {
 		err = errors.New("zip too large")
 	}
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err != nil {
 		_ = os.Remove(tmp)
 		return gtfsDownloadResult{}, err
 	}
 	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
 		return gtfsDownloadResult{}, err
 	}
 	return out, nil
@@ -247,7 +291,15 @@ func refreshTimetableConditional(ctx context.Context, src rtSource, sharedZip st
 	zipPath := sharedZip
 	importValidators := validators
 	if zipPath == "" {
-		zipPath = db + ".zip"
+		zf, err := os.CreateTemp(gtfsDir(), filepath.Base(db)+".zip-*")
+		if err != nil {
+			return false, fmt.Errorf("create temp zip: %w", err)
+		}
+		zipPath = zf.Name()
+		if err := zf.Close(); err != nil {
+			_ = os.Remove(zipPath)
+			return false, fmt.Errorf("close temp zip: %w", err)
+		}
 		defer os.Remove(zipPath)
 		var reqValidators gtfsHTTPValidators
 		if conditional {
@@ -273,6 +325,9 @@ func refreshTimetableConditional(ctx context.Context, src rtSource, sharedZip st
 // until ctx ends. Sources sharing the same staticURL (e.g. NAP 2059 for
 // tus_sabadell, rubibus, and atm_urban) download the zip once per pass.
 func runTimetableRefresher(ctx context.Context, srcs []rtSource) {
+	if removed := cleanupStaleGTFSTempFiles(gtfsDir(), gtfsStaleTempMaxAge, gtfsRefreshNow()); removed > 0 {
+		log.Printf("[GTFS] cleaned up %d stale temporary file(s)", removed)
+	}
 	type dueSource struct {
 		src         rtSource
 		conditional bool
@@ -342,17 +397,29 @@ func runTimetableRefresher(ctx context.Context, srcs []rtSource) {
 						log.Printf("[GTFS] %s: timetable refresh failed: %v", src.AgencyID, err)
 						continue
 					}
-					zp := gtfsTimetablePath(src.AgencyID) + ".shared.zip"
+					zf, err := os.CreateTemp(gtfsDir(), filepath.Base(gtfsTimetablePath(src.AgencyID))+".shared.zip-*")
+					if err != nil {
+						log.Printf("[GTFS] %s: timetable refresh failed: create temp zip: %v", src.AgencyID, err)
+						continue
+					}
+					zp := zf.Name()
+					if err := zf.Close(); err != nil {
+						_ = os.Remove(zp)
+						log.Printf("[GTFS] %s: timetable refresh failed: close temp zip: %v", src.AgencyID, err)
+						continue
+					}
 					var reqValidators gtfsHTTPValidators
 					if !urlUnconditional[src.staticURL] {
 						reqValidators = urlValidators[src.staticURL]
 					}
 					dlRes, err := downloadFileConditional(ctx, src.staticURL, zp, src.staticHeaders, reqValidators)
 					if err != nil {
+						_ = os.Remove(zp)
 						log.Printf("[GTFS] %s: timetable refresh failed: download: %v", src.AgencyID, err)
 						continue
 					}
 					if dlRes.NotModified {
+						_ = os.Remove(zp)
 						sharedZips[src.staticURL] = &sharedDownload{notModified: true}
 						continue
 					}

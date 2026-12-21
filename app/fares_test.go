@@ -490,9 +490,9 @@ func TestFareLegsOfAndMultiLegItinerary(t *testing.T) {
 	}
 
 	// Multi-leg rail within transfer window:
-	// Leg 1: 1001 (1) -> 1002 (2A) = 2 zones (single 4.15, boundary 1-zone T-casual 1.30)
-	// Leg 2: 1002 (2A) -> 1003 (3A) = 2 zones (single 4.15, T-casual 2.55)
-	// Total origin->dest: 1001 (1) -> 1003 (3A) = 3 zones (window 6300s = 105m, T-casual 3.47).
+	// Leg 1: 1001 (1) -> 1002 (2A) = 2 zones (boundary 1-zone T-casual 1.30)
+	// Leg 2: 1002 (2A) -> 1003 (3A) = 2 zones (T-casual 2.55)
+	// Total origin->dest: 1001 (1) -> 1003 (3A) = 3 zones (window 6300s = 105m, T-casual 3.47, single 5.40 / 1 ticket).
 	inWin := fareOf(t,
 		fareLegFull("rail", "rodalies", "R1", "1001", "Estació Alfa", "1002", "Estació Beta", "2026-11-24T10:00:00.000Z", "2026-11-24T10:20:00.000Z"),
 		fareLegFull("rail", "rodalies", "R2", "1002", "Estació Beta", "1003", "Estació Gamma", "2026-11-24T10:30:00.000Z", "2026-11-24T10:50:00.000Z"),
@@ -500,8 +500,8 @@ func TestFareLegsOfAndMultiLegItinerary(t *testing.T) {
 	if inWin == nil {
 		t.Fatal("expected fare for 2-leg rail journey within window")
 	}
-	if s := inWin.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 8.3 || s.Num("tickets") != 2 || s.Str("note") != "un bitllet per tram" {
-		t.Errorf("multi-leg single = %v, want 8.30 / 2 tickets", s)
+	if s := inWin.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 5.4 || s.Num("tickets") != 1 || s.Has("note") {
+		t.Errorf("multi-leg single = %v, want 5.40 / 1 ticket / no note", s)
 	}
 	if ten := inWin.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 3.47 || ten.Num("tickets") != 1 {
 		t.Errorf("in-window T-casual = %v, want 3.47 / 1 ticket", ten)
@@ -511,7 +511,8 @@ func TestFareLegsOfAndMultiLegItinerary(t *testing.T) {
 	}
 
 	// Multi-leg rail outside transfer window (span 120 min > 105 min):
-	// Needs revalidation; T-casual sums per-leg (leg 1 boundary -> 1.30, leg 2 2-zone -> 2.55 => 3.85).
+	// Needs revalidation; both windows are priced on one consistent 2-zone T-casual card
+	// (leg 1 boundary window = 1 zone, leg 2 window = 2 zones => 2-zone card: 2 * 2.55 = 5.10).
 	outWin := fareOf(t,
 		fareLegFull("rail", "rodalies", "R1", "1001", "Estació Alfa", "1002", "Estació Beta", "2026-11-24T10:00:00.000Z", "2026-11-24T10:20:00.000Z"),
 		fareLegFull("rail", "rodalies", "R2", "1002", "Estació Beta", "1003", "Estació Gamma", "2026-11-24T12:00:00.000Z", "2026-11-24T12:20:00.000Z"),
@@ -522,8 +523,8 @@ func TestFareLegsOfAndMultiLegItinerary(t *testing.T) {
 	if outWin.Get("needsRevalidation") != true {
 		t.Error("expected needsRevalidation=true outside transfer window")
 	}
-	if ten := outWin.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 3.85 || ten.Num("tickets") != 2 {
-		t.Errorf("out-of-window T-casual = %v, want 3.85 / 2 tickets", ten)
+	if ten := outWin.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 5.1 || ten.Num("tickets") != 2 {
+		t.Errorf("out-of-window T-casual = %v, want 5.10 / 2 tickets", ten)
 	}
 
 	// Multi-leg rail with unknown intermediate stop:
@@ -1025,7 +1026,7 @@ func TestFareMultiLegMaxZoneSpanAndBoundaryDetour(t *testing.T) {
 	// 1. Cross-corridor Zone 1 transfer:
 	// Mataró (79500, 3E) -> Barcelona-El Clot (79009, 1) -> Granollers Centre (79100, 3D).
 	// Outer endpoints 3E->3D are 2 zones, but transferring via Zone 1 requires 3 zones
-	// (3.47 EUR T-casual, 105-minute transfer window, 5.40 + 5.40 = 10.80 EUR single).
+	// (3.47 EUR T-casual, 105-minute transfer window, 5.40 EUR single / 1 ticket).
 	cross := fareOf(t,
 		fareLegFull("rail", "renfe_rodalies", "R1", "79500", "Mataró", "79009", "Barcelona-El Clot",
 			"2026-11-24T10:00:00.000Z", "2026-11-24T10:35:00.000Z"),
@@ -1044,8 +1045,8 @@ func TestFareMultiLegMaxZoneSpanAndBoundaryDetour(t *testing.T) {
 	if cross.Num("transferWindowMinutes") != 105 {
 		t.Errorf("cross-corridor transferWindowMinutes = %v, want 105", cross.Num("transferWindowMinutes"))
 	}
-	if s := cross.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 10.8 || s.Num("tickets") != 2 {
-		t.Errorf("cross-corridor single = %v, want 10.80 / 2 tickets", s)
+	if s := cross.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 5.4 || s.Num("tickets") != 1 || s.Has("note") {
+		t.Errorf("cross-corridor single = %v, want 5.40 / 1 ticket / no note", s)
 	}
 	if cross.ObjAt("zones").Has("boundaryOneZoneMultiTrip") {
 		t.Errorf("cross-corridor must not set boundaryOneZoneMultiTrip, got %v", cross.ObjAt("zones"))
@@ -1053,7 +1054,7 @@ func TestFareMultiLegMaxZoneSpanAndBoundaryDetour(t *testing.T) {
 
 	// 2. Multi-leg detour between boundary-pair stations:
 	// Mataró (79500, 3E) -> Barcelona-Sants (71801, 1) -> Cabrera de Mar (79412, 2E).
-	// Must return 3 zones (3.47 EUR T-casual, 105 min window, 5.40 + 4.15 = 9.55 EUR single)
+	// Must return 3 zones (3.47 EUR T-casual, 105 min window, 5.40 EUR single / 1 ticket)
 	// and must NOT apply the 1-zone boundary override.
 	detour := fareOf(t,
 		fareLegFull("rail", "renfe_rodalies", "R1", "79500", "Mataró", "71801", "Barcelona-Sants",
@@ -1073,8 +1074,8 @@ func TestFareMultiLegMaxZoneSpanAndBoundaryDetour(t *testing.T) {
 	if detour.Num("transferWindowMinutes") != 105 {
 		t.Errorf("boundary detour transferWindowMinutes = %v, want 105", detour.Num("transferWindowMinutes"))
 	}
-	if s := detour.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 9.55 || s.Num("tickets") != 2 {
-		t.Errorf("boundary detour single = %v, want 9.55 / 2 tickets", s)
+	if s := detour.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 5.4 || s.Num("tickets") != 1 || s.Has("note") {
+		t.Errorf("boundary detour single = %v, want 5.40 / 1 ticket / no note", s)
 	}
 
 	// 3. Unknown intermediate transfer stop with real table -> nil.
@@ -1113,4 +1114,375 @@ func TestFareSymmetric7GAnd4H(t *testing.T) {
 			t.Errorf("%s -> %s perTripWithTen = %v, want 5.76", tc.fromName, tc.toName, ten)
 		}
 	}
+}
+
+func TestFareClosedNetworkSingleTicketGrouping(t *testing.T) {
+	testFareTable(t)
+
+	// 1. 2-leg TMB Metro transfer at shared station (different line stop IDs, same name) -> 1 ticket, 2.90 EUR, empty note.
+	metro2 := fareOf(t,
+		fareLegFull("metro", "tmb", "L1", "1.126", "Clot", "1.121", "Catalunya",
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:10:00.000Z"),
+		fareLegFull("metro", "tmb_metro", "L3", "1.319", "Catalunya", "1.322", "Diagonal",
+			"2026-11-24T10:14:00.000Z", "2026-11-24T10:20:00.000Z"),
+	)
+	if metro2 == nil {
+		t.Fatal("expected fare for 2-leg TMB Metro transfer")
+	}
+	if s := metro2.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 2.9 || s.Num("tickets") != 1 || s.Has("note") {
+		t.Errorf("2-leg TMB Metro single = %v, want 2.90 / 1 ticket / no note", s)
+	}
+
+	// 2. 3-leg TMB Metro transfer at shared stations -> 1 ticket, 2.90 EUR, empty note.
+	metro3 := fareOf(t,
+		fareLegFull("metro", "tmb", "L1", "1.126", "Clot", "1.121", "Catalunya",
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:10:00.000Z"),
+		fareLegFull("metro", "tmb", "L3", "1.319", "Catalunya", "1.322", "Diagonal",
+			"2026-11-24T10:14:00.000Z", "2026-11-24T10:20:00.000Z"),
+		fareLegFull("metro", "tmb", "L5", "1.522", "Diagonal", "1.518", "Sants Estació",
+			"2026-11-24T10:24:00.000Z", "2026-11-24T10:32:00.000Z"),
+	)
+	if metro3 == nil {
+		t.Fatal("expected fare for 3-leg TMB Metro transfer")
+	}
+	if s := metro3.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 2.9 || s.Num("tickets") != 1 || s.Has("note") {
+		t.Errorf("3-leg TMB Metro single = %v, want 2.90 / 1 ticket / no note", s)
+	}
+
+	// 3. 2-leg FGC transfer (S1 -> L7) at shared station with platform-digit IDs (PC1 -> PC2) -> 1 ticket, empty note.
+	fgc2 := fareOf(t,
+		fareLegFull("rail", "fgc", "S1", "BT1", "Bellaterra", "PC1", "Pl. Catalunya",
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:30:00.000Z"),
+		fareLegFull("rail", "fgc", "L7", "PC2", "Plaça Catalunya", "TB1", "Av. Tibidabo",
+			"2026-11-24T10:35:00.000Z", "2026-11-24T10:45:00.000Z"),
+	)
+	if fgc2 == nil {
+		t.Fatal("expected fare for 2-leg FGC transfer")
+	}
+	if s := fgc2.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 2.9 || s.Num("tickets") != 1 || s.Has("note") {
+		t.Errorf("2-leg FGC single = %v, want 2.90 / 1 ticket / no note", s)
+	}
+
+	// 4. 3-leg mixed itinerary: 2 same-station Rodalies legs + 1 TMB Metro leg -> 2 single tickets (5.40 + 2.90 = 8.30 EUR).
+	mixed3 := fareOf(t,
+		fareLegFull("rail", "renfe_rodalies", "R1", "79500", "Mataró", "79009", "Barcelona-El Clot",
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:35:00.000Z"),
+		fareLegFull("rail", "renfe_rodalies", "R2N", "79009", "Barcelona-El Clot", "71801", "Barcelona-Sants",
+			"2026-11-24T10:42:00.000Z", "2026-11-24T10:52:00.000Z"),
+		fareLegFull("metro", "tmb", "L3", "1.312", "Sants Estació", "1.322", "Diagonal",
+			"2026-11-24T10:58:00.000Z", "2026-11-24T11:08:00.000Z"),
+	)
+	if mixed3 == nil {
+		t.Fatal("expected fare for 2 Rodalies + 1 TMB Metro itinerary")
+	}
+	if s := mixed3.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 8.3 || s.Num("tickets") != 2 || !s.Has("note") || s.Str("note") == "" {
+		t.Errorf("2 Rodalies + 1 Metro single = %v, want 8.30 / 2 tickets / non-empty note", s)
+	}
+	if ten := mixed3.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 3.47 || ten.Num("tickets") != 1 {
+		t.Errorf("2 Rodalies + 1 Metro T-casual = %v, want 3.47 / 1 ticket", ten)
+	}
+
+	// 5. Open-gate modes must NEVER merge single tickets:
+	// 5a. TMB Bus -> TMB Bus at the same stop.
+	bus2 := fareOf(t,
+		fareLegFull("bus", "tmb", "H10", "2.108", "Pl. Sants", "2.412", "Glòries",
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:20:00.000Z"),
+		fareLegFull("bus", "tmb_bus", "7", "2.412", "Glòries", "2.501", "Fòrum",
+			"2026-11-24T10:25:00.000Z", "2026-11-24T10:40:00.000Z"),
+	)
+	if bus2 == nil {
+		t.Fatal("expected fare for 2-leg TMB Bus transfer")
+	}
+	if s := bus2.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 5.8 || s.Num("tickets") != 2 || !s.Has("note") || s.Str("note") == "" {
+		t.Errorf("2-leg TMB Bus single = %v, want 5.80 / 2 tickets / non-empty note", s)
+	}
+
+	// 5b. TMB Metro -> TMB Bus at the same station name (same normalized agency "tmb", different mode).
+	metroBus := fareOf(t,
+		fareLegFull("metro", "tmb", "L1", "1.126", "Clot", "1.125", "Glòries",
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:04:00.000Z"),
+		fareLegFull("bus", "tmb", "7", "2.412", "Glòries", "2.501", "Fòrum",
+			"2026-11-24T10:10:00.000Z", "2026-11-24T10:25:00.000Z"),
+	)
+	if metroBus == nil {
+		t.Fatal("expected fare for TMB Metro + TMB Bus transfer")
+	}
+	if s := metroBus.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 5.8 || s.Num("tickets") != 2 || !s.Has("note") || s.Str("note") == "" {
+		t.Errorf("TMB Metro + TMB Bus single = %v, want 5.80 / 2 tickets / non-empty note", s)
+	}
+
+	// 5c. TRAM -> TRAM at the same stop.
+	tram2 := fareOf(t,
+		fareLegFull("tram", "tram_tbx", "T1", "101", "Francesc Macià", "105", "Maria Cristina",
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:10:00.000Z"),
+		fareLegFull("tram", "tram_tbx", "T2", "105", "Maria Cristina", "110", "Zona Universitària",
+			"2026-11-24T10:15:00.000Z", "2026-11-24T10:22:00.000Z"),
+	)
+	if tram2 == nil {
+		t.Fatal("expected fare for 2-leg TRAM transfer")
+	}
+	if s := tram2.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 5.8 || s.Num("tickets") != 2 || !s.Has("note") || s.Str("note") == "" {
+		t.Errorf("2-leg TRAM single = %v, want 5.80 / 2 tickets / non-empty note", s)
+	}
+
+	// 6. Street-walk transfers between different stations of the same closed-gate operator must NOT merge:
+	// 6a. TMB Metro different stations (Catalunya -> Urquinaona).
+	metroWalk := fareOf(t,
+		fareLegFull("metro", "tmb", "L1", "1.126", "Clot", "1.121", "Catalunya",
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:10:00.000Z"),
+		fareLegFull("metro", "tmb", "L4", "1.425", "Urquinaona", "1.421", "Barceloneta",
+			"2026-11-24T10:18:00.000Z", "2026-11-24T10:26:00.000Z"),
+	)
+	if metroWalk == nil {
+		t.Fatal("expected fare for street-walk TMB Metro transfer")
+	}
+	if s := metroWalk.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 5.8 || s.Num("tickets") != 2 || !s.Has("note") || s.Str("note") == "" {
+		t.Errorf("street-walk TMB Metro single = %v, want 5.80 / 2 tickets / non-empty note", s)
+	}
+
+	// 6b. Rodalies different stations (Barcelona-El Clot -> Barcelona-Sants).
+	rodWalk := fareOf(t,
+		fareLegFull("rail", "renfe_rodalies", "R1", "79500", "Mataró", "79009", "Barcelona-El Clot",
+			"2026-11-24T10:00:00.000Z", "2026-11-24T10:35:00.000Z"),
+		fareLegFull("rail", "renfe_rodalies", "R2N", "71801", "Barcelona-Sants", "79100", "Granollers Centre",
+			"2026-11-24T10:50:00.000Z", "2026-11-24T11:20:00.000Z"),
+	)
+	if rodWalk == nil {
+		t.Fatal("expected fare for street-walk Rodalies transfer")
+	}
+	if s := rodWalk.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 10.8 || s.Num("tickets") != 2 || !s.Has("note") || s.Str("note") == "" {
+		t.Errorf("street-walk Rodalies single = %v, want 10.80 / 2 tickets / non-empty note", s)
+	}
+}
+
+func TestFareTransferValidationWindows(t *testing.T) {
+	t.Run("maxTransfers decoded from fares.json and defaults to 3 when omitted", func(t *testing.T) {
+		testFareTable(t)
+		if fares.ATM.Transfer.MaxTransfers != 3 {
+			t.Errorf("real fares.json maxTransfers = %d, want 3", fares.ATM.Transfer.MaxTransfers)
+		}
+		synth := useSyntheticFareTable(t, syntheticFareTableJSON)
+		if synth.ATM.Transfer.MaxTransfers != 3 {
+			t.Errorf("synthetic fares.json without maxTransfers = %d, want default 3", synth.ATM.Transfer.MaxTransfers)
+		}
+	})
+
+	t.Run("3-leg Zone 1 trip at 0 30 80 min uses 2 validations not 3", func(t *testing.T) {
+		testFareTable(t)
+		f := fareOf(t,
+			fareLegFull("bus", "tmb", "H10", "2.101", "Stop 1", "2.102", "Stop 2",
+				"2026-11-24T10:00:00.000Z", "2026-11-24T10:20:00.000Z"),
+			fareLegFull("bus", "tmb", "V15", "2.102", "Stop 2", "2.103", "Stop 3",
+				"2026-11-24T10:30:00.000Z", "2026-11-24T10:55:00.000Z"),
+			fareLegFull("tram", "tram_tbs", "T4", "201", "Ciutadella", "204", "Glòries",
+				"2026-11-24T11:20:00.000Z", "2026-11-24T11:35:00.000Z"),
+		)
+		if f == nil {
+			t.Fatal("expected fare for 3-leg Zone 1 trip")
+		}
+		if f.Get("needsRevalidation") != true {
+			t.Errorf("needsRevalidation = %v, want true", f.Get("needsRevalidation"))
+		}
+		if ten := f.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 2.6 || ten.Num("tickets") != 2 {
+			t.Errorf("T-casual = %v, want 2.60 / 2 tickets", ten)
+		}
+		if s := f.ObjAt("cheapestSingle"); s == nil || s.Num("price") != 8.7 || s.Num("tickets") != 3 {
+			t.Errorf("single = %v, want 8.70 / 3 tickets", s)
+		}
+	})
+
+	t.Run("4-leg Zone 1 trip at 0 30 80 110 min groups into 2 sequential windows", func(t *testing.T) {
+		testFareTable(t)
+		f := fareOf(t,
+			fareLegFull("bus", "tmb", "H10", "2.101", "Stop 1", "2.102", "Stop 2",
+				"2026-11-24T10:00:00.000Z", "2026-11-24T10:20:00.000Z"),
+			fareLegFull("bus", "tmb", "V15", "2.102", "Stop 2", "2.103", "Stop 3",
+				"2026-11-24T10:30:00.000Z", "2026-11-24T10:55:00.000Z"),
+			fareLegFull("bus", "tmb", "D20", "2.103", "Stop 3", "2.104", "Stop 4",
+				"2026-11-24T11:20:00.000Z", "2026-11-24T11:40:00.000Z"),
+			fareLegFull("tram", "tram_tbs", "T4", "201", "Ciutadella", "204", "Glòries",
+				"2026-11-24T11:50:00.000Z", "2026-11-24T12:05:00.000Z"),
+		)
+		if f == nil {
+			t.Fatal("expected fare for 4-leg Zone 1 trip")
+		}
+		if ten := f.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 2.6 || ten.Num("tickets") != 2 {
+			t.Errorf("T-casual = %v, want 2.60 / 2 tickets", ten)
+		}
+		if f.Get("needsRevalidation") != true {
+			t.Errorf("needsRevalidation = %v, want true", f.Get("needsRevalidation"))
+		}
+	})
+
+	t.Run("5-leg Zone 1 trip within 60 min splits on maxTransfers=3", func(t *testing.T) {
+		testFareTable(t)
+		f := fareOf(t,
+			fareLegFull("bus", "tmb", "H10", "2.101", "S1", "2.102", "S2",
+				"2026-11-24T10:00:00.000Z", "2026-11-24T10:10:00.000Z"),
+			fareLegFull("bus", "tmb", "V15", "2.102", "S2", "2.103", "S3",
+				"2026-11-24T10:15:00.000Z", "2026-11-24T10:25:00.000Z"),
+			fareLegFull("bus", "tmb", "D20", "2.103", "S3", "2.104", "S4",
+				"2026-11-24T10:30:00.000Z", "2026-11-24T10:40:00.000Z"),
+			fareLegFull("tram", "tram_tbs", "T4", "201", "S4", "202", "S5",
+				"2026-11-24T10:45:00.000Z", "2026-11-24T10:55:00.000Z"),
+			fareLegFull("bus", "tmb", "H12", "2.105", "S5", "2.106", "S6",
+				"2026-11-24T11:00:00.000Z", "2026-11-24T11:10:00.000Z"),
+		)
+		if f == nil {
+			t.Fatal("expected fare for 5-leg Zone 1 trip")
+		}
+		if f.Get("needsRevalidation") != true {
+			t.Errorf("needsRevalidation = %v, want true", f.Get("needsRevalidation"))
+		}
+		if ten := f.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 2.6 || ten.Num("tickets") != 2 {
+			t.Errorf("5-leg T-casual = %v, want 2.60 / 2 tickets", ten)
+		}
+	})
+
+	t.Run("closed network metro re-entry after bus forces new validation", func(t *testing.T) {
+		testFareTable(t)
+		f := fareOf(t,
+			fareLegFull("metro", "tmb", "L1", "1.126", "Clot", "1.121", "Catalunya",
+				"2026-11-24T10:00:00.000Z", "2026-11-24T10:12:00.000Z"),
+			fareLegFull("bus", "tmb", "H10", "2.101", "Catalunya", "2.202", "Diagonal",
+				"2026-11-24T10:18:00.000Z", "2026-11-24T10:30:00.000Z"),
+			fareLegFull("metro", "tmb_metro", "L3", "1.322", "Diagonal", "1.318", "Liceu",
+				"2026-11-24T10:38:00.000Z", "2026-11-24T10:48:00.000Z"),
+		)
+		if f == nil {
+			t.Fatal("expected fare for Metro -> Bus -> Metro")
+		}
+		if f.Get("needsRevalidation") != true {
+			t.Errorf("needsRevalidation = %v, want true", f.Get("needsRevalidation"))
+		}
+		if ten := f.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 2.6 || ten.Num("tickets") != 2 {
+			t.Errorf("Metro->Bus->Metro T-casual = %v, want 2.60 / 2 tickets", ten)
+		}
+	})
+
+	t.Run("closed network metro re-entry at different station forces new validation", func(t *testing.T) {
+		testFareTable(t)
+		f := fareOf(t,
+			fareLegFull("metro", "tmb", "L1", "1.126", "Clot", "1.121", "Catalunya",
+				"2026-11-24T10:00:00.000Z", "2026-11-24T10:12:00.000Z"),
+			fareLegFull("metro", "tmb", "L3", "1.320", "Passeig de Gràcia", "1.322", "Diagonal",
+				"2026-11-24T10:25:00.000Z", "2026-11-24T10:32:00.000Z"),
+		)
+		if f == nil {
+			t.Fatal("expected fare for different-station Metro -> Metro")
+		}
+		if f.Get("needsRevalidation") != true {
+			t.Errorf("needsRevalidation = %v, want true", f.Get("needsRevalidation"))
+		}
+		if ten := f.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 2.6 || ten.Num("tickets") != 2 {
+			t.Errorf("different-station Metro->Metro T-casual = %v, want 2.60 / 2 tickets", ten)
+		}
+	})
+
+	t.Run("same-station Metro interchange stays in 1 validation and consumes 0 transfers", func(t *testing.T) {
+		testFareTable(t)
+		// 2-leg same-station Metro -> Metro (different line stop IDs, same station name).
+		twoLeg := fareOf(t,
+			fareLegFull("metro", "tmb", "L1", "1.126", "Clot", "1.121", "Catalunya",
+				"2026-11-24T10:00:00.000Z", "2026-11-24T10:12:00.000Z"),
+			fareLegFull("metro", "tmb", "L3", "1.319", "Catalunya", "1.322", "Diagonal",
+				"2026-11-24T10:18:00.000Z", "2026-11-24T10:26:00.000Z"),
+		)
+		if twoLeg == nil {
+			t.Fatal("expected fare for same-station Metro -> Metro")
+		}
+		if twoLeg.Get("needsRevalidation") != false {
+			t.Errorf("needsRevalidation = %v, want false", twoLeg.Get("needsRevalidation"))
+		}
+		if ten := twoLeg.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 1.3 || ten.Num("tickets") != 1 {
+			t.Errorf("same-station Metro->Metro T-casual = %v, want 1.30 / 1 ticket", ten)
+		}
+
+		// 5-leg trip: Metro -> Metro (same station, 0 transfers) -> Bus (1) -> TRAM (2) -> Rodalies (3) => 1 validation!
+		fiveLeg := fareOf(t,
+			fareLegFull("metro", "tmb", "L1", "1.126", "Clot", "1.121", "Catalunya",
+				"2026-11-24T10:00:00.000Z", "2026-11-24T10:08:00.000Z"),
+			fareLegFull("metro", "tmb", "L3", "1.319", "Catalunya", "1.322", "Diagonal",
+				"2026-11-24T10:12:00.000Z", "2026-11-24T10:18:00.000Z"),
+			fareLegFull("bus", "tmb", "H10", "2.202", "Diagonal", "2.205", "Glòries",
+				"2026-11-24T10:24:00.000Z", "2026-11-24T10:34:00.000Z"),
+			fareLegFull("tram", "tram_tbs", "T4", "204", "Glòries", "201", "Ciutadella",
+				"2026-11-24T10:40:00.000Z", "2026-11-24T10:48:00.000Z"),
+			fareLegFull("rail", "renfe_rodalies", "R1", "79009", "Barcelona-El Clot", "71801", "Barcelona-Sants",
+				"2026-11-24T10:55:00.000Z", "2026-11-24T11:05:00.000Z"),
+		)
+		if fiveLeg == nil {
+			t.Fatal("expected fare for 5-leg trip with in-network metro interchange")
+		}
+		if fiveLeg.Get("needsRevalidation") != false {
+			t.Errorf("needsRevalidation = %v, want false (in-network interchange uses 0 transfers)", fiveLeg.Get("needsRevalidation"))
+		}
+		if ten := fiveLeg.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 1.3 || ten.Num("tickets") != 1 {
+			t.Errorf("5-leg with in-network interchange T-casual = %v, want 1.30 / 1 ticket", ten)
+		}
+	})
+
+	t.Run("closed network rail re-entry and FGC platform interchange", func(t *testing.T) {
+		testFareTable(t)
+		// Rodalies -> Bus -> Rodalies within 75 min forces new validation.
+		rodReentry := fareOf(t,
+			fareLegFull("rail", "renfe_rodalies", "R1", "79009", "Barcelona-El Clot", "71801", "Barcelona-Sants",
+				"2026-11-24T10:00:00.000Z", "2026-11-24T10:10:00.000Z"),
+			fareLegFull("bus", "tmb", "H10", "2.108", "Pl. Sants", "2.109", "Arc de Triomf",
+				"2026-11-24T10:18:00.000Z", "2026-11-24T10:30:00.000Z"),
+			fareLegFull("rail", "rodalies", "R4", "71801", "Barcelona-Sants", "79009", "Barcelona-El Clot",
+				"2026-11-24T10:40:00.000Z", "2026-11-24T10:50:00.000Z"),
+		)
+		if rodReentry == nil || rodReentry.Get("needsRevalidation") != true {
+			t.Fatalf("expected Rodalies re-entry to require revalidation, got %v", rodReentry)
+		}
+		if ten := rodReentry.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 2.6 || ten.Num("tickets") != 2 {
+			t.Errorf("Rodalies re-entry T-casual = %v, want 2.60 / 2 tickets", ten)
+		}
+
+		// FGC same-station platform interchange (PC1 -> PC2) stays in 1 validation.
+		fgcSame := fareOf(t,
+			fareLegFull("rail", "fgc", "S2", "BT1", "Bellaterra", "PC1", "Pl. Catalunya",
+				"2026-11-24T10:00:00.000Z", "2026-11-24T10:30:00.000Z"),
+			fareLegFull("rail", "fgc", "L6", "PC2", "Pl. Catalunya", "SR1", "Sarrià",
+				"2026-11-24T10:38:00.000Z", "2026-11-24T10:48:00.000Z"),
+		)
+		if fgcSame == nil || fgcSame.Get("needsRevalidation") != false {
+			t.Fatalf("expected FGC same-station interchange to stay in 1 validation, got %v", fgcSame)
+		}
+		if ten := fgcSame.ObjAt("perTripWithTen"); ten == nil || ten.Num("price") != 1.3 || ten.Num("tickets") != 1 {
+			t.Errorf("FGC same-station T-casual = %v, want 1.30 / 1 ticket", ten)
+		}
+	})
+
+	t.Run("3-leg expired Mataro Bus trip groups into 2 sequential windows", func(t *testing.T) {
+		testFareTable(t)
+		f := fareOf(t,
+			fareLegObj("", "A", "B", "2026-11-24T10:00:00.000Z", "2026-11-24T10:15:00.000Z"),
+			fareLegObj("", "B", "C", "2026-11-24T10:30:00.000Z", "2026-11-24T10:45:00.000Z"),
+			fareLegObj("", "C", "D", "2026-11-24T11:20:00.000Z", "2026-11-24T11:35:00.000Z"),
+		)
+		if f == nil {
+			t.Fatal("expected fare for 3-leg Mataró Bus trip")
+		}
+		if f.Get("needsRevalidation") != true {
+			t.Errorf("needsRevalidation = %v, want true", f.Get("needsRevalidation"))
+		}
+		if s := f.ObjAt("cheapestSingle"); s == nil || s.Num("tickets") != 2 || s.Num("price") != 3.4 {
+			t.Errorf("Mataró single = %v, want 3.40 / 2 tickets", s)
+		}
+		if ten := f.ObjAt("perTripWithTen"); ten == nil || ten.Num("tickets") != 2 || ten.Num("price") != 0.97 {
+			t.Errorf("Mataró T-10 = %v, want 0.97 / 2 tickets", ten)
+		}
+		var atmTen *Obj
+		for _, x := range f.Arr("options") {
+			o := x.(*Obj)
+			if o.Str("product") == "atm_t_casual_1z" {
+				atmTen = o
+			}
+		}
+		if atmTen == nil || atmTen.Num("tickets") != 2 || atmTen.Num("price") != 2.6 {
+			t.Errorf("Mataró ATM T-casual = %v, want 2.60 / 2 tickets", atmTen)
+		}
+	})
 }

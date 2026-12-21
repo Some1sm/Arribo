@@ -1129,7 +1129,7 @@ func TestDelayIncidentsExplainQueryPlan(t *testing.T) {
 		if strings.Contains(q, "FROM delay_logs") && strings.Contains(q, "AND line_code IN (?, ?)") && !strings.Contains(q, "ORDER BY") && !strings.Contains(q, "WINDOW") {
 			delayScanSQL = q
 		}
-		if strings.Contains(q, "FROM stop_visits") && strings.Contains(q, "GROUP BY stop_name, hourOfDay") {
+		if strings.Contains(q, "FROM stop_visits") && strings.Contains(q, "AND line_code IN (?, ?)") {
 			visitGroupSQL = q
 		}
 	}
@@ -1170,11 +1170,10 @@ func TestDelayIncidentsExplainQueryPlan(t *testing.T) {
 		t.Errorf("single-line delay_logs query plan contains temp B-tree sort:\n%s", planText)
 	}
 
-	// Prepare temp.excluded_visits so EXPLAIN QUERY PLAN can resolve the subquery in visitGroupSQL.
-	if err := rdr.exec("CREATE TEMP TABLE IF NOT EXISTS excluded_visits (id INTEGER PRIMARY KEY)"); err != nil {
-		t.Fatalf("create temp excluded_visits: %v", err)
+	if strings.Contains(visitGroupSQL, "excluded_visits") || strings.Contains(visitGroupSQL, "relink_windows") {
+		t.Errorf("single-line stop_visits query referenced temp exclusion table:\n%s", visitGroupSQL)
 	}
-	visitPlanRows, err := rdr.all("EXPLAIN QUERY PLAN "+visitGroupSQL, 5.0, cutoff, now, "L1", "1")
+	visitPlanRows, err := rdr.all("EXPLAIN QUERY PLAN "+visitGroupSQL, cutoff, now, "L1", "1")
 	if err != nil {
 		t.Fatalf("EXPLAIN QUERY PLAN stop_visits: %v", err)
 	}
@@ -1185,6 +1184,9 @@ func TestDelayIncidentsExplainQueryPlan(t *testing.T) {
 	visitPlanText := strings.Join(visitPlanLines, "\n")
 	if !strings.Contains(visitPlanText, "idx_visits_agency_line_time") {
 		t.Errorf("single-line stop_visits query plan did not use idx_visits_agency_line_time:\n%s", visitPlanText)
+	}
+	if strings.Contains(visitPlanText, "TEMP B-TREE") {
+		t.Errorf("single-line stop_visits query plan contains temp B-tree:\n%s", visitPlanText)
 	}
 }
 
@@ -1231,8 +1233,8 @@ func TestDelayIncidentsSinglePassQueryCount(t *testing.T) {
 		if directVisitSelects != 1 {
 			t.Errorf("%s: direct stop_visits SELECT count = %d, want 1", label, directVisitSelects)
 		}
-		if totalVisitQueries > 2 {
-			t.Errorf("%s: total stop_visits query count = %d, want <= 2", label, totalVisitQueries)
+		if totalVisitQueries != 1 {
+			t.Errorf("%s: total stop_visits query count = %d, want 1", label, totalVisitQueries)
 		}
 		if delayAnomalyUDFs != 0 {
 			t.Errorf("%s: delay_logs queries using SQL is_telemetry_anomaly = %d, want 0", label, delayAnomalyUDFs)

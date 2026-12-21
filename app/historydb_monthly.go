@@ -3,6 +3,7 @@ package main
 // Port of src/historyDb.js: getMonthlyReport and the CSV exports.
 
 import (
+	"context"
 	"database/sql"
 	"log"
 	"math"
@@ -30,16 +31,29 @@ func monthlyShell(mr monthRange, errMsg *string) *Obj {
 }
 
 func (h *HistoryDB) getMonthlyReport(monthStr any, allLinesCatalog any) *Obj {
-	if !h.ensureOpen() {
-		return monthlyShell(getMadridMonthRange(monthStr), nil)
+	res, _ := h.getMonthlyReportCtx(context.Background(), monthStr, allLinesCatalog)
+	return res
+}
+
+func (h *HistoryDB) getMonthlyReportCtx(ctx context.Context, monthStr any, allLinesCatalog any) (*Obj, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
-	res, err := h.monthlyReport(monthStr)
+	if !h.ensureOpen() {
+		return monthlyShell(getMadridMonthRange(monthStr), nil), nil
+	}
+	res, err := h.monthlyReportCtx(ctx, monthStr)
 	if err != nil {
+		if isCtxErr(err) {
+			return nil, err
+		}
 		log.Printf("[HistoryDB] getMonthlyReport error: %s", err.Error())
 		msg := "Monthly report query failed"
-		return monthlyShell(getMadridMonthRange(monthStr), &msg)
+		return monthlyShell(getMadridMonthRange(monthStr), &msg), nil
 	}
-	return res
+	return res, nil
 }
 
 func pct1(n any, total float64) float64 { return jsRound(jsNumber(n)*1000/total) / 10 }
@@ -110,7 +124,7 @@ type monthlyScan struct {
 	activeFeedHourKeys map[string]struct{}
 }
 
-func (r *dbReader) scanMonthlyReport(tbl, tsCol, where string, startTs, endTs, effectiveEndTs float64) (*monthlyScan, error) {
+func (r *dbReader) scanMonthlyReport(tbl, tsCol, where string, startTs, endTs, effectiveEndTs float64, useVisits bool, idx *anomalyIndex) (*monthlyScan, error) {
 	sc := &monthlyScan{
 		monitoredLines:     map[string]struct{}{},
 		lineAggs:           map[sql.NullString]*monthlyLineAgg{},
@@ -118,12 +132,25 @@ func (r *dbReader) scanMonthlyReport(tbl, tsCol, where string, startTs, endTs, e
 		activeFeedHourKeys: map[string]struct{}{},
 	}
 
-	rows, cancel, err := r.queryRows(`
-        SELECT
+	var selectCols string
+	if useVisits {
+		selectCols = `
+          vehicle_id,
           line_code,
           stop_name,
-          `+tsCol+`,
-          delay_mins
+          first_ts,
+          last_ts,
+          delay_mins`
+	} else {
+		selectCols = `
+          vehicle_id,
+          line_code,
+          stop_name,
+          ` + tsCol + `,
+          delay_mins`
+	}
+	rows, cancel, err := r.queryRows(`
+        SELECT`+selectCols+`
         FROM `+tbl+`
         `+where+`
       `, startTs, endTs)
@@ -135,8 +162,10 @@ func (r *dbReader) scanMonthlyReport(tbl, tsCol, where string, startTs, endTs, e
 
 	var (
 		hourCache         madridHourCache
+		vehicleID         sql.NullString
 		lineCode          sql.NullString
 		stopName          sql.NullString
+		firstTsVal        numScan
 		tsVal             numScan
 		delayVal          numScan
 		lastLineKey       sql.NullString
@@ -145,8 +174,20 @@ func (r *dbReader) scanMonthlyReport(tbl, tsCol, where string, startTs, endTs, e
 	)
 
 	for rows.Next() {
-		if err := rows.Scan(&lineCode, &stopName, &tsVal, &delayVal); err != nil {
-			return nil, err
+		if useVisits {
+			if err := rows.Scan(&vehicleID, &lineCode, &stopName, &firstTsVal, &tsVal, &delayVal); err != nil {
+				return nil, err
+			}
+			if isVisitRowExcluded(idx, vehicleID, lineCode, stopName, firstTsVal, tsVal, delayVal) {
+				continue
+			}
+		} else {
+			if err := rows.Scan(&vehicleID, &lineCode, &stopName, &tsVal, &delayVal); err != nil {
+				return nil, err
+			}
+			if isLogRowExcluded(idx, vehicleID, lineCode, stopName, tsVal, delayVal) {
+				continue
+			}
 		}
 		hourKey, hourStr, hourIdx, lookupErr := hourCache.lookupFloat(tsVal.f, tsVal.valid)
 		if lookupErr != nil {
@@ -200,10 +241,10 @@ func (r *dbReader) scanMonthlyReport(tbl, tsCol, where string, startTs, endTs, e
 	return sc, nil
 }
 
-func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
+func (h *HistoryDB) monthlyReportCtx(ctx context.Context, monthStr any) (*Obj, error) {
 	mr := getMadridMonthRange(monthStr)
 	startTs, endTs := mr.StartTs, mr.EndTs
-	rdr, err := h.acquireReader()
+	rdr, err := h.acquireReaderCtx(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -219,23 +260,19 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 			return err
 		}
 		useVisits = hv != nil
-		tbl, tsCol, scopeSQL, which := "delay_logs", "timestamp", mataroScopeSQL, "logs"
+		tbl, tsCol, scopeSQL := "delay_logs", "timestamp", mataroScopeSQL
 		basis = "delay_logs"
 		if useVisits {
-			tbl, tsCol, scopeSQL, which = "stop_visits", "last_ts", mataroVisitsScopeSQL, "visits"
+			tbl, tsCol, scopeSQL = "stop_visits", "last_ts", mataroVisitsScopeSQL
 			basis = "stop_visits"
 		}
-		sf, err := rdr.serviceFilter(serviceFilterOpts{since: startTs, until: effectiveEndTs, tables: []string{which}})
+		idx, err := rdr.prepareRelinkIndex(serviceFilterOpts{since: startTs, until: effectiveEndTs})
 		if err != nil {
 			return err
 		}
-		serviceSQL := sf.logs
-		if useVisits {
-			serviceSQL = sf.visits
-		}
-		where := `WHERE ` + tsCol + ` >= ? AND ` + tsCol + ` < ? AND ` + validDelaySQL + scopeSQL + serviceSQL
+		where := `WHERE ` + tsCol + ` >= ? AND ` + tsCol + ` < ? AND ` + validDelaySQL + scopeSQL
 
-		scan, err = rdr.scanMonthlyReport(tbl, tsCol, where, startTs, effectiveEndTs, effectiveEndTs)
+		scan, err = rdr.scanMonthlyReport(tbl, tsCol, where, startTs, effectiveEndTs, effectiveEndTs, useVisits, idx)
 		return err
 	}); err != nil {
 		return nil, err
@@ -469,47 +506,52 @@ type csvExportSpec struct {
 	formatRow  func(b *strings.Builder, vals []any)
 }
 
-func (h *HistoryDB) exportCsvTable(spec csvExportSpec, hoursBack, page, pageSize any, raw ...any) *Obj {
+func (h *HistoryDB) exportCsvTableCtx(ctx context.Context, spec csvExportSpec, hoursBack, page, pageSize any, raw ...any) (*Obj, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if isUndef(hoursBack) {
 		hoursBack = 48.0
 	}
 	rawMode := len(raw) > 0 && truthy(raw[0])
 	pageNum, limit, offset := csvPaging(page, pageSize)
 	if !h.ensureOpen() {
-		return O("csv", spec.header, "total", 0.0, "page", pageNum, "totalPages", 1.0, "error", "History database unavailable")
+		return O("csv", spec.header, "total", 0.0, "page", pageNum, "totalPages", 1.0, "error", "History database unavailable"), nil
 	}
 	res, err := func() (*Obj, error) {
 		var rdr *dbReader
 		var err error
 		var cutoff, until, total float64
+		var snap *csvPhantomSnapshot
+		var tbl *csvTableSnapshot
+		var alreadyApplied bool
 		serviceSQL := ""
 		whereBounds := spec.tsCol + " >= ?"
 		queryArgsPrefix := []any{}
 		if !rawMode {
-			snap, tbl, snapRdr, alreadyApplied, err := h.getCsvFilterSnapshot(jsNumber(hoursBack), spec.snapTable)
+			var snapRdr *dbReader
+			snap, tbl, snapRdr, alreadyApplied, err = h.getCsvFilterSnapshotCtx(ctx, jsNumber(hoursBack), spec.snapTable)
 			if err != nil {
 				return nil, err
 			}
 			if snapRdr != nil {
 				rdr = snapRdr
 			} else {
-				rdr, err = h.acquireReader()
+				rdr, err = h.acquireReaderCtx(ctx)
 				if err != nil {
 					return nil, err
 				}
 			}
 			defer rdr.close()
-			serviceSQL, err = h.applyCsvTableFilter(rdr, snap, tbl, spec.snapTable, alreadyApplied)
-			if err != nil {
-				return nil, err
-			}
 			cutoff = snap.cutoff
 			until = snap.until
 			total = tbl.total
-			whereBounds = spec.tsCol + " >= ? AND " + spec.tsCol + " <= ?"
-			queryArgsPrefix = []any{cutoff, until}
+			whereBounds = spec.tsCol + " >= ? AND " + spec.tsCol + " <= ? AND id <= ?"
+			queryArgsPrefix = []any{cutoff, until, tbl.maxID}
 		} else {
-			rdr, err = h.acquireReader()
+			rdr, err = h.acquireReaderCtx(ctx)
 			if err != nil {
 				return nil, err
 			}
@@ -532,8 +574,9 @@ func (h *HistoryDB) exportCsvTable(spec csvExportSpec, hoursBack, page, pageSize
 		totalPages := math.Max(1, math.Ceil(total/limit))
 		var b strings.Builder
 		b.WriteString(spec.header)
-		queryArgs := append(queryArgsPrefix, limit, offset)
-		err = rdr.each(`
+		runPage := func() error {
+			queryArgs := append(queryArgsPrefix, limit, offset)
+			return rdr.each(`
         SELECT
           `+spec.selectCols+`
         FROM `+spec.table+`
@@ -541,23 +584,51 @@ func (h *HistoryDB) exportCsvTable(spec csvExportSpec, hoursBack, page, pageSize
         ORDER BY `+spec.tsCol+` DESC
         LIMIT ? OFFSET ?
       `, queryArgs, func(_ []string, vals []any) bool {
-			spec.formatRow(&b, vals)
-			return true
-		})
+				spec.formatRow(&b, vals)
+				return true
+			})
+		}
+		if !rawMode {
+			if !tbl.hasIDs {
+				err = rdr.withDeferredTx(func() error {
+					var filterErr error
+					serviceSQL, filterErr = h.applyCsvTableFilter(rdr, snap, tbl, spec.snapTable, alreadyApplied)
+					if filterErr != nil {
+						return filterErr
+					}
+					return runPage()
+				})
+			} else {
+				serviceSQL, err = h.applyCsvTableFilter(rdr, snap, tbl, spec.snapTable, alreadyApplied)
+				if err == nil {
+					err = runPage()
+				}
+			}
+		} else {
+			err = runPage()
+		}
 		if err != nil {
 			return nil, err
 		}
 		return O("csv", b.String(), "total", total, "page", pageNum, "totalPages", totalPages), nil
 	}()
 	if err != nil {
+		if isCtxErr(err) {
+			return nil, err
+		}
 		log.Printf("[HistoryDB] %s error: %s", spec.methodName, err.Error())
-		return O("csv", "", "total", 0.0, "page", pageNum, "totalPages", 1.0, "error", "CSV export query failed")
+		return O("csv", "", "total", 0.0, "page", pageNum, "totalPages", 1.0, "error", "CSV export query failed"), nil
 	}
-	return res
+	return res, nil
 }
 
 func (h *HistoryDB) exportDelayLogsCsv(hoursBack, page, pageSize any, raw ...any) *Obj {
-	return h.exportCsvTable(csvExportSpec{
+	res, _ := h.exportDelayLogsCsvCtx(context.Background(), hoursBack, page, pageSize, raw...)
+	return res
+}
+
+func (h *HistoryDB) exportDelayLogsCsvCtx(ctx context.Context, hoursBack, page, pageSize any, raw ...any) (*Obj, error) {
+	return h.exportCsvTableCtx(ctx, csvExportSpec{
 		methodName: "exportDelayLogsCsv",
 		header:     delayLogsCsvHeader,
 		snapTable:  "logs",
@@ -585,7 +656,12 @@ func (h *HistoryDB) exportDelayLogsCsv(hoursBack, page, pageSize any, raw ...any
 }
 
 func (h *HistoryDB) exportStopVisitsCsv(hoursBack, page, pageSize any, raw ...any) *Obj {
-	return h.exportCsvTable(csvExportSpec{
+	res, _ := h.exportStopVisitsCsvCtx(context.Background(), hoursBack, page, pageSize, raw...)
+	return res
+}
+
+func (h *HistoryDB) exportStopVisitsCsvCtx(ctx context.Context, hoursBack, page, pageSize any, raw ...any) (*Obj, error) {
+	return h.exportCsvTableCtx(ctx, csvExportSpec{
 		methodName: "exportStopVisitsCsv",
 		header:     stopVisitsCsvHeader,
 		snapTable:  "visits",

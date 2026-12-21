@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"math"
 	"net/http"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -243,6 +245,32 @@ func TestInferRouteDirectionsEndpointFallbackAndGuards(t *testing.T) {
 	if _, ok := gotBad["t2"]; ok {
 		t.Errorf("zero/invalid coords should stay unknown, got %v", gotBad)
 	}
+
+	// 6. Pass-3 endpoint-reversal fallback: terminals are ~222 m apart
+	// (between spatialStopPairMaxM=200 m and endpointReversalMaxM=250 m) and
+	// interior stops are >500 m apart, so pass 2 cannot match and pass 3 must
+	// orient the reverse trip.
+	pass3Coords := map[string]LatLon{
+		"P1": {41.9700, 2.8200},
+		"P2": {41.9800, 2.8100}, // west avenue
+		"P3": {41.9900, 2.8200},
+		"Q1": {41.9920, 2.8200}, // ~222 m north of P3 (>200 m, <=250 m)
+		"Q2": {41.9800, 2.8300}, // east avenue (~1.65 km from P2)
+		"Q3": {41.9680, 2.8200}, // ~222 m south of P1 (>200 m, <=250 m)
+	}
+	fwdStops := []string{"P1", "P2", "P3"}
+	revStops := []string{"Q1", "Q2", "Q3"}
+	pos, twice := stationPositions(fwdStops)
+	if _, ok := spatialOrderAgainst(fwdStops, pos, twice, revStops, pass3Coords); ok {
+		t.Fatalf("expected pass-2 spatialOrderAgainst not to match when terminals are >200 m apart")
+	}
+	gotPass3 := inferRouteDirectionsWithCoords(map[string][]string{
+		"fwd_p3": fwdStops,
+		"rev_p3": revStops,
+	}, pass3Coords)
+	if gotPass3["fwd_p3"] != 0 || gotPass3["rev_p3"] != 1 {
+		t.Fatalf("pass-3 endpoint reversal: got %v, want fwd_p3=0 rev_p3=1", gotPass3)
+	}
 }
 
 func TestImportSpatialDirectionsLineProfilesAndDepartures(t *testing.T) {
@@ -316,4 +344,226 @@ func TestImportSpatialDirectionsLineProfilesAndDepartures(t *testing.T) {
 	if res.status != 200 {
 		t.Fatalf("railDepartures(15014) status = %d, want 200 (body=%s)", res.status, string(res.body))
 	}
+}
+
+func TestBearingDiffDeg(t *testing.T) {
+	cases := []struct {
+		name string
+		a, b float64
+		want float64
+	}{
+		{"identical_zero", 0, 0, 0},
+		{"identical_east", 90, 90, 0},
+		{"right_angle", 10, 100, 90},
+		{"opposite", 0, 180, 180},
+		{"wrap_350_10", 350, 10, 20},
+		{"wrap_10_350", 10, 350, 20},
+		{"wrap_359_1", 359, 1, 2},
+		{"wrap_1_359", 1, 359, 2},
+		{"wrap_obtuse", 5, 225, 140},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := bearingDiffDeg(tc.a, tc.b)
+			if math.Abs(got-tc.want) > 1e-9 {
+				t.Errorf("bearingDiffDeg(%v, %v) = %v, want %v", tc.a, tc.b, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestIsEndpointReversal(t *testing.T) {
+	coords := map[string]LatLon{
+		"A1": {41.9700, 2.8200},
+		"A2": {41.9800, 2.8100},
+		"A3": {41.9900, 2.8200},
+		"B1": {41.9920, 2.8200}, // ~222 m from A3
+		"B2": {41.9800, 2.8300},
+		"B3": {41.9680, 2.8200}, // ~222 m from A1
+		// Short corridor (~267 m north, bearing ~0 deg) with a candidate whose
+		// terminals are within 250 m of opposite ends but whose bearing (~280 deg)
+		// differs by ~80 deg (< 120 deg).
+		"C1": {41.9700, 2.8200},
+		"C2": {41.9724, 2.8200},
+		"D1": {41.9709, 2.8222}, // ~247 m from C2
+		"D2": {41.9714, 2.8178}, // ~240 m from C1; D1->D2 ~368 m, bearing ~279 deg
+		// Far terminal (> 250 m from A3)
+		"F1": {41.9950, 2.8200},
+	}
+
+	if isEndpointReversal([]string{"A1"}, []string{"B1", "B3"}, coords) {
+		t.Error("expected false when aStops has fewer than 2 stops")
+	}
+	if isEndpointReversal([]string{"A1", "A3"}, []string{"B1"}, coords) {
+		t.Error("expected false when bStops has fewer than 2 stops")
+	}
+	if isEndpointReversal(nil, nil, coords) {
+		t.Error("expected false for empty stop slices")
+	}
+	if isEndpointReversal([]string{"A1", "A2", "A1"}, []string{"B1", "B3"}, coords) {
+		t.Error("expected false for repeated stop")
+	}
+	if isEndpointReversal([]string{"A1", "A3"}, []string{"F1", "B3"}, coords) {
+		t.Error("expected false when terminal distance exceeds 250 m")
+	}
+
+	// Verify bearing-below-120 rejection reaches the bearing check cleanly.
+	aBrg := bearing(coords["C1"].Lat, coords["C1"].Lon, coords["C2"].Lat, coords["C2"].Lon)
+	bBrg := bearing(coords["D1"].Lat, coords["D1"].Lon, coords["D2"].Lat, coords["D2"].Lon)
+	if diff := bearingDiffDeg(aBrg, bBrg); diff >= endpointReversalMinBearingDeg {
+		t.Fatalf("test fixture bug: expected bearing diff < 120 deg, got %.1f", diff)
+	}
+	if isEndpointReversal([]string{"C1", "C2"}, []string{"D1", "D2"}, coords) {
+		t.Error("expected false when bearing difference is below 120 deg")
+	}
+
+	// Bearing above 120 deg (~180 deg) with terminals ~222 m apart returns true.
+	if !isEndpointReversal([]string{"A1", "A2", "A3"}, []string{"B1", "B2", "B3"}, coords) {
+		t.Error("expected true for opposing bearings >= 120 deg with terminals within 250 m")
+	}
+}
+
+func TestSpatialOrderAgainst(t *testing.T) {
+	aStops := []string{"A0", "A1", "A2", "A3", "A4"}
+	pos, twice := stationPositions(aStops)
+	coords := map[string]LatLon{
+		"A0": {41.9700, 2.8200},
+		"A1": {41.9750, 2.8200},
+		"A2": {41.9800, 2.8200},
+		"A3": {41.9850, 2.8200},
+		"A4": {41.9900, 2.8200},
+		// Opposite-curb stops (~25 m east)
+		"B0": {41.9700, 2.8203},
+		"B1": {41.9750, 2.8203},
+		"B2": {41.9800, 2.8203},
+		"B3": {41.9850, 2.8203},
+		"B4": {41.9900, 2.8203},
+		// Invalid coordinates
+		"BAD_ZERO": {0, 0},
+		"BAD_NAN":  {math.NaN(), 2.8203},
+	}
+
+	t.Run("skips invalid and missing bStops coordinates", func(t *testing.T) {
+		bStops := []string{"MISSING", "BAD_ZERO", "B0", "BAD_NAN", "B1", "B2"}
+		same, ok := spatialOrderAgainst(aStops, pos, twice, bStops, coords)
+		if !ok || !same {
+			t.Errorf("got (same=%v, ok=%v), want (true, true)", same, ok)
+		}
+	})
+
+	t.Run("ascending stagger dominance with >=3 distinct stops", func(t *testing.T) {
+		// Matched positions: [0, 2, 1, 3, 4] -> asc=3, desc=1 (3 >= 2*1), last(4) > first(0).
+		bStops := []string{"B0", "B2", "B1", "B3", "B4"}
+		same, ok := spatialOrderAgainst(aStops, pos, twice, bStops, coords)
+		if !ok || !same {
+			t.Errorf("ascending stagger: got (same=%v, ok=%v), want (true, true)", same, ok)
+		}
+	})
+
+	t.Run("descending stagger dominance with >=3 distinct stops", func(t *testing.T) {
+		// Matched positions: [4, 2, 3, 1, 0] -> desc=3, asc=1 (3 >= 2*1), last(0) < first(4).
+		bStops := []string{"B4", "B2", "B3", "B1", "B0"}
+		same, ok := spatialOrderAgainst(aStops, pos, twice, bStops, coords)
+		if !ok || same {
+			t.Errorf("descending stagger: got (same=%v, ok=%v), want (false, true)", same, ok)
+		}
+	})
+
+	t.Run("non-dominant stagger rejected", func(t *testing.T) {
+		// Matched positions: [0, 2, 1, 3, 2] -> asc=2, desc=2 (neither dominates).
+		bStops := []string{"B0", "B2", "B1", "B3", "B2"}
+		same, ok := spatialOrderAgainst(aStops, pos, twice, bStops, coords)
+		if ok || same {
+			t.Errorf("non-dominant stagger: got (same=%v, ok=%v), want (false, false)", same, ok)
+		}
+	})
+}
+
+func TestGtfsImportCurrent(t *testing.T) {
+	mkMetaDB := func(t *testing.T, name string, meta map[string]string) string {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), name)
+		db, err := sql.Open("sqlite", p)
+		if err != nil {
+			t.Fatalf("open sqlite: %v", err)
+		}
+		defer db.Close()
+		if _, err := db.Exec(`CREATE TABLE gtfs_meta (key TEXT PRIMARY KEY, value TEXT)`); err != nil {
+			t.Fatalf("create gtfs_meta: %v", err)
+		}
+		for k, v := range meta {
+			if _, err := db.Exec(`INSERT INTO gtfs_meta(key, value) VALUES(?, ?)`, k, v); err != nil {
+				t.Fatalf("insert meta %s: %v", k, err)
+			}
+		}
+		return p
+	}
+
+	t.Run("missing import_format returns false", func(t *testing.T) {
+		p := mkMetaDB(t, "no_fmt.db", map[string]string{"bbox": "41,42,2,3"})
+		if gtfsImportCurrent(p, "41,42,2,3", "") {
+			t.Error("expected false when import_format is missing")
+		}
+	})
+
+	t.Run("outdated import_format returns false", func(t *testing.T) {
+		p := mkMetaDB(t, "old_fmt.db", map[string]string{"import_format": "1"})
+		if gtfsImportCurrent(p, "", "") {
+			t.Error("expected false when import_format does not match current version")
+		}
+	})
+
+	t.Run("mismatched bbox returns false", func(t *testing.T) {
+		p := mkMetaDB(t, "bad_bbox.db", map[string]string{
+			"import_format": gtfsImportFormat,
+			"bbox":          "40,41,1,2",
+		})
+		if gtfsImportCurrent(p, "41,42,2,3", "") {
+			t.Error("expected false when bbox mismatches")
+		}
+	})
+
+	t.Run("missing bbox when expected returns false", func(t *testing.T) {
+		p := mkMetaDB(t, "missing_bbox.db", map[string]string{
+			"import_format": gtfsImportFormat,
+		})
+		if gtfsImportCurrent(p, "41,42,2,3", "") {
+			t.Error("expected false when expected bbox is missing")
+		}
+	})
+
+	t.Run("mismatched route_filter returns false", func(t *testing.T) {
+		p := mkMetaDB(t, "bad_rf.db", map[string]string{
+			"import_format": gtfsImportFormat,
+			"bbox":          "41,42,2,3",
+			"route_filter":  "bus",
+		})
+		if gtfsImportCurrent(p, "41,42,2,3", "rail") {
+			t.Error("expected false when route_filter mismatches")
+		}
+	})
+
+	t.Run("missing route_filter when expected returns false", func(t *testing.T) {
+		p := mkMetaDB(t, "missing_rf.db", map[string]string{
+			"import_format": gtfsImportFormat,
+			"bbox":          "41,42,2,3",
+		})
+		if gtfsImportCurrent(p, "41,42,2,3", "rail") {
+			t.Error("expected false when expected route_filter is missing")
+		}
+	})
+
+	t.Run("matching metadata returns true", func(t *testing.T) {
+		p := mkMetaDB(t, "ok.db", map[string]string{
+			"import_format": gtfsImportFormat,
+			"bbox":          "41,42,2,3",
+			"route_filter":  "bus",
+		})
+		if !gtfsImportCurrent(p, "41,42,2,3", "bus") {
+			t.Error("expected true when import_format, bbox, and route_filter match")
+		}
+		if !gtfsImportCurrent(p, "", "") {
+			t.Error("expected true when optional bbox and route_filter are empty")
+		}
+	})
 }

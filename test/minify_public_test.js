@@ -78,8 +78,11 @@ function hasWord(code, name) {
   return new RegExp(`(?<![\\w$])${escaped}(?![\\w$])`).test(code);
 }
 
-function createSwHarness(swSrc, { failUrl = null } = {}) {
+function createSwHarness(swSrc, { initialCaches = {}, failUrl = null } = {}) {
   const cacheStore = new Map();
+  for (const [name, entries] of Object.entries(initialCaches)) {
+    cacheStore.set(name, new Map(Object.entries(entries)));
+  }
   let online = true;
   const listeners = {};
   const origin = 'https://arribo.example';
@@ -145,6 +148,11 @@ function createSwHarness(swSrc, { failUrl = null } = {}) {
     async install() {
       let waitPromise;
       listeners.install({ waitUntil(p) { waitPromise = p; } });
+      await waitPromise;
+    },
+    async activate() {
+      let waitPromise;
+      listeners.activate({ waitUntil(p) { waitPromise = p; } });
       await waitPromise;
     },
     async message(data) {
@@ -424,6 +432,12 @@ async function run() {
       `/js/bundles/index.bundle.js?v=${swVer}`
     ]);
     assert.deepEqual(optionalAssets, [
+      '/plan.html',
+      '/dades.html',
+      '/fonts.html',
+      '/sobre.html',
+      `/css/plan.css?v=${swVer}`,
+      `/css/dades.css?v=${swVer}`,
       `/js/bundles/dades.bundle.js?v=${swVer}`,
       `/js/bundles/fonts.bundle.js?v=${swVer}`,
       `/js/bundles/plan.bundle.js?v=${swVer}`,
@@ -435,21 +449,39 @@ async function run() {
       assert.ok(fs.existsSync(diskPath), `precached sw.js asset must exist on disk: ${url}`);
     }
 
-    // Happy-path SW install + offline boot + WARM_LOCALE
+    // Happy-path SW install + activate upgrade + cold offline routes/CSS/bundles + WARM_LOCALE
     {
-      const sw = createSwHarness(swSrc);
+      const prevCacheName = 'arribo-mataro-cache-v253';
+      const sw = createSwHarness(swSrc, {
+        initialCaches: {
+          [prevCacheName]: { '/index.html': new Response('prev-shell', { status: 200 }) }
+        }
+      });
       await sw.install();
+      await sw.activate();
+      assert.ok(!sw.cacheStore.has(prevCacheName), 'activate must evict previous arribo-mataro-cache-* version');
       const shell = sw.cacheStore.get(swCacheName);
       for (const url of [...staticAssets, ...optionalAssets]) {
         assert.ok(shell.has(url), `sw.js install must cache ${url}`);
       }
 
-      await sw.message({ type: 'WARM_LOCALE', lang: 'es' });
-      await sw.message({ type: 'WARM_LOCALE', lang: 'en' });
+      const allNamespaces = ['common', 'main', 'plan', 'dades', 'static'];
+      await sw.message({ type: 'WARM_LOCALE', lang: 'es', namespaces: allNamespaces });
+      await sw.message({ type: 'WARM_LOCALE', lang: 'en', namespaces: allNamespaces });
       sw.setOnline(false);
+      for (const route of ['/', '/plan', '/com-anar-hi', '/dades', '/fonts', '/sobre']) {
+        const navRes = await sw.swFetch(route, 'navigate');
+        assert.equal(navRes.status, 200, `cold offline navigate to ${route} must serve 200`);
+      }
+      for (const cssUrl of [`/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`]) {
+        const cssRes = await sw.swFetch(cssUrl);
+        assert.equal(cssRes.status, 200, `${cssUrl} must serve 200 offline`);
+      }
       for (const lang of ['es', 'en']) {
-        const res = await sw.swFetch(`/js/i18n/common/${lang}.js?v=${swVer}`);
-        assert.equal(res.status, 200, `WARM_LOCALE ${lang} must serve 200 offline`);
+        for (const ns of allNamespaces) {
+          const res = await sw.swFetch(`/js/i18n/${ns}/${lang}.js?v=${swVer}`);
+          assert.equal(res.status, 200, `WARM_LOCALE ${ns}/${lang} must serve 200 offline`);
+        }
       }
       for (const chunk of ['common', 'feature-map', 'index', 'plan', 'dades', 'fonts', 'sobre']) {
         const bundleRes = await sw.swFetch(`/js/bundles/${chunk}.bundle.js?v=${swVer}`);
@@ -457,16 +489,16 @@ async function run() {
       }
     }
 
-    // Transient failure on a secondary bundle must NOT abort SW install
-    {
-      const sw = createSwHarness(swSrc, { failUrl: `/js/bundles/plan.bundle.js?v=${swVer}` });
+    // Transient failure on any optional secondary asset must NOT abort SW install
+    for (const failedOptional of ['/plan.html', `/css/plan.css?v=${swVer}`, `/js/bundles/plan.bundle.js?v=${swVer}`]) {
+      const sw = createSwHarness(swSrc, { failUrl: failedOptional });
       await sw.install();
       const shell = sw.cacheStore.get(swCacheName);
       for (const url of staticAssets) {
-        assert.ok(shell.has(url), `core asset ${url} must be cached despite secondary bundle failure`);
+        assert.ok(shell.has(url), `core asset ${url} must be cached despite ${failedOptional} failure`);
       }
-      assert.ok(!shell.has(`/js/bundles/plan.bundle.js?v=${swVer}`), 'failed secondary bundle must be skipped');
-      assert.ok(shell.has(`/js/bundles/dades.bundle.js?v=${swVer}`), 'other secondary bundles must still cache');
+      assert.ok(!shell.has(failedOptional), `failed optional asset ${failedOptional} must be skipped`);
+      assert.ok(shell.has(`/js/bundles/dades.bundle.js?v=${swVer}`), 'other optional assets must still cache');
     }
 
     // Failure on any critical home shell chunk must still abort SW install atomically

@@ -10,6 +10,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"sort"
@@ -68,15 +69,39 @@ func (r *railTimetables) get(agencyID string) (*rtTimetable, error) {
 }
 
 func (r *railTimetables) close() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, tt := range r.open {
-		if tt != nil && tt.db != nil {
-			_ = tt.db.Close()
-		}
+	r.closeWithContext(context.Background())
+}
+
+func (r *railTimetables) closeWithContext(ctx context.Context) {
+	if !tryLockMutexCtx(ctx, &r.mu) {
+		log.Printf("[RailTimetables] closeWithContext timed out acquiring lock; continuing")
+		return
 	}
+	open := r.open
 	r.open = nil
 	r.mod = nil
+	r.mu.Unlock()
+	if len(open) == 0 {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for _, tt := range open {
+			if tt != nil && tt.db != nil {
+				_ = tt.db.Close()
+			}
+		}
+	}()
+	if ctx == nil {
+		<-done
+		return
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		log.Printf("[RailTimetables] closeWithContext timed out closing handles; continuing")
+	}
 }
 
 // railDeparture is one scheduled departure of a line from a station.

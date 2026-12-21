@@ -107,24 +107,19 @@
           dismissedWorker = registration.waiting || null;
           hideUpdate();
         });
+        const ALL_I18N_NAMESPACES = ['common', 'main', 'plan', 'dades', 'static'];
         const warmLocale = () => {
           const lang = global.ArriboI18n?.lang;
           if (lang !== 'es' && lang !== 'en') return;
-          const namespaces = Array.isArray(global.ArriboI18n?.namespaces) && global.ArriboI18n.namespaces.length
-            ? global.ArriboI18n.namespaces
-            : ['common', 'main'];
           const worker = registration.active || global.navigator.serviceWorker.controller;
           if (worker) {
-            worker.postMessage({ type: 'WARM_LOCALE', lang, namespaces });
+            worker.postMessage({ type: 'WARM_LOCALE', lang, namespaces: ALL_I18N_NAMESPACES.slice() });
             return;
           }
           global.navigator.serviceWorker.ready?.then(reg => {
             const activeLang = global.ArriboI18n?.lang;
             if (activeLang === 'es' || activeLang === 'en') {
-              const activeNs = Array.isArray(global.ArriboI18n?.namespaces) && global.ArriboI18n.namespaces.length
-                ? global.ArriboI18n.namespaces
-                : ['common', 'main'];
-              reg?.active?.postMessage({ type: 'WARM_LOCALE', lang: activeLang, namespaces: activeNs });
+              reg?.active?.postMessage({ type: 'WARM_LOCALE', lang: activeLang, namespaces: ALL_I18N_NAMESPACES.slice() });
             }
           }).catch(() => {});
         };

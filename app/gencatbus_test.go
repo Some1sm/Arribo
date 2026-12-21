@@ -542,4 +542,169 @@ func TestGencatBusMultiOperatorSubAgencyAndAtmUrbanUnprefixedDedup(t *testing.T)
 			t.Fatal("expected moventis_sarbus:B1 restored when AMB is unloaded")
 		}
 	})
+
+	// 6. Cross-border atm_urban routes (LIO-566, AND-*) must not collide with
+	//    sagales/gencat_bus 566 or suppress domestic gencat_bus border routes L0393/L0395.
+	t.Run("atm_urban cross-border routes do not collide with 566 or suppress L0393/L0395", func(t *testing.T) {
+		idx := newDedicatedBusIndex()
+		// Overlapping coordinates near the Puigcerdà / Bourg-Madame border to prove
+		// collision avoidance does not rely solely on distance.
+		border566Pts := [][2]float64{{42.4317, 1.9281}, {42.4350, 1.9440}}
+		andorraPts := [][2]float64{{41.3910, 2.1810}, {42.3588, 1.4614}, {42.4360, 1.4710}}
+		lleidaAndPts := [][2]float64{{41.6176, 0.6200}, {42.3588, 1.4614}, {42.4360, 1.4710}}
+
+		recordDedicatedBus(idx, atmUrbanAgencyID, "LIO-566", prof("LIO-566", border566Pts...))
+		recordDedicatedBus(idx, atmUrbanAgencyID, "AND-Bcn-Andor", prof("AND-Bcn-Andor", andorraPts...))
+		recordDedicatedBus(idx, atmUrbanAgencyID, "AND-Llei-Andor", prof("AND-Llei-Andor", lleidaAndPts...))
+
+		if isBusCatalogDuplicate(sagalesAgencyID, "566", "566", "", prof("566", border566Pts...), idx) {
+			t.Error("expected sagales:566 NOT to be suppressed by atm_urban:LIO-566")
+		}
+		if isGencatBusDuplicate("566", "Empresa Sagalés, SA", prof("L0566", border566Pts...), idx) {
+			t.Error("expected gencat_bus:566 NOT to be suppressed by atm_urban:LIO-566")
+		}
+		if isGencatBusDuplicate("L0393", "Alsina Graells", prof("L0393", andorraPts...), idx) {
+			t.Error("expected gencat_bus:L0393 NOT to be suppressed by atm_urban:AND-Bcn-Andor")
+		}
+		if isGencatBusDuplicate("L0395", "Alsina Graells", prof("L0395", lleidaAndPts...), idx) {
+			t.Error("expected gencat_bus:L0395 NOT to be suppressed by atm_urban:AND-Llei-Andor")
+		}
+
+		// Conversely, sagales:566 must not suppress atm_urban:LIO-566.
+		idxSag := newDedicatedBusIndex()
+		recordDedicatedBus(idxSag, sagalesAgencyID, "566", prof("566", border566Pts...))
+		if isBusCatalogDuplicate(atmUrbanAgencyID, "LIO-566", "LIO-566", "", prof("LIO-566", border566Pts...), idxSag) {
+			t.Error("expected atm_urban:LIO-566 NOT to be suppressed by sagales:566")
+		}
+	})
+}
+
+func TestHasASCIIEdgeDigit(t *testing.T) {
+	cases := []struct {
+		in   string
+		want bool
+	}{
+		{"L5", true},
+		{"6", true},
+		{"42A", true},
+		{"0", true},
+		{"", false},
+		{"Nord", false},
+		{"BUC", false},
+		{"-", false},
+	}
+	for _, tc := range cases {
+		if got := hasASCIIEdgeDigit(tc.in); got != tc.want {
+			t.Errorf("hasASCIIEdgeDigit(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestGencatNormCodeCandidates(t *testing.T) {
+	cases := []struct {
+		name        string
+		displayCode string
+		wantHas     []string
+		wantAbsent  []string
+	}{
+		{
+			name:        "hyphenated all parts with digit splits",
+			displayCode: "L5-L6",
+			wantHas:     []string{"l5l6", "l5", "5", "l6", "6"},
+		},
+		{
+			name:        "hyphenated numeric parts split with L variants",
+			displayCode: "424-425",
+			wantHas:     []string{"424425", "424", "l424", "425", "l425"},
+		},
+		{
+			name:        "hyphenated non-digit part does not split",
+			displayCode: "E4-Nord",
+			wantHas:     []string{"e4nord"},
+			wantAbsent:  []string{"e4", "nord"},
+		},
+		{
+			name:        "trailing hyphen empty part does not split",
+			displayCode: "L5-",
+			wantHas:     []string{"l5", "5"},
+			wantAbsent:  []string{""},
+		},
+		{
+			name:        "leading hyphen empty part does not split",
+			displayCode: "-L5",
+			wantHas:     []string{"l5", "5"},
+			wantAbsent:  []string{""},
+		},
+		{
+			name:        "multi-token space separated",
+			displayCode: "424 425",
+			wantHas:     []string{"424 425", "424", "l424", "425", "l425"},
+		},
+		{
+			name:        "empty input returns empty slice",
+			displayCode: "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := gencatNormCodeCandidates(tc.displayCode)
+			if tc.displayCode == "" && len(got) != 0 {
+				t.Fatalf("gencatNormCodeCandidates(%q) = %v, want empty", tc.displayCode, got)
+			}
+			for _, w := range tc.wantHas {
+				if !containsString(got, w) {
+					t.Errorf("gencatNormCodeCandidates(%q) = %v, missing %q", tc.displayCode, got, w)
+				}
+			}
+			for _, a := range tc.wantAbsent {
+				if containsString(got, a) {
+					t.Errorf("gencatNormCodeCandidates(%q) = %v, unexpectedly contained %q", tc.displayCode, got, a)
+				}
+			}
+		})
+	}
+}
+
+func TestGencatBusDuplicateSupersederScheduleAliasAndCodeFallback(t *testing.T) {
+	prof := func(code string, pts ...[2]float64) *rtLineProfile {
+		stops := make([]rtLineStop, len(pts))
+		for i, p := range pts {
+			stops[i] = rtLineStop{ID: code + "_" + itoa(i), Name: code + " Stop " + itoa(i), Lat: p[0], Lon: p[1]}
+		}
+		return &rtLineProfile{Code: code, Directions: []rtLineDirection{{Stops: stops, Geometry: pts}}}
+	}
+
+	t.Run("schedule alias overlap c15 to 845 and 120 to l0425", func(t *testing.T) {
+		maresmePts := [][2]float64{{41.5385, 2.4450}, {41.5520, 2.4100}}
+		lleidaPts := [][2]float64{{41.6176, 0.6200}, {41.5640, 0.5250}}
+		distantPts := [][2]float64{{42.2660, 2.9610}, {42.2710, 2.9680}}
+
+		idx := newDedicatedBusIndex()
+		// Record the alias target codes directly so direct lookup on "c15"/"120" misses
+		// and gencatBusDuplicateSuperseder must resolve via gencatBusScheduleAliases.
+		recordDedicatedBus(idx, movAgencyID, "845", prof("845", maresmePts...))
+		recordDedicatedBus(idx, movLleidaAgencyID, "L0425", prof("L0425", lleidaPts...))
+
+		if w, dup := gencatBusDuplicateSuperseder("C-15", "", prof("C-15", maresmePts...), idx); !dup || w != movAgencyID {
+			t.Errorf("alias c15->845: got (%q, %v), want (%q, true)", w, dup, movAgencyID)
+		}
+		if w, dup := gencatBusDuplicateSuperseder("120", "", prof("120", lleidaPts...), idx); !dup || w != movLleidaAgencyID {
+			t.Errorf("alias 120->l0425: got (%q, %v), want (%q, true)", w, dup, movLleidaAgencyID)
+		}
+		if w, dup := gencatBusDuplicateSuperseder("C-15", "", prof("C-15", distantPts...), idx); dup {
+			t.Errorf("distant alias c15 should not match 845, got (%q, %v)", w, dup)
+		}
+	})
+
+	t.Run("busCatalogDuplicateSuperseder gencat_bus secondary code fallback", func(t *testing.T) {
+		pts := [][2]float64{{41.4800, 2.2800}, {41.5100, 2.3100}}
+		idx := newDedicatedBusIndex()
+		recordDedicatedBus(idx, sagalesAgencyID, "L0885", prof("L0885", pts...))
+
+		// displayCode "ALT9" does not match, so gencat_bus falls back to code "L0885".
+		w, dup := busCatalogDuplicateSuperseder(gencatBusAgencyID, "L0885", "ALT9", "", prof("L0885", pts...), idx)
+		if !dup || w != sagalesAgencyID {
+			t.Errorf("gencat_bus secondary code fallback: got (%q, %v), want (%q, true)", w, dup, sagalesAgencyID)
+		}
+	})
 }

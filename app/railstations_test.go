@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"strings"
 	"testing"
 )
@@ -169,5 +170,264 @@ func TestNearbyCatalogStops(t *testing.T) {
 	}
 	if got[0].Num("distanceMeters") > got[1].Num("distanceMeters") {
 		t.Errorf("results not sorted by distance: %v > %v", got[0].Num("distanceMeters"), got[1].Num("distanceMeters"))
+	}
+}
+
+func TestSearchCatalogLinesRankingAndEdges(t *testing.T) {
+	// Guard clauses: empty/punctuation queries and limit <= 0 return nil.
+	for _, q := range []string{"", "   ", "---"} {
+		if got := searchCatalogLines(q, 10); got != nil {
+			t.Errorf("searchCatalogLines(%q, 10) = %v, want nil", q, got)
+		}
+	}
+	if got := searchCatalogLines("L1", 0); got != nil {
+		t.Errorf("searchCatalogLines(L1, 0) = %v, want nil", got)
+	}
+	if got := searchCatalogLines("L1", -3); got != nil {
+		t.Errorf("searchCatalogLines(L1, -3) = %v, want nil", got)
+	}
+
+	origMovShort := movOperator.ShortName
+	movOperator.ShortName = ""
+	t.Cleanup(func() {
+		movOperator.ShortName = origMovShort
+		catSearchMu.Lock()
+		catSearchCache = nil
+		catSearchMu.Unlock()
+	})
+
+	mkProf := func(code string) *rtLineProfile {
+		return &rtLineProfile{
+			Code: code,
+			Directions: []rtLineDirection{
+				{DirectionID: 0, Stops: []rtLineStop{{ID: code + "_S1", Name: "Stop " + code, Lat: 41.4, Lon: 2.1}}},
+			},
+		}
+	}
+
+	// Seed multi-operator lines to exercise all rank tiers (0..5), mode order (rail < metro < tram < bus),
+	// displayCode length tie-breaker, catalog idx tie-breaker, limit slicing, and empty ShortName fallback.
+	setTestRTCatalogOp(t, "fgc", &rtCatalogOp{
+		AgencyID: "fgc", Mode: "rail",
+		Lines: []rtRoute{
+			{Code: "L100", Name: "Vallès Long"},
+			{Code: "L10", Name: "Vallès Short"},
+			{Code: "L11", Name: "Vallès Second"},
+			{Code: "X9", Name: "L1 Express Corridor"},
+			{Code: "BL1", Name: "Coastal Branch"},
+			{Code: "L1", Name: "Rail Exact", Color: "#112233"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"L100": mkProf("L100"),
+			"L10":  mkProf("L10"),
+			"L11":  mkProf("L11"),
+			"X9":   mkProf("X9"),
+			"BL1":  mkProf("BL1"),
+			"L1":   mkProf("L1"),
+		},
+	})
+	setTestRTCatalogOp(t, "tmb", &rtCatalogOp{
+		AgencyID: "tmb", Mode: "bus",
+		Lines:    []rtRoute{{Code: "L1", Name: "Hospital de Bellvitge - Fondo"}},
+		Profiles: map[string]*rtLineProfile{"L1": mkProf("L1")},
+	})
+	setTestRTCatalogOp(t, "tram_tbx", &rtCatalogOp{
+		AgencyID: "tram_tbx", Mode: "tram",
+		Lines:    []rtRoute{{Code: "L1", Name: "Trambaix L1"}},
+		Profiles: map[string]*rtLineProfile{"L1": mkProf("L1")},
+	})
+	setTestRTCatalogOp(t, "moventis", &rtCatalogOp{
+		AgencyID: "moventis", Mode: "bus",
+		Lines:    []rtRoute{{Code: "L1", Name: "Bus Exact"}},
+		Profiles: map[string]*rtLineProfile{"L1": mkProf("L1")},
+	})
+
+	// Query "L1":
+	// Rank 0 (exact code): fgc:L1 (rail), tmb:L1 (metro), tram_tbx:L1 (tram), moventis:L1 (bus)
+	// Rank 1 (prefix code): fgc:L10 (len 3, idx 2), fgc:L11 (len 3, idx 3), fgc:L100 (len 4, idx 1)
+	// Rank 2 (prefix name): fgc:X9 ("L1 Express Corridor")
+	// Rank 3 (substring code): fgc:BL1 ("Coastal Branch")
+	got := searchCatalogLines("L1", 20)
+	wantOrder := []string{
+		"fgc:L1",
+		"tmb:L1",
+		"tram_tbx:L1",
+		"moventis:L1",
+		"fgc:L10",
+		"fgc:L11",
+		"fgc:L100",
+		"fgc:X9",
+		"fgc:BL1",
+	}
+	if len(got) != len(wantOrder) {
+		t.Fatalf("searchCatalogLines(L1) len = %d, want %d: %s", len(got), len(wantOrder), toJSON(got))
+	}
+	for i, wantID := range wantOrder {
+		o := got[i].(*Obj)
+		if id := jsString(o.Get("lineId")); id != wantID {
+			t.Errorf("rank[%d] lineId = %q, want %q (full=%s)", i, id, wantID, toJSON(got))
+		}
+	}
+	// Verify empty ShortName fell back to operator Name for moventis:L1.
+	if zone := jsString(got[3].(*Obj).Get("zone")); zone != movOperator.Name {
+		t.Errorf("moventis zone = %q, want fallback Name %q", zone, movOperator.Name)
+	}
+
+	// Limit truncation returns only top N results.
+	limited := searchCatalogLines("L1", 3)
+	if len(limited) != 3 {
+		t.Fatalf("searchCatalogLines(L1, 3) len = %d, want 3", len(limited))
+	}
+
+	// Multi-token rank 4 (exact code + operator) and rank 5 (non-exact multi-token).
+	r4 := searchCatalogLines("l10 fgc", 10)
+	if len(r4) != 1 || jsString(r4[0].(*Obj).Get("lineId")) != "fgc:L10" {
+		t.Errorf("multi-token rank 4 (l10 fgc): got %s", toJSON(r4))
+	}
+	r5 := searchCatalogLines("express fgc", 10)
+	if len(r5) != 1 || jsString(r5[0].(*Obj).Get("lineId")) != "fgc:X9" {
+		t.Errorf("multi-token rank 5 (express fgc): got %s", toJSON(r5))
+	}
+}
+
+func TestNearbyCatalogStopsAndSnapshotEdges(t *testing.T) {
+	// Guard clauses: NaN coords, non-positive radius or limit return nil.
+	if got := nearbyCatalogStops(math.NaN(), 2.248, 500, 10); got != nil {
+		t.Errorf("NaN lat: want nil, got %v", got)
+	}
+	if got := nearbyCatalogStops(41.449, math.NaN(), 500, 10); got != nil {
+		t.Errorf("NaN lon: want nil, got %v", got)
+	}
+	if got := nearbyCatalogStops(41.449, 2.248, 0, 10); got != nil {
+		t.Errorf("radius=0: want nil, got %v", got)
+	}
+	if got := nearbyCatalogStops(41.449, 2.248, 500, 0); got != nil {
+		t.Errorf("limit=0: want nil, got %v", got)
+	}
+
+	origMovShort := movOperator.ShortName
+	movOperator.ShortName = ""
+	t.Cleanup(func() {
+		movOperator.ShortName = origMovShort
+		catSearchMu.Lock()
+		catSearchCache = nil
+		catSearchMu.Unlock()
+	})
+
+	// Seed moventis with:
+	// - non-consecutive duplicate route code ("C-10", "C-11", "C-10") to hit duplicate line dedup loop
+	// - unnamed stop ("---") to hit nameKey = st.ID fallback
+	// - empty-ID stop at same coords to hit primaryStopID == "" fallback
+	// - stop in same 0.01° cell (4144, 224) but outside dLat/dLon bounding box
+	setTestRTCatalogOp(t, "moventis", &rtCatalogOp{
+		AgencyID: "moventis", Mode: "bus",
+		Lines: []rtRoute{
+			{Code: "C-10", Name: "Mataró - Barcelona"},
+			{Code: "C-11", Name: "Mataró - Granollers"},
+			{Code: "C-10", Name: "Mataró - Barcelona Dup"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"C-10": {Code: "C-10", Directions: []rtLineDirection{
+				{DirectionID: 0, Stops: []rtLineStop{
+					{ID: "MULTI_STOP", Name: "Estació Central", Lat: 41.4450, Lon: 2.2450},
+					{ID: "UNNAMED_1", Name: "---", Lat: 41.4450, Lon: 2.2450},
+					{ID: "", Name: "Sense Codi", Lat: 41.4450, Lon: 2.2450},
+					{ID: "SAME_CELL_FAR", Name: "Cell Edge", Lat: 41.4495, Lon: 2.2450},
+				}},
+			}},
+			"C-11": {Code: "C-11", Directions: []rtLineDirection{
+				{DirectionID: 0, Stops: []rtLineStop{
+					{ID: "MULTI_STOP", Name: "Estació Central", Lat: 41.4450, Lon: 2.2450},
+				}},
+			}},
+		},
+	})
+
+	// Query at (41.4450, 2.2450) with 50m radius:
+	// - SAME_CELL_FAR is in cell (4144, 224) but |lat-41.4450|=0.0045 > dLat (~0.00047), skipped by bbox guard.
+	// - MULTI_STOP has 2 deduplicated lines (C-10, C-11) and ranks before single-line stops at same distance (0m).
+	got := nearbyCatalogStops(41.4450, 2.2450, 50, 10)
+	if len(got) != 3 {
+		t.Fatalf("want 3 stops within 50m, got %d: %s", len(got), toJSON(got))
+	}
+	if name := jsString(got[0].Get("name")); name != "Estació Central" {
+		t.Errorf("first stop = %q, want Estació Central (2 lines tie-breaker)", name)
+	}
+	lines, _ := got[0].Get("lines").([]any)
+	if len(lines) != 2 {
+		t.Errorf("Estació Central lines = %d, want 2 (duplicate C-10 deduped): %s", len(lines), toJSON(lines))
+	}
+	if agency := jsString(got[0].Get("agency")); agency != movOperator.Name {
+		t.Errorf("agency = %q, want empty ShortName fallback %q", agency, movOperator.Name)
+	}
+
+	// Limit truncation in nearbyCatalogStops.
+	limited := nearbyCatalogStops(41.4450, 2.2450, 50, 1)
+	if len(limited) != 1 {
+		t.Fatalf("nearbyCatalogStops limit=1: got %d", len(limited))
+	}
+
+	// High-latitude query exercises cosLat < 0.1 clamp without panicking or returning bad results.
+	if polar := nearbyCatalogStops(89.0, 0.0, 100, 5); len(polar) != 0 {
+		t.Errorf("polar query expected 0 stops, got %d", len(polar))
+	}
+}
+
+func TestSearchOperatorStopsTieBreakersAndFallbacks(t *testing.T) {
+	if got := searchOperatorStops(reportOperators, "sants", 0); got != nil {
+		t.Errorf("limit=0: want nil, got %v", got)
+	}
+
+	origMovShort := movOperator.ShortName
+	movOperator.ShortName = ""
+	t.Cleanup(func() {
+		movOperator.ShortName = origMovShort
+		catSearchMu.Lock()
+		catSearchCache = nil
+		catSearchMu.Unlock()
+	})
+
+	setTestRTCatalogOp(t, "moventis", &rtCatalogOp{
+		AgencyID: "moventis", Mode: "bus",
+		Lines: []rtRoute{
+			{Code: "B1", Name: "Line B1"},
+			{Code: "B2", Name: "Line B2"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"B1": {Code: "B1", Directions: []rtLineDirection{
+				{DirectionID: 0, Stops: []rtLineStop{
+					{ID: "S_SUB", Name: "Barcelona-Sants", Lat: 41.379, Lon: 2.140},
+					{ID: "S_PREF_B", Name: "Sants Rambla", Lat: 41.375, Lon: 2.135},
+					{ID: "S_PREF_A", Name: "Sants Estació", Lat: 41.378, Lon: 2.139},
+					{ID: "S_EXACT", Name: "Sants", Lat: 41.377, Lon: 2.138},
+				}},
+			}},
+			"B2": {Code: "B2", Directions: []rtLineDirection{
+				{DirectionID: 0, Stops: []rtLineStop{
+					{ID: "S_PREF_B", Name: "Sants Rambla", Lat: 41.375, Lon: 2.135},
+				}},
+			}},
+		},
+	})
+
+	got := searchOperatorStops([]operatorInfo{movOperator}, "sants", 10)
+	// Expected order:
+	// 1. "Sants" (exact match)
+	// 2. "Sants Rambla" (prefix match, 2 lines)
+	// 3. "Sants Estació" (prefix match, 1 line)
+	// 4. "Barcelona-Sants" (substring match)
+	wantNames := []string{"Sants", "Sants Rambla", "Sants Estació", "Barcelona-Sants"}
+	if len(got) != len(wantNames) {
+		t.Fatalf("got %d stops, want %d: %s", len(got), len(wantNames), toJSON(got))
+	}
+	for i, want := range wantNames {
+		o := got[i].(*Obj)
+		if name := jsString(o.Get("stopName")); name != want {
+			t.Errorf("stop[%d] = %q, want %q", i, name, want)
+		}
+	}
+	// Verify empty ShortName fell back to movOperator.Name in zone.
+	if zone := jsString(got[0].(*Obj).Get("zone")); !strings.HasPrefix(zone, movOperator.Name+" · ") {
+		t.Errorf("zone = %q, want prefix %q", zone, movOperator.Name+" · ")
 	}
 }

@@ -6,6 +6,7 @@ package main
 // whose filters (phantom stretches, service hours) are bus-specific.
 
 import (
+	"context"
 	"errors"
 	"math"
 	"sort"
@@ -167,10 +168,19 @@ func railDayCutoff(cutoff float64) (cutoffDate string, boundaryEnd float64) {
 // GTFS-RT operator: totals, punctuality buckets, lines and worst stations.
 // feeds is the pollers' live state (nil when they are off).
 func (h *HistoryDB) getOperatorReport(hours float64, feeds map[string]*Obj) (*Obj, error) {
+	return h.getOperatorReportCtx(context.Background(), hours, feeds)
+}
+
+func (h *HistoryDB) getOperatorReportCtx(ctx context.Context, hours float64, feeds map[string]*Obj) (*Obj, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if !h.ensureOpen() {
 		return O("hours", hours, "operators", []any{}), nil
 	}
-	r, err := h.acquireReader()
+	r, err := h.acquireReaderCtx(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -691,6 +701,15 @@ func operatorLineStopVisitScanner(
 // `hours`: per station and per hour of the day (Europe/Madrid). Stations
 // come back unordered; the server puts them in line order.
 func (h *HistoryDB) getOperatorLineReport(agencyID, line string, hours float64) (*Obj, error) {
+	return h.getOperatorLineReportCtx(context.Background(), agencyID, line, hours)
+}
+
+func (h *HistoryDB) getOperatorLineReportCtx(ctx context.Context, agencyID, line string, hours float64) (*Obj, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	var op *operatorInfo
 	for i := range reportOperators {
 		if reportOperators[i].ID == agencyID {
@@ -706,7 +725,7 @@ func (h *HistoryDB) getOperatorLineReport(agencyID, line string, hours float64) 
 	}
 	on := op.OnTimeMaxMins
 	cutoff := float64(nowMs()) - hours*3600000
-	r, err := h.acquireReader()
+	r, err := h.acquireReaderCtx(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -875,6 +894,15 @@ func (h *HistoryDB) getOperatorLineReport(agencyID, line string, hours float64) 
 // the Dades train report. nil when the operator is unknown or nothing was
 // recorded.
 func (h *HistoryDB) getRailLineStats(agencyID, line string, hours float64) (*Obj, error) {
+	return h.getRailLineStatsCtx(context.Background(), agencyID, line, hours)
+}
+
+func (h *HistoryDB) getRailLineStatsCtx(ctx context.Context, agencyID, line string, hours float64) (*Obj, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	var op *operatorInfo
 	for i := range reportOperators {
 		if reportOperators[i].ID == agencyID {
@@ -885,7 +913,7 @@ func (h *HistoryDB) getRailLineStats(agencyID, line string, hours float64) (*Obj
 		return nil, nil
 	}
 	on := op.OnTimeMaxMins
-	r, err := h.get(`SELECT COUNT(*) AS n, AVG(delay_mins) AS avgDelay, MAX(delay_mins) AS maxDelay,
+	r, err := h.getCtx(ctx, `SELECT COUNT(*) AS n, AVG(delay_mins) AS avgDelay, MAX(delay_mins) AS maxDelay,
 	    SUM(CASE WHEN delay_mins > ? THEN 1 ELSE 0 END) AS late,
 	    SUM(CASE WHEN delay_mins < -1 THEN 1 ELSE 0 END) AS early,
 	    SUM(CASE WHEN delay_mins >= -1 AND delay_mins <= ? THEN 1 ELSE 0 END) AS onTime

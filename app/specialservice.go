@@ -104,9 +104,13 @@ func (d *IngestionDaemon) pollSpecialServiceVehicles() {
 		return
 	}
 	specialLastProbe = now
+	ctx := d.lifecycleContext()
 	for _, ref := range refs {
-		list, err := d.w.siri.getLiveVehicles(ref)
-		if d.stopping.Load() {
+		if d.stopping.Load() || ctx.Err() != nil {
+			return
+		}
+		list, err := d.w.siri.getLiveVehiclesCtx(ctx, ref)
+		if d.stopping.Load() || ctx.Err() != nil {
 			return
 		}
 		if err != nil || list == nil {

@@ -38,8 +38,22 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 		}
 		for _, pr := range planRows {
 			detail := jsString(pr.Get("detail"))
-			if strings.Contains(strings.ToUpper(detail), "TEMP B-TREE") {
+			up := strings.ToUpper(detail)
+			if strings.Contains(up, "TEMP B-TREE") {
 				t.Errorf("query built a temporary B-tree:\n  plan: %s\n  sql:  %s", detail, q)
+			}
+			if strings.Contains(up, "EXCLUDED_VISITS") || strings.Contains(up, "EXCLUDED_LOGS") || strings.Contains(up, "RELINK_WINDOWS") {
+				t.Errorf("query plan referenced temp exclusion table:\n  plan: %s\n  sql:  %s", detail, q)
+			}
+		}
+	}
+
+	assertNoTempExclusions := func(t *testing.T, label string, queries []string) {
+		t.Helper()
+		for _, q := range queries {
+			low := strings.ToLower(q)
+			if strings.Contains(low, "excluded_visits") || strings.Contains(low, "excluded_logs") || strings.Contains(low, "relink_windows") {
+				t.Errorf("%s referenced temp exclusion table: %s", label, q)
 			}
 		}
 	}
@@ -63,11 +77,7 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 		h.onQuery = func(q string) {
 			allQueries = append(allQueries, q)
 			u := strings.ToUpper(strings.Join(strings.Fields(q), " "))
-			// The Go-side service filter (populateExcludedTable) reads the
-			// window once to build temp.excluded_visits; that is not the
-			// report scan, which is the query applying the exclusion.
 			if strings.HasPrefix(u, "SELECT ") && strings.Contains(u, "FROM STOP_VISITS") &&
-				strings.Contains(u, "TEMP.EXCLUDED_VISITS") &&
 				!(strings.HasPrefix(u, "SELECT 1 FROM STOP_VISITS") && strings.HasSuffix(u, "LIMIT 1")) {
 				scanQueries = append(scanQueries, q)
 			}
@@ -81,6 +91,7 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 			t.Fatalf("expected non-zero arrivals in journalismReport fixture")
 		}
 		assertNoMadridUDF(t, "journalismReport(stop_visits)", allQueries)
+		assertNoTempExclusions(t, "journalismReport(stop_visits)", allQueries)
 		if len(scanQueries) != 1 {
 			t.Fatalf("expected 1 stop_visits scan query, got %d: %q", len(scanQueries), scanQueries)
 		}
@@ -98,7 +109,8 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 			allQueries = append(allQueries, q)
 			u := strings.ToUpper(strings.Join(strings.Fields(q), " "))
 			if strings.HasPrefix(u, "SELECT ") && strings.Contains(u, "FROM DELAY_LOGS") &&
-				strings.Contains(u, "TEMP.EXCLUDED_LOGS") {
+				!strings.Contains(u, "INDEXED BY IDX_DELAY_VEH_COVER") &&
+				!strings.Contains(u, "VEHICLE_ID = ?") {
 				scanQueries = append(scanQueries, q)
 			}
 		}
@@ -111,6 +123,7 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 			t.Fatalf("expected non-zero arrivals in journalismReport fallback fixture")
 		}
 		assertNoMadridUDF(t, "journalismReport(delay_logs)", allQueries)
+		assertNoTempExclusions(t, "journalismReport(delay_logs)", allQueries)
 		if len(scanQueries) != 1 {
 			t.Fatalf("expected 1 delay_logs scan query, got %d", len(scanQueries))
 		}
@@ -128,11 +141,7 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 		h.onQuery = func(q string) {
 			allQueries = append(allQueries, q)
 			u := strings.ToUpper(strings.Join(strings.Fields(q), " "))
-			// The Go-side service filter (populateExcludedTable) reads the
-			// window once to build temp.excluded_visits; that is not the
-			// report scan, which is the query applying the exclusion.
 			if strings.HasPrefix(u, "SELECT ") && strings.Contains(u, "FROM STOP_VISITS") &&
-				strings.Contains(u, "TEMP.EXCLUDED_VISITS") &&
 				!(strings.HasPrefix(u, "SELECT 1 FROM STOP_VISITS") && strings.HasSuffix(u, "LIMIT 1")) {
 				scanQueries = append(scanQueries, q)
 			}
@@ -146,6 +155,7 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 			t.Fatalf("expected non-zero visits in monthlyReport fixture")
 		}
 		assertNoMadridUDF(t, "monthlyReport(stop_visits)", allQueries)
+		assertNoTempExclusions(t, "monthlyReport(stop_visits)", allQueries)
 		if len(scanQueries) != 1 {
 			t.Fatalf("expected 1 stop_visits scan query, got %d: %q", len(scanQueries), scanQueries)
 		}
@@ -163,7 +173,8 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 			allQueries = append(allQueries, q)
 			u := strings.ToUpper(strings.Join(strings.Fields(q), " "))
 			if strings.HasPrefix(u, "SELECT ") && strings.Contains(u, "FROM DELAY_LOGS") &&
-				strings.Contains(u, "TEMP.EXCLUDED_LOGS") {
+				!strings.Contains(u, "INDEXED BY IDX_DELAY_VEH_COVER") &&
+				!strings.Contains(u, "VEHICLE_ID = ?") {
 				scanQueries = append(scanQueries, q)
 			}
 		}
@@ -176,6 +187,7 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 			t.Fatalf("expected non-zero visits in monthlyReport fallback fixture")
 		}
 		assertNoMadridUDF(t, "monthlyReport(delay_logs)", allQueries)
+		assertNoTempExclusions(t, "monthlyReport(delay_logs)", allQueries)
 		if len(scanQueries) != 1 {
 			t.Fatalf("expected 1 delay_logs scan query, got %d", len(scanQueries))
 		}
@@ -393,7 +405,7 @@ func BenchmarkObservatoryStreaming100k(b *testing.B) {
 			return err
 		}
 		defer rdr.close()
-		_, err = rdr.scanJournalismReport(cutoff7d, float64(nowMs()), true, "")
+		_, err = rdr.scanJournalismReport(cutoff7d, float64(nowMs()), true, &anomalyIndex{})
 		return err
 	}
 
@@ -425,7 +437,7 @@ func BenchmarkObservatoryStreaming100k(b *testing.B) {
 		}
 		defer rdr.close()
 		where := `WHERE last_ts >= ? AND last_ts < ? AND ` + validDelaySQL + mataroVisitsScopeSQL
-		_, err = rdr.scanMonthlyReport("stop_visits", "last_ts", where, mr.StartTs, mr.EndTs, effectiveEndTs)
+		_, err = rdr.scanMonthlyReport("stop_visits", "last_ts", where, mr.StartTs, mr.EndTs, effectiveEndTs, true, &anomalyIndex{})
 		return err
 	}
 

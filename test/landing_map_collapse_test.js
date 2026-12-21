@@ -51,7 +51,7 @@ function makeClassList(initial = []) {
   };
 }
 
-function makeEl(id, extra = {}) {
+function makeEl(id, extra = {}, onFocus = null) {
   const listeners = new Map();
   const attrs = new Map();
   const children = [];
@@ -62,6 +62,8 @@ function makeEl(id, extra = {}) {
     className: '',
     dataset: {},
     style: {},
+    disabled: false,
+    hidden: false,
     inert: false,
     focusCount: 0,
     lastFocusOpts: null,
@@ -83,6 +85,7 @@ function makeEl(id, extra = {}) {
       el.focusCount++;
       el.lastFocusOpts = opts || null;
       if (typeof extra.onFocus === 'function') extra.onFocus(el);
+      if (typeof onFocus === 'function') onFocus(el);
     },
     append(child) {
       children.push(child);
@@ -119,20 +122,28 @@ function createHarness({ initialScrollY = 0, osReduced = false, reducedAttr = fa
     static now() { return nowMs; }
   };
 
+  let activeElement = null;
   const documentObj = {
     title: '',
     body,
-    activeElement: null,
+    get activeElement() { return activeElement; },
+    set activeElement(v) { activeElement = v; },
     documentElement: {
       setAttribute(k, v) { docAttrs.set(k, String(v)); },
       getAttribute(k) { return docAttrs.has(k) ? docAttrs.get(k) : null; },
       removeAttribute(k) { docAttrs.delete(k); }
     },
     getElementById(id) {
-      if (!elements.has(id)) {
-        elements.set(id, makeEl(id, { onFocus: (el) => { documentObj.activeElement = el; } }));
-      }
-      return elements.get(id);
+      if (elements.has(id)) return elements.get(id);
+      const created = makeEl(id, { onFocus: (el) => { activeElement = el; } });
+      elements.set(id, created);
+      return created;
+    },
+    removeElementById(id) {
+      elements.set(id, null);
+    },
+    restoreElementById(id, el) {
+      elements.set(id, el);
     },
     querySelector() { return null; },
     querySelectorAll() { return []; },
@@ -754,6 +765,94 @@ console.log('🧪 Testing landing map collapse scroll guard & reduced-motion scr
   assert.equal(mapEl.getAttribute('aria-hidden'), null, 'showActiveLineView removes aria-hidden');
 
   ok('collapsed landing map sets inert + aria-hidden, relocates trapped focus safely, and restores on expand/active-line');
+}
+
+// 11. Dedicated #btn-landing-expand-map button: click activation, reduced motion,
+//     invalidateSize(), keyboard focus handoff, i18n parity, and CSS guardrails.
+{
+  const h = createHarness({ initialScrollY: 220, osReduced: false });
+  h.body.classList.add('is-landing-view', 'is-map-collapsed');
+  const expandBtn = h.documentObj.getElementById('btn-landing-expand-map');
+  const fsBtn = h.documentObj.getElementById('network-map-fullscreen');
+  const heroInput = h.documentObj.getElementById('landing-hero-search-input');
+
+  // Re-calling setupLandingMapCollapse is idempotent for #btn-landing-expand-map.
+  h.app.setupLandingMapCollapse();
+  assert.equal(expandBtn.listenerCount('click'), 1, '#btn-landing-expand-map click listener is bound once');
+
+  // 10a. Unfocused click expands, scrolls smoothly to top, calls invalidateSize(), and does not steal focus.
+  const otherEl = h.documentObj.getElementById('other-control');
+  h.documentObj.activeElement = otherEl;
+  expandBtn.click();
+  assert.equal(h.body.classList.contains('is-map-collapsed'), false, 'clicking #btn-landing-expand-map clears is-map-collapsed');
+  assert.deepEqual(h.scrollCalls.at(-1), { top: 0, behavior: 'smooth' }, 'click scrolls smoothly to top when motion is not reduced');
+  assert.equal(h.app._scrollingToLandingTop, true, 'click arms _scrollingToLandingTop during smooth scroll');
+  h.flushRaf();
+  assert.equal(h.getInvalidateCount(), 1, 'click triggers map invalidateSize via rAF');
+  assert.equal(h.documentObj.activeElement, otherEl, 'unfocused click does not steal focus');
+
+  // 10b. Keyboard/focused activation relocates focus to #network-map-fullscreen with preventScroll: true.
+  h.body.classList.add('is-map-collapsed');
+  h.setScrollY(180);
+  expandBtn.focus();
+  assert.equal(h.documentObj.activeElement, expandBtn, 'precondition: expand button holds focus');
+  expandBtn.click();
+  assert.equal(h.body.classList.contains('is-map-collapsed'), false, 'focused activation clears is-map-collapsed');
+  assert.equal(h.documentObj.activeElement, fsBtn, 'focused activation moves focus to #network-map-fullscreen');
+  assert.equal(fsBtn.lastFocusOpts?.preventScroll, true, 'focus handoff uses preventScroll: true');
+  h.flushRaf();
+  assert.equal(h.getInvalidateCount(), 2, 'focused activation triggers invalidateSize via rAF');
+
+  // 10c. Fallback to #landing-hero-search-input when #network-map-fullscreen is disabled, hidden, or missing.
+  h.body.classList.add('is-map-collapsed');
+  fsBtn.disabled = true;
+  expandBtn.focus();
+  expandBtn.click();
+  assert.equal(h.documentObj.activeElement, heroInput, 'falls back to #landing-hero-search-input when #network-map-fullscreen is disabled');
+  assert.equal(heroInput.lastFocusOpts?.preventScroll, true, 'fallback focus handoff uses preventScroll: true');
+  fsBtn.disabled = false;
+
+  h.body.classList.add('is-map-collapsed');
+  fsBtn.hidden = true;
+  expandBtn.focus();
+  expandBtn.click();
+  assert.equal(h.documentObj.activeElement, heroInput, 'falls back to #landing-hero-search-input when #network-map-fullscreen is hidden');
+  fsBtn.hidden = false;
+
+  h.body.classList.add('is-map-collapsed');
+  h.documentObj.removeElementById('network-map-fullscreen');
+  expandBtn.focus();
+  expandBtn.click();
+  assert.equal(h.documentObj.activeElement, heroInput, 'falls back to #landing-hero-search-input when #network-map-fullscreen is missing');
+  h.documentObj.restoreElementById('network-map-fullscreen', fsBtn);
+
+  // 10d. Reduced-motion preference uses behavior: 'auto' on button activation.
+  const hReduced = createHarness({ initialScrollY: 220, osReduced: true });
+  hReduced.body.classList.add('is-landing-view', 'is-map-collapsed');
+  const expandBtnReduced = hReduced.documentObj.getElementById('btn-landing-expand-map');
+  expandBtnReduced.click();
+  assert.equal(hReduced.body.classList.contains('is-map-collapsed'), false, 'reduced-motion click clears is-map-collapsed');
+  assert.deepEqual(hReduced.scrollCalls.at(-1), { top: 0, behavior: 'auto' }, 'reduced-motion click scrolls with behavior: "auto"');
+  hReduced.flushRaf();
+  assert.equal(hReduced.getInvalidateCount(), 1, 'reduced-motion click invokes invalidateSize');
+
+  // 10e. Markup, trilingual i18n parity, and desktop/mobile CSS rules.
+  const indexHtml = fl.read('public/index.html');
+  assert.match(indexHtml, /id="btn-landing-expand-map"/, 'index.html renders #btn-landing-expand-map');
+  assert.match(indexHtml, /data-i18n-aria-label="netMap\.showMapWindow"[^>]*aria-label="Mostra el mapa"/, '#btn-landing-expand-map binds Catalan aria-label to netMap.showMapWindow');
+  assert.match(indexHtml, /data-i18n="netMap\.showMapWindow">Mostra el mapa</, '#btn-landing-expand-map renders Catalan visible label from netMap.showMapWindow');
+
+  for (const locale of ['es', 'en']) {
+    const src = fl.read(`public/js/i18n/main/${locale}.js`);
+    assert.match(src, /'netMap\.showMapWindow'\s*:\s*"[^"]+"/, `${locale}.js defines netMap.showMapWindow`);
+  }
+
+  const desktopCss = fl.read('public/css/screens/landing-desktop.css');
+  assert.match(desktopCss, /\.landing-sheet-expand-map-btn[\s\S]*?display:\s*none;/, 'landing-desktop.css hides .landing-sheet-expand-map-btn by default');
+  assert.match(desktopCss, /body\.is-landing-view\.is-map-collapsed\s+\.landing-sheet-expand-map-btn\s*\{[\s\S]*?min-height:\s*max\(32px,\s*var\(--target-size-min\)\);/, 'landing-desktop.css enforces >= 32px desktop and 40px mobile (--target-size-min) min-height');
+  assert.match(desktopCss, /body\.is-landing-view\.is-map-collapsed\s+\.landing-sheet-expand-map-btn:focus-visible\s*\{[\s\S]*?outline:\s*2px solid var\(--focus-ring\);/, 'landing-desktop.css sets 2px solid var(--focus-ring) on :focus-visible');
+
+  ok('#btn-landing-expand-map restores collapsed map on click/keyboard with focus handoff, reduced motion, i18n parity, and target-size/focus CSS');
 }
 
 console.log('🎉 ALL LANDING MAP COLLAPSE ASSERTIONS PASSED!');

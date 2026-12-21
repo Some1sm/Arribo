@@ -5,8 +5,8 @@ package main
 
 import (
 	"container/heap"
+	"context"
 	"database/sql"
-	"log"
 	"math"
 	"regexp"
 	"sort"
@@ -304,22 +304,11 @@ func (h *incidentTopKHeap) materialize(isAnomaly float64) ([]*Obj, error) {
 }
 
 func (h *HistoryDB) getDelayIncidents(opts *Obj) *Obj {
-	lineCode := optOr(opts, "lineCode", "all")
-	hours := optOr(opts, "hours", 168.0)
-	limit := optOr(opts, "limit", 20.0)
-	minDelay := optOr(opts, "minDelay", 5.0)
-	if !h.ensureOpen() {
-		return incidentsShell(lineCode, hours, minDelay, false)
-	}
-	res, err := h.delayIncidents(lineCode, hours, limit, minDelay)
-	if err != nil {
-		log.Printf("[HistoryDB] getDelayIncidents error: %s", err.Error())
-		return incidentsShell(lineCode, hours, minDelay, true)
-	}
+	res, _ := h.getDelayIncidentsCtx(context.Background(), opts)
 	return res
 }
 
-func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, error) {
+func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limit, minDelay any) (*Obj, error) {
 	hoursNum := math.Max(1, math.Min(720, orF(jsNumber(hours), 168)))
 	limitNum := math.Max(1, math.Min(100, orF(jsNumber(limit), 20)))
 	minDelayNum := math.Max(1, orF(jsNumber(minDelay), 5))
@@ -342,7 +331,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 	}
 	sqlWhere = appendMataroScope(sqlWhere, isAll)
 
-	rdr, err := h.acquireReader()
+	rdr, err := h.acquireReaderCtx(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -406,60 +395,75 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		jumpIdx = newAnomalyIndex(jumps, "staleFromTs", "staleToTs")
 		backIdx = newAnomalyIndex(backs, "staleFromTs", "staleToTs")
 		allWindowsIdx = newAnomalyIndex(ph.windows, "staleFromTs", "staleToTs")
-		if err := rdr.setRelinkWindows(ph.windows); err != nil {
-			return err
-		}
 
 		visitLineWhere := mataroVisitsScopeSQL
 		var visitLineParams []any
-		var visitCode any
 		if !isAll {
 			visitLineWhere = mataroAgencySQL + " AND line_code IN (?, ?)"
 			visitLineParams = []any{codeWithL, codeWithoutL}
-			visitCode = codeWithL
 		}
-		vf, err := rdr.serviceFilter(serviceFilterOpts{since: cutoff, until: now, lineCode: visitCode, tables: []string{"visits"}, windowsReady: true})
-		if err != nil {
-			return err
-		}
-		visitServiceWhere := "last_ts >= ? AND last_ts <= ? AND " + validDelaySQL + visitLineWhere + vf.visits
+		visitServiceWhere := "last_ts >= ? AND last_ts <= ? AND " + validDelaySQL + visitLineWhere
 
-		visitArgs := make([]any, 0, 3+len(visitLineParams))
-		visitArgs = append(visitArgs, minDelayNum, cutoff, now)
+		visitArgs := make([]any, 0, 2+len(visitLineParams))
+		visitArgs = append(visitArgs, cutoff, now)
 		visitArgs = append(visitArgs, visitLineParams...)
-		err = rdr.each(`
-          SELECT
-            stop_name as stopName,
-            madrid_hour(last_ts) as hourOfDay,
-            COUNT(*) as visits,
-            SUM(CASE WHEN delay_mins >= ? THEN 1 ELSE 0 END) as lateCnt
-          FROM stop_visits
-          WHERE `+visitServiceWhere+`
-          GROUP BY stop_name, hourOfDay
-        `, visitArgs, func(_ []string, vals []any) bool {
-			stopName := vals[0]
-			hourOfDay := jsString(vals[1])
-			visits := jsNumber(or(vals[2], 0.0))
-			lateCnt := jsNumber(or(vals[3], 0.0))
-			totalVisits += visits
-			if lateCnt > 0 {
-				sk := valueKey(stopName)
-				sa := visitStopCounts[sk]
-				if sa == nil {
-					sa = &stopCountAgg{stopName: stopName, key: sk}
-					visitStopCounts[sk] = sa
+		err = func() error {
+			rows, cancel, err := rdr.queryRows(`
+              SELECT
+                vehicle_id,
+                line_code,
+                stop_name,
+                first_ts,
+                last_ts,
+                delay_mins
+              FROM stop_visits
+              WHERE `+visitServiceWhere+`
+            `, visitArgs...)
+			if err != nil {
+				return err
+			}
+			defer cancel()
+			defer rows.Close()
+
+			var (
+				hourCache                     madridHourCache
+				vehicleID, lineCode, stopName sql.NullString
+				firstTs, lastTs, delayVal     numScan
+			)
+			for rows.Next() {
+				if err := rows.Scan(&vehicleID, &lineCode, &stopName, &firstTs, &lastTs, &delayVal); err != nil {
+					return err
 				}
-				sa.cnt += lateCnt
+				if isVisitRowExcluded(allWindowsIdx, vehicleID, lineCode, stopName, firstTs, lastTs, delayVal) {
+					continue
+				}
+				_, hourOfDay, _, lookupErr := hourCache.lookupFloat(lastTs.f, lastTs.valid)
+				if lookupErr != nil {
+					return lookupErr
+				}
+				totalVisits++
+				var lateCnt float64
+				if delayVal.valid && delayVal.f >= minDelayNum {
+					lateCnt = 1
+					stopNameAny := nullStrToAny(stopName)
+					sk := valueKey(stopNameAny)
+					sa := visitStopCounts[sk]
+					if sa == nil {
+						sa = &stopCountAgg{stopName: stopNameAny, key: sk}
+						visitStopCounts[sk] = sa
+					}
+					sa.cnt++
+				}
+				ha := visitHourCounts[hourOfDay]
+				if ha == nil {
+					ha = &hourVisitAgg{hourOfDay: hourOfDay}
+					visitHourCounts[hourOfDay] = ha
+				}
+				ha.visits++
+				ha.cnt += lateCnt
 			}
-			ha := visitHourCounts[hourOfDay]
-			if ha == nil {
-				ha = &hourVisitAgg{hourOfDay: hourOfDay}
-				visitHourCounts[hourOfDay] = ha
-			}
-			ha.visits += visits
-			ha.cnt += lateCnt
-			return true
-		})
+			return rows.Err()
+		}()
 		if err != nil {
 			return err
 		}
@@ -1871,21 +1875,23 @@ func buildVehicleTrajectoryFromRows(c *incTrack, minDelay float64, rows []trajRo
 	return t
 }
 
-func (h *HistoryDB) signalEvidence(vehicleID, fromTs, toTs any) *Obj {
+func (h *HistoryDB) signalEvidenceCtx(ctx context.Context, vehicleID, fromTs, toTs any) *Obj {
 	rdb, err := h.readPool()
 	if err != nil {
 		return O("signal", "unknown", "gaps", []any{}, "snapshots", 0.0, "fromTs", fromTs, "toTs", toTs)
 	}
-	return signalEvidenceOn(rdb, vehicleID, fromTs, toTs)
+	stmtCtx, cancel := deriveStmtContext(ctx, h.readContext(), historyDBQueryTimeout)
+	defer cancel()
+	return signalEvidenceOn(stmtCtx, rdb, vehicleID, fromTs, toTs)
 }
 
-func signalEvidenceOn(qr sqlQueryer, vehicleID, fromTs, toTs any) *Obj {
+func signalEvidenceOn(ctx context.Context, qr sqlQueryer, vehicleID, fromTs, toTs any) *Obj {
 	empty := O("signal", "unknown", "gaps", []any{}, "snapshots", 0.0, "fromTs", fromTs, "toTs", toTs)
 	f, t := jsNumber(fromTs), jsNumber(toTs)
 	if !truthy(vehicleID) || !isFinite(f) || !isFinite(t) || t < f {
 		return empty
 	}
-	rows, err := rowsOn(qr, `
+	rows, err := rowsOn(ctx, qr, `
         SELECT lost_ts AS lostTs, regained_ts AS regainedTs, gap_sec AS gapSec, stop_name AS stopName,
                at_terminal AS atTerminal, feed_wide AS feedWide
         FROM gps_gaps
@@ -1911,7 +1917,7 @@ func signalEvidenceOn(qr sqlQueryer, vehicleID, fromTs, toTs any) *Obj {
 			terminal = true
 		}
 	}
-	sn, err := getOn(qr, "SELECT COUNT(*) AS c FROM vehicle_snapshots WHERE vehicle_id = ? AND is_realtime = 1 AND timestamp >= ? AND timestamp <= ?", jsString(vehicleID), f, t)
+	sn, err := getOn(ctx, qr, "SELECT COUNT(*) AS c FROM vehicle_snapshots WHERE vehicle_id = ? AND is_realtime = 1 AND timestamp >= ? AND timestamp <= ?", jsString(vehicleID), f, t)
 	if err != nil || sn == nil {
 		return empty
 	}
@@ -1930,16 +1936,18 @@ func signalEvidenceOn(qr sqlQueryer, vehicleID, fromTs, toTs any) *Obj {
 	return O("signal", signal, "gaps", gaps, "snapshots", snapshots, "fromTs", fromTs, "toTs", toTs)
 }
 
-func (h *HistoryDB) snapshotTrail(vehicleID any, from, to float64) []*Obj {
+func (h *HistoryDB) snapshotTrailCtx(ctx context.Context, vehicleID any, from, to float64) []*Obj {
 	rdb, err := h.readPool()
 	if err != nil {
 		return []*Obj{}
 	}
-	return snapshotTrailOn(rdb, vehicleID, from, to)
+	stmtCtx, cancel := deriveStmtContext(ctx, h.readContext(), historyDBQueryTimeout)
+	defer cancel()
+	return snapshotTrailOn(stmtCtx, rdb, vehicleID, from, to)
 }
 
-func snapshotTrailOn(qr sqlQueryer, vehicleID any, from, to float64) []*Obj {
-	rows, err := rowsOn(qr, `SELECT lat, lon, speed_kmh as speedKmh, delay_mins as delayMins, timestamp FROM vehicle_snapshots WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ? ORDER BY timestamp ASC LIMIT 50`,
+func snapshotTrailOn(ctx context.Context, qr sqlQueryer, vehicleID any, from, to float64) []*Obj {
+	rows, err := rowsOn(ctx, qr, `SELECT lat, lon, speed_kmh as speedKmh, delay_mins as delayMins, timestamp FROM vehicle_snapshots WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ? ORDER BY timestamp ASC LIMIT 50`,
 		-1, jsString(vehicleID), from, to)
 	if err != nil {
 		return []*Obj{}
@@ -2268,10 +2276,12 @@ func emptyDataQuality() *Obj {
 }
 
 func (r *dbReader) delayDataQuality(hours, lineCode, minDelay any) *Obj {
-	return delayDataQualityOn(r.conn, hours, lineCode, minDelay)
+	ctx, cancel := r.stmtContext()
+	defer cancel()
+	return delayDataQualityOn(ctx, r.conn, hours, lineCode, minDelay)
 }
 
-func delayDataQualityOn(qr sqlQueryer, hours, lineCode, minDelay any) *Obj {
+func delayDataQualityOn(ctx context.Context, qr sqlQueryer, hours, lineCode, minDelay any) *Obj {
 	res, err := func() (*Obj, error) {
 		cutoff := float64(nowMs()) - math.Max(1, math.Min(720, orF(jsNumber(hours), 168)))*3600*1000
 		minDelayNum := math.Max(1, orF(jsNumber(minDelay), 5))
@@ -2289,11 +2299,11 @@ func delayDataQualityOn(qr sqlQueryer, hours, lineCode, minDelay any) *Obj {
 			wp = append(wp, codeWithL, codeWithoutL, codeWithoutL)
 		}
 		wh = appendMataroScope(wh, isAll)
-		agg, err := getOn(qr, `SELECT COUNT(*) as n, SUM(CASE WHEN vehicle_id = '' OR vehicle_id IS NULL THEN 1 ELSE 0 END) as noVeh, SUM(CASE WHEN scheduled_time = '' OR scheduled_time IS NULL OR actual_time = '' OR actual_time IS NULL THEN 1 ELSE 0 END) as noProv, COUNT(DISTINCT CASE WHEN vehicle_id != '' AND vehicle_id IS NOT NULL THEN vehicle_id END) as vehIds FROM delay_logs WHERE `+wh, wp...)
+		agg, err := getOn(ctx, qr, `SELECT COUNT(*) as n, SUM(CASE WHEN vehicle_id = '' OR vehicle_id IS NULL THEN 1 ELSE 0 END) as noVeh, SUM(CASE WHEN scheduled_time = '' OR scheduled_time IS NULL OR actual_time = '' OR actual_time IS NULL THEN 1 ELSE 0 END) as noProv, COUNT(DISTINCT CASE WHEN vehicle_id != '' AND vehicle_id IS NOT NULL THEN vehicle_id END) as vehIds FROM delay_logs WHERE `+wh, wp...)
 		if err != nil {
 			return nil, err
 		}
-		ep, err := getOn(qr, `
+		ep, err := getOn(ctx, qr, `
         WITH scoped AS (
           SELECT line_code, stop_name, vehicle_id, timestamp,
             CASE WHEN vehicle_id IS NULL OR vehicle_id = ''

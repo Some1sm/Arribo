@@ -257,6 +257,18 @@ func parseMovNapStopTimes(body []byte) ([]movNapArrival, error) {
 	if throttled && len(out) == 0 {
 		return nil, errMovThrottled
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].EtaSec != out[j].EtaSec {
+			return out[i].EtaSec < out[j].EtaSec
+		}
+		if out[i].MovLineID != out[j].MovLineID {
+			return out[i].MovLineID < out[j].MovLineID
+		}
+		if out[i].Headsign != out[j].Headsign {
+			return out[i].Headsign < out[j].Headsign
+		}
+		return out[i].RealTime && !out[j].RealTime
+	})
 	return out, nil
 }
 
@@ -978,20 +990,7 @@ func startMovNapLivePoller() (stop func()) {
 						// Record live vs GTFS timetable delays into /dades (in-memory only).
 						if hub.agencyID != movVallesAgencyID {
 							if v, ok := rtCatalog.Load(hub.agencyID); ok {
-								op := v.(*rtCatalogOp)
-								byID, _ := movNapLineMaps(op)
-								scoredLine := map[string]bool{}
-								for _, a := range arrs {
-									if !a.RealTime {
-										continue
-									}
-									code, ok := byID[a.MovLineID]
-									if !ok || scoredLine[code] {
-										continue
-									}
-									scoredLine[code] = true
-									recordScheduleLiveDelay(pctx, hub.agencyID, code, hub.stopID, hub.stopName, -1, at.Add(time.Duration(a.EtaSec)*time.Second), now)
-								}
+								recordMovNapPollerLiveDelays(pctx, v.(*rtCatalogOp), hub.agencyID, hub.stopID, hub.stopName, arrs, at, now)
 							}
 						}
 

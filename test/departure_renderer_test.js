@@ -440,4 +440,112 @@ function loadTransitApp() {
   ok('midnight rollover layover, dSec < aSec clamping, pillClass fallback, and scheduled delayMins: 0 guard work as expected');
 }
 
+// 5. Cancelled departures: danger pill styling, cancelled subtext, omitted scheduled tags, and precedence
+{
+  const { makeApp, getOrCreate } = loadTransitApp();
+  const app = makeApp({ activeDirection: 'both' });
+  const boardContainer = getOrCreate('departures-list-container');
+  const modalContainer = getOrCreate('modal-departures-list');
+  getOrCreate('dep-count-badge');
+  getOrCreate('modal-departures-count-badge');
+
+  const cancelledRailDep = [
+    {
+      lineId: 'R1',
+      departureTime: '12:40',
+      scheduledTime: '12:40',
+      minutesAway: 38,
+      isCancelled: true,
+      isRealTime: false,
+      isTheoretical: false,
+      delayStatus: 'cancelled',
+      delayBadgeText: 'Cancel·lat',
+      destination: 'Mataró'
+    }
+  ];
+
+  app.renderDeparturesInto('departures-list-container', 'dep-count-badge', cancelledRailDep);
+  app.renderModalDepartures(
+    { departures: cancelledRailDep, stop: { lat: 41.533, lon: 2.445, name: 'Mataró' } },
+    'S100',
+    0,
+    [{ seq: 1, name: 'Mataró' }]
+  );
+
+  for (const [surface, html] of [
+    ['renderDeparturesInto', boardContainer.innerHTML],
+    ['renderModalDepartures', modalContainer.innerHTML]
+  ]) {
+    assert.ok(html.includes('class="dep-delay-pill cancelled"'), `${surface} renders cancelled pill class`);
+    assert.ok(!html.includes('class="dep-delay-pill scheduled"'), `${surface} omits scheduled pill class for cancelled row`);
+    assert.ok(html.includes('dep.cancelled'), `${surface} renders dep.cancelled pill label`);
+    assert.ok(html.includes('dep.cancelledSub'), `${surface} renders dep.cancelledSub subtext`);
+    assert.ok(html.includes('title="dep.cancelledSubTitle"'), `${surface} renders dep.cancelledSubTitle tooltip`);
+    assert.ok(!html.includes('dep.scheduled'), `${surface} omits dep.scheduled tag for cancelled row`);
+    assert.ok(!html.includes('dep.schedSub'), `${surface} omits dep.schedSub subtext for cancelled row`);
+  }
+
+  // Precedence when isCancelled combines with isRealTime: false, delayStatus: 'scheduled',
+  // isToday: false (isTomorrow), isFirstOfDay: true, or isRegulating: true
+  const precedenceFixtures = [
+    {
+      name: 'scheduled delayStatus',
+      dep: {
+        departureTime: '13:00',
+        minutesAway: 10,
+        isCancelled: true,
+        isRealTime: false,
+        delayStatus: 'scheduled',
+        destination: 'Barcelona'
+      }
+    },
+    {
+      name: 'isTomorrow + isFirstOfDay',
+      dep: {
+        departureTime: '06:00',
+        isCancelled: true,
+        isRealTime: false,
+        isToday: false,
+        isFirstOfDay: true,
+        destination: 'Barcelona'
+      }
+    },
+    {
+      name: 'isToday + isFirstOfDay',
+      dep: {
+        departureTime: '06:15',
+        isCancelled: true,
+        isRealTime: false,
+        isToday: true,
+        isFirstOfDay: true,
+        destination: 'Barcelona'
+      }
+    },
+    {
+      name: 'isRegulating',
+      dep: {
+        departureTime: '13:15',
+        minutesAway: 20,
+        isCancelled: true,
+        isRealTime: false,
+        isRegulating: true,
+        destination: 'Barcelona'
+      }
+    }
+  ];
+
+  for (const { name, dep } of precedenceFixtures) {
+    const html = app.buildDepartureRowsHtml([dep]);
+    assert.ok(html.includes('class="dep-delay-pill cancelled"'), `cancelled precedence (${name}): pillClass is cancelled`);
+    assert.ok(html.includes('dep.cancelledSub'), `cancelled precedence (${name}): subtext is dep.cancelledSub`);
+    assert.ok(html.includes('title="dep.cancelledSubTitle"'), `cancelled precedence (${name}): subtextTitle is dep.cancelledSubTitle`);
+    assert.ok(!html.includes('dep.scheduled'), `cancelled precedence (${name}): omits dep.scheduled`);
+    assert.ok(!html.includes('dep.schedSub'), `cancelled precedence (${name}): omits dep.schedSub`);
+    assert.ok(!html.includes('stop.firstService'), `cancelled precedence (${name}): omits stop.firstService`);
+    assert.ok(!html.includes('dep.regAtTerminal'), `cancelled precedence (${name}): omits regulating subtext`);
+  }
+
+  ok('cancelled departures render with danger pill class, cancelled subtext, and take precedence over scheduled/tomorrow/first/regulating flags');
+}
+
 console.log('🎉 ALL DEPARTURE RENDERER ASSERTIONS PASSED!');

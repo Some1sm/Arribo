@@ -2,11 +2,19 @@
 (() => {
   'use strict';
 
+  const doc = document;
   const MQ = '(max-width: 1080px)';
-  const $ = (id) => document.getElementById(id);
-  const qs = (s) => document.querySelector?.(s);
-  const sa = (el, o) => { for (const [k, v] of Object.entries(o)) el?.setAttribute?.(k, v); };
-  const cl = () => document.body?.classList;
+  const MW = '--mobile-map-window';
+  const DB = '#view-active-line .direction-bar';
+  const $ = (id) => doc.getElementById(id);
+  const qs = (s) => doc.querySelector?.(s);
+  const sa = (el, o, p = '') => { for (const [k, v] of Object.entries(o)) el?.setAttribute?.(p + k, String(v)); };
+  const ga = (el, k) => el?.getAttribute?.(k);
+  const on = (el, t, f) => el?.addEventListener?.(t, f);
+  const rect = (el) => el?.getBoundingClientRect?.();
+  const cl = () => doc.body?.classList;
+  const fin = Number.isFinite;
+  const { max: mx, min: mn, round: rd } = Math;
 
   Object.assign(TransitApp.prototype, {
     isMobileLineView() {
@@ -14,24 +22,25 @@
     },
 
     syncMobileLineMetrics() {
-      const b = document.body, bs = b?.style;
+      const bs = doc.body?.style;
       if (!bs?.setProperty) return;
       const m = this.isMobileLineView();
       cl()?.toggle?.('is-mobile-line-view', m);
-      if (!m) { ['--mobile-header-h', '--mobile-map-ctrl-top', '--mobile-map-window'].forEach((k) => bs.removeProperty(k)); return; }
-      const hb = Math.max(0, Math.round(qs('.app-header')?.getBoundingClientRect?.().bottom || 56));
+      if (!m) { ['--mobile-header-h', '--mobile-map-ctrl-top', MW].forEach((k) => bs.removeProperty(k)); return; }
+      const hb = mx(0, rd(rect(qs('.app-header'))?.bottom || 56));
       bs.setProperty('--mobile-header-h', `${hb}px`);
       const dr = cl()?.contains?.('is-line-map-explore') ? null : qs('#view-active-line .direction-bar')?.getBoundingClientRect?.();
       bs.setProperty('--mobile-map-ctrl-top', `${dr && dr.height > 0 ? Math.round(dr.bottom - hb + 12) : 12}px`);
+      this._syncMobileSheetAria?.();
     },
 
     setMobileSheetTab(tab) {
       const next = ['departures', 'schedule', 'stops'].includes(tab) ? tab : 'departures';
-      if (document.body?.dataset) document.body.dataset.mobileSheetTab = next;
-      for (const el of document.querySelectorAll?.('#mobile-sheet-tabs .mobile-sheet-tab') || []) {
-        const on = el.dataset?.sheetTab === next;
-        el.classList?.toggle?.('active', on);
-        sa(el, { 'aria-selected': String(on), tabindex: on ? '0' : '-1' });
+      if (doc.body?.dataset) doc.body.dataset.mobileSheetTab = next;
+      for (const el of doc.querySelectorAll?.('#mobile-sheet-tabs .mobile-sheet-tab') || []) {
+        const active = el.dataset?.sheetTab === next;
+        el.classList?.toggle?.('active', active);
+        sa(el, { 'aria-selected': active, tabindex: active ? 0 : -1 });
       }
     },
 
@@ -39,12 +48,12 @@
       const wrap = $('mobile-sheet-tabs');
       if (!wrap || wrap.dataset?.bound === '1') return;
       if (wrap.dataset) wrap.dataset.bound = '1';
-      if (!document.body?.dataset?.mobileSheetTab) this.setMobileSheetTab('departures');
-      wrap.addEventListener?.('click', (e) => {
+      if (!doc.body?.dataset?.mobileSheetTab) this.setMobileSheetTab('departures');
+      on(wrap, 'click', (e) => {
         const btn = e.target?.closest?.('[data-sheet-tab]');
         if (btn) this.setMobileSheetTab(btn.dataset.sheetTab);
       });
-      wrap.addEventListener?.('keydown', (e) => {
+      on(wrap, 'keydown', (e) => {
         const bs = [...wrap.querySelectorAll('[data-sheet-tab]')], i = bs.indexOf(e.target), n = bs.length;
         const j = { ArrowRight: (i + 1) % n, ArrowLeft: (i - 1 + n) % n, Home: 0, End: n - 1 }[e.key];
         if (i < 0 || !n || j === undefined) return;
@@ -61,7 +70,7 @@
       if (typeof window?.addEventListener === 'function' && !this._mobileResizeBound) { this._mobileResizeBound = true; window.addEventListener('resize', onR); window.addEventListener('scroll', onR, { passive: true }); }
       this.setupMobileSheetDrag();
       if (typeof ResizeObserver === 'function' && !this._mobileBannerObserver) {
-        const els = [qs('.app-header'), qs('#view-active-line .direction-bar'), $('route-disruption-banner'), $('upstream-outage-banner')].filter(Boolean);
+        const els = [qs('.app-header'), qs(DB), $('route-disruption-banner'), $('upstream-outage-banner')].filter(Boolean);
         if (els.length) { this._mobileBannerObserver = new ResizeObserver(onR); els.forEach((e) => this._mobileBannerObserver.observe(e)); }
       }
     },
@@ -71,44 +80,98 @@
       if (!card || card.dataset?.dragBound === '1') return;
       if (card.dataset) card.dataset.dragBound = '1';
       let h = card.querySelector?.('.mobile-sheet-drag-handle');
-      if (!h && document.createElement && card.appendChild) {
-        h = document.createElement('div');
+      if (!h && doc.createElement && (card.prepend || card.insertBefore)) {
+        h = doc.createElement('div');
         h.className = 'mobile-sheet-drag-handle';
-        sa(h, { role: 'separator', 'aria-orientation': 'horizontal', tabindex: '0', 'aria-label': $('map-resize-bar')?.getAttribute('aria-label') || 'Alçada del mapa' });
-        card.appendChild(h);
+        const rb = $('map-resize-bar'), title = ga(rb, 'title') || rb?.title;
+        sa(h, { role: 'separator', tabindex: 0, ...(title ? { title } : {}) });
+        sa(h, { orientation: 'horizontal', controls: 'map-container', label: ga(rb, 'aria-label') || 'Alçada del mapa' }, 'aria-');
+        if (card.prepend) card.prepend(h);
+        else card.insertBefore(h, card.firstChild);
       }
       if (!h?.addEventListener) return;
-      const bs = document.body?.style, inv = () => this.mapController?.invalidateSize?.();
-      const bnd = () => { const vh = window?.innerHeight || 800, db = qs('#view-active-line .direction-bar')?.getBoundingClientRect?.().bottom || 220; return { min: 56, max: Math.max(136, Math.round(vh - Math.min(db, vh * 0.55) - 110)) }; };
-      const cur = () => { const v = parseFloat(bs?.getPropertyValue?.('--mobile-map-window') || ''); if (Number.isFinite(v)) return v; const mt = typeof getComputedStyle === 'function' ? parseFloat(getComputedStyle(card).marginTop) : NaN; return Number.isFinite(mt) ? mt : 200; };
-      const put = (px) => { const { min, max } = bnd(), c = Math.max(min, Math.min(max, Math.round(px))); bs?.setProperty?.('--mobile-map-window', `${c}px`); sa(h, { 'aria-valuemin': String(min), 'aria-valuemax': String(max), 'aria-valuenow': String(c) }); };
-      let d = false, y0 = 0, w0 = 0;
-      const end = (e) => { if (!d) return; d = false; h.releasePointerCapture?.(e.pointerId); card.classList?.remove?.('is-sheet-dragging'); inv(); };
-      h.addEventListener('pointerdown', (e) => { if (!this.isMobileLineView() || (e.pointerType === 'mouse' && e.button !== 0)) return; d = true; y0 = e.clientY; w0 = cur(); h.setPointerCapture?.(e.pointerId); card.classList?.add?.('is-sheet-dragging'); e.preventDefault(); });
-      h.addEventListener('pointermove', (e) => { if (d) put(w0 + e.clientY - y0); });
-      h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end);
-      h.addEventListener('dblclick', () => { bs?.removeProperty?.('--mobile-map-window'); inv(); });
-      h.addEventListener('keydown', (e) => { if (!this.isMobileLineView()) return; const { min, max } = bnd(), nx = { ArrowDown: cur() + 32, ArrowUp: cur() - 32, Home: min, End: max }[e.key]; if (nx === undefined) return; e.preventDefault(); put(nx); inv(); });
+      const bs = doc.body?.style, mob = () => this.isMobileLineView(), inv = () => this.mapController?.invalidateSize?.();
+      const drg = (f) => card.classList?.toggle?.('is-sheet-dragging', f);
+      const bnd = () => {
+        const vh = window?.innerHeight || 800, rb = rect(qs(DB))?.bottom;
+        const top = mx(56, mn(fin(rb) ? rb + (window?.scrollY || 0) : 220, vh * 0.55));
+        return { min: 56, max: mx(136, mn(vh - 110, rd(vh - top - 110))) };
+      };
+      const cur = () => {
+        const v = parseFloat(bs?.getPropertyValue?.(MW) || '');
+        if (fin(v)) return v;
+        const mt = typeof getComputedStyle === 'function' ? parseFloat(getComputedStyle(card).marginTop) : NaN;
+        return fin(mt) ? mt : 200;
+      };
+      const syncAria = (px = cur()) => {
+        const { min, max } = bnd(), c = mx(min, mn(max, rd(px)));
+        sa(h, { valuemin: min, valuemax: max, valuenow: c, valuetext: `${c} px` }, 'aria-');
+        return c;
+      };
+      this._syncMobileSheetAria = () => syncAria();
+      const put = (px) => bs?.setProperty?.(MW, `${syncAria(px)}px`);
+      const cycle = () => {
+        const { min, max } = bnd(), ps = [min, rd((min + max) / 2), max], c = cur();
+        put(ps.find((p) => p > c + 8) ?? min);
+        inv();
+      };
+      syncAria();
+      let d = false, drag = false, sc = false, st = null, y0 = 0, w0 = 0;
+      const clr = () => { sc = false; clearTimeout(st); st = null; };
+      const end = (e) => {
+        if (!d) return;
+        d = false;
+        const moved = drag;
+        drag = false;
+        if (moved) { sc = true; clearTimeout(st); st = setTimeout(clr, 0); }
+        h.releasePointerCapture?.(e.pointerId);
+        drg(false);
+        if (moved) inv();
+      };
+      on(h, 'pointerdown', (e) => {
+        if (!mob() || (e.pointerType === 'mouse' && e.button !== 0)) return;
+        d = true; drag = false; y0 = e.clientY; w0 = cur();
+        h.setPointerCapture?.(e.pointerId);
+        if (e.pointerType === 'mouse') e.preventDefault();
+      });
+      on(h, 'pointermove', (e) => {
+        if (!d) return;
+        const dy = e.clientY - y0;
+        if (!drag && Math.abs(dy) >= 4) { drag = true; drg(true); }
+        if (drag) put(w0 + dy);
+      });
+      on(h, 'pointerup', end);
+      on(h, 'pointercancel', end);
+      on(h, 'click', () => { if (mob()) { if (sc) clr(); else cycle(); } });
+      on(h, 'dblclick', () => { if (!mob()) return; bs?.removeProperty?.(MW); syncAria(); inv(); });
+      on(h, 'keydown', (e) => {
+        if (!mob()) return;
+        if (/^(Enter| |Spacebar)$/.test(e.key)) { e.preventDefault(); cycle(); return; }
+        const { min, max } = bnd(), nx = { ArrowDown: cur() + 32, ArrowUp: cur() - 32, Home: min, End: max }[e.key];
+        if (nx === undefined) return;
+        e.preventDefault(); put(nx); inv();
+      });
     },
 
     openVehicleModal(bus, ctx) {
       if (!bus || !this.mapController?.buildBusPopupHtml) return;
-      let m = $('vehicle-modal-backdrop');
+      const mid = 'vehicle-modal-backdrop', cid = 'vehicle-modal-close-btn';
+      let m = $(mid);
       if (!m) {
-        m = document.createElement('div');
-        m.id = 'vehicle-modal-backdrop'; m.className = 'stop-modal-backdrop';
-        sa(m, { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Bus' });
-        m.innerHTML = '<div class="stop-modal vehicle-modal"><button type="button" class="modal-close-btn vehicle-modal-close" id="vehicle-modal-close-btn">&times;</button><div class="vehicle-modal-body" id="vehicle-modal-body"></div></div>';
-        document.body.appendChild(m);
-        const cb = $('vehicle-modal-close-btn');
-        cb?.setAttribute('aria-label', $('modal-close-btn')?.getAttribute('aria-label') || 'Tancar finestra');
-        m.addEventListener('click', (e) => { if (e.target === m) this.closeVehicleModal(); });
-        cb?.addEventListener('click', () => this.closeVehicleModal());
+        m = doc.createElement('div');
+        m.id = mid; m.className = 'stop-modal-backdrop';
+        sa(m, { role: 'dialog' }); sa(m, { modal: true, label: 'Bus' }, 'aria-');
+        m.innerHTML = `<div class="stop-modal vehicle-modal"><button type="button" class="modal-close-btn vehicle-modal-close" id="${cid}">&times;</button><div class="vehicle-modal-body" id="vehicle-modal-body"></div></div>`;
+        doc.body.appendChild(m);
+        const cb = $(cid);
+        cb?.setAttribute('aria-label', ga($('modal-close-btn'), 'aria-label') || 'Tancar finestra');
+        on(m, 'click', (e) => { if (e.target === m) this.closeVehicleModal(); });
+        on(cb, 'click', () => this.closeVehicleModal());
       }
       const body = $('vehicle-modal-body');
       body.innerHTML = this.mapController.buildBusPopupHtml(bus, ctx);
       window.TransitUtils?.bindMapPopupHandlers?.(body);
-      this._openModalBackdrop?.(m, $('vehicle-modal-close-btn'), { onClose: () => this.closeVehicleModal() });
+      this._openModalBackdrop?.(m, $(cid), { onClose: () => this.closeVehicleModal() });
     },
 
     closeVehicleModal() { const m = $('vehicle-modal-backdrop'); if (m) this._closeModalBackdrop?.(m); }

@@ -166,6 +166,18 @@ func parseLleidaStopTimes(body []byte) ([]lleidaArrival, error) {
 	if throttled && len(out) == 0 {
 		return nil, errMovThrottled
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].EtaSec != out[j].EtaSec {
+			return out[i].EtaSec < out[j].EtaSec
+		}
+		if out[i].LineCode != out[j].LineCode {
+			return out[i].LineCode < out[j].LineCode
+		}
+		if out[i].Headsign != out[j].Headsign {
+			return out[i].Headsign < out[j].Headsign
+		}
+		return out[i].RealTime && !out[j].RealTime
+	})
 	return out, nil
 }
 
@@ -376,59 +388,6 @@ func fetchLleidaStopTimes(ctx context.Context, stopID string, movLineID int, int
 		lleidaStopCache.entries[stopID] = lleidaStopCacheEntry{at: now, arrivals: arr}
 	}()
 	return arr, now, true
-}
-
-func recordScheduleLiveDelay(ctx context.Context, agencyID, lineCode, stopID, stopName string, dir int, expected, now time.Time) {
-	if agencyID == "" || lineCode == "" || stopID == "" {
-		return
-	}
-	tt, err := sharedRailTT.get(agencyID)
-	if err != nil || tt == nil {
-		return
-	}
-	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	deps, calExpired, err := tt.departuresWithStatus(qctx, lineCode, stopID, dir, now)
-	if err != nil || calExpired || len(deps) == 0 {
-		return
-	}
-	expUnix := expected.Unix()
-	bestIdx := -1
-	bestAbs := int64(1 << 60)
-	for i, d := range deps {
-		diff := expUnix - d.DepartUnix
-		if diff < 0 {
-			diff = -diff
-		}
-		if diff < bestAbs {
-			bestAbs = diff
-			bestIdx = i
-		}
-	}
-	if bestIdx < 0 || bestAbs > 20*60 {
-		return
-	}
-	// Cap match tolerance at half the local headway so frequent lines never
-	// attribute a bus to the previous or next scheduled trip.
-	if len(deps) >= 2 {
-		headway := int64(20 * 60)
-		if bestIdx > 0 {
-			if h := deps[bestIdx].DepartUnix - deps[bestIdx-1].DepartUnix; h > 0 && h < headway {
-				headway = h
-			}
-		}
-		if bestIdx+1 < len(deps) {
-			if h := deps[bestIdx+1].DepartUnix - deps[bestIdx].DepartUnix; h > 0 && h < headway {
-				headway = h
-			}
-		}
-		if bestAbs > headway/2+90 {
-			return
-		}
-	}
-	delaySec := int32(expUnix - deps[bestIdx].DepartUnix)
-	tripKey := fmt.Sprintf("%s\x00%d\x00%s", lineCode, deps[bestIdx].DepartUnix, stopID)
-	liveDelaysLive.record(agencyID, lineCode, stopName, tripKey, delaySec, now)
 }
 
 // lleidaLiveDepartures returns live Moventis predictions for a Lleida stop;
@@ -899,14 +858,7 @@ func startLleidaPoller() (stop func()) {
 							}()
 
 							// Record live vs GTFS timetable delays into /dades (in-memory only).
-							scoredLine := map[string]bool{}
-							for _, a := range arrs {
-								if !a.RealTime || scoredLine[a.LineCode] {
-									continue
-								}
-								scoredLine[a.LineCode] = true
-								recordScheduleLiveDelay(pctx, movLleidaAgencyID, a.LineCode, hub.stopID, hub.stopName, -1, at.Add(time.Duration(a.EtaSec)*time.Second), now)
-							}
+							recordLleidaPollerLiveDelays(pctx, op, hub.stopID, hub.stopName, arrs, at, now)
 
 							// Rebuild estimated fleet across all Lleida lines.
 							var vehicles []estimatedBusRecord

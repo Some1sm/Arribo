@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -524,4 +525,310 @@ func TestGeocodeCataloniaUsesExpandedPhotonFallbackWhenNominatimBusy(t *testing.
 	if hits[1].Name != "Rambla Nova" || hits[1].Subtitle != "Tarragona" {
 		t.Errorf("unexpected hit[1]: %+v", hits[1])
 	}
+}
+
+func TestParseNominatimHitsEdgeCases(t *testing.T) {
+	tests := []struct {
+		name      string
+		raw       string
+		wantErr   bool
+		wantCount int
+		wantFirst *geocodeHit
+	}{
+		{
+			name:    "invalid_json",
+			raw:     `{not valid json`,
+			wantErr: true,
+		},
+		{
+			name:      "invalid_and_zero_coords_skipped",
+			raw:       `[{"lat":"abc","lon":"2.15","name":"Bad Lat"},{"lat":"41.39","lon":"xyz","name":"Bad Lon"},{"lat":"0","lon":"0","name":"Null Island"}]`,
+			wantCount: 0,
+		},
+		{
+			name:      "road_only_without_name_or_house_number",
+			raw:       `[{"lat":"41.3912","lon":"2.1598","name":"","display_name":"Carrer de Balmes, Barcelona","address":{"road":"Carrer de Balmes","city":"Barcelona"}}]`,
+			wantCount: 1,
+			wantFirst: &geocodeHit{Name: "Carrer de Balmes", Subtitle: "Barcelona", Lat: 41.3912, Lon: 2.1598, Type: "address"},
+		},
+		{
+			name:      "name_preserved_when_road_has_no_house_number",
+			raw:       `[{"lat":"41.3912","lon":"2.1598","name":"Casa Batlló","display_name":"Casa Batlló, Passeig de Gràcia, Barcelona","address":{"road":"Passeig de Gràcia","city":"Barcelona"}}]`,
+			wantCount: 1,
+			wantFirst: &geocodeHit{Name: "Casa Batlló", Subtitle: "Barcelona", Lat: 41.3912, Lon: 2.1598, Type: "address"},
+		},
+		{
+			name:      "display_name_comma_fallback_for_primary_and_subtitle",
+			raw:       `[{"lat":"41.5400","lon":"2.4450","name":"","display_name":"Parc Central, Mataró, Maresme, Catalunya","address":{}}]`,
+			wantCount: 1,
+			wantFirst: &geocodeHit{Name: "Parc Central", Subtitle: "Mataró,  Maresme", Lat: 41.5400, Lon: 2.4450, Type: "address"},
+		},
+		{
+			name:      "display_name_without_comma_leaves_subtitle_empty",
+			raw:       `[{"lat":"41.5400","lon":"2.4450","name":"","display_name":"Catalunya","address":{}}]`,
+			wantCount: 1,
+			wantFirst: &geocodeHit{Name: "Catalunya", Subtitle: "", Lat: 41.5400, Lon: 2.4450, Type: "address"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			hits, err := parseNominatimHits([]byte(tc.raw))
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got nil (hits=%+v)", hits)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(hits) != tc.wantCount {
+				t.Fatalf("got %d hits, want %d: %+v", len(hits), tc.wantCount, hits)
+			}
+			if tc.wantFirst != nil {
+				got := hits[0]
+				if got.Name != tc.wantFirst.Name || got.Subtitle != tc.wantFirst.Subtitle || got.Lat != tc.wantFirst.Lat || got.Lon != tc.wantFirst.Lon || got.Type != tc.wantFirst.Type {
+					t.Errorf("got %+v, want %+v", got, *tc.wantFirst)
+				}
+			}
+		})
+	}
+}
+
+func TestGeocodeCataloniaCacheEviction(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"lat":"41.3912","lon":"2.1598","name":"Plaça Nova","display_name":"Plaça Nova, Barcelona","address":{"city":"Barcelona"}}]`))
+	}))
+	defer ts.Close()
+	resetGeocodeState(t, ts.URL)
+
+	var s *Server
+
+	// 1. Seed cache to catGeocodeCacheMax with expired + fresh entries -> TTL pruning keeps fresh entries.
+	geocodeMu.Lock()
+	now := time.Now()
+	for i := 0; i < catGeocodeCacheMax; i++ {
+		at := now
+		if i < 10 {
+			at = now.Add(-catGeocodeCacheTTL - time.Minute)
+		}
+		geocodeCache["seed-"+strconv.Itoa(i)] = geocodeCacheEntry{at: at}
+	}
+	geocodeMu.Unlock()
+
+	hits := s.geocodeCataloniaWithAwait(context.Background(), "Placa Nova Pruning", 5, nil)
+	if len(hits) != 1 {
+		t.Fatalf("expected 1 hit, got %+v", hits)
+	}
+	geocodeMu.Lock()
+	gotLen := len(geocodeCache)
+	_, expiredStillPresent := geocodeCache["seed-0"]
+	_, freshStillPresent := geocodeCache["seed-10"]
+	_, newEntryPresent := geocodeCache["placa nova pruning"]
+	geocodeMu.Unlock()
+	if gotLen != catGeocodeCacheMax-10+1 {
+		t.Fatalf("cache len after TTL pruning = %d, want %d", gotLen, catGeocodeCacheMax-10+1)
+	}
+	if expiredStillPresent {
+		t.Error("expected expired entry seed-0 to be pruned")
+	}
+	if !freshStillPresent || !newEntryPresent {
+		t.Errorf("expected fresh entry and new entry to remain (fresh=%v new=%v)", freshStillPresent, newEntryPresent)
+	}
+
+	// 2. Seed cache to catGeocodeCacheMax with all fresh entries -> full cache reset, only new key remains.
+	geocodeMu.Lock()
+	geocodeCache = map[string]geocodeCacheEntry{}
+	geocodeNext = time.Time{}
+	now = time.Now()
+	for i := 0; i < catGeocodeCacheMax; i++ {
+		geocodeCache["fresh-"+strconv.Itoa(i)] = geocodeCacheEntry{at: now}
+	}
+	geocodeMu.Unlock()
+
+	hits = s.geocodeCataloniaWithAwait(context.Background(), "Placa Nova Reset", 5, nil)
+	if len(hits) != 1 {
+		t.Fatalf("expected 1 hit, got %+v", hits)
+	}
+	geocodeMu.Lock()
+	gotLen = len(geocodeCache)
+	_, oldFreshPresent := geocodeCache["fresh-0"]
+	_, resetEntryPresent := geocodeCache["placa nova reset"]
+	geocodeMu.Unlock()
+	if gotLen != 1 || oldFreshPresent || !resetEntryPresent {
+		t.Fatalf("expected full cache reset with only new entry: len=%d old=%v new=%v", gotLen, oldFreshPresent, resetEntryPresent)
+	}
+}
+
+func TestGeocodeCataloniaEdgeCases(t *testing.T) {
+	var calls atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"lat":"41.5390","lon":"2.4445","name":"Rambla Centre","display_name":"Rambla Centre, Mataró","address":{"city":"Mataró"}}]`))
+	}))
+	defer ts.Close()
+	resetGeocodeState(t, ts.URL)
+
+	// 1. Punctuation-only query folds to "" and returns nil without upstream call.
+	var nilSrv *Server
+	if got := nilSrv.geocodeCataloniaWithAwait(context.Background(), "---!!!", 5, nil); got != nil {
+		t.Fatalf("expected nil for punctuation-only query, got %+v", got)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("punctuation-only query should not call upstream, got %d calls", calls.Load())
+	}
+
+	// 2. Zero-coordinate catalog stop is skipped and post-merge limit slicing caps total hits.
+	setTestRTCatalogOp(t, "fgc", &rtCatalogOp{
+		AgencyID: "fgc", Mode: "rail",
+		Lines: []rtRoute{{Code: "L6", Name: "Rambla Line"}},
+		Profiles: map[string]*rtLineProfile{
+			"L6": {
+				Code: "L6",
+				Directions: []rtLineDirection{
+					{
+						Stops: []rtLineStop{
+							{ID: "ZERO_ST", Name: "Rambla Zero", Lat: 0, Lon: 0},
+							{ID: "FAR_1", Name: "Rambla Nord", Lat: 41.5500, Lon: 2.4445},
+							{ID: "FAR_2", Name: "Rambla Sud", Lat: 41.5200, Lon: 2.4445},
+							{ID: "FAR_3", Name: "Rambla Est", Lat: 41.5390, Lon: 2.4700},
+						},
+					},
+				},
+			},
+		},
+	})
+
+	hits := nilSrv.geocodeCataloniaWithAwait(context.Background(), "Rambla", 2, nil)
+	if len(hits) != 2 {
+		t.Fatalf("expected post-merge limit=2 to return 2 hits, got %d: %+v", len(hits), hits)
+	}
+	for _, h := range hits {
+		if h.Lat == 0 && h.Lon == 0 {
+			t.Errorf("zero-coordinate catalog stop should have been skipped: %+v", h)
+		}
+	}
+
+	// 3. Invalid geocodeBase URL returns url.Parse error.
+	geocodeBase = "://invalid-base-url"
+	geocodeMu.Lock()
+	geocodeNext = time.Time{}
+	geocodeMu.Unlock()
+	if _, err := fetchNominatimCatalonia(context.Background(), "Rambla", 3); err == nil {
+		t.Fatal("expected error for invalid geocodeBase URL, got nil")
+	}
+
+	// 4. Truncated response body triggers io.ReadAll error.
+	truncTS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`[{"lat":"41.39"`))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		if hj, ok := w.(http.Hijacker); ok {
+			if conn, _, err := hj.Hijack(); err == nil {
+				_ = conn.Close()
+			}
+		}
+	}))
+	defer truncTS.Close()
+	geocodeBase = truncTS.URL
+	geocodeMu.Lock()
+	geocodeNext = time.Time{}
+	geocodeMu.Unlock()
+	if _, err := fetchNominatimCatalonia(context.Background(), "Rambla", 3); err == nil {
+		t.Fatal("expected body read error on truncated HTTP response, got nil")
+	}
+}
+
+func TestAcquireNominatimSlotContention(t *testing.T) {
+	resetGeocodeState(t, "")
+
+	// Helper to wait until a waiter enters geocodeWaiters.
+	waitForWaiters := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(500 * time.Millisecond)
+		for len(geocodeWaiters) < want && time.Now().Before(deadline) {
+			time.Sleep(2 * time.Millisecond)
+		}
+		if len(geocodeWaiters) < want {
+			t.Fatalf("timed out waiting for geocodeWaiters >= %d (got %d)", want, len(geocodeWaiters))
+		}
+	}
+
+	// 1. Post-slot wait-cap bailout: caller passes pre-check with geocodeNext=zero,
+	// blocks on geocodeSlot, then sees updated geocodeNext > waitDeadline upon slot release.
+	geocodeSlot <- struct{}{}
+	released := false
+	releaseSlot := func() {
+		if !released {
+			released = true
+			<-geocodeSlot
+		}
+	}
+	defer releaseSlot()
+
+	errCh := make(chan error, 1)
+	ctx1, cancel1 := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel1()
+	go func() {
+		errCh <- acquireNominatimSlot(ctx1)
+	}()
+	waitForWaiters(1)
+
+	geocodeMu.Lock()
+	geocodeNext = time.Now().Add(catGeocodeMaxWait + time.Second)
+	geocodeMu.Unlock()
+	releaseSlot()
+
+	if err := <-errCh; !errors.Is(err, errGeocodeQueueBusy) {
+		t.Fatalf("post-slot wait-cap bailout: want errGeocodeQueueBusy, got %v", err)
+	}
+
+	// 2. Context cancellation while blocked waiting for geocodeSlot.
+	geocodeMu.Lock()
+	geocodeNext = time.Time{}
+	geocodeMu.Unlock()
+	geocodeSlot <- struct{}{}
+	released = false
+
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	go func() {
+		errCh <- acquireNominatimSlot(ctx2)
+	}()
+	waitForWaiters(1)
+	cancel2()
+	if err := <-errCh; !errors.Is(err, context.Canceled) {
+		releaseSlot()
+		t.Fatalf("cancel while waiting for slot: want context.Canceled, got %v", err)
+	}
+	releaseSlot()
+
+	// 3. Context cancellation while sleeping on waitTimer for geocodeNext.
+	geocodeMu.Lock()
+	geocodeNext = time.Now().Add(300 * time.Millisecond)
+	geocodeMu.Unlock()
+
+	ctx3, cancel3 := context.WithCancel(context.Background())
+	time.AfterFunc(20*time.Millisecond, cancel3)
+	if err := acquireNominatimSlot(ctx3); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel during waitTimer: want context.Canceled, got %v", err)
+	}
+
+	// 4. slotTimer expiry returns errGeocodeQueueBusy when slot stays held past catGeocodeMaxWait.
+	geocodeMu.Lock()
+	geocodeNext = time.Time{}
+	geocodeMu.Unlock()
+	geocodeSlot <- struct{}{}
+	released = false
+
+	if err := acquireNominatimSlot(context.Background()); !errors.Is(err, errGeocodeQueueBusy) {
+		releaseSlot()
+		t.Fatalf("slotTimer expiry: want errGeocodeQueueBusy, got %v", err)
+	}
+	releaseSlot()
 }

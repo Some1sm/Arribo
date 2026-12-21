@@ -349,19 +349,22 @@ func TestSetRelinkWindowsAndServiceFilter(t *testing.T) {
 	}
 	defer r.close()
 
-	// Empty setRelinkWindows creates and clears the temp table.
+	// Empty setRelinkWindows builds an empty in-memory index without creating temp.relink_windows.
 	if err := r.setRelinkWindows(nil); err != nil {
 		t.Fatalf("setRelinkWindows(nil): %v", err)
 	}
-	// Non-empty setRelinkWindows populates temp.relink_windows.
+	// Non-empty setRelinkWindows populates r.relinkIdx in memory only.
 	if err := r.setRelinkWindows([]*Obj{
 		O("vehicleId", "2675", "lineCode", "L1", "staleFromTs", base, "staleToTs", base+2*60*1000),
 	}); err != nil {
 		t.Fatalf("setRelinkWindows(1): %v", err)
 	}
-	cnt, err := r.get("SELECT COUNT(*) AS n FROM temp.relink_windows")
-	if err != nil || cnt.Num("n") != 1 {
-		t.Fatalf("expected 1 relink_window row, got %v err=%v", cnt, err)
+	if !r.relinkIdxValid || r.relinkIdx == nil || !r.relinkIdx.hasCovering("2675", "L1", base+60*1000) {
+		t.Fatalf("expected in-memory relinkIdx to cover 2675/L1 window")
+	}
+	tblRows, err := r.all("SELECT name FROM sqlite_temp_master WHERE type = 'table' AND name = 'relink_windows'")
+	if err != nil || len(tblRows) != 0 {
+		t.Fatalf("expected no temp.relink_windows table, got rows=%v err=%v", tblRows, err)
 	}
 
 	// serviceFilter with lineCode without "L" prefix ("1") and windowsReady=false.
@@ -658,16 +661,15 @@ func TestSetRelinkWindowsCached(t *testing.T) {
 	}
 	defer r.close()
 
-	// Empty call creates and clears temp.relink_windows on a reader connection.
+	// Empty call initializes an empty in-memory index without creating temp.relink_windows.
 	if err := r.setRelinkWindowsCached(nil); err != nil {
 		t.Fatalf("setRelinkWindowsCached(nil): %v", err)
 	}
-	cnt, err := r.get("SELECT COUNT(*) AS n FROM temp.relink_windows")
-	if err != nil || cnt.Num("n") != 0 {
-		t.Fatalf("expected 0 relink_window rows after nil, got %v err=%v", cnt, err)
+	if !r.relinkIdxValid || r.relinkIdx == nil || len(r.relinkIdx.byKey) != 0 {
+		t.Fatalf("expected empty in-memory relinkIdx after nil")
 	}
 
-	// Non-empty call populates temp.relink_windows with exact parameter values.
+	// Non-empty call populates in-memory relinkIdx with exact window bounds.
 	base := float64(time.Date(2026, 11, 10, 11, 0, 0, 0, madrid).UnixMilli())
 	want := []relinkWindow{
 		{vehicleID: "2675", lineCode: "L1", staleFromTs: base, staleToTs: base + 2*60*1000},
@@ -676,29 +678,29 @@ func TestSetRelinkWindowsCached(t *testing.T) {
 	if err := r.setRelinkWindowsCached(want); err != nil {
 		t.Fatalf("setRelinkWindowsCached(2): %v", err)
 	}
-	rows, err := r.all("SELECT vehicle_id, line_code, from_ts, to_ts FROM temp.relink_windows ORDER BY vehicle_id")
-	if err != nil {
-		t.Fatalf("query temp.relink_windows: %v", err)
+	idx, err := r.relinkIndex()
+	if err != nil || idx == nil {
+		t.Fatalf("relinkIndex: idx=%v err=%v", idx, err)
 	}
-	if len(rows) != len(want) {
-		t.Fatalf("expected %d relink_window rows, got %d: %s", len(want), len(rows), toJSON(rows))
-	}
-	for i, w := range want {
-		if rows[i].Str("vehicle_id") != w.vehicleID ||
-			rows[i].Str("line_code") != w.lineCode ||
-			rows[i].Num("from_ts") != w.staleFromTs ||
-			rows[i].Num("to_ts") != w.staleToTs {
-			t.Fatalf("row %d = %s, want %+v", i, toJSON(rows[i]), w)
+	for _, w := range want {
+		if !idx.hasCovering(w.vehicleID, w.lineCode, w.staleFromTs) ||
+			!idx.hasCovering(w.vehicleID, w.lineCode, w.staleToTs) ||
+			idx.hasCovering(w.vehicleID, w.lineCode, w.staleToTs+1) {
+			t.Fatalf("in-memory relinkIdx bounds mismatch for %+v", w)
 		}
 	}
+	tblRows, err := r.all("SELECT name FROM sqlite_temp_master WHERE type = 'table' AND name = 'relink_windows'")
+	if err != nil || len(tblRows) != 0 {
+		t.Fatalf("expected no temp.relink_windows table, got rows=%v err=%v", tblRows, err)
+	}
 
-	// Subsequent empty slice clears existing rows cleanly.
+	// Subsequent empty slice clears existing windows cleanly.
 	if err := r.setRelinkWindowsCached([]relinkWindow{}); err != nil {
 		t.Fatalf("setRelinkWindowsCached(empty): %v", err)
 	}
-	cnt, err = r.get("SELECT COUNT(*) AS n FROM temp.relink_windows")
-	if err != nil || cnt.Num("n") != 0 {
-		t.Fatalf("expected 0 relink_window rows after clear, got %v err=%v", cnt, err)
+	idx, err = r.relinkIndex()
+	if err != nil || idx == nil || len(idx.byKey) != 0 {
+		t.Fatalf("expected empty relinkIdx after clear, got idx=%v err=%v", idx, err)
 	}
 }
 
@@ -989,41 +991,33 @@ func TestRelinkIndexSQLiteReloadCachingAndErrors(t *testing.T) {
 	}
 	defer r.close()
 
-	// 1. Missing temp.relink_windows table returns an error.
+	// 1. Uninitialized relinkIndex returns an error.
 	r.relinkIdx = nil
 	r.relinkIdxValid = false
 	if idx, err := r.relinkIndex(); err == nil || idx != nil {
-		t.Fatalf("expected error when temp.relink_windows does not exist, got idx=%v err=%v", idx, err)
+		t.Fatalf("expected error when relinkIdx is not initialized, got idx=%v err=%v", idx, err)
 	}
 
-	// 2. Populate temp.relink_windows with valid rows and NULL-column rows.
-	if err := r.setRelinkWindows(nil); err != nil {
-		t.Fatalf("setRelinkWindows(nil): %v", err)
-	}
+	// 2. Populate in-memory index with valid rows and NULL-column rows.
 	base := float64(time.Date(2026, 11, 10, 11, 0, 0, 0, madrid).UnixMilli())
-	inserts := [][]any{
-		{"2675", "L1", base, base + 5*60*1000},
-		{"2679", "L8", base + 10*60*1000, base + 15*60*1000},
-		{nil, "L1", base, base + 60*1000},
-		{"2675", nil, base, base + 60*1000},
-		{"2675", "L1", nil, base + 60*1000},
-		{"2675", "L1", base, nil},
+	windows := []*Obj{
+		O("vehicleId", "2675", "lineCode", "L1", "staleFromTs", base, "staleToTs", base+5*60*1000),
+		O("vehicleId", "2679", "lineCode", "L8", "staleFromTs", base+10*60*1000, "staleToTs", base+15*60*1000),
+		O("vehicleId", nil, "lineCode", "L1", "staleFromTs", base, "staleToTs", base+60*1000),
+		O("vehicleId", "2675", "lineCode", nil, "staleFromTs", base, "staleToTs", base+60*1000),
+		O("vehicleId", "2675", "lineCode", "L1", "staleFromTs", nil, "staleToTs", base+60*1000),
+		O("vehicleId", "2675", "lineCode", "L1", "staleFromTs", base, "staleToTs", nil),
 	}
-	for _, args := range inserts {
-		if _, err := r.run("INSERT INTO temp.relink_windows (vehicle_id, line_code, from_ts, to_ts) VALUES (?, ?, ?, ?)", args...); err != nil {
-			t.Fatalf("insert temp.relink_windows: %v", err)
-		}
+	if err := r.setRelinkWindows(windows); err != nil {
+		t.Fatalf("setRelinkWindows: %v", err)
 	}
 
-	// 3. Invalidate cached index and reload from SQLite.
-	r.relinkIdx = nil
-	r.relinkIdxValid = false
 	idx, err := r.relinkIndex()
 	if err != nil || idx == nil {
-		t.Fatalf("relinkIndex reload failed: idx=%v err=%v", idx, err)
+		t.Fatalf("relinkIndex failed: idx=%v err=%v", idx, err)
 	}
 	if !r.relinkIdxValid {
-		t.Fatal("expected r.relinkIdxValid == true after reload")
+		t.Fatal("expected r.relinkIdxValid == true")
 	}
 	if !idx.hasCovering("2675", "L1", base+2*60*1000) {
 		t.Fatal("expected valid 2675/L1 window to cover timestamp inside range")
@@ -1035,13 +1029,14 @@ func TestRelinkIndexSQLiteReloadCachingAndErrors(t *testing.T) {
 		t.Fatal("expected valid 2679/L8 window to cover timestamp inside range")
 	}
 
-	// 4. Second call returns the cached index without re-reading SQLite.
-	if err := r.exec("DROP TABLE temp.relink_windows"); err != nil {
-		t.Fatalf("drop temp.relink_windows: %v", err)
-	}
+	// 3. Second call returns the same cached index pointer and no temp.relink_windows exists.
 	idx2, err := r.relinkIndex()
 	if err != nil || idx2 != idx {
 		t.Fatalf("expected cached index pointer on second call, got idx2=%v err=%v", idx2, err)
+	}
+	tblRows, err := r.all("SELECT name FROM sqlite_temp_master WHERE type = 'table' AND name = 'relink_windows'")
+	if err != nil || len(tblRows) != 0 {
+		t.Fatalf("expected no temp.relink_windows table, got rows=%v err=%v", tblRows, err)
 	}
 }
 
@@ -1255,4 +1250,137 @@ func TestVehicleSampleCacheSliceSamples(t *testing.T) {
 	if err != nil || len(fromTrunc) != 4 || fromTrunc[3].scheduledTime != "10:06" {
 		t.Fatalf("truncated cache sliceSamples: len=%d err=%v rows=%+v", len(fromTrunc), err, fromTrunc)
 	}
+}
+
+func TestCsvFilterSnapshotEmptyTableAndOverflowMaxID(t *testing.T) {
+	t.Run("empty tables freeze maxID at 0 across cache window", func(t *testing.T) {
+		h := openPhantomTestDB(t)
+		const hours = 168.0
+
+		dl1 := h.exportDelayLogsCsv(hours, 1.0, 10.0)
+		if !dl1.IsUndef("error") {
+			t.Fatalf("empty exportDelayLogsCsv error: %v", dl1.Get("error"))
+		}
+		sv1 := h.exportStopVisitsCsv(hours, 1.0, 10.0)
+		if !sv1.IsUndef("error") {
+			t.Fatalf("empty exportStopVisitsCsv error: %v", sv1.Get("error"))
+		}
+		if dl1.Num("total") != 0 || csvDataLineCount(dl1.Str("csv")) != 0 {
+			t.Fatalf("empty delay_logs: total=%v lines=%d, want 0", dl1.Num("total"), csvDataLineCount(dl1.Str("csv")))
+		}
+		if sv1.Num("total") != 0 || csvDataLineCount(sv1.Str("csv")) != 0 {
+			t.Fatalf("empty stop_visits: total=%v lines=%d, want 0", sv1.Num("total"), csvDataLineCount(sv1.Str("csv")))
+		}
+
+		h.csvSnapMu.Lock()
+		snap := h.csvSnaps[hours]
+		h.csvSnapMu.Unlock()
+		if snap == nil {
+			t.Fatal("expected cached csvPhantomSnapshot")
+		}
+		snap.mu.Lock()
+		logsMaxID := snap.logs.maxID
+		visitsMaxID := snap.visits.maxID
+		snap.mu.Unlock()
+		if logsMaxID != 0 || visitsMaxID != 0 {
+			t.Fatalf("expected maxID=0 for empty tables, got logs=%d visits=%d", logsMaxID, visitsMaxID)
+		}
+
+		// Insert late rows with timestamps <= snap.until while snapshot is cached.
+		lateTs := testDayBaseMs(1, 12)
+		insertPhantomDelayLog(t, h, "2601", "L1", "0", "Late Valid Log", 2, lateTs, "")
+		insertPhantomDelayLog(t, h, "2602", "L1", "0", "Cotxeres Late", 6, lateTs+60_000, "")
+		insertPhantomStopVisit(t, h, "2601", "L1", "0", "Late Valid Visit", lateTs, lateTs, 2)
+		insertPhantomStopVisit(t, h, "2602", "L1", "0", "Cotxeres Late", lateTs+60_000, lateTs+60_000, 6)
+
+		dl2 := h.exportDelayLogsCsv(hours, 1.0, 10.0)
+		sv2 := h.exportStopVisitsCsv(hours, 1.0, 10.0)
+		if !dl2.IsUndef("error") || !sv2.IsUndef("error") {
+			t.Fatalf("cached empty re-export errors: logs=%v visits=%v", dl2.Get("error"), sv2.Get("error"))
+		}
+		if dl2.Num("total") != 0 || csvDataLineCount(dl2.Str("csv")) != 0 {
+			t.Errorf("cached empty delay_logs leaked late rows: total=%v csv=\n%s", dl2.Num("total"), dl2.Str("csv"))
+		}
+		if sv2.Num("total") != 0 || csvDataLineCount(sv2.Str("csv")) != 0 {
+			t.Errorf("cached empty stop_visits leaked late rows: total=%v csv=\n%s", sv2.Num("total"), sv2.Str("csv"))
+		}
+	})
+
+	t.Run("overflow fallback (!hasIDs) bounds recomputed exclusions and pages by maxID", func(t *testing.T) {
+		h := openPhantomTestDB(t)
+		h.csvSnapMaxIDs = 1 // force !tbl.hasIDs when >1 excluded rows exist
+		const hours = 168.0
+		const minMs = 60_000.0
+		dayBase := testDayBaseMs(1, 12)
+
+		// Seed 4 valid rows (Stop A newest -> Stop D oldest) and 2 depot anomalies (> csvSnapMaxIDs=1).
+		validStops := []string{"Stop D", "Stop C", "Stop B", "Stop A"}
+		for i, stop := range validStops {
+			ts := dayBase + float64(i)*2*minMs
+			insertPhantomDelayLog(t, h, "2601", "L1", "0", stop, 2, ts, "")
+			insertPhantomStopVisit(t, h, "2601", "L1", "0", stop, ts, ts, 2)
+		}
+		insertPhantomDelayLog(t, h, "2602", "L1", "0", "Cotxeres 1", 6, dayBase+10*minMs, "")
+		insertPhantomDelayLog(t, h, "2603", "L1", "0", "Cotxeres 2", 6, dayBase+12*minMs, "")
+		insertPhantomStopVisit(t, h, "2602", "L1", "0", "Cotxeres 1", dayBase+10*minMs, dayBase+10*minMs, 6)
+		insertPhantomStopVisit(t, h, "2603", "L1", "0", "Cotxeres 2", dayBase+12*minMs, dayBase+12*minMs, 6)
+
+		dlP1 := h.exportDelayLogsCsv(hours, 1.0, 2.0)
+		svP1 := h.exportStopVisitsCsv(hours, 1.0, 2.0)
+		if !dlP1.IsUndef("error") || !svP1.IsUndef("error") {
+			t.Fatalf("page 1 errors: logs=%v visits=%v", dlP1.Get("error"), svP1.Get("error"))
+		}
+		if dlP1.Num("total") != 4 || dlP1.Num("totalPages") != 2 {
+			t.Fatalf("delay_logs p1 meta: total=%v pages=%v, want 4/2", dlP1.Num("total"), dlP1.Num("totalPages"))
+		}
+		if svP1.Num("total") != 4 || svP1.Num("totalPages") != 2 {
+			t.Fatalf("stop_visits p1 meta: total=%v pages=%v, want 4/2", svP1.Num("total"), svP1.Num("totalPages"))
+		}
+
+		h.csvSnapMu.Lock()
+		snap := h.csvSnaps[hours]
+		h.csvSnapMu.Unlock()
+		if snap == nil {
+			t.Fatal("expected cached snapshot")
+		}
+		snap.mu.Lock()
+		logsHasIDs, logsMaxID := snap.logs.hasIDs, snap.logs.maxID
+		visitsHasIDs, visitsMaxID := snap.visits.hasIDs, snap.visits.maxID
+		snap.mu.Unlock()
+		if logsHasIDs || visitsHasIDs {
+			t.Fatalf("expected overflow (!hasIDs), got logs=%v visits=%v", logsHasIDs, visitsHasIDs)
+		}
+		if logsMaxID <= 0 || visitsMaxID <= 0 {
+			t.Fatalf("expected positive maxID on overflow snapshots, got logs=%d visits=%d", logsMaxID, visitsMaxID)
+		}
+
+		// Insert late rows above maxID with timestamps newer than Stop A (and <= snap.until).
+		lateTs := dayBase + 20*minMs
+		insertPhantomDelayLog(t, h, "2604", "L1", "0", "Stop Late", 2, lateTs, "")
+		insertPhantomDelayLog(t, h, "2605", "L1", "0", "Cotxeres Late", 6, lateTs+minMs, "")
+		insertPhantomStopVisit(t, h, "2604", "L1", "0", "Stop Late", lateTs, lateTs, 2)
+		insertPhantomStopVisit(t, h, "2605", "L1", "0", "Cotxeres Late", lateTs+minMs, lateTs+minMs, 6)
+
+		// Page 2 runs the !tbl.hasIDs overflow fallback and must ignore rows above maxID.
+		dlP2 := h.exportDelayLogsCsv(hours, 2.0, 2.0)
+		svP2 := h.exportStopVisitsCsv(hours, 2.0, 2.0)
+		if !dlP2.IsUndef("error") || !svP2.IsUndef("error") {
+			t.Fatalf("page 2 errors: logs=%v visits=%v", dlP2.Get("error"), svP2.Get("error"))
+		}
+		for name, res := range map[string]*Obj{"delay_logs": dlP2, "stop_visits": svP2} {
+			csvOut := res.Str("csv")
+			if res.Num("total") != 4 || res.Num("totalPages") != 2 {
+				t.Errorf("%s p2 meta: total=%v pages=%v, want 4/2", name, res.Num("total"), res.Num("totalPages"))
+			}
+			if csvDataLineCount(csvOut) != 2 {
+				t.Errorf("%s p2 data lines = %d, want 2:\n%s", name, csvDataLineCount(csvOut), csvOut)
+			}
+			if !strings.Contains(csvOut, `"Stop C"`) || !strings.Contains(csvOut, `"Stop D"`) {
+				t.Errorf("%s p2 missing Stop C or Stop D:\n%s", name, csvOut)
+			}
+			if strings.Contains(csvOut, `"Stop Late"`) || strings.Contains(csvOut, `"Cotxeres Late"`) {
+				t.Errorf("%s p2 leaked late row above maxID:\n%s", name, csvOut)
+			}
+		}
+	})
 }

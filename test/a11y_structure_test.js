@@ -2706,6 +2706,218 @@ ok('.stop-heat-col-expand exposes localized expand/collapse labels and updates o
   ok('all HTML pages bind localized <title> keys and TransitApp updates document.title across landing, active line, single-operator fallback, and arribo:lang switches');
 }
 
+// ── Mobile sheet drag handle ARIA, focus order, scroll-invariant bounds & tap cycling ──
+{
+  const makeNode = (tagName, initialAttrs = {}) => {
+    const listeners = new Map();
+    const attrs = new Map(Object.entries(initialAttrs));
+    const classes = new Set();
+    const children = [];
+    const node = {
+      tagName: tagName.toUpperCase(),
+      className: '',
+      dataset: {},
+      children,
+      get firstChild() { return children[0] || null; },
+      prepend(child) { children.unshift(child); },
+      insertBefore(child, ref) {
+        const idx = children.indexOf(ref);
+        if (idx >= 0) children.splice(idx, 0, child);
+        else children.push(child);
+      },
+      appendChild(child) { children.push(child); },
+      querySelector(sel) {
+        if (sel === '.mobile-sheet-drag-handle') {
+          return children.find((c) => c.className === 'mobile-sheet-drag-handle') || null;
+        }
+        return null;
+      },
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c),
+        toggle: (c, f) => (f === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (f ? classes.add(c) : classes.delete(c))),
+        contains: (c) => classes.has(c)
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      setPointerCapture() {},
+      releasePointerCapture() {},
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, ev = {}) {
+        const event = { type, cancelable: true, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...ev };
+        for (const fn of listeners.get(type) || []) fn(event);
+        return event;
+      }
+    };
+    return node;
+  };
+
+  const cssVars = new Map();
+  const bodyClasses = new Set(['is-active-line-view', 'is-mobile-line-view']);
+  const body = {
+    dataset: {},
+    classList: {
+      add: (c) => bodyClasses.add(c),
+      remove: (c) => bodyClasses.delete(c),
+      toggle: (c, f) => (f === undefined ? (bodyClasses.has(c) ? bodyClasses.delete(c) : bodyClasses.add(c)) : (f ? bodyClasses.add(c) : bodyClasses.delete(c))),
+      contains: (c) => bodyClasses.has(c)
+    },
+    style: {
+      setProperty: (k, v) => cssVars.set(k, String(v)),
+      getPropertyValue: (k) => cssVars.get(k) || '',
+      removeProperty: (k) => cssVars.delete(k)
+    }
+  };
+
+  const existingHero = makeNode('div');
+  existingHero.className = 'eta-hero-display';
+  const card = makeNode('div');
+  card.appendChild(existingHero);
+
+  const resizeBar = makeNode('div', {
+    'aria-label': 'Alçada del mapa',
+    title: 'Arrossega o prem per canviar l\'alçada del mapa'
+  });
+
+  let dirBarBottom = 180;
+  const dirBar = { getBoundingClientRect: () => ({ bottom: dirBarBottom, height: 48 }) };
+  const appHeader = { getBoundingClientRect: () => ({ bottom: 56, height: 56 }) };
+
+  const win = {
+    innerHeight: 812,
+    scrollY: 0,
+    matchMedia: () => ({ matches: true }),
+    addEventListener() {}
+  };
+
+  const sandbox = {
+    window: win,
+    document: {
+      body,
+      createElement: (tag) => makeNode(tag),
+      getElementById: (id) => (id === 'map-resize-bar' ? resizeBar : null),
+      querySelector: (sel) => {
+        if (sel === '#view-active-line .target-card') return card;
+        if (sel === '#view-active-line .direction-bar') return dirBar;
+        if (sel === '.app-header') return appHeader;
+        return null;
+      },
+      querySelectorAll: () => []
+    },
+    getComputedStyle: () => ({ marginTop: '200px' }),
+    setTimeout, clearTimeout, setInterval, clearInterval,
+    console, Math, Number, String, Boolean, Array, Object, JSON, Date, RegExp, Map, Set, Promise, Error, isNaN, parseInt, parseFloat
+  };
+  sandbox.globalThis = sandbox;
+  fl.loadSharedUtils(sandbox);
+  fl.loadMainApp(sandbox);
+  vm.runInContext('globalThis.__TransitApp = TransitApp;', sandbox, { filename: 'main-app-mobile-sheet-export.js' });
+
+  let invalidateCount = 0;
+  const app = Object.create(sandbox.__TransitApp.prototype);
+  app.mapController = { invalidateSize() { invalidateCount++; } };
+  app.setupMobileSheetDrag();
+
+  // 1. First-child DOM placement in .target-card (WCAG 2.4.3 Focus Order)
+  assert.equal(card.children.length, 2, 'setupMobileSheetDrag inserts handle into .target-card');
+  const handle = card.firstChild;
+  assert.equal(handle.className, 'mobile-sheet-drag-handle', '.mobile-sheet-drag-handle is prepended as first child of .target-card');
+  assert.equal(card.children[1], existingHero, 'existing .target-card content follows the drag handle');
+
+  // 2. Initial ARIA range attributes on load (WCAG 4.1.2)
+  assert.equal(handle.getAttribute('role'), 'separator', 'handle exposes role="separator"');
+  assert.equal(handle.getAttribute('aria-orientation'), 'horizontal', 'handle exposes aria-orientation="horizontal"');
+  assert.equal(handle.getAttribute('aria-controls'), 'map-container', 'handle exposes aria-controls="map-container"');
+  assert.equal(handle.getAttribute('tabindex'), '0', 'handle is keyboard focusable');
+  assert.equal(handle.getAttribute('aria-label'), 'Alçada del mapa', 'handle copies aria-label from #map-resize-bar');
+  assert.equal(handle.getAttribute('title'), 'Arrossega o prem per canviar l\'alçada del mapa', 'handle copies title from #map-resize-bar');
+  assert.equal(handle.getAttribute('aria-valuemin'), '56', 'initial aria-valuemin is 56');
+  assert.equal(handle.getAttribute('aria-valuemax'), '522', 'initial aria-valuemax is 522 (812 - 180 - 110)');
+  assert.equal(handle.getAttribute('aria-valuenow'), '200', 'initial aria-valuenow is 200');
+  assert.equal(handle.getAttribute('aria-valuetext'), '200 px', 'initial aria-valuetext is "200 px"');
+
+  // 3. Scroll-invariant aria-valuemax when window.scrollY > 0 and direction-bar rect goes negative
+  win.scrollY = 1412;
+  dirBarBottom = 180 - 1412; // -1232 in viewport coordinates
+  app.syncMobileLineMetrics();
+  assert.equal(handle.getAttribute('aria-valuemax'), '522', 'aria-valuemax stays scroll-invariant (522, not 1838) when scrolled');
+  assert.equal(handle.getAttribute('aria-valuenow'), '200', 'aria-valuenow remains 200 after scroll metric sync');
+
+  // Short viewport clamping: max >= 136 and presets remain strictly ordered
+  win.scrollY = 0;
+  win.innerHeight = 320;
+  dirBarBottom = 220;
+  app.syncMobileLineMetrics();
+  assert.equal(handle.getAttribute('aria-valuemin'), '56', 'short viewport keeps aria-valuemin=56');
+  assert.equal(handle.getAttribute('aria-valuemax'), '136', 'short viewport enforces aria-valuemax >= 136');
+  assert.equal(handle.getAttribute('aria-valuenow'), '136', 'short viewport clamps aria-valuenow to max');
+  assert.equal(handle.getAttribute('aria-valuetext'), '136 px', 'short viewport updates aria-valuetext');
+
+  // Restore standard 812px mobile viewport
+  win.innerHeight = 812;
+  dirBarBottom = 180;
+  app.syncMobileLineMetrics();
+  assert.equal(handle.getAttribute('aria-valuemax'), '522', 'restored viewport updates aria-valuemax back to 522');
+
+  // 4. Single-pointer click preset cycling: [56, 289, 522] (WCAG 2.5.7)
+  // Current is 200 -> next preset above 208 is 289 -> then 522 -> wraps to 56 -> 289
+  handle.dispatch('click');
+  assert.equal(cssVars.get('--mobile-map-window'), '289px', 'first click cycles from 200px to mid preset 289px');
+  assert.equal(handle.getAttribute('aria-valuenow'), '289');
+  assert.equal(handle.getAttribute('aria-valuetext'), '289 px');
+  handle.dispatch('click');
+  assert.equal(cssVars.get('--mobile-map-window'), '522px', 'second click cycles to max preset 522px');
+  assert.equal(handle.getAttribute('aria-valuenow'), '522');
+  handle.dispatch('click');
+  assert.equal(cssVars.get('--mobile-map-window'), '56px', 'third click wraps to min preset 56px');
+  assert.equal(handle.getAttribute('aria-valuenow'), '56');
+
+  // Keyboard Enter and Space trigger the same preset cycle
+  const enterEv = handle.dispatch('keydown', { key: 'Enter' });
+  assert.equal(enterEv.defaultPrevented, true, 'Enter calls preventDefault');
+  assert.equal(cssVars.get('--mobile-map-window'), '289px', 'Enter cycles from 56px to 289px');
+  const spaceEv = handle.dispatch('keydown', { key: ' ' });
+  assert.equal(spaceEv.defaultPrevented, true, 'Space calls preventDefault');
+  assert.equal(cssVars.get('--mobile-map-window'), '522px', 'Space cycles from 289px to 522px');
+
+  // 5. Sub-threshold pointer jitter (< 4px) does not drag or suppress click
+  handle.dispatch('pointerdown', { pointerType: 'touch', pointerId: 1, clientY: 300 });
+  handle.dispatch('pointermove', { pointerType: 'touch', pointerId: 1, clientY: 302 }); // +2px < 4px
+  handle.dispatch('pointerup', { pointerType: 'touch', pointerId: 1, clientY: 302 });
+  assert.equal(cssVars.get('--mobile-map-window'), '522px', 'pointer move < 4px does not resize');
+  assert.equal(card.classList.contains('is-sheet-dragging'), false, 'pointer move < 4px does not add is-sheet-dragging');
+  handle.dispatch('click');
+  assert.equal(cssVars.get('--mobile-map-window'), '56px', 'tap after < 4px movement still triggers click preset cycle');
+
+  // 6. Drag >= 4px resizes smoothly and suppresses trailing click
+  handle.dispatch('pointerdown', { pointerType: 'touch', pointerId: 2, clientY: 200 });
+  handle.dispatch('pointermove', { pointerType: 'touch', pointerId: 2, clientY: 260 }); // +60px -> 116px
+  assert.equal(card.classList.contains('is-sheet-dragging'), true, 'drag >= 4px adds is-sheet-dragging');
+  handle.dispatch('pointerup', { pointerType: 'touch', pointerId: 2, clientY: 260 });
+  assert.equal(card.classList.contains('is-sheet-dragging'), false, 'pointerup removes is-sheet-dragging');
+  assert.equal(cssVars.get('--mobile-map-window'), '116px', 'drag >= 4px sets --mobile-map-window to 116px');
+  assert.equal(handle.getAttribute('aria-valuenow'), '116');
+  assert.equal(handle.getAttribute('aria-valuetext'), '116 px');
+
+  handle.dispatch('click');
+  assert.equal(cssVars.get('--mobile-map-window'), '116px', 'trailing click immediately after drag is suppressed');
+
+  handle.dispatch('click');
+  assert.equal(cssVars.get('--mobile-map-window'), '289px', 'subsequent pure click after drag cycles to next preset');
+
+  // 7. dblclick resets --mobile-map-window and re-syncs ARIA attributes
+  handle.dispatch('dblclick');
+  assert.equal(cssVars.has('--mobile-map-window'), false, 'dblclick removes --mobile-map-window');
+  assert.equal(handle.getAttribute('aria-valuenow'), '200', 'dblclick re-syncs aria-valuenow to default 200');
+  assert.equal(handle.getAttribute('aria-valuetext'), '200 px', 'dblclick re-syncs aria-valuetext to "200 px"');
+  assert.ok(invalidateCount >= 7, 'mapController.invalidateSize called across preset, drag, and reset actions');
+
+  ok('mobile sheet drag handle prepends first, initializes scroll-invariant ARIA, cycles presets on click/Enter/Space, guards drag vs click, and re-syncs on dblclick');
+}
+
 stopModalCheckPromise.then(() => {
   console.log('🎉 ALL ACCESSIBILITY STRUCTURE ASSERTIONS PASSED!');
 }).catch(err => {

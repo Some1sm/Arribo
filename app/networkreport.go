@@ -14,6 +14,7 @@ package main
 // buses (GPS gaps, the operator-vs-GPS contrast) is not invented here.
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"sort"
@@ -219,10 +220,19 @@ func networkStopVisitScanner(
 // sched is each operator's scheduled hours (scheduledHours; missing when its
 // timetable is not imported).
 func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched map[string][]int) (*Obj, error) {
+	return h.getNetworkReportCtx(context.Background(), hours, feeds, sched)
+}
+
+func (h *HistoryDB) getNetworkReportCtx(ctx context.Context, hours float64, feeds map[string]*Obj, sched map[string][]int) (*Obj, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if !h.ensureOpen() {
 		return nil, errors.New("History database unavailable")
 	}
-	r, err := h.acquireReader()
+	r, err := h.acquireReaderCtx(ctx)
 	if err != nil {
 		return nil, err
 	}

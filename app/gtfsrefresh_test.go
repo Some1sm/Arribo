@@ -7,12 +7,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -890,5 +892,190 @@ func TestUnknownStatusHourlyConditionalRefresh(t *testing.T) {
 	_ = tt.db.Close()
 	if _, ok := routes["L1"]; !ok {
 		t.Fatalf("recovered routes = %v, want L1", routes)
+	}
+}
+
+type cancelOnEOFBody struct {
+	data   []byte
+	offset int
+	cancel context.CancelFunc
+}
+
+func (b *cancelOnEOFBody) Read(p []byte) (int, error) {
+	if b.offset < len(b.data) {
+		n := copy(p, b.data[b.offset:])
+		b.offset += n
+		return n, nil
+	}
+	b.cancel()
+	return 0, io.EOF
+}
+
+func (b *cancelOnEOFBody) Close() error { return nil }
+
+func TestDownloadFileConditionalPreRenameCancellation(t *testing.T) {
+	dir := t.TempDir()
+	outPath := filepath.Join(dir, "feed.zip")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	origTransport := gtfsDownloadTransport
+	gtfsDownloadTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       &cancelOnEOFBody{data: []byte("PK-payload"), cancel: cancel},
+			Request:    req,
+		}, nil
+	})
+	t.Cleanup(func() { gtfsDownloadTransport = origTransport })
+
+	_, err := downloadFileConditional(ctx, "http://127.0.0.1/feed.zip", outPath, nil, gtfsHTTPValidators{})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got err=%v, want context.Canceled", err)
+	}
+	if _, statErr := os.Stat(outPath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected %s not to exist after pre-rename cancellation", outPath)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("readdir: %v", err)
+	}
+	for _, e := range entries {
+		if isGTFSTempFile(e.Name()) {
+			t.Errorf("leftover temp file after cancellation: %s", e.Name())
+		}
+	}
+}
+
+func TestRefreshTimetableConcurrentUniqueTempFiles(t *testing.T) {
+	gtfsTmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", gtfsTmpDir)
+
+	fixtureDir := t.TempDir()
+	zipPath := filepath.Join(fixtureDir, "feed.zip")
+	writeTestZip(t, zipPath, baseValidFeed())
+	zipBytes, err := os.ReadFile(zipPath)
+	if err != nil {
+		t.Fatalf("read zip: %v", err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(zipBytes)
+	}))
+	defer srv.Close()
+
+	src := rtSource{AgencyID: "concurrent_agency", staticURL: srv.URL + "/feed.zip"}
+	const workers = 4
+	var wg sync.WaitGroup
+	errs := make([]error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			errs[idx] = refreshTimetableWithZip(context.Background(), src, "")
+		}(i)
+	}
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("worker %d failed: %v", i, err)
+		}
+	}
+	entries, err := os.ReadDir(gtfsTmpDir)
+	if err != nil {
+		t.Fatalf("readdir: %v", err)
+	}
+	var sawDB bool
+	for _, e := range entries {
+		if e.Name() == "concurrent_agency.db" {
+			sawDB = true
+		}
+		if isGTFSTempFile(e.Name()) {
+			t.Errorf("leftover temp file after concurrent refreshes: %s", e.Name())
+		}
+	}
+	if !sawDB {
+		t.Fatal("expected concurrent_agency.db to exist")
+	}
+}
+
+func TestRunTimetableRefresherStartupStaleTempCleanup(t *testing.T) {
+	gtfsTmpDir := t.TempDir()
+	t.Setenv("ARRIBO_GTFS_DIR", gtfsTmpDir)
+
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	origNow := gtfsRefreshNow
+	gtfsRefreshNow = func() time.Time { return now }
+	t.Cleanup(func() { gtfsRefreshNow = origNow })
+
+	staleTime := now.Add(-(gtfsStaleTempMaxAge + 10*time.Minute))
+	freshTime := now.Add(-5 * time.Minute)
+
+	writeAged := func(name string, modTime time.Time) {
+		t.Helper()
+		p := filepath.Join(gtfsTmpDir, name)
+		if err := os.WriteFile(p, []byte("data"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		if err := os.Chtimes(p, modTime, modTime); err != nil {
+			t.Fatalf("chtimes %s: %v", name, err)
+		}
+	}
+
+	// Valid DBs (even very old) and fresh temp files must be preserved.
+	keepFiles := []string{
+		"renfe.db",
+		"renfe.db.tmp-fresh1",
+		"renfe.db.zip-fresh2",
+		"renfe.db.shared.zip-fresh3",
+		"renfe.db.zip-fresh2.tmp-fresh4",
+	}
+	writeAged("renfe.db", now.Add(-48*time.Hour))
+	for _, name := range keepFiles[1:] {
+		writeAged(name, freshTime)
+	}
+
+	// Stale temp files (unique and legacy patterns) must be removed.
+	staleFiles := []string{
+		"renfe.db.tmp-old1",
+		"renfe.db.zip-old2",
+		"renfe.db.shared.zip-old3",
+		"renfe.db.zip-old2.tmp-old4",
+		"fgc.db.tmp",
+		"fgc.db.zip",
+		"fgc.db.shared.zip",
+	}
+	for _, name := range staleFiles {
+		writeAged(name, staleTime)
+	}
+
+	// Directories matching temp suffixes must never be removed.
+	subDir := filepath.Join(gtfsTmpDir, "subdir.tmp")
+	if err := os.Mkdir(subDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.Chtimes(subDir, staleTime, staleTime); err != nil {
+		t.Fatalf("chtimes dir: %v", err)
+	}
+
+	// Trigger startup sweep via runTimetableRefresher.
+	runSingleRefresherPass(t, nil)
+
+	for _, name := range keepFiles {
+		if _, err := os.Stat(filepath.Join(gtfsTmpDir, name)); err != nil {
+			t.Errorf("expected %s to be preserved, got err: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(subDir); err != nil {
+		t.Errorf("expected directory %s to be preserved, got err: %v", subDir, err)
+	}
+	for _, name := range staleFiles {
+		if _, err := os.Stat(filepath.Join(gtfsTmpDir, name)); !os.IsNotExist(err) {
+			t.Errorf("expected stale temp file %s to be removed, stat err: %v", name, err)
+		}
 	}
 }

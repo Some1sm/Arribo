@@ -231,9 +231,9 @@ func TestConcurrentWALWritesExcludedAfterServiceFilter(t *testing.T) {
 			if injected.Load() {
 				return
 			}
-			// Fires right after serviceFilter clears/populates temp.excluded_visits
-			// and right before the downstream stop_visits scan executes.
-			if strings.Contains(q, "FROM stop_visits") && strings.Contains(q, "temp.excluded_visits") {
+			// Fires right before the single-pass stop_visits scan executes
+			// (after the transaction's initial probe/phantom read has opened the WAL snapshot).
+			if strings.Contains(q, "FROM stop_visits") && !strings.Contains(q, "LIMIT 1") {
 				if injected.CompareAndSwap(false, true) {
 					if _, err := h.run(`
 						INSERT INTO stop_visits

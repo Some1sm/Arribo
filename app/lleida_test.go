@@ -771,11 +771,11 @@ func TestRecordScheduleLiveDelayOffline(t *testing.T) {
 	if len(samples) != 2 {
 		t.Fatalf("expected 2 recorded delay samples, got %d (%+v)", len(samples), samples)
 	}
-	wantKey1 := fmt.Sprintf("L1\x00%d\x00S1", at(10, 10, 0).Unix())
+	wantKey1 := fmt.Sprintf("L1\x000\x00%d\x00S1", at(10, 10, 0).Unix())
 	if samples[0].Line != "L1" || samples[0].Stop != "Plaça Central" || samples[0].TripKey != wantKey1 || samples[0].DelayMins != 4 {
 		t.Errorf("sample[0] = %+v, want line=L1 stop='Plaça Central' tripKey=%q delay=4", samples[0], wantKey1)
 	}
-	wantKey2 := fmt.Sprintf("L1\x00%d\x00S1", at(10, 40, 0).Unix())
+	wantKey2 := fmt.Sprintf("L1\x000\x00%d\x00S1", at(10, 40, 0).Unix())
 	if samples[1].Line != "L1" || samples[1].TripKey != wantKey2 || samples[1].DelayMins != -2 {
 		t.Errorf("sample[1] = %+v, want line=L1 tripKey=%q delay=-2", samples[1], wantKey2)
 	}
@@ -800,7 +800,7 @@ func TestRecordScheduleLiveDelayOffline(t *testing.T) {
 	if len(samples) != 3 {
 		t.Fatalf("expected 3rd sample accepted within headway guard, got %d (%+v)", len(samples), samples)
 	}
-	wantKey3 := fmt.Sprintf("L2\x00%d\x00S2", at(10, 16, 0).Unix())
+	wantKey3 := fmt.Sprintf("L2\x000\x00%d\x00S2", at(10, 16, 0).Unix())
 	if samples[2].Line != "L2" || samples[2].TripKey != wantKey3 || samples[2].DelayMins != 2 {
 		t.Errorf("sample[2] = %+v, want line=L2 tripKey=%q delay=2", samples[2], wantKey3)
 	}
@@ -1218,5 +1218,244 @@ func TestLleidaLiveDeparturesMonotonicCountdown(t *testing.T) {
 	}
 	if d0[1].(*Obj).Num("minutesAway") != 5 || d55[0].(*Obj).Num("minutesAway") != 4 {
 		t.Errorf("minutesAway = (%v -> %v), want (5 -> 4)", d0[1].(*Obj).Num("minutesAway"), d55[0].(*Obj).Num("minutesAway"))
+	}
+}
+
+func TestRecordScheduleLiveDelayDirectionScoped(t *testing.T) {
+	const testAgency = "test_dir_scoped_delay"
+	resetLiveDelaysForAgency(t, testAgency)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, madrid)
+	at := func(hh, mm, ss int) time.Time {
+		return time.Date(2026, 12, 16, hh, mm, ss, 0, madrid)
+	}
+
+	registerSyntheticBusTimetable(t, testAgency, []syntheticGTFSTrip{
+		// Cross-direction mismatch stop S1: dir 0 (Estació) at 10:10/10:40, dir 1 (Interior) at 10:15/10:45.
+		{RouteCode: "L1", DirectionID: 0, Headsign: "Estació", StopID: "S1", DepartHHMM: "10:10:00"},
+		{RouteCode: "L1", DirectionID: 0, Headsign: "Estació", StopID: "S1", DepartHHMM: "10:40:00"},
+		{RouteCode: "L1", DirectionID: 1, Headsign: "Interior", StopID: "S1", DepartHHMM: "10:15:00"},
+		{RouteCode: "L1", DirectionID: 1, Headsign: "Interior", StopID: "S1", DepartHHMM: "10:45:00"},
+		// Symmetric origin-dest headsigns at S_SYM.
+		{RouteCode: "L2", DirectionID: 0, Headsign: "Lleida - Almacelles", StopID: "S_SYM", DepartHHMM: "10:10:00"},
+		{RouteCode: "L2", DirectionID: 1, Headsign: "Almacelles - Lleida", StopID: "S_SYM", DepartHHMM: "10:12:00"},
+		// Single-direction stop S_ONE (only dir 0).
+		{RouteCode: "L3", DirectionID: 0, Headsign: "Estació", StopID: "S_ONE", DepartHHMM: "10:10:00"},
+		// Opposite-direction headway collapse stop S_HW: dir 0 every 30m, dir 1 1m after dir 0.
+		{RouteCode: "L4", DirectionID: 0, Headsign: "Estació", StopID: "S_HW", DepartHHMM: "10:10:00"},
+		{RouteCode: "L4", DirectionID: 0, Headsign: "Estació", StopID: "S_HW", DepartHHMM: "10:40:00"},
+		{RouteCode: "L4", DirectionID: 1, Headsign: "Interior", StopID: "S_HW", DepartHHMM: "10:11:00"},
+		// Simultaneous opposite-direction departures at S_SAME (both at 10:20).
+		{RouteCode: "L5", DirectionID: 0, Headsign: "Estació", StopID: "S_SAME", DepartHHMM: "10:20:00"},
+		{RouteCode: "L5", DirectionID: 1, Headsign: "Interior", StopID: "S_SAME", DepartHHMM: "10:20:00"},
+	})
+
+	// 1. Late dir 0 bus (+4m vs 10:10) must NOT match dir 1 (10:15, -1m).
+	recordScheduleLiveDelayWithHeadsign(ctx, testAgency, "L1", "S1", "Centre", -1, "Estació", at(10, 14, 0), now)
+	samples := snapshotLiveDelaySamples(testAgency)
+	if len(samples) != 1 {
+		t.Fatalf("cross-direction: expected 1 sample, got %+v", samples)
+	}
+	wantL1Key := fmt.Sprintf("L1\x000\x00%d\x00S1", at(10, 10, 0).Unix())
+	if samples[0].TripKey != wantL1Key || samples[0].DelayMins != 4 {
+		t.Fatalf("cross-direction sample = %+v, want tripKey=%q delay=4", samples[0], wantL1Key)
+	}
+
+	// 2. Unmatched or empty headsign at multi-direction stop returns early rather than guessing.
+	recordScheduleLiveDelayWithHeadsign(ctx, testAgency, "L1", "S1", "Centre", -1, "", at(10, 14, 0), now)
+	recordScheduleLiveDelayWithHeadsign(ctx, testAgency, "L1", "S1", "Centre", -1, "NoSuchDest", at(10, 14, 0), now)
+	if got := snapshotLiveDelaySamples(testAgency); len(got) != 1 {
+		t.Fatalf("unmatched headsign at multi-dir stop should not record, got %+v", got)
+	}
+
+	// 3. Symmetric "Origin - Dest" headsigns match destination side first ("Almacelles" -> dir 0).
+	recordScheduleLiveDelayWithHeadsign(ctx, testAgency, "L2", "S_SYM", "Estació", -1, "Almacelles", at(10, 13, 0), now)
+	samples = snapshotLiveDelaySamples(testAgency)
+	if len(samples) != 2 {
+		t.Fatalf("symmetric headsign: expected 2 samples, got %+v", samples)
+	}
+	wantL2Key := fmt.Sprintf("L2\x000\x00%d\x00S_SYM", at(10, 10, 0).Unix())
+	if samples[1].TripKey != wantL2Key || samples[1].DelayMins != 3 {
+		t.Fatalf("symmetric sample = %+v, want tripKey=%q delay=3", samples[1], wantL2Key)
+	}
+
+	// 4. Single-direction stop scores even when headsign text differs from GTFS.
+	recordScheduleLiveDelayWithHeadsign(ctx, testAgency, "L3", "S_ONE", "Unidireccional", -1, "Altres Destinacions", at(10, 13, 0), now)
+	samples = snapshotLiveDelaySamples(testAgency)
+	if len(samples) != 3 {
+		t.Fatalf("single-dir differing headsign: expected 3 samples, got %+v", samples)
+	}
+	wantL3Key := fmt.Sprintf("L3\x000\x00%d\x00S_ONE", at(10, 10, 0).Unix())
+	if samples[2].TripKey != wantL3Key || samples[2].DelayMins != 3 {
+		t.Fatalf("single-dir sample = %+v, want tripKey=%q delay=3", samples[2], wantL3Key)
+	}
+
+	// 5. Opposite-direction departure 60s away must NOT collapse local headway for dir 0.
+	recordScheduleLiveDelayWithHeadsign(ctx, testAgency, "L4", "S_HW", "Hub", -1, "Estació", at(10, 14, 0), now)
+	samples = snapshotLiveDelaySamples(testAgency)
+	if len(samples) != 4 {
+		t.Fatalf("opposite-dir headway: expected 4 samples, got %+v", samples)
+	}
+	wantL4Key := fmt.Sprintf("L4\x000\x00%d\x00S_HW", at(10, 10, 0).Unix())
+	if samples[3].TripKey != wantL4Key || samples[3].DelayMins != 4 {
+		t.Fatalf("headway sample = %+v, want tripKey=%q delay=4", samples[3], wantL4Key)
+	}
+
+	// 6. Simultaneous same-minute opposite-direction departures must NOT collide on tripKey.
+	recordScheduleLiveDelayWithHeadsign(ctx, testAgency, "L5", "S_SAME", "Cruïlla", -1, "Estació", at(10, 22, 0), now)
+	recordScheduleLiveDelayWithHeadsign(ctx, testAgency, "L5", "S_SAME", "Cruïlla", -1, "Interior", at(10, 24, 0), now)
+	samples = snapshotLiveDelaySamples(testAgency)
+	if len(samples) != 6 {
+		t.Fatalf("same-minute opposite-dir: expected 6 samples, got %d (%+v)", len(samples), samples)
+	}
+	wantL5Dir0 := fmt.Sprintf("L5\x000\x00%d\x00S_SAME", at(10, 20, 0).Unix())
+	wantL5Dir1 := fmt.Sprintf("L5\x001\x00%d\x00S_SAME", at(10, 20, 0).Unix())
+	if samples[4].TripKey != wantL5Dir0 || samples[4].DelayMins != 2 {
+		t.Errorf("same-minute dir0 = %+v, want tripKey=%q delay=2", samples[4], wantL5Dir0)
+	}
+	if samples[5].TripKey != wantL5Dir1 || samples[5].DelayMins != 4 {
+		t.Errorf("same-minute dir1 = %+v, want tripKey=%q delay=4", samples[5], wantL5Dir1)
+	}
+}
+
+func TestParseMoventisStopTimesDeterministicSort(t *testing.T) {
+	t.Parallel()
+	lleidaBody := []byte(`[
+		{"idLinea": 129, "trayectos": {
+			"Interior": [{"minutos": "12 min", "real": "S"}, {"minutos": "4 min", "real": "S"}],
+			"Estació":  [{"minutos": "4 min", "real": "N"}, {"minutos": "4 min", "real": "S"}, {"minutos": "1 min", "real": "S"}]
+		}},
+		{"idLinea": 130, "trayectos": {
+			"Ronda": [{"minutos": "4 min", "real": "S"}]
+		}}
+	]`)
+	wantLleida := []lleidaArrival{
+		{LineCode: "1", Headsign: "Estació", EtaSec: 60, RealTime: true},
+		{LineCode: "1", Headsign: "Estació", EtaSec: 240, RealTime: true},
+		{LineCode: "1", Headsign: "Estació", EtaSec: 240, RealTime: false},
+		{LineCode: "1", Headsign: "Interior", EtaSec: 240, RealTime: true},
+		{LineCode: "2", Headsign: "Ronda", EtaSec: 240, RealTime: true},
+		{LineCode: "1", Headsign: "Interior", EtaSec: 720, RealTime: true},
+	}
+	for iter := 0; iter < 25; iter++ {
+		got, err := parseLleidaStopTimes(lleidaBody)
+		if err != nil {
+			t.Fatalf("parseLleidaStopTimes iter %d error: %v", iter, err)
+		}
+		if len(got) != len(wantLleida) {
+			t.Fatalf("parseLleidaStopTimes iter %d len=%d, want %d", iter, len(got), len(wantLleida))
+		}
+		for i := range wantLleida {
+			if got[i] != wantLleida[i] {
+				t.Fatalf("parseLleidaStopTimes iter %d [%d] = %+v, want %+v", iter, i, got[i], wantLleida[i])
+			}
+		}
+	}
+
+	napBody := []byte(`[
+		{"idLinea": 502, "trayectos": {
+			"Girona": [{"minutos": "4 min", "real": "S"}]
+		}},
+		{"idLinea": 501, "trayectos": {
+			"Palamós": [{"minutos": "10 min", "real": "S"}, {"minutos": "4 min", "real": "S"}],
+			"Begur":   [{"minutos": "4 min", "real": "N"}, {"minutos": "4 min", "real": "S"}, {"minutos": "2 min", "real": "S"}]
+		}}
+	]`)
+	wantNap := []movNapArrival{
+		{MovLineID: 501, Headsign: "Begur", EtaSec: 120, RealTime: true},
+		{MovLineID: 501, Headsign: "Begur", EtaSec: 240, RealTime: true},
+		{MovLineID: 501, Headsign: "Begur", EtaSec: 240, RealTime: false},
+		{MovLineID: 501, Headsign: "Palamós", EtaSec: 240, RealTime: true},
+		{MovLineID: 502, Headsign: "Girona", EtaSec: 240, RealTime: true},
+		{MovLineID: 501, Headsign: "Palamós", EtaSec: 600, RealTime: true},
+	}
+	for iter := 0; iter < 25; iter++ {
+		got, err := parseMovNapStopTimes(napBody)
+		if err != nil {
+			t.Fatalf("parseMovNapStopTimes iter %d error: %v", iter, err)
+		}
+		if len(got) != len(wantNap) {
+			t.Fatalf("parseMovNapStopTimes iter %d len=%d, want %d", iter, len(got), len(wantNap))
+		}
+		for i := range wantNap {
+			if got[i] != wantNap[i] {
+				t.Fatalf("parseMovNapStopTimes iter %d [%d] = %+v, want %+v", iter, i, got[i], wantNap[i])
+			}
+		}
+	}
+}
+
+func TestPollerLiveDelayDirectionAndDedup(t *testing.T) {
+	resetLiveDelaysForAgency(t, movLleidaAgencyID)
+	resetLiveDelaysForAgency(t, movSarfaAgencyID)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, madrid)
+	at := func(hh, mm, ss int) time.Time {
+		return time.Date(2026, 12, 16, hh, mm, ss, 0, madrid)
+	}
+
+	prof := &rtLineProfile{
+		Code: "1",
+		Directions: []rtLineDirection{
+			{DirectionID: 0, Headsign: "Estació", Stops: []rtLineStop{{ID: "HUB"}, {ID: "ONLY0"}}},
+			{DirectionID: 1, Headsign: "Interior", Stops: []rtLineStop{{ID: "HUB"}, {ID: "ONLY1"}}},
+		},
+	}
+	if got := resolveProfileLiveDelayDirection(prof, "ONLY0", "Different Label"); got != 0 {
+		t.Fatalf("single-dir stop resolve = %d, want 0", got)
+	}
+	if got := resolveProfileLiveDelayDirection(prof, "HUB", "Interior"); got != 1 {
+		t.Fatalf("shared stop headsign resolve = %d, want 1", got)
+	}
+	if got := resolveProfileLiveDelayDirection(prof, "HUB", "Unknown"); got != -1 {
+		t.Fatalf("shared stop unknown headsign resolve = %d, want -1", got)
+	}
+
+	// Lleida poller helper scores soonest RealTime arrival per direction and deduplicates later ones in the same direction.
+	registerSyntheticBusTimetable(t, movLleidaAgencyID, []syntheticGTFSTrip{
+		{RouteCode: "1", DirectionID: 0, Headsign: "Estació", StopID: "HUB", DepartHHMM: "10:10:00"},
+		{RouteCode: "1", DirectionID: 0, Headsign: "Estació", StopID: "HUB", DepartHHMM: "10:40:00"},
+		{RouteCode: "1", DirectionID: 1, Headsign: "Interior", StopID: "HUB", DepartHHMM: "10:10:00"},
+	})
+	lleidaOp := &rtCatalogOp{
+		AgencyID: movLleidaAgencyID,
+		Profiles: map[string]*rtLineProfile{"1": prof},
+	}
+	recordLleidaPollerLiveDelays(ctx, lleidaOp, "HUB", "Estació Hub", []lleidaArrival{
+		{LineCode: "1", Headsign: "Estació", EtaSec: 12 * 60, RealTime: true},  // 10:12 (+2m vs 10:10 dir 0)
+		{LineCode: "1", Headsign: "Interior", EtaSec: 14 * 60, RealTime: true}, // 10:14 (+4m vs 10:10 dir 1)
+		{LineCode: "1", Headsign: "Estació", EtaSec: 45 * 60, RealTime: true},  // 2nd dir 0 arrival -> deduped
+	}, now, now)
+	lSamples := snapshotLiveDelaySamples(movLleidaAgencyID)
+	if len(lSamples) != 2 {
+		t.Fatalf("lleida poller: expected 2 samples (1 per dir), got %+v", lSamples)
+	}
+	if lSamples[0].TripKey != fmt.Sprintf("1\x000\x00%d\x00HUB", at(10, 10, 0).Unix()) || lSamples[0].DelayMins != 2 {
+		t.Errorf("lleida dir0 sample = %+v", lSamples[0])
+	}
+	if lSamples[1].TripKey != fmt.Sprintf("1\x001\x00%d\x00HUB", at(10, 10, 0).Unix()) || lSamples[1].DelayMins != 4 {
+		t.Errorf("lleida dir1 sample = %+v", lSamples[1])
+	}
+
+	// Moventis NAP poller helper does the same per (lineCode, direction).
+	registerSyntheticBusTimetable(t, movSarfaAgencyID, []syntheticGTFSTrip{
+		{RouteCode: "1", DirectionID: 0, Headsign: "Estació", StopID: "HUB", DepartHHMM: "10:10:00"},
+		{RouteCode: "1", DirectionID: 1, Headsign: "Interior", StopID: "HUB", DepartHHMM: "10:10:00"},
+	})
+	sarfaOp := &rtCatalogOp{
+		AgencyID: movSarfaAgencyID,
+		Lines:    []rtRoute{{Code: "1", RouteIDs: []string{"501"}}},
+		Profiles: map[string]*rtLineProfile{"1": prof},
+	}
+	recordMovNapPollerLiveDelays(ctx, sarfaOp, movSarfaAgencyID, "HUB", "Estació Hub", []movNapArrival{
+		{MovLineID: 501, Headsign: "Estació", EtaSec: 11 * 60, RealTime: true},  // +1m dir 0
+		{MovLineID: 501, Headsign: "Interior", EtaSec: 13 * 60, RealTime: true}, // +3m dir 1
+	}, now, now)
+	sSamples := snapshotLiveDelaySamples(movSarfaAgencyID)
+	if len(sSamples) != 2 {
+		t.Fatalf("moventis nap poller: expected 2 samples (1 per dir), got %+v", sSamples)
+	}
+	if sSamples[0].DelayMins != 1 || sSamples[1].DelayMins != 3 {
+		t.Errorf("moventis nap samples = %+v, want delays 1 and 3", sSamples)
 	}
 }

@@ -140,8 +140,6 @@ const (
 	snapshotContextMs    = 5 * 60 * 1000
 	edgeCaseLimit        = 150
 	signalMarginMs       = 60 * 1000
-	inRelinkSQL          = "EXISTS (SELECT 1 FROM temp.relink_windows rw WHERE rw.vehicle_id = delay_logs.vehicle_id AND rw.line_code = UPPER(delay_logs.line_code) AND delay_logs.timestamp BETWEEN rw.from_ts AND rw.to_ts)"
-	visitInRelinkSQL     = "EXISTS (SELECT 1 FROM temp.relink_windows rw WHERE rw.vehicle_id = stop_visits.vehicle_id AND rw.line_code = UPPER(stop_visits.line_code) AND stop_visits.first_ts <= rw.to_ts AND stop_visits.last_ts >= rw.from_ts)"
 	defaultSnapshotHours = 6
 )
 
@@ -236,6 +234,12 @@ type HistoryDB struct {
 	conn                   *sql.Conn
 	readDB                 *sql.DB
 	closed                 atomic.Bool
+	lifeCtx                context.Context
+	lifeCancel             context.CancelFunc
+	readCtx                context.Context
+	readCancel             context.CancelFunc
+	maintCtx               context.Context
+	maintCancel            context.CancelFunc
 	stopCoords             map[string][2]float64
 	stopCoordsLoaded       bool
 	lastWriteErrMs         atomic.Int64
@@ -1456,29 +1460,29 @@ func (h *HistoryDB) fireQueryHooks(q string) {
 	}
 }
 
-func execOn(ex sqlExecer, q string, args ...any) error {
+func execOn(ctx context.Context, ex sqlExecer, q string, args ...any) error {
 	b, err := bindArgs(args)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), historyDBQueryTimeout)
+	stmtCtx, cancel := deriveStmtContext(ctx, nil, historyDBQueryTimeout)
 	defer cancel()
-	_, err = ex.ExecContext(ctx, q, b...)
-	return err
+	_, err = ex.ExecContext(stmtCtx, q, b...)
+	return normalizeCtxErr(stmtCtx, err)
 }
 
 type runResult struct{ changes, lastID float64 }
 
-func runOn(ex sqlExecer, q string, args ...any) (runResult, error) {
+func runOn(ctx context.Context, ex sqlExecer, q string, args ...any) (runResult, error) {
 	b, err := bindArgs(args)
 	if err != nil {
 		return runResult{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), historyDBQueryTimeout)
+	stmtCtx, cancel := deriveStmtContext(ctx, nil, historyDBQueryTimeout)
 	defer cancel()
-	res, err := ex.ExecContext(ctx, q, b...)
+	res, err := ex.ExecContext(stmtCtx, q, b...)
 	if err != nil {
-		return runResult{}, err
+		return runResult{}, normalizeCtxErr(stmtCtx, err)
 	}
 	n, _ := res.RowsAffected()
 	id, _ := res.LastInsertId()
@@ -1486,19 +1490,11 @@ func runOn(ex sqlExecer, q string, args ...any) (runResult, error) {
 }
 
 func (h *HistoryDB) exec(q string, args ...any) error {
-	h.fireQueryHooks(q)
-	if h.conn == nil {
-		return errors.New("database unavailable")
-	}
-	return execOn(h.conn, q, args...)
+	return h.execCtx(context.Background(), q, args...)
 }
 
 func (h *HistoryDB) run(q string, args ...any) (runResult, error) {
-	h.fireQueryHooks(q)
-	if h.conn == nil {
-		return runResult{}, errors.New("database unavailable")
-	}
-	return runOn(h.conn, q, args...)
+	return h.runCtx(context.Background(), q, args...)
 }
 
 func sqlValueToJS(v any) any {
@@ -1524,21 +1520,21 @@ func sqlValueToJS(v any) any {
 	return v
 }
 
-func eachOn(qr sqlQueryer, q string, args []any, fn func(cols []string, vals []any) bool) error {
+func eachOn(ctx context.Context, qr sqlQueryer, q string, args []any, fn func(cols []string, vals []any) bool) error {
 	b, err := bindArgs(args)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), historyDBQueryTimeout)
+	stmtCtx, cancel := deriveStmtContext(ctx, nil, historyDBQueryTimeout)
 	defer cancel()
-	rows, err := qr.QueryContext(ctx, q, b...)
+	rows, err := qr.QueryContext(stmtCtx, q, b...)
 	if err != nil {
-		return err
+		return normalizeCtxErr(stmtCtx, err)
 	}
 	defer rows.Close()
 	cols, err := rows.Columns()
 	if err != nil {
-		return err
+		return normalizeCtxErr(stmtCtx, err)
 	}
 	raw := make([]any, len(cols))
 	ptrs := make([]any, len(cols))
@@ -1552,7 +1548,7 @@ func eachOn(qr sqlQueryer, q string, args []any, fn func(cols []string, vals []a
 	intern := map[string]any{}
 	for rows.Next() {
 		if err := rows.Scan(ptrs...); err != nil {
-			return err
+			return normalizeCtxErr(stmtCtx, err)
 		}
 		for i := range raw {
 			v := sqlValueToJS(raw[i])
@@ -1569,12 +1565,12 @@ func eachOn(qr sqlQueryer, q string, args []any, fn func(cols []string, vals []a
 			break
 		}
 	}
-	return rows.Err()
+	return normalizeCtxErr(stmtCtx, rows.Err())
 }
 
-func rowsOn(qr sqlQueryer, q string, max int, args ...any) ([]*Obj, error) {
+func rowsOn(ctx context.Context, qr sqlQueryer, q string, max int, args ...any) ([]*Obj, error) {
 	out := []*Obj{}
-	err := eachOn(qr, q, args, func(cols []string, vals []any) bool {
+	err := eachOn(ctx, qr, q, args, func(cols []string, vals []any) bool {
 		o := &Obj{kvs: make([]objKV, 0, len(cols))}
 		for i, c := range cols {
 			o.Set(c, vals[i])
@@ -1588,8 +1584,8 @@ func rowsOn(qr sqlQueryer, q string, max int, args ...any) ([]*Obj, error) {
 	return out, nil
 }
 
-func getOn(qr sqlQueryer, q string, args ...any) (*Obj, error) {
-	rows, err := rowsOn(qr, q, 1, args...)
+func getOn(ctx context.Context, qr sqlQueryer, q string, args ...any) (*Obj, error) {
+	rows, err := rowsOn(ctx, qr, q, 1, args...)
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -1603,6 +1599,7 @@ func getOn(qr sqlQueryer, q string, args ...any) (*Obj, error) {
 type dbReader struct {
 	h              *HistoryDB
 	conn           *sql.Conn
+	ctx            context.Context
 	relinkIdx      *anomalyIndex
 	relinkIdxValid bool
 	usedTemp       bool
@@ -1620,32 +1617,23 @@ func (h *HistoryDB) readPool() (*sql.DB, error) {
 }
 
 func (h *HistoryDB) acquireReader() (*dbReader, error) {
-	if !h.ensureOpen() {
-		return nil, errors.New("database unavailable")
-	}
-	rdb, err := h.readPool()
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), historyDBQueryTimeout)
-	defer cancel()
-	conn, err := rdb.Conn(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return &dbReader{h: h, conn: conn}, nil
+	return h.acquireReaderCtx(context.Background())
 }
 
 func (r *dbReader) close() {
 	if r == nil || r.conn == nil {
 		return
 	}
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), dbReaderCleanupTimeout)
+	defer cancel()
 	if r.usedTemp {
-		_ = execOn(r.conn, "DROP TABLE IF EXISTS temp.excluded_logs; DROP TABLE IF EXISTS temp.excluded_visits; DROP TABLE IF EXISTS temp.relink_windows;")
+		_ = execOn(cleanupCtx, r.conn, "DROP TABLE IF EXISTS temp.excluded_logs; DROP TABLE IF EXISTS temp.excluded_visits; DROP TABLE IF EXISTS temp.relink_windows;")
 		r.clearReaderSnap()
 		r.usedTemp = false
 	}
-	_ = execOn(r.conn, "PRAGMA shrink_memory;")
+	r.relinkIdx = nil
+	r.relinkIdxValid = false
+	_ = execOn(cleanupCtx, r.conn, "PRAGMA shrink_memory;")
 	_ = r.conn.Close()
 	r.conn = nil
 }
@@ -1655,32 +1643,44 @@ func (r *dbReader) exec(q string, args ...any) error {
 		r.usedTemp = true
 	}
 	r.h.fireQueryHooks(q)
-	return execOn(r.conn, q, args...)
+	ctx, cancel := r.stmtContext()
+	defer cancel()
+	return execOn(ctx, r.conn, q, args...)
 }
 
 func (r *dbReader) run(q string, args ...any) (runResult, error) {
 	r.h.fireQueryHooks(q)
-	return runOn(r.conn, q, args...)
+	ctx, cancel := r.stmtContext()
+	defer cancel()
+	return runOn(ctx, r.conn, q, args...)
 }
 
 func (r *dbReader) all(q string, args ...any) ([]*Obj, error) {
 	r.h.fireQueryHooks(q)
-	return rowsOn(r.conn, q, -1, args...)
+	ctx, cancel := r.stmtContext()
+	defer cancel()
+	return rowsOn(ctx, r.conn, q, -1, args...)
 }
 
 func (r *dbReader) rows(q string, max int, args ...any) ([]*Obj, error) {
 	r.h.fireQueryHooks(q)
-	return rowsOn(r.conn, q, max, args...)
+	ctx, cancel := r.stmtContext()
+	defer cancel()
+	return rowsOn(ctx, r.conn, q, max, args...)
 }
 
 func (r *dbReader) each(q string, args []any, fn func(cols []string, vals []any) bool) error {
 	r.h.fireQueryHooks(q)
-	return eachOn(r.conn, q, args, fn)
+	ctx, cancel := r.stmtContext()
+	defer cancel()
+	return eachOn(ctx, r.conn, q, args, fn)
 }
 
 func (r *dbReader) get(q string, args ...any) (*Obj, error) {
 	r.h.fireQueryHooks(q)
-	return getOn(r.conn, q, args...)
+	ctx, cancel := r.stmtContext()
+	defer cancel()
+	return getOn(ctx, r.conn, q, args...)
 }
 
 func (r *dbReader) queryRows(q string, args ...any) (*sql.Rows, context.CancelFunc, error) {
@@ -1689,11 +1689,11 @@ func (r *dbReader) queryRows(q string, args ...any) (*sql.Rows, context.CancelFu
 	if err != nil {
 		return nil, nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), historyDBQueryTimeout)
+	ctx, cancel := r.stmtContext()
 	rows, err := r.conn.QueryContext(ctx, q, b...)
 	if err != nil {
 		cancel()
-		return nil, nil, err
+		return nil, nil, normalizeCtxErr(ctx, err)
 	}
 	return rows, cancel, nil
 }
@@ -1704,23 +1704,23 @@ func (r *dbReader) queryInt64s(q string, args ...any) ([]int64, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), historyDBQueryTimeout)
+	ctx, cancel := r.stmtContext()
 	defer cancel()
 	rows, err := r.conn.QueryContext(ctx, q, b...)
 	if err != nil {
-		return nil, err
+		return nil, normalizeCtxErr(ctx, err)
 	}
 	defer rows.Close()
 	var out []int64
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
-			return nil, err
+			return nil, normalizeCtxErr(ctx, err)
 		}
 		out = append(out, id)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, normalizeCtxErr(ctx, err)
 	}
 	return out, nil
 }
@@ -1829,7 +1829,9 @@ func (r *dbReader) withDeferredTx(fn func() error) error {
 	defer func() {
 		r.inDeferredTx = false
 		if needRollback {
-			_ = r.exec("ROLLBACK")
+			rbCtx, rbCancel := context.WithTimeout(context.Background(), dbReaderCleanupTimeout)
+			defer rbCancel()
+			_ = execOn(rbCtx, r.conn, "ROLLBACK")
 		}
 	}()
 	if err := fn(); err != nil {
@@ -1839,61 +1841,28 @@ func (r *dbReader) withDeferredTx(fn func() error) error {
 	return r.exec("COMMIT")
 }
 
-// allWriter and getWriter query the pinned writer connection directly.
-// Callers must hold h.writeMu (or h.mu during migrate).
 func (h *HistoryDB) allWriter(q string, args ...any) ([]*Obj, error) {
-	h.fireQueryHooks(q)
-	if h.conn == nil {
-		return nil, errors.New("database unavailable")
-	}
-	return rowsOn(h.conn, q, -1, args...)
+	return h.allWriterCtx(context.Background(), q, args...)
 }
 
 func (h *HistoryDB) getWriter(q string, args ...any) (*Obj, error) {
-	h.fireQueryHooks(q)
-	if h.conn == nil {
-		return nil, errors.New("database unavailable")
-	}
-	return getOn(h.conn, q, args...)
+	return h.getWriterCtx(context.Background(), q, args...)
 }
 
-// all is stmt.all(...): every row as an object keyed by column name, on readDB.
 func (h *HistoryDB) all(q string, args ...any) ([]*Obj, error) {
-	return h.rows(q, -1, args...)
+	return h.rowsCtx(context.Background(), q, -1, args...)
 }
 
-// rows runs q on readDB and returns up to max rows (all when max < 0). Each
-// row is an object keyed by column name; a repeated column name keeps its
-// first position and takes the last value, as in better-sqlite3.
 func (h *HistoryDB) rows(q string, max int, args ...any) ([]*Obj, error) {
-	h.fireQueryHooks(q)
-	rdb, err := h.readPool()
-	if err != nil {
-		return nil, err
-	}
-	return rowsOn(rdb, q, max, args...)
+	return h.rowsCtx(context.Background(), q, max, args...)
 }
 
-// each runs q on readDB and calls fn with every row's values (converted as in
-// rows) until fn returns false; vals is reused between calls.
 func (h *HistoryDB) each(q string, args []any, fn func(cols []string, vals []any) bool) error {
-	h.fireQueryHooks(q)
-	rdb, err := h.readPool()
-	if err != nil {
-		return err
-	}
-	return eachOn(rdb, q, args, fn)
+	return h.eachCtx(context.Background(), q, args, fn)
 }
 
-// get is stmt.get(...): the first row, or nil where the source gets undefined.
-// Like better-sqlite3 it stops stepping after that row.
 func (h *HistoryDB) get(q string, args ...any) (*Obj, error) {
-	h.fireQueryHooks(q)
-	rdb, err := h.readPool()
-	if err != nil {
-		return nil, err
-	}
-	return getOn(rdb, q, args...)
+	return h.getCtx(context.Background(), q, args...)
 }
 
 // objs converts rows to []any for JSON output.
@@ -2208,31 +2177,15 @@ func (h *HistoryDB) recordGpsGapLocked(g *Obj) {
 }
 
 func (h *HistoryDB) getVehicleTrail(vehicleID any, minutesBack float64) []any {
-	if !h.ensureOpen() {
+	res, _ := h.getVehicleTrailCtx(context.Background(), vehicleID, minutesBack)
+	if res == nil {
 		return []any{}
 	}
-	cutoff := float64(nowMs()) - minutesBack*60*1000
-	rows, err := h.all(`
-        SELECT lat, lon, speed_kmh as speedKmh, bearing, delay_mins as delayMins, timestamp
-        FROM vehicle_snapshots
-        WHERE vehicle_id = ? AND timestamp >= ?
-        ORDER BY timestamp ASC
-        LIMIT 100
-      `, jsString(vehicleID), cutoff)
-	if err != nil {
-		log.Printf("[HistoryDB] getVehicleTrail error: %s", err.Error())
-		return []any{}
-	}
-	return objsToAny(rows)
+	return res
 }
 
 func (h *HistoryDB) close() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.closed.Store(true)
-	h.writeMu.Lock()
-	defer h.writeMu.Unlock()
-	h.closeDBLocked()
+	h.closeWithContext(context.Background())
 }
 
 // forceClose tears down SQLite pools for a wedged worker without blocking on
@@ -2244,6 +2197,7 @@ func (h *HistoryDB) forceClose() {
 		return
 	}
 	h.closed.Store(true)
+	h.cancelLifecycle()
 	h.csvSnapMu.Lock()
 	h.csvSnaps = nil
 	h.csvSnapFlights = nil

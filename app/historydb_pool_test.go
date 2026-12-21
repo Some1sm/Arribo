@@ -122,10 +122,18 @@ func TestHistoryDBReadPoolLifecycleAndReadOnly(t *testing.T) {
 		r.close()
 		t.Fatalf("setRelinkWindows on mode=ro connection failed: %v", err)
 	}
-	row, err := r.get("SELECT COUNT(*) AS n FROM temp.relink_windows")
+	if !r.relinkIdxValid || r.relinkIdx == nil || !r.relinkIdx.hasCovering("2670", "L1", 1500.0) {
+		r.close()
+		t.Fatalf("expected in-memory relinkIdx to cover 2670/L1")
+	}
+	if err := r.insertExcludedIDs("excluded_visits", []int64{42}); err != nil {
+		r.close()
+		t.Fatalf("insertExcludedIDs on mode=ro connection failed: %v", err)
+	}
+	row, err := r.get("SELECT COUNT(*) AS n FROM temp.excluded_visits")
 	if err != nil || row == nil || row.Num("n") != 1 {
 		r.close()
-		t.Fatalf("expected 1 row in temp.relink_windows, got row=%v err=%v", row, err)
+		t.Fatalf("expected 1 row in temp.excluded_visits, got row=%v err=%v", row, err)
 	}
 	r.close()
 
