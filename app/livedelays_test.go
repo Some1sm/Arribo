@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 func TestLiveDelaysStoreReportAndDedup(t *testing.T) {
@@ -90,11 +92,11 @@ func TestLiveDelaysSevereExactFiveMinuteBoundary(t *testing.T) {
 }
 
 func TestPruneLiveDelaySamples(t *testing.T) {
-	base := []liveDelaySample{
-		{TsMs: 1000, Line: "B25", DelayMins: 1},
-		{TsMs: 2000, Line: "B25", DelayMins: 2},
-		{TsMs: 3000, Line: "B25", DelayMins: 3},
-		{TsMs: 4000, Line: "B25", DelayMins: 4},
+	base := []compactLiveDelaySample{
+		{tsMs: 1000, lineID: 1, delayTenths: 10},
+		{tsMs: 2000, lineID: 1, delayTenths: 20},
+		{tsMs: 3000, lineID: 1, delayTenths: 30},
+		{tsMs: 4000, lineID: 1, delayTenths: 40},
 	}
 
 	// No pruning needed: returns original slice untouched.
@@ -105,19 +107,19 @@ func TestPruneLiveDelaySamples(t *testing.T) {
 
 	// Cutoff only: drops samples < 2500.
 	byAge := pruneLiveDelaySamples(base, 2500, 10)
-	if len(byAge) != 2 || byAge[0].TsMs != 3000 || byAge[1].TsMs != 4000 {
+	if len(byAge) != 2 || byAge[0].tsMs != 3000 || byAge[1].tsMs != 4000 {
 		t.Fatalf("unexpected age-pruned slice: %+v", byAge)
 	}
 
 	// Cap only: keeps the most recent 2 samples.
 	byCap := pruneLiveDelaySamples(base, 0, 2)
-	if len(byCap) != 2 || byCap[0].TsMs != 3000 || byCap[1].TsMs != 4000 {
+	if len(byCap) != 2 || byCap[0].tsMs != 3000 || byCap[1].tsMs != 4000 {
 		t.Fatalf("unexpected cap-pruned slice: %+v", byCap)
 	}
 
 	// Combined cap + cutoff: cap takes last 3 ([2000, 3000, 4000]), cutoff drops 2000.
 	combined := pruneLiveDelaySamples(base, 2500, 3)
-	if len(combined) != 2 || combined[0].TsMs != 3000 || combined[1].TsMs != 4000 {
+	if len(combined) != 2 || combined[0].tsMs != 3000 || combined[1].tsMs != 4000 {
 		t.Fatalf("unexpected combined-pruned slice: %+v", combined)
 	}
 }
@@ -171,7 +173,7 @@ func TestLiveDelaysInitPathFormatsAndCorrupt(t *testing.T) {
 	sEnv := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
 	sEnv.initPath(envPath)
 	bkt := sEnv.byAgency[ambAgencyID]
-	if bkt == nil || len(bkt.samples) != 1 || bkt.samples[0].Line != "B25" || bkt.dropped != 7 {
+	if bkt == nil || len(bkt.samples) != 1 || bkt.lines.get(bkt.samples[0].lineID) != "B25" || bkt.dropped != 7 {
 		t.Fatalf("unexpected envelope load: %+v", bkt)
 	}
 
@@ -192,7 +194,7 @@ func TestLiveDelaysInitPathFormatsAndCorrupt(t *testing.T) {
 	sLegacy := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
 	sLegacy.initPath(legacyPath)
 	bktTbx := sLegacy.byAgency[tramTbxAgencyID]
-	if bktTbx == nil || len(bktTbx.samples) != 1 || bktTbx.samples[0].Line != "T1" {
+	if bktTbx == nil || len(bktTbx.samples) != 1 || bktTbx.lines.get(bktTbx.samples[0].lineID) != "T1" {
 		t.Fatalf("unexpected legacy load: %+v", bktTbx)
 	}
 }
@@ -208,18 +210,17 @@ func TestLiveDelaysSaveAtomicAndRetryReset(t *testing.T) {
 
 	dir := t.TempDir()
 	savePath := filepath.Join(dir, "nested", "live_delays.json")
+	ambBkt := &liveDelayBucket{dropped: 3}
+	ambBkt.samples = []compactLiveDelaySample{
+		ambBkt.compactSampleFromWire(liveDelaySample{TsMs: staleTs, Line: "B25", DelayMins: 1.0}),
+		ambBkt.compactSampleFromWire(liveDelaySample{TsMs: freshTs, Line: "B25", Stop: "Pomar", DelayMins: 3.5}),
+	}
 	s := &liveDelaysStore{
 		path:     savePath,
 		dirty:    false,
 		lastSave: now,
 		byAgency: map[string]*liveDelayBucket{
-			ambAgencyID: {
-				samples: []liveDelaySample{
-					{TsMs: staleTs, Line: "B25", DelayMins: 1.0},
-					{TsMs: freshTs, Line: "B25", Stop: "Pomar", DelayMins: 3.5},
-				},
-				dropped: 3,
-			},
+			ambAgencyID: ambBkt,
 		},
 	}
 
@@ -247,7 +248,7 @@ func TestLiveDelaysSaveAtomicAndRetryReset(t *testing.T) {
 	reloaded := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
 	reloaded.initPath(savePath)
 	bkt := reloaded.byAgency[ambAgencyID]
-	if bkt == nil || len(bkt.samples) != 1 || bkt.samples[0].TsMs != freshTs || bkt.dropped != 3 {
+	if bkt == nil || len(bkt.samples) != 1 || bkt.samples[0].tsMs != freshTs || bkt.dropped != 3 {
 		t.Fatalf("unexpected reloaded snapshot: %+v", bkt)
 	}
 
@@ -298,16 +299,16 @@ func TestLiveDelaysLineStats24h(t *testing.T) {
 	}
 
 	// Populate samples: 1 stale (>24h), 1 other line, 1 early (-2m), 2 on-time (0m, +3m), 1 late (+6m).
-	s.byAgency[ambAgencyID] = &liveDelayBucket{
-		samples: []liveDelaySample{
-			{TsMs: t0.Add(-25 * time.Hour).UnixMilli(), Line: "B25", DelayMins: 10.0}, // outside 24h
-			{TsMs: t0.Add(-1 * time.Hour).UnixMilli(), Line: "H10", DelayMins: 10.0},  // different line
-			{TsMs: t0.Add(-2 * time.Hour).UnixMilli(), Line: "B25", DelayMins: -2.0},  // early
-			{TsMs: t0.Add(-90 * time.Minute).UnixMilli(), Line: "B25", DelayMins: 0.0},
-			{TsMs: t0.Add(-60 * time.Minute).UnixMilli(), Line: "B25", DelayMins: 3.0}, // boundary on-time
-			{TsMs: t0.Add(-30 * time.Minute).UnixMilli(), Line: "B25", DelayMins: 6.0}, // late
-		},
+	bkt24 := &liveDelayBucket{}
+	bkt24.samples = []compactLiveDelaySample{
+		bkt24.compactSampleFromWire(liveDelaySample{TsMs: t0.Add(-25 * time.Hour).UnixMilli(), Line: "B25", DelayMins: 10.0}), // outside 24h
+		bkt24.compactSampleFromWire(liveDelaySample{TsMs: t0.Add(-1 * time.Hour).UnixMilli(), Line: "H10", DelayMins: 10.0}),  // different line
+		bkt24.compactSampleFromWire(liveDelaySample{TsMs: t0.Add(-2 * time.Hour).UnixMilli(), Line: "B25", DelayMins: -2.0}),  // early
+		bkt24.compactSampleFromWire(liveDelaySample{TsMs: t0.Add(-90 * time.Minute).UnixMilli(), Line: "B25", DelayMins: 0.0}),
+		bkt24.compactSampleFromWire(liveDelaySample{TsMs: t0.Add(-60 * time.Minute).UnixMilli(), Line: "B25", DelayMins: 3.0}), // boundary on-time
+		bkt24.compactSampleFromWire(liveDelaySample{TsMs: t0.Add(-30 * time.Minute).UnixMilli(), Line: "B25", DelayMins: 6.0}), // late
 	}
+	s.byAgency[ambAgencyID] = bkt24
 
 	// Line with zero matching samples returns nil.
 	if got := s.lineStats24h(ambAgencyID, "NOPE", t0); got != nil {
@@ -489,20 +490,20 @@ func TestLiveDelaysOutOfOrderRecordAndInitPath(t *testing.T) {
 	}
 	wantTrips := []string{"t0", "t1", "t2a", "t2b", "t3"}
 	for i, want := range wantTrips {
-		if bkt.samples[i].TripKey != want {
-			t.Fatalf("samples[%d].TripKey = %q, want %q (all: %+v)", i, bkt.samples[i].TripKey, want, bkt.samples)
+		if bkt.samples[i].tripHash != hashLiveDelayTripKey(want) {
+			t.Fatalf("samples[%d].tripHash = %x, want hash(%q)=%x", i, bkt.samples[i].tripHash, want, hashLiveDelayTripKey(want))
 		}
-		if i > 0 && bkt.samples[i].TsMs < bkt.samples[i-1].TsMs {
-			t.Fatalf("samples not sorted at index %d: %d < %d", i, bkt.samples[i].TsMs, bkt.samples[i-1].TsMs)
+		if i > 0 && bkt.samples[i].tsMs < bkt.samples[i-1].tsMs {
+			t.Fatalf("samples not sorted at index %d: %d < %d", i, bkt.samples[i].tsMs, bkt.samples[i-1].tsMs)
 		}
-		wantDay, wantHour := madridDayHour(bkt.samples[i].TsMs)
+		wantDay, wantHour := madridDayHour(bkt.samples[i].tsMs)
 		if bkt.samples[i].madridDay != wantDay || bkt.samples[i].madridHour != wantHour {
 			t.Fatalf("samples[%d] precomputed (%d, %d) != (%d, %d)", i, bkt.samples[i].madridDay, bkt.samples[i].madridHour, wantDay, wantHour)
 		}
 	}
 
 	// Verify JSON serialization preserves exact on-disk schema (no unexported fields).
-	rawSample, err := json.Marshal(bkt.samples[0])
+	rawSample, err := json.Marshal(bkt.materializeSample(bkt.samples[0]))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -537,13 +538,13 @@ func TestLiveDelaysOutOfOrderRecordAndInitPath(t *testing.T) {
 	}
 	wantLoaded := []string{"u1", "u2a", "u2b", "u3"}
 	for i, want := range wantLoaded {
-		if lb.samples[i].TripKey != want {
-			t.Fatalf("loaded[%d].TripKey = %q, want %q", i, lb.samples[i].TripKey, want)
+		if lb.samples[i].tripHash != hashLiveDelayTripKey(want) {
+			t.Fatalf("loaded[%d].tripHash = %x, want hash(%q)=%x", i, lb.samples[i].tripHash, want, hashLiveDelayTripKey(want))
 		}
-		if lb.samples[i].Line != "B25" {
-			t.Fatalf("loaded[%d].Line = %q, want B25", i, lb.samples[i].Line)
+		if lb.lines.get(lb.samples[i].lineID) != "B25" {
+			t.Fatalf("loaded[%d].Line = %q, want B25", i, lb.lines.get(lb.samples[i].lineID))
 		}
-		wantDay, wantHour := madridDayHour(lb.samples[i].TsMs)
+		wantDay, wantHour := madridDayHour(lb.samples[i].tsMs)
 		if lb.samples[i].madridDay != wantDay || lb.samples[i].madridHour != wantHour {
 			t.Fatalf("loaded[%d] precomputed (%d, %d) != (%d, %d)", i, lb.samples[i].madridDay, lb.samples[i].madridHour, wantDay, wantHour)
 		}
@@ -571,7 +572,12 @@ func TestLiveDelaysBinarySearchBoundaryEquivalence(t *testing.T) {
 	for _, e := range entries {
 		s.record(ambAgencyID, e.line, "Stop", e.trip, e.delay, t0.Add(e.offset))
 	}
-	all := s.byAgency[ambAgencyID].samples
+	bkt := s.byAgency[ambAgencyID]
+	allCompact := bkt.samples
+	all := make([]liveDelaySample, len(allCompact))
+	for i, sm := range allCompact {
+		all[i] = bkt.materializeSample(sm)
+	}
 
 	cutoffs := []int64{
 		t0.Add(-40 * time.Hour).UnixMilli(),
@@ -612,10 +618,10 @@ func TestLiveDelaysBinarySearchBoundaryEquivalence(t *testing.T) {
 
 		// Verify pruneLiveDelaySamples equivalence for various caps.
 		for _, maxCap := range []int{0, 1, 2, 4, 10} {
-			got := pruneLiveDelaySamples(all, cutoff, maxCap)
-			var want []liveDelaySample
-			for _, sm := range all {
-				if sm.TsMs >= cutoff {
+			got := pruneLiveDelaySamples(allCompact, cutoff, maxCap)
+			var want []compactLiveDelaySample
+			for _, sm := range allCompact {
+				if sm.tsMs >= cutoff {
 					want = append(want, sm)
 				}
 			}
@@ -876,24 +882,37 @@ func newBenchLiveDelaysStore() (*liveDelaysStore, time.Time) {
 	stops := []string{"Pl. Catalunya", "Urquinaona", "Pomar", "Granollers", "Sants", "Glòries", "Diagonal", "Francesc Macià", "Estació", "Centre"}
 
 	for _, op := range liveDelayOperators() {
-		samples := make([]liveDelaySample, liveDelayMaxPerAgency)
+		bkt := &liveDelayBucket{
+			samples:  make([]compactLiveDelaySample, liveDelayMaxPerAgency),
+			lastSeen: map[string]int64{},
+		}
+		lineIDs := make([]uint32, len(lines))
+		for i, l := range lines {
+			lineIDs[i] = bkt.lines.intern(l)
+		}
+		stopIDs := make([]uint32, len(stops))
+		for i, st := range stops {
+			stopIDs[i] = bkt.stops.intern(st)
+		}
+		tripHashes := make([]uint64, 500)
+		for i := range tripHashes {
+			tripHashes[i] = hashLiveDelayTripKey(fmt.Sprintf("trip-%d", i))
+		}
 		for i := 0; i < liveDelayMaxPerAgency; i++ {
 			ts := startMs + int64(i)*stepMs
 			day, hour := madridDayHour(ts)
-			samples[i] = liveDelaySample{
-				TsMs:       ts,
-				Line:       lines[i%len(lines)],
-				Stop:       stops[i%len(stops)],
-				TripKey:    fmt.Sprintf("trip-%d", i%500),
-				DelayMins:  float64((i%14)-2) * 0.5,
-				madridDay:  day,
-				madridHour: hour,
+			bkt.samples[i] = compactLiveDelaySample{
+				tsMs:        ts,
+				tripHash:    tripHashes[i%len(tripHashes)],
+				lineID:      lineIDs[i%len(lineIDs)],
+				stopID:      stopIDs[i%len(stopIDs)],
+				madridDay:   day,
+				delayTenths: int16(((i % 14) - 2) * 5),
+				madridHour:  hour,
+				hasTrip:     1,
 			}
 		}
-		s.byAgency[op.ID] = &liveDelayBucket{
-			samples:  samples,
-			lastSeen: map[string]int64{},
-		}
+		s.byAgency[op.ID] = bkt
 	}
 	return s, now
 }
@@ -947,21 +966,18 @@ func BenchmarkLiveDelaysSaveSnapshot(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		s.mu.RLock()
-		snap := liveDelayDiskFile{
-			Samples: make(map[string][]liveDelaySample, len(s.byAgency)),
-			Dropped: make(map[string]int, len(s.byAgency)),
-		}
+		snap := make(map[string][]compactLiveDelaySample, len(s.byAgency))
 		for agency, bkt := range s.byAgency {
 			start := firstLiveDelayIndex(bkt.samples, cutoff)
 			if n := len(bkt.samples) - start; n > 0 {
-				kept := make([]liveDelaySample, n)
+				kept := make([]compactLiveDelaySample, n)
 				copy(kept, bkt.samples[start:])
-				snap.Samples[agency] = kept
+				snap[agency] = kept
 			}
 		}
 		s.mu.RUnlock()
-		if len(snap.Samples) != wantOps {
-			b.Fatalf("expected %d agencies in snapshot, got %d", wantOps, len(snap.Samples))
+		if len(snap) != wantOps {
+			b.Fatalf("expected %d agencies in snapshot, got %d", wantOps, len(snap))
 		}
 	}
 }
@@ -1013,12 +1029,12 @@ func TestLiveDelaysLineReportDeterminism(t *testing.T) {
 }
 
 func shiftBenchStoreToNow(s *liveDelaysStore, benchNow time.Time) {
-	// Keep all 600,000 samples inside liveDelayMaxAge with a 5-minute buffer.
+	// Keep all 660,000 samples inside liveDelayMaxAge with a 5-minute buffer.
 	deltaMs := time.Now().Add(5*time.Minute).UnixMilli() - benchNow.UnixMilli()
 	for _, bkt := range s.byAgency {
 		for i := range bkt.samples {
-			bkt.samples[i].TsMs += deltaMs
-			bkt.samples[i].madridDay, bkt.samples[i].madridHour = madridDayHour(bkt.samples[i].TsMs)
+			bkt.samples[i].tsMs += deltaMs
+			bkt.samples[i].madridDay, bkt.samples[i].madridHour = madridDayHour(bkt.samples[i].tsMs)
 		}
 	}
 }
@@ -1151,25 +1167,28 @@ func TestLiveDelaysConcurrentChunkedSaveAndRecord(t *testing.T) {
 	// Pre-populate each agency with >2.5 chunks (5,200 samples), including
 	// identical timestamps across chunk boundaries.
 	for _, agency := range agencies {
-		samples := make([]liveDelaySample, 5200)
-		for i := range samples {
-			ts := base.Add(time.Duration(i/4) * time.Second).UnixMilli()
-			day, hour := madridDayHour(ts)
-			samples[i] = liveDelaySample{
-				TsMs:       ts,
-				Line:       "L1",
-				Stop:       "Centre",
-				TripKey:    fmt.Sprintf("init-%d", i),
-				DelayMins:  float64(i%8) * 0.5,
-				madridDay:  day,
-				madridHour: hour,
-			}
-		}
-		s.byAgency[agency] = &liveDelayBucket{
-			samples:  samples,
+		bkt := &liveDelayBucket{
+			samples:  make([]compactLiveDelaySample, 5200),
 			lastSeen: map[string]int64{},
 			dropped:  3,
 		}
+		lineID := bkt.lines.intern("L1")
+		stopID := bkt.stops.intern("Centre")
+		for i := range bkt.samples {
+			ts := base.Add(time.Duration(i/4) * time.Second).UnixMilli()
+			day, hour := madridDayHour(ts)
+			bkt.samples[i] = compactLiveDelaySample{
+				tsMs:        ts,
+				tripHash:    hashLiveDelayTripKey(fmt.Sprintf("init-%d", i)),
+				lineID:      lineID,
+				stopID:      stopID,
+				madridDay:   day,
+				delayTenths: int16((i % 8) * 5),
+				madridHour:  hour,
+				hasTrip:     1,
+			}
+		}
+		s.byAgency[agency] = bkt
 	}
 	s.dirty = true
 
@@ -1254,8 +1273,8 @@ func TestLiveDelaysRecordGuardsTripKeyPruningAndEviction(t *testing.T) {
 		t.Fatalf("expected 1 sample after fallback tripKey dedup, got %+v", bkt)
 	}
 	wantKey := "B25\x00Pomar"
-	if bkt.samples[0].TripKey != wantKey {
-		t.Fatalf("fallback TripKey = %q, want %q", bkt.samples[0].TripKey, wantKey)
+	if bkt.samples[0].tripHash != hashLiveDelayTripKey(wantKey) {
+		t.Fatalf("fallback tripHash = %x, want hash(%q)=%x", bkt.samples[0].tripHash, wantKey, hashLiveDelayTripKey(wantKey))
 	}
 
 	// Sample pruning when len(b.samples) exceeds liveDelayMaxPerAgency+500.
@@ -1263,7 +1282,12 @@ func TestLiveDelaysRecordGuardsTripKeyPruningAndEviction(t *testing.T) {
 	nowMs := t0.UnixMilli()
 	const expiredCount = 100
 	const preCount = liveDelayMaxPerAgency + 500
-	pre := make([]liveDelaySample, preCount)
+	pruneBkt := &liveDelayBucket{
+		samples:  make([]compactLiveDelaySample, preCount),
+		lastSeen: map[string]int64{},
+	}
+	lineID := pruneBkt.lines.intern("B25")
+	stopID := pruneBkt.stops.intern("Pomar")
 	oldBase := nowMs - liveDelayMaxAge.Milliseconds() - 10*60*1000
 	freshBase := nowMs - int64(preCount)*1000
 	for i := 0; i < preCount; i++ {
@@ -1271,12 +1295,16 @@ func TestLiveDelaysRecordGuardsTripKeyPruningAndEviction(t *testing.T) {
 		if i < expiredCount {
 			ts = oldBase + int64(i)*1000
 		}
-		pre[i] = liveDelaySample{TsMs: ts, Line: "B25", Stop: "Pomar", TripKey: fmt.Sprintf("pre-%d", i), DelayMins: 1.0}
+		pruneBkt.samples[i] = compactLiveDelaySample{
+			tsMs:        ts,
+			tripHash:    hashLiveDelayTripKey(fmt.Sprintf("pre-%d", i)),
+			lineID:      lineID,
+			stopID:      stopID,
+			delayTenths: 10,
+			hasTrip:     1,
+		}
 	}
-	sPrune.byAgency[ambAgencyID] = &liveDelayBucket{
-		samples:  pre,
-		lastSeen: map[string]int64{},
-	}
+	sPrune.byAgency[ambAgencyID] = pruneBkt
 	// One more record pushes len to liveDelayMaxPerAgency+501 and triggers pruneLiveDelaySamples.
 	sPrune.record(ambAgencyID, "B25", "Pomar", "trigger-prune", 60, t0)
 	pruned := sPrune.byAgency[ambAgencyID].samples
@@ -1284,11 +1312,11 @@ func TestLiveDelaysRecordGuardsTripKeyPruningAndEviction(t *testing.T) {
 		t.Fatalf("expected pruned len=%d, got %d", liveDelayMaxPerAgency, len(pruned))
 	}
 	cutoff := nowMs - liveDelayMaxAge.Milliseconds()
-	if pruned[0].TsMs < cutoff {
-		t.Fatalf("expected oldest kept sample TsMs >= cutoff (%d), got %d", cutoff, pruned[0].TsMs)
+	if pruned[0].tsMs < cutoff {
+		t.Fatalf("expected oldest kept sample tsMs >= cutoff (%d), got %d", cutoff, pruned[0].tsMs)
 	}
-	if pruned[len(pruned)-1].TripKey != "trigger-prune" {
-		t.Fatalf("expected newest sample to be trigger-prune, got %q", pruned[len(pruned)-1].TripKey)
+	if pruned[len(pruned)-1].tripHash != hashLiveDelayTripKey("trigger-prune") {
+		t.Fatalf("expected newest sample to be trigger-prune, got hash %x", pruned[len(pruned)-1].tripHash)
 	}
 
 	// lastSeen eviction when len(b.lastSeen) > 8000.
@@ -1424,31 +1452,32 @@ func TestLiveDelaysReportsSevereBucketsFallbacksTruncationAndSagalesFeed(t *test
 	// and railNetworkStops (100) allStopDelays truncation branches execute, plus
 	// delays in late60 (45m) and lateOver60 (70m) buckets.
 	const totalStops = railNetworkStops + 5
-	samples := make([]liveDelaySample, 0, totalStops*2+2)
+	sagBkt := &liveDelayBucket{
+		samples:  make([]compactLiveDelaySample, 0, totalStops*2+2),
+		lastSeen: map[string]int64{},
+		dropped:  4,
+	}
 	sampleTs := t0.Add(-15 * time.Minute).UnixMilli()
 	_, wantHour := madridDayHour(sampleTs)
 
 	// Severe bucket samples: late60 (45.0m) and lateOver60 (70.0m).
-	samples = append(samples,
-		liveDelaySample{TsMs: sampleTs, Line: "400", Stop: "Stop-000", TripKey: "sev-60", DelayMins: 45.0},
-		liveDelaySample{TsMs: sampleTs + 1000, Line: "400", Stop: "Stop-000", TripKey: "sev-over60", DelayMins: 70.0},
+	sagBkt.samples = append(sagBkt.samples,
+		sagBkt.compactSampleFromWire(liveDelaySample{TsMs: sampleTs, Line: "400", Stop: "Stop-000", TripKey: "sev-60", DelayMins: 45.0}),
+		sagBkt.compactSampleFromWire(liveDelaySample{TsMs: sampleTs + 1000, Line: "400", Stop: "Stop-000", TripKey: "sev-over60", DelayMins: 70.0}),
 	)
 	for i := 1; i <= totalStops; i++ {
 		stopName := fmt.Sprintf("Stop-%03d", i)
 		delay := 2.0 + float64(i%10)
-		samples = append(samples,
-			liveDelaySample{TsMs: sampleTs + int64(i*2000), Line: "400", Stop: stopName, TripKey: fmt.Sprintf("t-%d-a", i), DelayMins: delay},
-			liveDelaySample{TsMs: sampleTs + int64(i*2000+500), Line: "400", Stop: stopName, TripKey: fmt.Sprintf("t-%d-b", i), DelayMins: delay},
+		sagBkt.samples = append(sagBkt.samples,
+			sagBkt.compactSampleFromWire(liveDelaySample{TsMs: sampleTs + int64(i*2000), Line: "400", Stop: stopName, TripKey: fmt.Sprintf("t-%d-a", i), DelayMins: delay}),
+			sagBkt.compactSampleFromWire(liveDelaySample{TsMs: sampleTs + int64(i*2000+500), Line: "400", Stop: stopName, TripKey: fmt.Sprintf("t-%d-b", i), DelayMins: delay}),
 		)
 	}
+	samples := sagBkt.samples
 
 	s := &liveDelaysStore{
 		byAgency: map[string]*liveDelayBucket{
-			sagalesAgencyID: {
-				samples:  samples,
-				lastSeen: map[string]int64{},
-				dropped:  4,
-			},
+			sagalesAgencyID: sagBkt,
 		},
 	}
 
@@ -1507,9 +1536,9 @@ func TestLiveDelaysReportsSevereBucketsFallbacksTruncationAndSagalesFeed(t *test
 }
 
 func TestLiveDelaysPruneNegativeMaxSamplesSinceNilAndFilePath(t *testing.T) {
-	base := []liveDelaySample{
-		{TsMs: 1000, Line: "B25", DelayMins: 1},
-		{TsMs: 2000, Line: "B25", DelayMins: 2},
+	base := []compactLiveDelaySample{
+		{tsMs: 1000, lineID: 1, delayTenths: 10},
+		{tsMs: 2000, lineID: 1, delayTenths: 20},
 	}
 	if got := pruneLiveDelaySamples(base, 0, -5); len(got) != 0 {
 		t.Fatalf("pruneLiveDelaySamples(max=-5) len=%d, want 0", len(got))
@@ -1529,5 +1558,188 @@ func TestLiveDelaysPruneNegativeMaxSamplesSinceNilAndFilePath(t *testing.T) {
 	t.Setenv("DATA_DIR", "")
 	if got, want := liveDelaysFilePath(), filepath.Join(appRoot, "data", "live_delays.json"); got != want {
 		t.Fatalf("liveDelaysFilePath() with empty DATA_DIR = %q, want %q", got, want)
+	}
+}
+
+func TestLiveDelaysCompactStructPointerFreeAndSize(t *testing.T) {
+	sz := unsafe.Sizeof(compactLiveDelaySample{})
+	if sz > 32 {
+		t.Fatalf("sizeof(compactLiveDelaySample) = %d bytes, want <= 32", sz)
+	}
+	rt := reflect.TypeOf(compactLiveDelaySample{})
+	for i := 0; i < rt.NumField(); i++ {
+		f := rt.Field(i)
+		switch f.Type.Kind() {
+		case reflect.Pointer, reflect.UnsafePointer, reflect.String, reflect.Slice, reflect.Map, reflect.Chan, reflect.Func, reflect.Interface:
+			t.Fatalf("compactLiveDelaySample.%s has pointer-bearing kind %v", f.Name, f.Type.Kind())
+		}
+	}
+}
+
+func TestLiveDelaysCompactReloadHeapBudgetAndStringInterning(t *testing.T) {
+	s, benchNow := newBenchLiveDelaysStore()
+	shiftBenchStoreToNow(s, benchNow)
+	savePath := filepath.Join(t.TempDir(), "live_delays.json")
+	s.path = savePath
+	s.dirty = true
+	s.save(true)
+
+	// Drop the source store before measuring steady-state reloaded HeapAlloc.
+	s = nil
+	runtime.GC()
+	runtime.GC()
+	var baseMem runtime.MemStats
+	runtime.ReadMemStats(&baseMem)
+
+	reloaded := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	reloaded.initPath(savePath)
+
+	runtime.GC()
+	runtime.GC()
+	var afterMem runtime.MemStats
+	runtime.ReadMemStats(&afterMem)
+
+	var retainedBytes int64
+	if afterMem.HeapAlloc >= baseMem.HeapAlloc {
+		retainedBytes = int64(afterMem.HeapAlloc - baseMem.HeapAlloc)
+	}
+	retainedMiB := float64(retainedBytes) / (1024 * 1024)
+	t.Logf("11x60k JSON reload: retained HeapAlloc = %.2f MiB (before=%.2f MiB, after=%.2f MiB)",
+		retainedMiB, float64(baseMem.HeapAlloc)/(1024*1024), float64(afterMem.HeapAlloc)/(1024*1024))
+	if retainedMiB >= 25.0 {
+		t.Fatalf("reloaded 11x60k store retained %.2f MiB HeapAlloc, want < 25 MiB", retainedMiB)
+	}
+
+	// Verify only 1 string copy per unique line and stop per agency, and exact-fit slice cap.
+	wantOps := len(liveDelayOperators())
+	if len(reloaded.byAgency) != wantOps {
+		t.Fatalf("reloaded %d agencies, want %d", len(reloaded.byAgency), wantOps)
+	}
+	for agency, bkt := range reloaded.byAgency {
+		if len(bkt.samples) != liveDelayMaxPerAgency {
+			t.Fatalf("%s: len=%d, want %d", agency, len(bkt.samples), liveDelayMaxPerAgency)
+		}
+		if cap(bkt.samples) != liveDelayMaxPerAgency {
+			t.Fatalf("%s: cap=%d, want exact %d", agency, cap(bkt.samples), liveDelayMaxPerAgency)
+		}
+		if bkt.lines.len() != 10 {
+			t.Fatalf("%s: unique lines in dict = %d, want 10", agency, bkt.lines.len())
+		}
+		if bkt.stops.len() != 10 {
+			t.Fatalf("%s: unique stops in dict = %d, want 10", agency, bkt.stops.len())
+		}
+		// Verify materialized repeated lines share the exact same underlying string data pointer.
+		m0 := bkt.materializeSample(bkt.samples[0])
+		m10 := bkt.materializeSample(bkt.samples[10])
+		if unsafe.StringData(m0.Line) != unsafe.StringData(m10.Line) {
+			t.Fatalf("%s: repeated line %q did not share backing string allocation", agency, m0.Line)
+		}
+		if unsafe.StringData(m0.Stop) != unsafe.StringData(m10.Stop) {
+			t.Fatalf("%s: repeated stop %q did not share backing string allocation", agency, m0.Stop)
+		}
+	}
+	runtime.KeepAlive(reloaded)
+}
+
+func TestLiveDelaysLegacyAndNewJSONRoundTripMetricParity(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	t1 := now.Add(-3 * time.Hour).UnixMilli()
+	t2 := now.Add(-2 * time.Hour).UnixMilli()
+	t3 := now.Add(-1 * time.Hour).UnixMilli()
+
+	// Write a legacy-format JSON file with raw "k" TripKey strings.
+	legacyDisk := liveDelayDiskFile{
+		Samples: map[string][]liveDelaySample{
+			ambAgencyID: {
+				{TsMs: t1, Line: "b25", Stop: " Pomar ", TripKey: "trip-alpha", DelayMins: 1.5},
+				{TsMs: t2, Line: "B25", Stop: "Pomar", TripKey: "trip-alpha", DelayMins: 4.0},
+				{TsMs: t2 + 1000, Line: "H10", Stop: "Sants", TripKey: "trip-beta", DelayMins: -1.5},
+				{TsMs: t3, Line: "H10", Stop: "Sants", TripKey: "trip-gamma", DelayMins: 6.5},
+			},
+		},
+		Dropped: map[string]int{ambAgencyID: 5},
+	}
+	rawLegacy, err := json.Marshal(legacyDisk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	legacyPath := filepath.Join(dir, "legacy.json")
+	if err := os.WriteFile(legacyPath, rawLegacy, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	sLegacy := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	sLegacy.initPath(legacyPath)
+	repFromLegacy := toJSON(sLegacy.operatorReports(24, nil, now))
+	netFromLegacy := toJSON(sLegacy.networkReports(24, nil, now))
+
+	// Save in new compact format ("kh") and reload into a fresh store.
+	newPath := filepath.Join(dir, "new.json")
+	sLegacy.path = newPath
+	sLegacy.dirty = true
+	sLegacy.save(true)
+
+	sNew := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	sNew.initPath(newPath)
+	repFromNew := toJSON(sNew.operatorReports(24, nil, now))
+	netFromNew := toJSON(sNew.networkReports(24, nil, now))
+
+	if string(repFromLegacy) != string(repFromNew) {
+		t.Fatalf("operatorReports mismatch across legacy->new round-trip:\nlegacy: %s\nnew:    %s", repFromLegacy, repFromNew)
+	}
+	if string(netFromLegacy) != string(netFromNew) {
+		t.Fatalf("networkReports mismatch across legacy->new round-trip:\nlegacy: %s\nnew:    %s", netFromLegacy, netFromNew)
+	}
+}
+
+func TestLiveDelaysDictCompactionReclaimsAgedOutEntries(t *testing.T) {
+	s := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	now := time.Date(2026, 11, 25, 14, 0, 0, 0, madrid)
+	nowMs := now.UnixMilli()
+	oldTs := nowMs - liveDelayMaxAge.Milliseconds() - 60*1000
+	freshTs := nowMs - 10*60*1000
+
+	bkt := &liveDelayBucket{
+		samples:  make([]compactLiveDelaySample, 0, liveDelayMaxPerAgency+501),
+		lastSeen: map[string]int64{},
+	}
+	// Seed 200 aged-out samples on ephemeral lines/stops that should be reclaimed.
+	for i := 0; i < 200; i++ {
+		bkt.samples = append(bkt.samples, bkt.compactSampleFromWire(liveDelaySample{
+			TsMs:      oldTs + int64(i),
+			Line:      fmt.Sprintf("OLD%d", i),
+			Stop:      fmt.Sprintf("OldStop-%d", i),
+			TripKey:   fmt.Sprintf("old-%d", i),
+			DelayMins: 1.0,
+		}))
+	}
+	// Fill remaining slots up to liveDelayMaxPerAgency+500 with fresh samples on 2 lines / 2 stops.
+	for i := 200; i < liveDelayMaxPerAgency+500; i++ {
+		bkt.samples = append(bkt.samples, bkt.compactSampleFromWire(liveDelaySample{
+			TsMs:      freshTs + int64(i),
+			Line:      fmt.Sprintf("KEEP%d", i%2),
+			Stop:      fmt.Sprintf("KeepStop-%d", i%2),
+			TripKey:   fmt.Sprintf("fresh-%d", i),
+			DelayMins: 2.0,
+		}))
+	}
+	s.byAgency[ambAgencyID] = bkt
+	if bkt.lines.len() != 202 || bkt.stops.len() != 202 {
+		t.Fatalf("expected 202 lines/stops before compaction, got lines=%d stops=%d", bkt.lines.len(), bkt.stops.len())
+	}
+
+	// Recording 1 more sample triggers pruning + dict compaction.
+	s.record(ambAgencyID, "KEEP0", "KeepStop-0", "trigger", 120, now)
+	if bkt.lines.len() != 2 || bkt.stops.len() != 2 {
+		t.Fatalf("expected 2 lines/stops after compaction, got lines=%d stops=%d", bkt.lines.len(), bkt.stops.len())
+	}
+	// Verify remaining samples still resolve to KEEP0/KEEP1 and KeepStop-0/KeepStop-1.
+	for _, idx := range []int{0, len(bkt.samples) / 2, len(bkt.samples) - 1} {
+		line := bkt.lines.get(bkt.samples[idx].lineID)
+		stop := bkt.stops.get(bkt.samples[idx].stopID)
+		if (line != "KEEP0" && line != "KEEP1") || (stop != "KeepStop-0" && stop != "KeepStop-1") {
+			t.Fatalf("sample[%d] corrupted after compaction: line=%q stop=%q", idx, line, stop)
+		}
 	}
 }

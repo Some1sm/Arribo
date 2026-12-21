@@ -718,7 +718,11 @@ func snapshotLiveDelaySamples(agencyID string) []liveDelaySample {
 	if b == nil {
 		return nil
 	}
-	return append([]liveDelaySample(nil), b.samples...)
+	out := make([]liveDelaySample, len(b.samples))
+	for i, sm := range b.samples {
+		out[i] = b.materializeSample(sm)
+	}
+	return out
 }
 
 func TestRecordScheduleLiveDelayOffline(t *testing.T) {
@@ -771,13 +775,13 @@ func TestRecordScheduleLiveDelayOffline(t *testing.T) {
 	if len(samples) != 2 {
 		t.Fatalf("expected 2 recorded delay samples, got %d (%+v)", len(samples), samples)
 	}
-	wantKey1 := fmt.Sprintf("L1\x00%d\x00S1", at(10, 10, 0).Unix())
-	if samples[0].Line != "L1" || samples[0].Stop != "Plaça Central" || samples[0].TripKey != wantKey1 || samples[0].DelayMins != 4 {
-		t.Errorf("sample[0] = %+v, want line=L1 stop='Plaça Central' tripKey=%q delay=4", samples[0], wantKey1)
+	wantKey1 := formatLiveDelayTripHash(hashLiveDelayTripKey(fmt.Sprintf("L1\x00%d\x00S1", at(10, 10, 0).Unix())))
+	if samples[0].Line != "L1" || samples[0].Stop != "Plaça Central" || samples[0].TripHash != wantKey1 || samples[0].DelayMins != 4 {
+		t.Errorf("sample[0] = %+v, want line=L1 stop='Plaça Central' tripHash=%q delay=4", samples[0], wantKey1)
 	}
-	wantKey2 := fmt.Sprintf("L1\x00%d\x00S1", at(10, 40, 0).Unix())
-	if samples[1].Line != "L1" || samples[1].TripKey != wantKey2 || samples[1].DelayMins != -2 {
-		t.Errorf("sample[1] = %+v, want line=L1 tripKey=%q delay=-2", samples[1], wantKey2)
+	wantKey2 := formatLiveDelayTripHash(hashLiveDelayTripKey(fmt.Sprintf("L1\x00%d\x00S1", at(10, 40, 0).Unix())))
+	if samples[1].Line != "L1" || samples[1].TripHash != wantKey2 || samples[1].DelayMins != -2 {
+		t.Errorf("sample[1] = %+v, want line=L1 tripHash=%q delay=-2", samples[1], wantKey2)
 	}
 
 	// 5. 20-minute cap rejection: L3 has only 10:10; expected 10:35 (+25 min > 20 min) must be rejected.
@@ -800,9 +804,9 @@ func TestRecordScheduleLiveDelayOffline(t *testing.T) {
 	if len(samples) != 3 {
 		t.Fatalf("expected 3rd sample accepted within headway guard, got %d (%+v)", len(samples), samples)
 	}
-	wantKey3 := fmt.Sprintf("L2\x00%d\x00S2", at(10, 16, 0).Unix())
-	if samples[2].Line != "L2" || samples[2].TripKey != wantKey3 || samples[2].DelayMins != 2 {
-		t.Errorf("sample[2] = %+v, want line=L2 tripKey=%q delay=2", samples[2], wantKey3)
+	wantKey3 := formatLiveDelayTripHash(hashLiveDelayTripKey(fmt.Sprintf("L2\x00%d\x00S2", at(10, 16, 0).Unix())))
+	if samples[2].Line != "L2" || samples[2].TripHash != wantKey3 || samples[2].DelayMins != 2 {
+		t.Errorf("sample[2] = %+v, want line=L2 tripHash=%q delay=2", samples[2], wantKey3)
 	}
 }
 
