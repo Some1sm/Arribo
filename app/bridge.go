@@ -438,18 +438,29 @@ func (b *WorkerBridge) watchdog() {
 		pending := b.pending
 		b.pending = map[float64]chan dbResult{}
 		b.mu.Unlock()
-		if old != nil {
-			old.forceStop()
-		}
 		b.wedged = true
 		b.isHealthy = false
+		b.workerPid = nil
 		b.pendingReplacement = false
 		b.pendingReplacementSince = 0
+		if b.stabilityTimer != nil {
+			b.stabilityTimer.Stop()
+			b.stabilityTimer = nil
+		}
+		b.restarts++
+		b.consecutiveRestarts++
 		b.notifyStatusChange()
 		for _, ch := range pending {
 			ch <- dbResult{err: errors.New("Worker wedged and replaced")}
 		}
-		b.scheduleRestart("Worker wedged")
+		if old != nil {
+			b.s.await(func() {
+				old.forceStop()
+			})
+		}
+		if !b.isShuttingDown {
+			b.scheduleRestart("Worker wedged")
+		}
 		return
 	}
 	if !b.receivedReady {

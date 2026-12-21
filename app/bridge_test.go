@@ -296,6 +296,16 @@ func TestBridgeWatchdogAndRestartWorker(t *testing.T) {
 
 	t.Run("watchdog pendingReplacementTimedOut forces stop, fails pending, latches wedged", func(t *testing.T) {
 		b, _ := newTestBridgeWithWorker(t)
+		var mu sync.Mutex
+		var delays []time.Duration
+		b.afterFunc = func(d time.Duration, fn func()) *time.Timer {
+			mu.Lock()
+			delays = append(delays, d)
+			mu.Unlock()
+			return newStoppedTimer()
+		}
+		b.workerPid = 4242.0
+		b.stabilityTimer = newStoppedTimer()
 		b.pendingReplacement = true
 		b.pendingReplacementSince = float64(nowMs()) - 4*60*1000 // > 3m
 		if !b.pendingReplacementTimedOut(float64(nowMs())) {
@@ -310,8 +320,15 @@ func TestBridgeWatchdogAndRestartWorker(t *testing.T) {
 		b.watchdog()
 		b.s.mu.Unlock()
 
-		if !b.wedged || b.isHealthy || b.pendingReplacement || b.isRunning() {
-			t.Fatalf("expected wedged=true healthy=false pendingReplacement=false worker=nil")
+		if !b.wedged || b.isHealthy || b.workerPid != nil || b.pendingReplacement || b.pendingReplacementSince != 0 || b.isRunning() {
+			t.Fatalf("expected wedged=true healthy=false workerPid=nil pendingReplacement=false worker=nil, got wedged=%v healthy=%v pid=%v pending=%v since=%v running=%v",
+				b.wedged, b.isHealthy, b.workerPid, b.pendingReplacement, b.pendingReplacementSince, b.isRunning())
+		}
+		if b.stabilityTimer != nil {
+			t.Fatal("expected stabilityTimer cleared on wedged replacement")
+		}
+		if b.restarts != 1 || b.consecutiveRestarts != 1 {
+			t.Fatalf("expected restarts=1 consecutiveRestarts=1, got restarts=%v consecutive=%v", b.restarts, b.consecutiveRestarts)
 		}
 		select {
 		case r := <-pendingCh:
@@ -320,6 +337,163 @@ func TestBridgeWatchdogAndRestartWorker(t *testing.T) {
 			}
 		default:
 			t.Fatal("expected pending DB request failed on wedged replacement")
+		}
+
+		// Second consecutive wedged replacement should increment counters and back off exponentially.
+		k2 := newWorker(func(m serverMsg) { b.outbox.push(m) })
+		b.s.mu.Lock()
+		b.restartTimer = nil
+		b.mu.Lock()
+		b.worker = k2
+		b.mu.Unlock()
+		b.pendingReplacement = true
+		b.pendingReplacementSince = float64(nowMs()) - 4*60*1000
+		b.watchdog()
+		b.s.mu.Unlock()
+
+		if b.restarts != 2 || b.consecutiveRestarts != 2 {
+			t.Fatalf("expected restarts=2 consecutiveRestarts=2, got restarts=%v consecutive=%v", b.restarts, b.consecutiveRestarts)
+		}
+		mu.Lock()
+		gotDelays := append([]time.Duration(nil), delays...)
+		mu.Unlock()
+		if len(gotDelays) != 2 || gotDelays[0] != 1000*time.Millisecond || gotDelays[1] != 2000*time.Millisecond {
+			t.Fatalf("expected exponential backoff [1s, 2s], got %v", gotDelays)
+		}
+	})
+
+	t.Run("watchdog pendingReplacementTimedOut releases world lock during forceStop", func(t *testing.T) {
+		b, k := newTestBridgeWithWorker(t)
+		k.storeStopTimeout = 2 * time.Second
+		stopEntered := make(chan struct{})
+		releaseStop := make(chan struct{})
+		k.stopLiveD = func() {
+			close(stopEntered)
+			<-releaseStop
+		}
+
+		var mu sync.Mutex
+		var scheduled bool
+		var scheduledDelay time.Duration
+		b.afterFunc = func(d time.Duration, fn func()) *time.Timer {
+			mu.Lock()
+			scheduled = true
+			scheduledDelay = d
+			mu.Unlock()
+			return newStoppedTimer()
+		}
+
+		b.workerPid = 7777.0
+		b.pendingReplacement = true
+		b.pendingReplacementSince = float64(nowMs()) - 4*60*1000
+
+		watchdogDone := make(chan struct{})
+		go func() {
+			b.s.mu.Lock()
+			defer b.s.mu.Unlock()
+			b.watchdog()
+			close(watchdogDone)
+		}()
+
+		select {
+		case <-stopEntered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for forceStop to enter stopLiveD")
+		}
+
+		// World lock must be released while forceStop is blocked in stopLiveD.
+		lockAcquired := make(chan struct{})
+		go func() {
+			b.s.mu.Lock()
+			defer b.s.mu.Unlock()
+			if !b.wedged || b.isHealthy || b.workerPid != nil || b.isRunning() || b.restarts != 1 || b.consecutiveRestarts != 1 {
+				t.Errorf("expected detached wedged state before forceStop finishes, got wedged=%v healthy=%v pid=%v running=%v restarts=%v consecutive=%v",
+					b.wedged, b.isHealthy, b.workerPid, b.isRunning(), b.restarts, b.consecutiveRestarts)
+			}
+			mu.Lock()
+			alreadyScheduled := scheduled
+			mu.Unlock()
+			if alreadyScheduled {
+				t.Errorf("expected restart not scheduled until after forceStop completes")
+			}
+			close(lockAcquired)
+		}()
+
+		select {
+		case <-lockAcquired:
+		case <-time.After(time.Second):
+			close(releaseStop)
+			t.Fatal("timed out acquiring b.s.mu while old.forceStop() was blocked")
+		}
+
+		close(releaseStop)
+		select {
+		case <-watchdogDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for watchdog to finish after releasing stopLiveD")
+		}
+
+		mu.Lock()
+		gotScheduled := scheduled
+		gotDelay := scheduledDelay
+		mu.Unlock()
+		if !gotScheduled || gotDelay != 1000*time.Millisecond {
+			t.Fatalf("expected restart scheduled after forceStop with 1s delay, got scheduled=%v delay=%v", gotScheduled, gotDelay)
+		}
+	})
+
+	t.Run("watchdog pendingReplacementTimedOut skips restart if shutdown runs during forceStop", func(t *testing.T) {
+		b := newLifecycleTestBridge(t)
+		k := newWorker(nil)
+		k.storeStopTimeout = 2 * time.Second
+		b.mu.Lock()
+		b.worker = k
+		b.mu.Unlock()
+
+		stopEntered := make(chan struct{})
+		releaseStop := make(chan struct{})
+		k.stopLiveD = func() {
+			close(stopEntered)
+			<-releaseStop
+		}
+
+		var scheduled atomic.Bool
+		b.afterFunc = func(d time.Duration, fn func()) *time.Timer {
+			scheduled.Store(true)
+			return newStoppedTimer()
+		}
+
+		b.pendingReplacement = true
+		b.pendingReplacementSince = float64(nowMs()) - 4*60*1000
+
+		watchdogDone := make(chan struct{})
+		go func() {
+			b.s.mu.Lock()
+			defer b.s.mu.Unlock()
+			b.watchdog()
+			close(watchdogDone)
+		}()
+
+		select {
+		case <-stopEntered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for forceStop to enter stopLiveD")
+		}
+
+		b.s.mu.Lock()
+		b.shutdown(10 * time.Millisecond)
+		b.s.mu.Unlock()
+
+		close(releaseStop)
+		select {
+		case <-watchdogDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for watchdog to finish after shutdown")
+		}
+
+		if scheduled.Load() || b.restartTimer != nil {
+			t.Fatalf("expected restart skipped when shutdown runs during forceStop, got scheduled=%v timer=%v",
+				scheduled.Load(), b.restartTimer != nil)
 		}
 	})
 
