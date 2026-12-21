@@ -201,7 +201,7 @@
       // A choice seen in the last minute (the server caches as long) is redrawn
       // without asking again: going back and forth between buses costs nothing.
       if (!this.gpsGapResponses) this.gpsGapResponses = new Map();
-      const leafletReady = this.ensureLeafletLoaded();
+      const leafletReady = window.TransitUtils?.ensureLeafletLoaded?.() ?? Promise.resolve();
       const seen = this.gpsGapResponses.get(url);
       if (seen && Date.now() - seen.at < 60000) {
         await leafletReady;
@@ -259,44 +259,12 @@
       return window.TransitUtils.getTileLayerUrl();
     },
 
-    ensureLeafletLoaded() {
-      if (typeof L !== 'undefined') return Promise.resolve();
-      if (this._leafletPromise) return this._leafletPromise;
-      if (typeof document === 'undefined' || !document.head) return Promise.resolve();
-      const cssHref = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
-      if (!document.querySelector(`link[href="${cssHref}"]`)) {
-        const link = document.createElement('link');
-        link.rel = 'stylesheet';
-        link.href = cssHref;
-        link.integrity = 'sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=';
-        link.crossOrigin = '';
-        document.head.appendChild(link);
-      }
-      this._leafletPromise = new Promise((resolve) => {
-        const jsSrc = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
-        const existing = document.querySelector(`script[src="${jsSrc}"]`);
-        if (existing) {
-          existing.addEventListener('load', () => resolve(), { once: true });
-          existing.addEventListener('error', () => resolve(), { once: true });
-          return;
-        }
-        const script = document.createElement('script');
-        script.src = jsSrc;
-        script.integrity = 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=';
-        script.crossOrigin = '';
-        script.onload = () => resolve();
-        script.onerror = () => resolve();
-        document.head.appendChild(script);
-      });
-      return this._leafletPromise;
-    },
-
     ensureGpsGapMap() {
       if (this.gpsGapMap) return this.gpsGapMap;
       const el = document.getElementById('gps-gaps-map');
       if (!el) return null;
       if (typeof L === 'undefined') {
-        this.ensureLeafletLoaded();
+        window.TransitUtils?.ensureLeafletLoaded?.();
         return null;
       }
       const area = window.TransitUtils?.serviceArea?.();

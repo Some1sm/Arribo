@@ -452,8 +452,16 @@ function makeEl(extra = {}) {
     // Moventis poller TransitRequest + lazy Leaflet loading
     assert.ok(obsSrc.includes('this._moventisReq = new window.TransitRequest()'), 'Moventis poller uses TransitRequest');
     assert.ok(obsSrc.includes('this._moventisReq?.cancel()'), 'Moventis poller cancels on scope change / teardown');
+    const fetchCacheSrc = fl.read('public/js/shared/fetchCache.js');
     assert.ok(!dadesHtml.includes('unpkg.com/leaflet'), 'dades.html does not eagerly load Leaflet');
-    assert.ok(obsSrc.includes('ensureLeafletLoaded()') && obsSrc.includes('sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo='), 'Leaflet is lazy-loaded with SRI in public/js/screens/observatori/');
+    assert.ok(
+      fetchCacheSrc.includes('function ensureLeafletLoaded()') && fetchCacheSrc.includes('sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo='),
+      'Leaflet is lazy-loaded with SRI in public/js/shared/fetchCache.js'
+    );
+    assert.ok(
+      obsSrc.includes('window.TransitUtils?.ensureLeafletLoaded?.()') && !obsSrc.includes('_leafletPromise'),
+      'public/js/screens/observatori/ delegates Leaflet lazy loading to window.TransitUtils.ensureLeafletLoaded() without _leafletPromise duplicate'
+    );
     ok('#18: sanitizeColor, hotspot passes seq guard, Moventis AbortController, and lazy Leaflet work');
   }
 

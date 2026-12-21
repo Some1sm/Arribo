@@ -1245,6 +1245,141 @@ async function testSourcesLoadErrorRerendersOnLangSwitch() {
   assert.ok(grid.innerHTML.includes('No se han podido cargar las fuentes de datos.'), 'arribo:lang must re-render sources.loadError in Spanish');
 }
 
+async function testEnsureLeafletLoadedSelfHealingAndReplacement() {
+  const headChildren = [];
+  const makeEl = (tag) => {
+    const el = {
+      tagName: tag.toUpperCase(),
+      src: '',
+      href: '',
+      rel: '',
+      integrity: '',
+      crossOrigin: '',
+      onload: null,
+      onerror: null,
+      parentNode: null,
+      remove() {
+        const idx = headChildren.indexOf(el);
+        if (idx >= 0) headChildren.splice(idx, 1);
+        el.parentNode = null;
+      }
+    };
+    return el;
+  };
+  const head = {
+    appendChild(el) {
+      el.parentNode = head;
+      headChildren.push(el);
+      return el;
+    },
+    removeChild(el) {
+      const idx = headChildren.indexOf(el);
+      if (idx >= 0) headChildren.splice(idx, 1);
+      el.parentNode = null;
+    }
+  };
+  const preExistingScript = makeEl('script');
+  preExistingScript.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+  head.appendChild(preExistingScript);
+
+  const sandbox = {
+    console,
+    Promise,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Boolean,
+    RegExp,
+    document: {
+      head,
+      documentElement: { getAttribute: () => 'dark' },
+      createElement: makeEl,
+      querySelector(sel) {
+        const hrefMatch = sel.match(/^link\[href="([^"]+)"\]$/);
+        if (hrefMatch) return headChildren.find(c => c.tagName === 'LINK' && c.href === hrefMatch[1]) || null;
+        const srcMatch = sel.match(/^script\[src="([^"]+)"\]$/);
+        if (srcMatch) return headChildren.find(c => c.tagName === 'SCRIPT' && c.src === srcMatch[1]) || null;
+        return null;
+      }
+    }
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  fl.loadSharedUtils(sandbox);
+
+  // 1. Pre-existing failed script tag from offline boot is replaced, and onerror clears promise + removes script
+  const p1 = sandbox.TransitUtils.ensureLeafletLoaded();
+  const scriptsAfterFirst = headChildren.filter(c => c.tagName === 'SCRIPT');
+  assert.equal(scriptsAfterFirst.length, 1, 'pre-existing failed Leaflet script must be replaced, not duplicated');
+  assert.notEqual(scriptsAfterFirst[0], preExistingScript, 'a fresh script tag must replace the dead boot script');
+  assert.equal(scriptsAfterFirst[0].integrity, 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=');
+  scriptsAfterFirst[0].onerror();
+  const r1 = await p1;
+  assert.equal(r1, false, 'failed Leaflet script load must resolve false');
+  assert.equal(headChildren.filter(c => c.tagName === 'SCRIPT').length, 0, 'failed script element must be removed from head');
+
+  // 2. onload finishing without defining L also clears promise and removes script
+  const p2 = sandbox.TransitUtils.ensureLeafletLoaded();
+  const scriptsAfterSecond = headChildren.filter(c => c.tagName === 'SCRIPT');
+  assert.equal(scriptsAfterSecond.length, 1, 'retry after error must append a new script tag');
+  scriptsAfterSecond[0].onload();
+  const r2 = await p2;
+  assert.equal(r2, false, 'onload without global L must resolve false');
+  assert.equal(headChildren.filter(c => c.tagName === 'SCRIPT').length, 0, 'script that did not define L must be removed');
+
+  // 3. Subsequent retry after connectivity returns defines L and resolves cleanly
+  const p3 = sandbox.TransitUtils.ensureLeafletLoaded();
+  const scriptsAfterThird = headChildren.filter(c => c.tagName === 'SCRIPT');
+  assert.equal(scriptsAfterThird.length, 1);
+  sandbox.L = { version: '1.9.4' };
+  scriptsAfterThird[0].onload();
+  const r3 = await p3;
+  assert.equal(r3, true, 'retry that defines L must resolve true');
+  assert.equal(await sandbox.TransitUtils.ensureLeafletLoaded(), true, 'subsequent calls when L is defined resolve true immediately');
+}
+
+async function testI18nOfflineFailureAnnouncesAndEmitsEvent() {
+  const picker = makeSelectEl();
+  const announcements = [];
+  const errorEvents = [];
+  const h = createI18nHarness({
+    pickers: [picker],
+    dicts: {
+      ca: {
+        'list.and': 'i',
+        'lang.label': 'Idioma',
+        'pwa.langOfflineError': "Cal connexió per canviar d'idioma."
+      }
+    }
+  });
+  h.sandbox.TransitUtils = {
+    announceStatus(msg, priority) {
+      announcements.push({ msg, priority });
+    }
+  };
+  h.documentObj.addEventListener('arribo:lang-error', (ev) => {
+    errorEvents.push({ ...ev.detail });
+  });
+
+  picker.value = 'en';
+  const req = h.I18n.setLang('en');
+  assert.equal(h.appendedScripts.length, 1);
+  h.finishScript(h.appendedScripts[0], { ok: false });
+  await req;
+
+  assert.equal(h.I18n.lang, 'ca', 'language must remain ca on offline failure');
+  assert.equal(picker.value, 'ca', 'select[data-lang-picker] must revert to ca');
+  assert.deepEqual(announcements, [
+    { msg: "Cal connexió per canviar d'idioma.", priority: 'assertive' }
+  ], 'offline language failure must announce localized error assertively');
+  assert.deepEqual(errorEvents, [
+    { lang: 'en', currentLang: 'ca', message: "Cal connexió per canviar d'idioma." }
+  ], 'offline language failure must dispatch arribo:lang-error with details');
+}
+
 (async () => {
   await testI18nPendingLoadsDeduplication();
   await testI18nSwitchSeqOutOfOrderRaceGuard();
@@ -1256,6 +1391,8 @@ async function testSourcesLoadErrorRerendersOnLangSwitch() {
   await testObservatoriOnLangChangeHeaderAndMoventisWarming();
   await testStopFeaturesAndLandingSearchLangSwitchNoRefetch();
   await testSourcesLoadErrorRerendersOnLangSwitch();
+  await testEnsureLeafletLoadedSelfHealingAndReplacement();
+  await testI18nOfflineFailureAnnouncesAndEmitsEvent();
   await testUtilsAwaitWithSignalAndAbortHandling();
   await testUtilsFetchSharedJsonDedupTtlForceAndEviction();
   await testUtilsFetchMoventisSummary();
@@ -1263,7 +1400,7 @@ async function testSourcesLoadErrorRerendersOnLangSwitch() {
   testUtilsApplyLineColors();
   testUtilsTimeHelpers();
   testUtilsThemeStorageAndMigration();
-  console.log('PASS i18n_utils_async_test.js (17 tests)');
+  console.log('PASS i18n_utils_async_test.js (19 tests)');
 })().catch(err => {
   console.error(err);
   process.exitCode = 1;

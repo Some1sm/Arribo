@@ -104,7 +104,11 @@
       script.src = localeUrl(ns, code);
       script.async = true;
       script.onload = () => resolve(true);
-      script.onerror = () => resolve(false);
+      script.onerror = () => {
+        if (typeof script.remove === 'function') script.remove();
+        else script.parentNode?.removeChild?.(script);
+        resolve(false);
+      };
       container.appendChild(script);
     });
   }
@@ -258,6 +262,16 @@
         if (seq !== switchSeq) return;
         if (!ok) {
           I18n.mountPickers();
+          const rawMsg = I18n.t('pwa.langOfflineError');
+          const message = !rawMsg || rawMsg === 'pwa.langOfflineError'
+            ? "Cal connexió per canviar d'idioma."
+            : rawMsg;
+          global.TransitUtils?.announceStatus?.(message, 'assertive');
+          if (typeof CustomEvent === 'function') {
+            global.document?.dispatchEvent?.(new CustomEvent('arribo:lang-error', {
+              detail: { lang: next, currentLang: lang, message }
+            }));
+          }
           return;
         }
         commitLang(next);

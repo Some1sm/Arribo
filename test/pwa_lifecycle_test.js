@@ -193,12 +193,20 @@ function createMockElement(tag) {
   const listeners = new Map();
   const attrs = new Map();
   const classes = new Set();
+  const children = [];
   return {
     tagName: tag.toUpperCase(),
     className: '',
     textContent: '',
     hidden: false,
+    disabled: false,
     type: '',
+    style: {},
+    children,
+    appendChild(child) {
+      children.push(child);
+      return child;
+    },
     classList: {
       toggle(cls, force) {
         if (force === undefined) {
@@ -214,12 +222,13 @@ function createMockElement(tag) {
     },
     setAttribute(k, v) { attrs.set(k, String(v)); },
     getAttribute(k) { return attrs.get(k) ?? null; },
+    removeAttribute(k) { attrs.delete(k); },
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(fn);
     },
-    dispatchEvent(type) {
-      for (const fn of listeners.get(type) || []) fn();
+    dispatchEvent(type, ev) {
+      for (const fn of listeners.get(type) || []) fn(ev);
     },
     click() {
       this.dispatchEvent('click');
@@ -234,7 +243,10 @@ function createPwaClientHarness({
   active = null,
   controller = null,
   readyPromise = undefined,
-  updateReject = false
+  updateReject = false,
+  resizeObserverClass = undefined,
+  elementsById = {},
+  timers = undefined
 } = {}) {
   const docListeners = new Map();
   const winListeners = new Map();
@@ -275,13 +287,16 @@ function createPwaClientHarness({
     body: {
       appendChild(el) { bodyChildren.push(el); return el; }
     },
+    getElementById(id) { return elementsById[id] || null; },
     createElement(tag) { return createMockElement(tag); },
     addEventListener(type, fn) {
       if (!docListeners.has(type)) docListeners.set(type, []);
       docListeners.get(type).push(fn);
     },
-    dispatchEvent(type) {
-      for (const fn of docListeners.get(type) || []) fn();
+    dispatchEvent(type, ev) {
+      const eventType = typeof type === 'string' ? type : type?.type;
+      const eventObj = typeof type === 'string' ? ev : type;
+      for (const fn of docListeners.get(eventType) || []) fn(eventObj);
     }
   };
 
@@ -314,9 +329,17 @@ function createPwaClientHarness({
       reload() { reloadCalls++; }
     },
     ArriboI18n: i18n,
+    ResizeObserver: resizeObserverClass,
+    setTimeout: timers ? timers.setTimeout : setTimeout,
+    clearTimeout: timers ? timers.clearTimeout : clearTimeout,
     addEventListener(type, fn) {
       if (!winListeners.has(type)) winListeners.set(type, []);
       winListeners.get(type).push(fn);
+    },
+    dispatchEvent(type, ev) {
+      const eventType = typeof type === 'string' ? type : type?.type;
+      const eventObj = typeof type === 'string' ? ev : type;
+      for (const fn of winListeners.get(eventType) || []) fn(eventObj);
     }
   };
   windowObj.window = windowObj;
@@ -335,7 +358,9 @@ function createPwaClientHarness({
     get updateCalls() { return updateCalls; },
     get reloadCalls() { return reloadCalls; },
     get offlineBanner() { return bodyChildren.find(el => el.className === 'connection-banner'); },
-    get updateButton() { return bodyChildren.find(el => el.className === 'update-banner'); }
+    get updateButton() { return bodyChildren.find(el => el.className === 'update-banner'); },
+    get dismissButton() { return bodyChildren.find(el => el.className === 'update-banner-dismiss'); },
+    get langErrorNotice() { return bodyChildren.find(el => el.className === 'lang-error-notice'); }
   };
 }
 
@@ -683,6 +708,233 @@ async function run() {
     const reload = runStaticPage();
     assert.equal(reload.getTheme(), 'light', `reloading ${route} must preserve the persisted light theme`);
     console.log(`  ✓ ${script} calls TransitPwa.init() and restores/persists theme via TransitUtils`);
+  }
+
+  // 10. applyUpdate() enters disabled busy state, deduplicates SKIP_WAITING, uses trilingual labels, and resets on timeout
+  {
+    const locales = [
+      { lang: 'ca', updating: 'Actualitzant...', available: 'Nova versió disponible · Actualitzar' },
+      { lang: 'es', updating: 'Actualizando...', available: 'Nueva versión disponible · Actualizar' },
+      { lang: 'en', updating: 'Updating...', available: 'New version available · Update' }
+    ];
+    for (const loc of locales) {
+      const scheduled = [];
+      let nextTimerId = 1;
+      const timers = {
+        setTimeout(fn, ms) {
+          const entry = { id: nextTimerId++, fn, ms, cleared: false };
+          scheduled.push(entry);
+          return entry.id;
+        },
+        clearTimeout(id) {
+          const entry = scheduled.find(e => e.id === id);
+          if (entry) entry.cleared = true;
+        }
+      };
+      const skipMessages = [];
+      const env = createPwaClientHarness({
+        waiting: { postMessage(m) { skipMessages.push({ type: m.type }); } },
+        i18n: {
+          lang: loc.lang,
+          t(key) {
+            if (key === 'pwa.updating') return loc.updating;
+            if (key === 'pwa.updateAvailable') return loc.available;
+            return key;
+          }
+        },
+        timers
+      });
+      env.windowObj.TransitPwa.init();
+      await flushMicrotasks();
+
+      assert.equal(env.updateButton.hidden, false);
+      assert.equal(env.dismissButton.hidden, false);
+
+      // Rapid repeat clicks send SKIP_WAITING only once and enter busy state immediately
+      env.updateButton.click();
+      env.updateButton.click();
+      env.windowObj.TransitPwa.applyUpdate();
+      assert.equal(env.updateButton.disabled, true, `${loc.lang}: update button must be disabled immediately`);
+      assert.equal(env.updateButton.getAttribute('aria-busy'), 'true', `${loc.lang}: update button must set aria-busy="true"`);
+      assert.equal(env.updateButton.textContent, loc.updating, `${loc.lang}: update button must show localized updating label`);
+      assert.equal(env.dismissButton.hidden, true, `${loc.lang}: dismiss button must hide while updating`);
+
+      await flushMicrotasks();
+      assert.deepEqual(skipMessages, [{ type: 'SKIP_WAITING' }], `${loc.lang}: SKIP_WAITING must be sent only once`);
+
+      // Simulate controllerchange never firing -> bounded timeout resets button
+      const resetTimer = scheduled.find(e => !e.cleared && e.ms >= 1000);
+      assert.ok(resetTimer, `${loc.lang}: bounded reset timeout must be scheduled`);
+      resetTimer.fn();
+      assert.equal(env.updateButton.disabled, false, `${loc.lang}: update button must re-enable after timeout`);
+      assert.equal(env.updateButton.getAttribute('aria-busy'), null, `${loc.lang}: aria-busy must clear after timeout`);
+      assert.equal(env.updateButton.textContent, loc.available, `${loc.lang}: update label must restore after timeout`);
+      assert.equal(env.dismissButton.hidden, false, `${loc.lang}: dismiss button must reappear after timeout`);
+    }
+    console.log('  ✓ applyUpdate() disables button, sets aria-busy, hides dismiss, deduplicates SKIP_WAITING, and resets on timeout in ca/es/en');
+  }
+
+  // 11. ResizeObserver on update button re-syncs dismiss button position
+  {
+    const observed = [];
+    let roCallback = null;
+    class FakeResizeObserver {
+      constructor(cb) { roCallback = cb; }
+      observe(el) { observed.push(el); }
+      disconnect() {}
+    }
+    const env = createPwaClientHarness({
+      waiting: { postMessage() {} },
+      resizeObserverClass: FakeResizeObserver
+    });
+    env.windowObj.TransitPwa.init();
+    await flushMicrotasks();
+
+    assert.equal(observed.length, 1, 'ResizeObserver must observe the update button');
+    assert.equal(observed[0], env.updateButton);
+
+    let rect = { right: 300, top: 500, width: 200, height: 36 };
+    env.updateButton.getBoundingClientRect = () => rect;
+    roCallback();
+    assert.equal(env.dismissButton.style.left, '266px');
+    assert.equal(env.dismissButton.style.top, '504px');
+
+    rect = { right: 360, top: 480, width: 260, height: 40 };
+    roCallback();
+    assert.equal(env.dismissButton.style.left, '326px');
+    assert.equal(env.dismissButton.style.top, '486px');
+    console.log('  ✓ ResizeObserver on .update-banner keeps .update-banner-dismiss aligned');
+  }
+
+  // 12. Offline language switch failure renders transient dismissible notice
+  {
+    const scheduled = [];
+    let nextTimerId = 1;
+    const timers = {
+      setTimeout(fn, ms) {
+        const entry = { id: nextTimerId++, fn, ms, cleared: false };
+        scheduled.push(entry);
+        return entry.id;
+      },
+      clearTimeout(id) {
+        const entry = scheduled.find(e => e.id === id);
+        if (entry) entry.cleared = true;
+      }
+    };
+    const env = createPwaClientHarness({
+      onLine: false,
+      i18n: {
+        lang: 'ca',
+        t(key) {
+          if (key === 'pwa.langOfflineError') return "Cal connexió per canviar d'idioma.";
+          if (key === 'pwa.dismissNotice') return "Tanca l'avís";
+          return key;
+        }
+      },
+      timers
+    });
+    env.windowObj.TransitPwa.init();
+
+    const notice = env.langErrorNotice;
+    assert.ok(notice, 'lang-error-notice element must be mounted');
+    assert.equal(notice.hidden, true, 'lang-error-notice must start hidden');
+
+    env.documentObj.dispatchEvent({
+      type: 'arribo:lang-error',
+      detail: { lang: 'en', currentLang: 'ca', message: "Cal connexió per canviar d'idioma." }
+    });
+    assert.equal(notice.hidden, false, 'arribo:lang-error must show lang-error-notice');
+    assert.equal(notice.children[0].textContent, "Cal connexió per canviar d'idioma.");
+    assert.equal(notice.children[1].getAttribute('aria-label'), "Tanca l'avís");
+
+    // Manual dismiss hides immediately
+    notice.children[1].click();
+    assert.equal(notice.hidden, true, 'clicking dismiss must hide lang-error-notice');
+
+    // Auto-hide timer hides notice when not manually dismissed
+    env.documentObj.dispatchEvent({
+      type: 'arribo:lang-error',
+      detail: { lang: 'es', currentLang: 'ca', message: "Cal connexió per canviar d'idioma." }
+    });
+    assert.equal(notice.hidden, false);
+    const activeTimer = scheduled.filter(e => !e.cleared).pop();
+    assert.ok(activeTimer, 'auto-hide timer must be scheduled');
+    activeTimer.fn();
+    assert.equal(notice.hidden, true, 'lang-error-notice must auto-hide after timeout');
+    console.log('  ✓ arribo:lang-error renders a transient, dismissible localized notice');
+  }
+
+  // 13. Online recovery retries ensureLeafletLoaded() and initializes unmounted maps without reload
+  {
+    const calls = [];
+    const env = createPwaClientHarness({
+      onLine: false,
+      elementsById: { 'gps-gaps-map': {} }
+    });
+    env.windowObj.TransitUtils = {
+      async ensureLeafletLoaded() {
+        calls.push('ensureLeafletLoaded');
+        env.windowObj.L = { map: () => ({}) };
+        return true;
+      }
+    };
+    env.windowObj.transitApp = {
+      activeLineId: 'L1',
+      currentTheme: 'dark',
+      refreshAllData() { calls.push('transitApp.refreshAllData'); },
+      refreshNetworkMap() { calls.push('transitApp.refreshNetworkMap'); },
+      mapController: {
+        map: null,
+        initMap() {
+          calls.push('TransitMap.initMap');
+          this.map = { ok: true };
+        }
+      },
+      networkMap: {
+        map: null,
+        initMap() {
+          calls.push('NetworkMap.initMap');
+          this.map = { ok: true };
+        },
+        setTheme() { calls.push('NetworkMap.setTheme'); }
+      }
+    };
+    env.windowObj.planApp = {
+      stopPolling() {},
+      handleMapPickClick() {},
+      mapController: {
+        map: null,
+        initMap() {
+          calls.push('PlanTransitMap.initMap');
+          this.map = { setView() { calls.push('PlanTransitMap.setView'); }, on() { calls.push('PlanTransitMap.onClick'); } };
+        }
+      }
+    };
+    env.windowObj.observatoriApp = {
+      gpsGapMap: null,
+      _gpsGapData: { cells: [] },
+      ensureGpsGapMap() {
+        calls.push('ObservatoriApp.ensureGpsGapMap');
+        this.gpsGapMap = { ok: true };
+        return this.gpsGapMap;
+      },
+      renderGpsGaps() { calls.push('ObservatoriApp.renderGpsGaps'); }
+    };
+
+    env.windowObj.TransitPwa.init();
+    assert.deepEqual(calls, [], 'offline boot must not trigger online recovery');
+
+    env.windowObj.navigator.onLine = true;
+    env.windowObj.dispatchEvent('online');
+    await flushMicrotasks();
+
+    assert.ok(calls.includes('ensureLeafletLoaded'), 'online recovery must call ensureLeafletLoaded()');
+    assert.ok(calls.includes('TransitMap.initMap'), 'online recovery must mount TransitMap');
+    assert.ok(calls.includes('NetworkMap.initMap'), 'online recovery must mount NetworkMap');
+    assert.ok(calls.includes('PlanTransitMap.initMap'), 'online recovery must mount planner TransitMap');
+    assert.ok(calls.includes('ObservatoriApp.ensureGpsGapMap'), 'online recovery must mount Observatori GPS-gaps map');
+    assert.ok(calls.includes('ObservatoriApp.renderGpsGaps'), 'online recovery must re-render loaded GPS-gaps data');
+    console.log('  ✓ online recovery reloads Leaflet and initializes unmounted TransitMap, NetworkMap, planner, and Observatori maps');
   }
 
   console.log('🎉 ALL PWA LIFECYCLE TESTS PASSED!');

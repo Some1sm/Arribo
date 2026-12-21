@@ -67,11 +67,13 @@
 /* Device-local journey controls and connectivity notices. */
 .connection-banner[hidden],
 .update-banner[hidden],
-.update-banner-dismiss[hidden] {
+.update-banner-dismiss[hidden],
+.lang-error-notice[hidden] {
   display: none !important;
 }
 .connection-banner,
-.update-banner {
+.update-banner,
+.lang-error-notice {
   position: fixed;
   bottom: 1.25rem;
   left: 50%;
@@ -97,6 +99,42 @@
 .connection-banner {
   max-width: calc(100vw - 2rem);
 }
+.lang-error-notice {
+  bottom: 4.5rem;
+  z-index: 1502;
+  max-width: calc(100vw - 2rem);
+  padding: 0.45rem 0.5rem 0.45rem 1rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  border-color: var(--brand);
+}
+.lang-error-notice-text {
+  text-align: left;
+}
+.lang-error-notice-dismiss {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.lang-error-notice-dismiss:hover,
+.lang-error-notice-dismiss:focus-visible {
+  color: var(--text-primary);
+  background: var(--bg-hover-strong);
+}
 .update-banner {
   cursor: pointer;
   border-color: var(--brand);
@@ -111,6 +149,18 @@
   background: var(--bg-surface-elevated);
   border-color: var(--brand-soft);
   transform: translateX(-50%) translateY(-1px);
+}
+.update-banner:disabled,
+.update-banner[aria-busy="true"] {
+  cursor: wait;
+  opacity: 0.85;
+  padding-right: 1rem;
+}
+.update-banner:disabled:hover,
+.update-banner[aria-busy="true"]:hover {
+  background: var(--bg-surface-glass);
+  border-color: var(--brand);
+  transform: translateX(-50%);
 }
 .update-banner-dismiss {
   position: fixed;

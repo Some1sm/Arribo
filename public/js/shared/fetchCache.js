@@ -193,11 +193,24 @@
       : `https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${cartoKey}`;
   }
 
+  function isLeafletReady() {
+    return typeof L !== 'undefined' || typeof global.L !== 'undefined';
+  }
+
+  function removeNode(node) {
+    if (!node) return;
+    if (typeof node.remove === 'function') {
+      node.remove();
+    } else if (node.parentNode && typeof node.parentNode.removeChild === 'function') {
+      node.parentNode.removeChild(node);
+    }
+  }
+
   function ensureLeafletLoaded() {
-    if (typeof L !== 'undefined' || typeof global.L !== 'undefined') return Promise.resolve();
+    if (isLeafletReady()) return Promise.resolve(true);
     if (leafletPromise) return leafletPromise;
     const doc = global.document;
-    if (!doc || !doc.head) return Promise.resolve();
+    if (!doc || !doc.head) return Promise.resolve(false);
     const cssHref = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
     if (!doc.querySelector?.(`link[href="${cssHref}"]`)) {
       const link = doc.createElement('link');
@@ -211,16 +224,25 @@
       const jsSrc = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
       const existing = doc.querySelector?.(`script[src="${jsSrc}"]`);
       if (existing) {
-        existing.addEventListener('load', () => resolve(), { once: true });
-        existing.addEventListener('error', () => resolve(), { once: true });
-        return;
+        removeNode(existing);
       }
       const script = doc.createElement('script');
       script.src = jsSrc;
       script.integrity = 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=';
       script.crossOrigin = '';
-      script.onload = () => resolve();
-      script.onerror = () => resolve();
+      const onFailure = () => {
+        leafletPromise = null;
+        removeNode(script);
+        resolve(false);
+      };
+      script.onload = () => {
+        if (isLeafletReady()) {
+          resolve(true);
+        } else {
+          onFailure();
+        }
+      };
+      script.onerror = onFailure;
       doc.head.appendChild(script);
     });
     return leafletPromise;
