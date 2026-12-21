@@ -1248,6 +1248,36 @@ function makeEl(extra = {}) {
     assert.match(ecHtml, /edge-kind-backward_leg[^>]*>[^<]*<strong>1<\/strong>/, 'backward_leg chip shows count 1');
     assert.match(ecHtml, /edge-kind-trip_change[^>]*>[^<]*<strong>2<\/strong>/, 'trip_change chip shows count 2');
 
+    // _renderEdgeCaseTable formats signed delays via formatSignedDelay across edge cases
+    const delayFormatHtml = app._renderEdgeCaseTable({
+      snapshotRetentionHours: 6,
+      edgeCases: [
+        { kind: 'delay_jump', lineCode: 'L1', vehicleId: '2601', fromTs: ts1, toTs: ts2, delayBefore: -2, delayAfter: 18 },
+        { kind: 'deadhead_return', lineCode: 'L2', vehicleId: '2602', fromTs: ts1, toTs: ts2, delayBefore: -2, delayAfter: null },
+        { kind: 'backward_leg', lineCode: 'L3', vehicleId: '2603', fromTs: ts1, toTs: ts2, delayBefore: 0, delayAfter: 0 },
+        { kind: 'trip_change', lineCode: 'L4', vehicleId: '2604', fromTs: ts1, toTs: ts2, delayBefore: null, delayAfter: null },
+        { kind: 'delay_jump', lineCode: 'L5', vehicleId: '2605', fromTs: ts1, toTs: ts2, delayBefore: -3, delayAfter: 0 },
+        { kind: 'delay_jump', lineCode: 'L6', vehicleId: '2606', fromTs: ts1, toTs: ts2, delayBefore: 4, delayAfter: 22 },
+        { kind: 'backward_leg', lineCode: 'L7', vehicleId: '2607', fromTs: ts1, toTs: ts2, delayBefore: -0, delayAfter: null },
+        { kind: 'deadhead_return', lineCode: 'L8', vehicleId: '2608', fromTs: ts1, toTs: ts2, delayBefore: -2, delayAfter: undefined },
+        { kind: 'relink', lineCode: 'L1', vehicleId: '2609', fromTs: ts1, toTs: ts2, delayBefore: 5, delayAfter: Number.NaN },
+        { kind: 'relink', lineCode: 'L2', vehicleId: '2610', fromTs: ts1, toTs: ts2, delayBefore: Number.POSITIVE_INFINITY, delayAfter: 10 }
+      ]
+    });
+    const delayCells = [...delayFormatHtml.matchAll(/<td class="edge-delay">([^<]*)<\/td>/g)].map(m => m[1]);
+    assert.deepEqual(delayCells, [
+      '-2 → +18 min',
+      '-2 min',
+      '0 min',
+      '—',
+      '-3 → 0 min',
+      '+4 → +22 min',
+      '0 min',
+      '-2 min',
+      '+5 min',
+      '—'
+    ], '_renderEdgeCaseTable renders signed delays consistently without malformed signs or stray units');
+
     if (app._moventisTimer) clearInterval(app._moventisTimer);
     ok('#22: incident sub-tabs update in place, preserve edge-cases table, cache _stampOf per locale, and tally all 5 edge-case kinds');
   }

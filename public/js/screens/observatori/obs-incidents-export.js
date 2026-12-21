@@ -94,7 +94,13 @@
       const chips = kindKeys.map(k => `<span class="edge-kind edge-kind-${k}" title="${this.esc(kinds[k][1])}">${this.esc(kinds[k][0])} <strong>${countByKind[k]}</strong></span>`).join('');
       const rows = list.map(c => {
         const [label, meaning] = kinds[c.kind] || [c.kind, ''];
-        const delay = c.delayBefore === null ? '—' : (c.delayAfter === null || c.delayAfter === c.delayBefore ? `+${c.delayBefore}` : `+${c.delayBefore} → ${c.delayAfter > 0 ? '+' : ''}${c.delayAfter}`);
+        const beforeDelay = this.formatSignedDelay(c.delayBefore, '', { empty: '' });
+        const afterDelay = this.formatSignedDelay(c.delayAfter, '', { empty: '' });
+        const delay = !beforeDelay
+          ? '—'
+          : (!afterDelay || afterDelay === beforeDelay
+            ? this.formatSignedDelay(c.delayBefore)
+            : `${beforeDelay} → ${this.formatSignedDelay(c.delayAfter)}`);
         return `
           <tr>
             <td><span class="edge-kind edge-kind-${this.esc(c.kind)}" title="${this.esc(meaning)}">${this.esc(label)}</span></td>
@@ -102,7 +108,7 @@
             <td>${this.esc(c.vehicleId || '—')}</td>
             <td class="edge-when">${this.esc(this._stampOf(c.fromTs))} → ${this.esc(this._stampOf(c.toTs))}</td>
             <td>${this.esc(c.fromStop || '—')} → ${this.esc(c.toStop || '—')}</td>
-            <td class="edge-delay">${this.esc(delay)} min</td>
+            <td class="edge-delay">${this.esc(delay)}</td>
             <td>${this.esc(this._edgeCaseDetail(c))}</td>
             <td class="edge-gps ${c.gpsPoints > 0 ? 'has-gps' : ''}">${this.esc(this._edgeCaseGps(c, keptHours))}</td>
             <td class="edge-signal edge-signal-${this.esc(c.signal || 'unknown')}">${this.esc(this._edgeCaseSignal(c))}</td>
