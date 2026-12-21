@@ -180,14 +180,6 @@ func (s *Server) hOperatorHistory(q *xreq, res *xres) error {
 	if !ok {
 		return nil
 	}
-	if op.liveOnly {
-		res.json(O(
-			"success", true, "agencyId", op.agency, "line", strOrNil(op.line),
-			"name", op.info.Name, "shortName", op.info.ShortName,
-			"onTimeMaxMins", op.info.OnTimeMaxMins, "days", []any{},
-		))
-		return nil
-	}
 	known, _, ok := validateOperatorCatalogLine(res, op.agency, op.line)
 	if !ok {
 		return nil
@@ -196,6 +188,28 @@ func (s *Server) hOperatorHistory(q *xreq, res *xres) error {
 	switch v := parseIntOr(qv(q, "days"), 30); v {
 	case 7, 30, 90, 365:
 		days = v
+	}
+	if op.liveOnly {
+		today := madridTime(nowMs())
+		from := today.AddDate(0, 0, -int(days)+1).Format("2006-01-02")
+		to := today.Format("2006-01-02")
+		res.json(O(
+			"success", true,
+			"agencyId", op.agency,
+			"line", strOrNil(op.line),
+			"days", days,
+			"from", from,
+			"to", to,
+			"onTimeMaxMins", op.info.OnTimeMaxMins,
+			"firstDate", nil,
+			"cancellationsSince", nil,
+			"daily", []any{},
+			"total", nil,
+			"name", op.info.Name,
+			"shortName", op.info.ShortName,
+			"liveOnly", true,
+		))
+		return nil
 	}
 	key := "history:" + op.agency + ":" + op.line + ":" + numToString(days)
 	now := float64(nowMs())

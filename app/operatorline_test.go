@@ -241,7 +241,21 @@ func TestHOperatorHistoryValidationCacheAndDaysClamping(t *testing.T) {
 		if nextErr != nil {
 			return nil, nextErr
 		}
-		return O("agencyId", o.Get("agencyId"), "line", strOrNil(jsString(o.Get("line"))), "days", []any{}), nil
+		d := jsNumber(o.Get("days"))
+		today := madridTime(nowMs())
+		from := today.AddDate(0, 0, -int(d)+1).Format("2006-01-02")
+		to := today.Format("2006-01-02")
+		return O(
+			"agencyId", o.Get("agencyId"),
+			"line", strOrNil(jsString(o.Get("line"))),
+			"days", d,
+			"from", from,
+			"to", to,
+			"firstDate", nil,
+			"cancellationsSince", nil,
+			"daily", []any{},
+			"total", nil,
+		), nil
 	})
 
 	// 1. Unknown operator or invalid line -> 400.
@@ -254,14 +268,70 @@ func TestHOperatorHistoryValidationCacheAndDaysClamping(t *testing.T) {
 		t.Fatalf("invalid line status = %d, want 400", res.status)
 	}
 
-	// 2. Live-only operator -> 200 with empty days, no worker call.
+	// 2. Live-only operator -> 200 with canonical history schema, clamped numeric days,
+	// empty daily array, null history metadata, liveOnly: true, zero worker calls,
+	// and 404 for unknown lines once rtCatalog is loaded.
+	setTestRTCatalogOp(t, "amb", nil)
+	today := madridTime(nowMs())
+	wantTo := today.Format("2006-01-02")
+	wantFrom30 := today.AddDate(0, 0, -29).Format("2006-01-02")
 	resLive := runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/history?agency=amb&line=B25", nil, s.hOperatorHistory)
 	if resLive.status != 200 || calls != 0 {
 		t.Fatalf("live-only history: status=%d calls=%d", resLive.status, calls)
 	}
-	pLive, _ := parseJSON(resLive.body)
-	if pLive.(*Obj).Get("agencyId") != "amb" || pLive.(*Obj).Get("line") != "B25" || len(pLive.(*Obj).Get("days").([]any)) != 0 {
+	pLive, err := parseJSON(resLive.body)
+	if err != nil {
+		t.Fatalf("parse live-only history response: %v", err)
+	}
+	oLive := pLive.(*Obj)
+	dailyLive, dailyOK := oLive.Get("daily").([]any)
+	if oLive.Get("success") != true || oLive.Get("agencyId") != "amb" || oLive.Get("line") != "B25" ||
+		oLive.Get("days") != 30.0 || !dailyOK || len(dailyLive) != 0 ||
+		oLive.Get("from") != wantFrom30 || oLive.Get("to") != wantTo ||
+		!oLive.Has("firstDate") || oLive.Get("firstDate") != nil ||
+		!oLive.Has("cancellationsSince") || oLive.Get("cancellationsSince") != nil ||
+		!oLive.Has("total") || oLive.Get("total") != nil ||
+		oLive.Get("liveOnly") != true || !truthy(oLive.Get("name")) || !truthy(oLive.Get("shortName")) ||
+		!oLive.Has("onTimeMaxMins") {
 		t.Errorf("unexpected live-only history body: %s", string(resLive.body))
+	}
+
+	// Live-only days clamping: valid 90 accepted, invalid 15 clamps to 30.
+	resLive90 := runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/history?agency=amb&line=B25&days=90", nil, s.hOperatorHistory)
+	if resLive90.status != 200 || calls != 0 {
+		t.Fatalf("live-only history 90d: status=%d calls=%d", resLive90.status, calls)
+	}
+	pLive90, _ := parseJSON(resLive90.body)
+	oLive90 := pLive90.(*Obj)
+	wantFrom90 := today.AddDate(0, 0, -89).Format("2006-01-02")
+	if oLive90.Get("days") != 90.0 || oLive90.Get("from") != wantFrom90 || oLive90.Get("to") != wantTo || oLive90.Get("liveOnly") != true {
+		t.Errorf("unexpected live-only 90d body: %s", string(resLive90.body))
+	}
+
+	resLiveInvalidDays := runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/history?agency=amb&line=B25&days=15", nil, s.hOperatorHistory)
+	if resLiveInvalidDays.status != 200 || calls != 0 {
+		t.Fatalf("live-only history invalid days: status=%d calls=%d", resLiveInvalidDays.status, calls)
+	}
+	pLiveInvalidDays, _ := parseJSON(resLiveInvalidDays.body)
+	if o := pLiveInvalidDays.(*Obj); o.Get("days") != 30.0 || o.Get("from") != wantFrom30 || o.Get("to") != wantTo {
+		t.Errorf("live-only invalid days did not clamp to 30: %s", string(resLiveInvalidDays.body))
+	}
+
+	// Live-only with rtCatalog loaded: unknown line -> 404, known line & agency-wide -> 200.
+	setTestRTCatalogOp(t, "amb", &rtCatalogOp{
+		Lines: []rtRoute{{Code: "B25", Name: "B25"}},
+	})
+	resLive404 := runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/history?agency=amb&line=NOPE", nil, s.hOperatorHistory)
+	if resLive404.status != 404 || calls != 0 {
+		t.Fatalf("live-only unknown catalog line: status=%d calls=%d, want 404/0", resLive404.status, calls)
+	}
+	resLiveAll := runHandlerReq(t, s, http.MethodGet, "/api/analytics/operators/history?agency=amb&days=7", nil, s.hOperatorHistory)
+	if resLiveAll.status != 200 || calls != 0 {
+		t.Fatalf("live-only agency-wide history: status=%d calls=%d", resLiveAll.status, calls)
+	}
+	pLiveAll, _ := parseJSON(resLiveAll.body)
+	if o := pLiveAll.(*Obj); !o.Has("line") || o.Get("line") != nil || o.Get("days") != 7.0 || o.Get("liveOnly") != true {
+		t.Errorf("unexpected live-only agency-wide body: %s", string(resLiveAll.body))
 	}
 
 	// 3. Unknown line gated by rtCatalog -> 404.

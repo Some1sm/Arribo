@@ -73,7 +73,17 @@ func newRouteMatrixServers(t *testing.T) (okServer *Server, failServer *Server, 
 		case "getOperatorLineReport":
 			return O("agencyId", "renfe_rodalies", "line", "R1", "stations", []any{O("station", "Mataró", "avgDelay", 2.1)}), nil
 		case "getRailHistory":
-			return O("agencyId", "renfe_rodalies", "line", "R1", "days", []any{O("date", "2026-10-05", "onTimePct", 80.0)}), nil
+			return O(
+				"agencyId", "renfe_rodalies",
+				"line", "R1",
+				"days", 30.0,
+				"from", "2026-09-06",
+				"to", "2026-10-05",
+				"firstDate", "2026-10-05",
+				"cancellationsSince", nil,
+				"daily", []any{O("date", "2026-10-05", "onTimePct", 80.0)},
+				"total", O("visits", 10.0, "daysWithData", 1.0, "onTimePct", 80.0, "avgDelay", 1.5, "cancelled", nil),
+			), nil
 		case "getNetworkReport":
 			return O("hours", 24.0, "generatedAt", float64(nowMs()), "operators", []any{
 				O("agencyId", "renfe_rodalies", "rankingMostDelayed", []any{O("lineCode", "R1", "avgDelay", 3.5)}),
@@ -1057,7 +1067,9 @@ func buildServeHTTPRouteContracts() []serveHTTPRouteContract {
 					t.Fatalf("GET /api/analytics/operators/history status = %d, want 200: %s", rec.Code, rec.Body.String())
 				}
 				o := decodeObj(t, rec.Body.Bytes())
-				if o.Get("success") != true || o.Str("name") == "" || o.Get("days") == nil {
+				daysVal, daysOK := o.Get("days").(float64)
+				_, dailyOK := o.Get("daily").([]any)
+				if o.Get("success") != true || o.Str("name") == "" || !daysOK || daysVal != 30.0 || !dailyOK {
 					t.Errorf("GET /api/analytics/operators/history schema mismatch: %s", rec.Body.String())
 				}
 
