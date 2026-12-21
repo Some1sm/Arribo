@@ -346,6 +346,17 @@ func (h *HistoryDB) getDelayIncidents(opts *Obj) *Obj {
 	return res
 }
 
+// filterEpisodesSince retains only phantom episodes overlapping [cutoff, now].
+func filterEpisodesSince(episodes []*Obj, toKey string, cutoff float64) []*Obj {
+	var out []*Obj
+	for _, ep := range episodes {
+		if ep.Num(toKey) >= cutoff {
+			out = append(out, ep)
+		}
+	}
+	return out
+}
+
 func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, error) {
 	hoursNum := math.Max(1, math.Min(720, orF(jsNumber(hours), 168)))
 	limitNum := math.Max(1, math.Min(100, orF(jsNumber(limit), 20)))
@@ -381,39 +392,28 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		cnt      float64
 	}
 	type hourVisitAgg struct {
-		hourOfDay string
-		visits    float64
-		cnt       float64
+		hourOfDay   string
+		visits, cnt float64
 	}
-
 	var (
-		relinks, deadheads, jumps, backs                        []*Obj
-		relinkIdx, deadheadIdx, jumpIdx, backIdx, allWindowsIdx *anomalyIndex
-		totalVisits                                             float64
-		visitStopCounts                                         = map[string]*stopCountAgg{}
-		visitHourCounts                                         = map[string]*hourVisitAgg{}
-		hasVisits                                               bool
-		worstStopRow, worstHourRow                              *Obj
-		worstBasis                                              = "samples"
-		regularHeap                                             = newIncidentTopKHeap(3000)
-		investigationHeap                                       = newIncidentTopKHeap(2000)
-		rawAnomalyHeap                                          = newIncidentTopKHeap(2000)
-		relinkHeap                                              = newIncidentTopKHeap(2000)
-		aggTotalCount                                           float64
-		aggMaxDelay                                             float64
-		aggHasMaxDelay                                          bool
-		aggMaxCommercialDelay                                   float64
-		aggHasMaxCommercialDelay                                bool
-		aggNonRealtimeCount                                     float64
-		fallbackStopCounts                                      map[string]*stopCountAgg
-		fallbackHourCounts                                      map[string]float64
-		scanSeq                                                 int
-		scanErr                                                 error
-		clusterRowsDesc                                         []*incRow
+		relinks, deadheads, jumps, backs                                                    []*Obj
+		relinkIdx, deadheadIdx, jumpIdx, backIdx, allWindowsIdx                             *anomalyIndex
+		totalVisits, aggTotalCount, aggMaxDelay, aggMaxCommercialDelay, aggNonRealtimeCount float64
+		visitStopCounts, fallbackStopCounts                                                 = map[string]*stopCountAgg{}, map[string]*stopCountAgg(nil)
+		visitHourCounts                                                                     = map[string]*hourVisitAgg{}
+		fallbackHourCounts                                                                  map[string]float64
+		hasVisits, aggHasMaxDelay, aggHasMaxCommercialDelay                                 bool
+		worstStopRow, worstHourRow                                                          *Obj
+		worstBasis                                                                          = "samples"
+		regularHeap                                                                         = newIncidentTopKHeap(3000)
+		investigationHeap, rawAnomalyHeap, relinkHeap                                       = newIncidentTopKHeap(2000), newIncidentTopKHeap(2000), newIncidentTopKHeap(2000)
+		scanSeq                                                                             int
+		scanErr                                                                             error
+		clusterRowsDesc                                                                     []*incRow
 	)
 
 	if err := rdr.withDeferredTx(func() error {
-		sc := lineScope{since: cutoff, until: now}
+		sc := lineScope{since: cutoff - phantomLookbackMs, until: now}
 		if isAll {
 			sc.lineWhereSQL = mataroScopeSQL
 		} else {
@@ -424,7 +424,10 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		if err != nil {
 			return err
 		}
-		relinks, deadheads, jumps, backs = ph.relinks, ph.deadheads, ph.jumps, ph.backs
+		relinks = filterEpisodesSince(ph.relinks, "staleToTs", cutoff)
+		deadheads = filterEpisodesSince(ph.deadheads, "phantomToTs", cutoff)
+		jumps = filterEpisodesSince(ph.jumps, "staleToTs", cutoff)
+		backs = filterEpisodesSince(ph.backs, "staleToTs", cutoff)
 		relinkIdx = newAnomalyIndex(relinks, "staleFromTs", "staleToTs")
 		deadheadIdx = newDeadheadIndex(deadheads)
 		jumpIdx = newAnomalyIndex(jumps, "staleFromTs", "staleToTs")
@@ -447,10 +450,7 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 			return err
 		}
 		visitServiceWhere := "last_ts >= ? AND last_ts <= ? AND " + validDelaySQL + visitLineWhere + vf.visits
-
-		visitArgs := make([]any, 0, 3+len(visitLineParams))
-		visitArgs = append(visitArgs, minDelayNum, cutoff, now)
-		visitArgs = append(visitArgs, visitLineParams...)
+		visitArgs := append([]any{minDelayNum, cutoff, now}, visitLineParams...)
 		err = rdr.each(`
           SELECT
             stop_name as stopName,

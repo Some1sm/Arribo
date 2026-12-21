@@ -2084,3 +2084,212 @@ func TestFetchFallbackRowsBatchCap10AndChunkNormalization(t *testing.T) {
 		}
 	}
 }
+
+func TestFilterEpisodesSince(t *testing.T) {
+	const cutoff = 10_000.0
+	episodes := []*Obj{
+		O("id", "before", "staleToTs", cutoff-1),
+		O("id", "exact", "staleToTs", cutoff),
+		O("id", "after", "staleToTs", cutoff+500),
+		O("id", "missing"),
+	}
+	got := filterEpisodesSince(episodes, "staleToTs", cutoff)
+	if len(got) != 2 {
+		t.Fatalf("filterEpisodesSince(staleToTs) len = %d, want 2", len(got))
+	}
+	if jsString(got[0].Get("id")) != "exact" || jsString(got[1].Get("id")) != "after" {
+		t.Fatalf("filterEpisodesSince(staleToTs) ids = [%s, %s], want [exact, after]",
+			jsString(got[0].Get("id")), jsString(got[1].Get("id")))
+	}
+
+	deadheads := []*Obj{
+		O("id", "dh_before", "phantomToTs", cutoff-10),
+		O("id", "dh_exact", "phantomToTs", cutoff),
+		O("id", "dh_after", "phantomToTs", cutoff+10),
+	}
+	gotDH := filterEpisodesSince(deadheads, "phantomToTs", cutoff)
+	if len(gotDH) != 2 || jsString(gotDH[0].Get("id")) != "dh_exact" || jsString(gotDH[1].Get("id")) != "dh_after" {
+		t.Fatalf("filterEpisodesSince(phantomToTs) unexpected result: %v", gotDH)
+	}
+}
+
+func TestDelayIncidentsPhantomLookbackAndCutoffFiltering(t *testing.T) {
+	ensureIncidentTestSchedules(t)
+	h := newTestHistoryDB(t)
+
+	// Pick yesterday 12:00 Europe/Madrid as cutoff (well inside L1 revenue service hours
+	// and safely past the first 30 minutes of service).
+	cutoff := testDayBaseMs(1, 12)
+	const min = 60 * 1000.0
+
+	insertLog := func(veh, stop string, delay float64, ts float64) error {
+		isDelayed := 0
+		if delay >= 3 {
+			isDelayed = 1
+		}
+		_, err := h.run(
+			`INSERT INTO delay_logs (timestamp, vehicle_id, line_id, line_code, direction, agency, agency_id, stop_name, delay_mins, is_realtime, is_delayed)
+			 VALUES (?, ?, '1', 'L1', '0', 'Mataró Bus', 'mataro', ?, ?, 1, ?)`,
+			ts, veh, stop, delay, isDelayed,
+		)
+		return err
+	}
+	insertVisit := func(veh, stop string, delay float64, ts float64) error {
+		_, err := h.run(
+			`INSERT INTO stop_visits (vehicle_id, line_code, direction, stop_name, first_ts, last_ts, delay_mins, sample_count, is_realtime, agency_id)
+			 VALUES (?, 'L1', '0', ?, ?, ?, ?, 1, 1, 'mataro')`,
+			veh, stop, ts, ts, delay,
+		)
+		return err
+	}
+
+	if err := h.withTx(func() error {
+		// 1) Boundary-straddling delay jump (bus 2675): rise happens BEFORE cutoff,
+		// stale +25 samples continue AFTER cutoff. Must be excluded from KPIs/rankings
+		// and counted once in summary.delayJumps & edgeCases.
+		for _, r := range []struct {
+			stop  string
+			delay float64
+			ts    float64
+			visit bool
+		}{
+			{"StopA", 1, cutoff - 5*min, false},
+			{"StopB", 25, cutoff - 3*min, false},
+			{"Hospital", 25, cutoff + 2*min, true},
+			{"Hospital", 25, cutoff + 6*min, true},
+		} {
+			if err := insertLog("2675", r.stop, r.delay, r.ts); err != nil {
+				return err
+			}
+			if r.visit {
+				if err := insertVisit("2675", r.stop, r.delay, r.ts); err != nil {
+					return err
+				}
+			}
+		}
+
+		// 2) Legitimate post-cutoff commercial delay (bus 2676): +6 min at Pl. Tereses.
+		if err := insertLog("2676", "Pl. Tereses", 6, cutoff+15*min); err != nil {
+			return err
+		}
+		if err := insertVisit("2676", "Pl. Tereses", 6, cutoff+15*min); err != nil {
+			return err
+		}
+
+		// 3) Pre-cutoff-only delay jump (bus 2677): ends strictly before cutoff.
+		// Must NOT increment summary.delayJumps or appear in edgeCases.
+		for _, r := range []struct {
+			stop  string
+			delay float64
+			ts    float64
+		}{
+			{"StopA", 1, cutoff - 90*min},
+			{"StopB", 22, cutoff - 88*min},
+			{"StopC", 22, cutoff - 85*min},
+			{"StopD", 1, cutoff - 80*min},
+		} {
+			if err := insertLog("2677", r.stop, r.delay, r.ts); err != nil {
+				return err
+			}
+		}
+
+		// 4) Pre-cutoff-only trip relink (bus 2678): staleToTs < cutoff, relinkTs >= cutoff.
+		// Has no stale samples in [cutoff, now], so must NOT inflate tripRelinkEpisodes or edgeCases.
+		for _, r := range []struct {
+			stop  string
+			delay float64
+			ts    float64
+		}{
+			{"StopA", 20, cutoff - 5*min},
+			{"StopB", 20, cutoff - 3*min},
+			{"StopC", 1, cutoff + 2*min},
+		} {
+			if err := insertLog("2678", r.stop, r.delay, r.ts); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed lookback fixture: %v", err)
+	}
+
+	hours := (float64(nowMs()) - cutoff) / (3600 * 1000)
+
+	inc, err := h.delayIncidents("L1", hours, 20.0, 5.0)
+	if err != nil {
+		t.Fatalf("delayIncidents: %v", err)
+	}
+	summary, _ := inc.Get("summary").(*Obj)
+	if summary == nil {
+		t.Fatalf("missing summary in delayIncidents result")
+	}
+	if got := summary.Num("totalRecordedIncidents"); got != 1 {
+		t.Errorf("delayIncidents totalRecordedIncidents = %v, want 1", got)
+	}
+	if got := summary.Num("maxDelayMins"); got != 6 {
+		t.Errorf("delayIncidents maxDelayMins = %v, want 6", got)
+	}
+	if got := jsString(summary.Get("worstStop")); got != "Pl. Tereses" {
+		t.Errorf("delayIncidents worstStop = %q, want %q", got, "Pl. Tereses")
+	}
+	if got := summary.Num("delayJumps"); got != 1 {
+		t.Errorf("delayIncidents summary.delayJumps = %v, want 1 (pre-cutoff-only jump must be excluded)", got)
+	}
+	if got := summary.Num("tripRelinkEpisodes"); got != 0 {
+		t.Errorf("delayIncidents summary.tripRelinkEpisodes = %v, want 0 (pre-cutoff-only relink must be excluded)", got)
+	}
+	if got := summary.Num("deadheadReturns"); got != 0 {
+		t.Errorf("delayIncidents summary.deadheadReturns = %v, want 0", got)
+	}
+	if got := summary.Num("backwardLegs"); got != 0 {
+		t.Errorf("delayIncidents summary.backwardLegs = %v, want 0", got)
+	}
+
+	edgeCases, _ := inc.Get("edgeCases").([]any)
+	if len(edgeCases) != 1 {
+		t.Fatalf("delayIncidents edgeCases len = %d, want 1: %v", len(edgeCases), edgeCases)
+	}
+	ec, _ := edgeCases[0].(*Obj)
+	if ec == nil || jsString(ec.Get("kind")) != "delay_jump" || jsString(ec.Get("vehicleId")) != "2675" {
+		t.Errorf("delayIncidents edgeCases[0] = %v, want delay_jump for vehicle 2675", ec)
+	}
+
+	anomalies, _ := inc.Get("telemetryAnomalies").([]any)
+	if len(anomalies) != 1 {
+		t.Fatalf("delayIncidents telemetryAnomalies len = %d, want 1", len(anomalies))
+	}
+	anom, _ := anomalies[0].(*Obj)
+	if anom == nil || jsString(anom.Get("anomalyType")) != "delay_jump" || jsString(anom.Get("vehicleId")) != "2675" {
+		t.Errorf("delayIncidents telemetryAnomalies[0] = %v, want delay_jump for vehicle 2675", anom)
+	}
+
+	// Parity with getLineDelayStats and journalismReport: both exclude bus 2675's
+	// boundary-straddling jump and report only bus 2676's single +6 min visit.
+	stats := h.getLineDelayStats("L1", hours, nil)
+	if stats == nil {
+		t.Fatalf("getLineDelayStats returned nil")
+	}
+	if got := stats.Num("totalVisits"); got != 1 {
+		t.Errorf("getLineDelayStats totalVisits = %v, want 1", got)
+	}
+	if got := stats.Num("maxDelayMins"); got != 6 {
+		t.Errorf("getLineDelayStats maxDelayMins = %v, want 6", got)
+	}
+
+	rep, err := h.journalismReport(hours, nil)
+	if err != nil {
+		t.Fatalf("journalismReport: %v", err)
+	}
+	term, _ := rep.Get("termometre").(*Obj)
+	if term == nil || term.Num("totalStopVisits") != 1 {
+		t.Errorf("journalismReport termometre.totalStopVisits = %v, want 1", term)
+	}
+	ranking, _ := rep.Get("rankingMostDelayed").([]any)
+	if len(ranking) != 1 {
+		t.Fatalf("journalismReport rankingMostDelayed len = %d, want 1", len(ranking))
+	}
+	lineRow, _ := ranking[0].(*Obj)
+	if lineRow == nil || lineRow.Num("maxDelay") != 6 {
+		t.Errorf("journalismReport L1 maxDelay = %v, want 6", lineRow)
+	}
+}

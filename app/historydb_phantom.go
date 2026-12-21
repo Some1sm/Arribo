@@ -20,8 +20,7 @@ type lineScope struct {
 }
 
 func (s lineScope) args(extra ...any) []any {
-	out := []any{s.since, s.until}
-	out = append(out, s.lineParams...)
+	out := append([]any{s.since, s.until}, s.lineParams...)
 	return append(out, extra...)
 }
 
@@ -35,6 +34,7 @@ func hhmm(v any) string {
 }
 
 const (
+	phantomLookbackMs     = 3 * 3600 * 1000
 	phantomSampleCap      = 3000
 	phantomBatchMaxRanges = 32
 	phantomBatchRangeCap  = 15000
@@ -1164,7 +1164,7 @@ func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 		o.tables = []string{"visits", "logs"}
 	}
 	if !o.windowsReady {
-		sc := lineScope{since: o.since - 3*3600*1000, until: o.until}
+		sc := lineScope{since: o.since - phantomLookbackMs, until: o.until}
 		sc.lineWhereSQL, sc.lineParams = buildDelayLogsScope()
 		p, err := r.findPhantomStretches(sc)
 		if err != nil {
@@ -1438,7 +1438,7 @@ func (h *HistoryDB) getOrComputeCsvPhantomSnapshot(hoursBack float64) (*csvPhant
 	}
 	now := float64(nowMs())
 	cutoff := now - hoursBack*3600*1000
-	sc := lineScope{since: cutoff - 3*3600*1000, until: now, lineWhereSQL: mataroScopeSQL}
+	sc := lineScope{since: cutoff - phantomLookbackMs, until: now, lineWhereSQL: mataroScopeSQL}
 	p, err := r.findPhantomStretches(sc)
 	if err != nil {
 		r.close()
