@@ -2,7 +2,6 @@
   "maxLines": 950,
   "ratchetMargin": 20,
   "goMaxLines": {
-    "app/agency.go": 1019,
     "app/ambvehicles.go": 2179,
     "app/anomalies.go": 1145,
     "app/express.go": 1242,
@@ -16,9 +15,7 @@
     "app/historydb_report.go": 1582,
     "app/httpguard.go": 1049,
     "app/ingestion.go": 1193,
-    "app/jsobj.go": 987,
     "app/lineschedule.go": 1567,
-    "app/livedelays.go": 1229,
     "app/lleida.go": 1131,
     "app/moventis.go": 1825,
     "app/moventisline.go": 1392,
@@ -34,7 +31,6 @@
     "app/tracker.go": 1389,
     "app/tracker_avisos.go": 1559,
     "app/tracker_line.go": 1582,
-    "app/tracker_stops.go": 1470,
-    "app/worker.go": 1037
+    "app/tracker_stops.go": 1470
   }
 }
