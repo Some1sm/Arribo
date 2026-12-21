@@ -629,44 +629,100 @@ func TestSharedAnalyticsCachesDoNotStoreErrorsOrFalsy(t *testing.T) {
 	t.Setenv("ARRIBO_MCP", "1")
 	t.Setenv("ARRIBO_MCP_TOKEN", "")
 
-	// 1. Go errors must not be cached.
+	assertFallbackShape := func(t *testing.T, name string, body *Obj) {
+		t.Helper()
+		switch name {
+		case "operators":
+			if _, ok := body.Get("operators").([]any); !ok {
+				t.Fatalf("%s: missing operators array fallback in %s", name, toJSON(body))
+			}
+		case "incidents":
+			if _, ok := body.Get("summary").(*Obj); !ok {
+				t.Fatalf("%s: missing summary object fallback in %s", name, toJSON(body))
+			}
+			if _, ok := body.Get("topIncidents").([]any); !ok {
+				t.Fatalf("%s: missing topIncidents array fallback in %s", name, toJSON(body))
+			}
+			if _, ok := body.Get("incidentTrips").([]any); !ok {
+				t.Fatalf("%s: missing incidentTrips array fallback in %s", name, toJSON(body))
+			}
+		case "gps-gaps":
+			if _, ok := body.Get("cells").([]any); !ok {
+				t.Fatalf("%s: missing cells array fallback in %s", name, toJSON(body))
+			}
+			if _, ok := body.Get("gaps").([]any); !ok {
+				t.Fatalf("%s: missing gaps array fallback in %s", name, toJSON(body))
+			}
+			if _, ok := body.Get("totals").(*Obj); !ok {
+				t.Fatalf("%s: missing totals object fallback in %s", name, toJSON(body))
+			}
+		}
+	}
+
+	assertAnalyticsErr := func(t *testing.T, phase, name string, res *xres, wantStatus int, wantErr string) {
+		t.Helper()
+		if res.status != wantStatus || res.h.Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s/%s: status=%d CC=%q, want %d and no-store (body=%s)",
+				phase, name, res.status, res.h.Get("Cache-Control"), wantStatus, string(res.body))
+		}
+		body := decodeObj(t, res.body)
+		if v, ok := body.Get("success").(bool); !ok || v {
+			t.Fatalf("%s/%s: expected success=false, got %s", phase, name, string(res.body))
+		}
+		if wantErr != "" {
+			if body.Str("error") != wantErr {
+				t.Fatalf("%s/%s: error=%q, want %q (body=%s)", phase, name, body.Str("error"), wantErr, string(res.body))
+			}
+		} else if !truthy(body.Get("error")) {
+			t.Fatalf("%s/%s: expected non-empty error field, got %s", phase, name, string(res.body))
+		}
+		assertFallbackShape(t, name, body)
+	}
+
+	// 1. Go errors must not be cached and must return 500 with Cache-Control: no-store.
 	errSrv := newTestMCPServer(t, func(op string, _ any, _ float64) (any, error) {
 		return nil, errors.New("worker timeout")
 	})
-	_ = runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/operators?hours=24", nil, errSrv.hOperators)
-	_ = runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/incidents?hours=24", nil, errSrv.hIncidents)
-	_ = runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/gps-gaps?days=7", nil, errSrv.hGpsGaps)
+	opErrRes := runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/operators?hours=24", nil, errSrv.hOperators)
+	incErrRes := runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/incidents?hours=24", nil, errSrv.hIncidents)
+	gapErrRes := runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/gps-gaps?days=7", nil, errSrv.hGpsGaps)
 	if errSrv.operatorCache.Len() != 0 || errSrv.incidentCache.Len() != 0 || errSrv.gpsGapCache.Len() != 0 {
 		t.Fatalf("errors should not be cached: op=%d inc=%d gap=%d",
 			errSrv.operatorCache.Len(), errSrv.incidentCache.Len(), errSrv.gpsGapCache.Len())
 	}
+	assertAnalyticsErr(t, "go-error", "operators", opErrRes, http.StatusInternalServerError, "Internal server error")
+	assertAnalyticsErr(t, "go-error", "incidents", incErrRes, http.StatusInternalServerError, "Internal server error")
+	assertAnalyticsErr(t, "go-error", "gps-gaps", gapErrRes, http.StatusInternalServerError, "Internal server error")
 
-	// 2. Payload-level error objects must not be cached.
+	// 2. Payload-level error objects must not be cached and must return 503 with Cache-Control: no-store.
 	payloadErrSrv := newTestMCPServer(t, func(op string, _ any, _ float64) (any, error) {
 		return O("error", "query failed"), nil
 	})
-	_ = runHandlerReq(t, payloadErrSrv, http.MethodGet, "/api/analytics/operators?hours=24", nil, payloadErrSrv.hOperators)
-	incRes := runHandlerReq(t, payloadErrSrv, http.MethodGet, "/api/analytics/incidents?hours=24", nil, payloadErrSrv.hIncidents)
-	_ = runHandlerReq(t, payloadErrSrv, http.MethodGet, "/api/analytics/gps-gaps?days=7", nil, payloadErrSrv.hGpsGaps)
+	opPayloadRes := runHandlerReq(t, payloadErrSrv, http.MethodGet, "/api/analytics/operators?hours=24", nil, payloadErrSrv.hOperators)
+	incPayloadRes := runHandlerReq(t, payloadErrSrv, http.MethodGet, "/api/analytics/incidents?hours=24", nil, payloadErrSrv.hIncidents)
+	gapPayloadRes := runHandlerReq(t, payloadErrSrv, http.MethodGet, "/api/analytics/gps-gaps?days=7", nil, payloadErrSrv.hGpsGaps)
 	if payloadErrSrv.operatorCache.Len() != 0 || payloadErrSrv.incidentCache.Len() != 0 || payloadErrSrv.gpsGapCache.Len() != 0 {
 		t.Fatalf("error payloads should not be cached: op=%d inc=%d gap=%d",
 			payloadErrSrv.operatorCache.Len(), payloadErrSrv.incidentCache.Len(), payloadErrSrv.gpsGapCache.Len())
 	}
-	if incRes.status != http.StatusServiceUnavailable || incRes.h.Get("Cache-Control") != "no-store" {
-		t.Fatalf("incidents error payload: status=%d CC=%q, want 503 and no-store", incRes.status, incRes.h.Get("Cache-Control"))
-	}
+	assertAnalyticsErr(t, "payload-error", "operators", opPayloadRes, http.StatusServiceUnavailable, "query failed")
+	assertAnalyticsErr(t, "payload-error", "incidents", incPayloadRes, http.StatusServiceUnavailable, "query failed")
+	assertAnalyticsErr(t, "payload-error", "gps-gaps", gapPayloadRes, http.StatusServiceUnavailable, "query failed")
 
-	// 3. Falsy/nil payloads must not be cached.
+	// 3. Falsy/nil payloads must not be cached and must return 503 with Cache-Control: no-store.
 	nilSrv := newTestMCPServer(t, func(op string, _ any, _ float64) (any, error) {
 		return nil, nil
 	})
-	_ = runHandlerReq(t, nilSrv, http.MethodGet, "/api/analytics/operators?hours=24", nil, nilSrv.hOperators)
-	_ = runHandlerReq(t, nilSrv, http.MethodGet, "/api/analytics/incidents?hours=24", nil, nilSrv.hIncidents)
-	_ = runHandlerReq(t, nilSrv, http.MethodGet, "/api/analytics/gps-gaps?days=7", nil, nilSrv.hGpsGaps)
+	opNilRes := runHandlerReq(t, nilSrv, http.MethodGet, "/api/analytics/operators?hours=24", nil, nilSrv.hOperators)
+	incNilRes := runHandlerReq(t, nilSrv, http.MethodGet, "/api/analytics/incidents?hours=24", nil, nilSrv.hIncidents)
+	gapNilRes := runHandlerReq(t, nilSrv, http.MethodGet, "/api/analytics/gps-gaps?days=7", nil, nilSrv.hGpsGaps)
 	if nilSrv.operatorCache.Len() != 0 || nilSrv.incidentCache.Len() != 0 || nilSrv.gpsGapCache.Len() != 0 {
 		t.Fatalf("nil payloads should not be cached: op=%d inc=%d gap=%d",
 			nilSrv.operatorCache.Len(), nilSrv.incidentCache.Len(), nilSrv.gpsGapCache.Len())
 	}
+	assertAnalyticsErr(t, "nil-payload", "operators", opNilRes, http.StatusServiceUnavailable, "")
+	assertAnalyticsErr(t, "nil-payload", "incidents", incNilRes, http.StatusServiceUnavailable, "")
+	assertAnalyticsErr(t, "nil-payload", "gps-gaps", gapNilRes, http.StatusServiceUnavailable, "")
 }
 
 func assertMCPError(t *testing.T, rec *httptest.ResponseRecorder, wantHTTP, wantCode int, wantID any) {

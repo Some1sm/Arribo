@@ -431,7 +431,29 @@ func (s *Server) sendInternalError(q *xreq, res *xres, err error, extra *Obj) {
 	}
 	consoleError(toJSON(O("event", "http_error", "requestId", rid, "route", route, "errorType", errName(err))))
 	res.status = 500
+	if !strings.Contains(strings.ToLower(res.h.Get("Cache-Control")), "no-store") {
+		res.h.Set("Cache-Control", "no-store")
+	}
 	res.json(O("success", false, "error", "Internal server error").Spread(extra))
+}
+
+func (s *Server) guardAnalyticsResponse(q *xreq, res *xres, data any, status cacheStatus, err error, fallback *Obj) bool {
+	if err != nil {
+		s.sendInternalError(q, res, err, fallback)
+		return false
+	}
+	res.h.Set("X-Cache", string(status))
+	if !truthy(data) || truthy(field(data, "error")) {
+		res.status = 503
+		res.h.Set("Cache-Control", "no-store")
+		body := spreadAny(fallback, data).Set("success", false)
+		if !truthy(body.Get("error")) {
+			body.Set("error", "Service unavailable")
+		}
+		res.json(body)
+		return false
+	}
+	return true
 }
 
 var reNotFound = regexp.MustCompile(`(?i)not found`)
@@ -3255,19 +3277,7 @@ func (s *Server) hIncidents(q *xreq, res *xres) error {
 		return nil
 	}
 	data, status, err := s.cachedDelayIncidents(reqContext(q), upper, hours, limit, minDelay)
-	if err != nil {
-		s.sendInternalError(q, res, err, O("success", false, "lineCode", upper, "hoursAnalyzed", hours,
-			"summary", O(), "topIncidents", []any{}, "incidentTrips", []any{}))
-		return nil
-	}
-	res.h.Set("X-Cache", string(status))
-	if status == cacheMiss && truthy(field(data, "error")) {
-		res.status = 503
-		res.h.Set("Cache-Control", "no-store")
-		body := spreadAny(O("success", false, "lineCode", upper, "hoursAnalyzed", hours,
-			"summary", O(), "topIncidents", []any{}, "incidentTrips", []any{}), data)
-		body.Set("success", false)
-		res.json(body)
+	if !s.guardAnalyticsResponse(q, res, data, status, err, O("success", false, "lineCode", upper, "hoursAnalyzed", hours, "summary", O(), "topIncidents", []any{}, "incidentTrips", []any{})) {
 		return nil
 	}
 	res.h.Set("Cache-Control", "public, max-age=30")
@@ -3424,17 +3434,11 @@ func (s *Server) hGpsGaps(q *xreq, res *xres) error {
 		return nil
 	}
 	data, status, err := s.cachedGpsGapHotspots(reqContext(q), agency, days, lineCode, vehicleID, hide)
-	if err != nil {
-		s.sendInternalError(q, res, err, O("success", false, "cells", []any{}, "gaps", []any{}, "totals", O()))
+	if !s.guardAnalyticsResponse(q, res, data, status, err, O("success", false, "cells", []any{}, "gaps", []any{}, "totals", O())) {
 		return nil
 	}
-	body := spreadAny(O("success", true), data)
-	body.Set("agency", or(strOrNil(agency), mataroAgency.ID))
-	body.Set("signalMode", "gps")
-	body.Set("lines", gapLinesForAgency(agency))
-	body.Set("availableAgencies", gapAgenciesMeta())
-	res.h.Set("X-Cache", string(status))
-	res.json(body)
+	res.json(spreadAny(O("success", true), data).Set("agency", or(strOrNil(agency), mataroAgency.ID)).
+		Set("signalMode", "gps").Set("lines", gapLinesForAgency(agency)).Set("availableAgencies", gapAgenciesMeta()))
 	return nil
 }
 
@@ -3728,19 +3732,15 @@ func (s *Server) cachedOperatorReport(ctx context.Context, hours, trendDays floa
 func (s *Server) hOperators(q *xreq, res *xres) error {
 	hours := clampHours(qv(q, "hours"), 24, 168)
 	trendDays := 0.0
-	if rawTD := qv(q, "trendDays"); !isUndef(rawTD) {
-		switch v := parseIntOr(rawTD, 0); v {
-		case 7, 30, 90, 365:
-			trendDays = v
-		}
+	switch v := parseIntOr(qv(q, "trendDays"), 0); v {
+	case 7, 30, 90, 365:
+		trendDays = v
 	}
-	res.h.Set("Cache-Control", "public, max-age=15")
 	data, status, err := s.cachedOperatorReport(reqContext(q), hours, trendDays)
-	if err != nil {
-		s.sendInternalError(q, res, err, O("success", false, "operators", []any{}))
+	if !s.guardAnalyticsResponse(q, res, data, status, err, O("success", false, "operators", []any{})) {
 		return nil
 	}
-	res.h.Set("X-Cache", string(status))
+	res.h.Set("Cache-Control", "public, max-age=15")
 	res.json(spreadAny(O("success", true), data))
 	return nil
 }

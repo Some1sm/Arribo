@@ -297,11 +297,57 @@ func TestGetGpsGapHotspotsClusteringFilteringHidingAndSorting(t *testing.T) {
 			ambInvalid.Str("vehicleId"), toJSON(ambInvalid.Get("totals")))
 	}
 
-	// Closed DB returns empty payload.
+	// Closed DB returns empty payload with error field set.
 	h.close()
 	closed := h.getGpsGapHotspots(gapOpts{days: 7.0, lineCode: "L1", vehicleID: "", hide: "", now: now})
 	if asObj(closed.Get("totals")).Num("gaps") != 0 || len(listOf(closed.Get("cells"))) != 0 {
 		t.Fatalf("expected empty hotspots on closed DB, got %s", toJSON(closed))
+	}
+	if closed.Str("error") != "History database unavailable" {
+		t.Fatalf("expected unavailable error on closed DB, got %s", toJSON(closed))
+	}
+}
+
+func TestGetGpsGapHotspotsErrorsNotCached(t *testing.T) {
+	now := float64(time.Date(2026, 11, 10, 14, 0, 0, 0, madrid).UnixMilli())
+
+	// 1. SQL query error (missing gps_gaps table) returns empty shape with error field.
+	h := openGapsTestDB(t)
+	h.writeMu.Lock()
+	_, err := h.run("DROP TABLE gps_gaps")
+	h.writeMu.Unlock()
+	if err != nil {
+		t.Fatalf("drop gps_gaps: %v", err)
+	}
+	sqlErrRes := h.getGpsGapHotspots(gapOpts{days: 7.0, lineCode: "L1", vehicleID: "", hide: "", now: now})
+	if sqlErrRes.Str("error") != "GPS gap hotspots query failed" {
+		t.Fatalf("expected query failed error, got %s", toJSON(sqlErrRes))
+	}
+	if asObj(sqlErrRes.Get("totals")).Num("gaps") != 0 || len(listOf(sqlErrRes.Get("cells"))) != 0 || len(listOf(sqlErrRes.Get("gaps"))) != 0 {
+		t.Fatalf("expected empty fallback shape on SQL error, got %s", toJSON(sqlErrRes))
+	}
+
+	// 2. cachedGpsGapHotspots skips caching error payloads from getGpsGapHotspots (both SQL error and closed DB).
+	calls := 0
+	s := newTestServer(t, func(op string, _ any, _ float64) (any, error) {
+		calls++
+		if calls == 1 {
+			return sqlErrRes, nil
+		}
+		h.close()
+		return h.getGpsGapHotspots(gapOpts{days: 7.0, lineCode: "L1", vehicleID: "", hide: "", now: now}), nil
+	})
+	for i := 1; i <= 2; i++ {
+		res := runHandlerReq(t, s, "GET", "/api/analytics/gps-gaps?days=7&line=L1", nil, s.hGpsGaps)
+		if res.status != 503 || res.h.Get("Cache-Control") != "no-store" {
+			t.Fatalf("call %d: status=%d CC=%q, want 503 and no-store (body=%s)", i, res.status, res.h.Get("Cache-Control"), string(res.body))
+		}
+		if s.gpsGapCache.Len() != 0 {
+			t.Fatalf("call %d: expected gpsGapCache to remain empty, got %d", i, s.gpsGapCache.Len())
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("expected 2 uncached worker calls, got %d", calls)
 	}
 }
 

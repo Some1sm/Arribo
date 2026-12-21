@@ -317,12 +317,12 @@ func TestHGpsGapPathsAndPassesCachingAndCap(t *testing.T) {
 		t.Fatalf("gpsGapCache.Len()=%d, want %d", s.gpsGapCache.Len(), gpsGapCacheMaxEntries)
 	}
 
-	// Error payload in hGpsGapPasses returns 500 without Cache-Control and is not cached
+	// Error payload in hGpsGapPasses returns 500 with Cache-Control: no-store and is not cached
 	errSrv := newTestServer(t, func(op string, args any, _ float64) (any, error) {
 		return O("stops", []any{}, "buses", []any{}, "error", "GPS gap passes query failed"), nil
 	})
 	er := runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/gps-gaps/passes?ids=9&days=7", nil, errSrv.hGpsGapPasses)
-	if er.status != 500 || er.h.Get("Cache-Control") != "" || errSrv.gpsGapCache.Len() != 0 {
+	if er.status != 500 || er.h.Get("Cache-Control") != "no-store" || errSrv.gpsGapCache.Len() != 0 {
 		t.Fatalf("passes error: status=%d CC=%q cacheLen=%d", er.status, er.h.Get("Cache-Control"), errSrv.gpsGapCache.Len())
 	}
 }
@@ -387,8 +387,8 @@ func TestReportEndpointsCacheControlAndETag304(t *testing.T) {
 		return nil, nil
 	})
 	ej := runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/journalism?hours=24", nil, errSrv.hJournalism)
-	if ej.status != 500 || ej.h.Get("Cache-Control") != "" {
-		t.Fatalf("journalism error: status=%d CC=%q, want 500 and empty CC", ej.status, ej.h.Get("Cache-Control"))
+	if ej.status != 500 || ej.h.Get("Cache-Control") != "no-store" {
+		t.Fatalf("journalism error: status=%d CC=%q, want 500 and no-store", ej.status, ej.h.Get("Cache-Control"))
 	}
 	em := runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/report/monthly?month=2026-11", nil, errSrv.hMonthly)
 	if em.status != http.StatusServiceUnavailable || em.h.Get("Cache-Control") != "no-store" {
@@ -664,13 +664,13 @@ func TestHMonthlyStaleRefreshErrorsAndEviction(t *testing.T) {
 		t.Fatalf("total refresh calls = %d, want 1", got)
 	}
 
-	// 2. historyQuery error -> 500 via sendInternalError, no Cache-Control.
+	// 2. historyQuery error -> 500 via sendInternalError, Cache-Control: no-store.
 	errSrv := newTestServer(t, func(op string, args any, _ float64) (any, error) {
 		return nil, errors.New("sqlite unavailable")
 	})
 	rErr := runHandlerReq(t, errSrv, http.MethodGet, "/api/analytics/report/monthly?month=2026-09", nil, errSrv.hMonthly)
-	if rErr.status != http.StatusInternalServerError || rErr.h.Get("Cache-Control") != "" {
-		t.Fatalf("query error: status=%d CC=%q, want 500 and empty CC", rErr.status, rErr.h.Get("Cache-Control"))
+	if rErr.status != http.StatusInternalServerError || rErr.h.Get("Cache-Control") != "no-store" {
+		t.Fatalf("query error: status=%d CC=%q, want 500 and no-store", rErr.status, rErr.h.Get("Cache-Control"))
 	}
 
 	// 3. Empty/falsy report -> 503 service unavailable.
@@ -865,13 +865,13 @@ func TestJournalismPrecompressedSingleCopyAndEdgeCases(t *testing.T) {
 	}
 	assertSingleCopyReport(t, gunzipBytes(rRegen.body), 123.0)
 
-	// 6. *reportEntry with error field returns 500 without Cache-Control.
+	// 6. *reportEntry with error field returns 500 with Cache-Control: no-store.
 	errEntrySrv := newTestServer(t, func(op string, args any, _ float64) (any, error) {
 		return newReportEntry(O("summary", O("totalRecordedArrivals", 1.0), "error", "Report generation failed")), nil
 	})
 	rErr := runHandlerReq(t, errEntrySrv, http.MethodGet, "/api/analytics/journalism?hours=24", nil, errEntrySrv.hJournalism)
-	if rErr.status != http.StatusInternalServerError || rErr.h.Get("Cache-Control") != "" {
-		t.Fatalf("error reportEntry: status=%d CC=%q, want 500 and empty CC", rErr.status, rErr.h.Get("Cache-Control"))
+	if rErr.status != http.StatusInternalServerError || rErr.h.Get("Cache-Control") != "no-store" {
+		t.Fatalf("error reportEntry: status=%d CC=%q, want 500 and no-store", rErr.status, rErr.h.Get("Cache-Control"))
 	}
 
 	// 7. Missing report (failed singleflight) returns 503 without Cache-Control.

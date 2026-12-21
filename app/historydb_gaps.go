@@ -100,7 +100,7 @@ func (h *HistoryDB) getGpsGapHotspots(o gapOpts) *Obj {
 	now := o.now
 	empty := h.emptyGapHotspots(o.days, now)
 	if !h.ensureOpen() {
-		return empty
+		return empty.Set("error", "History database unavailable")
 	}
 	res, err := func() (*Obj, error) {
 		d := math.Min(30, math.Max(1, jsRound(jsNumber(or(o.days, 0.0)))))
@@ -404,7 +404,7 @@ func (h *HistoryDB) getGpsGapHotspots(o gapOpts) *Obj {
 	}()
 	if err != nil {
 		log.Printf("[HistoryDB] getGpsGapHotspots error: %s", err.Error())
-		return empty
+		return empty.Set("error", "GPS gap hotspots query failed")
 	}
 	return res
 }
