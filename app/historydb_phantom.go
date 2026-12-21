@@ -5,6 +5,8 @@ package main
 // _serviceFilter / _setRelinkWindows.
 
 import (
+	"database/sql"
+	"errors"
 	"log"
 	"math"
 	"sort"
@@ -1053,29 +1055,37 @@ func (r *dbReader) relinkIndex() (*anomalyIndex, error) {
 	if r.relinkIdxValid {
 		return r.relinkIdx, nil
 	}
-	var wins []relinkWindow
-	err := r.each("SELECT vehicle_id, line_code, from_ts, to_ts FROM temp.relink_windows", nil, func(_ []string, vals []any) bool {
-		if vals[0] == nil || vals[1] == nil || vals[2] == nil || vals[3] == nil {
+	return nil, errors.New("relink index not initialized")
+}
+
+// isVisitRowExcluded mirrors populateExcludedTable for a single stop_visits row
+// scanned into sql.NullString/numScan values.
+func isVisitRowExcluded(idx *anomalyIndex, vehicleID, lineCode, stopName sql.NullString, firstTs, lastTs, delay numScan) bool {
+	if vehicleID.Valid && lineCode.Valid && firstTs.valid {
+		if idx.hasOverlapping(vehicleID.String, lineCode.String, firstTs.f, lastTs.f) {
 			return true
 		}
-		wins = append(wins, relinkWindow{
-			vehicleID:   sqlStr(vals[0]),
-			lineCode:    sqlStr(vals[1]),
-			staleFromTs: jsNumber(vals[2]),
-			staleToTs:   jsNumber(vals[3]),
-		})
-		return true
-	})
-	if err != nil {
-		return nil, err
 	}
-	idx := newRelinkWindowIndex(len(wins), func(i int) (string, string, float64, float64) {
-		w := wins[i]
-		return w.vehicleID, w.lineCode, w.staleFromTs, w.staleToTs
-	})
-	r.relinkIdx = idx
-	r.relinkIdxValid = true
-	return idx, nil
+	var lineCodeAny any
+	if lineCode.Valid {
+		lineCodeAny = lineCode.String
+	}
+	return isTelemetryAnomalyValues(lastTs.valid && truthyNum(lastTs.f), lastTs.f, delay.f, stopName.String, lineCodeAny)
+}
+
+// isLogRowExcluded mirrors populateExcludedTable for a single delay_logs row
+// scanned into sql.NullString/numScan values.
+func isLogRowExcluded(idx *anomalyIndex, vehicleID, lineCode, stopName sql.NullString, ts, delay numScan) bool {
+	if vehicleID.Valid && lineCode.Valid {
+		if idx.hasCovering(vehicleID.String, lineCode.String, ts.f) {
+			return true
+		}
+	}
+	var lineCodeAny any
+	if lineCode.Valid {
+		lineCodeAny = lineCode.String
+	}
+	return isTelemetryAnomalyValues(ts.valid && truthyNum(ts.f), ts.f, delay.f, stopName.String, lineCodeAny)
 }
 
 func (r *dbReader) populateExcludedTable(tempName, table, tsCol, filterSQL string, args []any, isVisits bool, idx *anomalyIndex) ([]int64, error) {
@@ -1127,8 +1137,7 @@ func (r *dbReader) populateExcludedTable(tempName, table, tsCol, filterSQL strin
 	return excludedIDs, nil
 }
 
-func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
-	var lineCodes []string
+func resolveServiceFilterScope(o serviceFilterOpts) (lineCodes, lineIDs []string, buildDelayLogsScope func() (string, []any)) {
 	if len(o.lineCodes) > 0 {
 		lineCodes = uniqueNonEmptyStrings(o.lineCodes...)
 	} else if truthy(o.lineCode) {
@@ -1142,9 +1151,9 @@ func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 			lineCodes = uniqueNonEmptyStrings(codeWithL, codeWithoutL)
 		}
 	}
-	lineIDs := uniqueNonEmptyStrings(o.lineIDs...)
+	lineIDs = uniqueNonEmptyStrings(o.lineIDs...)
 
-	buildDelayLogsScope := func() (string, []any) {
+	buildDelayLogsScope = func() (string, []any) {
 		switch {
 		case len(lineCodes) > 0 && len(lineIDs) > 0:
 			params := make([]any, 0, len(lineCodes)+len(lineIDs))
@@ -1159,22 +1168,32 @@ func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 			return mataroScopeSQL, nil
 		}
 	}
+	return lineCodes, lineIDs, buildDelayLogsScope
+}
 
-	if o.tables == nil {
-		o.tables = []string{"visits", "logs"}
-	}
+func (r *dbReader) prepareRelinkIndex(o serviceFilterOpts) (*anomalyIndex, error) {
 	if !o.windowsReady {
+		_, _, buildDelayLogsScope := resolveServiceFilterScope(o)
 		sc := lineScope{since: o.since - 3*3600*1000, until: o.until}
 		sc.lineWhereSQL, sc.lineParams = buildDelayLogsScope()
 		p, err := r.findPhantomStretches(sc)
 		if err != nil {
-			return serviceSQL{}, err
+			return nil, err
 		}
 		if err := r.setRelinkWindows(p.windows); err != nil {
-			return serviceSQL{}, err
+			return nil, err
 		}
 	}
-	idx, err := r.relinkIndex()
+	return r.relinkIndex()
+}
+
+func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
+	lineCodes, lineIDs, buildDelayLogsScope := resolveServiceFilterScope(o)
+
+	if o.tables == nil {
+		o.tables = []string{"visits", "logs"}
+	}
+	idx, err := r.prepareRelinkIndex(o)
 	if err != nil {
 		return serviceSQL{}, err
 	}
@@ -1215,43 +1234,24 @@ func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 }
 
 func (r *dbReader) writeRelinkWindows(n int, rowArgs func(i int) (vehicleID, lineCode, fromTs, toTs any)) error {
-	r.usedTemp = true
 	r.relinkIdx = nil
 	r.relinkIdxValid = false
-	if err := r.exec("CREATE TEMP TABLE IF NOT EXISTS relink_windows (vehicle_id TEXT, line_code TEXT, from_ts INTEGER, to_ts INTEGER)"); err != nil {
-		return err
-	}
-	if err := r.exec("CREATE INDEX IF NOT EXISTS temp.idx_relink_windows_vehicle ON relink_windows (vehicle_id, line_code)"); err != nil {
-		return err
-	}
-	if err := r.exec("DELETE FROM temp.relink_windows"); err != nil {
-		return err
-	}
 	if n == 0 {
 		r.relinkIdx = &anomalyIndex{}
 		r.relinkIdxValid = true
 		return nil
 	}
 	wins := make([]relinkWindow, 0, n)
-	if err := r.withDeferredTx(func() error {
-		for i := range n {
-			vehicleID, lineCode, fromTs, toTs := rowArgs(i)
-			if _, err := r.run("INSERT INTO temp.relink_windows (vehicle_id, line_code, from_ts, to_ts) VALUES (?, ?, ?, ?)",
-				vehicleID, lineCode, fromTs, toTs); err != nil {
-				return err
-			}
-			if vehicleID != nil && lineCode != nil && fromTs != nil && toTs != nil {
-				wins = append(wins, relinkWindow{
-					vehicleID:   sqlStr(vehicleID),
-					lineCode:    sqlStr(lineCode),
-					staleFromTs: jsNumber(fromTs),
-					staleToTs:   jsNumber(toTs),
-				})
-			}
+	for i := range n {
+		vehicleID, lineCode, fromTs, toTs := rowArgs(i)
+		if vehicleID != nil && lineCode != nil && fromTs != nil && toTs != nil {
+			wins = append(wins, relinkWindow{
+				vehicleID:   sqlStr(vehicleID),
+				lineCode:    sqlStr(lineCode),
+				staleFromTs: jsNumber(fromTs),
+				staleToTs:   jsNumber(toTs),
+			})
 		}
-		return nil
-	}); err != nil {
-		return err
 	}
 	r.relinkIdx = newRelinkWindowIndex(len(wins), func(i int) (string, string, float64, float64) {
 		w := wins[i]

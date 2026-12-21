@@ -4,6 +4,7 @@ package main
 // getLineDelayStats.
 
 import (
+	"database/sql"
 	"errors"
 	"log"
 	"math"
@@ -772,6 +773,173 @@ func lineDelayStatsHourlyLogsQuery(codes []string, cutoff float64) (string, []an
 	return sql, args
 }
 
+func lineDelayStatsStopVisitsScanQuery(codes []string, cutoff, until float64) (string, []any) {
+	q := `
+        SELECT
+          vehicle_id,
+          line_code,
+          stop_name,
+          first_ts,
+          last_ts,
+          delay_mins,
+          sample_count
+        FROM stop_visits
+        WHERE line_code IN (` + sqlPlaceholders(len(codes)) + `) AND last_ts >= ? AND last_ts <= ? AND ` + validDelaySQL + mataroAgencySQL
+	args := append(stringsToAny(codes), cutoff, until)
+	return q, args
+}
+
+func lineDelayStatsDelayLogsScanQuery(filterCol string, values []string, cutoff, until float64) (string, []any) {
+	q := `
+        SELECT
+          vehicle_id,
+          line_code,
+          stop_name,
+          timestamp,
+          delay_mins
+        FROM delay_logs
+        WHERE ` + filterCol + ` IN (` + sqlPlaceholders(len(values)) + `) AND timestamp >= ? AND timestamp <= ? AND ` + validDelaySQL + mataroAgencySQL
+	args := append(stringsToAny(values), cutoff, until)
+	return q, args
+}
+
+func (r *dbReader) scanLineDelayStatsVisits(codes []string, cutoff, until float64, idx *anomalyIndex) (*Obj, error) {
+	q, args := lineDelayStatsStopVisitsScanQuery(codes, cutoff, until)
+	rows, cancel, err := r.queryRows(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	defer rows.Close()
+
+	var (
+		vehicleID, lineCode, stopName             sql.NullString
+		firstTs, lastTs, delayVal, sampleCountVal numScan
+		cnt, delaySum, maxDelay                   float64
+		sampleSum                                 float64
+		hasMax, hasSampleSum                      bool
+		onTime, early, late, moderateLate, severe float64
+	)
+	for rows.Next() {
+		if err := rows.Scan(&vehicleID, &lineCode, &stopName, &firstTs, &lastTs, &delayVal, &sampleCountVal); err != nil {
+			return nil, err
+		}
+		if isVisitRowExcluded(idx, vehicleID, lineCode, stopName, firstTs, lastTs, delayVal) {
+			continue
+		}
+		cnt++
+		if sampleCountVal.valid {
+			sampleSum += sampleCountVal.f
+			hasSampleSum = true
+		}
+		d := delayVal.f
+		delaySum += d
+		if delayVal.valid && (!hasMax || d > maxDelay) {
+			maxDelay = d
+			hasMax = true
+		}
+		ot, ea, la, sv := classifyPunctuality(d)
+		onTime += ot
+		early += ea
+		late += la
+		severe += sv
+		if la > 0 && sv == 0 {
+			moderateLate++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if cnt == 0 {
+		return nil, nil
+	}
+	var totalSamples any
+	if hasSampleSum {
+		totalSamples = sampleSum
+	}
+	var maxDelayAny any
+	if hasMax {
+		maxDelayAny = maxDelay
+	}
+	return O(
+		"src", "stop_visits",
+		"totalVisits", cnt,
+		"totalSamples", totalSamples,
+		"avgDelayMins", delaySum/cnt,
+		"maxDelayMins", maxDelayAny,
+		"onTimeCount", onTime,
+		"earlyCount", early,
+		"lateCount", late,
+		"moderateLateCount", moderateLate,
+		"severeLateCount", severe,
+		"legacyHours", 0.0,
+	), nil
+}
+
+func (r *dbReader) scanLineDelayStatsLogs(filterCol string, values []string, cutoff, until float64, idx *anomalyIndex) (*Obj, error) {
+	q, args := lineDelayStatsDelayLogsScanQuery(filterCol, values, cutoff, until)
+	rows, cancel, err := r.queryRows(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	defer rows.Close()
+
+	var (
+		vehicleID, lineCode, stopName             sql.NullString
+		tsVal, delayVal                           numScan
+		cnt, delaySum, maxDelay                   float64
+		hasMax                                    bool
+		onTime, early, late, moderateLate, severe float64
+	)
+	for rows.Next() {
+		if err := rows.Scan(&vehicleID, &lineCode, &stopName, &tsVal, &delayVal); err != nil {
+			return nil, err
+		}
+		if isLogRowExcluded(idx, vehicleID, lineCode, stopName, tsVal, delayVal) {
+			continue
+		}
+		cnt++
+		d := delayVal.f
+		delaySum += d
+		if delayVal.valid && (!hasMax || d > maxDelay) {
+			maxDelay = d
+			hasMax = true
+		}
+		ot, ea, la, sv := classifyPunctuality(d)
+		onTime += ot
+		early += ea
+		late += la
+		severe += sv
+		if la > 0 && sv == 0 {
+			moderateLate++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if cnt == 0 {
+		return nil, nil
+	}
+	var maxDelayAny any
+	if hasMax {
+		maxDelayAny = maxDelay
+	}
+	return O(
+		"src", "delay_logs",
+		"totalVisits", cnt,
+		"totalSamples", cnt,
+		"avgDelayMins", delaySum/cnt,
+		"maxDelayMins", maxDelayAny,
+		"onTimeCount", onTime,
+		"earlyCount", early,
+		"lateCount", late,
+		"moderateLateCount", moderateLate,
+		"severeLateCount", severe,
+		"legacyHours", 0.0,
+	), nil
+}
+
 func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
 	if isUndef(hoursBack) {
 		hoursBack = 24.0
@@ -794,50 +962,38 @@ func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
 		defer r.close()
 		var row *Obj
 		if err := r.withDeferredTx(func() error {
-			visitsFiltered := false
-			if len(cand.visitLineCodes) > 0 {
-				service, err := r.serviceFilter(serviceFilterOpts{
+			var idx *anomalyIndex
+			if len(cand.visitLineCodes) > 0 || len(cand.logLineCodes) > 0 || len(cand.logLineIDs) > 0 {
+				var err error
+				idx, err = r.prepareRelinkIndex(serviceFilterOpts{
 					since:     cutoff,
 					until:     until,
-					lineCodes: cand.visitLineCodes,
+					lineCodes: cand.logLineCodes,
 					lineIDs:   cand.logLineIDs,
-					tables:    []string{"visits"},
 				})
-				if err != nil {
-					return err
-				}
-				visitsFiltered = true
-				q, args := lineDelayStatsStopVisitsQuery(cand.visitLineCodes, cutoff, until, service.visits)
-				row, err = r.get(q, args...)
 				if err != nil {
 					return err
 				}
 			}
-			if row == nil && (len(cand.logLineCodes) > 0 || len(cand.logLineIDs) > 0) {
-				serviceLogs, err := r.serviceFilter(serviceFilterOpts{
-					since:        cutoff,
-					until:        until,
-					lineCodes:    cand.logLineCodes,
-					lineIDs:      cand.logLineIDs,
-					tables:       []string{"logs"},
-					windowsReady: visitsFiltered && len(cand.logLineCodes) == len(cand.visitLineCodes),
-				})
+			if len(cand.visitLineCodes) > 0 {
+				var err error
+				row, err = r.scanLineDelayStatsVisits(cand.visitLineCodes, cutoff, until, idx)
 				if err != nil {
 					return err
 				}
-				if len(cand.logLineCodes) > 0 {
-					q, args := lineDelayStatsDelayLogsByCodeQuery(cand.logLineCodes, cutoff, until, serviceLogs.logs)
-					row, err = r.get(q, args...)
-					if err != nil {
-						return err
-					}
+			}
+			if row == nil && len(cand.logLineCodes) > 0 {
+				var err error
+				row, err = r.scanLineDelayStatsLogs("line_code", cand.logLineCodes, cutoff, until, idx)
+				if err != nil {
+					return err
 				}
-				if row == nil && len(cand.logLineIDs) > 0 {
-					q, args := lineDelayStatsDelayLogsByIDQuery(cand.logLineIDs, cutoff, until, serviceLogs.logs)
-					row, err = r.get(q, args...)
-					if err != nil {
-						return err
-					}
+			}
+			if row == nil && len(cand.logLineIDs) > 0 {
+				var err error
+				row, err = r.scanLineDelayStatsLogs("line_id", cand.logLineIDs, cutoff, until, idx)
+				if err != nil {
+					return err
 				}
 			}
 			if row == nil && len(cand.hourlyLineCodes) > 0 {

@@ -110,7 +110,7 @@ type monthlyScan struct {
 	activeFeedHourKeys map[string]struct{}
 }
 
-func (r *dbReader) scanMonthlyReport(tbl, tsCol, where string, startTs, endTs, effectiveEndTs float64) (*monthlyScan, error) {
+func (r *dbReader) scanMonthlyReport(tbl, tsCol, where string, startTs, endTs, effectiveEndTs float64, useVisits bool, idx *anomalyIndex) (*monthlyScan, error) {
 	sc := &monthlyScan{
 		monitoredLines:     map[string]struct{}{},
 		lineAggs:           map[sql.NullString]*monthlyLineAgg{},
@@ -118,12 +118,25 @@ func (r *dbReader) scanMonthlyReport(tbl, tsCol, where string, startTs, endTs, e
 		activeFeedHourKeys: map[string]struct{}{},
 	}
 
-	rows, cancel, err := r.queryRows(`
-        SELECT
+	var selectCols string
+	if useVisits {
+		selectCols = `
+          vehicle_id,
           line_code,
           stop_name,
-          `+tsCol+`,
-          delay_mins
+          first_ts,
+          last_ts,
+          delay_mins`
+	} else {
+		selectCols = `
+          vehicle_id,
+          line_code,
+          stop_name,
+          ` + tsCol + `,
+          delay_mins`
+	}
+	rows, cancel, err := r.queryRows(`
+        SELECT`+selectCols+`
         FROM `+tbl+`
         `+where+`
       `, startTs, endTs)
@@ -135,8 +148,10 @@ func (r *dbReader) scanMonthlyReport(tbl, tsCol, where string, startTs, endTs, e
 
 	var (
 		hourCache         madridHourCache
+		vehicleID         sql.NullString
 		lineCode          sql.NullString
 		stopName          sql.NullString
+		firstTsVal        numScan
 		tsVal             numScan
 		delayVal          numScan
 		lastLineKey       sql.NullString
@@ -145,8 +160,20 @@ func (r *dbReader) scanMonthlyReport(tbl, tsCol, where string, startTs, endTs, e
 	)
 
 	for rows.Next() {
-		if err := rows.Scan(&lineCode, &stopName, &tsVal, &delayVal); err != nil {
-			return nil, err
+		if useVisits {
+			if err := rows.Scan(&vehicleID, &lineCode, &stopName, &firstTsVal, &tsVal, &delayVal); err != nil {
+				return nil, err
+			}
+			if isVisitRowExcluded(idx, vehicleID, lineCode, stopName, firstTsVal, tsVal, delayVal) {
+				continue
+			}
+		} else {
+			if err := rows.Scan(&vehicleID, &lineCode, &stopName, &tsVal, &delayVal); err != nil {
+				return nil, err
+			}
+			if isLogRowExcluded(idx, vehicleID, lineCode, stopName, tsVal, delayVal) {
+				continue
+			}
 		}
 		hourKey, hourStr, hourIdx, lookupErr := hourCache.lookupFloat(tsVal.f, tsVal.valid)
 		if lookupErr != nil {
@@ -219,23 +246,19 @@ func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
 			return err
 		}
 		useVisits = hv != nil
-		tbl, tsCol, scopeSQL, which := "delay_logs", "timestamp", mataroScopeSQL, "logs"
+		tbl, tsCol, scopeSQL := "delay_logs", "timestamp", mataroScopeSQL
 		basis = "delay_logs"
 		if useVisits {
-			tbl, tsCol, scopeSQL, which = "stop_visits", "last_ts", mataroVisitsScopeSQL, "visits"
+			tbl, tsCol, scopeSQL = "stop_visits", "last_ts", mataroVisitsScopeSQL
 			basis = "stop_visits"
 		}
-		sf, err := rdr.serviceFilter(serviceFilterOpts{since: startTs, until: effectiveEndTs, tables: []string{which}})
+		idx, err := rdr.prepareRelinkIndex(serviceFilterOpts{since: startTs, until: effectiveEndTs})
 		if err != nil {
 			return err
 		}
-		serviceSQL := sf.logs
-		if useVisits {
-			serviceSQL = sf.visits
-		}
-		where := `WHERE ` + tsCol + ` >= ? AND ` + tsCol + ` < ? AND ` + validDelaySQL + scopeSQL + serviceSQL
+		where := `WHERE ` + tsCol + ` >= ? AND ` + tsCol + ` < ? AND ` + validDelaySQL + scopeSQL
 
-		scan, err = rdr.scanMonthlyReport(tbl, tsCol, where, startTs, effectiveEndTs, effectiveEndTs)
+		scan, err = rdr.scanMonthlyReport(tbl, tsCol, where, startTs, effectiveEndTs, effectiveEndTs, useVisits, idx)
 		return err
 	}); err != nil {
 		return nil, err

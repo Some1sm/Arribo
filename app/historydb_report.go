@@ -602,7 +602,7 @@ type journalismScan struct {
 	comp               *compAccumulator
 }
 
-func (r *dbReader) scanJournalismReport(cutoff, until float64, useVisits bool, serviceSQL string) (*journalismScan, error) {
+func (r *dbReader) scanJournalismReport(cutoff, until float64, useVisits bool, idx *anomalyIndex) (*journalismScan, error) {
 	sc := &journalismScan{
 		monitoredLines: map[string]struct{}{},
 		lines:          map[sql.NullString]*journalismLineAgg{},
@@ -771,12 +771,14 @@ func (r *dbReader) scanJournalismReport(cutoff, until float64, useVisits bool, s
 	var hourCache madridHourCache
 
 	if useVisits {
-		where := `WHERE last_ts >= ? AND last_ts <= ? AND ` + validDelaySQL + mataroVisitsScopeSQL + serviceSQL
+		where := `WHERE last_ts >= ? AND last_ts <= ? AND ` + validDelaySQL + mataroVisitsScopeSQL
 		mataroVisitAgency := sql.NullString{String: "Mataró Bus (Avanza)", Valid: true}
 		rows, cancel, err := r.queryRows(`
         SELECT
+          vehicle_id,
           line_code,
           stop_name,
+          first_ts,
           last_ts,
           delay_mins,
           sample_count,
@@ -794,16 +796,19 @@ func (r *dbReader) scanJournalismReport(cutoff, until float64, useVisits bool, s
 		defer rows.Close()
 
 		var (
-			lineCode, stopName, measMethod  sql.NullString
-			ts, delayVal, sampleCount, isRt numScan
-			measDelay, tripAgrees           numScan
-			lastCompLine                    sql.NullString
-			lastCompUpper                   any
-			lastRecLineKey, lastRecLineVal  sql.NullString
+			vehicleID, lineCode, stopName, measMethod sql.NullString
+			firstTs, ts, delayVal, sampleCount, isRt  numScan
+			measDelay, tripAgrees                     numScan
+			lastCompLine                              sql.NullString
+			lastCompUpper                             any
+			lastRecLineKey, lastRecLineVal            sql.NullString
 		)
 		for rows.Next() {
-			if err := rows.Scan(&lineCode, &stopName, &ts, &delayVal, &sampleCount, &isRt, &measDelay, &measMethod, &tripAgrees); err != nil {
+			if err := rows.Scan(&vehicleID, &lineCode, &stopName, &firstTs, &ts, &delayVal, &sampleCount, &isRt, &measDelay, &measMethod, &tripAgrees); err != nil {
 				return nil, err
+			}
+			if isVisitRowExcluded(idx, vehicleID, lineCode, stopName, firstTs, ts, delayVal) {
+				continue
 			}
 			_, hourOfDay, hourIdx, lookupErr := hourCache.lookupFloat(ts.f, ts.valid)
 			if lookupErr != nil {
@@ -858,9 +863,10 @@ func (r *dbReader) scanJournalismReport(cutoff, until float64, useVisits bool, s
 		return sc, nil
 	}
 
-	where := `WHERE timestamp >= ? AND timestamp <= ? AND ` + validDelaySQL + mataroScopeSQL + serviceSQL
+	where := `WHERE timestamp >= ? AND timestamp <= ? AND ` + validDelaySQL + mataroScopeSQL
 	rows, cancel, err := r.queryRows(`
       SELECT
+        vehicle_id,
         agency,
         line_code,
         line_id,
@@ -879,12 +885,15 @@ func (r *dbReader) scanJournalismReport(cutoff, until float64, useVisits bool, s
 	defer rows.Close()
 
 	var (
-		agency, lineCode, lineID, stopID, stopName sql.NullString
-		ts, delayVal, isRt                         numScan
+		vehicleID, agency, lineCode, lineID, stopID, stopName sql.NullString
+		ts, delayVal, isRt                                    numScan
 	)
 	for rows.Next() {
-		if err := rows.Scan(&agency, &lineCode, &lineID, &stopID, &stopName, &ts, &delayVal, &isRt); err != nil {
+		if err := rows.Scan(&vehicleID, &agency, &lineCode, &lineID, &stopID, &stopName, &ts, &delayVal, &isRt); err != nil {
 			return nil, err
+		}
+		if isLogRowExcluded(idx, vehicleID, lineCode, stopName, ts, delayVal) {
+			continue
 		}
 		_, hourOfDay, hourIdx, lookupErr := hourCache.lookupFloat(ts.f, ts.valid)
 		if lookupErr != nil {
@@ -929,30 +938,18 @@ func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error)
 			return err
 		}
 		useVisits = hv != nil
-		tables := []string{"logs"}
-		if useVisits {
-			tables = []string{"visits"}
-		}
-		sf, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: now, tables: tables})
+		idx, err := r.prepareRelinkIndex(serviceFilterOpts{since: cutoff, until: now})
 		if err != nil {
 			return err
 		}
-		serviceSQL := sf.logs
-		if useVisits {
-			serviceSQL = sf.visits
-		}
 
-		scan, err = r.scanJournalismReport(cutoff, now, useVisits, serviceSQL)
+		scan, err = r.scanJournalismReport(cutoff, now, useVisits, idx)
 		if err != nil {
 			return err
 		}
 		if useVisits && scan.totalArrivals == 0 {
-			sfLogs, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: now, tables: []string{"logs"}, windowsReady: true})
-			if err != nil {
-				return err
-			}
 			useVisits = false
-			scan, err = r.scanJournalismReport(cutoff, now, false, sfLogs.logs)
+			scan, err = r.scanJournalismReport(cutoff, now, false, idx)
 			if err != nil {
 				return err
 			}

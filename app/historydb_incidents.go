@@ -5,6 +5,7 @@ package main
 
 import (
 	"container/heap"
+	"database/sql"
 	"log"
 	"math"
 	"regexp"
@@ -430,60 +431,75 @@ func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, 
 		jumpIdx = newAnomalyIndex(jumps, "staleFromTs", "staleToTs")
 		backIdx = newAnomalyIndex(backs, "staleFromTs", "staleToTs")
 		allWindowsIdx = newAnomalyIndex(ph.windows, "staleFromTs", "staleToTs")
-		if err := rdr.setRelinkWindows(ph.windows); err != nil {
-			return err
-		}
 
 		visitLineWhere := mataroVisitsScopeSQL
 		var visitLineParams []any
-		var visitCode any
 		if !isAll {
 			visitLineWhere = mataroAgencySQL + " AND line_code IN (?, ?)"
 			visitLineParams = []any{codeWithL, codeWithoutL}
-			visitCode = codeWithL
 		}
-		vf, err := rdr.serviceFilter(serviceFilterOpts{since: cutoff, until: now, lineCode: visitCode, tables: []string{"visits"}, windowsReady: true})
-		if err != nil {
-			return err
-		}
-		visitServiceWhere := "last_ts >= ? AND last_ts <= ? AND " + validDelaySQL + visitLineWhere + vf.visits
+		visitServiceWhere := "last_ts >= ? AND last_ts <= ? AND " + validDelaySQL + visitLineWhere
 
-		visitArgs := make([]any, 0, 3+len(visitLineParams))
-		visitArgs = append(visitArgs, minDelayNum, cutoff, now)
+		visitArgs := make([]any, 0, 2+len(visitLineParams))
+		visitArgs = append(visitArgs, cutoff, now)
 		visitArgs = append(visitArgs, visitLineParams...)
-		err = rdr.each(`
-          SELECT
-            stop_name as stopName,
-            madrid_hour(last_ts) as hourOfDay,
-            COUNT(*) as visits,
-            SUM(CASE WHEN delay_mins >= ? THEN 1 ELSE 0 END) as lateCnt
-          FROM stop_visits
-          WHERE `+visitServiceWhere+`
-          GROUP BY stop_name, hourOfDay
-        `, visitArgs, func(_ []string, vals []any) bool {
-			stopName := vals[0]
-			hourOfDay := jsString(vals[1])
-			visits := jsNumber(or(vals[2], 0.0))
-			lateCnt := jsNumber(or(vals[3], 0.0))
-			totalVisits += visits
-			if lateCnt > 0 {
-				sk := valueKey(stopName)
-				sa := visitStopCounts[sk]
-				if sa == nil {
-					sa = &stopCountAgg{stopName: stopName, key: sk}
-					visitStopCounts[sk] = sa
+		err = func() error {
+			rows, cancel, err := rdr.queryRows(`
+              SELECT
+                vehicle_id,
+                line_code,
+                stop_name,
+                first_ts,
+                last_ts,
+                delay_mins
+              FROM stop_visits
+              WHERE `+visitServiceWhere+`
+            `, visitArgs...)
+			if err != nil {
+				return err
+			}
+			defer cancel()
+			defer rows.Close()
+
+			var (
+				hourCache                     madridHourCache
+				vehicleID, lineCode, stopName sql.NullString
+				firstTs, lastTs, delayVal     numScan
+			)
+			for rows.Next() {
+				if err := rows.Scan(&vehicleID, &lineCode, &stopName, &firstTs, &lastTs, &delayVal); err != nil {
+					return err
 				}
-				sa.cnt += lateCnt
+				if isVisitRowExcluded(allWindowsIdx, vehicleID, lineCode, stopName, firstTs, lastTs, delayVal) {
+					continue
+				}
+				_, hourOfDay, _, lookupErr := hourCache.lookupFloat(lastTs.f, lastTs.valid)
+				if lookupErr != nil {
+					return lookupErr
+				}
+				totalVisits++
+				var lateCnt float64
+				if delayVal.valid && delayVal.f >= minDelayNum {
+					lateCnt = 1
+					stopNameAny := nullStrToAny(stopName)
+					sk := valueKey(stopNameAny)
+					sa := visitStopCounts[sk]
+					if sa == nil {
+						sa = &stopCountAgg{stopName: stopNameAny, key: sk}
+						visitStopCounts[sk] = sa
+					}
+					sa.cnt++
+				}
+				ha := visitHourCounts[hourOfDay]
+				if ha == nil {
+					ha = &hourVisitAgg{hourOfDay: hourOfDay}
+					visitHourCounts[hourOfDay] = ha
+				}
+				ha.visits++
+				ha.cnt += lateCnt
 			}
-			ha := visitHourCounts[hourOfDay]
-			if ha == nil {
-				ha = &hourVisitAgg{hourOfDay: hourOfDay}
-				visitHourCounts[hourOfDay] = ha
-			}
-			ha.visits += visits
-			ha.cnt += lateCnt
-			return true
-		})
+			return rows.Err()
+		}()
 		if err != nil {
 			return err
 		}

@@ -349,19 +349,22 @@ func TestSetRelinkWindowsAndServiceFilter(t *testing.T) {
 	}
 	defer r.close()
 
-	// Empty setRelinkWindows creates and clears the temp table.
+	// Empty setRelinkWindows builds an empty in-memory index without creating temp.relink_windows.
 	if err := r.setRelinkWindows(nil); err != nil {
 		t.Fatalf("setRelinkWindows(nil): %v", err)
 	}
-	// Non-empty setRelinkWindows populates temp.relink_windows.
+	// Non-empty setRelinkWindows populates r.relinkIdx in memory only.
 	if err := r.setRelinkWindows([]*Obj{
 		O("vehicleId", "2675", "lineCode", "L1", "staleFromTs", base, "staleToTs", base+2*60*1000),
 	}); err != nil {
 		t.Fatalf("setRelinkWindows(1): %v", err)
 	}
-	cnt, err := r.get("SELECT COUNT(*) AS n FROM temp.relink_windows")
-	if err != nil || cnt.Num("n") != 1 {
-		t.Fatalf("expected 1 relink_window row, got %v err=%v", cnt, err)
+	if !r.relinkIdxValid || r.relinkIdx == nil || !r.relinkIdx.hasCovering("2675", "L1", base+60*1000) {
+		t.Fatalf("expected in-memory relinkIdx to cover 2675/L1 window")
+	}
+	tblRows, err := r.all("SELECT name FROM sqlite_temp_master WHERE type = 'table' AND name = 'relink_windows'")
+	if err != nil || len(tblRows) != 0 {
+		t.Fatalf("expected no temp.relink_windows table, got rows=%v err=%v", tblRows, err)
 	}
 
 	// serviceFilter with lineCode without "L" prefix ("1") and windowsReady=false.
@@ -658,16 +661,15 @@ func TestSetRelinkWindowsCached(t *testing.T) {
 	}
 	defer r.close()
 
-	// Empty call creates and clears temp.relink_windows on a reader connection.
+	// Empty call initializes an empty in-memory index without creating temp.relink_windows.
 	if err := r.setRelinkWindowsCached(nil); err != nil {
 		t.Fatalf("setRelinkWindowsCached(nil): %v", err)
 	}
-	cnt, err := r.get("SELECT COUNT(*) AS n FROM temp.relink_windows")
-	if err != nil || cnt.Num("n") != 0 {
-		t.Fatalf("expected 0 relink_window rows after nil, got %v err=%v", cnt, err)
+	if !r.relinkIdxValid || r.relinkIdx == nil || len(r.relinkIdx.byKey) != 0 {
+		t.Fatalf("expected empty in-memory relinkIdx after nil")
 	}
 
-	// Non-empty call populates temp.relink_windows with exact parameter values.
+	// Non-empty call populates in-memory relinkIdx with exact window bounds.
 	base := float64(time.Date(2026, 11, 10, 11, 0, 0, 0, madrid).UnixMilli())
 	want := []relinkWindow{
 		{vehicleID: "2675", lineCode: "L1", staleFromTs: base, staleToTs: base + 2*60*1000},
@@ -676,29 +678,29 @@ func TestSetRelinkWindowsCached(t *testing.T) {
 	if err := r.setRelinkWindowsCached(want); err != nil {
 		t.Fatalf("setRelinkWindowsCached(2): %v", err)
 	}
-	rows, err := r.all("SELECT vehicle_id, line_code, from_ts, to_ts FROM temp.relink_windows ORDER BY vehicle_id")
-	if err != nil {
-		t.Fatalf("query temp.relink_windows: %v", err)
+	idx, err := r.relinkIndex()
+	if err != nil || idx == nil {
+		t.Fatalf("relinkIndex: idx=%v err=%v", idx, err)
 	}
-	if len(rows) != len(want) {
-		t.Fatalf("expected %d relink_window rows, got %d: %s", len(want), len(rows), toJSON(rows))
-	}
-	for i, w := range want {
-		if rows[i].Str("vehicle_id") != w.vehicleID ||
-			rows[i].Str("line_code") != w.lineCode ||
-			rows[i].Num("from_ts") != w.staleFromTs ||
-			rows[i].Num("to_ts") != w.staleToTs {
-			t.Fatalf("row %d = %s, want %+v", i, toJSON(rows[i]), w)
+	for _, w := range want {
+		if !idx.hasCovering(w.vehicleID, w.lineCode, w.staleFromTs) ||
+			!idx.hasCovering(w.vehicleID, w.lineCode, w.staleToTs) ||
+			idx.hasCovering(w.vehicleID, w.lineCode, w.staleToTs+1) {
+			t.Fatalf("in-memory relinkIdx bounds mismatch for %+v", w)
 		}
 	}
+	tblRows, err := r.all("SELECT name FROM sqlite_temp_master WHERE type = 'table' AND name = 'relink_windows'")
+	if err != nil || len(tblRows) != 0 {
+		t.Fatalf("expected no temp.relink_windows table, got rows=%v err=%v", tblRows, err)
+	}
 
-	// Subsequent empty slice clears existing rows cleanly.
+	// Subsequent empty slice clears existing windows cleanly.
 	if err := r.setRelinkWindowsCached([]relinkWindow{}); err != nil {
 		t.Fatalf("setRelinkWindowsCached(empty): %v", err)
 	}
-	cnt, err = r.get("SELECT COUNT(*) AS n FROM temp.relink_windows")
-	if err != nil || cnt.Num("n") != 0 {
-		t.Fatalf("expected 0 relink_window rows after clear, got %v err=%v", cnt, err)
+	idx, err = r.relinkIndex()
+	if err != nil || idx == nil || len(idx.byKey) != 0 {
+		t.Fatalf("expected empty relinkIdx after clear, got idx=%v err=%v", idx, err)
 	}
 }
 
@@ -989,41 +991,33 @@ func TestRelinkIndexSQLiteReloadCachingAndErrors(t *testing.T) {
 	}
 	defer r.close()
 
-	// 1. Missing temp.relink_windows table returns an error.
+	// 1. Uninitialized relinkIndex returns an error.
 	r.relinkIdx = nil
 	r.relinkIdxValid = false
 	if idx, err := r.relinkIndex(); err == nil || idx != nil {
-		t.Fatalf("expected error when temp.relink_windows does not exist, got idx=%v err=%v", idx, err)
+		t.Fatalf("expected error when relinkIdx is not initialized, got idx=%v err=%v", idx, err)
 	}
 
-	// 2. Populate temp.relink_windows with valid rows and NULL-column rows.
-	if err := r.setRelinkWindows(nil); err != nil {
-		t.Fatalf("setRelinkWindows(nil): %v", err)
-	}
+	// 2. Populate in-memory index with valid rows and NULL-column rows.
 	base := float64(time.Date(2026, 11, 10, 11, 0, 0, 0, madrid).UnixMilli())
-	inserts := [][]any{
-		{"2675", "L1", base, base + 5*60*1000},
-		{"2679", "L8", base + 10*60*1000, base + 15*60*1000},
-		{nil, "L1", base, base + 60*1000},
-		{"2675", nil, base, base + 60*1000},
-		{"2675", "L1", nil, base + 60*1000},
-		{"2675", "L1", base, nil},
+	windows := []*Obj{
+		O("vehicleId", "2675", "lineCode", "L1", "staleFromTs", base, "staleToTs", base+5*60*1000),
+		O("vehicleId", "2679", "lineCode", "L8", "staleFromTs", base+10*60*1000, "staleToTs", base+15*60*1000),
+		O("vehicleId", nil, "lineCode", "L1", "staleFromTs", base, "staleToTs", base+60*1000),
+		O("vehicleId", "2675", "lineCode", nil, "staleFromTs", base, "staleToTs", base+60*1000),
+		O("vehicleId", "2675", "lineCode", "L1", "staleFromTs", nil, "staleToTs", base+60*1000),
+		O("vehicleId", "2675", "lineCode", "L1", "staleFromTs", base, "staleToTs", nil),
 	}
-	for _, args := range inserts {
-		if _, err := r.run("INSERT INTO temp.relink_windows (vehicle_id, line_code, from_ts, to_ts) VALUES (?, ?, ?, ?)", args...); err != nil {
-			t.Fatalf("insert temp.relink_windows: %v", err)
-		}
+	if err := r.setRelinkWindows(windows); err != nil {
+		t.Fatalf("setRelinkWindows: %v", err)
 	}
 
-	// 3. Invalidate cached index and reload from SQLite.
-	r.relinkIdx = nil
-	r.relinkIdxValid = false
 	idx, err := r.relinkIndex()
 	if err != nil || idx == nil {
-		t.Fatalf("relinkIndex reload failed: idx=%v err=%v", idx, err)
+		t.Fatalf("relinkIndex failed: idx=%v err=%v", idx, err)
 	}
 	if !r.relinkIdxValid {
-		t.Fatal("expected r.relinkIdxValid == true after reload")
+		t.Fatal("expected r.relinkIdxValid == true")
 	}
 	if !idx.hasCovering("2675", "L1", base+2*60*1000) {
 		t.Fatal("expected valid 2675/L1 window to cover timestamp inside range")
@@ -1035,13 +1029,14 @@ func TestRelinkIndexSQLiteReloadCachingAndErrors(t *testing.T) {
 		t.Fatal("expected valid 2679/L8 window to cover timestamp inside range")
 	}
 
-	// 4. Second call returns the cached index without re-reading SQLite.
-	if err := r.exec("DROP TABLE temp.relink_windows"); err != nil {
-		t.Fatalf("drop temp.relink_windows: %v", err)
-	}
+	// 3. Second call returns the same cached index pointer and no temp.relink_windows exists.
 	idx2, err := r.relinkIndex()
 	if err != nil || idx2 != idx {
 		t.Fatalf("expected cached index pointer on second call, got idx2=%v err=%v", idx2, err)
+	}
+	tblRows, err := r.all("SELECT name FROM sqlite_temp_master WHERE type = 'table' AND name = 'relink_windows'")
+	if err != nil || len(tblRows) != 0 {
+		t.Fatalf("expected no temp.relink_windows table, got rows=%v err=%v", tblRows, err)
 	}
 }
 

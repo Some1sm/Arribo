@@ -10,6 +10,27 @@ import (
 	"time"
 )
 
+const (
+	testInRelinkSQL      = "EXISTS (SELECT 1 FROM temp.relink_windows rw WHERE rw.vehicle_id = delay_logs.vehicle_id AND rw.line_code = UPPER(delay_logs.line_code) AND delay_logs.timestamp BETWEEN rw.from_ts AND rw.to_ts)"
+	testVisitInRelinkSQL = "EXISTS (SELECT 1 FROM temp.relink_windows rw WHERE rw.vehicle_id = stop_visits.vehicle_id AND rw.line_code = UPPER(stop_visits.line_code) AND stop_visits.first_ts <= rw.to_ts AND stop_visits.last_ts >= rw.from_ts)"
+)
+
+func seedTestTempRelinkWindows(tb testing.TB, r *dbReader, windows []*Obj) {
+	tb.Helper()
+	if err := r.exec("CREATE TEMP TABLE IF NOT EXISTS relink_windows (vehicle_id TEXT, line_code TEXT, from_ts INTEGER, to_ts INTEGER)"); err != nil {
+		tb.Fatalf("create test temp.relink_windows: %v", err)
+	}
+	if err := r.exec("DELETE FROM temp.relink_windows"); err != nil {
+		tb.Fatalf("clear test temp.relink_windows: %v", err)
+	}
+	for _, w := range windows {
+		if _, err := r.run("INSERT INTO temp.relink_windows (vehicle_id, line_code, from_ts, to_ts) VALUES (?, ?, ?, ?)",
+			w.Get("vehicleId"), w.Get("lineCode"), w.Get("staleFromTs"), w.Get("staleToTs")); err != nil {
+			tb.Fatalf("insert test temp.relink_windows: %v", err)
+		}
+	}
+}
+
 func TestSinglePassCoveringIndexExplainPlan(t *testing.T) {
 	h, cutoff := seedMultiLine24hFixture(t, 200)
 	r, err := h.acquireReader()
@@ -82,14 +103,13 @@ func TestServiceFilterAndCsvSnapshotZeroSQLUDFsAndCorrelatedSubqueries(t *testin
 	insertPhantomStopVisit(t, h, "2675", "L1", "0", stopA, base, base+1000, 25)
 	insertPhantomStopVisit(t, h, "2675", "L1", "0", stopC, base+5*60*1000, base+5*60*1000+1000, 1)
 
-	var udfCalls, relinkSubqueries int
+	var udfCalls, relinkTableRefs int
 	h.queryHook = func(q string) {
 		if strings.Contains(q, "is_telemetry_anomaly(") {
 			udfCalls++
 		}
-		if strings.Contains(q, "EXISTS (SELECT 1 FROM temp.relink_windows") ||
-			(strings.Contains(q, "temp.relink_windows") && strings.Contains(q, "EXISTS")) {
-			relinkSubqueries++
+		if strings.Contains(q, "relink_windows") {
+			relinkTableRefs++
 		}
 	}
 	defer func() { h.queryHook = nil }()
@@ -104,10 +124,9 @@ func TestServiceFilterAndCsvSnapshotZeroSQLUDFsAndCorrelatedSubqueries(t *testin
 	if _, err := r.serviceFilter(serviceFilterOpts{since: base - 3600*1000, until: now}); err != nil {
 		t.Fatalf("serviceFilter(all): %v", err)
 	}
-	// Verify temp.relink_windows is still populated for downstream readers.
-	cnt, err := r.get("SELECT COUNT(*) AS n FROM temp.relink_windows")
-	if err != nil || cnt == nil || cnt.Num("n") < 1 {
-		t.Fatalf("expected temp.relink_windows populated (>=1 row), got row=%v err=%v", cnt, err)
+	// Verify in-memory relinkIdx is populated without creating temp.relink_windows.
+	if !r.relinkIdxValid || r.relinkIdx == nil || len(r.relinkIdx.byKey) < 1 {
+		t.Fatalf("expected in-memory relinkIdx populated (>=1 key), got valid=%v idx=%v", r.relinkIdxValid, r.relinkIdx)
 	}
 
 	// 2) serviceFilter with windowsReady=true (single line)
@@ -129,8 +148,8 @@ func TestServiceFilterAndCsvSnapshotZeroSQLUDFsAndCorrelatedSubqueries(t *testin
 	if udfCalls != 0 {
 		t.Errorf("SQL is_telemetry_anomaly UDF calls = %d, want 0", udfCalls)
 	}
-	if relinkSubqueries != 0 {
-		t.Errorf("SQL correlated temp.relink_windows subqueries = %d, want 0", relinkSubqueries)
+	if relinkTableRefs != 0 {
+		t.Errorf("SQL temp.relink_windows references = %d, want 0", relinkTableRefs)
 	}
 }
 
@@ -304,7 +323,12 @@ func TestSinglePassAndGoExcludeEquivalenceWithLegacySQL(t *testing.T) {
 				t.Fatalf("read excluded_logs: %v", err)
 			}
 
-			// Compute legacy SQL excluded IDs using temp.relink_windows + is_telemetry_anomaly UDF.
+			// Compute legacy SQL excluded IDs using a test-local temp.relink_windows + is_telemetry_anomaly UDF.
+			ph, err := r.findPhantomStretches(tc.sc)
+			if err != nil {
+				t.Fatalf("findPhantomStretches: %v", err)
+			}
+			seedTestTempRelinkWindows(t, r, ph.windows)
 			visitFilter := mataroVisitsScopeSQL
 			logFilter := mataroScopeSQL
 			args := []any{since, until}
@@ -316,7 +340,7 @@ func TestSinglePassAndGoExcludeEquivalenceWithLegacySQL(t *testing.T) {
 			wantVisitIDs, err := r.queryInt64s(`
 				SELECT id FROM stop_visits
 				WHERE last_ts >= ? AND last_ts <= ?`+visitFilter+`
-				  AND (`+visitInRelinkSQL+` OR is_telemetry_anomaly(last_ts, delay_mins, stop_name, line_code) = 1)
+				  AND (`+testVisitInRelinkSQL+` OR is_telemetry_anomaly(last_ts, delay_mins, stop_name, line_code) = 1)
 				ORDER BY id`, args...)
 			if err != nil {
 				t.Fatalf("legacy excluded_visits query: %v", err)
@@ -324,11 +348,12 @@ func TestSinglePassAndGoExcludeEquivalenceWithLegacySQL(t *testing.T) {
 			wantLogIDs, err := r.queryInt64s(`
 				SELECT id FROM delay_logs
 				WHERE timestamp >= ? AND timestamp <= ?`+logFilter+`
-				  AND (`+inRelinkSQL+` OR is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 1)
+				  AND (`+testInRelinkSQL+` OR is_telemetry_anomaly(timestamp, delay_mins, stop_name, line_code) = 1)
 				ORDER BY id`, args...)
 			if err != nil {
 				t.Fatalf("legacy excluded_logs query: %v", err)
 			}
+			_ = r.exec("DROP TABLE IF EXISTS temp.relink_windows")
 
 			sort.Slice(gotVisitIDs, func(i, j int) bool { return gotVisitIDs[i] < gotVisitIDs[j] })
 			sort.Slice(gotLogIDs, func(i, j int) bool { return gotLogIDs[i] < gotLogIDs[j] })
@@ -345,8 +370,8 @@ func TestSinglePassAndGoExcludeEquivalenceWithLegacySQL(t *testing.T) {
 func TestGetLineDelayStatsLazyExcludedLogs(t *testing.T) {
 	h, _ := seedMultiLine24hFixture(t, 40)
 
-	// 1) Normal path: stop_visits has rows for L1 -> must NOT touch temp.excluded_logs.
-	var excludedLogsTouches, excludedVisitsTouches, phantomScans int
+	// 1) Normal path: stop_visits has rows for L1 -> must NOT touch temp.excluded_logs or temp.excluded_visits.
+	var excludedLogsTouches, excludedVisitsTouches, relinkTableTouches, phantomScans int
 	h.queryHook = func(q string) {
 		u := strings.ToUpper(q)
 		if strings.Contains(u, "EXCLUDED_LOGS") {
@@ -354,6 +379,9 @@ func TestGetLineDelayStatsLazyExcludedLogs(t *testing.T) {
 		}
 		if strings.Contains(u, "EXCLUDED_VISITS") {
 			excludedVisitsTouches++
+		}
+		if strings.Contains(u, "RELINK_WINDOWS") {
+			relinkTableTouches++
 		}
 		if strings.Contains(q, "INDEXED BY idx_delay_veh_cover") && strings.Contains(q, "ORDER BY vehicle_id, timestamp, id") {
 			phantomScans++
@@ -368,8 +396,11 @@ func TestGetLineDelayStatsLazyExcludedLogs(t *testing.T) {
 	if excludedLogsTouches != 0 {
 		t.Errorf("normal stop_visits path touched excluded_logs %d times, want 0", excludedLogsTouches)
 	}
-	if excludedVisitsTouches == 0 {
-		t.Errorf("normal stop_visits path did not populate excluded_visits")
+	if excludedVisitsTouches != 0 {
+		t.Errorf("normal stop_visits path touched excluded_visits %d times, want 0", excludedVisitsTouches)
+	}
+	if relinkTableTouches != 0 {
+		t.Errorf("normal stop_visits path touched relink_windows %d times, want 0", relinkTableTouches)
 	}
 	if phantomScans != 1 {
 		t.Errorf("normal stop_visits path ran phantom covering-index scan %d times, want 1", phantomScans)
@@ -379,7 +410,7 @@ func TestGetLineDelayStatsLazyExcludedLogs(t *testing.T) {
 	if err := h.exec("DELETE FROM stop_visits WHERE line_code = 'L2'"); err != nil {
 		t.Fatalf("delete L2 stop_visits: %v", err)
 	}
-	excludedLogsTouches, excludedVisitsTouches, phantomScans = 0, 0, 0
+	excludedLogsTouches, excludedVisitsTouches, relinkTableTouches, phantomScans = 0, 0, 0, 0
 	h.queryHook = func(q string) {
 		u := strings.ToUpper(q)
 		if strings.Contains(u, "EXCLUDED_LOGS") {
@@ -387,6 +418,9 @@ func TestGetLineDelayStatsLazyExcludedLogs(t *testing.T) {
 		}
 		if strings.Contains(u, "EXCLUDED_VISITS") {
 			excludedVisitsTouches++
+		}
+		if strings.Contains(u, "RELINK_WINDOWS") {
+			relinkTableTouches++
 		}
 		if strings.Contains(q, "INDEXED BY idx_delay_veh_cover") && strings.Contains(q, "ORDER BY vehicle_id, timestamp, id") {
 			phantomScans++
@@ -398,11 +432,17 @@ func TestGetLineDelayStatsLazyExcludedLogs(t *testing.T) {
 	if fbRes.Num("totalSamples") <= 0 {
 		t.Fatalf("expected positive totalSamples on delay_logs fallback path, got %s", toJSON(fbRes))
 	}
-	if excludedLogsTouches == 0 {
-		t.Errorf("delay_logs fallback path did not populate excluded_logs")
+	if excludedLogsTouches != 0 {
+		t.Errorf("delay_logs fallback path touched excluded_logs %d times, want 0", excludedLogsTouches)
+	}
+	if excludedVisitsTouches != 0 {
+		t.Errorf("delay_logs fallback path touched excluded_visits %d times, want 0", excludedVisitsTouches)
+	}
+	if relinkTableTouches != 0 {
+		t.Errorf("delay_logs fallback path touched relink_windows %d times, want 0", relinkTableTouches)
 	}
 	if phantomScans != 1 {
-		t.Errorf("delay_logs fallback path ran phantom covering-index scan %d times, want 1 (windowsReady=true must reuse windows)", phantomScans)
+		t.Errorf("delay_logs fallback path ran phantom covering-index scan %d times, want 1", phantomScans)
 	}
 }
 
@@ -553,6 +593,9 @@ func BenchmarkServiceFilter30dSinglePassAndGoExclude(b *testing.B) {
 	}
 
 	b.Run("LegacySQLExcludeVisits", func(b *testing.B) {
+		seedTestTempRelinkWindows(b, r, p.windows)
+		defer func() { _ = r.exec("DROP TABLE IF EXISTS temp.relink_windows") }()
+		b.ResetTimer()
 		for range b.N {
 			if err := r.exec("CREATE TEMP TABLE IF NOT EXISTS excluded_visits (id INTEGER PRIMARY KEY)"); err != nil {
 				b.Fatal(err)
@@ -564,7 +607,7 @@ func BenchmarkServiceFilter30dSinglePassAndGoExclude(b *testing.B) {
 				INSERT INTO temp.excluded_visits (id)
 				SELECT id FROM stop_visits
 				WHERE last_ts >= ? AND last_ts <= ?`+mataroVisitsScopeSQL+`
-				  AND (`+visitInRelinkSQL+` OR is_telemetry_anomaly(last_ts, delay_mins, stop_name, line_code) = 1)
+				  AND (`+testVisitInRelinkSQL+` OR is_telemetry_anomaly(last_ts, delay_mins, stop_name, line_code) = 1)
 			`, since, until); err != nil {
 				b.Fatalf("legacy exclude visits: %v", err)
 			}

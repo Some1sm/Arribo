@@ -418,7 +418,7 @@ func TestDelayMeasurementComparisonSinglePass(t *testing.T) {
 	defer rdr.close()
 
 	// Empty DB -> nil, nil
-	emptyScan, err := rdr.scanJournalismReport(0, float64(nowMs()), true, "")
+	emptyScan, err := rdr.scanJournalismReport(0, float64(nowMs()), true, &anomalyIndex{})
 	if err != nil {
 		t.Fatalf("empty scan: %v", err)
 	}
@@ -451,7 +451,7 @@ func TestDelayMeasurementComparisonSinglePass(t *testing.T) {
 		}
 	}
 
-	scan, err := rdr.scanJournalismReport(baseTs-1000, baseTs+86400000, true, "")
+	scan, err := rdr.scanJournalismReport(baseTs-1000, baseTs+86400000, true, &anomalyIndex{})
 	if err != nil {
 		t.Fatalf("scanJournalismReport failed: %v", err)
 	}

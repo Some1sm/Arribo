@@ -140,8 +140,6 @@ const (
 	snapshotContextMs    = 5 * 60 * 1000
 	edgeCaseLimit        = 150
 	signalMarginMs       = 60 * 1000
-	inRelinkSQL          = "EXISTS (SELECT 1 FROM temp.relink_windows rw WHERE rw.vehicle_id = delay_logs.vehicle_id AND rw.line_code = UPPER(delay_logs.line_code) AND delay_logs.timestamp BETWEEN rw.from_ts AND rw.to_ts)"
-	visitInRelinkSQL     = "EXISTS (SELECT 1 FROM temp.relink_windows rw WHERE rw.vehicle_id = stop_visits.vehicle_id AND rw.line_code = UPPER(stop_visits.line_code) AND stop_visits.first_ts <= rw.to_ts AND stop_visits.last_ts >= rw.from_ts)"
 	defaultSnapshotHours = 6
 )
 
@@ -1642,10 +1640,12 @@ func (r *dbReader) close() {
 		return
 	}
 	if r.usedTemp {
-		_ = execOn(r.conn, "DROP TABLE IF EXISTS temp.excluded_logs; DROP TABLE IF EXISTS temp.excluded_visits; DROP TABLE IF EXISTS temp.relink_windows;")
+		_ = execOn(r.conn, "DROP TABLE IF EXISTS temp.excluded_logs; DROP TABLE IF EXISTS temp.excluded_visits;")
 		r.clearReaderSnap()
 		r.usedTemp = false
 	}
+	r.relinkIdx = nil
+	r.relinkIdxValid = false
 	_ = execOn(r.conn, "PRAGMA shrink_memory;")
 	_ = r.conn.Close()
 	r.conn = nil
