@@ -3402,3 +3402,143 @@ func TestEvaluateJourneysStage5RankingFairnessAndTransferDetour(t *testing.T) {
 		}
 	})
 }
+
+func TestEvaluateJourneysRequestClockAndDepartMs(t *testing.T) {
+	lines := map[string]*SchedLine{
+		"1": {
+			LineID: "1", Code: "L1", DirKeys: []string{"0"},
+			Directions: map[string]*SchedDirection{
+				"0": {
+					DirID: "D1", PathID: "P1", Direction: "0", DirectionName: "Stop B",
+					Stops: []*SchedStop{
+						{ID: "9401", Name: "Stop A", Lat: 41.5400, Lon: 2.4400},
+						{ID: "9402", Name: "Stop B", Lat: 41.5450, Lon: 2.4450},
+					},
+					HasStopTravelMap: true,
+					StopTravelSecMap: O("9401", 0.0, "9402", 600.0),
+					Schedules: map[string][]string{
+						"weekday":  {"10:00"},
+						"saturday": {"02:45"},
+						"sunday":   {"03:15"},
+					},
+				},
+			},
+		},
+	}
+
+	t.Run("explicit_requestNowMs_overrides_ambient_clock_for_omitted_date_and_live_window", func(t *testing.T) {
+		// Ambient clock has already rolled over to DST spring-forward day (2026-03-29 00:05 CET),
+		// where 02:30 does not exist in Europe/Madrid.
+		freezeTestClock(t, time.Date(2026, 3, 28, 23, 5, 0, 0, time.UTC).UnixMilli())
+		withSyntheticScheduleGrid(t, lines)
+		resetWalkRouter(t, "")
+
+		// Captured request timestamp is 2026-03-28 02:25 CET (01:25Z, Saturday).
+		reqNowMs := time.Date(2026, 3, 28, 1, 25, 0, 0, time.UTC).UnixMilli()
+		liveDepMs := time.Date(2026, 3, 28, 1, 35, 0, 0, time.UTC).UnixMilli() // 02:35 CET
+
+		w := newWorld("test-explicit-req-now")
+		trk := w.tracker
+		trk.allStopsMap.Set("9401", O("id", "9401", "name", "Stop A", "latitude", 41.5400, "longitude", 2.4400))
+		// Cache timestamp uses ambient nowMs() so the cached board is considered fresh by getStopDepartures.
+		seedCachedStopBoard(trk, "9401", "1", "0", nowMs(), []any{
+			O("direction", "0", "expectedIso", isoString(liveDepMs), "isRealTime", true),
+		})
+
+		leg := makeTestLeg("1", "0", "9401", "Stop A", "9402", "Stop B", 10)
+		cand := makeTestDirectCandidate(leg, 0, 0)
+		got, err := evaluateJourneys(nil, []*Obj{cand}, trk, planOptions{
+			departureTime:   "02:30",
+			preference:      "fastest",
+			requestNowMs:    float64(reqNowMs),
+			hasRequestNowMs: true,
+		})
+		if err != nil {
+			t.Fatalf("evaluateJourneys returned error: %v", err)
+		}
+		if len(got) != 1 {
+			t.Fatalf("got %d itineraries, want 1", len(got))
+		}
+		outLeg := got[0].Arr("legs")[0].(*Obj)
+		if !outLeg.Bool("isRealTime") || outLeg.Str("timingSource") != "live" {
+			t.Errorf("expected live timing from requestNowMs window, got isRealTime=%v timingSource=%q", outLeg.Bool("isRealTime"), outLeg.Str("timingSource"))
+		}
+		if gotBoard := outLeg.Str("boardAt"); gotBoard != isoString(liveDepMs) {
+			t.Errorf("boardAt = %q, want %q", gotBoard, isoString(liveDepMs))
+		}
+	})
+
+	t.Run("explicit_departMs_and_requestNowMs_preserves_live_when_ambient_clock_advances", func(t *testing.T) {
+		// Ambient clock is 31 minutes past the captured request clock (outside 20-min live window).
+		reqNowMs := time.Date(2026, 10, 6, 21, 59, 0, 0, time.UTC).UnixMilli()   // 2026-10-06 23:59 CEST
+		liveDepMs := time.Date(2026, 10, 6, 22, 4, 0, 0, time.UTC).UnixMilli()   // 2026-10-07 00:04 CEST
+		laterNowMs := time.Date(2026, 10, 6, 22, 30, 0, 0, time.UTC).UnixMilli() // 2026-10-07 00:30 CEST
+		freezeTestClock(t, laterNowMs)
+		withSyntheticScheduleGrid(t, lines)
+		resetWalkRouter(t, "")
+
+		w := newWorld("test-explicit-depart-ms")
+		trk := w.tracker
+		trk.allStopsMap.Set("9401", O("id", "9401", "name", "Stop A", "latitude", 41.5400, "longitude", 2.4400))
+		seedCachedStopBoard(trk, "9401", "1", "0", laterNowMs, []any{
+			O("direction", "0", "expectedIso", isoString(liveDepMs), "isRealTime", true),
+		})
+
+		leg := makeTestLeg("1", "0", "9401", "Stop A", "9402", "Stop B", 10)
+		cand := makeTestDirectCandidate(leg, 0, 0)
+		got, err := evaluateJourneys(nil, []*Obj{cand}, trk, planOptions{
+			preference:      "fastest",
+			requestNowMs:    float64(reqNowMs),
+			hasRequestNowMs: true,
+			departMs:        float64(reqNowMs),
+			hasDepartMs:     true,
+		})
+		if err != nil {
+			t.Fatalf("evaluateJourneys returned error: %v", err)
+		}
+		if len(got) != 1 {
+			t.Fatalf("got %d itineraries, want 1", len(got))
+		}
+		outLeg := got[0].Arr("legs")[0].(*Obj)
+		if !outLeg.Bool("isRealTime") || outLeg.Str("timingSource") != "live" {
+			t.Errorf("expected live timing using captured requestNowMs, got isRealTime=%v timingSource=%q", outLeg.Bool("isRealTime"), outLeg.Str("timingSource"))
+		}
+		if gotBoard := outLeg.Str("boardAt"); gotBoard != isoString(liveDepMs) {
+			t.Errorf("boardAt = %q, want %q", gotBoard, isoString(liveDepMs))
+		}
+	})
+
+	t.Run("omitted_fields_fallback_uses_ambient_clock_and_validates_departure", func(t *testing.T) {
+		withSyntheticScheduleGrid(t, lines)
+		resetWalkRouter(t, "")
+
+		// On spring-forward day, omitting requestNowMs/departMs falls back to nowMs() and rejects 02:30.
+		freezeTestClock(t, time.Date(2026, 3, 28, 23, 5, 0, 0, time.UTC).UnixMilli()) // 2026-03-29 00:05 CET
+		leg := makeTestLeg("1", "0", "9401", "Stop A", "9402", "Stop B", 10)
+		cand := makeTestDirectCandidate(leg, 0, 0)
+		if _, err := evaluateJourneys(nil, []*Obj{cand}, nil, planOptions{
+			departureTime: "02:30",
+			preference:    "fastest",
+		}); err == nil {
+			t.Fatal("expected error for nonexistent Europe/Madrid 02:30 when falling back to ambient clock")
+		}
+
+		// On a normal weekday, fallback resolves omitted date against ambient nowMs().
+		freezeTestClock(t, time.Date(2026, 10, 6, 7, 50, 0, 0, time.UTC).UnixMilli()) // 2026-10-06 09:50 CEST
+		cand2 := makeTestDirectCandidate(makeTestLeg("1", "0", "9401", "Stop A", "9402", "Stop B", 10), 0, 0)
+		got, err := evaluateJourneys(nil, []*Obj{cand2}, nil, planOptions{
+			departureTime: "09:55",
+			preference:    "fastest",
+		})
+		if err != nil {
+			t.Fatalf("evaluateJourneys fallback returned error: %v", err)
+		}
+		if len(got) != 1 {
+			t.Fatalf("got %d itineraries, want 1", len(got))
+		}
+		wantBoard := isoString(time.Date(2026, 10, 6, 8, 0, 0, 0, time.UTC).UnixMilli()) // 2026-10-06 10:00 CEST
+		if gotBoard := got[0].Arr("legs")[0].(*Obj).Str("boardAt"); gotBoard != wantBoard {
+			t.Errorf("boardAt = %q, want %q", gotBoard, wantBoard)
+		}
+	})
+}

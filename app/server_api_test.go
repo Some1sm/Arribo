@@ -10,7 +10,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func newOfflineAPITestServer(t *testing.T, queryFn func(op string, args any, timeoutMs float64) (any, error)) *Server {
@@ -977,6 +979,136 @@ func TestHPlanValidationLazyGraphAndRailOnlyFallbackOffline(t *testing.T) {
 	}
 	if !body.IsUndef("error") {
 		t.Fatalf("expected rail-only fallback to clear error field, got %v", body.Get("error"))
+	}
+}
+
+func TestHPlanClockRolloverDuringGeocodingOffline(t *testing.T) {
+	const photonKey = "photon:photon.komoot.io"
+	t.Cleanup(func() { upstreamGuard.recordSuccess(photonKey) })
+	upstreamGuard.recordSuccess(photonKey)
+
+	nomSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer nomSrv.Close()
+	resetGeocodeState(t, nomSrv.URL)
+
+	cases := []struct {
+		name            string
+		initialUTC      time.Time
+		rolledUTC       time.Time
+		extraQuery      string
+		wantDepartUnix  int64
+		wantBoardPrefix string
+	}{
+		{
+			name:            "midnight_rollover_keeps_consistent_day_for_bus_and_rail",
+			initialUTC:      time.Date(2026, 10, 6, 21, 59, 59, 0, time.UTC), // 2026-10-06 23:59:59 CEST
+			rolledUTC:       time.Date(2026, 10, 6, 22, 0, 5, 0, time.UTC),   // 2026-10-07 00:00:05 CEST
+			extraQuery:      "&departureTime=10:00",
+			wantDepartUnix:  time.Date(2026, 10, 6, 8, 0, 0, 0, time.UTC).Unix(), // 2026-10-06 10:00 CEST
+			wantBoardPrefix: "2026-10-06T",
+		},
+		{
+			name:           "spring_forward_dst_0230_rollover_returns_200",
+			initialUTC:     time.Date(2026, 3, 28, 22, 59, 59, 0, time.UTC), // 2026-03-28 23:59:59 CET
+			rolledUTC:      time.Date(2026, 3, 28, 23, 0, 5, 0, time.UTC),   // 2026-03-29 00:00:05 CET (DST gap day)
+			extraQuery:     "&departureTime=02:30",
+			wantDepartUnix: time.Date(2026, 3, 28, 1, 30, 0, 0, time.UTC).Unix(), // 2026-03-28 02:30 CET
+		},
+		{
+			name:           "omitted_date_and_time_preserves_captured_request_clock",
+			initialUTC:     time.Date(2026, 10, 6, 8, 0, 0, 0, time.UTC),  // 2026-10-06 10:00:00 CEST
+			rolledUTC:      time.Date(2026, 10, 6, 8, 30, 0, 0, time.UTC), // 2026-10-06 10:30:00 CEST
+			extraQuery:     "",
+			wantDepartUnix: time.Date(2026, 10, 6, 8, 0, 0, 0, time.UTC).Unix(),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			upstreamGuard.recordSuccess(photonKey)
+			resetStreetGeocoder(t, streetGeocoder)
+			freezeTestClock(t, tc.initialUTC.UnixMilli())
+
+			var rollOnce sync.Once
+			rolled := false
+			stubDefaultTransport(t, func(r *http.Request) (*http.Response, error) {
+				// Advance the frozen clock during async geocoding of "to".
+				// "from" is a numeric Mataró stop ID so it does not geocode concurrently.
+				rollOnce.Do(func() {
+					clockBase = tc.rolledUTC.UnixMilli()
+					rolled = true
+				})
+				body := `{"features":[{"properties":{"name":"La Riera","city":"Mataró","osm_id":777},"geometry":{"coordinates":[2.4445,41.5390]}}]}`
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+				}, nil
+			})
+
+			var (
+				railMu         sync.Mutex
+				gotRailDepart  int64
+				railPlanCalled bool
+			)
+			s := newOfflineAPITestServer(t, func(op string, args any, timeoutMs float64) (any, error) {
+				if op == "planRail" {
+					railMu.Lock()
+					railPlanCalled = true
+					if o, ok := args.(*Obj); ok {
+						gotRailDepart = int64(o.Num("departUnix"))
+					}
+					railMu.Unlock()
+					return O("itineraries", []any{}, "originFound", false, "destFound", false), nil
+				}
+				return O("itineraries", []any{}), nil
+			})
+
+			s.w.mu.Lock()
+			if s.router == nil {
+				s.router = newTransitRouter(s.w.tracker)
+			}
+			s.w.tracker.avisosCacheTime = float64(tc.rolledUTC.UnixMilli())
+			s.w.mu.Unlock()
+
+			fromStopID := firstMataroStopID(t, s, "1")
+			target := "/api/plan?from=" + url.QueryEscape(fromStopID) + "&to=" + url.QueryEscape("La Riera 55") + tc.extraQuery
+			rec := serveReq(s, http.MethodGet, target, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+			}
+			if !rolled {
+				t.Fatal("expected geocoder stub to be invoked and roll the clock")
+			}
+			if !railPlanCalled {
+				t.Fatal("expected planRail to be called")
+			}
+			if gotRailDepart != tc.wantDepartUnix {
+				t.Errorf("planRail departUnix = %d, want %d", gotRailDepart, tc.wantDepartUnix)
+			}
+
+			body := decodeObj(t, rec.Body.Bytes())
+			if !truthy(body.Get("success")) {
+				t.Fatalf("expected success=true, got %s", rec.Body.String())
+			}
+			if tc.wantBoardPrefix != "" {
+				itins, _ := body.Get("itineraries").([]any)
+				if len(itins) == 0 {
+					t.Fatalf("expected at least one bus itinerary, got %s", rec.Body.String())
+				}
+				legs := itins[0].(*Obj).Arr("legs")
+				if len(legs) == 0 {
+					t.Fatalf("expected at least one leg in first itinerary")
+				}
+				boardAt := legs[0].(*Obj).Str("boardAt")
+				if !strings.HasPrefix(boardAt, tc.wantBoardPrefix) {
+					t.Errorf("first leg boardAt = %q, want prefix %q", boardAt, tc.wantBoardPrefix)
+				}
+			}
+		})
 	}
 }
 

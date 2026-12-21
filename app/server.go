@@ -2571,20 +2571,21 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 		res.json(O("success", false, "error", "Paràmetres del trajecte no vàlids."))
 		return nil
 	}
-	if _, err := requestedInstant(or(qv(q, "departureDate"), qv(q, "date")), or(qv(q, "departureTime"), qv(q, "time")), float64(nowMs())); err != nil {
+	requestNowMs := float64(nowMs())
+	depDate, depTime := or(qv(q, "departureDate"), qv(q, "date")), or(qv(q, "departureTime"), qv(q, "time"))
+	departMs, depErr := requestedInstant(depDate, depTime, requestNowMs)
+	if depErr != nil {
 		res.status = 400
-		res.json(O("success", false, "error", err.Error()))
+		res.json(O("success", false, "error", depErr.Error()))
 		return nil
 	}
-	from := qv(q, "from")
-	to := qv(q, "to")
+	from, to := qv(q, "from"), qv(q, "to")
 	if !truthy(from) || !truthy(to) {
 		res.status = 400
 		res.json(O("success", false, "error", `Query parameters "from" and "to" are required.`))
 		return nil
 	}
-	origin := from
-	destination := to
+	origin, destination := from, to
 	if truthy(qv(q, "fromLat")) && truthy(qv(q, "fromLon")) {
 		origin = O("lat", parseFloatJS(qv(q, "fromLat")), "lon", parseFloatJS(qv(q, "fromLon")), "name", or(qv(q, "fromName"), from))
 	}
@@ -2632,7 +2633,6 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 		railDest = attachMataroCoords(railDest)
 	}
 	// Train & Catalonia interurban journeys, merged with the Mataró bus planner's below.
-	departMs, _ := requestedInstant(or(qv(q, "departureDate"), qv(q, "date")), or(qv(q, "departureTime"), qv(q, "time")), float64(nowMs()))
 	label := func(v any, nameKey string, raw any) any {
 		if o, ok := v.(*Obj); ok && truthy(o.Get("name")) {
 			return o.Get("name")
@@ -2661,10 +2661,10 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 				preference:     or(qv(q, "preference"), "fastest"),
 				walkingSpeed:   qv(q, "walkingSpeed"),
 				maxWalkingDist: qv(q, "maxWalkingDistance"),
-				departureTime:  or(or(qv(q, "departureTime"), qv(q, "time")), nil),
-				departureDate:  or(or(qv(q, "departureDate"), qv(q, "date")), nil),
+				departureTime:  or(depTime, nil),
+				departureDate:  or(depDate, nil),
 				avisos:         s.w.tracker.avisosList(),
-			})
+			}.withClock(requestNowMs, departMs))
 			if perr != nil {
 				panic(perr)
 			}

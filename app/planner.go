@@ -483,12 +483,13 @@ func (r *TransitRouter) findNearestStop(lat, lon, maxD float64) (*stopCand, erro
 
 // planOptions are the options server.js passes to planJourney.
 type planOptions struct {
-	ctx                          context.Context
-	originName, destName         any
-	preference                   any
-	walkingSpeed, maxWalkingDist any
-	departureTime, departureDate any
-	avisos                       any
+	ctx                                  context.Context
+	originName, destName                 any
+	preference                           any
+	walkingSpeed, maxWalkingDist         any
+	departureTime, departureDate, avisos any
+	requestNowMs, departMs               float64
+	hasRequestNowMs, hasDepartMs         bool
 }
 
 var errTrim = errors.New("trim is not a function")
@@ -1150,13 +1151,12 @@ func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planO
 		memo[key] = v
 		return v
 	}
-	now := float64(nowMs())
-	start, err := requestedInstant(opt.departureDate, opt.departureTime, now)
+	now, start, err := opt.resolveClock()
 	if err != nil {
 		return nil, err
 	}
 	horizon := start + 86400000
-	live := math.Abs(start-float64(nowMs())) < 1200000
+	live := math.Abs(start-now) < 1200000
 	boards := map[string]*Obj{}
 	budget := &walkBudget{remaining: 12}
 	speed := jsNumber(opt.walkingSpeed)
