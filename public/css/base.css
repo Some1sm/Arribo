@@ -11,11 +11,11 @@
 @import './components/header-settings.css?v=9.4.253';
 @import './components/modals.css?v=9.4.253';
 @import './components/footer.css?v=9.4.253';
-@import './components/header-responsive.css?v=9.4.253';
 @import './components/buttons.css?v=9.4.253';
 @import './components/notices.css?v=9.4.253';
 @import './components/page-shell.css?v=9.4.253';
 @import './components/telemetry-components.css?v=9.4.253';
+@import './components/header-responsive.css?v=9.4.253';
 @import './components/design-system.css?v=9.4.253';
 @import './core/motion.css?v=9.4.253';
 @import './components/native-cards.css?v=9.4.253';

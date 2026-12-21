@@ -20,6 +20,8 @@
  *  7. Internal !important declarations across public/css/ stay <= 116
  *     (excluding .leaflet-*, @media print, and prefers-reduced-motion).
  *  8. Cross-file selector splits stay <= 49 top-level and <= 202 all-context.
+ *  9. No top-level unscoped rule redeclares a property already set for the same
+ *     selector in an earlier @media max-width block across bundled entrypoints.
  */
 
 const assert = require('node:assert/strict');
@@ -179,6 +181,53 @@ function parseStyleRules(cssSrc) {
     }
   }
   return rules;
+}
+
+function parseDeclarations(body) {
+  const declarations = [];
+  let current = '';
+  let depth = 0;
+  let quote = null;
+
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (quote) {
+      current += ch;
+      if (ch === '\\' && i + 1 < body.length) {
+        current += body[++i];
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === '\'') {
+      quote = ch;
+      current += ch;
+    } else if (ch === '(' || ch === '[') {
+      depth++;
+      current += ch;
+    } else if (ch === ')' || ch === ']') {
+      depth = Math.max(0, depth - 1);
+      current += ch;
+    } else if (ch === ';' && depth === 0) {
+      const idx = current.indexOf(':');
+      if (idx > 0) {
+        const prop = current.slice(0, idx).trim().toLowerCase();
+        const val = current.slice(idx + 1).trim();
+        if (prop && val) declarations.push({ prop, val });
+      }
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  const idx = current.indexOf(':');
+  if (idx > 0) {
+    const prop = current.slice(0, idx).trim().toLowerCase();
+    const val = current.slice(idx + 1).trim();
+    if (prop && val) declarations.push({ prop, val });
+  }
+  return declarations;
 }
 
 console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and cascade ratchets...');
@@ -405,6 +454,53 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
     `  ✓ cross-file selector splits (${topLevelSplits.length} top-level <= ${MAX_TOP_LEVEL_SPLIT_SELECTORS}, ` +
     `${allContextSplits.length} all-context <= ${MAX_ALL_CONTEXT_SPLIT_SELECTORS})`
   );
+}
+
+// 9. Bundle cascade guard: no top-level unscoped rule redeclares a property
+//    already set for the same selector in an earlier @media max-width block.
+{
+  const violations = [];
+  for (const name of ROOT_ENTRYPOINTS) {
+    const bundled = bundleCss(path.join(CSS_DIR, name));
+    const rules = parseStyleRules(bundled);
+    const seenInMaxWidth = new Map();
+
+    for (const rule of rules) {
+      const selectors = splitSelectorList(rule.selector);
+      const declarations = parseDeclarations(rule.body);
+      const inMaxWidth = rule.atStack.some((at) => /@media\b[^;]*\bmax-width\s*:/i.test(at));
+
+      if (inMaxWidth) {
+        const mediaContext = rule.atStack.join(' > ');
+        for (const sel of selectors) {
+          if (!seenInMaxWidth.has(sel)) seenInMaxWidth.set(sel, new Map());
+          const propMap = seenInMaxWidth.get(sel);
+          for (const { prop, val } of declarations) {
+            propMap.set(prop, { mediaContext, val });
+          }
+        }
+      } else if (rule.atStack.length === 0) {
+        for (const sel of selectors) {
+          const propMap = seenInMaxWidth.get(sel);
+          if (!propMap) continue;
+          for (const { prop, val } of declarations) {
+            const earlier = propMap.get(prop);
+            if (earlier) {
+              violations.push(
+                `${name}: "${sel}" redeclares "${prop}: ${val}" at top level after ${earlier.mediaContext} ("${prop}: ${earlier.val}")`
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.deepEqual(
+    violations,
+    [],
+    `Unscoped top-level rules override earlier @media max-width rules:\n  - ${violations.join('\n  - ')}`
+  );
+  console.log(`  ✓ bundle cascade order holds across all ${ROOT_ENTRYPOINTS.length} root entrypoints (0 unscoped rules overriding earlier @media max-width rules)`);
 }
 
 console.log('🎉 ALL CSS ARCHITECTURE ASSERTIONS PASSED!');

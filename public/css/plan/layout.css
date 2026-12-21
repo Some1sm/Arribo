@@ -443,12 +443,6 @@
       }
     }
 
-    @media (max-width: 480px) {
-      .walking-settings-grid {
-        grid-template-columns: 1fr;
-      }
-    }
-
     .plan-form-bare {
       padding: 0;
       background: transparent;

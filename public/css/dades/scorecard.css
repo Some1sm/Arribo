@@ -143,31 +143,6 @@
   outline-offset: 2px;
 }
 
-@media (max-width: 768px) {
-  .observatori-page .line-picker-filter-tabs {
-    gap: var(--space-2);
-    padding: var(--space-1);
-  }
-
-  .observatori-page .line-filter-tab {
-    min-height: var(--target-size-min);
-    padding: 0 12px;
-    touch-action: manipulation;
-    -webkit-tap-highlight-color: transparent;
-  }
-
-  .observatori-filter-group,
-  .observatori-mode-toggle-group {
-    gap: var(--space-2);
-    padding: var(--space-1);
-  }
-
-  .observatori-pill-btn {
-    min-height: var(--target-size-min);
-    padding: 0 0.85rem;
-  }
-}
-
 /* Icons inside tabs */
 .tab-icon {
   width: 14px;
@@ -266,6 +241,31 @@
   gap: 4px;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
+}
+
+@media (max-width: 768px) {
+  .observatori-page .line-picker-filter-tabs {
+    gap: var(--space-2);
+    padding: var(--space-1);
+  }
+
+  .observatori-page .line-filter-tab {
+    min-height: var(--target-size-min);
+    padding: 0 12px;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .observatori-filter-group,
+  .observatori-mode-toggle-group {
+    gap: var(--space-2);
+    padding: var(--space-1);
+  }
+
+  .observatori-pill-btn {
+    min-height: var(--target-size-min);
+    padding: 0 0.85rem;
+  }
 }
 
 .observatori-pill-btn:hover:not(.active) {

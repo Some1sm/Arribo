@@ -214,6 +214,58 @@
   cursor: pointer;
 }
 
+#journey-library h3 {
+  margin: 0.75rem 0 0.35rem 0;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.journey-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.35rem 0;
+}
+
+.journey-row button:first-child {
+  flex: 1;
+  text-align: left;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  color: var(--text-primary);
+  padding: 0.4rem 0.65rem;
+  font-size: 0.78rem;
+  font-family: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.journey-row button:first-child:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-focus);
+}
+
+.journey-row button[data-rename],
+.journey-row button[data-remove] {
+  padding: 0.35rem 0.5rem;
+  font-size: 0.76rem;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  color: var(--text-muted);
+}
+
+.journey-row button[data-rename]:hover,
+.journey-row button[data-remove]:hover {
+  color: var(--text-primary);
+  background: var(--bg-surface-hover);
+}
+
 @media (max-width: 768px) {
   .journey-actions-bar {
     gap: var(--space-3);
@@ -267,58 +319,6 @@
     outline-offset: 2px;
     border-radius: var(--radius-xs);
   }
-}
-
-#journey-library h3 {
-  margin: 0.75rem 0 0.35rem 0;
-  font-size: 0.74rem;
-  font-weight: 700;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.journey-row {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  margin: 0.35rem 0;
-}
-
-.journey-row button:first-child {
-  flex: 1;
-  text-align: left;
-  background: var(--bg-surface-elevated);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-xs);
-  color: var(--text-primary);
-  padding: 0.4rem 0.65rem;
-  font-size: 0.78rem;
-  font-family: inherit;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.journey-row button:first-child:hover {
-  background: var(--bg-surface-hover);
-  border-color: var(--border-focus);
-}
-
-.journey-row button[data-rename],
-.journey-row button[data-remove] {
-  padding: 0.35rem 0.5rem;
-  font-size: 0.76rem;
-  background: var(--bg-surface-elevated);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-xs);
-  color: var(--text-muted);
-}
-
-.journey-row button[data-rename]:hover,
-.journey-row button[data-remove]:hover {
-  color: var(--text-primary);
-  background: var(--bg-surface-hover);
 }
 
 /* Clean Route Search Button */
