@@ -498,7 +498,15 @@
           const badgeTextColor = this.chipInk(lColor);
           const lineMatch = (this.availableLines || []).find(l => (l.agencyId || 'mataro') === groupAgency && String(l.code || l.id).toUpperCase() === String(lineCode).toUpperCase());
           const lineTitle = lineMatch?.name || this.t('dades.lineNameFallback', { code: lineCode });
-          const lineAvg = (lineStops.reduce((sum, st) => sum + (Number(st.avgDelay) || 0), 0) / lineStops.length).toFixed(1);
+          let wSum = 0, wVisits = 0, groupOnTimeMaxMins;
+          for (const { onTimeMaxMins: om, avgDelay: ad, arrivalCount: ac } of lineStops) {
+            if (groupOnTimeMaxMins === undefined && om !== null && om !== undefined && om !== '' && Number.isFinite(+om)) groupOnTimeMaxMins = +om;
+            if (ad !== null && ad !== undefined && ad !== '' && Number.isFinite(+ad) && Number.isFinite(+ac) && +ac > 0) {
+              wSum += +ad * +ac;
+              wVisits += +ac;
+            }
+          }
+          const lineAvg = wVisits > 0 ? wSum / wVisits : null;
           const slowestStop = lineStops.reduce((prev, curr) => (prev.overallRank < curr.overallRank ? prev : curr), lineStops[0]);
 
           return `
@@ -511,7 +519,7 @@
                     <span class="observatori-group-count">(${lineStops.length} ${this.esc(this.t(lineStops.length === 1 ? 'dades.stopOne' : 'dades.stopMany'))})</span>
                   </div>
                   <div class="observatori-group-header-right">
-                    <span>${this.esc(this.t('dades.groupAvgDelay'))} <strong class="${Number(lineAvg) >= 3 ? 'u-text-danger' : 'u-text-warning'}">${this.formatSignedDelay(lineAvg, ' min', { fixed: 1, dec: true })}</strong></span>
+                    <span>${this.esc(this.t('dades.groupAvgDelay'))} <strong style="color:${this.delayColor(lineAvg, groupOnTimeMaxMins ?? 3)};">${this.formatSignedDelay(lineAvg, ' min', { fixed: 1, dec: true })}</strong></span>
                     <span class="observatori-group-slowest">${this.esc(this.t('dades.groupSlowest'))} <strong class="u-text-brand">#${slowestStop.overallRank}</strong> (${this.esc(slowestStop.stopName)})</span>
                   </div>
                 </div>
