@@ -533,16 +533,25 @@ func runSingleRefresherPass(t *testing.T, srcs []rtSource) {
 	gtfsCheckEvery = 24 * time.Hour
 	t.Cleanup(func() { gtfsCheckEvery = origEvery })
 
+	// Cancel only once the initial pass has finished: the import honours ctx, so
+	// a fixed sleep would abort slow (-race) imports mid-way.
+	passDone := make(chan struct{})
+	gtfsInitialPassHook = func() { close(passDone) }
+	t.Cleanup(func() { gtfsInitialPassHook = nil })
+
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	// Cancel shortly after the initial pass finishes by using a short ticker
-	// only if needed; here we instead wait for the initial safeCheck via a wrapper.
 	go func() {
 		defer close(done)
 		runTimetableRefresher(ctx, srcs)
 	}()
-	// Give the synchronous initial safeCheck time to complete.
-	time.Sleep(150 * time.Millisecond)
+	select {
+	case <-passDone:
+	case <-done:
+	case <-time.After(30 * time.Second):
+		cancel()
+		t.Fatal("runTimetableRefresher initial pass did not finish")
+	}
 	cancel()
 	select {
 	case <-done:

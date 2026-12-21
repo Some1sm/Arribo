@@ -130,6 +130,9 @@ func TestWorkerBridgeRestartReusesServerStaticSnapshot(t *testing.T) {
 	reports := newReportCache(serverWorld)
 	b := newWorkerBridge(serverWorld, reports)
 	defer func() {
+		// restartTimer/stabilityTimer/isShuttingDown are guarded by the server world
+		// lock (handleWorkerExit runs under b.s.mu); take it before b.mu, as the bridge does.
+		serverWorld.mu.Lock()
 		b.mu.Lock()
 		b.isShuttingDown = true
 		if b.restartTimer != nil {
@@ -139,6 +142,7 @@ func TestWorkerBridgeRestartReusesServerStaticSnapshot(t *testing.T) {
 			b.stabilityTimer.Stop()
 		}
 		b.mu.Unlock()
+		serverWorld.mu.Unlock()
 		b.outbox.close()
 		<-b.consumeDone
 	}()

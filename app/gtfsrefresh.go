@@ -34,6 +34,9 @@ const (
 var (
 	gtfsCheckEvery = time.Hour // how often staleness is checked
 	gtfsRefreshNow = time.Now  // clock hook for deterministic tests
+	// gtfsInitialPassHook, when set (tests only), runs after the refresher's first
+	// pass so callers can cancel without racing an in-flight import.
+	gtfsInitialPassHook func()
 )
 
 var gtfsDownloadTransport http.RoundTripper = newGTFSDownloadTransport()
@@ -451,6 +454,9 @@ func runTimetableRefresher(ctx context.Context, srcs []rtSource) {
 		recoverRun("GTFS:refresher", check)
 	}
 	safeCheck()
+	if gtfsInitialPassHook != nil {
+		gtfsInitialPassHook()
+	}
 	t := time.NewTicker(gtfsCheckEvery)
 	defer t.Stop()
 	for {
