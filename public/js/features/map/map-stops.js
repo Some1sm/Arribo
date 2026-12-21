@@ -104,7 +104,7 @@
       const rtBadge = cfg.leg.isRealTime
         ? `<span class="itinerary-node-rt itinerary-node-rt--live">${cfg.liveLabel}</span>`
         : `<span class="itinerary-node-rt itinerary-node-rt--sched">${cfg.schedLabel}</span>`;
-      html = `<div class="itinerary-node-badge ${cfg.nodeClass}" style="--node-color:${cfg.nodeColor};min-width:${cfg.iconSize[0]}px;"><span class="node-icon">${cfg.emoji}</span><div class="node-label"><div class="node-action node-action--row"><span>${escHtml(mapT('map.itin.boardLine', { line: cfg.leg.lineCode }, `Pujar a ${cfg.leg.lineCode}`))}</span>${depTimeHtml}</div><div class="node-name node-name--row"><span>${escHtml(cfg.stop.name)}</span>${rtBadge}</div></div></div>`;
+      html = `<div class="itinerary-node-badge ${cfg.nodeClass}" style="--node-color:${cfg.nodeColor};min-width:${cfg.iconSize[0]}px;"><span class="node-icon">${cfg.emoji}</span><div class="node-label"><div class="node-action node-action--row"><span>${escHtml(mapT('map.itin.boardLine', { line: cfg.leg.lineCode }, `Pujar a ${cfg.leg.lineCode}`))}</span>${depTimeHtml}</div><div class="node-name node-name--row"><span class="node-name-text">${escHtml(cfg.stop.name)}</span>${rtBadge}</div></div></div>`;
     }
 
     const icon = L.divIcon({ className: 'custom-itinerary-marker', html, iconSize: cfg.iconSize, iconAnchor: cfg.iconAnchor });
