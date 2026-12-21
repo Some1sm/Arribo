@@ -200,9 +200,50 @@
     return (isNaN(h) || isNaN(m)) ? 0 : (h * 3600 + m * 60);
   }
 
+  function resolveLocale(lang) {
+    const l = lang || global.ArriboI18n?.lang || 'ca';
+    return l === 'en' ? 'en-GB' : l === 'es' ? 'es-ES' : 'ca-ES';
+  }
+
   function formatTimeHHMM(timeStr) {
     if (!timeStr || typeof timeStr !== 'string') return timeStr || '--:--';
     return timeStr.replace(/^(\d{1,2}:\d{2}):\d{2}$/, '$1');
+  }
+
+  function formatCataloniaClock(value, opts) {
+    const o = opts || {};
+    const empty = o.empty !== undefined ? o.empty : '--:--';
+    if (value == null || value === '' || typeof value === 'boolean') return empty;
+    let d;
+    if (typeof value === 'string') {
+      const s = value.trim();
+      if (!s || s.startsWith('0001-') || s.startsWith('1970-')) return empty;
+      d = new Date(/^-?\d+(?:\.\d+)?$/.test(s) ? Number(s) : s);
+    } else {
+      d = typeof value === 'number' ? new Date(value) : typeof value.getTime === 'function' ? value : null;
+    }
+    if (!d || Number.isNaN(d.getTime()) || d.getUTCFullYear() <= 1970) return empty;
+    try {
+      return d.toLocaleTimeString(o.locale || resolveLocale(o.lang), {
+        timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+      });
+    } catch {
+      return empty;
+    }
+  }
+
+  function formatInt(val, opts) {
+    const o = opts || {};
+    const empty = o.empty !== undefined ? o.empty : '—';
+    if (val == null || val === '' || typeof val === 'boolean') return empty;
+    const raw = Number(val);
+    if (!Number.isFinite(raw)) return empty;
+    const n = Math.round(raw) || 0;
+    try {
+      return n.toLocaleString(o.locale || resolveLocale(o.lang), { maximumFractionDigits: 0 });
+    } catch {
+      return String(n);
+    }
   }
 
   function formatLocalizedNumber(val, opts = {}) {
@@ -268,7 +309,10 @@
     formatCoordAttr,
     freshness,
     timeStringToSeconds,
+    resolveLocale,
     formatTimeHHMM,
+    formatCataloniaClock,
+    formatInt,
     formatSignedDelay,
     formatPct,
     resolveDirection,

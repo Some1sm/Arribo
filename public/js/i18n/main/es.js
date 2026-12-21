@@ -61,6 +61,7 @@
     'zones.subtitle': "Haz clic en cualquier punto del mapa y ajusta el radio para ver todo el transporte disponible",
     'zones.gpsBtn': "GPS",
     'zones.radiusLabel': "Radio de búsqueda",
+    'zones.radius1500': "1,5 km",
     'zones.applyBtn': "Mostrar transporte de esta zona",
     'zones.addressPlaceholder': "Busca una dirección, calle o lugar (ej.: Balmes 120, Barcelona)...",
     'zones.addressAria': "Buscar una dirección",

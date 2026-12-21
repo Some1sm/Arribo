@@ -51,6 +51,8 @@ function makeEl(id, extra = {}) {
     selected: 0,
     setAttribute(k, v) { attrs.set(k, String(v)); },
     getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+    removeAttribute(k) { attrs.delete(k); },
+    classList: { toggle() {}, add() {}, remove() {}, contains() { return false; } },
     select() { this.selected++; },
     querySelector() { return null; },
     querySelectorAll() { return []; },
@@ -371,6 +373,79 @@ function testFormatSignedDelayAndFormatPct() {
   ok('TransitUtils.formatSignedDelay and TransitUtils.formatPct handle rounding, -0, locale decimals, and fallbacks');
 }
 
+function testLocaleClockAndIntFormatters() {
+  const env = createSharedUtilsEnv();
+  const { resolveLocale, formatCataloniaClock, formatInt } = env.TransitUtils;
+
+  // resolveLocale maps ca/es/en -> ca-ES/es-ES/en-GB and respects ArriboI18n.lang
+  assert.equal(resolveLocale('ca'), 'ca-ES');
+  assert.equal(resolveLocale('es'), 'es-ES');
+  assert.equal(resolveLocale('en'), 'en-GB');
+  assert.equal(resolveLocale('fr'), 'ca-ES');
+  env.i18n.lang = 'en';
+  assert.equal(resolveLocale(), 'en-GB');
+  env.i18n.lang = 'es';
+  assert.equal(resolveLocale(), 'es-ES');
+  env.i18n.lang = 'ca';
+  assert.equal(resolveLocale(), 'ca-ES');
+
+  // formatCataloniaClock: always Europe/Madrid 24h HH:MM regardless of host TZ
+  // Summer CEST (UTC+2): 2026-06-15T12:05:00Z -> 14:05; 2026-06-15T22:00:00Z -> 00:00
+  // Winter CET (UTC+1): 2026-01-15T12:05:00Z -> 13:05
+  const summerIso = '2026-06-15T12:05:00Z';
+  const summerMs = Date.parse(summerIso);
+  const midnightIso = '2026-06-15T22:00:00Z';
+  const winterIso = '2026-01-15T12:05:00Z';
+  for (const lang of ['ca', 'es', 'en']) {
+    env.i18n.lang = lang;
+    assert.equal(formatCataloniaClock(summerIso), '14:05', `${lang} ISO summer CEST`);
+    assert.equal(formatCataloniaClock(summerMs), '14:05', `${lang} epoch ms summer CEST`);
+    assert.equal(formatCataloniaClock(String(summerMs)), '14:05', `${lang} numeric string epoch ms`);
+    assert.equal(formatCataloniaClock(new Date(summerMs)), '14:05', `${lang} Date object`);
+    assert.equal(formatCataloniaClock(midnightIso), '00:00', `${lang} midnight h23`);
+    assert.equal(formatCataloniaClock(winterIso), '13:05', `${lang} winter CET`);
+  }
+
+  // Sentinel and invalid dates
+  assert.equal(formatCataloniaClock(null), '--:--');
+  assert.equal(formatCataloniaClock(undefined), '--:--');
+  assert.equal(formatCataloniaClock(''), '--:--');
+  assert.equal(formatCataloniaClock(false), '--:--');
+  assert.equal(formatCataloniaClock(0), '--:--');
+  assert.equal(formatCataloniaClock(-1000), '--:--');
+  assert.equal(formatCataloniaClock(NaN), '--:--');
+  assert.equal(formatCataloniaClock('0001-01-01T00:00:00Z'), '--:--');
+  assert.equal(formatCataloniaClock('1970-01-01T00:00:00Z'), '--:--');
+  assert.equal(formatCataloniaClock('1970-06-15T12:00:00Z'), '--:--');
+  assert.equal(formatCataloniaClock('not-a-date'), '--:--');
+  assert.equal(formatCataloniaClock('0001-01-01T00:00:00Z', { empty: '' }), '');
+  assert.equal(formatCataloniaClock(null, { empty: null }), null);
+
+  // formatInt: locale thousands separators, rounding, -0, and missing fallbacks
+  assert.equal(formatInt(12345, { lang: 'ca' }), (12345).toLocaleString('ca-ES'));
+  assert.equal(formatInt(12345, { lang: 'es' }), (12345).toLocaleString('es-ES'));
+  assert.equal(formatInt(12345, { lang: 'en' }), (12345).toLocaleString('en-GB'));
+  assert.equal(formatInt(1234, { lang: 'en' }), '1,234');
+  assert.equal(formatInt(0, { lang: 'ca' }), '0');
+  assert.equal(formatInt(-0, { lang: 'ca' }), '0');
+  assert.equal(formatInt(1234.6, { lang: 'en' }), '1,235');
+  assert.equal(formatInt(null), '—');
+  assert.equal(formatInt(undefined), '—');
+  assert.equal(formatInt(''), '—');
+  assert.equal(formatInt(false), '—');
+  assert.equal(formatInt(NaN), '—');
+  assert.equal(formatInt(Infinity), '—');
+  assert.equal(formatInt(null, { empty: '--' }), '--');
+  assert.equal(formatInt(undefined, { empty: '0' }), '0');
+
+  env.i18n.lang = 'en';
+  assert.equal(formatInt(2500), '2,500');
+  env.i18n.lang = 'ca';
+  assert.equal(formatInt(2500), (2500).toLocaleString('ca-ES'));
+
+  ok('TransitUtils.resolveLocale, formatCataloniaClock, and formatInt handle Europe/Madrid, sentinels, and ca/es/en locales');
+}
+
 async function testScreenDelegations() {
   // 1. Main app stops-browser.js: copyToClipboard delegates to TransitUtils.copyTextWithFeedback & fallbackCopyText removed
   {
@@ -436,6 +511,42 @@ async function testScreenDelegations() {
     env.i18n.lang = 'en';
     assert.equal(app.formatSignedDelay(-0.3, ' min', { dec: true }), '-0.3 min');
 
+    // obs-drilldown _clockOf delegates to TransitUtils.formatCataloniaClock (Europe/Madrid)
+    assert.equal(app._clockOf(Date.parse('2026-06-15T12:05:00Z')), '14:05');
+    assert.equal(app._clockOf(Date.parse('2026-06-15T22:00:00Z')), '00:00');
+    assert.equal(app._clockOf(0), '');
+    assert.equal(app._clockOf(null), '');
+
+    // obs-monthly renderMonthlyReport uses localized percentages, signed delays with min, and formatted integers
+    const monthlyEl = makeEl('journalism-monthly-container');
+    env.elements.set('journalism-monthly-container', monthlyEl);
+    app.initObservatoriTableScrolls = () => {};
+    app.renderAccessibleTable = ({ rowsHtml }) => `<table><tbody>${rowsHtml}</tbody></table>`;
+    const sampleMonthly = {
+      month: '2026-09',
+      summary: { totalVisits: 12345, onTimePct: 84.5, earlyPct: 3.2, latePct: 12.3, severeLatePct: null },
+      dataCoverage: { coveragePct: 98.1, activeFeedHours: 400, scheduledServiceHours: 408 },
+      linesPunctuality: [{ lineCode: 'L1', visitCount: 2500, onTimePct: 86.4, earlyPct: 2.1, latePct: 11.5, severeLatePct: 1.8, avgDelayMins: 1.4, maxDelayMins: 12.5 }],
+      hourlyPunctuality: [{ hourLabel: '08:00', visitCount: 1500, onTimePct: 79.2, earlyPct: 1.5, latePct: 19.3, severeLatePct: 3.4, avgDelayMins: -0.3 }],
+      worstStops: [{ stopName: 'Pl. Tereses', linesServed: 'L1', visitCount: 1250, onTimePct: 72.6, latePct: 27.4, severeLatePct: 5.1, avgDelayMins: 2.7 }]
+    };
+    env.i18n.lang = 'ca';
+    app.renderMonthlyReport(sampleMonthly);
+    assert.ok(monthlyEl.innerHTML.includes((12345).toLocaleString('ca-ES')), 'ca monthly totalVisits formatted');
+    assert.ok(monthlyEl.innerHTML.includes('84,5%'), 'ca monthly KPI pct uses comma decimal');
+    assert.ok(monthlyEl.innerHTML.includes('+1,4 min'), 'ca monthly avgDelay uses comma decimal and min');
+    assert.ok(monthlyEl.innerHTML.includes('+12,5 min'), 'ca monthly maxDelay uses comma decimal and min');
+    assert.ok(monthlyEl.innerHTML.includes('-0,3 min'), 'ca monthly negative delay uses comma decimal and min');
+    assert.ok(!monthlyEl.innerHTML.includes('12.5 m<'), 'monthly delays never use bare m unit');
+    assert.ok(monthlyEl.innerHTML.includes('<div class="kpi-val is-severe">--</div>'), 'missing KPI pct renders -- without %');
+
+    env.i18n.lang = 'en';
+    app.renderMonthlyReport(sampleMonthly);
+    assert.ok(monthlyEl.innerHTML.includes('12,345'), 'en monthly totalVisits uses comma thousands');
+    assert.ok(monthlyEl.innerHTML.includes('84.5%'), 'en monthly KPI pct uses dot decimal');
+    assert.ok(monthlyEl.innerHTML.includes('+1.4 min'), 'en monthly avgDelay uses dot decimal and min');
+    assert.ok(monthlyEl.innerHTML.includes('+12.5 min'), 'en monthly maxDelay uses dot decimal and min');
+
     // copyEdgeCases / copyAnomaliesReport / copyInvestigationReport
     const ecBtn = makeEl('btn-copy-edge-cases', { textContent: 'Copiar taula' });
     const anomBtn = makeEl('btn-copy-anomalies-report', { innerHTML: '<span>Copiar anom</span>' });
@@ -485,6 +596,160 @@ async function testScreenDelegations() {
   ok('screen clipboard and formatSignedDelay delegations work with zero regressions');
 }
 
+async function testOperatorsPlannerAndZoneRadiusFormatting() {
+  // 1. planner-core.js fmtClock delegates to TransitUtils.formatCataloniaClock
+  {
+    const env = createSharedUtilsEnv({
+      location: { search: '', pathname: '/plan' },
+      history: { replaceState() {}, pushState() {} },
+      localStorage: { getItem() { return null; }, setItem() {} },
+      URLSearchParams,
+      Intl,
+      setInterval() { return 0; },
+      clearInterval() {}
+    });
+    fl.loadPlanner(env.sandbox);
+    vm.runInContext('this.__PlannerPageApp = PlannerPageApp;', env.sandbox);
+    const planner = Object.create(env.sandbox.__PlannerPageApp.prototype);
+    for (const lang of ['ca', 'es', 'en']) {
+      env.i18n.lang = lang;
+      assert.equal(planner.fmtClock('2026-06-15T12:05:00Z'), '14:05', `planner fmtClock ${lang} CEST`);
+      assert.equal(planner.fmtClock('2026-01-15T12:05:00Z'), '13:05', `planner fmtClock ${lang} CET`);
+      assert.equal(planner.fmtClock('2026-06-15T22:00:00Z'), '00:00', `planner fmtClock ${lang} midnight`);
+      assert.equal(planner.fmtClock('0001-01-01T00:00:00Z'), '--:--', `planner fmtClock ${lang} sentinel`);
+    }
+  }
+
+  // 2. stopFeatures.js zone radius readout updates across ca/es/en
+  {
+    const env = createSharedUtilsEnv();
+    fl.runFilesInContext([fl.STOP_FEATURES_FILE], env.sandbox);
+    const valEl = makeEl('zone-radius-value');
+    const pillEl = makeEl('zone-preview-pill');
+    env.elements.set('zone-radius-value', valEl);
+    env.elements.set('zone-preview-pill', pillEl);
+    const host = { _zonePickerState: { radius: 1500 }, _zonePreviewState: { status: 'empty', radius: 1500 } };
+
+    env.i18n.lang = 'ca';
+    env.sandbox.TransitStopFeatures.renderZonePreviewPill.call(host);
+    assert.equal(valEl.textContent, '1,5 km');
+
+    env.i18n.lang = 'en';
+    env.sandbox.TransitStopFeatures.renderZonePreviewPill.call(host);
+    assert.equal(valEl.textContent, '1.5 km');
+
+    env.i18n.lang = 'es';
+    env.sandbox.TransitStopFeatures.renderZonePreviewPill.call(host);
+    assert.equal(valEl.textContent, '1,5 km');
+  }
+
+  // 3. observatori/operators.js formats visits, trips, and cancelled counts with active locale thousands separators
+  {
+    const docListeners = new Map();
+    const env = createSharedUtilsEnv({
+      setTimeout,
+      clearTimeout,
+      setInterval: () => 0,
+      clearInterval: () => {},
+      location: { search: '', pathname: '/dades' },
+      history: { replaceState() {}, pushState() {} },
+      URLSearchParams,
+      AbortController,
+      Intl,
+      CustomEvent: class CustomEvent { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
+      dispatchEvent() {},
+      fetch: async (url) => {
+        if (String(url).includes('/api/analytics/operators/line')) {
+          return {
+            ok: true,
+            json: async () => ({
+              success: true,
+              agencyId: 'rodalies',
+              line: 'R1',
+              visits: 12345,
+              byHour: [],
+              stations: [{ station: 'Mataró', avgDelay: 3.2, onTimePct: 82.5, maxDelay: 14, visits: 4321 }]
+            })
+          };
+        }
+        if (String(url).includes('/api/analytics/operators')) {
+          return {
+            ok: true,
+            json: async () => ({
+              success: true,
+              generatedAt: Date.parse('2026-06-15T12:05:00Z'),
+              operators: [{
+                id: 'rodalies',
+                name: 'Rodalies',
+                mode: 'rail',
+                tier: 'measured',
+                hasHistory: false,
+                onTimeMaxMins: 5,
+                onTimePct: 81.4,
+                avgDelay: 2.3,
+                maxDelay: 18,
+                visits: 23456,
+                trips: 1234,
+                cancelled: 1050,
+                lines: [{ line: 'R1', avgDelay: 2.3, onTimePct: 81.4, maxDelay: 18, visits: 15432, cancelled: 1020 }],
+                worstStations: [{ station: 'Mataró', avgDelay: 4.1, visits: 3456 }]
+              }]
+            })
+          };
+        }
+        return { ok: true, json: async () => ({ success: true, lines: [], operators: [] }) };
+      }
+    });
+    env.documentObj.body.dataset = {};
+    env.documentObj.querySelectorAll = () => [];
+    env.documentObj.addEventListener = (ev, fn) => {
+      if (!docListeners.has(ev)) docListeners.set(ev, []);
+      docListeners.get(ev).push(fn);
+    };
+    env.documentObj.dispatchEvent = (ev) => {
+      for (const fn of docListeners.get(ev.type) || []) fn(ev);
+    };
+    const section = makeEl('operators-section');
+    const body = makeEl('operators-body');
+    const updated = makeEl('operators-updated');
+    const lineDetail = makeEl('op-line-detail-rodalies');
+    env.elements.set('operators-section', section);
+    env.elements.set('operators-body', body);
+    env.elements.set('operators-updated', updated);
+    env.elements.set('op-line-detail-rodalies', lineDetail);
+
+    fl.runFilesInContext(['public/js/shared/requests.js', fl.OPERATORS_FILE], env.sandbox);
+    await new Promise(r => setTimeout(r, 20));
+
+    // Default Catalan formatting
+    assert.ok(body.innerHTML.includes((23456).toLocaleString('ca-ES')), 'ca operator card visits formatted');
+    assert.ok(body.innerHTML.includes((1234).toLocaleString('ca-ES')), 'ca operator card trips formatted');
+    assert.ok(body.innerHTML.includes((1050).toLocaleString('ca-ES')), 'ca operator card cancelled formatted');
+    assert.ok(body.innerHTML.includes((15432).toLocaleString('ca-ES')), 'ca linesTable visits formatted');
+    assert.ok(body.innerHTML.includes((1020).toLocaleString('ca-ES')), 'ca linesTable cancelled formatted');
+    assert.ok(body.innerHTML.includes(`n=${(3456).toLocaleString('ca-ES')}`), 'ca stationsList visits formatted');
+
+    // Switch to English and re-render
+    env.i18n.lang = 'en';
+    env.documentObj.dispatchEvent({ type: 'arribo:lang' });
+    assert.ok(body.innerHTML.includes('23,456'), 'en operator card visits formatted');
+    assert.ok(body.innerHTML.includes('1,234'), 'en operator card trips formatted');
+    assert.ok(body.innerHTML.includes('1,050'), 'en operator card cancelled formatted');
+    assert.ok(body.innerHTML.includes('15,432'), 'en linesTable visits formatted');
+    assert.ok(body.innerHTML.includes('1,020'), 'en linesTable cancelled formatted');
+    assert.ok(body.innerHTML.includes('n=3,456'), 'en stationsList visits formatted');
+
+    // Open line detail to verify lineDetailHtml formatting
+    const lineBtn = makeEl('line-btn', { dataset: { opAgency: 'rodalies', opLine: 'R1' } });
+    body.dispatch('click', { target: { closest: (sel) => (sel === '[data-op-line]' ? lineBtn : null) } });
+    await new Promise(r => setTimeout(r, 20));
+    assert.ok(lineDetail.innerHTML.includes('n=12,345'), 'en lineDetailHtml header visits formatted');
+    assert.ok(lineDetail.innerHTML.includes('<td>4,321</td>'), 'en lineDetailHtml station visits formatted');
+  }
+
+  ok('planner-core fmtClock, stopFeatures zone radius, and observatori/operators.js integer formatting work across ca/es/en');
+}
+
 (async () => {
   console.log('🧪 Testing shared clipboard and formatter utilities...');
   await testCopyTextWithFeedbackClipboardApi();
@@ -492,7 +757,9 @@ async function testScreenDelegations() {
   await testCopyTextWithFeedbackPromptFallback();
   await testCopyTextWithFeedbackWeakMapDeduplication();
   testFormatSignedDelayAndFormatPct();
+  testLocaleClockAndIntFormatters();
   await testScreenDelegations();
+  await testOperatorsPlannerAndZoneRadiusFormatting();
   console.log('🎉 ALL SHARED CLIPBOARD & FORMATTER TESTS PASSED!');
 })().catch((err) => {
   console.error(err);

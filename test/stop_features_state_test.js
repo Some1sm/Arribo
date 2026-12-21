@@ -771,13 +771,18 @@ async function testZonePickerAndPreview() {
   const h = createHarness({ useModalFocusManager: true });
   const host = h.createHost();
 
-  // formatZoneRadius
+  // formatZoneRadius (default Catalan uses comma decimals; English uses dot)
   assert.equal(host.formatZoneRadius(450), '450 m');
   assert.equal(host.formatZoneRadius(0), '800 m');
   assert.equal(host.formatZoneRadius(NaN), '800 m');
   assert.equal(host.formatZoneRadius(1000), '1 km');
-  assert.equal(host.formatZoneRadius(1500), '1.5 km');
+  assert.equal(host.formatZoneRadius(1500), '1,5 km');
   assert.equal(host.formatZoneRadius(3000), '3 km');
+  h.sandbox.ArriboI18n = { lang: 'en', t: (k) => k };
+  assert.equal(host.formatZoneRadius(1500), '1.5 km');
+  h.sandbox.ArriboI18n = { lang: 'es', t: (k) => k };
+  assert.equal(host.formatZoneRadius(1500), '1,5 km');
+  delete h.sandbox.ArriboI18n;
 
   // Build zone picker DOM
   const modal = h.ensureEl('zone-picker-modal-backdrop');
@@ -840,14 +845,14 @@ async function testZonePickerAndPreview() {
   slider.value = '1200';
   slider.dispatchEvent({ type: 'input' });
   assert.equal(host._zonePickerState.radius, 1200);
-  assert.equal(valEl.textContent, '1.2 km');
+  assert.equal(valEl.textContent, '1,2 km');
   assert.equal(h.leafletState.circles[0].radius, 1200);
 
   // Radius pill click updates slider, active class, circle, & fits bounds
   pillsWrap.dispatchEvent({ type: 'click', target: pill1500 });
   assert.equal(host._zonePickerState.radius, 1500);
   assert.equal(slider.value, '1500');
-  assert.equal(valEl.textContent, '1.5 km');
+  assert.equal(valEl.textContent, '1,5 km');
   assert.equal(pill1500.classList.contains('active'), true);
   assert.equal(pill500.classList.contains('active'), false);
   assert.ok(h.leafletState.maps[0].fitBoundsCalls.length >= 1);
@@ -879,7 +884,7 @@ async function testZonePickerAndPreview() {
   const previewEmptyReq = h.pendingFetches[h.pendingFetches.length - 1];
   previewEmptyReq.resolveJson({ stops: [] });
   await h.flushMicrotasks();
-  assert.equal(previewPill.textContent, 'Cap parada dins de 1.5 km');
+  assert.equal(previewPill.textContent, 'Cap parada dins de 1,5 km');
 
   // Geocode search: < 2 chars clears dropdown without fetching
   const fetchCountBefore = h.pendingFetches.length;

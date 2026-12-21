@@ -5,8 +5,11 @@
 (function () {
   'use strict';
   const lang = () => (window.ArriboI18n ? window.ArriboI18n.lang : 'ca');
-  const locale = () => (lang() === 'en' ? 'en-GB' : (lang() === 'es' ? 'es-ES' : 'ca-ES'));
+  const locale = () => window.TransitUtils?.resolveLocale?.(lang()) || (lang() === 'en' ? 'en-GB' : (lang() === 'es' ? 'es-ES' : 'ca-ES'));
   const dec = v => (lang() === 'en' ? String(v) : String(v).replace('.', ','));
+  const fmtInt = (v, empty = '—') => (window.TransitUtils?.formatInt
+    ? window.TransitUtils.formatInt(v, { lang: lang(), empty })
+    : (v == null || v === '' || !Number.isFinite(Number(v)) ? empty : Math.round(Number(v)).toLocaleString(locale())));
 
   const section = document.getElementById('operators-section');
   const body = document.getElementById('operators-body');
@@ -448,15 +451,16 @@
 
 
   function lineDetailHtml(d) {
-    if (!d.visits) return `<p class="op-empty">${window.TransitUtils.esc(window.TransitUtils.t('ops.lineEmpty', { line: d.line }))}</p>`;
+    const U = window.TransitUtils;
+    if (!d.visits) return `<p class="op-empty">${U.esc(U.t('ops.lineEmpty', { line: d.line }))}</p>`;
     const opMeta = lastOps.find(o => o.id === d.agencyId);
     const hasHist = !opMeta || opMeta.hasHistory !== false;
-    const rows = d.stations.map(s => `<tr${s.onProfile === false ? ' class="op-off-profile"' : ''}><th scope="row">${window.TransitUtils.esc(s.station)}</th><td class="${delayClass(s.avgDelay, d.onTimeMaxMins || opMeta?.onTimeMaxMins)}">${window.TransitUtils.esc(fmtMin(s.avgDelay))}</td><td>${window.TransitUtils.esc(fmtPct(s.onTimePct))}</td><td>${window.TransitUtils.esc(fmtMin(s.maxDelay))}</td><td>${s.visits}</td></tr>`).join('');
-    const order = d.stationOrder === 'line' ? window.TransitUtils.t('ops.orderLine') : window.TransitUtils.t('ops.orderDelay');
-    return `<div class="op-line-detail-head"><h5><span class="line-badge" data-line="${window.TransitUtils.esc(`${d.agencyId}:${d.line}`)}">${window.TransitUtils.esc(d.line)}</span> ${window.TransitUtils.esc(window.TransitUtils.t('dades.contrastVisitsTip', { n: d.visits }))}</h5><button type="button" class="btn btn-ghost btn-sm" data-op-line-close>${window.TransitUtils.esc(window.TransitUtils.t('ops.close'))}</button></div>
+    const rows = d.stations.map(s => `<tr${s.onProfile === false ? ' class="op-off-profile"' : ''}><th scope="row">${U.esc(s.station)}</th><td class="${delayClass(s.avgDelay, d.onTimeMaxMins || opMeta?.onTimeMaxMins)}">${U.esc(fmtMin(s.avgDelay))}</td><td>${U.esc(fmtPct(s.onTimePct))}</td><td>${U.esc(fmtMin(s.maxDelay))}</td><td>${fmtInt(s.visits, '0')}</td></tr>`).join('');
+    const order = d.stationOrder === 'line' ? U.t('ops.orderLine') : U.t('ops.orderDelay');
+    return `<div class="op-line-detail-head"><h5><span class="line-badge" data-line="${U.esc(`${d.agencyId}:${d.line}`)}">${U.esc(d.line)}</span> ${U.esc(U.t('dades.contrastVisitsTip', { n: fmtInt(d.visits, '0') }))}</h5><button type="button" class="btn btn-ghost btn-sm" data-op-line-close>${U.esc(U.t('ops.close'))}</button></div>
       ${hourStrip(d.byHour || [], d.onTimeMaxMins || 5)}
-      ${hasHist ? `<div class="op-trend-block" id="op-trend-line-${window.TransitUtils.esc(d.agencyId)}" data-line="${window.TransitUtils.esc(d.line)}">${trendHtml(trendData.get(trendKey(d.agencyId, d.line))?.data || null, trendFailed.has(trendKey(d.agencyId, d.line)))}</div>` : ''}
-      ${window.TransitUtils.renderScrollableRegion({ className: 'op-table-wrap', content: `<table class="op-table"><caption>${window.TransitUtils.esc(window.TransitUtils.t('ops.byStationCaption', { order }))}</caption><thead><tr><th scope="col">${window.TransitUtils.esc(window.TransitUtils.t('ops.colStation'))}</th><th scope="col">${window.TransitUtils.esc(window.TransitUtils.t('ops.colAvgDelay'))}</th><th scope="col">${window.TransitUtils.esc(window.TransitUtils.t('ops.colPunctuality'))}</th><th scope="col">${window.TransitUtils.esc(window.TransitUtils.t('ops.colMax'))}</th><th scope="col">${window.TransitUtils.esc(window.TransitUtils.t('dades.contrastColVisits'))}</th></tr></thead><tbody>${rows}</tbody></table>` })}`;
+      ${hasHist ? `<div class="op-trend-block" id="op-trend-line-${U.esc(d.agencyId)}" data-line="${U.esc(d.line)}">${trendHtml(trendData.get(trendKey(d.agencyId, d.line))?.data || null, trendFailed.has(trendKey(d.agencyId, d.line)))}</div>` : ''}
+      ${window.TransitUtils.renderScrollableRegion({ className: 'op-table-wrap', content: `<table class="op-table"><caption>${U.esc(U.t('ops.byStationCaption', { order }))}</caption><thead><tr><th scope="col">${U.esc(U.t('ops.colStation'))}</th><th scope="col">${U.esc(U.t('ops.colAvgDelay'))}</th><th scope="col">${U.esc(U.t('ops.colPunctuality'))}</th><th scope="col">${U.esc(U.t('ops.colMax'))}</th><th scope="col">${U.esc(U.t('dades.contrastColVisits'))}</th></tr></thead><tbody>${rows}</tbody></table>` })}`;
   }
 
   async function loadLine() {
@@ -623,20 +627,23 @@
 
   function linesTable(op) {
     if (!op.lines || !op.lines.length) return '';
+    const U = window.TransitUtils;
     // Cancellations per line, when the operator reports them (rail).
     const hasCancel = op.mode === 'rail' && op.lines.some(l => typeof l.cancelled === 'number');
-    const rows = op.lines.map(l => `<tr><th scope="row"><button type="button" class="op-line-btn" data-op-agency="${window.TransitUtils.esc(op.id)}" data-op-line="${window.TransitUtils.esc(l.line)}" aria-expanded="${String(Boolean(openLine && openLine.agency === op.id && openLine.line === l.line))}" title="${window.TransitUtils.esc(window.TransitUtils.t('ops.lineDetailTitle', { line: l.line }))}"><span class="line-badge" data-line="${window.TransitUtils.esc(`${op.id}:${l.line}`)}">${window.TransitUtils.esc(l.line)}</span></button></th><td class="${delayClass(l.avgDelay, op.onTimeMaxMins)}">${window.TransitUtils.esc(fmtMin(l.avgDelay))}</td><td>${window.TransitUtils.esc(fmtPct(l.onTimePct))}</td><td>${window.TransitUtils.esc(fmtMin(l.maxDelay))}</td><td>${l.visits}</td>${hasCancel ? `<td class="${l.cancelled > 0 ? 'op-severe' : ''}">${Number(l.cancelled) || 0}</td>` : ''}</tr>`).join('');
-    return window.TransitUtils.renderScrollableRegion({ className: 'op-table-wrap', content: `<table class="op-table"><caption>${window.TransitUtils.esc(window.TransitUtils.t('ops.linesCaption'))}</caption><thead><tr><th scope="col">${window.TransitUtils.esc(window.TransitUtils.t('dades.contrastColLine'))}</th><th scope="col">${window.TransitUtils.esc(window.TransitUtils.t('ops.colAvgDelay'))}</th><th scope="col">${window.TransitUtils.esc(window.TransitUtils.t('ops.colPunctuality'))}</th><th scope="col">${window.TransitUtils.esc(window.TransitUtils.t('ops.colMax'))}</th><th scope="col">${window.TransitUtils.esc(window.TransitUtils.t('dades.contrastColVisits'))}</th>${hasCancel ? `<th scope="col" title="${window.TransitUtils.esc(window.TransitUtils.t('ops.kpiCancelledTitle'))}">${window.TransitUtils.esc(window.TransitUtils.t('ops.colCancelled'))}</th>` : ''}</tr></thead><tbody>${rows}</tbody></table>` });
+    const rows = op.lines.map(l => `<tr><th scope="row"><button type="button" class="op-line-btn" data-op-agency="${U.esc(op.id)}" data-op-line="${U.esc(l.line)}" aria-expanded="${String(Boolean(openLine && openLine.agency === op.id && openLine.line === l.line))}" title="${U.esc(U.t('ops.lineDetailTitle', { line: l.line }))}"><span class="line-badge" data-line="${U.esc(`${op.id}:${l.line}`)}">${U.esc(l.line)}</span></button></th><td class="${delayClass(l.avgDelay, op.onTimeMaxMins)}">${U.esc(fmtMin(l.avgDelay))}</td><td>${U.esc(fmtPct(l.onTimePct))}</td><td>${U.esc(fmtMin(l.maxDelay))}</td><td>${fmtInt(l.visits, '0')}</td>${hasCancel ? `<td class="${l.cancelled > 0 ? 'op-severe' : ''}">${fmtInt(Number(l.cancelled) || 0, '0')}</td>` : ''}</tr>`).join('');
+    return window.TransitUtils.renderScrollableRegion({ className: 'op-table-wrap', content: `<table class="op-table"><caption>${U.esc(U.t('ops.linesCaption'))}</caption><thead><tr><th scope="col">${U.esc(U.t('dades.contrastColLine'))}</th><th scope="col">${U.esc(U.t('ops.colAvgDelay'))}</th><th scope="col">${U.esc(U.t('ops.colPunctuality'))}</th><th scope="col">${U.esc(U.t('ops.colMax'))}</th><th scope="col">${U.esc(U.t('dades.contrastColVisits'))}</th>${hasCancel ? `<th scope="col" title="${U.esc(U.t('ops.kpiCancelledTitle'))}">${U.esc(U.t('ops.colCancelled'))}</th>` : ''}</tr></thead><tbody>${rows}</tbody></table>` });
   }
 
   function stationsList(op) {
     if (!op.worstStations || !op.worstStations.length) return '';
-    const items = op.worstStations.map(s => `<li><span class="op-station">${window.TransitUtils.esc(s.station)}</span><span class="${delayClass(s.avgDelay, op.onTimeMaxMins)}">${window.TransitUtils.esc(fmtMin(s.avgDelay))}</span><span class="op-muted">${window.TransitUtils.esc(window.TransitUtils.t('dades.contrastVisitsTip', { n: s.visits }))}</span></li>`).join('');
+    const U = window.TransitUtils;
+    const items = op.worstStations.map(s => `<li><span class="op-station">${U.esc(s.station)}</span><span class="${delayClass(s.avgDelay, op.onTimeMaxMins)}">${U.esc(fmtMin(s.avgDelay))}</span><span class="op-muted">${U.esc(U.t('dades.contrastVisitsTip', { n: fmtInt(s.visits, '0') }))}</span></li>`).join('');
     const titleKey = op.mode === 'rail' ? 'ops.worstStationsTitle' : 'ops.worstStopsTitle';
-    return `<div class="op-stations"><h4>${window.TransitUtils.esc(window.TransitUtils.t(titleKey))}</h4><ol>${items}</ol></div>`;
+    return `<div class="op-stations"><h4>${U.esc(U.t(titleKey))}</h4><ol>${items}</ol></div>`;
   }
 
   function card(op) {
+    const U = window.TransitUtils;
     const isTimetable = op.tier === 'timetable';
     const empty = !op.visits;
     const isBus = op.mode === 'bus';
@@ -648,36 +655,36 @@
     const method = methodLine(op.method);
     const fallbackChip = badge || isTimetable
       ? ''
-      : `<span class="chip chip-scheduled" title="${window.TransitUtils.esc(op.source)}">${window.TransitUtils.esc(window.TransitUtils.t('ops.realtimeForecast'))}</span>`;
-    return `<article class="card-inset op-operator" aria-labelledby="op-${window.TransitUtils.esc(op.id)}"${op.tier ? ` data-operator-tier="${window.TransitUtils.esc(op.tier)}"` : ''}>
+      : `<span class="chip chip-scheduled" title="${U.esc(op.source)}">${U.esc(U.t('ops.realtimeForecast'))}</span>`;
+    return `<article class="card-inset op-operator" aria-labelledby="op-${U.esc(op.id)}"${op.tier ? ` data-operator-tier="${U.esc(op.tier)}"` : ''}>
       <header class="op-card-header">
         <div class="op-card-head">
           <div class="op-head-title">
-            <h4 id="op-${window.TransitUtils.esc(op.id)}" class="op-name">${window.TransitUtils.esc(op.name)}</h4>
+            <h4 id="op-${U.esc(op.id)}" class="op-name">${U.esc(op.name)}</h4>
             ${badge}
           </div>
           ${fallbackChip}
         </div>
         ${method}
       </header>
-      ${isTimetable ? `<p class="op-empty" data-tier-empty="timetable">${window.TransitUtils.esc(window.TransitUtils.t('tier.noRealtime'))}</p>` : (empty ? `<p class="op-empty">${window.TransitUtils.esc(window.TransitUtils.t('ops.noVisitsPeriod'))}</p>` : `
+      ${isTimetable ? `<p class="op-empty" data-tier-empty="timetable">${U.esc(U.t('tier.noRealtime'))}</p>` : (empty ? `<p class="op-empty">${U.esc(U.t('ops.noVisitsPeriod'))}</p>` : `
       <div class="op-kpis">
-        <div class="kpi"><span class="kpi-label">${window.TransitUtils.esc(window.TransitUtils.t('ops.kpiPunctuality', { max: op.onTimeMaxMins }))}</span><span class="kpi-value">${window.TransitUtils.esc(fmtPct(op.onTimePct))}</span></div>
-        <div class="kpi"><span class="kpi-label">${window.TransitUtils.esc(window.TransitUtils.t('ops.colAvgDelay'))}</span><span class="kpi-value${delayVerdict(op.avgDelay, op.onTimeMaxMins)}">${window.TransitUtils.esc(fmtMin(op.avgDelay))}</span></div>
-        <div class="kpi"><span class="kpi-label">${window.TransitUtils.esc(window.TransitUtils.t('ops.kpiMaxDelay'))}</span><span class="kpi-value">${window.TransitUtils.esc(fmtMin(op.maxDelay))}</span></div>
-        <div class="kpi"><span class="kpi-label">${window.TransitUtils.esc(window.TransitUtils.t(visitsKey))}</span><span class="kpi-value">${op.visits}</span></div>
-        <div class="kpi"><span class="kpi-label">${window.TransitUtils.esc(window.TransitUtils.t(vehiclesKey))}</span><span class="kpi-value">${op.trips}</span></div>
-        ${showCancelled ? `<div class="kpi" title="${window.TransitUtils.esc(window.TransitUtils.t('ops.kpiCancelledTitle'))}"><span class="kpi-label">${window.TransitUtils.esc(window.TransitUtils.t('dades.allKpiCancelled'))}</span><span class="kpi-value${op.cancelled > 0 ? ' is-bad' : ''}">${op.cancelled}</span></div>` : ''}
+        <div class="kpi"><span class="kpi-label">${U.esc(U.t('ops.kpiPunctuality', { max: op.onTimeMaxMins }))}</span><span class="kpi-value">${U.esc(fmtPct(op.onTimePct))}</span></div>
+        <div class="kpi"><span class="kpi-label">${U.esc(U.t('ops.colAvgDelay'))}</span><span class="kpi-value${delayVerdict(op.avgDelay, op.onTimeMaxMins)}">${U.esc(fmtMin(op.avgDelay))}</span></div>
+        <div class="kpi"><span class="kpi-label">${U.esc(U.t('ops.kpiMaxDelay'))}</span><span class="kpi-value">${U.esc(fmtMin(op.maxDelay))}</span></div>
+        <div class="kpi"><span class="kpi-label">${U.esc(U.t(visitsKey))}</span><span class="kpi-value">${fmtInt(op.visits)}</span></div>
+        <div class="kpi"><span class="kpi-label">${U.esc(U.t(vehiclesKey))}</span><span class="kpi-value">${fmtInt(op.trips)}</span></div>
+        ${showCancelled ? `<div class="kpi" title="${U.esc(U.t('ops.kpiCancelledTitle'))}"><span class="kpi-label">${U.esc(U.t('dades.allKpiCancelled'))}</span><span class="kpi-value${op.cancelled > 0 ? ' is-bad' : ''}">${fmtInt(op.cancelled, '0')}</span></div>` : ''}
       </div>
       ${bucketBar(op)}
-      ${op.hasHistory === false ? '' : `<div class="op-trend-block" id="op-trend-${window.TransitUtils.esc(op.id)}">${trendHtml(trendData.get(trendKey(op.id, ''))?.data || null, trendFailed.has(trendKey(op.id, '')))}</div>`}
+      ${op.hasHistory === false ? '' : `<div class="op-trend-block" id="op-trend-${U.esc(op.id)}">${trendHtml(trendData.get(trendKey(op.id, ''))?.data || null, trendFailed.has(trendKey(op.id, '')))}</div>`}
       ${linesTable(op)}
-      <div class="op-line-detail" id="op-line-detail-${window.TransitUtils.esc(op.id)}" aria-live="polite"></div>
+      <div class="op-line-detail" id="op-line-detail-${U.esc(op.id)}" aria-live="polite"></div>
       ${stationsList(op)}`)}
-      ${op.source ? `<details class="op-source"><summary>${window.TransitUtils.esc(window.TransitUtils.t('ops.sourceQuestion'))}</summary><p>${window.TransitUtils.esc(op.source)}</p></details>` : ''}
+      ${op.source ? `<details class="op-source"><summary>${U.esc(U.t('ops.sourceQuestion'))}</summary><p>${U.esc(op.source)}</p></details>` : ''}
       <div class="op-card-footer">
         ${isTimetable ? '' : feedLine(op)}
-        ${isTimetable ? '' : `<button type="button" class="btn btn-ghost btn-sm op-card-inspect" data-jump-scope="${window.TransitUtils.esc(op.id)}">${window.TransitUtils.esc(window.TransitUtils.t('ops.inspectOperator'))}</button>`}
+        ${isTimetable ? '' : `<button type="button" class="btn btn-ghost btn-sm op-card-inspect" data-jump-scope="${U.esc(op.id)}">${U.esc(U.t('ops.inspectOperator'))}</button>`}
       </div>
     </article>`;
   }

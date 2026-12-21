@@ -61,6 +61,7 @@
     'zones.subtitle': "Click anywhere on the map and adjust the radius to see all available public transport",
     'zones.gpsBtn': "GPS",
     'zones.radiusLabel': "Search radius",
+    'zones.radius1500': "1.5 km",
     'zones.applyBtn': "Show transport in this area",
     'zones.addressPlaceholder': "Search an address, street or place (e.g. Balmes 120, Barcelona)...",
     'zones.addressAria': "Search an address",

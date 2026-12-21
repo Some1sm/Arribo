@@ -161,7 +161,9 @@
 
   formatZoneRadius(meters) {
     const m = Math.round(Number(meters) || 800);
-    return m >= 1000 ? `${(m / 1000).toFixed(m % 1000 === 0 ? 0 : 1)} km` : `${m} m`;
+    if (m < 1000) return `${m} m`;
+    const km = (m / 1000).toFixed(m % 1000 === 0 ? 0 : 1);
+    return `${(global.ArriboI18n?.lang || 'ca') === 'en' ? km : km.replace('.', ',')} km`;
   },
 
   openZonePicker() {
@@ -456,6 +458,8 @@
   },
 
   renderZonePreviewPill({ announce = false } = {}) {
+    const valEl = document.getElementById('zone-radius-value');
+    if (valEl && this._zonePickerState?.radius !== undefined) valEl.textContent = global.TransitStopFeatures.formatZoneRadius(this._zonePickerState.radius);
     const state = this._zonePreviewState;
     const pill = document.getElementById('zone-preview-pill');
     if (!state || !pill) return;

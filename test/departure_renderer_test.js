@@ -438,4 +438,76 @@ function loadTransitApp() {
   ok('midnight rollover layover, dSec < aSec clamping, pillClass fallback, and scheduled delayMins: 0 guard work as expected');
 }
 
+// 5. Europe/Madrid clock formatting for expectedIso / aimedIso regardless of runtime TZ + sentinel guards
+{
+  const { makeApp, getOrCreate } = loadTransitApp();
+  const app = makeApp();
+  const etaBig = getOrCreate('eta-big-display');
+  const etaClock = getOrCreate('eta-clock-display');
+  const etaPill = getOrCreate('eta-status-pill');
+  const etaStatus = getOrCreate('eta-status-text');
+
+  // 2026-06-15T12:05:00Z = 14:05 CEST (Europe/Madrid); 2026-06-15T12:00:00Z = 14:00 CEST
+  // 2026-01-15T12:05:00Z = 13:05 CET (Europe/Madrid)
+  app.renderEtaDisplay(
+    {
+      expectedIso: '2026-06-15T12:05:00Z',
+      aimedIso: '2026-06-15T12:00:00Z',
+      minutesAway: 4,
+      isRealTime: true
+    },
+    etaBig,
+    etaClock,
+    etaPill,
+    etaStatus
+  );
+  assert.ok(etaClock.innerHTML.includes('<strong>14:05</strong>'), 'renderEtaDisplay formats expectedIso in Europe/Madrid CEST');
+  assert.ok(etaClock.innerHTML.includes('<strong>14:00</strong>'), 'renderEtaDisplay formats aimedIso in Europe/Madrid CEST');
+
+  // Sentinel dates (0001- and 1970-) fall back cleanly to departureTime
+  app.renderEtaDisplay(
+    {
+      expectedIso: '0001-01-01T00:00:00Z',
+      aimedIso: '1970-01-01T00:00:00Z',
+      departureTime: '09:30',
+      minutesAway: 10,
+      isRealTime: false
+    },
+    etaBig,
+    etaClock,
+    etaPill,
+    etaStatus
+  );
+  assert.ok(etaClock.textContent.includes('09:30'), 'renderEtaDisplay ignores sentinel 0001-/1970- ISO timestamps');
+
+  // buildDepartureRowsHtml formats expectedIso and aimedIso in Europe/Madrid (summer + winter + midnight)
+  const isoRowsHtml = app.buildDepartureRowsHtml([
+    {
+      expectedIso: '2026-06-15T12:05:00Z',
+      aimedIso: '2026-06-15T12:00:00Z',
+      minutesAway: 5,
+      delayMins: 5,
+      isRealTime: true,
+      destination: 'Hospital'
+    },
+    {
+      expectedIso: '2026-01-15T12:05:00Z',
+      minutesAway: 10,
+      isRealTime: false,
+      destination: 'Rodalies'
+    },
+    {
+      expectedIso: '2026-06-15T22:00:00Z',
+      minutesAway: 15,
+      isRealTime: false,
+      destination: 'Cirera'
+    }
+  ]);
+  assert.ok(isoRowsHtml.includes('<span class="dep-clock">14:05</span>'), 'buildDepartureRowsHtml formats expectedIso in CEST');
+  assert.ok(isoRowsHtml.includes('time=14:00'), 'buildDepartureRowsHtml formats aimedIso in CEST');
+  assert.ok(isoRowsHtml.includes('<span class="dep-clock">13:05</span>'), 'buildDepartureRowsHtml formats expectedIso in CET');
+  assert.ok(isoRowsHtml.includes('<span class="dep-clock">00:00</span>'), 'buildDepartureRowsHtml formats midnight as 00:00 (h23)');
+  ok('renderEtaDisplay and buildDepartureRowsHtml format expectedIso/aimedIso in Europe/Madrid and guard sentinel dates');
+}
+
 console.log('🎉 ALL DEPARTURE RENDERER ASSERTIONS PASSED!');

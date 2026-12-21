@@ -123,6 +123,11 @@
       const worst = data.worstStops || [];
       const cov = data.dataCoverage || {};
       const loc = this.locale();
+      const lang = this.lang();
+      const U = window.TransitUtils;
+      const fmtInt = (v, empty = '--') => (U?.formatInt ? U.formatInt(v, { lang, empty }) : (v == null ? empty : Number(v).toLocaleString(loc)));
+      const fmtPct = (v, empty = '--') => (U?.formatPct ? U.formatPct(v, { dec: true, lang, empty }) : (v == null ? empty : `${v}%`));
+      const fmtDelay = (v, empty = '—') => (U?.formatSignedDelay ? this.formatSignedDelay(v, ' min', { dec: true, lang, empty }) : (v == null ? empty : `${v} min`));
 
       const genDate = data.generationTimestamp
         ? new Date(data.generationTimestamp).toLocaleString(loc, { timeZone: 'Europe/Madrid' })
@@ -136,13 +141,13 @@
         return `
           <tr>
             <td>${badgeHtml}</td>
-            <td class="monthly-cell-num">${l.visitCount.toLocaleString(loc)}</td>
-            <td class="monthly-cell-on-time">${l.onTimePct}%</td>
-            <td class="monthly-cell-early">${l.earlyPct}%</td>
-            <td class="monthly-cell-late">${l.latePct}%</td>
-            <td class="monthly-cell-severe">${l.severeLatePct}%</td>
-            <td class="monthly-cell-num">${l.avgDelayMins > 0 ? '+' : ''}${l.avgDelayMins} m</td>
-            <td class="monthly-cell-num">${l.maxDelayMins} m</td>
+            <td class="monthly-cell-num">${fmtInt(l.visitCount)}</td>
+            <td class="monthly-cell-on-time">${fmtPct(l.onTimePct)}</td>
+            <td class="monthly-cell-early">${fmtPct(l.earlyPct)}</td>
+            <td class="monthly-cell-late">${fmtPct(l.latePct)}</td>
+            <td class="monthly-cell-severe">${fmtPct(l.severeLatePct)}</td>
+            <td class="monthly-cell-num">${fmtDelay(l.avgDelayMins)}</td>
+            <td class="monthly-cell-num">${fmtDelay(l.maxDelayMins)}</td>
           </tr>
         `;
       }).join('');
@@ -151,12 +156,12 @@
         return `
           <tr>
             <td><strong>${this.esc(h.hourLabel)}</strong></td>
-            <td class="monthly-cell-num">${h.visitCount.toLocaleString(loc)}</td>
-            <td class="monthly-cell-on-time">${h.onTimePct}%</td>
-            <td class="monthly-cell-early">${h.earlyPct}%</td>
-            <td class="monthly-cell-late">${h.latePct}%</td>
-            <td class="monthly-cell-severe">${h.severeLatePct}%</td>
-            <td class="monthly-cell-num">${h.avgDelayMins > 0 ? '+' : ''}${h.avgDelayMins} m</td>
+            <td class="monthly-cell-num">${fmtInt(h.visitCount)}</td>
+            <td class="monthly-cell-on-time">${fmtPct(h.onTimePct)}</td>
+            <td class="monthly-cell-early">${fmtPct(h.earlyPct)}</td>
+            <td class="monthly-cell-late">${fmtPct(h.latePct)}</td>
+            <td class="monthly-cell-severe">${fmtPct(h.severeLatePct)}</td>
+            <td class="monthly-cell-num">${fmtDelay(h.avgDelayMins)}</td>
           </tr>
         `;
       }).join('');
@@ -167,11 +172,11 @@
             <td class="monthly-cell-center">${idx + 1}</td>
             <td><strong>${this.esc(w.stopName)}</strong></td>
             <td><span class="monthly-stop-lines">${this.esc(w.linesServed || '')}</span></td>
-            <td class="monthly-cell-num">${w.visitCount.toLocaleString(loc)}</td>
-            <td class="monthly-cell-on-time">${w.onTimePct}%</td>
-            <td class="monthly-cell-late">${w.latePct}%</td>
-            <td class="monthly-cell-severe">${w.severeLatePct}%</td>
-            <td class="monthly-cell-severe-bold">${w.avgDelayMins > 0 ? '+' : ''}${w.avgDelayMins} m</td>
+            <td class="monthly-cell-num">${fmtInt(w.visitCount)}</td>
+            <td class="monthly-cell-on-time">${fmtPct(w.onTimePct)}</td>
+            <td class="monthly-cell-late">${fmtPct(w.latePct)}</td>
+            <td class="monthly-cell-severe">${fmtPct(w.severeLatePct)}</td>
+            <td class="monthly-cell-severe-bold">${fmtDelay(w.avgDelayMins)}</td>
           </tr>
         `;
       }).join('') : `<tr><td colspan="8" class="monthly-empty-cell">${this.esc(this.t('dades.mWorstEmpty'))}</td></tr>`;
@@ -205,27 +210,27 @@
           <h3 class="monthly-section-heading monthly-section-heading-first">${this.esc(this.t('dades.mSec1'))}</h3>
           <div class="monthly-kpi-grid">
             <div class="monthly-kpi-card">
-              <div class="kpi-val">${(s.totalVisits || 0).toLocaleString(loc)}</div>
+              <div class="kpi-val">${fmtInt(s.totalVisits ?? 0, '0')}</div>
               <div class="kpi-lbl">${this.esc(this.t(s.basis === 'delay_logs' ? 'dades.mKpiSamplesFallback' : 'dades.mKpiVisits'))}</div>
             </div>
             <div class="monthly-kpi-card">
-              <div class="kpi-val is-on-time">${s.onTimePct ?? '--'}%</div>
+              <div class="kpi-val is-on-time">${fmtPct(s.onTimePct)}</div>
               <div class="kpi-lbl">${this.esc(this.t('dades.mKpiPunctuality'))}</div>
             </div>
             <div class="monthly-kpi-card">
-              <div class="kpi-val is-early">${s.earlyPct ?? '--'}%</div>
+              <div class="kpi-val is-early">${fmtPct(s.earlyPct)}</div>
               <div class="kpi-lbl">${this.esc(this.t('dades.mKpiEarly'))}</div>
             </div>
             <div class="monthly-kpi-card">
-              <div class="kpi-val is-late">${s.latePct ?? '--'}%</div>
+              <div class="kpi-val is-late">${fmtPct(s.latePct)}</div>
               <div class="kpi-lbl">${this.esc(this.t('dades.mKpiLate'))}</div>
             </div>
             <div class="monthly-kpi-card">
-              <div class="kpi-val is-severe">${s.severeLatePct ?? '--'}%</div>
+              <div class="kpi-val is-severe">${fmtPct(s.severeLatePct)}</div>
               <div class="kpi-lbl">${this.esc(this.t('dades.mKpiSevere'))}</div>
             </div>
             <div class="monthly-kpi-card">
-              <div class="kpi-val">${cov.coveragePct ?? '--'}%</div>
+              <div class="kpi-val">${fmtPct(cov.coveragePct)}</div>
               <div class="kpi-lbl">${this.esc(this.t('dades.mKpiCoverage', { active: cov.activeFeedHours || 0, sched: cov.scheduledServiceHours || 0 }))}</div>
             </div>
           </div>

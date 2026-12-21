@@ -441,10 +441,7 @@
 
     /** HH:MM (Madrid) of an epoch-ms timestamp, '' when it is not one. */
     _clockOf(ts) {
-      const n = Number(ts);
-      return Number.isFinite(n) && n > 0
-        ? new Date(n).toLocaleTimeString(this.locale(), { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-        : '';
+      return window.TransitUtils.formatCataloniaClock(ts, { lang: this.lang(), empty: '' });
     },
 
     /**

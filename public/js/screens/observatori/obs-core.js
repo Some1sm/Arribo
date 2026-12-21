@@ -63,8 +63,7 @@ class ObservatoriApp {
   }
 
   locale() {
-    const l = this.lang();
-    return l === 'en' ? 'en-GB' : (l === 'es' ? 'es-ES' : 'ca-ES');
+    return window.TransitUtils?.resolveLocale?.(this.lang()) || (this.lang() === 'en' ? 'en-GB' : (this.lang() === 'es' ? 'es-ES' : 'ca-ES'));
   }
 
   dec(x) {

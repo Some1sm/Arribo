@@ -207,9 +207,8 @@
   renderEtaDisplay(next, etaBigEl, etaClockEl, etaPillEl, etaStatusText) {
     if (etaBigEl) etaBigEl.classList.toggle('is-empty-state', !next);
     if (next) {
-      const rawClock = (next.expectedIso && !next.expectedIso.startsWith('0001-') && !next.expectedIso.startsWith('1970-'))
-        ? new Date(next.expectedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
-        : (next.departureTime || '--:--');
+      const rawClock = window.TransitUtils.formatCataloniaClock(next.expectedIso, { empty: '' })
+        || (next.departureTime || '--:--');
       const clockTime = this.formatTimeHHMM(rawClock);
 
       // A departure is ONLY the first service of tomorrow / morning resumption if explicitly tomorrow & not live/estimated
@@ -237,9 +236,8 @@
           ? (mins <= 0 ? window.TransitUtils.t('stop.imminent') : (mins === 1 ? '1 min' : `${mins} min`))
           : (next.formattedStatus || clockTime);
 
-        const rawSched = next.aimedIso
-          ? new Date(next.aimedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
-          : (next.departureTime || null);
+        const rawSched = window.TransitUtils.formatCataloniaClock(next.aimedIso, { empty: '' })
+          || (next.departureTime || null);
         const schedTime = rawSched ? this.formatTimeHHMM(rawSched) : null;
         const isDiff = schedTime && schedTime !== clockTime && (next.isRealTime || next.isEstimated);
 
@@ -324,15 +322,14 @@
     } = options;
 
     const itemsHtml = departures.map((dep, idx) => {
-      const rawTime = (dep.expectedIso && !dep.expectedIso.startsWith('0001-') && !dep.expectedIso.startsWith('1970-'))
-        ? new Date(dep.expectedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
-        : (dep.departureTime || '--:--');
+      const rawTime = window.TransitUtils.formatCataloniaClock(dep.expectedIso, { empty: '' })
+        || (dep.departureTime || '--:--');
       const clockTime = this.formatTimeHHMM(String(rawTime).replace(/^[A-Za-zÀ-ÿ\.]+\s*(a\s*les\s*)?/i, '').trim());
 
       const rawSched = dep.scheduledTime ||
-        ((dep.aimedIso && !dep.isEstimated && !dep.aimedIso.startsWith('0001-') && !dep.aimedIso.startsWith('1970-'))
-          ? new Date(dep.aimedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
-          : (dep.isRealTime && dep.scheduledTime ? dep.scheduledTime : null));
+        (!dep.isEstimated
+          ? window.TransitUtils.formatCataloniaClock(dep.aimedIso, { empty: null })
+          : null);
       const schedTime = rawSched ? this.formatTimeHHMM(String(rawSched).replace(/^[A-Za-zÀ-ÿ\.]+\s*(a\s*les\s*)?/i, '').trim()) : null;
 
       const isTomorrow = dep.isToday === false && !dep.isRealTime && !dep.isEstimated;

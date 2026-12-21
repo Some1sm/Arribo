@@ -87,12 +87,9 @@ class PlannerPageApp {
   }
 
   fmtClock(isoOrMs) {
+    if (window.TransitUtils?.formatCataloniaClock) return window.TransitUtils.formatCataloniaClock(isoOrMs, { lang: this.lang(), empty: '--:--' });
     if (!isoOrMs) return '--:--';
-    try {
-      return new Date(isoOrMs).toLocaleTimeString(this.lang(), { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit', hour12: false });
-    } catch {
-      return '--:--';
-    }
+    try { return new Date(isoOrMs).toLocaleTimeString(this.lang(), { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); } catch { return '--:--'; }
   }
 
   fmtCo2(it) {
