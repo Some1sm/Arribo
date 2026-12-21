@@ -16,6 +16,7 @@ import (
 	"crypto/subtle"
 	"io"
 	"math"
+	"mime"
 	"net/http"
 	"os"
 	"strings"
@@ -110,7 +111,13 @@ func (s *Server) handleMCP(q *xreq, res *xres) {
 		_ = res.flush()
 		return
 	case "POST":
-		// handled below
+		mediaType, _, err := mime.ParseMediaType(q.r.Header.Get("Content-Type"))
+		if err != nil || mediaType != "application/json" {
+			res.status = http.StatusUnsupportedMediaType
+			res.json(mcpErrObj(nil, -32600, "Unsupported Media Type: Content-Type must be application/json"))
+			_ = res.flush()
+			return
+		}
 	default:
 		res.h.Set("Allow", "POST, DELETE, OPTIONS")
 		res.status = http.StatusMethodNotAllowed

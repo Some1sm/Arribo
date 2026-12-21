@@ -1126,6 +1126,18 @@ func TestMCPIDAndClampInt(t *testing.T) {
 	if got := mcpID(O("id", 42.0)); got != 42.0 {
 		t.Fatalf("mcpID(42) = %v, want 42", got)
 	}
+	if got := mcpID(O("id", 0.0)); got != 0.0 {
+		t.Fatalf("mcpID(0) = %#v, want 0.0", got)
+	}
+	if got := mcpID(O("id", "")); got != "" {
+		t.Fatalf("mcpID(\"\") = %#v, want \"\"", got)
+	}
+	if got, ok := mcpValidID(0.0); !ok || got != 0.0 {
+		t.Fatalf("mcpValidID(0) = (%#v, %v), want (0.0, true)", got, ok)
+	}
+	if got, ok := mcpValidID(""); !ok || got != "" {
+		t.Fatalf("mcpValidID(\"\") = (%#v, %v), want (\"\", true)", got, ok)
+	}
 
 	if got, errMsg := mcpStrictInt(nil, "hours", 24, 1, 168); got != 24 || errMsg != "" {
 		t.Fatalf("mcpStrictInt(nil) = (%d, %q), want (24, \"\")", got, errMsg)
@@ -1239,4 +1251,192 @@ type failingReader struct {
 
 func (r failingReader) Read([]byte) (int, error) {
 	return 0, r.err
+}
+
+func TestMCPContentTypeValidation(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+	s := newTestMCPServer(t, nil)
+
+	const pingBody = `{"jsonrpc":"2.0","id":1,"method":"ping"}`
+
+	// Reject missing, non-JSON, and malformed Content-Type headers with 415 and JSON-RPC -32600.
+	rejectCases := []struct {
+		name        string
+		contentType string
+		setHeader   bool
+	}{
+		{"missing", "", false},
+		{"empty", "", true},
+		{"text_plain", "text/plain", true},
+		{"text_plain_charset", "text/plain; charset=utf-8", true},
+		{"form_urlencoded", "application/x-www-form-urlencoded", true},
+		{"malformed_param", "application/json; invalid", true},
+		{"malformed_slash", "/", true},
+	}
+	for _, tc := range rejectCases {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(pingBody))
+			if tc.setHeader {
+				req.Header.Set("Content-Type", tc.contentType)
+			}
+			rec := httptest.NewRecorder()
+			s.ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnsupportedMediaType {
+				t.Fatalf("Content-Type %q: expected 415, got %d: %s", tc.contentType, rec.Code, rec.Body.String())
+			}
+			env := decodeObj(t, rec.Body.Bytes())
+			if env.Str("jsonrpc") != "2.0" || env.Get("id") != nil {
+				t.Fatalf("Content-Type %q: unexpected JSON-RPC envelope: %s", tc.contentType, rec.Body.String())
+			}
+			if jsNumber(field(env.Get("error"), "code")) != -32600 {
+				t.Fatalf("Content-Type %q: expected JSON-RPC -32600, got %s", tc.contentType, rec.Body.String())
+			}
+		})
+	}
+
+	// Reject non-JSON Content-Type before reading the request body.
+	t.Run("reject_before_body_read", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/mcp", io.NopCloser(failingReader{err: errors.New("body must not be read")}))
+		req.Header.Set("Content-Type", "text/plain")
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnsupportedMediaType {
+			t.Fatalf("expected 415 before body read, got %d: %s", rec.Code, rec.Body.String())
+		}
+		env := decodeObj(t, rec.Body.Bytes())
+		if jsNumber(field(env.Get("error"), "code")) != -32600 {
+			t.Fatalf("expected JSON-RPC -32600, got %s", rec.Body.String())
+		}
+	})
+
+	// Accept valid application/json variants regardless of case or charset parameter.
+	acceptCases := []struct {
+		name        string
+		contentType string
+	}{
+		{"exact", "application/json"},
+		{"with_charset", "application/json; charset=utf-8"},
+		{"uppercase", "APPLICATION/JSON"},
+	}
+	for _, tc := range acceptCases {
+		t.Run("accept_"+tc.name, func(t *testing.T) {
+			rec := doMCPReq(t, s, http.MethodPost, pingBody, map[string]string{
+				"Content-Type": tc.contentType,
+			})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("Content-Type %q: expected 200, got %d: %s", tc.contentType, rec.Code, rec.Body.String())
+			}
+			env := decodeObj(t, rec.Body.Bytes())
+			if env.Str("jsonrpc") != "2.0" || jsNumber(env.Get("id")) != 1 {
+				t.Fatalf("Content-Type %q: unexpected response: %s", tc.contentType, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestMCPPrivacyHeaders(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+	s := newTestMCPServer(t, nil)
+
+	cases := []struct {
+		name       string
+		rec        *httptest.ResponseRecorder
+		wantStatus int
+	}{
+		{
+			name:       "post_ok",
+			rec:        doMCPReq(t, s, http.MethodPost, `{"jsonrpc":"2.0","id":1,"method":"ping"}`, nil),
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:       "post_415",
+			rec:        doMCPReq(t, s, http.MethodPost, `{"jsonrpc":"2.0","id":1,"method":"ping"}`, map[string]string{"Content-Type": "text/plain"}),
+			wantStatus: http.StatusUnsupportedMediaType,
+		},
+		{
+			name:       "get_405",
+			rec:        doMCPReq(t, s, http.MethodGet, "", nil),
+			wantStatus: http.StatusMethodNotAllowed,
+		},
+		{
+			name:       "options_204",
+			rec:        doMCPReq(t, s, http.MethodOptions, "", map[string]string{"Origin": "https://example.com"}),
+			wantStatus: http.StatusNoContent,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", tc.rec.Code, tc.wantStatus, tc.rec.Body.String())
+			}
+			if got := tc.rec.Header().Get("Cache-Control"); got != "no-store" {
+				t.Fatalf("Cache-Control = %q, want %q", got, "no-store")
+			}
+			if got := tc.rec.Header().Get("X-Robots-Tag"); got != "noindex, nofollow" {
+				t.Fatalf("X-Robots-Tag = %q, want %q", got, "noindex, nofollow")
+			}
+			if got := tc.rec.Header().Get("ETag"); got != "" {
+				t.Fatalf("ETag = %q, want empty (omitted for no-store responses)", got)
+			}
+		})
+	}
+}
+
+func TestMCPFalsyJSONRPCIDs(t *testing.T) {
+	t.Setenv("ARRIBO_MCP", "1")
+	t.Setenv("ARRIBO_MCP_TOKEN", "")
+	s := newTestMCPServer(t, nil)
+
+	t.Run("numeric_zero_id_ping", func(t *testing.T) {
+		rec := doMCPReq(t, s, http.MethodPost, `{"jsonrpc":"2.0","id":0,"method":"ping"}`, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 for id=0, got %d: %s", rec.Code, rec.Body.String())
+		}
+		env := decodeObj(t, rec.Body.Bytes())
+		gotID, ok := env.Get("id").(float64)
+		if !ok || gotID != 0 {
+			t.Fatalf("expected numeric id 0, got %#v in %s", env.Get("id"), rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `"id":0`) {
+			t.Fatalf("expected raw JSON to contain \"id\":0, got %s", rec.Body.String())
+		}
+	})
+
+	t.Run("empty_string_id_ping", func(t *testing.T) {
+		rec := doMCPReq(t, s, http.MethodPost, `{"jsonrpc":"2.0","id":"","method":"ping"}`, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 for id=\"\", got %d: %s", rec.Code, rec.Body.String())
+		}
+		env := decodeObj(t, rec.Body.Bytes())
+		gotID, ok := env.Get("id").(string)
+		if !ok || gotID != "" {
+			t.Fatalf("expected empty string id \"\", got %#v in %s", env.Get("id"), rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `"id":""`) {
+			t.Fatalf("expected raw JSON to contain \"id\":\"\", got %s", rec.Body.String())
+		}
+	})
+
+	t.Run("falsy_ids_preserved_on_errors", func(t *testing.T) {
+		rec := doMCPReq(t, s, http.MethodPost, `{"jsonrpc":"2.0","id":0,"method":"unknown/op"}`, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 for unknown method with id=0, got %d: %s", rec.Code, rec.Body.String())
+		}
+		env := decodeObj(t, rec.Body.Bytes())
+		if gotID, ok := env.Get("id").(float64); !ok || gotID != 0 || jsNumber(field(env.Get("error"), "code")) != -32601 {
+			t.Fatalf("expected id=0 and -32601, got %s", rec.Body.String())
+		}
+
+		rec = doMCPReq(t, s, http.MethodPost, `{"jsonrpc":"1.0","id":"","method":"ping"}`, nil)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for wrong jsonrpc with id=\"\", got %d: %s", rec.Code, rec.Body.String())
+		}
+		env = decodeObj(t, rec.Body.Bytes())
+		if gotID, ok := env.Get("id").(string); !ok || gotID != "" || jsNumber(field(env.Get("error"), "code")) != -32600 {
+			t.Fatalf("expected id=\"\" and -32600, got %s", rec.Body.String())
+		}
+	})
 }
