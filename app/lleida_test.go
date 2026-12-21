@@ -1220,3 +1220,130 @@ func TestLleidaLiveDeparturesMonotonicCountdown(t *testing.T) {
 		t.Errorf("minutesAway = (%v -> %v), want (5 -> 4)", d0[1].(*Obj).Num("minutesAway"), d55[0].(*Obj).Num("minutesAway"))
 	}
 }
+
+func TestLleidaInterurbanAlignedTTLAndUrbanExpiry(t *testing.T) {
+	resetLleidaStateForTest(t)
+	t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+	t.Setenv("ARRIBO_MOVENTIS_VALLES", "1")
+
+	prevStep := movNapHubPollStep
+	movNapHubPollStep = 40 * time.Second
+	t.Cleanup(func() { movNapHubPollStep = prevStep })
+
+	cycleTTL := movNapCycleTTL(33, movNapTargetHubStep(33))
+	movNapObsState.mu.Lock()
+	prevCycleTTL := movNapObsState.cycleTTL
+	movNapObsState.cycleTTL = cycleTTL
+	movNapObsState.mu.Unlock()
+	t.Cleanup(func() {
+		movNapObsState.mu.Lock()
+		movNapObsState.cycleTTL = prevCycleTTL
+		movNapObsState.mu.Unlock()
+	})
+
+	op := &rtCatalogOp{
+		AgencyID: movLleidaAgencyID,
+		Mode:     "bus",
+		Lines: []rtRoute{
+			{Code: "1", Name: "Interior", Color: "#007a5a"},
+			{Code: "120", Name: "Lleida - Alcarràs", Color: "#FF6B00"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"1": {
+				Code: "1",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Estació",
+					Stops: []rtLineStop{
+						{ID: "10001", Name: "Start", Lat: 41.610, Lon: 0.620},
+						{ID: "10380", Name: "Universitat", Lat: 41.615, Lon: 0.623},
+						{ID: "10002", Name: "End", Lat: 41.620, Lon: 0.626},
+					},
+				}},
+			},
+			"120": {
+				Code: "120",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Alcarràs",
+					Stops: []rtLineStop{
+						{ID: "20001", Name: "Lleida Estació", Lat: 41.620, Lon: 0.632},
+						{ID: "20002", Name: "Ronda", Lat: 41.612, Lon: 0.618},
+						{ID: "20003", Name: "Alcarràs", Lat: 41.564, Lon: 0.524},
+					},
+				}},
+			},
+		},
+	}
+	rtCatalog.Store(movLleidaAgencyID, op)
+
+	t0 := time.Date(2026, 12, 21, 10, 0, 0, 0, madrid)
+	// Seed an urban hub observation (maxAge=0 -> 7m).
+	lleidaObsState.mu.Lock()
+	lleidaObsState.byStp["10380"] = lleidaHubObs{
+		stopID: "10380",
+		at:     t0,
+		arrivals: []lleidaArrival{
+			{LineCode: "1", Headsign: "Estació", EtaSec: 1500, RealTime: true},
+		},
+	}
+	lleidaObsState.mu.Unlock()
+
+	// Ingest an interurban hub observation with one short-ETA bus (120s) and one long-ETA bus (1500s).
+	lleidaIngestExternalHubObs("20002", t0, []movNapArrival{
+		{MovLineID: 178, Headsign: "Alcarràs", EtaSec: 120, RealTime: true},
+		{MovLineID: 178, Headsign: "Alcarràs", EtaSec: 1500, RealTime: true},
+	}, t0)
+
+	// Verify elapsed-ETA pruning drops the 120s interurban bus at +155s (remSec = -35s < -30s)
+	// while the 1500s interurban bus and urban bus remain.
+	at155 := lleidaAllVehicles(t0.Add(155*time.Second), nil)
+	if len(at155) != 2 {
+		t.Fatalf("at +155s: expected 2 vehicles (urban + long-ETA interurban), got %d", len(at155))
+	}
+
+	// At +8m (> 7m lleidaObsMaxAge, < aligned interurban TTL):
+	// urban hub must expire, while interurban hub survives.
+	t8m := t0.Add(8 * time.Minute)
+	at8m := lleidaAllVehicles(t8m, nil)
+	if len(at8m) != 1 || at8m[0].(*Obj).Str("lineCode") != "120" {
+		t.Fatalf("at +8m: expected only interurban line 120 to survive, got %s", toJSON(at8m))
+	}
+	if c := lleidaVehicleCounts(t8m, nil); c.Total != 1 || c.Estimated != 1 {
+		t.Fatalf("at +8m: counts = %+v, want Total=1 Estimated=1", c)
+	}
+
+	// Simulate startLleidaPoller eviction at +8m: urban stop 10380 is evicted, interurban stop 20002 is kept.
+	lleidaObsState.mu.Lock()
+	for k, o := range lleidaObsState.byStp {
+		if t8m.Sub(o.at) > o.effectiveMaxAge() {
+			delete(lleidaObsState.byStp, k)
+		}
+	}
+	_, urbanKept := lleidaObsState.byStp["10380"]
+	_, interurbanKept := lleidaObsState.byStp["20002"]
+	lleidaObsState.mu.Unlock()
+	if urbanKept {
+		t.Fatalf("expected urban hub 10380 to be evicted past 7m")
+	}
+	if !interurbanKept {
+		t.Fatalf("expected interurban hub 20002 to survive past 7m (aligned TTL=%v)", cycleTTL)
+	}
+
+	// lleidaBusLineBuses must reuse the cached interurban observation at +8m with 0 HTTP calls.
+	var httpCalls atomic.Int32
+	swapMovHTTP(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		httpCalls.Add(1)
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`[]`))}, nil
+	}))
+	lineBuses := lleidaBusLineBuses(context.Background(), op, "120", "0", t8m)
+	if len(lineBuses) != 1 || httpCalls.Load() != 0 {
+		t.Fatalf("at +8m lleidaBusLineBuses(120): len=%d httpCalls=%d, want 1 and 0", len(lineBuses), httpCalls.Load())
+	}
+
+	// Past aligned interurban TTL: interurban vehicle expires cleanly.
+	tPastAligned := t0.Add(cycleTTL + time.Minute)
+	if got := lleidaAllVehicles(tPastAligned, nil); got != nil {
+		t.Fatalf("past aligned TTL (%v): expected nil, got %d vehicles", cycleTTL, len(got))
+	}
+}

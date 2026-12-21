@@ -2003,3 +2003,151 @@ type movErrReadCloser struct{}
 
 func (movErrReadCloser) Read([]byte) (int, error) { return 0, errors.New("simulated body read error") }
 func (movErrReadCloser) Close() error             { return nil }
+
+func TestMovNapAdaptivePacingAndCycleAlignedRetention(t *testing.T) {
+	prevStep := movNapHubPollStep
+	movNapHubPollStep = 40 * time.Second
+	t.Cleanup(func() { movNapHubPollStep = prevStep })
+
+	for _, hubCount := range []int{33, 43} {
+		t.Run(fmt.Sprintf("%d_hubs", hubCount), func(t *testing.T) {
+			step := movNapTargetHubStep(hubCount)
+			if step < movNapHubStepMin || step > movNapHubPollStep {
+				t.Fatalf("step for %d hubs = %v, want within [%v, %v]", hubCount, step, movNapHubStepMin, movNapHubPollStep)
+			}
+			if step < movMinGap {
+				t.Fatalf("step %v fell below movMinGap %v", step, movMinGap)
+			}
+			rotation := time.Duration(hubCount) * step
+			cycleTTL := movNapCycleTTL(hubCount, step)
+			retention := movNapObsRetention(hubCount, step)
+			if cycleTTL <= rotation {
+				t.Fatalf("cycleTTL %v must exceed one full rotation %v for %d hubs", cycleTTL, rotation, hubCount)
+			}
+			if cycleTTL > movObsMaxAge || retention > movObsMaxAge {
+				t.Fatalf("cycleTTL=%v retention=%v must not exceed movObsMaxAge=%v", cycleTTL, retention, movObsMaxAge)
+			}
+			if retention <= rotation {
+				t.Fatalf("retention %v must exceed one full rotation %v for %d hubs", retention, rotation, hubCount)
+			}
+			for agID, cfg := range movNapLiveCfgs {
+				eff := movNapEffectiveObsMaxAge(cfg.obsMaxAge, cycleTTL)
+				if eff <= rotation {
+					t.Errorf("agency %s effective obsMaxAge %v must exceed rotation %v", agID, eff, rotation)
+				}
+				if eff > movObsMaxAge {
+					t.Errorf("agency %s effective obsMaxAge %v exceeds movObsMaxAge %v", agID, eff, movObsMaxAge)
+				}
+			}
+
+			// Simulate a full hub rotation in movNapObsState.byStp and verify all hubs survive.
+			movNapObsState.mu.Lock()
+			prevByStp := movNapObsState.byStp
+			prevCycleTTL := movNapObsState.cycleTTL
+			movNapObsState.byStp = map[string]movNapHubObs{}
+			movNapObsState.cycleTTL = cycleTTL
+			movNapObsState.mu.Unlock()
+			t.Cleanup(func() {
+				movNapObsState.mu.Lock()
+				movNapObsState.byStp = prevByStp
+				movNapObsState.cycleTTL = prevCycleTTL
+				movNapObsState.mu.Unlock()
+			})
+
+			t0 := time.Date(2026, 12, 21, 10, 0, 0, 0, madrid)
+			for i := 0; i < hubCount; i++ {
+				now := t0.Add(time.Duration(i) * step)
+				sid := fmt.Sprintf("HUB_%02d", i)
+				movNapObsState.mu.Lock()
+				movNapObsState.byStp[sid] = movNapHubObs{stopID: sid, at: now}
+				for k, o := range movNapObsState.byStp {
+					if now.Sub(o.at) > retention {
+						delete(movNapObsState.byStp, k)
+					}
+				}
+				movNapObsState.mu.Unlock()
+			}
+			movNapObsState.mu.Lock()
+			retained := len(movNapObsState.byStp)
+			movNapObsState.mu.Unlock()
+			if retained != hubCount {
+				t.Fatalf("retained %d/%d hubs after full rotation (step=%v retention=%v)", retained, hubCount, step, retention)
+			}
+
+			// Verify estimatedBusRecord.evalFreshness still drops elapsed-ETA vehicles (< -30s)
+			// even when rec.maxAge is extended to cycleTTL.
+			rec := newEstimatedBusRecord(
+				O("id", "COSTA_BUS_1", "agencyId", movCostaAgencyID, "lat", 41.67, "lon", 2.79, "isEstimated", true, "isRealTime", false, "nextStopEtaSec", 90.0, "predictionAgeSec", 0.0),
+				t0, 90, true, movNapEffectiveObsMaxAge(movNapLiveCfgs[movCostaAgencyID].obsMaxAge, cycleTTL),
+			)
+			if _, _, ok := rec.evalFreshness(t0.Add(110 * time.Second)); !ok {
+				t.Fatalf("expected vehicle with remSec=-20s to remain within grace window")
+			}
+			if _, _, ok := rec.evalFreshness(t0.Add(125 * time.Second)); ok {
+				t.Fatalf("expected vehicle with remSec=-35s (< -30s) to drop immediately despite extended maxAge=%v", rec.maxAge)
+			}
+		})
+	}
+
+	// Verify movNapBusLineBuses reuses cached observations past base 14m obsMaxAge when cycleTTL is active.
+	t.Run("bus_line_reuses_obs_within_cycle_ttl", func(t *testing.T) {
+		t.Setenv("ARRIBO_MOVENTIS_ALL", "1")
+		var httpCalls atomic.Int32
+		swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			httpCalls.Add(1)
+			return movResp(http.StatusOK, `[]`, nil), nil
+		}))
+
+		t0 := time.Date(2026, 12, 21, 10, 0, 0, 0, madrid)
+		step33 := movNapTargetHubStep(33)
+		cycleTTL33 := movNapCycleTTL(33, step33)
+		movNapObsState.mu.Lock()
+		prevByStp := movNapObsState.byStp
+		prevCycleTTL := movNapObsState.cycleTTL
+		movNapObsState.cycleTTL = cycleTTL33
+		movNapObsState.byStp = map[string]movNapHubObs{
+			"10545": {
+				stopID: "10545",
+				at:     t0,
+				arrivals: []movNapArrival{
+					{MovLineID: 431, Headsign: "Blanes", EtaSec: 1800, RealTime: true},
+				},
+			},
+		}
+		movNapObsState.mu.Unlock()
+		t.Cleanup(func() {
+			movNapObsState.mu.Lock()
+			movNapObsState.byStp = prevByStp
+			movNapObsState.cycleTTL = prevCycleTTL
+			movNapObsState.mu.Unlock()
+		})
+
+		op := &rtCatalogOp{
+			AgencyID: movCostaAgencyID,
+			Mode:     "bus",
+			Lines:    []rtRoute{{RouteIDs: []string{"431"}, Code: "L1", Name: "Lloret - Blanes"}},
+			Profiles: map[string]*rtLineProfile{
+				"L1": {
+					Code: "L1",
+					Directions: []rtLineDirection{{
+						DirectionID: 0,
+						Headsign:    "Blanes",
+						Stops: []rtLineStop{
+							{ID: "10001", Name: "Start", Lat: 41.70, Lon: 2.84},
+							{ID: "10545", Name: "Mid", Lat: 41.68, Lon: 2.81},
+							{ID: "10999", Name: "End", Lat: 41.67, Lon: 2.79},
+						},
+					}},
+				},
+			},
+		}
+		// At +16m (> base 14m Costa obsMaxAge, < cycleTTL33): must reuse cache without HTTP fetch.
+		got := movNapBusLineBuses(context.Background(), movCostaAgencyID, op, "L1", "0", t0.Add(16*time.Minute))
+		if len(got) != 1 {
+			t.Fatalf("expected 1 cached Costa vehicle at +16m within cycleTTL %v, got %d", cycleTTL33, len(got))
+		}
+		if httpCalls.Load() != 0 {
+			t.Fatalf("expected 0 interactive HTTP calls when reusing cycle-aligned observation, got %d", httpCalls.Load())
+		}
+	})
+}

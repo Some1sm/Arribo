@@ -13,6 +13,7 @@ package main
 // source, and how old the prediction behind it is.
 
 import (
+	"context"
 	"errors"
 	"math"
 	"net/url"
@@ -118,6 +119,181 @@ func countSnapshotVehicles(vehicles []*Obj, box *trainBox) feedVehicleCounts {
 }
 
 const estimatedBusElapsedGraceSec = -30.0
+
+const (
+	movNapHubPollTimeout  = 45 * time.Second
+	movNapHubStepMin      = 25 * time.Second
+	movNapTargetCycle     = 18 * time.Minute
+	movNapMinObsRetention = 20 * time.Minute
+)
+
+// movNapTargetHubStep adapts the target per-hub interval to hubCount so a full
+// rotation completes near movNapTargetCycle while staying within
+// [movNapHubStepMin, movNapHubPollStep]. Tests overriding movNapHubPollStep
+// below movNapHubStepMin keep their configured step.
+func movNapTargetHubStep(hubCount int) time.Duration {
+	maxStep := movNapHubPollStep
+	if maxStep <= 0 {
+		return 0
+	}
+	if hubCount <= 0 || maxStep <= movNapHubStepMin {
+		return maxStep
+	}
+	step := movNapTargetCycle / time.Duration(hubCount)
+	if step < movNapHubStepMin {
+		return movNapHubStepMin
+	}
+	if step > maxStep {
+		return maxStep
+	}
+	return step
+}
+
+// movNapCycleTTL returns 1.35x the expected rotation duration across hubCount
+// hubs at step, capped at movObsMaxAge (40m).
+func movNapCycleTTL(hubCount int, step time.Duration) time.Duration {
+	if hubCount <= 0 || step <= 0 {
+		return 0
+	}
+	ttl := time.Duration(hubCount) * step * 135 / 100
+	if ttl > movObsMaxAge {
+		return movObsMaxAge
+	}
+	return ttl
+}
+
+// movNapObsRetention returns the byStp cache retention window, floored at
+// movNapMinObsRetention (20m) and capped at movObsMaxAge (40m).
+func movNapObsRetention(hubCount int, step time.Duration) time.Duration {
+	ret := movNapCycleTTL(hubCount, step)
+	if ret < movNapMinObsRetention {
+		return movNapMinObsRetention
+	}
+	return ret
+}
+
+// movNapEffectiveObsMaxAge aligns a per-agency obsMaxAge floor with the active
+// rotation cycleTTL, capped at movObsMaxAge.
+func movNapEffectiveObsMaxAge(base, cycleTTL time.Duration) time.Duration {
+	if cycleTTL > base {
+		base = cycleTTL
+	}
+	if base > movObsMaxAge {
+		return movObsMaxAge
+	}
+	return base
+}
+
+// movNapCurrentObsRetention returns the active Moventis NAP rotation retention
+// window for cross-poller consumers such as Lleida interurban hubs.
+func movNapCurrentObsRetention() time.Duration {
+	movNapObsState.mu.Lock()
+	ttl := movNapObsState.cycleTTL
+	movNapObsState.mu.Unlock()
+	if ttl < movNapMinObsRetention {
+		return movNapMinObsRetention
+	}
+	if ttl > movObsMaxAge {
+		return movObsMaxAge
+	}
+	return ttl
+}
+
+// reserveSlot reserves the next polite movPoller background slot, rejecting
+// immediately if ctx is done or its deadline precedes the slot, and rolling
+// p.until back if ctx is cancelled during the wait and no later caller advanced it.
+func (p *movPoller) reserveSlot(ctx context.Context) error {
+	var (
+		wait          time.Duration
+		prevUntil     time.Time
+		reservedUntil time.Time
+		slotErr       error
+	)
+	func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			slotErr = err
+			return
+		}
+		now := time.Now()
+		nextAt := now
+		if p.until.After(nextAt) {
+			nextAt = p.until
+		}
+		wait = nextAt.Sub(now)
+		if deadline, ok := ctx.Deadline(); ok && (nextAt.After(deadline) || (wait > 0 && !nextAt.Before(deadline))) {
+			slotErr = context.DeadlineExceeded
+			return
+		}
+		prevUntil = p.until
+		reservedUntil = nextAt.Add(p.effectiveGapLocked())
+		p.until = reservedUntil
+	}()
+	if slotErr != nil {
+		return slotErr
+	}
+	if wait > 0 && !sleepWithContext(ctx, wait) {
+		p.mu.Lock()
+		if p.until == reservedUntil {
+			p.until = prevUntil
+		}
+		p.mu.Unlock()
+		return ctx.Err()
+	}
+	return nil
+}
+
+func movNapObsRecordAndPrune(stopID string, at time.Time, arrs []movNapArrival, now time.Time, cycleTTL, retention time.Duration) map[string]movNapHubObs {
+	movNapObsState.mu.Lock()
+	defer movNapObsState.mu.Unlock()
+	movNapObsState.cycleTTL = cycleTTL
+	movNapObsState.byStp[stopID] = movNapHubObs{stopID: stopID, at: at, arrivals: arrs}
+	for k, o := range movNapObsState.byStp {
+		if now.Sub(o.at) > retention {
+			delete(movNapObsState.byStp, k)
+		}
+	}
+	obsCopy := make(map[string]movNapHubObs, len(movNapObsState.byStp))
+	for k, o := range movNapObsState.byStp {
+		obsCopy[k] = o
+	}
+	return obsCopy
+}
+
+func movNapPollWait(iterStart time.Time, hubCount, errStreak int) time.Duration {
+	step := movNapTargetHubStep(hubCount)
+	if errStreak > 0 {
+		return step * time.Duration(1<<min(errStreak, 3))
+	}
+	if elapsed := time.Since(iterStart); step > elapsed {
+		return step - elapsed
+	}
+	return 0
+}
+
+func (o lleidaHubObs) effectiveMaxAge() time.Duration {
+	if o.maxAge > lleidaObsMaxAge {
+		return o.maxAge
+	}
+	return lleidaObsMaxAge
+}
+
+func lleidaObsRecordAndPrune(stopID string, at time.Time, arrs []lleidaArrival, now time.Time, maxAge time.Duration) map[string]lleidaHubObs {
+	lleidaObsState.mu.Lock()
+	defer lleidaObsState.mu.Unlock()
+	lleidaObsState.byStp[stopID] = lleidaHubObs{stopID: stopID, at: at, arrivals: arrs, maxAge: maxAge}
+	for k, o := range lleidaObsState.byStp {
+		if now.Sub(o.at) > o.effectiveMaxAge() {
+			delete(lleidaObsState.byStp, k)
+		}
+	}
+	obsCopy := make(map[string]lleidaHubObs, len(lleidaObsState.byStp))
+	for k, o := range lleidaObsState.byStp {
+		obsCopy[k] = o
+	}
+	return obsCopy
+}
 
 // estimatedBusRecord caches a prebuilt estimated bus *Obj alongside its
 // original observation timestamp, base next-stop ETA at observation time, and

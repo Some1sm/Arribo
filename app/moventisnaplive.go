@@ -584,8 +584,9 @@ type movNapFleetSnap struct {
 var (
 	movNapFleetLive atomic.Pointer[movNapFleetSnap]
 	movNapObsState  = struct {
-		mu    sync.Mutex
-		byStp map[string]movNapHubObs
+		mu       sync.Mutex
+		byStp    map[string]movNapHubObs
+		cycleTTL time.Duration
 	}{byStp: map[string]movNapHubObs{}}
 )
 
@@ -869,6 +870,7 @@ func startMovNapLivePoller() (stop func()) {
 		errStreak := 0
 		var lastErrLog time.Time
 		for {
+			iterStart := time.Now()
 			if recoverRun("MoventisNAP", func() {
 				rebuilt := false
 				if curPrec := cachedBusCatalogPrecedence(); curPrec != lastPrec {
@@ -946,28 +948,17 @@ func startMovNapLivePoller() (stop func()) {
 					}
 				}
 				if len(flatHubs) > 0 {
+					step := movNapTargetHubStep(len(flatHubs))
+					cycleTTL := movNapCycleTTL(len(flatHubs), step)
+					retention := movNapObsRetention(len(flatHubs), step)
 					hub := flatHubs[idx%len(flatHubs)]
 					idx++
-					pctx, pcancel := context.WithTimeout(ctx, 20*time.Second)
+					pctx, pcancel := context.WithTimeout(ctx, movNapHubPollTimeout)
 					defer pcancel()
 					arrs, at, fetched := fetchMovNapStopTimes(pctx, hub.stopID, hub.movLineID, false, movNapNow())
 					if fetched {
 						now := movNapNow()
-						var obsCopy map[string]movNapHubObs
-						func() {
-							movNapObsState.mu.Lock()
-							defer movNapObsState.mu.Unlock()
-							movNapObsState.byStp[hub.stopID] = movNapHubObs{stopID: hub.stopID, at: at, arrivals: arrs}
-							for k, o := range movNapObsState.byStp {
-								if now.Sub(o.at) > 20*time.Minute {
-									delete(movNapObsState.byStp, k)
-								}
-							}
-							obsCopy = make(map[string]movNapHubObs, len(movNapObsState.byStp))
-							for k, o := range movNapObsState.byStp {
-								obsCopy[k] = o
-							}
-						}()
+						obsCopy := movNapObsRecordAndPrune(hub.stopID, at, arrs, now, cycleTTL, retention)
 
 						// Feed Lleida interurban hub observations into lleidaObsState / lleidaFleetLive
 						// so vehicles are surfaced cleanly without duplicating between pollers.
@@ -1020,6 +1011,7 @@ func startMovNapLivePoller() (stop func()) {
 								}
 							}
 							cfg := movNapLiveCfgs[agID]
+							cfg.obsMaxAge = movNapEffectiveObsMaxAge(cfg.obsMaxAge, cycleTTL)
 							_, byCode := movNapLineMaps(op)
 							var agVeh []estimatedBusRecord
 							for _, r := range op.Lines {
@@ -1056,18 +1048,12 @@ func startMovNapLivePoller() (stop func()) {
 			}) {
 				errStreak++
 			}
-			wait := movNapHubPollStep
-			if errStreak > 0 {
-				shift := errStreak
-				if shift > 3 {
-					shift = 3
+			if wait := movNapPollWait(iterStart, len(flatHubs), errStreak); wait > 0 {
+				if !sleepWithContext(ctx, wait) {
+					return
 				}
-				wait = movNapHubPollStep * time.Duration(1<<shift)
-			}
-			select {
-			case <-ctx.Done():
+			} else if ctx.Err() != nil {
 				return
-			case <-time.After(wait):
 			}
 		}
 	}()
@@ -1077,6 +1063,9 @@ func startMovNapLivePoller() (stop func()) {
 		<-done
 		staticWG.Wait()
 		movNapFleetLive.Store(nil)
+		movNapObsState.mu.Lock()
+		movNapObsState.cycleTTL = 0
+		movNapObsState.mu.Unlock()
 		if vallesOn {
 			rtCatalog.Delete(movVallesAgencyID)
 			movLleidaInterurbanStatic.Store(nil)
@@ -1175,6 +1164,7 @@ func movNapBusLineBuses(ctx context.Context, agencyID string, op *rtCatalogOp, c
 	func() {
 		movNapObsState.mu.Lock()
 		defer movNapObsState.mu.Unlock()
+		cfg.obsMaxAge = movNapEffectiveObsMaxAge(cfg.obsMaxAge, movNapObsState.cycleTTL)
 		obsCopy = make(map[string]movNapHubObs, len(movNapObsState.byStp))
 		for k, o := range movNapObsState.byStp {
 			if now.Sub(o.at) <= cfg.obsMaxAge {

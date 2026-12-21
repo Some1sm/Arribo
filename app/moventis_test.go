@@ -1838,3 +1838,105 @@ func TestParseMovHora(t *testing.T) {
 		})
 	}
 }
+
+func TestMovPollerGetContextSafeSlotRollback(t *testing.T) {
+	prevJitter := movGapJitterMaxMs
+	movGapJitterMaxMs = 0
+	t.Cleanup(func() { movGapJitterMaxMs = prevJitter })
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer srv.Close()
+
+	newPoller := func(until time.Time) *movPoller {
+		return &movPoller{
+			baseURL: srv.URL,
+			client:  srv.Client(),
+			guard:   newUpstreamBackoff(),
+			minGap:  50 * time.Millisecond,
+			until:   until,
+			preds:   map[[3]int]movPrediction{},
+		}
+	}
+
+	t.Run("already_canceled_ctx_does_not_advance_until", func(t *testing.T) {
+		prevSlot := time.Now().Add(80 * time.Millisecond)
+		p := newPoller(prevSlot)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := p.get(ctx, "/test"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		p.mu.Lock()
+		got := p.until
+		p.mu.Unlock()
+		if !got.Equal(prevSlot) {
+			t.Fatalf("p.until advanced on canceled ctx: got %v, want %v", got, prevSlot)
+		}
+	})
+
+	t.Run("deadline_before_slot_does_not_advance_until", func(t *testing.T) {
+		prevSlot := time.Now().Add(250 * time.Millisecond)
+		p := newPoller(prevSlot)
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+		defer cancel()
+		if _, err := p.get(ctx, "/test"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected context.DeadlineExceeded, got %v", err)
+		}
+		p.mu.Lock()
+		got := p.until
+		p.mu.Unlock()
+		if !got.Equal(prevSlot) {
+			t.Fatalf("p.until advanced when deadline preceded slot: got %v, want %v", got, prevSlot)
+		}
+	})
+
+	t.Run("canceled_during_wait_rolls_back_until", func(t *testing.T) {
+		prevSlot := time.Now().Add(200 * time.Millisecond)
+		p := newPoller(prevSlot)
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			time.Sleep(25 * time.Millisecond)
+			cancel()
+		}()
+		if _, err := p.get(ctx, "/test"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		p.mu.Lock()
+		got := p.until
+		p.mu.Unlock()
+		if !got.Equal(prevSlot) {
+			t.Fatalf("p.until did not roll back: got %v, want %v", got, prevSlot)
+		}
+	})
+
+	t.Run("canceled_during_wait_preserves_later_caller_slot", func(t *testing.T) {
+		prevSlot := time.Now().Add(200 * time.Millisecond)
+		p := newPoller(prevSlot)
+		ctx, cancel := context.WithCancel(context.Background())
+		laterSlot := prevSlot.Add(100 * time.Millisecond)
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			p.mu.Lock()
+			p.until = laterSlot
+			p.mu.Unlock()
+			cancel()
+		}()
+		if _, err := p.get(ctx, "/test"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		p.mu.Lock()
+		got := p.until
+		p.mu.Unlock()
+		if !got.Equal(laterSlot) {
+			t.Fatalf("p.until clobbered later caller slot: got %v, want %v", got, laterSlot)
+		}
+	})
+
+	if calls.Load() != 0 {
+		t.Fatalf("expected 0 HTTP calls across rejected/canceled waits, got %d", calls.Load())
+	}
+}
