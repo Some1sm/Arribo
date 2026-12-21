@@ -11,6 +11,13 @@
   padding: 0.5rem 0;
   border-bottom: 1px solid var(--border-subtle);
 }
+@media (max-width: 768px) {
+  .observatori-toolbar {
+    position: static;
+    top: auto;
+    z-index: auto;
+  }
+}
 .observatori-toolbar-right {
   display: flex;
   align-items: center;

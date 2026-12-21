@@ -511,6 +511,12 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   assert.ok(toolbarMatch, 'dades.css sticky .observatori-toolbar rule found');
   assert.match(toolbarMatch[0], /top\s*:\s*var\(--header-height\)\s*;/, 'dades.css .observatori-toolbar pins at top: var(--header-height)');
 
+  const mobileUnstickMatch = /@media\s*\(max-width:\s*768px\)\s*\{[^{]*\.observatori-toolbar\s*\{([^}]*)\}/.exec(dadesCss.slice(toolbarMatch.index + toolbarMatch[0].length));
+  assert.ok(mobileUnstickMatch, 'dades.css defines @media (max-width: 768px) .observatori-toolbar override after sticky rule');
+  assert.match(mobileUnstickMatch[1], /position\s*:\s*static\s*;/, 'dades.css mobile .observatori-toolbar disables sticky via position: static');
+  assert.match(mobileUnstickMatch[1], /top\s*:\s*auto\s*;/, 'dades.css mobile .observatori-toolbar resets top: auto');
+  assert.match(mobileUnstickMatch[1], /z-index\s*:\s*auto\s*;/, 'dades.css mobile .observatori-toolbar resets z-index: auto');
+
   const heatmapMatch = /\.stop-heatmap-wrapper[\s\S]*?\{([^}]*)\}/.exec(dadesCss);
   assert.ok(heatmapMatch, 'dades.css .stop-heatmap-wrapper rule found');
   assert.match(heatmapMatch[1], /scroll-padding-top\s*:/, 'dades.css .stop-heatmap-wrapper declares scroll-padding-top');
@@ -520,10 +526,11 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   assert.match(planResultsMatch[1], /scroll-padding-top\s*:/, 'plan.css .plan-results-area declares scroll-padding-top');
 
   // Behavioral VM checks for TransitUtils.syncStickyHeaderOffset with ResizeObserver
-  const makeMockEnv = ({ withResizeObserver = true, headerHeight = 56, toolbarHeight = 0, toolbarPosition = 'sticky' } = {}) => {
+  const makeMockEnv = ({ withResizeObserver = true, withMatchMedia = false, headerHeight = 56, toolbarHeight = 0, toolbarPosition = 'sticky' } = {}) => {
     const props = new Map();
     const docListeners = new Map();
     const winListeners = new Map();
+    const mqlListeners = new Map();
     const roInstances = [];
     let currentHeaderH = headerHeight;
     let currentToolbarH = toolbarHeight;
@@ -591,6 +598,23 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
         trigger() { if (!this.disconnected) this.cb([]); }
       };
     }
+    if (withMatchMedia) {
+      sandbox.matchMedia = query => ({
+        matches: false,
+        media: query,
+        addEventListener(type, fn) {
+          if (type !== 'change') return;
+          if (!mqlListeners.has(query)) mqlListeners.set(query, []);
+          mqlListeners.get(query).push(fn);
+        },
+        removeEventListener(type, fn) {
+          if (type !== 'change') return;
+          const list = mqlListeners.get(query) || [];
+          const idx = list.indexOf(fn);
+          if (idx >= 0) list.splice(idx, 1);
+        }
+      });
+    }
     sandbox.window = sandbox;
     sandbox.globalThis = sandbox;
     fl.loadSharedUtils(sandbox);
@@ -600,6 +624,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
       props,
       roInstances,
       winListeners,
+      mqlListeners,
       headerEl,
       toolbarEl,
       setHeaderHeight(h) { currentHeaderH = h; },
@@ -607,6 +632,9 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
       setToolbarPosition(p) { currentToolbarPos = p; },
       fireResize() {
         for (const fn of [...(winListeners.get('resize') || [])]) fn();
+      },
+      fireMediaChange(query = '(max-width: 768px)') {
+        for (const fn of [...(mqlListeners.get(query) || [])]) fn({ matches: true, media: query });
       }
     };
   };
@@ -635,6 +663,21 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   dadesEnv.setToolbarPosition('static');
   dadesEnv.roInstances[0].trigger();
   assert.equal(dadesEnv.props.get('--sticky-offset-top'), '72px', 'static .observatori-toolbar is excluded from --sticky-offset-top');
+
+  // Crossing the 768px breakpoint without toolbar height changing updates --sticky-offset-top via matchMedia
+  const mqlEnv = makeMockEnv({ withResizeObserver: true, withMatchMedia: true, headerHeight: 56, toolbarHeight: 52, toolbarPosition: 'sticky' });
+  assert.equal(mqlEnv.props.get('--sticky-offset-top'), '124px', 'initial desktop offset includes sticky toolbar');
+  assert.equal((mqlEnv.mqlListeners.get('(max-width: 768px)') || []).length, 1, 'syncStickyHeaderOffset subscribes to (max-width: 768px) matchMedia');
+  mqlEnv.setToolbarPosition('static');
+  mqlEnv.fireMediaChange('(max-width: 768px)');
+  assert.equal(mqlEnv.props.get('--sticky-offset-top'), '72px', 'matchMedia change to mobile excludes static toolbar without ResizeObserver firing');
+  mqlEnv.setToolbarPosition('sticky');
+  mqlEnv.fireMediaChange('(max-width: 768px)');
+  assert.equal(mqlEnv.props.get('--sticky-offset-top'), '124px', 'matchMedia change back to desktop restores sticky toolbar offset');
+  const mqlHandle = mqlEnv.sandbox.TransitUtils.syncStickyHeaderOffset();
+  assert.equal((mqlEnv.mqlListeners.get('(max-width: 768px)') || []).length, 2, 'second handle registers its own matchMedia listener');
+  mqlHandle.disconnect();
+  assert.equal((mqlEnv.mqlListeners.get('(max-width: 768px)') || []).length, 1, 'disconnect removes matchMedia listener');
 
   // Legacy fallback without ResizeObserver uses window resize listener and disconnects cleanly
   const fallbackEnv = makeMockEnv({ withResizeObserver: false, headerHeight: 60, toolbarHeight: null });

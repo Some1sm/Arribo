@@ -123,9 +123,8 @@
     }
 
     const buffer = Number.isFinite(options.buffer) ? options.buffer : STICKY_OFFSET_BUFFER_PX;
-    let observer = null;
+    let observer = null, disconnected = false, mql = null;
     const observed = new Set();
-    let disconnected = false;
 
     const observeTargets = () => {
       if (!observer || disconnected) return;
@@ -149,16 +148,13 @@
       return { headerHeight, toolbarHeight, stickyOffsetTop };
     };
 
-    if (typeof global.ResizeObserver === 'function') {
-      try { observer = new global.ResizeObserver(() => { update(); }); } catch { observer = null; }
-    }
+    if (typeof global.ResizeObserver === 'function') try { observer = new global.ResizeObserver(update); } catch { observer = null; }
     const useResizeFallback = !observer && typeof global.addEventListener === 'function';
     if (useResizeFallback) global.addEventListener('resize', update, { passive: true });
-    const onLangChange = () => { update(); };
-    if (typeof doc.addEventListener === 'function') doc.addEventListener('arribo:lang', onLangChange);
-    if (doc.fonts?.ready && typeof doc.fonts.ready.then === 'function') {
-      doc.fonts.ready.then(() => { update(); }).catch(() => {});
-    }
+    try { mql = typeof global.matchMedia === 'function' ? global.matchMedia('(max-width: 768px)') : null; } catch {}
+    if (mql) (mql.addEventListener ? mql.addEventListener('change', update) : mql.addListener?.(update));
+    doc.addEventListener?.('arribo:lang', update);
+    doc.fonts?.ready?.then?.(update)?.catch?.(() => {});
     update();
 
     return {
@@ -168,7 +164,8 @@
         if (observer) { try { observer.disconnect(); } catch {} observer = null; }
         observed.clear();
         if (useResizeFallback) global.removeEventListener?.('resize', update);
-        doc.removeEventListener?.('arribo:lang', onLangChange);
+        if (mql) { try { mql.removeEventListener ? mql.removeEventListener('change', update) : mql.removeListener?.(update); } catch {} mql = null; }
+        doc.removeEventListener?.('arribo:lang', update);
       }
     };
   }
