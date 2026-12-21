@@ -118,45 +118,81 @@ func (t *movDelayTracker) save(force bool) {
 	})
 }
 
-// matchMovSched finds the nearest scheduled time to expected from a stop's
-// moventis.es "real":"N" HH:MM list within [-maxEarly, +maxLate].
-func matchMovSched(sched []string, expected time.Time, maxEarly, maxLate time.Duration) (time.Time, bool) {
-	if len(sched) == 0 {
+// matchMovSchedByDay finds the nearest scheduled time to expected across
+// Madrid-local calendar offsets [-1, +1], fetching each day's HH:MM schedule
+// via schedForDay and testing both CEST and CET instants during autumn DST
+// fall-back hours.
+func matchMovSchedByDay(schedForDay func(day time.Time) []string, expected time.Time, maxEarly, maxLate time.Duration) (time.Time, bool) {
+	if schedForDay == nil {
 		return time.Time{}, false
 	}
 	day := expected.In(madrid)
 	var best time.Time
 	var bestAbs time.Duration
-	for _, s := range sched {
-		hh, mm, ok := parseMovHora(s)
-		if !ok {
+	consider := func(cand time.Time) {
+		delay := expected.Sub(cand)
+		if delay < -maxEarly || delay > maxLate {
+			return
+		}
+		abs := delay
+		if abs < 0 {
+			abs = -abs
+		}
+		if best.IsZero() || abs < bestAbs {
+			best = cand
+			bestAbs = abs
+		}
+	}
+	for off := -1; off <= 1; off++ {
+		d := day.AddDate(0, 0, off)
+		sched := schedForDay(d)
+		if len(sched) == 0 {
 			continue
 		}
-		for off := -1; off <= 1; off++ {
-			d := day.AddDate(0, 0, off)
-			y, mo, dd := d.Date()
-			cand := time.UnixMilli(localTimeToUtcDate(y, int(mo)-1, dd, hh, mm, 0))
-			delay := expected.Sub(cand)
-			if delay < -maxEarly || delay > maxLate {
+		y, mo, dd := d.Date()
+		for _, s := range sched {
+			hh, mm, ok := parseMovHora(s)
+			if !ok {
 				continue
 			}
-			abs := delay
-			if abs < 0 {
-				abs = -abs
-			}
-			if best.IsZero() || abs < bestAbs {
-				best = cand
-				bestAbs = abs
+			cand := time.UnixMilli(localTimeToUtcDate(y, int(mo)-1, dd, hh, mm, 0))
+			consider(cand)
+			for _, delta := range [2]time.Duration{-time.Hour, time.Hour} {
+				alt := cand.Add(delta)
+				loc := alt.In(madrid)
+				if ay, amo, add := loc.Date(); ay == y && amo == mo && add == dd && loc.Hour() == hh && loc.Minute() == mm {
+					consider(alt)
+				}
 			}
 		}
 	}
 	return best, !best.IsZero()
 }
 
+// matchMovSched finds the nearest scheduled time to expected from a stop's
+// moventis.es "real":"N" HH:MM list within [-maxEarly, +maxLate].
+func matchMovSched(sched []string, expected time.Time, maxEarly, maxLate time.Duration) (time.Time, bool) {
+	if len(sched) == 0 {
+		return time.Time{}, false
+	}
+	return matchMovSchedByDay(func(time.Time) []string { return sched }, expected, maxEarly, maxLate)
+}
+
 // observeDir inspects a stop's live predictions for one line and records a delay
 // observation when an approaching bus (eta <= movDelayMaxApproach) matches a
 // scheduled departure from the Generalitat GTFS or moventis.es timetable.
 func (t *movDelayTracker) observeDir(lineID int, lineCode string, stopID, dirID int, etas []float64, sched []string, at time.Time, g *gcData) {
+	var schedForDay func(time.Time) []string
+	if len(sched) > 0 {
+		schedForDay = func(time.Time) []string { return sched }
+	}
+	t.observeDirByDay(lineID, lineCode, stopID, dirID, etas, schedForDay, at, g)
+}
+
+// observeDirByDay is like observeDir but resolves fallback moventis.es
+// schedules per candidate calendar day so midnight rollovers use each day's
+// actual dayType.
+func (t *movDelayTracker) observeDirByDay(lineID int, lineCode string, stopID, dirID int, etas []float64, schedForDay func(day time.Time) []string, at time.Time, g *gcData) {
 	if t == nil || len(etas) == 0 || lineID <= 0 {
 		return
 	}
@@ -182,8 +218,8 @@ func (t *movDelayTracker) observeDir(lineID int, lineCode string, stopID, dirID 
 			src = "gencat_gtfs"
 		}
 	}
-	if matched.IsZero() {
-		if m, ok := matchMovSched(sched, expected, movDelayMaxEarly, movDelayMaxLate); ok {
+	if matched.IsZero() && schedForDay != nil {
+		if m, ok := matchMovSchedByDay(schedForDay, expected, movDelayMaxEarly, movDelayMaxLate); ok {
 			matched = m
 			src = "moventis_sched"
 		}

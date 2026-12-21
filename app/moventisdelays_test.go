@@ -449,3 +449,182 @@ func TestMovDelayPersistenceMalformedLoadAndSaveRetryFailure(t *testing.T) {
 		t.Fatalf("expected false for invalid HH:MM sched")
 	}
 }
+
+func TestMovMatchSchedMidnightRolloverDSTFallbackAndStrictRoute(t *testing.T) {
+	gcOnce.Do(func() {})
+	prevGC := gcLoaded
+	gcLoaded = nil
+	t.Cleanup(func() { gcLoaded = prevGC })
+
+	t.Run("friday_to_saturday_rollover_poller_and_amb", func(t *testing.T) {
+		fri := time.Date(2026, 11, 27, 23, 0, 0, 0, madrid)
+		sat := time.Date(2026, 11, 28, 0, 2, 0, 0, madrid)
+		wantSched := time.Date(2026, 11, 27, 23, 55, 0, 0, madrid)
+
+		static := &movStatic{
+			Lines: map[int]movLine{
+				53: {ID: 53, Code: "C-10", Name: "MATARÓ - BARCELONA"},
+			},
+			Routes: map[int][]movRoute{
+				53: {
+					{
+						LineID: 53, Trayecto: 1, Dest: "MATARÓ",
+						Stops: []movStop{
+							{ID: 7100, Name: "Origin", Lat: 41.4000, Lon: 2.1700, Km: 0},
+							{ID: 7192, Name: "MidStop", Lat: 41.4080, Lon: 2.1700, Km: 0.9},
+						},
+						Shape: [][2]float64{{41.4000, 2.1700}, {41.4080, 2.1700}},
+					},
+					{
+						LineID: 53, Trayecto: 2, Dest: "BCN",
+						Stops: []movStop{
+							{ID: 7200, Name: "Mataro", Lat: 41.5400, Lon: 2.4400, Km: 0},
+							{ID: 7201, Name: "BCN", Lat: 41.4000, Lon: 2.1700, Km: 30.0},
+						},
+					},
+				},
+			},
+		}
+
+		p := &movPoller{
+			lineIDs: []int{53},
+			delays:  newMovDelayTracker(""),
+			sched:   newMovSchedStore(""),
+			preds:   map[[3]int]movPrediction{},
+		}
+		// Seed Friday (wkd) 23:55 in rolling cache.
+		p.sched.record(7192, []movStopETA{
+			{LineID: 53, Dest: "Mataró", Sched: []string{"23:55"}},
+		}, fri)
+
+		// At Saturday 00:02, live response carries Saturday's 23:40 and a bus
+		// arriving in 3 min (expected 00:05 -> +10 min vs Friday 23:55).
+		p.record(static, 7192, []movStopETA{
+			{LineID: 53, Dest: "Mataró", EtaSec: []float64{180}},
+			{LineID: 53, Dest: "(C10) BCN - MATARÓ", Sched: []string{"23:40"}},
+		}, sat)
+
+		obs, ok := p.delays.byKey[[3]int64{53, 7192, wantSched.Unix()}]
+		if !ok {
+			t.Fatalf("expected observation matched to Friday 23:55 (%d), got keys=%+v", wantSched.Unix(), p.delays.byKey)
+		}
+		if obs.DelaySec != 600 {
+			t.Fatalf("expected +600s (+10m) delay vs Friday 23:55, got %ds", obs.DelaySec)
+		}
+
+		// AMB GPS fallback should also match Friday 23:55, not Saturday 23:40.
+		ambPoller := &movPoller{
+			lineIDs: []int{53},
+			delays:  newMovDelayTracker(""),
+			sched:   newMovSchedStore(""),
+			preds:   map[[3]int]movPrediction{},
+		}
+		ambPoller.sched.record(7192, []movStopETA{
+			{LineID: 53, Dest: "Mataró", Sched: []string{"23:55"}},
+		}, fri)
+		ambPoller.sched.record(7192, []movStopETA{
+			{LineID: 53, Dest: "Mataró", Sched: []string{"23:40"}},
+		}, sat)
+		veh := ambVeh{
+			VehID:      "AMB-1",
+			Lat:        41.4040,
+			Lon:        2.1700,
+			Bearing:    0,
+			HasBearing: true,
+			SpeedKmh:   20,
+			ObservedAt: sat,
+		}
+		recordAmbVehDelay(ambPoller, static, 53, "C-10", static.Routes[53], veh, sat, nil)
+		ambObs, ok := ambPoller.delays.byKey[[3]int64{53, 7192, wantSched.Unix()}]
+		if !ok || ambObs.Source != "amb_gps_sched" {
+			t.Fatalf("expected AMB observation matched to Friday 23:55 (amb_gps_sched), got %+v", ambPoller.delays.byKey)
+		}
+	})
+
+	t.Run("dst_autumn_fallback_matches_cest_and_cet", func(t *testing.T) {
+		// 2026-10-25 is Europe/Madrid autumn fall-back (02:00-02:59 happens twice).
+		cest0230 := time.Date(2026, 10, 25, 0, 30, 0, 0, time.UTC) // 02:30 CEST (+02:00)
+		cet0230 := time.Date(2026, 10, 25, 1, 30, 0, 0, time.UTC)  // 02:30 CET  (+01:00)
+		sched := []string{"01:55", "02:30"}
+
+		gotCEST, ok := matchMovSched(sched, cest0230, movDelayMaxEarly, movDelayMaxLate)
+		if !ok || !gotCEST.Equal(cest0230) {
+			t.Fatalf("CEST fallback match = (%v, %v), want (%v, true)", gotCEST.In(madrid), ok, cest0230.In(madrid))
+		}
+		gotCET, ok := matchMovSched(sched, cet0230, movDelayMaxEarly, movDelayMaxLate)
+		if !ok || !gotCET.Equal(cet0230) {
+			t.Fatalf("CET fallback match = (%v, %v), want (%v, true)", gotCET.In(madrid), ok, cet0230.In(madrid))
+		}
+
+		// Spring-forward nonexistent hour (2026-03-29 02:30): neither +/-1h
+		// probe matches the missing wall-clock hour, so behavior matches
+		// localTimeToUtcDate unchanged (does not match 03:30 CEST).
+		wantSpring := time.UnixMilli(localTimeToUtcDate(2026, 2, 29, 2, 30, 0))
+		if got, ok := matchMovSched([]string{"02:30"}, wantSpring, movDelayMaxEarly, movDelayMaxLate); !ok || !got.Equal(wantSpring) {
+			t.Fatalf("spring-forward nonexistent 02:30 match = (%v, %v), want (%v, true)", got.In(madrid), ok, wantSpring.In(madrid))
+		}
+		if got, ok := matchMovSched([]string{"02:30"}, wantSpring.Add(time.Hour), movDelayMaxEarly, movDelayMaxLate); ok {
+			t.Fatalf("spring-forward nonexistent 02:30 unexpectedly matched +1h probe: %v", got.In(madrid))
+		}
+	})
+
+	t.Run("strict_route_rejects_unrecognized_destination_from_dir0", func(t *testing.T) {
+		now := time.Date(2026, 11, 25, 18, 0, 0, 0, madrid)
+		static := &movStatic{
+			Lines: map[int]movLine{
+				53: {ID: 53, Code: "C-10", Name: "MATARÓ - BARCELONA"},
+			},
+			Routes: map[int][]movRoute{
+				53: {
+					{
+						LineID: 53, Trayecto: 1, Dest: "MATARÓ",
+						Stops: []movStop{
+							{ID: 7100, Name: "Origin", Lat: 41.4000, Lon: 2.1700, Km: 0},
+							{ID: 7192, Name: "MidStop", Lat: 41.4080, Lon: 2.1700, Km: 0.9},
+						},
+						Shape: [][2]float64{{41.4000, 2.1700}, {41.4080, 2.1700}},
+					},
+					{
+						LineID: 53, Trayecto: 2, Dest: "BCN",
+						Stops: []movStop{
+							{ID: 7200, Name: "Mataro", Lat: 41.5400, Lon: 2.4400, Km: 0},
+							{ID: 7201, Name: "BCN", Lat: 41.4000, Lon: 2.1700, Km: 30.0},
+						},
+					},
+				},
+			},
+		}
+
+		p := &movPoller{
+			lineIDs: []int{53},
+			delays:  newMovDelayTracker(""),
+			sched:   newMovSchedStore(""),
+			preds:   map[[3]int]movPrediction{},
+		}
+		p.sched.record(7192, []movStopETA{
+			{LineID: 53, Dest: "ESTACIO DEL NORD", Sched: []string{"18:04"}},
+		}, now)
+
+		p.record(static, 7192, []movStopETA{
+			{LineID: 53, Dest: "Mataró", EtaSec: []float64{600}},
+			{LineID: 53, Dest: "ESTACIO DEL NORD", Sched: []string{"18:04"}},
+		}, now)
+		if len(p.delays.byKey) != 0 {
+			t.Fatalf("unrecognized destination leaked into dir 0 delay scoring: %+v", p.delays.byKey)
+		}
+
+		veh := ambVeh{
+			VehID:      "AMB-1",
+			Lat:        41.4040,
+			Lon:        2.1700,
+			Bearing:    0,
+			HasBearing: true,
+			SpeedKmh:   20,
+			ObservedAt: now,
+		}
+		recordAmbVehDelay(p, static, 53, "C-10", static.Routes[53], veh, now, nil)
+		if len(p.delays.byKey) != 0 {
+			t.Fatalf("unrecognized destination leaked into AMB dir 0 delay scoring: %+v", p.delays.byKey)
+		}
+	})
+}

@@ -90,17 +90,11 @@ func recordAmbVehDelay(mp *movPoller, s *movStatic, lineID int, lineCode string,
 	}
 	if matched.IsZero() && mp.sched != nil {
 		dirStr := numToString(float64(movDirectionOf(routes, rt.Trayecto)))
-		if cached := mp.sched.lookup(lineID, st.ID, now); len(cached) > 0 {
-			var list []string
-			for dest, times := range cached {
-				if d, _ := movMatchRoute(routes, dest); d == dirStr {
-					list = append(list, times...)
-				}
-			}
-			if m, ok := matchMovSched(list, expected, movDelayMaxEarly, movDelayMaxLate); ok {
-				matched = m
-				src = "amb_gps_sched"
-			}
+		if m, ok := matchMovSchedByDay(func(day time.Time) []string {
+			return movCachedSchedForDirDay(mp.sched, lineID, st.ID, dirStr, routes, day, now)
+		}, expected, movDelayMaxEarly, movDelayMaxLate); ok {
+			matched = m
+			src = "amb_gps_sched"
 		}
 	}
 	if matched.IsZero() {

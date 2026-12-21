@@ -206,10 +206,16 @@ func (s *movSchedStore) record(stopID int, etas []movStopETA, now time.Time) {
 // lookup returns cached scheduled departures (by destination) for
 // (lineID, stopID) on now's dayType, or nil if absent or expired.
 func (s *movSchedStore) lookup(lineID, stopID int, now time.Time) map[string][]string {
+	return s.lookupForDay(lineID, stopID, now, now)
+}
+
+// lookupForDay returns cached scheduled departures (by destination) for
+// (lineID, stopID) on day's dayType, validating expiry against now.
+func (s *movSchedStore) lookupForDay(lineID, stopID int, day, now time.Time) map[string][]string {
 	if s == nil || lineID <= 0 || stopID <= 0 {
 		return nil
 	}
-	k := movSchedKey(lineID, stopID, movDayType(now))
+	k := movSchedKey(lineID, stopID, movDayType(day))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ent := s.entries[k]
@@ -226,4 +232,80 @@ func (s *movSchedStore) lookup(lineID, stopID int, now time.Time) map[string][]s
 		out[d] = append([]string(nil), times...)
 	}
 	return out
+}
+
+// movMatchRouteStrict finds the best direction index and clean destination label
+// for a Moventis trayecto string (handling both short destinations like
+// "Barcelona" and full route labels like "(C10) BCN - MATARÓ (PER LA NII)"),
+// returning ok=false when no static route matches.
+func movMatchRouteStrict(routes []movRoute, dest string) (string, string, bool) {
+	// If the label has "ORIGIN - DEST", match the destination side first so
+	// "(C10) BCN - MATARÓ" matches Mataró rather than BCN.
+	destSide := dest
+	if idx := strings.Index(dest, " - "); idx >= 0 {
+		destSide = dest[idx+3:]
+	}
+	matchIn := func(candidate string) *movRoute {
+		norm := foldStationName(candidate)
+		if norm == "" {
+			return nil
+		}
+		for i := range routes {
+			rd := foldStationName(routes[i].Dest)
+			if rd == "" {
+				continue
+			}
+			if rd == norm || strings.Contains(norm, rd) || strings.Contains(rd, norm) ||
+				(rd == "bcn" && strings.Contains(norm, "barcelona")) ||
+				(rd == "barcelona" && strings.Contains(norm, "bcn")) {
+				return &routes[i]
+			}
+		}
+		return nil
+	}
+	rt := matchIn(destSide)
+	if rt == nil && destSide != dest {
+		rt = matchIn(dest)
+	}
+	if rt != nil {
+		return numToString(float64(movDirectionOf(routes, rt.Trayecto))), movCleanDest(dest, rt), true
+	}
+	return "", movCleanDest(dest, nil), false
+}
+
+// movCachedSchedForDirDay returns cached HH:MM departures for (lineID, stopID)
+// matching dirStr on day's dayType (validated against now), skipping entries
+// whose destination does not strictly match any static route.
+func movCachedSchedForDirDay(store *movSchedStore, lineID, stopID int, dirStr string, routes []movRoute, day, now time.Time) []string {
+	if store == nil {
+		return nil
+	}
+	byDest := store.lookupForDay(lineID, stopID, day, now)
+	if len(byDest) == 0 {
+		return nil
+	}
+	var out []string
+	for dest, times := range byDest {
+		if d, _, ok := movMatchRouteStrict(routes, dest); ok && d == dirStr {
+			out = append(out, times...)
+		}
+	}
+	return out
+}
+
+// movSchedForDirDay returns a per-day schedule resolver for matchMovSchedByDay
+// that applies liveSched only on days matching now's dayType and merges cached
+// schedules for each candidate day.
+func movSchedForDirDay(store *movSchedStore, lineID, stopID int, dirStr string, routes []movRoute, liveSched []string, now time.Time) func(time.Time) []string {
+	nowDayType := movDayType(now)
+	return func(day time.Time) []string {
+		var merged []string
+		if len(liveSched) > 0 && movDayType(day) == nowDayType {
+			merged = append(merged, liveSched...)
+		}
+		if cached := movCachedSchedForDirDay(store, lineID, stopID, dirStr, routes, day, now); len(cached) > 0 {
+			merged = append(merged, cached...)
+		}
+		return merged
+	}
 }

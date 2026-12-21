@@ -1749,7 +1749,10 @@ func (p *movPoller) record(s *movStatic, stopID int, etas []movStopETA, at time.
 	schedByLineDir := map[[2]string][]string{}
 	for _, e := range etas {
 		if followed[e.LineID] && len(e.Sched) > 0 {
-			dirStr, _ := movMatchRoute(s.Routes[e.LineID], e.Dest)
+			dirStr, _, ok := movMatchRouteStrict(s.Routes[e.LineID], e.Dest)
+			if !ok {
+				continue
+			}
 			k := [2]string{strconv.Itoa(e.LineID), dirStr}
 			schedByLineDir[k] = append(schedByLineDir[k], e.Sched...)
 		}
@@ -1779,27 +1782,16 @@ func (p *movPoller) record(s *movStatic, stopID int, etas []movStopETA, at time.
 			if s != nil {
 				code = s.Lines[e.LineID].Code
 			}
-			dirStr := numToString(float64(movDirectionOf(s.Routes[e.LineID], rt.Trayecto)))
+			routes := s.Routes[e.LineID]
+			dirStr := numToString(float64(movDirectionOf(routes, rt.Trayecto)))
 			dirKey := [2]string{strconv.Itoa(e.LineID), dirStr}
-			lineSched := schedByLineDir[dirKey]
-			if p.sched != nil {
-				if cached := p.sched.lookup(e.LineID, stopID, at); len(cached) > 0 {
-					merged := make([]string, 0, len(lineSched)+8)
-					merged = append(merged, lineSched...)
-					for dest, list := range cached {
-						if d, _ := movMatchRoute(s.Routes[e.LineID], dest); d == dirStr {
-							merged = append(merged, list...)
-						}
-					}
-					lineSched = merged
-				}
-			}
+			schedForDay := movSchedForDirDay(p.sched, e.LineID, stopID, dirStr, routes, schedByLineDir[dirKey], at)
 			gc := gencatData()
 			gcDir := -1
 			if gc != nil {
 				gcDir = gc.dirIDForRoute(e.LineID, rt)
 			}
-			p.delays.observeDir(e.LineID, code, stopID, gcDir, e.EtaSec, lineSched, at, gc)
+			p.delays.observeDirByDay(e.LineID, code, stopID, gcDir, e.EtaSec, schedForDay, at, gc)
 		}
 	}
 	if p.obs == nil {
