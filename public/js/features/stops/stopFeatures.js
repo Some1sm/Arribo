@@ -1,6 +1,31 @@
 (function (global) {
   'use strict';
 
+  const NEARBY_ZONE_KEY = 'nearby_zone';
+  const DEFAULT_ZONE = { lat: 41.3870, lon: 2.1700, radius: 800, label: 'Barcelona' };
+
+  function setZoneGpsFeedback(msg) {
+    const el = document.getElementById('zone-gps-feedback');
+    if (el) { el.textContent = msg || ''; el.hidden = !msg; }
+    if (msg) global.TransitUtils?.announceStatus?.(msg, 'assertive');
+  }
+
+  function resetZoneGpsBtn(ctx) {
+    const btn = document.getElementById('btn-zone-picker-gps');
+    if (!btn) return;
+    btn.disabled = false;
+    btn.removeAttribute('aria-busy');
+    btn.classList.remove('is-loading');
+    if (ctx._zoneGpsBtnHtml !== undefined) { btn.innerHTML = ctx._zoneGpsBtnHtml; ctx._zoneGpsBtnHtml = undefined; }
+  }
+
+  function syncZoneCityChips(cityWrap, label) {
+    const target = String(label || '').trim().toLowerCase();
+    cityWrap?.querySelectorAll('.zone-city-chip').forEach(c => {
+      c.classList.toggle('active', c.id !== 'btn-zone-picker-gps' && !!target && String(c.getAttribute('data-name') || '').trim().toLowerCase() === target);
+    });
+  }
+
   function getFavoriteLineIdSet(ctx) {
     const favs = ctx.favoriteLines;
     if (!Array.isArray(favs) || favs.length === 0) {
@@ -27,19 +52,10 @@
 
   global.TransitStopFeatures = {
   loadFavoriteStops() {
-    try {
-      const raw = localStorage.getItem('arribo_mataro_fav_stops');
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed.filter(stop => stop && stop.id).slice(0, 100) : [];
-    } catch {
-      return [];
-    }
+    try { const parsed = JSON.parse(localStorage.getItem('arribo_mataro_fav_stops') || '[]'); return Array.isArray(parsed) ? parsed.filter(s => s && s.id).slice(0, 100) : []; } catch { return []; }
   },
-
   saveFavoriteStops() {
-    try {
-      localStorage.setItem('arribo_mataro_fav_stops', JSON.stringify(this.favoriteStops));
-    } catch {}
+    try { localStorage.setItem('arribo_mataro_fav_stops', JSON.stringify(this.favoriteStops)); } catch {}
     this.updateHeaderFavoritesBadge();
     this.updateTargetFavButton?.();
   },
@@ -85,20 +101,11 @@
   },
 
   loadFavoriteLines() {
-    try {
-      const raw = localStorage.getItem('arribo_mataro_fav_lines');
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed.filter(l => l && l.id).slice(0, 50) : [];
-    } catch {
-      return [];
-    }
+    try { const parsed = JSON.parse(localStorage.getItem('arribo_mataro_fav_lines') || '[]'); return Array.isArray(parsed) ? parsed.filter(l => l && l.id).slice(0, 50) : []; } catch { return []; }
   },
-
   saveFavoriteLines() {
     this._favLineIdSet = null;
-    try {
-      localStorage.setItem('arribo_mataro_fav_lines', JSON.stringify(this.favoriteLines || []));
-    } catch {}
+    try { localStorage.setItem('arribo_mataro_fav_lines', JSON.stringify(this.favoriteLines || [])); } catch {}
     this.updateHeaderFavoritesBadge();
     this.updateActiveLineFavButton?.();
   },
@@ -155,9 +162,27 @@
     this.syncLandingLineFavButtons?.();
   },
 
-  handleNearbyStopsRequest() {
-    this.openZonePicker();
+  loadSavedNearbyZone() {
+    const z = global.TransitStore?.readObject?.(NEARBY_ZONE_KEY, null, v =>
+      Number.isFinite(v.lat) && v.lat >= -90 && v.lat <= 90 && Number.isFinite(v.lon) && v.lon >= -180 && v.lon <= 180 && Number.isFinite(v.radius)
+    );
+    if (!z) return null;
+    const rad = Math.max(100, Math.min(10000, Math.round(Number(z.radius) || 800)));
+    const labelKey = typeof z.labelKey === 'string' && z.labelKey ? z.labelKey : null;
+    const baseLabel = typeof z.baseLabel === 'string' && z.baseLabel.trim() ? z.baseLabel.trim().slice(0, 120) : '';
+    return { lat: Number(z.lat), lon: Number(z.lon), radius: rad, baseLabel, labelKey, label: baseLabel ? `${baseLabel} · ${global.TransitStopFeatures.formatZoneRadius(rad)}` : '' };
   },
+
+  saveNearbyZone(zone) {
+    if (!zone || !Number.isFinite(zone.lat) || !Number.isFinite(zone.lon)) return;
+    const rad = Math.max(100, Math.min(10000, Math.round(Number(zone.radius) || 800)));
+    global.TransitStore?.writeObject?.(NEARBY_ZONE_KEY, {
+      lat: Number(zone.lat.toFixed(4)), lon: Number(zone.lon.toFixed(4)), radius: rad,
+      baseLabel: String(zone.baseLabel || '').trim().slice(0, 120), labelKey: zone.labelKey || null
+    });
+  },
+
+  handleNearbyStopsRequest() { this.openZonePicker(); },
 
   formatZoneRadius(meters) {
     const m = Math.round(Number(meters) || 800);
@@ -168,26 +193,17 @@
     const modal = document.getElementById('zone-picker-modal-backdrop');
     if (!modal) return;
     const initialFocus = document.getElementById('zone-address-input') || modal.querySelector('.modal-close-btn, button, input');
-    if (global.TransitUtils?.ModalFocusManager) {
-      global.TransitUtils.ModalFocusManager.open(modal, {
-        initialFocus,
-        onClose: () => this.closeZonePicker()
-      });
-    } else {
-      modal.classList.add('active');
-    }
+    if (global.TransitUtils?.ModalFocusManager) global.TransitUtils.ModalFocusManager.open(modal, { initialFocus, onClose: () => this.closeZonePicker() });
+    else modal.classList.add('active');
 
-    const defaultLat = this.activeNearbyZone?.lat ?? 41.5396;
-    const defaultLon = this.activeNearbyZone?.lon ?? 2.4445;
-    const defaultRadius = this.activeNearbyZone?.radius ?? 800;
-    const defaultLabel = this.activeNearbyZone?.baseLabel || 'Mataró';
-
-    this._zonePickerState = {
-      lat: defaultLat,
-      lon: defaultLon,
-      radius: defaultRadius,
-      label: defaultLabel
-    };
+    const saved = this.activeNearbyZone;
+    const defaultLat = Number.isFinite(saved?.lat) ? saved.lat : DEFAULT_ZONE.lat;
+    const defaultLon = Number.isFinite(saved?.lon) ? saved.lon : DEFAULT_ZONE.lon;
+    const defaultRadius = saved?.radius ?? DEFAULT_ZONE.radius;
+    const defaultLabel = saved?.baseLabel || DEFAULT_ZONE.label;
+    this._zonePickerState = { lat: defaultLat, lon: defaultLon, radius: defaultRadius, label: defaultLabel, labelKey: saved?.labelKey || null };
+    setZoneGpsFeedback('');
+    resetZoneGpsBtn(this);
 
     const slider = document.getElementById('zone-radius-slider');
     const valEl = document.getElementById('zone-radius-value');
@@ -201,31 +217,25 @@
 
     const closeAddrDropdown = () => {
       this._zoneAddrCombo?.close({ clearStatus: true });
-      if (addrDropdown) {
-        addrDropdown.innerHTML = '';
-        addrDropdown.classList.remove('open');
-      }
+      if (addrDropdown) { addrDropdown.innerHTML = ''; addrDropdown.classList.remove('open'); }
+    };
+    const openAddrDropdown = (opts) => {
+      if (this._zoneAddrCombo) this._zoneAddrCombo.open(opts);
+      else addrDropdown?.classList.add('open');
     };
 
     const syncRadiusUI = (r) => {
       this._zonePickerState.radius = r;
       if (slider) slider.value = String(r);
       if (valEl) valEl.textContent = global.TransitStopFeatures.formatZoneRadius(r);
-      pillsWrap?.querySelectorAll('.zone-radius-pill').forEach(btn => {
-        btn.classList.toggle('active', Number(btn.getAttribute('data-radius')) === r);
-      });
-      if (this._zoneCircle) {
-        this._zoneCircle.setRadius(r);
-      }
+      pillsWrap?.querySelectorAll('.zone-radius-pill').forEach(btn => btn.classList.toggle('active', Number(btn.getAttribute('data-radius')) === r));
+      if (this._zoneCircle) this._zoneCircle.setRadius(r);
     };
 
     const setCenter = (lat, lon, label, pan = true, labelKey = null) => {
       this._zonePickerState.lat = lat;
       this._zonePickerState.lon = lon;
-      if (label !== undefined) {
-        this._zonePickerState.label = label;
-        this._zonePickerState.labelKey = labelKey;
-      }
+      if (label !== undefined) { this._zonePickerState.label = label; this._zonePickerState.labelKey = labelKey; }
       if (this._zoneMarker) this._zoneMarker.setLatLng([lat, lon]);
       if (this._zoneCircle) this._zoneCircle.setLatLng([lat, lon]);
       if (pan && this._zoneMap) {
@@ -260,18 +270,43 @@
         const lon = parseFloat(chip.getAttribute('data-lon'));
         const name = chip.getAttribute('data-name') || '';
         if (Number.isFinite(lat) && Number.isFinite(lon)) {
+          setZoneGpsFeedback('');
           cityWrap.querySelectorAll('.zone-city-chip').forEach(c => c.classList.toggle('active', c === chip));
           setCenter(lat, lon, name, true);
         }
       });
       gpsBtn?.addEventListener('click', () => {
-        if (!navigator?.geolocation || window.isSecureContext === false) return;
+        if (gpsBtn.disabled) return;
+        if (window.isSecureContext === false) { setZoneGpsFeedback(global.TransitUtils.t('zones.gpsInsecure', null, 'El GPS requereix HTTPS. Tria una ciutat o cerca una adreça.')); return; }
+        if (!navigator?.geolocation) { setZoneGpsFeedback(global.TransitUtils.t('zones.gpsUnavailable', null, 'El navegador no suporta GPS. Tria una ciutat o cerca una adreça.')); return; }
+        setZoneGpsFeedback('');
+        const seq = (this._zoneGpsSeq = (this._zoneGpsSeq || 0) + 1);
+        this._zoneGpsBtnHtml = gpsBtn.innerHTML;
+        gpsBtn.disabled = true;
+        gpsBtn.setAttribute('aria-busy', 'true');
+        gpsBtn.classList.add('is-loading');
+        gpsBtn.innerHTML = `<span class="loading-spinner-inline" aria-hidden="true"></span><span>${this.esc(global.TransitUtils.t('zones.gpsLoading', null, 'Localitzant...'))}</span>`;
         navigator.geolocation.getCurrentPosition(
           (pos) => {
-            setCenter(pos.coords.latitude, pos.coords.longitude, global.TransitUtils.t('stopFeat.yourGps', null, 'GPS 📍'), true, 'stopFeat.yourGps');
+            if (seq !== this._zoneGpsSeq) return;
+            resetZoneGpsBtn(this);
+            setZoneGpsFeedback('');
+            const gpsLabel = global.TransitUtils.t('stopFeat.yourGps', null, 'La teva posició GPS 📍');
+            cityWrap?.querySelectorAll('.zone-city-chip').forEach(c => c.classList.remove('active'));
+            setCenter(pos.coords.latitude, pos.coords.longitude, gpsLabel, true, 'stopFeat.yourGps');
+            const radius = this._zonePickerState?.radius || 800;
+            closeAddrDropdown();
+            this.closeZonePicker();
+            this.loadNearbyStops(pos.coords.latitude, pos.coords.longitude, gpsLabel, radius, { labelKey: 'stopFeat.yourGps' });
           },
-          () => {},
-          { timeout: 5000, maximumAge: 60000, enableHighAccuracy: false }
+          (err) => {
+            if (seq !== this._zoneGpsSeq) return;
+            resetZoneGpsBtn(this);
+            const key = err?.code === 1 ? 'zones.gpsDenied' : (err?.code === 3 ? 'zones.gpsTimeout' : 'zones.gpsError');
+            const fb = err?.code === 1 ? "Permís d'ubicació denegat. Tria una ciutat o cerca una adreça." : (err?.code === 3 ? "No s'ha pogut obtenir el GPS a temps. Tria una ciutat o cerca una adreça." : "No s'ha pogut detectar la ubicació. Tria una ciutat o cerca una adreça.");
+            setZoneGpsFeedback(global.TransitUtils.t(key, null, fb));
+          },
+          { timeout: 8000, maximumAge: 60000, enableHighAccuracy: false }
         );
       });
       applyBtn?.addEventListener('click', () => {
@@ -286,6 +321,7 @@
       const selectGeocodeHit = (hit) => {
         if (!hit || !Number.isFinite(hit.lat) || !Number.isFinite(hit.lon)) return;
         clearTimeout(this._zoneAddrTimer);
+        setZoneGpsFeedback('');
         cityWrap?.querySelectorAll('.zone-city-chip').forEach(c => c.classList.remove('active'));
         if (addrInput) addrInput.value = hit.name;
         if (addrClear) addrClear.style.display = hit.name ? 'inline-flex' : 'none';
@@ -312,52 +348,26 @@
 
       const runAddressSearch = async (query, autoPickFirst = false) => {
         const q = String(query || '').trim();
-        if (q.length < 2) {
-          closeAddrDropdown();
-          return;
-        }
+        if (q.length < 2) { closeAddrDropdown(); return; }
         if (addrDropdown && !autoPickFirst) {
           const loadingMsg = global.TransitUtils.t('zones.addressSearching', null, 'Cercant adreces...');
           addrDropdown.innerHTML = `<div class="zone-address-empty">${this.esc(loadingMsg)}</div>`;
-          if (this._zoneAddrCombo) {
-            this._zoneAddrCombo.open({ announce: true, emptyMessage: loadingMsg });
-          } else {
-            addrDropdown.classList.add('open');
-          }
+          openAddrDropdown({ announce: true, emptyMessage: loadingMsg });
         }
         this._zoneGeoReq ||= new window.TransitRequest();
         try {
           const res = await this._zoneGeoReq.json(`/api/geocode?q=${encodeURIComponent(q)}`);
           const hits = Array.isArray(res?.results) ? res.results : [];
           this._zoneLastHits = hits;
-          if (autoPickFirst && hits.length > 0) {
-            selectGeocodeHit(hits[0]);
-            return;
-          }
+          if (autoPickFirst && hits.length > 0) { selectGeocodeHit(hits[0]); return; }
           if (!addrDropdown) return;
           if (hits.length === 0) {
             const emptyMsg = global.TransitUtils.t('zones.addressEmpty', null, 'No s\'han trobat adreces a Catalunya');
             addrDropdown.innerHTML = `<div class="zone-address-empty">${this.esc(emptyMsg)}</div>`;
-            if (this._zoneAddrCombo) {
-              this._zoneAddrCombo.open({ announce: true, emptyMessage: emptyMsg });
-            } else {
-              addrDropdown.classList.add('open');
-            }
+            openAddrDropdown({ announce: true, emptyMessage: emptyMsg });
           } else {
-            addrDropdown.innerHTML = hits.map((h, idx) => `
-              <button type="button" class="zone-address-item" role="option" data-geo-idx="${idx}">
-                <span class="zone-address-item-icon" aria-hidden="true">${h.type === 'stop' ? '🚏' : '📍'}</span>
-                <span class="zone-address-item-text">
-                  <span class="zone-address-item-main">${this.esc(h.name)}</span>
-                  ${h.subtitle ? `<span class="zone-address-item-sub">${this.esc(h.subtitle)}</span>` : ''}
-                </span>
-              </button>
-            `).join('');
-            if (this._zoneAddrCombo) {
-              this._zoneAddrCombo.open({ announce: true });
-            } else {
-              addrDropdown.classList.add('open');
-            }
+            addrDropdown.innerHTML = hits.map((h, idx) => `<button type="button" class="zone-address-item" role="option" data-geo-idx="${idx}"><span class="zone-address-item-icon" aria-hidden="true">${h.type === 'stop' ? '🚏' : '📍'}</span><span class="zone-address-item-text"><span class="zone-address-item-main">${this.esc(h.name)}</span>${h.subtitle ? `<span class="zone-address-item-sub">${this.esc(h.subtitle)}</span>` : ''}</span></button>`).join('');
+            openAddrDropdown({ announce: true });
           }
         } catch (err) {
           if (err?.name === 'AbortError') return;
@@ -369,10 +379,7 @@
         const v = addrInput.value.trim();
         if (addrClear) addrClear.style.display = v ? 'inline-flex' : 'none';
         clearTimeout(this._zoneAddrTimer);
-        if (v.length < 2) {
-          closeAddrDropdown();
-          return;
-        }
+        if (v.length < 2) { closeAddrDropdown(); return; }
         this._zoneAddrTimer = setTimeout(() => runAddressSearch(v, false), 320);
       });
 
@@ -381,17 +388,12 @@
           e.preventDefault();
           clearTimeout(this._zoneAddrTimer);
           const v = addrInput.value.trim();
-          if (v.length >= 2) {
-            runAddressSearch(v, true);
-          }
+          if (v.length >= 2) runAddressSearch(v, true);
         }
       });
 
       addrClear?.addEventListener('click', () => {
-        if (addrInput) {
-          addrInput.value = '';
-          addrInput.focus();
-        }
+        if (addrInput) { addrInput.value = ''; addrInput.focus(); }
         addrClear.style.display = 'none';
         this._zoneLastHits = [];
         closeAddrDropdown();
@@ -399,6 +401,7 @@
     }
 
     syncRadiusUI(defaultRadius);
+    syncZoneCityChips(cityWrap, defaultLabel);
 
     // Initialize or refresh the Leaflet map after modal becomes visible
     requestAnimationFrame(() => {
@@ -411,21 +414,17 @@
         this._zoneMap = L.map(mapEl, { zoomControl: true, attributionControl: false }).setView([defaultLat, defaultLon], 13);
         this._zoneTileLayer = L.tileLayer(tileUrl, { subdomains: 'abcd', maxZoom: 19 }).addTo(this._zoneMap);
         this._zoneTileTheme = isDark ? 'dark' : 'light';
-        this._zoneCircle = L.circle([defaultLat, defaultLon], {
-          radius: defaultRadius,
-          color: '#007a5a',
-          weight: 2,
-          fillColor: '#10b981',
-          fillOpacity: 0.16
-        }).addTo(this._zoneMap);
+        this._zoneCircle = L.circle([defaultLat, defaultLon], { radius: defaultRadius, color: '#007a5a', weight: 2, fillColor: '#10b981', fillOpacity: 0.16 }).addTo(this._zoneMap);
         this._zoneStopsLayer = L.layerGroup().addTo(this._zoneMap);
         this._zoneMarker = L.marker([defaultLat, defaultLon], { draggable: true }).addTo(this._zoneMap);
         this._zoneMarker.on('dragend', () => {
           const ll = this._zoneMarker.getLatLng();
+          setZoneGpsFeedback('');
           cityWrap?.querySelectorAll('.zone-city-chip').forEach(c => c.classList.remove('active'));
           setCenter(ll.lat, ll.lng, global.TransitUtils.t('zones.customArea', null, 'Zona al mapa'), false, 'zones.customArea');
         });
         this._zoneMap.on('click', (ev) => {
+          setZoneGpsFeedback('');
           cityWrap?.querySelectorAll('.zone-city-chip').forEach(c => c.classList.remove('active'));
           setCenter(ev.latlng.lat, ev.latlng.lng, global.TransitUtils.t('zones.customArea', null, 'Zona al mapa'), false, 'zones.customArea');
         });
@@ -508,6 +507,9 @@
   closeZonePicker() {
     clearTimeout(this._zoneAddrTimer);
     clearTimeout(this._zonePreviewTimer);
+    this._zoneGpsSeq = (this._zoneGpsSeq || 0) + 1;
+    resetZoneGpsBtn(this);
+    setZoneGpsFeedback('');
     this._zoneGeoReq?.cancel?.();
     this._zonePreviewReq?.cancel?.();
     this._zoneAddrCombo?.close({ clearStatus: true });
@@ -602,21 +604,20 @@
     }).join('');
   },
 
-  async loadNearbyStops(lat, lon, label, radius = 800) {
+  async loadNearbyStops(lat, lon, label, radius = 800, opts = {}) {
     const rad = Math.max(100, Math.min(10000, Math.round(Number(radius) || 800)));
-    const labelKey = !label
-      ? 'stopFeat.nearbyDefault'
-      : (this._zonePickerState?.labelKey && label === this._zonePickerState.label ? this._zonePickerState.labelKey : null);
+    const labelKey = opts.labelKey !== undefined ? opts.labelKey : (!label ? 'stopFeat.nearbyDefault' : (this._zonePickerState?.labelKey && label === this._zonePickerState.label ? this._zonePickerState.labelKey : null));
     const baseLabel = label || global.TransitUtils.t('stopFeat.nearbyDefault', null, 'A prop');
     const resolvedLabel = `${baseLabel} · ${global.TransitStopFeatures.formatZoneRadius(rad)}`;
     const section = document.getElementById('landing-nearby-section');
     const grid = document.getElementById('landing-nearby-grid');
     if (!section || !grid) return;
 
-    this.activeNearbyZone = { lat, lon, radius: rad, baseLabel, label: resolvedLabel };
+    this.activeNearbyZone = { lat, lon, radius: rad, baseLabel, labelKey, label: resolvedLabel };
+    if (opts.persist !== false) global.TransitStopFeatures.saveNearbyZone.call(this, this.activeNearbyZone);
     this._nearbyStopsState = { status: 'loading', radius: rad, baseLabel, labelKey };
     section.style.display = 'block';
-    section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (opts.scroll !== false) section.scrollIntoView({ behavior: 'smooth', block: 'start' });
     global.TransitStopFeatures.renderNearbyStops.call(this);
 
     this.nearbyRequest ||= new window.TransitRequest();

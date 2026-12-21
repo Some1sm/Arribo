@@ -60,8 +60,9 @@ console.log('🧪 Testing the bus drawings...');
   assert.ok(svg, 'the hero has the bus illustration');
   const s = svg[0];
   assert.ok(html.indexOf(s) < html.indexOf('class="landing-hero-title"'), 'it sits above the hero title');
-  assert.ok(/role="img" aria-label="Autobús urbà de Mataró"/.test(s), 'it is labelled for screen readers');
-  assert.ok(/>MATARÓ<\/text>/.test(s), 'the destination sign reads MATARÓ');
+  assert.ok(/role="img" aria-label="Transport públic de Catalunya"/.test(s), 'it is labelled for screen readers');
+  assert.ok(/>ARRIBO!<\/text>/.test(s), 'the destination sign reads ARRIBO!');
+  assert.ok(!/>MATARÓ<\/text>/.test(s), 'the destination sign does not hardcode MATARÓ');
   assert.ok(!/(fill|stroke)="#[0-9a-f]{3,6}"/i.test(s), 'colours come from tokens');
   const css = (fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/index.css')).replace(/\r\n/g, '\n');
   for (const name of new Set([...s.matchAll(/var\((--bus-[a-z-]+)\)/g)].map(m => m[1]))) {

@@ -61,7 +61,23 @@
     return bounded;
   }
 
-  const TransitStore = { available, read, write, remove };
+  function readObject(key, fallback = null, validate = null) {
+    let parsed;
+    try { parsed = JSON.parse(readRaw(key) || 'null'); } catch { parsed = null; }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return fallback;
+    try { return validate && validate(parsed) === false ? fallback : parsed; } catch { return fallback; }
+  }
+
+  function writeObject(key, value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      remove(key);
+      return null;
+    }
+    try { writeRaw(key, JSON.stringify(value)); } catch {}
+    return value;
+  }
+
+  const TransitStore = { available, read, write, readObject, writeObject, remove };
   global.TransitStore = Object.freeze(TransitStore);
 
   function readCookie(name) {

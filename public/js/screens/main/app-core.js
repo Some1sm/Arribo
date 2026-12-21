@@ -15,12 +15,11 @@ constructor() {
 
     this.availableLines = [];
     this.activeLineData = null;
-    
     try { this.targetStopsByLine = JSON.parse(localStorage.getItem('bad_amb_target_stops') || '{}') || {}; } catch { this.targetStopsByLine = {}; }
     this.favoriteStops = this.loadFavoriteStops();
     this.favoriteLines = this.loadFavoriteLines();
     this.currentNearbyStops = [];
-    this.activeNearbyZone = null;
+    this.activeNearbyZone = this.loadSavedNearbyZone?.() || null;
 
     this.lineCache = new Map(); // LRU bounded to max 8 active routes
     this.stopDeparturesCache = new Map(); // Client-side SWR stop departures cache
@@ -193,6 +192,7 @@ constructor() {
   isFavoriteLine(...args) { return window.TransitStopFeatures.isFavoriteLine.apply(this, args); },
 
   toggleFavoriteLine(...args) { return window.TransitStopFeatures.toggleFavoriteLine.apply(this, args); },
+  loadSavedNearbyZone(...args) { return window.TransitStopFeatures?.loadSavedNearbyZone?.apply(this, args) || null; },
 
   setLineCache(key, data) {
     if (this.lineCache.has(key)) {
@@ -560,7 +560,7 @@ constructor() {
     this.renderLandingFavoriteLines();
     this.renderLandingFavorites();
     this.updateHeaderFavoritesBadge();
-
+    if (this.activeNearbyZone && !this._nearbyStopsState) this.loadNearbyStops(this.activeNearbyZone.lat, this.activeNearbyZone.lon, this.activeNearbyZone.baseLabel, this.activeNearbyZone.radius, { scroll: false, persist: false, labelKey: this.activeNearbyZone.labelKey });
     this.resumeNetworkMap();
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this.networkMap?.map?.invalidateSize?.());
   },

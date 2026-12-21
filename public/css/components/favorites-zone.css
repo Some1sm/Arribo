@@ -38,6 +38,26 @@
   color: var(--text-primary);
 }
 
+.zone-city-chip-gps.is-loading {
+  opacity: 0.75;
+  cursor: wait;
+}
+
+.zone-gps-feedback {
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--danger);
+  background: var(--danger-tint);
+  color: var(--danger);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.zone-gps-feedback[hidden] {
+  display: none;
+}
+
 .zone-map-wrap {
   border-radius: var(--radius-md);
   overflow: hidden;

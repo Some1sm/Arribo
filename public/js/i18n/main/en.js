@@ -2,9 +2,9 @@
 (function (global) {
   'use strict';
   const dict = {
-    'hero.eyebrow.single': "Urban network • Mataró Bus • Live telemetry",
-    'hero.title.single': "Which Mataró bus do you want to follow?",
-    'hero.subtitle.single': "Search the 8 Mataró Bus Urbà lines with live GPS, real timetables and exact waiting times.",
+    'hero.eyebrow.single': "Catalonia public transport • Real time",
+    'hero.title.single': "Which bus or train in Catalonia do you want to follow?",
+    'hero.subtitle.single': "Search bus, Rodalies, FGC, metro and tram lines across Catalonia with live positions, predictions and official timetables.",
     'hero.search': "Search by line or stop",
     'hero.planner': "Get there",
     'hero.nearby': "Nearby stops",
@@ -442,12 +442,12 @@
     'index.soundTitle': "Toggle arrival sound alert",
     'index.soundAria': "Sound alert",
     'index.heroAria': "Welcome to Arribo!",
-    'index.heroBusAria': "Mataró city bus",
+    'index.heroBusAria': "Catalonia public transport",
     'index.filterMapAria': "Filter the network map",
     'index.favsSectionAria': "Favourite stops",
     'index.nearbySectionAria': "Nearby stops",
     'index.linesSectionAria': "Available lines list",
-    'index.loadingLines': "Loading Mataró Bus lines...",
+    'index.loadingLines': "Loading public transport lines...",
     'index.statsAria': "Platform features",
     'index.explorerAria': "Interactive map and stops explorer",
     'index.pickerFilterAria': "Filter lines",

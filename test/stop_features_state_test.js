@@ -434,7 +434,8 @@ function createHarness(opts = {}) {
       setItem(k, v) {
         if (storageThrowOnSet) throw new Error('QuotaExceededError');
         storageMap.set(k, String(v));
-      }
+      },
+      removeItem(k) { storageMap.delete(k); }
     },
     navigator: {
       get geolocation() {
@@ -456,7 +457,7 @@ function createHarness(opts = {}) {
   };
   sandbox.window = sandbox;
 
-  fl.runFilesInContext([fl.REQUESTS_FILE, fl.STOP_FEATURES_FILE], sandbox);
+  fl.runFilesInContext([fl.STORAGE_FILE, fl.REQUESTS_FILE, fl.STOP_FEATURES_FILE], sandbox);
 
   function createHost(overrides = {}) {
     const calls = {
@@ -793,6 +794,9 @@ async function testZonePickerAndPreview() {
   const chipMataro = h.makeEl('chip-mataro', { tagName: 'BUTTON', classes: ['zone-city-chip'], attrs: { 'data-lat': '41.5400', 'data-lon': '2.4450', 'data-name': 'Mataró' } });
   const chipGirona = h.makeEl('chip-girona', { tagName: 'BUTTON', classes: ['zone-city-chip'], attrs: { 'data-lat': '41.9794', 'data-lon': '2.8214', 'data-name': 'Girona' } });
   const gpsBtn = h.ensureEl('btn-zone-picker-gps', { tagName: 'BUTTON', classes: ['zone-city-chip'] });
+  gpsBtn.innerHTML = '<span>GPS</span>';
+  const gpsFeedback = h.ensureEl('zone-gps-feedback');
+  gpsFeedback.hidden = true;
   cityWrap.appendChild(chipMataro);
   cityWrap.appendChild(chipGirona);
   cityWrap.appendChild(gpsBtn);
@@ -822,10 +826,11 @@ async function testZonePickerAndPreview() {
   assert.equal(h.leafletState.maps.length, 1);
   assert.equal(h.leafletState.circles.length, 1);
 
-  // Advance 180ms so initial preview fires
+  // Advance 180ms so initial preview fires on neutral Catalonia default (Barcelona, not Mataró)
   await h.advance(180);
   assert.equal(h.pendingFetches.length, 1);
-  assert.match(h.pendingFetches[0].url, /\/api\/stops\/nearby\?lat=41\.53960&lon=2\.44450&radius=800&limit=40&departures=false/);
+  assert.match(h.pendingFetches[0].url, /\/api\/stops\/nearby\?lat=41\.38700&lon=2\.17000&radius=800&limit=40&departures=false/);
+  assert.equal(host._zonePickerState.label, 'Barcelona');
   h.pendingFetches[0].resolveJson({
     stops: [
       { id: 's1', name: 'Plaça Santa Anna', lat: 41.54, lon: 2.445, distanceMeters: 120, lines: [{ id: '1', code: 'L1', color: '#ff00ff' }] },
@@ -860,19 +865,46 @@ async function testZonePickerAndPreview() {
   assert.equal(chipGirona.classList.contains('active'), true);
   assert.equal(chipMataro.classList.contains('active'), false);
 
-  // GPS lookup blocked when isSecureContext === false
+  // GPS lookup blocked when isSecureContext === false and shows localized feedback
   h.setGeolocation((success) => success({ coords: { latitude: 41.55, longitude: 2.45 } }));
   h.sandbox.isSecureContext = false;
   gpsBtn.dispatchEvent({ type: 'click' });
   assert.equal(h.geolocationCalls.length, 0, 'GPS must not be called in insecure context');
+  assert.equal(gpsFeedback.hidden, false);
+  assert.ok(gpsFeedback.textContent.includes('HTTPS'), 'insecure context must explain HTTPS requirement');
 
-  // GPS lookup succeeds in secure context
+  // GPS error (permission denied) shows loading state then explicit localized error
   h.sandbox.isSecureContext = true;
+  let pendingGeoSuccess = null;
+  let pendingGeoError = null;
+  h.setGeolocation((success, error) => { pendingGeoSuccess = success; pendingGeoError = error; });
   gpsBtn.dispatchEvent({ type: 'click' });
-  assert.equal(h.geolocationCalls.length, 1);
+  assert.equal(gpsBtn.disabled, true, 'GPS button enters loading state');
+  assert.equal(gpsBtn.classList.contains('is-loading'), true);
+  assert.ok(gpsBtn.innerHTML.includes('loading-spinner-inline'));
+  pendingGeoError({ code: 1 });
+  assert.equal(gpsBtn.disabled, false, 'GPS button resets after error');
+  assert.equal(gpsBtn.classList.contains('is-loading'), false);
+  assert.equal(gpsFeedback.hidden, false);
+  assert.ok(gpsFeedback.textContent.includes('denegat'), 'permission denied shows localized guidance');
+
+  // GPS lookup succeeds in secure context -> closes modal and auto-applies loadNearbyStops
+  gpsBtn.dispatchEvent({ type: 'click' });
+  assert.equal(h.geolocationCalls.length, 2);
+  pendingGeoSuccess({ coords: { latitude: 41.55, longitude: 2.45 } });
   assert.equal(host._zonePickerState.lat, 41.55);
   assert.equal(host._zonePickerState.lon, 2.45);
-  assert.equal(host._zonePickerState.label, 'GPS 📍');
+  assert.equal(modal.classList.contains('active'), false, 'GPS success closes zone picker automatically');
+  assert.equal(loadNearbyCalls.length, 1, 'GPS success auto-loads nearby stops without extra apply click');
+  assert.equal(loadNearbyCalls[0].lat, 41.55);
+  assert.equal(loadNearbyCalls[0].lon, 2.45);
+  assert.equal(loadNearbyCalls[0].radius, 1500);
+  loadNearbyCalls.length = 0;
+
+  // Re-open picker to continue testing geocode, preview, and close cancellation
+  host.openZonePicker();
+  assert.equal(gpsFeedback.hidden, true, 'opening picker clears previous GPS feedback');
+  pillsWrap.dispatchEvent({ type: 'click', target: pill1500 });
 
   // Let pending preview settle with empty stops
   await h.advance(180);
@@ -1001,13 +1033,15 @@ async function testLoadNearbyStops() {
   const grid = h.ensureEl('landing-nearby-grid');
   const host = h.createHost();
 
-  // Radius clamped to minimum 100 m
+  // Radius clamped to minimum 100 m and persisted via TransitStore
   const pMin = host.loadNearbyStops(41.54, 2.44, 'Test Min', 25);
   assert.equal(host.activeNearbyZone.radius, 100);
   assert.equal(titleEl.textContent, 'Test Min · 100 m');
   assert.equal(section.style.display, 'block');
   assert.equal(section.scrolledIntoView, 1);
   assert.ok(grid.innerHTML.includes('loading-spinner-inline'));
+  const restored = host.loadSavedNearbyZone();
+  assert.deepEqual(plain(restored), { lat: 41.54, lon: 2.44, radius: 100, baseLabel: 'Test Min', labelKey: null, label: 'Test Min · 100 m' });
 
   const reqMin = h.pendingFetches[0];
   assert.match(reqMin.url, /radius=100&limit=24/);

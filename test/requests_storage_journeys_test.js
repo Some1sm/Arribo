@@ -398,7 +398,17 @@ function testTransitStoreAndCookies() {
     ], 2);
     assert.deepEqual(bounded, [{ id: '1' }, { id: '2' }]);
     assert.deepEqual(TransitStore.read('bounded', []), [{ id: '1' }, { id: '2' }]);
-    ok('recovers from corrupt JSON, filters invalid entries, and enforces maxEntries/limit');
+
+    // readObject / writeObject
+    assert.equal(TransitStore.readObject('missing_obj', null), null);
+    assert.deepEqual(TransitStore.writeObject('zone', { lat: 41.387, lon: 2.17, radius: 800 }), { lat: 41.387, lon: 2.17, radius: 800 });
+    assert.deepEqual(TransitStore.readObject('zone', null, v => Number.isFinite(v.lat)), { lat: 41.387, lon: 2.17, radius: 800 });
+    assert.equal(TransitStore.readObject('zone', null, () => false), null, 'rejects object failing validator');
+    ls.setItem('arribo_store_v1:arr_not_obj', JSON.stringify([{ id: '1' }]));
+    assert.equal(TransitStore.readObject('arr_not_obj', null), null, 'rejects arrays in readObject');
+    assert.equal(TransitStore.writeObject('zone', null), null, 'writeObject(null) removes key');
+    assert.equal(TransitStore.readObject('zone', null), null);
+    ok('recovers from corrupt JSON, filters invalid entries, supports readObject/writeObject, and enforces maxEntries/limit');
   }
 
   // 2d. TransitCookies: 3400-byte encoded cap, JSON recovery, and Secure attribute toggling

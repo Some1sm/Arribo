@@ -2,9 +2,9 @@
 (function (global) {
   'use strict';
   const dict = {
-    'hero.eyebrow.single': "Red urbana • Mataró Bus • Telemetría en tiempo real",
-    'hero.title.single': "¿Qué autobús de Mataró quieres seguir?",
-    'hero.subtitle.single': "Busca entre las 8 líneas de Mataró Bus Urbà con GPS en directo, horarios reales y tiempos de espera exactos.",
+    'hero.eyebrow.single': "Transporte público de Cataluña • Tiempo real",
+    'hero.title.single': "¿Qué bus o tren de Cataluña quieres seguir?",
+    'hero.subtitle.single': "Busca líneas de bus, Rodalies, FGC, metro y tranvía en toda Cataluña con posiciones en directo, previsiones y horarios oficiales.",
     'hero.search': "Busca por línea o parada",
     'hero.planner': "Cómo llegar",
     'hero.nearby': "Paradas cercanas",
@@ -442,12 +442,12 @@
     'index.soundTitle': "Activar aviso sonoro de llegada",
     'index.soundAria': "Alarma sonora",
     'index.heroAria': "Bienvenida a Arribo!",
-    'index.heroBusAria': "Autobús urbano de Mataró",
+    'index.heroBusAria': "Transporte público de Cataluña",
     'index.filterMapAria': "Filtra el mapa de la red",
     'index.favsSectionAria': "Paradas favoritas",
     'index.nearbySectionAria': "Paradas cerca",
     'index.linesSectionAria': "Listado de líneas disponibles",
-    'index.loadingLines': "Cargando líneas de Mataró Bus...",
+    'index.loadingLines': "Cargando líneas de transporte público...",
     'index.statsAria': "Características de la plataforma",
     'index.explorerAria': "Mapa interactivo y explorador de paradas",
     'index.pickerFilterAria': "Filtra las líneas",
