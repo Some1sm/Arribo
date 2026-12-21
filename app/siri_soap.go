@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -21,7 +22,11 @@ const (
 )
 
 func (c *SiriClient) newSoapRequest(action, soapXML, userAgent string) (*http.Request, error) {
-	req, err := http.NewRequest("POST", "https://"+c.hostname+c.path, strings.NewReader(soapXML))
+	return c.newSoapRequestContext(context.Background(), action, soapXML, userAgent)
+}
+
+func (c *SiriClient) newSoapRequestContext(ctx context.Context, action, soapXML, userAgent string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(nonNilContext(ctx), "POST", "https://"+c.hostname+c.path, strings.NewReader(soapXML))
 	if err != nil {
 		return nil, err
 	}
@@ -51,12 +56,12 @@ func siriIsWafPage(status int, body string) bool {
 		strings.Contains(lower, "the requested url was rejected")
 }
 
-func (c *SiriClient) postSoap(action, soapXML, userAgent string) (int, string, error) {
+func (c *SiriClient) postSoapContext(ctx context.Context, action, soapXML, userAgent string) (int, string, error) {
 	if c.soapUA != nil {
 		return c.soapUA(action, soapXML, userAgent)
 	}
 	backoffKey := "siri:" + strings.ToLower(c.hostname)
-	req, err := c.newSoapRequest(action, soapXML, userAgent)
+	req, err := c.newSoapRequestContext(ctx, action, soapXML, userAgent)
 	if err != nil {
 		return 0, "", err
 	}
@@ -83,6 +88,14 @@ func (c *SiriClient) postSoap(action, soapXML, userAgent string) (int, string, e
 // callSoap posts one envelope the way https.request does (3.5 s idle timeout).
 // It runs with the world unlocked.
 func (c *SiriClient) callSoap(action, soapXML string) (int, string, error) {
+	return c.callSoapContext(context.Background(), action, soapXML)
+}
+
+func (c *SiriClient) callSoapContext(ctx context.Context, action, soapXML string) (int, string, error) {
+	ctx = nonNilContext(ctx)
+	if err := ctx.Err(); err != nil {
+		return 0, "", err
+	}
 	if c.soap != nil {
 		return c.soap(action, soapXML)
 	}
@@ -92,10 +105,10 @@ func (c *SiriClient) callSoap(action, soapXML string) (int, string, error) {
 			return http.StatusServiceUnavailable, "", errors.New("SIRI upstream in cooldown")
 		}
 	}
-	status, body, err := c.postSoap(action, soapXML, siriPrimaryUserAgent)
+	status, body, err := c.postSoapContext(ctx, action, soapXML, siriPrimaryUserAgent)
 	if err != nil || !siriIsWafPage(status, body) {
 		return status, body, err
 	}
 	// The WAF blocked the app UA; retry this one request with a browser UA.
-	return c.postSoap(action, soapXML, siriFallbackUserAgent)
+	return c.postSoapContext(ctx, action, soapXML, siriFallbackUserAgent)
 }

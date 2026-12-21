@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -567,7 +568,7 @@ func TestEstimateArrivalsForStopReuseSnaps(t *testing.T) {
 	})
 
 	w.mu.Lock()
-	est, ok := tr.estimateArrivalsForStop("12", "1", nil, O())
+	est, ok := tr.estimateArrivalsForStop(context.Background(), "12", "1", nil, O())
 	w.mu.Unlock()
 	if !ok {
 		t.Fatal("estimateArrivalsForStop returned ok=false")
@@ -641,7 +642,7 @@ func TestEstimateArrivalsForStopFiltersAnonymousSIRIVehicles(t *testing.T) {
 		})
 
 		w.mu.Lock()
-		est, ok := tr.estimateArrivalsForStop("12", "99", nil, O())
+		est, ok := tr.estimateArrivalsForStop(context.Background(), "12", "99", nil, O())
 		w.mu.Unlock()
 		if !ok {
 			t.Fatal("estimateArrivalsForStop returned ok=false")
@@ -682,7 +683,7 @@ func TestEstimateArrivalsForStopFiltersAnonymousSIRIVehicles(t *testing.T) {
 		})
 
 		w.mu.Lock()
-		est, ok := tr.estimateArrivalsForStop("12", "99", nil, O())
+		est, ok := tr.estimateArrivalsForStop(context.Background(), "12", "99", nil, O())
 		w.mu.Unlock()
 		if !ok {
 			t.Fatal("estimateArrivalsForStop returned ok=false")
@@ -757,7 +758,7 @@ func TestEstimateArrivalsForStopPassedStopTolerance(t *testing.T) {
 	})
 
 	w.mu.Lock()
-	est, ok := tr.estimateArrivalsForStop("S2", "1", nil, O())
+	est, ok := tr.estimateArrivalsForStop(context.Background(), "S2", "1", nil, O())
 	w.mu.Unlock()
 	if !ok {
 		t.Fatal("estimateArrivalsForStop returned ok=false")
@@ -834,7 +835,7 @@ func BenchmarkEstimateArrivalsForStop(b *testing.B) {
 			bucket:     int64(math.Floor(curNow / 1000)),
 			generation: tr.lineCacheGen,
 		})
-		est, ok := tr.estimateArrivalsForStop("119", "1", nil, opts)
+		est, ok := tr.estimateArrivalsForStop(context.Background(), "119", "1", nil, opts)
 		if !ok || len(est) == 0 {
 			b.Fatalf("unexpected result ok=%v len=%d", ok, len(est))
 		}
@@ -2053,7 +2054,7 @@ func TestEstimateArrivalsForStopExtrapolatesFromObservedAt(t *testing.T) {
 	})
 
 	w.mu.Lock()
-	est, ok := tr.estimateArrivalsForStop("12", "1", nil, O())
+	est, ok := tr.estimateArrivalsForStop(context.Background(), "12", "1", nil, O())
 	w.mu.Unlock()
 	if !ok {
 		t.Fatal("estimateArrivalsForStop returned ok=false")

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -186,7 +187,7 @@ func TestCsvExportDefaultFilteringAndRawAuditMode(t *testing.T) {
 	// Verify HTTP handler plumbing for all 4 routes, both default and ?raw=1.
 	s := newTestServer(t, nil)
 	var lastRaw any
-	s.w.fr.setHistoryGateway(func(op string, args *Obj) (any, error) {
+	s.w.fr.setHistoryGateway(func(_ context.Context, op string, args *Obj) (any, error) {
 		lastRaw = args.Get("raw")
 		switch op {
 		case "exportDelayLogsCsv":
@@ -629,7 +630,7 @@ func TestHCsvConcurrentSingleflightDeduplication(t *testing.T) {
 	started := make(chan struct{}, 10)
 	release := make(chan struct{})
 
-	s.w.fr.setHistoryGateway(func(op string, args *Obj) (any, error) {
+	s.w.fr.setHistoryGateway(func(_ context.Context, op string, args *Obj) (any, error) {
 		totalCalls.Add(1)
 		hrs := jsNumber(args.Get("hours"))
 		pg := jsNumber(args.Get("page"))

@@ -507,7 +507,7 @@ func TestStreetGeocoderSearchStreetsOffline(t *testing.T) {
 		t.Fatalf("unexpected HTTP call for short query: %s", r.URL.String())
 		return nil, nil
 	})
-	if res := g.searchStreets(" a ", 5, nil); len(res) != 0 {
+	if res := g.searchStreets(context.Background(), " a ", 5, nil); len(res) != 0 {
 		t.Fatalf("short query returned %d results, want 0", len(res))
 	}
 
@@ -515,7 +515,7 @@ func TestStreetGeocoderSearchStreetsOffline(t *testing.T) {
 	upstreamGuard.recordResponse(photonKey, &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}}, upstreamBackoffConfig{
 		Base: time.Minute, Min: time.Minute, Max: time.Minute,
 	})
-	if res := g.searchStreets("La Riera", 5, nil); len(res) != 0 {
+	if res := g.searchStreets(context.Background(), "La Riera", 5, nil); len(res) != 0 {
 		t.Fatalf("cooldown query returned %d results, want 0", len(res))
 	}
 	upstreamGuard.recordSuccess(photonKey)
@@ -547,7 +547,7 @@ func TestStreetGeocoderSearchStreetsOffline(t *testing.T) {
 					Body:       io.NopCloser(strings.NewReader(tc.body)),
 				}, nil
 			})
-			if res := g.searchStreets("Query "+tc.name, 5, nil); len(res) != 0 {
+			if res := g.searchStreets(context.Background(), "Query "+tc.name, 5, nil); len(res) != 0 {
 				t.Fatalf("%s returned %d results, want 0", tc.name, len(res))
 			}
 		})
@@ -587,7 +587,7 @@ func TestStreetGeocoderSearchStreetsOffline(t *testing.T) {
 		}
 	}
 
-	res := g.searchStreets("La Ríera", 3, catalogFn)
+	res := g.searchStreets(context.Background(), "La Ríera", 3, catalogFn)
 	if catalogCalled != 1 {
 		t.Fatalf("catalogFn calls = %d, want 1", catalogCalled)
 	}
@@ -607,11 +607,11 @@ func TestStreetGeocoderSearchStreetsOffline(t *testing.T) {
 	}
 
 	// Diacritic-stripped cache hit with tighter limit (2) and larger limit (4) makes no extra HTTP call.
-	cached := g.searchStreets("la riera", 2, catalogFn)
+	cached := g.searchStreets(context.Background(), "la riera", 2, catalogFn)
 	if len(cached) != 2 || calls.Load() != 1 {
 		t.Fatalf("expected cached slice of 2 with 1 HTTP call, got len=%d calls=%d", len(cached), calls.Load())
 	}
-	cachedAll := g.searchStreets("la riera", 4, catalogFn)
+	cachedAll := g.searchStreets(context.Background(), "la riera", 4, catalogFn)
 	if len(cachedAll) != 4 || calls.Load() != 1 || cachedAll[3].Str("name") != "Carrer Argentona" {
 		t.Fatalf("expected all 4 cached sorted results with 1 HTTP call, got len=%d calls=%d", len(cachedAll), calls.Load())
 	}
@@ -629,7 +629,7 @@ func TestStreetGeocoderSearchStreetsOffline(t *testing.T) {
 	g.cache["old-001"].ts = float64(nowMs()) - geocodeCacheTTLms - 1000
 	g.mu.Unlock()
 
-	_ = g.searchStreets("fresh-entry", 2, nil)
+	_ = g.searchStreets(context.Background(), "fresh-entry", 2, nil)
 	g.mu.Lock()
 	_, hasOld0 := g.cache["old-000"]
 	_, hasFresh := g.cache["fresh-entry"]
@@ -640,7 +640,7 @@ func TestStreetGeocoderSearchStreetsOffline(t *testing.T) {
 	}
 
 	// Re-query expired existing key "old-001" to hit the existing-key order refresh branch.
-	_ = g.searchStreets("old-001", 2, nil)
+	_ = g.searchStreets(context.Background(), "old-001", 2, nil)
 	g.mu.Lock()
 	lastKey := g.order[len(g.order)-1]
 	g.mu.Unlock()
@@ -650,7 +650,7 @@ func TestStreetGeocoderSearchStreetsOffline(t *testing.T) {
 
 	// 6. Test searchStreets when catalog is empty (nearestStop == nil -> "Carrer • <city>" subtitle).
 	gNoStops := &streetGeocoderT{cache: map[string]*geocodeEntry{}, catalogSet: true}
-	resNoStops := gNoStops.searchStreets("La Riera", 2, nil)
+	resNoStops := gNoStops.searchStreets(context.Background(), "La Riera", 2, nil)
 	if len(resNoStops) != 2 {
 		t.Fatalf("expected 2 results without stops catalog, got %d", len(resNoStops))
 	}
@@ -701,7 +701,7 @@ func TestStreetGeocoderSortsAndCachesAllFeaturesBeforeSlicing(t *testing.T) {
 
 	// First call with limit=1 (like geocodeEndpoint during /api/plan) must still sort
 	// Mataró matches first instead of breaking on the neighboring town.
-	one := g.searchStreets("Carrer Nou", 1, catalogFn)
+	one := g.searchStreets(context.Background(), "Carrer Nou", 1, catalogFn)
 	if calls.Load() != 1 {
 		t.Fatalf("HTTP calls = %d, want 1", calls.Load())
 	}
@@ -713,7 +713,7 @@ func TestStreetGeocoderSortsAndCachesAllFeaturesBeforeSlicing(t *testing.T) {
 	}
 
 	// Follow-up call with limit=4 (like /api/stops/search) must hit the cache and return all sorted matches.
-	four := g.searchStreets("carrer nou", 4, catalogFn)
+	four := g.searchStreets(context.Background(), "carrer nou", 4, catalogFn)
 	if calls.Load() != 1 {
 		t.Fatalf("expected cache hit with 1 total HTTP call, got %d", calls.Load())
 	}
@@ -725,15 +725,15 @@ func TestStreetGeocoderSortsAndCachesAllFeaturesBeforeSlicing(t *testing.T) {
 	}
 
 	// Edge cases: limit <= 0 returns empty slice safely without panic.
-	if got := g.searchStreets("carrer nou", 0, catalogFn); len(got) != 0 {
+	if got := g.searchStreets(context.Background(), "carrer nou", 0, catalogFn); len(got) != 0 {
 		t.Fatalf("limit=0 returned %d results, want 0", len(got))
 	}
-	if got := g.searchStreets("carrer nou", -1, catalogFn); len(got) != 0 {
+	if got := g.searchStreets(context.Background(), "carrer nou", -1, catalogFn); len(got) != 0 {
 		t.Fatalf("limit=-1 returned %d results, want 0", len(got))
 	}
 
 	// Edge case: zero valid features after radius filtering returns empty slice.
-	if got := g.searchStreets("FarOnly", 4, catalogFn); len(got) != 0 {
+	if got := g.searchStreets(context.Background(), "FarOnly", 4, catalogFn); len(got) != 0 {
 		t.Fatalf("out-of-radius query returned %d results, want 0", len(got))
 	}
 }
@@ -857,7 +857,7 @@ func TestStreetGeocoderCacheEvictionAndRefreshNoRetention(t *testing.T) {
 
 	// Steady-state evictions: insert 50 new keys at full capacity.
 	for i := 0; i < 50; i++ {
-		_ = g.searchStreets(fmt.Sprintf("new-%03d", i), 2, nil)
+		_ = g.searchStreets(context.Background(), fmt.Sprintf("new-%03d", i), 2, nil)
 	}
 	if len(g.cache) != geocodeCacheMax || len(g.order) != geocodeCacheMax {
 		t.Fatalf("cache=%d order=%d, want %d", len(g.cache), len(g.order), geocodeCacheMax)
@@ -878,7 +878,7 @@ func TestStreetGeocoderCacheEvictionAndRefreshNoRetention(t *testing.T) {
 	g.cache["key-100"].ts = now - geocodeCacheTTLms - 1000
 	g.mu.Unlock()
 
-	_ = g.searchStreets("key-100", 2, nil)
+	_ = g.searchStreets(context.Background(), "key-100", 2, nil)
 	if cap(g.order) != steadyCap {
 		t.Fatalf("existing-key refresh grew g.order cap from %d to %d", steadyCap, cap(g.order))
 	}

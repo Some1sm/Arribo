@@ -361,7 +361,8 @@ func sliceObjs(list []*Obj, limit int) []*Obj {
 }
 
 // searchStreets queries Photon around Mataró; errors yield an empty list.
-func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() []*Obj) []*Obj {
+func (g *streetGeocoderT) searchStreets(ctx context.Context, query string, limit int, catalog func() []*Obj) []*Obj {
+	ctx = nonNilContext(ctx)
 	rawQ := truncateGeocodeQuery(jsTrim(query))
 	if utf16Count(rawQ) < 2 {
 		return []*Obj{}
@@ -390,9 +391,12 @@ func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() 
 	if upstreamGuard.inCooldown(backoffKey) {
 		return []*Obj{}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 1600*time.Millisecond)
+	if ctx.Err() != nil {
+		return []*Obj{}
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 1600*time.Millisecond)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+	req, err := http.NewRequestWithContext(reqCtx, "GET", u, nil)
 	if err != nil {
 		return []*Obj{}
 	}

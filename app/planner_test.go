@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -3195,7 +3196,7 @@ func TestEvaluateJourneysStage5RankingFairnessAndTransferDetour(t *testing.T) {
 		}
 		baseMs := nowMs()
 		depMs := baseMs + 10*60*1000
-		w.siri.rpc = func(op string, args *Obj) (any, error) {
+		w.siri.rpc = func(_ context.Context, op string, args *Obj) (any, error) {
 			if op == "getMataroStopArrivals" {
 				lineRef := args.Str("lineRef")
 				return []any{
@@ -3265,7 +3266,7 @@ func TestEvaluateJourneysStage5RankingFairnessAndTransferDetour(t *testing.T) {
 		}
 		baseMs := nowMs()
 		depMs := baseMs + 10*60*1000
-		w.siri.rpc = func(op string, args *Obj) (any, error) {
+		w.siri.rpc = func(_ context.Context, op string, args *Obj) (any, error) {
 			if op == "getMataroStopArrivals" {
 				lineRef := args.Str("lineRef")
 				return []any{
@@ -3336,7 +3337,7 @@ func TestEvaluateJourneysStage5RankingFairnessAndTransferDetour(t *testing.T) {
 		leg1Dep := baseMs + 5*60*1000
 		leg2Dep := baseMs + 21*60*1000 + 30*1000 // +21m30s
 
-		w.siri.rpc = func(op string, args *Obj) (any, error) {
+		w.siri.rpc = func(_ context.Context, op string, args *Obj) (any, error) {
 			if op == "getMataroStopArrivals" {
 				lineRef := args.Str("lineRef")
 				if lineRef == "91" {

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -14,7 +15,7 @@ import (
 	"time"
 )
 
-func newNetworkVehiclesTestServer(t *testing.T, rpcFn func(op string, args *Obj) (any, error)) *Server {
+func newNetworkVehiclesTestServer(t *testing.T, rpcFn func(_ context.Context, op string, args *Obj) (any, error)) *Server {
 	t.Helper()
 	prevRoot := appRoot
 	absRoot, err := filepath.Abs("..")
@@ -76,7 +77,7 @@ func TestNetworkVehiclesConcurrentNoDeadlock(t *testing.T) {
 	started := make(chan struct{}, 16)
 	var rpcCalls atomic.Int32
 
-	s := newNetworkVehiclesTestServer(t, func(op string, args *Obj) (any, error) {
+	s := newNetworkVehiclesTestServer(t, func(_ context.Context, op string, args *Obj) (any, error) {
 		rpcCalls.Add(1)
 		select {
 		case started <- struct{}{}:
@@ -175,7 +176,7 @@ func TestNetworkVehiclesParallelColdMissLatency(t *testing.T) {
 	var firstStart atomic.Int64
 	var lastEnd atomic.Int64
 
-	s := newNetworkVehiclesTestServer(t, func(op string, args *Obj) (any, error) {
+	s := newNetworkVehiclesTestServer(t, func(_ context.Context, op string, args *Obj) (any, error) {
 		rpcCalls.Add(1)
 		now := time.Now().UnixNano()
 		firstStart.CompareAndSwap(0, now)
@@ -245,7 +246,7 @@ func TestNetworkVehiclesParallelColdMissLatency(t *testing.T) {
 func TestNetworkVehiclesWarmCacheGzipAnd304(t *testing.T) {
 	freezeTestClock(t, 1780480800000) // 2026-06-03 12:00:00 Europe/Madrid (ensures >1 KiB payload for gzip)
 	var rpcCalls atomic.Int32
-	s := newNetworkVehiclesTestServer(t, func(op string, args *Obj) (any, error) {
+	s := newNetworkVehiclesTestServer(t, func(_ context.Context, op string, args *Obj) (any, error) {
 		rpcCalls.Add(1)
 		lineRef := jsString(args.Get("lineRef"))
 		return []any{
@@ -336,7 +337,7 @@ func TestNetworkVehiclesFlightCleanupOnError(t *testing.T) {
 	gate := make(chan struct{})
 	started := make(chan struct{}, 16)
 
-	s := newNetworkVehiclesTestServer(t, func(op string, args *Obj) (any, error) {
+	s := newNetworkVehiclesTestServer(t, func(_ context.Context, op string, args *Obj) (any, error) {
 		select {
 		case started <- struct{}{}:
 		default:

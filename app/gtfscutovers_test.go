@@ -155,7 +155,7 @@ func TestGtfsCutoverHealthScheduleAndSelfClearing(t *testing.T) {
 	}
 
 	// Verify /api/data-health surfaces cutover_stale via the HTTP handler + worker bridge.
-	s := newNetworkVehiclesTestServer(t, func(op string, args *Obj) (any, error) {
+	s := newNetworkVehiclesTestServer(t, func(_ context.Context, op string, args *Obj) (any, error) {
 		return []any{}, nil
 	})
 	k := newWorker(func(m serverMsg) {

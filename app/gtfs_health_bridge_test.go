@@ -16,7 +16,7 @@ func TestDataHealthReleasesWorldLockDuringGtfsFeedHealthQuery(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 
-	s := newNetworkVehiclesTestServer(t, func(op string, args *Obj) (any, error) {
+	s := newNetworkVehiclesTestServer(t, func(_ context.Context, op string, args *Obj) (any, error) {
 		return []any{}, nil
 	})
 	s.historyQueryFn = func(ctx context.Context, op string, args any, timeoutMs float64) (any, error) {
@@ -176,7 +176,7 @@ func TestDataHealthGtfsCacheSingleflightAndDegradation(t *testing.T) {
 		var calls atomic.Int32
 		var failNext atomic.Bool
 
-		s := newNetworkVehiclesTestServer(t, func(op string, args *Obj) (any, error) {
+		s := newNetworkVehiclesTestServer(t, func(_ context.Context, op string, args *Obj) (any, error) {
 			return []any{}, nil
 		})
 		s.historyQueryFn = func(ctx context.Context, op string, args any, timeoutMs float64) (any, error) {
@@ -238,7 +238,7 @@ func TestDataHealthGtfsCacheSingleflightAndDegradation(t *testing.T) {
 	})
 
 	t.Run("cold worker error returns HTTP 200 with empty gtfsFeeds array", func(t *testing.T) {
-		s := newNetworkVehiclesTestServer(t, func(op string, args *Obj) (any, error) {
+		s := newNetworkVehiclesTestServer(t, func(_ context.Context, op string, args *Obj) (any, error) {
 			return []any{}, nil
 		})
 		s.historyQueryFn = func(ctx context.Context, op string, args any, timeoutMs float64) (any, error) {
@@ -267,7 +267,7 @@ func TestDataHealthGtfsCacheSingleflightAndDegradation(t *testing.T) {
 		started := make(chan struct{})
 		release := make(chan struct{})
 
-		s := newNetworkVehiclesTestServer(t, func(op string, args *Obj) (any, error) {
+		s := newNetworkVehiclesTestServer(t, func(_ context.Context, op string, args *Obj) (any, error) {
 			return []any{}, nil
 		})
 		s.historyQueryFn = func(ctx context.Context, op string, args any, timeoutMs float64) (any, error) {

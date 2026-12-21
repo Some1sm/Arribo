@@ -9,6 +9,7 @@ package main
 // array, and the vehicle objects are shared *Obj values.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -30,8 +31,11 @@ type siriCacheEntry struct {
 }
 
 type siriFlight struct {
-	done chan struct{}
-	val  *[]any
+	done     chan struct{}
+	val      *[]any
+	panicVal any
+	waiters  int
+	cancel   context.CancelFunc
 }
 
 // SiriClient is one process's client (the worker's talks SOAP, the server's
@@ -55,7 +59,7 @@ type SiriClient struct {
 	vehicleDeliveryStatus any
 	rejectedFixes         float64
 	// rpc is called with the world unlocked; it returns the worker's answer.
-	rpc func(op string, args *Obj) (any, error)
+	rpc func(ctx context.Context, op string, args *Obj) (any, error)
 	// soap replaces the network call in tests.
 	soap func(action, body string) (int, string, error)
 	// soapUA is like soap but also receives the User-Agent (fallback tests).
@@ -108,7 +112,9 @@ func (c *SiriClient) setCache(key string, entry *siriCacheEntry) {
 	c.cache[key] = entry
 }
 
-func (c *SiriClient) setRpcBackend(fn func(op string, args *Obj) (any, error)) { c.rpc = fn }
+func (c *SiriClient) setRpcBackend(fn func(ctx context.Context, op string, args *Obj) (any, error)) {
+	c.rpc = fn
+}
 
 func (c *SiriClient) isValidMataroCoord(lat, lon float64) bool {
 	return mataroAgency.Bounds.contains(lat, lon)
@@ -431,25 +437,6 @@ func assertSafeRef(v, name string) error {
 	return nil
 }
 
-// coalesce runs fn once per key while it is pending; joiners wait for the
-// same array. fn runs with the world locked and may await.
-func (c *SiriClient) coalesce(key string, fn func() *[]any) *[]any {
-	if f := c.inflight[key]; f != nil {
-		c.w.await(func() { <-f.done })
-		return f.val
-	}
-	f := &siriFlight{done: make(chan struct{})}
-	c.inflight[key] = f
-	defer func() {
-		if c.inflight[key] == f {
-			delete(c.inflight, key)
-		}
-		close(f.done)
-	}()
-	f.val = fn()
-	return f.val
-}
-
 func (c *SiriClient) staleVehicles(cached *siriCacheEntry) *[]any {
 	out := make([]any, 0, len(*cached.data))
 	for _, x := range *cached.data {
@@ -514,17 +501,9 @@ func (c *SiriClient) logTransport(call string, ref string, msg string) {
 	}
 }
 
-// soapRoundTrip runs callSoap with the world unlocked.
-func (c *SiriClient) soapRoundTrip(action, envelope string) (int, string, error) {
-	var status int
-	var body string
-	var err error
-	c.w.await(func() { status, body, err = c.callSoap(action, envelope) })
-	return status, body, err
-}
-
-// getLiveVehicles is the line's vehicle list (lineRef "" = all lines).
-func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
+// getLiveVehiclesContext is the line's vehicle list (lineRef "" = all lines).
+func (c *SiriClient) getLiveVehiclesContext(ctx context.Context, lineRef string) (*[]any, error) {
+	ctx = nonNilContext(ctx)
 	if err := assertSafeRef(lineRef, "lineRef"); err != nil {
 		return nil, err
 	}
@@ -535,8 +514,7 @@ func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
 		return cached.data, nil
 	}
 	if f := c.inflight[key]; f != nil {
-		c.w.await(func() { <-f.done })
-		return f.val, nil
+		return c.waitSiriFlight(ctx, key, f)
 	}
 	if c.isCircuitOpen() {
 		if cached != nil && now-cached.ts < c.staleFallbackTtlMs {
@@ -545,12 +523,15 @@ func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
 		return emptyArr(), nil
 	}
 	if c.rpc != nil {
-		return c.coalesce(key, func() *[]any {
+		return c.coalesceContext(ctx, key, func(flightCtx context.Context) *[]any {
 			var res any
 			var err error
 			rpc := c.rpc
-			c.w.await(func() { res, err = rpc("getMataroLiveVehicles", O("lineRef", lineRef)) })
+			c.w.await(func() { res, err = rpc(flightCtx, "getMataroLiveVehicles", O("lineRef", lineRef)) })
 			if err != nil {
+				if errors.Is(err, context.Canceled) {
+					return emptyArr()
+				}
 				c.recordFailure(err.Error())
 			} else if arr, ok := res.([]any); ok {
 				c.recordSuccess("vehicles")
@@ -562,9 +543,9 @@ func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
 				return c.staleVehicles(cached)
 			}
 			return emptyArr()
-		}), nil
+		})
 	}
-	return c.coalesce(key, func() *[]any {
+	return c.coalesceContext(ctx, key, func(flightCtx context.Context) *[]any {
 		ts := isoString(nowMs())
 		envelope := `<?xml version="1.0" encoding="utf-8"?>
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:tem="http://tempuri.org/" xmlns:siri="http://www.siri.org.uk/siri">
@@ -586,8 +567,11 @@ func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
     </tem:GetVehicleMonitoring>
   </soapenv:Body>
 </soapenv:Envelope>`
-		vehicles, err := c.parseVehicles(lineRef, ts, envelope)
+		vehicles, err := c.parseVehicles(flightCtx, lineRef, ts, envelope)
 		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return emptyArr()
+			}
 			c.noteError(err)
 			c.recordFailure(err.Error())
 			c.logTransport("GetVehicleMonitoring", lineRef, err.Error())
@@ -600,11 +584,11 @@ func (c *SiriClient) getLiveVehicles(lineRef string) (*[]any, error) {
 		p := &vehicles
 		c.setCache(key, &siriCacheEntry{ts: float64(nowMs()), data: p})
 		return p
-	}), nil
+	})
 }
 
-func (c *SiriClient) parseVehicles(lineRef, ts, envelope string) ([]any, error) {
-	status, body, err := c.soapRoundTrip("GetVehicleMonitoring", envelope)
+func (c *SiriClient) parseVehicles(ctx context.Context, lineRef, ts, envelope string) ([]any, error) {
+	status, body, err := c.soapRoundTripContext(ctx, "GetVehicleMonitoring", envelope)
 	if err != nil {
 		return nil, err
 	}
@@ -735,17 +719,17 @@ func (c *SiriClient) normalizeStopId(stopID string) string {
 	return s
 }
 
-// getStopArrivals is the stop's countdown list. bypassCache and direct are
-// the source's options.
-func (c *SiriClient) getStopArrivals(stopID, lineRef string) ([]any, error) {
-	p, err := c.getStopArrivalsOpt(stopID, lineRef, false, false)
+// getStopArrivalsContext is the stop's countdown list.
+func (c *SiriClient) getStopArrivalsContext(ctx context.Context, stopID, lineRef string) ([]any, error) {
+	p, err := c.getStopArrivalsOptContext(ctx, stopID, lineRef, false, false)
 	if err != nil {
 		return nil, err
 	}
 	return *p, nil
 }
 
-func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, direct bool) (*[]any, error) {
+func (c *SiriClient) getStopArrivalsOptContext(ctx context.Context, stopID, lineRef string, bypassCache, direct bool) (*[]any, error) {
+	ctx = nonNilContext(ctx)
 	norm := c.normalizeStopId(stopID)
 	if err := assertSafeRef(norm, "stopId"); err != nil {
 		return nil, err
@@ -761,8 +745,7 @@ func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, dir
 	}
 	if !bypassCache {
 		if f := c.inflight[key]; f != nil {
-			c.w.await(func() { <-f.done })
-			return f.val, nil
+			return c.waitSiriFlight(ctx, key, f)
 		}
 	}
 	if c.isCircuitOpen() {
@@ -771,21 +754,27 @@ func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, dir
 		}
 		return emptyArr(), nil
 	}
-	runOrCoalesce := func(fn func() *[]any) *[]any {
+	runOrCoalesce := func(fn func(flightCtx context.Context) *[]any) (*[]any, error) {
 		if bypassCache {
-			return fn()
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return fn(ctx), nil
 		}
-		return c.coalesce(key, fn)
+		return c.coalesceContext(ctx, key, fn)
 	}
 	if !direct && c.rpc != nil {
-		return runOrCoalesce(func() *[]any {
+		return runOrCoalesce(func(flightCtx context.Context) *[]any {
 			var res any
 			var err error
 			rpc := c.rpc
 			c.w.await(func() {
-				res, err = rpc("getMataroStopArrivals", O("stopId", norm, "lineRef", lineRef, "bypassCache", bypassCache))
+				res, err = rpc(flightCtx, "getMataroStopArrivals", O("stopId", norm, "lineRef", lineRef, "bypassCache", bypassCache))
 			})
 			if err != nil {
+				if errors.Is(err, context.Canceled) {
+					return emptyArr()
+				}
 				c.noteError(err)
 				c.recordFailure(err.Error())
 			} else if arr, ok := res.([]any); ok {
@@ -798,9 +787,9 @@ func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, dir
 				return c.staleArrivals(cached)
 			}
 			return emptyArr()
-		}), nil
+		})
 	}
-	return runOrCoalesce(func() *[]any {
+	return runOrCoalesce(func(flightCtx context.Context) *[]any {
 		ts := isoString(nowMs())
 		envelope := `<?xml version="1.0" encoding="utf-8"?>
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
@@ -821,8 +810,11 @@ func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, dir
     </GetStopMonitoring>
   </soap:Body>
 </soap:Envelope>`
-		arrivals, err := c.parseArrivals(envelope)
+		arrivals, err := c.parseArrivals(flightCtx, envelope)
 		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return emptyArr()
+			}
 			c.noteError(err)
 			c.recordFailure(err.Error())
 			c.logTransport("GetStopMonitoring", stopID, err.Error())
@@ -835,11 +827,11 @@ func (c *SiriClient) getStopArrivalsOpt(stopID, lineRef string, bypassCache, dir
 		p := &arrivals
 		c.setCache(key, &siriCacheEntry{ts: float64(nowMs()), data: p})
 		return p
-	}), nil
+	})
 }
 
-func (c *SiriClient) parseArrivals(envelope string) ([]any, error) {
-	status, body, err := c.soapRoundTrip("GetStopMonitoring", envelope)
+func (c *SiriClient) parseArrivals(ctx context.Context, envelope string) ([]any, error) {
+	status, body, err := c.soapRoundTripContext(ctx, "GetStopMonitoring", envelope)
 	if err != nil {
 		return nil, err
 	}

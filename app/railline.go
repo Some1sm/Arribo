@@ -68,7 +68,8 @@ func railLineRef(lineID any) (info operatorInfo, op *rtCatalogOp, code string, o
 // shape the single-line view reads for a Mataró line (app/tracker.go,
 // precompileStaticRoutes), plus what a rail line needs said about its data.
 // direction is "0", "1" or "both" (anything else is "0").
-func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string, feeds []trainFeed, now time.Time) *Obj {
+func railLineDetails(ctx context.Context, info operatorInfo, op *rtCatalogOp, code, direction string, feeds []trainFeed, now time.Time) *Obj {
+	ctx = nonNilContext(ctx)
 	var route rtRoute
 	for _, r := range op.Lines {
 		if r.Code == code {
@@ -229,8 +230,8 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		// Girona/Salt urban lines, live AMB GPS only when active buses match this
 		// route, and timetable-only otherwise.
 		if isGironaAppBusLine(info.ID, code) && gironaEnabled() {
-			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			buses = gironaBusLineBuses(ctx, info.ID, op, code, direction, now)
+			opCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			buses = gironaBusLineBuses(opCtx, info.ID, op, code, direction, now)
 			cancel()
 			stale = 0
 			source = "girona_bus_predictions"
@@ -253,8 +254,8 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 			buses, stale = ambBuses, ambStale
 			source = "amb_gps_unofficial"
 		} else {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			buses = movNapBusLineBuses(ctx, info.ID, op, code, direction, now)
+			opCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			buses = movNapBusLineBuses(opCtx, info.ID, op, code, direction, now)
 			cancel()
 			stale = 0
 			source = info.ID + "_predictions"
@@ -263,8 +264,8 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		// TMB city buses have no citywide GPS feed: estimate positions along
 		// the opened line from sampled iTransit stop predictions (20 s cache).
 		if !tmbIsMetroCode(code) {
-			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			buses = tmbBusLineBuses(ctx, op, code, direction, now)
+			opCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			buses = tmbBusLineBuses(opCtx, op, code, direction, now)
 			cancel()
 			stale = 0
 			source = "tmb_bus_predictions"
@@ -272,24 +273,24 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 	case gironaAgencyID:
 		// TMG Girona city buses: estimate positions along the opened line from
 		// sampled appbus live predictions (unofficial, 20 s cache).
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		buses = gironaBusLineBuses(ctx, info.ID, op, code, direction, now)
+		opCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		buses = gironaBusLineBuses(opCtx, info.ID, op, code, direction, now)
 		cancel()
 		stale = 0
 		source = "girona_bus_predictions"
 	case movLleidaAgencyID:
 		// Autobusos de Lleida (Moventis): estimate positions from hub/stop live
 		// predictions on moventis.es (unofficial, 60 s cache).
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		buses = lleidaBusLineBuses(ctx, op, code, direction, now)
+		opCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		buses = lleidaBusLineBuses(opCtx, op, code, direction, now)
 		cancel()
 		stale = 0
 		source = "moventis_lleida_predictions"
 	case reusAgencyID:
 		// Reus Transport: estimate positions from sampled rtp.amersam.net live
 		// stop ETAs (unofficial, 25 s cache).
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		buses = reusBusLineBuses(ctx, op, code, direction, now)
+		opCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		buses = reusBusLineBuses(opCtx, op, code, direction, now)
 		cancel()
 		stale = 0
 		source = "reus_bus_predictions"
@@ -690,7 +691,7 @@ func (s *Server) hRailLine(q *xreq, res *xres, kind string) bool {
 		now := time.Now()
 		var body []byte
 		build := func() {
-			data := railLineDetails(info, op, code, direction, liveLineFeeds(), now)
+			data := railLineDetails(reqContext(q), info, op, code, direction, liveLineFeeds(), now)
 			// The operator's active service alerts for this line: those naming
 			// it, and those naming only stations it stops at.
 			lineStops := map[string]bool{}

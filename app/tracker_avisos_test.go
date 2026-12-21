@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -1306,7 +1307,7 @@ func TestFetchAvisos(t *testing.T) {
 	cached := []any{O("id", "cached_1", "title", "Cached")}
 	tr.setAvisosCache(cached, float64(now))
 	var rpcCalls atomic.Int32
-	tr.setAvisosRpcBackend(func() (*Obj, error) {
+	tr.setAvisosRpcBackend(func(_ context.Context) (*Obj, error) {
 		rpcCalls.Add(1)
 		return O("avisos", []any{}, "timestamp", float64(now)), nil
 	})
@@ -1319,7 +1320,7 @@ func TestFetchAvisos(t *testing.T) {
 
 	// 2. RPC backend refresh happy path updates cache when stale.
 	tr.avisosCacheTime = float64(now) - tr.avisosCacheTtlMs - 1000
-	tr.setAvisosRpcBackend(func() (*Obj, error) {
+	tr.setAvisosRpcBackend(func(_ context.Context) (*Obj, error) {
 		rpcCalls.Add(1)
 		return O("avisos", []any{O("id", "rpc_1", "title", "From RPC")}, "timestamp", float64(now)), nil
 	})
@@ -1332,7 +1333,7 @@ func TestFetchAvisos(t *testing.T) {
 
 	// 3. RPC backend error preserves previous cached avisos.
 	tr.avisosCacheTime = float64(now) - tr.avisosCacheTtlMs - 1000
-	tr.setAvisosRpcBackend(func() (*Obj, error) {
+	tr.setAvisosRpcBackend(func(_ context.Context) (*Obj, error) {
 		return nil, errors.New("rpc timeout")
 	})
 	w.mu.Lock()
@@ -1344,7 +1345,7 @@ func TestFetchAvisos(t *testing.T) {
 
 	// 4. Generation-mismatch guard: concurrent syncAvisos while RPC is in flight wins over stale RPC result.
 	tr.avisosCacheTime = float64(now) - tr.avisosCacheTtlMs - 1000
-	tr.setAvisosRpcBackend(func() (*Obj, error) {
+	tr.setAvisosRpcBackend(func(_ context.Context) (*Obj, error) {
 		w.mu.Lock()
 		tr.syncAvisos([]any{O("id", "newer_push", "title", "Newer Push")}, float64(now))
 		w.mu.Unlock()
@@ -1362,7 +1363,7 @@ func TestFetchAvisos(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var inflightCalls atomic.Int32
-	tr.setAvisosRpcBackend(func() (*Obj, error) {
+	tr.setAvisosRpcBackend(func(_ context.Context) (*Obj, error) {
 		if inflightCalls.Add(1) == 1 {
 			close(started)
 		}

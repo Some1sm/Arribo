@@ -1,9 +1,9 @@
 package main
 
-// Port of mataroTracker.js lines 1397-2593: the line view (_computeLineDetails),
-// live and dead-reckoned buses, nearest-segment progress and timetable ghosts.
+// Port of mataroTracker.js lines 1397-2593: line view, live/dead-reckoned buses, progress and ghosts.
 
 import (
+	"context"
 	"math"
 	"sort"
 	"strings"
@@ -267,7 +267,7 @@ func (t *MataroTracker) mataroFlightRecorderVehicles(lID string) []any {
 // computeFleetSummary computes activeBuses and fleetStatus for a Mataró line
 // without disruption lookups, stop cancellation annotation, or static route
 // envelope assembly. nil means the source would have rejected (unparseable date).
-func (t *MataroTracker) computeFleetSummary(lineID any, direction any, opts *Obj) *fleetSummaryResult {
+func (t *MataroTracker) computeFleetSummary(ctx context.Context, lineID any, direction any, opts *Obj) *fleetSummaryResult {
 	setup, ok := t.resolveLineSetup(lineID, direction, opts)
 	if !ok {
 		return nil
@@ -276,7 +276,7 @@ func (t *MataroTracker) computeFleetSummary(lineID any, direction any, opts *Obj
 
 	live := []any{}
 	if !truthy(setup.opts.Get("skipSiri")) {
-		if v, err := t.w.siri.getLiveVehicles(lID); err == nil && v != nil {
+		if v, err := t.w.siri.getLiveVehiclesContext(ctx, lID); err == nil && v != nil {
 			live = *v
 		}
 	}
@@ -463,14 +463,14 @@ func (t *MataroTracker) computeFleetSummary(lineID any, direction any, opts *Obj
 
 // computeLineDetails is _computeLineDetails. nil means the source would
 // have rejected (an unparseable date).
-func (t *MataroTracker) computeLineDetails(lineID any, direction any, opts *Obj) *Obj {
-	summary := t.computeFleetSummary(lineID, direction, opts)
-	return t.assembleLineDetails(lineID, direction, opts, summary)
+func (t *MataroTracker) computeLineDetails(ctx context.Context, lineID any, direction any, opts *Obj) *Obj {
+	summary := t.computeFleetSummary(ctx, lineID, direction, opts)
+	return t.assembleLineDetails(ctx, lineID, direction, opts, summary)
 }
 
 // assembleLineDetails combines a precomputed fleetSummaryResult with static
 // route geometry, disruptions, and stop cancellation badges.
-func (t *MataroTracker) assembleLineDetails(lineID any, direction any, opts *Obj, summary *fleetSummaryResult) *Obj {
+func (t *MataroTracker) assembleLineDetails(ctx context.Context, lineID any, direction any, opts *Obj, summary *fleetSummaryResult) *Obj {
 	if summary == nil {
 		return nil
 	}
@@ -491,7 +491,7 @@ func (t *MataroTracker) assembleLineDetails(lineID any, direction any, opts *Obj
 		polyline = polylinePairs(setup.selected)
 	}
 
-	disruptions := t.getDisruptions(lID)
+	disruptions, _ := t.getDisruptionsContext(ctx, lID)
 	cancelled := t.getCancelledStopsForLine(lID, disruptions, float64(targetMs), nil)
 	// Dated diversions from src/data/mataro_events.json (mataroevents.go):
 	// added after Avanza's notices are read, so their text is never parsed.

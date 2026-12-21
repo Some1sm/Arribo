@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -324,7 +325,7 @@ func TestOversizedGeocoderQueriesTruncatedOffline(t *testing.T) {
 	// 1. Direct streetGeocoderT.searchStreets with 4-byte emoji straddling byte 160.
 	g := &streetGeocoderT{cache: map[string]*geocodeEntry{}, catalogSet: true}
 	longEmoji := strings.Repeat("z", 158) + "🚌oversized-street-query"
-	_ = g.searchStreets(longEmoji, 4, nil)
+	_ = g.searchStreets(context.Background(), longEmoji, 4, nil)
 
 	// 2. /api/search/stops with 2-byte UTF-8 rune straddling byte 160.
 	longSearch := strings.Repeat("a", 159) + "çoversized-search-stops"

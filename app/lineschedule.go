@@ -1527,15 +1527,10 @@ func (s *Server) hLineSchedule(q *xreq, res *xres) error {
 
 	var data *Obj
 	if info, op, code, ok := railLineRef(lineID); ok {
-		run := func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			data = buildRailLineSchedule(ctx, info, op, code, stopID, now)
-			cancel()
-		}
-		if s != nil && s.w != nil {
-			s.w.await(run)
-		} else {
-			run()
+		reqCtx := reqContext(q)
+		data = s.runRailLineSchedule(reqCtx, info, op, code, stopID, now)
+		if reqCtx.Err() != nil {
+			return nil
 		}
 	} else {
 		data = s.buildMataroLineSchedule(lineID, stopID, now)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"math"
 	"net/http"
 	"sync"
@@ -33,7 +34,7 @@ func setupMataroBenchWorld(tb testing.TB, fixedNowMs int64) *World {
 
 	w := &World{name: "mataro-bench"}
 	w.siri = newSiriClient(w)
-	w.siri.setRpcBackend(func(op string, args *Obj) (any, error) { return []any{}, nil })
+	w.siri.setRpcBackend(func(_ context.Context, op string, args *Obj) (any, error) { return []any{}, nil })
 	w.fr = newFlightRecorder(w)
 	w.tracker = newMataroTracker(w)
 	if len(w.tracker.linesData) != 8 {
@@ -46,7 +47,7 @@ func setupMataroBenchWorld(tb testing.TB, fixedNowMs int64) *World {
 	w.tracker.hasAvisos = true
 	w.tracker.avisosCache = []any{}
 	w.tracker.avisosCacheTime = nowF
-	w.tracker.avisosRpcBackend = func() (*Obj, error) {
+	w.tracker.avisosRpcBackend = func(_ context.Context) (*Obj, error) {
 		return O("success", true, "data", []any{}), nil
 	}
 
@@ -210,7 +211,7 @@ func TestMataroSummaryCallersSkipFullLineAssembly(t *testing.T) {
 		clockRate = origRate
 	})
 
-	s := newNetworkVehiclesTestServer(t, func(op string, args *Obj) (any, error) {
+	s := newNetworkVehiclesTestServer(t, func(_ context.Context, op string, args *Obj) (any, error) {
 		if op == "getLiveVehicles" {
 			lineRef := jsString(args.Get("lineRef"))
 			return []any{mockLiveVehicleForLine(lineRef, 0)}, nil
@@ -222,7 +223,7 @@ func TestMataroSummaryCallersSkipFullLineAssembly(t *testing.T) {
 	s.w.mu.Lock()
 	s.w.tracker.hasAvisos = false
 	s.w.tracker.avisosCacheTime = 0
-	s.w.tracker.avisosRpcBackend = func() (*Obj, error) {
+	s.w.tracker.avisosRpcBackend = func(_ context.Context) (*Obj, error) {
 		avisosCalls.Add(1)
 		return O("success", true, "data", []any{}), nil
 	}
@@ -275,7 +276,7 @@ func TestMataroSummaryCallersSkipFullLineAssembly(t *testing.T) {
 	wIng.mu.Lock()
 	wIng.tracker.hasAvisos = false
 	wIng.tracker.avisosCacheTime = 0
-	wIng.tracker.avisosRpcBackend = func() (*Obj, error) {
+	wIng.tracker.avisosRpcBackend = func(_ context.Context) (*Obj, error) {
 		ingAvisos.Add(1)
 		return O("success", true, "data", []any{}), nil
 	}
@@ -388,7 +389,7 @@ func TestMataroLineDetailsCacheHitZeroDeepCloneAndHLineIsolation(t *testing.T) {
 		clockRate = origRate
 	})
 
-	s := newNetworkVehiclesTestServer(t, func(op string, args *Obj) (any, error) {
+	s := newNetworkVehiclesTestServer(t, func(_ context.Context, op string, args *Obj) (any, error) {
 		if op == "getLiveVehicles" {
 			lineRef := jsString(args.Get("lineRef"))
 			return []any{mockLiveVehicleForLine(lineRef, 0)}, nil
@@ -538,14 +539,14 @@ func TestResolveLineSetupAndFallbacks(t *testing.T) {
 	if _, ok := w.tracker.resolveLineSetup("1", "both", badOpts); ok {
 		t.Fatal("expected resolveLineSetup to return ok=false for invalid date")
 	}
-	if sum := w.tracker.computeFleetSummary("1", "both", badOpts); sum != nil {
+	if sum := w.tracker.computeFleetSummary(context.Background(), "1", "both", badOpts); sum != nil {
 		t.Fatal("expected computeFleetSummary to return nil for invalid date")
 	}
-	validSum := w.tracker.computeFleetSummary("1", "both", nil)
+	validSum := w.tracker.computeFleetSummary(context.Background(), "1", "both", nil)
 	if validSum == nil {
 		t.Fatal("expected non-nil fleet summary for valid date")
 	}
-	if full := w.tracker.assembleLineDetails("1", "both", badOpts, validSum); full != nil {
+	if full := w.tracker.assembleLineDetails(context.Background(), "1", "both", badOpts, validSum); full != nil {
 		t.Fatal("expected assembleLineDetails to return nil for invalid date")
 	}
 	// Options passed in direction slot must also be parsed by directionAsOptions.
@@ -594,11 +595,11 @@ func TestResolveLineSetupAndFallbacks(t *testing.T) {
 	if stops, ok := setupMissing.selected.Get("stops").([]any); !ok || len(stops) != 0 {
 		t.Fatalf("expected empty stops slice on fallback selected route, got %#v", setupMissing.selected.Get("stops"))
 	}
-	missingSum := w.tracker.computeFleetSummary("99", "0", nil)
+	missingSum := w.tracker.computeFleetSummary(context.Background(), "99", "0", nil)
 	if missingSum == nil {
 		t.Fatal("expected non-nil fleet summary for unknown line")
 	}
-	missingFull := w.tracker.assembleLineDetails("99", "0", nil, missingSum)
+	missingFull := w.tracker.assembleLineDetails(context.Background(), "99", "0", nil, missingSum)
 	if missingFull == nil {
 		t.Fatal("expected non-nil line details for unknown line")
 	}
@@ -728,7 +729,7 @@ func TestMataroFlightRecorderVehiclesFiltering(t *testing.T) {
 	}
 
 	// Verify computeFleetSummary uses the FlightRecorder fallback when SIRI is skipped.
-	sum := w.tracker.computeFleetSummary("1", "both", O("skipSiri", true))
+	sum := w.tracker.computeFleetSummary(context.Background(), "1", "both", O("skipSiri", true))
 	if sum == nil {
 		t.Fatal("expected non-nil fleet summary with FlightRecorder fallback")
 	}

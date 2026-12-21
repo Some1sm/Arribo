@@ -1,9 +1,9 @@
 package main
 
-// Port of mataroTracker.js lines 2683-3934: position-based arrival estimates,
-// stop departure boards, the per-stop ETA view and the congestion heatmap.
+// Port of mataroTracker.js lines 2683-3934: arrival estimates, stop boards, ETA view and congestion.
 
 import (
+	"context"
 	"log"
 	"math"
 	"regexp"
@@ -42,7 +42,7 @@ func (t *MataroTracker) stopIndexIn(route *Obj, sID string) int {
 
 // estimateArrivalsForStop estimates ETAs from live positions along the route.
 // ok is false where the source would reject (an unparseable date).
-func (t *MataroTracker) estimateArrivalsForStop(stopID, lineID any, existing []any, opts *Obj) ([]any, bool) {
+func (t *MataroTracker) estimateArrivalsForStop(ctx context.Context, stopID, lineID any, existing []any, opts *Obj) ([]any, bool) {
 	sID := t.normalizeStopId(stopID)
 	cleanLineID := ""
 	if truthy(lineID) {
@@ -85,14 +85,14 @@ func (t *MataroTracker) estimateArrivalsForStop(stopID, lineID any, existing []a
 			continue
 		}
 		var live []any
-		if d := t.getLineDetails(lID, "both", opts); d != nil {
+		if d := t.getLineDetailsContext(ctx, lID, "both", opts); d != nil {
 			if a, ok := d.Get("activeBuses").([]any); ok {
 				live = a
 			}
 		}
 		if len(live) == 0 {
 			if !truthy(opts.Get("skipSiri")) {
-				if ref, err := t.w.siri.getLiveVehicles(lID); err == nil && ref != nil {
+				if ref, err := t.w.siri.getLiveVehiclesContext(ctx, lID); err == nil && ref != nil {
 					live = t.stitchAndFilterAnonymousVehicles(append([]any(nil), (*ref)...), lID, routes, now)
 				}
 			}
@@ -355,7 +355,7 @@ func dateKeyOf(v any) string {
 
 // getStopDepartures builds a stop's board: live SIRI, position estimates,
 // terminal regulation and the day's timetable. nil where the source rejects.
-func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *Obj) *Obj {
+func (t *MataroTracker) getStopDeparturesContext(ctx context.Context, stopID, lineID, direction any, opts *Obj) *Obj {
 	direction, opts, _ = directionAsOptions(direction, opts)
 	if opts == nil {
 		opts = O()
@@ -393,14 +393,14 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 
 	liveArrivals := []any{}
 	if knownStop && !truthy(opts.Get("skipSiri")) {
-		arr, err := t.w.siri.getStopArrivals(sID, cleanLineID)
+		arr, err := t.w.siri.getStopArrivalsContext(ctx, sID, cleanLineID)
 		if err != nil {
 			log.Printf("[getStopDepartures] SIRI query error for stop %s: %s", sID, err.Error())
 		} else if arr != nil {
 			liveArrivals = arr
 		}
 	}
-	estimated, ok := t.estimateArrivalsForStop(sID, cleanLineID, liveArrivals, opts)
+	estimated, ok := t.estimateArrivalsForStop(ctx, sID, cleanLineID, liveArrivals, opts)
 	if !ok {
 		log.Printf("[getStopDepartures] Circuit estimation error for stop %s: Invalid time value", sID)
 		estimated = []any{}
@@ -1221,7 +1221,7 @@ func (t *MataroTracker) applyOriginRegulation(dep, matching *Obj, sID, dayToday 
 }
 
 // getTargetStopETA is the stop view for one line and direction.
-func (t *MataroTracker) getTargetStopETA(lineID, stopID, direction any, opts *Obj) *Obj {
+func (t *MataroTracker) getTargetStopETAContext(ctx context.Context, lineID, stopID, direction any, opts *Obj) *Obj {
 	if opts == nil {
 		opts = O()
 	}
@@ -1265,7 +1265,7 @@ func (t *MataroTracker) getTargetStopETA(lineID, stopID, direction any, opts *Ob
 		return O("targetStop", nil, "nextBus", nil, "upcomingDepartures", []any{})
 	}
 	sID := jsString(chosen.Get("id"))
-	sd := t.getStopDepartures(sID, lID, numToString(float64(dirIdx)), opts)
+	sd := t.getStopDeparturesContext(ctx, sID, lID, numToString(float64(dirIdx)), opts)
 	if sd == nil {
 		return nil
 	}

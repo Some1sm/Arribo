@@ -1150,7 +1150,7 @@ func TestPlannerWalkBatchAndWalkGeoRecoverPanic(t *testing.T) {
 			trk.allStopsMap.Set(id, O("id", id, "name", "Parada "+id, "latitude", 41.539, "longitude", 2.444))
 		}
 		futureISO := time.UnixMilli(nowMs() + 5*60*1000).UTC().Format(time.RFC3339)
-		w.siri.rpc = func(op string, args *Obj) (any, error) {
+		w.siri.rpc = func(_ context.Context, op string, args *Obj) (any, error) {
 			if op == "getMataroStopArrivals" {
 				return []any{
 					O(

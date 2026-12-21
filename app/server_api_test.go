@@ -15,7 +15,7 @@ import (
 
 func newOfflineAPITestServer(t *testing.T, queryFn func(op string, args any, timeoutMs float64) (any, error)) *Server {
 	t.Helper()
-	s := newNetworkVehiclesTestServer(t, func(op string, args *Obj) (any, error) {
+	s := newNetworkVehiclesTestServer(t, func(_ context.Context, op string, args *Obj) (any, error) {
 		lineRef := jsString(args.Get("lineRef"))
 		if lineRef == "" {
 			lineRef = "1"
@@ -725,7 +725,7 @@ func TestHTrafficDisruptionsVehiclesTrailStatsAndTermometre(t *testing.T) {
 	}
 
 	s.w.mu.Lock()
-	s.w.fr.setHistoryGateway(func(op string, args *Obj) (any, error) {
+	s.w.fr.setHistoryGateway(func(_ context.Context, op string, args *Obj) (any, error) {
 		if op == "getVehicleTrail" {
 			return nil, errors.New("trail not found")
 		}

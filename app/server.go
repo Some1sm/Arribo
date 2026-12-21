@@ -421,6 +421,10 @@ func (s *Server) errorHandler(q *xreq, res *xres, err error) {
 }
 
 func (s *Server) sendInternalError(q *xreq, res *xres, err error, extra *Obj) {
+	if errors.Is(err, context.Canceled) {
+		res.status = 499
+		return
+	}
 	var route any = "unmatched"
 	if q.routePath != nil {
 		route = q.routePath
@@ -576,14 +580,15 @@ func (s *Server) historyQuery(ctx context.Context, op string, args any, timeoutM
 
 // searchStreets is `await streetGeocoder.searchStreets(q, limit)`; a thrown
 // error comes back as err.
-func (s *Server) searchStreets(query string, limit int) ([]*Obj, error) {
+func (s *Server) searchStreets(ctx context.Context, query string, limit int) ([]*Obj, error) {
+	ctx = nonNilContext(ctx)
 	var catalog func() []*Obj
 	if !streetGeocoder.hasCatalog() {
 		stops := s.allStops()
 		catalog = func() []*Obj { return stops }
 	}
 	var out []*Obj
-	err := tryJS(func() { s.w.await(func() { out = streetGeocoder.searchStreets(query, limit, catalog) }) })
+	err := tryJS(func() { s.w.await(func() { out = streetGeocoder.searchStreets(ctx, query, limit, catalog) }) })
 	return out, err
 }
 
@@ -1308,18 +1313,18 @@ func newServer() (*Server, error) {
 
 	s.bridge.start()
 	s.w.fr.setAutoExtrapolation(false)
-	s.w.fr.setHistoryGateway(func(op string, args *Obj) (any, error) {
+	s.w.fr.setHistoryGateway(func(ctx context.Context, op string, args *Obj) (any, error) {
 		timeout := 10000.0
 		if op == "getLineDelayStats" {
 			timeout = 25000
 		}
-		return s.bridge.historyQuery(context.Background(), op, args, timeout)
+		return s.bridge.historyQuery(nonNilContext(ctx), op, args, timeout)
 	})
-	s.w.siri.setRpcBackend(func(op string, args *Obj) (any, error) {
-		return s.bridge.historyQuery(context.Background(), op, args, 1200)
+	s.w.siri.setRpcBackend(func(ctx context.Context, op string, args *Obj) (any, error) {
+		return s.bridge.historyQuery(nonNilContext(ctx), op, args, 1200)
 	})
-	s.w.tracker.setAvisosRpcBackend(func() (*Obj, error) {
-		res, err := s.bridge.historyQuery(context.Background(), "getMataroAvisos", O(), 7000)
+	s.w.tracker.setAvisosRpcBackend(func(ctx context.Context) (*Obj, error) {
+		res, err := s.bridge.historyQuery(nonNilContext(ctx), "getMataroAvisos", O(), 7000)
 		if err != nil {
 			return nil, err
 		}
@@ -1844,27 +1849,26 @@ func (s *Server) hDataHealth(q *xreq, res *xres) error {
 
 	ids := mataroAgency.LineIDs
 	chans := make([]chan *fleetSummaryResult, len(ids))
-	deadline := time.Now().Add(3 * time.Second)
+	fleetCtx, fleetCancel := context.WithTimeout(reqContext(q), 3*time.Second)
+	defer fleetCancel()
 	for i, id := range ids {
 		ch := make(chan *fleetSummaryResult, 1)
 		chans[i] = ch
 		id := id
 		s.w.spawn(func() {
 			var sum *fleetSummaryResult
-			_ = tryJS(func() { sum = s.w.tracker.getFleetSummary(id, "both", nil) })
+			_ = tryJS(func() { sum = s.w.tracker.getFleetSummaryContext(fleetCtx, id, "both", nil) })
 			ch <- sum
 		})
 	}
 	summaries := make([]*fleetSummaryResult, len(ids))
 	s.w.await(func() {
 		for i, ch := range chans {
-			t := time.NewTimer(time.Until(deadline))
 			select {
 			case sum := <-ch:
 				summaries[i] = sum
-			case <-t.C:
+			case <-fleetCtx.Done():
 			}
-			t.Stop()
 		}
 	})
 
@@ -2039,17 +2043,18 @@ func (s *Server) hSearchStops(q *xreq, res *xres) error {
 	trimmed := jsTrim(qs)
 	if utf16Count(trimmed) >= 3 {
 		geoQ := truncateGeocodeQuery(trimmed)
-		if found, err := s.searchStreets(geoQ, 4); err == nil {
+		reqCtx := reqContext(q)
+		if found, err := s.searchStreets(reqCtx, geoQ, 4); err == nil {
 			streets = objsAny(found)
 		}
 		// Supplement with Catalonia-wide geocoding when Mataró local streets
 		// return few/no hits so /plan autocomplete works across all of Catalonia.
-		if len(streets) < 2 {
+		if len(streets) < 2 && reqCtx.Err() == nil {
 			var awaitFn func(func())
 			if s.w != nil {
 				awaitFn = s.w.await
 			}
-			ctx, cancel := context.WithTimeout(q.r.Context(), 3*time.Second)
+			ctx, cancel := context.WithTimeout(reqCtx, 3*time.Second)
 			catHits := s.geocodeCataloniaWithAwait(ctx, geoQ, 4, awaitFn)
 			cancel()
 			for _, h := range catHits {
@@ -2088,119 +2093,22 @@ type netVehiclesSnapshot struct {
 }
 
 type netVehiclesFlight struct {
-	done chan struct{}
-	snap *netVehiclesSnapshot
-	err  error
+	done    chan struct{}
+	snap    *netVehiclesSnapshot
+	err     error
+	waiters int
+	cancel  context.CancelFunc
 }
 
 func (s *Server) hNetworkVehicles(q *xreq, res *xres) error {
-	if snap := s.netVehiclesSnap; snap != nil && time.Since(snap.at) < netVehiclesCacheTTL {
+	snap, err := s.getNetworkVehiclesSnapshot(reqContext(q))
+	if err != nil {
+		s.handleRouteError(q, res, err)
+		return nil
+	}
+	if snap != nil {
 		sendPrecompressedJSONWithETag(q, res, snap.raw, snap.gz, snap.etagRaw, snap.etagGz, 5)
-		return nil
 	}
-
-	if f := s.netVehiclesFlight; f != nil {
-		s.w.await(func() { <-f.done })
-		if f.err != nil {
-			s.handleRouteError(q, res, f.err)
-			return nil
-		}
-		if f.snap != nil {
-			sendPrecompressedJSONWithETag(q, res, f.snap.raw, f.snap.gz, f.snap.etagRaw, f.snap.etagGz, 5)
-			return nil
-		}
-	}
-
-	f := &netVehiclesFlight{done: make(chan struct{})}
-	s.netVehiclesFlight = f
-	defer func() {
-		if s.netVehiclesFlight == f {
-			s.netVehiclesFlight = nil
-		}
-		close(f.done)
-	}()
-
-	type lineTarget struct {
-		id   string
-		code any
-		res  *lineResolution
-	}
-	var targets []lineTarget
-	resolveErr := tryJS(func() {
-		for _, x := range s.registry.getAllLines() {
-			l, _ := x.(*Obj)
-			if l == nil {
-				continue
-			}
-			id := jsString(l.Get("id"))
-			r, rerr := s.registry.getTrackerForLine(id)
-			if rerr != nil || r == nil || r.Tracker == nil {
-				continue
-			}
-			targets = append(targets, lineTarget{
-				id:   id,
-				code: or(l.Get("code"), id),
-				res:  r,
-			})
-		}
-	})
-	if resolveErr != nil {
-		f.err = resolveErr
-		s.handleRouteError(q, res, resolveErr)
-		return nil
-	}
-
-	slots := make([]any, len(targets))
-	slotErrs := make([]error, len(targets))
-	if len(targets) > 0 {
-		var wg sync.WaitGroup
-		wg.Add(len(targets))
-		for i, target := range targets {
-			i, target := i, target
-			s.w.spawn(func() {
-				defer wg.Done()
-				slotErrs[i] = tryJS(func() {
-					buses := []any{}
-					if summary := target.res.Tracker.getFleetSummary(target.res.LineID, "both", nil); summary != nil && summary.activeBuses != nil {
-						buses = mapStandardize(summary.activeBuses)
-					}
-					slots[i] = O("id", target.id, "code", target.code, "activeBuses", buses)
-				})
-			})
-		}
-		s.w.await(func() {
-			wg.Wait()
-		})
-	}
-
-	for _, serr := range slotErrs {
-		if serr != nil {
-			f.err = serr
-			s.handleRouteError(q, res, serr)
-			return nil
-		}
-	}
-
-	body := O("success", true, "timestamp", float64(nowMs()), "lines", slots)
-	var raw, gz []byte
-	var eRaw, eGz string
-	s.w.await(func() {
-		raw = toJSON(body)
-		gz = gzipBytes(raw)
-		eRaw = weakETagBytes(raw)
-		eGz = weakETagBytes(gz)
-	})
-
-	snap := &netVehiclesSnapshot{
-		at:      time.Now(),
-		raw:     raw,
-		gz:      gz,
-		etagRaw: eRaw,
-		etagGz:  eGz,
-	}
-	s.netVehiclesSnap = snap
-	f.snap = snap
-	sendPrecompressedJSONWithETag(q, res, snap.raw, snap.gz, snap.etagRaw, snap.etagGz, 5)
 	return nil
 }
 
@@ -2238,8 +2146,9 @@ func (s *Server) withResolvedLine(
 }
 
 func (s *Server) hLine(q *xreq, res *xres) error {
+	reqCtx := reqContext(q)
 	return s.withResolvedLine(q, res, "line", nil, func(r *lineResolution, _, target, direction any) {
-		data := r.Tracker.getLineDetails(target, direction, nil)
+		data := r.Tracker.getLineDetailsContext(reqCtx, target, direction, nil)
 		if data != nil {
 			if arr, ok := data.Get("activeBuses").([]any); ok {
 				data.Set("activeBuses", mapStandardize(arr))
@@ -2255,8 +2164,8 @@ func (s *Server) hLine(q *xreq, res *xres) error {
 					"secondaryCoords", data.Get("secondaryCoords"),
 					"activeBuses", data.Get("activeBuses"),
 				)
-			} else {
-				data.Set("delayStats", s.w.fr.getLineStats(or(data.Get("code"), target), target))
+			} else if reqCtx.Err() == nil {
+				data.Set("delayStats", s.w.fr.getLineStatsContext(reqCtx, or(data.Get("code"), target), target))
 			}
 		}
 		res.json(O("success", true, "data", data))
@@ -2266,7 +2175,7 @@ func (s *Server) hLine(q *xreq, res *xres) error {
 func (s *Server) hLineTargetEta(q *xreq, res *xres) error {
 	return s.withResolvedLine(q, res, "eta", nil, func(r *lineResolution, _, target, direction any) {
 		stopID := or(qv(q, "stopId"), nil)
-		data := r.Tracker.getTargetStopETA(target, stopID, direction, nil)
+		data := r.Tracker.getTargetStopETAContext(reqContext(q), target, stopID, direction, nil)
 		var d any = data
 		if data == nil {
 			d = nil
@@ -2287,7 +2196,7 @@ func (s *Server) hLineVehicles(q *xreq, res *xres) error {
 		vehicles := s.w.fr.getLineVehicles(code)
 		var details *Obj
 		if len(vehicles) == 0 {
-			details = r.Tracker.getLineDetails(target, direction, nil)
+			details = r.Tracker.getLineDetailsContext(reqContext(q), target, direction, nil)
 			list, _ := field(details, "activeBuses").([]any)
 			vehicles = mapStandardize(list)
 		} else {
@@ -2334,7 +2243,7 @@ func (s *Server) hLineVehicles(q *xreq, res *xres) error {
 func (s *Server) hLineStopDepartures(q *xreq, res *xres) error {
 	return s.withResolvedLine(q, res, "departures", nil, func(r *lineResolution, _, target, direction any) {
 		stopID := q.params.Get("stopId")
-		data := r.Tracker.getStopDepartures(stopID, target, direction, nil)
+		data := r.Tracker.getStopDeparturesContext(reqContext(q), stopID, target, direction, nil)
 		var d any = data
 		if data == nil {
 			d = nil
@@ -2352,7 +2261,7 @@ func (s *Server) hMataroLine(q *xreq, res *xres) error {
 		direction = "1"
 	}
 	err := tryJS(func() {
-		res.json(O("success", true, "data", s.w.tracker.getLineDetails(lineID, direction, nil)))
+		res.json(O("success", true, "data", s.w.tracker.getLineDetailsContext(reqContext(q), lineID, direction, nil)))
 	})
 	if err != nil {
 		s.handleRouteError(q, res, err)
@@ -2368,7 +2277,7 @@ func (s *Server) hMataroTargetEta(q *xreq, res *xres) error {
 		direction = "1"
 	}
 	err := tryJS(func() {
-		res.json(O("success", true, "data", s.w.tracker.getTargetStopETA(lineID, stopID, direction, nil)))
+		res.json(O("success", true, "data", s.w.tracker.getTargetStopETAContext(reqContext(q), lineID, stopID, direction, nil)))
 	})
 	if err != nil {
 		s.handleRouteError(q, res, err)
@@ -2380,7 +2289,7 @@ func (s *Server) hMataroStopDepartures(q *xreq, res *xres) error {
 	stopID := q.params.Get("stopId")
 	lineID := or(qv(q, "lineId"), "")
 	err := tryJS(func() {
-		res.json(O("success", true, "data", s.w.tracker.getStopDepartures(stopID, lineID, Undefined, nil)))
+		res.json(O("success", true, "data", s.w.tracker.getStopDeparturesContext(reqContext(q), stopID, lineID, Undefined, nil)))
 	})
 	if err != nil {
 		s.handleRouteError(q, res, err)
@@ -2527,7 +2436,7 @@ func (s *Server) geocodeEndpoint(baseCtx context.Context, v any) any {
 		return canonical
 	}
 	geoQ := truncateGeocodeQuery(jsTrim(str))
-	found, err := s.searchStreets(geoQ, 1)
+	found, err := s.searchStreets(baseCtx, geoQ, 1)
 	if err == nil && len(found) > 0 {
 		return O("lat", found[0].Get("lat"), "lon", found[0].Get("lon"), "name", or(found[0].Get("name"), str))
 	}
@@ -2711,8 +2620,13 @@ func (s *Server) hTraffic(q *xreq, res *xres) error {
 }
 
 func (s *Server) hDisruptions(q *xreq, res *xres) error {
+	var derr error
 	err := tryJS(func() {
-		d := s.w.tracker.getDisruptions(or(qv(q, "line"), nil))
+		var d []any
+		d, derr = s.w.tracker.getDisruptionsContext(reqContext(q), or(qv(q, "line"), nil))
+		if derr != nil {
+			return
+		}
 		if d == nil {
 			d = []any{}
 		}
@@ -2727,6 +2641,9 @@ func (s *Server) hDisruptions(q *xreq, res *xres) error {
 		}
 		res.json(O("success", true, "count", float64(len(d)), "disruptions", d))
 	})
+	if err == nil {
+		err = derr
+	}
 	if err != nil {
 		s.sendInternalError(q, res, err, O("count", 0.0, "disruptions", []any{}))
 	}
@@ -2773,7 +2690,7 @@ func (s *Server) hTrail(q *xreq, res *xres) error {
 	vehicleID := q.params.Get("vehicleId")
 	var trail any
 	var terr error
-	perr := tryJS(func() { trail, terr = s.w.fr.getVehicleTrail(vehicleID) })
+	perr := tryJS(func() { trail, terr = s.w.fr.getVehicleTrailContext(reqContext(q), vehicleID) })
 	if perr != nil {
 		terr = perr
 	}
@@ -2807,7 +2724,7 @@ func (s *Server) hLineStats(q *xreq, res *xres) error {
 	lineID := jsString(q.params.Get("lineId"))
 	cleanCode := "L" + reLeadingL.ReplaceAllString(lineID, "")
 	err := tryJS(func() {
-		stats := s.w.fr.getLineStats(cleanCode, lineID)
+		stats := s.w.fr.getLineStatsContext(reqContext(q), cleanCode, lineID)
 		res.json(O("success", true, "lineId", lineID, "code", cleanCode, "hoursMonitored", 24.0, "stats", stats))
 	})
 	if err != nil {
@@ -2982,11 +2899,11 @@ func (s *Server) storeMonthly(key string, data any, at float64) {
 
 func (s *Server) singleflightCsv(ctx context.Context, which string, hours, page float64, raw bool) (any, error) {
 	key := csvFlightKey{which: which, hours: hours, page: page, raw: raw}
-	return singleflightDo(s, ctx, &s.csvFlights, key, func(_ context.Context) (any, error) {
+	return singleflightDo(s, ctx, &s.csvFlights, key, func(flightCtx context.Context) (any, error) {
 		if which == "exportCsv" {
-			return s.w.fr.exportCsv(hours, page, raw)
+			return s.w.fr.exportCsvContext(flightCtx, hours, page, raw)
 		}
-		return s.w.fr.exportVisitsCsv(hours, page, raw)
+		return s.w.fr.exportVisitsCsvContext(flightCtx, hours, page, raw)
 	})
 }
 
@@ -3653,7 +3570,7 @@ func (s *Server) hDiagTest(q *xreq, res *xres) error {
 	}
 	start := nowMs()
 	var result *Obj
-	err := tryJS(func() { result = s.w.tracker.getLineDetails(lineID, "0", nil) })
+	err := tryJS(func() { result = s.w.tracker.getLineDetailsContext(reqContext(q), lineID, "0", nil) })
 	if err != nil {
 		consoleError(toJSON(O("event", "diagnostics_test_failed", "requestId", q.requestID, "errorType", errName(err))))
 		res.status = 502

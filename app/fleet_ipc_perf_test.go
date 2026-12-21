@@ -305,7 +305,7 @@ func TestFleetContractsByteForByteAndTrailGateway(t *testing.T) {
 
 	// Server FlightRecorder must serve /api/vehicle/:vehicleId/trail via gateway.
 	gatewayCalled := false
-	s.w.fr.setHistoryGateway(func(op string, args *Obj) (any, error) {
+	s.w.fr.setHistoryGateway(func(_ context.Context, op string, args *Obj) (any, error) {
 		if op == "getVehicleTrail" && jsString(args.Get("vehicleId")) == "2650" {
 			gatewayCalled = true
 			return k.w.fr.getVehicleTrail("2650")
@@ -518,7 +518,7 @@ func TestConcurrentFleetUpdatesReadsAndSSE(t *testing.T) {
 			default:
 				s.w.mu.Lock()
 				_ = s.w.fr.getLineVehicles("L1")
-				_ = s.w.tracker.computeFleetSummary("1", "both", O("skipSiri", true))
+				_ = s.w.tracker.computeFleetSummary(context.Background(), "1", "both", O("skipSiri", true))
 				s.w.mu.Unlock()
 			}
 		}

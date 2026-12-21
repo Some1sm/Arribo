@@ -130,7 +130,7 @@ func (s *Server) geocodeCataloniaWithAwait(ctx context.Context, query string, li
 
 	// 2. Fallback / supplement with local street index if Nominatim returned few/no hits.
 	if len(hits) < 3 && s != nil {
-		if streets, serr := s.searchStreets(query, 4); serr == nil {
+		if streets, serr := s.searchStreets(ctx, query, 4); serr == nil {
 			for _, st := range streets {
 				lat, lon := st.Num("lat"), st.Num("lon")
 				if lat == 0 && lon == 0 {

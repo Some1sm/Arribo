@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -731,7 +732,7 @@ func TestSiriParseVehiclesEdgeCases(t *testing.T) {
 	}
 
 	w.mu.Lock()
-	vehs, err := c.parseVehicles("7", recentISO, "<env/>")
+	vehs, err := c.parseVehicles(context.Background(), "7", recentISO, "<env/>")
 	w.mu.Unlock()
 	if err != nil {
 		t.Fatalf("parseVehicles error: %v", err)
@@ -871,7 +872,7 @@ func TestSiriParseArrivalsEdgeCases(t *testing.T) {
 	}
 
 	w.mu.Lock()
-	arrivals, err := c.parseArrivals("<env/>")
+	arrivals, err := c.parseArrivals(context.Background(), "<env/>")
 	w.mu.Unlock()
 	if err != nil {
 		t.Fatalf("parseArrivals error: %v", err)
@@ -1034,7 +1035,7 @@ func TestSiriGetLiveVehiclesCacheBreakerSoapAndRPC(t *testing.T) {
 	t.Run("RPC success, failure with stale fallback, and non-slice empty fallback", func(t *testing.T) {
 		w, c := newTestSiriClient(t)
 		mode := "ok"
-		c.setRpcBackend(func(op string, args *Obj) (any, error) {
+		c.setRpcBackend(func(_ context.Context, op string, args *Obj) (any, error) {
 			if op != "getMataroLiveVehicles" {
 				t.Fatalf("unexpected RPC op: %q", op)
 			}
@@ -1197,7 +1198,7 @@ func TestSiriGetStopArrivalsCacheBreakerSoapAndRPC(t *testing.T) {
 		w, c := newTestSiriClient(t)
 		rpcMode := "ok"
 		var rpcCalls, soapCalls int
-		c.setRpcBackend(func(op string, args *Obj) (any, error) {
+		c.setRpcBackend(func(_ context.Context, op string, args *Obj) (any, error) {
 			rpcCalls++
 			if op != "getMataroStopArrivals" {
 				t.Fatalf("unexpected RPC op: %q", op)
@@ -1545,7 +1546,7 @@ func TestSiriParseVehiclesRejectsExpiredRecordedAtTime(t *testing.T) {
 	}
 
 	w.mu.Lock()
-	vehs, err := c.parseVehicles("1", nowISO, "<env/>")
+	vehs, err := c.parseVehicles(context.Background(), "1", nowISO, "<env/>")
 	w.mu.Unlock()
 	if err != nil {
 		t.Fatalf("parseVehicles error: %v", err)

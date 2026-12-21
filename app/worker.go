@@ -282,10 +282,10 @@ func (k *Worker) boot() {
 	k.reports.setDatabase(k.db)
 	k.reports.setIpcCallback(k.sendToMaster)
 	k.w.fr.enablePersistence(k.db)
-	k.w.fr.setHistoryGateway(func(op string, args *Obj) (any, error) {
+	k.w.fr.setHistoryGateway(func(ctx context.Context, op string, args *Obj) (any, error) {
 		k.w.mu.Lock()
 		defer k.w.mu.Unlock()
-		return k.executeDbOperation(context.Background(), op, args)
+		return k.executeDbOperation(nonNilContext(ctx), op, args)
 	})
 	k.registry.isInitialized = true
 	k.daemon.start()
@@ -797,11 +797,10 @@ func (k *Worker) executeDbOperation(ctx context.Context, op string, rawArgs any)
 		k.w.await(func() { res = db.getLineDelayStats(lc, hrs, lid) })
 		return res, nil
 	case "getMataroAvisos":
-		avisos := k.w.tracker.fetchAvisos()
-		return O("avisos", avisos, "timestamp", k.w.tracker.avisosCacheTime), nil
+		return k.execMataroAvisos(ctx)
 	case "getMataroLiveVehicles":
 		siri.lastError = nil
-		r, err := siri.getLiveVehicles(jsString(or(args.Get("lineRef"), "")))
+		r, err := siri.getLiveVehiclesContext(ctx, jsString(or(args.Get("lineRef"), "")))
 		if err != nil {
 			return nil, err
 		}
@@ -811,7 +810,7 @@ func (k *Worker) executeDbOperation(ctx context.Context, op string, rawArgs any)
 		return derefList(r), nil
 	case "getMataroStopArrivals":
 		siri.lastError = nil
-		r, err := siri.getStopArrivalsOpt(jsString(or(args.Get("stopId"), "")), jsString(or(args.Get("lineRef"), "")), truthy(args.Get("bypassCache")), false)
+		r, err := siri.getStopArrivalsOptContext(ctx, jsString(or(args.Get("stopId"), "")), jsString(or(args.Get("lineRef"), "")), truthy(args.Get("bypassCache")), false)
 		if err != nil {
 			return nil, err
 		}

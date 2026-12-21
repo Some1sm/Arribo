@@ -10,6 +10,7 @@ package main
 // (World.await) wherever the source awaits real I/O.
 
 import (
+	"context"
 	"log"
 	"math"
 	"os"
@@ -66,9 +67,12 @@ func (w *World) await(f func()) {
 }
 
 type inflight struct {
-	done   chan struct{}
-	val    any
-	source *siriCacheEntry
+	done     chan struct{}
+	val      any
+	panicVal any
+	source   *siriCacheEntry
+	waiters  int
+	cancel   context.CancelFunc
 }
 
 type lineDetailsEntry struct {
@@ -125,7 +129,7 @@ type MataroTracker struct {
 	avisosGen        int
 	avisosCacheTime  float64
 	avisosCacheTtlMs float64
-	avisosRpcBackend func() (*Obj, error)
+	avisosRpcBackend func(ctx context.Context) (*Obj, error)
 	avisosInflight   *inflight
 
 	lineDetailsCache     *JSMap // key -> *lineDetailsEntry
@@ -1163,97 +1167,26 @@ func asObj(v any) *Obj {
 	return o
 }
 
-// getBucketedLineCache centralizes 5-second bucketed caching, singleflight
-// coalescing, revalidation, and 24-entry eviction for Mataró per-line views.
-func (t *MataroTracker) getBucketedLineCache(
-	cache **JSMap,
-	inflightMap *map[string]*inflight,
-	lineID any,
-	direction any,
-	opts *Obj,
-	computeBypass func(lineID any, direction any, opts *Obj) any,
-	computeCached func(lID string, dirKey string) any,
-) any {
-	if isUndef(direction) {
-		direction = "0"
-	}
-	direction, opts, notPlain := directionAsOptions(direction, opts)
-	lID := t.normalizeLineId(lineID)
-	if lID == "" {
-		lID = "1"
-	}
-	if !mataroAgency.hasLine(lID) || notPlain || (opts != nil && opts.Len() > 0) {
-		return computeBypass(lineID, direction, opts)
-	}
-	dirKey := "both"
-	if direction != "both" {
-		dirKey = numToString(parseIntOr(direction, 0))
-	}
-	if *cache == nil {
-		*cache = newJSMap()
-	}
-	if *inflightMap == nil {
-		*inflightMap = map[string]*inflight{}
-	}
-	now := float64(nowMs())
-	nowSec := int64(math.Floor(now / 1000))
-	bucket5 := nowSec / lineCacheBucketSec
-	generation := t.lineCacheGen
-	source := t.w.siri.cacheEntry("veh_" + lID)
-	sourceFresh := source != nil && now-source.ts < t.w.siri.cacheTtlMs
-	key := lID + "_" + dirKey
-	if cv, ok := (*cache).Get(key); ok {
-		c := cv.(*lineDetailsEntry)
-		if sourceFresh && c.bucket/lineCacheBucketSec == bucket5 && c.source == source && c.generation == generation {
-			return c.result
-		}
-	}
-	inflightKey := key + "_" + numToString(float64(bucket5)) + "_" + numToString(float64(generation))
-	pending := (*inflightMap)[inflightKey]
-	if pending == nil || pending.source != source {
-		pending = &inflight{done: make(chan struct{}), source: source}
-		(*inflightMap)[inflightKey] = pending
-		defer func() {
-			if (*inflightMap)[inflightKey] == pending {
-				delete(*inflightMap, inflightKey)
-			}
-			close(pending.done)
-		}()
-		result := computeCached(lID, dirKey)
-		cur := t.w.siri.cacheEntry("veh_" + lID)
-		if result != nil && generation == t.lineCacheGen && bucket5 == lineCacheBucket5(float64(nowMs())) && cur != nil && (source == cur || !sourceFresh) {
-			(*cache).Set(key, &lineDetailsEntry{result: result, source: cur, bucket: nowSec, generation: generation})
-			if (*cache).Len() > 24 {
-				(*cache).DeleteOldest()
-			}
-		}
-		pending.val = result
-		return result
-	}
-	p := pending
-	t.w.await(func() { <-p.done })
-	return p.val
-}
-
-// getFleetSummary serves the lightweight per-line activeBuses and fleetStatus
+// getFleetSummaryContext serves the lightweight per-line activeBuses and fleetStatus
 // view, cached in 5-second buckets per SIRI snapshot without disruption
 // lookups, stop cancellation annotation, or static route envelope assembly.
 // Returned *fleetSummaryResult and its nested values are read-only.
-func (t *MataroTracker) getFleetSummary(lineID any, direction any, opts *Obj) *fleetSummaryResult {
-	v := t.getBucketedLineCache(
+func (t *MataroTracker) getFleetSummaryContext(ctx context.Context, lineID any, direction any, opts *Obj) *fleetSummaryResult {
+	v := t.getBucketedLineCacheContext(
+		ctx,
 		&t.fleetSummaryCache,
 		&t.fleetSummaryInflight,
 		lineID,
 		direction,
 		opts,
-		func(lineID any, direction any, opts *Obj) any {
-			if r := t.computeFleetSummary(lineID, direction, opts); r != nil {
+		func(callCtx context.Context, lineID any, direction any, opts *Obj) any {
+			if r := t.computeFleetSummary(callCtx, lineID, direction, opts); r != nil {
 				return r
 			}
 			return nil
 		},
-		func(lID string, dirKey string) any {
-			if r := t.computeFleetSummary(lID, dirKey, nil); r != nil {
+		func(flightCtx context.Context, lID string, dirKey string) any {
+			if r := t.computeFleetSummary(flightCtx, lID, dirKey, nil); r != nil {
 				return r
 			}
 			return nil
@@ -1263,27 +1196,28 @@ func (t *MataroTracker) getFleetSummary(lineID any, direction any, opts *Obj) *f
 	return s
 }
 
-// getLineDetails serves the computed line view, cached in 5-second buckets per
+// getLineDetailsContext serves the computed line view, cached in 5-second buckets per
 // SIRI snapshot. Cached entries are treated as immutable: callers receive a
 // shallow top-level clone (Obj.Clone) so top-level keys like activeBuses and
 // delayStats can be replaced safely without deep-cloning static geometry or
 // stop trees. opts nil is the default {}.
-func (t *MataroTracker) getLineDetails(lineID any, direction any, opts *Obj) *Obj {
-	v := t.getBucketedLineCache(
+func (t *MataroTracker) getLineDetailsContext(ctx context.Context, lineID any, direction any, opts *Obj) *Obj {
+	v := t.getBucketedLineCacheContext(
+		ctx,
 		&t.lineDetailsCache,
 		&t.lineDetailsInflight,
 		lineID,
 		direction,
 		opts,
-		func(lineID any, direction any, opts *Obj) any {
-			if r := t.computeLineDetails(lineID, direction, opts); r != nil {
+		func(callCtx context.Context, lineID any, direction any, opts *Obj) any {
+			if r := t.computeLineDetails(callCtx, lineID, direction, opts); r != nil {
 				return r
 			}
 			return nil
 		},
-		func(lID string, dirKey string) any {
-			summary := t.getFleetSummary(lID, dirKey, nil)
-			if r := t.assembleLineDetails(lID, dirKey, nil, summary); r != nil {
+		func(flightCtx context.Context, lID string, dirKey string) any {
+			summary := t.getFleetSummaryContext(flightCtx, lID, dirKey, nil)
+			if r := t.assembleLineDetails(flightCtx, lID, dirKey, nil, summary); r != nil {
 				return r
 			}
 			return nil

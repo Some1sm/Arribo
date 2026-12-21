@@ -314,7 +314,7 @@ func TestMovCatalog(t *testing.T) {
 	if !prof.Directions[1].GeometryFromStops || len(prof.Directions[1].Stops) < 30 {
 		t.Errorf("direction 1: %d stops, from stops %v", len(prof.Directions[1].Stops), prof.Directions[1].GeometryFromStops)
 	}
-	d := railLineDetails(info, op, code, "1", nil, time.Now())
+	d := railLineDetails(context.Background(), info, op, code, "1", nil, time.Now())
 	if d.Get("mode") != "Bus" || d.Get("lineId") != "moventis:C-10" {
 		t.Errorf("line view: mode %v id %v", d.Get("mode"), d.Get("lineId"))
 	}

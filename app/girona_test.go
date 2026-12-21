@@ -293,7 +293,7 @@ func TestGironaTeisaBusLineBusesAndRailLineDetails(t *testing.T) {
 		Profiles: map[string]*rtLineProfile{"L0968": prof},
 	}
 
-	details := railLineDetails(gencatBusOperator, op, "L0968", "1", nil, now)
+	details := railLineDetails(context.Background(), gencatBusOperator, op, "L0968", "1", nil, now)
 	railData := details.Get("railData").(*Obj)
 	if railData.Str("source") != "girona_bus_predictions" {
 		t.Errorf("railData.source = %q, want girona_bus_predictions", railData.Str("source"))

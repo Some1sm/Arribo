@@ -192,7 +192,7 @@ func TestCsvExportDBErrorSurfacesHTTP500(t *testing.T) {
 	}
 
 	s := newTestServer(t, nil)
-	s.w.fr.setHistoryGateway(func(op string, args *Obj) (any, error) {
+	s.w.fr.setHistoryGateway(func(_ context.Context, op string, args *Obj) (any, error) {
 		return O("csv", "", "total", 0.0, "page", 1.0, "totalPages", 1.0, "error", "CSV export query failed"), nil
 	})
 	res := runHandlerReq(t, s, http.MethodGet, "/api/analytics/export?hours=24", nil, func(q *xreq, r *xres) error {

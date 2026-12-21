@@ -623,7 +623,7 @@ func TestGTFSFeedHealthAndDataHealthEndpoint(t *testing.T) {
 	}
 
 	// Integration test against GET /api/data-health via the worker bridge.
-	s := newNetworkVehiclesTestServer(t, func(op string, args *Obj) (any, error) {
+	s := newNetworkVehiclesTestServer(t, func(_ context.Context, op string, args *Obj) (any, error) {
 		return []any{}, nil
 	})
 	k := newWorker(func(m serverMsg) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -210,7 +211,7 @@ func TestTMBMetroAndBusLineProvenance(t *testing.T) {
 		},
 	}}
 
-	resMetro := railLineDetails(tmbOperator, op, "L1", "0", feeds, now)
+	resMetro := railLineDetails(context.Background(), tmbOperator, op, "L1", "0", feeds, now)
 	rdMetro := resMetro.ObjAt("railData")
 	if rdMetro.Get("positionsEstimated") != true {
 		t.Fatalf("TMB Metro L1 positionsEstimated = %v, want true", rdMetro.Get("positionsEstimated"))
@@ -227,7 +228,7 @@ func TestTMBMetroAndBusLineProvenance(t *testing.T) {
 		t.Fatalf("TMB Metro L1 vehicle provenance mismatch: %s", toJSON(v0))
 	}
 
-	resBus := railLineDetails(tmbOperator, op, "H12", "0", feeds, now)
+	resBus := railLineDetails(context.Background(), tmbOperator, op, "H12", "0", feeds, now)
 	rdBus := resBus.ObjAt("railData")
 	if rdBus.Get("positionsEstimated") != true {
 		t.Fatalf("TMB Bus H12 positionsEstimated = %v, want true", rdBus.Get("positionsEstimated"))

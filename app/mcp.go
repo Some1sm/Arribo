@@ -455,7 +455,7 @@ func (s *Server) mcpHandleToolCall(ctx context.Context, id any, params *Obj) *Ob
 		if errMsg := mcpRejectUnknownKeys(args); errMsg != "" {
 			return mcpErrObj(id, -32602, errMsg)
 		}
-		return mcpToolTextResult(id, s.mcpBuildMataroFleetStatus(), false)
+		return mcpToolTextResult(id, s.mcpBuildMataroFleetStatusContext(ctx), false)
 	case "get_catalonia_feeds_status":
 		if errMsg := mcpRejectUnknownKeys(args); errMsg != "" {
 			return mcpErrObj(id, -32602, errMsg)
@@ -622,6 +622,11 @@ func (s *Server) mcpBuildServiceHealth() *Obj {
 }
 
 func (s *Server) mcpBuildMataroFleetStatus() *Obj {
+	return s.mcpBuildMataroFleetStatusContext(context.Background())
+}
+
+func (s *Server) mcpBuildMataroFleetStatusContext(ctx context.Context) *Obj {
+	ctx = nonNilContext(ctx)
 	s.w.mu.Lock()
 	defer s.w.mu.Unlock()
 
@@ -633,8 +638,11 @@ func (s *Server) mcpBuildMataroFleetStatus() *Obj {
 	var totalLive, totalEst, totalDead, totalSched float64
 
 	for _, id := range ids {
+		if ctx.Err() != nil {
+			break
+		}
 		var summary *fleetSummaryResult
-		_ = tryJS(func() { summary = s.w.tracker.getFleetSummary(id, "both", nil) })
+		_ = tryJS(func() { summary = s.w.tracker.getFleetSummaryContext(ctx, id, "both", nil) })
 		var fs any = Undefined
 		if summary != nil && summary.fleetStatus != nil {
 			fs = summary.fleetStatus

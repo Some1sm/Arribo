@@ -131,7 +131,7 @@ func TestRailLineDetails(t *testing.T) {
 	}}
 	feeds := []trainFeed{{info: info, snap: snap}}
 
-	d := railLineDetails(info, op, code, "0", feeds, now)
+	d := railLineDetails(context.Background(), info, op, code, "0", feeds, now)
 	for k, v := range map[string]any{
 		"lineId": "fgc:L6", "code": "L6", "name": "Sarrià - Pl. Catalunya", "color": "#7C7CBF", "agencyId": "fgc",
 		"direction": "0", "directionName": "Cap a Pl. Catalunya", "totalStops": 3.0, "geometrySource": "gtfs_shape",
@@ -170,7 +170,7 @@ func TestRailLineDetails(t *testing.T) {
 		t.Errorf("single-direction JSON must not contain polyline key: %s", raw)
 	}
 
-	both := railLineDetails(info, op, code, "both", feeds, now)
+	both := railLineDetails(context.Background(), info, op, code, "both", feeds, now)
 	if both.Get("direction") != "both" || both.Get("geometrySource") != "gtfs_stops" || both.Get("geometryEstimated") != true {
 		t.Errorf("both: %v %v %v", both.Get("direction"), both.Get("geometrySource"), both.Get("geometryEstimated"))
 	}
@@ -204,7 +204,7 @@ func TestRailLineDetails(t *testing.T) {
 	}
 
 	// An unknown direction falls back to the first one; no feeds is no trains.
-	d9 := railLineDetails(info, op, code, "9", nil, now)
+	d9 := railLineDetails(context.Background(), info, op, code, "9", nil, now)
 	if d9.Get("direction") != "0" || len(d9.Get("activeBuses").([]any)) != 0 || d9.Get("railData").(*Obj).Get("liveFeed") != false {
 		t.Errorf("fallback: %v", string(toJSON(d9)))
 	}
@@ -218,7 +218,7 @@ func TestRailLineDetails(t *testing.T) {
 		Lines:    []rtRoute{{Code: "EMPTY", Name: "Empty"}},
 		Profiles: map[string]*rtLineProfile{"EMPTY": {Code: "EMPTY"}},
 	}
-	emptyRes := railLineDetails(info, emptyOp, "EMPTY", "0", nil, now)
+	emptyRes := railLineDetails(context.Background(), info, emptyOp, "EMPTY", "0", nil, now)
 	var emptyParsed map[string]any
 	if err := json.Unmarshal(toJSON(emptyRes), &emptyParsed); err != nil {
 		t.Fatalf("unmarshal empty line: %v", err)
@@ -243,7 +243,7 @@ func TestRailLineDetails(t *testing.T) {
 			},
 		},
 	}
-	oneBoth := railLineDetails(info, singleNilGeomOp, "ONE", "both", nil, now)
+	oneBoth := railLineDetails(context.Background(), info, singleNilGeomOp, "ONE", "both", nil, now)
 	var oneBothParsed map[string]any
 	if err := json.Unmarshal(toJSON(oneBoth), &oneBothParsed); err != nil {
 		t.Fatalf("unmarshal single-dir both: %v", err)
@@ -1098,7 +1098,7 @@ func BenchmarkRailLineDetailsJSON(b *testing.B) {
 			b.ReportAllocs()
 			var lastLen int
 			for i := 0; i < b.N; i++ {
-				data := railLineDetails(info, op, code, dir, nil, now)
+				data := railLineDetails(context.Background(), info, op, code, dir, nil, now)
 				raw := toJSON(O("success", true, "data", data))
 				lastLen = len(raw)
 			}
@@ -1133,7 +1133,7 @@ func TestRailLineDetailsFallbacksAndOperatorLiveDispatchOffline(t *testing.T) {
 			},
 		},
 	}
-	resFallback := railLineDetails(operatorInfo{ID: "fgc", Name: "FGC", Mode: "rail"}, singleDirOp, "S9", "1", nil, now)
+	resFallback := railLineDetails(context.Background(), operatorInfo{ID: "fgc", Name: "FGC", Mode: "rail"}, singleDirOp, "S9", "1", nil, now)
 	if resFallback.Str("direction") != "0" || resFallback.Str("directionName") != "Sentit 0" {
 		t.Fatalf("single-direction / empty headsign fallback = dir=%q name=%q, want 0 / Sentit 0",
 			resFallback.Str("direction"), resFallback.Str("directionName"))
@@ -1176,7 +1176,7 @@ func TestRailLineDetailsFallbacksAndOperatorLiveDispatchOffline(t *testing.T) {
 	}
 	sagalesLive.Store(sp)
 	t.Cleanup(func() { sagalesLive.Store(origSagales) })
-	resSag := railLineDetails(operatorInfo{ID: sagalesAgencyID, Name: "Sagalés", Mode: "bus"}, mkBusOp(sagalesAgencyID, "E13"), "E13", "0", nil, now)
+	resSag := railLineDetails(context.Background(), operatorInfo{ID: sagalesAgencyID, Name: "Sagalés", Mode: "bus"}, mkBusOp(sagalesAgencyID, "E13"), "E13", "0", nil, now)
 	if got := resSag.ObjAt("railData").Str("source"); got != "sagales_gps_unofficial" {
 		t.Fatalf("sagales source = %q, want sagales_gps_unofficial", got)
 	}
@@ -1195,14 +1195,14 @@ func TestRailLineDetailsFallbacksAndOperatorLiveDispatchOffline(t *testing.T) {
 
 	ambOp := mkBusOp(ambAgencyID, "M1")
 	setTestRTCatalogOp(t, ambAgencyID, ambOp)
-	resAmb := railLineDetails(operatorInfo{ID: ambAgencyID, Name: "AMB", Mode: "bus"}, ambOp, "M1", "0", nil, now)
+	resAmb := railLineDetails(context.Background(), operatorInfo{ID: ambAgencyID, Name: "AMB", Mode: "bus"}, ambOp, "M1", "0", nil, now)
 	if got := resAmb.ObjAt("railData").Str("source"); got != "amb_gps_unofficial" {
 		t.Fatalf("amb source = %q, want amb_gps_unofficial", got)
 	}
 
 	sarfaOp := mkBusOp(movSarfaAgencyID, "M1")
 	setTestRTCatalogOp(t, movSarfaAgencyID, sarfaOp)
-	resSarfa := railLineDetails(operatorInfo{ID: movSarfaAgencyID, Name: "Sarfa", Mode: "bus"}, sarfaOp, "M1", "0", nil, now)
+	resSarfa := railLineDetails(context.Background(), operatorInfo{ID: movSarfaAgencyID, Name: "Sarfa", Mode: "bus"}, sarfaOp, "M1", "0", nil, now)
 	if got := resSarfa.ObjAt("railData").Str("source"); got != "amb_gps_unofficial" {
 		t.Fatalf("movSarfa AMB GPS source = %q, want amb_gps_unofficial", got)
 	}
@@ -1210,7 +1210,7 @@ func TestRailLineDetailsFallbacksAndOperatorLiveDispatchOffline(t *testing.T) {
 	// 4. Moventis Vallès live dispatch (disabled env -> returns empty slice cleanly with zero network calls).
 	t.Setenv("ARRIBO_MOVENTIS_VALLES", "0")
 	t.Setenv("ARRIBO_MOVENTIS_ALL", "0")
-	resValles := railLineDetails(operatorInfo{ID: movVallesAgencyID, Name: "Moventis Vallès", Mode: "bus"}, mkBusOp(movVallesAgencyID, "A1"), "A1", "0", nil, now)
+	resValles := railLineDetails(context.Background(), operatorInfo{ID: movVallesAgencyID, Name: "Moventis Vallès", Mode: "bus"}, mkBusOp(movVallesAgencyID, "A1"), "A1", "0", nil, now)
 	if got := resValles.ObjAt("railData").Str("source"); got != "moventis_valles_predictions" {
 		t.Fatalf("movValles source = %q, want moventis_valles_predictions", got)
 	}
@@ -1230,7 +1230,7 @@ func TestRailLineDetailsFallbacksAndOperatorLiveDispatchOffline(t *testing.T) {
 		tmbBusLineCache.entries = origTmbEntries
 		tmbBusLineCache.mu.Unlock()
 	})
-	resTmb := railLineDetails(operatorInfo{ID: tmbAgencyID, Name: "TMB", Mode: "bus"}, mkBusOp(tmbAgencyID, "H12"), "H12", "0", nil, now)
+	resTmb := railLineDetails(context.Background(), operatorInfo{ID: tmbAgencyID, Name: "TMB", Mode: "bus"}, mkBusOp(tmbAgencyID, "H12"), "H12", "0", nil, now)
 	if got := resTmb.ObjAt("railData").Str("source"); got != "tmb_bus_predictions" {
 		t.Fatalf("tmb bus source = %q, want tmb_bus_predictions", got)
 	}
@@ -1252,7 +1252,7 @@ func TestRailLineDetailsFallbacksAndOperatorLiveDispatchOffline(t *testing.T) {
 		gironaLineCache.entries = origGironaEntries
 		gironaLineCache.mu.Unlock()
 	})
-	resGir := railLineDetails(operatorInfo{ID: gironaAgencyID, Name: "TMG Girona", Mode: "bus"}, mkBusOp(gironaAgencyID, "L1"), "L1", "0", nil, now)
+	resGir := railLineDetails(context.Background(), operatorInfo{ID: gironaAgencyID, Name: "TMG Girona", Mode: "bus"}, mkBusOp(gironaAgencyID, "L1"), "L1", "0", nil, now)
 	if got := resGir.ObjAt("railData").Str("source"); got != "girona_bus_predictions" {
 		t.Fatalf("girona source = %q, want girona_bus_predictions", got)
 	}
@@ -1261,7 +1261,7 @@ func TestRailLineDetailsFallbacksAndOperatorLiveDispatchOffline(t *testing.T) {
 	}
 
 	// 7. Lleida bus live dispatch (disabled env -> returns empty slice cleanly with zero network calls).
-	resLleida := railLineDetails(operatorInfo{ID: movLleidaAgencyID, Name: "Lleida", Mode: "bus"}, mkBusOp(movLleidaAgencyID, "L1"), "L1", "0", nil, now)
+	resLleida := railLineDetails(context.Background(), operatorInfo{ID: movLleidaAgencyID, Name: "Lleida", Mode: "bus"}, mkBusOp(movLleidaAgencyID, "L1"), "L1", "0", nil, now)
 	if got := resLleida.ObjAt("railData").Str("source"); got != "moventis_lleida_predictions" {
 		t.Fatalf("lleida source = %q, want moventis_lleida_predictions", got)
 	}
@@ -1279,7 +1279,7 @@ func TestRailLineDetailsFallbacksAndOperatorLiveDispatchOffline(t *testing.T) {
 		reusLineCache.entries = origReusEntries
 		reusLineCache.mu.Unlock()
 	})
-	resReus := railLineDetails(operatorInfo{ID: reusAgencyID, Name: "Reus", Mode: "bus"}, mkBusOp(reusAgencyID, "L10"), "L10", "0", nil, now)
+	resReus := railLineDetails(context.Background(), operatorInfo{ID: reusAgencyID, Name: "Reus", Mode: "bus"}, mkBusOp(reusAgencyID, "L10"), "L10", "0", nil, now)
 	if got := resReus.ObjAt("railData").Str("source"); got != "reus_bus_predictions" {
 		t.Fatalf("reus source = %q, want reus_bus_predictions", got)
 	}
@@ -1329,7 +1329,7 @@ func TestRailLineDetailsFallbacksAndOperatorLiveDispatchOffline(t *testing.T) {
 	})
 	movLive.Store(mp)
 	t.Cleanup(func() { movLive.Store(origMov) })
-	resMov := railLineDetails(operatorInfo{ID: movAgencyID, Name: "Moventis", Mode: "bus"}, mkBusOp(movAgencyID, "C-10"), "C-10", "0", nil, now)
+	resMov := railLineDetails(context.Background(), operatorInfo{ID: movAgencyID, Name: "Moventis", Mode: "bus"}, mkBusOp(movAgencyID, "C-10"), "C-10", "0", nil, now)
 	if resMov.Get("turnaround") == nil {
 		t.Fatalf("expected turnaround hint when dir 0 has 0 buses and dir 1 is approaching terminus")
 	}
@@ -1891,7 +1891,7 @@ func TestMovSarbusHybridLiveTrackingAndOnDemand(t *testing.T) {
 	})
 
 	// 1. AMB GPS active on A1 -> measured GPS only, positionsEstimated=false, no synthetic mix.
-	resA1 := railLineDetails(movSarbusOperator, op, "A1", "0", nil, now)
+	resA1 := railLineDetails(context.Background(), movSarbusOperator, op, "A1", "0", nil, now)
 	if got := resA1.ObjAt("railData").Str("source"); got != "amb_gps_unofficial" {
 		t.Fatalf("A1 source = %q, want amb_gps_unofficial", got)
 	}
@@ -1904,7 +1904,7 @@ func TestMovSarbusHybridLiveTrackingAndOnDemand(t *testing.T) {
 	}
 
 	// 2. Non-AMB route L1 -> falls back to moventis_sarbus_predictions with positionsEstimated=true.
-	resL1 := railLineDetails(movSarbusOperator, op, "L1", "0", nil, now)
+	resL1 := railLineDetails(context.Background(), movSarbusOperator, op, "L1", "0", nil, now)
 	if got := resL1.ObjAt("railData").Str("source"); got != "moventis_sarbus_predictions" {
 		t.Fatalf("L1 source = %q, want moventis_sarbus_predictions", got)
 	}
@@ -1920,7 +1920,7 @@ func TestMovSarbusHybridLiveTrackingAndOnDemand(t *testing.T) {
 	}
 
 	// 3. TAD LP reports isOnDemandService=true, gtfs_schedule, positionsEstimated=false, and never emits synthetic vehicles.
-	resTad := railLineDetails(movSarbusOperator, op, "TAD LP", "0", nil, now)
+	resTad := railLineDetails(context.Background(), movSarbusOperator, op, "TAD LP", "0", nil, now)
 	if resTad.Get("isOnDemandService") != true {
 		t.Fatalf("expected isOnDemandService=true on TAD LP")
 	}
@@ -1935,7 +1935,7 @@ func TestMovSarbusHybridLiveTrackingAndOnDemand(t *testing.T) {
 	}
 
 	// 4. Valldoreix Línia V1 reports gtfs_schedule, positionsEstimated=false, and never emits synthetic vehicles.
-	resV1 := railLineDetails(movSarbusOperator, op, "Línia V1", "0", nil, now)
+	resV1 := railLineDetails(context.Background(), movSarbusOperator, op, "Línia V1", "0", nil, now)
 	if got := resV1.ObjAt("railData").Str("source"); got != "gtfs_schedule" {
 		t.Fatalf("Valldoreix Línia V1 source = %q, want gtfs_schedule", got)
 	}
@@ -2014,7 +2014,7 @@ func TestRailLineDetailsGencatAndAmbAttribution(t *testing.T) {
 
 	// 1. Rural non-TEISA gencat_bus route with ambVehLive != nil and zero matching vehicles -> timetable.
 	dummyFeeds := []trainFeed{{info: operatorInfo{ID: "fgc", Mode: "rail"}}}
-	resRural := railLineDetails(gencatBusOperator, gencatOp, "L0999", "0", dummyFeeds, now)
+	resRural := railLineDetails(context.Background(), gencatBusOperator, gencatOp, "L0999", "0", dummyFeeds, now)
 	rdRural := resRural.ObjAt("railData")
 	if got := rdRural.Str("source"); got != "timetable" {
 		t.Fatalf("rural gencat_bus source = %q, want timetable", got)
@@ -2027,7 +2027,7 @@ func TestRailLineDetailsGencatAndAmbAttribution(t *testing.T) {
 	}
 
 	// 2. Metropolitan gencat_bus route with active matching AMB vehicle -> amb_gps_unofficial, positionsEstimated=false.
-	resMetro := railLineDetails(gencatBusOperator, gencatOp, "221", "0", dummyFeeds, now)
+	resMetro := railLineDetails(context.Background(), gencatBusOperator, gencatOp, "221", "0", dummyFeeds, now)
 	rdMetro := resMetro.ObjAt("railData")
 	if got := rdMetro.Str("source"); got != "amb_gps_unofficial" {
 		t.Fatalf("active gencat_bus source = %q, want amb_gps_unofficial", got)
@@ -2040,7 +2040,7 @@ func TestRailLineDetailsGencatAndAmbAttribution(t *testing.T) {
 	}
 
 	// 3. ambAgencyID continues to return amb_gps_unofficial when ambVehLive != nil even with zero active vehicles.
-	resAmbEmpty := railLineDetails(ambOperator, ambOp, "H10", "0", dummyFeeds, now)
+	resAmbEmpty := railLineDetails(context.Background(), ambOperator, ambOp, "H10", "0", dummyFeeds, now)
 	rdAmbEmpty := resAmbEmpty.ObjAt("railData")
 	if got := rdAmbEmpty.Str("source"); got != "amb_gps_unofficial" {
 		t.Fatalf("amb empty-vehicles source = %q, want amb_gps_unofficial", got)

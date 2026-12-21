@@ -91,8 +91,8 @@ func newRouteMatrixServers(t *testing.T) (okServer *Server, failServer *Server, 
 
 	okServer = newOfflineAPITestServer(t, okQueryFn)
 	okServer.router = newTransitRouter(okServer.w.tracker)
-	okServer.w.tracker.setAvisosRpcBackend(func() (*Obj, error) { return O("avisos", []any{}), nil })
-	okServer.w.fr.gateway = func(op string, args *Obj) (any, error) {
+	okServer.w.tracker.setAvisosRpcBackend(func(_ context.Context) (*Obj, error) { return O("avisos", []any{}), nil })
+	okServer.w.fr.gateway = func(_ context.Context, op string, args *Obj) (any, error) {
 		switch op {
 		case "exportDelayLogsCsv":
 			return O("csv", "timestamp,line,delay\n2026-10-06T10:00:00Z,L1,2\n", "total", 1.0, "totalPages", 1.0), nil
@@ -112,8 +112,8 @@ func newRouteMatrixServers(t *testing.T) (okServer *Server, failServer *Server, 
 		}
 	}
 	failServer = newOfflineAPITestServer(t, failQueryFn)
-	failServer.w.tracker.setAvisosRpcBackend(func() (*Obj, error) { return O("avisos", []any{}), nil })
-	failServer.w.fr.gateway = func(op string, args *Obj) (any, error) {
+	failServer.w.tracker.setAvisosRpcBackend(func(_ context.Context) (*Obj, error) { return O("avisos", []any{}), nil })
+	failServer.w.fr.gateway = func(_ context.Context, op string, args *Obj) (any, error) {
 		return nil, errors.New("simulated csv export failure")
 	}
 

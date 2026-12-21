@@ -4,6 +4,7 @@ package main
 // windows, affected lines, season windows) and stop cancellations.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"html"
@@ -25,7 +26,7 @@ var gridLabel = map[string]string{
 	"sunday":   "horari de diumenges i festius",
 }
 
-func (t *MataroTracker) setAvisosRpcBackend(backend func() (*Obj, error)) {
+func (t *MataroTracker) setAvisosRpcBackend(backend func(ctx context.Context) (*Obj, error)) {
 	t.avisosRpcBackend = backend
 }
 
@@ -229,44 +230,6 @@ func (t *MataroTracker) avisosList() []any {
 		return t.avisosCache
 	}
 	return []any{}
-}
-
-// fetchAvisos returns the cached notices, refreshing them when stale. The
-// caller holds the world lock; it is released while the network or the RPC
-// is in flight.
-func (t *MataroTracker) fetchAvisos() []any {
-	if t.hasAvisos && float64(nowMs())-t.avisosCacheTime < t.avisosCacheTtlMs {
-		return t.avisosCache
-	}
-	if inf := t.avisosInflight; inf != nil {
-		t.w.await(func() { <-inf.done })
-		v, _ := inf.val.([]any)
-		return v
-	}
-	inf := &inflight{done: make(chan struct{})}
-	t.avisosInflight = inf
-	defer func() {
-		if t.avisosInflight == inf {
-			t.avisosInflight = nil
-		}
-		close(inf.done)
-	}()
-	var result []any
-	if t.avisosRpcBackend == nil {
-		result = t.fetchAvisosDirect()
-	} else {
-		previousGen := t.avisosGen
-		var res *Obj
-		var err error
-		backend := t.avisosRpcBackend
-		t.w.await(func() { res, err = backend() })
-		if err == nil && res != nil && t.avisosGen == previousGen {
-			t.syncAvisos(res.Get("avisos"), res.Num("timestamp"))
-		}
-		result = t.avisosList()
-	}
-	inf.val = result
-	return result
 }
 
 var (
@@ -1270,10 +1233,13 @@ func parseAvisoValidity(title, description any, refMs int64) *AvisoValidity {
 	}
 }
 
-// getDisruptions returns the active notices, or a line's active warnings.
+// getDisruptionsContext returns the active notices, or a line's active warnings.
 // It marks expired cached notices inactive, as the source does.
-func (t *MataroTracker) getDisruptions(lineID any) []any {
-	all := t.fetchAvisos()
+func (t *MataroTracker) getDisruptionsContext(ctx context.Context, lineID any) ([]any, error) {
+	all, err := t.fetchAvisosContext(ctx)
+	if err != nil {
+		return nil, err
+	}
 	now := nowMs()
 	active := []any{}
 	for _, x := range all {
@@ -1295,7 +1261,7 @@ func (t *MataroTracker) getDisruptions(lineID any) []any {
 		active = append(active, a)
 	}
 	if !truthy(lineID) {
-		return active
+		return active, nil
 	}
 	cleanID := t.normalizeLineId(lineID)
 	out := []any{}
@@ -1315,7 +1281,7 @@ func (t *MataroTracker) getDisruptions(lineID any) []any {
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 var (

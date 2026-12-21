@@ -314,7 +314,7 @@ func TestEvaluateJourneysConcurrentSIRIBoardPrefetch(t *testing.T) {
 	)
 	futureISO := isoString(nowMs() + 5*60*1000)
 
-	w.siri.rpc = func(op string, args *Obj) (any, error) {
+	w.siri.rpc = func(_ context.Context, op string, args *Obj) (any, error) {
 		if op == "getMataroStopArrivals" {
 			stopID := args.Str("stopId")
 			lineRef := args.Str("lineRef")
@@ -404,7 +404,7 @@ func TestEvaluateJourneysDeferredWalkRoutingAndMaxWalk(t *testing.T) {
 		trk.allStopsMap.Set(id, O("id", id, "name", "Stop "+id, "latitude", 41.539, "longitude", 2.444))
 	}
 	baseMs := nowMs()
-	w.siri.rpc = func(op string, args *Obj) (any, error) {
+	w.siri.rpc = func(_ context.Context, op string, args *Obj) (any, error) {
 		if op == "getMataroStopArrivals" {
 			lineRef := args.Str("lineRef")
 			// Earlier lines depart sooner so L1..L8 rank ahead of L9..L12.
@@ -570,7 +570,7 @@ func BenchmarkEvaluateJourneysParallelDeferredWalk(b *testing.B) {
 		trk.allStopsMap.Set(id, O("id", id, "name", "Stop "+id, "latitude", 41.539, "longitude", 2.444))
 	}
 	baseMs := nowMs()
-	w.siri.rpc = func(op string, args *Obj) (any, error) {
+	w.siri.rpc = func(_ context.Context, op string, args *Obj) (any, error) {
 		if op == "getMataroStopArrivals" {
 			lineRef := args.Str("lineRef")
 			var lineNum int
