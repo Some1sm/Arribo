@@ -320,7 +320,7 @@
                     const colour = this.getLineColor(l.lineCode);
                     return `
                   <tr>
-                    <td class="sticky-col"><span class="observatori-line-badge" style="background:${colour}; color:${this.chipInk(colour)};">${this.esc(l.lineCode)}</span></td>
+                    <td class="sticky-col">${window.TransitUtils.lineBadge({ code: l.lineCode, color: colour, className: 'observatori-line-badge' })}</td>
                     <td>${num(l.comparedVisits)}</td>
                     <td class="u-fw-700" style="color:${tone(l.agreementPct)};">${pctStr(l.agreementPct)}</td>
                     <td>${signed(l.biasMins)}</td>

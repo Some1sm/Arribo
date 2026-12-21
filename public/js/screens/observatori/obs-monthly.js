@@ -195,7 +195,7 @@
               <label for="monthly-report-month-input" class="monthly-controls-label">${this.esc(this.t('dades.mSelectMonth'))}</label>
               <input type="month" id="monthly-report-month-input" class="monthly-report-month-input" value="${this.esc(data.month)}">
               <button type="button" class="btn-print-report" id="btn-print-monthly-report" title="${this.esc(this.t('dades.mPrintTip'))}">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
+                ${window.TransitUtils.icon('printer', { size: 15, strokeWidth: 2 })}
                 <span>${this.esc(this.t('dades.mPrintBtn'))}</span>
               </button>
             </div>

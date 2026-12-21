@@ -24,24 +24,17 @@ const ok = msg => console.log(`  ✓ ${msg}`);
 // Per-file ceiling for runtime-driven dynamic inline style="..." attributes.
 // Lower these numbers whenever a dynamic style is simplified or removed.
 const DYNAMIC_STYLE_ALLOWLIST = {
-  'public/js/features/map/map-stops.js': 8,
-  'public/js/features/map/map-vehicles.js': 12,
-  'public/js/features/map/network-core.js': 1,
-  'public/js/features/map/network-vehicles.js': 1,
-  'public/js/features/stops/stopFeatures.js': 2,
-  'public/js/screens/main/landing-favorites.js': 1,
-  'public/js/screens/main/landing-search.js': 3,
-  'public/js/screens/main/planner-modal.js': 1,
-  'public/js/screens/main/stops-schematic.js': 8,
+  'public/js/features/map/map-stops.js': 5,
+  'public/js/features/map/map-vehicles.js': 10,
+  'public/js/screens/main/landing-search.js': 1,
+  'public/js/screens/main/stops-schematic.js': 7,
   'public/js/screens/observatori/obs-drilldown.js': 2,
-  'public/js/screens/observatori/obs-health.js': 1,
-  'public/js/screens/observatori/obs-heatmap.js': 4,
-  'public/js/screens/observatori/obs-incidents.js': 3,
-  'public/js/screens/observatori/obs-report-render.js': 4,
-  'public/js/screens/observatori/obs-report.js': 7,
+  'public/js/screens/observatori/obs-heatmap.js': 2,
+  'public/js/screens/observatori/obs-incidents.js': 1,
+  'public/js/screens/observatori/obs-report-render.js': 3,
+  'public/js/screens/observatori/obs-report.js': 3,
   'public/js/screens/observatori/obs-termometre.js': 2,
-  'public/js/screens/planner/planner-guide.js': 1,
-  'public/js/screens/planner/planner-results.js': 1
+  'public/js/shared/ui.js': 2
 };
 
 // Static layout/typography CSS properties that must never be mixed into a

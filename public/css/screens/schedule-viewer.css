@@ -405,7 +405,7 @@
   min-width: 2.2rem;
   padding: 0.16rem 0.42rem;
   border-radius: var(--radius-sm);
-  color: var(--bg-card);
+  color: var(--line-ink, var(--bg-card));
   font-size: 0.74rem;
   font-weight: 800;
   flex-shrink: 0;

@@ -183,7 +183,11 @@
     bindMapPopupHandlers: s.bindMapPopupHandlers,
 
     // Clipboard
-    copyTextWithFeedback: s.copyTextWithFeedback
+    copyTextWithFeedback: s.copyTextWithFeedback,
+
+    // Shared UI primitives (icons & line badges)
+    icon: s.icon,
+    lineBadge: s.lineBadge
   };
 
   global.TransitUtils = Object.freeze(TransitUtils);

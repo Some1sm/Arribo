@@ -155,9 +155,9 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
   assert.ok(modalContent.innerHTML.includes('<caption class="sr-only">'), 'stop drilldown modal table has sr-only caption');
   assert.equal((modalContent.innerHTML.match(/<th scope="col">/g) || []).length, 5, 'stop drilldown modal has scope="col" on all 5 column headers');
   assert.ok(modalContent.innerHTML.includes('<button type="button" class="observatori-cell-btn drilldown-row-btn" data-select-drilldown-hour="8"'), 'stop drilldown modal rows use nested native button');
-  assert.ok(modalContent.innerHTML.includes('<span class="stop-drilldown-line-badge line-badge line-1">L1</span>'), 'Mataró L1 drilldown badge uses .line-badge.line-1 without inline style');
+  assert.ok(modalContent.innerHTML.includes('<span class="line-badge line-1 stop-drilldown-line-badge">L1</span>'), 'Mataró L1 drilldown badge uses .line-badge.line-1 without inline style');
 
-  // Verify multi-operator catalog line (e.g. FGC L6) uses data-line instead of Mataró .line-6, and non-catalog line pairs chipInk
+  // Verify multi-operator catalog line (e.g. FGC L6) uses data-line instead of Mataró .line-6, and non-catalog line sets --line-color/--line-ink
   app.availableLines = [{ agencyId: 'fgc', id: 'L6', code: 'L6', color: '#8a82b8' }];
   app.moventisData = { lines: [{ code: 'C10', color: '#facc15' }] };
   app._heatmapStops = [
@@ -166,13 +166,13 @@ console.log('🧪 Testing Observatory accessible table and chart helpers...');
     { ...sampleStops[0], lineCode: 'X1', agencyId: 'other' }
   ];
   app.openStopHourlyDrilldown(0, 8);
-  assert.ok(modalContent.innerHTML.includes('<span class="stop-drilldown-line-badge line-badge" data-line="fgc:L6">L6</span>'),
+  assert.ok(modalContent.innerHTML.includes('<span class="line-badge stop-drilldown-line-badge" data-line="fgc:L6">L6</span>'),
     'catalog multi-operator line uses data-line and never Mataró .line-6');
   app.openStopHourlyDrilldown(1, 8);
-  assert.match(modalContent.innerHTML, /<span class="stop-drilldown-line-badge" style="background:#facc15;color:[^"]+;">C10<\/span>/,
-    'non-catalog line with custom hex pairs background with chipInk color');
+  assert.match(modalContent.innerHTML, /<span class="line-badge stop-drilldown-line-badge" style="--line-color:#facc15;--line-ink:#111315;">C10<\/span>/,
+    'non-catalog line with custom hex sets --line-color and --line-ink');
   app.openStopHourlyDrilldown(2, 8);
-  assert.ok(modalContent.innerHTML.includes('<span class="stop-drilldown-line-badge">X1</span>'),
+  assert.ok(modalContent.innerHTML.includes('<span class="line-badge stop-drilldown-line-badge">X1</span>'),
     'unknown line falls back to default .stop-drilldown-line-badge tokens without inline style');
   app._heatmapStops = sampleStops;
 

@@ -542,7 +542,9 @@ async function testBuildGuideSteps() {
 
   // Step 1: board L1 (unsafe color sanitized, 'En breu' -> 'Soon', RT source, escaped dest)
   assert.equal(steps[1].lineColor, 'var(--c10-primary)');
-  assert.ok(steps[1].desc.includes('background:var(--c10-primary)'));
+  assert.ok(steps[1].desc.includes('planner-leg-badge-inline'));
+  assert.ok(steps[1].desc.includes('--line-color:#009485;'));
+  assert.ok(!steps[1].desc.includes('javascript:'));
   assert.ok(steps[1].desc.includes('Hospital &lt;North&gt;'));
   assert.equal(steps[1].details, 'Departs Soon (Live)');
 

@@ -151,7 +151,7 @@
         };
         const chips = lines.map(l => {
           const colour = this.getLineColor(l.lineCode);
-          const code = `<span class="dh-line-code" style="background:${colour}; color:${this.chipInk(colour)};">${this.esc(l.lineCode)}</span>`;
+          const code = window.TransitUtils.lineBadge({ code: l.lineCode, color: colour, variant: 'compact', className: 'dh-line-code' });
           if (l.available === false) return `<div class="dh-line">${code}<span class="dh-line-count">${this.esc(this.t('dades.dhFleetLineNoData'))}</span></div>`;
           const buses = Number.isFinite(l.scheduledBuses) ? l.scheduledBuses : l.scheduledVehicles;
           const shown = l.liveGpsVehicles + (l.estimatedVehicles ?? 0);

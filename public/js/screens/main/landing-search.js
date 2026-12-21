@@ -599,11 +599,10 @@
 
     const renderLineItem = (r) => {
       const color = safeColor(r.lineColor);
-      const ink = window.TransitUtils?.contrastInk?.(color) || '#ffffff';
       return `
         <div class="search-result-item line-item" data-type="line" data-line-id="${this.esc(r.lineId)}" style="border-left:3px solid ${this.esc(color)};">
           <div class="search-result-left">
-            <span class="search-result-badge" style="background:${this.esc(color)};color:${this.esc(ink)};">${this.esc(r.lineCode)}</span>
+            ${window.TransitUtils.lineBadge({ code: r.lineCode, color, fallbackColor: '#009485', variant: 'compact', className: 'search-result-badge' })}
             <div class="search-result-info">
               <div class="search-result-name">${this.esc(normalizeDisplayName(r.lineName))}</div>
               <div class="search-result-zone">${this.esc(r.zone || r.agency || window.TransitUtils.t('app.searchLineFallback'))}</div>
@@ -614,16 +613,15 @@
       `;
     };
 
-    const stopPinSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12Z"/><circle cx="12" cy="10" r="2.5"/></svg>';
+    const stopPinSvg = window.TransitUtils.icon('map-pin', { size: 14, strokeWidth: 2.2 });
 
     const renderStopItem = (r) => {
       const color = safeColor(r.lineColor);
-      const ink = window.TransitUtils?.contrastInk?.(color) || '#ffffff';
       const zoneText = String(r.zone || '');
       const lineCode = String(r.lineCode || '').trim();
       const zoneHasCode = lineCode && new RegExp(`(^|[^a-zA-Z0-9])${lineCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-zA-Z0-9]|$)`, 'i').test(zoneText);
       const miniBadge = (lineCode && !zoneHasCode)
-        ? `<span class="search-result-mini-badge" style="background:${this.esc(color)};color:${this.esc(ink)};">${this.esc(lineCode)}</span> `
+        ? `${window.TransitUtils.lineBadge({ code: lineCode, color, fallbackColor: '#009485', variant: 'mobile', className: 'search-result-mini-badge' })} `
         : '';
       return `
         <div class="search-result-item stop-item" data-type="stop" data-line-id="${this.esc(r.lineId)}" data-stop-id="${this.esc(r.stopId)}" data-name="${this.esc(r.stopName || '')}" data-lat="${this.esc(window.TransitUtils.formatCoordAttr(r.lat))}" data-lon="${this.esc(window.TransitUtils.formatCoordAttr(r.lon))}">

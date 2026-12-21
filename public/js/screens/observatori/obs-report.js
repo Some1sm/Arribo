@@ -432,7 +432,6 @@
         const sAvgStr = sAvg > 0 ? `+${st.avgDelay} min` : (sAvg < 0 ? `${st.avgDelay} min` : '0.0 min');
         const sMaxStr = Number(st.maxDelay) > 0 ? `+${st.maxDelay} min` : `${st.maxDelay || 0} min`;
         const lColor = this.getLineColor(st.lineCode, st.agencyId);
-        const badgeTextColor = this.chipInk(lColor);
         const isSevereStop = sAvg >= 1.5 || (st.severeLatePct || 0) >= 20;
         const avgDelayClass = sAvg >= 1.5 ? 'u-text-danger' : (sAvg >= 0.8 ? 'u-text-warning' : 'u-text-live');
         return `
@@ -441,11 +440,11 @@
             <div class="observatori-stop-cell">
               <span class="observatori-rank-num ${isSevereStop && st.overallRank <= 3 ? 'rank-' + st.overallRank : ''}" title="${this.esc(this.t('dades.rankTitle', { n: st.overallRank }))}">#${st.overallRank}</span>
               <span class="observatori-stop-name" title="${this.esc(st.stopName)}">${this.esc(st.stopName)}</span>
-              <span class="observatori-mobile-only observatori-mobile-line-badge" style="background:${lColor}; color:${badgeTextColor};">${this.esc(st.lineCode)}</span>
+              ${window.TransitUtils.lineBadge({ code: st.lineCode, color: lColor, variant: 'mobile', className: 'observatori-mobile-only observatori-mobile-line-badge' })}
             </div>
           </td>
           <td class="observatori-col-desktop observatori-cell-center-bold">
-            <span class="observatori-line-badge observatori-line-badge-compact" style="background:${lColor}; color:${badgeTextColor};">${this.esc(st.lineCode)}</span>
+            ${window.TransitUtils.lineBadge({ code: st.lineCode, color: lColor, variant: 'compact', className: 'observatori-line-badge observatori-line-badge-compact' })}
           </td>
           <td class="observatori-col-desktop observatori-cell-muted-nowrap">${this.esc(st.agency)}</td>
           <td class="observatori-cell-delay ${avgDelayClass}">${sAvgStr}</td>
@@ -495,7 +494,6 @@
           const lineStops = lineGroups.get(groupKey);
           const [groupAgency, lineCode] = groupKey.split('|');
           const lColor = this.getLineColor(lineCode, groupAgency);
-          const badgeTextColor = this.chipInk(lColor);
           const lineMatch = (this.availableLines || []).find(l => (l.agencyId || 'mataro') === groupAgency && String(l.code || l.id).toUpperCase() === String(lineCode).toUpperCase());
           const lineTitle = lineMatch?.name || this.t('dades.lineNameFallback', { code: lineCode });
           const lineAvg = (lineStops.reduce((sum, st) => sum + (Number(st.avgDelay) || 0), 0) / lineStops.length).toFixed(1);
@@ -506,7 +504,7 @@
               <td colspan="7">
                 <div class="observatori-group-header-content">
                   <div class="observatori-group-header-left">
-                    <span class="observatori-line-badge" style="background:${lColor}; color:${badgeTextColor};">${this.esc(lineCode)}</span>
+                    ${window.TransitUtils.lineBadge({ code: lineCode, color: lColor, className: 'observatori-line-badge' })}
                     <span class="observatori-group-title">${this.esc(lineTitle)}</span>
                     <span class="observatori-group-count">(${lineStops.length} ${this.esc(this.t(lineStops.length === 1 ? 'dades.stopOne' : 'dades.stopMany'))})</span>
                   </div>

@@ -17,13 +17,6 @@
       return 'var(--brand-primary)';
     },
 
-    // Text ink for a line-colour chip. Luminance-aware, so pale lines (L5/L6/L7)
-    // get dark text instead of the 1.19-1.66:1 white they used to carry. Falls
-    // back to white when the colour is a var() we cannot measure.
-    chipInk(lineColour) {
-      return window.TransitUtils?.chipTextColor?.(lineColour) || 'var(--on-action)';
-    },
-
     renderStopHeatmap(stops) {
       if (!stops.length) return '';
       const withHourly = stops.filter(stop => Array.isArray(stop.hourly));
@@ -72,7 +65,7 @@
         ${this.renderScrollableTableWrapper({
           label: this.t('dades.heatCaption'),
           className: 'observatori-table-wrapper stop-heatmap-wrapper',
-          content: `<table id="${heatTableId}" class="observatori-table stop-heatmap"><caption>${this.esc(this.t('dades.heatCaption'))}</caption><thead><tr><th scope="col" class="stop-heat-corner-th"><div class="stop-heat-corner-inner"><span>${this.esc(this.t('dades.heatColStopLine'))}</span><button type="button" class="stop-heat-col-expand" ${heatColDisclosureAttrs}><svg class="stop-heat-col-expand-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></button></div></th>${visibleHours.map(h => {
+          content: `<table id="${heatTableId}" class="observatori-table stop-heatmap"><caption>${this.esc(this.t('dades.heatCaption'))}</caption><thead><tr><th scope="col" class="stop-heat-corner-th"><div class="stop-heat-corner-inner"><span>${this.esc(this.t('dades.heatColStopLine'))}</span><button type="button" class="stop-heat-col-expand" ${heatColDisclosureAttrs}>${window.TransitUtils.icon('chevron-right', { size: 13, strokeWidth: 2.4, className: 'stop-heat-col-expand-icon' })}</button></div></th>${visibleHours.map(h => {
             const padH = String(h).padStart(2, '0');
             return `<th scope="col">${this.renderCellButton({
               className: 'stop-heat-col-btn',
@@ -166,16 +159,17 @@
         : null;
       let lineBadgeHtml;
       if (mataroMatch) {
-        lineBadgeHtml = `<span class="stop-drilldown-line-badge line-badge line-${mataroMatch[1]}">${this.esc(stop.lineCode)}</span>`;
+        lineBadgeHtml = window.TransitUtils.lineBadge({ code: stop.lineCode, mataroLine: Number(mataroMatch[1]), className: 'stop-drilldown-line-badge' });
       } else if (catalogLine) {
         const lineKey = window.TransitUtils?.lineKey?.(catalogLine) || `${agency}:${catalogLine.id ?? rawCode}`;
-        lineBadgeHtml = `<span class="stop-drilldown-line-badge line-badge" data-line="${this.esc(lineKey)}">${this.esc(stop.lineCode)}</span>`;
+        lineBadgeHtml = window.TransitUtils.lineBadge({ code: stop.lineCode, lineKey, className: 'stop-drilldown-line-badge' });
       } else {
         const lColor = this.getLineColor(stop.lineCode, stop.agencyId);
-        const inlineColor = lColor && lColor !== 'var(--brand-primary)'
-          ? ` style="background:${lColor};color:${this.chipInk(lColor)};"`
-          : '';
-        lineBadgeHtml = `<span class="stop-drilldown-line-badge"${inlineColor}>${this.esc(stop.lineCode)}</span>`;
+        lineBadgeHtml = window.TransitUtils.lineBadge({
+          code: stop.lineCode,
+          color: lColor && lColor !== 'var(--brand-primary)' ? lColor : '',
+          className: 'stop-drilldown-line-badge'
+        });
       }
 
       const bodyHtml = `
@@ -303,7 +297,7 @@
                   className: 'drilldown-stop-btn',
                   attrs: `data-switch-stop-idx="${s.stopIdx}" data-switch-hour="${h}"`,
                   title: this.t('dades.modalOpenStopTip', { stop: s.stopName }),
-                  content: `<span class="drilldown-stop-btn-inner"><span class="drilldown-stop-line-chip" style="background:${lColor}; color:${this.chipInk(lColor)};">${this.esc(s.lineCode)}</span><span>${this.esc(s.stopName)}</span></span>`
+                  content: `<span class="drilldown-stop-btn-inner">${window.TransitUtils.lineBadge({ code: s.lineCode, color: lColor, variant: 'mobile', className: 'drilldown-stop-line-chip' })}<span>${this.esc(s.stopName)}</span></span>`
                 });
                 return `
                   <tr>

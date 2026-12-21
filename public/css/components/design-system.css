@@ -237,6 +237,10 @@
 .line-badge.line-6 { --line-color: var(--line-6); --line-ink: var(--on-line-6); }
 .line-badge.line-7 { --line-color: var(--line-7); --line-ink: var(--on-line-7); box-shadow: inset 0 0 0 1px var(--border-strong); }
 .line-badge.line-8 { --line-color: var(--line-8); --line-ink: var(--on-line-8); }
+.line-badge--compact { min-width: 1.8rem; height: auto; padding: 0.12rem 0.45rem; font-size: 0.72rem; line-height: 1.2; }
+.line-badge--mobile { min-width: auto; height: auto; padding: 0.1rem 0.35rem; font-size: 0.7rem; line-height: 1.2; }
+.line-badge--tooltip { min-width: auto; height: auto; padding: 1px 5px; border-radius: 3px; font-size: 10px; line-height: 1.2; }
+.line-badge--pill { min-width: 24px; height: 20px; padding: 0 6px; border-radius: 6px; font-size: 0.74rem; line-height: 1; letter-spacing: 0.02em; }
 
 /* Card: one section of a page; never a card inside a card */
 .card {

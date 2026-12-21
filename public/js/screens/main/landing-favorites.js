@@ -70,7 +70,7 @@
           </button>
           <button type="button" class="btn-fav-remove btn-fav-line-remove" data-fav-line-id="${this.esc(fav.id)}" title="${this.esc(window.TransitUtils.t('landing.favRemove'))}" aria-label="${this.esc(window.TransitUtils.t('landing.favRemove'))}">&times;</button>
           <span class="landing-line-arrow" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+            ${window.TransitUtils.icon('chevron-right', { size: 18, strokeWidth: 2.5 })}
           </span>
         </div>
       `;
@@ -207,9 +207,6 @@
         : this.availableLines?.find(l => String(l.id) === rawLineId || String(l.code) === lineCode);
       const lineColor = lineObj?.color || d.lineColor || '#0ea5e9';
       const lineTextColor = lineObj?.textColor || d.lineTextColor || d.textColor || null;
-      const contrastColor = window.TransitUtils?.contrastInk
-        ? window.TransitUtils.contrastInk(lineColor, lineTextColor)
-        : this.getContrastColor(lineColor, lineTextColor);
 
       const minsAway = d.minutesAway !== undefined && d.minutesAway !== null ? d.minutesAway : null;
       const minsText = minsAway !== null
@@ -238,7 +235,7 @@
       return `
         <div class="landing-fav-arrival-pill">
           <div class="fav-arrival-route">
-            <span class="fav-line-chip" style="background:${this.esc(lineColor)}; color:${this.esc(contrastColor)};">${this.esc(lineCode)}</span>
+            ${window.TransitUtils.lineBadge({ code: lineCode, color: lineColor, textColor: lineTextColor, fallbackColor: '#0ea5e9', variant: 'compact', className: 'fav-line-chip' })}
             <span class="fav-dest-text" title="${this.esc(cleanDest)}">${this.esc(cleanDest)}</span>
           </div>
           ${delayBadge}

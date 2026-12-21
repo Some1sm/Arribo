@@ -242,7 +242,7 @@ function createHarness() {
   const expectedInk = h.sandbox.window.TransitUtils.contrastInk('#facc15');
 
   assert.ok(bothHtml.includes('class="schematic-header-summary"'), 'both-directions schematic must render .schematic-header-summary');
-  assert.ok(bothHtml.includes(`style="background:#facc15; color:${expectedInk};"`), 'both-directions header must apply contrastInk');
+  assert.ok(bothHtml.includes(`style="--line-color:#facc15;--line-ink:${expectedInk};"`), 'both-directions header must apply contrastInk');
   assert.ok(bothHtml.includes('timeline.bothSummary:dirs=2,stops=3'), 'both-directions header must render bothSummary title');
   assert.ok(bothHtml.includes('timeline.activeOne:n=1'), '1 active vehicle must use timeline.activeOne');
 
@@ -269,7 +269,7 @@ function createHarness() {
   const singleExpectedInk = h.sandbox.window.TransitUtils.contrastInk('#009485', '#ffffff');
 
   assert.ok(singleHtml.includes('class="schematic-header-summary"'), 'single-direction schematic must render .schematic-header-summary');
-  assert.ok(singleHtml.includes(`style="background:#009485; color:${singleExpectedInk};"`), 'single-direction header must honor contrastInk with textColor');
+  assert.ok(singleHtml.includes(`style="--line-color:#009485;--line-ink:${singleExpectedInk};"`), 'single-direction header must honor contrastInk with textColor');
   assert.ok(singleHtml.includes('<span class="schematic-dir-title">Camí de la Serra</span>'), 'single-direction header must render directionName');
   assert.ok(singleHtml.includes('timeline.activeMany:n=2'), '2 active vehicles must use timeline.activeMany');
   console.log('PASS 3: renderSchematicThermometer headers work identically across both-directions and single-direction modes');
@@ -388,11 +388,9 @@ function createHarness() {
   h.app.availableLines = mataroLines;
 
   for (const line of mataroLines) {
-    const viaHelper = h.app.getContrastColor(line.color);
     const viaUtils = h.sandbox.window.TransitUtils.contrastInk(line.color);
-    assert.equal(viaHelper, viaUtils, `getContrastColor(${line.color}) must delegate to TransitUtils.contrastInk`);
-    assert.equal(viaHelper, line.expectedInk, `${line.code} (${line.color}) must resolve to ${line.expectedInk}`);
-    assert.ok(contrastRatio(line.color, viaHelper) >= 4.5, `${line.code} (${line.color}) with ${viaHelper} must meet 4.5:1`);
+    assert.equal(viaUtils, line.expectedInk, `${line.code} (${line.color}) must resolve to ${line.expectedInk}`);
+    assert.ok(contrastRatio(line.color, viaUtils) >= 4.5, `${line.code} (${line.color}) with ${viaUtils} must meet 4.5:1`);
 
     h.app.renderLineBanner({ id: line.id, code: line.code, color: line.color, name: `Line ${line.code}` });
     const badge = h.getEl('active-line-badge');
@@ -405,14 +403,14 @@ function createHarness() {
     });
     const favHtml = h.getEl('fav-arrivals-S1').innerHTML;
     assert.ok(
-      favHtml.includes(`style="background:${line.color}; color:${line.expectedInk};"`),
+      favHtml.includes(`style="--line-color:${line.color};--line-ink:${line.expectedInk};"`),
       `.fav-line-chip for ${line.code} must pair ${line.color} with ${line.expectedInk}`
     );
   }
 
   // Respects operator textColor when >= 4.5:1, rejects it when < 4.5:1
-  assert.equal(h.app.getContrastColor('#00ea00', '#000000'), '#000000', 'getContrastColor must honor passing preferredHex');
-  assert.equal(h.app.getContrastColor('#00ea00', '#ffffff'), '#111315', 'getContrastColor must reject failing preferredHex');
+  assert.equal(h.sandbox.window.TransitUtils.contrastInk('#00ea00', '#000000'), '#000000', 'contrastInk must honor passing preferredHex');
+  assert.equal(h.sandbox.window.TransitUtils.contrastInk('#00ea00', '#ffffff'), '#111315', 'contrastInk must reject failing preferredHex');
 
   h.app.renderLineBanner({ id: '5', code: 'L5', color: '#00ea00', textColor: '#000000', name: 'L5' });
   assert.equal(h.getEl('active-line-badge').style.color, '#000000', '#active-line-badge must honor passing operator textColor');
@@ -423,11 +421,11 @@ function createHarness() {
     departures: [{ lineId: '5', destination: 'Centre', minutesAway: 2, isRealTime: true }]
   });
   assert.ok(
-    h.getEl('fav-arrivals-S2').innerHTML.includes('style="background:#00ea00; color:#000000;"'),
+    h.getEl('fav-arrivals-S2').innerHTML.includes('style="--line-color:#00ea00;--line-ink:#000000;"'),
     '.fav-line-chip must honor passing operator textColor'
   );
 
-  console.log('PASS 6: all 8 Mataró line colors meet >= 4.5:1 across getContrastColor, #active-line-badge, and .fav-line-chip');
+  console.log('PASS 6: all 8 Mataró line colors meet >= 4.5:1 across TransitUtils.contrastInk, #active-line-badge, and .fav-line-chip');
 }
 
 // 6. Canonical window.TransitUtils.t with and without ArriboI18n

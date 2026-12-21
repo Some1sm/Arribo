@@ -1,4 +1,4 @@
-/* global TransitApp, CANONICAL_BUS_ICON_SVG */
+/* global TransitApp */
 (() => {
   'use strict';
   Object.assign(TransitApp.prototype, {
@@ -131,7 +131,7 @@
   _renderSchematicActiveCountHtml(count, t, vehicles = null) {
     const allEst = vehicles ? window.TransitUtils.allEstimatedVehicles(vehicles) : false;
     const key = allEst ? (count === 1 ? 'timeline.estOne' : 'timeline.estMany') : (count === 1 ? 'timeline.activeOne' : 'timeline.activeMany');
-    return `${CANONICAL_BUS_ICON_SVG} ${this.esc(t(key, { n: count }))}`;
+    return `${window.TransitUtils.icon('bus', { size: 13, strokeWidth: 2, className: 'canonical-bus-icon' })} ${this.esc(t(key, { n: count }))}`;
   },
 
   renderSingleSchematicTrack({ stops, dirName, dirId, lineColor, lineCode, activeVehicles, currentTargetId, isHubStop, isBoth, dirIndex, stopCoords, precomputedMatches, placementOut }) {
@@ -176,7 +176,7 @@
           ${isBoth ? `
             <button type="button" class="btn-select-dir-view" data-dir-id="${dirId}" title="${this.esc(window.TransitUtils.t('timeline.filterDirTitle'))}">
               <span>${this.esc(window.TransitUtils.t('timeline.filterDir'))}</span>
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+              ${window.TransitUtils.icon('chevron-right', { size: 12, strokeWidth: 2.5 })}
             </button>
           ` : ''}
         </div>
@@ -287,21 +287,18 @@
           ${ecoBadge ? `<span class="schematic-bus-eco is-hybrid">${this.esc(ecoBadge)}</span>` : ''}
         </button>
         <button type="button" class="btn-share-bus" data-share-bus="${this.esc(b.vehicleId)}" title="${this.esc(shareTitle)}" aria-label="${this.esc(shareTitle)}">
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          ${window.TransitUtils.icon('link', { size: 11, strokeWidth: 2 })}
         </button>
       </div>
     `;
   },
 
   _renderSchematicHeader({ lineColor, lineData, lineKey, titleText, activeCount, activeVehicles, t }) {
-    const lineInk = window.TransitUtils?.contrastInk?.(lineColor, lineData?.textColor) || '#ffffff';
     const estClass = window.TransitUtils.allEstimatedVehicles(activeVehicles) ? ' is-estimated' : '';
     return `
       <div class="schematic-header-summary">
         <div class="schematic-header-title-group">
-          <span class="schematic-line-tag" style="background:${this.esc(lineColor)}; color:${this.esc(lineInk)};">
-            ${this.esc(lineData?.code || lineKey || t('timeline.lineFallback'))}
-          </span>
+          ${window.TransitUtils.lineBadge({ code: lineData?.code || lineKey || t('timeline.lineFallback'), color: lineColor, textColor: lineData?.textColor, className: 'schematic-line-tag' })}
           <span class="schematic-dir-title">${this.esc(titleText)}</span>
         </div>
         <span class="schematic-bus-active-count${estClass}" data-dir-id="__header__">${this._renderSchematicActiveCountHtml(activeCount, t, activeVehicles)}</span>

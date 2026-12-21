@@ -234,13 +234,13 @@
     return `
       <div class="corridor-timeline-wrapper">
         <button type="button" class="btn-timeline-scroll btn-timeline-scroll-left" title="${this.esc(t('timeline.scrollLeft'))}" aria-label="${this.esc(t('timeline.scrollLeft'))}">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+          ${window.TransitUtils.icon('chevron-left', { size: 14, strokeWidth: 2.5 })}
         </button>
         <div class="corridor-timeline-track">
           ${stepsHtml}
         </div>
         <button type="button" class="btn-timeline-scroll btn-timeline-scroll-right" title="${this.esc(t('timeline.scrollRight'))}" aria-label="${this.esc(t('timeline.scrollRight'))}">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          ${window.TransitUtils.icon('chevron-right', { size: 14, strokeWidth: 2.5 })}
         </button>
       </div>
     `;
@@ -302,7 +302,7 @@
               </div>
               <button type="button" class="btn-timeline-select-dir" data-dir-id="${this.esc(d.dirId)}" title="${this.esc(window.TransitUtils.t('timeline.onlyDirTitle', { name: d.name }))}">
                 <span>${this.esc(window.TransitUtils.t('timeline.onlyDir'))}</span>
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+                ${window.TransitUtils.icon('chevron-right', { size: 11, strokeWidth: 2.5 })}
               </button>
             </div>
             ${this._buildTimelineTrackWrapperHtml(dirStops, activeTargetId, dirBuses, window.TransitUtils.t)}

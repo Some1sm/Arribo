@@ -39,7 +39,7 @@
     if (isCancelled) {
       return `<div class="stop-tooltip-col"><div class="stop-tooltip-row"><span class="stop-tooltip-badge stop-tooltip-badge--cancelled">${escHtml(mapT('map.stop.outOfService', null, '❌ FORA DE SERVEI'))}</span><span class="stop-tooltip-name-cancelled">${escHtml(stop.name)}</span></div><div class="stop-tooltip-desc">${escHtml(mapT('map.stop.cancelledDesc', null, 'Parada anul·lada temporalment per obres/tall'))}</div></div>`;
     }
-    return `<div class="stop-tooltip-row"><span class="stop-tooltip-badge" style="background:${safeLineColor};">#${escHtml(stopSeq)}</span><span>${escHtml(stop.name)}</span></div>`;
+    return `<div class="stop-tooltip-row">${window.TransitUtils.lineBadge({ code: `#${stopSeq}`, color: safeLineColor, variant: 'tooltip', className: 'stop-tooltip-badge' })}<span>${escHtml(stop.name)}</span></div>`;
   }
 
   function addItineraryWalkSegment(mapInstance, walk, allPoints, opts) {
@@ -196,7 +196,7 @@
                 iconSize: [24, 24],
                 iconAnchor: [12, 12]
               }),
-              tooltipHtml: `<div class="stop-tooltip-row"><span class="stop-tooltip-badge" style="background:${secondaryColor};">${escHtml(mapT('map.stop.dir2', null, 'Sentit 2'))}</span><span>${escHtml(stop.name)}</span></div>`,
+              tooltipHtml: `<div class="stop-tooltip-row">${window.TransitUtils.lineBadge({ code: mapT('map.stop.dir2', null, 'Sentit 2'), color: secondaryColor, variant: 'tooltip', className: 'stop-tooltip-badge' })}<span>${escHtml(stop.name)}</span></div>`,
               tooltipOffset: [0, -6],
               meta: { id: stopIdentifier, seq: stopSeq, name: stop.name || '', isCancelled: false, isSecondary: true },
               onStopClick
@@ -424,7 +424,7 @@
             </div>
             ${roleLabel ? `<span class="itin-stop-role">${escHtml(roleLabel)}</span>` : ''}
           </div>
-          ${lineCode ? `<div class="itin-stop-line-row">${prevBadgeHtml}<span class="itin-stop-badge" style="background:${safeColor}; color:${inkColor};">${escHtml(lineCode)}</span><span class="itin-stop-dest">${destText}</span>${depTimeText ? `<span class="itin-stop-time">${escHtml(depTimeText)}</span>` : ''}</div>` : ''}
+          ${lineCode ? `<div class="itin-stop-line-row">${prevBadgeHtml}${window.TransitUtils.lineBadge({ code: lineCode, color: safeColor, textColor: inkColor, variant: 'compact', className: 'itin-stop-badge' })}<span class="itin-stop-dest">${destText}</span>${depTimeText ? `<span class="itin-stop-time">${escHtml(depTimeText)}</span>` : ''}</div>` : ''}
           ${depsHtml}
           ${(lineLink || mapsLink) ? `<div class="itin-stop-actions">${lineLink}${mapsLink}</div>` : ''}
         </div>`;

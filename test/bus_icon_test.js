@@ -26,12 +26,14 @@ const mapSrc = fl.readConcat(fl.MAP_FILES).replace(/\r\n/g, '\n');
 
 console.log('🧪 Testing the bus drawings...');
 
-// 1. Old icon gone, new icon in the shared constants.
+// 1. Old icon gone, new icon in the shared UI registry.
 {
+  const uiSrc = read('public/js/shared/ui.js');
   for (const f of files) assert.ok(!read(f).includes('M19 17h2l.64-2.54'), `${f} still draws the front-view bus`);
   const side = 'M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4';
-  assert.ok(/const CANONICAL_BUS_ICON_SVG = '[^']*M4\.7 17\.5H3\.4/.test(appSrc), 'main app modules counter icon is the side view');
-  assert.ok(/const CANONICAL_BUS_ICON_INNER_SVG = '[^']*M4\.7 17\.5H3\.4/.test(mapSrc), 'map modules marker icon is the side view');
+  assert.ok(uiSrc.includes(side), 'shared ui.js bus icon is the side view');
+  assert.ok(/TransitUtils\.icon\('bus'/.test(appSrc), 'main app modules counter icon uses TransitUtils.icon("bus")');
+  assert.ok(/mapIcon\('bus'/.test(mapSrc), 'map modules marker icon uses shared bus icon');
   assert.ok(read('public/manifest.webmanifest').includes(side), 'the PWA icon is the side view');
   assert.ok(mapSrc.includes('scaleX(${isHeadingWest ? -1 : 1})'), 'westbound markers still mirror the icon');
   ok('the front-view bus is gone; markers, counters, marks and icons draw the side view');
@@ -39,7 +41,8 @@ console.log('🧪 Testing the bus drawings...');
 
 // 2. Small icon geometry: wheels at (7,17.5) and (17,17.5), r 2.3.
 {
-  const icon = /const CANONICAL_BUS_ICON_INNER_SVG = '([^']*)'/.exec(mapSrc)[1];
+  const ctx = fl.loadSharedUtils({ window: {} });
+  const icon = ctx.window.TransitUtils.icon('bus', { size: 14, strokeWidth: 2.2 });
   const wheels = [...icon.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)"/g)].map(m => m.slice(1).map(Number));
   assert.deepEqual(wheels, [[7, 17.5, 2.3], [17, 17.5, 2.3]]);
   // Every vertical stroke "Mx yvh" must end above the wheel tops (y 15.2) or sit outside them.

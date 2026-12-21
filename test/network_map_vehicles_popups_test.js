@@ -914,7 +914,7 @@ function testHandleRouteClick() {
   assert.equal(html.includes('>T2<'), false, '8th closest route T2 must be omitted');
 
   // Verify ascending distance order: L1 (0px) < R1 (1px) < S1 (2px) < S2 (3px) < L3 (4px) < L4 (5px)
-  const badges = Array.from(html.matchAll(/class="netmap-route-popup-badge"[^>]*>([^<]+)</g), m => m[1]);
+  const badges = Array.from(html.matchAll(/class="[^"]*\bnetmap-route-popup-badge\b[^"]*"[^>]*>([^<]+)</g), m => m[1]);
   assert.deepEqual(badges, ['L1', 'R1', 'S1', 'S2', 'L3', 'L4'], 'routes must be sorted by ascending pixel distance');
 
   // Verify openable vs non-openable action buttons
@@ -1075,7 +1075,7 @@ function testPopupBuildersAndFormatAge() {
   assert.ok(liveMovHtml.includes('GPS en temps real'));
   assert.ok(liveMovHtml.includes('Últim GPS fa'));
   assert.ok(liveMovHtml.includes('menys d’1 min'));
-  assert.ok(liveMovHtml.includes('background: #1d4ed8;'));
+  assert.ok(liveMovHtml.includes('--line-color:#1d4ed8;'));
   assert.ok(liveMovHtml.includes('Cap a Ronda Universitat'));
   assert.ok(liveMovHtml.includes('Sagalés live'));
   assert.ok(liveMovHtml.includes('data-open-rail-line="sagales:e11.1"'));
@@ -1097,7 +1097,7 @@ function testPopupBuildersAndFormatAge() {
   assert.ok(extrapMovHtml.includes('Posició estimada'));
   assert.ok(extrapMovHtml.includes('Últim GPS fa'));
   assert.ok(extrapMovHtml.includes('últim GPS real rebut'));
-  assert.ok(extrapMovHtml.includes('background: #007a5a;'), 'invalid color falls back to #007a5a');
+  assert.ok(extrapMovHtml.includes('--line-color:#007a5a;'), 'invalid color falls back to #007a5a');
   assert.ok(extrapMovHtml.includes('3 min'));
   assert.ok(extrapMovHtml.includes('2 min'));
   assert.ok(extrapMovHtml.includes('Feed attribution'));

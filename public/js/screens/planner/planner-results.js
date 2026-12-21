@@ -396,9 +396,7 @@
                     <div>
                       <div class="planner-leg-header">
                         <div class="planner-leg-title-group">
-                          <span class="planner-leg-badge" style="background:${window.TransitUtils.safeCssColor(leg.lineColor)};">
-                            ${this.esc(leg.lineCode)}
-                          </span>
+                          ${window.TransitUtils.lineBadge({ code: leg.lineCode, color: leg.lineColor, fallbackColor: '#009485', variant: 'compact', className: 'planner-leg-badge' })}
                           <span class="planner-leg-dest">
                             ${destText ? this.esc(this.t('plan.towards', { dest: destText })) : ''}
                           </span>

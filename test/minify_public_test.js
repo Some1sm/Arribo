@@ -196,7 +196,8 @@ async function run() {
     const featureMapScripts = pageSourceLocal.index.filter(
       (u) => !commonScripts.includes(u) && pageSourceLocal.plan.includes(u)
     );
-    assert.equal(commonScripts.length, 11, 'all 5 pages must share 11 common scripts');
+    assert.equal(commonScripts.length, 12, 'all 5 pages must share 12 common scripts');
+    assert.ok(commonScripts.includes('/js/shared/ui.js'), 'common bundle must include /js/shared/ui.js');
     assert.equal(featureMapScripts.length, 8, 'index and plan must share 8 feature-map scripts');
 
     // 1. Verify emitted shared chunks exist, shrink, parse cleanly, and total bundle size < 900 KB

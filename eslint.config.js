@@ -71,13 +71,11 @@ module.exports = [
         // order is preserved (public/js/features/map/map-core.js defines
         // TransitMap and exposes it on window).
         TransitMap: 'readonly',
-        // public/js/features/map/map-helpers.js defines these;
+        // public/js/features/map/map-helpers.js defines this;
         // public/js/features/map/network-core.js subclasses TransitMap and
-        // reuses its snapping helper and bus/train icon markup rather than forking
-        // them, so it reads them from the same shared lexical scope.
-        snapStopToPolyline: 'readonly',
-        CANONICAL_BUS_ICON_INNER_SVG: 'readonly',
-        TRAIN_ICON_INNER_SVG: 'readonly'
+        // reuses its snapping helper rather than forking it, so it reads it
+        // from the same shared lexical scope.
+        snapStopToPolyline: 'readonly'
       }
     },
     rules: correctness

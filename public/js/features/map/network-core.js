@@ -493,10 +493,9 @@ class NetworkMap extends TransitMap {
       const actionHtml = attr
         ? `<button type="button" class="netmap-route-popup-open" ${attr}>${window.TransitUtils.esc(window.TransitUtils.t('netMap.routePopupOpen'))}</button>`
         : '';
-      const ink = window.TransitUtils?.contrastInk ? window.TransitUtils.contrastInk(h.color) : '#ffffff';
       return `
         <div class="netmap-route-popup-row">
-          <span class="netmap-route-popup-badge" style="background:${window.TransitUtils.esc(h.color)};color:${window.TransitUtils.esc(ink)};">${window.TransitUtils.esc(h.code)}</span>
+          ${window.TransitUtils.lineBadge({ code: h.code, color: h.color, variant: 'compact', className: 'netmap-route-popup-badge' })}
           <div class="netmap-route-popup-info">
             <div class="netmap-route-popup-name">${window.TransitUtils.esc(h.name)}</div>
             <div class="netmap-route-popup-agency">${window.TransitUtils.esc(h.agency)}</div>

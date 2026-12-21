@@ -273,6 +273,11 @@
   color: var(--on-action);
 }
 
+.line-badge.line-badge-sm {
+  background: var(--line-color, var(--action));
+  color: var(--line-ink, var(--on-action));
+}
+
 .dep-dest .line-badge-sm {
   margin-right: 4px;
 }

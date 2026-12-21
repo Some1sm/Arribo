@@ -557,7 +557,7 @@
             </span>
             ${hasActiveBus ? `
               <span class="dep-map-cta">
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><polygon points="12 8 8 12 12 16 12 8"/></svg>
+                ${window.TransitUtils.icon('circle-arrow-left', { size: 10, strokeWidth: 2.5 })}
                 ${this.esc(window.TransitUtils.t('dep.viewMap'))}
               </span>
             ` : ''}

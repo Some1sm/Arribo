@@ -21,6 +21,7 @@ const SHARED_UTILS_FILES = [
   'public/js/shared/clipboard.js',
   'public/js/shared/a11y.js',
   'public/js/shared/combobox.js',
+  'public/js/shared/ui.js',
   'public/js/shared/utils.js'
 ];
 
@@ -228,10 +229,31 @@ function ensureTransitRequest(target) {
   }
 }
 
+function ensureSharedUi(target) {
+  if (!target) return;
+  const host = target.window || target;
+  const tu = host.TransitUtils || target.TransitUtils;
+  if (tu && typeof tu.icon === 'function' && typeof tu.lineBadge === 'function') return;
+  if (!target.__ArriboShared || typeof target.__ArriboShared.contrastInk !== 'function') {
+    vm.runInContext(read('public/js/shared/formatters.js'), target, { filename: 'public/js/shared/formatters.js' });
+  }
+  if (!target.__ArriboShared || typeof target.__ArriboShared.icon !== 'function') {
+    vm.runInContext(read('public/js/shared/ui.js'), target, { filename: 'public/js/shared/ui.js' });
+  }
+  const shared = target.__ArriboShared || host.__ArriboShared;
+  if (tu && shared && !Object.isFrozen(tu)) {
+    if (typeof tu.icon !== 'function') tu.icon = shared.icon;
+    if (typeof tu.lineBadge !== 'function') tu.lineBadge = shared.lineBadge;
+    if (typeof tu.contrastInk !== 'function') tu.contrastInk = shared.contrastInk;
+    if (typeof tu.safeCssColor !== 'function') tu.safeCssColor = shared.safeCssColor;
+  }
+}
+
 function runFilesInContext(files, ctx) {
   const target = ctx && vm.isContext(ctx) ? ctx : vm.createContext(ctx || {});
   if (files.some(f => f.startsWith('public/js/screens/') || f.startsWith('public/js/features/'))) {
     ensureTransitRequest(target);
+    ensureSharedUi(target);
   }
   for (const rel of files) {
     vm.runInContext(read(rel), target, { filename: rel });

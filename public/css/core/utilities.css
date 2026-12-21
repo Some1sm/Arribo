@@ -270,7 +270,7 @@ body .u-hidden {
 }
 
 .stop-tooltip-badge {
-  color: white;
+  color: var(--line-ink, white);
   font-size: 10px;
   font-weight: 800;
   padding: 1px 5px;

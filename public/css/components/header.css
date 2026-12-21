@@ -263,7 +263,7 @@
 }
 
 .search-result-badge {
-  color: #fff;
+  color: var(--line-ink, var(--on-action));
   font-size: 0.75rem;
   font-weight: 800;
   padding: 2px 7px;

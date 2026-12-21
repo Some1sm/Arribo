@@ -497,7 +497,7 @@
       ? window.TransitUtils.t('filter.lessOperators', null, 'Mostra menys operadors')
       : window.TransitUtils.t('filter.moreOperators', null, 'Mostra tots els operadors');
     const rowToggleHtml = hasRowToggle
-      ? `<button type="button" class="pill landing-op-row-toggle" data-op-row-toggle="1" aria-expanded="${opRowExpanded}" aria-label="${this.esc(expandLabel)}" title="${this.esc(expandLabel)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>`
+      ? `<button type="button" class="pill landing-op-row-toggle" data-op-row-toggle="1" aria-expanded="${opRowExpanded}" aria-label="${this.esc(expandLabel)}" title="${this.esc(expandLabel)}">${window.TransitUtils.icon('chevron-down', { size: 14, strokeWidth: 2.4 })}</button>`
       : '';
     dock.innerHTML = `<div class="landing-op-row-wrap${opRowExpanded ? ' is-expanded' : ''}${hasRowToggle ? ' has-toggle' : ''}"><div class="landing-op-row">${items.map(pill).join('')}</div>${rowToggleHtml}</div>${subDock}`;
     const overlayOpen = Boolean(hasRowToggle && opRowExpanded);
@@ -577,7 +577,7 @@
     const hasToggle = items.length > 6;
     const pill = i => { const on = i.value === current; return `<button type="button" class="pill${on ? ' is-active' : ''}" aria-pressed="${on}" data-city="${this.esc(i.value)}">${this.esc(i.label)}</button>`; };
     const lbl = window.TransitUtils.t(expanded ? 'filter.lessOperators' : 'filter.moreOperators', null, expanded ? 'Mostra menys operadors' : 'Mostra tots els operadors');
-    const toggle = hasToggle ? `<button type="button" class="pill landing-op-row-toggle" data-picker-op-toggle="1" aria-expanded="${expanded}" aria-label="${this.esc(lbl)}" title="${this.esc(lbl)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>` : '';
+    const toggle = hasToggle ? `<button type="button" class="pill landing-op-row-toggle" data-picker-op-toggle="1" aria-expanded="${expanded}" aria-label="${this.esc(lbl)}" title="${this.esc(lbl)}">${window.TransitUtils.icon('chevron-down', { size: 14, strokeWidth: 2.4 })}</button>` : '';
     dock.innerHTML = `<div class="landing-op-row-wrap${expanded ? ' is-expanded' : ''}${hasToggle ? ' has-toggle' : ''}"><div class="landing-op-row">${items.map(pill).join('')}</div>${toggle}</div>`;
     dock.classList?.toggle?.('is-op-expanded', Boolean(hasToggle && expanded));
     this.syncLandingOpRowOverflow?.(dock);
@@ -660,7 +660,7 @@
                   </button>
                   <button type="button" class="btn-line-card-fav${isFav ? ' is-favorite' : ''}" data-fav-line-id="${this.esc(openId)}" aria-pressed="${isFav}" title="${this.esc(favTitle)}" aria-label="${this.esc(favTitle)}">${isFav ? '★' : '☆'}</button>
                   <span class="landing-line-arrow" aria-hidden="true">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+                    ${window.TransitUtils.icon('chevron-right', { size: 18, strokeWidth: 2.5 })}
                   </span>
                 </div>
               `;
@@ -691,7 +691,7 @@
                     </span>
                   </span>
                   <span class="landing-line-arrow" aria-hidden="true">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+                    ${window.TransitUtils.icon('chevron-right', { size: 18, strokeWidth: 2.5 })}
                   </span>
                 </button>
               `;

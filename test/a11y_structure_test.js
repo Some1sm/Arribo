@@ -2125,6 +2125,8 @@ for (const lang of ['ca', 'es', 'en']) {
   sandbox.globalThis = win;
 
   vm.runInNewContext(read('public/js/shared/a11y.js'), sandbox, { filename: 'public/js/shared/a11y.js' });
+  vm.runInNewContext(read('public/js/shared/ui.js'), sandbox, { filename: 'public/js/shared/ui.js' });
+  Object.assign(win.TransitUtils, win.__ArriboShared);
   vm.runInNewContext(read('public/js/screens/observatori/obs-heatmap.js'), sandbox, { filename: 'public/js/screens/observatori/obs-heatmap.js' });
   vm.runInNewContext(read('public/js/screens/observatori/obs-boot.js'), sandbox, { filename: 'public/js/screens/observatori/obs-boot.js' });
 
@@ -2305,6 +2307,8 @@ ok('.stop-heat-col-expand exposes localized expand/collapse labels and updates o
   sandbox.globalThis = win;
 
   vm.runInNewContext(read('public/js/shared/a11y.js'), sandbox, { filename: 'public/js/shared/a11y.js' });
+  vm.runInNewContext(read('public/js/shared/ui.js'), sandbox, { filename: 'public/js/shared/ui.js' });
+  Object.assign(win.TransitUtils, win.__ArriboShared);
   vm.runInNewContext(read('public/js/features/map/map-helpers.js'), sandbox, { filename: 'public/js/features/map/map-helpers.js' });
   vm.runInNewContext(read('public/js/features/map/map-core.js'), sandbox, { filename: 'public/js/features/map/map-core.js' });
   vm.runInNewContext(read('public/js/features/map/map-vehicles.js'), sandbox, { filename: 'public/js/features/map/map-vehicles.js' });

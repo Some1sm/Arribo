@@ -367,7 +367,7 @@
         countSpan.textContent = `+${extraCount}`;
         toggleBtn.appendChild(countSpan);
         if (typeof toggleBtn.insertAdjacentHTML === 'function') {
-          toggleBtn.insertAdjacentHTML('beforeend', '<svg class="modal-hub-toggle-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>');
+          toggleBtn.insertAdjacentHTML('beforeend', window.TransitUtils.icon('chevron-down', { size: 12, strokeWidth: 2.5, className: 'modal-hub-toggle-chevron' }));
         }
         toggleBtn.addEventListener('click', () => {
           const expanded = box.classList.toggle('is-expanded');

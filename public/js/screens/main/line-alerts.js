@@ -1,4 +1,4 @@
-/* global TransitApp, CANONICAL_BUS_ICON_SVG */
+/* global TransitApp */
 (() => {
   'use strict';
   const PREPARED_DISRUPTION = Symbol('preparedDisruption'), PREPARED_DISRUPTION_LIST = Symbol('preparedDisruptionList');
@@ -196,7 +196,7 @@
     if (btn) {
       btn.hidden = false;
       const btnLabel = alerts.length > 1 ? t('railAlert.showAll', { n: alerts.length }) : t('banner.details');
-      btn.innerHTML = `<span>${this.esc(btnLabel)}</span><svg class="disruption-banner-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`;
+      btn.innerHTML = `<span>${this.esc(btnLabel)}</span>${window.TransitUtils.icon('chevron-down', { size: 14, strokeWidth: 2.4, className: 'disruption-banner-chevron' })}`;
       btn.setAttribute('aria-expanded', wasOpen ? 'true' : 'false');
       btn.setAttribute('aria-controls', 'rail-alerts-drawer');
       btn.onclick = (e) => {
@@ -486,7 +486,7 @@
       const description = this.decodeHtml(d.description);
       const searchText = [title, affectedLines, affectedCities, description].join('\0').toLowerCase();
       const isRail = d.mode === 'rail' || d.mode === 'metro' || d.mode === 'tram' || /\b(rodalies|renfe|fgc|tram|metro)\b/i.test(`${affectedCities} ${title}`);
-      const iconSvg = isRail ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="16" rx="2"/><path d="M4 11h16M12 3v8m-4 8-2 3m10 0-2-3"/></svg>' : CANONICAL_BUS_ICON_SVG;
+      const iconSvg = isRail ? window.TransitUtils.icon('train', { size: 13, strokeWidth: 2.2 }) : window.TransitUtils.icon('bus', { size: 13, strokeWidth: 2, className: 'canonical-bus-icon' });
       const opLabel = affectedCities || (/^L[1-8]\b/i.test(affectedLines) ? 'Mataró Bus' : '');
       const langAttr = /\b(circulaci[oó]n|ferroviaria|tramo|mediante|servicios de la l[ií]nea|hasta nuevo aviso)\b/i.test(`${title} ${description}`) ? ' lang="es"' : '';
       const cardHtml = `<div class="disruption-item-card">`

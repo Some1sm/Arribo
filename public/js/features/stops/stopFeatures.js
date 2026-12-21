@@ -19,10 +19,8 @@
   }
 
   function renderNearbyLinePill(ctx, l) {
-    const bg = l.color || 'var(--action)';
-    const fg = l.color && window.TransitUtils?.contrastInk ? window.TransitUtils.contrastInk(l.color, l.textColor) : 'var(--on-action)';
     const lid = l.id || l.code || String(l);
-    return `<button type="button" class="line-badge-sm nearby-line-jump" data-nearby-line-id="${ctx.esc(lid)}" style="background:${ctx.esc(bg)}; color:${ctx.esc(fg)};">${ctx.esc(l.code || l.id || l)}</button>`;
+    return window.TransitUtils.lineBadge({ tag: 'button', code: l.code || l.id || l, color: l.color, textColor: l.textColor, variant: 'compact', className: 'line-badge-sm nearby-line-jump', attrs: { type: 'button', 'data-nearby-line-id': lid } });
   }
 
   global.TransitStopFeatures = {

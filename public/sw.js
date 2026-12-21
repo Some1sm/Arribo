@@ -20,6 +20,7 @@ const STATIC_SHELL_ASSETS = [
     'shared/clipboard',
     'shared/a11y',
     'shared/combobox',
+    'shared/ui',
     'shared/utils',
     'i18n/common/ca',
     'i18n/main/ca',

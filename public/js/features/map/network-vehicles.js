@@ -68,7 +68,7 @@ function netPopupTile(esc, icon, label, value, cls = '', titleAttr = '') {
 
 function netPopupOpenLineBtn(esc, lineRef, lineCode) {
   if (!lineRef) return '';
-  return `<button type="button" class="map-popup-btn-share map-popup-btn-primary" data-open-rail-line="${esc(lineRef)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"></polygon></svg><span>${esc(netT('trainPopup.openLine', { code: lineCode }, `Obre la línia ${lineCode}`))}</span></button>`;
+  return `<button type="button" class="map-popup-btn-share map-popup-btn-primary" data-open-rail-line="${esc(lineRef)}">${window.TransitUtils.icon('navigation-pointer', { size: 14, strokeWidth: 2 })}<span>${esc(netT('trainPopup.openLine', { code: lineCode }, `Obre la línia ${lineCode}`))}</span></button>`;
 }
 
 /** Popup for one train. Every statement is about what the operator's feed reported. */
@@ -98,13 +98,13 @@ function buildTrainPopupHtml(t, op, lineRef) {
   const source = t.delaySource === 'timetable' ? netT('trainPopup.srcTimetable', null, "Amb l'horari oficial")
     : (Number.isFinite(t.delayMins) ? netT('trainPopup.srcFeed', null, "Publicat per l'operador") : '');
   const name = op?.name || t.agencyId;
-  const icClock = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>';
-  const icPin = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>';
+  const icClock = window.TransitUtils.icon('clock', { size: 12, strokeWidth: 2 });
+  const icPin = window.TransitUtils.icon('map-pin', { size: 12, strokeWidth: 2 });
   const tMode = t.mode || (t.agencyId === 'tmb' ? 'metro' : 'rail');
   const modeLabel = tMode === 'metro'
     ? netT('trainPopup.metro', null, 'Metro')
     : (tMode === 'tram' ? netT('trainPopup.tram', null, 'Tramvia') : netT('trainPopup.train', null, 'Tren'));
-  const headerIcon = window.vehicleIconForMode ? window.vehicleIconForMode(tMode) : TRAIN_ICON_INNER_SVG;
+  const headerIcon = window.vehicleIconForMode ? window.vehicleIconForMode(tMode) : window.TransitUtils.icon('train', { size: 14, strokeWidth: 2.2, className: 'train-icon-svg' });
 
   const metaChips = [];
   if (t.unit && (t.unit.series || Number.isFinite(t.unit.occupancyPercent))) {
@@ -151,11 +151,12 @@ function buildMoventisPopupHtml(b, feed) {
     : (isGpsExtrap
       ? netT('movPopup.noteGpsExtrap', null, "Posició estimada al llarg del recorregut a partir de l'últim GPS real rebut.")
       : netT('movPopup.note', null, "Posició estimada a partir de les previsions d'arribada que Moventis publica per a cada parada: no és una posició GPS."));
-  const pillBg = (typeof b.color === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(b.color)) ? b.color : '#007a5a';
-  const pillInk = window.TransitUtils?.contrastInk ? window.TransitUtils.contrastInk(pillBg, b.textColor) : '#ffffff';
+  const pillBg = window.TransitUtils.safeCssColor(b.color, '#007a5a');
+  const linePill = window.TransitUtils.lineBadge({ code: b.lineCode, color: pillBg, textColor: b.textColor, variant: 'pill', className: 'map-popup-line-pill' });
+  const busIcon = window.vehicleIconForMode ? window.vehicleIconForMode('bus') : window.TransitUtils.icon('bus', { size: 14, strokeWidth: 2.2, className: 'canonical-bus-icon--mid' });
   const lineRef = b.lineRef || (b.agencyId && b.lineCode ? `${b.agencyId}:${b.lineCode}` : '');
   const attribution = localizeAttribution(b.attribution || feed?.attribution || '');
-  return `<div class="map-popup-card moventis-popup-card"><div class="map-popup-header"><div class="map-popup-title-group"><div class="map-popup-bus-icon">${CANONICAL_BUS_ICON_INNER_SVG}</div><div class="map-popup-title-text"><div class="map-popup-title"><span class="map-popup-line-pill" style="background: ${window.TransitUtils.esc(pillBg)}; color: ${window.TransitUtils.esc(pillInk)};">${window.TransitUtils.esc(b.lineCode)}</span><span class="map-popup-bus-id">${window.TransitUtils.esc(netT('movPopup.bus', null, 'Bus'))}</span></div><div class="map-popup-subtitle">${window.TransitUtils.esc(b.lineName || b.agency || 'Moventis')}</div></div></div><div class="map-popup-header-status"><span class="map-popup-status-badge ${badgeCls}"><span class="status-pulse-dot"></span><span>${window.TransitUtils.esc(badgeLabel)}</span></span></div></div>${b.stopName ? `<div class="map-popup-route-ribbon single"><div class="map-popup-route-stop from"><span class="map-popup-stop-dot dest"></span><span class="map-popup-stop-name">${window.TransitUtils.esc(netT('trainPopup.towards', null, 'Cap a'))} ${window.TransitUtils.esc(b.stopName)}</span></div></div>` : ''}<div class="map-popup-metrics-grid">${netPopupTile(window.TransitUtils.esc, '', netT('movPopup.tileNext', null, 'Propera parada'), Number.isFinite(eta) ? mins(eta) : '--')}${netPopupTile(window.TransitUtils.esc, '', netT('movPopup.tileDest', null, 'Destinació'), b.destination || '--')}${netPopupTile(window.TransitUtils.esc, '', netT('trainPopup.tileOperator', null, 'Operador'), b.agency || 'Moventis')}${netPopupTile(window.TransitUtils.esc, '', ageLabel, Number.isFinite(age) ? mins(age) : '--')}</div><div class="train-popup-note">${window.TransitUtils.esc(noteText)}</div>${attribution ? `<div class="map-popup-coords-footer nerd-only"><span class="source-tag">${window.TransitUtils.esc(attribution)}</span></div>` : ''}${netPopupOpenLineBtn(window.TransitUtils.esc, lineRef, b.lineCode)}</div>`;
+  return `<div class="map-popup-card moventis-popup-card"><div class="map-popup-header"><div class="map-popup-title-group"><div class="map-popup-bus-icon">${busIcon}</div><div class="map-popup-title-text"><div class="map-popup-title">${linePill}<span class="map-popup-bus-id">${window.TransitUtils.esc(netT('movPopup.bus', null, 'Bus'))}</span></div><div class="map-popup-subtitle">${window.TransitUtils.esc(b.lineName || b.agency || 'Moventis')}</div></div></div><div class="map-popup-header-status"><span class="map-popup-status-badge ${badgeCls}"><span class="status-pulse-dot"></span><span>${window.TransitUtils.esc(badgeLabel)}</span></span></div></div>${b.stopName ? `<div class="map-popup-route-ribbon single"><div class="map-popup-route-stop from"><span class="map-popup-stop-dot dest"></span><span class="map-popup-stop-name">${window.TransitUtils.esc(netT('trainPopup.towards', null, 'Cap a'))} ${window.TransitUtils.esc(b.stopName)}</span></div></div>` : ''}<div class="map-popup-metrics-grid">${netPopupTile(window.TransitUtils.esc, '', netT('movPopup.tileNext', null, 'Propera parada'), Number.isFinite(eta) ? mins(eta) : '--')}${netPopupTile(window.TransitUtils.esc, '', netT('movPopup.tileDest', null, 'Destinació'), b.destination || '--')}${netPopupTile(window.TransitUtils.esc, '', netT('trainPopup.tileOperator', null, 'Operador'), b.agency || 'Moventis')}${netPopupTile(window.TransitUtils.esc, '', ageLabel, Number.isFinite(age) ? mins(age) : '--')}</div><div class="train-popup-note">${window.TransitUtils.esc(noteText)}</div>${attribution ? `<div class="map-popup-coords-footer nerd-only"><span class="source-tag">${window.TransitUtils.esc(attribution)}</span></div>` : ''}${netPopupOpenLineBtn(window.TransitUtils.esc, lineRef, b.lineCode)}</div>`;
 }
 
 (function () {
