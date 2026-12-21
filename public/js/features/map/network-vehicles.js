@@ -19,8 +19,7 @@ const CARRIED_ENTRY_TTL_MS = 150000;
 const SPECIAL_SERVICE_COLOR = '#64748b';
 
 function isGhostBus(bus) {
-  return Boolean(bus && (bus.isGhostVehicle || bus.isTheoretical ||
-    (bus.vehicleId && String(bus.vehicleId).startsWith('EST_'))));
+  return Boolean((window.TransitUtils?.isTimetableGhostVehicle || window.TransitMapHelpers?.isTimetableGhostVehicle)?.(bus));
 }
 
 function isStreamBlindBus(bus) {

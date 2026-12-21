@@ -331,6 +331,162 @@ const { __STRINGS: STRINGS, ArriboI18n, TransitMap } = sandbox;
   ok('live, estimated, scheduled, and layover vehicle markers expose localized names, hide emojis, and update on reuse');
 }
 
+// 3b. Regional EST_ prediction operators, TMB/TRAM predictions, Sagalés unofficial GPS, and true ghosts
+{
+  const sourceKeys = [
+    'map.popup.sourceUnofficialGps',
+    'map.popup.sourceDetailUnofficialGps',
+    'map.popup.sourceGtfsRt',
+    'map.popup.sourceDetailGtfsRt',
+    'map.popup.sourceOperatorGps',
+    'map.popup.sourceDetailOperatorGps'
+  ];
+  for (const key of sourceKeys) {
+    for (const lang of ['ca', 'es', 'en']) {
+      assert.ok(STRINGS[lang][key] && STRINGS[lang][key].length > 0, `Missing ${lang}.${key}`);
+    }
+  }
+
+  const regionalPredSources = [
+    'girona_stop_predictions',
+    'reus_stop_predictions',
+    'moventis_lleida_predictions',
+    'moventis_sarfa_predictions',
+    'moventis_costa_predictions',
+    'moventis_tcc_predictions',
+    'moventis_sarbus_predictions',
+    'moventis_valles_predictions'
+  ];
+
+  const payloadFixtures = [
+    ...regionalPredSources.map((src, idx) => ({
+      vehicleId: `EST_0_${idx + 1}`,
+      tripId: `TRIP_${src}`,
+      lineCode: `R${idx + 1}`,
+      direction: '0',
+      lat: 41.54 + idx * 0.01,
+      lon: 2.44 + idx * 0.01,
+      isEstimated: true,
+      isRealTime: false,
+      isTheoretical: false,
+      isGhostVehicle: false,
+      unofficial: src === 'girona_stop_predictions' || src === 'reus_stop_predictions',
+      positionSource: src,
+      _expectedGhost: false,
+      _expectedStatusKey: 'map.vehicle.statusEstimated'
+    })),
+    {
+      vehicleId: '1825',
+      lineCode: 'H10',
+      direction: '0',
+      lat: 41.39,
+      lon: 2.17,
+      isEstimated: true,
+      isRealTime: false,
+      positionSource: 'tmb_stop_predictions',
+      _expectedGhost: false,
+      _expectedStatusKey: 'map.vehicle.statusEstimated'
+    },
+    {
+      vehicleId: 'M_L1_1',
+      lineCode: 'L1',
+      direction: '0',
+      lat: 41.38,
+      lon: 2.16,
+      isEstimated: true,
+      isRealTime: false,
+      positionSource: 'metro_predictions',
+      _expectedGhost: false,
+      _expectedStatusKey: 'map.vehicle.statusEstimated'
+    },
+    {
+      vehicleId: 'TRAM_T1_1',
+      lineCode: 'T1',
+      direction: '0',
+      lat: 41.37,
+      lon: 2.13,
+      isEstimated: true,
+      isRealTime: false,
+      positionSource: 'tram_predictions',
+      _expectedGhost: false,
+      _expectedStatusKey: 'map.vehicle.statusEstimated'
+    },
+    {
+      vehicleId: 'SAG_42',
+      lineCode: 'e12',
+      direction: '0',
+      lat: 41.61,
+      lon: 2.29,
+      isEstimated: false,
+      isRealTime: true,
+      isTheoretical: false,
+      isGhostVehicle: false,
+      unofficial: true,
+      positionSource: 'sagales_gps_unofficial',
+      _expectedGhost: false,
+      _expectedStatusKey: 'map.vehicle.statusLive'
+    },
+    {
+      vehicleId: 'AMB_10',
+      lineCode: 'C-10',
+      direction: '0',
+      lat: 41.52,
+      lon: 2.41,
+      isEstimated: false,
+      isRealTime: true,
+      positionSource: 'operator_gps',
+      _expectedGhost: false,
+      _expectedStatusKey: 'map.vehicle.statusLive'
+    },
+    {
+      vehicleId: 'AMB_EXT_1',
+      lineCode: 'C-10',
+      direction: '0',
+      lat: 41.51,
+      lon: 2.40,
+      isEstimated: true,
+      isRealTime: false,
+      positionSource: 'gps_extrapolated',
+      _expectedGhost: false,
+      _expectedStatusKey: 'map.vehicle.statusEstimated'
+    },
+    {
+      vehicleId: 'EST_L1_1400',
+      tripId: 'TRIP_GHOST_1',
+      lineCode: 'L1',
+      direction: '1',
+      lat: 41.56,
+      lon: 2.46,
+      isEstimated: true,
+      isGhostVehicle: true,
+      _expectedGhost: true,
+      _expectedStatusKey: 'map.vehicle.statusTimetable'
+    }
+  ];
+
+  const map = new TransitMap('map');
+  map.currentLineId = 'MULTI';
+  ArriboI18n.setLang('ca');
+  map.updateBusMarkers(payloadFixtures, '#009485', '#3b82f6', null, null, 'MULTI');
+
+  for (const lang of ['ca', 'es', 'en']) {
+    ArriboI18n.setLang(lang);
+    for (const bus of payloadFixtures) {
+      const entry = map.busMarkersMap.get(map.busMarkerKey(bus));
+      assert.ok(entry, `missing marker for ${bus.vehicleId} (${bus.positionSource || 'siri'})`);
+      assert.equal(entry.popupCtx.isGhost, bus._expectedGhost, `[${lang}] ${bus.vehicleId} (${bus.positionSource}) isGhost mismatch`);
+      const ariaLabel = entry.marker.getElement().getAttribute('aria-label');
+      const expectedStatus = STRINGS[lang][bus._expectedStatusKey];
+      assert.ok(ariaLabel.includes(expectedStatus), `[${lang}] ${bus.vehicleId} aria-label "${ariaLabel}" must include "${expectedStatus}"`);
+      if (!bus._expectedGhost) {
+        assert.ok(!entry.marker.options.icon.html.includes('ghost-bus'), `${bus.vehicleId} (${bus.positionSource}) must not have ghost-bus class`);
+        assert.ok(!entry.marker.options.icon.html.includes('⚡'), `${bus.vehicleId} (${bus.positionSource}) must not render ghost glyph`);
+      }
+    }
+  }
+  ok('regional EST_ prediction operators, TMB/TRAM, Sagalés unofficial GPS, AMB, and ghosts classify markers and ARIA labels across ca, es, and en');
+}
+
 // 4. CSS rules center stop dots inside 24px targets and provide focus-visible rings with --focus-ring
 {
   const css = fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/index.css');

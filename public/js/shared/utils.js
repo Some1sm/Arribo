@@ -166,6 +166,8 @@
     formatSignedDelay: s.formatSignedDelay,
     formatPct: s.formatPct,
     resolveDirection: s.resolveDirection,
+    classifyPositionSource: s.classifyPositionSource,
+    isTimetableGhostVehicle: s.isTimetableGhostVehicle,
     isEstimatedVehicle: s.isEstimatedVehicle,
     formatFriendlyBusLabel: s.formatFriendlyBusLabel,
     allEstimatedVehicles: s.allEstimatedVehicles,

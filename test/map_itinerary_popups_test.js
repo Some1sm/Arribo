@@ -1034,6 +1034,212 @@ async function testBuildBusPopupHtml() {
   ok('buildBusPopupHtml covers live GPS, estimated, ghost, terminal layover, special service, GTFS-RT train delegation, and contrastInk pills');
 }
 
+async function testPositionSourceClassifierAndLocalizedPopups() {
+  const env = loadMapEnvironment();
+  const { mapInst, sandbox } = env;
+  const { TransitUtils, TransitMapHelpers, ArriboI18n } = sandbox;
+
+  // 1. Unit assertions for TransitUtils.classifyPositionSource & isTimetableGhostVehicle
+  const regionalPredSources = [
+    'girona_stop_predictions',
+    'reus_stop_predictions',
+    'moventis_lleida_predictions',
+    'moventis_sarfa_predictions',
+    'moventis_costa_predictions',
+    'moventis_tcc_predictions',
+    'moventis_sarbus_predictions',
+    'moventis_valles_predictions'
+  ];
+
+  for (const src of regionalPredSources) {
+    const bus = {
+      vehicleId: 'EST_0_1',
+      vehicleRef: 'EST_0_1',
+      lineCode: 'L1',
+      lat: 41.98,
+      lon: 2.82,
+      isEstimated: true,
+      isRealTime: false,
+      isTheoretical: false,
+      isGhostVehicle: false,
+      unofficial: src === 'girona_stop_predictions' || src === 'reus_stop_predictions',
+      positionSource: src
+    };
+    assert.equal(TransitUtils.classifyPositionSource(bus), 'stop_predictions', `${src} with EST_ ID must classify as stop_predictions`);
+    assert.equal(TransitUtils.isTimetableGhostVehicle(bus), false, `${src} with EST_ ID must not be a timetable ghost`);
+    assert.equal(TransitUtils.isEstimatedVehicle(bus), true, `${src} remains estimated for non-live consumers`);
+  }
+
+  for (const [label, src] of [
+    ['Moventis Maresme', 'stop_predictions'],
+    ['TMB Bus', 'tmb_stop_predictions'],
+    ['TMB Metro', 'metro_predictions'],
+    ['TRAM', 'tram_predictions']
+  ]) {
+    const bus = {
+      vehicleId: '1825',
+      lineCode: 'H10',
+      lat: 41.39,
+      lon: 2.17,
+      isEstimated: true,
+      isRealTime: false,
+      positionSource: src
+    };
+    assert.equal(TransitUtils.classifyPositionSource(bus), 'stop_predictions', `${label} (${src}) must classify as stop_predictions`);
+    assert.equal(TransitUtils.isTimetableGhostVehicle(bus), false, `${label} (${src}) must not be a timetable ghost`);
+  }
+
+  // Extrapolated GPS & Mataró dead-reckoning
+  assert.equal(
+    TransitUtils.classifyPositionSource({ vehicleId: 'MOV_EXT_1', isEstimated: true, positionSource: 'gps_extrapolated' }),
+    'gps_extrapolated'
+  );
+  assert.equal(
+    TransitUtils.classifyPositionSource({ vehicleId: '2675', isEstimated: true }),
+    'gps_extrapolated'
+  );
+  assert.equal(
+    TransitUtils.isTimetableGhostVehicle({ vehicleId: 'EST_EXT_1', isEstimated: true, positionSource: 'gps_extrapolated' }),
+    false
+  );
+
+  // Timetable ghosts
+  for (const ghostBus of [
+    { vehicleId: 'EST_L1_1400', isEstimated: true, isGhostVehicle: true },
+    { vehicleId: '2675', isTheoretical: true },
+    { vehicleId: 'SCHED_1', positionSource: 'gtfs_schedule' },
+    { vehicleId: 'EST_L2_0900', isEstimated: true }
+  ]) {
+    assert.equal(TransitUtils.classifyPositionSource(ghostBus), 'timetable_ghost');
+    assert.equal(TransitUtils.isTimetableGhostVehicle(ghostBus), true);
+  }
+
+  // Live GPS feeds
+  for (const liveBus of [
+    { vehicleId: '2675', isRealTime: true, isEstimated: false },
+    { vehicleId: 'AMB_1', isRealTime: true, isEstimated: false, positionSource: 'operator_gps' },
+    { vehicleId: 'SAG_1', isRealTime: true, isEstimated: false, unofficial: true, positionSource: 'sagales_gps_unofficial' },
+    { vehicleId: 'REN_1', isRealTime: true, isEstimated: false, unofficial: true, positionSource: 'renfe_visor_unofficial' },
+    { vehicleId: 'R1_1', isRealTime: true, isEstimated: false, positionSource: 'gtfsrt' }
+  ]) {
+    assert.equal(TransitUtils.classifyPositionSource(liveBus), 'live_gps');
+    assert.equal(TransitUtils.isTimetableGhostVehicle(liveBus), false);
+  }
+
+  // 2. Verify popup rendering & resolveSourceInfo across ca, es, en for all payload shapes
+  const expectedByLocale = {
+    ca: {
+      stopPredsShort: 'Posició estimada (previsions)',
+      stopPredsDetail: 'ETA',
+      deadReckoningShort: 'Càlcul per estima (GPS perdut)',
+      ambShort: 'GPS en directe (AMB)',
+      unofficialShort: 'GPS en directe (font no oficial)',
+      unofficialDetail: 'canal no oficial',
+      gtfsrtShort: 'Posició en directe (GTFS-RT)',
+      siriShort: 'GPS Directe (SIRI)'
+    },
+    es: {
+      stopPredsShort: 'Posición estimada (previsiones)',
+      stopPredsDetail: 'ETA',
+      deadReckoningShort: 'Cálculo por estima (GPS perdido)',
+      ambShort: 'GPS en directo (AMB)',
+      unofficialShort: 'GPS en directo (fuente no oficial)',
+      unofficialDetail: 'canal no oficial',
+      gtfsrtShort: 'Posición en directo (GTFS-RT)',
+      siriShort: 'GPS directo (SIRI)'
+    },
+    en: {
+      stopPredsShort: 'Estimated (stop predictions)',
+      stopPredsDetail: 'ETAs',
+      deadReckoningShort: 'Dead-reckoning estimate (GPS lost)',
+      ambShort: 'Live GPS (AMB)',
+      unofficialShort: 'Live GPS (unofficial feed)',
+      unofficialDetail: 'unofficial operator feed',
+      gtfsrtShort: 'Live position (GTFS-RT)',
+      siriShort: 'Direct GPS (SIRI)'
+    }
+  };
+
+  for (const lang of ['ca', 'es', 'en']) {
+    ArriboI18n.setLang(lang);
+    const exp = expectedByLocale[lang];
+
+    // Regional EST_ prediction feeds (all 8) + TMB bus + TMB Metro + TRAM
+    for (const src of [...regionalPredSources, 'tmb_stop_predictions', 'metro_predictions', 'tram_predictions']) {
+      const bus = {
+        vehicleId: src.startsWith('tmb_') || src === 'metro_predictions' || src === 'tram_predictions' ? '1825' : 'EST_0_1',
+        lineCode: 'L1',
+        lat: 41.54,
+        lon: 2.44,
+        isEstimated: true,
+        isRealTime: false,
+        isTheoretical: false,
+        isGhostVehicle: false,
+        unofficial: src === 'girona_stop_predictions' || src === 'reus_stop_predictions',
+        positionSource: src
+      };
+      const info = TransitMapHelpers.resolveSourceInfo(bus, true, false);
+      assert.equal(info.shortText, exp.stopPredsShort, `[${lang}] ${src} shortText must be stop predictions`);
+      assert.ok(info.detailText.includes(exp.stopPredsDetail), `[${lang}] ${src} detailText must explain ETA predictions`);
+      assert.notEqual(info.shortText, exp.deadReckoningShort, `[${lang}] ${src} must never show dead-reckoning`);
+      assert.ok(!info.shortText.includes('SIRI'), `[${lang}] ${src} must never show SIRI`);
+
+      const html = mapInst.buildBusPopupHtml(bus, { isGhost: false, isEst: true });
+      assert.ok(!html.includes('map-popup-ghost-notice'), `[${lang}] ${src} popup must not render ghost notice`);
+      assert.ok(html.includes('map-popup-status-badge estimated'), `[${lang}] ${src} popup must show estimated badge`);
+      assert.ok(html.includes('data-toggle-source-notice="1"'), `[${lang}] ${src} popup must expose source info toggle`);
+      assert.ok(html.includes(exp.stopPredsShort), `[${lang}] ${src} popup footer must show stop predictions tag`);
+    }
+
+    // Sagalés unofficial live GPS & Renfe visor unofficial & generic unofficial: true
+    for (const unoffBus of [
+      { vehicleId: 'SAG_42', lineCode: 'e12', lat: 41.61, lon: 2.29, isRealTime: true, isEstimated: false, unofficial: true, positionSource: 'sagales_gps_unofficial', attribution: 'Sagalés (font no oficial)' },
+      { vehicleId: 'REN_99', lineCode: 'R1', lat: 41.54, lon: 2.44, isRealTime: true, isEstimated: false, unofficial: true, positionSource: 'renfe_visor_unofficial' },
+      { vehicleId: 'UNOFF_1', lineCode: 'X1', lat: 41.54, lon: 2.44, isRealTime: true, isEstimated: false, unofficial: true }
+    ]) {
+      const info = TransitMapHelpers.resolveSourceInfo(unoffBus, false, false);
+      assert.equal(info.shortText, exp.unofficialShort, `[${lang}] ${unoffBus.vehicleId} must show unofficial live GPS`);
+      assert.ok(info.detailText.toLowerCase().includes(exp.unofficialDetail.toLowerCase()), `[${lang}] ${unoffBus.vehicleId} detail must mention unofficial feed`);
+      assert.ok(!info.shortText.includes('SIRI') && !info.detailText.includes('SIRI'), `[${lang}] ${unoffBus.vehicleId} must never fall back to SIRI`);
+
+      const html = mapInst.buildBusPopupHtml(unoffBus, { isGhost: false, isEst: false });
+      assert.ok(html.includes('map-popup-status-badge live'), `[${lang}] ${unoffBus.vehicleId} popup must show live badge`);
+      assert.ok(html.includes(exp.unofficialShort), `[${lang}] ${unoffBus.vehicleId} popup must show unofficial GPS source tag`);
+      assert.ok(!html.includes('SIRI'), `[${lang}] ${unoffBus.vehicleId} popup must not mention SIRI`);
+    }
+
+    // Non-SIRI unknown feed must never fall back to SIRI
+    const nonSiriInfo = TransitMapHelpers.resolveSourceInfo({ vehicleId: 'X_1', positionSource: 'future_operator_gps', isEstimated: false }, false, false);
+    assert.ok(!nonSiriInfo.shortText.includes('SIRI') && !nonSiriInfo.detailText.includes('SIRI'), `[${lang}] non-SIRI positionSource must never fall back to SIRI`);
+
+    // GTFS-RT
+    const gtfsrtInfo = TransitMapHelpers.resolveSourceInfo({ vehicleId: 'T_1', positionSource: 'gtfsrt', isEstimated: false }, false, false);
+    assert.equal(gtfsrtInfo.shortText, exp.gtfsrtShort, `[${lang}] gtfsrt must show GTFS-RT label`);
+
+    // AMB operator_gps
+    const ambInfo = TransitMapHelpers.resolveSourceInfo({ vehicleId: 'AMB_1', positionSource: 'operator_gps', isEstimated: false }, false, false);
+    assert.equal(ambInfo.shortText, exp.ambShort, `[${lang}] operator_gps must keep AMB label`);
+
+    // gps_extrapolated & Mataró dead-reckoning
+    const extrapInfo = TransitMapHelpers.resolveSourceInfo({ vehicleId: 'MOV_EXT_1', positionSource: 'gps_extrapolated', isEstimated: true }, true, false);
+    assert.equal(extrapInfo.shortText, exp.deadReckoningShort, `[${lang}] gps_extrapolated must keep dead-reckoning label`);
+    const drInfo = TransitMapHelpers.resolveSourceInfo({ vehicleId: '2675', isEstimated: true }, true, false);
+    assert.equal(drInfo.shortText, exp.deadReckoningShort, `[${lang}] Mataró dead-reckoned bus must keep dead-reckoning label`);
+
+    // Mataró SIRI live GPS
+    const siriInfo = TransitMapHelpers.resolveSourceInfo({ vehicleId: '2675', isEstimated: false }, false, false);
+    assert.equal(siriInfo.shortText, exp.siriShort, `[${lang}] Mataró live bus must keep SIRI label`);
+
+    // True timetable ghost
+    const ghostInfo = TransitMapHelpers.resolveSourceInfo({ vehicleId: 'EST_L1_1400', isGhostVehicle: true, isEstimated: true }, true, true);
+    assert.equal(ghostInfo.shortText, '');
+    assert.equal(ghostInfo.detailText, '');
+  }
+
+  ArriboI18n.setLang('ca');
+  ok('classifyPositionSource, resolveSourceInfo, and buildBusPopupHtml accurately classify all 11+ operators across ca, es, and en');
+}
+
 async function testRenderVehicleTrail() {
   const env = loadMapEnvironment();
   const { mapInst, leaflet } = env;
@@ -1105,6 +1311,7 @@ async function testRenderVehicleTrail() {
   await testOpenItineraryStopPopup();
   await testLayoutItineraryBadges();
   await testBuildBusPopupHtml();
+  await testPositionSourceClassifierAndLocalizedPopups();
   await testRenderVehicleTrail();
   console.log('✅ All map itinerary overlay, popup, and vehicle trail tests passed!');
 })().catch((err) => {

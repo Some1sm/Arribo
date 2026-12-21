@@ -239,40 +239,48 @@ function layoutItineraryBadgeList(map, badgeMarkers) {
 
 function sourceToggleLabels() {
   return {
-    expandLabel: mapT('map.popup.sourceInfoExpand', null, "Veure d'on prové aquesta posició"),
-    collapseLabel: mapT('map.popup.sourceInfoCollapse', null, "Amagar origen d'aquesta posició")
+    expandLabel: mapT('map.popup.sourceInfoExpand'),
+    collapseLabel: mapT('map.popup.sourceInfoCollapse')
   };
 }
 
+function classifyPositionSource(bus) {
+  if (window.TransitUtils?.classifyPositionSource) return window.TransitUtils.classifyPositionSource(bus);
+  if (!bus || typeof bus !== 'object') return 'live_gps';
+  const s = typeof bus.positionSource === 'string' ? bus.positionSource.trim() : '';
+  if (s === 'stop_predictions' || s.endsWith('_predictions')) return 'stop_predictions';
+  if (s === 'gps_extrapolated') return 'gps_extrapolated';
+  if (bus.isGhostVehicle || bus.isTheoretical || s === 'gtfs_schedule' || String(bus.vehicleId || bus.vehicleRef || '').trim().startsWith('EST_')) return 'timetable_ghost';
+  return bus.isEstimated ? 'gps_extrapolated' : 'live_gps';
+}
+
+function isTimetableGhostVehicle(bus) {
+  return window.TransitUtils?.isTimetableGhostVehicle
+    ? window.TransitUtils.isTimetableGhostVehicle(bus)
+    : Boolean(bus) && classifyPositionSource(bus) === 'timetable_ghost';
+}
+
 function resolveSourceInfo(bus, isEst, isGhost) {
-  if (isGhost) return { shortText: '', detailText: '' };
-  if (bus.positionSource === 'stop_predictions') {
-    return {
-      shortText: mapT('map.popup.sourceStopPreds', null, 'Posició estimada (previsions)'),
-      detailText: mapT('map.popup.sourceDetailStopPreds', null, "Posició estimada a partir de les previsions d'arribada (ETA) a les parades properes — no és GPS directe.")
-    };
+  const cls = classifyPositionSource(bus);
+  const src = typeof bus?.positionSource === 'string' ? bus.positionSource.trim() : '';
+  if (cls === 'timetable_ghost' || (isGhost && cls !== 'stop_predictions' && cls !== 'gps_extrapolated')) {
+    return { shortText: '', detailText: '' };
   }
-  if (isEst || bus.positionSource === 'gps_extrapolated') {
-    return {
-      shortText: mapT('map.popup.sourceDeadReckoning', null, 'Càlcul per estima (GPS perdut)'),
-      detailText: mapT('map.popup.sourceDetailDeadReckoning', null, "Posició estimada al llarg de la ruta a partir de l'últim GPS real rebut (senyal temporalment perdut).")
-    };
+  const info = (s, d) => ({ shortText: mapT(s), detailText: mapT(d) });
+  if (cls === 'stop_predictions') return info('map.popup.sourceStopPreds', 'map.popup.sourceDetailStopPreds');
+  if (cls === 'gps_extrapolated' || Boolean(isEst)) return info('map.popup.sourceDeadReckoning', 'map.popup.sourceDetailDeadReckoning');
+  if (src === 'operator_gps') return info('map.popup.sourceAmbGps', 'map.popup.sourceDetailAmbGps');
+  if (src === 'sagales_gps_unofficial' || src === 'renfe_visor_unofficial' || src.endsWith('_unofficial') || Boolean(bus?.unofficial)) {
+    return info('map.popup.sourceUnofficialGps', 'map.popup.sourceDetailUnofficialGps');
   }
-  if (bus.positionSource === 'operator_gps') {
-    return {
-      shortText: mapT('map.popup.sourceAmbGps', null, 'GPS en directe (AMB)'),
-      detailText: mapT('map.popup.sourceDetailAmbGps', null, "GPS en temps real rebut del canal de vehicles d'AMB.")
-    };
-  }
-  return {
-    shortText: mapT('map.popup.sourceLiveGps', null, 'GPS Directe (SIRI)'),
-    detailText: mapT('map.popup.sourceDetailLiveGps', null, "GPS en temps real rebut directament del canal SIRI de l'operador.")
-  };
+  if (src === 'gtfsrt') return info('map.popup.sourceGtfsRt', 'map.popup.sourceDetailGtfsRt');
+  if (src && src !== 'siri') return info('map.popup.sourceOperatorGps', 'map.popup.sourceDetailOperatorGps');
+  return info('map.popup.sourceLiveGps', 'map.popup.sourceDetailLiveGps');
 }
 
 function sourceNoticeHtml(sourceNoticeId, sourceNoticeOpen, sourceInfo, attribution) {
   if (!sourceInfo || !sourceInfo.detailText) return '';
-  const title = mapT('map.popup.sourceDetailTitle', null, 'Origen de la posició');
+  const title = mapT('map.popup.sourceDetailTitle');
   const meta = attribution ? `<span class="map-popup-source-meta">${escHtml(attribution)}</span>` : '';
   return `<div id="${escHtml(sourceNoticeId)}" class="map-popup-source-notice${sourceNoticeOpen ? ' is-open' : ''}"><span class="map-popup-source-icon" aria-hidden="true">i</span><div class="map-popup-source-copy"><strong>${escHtml(title)}:</strong> ${escHtml(sourceInfo.detailText)}${meta}</div></div>`;
 }
@@ -439,6 +447,8 @@ if (typeof window !== 'undefined') {
     fitItineraryBoundsOnMap,
     layoutItineraryBadgeList,
     sourceToggleLabels,
+    classifyPositionSource,
+    isTimetableGhostVehicle,
     resolveSourceInfo,
     sourceNoticeHtml,
     bindPopupNoticeToggle,

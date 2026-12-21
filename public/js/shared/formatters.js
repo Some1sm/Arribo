@@ -233,6 +233,21 @@
     const suffix = o.suffix ?? '%';
     return `${res.text}${suffix}`;
   }
+  function classifyPositionSource(b) {
+    if (!b || typeof b !== 'object') return 'live_gps';
+    const src = typeof b.positionSource === 'string' ? b.positionSource.trim() : '';
+    if (src === 'stop_predictions' || src.endsWith('_predictions')) return 'stop_predictions';
+    if (src === 'gps_extrapolated') return 'gps_extrapolated';
+    const vehId = String(b.vehicleId || '').trim();
+    const vehRef = String(b.vehicleRef || '').trim();
+    const isEstId = vehId.startsWith('EST_') || (!vehId && vehRef.startsWith('EST_'));
+    if (b.isGhostVehicle || b.isTheoretical || src === 'gtfs_schedule' || isEstId) return 'timetable_ghost';
+    if (b.isEstimated) return 'gps_extrapolated';
+    return 'live_gps';
+  }
+  function isTimetableGhostVehicle(b) {
+    return Boolean(b) && classifyPositionSource(b) === 'timetable_ghost';
+  }
   function isEstimatedVehicle(b) {
     if (!b) return false;
     const id = String(b.vehicleRef || b.vehicleId || '');
@@ -272,6 +287,8 @@
     formatSignedDelay,
     formatPct,
     resolveDirection,
+    classifyPositionSource,
+    isTimetableGhostVehicle,
     isEstimatedVehicle,
     formatFriendlyBusLabel,
     allEstimatedVehicles,

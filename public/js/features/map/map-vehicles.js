@@ -3,12 +3,7 @@
 (function () {
   'use strict';
 
-  const { escHtml, mapT, CANONICAL_BUS_ICON_INNER_SVG, vehicleIconForMode, MAP_POPUP_SVGS, sourceToggleLabels, resolveSourceInfo, sourceNoticeHtml, bindPopupNoticeToggle } = window.TransitMapHelpers;
-
-  const isTimetableGhost = b => Boolean(
-    b && (b.isGhostVehicle || b.isTheoretical ||
-      (b.vehicleId && String(b.vehicleId).startsWith('EST_') && b.positionSource !== 'stop_predictions' && b.positionSource !== 'gps_extrapolated'))
-  );
+  const { escHtml, mapT, CANONICAL_BUS_ICON_INNER_SVG, vehicleIconForMode, MAP_POPUP_SVGS, sourceToggleLabels, classifyPositionSource, isTimetableGhostVehicle: isTimetableGhost, resolveSourceInfo, sourceNoticeHtml, bindPopupNoticeToggle } = window.TransitMapHelpers;
 
   const resolveBusMode = bus => bus.mode || (bus.positionSource === 'gtfsrt' ? 'rail' : (bus.positionSource === 'metro_predictions' ? 'metro' : 'bus'));
 
@@ -22,8 +17,8 @@
 
   function ghostToggleLabels() {
     return {
-      expandLabel: mapT('map.popup.noGpsToggleExpand', null, "Mostrar explicació de l'horari teòric sense GPS"),
-      collapseLabel: mapT('map.popup.noGpsToggleCollapse', null, "Amagar explicació de l'horari teòric sense GPS")
+      expandLabel: mapT('map.popup.noGpsToggleExpand'),
+      collapseLabel: mapT('map.popup.noGpsToggleCollapse')
     };
   }
 
@@ -68,32 +63,32 @@
 
   function resolveBusDelay(bus, isGhost) {
     let delayClass = 'on-time';
-    let delayBadgeText = bus.delayFormatted || mapT('map.popup.onTime', null, 'Puntual');
+    let delayBadgeText = bus.delayFormatted || mapT('map.popup.onTime');
     const hasDelayValue = (bus.delayMins !== undefined && bus.delayMins !== null) || (bus.delayMinutes !== undefined && bus.delayMinutes !== null);
     const dMins = Number(bus.delayMins !== undefined && bus.delayMins !== null ? bus.delayMins : (bus.delayMinutes !== undefined && bus.delayMinutes !== null ? bus.delayMinutes : 0));
     const isSpecial = Boolean(bus.isSpecialService);
 
     if (isSpecial) {
       delayClass = 'layover';
-      delayBadgeText = mapT('map.popup.specialService', null, 'Servei especial');
+      delayBadgeText = mapT('map.popup.specialService');
     } else if (isGhost) {
       delayClass = 'ghost';
-      delayBadgeText = mapT('map.popup.scheduledStatus', null, 'Horari teòric');
+      delayBadgeText = mapT('map.popup.scheduledStatus');
     } else if (bus.isTerminalLayover || bus.delayStatus === 'regulating') {
       delayClass = 'layover';
-      delayBadgeText = mapT('map.popup.regulating', null, 'Regulant');
+      delayBadgeText = mapT('map.popup.regulating');
     } else if (bus.delayStatus === 'unknown' || !hasDelayValue) {
       delayClass = 'unknown';
-      delayBadgeText = mapT('trainPopup.noDelay', null, 'Sense dada de retard');
+      delayBadgeText = mapT('trainPopup.noDelay');
     } else if (bus.delayStatus === 'delayed' || (bus.delayStatus !== 'on_time' && dMins >= 2)) {
       delayClass = dMins >= 5 ? 'critical' : 'delayed';
-      delayBadgeText = mapT('map.popup.delayLate', { n: dMins }, `+${dMins} min retard`);
+      delayBadgeText = mapT('map.popup.delayLate', { n: dMins });
     } else if (bus.delayStatus === 'early' || dMins <= -1) {
       delayClass = 'early';
-      delayBadgeText = mapT('map.popup.delayEarly', { n: dMins }, `${dMins} min avançat`);
+      delayBadgeText = mapT('map.popup.delayEarly', { n: dMins });
     } else if (String(delayBadgeText).toLowerCase().includes('puntual')) {
       delayClass = 'on-time';
-      delayBadgeText = mapT('map.popup.onTime', null, 'Puntual');
+      delayBadgeText = mapT('map.popup.onTime');
     }
     return { delayClass, delayBadgeText, isSpecial };
   }
@@ -244,9 +239,10 @@
       if (bus && bus.positionSource === 'gtfsrt' && typeof window.buildTrainPopupHtml === 'function') {
         return window.buildTrainPopupHtml(bus, { name: bus.agency, attribution: bus.attribution });
       }
-      const isPredEst = bus && (bus.positionSource === 'stop_predictions' || bus.positionSource === 'gps_extrapolated');
-      const isGhost = Boolean(ctx.isGhost) && !isPredEst;
-      const isEst = Boolean(ctx.isEst);
+      const posClass = classifyPositionSource(bus);
+      const isPredEst = posClass === 'stop_predictions' || posClass === 'gps_extrapolated';
+      const isGhost = (ctx.isGhost !== undefined ? Boolean(ctx.isGhost) : posClass === 'timetable_ghost') && !isPredEst;
+      const isEst = Boolean(ctx.isEst !== undefined ? ctx.isEst : bus?.isEstimated);
       const isSecDir = Boolean(ctx.isSecDir);
       const busColor = ctx.busColor;
       const snapped = ctx.snapped || { lat: Number(bus.lat), lon: Number(bus.lon) };
@@ -264,18 +260,18 @@
 
       const hasMeasuredSpeed = bus.speedKmh !== undefined && bus.speedKmh !== null && Number.isFinite(Number(bus.speedKmh));
       let speedValue;
-      if (isGhost) speedValue = mapT('map.popup.speedTimetable', null, '— (Horari teòric)');
-      else if (isEst && !hasMeasuredSpeed) speedValue = mapT('map.popup.speedEst', null, '— (Estimat)');
+      if (isGhost) speedValue = mapT('map.popup.speedTimetable');
+      else if (isEst && !hasMeasuredSpeed) speedValue = mapT('map.popup.speedEst');
       else if (hasMeasuredSpeed) speedValue = `${Math.round(Number(bus.speedKmh))} km/h`;
-      else if (bus.isTerminalLayover) speedValue = mapT('map.popup.speedStopped', null, '0 km/h (Aturat)');
-      else speedValue = mapT('map.popup.speedNoData', null, '— (Sense dada)');
+      else if (bus.isTerminalLayover) speedValue = mapT('map.popup.speedStopped');
+      else speedValue = mapT('map.popup.speedNoData');
 
       const { delayClass, delayBadgeText, isSpecial } = resolveBusDelay(bus, isGhost);
       const hasChips = Boolean(bus.isAccessible || bus.isElectric || bus.isHybrid || bus.propulsion || bus.modelName || bus.tripStartTime || bus.departureTime);
-      const noGpsBadgeText = mapT('map.popup.noGpsBadge', null, '⚡ Sense GPS');
-      const speedLabel = escHtml(mapT('map.popup.speedLabel', null, 'Velocitat'));
-      const statusLabel = escHtml(mapT('map.popup.statusLabel', null, 'Estat'));
-      const shareBusLabel = escHtml(mapT('map.popup.shareBus', null, "Compartir seguiment d'aquest bus"));
+      const noGpsBadgeText = mapT('map.popup.noGpsBadge');
+      const speedLabel = escHtml(mapT('map.popup.speedLabel'));
+      const statusLabel = escHtml(mapT('map.popup.statusLabel'));
+      const shareBusLabel = escHtml(mapT('map.popup.shareBus'));
       const rawPillBg = busColor || (bus.isTerminalLayover ? '#3b82f6' : '');
       const hasHexPillBg = typeof rawPillBg === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(rawPillBg.trim());
       const pillBg = hasHexPillBg ? rawPillBg.trim() : '';
@@ -296,9 +292,9 @@
       const sourceNotice = isGhost ? '' : sourceNoticeHtml(sourceNoticeId, sourceNoticeOpen, sourceInfo, bus.attribution || '');
 
       if (bus.isTerminalLayover) {
-        const layoverSubtitle = mapT('map.popup.layoverTitle', null, 'Capçalera / Regulació');
+        const layoverSubtitle = mapT('map.popup.layoverTitle');
         const layoverDepHtml = bus.departureTime ? mapT('map.popup.layoverGhostDep', { time: escHtml(bus.departureTime) }) : '';
-        const regText = mapT('map.popup.regulatingSchedule', null, 'Regulant horari');
+        const regText = mapT('map.popup.regulatingSchedule');
         return `<div class="map-popup-card">${popupHeaderHtml({
           iconCls: isGhost ? 'ghost' : 'layover',
           iconHtml: `<span>${isGhost ? '⚡' : '🅿️'}</span>`,
@@ -307,26 +303,26 @@
           subtitle: escHtml(layoverSubtitle),
           subtitleTitle: layoverSubtitle,
           statusCls: isGhost ? 'ghost' : 'layover',
-          statusBadgeText: isGhost ? noGpsBadgeText : mapT('map.popup.stoppedBadge', null, 'Aturat'),
+          statusBadgeText: isGhost ? noGpsBadgeText : mapT('map.popup.stoppedBadge'),
           ghostNoticeId,
           ghostNoticeOpen,
           sourceNoticeId,
           sourceNoticeOpen
-        })}${isGhost ? `<div id="${escHtml(ghostNoticeId)}" class="map-popup-ghost-notice${ghostNoticeOpen ? ' is-open' : ''}"><span class="ghost-icon">⚡</span><span>${mapT('map.popup.layoverGhostNotice', { dep: layoverDepHtml })}</span></div>` : sourceNotice}<div class="map-popup-route-ribbon"><div class="map-popup-route-stop from"><span class="map-popup-stop-dot"></span><span class="map-popup-stop-name">${((bus.totalProgress >= 90 && bus.toStop) ? toStop : fromStop) || escHtml(mapT('map.popup.terminusFallback', null, 'Capçalera de Línia'))}</span></div><div class="map-popup-route-badge-layover">${bus.departureTime ? escHtml(mapT('map.popup.departureTime', { time: bus.departureTime })) : escHtml(mapT('map.popup.servicePause', null, 'Pausa de servei'))}</div></div><div class="map-popup-metrics-grid">${popupMetricTile(mapT('map.popup.speedTitle', { val: '0 km/h' }), MAP_POPUP_SVGS.speed, speedLabel, '<span>0 km/h</span>', '', '', 'nerd-only')}${popupMetricTile(mapT('map.popup.statusTitle', { val: regText }), MAP_POPUP_SVGS.clock, statusLabel, `<span>${escHtml(regText)}</span>`, 'layover')}</div><div class="map-popup-coords-footer nerd-only"><div class="coords-item nerd-only"><span class="radar-dot"></span><span>${coordsText}</span></div><span class="source-tag">${escHtml(mapT('map.popup.terminusTag', null, 'Capçalera'))}</span></div><div class="map-popup-actions">${popupShareButton(bus.vehicleId, lineBadge, shareBusLabel)}</div></div>`;
+        })}${isGhost ? `<div id="${escHtml(ghostNoticeId)}" class="map-popup-ghost-notice${ghostNoticeOpen ? ' is-open' : ''}"><span class="ghost-icon">⚡</span><span>${mapT('map.popup.layoverGhostNotice', { dep: layoverDepHtml })}</span></div>` : sourceNotice}<div class="map-popup-route-ribbon"><div class="map-popup-route-stop from"><span class="map-popup-stop-dot"></span><span class="map-popup-stop-name">${((bus.totalProgress >= 90 && bus.toStop) ? toStop : fromStop) || escHtml(mapT('map.popup.terminusFallback'))}</span></div><div class="map-popup-route-badge-layover">${bus.departureTime ? escHtml(mapT('map.popup.departureTime', { time: bus.departureTime })) : escHtml(mapT('map.popup.servicePause'))}</div></div><div class="map-popup-metrics-grid">${popupMetricTile(mapT('map.popup.speedTitle', { val: '0 km/h' }), MAP_POPUP_SVGS.speed, speedLabel, '<span>0 km/h</span>', '', '', 'nerd-only')}${popupMetricTile(mapT('map.popup.statusTitle', { val: regText }), MAP_POPUP_SVGS.clock, statusLabel, `<span>${escHtml(regText)}</span>`, 'layover')}</div><div class="map-popup-coords-footer nerd-only"><div class="coords-item nerd-only"><span class="radar-dot"></span><span>${coordsText}</span></div><span class="source-tag">${escHtml(mapT('map.popup.terminusTag'))}</span></div><div class="map-popup-actions">${popupShareButton(bus.vehicleId, lineBadge, shareBusLabel)}</div></div>`;
       }
 
       const ghostDepHtml = bus.departureTime ? mapT('map.popup.ghostDep', { time: escHtml(bus.departureTime) }) : '';
       const statusValSubtitle = isSpecial
-        ? (bus.destination ? mapT('map.popup.specialServiceTo', { dest: escHtml(bus.destination) }, `Servei especial · ${escHtml(bus.destination)}`) : mapT('map.popup.specialService', null, 'Servei especial'))
-        : (isSecDir ? mapT('map.popup.oppositeDir', null, 'Sentit contrari') : (bus.destination ? mapT('map.popup.destPrefix', { dest: escHtml(bus.destination) }, `Dest: ${escHtml(bus.destination)}`) : mapT('map.popup.inService', null, 'En servei')));
-      const statusBadgeText = isGhost ? noGpsBadgeText : (isEst ? mapT('map.popup.statusEstimated', null, 'Estimació') : mapT('map.popup.statusLive', null, 'En directe'));
+        ? (bus.destination ? mapT('map.popup.specialServiceTo', { dest: escHtml(bus.destination) }) : mapT('map.popup.specialService'))
+        : (isSecDir ? mapT('map.popup.oppositeDir') : (bus.destination ? mapT('map.popup.destPrefix', { dest: escHtml(bus.destination) }) : mapT('map.popup.inService')));
+      const statusBadgeText = isGhost ? noGpsBadgeText : (isEst ? mapT('map.popup.statusEstimated') : mapT('map.popup.statusLive'));
       const ribbonHtml = (fromStop && toStop)
         ? `<div class="map-popup-route-ribbon"><div class="map-popup-route-stop from"><span class="map-popup-stop-dot"></span><span class="map-popup-stop-name" title="${fromStop}">${fromStop}</span></div><div class="map-popup-route-connector">${MAP_POPUP_SVGS.arrowRight}</div><div class="map-popup-route-stop to"><span class="map-popup-stop-dot dest" style="background:${busColor || 'var(--c10-primary-light)'}; box-shadow:0 0 6px ${busColor || 'var(--c10-primary-light)'};"></span><span class="map-popup-stop-name" title="${toStop}">${toStop}</span></div></div>`
         : (toStop || fromStop ? `<div class="map-popup-route-ribbon single"><div class="map-popup-route-stop from"><span class="map-popup-stop-dot dest" style="background:${busColor || 'var(--c10-primary-light)'};"></span><span class="map-popup-stop-name">${toStop || fromStop}</span></div></div>` : '');
       const propulsionChip = bus.isElectric
-        ? `<span class="map-popup-chip electric nerd-only"><span class="chip-icon">⚡</span> ${escHtml(mapT('map.popup.chipElectric', null, '100% Elèctric'))}</span>`
+        ? `<span class="map-popup-chip electric nerd-only"><span class="chip-icon">⚡</span> ${escHtml(mapT('map.popup.chipElectric'))}</span>`
         : (bus.isHybrid
-          ? `<span class="map-popup-chip hybrid nerd-only"><span class="chip-icon">🌱</span> ${escHtml(mapT('map.popup.chipHybrid', null, 'Híbrid Eco'))}</span>`
+          ? `<span class="map-popup-chip hybrid nerd-only"><span class="chip-icon">🌱</span> ${escHtml(mapT('map.popup.chipHybrid'))}</span>`
           : (bus.propulsion ? `<span class="map-popup-chip propulsion nerd-only"><span class="chip-icon">${CANONICAL_BUS_ICON_INNER_SVG}</span> ${escHtml(bus.propulsion)}</span>` : ''));
 
       return `<div class="map-popup-card">${popupHeaderHtml({
@@ -343,7 +339,7 @@
         ghostNoticeOpen,
         sourceNoticeId,
         sourceNoticeOpen
-      })}${isGhost ? `<div id="${escHtml(ghostNoticeId)}" class="map-popup-ghost-notice${ghostNoticeOpen ? ' is-open' : ''}"><span class="ghost-icon">⚡</span><span>${mapT('map.popup.ghostNotice', { dep: ghostDepHtml })}</span></div>` : sourceNotice}${bus.offRoute ? `<div class="map-popup-offroute-notice"><span class="ghost-icon">↯</span><span>${mapT('map.popup.offRouteNotice', { m: Number(bus.offRouteM) || mapT('map.popup.offRouteFallback', null, 'més de 75') })}</span></div>` : ''}${ribbonHtml}<div class="map-popup-metrics-grid">${popupMetricTile(mapT('map.popup.speedTitle', { val: speedValue }), MAP_POPUP_SVGS.speed, speedLabel, `<span>${escHtml(speedValue)}</span>`, '', '', 'nerd-only')}${popupMetricTile(mapT('map.popup.statusTitle', { val: delayBadgeText }), MAP_POPUP_SVGS.clock, statusLabel, `<span>${escHtml(delayBadgeText)}</span>`, delayClass)}${popupMetricTile(mapT('map.popup.headingTitle', { compass: compassLabel, deg: bearingAngle }), MAP_POPUP_SVGS.compass, escHtml(mapT('map.popup.headingLabel', null, 'Rumb')), `<svg class="map-popup-compass-arrow" style="transform: rotate(${bearingAngle}deg);" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 19 21 12 17 5 21 12 2"/></svg><span class="map-popup-compass-text">${escHtml(compassLabel)} <span class="map-popup-bearing-deg">(${bearingAngle}°)</span></span>`, 'map-popup-compass-val', '', 'nerd-only')}${(isSpecial || !hasProgress) ? '' : popupMetricTile(mapT('map.popup.progressTitle', { pct: progressNum }), MAP_POPUP_SVGS.progress, escHtml(mapT('map.popup.progressLabel', null, 'Progrés')), `<span>${progressNum}%</span>`, '', `<div class="map-popup-progress-track"><div class="map-popup-progress-fill" style="width: ${progressNum}%;"></div></div>`)}</div>${hasChips ? `<div class="map-popup-fleet-chips">${bus.isAccessible ? `<span class="map-popup-chip pmr" title="${escHtml(mapT('map.popup.chipPmrTitle', null, 'Vehicle Adaptat PMR'))}"><span class="chip-icon">♿</span> ${escHtml(mapT('map.popup.chipPmr', null, 'Adaptat PMR'))}</span>` : ''}${propulsionChip}${bus.modelName ? `<span class="map-popup-chip model nerd-only" title="${escHtml(bus.modelName)}"><span class="chip-icon">🚍</span> ${escHtml(bus.modelName)}</span>` : ''}${bus.tripStartTime || bus.departureTime ? `<span class="map-popup-chip start-time"><span class="chip-icon">🕐</span> ${escHtml(mapT('map.popup.chipDeparture', { time: bus.tripStartTime || bus.departureTime }))}</span>` : ''}</div>` : ''}<div class="map-popup-coords-footer nerd-only"><div class="coords-item nerd-only"><span class="radar-dot ${isGhost ? 'ghost' : (isEst ? 'estimated' : '')}"></span><span>${coordsText}</span></div>${sourceTagText ? `<span class="source-tag">${escHtml(sourceTagText)}</span>` : ''}</div><div class="map-popup-actions">${ctx.showLineLink && lineBadge ? `<button type="button" class="map-popup-btn-share map-popup-btn-primary" data-open-line="${escHtml(lineBadge)}">${MAP_POPUP_SVGS.openLine}<span>${escHtml(mapT('map.popup.openLine', { line: lineBadge }, `Obre la línia ${lineBadge}`))}</span></button>` : ''}${popupShareButton(bus.vehicleId, lineBadge, shareBusLabel)}</div></div>`;
+      })}${isGhost ? `<div id="${escHtml(ghostNoticeId)}" class="map-popup-ghost-notice${ghostNoticeOpen ? ' is-open' : ''}"><span class="ghost-icon">⚡</span><span>${mapT('map.popup.ghostNotice', { dep: ghostDepHtml })}</span></div>` : sourceNotice}${bus.offRoute ? `<div class="map-popup-offroute-notice"><span class="ghost-icon">↯</span><span>${mapT('map.popup.offRouteNotice', { m: Number(bus.offRouteM) || mapT('map.popup.offRouteFallback') })}</span></div>` : ''}${ribbonHtml}<div class="map-popup-metrics-grid">${popupMetricTile(mapT('map.popup.speedTitle', { val: speedValue }), MAP_POPUP_SVGS.speed, speedLabel, `<span>${escHtml(speedValue)}</span>`, '', '', 'nerd-only')}${popupMetricTile(mapT('map.popup.statusTitle', { val: delayBadgeText }), MAP_POPUP_SVGS.clock, statusLabel, `<span>${escHtml(delayBadgeText)}</span>`, delayClass)}${popupMetricTile(mapT('map.popup.headingTitle', { compass: compassLabel, deg: bearingAngle }), MAP_POPUP_SVGS.compass, escHtml(mapT('map.popup.headingLabel')), `<svg class="map-popup-compass-arrow" style="transform: rotate(${bearingAngle}deg);" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 19 21 12 17 5 21 12 2"/></svg><span class="map-popup-compass-text">${escHtml(compassLabel)} <span class="map-popup-bearing-deg">(${bearingAngle}°)</span></span>`, 'map-popup-compass-val', '', 'nerd-only')}${(isSpecial || !hasProgress) ? '' : popupMetricTile(mapT('map.popup.progressTitle', { pct: progressNum }), MAP_POPUP_SVGS.progress, escHtml(mapT('map.popup.progressLabel')), `<span>${progressNum}%</span>`, '', `<div class="map-popup-progress-track"><div class="map-popup-progress-fill" style="width: ${progressNum}%;"></div></div>`)}</div>${hasChips ? `<div class="map-popup-fleet-chips">${bus.isAccessible ? `<span class="map-popup-chip pmr" title="${escHtml(mapT('map.popup.chipPmrTitle'))}"><span class="chip-icon">♿</span> ${escHtml(mapT('map.popup.chipPmr'))}</span>` : ''}${propulsionChip}${bus.modelName ? `<span class="map-popup-chip model nerd-only" title="${escHtml(bus.modelName)}"><span class="chip-icon">🚍</span> ${escHtml(bus.modelName)}</span>` : ''}${bus.tripStartTime || bus.departureTime ? `<span class="map-popup-chip start-time"><span class="chip-icon">🕐</span> ${escHtml(mapT('map.popup.chipDeparture', { time: bus.tripStartTime || bus.departureTime }))}</span>` : ''}</div>` : ''}<div class="map-popup-coords-footer nerd-only"><div class="coords-item nerd-only"><span class="radar-dot ${isGhost ? 'ghost' : (isEst ? 'estimated' : '')}"></span><span>${coordsText}</span></div>${sourceTagText ? `<span class="source-tag">${escHtml(sourceTagText)}</span>` : ''}</div><div class="map-popup-actions">${ctx.showLineLink && lineBadge ? `<button type="button" class="map-popup-btn-share map-popup-btn-primary" data-open-line="${escHtml(lineBadge)}">${MAP_POPUP_SVGS.openLine}<span>${escHtml(mapT('map.popup.openLine', { line: lineBadge }))}</span></button>` : ''}${popupShareButton(bus.vehicleId, lineBadge, shareBusLabel)}</div></div>`;
     },
 
     // Update active bus markers and attach road subpaths

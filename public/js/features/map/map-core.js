@@ -141,46 +141,39 @@ class TransitMap {
     const name = String(stop?.name || stop?.id || stop?.code || '').trim();
     const seqStr = String(seq || '');
     if (isCancelled) {
-      return mapT('map.stop.ariaCancelled', { seq: seqStr, name }, `Parada ${seqStr}: ${name}, fora de servei`);
+      return mapT('map.stop.ariaCancelled', { seq: seqStr, name });
     }
     if (isSecondary) {
-      return mapT('map.stop.ariaDir2', { seq: seqStr, name }, `Parada ${seqStr}: ${name} (Sentit 2)`);
+      return mapT('map.stop.ariaDir2', { seq: seqStr, name });
     }
-    return mapT('map.stop.ariaLabel', { seq: seqStr, name }, `Parada ${seqStr}: ${name}`);
+    return mapT('map.stop.ariaLabel', { seq: seqStr, name });
   }
 
   buildVehicleAriaLabel(bus, ctx = {}) {
-    const { mapT } = window.TransitMapHelpers;
-    const isPredEst = bus && (bus.positionSource === 'stop_predictions' || bus.positionSource === 'gps_extrapolated');
-    const isGhost = Boolean(ctx.isGhost) && !isPredEst;
+    const { mapT, classifyPositionSource } = window.TransitMapHelpers;
+    const posClass = classifyPositionSource(bus);
+    const isPredEst = posClass === 'stop_predictions' || posClass === 'gps_extrapolated';
+    const isGhost = (ctx.isGhost !== undefined ? Boolean(ctx.isGhost) : posClass === 'timetable_ghost') && !isPredEst;
     const isEst = Boolean(ctx.isEst !== undefined ? ctx.isEst : bus?.isEstimated);
     const lineBadge = String(bus?.lineCode || bus?.lineId || ctx.lineCode || this.currentLineId || '').trim();
     const busDisplayId = String(bus?.vehicleRef || bus?.vehicleId || '').trim();
 
     let status;
     if (isGhost) {
-      status = mapT('map.vehicle.statusTimetable', null, 'horari programat');
+      status = mapT('map.vehicle.statusTimetable');
     } else if (bus?.isTerminalLayover) {
-      status = mapT('map.vehicle.statusLayover', null, 'aturat a capçalera');
+      status = mapT('map.vehicle.statusLayover');
     } else if (isEst) {
-      status = mapT('map.vehicle.statusEstimated', null, 'posició estimada');
+      status = mapT('map.vehicle.statusEstimated');
     } else {
-      status = mapT('map.vehicle.statusLive', null, 'en directe');
+      status = mapT('map.vehicle.statusLive');
     }
 
     if (lineBadge && busDisplayId) {
-      return mapT(
-        'map.vehicle.ariaLabel',
-        { line: lineBadge, id: busDisplayId, status },
-        `Vehicle línia ${lineBadge}, #${busDisplayId}, ${status}`
-      );
+      return mapT('map.vehicle.ariaLabel', { line: lineBadge, id: busDisplayId, status });
     }
     const lineOrId = lineBadge || busDisplayId || 'Bus';
-    return mapT(
-      'map.vehicle.ariaLabelNoId',
-      { line: lineOrId, status },
-      `Vehicle línia ${lineOrId}, ${status}`
-    );
+    return mapT('map.vehicle.ariaLabelNoId', { line: lineOrId, status });
   }
 
   /**
@@ -281,13 +274,13 @@ class TransitMap {
       });
     }
     const messages = {
-      denied: mapT('map.loc.denied', null, '📍 Ubicació blocada: permet-la des del candau 🔒 de la barra d\'adreces del navegador'),
-      insecure: mapT('map.loc.insecure', null, '📍 La geolocalització només funciona per HTTPS o localhost'),
-      unsupported: mapT('map.loc.unsupported', null, '📍 El teu navegador no suporta geolocalització'),
-      error: mapT('map.loc.error', null, '📍 Activa la teva ubicació al mapa')
+      denied: mapT('map.loc.denied'),
+      insecure: mapT('map.loc.insecure'),
+      unsupported: mapT('map.loc.unsupported'),
+      error: mapT('map.loc.error')
     };
     const msg = messages[state] || messages.error;
-    const closeAria = escHtml(mapT('map.loc.closeAria', null, 'Tanca l\'avís'));
+    const closeAria = escHtml(mapT('map.loc.closeAria'));
     badge.innerHTML = `<button type="button" class="user-location-badge-retry">${escHtml(msg)}</button>` +
       `<button type="button" class="user-location-badge-close" aria-label="${closeAria}">✕</button>`;
     badge.style.display = 'flex';

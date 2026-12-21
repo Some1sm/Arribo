@@ -1558,6 +1558,25 @@ async function testFleetPollingAndActiveBusesCount() {
   });
   assert.equal(mapEl.innerHTML, 'map.estPredMany(n=2)');
 
+  // Estimated only: regional *_predictions operator (e.g. Girona with EST_ IDs) uses prediction counter
+  app.updateActiveBusesCount(2, {
+    agencyId: 'girona',
+    activeBuses: [
+      { vehicleId: 'EST_0_1', isEstimated: true, isTheoretical: false, isGhostVehicle: false, positionSource: 'girona_stop_predictions' },
+      { vehicleId: 'EST_1_1', isEstimated: true, isTheoretical: false, isGhostVehicle: false, positionSource: 'girona_stop_predictions' }
+    ]
+  });
+  assert.equal(mapEl.innerHTML, 'map.estPredMany(n=2)');
+
+  // Live only: Sagalés unofficial GPS counts as live
+  app.updateActiveBusesCount(1, {
+    agencyId: 'sagales',
+    activeBuses: [
+      { vehicleId: 'SAG_1', isRealTime: true, isEstimated: false, unofficial: true, positionSource: 'sagales_gps_unofficial' }
+    ]
+  });
+  assert.equal(mapEl.innerHTML, 'map.liveOne(n=1)');
+
   // Zero buses on operator with positions: 'none' (AMB)
   app.updateActiveBusesCount(0, { agencyId: 'amb', activeBuses: [] });
   assert.equal(headerEl.textContent, 'map.noPositions(op=AMB)');
