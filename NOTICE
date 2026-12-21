@@ -1,0 +1,50 @@
+Arribo! — real-time public transport for Catalonia
+Copyright (C) 2026 David Cepero <https://arribo.cat>
+
+Arribo! is licensed under the Arribo! Noncommercial License, version 1.0
+(SPDX: LicenseRef-Arribo-Noncommercial-1.0). The full text is in the LICENSE
+file. It is free for personal, educational and research use with credit to
+the author; any commercial use, and any use by companies, governments or
+public bodies, needs a separate license from the author.
+
+Each version becomes open source under the GNU AGPL-3.0-only five years
+after it was first published (LICENSE, section 9), keeping the attribution
+and naming terms. The first versions, from 2026-08-16, open up on
+2031-08-16.
+
+Required attribution in any user interface of the software or a work based
+on it (LICENSE, section 5(b)):
+
+    Based on Arribo! by David Cepero (https://arribo.cat)
+
+Commercial and public-sector licenses: contacte@arribo.cat
+
+
+Scope: the whole project, including its history
+-----------------------------------------------
+
+The license covers every file in this repository written for Arribo!, and
+every earlier version of Arribo! published in this repository's history,
+including commits made before the LICENSE file was added (from 2026-08-16
+onwards). Those earlier versions had no license, so no rights in them were
+granted before; from now on they are available only under the Arribo!
+Noncommercial License.
+
+
+Third-party material (not covered by the license)
+-------------------------------------------------
+
+The following stay under their owners' own terms and are not licensed by
+David Cepero:
+
+  - Timetables, routes, stops, fares, holiday calendars and other transport
+    data in src/data/ and data/cities/, which come from the operators and
+    public bodies named in docs/DATA_SOURCES.md (for example Avanza / Mataró
+    Bus, maresme.net, ATM, the Generalitat de Catalunya and the Spanish
+    National Access Point). Data fetched while the server runs (GTFS,
+    GTFS-RT, SIRI, map tiles, geocoding) is likewise under its providers'
+    terms.
+  - The certificate authority certificates in src/data/certs/ (Sectigo).
+  - Go modules listed in app/go.mod and npm packages listed in package.json,
+    each under its own license.
+  - Leaflet (BSD-2-Clause), loaded from a CDN by the web pages.

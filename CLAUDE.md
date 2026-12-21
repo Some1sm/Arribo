@@ -8,6 +8,8 @@ Arribo! is a real-time transit platform for **Catalonia** — originating from *
 
 The Go server was ported from a Node/Express backend (removed 2026-11-13) and kept its HTTP contract byte for byte: JSON key order, number formatting, headers and error texts. [app/README.md](app/README.md) explains how (the `Obj` ordered object, the `World` lock standing in for the event loop) and lists transport-level differences.
 
+**License:** custom source-available "Arribo! Noncommercial License 1.0" (`LicenseRef-Arribo-Noncommercial-1.0`), copyright David Cepero, who alone sells commercial and public-sector licenses ([LICENSE](LICENSE), [NOTICE](NOTICE)). Keep the About-page credit and `NOTICE`; never copy in third-party code whose license would conflict with it or stop commercial relicensing (e.g. GPL/AGPL code), and keep operator data listed as third-party in `NOTICE`.
+
 **Read [AGENTS.md](AGENTS.md) first** — authoritative contract for ownership, invariants, and validation (`~49 KB`, may truncate at 24 KB; read from line ~250 on demand). [README.md](README.md) and [OPERATIONS.md](OPERATIONS.md) are current; [docs/history/ARCHITECTURE.md](docs/history/ARCHITECTURE.md) is historical (former Node code). Verify against source.
 
 ## Agent orchestration

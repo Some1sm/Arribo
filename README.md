@@ -240,3 +240,19 @@ node scripts/scrape_avanza_schedules.js           # refresh src/data/mataro_sche
 node scripts/scrape_maresme_timetables.js         # refresh src/data/mataro_schedules.seasons.json (winter/summer)
 node scripts/scrape_maresme_timetables.js --diff  # audit seasonal grids without writing
 ```
+
+---
+
+## License
+
+Copyright (C) 2026 David Cepero. Licensed under the [Arribo! Noncommercial License 1.0](LICENSE); see also [NOTICE](NOTICE). This applies to the whole project, including every earlier version in this repository's history.
+
+Arribo! is **source-available, not open source**. In short:
+
+- **Free** for individuals' personal and hobby projects, for education, and for non-commercial research. You may use, study, change and share it.
+- **Credit required:** keep **"Based on Arribo! by David Cepero (https://arribo.cat)"** visible in the interface (for example on an About page) and keep the notices in the source.
+- **Same license:** share copies and modified versions only under this license; modified versions offered to others must use a different name.
+- **Needs a license from the author:** any commercial use, and any use by companies, governments, public bodies or transport operators (a 30-day evaluation is allowed). Contact: contacte@arribo.cat.
+- **Becomes open source after 5 years:** each version is also available under the [GNU AGPL-3.0](https://www.gnu.org/licenses/agpl-3.0.html) five years after it was first published (the earliest versions on 2031-08-16), with the same credit and naming terms (LICENSE, section 9).
+
+Timetables and other operator data, the CA certificates in `src/data/certs/`, and third-party libraries keep their own terms; see [NOTICE](NOTICE) and [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md). Contributions are accepted under section 7 of the license.

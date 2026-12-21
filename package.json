@@ -2,6 +2,8 @@
   "name": "arribo-mataro",
   "version": "3.0.0",
   "description": "Real-time transit tracking, arrivals, journey planning and punctuality analytics for Mataró Bus and Catalonia networks",
+  "author": "David Cepero (https://arribo.cat)",
+  "license": "SEE LICENSE IN LICENSE",
   "engines": {
     "node": ">=22.5.0"
   },

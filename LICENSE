@@ -1,0 +1,216 @@
+Arribo! Noncommercial License
+Version 1.0, 21 December 2026
+
+Copyright (C) 2026 David Cepero <https://arribo.cat>
+SPDX-License-Identifier: LicenseRef-Arribo-Noncommercial-1.0
+
+This license lets individuals use, study, change and share Arribo! for free for
+personal, educational and research purposes, as long as they credit the
+author. Every other use, including any commercial use and any use by
+companies, governments or public bodies, needs a separate license from the
+author.
+
+Each version becomes open source (GNU AGPL-3.0) five years after it is
+published; see section 9.
+
+
+1. Definitions
+
+  "Licensor" means David Cepero, the author and copyright holder of Arribo!.
+
+  "Software" means the Arribo! source code, documentation, designs, text and
+  other material in this repository that the Licensor has the right to
+  license, in this version and in every earlier version published in the
+  repository's history. It does not include the third-party material listed
+  in section 10.
+
+  "Derived Work" means any work based on the Software, in whole or in part,
+  including modified versions, translations, ports and works that include
+  parts of the Software.
+
+  "You" means the individual or entity exercising rights under this license.
+
+  "Public Body" means any government, public administration or authority at
+  any level, any body, agency, company, foundation or consortium owned,
+  controlled or mainly funded by one, and any transport operator or transport
+  authority acting under a public service contract or concession.
+
+  "Commercial Use" means any use that is intended for, directed towards, or
+  results in commercial advantage or monetary compensation, directly or
+  indirectly. It includes, among others: selling or licensing the Software or
+  a Derived Work; offering it, or a service based on it, for payment, with
+  advertising, sponsorship, paid features or data sales; using it in or for a
+  business, including internal business use; using it to provide paid
+  services to others (consulting, development, hosting, integration); and
+  using it to bid for, perform or deliver a public or private contract or
+  tender.
+
+
+2. License grant
+
+  Subject to the conditions of this license, the Licensor grants You a
+  worldwide, royalty-free, non-exclusive, non-transferable license to use,
+  copy, modify and share the Software and Derived Works, solely for the
+  Permitted Purposes in section 3.
+
+
+3. Permitted Purposes
+
+  The following are Permitted Purposes, provided they are not Commercial Use
+  and are not done by, for or on behalf of a Public Body:
+
+  a) Personal use. Use by an individual for their own personal, hobby or
+     private projects, including running a free, non-commercial public website
+     or app as an individual, subject to section 5.
+
+  b) Education. Teaching and learning, by students and teachers, including
+     coursework, theses and classroom use at schools and universities.
+
+  c) Research. Non-commercial research by individuals or academic
+     institutions whose results are not used for Commercial Use.
+
+  d) Evaluation. Use by anyone, including companies and Public Bodies, for up
+     to 30 days, only to evaluate whether to obtain a commercial license, and
+     not in production or offered to the public.
+
+
+4. Uses that need a separate license
+
+  Anything not expressly permitted by section 3 is not licensed. In
+  particular, You need a separate written license from the Licensor for:
+
+  a) any Commercial Use;
+
+  b) any use by, for or on behalf of a Public Body, whatever the source of
+     funding, except evaluation under section 3(d);
+
+  c) any use by or on behalf of a company or other organisation, except
+     educational and academic institutions under sections 3(b) and 3(c) and
+     evaluation under section 3(d);
+
+  d) distributing the Software or a Derived Work under any other license.
+
+  Commercial and public-sector licenses are available from the Licensor:
+  contacte@arribo.cat
+
+
+5. Conditions
+
+  If You use, copy, modify or share the Software or a Derived Work, You must:
+
+  a) Keep notices. Keep this license, the NOTICE file and all copyright and
+     author notices in every copy, in full or in part.
+
+  b) Credit the author. Show the following attribution in a visible place in
+     any user interface of the Software or a Derived Work that is offered to
+     anyone other than You (for example an "About" page or footer), with a
+     working link:
+
+         Based on Arribo! by David Cepero (https://arribo.cat)
+
+  c) Share under this license only. Share the Software and any Derived Work
+     only under this same license, with its full text, and without adding
+     terms that restrict the rights it gives. Anyone who receives a copy from
+     You receives it directly from the Licensor under this license.
+
+  d) Mark changes and use a different name. Mark modified versions clearly as
+     changed, and give any Derived Work offered to anyone other than You a
+     name that is not "Arribo!" or confusingly similar to it. You may say that
+     it is "based on Arribo! by David Cepero".
+
+  e) Do not suggest endorsement. Do not present a Derived Work as made,
+     approved or endorsed by the Licensor.
+
+
+6. Names and trademarks
+
+  This license grants no rights to the name "Arribo!", its logos, the
+  arribo.cat domain or any other trade name or mark of the Licensor, except
+  for the attribution required by section 5.
+
+
+7. Contributions
+
+  If You submit a contribution (a patch, pull request, issue with code, or
+  any other change) to the Licensor for inclusion in the Software, You grant
+  the Licensor a perpetual, worldwide, irrevocable, royalty-free right to use,
+  modify, sublicense and relicense that contribution under any terms,
+  including commercial licenses, and You confirm You have the right to grant
+  it. Your contribution is otherwise available to others under this license.
+
+
+8. Licensor's rights and future versions
+
+  The Licensor keeps all rights not expressly granted here. The Licensor may
+  license the Software under other terms, including commercial and
+  public-sector licenses, and may publish future versions of the Software
+  under a different license or a new version of this license. A copy of the
+  Software You already received stays under the license it came with.
+  Section 9 applies to every version published under this license, whatever
+  license later versions use.
+
+
+9. Change to open source
+
+  Each version of the Software published by the Licensor under this license
+  also becomes available under the GNU Affero General Public License, version
+  3 only (AGPL-3.0-only), five (5) years after the date that version was
+  first published (for a version in the public repository, the date of its
+  commit there). From that date, anyone may use that version under the
+  AGPL-3.0-only instead of this license, including for commercial use.
+
+  When a version is used under the AGPL-3.0-only, the following additional
+  terms apply under its section 7: the attribution required by section 5(b)
+  must be kept in the Appropriate Legal Notices (section 7(b)); modified
+  versions must be marked as changed and use a different name (section
+  7(c)); and no rights are granted to the names and marks in section 6
+  (section 7(e)).
+
+  This change happens automatically and cannot be withdrawn for a version
+  once published. It applies only to the Software, not to the third-party
+  material in section 10. The Licensor may also make any version available
+  under the AGPL-3.0-only earlier.
+
+
+10. Third-party material
+
+  This license does not cover material owned by others that is included in
+  or used by the Software, which stays under its own terms. The NOTICE file
+  lists it, including transport data from operators and public bodies,
+  certificate authority certificates, and third-party libraries.
+
+
+11. Patents
+
+  The Licensor grants You a license under any patents the Licensor owns or
+  controls, to the extent needed to exercise the rights in section 2 for the
+  Permitted Purposes. If You make any claim that the Software infringes a
+  patent, Your licenses under this license end immediately.
+
+
+12. Termination
+
+  If You break this license, Your rights under it end automatically. If it
+  is the first time and You fix the breach within 30 days of receiving notice
+  from the Licensor, Your rights are restored. Otherwise they are restored
+  only if the Licensor agrees in writing. Ending this license does not end
+  the licenses of people who received copies from You and comply with it.
+
+
+13. No warranty and limitation of liability
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+  PURPOSE AND NON-INFRINGEMENT. TRANSPORT DATA AND PREDICTIONS MAY BE WRONG,
+  LATE OR INCOMPLETE. TO THE EXTENT ALLOWED BY LAW, THE LICENSOR IS NOT LIABLE
+  FOR ANY DAMAGES OR OTHER LIABILITY ARISING FROM THE SOFTWARE OR ITS USE.
+  NOTHING HERE LIMITS LIABILITY THAT CANNOT BE LIMITED UNDER APPLICABLE LAW.
+
+
+14. Governing law
+
+  This license is governed by the laws of Spain. The courts of Mataró
+  (Barcelona) have jurisdiction, unless mandatory law gives You the right to
+  another venue. If any part of this license is unenforceable, the rest stays
+  in effect. This English text is the authoritative version; translations are
+  for information only.
