@@ -1252,6 +1252,225 @@ function makeEl(extra = {}) {
     ok('#22: incident sub-tabs update in place, preserve edge-cases table, cache _stampOf per locale, and tally all 5 edge-case kinds');
   }
 
+  // ── #23: Stop rankings use per-operator thresholds, isBottleneck, delayColor, and null-safe formatting ──
+  {
+    const { ObservatoriApp } = loadObservatori();
+    const app = Object.create(ObservatoriApp.prototype);
+    app.worstStopsLimit = 20;
+    app.groupByLine = false;
+    app.availableLines = [];
+    app.sorts = { worstStops: { key: 'avgDelay', asc: false } };
+    app.t = (key, vars = {}) => (Object.keys(vars).length ? `${key}:${JSON.stringify(vars)}` : key);
+
+    const stops = [
+      // 1. On-time Rodalies stop (+2.5m within 5m rail threshold, criticalHourAvgDelay 3.0m < 5m)
+      {
+        overallRank: 1,
+        stopName: 'Mataró (Rodalies On-Time)',
+        lineCode: 'R1',
+        agency: 'Rodalies',
+        agencyId: 'rodalies',
+        onTimeMaxMins: 5,
+        isBottleneck: false,
+        avgDelay: 2.5,
+        maxDelay: 4.5,
+        severeLatePct: 0,
+        criticalHour: '08:00 - 09:00',
+        criticalHourAvgDelay: 3.0
+      },
+      // 2. Bottleneck Rodalies stop (+5.5m > 5m rail threshold, criticalHourAvgDelay 6.2m >= 5m)
+      {
+        overallRank: 2,
+        stopName: 'Plaça Catalunya (Rodalies Bottleneck)',
+        lineCode: 'R1',
+        agency: 'Rodalies',
+        agencyId: 'rodalies',
+        onTimeMaxMins: 5,
+        isBottleneck: true,
+        avgDelay: 5.5,
+        maxDelay: 9.0,
+        severeLatePct: 25,
+        criticalHour: '08:00 - 09:00',
+        criticalHourAvgDelay: 6.2
+      },
+      // 3. Bottleneck bus stop (isBottleneck: true at +1.8m, criticalHourAvgDelay 2.0m >= 1.5m)
+      {
+        overallRank: 3,
+        stopName: 'Pl. Tereses (Bus Bottleneck)',
+        lineCode: 'L1',
+        agency: 'Mataró Bus',
+        agencyId: 'mataro',
+        onTimeMaxMins: 3,
+        isBottleneck: true,
+        avgDelay: 1.8,
+        maxDelay: 5.5,
+        severeLatePct: 10,
+        criticalHour: '08:00 - 09:00',
+        criticalHourAvgDelay: 2.0
+      },
+      // 4. Null delays (must render em-dash and var(--text-muted), never 0.0 min / 0 min)
+      {
+        overallRank: 1,
+        stopName: 'Parada Null',
+        lineCode: 'L2',
+        agency: 'Mataró Bus',
+        agencyId: 'mataro',
+        onTimeMaxMins: 3,
+        avgDelay: null,
+        maxDelay: null,
+        severeLatePct: 0,
+        criticalHour: '09:00 - 10:00',
+        criticalHourAvgDelay: null
+      },
+      // 5. Empty-string and undefined delays (must not coerce to 0 or trigger severe rank)
+      {
+        overallRank: 2,
+        stopName: 'Parada Empty',
+        lineCode: 'L3',
+        agency: 'Mataró Bus',
+        agencyId: 'mataro',
+        onTimeMaxMins: null,
+        avgDelay: '',
+        maxDelay: undefined,
+        severeLatePct: 0,
+        criticalHour: '10:00 - 11:00',
+        criticalHourAvgDelay: ''
+      },
+      // 6. Early bus stop (< -1m must use var(--punct-early), not u-text-live)
+      {
+        overallRank: 4,
+        stopName: 'Parada Early',
+        lineCode: 'L4',
+        agency: 'Mataró Bus',
+        agencyId: 'mataro',
+        onTimeMaxMins: 3,
+        isBottleneck: false,
+        avgDelay: -2.0,
+        maxDelay: -0.5,
+        severeLatePct: 0,
+        criticalHour: '--',
+        criticalHourAvgDelay: null
+      },
+      // 7. Omitted onTimeMaxMins & isBottleneck: defaults to 3m (+2.5m is on-time/punctual)
+      {
+        overallRank: 1,
+        stopName: 'Parada Default OnTime',
+        lineCode: 'L5',
+        agency: 'Mataró Bus',
+        agencyId: 'mataro',
+        avgDelay: 2.5,
+        maxDelay: 3.0,
+        severeLatePct: 0,
+        criticalHour: '--',
+        criticalHourAvgDelay: null
+      },
+      // 8. Omitted onTimeMaxMins & isBottleneck: +3.5m > 3m fallback triggers severe + stopsUniform
+      {
+        overallRank: 2,
+        stopName: 'Parada Default Late',
+        lineCode: 'L6',
+        agency: 'Mataró Bus',
+        agencyId: 'mataro',
+        avgDelay: 3.5,
+        maxDelay: 6.0,
+        severeLatePct: 0,
+        criticalHour: '--',
+        criticalHourAvgDelay: null
+      },
+      // 9. Bottleneck rail stop with no critical hour renders stopsUniform
+      {
+        overallRank: 5,
+        stopName: 'Sants (Rodalies Uniform)',
+        lineCode: 'R2',
+        agency: 'Rodalies',
+        agencyId: 'rodalies',
+        onTimeMaxMins: 5,
+        isBottleneck: true,
+        avgDelay: 6.0,
+        maxDelay: 10.0,
+        severeLatePct: 30,
+        criticalHour: '--',
+        criticalHourAvgDelay: null
+      }
+    ];
+
+    const html = app._renderReportStopsSection({
+      worstStops: stops,
+      isAllStopsMode: true,
+      matchingPunctualCount: 5,
+      matchingTotalCount: stops.length,
+      matchingBottleneckCount: 4,
+      filterText: '',
+      lineFilter: ''
+    });
+
+    const rows = [...html.matchAll(/<tr>[\s\S]*?<\/tr>/g)].map(m => m[0]);
+    const rowFor = (name) => {
+      const row = rows.find(r => r.includes(name));
+      assert.ok(row, `row for ${name} is rendered`);
+      return row;
+    };
+
+    // 1. On-time Rodalies stop
+    const rowRailOnTime = rowFor('Mataró (Rodalies On-Time)');
+    assert.ok(!rowRailOnTime.includes('rank-1'), 'on-time rail stop does not get rank-1 highlight');
+    assert.ok(!rowRailOnTime.includes('u-text-danger'), 'on-time rail stop does not get u-text-danger');
+    assert.ok(rowRailOnTime.includes('class="observatori-cell-delay" style="color:var(--accent-live);">+2,5 min</td>'), 'on-time rail stop uses var(--accent-live) and localized +2,5 min');
+    assert.ok(!rowRailOnTime.includes('bottleneck-hour-badge'), 'on-time rail stop with 3.0m critical hour (< 5m) omits bottleneck-hour-badge');
+    assert.ok(rowRailOnTime.includes('dades.stopsPunctual'), 'on-time rail stop renders dades.stopsPunctual');
+    assert.ok(rowRailOnTime.includes('>+4,5 min</td>'), 'on-time rail stop formats positive maxDelay as +4,5 min');
+
+    // 2. Bottleneck Rodalies stop
+    const rowRailBottleneck = rowFor('Plaça Catalunya (Rodalies Bottleneck)');
+    assert.ok(rowRailBottleneck.includes('rank-2'), 'bottleneck rail stop keeps rank-2 highlight');
+    assert.ok(rowRailBottleneck.includes('class="observatori-cell-delay" style="color:var(--accent-danger);">+5,5 min</td>'), 'bottleneck rail stop uses var(--accent-danger) for +5,5 min');
+    assert.ok(rowRailBottleneck.includes('bottleneck-hour-badge'), 'bottleneck rail stop with 6.2m critical hour (>= 5m) renders bottleneck-hour-badge');
+
+    // 3. Bottleneck bus stop
+    const rowBusBottleneck = rowFor('Pl. Tereses (Bus Bottleneck)');
+    assert.ok(rowBusBottleneck.includes('rank-3'), 'bottleneck bus stop keeps rank-3 highlight');
+    assert.ok(rowBusBottleneck.includes('class="observatori-cell-delay" style="color:var(--accent-live);">+1,8 min</td>'), 'bottleneck bus stop within 3m on-time band uses var(--accent-live)');
+    assert.ok(rowBusBottleneck.includes('bottleneck-hour-badge'), 'bottleneck bus stop with 2.0m critical hour (>= 1.5m) keeps bottleneck-hour-badge');
+
+    // 4. Null delays
+    const rowNull = rowFor('Parada Null');
+    assert.ok(!rowNull.includes('rank-1'), 'null delay stop does not get rank-1 highlight');
+    assert.ok(rowNull.includes('class="observatori-cell-delay" style="color:var(--text-muted);">—</td>'), 'null avgDelay renders — with var(--text-muted)');
+    assert.ok(!rowNull.includes('0.0 min') && !rowNull.includes('0 min'), 'null delays never coerce to 0.0 min or 0 min');
+    assert.ok(!rowNull.includes('bottleneck-hour-badge'), 'null criticalHourAvgDelay omits bottleneck-hour-badge');
+    assert.ok(rowNull.includes('dades.stopsPunctual'), 'null delay stop renders dades.stopsPunctual');
+    assert.ok(rowNull.includes('<td class="observatori-col-desktop observatori-cell-muted-nowrap">—</td>'), 'null maxDelay renders —');
+
+    // 5. Empty-string and undefined delays
+    const rowEmpty = rowFor('Parada Empty');
+    assert.ok(!rowEmpty.includes('rank-2'), 'empty-string delay stop does not get rank-2 highlight');
+    assert.ok(rowEmpty.includes('class="observatori-cell-delay" style="color:var(--text-muted);">—</td>'), 'empty-string avgDelay renders — with var(--text-muted)');
+    assert.ok(rowEmpty.includes('<td class="observatori-col-desktop observatori-cell-muted-nowrap">—</td>'), 'undefined maxDelay renders —');
+
+    // 6. Early bus stop
+    const rowEarly = rowFor('Parada Early');
+    assert.ok(!rowEarly.includes('u-text-live'), 'early bus stop does not get u-text-live');
+    assert.ok(rowEarly.includes('class="observatori-cell-delay" style="color:var(--punct-early);">-2 min</td>'), 'early bus stop (< -1m) uses var(--punct-early) and -2 min');
+    assert.ok(rowEarly.includes('>-0,5 min</td>'), 'early bus stop formats negative maxDelay as -0,5 min');
+
+    // 7 & 8. Omitted threshold defaults (3m)
+    const rowDefaultOnTime = rowFor('Parada Default OnTime');
+    assert.ok(!rowDefaultOnTime.includes('rank-1'), 'omitted threshold defaults to 3m so +2.5m is not severe');
+    assert.ok(rowDefaultOnTime.includes('class="observatori-cell-delay" style="color:var(--accent-live);">+2,5 min</td>'), 'omitted threshold colors +2,5 min with var(--accent-live)');
+    assert.ok(rowDefaultOnTime.includes('dades.stopsPunctual'), 'omitted threshold renders dades.stopsPunctual at +2.5m');
+
+    const rowDefaultLate = rowFor('Parada Default Late');
+    assert.ok(rowDefaultLate.includes('rank-2'), 'omitted threshold marks +3.5m (> 3m) as severe with rank-2');
+    assert.ok(rowDefaultLate.includes('class="observatori-cell-delay" style="color:var(--accent-danger);">+3,5 min</td>'), 'omitted threshold colors +3,5 min with var(--accent-danger)');
+    assert.ok(rowDefaultLate.includes('dades.stopsUniform'), 'omitted threshold severe stop without critical hour renders dades.stopsUniform');
+
+    // 9. Bottleneck rail stop without critical hour
+    const rowRailUniform = rowFor('Sants (Rodalies Uniform)');
+    assert.ok(rowRailUniform.includes('dades.stopsUniform'), 'bottleneck rail stop without critical hour renders dades.stopsUniform');
+
+    ok('#23: stop rankings apply operator onTimeMaxMins/isBottleneck thresholds, delayColor, and null-safe formatSignedDelay');
+  }
+
   console.log('🎉 ALL DADES FRONTEND AUDIT TESTS PASSED!');
 })().catch(err => {
   console.error('❌ Test failed:', err);

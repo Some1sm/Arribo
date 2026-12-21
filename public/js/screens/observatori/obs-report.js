@@ -427,14 +427,19 @@
         `;
       }
 
+      const numOrNull = (v) => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
       const renderStopRow = (st) => {
-        const sAvg = Number(st.avgDelay) || 0;
-        const sAvgStr = sAvg > 0 ? `+${st.avgDelay} min` : (sAvg < 0 ? `${st.avgDelay} min` : '0.0 min');
-        const sMaxStr = Number(st.maxDelay) > 0 ? `+${st.maxDelay} min` : `${st.maxDelay || 0} min`;
+        const onTimeMaxMins = numOrNull(st.onTimeMaxMins) ?? 3;
+        const avgDelayNum = numOrNull(st.avgDelay);
+        const criticalHourAvgDelayNum = numOrNull(st.criticalHourAvgDelay);
+        const sAvgStr = this.formatSignedDelay(st.avgDelay, ' min', { dec: true });
+        const sMaxStr = this.formatSignedDelay(st.maxDelay, ' min', { dec: true });
         const lColor = this.getLineColor(st.lineCode, st.agencyId);
         const badgeTextColor = this.chipInk(lColor);
-        const isSevereStop = sAvg >= 1.5 || (st.severeLatePct || 0) >= 20;
-        const avgDelayClass = sAvg >= 1.5 ? 'u-text-danger' : (sAvg >= 0.8 ? 'u-text-warning' : 'u-text-live');
+        const isSevereStop = typeof st.isBottleneck === 'boolean'
+          ? st.isBottleneck
+          : ((avgDelayNum !== null && avgDelayNum > onTimeMaxMins) || (numOrNull(st.severeLatePct) ?? 0) >= 20);
+        const hasCriticalHourBadge = Boolean(st.criticalHour && st.criticalHour !== '--' && criticalHourAvgDelayNum !== null && criticalHourAvgDelayNum >= (onTimeMaxMins > 3 ? onTimeMaxMins : 1.5));
         return `
         <tr>
           <td class="sticky-col observatori-cell-primary">
@@ -448,14 +453,14 @@
             <span class="observatori-line-badge observatori-line-badge-compact" style="background:${lColor}; color:${badgeTextColor};">${this.esc(st.lineCode)}</span>
           </td>
           <td class="observatori-col-desktop observatori-cell-muted-nowrap">${this.esc(st.agency)}</td>
-          <td class="observatori-cell-delay ${avgDelayClass}">${sAvgStr}</td>
+          <td class="observatori-cell-delay" style="color:${this.delayColor(st.avgDelay, onTimeMaxMins)};">${sAvgStr}</td>
           <td class="observatori-cell-center-nowrap">
             ${st.severeLatePct > 0 ? `
               <span class="observatori-rate-pill ${st.severeLatePct >= 30 ? 'is-severe' : (st.severeLatePct >= 20 ? 'is-warn' : 'is-mild')}">${st.severeLatePct}%</span>
             ` : '<span class="observatori-rate-zero">0%</span>'}
           </td>
           <td class="u-nowrap">
-            ${st.criticalHour && st.criticalHour !== '--' && Number(st.criticalHourAvgDelay) >= 1.5 ? `
+            ${hasCriticalHourBadge ? `
               <div class="bottleneck-hour-badge" title="${this.esc(this.t('dades.criticalHourTip', { d: st.criticalHourAvgDelay }))}">
                 <span class="badge-time">${this.esc(st.criticalHour)}</span>
                 <span class="badge-delay">(${this.formatSignedDelay(st.criticalHourAvgDelay, 'm', { dec: true })})</span>
