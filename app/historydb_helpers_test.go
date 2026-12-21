@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 func TestTimesProvenanceHelpers(t *testing.T) {
@@ -370,5 +371,70 @@ func TestSQLValueConversionsAndFunctions(t *testing.T) {
 	}
 	if rNullStop.Num("v") != 1 {
 		t.Errorf("is_telemetry_anomaly(nightTs, 25, NULL, 'L1') = %v, want 1", rNullStop.Num("v"))
+	}
+}
+
+func TestEachOnInternCap(t *testing.T) {
+	h := newTestHistoryDB(t)
+	r, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer r.close()
+
+	// Emit eachOnInternMaxEntries + 10 distinct short strings, then repeat
+	// one string from below the cap (index 0) and one from above the cap
+	// (index eachOnInternMaxEntries + 5).
+	totalDistinct := eachOnInternMaxEntries + 10
+	q := `
+		WITH RECURSIVE cnt(x) AS (
+			SELECT 0
+			UNION ALL
+			SELECT x + 1 FROM cnt WHERE x + 1 < ?
+		)
+		SELECT printf('k_%06d', x) AS s FROM cnt
+		UNION ALL SELECT 'k_000000'
+		UNION ALL SELECT printf('k_%06d', ?)
+	`
+	var (
+		count                int
+		firstBelow, repBelow string
+		firstAbove, repAbove string
+		aboveIdx             = eachOnInternMaxEntries + 5
+	)
+	if err := r.each(q, []any{totalDistinct, aboveIdx}, func(_ []string, vals []any) bool {
+		s, ok := vals[0].(string)
+		if !ok {
+			t.Fatalf("row %d: got %T, want string", count, vals[0])
+		}
+		switch count {
+		case 0:
+			firstBelow = s
+		case aboveIdx:
+			firstAbove = s
+		case totalDistinct:
+			repBelow = s
+		case totalDistinct + 1:
+			repAbove = s
+		}
+		count++
+		return true
+	}); err != nil {
+		t.Fatalf("r.each: %v", err)
+	}
+	if count != totalDistinct+2 {
+		t.Fatalf("scanned %d rows, want %d", count, totalDistinct+2)
+	}
+	if firstBelow != repBelow || firstBelow != "k_000000" {
+		t.Fatalf("below-cap value mismatch: first=%q rep=%q", firstBelow, repBelow)
+	}
+	if firstAbove != repAbove {
+		t.Fatalf("above-cap value mismatch: first=%q rep=%q", firstAbove, repAbove)
+	}
+	if unsafe.StringData(firstBelow) != unsafe.StringData(repBelow) {
+		t.Errorf("expected below-cap string %q to be interned and share backing memory", firstBelow)
+	}
+	if unsafe.StringData(firstAbove) == unsafe.StringData(repAbove) {
+		t.Errorf("expected above-cap string %q not to be inserted into capped intern map", firstAbove)
 	}
 }

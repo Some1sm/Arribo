@@ -5,6 +5,7 @@ package main
 // _serviceFilter / _setRelinkWindows.
 
 import (
+	"database/sql"
 	"log"
 	"math"
 	"sort"
@@ -159,27 +160,7 @@ func (rdr *dbReader) loadVehicleSampleCache(windows []vehicleTimeWindow, needSch
 			b.WriteString("SELECT * FROM (SELECT ? AS _rangeIdx, " + colsSQL + " FROM delay_logs WHERE vehicle_id = ? AND timestamp >= ? AND timestamp <= ? AND " + validDelaySQL + " ORDER BY timestamp ASC LIMIT ?)")
 			args = append(args, float64(i), r.vehicleID, r.fromTs, r.toTs, float64(lim))
 		}
-		err := rdr.each(b.String(), args, func(_ []string, vals []any) bool {
-			idx := int(jsNumber(vals[0]))
-			if idx < 0 || idx >= len(chunk) {
-				return true
-			}
-			s := vehicleSample{
-				vehicleID: sqlStr(vals[1]),
-				lineCode:  sqlStr(vals[2]),
-				direction: sqlStr(vals[3]),
-				delayMins: jsNumber(vals[4]),
-				timestamp: jsNumber(vals[5]),
-				stopName:  sqlStr(vals[6]),
-			}
-			if needSchedTime && len(vals) > 7 {
-				s.scheduledTime = sqlStr(vals[7])
-				s.hasSchedTime = true
-			}
-			chunk[idx].rows = append(chunk[idx].rows, s)
-			return true
-		})
-		if err != nil {
+		if err := scanVehicleSampleChunk(rdr, b.String(), args, chunk, needSchedTime); err != nil {
 			return nil, err
 		}
 		for i := range chunk {
@@ -841,42 +822,43 @@ func (r *dbReader) scanPhantomCandidates(sc lineScope, collectBacks bool) (phant
 	}
 
 	var (
-		hasPrev       bool
-		prevVehID     string
-		prevHasLine   bool
-		prevLineUpper string
-		prevDir       string
-		prevDirRaw    any
-		prevTs        float64
-		prevDelay     float64
+		hasPrev, prevHasLine         bool
+		prevVehID, prevLineUpper     string
+		prevDirNS                    sql.NullString
+		prevTs, prevDelay            float64
+		vehNS, lineNS, dirNS, stopNS sql.NullString
+		tsVal, delayVal              numScan
 	)
 
-	err := r.each(phantomScanQuerySQL(sc.lineWhereSQL), sc.args(), func(_ []string, vals []any) bool {
-		vehID := sqlStr(vals[0])
-		hasLine := vals[1] != nil
+	rows, cancel, err := r.queryRows(phantomScanQuerySQL(sc.lineWhereSQL), sc.args()...)
+	if err != nil {
+		return phantomCands{}, nil, err
+	}
+	defer cancel()
+	defer rows.Close()
+	for rows.Next() {
+		if err := rows.Scan(&vehNS, &lineNS, &dirNS, &tsVal, &delayVal, &stopNS); err != nil {
+			return phantomCands{}, nil, err
+		}
+		vehID := vehNS.String
+		hasLine := lineNS.Valid
 		lineUpper := ""
 		if hasLine {
-			lineUpper = upperStringFast(sqlStr(vals[1]))
+			lineUpper = upperStringFast(lineNS.String)
 		}
-		dirRaw := vals[2]
-		dirStr := sqlStr(dirRaw)
-		ts := jsNumber(vals[3])
-		delay := jsNumber(vals[4])
+		dirStr := dirNS.String
+		ts, delay := tsVal.f, delayVal.f
 
 		if hasPrev && vehID == prevVehID && hasLine && prevHasLine && lineUpper == prevLineUpper {
+			prevDir := prevDirNS.String
 			isDrop := prevDelay-delay >= relinkDropMins && ts-prevTs <= relinkWindowMs && dirStr != "" && dirStr == prevDir
 			isChange := dirStr != "" && prevDir != "" && dirStr != prevDir
 			isRise := prevDelay >= jumpFromMinMins && delay-prevDelay >= jumpMinMins && ts-prevTs <= jumpMaxGapMs && (delay-prevDelay)*60000 > (ts-prevTs)+jumpSlackMins*60000
 			if isDrop || isChange || isRise {
 				row := O(
-					"vehicleId", vehID,
-					"lineCode", lineUpper,
-					"direction", dirRaw,
-					"timestamp", ts,
-					"delayMins", delay,
-					"prevTs", prevTs,
-					"prevDelay", prevDelay,
-					"prevDirection", prevDirRaw,
+					"vehicleId", vehID, "lineCode", lineUpper,
+					"direction", nullStrToAny(dirNS), "timestamp", ts, "delayMins", delay,
+					"prevTs", prevTs, "prevDelay", prevDelay, "prevDirection", nullStrToAny(prevDirNS),
 				)
 				if isDrop {
 					pc.drops = append(pc.drops, row)
@@ -890,21 +872,14 @@ func (r *dbReader) scanPhantomCandidates(sc lineScope, collectBacks bool) (phant
 			}
 		}
 
-		prevVehID = vehID
-		prevHasLine = hasLine
-		prevLineUpper = lineUpper
-		prevDir = dirStr
-		prevDirRaw = dirRaw
-		prevTs = ts
-		prevDelay = delay
-		hasPrev = true
+		prevVehID, prevHasLine, prevLineUpper = vehID, hasLine, lineUpper
+		prevDirNS, prevTs, prevDelay, hasPrev = dirNS, ts, delay, true
 
 		if backScanner != nil && delay >= backMinDelayMins {
-			backScanner.add(vehID, lineUpper, dirStr, sqlStr(vals[5]), ts, delay)
+			backScanner.add(vehID, lineUpper, dirStr, stopNS.String, ts, delay)
 		}
-		return true
-	})
-	if err != nil {
+	}
+	if err := rows.Err(); err != nil {
 		return phantomCands{}, nil, err
 	}
 	if backScanner == nil {
@@ -1087,38 +1062,53 @@ func (r *dbReader) populateExcludedTable(tempName, table, tsCol, filterSQL strin
 		q = `SELECT id, vehicle_id, line_code, timestamp, delay_mins, stop_name FROM ` + table +
 			` WHERE ` + tsCol + ` >= ? AND ` + tsCol + ` <= ?` + filterSQL
 	}
-	var excludedIDs []int64
-	err := r.each(q, args, func(_ []string, vals []any) bool {
+	rows, cancel, err := r.queryRows(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	defer rows.Close()
+	var (
+		excludedIDs                            []int64
+		idVal                                  int64
+		vehNS, lineNS, stopNS, lastLineNS      sql.NullString
+		firstTsVal, lastTsVal, tsVal, delayVal numScan
+		lastLineAny                            any
+		lineCacheInit                          bool
+	)
+	for rows.Next() {
 		if isVisits {
-			lastTsTruthy := truthy(vals[4])
-			lastTs := jsNumber(vals[4])
-			excluded := false
-			if vals[1] != nil && vals[2] != nil && vals[3] != nil {
-				excluded = idx.hasOverlapping(sqlStr(vals[1]), sqlStr(vals[2]), jsNumber(vals[3]), lastTs)
+			err = rows.Scan(&idVal, &vehNS, &lineNS, &firstTsVal, &lastTsVal, &delayVal, &stopNS)
+		} else {
+			err = rows.Scan(&idVal, &vehNS, &lineNS, &tsVal, &delayVal, &stopNS)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !lineCacheInit || lineNS != lastLineNS {
+			lastLineNS, lastLineAny, lineCacheInit = lineNS, nullStrToAny(lineNS), true
+		}
+		excluded := false
+		if isVisits {
+			if vehNS.Valid && lineNS.Valid && firstTsVal.valid {
+				excluded = idx.hasOverlapping(vehNS.String, lineNS.String, firstTsVal.f, lastTsVal.f)
 			}
 			if !excluded {
-				excluded = isTelemetryAnomalyValues(lastTsTruthy, lastTs, jsNumber(vals[5]), sqlStr(vals[6]), vals[2])
-			}
-			if excluded {
-				excludedIDs = append(excludedIDs, int64(jsNumber(vals[0])))
+				excluded = isTelemetryAnomalyValues(lastTsVal.valid && truthyNum(lastTsVal.f), lastTsVal.f, delayVal.f, stopNS.String, lastLineAny)
 			}
 		} else {
-			tsTruthy := truthy(vals[3])
-			ts := jsNumber(vals[3])
-			excluded := false
-			if vals[1] != nil && vals[2] != nil {
-				excluded = idx.hasCovering(sqlStr(vals[1]), sqlStr(vals[2]), ts)
+			if vehNS.Valid && lineNS.Valid {
+				excluded = idx.hasCovering(vehNS.String, lineNS.String, tsVal.f)
 			}
 			if !excluded {
-				excluded = isTelemetryAnomalyValues(tsTruthy, ts, jsNumber(vals[4]), sqlStr(vals[5]), vals[2])
-			}
-			if excluded {
-				excludedIDs = append(excludedIDs, int64(jsNumber(vals[0])))
+				excluded = isTelemetryAnomalyValues(tsVal.valid && truthyNum(tsVal.f), tsVal.f, delayVal.f, stopNS.String, lastLineAny)
 			}
 		}
-		return true
-	})
-	if err != nil {
+		if excluded {
+			excludedIDs = append(excludedIDs, idVal)
+		}
+	}
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	if err := r.insertExcludedIDs(tempName, excludedIDs); err != nil {
