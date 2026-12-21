@@ -179,6 +179,7 @@ var gironaCatalog = struct {
 	loaded     bool
 	loadedPath string
 	savedAt    time.Time
+	version    uint64
 	lines      map[string]*gironaAppBusLineCatalog
 }{
 	lines: map[string]*gironaAppBusLineCatalog{},
@@ -231,7 +232,9 @@ func loadGironaCatalogFromDisk() int {
 	gironaCatalog.savedAt = cf.SavedAt
 	gironaCatalog.loaded = true
 	gironaCatalog.loadedPath = path
+	gironaCatalog.version++
 	gironaCatalog.mu.Unlock()
+	gironaResetResolvedStopCache()
 	return len(valid)
 }
 
@@ -271,13 +274,18 @@ func gironaEnsureCatalogLoaded() {
 }
 
 func gironaCatalogGetLine(lineNum string) *gironaAppBusLineCatalog {
+	cat, _ := gironaCatalogGetLineWithVersion(lineNum)
+	return cat
+}
+
+func gironaCatalogGetLineWithVersion(lineNum string) (*gironaAppBusLineCatalog, uint64) {
 	if lineNum == "" {
-		return nil
+		return nil, 0
 	}
 	gironaEnsureCatalogLoaded()
 	gironaCatalog.mu.RLock()
 	defer gironaCatalog.mu.RUnlock()
-	return gironaCatalog.lines[lineNum]
+	return gironaCatalog.lines[lineNum], gironaCatalog.version
 }
 
 func gironaCatalogNeedsSync(now time.Time) bool {
@@ -468,171 +476,16 @@ func syncGironaAppBusCatalog(ctx context.Context, now time.Time) int {
 	gironaCatalog.savedAt = now
 	gironaCatalog.loaded = true
 	gironaCatalog.loadedPath = path
+	gironaCatalog.version++
 	gironaCatalog.mu.Unlock()
+	gironaResetResolvedStopCache()
 	if err := saveGironaCatalogToDisk(); err != nil {
 		log.Printf("[Girona] %v", err)
 	}
 	return len(updated)
 }
 
-// --- Stop-name normalization, stop-code fallback & dynamic direction mapping ---
-
-var (
-	reGironaParen     = regexp.MustCompile(`\([^)]*\)`)
-	reGironaNonAlnum  = regexp.MustCompile(`[^a-z0-9]+`)
-	reGironaMuniPref  = regexp.MustCompile(`^(?:girona|salt|sarria de ter|sant julia de ramis|vilablareix|aiguaviva|fornells de la selva)\s*[-,:]\s*`)
-	reGironaDestPref  = regexp.MustCompile(`^destinacio\s+`)
-	reGironaWeekendRe = regexp.MustCompile(`\b(?:nomes\s+(?:dissabte|dissabtes|diumenge|diumenges|festiu|festius|cap\s+de\s+setmana|caps\s+de\s+setmana)|cap\s+de\s+setmana|caps\s+de\s+setmana|dissabtes\s+i\s+festius|diumenges\s+i\s+festius|dissabtes\s+i\s+diumenges|weekend)\b`)
-)
-
-var gironaStopWords = map[string]bool{
-	"c": true, "carrer": true, "av": true, "avgda": true, "avinguda": true,
-	"pl": true, "placa": true, "pg": true, "passeig": true, "rbla": true, "rambla": true,
-	"ctra": true, "carretera": true, "de": true, "del": true, "dels": true, "d": true,
-	"la": true, "les": true, "el": true, "els": true, "l": true, "i": true, "a": true, "al": true,
-	"per": true, "num": true, "n": true, "s": true,
-	"girona": true, "salt": true, "sarria": true, "ter": true, "sant": true, "julia": true, "ramis": true,
-}
-
-func gironaNormStopName(s string) string {
-	n := foldAccents(s)
-	n = reGironaDestPref.ReplaceAllString(n, "")
-	n = reGironaParen.ReplaceAllString(n, " ")
-	n = reGironaMuniPref.ReplaceAllString(n, "")
-	n = reGironaNonAlnum.ReplaceAllString(n, " ")
-	return strings.TrimSpace(n)
-}
-
-func gironaNormTokens(s string) []string {
-	n := gironaNormStopName(s)
-	if n == "" {
-		return nil
-	}
-	fields := strings.Fields(n)
-	out := make([]string, 0, len(fields))
-	for _, f := range fields {
-		if gironaStopWords[f] {
-			continue
-		}
-		out = append(out, f)
-	}
-	if len(out) == 0 {
-		return fields
-	}
-	return out
-}
-
-func gironaNameSimilarity(a, b string) float64 {
-	na := gironaNormStopName(a)
-	nb := gironaNormStopName(b)
-	if na == "" || nb == "" {
-		return 0
-	}
-	if na == nb {
-		return 1.0
-	}
-	ta := gironaNormTokens(a)
-	tb := gironaNormTokens(b)
-	if len(ta) == 0 || len(tb) == 0 {
-		return 0
-	}
-	setA := make(map[string]bool, len(ta))
-	for _, t := range ta {
-		setA[t] = true
-	}
-	setB := make(map[string]bool, len(tb))
-	for _, t := range tb {
-		setB[t] = true
-	}
-	inter := 0
-	for t := range setA {
-		if setB[t] {
-			inter++
-		}
-	}
-	if inter == 0 {
-		return 0
-	}
-	union := len(setA) + len(setB) - inter
-	jaccard := float64(inter) / float64(union)
-	minLen := len(setA)
-	if len(setB) < minLen {
-		minLen = len(setB)
-	}
-	containment := float64(inter) / float64(minLen)
-	if containment == 1.0 && minLen >= 2 {
-		return math.Max(jaccard, 0.85)
-	}
-	return 0.6*jaccard + 0.4*containment
-}
-
-// gironaIsWeekendOnlyStop reports whether a stop's GTFS or appbus name marks
-// it as weekend/holiday-only service when queried on a Monday–Friday weekday.
-func gironaIsWeekendOnlyStop(stopName, catName string, now time.Time) bool {
-	wd := now.In(madrid).Weekday()
-	if wd == time.Saturday || wd == time.Sunday {
-		return false
-	}
-	if stopName != "" && reGironaWeekendRe.MatchString(foldAccents(stopName)) {
-		return true
-	}
-	if catName != "" && reGironaWeekendRe.MatchString(foldAccents(catName)) {
-		return true
-	}
-	return false
-}
-
-// gironaStopCodiForLine resolves the valid appbus `codi` for a stop on a given
-// line and direction ("anada", "tornada", or ""). When the app_index.php
-// catalog is loaded for lineNum, numeric stop_codes are validated against the
-// line's known appbus codes; missing, "null", or non-appbus Generalitat codes
-// are resolved via normalized stop-name and direction-sequence matching.
-func gironaStopCodiForLine(agencyID, lineNum, dirWord string, stop rtLineStop, stopIdx, totalStops int) string {
-	cat := gironaCatalogGetLine(lineNum)
-	if cat == nil {
-		return gironaStopCodi(agencyID, stop)
-	}
-	dirStops := cat.stopsForDir(dirWord)
-	if len(dirStops) == 0 {
-		dirStops = cat.stopsForDir("")
-	}
-	validCodes := make(map[string]bool, len(dirStops))
-	for _, s := range dirStops {
-		validCodes[s.Codi] = true
-	}
-	if sc := strings.TrimSpace(stop.StopCode); isNumericStopCode(sc) && validCodes[sc] {
-		return sc
-	}
-	if agencyID != gencatBusAgencyID {
-		if id := strings.TrimSpace(stop.ID); isNumericStopCode(id) && validCodes[id] {
-			return id
-		}
-	}
-	if strings.TrimSpace(stop.Name) == "" || len(dirStops) == 0 {
-		return ""
-	}
-	bestCodi := ""
-	bestScore := 0.0
-	for ci, cs := range dirStops {
-		sim := gironaNameSimilarity(stop.Name, cs.Name)
-		if sim < 0.60 {
-			continue
-		}
-		score := sim
-		// Tie-break duplicate/similar names using relative sequence position.
-		if stopIdx >= 0 && totalStops > 1 && len(dirStops) > 1 {
-			relGTFS := float64(stopIdx) / float64(totalStops-1)
-			relCat := float64(ci) / float64(len(dirStops)-1)
-			dist := math.Abs(relGTFS - relCat)
-			score += 0.15 * (1.0 - dist)
-		}
-		if score > bestScore {
-			bestScore = score
-			bestCodi = cs.Codi
-		}
-	}
-	return bestCodi
-}
+// --- Dynamic direction mapping ---
 
 func gironaScoreDirection(agencyID string, d *rtLineDirection, catStops []gironaAppBusStop, oppStops []gironaAppBusStop, dirLabel string) float64 {
 	if d == nil || len(d.Stops) == 0 || len(catStops) == 0 {
@@ -1122,7 +975,7 @@ func gironaLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 	if lineNum == "" {
 		return nil
 	}
-	cat := gironaCatalogGetLine(lineNum)
+	cat, catVer := gironaCatalogGetLineWithVersion(lineNum)
 	prof := gironaProfileForLine(agencyID, lineCode)
 	dirMap := gironaResolveDirectionMap(agencyID, prof, cat)
 
@@ -1146,7 +999,12 @@ func gironaLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 			}
 		}
 		stopIdx, totalStops := gironaFindStopInProfile(prof, gd, stop.ID)
-		codi := gironaStopCodiForLine(agencyID, lineNum, dw, stop, stopIdx, totalStops)
+		var codi string
+		if tbl := gironaResolveDirectionStops(agencyID, lineCode, lineNum, gd, dw, prof, cat, catVer); tbl != nil && stopIdx >= 0 && stopIdx < len(tbl.byIndex) {
+			codi = tbl.byIndex[stopIdx]
+		} else {
+			codi = gironaStopCodiForLine(agencyID, lineNum, dw, stop, stopIdx, totalStops)
+		}
 		if codi == "" {
 			continue
 		}
@@ -1562,7 +1420,7 @@ func gironaBusLineBusRecords(ctx context.Context, agencyID string, op *rtCatalog
 		route.Code = code
 	}
 
-	cat := gironaCatalogGetLine(lineNum)
+	cat, catVer := gironaCatalogGetLineWithVersion(lineNum)
 	dirMap := gironaResolveDirectionMap(agencyID, prof, cat)
 
 	type reqItem struct {
@@ -1590,6 +1448,7 @@ func gironaBusLineBusRecords(ctx context.Context, agencyID string, op *rtCatalog
 				dirWord = "tornada"
 			}
 		}
+		tbl := gironaResolveDirectionStops(agencyID, code, lineNum, dirStr, dirWord, prof, cat, catVer)
 		// Pre-filter to stops with a valid resolved appbus codi (and exclude
 		// weekend-only notices on weekdays) before sampling indices.
 		eligible := make([]eligibleStop, 0, len(d.Stops))
@@ -1597,7 +1456,12 @@ func gironaBusLineBusRecords(ctx context.Context, agencyID string, op *rtCatalog
 			if st.ID == "" {
 				continue
 			}
-			codi := gironaStopCodiForLine(agencyID, lineNum, dirWord, st, si, len(d.Stops))
+			var codi string
+			if tbl != nil && si < len(tbl.byIndex) {
+				codi = tbl.byIndex[si]
+			} else {
+				codi = gironaStopCodiForLine(agencyID, lineNum, dirWord, st, si, len(d.Stops))
+			}
 			if codi == "" {
 				continue
 			}

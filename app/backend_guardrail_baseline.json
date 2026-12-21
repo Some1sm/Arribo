@@ -7,7 +7,7 @@
     "app/anomalies.go": 1145,
     "app/express.go": 1242,
     "app/geo.go": 1247,
-    "app/girona.go": 2004,
+    "app/girona.go": 1868,
     "app/gtfsrt.go": 1203,
     "app/gtfsrtpoll.go": 1219,
     "app/historydb.go": 2299,

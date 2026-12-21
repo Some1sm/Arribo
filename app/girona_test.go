@@ -28,7 +28,9 @@ func resetGironaCachesForTest() {
 	gironaCatalog.lines = map[string]*gironaAppBusLineCatalog{}
 	gironaCatalog.loaded = false
 	gironaCatalog.loadedPath = ""
+	gironaCatalog.version++
 	gironaCatalog.mu.Unlock()
+	gironaResetResolvedStopCache()
 }
 
 func TestGironaLineNumberAndHTMLParser(t *testing.T) {
@@ -1536,5 +1538,330 @@ func TestGironaPollerBackoffIsolationAndInterleaving(t *testing.T) {
 	b.recordResult(gironaAgencyID, "girona:L1", 2, now)
 	if !b.agencyReady(gironaAgencyID, now) || b.agencyReady(gencatBusAgencyID, now) {
 		t.Fatal("expected only girona backoff cleared after live buses returned")
+	}
+}
+
+func TestGironaMultiStageStopNameNormalizationAndLandmarkSeparation(t *testing.T) {
+	// 1. Selective parenthetical filtering preserves landmarks and strips boilerplate.
+	if got := gironaNormStopName("Santa Eugènia (Plaça Rodona) 1"); !strings.Contains(got, "rodona") {
+		t.Errorf("expected landmark 'rodona' preserved, got %q", got)
+	}
+	if got := gironaNormStopName("Passeig dels Països Catalans (Mercadona)"); !strings.Contains(got, "mercadona") {
+		t.Errorf("expected landmark 'mercadona' preserved, got %q", got)
+	}
+	if got := gironaNormStopName("Passeig d'Olot (pavelló Santa Eugènia)"); !strings.Contains(got, "pavello") {
+		t.Errorf("expected landmark 'pavello' preserved, got %q", got)
+	}
+	if got := gironaNormStopName("Sarrià de Ter (Ajuntament)"); got != "ajuntament" {
+		t.Errorf("expected 'ajuntament', got %q", got)
+	}
+	if got := gironaNormStopName("c. Riu Güell (direcció Salt)"); got != "riu guell" {
+		t.Errorf("expected boilerplate '(direcció Salt)' stripped, got %q", got)
+	}
+	if got := gironaNormStopName("avinguda Capellades (parada bus)"); got != "capellades" {
+		t.Errorf("expected boilerplate '(parada bus)' stripped, got %q", got)
+	}
+	if got := gironaNormStopName("Destinació Vila-roja (per Pedret)"); got != "vila roja" {
+		t.Errorf("expected route-via '(per Pedret)' stripped, got %q", got)
+	}
+
+	// 2. Catalan abbreviation canonicalization & compound splits.
+	if sim := gironaNameSimilarity("Salt - TERM.BUS", "Terminal Bus (Salt)"); sim < 0.90 {
+		t.Errorf("TERM.BUS vs Terminal Bus similarity = %.2f, want >= 0.90", sim)
+	}
+	if sim := gironaNameSimilarity("Santa Eugènia - ROVIRA V.", "C. Sta. Eugènia - C. Rovira i Virgili"); sim < 0.80 {
+		t.Errorf("ROVIRA V. vs Rovira i Virgili similarity = %.2f, want >= 0.80", sim)
+	}
+	if sim := gironaNameSimilarity("Salt - FR.MACIÀ", "EUSES - C. F. Macià (Salt)"); sim < 0.70 {
+		t.Errorf("FR.MACIÀ vs EUSES - C. F. Macià similarity = %.2f, want >= 0.70", sim)
+	}
+	if sim := gironaNameSimilarity("Salt (Major) - DR.FERRAN", "C. Major - C. Doctor Ferran (Salt)"); sim < 0.90 {
+		t.Errorf("DR.FERRAN vs Doctor Ferran similarity = %.2f, want >= 0.90", sim)
+	}
+	if sim := gironaNameSimilarity("Salt - ESTACIÓJOVE 2", "Av. P. Catalans - Estació Jove (Salt)"); sim < 0.65 {
+		t.Errorf("ESTACIÓJOVE 2 vs Estació Jove similarity = %.2f, want >= 0.65", sim)
+	}
+	if sim := gironaNameSimilarity("crtra. Barcelona (direcció UdG)", "C. Barcelona"); sim < 0.90 {
+		t.Errorf("crtra. Barcelona vs C. Barcelona similarity = %.2f, want >= 0.90", sim)
+	}
+
+	// 3. Landmark conflict prevents false same-avenue matches.
+	if sim := gironaNameSimilarity("Passeig dels Països Catalans (Mercadona)", "Pg. Països Catalans - Estació Jove (Salt)"); sim >= 0.60 {
+		t.Errorf("Mercadona vs Estació Jove must be suppressed (< 0.60), got %.2f", sim)
+	}
+	if sim := gironaNameSimilarity("Passeig dels Països Catalans (Mercadona)", "Pg. Països Catalans - Pg. M. de Camps (Salt)"); sim >= 0.60 {
+		t.Errorf("Mercadona vs Pg. M. de Camps must be suppressed (< 0.60), got %.2f", sim)
+	}
+	if sim := gironaNameSimilarity("Passeig d'Olot (pavelló Santa Eugènia)", "Pg. d'Olot - c. del Turó"); sim >= 0.60 {
+		t.Errorf("pavelló Santa Eugènia vs c. del Turó must be suppressed (< 0.60), got %.2f", sim)
+	}
+	if sim := gironaNameSimilarity("Passeig d'Olot (pavelló Santa Eugènia)", "Pg. d'Olot, 41 - Pavelló"); sim < 0.60 {
+		t.Errorf("pavelló Santa Eugènia vs Pg. d'Olot, 41 - Pavelló must match (>= 0.60), got %.2f", sim)
+	}
+}
+
+func TestGironaTeisaAcceptanceStopResolutions(t *testing.T) {
+	resetGironaCachesForTest()
+	t.Cleanup(resetGironaCachesForTest)
+
+	// L3 tornada (dir=0): Mercadona must NOT map to 15249 (Estació Jove);
+	// TERM.BUS -> 16212, ROVIRA V. -> 15229.
+	l3TornadaCat := []gironaAppBusStop{
+		{Codi: "15181", Name: "Pl. de Joan Brossa"},
+		{Codi: "15226", Name: "C. Sta. Eugènia, 44 (La Punxa)"},
+		{Codi: "15225", Name: "Pl. La Rodona"},
+		{Codi: "15229", Name: "C. Sta. Eugènia - C. Rovira i Virgili"},
+		{Codi: "15228", Name: "C. Sta. Eugènia - C. Monar"},
+		{Codi: "15088", Name: "C. Agudes, 14"},
+		{Codi: "17002", Name: "C. del Turó"},
+		{Codi: "15255", Name: "Pg. Països Catalans - Pl. Catalunya (Salt)"},
+		{Codi: "15249", Name: "Pg. Països Catalans - Estació Jove (Salt)"},
+		{Codi: "15260", Name: "Pg. Països Catalans - C. Sambola (Salt)"},
+		{Codi: "15254", Name: "Pg. Països Catalans - Pl. Mercat (Salt)"},
+		{Codi: "15258", Name: "Pg. Països Catalans - Pg. M. de Camps (Salt)"},
+		{Codi: "16335", Name: "Pavelló de Salt (Salt)"},
+		{Codi: "16212", Name: "Terminal Bus (Salt)"},
+		{Codi: "15248", Name: "Espai Gironès (Salt)"},
+	}
+	l3Dir0GTFS := []rtLineStop{
+		{ID: "PF1", StopCode: "null", Name: "Plaça Joan Brossa", Lat: 41.98144, Lon: 2.81717},
+		{ID: "PF2", StopCode: "15226", Name: "Santa Eugènia  44 (Parc Central)", Lat: 41.98105, Lon: 2.81567},
+		{ID: "PF3", StopCode: "15027", Name: "Santa Eugènia (Plaça Rodona) 1", Lat: 41.98003, Lon: 2.81345},
+		{ID: "PF4", StopCode: "null", Name: "Santa Eugènia - ROVIRA V.", Lat: 41.97871, Lon: 2.80995},
+		{ID: "PF5", StopCode: "15228", Name: "Santa Eugènia - MONAR", Lat: 41.97720, Lon: 2.80552},
+		{ID: "PF6", StopCode: "15088", Name: "Santa Eugènia - AGUDES 1", Lat: 41.97663, Lon: 2.80230},
+		{ID: "PF7", StopCode: "null", Name: "Salt - P.CATALUNYA", Lat: 41.97399, Lon: 2.79928},
+		{ID: "PF8", StopCode: "null", Name: "Passeig dels Països Catalans (Mercadona)", Lat: 41.97383, Lon: 2.79926},
+		{ID: "PF9", StopCode: "null", Name: "Salt - Plaça Tres de Març", Lat: 41.97250, Lon: 2.79128},
+		{ID: "PF10", StopCode: "null", Name: "Mercat Municipal (parada bus)", Lat: 41.97211, Lon: 2.78829},
+		{ID: "PF11", StopCode: "null", Name: "Salt - Av. Països Catalans-Marquès de Camps", Lat: 41.97173, Lon: 2.78591},
+		{ID: "PF12", StopCode: "null", Name: "Salt - TERM.BUS", Lat: 41.97047, Lon: 2.78184},
+		{ID: "PF13", StopCode: "16951", Name: "Espai Gironès", Lat: 41.96741, Lon: 2.78093},
+	}
+	resL3D0 := gironaAlignDirectionStops(gencatBusAgencyID, l3Dir0GTFS, l3TornadaCat, nil)
+	if resL3D0[3] != "15229" {
+		t.Errorf("Santa Eugènia - ROVIRA V. = %q, want 15229", resL3D0[3])
+	}
+	if resL3D0[11] != "16212" {
+		t.Errorf("Salt - TERM.BUS = %q, want 16212", resL3D0[11])
+	}
+	if resL3D0[7] == "15249" || resL3D0[7] == "15247" {
+		t.Errorf("Passeig dels Països Catalans (Mercadona) wrongly mapped to %q", resL3D0[7])
+	}
+
+	// L3 anada (dir=1): Salt (Major) - DR.FERRAN -> 15241.
+	l3AnadaCat := []gironaAppBusStop{
+		{Codi: "15248", Name: "Espai Gironès (Salt)"},
+		{Codi: "16212", Name: "Terminal Bus (Salt)"},
+		{Codi: "15244", Name: "C. Major - C. Mercè Rodoreda (Salt)"},
+		{Codi: "15242", Name: "C. Major - Pl. Verdaguer (Salt)"},
+		{Codi: "15241", Name: "C. Major - C. Doctor Ferran (Salt)"},
+	}
+	l3Dir1GTFS := []rtLineStop{
+		{ID: "PA1", StopCode: "16951", Name: "Espai Gironès", Lat: 41.96741, Lon: 2.78093},
+		{ID: "PA2", StopCode: "null", Name: "Salt - TERM.BUS", Lat: 41.97047, Lon: 2.78184},
+		{ID: "PA3", StopCode: "null", Name: "Salt (Major) - RUYRA", Lat: 41.97245, Lon: 2.78154},
+		{ID: "PA4", StopCode: "null", Name: "Salt (Major) - J.VERDAGUER", Lat: 41.97346, Lon: 2.78501},
+		{ID: "PA5", StopCode: "null", Name: "Salt (Major) - DR.FERRAN", Lat: 41.97444, Lon: 2.78828},
+	}
+	resL3D1 := gironaAlignDirectionStops(gencatBusAgencyID, l3Dir1GTFS, l3AnadaCat, nil)
+	if resL3D1[1] != "16212" {
+		t.Errorf("L3 anada Salt - TERM.BUS = %q, want 16212", resL3D1[1])
+	}
+	if resL3D1[4] != "15241" {
+		t.Errorf("Salt (Major) - DR.FERRAN = %q, want 15241", resL3D1[4])
+	}
+
+	// L4 tornada (dir=0): Salt - FR.MACIÀ -> 15250.
+	l4TornadaCat := []gironaAppBusStop{
+		{Codi: "16213", Name: "Hospital Sta. Caterina (Salt)"},
+		{Codi: "15250", Name: "EUSES - C. F. Macià (Salt)"},
+		{Codi: "15248", Name: "Espai Gironès (Salt)"},
+	}
+	l4Dir0GTFS := []rtLineStop{
+		{ID: "PB1", StopCode: "16213", Name: "Salt (Hospital) 1"},
+		{ID: "PB2", StopCode: "null", Name: "Salt - FR.MACIÀ"},
+		{ID: "PB3", StopCode: "16951", Name: "Espai Gironès"},
+	}
+	resL4D0 := gironaAlignDirectionStops(gencatBusAgencyID, l4Dir0GTFS, l4TornadaCat, nil)
+	if resL4D0[1] != "15250" {
+		t.Errorf("Salt - FR.MACIÀ = %q, want 15250", resL4D0[1])
+	}
+
+	// L9 anada (dir=1): Passeig d'Olot (pavelló Santa Eugènia) -> 15156 (NOT 15155).
+	l9AnadaCat := []gironaAppBusStop{
+		{Codi: "15155", Name: "Pg. d'Olot - c. del Turó"},
+		{Codi: "15156", Name: "Pg. d'Olot, 41 - Pavelló"},
+		{Codi: "15153", Name: "Riu Güell"},
+	}
+	l9Dir1GTFS := []rtLineStop{
+		{ID: "PC1", StopCode: "null", Name: "GIRO-c.DEL TURÓ/AGUDES"},
+		{ID: "PC2", StopCode: "null", Name: "Passeig d'Olot (pavelló Santa Eugènia)"},
+		{ID: "PC3", StopCode: "null", Name: "c. Riu Güell (direcció Girona)"},
+	}
+	resL9D1 := gironaAlignDirectionStops(gencatBusAgencyID, l9Dir1GTFS, l9AnadaCat, nil)
+	if resL9D1[1] != "15156" {
+		t.Errorf("Passeig d'Olot (pavelló Santa Eugènia) = %q, want 15156 (must not map to 15155)", resL9D1[1])
+	}
+}
+
+func TestGironaNAP1570CoordinateFallback(t *testing.T) {
+	resetGironaCachesForTest()
+	prevGirona, hadGirona := rtCatalog.Load(gironaAgencyID)
+	t.Cleanup(func() {
+		if hadGirona {
+			rtCatalog.Store(gironaAgencyID, prevGirona)
+		} else {
+			rtCatalog.Delete(gironaAgencyID)
+		}
+		resetGironaCachesForTest()
+	})
+
+	// Seed TMG Girona NAP 1570 catalog with coordinates for appbus stop codes.
+	rtCatalog.Store(gironaAgencyID, &rtCatalogOp{
+		AgencyID: gironaAgencyID,
+		Profiles: map[string]*rtLineProfile{
+			"L1": {
+				Code: "L1",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Stops: []rtLineStop{
+						{ID: "15116", StopCode: "15116", Name: "Pl. U d'Octubre de 2017", Lat: 41.98300, Lon: 2.81990},
+						{ID: "15249", StopCode: "15249", Name: "Pg. Països Catalans - Estació Jove (Salt)", Lat: 41.97385, Lon: 2.79930},
+						{ID: "15999", StopCode: "15999", Name: "Parada Llunyana", Lat: 41.99500, Lon: 2.84000},
+					},
+				}},
+			},
+		},
+	})
+
+	gironaCatalog.mu.Lock()
+	gironaCatalog.lines["6"] = &gironaAppBusLineCatalog{
+		LineNum: "6",
+		AnadaStops: []gironaAppBusStop{
+			{Codi: "15116", Name: "Pl. U d'Octubre de 2017"},
+			{Codi: "15249", Name: "Pg. Països Catalans - Estació Jove (Salt)"},
+			{Codi: "15999", Name: "Parada Llunyana"},
+		},
+	}
+	gironaCatalog.mu.Unlock()
+
+	// 1. Divergent GTFS name within 150 m resolves via NAP 1570 coordinates.
+	nearStop := rtLineStop{
+		ID:       "PF17079062",
+		StopCode: "null",
+		Name:     "Gran Via Jaume I 38 (Pl. Constitució)",
+		Lat:      41.98296,
+		Lon:      2.81986,
+	}
+	if got := gironaStopCodiForLine(gencatBusAgencyID, "6", "anada", nearStop, 0, 3); got != "15116" {
+		t.Errorf("NAP 1570 coordinate fallback = %q, want 15116", got)
+	}
+
+	// 2. Stop > 150 m away with non-appbus code stays unmatched ("").
+	farStop := rtLineStop{
+		ID:       "PF999",
+		StopCode: "1707907",
+		Name:     "Parada Totalment Diferent",
+		Lat:      41.99200, // ~330 m from 15999
+		Lon:      2.84000,
+	}
+	if got := gironaStopCodiForLine(gencatBusAgencyID, "6", "anada", farStop, 2, 3); got != "" {
+		t.Errorf("stop > 150 m away should remain unmatched, got %q", got)
+	}
+
+	// 3. Landmark conflict on same base street blocks spatial fallback even within 150 m.
+	conflictStop := rtLineStop{
+		ID:       "PF888",
+		StopCode: "null",
+		Name:     "Passeig dels Països Catalans (Mercadona)",
+		Lat:      41.97383,
+		Lon:      2.79926,
+	}
+	if got := gironaStopCodiForLine(gencatBusAgencyID, "6", "anada", conflictStop, 1, 3); got != "" {
+		t.Errorf("landmark conflict must block spatial fallback, got %q", got)
+	}
+}
+
+func TestGironaMonotonicAlignmentAndCacheInvalidation(t *testing.T) {
+	t.Setenv("DATA_DIR", t.TempDir())
+	resetGironaCachesForTest()
+	prevGirona, hadGirona := rtCatalog.Load(gironaAgencyID)
+	t.Cleanup(func() {
+		if hadGirona {
+			rtCatalog.Store(gironaAgencyID, prevGirona)
+		} else {
+			rtCatalog.Delete(gironaAgencyID)
+		}
+		resetGironaCachesForTest()
+	})
+
+	prof := &rtLineProfile{
+		Code: "L1800",
+		Directions: []rtLineDirection{{
+			DirectionID: 1,
+			Stops: []rtLineStop{
+				{ID: "G0", StopCode: "null", Name: "Espai Gironès", Lat: 41.9674, Lon: 2.7809},
+				{ID: "G1", StopCode: "null", Name: "Salt - CONSUM", Lat: 41.9710, Lon: 2.7828},
+				{ID: "G2", StopCode: "null", Name: "Salt - P.ST.CUGAT", Lat: 41.9719, Lon: 2.7882},
+				{ID: "G3", StopCode: "16207", Name: "Salt - ESTACIÓJOVE 2", Lat: 41.9732, Lon: 2.7948},
+			},
+		}},
+	}
+	catV1 := &gironaAppBusLineCatalog{
+		LineNum: "9",
+		AnadaStops: []gironaAppBusStop{
+			{Codi: "15248", Name: "Espai Gironès (Salt)"},
+			{Codi: "17030", Name: "Pavelló de Salt (Salt)"},
+			{Codi: "15256", Name: "Av. P. Catalans - Pl. Mercat (Salt)"},
+			{Codi: "16955", Name: "Pg. P. Catalans / Estació Jove (Salt)"},
+		},
+	}
+
+	tbl1 := gironaResolveDirectionStops(gencatBusAgencyID, "L1800", "9", "1", "anada", prof, catV1, 1)
+	if tbl1 == nil || len(tbl1.byIndex) != 4 {
+		t.Fatalf("expected 4 resolved stops, got %+v", tbl1)
+	}
+	wantV1 := []string{"15248", "17030", "15256", "16955"}
+	for i, w := range wantV1 {
+		if tbl1.byIndex[i] != w {
+			t.Errorf("tbl1[%d] = %q, want %q", i, tbl1.byIndex[i], w)
+		}
+	}
+
+	// Second call with same catalog/profile pointers hits the cache.
+	tbl1Cached := gironaResolveDirectionStops(gencatBusAgencyID, "L1800", "9", "1", "anada", prof, catV1, 1)
+	if tbl1Cached != tbl1 {
+		t.Error("expected second call to return cached gironaResolvedDirTable pointer")
+	}
+
+	// Updating catalog version / catalog pointer invalidates the cache.
+	catV2 := &gironaAppBusLineCatalog{
+		LineNum: "9",
+		AnadaStops: []gironaAppBusStop{
+			{Codi: "15248", Name: "Espai Gironès (Salt)"},
+			{Codi: "17031", Name: "Pavelló de Salt Nou (Salt)"},
+			{Codi: "15256", Name: "Av. P. Catalans - Pl. Mercat (Salt)"},
+			{Codi: "16955", Name: "Pg. P. Catalans / Estació Jove (Salt)"},
+		},
+	}
+	tbl2 := gironaResolveDirectionStops(gencatBusAgencyID, "L1800", "9", "1", "anada", prof, catV2, 2)
+	if tbl2 == tbl1 || tbl2.byIndex[1] != "17031" {
+		t.Errorf("expected cache invalidation on catalog update, got tbl2[1]=%q", tbl2.byIndex[1])
+	}
+
+	// Reloading rtCatalog for gironaAgencyID also invalidates the cache.
+	rtCatalog.Store(gironaAgencyID, &rtCatalogOp{
+		AgencyID: gironaAgencyID,
+		Profiles: map[string]*rtLineProfile{
+			"L1": {
+				Code:       "L1",
+				Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "15248", Lat: 41.9674, Lon: 2.7809}}}},
+			},
+		},
+	})
+	tbl3 := gironaResolveDirectionStops(gencatBusAgencyID, "L1800", "9", "1", "anada", prof, catV2, 2)
+	if tbl3 == tbl2 {
+		t.Error("expected cache invalidation when rtCatalog for gironaAgencyID reloads")
 	}
 }
