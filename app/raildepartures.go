@@ -364,7 +364,7 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 			}
 		}
 		// The operator cancelled this trip: shown as cancelled, never as running.
-		cancelled := snap != nil && snap.Canceled[trip]
+		cancelled := tripsFresh && snap.Canceled[trip]
 		if cancelled {
 			delayMins, isRT, discarded, delaySource = nil, false, false, nil
 			expected = aimed

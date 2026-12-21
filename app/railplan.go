@@ -1826,19 +1826,17 @@ func applyLiveRailDelays(legs []railLeg, now int64) []railLeg {
 	snaps := map[string]*rtSnapshot{}
 	running := map[string]bool{}
 	for _, p := range *pp {
-		if s := p.snap.Load(); s != nil {
+		if s := p.snap.Load(); s != nil && rtTripsFresh(p.src.AgencyID, s, nowTime) {
 			snaps[p.src.AgencyID] = s
-			if rtTripsFresh(p.src.AgencyID, s, nowTime) {
-				for i := range s.Vehicles {
-					v := &s.Vehicles[i]
-					if v.TripID != "" && rtVehicleFresh(p.src.AgencyID, s, v, nowTime) {
-						running[p.src.AgencyID+"\x00"+v.TripID] = true
-					}
+			for i := range s.Vehicles {
+				v := &s.Vehicles[i]
+				if v.TripID != "" && rtVehicleFresh(p.src.AgencyID, s, v, nowTime) {
+					running[p.src.AgencyID+"\x00"+v.TripID] = true
 				}
-				for id := range s.TripVehicles {
-					if id != "" {
-						running[p.src.AgencyID+"\x00"+id] = true
-					}
+			}
+			for id := range s.TripVehicles {
+				if id != "" {
+					running[p.src.AgencyID+"\x00"+id] = true
 				}
 			}
 		}

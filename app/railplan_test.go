@@ -867,6 +867,75 @@ func TestApplyLiveRailDelays(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("stale_trip_updates_ignore_cancellations_and_delays", func(t *testing.T) {
+		staleAt := baseNow - int64(trainStaleAfter("fgc")) - 60
+		cases := []struct {
+			name string
+			snap *rtSnapshot
+		}{
+			{
+				name: "expired_fetch_and_header_timestamps",
+				snap: &rtSnapshot{
+					AgencyID:          "fgc",
+					FeedTimestamp:     uint64(baseNow),
+					FetchedAt:         time.Unix(baseNow, 0),
+					TripsFetchedAt:    time.Unix(staleAt, 0),
+					TripFeedTimestamp: uint64(staleAt),
+					Vehicles:          []rtVehicle{{TripID: "t_delayed", ObservedAt: baseNow}},
+					Canceled:          map[string]bool{"t_canceled": true},
+					TripDelays:        map[string]int32{"t_delayed": 300},
+				},
+			},
+			{
+				name: "expired_header_timestamp_only",
+				snap: &rtSnapshot{
+					AgencyID:          "fgc",
+					FeedTimestamp:     uint64(baseNow),
+					FetchedAt:         time.Unix(baseNow, 0),
+					TripsFetchedAt:    time.Unix(baseNow, 0),
+					TripFeedTimestamp: uint64(staleAt),
+					Vehicles:          []rtVehicle{{TripID: "t_delayed", ObservedAt: baseNow}},
+					Canceled:          map[string]bool{"t_canceled": true},
+					TripDelays:        map[string]int32{"t_delayed": 300},
+				},
+			},
+			{
+				name: "missing_trip_timestamps",
+				snap: &rtSnapshot{
+					AgencyID:      "fgc",
+					FeedTimestamp: uint64(baseNow),
+					FetchedAt:     time.Unix(baseNow, 0),
+					Vehicles:      []rtVehicle{{TripID: "t_delayed", ObservedAt: baseNow}},
+					Canceled:      map[string]bool{"t_canceled": true},
+					TripDelays:    map[string]int32{"t_delayed": 300},
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				p := &rtPoller{src: rtSource{AgencyID: "fgc", Mode: "rail"}}
+				p.snap.Store(tc.snap)
+				pollers := []*rtPoller{p}
+				prev := rtLivePollers.Swap(&pollers)
+				t.Cleanup(func() { rtLivePollers.Store(prev) })
+
+				legs := []railLeg{
+					makeLeg("fgc", "t_canceled"),
+					makeLeg("fgc", "t_delayed"),
+				}
+				got := applyLiveRailDelays(legs, baseNow)
+				if len(got) != 2 {
+					t.Fatalf("stale trip_updates must not drop canceled legs: got %d legs, want 2 (%+v)", len(got), got)
+				}
+				for _, l := range got {
+					if l.Live || l.Delay != 0 {
+						t.Errorf("leg %s should stay unshifted timetable when trip_updates is stale, got Live=%v Delay=%d", l.Trip, l.Live, l.Delay)
+					}
+				}
+			})
+		}
+	})
 }
 
 func TestRailItinJSONIsFutureSchedule(t *testing.T) {

@@ -281,6 +281,8 @@ func TestRailDeparturesResponseEdgeCases(t *testing.T) {
 	accessible := true
 
 	snap := &rtSnapshot{
+		TripsFetchedAt:    now,
+		TripFeedTimestamp: uint64(now.Unix()),
 		Canceled: map[string]bool{
 			"5127M10003R1": true,
 		},
@@ -785,5 +787,48 @@ func TestRailDeparturesFreshnessAndVisorProvenance(t *testing.T) {
 	visorDeps := railDeparturesResponse(info, stop, sched[:1], snapVisor, nil, nil, now).Arr("departures")
 	if d := visorDeps[0].(*Obj); d.Get("isRealTime") != true || d.Str("delaySource") != renfeMapSourceTag || d.Get("unofficial") != true {
 		t.Errorf("visor-backed departure must set unofficial=true: %s", toJSON(d))
+	}
+
+	// 5. Stale trip_updates Canceled entry must not mark departure cancelled (falls back to timetable).
+	snapStaleCanceled := &rtSnapshot{
+		AgencyID:          info.ID,
+		FetchedAt:         now,
+		FeedTimestamp:     uint64(now.Unix()),
+		TripsFetchedAt:    now.Add(-5 * time.Minute),
+		TripFeedTimestamp: uint64(now.Add(-5 * time.Minute).Unix()),
+		Canceled:          map[string]bool{"5127M10001R1": true},
+	}
+	staleCancelDeps := railDeparturesResponse(info, stop, sched[:1], snapStaleCanceled, nil, nil, now).Arr("departures")
+	if d := staleCancelDeps[0].(*Obj); d.Get("isCancelled") != false || d.Get("isTheoretical") != true || d.Str("delayStatus") != "scheduled" || d.Str("delayBadgeText") != "Horari" {
+		t.Errorf("stale Canceled must fall back to scheduled timetable: %s", toJSON(d))
+	}
+
+	// 6. Missing trip_updates timestamps are treated as stale and must not mark departure cancelled.
+	snapZeroTSCancel := &rtSnapshot{
+		AgencyID: info.ID,
+		Canceled: map[string]bool{"5127M10001R1": true},
+	}
+	zeroTSDeps := railDeparturesResponse(info, stop, sched[:1], snapZeroTSCancel, nil, nil, now).Arr("departures")
+	if d := zeroTSDeps[0].(*Obj); d.Get("isCancelled") != false || d.Get("isTheoretical") != true || d.Str("delayStatus") != "scheduled" {
+		t.Errorf("zero-timestamp Canceled must fall back to scheduled timetable: %s", toJSON(d))
+	}
+
+	// 7. Stale trip_updates Canceled + fresh Renfe visor delay falls back to visor delay.
+	snapStaleCancelVisor := &rtSnapshot{
+		AgencyID:          info.ID,
+		TripsFetchedAt:    now.Add(-5 * time.Minute),
+		TripFeedTimestamp: uint64(now.Add(-5 * time.Minute).Unix()),
+		Canceled:          map[string]bool{"5127M10001R1": true},
+		RenfeMap: &renfeMapSnapshot{
+			At:         now.Add(-15 * time.Second),
+			CommuterAt: now.Add(-15 * time.Second),
+			Commuter: map[string]renfeFlotaTrain{
+				"10001": {CodTren: "10001", DelayMins: &visorDelay},
+			},
+		},
+	}
+	staleVisorDeps := railDeparturesResponse(info, stop, sched[:1], snapStaleCancelVisor, nil, nil, now).Arr("departures")
+	if d := staleVisorDeps[0].(*Obj); d.Get("isCancelled") != false || d.Get("isRealTime") != true || d.Str("delaySource") != renfeMapSourceTag || d.Get("unofficial") != true {
+		t.Errorf("stale Canceled with fresh visor must fall back to visor delay: %s", toJSON(d))
 	}
 }
