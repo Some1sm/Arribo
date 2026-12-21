@@ -1,12 +1,16 @@
 package main
 
 // Moventis delay observations for Dades (estimated from live moventis.es
-// countdowns vs the Generalitat GTFS timetable or moventis.es scheduled times).
+// countdowns or fresh identified AMB GPS pings vs the Generalitat GTFS
+// timetable or moventis.es scheduled times).
 //
 // Telemetry honesty:
-//   - Every delay comes from a predicted arrival ("real":"S") matched against
-//     a published scheduled departure, never from GPS.
-//   - Always labelled tier="predicted", source="prediction_vs_timetable".
+//   - Observations record their provenance in Source ("gencat_gtfs",
+//     "moventis_sched", "amb_gps_gtfs", or "amb_gps_sched").
+//   - Summary provenance in reportWithStatic reflects the sources present:
+//     prediction-only or empty -> tier="predicted", source="prediction_vs_timetable";
+//     AMB GPS-only -> tier="gps_estimated", source="amb_gps_vs_timetable";
+//     mixed -> tier="mixed", source="prediction_and_gps_vs_timetable".
 //   - Kept in memory (7-day rolling window, max 10 000 entries) and persisted
 //     atomically to DATA_DIR/moventis/delays.json so restarts keep Dades stats
 //     without the server world ever touching SQLite.
@@ -220,8 +224,8 @@ func (t *movDelayTracker) recordObs(lineID int, lineCode string, stopID int, mat
 
 	t.mu.Lock()
 	prev, exists := t.byKey[key]
-	// Update when new, or when this observation is closer to arrival (smaller ETA).
-	if !exists || etaSec <= prev.EtaSec {
+	// Update when new, or when this observation is strictly closer to arrival (smaller ETA).
+	if !exists || etaSec < prev.EtaSec {
 		t.byKey[key] = obs
 		t.dirty = true
 	}
@@ -372,7 +376,13 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 	var byHourCounts [24]statCounts
 	byStop := map[stopKey]*stopAgg{}
 
+	var hasGPS, hasPred bool
 	for _, o := range obs {
+		if o.Source == "amb_gps_gtfs" || o.Source == "amb_gps_sched" {
+			hasGPS = true
+		} else {
+			hasPred = true
+		}
 		addCount(&allCounts, o.DelaySec)
 		switch {
 		case o.DelaySec < movDelayEarlySec:
@@ -413,6 +423,17 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 		}
 	}
 
+	tier := "predicted"
+	source := "prediction_vs_timetable"
+	switch {
+	case hasGPS && hasPred:
+		tier = "mixed"
+		source = "prediction_and_gps_vs_timetable"
+	case hasGPS:
+		tier = "gps_estimated"
+		source = "amb_gps_vs_timetable"
+	}
+
 	avg, med, maxM, earlyPct, onPct, latePct, severePct := calcCounts(&allCounts)
 	summary := O(
 		"hours", hours,
@@ -427,8 +448,8 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 		"maxDelayMins", maxM,
 		"onTimeThresholdSec", float64(movDelayOnTimeSec),
 		"onTimeMaxMins", float64(movDelayOnTimeSec/60),
-		"tier", "predicted",
-		"source", "prediction_vs_timetable",
+		"tier", tier,
+		"source", source,
 		"buckets", O(
 			"early", float64(bEarly),
 			"onTime", float64(bOnTime),

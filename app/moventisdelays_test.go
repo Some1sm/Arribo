@@ -449,3 +449,78 @@ func TestMovDelayPersistenceMalformedLoadAndSaveRetryFailure(t *testing.T) {
 		t.Fatalf("expected false for invalid HH:MM sched")
 	}
 }
+
+func TestMovDelayRecordObsIgnoresEqualEta(t *testing.T) {
+	tr := newMovDelayTracker("")
+	base := time.Date(2026, 12, 20, 14, 0, 0, 0, madrid)
+	sched := base.Add(-1 * time.Minute) // scheduled 13:59:00
+
+	// First observation: at 14:00:00 with ETA 120s -> expected 14:02:00 -> +180s delay.
+	tr.recordObs(53, "C-10", 7164, sched, 120, base, "amb_gps_gtfs")
+	key := [3]int64{53, 7164, sched.Unix()}
+	first, ok := tr.byKey[key]
+	if !ok || first.DelaySec != 180 || first.ObservedAt != base.Unix() {
+		t.Fatalf("unexpected initial observation: %+v (ok=%v)", first, ok)
+	}
+
+	// Repeated polls with identical ETA (120s) at later times must NOT overwrite or inflate DelaySec.
+	tr.recordObs(53, "C-10", 7164, sched, 120, base.Add(1*time.Minute), "amb_gps_gtfs")
+	tr.recordObs(53, "C-10", 7164, sched, 120, base.Add(5*time.Minute), "amb_gps_gtfs")
+	afterEqual := tr.byKey[key]
+	if afterEqual.DelaySec != first.DelaySec || afterEqual.ObservedAt != first.ObservedAt {
+		t.Fatalf("equal ETA overwrote stored observation: before=%+v after=%+v", first, afterEqual)
+	}
+
+	// Larger ETA must also be ignored.
+	tr.recordObs(53, "C-10", 7164, sched, 150, base.Add(6*time.Minute), "amb_gps_gtfs")
+	if got := tr.byKey[key]; got.DelaySec != first.DelaySec || got.ObservedAt != first.ObservedAt {
+		t.Fatalf("larger ETA overwrote stored observation: before=%+v after=%+v", first, got)
+	}
+
+	// Strictly smaller ETA must still update the observation.
+	tCloser := base.Add(2 * time.Minute)
+	tr.recordObs(53, "C-10", 7164, sched, 60, tCloser, "amb_gps_gtfs")
+	afterCloser := tr.byKey[key]
+	if afterCloser.EtaSec != 60 || afterCloser.ObservedAt != tCloser.Unix() || afterCloser.DelaySec != 240 {
+		t.Fatalf("strictly smaller ETA did not update observation: got=%+v", afterCloser)
+	}
+}
+
+func TestMovDelayReportProvenance(t *testing.T) {
+	now := time.Date(2026, 12, 20, 14, 0, 0, 0, madrid)
+
+	// 1. Empty tracker -> predicted / prediction_vs_timetable.
+	empty := newMovDelayTracker("")
+	sumEmpty := empty.reportWithStatic(24, now, nil).ObjAt("summary")
+	if sumEmpty.Str("tier") != "predicted" || sumEmpty.Str("source") != "prediction_vs_timetable" {
+		t.Errorf("empty provenance = (%q, %q), want (predicted, prediction_vs_timetable)", sumEmpty.Str("tier"), sumEmpty.Str("source"))
+	}
+
+	// 2. Prediction-only (gencat_gtfs + moventis_sched) -> predicted / prediction_vs_timetable.
+	predOnly := newMovDelayTracker("")
+	predOnly.recordObs(53, "C-10", 7164, now.Add(-10*time.Minute), 60, now.Add(-9*time.Minute), "gencat_gtfs")
+	predOnly.recordObs(47, "e11.1", 7340, now.Add(-20*time.Minute), 90, now.Add(-19*time.Minute), "moventis_sched")
+	sumPred := predOnly.reportWithStatic(24, now, nil).ObjAt("summary")
+	if sumPred.Str("tier") != "predicted" || sumPred.Str("source") != "prediction_vs_timetable" {
+		t.Errorf("prediction-only provenance = (%q, %q), want (predicted, prediction_vs_timetable)", sumPred.Str("tier"), sumPred.Str("source"))
+	}
+
+	// 3. GPS-only (amb_gps_gtfs and amb_gps_sched) -> gps_estimated / amb_gps_vs_timetable.
+	for _, gpsSrc := range []string{"amb_gps_gtfs", "amb_gps_sched"} {
+		gpsOnly := newMovDelayTracker("")
+		gpsOnly.recordObs(53, "C-10", 7164, now.Add(-10*time.Minute), 60, now.Add(-9*time.Minute), gpsSrc)
+		sumGPS := gpsOnly.reportWithStatic(24, now, nil).ObjAt("summary")
+		if sumGPS.Str("tier") != "gps_estimated" || sumGPS.Str("source") != "amb_gps_vs_timetable" {
+			t.Errorf("gps-only (%s) provenance = (%q, %q), want (gps_estimated, amb_gps_vs_timetable)", gpsSrc, sumGPS.Str("tier"), sumGPS.Str("source"))
+		}
+	}
+
+	// 4. Mixed (prediction + AMB GPS) -> mixed / prediction_and_gps_vs_timetable.
+	mixed := newMovDelayTracker("")
+	mixed.recordObs(53, "C-10", 7164, now.Add(-10*time.Minute), 60, now.Add(-9*time.Minute), "gencat_gtfs")
+	mixed.recordObs(53, "C-10", 7340, now.Add(-20*time.Minute), 60, now.Add(-19*time.Minute), "amb_gps_gtfs")
+	sumMixed := mixed.reportWithStatic(24, now, nil).ObjAt("summary")
+	if sumMixed.Str("tier") != "mixed" || sumMixed.Str("source") != "prediction_and_gps_vs_timetable" {
+		t.Errorf("mixed provenance = (%q, %q), want (mixed, prediction_and_gps_vs_timetable)", sumMixed.Str("tier"), sumMixed.Str("source"))
+	}
+}

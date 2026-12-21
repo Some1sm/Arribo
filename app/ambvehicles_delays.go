@@ -55,8 +55,8 @@ func recordAmbVehDelay(mp *movPoller, s *movStatic, lineID int, lineCode string,
 	if !ok || busKm <= rt.Stops[0].Km+0.15 {
 		return // off-route or still at origin departure bay
 	}
-	if !v.MoveAt.IsZero() && now.Sub(v.MoveAt) > 2*time.Minute && ambAtTerminus(rt, v.Lat, v.Lon) {
-		return // regulating at terminus
+	if !v.MoveAt.IsZero() && now.Sub(v.MoveAt) > 2*time.Minute {
+		return // stationary (regulating at terminus or parked/frozen mid-route)
 	}
 	nextIdx := -1
 	for i := 1; i < len(rt.Stops); i++ {

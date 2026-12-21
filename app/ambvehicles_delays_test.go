@@ -154,3 +154,152 @@ func TestRecordAmbDelays(t *testing.T) {
 		t.Fatalf("expected bus far from next stop to be skipped, got %d", len(tr3.byKey))
 	}
 }
+
+func TestRecordAmbDelaysSkipsMidRouteStationary(t *testing.T) {
+	prevMov := movLive.Load()
+	prevGC := gcLoaded
+	defer func() {
+		movLive.Store(prevMov)
+		gcLoaded = prevGC
+	}()
+
+	now := time.Date(2026, 12, 20, 14, 0, 0, 0, madrid)
+	rt := movRoute{
+		LineID:   53,
+		Trayecto: 1,
+		Dest:     "Barcelona",
+		Stops: []movStop{
+			{ID: 7340, Lat: 41.5500, Lon: 2.4300, Km: 0},
+			{ID: 7164, Lat: 41.5400, Lon: 2.4300, Km: 1.11},
+			{ID: 7001, Lat: 41.4000, Lon: 2.1800, Km: 25.0},
+		},
+	}
+	s := &movStatic{
+		Lines:  map[int]movLine{53: {ID: 53, Code: "C-10"}},
+		Routes: map[int][]movRoute{53: {rt}},
+	}
+	depSec := 13*3600 + 58*60 + 30
+	svcKey := "SVC1"
+	gcLoaded = &gcData{
+		Services: map[string]gcService{
+			svcKey: {
+				Start: now.AddDate(0, 0, -1).Format("20060102"),
+				End:   now.AddDate(0, 0, 1).Format("20060102"),
+				Days:  [7]int{1, 1, 1, 1, 1, 1, 1},
+			},
+		},
+		byMovLine: map[int]*gcLine{
+			53: {
+				Code: "C-10",
+				Directions: []gcDir{
+					{
+						DirectionID: 0,
+						Stops: []gcStop{
+							{ID: "7340", Lat: rt.Stops[0].Lat, Lon: rt.Stops[0].Lon},
+							{ID: "7164", Lat: rt.Stops[1].Lat, Lon: rt.Stops[1].Lon},
+							{ID: "7001", Lat: rt.Stops[2].Lat, Lon: rt.Stops[2].Lon},
+						},
+					},
+				},
+			},
+		},
+		lineSvc: map[int]map[string]bool{53: {svcKey: true}},
+		times: map[[4]int][]gcStopTime{
+			{53, 7164, -1, 0}: {{service: svcKey, sec: depSec}},
+			{53, 7164, 0, 1}:  {{service: svcKey, sec: depSec}},
+		},
+		added:   map[string]map[string]bool{},
+		removed: map[string]map[string]bool{},
+		effDate: map[[2]string]string{},
+	}
+
+	// Mid-route position (~0.25 km before stop 7164, well away from termini).
+	busLat, busLon, _ := movAt(rt, 0.86)
+
+	// 1. Mid-route bus stationary > 2 min must be skipped (never fabricates delays via movDefaultSpeedKmh).
+	trParked := newMovDelayTracker("")
+	mpParked := &movPoller{delays: trParked, sched: newMovSchedStore("")}
+	mpParked.snap.Store(&movSnapshot{Static: s, Lines: []int{53}})
+	movLive.Store(mpParked)
+
+	recordAmbDelays(map[string][]ambVeh{
+		"c10": {{
+			Line: "C-10", Dir: 1, Lat: busLat, Lon: busLon, VehID: "1104",
+			ObservedAt: now, MoveAt: now.Add(-3 * time.Minute), SpeedKmh: 0,
+		}},
+	}, now)
+	if len(trParked.byKey) != 0 {
+		t.Fatalf("expected mid-route stationary AMB bus (>2 min) to be skipped, got %d observations", len(trParked.byKey))
+	}
+
+	// 2. First-seen ping with zero MoveAt is not prematurely dropped.
+	trFirst := newMovDelayTracker("")
+	mpFirst := &movPoller{delays: trFirst, sched: newMovSchedStore("")}
+	mpFirst.snap.Store(&movSnapshot{Static: s, Lines: []int{53}})
+	movLive.Store(mpFirst)
+
+	recordAmbDelays(map[string][]ambVeh{
+		"c10": {{
+			Line: "C-10", Dir: 1, Lat: busLat, Lon: busLon, VehID: "1104",
+			ObservedAt: now, MoveAt: time.Time{}, SpeedKmh: 0,
+		}},
+	}, now)
+	if len(trFirst.byKey) != 1 {
+		t.Fatalf("expected first-seen ping with zero MoveAt to record 1 observation, got %d", len(trFirst.byKey))
+	}
+
+	// 3. Briefly stopped bus (<= 2 min) records once; identical-ETA poll does not inflate DelaySec,
+	// and moving closer still updates normally.
+	trBrief := newMovDelayTracker("")
+	mpBrief := &movPoller{delays: trBrief, sched: newMovSchedStore("")}
+	mpBrief.snap.Store(&movSnapshot{Static: s, Lines: []int{53}})
+	movLive.Store(mpBrief)
+
+	moveAt := now.Add(-30 * time.Second)
+	recordAmbDelays(map[string][]ambVeh{
+		"c10": {{
+			Line: "C-10", Dir: 1, Lat: busLat, Lon: busLon, VehID: "1104",
+			ObservedAt: now, MoveAt: moveAt, SpeedKmh: 0,
+		}},
+	}, now)
+	if len(trBrief.byKey) != 1 {
+		t.Fatalf("expected 1 observation on initial brief stop, got %d", len(trBrief.byKey))
+	}
+	var initial movDelayObs
+	for _, o := range trBrief.byKey {
+		initial = o
+	}
+
+	// 40s later, still within 2 min of moveAt, same position/ETA -> must NOT overwrite or inflate DelaySec.
+	t2 := now.Add(40 * time.Second)
+	recordAmbDelays(map[string][]ambVeh{
+		"c10": {{
+			Line: "C-10", Dir: 1, Lat: busLat, Lon: busLon, VehID: "1104",
+			ObservedAt: t2, MoveAt: moveAt, SpeedKmh: 0,
+		}},
+	}, t2)
+	var afterEqual movDelayObs
+	for _, o := range trBrief.byKey {
+		afterEqual = o
+	}
+	if afterEqual.DelaySec != initial.DelaySec || afterEqual.ObservedAt != initial.ObservedAt {
+		t.Fatalf("expected equal-ETA poll not to inflate delay: before=%+v after=%+v", initial, afterEqual)
+	}
+
+	// 60s later, bus moves closer to stop 7164 -> strictly smaller ETA updates observation.
+	t3 := now.Add(60 * time.Second)
+	closerLat, closerLon, _ := movAt(rt, 1.00)
+	recordAmbDelays(map[string][]ambVeh{
+		"c10": {{
+			Line: "C-10", Dir: 1, Lat: closerLat, Lon: closerLon, VehID: "1104",
+			ObservedAt: t3, MoveAt: t3, SpeedKmh: 30,
+		}},
+	}, t3)
+	var afterMove movDelayObs
+	for _, o := range trBrief.byKey {
+		afterMove = o
+	}
+	if afterMove.EtaSec >= initial.EtaSec || afterMove.ObservedAt != t3.Unix() {
+		t.Fatalf("expected closer moving ping to update observation: initial=%+v afterMove=%+v", initial, afterMove)
+	}
+}
