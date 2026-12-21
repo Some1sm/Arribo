@@ -1173,7 +1173,7 @@ func nearestMatchingCalendarDates(calDates []gtfsCalDate, day time.Time, skipHol
 		if cd.weekday != wantWD {
 			continue
 		}
-		if skipHolidays && isHoliday(cd.noonMs) {
+		if skipHolidays && isRegionalHoliday(cd.noonMs) {
 			continue
 		}
 		if cd.date > wantStr {

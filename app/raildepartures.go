@@ -151,7 +151,7 @@ func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID str
 				if !dayExpired && h.CalendarEndDate != "" && date <= h.CalendarEndDate {
 					continue
 				}
-				skipHolidays := isRegularWeekday(day) && !isHoliday(day.UnixMilli())
+				skipHolidays := isRegularWeekday(day) && !isRegionalHoliday(day.UnixMilli())
 				repDate, past := t.findNearestMatchingCalendarDateOpts(ctx, code, stopID, dir, day, skipHolidays, dayExpired)
 				if repDate == "" || repDate == date {
 					continue
