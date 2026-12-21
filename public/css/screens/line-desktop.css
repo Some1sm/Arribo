@@ -181,15 +181,16 @@ html:has(body.is-active-line-view.is-line-map-explore) { overflow: hidden; }
   /* Clean rounded selected-stop card: drop side stripe and place status pill inline beside ETA */
   body.is-active-line-view .target-card { padding: var(--space-3) var(--space-4); gap: var(--space-2); border-radius: var(--radius-lg); }
   body.is-active-line-view .target-card::before { display: none; }
-  body.is-active-line-view .eta-hero-display { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.2rem 0.75rem; margin: 0.1rem 0 0; }
+  body.is-active-line-view .eta-hero-display { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.3rem 0.75rem; margin: 0.1rem 0 0; }
   body.is-active-line-view .eta-details { display: contents; }
-  body.is-active-line-view .eta-big-time { grid-column: 1; grid-row: 1; font-size: 2.35rem; }
-  body.is-active-line-view .eta-status-pill { grid-column: 2; grid-row: 1; justify-self: end; }
-  body.is-active-line-view .eta-exact-time { grid-column: 1 / -1; grid-row: 2; font-size: 0.84rem; }
+  body.is-active-line-view .eta-big-time { order: 1; font-size: 2.35rem; flex: 0 0 auto; white-space: nowrap; }
+  body.is-active-line-view .eta-big-time.is-empty-state { white-space: normal; flex: 1 1 auto; }
+  body.is-active-line-view .eta-status-pill { order: 2; max-width: 100%; line-height: 1.25; }
+  body.is-active-line-view .eta-exact-time { order: 3; flex: 1 0 100%; font-size: 0.84rem; }
   body.is-active-line-view .target-actions-bar { padding-top: var(--space-2); }
   body.is-active-line-view .departures-card { padding: var(--space-3) var(--space-4); }
   body.is-active-line-view .card-title-group { margin-bottom: var(--space-2); padding-bottom: var(--space-2); }
-  body.is-active-line-view .departures-list { max-height: 215px; }
+  body.is-active-line-view .departures-card .departures-list { max-height: 215px; }
   body.is-active-line-view .departure-item { min-height: auto; padding: 0.52rem 0.75rem; }
   body.is-active-line-view .stops-browser-card { padding: var(--space-3) var(--space-4); }
   body.is-active-line-view .stops-list-scroll,

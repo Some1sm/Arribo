@@ -312,16 +312,18 @@
   body.is-active-line-view.is-mobile-line-view .target-card.is-sheet-dragging::before { background: var(--text-primary); }
 
   body.is-active-line-view.is-mobile-line-view .eta-hero-display {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.15rem 0.65rem;
+    justify-content: space-between;
+    gap: 0.3rem 0.65rem;
     margin: 0.1rem 0 0;
   }
   body.is-active-line-view.is-mobile-line-view .eta-details { display: contents; }
-  body.is-active-line-view.is-mobile-line-view .eta-big-time { grid-column: 1; grid-row: 1; font-size: 2.15rem; }
-  body.is-active-line-view.is-mobile-line-view .eta-status-pill { grid-column: 2; grid-row: 1; justify-self: end; }
-  body.is-active-line-view.is-mobile-line-view .eta-exact-time { grid-column: 1 / -1; grid-row: 2; font-size: 0.8rem; }
+  body.is-active-line-view.is-mobile-line-view .eta-big-time { order: 1; font-size: 2.15rem; flex: 0 0 auto; white-space: nowrap; }
+  body.is-active-line-view.is-mobile-line-view .eta-big-time.is-empty-state { white-space: normal; flex: 1 1 auto; }
+  body.is-active-line-view.is-mobile-line-view .eta-status-pill { order: 2; max-width: 100%; line-height: 1.25; }
+  body.is-active-line-view.is-mobile-line-view .eta-exact-time { order: 3; flex: 1 0 100%; font-size: 0.8rem; }
   body.is-active-line-view.is-mobile-line-view .target-actions-bar {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -399,7 +401,7 @@
   body.is-active-line-view.is-mobile-line-view .btn-schedule-dock-toggle {
     display: none;
   }
-  body.is-active-line-view.is-mobile-line-view .departures-list { max-height: none; overflow-y: visible; overscroll-behavior-y: auto; }
+  body.is-active-line-view.is-mobile-line-view .departures-card .departures-list { max-height: none; overflow-y: visible; overscroll-behavior-y: auto; }
   body.is-active-line-view.is-mobile-line-view .stops-list-scroll,
   body.is-active-line-view.is-mobile-line-view .stops-schematic-scroll { max-height: 62vh; overscroll-behavior-y: auto; }
 
