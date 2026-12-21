@@ -263,7 +263,7 @@
           if (fresh) etaPillEl.title = fresh.label;
           if (next.delayStatus === 'regulating' || next.isRegulating || next.isTerminalLayover) {
             etaPillEl.classList.add('regulating');
-            etaStatusText.textContent = next.originTerminalName ? window.TransitUtils.t('stop.regulatingAt', { name: next.originTerminalName }) : window.TransitUtils.t('stop.regulatingTerminus');
+            let isArriving = false;
             if (next.originTerminalName && next.originDepartureTime) {
               if (etaClockEl) {
                 etaClockEl.innerHTML = `${this.esc(window.TransitUtils.t('stop.arrivesHere'))} <strong>${this.esc(this.formatTimeHHMM(next.departureTime))}</strong> <span class="u-text-regulating">(${this.esc(window.TransitUtils.t('stop.leavesFrom', { name: next.originTerminalName }))} <strong>${this.esc(this.formatTimeHHMM(next.originDepartureTime))}</strong>)</span>`;
@@ -272,17 +272,19 @@
               const cleanArr = this.formatTimeHHMM(next.arrivalTime);
               const cleanDep = this.formatTimeHHMM(next.departureTime);
               const aSec = this.timeStringToSeconds(cleanArr);
-              const dSec = this.timeStringToSeconds(cleanDep);
-              if (aSec < dSec) {
-                if (etaClockEl) {
-                  etaClockEl.innerHTML = `${this.esc(window.TransitUtils.t('stop.plannedDeparture'))} <strong>${this.esc(cleanDep)}</strong> <span class="u-text-regulating">(${this.esc(window.TransitUtils.t('stop.arrivalLabel'))} <strong>${this.esc(cleanArr)}</strong>)</span>`;
-                }
-              } else {
-                if (etaClockEl) {
-                  etaClockEl.innerHTML = `${this.esc(window.TransitUtils.t('stop.plannedDeparture'))} <strong>${this.esc(cleanDep)}</strong>`;
-                }
+              let dSec = this.timeStringToSeconds(cleanDep);
+              if (dSec < aSec && aSec > 79200 && dSec < 10800) dSec += 86400;
+              const arrMins = next.arrivalMinutesAway != null ? Number(next.arrivalMinutesAway) : (mins != null && dSec >= aSec ? mins - Math.round((dSec - aSec) / 60) : null);
+              isArriving = arrMins !== null && arrMins > 0;
+              if (etaClockEl) {
+                etaClockEl.innerHTML = aSec < dSec
+                  ? `${this.esc(window.TransitUtils.t('stop.plannedDeparture'))} <strong>${this.esc(cleanDep)}</strong> <span class="u-text-regulating">(${this.esc(window.TransitUtils.t('stop.arrivalLabel'))} <strong>${this.esc(cleanArr)}</strong>)</span>`
+                  : `${this.esc(window.TransitUtils.t('stop.plannedDeparture'))} <strong>${this.esc(cleanDep)}</strong>`;
               }
             }
+            etaStatusText.textContent = next.originTerminalName
+              ? window.TransitUtils.t('stop.regulatingAt', { name: next.originTerminalName })
+              : window.TransitUtils.t(isArriving ? 'dep.onWay' : 'stop.regulatingTerminus');
           } else if (next.delayStatus === 'delayed') {
             etaPillEl.classList.add('delayed');
             const cleanDelay = (next.delayBadgeText || '+2 min').replace(/retard/gi, '').trim();
