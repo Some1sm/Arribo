@@ -27,7 +27,7 @@ const (
 var gencatBusOperator = operatorInfo{
 	ID: gencatBusAgencyID, Name: "Bus Interurbà (Generalitat)", ShortName: "Interurbà",
 	Mode: "bus", Tier: "timetable", Method: "timetable",
-	Source: "Recorreguts i horaris oficials GTFS dels autobusos interurbans de tot Catalunya (Generalitat de Catalunya, incloent Pirineus, Val d'Aran, Lleida, Girona i Tarragona); posició GPS en directe per a les línies amb seguiment AMB.",
+	Source: "Recorreguts i horaris oficials GTFS dels autobusos interurbans de tot Catalunya (Generalitat de Catalunya, incloent Pirineus, Val d'Aran, Lleida, Girona i Tarragona); posició només a les línies que surten a l'app de l'AMB (GPS, font no oficial).",
 }
 
 func gencatBusSource() (rtSource, bool) {

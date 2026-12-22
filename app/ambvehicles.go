@@ -1514,7 +1514,7 @@ func precomputeAmbCatalogVeh(v ambVeh, snapAt time.Time, info operatorInfo, op *
 		dest:       dest,
 		bearingVal: bearingVal,
 		inCatalog:  inCatalog,
-		attr:       attr,
+		attr:       attr + " · " + ambGpsAttribution,
 		op:         op,
 		baseKVs: [ambKVCount]objKV{
 			{k: "id", v: "AMB_BUS_" + agencyID + "_" + routeKey + "_" + vehID},

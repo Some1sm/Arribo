@@ -11,6 +11,7 @@ import type { Vehicle } from '../shared/api/line';
 import { contrastInk, isHexColor } from '../shared/colors';
 import { t } from '../shared/i18n/runtime';
 import { esc } from '../shared/text';
+import { isPredictedPosition, positionOrigin } from '../shared/vehicles';
 import { BUS_ICON, POPUP_ICONS } from './icons';
 import { trainPopupHtml } from './popupNetwork';
 
@@ -123,10 +124,14 @@ function header(h: Header): string {
 
 /** Where the position comes from: the short tag and the long explanation. */
 function sourceInfo(bus: PopupVehicle, isEst: boolean): { short: string; detail: string } {
-  if (bus.positionSource === 'stop_predictions') return { short: t('map.popup.sourceStopPreds'), detail: t('map.popup.sourceDetailStopPreds') };
-  if (isEst || bus.positionSource === 'gps_extrapolated') return { short: t('map.popup.sourceDeadReckoning'), detail: t('map.popup.sourceDetailDeadReckoning') };
-  if (bus.positionSource === 'operator_gps') return { short: t('map.popup.sourceAmbGps'), detail: t('map.popup.sourceDetailAmbGps') };
-  return { short: t('map.popup.sourceLiveGps'), detail: t('map.popup.sourceDetailLiveGps') };
+  switch (positionOrigin({ positionSource: bus.positionSource, isEstimated: isEst })) {
+    case 'predictions': return { short: t('map.popup.sourceStopPreds'), detail: t('map.popup.sourceDetailStopPreds') };
+    case 'lastGps': return { short: t('map.popup.sourceDeadReckoning'), detail: t('map.popup.sourceDetailDeadReckoning') };
+    case 'ambApp': return { short: t('map.popup.sourceAmbGps'), detail: t('map.popup.sourceDetailAmbGps') };
+    case 'operatorWeb': return { short: t('map.popup.sourceWebGps'), detail: t('map.popup.sourceDetailWebGps') };
+    case 'feed': return { short: t('map.popup.sourceFeed'), detail: t('map.popup.sourceDetailFeed') };
+    default: return { short: t('map.popup.sourceLiveGps'), detail: t('map.popup.sourceDetailLiveGps') };
+  }
 }
 
 const present = (v: unknown) => v !== undefined && v !== null;
@@ -156,9 +161,11 @@ function speedText(bus: PopupVehicle, isGhost: boolean, isEst: boolean): string 
   return bus.isTerminalLayover ? t('map.popup.speedStopped') : t('map.popup.speedNoData');
 }
 
-function chips(bus: PopupVehicle): string {
+function chips(bus: PopupVehicle, isGhost: boolean): string {
   const start = bus.tripStartTime || bus.departureTime;
-  if (!(bus.isAccessible || bus.isElectric || bus.isHybrid || bus.propulsion || bus.modelName || start)) return '';
+  // Nobody knows which bus runs a trip that is only on the timetable.
+  const accessible = bus.isAccessible && !isGhost;
+  if (!(accessible || bus.isElectric || bus.isHybrid || bus.propulsion || bus.modelName || start)) return '';
   const chip = (cls: string, icon: string, text: string, title = '') =>
     `<span class="map-popup-chip ${cls}"${title ? ` title="${esc(title)}"` : ''}><span class="chip-icon">${icon}</span> ${esc(text)}</span>`;
   const propulsion = bus.isElectric
@@ -166,16 +173,17 @@ function chips(bus: PopupVehicle): string {
     : bus.isHybrid
       ? chip('hybrid nerd-only', '🌱', t('map.popup.chipHybrid'))
       : bus.propulsion ? chip('propulsion nerd-only', BUS_ICON, bus.propulsion) : '';
-  return `<div class="map-popup-fleet-chips">${bus.isAccessible ? chip('pmr', '♿', t('map.popup.chipPmr'), t('map.popup.chipPmrTitle')) : ''}${propulsion}${bus.modelName ? chip('model nerd-only', '🚍', bus.modelName, bus.modelName) : ''}${start ? chip('start-time', '🕐', t('map.popup.chipDeparture', { time: start })) : ''}</div>`;
+  return `<div class="map-popup-fleet-chips">${accessible ? chip('pmr', '♿', t('map.popup.chipPmr'), t('map.popup.chipPmrTitle')) : ''}${propulsion}${bus.modelName ? chip('model nerd-only', '🚍', bus.modelName, bus.modelName) : ''}${start ? chip('start-time', '🕐', t('map.popup.chipDeparture', { time: start })) : ''}</div>`;
 }
 
 export function vehiclePopupHtml(vehicle: Vehicle, context: VehiclePopupContext = {}): string {
   const bus = vehicle as PopupVehicle;
-  if (bus.positionSource === 'gtfsrt') return trainPopupHtml(bus, { name: bus.agency, attribution: bus.attribution });
+  // Trains, trams and the metro, whether the operator places them or they are worked out.
+  if (/^(gtfsrt|tram_predictions|metro_predictions)$/.test(bus.positionSource ?? '')) return trainPopupHtml(bus, { name: bus.agency, attribution: bus.attribution });
   bindNotices();
 
   // A position computed from predictions or earlier GPS is an estimate, never "timetable only".
-  const predicted = bus.positionSource === 'stop_predictions' || bus.positionSource === 'gps_extrapolated';
+  const predicted = isPredictedPosition(bus.positionSource) || bus.positionSource === 'gps_extrapolated';
   const isGhost = Boolean(context.isGhost) && !predicted;
   const isEst = Boolean(context.isEst);
   const color = context.busColor || '';
@@ -184,7 +192,8 @@ export function vehiclePopupHtml(vehicle: Vehicle, context: VehiclePopupContext 
   const compass = bus.compass?.label || COMPASS[Math.round((((bearing % 360) + 360) % 360) / 45) % 8]!;
   const coords = `${snapped.lat.toFixed(5)}°, ${snapped.lon.toFixed(5)}°`;
   const line = bus.lineCode || bus.lineId || context.lineCode || '';
-  const busId = bus.vehicleRef || bus.vehicleId || '';
+  // An "EST_…" id is ours: no bus has that number.
+  const busId = [bus.vehicleRef, bus.vehicleId].find((id) => id && !/^EST_/.test(String(id))) || '';
   const from = bus.fromStop ? esc(bus.fromStop) : '';
   const to = bus.toStop || bus.destination ? esc(bus.toStop || bus.destination) : '';
 
@@ -265,5 +274,5 @@ export function vehiclePopupHtml(vehicle: Vehicle, context: VehiclePopupContext 
     subtitleTitle: bus.destination || '',
     statusCls: isGhost ? 'ghost' : isEst ? 'estimated' : 'live',
     statusText: isGhost ? t('map.popup.noGpsBadge') : isEst ? t('map.popup.statusEstimated') : t('map.popup.statusLive'),
-  })}${isGhost ? ghostNotice(t('map.popup.ghostNotice', { dep })) : sourceNotice}${offRoute}${held}${ribbon}<div class="map-popup-metrics-grid">${metrics}</div>${chips(bus)}<div class="map-popup-coords-footer nerd-only"><div class="coords-item nerd-only"><span class="radar-dot ${isGhost ? 'ghost' : isEst ? 'estimated' : ''}"></span><span>${coords}</span></div>${source ? `<span class="source-tag">${esc(source.short)}</span>` : ''}</div><div class="map-popup-actions">${openLine}${shareButton(bus.vehicleId, line)}</div></div>`;
+  })}${isGhost ? ghostNotice(t('map.popup.ghostNotice', { dep })) : sourceNotice}${offRoute}${held}${ribbon}<div class="map-popup-metrics-grid">${metrics}</div>${chips(bus, isGhost)}<div class="map-popup-coords-footer nerd-only"><div class="coords-item nerd-only"><span class="radar-dot ${isGhost ? 'ghost' : isEst ? 'estimated' : ''}"></span><span>${coords}</span></div>${source ? `<span class="source-tag">${esc(source.short)}</span>` : ''}</div><div class="map-popup-actions">${openLine}${shareButton(bus.vehicleId, line)}</div></div>`;
 }

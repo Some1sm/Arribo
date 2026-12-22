@@ -89,6 +89,10 @@ function TripCard(props: { trip: IncidentTrip; colors: LineColors }) {
     trip().incidentType === 'maintenance' || trip().incidentType === 'trip_relink'
       ? 'incident-badge-maintenance'
       : trip().isMovingTraffic ? 'incident-badge-traffic' : 'incident-badge-layover';
+  const typeLabel = () =>
+    trip().incidentType === 'maintenance' ? t('dades.diagOffHours')
+    : trip().incidentType === 'trip_relink' ? t('dades.invRelinkTitle')
+    : trip().isMovingTraffic ? t('dades.typeMoving') : t('dades.typeHolding');
   const kind = () =>
     trip().incidentType === 'maintenance'
       ? t('dades.incTripMaint')
@@ -104,7 +108,7 @@ function TripCard(props: { trip: IncidentTrip; colors: LineColors }) {
           <span class="inc-trip-dur">{t('dades.incTripDur', { min: trip().durationMinutes || 1 })}</span>
         </div>
         <div class="inc-trip-header-group">
-          <span class={[typeClass(), 'inc-trip-type-badge']}>{trip().incidentTypeLabel}</span>
+          <span class={[typeClass(), 'inc-trip-type-badge']}>{typeLabel()}</span>
           <span class="inc-trip-max-badge">{t('dades.incTripMax', { d: trip().maxDelayMins ?? 0 })}</span>
         </div>
       </div>
@@ -127,7 +131,7 @@ function TripCard(props: { trip: IncidentTrip; colors: LineColors }) {
       <Notes trip={trip()} />
       <div class="inc-trip-footer">
         <div>
-          <span>{t('dades.incTripFooter', { tag: trip().trafficTag || '', n: trip().sampleCount ?? 0, kind: kind() })}</span>
+          <span>{t('dades.incTripFooter', { n: trip().sampleCount ?? 0, kind: kind() })}</span>
         </div>
         <Show when={trip().incidentType !== 'maintenance'}>
           <LocateButton

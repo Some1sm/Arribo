@@ -42,10 +42,6 @@ const cleanClock = (raw: string) => formatTimeHHMM(raw.replace(/^[A-Za-zÀ-ÿ.]+
 
 export const minutesLabel = (n: number): string => (n <= 0 ? t('common.now') : n === 1 ? '1 min' : `${n} min`);
 
-/** The strings of live times differ for trains ("…Rail"). */
-const realtime = <K extends 'dep.tRealDiff' | 'dep.realtimeSub' | 'dep.realtimeTitle'>(rail: boolean, key: K) =>
-  (rail ? (`${key}Rail` as `${K}Rail`) : key);
-
 export interface Chip {
   class: string;
   text: string;
@@ -91,10 +87,9 @@ export interface DepartureModel {
 export interface ModelOptions {
   /** Position on the board: 0 is the next departure. */
   index: number;
-  rail: boolean;
 }
 
-export function departureModel(dep: BoardDeparture, { index, rail }: ModelOptions): DepartureModel {
+export function departureModel(dep: BoardDeparture, { index }: ModelOptions): DepartureModel {
   const clock = cleanClock(isoClock(dep.expectedIso) ?? (dep.departureTime || '--:--'));
   const rawSched = dep.scheduledTime || (!dep.isEstimated ? isoClock(dep.aimedIso) : null);
   const sched = rawSched ? cleanClock(String(rawSched)) : null;
@@ -225,10 +220,10 @@ export function departureModel(dep: BoardDeparture, { index, rail }: ModelOption
         strong: sched,
         delay: { class: `dep-delay-note ${late ? 'delay' : early ? 'early' : 'on-time'}`, text: `(${delayText})` },
       };
-      noteTitle = t(realtime(rail, 'dep.tRealDiff'), { time: sched, delay: delayText });
+      noteTitle = t('dep.tRealDiff', { time: sched, delay: delayText });
     } else {
-      note = { text: `🟢 ${t(realtime(rail, 'dep.realtimeSub'))}` };
-      noteTitle = t(realtime(rail, 'dep.realtimeTitle'));
+      note = { text: `🟢 ${t('dep.realtimeSub')}` };
+      noteTitle = t('dep.realtimeTitle');
     }
   } else if (dep.isEstimated) {
     if (dep.delaySource === 'upstream_propagated' && sched) {

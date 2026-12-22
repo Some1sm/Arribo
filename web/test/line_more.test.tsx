@@ -19,7 +19,7 @@ import { reply, until } from './helpers';
 useHomeCards();
 
 describe('departure model edges', () => {
-  const model = (d: Parameters<typeof departureModel>[0], index = 1) => departureModel(d, { index, rail: false });
+  const model = (d: Parameters<typeof departureModel>[0], index = 1) => departureModel(d, { index });
 
   it('names no regulation minutes when the departure was moved up to the arrival', () => {
     const moved = model({ arrivalTime: '14:05', departureTime: '14:00', minutesAway: 3 });

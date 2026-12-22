@@ -5,7 +5,7 @@ import { t } from '../../../shared/i18n/runtime';
 import type { LineColors } from '../common/colors';
 import { num } from '../common/text';
 import { IncidentTable } from './IncidentTable';
-import type { Summary } from './model';
+import { LIST_LIMIT, type Summary } from './model';
 import type { InspectTarget } from './parts';
 import { Rich } from '../common/Rich';
 
@@ -60,16 +60,12 @@ export function TopSection(props: {
 }) {
   const rows = () => props.data.topIncidents ?? [];
   const min = () => props.data.summary?.minDelayThreshold || 5;
-  const moved = () => props.data.investigationIncidents?.length ?? 0;
   return (
     <>
       <div class="inc-top-bar">
         <div class="inc-top-note">
-          <span>{t('dades.incTopNote', { min: min() })}</span>
+          <span>{t('dades.incTopNote', { max: LIST_LIMIT })}</span>
         </div>
-        <Show when={moved() > 0}>
-          <div class="inc-top-moved">{t('dades.incTopMoved', { n: moved() })}</div>
-        </Show>
       </div>
       <Show when={rows().length} fallback={<div class="inc-empty-box-lg">{t('dades.incTopEmpty', { min: min(), h: props.hours })}</div>}>
         <IncidentTable kind="top" rows={rows()} colors={props.colors} onInspect={props.onInspect} />

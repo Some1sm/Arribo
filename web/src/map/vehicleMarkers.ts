@@ -5,6 +5,7 @@
 import type { LatLon, Vehicle } from '../shared/api/line';
 import { contrastInk } from '../shared/colors';
 import { esc } from '../shared/text';
+import { isPredictedPosition } from '../shared/vehicles';
 import { t } from '../shared/i18n/runtime';
 import { vehicleIconFor } from './lineIcons';
 
@@ -182,7 +183,7 @@ export function glideStep(g: Glide, dt: number, instant = false): boolean {
 /** A timetable vehicle: no position was measured or predicted for it. */
 export const isTimetableOnly = (v: Vehicle): boolean => Boolean(
   v.isGhostVehicle || v.isTheoretical ||
-  (String(v.vehicleId ?? '').startsWith('EST_') && v.positionSource !== 'stop_predictions' && v.positionSource !== 'gps_extrapolated'),
+  (String(v.vehicleId ?? '').startsWith('EST_') && !isPredictedPosition(v.positionSource) && v.positionSource !== 'gps_extrapolated'),
 );
 
 export type Look = 'live' | 'estimated' | 'ghost';
@@ -192,7 +193,7 @@ const modeOf = (v: Vehicle): string =>
   (v.mode as string | undefined) || (v.positionSource === 'gtfsrt' ? 'rail' : v.positionSource === 'metro_predictions' ? 'metro' : 'bus');
 
 export function vehicleLabel(v: Vehicle, look: Look, lineCode: string): string {
-  const predicted = v.positionSource === 'stop_predictions' || v.positionSource === 'gps_extrapolated';
+  const predicted = isPredictedPosition(v.positionSource) || v.positionSource === 'gps_extrapolated';
   const status = look === 'ghost' && !predicted
     ? t('map.vehicle.statusTimetable')
     : v.isTerminalLayover

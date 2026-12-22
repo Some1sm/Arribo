@@ -1,25 +1,45 @@
 /** `.corridor-section`: vehicle telemetry (nerd mode) and the timeline of stops. */
-import { t, isKey, type Key } from '../../../../shared/i18n/runtime';
+import { t, type Key } from '../../../../shared/i18n/runtime';
 import { isRailLineId } from '../../../../shared/colors';
+import { positionOrigin, type PositionOrigin } from '../../../../shared/vehicles';
+import { catalog } from '../../state/catalog';
 import { lineView } from '../../state/line';
 import { Telemetry } from './Telemetry';
 import { Timeline } from './Timeline';
 
-/**
- * What the positions are worth on this line. A bus line of the catalogue has its operator's
- * wording first (".amb": predicted times only), then ".bus", then the trains'.
- */
+const ORIGIN: Record<PositionOrigin, Key> = {
+  siri: 'timeline.subtitleBus',
+  ambApp: 'timeline.fromAmbApp',
+  operatorWeb: 'timeline.fromWeb',
+  feed: 'timeline.fromFeed',
+  lastGps: 'timeline.fromAmbApp',
+  predictions: 'timeline.fromPredictions',
+};
+
+/** Where the vehicles drawn now come from; with none, what the operator can give. */
+function originText(): string {
+  const data = lineView()!.data;
+  const kinds = new Set((data.activeBuses ?? []).filter((b) => !b.isGhostVehicle).map(positionOrigin));
+  if (kinds.has('ambApp') && kinds.has('predictions')) return t('timeline.fromMixed');
+  // An extrapolated bus names no source: any other one on the line does.
+  const kind = [...kinds].find((k) => k !== 'lastGps') ?? [...kinds][0];
+  if (kind) return t(ORIGIN[kind] as 'timeline.fromFeed');
+  const id = String(data.agencyId ?? '');
+  switch (catalog().operators.find((o) => o.id === id)?.positions) {
+    case 'gps': return t(id === 'amb' ? 'timeline.fromAmbApp' : 'timeline.fromWeb');
+    case 'positions': return t('timeline.fromFeed');
+    case 'estimated': return t('timeline.fromPredictions');
+    default: return t('timeline.fromTimetable');
+  }
+}
+
+/** What the positions are worth on this line. */
 function subtitle(): string {
   const view = lineView();
   if (!view || !isRailLineId(view.line)) return t('timeline.subtitleBus');
   const data = view.data;
   const approx = data.geometryEstimated ? t('timeline.approxTrace') : '';
-  const bus = data['mode'] === 'Bus';
-  const wording = [
-    ...(bus && data.agencyId ? [`timeline.subtitleRail.${data.agencyId}`] : []),
-    ...(bus ? ['timeline.subtitleRail.bus'] : []),
-  ].find(isKey) as Key | undefined;
-  return t((wording ?? 'timeline.subtitleRail') as 'timeline.subtitleRail', { approx });
+  return `${t(data['mode'] === 'Bus' ? 'timeline.subtitleRail.bus' : 'timeline.subtitleRail', { approx })} ${originText()}`;
 }
 
 export const TrackSection = () => {

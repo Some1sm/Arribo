@@ -17,6 +17,13 @@
   font-size: 0.7rem;
 }
 
+.inc-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
 /* Termòmetre Action Buttons */
 #btn-termometre-share {
   background: var(--status-scheduled-tint);

@@ -29,8 +29,24 @@ describe('copy style, all namespaces', () => {
     }
   });
 
+  it('claims nothing the site cannot know', () => {
+    const claims = [
+      /100 ?%[^.]*(gps|flot|fleet)/i, // some buses send none
+      /exact(e|es|a|as|o|os)?\b[^.]*(espera|wait)|(espera|wait)[^.]*exact/i,
+      /(xarxa|red|network) SAE/i, // we only know what reaches us
+      /(dades|datos) oficials?\b|(dades|datos) oficiales|official (real-time )?data/i,
+      /(ajuntament de mataró|ayuntamiento de mataró|mataró city council) •/i, // not the council's report
+      /congesti/i, // a delay is not its cause
+    ];
+    for (const code of langs) {
+      for (const [key, text] of Object.entries(strings[code]!)) {
+        for (const claim of claims) expect(claim.test(String(text)), `${code} ${key}: ${text}`).toBe(false);
+      }
+    }
+  });
+
   it('keeps "how real time works" about every operator', () => {
-    expect(strings.en!['about.howRtDesc']).toContain('operator-reported positions');
+    expect(strings.en!['about.howRtDesc']).toContain('published by the operator');
     expect(strings.en!['about.howRtDesc']).not.toMatch(/\btrain\b/i);
   });
 

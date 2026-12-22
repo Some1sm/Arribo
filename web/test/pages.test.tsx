@@ -87,7 +87,7 @@ describe('/fonts', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     expect($('#sources-summary-pill').textContent).toBe('7 operators · 6 lines');
     expect(cards().map((c) => c.querySelector('.source-card-tier')!.textContent)).toEqual([
-      'Live GPS', 'Live GTFS-RT', 'Live predictions', 'Estimated position', 'Live (unofficial)', 'GTFS schedule', 'Live GPS',
+      'Live GPS', 'Position published by the operator', 'Arrival predictions', 'Arrival predictions; estimated position', 'Live (unofficial)', 'Timetable only', 'Live GPS',
     ]);
     expect(text(5, '.source-card-updated')).toBe('Updated "<b>ok</b>"');
     expect($('#footer-sources').textContent).toBe('Data sources (7 operators)');

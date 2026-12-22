@@ -2,6 +2,7 @@
 import { contrastInk, isHexColor } from '../shared/colors';
 import { t } from '../shared/i18n/runtime';
 import { esc } from '../shared/text';
+import { isPredictedPosition, positionOrigin } from '../shared/vehicles';
 import { BUS_ICON, POPUP_ICONS, vehicleIconForMode } from './icons';
 
 export interface Train {
@@ -16,6 +17,7 @@ export interface Train {
   longitude?: number | null;
   stale?: boolean;
   isEstimated?: boolean | null;
+  positionSource?: string;
   ageSec?: number | null;
   delayMins?: number | null;
   delayDiscarded?: boolean;
@@ -116,8 +118,9 @@ export function trainPopupHtml(train: object, operator?: TrainOperator | null, l
   const lineKey = tr.lineCode ? `${tr.agencyId}:${tr.lineCode}` : '';
   const known = !(tr.ageSec === null || tr.ageSec === undefined);
   const age = formatAge(Number(tr.ageSec));
-  const badgeCls = !known || tr.stale ? 'ghost' : 'live';
-  const badge = !known ? t('trainPopup.posUnknown') : tr.stale ? t('trainPopup.badgeStale') : t('map.popup.statusLive');
+  const predicted = isPredictedPosition(tr.positionSource) || Boolean(tr.isEstimated);
+  const badgeCls = !known || tr.stale ? 'ghost' : predicted ? 'estimated' : 'live';
+  const badge = !known ? t('trainPopup.posUnknown') : tr.stale ? t('trainPopup.badgeStale') : t(predicted ? 'movPopup.estimated' : 'map.popup.statusLive');
   let delay: string;
   let delayCls = '';
   let delayNote = '';
@@ -144,17 +147,18 @@ export function trainPopupHtml(train: object, operator?: TrainOperator | null, l
   const dataLine = lineKey ? ` data-line="${esc(lineKey)}"` : '';
   const pill = tr.lineCode ? `<span class="map-popup-line-pill"${dataLine}>${esc(tr.lineCode)}</span>` : '';
 
-  return `<div class="map-popup-card train-popup-card"${dataLine}><div class="map-popup-header"><div class="map-popup-title-group"><div class="map-popup-bus-icon is-train"${dataLine}>${vehicleIconForMode(mode)}</div><div class="map-popup-title-text"><div class="map-popup-title">${pill}<span class="map-popup-bus-id">${esc(modeLabel)}${tr.label ? ` ${esc(tr.label)}` : ''}</span></div><div class="map-popup-subtitle">${esc(operator?.name || tr.agencyId)}</div></div></div><div class="map-popup-header-status"><span class="map-popup-status-badge ${badgeCls}"><span class="status-pulse-dot"></span><span>${esc(badge)}</span></span></div></div>${stop}<div class="map-popup-metrics-grid">${tile(POPUP_ICONS.clock, t('trainPopup.tileStatus'), delay, delayCls, delayNote)}${tile(PIN_ICON, t('trainPopup.tilePosition'), known ? age ?? '' : '--')}</div>${tr.delayDiscarded ? `<div class="train-popup-note">${esc(delayNote)}</div>` : ''}${unofficial ? `<div class="train-popup-note">${esc(unofficial)}</div>` : ''}${chips.length ? `<div class="train-popup-meta-row">${chips.join('')}</div>` : ''}${footer.length ? `<div class="map-popup-coords-footer nerd-only"><span class="source-tag">${esc(footer.join(' · '))}</span></div>` : ''}${openLineButton(lineRef, tr.lineCode)}</div>`;
+  return `<div class="map-popup-card train-popup-card"${dataLine}><div class="map-popup-header"><div class="map-popup-title-group"><div class="map-popup-bus-icon is-train"${dataLine}>${vehicleIconForMode(mode)}</div><div class="map-popup-title-text"><div class="map-popup-title">${pill}<span class="map-popup-bus-id">${esc(modeLabel)}${tr.label ? ` ${esc(tr.label)}` : ''}</span></div><div class="map-popup-subtitle">${esc(operator?.name || tr.agencyId)}</div></div></div><div class="map-popup-header-status"><span class="map-popup-status-badge ${badgeCls}"><span class="status-pulse-dot"></span><span>${esc(badge)}</span></span></div></div>${stop}<div class="map-popup-metrics-grid">${tile(POPUP_ICONS.clock, t('trainPopup.tileStatus'), delay, delayCls, delayNote)}${tile(PIN_ICON, t(predicted ? 'movPopup.tileAge' : 'trainPopup.tilePosition'), known ? age ?? '' : '--')}</div>${predicted ? `<div class="train-popup-note">${esc(t('movPopup.note'))}</div>` : ''}${tr.delayDiscarded ? `<div class="train-popup-note">${esc(delayNote)}</div>` : ''}${unofficial ? `<div class="train-popup-note">${esc(unofficial)}</div>` : ''}${chips.length ? `<div class="train-popup-meta-row">${chips.join('')}</div>` : ''}${footer.length ? `<div class="map-popup-coords-footer nerd-only"><span class="source-tag">${esc(footer.join(' · '))}</span></div>` : ''}${openLineButton(lineRef, tr.lineCode)}</div>`;
 }
 
 /** A Moventis (or other regional) bus: line, operator, next stop and where the position comes from. */
 export function regionalPopupHtml(bus: RegionalBus, feed?: { attribution?: string } | null): string {
   const live = Boolean(bus.isRealTime && !bus.isEstimated);
-  const extrapolated = bus.positionSource === 'gps_extrapolated';
+  const origin = positionOrigin(bus);
+  const extrapolated = origin === 'lastGps' && bus.positionSource === 'gps_extrapolated';
   const eta = Number(bus.nextStopEtaSec);
   const age = Number(bus.predictionAgeSec);
   const mins = (s: number) => (s < 60 ? t('movPopup.lessThanMin') : t('movPopup.minutes', { n: Math.round(s / 60) }));
-  const note = live ? t('movPopup.noteGps') : extrapolated ? t('movPopup.noteGpsExtrap') : t('movPopup.note');
+  const note = live ? t(origin === 'ambApp' ? 'map.popup.sourceDetailAmbGps' : origin === 'operatorWeb' ? 'map.popup.sourceDetailWebGps' : 'movPopup.noteGps') : extrapolated ? t('movPopup.noteGpsExtrap') : t('movPopup.note');
   const pill = isHexColor(bus.color) ? bus.color : '#007a5a';
   const lineRef = bus.lineRef || (bus.agencyId && bus.lineCode ? `${bus.agencyId}:${bus.lineCode}` : '');
   const attribution = attributionText(bus.attribution || feed?.attribution);

@@ -67,27 +67,27 @@ func getHourlyTrafficContext(hourNum any) trafficContext {
 	}
 	switch {
 	case h >= 0 && h < 5:
-		return trafficContext{"🔧 Cotxeres / Manteniment nocturn", false, false, "🔧", true}
+		return trafficContext{"🔧 Fora de l'horari de servei", false, false, "🔧", true}
 	case h == 5:
 		return trafficContext{"🌅 Primeres sortides", false, false, "🌅", false}
 	case h == 6:
 		return trafficContext{"🌅 Inici servei matinal", false, false, "🌅", false}
 	case h == 7:
-		return trafficContext{"🌅 Primer torn de feina", false, false, "🌅", false}
+		return trafficContext{"🌅 Primera hora del matí", false, false, "🌅", false}
 	case h == 8:
-		return trafficContext{"🚨 Entrada escolar & feina", true, true, "🎒", false}
+		return trafficContext{"🚨 Punta del matí", true, true, "🎒", false}
 	case h == 9:
-		return trafficContext{"🏫 Post-entrada escoles", true, false, "📚", false}
+		return trafficContext{"🕘 Després de la punta del matí", true, false, "📚", false}
 	case h >= 10 && h <= 12:
 		return trafficContext{"🟢 Vall matinal regular", false, false, "🟢", false}
 	case h == 13 || h == 14:
-		return trafficContext{"🥪 Migdia escolar & feina", true, true, "🥪", false}
+		return trafficContext{"🥪 Migdia", true, true, "🥪", false}
 	case h >= 15 && h <= 16:
 		return trafficContext{"🟡 Vall tarda regular", false, false, "🟡", false}
 	case h == 17:
-		return trafficContext{"🚨 Sortida escolar", true, true, "🎒", false}
+		return trafficContext{"🚨 Primera hora de la tarda", true, true, "🎒", false}
 	case h == 18 || h == 19:
-		return trafficContext{"🚗 Punta tornada feina", false, true, "🚗", false}
+		return trafficContext{"🚗 Punta de la tarda", false, true, "🚗", false}
 	case h >= 20 && h <= 22:
 		return trafficContext{"🌙 Servei vespre", false, false, "🌙", false}
 	}
@@ -97,9 +97,9 @@ func getHourlyTrafficContext(hourNum any) trafficContext {
 func getAnomalyContext(timestamp, delayMins, stopName, lineCode any) *Obj {
 	isDepotStop := depotName(jsString(or(stopName, "")))
 	if isDepotStop || isOutsideRevenueService(lineCode, jsNumber(timestamp)) {
-		return O("anomalyType", "maintenance", "diagnosticBadge", "🔧 Cotxeres / Manteniment nocturn", "anomalyIcon", "🔧")
+		return O("anomalyType", "maintenance", "diagnosticBadge", "🔧 Fora de l'horari de servei", "anomalyIcon", "🔧")
 	}
-	return O("anomalyType", "startup_sae", "diagnosticBadge", "⚠️ Desfasament SAE torn matinal", "anomalyIcon", "⚠️")
+	return O("anomalyType", "startup_sae", "diagnosticBadge", "⚠️ Bus que comença torn", "anomalyIcon", "⚠️")
 }
 
 // catalogIndex is validCatalogMap: normalised and raw code/id -> line.

@@ -45,6 +45,8 @@ export function MapCard(props: { active: boolean }) {
     if (!view) return null;
     const { live, estimated, predicted } = vehicleCounts();
     const total = live + estimated;
+    const mode = view.data['mode'];
+    if (mode && mode !== 'Bus' && total) return t(live ? 'map.railPlaced' : 'map.railEstimated', { n: total });
     if (live && estimated) return t(estimated === 1 ? 'map.mixedOne' : 'map.mixedMany', { live, est: estimated, total });
     if (live) return t(live === 1 ? 'map.liveOne' : 'map.liveMany', { n: live });
     if (estimated) {
@@ -55,7 +57,8 @@ export function MapCard(props: { active: boolean }) {
     // An operator that publishes no bus positions: say so, not "no buses in service".
     const operator = catalog().operators.find((o) => o.id === String(view.data.agencyId ?? ''));
     if (operator?.positions === 'none') return t('map.noPositions', { op: operator.shortName || operator.name });
-    return t('map.none');
+    // Of other operators we only know what we see, not whether they are running.
+    return t(isRailLineId(view.line) ? 'map.noneSeen' : 'map.none');
   }
 
   /** Both directions of a line, from the answer or, before it, from the catalogue. */
@@ -219,7 +222,7 @@ export function MapCard(props: { active: boolean }) {
           <span class="map-bus-counter-tag" id="map-bus-counter-tag">
             <Show
               when={counter()}
-              fallback={<><svg class="u-icon-inline" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3" /><path d="M9.3 17.5h5.4" /><path d="M2 11.6h20" /><path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4" /><circle cx="7" cy="17.5" r="2.3" /><circle cx="17" cy="17.5" r="2.3" /></svg>0 actius</>}
+              fallback={<><svg class="u-icon-inline" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.7 17.5H3.4A1.4 1.4 0 0 1 2 16.1V6.4A1.4 1.4 0 0 1 3.4 5H17.5A4.5 4.5 0 0 1 22 9.5v6.6a1.4 1.4 0 0 1-1.4 1.4h-1.3" /><path d="M9.3 17.5h5.4" /><path d="M2 11.6h20" /><path d="M7.5 5v6.6M12.5 5v6.6M17.6 5.2v6.4" /><circle cx="7" cy="17.5" r="2.3" /><circle cx="17" cy="17.5" r="2.3" /></svg>…</>}
             >
               {(text) => <>{text()}</>}
             </Show>

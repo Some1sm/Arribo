@@ -1,7 +1,7 @@
 {
   "name": "Arribo!",
   "short_name": "Arribo!",
-  "description": "Mapa en temps real, arribades i seguiment del transport públic a Catalunya: bus, tren, metro i tramvia.",
+  "description": "Mapa, horaris i arribades del transport públic a Catalunya: bus, tren, metro i tramvia.",
   "start_url": "/",
   "id": "/",
   "display": "standalone",

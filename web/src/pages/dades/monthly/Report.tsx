@@ -1,4 +1,4 @@
-/** The monthly punctuality report for the town hall: figures, lines, hours, worst stops. */
+/** The monthly punctuality report: figures, lines, hours, worst stops. */
 import type { JSX } from '@solidjs/web';
 import { For, Show } from 'solid-js';
 import type { MonthlyReport, MonthlyRow } from '../../../shared/api/analytics';
@@ -80,9 +80,7 @@ export function MonthlyReportView(props: { data: MonthlyReport; onMonth: (month:
           <h2>{t('dades.mTitle')}</h2>
           <div class="monthly-report-meta">
             <span><strong>{t('dades.mMetaMonth')}</strong> {d().month}</span>
-            <span><strong>{t('dades.mMetaVersion')}</strong> <code>{d().dataVersion || 'v3.0'}</code></span>
             <span><strong>{t('dades.mMetaGenerated')}</strong> {generated()}</span>
-            <span><strong>{t('dades.mMetaBasis')}</strong> {t('dades.mMetaBasisVal', { basis: s().basis || 'stop_visits' })}</span>
           </div>
         </div>
         <div class="monthly-report-controls">
@@ -180,7 +178,9 @@ export function MonthlyReportView(props: { data: MonthlyReport; onMonth: (month:
 
       <div class="monthly-methodology-box">
         <strong class="monthly-methodology-title">{t('dades.mMethTitle')}</strong>
-        <p class="monthly-methodology-text">{d().methodology}</p>
+        <p class="monthly-methodology-text">
+          {t('dades.mMethText')} {t(s().basis === 'delay_logs' ? 'dades.mMethSamples' : 'dades.mMethVisits')}
+        </p>
       </div>
     </div>
   );

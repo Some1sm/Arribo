@@ -10,7 +10,6 @@ import { isTracked } from './resolve';
 
 export interface RowsProps {
   departures: readonly BoardDeparture[];
-  rail: boolean;
   /** The stop the board is for. */
   stopSeq?: number | null | undefined;
   stopId?: string | null | undefined;
@@ -32,7 +31,7 @@ export function DepartureRows(props: RowsProps) {
 }
 
 function DepartureRow(props: RowsProps & { dep: BoardDeparture; index: number }) {
-  const model = createMemo(() => departureModel(props.dep, { index: props.index, rail: props.rail }));
+  const model = createMemo(() => departureModel(props.dep, { index: props.index }));
   const platform = createMemo(() => platformChip(props.dep));
   const bus = createMemo(() => (isTracked(props.dep) ? props.resolve(props.dep, props.index) : null));
   const link = createMemo(() => {

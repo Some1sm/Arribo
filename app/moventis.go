@@ -1140,7 +1140,7 @@ func parseMovKML(b []byte) [][2]float64 {
 // not in reportOperators: Dades has no delays for it (its predictions come
 // without the scheduled time).
 var movOperator = operatorInfo{ID: movAgencyID, Name: "Moventis", ShortName: "Moventis", Mode: "bus", Tier: "predicted", Method: "operator_prediction",
-	Source: "Previsions d'arribada a cada parada que Moventis publica al seu web de temps real; la posició dels busos s'estima a partir d'aquestes previsions."}
+	Source: "Previsions de pas del web de Moventis (font no oficial), comparades amb l'horari. La posició és el GPS de l'app de l'AMB (font no oficial) a les línies que hi surten; a la resta s'estima amb les previsions."}
 
 // publishCatalog puts the followed lines in the line catalog (rtCatalog):
 // code, name, colours, and per route its stops and path, as the train

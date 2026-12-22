@@ -2,7 +2,7 @@
 import type { EdgeCase, Incident } from '../../../shared/api/gaps';
 import { locale, t } from '../../../shared/i18n/runtime';
 import { edgeRow } from './edges';
-import { anomalyKind } from './model';
+import { anomalyKind, diagnosis } from './model';
 
 const vehicleTag = (id: string | undefined) =>
   id && !id.toLowerCase().endsWith('bus') ? ` | Bus #${id.replace(/^mataro_\w+_/, '')}` : '';
@@ -20,7 +20,7 @@ export function anomalyReport(list: readonly Incident[], line: string, hours: nu
       date: a.formattedDate ?? '',
       stopInfo: anomalyKind(a.anomalyType) === 'maintenance' ? t('dades.repAnomMaint') : t('dades.repAnomStop', { stop: a.stopName }),
       delay: a.delayMins,
-      cause: a.trafficTag || a.diagnosticBadge || t('dades.incAnomFallback'),
+      cause: diagnosis(a.anomalyType),
       busTag: vehicleTag(a.vehicleId),
       sig: a.isRealTime ? t('dades.viewSignalCompact') : t('dades.repSigEst'),
     }),

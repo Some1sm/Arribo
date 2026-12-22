@@ -2,6 +2,7 @@
 import { createSignal } from 'solid-js';
 import { isAbortError, LatestRequest } from '../../../shared/api/client';
 import type { IncidentsResponse } from '../../../shared/api/gaps';
+import { LIST_LIMIT } from './model';
 
 const TTL_MS = 45000;
 const MAX_ENTRIES = 30;
@@ -38,7 +39,7 @@ export function createIncidents() {
     }
     setStatus({ kind: 'loading', line, retrying: retried });
     try {
-      const params = new URLSearchParams({ line, hours: String(hours), limit: '30', minDelay: '5' });
+      const params = new URLSearchParams({ line, hours: String(hours), limit: String(LIST_LIMIT), minDelay: '5' });
       const data = await request.json<IncidentsResponse>(`/api/analytics/incidents?${params}`);
       if (!data || data.success === false) throw new Error('no data');
       cache.delete(key);

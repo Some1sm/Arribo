@@ -49,6 +49,24 @@ export function freshness(item: Freshable | null | undefined, now = Date.now(), 
   return { source, stale, age, label: `${prefix}${label}${source === 'timetable' ? '' : ` · ${ageText}`}` };
 }
 
+/**
+ * Where a drawn position comes from. The server names the source; the town's buses have none,
+ * they come from the operator's own GPS channel (SIRI).
+ */
+export type PositionOrigin = 'siri' | 'ambApp' | 'operatorWeb' | 'feed' | 'lastGps' | 'predictions';
+
+/** Worked out from arrival predictions: this vehicle's GPS was never seen. */
+export const isPredictedPosition = (source: unknown): boolean => /(^|_)predictions$/.test(String(source ?? ''));
+
+export function positionOrigin(v: { positionSource?: unknown; isEstimated?: boolean | null | undefined }): PositionOrigin {
+  const source = String(v.positionSource ?? '');
+  if (isPredictedPosition(source)) return 'predictions';
+  if (v.isEstimated || source === 'gps_extrapolated') return 'lastGps';
+  if (source === 'operator_gps') return 'ambApp';
+  if (source.endsWith('_unofficial')) return 'operatorWeb';
+  return source ? 'feed' : 'siri';
+}
+
 export interface VehicleIdentity extends Freshable {
   vehicleId?: string | null;
   vehicleRef?: string | null;

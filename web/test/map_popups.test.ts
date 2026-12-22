@@ -63,6 +63,8 @@ describe('a town bus', () => {
   it.each([
     [{ positionSource: 'stop_predictions' }, 'sourceStopPreds'], [{ positionSource: 'gps_extrapolated' }, 'sourceDeadReckoning'],
     [{ positionSource: 'operator_gps' }, 'sourceAmbGps'], [{}, 'sourceLiveGps'],
+    // Buses whose GPS was never seen: not "GPS lost".
+    [{ positionSource: 'girona_stop_predictions', isEstimated: true }, 'sourceStopPreds'], [{ positionSource: 'sagales_gps_unofficial' }, 'sourceWebGps'],
   ] as const)('names the source of %o', (vehicle, key) => {
     expect(text(popup(vehicle), '.source-tag')).toBe(t(`map.popup.${key}`));
   });
@@ -206,6 +208,14 @@ describe('a train', () => {
     const discarded = train({ delayMins: 40, delayDiscarded: true });
     expect(text(discarded, '.map-popup-metric-val')).toBe(t('trainPopup.delayDiscarded'));
     expect(text(discarded, '.train-popup-note')).toBe(t('trainPopup.delayDiscardedNote'));
+  });
+
+  it('says that a tram or metro worked out from predictions is estimated', () => {
+    const card = dom(vehiclePopupHtml({ positionSource: 'tram_predictions', isEstimated: true, mode: 'tram', lineCode: 'T4', ageSec: 20 } as never));
+    expect(card.querySelector('.map-popup-status-badge')!.className).toContain('estimated');
+    expect(card.textContent).toContain(t('trainPopup.tram'));
+    expect(card.textContent).toContain(t('movPopup.note'));
+    expect(train({}).textContent).not.toContain(t('movPopup.note'));
   });
 
   it('does not call a position of unknown or old age live', () => {

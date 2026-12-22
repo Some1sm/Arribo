@@ -62,7 +62,7 @@ describe('thermometer', () => {
     expect(text('.schematic-header-summary .schematic-bus-active-count')).toBe(' 5 busos actius');
     // Native buttons, each action its own.
     expect(chip('V1').querySelector(':scope > button.schematic-bus-chip-main')).not.toBeNull();
-    expect(chip('V1').querySelector(':scope > button.btn-share-bus')!.getAttribute('aria-label')).toBe('Compartir enllaç en directe del Bus #V1');
+    expect(chip('V1').querySelector(':scope > button.btn-share-bus')!.getAttribute('aria-label')).toBe('Compartir l\'enllaç del Bus #V1');
     expect($('.schematic-content-col > button.schematic-station-btn + .schematic-docked-buses-container')).not.toBeNull();
   });
 
@@ -295,7 +295,7 @@ describe('tabs, search and list', () => {
     expect(map.focusStop).toHaveBeenCalledWith(STOPS[2]!.lat, 2.4, 'S3');
     expect(inspectedStop()).toMatchObject({ id: 'S3' });
     expect(line.targetStopId()).toBe('S3');
-    expect(document.body.textContent).toContain('Seguint en directe el Bus #B-101 (L9)');
+    expect(document.body.textContent).toContain('Seguint el Bus #B-101 (L9)');
 
     pending.bus = '777';
     await refresh({ code: 'L9', direction: '0', stops: STOPS.map((s) => ({ ...s })), activeBuses: [] });

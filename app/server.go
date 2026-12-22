@@ -637,7 +637,7 @@ func standardizeVehicle(raw any) *Obj {
 			v.Set("delayFormatted", "Horari teòric")
 		}
 		if !truthy(v.Get("statusText")) {
-			v.Set("statusText", "⚡ Vehicle estimat segons horari oficial (sense GPS)")
+			v.Set("statusText", "⚡ Posició segons l'horari (no en rebem el GPS)")
 		}
 	}
 

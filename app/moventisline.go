@@ -139,8 +139,8 @@ func movFormatLineBuses(vehicles []any, code, direction string) []any {
 				b.Set("delayBadgeText", "Posició GPS")
 				b.Set("delayFormatted", "Posició en temps real")
 			}
-			b.Set("agency", ambOperator.Name)
-			b.Set("attribution", ambAttribution)
+			b.Set("agency", movOperator.Name)
+			b.Set("attribution", movAttributionText()+" · "+ambGpsAttribution)
 		} else if jsString(b.Get("positionSource")) == "gps_extrapolated" {
 			// Dead-reckoning continuation from AMB's last real GPS ping.
 			if !hasDelay {
@@ -148,7 +148,7 @@ func movFormatLineBuses(vehicles []any, code, direction string) []any {
 				b.Set("delayFormatted", "Posició estimada (últim GPS)")
 			}
 			b.Set("agency", movOperator.Name)
-			b.Set("attribution", movAttributionText())
+			b.Set("attribution", movAttributionText()+" · "+ambGpsAttribution)
 		} else {
 			if !hasDelay {
 				b.Set("delayBadgeText", "Posició estimada")
@@ -162,7 +162,7 @@ func movFormatLineBuses(vehicles []any, code, direction string) []any {
 	return out
 }
 
-const movAttribution = "Moventis (prediccions del seu web de temps real)"
+const movAttribution = "Moventis (previsions del seu web, font no oficial)"
 
 const movOnDemandTTL = 30 * time.Second
 

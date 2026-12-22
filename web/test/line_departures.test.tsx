@@ -33,7 +33,6 @@ function rows(list: BoardDeparture[], extra: { destinations?: boolean; lineBadge
   dispose = render(() => (
     <DepartureRows
       departures={list}
-      rail={false}
       destinations={extra.destinations ?? false}
       lineBadge={extra.lineBadge ?? false}
       lineId={extra.lineId}
@@ -84,18 +83,18 @@ describe('departure rows', () => {
   });
 
   it('a regulating departure past midnight keeps arrival before departure', () => {
-    const model = departureModel({ arrivalTime: '23:55', departureTime: '00:05', minutesAway: 12, isRegulating: true }, { index: 0, rail: false });
+    const model = departureModel({ arrivalTime: '23:55', departureTime: '00:05', minutesAway: 12, isRegulating: true }, { index: 0 });
     expect(model.clock).toBe('00:05');
     expect(model.note.text).toContain('10');
   });
 
   it('a departure is never shown earlier than its arrival', () => {
-    const model = departureModel({ arrivalTime: '14:05', departureTime: '14:00', minutesAway: 3 }, { index: 0, rail: false });
+    const model = departureModel({ arrivalTime: '14:05', departureTime: '14:00', minutesAway: 3 }, { index: 0 });
     expect(model.clock).toBe('14:05');
   });
 
   it('cancelled wins over every other state', () => {
-    const model = departureModel({ departureTime: '12:00', scheduledTime: '11:50', minutesAway: 3, isCancelled: true, isRegulating: true, delayStatus: 'delayed', isRealTime: true }, { index: 0, rail: false });
+    const model = departureModel({ departureTime: '12:00', scheduledTime: '11:50', minutesAway: 3, isCancelled: true, isRegulating: true, delayStatus: 'delayed', isRealTime: true }, { index: 0 });
     expect(model.pill).toMatchObject({ class: 'cancelled', text: 'Cancelled' });
     expect(model.tag).toBeNull();
     expect(model.note.strong).toBeUndefined();
@@ -103,7 +102,7 @@ describe('departure rows', () => {
 
   it('an unknown delay is never "on time"', () => {
     for (const extra of [{ delayMins: null }, { delayDiscarded: true }]) {
-      const model = departureModel({ departureTime: '12:00', minutesAway: 3, isRealTime: true, ...extra }, { index: 1, rail: false });
+      const model = departureModel({ departureTime: '12:00', minutesAway: 3, isRealTime: true, ...extra }, { index: 1 });
       expect(model.pill.text.toLowerCase()).not.toContain('on time');
     }
   });

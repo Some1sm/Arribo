@@ -215,7 +215,6 @@ export default function StopDialogBody() {
               <Show when={rows().length} fallback={<div class="modal-departures-empty">{t('modal.none')}</div>}>
                 <DepartureRows
                   departures={rows()}
-                  rail={isRailLineId(activeLine())}
                   stopSeq={stopSeq()}
                   stopId={shown()?.id}
                   lineBadge

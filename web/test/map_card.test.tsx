@@ -82,7 +82,7 @@ afterEach(() => {
 describe('the map card', () => {
   it('loads the map after the card, hands it the line and names both', async () => {
     buses = [{ vehicleId: '1', lat: 41.5, lon: 2.4, direction: '0' }, { vehicleId: '2', lat: 41.5, lon: 2.4, direction: '0', isEstimated: true }];
-    expect($('map-bus-counter-tag').textContent).toBe('0 actius');
+    expect($('map-bus-counter-tag').textContent).toBe('…');
     await open();
     expect(made.map!.showLine!).toHaveBeenCalled();
     expect(made.map!.setVehicles!.mock.lastCall![0]).toHaveLength(2);

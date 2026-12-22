@@ -82,7 +82,7 @@ export function HomeHeader() {
               <span class="beacon-pulse-ring" />
               <span class="beacon-pulse-dot" />
             </span>
-            <span><span>{t('beacon.live')}</span> • <strong id="header-lines-count">{t('header.linesCount', { n: catalog().picker.length.toLocaleString(locale()) })}</strong></span>
+            <span><strong id="header-lines-count">{t('header.linesCount', { n: catalog().picker.length.toLocaleString(locale()) })}</strong></span>
           </div>
           <div class="global-search-container">
             <SearchBox id="global-search-input" class="global-search-input" listId="search-results-dropdown" listClass="search-results-dropdown"

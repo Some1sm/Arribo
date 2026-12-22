@@ -3,6 +3,7 @@ import { createEffect, createSignal, flush, Loading, Match, onSettled, Show, Swi
 import type { IncidentsResponse } from '../../../shared/api/gaps';
 import { t } from '../../../shared/i18n/runtime';
 import { lazyView } from '../../../shared/ui/lazyView';
+import { listCount } from './model';
 import type { LineColors } from '../common/colors';
 import { tablistKeys } from '../common/tablist';
 import type { DadesState, IncidentMode } from '../state';
@@ -21,9 +22,9 @@ type Ready = Extract<IncidentsStatus, { kind: 'ready' }>;
 function SubTabs(props: { data: IncidentsResponse; mode: IncidentMode; onMode: (mode: IncidentMode) => void }) {
   const min = () => props.data.summary?.minDelayThreshold || 5;
   const tabs = () => [
-    { mode: 'top' as const, title: t('dades.incTabTop'), meta: `(${min()}–24 min) (${props.data.topIncidents?.length ?? 0})` },
-    { mode: 'investigation' as const, title: t('dades.incKpiUnusual'), meta: `(≥ 25 min) (${props.data.investigationIncidents?.length ?? 0})` },
-    { mode: 'trips' as const, title: t('dades.incTabTrips'), meta: `(${props.data.incidentTrips?.length ?? 0})` },
+    { mode: 'top' as const, title: t('dades.incTabTop'), meta: `(${min()}–24 min) (${listCount(props.data.topIncidents)})` },
+    { mode: 'investigation' as const, title: t('dades.incKpiUnusual'), meta: `(≥ 25 min) (${listCount(props.data.investigationIncidents)})` },
+    { mode: 'trips' as const, title: t('dades.incTabTrips'), meta: `(${listCount(props.data.incidentTrips)})` },
   ];
   const Tab = (tab: { index: number }) => {
     const item = () => tabs()[tab.index]!;

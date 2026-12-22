@@ -1,5 +1,6 @@
 /** Pure rules about the vehicles and stops of the open line. */
 import { stopId, vehicleKey, type LineData, type LineStop, type Vehicle } from '../../../shared/api/line';
+import { isPredictedPosition } from '../../../shared/vehicles';
 
 /** Longer than the REST refresh, so a timetable vehicle does not blink between two of them. */
 const GHOST_TTL_MS = 150_000;
@@ -41,7 +42,7 @@ export function countVehicles(vehicles: readonly Vehicle[], agencyId: string | u
     live: vehicles.length - estimated,
     estimated,
     predicted: agencyId === 'moventis'
-      || vehicles.some((v) => v.positionSource === 'stop_predictions' || v.positionSource === 'gps_extrapolated'),
+      || vehicles.some((v) => isPredictedPosition(v.positionSource) || v.positionSource === 'gps_extrapolated'),
   };
 }
 

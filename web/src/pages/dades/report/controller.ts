@@ -70,7 +70,7 @@ export function createReport() {
           current = null;
           setNetwork(networkData);
           setMoventis(movValue);
-          setState({ status: 'empty' });
+          setState(res?.status === 'rejected' ? { status: 'error', message: (res.reason as Error).message } : { status: 'empty' });
         }
         setBusy(false);
       } catch (err) {

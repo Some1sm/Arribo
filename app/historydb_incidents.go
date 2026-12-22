@@ -660,7 +660,7 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 			continue
 		}
 		o.Set("anomalyType", "trip_relink")
-		o.Set("diagnosticBadge", "🔀 Viatge reassignat pel SAE")
+		o.Set("diagnosticBadge", "🔀 Viatge canviat al sistema de l'operador")
 		o.Set("anomalyIcon", "🔀")
 		if rl != nil {
 			o.Set("relink", O("delayBefore", rl.Get("delayBefore"), "delayAfter", rl.Get("delayAfter"), "stopName", rl.Get("relinkStop"), "relinkTs", rl.Get("relinkTs")))
@@ -767,9 +767,9 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 		ctx := getHourlyTrafficContext(parseIntJS(r.Get("hourOfDay")))
 		o := O("rank", float64(idx+1)).Spread(r)
 		o.Set("isRealTime", truthy(r.Get("isRealTime")))
-		o.Set("trafficTag", "🔬 En investigació")
+		o.Set("trafficTag", "🔎 Sense comprovar")
 		o.Set("trafficIcon", "🔬")
-		o.Set("investigationReason", "Horari no habitual (≥25 min) — Pendent d'investigació de telemetria / SAE")
+		o.Set("investigationReason", "Retard de 25 min o més: pot ser real o un error de dades, no ho hem comprovat")
 		o.Set("isPeak", ctx.IsPeak)
 		o.Set("isSchoolHour", ctx.IsSchoolHour)
 		enrichedInvestigation = append(enrichedInvestigation, o)
@@ -1145,14 +1145,14 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 		ctx := getHourlyTrafficContext(parseIntJS(c.hourOfDay))
 		isDepot := c.isDepot
 		isMovingTraffic := !isDepot && len(c.stops) > 1
-		incidentType, incidentTypeLabel := "traffic", "🚗 Trànsit en Ruta"
+		incidentType, incidentTypeLabel := "traffic", "🚌 En ruta"
 		if isDepot {
-			incidentType, incidentTypeLabel = "maintenance", "🔧 Cotxeres / Manteniment"
+			incidentType, incidentTypeLabel = "maintenance", "🔧 Fora de l'horari de servei"
 		} else if !isMovingTraffic {
 			incidentType, incidentTypeLabel = "layover", "⏱️ Regulació / Capçalera"
 		}
 		if relink != nil && !isDepot {
-			incidentType, incidentTypeLabel = "trip_relink", "🔀 Viatge reassignat (SAE)"
+			incidentType, incidentTypeLabel = "trip_relink", "🔀 Viatge canviat al sistema de l'operador"
 		}
 		var relinkOut, deadheadOut, backwardOut any
 		if relink != nil {

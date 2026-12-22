@@ -41,7 +41,7 @@ const (
 var movVallesOperator = operatorInfo{
 	ID: movVallesAgencyID, Name: "Moventis Sarbus Vallès", ShortName: "Sarbus Vallès",
 	Mode: "bus", Tier: "predicted", Method: "operator_prediction",
-	Source: "Previsions en temps real de Moventis Sarbus (Vallès Occidental, moventis.es, font no oficial) i recorreguts via GetTrayectos. Sense GPS.",
+	Source: "Previsions en temps real de Moventis Sarbus (Vallès Occidental, moventis.es, font no oficial) i recorreguts via GetTrayectos. Posició: GPS de l'app de l'AMB (font no oficial) quan n'hi ha; si no, estimada.",
 }
 
 // movVallesSeedLines lists the Vallès Occidental Sarbus interurban routes

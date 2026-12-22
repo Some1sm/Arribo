@@ -4,7 +4,7 @@ import type { Incident } from '../../../shared/api/gaps';
 import { t } from '../../../shared/i18n/runtime';
 import type { LineColors } from '../common/colors';
 import { TableScroll } from '../common/TableScroll';
-import { anomalyKind, rankOf } from './model';
+import { anomalyKind, diagnosis, rankOf } from './model';
 import { LineBadge } from '../common/LineBadge';
 import { BusBadge, InspectButton, LocateButton, type InspectTarget } from './parts';
 
@@ -34,18 +34,15 @@ function signalTip(kind: TableKind, real: boolean): string {
   return kind === 'top' ? t('dades.incSigTipEst') : t('dades.incSigTipEstShort');
 }
 
-function Context(props: { kind: TableKind; row: Incident }) {
+function Status(props: { kind: TableKind; row: Incident }) {
   return (
     <>
-      <Show when={props.kind === 'top'}>
-        <span class="u-text-muted">{props.row.trafficTag}</span>
-      </Show>
       <Show when={props.kind === 'investigation'}>
         <span class="inc-status-pending">{t('dades.incStatusPending')}</span>
       </Show>
       <Show when={props.kind === 'anomalies'}>
         <span class={['inc-diag-badge', anomalyKind(props.row.anomalyType) === 'maintenance' ? 'inc-diag-badge--warn' : 'inc-diag-badge--reg']}>
-          {props.row.diagnosticBadge || props.row.trafficTag || t('dades.incAnomFallback')}
+          {diagnosis(props.row.anomalyType)}
         </span>
       </Show>
     </>
@@ -70,9 +67,11 @@ function Row(props: Props & { row: Incident; index: number }) {
         </Show>
       </td>
       <td class="inc-cell-date">{props.row.formattedDate}</td>
-      <td class="inc-cell-context">
-        <Context kind={props.kind} row={props.row} />
-      </td>
+      <Show when={props.kind !== 'top'}>
+        <td class="inc-cell-context">
+          <Status kind={props.kind} row={props.row} />
+        </td>
+      </Show>
       <td class="inc-cell-center">
         <span class={['signal-badge', props.row.isRealTime ? 'gps' : 'estimated']} title={signalTip(props.kind, Boolean(props.row.isRealTime))}>
           <span class="dot" />
@@ -109,7 +108,9 @@ export function IncidentTable(props: Props) {
             <th scope="col">{t('dades.contrastColLine')}</th>
             <th scope="col">{anomalies() ? t('dades.incColStopPoint') : t('dades.incColStop')}</th>
             <th scope="col">{t('dades.incColDateTime')}</th>
-            <th scope="col">{props.kind === 'top' ? t('dades.incColContext') : anomalies() ? t('dades.incColDiag') : t('dades.incColStatus')}</th>
+            <Show when={props.kind !== 'top'}>
+              <th scope="col">{anomalies() ? t('dades.incColDiag') : t('dades.incColStatus')}</th>
+            </Show>
             <th scope="col" class="inc-col-signal" title={props.kind === 'top' ? t('dades.incColSignalTip') : undefined}>{t('dades.invColSignal')}</th>
             <th scope="col" class="inc-col-center">{t('dades.incColMap')}</th>
           </tr>

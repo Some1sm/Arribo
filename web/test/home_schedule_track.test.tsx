@@ -234,13 +234,25 @@ describe('track section', () => {
   });
 
 
-  it('words the positions after the operator and hides the telemetry on lines of the catalogue', async () => {
-    await open({ direction: '0', stops: STOPS, mode: 'Bus', agencyId: 'amb', geometryEstimated: true }, '0', 'amb:x1');
+  it('says where the positions drawn come from, and hides the telemetry on lines of the catalogue', async () => {
+    await open({ direction: '0', stops: STOPS, mode: 'Bus', agencyId: 'x', geometryEstimated: true }, '0', 'x:1');
     expect($('#telemetry-card').hidden).toBe(true);
-    expect(text('#corridor-subtitle-text')).toContain('L\'AMB no publica la posició dels busos');
-    await open({ direction: '0', stops: STOPS }, '0', 'fgc:L6');
-    expect(text('#corridor-subtitle-text')).toContain('Estacions del trajecte');
+    expect(text('#corridor-subtitle-text')).toContain('Parades de la ruta; traç aproximat');
+    expect(text('#corridor-subtitle-text')).toContain('només hi ha l\'horari');
   });
+
+  it.each([
+    ['fgc', [{ positionSource: 'gtfsrt' }], 'on l\'operador els situa'],
+    ['tram_tbs', [{ positionSource: 'tram_predictions', isEstimated: true }], 'no és GPS'],
+    ['girona', [{ positionSource: 'girona_stop_predictions', isEstimated: true }], 'no és GPS'],
+    ['amb', [{ positionSource: 'operator_gps' }, { positionSource: 'gps_extrapolated', isEstimated: true }], 'app de l\'AMB (font no oficial)'],
+    ['sagales', [{ positionSource: 'sagales_gps_unofficial' }], 'web de l\'operador (font no oficial)'],
+    ['moventis', [{ positionSource: 'stop_predictions', isEstimated: true }, { positionSource: 'operator_gps' }], 'la resta s\'estimen'],
+  ])('names the source of the vehicles of %s', async (agencyId, sources, said) => {
+    await open({ direction: '0', stops: STOPS, agencyId, activeBuses: sources.map((s, i) => bus(`V${i}`, s)) }, '0', `${agencyId}:1`);
+    expect(text('#corridor-subtitle-text')).toContain(said);
+  });
+
   it('starts closed without storage and says when nothing runs', async () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
     await open({ direction: '0', stops: STOPS });

@@ -10,6 +10,7 @@ import { DepartureRows } from './DepartureRows';
 import { resolveVehicle } from './resolve';
 import { operatorText, type Station, type StationSignal } from './station';
 import { held } from '../../../../shared/ui/held';
+import { isPredictedPosition } from '../../../../shared/vehicles';
 
 const BOARD = 5;
 
@@ -79,7 +80,7 @@ function TrainsOnLine(props: { station: Station }) {
               </strong>
               <span class="rail-train-sub">
                 {b.destination ? `${operatorText(data(), 'rail.dest', { name: b.destination })} · ` : ''}
-                {operatorText(data(), 'rail.position', { age: ageText(data(), b.ageSec) })}
+                {t(isPredictedPosition(b['positionSource']) ? 'rail.positionPred' : 'rail.position', { age: ageText(data(), b.ageSec) })}
                 {b.delaySource === 'timetable' ? ` · ${operatorText(data(), 'rail.delayTimetable')}` : ''}
               </span>
             </div>
@@ -190,7 +191,6 @@ export function DeparturesCard(props: { station: StationSignal }) {
           >
             <DepartureRows
               departures={rows()}
-              rail={onStation()}
               stopId={target() ? stopId(target()) : null}
               lineId={activeLine()}
               destinations={String(direction()) === 'both' || data()?.direction === 'both'}

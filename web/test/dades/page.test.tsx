@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setLang } from '../../src/shared/i18n/runtime';
 import { reply } from '../helpers';
-import { $, $$, asked, click, closeDades, INCIDENTS, JOURNALISM, MONTHLY, openDades, settle, waitFor } from './fixtures';
+import { $, $$, asked, click, closeDades, INCIDENTS, JOURNALISM, openDades, settle, waitFor } from './fixtures';
 
 vi.mock('../../src/map/gapsMap', () => ({
   createGapsMap: () => ({ setTheme() {}, show() {}, select() {}, focus() {}, drawPaths() {}, highlight() {}, destroy() {} }),
@@ -379,7 +379,7 @@ describe('/dades termòmetre and monthly report', () => {
     const fetch = await openDades('?xarxa=mataro&tab=monthly');
     await waitFor('#journalism-monthly-container table');
     expect(window.location.search).toBe('?xarxa=mataro&tab=monthly');
-    expect($('#journalism-monthly-container').textContent).toContain(MONTHLY.methodology);
+    expect($('#journalism-monthly-container').textContent).toContain('Un bus a una parada compta una sola vegada.');
     accessibleTables();
     const picker = $<HTMLInputElement>('#journalism-monthly-container input[type=month]');
     picker.value = '2026-08';

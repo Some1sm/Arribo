@@ -1691,8 +1691,8 @@ func TestMovLineBusesAttributionAndFormatting(t *testing.T) {
 			wantDir:       "0",
 			wantBadge:     "Posició GPS",
 			wantFormatted: "Posició en temps real",
-			wantAgency:    ambOperator.Name,
-			wantAttr:      ambAttribution,
+			wantAgency:    movOperator.Name,
+			wantAttr:      movAttributionText() + " · " + ambGpsAttribution,
 		},
 		{
 			src:           "gps_extrapolated",
@@ -1701,7 +1701,7 @@ func TestMovLineBusesAttributionAndFormatting(t *testing.T) {
 			wantBadge:     "Posició estimada (GPS)",
 			wantFormatted: "Posició estimada (últim GPS)",
 			wantAgency:    movOperator.Name,
-			wantAttr:      movAttributionText(),
+			wantAttr:      movAttributionText() + " · " + ambGpsAttribution,
 		},
 		{
 			src:           "stop_predictions",

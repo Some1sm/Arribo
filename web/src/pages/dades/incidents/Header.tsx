@@ -3,7 +3,7 @@ import { For, Show } from 'solid-js';
 import type { IncidentsResponse } from '../../../shared/api/gaps';
 import { t } from '../../../shared/i18n/runtime';
 import { num } from '../common/text';
-import { maxima } from './model';
+import { listCount, maxima } from './model';
 
 const LINES = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8'];
 const PERIODS = [24, 48, 168] as const;
@@ -85,7 +85,7 @@ export function IncidentKpis(props: { data: IncidentsResponse }) {
   const s = () => props.data.summary ?? {};
   const max = () => maxima(s());
   const min = () => s().minDelayThreshold || 5;
-  const investigations = () => props.data.investigationIncidents?.length ?? 0;
+  const investigations = () => listCount(props.data.investigationIncidents);
   const commercialCaption = () => {
     const { commercialMax, trueMax } = max();
     if (commercialMax !== null) return `+${commercialMax} min`;
@@ -108,7 +108,6 @@ export function IncidentKpis(props: { data: IncidentsResponse }) {
           {t('dades.incKpiMaxSub', {
             raw: num(s().rawSamplesOverThreshold ?? s().totalRecordedIncidents),
             min: min(),
-            ep: props.data.topIncidents?.length ?? 0,
           })}
         </div>
         <Show
@@ -120,7 +119,7 @@ export function IncidentKpis(props: { data: IncidentsResponse }) {
       </div>
       <div class="kpi">
         <div class="kpi-label">{t('dades.incKpiWorstStop')}</div>
-        <div class="kpi-value is-good inc-kpi-stop" title={worstStop()}>{worstStop()}</div>
+        <div class="kpi-value is-warn inc-kpi-stop" title={worstStop()}>{worstStop()}</div>
         <div class="kpi-note">{t('dades.incKpiWorstStopSub', { n: num(s().worstStopCount || 0), unit: unit(), min: min() })}</div>
       </div>
       <div class="kpi">
@@ -130,13 +129,12 @@ export function IncidentKpis(props: { data: IncidentsResponse }) {
           {s().worstHourLatePct !== null && s().worstHourLatePct !== undefined
             ? t('dades.incKpiWorstHourPct', { pct: s().worstHourLatePct!, min: min() })
             : ''}
-          {s().worstHourTag || t('dades.incRegularSched')}
         </div>
       </div>
       <div class="kpi">
         <div class="kpi-label">{t('dades.incKpiUnusual')}</div>
         <div class="kpi-value is-bad inc-kpi-value-compact">{t('dades.incInInvCount', { n: investigations() })}</div>
-        <div class="kpi-note">{t('dades.incAnomaliesCount', { n: props.data.telemetryAnomalies?.length ?? 0 })}</div>
+        <div class="kpi-note">{t('dades.incAnomaliesCount', { n: listCount(props.data.telemetryAnomalies) })}</div>
       </div>
     </div>
   );

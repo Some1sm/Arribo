@@ -21,9 +21,12 @@ import (
 const ambAgencyID = "amb"
 
 var ambOperator = operatorInfo{ID: ambAgencyID, Name: "AMB Bus Metropolità", ShortName: "AMB", Mode: "bus", Tier: "predicted", Method: "operator_prediction",
-	Source: "Hora prevista d'arribada a cada parada que l'Àrea Metropolitana de Barcelona publica en temps real (GTFS-RT). L'AMB no publica la posició dels busos."}
+	Source: "Hora prevista a cada parada que l'AMB publica en obert (GTFS-RT), comparada amb l'horari. Les dades obertes no porten la posició dels busos: la del mapa és el GPS de l'app de l'AMB (font no oficial)."}
 
 const ambAttribution = "Àrea Metropolitana de Barcelona (dades obertes)"
+
+// ambGpsAttribution credits a measured position: it comes from the AMB's app, not its open data.
+const ambGpsAttribution = "GPS de l'app de l'AMB (font no oficial)"
 
 // ambSource is AMB's feeds, when ARRIBO_AMB=1.
 func ambSource() (rtSource, bool) {

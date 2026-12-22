@@ -1,7 +1,7 @@
 /** Interface strings: ES, namespace "dades". Keys and {placeholders} must match Catalan. */
 export default {
   'cmp.title': 'Compara líneas',
-  'cmp.subtitle': 'Hasta cuatro líneas de cualquier operador, medidas con la misma regla.',
+  'cmp.subtitle': 'Hasta cuatro líneas de cualquier operador, con la misma regla. Pero los datos de cada operador no son igual de fiables.',
   'cmp.chosen': 'Líneas elegidas',
   'cmp.remove': 'Quita la línea {line} de {operator}',
   'cmp.full': 'Hay {n} líneas; quita una para añadir otra.',
@@ -29,9 +29,9 @@ export default {
   'spd.real': 'Real',
   'spd.difference': 'Diferencia',
   'spd.runs': 'Pasos',
-  'spd.none': 'Este operador no da posiciones reales, así que no se puede medir su velocidad.',
+  'spd.none': 'No recibimos la posición de los vehículos de este operador, así que no podemos medir su velocidad.',
   'spd.notYet': 'Todavía no hay datos de velocidad de esta línea. Se van llenando a medida que pasan los vehículos.',
-  'spd.basisGps': 'Medido con el GPS de los vehículos desde el {date}.',
+  'spd.basisGps': 'Medido con las posiciones de los vehículos desde el {date}.',
   'spd.basisSparse': 'Medido con el GPS de los trenes desde el {date}. El operador solo lo publica cada 2 o 3 minutos: el total es fiable, un tramo corto no tanto.',
   'spd.basisPredicted': 'Calculado con las previsiones de paso desde el {date}: este operador no publica GPS.',
   'spd.rounding': 'Los horarios van en minutos enteros: en tramos cortos, fíjate en el total.',

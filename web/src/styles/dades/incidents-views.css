@@ -262,12 +262,6 @@
   gap: 6px;
 }
 
-.inc-top-moved {
-  font-size: 0.75rem;
-  color: var(--accent-danger);
-  font-weight: 700;
-}
-
 .inc-anomalies-section {
   margin-top: 2.5rem;
   border-top: 2px dashed var(--border-subtle);

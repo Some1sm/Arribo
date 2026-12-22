@@ -2,6 +2,7 @@
 import { Show } from 'solid-js';
 import type { Incident } from '../../../shared/api/gaps';
 import { t } from '../../../shared/i18n/runtime';
+import { listCount } from './model';
 import type { LineColors } from '../common/colors';
 import { copyReport } from './copy';
 import { anomalyReport, investigationReport } from './export';
@@ -23,7 +24,7 @@ export function InvestigationSection(props: Props & { standalone: boolean }) {
       <div class="inc-section-head">
         <div>
           <span class="chip chip-plain chip-danger">{t('dades.incInvBadge')}</span>
-          <h4 class="inc-section-title">{t('dades.incInvTitle', { n: props.rows.length })}</h4>
+          <h4 class="inc-section-title">{t('dades.incInvTitle', { n: listCount(props.rows) })}</h4>
           <p class="inc-section-desc"><Rich text={t('dades.incInvDesc')} /></p>
         </div>
         <Show when={props.rows.length}>
@@ -54,7 +55,7 @@ export function AnomaliesSection(props: Props) {
           <div class="inc-anomalies-badge">
             <span>{t('dades.incAnomBadge')}</span>
           </div>
-          <h4 class="inc-section-title">{t('dades.incAnomTitle', { n: props.rows.length })}</h4>
+          <h4 class="inc-section-title">{t('dades.incAnomTitle', { n: listCount(props.rows) })}</h4>
           <p class="inc-header-intro"><Rich text={t('dades.incAnomDesc')} /></p>
         </div>
         <Show when={props.rows.length}>

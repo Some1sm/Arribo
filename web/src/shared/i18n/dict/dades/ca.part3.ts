@@ -1,7 +1,7 @@
 /** Interface strings: CA, namespace "dades". Keys and {placeholders} must match Catalan. */
 export default {
   'cmp.title': 'Compara línies',
-  'cmp.subtitle': 'Fins a quatre línies de qualsevol operador, mesurades amb la mateixa regla.',
+  'cmp.subtitle': 'Fins a quatre línies de qualsevol operador, amb la mateixa regla. Les dades de cada operador, però, no són igual de fiables.',
   'cmp.chosen': 'Línies triades',
   'cmp.remove': 'Treu la línia {line} de {operator}',
   'cmp.full': 'Hi ha {n} línies; treu-ne una per afegir-ne una altra.',
@@ -29,9 +29,9 @@ export default {
   'spd.real': 'Real',
   'spd.difference': 'Diferència',
   'spd.runs': 'Passos',
-  'spd.none': 'Aquest operador no dona posicions reals, així que no se\'n pot mesurar la velocitat.',
+  'spd.none': 'No rebem la posició dels vehicles d\'aquest operador, així que no en podem mesurar la velocitat.',
   'spd.notYet': 'Encara no hi ha dades de velocitat d\'aquesta línia. Es van omplint a mesura que passen els vehicles.',
-  'spd.basisGps': 'Mesurat amb el GPS dels vehicles des del {date}.',
+  'spd.basisGps': 'Mesurat amb les posicions dels vehicles des del {date}.',
   'spd.basisSparse': 'Mesurat amb el GPS dels trens des del {date}. L’operador només el publica cada 2 o 3 minuts: el total és fiable, un tram curt no tant.',
   'spd.basisPredicted': 'Calculat amb les previsions de pas des del {date}: aquest operador no publica GPS.',
   'spd.rounding': 'Els horaris van en minuts sencers: en trams curts, fixa’t en el total.',

@@ -25,6 +25,9 @@ export function tierClass(op: Operator): 'is-gps' | 'is-live' | 'is-estimated' |
 }
 
 export function tierLabel(op: Operator): string {
+  // The AMB's open feed has predictions only, but its buses are drawn with the GPS of its app.
+  if (op.positions === 'gps' && tierOf(op) === 'predicted') return t('sources.tierPredGps');
+  if (op.positions === 'estimated') return t('sources.tierEst');
   switch (tierOf(op)) {
     case 'gps': return t('sources.tierGps');
     case 'positions':
