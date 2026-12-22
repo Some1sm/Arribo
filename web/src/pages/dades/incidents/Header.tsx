@@ -1,4 +1,4 @@
-/** Title, period and line filters, and the four figures of the window. */
+/** Title, line filter, and the four figures of the window (the period is the page's own). */
 import { For, Show } from 'solid-js';
 import type { IncidentsResponse } from '../../../shared/api/gaps';
 import { t } from '../../../shared/i18n/runtime';
@@ -6,17 +6,11 @@ import { num } from '../common/text';
 import { listCount, maxima } from './model';
 
 const LINES = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8'];
-const PERIODS = [24, 48, 168] as const;
 
 interface FilterProps {
   line: string;
-  hours: number;
   onLine: (line: string) => void;
-  onHours: (hours: number) => void;
 }
-
-const periodLabel = (hours: number) =>
-  hours === 24 ? t('dades.incPeriod24h') : hours === 48 ? t('dades.incPeriod48h') : t('dades.incPeriod7d');
 
 export function IncidentHeader(props: FilterProps & { min: number }) {
   const active = () => props.line.toUpperCase();
@@ -30,24 +24,6 @@ export function IncidentHeader(props: FilterProps & { min: number }) {
         </div>
       </div>
       <div class="incident-filters">
-        <div class="incident-filter-row">
-          <span class="incident-filter-label">{t('dades.incFilterPeriod')}</span>
-          <div class="incident-filter-options incident-filter-options--period">
-            <For each={PERIODS}>
-              {(hours) => (
-                <button
-                  type="button"
-                  class={['incident-filter-pill', { active: props.hours === hours }]}
-                  data-incident-hours={hours}
-                  aria-pressed={props.hours === hours ? 'true' : 'false'}
-                  onClick={() => props.onHours(hours)}
-                >
-                  {periodLabel(hours)}
-                </button>
-              )}
-            </For>
-          </div>
-        </div>
         <div class="incident-filter-row">
           <span class="incident-filter-label">{t('dades.incFilterLine')}</span>
           <div class="incident-filter-options incident-filter-options--lines">

@@ -2,7 +2,7 @@
 import type { JSX } from '@solidjs/web';
 import { For, Show } from 'solid-js';
 import { t } from '../../../shared/i18n/runtime';
-import { HOURS, type DadesState, type View } from '../state';
+import { HOURS, usesPeriod, type DadesState, type View } from '../state';
 import { tablistKeys } from '../common/tablist';
 import { AlertIcon, DocumentIcon, DownloadIcon, OverviewIcon, RankingsIcon, SignalIcon, ThermometerIcon } from './icons';
 
@@ -58,7 +58,7 @@ export function Toolbar(props: { state: DadesState }) {
       </button>
     );
   };
-  const csv = (file: string) => `/api/analytics/export/${file}?hours=${props.state.hours()}`;
+  const csv = (file: string) => `/api/analytics/export/${file}?hours=${props.state.shownHours()}`;
   return (
     <div class="observatori-toolbar">
       <div class="pill-group dades-view-tabs" id="dades-view-tabs" role="tablist" aria-label={t('dades.viewTabsAria')} onKeyDown={tablistKeys}>
@@ -67,14 +67,14 @@ export function Toolbar(props: { state: DadesState }) {
         {TABS.slice(3).map(tab)}
       </div>
       <div class="observatori-toolbar-right">
-        <div class="pill-group line-picker-filter-tabs" id="journalism-timeframe-tabs" role="group" aria-label={t('dades.tabsAria')}>
+        <div class={['pill-group line-picker-filter-tabs', { 'u-hidden': !usesPeriod(props.state.view()) }]} id="journalism-timeframe-tabs" role="group" aria-label={t('dades.tabsAria')}>
           <For each={HOURS}>
             {(hours) => (
               <button
                 type="button"
-                class={['pill', 'line-filter-tab', { active: props.state.hours() === hours, 'is-active': props.state.hours() === hours }]}
+                class={['pill', 'line-filter-tab', { active: props.state.shownHours() === hours, 'is-active': props.state.shownHours() === hours }]}
                 data-hours={hours}
-                aria-pressed={props.state.hours() === hours ? 'true' : 'false'}
+                aria-pressed={props.state.shownHours() === hours ? 'true' : 'false'}
                 title={PERIODS[hours].title()}
                 onClick={() => props.state.choosePeriod(hours)}
               >
@@ -84,7 +84,7 @@ export function Toolbar(props: { state: DadesState }) {
             )}
           </For>
         </div>
-        <div class="observatori-csv-actions dades-bus-tool dades-bus-scope-only">
+        <div class={['observatori-csv-actions dades-bus-tool dades-bus-scope-only', { 'u-hidden': !usesPeriod(props.state.view()) }]}>
           <a href={csv('visits.csv')} class="btn btn-secondary btn-csv-export" download="" title={t('dades.csvVisitsTitle')}>
             <DownloadIcon />
             <span>{t('dades.csvVisits')}</span>
