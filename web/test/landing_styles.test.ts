@@ -106,16 +106,13 @@ describe('desktop home page', () => {
     declares(desktop, `${landing} #network-map-container`, 'position: fixed', 'top: var(--header-height', 'z-index: 1', 'pointer-events: auto');
   });
 
-  it('stacks the map controls under the cards, and above them while exploring or reading the help', () => {
+  it('stacks the map controls under the cards, and above them while exploring', () => {
     for (const selector of [`${landing} .landing-network-map-section .landing-group-header`, `${landing} .network-map-fullscreen-btn`]) {
       expect(zIndex(desktop, selector), selector).toBeGreaterThan(1);
       expect(zIndex(desktop, selector), selector).toBeLessThan(15);
     }
     declares(desktop, `${landing} .network-map-fullscreen-btn`, 'pointer-events: auto');
     expect(zIndex(desktop, `${explore} .landing-network-map-section :is(.landing-group-header, .network-map-fullscreen-btn)`)).toBe(520);
-    const help = zIndex(desktop, `${landing}:not(.is-map-explore) .landing-network-map-section .landing-group-header:has(.network-map-help-tooltip:not([hidden]))`);
-    expect(help).toBeGreaterThan(20);
-    expect(help).toBeLessThan(600);
     const margin = /margin:\s*([\d.]+)rem auto 0/.exec(declarations(desktop, `${landing} .landing-hero-card`));
     expect(Number(margin?.[1])).toBeGreaterThanOrEqual(2.5);
   });

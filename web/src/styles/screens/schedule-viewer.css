@@ -249,39 +249,6 @@
   flex-wrap: wrap;
   min-width: 0;
 }
-.network-map-bus-routes-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  height: 30px;
-  box-sizing: border-box;
-  padding: 0 0.3rem 0 0.7rem;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface-elevated);
-  transition: border-color var(--transition-fast), background var(--transition-fast);
-}
-.network-map-bus-routes-wrap:hover {
-  background: var(--bg-surface-hover);
-  border-color: var(--border-strong);
-}
-.network-map-bus-routes-wrap:has(#network-map-bus-routes-toggle.active) {
-  border-color: var(--brand-strong);
-  background: var(--brand-tint);
-}
-#network-map-bus-routes-toggle {
-  height: 28px;
-  min-height: 28px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--text-primary);
-  font-size: 0.76rem;
-  font-weight: 600;
-}
-#network-map-bus-routes-toggle:hover {
-  background: transparent;
-}
 .network-map-filter-wrap .network-map-filter-btn {
   height: 30px;
   min-height: 30px;
@@ -311,66 +278,6 @@
   line-height: 1;
   border-radius: var(--radius-full);
 }
-.network-map-help-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-.network-map-help-btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--target-size-min);
-  height: var(--target-size-min);
-  min-width: var(--target-size-min);
-  min-height: var(--target-size-min);
-  border-radius: var(--radius-full);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-elevated);
-  color: var(--text-muted);
-  font-size: 0.72rem;
-  font-weight: 700;
-  cursor: help;
-  padding: 0;
-  line-height: 1;
-}
-.network-map-help-btn:hover,
-.network-map-help-btn:focus-visible {
-  border-color: var(--c10-primary);
-  color: var(--c10-primary);
-}
-.network-map-help-tooltip {
-  position: absolute;
-  top: calc(100% + 0.4rem);
-  right: 0;
-  z-index: 900;
-  width: 15.5rem;
-  padding: 0.48rem 0.65rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-card);
-  color: var(--text-primary);
-  font-size: 0.74rem;
-  font-weight: 500;
-  line-height: 1.35;
-  text-align: left;
-  white-space: normal;
-  pointer-events: auto;
-  box-shadow: var(--shadow-md);
-}
-.network-map-help-tooltip[hidden] {
-  display: none;
-}
-.network-map-help-tooltip::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 100%;
-  height: 0.55rem;
-}
-
 .netmap-route-leaflet-popup .leaflet-popup-content-wrapper {
   position: relative;
   z-index: 2;

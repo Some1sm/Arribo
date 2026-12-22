@@ -189,6 +189,18 @@ describe('the legend and the lines under a click', () => {
     expect(routeHits(drawn(fleet(), routes), at, zoom).map((hit) => hit.code)).toEqual(['a', 'n2', 'n3', 'n4', 'n5', 'b']);
   });
 
+  it('gives the trains before nearer buses while the buses are drawn thin', () => {
+    const buses = Array.from({ length: 8 }, (_, i) => {
+      const route = other(`B${i}`, 41.5, 'moventis');
+      route.stroke.bus = true;
+      return route;
+    });
+    const map = drawn(fleet(), [...buses, other('R5', 41.5005)]);
+    const at = L.latLng(41.5, 2);
+    expect(routeHits(map, at, 12, true).map((hit) => hit.code)).toEqual(['R5', 'B0', 'B1', 'B2', 'B3', 'B4']);
+    expect(routeHits(map, at, 12).map((hit) => hit.code)).not.toContain('R5');
+  });
+
   it('offers to open a line only when the catalogue can open it', () => {
     const f = fleet();
     f.meta.set('fgc:R6', { code: 'R6', name: 'Igualada', agency: 'FGC', color: '', lineRef: 'fgc:R6', openable: false });

@@ -153,16 +153,21 @@ describe('network map: what is drawn', () => {
     expect(map!.fleet.regional.get('m1')!.visible).toBe(false);
   });
 
-  it('shows town routes from zoom 11 or on request', async () => {
+  it('shows every bus route at any zoom: thin from afar, under the trains', async () => {
     await start();
-    map!.leaflet.setView([41.55, 2.44], 9, { animate: false });
-    const stroke = () => map!.townRoutes.get('L1')!.strokes[0]!;
-    expect(stroke().visible).toBe(false);
-    map!.setAllBusRoutes(true);
-    expect(stroke().visible).toBe(true);
-    map!.setAllBusRoutes(false);
+    map!.leaflet.setView([41.55, 2.44], 8, { animate: false });
+    expect(map!.routes.strokes.every((s) => s.visible)).toBe(true);
+    expect(map!.routes.strokes.map((s) => s.bus)).toEqual([true, true, false]);
+    expect(map!.routes.thinBuses).toBe(true);
+    map!.setLineFilter('op:mataro');
+    expect(map!.routes.thinBuses).toBe(false);
+    map!.setLineFilter('mode:bus');
+    expect(map!.routes.thinBuses).toBe(true);
+    map!.setUserFilter({ modes: [], operators: [], lines: ['mataro:L1'] });
+    expect(map!.routes.thinBuses).toBe(false);
+    map!.setUserFilter({ modes: [], operators: [], lines: [] });
     map!.leaflet.setView([41.55, 2.44], 11, { animate: false });
-    expect(stroke().visible).toBe(true);
+    expect(map!.routes.thinBuses).toBe(false);
   });
 
   it('writes the legend once after the changes settle, grouped when the lines are many', async () => {

@@ -8,6 +8,7 @@ export interface RouteStroke {
   width: number;
   opacity: number;
   dashed: boolean;
+  bus: boolean;
   visible: boolean;
 }
 
@@ -20,6 +21,8 @@ export interface RouteView {
   height: number;
   /** Device pixels per CSS pixel. */
   ratio: number;
+  /** Bus routes thin and faint, so that they do not cover the trains and the map. */
+  thinBuses: boolean;
 }
 
 /** To the worker: new routes, or a picture to paint with the routes it has. */
@@ -33,9 +36,10 @@ const DASH = [6, 6];
 /** Past the canvas edge by more than any line is wide. */
 const EDGE = 8;
 const SOLID: number[] = [];
+const THIN = { width: 0.4, opacity: 0.75 };
 
 export function paintRoutes(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, strokes: readonly RouteStroke[], to: RouteView): void {
-  const { scale, left, top, width, height, ratio } = to;
+  const { scale, left, top, width, height, ratio, thinBuses } = to;
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -64,8 +68,9 @@ export function paintRoutes(ctx: CanvasRenderingContext2D | OffscreenCanvasRende
       px = x;
       py = y;
     }
-    ctx.globalAlpha = stroke.opacity;
-    ctx.lineWidth = stroke.width;
+    const thin = thinBuses && stroke.bus;
+    ctx.globalAlpha = stroke.opacity * (thin ? THIN.opacity : 1);
+    ctx.lineWidth = stroke.width * (thin ? THIN.width : 1);
     ctx.strokeStyle = stroke.color;
     ctx.setLineDash(stroke.dashed ? DASH : SOLID);
     ctx.stroke();

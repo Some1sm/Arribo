@@ -3,7 +3,6 @@ import { createEffect, createSignal, For, onSettled, Show, untrack } from 'solid
 import type { LegendItem, NetworkCounts, NetworkFilter, NetworkMap, VehicleCard } from '../../../map/types';
 import { openLineFrom } from '../../../shared/a11y/mapPopup';
 import { OverlayCoordinator } from '../../../shared/a11y/overlays';
-import { bindAccessibleTooltip } from '../../../shared/a11y/tooltip';
 import { t } from '../../../shared/i18n/runtime';
 import { theme } from '../../../shared/settings';
 import { LoadFailed, loadModule } from '../../../shared/ui/lazyView';
@@ -31,7 +30,6 @@ export function NetworkMapSection(props: { active: boolean }) {
   const [filtering, setFiltering] = createSignal(false);
   const [vehicle, setVehicle] = createSignal<VehicleCard | null>(null);
   const [pressed, setPressed] = createSignal(false);
-  const [busRoutes, setBusRoutes] = createSignal(false);
   const [zoomedIn, setZoomedIn] = createSignal(false);
   const [explore, setExplore] = createSignal(false);
   const [pillOpen, setPillOpen] = createSignal(false);
@@ -41,8 +39,6 @@ export function NetworkMapSection(props: { active: boolean }) {
   let container!: HTMLDivElement;
   let legendBox!: HTMLDivElement;
   let filterButton!: HTMLButtonElement;
-  let helpButton!: HTMLButtonElement;
-  let helpTooltip!: HTMLSpanElement;
   let instance: NetworkMap | null = null;
   const [broken, setBroken] = createSignal(false);
 
@@ -105,7 +101,6 @@ export function NetworkMapSection(props: { active: boolean }) {
     const desktop = window.matchMedia?.(DESKTOP);
     const widen = () => { if (desktop?.matches) setPillOpen(false); };
     desktop?.addEventListener('change', widen);
-    const unbindTooltip = bindAccessibleTooltip(helpButton, helpTooltip, 'network-map-bus-routes-help');
 
     start = () => {
       if (loading) return;
@@ -128,7 +123,6 @@ export function NetworkMapSection(props: { active: boolean }) {
       offFleet();
       offWake();
       desktop?.removeEventListener('change', widen);
-      unbindTooltip();
       instance?.destroy();
       instance = null;
     };
@@ -197,11 +191,6 @@ export function NetworkMapSection(props: { active: boolean }) {
     saveFilter(next);
     instance?.setUserFilter(next);
   };
-  const toggleBusRoutes = () => {
-    const on = !untrack(busRoutes);
-    setBusRoutes(on);
-    instance?.setAllBusRoutes(on);
-  };
   const badge = () => badgeTexts(counts());
 
   return (
@@ -244,32 +233,6 @@ export function NetworkMapSection(props: { active: boolean }) {
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></svg>
             <span>{t('netMap.resetView')}</span>
           </button>
-          <span class="network-map-bus-routes-wrap">
-            <button
-              type="button"
-              class={['btn btn-ghost btn-sm', { active: busRoutes() }]}
-              id="network-map-bus-routes-toggle"
-              aria-pressed={busRoutes() ? 'true' : 'false'}
-              onClick={toggleBusRoutes}
-            >
-              {busRoutes() ? t('netMap.hideBusRoutes') : t('netMap.showBusRoutes')}
-            </button>
-            <span class="network-map-help-wrap" id="network-map-bus-routes-help-wrap">
-              <button
-                type="button"
-                class="network-map-help-btn"
-                id="network-map-bus-routes-help"
-                aria-label={t('netMap.busRoutesHelp')}
-                aria-describedby="network-map-bus-routes-tooltip"
-                ref={(el) => { helpButton = el; }}
-              >
-                ?
-              </button>
-              <span class="network-map-help-tooltip" id="network-map-bus-routes-tooltip" role="tooltip" hidden ref={(el) => { helpTooltip = el; }}>
-                {t('netMap.busRoutesHelp')}
-              </span>
-            </span>
-          </span>
           <div class="network-map-filter-wrap" id="network-map-filter-wrap">
             <button
               type="button"

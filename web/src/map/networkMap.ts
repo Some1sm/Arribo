@@ -25,8 +25,8 @@ import { VehicleLayer } from './vehicleCanvas';
 
 const CENTER: [number, number] = [41.72, 1.82];
 const ZOOM = 8;
-/** Town and regional bus routes show from this zoom, or when asked. */
-const BUS_ROUTES_ZOOM = 11;
+/** Farther out than this the bus routes are thin and faint: they are more than a thousand. */
+const THIN_BUSES_BELOW = 11;
 /** The town's last positions are shown this long when the server stops answering. */
 const TOWN_TTL_MS = 2 * 60_000;
 
@@ -49,7 +49,6 @@ export class ArriboNetworkMap implements NetworkMap {
   private lines: readonly CatalogLine[] = [];
   private lineIds: Set<string> | null = null;
   private operators = new Map<string, string>();
-  private allBusRoutes = false;
   private townAt = 0;
   private townLost = false;
   private regionalLost = false;
@@ -153,8 +152,8 @@ export class ArriboNetworkMap implements NetworkMap {
         : normalizeCoords(payload.secondaryCoords || payload.secondaryPolyline);
       this.fleet.townLines.set(code, { color, name, primary, secondary });
       const strokes: RouteStroke[] = [];
-      if (primary.length > 1) strokes.push(routeStroke(primary, color));
-      if (secondary.length > 1) strokes.push(routeStroke(secondary, color, { width: 2.2, opacity: 0.55, dashed: true }));
+      if (primary.length > 1) strokes.push(routeStroke(primary, color, { bus: true }));
+      if (secondary.length > 1) strokes.push(routeStroke(secondary, color, { width: 2.2, opacity: 0.55, dashed: true, bus: true }));
       this.townRoutes.set(code, { code, color, name, strokes });
       this.fleet.redrawLine(code, this.inView);
     }
@@ -174,18 +173,21 @@ export class ArriboNetworkMap implements NetworkMap {
         code: l.code,
         mode,
         lineRef: l.lineRef || `${l.agencyId}:${l.code}`,
-        stroke: routeStroke(path, color, { dashed: Boolean(l.fromStops) }),
+        stroke: routeStroke(path, color, { dashed: Boolean(l.fromStops), bus: mode === 'bus' }),
       });
     }
     this.collectStrokes();
     this.applyVisibility();
   }
 
+  /** In drawing order: the trains, metro and trams over the buses. */
   private collectStrokes(): void {
-    const strokes: RouteStroke[] = [];
-    for (const route of this.townRoutes.values()) strokes.push(...route.strokes);
-    for (const route of this.otherRoutes) strokes.push(route.stroke);
-    this.routes.strokes = strokes;
+    const others = this.otherRoutes.map((route) => route.stroke);
+    this.routes.strokes = [
+      ...[...this.townRoutes.values()].flatMap((route) => route.strokes),
+      ...others.filter((stroke) => stroke.bus),
+      ...others.filter((stroke) => !stroke.bus),
+    ];
   }
 
   private townSeen(): void {
@@ -230,33 +232,27 @@ export class ArriboNetworkMap implements NetworkMap {
     this.filtersChanged();
   }
 
-  setAllBusRoutes(on: boolean): void {
-    this.allBusRoutes = on;
-    this.applyVisibility();
-  }
-
   private filtersChanged(): void {
     this.fleet.applyFilters();
     this.applyVisibility();
     this.fleetChanged();
   }
 
-  /** Which routes show, from the filters, the zoom and the "bus routes" button. */
+  /** Which routes show, from the filters, and how strong the buses' are, from the zoom. */
   private applyVisibility(): void {
     const { filter, user } = this.fleet;
-    const zoom = this.leaflet.getZoom();
-    const townAll = filter.kind === 'op' || filter.kind === 'bus' || this.allBusRoutes;
     for (const route of this.townRoutes.values()) {
-      const visible = townLineVisible(route.code, filter, user) && (townAll || zoom >= BUS_ROUTES_ZOOM);
+      const visible = townLineVisible(route.code, filter, user);
       for (const stroke of route.strokes) stroke.visible = visible;
     }
     const open = otherLinesOpen(filter);
-    const otherAll = filter.kind === 'op' || filter.kind === 'rail' || this.allBusRoutes;
     for (const route of this.otherRoutes) {
       route.stroke.visible = open
-        && otherLineVisible(filter, user, route.agencyId, route.code, route.mode, route.lineRef)
-        && (route.mode !== 'bus' || otherAll || zoom >= BUS_ROUTES_ZOOM);
+        && otherLineVisible(filter, user, route.agencyId, route.code, route.mode, route.lineRef);
     }
+    // The few lines of one operator, or picked one by one, stay strong.
+    const many = (filter.kind === 'all' || filter.kind === 'mode') && user.onlyLines.size === 0;
+    this.routes.thinBuses = many && this.leaflet.getZoom() < THIN_BUSES_BELOW;
     this.routes.requestDraw();
     this.scheduleLegend();
   }
@@ -438,7 +434,7 @@ export class ArriboNetworkMap implements NetworkMap {
       this.openCard(dot);
       return;
     }
-    const hits = routeHits(this, event.latlng, this.leaflet.getZoom());
+    const hits = routeHits(this, event.latlng, this.leaflet.getZoom(), this.routes.thinBuses);
     if (!hits.length) return;
     L.popup({ maxWidth: 300, className: 'netmap-route-leaflet-popup' })
       .setLatLng(event.latlng)

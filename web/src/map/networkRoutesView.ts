@@ -77,18 +77,21 @@ export function buildLegend(map: Drawn, view: UnitBox, operators: ReadonlyMap<st
   return [...groups].map(([id, g]) => ({ color: g.color, text: `${operators.get(id) || id} · ${g.n}` }));
 }
 
-/** Up to six visible lines under a point, the nearest first. */
-export function routeHits(map: Drawn, at: L.LatLng, zoom: number): RouteHit[] {
+/**
+ * Up to six visible lines under a point, the nearest first. `busesLast` while the buses are
+ * drawn thin: dozens can pass there, and the train line on top is the one that was meant.
+ */
+export function routeHits(map: Drawn, at: L.LatLng, zoom: number, busesLast = false): RouteHit[] {
   const x = unitX(at.lng);
   const y = unitY(at.lat);
   const reach = ROUTE_REACH / (256 * 2 ** zoom);
   const near: UnitBox = { minX: x - reach, minY: y - reach, maxX: x + reach, maxY: y + reach };
   const distance = (s: RouteStroke) => (s.visible && overlaps(s.box, near) ? distanceToPath(s.xy, x, y) : Infinity);
-  const hits: Array<RouteHit & { distance: number }> = [];
+  const hits: Array<RouteHit & { distance: number; bus: boolean }> = [];
   for (const route of map.townRoutes.values()) {
     const d = Math.min(...route.strokes.map(distance));
     if (d <= reach) {
-      hits.push({ distance: d, code: route.code, name: route.name || route.code, agency: 'Mataró Bus', color: route.color, openLine: route.code, openRailLine: null });
+      hits.push({ distance: d, bus: true, code: route.code, name: route.name || route.code, agency: 'Mataró Bus', color: route.color, openLine: route.code, openRailLine: null });
     }
   }
   const seen = new Set<string>();
@@ -99,6 +102,7 @@ export function routeHits(map: Drawn, at: L.LatLng, zoom: number): RouteHit[] {
     const meta = map.fleet.meta.get(route.lineRef) ?? map.fleet.meta.get(`${route.agencyId}:${route.code}`);
     hits.push({
       distance: d,
+      bus: route.stroke.bus,
       code: meta?.code || route.code,
       name: meta?.name || route.code,
       agency: meta?.agency || route.agencyId,
@@ -107,5 +111,5 @@ export function routeHits(map: Drawn, at: L.LatLng, zoom: number): RouteHit[] {
       openRailLine: meta && !meta.openable ? null : meta?.lineRef || route.lineRef,
     });
   }
-  return hits.sort((a, b) => a.distance - b.distance).slice(0, 6);
+  return hits.sort((a, b) => (busesLast ? Number(a.bus) - Number(b.bus) : 0) || a.distance - b.distance).slice(0, 6);
 }

@@ -99,8 +99,6 @@ export interface NetworkMap {
   /** The filter chips of the landing page: `all`, `mode:rail`, `op:fgc`, or one line's ref. */
   setLineFilter: (filter: string) => void;
   setUserFilter: (filter: NetworkFilter) => void;
-  /** Shows the bus routes also when the map is zoomed out. */
-  setAllBusRoutes: (on: boolean) => void;
   /** A snapshot of the live stream: measured buses only, on top of what the last refresh drew. */
   applySnapshot: (vehicles: readonly Vehicle[]) => void;
   /** Frames Catalonia, or the routes left by the chips. */

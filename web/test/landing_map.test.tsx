@@ -28,7 +28,7 @@ vi.mock('../src/map/networkMap', () => ({
   },
 }));
 
-const methods = ['setCatalog', 'setLineFilter', 'setUserFilter', 'setAllBusRoutes', 'applySnapshot', 'fit', 'zoomAt', 'resetView', 'releaseVehicle', 'setTheme', 'setWheelZoom', 'refreshSize', 'pause', 'resume', 'destroy'] as const;
+const methods = ['setCatalog', 'setLineFilter', 'setUserFilter', 'applySnapshot', 'fit', 'zoomAt', 'resetView', 'releaseVehicle', 'setTheme', 'setWheelZoom', 'refreshSize', 'pause', 'resume', 'destroy'] as const;
 const spies = () => fake.map as unknown as Record<(typeof methods)[number], ReturnType<typeof vi.fn>>;
 
 let dispose: (() => void) | undefined;
@@ -161,19 +161,6 @@ describe('landing map section', () => {
     flush();
     expect($('#network-map-fleet-pill').getAttribute('aria-expanded')).toBe('true');
     expect($('#network-map-fleet-pill').classList.contains('is-expanded')).toBe(true);
-  });
-
-  it('toggles the bus routes and explains them', async () => {
-    await open();
-    $('#network-map-bus-routes-toggle').click();
-    flush();
-    expect(spies().setAllBusRoutes).toHaveBeenLastCalledWith(true);
-    expect($('#network-map-bus-routes-toggle').getAttribute('aria-pressed')).toBe('true');
-    expect($('#network-map-bus-routes-toggle').textContent).toBe('Amaga rutes de bus');
-    $('#network-map-bus-routes-help').click();
-    expect($('#network-map-bus-routes-tooltip').hidden).toBe(false);
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
-    expect($('#network-map-bus-routes-tooltip').hidden).toBe(true);
   });
 
   it('opens a line the map asks for, and offers the first view after a wheel zoom', async () => {

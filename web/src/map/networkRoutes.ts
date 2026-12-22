@@ -11,13 +11,14 @@ import { paintRoutes, type RouteOrder, type RouteStroke, type RouteView } from '
 
 export type { RouteStroke } from './routePaint';
 
-export function routeStroke(path: readonly LatLon[], color: string, style: { width?: number; opacity?: number; dashed?: boolean } = {}): RouteStroke {
+export function routeStroke(path: readonly LatLon[], color: string, style: { width?: number; opacity?: number; dashed?: boolean; bus?: boolean } = {}): RouteStroke {
   return {
     ...toUnitPath(path),
     color,
     width: style.width ?? 2.5,
     opacity: style.opacity ?? 0.7,
     dashed: style.dashed ?? false,
+    bus: style.bus ?? false,
     visible: false,
   };
 }
@@ -42,6 +43,8 @@ interface Frame {
 export class RouteLayer extends CanvasLayer {
   /** Give a new array when the routes change; `visible` may change in place. */
   strokes: readonly RouteStroke[] = [];
+  /** Draws the bus routes thin and faint. */
+  thinBuses = false;
   private worker: Worker | null = null;
   /** The routes the worker has. */
   private known: readonly RouteStroke[] | null = null;
@@ -123,6 +126,7 @@ export class RouteLayer extends CanvasLayer {
       width: size.x,
       height: size.y,
       ratio: L.Browser.retina ? 2 : 1,
+      thinBuses: this.thinBuses,
     };
     order({ view, visible: Uint8Array.from(this.strokes, (stroke) => (stroke.visible ? 1 : 0)) });
   }
@@ -147,6 +151,6 @@ export class RouteLayer extends CanvasLayer {
   }
 
   protected paint(ctx: CanvasRenderingContext2D, scale: number, left: number, top: number, width: number, height: number): void {
-    paintRoutes(ctx, this.strokes, { scale, left, top, width, height, ratio: this.ratio });
+    paintRoutes(ctx, this.strokes, { scale, left, top, width, height, ratio: this.ratio, thinBuses: this.thinBuses });
   }
 }
