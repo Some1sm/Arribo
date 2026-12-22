@@ -118,6 +118,8 @@ that already hold them: do not change them. Also in `src/shared/`: `Dialog`, `sh
 - Import Leaflet outside `src/map/` (lint).
 - Read a possibly null accessor with `!` inside `<Show>`: its children can run once more after the
   value is gone. Use `held()` (`src/shared/ui/held.ts`).
+- Use Solid's `lazy` directly: a file that does not arrive would stop every update of the page. Use
+  `lazyView()`, and `loadModule()` for a map (`src/shared/ui/lazyView.tsx`).
 - Add inline scripts or load code from another host: the CSP blocks both.
 - Edit anything in the generated `public/`.
 
