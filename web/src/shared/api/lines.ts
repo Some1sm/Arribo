@@ -1,0 +1,61 @@
+/** GET /api/lines: the catalogue of lines and operators of the whole of Catalonia. */
+import { fetchShared, type SharedOptions } from './client';
+
+export interface LineDirection {
+  dirId: string;
+  routeId?: string;
+  name?: string;
+  stopsCount?: number;
+}
+
+export interface CatalogLine {
+  id: string;
+  code: string;
+  name: string;
+  color?: string;
+  textColor?: string;
+  agency?: string;
+  agencyId?: string;
+  subAgency?: string;
+  group?: string;
+  mode?: string;
+  lineRef?: string;
+  directions?: LineDirection[];
+  trackable?: boolean;
+  openable?: boolean;
+}
+
+export interface Bounds {
+  minLat: number;
+  maxLat: number;
+  minLon: number;
+  maxLon: number;
+}
+
+export interface Operator {
+  id: string;
+  name?: string;
+  shortName?: string;
+  mode?: string;
+  lineCount?: number;
+  bounds?: Bounds | null;
+  /** [lat, lon] */
+  center?: [number, number] | null;
+  zoom?: number | null;
+  trackable?: boolean;
+  positions?: string | null;
+  realtime?: string | null;
+  attribution?: string;
+  dataUpdatedAt?: string | null;
+}
+
+export interface LinesResponse {
+  success?: boolean;
+  count?: number;
+  lines: CatalogLine[];
+  operators: Operator[];
+}
+
+export function fetchLines(opts: SharedOptions = {}): Promise<LinesResponse | null> {
+  return fetchShared<LinesResponse>('lines', '/api/lines', { ttlMs: 60000, ...opts });
+}

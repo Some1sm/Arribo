@@ -1,0 +1,387 @@
+/* Monthly Report Section (Plan 9.4) */
+.monthly-error-state {
+  text-align: center;
+  padding: 2.5rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.monthly-error-msg {
+  color: var(--text-danger);
+  font-weight: 600;
+  max-width: 34rem;
+}
+
+.monthly-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 1.1rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.monthly-report-wrapper {
+  background: var(--bg-elevated, #1e222b);
+  border: 1px solid var(--border-subtle, #333);
+  border-radius: 12px;
+  padding: 1.5rem;
+  margin-bottom: 2rem;
+  box-sizing: border-box;
+}
+
+.monthly-report-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 1.25rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid var(--border-subtle, #333);
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.monthly-report-title h2 {
+  margin: 0 0 0.35rem 0;
+  font-size: 1.35rem;
+  color: var(--text-primary, #fff);
+}
+
+.monthly-report-meta {
+  font-size: 0.8rem;
+  color: var(--text-muted, #888);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-top: 0.35rem;
+}
+
+.monthly-report-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.monthly-report-month-input {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-control);
+  color: var(--text-primary);
+  padding: 0.45rem 0.75rem;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  font-family: inherit;
+}
+
+.btn-print-report {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  background: var(--action);
+  color: var(--on-action);
+  border: none;
+  padding: 0.5rem 0.95rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.btn-print-report:hover {
+  background: var(--action-hover);
+}
+
+.monthly-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 0.85rem;
+  margin-bottom: 1.5rem;
+}
+
+.monthly-kpi-card {
+  background: var(--bg-secondary, #252a35);
+  border: 1px solid var(--border-subtle, #333);
+  border-radius: 8px;
+  padding: 0.85rem 1rem;
+}
+
+.monthly-kpi-card .kpi-val {
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: var(--text-primary, #fff);
+  line-height: 1.2;
+}
+
+.monthly-kpi-card .kpi-lbl {
+  font-size: 0.75rem;
+  color: var(--text-secondary, #aaa);
+  margin-top: 0.25rem;
+}
+
+.monthly-report-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 1.5rem;
+  font-size: 0.85rem;
+}
+
+.monthly-report-table th,
+.monthly-report-table td {
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--border-subtle, #333);
+}
+
+.monthly-report-table th {
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary, #aaa);
+  font-weight: 600;
+  text-align: left;
+}
+
+.monthly-methodology-box {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-subtle, #333);
+  border-radius: 8px;
+  padding: 1rem 1.25rem;
+  margin-top: 1.5rem;
+}
+
+.monthly-eyebrow {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--brand-primary);
+  font-weight: 700;
+  margin-bottom: 0.25rem;
+}
+
+.monthly-controls-label {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.monthly-section-heading {
+  margin: 1.5rem 0 0.5rem 0;
+  font-size: 0.95rem;
+  color: var(--text-primary);
+}
+
+.monthly-section-heading-first {
+  margin-top: 1rem;
+}
+
+.monthly-kpi-card .kpi-val.is-on-time {
+  color: var(--color-on-time);
+}
+
+.monthly-kpi-card .kpi-val.is-early {
+  color: var(--color-early);
+}
+
+.monthly-kpi-card .kpi-val.is-late {
+  color: var(--color-late);
+}
+
+.monthly-kpi-card .kpi-val.is-severe {
+  color: var(--color-severe);
+}
+
+.monthly-cell-num {
+  text-align: right;
+}
+
+.monthly-cell-center {
+  text-align: center;
+}
+
+.monthly-cell-on-time {
+  text-align: right;
+  font-weight: 700;
+  color: var(--color-on-time);
+}
+
+.monthly-cell-early {
+  text-align: right;
+  color: var(--color-early);
+}
+
+.monthly-cell-late {
+  text-align: right;
+  color: var(--color-late);
+}
+
+.monthly-cell-severe {
+  text-align: right;
+  color: var(--color-severe);
+}
+
+.monthly-cell-severe-bold {
+  text-align: right;
+  font-weight: 700;
+  color: var(--color-severe);
+}
+
+.monthly-stop-lines {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.monthly-empty-cell {
+  text-align: center;
+  padding: 1rem;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.monthly-methodology-title {
+  display: block;
+  margin-bottom: 0.35rem;
+  color: var(--text-primary);
+}
+
+.monthly-methodology-text {
+  margin: 0;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+}
+
+/* Print CSS for A4 official municipal report (Plan 9.4) */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 15mm;
+  }
+
+  body {
+    background: #fff !important;
+    color: #111 !important;
+    font-size: 10pt !important;
+    line-height: 1.4 !important;
+  }
+
+  .app-header,
+  .observatori-page-hero,
+  .observatori-toolbar,
+  .dades-scope,
+  #journalism-search-bar-wrap,
+  #journalism-line-filter,
+  #observatori-methodology-details,
+  .app-footer,
+  .btn-print-report,
+  .monthly-report-month-input,
+  .monthly-controls-label {
+    display: none !important;
+  }
+
+  body.dades-monthly-active #data-health-container,
+  body.dades-monthly-active #journalism-termometre-container,
+  body.dades-monthly-active #journalism-incidents-container,
+  body.dades-monthly-active #journalism-content-container,
+  body.dades-monthly-active #operators-section,
+  body.dades-monthly-active #gps-gaps-section,
+  body.dades-monthly-active #journalism-operators-container {
+    display: none !important;
+  }
+
+  .observatori-page-container {
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body.dades-monthly-active #journalism-monthly-container {
+    display: block !important;
+  }
+
+  .monthly-report-wrapper {
+    background: #fff !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .monthly-report-header {
+    border-bottom: 2pt solid #111 !important;
+    margin-bottom: 12pt !important;
+    padding-bottom: 8pt !important;
+  }
+
+  .monthly-report-title h2 {
+    color: #000 !important;
+    font-size: 16pt !important;
+  }
+
+  .monthly-report-meta {
+    color: #444 !important;
+    font-size: 8pt !important;
+  }
+
+  .monthly-report-table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    margin-bottom: 12pt !important;
+    page-break-inside: avoid;
+  }
+
+  .monthly-report-table th,
+  .monthly-report-table td {
+    border: 0.5pt solid #888 !important;
+    padding: 4pt 6pt !important;
+    font-size: 8.5pt !important;
+    color: #000 !important;
+  }
+
+  .monthly-report-table th {
+    background: #eee !important;
+    font-weight: bold !important;
+    color: #000 !important;
+  }
+
+  .monthly-kpi-grid {
+    display: grid !important;
+    grid-template-columns: repeat(3, 1fr) !important;
+    gap: 8pt !important;
+    margin-bottom: 12pt !important;
+    page-break-inside: avoid;
+  }
+
+  .monthly-kpi-card {
+    border: 0.5pt solid #888 !important;
+    padding: 6pt !important;
+    background: #fafafa !important;
+  }
+
+  .monthly-kpi-card .kpi-val {
+    font-size: 14pt !important;
+    font-weight: bold !important;
+    color: #000 !important;
+  }
+
+  .monthly-kpi-card .kpi-lbl {
+    font-size: 7.5pt !important;
+    color: #555 !important;
+  }
+
+  .monthly-methodology-box {
+    border: 0.5pt solid #888 !important;
+    padding: 8pt !important;
+    background: #fafafa !important;
+    font-size: 8pt !important;
+    page-break-inside: avoid;
+    margin-top: 12pt !important;
+  }
+}
+
+.stop-step.is-below-threshold .stop-name { color: var(--text-muted); }
+.stop-node.ok { background: var(--text-muted); }
+.delay-chip.delay-ok { background: var(--bg-surface-elevated); color: var(--text-secondary); border-color: transparent; }
+.trajectory-end { margin-left: 0.4rem; font-size: 0.75rem; font-weight: 700; color: var(--text-muted); white-space: nowrap; }
+.trajectory-end.is-recovered { color: var(--status-live); }
+
+
+
+

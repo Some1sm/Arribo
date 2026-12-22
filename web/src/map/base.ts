@@ -1,0 +1,59 @@
+/**
+ * What every map shares: a Leaflet map with the CARTO tiles of the current theme that follows
+ * the size of its element. Pages load the map modules with a dynamic import; `leaflet.css` is
+ * imported in the page's `main.ts`, before `base.css`, because the app's rules override it.
+ */
+import L from 'leaflet';
+import { tileLayerUrl } from '../shared/tiles';
+
+export type MapTheme = 'light' | 'dark';
+
+export interface BaseMap {
+  readonly map: L.Map;
+  /** Swaps the tiles only: nothing else on the map depends on the theme. */
+  setTheme: (theme: MapTheme) => void;
+  destroy: () => void;
+}
+
+const ATTRIBUTION = '&copy; <a href="https://carto.com/">CARTO</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+
+export interface BaseMapOptions extends L.MapOptions {
+  theme: MapTheme;
+  center: [number, number];
+  zoom: number;
+}
+
+export function createBaseMap(element: HTMLElement, options: BaseMapOptions): BaseMap {
+  const { theme, center, zoom, ...rest } = options;
+  // Canvas for the vectors: thousands of vehicles and long routes would be too many elements.
+  const map = L.map(element, { preferCanvas: true, ...rest }).setView(center, zoom);
+  let current = theme;
+  const tiles = L.tileLayer(tileLayerUrl(theme), {
+    attribution: ATTRIBUTION,
+    subdomains: 'abcd',
+    maxZoom: 19,
+    keepBuffer: 2,
+    updateWhenIdle: true,
+    updateInterval: 150,
+  }).addTo(map);
+
+  const observer = new ResizeObserver((entries) => {
+    if (entries.some((e) => e.contentRect.width > 0 && e.contentRect.height > 0)) {
+      map.invalidateSize({ pan: false, debounceMoveend: true });
+    }
+  });
+  observer.observe(element);
+
+  return {
+    map,
+    setTheme(next) {
+      if (next === current) return;
+      current = next;
+      tiles.setUrl(tileLayerUrl(next));
+    },
+    destroy() {
+      observer.disconnect();
+      map.remove();
+    },
+  };
+}

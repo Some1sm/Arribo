@@ -327,6 +327,7 @@ func (s *Server) dispatch(q *xreq, res *xres, isAPI bool) {
 
 func (s *Server) serveStatic(q *xreq, res *xres) (bool, error) {
 	versioned := q.query.Get("v") != ""
+	hashed := strings.HasPrefix(q.pathname, "/assets/") // Vite puts a content hash in the name
 	r := res.sendPipe(q.pathname, sendOptions{
 		root:     s.publicDir,
 		maxAgeMs: 5 * 60 * 1000,
@@ -335,7 +336,7 @@ func (s *Server) serveStatic(q *xreq, res *xres) (bool, error) {
 				res.h.Set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
 				res.h.Set("Pragma", "no-cache")
 				res.h.Set("Expires", "0")
-			} else if versioned && (strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".css")) {
+			} else if hashed || versioned && (strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".css")) {
 				res.h.Set("Cache-Control", "public, max-age=31536000, immutable")
 			}
 		},
@@ -1353,20 +1354,6 @@ func newServer() (*Server, error) {
 
 var reCoreDump = regexp.MustCompile(`^core(\.\d+)?$`)
 
-func cleanCoreDumps() {
-	entries, err := os.ReadDir(appRoot)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if reCoreDump.MatchString(e.Name()) {
-			if os.Remove(filepath.Join(appRoot, e.Name())) == nil {
-				log.Printf("[Startup] Cleaned residual core dump file: %s", e.Name())
-			}
-		}
-	}
-}
-
 const (
 	serverReadHeaderTimeout = 10 * time.Second
 	serverReadTimeout       = 15 * time.Second
@@ -1390,6 +1377,9 @@ func runServer() int {
 	log.SetOutput(os.Stdout)
 	cleanCoreDumps()
 	startPprof()
+	if !historyFileUsable() {
+		return 1
+	}
 	stopMemTrim := startMemTrimmer()
 	defer stopMemTrim()
 	loadHolidays(filepath.Join(srcDataDir(), "holidays.json"))

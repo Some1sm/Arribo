@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"arribo/internal/sqlitec"
 )
@@ -20,6 +21,7 @@ import (
 type rowScope struct {
 	since, until float64
 	untilOpen    bool    // leave out rows exactly at until
+	afterID      int64   // only rows after this id; 0 = all
 	maxID        int64   // only rows up to this id; 0 = all
 	where        string  // " AND ..." over the kind columns and agency_id
 	args         []any   // its parameters
@@ -43,6 +45,10 @@ func (s rowScope) cond(ts string) (string, []any) {
 		q += " AND delay_mins >= ?"
 		args = append(args, s.minDelay)
 	}
+	if s.afterID > 0 {
+		q += " AND id > ?"
+		args = append(args, s.afterID)
+	}
 	if s.maxID > 0 {
 		q += " AND id <= ?"
 		args = append(args, s.maxID)
@@ -50,13 +56,18 @@ func (s rowScope) cond(ts string) (string, []any) {
 	return q, args
 }
 
+// endOfTime is after every timestamp.
+const endOfTime = float64(1 << 52)
+
 type visitScan struct {
 	rowScope
 	withDetails bool // also read the vehicle and the clock times
 }
 
 type visitKind struct {
+	id                                                                 int
 	operator                                                           int64
+	agencyID                                                           string
 	lineCode, stopName, direction, source, measuredMethod, timesSource sql.NullString
 	lineAny                                                            any // lineCode boxed once
 	depot                                                              bool
@@ -75,6 +86,7 @@ type visitRow struct {
 }
 
 type delayKind struct {
+	id                                                                  int
 	operator                                                            int64
 	lineCode, lineID, agency, stopID, stopName, direction, timesSource  sql.NullString
 	lineUpper                                                           string
@@ -184,9 +196,11 @@ func rowNum(w *sqlitec.Row, i int) numScan {
 
 // kindTable holds the kinds of a scope, indexed by id; the others are nil.
 type kindTable[K any] struct {
-	byID      []*K
-	n         int
-	operators []int64
+	byID       []*K
+	n          int
+	operators  []int64
+	byOperator map[int64]int // how many kinds each operator has
+	maxID      int64
 }
 
 func (t *kindTable[K]) add(id, operator int64, k *K) {
@@ -195,12 +209,44 @@ func (t *kindTable[K]) add(id, operator int64, k *K) {
 	}
 	t.byID[id] = k
 	t.n++
-	for _, o := range t.operators {
-		if o == operator {
-			return
-		}
+	t.maxID = max(t.maxID, id)
+	if t.byOperator == nil {
+		t.byOperator = map[int64]int{}
 	}
-	t.operators = append(t.operators, operator)
+	if t.byOperator[operator]++; t.byOperator[operator] == 1 {
+		t.operators = append(t.operators, operator)
+	}
+}
+
+// kindsOf returns the kinds of a table that match where. Kinds are only ever
+// added, so the last full list read is kept and used while it is complete.
+func kindsOf[K any](r *dbReader, table string, kept *atomic.Pointer[kindTable[K]], load func(*kindTable[K]) error, operator func(*K) int64, where string, args []any) (*kindTable[K], error) {
+	seen := struct{ n, maxID int64 }{}
+	if err := r.scan("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM "+table, nil, func(w *sqlitec.Row) bool {
+		seen.n, seen.maxID = w.Int(0), w.Int(1)
+		return true
+	}); err != nil {
+		return nil, err
+	}
+	all := kept.Load()
+	if all == nil || int64(all.n) != seen.n || all.maxID != seen.maxID {
+		all = &kindTable[K]{}
+		if err := load(all); err != nil {
+			return nil, err
+		}
+		kept.Store(all)
+	}
+	if where == "" {
+		return all, nil
+	}
+	t := &kindTable[K]{byID: make([]*K, 0, len(all.byID))}
+	err := r.scan("SELECT id FROM (SELECT k.*, o.agency_id FROM "+table+" k JOIN operators o ON o.id = k.operator) WHERE 1 = 1"+where, args, func(w *sqlitec.Row) bool {
+		if k := all.get(w.Int(0)); k != nil {
+			t.add(w.Int(0), operator(k), k)
+		}
+		return true
+	})
+	return t, err
 }
 
 func (t *kindTable[K]) get(id int64) *K {
@@ -225,41 +271,40 @@ func (t *kindTable[K]) ids() string {
 }
 
 func (r *dbReader) visitKinds(where string, args []any) (*kindTable[visitKind], error) {
-	t := &kindTable[visitKind]{}
-	err := r.scan(`
-        SELECT id, operator, line_code, stop_name, direction, source, measured_method, is_realtime, trip_agrees, times_source
-        FROM (SELECT k.*, o.agency_id FROM visit_kinds k JOIN operators o ON o.id = k.operator)
-        WHERE 1 = 1`+where, args, func(w *sqlitec.Row) bool {
-		k := &visitKind{
-			operator: w.Int(1), lineCode: rowNullStr(w, 2), stopName: rowNullStr(w, 3), direction: rowNullStr(w, 4),
-			source: rowNullStr(w, 5), measuredMethod: rowNullStr(w, 6), isRealtime: rowNum(w, 7), tripAgrees: rowNum(w, 8), timesSource: rowNullStr(w, 9),
-		}
-		k.lineAny = nullStrToAny(k.lineCode)
-		k.depot = depotName(k.stopName.String)
-		t.add(w.Int(0), k.operator, k)
-		return true
-	})
-	return t, err
+	return kindsOf(r, "visit_kinds", &r.h.visitKindsKept, func(t *kindTable[visitKind]) error {
+		return r.scan(`
+        SELECT k.id, operator, line_code, stop_name, direction, source, measured_method, is_realtime, trip_agrees, times_source, o.agency_id
+        FROM visit_kinds k JOIN operators o ON o.id = k.operator`, nil, func(w *sqlitec.Row) bool {
+			k := &visitKind{
+				id: int(w.Int(0)), operator: w.Int(1), lineCode: rowNullStr(w, 2), stopName: rowNullStr(w, 3), direction: rowNullStr(w, 4),
+				source: rowNullStr(w, 5), measuredMethod: rowNullStr(w, 6), isRealtime: rowNum(w, 7), tripAgrees: rowNum(w, 8), timesSource: rowNullStr(w, 9),
+				agencyID: strings.Clone(w.Text(10)),
+			}
+			k.lineAny = nullStrToAny(k.lineCode)
+			k.depot = depotName(k.stopName.String)
+			t.add(w.Int(0), k.operator, k)
+			return true
+		})
+	}, func(k *visitKind) int64 { return k.operator }, where, args)
 }
 
 func (r *dbReader) delayKinds(where string, args []any) (*kindTable[delayKind], error) {
-	t := &kindTable[delayKind]{}
-	err := r.scan(`
+	return kindsOf(r, "delay_kinds", &r.h.delayKindsKept, func(t *kindTable[delayKind]) error {
+		return r.scan(`
         SELECT id, operator, line_code, line_id, agency, stop_id, stop_name, direction, is_realtime, times_source
-        FROM (SELECT k.*, o.agency_id FROM delay_kinds k JOIN operators o ON o.id = k.operator)
-        WHERE 1 = 1`+where, args, func(w *sqlitec.Row) bool {
-		k := &delayKind{
-			operator: w.Int(1), lineCode: rowNullStr(w, 2), lineID: rowNullStr(w, 3), agency: rowNullStr(w, 4),
-			stopID: rowNullStr(w, 5), stopName: rowNullStr(w, 6), direction: rowNullStr(w, 7), isRealtime: rowNum(w, 8), timesSource: rowNullStr(w, 9),
-		}
-		k.lineUpper = upperStringFast(k.lineCode.String)
-		k.lineAny, k.lineIDAny, k.agencyAny = nullStrToAny(k.lineCode), nullStrToAny(k.lineID), nullStrToAny(k.agency)
-		k.stopIDAny, k.stopNameAny, k.directionAny = nullStrToAny(k.stopID), nullStrToAny(k.stopName), nullStrToAny(k.direction)
-		k.depot = depotName(k.stopName.String)
-		t.add(w.Int(0), k.operator, k)
-		return true
-	})
-	return t, err
+        FROM delay_kinds`, nil, func(w *sqlitec.Row) bool {
+			k := &delayKind{
+				id: int(w.Int(0)), operator: w.Int(1), lineCode: rowNullStr(w, 2), lineID: rowNullStr(w, 3), agency: rowNullStr(w, 4),
+				stopID: rowNullStr(w, 5), stopName: rowNullStr(w, 6), direction: rowNullStr(w, 7), isRealtime: rowNum(w, 8), timesSource: rowNullStr(w, 9),
+			}
+			k.lineUpper = upperStringFast(k.lineCode.String)
+			k.lineAny, k.lineIDAny, k.agencyAny = nullStrToAny(k.lineCode), nullStrToAny(k.lineID), nullStrToAny(k.agency)
+			k.stopIDAny, k.stopNameAny, k.directionAny = nullStrToAny(k.stopID), nullStrToAny(k.stopName), nullStrToAny(k.direction)
+			k.depot = depotName(k.stopName.String)
+			t.add(w.Int(0), k.operator, k)
+			return true
+		})
+	}, func(k *delayKind) int64 { return k.operator }, where, args)
 }
 
 // Share of an operator's kinds up to which its rows are looked up by kind
@@ -267,16 +312,18 @@ func (r *dbReader) delayKinds(where string, args []any) (*kindTable[delayKind], 
 const kindLookupShare = 40
 
 // eachVisit calls fn for every valid visit in scope, each operator's in the
-// order they ended. fn must not query r or keep v.
+// order they ended (by id with afterID, which is for reading the newest few). fn must not query r or keep v.
 func (r *dbReader) eachVisit(sc visitScan, fn func(v *visitRow) error) error {
 	return r.withDeferredTx(func() error {
 		kinds, err := r.visitKinds(sc.where, sc.args)
 		if err != nil || kinds.n == 0 {
 			return err
 		}
-		all, err := r.queryInt64s("SELECT COUNT(*) FROM visit_kinds WHERE operator IN (" + joinInts(kinds.operators) + ")")
-		if err != nil {
-			return err
+		all := 0
+		if kept := r.h.visitKindsKept.Load(); kept != nil {
+			for _, o := range kinds.operators {
+				all += kept.byOperator[o]
+			}
 		}
 		cond, args := sc.cond("last_ts")
 		cols := "SELECT id, vehicle, kind, last_ts, dwell_ms, delay_mins, sample_count, measured_delay_mins"
@@ -285,7 +332,9 @@ func (r *dbReader) eachVisit(sc visitScan, fn func(v *visitRow) error) error {
 		}
 		cols += " FROM visits "
 		var queries []string
-		if int64(kinds.n)*kindLookupShare <= all[0] {
+		if sc.afterID > 0 {
+			queries = []string{cols + "INDEXED BY idx_visits_id WHERE " + cond}
+		} else if kinds.n*kindLookupShare <= all {
 			queries = []string{cols + "INDEXED BY idx_visits_kind_time WHERE kind IN (" + kinds.ids() + ") AND " + cond}
 		} else {
 			for _, o := range kinds.operators {

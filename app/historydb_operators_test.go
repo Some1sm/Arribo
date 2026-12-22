@@ -1447,7 +1447,28 @@ func BenchmarkGetOperatorLineReport(b *testing.B) {
 	}
 }
 
-func TestOperatorLineStopVisitScanner(t *testing.T) {
+// readOperatorLineVisits stores rows (stop, delay, last_ts) as visits of line
+// R1, with one of another line, and counts R1's.
+func readOperatorLineVisits(t *testing.T, onTimeMax, hoursUntil float64,
+	addStation func(string, float64, float64, float64, float64), addHour func(int, float64, float64, float64), rows [][]any) {
+	t.Helper()
+	h := newOperatorTestDB(t)
+	seedNetworkVisit(t, h, "renfe_rodalies", "R2", "Mataró", 3, rows[0][2].(float64))
+	for _, row := range rows {
+		seedNetworkVisit(t, h, "renfe_rodalies", "R1", row[0].(string), row[1].(float64), row[2].(float64))
+	}
+	r, err := h.acquireReader()
+	if err != nil {
+		t.Fatalf("acquireReader: %v", err)
+	}
+	defer r.close()
+	sc := visitScan{rowScope: rowScope{until: endOfTime, where: " AND agency_id = ? AND line_code = ?", args: []any{"renfe_rodalies", "R1"}}}
+	if err := r.addOperatorLineVisits(sc, onTimeMax, hoursUntil, addStation, addHour); err != nil {
+		t.Fatalf("addOperatorLineVisits: %v", err)
+	}
+}
+
+func TestOperatorLineVisits(t *testing.T) {
 	// 2026-07-15 10:00:00 Europe/Madrid (CEST = UTC+2 -> 08:00 UTC).
 	boundary := float64(time.Date(2026, 7, 15, 8, 0, 0, 0, time.UTC).UnixMilli())
 	beforeBoundary := boundary - 60_000 // 09:59 Madrid
@@ -1475,18 +1496,12 @@ func TestOperatorLineStopVisitScanner(t *testing.T) {
 			hours[hr].onTime += rOnTime
 		}
 
-		scan := operatorLineStopVisitScanner(5, 0, addStation, addHour)
-		rows := [][]any{
+		readOperatorLineVisits(t, 5, endOfTime, addStation, addHour, [][]any{
 			{"Mataró", -2.0, beforeBoundary}, // early (not on-time)
 			{"Mataró", -1.0, beforeBoundary}, // on-time lower bound
 			{"Mataró", 5.0, atBoundary},      // on-time upper bound
 			{"Mataró", 6.0, afterBoundary},   // late (not on-time)
-		}
-		for _, r := range rows {
-			if !scan(nil, r) {
-				t.Fatal("scanner returned false, want true")
-			}
-		}
+		})
 
 		sa := stations["Mataró"]
 		if sa == nil || sa.visits != 4 || sa.delaySum != 8 || sa.maxDelay != 6 || sa.onTime != 2 {
@@ -1521,10 +1536,11 @@ func TestOperatorLineStopVisitScanner(t *testing.T) {
 			hours[hr].onTime += rOnTime
 		}
 
-		scan := operatorLineStopVisitScanner(5, boundary, addStation, addHour)
-		scan(nil, []any{"Mataró", 2.0, beforeBoundary}) // station + hour 9
-		scan(nil, []any{"Mataró", 4.0, atBoundary})     // station only (ts == boundary)
-		scan(nil, []any{"Mataró", 7.0, afterBoundary})  // station only (ts > boundary)
+		readOperatorLineVisits(t, 5, boundary, addStation, addHour, [][]any{
+			{"Mataró", 2.0, beforeBoundary}, // station + hour 9
+			{"Mataró", 4.0, atBoundary},     // station only (ts == boundary)
+			{"Mataró", 7.0, afterBoundary},  // station only (ts > boundary)
+		})
 
 		sa := stations["Mataró"]
 		if sa == nil || sa.visits != 3 || sa.delaySum != 13 || sa.maxDelay != 7 || sa.onTime != 2 {

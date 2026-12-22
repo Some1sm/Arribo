@@ -33,3 +33,8 @@ flake.nix
 flake.lock
 result
 result-*
+web/node_modules
+web/dist
+web/dist-sw
+web/test
+dist

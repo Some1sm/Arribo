@@ -190,6 +190,12 @@ jobs:
           npm run lint
           npm test
           node scripts/docs_check.js
+          cd web
+          npm ci --no-audit --no-fund --cache "$NPM_CACHE"
+          npm run typecheck
+          npm run lint
+          npm test
+          npm run build
 
   deploy:
     needs: [changes, go, go-race, node]

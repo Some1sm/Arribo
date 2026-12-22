@@ -1023,7 +1023,15 @@ func BenchmarkGetNetworkReport(b *testing.B) {
 	})
 }
 
-func TestNetworkStopVisitScanner(t *testing.T) {
+func seedNetworkVisit(t *testing.T, h *HistoryDB, agency, line, stop string, delay, ts float64) {
+	t.Helper()
+	if _, err := h.run(`INSERT INTO stop_visits (vehicle_id, line_code, agency_id, stop_name, first_ts, last_ts, delay_mins, sample_count)
+		VALUES ('train-1', ?, ?, ?, ?, ?, ?, 1)`, line, agency, stop, ts, ts, delay); err != nil {
+		t.Fatalf("insert visit: %v", err)
+	}
+}
+
+func TestAddNetworkVisits(t *testing.T) {
 	newAggs := func() (map[string]*netOpAgg, map[string]float64) {
 		return map[string]*netOpAgg{
 				"renfe_rodalies": {
@@ -1035,6 +1043,23 @@ func TestNetworkStopVisitScanner(t *testing.T) {
 			}
 	}
 
+	// read stores rows (agency, line, stop, delay, last_ts) and counts them.
+	read := func(t *testing.T, opAggs map[string]*netOpAgg, opOnTime map[string]float64, lines, stops bool, rows [][]any) {
+		t.Helper()
+		h := newOperatorTestDB(t)
+		for _, row := range rows {
+			seedNetworkVisit(t, h, row[0].(string), row[1].(string), row[2].(string), row[3].(float64), row[4].(float64))
+		}
+		r, err := h.acquireReader()
+		if err != nil {
+			t.Fatalf("acquireReader: %v", err)
+		}
+		defer r.close()
+		if err := r.addNetworkVisits(visitScan{rowScope: rowScope{until: endOfTime}}, opAggs, opOnTime, lines, stops); err != nil {
+			t.Fatalf("addNetworkVisits: %v", err)
+		}
+	}
+
 	// 2026-07-15 08:30:00 Europe/Madrid (CEST = UTC+2 -> 06:30 UTC).
 	ts08 := float64(time.Date(2026, 7, 15, 6, 30, 0, 0, time.UTC).UnixMilli())
 	// 2026-07-15 19:15:00 Europe/Madrid (CEST = UTC+2 -> 17:15 UTC).
@@ -1042,20 +1067,13 @@ func TestNetworkStopVisitScanner(t *testing.T) {
 
 	t.Run("combined mode updates lines, hours, stops and skips unknown agency", func(t *testing.T) {
 		opAggs, opOnTime := newAggs()
-		scan := networkStopVisitScanner(opAggs, opOnTime, true, true)
-
-		rows := [][]any{
+		read(t, opAggs, opOnTime, true, true, [][]any{
 			{"unknown_op", "R1", "Mataró", 20.0, ts08},       // unknown agency -> skipped
 			{"renfe_rodalies", "R1", "Mataró", -2.0, ts08},   // early
 			{"renfe_rodalies", "R1", "Mataró", 5.0, ts08},    // on-time (boundary)
 			{"renfe_rodalies", "R1", "Mataró", 10.0, ts19},   // late, not severe
 			{"renfe_rodalies", "R1", "Vilassar", 20.0, ts19}, // late + severe
-		}
-		for _, r := range rows {
-			if !scan(nil, r) {
-				t.Fatal("scanner returned false, want true")
-			}
-		}
+		})
 
 		oa := opAggs["renfe_rodalies"]
 		if oa.total.visits != 4 || oa.total.early != 1 || oa.total.onTime != 1 || oa.total.late != 2 || oa.total.severe != 1 {
@@ -1080,12 +1098,12 @@ func TestNetworkStopVisitScanner(t *testing.T) {
 		}
 	})
 
-	t.Run("lines-only mode reads 4-column rows and leaves stops empty", func(t *testing.T) {
+	t.Run("lines-only mode leaves stops empty", func(t *testing.T) {
 		opAggs, opOnTime := newAggs()
-		scan := networkStopVisitScanner(opAggs, opOnTime, true, false)
-
-		scan(nil, []any{"unknown_op", "R1", 12.0, ts08})
-		scan(nil, []any{"renfe_rodalies", "R2", 18.0, ts08})
+		read(t, opAggs, opOnTime, true, false, [][]any{
+			{"unknown_op", "R1", "Mataró", 12.0, ts08},
+			{"renfe_rodalies", "R2", "Mataró", 18.0, ts08},
+		})
 
 		oa := opAggs["renfe_rodalies"]
 		if oa.total.visits != 1 || oa.total.late != 1 || oa.total.severe != 1 || oa.total.maxDelay != 18 {
@@ -1104,10 +1122,10 @@ func TestNetworkStopVisitScanner(t *testing.T) {
 
 	t.Run("stops-only mode updates stops and leaves lines and totals empty", func(t *testing.T) {
 		opAggs, opOnTime := newAggs()
-		scan := networkStopVisitScanner(opAggs, opOnTime, false, true)
-
-		scan(nil, []any{"unknown_op", "R1", "Mataró", 16.0, ts19})
-		scan(nil, []any{"renfe_rodalies", "R1", "Mataró", 16.0, ts19})
+		read(t, opAggs, opOnTime, false, true, [][]any{
+			{"unknown_op", "R1", "Mataró", 16.0, ts19},
+			{"renfe_rodalies", "R1", "Mataró", 16.0, ts19},
+		})
 
 		oa := opAggs["renfe_rodalies"]
 		if oa.total.visits != 0 || len(oa.lines) != 0 || oa.hours[19] != nil {

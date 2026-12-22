@@ -56,8 +56,10 @@ async function main() {
     process.exit(1);
   }
 
-  // 2. Ensure stop_visits table exists
-  db.exec(`
+  // 2. Ensure stop_visits exists. Since format 10 it is a view that can be
+  // written to, over the compact tables (app/historydb_schema.go).
+  const compact = db.prepare('PRAGMA user_version').get().user_version === 10;
+  if (!compact) db.exec(`
     CREATE TABLE IF NOT EXISTS stop_visits (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       vehicle_id TEXT NOT NULL,

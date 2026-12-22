@@ -1,0 +1,397 @@
+/* ======================================================== */
+/* OBSERVATORI RESPONSIVE TABLES & SCROLL AFFORDANCES       */
+/* ======================================================== */
+
+.observatori-table-container {
+  margin-bottom: 1.5rem;
+  position: relative;
+  max-width: 100%;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.observatori-table-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+
+.observatori-table-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.observatori-table-subtitle {
+  font-size: 0.74rem;
+  font-weight: 400;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* Scroll hint pill shown on mobile and narrow viewports */
+.observatori-table-scroll-hint {
+  display: none;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--brand);
+  background: var(--brand-tint);
+  border: 1px solid var(--brand);
+  padding: 0.25rem 0.6rem;
+  border-radius: 12px;
+  margin-bottom: 0.45rem;
+  user-select: none;
+  width: fit-content;
+  animation: pulseHint 3s 1 ease-in-out;
+}
+
+@keyframes pulseHint {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(2px); }
+}
+
+.observatori-table-scroll-hint .scroll-hint-icon {
+  font-size: 0.85rem;
+  line-height: 1;
+}
+
+.observatori-table-scroll-hint .scroll-hint-chevron {
+  font-weight: 800;
+  font-size: 0.85rem;
+  animation: bounceChevron 1.5s 3 ease-in-out;
+}
+
+@keyframes bounceChevron {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(3px); }
+}
+
+@media (max-width: 768px) {
+  .observatori-table-scroll-hint {
+    display: inline-flex;
+  }
+}
+
+/* Outer wrapper with horizontal scroll and position relative for shadows */
+.observatori-table-wrapper {
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+  position: relative;
+  max-width: 100%;
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--bg-surface);
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+.observatori-table-wrapper:focus-visible,
+.drilldown-table-scroll:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Custom sleek scrollbar for tables (both X and Y) */
+.observatori-table-wrapper::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.observatori-table-wrapper::-webkit-scrollbar-track {
+  background: transparent;
+  border-radius: 4px;
+}
+.observatori-table-wrapper::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 4px;
+}
+.observatori-table-wrapper::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
+/* Table element */
+.observatori-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.83rem;
+  text-align: left;
+}
+
+/* Headers */
+.observatori-table thead tr {
+  background: var(--bg-surface-elevated, #1a2337);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+}
+
+.observatori-table th {
+  padding: 0.65rem 0.85rem;
+  white-space: nowrap;
+  user-select: none;
+  background: inherit;
+  border-bottom: 1px solid var(--border-subtle);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.observatori-table th:has(> .observatori-sort-btn) {
+  padding: 0;
+}
+
+.observatori-sort-btn {
+  width: 100%;
+  height: 100%;
+  padding: 0.65rem 0.85rem;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.observatori-sort-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.observatori-sort-arrow {
+  opacity: 0.35;
+  flex-shrink: 0;
+}
+
+.observatori-sort-arrow.is-active {
+  opacity: 1;
+  color: var(--brand);
+}
+
+.observatori-table th:has(> .observatori-sort-btn):hover {
+  background: var(--bg-hover-strong) !important;
+  color: var(--text-primary) !important;
+}
+
+/* Body cells */
+.observatori-table td {
+  padding: 0.65rem 0.85rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.observatori-table tbody tr {
+  transition: background 0.15s ease;
+}
+
+.observatori-table tbody tr:hover {
+  background: var(--bg-hover);
+}
+
+/* Sticky first column */
+.observatori-table th.sticky-col,
+.observatori-table td.sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  transition: box-shadow 0.2s ease;
+}
+
+.observatori-table th.sticky-col {
+  z-index: 4;
+  background: var(--bg-surface-elevated, #1a2337);
+}
+
+.observatori-table tbody tr:nth-child(odd) td.sticky-col {
+  background: var(--bg-surface, #111827);
+}
+
+.observatori-table tbody tr:nth-child(even) td.sticky-col {
+  background: var(--bg-surface-elevated, #172133);
+}
+
+.observatori-table tbody tr:hover td.sticky-col {
+  background: var(--bg-surface-hover);
+}
+
+/* Distinct separator shadow on the sticky column when scrolled */
+.observatori-table-wrapper.is-scrolled th.sticky-col,
+.observatori-table-wrapper.is-scrolled td.sticky-col {
+  box-shadow: 4px 0 10px -2px rgba(0, 0, 0, 0.55);
+}
+
+/* Cell content formatters */
+.observatori-line-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.2rem;
+  padding: 0.15rem 0.45rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.75rem;
+  font-weight: 800;
+  line-height: 1.2;
+  background: var(--action);
+  color: var(--on-action);
+  white-space: nowrap;
+}
+
+.observatori-line-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.observatori-line-name {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.observatori-stop-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.observatori-stop-name {
+  font-size: 0.83rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.observatori-rank-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--bg-surface-elevated);
+  padding: 0.12rem 0.38rem;
+  border-radius: var(--radius-xs);
+  min-width: 26px;
+  text-align: center;
+  flex-shrink: 0;
+  border: 1px solid var(--border-subtle);
+}
+
+.observatori-rank-num.rank-1 {
+  background: var(--danger-tint);
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.observatori-rank-num.rank-2 {
+  background: var(--status-estimated-tint);
+  color: var(--status-estimated);
+  border-color: var(--status-estimated);
+}
+
+.observatori-rank-num.rank-3 {
+  background: var(--status-scheduled-tint);
+  color: var(--status-scheduled);
+  border-color: var(--status-scheduled);
+}
+
+/* Group by line toggle checkbox */
+.observatori-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  transition: all 0.15s ease;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.observatori-group-toggle:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+}
+
+.observatori-group-toggle:has(input[type="checkbox"]:checked) {
+  background: rgba(0, 148, 133, 0.14);
+  border-color: rgba(0, 148, 133, 0.4);
+  color: var(--text-primary);
+}
+
+[data-theme="light"] .observatori-group-toggle:has(input[type="checkbox"]:checked) {
+  background: rgba(0, 148, 133, 0.1);
+  border-color: rgba(0, 148, 133, 0.35);
+  color: #065f46;
+}
+
+.observatori-group-toggle input[type="checkbox"] {
+  accent-color: var(--brand-primary, #009485);
+  cursor: pointer;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+
+/* Group header row inside table */
+.observatori-table tr.observatori-group-header-row td {
+  background: var(--bg-surface-elevated, #161e2e);
+  padding: 0.65rem 0.85rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.observatori-table tr.observatori-group-header-row:hover td {
+  background: var(--bg-surface-elevated, #161e2e) !important;
+}
+
+.observatori-group-header-content {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.observatori-group-header-left {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.observatori-group-header-right {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+/* Responsive visibility toggles for Observatori tables & tabs */
+.tab-text-compact,
+.observatori-mobile-only {
+  display: none;
+}
+.tab-text-full {
+  display: inline;
+}
+
