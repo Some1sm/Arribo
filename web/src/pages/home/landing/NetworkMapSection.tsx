@@ -97,7 +97,6 @@ export function NetworkMapSection(props: { active: boolean }) {
     const widen = () => { if (desktop?.matches) setPillOpen(false); };
     desktop?.addEventListener('change', widen);
     const unbindTooltip = bindAccessibleTooltip(helpButton, helpTooltip, 'network-map-bus-routes-help');
-    const unregister = OverlayCoordinator.register('network-map-filter', { isOpen: () => untrack(filtering), close: () => setFiltering(false) });
 
     start = () => {
       if (loading) return;
@@ -117,7 +116,6 @@ export function NetworkMapSection(props: { active: boolean }) {
       offWake();
       desktop?.removeEventListener('change', widen);
       unbindTooltip();
-      unregister();
       instance?.destroy();
       instance = null;
     };
@@ -264,7 +262,6 @@ export function NetworkMapSection(props: { active: boolean }) {
               ref={(el) => { filterButton = el; }}
               onClick={(e) => {
                 e.stopPropagation();
-                if (!untrack(filtering)) OverlayCoordinator.dismissAll('network-map-filter');
                 setFiltering((open) => !open);
               }}
             >
