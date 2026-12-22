@@ -23,7 +23,7 @@ export function createSheet(hooks: SheetHooks) {
   /** `initial`: untouched, the stylesheet decides. */
   const form = box<'initial' | 'form' | 'summary'>('initial');
   const options = box(false);
-  const refs: { sidebar?: HTMLElement; wrapper?: HTMLElement; summary?: HTMLElement; search?: HTMLElement; options?: HTMLElement } = {};
+  const refs: { sidebar?: HTMLElement; wrapper?: HTMLElement; summary?: HTMLElement; search?: HTMLElement; fields?: HTMLElement; options?: HTMLElement } = {};
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const rescueFocus = (next: SheetState) => {
@@ -45,7 +45,7 @@ export function createSheet(hooks: SheetHooks) {
     const had = containsFocus(refs.summary);
     form.set('form');
     flush();
-    if (had) focusWithin(refs.search, ['page-planner-origin']);
+    if (had) focusWithin(refs.fields, ['page-planner-origin']);
   }
 
   function expandSearch(): void {
@@ -59,7 +59,7 @@ export function createSheet(hooks: SheetHooks) {
       showForm();
       return;
     }
-    const had = containsFocus(refs.search);
+    const had = containsFocus(refs.fields);
     form.set('summary');
     flush();
     if (had) focusWithin(refs.summary, ['btn-trip-edit', 'btn-expand-search']);

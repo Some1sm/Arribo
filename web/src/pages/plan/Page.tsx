@@ -85,7 +85,7 @@ export default function PlanPage() {
               </button>
             </div>
 
-            <div class="plan-search-form" id="plan-search-form" style={formStyle()}>
+            <div class="plan-search-form" id="plan-search-form" style={formStyle()} ref={(el) => { sheet.refs.fields = el; }}>
               <TripForm planner={planner} />
             </div>
           </div>
