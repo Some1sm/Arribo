@@ -181,15 +181,17 @@ export abstract class CanvasLayer extends L.Renderer {
 export class VehicleLayer extends CanvasLayer {
   /** Painted in this order: the last one is on top. */
   dots: readonly Dot[] = [];
-  private sprites = new Map<string, HTMLCanvasElement>();
-  private spriteScale = '';
+  private sprites = new Map<number, Map<string, HTMLCanvasElement>>();
 
   private sprite(dot: Dot, radius: number): HTMLCanvasElement {
     if (!dot.key) dot.key = spriteKey(dot.style);
-    let sprite = this.sprites.get(dot.key);
+    // Every size is kept: zooming in and out again draws no sprite twice.
+    let sized = this.sprites.get(radius);
+    if (!sized) this.sprites.set(radius, (sized = new Map()));
+    let sprite = sized.get(dot.key);
     if (!sprite) {
       // Bounded: lines times states is a few hundred; past that start again.
-      if (this.sprites.size > 1500) this.sprites.clear();
+      if (sized.size > 1500) sized.clear();
       const half = halfSize(radius);
       sprite = document.createElement('canvas');
       sprite.width = sprite.height = half * 2 * this.ratio;
@@ -198,18 +200,13 @@ export class VehicleLayer extends CanvasLayer {
         ctx.scale(this.ratio, this.ratio);
         drawDot(ctx, dot.style, radius, half, half);
       }
-      this.sprites.set(dot.key, sprite);
+      sized.set(dot.key, sprite);
     }
     return sprite;
   }
 
   protected paint(ctx: CanvasRenderingContext2D, scale: number, left: number, top: number, width: number, height: number): void {
     const radius = radiusForZoom((this as unknown as RendererInternals)._zoom);
-    const sized = `${radius}@${this.ratio}`;
-    if (sized !== this.spriteScale) {
-      this.spriteScale = sized;
-      this.sprites.clear();
-    }
     const half = halfSize(radius);
     const ratio = this.ratio;
     const dots = this.dots;
