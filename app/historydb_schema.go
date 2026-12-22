@@ -18,8 +18,10 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 )
 
@@ -262,34 +264,66 @@ func compactViewsSQL() string {
 `)
 }
 
-var (
-	errOldHistory = errors.New("this history database is in the format from before version 10. " +
+// formatError says that this version does not work with a history file.
+type formatError string
+
+func (e formatError) Error() string { return string(e) }
+
+const (
+	errOldHistory = formatError("this history database is in the format from before version 10. " +
 		"Convert it with `arribo migrate <old.db> <new.db>` and put the new file in its place (see OPERATIONS.md); the old file is never changed")
-	errUnfinishedHistory = errors.New("this history database is the unfinished output of `arribo migrate`. Run the same command again to finish it")
+	errUnfinishedHistory = formatError("this history database is the unfinished output of `arribo migrate`. Run the same command again to finish it")
 )
 
 // checkFormat refuses files this version must not write to: the two big
 // tables of older versions, and a conversion that was interrupted.
-func (h *HistoryDB) checkFormat() error {
-	row, err := h.getWriter("PRAGMA user_version")
-	if err != nil {
+func (h *HistoryDB) checkFormat() error { return checkFormatOn(h.conn) }
+
+func checkFormatOn(conn *sql.Conn) error {
+	ctx := context.Background()
+	var version int64
+	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	switch v := jsNumber(row.Get("user_version")); v {
+	switch version {
 	case historyFormat:
 		return nil
 	case historyFormatBuilding:
 		return errUnfinishedHistory
 	case 0:
 	default:
-		return fmt.Errorf("this history database has format %s, which this version does not know", numToString(v))
+		return formatError(fmt.Sprintf("this history database has format %d, which this version does not know", version))
 	}
-	old, err := h.getWriter("SELECT 1 FROM sqlite_master WHERE name IN ('delay_logs', 'stop_visits', 'vehicle_snapshots', 'hourly_line_stats') LIMIT 1")
-	if err != nil {
+	var old int64
+	if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('delay_logs', 'stop_visits', 'vehicle_snapshots', 'hourly_line_stats')").Scan(&old); err != nil {
 		return err
 	}
-	if old != nil {
+	if old > 0 {
 		return errOldHistory
+	}
+	return nil
+}
+
+// checkHistoryFile is checkFormat for a file nobody has opened yet. A file
+// that does not exist or cannot be read is left for the worker to deal with.
+func checkHistoryFile(path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil
+	}
+	defer db.Close()
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		return nil
+	}
+	defer conn.Close()
+	err = checkFormatOn(conn)
+	var refused formatError
+	if errors.As(err, &refused) {
+		return err
 	}
 	return nil
 }

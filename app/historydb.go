@@ -250,6 +250,12 @@ type HistoryDB struct {
 	csvSnapCalls           map[float64]*sharedCall[*csvPhantomSnapshot]
 	csvSnapTTL             time.Duration // optional override for tests; 0 = csvFilterCacheTTL
 	readConnMaxIdle        time.Duration // optional override for tests; 0 = historyDBReadConnMaxIdle
+
+	vehiclesPrunedOn string // Madrid date of the last pruneVehicles
+
+	// The last full lists of kinds read (historydb_rows.go).
+	visitKindsKept atomic.Pointer[kindTable[visitKind]]
+	delayKindsKept atomic.Pointer[kindTable[delayKind]]
 }
 
 const (

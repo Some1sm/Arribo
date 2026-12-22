@@ -1390,6 +1390,11 @@ func runServer() int {
 	log.SetOutput(os.Stdout)
 	cleanCoreDumps()
 	startPprof()
+	// Without its history the server would run, and record nothing.
+	if err := checkHistoryFile(newHistoryDB().dbPath); err != nil {
+		fmt.Fprintln(os.Stderr, "[HistoryDB]", err)
+		return 1
+	}
 	stopMemTrim := startMemTrimmer()
 	defer stopMemTrim()
 	loadHolidays(filepath.Join(srcDataDir(), "holidays.json"))

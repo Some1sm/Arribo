@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"arribo/internal/sqlitec"
 )
 
 var (
@@ -400,28 +402,88 @@ func (h *HistoryDB) getGpsGapHotspotsCtx(ctx context.Context, o gapOpts) (*Obj, 
 	return res, nil
 }
 
-// visitsAtStopsCtx lists the visits at Mataró stops, stop by stop.
-func (h *HistoryDB) visitsAtStopsCtx(ctx context.Context, stops []string, since, until float64) ([]visitRow, error) {
+// busPasses is how a bus passed some stops with GPS.
+type busPasses struct {
+	name   string
+	lines  []any
+	passes float64
+
+	kinds map[*visitKind]bool
+	lost  map[string][]float64 // when it lost its signal on the way, per stop
+	// The first pass, stop by stop.
+	stop string
+	ts   float64
+	id   int64
+}
+
+// busPassesAtStopsCtx counts the visits of Mataró's buses at stops, without
+// those just after a loss of signal: lost has the times per bus and stop. The
+// buses come in the order of their first pass, stop by stop.
+func (h *HistoryDB) busPassesAtStopsCtx(ctx context.Context, stops []string, since, until float64, lost map[string]map[string][]float64) ([]*busPasses, error) {
 	r, err := h.acquireReaderCtx(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer r.close()
-	var out []visitRow
-	if err := r.eachVisit(visitScan{withDetails: true, rowScope: rowScope{since: since, until: until, untilOpen: true, anyDelay: true,
+	buses := map[int64]*busPasses{}
+	for name, at := range lost {
+		ids, err := r.queryInt64s("SELECT id FROM vehicles WHERE vehicle_id = ?", name)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			buses[id] = &busPasses{lost: at, kinds: map[*visitKind]bool{}}
+		}
+	}
+	if err := r.eachVisit(visitScan{rowScope: rowScope{since: since, until: until, untilOpen: true, anyDelay: true,
 		where: " AND stop_name IN (" + sqlPlaceholders(len(stops)) + ")" + mataroAgencySQL, args: stringsToAny(stops)}}, func(v *visitRow) error {
-		out = append(out, *v)
+		b := buses[v.vehicle]
+		if b == nil {
+			b = &busPasses{kinds: map[*visitKind]bool{}}
+			buses[v.vehicle] = b
+		}
+		stop := v.kind.stopName.String
+		if b.lost != nil {
+			for _, t := range b.lost[stop] {
+				if t >= v.firstTs-gpsGapPassMarginMs && t <= v.lastTs+gpsGapPassTailMs {
+					return nil
+				}
+			}
+		}
+		if b.passes == 0 || stop < b.stop || (stop == b.stop && (v.lastTs < b.ts || (v.lastTs == b.ts && v.id < b.id))) {
+			b.stop, b.ts, b.id = stop, v.lastTs, v.id
+		}
+		b.passes++
+		if !b.kinds[v.kind] {
+			b.kinds[v.kind] = true
+			b.lines = append(b.lines, v.kind.lineAny)
+		}
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	sort.Slice(out, func(i, j int) bool {
-		a, b := &out[i], &out[j]
-		if a.kind.stopName.String != b.kind.stopName.String {
-			return a.kind.stopName.String < b.kind.stopName.String
+	var out []*busPasses
+	for id, b := range buses {
+		if b.passes == 0 {
+			continue
 		}
-		if a.lastTs != b.lastTs {
-			return a.lastTs < b.lastTs
+		if err := r.scan("SELECT vehicle_id FROM vehicles WHERE id = ?", []any{id}, func(w *sqlitec.Row) bool {
+			b.name = w.Text(0)
+			return true
+		}); err != nil {
+			return nil, err
+		}
+		if reAnyDigit.MatchString(b.name) {
+			out = append(out, b)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.stop != b.stop {
+			return a.stop < b.stop
+		}
+		if a.ts != b.ts {
+			return a.ts < b.ts
 		}
 		return a.id < b.id
 	})
@@ -465,7 +527,7 @@ func (h *HistoryDB) getGpsGapPassesCtx(ctx context.Context, ids any, days any, n
 		marks := sqlPlaceholders(len(stops))
 		isFleet := func(v any) bool { return reAnyDigit.MatchString(jsString(or(v, ""))) }
 		args := stringsToAny(stops)
-		onTheWay := map[string][]float64{}
+		onTheWay := map[string]map[string][]float64{}
 		if err := func() error {
 			rows, cancel, err := h.queryRowsCtx(ctx, `
         SELECT vehicle_id AS vehicleId, stop_name AS stopName, lost_ts AS lostTs
@@ -484,20 +546,16 @@ func (h *HistoryDB) getGpsGapPassesCtx(ctx context.Context, ids any, days any, n
 				if err := rows.Scan(&vehNS, &stopNS, &lostTs); err != nil {
 					return normalizeCtxErr(ctx, err)
 				}
-				k := vehNS.String + "|" + stopNS.String
-				onTheWay[k] = append(onTheWay[k], lostTs.f)
+				at := onTheWay[vehNS.String]
+				if at == nil {
+					at = map[string][]float64{}
+					onTheWay[vehNS.String] = at
+				}
+				at[stopNS.String] = append(at[stopNS.String], lostTs.f)
 			}
 			return normalizeCtxErr(ctx, rows.Err())
 		}(); err != nil {
 			return nil, err
-		}
-		lostBefore := func(vehID, stopName string, firstTs, lastTs float64) bool {
-			for _, t := range onTheWay[vehID+"|"+stopName] {
-				if t >= firstTs-gpsGapPassMarginMs && t <= lastTs+gpsGapPassTailMs {
-					return true
-				}
-			}
-			return false
 		}
 		type busT struct {
 			id        any
@@ -523,18 +581,16 @@ func (h *HistoryDB) getGpsGapPassesCtx(ctx context.Context, ids any, days any, n
 				b.lines = append(b.lines, s)
 			}
 		}
-		visits, err := h.visitsAtStopsCtx(ctx, stops, since, now)
+		passes, err := h.busPassesAtStopsCtx(ctx, stops, since, now, onTheWay)
 		if err != nil {
 			return nil, err
 		}
-		for i := range visits {
-			v := &visits[i]
-			if !reAnyDigit.MatchString(v.vehicleID) || lostBefore(v.vehicleID, v.kind.stopName.String, v.firstTs, v.lastTs) {
-				continue
+		for _, p := range passes {
+			b := bus(p.name)
+			b.gpsPasses = p.passes
+			for _, l := range p.lines {
+				addLine(b, l)
 			}
-			b := bus(v.vehicleID)
-			b.gpsPasses++
-			addLine(b, v.kind.lineAny)
 		}
 		for _, g := range here {
 			if !isFleet(g.Get("vehicleId")) {

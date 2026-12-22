@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"arribo/internal/sqlitec"
 )
 
 const (
@@ -246,13 +248,13 @@ func pruneBatchSQL(table, tsCol string, batchSize int) string {
 		return fmt.Sprintf("DELETE FROM %s WHERE rowid IN (SELECT rowid FROM %s WHERE %s < ? LIMIT %d)", table, table, tsCol, batchSize)
 	}
 	return strings.NewReplacer("@table", c[0], "@run", c[1], "@ts", tsCol, "@n", strconv.Itoa(batchSize)).Replace(`
-          WITH RECURSIVE runs(r) AS (
-            SELECT MIN(@run) FROM @table
-            UNION ALL
-            SELECT (SELECT MIN(@run) FROM @table WHERE @run > r) FROM runs WHERE r IS NOT NULL
-          )
-          DELETE FROM @table WHERE (@run, @ts, id) IN (
-            SELECT t.@run, t.@ts, t.id FROM runs CROSS JOIN @table t
+          DELETE FROM @table INDEXED BY idx_@table_id WHERE id IN (
+            WITH RECURSIVE runs(r) AS (
+              SELECT MIN(@run) FROM @table
+              UNION ALL
+              SELECT (SELECT MIN(@run) FROM @table WHERE @run > r) FROM runs WHERE r IS NOT NULL
+            )
+            SELECT t.id FROM runs CROSS JOIN @table t
             WHERE t.@run = runs.r AND t.@ts < ? LIMIT @n)`)
 }
 
@@ -312,6 +314,68 @@ func (h *HistoryDB) pruneTableBatched(table, tsCol string, cutoff any, batchSize
 	}
 }
 
+// pruneVehicles forgets the vehicles no visit or delay sample refers to any
+// more. Trains count one per trip, so there are a thousand new ones a day.
+func (h *HistoryDB) pruneVehicles() error {
+	mctx := h.maintContext()
+	r, err := h.acquireReaderCtx(mctx)
+	if err != nil {
+		return err
+	}
+	var unused []int64
+	var maxID float64
+	err = r.withDeferredTx(func() error {
+		used := map[int64]struct{}{}
+		delayed, err := r.delayVehicles()
+		if err != nil {
+			return err
+		}
+		for _, v := range delayed {
+			used[v.id] = struct{}{}
+		}
+		if maxID, err = r.stopVisitsMaxID(); err != nil {
+			return err
+		}
+		if err := r.scan("SELECT vehicle FROM visits", nil, func(w *sqlitec.Row) bool {
+			used[w.Int(0)] = struct{}{}
+			return true
+		}); err != nil {
+			return err
+		}
+		return r.scan("SELECT id FROM vehicles", nil, func(w *sqlitec.Row) bool {
+			if _, ok := used[w.Int(0)]; !ok {
+				unused = append(unused, w.Int(0))
+			}
+			return true
+		})
+	})
+	r.close()
+	if err != nil {
+		return err
+	}
+	for len(unused) > 0 {
+		batch := unused[:min(len(unused), 1000)]
+		unused = unused[len(batch):]
+		if err := func() error {
+			if !tryLockMutexCtx(mctx, &h.writeMu) {
+				return mctx.Err()
+			}
+			defer h.writeMu.Unlock()
+			if h.conn == nil {
+				return errors.New("database unavailable")
+			}
+			// One may have been used again since it was read.
+			_, err := h.runCtx(mctx, "DELETE FROM vehicles WHERE id IN ("+joinInts(batch)+`)
+              AND id NOT IN (SELECT vehicle FROM visits INDEXED BY idx_visits_id WHERE id > ?)
+              AND NOT EXISTS (SELECT 1 FROM delays WHERE vehicle = vehicles.id)`, maxID)
+			return err
+		}(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // pruneOldRecords is called without arguments everywhere, so the retention
 // is always this.delayRetentionDays.
 func (h *HistoryDB) pruneOldRecords() {
@@ -354,6 +418,12 @@ func (h *HistoryDB) pruneOldRecords() {
 		stationHourlyCutoff := madridTime(nowMs()-railStationHourlyRetentionDays*86400*1000).Format("2006-01-02 15") + ":00"
 		if _, err := h.pruneTableBatched("rail_hourly_station_stats", "date_hour", stationHourlyCutoff, pruneBatchSize); err != nil {
 			return err
+		}
+		if today := madridTime(nowMs()).Format("2006-01-02"); today != h.vehiclesPrunedOn {
+			if err := h.pruneVehicles(); err != nil {
+				return err
+			}
+			h.vehiclesPrunedOn = today
 		}
 		// Bounded vacuum loop: a single pass reclaims at most ~2000 pages,
 		// which stalls behind large prune backlogs. Cap iterations so the
