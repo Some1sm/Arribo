@@ -73,6 +73,8 @@ The feeds above say what is *asked for*. This is what came back on a working aft
 
 **Real speeds** (Dades, *Real speed*; `/api/analytics/speeds`) need positions of the vehicles themselves. `mataro` works them out from its stop visits. `renfe_rodalies` and `fgc` keep the runs between stations in SQLite (`speed_sections`), as each train's trip is known. `moventis`, `amb`, `moventis_sarbus`, `gencat_bus` (AMB app GPS) and `sagales` follow each vehicle along its line and keep weekly totals for 5 weeks in `DATA_DIR/live_speeds.json`, never in SQLite. The TRAM has no positions: the last time predicted for a stop stands for the passage, and the page says so. Sagalés has no timetable to compare with. `girona`, `reus_transport`, `tmb`, the other Moventis networks and the timetable-only operators give nothing to measure.
 
+**"Usually late"** on the departures (`usualDelayMins`, `app/usualdelay.go`) is the median, over the days on record, of each day's average delay at that hour, on that kind of day (weekday, Saturday, Sunday or holiday). It needs 5 weekdays or 3 Saturdays or Sundays, and is only said from 3 minutes. `mataro`, `renfe_rodalies` and `fgc` have it per stop, from the last 30 days in SQLite, worked out again every 6 hours; Mataró's also per direction. At a Mataró terminus the visits recorded are the arrivals, so the departures say nothing. Every other operator with delays has it per line, added up as the delays come in and kept in `DATA_DIR/usual_delays.json`, so it starts to show about a week after it is switched on. The page does not show it next to a live or estimated time.
+
 **How far back the delays go.** The limits by number of samples are reached long before 7 days on the busy networks:
 
 | Store | Limit | What it held |

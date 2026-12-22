@@ -2007,7 +2007,7 @@ func (s *Server) hLine(q *xreq, res *xres) error {
 func (s *Server) hLineTargetEta(q *xreq, res *xres) error {
 	return s.withResolvedLine(q, res, "eta", nil, func(r *lineResolution, _, target, direction any) {
 		stopID := or(qv(q, "stopId"), nil)
-		data := r.Tracker.getTargetStopETA(target, stopID, direction, liveWaitOpts())
+		data := withUsualDelays(r.Tracker.getTargetStopETA(target, stopID, direction, liveWaitOpts()), target)
 		var d any = data
 		if data == nil {
 			d = nil
@@ -2075,7 +2075,7 @@ func (s *Server) hLineVehicles(q *xreq, res *xres) error {
 func (s *Server) hLineStopDepartures(q *xreq, res *xres) error {
 	return s.withResolvedLine(q, res, "departures", nil, func(r *lineResolution, _, target, direction any) {
 		stopID := q.params.Get("stopId")
-		data := r.Tracker.getStopDepartures(stopID, target, direction, liveWaitOpts())
+		data := withUsualDelays(r.Tracker.getStopDepartures(stopID, target, direction, liveWaitOpts()), target)
 		var d any = data
 		if data == nil {
 			d = nil
@@ -2109,7 +2109,7 @@ func (s *Server) hMataroTargetEta(q *xreq, res *xres) error {
 		direction = "1"
 	}
 	err := tryJS(func() {
-		res.json(O("success", true, "data", s.w.tracker.getTargetStopETA(lineID, stopID, direction, liveWaitOpts())))
+		res.json(O("success", true, "data", withUsualDelays(s.w.tracker.getTargetStopETA(lineID, stopID, direction, liveWaitOpts()), lineID)))
 	})
 	if err != nil {
 		s.handleRouteError(q, res, err)
@@ -2121,7 +2121,7 @@ func (s *Server) hMataroStopDepartures(q *xreq, res *xres) error {
 	stopID := q.params.Get("stopId")
 	lineID := or(qv(q, "lineId"), "")
 	err := tryJS(func() {
-		res.json(O("success", true, "data", s.w.tracker.getStopDepartures(stopID, lineID, Undefined, liveWaitOpts())))
+		res.json(O("success", true, "data", withUsualDelays(s.w.tracker.getStopDepartures(stopID, lineID, Undefined, liveWaitOpts()), lineID)))
 	})
 	if err != nil {
 		s.handleRouteError(q, res, err)
@@ -2173,7 +2173,7 @@ func (s *Server) hMataroStopsDepartures(q *xreq, res *xres) error {
 	}
 	lineID := or(qv(q, "lineId"), "")
 	err := tryJS(func() {
-		res.json(O("success", true, "data", s.w.tracker.getMultiStopDepartures(stopIDs, lineID, liveWaitOpts())))
+		res.json(O("success", true, "data", withUsualDelaysEach(s.w.tracker.getMultiStopDepartures(stopIDs, lineID, liveWaitOpts()), lineID)))
 	})
 	if err != nil {
 		s.handleRouteError(q, res, err)

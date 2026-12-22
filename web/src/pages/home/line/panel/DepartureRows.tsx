@@ -101,6 +101,7 @@ function DepartureRow(props: RowsProps & { dep: BoardDeparture; index: number })
             <span class="dep-accessible" title={t('dep.accessibleTitle')} aria-label={t('dep.accessibleTitle')}>♿ {t('dep.accessible')}</span>
           </Show>
           <Show when={model().turnaround}>{(late) => <span class="dep-turnaround-late" title={late().title}>{late().text}</span>}</Show>
+          <Show when={model().usual}>{(late) => <span class="dep-usual-late" title={late().title}>{late().text}</span>}</Show>
         </div>
         <Show when={props.destinations}>
           <div class="dep-dest" title={`${t('dep.towards')} ${model().destination}`}>

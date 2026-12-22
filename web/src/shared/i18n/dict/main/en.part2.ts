@@ -122,6 +122,8 @@ export default {
   'dep.accessibleTitle': 'Wheelchair-accessible vehicle',
   'dep.turnaroundLate': '~+{n} min (turnaround)',
   'dep.turnaroundLateTitle': 'The incoming bus on the opposite direction is running late to the terminus; this departure may leave ~{n} min late.',
+  'dep.usualLate': 'usually +{n} min late',
+  'dep.usualLateTitle': 'At this hour on this kind of day, this line usually runs about {n} min late. This is from the last few days, not a live prediction.',
   'rail.turnaroundTitle': 'Incoming bus on opposite direction',
   'rail.turnaroundSub': '1 bus towards {dest} reaches {terminus} in ~{mins} min ({time}) and may turn around.',
   'rail.turnaroundChip': 'Terminus ~{mins} min',

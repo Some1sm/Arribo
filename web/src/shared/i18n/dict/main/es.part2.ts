@@ -122,6 +122,8 @@ export default {
   'dep.accessibleTitle': 'Vehículo adaptado para silla de ruedas',
   'dep.turnaroundLate': '~+{n} min (retorno)',
   'dep.turnaroundLateTitle': 'El bus entrante del sentido contrario llega tarde a la terminal; esta salida podría retrasarse unos {n} min.',
+  'dep.usualLate': 'suele ir +{n} min tarde',
+  'dep.usualLateTitle': 'A esta hora y en este tipo de día, esta línea suele pasar unos {n} min tarde. Es lo que ha pasado los últimos días, no una previsión en directo.',
   'rail.turnaroundTitle': 'Bus entrante en sentido contrario',
   'rail.turnaroundSub': '1 bus hacia {dest} llega a {terminus} en ~{mins} min ({time}) y podría iniciar la vuelta.',
   'rail.turnaroundChip': 'Terminal ~{mins} min',

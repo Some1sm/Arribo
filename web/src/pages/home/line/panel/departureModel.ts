@@ -27,6 +27,8 @@ export interface BoardDeparture extends Departure {
   scheduledPlatform?: string;
   accessible?: boolean;
   turnaroundDelayMins?: number | null;
+  /** How late this line usually is here at this hour; only sent when it is worth saying. */
+  usualDelayMins?: number | null;
 }
 
 /** A clock time from an ISO stamp; "0001-…" and "1970-…" are the feeds' "no time". */
@@ -79,6 +81,7 @@ export interface DepartureModel {
   official: { text: string; title: string } | null;
   tag: { text: string; first: boolean } | null;
   turnaround: { text: string; title: string } | null;
+  usual: { text: string; title: string } | null;
   note: Note;
   noteTitle: string;
   pill: { class: string; text: string; title: string };
@@ -241,6 +244,8 @@ export function departureModel(dep: BoardDeparture, { index, rail }: ModelOption
   }
 
   const lateTurn = Number(dep.turnaroundDelayMins);
+  // Next to a live time it would only confuse.
+  const usually = observed || dep.isCancelled ? 0 : Number(dep.usualDelayMins ?? 0);
   return {
     clock: leaves,
     destination,
@@ -254,6 +259,7 @@ export function departureModel(dep: BoardDeparture, { index, rail }: ModelOption
     turnaround: Number.isFinite(lateTurn) && lateTurn >= 2
       ? { text: t('dep.turnaroundLate', { n: lateTurn }), title: t('dep.turnaroundLateTitle', { n: lateTurn }) }
       : null,
+    usual: usually > 0 ? { text: t('dep.usualLate', { n: usually }), title: t('dep.usualLateTitle', { n: usually }) } : null,
     note,
     noteTitle,
     pill: {

@@ -272,10 +272,11 @@ func (k *Worker) boot() {
 	k.registry.isInitialized = true
 	k.daemon.start()
 	stopBusG := startBusGapStore()
-	stopDelays, stopSpeeds := startLiveDelayStore(), startBusSpeedStore()
+	stopDelays, stopSpeeds, stopUsual := startLiveDelayStore(), startBusSpeedStore(), startUsualDelays(k.db)
 	stopLiveD := func() {
 		stopDelays()
 		stopSpeeds()
+		stopUsual()
 	}
 	stopRt := startGtfsRtPollers()
 	stopMov := startMoventisPoller()

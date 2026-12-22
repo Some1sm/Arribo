@@ -45,6 +45,16 @@ function rows(list: BoardDeparture[], extra: { destinations?: boolean; lineBadge
 }
 
 describe('departure rows', () => {
+  it('says how late the line usually is, but not next to a live time or a cancelled trip', () => {
+    const dep: BoardDeparture = { lineId: 'R1', departureTime: '08:10', minutesAway: 20, usualDelayMins: 6 };
+    const usual = (d: BoardDeparture) => rows([d])[0]!.querySelector('.dep-usual-late')?.textContent;
+    expect(usual(dep)).toBe('usually +6 min late');
+    expect(usual({ ...dep, isRealTime: true })).toBeUndefined();
+    expect(usual({ ...dep, isEstimated: true })).toBeUndefined();
+    expect(usual({ ...dep, isCancelled: true })).toBeUndefined();
+    expect(usual({ ...dep, usualDelayMins: null })).toBeUndefined();
+  });
+
   it('both boards share their markup; badge and destinations are the only differences', () => {
     const board = rows(deps).map((r) => r.outerHTML);
     const dialog = rows(deps, { lineBadge: true, destinations: true });

@@ -547,6 +547,7 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 		s.w.await(func() {
 			out = sagalesStopDepartures(stop, code, direction, now)
 		})
+		addUsualDelays(out, info.ID, code, now)
 		res.json(O("success", true, "data", out))
 		return
 	}
@@ -557,6 +558,7 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 		if pending {
 			out.Set("livePending", true)
 		}
+		addUsualDelays(out, info.ID, code, now)
 		res.json(O("success", true, "data", out))
 	}
 	if ask := onDemandBoard(info, stop, code, direction, now); ask != nil {

@@ -289,6 +289,9 @@ func (t *movDelayTracker) recordObs(lineID int, lineCode string, stopID int, mat
 		shouldUpdate = etaSec <= prev.EtaSec
 	}
 	if shouldUpdate {
+		if near := 300.0; etaSec <= near && (!exists || prev.EtaSec > near) { // once per bus and stop
+			usualDelays.note(movAgencyID, lineCode, float64(delaySec)/60, at)
+		}
 		t.byKey[key] = obs
 		t.dirty = true
 	}

@@ -729,6 +729,7 @@ func (s *liveDelaysStore) record(agencyID, lineCode, stopName, tripKey string, d
 	}
 	needSave := s.path != "" && time.Since(s.lastSave) >= liveDelaySaveEvery
 	s.mu.Unlock()
+	usualDelays.note(agencyID, lineCode, delayMins, now)
 	if needSave && s.saving.CompareAndSwap(false, true) {
 		go func() {
 			defer s.saving.Store(false)

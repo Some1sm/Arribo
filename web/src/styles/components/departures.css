@@ -83,6 +83,7 @@
 
 .departure-item {
   display: flex;
+  flex-shrink: 0; /* a full list scrolls; its rows never get smaller than their text */
   align-items: center;
   justify-content: space-between;
   padding: 0.65rem 0.85rem;
@@ -361,7 +362,6 @@
 .dep-platform {
   display: inline-flex;
   align-items: center;
-  margin-left: var(--space-2);
   padding: 0 var(--space-2);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
@@ -382,7 +382,6 @@
 .dep-accessible {
   display: inline-flex;
   align-items: center;
-  margin-left: var(--space-2);
   padding: 0 var(--space-2);
   border: 1px solid var(--accent-live);
   border-radius: var(--radius-sm);
@@ -393,12 +392,18 @@
 .dep-turnaround-late {
   display: inline-flex;
   align-items: center;
-  margin-left: var(--space-2);
   padding: 0 var(--space-2);
   border: 1px dashed var(--accent-warning);
   border-radius: var(--radius-sm);
   font-size: 0.7rem;
   font-weight: 700;
+  color: var(--accent-warning);
+}
+.dep-usual-late {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.75rem;
+  font-weight: 600;
   color: var(--accent-warning);
 }
 .rail-turnaround-hint {
