@@ -104,6 +104,7 @@ export default function StopDialogBody() {
     const got = answer();
     return got && got.key === `${activeLine()}_${direction()}_${shown()?.id}` ? got : null;
   });
+  let closeButton: HTMLButtonElement | undefined;
   const departures = () => current()?.board?.departures ?? (current()?.board ? [] : null);
   const rows = held(departures);
   const badge = () => {
@@ -161,7 +162,7 @@ export default function StopDialogBody() {
   };
 
   return (
-    <Dialog class="stop-modal-backdrop" id="stop-modal-backdrop" aria-labelledby="modal-stop-title" open={inspectedStop() !== null} onClose={closeStop}>
+    <Dialog class="stop-modal-backdrop" id="stop-modal-backdrop" aria-labelledby="modal-stop-title" open={inspectedStop() !== null} onClose={closeStop} initialFocus={() => closeButton}>
       <div class="stop-modal">
         <div class="stop-modal-nav-bar">
           <button type="button" class="btn-stop-nav" id="modal-prev-stop-btn" title={t('modal.prevStopTitle')} disabled={!previous()} onClick={() => go(previous())}>
@@ -178,7 +179,7 @@ export default function StopDialogBody() {
               <span class="stop-nav-label" id="modal-next-stop-name">{following()?.stop.name ?? t('inspect.end')}</span>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6" /></svg>
             </button>
-            <button type="button" class="modal-close-btn stop-modal-close-btn" id="modal-close-btn" aria-label={t('common.closeWindow')} title={t('common.close')} onClick={closeStop}>&times;</button>
+            <button type="button" class="modal-close-btn stop-modal-close-btn" id="modal-close-btn" ref={(el) => { closeButton = el; }} aria-label={t('common.closeWindow')} title={t('common.close')} onClick={closeStop}>&times;</button>
           </div>
         </div>
 

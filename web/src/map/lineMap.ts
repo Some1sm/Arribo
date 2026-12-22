@@ -174,7 +174,9 @@ export const createLineMap: LineMapFactory = (element, { theme, handlers }): Lin
     focusStop(lat, lon, id) {
       const pair = parseCoordPair(lat, lon);
       if (!pair) return;
-      if (prefersReducedMotion()) map.setView([pair.lat, pair.lon], 16, { animate: false });
+      // Leaflet cannot fly on a map without a size (behind another tab of the phone view).
+      const size = map.getSize();
+      if (prefersReducedMotion() || !size.x || !size.y) map.setView([pair.lat, pair.lon], 16, { animate: false });
       else map.flyTo([pair.lat, pair.lon], 16, { duration: 1 });
       refreshSize();
       route.focus(pair.lat, pair.lon, id);
