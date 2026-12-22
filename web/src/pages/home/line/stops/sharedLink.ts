@@ -1,5 +1,8 @@
-/** The bus, stop or search a shared link asks for, taken once, when the line has loaded. */
-import { stopId } from '../../../../shared/api/line';
+/**
+ * The bus, stop or search a shared link asks for (and the stop a connection was picked at),
+ * taken once, when the line has loaded.
+ */
+import { stopId, vehicleKey, type LineStop, type Vehicle } from '../../../../shared/api/line';
 import { t } from '../../../../shared/i18n/runtime';
 import { showToast } from '../../../../shared/ui/toast';
 import { inspectStop } from '../../state/dialogs';
@@ -7,6 +10,7 @@ import { chooseTarget, vehiclesNow, type LineView } from '../../state/line';
 import { withLineMap } from '../../state/lineMap';
 import { pending } from '../../state/route';
 import { focusVehicle } from '../../state/vehicleActions';
+import { takePendingTarget } from '../panel/pendingTarget';
 
 /** The map and the diagram draw the loaded line first. */
 const DELAY_MS = 400;
@@ -26,25 +30,33 @@ export function highlightVehicle(vehicleId: string): void {
   }, HIGHLIGHT_MS);
 }
 
+const digits = (value: unknown) => String(value ?? '').replace(/\D/g, '');
+
+export function findVehicle(vehicles: readonly Vehicle[], wanted: string): Vehicle | undefined {
+  const id = wanted.trim();
+  return vehicles.find((v) => vehicleKey(v).trim() === id || (digits(id) !== '' && digits(v.vehicleId) === digits(id)));
+}
+
+export function findStop(stops: readonly LineStop[], wanted: string): LineStop | undefined {
+  const query = wanted.toLowerCase().trim();
+  return stops.find((s) => {
+    const name = String(s.name || '').toLowerCase();
+    return String(s.id || '').toLowerCase() === query || String(s.code || '').toLowerCase() === query
+      || name === query || name.includes(query) || (name !== '' && query.includes(name));
+  });
+}
+
 function focusBus(wanted: string, view: LineView): void {
-  const digits = (value: string) => value.replace(/[^0-9]/g, '');
-  const found = vehiclesNow().find((v) =>
-    String(v.vehicleId || v.tripId || '').trim() === wanted.trim()
-    || (digits(wanted) !== '' && digits(String(v.vehicleId ?? '')) === digits(wanted)));
+  const found = findVehicle(vehiclesNow(), wanted);
   if (!found) return showToast(t('app.focusBusNotFound', { id: wanted }));
-  const id = String(found.vehicleId || found.tripId);
+  const id = vehicleKey(found);
   focusVehicle({ vehicleId: id, coords: { lat: found.lat, lon: found.lon } });
   highlightVehicle(id);
   showToast(t('app.focusBusLive', { id, line: view.data.code || t('timeline.lineFallback') }));
 }
 
 function focusStop(wanted: string, view: LineView): void {
-  const query = wanted.toLowerCase().trim();
-  const stop = (view.data.stops ?? []).find((s) => {
-    const name = String(s.name || '').toLowerCase();
-    return String(s.id || '').toLowerCase() === query || String(s.code || '').toLowerCase() === query
-      || name === query || name.includes(query) || (name !== '' && query.includes(name));
-  });
+  const stop = findStop(view.stops, wanted);
   const id = stop ? stopId(stop) : wanted;
   chooseTarget(id);
   if (stop?.lat && stop.lon) {
@@ -67,6 +79,8 @@ export function sharedLinkTaker(search: (query: string) => void) {
   };
   return {
     take(view: LineView): void {
+      const target = takePendingTarget();
+      if (target) chooseTarget(target);
       const { bus, stop, query } = pending;
       delete pending.bus;
       delete pending.stop;

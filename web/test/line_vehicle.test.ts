@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { isTracked, resolveVehicle } from '../src/pages/home/line/panel/resolve';
-import { findStop, findVehicle } from '../src/pages/home/line/panel/pendingFocus';
+import { findStop, findVehicle } from '../src/pages/home/line/stops/sharedLink';
 import { focusVehicle, shareVehicle } from '../src/pages/home/state/vehicleActions';
 import { connectLineMap } from '../src/pages/home/state/lineMap';
 import type { LineMap } from '../src/map/types';
