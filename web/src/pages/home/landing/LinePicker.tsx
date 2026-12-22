@@ -8,6 +8,7 @@ import { Dialog } from '../../../shared/ui/Dialog';
 import { catalog, lineRefOf, type CatalogOperator } from '../state/catalog';
 import { closeLinePicker, linePickerOpen } from '../state/dialogs';
 import { activeLine, openLine } from '../state/route';
+import { watchClippedRow } from './clipRow';
 import { lineMatcher, linesByOperator } from './lineSearch';
 
 const PREVIEW = 8;
@@ -27,6 +28,9 @@ export function LinePicker() {
   let input!: HTMLInputElement;
   let dock!: HTMLDivElement;
   let container!: HTMLDivElement;
+  let wrap!: HTMLDivElement;
+  let row!: HTMLDivElement;
+  let clipping: ReturnType<typeof watchClippedRow> | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const withLines = createMemo(() => catalog().operators.filter((o) => catalog().picker.some((l) => (l.agencyId || 'mataro') === o.id)));
@@ -67,7 +71,10 @@ export function LinePicker() {
     },
   );
 
+  createEffect(() => [linePickerOpen(), tabs(), rowOpen()] as const, () => clipping?.observe());
+
   onSettled(() => {
+    clipping = watchClippedRow(wrap, row);
     // The row scrolls sideways under a mouse wheel.
     const wheel = (e: WheelEvent) => {
       if (e.deltaY === 0) return;
@@ -75,7 +82,10 @@ export function LinePicker() {
       dock.scrollLeft += e.deltaY;
     };
     dock.addEventListener('wheel', wheel, { passive: false });
-    return () => dock.removeEventListener('wheel', wheel);
+    return () => {
+      clipping?.stop();
+      dock.removeEventListener('wheel', wheel);
+    };
   });
 
   const collapsed = (g: Group) => chosen() === 'all' && matcher().q.length < 2 && g.lines.length > PREVIEW && !expanded().has(g.op.id);
@@ -136,8 +146,8 @@ export function LinePicker() {
 
         <div class="line-picker-filter-tabs">
           <div ref={dock} class={['pill-group', { 'is-op-expanded': tabs().length > 6 && rowOpen() }]} id="line-picker-filter-tabs" role="group" aria-label={t('index.pickerFilterAria')}>
-            <div class={['landing-op-row-wrap', { 'is-expanded': rowOpen(), 'has-toggle': tabs().length > 6 }]}>
-              <div class="landing-op-row">
+            <div ref={wrap} class={['landing-op-row-wrap', { 'is-expanded': rowOpen(), 'has-toggle': tabs().length > 6 }]}>
+              <div ref={row} class="landing-op-row">
                 <Show when={linePickerOpen()}>
                   <For each={tabs()} keyed={(i) => i.value}>
                     {(tab) => (
@@ -188,8 +198,8 @@ export function LinePicker() {
                                 <span class="line-card-details">
                                   <span class="line-card-name">{line.code}: {line.name}</span>
                                   <span class="line-card-sub">
-                                    <span>{line.agency || group().op.name}</span>
-                                    <span>•</span>
+                                    <span>{line.agency || group().op.name}</span>{' '}
+                                    <span>•</span>{' '}
                                     <span>{detail(line)}</span>
                                   </span>
                                 </span>

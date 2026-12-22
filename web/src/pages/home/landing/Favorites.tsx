@@ -31,8 +31,8 @@ function FavoriteLineCard(props: { fav: FavoriteLine }) {
         <span class="landing-line-info">
           <span class="landing-line-title">{meta().name || props.fav.name || code()}</span>
           <span class="landing-line-operator">
-            <Show when={agency()}><span>{agency()}</span></Show>
-            <Show when={agency() && sub()}><span>•</span></Show>
+            <Show when={agency()}><span>{agency()}</span></Show>{' '}
+            <Show when={agency() && sub()}><span>•</span></Show>{' '}
             <Show when={sub()}><span>{sub()}</span></Show>
           </span>
         </span>

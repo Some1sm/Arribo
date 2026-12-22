@@ -124,6 +124,12 @@ describe('filter chips', () => {
     expect(linePills()[0]!.classList.contains('is-active')).toBe(true);
   });
 
+  it('separates the parts of a card with spaces, as before', async () => {
+    mount(() => <LineList />);
+    await pass();
+    expect($('.landing-line-operator').textContent).toBe(`Mataró Bus • ${t('common.directions', { n: 1 })}`);
+  });
+
   it('takes the chips that do not fit out of reach, measured after layout', () => {
     let measure = () => {};
     vi.stubGlobal('ResizeObserver', class {

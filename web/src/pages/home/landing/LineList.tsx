@@ -44,8 +44,8 @@ function LineCard(props: { line: CatalogLine; operator: string }) {
         <span class="landing-line-info">
           <span class="landing-line-title">{lineName(props.line)}</span>
           <span class="landing-line-operator">
-            <span>{props.line.agency || props.operator}</span>
-            <span>•</span>
+            <span>{props.line.agency || props.operator}</span>{' '}
+            <span>•</span>{' '}
             <span>{detail()}</span>
           </span>
         </span>
@@ -74,7 +74,7 @@ function StopCard(props: { stop: SearchResult }) {
       <span class="landing-line-info">
         <span class="landing-line-title">{name()}</span>
         <span class="landing-line-operator">
-          <span>{props.stop.zone || t('landing.defaultZone')}{props.stop.code && !props.stop.isTrain ? ` • ${t('landing.codeLabel', { code: props.stop.code })}` : ''}</span>
+          <span>{props.stop.zone || t('landing.defaultZone')}{props.stop.code && !props.stop.isTrain ? ` • ${t('landing.codeLabel', { code: props.stop.code })}` : ''}</span>{' '}
           <Show when={props.stop.directionText}><span>• {props.stop.directionText}</span></Show>
         </span>
       </span>

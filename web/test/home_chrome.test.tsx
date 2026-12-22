@@ -20,6 +20,7 @@ import { favorites, toggleFavoriteLine, toggleFavoriteStop } from '../src/pages/
 import { reordering, stopReordering } from '../src/pages/home/state/reorder';
 import { followAddress, goHome, openLine, routeNow } from '../src/pages/home/state/route';
 import { initSound, soundEnabled } from '../src/pages/home/state/sound';
+import { createNearby } from '../src/shared/stops/nearby';
 import { setLang, t } from '../src/shared/i18n/runtime';
 import { ZonePickerDialog } from '../src/shared/stops/ZonePickerDialog';
 import type { ZoneMap } from '../src/shared/stops/zoneMap';
@@ -283,7 +284,8 @@ describe('the rest of the page', () => {
     vi.stubGlobal('fetch', fetch);
     const getCurrentPosition = vi.fn();
     geolocation({ getCurrentPosition });
-    mount(() => <NearbyStops />);
+    const nearby = createNearby();
+    mount(() => <NearbyStops nearby={nearby} />);
     await pass();
     expect($('#landing-nearby-section').classList.contains('u-hidden')).toBe(true);
     expect($('#landing-nearby-section h2')).toBeTruthy();

@@ -8,6 +8,7 @@ import { OverlayCoordinator } from '../../../shared/a11y/overlays';
 import { t } from '../../../shared/i18n/runtime';
 import { catalog } from '../state/catalog';
 import { landingFilter, landingFilterNow, setLandingFilter } from '../state/landing';
+import { watchClippedRow } from './clipRow';
 import { filterOperatorKey, lineChips, mainChips, type Chip } from './filterModel';
 
 /** Line chips shown before "+n more". */
@@ -19,33 +20,6 @@ export interface FilterChipsProps {
   /** The first row is expanded over the hero. */
   open: boolean;
   onOpen: (open: boolean) => void;
-}
-
-/** Inert, hidden and marked: the chips that do not fit the collapsed row. One read, one write. */
-function clip(wrap: HTMLElement, row: HTMLElement): void {
-  const pills = [...row.querySelectorAll<HTMLElement>('.pill')];
-  const collapsed = wrap.classList.contains('has-toggle') && !wrap.classList.contains('is-expanded');
-  const right = collapsed ? row.getBoundingClientRect() : null;
-  const clipped = pills.map((pill) => {
-    if (!right || !(right.width > 0)) return false;
-    const rect = pill.getBoundingClientRect();
-    return rect.width > 0 && rect.right > right.right + 1;
-  });
-  const focused = document.activeElement;
-  pills.forEach((pill, i) => {
-    pill.inert = clipped[i]!;
-    pill.classList.toggle('is-clipped', clipped[i]!);
-    if (clipped[i]) {
-      pill.setAttribute('tabindex', '-1');
-      pill.setAttribute('aria-hidden', 'true');
-    } else {
-      pill.removeAttribute('tabindex');
-      pill.removeAttribute('aria-hidden');
-    }
-  });
-  if (pills.some((pill, i) => clipped[i] && pill === focused)) {
-    wrap.querySelector<HTMLElement>('[data-op-row-toggle]')?.focus({ preventScroll: true });
-  }
 }
 
 export function FilterChips(props: FilterChipsProps) {
@@ -71,7 +45,7 @@ export function FilterChips(props: FilterChipsProps) {
   let dock!: HTMLDivElement;
   let wrap!: HTMLDivElement;
   let row!: HTMLDivElement;
-  let observer: ResizeObserver | null = null;
+  let clipping: ReturnType<typeof watchClippedRow> | null = null;
   // Read in handlers: a prop set this moment is only readable after the flush.
   let open = false;
   createEffect(() => props.open, (next) => { open = next; });
@@ -82,15 +56,7 @@ export function FilterChips(props: FilterChipsProps) {
     (known) => { if (!known) setLandingFilter('all'); },
   );
 
-  // Measured by the observer, after layout: no forced reflow, and sizes changing (another
-  // language, a narrower window, the view coming back) are caught too.
-  const observe = () => {
-    if (!observer) return;
-    observer.disconnect();
-    observer.observe(row);
-    for (const pill of row.children) observer.observe(pill);
-  };
-  createEffect(() => [main(), props.open] as const, observe);
+  createEffect(() => [main(), props.open] as const, () => clipping?.observe());
 
   const close = (focusToggle: boolean) => {
     props.onOpen(false);
@@ -98,10 +64,7 @@ export function FilterChips(props: FilterChipsProps) {
   };
 
   onSettled(() => {
-    if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(() => clip(wrap, row));
-      observe();
-    }
+    clipping = watchClippedRow(wrap, row);
     const unregister = OverlayCoordinator.register('landing-op-row', { isOpen: () => open, close: () => close(false) });
     const outside = (e: MouseEvent) => {
       if (open && !e.composedPath().includes(dock)) close(false);
@@ -115,7 +78,7 @@ export function FilterChips(props: FilterChipsProps) {
     document.addEventListener('click', outside);
     document.addEventListener('keydown', escape);
     return () => {
-      observer?.disconnect();
+      clipping?.stop();
       document.removeEventListener('click', outside);
       document.removeEventListener('keydown', escape);
       unregister();
