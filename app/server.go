@@ -1755,7 +1755,7 @@ func (s *Server) hSearchStops(q *xreq, res *xres) error {
 		}
 	}
 	// Openable lines and stops across all Catalonia operators (Rodalies, FGC,
-	// Moventis, AMB, TMB, TRAM, Sagalés, Girona). Lines first, then stops.
+	// Moventis, AMB, TMB, TRAM, Sagalés, Girona).
 	geoQ := ""
 	if trimmed := jsTrim(qs); utf16Count(trimmed) >= 3 {
 		geoQ = truncateGeocodeQuery(trimmed)
@@ -1770,11 +1770,7 @@ func (s *Server) hSearchStops(q *xreq, res *xres) error {
 		catLines = searchCatalogLines(qs, 15)
 		catStops = searchCatalogStops(qs, 20)
 	})
-	results := make([]any, 0, len(mataroLines)+len(catLines)+len(mataroStops)+len(catStops))
-	results = append(results, mataroLines...)
-	results = append(results, catLines...)
-	results = append(results, mataroStops...)
-	results = append(results, catStops...)
+	results := orderSearchResults(qs, mataroLines, catLines, mataroStops, catStops)
 	stops := []any{}
 	seenStopKey := map[string]bool{}
 	for _, x := range results {

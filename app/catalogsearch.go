@@ -465,3 +465,36 @@ func searchOperatorStops(ops []operatorInfo, q string, limit int) []any {
 	}
 	return out
 }
+
+// orderSearchResults puts the lines before the stops for somebody who typed a
+// line's code, and the stops first for anything else: a town or a stop name
+// can match dozens of lines.
+func orderSearchResults(q string, townLines, lines, townStops, stops []any) []any {
+	out := make([]any, 0, len(townLines)+len(lines)+len(townStops)+len(stops))
+	first, second := [][]any{townStops, stops}, [][]any{townLines, lines}
+	if isLineCodeQuery(q, townLines, lines) {
+		first, second = second, first
+	}
+	for _, part := range append(first, second...) {
+		out = append(out, part...)
+	}
+	return out
+}
+
+// isLineCodeQuery reports whether q is shaped like a line code (a few
+// characters with a number), or is the code of one of the lines found.
+func isLineCodeQuery(q string, found ...[]any) bool {
+	compact := func(s string) string { return strings.ReplaceAll(foldStationName(s), " ", "") }
+	want := compact(q)
+	if len(want) <= 5 && strings.ContainsAny(want, "0123456789") {
+		return true
+	}
+	for _, lines := range found {
+		for _, x := range lines {
+			if line, ok := x.(*Obj); ok && compact(jsString(line.Get("lineCode"))) == want {
+				return true
+			}
+		}
+	}
+	return false
+}
