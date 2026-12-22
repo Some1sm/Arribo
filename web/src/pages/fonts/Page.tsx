@@ -35,7 +35,8 @@ export default function SourcesPage() {
 
   const summary = () => {
     const c = ready();
-    return c ? t('sources.summary', { ops: c.operators.length, lines: c.lineCount.toLocaleString(locale()) }) : '...';
+    // As wide as the answer: on a phone the heading wraps to make room for it.
+    return t('sources.summary', c ? { ops: c.operators.length, lines: c.lineCount.toLocaleString(locale()) } : { ops: '…', lines: '…' });
   };
 
   onSettled(() => {
@@ -67,12 +68,12 @@ export default function SourcesPage() {
 
       <section class="sources-section">
         <div class="sources-section-header">
-          <h2>{t('sources.operatorsHeading')}</h2>
+          <h2 id="sources-operators-title">{t('sources.operatorsHeading')}</h2>
           <span class="sources-count-pill" id="sources-summary-pill">
             {summary()}
           </span>
         </div>
-        <div class="sources-grid" id="sources-operators-grid">
+        <div class={['sources-grid', { 'u-fill-screen': state().status === 'loading' }]} id="sources-operators-grid">
           <Switch fallback={card(t('sources.loading'))}>
             <Match when={state().status === 'error'}>{card(t('sources.loadError'))}</Match>
             <Match when={ready()?.operators.length === 0}>{card(t('sources.empty'))}</Match>

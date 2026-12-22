@@ -149,7 +149,7 @@ export default function DadesPage() {
 
         <div
           id="journalism-content-container"
-          class="dades-content-panel"
+          class={['dades-content-panel', { 'u-fill-screen': report.state().status === 'loading' }]}
           role="tabpanel"
           aria-labelledby={state.view() === 'rankings' ? 'tab-dades-rankings' : 'tab-dades-overview'}
           aria-busy={report.busy() ? 'true' : 'false'}

@@ -58,6 +58,13 @@ body.observatori-page-body {
 }
 
 
+/* Three lines in most languages and fonts: the page does not move when one of them changes. */
+@media (max-width: 480px) {
+  #dades-intro,
+  #sources-intro { min-height: 3lh; }
+  #sources-operators-title { flex: 1 0 100%; }
+}
+
 @media (max-width: 768px) {
   .observatori-page-container {
     padding: 1rem 0.75rem 2.5rem 0.75rem;

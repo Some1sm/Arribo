@@ -284,3 +284,5 @@ body .u-hidden {
   font-size: 11px;
 }
 
+/* Content still loading that will be long: what follows starts below the screen and does not jump. */
+.u-fill-screen { min-height: 100vh; align-content: start; }

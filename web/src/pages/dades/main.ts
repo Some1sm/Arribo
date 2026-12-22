@@ -1,6 +1,7 @@
 import '../../styles/base.css';
 import '../../styles/dades.css';
-import { mountPage } from '../../shared/ui/mountPage';
+import { mountAfterPaint } from '../../shared/ui/mountPage';
 import * as page from './Page';
 
-mountPage(page);
+// Built from many parts: the first paint does not wait for them.
+mountAfterPaint(page);

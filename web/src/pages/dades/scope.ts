@@ -8,6 +8,7 @@ import type { DadesScope } from './report/model';
 export interface ScopeSource {
   ops: () => readonly Operator[];
   known: () => boolean;
+  failed: () => boolean;
 }
 
 const read = () => new URLSearchParams(window.location.search).get('xarxa') || 'all';
@@ -17,13 +18,16 @@ export function createScope(search: string, source: ScopeSource) {
   const [movEnabled, setMovEnabled] = createSignal(false);
   const [movLoaded, setMovLoaded] = createSignal(false);
 
-  /** The selector exists: there are trains with data, or Moventis is followed. */
-  const shown = createMemo(() => source.known() && (isActive(source.ops()) || movEnabled()));
+  /**
+   * The selector exists: there are trains with data, or Moventis is followed. Taken for granted
+   * until we know, so that the page starts with the layout it nearly always keeps.
+   */
+  const shown = createMemo(() => (source.known() ? isActive(source.ops()) || movEnabled() : !source.failed()));
 
   /** The scope in force; an unknown id falls back to everything. */
   const id = createMemo(() => {
     const wanted = requested();
-    if (!source.known()) return wanted;
+    if (!source.known() && shown()) return wanted;
     if (!shown()) return 'mataro';
     if (wanted === 'all' || wanted === 'mataro') return wanted;
     const ids = (isActive(source.ops()) ? source.ops().map((o) => o.id) : []).concat(movEnabled() ? ['moventis'] : []);

@@ -210,7 +210,7 @@
   font-family: var(--font-mono, monospace);
 }
 
-.dades-content-panel {
+.dades-content-panel:not(.u-fill-screen) {
   min-height: 320px;
 }
 

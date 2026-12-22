@@ -98,6 +98,8 @@ body:not([data-dades-scope="all"]) .dades-all-only { display: none; }
   }
   .dades-scope .pill-group {
     width: 100%;
+    /* The toggle comes with the list of networks: keep its height from the start. */
+    min-height: 48px;
     justify-content: space-between;
     gap: 5px;
   }
