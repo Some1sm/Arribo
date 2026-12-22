@@ -86,7 +86,7 @@ func setTestRTCatalogOp(t *testing.T, agency string, op *rtCatalogOp) {
 		rtCatalog.Store(agency, op)
 	}
 	catSearchMu.Lock()
-	catSearchCache = nil
+	catSearchCache.Store(nil)
 	catSearchMu.Unlock()
 	t.Cleanup(func() {
 		if hadPrev {
@@ -95,7 +95,7 @@ func setTestRTCatalogOp(t *testing.T, agency string, op *rtCatalogOp) {
 			rtCatalog.Delete(agency)
 		}
 		catSearchMu.Lock()
-		catSearchCache = nil
+		catSearchCache.Store(nil)
 		catSearchMu.Unlock()
 	})
 }

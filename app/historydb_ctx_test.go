@@ -185,118 +185,41 @@ func TestExecuteDbOperationAll16OpsReturnContextErrors(t *testing.T) {
 	})
 }
 
-func TestDBReaderCloseCleansTempTablesAfterContextCanceled(t *testing.T) {
+func TestDBReaderReturnsCleanConnectionAfterContextCanceled(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	h := openSeededTestHistoryDB(t, filepath.Join(dir, "temp_cleanup.db"), 6, 30)
-	t.Cleanup(func() { h.close() })
+	h := openSeededTestHistoryDB(t, filepath.Join(t.TempDir(), "reader_cleanup.db"), 6, 30)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	r, err := h.acquireReaderCtx(ctx)
 	if err != nil {
 		t.Fatalf("acquireReaderCtx: %v", err)
 	}
-
 	txErr := r.withDeferredTx(func() error {
-		if err := r.exec(`
-			CREATE TEMP TABLE temp.excluded_logs (id INTEGER PRIMARY KEY);
-			CREATE TEMP TABLE temp.excluded_visits (id INTEGER PRIMARY KEY);
-			CREATE TEMP TABLE temp.relink_windows (vehicle_id TEXT, line_code TEXT, stale_from_ts REAL, stale_to_ts REAL);
-			INSERT INTO temp.excluded_logs (id) VALUES (1);
-		`); err != nil {
-			return err
-		}
-		// Cancel caller context while inside deferred tx with populated temp tables.
+		// Cancel the caller's context while inside the deferred transaction.
 		cancel()
-		// Subsequent read on this reader must fail with context.Canceled.
-		_, qerr := r.get("SELECT COUNT(*) AS n FROM temp.excluded_logs")
+		_, qerr := r.get("SELECT COUNT(*) AS n FROM stop_visits")
 		return qerr
 	})
 	if !errors.Is(txErr, context.Canceled) {
 		r.close()
 		t.Fatalf("expected context.Canceled inside deferred tx after cancel, got: %v", txErr)
 	}
-
-	// Closing the reader with a canceled r.ctx must still drop temp tables and
-	// return a clean connection to readDB.
 	r.close()
 
-	// Check out all 4 readDB connections and confirm none have leftover temp tables.
-	conns := make([]*dbReader, historyDBReadMaxOpenConns)
-	for i := range conns {
+	// Every pooled connection, the canceled one included, is usable and in no
+	// transaction.
+	for range historyDBReadMaxOpenConns {
 		rd, err := h.acquireReaderCtx(context.Background())
 		if err != nil {
-			t.Fatalf("acquireReaderCtx[%d]: %v", i, err)
+			t.Fatalf("acquireReaderCtx: %v", err)
 		}
-		conns[i] = rd
 		defer rd.close()
-
-		row, err := rd.get(`
-			SELECT COUNT(*) AS n
-			FROM sqlite_temp_master
-			WHERE type = 'table' AND name IN ('excluded_logs', 'excluded_visits', 'relink_windows')
-		`)
-		if err != nil {
-			t.Fatalf("check sqlite_temp_master[%d]: %v", i, err)
+		if err := rd.withDeferredTx(func() error {
+			_, err := rd.get("SELECT COUNT(*) AS n FROM stop_visits")
+			return err
+		}); err != nil {
+			t.Fatalf("pooled connection not usable after a canceled reader: %v", err)
 		}
-		if got := row.Num("n"); got != 0 {
-			t.Fatalf("connection %d still had %v leftover temp tables after canceled dbReader.close()", i, got)
-		}
-	}
-
-	// Close the held connections so we can verify that an active cached CSV generation
-	// preserves temp.excluded_logs across dbReader.close() while still dropping
-	// temp.relink_windows and uncached temp.excluded_visits.
-	for _, rd := range conns {
-		rd.close()
-	}
-
-	rCached, err := h.acquireReaderCtx(context.Background())
-	if err != nil {
-		t.Fatalf("acquireReaderCtx(cached): %v", err)
-	}
-	if err := rCached.insertExcludedIDs("excluded_logs", []int64{1, 2}); err != nil {
-		rCached.close()
-		t.Fatalf("insertExcludedIDs(logs): %v", err)
-	}
-	if err := rCached.insertExcludedIDs("excluded_visits", []int64{3}); err != nil {
-		rCached.close()
-		t.Fatalf("insertExcludedIDs(visits): %v", err)
-	}
-	if err := rCached.exec("CREATE TEMP TABLE temp.relink_windows (vehicle_id TEXT, line_code TEXT, stale_from_ts REAL, stale_to_ts REAL)"); err != nil {
-		rCached.close()
-		t.Fatalf("create relink_windows: %v", err)
-	}
-	gen := h.nextCsvSnapGen()
-	h.csvSnapMu.Lock()
-	h.csvSnaps = map[float64]*csvPhantomSnapshot{
-		24: {
-			hoursBack: 24,
-			createdAt: time.Now(),
-			logs:      &csvTableSnapshot{hasIDs: true, excludedIDs: []int64{1, 2}, gen: gen},
-		},
-	}
-	h.csvSnapMu.Unlock()
-	rCached.setExcludedGen("logs", gen)
-	rCached.close()
-
-	// Verify temp.excluded_logs survived on the cached connection, while temp.excluded_visits
-	// and temp.relink_windows were dropped.
-	h.readDB.SetMaxOpenConns(1)
-	rCheck, err := h.acquireReaderCtx(context.Background())
-	if err != nil {
-		t.Fatalf("acquireReaderCtx(check): %v", err)
-	}
-	defer rCheck.close()
-	if !rCheck.hasExcludedGen("logs", gen) {
-		t.Fatalf("expected warm pooled connection to preserve cached logs generation %d", gen)
-	}
-	rows, err := rCheck.all(`SELECT name FROM sqlite_temp_master WHERE type = 'table' AND name IN ('excluded_logs', 'excluded_visits', 'relink_windows') ORDER BY name`)
-	if err != nil {
-		t.Fatalf("query sqlite_temp_master(cached): %v", err)
-	}
-	if len(rows) != 1 || rows[0].Str("name") != "excluded_logs" {
-		t.Fatalf("expected only temp.excluded_logs preserved, got %+v", rows)
 	}
 }
 
@@ -459,7 +382,7 @@ func TestHistoryDBMaintenanceStopsPromptlyOnCancelReadsAndMaintenance(t *testing
 	var batches atomic.Int32
 	canceled := make(chan struct{})
 	h.onQuery = func(q string) {
-		if strings.HasPrefix(q, "DELETE FROM delay_logs") {
+		if strings.Contains(q, "DELETE FROM delays ") {
 			if batches.Add(1) == 2 {
 				h.cancelReadsAndMaintenance()
 				select {

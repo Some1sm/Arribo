@@ -3,7 +3,7 @@
  *
  * Verifies the shared WAI-ARIA 1.2 combobox controller (TransitUtils.attachCombobox)
  * in public/js/shared/combobox.js and its adoption across all seven search/autocomplete inputs
- * on public/plan.html and public/index.html.
+ * on public/index.html (the planner page has its own suites in web/test).
  */
 
 const assert = require('node:assert/strict');
@@ -424,23 +424,12 @@ function loadUtils() {
   ok('TransitUtils.attachCombobox supports openClass without display toggle, selectFirstOnEnter, and two-step Escape');
 }
 
-// 2. Verify all seven inputs in plan.html, index.html, public/js/screens/planner/, public/js/screens/main/, and stopFeatures.js adopt combobox semantics
+// 2. Verify all five inputs in index.html, public/js/screens/main/, and stopFeatures.js adopt combobox semantics
 {
-  const planHtml = fl.read('public/plan.html');
   const indexHtml = fl.read('public/index.html');
-  const planJs = fl.readConcat(fl.PLANNER_CORE_FILES);
   const appJs = fl.readConcat(fl.MAIN_APP_CORE_FILES);
   const stopFeaturesJs = fl.read(fl.STOP_FEATURES_FILE);
   const baseCss = fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/index.css');
-
-  for (const [id, controls] of [
-    ['page-planner-origin', 'page-planner-origin-dropdown'],
-    ['page-planner-dest', 'page-planner-dest-dropdown']
-  ]) {
-    assert.ok(planHtml.includes(`id="${id}"`), `plan.html contains #${id}`);
-    assert.ok(planHtml.includes(`aria-controls="${controls}"`), `plan.html wires aria-controls="${controls}"`);
-    assert.ok(planHtml.includes(`id="${controls}" class="planner-dropdown" role="listbox"`), `plan.html gives #${controls} role="listbox"`);
-  }
 
   for (const [id, controls] of [
     ['global-search-input', 'search-results-dropdown'],
@@ -463,8 +452,6 @@ function loadUtils() {
   assert.ok(zoneDropdownLine.includes('aria-label="Suggeriments"'), '#zone-address-dropdown has accessible name');
   assert.ok(zoneDropdownLine.includes('data-i18n-aria-label="util.combobox.suggestionsLabel"'), '#zone-address-dropdown has localized aria-label key');
 
-  assert.ok(planJs.includes('TransitUtils?.attachCombobox'), 'public/js/screens/planner/ adopts TransitUtils.attachCombobox');
-  assert.ok(planJs.includes("e.key === 'Enter' && !e.defaultPrevented"), 'public/js/screens/planner/ guards Enter against active combobox option');
   const appAttachCount = (appJs.match(/TransitUtils\?\.attachCombobox/g) || []).length;
   assert.ok(appAttachCount >= 2, `public/js/screens/main/ adopts TransitUtils.attachCombobox across hero and global search (${appAttachCount})`);
 
@@ -476,7 +463,7 @@ function loadUtils() {
   assert.ok(stopFeaturesJs.includes('_zoneAddrCombo?.close({ clearStatus: true })'), 'stopFeatures.js closes combobox and clears status');
   assert.ok(baseCss.includes('.zone-address-item.is-active') && baseCss.includes('.zone-address-item[aria-selected="true"]'), 'base.css styles active zone address option');
 
-  ok('all five search, planner, and zone picker inputs adopt ARIA 1.2 combobox');
+  ok('all three search and zone picker inputs adopt ARIA 1.2 combobox');
 }
 
 console.log('🎉 ALL COMBOBOX CONTROLLER ASSERTIONS PASSED!');

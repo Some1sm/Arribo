@@ -1009,8 +1009,7 @@ func legacyFindPhantomStretches(db *HistoryDB, sc lineScope) (*phantomStretches,
 
 type sqlStats struct {
 	total             int
-	stopVisitsScans   int // full/grouped SELECT scans against stop_visits (excluding LIMIT 1 probe and INSERT INTO temp.excluded_visits)
-	stopVisitsProbes  int // SELECT 1 ... FROM stop_visits ... LIMIT 1
+	stopVisitsScans   int // full/grouped SELECT scans against stop_visits (excluding LIMIT 1 probe and INSERT INTO temp.excluded_visits) // SELECT 1 ... FROM stop_visits ... LIMIT 1
 	delayLogsScans    int // SELECT scans against delay_logs
 	excludedLogsTouch int // any statement mentioning excluded_logs
 	excludedVisTouch  int // any statement mentioning excluded_visits
@@ -1029,10 +1028,11 @@ func captureSQL(h *HistoryDB, fn func()) sqlStats {
 		if strings.Contains(u, "EXCLUDED_VISITS") {
 			st.excludedVisTouch++
 		}
+		if isVisitKindsLoad(q) {
+			st.stopVisitsScans++
+		}
 		if strings.HasPrefix(u, "SELECT ") && strings.Contains(u, "FROM STOP_VISITS") {
-			if strings.HasPrefix(u, "SELECT 1 FROM STOP_VISITS") && strings.HasSuffix(u, "LIMIT 1") {
-				st.stopVisitsProbes++
-			} else if !strings.HasPrefix(u, "SELECT ID, VEHICLE_ID, LINE_CODE, FIRST_TS, LAST_TS, DELAY_MINS, STOP_NAME FROM STOP_VISITS") {
+			if !strings.HasPrefix(u, "SELECT ID, VEHICLE_ID, LINE_CODE, FIRST_TS, LAST_TS, DELAY_MINS, STOP_NAME FROM STOP_VISITS") {
 				st.stopVisitsScans++
 			}
 		}
@@ -1347,39 +1347,35 @@ func TestReportSQLStatementCountRegression(t *testing.T) {
 	h := newTestHistoryDB(t)
 	monthStr, sc := seedRichFixtureDB(t, h, 3, true)
 
-	// 1. journalismReport: <= 1 stop_visits scan, 0 excluded_logs touches
+	// 1. journalismReport: 1 visit probe and 1 visit pass, 0 excluded_logs touches
 	jStats := captureSQL(h, func() {
 		if _, err := h.journalismReport(24.0, nil); err != nil {
 			t.Fatalf("journalismReport: %v", err)
 		}
 	})
-	if jStats.stopVisitsScans != 1 {
-		t.Errorf("journalismReport stop_visits scans = %d, want 1", jStats.stopVisitsScans)
-	}
-	if jStats.stopVisitsProbes != 1 {
-		t.Errorf("journalismReport stop_visits LIMIT 1 probes = %d, want 1", jStats.stopVisitsProbes)
+	// The hasVisits probe and the report's pass are the same statements.
+	if jStats.stopVisitsScans != 2 {
+		t.Errorf("journalismReport visit passes = %d, want 2 (probe and pass)", jStats.stopVisitsScans)
 	}
 	if jStats.excludedLogsTouch != 0 {
-		t.Errorf("journalismReport touched temp.excluded_logs %d times when stop_visits has rows, want 0", jStats.excludedLogsTouch)
+		t.Errorf("journalismReport touched temp.excluded_logs %d times when there are visits, want 0", jStats.excludedLogsTouch)
 	}
 	if jStats.excludedVisTouch != 0 {
 		t.Errorf("journalismReport touched temp.excluded_visits %d times, want 0", jStats.excludedVisTouch)
 	}
 
-	// 2. monthlyReport: <= 1 stop_visits scan, 0 excluded_logs and 0 excluded_visits touches
+	// 2. monthlyReport: 1 visit probe and 1 visit pass, 0 excluded_logs and 0 excluded_visits touches
 	mStats := captureSQL(h, func() {
 		if _, err := h.monthlyReport(monthStr); err != nil {
 			t.Fatalf("monthlyReport: %v", err)
 		}
 	})
-	if mStats.stopVisitsScans != 1 {
-		t.Errorf("monthlyReport stop_visits scans = %d, want 1", mStats.stopVisitsScans)
-	}
-	if mStats.stopVisitsProbes != 1 {
-		t.Errorf("monthlyReport stop_visits LIMIT 1 probes = %d, want 1", mStats.stopVisitsProbes)
+	// The hasVisits probe and the report's pass are the same statements.
+	if mStats.stopVisitsScans != 2 {
+		t.Errorf("monthlyReport visit passes = %d, want 2 (probe and pass)", mStats.stopVisitsScans)
 	}
 	if mStats.excludedLogsTouch != 0 {
-		t.Errorf("monthlyReport touched temp.excluded_logs %d times when stop_visits has rows, want 0", mStats.excludedLogsTouch)
+		t.Errorf("monthlyReport touched temp.excluded_logs %d times when there are visits, want 0", mStats.excludedLogsTouch)
 	}
 	if mStats.excludedVisTouch != 0 {
 		t.Errorf("monthlyReport touched temp.excluded_visits %d times, want 0", mStats.excludedVisTouch)

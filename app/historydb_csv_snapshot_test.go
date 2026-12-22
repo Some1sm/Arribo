@@ -19,7 +19,7 @@ func TestCsvSnapshotSingleflightLeaderCancelDoesNotFailWaiter(t *testing.T) {
 		release := make(chan struct{})
 		var hooked atomic.Bool
 		h.queryHook = func(q string) {
-			if strings.Contains(q, "FROM delay_logs") && hooked.CompareAndSwap(false, true) {
+			if strings.Contains(q, "FROM delay_kinds") && hooked.CompareAndSwap(false, true) {
 				close(inFlight)
 				<-release
 			}
@@ -31,47 +31,34 @@ func TestCsvSnapshotSingleflightLeaderCancelDoesNotFailWaiter(t *testing.T) {
 
 		type phantomRes struct {
 			snap *csvPhantomSnapshot
-			rdr  *dbReader
 			err  error
 		}
 		leaderCh := make(chan phantomRes, 1)
 		waiterCh := make(chan phantomRes, 1)
 
 		go func() {
-			s, r, err := h.getOrComputeCsvPhantomSnapshotCtx(leaderCtx, 24.0)
-			leaderCh <- phantomRes{s, r, err}
+			s, err := h.getOrComputeCsvPhantomSnapshotCtx(leaderCtx, 24.0)
+			leaderCh <- phantomRes{s, err}
 		}()
 
 		<-inFlight
 
 		go func() {
-			s, r, err := h.getOrComputeCsvPhantomSnapshotCtx(context.Background(), 24.0)
-			waiterCh <- phantomRes{s, r, err}
+			s, err := h.getOrComputeCsvPhantomSnapshotCtx(context.Background(), 24.0)
+			waiterCh <- phantomRes{s, err}
 		}()
 
-		// Wait until waiter joins the in-flight phantom snapshot.
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
+		waitUntil(t, "the waiter to join the phantom call", func() bool {
 			h.csvSnapMu.Lock()
-			f := h.csvSnapFlights[24.0]
-			waiters := 0
-			if f != nil {
-				waiters = f.waiters
-			}
-			h.csvSnapMu.Unlock()
-			if waiters == 2 {
-				break
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
+			defer h.csvSnapMu.Unlock()
+			f := h.csvSnapCalls[24.0]
+			return f != nil && f.waiters == 2
+		})
 
-		// Cancel leader; leader must fail promptly while flight stays alive for waiter.
+		// Cancel leader; leader must fail promptly while the call stays alive for the waiter.
 		leaderCancel()
 		select {
 		case lr := <-leaderCh:
-			if lr.rdr != nil {
-				lr.rdr.close()
-			}
 			if !errors.Is(lr.err, context.Canceled) {
 				t.Fatalf("leader err = %v, want context.Canceled", lr.err)
 			}
@@ -84,14 +71,11 @@ func TestCsvSnapshotSingleflightLeaderCancelDoesNotFailWaiter(t *testing.T) {
 
 		select {
 		case wr := <-waiterCh:
-			if wr.rdr != nil {
-				wr.rdr.close()
-			}
 			if wr.err != nil || wr.snap == nil {
 				t.Fatalf("waiter failed after leader cancel: snap=%v err=%v", wr.snap, wr.err)
 			}
 		case <-time.After(2 * time.Second):
-			t.Fatal("waiter did not complete after releasing flight")
+			t.Fatal("waiter did not complete after releasing the call")
 		}
 	})
 
@@ -99,17 +83,8 @@ func TestCsvSnapshotSingleflightLeaderCancelDoesNotFailWaiter(t *testing.T) {
 		h := openPhantomTestDB(t)
 		ensureIncidentTestSchedules(t)
 
-		// Pre-populate cached phantom snapshot so both callers enter the table flight together.
-		now := float64(nowMs())
-		cachedSnap := &csvPhantomSnapshot{
-			hoursBack: 24.0,
-			cutoff:    now - 24*3600*1000,
-			until:     now,
-			createdAt: time.Now(),
-		}
-		h.csvSnapMu.Lock()
-		h.csvSnaps = map[float64]*csvPhantomSnapshot{24.0: cachedSnap}
-		h.csvSnapMu.Unlock()
+		// Pre-populate the cached phantom snapshot so both callers enter the table call together.
+		cachedSnap := seedCsvSnapshot(h, 24)
 
 		inFlight := make(chan struct{})
 		release := make(chan struct{})
@@ -126,48 +101,35 @@ func TestCsvSnapshotSingleflightLeaderCancelDoesNotFailWaiter(t *testing.T) {
 		defer leaderCancel()
 
 		type tblRes struct {
-			snap    *csvPhantomSnapshot
-			tbl     *csvTableSnapshot
-			rdr     *dbReader
-			applied bool
-			err     error
+			snap *csvPhantomSnapshot
+			tbl  *csvRowCounts
+			err  error
 		}
 		leaderCh := make(chan tblRes, 1)
 		waiterCh := make(chan tblRes, 1)
 
 		go func() {
-			s, tbl, r, applied, err := h.getCsvFilterSnapshotCtx(leaderCtx, 24.0, "logs")
-			leaderCh <- tblRes{s, tbl, r, applied, err}
+			s, tbl, err := h.getCsvFilterSnapshotCtx(leaderCtx, 24.0, delaysCsvSource)
+			leaderCh <- tblRes{s, tbl, err}
 		}()
 
 		<-inFlight
 
 		go func() {
-			s, tbl, r, applied, err := h.getCsvFilterSnapshotCtx(context.Background(), 24.0, "logs")
-			waiterCh <- tblRes{s, tbl, r, applied, err}
+			s, tbl, err := h.getCsvFilterSnapshotCtx(context.Background(), 24.0, delaysCsvSource)
+			waiterCh <- tblRes{s, tbl, err}
 		}()
 
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
+		waitUntil(t, "the waiter to join the table call", func() bool {
 			cachedSnap.mu.Lock()
-			f := cachedSnap.logsFlight
-			waiters := 0
-			if f != nil {
-				waiters = f.waiters
-			}
-			cachedSnap.mu.Unlock()
-			if waiters == 2 {
-				break
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
+			defer cachedSnap.mu.Unlock()
+			f := cachedSnap.calls[delaysCsvSource.table]
+			return f != nil && f.waiters == 2
+		})
 
 		leaderCancel()
 		select {
 		case lr := <-leaderCh:
-			if lr.rdr != nil {
-				lr.rdr.close()
-			}
 			if !errors.Is(lr.err, context.Canceled) {
 				t.Fatalf("leader err = %v, want context.Canceled", lr.err)
 			}
@@ -180,14 +142,11 @@ func TestCsvSnapshotSingleflightLeaderCancelDoesNotFailWaiter(t *testing.T) {
 
 		select {
 		case wr := <-waiterCh:
-			if wr.rdr != nil {
-				wr.rdr.close()
-			}
 			if wr.err != nil || wr.snap != cachedSnap || wr.tbl == nil {
 				t.Fatalf("waiter failed after leader cancel: snap=%v tbl=%v err=%v", wr.snap, wr.tbl, wr.err)
 			}
 		case <-time.After(2 * time.Second):
-			t.Fatal("waiter did not complete after releasing table flight")
+			t.Fatal("waiter did not complete after releasing the table call")
 		}
 	})
 }
@@ -213,59 +172,41 @@ func TestCsvSnapshotSingleflightAllWaitersCancelAbortsDetachedReader(t *testing.
 		errCh2 := make(chan error, 1)
 
 		go func() {
-			_, r, err := h.getOrComputeCsvPhantomSnapshotCtx(ctx1, 24.0)
-			if r != nil {
-				r.close()
-			}
+			_, err := h.getOrComputeCsvPhantomSnapshotCtx(ctx1, 24.0)
 			errCh1 <- err
 		}()
 
-		var flight *csvSnapFlight
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
+		var flight *sharedCall[*csvPhantomSnapshot]
+		waitUntil(t, "an active phantom call", func() bool {
 			h.csvSnapMu.Lock()
-			flight = h.csvSnapFlights[24.0]
-			h.csvSnapMu.Unlock()
-			if flight != nil {
-				break
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		if flight == nil {
-			t.Fatal("expected active csvSnapFlight")
-		}
+			defer h.csvSnapMu.Unlock()
+			flight = h.csvSnapCalls[24.0]
+			return flight != nil
+		})
 
 		go func() {
-			_, r, err := h.getOrComputeCsvPhantomSnapshotCtx(ctx2, 24.0)
-			if r != nil {
-				r.close()
-			}
+			_, err := h.getOrComputeCsvPhantomSnapshotCtx(ctx2, 24.0)
 			errCh2 <- err
 		}()
 
-		deadline = time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
+		waitUntil(t, "the second waiter", func() bool {
 			h.csvSnapMu.Lock()
-			waiters := flight.waiters
-			h.csvSnapMu.Unlock()
-			if waiters == 2 {
-				break
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
+			defer h.csvSnapMu.Unlock()
+			return flight.waiters == 2
+		})
 
-		// Cancel first waiter: flight must stay running.
+		// Cancel the first waiter: the call must stay running.
 		cancel1()
 		if err := <-errCh1; !errors.Is(err, context.Canceled) {
 			t.Fatalf("waiter 1 err = %v, want context.Canceled", err)
 		}
 		select {
 		case <-flight.done:
-			t.Fatal("flight canceled prematurely while second waiter was still active")
+			t.Fatal("phantom call canceled while a second waiter was still active")
 		case <-time.After(25 * time.Millisecond):
 		}
 
-		// Cancel last waiter: detached flightCtx must cancel promptly even while blocker is held.
+		// Cancel the last waiter: the detached context must cancel even while the blocker is held.
 		cancel2()
 		if err := <-errCh2; !errors.Is(err, context.Canceled) {
 			t.Fatalf("waiter 2 err = %v, want context.Canceled", err)
@@ -273,27 +214,17 @@ func TestCsvSnapshotSingleflightAllWaitersCancelAbortsDetachedReader(t *testing.
 		select {
 		case <-flight.done:
 			if !errors.Is(flight.err, context.Canceled) {
-				t.Fatalf("detached flight err = %v, want context.Canceled", flight.err)
+				t.Fatalf("detached phantom err = %v, want context.Canceled", flight.err)
 			}
 		case <-time.After(2 * time.Second):
-			t.Fatal("detached phantom flight did not cancel promptly after last waiter left")
+			t.Fatal("detached phantom call did not cancel after the last waiter left")
 		}
 	})
 
 	t.Run("table_flight_cancels_when_last_waiter_leaves", func(t *testing.T) {
 		h := openPhantomTestDB(t)
 		h.readDB.SetMaxOpenConns(1)
-
-		now := float64(nowMs())
-		cachedSnap := &csvPhantomSnapshot{
-			hoursBack: 24.0,
-			cutoff:    now - 24*3600*1000,
-			until:     now,
-			createdAt: time.Now(),
-		}
-		h.csvSnapMu.Lock()
-		h.csvSnaps = map[float64]*csvPhantomSnapshot{24.0: cachedSnap}
-		h.csvSnapMu.Unlock()
+		cachedSnap := seedCsvSnapshot(h, 24)
 
 		blocker, err := h.acquireReader()
 		if err != nil {
@@ -310,57 +241,41 @@ func TestCsvSnapshotSingleflightAllWaitersCancelAbortsDetachedReader(t *testing.
 		errCh2 := make(chan error, 1)
 
 		go func() {
-			_, _, r, _, err := h.getCsvFilterSnapshotCtx(ctx1, 24.0, "logs")
-			if r != nil {
-				r.close()
-			}
+			_, _, err := h.getCsvFilterSnapshotCtx(ctx1, 24.0, delaysCsvSource)
 			errCh1 <- err
 		}()
 
-		var flight *csvTableFlight
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
+		var flight *sharedCall[*csvRowCounts]
+		waitUntil(t, "an active table call", func() bool {
 			cachedSnap.mu.Lock()
-			flight = cachedSnap.logsFlight
-			cachedSnap.mu.Unlock()
-			if flight != nil {
-				break
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		if flight == nil {
-			t.Fatal("expected active csvTableFlight")
-		}
+			defer cachedSnap.mu.Unlock()
+			flight = cachedSnap.calls[delaysCsvSource.table]
+			return flight != nil
+		})
 
 		go func() {
-			_, _, r, _, err := h.getCsvFilterSnapshotCtx(ctx2, 24.0, "logs")
-			if r != nil {
-				r.close()
-			}
+			_, _, err := h.getCsvFilterSnapshotCtx(ctx2, 24.0, delaysCsvSource)
 			errCh2 <- err
 		}()
 
-		deadline = time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
+		waitUntil(t, "the second waiter", func() bool {
 			cachedSnap.mu.Lock()
-			waiters := flight.waiters
-			cachedSnap.mu.Unlock()
-			if waiters == 2 {
-				break
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
+			defer cachedSnap.mu.Unlock()
+			return flight.waiters == 2
+		})
 
+		// Cancel the first waiter: the call must stay running.
 		cancel1()
 		if err := <-errCh1; !errors.Is(err, context.Canceled) {
 			t.Fatalf("waiter 1 err = %v, want context.Canceled", err)
 		}
 		select {
 		case <-flight.done:
-			t.Fatal("table flight canceled prematurely while second waiter was still active")
+			t.Fatal("table call canceled while a second waiter was still active")
 		case <-time.After(25 * time.Millisecond):
 		}
 
+		// Cancel the last waiter: the detached context must cancel even while the blocker is held.
 		cancel2()
 		if err := <-errCh2; !errors.Is(err, context.Canceled) {
 			t.Fatalf("waiter 2 err = %v, want context.Canceled", err)
@@ -368,15 +283,15 @@ func TestCsvSnapshotSingleflightAllWaitersCancelAbortsDetachedReader(t *testing.
 		select {
 		case <-flight.done:
 			if !errors.Is(flight.err, context.Canceled) {
-				t.Fatalf("detached table flight err = %v, want context.Canceled", flight.err)
+				t.Fatalf("detached table err = %v, want context.Canceled", flight.err)
 			}
 		case <-time.After(2 * time.Second):
-			t.Fatal("detached table flight did not cancel promptly after last waiter left")
+			t.Fatal("detached table call did not cancel after the last waiter left")
 		}
 	})
 }
 
-func TestCsvExportMultiPageWarmReaderSkipsInsertExcludedIDs(t *testing.T) {
+func TestCsvExportWarmPagesReuseSnapshot(t *testing.T) {
 	ensureIncidentTestSchedules(t)
 	h := newTestHistoryDB(t)
 	h.readDB.SetMaxOpenConns(1)
@@ -394,66 +309,36 @@ func TestCsvExportMultiPageWarmReaderSkipsInsertExcludedIDs(t *testing.T) {
 	insertDelayRow(t, h, dayBase+10*minMs, "2699", "1", "L1", "0", "Cotxeres", 12)
 	insertStopVisitRow(t, h, "mataro", dayBase+10*minMs, "2699", "L1", "0", "Cotxeres", 12)
 
-	var logInserts, visitInserts atomic.Int64
-	h.queryHook = func(q string) {
-		if strings.HasPrefix(q, "INSERT INTO temp.excluded_logs ") {
-			logInserts.Add(1)
-		}
-		if strings.HasPrefix(q, "INSERT INTO temp.excluded_visits ") {
-			visitInserts.Add(1)
-		}
-	}
+	queries := countStorageQueries(h)
 	defer func() { h.queryHook = nil }()
 
-	// Export 3 pages of delay_logs: page 1 populates temp.excluded_logs; pages 2 & 3 reuse it.
-	for p := 1; p <= 3; p++ {
-		res := h.exportDelayLogsCsv(hours, float64(p), 2.0)
-		if !res.IsUndef("error") {
-			t.Fatalf("delay_logs page %d error: %v", p, res.Get("error"))
+	// The first page finds the phantom stretches and counts; the later ones
+	// only read their rows (one walk over delays each, none for visits).
+	for _, tc := range []struct {
+		name     string
+		export   func(page float64) *Obj
+		pageRead int64
+	}{
+		{"delay_logs", func(p float64) *Obj { return h.exportDelayLogsCsv(hours, p, 2.0) }, 1},
+		{"stop_visits", func(p float64) *Obj { return h.exportStopVisitsCsv(hours, p, 2.0) }, 0},
+	} {
+		if res := tc.export(1); res.Num("total") != 6 {
+			t.Fatalf("%s total = %v, want 6", tc.name, res.Num("total"))
 		}
-		if res.Num("total") != 6 {
-			t.Fatalf("delay_logs page %d total = %v, want 6", p, res.Num("total"))
+		for p := 1; p <= 3; p++ {
+			walks, counts := queries.delayWalks.Load(), queries.csvCounts.Load()
+			res := tc.export(float64(p))
+			if !res.IsUndef("error") || res.Num("total") != 6 {
+				t.Fatalf("%s page %d: total=%v error=%v", tc.name, p, res.Num("total"), res.Get("error"))
+			}
+			if got := queries.delayWalks.Load() - walks; got != tc.pageRead {
+				t.Fatalf("%s warm page %d walked delays %d times, want %d", tc.name, p, got, tc.pageRead)
+			}
+			if got := queries.csvCounts.Load() - counts; got != 0 {
+				t.Fatalf("%s warm page %d counted rows again", tc.name, p)
+			}
 		}
-		if p == 1 && logInserts.Load() != 1 {
-			t.Fatalf("expected 1 INSERT INTO temp.excluded_logs on page 1, got %d", logInserts.Load())
-		}
-		if p >= 2 && logInserts.Load() != 1 {
-			t.Fatalf("expected warm reader on page %d to skip insertExcludedIDs, got %d inserts", p, logInserts.Load())
-		}
-	}
-
-	// Verify hasExcludedGen reports true on the warm pooled reader.
-	h.csvSnapMu.Lock()
-	snap := h.csvSnaps[hours]
-	h.csvSnapMu.Unlock()
-	if snap == nil || snap.logs == nil || snap.logs.gen == 0 {
-		t.Fatal("expected cached logs snapshot with non-zero gen")
-	}
-	rCheck, err := h.acquireReader()
-	if err != nil {
-		t.Fatalf("acquireReader: %v", err)
-	}
-	if !rCheck.hasExcludedGen("logs", snap.logs.gen) {
-		rCheck.close()
-		t.Fatalf("expected warm pooled reader hasExcludedGen(logs, %d) == true", snap.logs.gen)
-	}
-	rCheck.close()
-
-	// Export 3 pages of stop_visits: page 1 populates temp.excluded_visits; pages 2 & 3 reuse it.
-	for p := 1; p <= 3; p++ {
-		res := h.exportStopVisitsCsv(hours, float64(p), 2.0)
-		if !res.IsUndef("error") {
-			t.Fatalf("stop_visits page %d error: %v", p, res.Get("error"))
-		}
-		if res.Num("total") != 6 {
-			t.Fatalf("stop_visits page %d total = %v, want 6", p, res.Num("total"))
-		}
-		if p == 1 && visitInserts.Load() != 1 {
-			t.Fatalf("expected 1 INSERT INTO temp.excluded_visits on page 1, got %d", visitInserts.Load())
-		}
-		if p >= 2 && visitInserts.Load() != 1 {
-			t.Fatalf("expected warm reader on visits page %d to skip insertExcludedIDs, got %d inserts", p, visitInserts.Load())
-		}
+		csvAllPages(t, tc.export, 2)
 	}
 }
 
@@ -565,19 +450,13 @@ func TestHistoryDBForceCloseStopsCsvSnapEvictTimers(t *testing.T) {
 	h := newTestHistoryDB(t)
 	h.csvSnapTTL = time.Hour
 
-	snap1, r1, err := h.getOrComputeCsvPhantomSnapshot(24)
+	snap1, err := h.getOrComputeCsvPhantomSnapshot(24)
 	if err != nil {
 		t.Fatalf("getOrComputeCsvPhantomSnapshot(24): %v", err)
 	}
-	if r1 != nil {
-		r1.close()
-	}
-	snap2, r2, err := h.getOrComputeCsvPhantomSnapshot(48)
+	snap2, err := h.getOrComputeCsvPhantomSnapshot(48)
 	if err != nil {
 		t.Fatalf("getOrComputeCsvPhantomSnapshot(48): %v", err)
-	}
-	if r2 != nil {
-		r2.close()
 	}
 
 	h.csvSnapMu.Lock()
@@ -603,65 +482,18 @@ func TestHistoryDBForceCloseStopsCsvSnapEvictTimers(t *testing.T) {
 		h.csvSnapMu.Unlock()
 		t.Fatal("expected evictTimer fields cleared by forceClose")
 	}
-	if h.csvSnaps != nil || h.csvSnapFlights != nil || h.readerSnaps != nil {
+	if h.csvSnaps != nil || h.csvSnapCalls != nil {
 		h.csvSnapMu.Unlock()
-		t.Fatal("expected csvSnaps, csvSnapFlights, and readerSnaps nil after forceClose")
+		t.Fatal("expected csvSnaps and csvSnapCalls nil after forceClose")
 	}
 	h.csvSnapMu.Unlock()
-}
-
-func TestTotalCsvCachedIDsCountsRelinkWindowsAgainstBudget(t *testing.T) {
-	h := openPhantomTestDB(t)
-	h.csvSnapMaxIDs = 10
-	h.csvSnapMaxTotalIDs = 4
-
-	// Seed a cached snapshot with 3 relink windows and 0 excluded IDs.
-	h.csvSnapMu.Lock()
-	h.csvSnaps = map[float64]*csvPhantomSnapshot{
-		12: {
-			hoursBack: 12,
-			createdAt: time.Now(),
-			windows: []relinkWindow{
-				{vehicleID: "2601", lineCode: "L1", staleFromTs: 1, staleToTs: 2},
-				{vehicleID: "2602", lineCode: "L1", staleFromTs: 3, staleToTs: 4},
-				{vehicleID: "2603", lineCode: "L1", staleFromTs: 5, staleToTs: 6},
-			},
-			logs: &csvTableSnapshot{hasIDs: true, excludedIDs: []int64{100}, gen: 1},
-		},
-	}
-	gotTotal := h.totalCsvCachedIDsLocked()
-	h.csvSnapMu.Unlock()
-
-	if gotTotal != 4 {
-		t.Fatalf("totalCsvCachedIDsLocked() = %d, want 4 (3 windows + 1 excludedID)", gotTotal)
-	}
-
-	// Seed 1 excluded row in the DB; because cached total is already 4 == cap 4,
-	// computing a new table snapshot with 1 excluded ID (4 + 1 = 5 > 4) must fall back to hasIDs=false.
-	night := madridTime(nowMs())
-	nightTs := float64(time.Date(night.Year(), night.Month(), night.Day(), 3, 0, 0, 0, madrid).UnixMilli())
-	if nightTs > float64(nowMs()) {
-		nightTs -= 24 * 3600 * 1000
-	}
-	insertPhantomDelayLog(t, h, "2680", "L1", "0", "Rodalies", 20, nightTs, "")
-
-	_, tbl, rdr, _, err := h.getCsvFilterSnapshot(48, "logs")
-	if err != nil {
-		t.Fatalf("getCsvFilterSnapshot(48): %v", err)
-	}
-	if rdr != nil {
-		rdr.close()
-	}
-	if tbl.hasIDs || len(tbl.excludedIDs) != 0 {
-		t.Fatalf("expected hasIDs=false when windows + excludedIDs exceeds cap, got hasIDs=%v len=%d", tbl.hasIDs, len(tbl.excludedIDs))
-	}
 }
 
 // A panic in a detached flight must reach the waiters as an error, not end the
 // process, and must neither leak the reader nor leave the flight registered.
 func TestCsvSnapshotFlightPanicBecomesError(t *testing.T) {
 	for _, tc := range []struct{ name, match string }{
-		{"phantom_flight", "FROM delay_logs"},
+		{"phantom_flight", "FROM delay_kinds"},
 		{"table_flight", "MAX(id)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -677,14 +509,11 @@ func TestCsvSnapshotFlightPanicBecomesError(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if _, _, _, _, err := h.getCsvFilterSnapshotCtx(ctx, 24.0, "logs"); !errors.Is(err, errCsvFlightPanic) {
-				t.Fatalf("err = %v, want errCsvFlightPanic", err)
+			if _, _, err := h.getCsvFilterSnapshotCtx(ctx, 24.0, delaysCsvSource); !errors.Is(err, errSharedCallPanic) {
+				t.Fatalf("err = %v, want errSharedCallPanic", err)
 			}
 			// The sole pooled connection is free again and a retry succeeds.
-			_, tbl, rdr, _, err := h.getCsvFilterSnapshotCtx(ctx, 24.0, "logs")
-			if rdr != nil {
-				rdr.close()
-			}
+			_, tbl, err := h.getCsvFilterSnapshotCtx(ctx, 24.0, delaysCsvSource)
 			if err != nil || tbl == nil {
 				t.Fatalf("retry after panic: tbl=%v err=%v", tbl, err)
 			}

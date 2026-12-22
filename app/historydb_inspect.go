@@ -111,6 +111,10 @@ func (h *HistoryDB) inspectIncidentCtx(ctx context.Context, opts *Obj) (*Obj, er
 	if wantedVehicle != "" {
 		sqlWhere += " AND vehicle_id = ?"
 		params = append(params, wantedVehicle)
+	} else {
+		inWindow, args := delaysInWindowsSQL([]tsWindow{{lo: from - 1, hi: to}})
+		sqlWhere += inWindow
+		params = append(params, args...)
 	}
 	rows, err := h.allCtx(ctx, `
         SELECT id, vehicle_id as vehicleId, line_id as lineId, line_code as lineCode,

@@ -180,6 +180,31 @@ func localTimeToUtcDate(y, mon, d, h, mi, s int) int64 {
 	return guess
 }
 
+// madridDay turns the wall-clock times of one day into instants, as
+// resolveScheduledLocalTime does.
+type madridDay struct {
+	y, m, d  int
+	midnight float64
+	even     bool // 24 hours long: no clock change
+}
+
+// newMadridDay is the day y-m-d, with m from 1.
+func newMadridDay(y, m, d int) madridDay {
+	x := madridDay{y: y, m: m, d: d}
+	at, ok := resolveScheduledLocalTime(y, m, d, 0, 0, 0)
+	next := msUTC(dateUTC(y, m-1, d+1, 0, 0, 0))
+	end, okEnd := resolveScheduledLocalTime(next.Year(), int(next.Month()), next.Day(), 0, 0, 0)
+	x.midnight, x.even = at, ok && okEnd && end-at == 86400000
+	return x
+}
+
+func (x madridDay) at(h, mi, s int) (float64, bool) {
+	if x.even && h >= 0 && h < 24 && mi >= 0 && mi < 60 && s >= 0 && s < 60 {
+		return x.midnight + float64((h*60+mi)*60+s)*1000, true
+	}
+	return resolveScheduledLocalTime(x.y, x.m, x.d, h, mi, s)
+}
+
 // formatTimeToTimezone: "HH:MM" in Madrid, or "--:--" for no/invalid/pre-2000 dates.
 func formatTimeToTimezone(ms int64, ok bool) string {
 	if !ok {

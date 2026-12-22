@@ -1361,6 +1361,14 @@ func TestRequestedInstant(t *testing.T) {
 	}
 }
 
+func journeysOf(itins []*Obj) []*journey {
+	js := make([]*journey, len(itins))
+	for i, it := range itins {
+		js[i] = journeyOf(it)
+	}
+	return js
+}
+
 func TestShortlistCandidates(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -1420,7 +1428,7 @@ func TestShortlistCandidates(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := shortlistCandidates(tc.sorted, tc.limit)
+			got := shortlistCandidates(journeysOf(tc.sorted), tc.limit)
 			if tc.wantSigs == nil {
 				if got != nil {
 					t.Fatalf("expected nil, got %d items", len(got))
@@ -1429,7 +1437,7 @@ func TestShortlistCandidates(t *testing.T) {
 			}
 			gotSigs := make([]string, len(got))
 			for i, it := range got {
-				gotSigs[i] = itineraryLineSignature(it)
+				gotSigs[i] = it.signature()
 			}
 			if !reflect.DeepEqual(gotSigs, tc.wantSigs) {
 				t.Fatalf("shortlist signatures mismatch: got %v, want %v", gotSigs, tc.wantSigs)
@@ -1483,10 +1491,10 @@ func TestSelectFinalItineraries(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := selectFinalItineraries(tc.sorted)
+			got := selectFinalItineraries(journeysOf(tc.sorted))
 			gotSigs := make([]string, len(got))
 			for i, it := range got {
-				gotSigs[i] = itineraryLineSignature(it)
+				gotSigs[i] = it.signature()
 			}
 			if !reflect.DeepEqual(gotSigs, tc.wantSigs) {
 				t.Fatalf("selected signatures mismatch: got %v, want %v", gotSigs, tc.wantSigs)
@@ -3447,4 +3455,23 @@ func TestEvaluateJourneysStage5RankingFairnessAndTransferDetour(t *testing.T) {
 			t.Fatalf("expected tight transfer to be rejected after 1.25x detour, got %d itineraries", len(got))
 		}
 	})
+}
+
+// TestMadridDayMatchesScheduledLocalTime covers ordinary days and both clock
+// changes, minute by minute.
+func TestMadridDayMatchesScheduledLocalTime(t *testing.T) {
+	for _, d := range [][3]int{{2026, 3, 28}, {2026, 3, 29}, {2026, 3, 30}, {2026, 10, 24}, {2026, 10, 25}, {2026, 10, 26}, {2026, 12, 31}, {2028, 2, 29}} {
+		day := newMadridDay(d[0], d[1], d[2])
+		for m := -5; m < 24*60+5; m++ {
+			h, mi, s := m/60, m%60, (m*7)%60
+			got, ok := day.at(h, mi, s)
+			want, wantOK := resolveScheduledLocalTime(d[0], d[1], d[2], h, mi, s)
+			if got != want || ok != wantOK {
+				t.Fatalf("%v %d:%d:%d = %v %v, want %v %v", d, h, mi, s, got, ok, want, wantOK)
+			}
+		}
+	}
+	if newMadridDay(2026, 3, 29).even || newMadridDay(2026, 10, 25).even || !newMadridDay(2026, 10, 26).even {
+		t.Error("only the days of a clock change are not 24 hours long")
+	}
 }

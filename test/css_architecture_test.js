@@ -6,10 +6,11 @@
  * Guards the modular CSS architecture invariants:
  *  1. public/css/base.css imports only allowlisted shared core/ and cross-page
  *     components/ slices (zero screens/* or feature-only slices), while
- *     index.css and plan.css load their moved feature slices before screen rules.
+ *     index.css and web/src/styles/plan.css load their moved feature slices
+ *     before screen rules.
  *  2. public/index.html loads base.css and index.css; fonts.html and sobre.html
- *     load only base.css; dades.html loads base.css + dades.css; plan.html loads
- *     base.css + plan.css — all pinned to sw.js VERSION.
+ *     load only base.css; dades.html loads base.css + dades.css — all pinned to
+ *     sw.js VERSION.
  *  3. No stylesheet under public/css/ exceeds 500 lines.
  *  4. Every relative @import in public/css/*.css carries ?v=<VERSION> matching
  *     public/sw.js and passes sw.js's isVersionedAsset() predicate.
@@ -34,7 +35,7 @@ const MAX_LINES = 500;
 const MAX_INTERNAL_IMPORTANT = 119;
 const MAX_TOP_LEVEL_SPLIT_SELECTORS = 51;
 const MAX_ALL_CONTEXT_SPLIT_SELECTORS = 203;
-const ROOT_ENTRYPOINTS = ['base.css', 'index.css', 'dades.css', 'plan.css'];
+const ROOT_ENTRYPOINTS = ['base.css', 'index.css', 'dades.css'];
 const IMPORT_RE = /^[ \t]*@import[ \t]+(?:url\([ \t]*)?(?:"([^"]+)"|'([^']+)')[ \t]*\)?[ \t]*;[ \t]*$/gm;
 
 const BASE_CSS_ALLOWLIST = new Set([
@@ -204,7 +205,9 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
     'index.css must load the five moved feature slices first in cascade order'
   );
 
-  const planImports = extractRelativeImports('plan.css');
+  // The planner's entrypoint moved with its page, to web/src/styles.
+  const planImports = [...fs.readFileSync(path.join(ROOT, 'web', 'src', 'styles', 'plan.css'), 'utf8').matchAll(IMPORT_RE)]
+    .map((m) => (m[1] || m[2]).replace(/^\.\//, '').replace(/\?.*$/, ''));
   assert.deepEqual(
     planImports.slice(0, SHARED_LEAFLET_SLICES.length),
     SHARED_LEAFLET_SLICES,
@@ -220,7 +223,6 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
   const pageExpectations = [
     { page: 'index.html', expected: [`/css/base.css?v=${VERSION}`, `/css/index.css?v=${VERSION}`] },
     { page: 'dades.html', expected: [`/css/base.css?v=${VERSION}`, `/css/dades.css?v=${VERSION}`] },
-    { page: 'plan.html', expected: [`/css/base.css?v=${VERSION}`, `/css/plan.css?v=${VERSION}`] },
     { page: 'fonts.html', expected: [`/css/base.css?v=${VERSION}`] },
     { page: 'sobre.html', expected: [`/css/base.css?v=${VERSION}`] }
   ];
@@ -230,7 +232,7 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
       .map((m) => m[1]);
     assert.deepEqual(localLinks, expected, `${page} local CSS links must be ${expected.join(', ')}`);
   }
-  console.log('  ✓ all 5 HTML pages load only their scoped CSS entrypoints at VERSION ' + VERSION);
+  console.log('  ✓ all public/ HTML pages load only their scoped CSS entrypoints at VERSION ' + VERSION);
 }
 
 // 3. No CSS file under public/css/ exceeds 500 lines.

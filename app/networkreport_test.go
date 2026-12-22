@@ -663,11 +663,15 @@ func TestNetworkReportQueryRegression(t *testing.T) {
 		h := newOperatorTestDB(t)
 		seedOperatorReportFixture(t, h, 200)
 
-		var allQueries, stopVisitsQueries []string
+		var allQueries, passes []string
+		kindLoads := 0
 		h.onQuery = func(q string) {
 			allQueries = append(allQueries, q)
-			if strings.Contains(q, "FROM stop_visits") {
-				stopVisitsQueries = append(stopVisitsQueries, q)
+			if isVisitKindsLoad(q) {
+				kindLoads++
+			}
+			if isVisitPass(q) {
+				passes = append(passes, q)
 			}
 		}
 		rep, err := h.getNetworkReport(168, nil, nil)
@@ -683,26 +687,10 @@ func TestNetworkReportQueryRegression(t *testing.T) {
 				t.Fatalf("unfolded getNetworkReport called madrid_hour UDF: %s", q)
 			}
 		}
-		if len(stopVisitsQueries) != 1 {
-			t.Fatalf("unfolded stop_visits queries = %d, want 1", len(stopVisitsQueries))
+		if kindLoads != 1 {
+			t.Fatalf("unfolded report read the visits %d times, want 1", kindLoads)
 		}
-		cutoff := float64(nowMs()) - 168*3600000
-		var opArgs []any
-		for _, op := range reportOperators {
-			opArgs = append(opArgs, op.ID)
-		}
-		for i, q := range stopVisitsQueries {
-			planRows, err := h.all("EXPLAIN QUERY PLAN "+q, append(append([]any{}, opArgs...), cutoff)...)
-			if err != nil {
-				t.Fatalf("EXPLAIN QUERY PLAN [%d]: %v", i, err)
-			}
-			for _, pr := range planRows {
-				detail := jsString(pr.Get("detail"))
-				if strings.Contains(strings.ToUpper(detail), "TEMP B-TREE") {
-					t.Errorf("unfolded query [%d] built a temporary B-tree: %s", i, detail)
-				}
-			}
-		}
+		assertPeriodReadOnce(t, h, passes)
 	})
 
 	t.Run("folded reads rail rollups and shares bounded boundary and tail scans", func(t *testing.T) {
@@ -716,7 +704,8 @@ func TestNetworkReportQueryRegression(t *testing.T) {
 		h.recordStopVisit(O("vehicleId", "tail_v", "lineCode", "R1", "stopName", "Estacio_00",
 			"delayMins", 6.0, "firstTs", now-1000, "lastTs", now-1000, "agencyId", "renfe_rodalies", "mode", "rail"))
 
-		var allQueries, hourlyQueries, stationQueries, stopVisitsQueries []string
+		var allQueries, hourlyQueries, stationQueries, boundary, tail []string
+		kindLoads := 0
 		h.onQuery = func(q string) {
 			allQueries = append(allQueries, q)
 			switch {
@@ -724,8 +713,14 @@ func TestNetworkReportQueryRegression(t *testing.T) {
 				hourlyQueries = append(hourlyQueries, q)
 			case strings.Contains(q, "FROM rail_hourly_station_stats"):
 				stationQueries = append(stationQueries, q)
-			case strings.Contains(q, "FROM stop_visits"):
-				stopVisitsQueries = append(stopVisitsQueries, q)
+			case isVisitKindsLoad(q):
+				kindLoads++
+			case isVisitPass(q) && strings.Contains(q, "id > ?"):
+				tail = append(tail, q)
+			case isVisitPass(q) && strings.Contains(q, "id <= ?"):
+				boundary = append(boundary, q)
+			case isVisitPass(q):
+				t.Errorf("unbounded visit pass in folded mode: %s", q)
 			}
 		}
 		rep, err := h.getNetworkReport(168, nil, nil)
@@ -741,53 +736,46 @@ func TestNetworkReportQueryRegression(t *testing.T) {
 				t.Fatalf("folded getNetworkReport called madrid_hour UDF: %s", q)
 			}
 		}
-		if len(hourlyQueries) != 1 {
-			t.Errorf("rail_hourly_stats queries = %d, want 1", len(hourlyQueries))
+		// One statement per operator on each rollup, so that none has to sort.
+		if len(hourlyQueries) != len(reportOperators) {
+			t.Errorf("rail_hourly_stats queries = %d, want %d", len(hourlyQueries), len(reportOperators))
 		}
-		if len(stationQueries) != 1 {
-			t.Errorf("rail_hourly_station_stats queries = %d, want 1", len(stationQueries))
-		}
-		cutoff := now - 168*3600000
-		_, hourEnd := railHourCutoff(cutoff)
-		lastID, _ := h.railRollupLastID()
-		var opArgs []any
-		for _, op := range reportOperators {
-			opArgs = append(opArgs, op.ID)
-		}
-		boundaryCount, tailCount := 0, 0
-		for _, q := range stopVisitsQueries {
-			if strings.Contains(q, "MAX(id)") {
-				continue
-			}
-			var planRows []*Obj
-			if strings.Contains(q, "last_ts < ?") {
-				boundaryCount++
-				args := append(append([]any{}, opArgs...), cutoff, hourEnd, lastID)
-				planRows, err = h.all("EXPLAIN QUERY PLAN "+q, args...)
-			} else if strings.Contains(q, "id > ?") {
-				tailCount++
-				args := append([]any{lastID}, opArgs...)
-				args = append(args, cutoff)
-				planRows, err = h.all("EXPLAIN QUERY PLAN "+q, args...)
-			} else {
-				t.Fatalf("unbounded stop_visits query in folded mode: %s", q)
-			}
-			if err != nil {
-				t.Fatalf("EXPLAIN QUERY PLAN: %v (%s)", err, q)
-			}
-			for _, pr := range planRows {
-				detail := jsString(pr.Get("detail"))
-				if strings.Contains(strings.ToUpper(detail), "TEMP B-TREE") {
-					t.Errorf("stop_visits query built a temporary B-tree: %s (%s)", detail, q)
-				}
-			}
+		if len(stationQueries) != len(reportOperators) {
+			t.Errorf("rail_hourly_station_stats queries = %d, want %d", len(stationQueries), len(reportOperators))
 		}
 		// Shared boundary and tail passes: 1 boundary + 1 tail across all rail operators.
-		if boundaryCount != 1 || tailCount != 1 {
-			t.Errorf("shared scan counts = (boundary:%d, tail:%d), want (1, 1)",
-				boundaryCount, tailCount)
+		if kindLoads != 2 || len(tail) != 1 {
+			t.Errorf("shared reads = %d with %d tail statements, want 2 and 1", kindLoads, len(tail))
 		}
+		assertPeriodReadOnce(t, h, boundary)
+		assertPeriodReadOnce(t, h, tail)
 	})
+}
+
+// assertPeriodReadOnce fails if a pass over the visits repeats a statement (one
+// per operator is expected), sorts in a temporary B-tree or walks all visits.
+func assertPeriodReadOnce(t *testing.T, h *HistoryDB, passes []string) {
+	t.Helper()
+	if len(passes) == 0 {
+		t.Error("no visit pass seen")
+	}
+	seen := map[string]bool{}
+	for _, q := range passes {
+		if seen[q] {
+			t.Errorf("visit pass repeated: %s", q)
+		}
+		seen[q] = true
+		planRows, err := h.all("EXPLAIN QUERY PLAN "+q, make([]any, strings.Count(q, "?"))...)
+		if err != nil {
+			t.Fatalf("EXPLAIN QUERY PLAN: %v (%s)", err, q)
+		}
+		for _, pr := range planRows {
+			detail := jsString(pr.Get("detail"))
+			if strings.Contains(strings.ToUpper(detail), "TEMP B-TREE") || strings.HasPrefix(detail, "SCAN visits") {
+				t.Errorf("visit pass built a temporary B-tree or walks all visits: %s (%s)", detail, q)
+			}
+		}
+	}
 }
 
 func TestGetNetworkReportWALSnapshotIsolation(t *testing.T) {
@@ -1023,7 +1011,15 @@ func BenchmarkGetNetworkReport(b *testing.B) {
 	})
 }
 
-func TestNetworkStopVisitScanner(t *testing.T) {
+func seedNetworkVisit(t *testing.T, h *HistoryDB, agency, line, stop string, delay, ts float64) {
+	t.Helper()
+	if _, err := h.run(`INSERT INTO stop_visits (vehicle_id, line_code, agency_id, stop_name, first_ts, last_ts, delay_mins, sample_count)
+		VALUES ('train-1', ?, ?, ?, ?, ?, ?, 1)`, line, agency, stop, ts, ts, delay); err != nil {
+		t.Fatalf("insert visit: %v", err)
+	}
+}
+
+func TestAddNetworkVisits(t *testing.T) {
 	newAggs := func() (map[string]*netOpAgg, map[string]float64) {
 		return map[string]*netOpAgg{
 				"renfe_rodalies": {
@@ -1035,6 +1031,23 @@ func TestNetworkStopVisitScanner(t *testing.T) {
 			}
 	}
 
+	// read stores rows (agency, line, stop, delay, last_ts) and counts them.
+	read := func(t *testing.T, opAggs map[string]*netOpAgg, opOnTime map[string]float64, lines, stops bool, rows [][]any) {
+		t.Helper()
+		h := newOperatorTestDB(t)
+		for _, row := range rows {
+			seedNetworkVisit(t, h, row[0].(string), row[1].(string), row[2].(string), row[3].(float64), row[4].(float64))
+		}
+		r, err := h.acquireReader()
+		if err != nil {
+			t.Fatalf("acquireReader: %v", err)
+		}
+		defer r.close()
+		if err := r.addNetworkVisits(visitScan{rowScope: rowScope{until: endOfTime}}, opAggs, opOnTime, lines, stops); err != nil {
+			t.Fatalf("addNetworkVisits: %v", err)
+		}
+	}
+
 	// 2026-07-15 08:30:00 Europe/Madrid (CEST = UTC+2 -> 06:30 UTC).
 	ts08 := float64(time.Date(2026, 7, 15, 6, 30, 0, 0, time.UTC).UnixMilli())
 	// 2026-07-15 19:15:00 Europe/Madrid (CEST = UTC+2 -> 17:15 UTC).
@@ -1042,20 +1055,13 @@ func TestNetworkStopVisitScanner(t *testing.T) {
 
 	t.Run("combined mode updates lines, hours, stops and skips unknown agency", func(t *testing.T) {
 		opAggs, opOnTime := newAggs()
-		scan := networkStopVisitScanner(opAggs, opOnTime, true, true)
-
-		rows := [][]any{
+		read(t, opAggs, opOnTime, true, true, [][]any{
 			{"unknown_op", "R1", "Mataró", 20.0, ts08},       // unknown agency -> skipped
 			{"renfe_rodalies", "R1", "Mataró", -2.0, ts08},   // early
 			{"renfe_rodalies", "R1", "Mataró", 5.0, ts08},    // on-time (boundary)
 			{"renfe_rodalies", "R1", "Mataró", 10.0, ts19},   // late, not severe
 			{"renfe_rodalies", "R1", "Vilassar", 20.0, ts19}, // late + severe
-		}
-		for _, r := range rows {
-			if !scan(nil, r) {
-				t.Fatal("scanner returned false, want true")
-			}
-		}
+		})
 
 		oa := opAggs["renfe_rodalies"]
 		if oa.total.visits != 4 || oa.total.early != 1 || oa.total.onTime != 1 || oa.total.late != 2 || oa.total.severe != 1 {
@@ -1080,12 +1086,12 @@ func TestNetworkStopVisitScanner(t *testing.T) {
 		}
 	})
 
-	t.Run("lines-only mode reads 4-column rows and leaves stops empty", func(t *testing.T) {
+	t.Run("lines-only mode leaves stops empty", func(t *testing.T) {
 		opAggs, opOnTime := newAggs()
-		scan := networkStopVisitScanner(opAggs, opOnTime, true, false)
-
-		scan(nil, []any{"unknown_op", "R1", 12.0, ts08})
-		scan(nil, []any{"renfe_rodalies", "R2", 18.0, ts08})
+		read(t, opAggs, opOnTime, true, false, [][]any{
+			{"unknown_op", "R1", "Mataró", 12.0, ts08},
+			{"renfe_rodalies", "R2", "Mataró", 18.0, ts08},
+		})
 
 		oa := opAggs["renfe_rodalies"]
 		if oa.total.visits != 1 || oa.total.late != 1 || oa.total.severe != 1 || oa.total.maxDelay != 18 {
@@ -1104,10 +1110,10 @@ func TestNetworkStopVisitScanner(t *testing.T) {
 
 	t.Run("stops-only mode updates stops and leaves lines and totals empty", func(t *testing.T) {
 		opAggs, opOnTime := newAggs()
-		scan := networkStopVisitScanner(opAggs, opOnTime, false, true)
-
-		scan(nil, []any{"unknown_op", "R1", "Mataró", 16.0, ts19})
-		scan(nil, []any{"renfe_rodalies", "R1", "Mataró", 16.0, ts19})
+		read(t, opAggs, opOnTime, false, true, [][]any{
+			{"unknown_op", "R1", "Mataró", 16.0, ts19},
+			{"renfe_rodalies", "R1", "Mataró", 16.0, ts19},
+		})
 
 		oa := opAggs["renfe_rodalies"]
 		if oa.total.visits != 0 || len(oa.lines) != 0 || oa.hours[19] != nil {

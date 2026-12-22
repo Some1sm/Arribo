@@ -532,7 +532,7 @@ func TestWriteRailVisitsRollbackAndRetry(t *testing.T) {
 	poller.mu.Unlock()
 
 	// Fail on the 2nd insert so we verify the 1st insert is rolled back by withTx.
-	if err := h.exec(`CREATE TRIGGER fail_t2 BEFORE INSERT ON stop_visits WHEN NEW.vehicle_id = 'T2' BEGIN SELECT RAISE(ABORT, 'injected write failure'); END;`); err != nil {
+	if err := h.exec(`CREATE TRIGGER fail_t2 BEFORE INSERT ON visits WHEN (SELECT vehicle_id FROM vehicles WHERE id = NEW.vehicle) = 'T2' BEGIN SELECT RAISE(ABORT, 'injected write failure'); END;`); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
 
@@ -571,7 +571,7 @@ func TestWriteRailVisitsRollbackAndRetry(t *testing.T) {
 	}
 
 	// Verify the 2000-visit retry cap drops the oldest visits on persistent failure.
-	if err := h.exec(`CREATE TRIGGER fail_all BEFORE INSERT ON stop_visits BEGIN SELECT RAISE(ABORT, 'injected persistent failure'); END;`); err != nil {
+	if err := h.exec(`CREATE TRIGGER fail_all BEFORE INSERT ON visits BEGIN SELECT RAISE(ABORT, 'injected persistent failure'); END;`); err != nil {
 		t.Fatalf("create fail_all trigger: %v", err)
 	}
 	bigBatch := make([]railVisit, 2005)

@@ -95,31 +95,17 @@ func gzipBytes(raw []byte) []byte {
 		return nil
 	}
 	var buf bytes.Buffer
-	gw := gzipPool.Get().(*gzip.Writer)
-	gw.Reset(&buf)
-	ok := false
-	defer func() {
-		gw.Reset(io.Discard)
-		if ok {
-			gzipPool.Put(gw)
-		}
-	}()
-	if _, err := gw.Write(raw); err != nil {
+	err := compressTo(&buf, "gzip", func(w io.Writer) error {
+		_, err := w.Write(raw)
+		return err
+	})
+	if err != nil {
 		return nil
 	}
-	if err := gw.Close(); err != nil {
-		return nil
-	}
-	ok = true
 	return buf.Bytes()
 }
 
 const maxGunzipPrealloc = 16 << 20 // 16 MiB cap against corrupt gzip ISIZE trailers
-
-var gzipPool = sync.Pool{New: func() any {
-	w, _ := gzip.NewWriterLevel(io.Discard, gzip.DefaultCompression)
-	return w
-}}
 
 var gunzipPool sync.Pool
 
@@ -276,21 +262,6 @@ func encodePolyline5(pts [][2]float64) string {
 		prevLon = lon
 	}
 	return b.String()
-}
-
-func railRoutesCatalogKey(ops []operatorInfo) (string, []*rtCatalogOp) {
-	var b strings.Builder
-	loaded := make([]*rtCatalogOp, len(ops))
-	for i, info := range ops {
-		v, ok := rtCatalog.Load(info.ID)
-		if !ok {
-			continue
-		}
-		op := v.(*rtCatalogOp)
-		loaded[i] = op
-		fmt.Fprintf(&b, "%s:%p:%d|", info.ID, op, len(op.Lines))
-	}
-	return b.String(), loaded
 }
 
 func buildRailRoutesJSONMode(ops []operatorInfo, loaded []*rtCatalogOp, encoded bool) []byte {

@@ -1,0 +1,196 @@
+/** One route: duration, the walk and ride legs, notices, CO₂, fare and the guide button. */
+import { For, Show } from 'solid-js';
+import type { Itinerary, PlanLeg, PlanWalk } from '../../shared/api/plan';
+import { safeCssColor } from '../../shared/colors';
+import { t } from '../../shared/i18n/runtime';
+import { fmtClock, fmtCo2, fmtDepartureTime, fmtEuro, fmtKm, fmtMeters } from './format';
+import { rich } from './rich';
+
+interface Props {
+  it: Itinerary;
+  index: number;
+  selected: boolean;
+  originName: string;
+  destName: string;
+  onSelect: (index: number) => void;
+  onGuide: (index: number) => void;
+}
+
+/** A stop code is no place name. */
+const placeName = (name: string | undefined) => (name && !/^\d+$/.test(name.trim()) ? name : '');
+
+function WalkRow(props: { walk: PlanWalk; end?: boolean; name: string }) {
+  return (
+    <div class={['planner-walk-row', props.end ? 'planner-walk-row--end' : 'planner-walk-row--start']}>
+      <span class="planner-walk-badge">{t('plan.walkBadge')}</span>
+      <div>
+        <span>{rich(props.end ? 'plan.walkTo' : 'plan.walkFrom', { name: <strong>{props.name}</strong> })}</span>{' '}
+        <span class="planner-walk-meta">
+          {t(props.walk.approximate ? 'plan.walkMetaApprox' : 'plan.walkMeta', { min: props.walk.walkingMinutes, dist: fmtMeters(props.walk.distanceMeters) })}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function Leg(props: { leg: PlanLeg; transfer: PlanWalk | null | undefined }) {
+  const destination = () => props.leg.destination || props.leg.toStop?.name || '';
+  const stops = () => Number(props.leg.stopsCount || props.leg.stopCount || 0);
+  const minutes = () => Math.round(props.leg.travelTimeMins || props.leg.durationMinutes || 0);
+  return (
+    <>
+      <Show when={props.transfer && props.transfer.distanceMeters > 15 ? props.transfer : null}>
+        {(walk) => (
+          <div class="planner-transfer-walk">
+            <span class="planner-walk-badge">{t('plan.transferBadge')}</span>
+            <span>
+              {rich(walk().approximate ? 'plan.transferWalkToApprox' : 'plan.transferWalkTo', {
+                stop: <strong>{props.leg.fromStop.name}</strong>,
+                min: walk().walkingMinutes,
+                dist: fmtMeters(walk().distanceMeters),
+              })}
+            </span>
+          </div>
+        )}
+      </Show>
+      <div class="planner-leg-item">
+        <div>
+          <div class="planner-leg-header">
+            <div class="planner-leg-title-group">
+              <span class="planner-leg-badge" style={{ background: safeCssColor(props.leg.lineColor) }}>{props.leg.lineCode}</span>
+              <span class="planner-leg-dest">{destination() ? t('plan.towards', { dest: destination() }) : ''}</span>
+            </div>
+            <Show when={props.leg.departureTime && props.leg.departureTime !== 'En breu'}>
+              <span class={['planner-status-badge', props.leg.isRealTime ? 'is-live' : 'is-scheduled']}>
+                {props.leg.departureTime}{t(props.leg.isRealTime ? 'plan.legLive' : 'plan.legTimetable')}
+              </span>
+            </Show>
+          </div>
+          <div class="planner-leg-stop planner-leg-stop--board">{rich('plan.boardAt', { stop: <strong>{props.leg.fromStop.name}</strong> })}</div>
+          <div class="planner-leg-stop">
+            {rich(stops() === 1 ? 'plan.alightAtOne' : 'plan.alightAtMany', { stop: <strong>{props.leg.toStop.name}</strong>, n: stops(), min: minutes() })}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Fare(props: { it: Itinerary }) {
+  return (
+    <Show when={props.it.fare?.cheapestSingle ? props.it.fare : null}>
+      {(fare) => {
+        const price = () => [
+          t('plan.fareSingle', { price: fmtEuro(fare().cheapestSingle!.price) }),
+          fare().perTripWithTen ? t('plan.farePerTrip', { price: fmtEuro(fare().perTripWithTen!.price) }) : '',
+        ].filter(Boolean).join(' · ');
+        const zones = () => fare().zones?.count;
+        const since = () => String(fare().validFrom || '').split('-').reverse().join('/');
+        return (
+          <div class="planner-fare">
+            <strong>{price()}</strong>
+            <Show when={zones()}> <span>{t('plan.fareZones', { n: zones()! })}</span></Show>
+            <span class="planner-fare-note">
+              {t('plan.fareNote', { date: since() })}{fare().needsRevalidation ? ` ${t('plan.fareRevalidate')}` : ''}
+            </span>
+          </div>
+        );
+      }}
+    </Show>
+  );
+}
+
+export function ItineraryCard(props: Props) {
+  const it = () => props.it;
+  const direct = () => it().type === 'direct';
+  const transfers = () => Math.max(1, (it().legs?.length || 2) - 1);
+  const wait = () => [it().legs[0]?.nextDepartureMins, it().nextDepartureMinutes, it().nextDepartureMins].find((n) => Number.isFinite(n)) ?? null;
+  const live = () => Boolean(it().legs[0]?.isRealTime ?? it().isRealTime);
+  const scheduled = () => {
+    const departure = it().legs[0]?.departureTime;
+    if (departure) return fmtDepartureTime(departure);
+    const minutes = wait();
+    return minutes === null ? t('plan.theoretical') : `${minutes} min`;
+  };
+  const approximate = () => Boolean(it().walkToFirstStop?.approximate || it().transferWalk?.approximate || it().walkFromLastStop?.approximate);
+  const startName = () => placeName(it().walkToFirstStop?.fromName) || props.originName || t('plan.originFallback');
+  const endName = () => placeName(it().walkFromLastStop?.toName) || props.destName || t('plan.destFallback');
+  const longWalk = (walk: PlanWalk | null | undefined) => (walk && walk.distanceMeters > 15 ? walk : null);
+
+  return (
+    <div class={['planner-itinerary-card', { 'plan-itinerary-active': props.selected }]} data-itinerary-index={props.index}
+      onClick={(e) => {
+        if (!(e.target as Element).closest('a, .btn-start-guided-nav')) props.onSelect(props.index);
+      }}>
+      <button type="button" class="planner-itinerary-select-btn" data-itinerary-index={props.index} aria-pressed={props.selected ? 'true' : 'false'}>
+        <span class="planner-card-header">
+          <span class="planner-total-duration planner-total-duration--wrap">
+            <span>~{it().totalDurationMins} min</span>
+            <Show when={live()} fallback={<span class="planner-status-badge planner-wait-badge is-scheduled">{t('plan.officialSched', { val: scheduled() })}</span>}>
+              <span class="planner-status-badge planner-wait-badge is-live">
+                <span class="planner-live-dot" />
+                {wait() === null ? t('plan.rtLabel') : t('plan.rtInMins', { n: wait()! })}
+              </span>
+            </Show>
+          </span>
+          <span class={direct() ? 'planner-tag-direct' : 'planner-tag-transfer'}>
+            {direct() ? t('plan.directRoute') : transfers() === 1 ? t('plan.oneTransfer') : t('plan.nTransfers', { n: transfers() })}
+          </span>
+        </span>
+      </button>
+
+      <p class="journey-timeline">
+        {t('plan.timelineSummary', { time: fmtClock(it().arrivalAt), walk: it().walkingMinutes || 0, wait: it().waitMinutes || 0, ride: Math.ceil(it().rideMinutes || 0) })}
+      </p>
+      <p class="planner-timing-note">
+        {approximate() ? t('plan.approxWalkPrefix') : ''}{t(it().timingSource === 'heuristic' ? 'plan.timingHeuristic' : 'plan.timingAvailable')}
+      </p>
+      <div class="planner-legs-flow">
+        <Show when={longWalk(it().walkToFirstStop)}>{(walk) => <WalkRow walk={walk()} name={startName()} />}</Show>
+        <For each={it().legs}>
+          {(leg, i) => <Leg leg={leg} transfer={i() > 0 ? it().transferWalk : null} />}
+        </For>
+        <Show when={longWalk(it().walkFromLastStop)}>{(walk) => <WalkRow end walk={walk()} name={endName()} />}</Show>
+      </div>
+
+      <Show when={it().notices?.length}>
+        <div class="planner-itinerary-notices">
+          <For each={it().notices}>
+            {(notice) => (
+              <div class="disruption-banner-card planner-service-notice">
+                <span class="disruption-banner-icon planner-service-notice-icon">⚠️</span>
+                <div class="disruption-banner-content planner-service-notice-content">
+                  <strong class="planner-service-notice-title">{t('plan.serviceNotice')}</strong>
+                  <span class="planner-service-notice-text">
+                    <a href={linkOf(notice.url)} target="_blank" rel="noopener noreferrer" class="planner-service-notice-link">{notice.title}</a>
+                  </span>
+                </div>
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
+
+      <div class="planner-eco-strip">
+        <span>{rich('plan.co2Savings', { amount: <strong>{fmtCo2(it())}</strong> })}</span>
+        <span class="planner-eco-distance">{t('plan.busDistance', { km: fmtKm(it().transitDistanceKm || 3.5) })}</span>
+      </div>
+
+      <Fare it={it()} />
+
+      <div class="planner-card-footer">
+        <button type="button" class="btn-start-guided-nav" data-itinerary-index={props.index} title={t('plan.startTripTitle')}
+          onClick={() => props.onGuide(props.index)}>
+          <span>{t('plan.startTrip')}</span>
+        </button>
+        <span class="planner-itinerary-status-hint">{props.selected ? t('plan.showingOnMap') : t('plan.clickToView')}</span>
+      </div>
+    </div>
+  );
+}
+
+/** Only http(s) or a same-site path: an upstream notice link can never be a `javascript:` URL. */
+function linkOf(url: string | undefined): string {
+  const value = String(url || 'https://mataro.avanzagrupo.com/ca/avisos').trim();
+  return /^https?:\/\//i.test(value) || (value.startsWith('/') && !value.startsWith('//')) ? value : '#';
+}

@@ -342,21 +342,19 @@ func (t *MataroTracker) findRoutesServingStop(stopID, lineID any) []*Obj {
 	return results
 }
 
-func (t *MataroTracker) travelTimeFallback(stops any, sID string) float64 {
-	tt := estimateStopTravelTimes(objList(stops), O("speedMps", 4.8, "dwellSecPerStop", 25.0, "defaultSegmentMeters", 300.0))
-	return getTravelTimeToStop(tt, sID)
-}
-
-func dateKeyOf(v any) string {
-	if d, ok := v.(JSDate); ok {
-		return "D" + numToString(d.Ms)
-	}
-	return jsString(v)
-}
-
 // getStopDepartures builds a stop's board: live SIRI, position estimates,
 // terminal regulation and the day's timetable. nil where the source rejects.
 func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *Obj) *Obj {
+	d, kept := t.stopDepartures(stopID, lineID, direction, opts)
+	if kept {
+		return deepClone(d).(*Obj)
+	}
+	return d
+}
+
+// stopDepartures is getStopDepartures without the copy: when kept is true the
+// board is the remembered one, only to be read.
+func (t *MataroTracker) stopDepartures(stopID, lineID, direction any, opts *Obj) (board *Obj, kept bool) {
 	direction, opts, _ = directionAsOptions(direction, opts)
 	if opts == nil {
 		opts = O()
@@ -381,7 +379,7 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 		if cv, ok := t.stopDeparturesMemoryCache.Get(cacheKey); ok {
 			c := cv.(*stopDepCacheEntry)
 			if float64(nowMs())-c.timestamp < t.stopCacheTtlMs {
-				return deepClone(c.data).(*Obj)
+				return c.data, true
 			}
 		}
 	}
@@ -434,7 +432,7 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 
 	targetMs, ok := optionDate(opts)
 	if !ok {
-		return nil
+		return nil, false
 	}
 	dayToday := resolveDayType(targetMs).DayType
 	dayTomorrow := resolveDayType(targetMs + 24*3600*1000).DayType
@@ -1045,7 +1043,7 @@ func (t *MataroTracker) getStopDepartures(stopID, lineID, direction any, opts *O
 			}
 		}
 	}
-	return result
+	return result, false
 }
 
 // applyOriginRegulation marks a downstream departure whose bus is still

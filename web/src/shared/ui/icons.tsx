@@ -39,6 +39,8 @@ export const CompassIcon = () => (
 );
 export const ChartIcon = () => <Icon size={14} width={2} square><path d="M3 3v18h18" /><path d="m19 9-5 5-4-4-3 3" /></Icon>;
 
+export const BarsIcon = () => <Icon size={14} width={2} square><line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" /><line x1="6" y1="20" x2="6" y2="14" /></Icon>;
+
 export const GearIcon = () => (
   <Icon width={2.1} hidden>
     <circle cx="12" cy="12" r="3" />

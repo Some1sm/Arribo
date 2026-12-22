@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"database/sql"
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -311,26 +314,25 @@ func TestMigrateLegacyStopVisitsAndRepairRailRollupsEdgeCases(t *testing.T) {
 		t.Fatalf("close legacy DB: %v", err)
 	}
 
+	before, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatalf("read legacy DB: %v", err)
+	}
+	if err := openSchemaErr(t, dbPath); !errors.Is(err, errOldHistory) {
+		t.Fatalf("opening a legacy file = %v, want errOldHistory", err)
+	}
 	t.Setenv("DB_PATH", dbPath)
 	h := newHistoryDB()
-	if !h.init() {
-		t.Fatal("HistoryDB.init on legacy DB failed")
+	if h.init() {
+		h.close()
+		t.Fatal("HistoryDB.init accepted a legacy DB")
 	}
-	defer h.close()
-
-	for _, col := range []string{"measured_method", "trip_agrees", "agency_id", "mode"} {
-		info, err := h.get("SELECT 1 AS ok FROM pragma_table_info('stop_visits') WHERE name = ?", col)
-		ok := info != nil
-		if err != nil || !ok {
-			t.Fatalf("expected migrated stop_visits column %q: ok=%v err=%v", col, ok, err)
-		}
+	after, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatalf("read legacy DB again: %v", err)
 	}
-	row, err := h.get(`SELECT vehicle_id, measured_method, trip_agrees, agency_id, mode FROM stop_visits WHERE vehicle_id = '2675'`)
-	if err != nil || row == nil {
-		t.Fatalf("migrated stop_visits row missing: row=%v err=%v", row, err)
-	}
-	if row.Str("measured_method") != "" || row.Get("trip_agrees") != nil || row.Str("agency_id") != "mataro" || row.Str("mode") != "bus" {
-		t.Errorf("unexpected migrated stop_visits defaults: %s", toJSON(row))
+	if !bytes.Equal(before, after) {
+		t.Fatal("refusing the legacy file changed it")
 	}
 
 	// 2. repairRailRollupsLocked early exits and fallback branches on a clean DB.

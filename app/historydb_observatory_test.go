@@ -76,9 +76,7 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 		var allQueries, scanQueries []string
 		h.onQuery = func(q string) {
 			allQueries = append(allQueries, q)
-			u := strings.ToUpper(strings.Join(strings.Fields(q), " "))
-			if strings.HasPrefix(u, "SELECT ") && strings.Contains(u, "FROM STOP_VISITS") &&
-				!(strings.HasPrefix(u, "SELECT 1 FROM STOP_VISITS") && strings.HasSuffix(u, "LIMIT 1")) {
+			if isVisitPass(q) {
 				scanQueries = append(scanQueries, q)
 			}
 		}
@@ -92,11 +90,10 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 		}
 		assertNoMadridUDF(t, "journalismReport(stop_visits)", allQueries)
 		assertNoTempExclusions(t, "journalismReport(stop_visits)", allQueries)
-		if len(scanQueries) != 1 {
-			t.Fatalf("expected 1 stop_visits scan query, got %d: %q", len(scanQueries), scanQueries)
+		if len(scanQueries) != 2 {
+			t.Fatalf("expected the probe and one visit pass, got %d: %q", len(scanQueries), scanQueries)
 		}
-		now := float64(nowMs())
-		explainScan(t, h, scanQueries[0], now-168*3600*1000, now)
+		explainScan(t, h, scanQueries[0], make([]any, strings.Count(scanQueries[0], "?"))...)
 	})
 
 	t.Run("journalismReport_delay_logs_fallback", func(t *testing.T) {
@@ -107,10 +104,7 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 		var allQueries, scanQueries []string
 		h.onQuery = func(q string) {
 			allQueries = append(allQueries, q)
-			u := strings.ToUpper(strings.Join(strings.Fields(q), " "))
-			if strings.HasPrefix(u, "SELECT ") && strings.Contains(u, "FROM DELAY_LOGS") &&
-				!strings.Contains(u, "INDEXED BY IDX_DELAY_VEH_COVER") &&
-				!strings.Contains(u, "VEHICLE_ID = ?") {
+			if isDelayPass(q) {
 				scanQueries = append(scanQueries, q)
 			}
 		}
@@ -124,25 +118,21 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 		}
 		assertNoMadridUDF(t, "journalismReport(delay_logs)", allQueries)
 		assertNoTempExclusions(t, "journalismReport(delay_logs)", allQueries)
-		if len(scanQueries) != 1 {
-			t.Fatalf("expected 1 delay_logs scan query, got %d", len(scanQueries))
+		if walks := countContaining(allQueries, "WITH RECURSIVE seen(v)"); walks != 2 || len(scanQueries) == 0 {
+			t.Fatalf("expected the phantom detection and one report walk over the delays, got %d (%d vehicle queries)", walks, len(scanQueries))
 		}
-		now := float64(nowMs())
-		explainScan(t, h, scanQueries[0], now-48*3600*1000, now)
+		explainScan(t, h, scanQueries[0], make([]any, strings.Count(scanQueries[0], "?"))...)
 	})
 
 	t.Run("monthlyReport_stop_visits", func(t *testing.T) {
 		t.Parallel()
 		h := newIsolatedTestHistoryDB(t)
 		monthStr, _ := seedRichFixtureDB(t, h, 4, true)
-		mr := getMadridMonthRange(monthStr)
 
 		var allQueries, scanQueries []string
 		h.onQuery = func(q string) {
 			allQueries = append(allQueries, q)
-			u := strings.ToUpper(strings.Join(strings.Fields(q), " "))
-			if strings.HasPrefix(u, "SELECT ") && strings.Contains(u, "FROM STOP_VISITS") &&
-				!(strings.HasPrefix(u, "SELECT 1 FROM STOP_VISITS") && strings.HasSuffix(u, "LIMIT 1")) {
+			if isVisitPass(q) {
 				scanQueries = append(scanQueries, q)
 			}
 		}
@@ -156,25 +146,21 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 		}
 		assertNoMadridUDF(t, "monthlyReport(stop_visits)", allQueries)
 		assertNoTempExclusions(t, "monthlyReport(stop_visits)", allQueries)
-		if len(scanQueries) != 1 {
-			t.Fatalf("expected 1 stop_visits scan query, got %d: %q", len(scanQueries), scanQueries)
+		if len(scanQueries) != 2 {
+			t.Fatalf("expected the probe and one visit pass, got %d: %q", len(scanQueries), scanQueries)
 		}
-		explainScan(t, h, scanQueries[0], mr.StartTs, mr.EndTs)
+		explainScan(t, h, scanQueries[0], make([]any, strings.Count(scanQueries[0], "?"))...)
 	})
 
 	t.Run("monthlyReport_delay_logs_fallback", func(t *testing.T) {
 		t.Parallel()
 		h := newIsolatedTestHistoryDB(t)
 		monthStr, _ := seedRichFixtureDB(t, h, 4, false)
-		mr := getMadridMonthRange(monthStr)
 
 		var allQueries, scanQueries []string
 		h.onQuery = func(q string) {
 			allQueries = append(allQueries, q)
-			u := strings.ToUpper(strings.Join(strings.Fields(q), " "))
-			if strings.HasPrefix(u, "SELECT ") && strings.Contains(u, "FROM DELAY_LOGS") &&
-				!strings.Contains(u, "INDEXED BY IDX_DELAY_VEH_COVER") &&
-				!strings.Contains(u, "VEHICLE_ID = ?") {
+			if isDelayPass(q) {
 				scanQueries = append(scanQueries, q)
 			}
 		}
@@ -188,10 +174,10 @@ func TestObservatoryReportQueryPlanRegression(t *testing.T) {
 		}
 		assertNoMadridUDF(t, "monthlyReport(delay_logs)", allQueries)
 		assertNoTempExclusions(t, "monthlyReport(delay_logs)", allQueries)
-		if len(scanQueries) != 1 {
-			t.Fatalf("expected 1 delay_logs scan query, got %d", len(scanQueries))
+		if walks := countContaining(allQueries, "WITH RECURSIVE seen(v)"); walks != 2 || len(scanQueries) == 0 {
+			t.Fatalf("expected the phantom detection and one report walk over the delays, got %d (%d vehicle queries)", walks, len(scanQueries))
 		}
-		explainScan(t, h, scanQueries[0], mr.StartTs, mr.EndTs)
+		explainScan(t, h, scanQueries[0], make([]any, strings.Count(scanQueries[0], "?"))...)
 	})
 }
 
@@ -436,8 +422,7 @@ func BenchmarkObservatoryStreaming100k(b *testing.B) {
 			return err
 		}
 		defer rdr.close()
-		where := `WHERE last_ts >= ? AND last_ts < ? AND ` + validDelaySQL + mataroVisitsScopeSQL
-		_, err = rdr.scanMonthlyReport("stop_visits", "last_ts", where, mr.StartTs, mr.EndTs, effectiveEndTs, true, &anomalyIndex{})
+		_, err = rdr.scanMonthlyReport(mr.StartTs, mr.EndTs, effectiveEndTs, true, &anomalyIndex{})
 		return err
 	}
 

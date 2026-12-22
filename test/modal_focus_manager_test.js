@@ -350,27 +350,19 @@ console.log('🧪 Testing TransitUtils.ModalFocusManager and modal accessibility
   ok('fallbackFocus restores focus cleanly when original trigger was re-rendered away');
 }
 
-// 3. Structural checks across index.html, plan.html, public/css/, public/js/screens/main/, stopFeatures.js, public/js/screens/planner/
+// 3. Structural checks across index.html, public/css/, public/js/screens/main/, stopFeatures.js
+//    (the planner's dialog is checked in web/test/planSearch.test.tsx)
 {
   const indexHtml = read('public/index.html');
-  const planHtml = read('public/plan.html');
-  const css = fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/plan.css');
+  const css = fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('web/src/styles/plan.css');
   const appJs = fl.readConcat(fl.MAIN_APP_CORE_FILES).replace(/\r\n/g, '\n');
   const stopFeaturesJs = read(fl.STOP_FEATURES_FILE);
-  const planJs = fl.readConcat(fl.PLANNER_CORE_FILES).replace(/\r\n/g, '\n');
 
   assert.doesNotMatch(indexHtml, /id="alarm-alert-backdrop"[^>]*style="/, '#alarm-alert-backdrop has no inline style');
-  assert.doesNotMatch(planHtml, /id="nav-guide-modal"[^>]*style="/, '#nav-guide-modal has no inline style');
-  assert.match(planHtml, /id="nav-guide-modal"[^>]*aria-labelledby="nav-guide-title"/, '#nav-guide-modal aria-labelledby points to nav-guide-title');
-  assert.match(planHtml, /id="nav-guide-title"/, '#nav-guide-title exists on dialog title');
-  assert.match(planHtml, /id="nav-guide-body"[^>]*aria-live="polite"/, '#nav-guide-body has aria-live="polite"');
-  assert.match(planJs, /<h2 class="nav-step-title">/, 'guided nav step heading uses <h2>');
-  assert.doesNotMatch(planJs, /<h4 class="nav-step-title">/, 'guided nav step heading no longer uses <h4>');
   assert.match(css, /\.nav-guide-backdrop\s*\{[^}]*\bdisplay:\s*none;/, '.nav-guide-backdrop is hidden by default');
   assert.match(css, /\.nav-guide-backdrop\.active\s*\{\s*display:\s*flex;/, '.nav-guide-backdrop toggles via .active class');
   assert.match(appJs, /ModalFocusManager/, 'public/js/screens/main/ delegates modal management to ModalFocusManager');
   assert.match(stopFeaturesJs, /ModalFocusManager/, 'stopFeatures.js delegates zone picker to ModalFocusManager');
-  assert.match(planJs, /ModalFocusManager/, 'public/js/screens/planner/ delegates guided navigation to ModalFocusManager');
 
   const focusBusStart = appJs.indexOf('focusBusOnMap(');
   const focusBusEnd = appJs.indexOf('_createRequest()', focusBusStart);

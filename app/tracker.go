@@ -571,7 +571,7 @@ func (t *MataroTracker) getNearbyStopsWithDepartures(lat, lon, radius, limit any
 			defer func() {
 				<-sem
 			}()
-			dep := t.getStopDepartures(stop.Get("id"), "", "0", O())
+			dep, _ := t.stopDepartures(stop.Get("id"), "", "0", O()) // only read here
 			var deps []any
 			if dep != nil {
 				deps, _ = dep.Get("departures").([]any)

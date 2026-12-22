@@ -192,7 +192,7 @@ func TestSearchCatalogLinesRankingAndEdges(t *testing.T) {
 	t.Cleanup(func() {
 		movOperator.ShortName = origMovShort
 		catSearchMu.Lock()
-		catSearchCache = nil
+		catSearchCache.Store(nil)
 		catSearchMu.Unlock()
 	})
 
@@ -310,7 +310,7 @@ func TestNearbyCatalogStopsAndSnapshotEdges(t *testing.T) {
 	t.Cleanup(func() {
 		movOperator.ShortName = origMovShort
 		catSearchMu.Lock()
-		catSearchCache = nil
+		catSearchCache.Store(nil)
 		catSearchMu.Unlock()
 	})
 
@@ -383,7 +383,7 @@ func TestSearchOperatorStopsTieBreakersAndFallbacks(t *testing.T) {
 	t.Cleanup(func() {
 		movOperator.ShortName = origMovShort
 		catSearchMu.Lock()
-		catSearchCache = nil
+		catSearchCache.Store(nil)
 		catSearchMu.Unlock()
 	})
 
@@ -488,11 +488,11 @@ func TestSearchOperatorStopsRanksHubsAboveLocalBusStops(t *testing.T) {
 		rtCatalog.Delete("fgc")
 		rtCatalog.Delete("gencat_bus")
 		catSearchMu.Lock()
-		catSearchCache = nil
+		catSearchCache.Store(nil)
 		catSearchMu.Unlock()
 	})
 	catSearchMu.Lock()
-	catSearchCache = nil
+	catSearchCache.Store(nil)
 	catSearchMu.Unlock()
 
 	got := searchCatalogStops("Barcelona", 10)
@@ -540,11 +540,11 @@ func TestPlanSpatialMapIncludesSuppressedGTFSBusStops(t *testing.T) {
 		rtCatalog.Delete(movAgencyID)
 		rtCatalog.Delete(gencatBusAgencyID)
 		catSearchMu.Lock()
-		catSearchCache = nil
+		catSearchCache.Store(nil)
 		catSearchMu.Unlock()
 	})
 	catSearchMu.Lock()
-	catSearchCache = nil
+	catSearchCache.Store(nil)
 	catSearchMu.Unlock()
 
 	// Display catalog stays deduplicated: only moventis appears in search & nearby.

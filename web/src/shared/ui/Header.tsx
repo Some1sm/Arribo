@@ -2,7 +2,7 @@
 import type { JSX } from '@solidjs/web';
 import { Show } from 'solid-js';
 import { t } from '../i18n/runtime';
-import { BusMark, ChartIcon, CompassIcon, MapIcon } from './icons';
+import { BarsIcon, BusMark, ChartIcon, CompassIcon, MapIcon } from './icons';
 import { SettingsMenu, type SettingsMenuProps } from './SettingsMenu';
 
 export interface AppHeaderProps {
@@ -50,10 +50,10 @@ export interface NavLinkProps {
   id?: string;
   /** `map-btn`, `planner-btn`, `journalism-btn`. */
   class?: string;
-  icon?: 'map' | 'compass' | 'chart';
+  icon?: 'map' | 'compass' | 'chart' | 'bars';
 }
 
-const ICONS = { map: MapIcon, compass: CompassIcon, chart: ChartIcon };
+const ICONS = { map: MapIcon, compass: CompassIcon, chart: ChartIcon, bars: BarsIcon };
 
 export function NavLink(props: NavLinkProps) {
   return (

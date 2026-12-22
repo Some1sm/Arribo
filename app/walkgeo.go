@@ -95,11 +95,16 @@ func (pr *pedestrianRouter) cacheSet(key string, e *walkCacheEntry) {
 
 const streetWalkDetour = 1.25 // straight-line distance to estimated street walking distance
 
-func buildApproximateWalk(from, to []float64, straightDistM, speed float64) *walkResult {
+func approximateWalkLength(straightDistM, speed float64) (meters, seconds float64) {
 	detourDistM := straightDistM * streetWalkDetour
+	return jsRound(detourDistM), math.Ceil(detourDistM / speed * 60)
+}
+
+func buildApproximateWalk(from, to []float64, straightDistM, speed float64) *walkResult {
+	meters, seconds := approximateWalkLength(straightDistM, speed)
 	return &walkResult{
-		distanceMeters:  jsRound(detourDistM),
-		durationSeconds: math.Ceil(detourDistM / speed * 60),
+		distanceMeters:  meters,
+		durationSeconds: seconds,
 		polyline:        []any{latLonArr(from), latLonArr(to)},
 		source:          "approximate",
 		approximate:     true,

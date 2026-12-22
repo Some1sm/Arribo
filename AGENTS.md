@@ -109,14 +109,15 @@ backend was removed on 2026-11-13 after the port was verified against it).
   (ordered `Obj`, `JSON.stringify` number formatting) so key order and numbers stay
   what the browser code expects; do not switch a route to Go maps or `encoding/json`.
 - Modular frontend JS lives under `public/js/i18n/` (`public/js/i18n/i18n.js` plus
-  5 split screen namespaces `public/js/i18n/{common,main,dades,plan,static}/`),
+  4 split screen namespaces `public/js/i18n/{common,main,dades,static}/`),
   `public/js/shared/` (formatting, caching, theme, a11y, storage, requests, PWA),
   `public/js/features/` (map/network-map, stops, journeys), and
-  `public/js/screens/{main,planner,observatori,sources,about}/`. Modular CSS lives under
-  `public/css/{core,components,screens,dades,plan}/` and is imported in cascade order
+  `public/js/screens/{main,observatori,sources,about}/`. Modular CSS lives under
+  `public/css/{core,components,screens,dades}/` and is imported in cascade order
   via `@import`-only entrypoints [base.css](public/css/base.css),
-  [index.css](public/css/index.css), [dades.css](public/css/dades.css), and
-  [plan.css](public/css/plan.css).
+  [index.css](public/css/index.css), and [dades.css](public/css/dades.css).
+- The `/plan` page is Solid + TypeScript under `web/` ([web/README.md](web/README.md)):
+  `web/src/pages/plan/`, `web/src/map/itineraryMap.ts` and `web/src/styles/plan.css`.
 - [app-core.js](public/js/screens/main/app-core.js) coordinates the main UI;
   [stopFeatures.js](public/js/features/stops/stopFeatures.js) extracts favorite/nearby
   behavior behind existing app delegates.
@@ -127,7 +128,7 @@ backend was removed on 2026-11-13 after the port was verified against it).
   [journeys.js](public/js/features/journeys/journeys.js), and
   [journeyControls.js](public/js/features/journeys/journeyControls.js)
   own safe storage, cancellable requests and saved/recent journey controls.
-- [planner-core.js](public/js/screens/planner/planner-core.js) guards stale searches and
+- [planner.ts](web/src/pages/plan/planner.ts) guards stale searches and
   refresh selection; [map-core.js](public/js/features/map/map-core.js) renders walking
   geometry; [pwa.js](public/js/shared/pwa.js) and [sw.js](public/sw.js) own offline/update behavior.
 
@@ -339,14 +340,14 @@ backend was removed on 2026-11-13 after the port was verified against it).
 - Preserve unbuffered SSE (200 streams, 8 per client address; a refused browser
   polls) and close its clients/timers on shutdown. Dynamic arrivals,
   fleet and planner responses stay out of offline caches.
-- Keep HTML script order/versions aligned with the service-worker shell across all five pages.
+- Keep HTML script order/versions aligned with the service-worker shell across all `public/` pages.
 - **Four things move together for any shell asset change** (modular CSS entrypoints
-  `base.css`, `index.css`, `dades.css`, `plan.css` — or slices under
-  `public/css/{core,components,screens,dades,plan}/` — and any `public/js/**/*.js`):
-  the `?v=` query in all five HTML files (`index.html`, `plan.html`, `dades.html`,
-  `fonts.html`, `sobre.html`), the 67 `?v=<VERSION>` CSS `@import` rules across
-  `public/css/base.css`, `public/css/index.css`, `public/css/dades.css`, and
-  `public/css/plan.css`, `VERSION` in [sw.js](public/sw.js), **and** `CACHE_NAME`.
+  `base.css`, `index.css`, `dades.css` — or slices under
+  `public/css/{core,components,screens,dades}/` — and any `public/js/**/*.js`):
+  the `?v=` query in all `public/` HTML files (`index.html`, `dades.html`,
+  `fonts.html`, `sobre.html`), the `?v=<VERSION>` CSS `@import` rules across
+  `public/css/base.css`, `public/css/index.css` and `public/css/dades.css`,
+  `VERSION` in [sw.js](public/sw.js), **and** `CACHE_NAME`.
   Bumping only the HTML `?v=` is not enough — the worker precaches
   `/css/base.css?v=VERSION` (and validates relative CSS `@import` `?v=` versions),
   so an unchanged URL keeps serving the stale copy and the fix appears to do nothing

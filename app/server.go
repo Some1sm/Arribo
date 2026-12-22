@@ -327,6 +327,7 @@ func (s *Server) dispatch(q *xreq, res *xres, isAPI bool) {
 
 func (s *Server) serveStatic(q *xreq, res *xres) (bool, error) {
 	versioned := q.query.Get("v") != ""
+	hashed := strings.HasPrefix(q.pathname, "/assets/") // Vite puts a content hash in the name
 	r := res.sendPipe(q.pathname, sendOptions{
 		root:     s.publicDir,
 		maxAgeMs: 5 * 60 * 1000,
@@ -335,7 +336,7 @@ func (s *Server) serveStatic(q *xreq, res *xres) (bool, error) {
 				res.h.Set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
 				res.h.Set("Pragma", "no-cache")
 				res.h.Set("Expires", "0")
-			} else if versioned && (strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".css")) {
+			} else if hashed || versioned && (strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".css")) {
 				res.h.Set("Cache-Control", "public, max-age=31536000, immutable")
 			}
 		},
@@ -572,19 +573,6 @@ func (s *Server) historyQuery(ctx context.Context, op string, args any, timeoutM
 	var err error
 	s.w.await(func() { res, err = s.bridge.historyQuery(ctx, op, args, timeoutMs) })
 	return res, err
-}
-
-// searchStreets is `await streetGeocoder.searchStreets(q, limit)`; a thrown
-// error comes back as err.
-func (s *Server) searchStreets(query string, limit int) ([]*Obj, error) {
-	var catalog func() []*Obj
-	if !streetGeocoder.hasCatalog() {
-		stops := s.allStops()
-		catalog = func() []*Obj { return stops }
-	}
-	var out []*Obj
-	err := tryJS(func() { s.w.await(func() { out = streetGeocoder.searchStreets(query, limit, catalog) }) })
-	return out, err
 }
 
 func (s *Server) allStops() []*Obj {
@@ -1353,20 +1341,6 @@ func newServer() (*Server, error) {
 
 var reCoreDump = regexp.MustCompile(`^core(\.\d+)?$`)
 
-func cleanCoreDumps() {
-	entries, err := os.ReadDir(appRoot)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if reCoreDump.MatchString(e.Name()) {
-			if os.Remove(filepath.Join(appRoot, e.Name())) == nil {
-				log.Printf("[Startup] Cleaned residual core dump file: %s", e.Name())
-			}
-		}
-	}
-}
-
 const (
 	serverReadHeaderTimeout = 10 * time.Second
 	serverReadTimeout       = 15 * time.Second
@@ -1390,9 +1364,7 @@ func runServer() int {
 	log.SetOutput(os.Stdout)
 	cleanCoreDumps()
 	startPprof()
-	// Without its history the server would run, and record nothing.
-	if err := checkHistoryFile(newHistoryDB().dbPath); err != nil {
-		fmt.Fprintln(os.Stderr, "[HistoryDB]", err)
+	if !historyFileUsable() {
 		return 1
 	}
 	stopMemTrim := startMemTrimmer()
@@ -1782,8 +1754,20 @@ func (s *Server) hSearchStops(q *xreq, res *xres) error {
 	}
 	// Openable lines and stops across all Catalonia operators (Rodalies, FGC,
 	// Moventis, AMB, TMB, TRAM, Sagalés, Girona). Lines first, then stops.
-	catLines := searchCatalogLines(qs, 15)
-	catStops := searchCatalogStops(qs, 20)
+	geoQ := ""
+	if trimmed := jsTrim(qs); utf16Count(trimmed) >= 3 {
+		geoQ = truncateGeocodeQuery(trimmed)
+	}
+	var catLines, catStops []any
+	streets := []any{}
+	s.searchAside(geoQ, 4, func(found []*Obj, err error) {
+		if err == nil {
+			streets = objsAny(found)
+		}
+	}, func() {
+		catLines = searchCatalogLines(qs, 15)
+		catStops = searchCatalogStops(qs, 20)
+	})
 	results := make([]any, 0, len(mataroLines)+len(catLines)+len(mataroStops)+len(catStops))
 	results = append(results, mataroLines...)
 	results = append(results, catLines...)
@@ -1821,16 +1805,8 @@ func (s *Server) hSearchStops(q *xreq, res *xres) error {
 			"lon", r.Get("lon"),
 		))
 	}
-	streets := []any{}
-	trimmed := jsTrim(qs)
-	if utf16Count(trimmed) >= 3 {
-		geoQ := truncateGeocodeQuery(trimmed)
-		if found, err := s.searchStreets(geoQ, 4); err == nil {
-			streets = objsAny(found)
-		}
-		if len(streets) < 2 {
-			streets = s.appendCataloniaStreetHits(q.r.Context(), geoQ, streets, 4)
-		}
+	if geoQ != "" && len(streets) < 2 {
+		streets = s.appendCataloniaStreetHits(q.r.Context(), geoQ, streets, 4)
 	}
 	res.json(O("success", true, "query", qs, "results", results, "stops", stops, "streets", streets))
 	return nil

@@ -6,7 +6,7 @@
  *  2. All five HTML pages load public/js/shared/utils.js (via modular shared slices)
  *     migration), avoid duplicate aria-live on visual containers, and preserve
  *     #plan-map-pick-banner.
- *  3. Inline planner validation (runSearch + JourneyControls save), aria-invalid,
+ *  3. (The planner's inline validation is in web/test/planSearch.test.tsx.)
  *     aria-describedby, clearing on input, and zero window.alert calls.
  *  4. Live announcements from sources.js, stopFeatures.js, and planner modules.
  */
@@ -199,145 +199,10 @@ console.log('🧪 Testing live announcer utility and inline planner validation..
   assert.doesNotMatch(indexHtml, /id="upstream-outage-banner"[^>]*aria-live=/);
   assert.doesNotMatch(indexHtml, /id="route-disruption-banner"[^>]*aria-live=/);
 
-  const planHtml = fl.read('public/plan.html');
-  assert.match(planHtml, /id="page-planner-origin-error"[^>]*class="planner-field-error"[^>]*hidden/);
-  assert.match(planHtml, /id="page-planner-dest-error"[^>]*class="planner-field-error"[^>]*hidden/);
-  assert.match(planHtml, /id="plan-map-pick-banner"[^>]*role="status"[^>]*aria-live="polite"/);
-  assert.doesNotMatch(planHtml, /id="page-planner-results"[^>]*aria-live=/);
-
   const fontsHtml = fl.read('public/fonts.html');
   assert.doesNotMatch(fontsHtml, /id="sources-operators-grid"[^>]*aria-live=/);
 
-  ok('All five HTML pages load utils, avoid duplicate aria-live, and include planner inline error elements');
-}
-
-// 3. Inline planner validation (planner modules + journeyControls.js)
-{
-  const dom = createMiniDom({ readyState: 'complete' });
-  const originInput = dom.makeEl('input', 'page-planner-origin');
-  const destInput = dom.makeEl('input', 'page-planner-dest');
-  const originErr = dom.makeEl('p', 'page-planner-origin-error');
-  originErr.hidden = true;
-  const destErr = dom.makeEl('p', 'page-planner-dest-error');
-  destErr.hidden = true;
-  const resultsEl = dom.makeEl('div', 'page-planner-results');
-  const journeyRoot = dom.makeEl('section', 'journey-library');
-  dom.body.appendChild(originInput);
-  dom.body.appendChild(destInput);
-  dom.body.appendChild(originErr);
-  dom.body.appendChild(destErr);
-  dom.body.appendChild(resultsEl);
-  dom.body.appendChild(journeyRoot);
-
-  const announcements = [];
-  let alertCalls = 0;
-  let fetchCalls = 0;
-  let savedCalls = 0;
-
-  const sandbox = {
-    console,
-    document: dom.doc,
-    alert() { alertCalls++; },
-    confirm() { return true; },
-    prompt() { return 'Trip'; },
-    AbortController,
-    navigator: { onLine: true },
-    location: { pathname: '/plan', search: '' },
-    history: { replaceState() {} },
-    innerWidth: 1280,
-    requestAnimationFrame: dom.requestAnimationFrame,
-    cancelAnimationFrame: dom.cancelAnimationFrame,
-    setTimeout,
-    clearTimeout,
-    fetch: async () => {
-      fetchCalls++;
-      return { ok: true, json: async () => ({ success: true, itineraries: [] }) };
-    },
-    TransitUtils: {
-      esc: (v) => String(v ?? ''),
-      announceStatus(msg, priority) { announcements.push({ msg, priority }); }
-    },
-    ArriboI18n: {
-      t(key, vars) {
-        const dict = {
-          'plan.enterBothStops': 'Please enter both an origin and a destination.',
-          'plan.originRequired': 'Enter an origin stop, station, or address.',
-          'plan.destRequired': 'Enter a destination stop, station, or address.',
-          'plan.calculating': 'Calculating the best connections...',
-          'plan.noRoutesTitle': 'No routes available',
-          'plan.noRoutesFallback': 'No route found.',
-          'plan.announceResultsOne': 'Found {n} route.',
-          'plan.announceResultsMany': 'Found {n} routes.'
-        };
-        let str = dict[key] || key;
-        if (vars) {
-          for (const [k, v] of Object.entries(vars)) str = str.replace(`{${k}}`, String(v));
-        }
-        return str;
-      }
-    },
-    TransitJourneys: {
-      listSaved() { return []; },
-      listRecent() { return []; },
-      save() { savedCalls++; },
-      addRecent() {}
-    }
-  };
-  sandbox.window = sandbox;
-  sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-  fl.runFilesInContext([fl.JOURNEY_CONTROLS_FILE], sandbox);
-  fl.loadPlanner(sandbox);
-
-  const app = Object.create(sandbox.PlannerPageApp.prototype);
-  app.stopPolling = () => {};
-  app.setSecondaryOptionsVisibility = () => {};
-  app.renderResultErrorView = () => {};
-  app.renderItineraries = () => {};
-  app.selectItinerary = () => {};
-  app.clearPickMarkers = () => {};
-  app.startPolling = () => {};
-  app.toggleSearchForm = () => {};
-  app.selectedPreference = 'fastest';
-  app.timeMode = 'now';
-
-  // Submit with both empty -> inline errors, aria-invalid, aria-describedby, assertive announcement, no alert
-  app.runSearch();
-  assert.equal(alertCalls, 0, 'runSearch must never call window.alert');
-  assert.equal(fetchCalls, 0, 'runSearch must not fetch when invalid');
-  assert.equal(originInput.getAttribute('aria-invalid'), 'true');
-  assert.equal(destInput.getAttribute('aria-invalid'), 'true');
-  assert.equal(originInput.getAttribute('aria-describedby'), 'page-planner-origin-error');
-  assert.equal(destInput.getAttribute('aria-describedby'), 'page-planner-dest-error');
-  assert.equal(originErr.hidden, false);
-  assert.equal(destErr.hidden, false);
-  assert.equal(originErr.textContent, 'Enter an origin stop, station, or address.');
-  assert.equal(destErr.textContent, 'Enter a destination stop, station, or address.');
-  assert.equal(announcements.at(-1).priority, 'assertive');
-  assert.equal(announcements.at(-1).msg, 'Please enter both an origin and a destination.');
-
-  // Entering text in origin clears origin error immediately
-  originInput.value = 'Mataró';
-  app.clearFieldError('page-planner-origin', 'page-planner-origin-error');
-  assert.equal(originInput.getAttribute('aria-invalid'), null);
-  assert.equal(originInput.getAttribute('aria-describedby'), null);
-  assert.equal(originErr.hidden, true);
-  assert.equal(originErr.textContent, '');
-
-  // Saving empty trip via JourneyControls triggers inline validation for missing dest
-  const jc = new sandbox.JourneyControls(app);
-  const saveBtn = dom.makeEl('button');
-  saveBtn.setAttribute('data-save', '');
-  jc.handle({ target: { closest: () => saveBtn } });
-  assert.equal(savedCalls, 0, 'empty trip must not be saved');
-  assert.equal(alertCalls, 0, 'save validation must not call window.alert');
-  assert.equal(destInput.getAttribute('aria-invalid'), 'true');
-  assert.equal(destInput.getAttribute('aria-describedby'), 'page-planner-dest-error');
-  assert.equal(destErr.hidden, false);
-  assert.equal(announcements.at(-1).msg, 'Enter a destination stop, station, or address.');
-  assert.equal(announcements.at(-1).priority, 'assertive');
-
-  ok('Planner runSearch and JourneyControls save show inline errors, aria-invalid/describedby, announce, and never alert');
+  ok('All four HTML pages load utils and avoid duplicate aria-live');
 }
 
 // 4. sources.js announces loaded count, empty state, and load error
