@@ -1,6 +1,7 @@
 /** The top bar: line count, global search, favourites, notices and every setting. */
 import { onSettled } from 'solid-js';
 import { locale, t } from '../../../shared/i18n/runtime';
+import { isApplePlatform } from '../../../shared/platform';
 import { AppHeader, NavLink } from '../../../shared/ui/Header';
 import { SearchBox } from '../landing/SearchBox';
 import { catalog } from '../state/catalog';
@@ -87,14 +88,14 @@ export function HomeHeader() {
             <SearchBox id="global-search-input" class="global-search-input" listId="search-results-dropdown" listClass="search-results-dropdown"
               placeholder={t('index.globalSearchPlaceholder')} ariaLabel={t('index.globalSearchAria')}
               icon={<svg class="search-icon-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>}
-              hint={<span class="search-shortcut-hint"><kbd>⌘</kbd><kbd>K</kbd></span>} />
+              hint={<span class="search-shortcut-hint"><kbd>{isApplePlatform() ? '⌘' : 'Ctrl'}</kbd><kbd>K</kbd></span>} />
           </div>
         </>
       )}
       nav={(
         <>
           <NavLink href="/plan" class="planner-btn" id="btn-header-planner" title={t('index.headerPlannerTitle')} label={t('hero.planner')} icon="compass" />
-          <NavLink href="/dades" class="journalism-btn" id="btn-open-journalism" title={t('index.headerDadesTitle')} label={t('index.headerDades')} icon="chart" />
+          <NavLink href="/dades" class="journalism-btn" id="btn-open-journalism" title={t('index.headerDadesTitle')} label={t('index.headerDades')} icon="bars" />
         </>
       )}
       actions={(

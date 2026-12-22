@@ -6,6 +6,7 @@ import { chooseTarget, lineView, targetStopId } from '../../state/line';
 import { setDirection } from '../../state/route';
 import { bothDirections } from '../stops/stops';
 import { stepState, vehiclesOfDirection } from './timeline';
+import { held } from '../../../../shared/ui/held';
 
 const STEP_PX = 260;
 /** A drag shorter than this is still a click. */
@@ -98,7 +99,9 @@ export function Timeline() {
     const view = lineView();
     return view ? bothDirections(view.data, view.direction) : null;
   });
+  const both = held(groups);
   const vehicles = createMemo(() => lineView()?.data.activeBuses ?? []);
+  const view = held(lineView);
   let resizes: ResizeObserver | null = null;
 
   // Also when a row first gets a width: the line view can be hidden while it draws.
@@ -123,12 +126,12 @@ export function Timeline() {
         <Show
           when={groups()}
           fallback={
-            <Show when={lineView()!.data.stops?.length}>
-              <Track stops={lineView()!.data.stops!} vehicles={vehicles()} attach={arrowsOf} />
+            <Show when={view().data.stops?.length}>
+              <Track stops={view().data.stops!} vehicles={vehicles()} attach={arrowsOf} />
             </Show>
           }
         >
-          <For each={groups()!} keyed={false}>
+          <For each={both()} keyed={false}>
             {(group, i) => (
               <div class="timeline-dir-section">
                 <div class="timeline-dir-header">

@@ -13,6 +13,7 @@ import type { BoardDeparture } from './departureModel';
 import { etaModel, type EtaModel, type Segment } from './etaModel';
 import { useLine } from './LineBanner';
 import { nextRunning, operatorText, type Station, type StationSignal } from './station';
+import { held } from '../../../../shared/ui/held';
 
 interface Group {
   label: string | null;
@@ -149,6 +150,7 @@ export function TargetCard(props: { station: StationSignal }) {
     }
     return null;
   });
+  const shown = held(model);
   const onStation = () => arrivals().status === 'station';
   const calendar = () => (eta()?.calendarInfo?.calendarTag ?? '');
   const directionText = () => {
@@ -207,7 +209,7 @@ export function TargetCard(props: { station: StationSignal }) {
                 </Show>
               )}
             >
-              {model()!.big}
+              {shown().big}
             </Show>
           </div>
           <div class="eta-details">
@@ -220,14 +222,14 @@ export function TargetCard(props: { station: StationSignal }) {
                   </Show>
                 )}
               >
-                <Parts parts={model()!.clock} />
+                <Parts parts={shown().clock} />
               </Show>
             </div>
             <div class={['eta-status-pill', model()?.pill.class ?? '']} id="eta-status-pill" title={model()?.pill.title}>
               <span class="live-dot live-dot-sm" />
               <span id="eta-status-text">
                 <Show when={model()} fallback={<><span class="loading-spinner-inline loading-spinner-inline--xs loading-spinner-inline--gap-xs" /> {t('stop.loadGps')}</>}>
-                  {model()!.pill.text}
+                  {shown().pill.text}
                 </Show>
               </span>
             </div>

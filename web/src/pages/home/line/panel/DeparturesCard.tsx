@@ -9,6 +9,7 @@ import type { BoardDeparture } from './departureModel';
 import { DepartureRows } from './DepartureRows';
 import { resolveVehicle } from './resolve';
 import { operatorText, type Station, type StationSignal } from './station';
+import { held } from '../../../../shared/ui/held';
 
 const BOARD = 5;
 
@@ -112,6 +113,7 @@ export function DeparturesCard(props: { station: StationSignal }) {
   const { data } = useLine();
   const onStation = () => arrivals().status === 'station';
   const station = () => (onStation() ? props.station() : null);
+  const board = held(station);
   /** Null while the board is on its way. */
   const departures = createMemo((): BoardDeparture[] | null => {
     const state = arrivals();
@@ -121,6 +123,7 @@ export function DeparturesCard(props: { station: StationSignal }) {
     if (at) return at.departures ? at.departures.slice(0, BOARD) : at.failed ? [] : null;
     return null;
   });
+  const rows = held(departures);
   const title = () => {
     const at = station();
     if (!at) return t('dep.nextTitle');
@@ -178,15 +181,15 @@ export function DeparturesCard(props: { station: StationSignal }) {
             </div>
           </Show>
           <Show
-            when={departures()!.length}
+            when={rows().length}
             fallback={(
               <Show when={station()} fallback={<div class="departure-item departure-item--empty">{t('dep.none')}</div>}>
-                <p class="rail-departures-note">{operatorText(station()!.data, station()!.failed ? 'rail.departuresError' : 'rail.noDepartures')}</p>
+                <p class="rail-departures-note">{operatorText(board().data, board().failed ? 'rail.departuresError' : 'rail.noDepartures')}</p>
               </Show>
             )}
           >
             <DepartureRows
-              departures={departures()!}
+              departures={rows()}
               rail={onStation()}
               stopId={target() ? stopId(target()) : null}
               lineId={activeLine()}
@@ -194,7 +197,7 @@ export function DeparturesCard(props: { station: StationSignal }) {
               resolve={resolve}
             />
           </Show>
-          <Show when={station()}><TrainsOnLine station={station()!} /></Show>
+          <Show when={station()}><TrainsOnLine station={board()} /></Show>
         </Show>
       </div>
     </div>

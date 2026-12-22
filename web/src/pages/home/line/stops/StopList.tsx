@@ -7,12 +7,14 @@ import { lineView, savedTargetStopId } from '../../state/line';
 import { setDirection } from '../../state/route';
 import { scrollToSection } from './Schematic';
 import { bothDirections, isTargetStop, listRowText, restriction, rowId } from './stops';
+import { held } from '../../../../shared/ui/held';
 
 export function StopList(props: { shown: boolean; query: string }) {
   const groups = createMemo(() => {
     const view = lineView();
     return view ? bothDirections(view.data, view.direction) : null;
   });
+  const both = held(groups);
   const single = createMemo(() => (groups() ? [] : lineView()?.data.stops ?? []));
   const visible = (stop: LineStop, i: number) =>
     !props.query || listRowText(stop, i + 1, isTargetStop(stop, savedTargetStopId())).includes(props.query);
@@ -40,7 +42,7 @@ export function StopList(props: { shown: boolean; query: string }) {
         <div class="stops-directions-nav" id="stops-directions-nav">
           <span class="stops-nav-label">{t('timeline.goTo')}</span>
           <div class="stops-nav-buttons">
-            <For each={groups()!} keyed={false}>
+            <For each={both()} keyed={false}>
               {(group, i) => (
                 <button type="button" class="btn-dir-jump" data-dir-target={`stops-group-${group().dirId}`} title={t('timeline.jumpTitle', { name: group().name })}>
                   <span>{`${i === 0 ? '➔' : '⬅'} ${group().name}`}</span>
@@ -50,7 +52,7 @@ export function StopList(props: { shown: boolean; query: string }) {
             </For>
           </div>
         </div>
-        <For each={groups()!} keyed={false}>
+        <For each={both()} keyed={false}>
           {(group, i) => (
             <div
               class="stops-dir-section" id={`stops-group-${group().dirId}`} data-dir-id={group().dirId}

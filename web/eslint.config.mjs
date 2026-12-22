@@ -31,7 +31,12 @@ export default tseslint.config(
     plugins: { '@typescript-eslint': tseslint.plugin },
     rules: correctness,
   },
-  { ...solid, files: ['src/**/*.tsx', 'test/**/*.tsx'] },
+  {
+    ...solid,
+    files: ['src/**/*.tsx', 'test/**/*.tsx'],
+    // held(accessor) reads it in a memo.
+    rules: { ...solid.rules, 'solid/reactivity': ['warn', { customReactiveFunctions: ['held'] }] },
+  },
   {
     files: ['scripts/**/*.mjs'],
     languageOptions: { ecmaVersion: 2023, sourceType: 'module', globals: { ...globals.node } },

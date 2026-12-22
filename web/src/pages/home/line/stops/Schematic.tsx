@@ -15,6 +15,7 @@ import { focusVehicle, shareVehicle } from '../../state/vehicleActions';
 import { chipView, createChipLayer, drawCount, type ChipView } from './chips';
 import { assignToDirections, placeVehicles, stopPoints } from './placement';
 import { bothDirections, hubAt, isTargetStop, matchesInSchematic, rowId, type StopGroup } from './stops';
+import { held } from '../../../../shared/ui/held';
 
 interface Model {
   view: LineView;
@@ -48,6 +49,7 @@ export function scrollToSection(event: Event): void {
 
 export function Schematic(props: { shown: boolean; query: string }) {
   const current = createMemo(() => model(lineView()));
+  const line = held(current);
   const drawChips = createChipLayer();
   let box!: HTMLDivElement;
   let drawn: Model | null = null;
@@ -110,30 +112,30 @@ export function Schematic(props: { shown: boolean; query: string }) {
     if (id) inspectStop({ id, name: station.dataset['stopName'], direction: station.dataset['dirId'] ?? null });
   }
 
-  const stopCount = () => current()!.groups.reduce((sum, g) => sum + g.stops.length, 0);
-  const empty = () => !current()!.both && !current()!.groups[0]!.stops.length;
+  const stopCount = () => line().groups.reduce((sum, g) => sum + g.stops.length, 0);
+  const empty = () => !line().both && !line().groups[0]!.stops.length;
 
   return (
     <div ref={box} class="stops-schematic-scroll" id="stops-schematic-scroll" style={{ display: props.shown ? 'block' : 'none' }} onClick={click}>
       <Show when={current()}>
         <Show when={!empty()} fallback={<div class="u-state-box">{t('timeline.noStops')}</div>}>
-          <div class="schematic-container" style={{ '--schematic-line-color': current()!.color }}>
+          <div class="schematic-container" style={{ '--schematic-line-color': line().color }}>
             <div class="schematic-header-summary">
               <div class="schematic-header-title-group">
-                <span class="schematic-line-tag" style={{ background: current()!.color, color: contrastInk(current()!.color, current()!.view.data.textColor) }}>
-                  {current()!.view.data.code || current()!.view.line || t('timeline.lineFallback')}
+                <span class="schematic-line-tag" style={{ background: line().color, color: contrastInk(line().color, line().view.data.textColor) }}>
+                  {line().view.data.code || line().view.line || t('timeline.lineFallback')}
                 </span>
                 <span class="schematic-dir-title">
-                  {current()!.both ? t('timeline.bothSummary', { dirs: current()!.groups.length, stops: stopCount() }) : current()!.groups[0]!.name}
+                  {line().both ? t('timeline.bothSummary', { dirs: line().groups.length, stops: stopCount() }) : line().groups[0]!.name}
                 </span>
               </div>
               <span class="schematic-bus-active-count" data-dir-id="__header__" />
             </div>
-            <Show when={current()!.both}>
+            <Show when={line().both}>
               <div class="stops-directions-nav stops-directions-nav--spaced">
                 <span class="stops-nav-label">{t('timeline.goTo')}</span>
                 <div class="stops-nav-buttons">
-                  <For each={current()!.groups} keyed={false}>
+                  <For each={line().groups} keyed={false}>
                     {(group, i) => (
                       <button type="button" class="btn-dir-jump" data-dir-target={`schematic-group-${group().dirId}`} title={t('timeline.jumpTitle', { name: group().name })}>
                         <span>{`${i === 0 ? '➔' : '⬅'} ${group().name}`}</span>
@@ -144,11 +146,11 @@ export function Schematic(props: { shown: boolean; query: string }) {
                 </div>
               </div>
             </Show>
-            <For each={current()!.groups} keyed={false}>
+            <For each={line().groups} keyed={false}>
               {(group, i) => (
                 <Section
-                  group={group()} index={i} both={current()!.both} query={props.query}
-                  color={i === 0 ? current()!.color : current()!.secondary}
+                  group={group()} index={i} both={line().both} query={props.query}
+                  color={i === 0 ? line().color : line().secondary}
                 />
               )}
             </For>
@@ -205,9 +207,10 @@ function Section(props: { group: StopGroup; index: number; both: boolean; color:
 function Station(props: { stop: LineStop; index: number; last: boolean; dirId: string; color: string; query: string }) {
   const id = createMemo(() => rowId(props.stop));
   const hub = createMemo(() => hubAt(props.stop));
+  const place = held(hub);
   const target = createMemo(() => isTargetStop(props.stop, savedTargetStopId()));
   const match = createMemo(() => Boolean(props.query) && matchesInSchematic(props.stop, props.query));
-  const hubLabelDiffers = () => hub() && hub()!.label.trim().toLowerCase() !== String(props.stop.name || '').trim().toLowerCase();
+  const hubLabelDiffers = () => hub() && place().label.trim().toLowerCase() !== String(props.stop.name || '').trim().toLowerCase();
   return (
     <div class={['schematic-stop-block', { 'schematic-match': match(), 'schematic-dimmed': Boolean(props.query) && !match() }]}>
       <div
@@ -217,7 +220,7 @@ function Station(props: { stop: LineStop; index: number; last: boolean; dirId: s
         <div class="schematic-node-col" aria-hidden="true">
           <div class={['schematic-node-circle', { 'hub-circle': Boolean(hub()), 'target-circle': target(), 'cancelled-circle': Boolean(props.stop.isCancelled) }]} style={{ 'border-color': props.color }}>
             <Show when={hub()} fallback={<span class="schematic-node-num">{props.index + 1}</span>}>
-              <span class="schematic-node-hub-icon">{hub()!.icon}</span>
+              <span class="schematic-node-hub-icon">{place().icon}</span>
             </Show>
           </div>
         </div>
@@ -231,7 +234,7 @@ function Station(props: { stop: LineStop; index: number; last: boolean; dirId: s
               </Show>
             </span>
             <Show when={hubLabelDiffers()}>
-              <span class="schematic-hub-badge"><span>{hub()!.icon}</span><span>{hub()!.label}</span></span>
+              <span class="schematic-hub-badge"><span>{place().icon}</span><span>{place().label}</span></span>
             </Show>
             <span class="schematic-stop-meta">
               <span class="nerd-only">{`#${props.stop.code || id()}`}</span>{' '}

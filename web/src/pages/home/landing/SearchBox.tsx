@@ -10,6 +10,7 @@ import { t } from '../../../shared/i18n/runtime';
 import { activeLine, openLine } from '../state/route';
 import { openStop } from './openStop';
 import { clearLandingSearch, type SearchResult } from './searchState';
+import { held } from '../../../shared/ui/held';
 
 /** Picking a result empties every search field of the page. */
 const boxes = new Set<() => void>();
@@ -78,6 +79,7 @@ function StopItem(props: { result: SearchResult }) {
 
 export function SearchBox(props: SearchBoxProps) {
   const [results, setResults] = createSignal<readonly SearchResult[] | null>(null);
+  const listed = held(results);
   const [typed, setTyped] = createSignal(false);
   const request = new LatestRequest();
   let input!: HTMLInputElement;
@@ -174,7 +176,7 @@ export function SearchBox(props: SearchBoxProps) {
       </Show>
       <div ref={listbox} class={props.listClass} id={props.listId} role="listbox" aria-label={t('util.combobox.suggestionsLabel')}>
         <Show when={results()}>
-          <Show when={results()!.length} fallback={<div class="search-results-empty">{t('app.searchNoResults')}</div>}>
+          <Show when={listed().length} fallback={<div class="search-results-empty">{t('app.searchNoResults')}</div>}>
             <Show when={lines().length}>
               <div class="search-results-section" role="presentation">{t('app.searchSectionLines')} ({lines().length})</div>
               <For each={lines()}>{(r) => <LineItem result={r} />}</For>

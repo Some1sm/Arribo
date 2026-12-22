@@ -16,6 +16,7 @@ import type { BoardDeparture } from './departureModel';
 import { DepartureRows } from './DepartureRows';
 import { HubConnections } from './HubConnections';
 import { resolveVehicle } from './resolve';
+import { held } from '../../../../shared/ui/held';
 
 interface Board {
   departures?: BoardDeparture[];
@@ -104,6 +105,7 @@ export default function StopDialogBody() {
     return got && got.key === `${activeLine()}_${direction()}_${shown()?.id}` ? got : null;
   });
   const departures = () => current()?.board?.departures ?? (current()?.board ? [] : null);
+  const rows = held(departures);
   const badge = () => {
     if (current()?.error === 'rail') return '—';
     const list = departures();
@@ -209,9 +211,9 @@ export default function StopDialogBody() {
                 </Show>
               )}
             >
-              <Show when={departures()!.length} fallback={<div class="modal-departures-empty">{t('modal.none')}</div>}>
+              <Show when={rows().length} fallback={<div class="modal-departures-empty">{t('modal.none')}</div>}>
                 <DepartureRows
-                  departures={departures()!}
+                  departures={rows()}
                   rail={isRailLineId(activeLine())}
                   stopSeq={stopSeq()}
                   stopId={shown()?.id}

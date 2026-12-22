@@ -4,6 +4,7 @@ import type { DayType, LineSchedule } from '../../../../shared/api/schedule';
 import { isKey, lang, t, type Key } from '../../../../shared/i18n/runtime';
 import { mapExpanded } from '../stops/mode';
 import { chooseDay, headwayText, hourRows, loadSchedule, pickDirection, scheduleState, selection } from './store';
+import { held } from '../../../../shared/ui/held';
 
 const DAYS: { key: DayType; label: 'schedule.weekdayShort' | 'schedule.saturday' | 'schedule.sundayShort' }[] = [
   { key: 'weekday', label: 'schedule.weekdayShort' },
@@ -21,6 +22,7 @@ export function ScheduleView() {
     const state = scheduleState();
     return state.status === 'ready' ? state.data : null;
   };
+  const ready = held(data);
   return (
     <Show
       when={data()}
@@ -30,7 +32,7 @@ export function ScheduleView() {
         </Show>
       }
     >
-      <Timetable data={data()!} />
+      <Timetable data={ready()} />
     </Show>
   );
 }
@@ -125,8 +127,9 @@ function Figure(props: { label: string; value: string | number }) {
 /** A network change the feed does not have yet, or an expired calendar. */
 function Note(props: { data: LineSchedule }) {
   const cutover = () => props.data.cutoverWarning;
+  const warning = held(cutover);
   const message = () => {
-    const w = cutover()!;
+    const w = warning();
     const own = w.notices?.[lang()] || w.notices?.['ca'];
     if (own) return own;
     const key: Key = w.noticeKey && isKey(w.noticeKey) ? w.noticeKey : 'schedule.cutoverNote';
@@ -137,6 +140,7 @@ function Note(props: { data: LineSchedule }) {
     const url = String(cutover()?.referenceUrl || '').trim();
     return /^https?:\/\//i.test(url) ? url : null;
   };
+  const shownLink = held(link);
   return (
     <Show
       when={cutover()}
@@ -146,7 +150,7 @@ function Note(props: { data: LineSchedule }) {
         {message()}
         <Show when={link()}>
           {' '}
-          <a class="sched-note-link" href={link()!} target="_blank" rel="noopener noreferrer">{t('schedule.cutoverOfficialLink')}</a>
+          <a class="sched-note-link" href={shownLink()} target="_blank" rel="noopener noreferrer">{t('schedule.cutoverOfficialLink')}</a>
         </Show>
       </div>
     </Show>

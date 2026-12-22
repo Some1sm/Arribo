@@ -11,6 +11,7 @@ import { openLine } from '../state/route';
 import { createFavArrivals, stopLines, type FavDeparture } from './favArrivals';
 import { CardArrow } from './LineCardArrow';
 import { openStopCard } from './openStop';
+import { held } from '../../../shared/ui/held';
 
 const REFRESH_MS = 60_000;
 
@@ -96,6 +97,7 @@ function FavoriteStopCard(props: { stop: FavoriteStop; arrivals: ReturnType<type
     return { key: lineKey(meta ?? { id: raw }), code: String(meta?.code || object?.code || raw).split(':').pop()! };
   }));
   const entry = () => props.arrivals.get(String(props.stop.id));
+  const loaded = held(entry);
   const open = () => openStopCard(String(props.stop.id), props.stop.name, primary());
   return (
     <div class="landing-fav-card" data-stop-id={props.stop.id} data-stop-name={props.stop.name} data-line-id={primary()} onClick={open}>
@@ -122,10 +124,10 @@ function FavoriteStopCard(props: { stop: FavoriteStop; arrivals: ReturnType<type
             <span class="loading-spinner-inline loading-spinner-inline--xs" /> {t('landing.favLoading')}
           </div>
         )}>
-          <Show when={entry()!.status === 'ok' && entry()!.departures.length} fallback={(
-            <div class="u-text-xs u-text-muted">{t(entry()!.status === 'error' ? 'fav.fallback' : 'fav.none')}</div>
+          <Show when={loaded().status === 'ok' && loaded().departures.length} fallback={(
+            <div class="u-text-xs u-text-muted">{t(loaded().status === 'error' ? 'fav.fallback' : 'fav.none')}</div>
           )}>
-            <For each={entry()!.departures.slice(0, 2)}>{(d) => <DeparturePill departure={d} />}</For>
+            <For each={loaded().departures.slice(0, 2)}>{(d) => <DeparturePill departure={d} />}</For>
           </Show>
         </Show>
       </div>
