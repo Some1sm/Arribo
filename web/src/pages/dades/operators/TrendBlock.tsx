@@ -64,6 +64,7 @@ export function TrendBlock(props: { controller: OperatorsController; agency: str
               cols={v().cols}
               label={title()}
               aria={t('ops.trendAria', { summary: v().summary })}
+              atEnd
               class={v().dense ? 'op-chart is-trend is-dense' : 'op-chart is-trend'}
             />
             <Show when={v().note}>

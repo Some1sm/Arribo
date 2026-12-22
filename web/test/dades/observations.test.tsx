@@ -70,3 +70,18 @@ describe('one period for the whole page', () => {
     }
   });
 });
+
+describe('the daily trend', () => {
+  it('opens at its newest day', async () => {
+    // jsdom lays nothing out: a chart wider than its box.
+    const size = (name: 'clientWidth' | 'scrollWidth', px: number) => vi.spyOn(HTMLElement.prototype, name, 'get').mockReturnValue(px);
+    size('clientWidth', 300);
+    size('scrollWidth', 900);
+    const set = vi.spyOn(Element.prototype, 'scrollLeft', 'set');
+    await openDades('');
+    await waitFor('#op-trend-fgc .hourly-chart-container');
+    const chart = $('#op-trend-fgc .hourly-chart-container');
+    expect(set.mock.contexts).toContain(chart);
+    expect(set.mock.calls.at(-1)).toEqual([900]);
+  });
+});

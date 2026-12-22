@@ -45,7 +45,7 @@ function Distribution(props: { data: Moventis | null }) {
           <Show when={daily().length}>
             <div class="op-trend-block">
               <div class="hourly-chart-header"><h4 class="hourly-chart-title">{title()}</h4></div>
-              <ColumnChart cols={dailyColumns(daily(), new Date().toISOString().slice(0, 10))} label={title()} aria={title()} class="op-chart is-trend" />
+              <ColumnChart cols={dailyColumns(daily(), new Date().toISOString().slice(0, 10))} label={title()} aria={title()} class="op-chart is-trend" atEnd />
             </div>
           </Show>
         </div>

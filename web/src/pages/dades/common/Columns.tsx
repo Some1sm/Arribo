@@ -1,5 +1,5 @@
 /** The bar chart in columns (.hourly-chart-*) every operator's charts use: a value over each bar, its label under it. */
-import { For } from 'solid-js';
+import { createEffect, For, onSettled } from 'solid-js';
 import { TableScroll } from './TableScroll';
 
 export type Tone = 'good' | 'mid' | 'bad' | 'none';
@@ -29,9 +29,31 @@ export function Legend(props: { items: ReadonlyArray<readonly [Tone, string]> })
   );
 }
 
-export function ColumnChart(props: { cols: readonly Column[]; label: string; aria: string; class?: string }) {
+export function ColumnChart(props: { cols: readonly Column[]; label: string; aria: string; class?: string; atEnd?: boolean }) {
+  let region: HTMLDivElement | undefined;
+  // A history opens at its newest day. Once per period: after that the reader's scrolling stays.
+  let pending = false;
+  const toEnd = () => {
+    if (!pending || !region?.clientWidth) return;
+    region.scrollLeft = region.scrollWidth;
+    pending = false;
+  };
+  createEffect(
+    () => (props.atEnd ? props.cols.length : 0),
+    (days) => {
+      pending = days > 0;
+      toEnd();
+    },
+  );
+  // A chart drawn while hidden has no width yet.
+  onSettled(() => {
+    if (!region || typeof ResizeObserver !== 'function') return undefined;
+    const observer = new ResizeObserver(toEnd);
+    observer.observe(region);
+    return () => observer.disconnect();
+  });
   return (
-    <TableScroll class={`hourly-chart-container ${props.class ?? ''}`.trim()} label={props.label}>
+    <TableScroll class={`hourly-chart-container ${props.class ?? ''}`.trim()} label={props.label} ref={(el) => (region = el)}>
       <div class="hourly-chart-track" role="img" aria-label={props.aria}>
         <For each={props.cols} keyed={false}>
           {(col) => (
