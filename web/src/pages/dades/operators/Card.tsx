@@ -22,7 +22,8 @@ function Kpi(props: { label: string; value: string | number; verdict?: string; t
 function Feed(props: { operator: Operator }) {
   const feed = () => props.operator.feed;
   const bits = () => {
-    const f = feed()!;
+    const f = feed();
+    if (!f) return [];
     const mode = props.operator.mode;
     const out: string[] = [];
     if (f.vehiclesNow !== undefined) {

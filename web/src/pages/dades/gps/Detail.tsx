@@ -88,7 +88,7 @@ export function GapDetail(props: Props) {
       <Show when={mataro()}>
         <Paths state={paths()} picked={picked()} onPick={pick} />
         <Show when={props.cell.gapIds?.length}>
-          <Passes data={passes()} days={props.days} count={props.cell.count} asked={props.cell.gapIds!.length} />
+          <Passes data={passes()} days={props.days} count={props.cell.count} asked={props.cell.gapIds?.length ?? 0} />
         </Show>
       </Show>
     </div>

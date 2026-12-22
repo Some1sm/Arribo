@@ -148,11 +148,11 @@ export default function GpsSection(props: GpsProps) {
           when={!note()}
           fallback={
             <>
-              <Show when={note()!.kind === 'loading'}>{t('dades.gpsLoading')}</Show>
-              <Show when={note()!.kind === 'rate'}>
-                {t('dades.gpsRateLimited', { s: (note() as { seconds?: number }).seconds ?? 0, kept: kept() })}
+              <Show when={note()?.kind === 'loading'}>{t('dades.gpsLoading')}</Show>
+              <Show when={note()?.kind === 'rate'}>
+                {t('dades.gpsRateLimited', { s: (note() as { seconds?: number } | null)?.seconds ?? 0, kept: kept() })}
               </Show>
-              <Show when={note()!.kind === 'error'}>
+              <Show when={note()?.kind === 'error'}>
                 {t('dades.gpsLoadError', { kept: kept() })}{' '}
                 <button type="button" class="observatori-pill-btn gps-bus-clear" data-gps-retry onClick={() => gaps.load(gapsUrl(choice(), daysOf(props.hours)))}>
                   {t('dades.gpsRetry')}
