@@ -1,14 +1,17 @@
-# Stage 1: minified copies of the browser JS/CSS (the repository keeps the readable sources).
-# The copy lives in dist/public because minify_public.js refuses the public/ next to it.
+# Stage 1: the served frontend (scripts/build_public.js): the pages ported to web/ (Vite) and
+# minified copies of the old ones in public/ (the repository keeps the readable sources).
 # Keep the node digest in sync with .forgejo/workflows/deploy.yaml.
 FROM node:22.23.4-alpine@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS assets
 WORKDIR /build
 COPY package*.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
-COPY scripts/minify_public.js ./scripts/minify_public.js
-COPY scripts/lib/css_bundle.js ./scripts/lib/css_bundle.js
-COPY public ./dist/public
-RUN node scripts/minify_public.js dist/public
+COPY web/package*.json ./web/
+RUN --mount=type=cache,target=/root/.npm cd web && npm ci --no-audit --no-fund
+COPY scripts/build_public.js scripts/minify_public.js ./scripts/
+COPY scripts/lib/css_bundle.js ./scripts/lib/
+COPY public ./public
+COPY web ./web
+RUN node scripts/build_public.js dist/public
 
 # Stage 2: the server, one static binary (app/; pure Go SQLite, no cgo).
 FROM golang:1.26-alpine AS build
