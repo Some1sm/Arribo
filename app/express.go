@@ -20,8 +20,6 @@ package main
 // flush, after the lock is released, as Node hands both to libuv/zlib.
 
 import (
-	"compress/gzip"
-	"compress/zlib"
 	"crypto/rand"
 	"crypto/sha1"
 	"encoding/base64"
@@ -40,8 +38,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	"github.com/andybalholm/brotli"
 )
 
 // ---------------------------------------------------------------- request
@@ -987,21 +983,6 @@ func (res *xres) compressionMethod() string {
 	return method
 }
 
-const brotliPoolMaxPayload = 1 << 20 // 1 MiB
-
-var brotliPool = sync.Pool{New: func() any {
-	return brotli.NewWriterOptions(io.Discard, brotli.WriterOptions{Quality: 2, LGWin: 18})
-}}
-var deflatePool = sync.Pool{New: func() any {
-	w, _ := zlib.NewWriterLevel(io.Discard, zlib.DefaultCompression)
-	return w
-}}
-
-type flushWriter interface {
-	io.Writer
-	Close() error
-}
-
 const responseWriteTimeout = 30 * time.Second
 
 // flush writes the response built by the handler, outside the world lock.
@@ -1024,60 +1005,10 @@ func (res *xres) flush() error {
 	if res.req.method == "HEAD" || (res.body == nil && res.file == nil && res.gunzipBody == nil) {
 		return nil
 	}
-	payloadSize := int64(len(res.body))
-	if res.file != nil {
-		payloadSize = res.file.n
+	if method != "" {
+		return res.writeCompressed(method)
 	}
-	var out io.Writer = res.w
-	var closer flushWriter
-	ok := false
-	switch method {
-	case "br":
-		bw := brotliPool.Get().(*brotli.Writer)
-		bw.Reset(res.w)
-		defer func() {
-			bw.Reset(io.Discard)
-			if ok && payloadSize <= brotliPoolMaxPayload {
-				brotliPool.Put(bw)
-			}
-		}()
-		out, closer = bw, bw
-	case "gzip":
-		gw := gzipPool.Get().(*gzip.Writer)
-		gw.Reset(res.w)
-		defer func() {
-			gw.Reset(io.Discard)
-			if ok {
-				gzipPool.Put(gw)
-			}
-		}()
-		out, closer = gw, gw
-	case "deflate":
-		zw := deflatePool.Get().(*zlib.Writer)
-		zw.Reset(res.w)
-		defer func() {
-			zw.Reset(io.Discard)
-			if ok {
-				deflatePool.Put(zw)
-			}
-		}()
-		out, closer = zw, zw
-	}
-	var err error
-	if res.file != nil {
-		err = copyFileRegion(out, res.file)
-	} else if res.gunzipBody != nil {
-		payloadSize, err = writeGunzipped(out, res.gunzipBody)
-	} else {
-		_, err = out.Write(res.body)
-	}
-	if closer != nil {
-		if cerr := closer.Close(); err == nil {
-			err = cerr
-		}
-	}
-	ok = err == nil
-	return err
+	return res.writeBody(res.w)
 }
 
 func copyFileRegion(w io.Writer, fb *fileBody) error {

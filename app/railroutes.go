@@ -95,31 +95,17 @@ func gzipBytes(raw []byte) []byte {
 		return nil
 	}
 	var buf bytes.Buffer
-	gw := gzipPool.Get().(*gzip.Writer)
-	gw.Reset(&buf)
-	ok := false
-	defer func() {
-		gw.Reset(io.Discard)
-		if ok {
-			gzipPool.Put(gw)
-		}
-	}()
-	if _, err := gw.Write(raw); err != nil {
+	err := compressTo(&buf, "gzip", func(w io.Writer) error {
+		_, err := w.Write(raw)
+		return err
+	})
+	if err != nil {
 		return nil
 	}
-	if err := gw.Close(); err != nil {
-		return nil
-	}
-	ok = true
 	return buf.Bytes()
 }
 
 const maxGunzipPrealloc = 16 << 20 // 16 MiB cap against corrupt gzip ISIZE trailers
-
-var gzipPool = sync.Pool{New: func() any {
-	w, _ := gzip.NewWriterLevel(io.Discard, gzip.DefaultCompression)
-	return w
-}}
 
 var gunzipPool sync.Pool
 

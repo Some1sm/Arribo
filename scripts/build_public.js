@@ -17,6 +17,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const { execFileSync } = require('node:child_process');
 const { minifyPublicDir } = require('./minify_public');
 
@@ -84,6 +85,18 @@ function workerBuildInfo(out, ported, manifest, version, hash) {
   return { version, cache: `arribo-mataro-cache-v260-${hash}`, core: [...core], optional: [...optional], locales };
 }
 
+/** Compressed copies next to each text file; the server sends them as they are (app/compress.go). */
+function precompress(out) {
+  for (const file of walk(out)) {
+    if (!/\.(?:js|css|html|svg|json|webmanifest)$/.test(file)) continue;
+    const source = fs.readFileSync(file);
+    if (source.length < 1024) continue;
+    const params = { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: source.length };
+    fs.writeFileSync(`${file}.br`, zlib.brotliCompressSync(source, { params }));
+    fs.writeFileSync(`${file}.gz`, zlib.gzipSync(source, { level: 9 }));
+  }
+}
+
 function buildPublic(outDir, { publicDir = path.join(ROOT, 'public'), webDir = path.join(ROOT, 'web'), buildWeb = true } = {}) {
   const out = path.resolve(outDir);
   if (inside(out, path.resolve(publicDir)) || inside(out, path.resolve(webDir)) || inside(path.resolve(publicDir), out)) {
@@ -123,6 +136,7 @@ function buildPublic(outDir, { publicDir = path.join(ROOT, 'public'), webDir = p
 
   const info = workerBuildInfo(out, ported, manifest, oldVersion, hash);
   fs.writeFileSync(path.join(out, 'sw.js'), `self.__ARRIBO_BUILD__=${JSON.stringify(info)};\n${worker}`);
+  precompress(out);
   return { ported, unported, info };
 }
 
