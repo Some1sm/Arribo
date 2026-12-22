@@ -79,7 +79,7 @@ By provider, those with the most lines without a recorded delay first.
 | Provider | Lines without delays | What is missing |
 | --- | --- | --- |
 | Bus Interurbà (Generalitat) | 637 of 637 | The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus (51 lines) gives live times per stop on its website; not used yet. |
-| TMB Metro i Bus | 114 of 114 | Metro L9, L10 and the Montjuïc funicular have no predictions. Buses are only asked stop by stop: no buses on the map and no delays. |
+| TMB Metro i Bus | 114 of 114 | Metro L9, L10 and the Montjuïc funicular have no predictions. Buses are only asked stop by stop: no buses on the map and no delays. The open T-mobilitat feed has the live times of every TMB bus trip in one request; not used yet. |
 | Urbans de Catalunya (ATM) | 97 of 97 | Town networks with timetables only. Calafell (3 lines) has bus positions on the HIFE website, not used yet; no public source found for the others. |
 | Sagalés | 54 of 265 | The website offers no official feed. Lines with nothing recorded have few buses, or the site never shows them. |
 | AMB Bus Metropolità | 31 of 140 | The GPS is only drawn on the map: delays still come from predictions, and AMB's contain phantom trips. |
@@ -96,8 +96,8 @@ By provider, those with the most lines without a recorded delay first.
 | Rodalies de Catalunya (Renfe) | 3 of 17 | Regional trains come from a separate Renfe feed that runs about an hour behind; Renfe's own web map is fresher but unofficial. |
 | Moventis | 2 of 24 | The GPS depends on an unofficial AMB key that can stop working. moventis.es allows one request every 10 s, so a round of its stops takes about 14 minutes. |
 | Reus Transport | 1 of 16 | No GPS source known. |
-| TRAM · Trambaix | 0 of 3 | Its official API also documents the active vehicles (metres past the last stop, delay) and, for the Trambesòs, positions; not used yet. |
-| TRAM · Trambesòs | 0 of 3 | Its official API also documents the active vehicles (metres past the last stop, delay) and, for the Trambesòs, positions; not used yet. |
+| TRAM · Trambaix | 0 of 3 | Its official API also gives the GPS of every tram (vehicleUpdate, tried on 22 December 2026); not used yet. |
+| TRAM · Trambesòs | 0 of 3 | Its official API also gives the GPS of every tram (vehicleUpdate, tried on 22 December 2026); not used yet. |
 | TMG Girona | 0 of 8 | No GPS source known. |
 
 ### Companies with timetable-only lines

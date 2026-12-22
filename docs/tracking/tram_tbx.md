@@ -8,7 +8,7 @@
 - **Delays:** predicted times against the timetable.
 - **Delays kept in:** file, 7 days but at most 60,000 delays (their terms do not allow the database). There now: 7 days, until 22 December 2026.
 - **Real speeds:** from the last time predicted for each stop, not measured, a file with 5 weeks of totals.
-- **Missing:** Its official API also documents the active vehicles (metres past the last stop, delay) and, for the Trambesòs, positions; not used yet.
+- **Missing:** Its official API also gives the GPS of every tram (vehicleUpdate, tried on 22 December 2026); not used yet.
 
 Estimated and delays: 3
 

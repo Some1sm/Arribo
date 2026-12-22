@@ -40,21 +40,31 @@
 
 ## 2. Live Sources Found, Not Yet Used (checked 2026-12-22, 20:50–21:10)
 
-Requests an anonymous visitor's browser makes, or endpoints of an API we already have keys for.
+Requests an anonymous visitor's browser makes, open data, or endpoints of an API we already have keys for.
 
 | Lines | Source | What it gives | Checked |
 | --- | --- | --- | --- |
 | **Calafell L1–L3** (`atm_urban` `CAL_`, HIFE) | `GET https://www.hife.es/get-buses-location/{0201\|0202\|0204}` (page `/servicios-urbanos/tracking?line_id=`, which asks every 10 s) | **GPS**: `latitude`, `longitude`, `active`. No bus number, time or direction | Seen moving between calls. `0201` is L1; `0202` = L2 and `0204` = L3 are inferred. `robots.txt` allows it |
-| **TRAM T4–T6** (`tram_tbs`) | `GET https://opendata.tram.cat/api/v1/gtfsrealtime/vehicleUpdate?networkId=2` (official, same OAuth keys as now) | **Positions** (GTFS-RT, latitude and longitude); the manual says Trambesòs only | In the [manual](https://opendata.tram.cat/manual_es.pdf); **not called yet** |
-| **TRAM T1–T6** | `GET https://opendata.tram.cat/api/v1/activevehicles?networkId={1\|2}&lineId=` (official, same keys) | Vehicle id, last and next stop, **metres past the last stop**, delay in seconds | In the manual; **not called yet** |
+| **TRAM T1–T6** (`tram_tbx`, `tram_tbs`) | `GET https://opendata.tram.cat/api/v1/gtfsrealtime/vehicleUpdate?networkId={1\|2}` (official, same OAuth keys as now) | **GPS** (GTFS-RT): trip id and start, line, latitude, longitude, bearing, speed, time of each position, vehicle id. The [manual](https://opendata.tram.cat/manual_es.pdf) says Trambesòs only, but both networks answer | Called twice, 25 s apart: 18 and 15 trams, positions a few seconds old, moving (T1 tram 21: about 400 m in 18 s) |
+| **TRAM T1–T6** | `GET https://opendata.tram.cat/api/v1/activevehicles?networkId={1\|2}` (official, same keys) | Vehicle id, last and next stop, delay in seconds. `vehiclePosition` (metres) reads 0 except as the tram reaches a stop, so the feed above is the better one | Called; useful for the delay only |
+| **TMB buses** (96 of 103 lines at 21:10) | `GET https://t-mobilitat.cat/opendata/trip_updates/json/user/token/open` (official open data, no key, one request for everything) | **Live times** of the next stops of every trip, by TMB's own `trip_id` (after `TMB_`). No position: the trip and its delay say where the bus is, for the whole network at once, and give the delays we do not have. Metro not included | 718 trips and 3,340 stops, all found in our TMB timetable. 2,061 of 2,670 predictions had changed a minute later. About 500 trips under way, median delay about 3 min. A few read 30 min late: check them for trips that are not running, as in AMB's feed |
 | **Monbus / La Hispano Igualadina** (51 `gencat_bus` lines; 21 route pages on `catalunya.monbus.es/tempsreal/`) | `GET https://servicesdkr.mybusmanage.com/monbus/{stop}`; the stop codes are the options of those pages | **Live times**, every line of the stop: `vehicleId`, `lineCode` (`0371` = `L0371`), `tripStart`, `delay` in seconds, `online` (false = timetable). No position: it can be estimated from the trip and its delay | L0371 seen live, e23 as timetable only. `GTFSTripId` is not the Generalitat's `trip_id`. A stop with no buses answers `{}`, and so did Abrera, so the town lines are unconfirmed. The website's `robots.txt` asks for 120 s between page requests; the data server's own `robots.txt` answers 401, so keep the pace low |
 | **liO** `LIO_395`, `LIO_566`, `LIO_569` | GTFS-RT positions of liO on `data.gouv.fr` (resource `3a40f4e7-3068-43d2-9cd1-7b33cb0c2fe5`), ODbL | **GPS** with trip and time | The feed works (13–14 vehicles), but none of these three lines was in it at 21:00. Look again by day |
 
 **Coming by law.** Decret llei 5/2026, of 28 April (DOGC 9656, 30.4.2026), article 3.1, asks every interurban operator that wants its concession extended to commit to two things within 8 months at most: (h) a fleet system giving arrival predictions and vehicle positions to passengers, and (i) automatic feeds to the Generalitat in GTFS or Transmodel, NeTEx and SIRI, which "will be part of the open data of T-Mobilitat" for anyone to reuse. That is the way to the companies with no public source at all (Alsina Graells, Plana, TEISA, HIFE and others). The T-mobilitat open feed has none of them yet: its trip updates are TMB 751, AMB 709, Rodalies 70, FGC 64, and `vehicle_positions` answers 404.
 
-**Look again by day:** HIFE Tortosa (its website has texts for a bus tracker that only works 7:30–15:28), liO, and mou-te's `realtime` flag (false in all of about 1,600 departures).
+**Look again by day:** the Barcelona Bus Turístic (`barcelonabusturistic.cat/ca/tmb-module/line-live-buses/{line}`, no buses at night), HIFE Tortosa (its website has texts for a bus tracker that only works 7:30–15:28), liO, and mou-te's `realtime` flag (false in all of about 1,600 departures).
 
-**Arrival times do not always mean public positions.** An operator that predicts arrivals knows where its buses are, but Moventis, Girona, Reus, TMB and Monbus send visitors only the times.
+**Arrival times do not always mean public positions.** An operator that predicts arrivals follows its buses, but what it publishes is another matter. Looked at twice on 2026-12-22:
+
+| Network | Are there positions? | What a visitor can get | What to do |
+| --- | --- | --- | --- |
+| Monbus | Yes: its supplier's app (`mybusmanage.com`) has a position call, behind a login | Times, vehicle id and delay | Estimate from trip and delay; ask Monbus for access |
+| TMB buses | Yes: the Bus Turístic website draws its buses from TMB's coordinates | Times. No per-line position call found in `api.tmb.cat` (five likely names answer 404; its documentation needs a login) | The T-mobilitat feed above; look in the documentation with our own account |
+| Figueres, TEISA | Their apps (`mybuslive`) advertise the bus's real position | Nothing on the web | Ask Fisersa and TEISA |
+| TMESA, TUS, Autocorb, Masats, TGO, Montferri | Autocorb's and TGO's apps advertise it; all are GeoActio apps | Nothing without a password | Ask the operators; one supplier covers all six |
+| Moventis, Girona, Reus | Not shown anywhere we looked | Times only | Keep estimating, as now |
+| EMT Tarragona | Not known | Nothing on the web, only its app | Ask EMT |
 
 ## 3. Verified Static-Only / Credential-Walled Catalonia Operators (2026-12-21 Audit; line counts 2026-12-22)
 

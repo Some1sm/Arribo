@@ -8,7 +8,7 @@
 - **Delays:** none: neither the metro nor the bus predictions are compared with the timetable.
 - **Delays kept in:** none.
 - **Real speeds:** none, it gives no real positions.
-- **Missing:** Metro L9, L10 and the Montjuïc funicular have no predictions. Buses are only asked stop by stop: no buses on the map and no delays.
+- **Missing:** Metro L9, L10 and the Montjuïc funicular have no predictions. Buses are only asked stop by stop: no buses on the map and no delays. The open T-mobilitat feed has the live times of every TMB bus trip in one request; not used yet.
 
 Estimated, no delays: 6 · Live times on request: 103 · Timetable only: 5
 

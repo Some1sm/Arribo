@@ -104,19 +104,19 @@ const PROVIDERS = {
     live: (code, id, mode) => (METRO.has(code) ? 'always' : mode === 'metro' ? '' : 'asked'), history: 'none',
     positions: 'metro: estimated from the arrival predictions, every 30 s; bus: estimated, only while its line is open',
     delays: 'none: neither the metro nor the bus predictions are compared with the timetable',
-    next: 'Metro L9, L10 and the Montjuïc funicular have no predictions. Buses are only asked stop by stop: no buses on the map and no delays.',
+    next: 'Metro L9, L10 and the Montjuïc funicular have no predictions. Buses are only asked stop by stop: no buses on the map and no delays. The open T-mobilitat feed has the live times of every TMB bus trip in one request; not used yet.',
   },
   tram_tbx: {
     live: always, history: 'file, 7 days but at most 60,000 delays (their terms do not allow the database)',
     positions: 'estimated from the predicted times (TRAM GTFS-RT, no positions), every 30 s',
     delays: 'predicted times against the timetable',
-    next: 'Its official API also documents the active vehicles (metres past the last stop, delay) and, for the Trambesòs, positions; not used yet.',
+    next: 'Its official API also gives the GPS of every tram (vehicleUpdate, tried on 22 December 2026); not used yet.',
   },
   tram_tbs: {
     live: always, history: 'file, 7 days but at most 60,000 delays (their terms do not allow the database)',
     positions: 'estimated from the predicted times (TRAM GTFS-RT, no positions), every 30 s',
     delays: 'predicted times against the timetable',
-    next: 'Its official API also documents the active vehicles (metres past the last stop, delay) and, for the Trambesòs, positions; not used yet.',
+    next: 'Its official API also gives the GPS of every tram (vehicleUpdate, tried on 22 December 2026); not used yet.',
   },
   sagales: {
     live: always, history: 'file, 7 days but at most 60,000 delays',
