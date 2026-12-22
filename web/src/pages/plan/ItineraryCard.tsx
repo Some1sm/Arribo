@@ -89,7 +89,7 @@ function Fare(props: { it: Itinerary }) {
         return (
           <div class="planner-fare">
             <strong>{price()}</strong>
-            <Show when={zones()}> <span>{t('plan.fareZones', { n: zones()! })}</span></Show>
+            <Show when={zones()}> <span>{t('plan.fareZones', { n: zones() ?? 0 })}</span></Show>
             <span class="planner-fare-note">
               {t('plan.fareNote', { date: since() })}{fare().needsRevalidation ? ` ${t('plan.fareRevalidate')}` : ''}
             </span>

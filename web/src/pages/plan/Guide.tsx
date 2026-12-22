@@ -116,9 +116,9 @@ export function Guide(props: { planner: Planner }) {
             <div class="nav-step-card">
               <div class="nav-step-icon-bubble">•</div>
               <div class="nav-step-content">
-                <h2 class="nav-step-title">{step()!.title}</h2>
-                <div class="nav-step-desc">{step()!.desc}</div>
-                <div class="nav-step-details">{step()!.details}</div>
+                <h2 class="nav-step-title">{step()?.title}</h2>
+                <div class="nav-step-desc">{step()?.desc}</div>
+                <div class="nav-step-details">{step()?.details}</div>
               </div>
             </div>
           ) : null}

@@ -4,6 +4,7 @@ import { createEffect } from 'solid-js';
 import { mountLiveRegions } from '../a11y/announce';
 import { syncStickyHeaderOffset } from '../a11y/sticky';
 import { initI18n, type Namespace } from '../i18n/runtime';
+import { meterWanted } from '../perf/wanted';
 import { initPwa } from '../pwa';
 import { initSettings } from '../settings';
 
@@ -15,6 +16,7 @@ export function usePageTitle(title: () => string): void {
 }
 
 export function mountPage(page: { namespaces: readonly Namespace[]; default: () => JSX.Element }): () => void {
+  if (meterWanted(location.search)) void import('../perf/meter').then((m) => m.startMeter());
   initSettings();
   void initI18n(page.namespaces);
   // Replace the prerendered shell in the same task: nothing is painted in between.
