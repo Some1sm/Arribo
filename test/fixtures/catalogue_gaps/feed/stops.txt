@@ -1,0 +1,5 @@
+﻿stop_id,stop_name,stop_lat,stop_lon
+a,Port,41.5,2.4
+b,Centre,41.6,2.5
+z,Lluny,39.4,-0.4
+y,Molt lluny,39.5,-0.3

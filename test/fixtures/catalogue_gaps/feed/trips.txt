@@ -1,0 +1,5 @@
+route_id,service_id,trip_id
+r1,daily,t1
+r2,summer,t2
+r3,extra,t3
+r4,daily,t4
