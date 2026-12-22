@@ -33,6 +33,11 @@ beforeEach(async () => {
 });
 
 describe('a town bus', () => {
+  it.each([['ca', '2 min avançat'], ['es', '2 min adelantado'], ['en', '2 min early']] as const)('says how early without a minus sign (%s)', async (lang, words) => {
+    await setLang(lang);
+    for (const more of [{ delayMins: -2 }, { delayMinutes: -2, delayStatus: 'early' }]) expect(delay(popup(more)).textContent).toBe(words);
+  });
+
   it.each([
     ['#e30613'], ['#009640'], ['#0066b3'], ['#f39200'], ['#ffd500'], ['#8b4c9f'], ['#00a0c6'], ['#000000'],
   ])('writes the line on %s in an ink that can be read', (color) => {
