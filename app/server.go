@@ -2384,14 +2384,14 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 		return or(qv(q, nameKey), raw)
 	}
 	var (
-		railItins       []any
-		railOriginFound bool
-		railDestFound   bool
-		plan            *Obj
-		busErr          error
-		planWG          sync.WaitGroup
+		railItins                      []any
+		cityItins                      []any // by Mataró's bus and a train
+		railOriginFound, railDestFound bool
+		plan                           *Obj
+		busErr                         error
+		planWG                         sync.WaitGroup
 	)
-	planWG.Add(2)
+	planWG.Add(3)
 	s.w.spawn(func() {
 		defer planWG.Done()
 		railItins, railOriginFound, railDestFound = s.railPlanFor(reqCtx, from, to, railOrigin, railDest, explicitFrom, explicitTo, departMs, qv(q, "walkingSpeed"), qv(q, "maxWalkingDistance"), preference)
@@ -2416,12 +2416,16 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 			plan = p
 		})
 	})
+	s.w.spawn(func() {
+		defer planWG.Done()
+		cityItins = s.cityBusAndTrain(reqCtx, q, origin, destination, railOrigin, railDest, explicitFrom, explicitTo, departMs)
+	})
 	s.w.await(planWG.Wait)
 
 	err := busErr
 	if err == nil {
 		err = tryJS(func() {
-			s.finalizePlanWithRail(reqCtx, plan, railItins, railOriginFound, railDestFound,
+			s.finalizePlanWithRail(reqCtx, plan, railItins, cityItins, railOriginFound, railDestFound,
 				from, to, origin, destination, railOrigin, railDest, explicitFrom, explicitTo, departMs,
 				qv(q, "walkingSpeed"), qv(q, "maxWalkingDistance"), or(qv(q, "preference"), "fastest"),
 				or(or(qv(q, "departureTime"), qv(q, "time")), nil), or(or(qv(q, "departureDate"), qv(q, "date")), nil))

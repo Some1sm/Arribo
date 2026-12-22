@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"log"
 	"math"
+	"sort"
 )
 
 const (
@@ -12,6 +14,8 @@ const (
 	mataroRodaliesRailLon  = 2.44553025
 	mataroRailBridgeMinM   = 400.0
 	mataroRailMaxBridge    = 3
+	mataroBridgeExtraWalkM = 200.0 // more walking a later bus may ask for
+	sameDepartureMs        = 10 * 60000
 )
 
 func mataroBridgeWalkObj(fromLat, fromLon, toLat, toLon float64, fromName, toName string, speed float64) (*Obj, float64, float64) {
@@ -68,6 +72,32 @@ func stitchBridgeItinerary(firstItin, secondItin *Obj, bridgeWalk *Obj, bridgeWa
 	legs := make([]any, 0, len(firstLegs)+len(secondLegs))
 	legs = append(legs, firstLegs...)
 	legs = append(legs, secondLegs...)
+	// Each half counts its minutes from its own start: count them from the trip's.
+	prevAlight := int64(0)
+	for i, raw := range legs {
+		lo, _ := raw.(*Obj)
+		if lo == nil {
+			return nil
+		}
+		lo = lo.Clone()
+		legs[i] = lo
+		board, ok := parseDateJS(lo.Str("boardAt"))
+		if !ok {
+			continue
+		}
+		next := math.Max(0, math.Ceil((float64(board)-departMs)/60000))
+		lo.Set("nextDepartureMinutes", next)
+		lo.Set("nextDepartureMins", next)
+		if i == len(firstLegs) && prevAlight > 0 {
+			lo.Set("waitMinutes", math.Max(0, math.Round(float64(board-prevAlight)/60000)))
+		}
+		prevAlight, _ = parseDateJS(lo.Str("alightAt"))
+	}
+	initialWait := firstItin.Get("initialWaitMinutes")
+	if start, ok := parseDateJS(firstItin.Str("requestedDepartureAt")); ok && float64(start) > departMs {
+		initialWait = jsNumber(or(initialWait, 0.0)) + math.Round((float64(start)-departMs)/60000)
+	}
+	firstLeg := legs[0].(*Obj)
 
 	stopsCount := 0.0
 	rideMins := 0.0
@@ -142,7 +172,7 @@ func stitchBridgeItinerary(firstItin, secondItin *Obj, bridgeWalk *Obj, bridgeWa
 		"walkFromLastStop", secondItin.Get("walkFromLastStop"),
 		"legs", legs,
 		"transferWalk", primaryTransfer,
-		"initialWaitMinutes", firstItin.Get("initialWaitMinutes"),
+		"initialWaitMinutes", initialWait,
 		"id", firstItin.Str("id")+"|"+secondItin.Str("id"),
 		"requestedDepartureAt", isoString(int64(departMs)),
 		"arrivalAt", secondItin.Get("arrivalAt"),
@@ -151,8 +181,8 @@ func stitchBridgeItinerary(firstItin, secondItin *Obj, bridgeWalk *Obj, bridgeWa
 		"walkingDistanceMeters", math.Round(walkMeters),
 		"waitMinutes", waitMins,
 		"departureTime", firstItin.Get("departureTime"),
-		"nextDepartureMinutes", firstItin.Get("nextDepartureMinutes"),
-		"nextDepartureMins", firstItin.Get("nextDepartureMins"),
+		"nextDepartureMinutes", firstLeg.Get("nextDepartureMinutes"),
+		"nextDepartureMins", firstLeg.Get("nextDepartureMins"),
 		"isRealTime", isLive,
 		"isFutureSchedule", truthy(firstItin.Get("isFutureSchedule")) || truthy(secondItin.Get("isFutureSchedule")),
 		"timingSource", timingSource,
@@ -182,9 +212,143 @@ func (s *Server) isLocalMataroEndpoint(v any) (bool, float64, float64) {
 	return true, lat, lon
 }
 
+// localPointTrip says whether one end of the trip, and only one, is a point on
+// the map near a Mataró stop. A typed name does not count: stops are matched
+// loosely by name, and "Barcelona" would be the stop Ronda Barcelona.
+func (s *Server) localPointTrip(origin, destination any) bool {
+	origLocal, _, _ := s.isLocalMataroEndpoint(origin)
+	destLocal, _, _ := s.isLocalMataroEndpoint(destination)
+	if origLocal == destLocal {
+		return false
+	}
+	local := origin
+	if destLocal {
+		local = destination
+	}
+	_, isPoint := local.(*Obj)
+	return isPoint
+}
+
+// bridgeBus is one way to reach the station by Mataró's own bus.
+type bridgeBus struct {
+	itin        *Obj
+	board       int64   // ms, when its bus leaves
+	ready       float64 // ms, when a train can be boarded
+	walk        *Obj    // from the bus stop to the station
+	walkM       float64
+	walkSec     float64
+	totalWalksM float64
+}
+
+func newBridgeBus(itin *Obj, speed float64) (bridgeBus, bool) {
+	if itin == nil || len(itin.Arr("legs")) == 0 {
+		return bridgeBus{}, false
+	}
+	arrive, ok := parseDateJS(itin.Str("arrivalAt"))
+	if !ok || arrive <= 0 {
+		return bridgeBus{}, false
+	}
+	first, _ := itin.Arr("legs")[0].(*Obj)
+	if first == nil {
+		return bridgeBus{}, false
+	}
+	board, _ := parseDateJS(first.Str("boardAt"))
+	lat, lon, name := mataroRodaliesRailLat, mataroRodaliesRailLon, mataroRodaliesStopName
+	if stop := objField(itin, "destStop"); stop != nil {
+		if la, lo := stopLat(stop), stopLon(stop); isFinite(la) && isFinite(lo) && (la != 0 || lo != 0) {
+			lat, lon = la, lo
+		}
+		if n := stop.Str("name"); n != "" {
+			name = n
+		}
+	}
+	b := bridgeBus{itin: itin, board: board, totalWalksM: jsNumber(or(itin.Get("walkingDistanceMeters"), 0.0))}
+	b.walk, b.walkM, b.walkSec = mataroBridgeWalkObj(lat, lon, mataroRodaliesRailLat, mataroRodaliesRailLon, name, mataroRodaliesRailName, speed)
+	b.ready = float64(arrive) + (b.walkSec+railChangeSec)*1000
+	return b, true
+}
+
+// itinLeaveMs is when the traveller has to be at the start of an itinerary.
+func itinLeaveMs(itin *Obj) (int64, bool) {
+	legs := itin.Arr("legs")
+	if len(legs) == 0 {
+		return 0, false
+	}
+	first, _ := legs[0].(*Obj)
+	if first == nil {
+		return 0, false
+	}
+	board, ok := parseDateJS(first.Str("boardAt"))
+	if !ok {
+		return 0, false
+	}
+	return board - int64(durationSecondsOf(objField(itin, "walkToFirstStop"))*1000), true
+}
+
+// busForTrain picks, for a train that has to be reached at leave, the last bus
+// that does, unless it means clearly more walking than the best one (buses[0]).
+func busForTrain(buses []bridgeBus, leave int64) bridgeBus {
+	best := buses[0]
+	for _, b := range buses[1:] {
+		// The planner of the trains works in whole seconds.
+		if b.ready <= float64(leave)+1000 && b.board > best.board && b.totalWalksM <= buses[0].totalWalksM+mataroBridgeExtraWalkM {
+			best = b
+		}
+	}
+	return best
+}
+
+// joinBridged puts the journeys by city bus and train together with the
+// regional ones, in order, without those that another one beats in something
+// and equals in the rest. Leaving a few minutes later is no reason to stay.
+func joinBridged(regional, bridged []any, preference string) []any {
+	if len(regional) == 0 || len(bridged) == 0 {
+		return append(append([]any{}, regional...), bridged...)
+	}
+	type option struct {
+		itin                    any
+		leave, arrive           int64
+		transfers, walkedMeters float64
+	}
+	var all []option
+	for _, raw := range append(append([]any{}, bridged...), regional...) {
+		it, _ := raw.(*Obj)
+		if it == nil {
+			continue
+		}
+		leave, ok := itinLeaveMs(it)
+		arrive, okA := parseDateJS(it.Str("arrivalAt"))
+		if !ok || !okA {
+			continue
+		}
+		all = append(all, option{raw, leave, arrive, it.Num("transfersCount"), it.Num("walkingDistanceMeters")})
+	}
+	beats := func(a, b option) bool {
+		return a.leave >= b.leave-sameDepartureMs && a.arrive <= b.arrive && a.transfers <= b.transfers && a.walkedMeters <= b.walkedMeters &&
+			(a.leave > b.leave || a.arrive < b.arrive || a.transfers < b.transfers || a.walkedMeters < b.walkedMeters)
+	}
+	sort.SliceStable(all, func(i, j int) bool {
+		if preference == "least_walking" && all[i].walkedMeters != all[j].walkedMeters {
+			return all[i].walkedMeters < all[j].walkedMeters
+		}
+		return all[i].arrive < all[j].arrive
+	})
+	var out []any
+	for i, o := range all {
+		beaten := false
+		for j, other := range all {
+			beaten = beaten || (i != j && beats(other, o))
+		}
+		if !beaten && len(out) < railPlanMaxResults {
+			out = append(out, o.itin)
+		}
+	}
+	return out
+}
+
 // bridgeMataroRail connects Mataró urban bus stops (L1–L8, e.g. Mataró Parc,
 // Hospital de Mataró, Cirera) to the regional rail/bus network via Mataró
-// Rodalies station (79500) when no direct regional itinerary was found.
+// Rodalies station (79500). The regional planner does not know these buses.
 func (s *Server) bridgeMataroRail(
 	ctx context.Context,
 	from, to, origin, destination, railOrigin, railDest any,
@@ -217,7 +381,7 @@ func (s *Server) bridgeMataroRail(
 		}
 		busPlan, err := s.router.planJourney(s.w, origin, mataroRodaliesStopName, planOptions{
 			ctx:            ctx,
-			preference:     "fastest",
+			preference:     preference,
 			walkingSpeed:   speed,
 			maxWalkingDist: maxWalk,
 			departureTime:  depTime,
@@ -231,28 +395,37 @@ func (s *Server) bridgeMataroRail(
 		if len(busItins) == 0 {
 			return nil, true, false
 		}
-		bestBus, _ := busItins[0].(*Obj)
-		if bestBus == nil {
+		bestItin, _ := busItins[0].(*Obj)
+		best, ok := newBridgeBus(bestItin, walkSpeed)
+		if !ok {
 			return nil, true, false
 		}
-		busArrMs, okArr := parseDateJS(bestBus.Str("arrivalAt"))
-		if !okArr || busArrMs <= 0 {
-			return nil, true, false
-		}
-		busDest := objField(bestBus, "destStop")
-		bLat, bLon := mataroRodaliesRailLat, mataroRodaliesRailLon
-		bName := mataroRodaliesStopName
-		if busDest != nil {
-			if la, lo := stopLat(busDest), stopLon(busDest); isFinite(la) && isFinite(lo) && (la != 0 || lo != 0) {
-				bLat, bLon = la, lo
-			}
-			if n := busDest.Str("name"); n != "" {
-				bName = n
+		buses := []bridgeBus{best}
+		addBuses := func(itins []any) {
+			for _, raw := range itins {
+				itin, _ := raw.(*Obj)
+				if b, ok := newBridgeBus(itin, walkSpeed); ok {
+					buses = append(buses, b)
+				}
 			}
 		}
-		bw, bwM, bwSec := mataroBridgeWalkObj(bLat, bLon, mataroRodaliesRailLat, mataroRodaliesRailLon, bName, mataroRodaliesRailName, walkSpeed)
-		railDepartMs := float64(busArrMs) + (bwSec+railChangeSec)*1000
-		railList, _, rDF := s.railPlanFor(ctx, mataroRodaliesRailName, to, hubObj, railDest, true, explicitTo, railDepartMs, speed, maxWalk, preference)
+		addBuses(busItins[1:])
+		// The buses after the first one, for the later trains.
+		if best.board > 0 {
+			lDate, lTime := formatMadridClock(best.board + 60000)
+			if later, err := s.router.planJourney(s.w, origin, mataroRodaliesStopName, planOptions{
+				ctx:            ctx,
+				preference:     preference,
+				walkingSpeed:   speed,
+				maxWalkingDist: maxWalk,
+				departureTime:  lTime,
+				departureDate:  lDate,
+				avisos:         s.w.tracker.avisosList(),
+			}); err == nil && later != nil {
+				addBuses(later.Arr("itineraries"))
+			}
+		}
+		railList, _, rDF := s.railPlanFor(ctx, mataroRodaliesRailName, to, hubObj, railDest, true, explicitTo, best.ready, speed, maxWalk, preference)
 		if !rDF {
 			return nil, true, false
 		}
@@ -262,7 +435,11 @@ func (s *Server) bridgeMataroRail(
 			if ri == nil {
 				continue
 			}
-			if stitched := stitchBridgeItinerary(bestBus, ri, bw, bwM, bwSec, departMs, true); stitched != nil {
+			bus := best
+			if leave, ok := itinLeaveMs(ri); ok {
+				bus = busForTrain(buses, leave)
+			}
+			if stitched := stitchBridgeItinerary(bus.itin, ri, bus.walk, bus.walkM, bus.walkSec, departMs, true); stitched != nil {
 				out = append(out, stitched)
 				if len(out) >= mataroRailMaxBridge {
 					break
@@ -293,7 +470,7 @@ func (s *Server) bridgeMataroRail(
 	bDate, bTime := formatMadridClock(busDepartMs)
 	busPlan, err := s.router.planJourney(s.w, mataroRodaliesStopName, destination, planOptions{
 		ctx:            ctx,
-		preference:     "fastest",
+		preference:     preference,
 		walkingSpeed:   speed,
 		maxWalkingDist: maxWalk,
 		departureTime:  bTime,
@@ -319,20 +496,40 @@ func (s *Server) bridgeMataroRail(
 	return out, true, true
 }
 
-// finalizePlanWithRail merges regional itineraries (attempting the Mataró urban
-// bus <-> Rodalies bridge when needed) and reports accurate origin/destination
-// errors instead of blaming the destination when only the origin was missing.
+// cityBusAndTrain are the journeys by Mataró's bus and a train for a request
+// that localPointTrip accepts. Without them the other journeys still stand.
+func (s *Server) cityBusAndTrain(ctx context.Context, q *xreq, origin, destination, railOrigin, railDest any, explicitFrom, explicitTo bool, departMs float64) (itins []any) {
+	if s.router == nil || !s.localPointTrip(origin, destination) {
+		return nil
+	}
+	if err := tryJS(func() {
+		itins, _, _ = s.bridgeMataroRail(ctx, qv(q, "from"), qv(q, "to"), origin, destination, railOrigin, railDest,
+			explicitFrom, explicitTo, departMs, qv(q, "walkingSpeed"), qv(q, "maxWalkingDistance"), or(qv(q, "preference"), "fastest"),
+			or(or(qv(q, "departureTime"), qv(q, "time")), nil), or(or(qv(q, "departureDate"), qv(q, "date")), nil))
+	}); err != nil {
+		log.Printf("[Planner] ⚠️ The journeys by city bus and train failed; the others are shown.")
+		return nil
+	}
+	return itins
+}
+
+// finalizePlanWithRail merges regional itineraries with those by Mataró's bus
+// and train (bridged, or worked out here if nobody did and nothing else was
+// found) and reports accurate origin/destination errors instead of blaming the
+// destination when only the origin was missing.
 func (s *Server) finalizePlanWithRail(
 	ctx context.Context,
 	plan *Obj,
-	railItins []any,
+	railItins, bridged []any,
 	railOriginFound, railDestFound bool,
 	from, to, origin, destination, railOrigin, railDest any,
 	explicitFrom, explicitTo bool,
 	departMs float64,
 	speed, maxWalk, preference, depTime, depDate any,
 ) {
-	if len(railItins) == 0 && !truthy(plan.Get("success")) && ctx.Err() == nil {
+	if len(bridged) > 0 {
+		railItins = joinBridged(railItins, bridged, jsString(preference))
+	} else if len(railItins) == 0 && !truthy(plan.Get("success")) && ctx.Err() == nil {
 		bridged, bOrig, bDest := s.bridgeMataroRail(
 			ctx, from, to, origin, destination, railOrigin, railDest,
 			explicitFrom, explicitTo, departMs, speed, maxWalk, preference, depTime, depDate,
