@@ -12,7 +12,9 @@ import { statsView } from '../src/pages/home/line/panel/lineStats';
 import { StopDialog } from '../src/pages/home/line/StopDialog';
 import { closeStop, inspectStop, inspectedStop } from '../src/pages/home/state/dialogs';
 import { leaveLine, showLine, targetStopId } from '../src/pages/home/state/line';
+import { setExplore, toggleExplore } from '../src/pages/home/state/explore';
 import { openLine } from '../src/pages/home/state/route';
+import { checkUpstream } from '../src/pages/home/state/fleet';
 import { clearSharedCache } from '../src/shared/api/client';
 import { initI18n, setLang } from '../src/shared/i18n/runtime';
 import { reply, until } from './helpers';
@@ -25,9 +27,11 @@ const stops = [
 const departure = { departureTime: '12:05', minutesAway: 3, destination: 'Gamma', isRealTime: false };
 let visits = 19;
 let requests: string[] = [];
+let outage = false;
 
 const api = (url: string): Response => {
   requests.push(url);
+  if (url.startsWith('/api/ready')) return reply(outage ? { status: 'degraded', upstream: { canaryOk: false } } : { status: 'ready' });
   if (url.startsWith('/api/line/3/stats')) return reply({ success: true, stats: { totalVisits: visits, latePct: 32, avgDelayMins: 3 } });
   if (url.startsWith('/api/line/3/target-eta')) {
     return reply({ success: true, data: { targetStop: stops[1], upcomingDepartures: Array.from({ length: 6 }, () => departure), nextBus: departure } });
@@ -157,6 +161,37 @@ describe('a town line', () => {
     flush();
     expect(targetStopId()).toBe('s1');
     expect(inspectedStop()).toBeNull();
+  });
+
+  it('phone tabs choose the section, with arrows too', () => {
+    const tab = (name: string) => $(`#mobile-sheet-tabs [data-sheet-tab="${name}"]`);
+    tab('stops').click();
+    flush();
+    expect(document.body.dataset.mobileSheetTab).toBe('stops');
+    expect(tab('stops').getAttribute('aria-selected')).toBe('true');
+    tab('stops').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    flush();
+    expect(document.body.dataset.mobileSheetTab).toBe('departures');
+    expect(document.activeElement).toBe(tab('departures'));
+  });
+
+  it('the wide map puts the panels out of reach, and Escape returns', async () => {
+    toggleExplore();
+    await settle(() => document.body.classList.contains('is-line-map-explore'));
+    expect($('#view-active-line .line-workspace-panel').inert).toBe(true);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    await settle(() => !document.body.classList.contains('is-line-map-explore'));
+    expect($('#view-active-line .line-workspace-panel').inert).toBe(false);
+    setExplore(false);
+  });
+
+  it('says when the bus feed is down', async () => {
+    outage = true;
+    await checkUpstream();
+    await settle(() => $('#upstream-outage-banner').style.display === 'flex');
+    outage = false;
+    await checkUpstream();
+    await settle(() => $('#upstream-outage-banner').style.display === 'none');
   });
 });
 

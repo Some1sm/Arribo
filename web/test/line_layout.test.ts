@@ -1,4 +1,4 @@
-/** Ported from app_schematic_favs_card_order (card order), a11y_structure (sheet handle) and mobile_layout. */
+/** Ported from app_schematic_favs_card_order (card order) and a11y_structure (sheet handle). */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createCardOrder, DEFAULT_ORDER, loadOrder, ORDER_KEY } from '../src/pages/home/line/layout/cardOrder';
 import { bindSheetDrag } from '../src/pages/home/line/layout/sheetDrag';

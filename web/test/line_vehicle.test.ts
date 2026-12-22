@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { isTracked, resolveVehicle } from '../src/pages/home/line/panel/resolve';
 import { findStop, findVehicle } from '../src/pages/home/line/panel/pendingFocus';
-import { focusVehicle } from '../src/pages/home/state/vehicleActions';
+import { focusVehicle, shareVehicle } from '../src/pages/home/state/vehicleActions';
 import { connectLineMap } from '../src/pages/home/state/lineMap';
 import type { LineMap } from '../src/map/types';
 import type { LineStop } from '../src/shared/api/line';
@@ -93,5 +93,18 @@ describe('line and stop ids in addresses', () => {
         expect(expression, file).toMatch(/^encodeURIComponent\(/);
       }
     }
+  });
+});
+
+describe('sharing a bus', () => {
+  it('copies a link that opens its line and follows it, with the id encoded', async () => {
+    const writeText = vi.fn(async (_text: string) => {});
+    vi.stubGlobal('navigator', { userAgent: 'test', clipboard: { writeText } });
+    shareVehicle('');
+    shareVehicle('a b', 'L3');
+    await until(() => writeText.mock.calls.length > 0, 20);
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText.mock.calls[0]![0]).toMatch(/#l3\?bus=a%20b$/);
+    vi.unstubAllGlobals();
   });
 });
