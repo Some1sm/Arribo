@@ -123,8 +123,9 @@ type MataroTracker struct {
 	staticLineCache           *JSMap // `${lId}_${dir}` -> *Obj
 	vehicleHistory            *JSMap // vId -> *Obj
 	stopPosCache              map[stopsKey][]float64
-	ghostHysteresisMemory     *JSMap // ghost key -> float64 ms
-	stopDeparturesMemoryCache *JSMap // key -> *stopDepCacheEntry
+	ghostHysteresisMemory     *JSMap                  // ghost key -> float64 ms
+	stopDeparturesMemoryCache *JSMap                  // key -> *stopDepCacheEntry
+	arrivalTasks              map[string]*arrivalTask // stop and line -> request under way (livewait.go)
 	stopCacheTtlMs            float64
 
 	avisosCache      []any

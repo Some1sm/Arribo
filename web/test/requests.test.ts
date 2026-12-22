@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, clearSharedCache, fetchShared, LatestRequest } from '../src/shared/api/client';
+import { ApiError, clearSharedCache, fetchShared, LatestRequest, LIVE_AGAIN_MS, LIVE_TRIES } from '../src/shared/api/client';
 import { deferred, hangingFetch, reply } from './helpers';
 
 afterEach(() => {
@@ -97,6 +97,58 @@ describe('LatestRequest', () => {
     const old = req.allSettled(['/api/e']);
     req.cancel();
     await expect(old).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('a board whose live times come later', () => {
+  const pending = { data: { livePending: true } };
+  const answers = (...list: unknown[]) => {
+    const fetch = vi.fn(async () => {
+      const next = list.length > 1 ? list.shift() : list[0];
+      if (next instanceof Error) throw next;
+      return reply(next);
+    });
+    vi.stubGlobal('fetch', fetch);
+    return fetch;
+  };
+
+  it('shows the timetable first and asks again until they are in', async () => {
+    vi.useFakeTimers();
+    const fetch = answers(pending, pending, { data: { departures: [1] } });
+    const shown: unknown[] = [];
+    const done = new LatestRequest().board('/api/board', (a) => shown.push(a));
+    await vi.advanceTimersByTimeAsync(LIVE_AGAIN_MS * 3);
+    await done;
+    expect(shown).toEqual([pending, pending, { data: { departures: [1] } }]);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('gives up after a while, and a failure after the first answer is no error', async () => {
+    vi.useFakeTimers();
+    const fetch = answers(pending);
+    const all = new LatestRequest().board('/api/board', () => {});
+    await vi.advanceTimersByTimeAsync(LIVE_AGAIN_MS * (LIVE_TRIES + 3));
+    await all;
+    expect(fetch).toHaveBeenCalledTimes(LIVE_TRIES + 1);
+    answers(pending, new Error('offline'));
+    const failing = new LatestRequest().board('/api/board', () => {});
+    await vi.advanceTimersByTimeAsync(LIVE_AGAIN_MS * 2);
+    await expect(failing).resolves.toBeUndefined();
+    answers(new Error('offline'));
+    await expect(new LatestRequest().board('/api/board', () => {})).rejects.toThrow('offline');
+  });
+
+  it('does not ask again once cancelled', async () => {
+    vi.useFakeTimers();
+    const fetch = answers(pending);
+    const request = new LatestRequest();
+    const board = request.board('/api/board', () => {});
+    const settled = expect(board).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.advanceTimersByTimeAsync(10);
+    request.cancel();
+    await vi.advanceTimersByTimeAsync(LIVE_AGAIN_MS * 2);
+    await settled;
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
 

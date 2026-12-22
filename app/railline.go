@@ -542,18 +542,6 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 	if q != nil && q.r != nil {
 		reqCtx = q.r.Context()
 	}
-	if info.ID == movAgencyID {
-		// On-demand Moventis stop predictions + scheduled times (30 s TTL cache),
-		// falling back to the background poller's snapshot and Gencat timetable.
-		var out *Obj
-		s.w.await(func() {
-			ctx, cancel := context.WithTimeout(reqCtx, 8*time.Second)
-			out = movStopDepartures(ctx, stop, code, direction, now)
-			cancel()
-		})
-		res.json(O("success", true, "data", out))
-		return
-	}
 	if info.ID == sagalesAgencyID {
 		var out *Obj
 		s.w.await(func() {
@@ -562,70 +550,26 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 		res.json(O("success", true, "data", out))
 		return
 	}
-	if info.ID == tmbAgencyID {
-		// TMB live iTransit predictions (Metro L1-L5/L11 from 30 s cache;
-		// Bus on-demand with 20 s TTL cache). L9/L10/FM and misses fall back to GTFS.
-		var live *Obj
-		s.w.await(func() {
-			ctx, cancel := context.WithTimeout(reqCtx, 6*time.Second)
-			live = tmbLiveDepartures(ctx, stop, code, direction, now)
-			cancel()
-		})
-		if live != nil {
-			res.json(O("success", true, "data", live))
-			return
+	// Operators asked when someone opens a stop (each keeps its answer for 20
+	// to 60 s). A slow one does not hold the timetable back (livewait.go).
+	pending := false
+	send := func(out *Obj) {
+		if pending {
+			out.Set("livePending", true)
 		}
+		res.json(O("success", true, "data", out))
 	}
-	if isGironaAppBusLine(info.ID, code) {
-		// TMG Girona and 5 TEISA Girona/Salt urban lines: unofficial live
-		// appbus predictions (20 s TTL cache); falls back to GTFS.
+	if ask := onDemandBoard(info, stop, code, direction, now); ask != nil {
 		var live *Obj
 		s.w.await(func() {
-			ctx, cancel := context.WithTimeout(reqCtx, 6*time.Second)
-			live = gironaLiveDepartures(ctx, info.ID, stop, code, direction, now)
-			cancel()
+			live, pending = liveDepartureBoards.within(reqCtx, info.ID+"\x00"+code+"\x00"+stopID+"\x00"+direction, liveWait, 8*time.Second, ask)
+			if live == nil && info.ID == movAgencyID {
+				// Its board has the timetable in it: made again without asking.
+				live = movStopDepartures(context.WithValue(reqCtx, cachedOnlyKey{}, true), stop, code, direction, now)
+			}
 		})
 		if live != nil {
-			res.json(O("success", true, "data", live))
-			return
-		}
-	}
-	if info.ID == movLleidaAgencyID {
-		// Autobusos de Lleida unofficial live Moventis predictions (60 s TTL cache); falls back to GTFS.
-		var live *Obj
-		s.w.await(func() {
-			ctx, cancel := context.WithTimeout(reqCtx, 6*time.Second)
-			live = lleidaLiveDepartures(ctx, stop, code, direction, now)
-			cancel()
-		})
-		if live != nil {
-			res.json(O("success", true, "data", live))
-			return
-		}
-	}
-	if isMovNapLiveAgency(info.ID) {
-		// Moventis Sarfa/Costa/TCC unofficial live Moventis predictions (60 s TTL cache); falls back to GTFS.
-		var live *Obj
-		s.w.await(func() {
-			ctx, cancel := context.WithTimeout(reqCtx, 6*time.Second)
-			live = movNapLiveDepartures(ctx, info.ID, stop, code, direction, now)
-			cancel()
-		})
-		if live != nil {
-			res.json(O("success", true, "data", live))
-			return
-		}
-	}
-	if info.ID == reusAgencyID {
-		// Reus Transport unofficial live rtp.amersam.net predictions (25 s TTL cache); falls back to GTFS.
-		var live *Obj
-		s.w.await(func() {
-			ctx, cancel := context.WithTimeout(reqCtx, 6*time.Second)
-			live = reusLiveDepartures(ctx, stop, code, direction, now)
-			cancel()
-		})
-		if live != nil {
-			res.json(O("success", true, "data", live))
+			send(live)
 			return
 		}
 	}
@@ -646,13 +590,13 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 						if deps, _ := out.Get("departures").([]any); len(deps) > 0 {
 							out.Set("attribution", gencatBusAttribution)
 						}
-						res.json(O("success", true, "data", out))
+						send(out)
 						return
 					}
 				}
 			}
 		}
-		res.json(O("success", true, "data", railDeparturesResponse(info, stop, nil, nil, nil, nil, now)))
+		send(railDeparturesResponse(info, stop, nil, nil, nil, nil, now))
 		return
 	}
 	data, err := s.historyQuery(reqCtx, "getRailDepartures", O("agencyId", info.ID, "code", code, "stopId", stopID, "direction", direction), 8000)
@@ -683,7 +627,7 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 			out.Set("ridershipYear", r.Year)
 		}
 	}
-	res.json(O("success", true, "data", out))
+	send(out)
 }
 
 // hRailLine answers the /api/line/:lineId family for a rail line. It

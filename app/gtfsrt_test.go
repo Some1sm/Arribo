@@ -729,6 +729,11 @@ func TestGtfsRtWireCorruption(t *testing.T) {
 			wantErr: "invalid field number 0",
 		},
 		{
+			name:    "an error page instead of the feed",
+			payload: []byte("<!DOCTYPE html><html>502</html>"),
+			wantErr: "a web page instead of the feed",
+		},
+		{
 			name: "nested sub-message error in readMsgPtr (Entity.TripUpdate)",
 			payload: encMsgField(2,
 				encMsgField(3, encTag(99, 6)), // unsupported wire type inside TripUpdate

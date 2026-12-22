@@ -218,6 +218,9 @@ func movFetchStopLive(ctx context.Context, p *movPoller, s *movStatic, lineID, s
 		return etas, at, true
 	}
 	movOnDemandMu.Unlock()
+	if cachedOnly(ctx) {
+		return nil, time.Time{}, false
+	}
 
 	body, err := p.getInteractive(ctx, fmt.Sprintf("/api/json/GetTiemposParada/ca/%d/%d/0", stopID, lineID))
 	if err != nil {

@@ -3,7 +3,7 @@
  * request per line. A new run aborts the old one.
  */
 import { createSignal } from 'solid-js';
-import { isAbortError, LatestRequest } from '../../../shared/api/client';
+import { isAbortError, LatestRequest, LIVE_AGAIN_MS, LIVE_TRIES } from '../../../shared/api/client';
 import type { Departure } from '../../../shared/api/line';
 import type { CatalogLine } from '../../../shared/api/lines';
 import type { FavoriteStop } from '../../../shared/stops/favorites';
@@ -13,6 +13,8 @@ export type FavDeparture = Departure & { lineColor?: string | null; lineTextColo
 export interface Arrival {
   status: 'ok' | 'error';
   departures: FavDeparture[];
+  /** Live times are still on their way. */
+  pending?: boolean;
 }
 export interface ExternalLine {
   lineRef: string;
@@ -69,11 +71,11 @@ export function createFavArrivals() {
   async function town(chunk: string[]): Promise<Map<string, Arrival>> {
     const failed: Arrival = { status: 'error', departures: [] };
     try {
-      const res = await ask<{ data?: Record<string, { error?: unknown; departures?: FavDeparture[] }> }>(
+      const res = await ask<{ data?: Record<string, { error?: unknown; departures?: FavDeparture[]; livePending?: boolean }> }>(
         `/api/mataro/stops/departures?stopIds=${encodeURIComponent(chunk.join(','))}`);
       return new Map(chunk.map((id) => {
         const data = res?.data?.[id];
-        return [id, !data || data.error ? failed : { status: 'ok' as const, departures: data.departures || [] }];
+        return [id, !data || data.error ? failed : { status: 'ok' as const, departures: data.departures || [], ...(data.livePending ? { pending: true } : {}) }];
       }));
     } catch (err) {
       if (isAbortError(err)) throw err;
@@ -83,12 +85,13 @@ export function createFavArrivals() {
 
   async function line(stopId: string, { lineRef, meta }: ExternalLine): Promise<Arrival> {
     try {
-      const res = await ask<{ success?: boolean; data?: { error?: unknown; departures?: FavDeparture[] } }>(
+      const res = await ask<{ success?: boolean; data?: { error?: unknown; departures?: FavDeparture[]; livePending?: boolean } }>(
         `/api/line/${encodeURIComponent(lineRef)}/stop/${encodeURIComponent(stopId)}/departures?direction=both`);
       if (!res?.success || !res.data || res.data.error) return { status: 'error', departures: [] };
       const code = meta?.code || lineRef.split(':').pop()!;
       return {
         status: 'ok',
+        ...(res.data.livePending ? { pending: true } : {}),
         departures: (res.data.departures ?? []).map((d) => ({
           ...d,
           lineId: d.lineId || lineRef,
@@ -103,7 +106,7 @@ export function createFavArrivals() {
     }
   }
 
-  async function fetchFor(stops: readonly FavoriteStop[]): Promise<void> {
+  async function fetchFor(stops: readonly FavoriteStop[], tries = 0): Promise<void> {
     cancel();
     const run = sequence;
     const unique = [...new Map(stops.map((s) => [String(s.id).trim(), s])).entries()].filter(([id]) => id);
@@ -130,18 +133,22 @@ export function createFavArrivals() {
         if (mine) answers.push(mine);
         write(part.id, {
           status: answers.some((a) => a.status === 'ok') ? 'ok' : 'error',
+          ...(answers.some((a) => a.pending) ? { pending: true } : {}),
           departures: answers.flatMap((a) => (a.status === 'ok' ? a.departures : [])).sort(byArrival),
         });
       })());
     }
     // Aborted runs end here without a word.
     await Promise.allSettled(tasks);
+    const late = unique.filter(([id]) => cache.get(id)?.pending).map(([, stop]) => stop);
+    if (run !== sequence || !late.length || tries === LIVE_TRIES) return;
+    setTimeout(() => { if (run === sequence) void fetchFor(late, tries + 1); }, LIVE_AGAIN_MS);
   }
 
   return {
     /** Reactive. */
     get: (stopId: string) => value().get(stopId),
-    fetch: fetchFor,
+    fetch: (stops: readonly FavoriteStop[]) => fetchFor(stops),
     has: (stopId: string) => cache.has(stopId),
     /** Forgets stops that are not starred any more. */
     keep(ids: ReadonlySet<string>): void {

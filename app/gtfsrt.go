@@ -789,8 +789,8 @@ func decodeEntity(b []byte) (e Entity, err error) {
 
 // decodeGtfsRealtime decodes a FeedMessage protobuf byte slice into Go structs.
 func decodeGtfsRealtime(b []byte) (*FeedMessage, error) {
-	if len(b) == 0 {
-		return &FeedMessage{}, nil
+	if len(b) == 0 || b[0] == '<' {
+		return &FeedMessage{}, notWebPage(b)
 	}
 	msg, r := &FeedMessage{}, &pbReader{b: b}
 	return msg, r.scan(func(t uint32, wt int) (err error) {

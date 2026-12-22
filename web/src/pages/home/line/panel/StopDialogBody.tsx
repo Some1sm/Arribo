@@ -80,8 +80,8 @@ export default function StopDialogBody() {
       : `/api/mataro/stop/${encodeURIComponent(open.id)}/departures`;
     const known = cache.get(key);
     setAnswer(known ? { key, board: known, error: null } : null);
-    request.json<{ success?: boolean; data?: Board }>(url)
-      .then((res) => {
+    request
+      .board<{ success?: boolean; data?: Board }>(url, (res) => {
         if (res.success && res.data) {
           cache.delete(key);
           if (cache.size >= CACHE) cache.delete(cache.keys().next().value!);

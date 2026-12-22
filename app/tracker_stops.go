@@ -390,10 +390,10 @@ func (t *MataroTracker) stopDepartures(stopID, lineID, direction any, opts *Obj)
 		stopInfo = O("id", sID, "name", "Parada "+sID)
 	}
 
-	liveArrivals := []any{}
+	liveArrivals, pending := []any{}, false
 	if knownStop && !truthy(opts.Get("skipSiri")) {
-		arr, err := t.w.siri.getStopArrivals(sID, cleanLineID)
-		if err != nil {
+		arr, late, err := t.stopArrivalsFor(sID, cleanLineID, opts)
+		if pending = late; err != nil {
 			log.Printf("[getStopDepartures] SIRI query error for stop %s: %s", sID, err.Error())
 		} else if arr != nil {
 			liveArrivals = arr
@@ -667,6 +667,7 @@ func (t *MataroTracker) stopDepartures(stopID, lineID, direction any, opts *Obj)
 			if board == nil {
 				continue
 			}
+			pending = pending || board.Bool("livePending")
 			deps, isArr := board.Get("departures").([]any)
 			if !isArr {
 				continue
@@ -1028,7 +1029,9 @@ func (t *MataroTracker) stopDepartures(stopID, lineID, direction any, opts *Obj)
 		"departures", final,
 		"totalDepartures", float64(len(final)),
 	)
-	if knownStop {
+	if pending {
+		result.Set("livePending", true)
+	} else if knownStop {
 		t.stopDeparturesMemoryCache.Set(cacheKey, &stopDepCacheEntry{timestamp: float64(nowMs()), data: result})
 		if t.stopDeparturesMemoryCache.Len() > 200 {
 			now := float64(nowMs())
@@ -1338,7 +1341,7 @@ func (t *MataroTracker) getTargetStopETA(lineID, stopID, direction any, opts *Ob
 			break
 		}
 	}
-	return O(
+	return withLivePending(sd, O(
 		"line", O("id", lID, "code", lID, "name", jsTrim(jsString(lineInfo.Get("name"))), "color", lineInfo.Get("color")),
 		"targetStop", O(
 			"id", sID,
@@ -1359,7 +1362,7 @@ func (t *MataroTracker) getTargetStopETA(lineID, stopID, direction any, opts *Ob
 			"firstServiceTomorrow", first,
 			"statusText", statusText,
 		),
-	)
+	))
 }
 
 // getLineCongestion colours route segments by the speed of nearby buses.

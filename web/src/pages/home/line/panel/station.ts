@@ -52,8 +52,8 @@ export function createStation() {
     }
     // At once from the last answer for this station, then anew.
     if (last?.key === at.key) setAnswer({ ...last, failed: false });
-    request.json<{ success?: boolean; data?: { departures?: BoardDeparture[] } }>(linePath(at.line, `/stop/${encodeURIComponent(at.id)}/departures?direction=${at.dir}`))
-      .then((res) => {
+    request
+      .board<{ success?: boolean; data?: { departures?: BoardDeparture[]; livePending?: boolean } }>(linePath(at.line, `/stop/${encodeURIComponent(at.id)}/departures?direction=${at.dir}`), (res) => {
         const departures = res?.success && Array.isArray(res.data?.departures) ? res.data.departures : null;
         if (departures) last = { key: at.key, departures };
         setAnswer({ key: at.key, departures, failed: !departures });

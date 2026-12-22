@@ -75,8 +75,8 @@ export function createStopPopups(map: L.Map) {
     };
     const none = () => show(`<div class="itin-stop-dep-empty">${esc(t('map.itin.stopDepsEmpty'))}</div>`);
     const direction = leg.direction !== undefined && leg.direction !== null && leg.direction !== '' ? `?direction=${encodeURIComponent(leg.direction)}` : '';
-    request.json<{ data?: { departures?: Departure[] }; departures?: Departure[] }>(`/api/line/${encodeURIComponent(lineId)}/stop/${encodeURIComponent(stopId)}/departures${direction}`)
-      .then((payload) => {
+    request
+      .board<{ data?: { departures?: Departure[]; livePending?: boolean }; departures?: Departure[] }>(`/api/line/${encodeURIComponent(lineId)}/stop/${encodeURIComponent(stopId)}/departures${direction}`, (payload) => {
         const list = payload.data?.departures ?? payload.departures ?? [];
         if (!list.length) {
           none();

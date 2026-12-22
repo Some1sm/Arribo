@@ -1,11 +1,14 @@
 import { flush } from 'solid-js';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createFavArrivals } from '../src/pages/home/landing/favArrivals';
+import { LIVE_AGAIN_MS } from '../src/shared/api/client';
 import type { FavoriteStop } from '../src/shared/stops/favorites';
 import { reply } from './helpers';
 
 const stop = (id: string, lines: unknown[]) => ({ id, name: id, lines }) as unknown as FavoriteStop;
 const departure = (minutesAway: number, extra: object = {}) => ({ departureTime: '12:00', minutesAway, ...extra });
+
+afterEach(() => { vi.useRealTimers(); });
 
 describe('arrivals of starred stops', () => {
   it('merges the lines of another operator in arrival order, and survives one of them failing', async () => {
@@ -38,5 +41,24 @@ describe('arrivals of starred stops', () => {
     expect(asked).toEqual([50, 3]);
     expect(favs.get('1')!.status).toBe('ok');
     expect(favs.get('53')!.status).toBe('error');
+  });
+
+  it('asks again only for the stops whose live times were on their way', async () => {
+    vi.useFakeTimers();
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const ids = new URL(url, 'https://x.test').searchParams.get('stopIds')!;
+      asked.push(ids);
+      return reply({ data: Object.fromEntries(ids.split(',').map((id) =>
+        [id, id === '2' && asked.length === 1 ? { livePending: true, departures: [departure(8)] } : { departures: [departure(5)] }])) });
+    }));
+    const favs = createFavArrivals();
+    await favs.fetch([stop('1', ['1']), stop('2', ['1'])]);
+    flush();
+    expect(favs.get('2')!.departures[0]!.minutesAway).toBe(8);
+    await vi.advanceTimersByTimeAsync(LIVE_AGAIN_MS * 4);
+    flush();
+    expect(asked).toEqual(['1,2', '2']);
+    expect(favs.get('2')!.departures[0]!.minutesAway).toBe(5);
   });
 });

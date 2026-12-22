@@ -22,6 +22,10 @@ export interface RequestOptions {
   parseErrorBody?: boolean;
 }
 
+/** Live times still on their way: how soon to ask again, and how often. */
+export const LIVE_AGAIN_MS = 1500;
+export const LIVE_TRIES = 4;
+
 const obsolete = () => new DOMException('Obsolete request', 'AbortError');
 const timedOutError = () => new DOMException('Request timed out', 'TimeoutError');
 
@@ -60,6 +64,27 @@ export class LatestRequest {
 
   json<T>(url: string, opts: RequestOptions = {}): Promise<T> {
     return this.run(opts, (life) => this.fetchJson<T>(url, life, life.opts));
+  }
+
+  /**
+   * A departure board. When the operator is slow the server answers with the timetable and
+   * `livePending`: `show` gets that, and the board is asked again until the live times are in.
+   */
+  async board<T extends { data?: object | null }>(url: string, show: (answer: T) => void): Promise<void> {
+    for (let tries = 0; ; tries++) {
+      let answer: T;
+      try {
+        answer = await this.json<T>(url);
+      } catch (err) {
+        if (!tries || isAbortError(err)) throw err;
+        return; // the timetable is on the screen already
+      }
+      show(answer);
+      if (!(answer?.data as { livePending?: boolean } | null | undefined)?.livePending || tries === LIVE_TRIES) return;
+      const mine = this.generation;
+      await new Promise((resolve) => setTimeout(resolve, LIVE_AGAIN_MS));
+      if (this.generation !== mine) throw obsolete();
+    }
   }
 
   /** Several requests that live and die together; each settles on its own. */

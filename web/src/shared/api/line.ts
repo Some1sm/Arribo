@@ -145,6 +145,8 @@ export interface TargetEta {
   allDepartures?: Departure[];
   serviceStatus?: { isOperating?: boolean; period?: string; firstServiceTomorrow?: string; statusText?: string };
   calendarInfo?: { calendarTag?: string };
+  /** The operator is slow: these are the timetable's times, ask again. */
+  livePending?: boolean;
   [field: string]: unknown;
 }
 

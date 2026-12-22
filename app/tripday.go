@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -79,4 +80,13 @@ func tripServiceDayRef(tu *TripUpdate, dayStart int64) (time.Time, error) {
 func beforeOrigin(ctx context.Context, tt *rtTimetable, tripID string, ref time.Time, sec, pred int64) bool {
 	orig, has := tt.originSec(ctx, tripID)
 	return has && sec > orig && pred < ref.Unix()+orig-railOriginSlack
+}
+
+// notWebPage names what a feed that starts with "<" is: FGC now and then
+// sends an error page with status 200.
+func notWebPage(b []byte) error {
+	if len(b) == 0 {
+		return nil
+	}
+	return errors.New("the server sent a web page instead of the feed")
 }

@@ -209,18 +209,21 @@ export async function refresh(fit = false, background = false): Promise<void> {
   const query = `?direction=${direction}`;
   const etaTask = station
     ? Promise.resolve(null)
-    : etaRequest.json<Answer<TargetEta>>(linePath(line, `/target-eta${query}${saved ? `&stopId=${encodeURIComponent(saved)}` : ''}`))
-      .then((res) => (res.success && res.data ? res.data : null))
-      .catch((err: unknown) => {
-        if (!isAbortError(err)) console.error('Target ETA error:', err);
-        return null;
-      })
-      .then((eta) => {
-        if (!eta || !current()) return null;
+    // Done with the first answer: the live times of a slow server come later.
+    : new Promise<TargetEta | null>((done) => {
+      etaRequest.board<Answer<TargetEta>>(linePath(line, `/target-eta${query}${saved ? `&stopId=${encodeURIComponent(saved)}` : ''}`), ({ success, data: eta }) => {
+        if (!success || !eta || !current()) {
+          done(null);
+          return;
+        }
         remember(etaCache, `${line}_${direction}_${saved ?? stopId(eta.targetStop)}`, { at: Date.now(), eta }, ETA_CACHE);
         setArrivals({ status: 'ready', stop: eta.targetStop, eta });
-        return eta;
+        done(eta);
+      }).catch((err: unknown) => {
+        if (!isAbortError(err)) console.error('Target ETA error:', err);
+        done(null);
       });
+    });
   if (station) etaRequest.cancel();
 
   try {
