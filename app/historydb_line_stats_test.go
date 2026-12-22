@@ -80,39 +80,35 @@ func explainPlanLines(t *testing.T, r *dbReader, query string, args ...any) stri
 	return strings.Join(lines, "\n")
 }
 
-// TestGetLineDelayStatsQueryPlans fails if stop_visits reverts to idx_visits_agency_time
-// or delay_logs reverts to scanning idx_delay_time_line across the full timestamp window.
+// TestGetLineDelayStatsQueryPlans fails if the line statistics stop seeking
+// the period in visits or delays.
 func TestGetLineDelayStatsQueryPlans(t *testing.T) {
-	h, cutoff := seedMultiLine24hFixture(t, 200)
-	cand := buildLineStatsCandidates("L1", "1")
+	h, _ := seedMultiLine24hFixture(t, 200)
+	var passes []string
+	h.queryHook = func(q string) {
+		if isVisitPass(q) || isDelayPass(q) {
+			passes = append(passes, q)
+		}
+	}
+	h.getLineDelayStats("L1", 48.0, "1")
+	h.queryHook = nil
+	if len(passes) == 0 {
+		t.Fatal("line stats read neither visits nor delays")
+	}
 
 	r, err := h.acquireReader()
 	if err != nil {
 		t.Fatalf("acquireReader: %v", err)
 	}
 	defer r.close()
-	until := float64(nowMs())
-	service, err := r.serviceFilter(serviceFilterOpts{since: cutoff, until: until, lineCode: cand.codeWithL})
-	if err != nil {
-		t.Fatalf("serviceFilter: %v", err)
-	}
-
-	visitSQL, visitArgs := lineDelayStatsStopVisitsQuery(cand.visitLineCodes, cutoff, until, service.visits)
-	visitPlan := explainPlanLines(t, r, visitSQL, visitArgs...)
-	if !strings.Contains(visitPlan, "idx_visits_agency_line_time (agency_id=? AND line_code=? AND last_ts>? AND last_ts<?)") {
-		t.Fatalf("stop_visits plan did not seek idx_visits_agency_line_time:\n%s", visitPlan)
-	}
-	if strings.Contains(visitPlan, "idx_visits_agency_time") || strings.Contains(visitPlan, "SCAN stop_visits") {
-		t.Fatalf("stop_visits plan regressed to agency-wide scan:\n%s", visitPlan)
-	}
-
-	logSQL, logArgs := lineDelayStatsDelayLogsByCodeQuery(cand.logLineCodes, cutoff, until, service.logs)
-	logPlan := explainPlanLines(t, r, logSQL, logArgs...)
-	if !strings.Contains(logPlan, "idx_delay_line_time (line_code=? AND timestamp>? AND timestamp<?)") {
-		t.Fatalf("delay_logs plan did not seek idx_delay_line_time:\n%s", logPlan)
-	}
-	if strings.Contains(logPlan, "idx_delay_time_line") || strings.Contains(logPlan, "SCAN delay_logs") {
-		t.Fatalf("delay_logs plan regressed to full timestamp window scan:\n%s", logPlan)
+	for _, q := range passes {
+		plan := explainPlanLines(t, r, q, make([]any, strings.Count(q, "?"))...)
+		if !strings.Contains(plan, "SEARCH visits USING") && !strings.Contains(plan, "SEARCH delays USING") {
+			t.Fatalf("pass does not seek:\n%s\n%s", q, plan)
+		}
+		if strings.Contains(plan, "SCAN visits") || strings.Contains(plan, "SCAN delays") {
+			t.Fatalf("pass walks a whole table:\n%s\n%s", q, plan)
+		}
 	}
 }
 

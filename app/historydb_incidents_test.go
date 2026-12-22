@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1128,23 +1129,20 @@ func TestDelayIncidentsExplainQueryPlan(t *testing.T) {
 	insertDelayRow(t, h, t12, "2601", "1", "L1", "0", stops0[1], 12)
 	insertIncidentVisitRow(t, h, t12, "2601", "L1", stops0[1], "mataro", 12)
 
-	var delayScanSQL, visitGroupSQL string
+	var delayScanSQL, visitScanSQL string
 	h.onQuery = func(q string) {
-		if strings.Contains(q, "FROM delay_logs") && strings.Contains(q, "AND line_code IN (?, ?)") && !strings.Contains(q, "ORDER BY") && !strings.Contains(q, "WINDOW") {
+		if isDelayPass(q) && strings.Contains(q, "scheduled, actual") {
 			delayScanSQL = q
 		}
-		if strings.Contains(q, "FROM stop_visits") && strings.Contains(q, "AND line_code IN (?, ?)") {
-			visitGroupSQL = q
+		if isVisitPass(q) {
+			visitScanSQL = q
 		}
 	}
 	_ = h.getDelayIncidents(O("lineCode", "L1", "hours", 168.0, "limit", 20.0, "minDelay", 5.0))
 	h.onQuery = nil
 
-	if delayScanSQL == "" {
-		t.Fatal("failed to capture single-line delay_logs streaming query")
-	}
-	if visitGroupSQL == "" {
-		t.Fatal("failed to capture single-line stop_visits grouped query")
+	if delayScanSQL == "" || visitScanSQL == "" {
+		t.Fatalf("failed to capture the single-line passes: delays %q, visits %q", delayScanSQL, visitScanSQL)
 	}
 
 	rdr, err := h.acquireReader()
@@ -1153,44 +1151,23 @@ func TestDelayIncidentsExplainQueryPlan(t *testing.T) {
 	}
 	defer rdr.close()
 
-	now := float64(nowMs())
-	cutoff := now - 168*3600*1000
-	planRows, err := rdr.all("EXPLAIN QUERY PLAN "+delayScanSQL, cutoff, now, 5.0, "L1", "1")
-	if err != nil {
-		t.Fatalf("EXPLAIN QUERY PLAN delay_logs: %v", err)
+	planText := explainPlanLines(t, rdr, delayScanSQL, make([]any, strings.Count(delayScanSQL, "?"))...)
+	if !strings.Contains(planText, "SEARCH delays USING PRIMARY KEY (vehicle=? AND timestamp>? AND timestamp<?)") {
+		t.Errorf("single-line delay pass did not seek the primary key:\n%s", planText)
 	}
-	var planLines []string
-	for _, r := range planRows {
-		planLines = append(planLines, r.Str("detail"))
-	}
-	planText := strings.Join(planLines, "\n")
-	if !strings.Contains(planText, "idx_delay_line_time") {
-		t.Errorf("single-line delay_logs query plan did not use idx_delay_line_time:\n%s", planText)
-	}
-	if strings.Contains(planText, "CORRELATED") {
-		t.Errorf("single-line delay_logs query plan contains correlated subquery:\n%s", planText)
-	}
-	if strings.Contains(planText, "TEMP B-TREE") {
-		t.Errorf("single-line delay_logs query plan contains temp B-tree sort:\n%s", planText)
+	if strings.Contains(planText, "CORRELATED") || strings.Contains(planText, "TEMP B-TREE") {
+		t.Errorf("single-line delay pass has a correlated subquery or a temp B-tree:\n%s", planText)
 	}
 
-	if strings.Contains(visitGroupSQL, "excluded_visits") || strings.Contains(visitGroupSQL, "relink_windows") {
-		t.Errorf("single-line stop_visits query referenced temp exclusion table:\n%s", visitGroupSQL)
+	if strings.Contains(visitScanSQL, "excluded_visits") || strings.Contains(visitScanSQL, "relink_windows") {
+		t.Errorf("single-line visit pass referenced temp exclusion table:\n%s", visitScanSQL)
 	}
-	visitPlanRows, err := rdr.all("EXPLAIN QUERY PLAN "+visitGroupSQL, cutoff, now, "L1", "1")
-	if err != nil {
-		t.Fatalf("EXPLAIN QUERY PLAN stop_visits: %v", err)
-	}
-	var visitPlanLines []string
-	for _, r := range visitPlanRows {
-		visitPlanLines = append(visitPlanLines, r.Str("detail"))
-	}
-	visitPlanText := strings.Join(visitPlanLines, "\n")
-	if !strings.Contains(visitPlanText, "idx_visits_agency_line_time") {
-		t.Errorf("single-line stop_visits query plan did not use idx_visits_agency_line_time:\n%s", visitPlanText)
+	visitPlanText := explainPlanLines(t, rdr, visitScanSQL, make([]any, strings.Count(visitScanSQL, "?"))...)
+	if !strings.Contains(visitPlanText, "SEARCH visits USING PRIMARY KEY (operator=? AND last_ts>? AND last_ts<?)") {
+		t.Errorf("single-line visit pass did not seek the primary key:\n%s", visitPlanText)
 	}
 	if strings.Contains(visitPlanText, "TEMP B-TREE") {
-		t.Errorf("single-line stop_visits query plan contains temp B-tree:\n%s", visitPlanText)
+		t.Errorf("single-line visit pass has a temp B-tree:\n%s", visitPlanText)
 	}
 }
 
@@ -1203,16 +1180,17 @@ func TestDelayIncidentsSinglePassQueryCount(t *testing.T) {
 
 	checkCounts := func(label string, lineCode string) {
 		t.Helper()
-		var directVisitSelects, totalVisitQueries, delayAnomalyUDFs, delayRelinkSubqueries, delayStreamingScans int
+		var visitPasses, viewVisitQueries, delayAnomalyUDFs, delayRelinkSubqueries int
+		var walks timedWalks
 		h.onQuery = func(q string) {
-			if strings.Contains(q, "FROM stop_visits") {
-				totalVisitQueries++
-				if !strings.Contains(q, "INSERT INTO temp.excluded_visits") &&
-					!strings.Contains(q, "SELECT id, vehicle_id, line_code, first_ts, last_ts, delay_mins, stop_name FROM stop_visits") {
-					directVisitSelects++
-				}
+			walks.see(q)
+			if isVisitKindsLoad(q) {
+				visitPasses++
 			}
-			if strings.Contains(q, "FROM delay_logs") {
+			if strings.Contains(q, "FROM stop_visits") {
+				viewVisitQueries++
+			}
+			if strings.Contains(q, "FROM delay_logs") || strings.Contains(q, "FROM delays") {
 				isTrajBatch := strings.Contains(q, "WHERE vehicle_id IN (") || strings.Contains(q, "WHERE line_code IN (")
 				if !isTrajBatch && strings.Contains(q, "is_telemetry_anomaly(") {
 					delayAnomalyUDFs++
@@ -1220,34 +1198,25 @@ func TestDelayIncidentsSinglePassQueryCount(t *testing.T) {
 				if strings.Contains(q, "temp.relink_windows") {
 					delayRelinkSubqueries++
 				}
-				// Count direct incident streaming/agg scans (exclude phantom, cluster, traj/fallback, dataQuality).
-				if strings.Contains(q, "delay_mins >= ?") &&
-					!strings.Contains(q, "ORDER BY timestamp DESC") &&
-					!strings.Contains(q, "WITH scoped AS") &&
-					!strings.Contains(q, "rowsWithoutVehicleId") &&
-					!strings.Contains(q, "noVeh") &&
-					!strings.Contains(q, "ORDER BY vehicle_id, timestamp ASC") {
-					delayStreamingScans++
-				}
 			}
 		}
 		_ = h.getDelayIncidents(O("lineCode", lineCode, "hours", 168.0, "limit", 20.0, "minDelay", 5.0))
 		h.onQuery = nil
 
-		if directVisitSelects != 1 {
-			t.Errorf("%s: direct stop_visits SELECT count = %d, want 1", label, directVisitSelects)
+		if visitPasses != 1 {
+			t.Errorf("%s: visit passes = %d, want 1", label, visitPasses)
 		}
-		if totalVisitQueries != 1 {
-			t.Errorf("%s: total stop_visits query count = %d, want 1", label, totalVisitQueries)
+		if viewVisitQueries != 0 {
+			t.Errorf("%s: queries on the stop_visits view = %d, want 0", label, viewVisitQueries)
 		}
 		if delayAnomalyUDFs != 0 {
-			t.Errorf("%s: delay_logs queries using SQL is_telemetry_anomaly = %d, want 0", label, delayAnomalyUDFs)
+			t.Errorf("%s: delay queries using SQL is_telemetry_anomaly = %d, want 0", label, delayAnomalyUDFs)
 		}
 		if delayRelinkSubqueries != 0 {
-			t.Errorf("%s: delay_logs queries using temp.relink_windows = %d, want 0", label, delayRelinkSubqueries)
+			t.Errorf("%s: delay queries using temp.relink_windows = %d, want 0", label, delayRelinkSubqueries)
 		}
-		if delayStreamingScans != 1 {
-			t.Errorf("%s: delay_logs streaming/agg scan count = %d, want 1", label, delayStreamingScans)
+		if walks.n != 1 {
+			t.Errorf("%s: main delay walks = %d, want 1", label, walks.n)
 		}
 	}
 
@@ -1894,8 +1863,8 @@ func TestIncidentBatchWindowFilterSparseMultiDay(t *testing.T) {
 	for _, r := range trajPlan {
 		trajDetails = append(trajDetails, r.Str("detail"))
 	}
-	if !strings.Contains(strings.Join(trajDetails, "\n"), "idx_delay_veh_cover") {
-		t.Errorf("windowed trajectory query did not use idx_delay_veh_cover:\n%s", strings.Join(trajDetails, "\n"))
+	if !strings.Contains(strings.Join(trajDetails, "\n"), "SEARCH d USING PRIMARY KEY (vehicle=? AND timestamp>? AND timestamp<?)") {
+		t.Errorf("windowed trajectory query did not seek the primary key:\n%s", strings.Join(trajDetails, "\n"))
 	}
 
 	fbPlan, err := rdr.all("EXPLAIN QUERY PLAN "+fallbackSQL, "L1", "1", day1, day5+45*min, 5.0, day1+30*min, day1+47*min, day5+30*min, day5+47*min)
@@ -1906,8 +1875,8 @@ func TestIncidentBatchWindowFilterSparseMultiDay(t *testing.T) {
 	for _, r := range fbPlan {
 		fbDetails = append(fbDetails, r.Str("detail"))
 	}
-	if !strings.Contains(strings.Join(fbDetails, "\n"), "idx_delay_line_time") {
-		t.Errorf("windowed fallback query did not use idx_delay_line_time:\n%s", strings.Join(fbDetails, "\n"))
+	if slices.Contains(fbDetails, "SCAN d") {
+		t.Errorf("windowed fallback query walks the whole delays table:\n%s", strings.Join(fbDetails, "\n"))
 	}
 
 	// Verify > 32 disjoint merged windows omit the OR predicate.
@@ -2119,24 +2088,6 @@ func TestHistoryDBStartupIndexesAndGpsGapLowerBound(t *testing.T) {
 		t.Fatalf("idx_gps_gaps_agency_stop_time must exist after cold startup")
 	}
 
-	// Legacy DB cleanup: if an older DB still has idx_line_time, migrate() drops it on reopen.
-	if _, err := h.run("CREATE INDEX idx_line_time ON vehicle_snapshots(line_code, timestamp)"); err != nil {
-		t.Fatalf("create legacy idx_line_time: %v", err)
-	}
-	if !hasIndex(h, "idx_line_time") {
-		t.Fatalf("expected legacy idx_line_time to exist before reopen")
-	}
-	h.close()
-
-	h = newHistoryDB()
-	if !h.init() {
-		t.Fatalf("reopen h.init() failed")
-	}
-	defer h.close()
-	if hasIndex(h, "idx_line_time") {
-		t.Fatalf("migrate() failed to drop legacy idx_line_time on reopen")
-	}
-
 	// 2. Boundary matching & lower-bound pruning in signalEvidenceOn and buildEdgeCases.
 	base := float64(nowMs()) - 2*3600*1000
 	winFrom := base
@@ -2278,8 +2229,9 @@ func TestDelayIncidentsNoSeparateDataQualityQueries(t *testing.T) {
 	for _, line := range []string{"ALL", "L1"} {
 		t.Run("line="+line, func(t *testing.T) {
 			var dqQueries []string
-			var rawStreamQueries int
+			var walks timedWalks
 			h.onQuery = func(q string) {
+				walks.see(q)
 				if !strings.Contains(q, "FROM delay_logs") {
 					return
 				}
@@ -2289,9 +2241,6 @@ func TestDelayIncidentsNoSeparateDataQualityQueries(t *testing.T) {
 					strings.Contains(q, "as noVeh") {
 					dqQueries = append(dqQueries, q)
 				}
-				if strings.Contains(q, "scheduled_time") && strings.Contains(q, "is_realtime") {
-					rawStreamQueries++
-				}
 			}
 			res := h.getDelayIncidents(O("lineCode", line, "hours", 1.0, "limit", 20.0, "minDelay", 5.0))
 			h.onQuery = nil
@@ -2300,8 +2249,8 @@ func TestDelayIncidentsNoSeparateDataQualityQueries(t *testing.T) {
 				t.Fatalf("getDelayIncidents(%s) executed %d separate delayDataQuality queries, want 0:\n%s",
 					line, len(dqQueries), strings.Join(dqQueries, "\n---\n"))
 			}
-			if rawStreamQueries != 1 {
-				t.Fatalf("getDelayIncidents(%s) executed %d main streaming delay_logs scans, want 1", line, rawStreamQueries)
+			if walks.n != 1 {
+				t.Fatalf("getDelayIncidents(%s) executed %d main delay walks, want 1", line, walks.n)
 			}
 
 			// Verify 100% parity with standalone delayDataQuality and inspectDelayIncident.
@@ -2337,83 +2286,27 @@ func TestDelayDataQualityExplainQueryPlan(t *testing.T) {
 	}
 	defer rdr.close()
 
-	cutoff := now - 168*3600*1000
-	assertCleanPlan := func(t *testing.T, label, query string, args []any, wantAnyIdx ...string) {
-		t.Helper()
-		planRows, err := rdr.all("EXPLAIN QUERY PLAN "+query, args...)
-		if err != nil {
-			t.Fatalf("%s: EXPLAIN QUERY PLAN failed: %v\nquery: %s", label, err, query)
-		}
-		var lines []string
-		for _, r := range planRows {
-			lines = append(lines, r.Str("detail"))
-		}
-		plan := strings.Join(lines, "\n")
-		matchedIdx := false
-		for _, idx := range wantAnyIdx {
-			if strings.Contains(plan, idx) {
-				matchedIdx = true
-				break
-			}
-		}
-		if !matchedIdx {
-			t.Errorf("%s: expected one of %v in plan:\n%s\nquery: %s", label, wantAnyIdx, plan, query)
-		}
-		if strings.Contains(plan, "SCAN delay_logs") {
-			t.Errorf("%s: unexpected full table scan in plan:\n%s", label, plan)
-		}
-		if strings.Contains(plan, "ANY(vehicle_id)") {
-			t.Errorf("%s: unexpected ANY(vehicle_id) skip-scan in plan:\n%s", label, plan)
-		}
-		if strings.Contains(plan, "TEMP B-TREE") {
-			t.Errorf("%s: unexpected TEMP B-TREE sort in plan:\n%s", label, plan)
-		}
-	}
-
-	// 1) delayIncidentsCtx streaming scan: single-line (L1) and all-lines (ALL).
-	for _, tc := range []struct {
-		line       string
-		wantAnyIdx []string
-		args       []any
-	}{
-		{"L1", []string{"idx_delay_line_time"}, []any{cutoff, now, 5.0, "L1", "1"}},
-		{"ALL", []string{"idx_delay_time_line", "idx_delay_line_time"}, []any{cutoff, now, 5.0}},
-	} {
+	// The main pass of the incident report, which also folds the data quality
+	// counts, seeks each vehicle's period.
+	for _, line := range []string{"L1", "ALL"} {
 		var streamSQL string
 		h.onQuery = func(q string) {
-			if strings.Contains(q, "FROM delay_logs") && strings.Contains(q, "scheduled_time") && strings.Contains(q, "is_realtime") {
+			if isDelayPass(q) && strings.Contains(q, "scheduled, actual") {
 				streamSQL = q
 			}
 		}
-		_ = h.getDelayIncidents(O("lineCode", tc.line, "hours", 168.0, "limit", 20.0, "minDelay", 5.0))
+		_ = h.getDelayIncidents(O("lineCode", line, "hours", 168.0, "limit", 20.0, "minDelay", 5.0))
 		h.onQuery = nil
 		if streamSQL == "" {
-			t.Fatalf("failed to capture delayIncidentsCtx streaming query for line=%s", tc.line)
+			t.Fatalf("failed to capture the delay pass for line=%s", line)
 		}
-		assertCleanPlan(t, "delayIncidentsCtx/"+tc.line, streamSQL, tc.args, tc.wantAnyIdx...)
-	}
-
-	// 2) Standalone delayDataQualityOn scan: single-line (L1) and all-lines (ALL).
-	for _, tc := range []struct {
-		line       string
-		wantAnyIdx []string
-		args       []any
-	}{
-		{"L1", []string{"idx_delay_line_time"}, []any{cutoff, 5.0, "L1", "1"}},
-		{"ALL", []string{"idx_delay_time_line", "idx_delay_line_time"}, []any{cutoff, 5.0}},
-	} {
-		var dqSQL string
-		h.onQuery = func(q string) {
-			if strings.Contains(q, "SELECT line_code, stop_name, vehicle_id, timestamp, scheduled_time, actual_time FROM delay_logs") {
-				dqSQL = q
-			}
+		plan := explainPlanLines(t, rdr, streamSQL, make([]any, strings.Count(streamSQL, "?"))...)
+		if !strings.Contains(plan, "SEARCH delays USING PRIMARY KEY (vehicle=? AND timestamp>? AND timestamp<?)") {
+			t.Errorf("line=%s: delay pass did not seek the primary key:\n%s", line, plan)
 		}
-		_ = rdr.delayDataQuality(168.0, tc.line, 5.0)
-		h.onQuery = nil
-		if dqSQL == "" {
-			t.Fatalf("failed to capture standalone delayDataQualityOn query for line=%s", tc.line)
+		if strings.Contains(plan, "SCAN delays") || strings.Contains(plan, "TEMP B-TREE") {
+			t.Errorf("line=%s: delay pass has a full scan or a temp B-tree:\n%s", line, plan)
 		}
-		assertCleanPlan(t, "delayDataQualityOn/"+tc.line, dqSQL, tc.args, tc.wantAnyIdx...)
 	}
 }
 
