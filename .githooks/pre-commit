@@ -15,6 +15,7 @@ go_files=""
 has_js=0
 eslint_files=""
 need_docs=0
+web_changed=0
 
 append_line() {
   if [ -z "$1" ]; then
@@ -42,13 +43,19 @@ for f in $staged_files; do
   esac
 
   case "$f" in
-    eslint.config.js|public/sw.js|public/js/*.js|scripts/*.js|test/*.js|test/*.cjs)
+    web/*)
+      web_changed=1
+      ;;
+  esac
+
+  case "$f" in
+    eslint.config.js|scripts/*.js|test/*.js|test/*.cjs)
       eslint_files=$(append_line "$eslint_files" "$f")
       ;;
   esac
 
   case "$f" in
-    README.md|AGENTS.md|OPERATIONS.md|CLAUDE.md|UI_GUIDE.md|app/README.md|package.json|eslint.config.js|compose.yaml|.env.example|app/*.go|scripts/*|public/*|test/*|docs/*)
+    README.md|AGENTS.md|OPERATIONS.md|CLAUDE.md|UI_GUIDE.md|app/README.md|web/README.md|package.json|eslint.config.js|compose.yaml|.env.example|app/*.go|scripts/*|web/*|test/*|docs/*)
       need_docs=1
       ;;
   esac
@@ -56,8 +63,8 @@ done
 
 for f in $deleted_files; do
   case "$f" in
-    UI_GUIDE.md|app/README.md|eslint.config.js|compose.yaml|.env.example|app/*.go|scripts/*|public/*|test/*|docs/*)
-      need_docs=1
+    web/*)
+      web_changed=1
       ;;
   esac
 done
@@ -120,6 +127,23 @@ run_eslint() {
   fi
 }
 
+# web/ has its own TypeScript and ESLint setup, and its installed tools are built for this machine,
+# so there is no Docker fallback.
+run_web_checks() {
+  if [ ! -d web/node_modules ]; then
+    echo "pre-commit: web/ files are staged but web/node_modules is missing." >&2
+    echo "Install the frontend's dependencies first with: (cd web && npm ci)" >&2
+    return 1
+  fi
+  if ! command -v npm >/dev/null 2>&1; then
+    echo "pre-commit: 'npm' is not available on PATH; web/ cannot be type-checked or linted." >&2
+    echo "Install Node.js, then run in web/: npm run typecheck && npm run lint" >&2
+    return 127
+  fi
+  (cd web && npm run -s typecheck) || return 1
+  (cd web && npm run -s lint) || return 1
+}
+
 run_docs_check() {
   if command -v node >/dev/null 2>&1; then
     node scripts/docs_check.js
@@ -170,6 +194,10 @@ if [ -n "$eslint_files" ]; then
   IFS=$old_ifs
 
   run_eslint "$@"
+fi
+
+if [ "$web_changed" -eq 1 ]; then
+  run_web_checks
 fi
 
 if [ "$need_docs" -eq 1 ]; then
