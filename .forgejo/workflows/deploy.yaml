@@ -216,6 +216,20 @@ jobs:
       - name: Fetch Repository
         uses: http://forgejo:3000/vps-common/forgejo-actions/checkout@v1.1
 
+      # A server never converts its history file, and does not start on one of an
+      # older format. Ask before touching the running container.
+      - name: Build the image and check the history file
+        shell: sh
+        run: |
+          docker build -t arribo-arribo:next .
+          if ! docker run --rm --network none --user 1000:1000 \
+              -v /home/server/containers/apps-dave/arribo/data:/app/data \
+              arribo-arribo:next migrate --check /app/data/transit_history.db; then
+            echo ">>> Nothing was deployed: the running version is untouched."
+            echo ">>> Convert the history file with arribo-arribo:next (OPERATIONS.md, 'Converting the history database'), then run this job again."
+            exit 1
+          fi
+
       - name: Keep the running image for rollback
         shell: sh
         run: |

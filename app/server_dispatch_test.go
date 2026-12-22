@@ -158,8 +158,19 @@ func TestServeStaticHeadersAndCompressionGate(t *testing.T) {
 	writeTestFile(t, pub, "js/app.js", largeJS)
 	writeTestFile(t, pub, "css/base.css", largeCSS)
 	writeTestFile(t, pub, "subdir/index.html", "<html>sub</html>")
+	writeTestFile(t, pub, "assets/app-a1b2c3.js", largeJS)
+	writeTestFile(t, pub, "manifest.webmanifest", "{}")
 
 	s := newDispatchTestServer(pub)
+
+	t.Run("only files under assets/ are immutable by name", func(t *testing.T) {
+		for path, want := range map[string]string{"/assets/app-a1b2c3.js": "public, max-age=31536000, immutable", "/assets/../manifest.webmanifest": "public, max-age=300"} {
+			rec := serveReq(s, http.MethodGet, path, nil)
+			if got := rec.Header().Get("Cache-Control"); rec.Code != http.StatusOK || got != want {
+				t.Errorf("%s: %d %q, want 200 %q", path, rec.Code, got, want)
+			}
+		}
+	})
 
 	t.Run("onHeaders sets no-store for html and sw.js", func(t *testing.T) {
 		for _, path := range []string{"/page.html", "/sw.js"} {

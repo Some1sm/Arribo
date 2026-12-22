@@ -69,6 +69,22 @@ func TestCompressedCacheKeepsRepeatedPublicAnswersOnly(t *testing.T) {
 	}
 }
 
+func TestCompressedCacheStreamsWhatIsTooBigToKeep(t *testing.T) {
+	c := newCompressedCache()
+	for i, want := range []bool{false, true, false, false} {
+		data, keep := c.lookup("k")
+		if data != nil || keep != want {
+			t.Fatalf("lookup %d: data %d bytes, keep %v, want none and %v", i+1, len(data), keep, want)
+		}
+		if keep {
+			c.store("k", make([]byte, compressedCacheMaxEntry+1))
+		}
+	}
+	if c.bytes != 0 {
+		t.Fatalf("%d bytes kept", c.bytes)
+	}
+}
+
 func TestCompressedCacheIsBounded(t *testing.T) {
 	c := newCompressedCache()
 	c.lookup("big")

@@ -120,6 +120,7 @@ type compressedCache struct {
 type compressedEntry struct {
 	key  string
 	data []byte
+	big  bool // over compressedCacheMaxEntry: sent as it is compressed, every time
 }
 
 func newCompressedCache() *compressedCache {
@@ -128,13 +129,15 @@ func newCompressedCache() *compressedCache {
 
 var responseCompressed = newCompressedCache()
 
-// lookup returns the stored bytes, and whether the content was seen before.
-func (c *compressedCache) lookup(key string) (data []byte, seen bool) {
+// lookup returns the stored bytes or, without them, whether they are worth
+// keeping: the content was seen before and is not too big.
+func (c *compressedCache) lookup(key string) (data []byte, keep bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if el, ok := c.entries[key]; ok {
 		c.order.MoveToFront(el)
-		return el.Value.(*compressedEntry).data, true
+		e := el.Value.(*compressedEntry)
+		return e.data, !e.big
 	}
 	c.entries[key] = c.order.PushFront(&compressedEntry{key: key})
 	c.trim()
@@ -142,9 +145,6 @@ func (c *compressedCache) lookup(key string) (data []byte, seen bool) {
 }
 
 func (c *compressedCache) store(key string, data []byte) {
-	if len(data) > compressedCacheMaxEntry {
-		return
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	el, ok := c.entries[key]
@@ -152,6 +152,10 @@ func (c *compressedCache) store(key string, data []byte) {
 		return
 	}
 	e := el.Value.(*compressedEntry)
+	if len(data) > compressedCacheMaxEntry {
+		e.big = true
+		return
+	}
 	c.bytes += len(data) - len(e.data)
 	e.data = data
 	c.trim()
@@ -215,9 +219,9 @@ func (res *xres) writeCompressed(method string) error {
 	if key == "" {
 		return compressTo(res.w, method, res.writeBody)
 	}
-	data, seen := responseCompressed.lookup(key)
+	data, keep := responseCompressed.lookup(key)
 	if data == nil {
-		if !seen {
+		if !keep {
 			return compressTo(res.w, method, res.writeBody)
 		}
 		var buf bytes.Buffer

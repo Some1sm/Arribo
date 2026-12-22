@@ -11,8 +11,6 @@ package sqlitec
 /*
 #cgo CFLAGS: -O2 -std=gnu11
 #cgo LDFLAGS: -lm
-#cgo noescape ax_step_rows
-#cgo noescape ax_run
 #cgo noescape ax_bind
 #cgo nocallback ax_bind
 #include <stdlib.h>

@@ -310,17 +310,7 @@ func checkHistoryFile(path string) error {
 	if _, err := os.Stat(path); err != nil {
 		return nil
 	}
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		return nil
-	}
-	defer db.Close()
-	conn, err := db.Conn(context.Background())
-	if err != nil {
-		return nil
-	}
-	defer conn.Close()
-	err = checkFormatOn(conn)
+	err := readHistoryFormat(path)
 	var refused formatError
 	if errors.As(err, &refused) {
 		return err
@@ -328,13 +318,36 @@ func checkHistoryFile(path string) error {
 	return nil
 }
 
+// readHistoryFormat is checkFormat for a file that exists.
+func readHistoryFormat(path string) error {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	return checkFormatOn(conn)
+}
+
 // createSchema creates whatever a history file lacks. It must run after
-// checkFormat.
+// checkFormat. All or nothing: a new file left with tables but without its
+// format number would be taken for one of an older version.
 func (h *HistoryDB) createSchema(ctx context.Context) error {
-	for _, q := range []string{historyPragmas, compactTablesSQL, compactIndexesSQL, smallTablesSQL, compactViewsSQL(),
-		"DROP TABLE IF EXISTS migration_state",
-		fmt.Sprintf("PRAGMA user_version = %d", historyFormat)} {
+	for _, q := range []string{historyPragmas, "BEGIN IMMEDIATE"} {
 		if err := h.execCtx(ctx, q); err != nil {
+			return err
+		}
+	}
+	for _, q := range []string{compactTablesSQL, compactIndexesSQL, smallTablesSQL, compactViewsSQL(),
+		"DROP TABLE IF EXISTS migration_state",
+		fmt.Sprintf("PRAGMA user_version = %d", historyFormat),
+		"COMMIT"} {
+		if err := h.execCtx(ctx, q); err != nil {
+			h.rollbackWriterCleanup()
 			return err
 		}
 	}

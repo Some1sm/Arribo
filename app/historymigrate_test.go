@@ -374,3 +374,49 @@ func TestMigrateHistoryRefuses(t *testing.T) {
 		return fresh(dir)
 	})
 }
+
+func TestMigrateCheckSaysWhetherTheFileCanBeUsed(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SQLITE_TMPDIR", dir)
+	oldPath, newPath := filepath.Join(dir, "old.db"), filepath.Join(dir, "new.db")
+	seedOldVisits(t, newOldHistory(t, oldPath), 0, 5)
+	if err := migrateQuietly(context.Background(), oldPath, newPath); err != nil {
+		t.Fatal(err)
+	}
+	junk := filepath.Join(dir, "junk.db")
+	if err := os.WriteFile(junk, bytes.Repeat([]byte("not a database "), 100), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]int{oldPath: 1, newPath: 0, junk: 1, filepath.Join(dir, "missing.db"): 0} {
+		if got := runMigrate([]string{"--check", path}); got != want {
+			t.Errorf("migrate --check %s = %d, want %d", filepath.Base(path), got, want)
+		}
+	}
+}
+
+// A new file whose first start was cut short is still a new file.
+func TestSchemaIsCreatedWholeOrNotAtAll(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "new.db")
+	db := openRawDB(t, path)
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h := &HistoryDB{dbPath: path, db: db, conn: conn}
+	h.queryHook = func(q string) {
+		if strings.HasPrefix(q, "PRAGMA user_version") {
+			cancel()
+		}
+	}
+	if err := h.createSchema(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("createSchema = %v, want context.Canceled", err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := openSchemaErr(t, path); err != nil {
+		t.Fatalf("the next start: %v", err)
+	}
+}

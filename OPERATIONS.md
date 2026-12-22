@@ -250,16 +250,26 @@ since. That keeps the downtime short:
    `transit_history.v9.db`, and `history-v10.db` to `transit_history.db`.
 5. Start the new version.
 
-On the VPS, where only the container has the program (in the stack folder; the
-new image must be built or pulled first):
+`arribo migrate --check <file.db>` says whether this version can work with a file.
+
+On the VPS the deploy job asks that before it replaces the running server. On a
+file of the old format it stops, leaves the running version alone, and leaves
+the new version as the image `arribo-arribo:next`. Then, in the stack folder:
 
 ```bash
-migrate() { docker run --rm --user 1000:1000 -v "$PWD/data:/app/data" arribo-arribo:latest migrate /app/data/transit_history.db /app/data/history-v10.db; }
-migrate && docker compose stop arribo && migrate
+migrate() { docker run --rm --network none --user 1000:1000 -v "$PWD/data:/app/data" arribo-arribo:next migrate /app/data/transit_history.db /app/data/history-v10.db; }
+migrate                                      # the site stays up
+docker compose stop arribo && migrate        # from here the site is down, for seconds
+cd data && for s in '' -wal -shm; do [ -e transit_history.db$s ] && mv transit_history.db$s transit_history.v9.db$s; done; mv history-v10.db transit_history.db; cd ..
+docker tag arribo-arribo:latest arribo-arribo:before-v10
+docker tag arribo-arribo:next arribo-arribo:latest && docker compose up -d arribo
 ```
 
+Run the deploy job again afterwards, so that everything else of the deploy happens too.
+
 **Going back:** the old file is unchanged. Stop the server, put
-`transit_history.v9.db` back in place and start the previous image. What was
+`transit_history.v9.db` back in place (move the new file with its `-wal` and
+`-shm` away first) and start the image `arribo-arribo:before-v10`. What was
 recorded after the switch stays only in the new file. Keep the old file until
 you are sure.
 

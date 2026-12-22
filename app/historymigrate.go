@@ -36,8 +36,11 @@ type historyMigration struct {
 }
 
 func runMigrate(args []string) int {
+	if len(args) == 2 && args[0] == "--check" {
+		return checkMigrated(args[1])
+	}
 	if len(args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: arribo migrate <old.db> <new.db>")
+		fmt.Fprintln(os.Stderr, "usage: arribo migrate <old.db> <new.db>\n       arribo migrate --check <file.db>")
 		return 2
 	}
 	start := time.Now()
@@ -48,6 +51,25 @@ func runMigrate(args []string) int {
 		fmt.Fprintf(os.Stderr, "migrate: %s\n", err.Error())
 		return 1
 	}
+	return 0
+}
+
+// checkMigrated is 0 when this version can work with the history file, or
+// would create it. The deploy asks before it replaces the running server.
+func checkMigrated(path string) int {
+	_, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		fmt.Println("no history file yet")
+		return 0
+	}
+	if err == nil {
+		err = readHistoryFormat(path)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "migrate: %s\n", err.Error())
+		return 1
+	}
+	fmt.Println("the history file has the current format")
 	return 0
 }
 
@@ -236,10 +258,9 @@ func (m *historyMigration) prepareNew() error {
 		if err := m.exec(mainPragmas); err != nil {
 			return err
 		}
-		if err := m.exec(fmt.Sprintf("PRAGMA user_version = %d", historyFormatBuilding)); err != nil {
-			return err
-		}
-		return m.tx(func() error { return m.exec(compactTablesSQL + migrationStateSQL) })
+		return m.tx(func() error {
+			return m.exec(compactTablesSQL + migrationStateSQL + fmt.Sprintf("PRAGMA main.user_version = %d", historyFormatBuilding))
+		})
 	case state == 0:
 		return errors.New("the new file exists and is not the output of an earlier conversion, or a server has already used it")
 	}
