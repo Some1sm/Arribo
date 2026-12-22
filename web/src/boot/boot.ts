@@ -8,8 +8,8 @@ import { HOME_WORDS, LINE_PARAMS } from '../shared/address';
 export interface BootFiles {
   /** Built files per language and namespace. */
   locales: Partial<Record<string, Partial<Record<string, string>>>>;
-  /** Code and styles of the line view. */
-  line: readonly string[];
+  /** What each view loads on demand and always needs: its map, and the line view itself. */
+  views: Partial<Record<string, readonly string[]>>;
 }
 
 export const BOOT_LINE_CLASS = 'boot-line';
@@ -36,14 +36,24 @@ function preload(href: string): void {
   document.head.append(link);
 }
 
+/** Must match how shared/api/client.ts asks, or the browser asks twice. */
+function preloadAnswer(url: string): void {
+  const link = document.createElement('link');
+  link.rel = 'preload';
+  link.as = 'fetch';
+  link.crossOrigin = 'anonymous';
+  link.href = url;
+  document.head.append(link);
+}
+
 export function boot(files: BootFiles, page: string, namespaces: readonly string[], theme: string, lang: string): void {
   document.documentElement.setAttribute('data-theme', theme);
   for (const ns of namespaces) {
     const file = files.locales[lang]?.[ns];
     if (file) preload(file);
   }
-  if (page === 'index' && namesLine(location.hash, location.search)) {
-    document.documentElement.classList.add(BOOT_LINE_CLASS);
-    files.line.forEach(preload);
-  }
+  const line = page === 'index' && namesLine(location.hash, location.search);
+  if (line) document.documentElement.classList.add(BOOT_LINE_CLASS);
+  files.views[line ? 'line' : page]?.forEach(preload);
+  if (page === 'index') preloadAnswer('/api/lines');
 }

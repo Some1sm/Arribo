@@ -48,16 +48,24 @@ for (const [name, html] of Object.entries(pages)) {
 /** Writes /assets/boot-<hash>.js with the names of this build's files in front. */
 function bootScript() {
   const manifest = JSON.parse(readFileSync(resolve(dist, '.vite/manifest.json'), 'utf8'));
-  const files = { locales: { es: {}, en: {} }, line: [] };
+  const files = { locales: { es: {}, en: {} }, views: {} };
   for (const [key, chunk] of Object.entries(manifest)) {
     const locale = /src\/shared\/i18n\/dict\/(\w+)\/(es|en)\.ts$/.exec(key);
     if (locale) files.locales[locale[2]][locale[1]] = `/${chunk.file}`;
   }
-  const inPage = new Set();
-  collect('index.html', inPage);
-  const line = new Set();
-  collect('src/pages/home/line/LineView.tsx', line);
-  files.line = [...line].filter((file) => !inPage.has(file)).map((file) => `/${file}`);
+  const views = {
+    index: ['index.html', 'src/map/networkMap.ts'],
+    line: ['index.html', 'src/pages/home/line/LineView.tsx', 'src/map/lineMap.ts'],
+    plan: ['plan.html', 'src/map/itineraryMap.ts'],
+  };
+  for (const [view, [page, ...onDemand]] of Object.entries(views)) {
+    // The HTML already names the files of the page itself.
+    const known = new Set();
+    collect(page, known);
+    const all = new Set(known);
+    for (const key of onDemand) collect(key, all);
+    files.views[view] = [...all].filter((file) => !known.has(file)).map((file) => `/${file}`);
+  }
   const source = `var __BOOT_FILES__=${JSON.stringify(files)};${readFileSync(resolve(out, 'boot.js'), 'utf8')}`;
   const name = `/assets/boot-${createHash('sha256').update(source).digest('base64url').slice(0, 8)}.js`;
   writeFileSync(resolve(dist, `.${name}`), source);
