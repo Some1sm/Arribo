@@ -71,6 +71,8 @@ export function watchMetrics(onColumnsChange: () => void): () => void {
     frame ||= requestAnimationFrame(() => {
       frame = 0;
       if (isPhoneLine()) syncPhoneMetrics();
+      // A banner scrolls away: the room kept for it goes with it, or the timetable floats that high.
+      else syncBannerOffset();
     });
   };
   const desktop = window.matchMedia?.(DESKTOP);
