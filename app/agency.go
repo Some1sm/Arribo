@@ -883,6 +883,9 @@ func railCatalog() (lines []any, ops []any) {
 		o.Set("positions", prov.Positions)
 		o.Set("realtime", prov.Realtime)
 		o.Set("attribution", railAttribution(info.ID))
+		if live := someLinesLive(info.ID); live != "" {
+			o.Set("someLinesLive", live)
+		}
 		ops = append(ops, o)
 	}
 	return lines, ops
@@ -911,8 +914,8 @@ const (
 type operatorProvenance struct {
 	Realtime               string // "gps" | "positions" | "estimated" | "predicted" | "timetable"
 	Positions              string // "gps" | "positions" | "estimated" | "none"
-	RailPositionsEstimated bool   // true for projected rail/train feeds (TMB Metro, TRAM)
-	RailPositionSource     string // "gtfsrt" | "metro_predictions" | "tram_predictions" | "gtfs_schedule"
+	RailPositionsEstimated bool   // true for projected rail/train feeds (TMB Metro)
+	RailPositionSource     string // "gtfsrt" | "metro_predictions" | "gtfs_schedule"
 }
 
 func operatorProvenanceFor(info operatorInfo) operatorProvenance {
@@ -929,7 +932,7 @@ func operatorProvenanceFor(info operatorInfo) operatorProvenance {
 		prov.Realtime = catalogRealtimeGPS
 	case info.ID == movAgencyID:
 		prov.Realtime = catalogRealtimeEstimated
-	case info.Mode == "rail" || info.ID == "renfe_rodalies" || info.ID == "fgc":
+	case info.Mode == "rail" || info.ID == "renfe_rodalies" || info.ID == "fgc" || isTramAgency(info.ID):
 		prov.Realtime = catalogRealtimePositions
 	default:
 		prov.Realtime = catalogRealtimePredicted
@@ -938,7 +941,7 @@ func operatorProvenanceFor(info operatorInfo) operatorProvenance {
 	switch {
 	case info.ID == "mataro" || info.Method == "gps" || info.Method == "operator_gps" || info.ID == ambAgencyID:
 		prov.Positions = catalogPositionsGPS
-	case (info.Mode == "rail" || info.ID == "renfe_rodalies" || info.ID == "fgc") && info.Tier != "timetable":
+	case (info.Mode == "rail" || info.ID == "renfe_rodalies" || info.ID == "fgc" || isTramAgency(info.ID)) && info.Tier != "timetable":
 		prov.Positions = catalogPositionsPositions
 	case info.ID == movAgencyID,
 		info.ID == gironaAgencyID,
@@ -949,8 +952,6 @@ func operatorProvenanceFor(info operatorInfo) operatorProvenance {
 		info.ID == movSarbusAgencyID,
 		info.ID == movVallesAgencyID,
 		info.ID == reusAgencyID,
-		info.ID == tramTbxAgencyID,
-		info.ID == tramTbsAgencyID,
 		info.ID == tmbAgencyID:
 		prov.Positions = catalogPositionsEstimated
 	default:
@@ -961,9 +962,6 @@ func operatorProvenanceFor(info operatorInfo) operatorProvenance {
 	case info.ID == tmbAgencyID:
 		prov.RailPositionsEstimated = true
 		prov.RailPositionSource = "metro_predictions"
-	case isTramAgency(info.ID):
-		prov.RailPositionsEstimated = true
-		prov.RailPositionSource = "tram_predictions"
 	case info.Tier == "timetable":
 		prov.RailPositionSource = "gtfs_schedule"
 	default:
@@ -975,7 +973,7 @@ func operatorProvenanceFor(info operatorInfo) operatorProvenance {
 
 // catalogRealtime says what an operator's live data is, from its canonical
 // provenance: "gps" (its buses' own GPS), "positions" (vehicle positions the
-// operator reports: Rodalies, FGC), "estimated" (positions estimated from stop
+// operator reports: Rodalies, FGC, TRAM), "estimated" (positions estimated from stop
 // predictions: Moventis), "predicted" (predicted times at stops) or
 // "timetable" (no live data).
 func catalogRealtime(info operatorInfo) string {

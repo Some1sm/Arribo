@@ -4,11 +4,11 @@
 
 `gencat_bus`, 637 lines, checked on 2026-12-22. [All providers](../TRACKING.md)
 
-- **Positions:** none of its own; GPS from the AMB app for the lines that enter the Barcelona area.
-- **Delays:** none.
+- **Positions:** none of its own; GPS from the AMB app for the lines that enter the Barcelona area; estimated from the predictions of its website for Monbus.
+- **Delays:** only Monbus: the delay its website gives.
 - **Delays kept in:** none.
 - **Real speeds:** only the lines in the AMB app, a file with 5 weeks of totals.
-- **Missing:** The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus (51 lines) gives live times per stop on its website; not used yet.
+- **Missing:** The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus is the first with one.
 
 GPS, no delays: 17 · Live times on request: 5 · Timetable only: 615
 

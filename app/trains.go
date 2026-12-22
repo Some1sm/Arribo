@@ -203,11 +203,9 @@ func trainOperatorMeta(f trainFeed, now time.Time) *Obj {
 	if s := f.snap; s != nil {
 		total := float64(len(s.Vehicles))
 		op.Set("vehicles", total)
-		if prov.RailPositionsEstimated {
-			op.Set("estimatedPositions", total)
-		} else {
-			op.Set("livePositions", total)
-		}
+		estimated := float64(s.estimatedCount(prov))
+		op.Set("estimatedPositions", estimated)
+		op.Set("livePositions", total-estimated)
 		op.Set("fetchedAt", float64(s.FetchedAt.UnixMilli()))
 		op.Set("fetchAgeSec", math.Max(0, math.Round(now.Sub(s.FetchedAt).Seconds())))
 		if s.FeedTimestamp > 0 {
@@ -309,7 +307,7 @@ func trainJSON(info operatorInfo, s *rtSnapshot, v *rtVehicle, now time.Time) *O
 	if id == "" {
 		id = label
 	}
-	prov := operatorProvenanceFor(info)
+	estimated, posSource := v.positionsEstimated(operatorProvenanceFor(info))
 	o := O(
 		"id", info.ID+":"+id,
 		"agencyId", info.ID,
@@ -334,10 +332,10 @@ func trainJSON(info operatorInfo, s *rtSnapshot, v *rtVehicle, now time.Time) *O
 		"positionTimeSource", timeSource,
 		"ageSec", ageSec,
 		"stale", stale,
-		"isRealTime", !stale && !prov.RailPositionsEstimated,
-		"isEstimated", prov.RailPositionsEstimated,
+		"isRealTime", !stale && !estimated,
+		"isEstimated", estimated,
 		"isTheoretical", false,
-		"positionSource", prov.RailPositionSource,
+		"positionSource", posSource,
 		"delaySec", delaySec,
 		"delayMins", delayMins,
 		"delaySource", delaySource,

@@ -21,7 +21,7 @@ const (
 // noteGaps feeds this poll's trains to the operator's detector and queues
 // the losses it closes. Runs on the poller's goroutine.
 func (p *rtPoller) noteGaps(snap *rtSnapshot) {
-	if snap == nil {
+	if snap == nil || p.src.noHistory { // TRAM: its terms keep it out of the database
 		return
 	}
 	if p.gapDet == nil {

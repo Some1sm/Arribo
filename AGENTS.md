@@ -69,8 +69,10 @@ live GPS (`app/ambvehicles.go` via `ARRIBO_AMB_VEHICLES=1` + `AMB_API_KEY`), Mov
 NAP networks — Sarfa, Costa, TCC, Sarbus (`app/moventisnap.go`, `app/moventisnaplive.go`),
 Moventis Lleida (`app/lleida.go`, NAP 1579 + interurban `120`/`121`/`122`/`401`),
 Moventis Vallès (`app/moventisvalles.go`, `ARRIBO_MOVENTIS_VALLES=1`), TRAM
-Barcelona Trambaix + Trambesòs (`app/tram.go`, OAuth GTFS-RT, no history), TMB
-Metro and Bus (`app/tmb.go`, iTransit + static GTFS, no history), Sagalés
+Barcelona Trambaix + Trambesòs (`app/tram.go`, OAuth GTFS-RT with the GPS of each tram, no history), TMB
+Metro and Bus (`app/tmb.go`, iTransit + static GTFS, no history; its buses
+delays and estimated positions from T-mobilitat, `app/tmobilitat.go`), Calafell GPS (`app/hife.go`),
+Monbus predictions (`app/monbus.go`), Sagalés
 (`app/sagales.go`, unofficial live GPS + predictions, `data/sagales/static.json` cache, no history),
 TMG Girona (`app/girona.go`, NAP 1570 static GTFS + unofficial live appbus predictions, no
 history), Reus Transport (`app/reus.go`, NAP 1788 + unofficial live `rtp.amersam.net`

@@ -101,22 +101,22 @@ const PROVIDERS = {
     next: 'The GPS is only drawn on the map: delays still come from predictions, and AMB\'s contain phantom trips.',
   },
   tmb: {
-    live: (code, id, mode) => (METRO.has(code) ? 'always' : mode === 'metro' ? '' : 'asked'), history: 'none',
-    positions: 'metro: estimated from the arrival predictions, every 30 s; bus: estimated, only while its line is open',
-    delays: 'none: neither the metro nor the bus predictions are compared with the timetable',
-    next: 'Metro L9, L10 and the Montjuïc funicular have no predictions. Buses are only asked stop by stop: no buses on the map and no delays. The open T-mobilitat feed has the live times of every TMB bus trip in one request; not used yet.',
+    live: (code, id, mode) => (mode === 'metro' && !METRO.has(code) ? '' : 'always'), history: 'buses: file, 7 days but at most 60,000 delays; metro: none',
+    positions: 'metro: estimated from the arrival predictions, every 30 s; bus: estimated from the trip and its next stop in the T-mobilitat open data, every minute',
+    delays: 'buses: the time at the next stop against the timetable; metro: none',
+    next: 'Metro L9, L10 and the Montjuïc funicular have no predictions. TMB draws the Bus Turístic with real positions, so it has them; no public one found for the other buses.',
   },
   tram_tbx: {
     live: always, history: 'file, 7 days but at most 60,000 delays (their terms do not allow the database)',
-    positions: 'estimated from the predicted times (TRAM GTFS-RT, no positions), every 30 s',
+    positions: 'GPS of each tram (TRAM GTFS-RT, official), every 20 s; estimated from the predicted times while that feed does not answer',
     delays: 'predicted times against the timetable',
-    next: 'Its official API also gives the GPS of every tram (vehicleUpdate, tried on 22 December 2026); not used yet.',
+    next: 'The time given with each position is not the moment the tram was there, so speeds are still worked out from the predictions.',
   },
   tram_tbs: {
     live: always, history: 'file, 7 days but at most 60,000 delays (their terms do not allow the database)',
-    positions: 'estimated from the predicted times (TRAM GTFS-RT, no positions), every 30 s',
+    positions: 'GPS of each tram (TRAM GTFS-RT, official), every 20 s; estimated from the predicted times while that feed does not answer',
     delays: 'predicted times against the timetable',
-    next: 'Its official API also gives the GPS of every tram (vehicleUpdate, tried on 22 December 2026); not used yet.',
+    next: 'The time given with each position is not the moment the tram was there, so speeds are still worked out from the predictions.',
   },
   sagales: {
     live: always, history: 'file, 7 days but at most 60,000 delays',
@@ -138,13 +138,13 @@ const PROVIDERS = {
   },
   gencat_bus: {
     live: (code, id) => (TEISA.has(id) ? 'asked' : ''), history: 'none',
-    positions: 'none of its own; GPS from the AMB app for the lines that enter the Barcelona area',
-    delays: 'none',
-    next: 'The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus (51 lines) gives live times per stop on its website; not used yet.',
+    positions: 'none of its own; GPS from the AMB app for the lines that enter the Barcelona area; estimated from the predictions of its website for Monbus',
+    delays: 'only Monbus: the delay its website gives',
+    next: 'The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus is the first with one.',
   },
   atm_urban: {
-    live: never, history: 'none', positions: 'none', delays: 'none',
-    next: 'Town networks with timetables only. Calafell (3 lines) has bus positions on the HIFE website, not used yet; no public source found for the others.',
+    live: (code) => (code.startsWith('CAL-') ? 'always' : ''), history: 'none', positions: 'Calafell: GPS from the HIFE website (unofficial), every 24 s; none for the others', delays: 'none',
+    next: 'Town networks with timetables only, except Calafell; no public source found for the others. The HIFE website gives no trip, so Calafell has no delays.',
   },
   emt_tarragona: {
     live: never, history: 'none', positions: 'none', delays: 'none',
@@ -206,6 +206,7 @@ const SPEEDS = {
   amb: `from the AMB app's GPS, ${WEEKS}`,
   sagales: `from its GPS, ${WEEKS}; no timetable to compare them with`,
   rubibus: `from its GPS, ${WEEKS}`,
+  atm_urban: `only Calafell, from its GPS, ${WEEKS}`,
   tram_tbx: `from the last time predicted for each stop, not measured, ${WEEKS}`,
   tram_tbs: `from the last time predicted for each stop, not measured, ${WEEKS}`,
 };

@@ -15,6 +15,7 @@ const dict = {
   'sources.tierEst': 'Arrival predictions; estimated position',
   'sources.tierUnofficial': 'Live (unofficial)',
   'sources.tierSchedule': 'Timetable only',
+  'sources.tierSomeLive': 'Timetable; live on some lines only',
   'about.generalMailto': 'mailto:contacte@arribo.cat?subject=Contact%20Arribo!',
   'about.supportMailto': 'mailto:suport@arribo.cat?subject=Arribo!%20Issue%20Report',
   'about.pageTitle': 'About Arribo! & contact | Arribo!',

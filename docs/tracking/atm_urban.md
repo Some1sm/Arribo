@@ -4,16 +4,19 @@
 
 `atm_urban`, 97 lines, checked on 2026-12-22. [All providers](../TRACKING.md)
 
-- **Positions:** none.
+- **Positions:** Calafell: GPS from the HIFE website (unofficial), every 24 s; none for the others.
 - **Delays:** none.
 - **Delays kept in:** none.
-- **Real speeds:** none, it gives no real positions.
-- **Missing:** Town networks with timetables only. Calafell (3 lines) has bus positions on the HIFE website, not used yet; no public source found for the others.
+- **Real speeds:** only Calafell, from its GPS, a file with 5 weeks of totals.
+- **Missing:** Town networks with timetables only, except Calafell; no public source found for the others. The HIFE website gives no trip, so Calafell has no delays.
 
-Timetable only: 97
+Live source, nothing seen: 3 · Timetable only: 94
 
 | Line | Name | Company | Tracked by | GPS seen | Estimated seen | Delays in 7 days | Average (min) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| CAL-L1 | Calafell · Línia 1 | HIFE - Hispano de Fuente en Segures, SA | Live source, nothing seen |  |  |  |  |
+| CAL-L2 | Calafell · Línia 2 | HIFE - Hispano de Fuente en Segures, SA | Live source, nothing seen |  |  |  |  |
+| CAL-L3 | Calafell · Línia 3 | HIFE - Hispano de Fuente en Segures, SA | Live source, nothing seen |  |  |  |  |
 | ABR-Urbà | Abrera · Nucli urbà - Estació FGC | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | AMP-L1 | Amposta · Línia 1 | HIFE | Timetable only |  |  |  |  |
 | AMP-L2 | Amposta · Línia 2 | HIFE | Timetable only |  |  |  |  |
@@ -31,9 +34,6 @@ Timetable only: 97
 | BAL-L2-L3 | Urb. Balaguer Escolar Linea 2 Y 3 | ALSINA GRAELLS | Timetable only |  |  |  |  |
 | BAN-L053 | Bus Banyoles | Teisa Interurbans | Timetable only |  |  |  |  |
 | BIS-L1 | la Bisbal del Penedès · Línia 1 (Circular) | Autocares Izaro | Timetable only |  |  |  |  |
-| CAL-L1 | Calafell · Línia 1 | HIFE - Hispano de Fuente en Segures, SA | Timetable only |  |  |  |  |
-| CAL-L2 | Calafell · Línia 2 | HIFE - Hispano de Fuente en Segures, SA | Timetable only |  |  |  |  |
-| CAL-L3 | Calafell · Línia 3 | HIFE - Hispano de Fuente en Segures, SA | Timetable only |  |  |  |  |
 | CUB-1 | Cubelles · Velázquez/Dalí - Zona Comercial | HIFE | Timetable only |  |  |  |  |
 | CUN-Ruta 1 | Cunit · Ruta 1 | Empresa Plana | Timetable only |  |  |  |  |
 | EMP-Groga | Empuriabrava · Línia Groga | Estarriol Bus | Timetable only |  |  |  |  |

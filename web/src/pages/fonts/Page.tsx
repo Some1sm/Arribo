@@ -83,10 +83,11 @@ export default function SourcesPage() {
                   {(op) => {
                     const lines = () => c().perOperator.get(op.id) || 0;
                     const attribution = (typeof op.attribution === 'string' && op.attribution.trim()) || op.name || '';
+                    const some = op.someLinesLive ? ` · ${op.someLinesLive}` : '';
                     return (
                       <article class="source-card">
                         <h3 class="source-card-title">{op.name || op.id}</h3>
-                        <p class="source-card-attribution">{linkify(attribution)}</p>
+                        <p class="source-card-attribution">{linkify(attribution + some)}</p>
                         <div class="source-card-meta" data-tier={tierClass(op)}>
                           <span class="source-card-tier">{tierLabel(op)}</span>
                           <Show when={lines() > 0}>

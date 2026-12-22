@@ -60,7 +60,7 @@ func TestCanonicalOperatorProvenanceContract(t *testing.T) {
 		}
 	}
 
-	// 3. railCatalog() emits positions="estimated" for TMB, TRAM TBX, and TRAM TBS,
+	// 3. railCatalog() emits positions="estimated" for TMB, "positions" for the trams,
 	//    and canonical realtime tokens for all operators.
 	mkSimpleOp := func(agencyID, mode, code string) *rtCatalogOp {
 		return &rtCatalogOp{
@@ -102,7 +102,7 @@ func TestCanonicalOperatorProvenanceContract(t *testing.T) {
 		}
 	}
 
-	for _, id := range []string{tmbAgencyID, tramTbxAgencyID, tramTbsAgencyID} {
+	for _, id := range []string{tmbAgencyID} {
 		o := byID[id]
 		if o == nil {
 			t.Fatalf("railCatalog missing operator %q", id)
@@ -114,7 +114,7 @@ func TestCanonicalOperatorProvenanceContract(t *testing.T) {
 			t.Errorf("railCatalog %q realtime = %q, want %q", id, got, catalogRealtimePredicted)
 		}
 	}
-	for _, id := range []string{"renfe_rodalies", "fgc"} {
+	for _, id := range []string{"renfe_rodalies", "fgc", tramTbxAgencyID, tramTbsAgencyID} {
 		o := byID[id]
 		if o == nil {
 			t.Fatalf("railCatalog missing operator %q", id)

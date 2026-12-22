@@ -361,12 +361,7 @@ func newRubibusClient(baseURL string, client *http.Client) *rubibusClient {
 	}
 }
 
-func rubibusCatalog() *rtCatalogOp {
-	if v, ok := rtCatalog.Load(rubibusAgencyID); ok {
-		return v.(*rtCatalogOp)
-	}
-	return nil
-}
+func rubibusCatalog() *rtCatalogOp { return catalogOp(rubibusAgencyID) }
 
 func (c *rubibusClient) do(req *http.Request) ([]byte, error) {
 	key := "rubibus:" + rubibusHost
@@ -571,95 +566,34 @@ func (c *rubibusClient) noteSpeeds(ctx context.Context, buses []rubibusBus) {
 
 // ---- what the website shows ----
 
-func (b *rubibusBus) toJSON(op *rtCatalogOp, now time.Time) *Obj {
-	route := rtRoute{Code: b.line}
-	var way *rtLineDirection
-	if op != nil {
-		for _, r := range op.Lines {
-			if r.Code == b.line {
-				route = r
-			}
-		}
-		if prof := op.Profiles[b.line]; prof != nil {
-			for i := range prof.Directions {
-				if prof.Directions[i].DirectionID == b.dir {
-					way = &prof.Directions[i]
-				}
-			}
-		}
+func (b *rubibusBus) feedBus(op *rtCatalogOp) feedBus {
+	out := feedBus{
+		agencyID: rubibusAgencyID, agencyName: rubibusOperator.Name, id: b.id, line: b.line, dir: b.dir,
+		lat: b.lat, lon: b.lon, bearing: b.bearing, hasBrg: b.hasBrg, at: b.seenAt, unofficial: true,
+		source: rubibusSourceName, attribution: rubibusAttribution, color: "#007a5a",
 	}
-	color, ink := route.Color, route.TextColor
-	if color == "" {
-		color = "#007a5a"
+	if way := profileDirection(op, b.line, b.dir); way != nil {
+		out.bearing, out.hasBrg = ambBearingNearProfile(way, b.lat, b.lon, b.bearing, b.hasBrg), true
 	}
-	if ink == "" {
-		ink = "#FFFFFF"
-	}
-	var dir, dest any
-	brg := any(nil)
-	if b.hasBrg {
-		brg = jsRound(b.bearing)
-	}
-	if way != nil {
-		dir, dest = strconv.Itoa(b.dir), strOrNil(way.Headsign)
-		brg = jsRound(ambBearingNearProfile(way, b.lat, b.lon, b.bearing, b.hasBrg))
-	}
-	ref := rubibusAgencyID + ":" + b.line
-	lat, lon := jsRound(b.lat*1e6)/1e6, jsRound(b.lon*1e6)/1e6
-	age := math.Round(math.Max(0, now.Sub(b.seenAt).Seconds()))
-	return O(
-		"id", rubibusAgencyID+":"+b.id,
-		"agencyId", rubibusAgencyID,
-		"agency", rubibusOperator.Name,
-		"mode", "bus",
-		"vehicleId", b.id,
-		"vehicleRef", nil,
-		"label", route.displayCode(),
-		"lineId", ref,
-		"lineCode", route.displayCode(),
-		"lineRef", ref,
-		"lineName", strOrNil(route.Name),
-		"color", color,
-		"textColor", ink,
-		"direction", dir,
-		"directionId", dir,
-		"destination", dest,
-		"lat", lat, "lon", lon,
-		"latitude", lat, "longitude", lon,
-		"bearing", brg,
-		"stopName", nil,
-		"toStop", nil,
-		"currentStatus", "IN_TRANSIT_TO",
-		"isEstimated", false,
-		"isRealTime", true,
-		"isTheoretical", false,
-		"isGhostVehicle", false,
-		"unofficial", true,
-		"positionSource", rubibusSourceName,
-		"observedAt", float64(b.seenAt.UnixMilli()),
-		"predictionAgeSec", age,
-		"ageSec", age,
-		"delayMins", nil,
-		"delayMinutes", nil,
-		"delayStatus", "unknown",
-		"delayBadgeText", nil,
-		"stale", false,
-		"attribution", rubibusAttribution,
-	)
+	return out
 }
 
-func rubibusLineBuses(op *rtCatalogOp, code, direction string, now time.Time) []any {
-	out := []any{}
-	c := rubibusLive.Load()
-	if c == nil {
-		return out
-	}
+func (c *rubibusClient) buses(op *rtCatalogOp, line, direction string, now time.Time) []feedBus {
+	var out []feedBus
 	for _, b := range c.tracker.list(now) {
-		if b.line == code && (direction == "both" || direction == "" || direction == strconv.Itoa(b.dir)) {
-			out = append(out, b.toJSON(op, now))
+		if (line == "" || b.line == line) && onDirection(b.dir, direction) {
+			out = append(out, b.feedBus(op))
 		}
 	}
 	return out
+}
+
+func rubibusLineBuses(op *rtCatalogOp, code, direction string, now time.Time) []any {
+	c := rubibusLive.Load()
+	if c == nil {
+		return []any{}
+	}
+	return feedBusesJSON(c.buses(op, code, direction, now), op, nil, now)
 }
 
 func rubibusAllVehicles(now time.Time, box *trainBox) []any {
@@ -668,13 +602,7 @@ func rubibusAllVehicles(now time.Time, box *trainBox) []any {
 		return nil
 	}
 	op := rubibusCatalog()
-	var out []any
-	for _, b := range c.tracker.list(now) {
-		if box.has(b.lat, b.lon) {
-			out = append(out, b.toJSON(op, now))
-		}
-	}
-	return out
+	return feedBusesJSON(c.buses(op, "", "both", now), op, box, now)
 }
 
 func rubibusVehicleCounts(now time.Time) feedVehicleCounts {

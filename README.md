@@ -46,12 +46,12 @@ Arribo! integrates operators across four data tiers (each gated by environment t
 | **Rodalies de Catalunya (Renfe)** | GTFS-RT vehicles, trip updates, alerts + LD feeds (`ARRIBO_GTFSRT=1`) | Live train positions, delays, cancellations, platforms, and SQLite rail history |
 | **FGC (Ferrocarrils de la Generalitat)** | GTFS-RT + GeoTren + Open Data ridership/accessibility (`ARRIBO_GTFSRT=1`) | Live train positions, delays, station accessibility & annual ridership |
 | **AMB Bus Metropolità (140+ lines)** | GTFS-RT trip updates, alerts & daily GTFS (`ARRIBO_AMB=1`) | Live stop arrival predictions and routes (no upstream bus GPS) |
-| **TRAM Barcelona (Trambaix & Trambesòs)** | OAuth GTFS-RT (`ARRIBO_TRAM=1`, `TRAM_CLIENT_ID`/`SECRET`) | Live tram positions and predictions |
+| **TRAM Barcelona (Trambaix & Trambesòs)** | OAuth GTFS-RT (`ARRIBO_TRAM=1`, `TRAM_CLIENT_ID`/`SECRET`) | Live tram GPS and predictions |
 
 ### Operator Live Predictions (`predicted`)
 | Operator | Feed / Source | Notes |
 | --- | --- | --- |
-| **TMB Metro & Bus** | TMB iTransit API + static GTFS (`ARRIBO_TMB=1`, `TMB_APP_ID`/`KEY`) | Live Metro positions & station predictions, on-demand Bus stop predictions |
+| **TMB Metro & Bus** | TMB iTransit API + static GTFS (`ARRIBO_TMB=1`, `TMB_APP_ID`/`KEY`) | Live Metro predictions with estimated positions; buses with delays and estimated positions from T-mobilitat's open data (`ARRIBO_TMOBILITAT=1`) |
 | **Moventis (Maresme & Mataró corridors)** | `moventis.es` stop predictions + Generalitat GTFS (`ARRIBO_MOVENTIS=1`, `ARRIBO_MOVENTIS_MARESME=1`) | 24 Maresme/Casas lines: stop boards, delay vs. timetable matching, and estimated bus positions |
 | **Moventis Lleida** | Static GTFS (NAP 1579) + `moventis.es` hub & stop predictions (`ARRIBO_MOVENTIS_ALL=1`, `ARRIBO_MOVENTIS_VALLES=1`) | 14 urban lines + 4 interurban routes (`120`, `121`, `122`, `401`): live bus predictions, `/dades` delays, and estimated positions (unofficial) |
 | **Moventis Vallès (`moventis_valles`)** | `moventis.es` `GetTrayectos` (20 h disk cache) + `GetTiemposParada` (`ARRIBO_MOVENTIS_VALLES=1`) | Vallès Occidental Sarbus: on-demand stop boards (`60 s` cache), bounded hub polling, and estimated positions (unofficial) |
@@ -60,6 +60,8 @@ Arribo! integrates operators across four data tiers (each gated by environment t
 | **Moventis TCC (Sitges / Garraf)** | Static GTFS (NAP 1580) + `moventis.es` hub & stop predictions (`ARRIBO_MOVENTIS_ALL=1`) | 7 Garraf/Sant Sadurní routes: live stop predictions, `/dades` delays, and estimated positions (unofficial) |
 | **TMG Girona** | Static GTFS (NAP 1570) + live stop predictions (`ARRIBO_GIRONA=1`) | Live stop departures and estimated bus positions (unofficial) |
 | **Rubíbus** | Static GTFS (NAP 2059) + the operator's public website `rubi.avanzagrupo.com` (`ARRIBO_RUBIBUS=1`) | Real GPS positions, live stop departures and delays (unofficial) |
+| **Calafell (HIFE)** | Static GTFS (NAP 2059) + the operator's public website `hife.es` (`ARRIBO_HIFE=1`) | Real GPS positions of L1–L3 (unofficial) |
+| **Monbus / La Hispano Igualadina** | Generalitat GTFS + the operator's public "Temps real" pages (`ARRIBO_MONBUS=1`) | Live stop departures, delays and estimated positions (unofficial) |
 | **Reus Transport** | Static GTFS (NAP 1788) + `rtp.amersam.net` live stop predictions (`ARRIBO_REUS=1`) | Live stop departures and estimated bus positions (unofficial) |
 
 ### Timetable-Only (`timetable`)
@@ -158,8 +160,9 @@ See [compose.yaml](compose.yaml) and [.env.example](.env.example) for the comple
 | `ARRIBO_MOVENTIS` / `ARRIBO_MOVENTIS_MARESME` / `ARRIBO_MOVENTIS_ALL` / `ARRIBO_MOVENTIS_VALLES` | `1` in compose | Moventis stop-prediction pollers, NAP networks, Vallès Sarbus (`moventis_valles`), and Lleida `120/121/122/401` |
 | `ARRIBO_MOVENTIS_LINES` | Unset | Optional comma-separated Moventis line IDs overriding the default Mataró/Maresme list |
 | `ARRIBO_MCP` / `ARRIBO_MCP_TOKEN` | `1` in compose / unset | Read-only Streamable HTTP MCP endpoint at `/mcp` (`ARRIBO_MCP_TOKEN` requires `Authorization: Bearer <token>`) |
-| `ARRIBO_SAGALES` / `ARRIBO_GIRONA` / `ARRIBO_REUS` / `ARRIBO_RUBIBUS` / `ARRIBO_TARRAGONA` / `ARRIBO_GENCAT_BUS` / `ARRIBO_CATALONIA_URBAN` | `1` in compose | Regional & urban Catalonia bus feeds |
+| `ARRIBO_SAGALES` / `ARRIBO_GIRONA` / `ARRIBO_REUS` / `ARRIBO_RUBIBUS` / `ARRIBO_HIFE` / `ARRIBO_MONBUS` / `ARRIBO_TARRAGONA` / `ARRIBO_GENCAT_BUS` / `ARRIBO_CATALONIA_URBAN` | `1` in compose | Regional & urban Catalonia bus feeds |
 | `ARRIBO_TMB` / `TMB_APP_ID` / `TMB_APP_KEY` | `1` / unset | TMB Metro & Bus iTransit + GTFS |
+| `ARRIBO_TMOBILITAT` | `1` in compose | TMB bus delays and estimated positions from T-mobilitat's open data (needs `ARRIBO_TMB`) |
 | `ARRIBO_TRAM` / `TRAM_CLIENT_ID` / `TRAM_CLIENT_SECRET` | `1` / unset | TRAM Barcelona OAuth GTFS-RT |
 | `NAP_API_KEY` | Unset | Spain NAP key for official GTFS downloads (Girona, Reus, Tarragona, ATM, etc.) |
 | `ARRIBO_SPECIAL_LINES` | `10,11,12` | Mataró SIRI special-service lines (e.g. Les Santes "Bus Focs") |

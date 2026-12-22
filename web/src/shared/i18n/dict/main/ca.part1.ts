@@ -260,6 +260,8 @@ export default {
   'timeline.activeMany': '{n} busos actius',
   'timeline.estOne': '{n} previst (sense GPS)',
   'timeline.estMany': '{n} previstos (sense GPS)',
+  'timeline.predOne': '{n} posició estimada',
+  'timeline.predMany': '{n} posicions estimades',
   'timeline.plannedDep': 'Previst {time}',
   'timeline.plannedBus': 'Bus previst',
   'timeline.sharePlannedTitle': 'Compartir aquest bus previst',

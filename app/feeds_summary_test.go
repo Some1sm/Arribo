@@ -401,6 +401,9 @@ func TestFeedsSummaryDifferentialParity(t *testing.T) {
 		countSnap("moventis_nap", "Moventis Sarfa / Costa / TCC / Sarbus", movNapFleetLive.Load() != nil, movNapAllVehicles(at, nil), nil)
 		countSnap("reus", "Reus Transport", reusFleetLive.Load() != nil, reusAllVehicles(at, nil), nil)
 		countSnap("rubibus", "Rubíbus GPS", rubibusLive.Load() != nil, rubibusAllVehicles(at, nil), nil)
+		countSnap("hife", "HIFE Calafell GPS", hifeLive.Load() != nil, hifeAllVehicles(at, nil), nil)
+		countSnap("monbus", "Monbus", monbusLive.Load() != nil, monbusAllVehicles(at, nil), nil)
+		countSnap("tmb_bus", "TMB Bus (T-mobilitat)", tmobLive.Load() != nil, tmobAllVehicles(at, nil), nil)
 		return O("timestamp", float64(at.UnixMilli()), "gtfsRtAndRail", tr.Get("operators"), "busPollers", busFeeds)
 	}(now)
 	if !bytes.Equal(toJSON(gotMCP), toJSON(legacyMCP)) {
@@ -473,8 +476,8 @@ func TestFeedsSummaryDifferentialParity(t *testing.T) {
 	}{
 		"renfe_rodalies": {catalogPositionsPositions, 1, 1, 0},
 		"fgc":            {catalogPositionsPositions, 2, 2, 0},
-		tramTbxAgencyID:  {catalogPositionsEstimated, 3, 0, 3},
-		tramTbsAgencyID:  {catalogPositionsEstimated, 1, 0, 1},
+		tramTbxAgencyID:  {catalogPositionsPositions, 3, 3, 0},
+		tramTbsAgencyID:  {catalogPositionsPositions, 1, 1, 0},
 		tmbAgencyID:      {catalogPositionsEstimated, 2, 0, 2},
 	}
 	for _, rawOp := range mixedSummary {

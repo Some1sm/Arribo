@@ -33,7 +33,7 @@ export default {
   'spd.notYet': 'No speeds for this line yet. They fill in as vehicles go by.',
   'spd.basisGps': 'Measured from vehicle positions since {date}.',
   'spd.basisSparse': 'Measured with the trains\' GPS since {date}. The operator only publishes it every 2 or 3 minutes: trust the total more than a single short section.',
-  'spd.basisPredicted': 'Worked out from predicted times since {date}: this operator publishes no GPS.',
+  'spd.basisPredicted': 'Worked out from predicted times since {date}, not measured.',
   'spd.rounding': 'Timetables go in whole minutes: on short sections, go by the total.',
   'dades.gpsFigLosses': 'Signal losses',
   'dades.gpsFigLossesStop': 'Lost predictions',

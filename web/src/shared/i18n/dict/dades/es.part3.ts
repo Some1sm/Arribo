@@ -33,7 +33,7 @@ export default {
   'spd.notYet': 'Todavía no hay datos de velocidad de esta línea. Se van llenando a medida que pasan los vehículos.',
   'spd.basisGps': 'Medido con las posiciones de los vehículos desde el {date}.',
   'spd.basisSparse': 'Medido con el GPS de los trenes desde el {date}. El operador solo lo publica cada 2 o 3 minutos: el total es fiable, un tramo corto no tanto.',
-  'spd.basisPredicted': 'Calculado con las previsiones de paso desde el {date}: este operador no publica GPS.',
+  'spd.basisPredicted': 'Calculado con las previsiones de paso desde el {date}, no medido.',
   'spd.rounding': 'Los horarios van en minutos enteros: en tramos cortos, fíjate en el total.',
   'dades.gpsFigLosses': 'Pérdidas de señal',
   'dades.gpsFigLossesStop': 'Previsiones perdidas',

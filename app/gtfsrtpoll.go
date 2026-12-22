@@ -42,7 +42,7 @@ type rtVehicle struct {
 	DelayComputed          bool   // the delay was derived from predicted times and the timetable
 	LineCode, StopName     string // from the imported timetable (line: else the label's prefix); "" if unknown
 	DirectionID            int    // the trip's GTFS direction_id from the timetable; -1 if unknown
-	Feed                   string // "ld" for a train read from Renfe's long-distance feed, feedLDVisor from its web map; "" for the main feed
+	Feed                   string // "ld" for a train read from Renfe's long-distance feed, feedLDVisor from its web map, feedTramPredicted; "" for the main feed
 	FeedTS                 uint64 // that feed's header time, the only time an LD train has
 }
 
@@ -65,7 +65,8 @@ type rtSnapshot struct {
 	// with a bus on the road. nil for the others.
 	TripVehicles map[string]string
 	// Units: FGC series and occupancy by vehicle id (fgcgeotren.go); nil for others.
-	Units map[string]fgcUnit
+	Units            map[string]fgcUnit
+	UnofficialDelays string // who gives TripDelays, when it is not the timetable's own operator feed
 	// RenfeMap: unofficial Renfe visor data (platforms, LD units, wheelchair; renfemap.go).
 	RenfeMap    *renfeMapSnapshot
 	VehiclesErr string
@@ -820,17 +821,17 @@ func (p *rtPoller) pollVehicles(ctx context.Context) error {
 		tripTS = p.tripFeedTS
 	}()
 	if p.src.vehicleURL == nil {
-		// No vehicle-positions feed (AMB, TRAM): carry trip updates, plus any
-		// predicted positions synthesized from trip_updates (TRAM T1-T6).
+		// No vehicle-positions feed (AMB): carry the trip updates.
 		if len(synth) > 0 {
 			snap.Vehicles = synth
 			snap.FeedTimestamp = tripTS
 		}
+		snap.addOutsideDelays(time.Now())
 		p.snap.Store(snap)
 		return nil
 	}
 	fm, err := func() (*FeedMessage, error) {
-		b, err := fetchResolved(ctx, p.src.vehicleURL, p.src.vehicleReset)
+		b, err := fetchResolvedAuth(ctx, p.src.vehicleURL, p.src.vehicleReset, p.src.authHeader)
 		if err != nil {
 			return nil, err
 		}
@@ -843,6 +844,7 @@ func (p *rtPoller) pollVehicles(ctx context.Context) error {
 			snap.Vehicles, snap.FeedTimestamp = prev.Vehicles, prev.FeedTimestamp
 		}
 		snap.VehiclesErr = err.Error()
+		snap.fillTramPredictions(synth, tripTS, time.Now())
 		p.snap.Store(snap)
 		return err
 	}
@@ -877,6 +879,7 @@ func (p *rtPoller) pollVehicles(ctx context.Context) error {
 		p.describeVehicle(ctx, &v)
 		snap.Vehicles = append(snap.Vehicles, v)
 	}
+	snap.fillTramPredictions(synth, tripTS, time.Now())
 	p.appendLDVehicles(ctx, snap)
 	p.notePlatforms(snap.Vehicles, time.Now())
 	p.noteGaps(snap)

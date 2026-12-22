@@ -329,6 +329,8 @@ func (k *Worker) railDeparturesOp(ctx context.Context, args *Obj) (any, error) {
 func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, snap *rtSnapshot, platforms, usual *Obj, now time.Time, calendarExpired ...bool) *Obj {
 	calExpired := len(calendarExpired) > 0 && calendarExpired[0]
 	deps := []any{}
+	official := trainAttribution[info.ID]
+	attribution := official
 	// Trips the operator reports a train for. Renfe's trip updates also list
 	// trips that have not started, with a delay of 0: shown as live, a train
 	// two hours away read "real time, on time". A delay counts as a live
@@ -481,6 +483,10 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 			"platformChanged", platformSource == "live" && scheduledPlatform != "" && platform != scheduledPlatform,
 			"scheduledPlatform", strOrNil(scheduledPlatform),
 		)
+		if snap != nil && isRT && snap.UnofficialDelays != "" {
+			attribution = snap.UnofficialDelays + " · " + official
+			unofficialDelay = true
+		}
 		if unofficialDelay {
 			depObj.Set("unofficial", true)
 		}
@@ -503,7 +509,7 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 		"windowMinutes", float64(railDepWindowSec/60),
 		"source", "gtfs",
 		"calendarExpired", calExpired,
-		"attribution", trainAttribution[info.ID],
+		"attribution", attribution,
 	)
 }
 

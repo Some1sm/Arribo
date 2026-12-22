@@ -138,7 +138,8 @@ func TestRubibusTracker(t *testing.T) {
 	}
 
 	bus := tr.list(later)[0]
-	o := bus.toJSON(op, later.Add(20*time.Second))
+	shown := bus.feedBus(op)
+	o := shown.toJSON(op, later.Add(20*time.Second))
 	if o.Get("isRealTime") != true || o.Get("isEstimated") != false || o.Get("ageSec") != 20.0 || o.Get("vehicleRef") != nil {
 		t.Errorf("a GPS bus without a number: %v", toJSON(o))
 	}

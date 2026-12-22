@@ -13,6 +13,7 @@ const dict = {
   'sources.tierEst': 'Previsions de pas; posició estimada',
   'sources.tierUnofficial': 'Temps real (no oficial)',
   'sources.tierSchedule': 'Només horari',
+  'sources.tierSomeLive': 'Horari; temps real només en algunes línies',
   'about.generalMailto': 'mailto:contacte@arribo.cat?subject=Contacte%20Arribo!',
   'about.supportMailto': 'mailto:suport@arribo.cat?subject=Incid%C3%A8ncia%20Arribo!',
   'about.pageTitle': 'Sobre Arribo! i contacte | Arribo!',

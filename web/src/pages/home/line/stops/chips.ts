@@ -6,7 +6,7 @@
 import type { Vehicle } from '../../../../shared/api/line';
 import { formatCoordAttr, pickCoord } from '../../../../shared/coords';
 import { t } from '../../../../shared/i18n/runtime';
-import { allEstimatedVehicles, busNumber, formatFriendlyBusLabel, isEstimatedVehicle } from '../../../../shared/vehicles';
+import { allEstimatedVehicles, busNumber, formatFriendlyBusLabel, isEstimatedVehicle, isPredictedPosition } from '../../../../shared/vehicles';
 
 export type ChipMode = 'docked' | 'in-transit';
 
@@ -137,11 +137,13 @@ export function createChipLayer() {
   };
 }
 
-/** "3 busos actius", or "previstos (sense GPS)" when none of them is measured. */
+/** "3 busos actius"; "posicions estimades" when all are placed by predictions, and
+ *  "previstos (sense GPS)" when none of them is measured. */
 export function drawCount(node: HTMLElement, vehicles: readonly Vehicle[]): void {
   const estimated = allEstimatedVehicles(vehicles);
   const n = vehicles.length;
-  const key = estimated ? (n === 1 ? 'timeline.estOne' : 'timeline.estMany') : n === 1 ? 'timeline.activeOne' : 'timeline.activeMany';
+  const kind = !estimated ? 'active' : vehicles.every((v) => isPredictedPosition(v.positionSource)) ? 'pred' : 'est';
+  const key = `timeline.${kind}${n === 1 ? 'One' : 'Many'}` as const;
   const text = ` ${t(key, { n })}`;
   node.classList.toggle('is-estimated', estimated);
   if (!node.firstElementChild) {

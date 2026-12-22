@@ -46,6 +46,8 @@ export interface Operator {
   positions?: string | null;
   realtime?: string | null;
   attribution?: string;
+  /** Credit of the live sources that reach only some of its lines. */
+  someLinesLive?: string;
   dataUpdatedAt?: string | null;
 }
 

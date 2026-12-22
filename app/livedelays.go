@@ -599,6 +599,16 @@ func liveDelayOperators() []operatorInfo {
 		rub.OnTimeMaxMins = liveDelayOnTimeMax
 		out = append(out, rub)
 	}
+	if monbusEnabled() {
+		mon := monbusDelayOperator()
+		mon.OnTimeMaxMins = liveDelayOnTimeMax
+		out = append(out, mon)
+	}
+	if tmobEnabled() {
+		tmb := tmobDelayOperator()
+		tmb.OnTimeMaxMins = liveDelayOnTimeMax
+		out = append(out, tmb)
+	}
 	return out
 }
 
@@ -622,11 +632,11 @@ func liveDelayMaxSecFor(agencyID string) int {
 	return 45 * 60
 }
 
-// liveDelayGapMsFor is how often one trip is scored. AMB has some 900 trips on
+// liveDelayGapMsFor is how often one trip is scored. AMB and TMB each have some 900 trips on
 // the road: every 20 minutes keeps a day within liveDelayMaxPerAgency (every 3
 // minutes filled it in under four hours, and "24 h" was really those four).
 func liveDelayGapMsFor(agencyID string) int64 {
-	if agencyID == ambAgencyID {
+	if agencyID == ambAgencyID || agencyID == tmbAgencyID {
 		return 20 * 60 * 1000
 	}
 	return liveDelayDedupGapMs

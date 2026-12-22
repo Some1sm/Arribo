@@ -202,6 +202,9 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 	buses, stale := railLineTrains(info, code, ref, direction, headsign, feeds, now)
 	prov := operatorProvenanceFor(info)
 	source := prov.RailPositionSource
+	if isTramAgency(info.ID) && len(buses) > 0 {
+		source = buses[0].(*Obj).Str("positionSource") // the predictions stand in for the GPS
+	}
 	var turnaround any
 	switch info.ID {
 	case movAgencyID:
@@ -230,7 +233,7 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 	case gencatBusAgencyID:
 		// Generalitat interurban lines: Girona appbus predictions for the 5 TEISA
 		// Girona/Salt urban lines, live AMB GPS only when active buses match this
-		// route, and timetable-only otherwise.
+		// route, Monbus' own predictions, and timetable-only otherwise.
 		if isGironaAppBusLine(info.ID, code) && gironaEnabled() {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			buses = gironaBusLineBuses(ctx, info.ID, op, code, direction, now)
@@ -240,9 +243,18 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		} else if ambBuses, ambStale := ambLineBuses(info.ID, code, direction, now); len(ambBuses) > 0 {
 			buses, stale = ambBuses, ambStale
 			source = "amb_gps_unofficial"
+		} else if monbusLive.Load() != nil && isMonbusSubAgency(route.SubAgency) {
+			buses, stale = monbusLineBuses(op, code, direction, now), 0
+			source = monbusSourceName
 		} else {
 			buses, stale = []any{}, 0
 			source = "timetable"
+		}
+	case atmUrbanAgencyID:
+		// Calafell: real GPS from HIFE's website (unofficial).
+		if gps, ok := hifeLineBuses(op, info.ID, code, direction, now); ok {
+			buses, stale = gps, 0
+			source = hifeSourceName
 		}
 	case movSarfaAgencyID, movCostaAgencyID, movTccAgencyID, movSarbusAgencyID, movVallesAgencyID:
 		// Moventis Sarfa / Costa / TCC / Sarbus / Vallès: non-live Sarbus routes (TAD,
@@ -263,9 +275,13 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 			source = info.ID + "_predictions"
 		}
 	case tmbAgencyID:
-		// TMB city buses have no citywide GPS feed: estimate positions along
-		// the opened line from sampled iTransit stop predictions (20 s cache).
-		if !tmbIsMetroCode(code) {
+		// TMB city buses have no GPS feed: positions are estimated from the
+		// predictions of T-mobilitat's open data or, for a line it lacks, from
+		// sampled iTransit stop predictions (20 s cache).
+		if tmobBuses, ok := tmobLineBuses(op, code, direction, now); ok {
+			buses, stale = tmobBuses, 0
+			source = "tmb_bus_predictions"
+		} else if !tmbIsMetroCode(code) {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			buses = tmbBusLineBuses(ctx, op, code, direction, now)
 			cancel()
@@ -376,7 +392,7 @@ func railLinePositionsEstimated(info operatorInfo, code string, prof *rtLineProf
 	if source == "gtfs_schedule" {
 		return false
 	}
-	if source == "girona_bus_predictions" {
+	if source == "girona_bus_predictions" || source == feedTramPredicted || source == monbusSourceName {
 		return true
 	}
 	if info.ID == movSarbusAgencyID && isMovSarbusNonLiveRoute(code, prof) {
@@ -741,6 +757,9 @@ func railAttribution(agencyID string) any {
 		at := time.Now()
 		if s := tmbMetroLive.Load(); s != nil && !s.At.IsZero() {
 			at = s.At
+		}
+		if tmobEnabled() {
+			return tmbAttributionWithDate(at) + " · " + tmobAttribution
 		}
 		return tmbAttributionWithDate(at)
 	case tramTbxAgencyID, tramTbsAgencyID:

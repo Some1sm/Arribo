@@ -51,7 +51,7 @@ var tmbMetroEvery = 30 * time.Second
 var tmbOperator = operatorInfo{
 	ID: tmbAgencyID, Name: "TMB Metro i Bus", ShortName: "TMB",
 	Mode: "metro", Tier: "predicted", Method: "operator_prediction",
-	Source: "Previsions de pas en temps real (iTransit) de Transports Metropolitans de Barcelona per a Metro (L1–L5, L11) i Bus; L9/L10 i FM segons horari GTFS. Sense GPS: la posició s'estima amb les previsions.",
+	Source: "Previsions de pas en temps real (iTransit) de Transports Metropolitans de Barcelona per a Metro (L1–L5, L11) i Bus; L9/L10 i FM segons horari GTFS. Retards i posició dels busos a partir de les dades obertes de T-mobilitat (ATM). Sense GPS: la posició s'estima amb les previsions.",
 }
 
 type tmbArrival struct {

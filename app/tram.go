@@ -1,9 +1,10 @@
 package main
 
 // TRAM Barcelona (Trambaix T1–T3 and Trambesòs T4–T6, plan step 6.6):
-// official GTFS-RT trip updates authenticated via OAuth2 client_credentials
-// (opendata.tram.cat/connect/token) plus daily static GTFS zips (TBX.zip and
-// TBS.zip).
+// official GTFS-RT vehicle positions and trip updates authenticated via OAuth2
+// client_credentials (opendata.tram.cat/connect/token) plus daily static GTFS
+// zips (TBX.zip and TBS.zip). While the positions fail, the trams are placed
+// from the trip updates instead and marked as estimated (tramgps.go).
 //
 // Terms (docs/research/catalonia-2026/07-other-modes.md §4):
 //   - Attribution: "Powered by TRAM Barcelona" with link and update date.
@@ -33,7 +34,9 @@ const (
 	tramTbxStatic   = "https://opendata.tram.cat/GTFS/zip/TBX.zip"
 	tramTbsStatic   = "https://opendata.tram.cat/GTFS/zip/TBS.zip"
 	tramTbxTripURL  = "https://opendata.tram.cat/api/v1/gtfsrealtime?networkId=1"
+	tramTbxVehURL   = "https://opendata.tram.cat/api/v1/gtfsrealtime/vehicleUpdate?networkId=1"
 	tramTbsTripURL  = "https://opendata.tram.cat/api/v1/gtfsrealtime?networkId=2"
+	tramTbsVehURL   = "https://opendata.tram.cat/api/v1/gtfsrealtime/vehicleUpdate?networkId=2"
 	tramAttribution = "Powered by TRAM Barcelona (https://opendata.tram.cat)"
 )
 
@@ -41,12 +44,12 @@ var (
 	tramTbxOperator = operatorInfo{
 		ID: tramTbxAgencyID, Name: "TRAM · Trambaix", ShortName: "Trambaix",
 		Mode: "tram", Tier: "predicted", Method: "operator_prediction",
-		Source: "Previsions de pas en temps real (GTFS-RT) de TRAM Barcelona per al Trambaix (T1–T3). Sense GPS.",
+		Source: "Posició dels tramvies i previsions de pas en temps real (GTFS-RT) de TRAM Barcelona per al Trambaix (T1–T3).",
 	}
 	tramTbsOperator = operatorInfo{
 		ID: tramTbsAgencyID, Name: "TRAM · Trambesòs", ShortName: "Trambesòs",
 		Mode: "tram", Tier: "predicted", Method: "operator_prediction",
-		Source: "Previsions de pas en temps real (GTFS-RT) de TRAM Barcelona per al Trambesòs (T4–T6). Sense GPS.",
+		Source: "Posició dels tramvies i previsions de pas en temps real (GTFS-RT) de TRAM Barcelona per al Trambesòs (T4–T6).",
 	}
 )
 
@@ -195,10 +198,12 @@ func tramSources() []rtSource {
 		{
 			AgencyID:     tramTbxAgencyID,
 			Mode:         "tram",
+			vehicleURL:   fixedURL(tramTbxVehURL),
+			vehicleReset: tc.reset,
 			tripURL:      fixedURL(tramTbxTripURL),
 			tripReset:    tc.reset,
 			authHeader:   tc.token,
-			vehicleEvery: 30 * time.Second,
+			vehicleEvery: 20 * time.Second,
 			tripEvery:    30 * time.Second,
 			staticURL:    tramTbxStatic,
 			noHistory:    true,
@@ -206,10 +211,12 @@ func tramSources() []rtSource {
 		{
 			AgencyID:     tramTbsAgencyID,
 			Mode:         "tram",
+			vehicleURL:   fixedURL(tramTbsVehURL),
+			vehicleReset: tc.reset,
 			tripURL:      fixedURL(tramTbsTripURL),
 			tripReset:    tc.reset,
 			authHeader:   tc.token,
-			vehicleEvery: 30 * time.Second,
+			vehicleEvery: 20 * time.Second,
 			tripEvery:    30 * time.Second,
 			staticURL:    tramTbsStatic,
 			noHistory:    true,
@@ -353,6 +360,7 @@ func tramVehiclesFromFeed(ctx context.Context, agencyID string, tt *rtTimetable,
 			Lat:           p.Lat,
 			Lon:           p.Lon,
 			ObservedAt:    obsUnix,
+			Feed:          feedTramPredicted,
 		}
 		if d, hasD := delays[tu.Trip.TripID]; hasD {
 			dCopy := d

@@ -11,7 +11,8 @@ package main
 // so a slow poll smooths the speeds over neighbouring sections but does not
 // shift them. The timetable's side is the median over the line's trips.
 //
-// The TRAM publishes no positions. There the last time predicted for a stop
+// The time the TRAM gives with a position is not when the tram was there, so a
+// speed cannot be read off it. There the last time predicted for a stop
 // before it leaves the feed stands for the passage (predicted, not measured).
 //
 // Runs are added up per week, for busSpeedWeeks weeks, in
@@ -47,9 +48,9 @@ const (
 // A pause of minutes is common in these feeds; see above on even movement.
 var busSpeedParams = speedParams{stationM: 40, offLineM: 60, maxPause: 600, maxMps: 33, loose: true}
 
-// busSpeedAgencies are the operators followed here; predicted ones have no GPS.
+// busSpeedAgencies are the operators followed here; predicted ones are not measured with it.
 var busSpeedAgencies = map[string]struct{ predicted bool }{
-	movAgencyID: {}, ambAgencyID: {}, sagalesAgencyID: {}, rubibusAgencyID: {}, "moventis_sarbus": {}, "gencat_bus": {},
+	movAgencyID: {}, ambAgencyID: {}, sagalesAgencyID: {}, rubibusAgencyID: {}, "moventis_sarbus": {}, "gencat_bus": {}, atmUrbanAgencyID: {},
 	"tram_tbx": {predicted: true}, "tram_tbs": {predicted: true},
 }
 

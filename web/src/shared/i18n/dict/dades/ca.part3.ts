@@ -33,7 +33,7 @@ export default {
   'spd.notYet': 'Encara no hi ha dades de velocitat d\'aquesta línia. Es van omplint a mesura que passen els vehicles.',
   'spd.basisGps': 'Mesurat amb les posicions dels vehicles des del {date}.',
   'spd.basisSparse': 'Mesurat amb el GPS dels trens des del {date}. L’operador només el publica cada 2 o 3 minuts: el total és fiable, un tram curt no tant.',
-  'spd.basisPredicted': 'Calculat amb les previsions de pas des del {date}: aquest operador no publica GPS.',
+  'spd.basisPredicted': 'Calculat amb les previsions de pas des del {date}, no mesurat.',
   'spd.rounding': 'Els horaris van en minuts sencers: en trams curts, fixa’t en el total.',
   'dades.gpsFigLosses': 'Pèrdues de senyal',
   'dades.gpsFigLossesStop': 'Previsions perdudes',
