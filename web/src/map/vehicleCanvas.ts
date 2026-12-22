@@ -100,11 +100,13 @@ export function drawDot(ctx: CanvasRenderingContext2D, style: DotStyle, radius: 
   }
 }
 
-interface RendererInternals {
+export interface RendererInternals {
   _map: L.Map & { _animatingZoom?: boolean };
   _container: HTMLCanvasElement;
   _bounds?: L.Bounds;
+  _center: L.LatLng;
   _zoom: number;
+  _updateTransform: (center: L.LatLng, zoom: number) => void;
 }
 
 /**
@@ -116,7 +118,7 @@ export abstract class CanvasLayer extends L.Renderer {
   private context: CanvasRenderingContext2D | null = null;
   protected ratio = 1;
 
-  private get internals(): RendererInternals {
+  protected get internals(): RendererInternals {
     return this as unknown as RendererInternals;
   }
 
@@ -133,11 +135,19 @@ export abstract class CanvasLayer extends L.Renderer {
     this.internals._container.remove();
   }
 
-  _update(): void {
-    const { _map: map, _bounds: previous, _container: canvas } = this.internals;
-    if (map._animatingZoom && previous) return;
-    (L.Renderer.prototype as unknown as { _update: () => void })._update.call(this);
-    const bounds = this.internals._bounds!;
+  /** The view of the map now, with the padding. */
+  protected measure(): { bounds: L.Bounds; center: L.LatLng; zoom: number } {
+    const { _map: map } = this.internals;
+    const pad = this.options.padding ?? 0;
+    const size = map.getSize();
+    const min = map.containerPointToLayerPoint(size.multiplyBy(-pad)).round();
+    return { bounds: L.bounds(min, min.add(size.multiplyBy(1 + pad * 2)).round()), center: map.getCenter(), zoom: map.getZoom() };
+  }
+
+  /** Puts the canvas where the view is, for a picture of that view. */
+  protected place({ bounds, center, zoom } = this.measure()): void {
+    Object.assign(this.internals, { _bounds: bounds, _center: center, _zoom: zoom });
+    const { _container: canvas } = this.internals;
     const size = bounds.getSize();
     const ratio = L.Browser.retina ? 2 : 1;
     this.ratio = ratio;
@@ -149,6 +159,12 @@ export abstract class CanvasLayer extends L.Renderer {
       canvas.style.width = `${size.x}px`;
       canvas.style.height = `${size.y}px`;
     }
+  }
+
+  _update(): void {
+    const { _map: map, _bounds: previous } = this.internals;
+    if (map._animatingZoom && previous) return;
+    this.place();
     this.draw();
     this.fire('update');
   }

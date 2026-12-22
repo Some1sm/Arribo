@@ -1,7 +1,7 @@
-/* ---------------------------------------------------------------- Trains: per-operator punctuality (public/js/screens/observatori/operators.js) */
+/* ---------------------------------------------------------------- Trains: per-operator punctuality (web/src/pages/dades/operators) */
 #operators-section { margin-bottom: 1.5rem; }
 #operators-section[hidden] { display: none; }
-/* Dades: a train line's drill-down (public/js/screens/observatori/operators.js). */
+/* Dades: a train line's drill-down (web/src/pages/dades/operators). */
 .op-line-btn { background: none; border: 0; padding: 0; cursor: pointer; border-radius: var(--radius-sm); }
 .op-line-btn:focus-visible { outline: 2px solid var(--c10-primary); outline-offset: 2px; }
 .op-line-btn[aria-expanded="true"] .line-badge { box-shadow: 0 0 0 2px var(--text-primary); }
@@ -9,12 +9,12 @@
 .op-line-detail { margin: var(--space-3) 0; padding: var(--space-3); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
 .op-line-detail-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .op-line-detail-head h5 { margin: 0; display: flex; align-items: center; gap: var(--space-2); font-size: 0.9rem; }
-/* Dades with the network scope "Tot": trains listed beside Mataró (public/js/screens/observatori/obs-adapters.js). */
+/* Dades with the network scope "Tot": trains listed beside Mataró (web/src/pages/dades/rankings). */
 body:not([data-dades-scope="all"]) .dades-all-only { display: none; }
 .observatori-line-badge[data-line] { background: var(--line-color, var(--action)); color: var(--line-ink, var(--on-action)); }
 .dades-op-rule { margin-left: var(--space-2); font-size: 0.7rem; font-weight: 500; color: var(--text-muted); }
 .dades-bus-only-note { margin: 0 0 var(--space-2); font-size: 0.72rem; color: var(--text-muted); }
-/* Train charts (public/js/screens/observatori/operators.js columnChart) reuse Mataró's .hourly-chart-*
+/* Train charts (web/src/pages/dades/operators) reuse Mataró's .hourly-chart-*
    component; these add its tones as classes, from the punctuality tokens. */
 .op-trend-block { margin: var(--space-4) 0; }
 .op-fill-good { background: linear-gradient(180deg, var(--punct-on-time) 0%, color-mix(in srgb, var(--punct-on-time) 65%, black) 100%); }
@@ -37,7 +37,7 @@ body:not([data-dades-scope="all"]) .dades-all-only { display: none; }
 .op-trend-summary { margin: var(--space-2) 0 0; font-size: 0.78rem; color: var(--text-secondary); }
 .op-trend-note { margin: var(--space-2) 0 0; font-size: 0.72rem; }
 .op-off-profile th { color: var(--text-muted); font-weight: 500; }
-/* Dades network scope (public/js/screens/observatori/operators.js). The bus blocks' own scripts
+/* Dades network scope (web/src/pages/dades/operators). The bus blocks' own scripts
    set inline display on some of them, hence !important. */
 .dades-scope { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-bottom: 1.25rem; }
 .dades-scope[hidden] { display: none; }

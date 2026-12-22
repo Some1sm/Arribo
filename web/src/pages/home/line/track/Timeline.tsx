@@ -120,7 +120,8 @@ export function Timeline() {
       resizes.observe(track);
     }
   };
-  createEffect(lineView, () => { box.querySelectorAll<HTMLElement>('.corridor-timeline-track').forEach(syncArrows); });
+  // After everything this answer draws: measuring in between would lay the page out twice.
+  createEffect(lineView, () => queueMicrotask(() => box.querySelectorAll<HTMLElement>('.corridor-timeline-track').forEach(syncArrows)));
   onSettled(() => {
     const unwatch = watchTracks(box);
     return () => {

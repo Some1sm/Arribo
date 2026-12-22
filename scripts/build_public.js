@@ -69,6 +69,24 @@ function workerBuildInfo(out, pages, manifest, hash) {
   return { cache: `arribo-mataro-cache-v300-${hash}`, core: [...core], optional: [...optional], locales };
 }
 
+/** The licences of the libraries in the scripts (and what they need): the minifier drops them. */
+function licenceTexts(webDir) {
+  const read = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+  const texts = new Map();
+  const add = (name) => {
+    if (texts.has(name)) return;
+    const dir = path.join(webDir, 'node_modules', name);
+    const { version, homepage = '', dependencies = {} } = read(dir);
+    const file = fs.readdirSync(dir).find((f) => /^licen[sc]e/i.test(f));
+    if (!file) throw new Error(`${name} has no licence file`);
+    texts.set(name, `${name} ${version} ${homepage}`.trim() + `\n\n${fs.readFileSync(path.join(dir, file), 'utf8').trim()}\n`);
+    Object.keys(dependencies).forEach(add);
+  };
+  Object.keys(read(webDir).dependencies).forEach(add);
+  const rule = `\n${'-'.repeat(72)}\n\n`;
+  return `Third-party software in the scripts of this site\n${rule}${[...texts.keys()].sort().map((name) => texts.get(name)).join(rule)}`;
+}
+
 /** Compressed copies next to each text file; the server sends them as they are (app/compress.go). */
 function precompress(out) {
   for (const file of walk(out)) {
@@ -98,6 +116,7 @@ function buildPublic(outDir = path.join(ROOT, 'public'), { webDir = path.join(RO
 
   fs.rmSync(out, { recursive: true, force: true });
   fs.cpSync(dist, out, { recursive: true, filter: (src) => path.basename(src) !== '.vite' });
+  fs.writeFileSync(path.join(out, 'licenses.txt'), licenceTexts(webDir));
 
   const worker = fs.readFileSync(path.join(webDir, 'dist-sw', 'sw.js'), 'utf8');
   const manifest = JSON.parse(fs.readFileSync(path.join(dist, '.vite', 'manifest.json'), 'utf8'));

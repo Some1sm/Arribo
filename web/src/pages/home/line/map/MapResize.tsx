@@ -62,7 +62,9 @@ export function MapResize(props: {
       const el = props.target();
       if (!el) return;
       el.style.height = el.style.minHeight = el.style.maxHeight = '';
-      sync(current());
+      // Once the page has settled: measuring now would lay it out twice.
+      // eslint-disable-next-line solid/reactivity -- reads the element, nothing to follow
+      queueMicrotask(() => sync(current()));
     },
   };
 

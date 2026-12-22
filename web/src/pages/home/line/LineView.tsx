@@ -48,7 +48,8 @@ export default function LineView(props: { active: boolean }) {
   createEffect(() => [activeLine(), direction()] as const, ([next]) => {
     cancelTrail();
     withLineMap((map) => map.clearTrail());
-    if (next && next !== line) window.scrollTo?.({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
+    // After the page has its new classes: scrolling needs the layout, which is slow to do twice.
+    if (next && next !== line) queueMicrotask(() => window.scrollTo?.({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' }));
     line = next;
   });
 

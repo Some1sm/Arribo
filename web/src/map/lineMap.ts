@@ -137,7 +137,9 @@ export const createLineMap: LineMapFactory = (element, { theme, handlers }): Lin
       route.setTarget(next.targetStopId);
       if (fit || !fitted) {
         fitted = true;
-        fitRoute();
+        // Measures the map: after the page has settled its classes, so that it is laid out once.
+        const shown = next;
+        queueMicrotask(() => { if (line === shown) fitRoute(); });
       }
     },
     setVehicles(list) {

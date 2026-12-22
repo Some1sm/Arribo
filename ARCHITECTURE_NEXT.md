@@ -4,8 +4,8 @@
 > (`server.js` / `src/`) was retired on 2026-11-13 and replaced by the Go 1.26
 > server in `app/`, which now implements the Catalonia multi-operator
 > architecture (rail, metro, tram and regional/metropolitan bus pollers) and
-> serves the modular `public/` frontend (`public/js/{i18n,shared,features,screens}/`
-> and modular `public/css/`). Current contracts live in [README.md](README.md),
+> serves the frontend built from `web/`
+> ([web/README.md](web/README.md)). Current contracts live in [README.md](README.md),
 > [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) and [UI_GUIDE.md](UI_GUIDE.md);
 > the interface sketch below is historical design context, not current code.
 >

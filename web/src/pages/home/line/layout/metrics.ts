@@ -43,6 +43,12 @@ export function syncPhoneMetrics(): void {
   // Only the map's controls read their offset, so it lives on the map and not on <body>.
   const map = document.getElementById('map-container')?.style;
   if (!phone) {
+    // Back on the landing page both stay: only the line view reads them, and writing them again
+    // when the next line opens would restyle the whole page.
+    if (!isLineView() && window.matchMedia?.(PHONE).matches) {
+      style.removeProperty(MAP_WINDOW);
+      return;
+    }
     style.removeProperty('--mobile-header-h');
     style.removeProperty(MAP_WINDOW);
     map?.removeProperty('--mobile-map-ctrl-top');

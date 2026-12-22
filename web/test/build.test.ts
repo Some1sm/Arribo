@@ -31,6 +31,11 @@ describe('build_public', () => {
     'src/shared/i18n/dict/common/en.ts': { file: 'assets/en-common-b.js' },
   }));
   write('dist-sw/sw.js', '/*worker*/');
+  write('package.json', JSON.stringify({ dependencies: { maps: '1.0.0' } }));
+  write('node_modules/maps/package.json', JSON.stringify({ version: '1.0.2', dependencies: { shapes: '^3.0.0' } }));
+  write('node_modules/maps/LICENSE', 'Copyright A. Mapmaker');
+  write('node_modules/shapes/package.json', JSON.stringify({ version: '3.1.0' }));
+  write('node_modules/shapes/LICENSE.md', 'Copyright B. Shaper');
 
   it('puts the pages together with a worker that lists them', () => {
     const out = join(tmp, 'out');
@@ -44,6 +49,8 @@ describe('build_public', () => {
     expect(info.optional).toEqual(expect.arrayContaining(['/fonts.html', '/assets/fonts-a.js']));
     expect([...info.core, ...info.optional]).not.toContain('/assets/en-common-b.js');
     expect(info.locales.en!.common).toEqual(['/assets/en-common-b.js']);
+    // The licences of what is in the scripts, also of what the packages need.
+    expect(readFileSync(join(out, 'licenses.txt'), 'utf8')).toMatch(/maps 1\.0\.2\n\nCopyright A\. Mapmaker\n[^]*shapes 3\.1\.0\n\nCopyright B\. Shaper\n$/);
     // Every file the worker will cache exists.
     for (const url of [...info.core, ...info.optional]) expect([url, existsSync(join(out, url.split('?')[0]!))]).toEqual([url, true]);
     expect(buildPublic(join(tmp, 'again'), { webDir, buildWeb: false }).info.cache).toBe(info.cache);

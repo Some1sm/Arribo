@@ -378,9 +378,10 @@ describe('overlays', () => {
     expect(flyTo.mock.calls.map(([center]) => center)).toEqual([[41.2, 0], [0, 2.4]]);
   });
 
-  it('leaves room for the panels when it fits the route', () => {
+  it('leaves room for the panels when it fits the route', async () => {
     const fit = vi.spyOn(leaflet, 'fitBounds');
     map.showLine(line(), { fit: true });
+    await Promise.resolve();
     expect(fit.mock.lastCall![1]).toEqual({ maxZoom: 15, padding: [35, 35] });
     document.body.className = 'is-active-line-view';
     vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(min-width: 1081px)' }));
