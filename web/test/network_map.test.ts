@@ -263,6 +263,38 @@ describe('network map: popups and clicks', () => {
   });
 });
 
+describe('network map: zoom and layers', () => {
+  it('zooms a step around the pointer within its limits, and goes back to where it was', async () => {
+    const handlers = await start();
+    const leaflet = map!.leaflet;
+    leaflet.setView([41.55, 2.44], 12, { animate: false });
+    const at = new MouseEvent('wheel', { clientX: 100, clientY: 100 });
+    map!.zoomAt(at, 1);
+    await until(() => vi.mocked(handlers.onZoomedIn).mock.lastCall?.[0] === true, 2000);
+    expect(leaflet.getZoom()).toBe(13);
+    expect(handlers.onZoomedIn).toHaveBeenLastCalledWith(true);
+    map!.resetView();
+    await until(() => Math.abs(leaflet.getCenter().lat - 41.55) < 0.001 && leaflet.getZoom() === 12, 2000);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(leaflet.getCenter().lat).toBeCloseTo(41.55, 3);
+    expect(handlers.onZoomedIn).toHaveBeenLastCalledWith(false);
+    const zoom = vi.spyOn(leaflet, 'setZoomAround');
+    leaflet.setView([41.55, 2.44], leaflet.getMaxZoom(), { animate: false });
+    map!.zoomAt(at, 1);
+    leaflet.setView([41.55, 2.44], leaflet.getMinZoom(), { animate: false });
+    map!.zoomAt(at, -1);
+    expect(zoom).not.toHaveBeenCalled();
+  });
+
+  it('keeps the vehicles in their own pane above the routes, out of the way of the pointer', async () => {
+    await start();
+    const pane = map!.leaflet.getPane('busPane')!;
+    expect(pane.style.zIndex).toBe('410');
+    expect(pane.style.pointerEvents).toBe('none');
+    expect(pane.querySelectorAll('canvas')).toHaveLength(2);
+  });
+});
+
 describe('network map: lifecycle', () => {
   it('cleans up', async () => {
     await start();

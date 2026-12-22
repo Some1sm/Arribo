@@ -49,8 +49,12 @@ export function FilterDialog(props: FilterDialogProps) {
   /** A row that disappears once unticked must not take the focus with it. */
   const change = (next: NetworkFilter) => {
     const apply = props.onChange;
+    const lineBoxes = () => [...(modal?.querySelectorAll<HTMLInputElement>('input[data-filter-kind="line"]') ?? [])];
+    const at = lineBoxes().indexOf(document.activeElement as HTMLInputElement);
+    // The row that took the removed one's place, else the last one left.
+    const neighbour = () => (at < 0 ? undefined : lineBoxes()[at] ?? lineBoxes().at(-1)) ?? search;
     // Flushed at once, so that a removed row is gone when the focus is checked.
-    ModalFocusManager.preserveFocus(modal, () => { apply(next); flush(); }, () => search);
+    ModalFocusManager.preserveFocus(modal, () => { apply(next); flush(); }, neighbour);
   };
 
   createEffect(

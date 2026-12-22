@@ -14,6 +14,7 @@ import { foldSearchText, lineMatcher } from '../src/pages/home/landing/lineSearc
 import { clearLandingSearch } from '../src/pages/home/landing/searchState';
 import { catalogLine } from '../src/pages/home/state/catalog';
 import { closeLinePicker, openLinePicker } from '../src/pages/home/state/dialogs';
+import { startFleet } from '../src/pages/home/state/fleet';
 import { favorites, toggleFavoriteLine, toggleFavoriteStop } from '../src/pages/home/state/favorites';
 import { landingFilter, landingFilterNow, setLandingFilter } from '../src/pages/home/state/landing';
 import { goHome, activeLine as routeNowSignal, routeNow } from '../src/pages/home/state/route';
@@ -291,6 +292,24 @@ describe('favourites', () => {
     setActive(false);
     await pass(120_000);
     expect(fetch).toHaveBeenCalledTimes(5);
+  });
+
+  it('does not ask while the tab is hidden', async () => {
+    const fetch = answer();
+    vi.stubGlobal('fetch', fetch);
+    starStops(1);
+    const stop = startFleet();
+    mount(() => <Favorites active />);
+    await pass();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await pass(120_000);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    hidden.mockRestore();
+    document.dispatchEvent(new Event('visibilitychange'));
+    await pass(60_000);
+    expect(fetch.mock.calls.filter(([url]) => String(url).includes('stopIds'))).toHaveLength(2);
+    stop();
   });
 
   it('does not ask again when the address changes and the page stays seen', async () => {
