@@ -64,6 +64,27 @@ export interface NetworkCounts {
   live: number;
   estimated: number;
   trains: number;
+  staleTrains: number;
+  /** The trains were asked for the visible area only. */
+  trainsInView: boolean;
+  /** The town line the chips picked, or ''. */
+  scope: string;
+}
+
+export interface LegendItem {
+  color: string;
+  text: string;
+}
+
+export interface NetworkMapHandlers {
+  onCounts: (counts: NetworkCounts) => void;
+  onLegend: (items: readonly LegendItem[]) => void;
+  /** Whether the wheel zoomed past the view it started at ("first view" button). */
+  onZoomedIn: (zoomedIn: boolean) => void;
+  openLine: (lineId: string) => void;
+  openRailLine: (lineRef: string) => void;
+  /** "Share" in a bus popup. */
+  share: (vehicleId: string, line: string) => void;
 }
 
 /** The map of the whole network on the landing page. */
@@ -72,9 +93,16 @@ export interface NetworkMap {
   /** The filter chips of the landing page: `all`, `mode:rail`, `op:fgc`, or one line's ref. */
   setLineFilter: (filter: string) => void;
   setUserFilter: (filter: NetworkFilter) => void;
+  /** Shows the bus routes also when the map is zoomed out. */
+  setAllBusRoutes: (on: boolean) => void;
   /** A snapshot of the live stream: measured buses only, on top of what the last refresh drew. */
   applySnapshot: (vehicles: readonly Vehicle[]) => void;
-  counts: () => NetworkCounts;
+  /** Frames Catalonia, or the routes left by the chips. */
+  fit: (animate?: boolean) => void;
+  /** One wheel step around the pointer. */
+  zoomAt: (event: MouseEvent, direction: 1 | -1) => void;
+  /** Back to the view before the first wheel step. */
+  resetView: () => void;
   setTheme: (theme: MapTheme) => void;
   setWheelZoom: (on: boolean) => void;
   refreshSize: () => void;
@@ -83,3 +111,5 @@ export interface NetworkMap {
   resume: () => void;
   destroy: () => void;
 }
+
+export type NetworkMapFactory = (element: HTMLElement, options: { theme: MapTheme; handlers: NetworkMapHandlers }) => NetworkMap;
