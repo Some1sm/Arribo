@@ -6,13 +6,15 @@ interface IconProps {
   width?: number;
   class?: string;
   hidden?: boolean;
+  /** The navigation icons have the default square caps and joins. */
+  square?: boolean;
   children: JSX.Element;
 }
 
 function Icon(props: IconProps) {
   return (
     <svg class={props.class} width={props.size ?? 16} height={props.size ?? 16} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      stroke-width={props.width ?? 2.2} stroke-linecap="round" stroke-linejoin="round" aria-hidden={props.hidden ? 'true' : undefined}>
+      stroke-width={props.width ?? 2.2} stroke-linecap={props.square ? undefined : 'round'} stroke-linejoin={props.square ? undefined : 'round'} aria-hidden={props.hidden ? 'true' : undefined}>
       {props.children}
     </svg>
   );
@@ -31,11 +33,11 @@ export function BusMark() {
   );
 }
 
-export const MapIcon = () => <Icon size={14} width={2}><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21" /></Icon>;
+export const MapIcon = () => <Icon size={14} width={2} square><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21" /></Icon>;
 export const CompassIcon = () => (
-  <Icon size={14} width={2}><circle cx="12" cy="12" r="10" /><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" /></Icon>
+  <Icon size={14} width={2} square><circle cx="12" cy="12" r="10" /><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" /></Icon>
 );
-export const ChartIcon = () => <Icon size={14} width={2}><path d="M3 3v18h18" /><path d="m19 9-5 5-4-4-3 3" /></Icon>;
+export const ChartIcon = () => <Icon size={14} width={2} square><path d="M3 3v18h18" /><path d="m19 9-5 5-4-4-3 3" /></Icon>;
 
 export const GearIcon = () => (
   <Icon width={2.1} hidden>
