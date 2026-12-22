@@ -1509,10 +1509,10 @@ func (s *Server) buildRoutes() {
 	s.get(p("/api/rail/alerts"), s.hRailAlerts)
 	s.get(p("/api/fgc/ridership"), s.hFgcRidership)
 	s.get(p("/api/fgc/accessibility"), s.hFgcAccessibility)
-	s.get(p("/api/line/:lineId"), s.hLine)
-	s.get(p("/api/line/:lineId/target-eta"), s.hLineTargetEta)
-	s.get(p("/api/line/:lineId/vehicles"), s.hLineVehicles)
-	s.get(p("/api/line/:lineId/stop/:stopId/departures"), s.hLineStopDepartures)
+	s.get(p("/api/line/:lineId"), renamedLine(s.hLine))
+	s.get(p("/api/line/:lineId/target-eta"), renamedLine(s.hLineTargetEta))
+	s.get(p("/api/line/:lineId/vehicles"), renamedLine(s.hLineVehicles))
+	s.get(p("/api/line/:lineId/stop/:stopId/departures"), renamedLine(s.hLineStopDepartures))
 	s.get(p("/api/mataro/lines"), func(q *xreq, res *xres) error {
 		res.json(O("success", true, "lines", s.w.tracker.getLines()))
 		return nil
@@ -1530,8 +1530,8 @@ func (s *Server) buildRoutes() {
 	s.get(p("/api/fleet/live"), s.hFleetLive)
 	s.get(p("/api/trains"), s.hTrains)
 	s.get(p("/api/vehicle/:vehicleId/trail"), s.hTrail)
-	s.get(p("/api/line/:lineId/stats"), s.hLineStats)
-	s.get(p("/api/line/:lineId/schedule"), s.hLineSchedule)
+	s.get(p("/api/line/:lineId/stats"), renamedLine(s.hLineStats))
+	s.get(p("/api/line/:lineId/schedule"), renamedLine(s.hLineSchedule))
 	s.get(p("/api/analytics/journalism", "/api/retards/journalism"), s.hJournalism)
 	s.get(p("/api/analytics/report/monthly", "/api/retards/report/monthly"), s.hMonthly)
 	s.get(p("/api/analytics/export/csv", "/api/retards/export/csv"), func(q *xreq, res *xres) error {
