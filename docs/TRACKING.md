@@ -14,9 +14,9 @@ Keys, flags, request pace and which sources are official: [DATA_SOURCES.md](DATA
 | Estimated and delays | 33 | 2% | position worked out from predictions, and its delays are recorded |
 | Estimated, no delays | 6 | 0% | position worked out from predictions, no delays recorded |
 | Delays only | 149 | 10% | delays recorded, but never seen on the map |
-| Live source, nothing seen | 198 | 13% | its source is polled, but gave neither a position nor a delay while we looked |
+| Live source, nothing seen | 218 | 14% | its source is polled, but gave neither a position nor a delay while we looked |
 | Live times on request | 54 | 3% | live departures when someone opens a stop; nothing recorded |
-| Timetable only | 778 | 50% | no live data at all |
+| Timetable only | 758 | 49% | no live data at all |
 
 ## Providers
 
@@ -43,7 +43,7 @@ Keys, flags, request pace and which sources are official: [DATA_SOURCES.md](DATA
 | [Moventis Lleida](tracking/moventis_lleida.md) `moventis_lleida` | 19 | 0 | 10 | 13 | 2 | 4 | 0 |
 | [Moventis TCC](tracking/moventis_tcc.md) `moventis_tcc` | 7 | 0 | 0 | 1 | 0 | 6 | 0 |
 | [Moventis Sarbus](tracking/moventis_sarbus.md) `moventis_sarbus` | 57 | 32 | 0 | 29 | 0 | 19 | 0 |
-| [Bus Interurbà (Generalitat)](tracking/gencat_bus.md) `gencat_bus` | 637 | 17 | 0 | 0 | 0 | 5 | 615 |
+| [Bus Interurbà (Generalitat)](tracking/gencat_bus.md) `gencat_bus` | 637 | 17 | 0 | 0 | 20 | 5 | 595 |
 
 ## How each provider is tracked
 
@@ -108,9 +108,9 @@ The Generalitat's interurban network is run by many companies. A live source fro
 | --- | --- | --- |
 | SA Alsina Graells de Auto Transportes | 93 | 93 |
 | Teresa y José Plana, Empresa Plana, SL | 81 | 81 |
-| Monbus (La Hispano Igualadina) | 51 | 51 |
 | Transports Elèctrics Interurbans, SA -TEISA- | 49 | 54 |
 | La Hispano de Fuente en Segures, SA (HIFE) | 48 | 48 |
+| Monbus (La Hispano Igualadina) | 31 | 51 |
 | Transportes Generales de Olesa, SA | 21 | 21 |
 | Cots Alsina, SL | 19 | 19 |
 | E. MONTFERRI HNOS., S.L. | 18 | 18 |

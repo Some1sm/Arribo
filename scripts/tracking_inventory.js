@@ -32,6 +32,9 @@ const asked = () => 'asked';
 const never = () => '';
 const METRO = new Set(['L1', 'L2', 'L3', 'L4', 'L5', 'L11']);
 const TEISA = new Set(['L0968', 'L1383', 'L1665', 'L1800', 'L2021']);
+// Lines of the public "Temps real" pages of Monbus.
+const MONBUS = new Set(['L0087', 'L0220', 'L0256', 'L0309', 'L0361', 'L0371', 'L0373', 'L0382', 'L0531', 'L0568', 'L1110',
+  'L1492', 'L1605', 'L1625', 'L1792', 'L1793', 'L1893', 'L1990', 'L2159', 'L2268']);
 
 const PROVIDERS = {
   mataro: {
@@ -137,7 +140,7 @@ const PROVIDERS = {
     next: 'No GPS source known.',
   },
   gencat_bus: {
-    live: (code, id) => (TEISA.has(id) ? 'asked' : ''), history: 'none',
+    live: (code, id) => (MONBUS.has(id) ? 'always' : TEISA.has(id) ? 'asked' : ''), history: 'none',
     positions: 'none of its own; GPS from the AMB app for the lines that enter the Barcelona area; estimated from the predictions of its website for Monbus',
     delays: 'only Monbus: the delay its website gives',
     next: 'The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus is the first with one.',

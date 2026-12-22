@@ -10,7 +10,7 @@
 - **Real speeds:** only the lines in the AMB app, a file with 5 weeks of totals.
 - **Missing:** The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus is the first with one.
 
-GPS, no delays: 17 · Live times on request: 5 · Timetable only: 615
+GPS, no delays: 17 · Live source, nothing seen: 20 · Live times on request: 5 · Timetable only: 595
 
 | Line | Name | Company | Tracked by | GPS seen | Estimated seen | Delays in 7 days | Average (min) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -31,6 +31,26 @@ GPS, no delays: 17 · Live times on request: 5 · Timetable only: 615
 | L65 (L1092) | Sant Just Desvern (Walden) - Martorell | Soler i Sauret, SA | GPS, no delays | 2026-12-22 |  |  |  |
 | L69 (L1100) | BCN(F.Macià)-Martorell autop. fins Pallejà | Soler i Sauret, SA | GPS, no delays | 2026-12-22 |  |  |  |
 | L71 (L1581) | Torrelles de L. - Sant Vicenç dels Horts | Soler i Sauret, SA | GPS, no delays | 2026-12-22 |  |  |  |
+| 490 (L1893) | Vilafranca del Penedès - Campus UAB | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
+| 502 (L2268) | Guissona - Cervera | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
+| 530 (L1492) | Manresa - Monistrol - Olesa - Barcelona | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
+| e5 (L1605) | Barcelona - Igualada | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
+| e6 (L1625) | Barcelona - Vilafranca del Penedès | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
+| e22 (L1792) | Barcelona - Manresa | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
+| e23 (L1793) | Barcelona - Olesa de Montserrat | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
+| e24 (L1990) | Esparreguera - Barcelona | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
+| e25 (L2159) | Vilanova i la Geltrú-Vilafranca del Penedès-Igualada | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
+| L0087 | Barcelona-Centre Penitenciari Can Brians | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
+| L0220 | Carme - Igualada | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
+| L0256 | Coma-ruga - el Vendrell - Barcelona | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
+| L0309 | Font-rubí - Vilafranca del Penedès | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
+| L0361 | Guissona - Igualada - Barcelona | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
+| L0371 | Igualada - Barcelona pel Bruc | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
+| L0373 | Igualada - Barcelona per Capellades | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
+| L0382 | Igualada - Campus UAB | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
+| L0531 | Olesa de Bonesvalls - Vilafranca del Penedès | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
+| L0568 | Pontons - Vilafranca del Penedès - Barcelona | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
+| L1110 | Moja - Vilafranca del Penedès | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
 | L0968 | Salt - Girona | Transports Elèctrics Interurbans, SA -TEISA- | Live times on request |  |  |  |  |
 | L1383 | Salt - hospital de Salt - Girona | Transports Elèctrics Interurbans, SA -TEISA- | Live times on request |  |  |  |  |
 | L1665 | L6 Sarrià de Ter - Girona - Vila-roja | Transports Elèctrics Interurbans, SA -TEISA- | Live times on request |  |  |  |  |
@@ -41,9 +61,6 @@ GPS, no delays: 17 · Live times on request: 5 · Timetable only: 615
 | 411 (L2205) | El Vendrell- Barcelona | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | 443 (L0746) | Tona - Vic | 25 Osona Bus, SA | Timetable only |  |  |  |  |
 | 465 (L2225) | Mediona - Sant Sadurní d'Anoia | La Hispano Llacunense, SL | Timetable only |  |  |  |  |
-| 490 (L1893) | Vilafranca del Penedès - Campus UAB | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
-| 502 (L2268) | Guissona - Cervera | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
-| 530 (L1492) | Manresa - Monistrol - Olesa - Barcelona | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | 560 (L0899) | Corbera de Llobr.-la Palma-Molins de Rei | Autocorb, SA | Timetable only |  |  |  |  |
 | 566 (L1633) | Corbera-la Palma-Molins-Hospital Broggi | Autocorb, SA | Timetable only |  |  |  |  |
 | 621 (L1523) | Barcelona - Polígon Industrial Santiga | Autocares R. Font, SAU | Timetable only |  |  |  |  |
@@ -83,10 +100,8 @@ GPS, no delays: 17 · Live times on request: 5 · Timetable only: 615
 | e4 (L0026) | Alpicat - Lleida | Autocars Morell, SL | Timetable only |  |  |  |  |
 | e4 (L1700) | Tarragona - Reus | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | e5 (L1532) | Almacelles-Lleida | Empresa Lax SL | Timetable only |  |  |  |  |
-| e5 (L1605) | Barcelona - Igualada | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | e5 (L1726) | Reus - Salou | Teresa y José Plana, Empresa Plana, SL | Timetable only |  |  |  |  |
 | e5 (L1765) | Girona-Sta. Coloma-St. Hilari - Arbúcies | Hispano Hilarienca, SA | Timetable only |  |  |  |  |
-| e6 (L1625) | Barcelona - Vilafranca del Penedès | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | e6 (L1729) | Tarragona - Vila-seca - Salou | Teresa y José Plana, Empresa Plana, SL | Timetable only |  |  |  |  |
 | e6 (L1870) | Les Borges Blanques - Lleida | SA Alsina Graells de Auto Transportes | Timetable only |  |  |  |  |
 | e7 (L1737) | Tarragona - Cambrils | Teresa y José Plana, Empresa Plana, SL | Timetable only |  |  |  |  |
@@ -98,10 +113,6 @@ GPS, no delays: 17 · Live times on request: 5 · Timetable only: 615
 | e15.2 (L1781) | Barcelona (Diagonal) - Vilanova i la Geltrú | Cintoi Bus, SL | Timetable only |  |  |  |  |
 | e16 (L0129) | Barcelona - Sitges | Cintoi Bus, SL | Timetable only |  |  |  |  |
 | e18 (L1149) | Barcelona-Sant Sadurní d'Anoia-la Llacuna | La Hispano Llacunense, SL | Timetable only |  |  |  |  |
-| e22 (L1792) | Barcelona - Manresa | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
-| e23 (L1793) | Barcelona - Olesa de Montserrat | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
-| e24 (L1990) | Esparreguera - Barcelona | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
-| e25 (L2159) | Vilanova i la Geltrú-Vilafranca del Penedès-Igualada | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | e27 (L1731) | Sant Llorenç d'Hortons - Gelida - Barcelona | La Hispano Llacunense, SL | Timetable only |  |  |  |  |
 | H1 (L0367) | Hostalets de Pierola - Piera (FGC) | Montferri Hermanos, SL | Timetable only |  |  |  |  |
 | H2 (L0366) | Hostalets de Pierola - Piera (CAP) | Montferri Hermanos, SL | Timetable only |  |  |  |  |
@@ -174,7 +185,6 @@ GPS, no delays: 17 · Live times on request: 5 · Timetable only: 615
 | L72 (L0818) | Vilanova i la Geltrú-Sant Pere de Ribes-Sitges | Teresa y José Plana, Empresa Plana, SL | Timetable only |  |  |  |  |
 | L0074 | Santa Coloma de Queralt - Barcelona | La Hispano Llacunense, SL | Timetable only |  |  |  |  |
 | L76 (L0810) | Vilafranca del Penedès - Sitges per Olivella | Teresa y José Plana, Empresa Plana, SL | Timetable only |  |  |  |  |
-| L0087 | Barcelona-Centre Penitenciari Can Brians | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | L0092 | Barcelona - eth Pònt de Rei | SA Alsina Graells de Auto Transportes | Timetable only |  |  |  |  |
 | L0101 | Lleida - Barcelona (inclou e1 Lleida - Cervera) | SA Alsina Graells de Auto Transportes | Timetable only |  |  |  |  |
 | L0110 | Barcelona - Monestir de Montserrat | Autocares Julià, SL | Timetable only |  |  |  |  |
@@ -202,7 +212,6 @@ GPS, no delays: 17 · Live times on request: 5 · Timetable only: 615
 | L0216 | Urbà de Piera: Piera (FGC) - Capellades | Montferri Hermanos, SL | Timetable only |  |  |  |  |
 | L0217 | Capolat - Berga (TAD) | SA Alsina Graells de Auto Transportes | Timetable only |  |  |  |  |
 | L0219 | Escàs-Caregue - Rialp- Sort | Joan Bellera Bellera | Timetable only |  |  |  |  |
-| L0220 | Carme - Igualada | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | L0223 | Castell de l'Areny - Vilada - Berga (TAD) | SA Alsina Graells de Auto Transportes | Timetable only |  |  |  |  |
 | L0225 | La Pobla de Lillet-Berga-Manresa-Barcelona | SA Alsina Graells de Auto Transportes | Timetable only |  |  |  |  |
 | L0226 | Castellar n'Hug - Guardiola de Berguedà (TAD) | SA Alsina Graells de Auto Transportes | Timetable only |  |  |  |  |
@@ -213,7 +222,6 @@ GPS, no delays: 17 · Live times on request: 5 · Timetable only: 615
 | L0247 | Sant Guim de Freixent - Montpalau - Cervera | Cots Alsina, SL | Timetable only |  |  |  |  |
 | L0248 | Cervera - Santa Coloma de Queralt - Cervera | Cots Alsina, SL | Timetable only |  |  |  |  |
 | L0254 | Oliana - Coll de Nargó - la Seu d'Urgell | SA Alsina Graells de Auto Transportes | Timetable only |  |  |  |  |
-| L0256 | Coma-ruga - el Vendrell - Barcelona | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | L0257 | Constantí - el far de Salou | Teresa y José Plana, Empresa Plana, SL | Timetable only |  |  |  |  |
 | L0267 | Aiguaviva - l'Atalaia - Sant Jaume dels Domenys | Autocares Ízaro, SA | Timetable only |  |  |  |  |
 | L0268 | El Bruc (Montserrat Park)-Esparreguera-Martorell | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
@@ -231,7 +239,6 @@ GPS, no delays: 17 · Live times on request: 5 · Timetable only: 615
 | L0297 | Farrera - Llavorsí | Josep M. Llor Bringue | Timetable only |  |  |  |  |
 | L0298 | Fígols - la Rodonella - Berga (TAD) | SA Alsina Graells de Auto Transportes | Timetable only |  |  |  |  |
 | L0301 | Figueres - Banyoles (per Esponellà) | Transports Elèctrics Interurbans, SA -TEISA- | Timetable only |  |  |  |  |
-| L0309 | Font-rubí - Vilafranca del Penedès | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | L0313 | Garriguella - Figueres | Ampurdan Bus, SL | Timetable only |  |  |  |  |
 | L0314 | Garriguella - Sant Climent - Figueres | Ampurdan Bus, SL | Timetable only |  |  |  |  |
 | L0315 | Gavàs - Esterri d'Àneu | Jordi Cases Blasi | Timetable only |  |  |  |  |
@@ -247,16 +254,12 @@ GPS, no delays: 17 · Live times on request: 5 · Timetable only: 615
 | L0340 | Gósol - Bagà | SA Alsina Graells de Auto Transportes | Timetable only |  |  |  |  |
 | L0341 | Gósol - Berga | SA Alsina Graells de Auto Transportes | Timetable only |  |  |  |  |
 | L0342 | Gósol - Guardiola de Berguedà (TAD) | SA Alsina Graells de Auto Transportes | Timetable only |  |  |  |  |
-| L0361 | Guissona - Igualada - Barcelona | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | L0369 | Icomar - Reus | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
-| L0371 | Igualada - Barcelona pel Bruc | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
-| L0373 | Igualada - Barcelona per Capellades | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | L0374 | Igualada - Vilafranca del Penedès - Barcelona | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | L0375 | Tarroja de Segarra-Calaf-Jorba-Igualada | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | L0378 | Òdena - Igualada (circumval·lació) | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | L0380 | Igualada - Coma-ruga - Segur de Calafell - Cunit | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | L0381 | Igualada - Tarragona | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
-| L0382 | Igualada - Campus UAB | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | L0383 | Isil - Esterri d'Àneu | Víctor Rey Huguet | Timetable only |  |  |  |  |
 | L0384 | Jou - cruïlla d'Espot | Daniel Herencia Juárez | Timetable only |  |  |  |  |
 | L0386 | Juncosa - Lleida | Autocars Solé Seró, SL | Timetable only |  |  |  |  |
@@ -295,7 +298,6 @@ GPS, no delays: 17 · Live times on request: 5 · Timetable only: 615
 | L0515 | Montenartró - Sort | Joan Baldomà Noves | Timetable only |  |  |  |  |
 | L0520 | Móra d'Ebre - Móra la Nova (estació) | Transports Públics del Priorat i Doménech, SL | Timetable only |  |  |  |  |
 | L0522 | Móra d'Ebre - Flix - Lleida | SA Alsina Graells de Auto Transportes | Timetable only |  |  |  |  |
-| L0531 | Olesa de Bonesvalls - Vilafranca del Penedès | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | L0534 | Olot - Barcelona | Transports Elèctrics Interurbans, SA -TEISA- | Timetable only |  |  |  |  |
 | L0535 | Olot - Batet | Transports Elèctrics Interurbans, SA -TEISA- | Timetable only |  |  |  |  |
 | L0536 | Olot - Girona | Companyia del Ferrocarril d'Olot a Girona, SA | Timetable only |  |  |  |  |
@@ -309,7 +311,6 @@ GPS, no delays: 17 · Live times on request: 5 · Timetable only: 615
 | L0549 | Ossera - la Seu d'Urgell | Autocars Vilà Betriu, SL | Timetable only |  |  |  |  |
 | L0550 | Ossera - Tuixén | Autocars Vilà Betriu, SL | Timetable only |  |  |  |  |
 | L0562 | Piera - Vilarnau - Sant Sadurní d'Anoia (TAD) | La Hispano Llacunense, SL | Timetable only |  |  |  |  |
-| L0568 | Pontons - Vilafranca del Penedès - Barcelona | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | L0570 | Ponts - Manresa | SA Alsina Graells de Auto Transportes | Timetable only |  |  |  |  |
 | L0571 | Porrera - Torroja del Priorat - Falset | Transports Públics del Priorat i Doménech, SL | Timetable only |  |  |  |  |
 | L0573 | Pratdip - Reus - Tarragona | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
@@ -461,7 +462,6 @@ GPS, no delays: 17 · Live times on request: 5 · Timetable only: 615
 | L1090 | Llessui-Sort | Josep M. Rabasa Arajol | Timetable only |  |  |  |  |
 | L1103 | La Pobla de Segur - Central de Cabdella | SA Alsina Graells de Auto Transportes | Timetable only |  |  |  |  |
 | L1105 | Vielha - Lleida | SA Alsina Graells de Auto Transportes | Timetable only |  |  |  |  |
-| L1110 | Moja - Vilafranca del Penedès | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | L1112 | La Pobla de Segur - el Pont de Suert | SA Alsina Graells de Auto Transportes | Timetable only |  |  |  |  |
 | L1114 | Urbà d'Esparreguera | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | L1147 | Urbà de Sant Esteve Sesrovires | La Hispano Llacunense, SL | Timetable only |  |  |  |  |
