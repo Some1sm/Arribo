@@ -69,7 +69,7 @@ docker run --rm -v "$PWD/app":/src -w /src golang:1.26-alpine sh -c 'apk add --n
 
 The `Dockerfile` builds the image: its `assets` stage runs
 `scripts/minify_public.js`, which bundles each top-level CSS entrypoint's
-(`public/css/base.css`, `index.css`, `dades.css`, `plan.css`) `@import` graph
+(`public/css/base.css`, `index.css`, `plan.css`) `@import` graph
 through `scripts/lib/css_bundle.js` and minifies it with esbuild, emits
 shared esbuild JS chunks (`js/bundles/common.bundle.js`,
 `js/bundles/feature-map.bundle.js`) plus slim per-page bundles

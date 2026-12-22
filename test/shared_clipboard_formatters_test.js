@@ -7,8 +7,7 @@
  *  - TransitUtils.copyTextWithFeedback (Clipboard API, execCommand fallback,
  *    prompt/onFallback fallback, selector resolution, WeakMap timer deduplication)
  *  - TransitUtils.formatSignedDelay and TransitUtils.formatPct
- *  - Screen delegations in stops-browser.js, obs-core.js, obs-incidents-export.js,
- *    and obs-termometre.js
+ *  - Screen delegation in stops-browser.js
  */
 
 const assert = require('node:assert/strict');
@@ -409,77 +408,6 @@ async function testScreenDelegations() {
     env.documentObj.execCommand = () => false;
     await app.copyToClipboard('https://arribo.cat/#l3');
     assert.deepEqual(env.prompts, [{ msg: 'app.sharePrompt', val: 'https://arribo.cat/#l3' }]);
-  }
-
-  // 2. Observatori: obs-core.js, obs-incidents-export.js, obs-termometre.js
-  {
-    const writes = [];
-    const env = createSharedUtilsEnv({
-      navigator: {
-        clipboard: { async writeText(str) { writes.push(str); } }
-      },
-      location: { search: '' },
-      AbortController,
-      URLSearchParams,
-      Intl,
-      requestAnimationFrame: fn => fn(),
-      setInterval() { return 0; },
-      clearInterval() {}
-    });
-    fl.loadObservatori(env.sandbox);
-    const app = Object.create(env.sandbox.ObservatoriApp.prototype);
-
-    // formatSignedDelay delegates to TransitUtils and respects this.lang() & opts.lang
-    env.i18n.lang = 'ca';
-    assert.equal(app.formatSignedDelay(-0.3, ' min', { dec: true }), '-0,3 min');
-    assert.equal(app.formatSignedDelay(-0.3, ' min', { dec: true, lang: 'en' }), '-0.3 min');
-    env.i18n.lang = 'en';
-    assert.equal(app.formatSignedDelay(-0.3, ' min', { dec: true }), '-0.3 min');
-
-    // copyEdgeCases / copyAnomaliesReport / copyInvestigationReport
-    const ecBtn = makeEl('btn-copy-edge-cases', { textContent: 'Copiar taula' });
-    const anomBtn = makeEl('btn-copy-anomalies-report', { innerHTML: '<span>Copiar anom</span>' });
-    const invBtn = makeEl('btn-copy-investigation-report', { innerHTML: '<span>Copiar inv</span>' });
-    env.elements.set('btn-copy-edge-cases', ecBtn);
-    env.elements.set('btn-copy-anomalies-report', anomBtn);
-    env.elements.set('btn-copy-investigation-report', invBtn);
-
-    app._currentIncidentLine = 'L1';
-    app._currentIncidentHours = 48;
-    app.lastIncidentData = {
-      snapshotRetentionHours: 6,
-      edgeCases: [{
-        kind: 'trip_relink', lineCode: 'L1', vehicleId: '2675', fromTs: 1700000000000, toTs: 1700000300000,
-        fromStop: 'Stop A', toStop: 'Stop B', delayBefore: 20, delayAfter: 0, gpsPoints: 2, signal: 'kept'
-      }],
-      telemetryAnomalies: [{
-        lineCode: 'L1', formattedDate: '2026-10-01 10:00', stopName: 'Stop A', delayMins: 40,
-        anomalyType: 'trip_relink', vehicleId: '2675', isRealTime: true
-      }],
-      investigationIncidents: [{
-        lineCode: 'L1', formattedDate: '2026-10-01 10:00', stopName: 'Stop B', delayMins: 30,
-        vehicleId: '2675', isRealTime: true
-      }]
-    };
-
-    await app.copyEdgeCases();
-    assert.equal(ecBtn.textContent, 'dades.copied');
-    assert.equal(Array.from(env.fakeTimers.timers.values()).pop().ms, 2500);
-    env.fakeTimers.fireAll();
-    assert.equal(ecBtn.textContent, 'Copiar taula');
-
-    await app.copyAnomaliesReport();
-    assert.equal(anomBtn.innerHTML, '<span>dades.copiedClip</span>');
-    assert.equal(Array.from(env.fakeTimers.timers.values()).pop().ms, 3000);
-    env.fakeTimers.fireAll();
-    assert.equal(anomBtn.innerHTML, '<span>Copiar anom</span>');
-
-    await app.copyInvestigationReport();
-    assert.equal(invBtn.innerHTML, '<span>dades.copiedClip</span>');
-    assert.equal(Array.from(env.fakeTimers.timers.values()).pop().ms, 3000);
-    env.fakeTimers.fireAll();
-    assert.equal(invBtn.innerHTML, '<span>Copiar inv</span>');
-    assert.equal(writes.length, 3);
   }
 
   ok('screen clipboard and formatSignedDelay delegations work with zero regressions');

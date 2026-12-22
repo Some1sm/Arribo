@@ -112,20 +112,9 @@ console.log('🧪 Testing header Settings popover, Nerd mode lifecycle, and HTML
     'base.css tightens vertical padding on short viewports via @media (max-height: 500px)'
   );
 
-  const dadesHtml = read('public/dades.html');
-  const telemetryBeaconMatch = /<div\b[^>]*class="[^"]*\btelemetry-beacon\b[^"]*"[^>]*>/.exec(dadesHtml);
-  assert.ok(telemetryBeaconMatch, 'public/dades.html renders .telemetry-beacon');
-  assert.ok(
-    /class="[^"]*\bnerd-only\b[^"]*"/.test(telemetryBeaconMatch[0]),
-    'public/dades.html .telemetry-beacon includes nerd-only class'
-  );
-
-  const dataHealthMatch = /<section\b[^>]*id="data-health-container"[^>]*>/.exec(dadesHtml);
-  assert.ok(dataHealthMatch, 'public/dades.html renders #data-health-container');
-  assert.ok(
-    /class="[^"]*\bnerd-only\b[^"]*"/.test(dataHealthMatch[0]),
-    'public/dades.html #data-health-container includes nerd-only class'
-  );
+  // /dades is built from web/: its two gates are in the components that draw them.
+  assert.match(read('web/src/pages/dades/shell/Hero.tsx'), /class="telemetry-beacon nerd-only\b/);
+  assert.match(read('web/src/pages/dades/health/Panel.tsx'), /class="data-health-card nerd-only" id="data-health-container"/);
 
   ok('all five HTML pages, Observatori .nerd-only gates, and base.css satisfy Settings popover and .nerd-only contracts');
 }

@@ -451,36 +451,6 @@ function createHarness() {
   console.log('PASS 6: TransitUtils.t handles ArriboI18n delegation, fallback interpolation, and missing fallback');
 }
 
-// 7. TransitUtils.formatSignedDelay and ObservatoriApp.prototype.formatSignedDelay delegation
-{
-  const obsCtx = {
-    console: { log() {}, warn() {}, error() {} },
-    document: {
-      documentElement: { setAttribute() {}, getAttribute() { return 'dark'; } },
-      addEventListener() {},
-      getElementById() { return null; },
-      querySelectorAll() { return []; }
-    },
-    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
-    ArriboI18n: { lang: 'ca', t: (k) => k },
-    window: null
-  };
-  obsCtx.window = obsCtx;
-  vm.createContext(obsCtx);
-  fl.loadSharedUtils(obsCtx);
-  fl.runFilesInContext(['public/js/screens/observatori/obs-core.js'], obsCtx);
-  vm.runInContext('this.__ObservatoriApp = ObservatoriApp;', obsCtx);
-
-  const obs = Object.create(obsCtx.__ObservatoriApp.prototype);
-  assert.equal(obs.formatSignedDelay(null), '—');
-  assert.equal(obs.formatSignedDelay(-0), '0 min');
-  assert.equal(obs.formatSignedDelay(2.4, ' min', { fixed: 1, dec: true }), '+2,4 min');
-  obs.lang = () => 'en';
-  assert.equal(obs.formatSignedDelay(2.4, ' min', { fixed: 1, dec: true }), '+2.4 min');
-  assert.equal(obs.formatSignedDelay(-1.5, ' min', { fixed: 1, dec: true }), '-1.5 min');
-  console.log('PASS 7: ObservatoriApp.prototype.formatSignedDelay delegates to TransitUtils.formatSignedDelay');
-}
-
 // 8. TransitUtils.resolveDirection handles allDirections, secondaryStops, single-dir, and custom dirIds
 {
   const h = createHarness();

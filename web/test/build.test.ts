@@ -14,7 +14,7 @@ describe('the two copies of the CSS', () => {
     const old = join(root, 'public/css');
     const next = join(root, 'web/src/styles');
     // The styles of the pages whose old version is gone: only here.
-    const moved = [/^plan\.css$/, /^plan\//, /^screens\/planner[-.]/];
+    const moved = [/^plan\.css$/, /^plan\//, /^screens\/planner[-.]/, /^dades\.css$/, /^dades\//];
     expect(files(next).filter((file) => !moved.some((m) => m.test(file)))).toEqual(files(old));
     expect(files(next)).toContain('plan.css');
     for (const file of files(old)) expect([file, readFileSync(join(next, file), 'utf8')]).toEqual([file, readFileSync(join(old, file), 'utf8')]);
@@ -48,7 +48,7 @@ describe('build_public', () => {
     const out = join(tmp, 'out');
     const { ported, unported, info } = buildPublic(out, { webDir, buildWeb: false });
     expect(ported).toEqual(['fonts.html']);
-    expect(unported).toEqual(['dades.html', 'index.html', 'sobre.html']);
+    expect(unported).toEqual(['index.html', 'sobre.html']);
     expect(readFileSync(join(out, 'fonts.html'), 'utf8')).toContain('<p>new</p>');
     expect(existsSync(join(out, '.vite'))).toBe(false);
     expect(readFileSync(join(out, 'sw.js'), 'utf8')).toMatch(/^self\.__ARRIBO_BUILD__=\{.*\};\n\/\*worker\*\/$/s);
