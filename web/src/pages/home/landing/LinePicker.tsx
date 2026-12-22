@@ -117,7 +117,7 @@ export function LinePicker() {
           <h3 class="line-picker-title" id="line-picker-title">{several() ? t('picker.headerTitle') : t('picker.title')}</h3>
           <p class="line-picker-subtitle" id="line-picker-subtitle">
             {several()
-              ? t('picker.headerSubtitle', { n: catalog().picker.length, m: withLines().length, ops: withLines().map((o) => o.name).join(', ') })
+              ? t('picker.headerSubtitle', { n: catalog().picker.length, m: withLines().length })
               : t('picker.subtitle')}
           </p>
         </div>

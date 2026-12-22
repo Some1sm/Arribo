@@ -102,20 +102,22 @@ export function FilterChips(props: FilterChipsProps) {
       observer = new ResizeObserver(() => clip(wrap, row));
       observe();
     }
-    const listeners = new AbortController();
     const unregister = OverlayCoordinator.register('landing-op-row', { isOpen: () => open, close: () => close(false) });
-    document.addEventListener('click', (e) => {
+    const outside = (e: MouseEvent) => {
       if (open && !e.composedPath().includes(dock)) close(false);
-    }, { signal: listeners.signal });
-    document.addEventListener('keydown', (e) => {
+    };
+    const escape = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || !open || e.defaultPrevented || ModalFocusManager.isOpen()) return;
       e.preventDefault();
       e.stopPropagation();
       close(true);
-    }, { signal: listeners.signal });
+    };
+    document.addEventListener('click', outside);
+    document.addEventListener('keydown', escape);
     return () => {
       observer?.disconnect();
-      listeners.abort();
+      document.removeEventListener('click', outside);
+      document.removeEventListener('keydown', escape);
       unregister();
     };
   });

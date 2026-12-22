@@ -7,7 +7,7 @@ import { catalog } from '../state/catalog';
 import { openLinePicker, openNotices, openZonePicker } from '../state/dialogs';
 import { favorites } from '../state/favorites';
 import { reordering, toggleReorder } from '../state/reorder';
-import { activeLine, goHome, routeNow } from '../state/route';
+import { goHome, routeNow } from '../state/route';
 import { soundEnabled, toggleSound } from '../state/sound';
 
 function SettingsRows() {
@@ -52,20 +52,23 @@ export function HomeHeader() {
   const count = () => favorites.count();
 
   onSettled(() => {
-    const listeners = new AbortController();
-    const signal = listeners.signal;
     // The logo goes to the landing page without loading anything again.
     const logo = document.getElementById('header-logo-group');
-    logo?.addEventListener('click', (e) => {
+    const home = (e: Event) => {
       e.preventDefault();
       goHome();
-    }, { signal });
-    document.addEventListener('keydown', (e) => {
+    };
+    const shortcut = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'k') return;
       e.preventDefault();
       openLinePicker();
-    }, { signal });
-    return () => listeners.abort();
+    };
+    logo?.addEventListener('click', home);
+    document.addEventListener('keydown', shortcut);
+    return () => {
+      logo?.removeEventListener('click', home);
+      document.removeEventListener('keydown', shortcut);
+    };
   });
 
   return (
