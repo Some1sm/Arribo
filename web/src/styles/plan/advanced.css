@@ -1,0 +1,331 @@
+/* ==========================================================================
+   Section 14: Advanced Journey Planner & Guided Navigation
+   ========================================================================== */
+
+/* Preferences Selection Row */
+.planner-prefs-container {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 0.65rem;
+}
+
+.planner-prefs-label {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* The three preference pills must stay on ONE line. Layout-critical
+   properties for them are declared in the "Clean Preference Pills" block
+   further down this file, which wins on source order. */
+.plan-pref-pill {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: all 0.15s ease;
+}
+
+.plan-pref-pill:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-primary);
+}
+
+.plan-pref-pill.active {
+  background: var(--status-scheduled-tint);
+  border-color: var(--status-scheduled);
+  color: var(--status-scheduled);
+  font-weight: 700;
+}
+
+/* Departure Time Switcher */
+.planner-time-container {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 0.75rem;
+}
+
+.planner-time-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+@media (max-width: 768px) {
+  .planner-time-toggle-row { flex-direction: column; align-items: stretch; gap: 6px; }
+  .planner-time-tabs { width: 100%; }
+  .planner-time-tabs .plan-time-tab { flex: 1; justify-content: center; }
+}
+
+.planner-time-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.plan-time-tab {
+  background: var(--btn-secondary-bg);
+  border: 1px solid var(--btn-secondary-border);
+  border-radius: var(--btn-radius-sm, 8px);
+  min-height: 36px;
+  padding: 5px 11px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: var(--btn-transition);
+}
+
+.plan-time-tab:hover {
+  background: var(--btn-secondary-bg-hover);
+  border-color: var(--btn-secondary-border-hover);
+  color: var(--text-primary);
+}
+
+.plan-time-tab.active {
+  background: var(--brand-tint);
+  border-color: var(--brand);
+  color: var(--brand);
+  font-weight: 700;
+}
+
+.planner-time-inputs {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.planner-time-inputs-grid {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.time-field-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+}
+
+.time-field-label {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.planner-native-input {
+  background: var(--bg-input);
+  border: 1px solid var(--border-control);
+  border-radius: 6px;
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  padding: 4px 6px;
+  font-family: inherit;
+  width: 100%;
+}
+
+/* Guided Navigation Modal / Bottom Sheet */
+.nav-guide-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.78);
+  z-index: 9999;
+  display: none;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.nav-guide-backdrop.active {
+  display: flex;
+}
+
+@media (min-width: 769px) {
+  .nav-guide-backdrop {
+    align-items: center;
+  }
+}
+
+.nav-guide-sheet {
+  background: var(--bg-surface-elevated, #1e293b);
+  border: 1px solid var(--border-subtle);
+  border-radius: 18px 18px 0 0;
+  width: 100%;
+  max-width: 520px;
+  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+  animation: slideUpGuide 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (min-width: 769px) {
+  .nav-guide-sheet {
+    border-radius: 16px;
+  }
+}
+
+@keyframes slideUpGuide {
+  from { transform: translateY(100%); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.nav-guide-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.nav-guide-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nav-guide-badge {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--status-scheduled);
+}
+
+.nav-guide-step-counter {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.08);
+  padding: 2px 7px;
+  border-radius: 10px;
+  font-weight: 600;
+}
+
+.nav-guide-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--target-size-min);
+  min-height: var(--target-size-min);
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-xs);
+  font-size: 1.3rem;
+  color: var(--text-muted);
+  cursor: pointer;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.nav-guide-close-btn:hover {
+  color: var(--text-primary);
+}
+
+.nav-guide-progress-bar {
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.nav-guide-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #0ea5e9, #10b981);
+  transition: width 0.3s ease;
+}
+
+.nav-guide-body {
+  padding: 16px;
+}
+
+.nav-step-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.nav-step-icon-bubble {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: rgba(14, 165, 233, 0.12);
+  border: 1px solid rgba(14, 165, 233, 0.25);
+  font-size: 1.4rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.nav-step-content {
+  flex: 1;
+}
+
+.nav-step-title {
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0 0 6px 0;
+}
+
+.nav-step-desc {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  margin-bottom: 8px;
+}
+
+.nav-step-details {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 6px;
+  padding: 5px 9px;
+  display: inline-block;
+}
+
+.nav-guide-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border-subtle);
+  background: rgba(0, 0, 0, 0.15);
+}
+
+.btn-nav-step {
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface, #0f172a);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-nav-step:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.btn-nav-step.primary {
+  background: #0ea5e9;
+  border-color: #0ea5e9;
+  color: #fff;
+  font-weight: 700;
+}
+
+.btn-nav-step.primary:hover {
+  background: #0284c7;
+}

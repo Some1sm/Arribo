@@ -1,0 +1,115 @@
+/* ===================================================================
+   GLOBAL REDUCED MOTION POLICY
+   Applies immediately via OS prefers-reduced-motion: reduce (before JS)
+   and via the shared header motion toggle (:root[data-motion="reduced"]).
+   Preserves static live indicators (.beacon-pulse-dot, .chip-live) and
+   replaces spinners / active alarms with static visual cues.
+   =================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+
+  .btn:hover,
+  .btn-icon:hover,
+  .pill:hover,
+  .nav-pill:hover {
+    transform: none;
+  }
+
+  /* Hide decorative pulse rings while keeping static .beacon-pulse-dot & .user-location-dot visible */
+  .beacon-pulse-ring,
+  .user-location-pulse {
+    display: none;
+  }
+
+  /* Static cues for essential loading spinners and loading placeholders */
+  .btn-direction.loading::after {
+    border-style: dotted;
+    border-color: currentColor;
+  }
+
+  .loading-spinner-inline {
+    border-style: dotted;
+    border-color: var(--brand);
+  }
+
+  .eta-loading-box,
+  .departures-loading-placeholder,
+  .cockpit-val-loading {
+    opacity: 0.85;
+  }
+
+  /* Static high-visibility cues for active alarm alerts */
+  .btn-proximity-alarm.active {
+    outline: 2px solid var(--status-estimated);
+    outline-offset: 2px;
+  }
+
+  .alarm-alert-card,
+  .alarm-bell-pulse {
+    transform: none !important;
+  }
+}
+
+:root[data-motion="reduced"] {
+  scroll-behavior: auto !important;
+}
+
+:root[data-motion="reduced"] *,
+:root[data-motion="reduced"] *::before,
+:root[data-motion="reduced"] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+:root[data-motion="reduced"] .btn:hover,
+:root[data-motion="reduced"] .btn-icon:hover,
+:root[data-motion="reduced"] .pill:hover,
+:root[data-motion="reduced"] .nav-pill:hover {
+  transform: none;
+}
+
+:root[data-motion="reduced"] .beacon-pulse-ring,
+:root[data-motion="reduced"] .user-location-pulse {
+  display: none;
+}
+
+:root[data-motion="reduced"] .btn-direction.loading::after {
+  border-style: dotted;
+  border-color: currentColor;
+}
+
+:root[data-motion="reduced"] .loading-spinner-inline {
+  border-style: dotted;
+  border-color: var(--brand);
+}
+
+:root[data-motion="reduced"] .eta-loading-box,
+:root[data-motion="reduced"] .departures-loading-placeholder,
+:root[data-motion="reduced"] .cockpit-val-loading {
+  opacity: 0.85;
+}
+
+:root[data-motion="reduced"] .btn-proximity-alarm.active {
+  outline: 2px solid var(--status-estimated);
+  outline-offset: 2px;
+}
+
+:root[data-motion="reduced"] .alarm-alert-card,
+:root[data-motion="reduced"] .alarm-bell-pulse {
+  transform: none !important;
+}

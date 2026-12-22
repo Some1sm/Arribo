@@ -46,3 +46,4 @@ result
 result-*
 app/arribo
 .cache/ai-index.json
+dist/

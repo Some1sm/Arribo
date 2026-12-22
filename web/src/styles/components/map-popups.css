@@ -1,0 +1,498 @@
+/* ===================================================================
+   10. LEAFLET MAP THEME & POPUP STYLING (MODERN GLASSMORPHISM)
+   =================================================================== */
+
+/* Give Leaflet control wrappers non-zero layout geometry for assistive tech
+   without intercepting pointer events on the underlying map canvas. */
+.leaflet-container .leaflet-control-container {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.leaflet-container .leaflet-top,
+.leaflet-container .leaflet-bottom {
+  display: flow-root;
+}
+
+.leaflet-container .leaflet-popup-pane {
+  z-index: 850;
+}
+
+.leaflet-popup-content-wrapper {
+  background: var(--bg-surface-glass, rgba(17, 24, 39, 0.94)) !important;
+  color: var(--text-primary) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 20px 40px -10px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--border-subtle) !important;
+  padding: 0 !important;
+  border: none !important;
+  overflow: hidden !important;
+}
+
+.leaflet-popup-tip-container {
+  overflow: visible !important;
+}
+
+.leaflet-popup-tip {
+  background: var(--bg-surface) !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35) !important;
+}
+
+.leaflet-popup-content {
+  margin: 0 !important;
+  width: 330px !important;
+  max-width: calc(100vw - 28px) !important;
+  line-height: 1.4 !important;
+  max-height: min(80vh, 520px) !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  overscroll-behavior: contain !important;
+  -webkit-overflow-scrolling: touch !important;
+}
+
+.leaflet-popup-content::-webkit-scrollbar {
+  width: 5px;
+}
+.leaflet-popup-content::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 8px;
+}
+.leaflet-popup-content::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 8px;
+}
+.leaflet-popup-content::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.38);
+}
+
+/* Polished Circular Close Button */
+.arribo-bus-popup .leaflet-popup-close-button,
+.leaflet-popup-close-button {
+  top: 10px !important;
+  right: 10px !important;
+  width: 26px !important;
+  height: 26px !important;
+  border-radius: 50% !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: var(--text-secondary) !important;
+  border: 1px solid var(--border-subtle) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  font-size: 16px !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  padding: 0 !important;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2) !important;
+  z-index: 20 !important;
+}
+
+.arribo-bus-popup .leaflet-popup-close-button:hover,
+.leaflet-popup-close-button:hover {
+  background: rgba(255, 255, 255, 0.2) !important;
+  color: var(--text-primary) !important;
+  transform: scale(1.08) !important;
+  border-color: var(--border-strong) !important;
+}
+
+/* Popup Main Card */
+.map-popup-card {
+  width: 100%;
+  max-width: 100%;
+  padding: 13px 14px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+}
+
+/* Header Section */
+.map-popup-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding-right: 28px; /* leave clear space for close button */
+}
+
+.map-popup-title-group {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 140px;
+  flex: 1 1 140px;
+}
+
+.map-popup-bus-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.18) 0%, rgba(14, 165, 233, 0.05) 100%);
+  border: 1px solid rgba(14, 165, 233, 0.3);
+  color: #38bdf8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.map-popup-bus-icon.layover {
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.18) 0%, rgba(59, 130, 246, 0.05) 100%);
+  border-color: rgba(59, 130, 246, 0.3);
+  color: #60a5fa;
+  font-size: 16px;
+}
+
+.map-popup-title-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.map-popup-title {
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+
+.map-popup-bus-id {
+  white-space: nowrap;
+}
+
+.map-popup-line-pill {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  font-size: 0.74rem !important;
+  font-weight: 800 !important;
+  background: var(--line-color, var(--action));
+  color: var(--line-ink, var(--on-action));
+  min-width: 24px;
+  height: 20px;
+  padding: 0 6px !important;
+  border-radius: 6px !important;
+  line-height: 1 !important;
+  letter-spacing: 0.02em;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);
+  flex-shrink: 0 !important;
+  box-sizing: border-box !important;
+  text-align: center !important;
+}
+
+.map-popup-subtitle {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-height: 1.3;
+  margin-top: 2px;
+}
+
+.map-popup-header-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.map-popup-source-info-btn,
+.map-popup-source-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  font-family: Georgia, serif;
+  font-weight: 700;
+  font-style: italic;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.map-popup-source-info-btn {
+  width: 20px; height: 20px; padding: 0; font-size: 0.72rem; cursor: pointer;
+  background: var(--bg-surface-elevated); color: var(--text-secondary);
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.map-popup-source-info-btn:hover,
+.map-popup-source-info-btn[aria-expanded="true"] {
+  background: var(--status-scheduled-tint); border-color: var(--status-scheduled); color: var(--text-primary);
+}
+
+.map-popup-source-info-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+.map-popup-source-notice {
+  display: none; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 8px;
+  background: var(--bg-surface-elevated); border: 1px solid var(--border-subtle);
+  font-size: 0.72rem; line-height: 1.35; color: var(--text-secondary);
+}
+
+.map-popup-source-notice.is-open { display: flex; }
+.map-popup-source-icon { width: 16px; height: 16px; font-size: 0.65rem; color: var(--text-primary); margin-top: 1px; }
+.map-popup-source-copy strong { color: var(--text-primary); }
+.map-popup-source-meta { display: block; margin-top: 3px; font-size: 0.68rem; color: var(--text-muted); }
+
+.map-popup-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 20px;
+  flex-shrink: 0;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.map-popup-status-badge.live {
+  background: rgba(16, 185, 129, 0.15);
+  color: var(--accent-live);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.map-popup-status-badge.estimated {
+  background: rgba(245, 158, 11, 0.15);
+  color: var(--accent-warning);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+.map-popup-status-badge.layover {
+  background: rgba(59, 130, 246, 0.15);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.3);
+}
+
+.status-pulse-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+  animation: pulse-dot 1.8s 2 ease-in-out;
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.7); }
+}
+
+/* Route Ribbon (Origin ➔ Destination) */
+.map-popup-route-ribbon {
+  background: var(--bg-surface-elevated, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.map-popup-route-stop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.map-popup-route-stop.to {
+  justify-content: flex-end;
+  text-align: right;
+}
+
+.map-popup-stop-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.map-popup-stop-dot.dest {
+  background: var(--c10-primary-light, #2dd4bf);
+  box-shadow: 0 0 6px var(--c10-primary-light, #2dd4bf);
+}
+
+.map-popup-stop-name {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.map-popup-route-stop.to .map-popup-stop-name {
+  color: var(--c10-primary-light, #2dd4bf);
+}
+
+.map-popup-route-connector {
+  display: flex;
+  align-items: center;
+  color: var(--text-muted);
+  opacity: 0.55;
+  flex-shrink: 0;
+}
+
+.map-popup-route-badge-layover {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #60a5fa;
+  background: rgba(59, 130, 246, 0.12);
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(59, 130, 246, 0.25);
+  white-space: nowrap;
+}
+
+/* Telemetry Metrics Grid (adapts cleanly when nerd-only tiles are hidden, stays 2x2 on phones) */
+.map-popup-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+  gap: 6px;
+}
+
+.map-popup-metric-tile {
+  background: var(--bg-surface-elevated, rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.map-popup-metric-tile:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.15);
+}
+
+.map-popup-metric-header {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.64rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.map-popup-metric-header svg {
+  opacity: 0.8;
+  flex-shrink: 0;
+}
+
+.map-popup-metric-val {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  line-height: 1.3;
+  min-width: 0;
+  word-break: break-word;
+  white-space: normal;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+  -webkit-overflow-scrolling: touch;
+}
+
+.map-popup-metric-val::-webkit-scrollbar {
+  height: 3px;
+}
+
+.map-popup-metric-val::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.25);
+  border-radius: 4px;
+}
+
+.map-popup-metric-val.on-time {
+  color: var(--accent-live, #10b981);
+}
+
+.map-popup-metric-val.delayed {
+  color: var(--accent-warning, #f59e0b);
+}
+
+.map-popup-metric-val.critical {
+  color: var(--accent-danger, #ef4444);
+}
+
+.map-popup-metric-val.early {
+  color: var(--status-scheduled);
+}
+
+.map-popup-metric-val.layover {
+  color: #60a5fa;
+}
+
+.map-popup-metric-val.ghost {
+  color: var(--status-estimated);
+}
+
+.map-popup-compass-val {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.map-popup-compass-text {
+  word-break: break-word;
+  white-space: normal;
+  line-height: 1.25;
+}
+
+.map-popup-bearing-deg {
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.map-popup-compass-arrow {
+  flex-shrink: 0;
+  color: var(--accent-scheduled, #3b82f6);
+  transition: transform 0.3s ease;
+}
+
+/* Progress Bar inside metric tile */
+.map-popup-progress-track {
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 4px;
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.map-popup-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--c10-primary, #009485) 0%, var(--c10-primary-light, #2dd4bf) 100%);
+  border-radius: 4px;
+  transition: width 0.4s ease;
+}
+
+.vehicle-modal { max-width: 420px; width: 100%; padding: 0; overflow: hidden; position: relative; }
+.vehicle-modal-close { top: 10px; right: 10px; width: 32px; height: 32px; z-index: 2; }
+.vehicle-modal-body { max-height: 82vh; overflow-y: auto; }
+.vehicle-modal-body .map-popup-card { width: 100%; padding: 16px; }
+.vehicle-modal-body .map-popup-header { padding-right: 40px; }

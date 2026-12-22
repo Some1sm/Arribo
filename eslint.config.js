@@ -30,7 +30,7 @@ const correctness = {
 };
 
 module.exports = [
-  { ignores: ['node_modules/**', 'data/**', '.agents/**', 'prompts/**', '.direnv/**'] },
+  { ignores: ['node_modules/**', 'data/**', 'web/**', 'dist/**', '.agents/**', 'prompts/**', '.direnv/**'] },
 
   // Service worker: classic script with ServiceWorker globals.
   {

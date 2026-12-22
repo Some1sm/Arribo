@@ -1,0 +1,133 @@
+.btn-reorder-cards {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn-reorder-cards:hover,
+.btn-reorder-cards.active {
+  border-color: var(--c10-primary);
+  color: var(--c10-primary);
+}
+.reorder-mode-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  padding: 0.65rem 0.9rem;
+  margin-bottom: 0.85rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--c10-primary);
+  background: var(--bg-surface-elevated);
+}
+.reorder-mode-banner[hidden] {
+  display: none;
+}
+.reorder-mode-banner-label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.reorder-mode-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-left: auto;
+}
+.reorder-mode-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.38rem 0.72rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.reorder-mode-reset-btn:hover {
+  border-color: var(--c10-primary);
+  color: var(--text-primary);
+}
+.reorder-mode-done-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.38rem 0.85rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--action);
+  background: var(--action);
+  color: var(--on-action);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.reorder-mode-done-btn:hover {
+  background: var(--action-hover);
+  border-color: var(--action-hover);
+}
+.card-reorder-bar {
+  display: none;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  padding-bottom: 0.5rem;
+  margin-bottom: 0.5rem;
+  border-bottom: 1px dashed var(--border-subtle);
+}
+.card-reorder-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.card-reorder-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+#view-explorer-grid.is-reordering .card-reorder-bar {
+  display: flex;
+}
+.card-reorder-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 26px;
+  padding: 0 0.45rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.card-reorder-btn:hover:not(:disabled) {
+  border-color: var(--c10-primary);
+  color: var(--c10-primary);
+}
+.card-reorder-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
