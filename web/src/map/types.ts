@@ -27,9 +27,8 @@ export interface TrafficSegment {
 
 export interface LineMapHandlers {
   onStop: (stop: LineStop) => void;
-  onVehicle: (vehicle: Vehicle) => void;
-  /** "Share" in a vehicle's popup. */
-  onShare: (vehicleId: string) => void;
+  /** A vehicle was pressed; `card` is its popup markup, shown as a dialog by the page. */
+  onVehicle: (vehicle: Vehicle, card: string) => void;
 }
 
 /** The map of the line view. One instance lives while the page does. */
