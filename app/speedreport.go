@@ -28,7 +28,7 @@ func mataroSpeedLines(t *MataroTracker, line string) ([]speedLine, map[speedKey]
 		l := speedLine{dir: dir}
 		for i, s := range stops {
 			l.stops = append(l.stops, reStopSuffix.ReplaceAllLiteralString(jsString(s.Get("name")), ""))
-			l.at = append(l.at, LatLon{jsNumber(s.Get("lat")), jsNumber(s.Get("lon"))})
+			l.at = append(l.at, LatLon{jsNumber(stopCoord(s, "latitude", "lat")), jsNumber(stopCoord(s, "longitude", "lon"))})
 			if i > 0 && at != nil {
 				metres[speedKey{AgencyID: "mataro", Line: line, Dir: dir, From: l.stops[i-1], To: l.stops[i]}] = at[i] - at[i-1]
 			}

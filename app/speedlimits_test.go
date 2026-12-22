@@ -117,3 +117,30 @@ func TestTheSpeedLimitFile(t *testing.T) {
 		t.Errorf("only %d sections", n)
 	}
 }
+
+// Mataró's stops name their coordinates otherwise than the other operators'.
+func TestEveryMataroSectionHasALimit(t *testing.T) {
+	idx, err := readSpeedLimits(filepath.Join("..", "src", "data", "speed_limits.csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := speedLimits
+	speedLimits = func() limitIndex { return idx }
+	t.Cleanup(func() { speedLimits = prev })
+	tracker := realMataroTracker(t)
+	sections, without := 0, 0
+	for _, line := range []string{"L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8"} {
+		lines, metres := mataroSpeedLines(tracker, line)
+		for _, l := range lines {
+			for i := 1; i < len(l.stops); i++ {
+				sections++
+				if l.limit(i, metres[speedKey{AgencyID: "mataro", Line: line, Dir: l.dir, From: l.stops[i-1], To: l.stops[i]}]) == nil {
+					without++
+				}
+			}
+		}
+	}
+	if sections < 200 || without > sections/20 {
+		t.Errorf("%d of %d sections have no limit", without, sections)
+	}
+}
