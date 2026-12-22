@@ -214,9 +214,9 @@ func (s *Server) handleMCP(q *xreq, res *xres) {
 			),
 			"serverInfo", O(
 				"name", "arribo-telemetry",
-				"version", "1.0.0",
+				"version", "1.1.0",
 			),
-			"instructions", "Read-only live telemetry, poller health, schedule drift, and Observatori punctuality server for Arribo! (Mataró Bus Urbà + Catalonia transit feeds).",
+			"instructions", mcpInstructions,
 		))
 
 	case "ping":
@@ -226,7 +226,7 @@ func (s *Server) handleMCP(q *xreq, res *xres) {
 		resp = mcpResultObj(id, O("tools", mcpToolDefinitions()))
 
 	case "tools/call":
-		resp = s.mcpHandleToolCall(q.r.Context(), id, params)
+		resp = s.mcpHandleToolCall(q, id, params)
 
 	case "resources/list":
 		resp = mcpResultObj(id, O("resources", mcpResourceDefinitions()))
@@ -321,7 +321,7 @@ func mcpIntSliceAny(ns []int) []any {
 }
 
 func mcpToolDefinitions() []any {
-	return []any{
+	return append(mcpTripToolDefinitions(),
 		O(
 			"name", "get_service_health",
 			"description", "Returns Arribo! liveness, readiness, worker heartbeat/restarts, report freshness, and Mataró timetable season validity & nightly maresme.net schedule drift.",
@@ -384,7 +384,7 @@ func mcpToolDefinitions() []any {
 			),
 			"annotations", mcpReadOnlyAnnotations(),
 		),
-	}
+	)
 }
 
 func mcpResourceDefinitions() []any {
@@ -428,7 +428,8 @@ func (s *Server) mcpHandleResourceRead(id any, params *Obj) *Obj {
 	))
 }
 
-func (s *Server) mcpHandleToolCall(ctx context.Context, id any, params *Obj) *Obj {
+func (s *Server) mcpHandleToolCall(q *xreq, id any, params *Obj) *Obj {
+	ctx := q.r.Context()
 	if params == nil || !params.Has("name") {
 		return mcpErrObj(id, -32602, "Invalid params: missing tool name")
 	}
@@ -445,6 +446,9 @@ func (s *Server) mcpHandleToolCall(ctx context.Context, id any, params *Obj) *Ob
 		args = a
 	}
 
+	if answer := s.mcpTripCall(q, id, name, args); answer != nil {
+		return answer
+	}
 	switch name {
 	case "get_service_health":
 		if errMsg := mcpRejectUnknownKeys(args); errMsg != "" {

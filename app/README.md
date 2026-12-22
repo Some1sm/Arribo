@@ -83,8 +83,8 @@ Modules added after the Mataró port (all in `app/`):
   (Catalonia-wide interurban GTFS), and `cataloniaurban.go` (TUS Sabadell,
   TMESA Terrassa, Rubíbus and ATM urban networks).
 - **Planner and platform services:** `fares.go` (ATM GTFS-Fares v2 and the
-  override fare table `src/data/fares.json`) and `mcp.go` (read-only Streamable
-  HTTP MCP endpoint `/mcp`, enabled with `ARRIBO_MCP=1` or
+  override fare table `src/data/fares.json`) and `mcp.go` and `mcptrip.go` (read-only
+  Streamable HTTP MCP endpoint `/mcp`, also for planning trips, enabled with `ARRIBO_MCP=1` or
   `ARRIBO_MCP_TOKEN`).
 
 ## Build and run

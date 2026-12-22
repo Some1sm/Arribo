@@ -15,6 +15,7 @@ import { box } from './box';
 import { createEndpoints } from './endpoints';
 import { failureText } from './failure';
 import { guideSteps, type GuideStep } from './guide';
+import { linkedIndex, parseTripLink, type TripLink } from './link';
 import { createPoller } from './poller';
 import { classifyFailure, fingerprint, hasRealTime, planUrl, type NetworkFailure, type Preference, type TimeMode } from './query';
 import { createSheet, isNarrow, type SheetState } from './sheet';
@@ -175,7 +176,7 @@ export function createPlanner() {
     if (refs.results) refs.results.scrollTop = 0;
   };
 
-  async function search(targetIndex = 0): Promise<void> {
+  async function search(targetIndex = 0, link?: TripLink): Promise<void> {
     poller.stop();
     searchRequest.cancel();
     const asked = ++generation;
@@ -235,6 +236,7 @@ export function createPlanner() {
       hint.set({ visible: itineraries.length > 1, dismissed: false });
       connectivity.markOnline();
 
+      if (link) targetIndex = linkedIndex(itineraries, link);
       const index = targetIndex >= 0 && targetIndex < itineraries.length ? targetIndex : 0;
       active.set(index);
       show(false);
@@ -242,7 +244,8 @@ export function createPlanner() {
       scrollTop();
       select(index);
       poller.start();
-      window.history.replaceState({}, '', `${window.location.pathname}?from=${encodeURIComponent(from.value)}&to=${encodeURIComponent(to.value)}&itin=${index}`);
+      // A link's address stays: it holds the points that the names alone do not say.
+      if (!link) window.history.replaceState({}, '', `${window.location.pathname}?from=${encodeURIComponent(from.value)}&to=${encodeURIComponent(to.value)}&itin=${index}`);
     } catch (err) {
       if ((err as { name?: string }).name === 'AbortError' || asked !== generation) return;
       fail(classifyFailure(err, navigator.onLine !== false));
@@ -341,6 +344,14 @@ export function createPlanner() {
       }
     },
     start(): void {
+      const link = parseTripLink(window.location.hash);
+      if (link) {
+        endpoints.fill(link);
+        if (link.preference) preference.set(link.preference);
+        if (link.date || link.time) timeMode.set('future');
+        void search(0, link);
+        return;
+      }
       const params = new URLSearchParams(window.location.search);
       const from = params.get('from') || params.get('origin');
       const to = params.get('to') || params.get('dest') || params.get('destination');

@@ -12,6 +12,7 @@ import type { TripForm } from '../../shared/journeys/JourneyLibrary';
 import type { Journey } from '../../shared/journeys/journeys';
 import { box, type Box } from './box';
 import { isNarrow, type Sheet } from './sheet';
+import type { TripLink } from './link';
 import type { EndpointData, Preference, TimeMode } from './query';
 
 export type Side = 'origin' | 'dest';
@@ -190,6 +191,20 @@ export function createEndpoints(hooks: EndpointHooks) {
     };
   }
 
+  /** Fills the form from a link, without searching. */
+  function fill(link: TripLink): void {
+    for (const [side, end] of [['origin', link.from], ['dest', link.to]] as const) {
+      const el = input(side);
+      forgetEndpoint(el);
+      el.value = end.text;
+      setData(el, 'lat', end.lat);
+      setData(el, 'lon', end.lon);
+    }
+    if (link.date) refs.date!.value = link.date;
+    if (link.time) refs.time!.value = link.time;
+    if (link.maxWalk) refs.maxWalk!.value = link.maxWalk;
+  }
+
   function apply(journey: Journey): void {
     for (const [side, endpoint] of [['origin', journey.from], ['dest', journey.to]] as const) {
       const el = input(side);
@@ -227,6 +242,7 @@ export function createEndpoints(hooks: EndpointHooks) {
     mapClicked,
     clearError,
     trip,
+    fill,
     apply,
     dispose(): void {
       gpsRequest.dispose();

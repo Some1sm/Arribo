@@ -187,8 +187,8 @@ func TestMCPLifecycleToolsAndResources(t *testing.T) {
 	}
 	v, _ = parseJSON(rec.Body.Bytes())
 	tools, _ := field(field(v, "result"), "tools").([]any)
-	if len(tools) != 6 {
-		t.Fatalf("expected 6 tools, got %d", len(tools))
+	if len(tools) != 10 {
+		t.Fatalf("expected 10 tools, got %d", len(tools))
 	}
 
 	// 4. Call each tool

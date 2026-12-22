@@ -2268,6 +2268,9 @@ func (s *Server) geocodeEndpoint(baseCtx context.Context, v any) any {
 		return canonical
 	}
 	geoQ := truncateGeocodeQuery(jsTrim(str))
+	if station := stationNamed(geoQ); station != nil {
+		return station
+	}
 	found, err := s.searchStreets(geoQ, 1)
 	if err == nil && len(found) > 0 {
 		return O("lat", found[0].Get("lat"), "lon", found[0].Get("lon"), "name", or(found[0].Get("name"), str))

@@ -2,6 +2,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parseTripLink } from '../src/pages/plan/link';
 import { journeys } from '../src/shared/journeys/journeys';
 import { deferred, reply } from './helpers';
 import {
@@ -33,6 +34,28 @@ describe('start from the URL', () => {
     expect(location.search).toBe(`?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&itin=${selected}`);
   });
 
+  it('opens the linked trip from the fragment and keeps the address', async () => {
+    const at = (id: string, departureTime: string) => itinerary({ id, legs: [{ ...itinerary().legs![0]!, departureTime }] });
+    const hash = '#from=Casa&fromLat=41.5447&fromLon=2.4416&to=Rodalies%20de%20Matar%C3%B3&trip=B&at=16%3A51&departureTime=16%3A40&preference=least_walking&maxWalkingDistance=900';
+    const { plans } = await openPlan({ search: hash, answer: () => reply(found(at('A', '16:51'), at('B', '16:21'), at('B', '16:52'))) });
+    expect(plans()).toHaveLength(1);
+    const asked = new URL(String(plans()[0]![0]), 'http://x').searchParams;
+    expect(Object.fromEntries(asked)).toMatchObject({
+      from: 'Casa', to: 'Rodalies de Mataró', fromLat: '41.5447', fromLon: '2.4416', departureTime: '16:40', preference: 'least_walking', maxWalkingDistance: '900',
+    });
+    expect($('.plan-itinerary-active').getAttribute('data-itinerary-index')).toBe('2');
+    expect(location.hash).toBe(hash);
+  });
+
+  it.each(['#', '#from=A', '#from=A&toLat=95&toLon=2', '#fromLat=41&to=B'])('ignores the incomplete link %s', (hash) => {
+    expect(parseTripLink(hash)).toBeNull();
+  });
+
+  it('names a linked point by its coordinates and drops what is not valid', () => {
+    const link = parseTripLink('#fromLat=0&fromLon=2.44161&to=B&departureTime=9&preference=cheap&maxWalkingDistance=9');
+    expect(link).toEqual({ from: { text: '0.0000, 2.4416', lat: '0', lon: '2.44161' }, to: { text: 'B' }, date: '', time: '', preference: null, maxWalk: '', trip: '', at: '' });
+  });
+
   it('fills a single end without searching', async () => {
     const { fetch } = await openPlan({ search: '?from=OnlyOrigin' });
     expect([origin().value, dest().value]).toEqual(['OnlyOrigin', '']);
@@ -41,6 +64,12 @@ describe('start from the URL', () => {
 });
 
 describe('search', () => {
+  it('a route without distance or savings has no empty strip', async () => {
+    await openPlan({ answer: () => reply(found(itinerary(), itinerary({ id: 'b', transitDistanceKm: 4 }))) });
+    await searchFor();
+    expect($$('.planner-itinerary-card').map((card) => card.querySelectorAll('.planner-eco-strip').length)).toEqual([0, 1]);
+  });
+
   it('asks with both ends, shows the routes, draws the first and announces them', async () => {
     const { plans } = await openPlan({ answer: two });
     await searchFor('Rodalies (Centre)', 'Hospital');
@@ -252,7 +281,7 @@ describe('search', () => {
     await openPlan({ answer: () => reply(found(itinerary({ fare: {}, isRealTime: false, legs: [{ lineCode: 'L1', fromStop: { name: 'A' }, toStop: { name: 'B' } }] }))) });
     await searchFor();
     expect($('.planner-fare')).toBeNull();
-    expect($('.planner-eco-strip').textContent).toBe('');
+    expect($('.planner-eco-strip')).toBeNull();
     expect($('.planner-itinerary-card').textContent).toContain('--:--');
   });
 });

@@ -181,7 +181,7 @@ All REST API endpoints are read-only (`GET` / `HEAD`); `/mcp` serves read-only S
 | `/api/disruptions`, `/api/rail/alerts`, `/api/hub/connections`, `/api/fgc/ridership`, `/api/fgc/accessibility` | Service notices, rail alerts, interchange connections & FGC station metadata |
 | `/api/analytics/{journalism,report/monthly,ranking,termometre,incidents,incidents/inspect,gps-gaps,gps-gaps/paths,gps-gaps/passes,operators,operators/line,operators/history,network,export/csv,export/visits.csv}`, `/api/analytics/line/:lineId/incidents` | Observatori delay reports, per-line & network incident inspection, GPS gap forensics, operator comparisons & CSV exports |
 | `/api/diagnostics/upstream`, `/api/diagnostics/test` | Passive upstream circuit-breaker/canary status & active Mataró SIRI connectivity check |
-| `/mcp` | Read-only Streamable HTTP MCP server (`POST` JSON-RPC 2.0, `DELETE`, CORS `OPTIONS`; unsupported methods like `GET` return `405`) for telemetry, feed health, schedule drift & Observatori analytics |
+| `/mcp` | Read-only Streamable HTTP MCP server (`POST` JSON-RPC 2.0, `DELETE`, CORS `OPTIONS`; unsupported methods like `GET` return `405`) for trips, stops and departures (with links to the route), telemetry, feed health, schedule drift & Observatori analytics |
 
 ---
 

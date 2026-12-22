@@ -77,7 +77,7 @@ history), Reus Transport (`app/reus.go`, NAP 1788 + unofficial live `rtp.amersam
 predictions, no history), EMT Tarragona (`app/tarragona.go`, NAP 1694 static GTFS, no
 history), Generalitat interurban buses (`app/gencatbus.go`), Catalonia municipal urban
 networks (`app/cataloniaurban.go`), indicative planner fares (`app/fares.go`), and the
-read-only Streamable HTTP MCP server (`app/mcp.go`, `/mcp`). Each says what its data is;
+read-only Streamable HTTP MCP server (`app/mcp.go`, `app/mcptrip.go`, `/mcp`). Each says what its data is;
 see README.md and OPERATIONS.md for the flags. `TrackerRegistry` registers only Mataró.
 The retired Catalonia-wide tracker/GTFS-indexer helpers have been deleted, not left
 dormant; there is nothing to re-enable. [docs/history/ARCHITECTURE.md](docs/history/ARCHITECTURE.md)

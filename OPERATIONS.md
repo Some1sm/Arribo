@@ -146,7 +146,16 @@ on Linux or in the container.
 
 `/mcp` (`app/mcp.go`) is a stateless, read-only Streamable HTTP Model Context Protocol endpoint for external agents (JSON-RPC 2.0; protocol versions `2025-03-26` and `2024-11-05`; `POST`, `DELETE` and CORS `OPTIONS`, with `GET` answered `405`). It is **disabled by default** (returns `404`); enable it with `ARRIBO_MCP=1` (or `true`) or by setting `ARRIBO_MCP_TOKEN`. When `ARRIBO_MCP_TOKEN` is non-empty it also enables the endpoint and requires `Authorization: Bearer <token>` (constant-time compare; missing or wrong token returns `401` with `WWW-Authenticate`), so never commit it. Compose passes `ARRIBO_MCP=${ARRIBO_MCP:-1}` and `ARRIBO_MCP_TOKEN=${ARRIBO_MCP_TOKEN:-}`.
 
-It exposes only read-only tools: `get_service_health`, `get_mataro_fleet_status`, `get_catalonia_feeds_status`, `get_punctuality_summary` (`hours` 1–168), `get_recent_incidents` (`hours`, optional `lineId`, `limit` 1–50), and `get_gps_gaps` (`days` 1–30, optional `lineCode`); plus resources `arribo://health` and `arribo://feeds`. Historical tools go through the worker bridge; the server never opens SQLite. Requests are capped at 16 KiB (`413`), notifications return `202`, responses set `Cache-Control: no-store` and `X-Robots-Tag: noindex, nofollow`, and requests share the API rate limiter.
+All its tools are read-only.
+
+**For getting around** (`app/mcptrip.go`), an assistant can use:
+
+- `plan_trip`: from and to, each as a text (`from`, "Rodalies de Mataró") or a point (`fromLat`/`fromLon`, the user's position), optional `departureDate`, `departureTime`, `preference` and `maxWalkingMeters`. It returns up to 3 options with the time to leave, each walk and ride, whether it is live, how late the line usually is, the price, and a link.
+- `search_places`, `get_nearby_stops` and `get_departures`: stops, stations and lines of every operator, and a stop's next departures.
+
+They ask the same handlers as the website, so they give the same answers. The link, `/plan#from=…&to=…&trip=…&at=16:51`, opens that route on the page (`web/src/pages/plan/link.ts`): the same lines and stops at the nearest time. Everything in it is after the `#`, which browsers send to no server, because it may hold where somebody is. To connect an assistant, give it `https://arribo.cat/mcp` as a remote (Streamable HTTP) MCP server without a login. Whether it knows the user's position depends on the assistant.
+
+**About the service** it has `get_service_health`, `get_mataro_fleet_status`, `get_catalonia_feeds_status`, `get_punctuality_summary` (`hours` 1–168), `get_recent_incidents` (`hours`, optional `lineId`, `limit` 1–50), and `get_gps_gaps` (`days` 1–30, optional `lineCode`); plus resources `arribo://health` and `arribo://feeds`. Historical tools go through the worker bridge; the server never opens SQLite. Requests are capped at 16 KiB (`413`), notifications return `202`, responses set `Cache-Control: no-store` and `X-Robots-Tag: noindex, nofollow`, and requests share the API rate limiter.
 
 ## Environment variables
 
@@ -654,9 +663,9 @@ run on the way to `main`.
   so a `curl` needs that header, and browsers that do not send it (Safari
   before 16.4) get no data on the preview.
 - **Live data:** Mataró, Rodalies, FGC and the AMB arrival predictions. Moventis,
-  Sagalés, Girona, Reus, TMB, TRAM, the unofficial AMB and Renfe positions and
-  `/mcp` are off, because a second poller from the same address could get
-  production blocked. The history of those networks stops at the day of the
+  Sagalés, Girona, Reus, TMB, TRAM and the
+  unofficial AMB positions are off, because a second poller from the same
+  address could get production blocked. The history of those networks stops at the day of the
   copy, so they drop out of the reports.
 
 **Fresh data from production.** In the preview's folder; production stays up and
