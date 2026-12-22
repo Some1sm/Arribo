@@ -10,22 +10,22 @@
 - **Real speeds:** none, it gives no real positions.
 - **Missing:** No GPS source known.
 
-Estimated and delays: 4 · Delays only: 9 · Live source, nothing seen: 2 · Live times on request: 4
+Estimated and delays: 10 · Delays only: 3 · Live source, nothing seen: 2 · Live times on request: 4
 
 | Line | Name | Tracked by | GPS seen | Estimated seen | Delays in 7 days | Average (min) |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | INTERIOR | Estimated and delays |  | 2026-12-22 | 339 | -0.8 |
-| 4 | PARDINYES-MARIOLA | Estimated and delays |  | 2026-12-22 | 298 | -0.1 |
-| 7 | COSTA MANGRANERS-AV.SANT PERE | Estimated and delays |  | 2026-12-22 | 893 | -0.1 |
-| 20 | RONDA | Estimated and delays |  | 2026-12-22 | 340 | -0.4 |
-| 2 | RONDA - HOSPITALS | Delays only |  |  | 511 | -0.4 |
-| 3 | EXTERIOR - HOSPITALS | Delays only |  |  | 258 | -0.6 |
-| 5 | CAPPONT - ARNAU DE VILANOVA | Delays only |  |  | 138 | 0.7 |
-| 6 | MERCAT BORDETA AGRONOMS TANATORI | Delays only |  |  | 67 | -0.1 |
-| 8 | BALÀFIA - CLOT - CENTRE | Delays only |  |  | 151 | 0.1 |
-| 9 | POLIGONS | Delays only |  |  | 112 | 0.1 |
-| 10 | GRAN DE LLIVIA-CAPARRELLA | Delays only |  |  | 18 | 2.4 |
-| 16 | CIUTAT JARDI | Delays only |  |  | 28 | 0.4 |
+| 1 | INTERIOR | Estimated and delays |  | 2026-12-22 | 309 | -0.6 |
+| 2 | RONDA - HOSPITALS | Estimated and delays |  | 2026-12-22 | 449 | -0.4 |
+| 3 | EXTERIOR - HOSPITALS | Estimated and delays |  | 2026-12-22 | 225 | -0.8 |
+| 4 | PARDINYES-MARIOLA | Estimated and delays |  | 2026-12-22 | 270 | -0.1 |
+| 5 | CAPPONT - ARNAU DE VILANOVA | Estimated and delays |  | 2026-12-22 | 132 | 0.7 |
+| 6 | MERCAT BORDETA AGRONOMS TANATORI | Estimated and delays |  | 2026-12-22 | 54 | 0.3 |
+| 7 | COSTA MANGRANERS-AV.SANT PERE | Estimated and delays |  | 2026-12-22 | 799 | -0.2 |
+| 8 | BALÀFIA - CLOT - CENTRE | Estimated and delays |  | 2026-12-22 | 128 | -0.1 |
+| 10 | GRAN DE LLIVIA-CAPARRELLA | Estimated and delays |  | 2026-12-22 | 11 | 1.5 |
+| 20 | RONDA | Estimated and delays |  | 2026-12-22 | 310 | -0.3 |
+| 9 | POLIGONS | Delays only |  |  | 95 | -0.3 |
+| 16 | CIUTAT JARDI | Delays only |  |  | 26 | 0.2 |
 | 70 | LLIVIA-CAPPONT | Delays only |  |  | 6 | 0.9 |
 | BT | BUS TURISTIC | Live source, nothing seen |  |  |  |  |
 | N1 | N1 MAGRANERS-SECÀ-BALÀFIA | Live source, nothing seen |  |  |  |  |

@@ -43,8 +43,8 @@ const PROVIDERS = {
   renfe_rodalies: {
     live: always, history: 'database, every station visit',
     positions: 'GPS of every train (Renfe GTFS-RT), every 30 s',
-    delays: 'predicted times against the timetable. On 18 December 2026 Renfe stopped sending delays and dates, only times; version 9.4.259 cannot use those, the `dev` branch can',
-    next: 'Production records no delays until the fix on `dev` is released. Regional trains come from a separate Renfe feed that runs about an hour behind; Renfe\'s own web map is fresher but unofficial.',
+    delays: 'predicted times against the timetable. Since 18 December 2026 Renfe sends times only, without delays or dates, so they are worked out from the times',
+    next: 'Regional trains come from a separate Renfe feed that runs about an hour behind; Renfe\'s own web map is fresher but unofficial.',
   },
   fgc: {
     live: always, history: 'database, every station visit',
@@ -110,13 +110,13 @@ const PROVIDERS = {
     live: always, history: 'file, 7 days but at most 60,000 delays (their terms do not allow the database)',
     positions: 'estimated from the predicted times (TRAM GTFS-RT, no positions), every 30 s',
     delays: 'predicted times against the timetable',
-    next: 'TRAM publishes no GPS.',
+    next: 'Its official API also documents the active vehicles (metres past the last stop, delay) and, for the Trambesòs, positions; not used yet.',
   },
   tram_tbs: {
     live: always, history: 'file, 7 days but at most 60,000 delays (their terms do not allow the database)',
     positions: 'estimated from the predicted times (TRAM GTFS-RT, no positions), every 30 s',
     delays: 'predicted times against the timetable',
-    next: 'TRAM publishes no GPS.',
+    next: 'Its official API also documents the active vehicles (metres past the last stop, delay) and, for the Trambesòs, positions; not used yet.',
   },
   sagales: {
     live: always, history: 'file, 7 days but at most 60,000 delays',
@@ -140,11 +140,11 @@ const PROVIDERS = {
     live: (code, id) => (TEISA.has(id) ? 'asked' : ''), history: 'none',
     positions: 'none of its own; GPS from the AMB app for the lines that enter the Barcelona area',
     delays: 'none',
-    next: 'The largest gap. The Generalitat publishes timetables only, so each company needs its own source.',
+    next: 'The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus (51 lines) gives live times per stop on its website; not used yet.',
   },
   atm_urban: {
     live: never, history: 'none', positions: 'none', delays: 'none',
-    next: 'Town networks with timetables only; no public live source found.',
+    next: 'Town networks with timetables only. Calafell (3 lines) has bus positions on the HIFE website, not used yet; no public source found for the others.',
   },
   emt_tarragona: {
     live: never, history: 'none', positions: 'none', delays: 'none',
@@ -152,7 +152,7 @@ const PROVIDERS = {
   },
   tus_sabadell: {
     live: never, history: 'none', positions: 'none', delays: 'none',
-    next: 'A live system exists behind a login (GeoActio); it needs permission.',
+    next: 'Its website has arrival times per stop, but the server refuses them to every visitor (403); the app\'s system is behind a login (GeoActio) and needs permission.',
   },
   tmesa_terrassa: {
     live: never, history: 'none', positions: 'none', delays: 'none',

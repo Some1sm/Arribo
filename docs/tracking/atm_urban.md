@@ -8,7 +8,7 @@
 - **Delays:** none.
 - **Delays kept in:** none.
 - **Real speeds:** none, it gives no real positions.
-- **Missing:** Town networks with timetables only; no public live source found.
+- **Missing:** Town networks with timetables only. Calafell (3 lines) has bus positions on the HIFE website, not used yet; no public source found for the others.
 
 Timetable only: 97
 

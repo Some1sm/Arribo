@@ -32,13 +32,31 @@
 | **Rubíbus** (`rubibus`) | `app/rubibus.go`, `app/cataloniaurban.go` | `ARRIBO_GTFSRT=1`, `ARRIBO_CATALONIA_URBAN=1`, `ARRIBO_RUBIBUS=1`, `NAP_API_KEY` | Spain NAP **2059** (ATM/T-mobilitat, 7 routes) | `rubi.avanzagrupo.com/detalleparada` `getETAS` (the "Temps real" list of the operator's public website, no login): for each stop, the buses still to reach it with their real position. No vehicle number and no time of the position, so buses are followed under ids of our own | `measured` (GPS) | GTFS = Official (NAP); live = **unofficial** (`font no oficial`) | At most 12 stops, one request every 4 s, 5 min pause when no bus runs, 20 s cache; `noHistory` (7-day `DATA_DIR/live_delays.json` saved every 5 m) |
 | **Catalonia Urban Networks** (`tus_sabadell`, `tmesa_terrassa`, `atm_urban`) | `app/cataloniaurban.go` | `ARRIBO_GTFSRT=1`, `ARRIBO_CATALONIA_URBAN=1`, `NAP_API_KEY` | Spain NAP **2059** (ATM/T-mobilitat: TUS Sabadell, 26 `atm_urban` municipal networks incl. Abrera `ABR_` with Monbus `#D50055` branding, Tordera, Torredembarra, Banyoles, Olot weekdays (`OLO_` + `TEI_529`–`TEI_532`), Piera, Vandellòs i l'Hospitalet de l'Infant, Maçanet de la Selva, Súria, Fogars de la Selva, la Bisbal del Penedès & Móra d'Ebre, plus 13 Pyrenees & cross-border routes: Val d'Aran `ARAN-`, Andorra `AND-`, and Occitanie liO `LIO-`) & **1175** (TMESA Terrassa) | None public | `timetable` | Official (NAP) | Daily GTFS; `noHistory` |
 
-> **Retention note (`noHistory` vs `live_delays.json`):** `noHistory` disables persistent SQLite `history.db` writes. Separately, `liveDelaysStore` (`app/livedelays.go`) persists up to **7 days** of rolling delay samples to `DATA_DIR/live_delays.json` (flushed atomically every **5 minutes**) for all 12 `liveDelayOperators`: `amb`, `tram_tbx`, `tram_tbs`, `sagales`, `girona`, `moventis_lleida`, `moventis_sarfa`, `moventis_costa`, `moventis_tcc`, `moventis_sarbus`, `reus_transport`, and `rubibus`. For TRAM (`tram_tbx`, `tram_tbs`), `noHistory` skips SQLite `history.db` per terms while `liveDelaysStore` still writes 7-day rolling delay samples to `DATA_DIR/live_delays.json`. Each operator also keeps at most 60,000 samples, so a busy one holds much less than 7 days (see section 3).
+> **Retention note (`noHistory` vs `live_delays.json`):** `noHistory` disables persistent SQLite `history.db` writes. Separately, `liveDelaysStore` (`app/livedelays.go`) persists up to **7 days** of rolling delay samples to `DATA_DIR/live_delays.json` (flushed atomically every **5 minutes**) for all 12 `liveDelayOperators`: `amb`, `tram_tbx`, `tram_tbs`, `sagales`, `girona`, `moventis_lleida`, `moventis_sarfa`, `moventis_costa`, `moventis_tcc`, `moventis_sarbus`, `reus_transport`, and `rubibus`. For TRAM (`tram_tbx`, `tram_tbs`), `noHistory` skips SQLite `history.db` per terms while `liveDelaysStore` still writes 7-day rolling delay samples to `DATA_DIR/live_delays.json`. Each operator also keeps at most 60,000 samples, so a busy one holds much less than 7 days (see section 4).
 
 ---
 
 **Paths.** Lines are drawn along the operator's own path (GTFS `shapes` or its website). Where it publishes none, along the road between the stops, computed from OpenStreetMap (© OpenStreetMap contributors, ODbL) by `scripts/road_shapes.js` and labelled as estimated.
 
-## 2. Verified Static-Only / Credential-Walled Catalonia Operators (2026-12-21 Audit; line counts 2026-12-22)
+## 2. Live Sources Found, Not Yet Used (checked 2026-12-22, 20:50–21:10)
+
+Requests an anonymous visitor's browser makes, or endpoints of an API we already have keys for.
+
+| Lines | Source | What it gives | Checked |
+| --- | --- | --- | --- |
+| **Calafell L1–L3** (`atm_urban` `CAL_`, HIFE) | `GET https://www.hife.es/get-buses-location/{0201\|0202\|0204}` (page `/servicios-urbanos/tracking?line_id=`, which asks every 10 s) | **GPS**: `latitude`, `longitude`, `active`. No bus number, time or direction | Seen moving between calls. `0201` is L1; `0202` = L2 and `0204` = L3 are inferred. `robots.txt` allows it |
+| **TRAM T4–T6** (`tram_tbs`) | `GET https://opendata.tram.cat/api/v1/gtfsrealtime/vehicleUpdate?networkId=2` (official, same OAuth keys as now) | **Positions** (GTFS-RT, latitude and longitude); the manual says Trambesòs only | In the [manual](https://opendata.tram.cat/manual_es.pdf); **not called yet** |
+| **TRAM T1–T6** | `GET https://opendata.tram.cat/api/v1/activevehicles?networkId={1\|2}&lineId=` (official, same keys) | Vehicle id, last and next stop, **metres past the last stop**, delay in seconds | In the manual; **not called yet** |
+| **Monbus / La Hispano Igualadina** (51 `gencat_bus` lines; 21 route pages on `catalunya.monbus.es/tempsreal/`) | `GET https://servicesdkr.mybusmanage.com/monbus/{stop}`; the stop codes are the options of those pages | **Live times**, every line of the stop: `vehicleId`, `lineCode` (`0371` = `L0371`), `tripStart`, `delay` in seconds, `online` (false = timetable). No position: it can be estimated from the trip and its delay | L0371 seen live, e23 as timetable only. `GTFSTripId` is not the Generalitat's `trip_id`. A stop with no buses answers `{}`, and so did Abrera, so the town lines are unconfirmed. The website's `robots.txt` asks for 120 s between page requests; the data server's own `robots.txt` answers 401, so keep the pace low |
+| **liO** `LIO_395`, `LIO_566`, `LIO_569` | GTFS-RT positions of liO on `data.gouv.fr` (resource `3a40f4e7-3068-43d2-9cd1-7b33cb0c2fe5`), ODbL | **GPS** with trip and time | The feed works (13–14 vehicles), but none of these three lines was in it at 21:00. Look again by day |
+
+**Coming by law.** Decret llei 5/2026, of 28 April (DOGC 9656, 30.4.2026), article 3.1, asks every interurban operator that wants its concession extended to commit to two things within 8 months at most: (h) a fleet system giving arrival predictions and vehicle positions to passengers, and (i) automatic feeds to the Generalitat in GTFS or Transmodel, NeTEx and SIRI, which "will be part of the open data of T-Mobilitat" for anyone to reuse. That is the way to the companies with no public source at all (Alsina Graells, Plana, TEISA, HIFE and others). The T-mobilitat open feed has none of them yet: its trip updates are TMB 751, AMB 709, Rodalies 70, FGC 64, and `vehicle_positions` answers 404.
+
+**Look again by day:** HIFE Tortosa (its website has texts for a bus tracker that only works 7:30–15:28), liO, and mou-te's `realtime` flag (false in all of about 1,600 departures).
+
+**Arrival times do not always mean public positions.** An operator that predicts arrivals knows where its buses are, but Moventis, Girona, Reus, TMB and Monbus send visitors only the times.
+
+## 3. Verified Static-Only / Credential-Walled Catalonia Operators (2026-12-21 Audit; line counts 2026-12-22)
 
 Exhaustive live probes (Pass 1 & Pass 2) confirmed no unauthenticated public real-time feed exists for the following operators/aggregators:
 
@@ -48,11 +66,12 @@ Exhaustive live probes (Pass 1 & Pass 2) confirmed no unauthenticated public rea
   - **Spain NAP (`nap.transportes.gob.es`)**: static GTFS only by design (checked by `scripts/check_monbus_nap.js`, run by hand or from cron, at most once per 20 h).
   - `app.moventis.es`: NXDOMAIN globally.
 - **Registration-Gated (Future Official Candidate):**
-  - **Monbus** (incl. Bus Manresa / La Hispano Igualadina / Abrera `ABR_`, ~50+ lines): `api.monbus.es` returns 401 JWT; official developer portal `developer.monbus.es` is login-only (200). Register for official credentials rather than bypassing.
+  - **Monbus** (its website's live times are open, see section 2; this is its API) (incl. Bus Manresa / La Hispano Igualadina / Abrera `ABR_`, ~50+ lines): `api.monbus.es` returns 401 JWT; official developer portal `developer.monbus.es` is login-only (200). Register for official credentials rather than bypassing.
     - **Static coverage & freshness (2026-12-21):** All non-AMB Monbus / La Hispano Igualadina corridors remain strictly in the `timetable` tier (`gencat_bus` + `atm_urban` Abrera `ABR_`) with `#D50055` branding and explicit sub-operator attribution alongside Generalitat / NAP open-data credit; AMB-zone overlaps receive optional AMB live GPS enrichment (`app/ambvehicles.go`) without duplicating catalog entries.
     - **Open-catalog check:** `NAP_API_KEY=... node scripts/check_monbus_nap.js` runs read-only checks (strictly allowlisted to `territori.gencat.cat` and `nap.transportes.gob.es`, paced at ≥ 20 h matching `gtfsStaleAfter`) using conditional `HEAD` headers (`Last-Modified` / `ETag`) on Generalitat GTFS and scanning Spain NAP catalog listings for any newly published Monbus or Generalitat GTFS-RT/SIRI feed. Never probes `developer.monbus.es` or `api.monbus.es`.
 - **Auth-Walled / Static-Only Operators:**
-  - **GeoActio platform** (`TUS Sabadell`, `TMESA Terrassa`, `Soler i Sauret`, `TGO/Direxis`; also behind the Rubí-Bus app, but Rubíbus has a public website that gives the same): `mapa-interactivo.geoactio.com` frontend is alive, but its data API returns `401 Basic Auth` (`api.geoactio.com` NXDOMAIN).
+  - **TUS Sabadell**'s website lists "Temps d'arribada" per stop, but its server answers 403 to that request, also when a stop is pressed in a normal browser (2026-12-22).
+  - **GeoActio platform** (`TUS Sabadell`, `TMESA Terrassa`, `Soler i Sauret`, `TGO/Direxis`; also behind the Rubí-Bus app, but Rubíbus has a public website that gives the same): `mapa-interactivo.geoactio.com` frontend is alive, but its data API asks for a user and password (`401`); the Soler i Sauret map carries one inside its page code, which we do not use: that needs the operator's permission (`api.geoactio.com` NXDOMAIN).
   - **Avanza GMV / QR** (`TMESA Terrassa`, `EMT Tarragona`): `consultas.avanzagrupo.com/qr/...` serves templates, but `apisvt.avanzagrupo.com` returns `401` and `sirigmv.avanzagrupo.com` gates data requests.
   - **SA Alsina Graells (ALSA) & Cots Alsina** (93 + 19 lines, and 10 more listed as "ALSINA GRAELLS", Pyrenees/Lleida/Berguedà): no public regional RT API; rural routes include `clic.cat` TAD.
   - **Empresa Plana** (81 lines, Camp de Tarragona): no public RT API (school-tracking app only).
@@ -63,7 +82,7 @@ Exhaustive live probes (Pass 1 & Pass 2) confirmed no unauthenticated public rea
 
 ---
 
-## 3. What the Sources Give in Practice (production, 2026-12-22, about 14:30)
+## 4. What the Sources Give in Practice (production, 2026-12-22, about 14:30)
 
 The feeds above say what is *asked for*. This is what came back on a working afternoon. Current figures, by provider and line: [TRACKING.md](TRACKING.md).
 
@@ -91,6 +110,6 @@ The feeds above say what is *asked for*. This is what came back on a working aft
 
 **Known problems of the sources**
 
-- **Renfe** stopped sending `delay` and `start_date` on 2026-12-18. Version 9.4.259 records no Rodalies delay without them; the `dev` branch works them out from the predicted times (79 of 80 trains agreed with Renfe's own map within a minute).
-- **AMB**'s feed lists trips that are not running. Counting them made its average delay look like about 8 minutes; without them it is about 4. Fixed on the `dev` branch.
+- **Renfe** stopped sending `delay` and `start_date` on 2026-12-18. They are now worked out from the predicted times (79 of 80 trains agreed with Renfe's own map within a minute).
+- **AMB**'s feed lists trips that are not running. Counting them made its average delay look like about 8 minutes; without them it is about 4. Fixed.
 - **Calendars about to end:** the AMB timetable on 2026-12-27 and EMT Tarragona's on 2026-12-31. Without a new file, those timetables run out.

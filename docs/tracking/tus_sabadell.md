@@ -8,7 +8,7 @@
 - **Delays:** none.
 - **Delays kept in:** none.
 - **Real speeds:** none, it gives no real positions.
-- **Missing:** A live system exists behind a login (GeoActio); it needs permission.
+- **Missing:** Its website has arrival times per stop, but the server refuses them to every visitor (403); the app's system is behind a login (GeoActio) and needs permission.
 
 Timetable only: 26
 

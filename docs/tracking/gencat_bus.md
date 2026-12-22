@@ -8,9 +8,9 @@
 - **Delays:** none.
 - **Delays kept in:** none.
 - **Real speeds:** only the lines in the AMB app, a file with 5 weeks of totals.
-- **Missing:** The largest gap. The Generalitat publishes timetables only, so each company needs its own source.
+- **Missing:** The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus (51 lines) gives live times per stop on its website; not used yet.
 
-GPS, no delays: 15 · Live times on request: 5 · Timetable only: 617
+GPS, no delays: 17 · Live times on request: 5 · Timetable only: 615
 
 | Line | Name | Company | Tracked by | GPS seen | Estimated seen | Delays in 7 days | Average (min) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -23,10 +23,12 @@ GPS, no delays: 15 · Live times on request: 5 · Timetable only: 617
 | e20 (L1762) | Barcelona-St. Vicenç Horts-Torrelles Llobr. | Soler i Sauret, SA | GPS, no delays | 2026-12-22 |  |  |  |
 | L50 (L0075) | Barcelona (Collblanc) - Avinyonet | Soler i Sauret, SA | GPS, no delays | 2026-12-22 |  |  |  |
 | L51 (L1076) | Barcelona (B.Aires)-St.Feliu de Llobregat | Soler i Sauret, SA | GPS, no delays | 2026-12-22 |  |  |  |
+| L57 (L0078) | Barcelona (F.Macià) - Avinyonet del P. | Soler i Sauret, SA | GPS, no delays | 2026-12-22 |  |  |  |
 | L60 (L0654) | Sant Feliu L.-Sant Vicenç H.-Molins de Rei | Soler i Sauret, SA | GPS, no delays | 2026-12-22 |  |  |  |
 | L61 (L0077) | Barcelona-Molins de Rei-Sant Boi de Llobregat | Soler i Sauret, SA | GPS, no delays | 2026-12-22 |  |  |  |
 | L62 (L0076) | BCN(Collblanc)-St.Vicenç H.-Torrelles L. | Soler i Sauret, SA | GPS, no delays | 2026-12-22 |  |  |  |
 | L64 (L0103) | Barcelona (Francesc Macià) - Martorell | Soler i Sauret, SA | GPS, no delays | 2026-12-22 |  |  |  |
+| L65 (L1092) | Sant Just Desvern (Walden) - Martorell | Soler i Sauret, SA | GPS, no delays | 2026-12-22 |  |  |  |
 | L69 (L1100) | BCN(F.Macià)-Martorell autop. fins Pallejà | Soler i Sauret, SA | GPS, no delays | 2026-12-22 |  |  |  |
 | L71 (L1581) | Torrelles de L. - Sant Vicenç dels Horts | Soler i Sauret, SA | GPS, no delays | 2026-12-22 |  |  |  |
 | L0968 | Salt - Girona | Transports Elèctrics Interurbans, SA -TEISA- | Live times on request |  |  |  |  |
@@ -156,7 +158,6 @@ GPS, no delays: 15 · Live times on request: 5 · Timetable only: 617
 | L0053 | Baiasca - Sort | MOTILAND, SL | Timetable only |  |  |  |  |
 | L0056 | Balaguer - Tàrrega | SA Alsina Graells de Auto Transportes | Timetable only |  |  |  |  |
 | L0057 | Balaguer - Lleida | SA Alsina Graells de Auto Transportes | Timetable only |  |  |  |  |
-| L57 (L0078) | Barcelona (F.Macià) - Avinyonet del P. | Soler i Sauret, SA | Timetable only |  |  |  |  |
 | L57M (L1085) | Barcelona (F.Macià)-Avinyonet per autop. | Soler i Sauret, SA | Timetable only |  |  |  |  |
 | L0058 | Estació de Balenyà - Taradell - Vic | Autocares Prat, SA | Timetable only |  |  |  |  |
 | L59 (L0506) | Rubí - el Papiol - Hospital Moisès Broggi | Transportes Generales de Olesa, SA | Timetable only |  |  |  |  |
@@ -165,7 +166,6 @@ GPS, no delays: 15 · Live times on request: 5 · Timetable only: 617
 | L62M (L0655) | St.Feliu L.-Molins-St.Vicenç H.-Torrelles | Soler i Sauret, SA | Timetable only |  |  |  |  |
 | L0063 | Barbens - Lleida | Autocars del Pla, SL | Timetable only |  |  |  |  |
 | L0064 | Barbens - Tàrrega | Autocars del Pla, SL | Timetable only |  |  |  |  |
-| L65 (L1092) | Sant Just Desvern (Walden) - Martorell | Soler i Sauret, SA | Timetable only |  |  |  |  |
 | L0066 | Barcelona - Les | SA Alsina Graells de Auto Transportes | Timetable only |  |  |  |  |
 | L66 (L1760) | Castellbisbal - Sant Andreu de la Barca | Transportes Generales de Olesa, SA | Timetable only |  |  |  |  |
 | L68 (L0820) | Vilanova i la Geltrú - Vilafranca del Penedès | Teresa y José Plana, Empresa Plana, SL | Timetable only |  |  |  |  |
