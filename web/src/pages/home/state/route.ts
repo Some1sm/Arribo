@@ -7,7 +7,6 @@
 import { createSignal } from 'solid-js';
 import { isRailLineId } from '../../../shared/colors';
 import { catalogNow, catalogLine, railCatalogLine } from './catalog';
-import { scrollToLandingTop } from './scroll';
 
 export interface Route {
   line: string | null;
@@ -127,14 +126,12 @@ export function setDirection(dir: string): void {
   setValue(current);
 }
 
-/** Back to the landing page, at its top. */
+/** Back to the landing page; its map section scrolls to the top (a new `visit`). */
 export function goHome(): void {
   setMissing(null);
   if (window.location.hash) window.history.pushState(null, '', window.location.pathname);
   followed = window.location.href;
   go({ line: null });
-  // Once the landing page is the one on screen.
-  queueMicrotask(scrollToLandingTop);
 }
 
 /** Leaves the "line not found" dialog: the wrong address goes away. */

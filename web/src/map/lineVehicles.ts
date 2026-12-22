@@ -6,7 +6,7 @@ import L from 'leaflet';
 import type { LatLon, Vehicle } from '../shared/api/line';
 import { newestGpsFix } from '../shared/vehicles';
 import { nameMarker, pressable } from './lineStops';
-import { vehiclePopupHtml, type VehiclePopupContext } from './linePopup';
+import { vehiclePopupHtml, type VehiclePopupContext } from './popup';
 import {
   distanceM, glideStep, lookOf, markerHtml, markerParts, newSnap, paintOf, repaintMarker, rotateMarker,
   selectMarker, snapToPath, vehicleLabel, type Glide, type MarkerParts,
@@ -28,7 +28,7 @@ interface Entry {
   marker: L.Marker;
   at: L.LatLng;
   bus: Vehicle;
-  context: VehiclePopupContext;
+  context: VehiclePopupContext & { busColor: string };
   glide: Glide;
   parts: MarkerParts;
   label: string;
@@ -179,7 +179,7 @@ export function createVehicleLayer(map: L.Map, onPress: (vehicle: Vehicle, html:
     const bearing = Math.round(own ?? (follow ? snap.bearing : 0));
     const atLat = follow ? snap.lat : lat;
     const atLon = follow ? snap.lon : lon;
-    const context: VehiclePopupContext = { isGhost: look === 'ghost', isEst: Boolean(bus.isEstimated), isSecDir: secondary, busColor: color, lineCode, snapped: { lat: atLat, lon: atLon }, bearingAngle: bearing };
+    const context: Entry['context'] = { isGhost: look === 'ghost', isEst: Boolean(bus.isEstimated), isSecDir: secondary, busColor: color, lineCode, snapped: { lat: atLat, lon: atLon }, bearingAngle: bearing };
 
     replaceOthers(key, bus, atLat, atLon, keys);
 

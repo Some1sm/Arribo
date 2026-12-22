@@ -18,6 +18,7 @@ import { checkUpstream } from '../src/pages/home/state/fleet';
 import { clearSharedCache } from '../src/shared/api/client';
 import { initI18n, setLang } from '../src/shared/i18n/runtime';
 import { reply, until } from './helpers';
+import { stubCanvas } from './mapStubs';
 
 const stops = [
   { id: 's1', name: 'Alfa', seq: 1, lat: 41.53, lon: 2.44 },
@@ -92,6 +93,7 @@ afterAll(() => {
 const stubs = () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => api(String(url))));
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  stubCanvas();
 };
 beforeEach(stubs);
 afterEach(() => flush());
