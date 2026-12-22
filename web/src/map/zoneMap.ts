@@ -20,6 +20,8 @@ export const createZoneMap: ZoneMapFactory = async (element, { lat, lon, radius 
     zoom: radius >= 3000 ? 12 : 13,
     zoomControl: true,
     attributionControl: false,
+    // A circle and forty dots: plain elements.
+    preferCanvas: false,
   });
   const map = base.map;
   const circle = L.circle([lat, lon], { radius, color: '#007a5a', weight: 2, fillColor: '#10b981', fillOpacity: 0.16 }).addTo(map);

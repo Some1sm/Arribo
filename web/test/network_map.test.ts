@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createNetworkMap, type ArriboNetworkMap } from '../src/map/networkMap';
+import { panPopupIntoView } from '../src/map/networkView';
 import { regionalPopupHtml, trainPopupHtml } from '../src/map/popupNetwork';
 import { vehiclePopupHtml } from '../src/map/popup';
 import type { NetworkMapHandlers } from '../src/map/types';
@@ -288,5 +289,43 @@ describe('zone picker map', () => {
     expect(zone.zoom()).toBe(13);
     zone.destroy();
     expect(element.querySelector('.leaflet-pane')).toBeNull();
+  });
+});
+
+describe('popup under the landing cards', () => {
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height, right: left + width, bottom: top + height }) as DOMRect;
+
+  async function pan(popupBox: DOMRect, heroBox = rect(0, 0, 800, 200)) {
+    const hero = document.createElement('div');
+    hero.id = 'view-landing';
+    hero.innerHTML = '<div class="landing-hero-card"></div>';
+    document.body.appendChild(hero);
+    hero.firstElementChild!.getBoundingClientRect = () => heroBox;
+    const moved = vi.fn();
+    const element = document.createElement('div');
+    element.getBoundingClientRect = () => popupBox;
+    const view = { getBoundingClientRect: () => rect(0, 0, 800, 600) };
+    panPopupIntoView(
+      { getContainer: () => view, panBy: moved } as never,
+      { getElement: () => element, isOpen: () => true } as never,
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    return moved;
+  }
+
+  it('pans it below the hero card', async () => {
+    document.body.className = 'is-landing-view';
+    const moved = await pan(rect(100, 100, 300, 200));
+    expect(moved).toHaveBeenCalledWith([0, -114], expect.objectContaining({ duration: 0.25 }));
+  });
+
+  it('leaves it alone in full screen, on the line view and when it is clear', async () => {
+    document.body.className = 'is-landing-view is-map-explore';
+    expect(await pan(rect(100, 100, 300, 200))).not.toHaveBeenCalled();
+    document.body.className = '';
+    expect(await pan(rect(100, 100, 300, 200))).not.toHaveBeenCalled();
+    document.body.className = 'is-landing-view';
+    expect(await pan(rect(100, 300, 300, 200))).not.toHaveBeenCalled();
   });
 });
