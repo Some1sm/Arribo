@@ -1,0 +1,52 @@
+/* ===================================================================
+   A PHONE HELD SIDEWAYS — the cards in a column on the left, the map
+   beside them. Stacked, the cards would leave no room for the map.
+   Full-map mode keeps its own layout. The first query is SIDEWAYS in
+   shared/sideways.ts.
+   =================================================================== */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1080px) {
+  body.is-active-line-view.is-mobile-line-view:not(.is-line-map-explore) { --side-column: clamp(300px, 44vw, 380px); }
+  body.is-active-line-view.is-mobile-line-view:not(.is-line-map-explore) .app-main { width: var(--side-column); margin: 0; }
+  body.is-active-line-view.is-mobile-line-view:not(.is-line-map-explore) .target-card { margin-top: 0; }
+  body.is-active-line-view.is-mobile-line-view:not(.is-line-map-explore) .mobile-sheet-drag-handle,
+  body.is-active-line-view.is-mobile-line-view:not(.is-line-map-explore) .target-card::before { display: none; }
+  body.is-active-line-view.is-mobile-line-view:not(.is-line-map-explore) .map-header {
+    position: fixed;
+    top: calc(var(--header-height) + var(--space-2));
+    right: var(--space-2);
+    max-width: calc(100vw - var(--side-column) - 72px);
+    margin: 0;
+  }
+  body.is-active-line-view.is-mobile-line-view:not(.is-line-map-explore) #map-container .leaflet-top.leaflet-left { left: calc(var(--side-column) + var(--space-2)); top: var(--space-2); }
+  body.is-active-line-view.is-mobile-line-view:not(.is-line-map-explore) #map-container .route-source-badge { left: calc(var(--side-column) + var(--space-2)); top: calc(var(--space-2) + 78px); }
+  body.is-active-line-view.is-mobile-line-view:not(.is-line-map-explore) #map-container .user-location-badge { left: calc(var(--side-column) + var(--space-2)); max-width: calc(100vw - var(--side-column) - 24px); }
+  body.is-active-line-view.is-mobile-line-view:not(.is-line-map-explore) .map-direction-legend {
+    position: fixed;
+    left: calc(var(--side-column) + var(--space-2));
+    bottom: 26px;
+    max-width: calc(100vw - var(--side-column) - 24px);
+    margin: 0;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 959px) {
+  body.is-landing-view:not(.is-map-explore) { --side-column: clamp(300px, 44vw, 380px); }
+  body.is-landing-view:not(.is-map-explore) .app-main { width: var(--side-column); margin: 0; }
+  body.is-landing-view:not(.is-map-explore) .landing-map-window,
+  body.is-landing-view:not(.is-map-explore) .landing-sheet-handle { display: none; }
+  body.is-landing-view:not(.is-map-explore) #landing-network-map-section { position: static; padding-top: 0; }
+  body.is-landing-view:not(.is-map-explore) .landing-network-map-section .landing-group-header {
+    display: flex;
+    position: fixed;
+    top: calc(var(--header-height) + var(--space-2));
+    right: 52px;
+    padding: 0;
+  }
+  body.is-landing-view:not(.is-map-explore) .network-map-fullscreen-btn {
+    display: inline-flex;
+    position: fixed;
+    top: calc(var(--header-height) + var(--space-2));
+    right: var(--space-2);
+  }
+  body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-top.leaflet-left { top: var(--space-2); left: calc(var(--side-column) + var(--space-2)); }
+}
