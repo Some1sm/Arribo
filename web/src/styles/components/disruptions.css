@@ -150,9 +150,9 @@
   align-items: center;
   gap: 0.25rem;
   padding: 3px 8px;
-  background: rgba(245, 158, 11, 0.15);
-  color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  background: var(--status-estimated-tint);
+  color: var(--status-estimated);
+  border: 1px solid var(--status-estimated);
   border-radius: 6px;
   font-size: 0.72rem;
   font-weight: 700;
@@ -194,7 +194,9 @@
   background: rgba(0, 0, 0, 0.12);
   padding: 0.65rem 0.85rem;
   border-radius: var(--radius-xs);
-  border-left: 3px solid #fbbf24;
+  border-left: 3px solid var(--status-estimated);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 #disruptions-list-container::-webkit-scrollbar {

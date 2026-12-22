@@ -1,4 +1,5 @@
 /** Which service notices still apply, and their text as plain text. */
+import { noticeText } from '../../../shared/text';
 
 export interface Notice {
   title?: string;
@@ -76,9 +77,9 @@ export function prepareNotices(notices: readonly Notice[]): PreparedNotice[] {
     const title = plainText(d.title);
     const cities = plainText(d.affectedCities);
     const lines = plainText(d.affectedLines);
-    const description = plainText(d.description);
+    const description = noticeText(d.description);
     return {
-      searchText: [title, lines, cities, description].join('\0').toLowerCase(),
+      searchText: [title, lines, cities, description.replace(/\s+/g, ' ')].join('\0').toLowerCase(),
       title,
       description,
       operator: cities || (/^L[1-8]\b/i.test(lines) ? 'Mataró Bus' : ''),

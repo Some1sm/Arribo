@@ -240,7 +240,8 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     { sel: '.incident-badge-layover', bg: '--status-estimated-tint', fg: '--status-estimated' },
     { sel: '.schematic-bus-active-count', bg: '--status-live-tint', fg: '--status-live' },
     { sel: '.schematic-hub-badge', bg: '--status-scheduled-tint', fg: '--status-scheduled' },
-    { sel: '.btn-proximity-alarm', bg: '--status-estimated-tint', fg: '--status-estimated' }
+    { sel: '.btn-proximity-alarm', bg: '--status-estimated-tint', fg: '--status-estimated' },
+    { sel: '.disruption-tag', bg: '--status-estimated-tint', fg: '--status-estimated' }
   ];
   for (const { sel, bg, fg, forbidOpacity } of semanticPairedGuards) {
     const bodies = getRuleBodies(sel);

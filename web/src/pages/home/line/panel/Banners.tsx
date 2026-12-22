@@ -9,6 +9,7 @@ import { lineView } from '../../state/line';
 import { withLineMap } from '../../state/lineMap';
 import { activeLine } from '../../state/route';
 import { decodeHtml, lineWarnings } from './disruptions';
+import { noticeText } from '../../../../shared/text';
 
 export function OutageBanner() {
   // The banner is about Mataró's bus feed; a rail line's data is its own.
@@ -43,7 +44,7 @@ interface Alert {
 }
 
 function railAlert(a: RailAlert): Alert {
-  const description = String(a.description || '').trim();
+  const description = noticeText(a.description);
   const sentence = /^(.{20,140}?[.!?])(\s|$)/.exec(String(a.description || ''));
   const title = a.header || (sentence ? sentence[1]! : String(a.description || '').slice(0, 140)) || t('banner.defaultDesc');
   const header = String(a.header || '').trim();
