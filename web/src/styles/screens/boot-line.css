@@ -17,8 +17,8 @@
   width: 24px;
   height: 24px;
   margin: 30vh auto 0;
-  border: 2px solid var(--border-strong);
-  border-top-color: var(--brand);
+  /* Dotted: still readable as a spinner when motion.css stops it. */
+  border: 2px dotted var(--brand);
   border-radius: 50%;
   animation: spinner-rotate 0.75s linear infinite;
 }

@@ -27,3 +27,23 @@ export function mountPage(page: { namespaces: readonly Namespace[]; default: () 
   initPwa();
   return dispose;
 }
+
+/**
+ * As mountPage, but lets the browser paint the prerendered shell first. For a page heavy enough
+ * to hold the first paint back when all its files come from the cache.
+ */
+export function mountAfterPaint(page: Parameters<typeof mountPage>[0]): void {
+  let started = false;
+  const start = () => {
+    if (started) return;
+    started = true;
+    mountPage(page);
+  };
+  if (performance.getEntriesByType('paint').length || document.visibilityState === 'hidden') {
+    start();
+    return;
+  }
+  requestAnimationFrame(() => setTimeout(start));
+  // No frame comes while the page is hidden.
+  setTimeout(start, 200);
+}
