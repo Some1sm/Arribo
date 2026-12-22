@@ -14,8 +14,9 @@ const (
 	mataroRodaliesRailLon  = 2.44553025
 	mataroRailBridgeMinM   = 400.0
 	mataroRailMaxBridge    = 3
-	mataroBridgeExtraWalkM = 200.0 // more walking a later bus may ask for
-	sameDepartureMs        = 10 * 60000
+	mataroBridgeExtraWalkM = 200.0      // more walking a later bus may ask for
+	sameDepartureMs        = 10 * 60000 // departures this close are the same choice
+	sameWalkM              = 100.0      // and so are walks
 )
 
 func mataroBridgeWalkObj(fromLat, fromLon, toLat, toLon float64, fromName, toName string, speed float64) (*Obj, float64, float64) {
@@ -300,7 +301,7 @@ func busForTrain(buses []bridgeBus, leave int64) bridgeBus {
 
 // joinBridged puts the journeys by city bus and train together with the
 // regional ones, in order, without those that another one beats in something
-// and equals in the rest. Leaving a few minutes later is no reason to stay.
+// and equals in the rest. A few minutes or metres of difference do not count.
 func joinBridged(regional, bridged []any, preference string) []any {
 	if len(regional) == 0 || len(bridged) == 0 {
 		return append(append([]any{}, regional...), bridged...)
@@ -324,8 +325,8 @@ func joinBridged(regional, bridged []any, preference string) []any {
 		all = append(all, option{raw, leave, arrive, it.Num("transfersCount"), it.Num("walkingDistanceMeters")})
 	}
 	beats := func(a, b option) bool {
-		return a.leave >= b.leave-sameDepartureMs && a.arrive <= b.arrive && a.transfers <= b.transfers && a.walkedMeters <= b.walkedMeters &&
-			(a.leave > b.leave || a.arrive < b.arrive || a.transfers < b.transfers || a.walkedMeters < b.walkedMeters)
+		return a.leave >= b.leave-sameDepartureMs && a.arrive <= b.arrive && a.transfers <= b.transfers && a.walkedMeters <= b.walkedMeters+sameWalkM &&
+			(a.leave > b.leave+sameDepartureMs || a.arrive < b.arrive || a.transfers < b.transfers || a.walkedMeters < b.walkedMeters-sameWalkM)
 	}
 	sort.SliceStable(all, func(i, j int) bool {
 		if preference == "least_walking" && all[i].walkedMeters != all[j].walkedMeters {
@@ -372,7 +373,7 @@ func (s *Server) bridgeMataroRail(
 
 	formatMadridClock := func(ms int64) (string, string) {
 		dc := getDateComponents(ms)
-		return dc.DateStr, pad2(dc.Hour) + ":" + pad2(dc.Minute)
+		return itoa(dc.Year) + "-" + pad2(dc.Month) + "-" + pad2(dc.Day), pad2(dc.Hour) + ":" + pad2(dc.Minute)
 	}
 
 	if origLocal {
@@ -410,9 +411,18 @@ func (s *Server) bridgeMataroRail(
 			}
 		}
 		addBuses(busItins[1:])
-		// The buses after the first one, for the later trains.
+		trainsAt := func(ready float64) ([]any, bool) {
+			list, _, found := s.railPlanFor(ctx, mataroRodaliesRailName, to, hubObj, railDest, true, explicitTo, ready, speed, maxWalk, preference)
+			return firstItins(list, mataroRailMaxBridge), found
+		}
+		railList, rDF := trainsAt(best.ready)
+		if !rDF {
+			return nil, true, false
+		}
+		// The next bus, and the trains it reaches.
 		if best.board > 0 {
 			lDate, lTime := formatMadridClock(best.board + 60000)
+			known := len(buses)
 			if later, err := s.router.planJourney(s.w, origin, mataroRodaliesStopName, planOptions{
 				ctx:            ctx,
 				preference:     preference,
@@ -424,26 +434,25 @@ func (s *Server) bridgeMataroRail(
 			}); err == nil && later != nil {
 				addBuses(later.Arr("itineraries"))
 			}
+			if len(buses) > known && buses[known].ready > best.ready {
+				more, _ := trainsAt(buses[known].ready)
+				railList = append(railList, more...)
+			}
 		}
-		railList, _, rDF := s.railPlanFor(ctx, mataroRodaliesRailName, to, hubObj, railDest, true, explicitTo, best.ready, speed, maxWalk, preference)
-		if !rDF {
-			return nil, true, false
-		}
-		out := make([]any, 0, mataroRailMaxBridge)
+		out := make([]any, 0, len(railList))
+		seen := map[string]bool{}
 		for _, raw := range railList {
 			ri, _ := raw.(*Obj)
-			if ri == nil {
+			if ri == nil || seen[ri.Str("id")] {
 				continue
 			}
+			seen[ri.Str("id")] = true
 			bus := best
 			if leave, ok := itinLeaveMs(ri); ok {
 				bus = busForTrain(buses, leave)
 			}
 			if stitched := stitchBridgeItinerary(bus.itin, ri, bus.walk, bus.walkM, bus.walkSec, departMs, true); stitched != nil {
 				out = append(out, stitched)
-				if len(out) >= mataroRailMaxBridge {
-					break
-				}
 			}
 		}
 		return out, true, true
@@ -457,44 +466,46 @@ func (s *Server) bridgeMataroRail(
 	if !rOF || len(railList) == 0 {
 		return nil, rOF, destLocal
 	}
-	bestRail, _ := railList[0].(*Obj)
-	if bestRail == nil {
-		return nil, rOF, true
-	}
-	railArrMs, okArr := parseDateJS(bestRail.Str("arrivalAt"))
-	if !okArr || railArrMs <= 0 {
-		return nil, rOF, true
-	}
 	bw, bwM, bwSec := mataroBridgeWalkObj(mataroRodaliesRailLat, mataroRodaliesRailLon, 41.5333, 2.44474, mataroRodaliesRailName, mataroRodaliesStopName, walkSpeed)
-	busDepartMs := railArrMs + int64((bwSec+railChangeSec)*1000)
-	bDate, bTime := formatMadridClock(busDepartMs)
-	busPlan, err := s.router.planJourney(s.w, mataroRodaliesStopName, destination, planOptions{
-		ctx:            ctx,
-		preference:     preference,
-		walkingSpeed:   speed,
-		maxWalkingDist: maxWalk,
-		departureTime:  bTime,
-		departureDate:  bDate,
-		avisos:         s.w.tracker.avisosList(),
-	})
-	if err != nil || busPlan == nil || !truthy(busPlan.Get("success")) {
-		return nil, true, true
-	}
-	out := make([]any, 0, mataroRailMaxBridge)
-	for _, raw := range busPlan.Arr("itineraries") {
-		bi, _ := raw.(*Obj)
-		if bi == nil {
+	var out []any
+	for i, raw := range firstItins(railList, mataroRailMaxBridge) {
+		train, _ := raw.(*Obj)
+		if train == nil {
 			continue
 		}
-		if stitched := stitchBridgeItinerary(bestRail, bi, bw, bwM, bwSec, departMs, false); stitched != nil {
-			out = append(out, stitched)
-			if len(out) >= mataroRailMaxBridge {
-				break
+		railArrMs, okArr := parseDateJS(train.Str("arrivalAt"))
+		if !okArr || railArrMs <= 0 {
+			continue
+		}
+		bDate, bTime := formatMadridClock(railArrMs + int64((bwSec+railChangeSec)*1000) + 59999) // whole minutes, not before it
+		busPlan, err := s.router.planJourney(s.w, mataroRodaliesStopName, destination, planOptions{
+			ctx:            ctx,
+			preference:     preference,
+			walkingSpeed:   speed,
+			maxWalkingDist: maxWalk,
+			departureTime:  bTime,
+			departureDate:  bDate,
+			avisos:         s.w.tracker.avisosList(),
+		})
+		if err != nil || busPlan == nil || !truthy(busPlan.Get("success")) {
+			continue
+		}
+		// Every way home from the first train; the best one from the next.
+		buses := busPlan.Arr("itineraries")
+		if i > 0 {
+			buses = firstItins(buses, 1)
+		}
+		for _, rawBus := range firstItins(buses, mataroRailMaxBridge) {
+			bus, _ := rawBus.(*Obj)
+			if stitched := stitchBridgeItinerary(train, bus, bw, bwM, bwSec, departMs, false); stitched != nil {
+				out = append(out, stitched)
 			}
 		}
 	}
 	return out, true, true
 }
+
+func firstItins(list []any, n int) []any { return list[:min(n, len(list))] }
 
 // cityBusAndTrain are the journeys by Mataró's bus and a train for a request
 // that localPointTrip accepts. Without them the other journeys still stand.

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"testing"
 )
 
@@ -39,20 +40,31 @@ type bridgePlan struct {
 // (a walk to another town's bus) must not hide the journey with them.
 func TestPlanComparesTheCityBusWithWhatTheRegionalPlannerFinds(t *testing.T) {
 	const day = "2026-06-15"
+	prevRoot := appRoot
+	t.Cleanup(func() { appRoot = prevRoot })
+	root, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	appRoot = root
+	ensurePlannerTestSchedules(t)
 	noon, err := requestedInstant(day, "12:00", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	at := func(min int64) int64 { return int64(noon) + min*60000 }
 	ask := func(t *testing.T, target string) (bridgePlan, int) {
-		w, router := setupMinimalRouterWorld(t)
+		w := newWorld("bridge") // the timetables of the repository
 		fromStation := 0
-		s := &Server{w: w, router: router, registry: newTrackerRegistry(w.tracker),
+		s := &Server{w: w, router: newTransitRouter(w.tracker), registry: newTrackerRegistry(w.tracker),
 			historyQueryFn: func(_ context.Context, _ string, args any, _ float64) (any, error) {
 				a := args.(*Obj)
 				far := bridgeRailItin("FAR", at(5+20), at(300), 1500)
 				far.Set("transfersCount", 1.0)
 				list := []any{far}
+				if a.ObjAt("to").Str("name") == mataroRodaliesRailName {
+					list = []any{bridgeRailItin("R1", at(10), at(60), 0)}
+				}
 				if a.ObjAt("from").Str("name") == mataroRodaliesRailName {
 					fromStation++
 					ready := int64(a.Num("departUnix")) * 1000
@@ -68,8 +80,8 @@ func TestPlanComparesTheCityBusWithWhatTheRegionalPlannerFinds(t *testing.T) {
 	}
 	tail := "&to=Sants&toLat=41.3790&toLon=2.1400&departureDate=" + day + "&departureTime=12:00"
 
-	got, asked := ask(t, "/api/plan?from=Gran&fromLat=41.5390&fromLon=2.4440"+tail)
-	if !got.Success || asked != 1 || len(got.Itineraries) == 0 {
+	got, asked := ask(t, "/api/plan?from=Roca+Blanca&fromLat=41.5449&fromLon=2.42533"+tail)
+	if !got.Success || asked == 0 || len(got.Itineraries) == 0 {
 		t.Fatalf("success %v, %d trains asked from the station, %d journeys", got.Success, asked, len(got.Itineraries))
 	}
 	first := got.Itineraries[0]
@@ -93,8 +105,17 @@ func TestPlanComparesTheCityBusWithWhatTheRegionalPlannerFinds(t *testing.T) {
 		}
 	}
 
+	// And the way back: the train to Mataró, then the city bus.
+	got, asked = ask(t, "/api/plan?from=Sants&fromLat=41.3790&fromLon=2.1400&to=Roca+Blanca&toLat=41.5449&toLon=2.42533&departureDate="+day+"&departureTime=12:00")
+	if asked != 0 || len(got.Itineraries) == 0 {
+		t.Fatalf("way back: %d trains asked from the station, %d journeys", asked, len(got.Itineraries))
+	}
+	if legs := got.Itineraries[0].Legs; len(legs) != 2 || legs[1].AgencyID != mataroAgency.ID {
+		t.Fatalf("the way back does not end with the city bus: %+v", got.Itineraries[0])
+	}
+
 	// A typed name can be a loose match: the regional answer stands.
-	got, asked = ask(t, "/api/plan?from=Pla%C3%A7a+Gran"+tail)
+	got, asked = ask(t, "/api/plan?from=Roca+Blanca"+tail)
 	if asked != 0 || len(got.Itineraries) != 1 || got.Itineraries[0].ID != "FAR" {
 		t.Fatalf("typed name: %d asked, %+v", asked, got.Itineraries)
 	}
