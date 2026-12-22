@@ -19,7 +19,7 @@ func TestCsvSnapshotSingleflightLeaderCancelDoesNotFailWaiter(t *testing.T) {
 		release := make(chan struct{})
 		var hooked atomic.Bool
 		h.queryHook = func(q string) {
-			if strings.Contains(q, "FROM delays") && hooked.CompareAndSwap(false, true) {
+			if strings.Contains(q, "FROM delay_kinds") && hooked.CompareAndSwap(false, true) {
 				close(inFlight)
 				<-release
 			}
@@ -493,7 +493,7 @@ func TestHistoryDBForceCloseStopsCsvSnapEvictTimers(t *testing.T) {
 // process, and must neither leak the reader nor leave the flight registered.
 func TestCsvSnapshotFlightPanicBecomesError(t *testing.T) {
 	for _, tc := range []struct{ name, match string }{
-		{"phantom_flight", "FROM delays"},
+		{"phantom_flight", "FROM delay_kinds"},
 		{"table_flight", "MAX(id)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
