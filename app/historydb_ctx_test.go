@@ -382,7 +382,7 @@ func TestHistoryDBMaintenanceStopsPromptlyOnCancelReadsAndMaintenance(t *testing
 	var batches atomic.Int32
 	canceled := make(chan struct{})
 	h.onQuery = func(q string) {
-		if strings.HasPrefix(q, "DELETE FROM delay_logs") {
+		if strings.Contains(q, "DELETE FROM delays ") {
 			if batches.Add(1) == 2 {
 				h.cancelReadsAndMaintenance()
 				select {

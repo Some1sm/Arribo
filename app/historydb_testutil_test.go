@@ -3,6 +3,8 @@ package main
 // Helpers shared by the storage tests.
 
 import (
+	"context"
+	"database/sql"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -102,4 +104,62 @@ func csvAllPages(t *testing.T, export func(page float64) *Obj, pageSize int) []s
 		t.Fatalf("pages hold %d rows, total says %v", len(rows), first.Num("total"))
 	}
 	return rows
+}
+
+// The statements with which eachVisit and eachDelay read their rows.
+func isVisitPass(q string) bool { return strings.HasPrefix(q, "SELECT id, vehicle, kind, last_ts") }
+func isDelayPass(q string) bool {
+	return strings.HasPrefix(q, "SELECT id, timestamp, kind, delay_mins")
+}
+
+// isVisitKindsLoad matches the statement that starts every eachVisit and
+// countVisits.
+func isVisitKindsLoad(q string) bool { return strings.Contains(q, "FROM visit_kinds k JOIN operators") }
+
+// timedWalks counts the eachDelay walks that also read the clock times: the
+// main pass of the incident report.
+type timedWalks struct {
+	open bool
+	n    int
+}
+
+func (w *timedWalks) see(q string) {
+	switch {
+	case strings.Contains(q, "WITH RECURSIVE seen(v)"):
+		w.open = true
+	case w.open && isDelayPass(q):
+		w.open = false
+		if strings.Contains(q, "scheduled, actual") {
+			w.n++
+		}
+	}
+}
+
+// openSchemaErr opens path the way the server does and returns what the schema
+// step says about it.
+func openSchemaErr(t *testing.T, path string) error {
+	t.Helper()
+	registerSQLFunctions()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open %s: %v", path, err)
+	}
+	defer db.Close()
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("connect %s: %v", path, err)
+	}
+	defer conn.Close()
+	h := &HistoryDB{dbPath: path, db: db, conn: conn}
+	return h.openSchema()
+}
+
+func countContaining(queries []string, part string) int {
+	n := 0
+	for _, q := range queries {
+		if strings.Contains(q, part) {
+			n++
+		}
+	}
+	return n
 }

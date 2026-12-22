@@ -151,23 +151,26 @@ func TestPruneOldRecordsAllSixTablesAndPassiveCheckpoint(t *testing.T) {
 		{"rail_platforms", "last_seen"},
 	}
 	for _, spec := range prunedTables {
-		q := fmt.Sprintf("EXPLAIN QUERY PLAN DELETE FROM %s WHERE rowid IN (SELECT rowid FROM %s WHERE %s < ? LIMIT %d)",
-			spec.table, spec.table, spec.col, pruneBatchSize)
+		q := "EXPLAIN QUERY PLAN " + pruneBatchSQL(spec.table, spec.col, pruneBatchSize)
 		rows, err := h.all(q, float64(nowMs()))
 		if err != nil {
 			t.Fatalf("EXPLAIN QUERY PLAN for %s failed: %v", spec.table, err)
 		}
 		var planLines []string
-		usedIndex := false
+		usedIndex, fullScan := false, false
 		for _, r := range rows {
 			detail := r.Str("detail")
 			planLines = append(planLines, detail)
-			if strings.Contains(detail, "USING COVERING INDEX") || strings.Contains(detail, "USING INDEX") {
+			if strings.Contains(detail, "USING COVERING INDEX") || strings.Contains(detail, "USING INDEX") ||
+				strings.Contains(detail, "USING PRIMARY KEY") {
 				usedIndex = true
 			}
+			if strings.HasPrefix(detail, "SCAN delays") || strings.HasPrefix(detail, "SCAN visits") {
+				fullScan = true
+			}
 		}
-		if !usedIndex {
-			t.Fatalf("expected %s batched delete subquery to use timestamp index, got plan:\n%s",
+		if !usedIndex || fullScan {
+			t.Fatalf("expected %s batched delete to seek, got plan:\n%s",
 				spec.table, strings.Join(planLines, "\n"))
 		}
 	}
@@ -184,7 +187,8 @@ func TestPruneOldRecordsAllSixTablesAndPassiveCheckpoint(t *testing.T) {
 		if strings.Contains(q, "wal_checkpoint(TRUNCATE)") {
 			truncateCalls++
 		}
-		if strings.HasPrefix(q, "DELETE FROM ") && strings.Contains(q, "WHERE rowid IN (SELECT rowid FROM ") {
+		if strings.Contains(q, "WHERE rowid IN (SELECT rowid FROM ") ||
+			strings.Contains(q, "DELETE FROM visits WHERE id IN") || strings.Contains(q, "DELETE FROM delays WHERE id IN") {
 			batchedDeleteCalls++
 		}
 	}

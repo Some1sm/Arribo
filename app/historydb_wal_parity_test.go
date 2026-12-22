@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -233,7 +232,7 @@ func TestConcurrentWALWritesExcludedAfterServiceFilter(t *testing.T) {
 			}
 			// Fires right before the single-pass stop_visits scan executes
 			// (after the transaction's initial probe/phantom read has opened the WAL snapshot).
-			if strings.Contains(q, "FROM stop_visits") && !strings.Contains(q, "LIMIT 1") {
+			if isVisitPass(q) {
 				if injected.CompareAndSwap(false, true) {
 					if _, err := h.run(`
 						INSERT INTO stop_visits

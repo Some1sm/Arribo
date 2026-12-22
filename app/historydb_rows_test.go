@@ -235,17 +235,20 @@ func TestViewsReturnWhatWasInserted(t *testing.T) {
 func TestEachVisitMatchesViewSQL(t *testing.T) {
 	h, r := openRandomRowsReader(t)
 	var byKind, byOperator bool
-	h.queryHook = func(q string) {
-		if strings.Contains(q, "INDEXED BY idx_visits_kind_time") {
-			byKind = true
-		} else if strings.Contains(q, "FROM visits WHERE operator = ") {
-			byOperator = true
-		}
-	}
 	defer func() { h.queryHook = nil }()
 
 	for _, sc := range randomRowsScopes("stop_visits") {
 		for _, details := range []bool{false, true} {
+			// Only the walk through an operator's period is ordered; the lookup
+			// by kind follows the index.
+			byKindNow := false
+			h.queryHook = func(q string) {
+				if strings.Contains(q, "INDEXED BY idx_visits_kind_time") {
+					byKind, byKindNow = true, true
+				} else if strings.Contains(q, "FROM visits WHERE operator = ") {
+					byOperator = true
+				}
+			}
 			var got []string
 			var ids []int64
 			lastTs := map[int64]float64{}
@@ -263,7 +266,7 @@ func TestEachVisitMatchesViewSQL(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("eachVisit: %v", err)
 			}
-			if unordered > 0 {
+			if unordered > 0 && !byKindNow {
 				t.Errorf("eachVisit %+v: %d rows end before the previous one of their operator", sc, unordered)
 			}
 			if details {
