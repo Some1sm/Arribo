@@ -28,6 +28,7 @@ import (
 	"database/sql"
 	"errors"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -324,5 +325,49 @@ func (p *rtPoller) appendLDVehicles(ctx context.Context, snap *rtSnapshot) {
 		p.describeVehicle(ctx, &v)
 		snap.Vehicles = append(snap.Vehicles, v)
 		snap.LDVehicles++
+	}
+}
+
+// feedLDVisor marks a regional train read from Renfe's unofficial web map
+// (renfemap.go), used while the official LD positions are missing or old.
+const feedLDVisor = "ld_visor"
+
+// appendVisorVehicles adds the regional trains of Renfe's web map that neither
+// official feed has now: since November 2026 the LD positions file has run an
+// hour late, while the map is seconds old. Trains are matched to the Rodalies
+// timetable by number, as in appendLDVehicles, and shown as unofficial. They
+// are never noted for the history (platforms, GPS gaps): called after that.
+func (p *rtPoller) appendVisorVehicles(ctx context.Context, snap *rtSnapshot, now time.Time) {
+	m := snap.RenfeMap
+	if p.tt == nil || !m.ldFresh(now) || snap.LDVehicles > 0 {
+		return
+	}
+	known := commuterTrainNumbers(snap.Vehicles)
+	numbers := make([]string, 0, len(m.LD))
+	for num := range m.LD {
+		numbers = append(numbers, num)
+	}
+	sort.Strings(numbers)
+	for _, num := range numbers {
+		ld := m.LD[num]
+		if known[num] || ld.ObservedSec <= 0 || !ld.fresh(now) || (ld.Lat == 0 && ld.Lon == 0) ||
+			(p.src.bounds != nil && !p.src.bounds.contains(ld.Lat, ld.Lon)) {
+			continue
+		}
+		trip := p.tt.ldTrip(ctx, num, "", uint64(now.Unix()))
+		if trip == "" {
+			continue // AVE, Avant, medium distance: no Rodalies line to show it on
+		}
+		v := rtVehicle{
+			AgencyID: p.src.AgencyID, Mode: p.src.Mode, Lat: ld.Lat, Lon: ld.Lon, VehicleID: num, Label: num,
+			StopID: ld.CodEstSig, TripID: trip, Feed: feedLDVisor, ObservedAt: ld.ObservedSec,
+		}
+		if ld.DelayMins != nil {
+			d := int32(*ld.DelayMins * 60)
+			v.DelaySec, v.HasDelayFromTripUpdate = &d, true
+		}
+		p.describeVehicle(ctx, &v)
+		snap.Vehicles = append(snap.Vehicles, v)
+		snap.VisorVehicles++
 	}
 }

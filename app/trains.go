@@ -286,6 +286,8 @@ func trainJSON(info operatorInfo, s *rtSnapshot, v *rtVehicle, now time.Time) *O
 			delaySec, delayMins = float64(d), math.Round(float64(d)/60)
 			if v.DelayComputed {
 				delaySource = "timetable"
+			} else if v.Feed == feedLDVisor {
+				delaySource = renfeMapSourceTag
 			} else {
 				delaySource = "feed"
 			}
@@ -348,6 +350,10 @@ func trainJSON(info operatorInfo, s *rtSnapshot, v *rtVehicle, now time.Time) *O
 		// Additive, only on trains read from Renfe's long-distance feed: the
 		// line comes from matching the train number to the Rodalies timetable.
 		o.Set("feedVariant", "ld")
+	}
+	if v.Feed == feedLDVisor {
+		o.Set("feedVariant", feedLDVisor)
+		o.Set("unofficial", true)
 	}
 	if s != nil && s.Units != nil {
 		// Additive, FGC only: series and occupancy from Geotren (fgcgeotren.go).

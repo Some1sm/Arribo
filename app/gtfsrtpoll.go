@@ -42,7 +42,7 @@ type rtVehicle struct {
 	DelayComputed          bool   // the delay was derived from predicted times and the timetable
 	LineCode, StopName     string // from the imported timetable (line: else the label's prefix); "" if unknown
 	DirectionID            int    // the trip's GTFS direction_id from the timetable; -1 if unknown
-	Feed                   string // "ld" for a train read from Renfe's long-distance feed; "" for the main feed
+	Feed                   string // "ld" for a train read from Renfe's long-distance feed, feedLDVisor from its web map; "" for the main feed
 	FeedTS                 uint64 // that feed's header time, the only time an LD train has
 }
 
@@ -73,6 +73,7 @@ type rtSnapshot struct {
 	// Renfe long-distance feed (gtfsrtld.go): trains added from it, trains
 	// dropped for lack of a matching Rodalies trip, and its errors.
 	LDVehicles, LDDropped int
+	VisorVehicles         int   // regional trains added from Renfe's web map instead (appendVisorVehicles)
 	LDLagSec              int64 // >0: the LD feed lagged the commuter feed by this much and was left out
 	LDErr, LDTripsErr     string
 	LDTripsFetchedAt      time.Time
@@ -666,6 +667,10 @@ func (p *rtPoller) pollTrips(ctx context.Context) error {
 			p.trackVisits(ctx, fm)
 		}
 		out := map[string]int32{}
+		var ambRunning map[string]bool
+		if p.src.AgencyID == ambAgencyID {
+			ambRunning = ambRunningTrips(fm)
+		}
 		for _, e := range fm.Entities {
 			if e.IsDeleted || e.TripUpdate == nil || e.TripUpdate.Trip.TripID == "" {
 				continue
@@ -716,10 +721,7 @@ func (p *rtPoller) pollTrips(ctx context.Context) error {
 				tripDelay = d
 			}
 			if tripDelay != nil && p.src.noHistory && (p.src.AgencyID == ambAgencyID || isTramAgency(p.src.AgencyID)) {
-				// For AMB, only record active/soon trips (<= 30 min ahead) so
-				// unstarted future trips with delay=0 don't dilute on-time % or
-				// exhaust the rolling sample budget.
-				if p.src.AgencyID == ambAgencyID && !tripUpdateSoon(e.TripUpdate, fm.Header.Timestamp) {
+				if p.src.AgencyID == ambAgencyID && !p.ambDelayCounts(ctx, e.TripUpdate, *tripDelay, ambRunning, time.Now()) {
 					continue
 				}
 				lineCode := ""
@@ -878,6 +880,7 @@ func (p *rtPoller) pollVehicles(ctx context.Context) error {
 	p.appendLDVehicles(ctx, snap)
 	p.notePlatforms(snap.Vehicles, time.Now())
 	p.noteGaps(snap)
+	p.appendVisorVehicles(ctx, snap, time.Now())
 	p.snap.Store(snap)
 	return nil
 }
@@ -1076,6 +1079,9 @@ func (p *rtPoller) logSnapshot() {
 		if s.LDErr != "" {
 			msg += ", error: " + s.LDErr
 		}
+	}
+	if s.VisorVehicles > 0 {
+		msg += fmt.Sprintf("; %d regional trains from Renfe's web map", s.VisorVehicles)
 	}
 	if s.VehiclesErr != "" {
 		msg += "; vehicles error: " + s.VehiclesErr

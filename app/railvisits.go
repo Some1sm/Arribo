@@ -93,7 +93,9 @@ const (
 // delay, 14 min late by its time) and the update is dropped, since nothing
 // says which one is right. Without a start_date (Renfe sends none) the
 // service day is the one the feed's own scheduled time (time minus delay)
-// falls in. FGC sends times only and a start_date. Without the stop in the
+// falls in, or, for a time alone, the nearest one (tripServiceDayRef): since
+// December 2026 Renfe's commuter feed sends no delays either. FGC sends times
+// only and a start_date. Without the stop in the
 // timetable, a feed that sends time and delay is taken as it is.
 //
 // A prediction for a later stop that is earlier than the trip's scheduled
@@ -126,20 +128,14 @@ func stuTimes(ctx context.Context, tt *rtTimetable, tu *TripUpdate, s StopTimeUp
 		}
 		return 0, 0, false
 	}
-	var ref time.Time
-	var err error
+	dayStart := ev.Time - sec
 	switch {
-	case tu.Trip.StartDate != "":
-		ref, err = gtfsServiceDayRef(tu.Trip.StartDate)
 	case feedTimes:
-		// The feed's scheduled time minus the timetable's offset is near the
-		// service day's reference (local midnight); +12 h lands mid-day so a
-		// few seconds either side cannot pick the wrong date.
-		at := time.Unix(ev.Time-int64(ev.Delay)-sec, 0).Add(12 * time.Hour).In(madrid)
-		ref, err = gtfsServiceDayRef(at.Format("20060102"))
-	default:
-		return 0, 0, false
+		dayStart -= int64(ev.Delay)
+	case !ev.hasTime && tu.Trip.StartDate == "":
+		return 0, 0, false // a delay alone does not say which day
 	}
+	ref, err := tripServiceDayRef(tu, dayStart)
 	if err != nil {
 		return 0, 0, false
 	}
@@ -155,7 +151,7 @@ func stuTimes(ctx context.Context, tt *rtTimetable, tu *TripUpdate, s StopTimeUp
 			return 0, 0, false
 		}
 	}
-	if orig, has := tt.originSec(ctx, tu.Trip.TripID); has && sec > orig && pred < ref.Unix()+orig-railOriginSlack {
+	if beforeOrigin(ctx, tt, tu.Trip.TripID, ref, sec, pred) {
 		return 0, 0, false
 	}
 	return sched, pred, true

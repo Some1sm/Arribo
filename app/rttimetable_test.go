@@ -858,3 +858,40 @@ func TestLineProfilesZeroBasedTwoStopAndSparseSequence(t *testing.T) {
 		t.Errorf("hasStopCount + hasMaxStopSeq ran %d SQLite queries, want 1", got)
 	}
 }
+
+// Renfe's commuter feed sends a predicted time only: no start_date, no delay.
+// The service day is then the nearest one, also after midnight, for the live
+// delay and for the station visit alike.
+func TestTimeOnlyUpdateWithoutStartDate(t *testing.T) {
+	tt := openRailTestTimetableWith(t, map[string]string{
+		"agency.txt":     "agency_id,agency_name,agency_url,agency_timezone\nA,A,http://e.com,Europe/Madrid\n",
+		"routes.txt":     "route_id,agency_id,route_short_name,route_long_name,route_type\n51_R1,A,R1,R1,2\n",
+		"trips.txt":      "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n51_R1,S,5155M25821R1,X,0,\n51_R1,S,5155M25999R1,X,0,\n",
+		"stops.txt":      "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n1,Mataró,41.53,2.44,0,\n2,Sants,41.38,2.14,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n5155M25821R1,13:00:00,13:00:00,1,1\n5155M25821R1,13:50:00,13:51:00,2,2\n5155M25999R1,23:30:00,23:30:00,1,1\n5155M25999R1,24:20:00,24:21:00,2,2\n",
+		"calendar.txt":   "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nS,1,1,1,1,1,1,1,20260101,20271231\n",
+	})
+	ctx := context.Background()
+	for _, c := range []struct {
+		name, trip string
+		at         time.Time
+		want       int32
+		ok         bool
+	}{
+		{"nine minutes late", "5155M25821R1", time.Date(2026, 12, 22, 13, 59, 0, 0, madrid), 540, true},
+		{"after midnight, day before", "5155M25999R1", time.Date(2026, 12, 23, 0, 25, 0, 0, madrid), 300, true},
+		{"late past midnight", "5155M25821R1", time.Date(2026, 12, 23, 0, 10, 0, 0, madrid), 620 * 60, true},
+		{"before it leaves its origin", "5155M25821R1", time.Date(2026, 12, 22, 12, 40, 0, 0, madrid), 0, false},
+	} {
+		s := StopTimeUpdate{StopID: "2", Arrival: &StopTimeEvent{Time: c.at.Unix(), hasTime: true}}
+		tu := &TripUpdate{Trip: TripDescriptor{TripID: c.trip}, StopTimeUpdates: []StopTimeUpdate{s}}
+		d := tripUpdateComputedDelay(ctx, tt, tu)
+		if (d != nil) != c.ok || (d != nil && *d != c.want) {
+			t.Errorf("%s: delay %v, want %d %v", c.name, d, c.want, c.ok)
+		}
+		sched, pred, ok := stuTimes(ctx, tt, tu, s)
+		if ok != c.ok || (ok && int32(pred-sched) != c.want) {
+			t.Errorf("%s: visit %d %v, want %d %v", c.name, pred-sched, ok, c.want, c.ok)
+		}
+	}
+}

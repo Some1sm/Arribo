@@ -27,6 +27,8 @@ export interface Train {
   usualSeries?: string[];
   wheelchairAccessible?: boolean | null;
   wheelchairSource?: string;
+  /** From Renfe's web map, not its official feed. */
+  unofficial?: boolean;
 }
 
 export interface TrainOperator {
@@ -131,17 +133,18 @@ export function trainPopupHtml(train: object, operator?: TrainOperator | null, l
     delay = t('trainPopup.noDelay');
   }
   const source = tr.delaySource === 'timetable' ? t('trainPopup.srcTimetable') : Number.isFinite(tr.delayMins) ? t('trainPopup.srcFeed') : '';
+  const unofficial = tr.unofficial ? t('trainPopup.unofficialTag') : '';
   const mode = tr.mode || (tr.agencyId === 'tmb' ? 'metro' : 'rail');
   const modeLabel = mode === 'metro' ? t('trainPopup.metro') : mode === 'tram' ? t('trainPopup.tram') : t('trainPopup.train');
   const stop = tr.stopName
     ? `<div class="map-popup-route-ribbon single"><div class="map-popup-route-stop from"><span class="map-popup-stop-dot dest"></span><span class="map-popup-stop-name">${esc(tr.currentStatus === 'STOPPED_AT' ? t('trainPopup.atStop') : t('trainPopup.towards'))} ${esc(tr.stopName)}${tr.platform ? ` · ${esc(t('dep.platform', { n: tr.platform }))}` : ''}</span></div></div>`
     : '';
   const chips = unitChips(tr);
-  const footer = [attributionText(operator?.attribution), source].filter(Boolean);
+  const footer = [attributionText(operator?.attribution), source, unofficial].filter(Boolean);
   const dataLine = lineKey ? ` data-line="${esc(lineKey)}"` : '';
   const pill = tr.lineCode ? `<span class="map-popup-line-pill"${dataLine}>${esc(tr.lineCode)}</span>` : '';
 
-  return `<div class="map-popup-card train-popup-card"${dataLine}><div class="map-popup-header"><div class="map-popup-title-group"><div class="map-popup-bus-icon is-train"${dataLine}>${vehicleIconForMode(mode)}</div><div class="map-popup-title-text"><div class="map-popup-title">${pill}<span class="map-popup-bus-id">${esc(modeLabel)}${tr.label ? ` ${esc(tr.label)}` : ''}</span></div><div class="map-popup-subtitle">${esc(operator?.name || tr.agencyId)}</div></div></div><div class="map-popup-header-status"><span class="map-popup-status-badge ${badgeCls}"><span class="status-pulse-dot"></span><span>${esc(badge)}</span></span></div></div>${stop}<div class="map-popup-metrics-grid">${tile(POPUP_ICONS.clock, t('trainPopup.tileStatus'), delay, delayCls, delayNote)}${tile(PIN_ICON, t('trainPopup.tilePosition'), known ? age ?? '' : '--')}</div>${tr.delayDiscarded ? `<div class="train-popup-note">${esc(delayNote)}</div>` : ''}${chips.length ? `<div class="train-popup-meta-row">${chips.join('')}</div>` : ''}${footer.length ? `<div class="map-popup-coords-footer nerd-only"><span class="source-tag">${esc(footer.join(' · '))}</span></div>` : ''}${openLineButton(lineRef, tr.lineCode)}</div>`;
+  return `<div class="map-popup-card train-popup-card"${dataLine}><div class="map-popup-header"><div class="map-popup-title-group"><div class="map-popup-bus-icon is-train"${dataLine}>${vehicleIconForMode(mode)}</div><div class="map-popup-title-text"><div class="map-popup-title">${pill}<span class="map-popup-bus-id">${esc(modeLabel)}${tr.label ? ` ${esc(tr.label)}` : ''}</span></div><div class="map-popup-subtitle">${esc(operator?.name || tr.agencyId)}</div></div></div><div class="map-popup-header-status"><span class="map-popup-status-badge ${badgeCls}"><span class="status-pulse-dot"></span><span>${esc(badge)}</span></span></div></div>${stop}<div class="map-popup-metrics-grid">${tile(POPUP_ICONS.clock, t('trainPopup.tileStatus'), delay, delayCls, delayNote)}${tile(PIN_ICON, t('trainPopup.tilePosition'), known ? age ?? '' : '--')}</div>${tr.delayDiscarded ? `<div class="train-popup-note">${esc(delayNote)}</div>` : ''}${unofficial ? `<div class="train-popup-note">${esc(unofficial)}</div>` : ''}${chips.length ? `<div class="train-popup-meta-row">${chips.join('')}</div>` : ''}${footer.length ? `<div class="map-popup-coords-footer nerd-only"><span class="source-tag">${esc(footer.join(' · '))}</span></div>` : ''}${openLineButton(lineRef, tr.lineCode)}</div>`;
 }
 
 /** A Moventis (or other regional) bus: line, operator, next stop and where the position comes from. */

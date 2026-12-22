@@ -340,13 +340,17 @@ func (s *liveDelaysStore) initPath(p string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for agency, list := range loaded {
+	for key, list := range loaded {
+		agency := strings.TrimSuffix(key, "/2")
+		if liveDelayDiskKey(agency) != key {
+			continue
+		}
 		bkt := s.byAgency[agency]
 		if bkt == nil {
 			bkt = &liveDelayBucket{lastSeen: map[string]int64{}}
 			s.byAgency[agency] = bkt
 		}
-		if d := droppedMap[agency]; d > 0 {
+		if d := droppedMap[key]; d > 0 {
 			bkt.dropped = d
 		}
 		if len(bkt.samples) == 0 {
@@ -497,7 +501,7 @@ func (s *liveDelaysStore) save(force bool) {
 					if !firstAgency {
 						buf.WriteByte(',')
 					}
-					writeJSONString(&buf, agency)
+					writeJSONString(&buf, liveDelayDiskKey(agency))
 					buf.WriteString(`:[`)
 					if _, err := w.Write(buf.Bytes()); err != nil {
 						return err
@@ -546,7 +550,7 @@ func (s *liveDelaysStore) save(force bool) {
 				if i > 0 {
 					buf.WriteByte(',')
 				}
-				writeJSONString(&buf, agency)
+				writeJSONString(&buf, liveDelayDiskKey(agency))
 				buf.WriteByte(':')
 				buf.Write(strconv.AppendInt(numBuf[:0], int64(dropped[agency]), 10))
 				if _, err := w.Write(buf.Bytes()); err != nil {
@@ -612,6 +616,54 @@ func liveDelayMaxSecFor(agencyID string) int {
 	return 45 * 60
 }
 
+// liveDelayGapMsFor is how often one trip is scored. AMB has some 900 trips on
+// the road: every 20 minutes keeps a day within liveDelayMaxPerAgency (every 3
+// minutes filled it in under four hours, and "24 h" was really those four).
+func liveDelayGapMsFor(agencyID string) int64 {
+	if agencyID == ambAgencyID {
+		return 20 * 60 * 1000
+	}
+	return liveDelayDedupGapMs
+}
+
+// due reports whether a trip's next observation would be recorded now.
+func (s *liveDelaysStore) due(agencyID, tripKey string, now time.Time) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	b := s.byAgency[agencyID]
+	if b == nil {
+		return true
+	}
+	prev, ok := b.lastSeen[tripKey]
+	return !ok || now.UnixMilli()-prev >= liveDelayGapMsFor(agencyID)
+}
+
+// discard counts a trip's observation as unusable; the trip is asked again
+// only after the usual gap.
+func (s *liveDelaysStore) discard(agencyID, tripKey string, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.byAgency[agencyID]
+	if b == nil {
+		b = &liveDelayBucket{lastSeen: map[string]int64{}}
+		s.byAgency[agencyID] = b
+	}
+	b.lastSeen[tripKey] = now.UnixMilli()
+	b.dropped++
+	s.dirty = true
+	s.writeSeq++
+}
+
+// liveDelayDiskKey is an operator's name in live_delays.json. AMB's changed
+// with the rule of ambDelayCounts: the samples taken before it are no longer
+// read, since most of its "late" ones were not delays.
+func liveDelayDiskKey(agencyID string) string {
+	if agencyID == ambAgencyID {
+		return ambAgencyID + "/2"
+	}
+	return agencyID
+}
+
 // record adds one live delay observation for agencyID, deduplicating by
 // tripKey within liveDelayDedupGapMs and discarding implausible values.
 func (s *liveDelaysStore) record(agencyID, lineCode, stopName, tripKey string, delaySec int32, now time.Time) {
@@ -634,7 +686,7 @@ func (s *liveDelaysStore) record(agencyID, lineCode, stopName, tripKey string, d
 	if tripKey == "" {
 		tripKey = lineCode + "\x00" + stopName
 	}
-	if prev, ok := b.lastSeen[tripKey]; ok && nowMs-prev < liveDelayDedupGapMs {
+	if prev, ok := b.lastSeen[tripKey]; ok && nowMs-prev < liveDelayGapMsFor(agencyID) {
 		s.mu.Unlock()
 		return
 	}
@@ -668,7 +720,7 @@ func (s *liveDelaysStore) record(agencyID, lineCode, stopName, tripKey string, d
 		b.samples = pruneLiveDelaySamples(b.samples, cutoff, liveDelayMaxPerAgency)
 	}
 	if len(b.lastSeen) > 8000 {
-		staleCut := nowMs - 2*liveDelayDedupGapMs
+		staleCut := nowMs - 2*liveDelayGapMsFor(agencyID)
 		for k, ts := range b.lastSeen {
 			if ts < staleCut {
 				delete(b.lastSeen, k)

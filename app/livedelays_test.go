@@ -153,14 +153,14 @@ func TestLiveDelaysInitPathFormatsAndCorrupt(t *testing.T) {
 	envPath := filepath.Join(t.TempDir(), "envelope.json")
 	env := liveDelayDiskFile{
 		Samples: map[string][]liveDelaySample{
-			ambAgencyID: {
+			tramTbsAgencyID: {
 				{TsMs: freshTs, Line: " b25 ", Stop: "Pomar", DelayMins: 2.5},
 				{TsMs: staleTs, Line: "B25", DelayMins: 1.0},  // expired
 				{TsMs: freshTs, Line: "", DelayMins: 1.0},     // empty line
 				{TsMs: freshTs, Line: "B25", DelayMins: 9999}, // exceeds maxMins
 			},
 		},
-		Dropped: map[string]int{ambAgencyID: 7},
+		Dropped: map[string]int{tramTbsAgencyID: 7},
 	}
 	rawEnv, err := json.Marshal(env)
 	if err != nil {
@@ -171,7 +171,7 @@ func TestLiveDelaysInitPathFormatsAndCorrupt(t *testing.T) {
 	}
 	sEnv := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
 	sEnv.initPath(envPath)
-	bkt := sEnv.byAgency[ambAgencyID]
+	bkt := sEnv.byAgency[tramTbsAgencyID]
 	if bkt == nil || len(bkt.samples) != 1 || bkt.samples[0].Line != "B25" || bkt.dropped != 7 {
 		t.Fatalf("unexpected envelope load: %+v", bkt)
 	}
@@ -478,13 +478,13 @@ func TestLiveDelaysOutOfOrderRecordAndInitPath(t *testing.T) {
 	base := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
 
 	// Record timestamps out of order, including duplicate timestamps.
-	s.record(ambAgencyID, "B25", "S3", "t3", 180, base.Add(30*time.Minute))
-	s.record(ambAgencyID, "B25", "S1", "t1", 60, base.Add(10*time.Minute))
-	s.record(ambAgencyID, "B25", "S2a", "t2a", 120, base.Add(20*time.Minute))
-	s.record(ambAgencyID, "B25", "S2b", "t2b", 150, base.Add(20*time.Minute))
-	s.record(ambAgencyID, "B25", "S0", "t0", 30, base)
+	s.record(tramTbsAgencyID, "B25", "S3", "t3", 180, base.Add(30*time.Minute))
+	s.record(tramTbsAgencyID, "B25", "S1", "t1", 60, base.Add(10*time.Minute))
+	s.record(tramTbsAgencyID, "B25", "S2a", "t2a", 120, base.Add(20*time.Minute))
+	s.record(tramTbsAgencyID, "B25", "S2b", "t2b", 150, base.Add(20*time.Minute))
+	s.record(tramTbsAgencyID, "B25", "S0", "t0", 30, base)
 
-	bkt := s.byAgency[ambAgencyID]
+	bkt := s.byAgency[tramTbsAgencyID]
 	if len(bkt.samples) != 5 {
 		t.Fatalf("expected 5 samples, got %d", len(bkt.samples))
 	}
@@ -515,7 +515,7 @@ func TestLiveDelaysOutOfOrderRecordAndInitPath(t *testing.T) {
 	unsortedPath := filepath.Join(t.TempDir(), "unsorted.json")
 	disk := liveDelayDiskFile{
 		Samples: map[string][]liveDelaySample{
-			ambAgencyID: {
+			tramTbsAgencyID: {
 				{TsMs: base.Add(40 * time.Minute).UnixMilli(), Line: "b25", TripKey: "u3", DelayMins: 4},
 				{TsMs: base.Add(10 * time.Minute).UnixMilli(), Line: " B25 ", TripKey: "u1", DelayMins: 1},
 				{TsMs: base.Add(20 * time.Minute).UnixMilli(), Line: "B25", TripKey: "u2a", DelayMins: 2},
@@ -532,7 +532,7 @@ func TestLiveDelaysOutOfOrderRecordAndInitPath(t *testing.T) {
 	}
 	loaded := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
 	loaded.initPath(unsortedPath)
-	lb := loaded.byAgency[ambAgencyID]
+	lb := loaded.byAgency[tramTbsAgencyID]
 	if lb == nil || len(lb.samples) != 4 {
 		t.Fatalf("expected 4 loaded samples, got %+v", lb)
 	}
@@ -685,11 +685,11 @@ func TestLiveDelaysMadridDayHourDSTTransitions(t *testing.T) {
 	// Verify operatorReports, lineReport, and networkReports across spring-forward DST.
 	s := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
 	// Same trip key on two different Madrid calendar days (22:59 UTC = Mar 28 23:59, 23:05 UTC = Mar 29 00:05).
-	s.record(ambAgencyID, "B25", "Pomar", "shared-trip", 60, time.Date(2026, 3, 28, 22, 59, 0, 0, time.UTC))
-	s.record(ambAgencyID, "B25", "Pomar", "shared-trip", 120, time.Date(2026, 3, 28, 23, 5, 0, 0, time.UTC))
+	s.record(tramTbsAgencyID, "B25", "Pomar", "shared-trip", 60, time.Date(2026, 3, 28, 22, 59, 0, 0, time.UTC))
+	s.record(tramTbsAgencyID, "B25", "Pomar", "shared-trip", 120, time.Date(2026, 3, 28, 23, 5, 0, 0, time.UTC))
 	// Spring-forward hour 1 and hour 3 (hour 2 does not exist).
-	s.record(ambAgencyID, "B25", "Pomar", "spring-1", 180, time.Date(2026, 3, 29, 0, 59, 0, 0, time.UTC))
-	s.record(ambAgencyID, "B25", "Pomar", "spring-3", 240, time.Date(2026, 3, 29, 1, 0, 0, 0, time.UTC))
+	s.record(tramTbsAgencyID, "B25", "Pomar", "spring-1", 180, time.Date(2026, 3, 29, 0, 59, 0, 0, time.UTC))
+	s.record(tramTbsAgencyID, "B25", "Pomar", "spring-3", 240, time.Date(2026, 3, 29, 1, 0, 0, 0, time.UTC))
 
 	now := time.Date(2026, 3, 29, 2, 0, 0, 0, time.UTC)
 	opReps := s.operatorReports(24, nil, now)
@@ -702,7 +702,7 @@ func TestLiveDelaysMadridDayHourDSTTransitions(t *testing.T) {
 		t.Fatalf("expected 4 distinct trip-days across Madrid midnight, got %v", op.Num("trips"))
 	}
 
-	lr := s.lineReport(ambAgencyID, "B25", 24, now)
+	lr := s.lineReport(tramTbsAgencyID, "B25", 24, now)
 	byHour := lr.Arr("byHour")
 	wantHours := []string{"00", "01", "03", "23"}
 	if len(byHour) != len(wantHours) {
@@ -1220,19 +1220,19 @@ func TestLiveDelaysRecordGuardsTripKeyPruningAndEviction(t *testing.T) {
 
 	// Nil receiver and empty agencyID/lineCode guards are safe no-ops.
 	var nilStore *liveDelaysStore
-	nilStore.record(ambAgencyID, "B25", "Pomar", "t1", 60, t0)
+	nilStore.record(tramTbsAgencyID, "B25", "Pomar", "t1", 60, t0)
 
 	s := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
 	s.record("", "B25", "Pomar", "t1", 60, t0)
-	s.record(ambAgencyID, "", "Pomar", "t1", 60, t0)
+	s.record(tramTbsAgencyID, "", "Pomar", "t1", 60, t0)
 	if len(s.byAgency) != 0 {
 		t.Fatalf("expected empty byAgency after guarded record calls, got %d", len(s.byAgency))
 	}
 
 	// Empty tripKey falls back to normalized lineCode + "\x00" + stopName and deduplicates within 3 min.
-	s.record(ambAgencyID, " b25 ", "Pomar", "", 120, t0)
-	s.record(ambAgencyID, "B25", "Pomar", "", 180, t0.Add(time.Minute)) // deduped via fallback key
-	bkt := s.byAgency[ambAgencyID]
+	s.record(tramTbsAgencyID, " b25 ", "Pomar", "", 120, t0)
+	s.record(tramTbsAgencyID, "B25", "Pomar", "", 180, t0.Add(time.Minute)) // deduped via fallback key
+	bkt := s.byAgency[tramTbsAgencyID]
 	if bkt == nil || len(bkt.samples) != 1 {
 		t.Fatalf("expected 1 sample after fallback tripKey dedup, got %+v", bkt)
 	}
@@ -1256,13 +1256,13 @@ func TestLiveDelaysRecordGuardsTripKeyPruningAndEviction(t *testing.T) {
 		}
 		pre[i] = liveDelaySample{TsMs: ts, Line: "B25", Stop: "Pomar", TripKey: fmt.Sprintf("pre-%d", i), DelayMins: 1.0}
 	}
-	sPrune.byAgency[ambAgencyID] = &liveDelayBucket{
+	sPrune.byAgency[tramTbsAgencyID] = &liveDelayBucket{
 		samples:  pre,
 		lastSeen: map[string]int64{},
 	}
 	// One more record pushes len to liveDelayMaxPerAgency+501 and triggers pruneLiveDelaySamples.
-	sPrune.record(ambAgencyID, "B25", "Pomar", "trigger-prune", 60, t0)
-	pruned := sPrune.byAgency[ambAgencyID].samples
+	sPrune.record(tramTbsAgencyID, "B25", "Pomar", "trigger-prune", 60, t0)
+	pruned := sPrune.byAgency[tramTbsAgencyID].samples
 	if len(pruned) != liveDelayMaxPerAgency {
 		t.Fatalf("expected pruned len=%d, got %d", liveDelayMaxPerAgency, len(pruned))
 	}
@@ -1285,12 +1285,12 @@ func TestLiveDelaysRecordGuardsTripKeyPruningAndEviction(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		lastSeen[fmt.Sprintf("fresh-%d", i)] = freshTs
 	}
-	sEvict.byAgency[ambAgencyID] = &liveDelayBucket{
+	sEvict.byAgency[tramTbsAgencyID] = &liveDelayBucket{
 		lastSeen: lastSeen,
 	}
 	// Recording a new trip pushes len(lastSeen) to 8001 and evicts all 7995 stale keys.
-	sEvict.record(ambAgencyID, "B25", "Pomar", "fresh-new", 60, t0)
-	kept := sEvict.byAgency[ambAgencyID].lastSeen
+	sEvict.record(tramTbsAgencyID, "B25", "Pomar", "fresh-new", 60, t0)
+	kept := sEvict.byAgency[tramTbsAgencyID].lastSeen
 	if len(kept) != 6 {
 		t.Fatalf("expected 6 kept lastSeen keys (5 fresh + 1 new), got %d", len(kept))
 	}
@@ -1968,7 +1968,7 @@ func TestLiveDelaysInitPathMergeAppendSortAndPrune(t *testing.T) {
 	// the merge-append branch (len(bkt.samples) > 0), sorts combined samples, and prunes stale ones.
 	s := &liveDelaysStore{
 		byAgency: map[string]*liveDelayBucket{
-			ambAgencyID: {
+			tramTbsAgencyID: {
 				samples: []liveDelaySample{
 					{TsMs: staleTs, Line: "B25", DelayMins: 1.0},
 					{TsMs: newerTs, Line: "B25", Stop: "Newer", DelayMins: 4.0},
@@ -1981,12 +1981,12 @@ func TestLiveDelaysInitPathMergeAppendSortAndPrune(t *testing.T) {
 	snapPath := filepath.Join(t.TempDir(), "merge_snapshot.json")
 	env := liveDelayDiskFile{
 		Samples: map[string][]liveDelaySample{
-			ambAgencyID: {
+			tramTbsAgencyID: {
 				{TsMs: middleTs, Line: "B25", Stop: "Middle", DelayMins: 2.0},
 				{TsMs: olderTs, Line: "B25", Stop: "Older", DelayMins: 1.5},
 			},
 		},
-		Dropped: map[string]int{ambAgencyID: 5},
+		Dropped: map[string]int{tramTbsAgencyID: 5},
 	}
 	raw, err := json.Marshal(env)
 	if err != nil {
@@ -1998,7 +1998,7 @@ func TestLiveDelaysInitPathMergeAppendSortAndPrune(t *testing.T) {
 
 	s.initPath(snapPath)
 
-	bkt := s.byAgency[ambAgencyID]
+	bkt := s.byAgency[tramTbsAgencyID]
 	if bkt == nil {
 		t.Fatal("expected AMB bucket after initPath")
 	}
@@ -2179,7 +2179,7 @@ func TestLiveDelaysSaveMaxEmitPerAgencyTruncation(t *testing.T) {
 		path:  savePath,
 		dirty: true,
 		byAgency: map[string]*liveDelayBucket{
-			ambAgencyID: {samples: samples},
+			tramTbsAgencyID: {samples: samples},
 		},
 	}
 
@@ -2195,7 +2195,7 @@ func TestLiveDelaysSaveMaxEmitPerAgencyTruncation(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("unmarshal capped JSON: %v", err)
 	}
-	if got := len(decoded.Samples[ambAgencyID]); got != wantCapped {
+	if got := len(decoded.Samples[tramTbsAgencyID]); got != wantCapped {
 		t.Fatalf("expected emitted samples capped at %d, got %d", wantCapped, got)
 	}
 }
@@ -2237,11 +2237,11 @@ func TestLiveDelaysStartLiveDelayStoreLifecycle(t *testing.T) {
 	seedFile := filepath.Join(dataDir, "live_delays.json")
 	seedRaw, err := json.Marshal(liveDelayDiskFile{
 		Samples: map[string][]liveDelaySample{
-			ambAgencyID: {
+			tramTbsAgencyID: {
 				{TsMs: seedTs, Line: "B25", Stop: "Pomar", TripKey: "seed-1", DelayMins: 2.0},
 			},
 		},
-		Dropped: map[string]int{ambAgencyID: 2},
+		Dropped: map[string]int{tramTbsAgencyID: 2},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -2254,7 +2254,7 @@ func TestLiveDelaysStartLiveDelayStoreLifecycle(t *testing.T) {
 
 	// Startup must have loaded the seeded snapshot.
 	liveDelaysLive.mu.RLock()
-	loadedBkt := liveDelaysLive.byAgency[ambAgencyID]
+	loadedBkt := liveDelaysLive.byAgency[tramTbsAgencyID]
 	loadedCount := 0
 	loadedDropped := 0
 	if loadedBkt != nil {
@@ -2272,7 +2272,7 @@ func TestLiveDelaysStartLiveDelayStoreLifecycle(t *testing.T) {
 
 	reloaded := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
 	reloaded.initPath(seedFile)
-	if bkt := reloaded.byAgency[ambAgencyID]; bkt == nil || len(bkt.samples) != 1 {
+	if bkt := reloaded.byAgency[tramTbsAgencyID]; bkt == nil || len(bkt.samples) != 1 {
 		t.Fatalf("expected seeded AMB sample persisted after shutdown flush, got %+v", bkt)
 	}
 	if bkt := reloaded.byAgency[tramTbxAgencyID]; bkt == nil || len(bkt.samples) != 1 || bkt.samples[0].Line != "T1" {

@@ -20,6 +20,9 @@ var (
 	liveCutoffsM      sync.RWMutex
 	liveLastDepByDate = map[string]map[string]map[string]float64{} // YYYY-MM-DD -> lineID -> pathID -> sec
 
+	// Rejected entries already logged: a notice is read again at every sync.
+	earlyFinishLogged sync.Map
+
 	reEarlyFinishTitle = regexp.MustCompile(`(?i)\bhorari(?:os?|s)?\b[^0-9]{0,40}(\d{1,2})\s+(?:de|d')\s*([a-z]+)(?:\s+(?:de|del)\s*(20\d\d))?`)
 	reEarlyFinishLine  = regexp.MustCompile(`(?im)^\s*(?:l[ií]nia|l[ií]nea)\s+([1-8])\b`)
 	reLastDepEntry     = regexp.MustCompile(`(?i)ultima\s+(?:sortida|salida)\s+(?:de\s+|des\s+de\s+)?(.+?)\s+(\d{1,2})[:.](\d{2})(?:\s*(?:hores?|horas?|h)\b)?(?:[,;\s]+(?:finalitza|arriba|finaliza|llega)\s+(?:a\s+)?(?:l'|la\s+|el\s+)?[^0-9\n]{0,40}(\d{1,2})[:.](\d{2}))?`)
@@ -125,7 +128,7 @@ func matchOriginPathID(lineID, rawOrigin string) string {
 
 // parseEarlyFinishNotice extracts YYYY-MM-DD and lineID->pathID->sec cutoffs
 // from a Mataró Bus holiday notice. Rejects entries whose stated arrival implies
-// an implausible city-bus trip (>75 min), protecting against Avanza copy-paste typos.
+// an implausible city-bus trip (>90 min), protecting against Avanza copy-paste typos.
 func parseEarlyFinishNotice(title, description any, refMs int64) (string, map[string]map[string]float64, bool) {
 	tStr := jsString(title)
 	dStr := jsString(description)
@@ -172,8 +175,11 @@ func parseEarlyFinishNotice(title, description any, refMs int64) (string, map[st
 					arrSec += 86400
 				}
 				if dur := arrSec - depSec; dur > 90*60 {
-					log.Printf("[EarlyFinish] Skipping suspicious %s L%s %s (%02d:%02d -> %02d:%02d, %.0f min)",
+					msg := fmt.Sprintf("%s L%s %s (%02d:%02d -> %02d:%02d, %.0f min)",
 						dateKey, curLine, strings.TrimSpace(em[1]), h, min, ah, am, dur/60)
+					if _, again := earlyFinishLogged.LoadOrStore(msg, true); !again {
+						log.Printf("[EarlyFinish] Skipping suspicious %s", msg)
+					}
 					continue
 				}
 			}

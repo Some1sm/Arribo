@@ -43,7 +43,7 @@ services:
       - ARRIBO_TMB=0
       - ARRIBO_TRAM=0
       - ARRIBO_AMB_VEHICLES=0
-      - ARRIBO_RENFE_MAP=0
+      - ARRIBO_RENFE_MAP=1
       - ARRIBO_MCP=0
     ulimits:
       core:

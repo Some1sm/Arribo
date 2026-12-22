@@ -9,7 +9,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -64,57 +63,6 @@ func (t *rtTimetable) scheduledSec(ctx context.Context, tripID, stopID string) (
 func (t *rtTimetable) originSec(ctx context.Context, tripID string) (int64, bool) {
 	return t.lookupInt64(ctx, "\x02"+tripID, `SELECT COALESCE(departure_sec, arrival_sec) FROM stop_times
 	  WHERE trip_id = ? ORDER BY stop_sequence LIMIT 1`, tripID)
-}
-
-// gtfsServiceDayRefDate is the reference instant of a GTFS service date in
-// Europe/Madrid: "noon minus 12 hours", which is local midnight except on
-// DST change days, where GTFS times count from it.
-func gtfsServiceDayRefDate(y int, m time.Month, d int) time.Time {
-	return time.Date(y, m, d, 12, 0, 0, 0, madrid).Add(-12 * time.Hour)
-}
-
-// gtfsServiceDayRef is the reference instant of a GTFS service date
-// (YYYYMMDD) in Europe/Madrid: "noon minus 12 hours", which is local
-// midnight except on DST change days, where GTFS times count from it.
-func gtfsServiceDayRef(date string) (time.Time, error) {
-	d, err := time.ParseInLocation("20060102", date, madrid)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("bad service date %q", date)
-	}
-	return gtfsServiceDayRefDate(d.Year(), d.Month(), d.Day()), nil
-}
-
-// tripUpdateComputedDelay derives a delay from predicted times: at the
-// first stop update that has a predicted arrival (else departure) time and
-// a scheduled time in the timetable, predicted minus scheduled. It needs the
-// trip's start_date; nil when anything is missing.
-func tripUpdateComputedDelay(ctx context.Context, tt *rtTimetable, tu *TripUpdate) *int32 {
-	if tt == nil || tu.Trip.TripID == "" || tu.Trip.StartDate == "" {
-		return nil
-	}
-	ref, err := gtfsServiceDayRef(tu.Trip.StartDate)
-	if err != nil {
-		return nil
-	}
-	for _, s := range tu.StopTimeUpdates {
-		ev := s.Arrival
-		if ev == nil || !ev.hasTime {
-			ev = s.Departure
-		}
-		if d := s.Departure; d != nil && d.hasTime && tt.originStop(ctx, tu.Trip.TripID) == s.StopID {
-			ev = d // at the trip's first stop: its departure (see originStop)
-		}
-		if ev == nil || !ev.hasTime || s.StopID == "" {
-			continue
-		}
-		sched, ok := tt.scheduledSec(ctx, tu.Trip.TripID, s.StopID)
-		if !ok {
-			continue
-		}
-		d := int32(ev.Time - (ref.Unix() + sched))
-		return &d
-	}
-	return nil
 }
 
 // hasTrip reports whether the timetable has trip_id (cached, bounded).

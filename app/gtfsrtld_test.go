@@ -505,3 +505,48 @@ func TestPollLDTripsFreshnessAndExpiration(t *testing.T) {
 		t.Fatalf("expected stale ldDelays to be cleared on error, got %v", p.ldDelays)
 	}
 }
+
+// While the official LD positions are missing, the regional trains of Renfe's
+// web map stand in: only fresh ones, in Catalonia, that match the timetable
+// and are not in the commuter feed.
+func TestVisorRegionalTrains(t *testing.T) {
+	tt := openRailTestTimetableWith(t, map[string]string{
+		"agency.txt":     "agency_id,agency_name,agency_url,agency_timezone\nA,A,http://e.com,Europe/Madrid\n",
+		"routes.txt":     "route_id,agency_id,route_short_name,route_long_name,route_type\n51_R11,A,R11,R11,2\n",
+		"trips.txt":      "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n51_R11,S,5127M15916R11,X,0,\n51_R11,S,5127M15918R11,X,0,\n51_R11,S,5127M15920R11,X,0,\n",
+		"stops.txt":      "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n79300,Girona,41.98,2.82,0,\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n5127M15916R11,08:00:00,08:00:00,79300,1\n",
+		"calendar.txt":   "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nS,1,1,1,1,1,1,1,20260101,20271231\n",
+	})
+	now := time.Date(2026, 12, 22, 14, 0, 0, 0, madrid)
+	late := 17.0
+	train := func(lat float64, age int64) renfeLDTrain {
+		return renfeLDTrain{Lat: lat, Lon: 2.8, ObservedSec: now.Unix() - age, DelayMins: &late, CodEstSig: "79300"}
+	}
+	m := &renfeMapSnapshot{At: now, LDAt: now, LD: map[string]renfeLDTrain{
+		"15916": train(41.9, 20),  // shown
+		"15918": train(41.9, 600), // too old
+		"15920": train(41.9, 20),  // in the commuter feed
+		"00605": train(41.9, 20),  // not a Rodalies train
+		"15922": train(37.4, 20),  // Seville
+	}}
+	p := &rtPoller{src: rtSource{AgencyID: "renfe_rodalies", Mode: "rail", bounds: &cataloniaBounds}, tt: tt}
+	snap := &rtSnapshot{RenfeMap: m, Vehicles: []rtVehicle{{TripID: "5127M15920R11"}}}
+	p.appendVisorVehicles(context.Background(), snap, now)
+	if len(snap.Vehicles) != 2 || snap.VisorVehicles != 1 {
+		t.Fatalf("vehicles %+v", snap.Vehicles)
+	}
+	o := trainJSON(operatorInfo{ID: "renfe_rodalies"}, snap, &snap.Vehicles[1], now)
+	for k, want := range map[string]any{
+		"lineCode": "R11", "stopName": "Girona", "delayMins": 17.0, "delaySource": renfeMapSourceTag, "unofficial": true, "ageSec": 20.0, "stale": false,
+	} {
+		if got := o.Get(k); got != want {
+			t.Errorf("%s = %v, want %v", k, got, want)
+		}
+	}
+	// The official feed has them: nothing is added.
+	official := &rtSnapshot{RenfeMap: m, LDVehicles: 1}
+	if p.appendVisorVehicles(context.Background(), official, now); len(official.Vehicles) != 0 {
+		t.Fatalf("added next to the official feed: %+v", official.Vehicles)
+	}
+}
