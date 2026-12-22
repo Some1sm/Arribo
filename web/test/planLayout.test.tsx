@@ -159,29 +159,30 @@ describe('bottom sheet', () => {
     expect(map.resized).toHaveBeenCalled();
   });
 
-  it('follows a drag: 8 px to move, 30 px for the next view, 140 px for the last', async () => {
+  it('follows a drag: 8 px to move, 30 px to change, then the nearest view', async () => {
     await openPlan({ width: 390 });
     sidebar().getBoundingClientRect = () => ({ height: 400 }) as DOMRect;
     const capture = vi.fn();
     bar().setPointerCapture = capture;
-    pointer('pointerdown', 400, $('#btn-sheet-map'));
-    expect(bar().classList.contains('is-dragging')).toBe(false);
     pointer('pointerdown', 400, bar(), 2);
-    expect(bar().classList.contains('is-dragging')).toBe(false);
     pointer('pointermove', 200);
-    expect(sidebar().style.height).toBe('');
+    expect([bar().classList.contains('is-dragging'), sidebar().style.height]).toEqual([false, '']);
 
     pointer('pointerdown', 400);
-    expect([bar().classList.contains('is-dragging'), sidebar().style.transition]).toEqual([true, 'none']);
-    expect(capture).toHaveBeenCalledTimes(1);
     pointer('pointermove', 394);
-    expect(sidebar().style.height).toBe('');
+    expect([bar().classList.contains('is-dragging'), sidebar().style.height]).toEqual([false, '']);
+    expect(capture).toHaveBeenCalledTimes(1);
+    pointer('pointermove', 391);
+    expect([bar().classList.contains('is-dragging'), sidebar().style.transition]).toEqual([true, 'none']);
+    pointer('pointermove', 394);
     pointer('pointerup');
     expect([bar().classList.contains('is-dragging'), sidebar().style.transition, sheetState()]).toEqual([false, '', 'split']);
 
     pointer('pointerdown', 400);
     pointer('pointermove', 385);
     expect(sidebar().style.height).toBe('415px');
+    // The stylesheet's view heights are !important.
+    expect(sidebar().style.getPropertyPriority('height')).toBe('important');
     pointer('pointerup');
     expect([sidebar().style.height, sheetState()]).toEqual(['', 'split']);
     click('#sheet-drag-pill');
@@ -200,6 +201,14 @@ describe('bottom sheet', () => {
       await drag(from, to);
       expect(sheetState()).toBe(state);
     }
+    // The three buttons are part of the handle: dragging one does not press it.
+    $('#btn-sheet-map').setPointerCapture = vi.fn();
+    pointer('pointerdown', 500, $('#btn-sheet-map'));
+    pointer('pointermove', 600, $('#btn-sheet-map'));
+    pointer('pointerup', 0, $('#btn-sheet-map'));
+    click('#btn-sheet-map');
+    expect(sheetState()).toBe('split');
+    await settle(120);
     await drag(100, 250, 'pointercancel');
     expect([bar().classList.contains('is-dragging'), sheetState()]).toEqual([false, 'peek']);
   });
