@@ -510,7 +510,11 @@ func (m *historyMigration) verify() error {
 	total := 0
 	check := func(table string, cols []string) error {
 		list := strings.Join(cols, ", ")
-		oldRows, oldSum, err := m.checksum(seed, "SELECT "+list+" FROM old."+table)
+		oldList := list
+		if table == "delay_logs" { // NULL there became the vehicle without a name
+			oldList = strings.Replace(list, "vehicle_id", "CASE WHEN vehicle_id IS NULL THEN '' ELSE vehicle_id END", 1)
+		}
+		oldRows, oldSum, err := m.checksum(seed, "SELECT "+oldList+" FROM old."+table)
 		if err != nil {
 			return err
 		}
