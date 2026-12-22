@@ -180,6 +180,7 @@ export default {
   'fav.targetIsFav': 'Aquesta parada és a les teves preferides (fes clic per treure-la)',
   'fav.targetAdd': 'Afegir aquesta parada a les teves preferides',
   'stop.loadSchedules': 'Sincronitzant horaris...',
+  'stops.loadingOption': 'Carregant parades...',
   'stop.loadSync': 'Sincronitzant...',
   'stop.loadNext': 'Calculant proper pas en temps real...',
   'stop.loadGps': 'Sincronitzant GPS',
