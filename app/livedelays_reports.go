@@ -178,6 +178,8 @@ func (s *liveDelaysStore) operatorReports(hours float64, feeds map[string]*Obj, 
 		}
 
 		sItems := sortedLiveDelayAggs(byStop, 2, strLess)
+		// A stop with few observations does not lead the list.
+		sort.SliceStable(sItems, func(i, j int) bool { return sItems[i].a.n >= minRateSamples && sItems[j].a.n < minRateSamples })
 		if len(sItems) > 10 {
 			sItems = sItems[:10]
 		}

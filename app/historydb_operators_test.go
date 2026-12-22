@@ -1428,6 +1428,23 @@ func TestGtfsRtFeedStatsWithoutPositions(t *testing.T) {
 	}
 }
 
+// A station seen a couple of times does not lead the worst ones, nor does a
+// line or stop that has too few observations for a percentage.
+func TestWorstFirstPutsFewObservationsLast(t *testing.T) {
+	m := tallyMap{
+		"few":  {visits: 3, delaySum: 90},
+		"mild": {visits: 40, delaySum: 80},
+		"bad":  {visits: minRateSamples, delaySum: 60},
+	}
+	var got []string
+	for _, s := range m.worstFirst(3) {
+		got = append(got, s.name)
+	}
+	if want := "bad,mild,few"; strings.Join(got, ",") != want {
+		t.Errorf("worstFirst = %v, want %s", got, want)
+	}
+}
+
 func BenchmarkGetOperatorReport(b *testing.B) {
 	h := newOperatorTestDB(b)
 	seedOperatorReportFixture(b, h, 5000)

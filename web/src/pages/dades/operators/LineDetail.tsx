@@ -6,7 +6,8 @@ import { ColumnChart, Legend, type Column } from '../common/Columns';
 import { TableScroll } from '../common/TableScroll';
 import { dec, serviceOrder } from '../common/text';
 import type { OperatorsController } from './controller';
-import { delayClass, fmtMin, fmtPct } from './format';
+import { delayClass, fmtMin, fmtRate } from './format';
+import { fewLast } from '../common/sample';
 import { TrendBlock } from './TrendBlock';
 
 /** In service-day order, from the first hour with data to the last: no gaps drawn for the night. */
@@ -80,12 +81,12 @@ export function LineDetail(props: { controller: OperatorsController; operator: O
             </tr>
           </thead>
           <tbody>
-            <For each={d().stations}>
+            <For each={d().stationOrder === 'line' ? d().stations : fewLast(d().stations ?? [], (s) => s.visits)}>
               {(s) => (
                 <tr class={s.onProfile === false ? 'op-off-profile' : undefined}>
                   <th scope="row">{s.station}</th>
                   <td class={delayClass(s.avgDelay, max())}>{fmtMin(s.avgDelay)}</td>
-                  <td>{fmtPct(s.onTimePct)}</td>
+                  <td>{fmtRate(s.onTimePct, s.visits)}</td>
                   <td>{fmtMin(s.maxDelay)}</td>
                   <td>{s.visits}</td>
                 </tr>

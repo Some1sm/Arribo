@@ -12,6 +12,8 @@ export default {
   'dades.hourlySelectAria': 'Operador del gráfico horario',
   'dades.tierFilterMeasured': 'Solo medidos',
   'dades.tierFilterAll': 'Todos (incl. previsión)',
+  'dades.fewData': 'pocos datos ({n})',
+  'dades.fewDataTitle': 'Con menos de {min} observaciones no damos ningún porcentaje.',
   'dades.minVisitsOn': '≥ {n} pasos',
   'dades.minVisitsOff': 'Todas las muestras',
   'dades.showMore25': 'Mostrar 25 más ({shown} de {total})',

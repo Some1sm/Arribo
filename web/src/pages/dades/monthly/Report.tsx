@@ -4,6 +4,7 @@ import { For, Show } from 'solid-js';
 import type { MonthlyReport, MonthlyRow } from '../../../shared/api/analytics';
 import { locale, t } from '../../../shared/i18n/runtime';
 import { TableScroll } from '../common/TableScroll';
+import { enough } from '../common/sample';
 
 const signed = (v: number) => `${v > 0 ? '+' : ''}${v} m`;
 const count = (v: number | undefined) => (v ?? 0).toLocaleString(locale());
@@ -33,14 +34,17 @@ function Kpi(props: { value: string; label: string; class?: string }) {
   );
 }
 
+/** A share of the row's visits; none when they are too few. */
+const share = (v: unknown, visits: unknown) => (enough(visits) ? `${v}%` : '—');
+
 function Rates(props: { row: MonthlyRow }) {
   return (
     <>
       <td class="monthly-cell-num">{count(props.row.visitCount)}</td>
-      <td class="monthly-cell-on-time">{props.row.onTimePct}%</td>
-      <td class="monthly-cell-early">{props.row.earlyPct}%</td>
-      <td class="monthly-cell-late">{props.row.latePct}%</td>
-      <td class="monthly-cell-severe">{props.row.severeLatePct}%</td>
+      <td class="monthly-cell-on-time">{share(props.row.onTimePct, props.row.visitCount)}</td>
+      <td class="monthly-cell-early">{share(props.row.earlyPct, props.row.visitCount)}</td>
+      <td class="monthly-cell-late">{share(props.row.latePct, props.row.visitCount)}</td>
+      <td class="monthly-cell-severe">{share(props.row.severeLatePct, props.row.visitCount)}</td>
       <td class="monthly-cell-num">{signed(props.row.avgDelayMins)}</td>
     </>
   );
@@ -109,10 +113,10 @@ export function MonthlyReportView(props: { data: MonthlyReport; onMonth: (month:
       <h3 class="monthly-section-heading monthly-section-heading-first">{t('dades.mSec1')}</h3>
       <div class="monthly-kpi-grid">
         <Kpi value={count(s().totalVisits)} label={t(s().basis === 'delay_logs' ? 'dades.mKpiSamplesFallback' : 'dades.mKpiVisits')} />
-        <Kpi class="is-on-time" value={`${s().onTimePct ?? '--'}%`} label={t('dades.mKpiPunctuality')} />
-        <Kpi class="is-early" value={`${s().earlyPct ?? '--'}%`} label={t('dades.mKpiEarly')} />
-        <Kpi class="is-late" value={`${s().latePct ?? '--'}%`} label={t('dades.mKpiLate')} />
-        <Kpi class="is-severe" value={`${s().severeLatePct ?? '--'}%`} label={t('dades.mKpiSevere')} />
+        <Kpi class="is-on-time" value={share(s().onTimePct ?? '--', s().totalVisits)} label={t('dades.mKpiPunctuality')} />
+        <Kpi class="is-early" value={share(s().earlyPct ?? '--', s().totalVisits)} label={t('dades.mKpiEarly')} />
+        <Kpi class="is-late" value={share(s().latePct ?? '--', s().totalVisits)} label={t('dades.mKpiLate')} />
+        <Kpi class="is-severe" value={share(s().severeLatePct ?? '--', s().totalVisits)} label={t('dades.mKpiSevere')} />
         <Kpi value={`${cov().coveragePct ?? '--'}%`} label={t('dades.mKpiCoverage', { active: cov().activeFeedHours || 0, sched: cov().scheduledServiceHours || 0 })} />
       </div>
 

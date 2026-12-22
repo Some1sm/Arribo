@@ -12,6 +12,8 @@ export default {
   'dades.hourlySelectAria': 'Operador del gràfic horari',
   'dades.tierFilterMeasured': 'Només mesurats',
   'dades.tierFilterAll': 'Tots (incl. previsió)',
+  'dades.fewData': 'poques dades ({n})',
+  'dades.fewDataTitle': 'Amb menys de {min} observacions no donem cap percentatge.',
   'dades.minVisitsOn': '≥ {n} passos',
   'dades.minVisitsOff': 'Totes les mostres',
   'dades.showMore25': 'Mostrar 25 més ({shown} de {total})',

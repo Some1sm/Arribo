@@ -1,6 +1,7 @@
 /** Filtering and sorting of the rankings. Returns the same row objects, only chosen and ordered. */
 import type { AgencyStats, LineDelay, StopDelay, Tier } from '../../../shared/api/analytics';
 import type { ReportModel } from './model';
+import { fewLast } from '../common/sample';
 
 export interface SortState {
   key: string;
@@ -16,6 +17,8 @@ export const DEFAULT_SORTS: Sorts = {
 };
 
 const TEXT_ASC = new Set(['lineCode', 'agency', 'stopName', 'overallRank']);
+/** Sorts by a name or a count: every other one ranks a figure, which needs enough observations. */
+const NOT_A_RANKING = new Set(['lineCode', 'agency', 'stopName', 'linesCount', 'totalSamples', 'sampleCount']);
 
 /** The same column flips; a new one starts A-Z for names and biggest first for figures. */
 export function nextSort(current: SortState, key: string): SortState {
@@ -97,7 +100,7 @@ export function rankReport(model: ReportModel, f: Filters): Ranked {
 
   const matching = model.stops.filter((s) => usable(s) && stopText(s) && onLine(s));
   const bottleneckCount = matching.filter((s) => s.isBottleneck).length;
-  const source = (f.stopsMode === 'all' ? model.stops : model.bottlenecks).filter(usable);
+  const source = fewLast((f.stopsMode === 'all' ? model.stops : model.bottlenecks).filter(usable), (s) => s.arrivalCount);
   const rank = new Map<StopDelay, number>();
   source.forEach((s, i) => rank.set(s, i + 1));
   const stops = source.filter((s) => stopText(s) && onLine(s));
@@ -106,11 +109,15 @@ export function rankReport(model: ReportModel, f: Filters): Ranked {
 
   const value = <T>(key: string) => (row: T) => (row as Record<string, unknown>)[key];
   const { sorts } = f;
+  const ranked = <T>(rows: T[], sort: SortState, by: (row: T) => unknown, samples: (row: T) => unknown) => {
+    const out = sorted(rows, sort, by);
+    return NOT_A_RANKING.has(sort.key) ? out : fewLast(out, samples);
+  };
   return {
-    lines: sorted(lines, sorts.mostDelayed, value(sorts.mostDelayed.key)),
-    stops: sorted(stops, sorts.worstStops, sorts.worstStops.key === 'overallRank' ? (s) => rank.get(s) : value(sorts.worstStops.key)),
+    lines: ranked(lines, sorts.mostDelayed, value(sorts.mostDelayed.key), (l) => l.sampleCount),
+    stops: ranked(stops, sorts.worstStops, sorts.worstStops.key === 'overallRank' ? (s) => rank.get(s) : value(sorts.worstStops.key), (s) => s.arrivalCount),
     rank,
-    agencies: sorted(agencies, sorts.agencies, value(sorts.agencies.key)),
+    agencies: ranked(agencies, sorts.agencies, value(sorts.agencies.key), (a) => a.totalVisits || a.totalSamples),
     matchingTotal: matching.length,
     matchingBottlenecks: bottleneckCount,
     matchingPunctual: Math.max(0, matching.length - bottleneckCount),

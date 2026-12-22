@@ -11,6 +11,7 @@ import { TableScroll } from '../common/TableScroll';
 import { delayColor, hh, signedMin } from '../common/text';
 import type { HeatRules } from './heat';
 import { Rich } from '../common/Rich';
+import { enough } from '../common/sample';
 
 export type Opened = { type: 'stop'; stop: StopDelay; hour: number | null } | { type: 'hour'; hour: number };
 
@@ -21,7 +22,7 @@ function MetricCells(props: { cell: HourBucket; weight: string; onTimeMax: numbe
       <td>{c().sampleCount}{(c().sampleCount ?? 0) > 0 && c().sampleCount! < 5 ? ' *' : ''}</td>
       <td style={{ 'font-weight': props.weight, color: delayColor(c().avgDelay, props.onTimeMax) }}>{signedMin(c().avgDelay)}</td>
       <td>{signedMin(c().maxDelay)}</td>
-      <td>{c().severeLatePct !== null && c().severeLatePct !== undefined ? `${c().severeLatePct}%` : '—'}</td>
+      <td>{enough(c().sampleCount) && c().severeLatePct !== null && c().severeLatePct !== undefined ? `${c().severeLatePct}%` : '—'}</td>
     </>
   );
 }
@@ -77,7 +78,7 @@ function StopBody(props: BodyProps & { stop: StopDelay; hour: number | null }) {
   const onTime = () => props.stop.onTimeMaxMins ?? props.rules.onTimeMaxMins ?? 3;
   const selected = () => (props.hour !== null ? props.stop.hourly?.[props.hour] : undefined);
   const severe = () => selected()?.severeLatePct;
-  const hasSevere = () => severe() !== null && severe() !== undefined;
+  const hasSevere = () => enough(selected()?.sampleCount) && severe() !== null && severe() !== undefined;
   const caption = () => t('dades.modalStopTableCaption', { stop: props.stop.stopName, line: props.stop.lineCode });
   const rows = () => (props.stop.hourly ?? []).filter((b) => props.hours.includes(Number(b.hour)));
   return (

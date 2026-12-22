@@ -6,7 +6,8 @@ import { BucketBar } from '../common/BucketBar';
 import { TableScroll } from '../common/TableScroll';
 import { MethodLine, TierChip } from '../common/TierChip';
 import type { OperatorsController } from './controller';
-import { delayClass, delayVerdict, fmtMin, fmtPct } from './format';
+import { delayClass, delayVerdict, fmtMin, fmtRate } from './format';
+import { fewLast } from '../common/sample';
 import { LineDetail } from './LineDetail';
 import { TrendBlock } from './TrendBlock';
 
@@ -84,7 +85,7 @@ function LinesTable(props: { controller: OperatorsController; operator: Operator
           </tr>
         </thead>
         <tbody>
-          <For each={props.operator.lines}>
+          <For each={fewLast(props.operator.lines ?? [], (l) => l.visits)}>
             {(l) => (
               <tr>
                 <th scope="row">
@@ -101,7 +102,7 @@ function LinesTable(props: { controller: OperatorsController; operator: Operator
                   </button>
                 </th>
                 <td class={delayClass(l.avgDelay, props.operator.onTimeMaxMins)}>{fmtMin(l.avgDelay)}</td>
-                <td>{fmtPct(l.onTimePct)}</td>
+                <td>{fmtRate(l.onTimePct, l.visits)}</td>
                 <td>{fmtMin(l.maxDelay)}</td>
                 <td>{l.visits}</td>
                 <Show when={hasCancel()}>
@@ -124,7 +125,7 @@ function Figures(props: { controller: OperatorsController; operator: Operator })
   return (
     <>
       <div class="op-kpis">
-        <Kpi label={t('ops.kpiPunctuality', { max: op().onTimeMaxMins ?? 0 })} value={fmtPct(op().onTimePct)} />
+        <Kpi label={t('ops.kpiPunctuality', { max: op().onTimeMaxMins ?? 0 })} value={fmtRate(op().onTimePct, op().visits)} />
         <Kpi label={t('ops.colAvgDelay')} value={fmtMin(op().avgDelay)} verdict={delayVerdict(op().avgDelay, op().onTimeMaxMins)} />
         <Kpi label={t('ops.kpiMaxDelay')} value={fmtMin(op().maxDelay)} />
         <Kpi label={t(bus() || tram() ? 'dades.colVisits' : 'ops.kpiVisits')} value={op().visits ?? 0} />
@@ -168,7 +169,7 @@ function Figures(props: { controller: OperatorsController; operator: Operator })
         <div class="op-stations">
           <h4>{t(op().mode === 'rail' ? 'ops.worstStationsTitle' : 'ops.worstStopsTitle')}</h4>
           <ol>
-            <For each={op().worstStations}>
+            <For each={fewLast(op().worstStations ?? [], (s) => s.visits)}>
               {(s) => (
                 <li>
                   <span class="op-station">{s.station}</span>

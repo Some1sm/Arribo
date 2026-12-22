@@ -2,6 +2,7 @@
 import type { Termometre } from '../../../shared/api/analytics';
 import { locale } from '../../../shared/i18n/runtime';
 import { dec, signedMin } from '../common/text';
+import { enough } from '../common/sample';
 
 /** No trips analysed, however the answer is graded, means there is nothing to show or export. */
 export const hasNoData = (d: Termometre) => Boolean(d.noData) || d.grade === null || d.grade === undefined || (d.totalTripsAnalyzed || 0) === 0;
@@ -14,7 +15,7 @@ export function figures(d: Termometre) {
   const worst = d.worstBottleneck;
   return {
     hours: d.timeframeHours || 24,
-    grade: d.grade ?? '',
+    grade: enough(d.totalTripsAnalyzed) ? d.grade ?? '' : '',
     champion: champion ? champion.code : '—',
     championPct: champion ? pct(champion.onTimePct) : '—',
     championDelay: champion ? mins(champion.avgDelay) : '—',
@@ -23,7 +24,7 @@ export function figures(d: Termometre) {
     worstDelay: worst ? mins(worst.avgDelay) : '—',
     peak: d.peakHour || '—',
     peakDelay: d.peakHour ? mins(d.peakHourDelay) : '—',
-    punctuality: pct(d.punctualityPct),
+    punctuality: enough(d.totalTripsAnalyzed) ? pct(d.punctualityPct) : '—',
     netDelay: mins(d.networkAvgDelay),
     visits: (d.totalTripsAnalyzed || 0).toLocaleString(locale()),
   };

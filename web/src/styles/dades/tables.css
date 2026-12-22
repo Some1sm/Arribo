@@ -395,3 +395,8 @@
   display: inline;
 }
 
+
+/* Too few observations for a percentage, and the count under a stop's name. */
+.dades-few, .dades-obs { color: var(--text-muted); font-size: 0.75rem; }
+.dades-few { white-space: normal; }
+.dades-obs { display: block; }

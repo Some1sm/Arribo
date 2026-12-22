@@ -6,6 +6,7 @@ import { locale, t } from '../../../shared/i18n/runtime';
 import { BucketBar, bucketParts } from '../common/BucketBar';
 import { ColumnChart, type Column } from '../common/Columns';
 import { dec } from '../common/text';
+import { enough } from '../common/sample';
 
 const onMax = (m: Moventis | null) => Number(m?.delays?.summary?.onTimeMaxMins) || 3;
 
@@ -14,6 +15,10 @@ export function dailyColumns(daily: ReadonlyArray<{ date?: string | undefined; o
   return daily.map((r) => {
     const pct = Number(r.onTimePct) || 0;
     const date = new Date(`${r.date}T12:00:00Z`);
+    if (!enough(r.observations ?? 0)) {
+      const label = r.date === today ? t('ops.trendToday') : `${date.getUTCDate()}/${date.getUTCMonth() + 1}`;
+      return { tone: 'none', h: 4, val: '—', label, tip: `${fmtDay(r.date ?? '')}: ${t('dades.fewData', { n: r.observations ?? 0 })}` };
+    }
     const avg = `${Number(r.avgDelayMins) > 0 ? '+' : ''}${dec(Number(r.avgDelayMins || 0).toFixed(1))} min`;
     return {
       tone: pct >= 85 ? 'good' : pct >= 65 ? 'mid' : 'bad',

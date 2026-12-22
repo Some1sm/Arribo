@@ -7,7 +7,7 @@ import { LineBadge } from '../common/LineBadge';
 import { TableScroll } from '../common/TableScroll';
 import { num, serviceOrder } from '../common/text';
 import { TierChip } from '../common/TierChip';
-import { delayClass, fmtMin, fmtPct } from '../operators/format';
+import { delayClass, fmtMin, fmtRate } from '../operators/format';
 
 /** Hours any of the lines has data for, from the start of the service day. */
 export const hoursOf = (lines: readonly ComparedLine[]) =>
@@ -44,7 +44,7 @@ export function Delays(props: { data: CompareResponse; colors: LineColors }) {
                     <td class={delayClass(l.avgDelay, max())}>{fmtMin(l.avgDelay)}</td>
                     <td>{fmtMin(l.medianDelay)}</td>
                     <td class={delayClass(l.p90Delay, max())}>{fmtMin(l.p90Delay)}</td>
-                    <td>{fmtPct(l.onTimePct)}</td>
+                    <td>{fmtRate(l.onTimePct, l.samples)}</td>
                     <td>{num(l.samples)}</td>
                   </Show>
                 </tr>

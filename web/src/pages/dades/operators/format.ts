@@ -1,11 +1,16 @@
 /** The operators panel's own figures: compact minutes, percentages and the delay colour classes. */
 import { dec } from '../common/text';
+import { enough } from '../common/sample';
+import { t } from '../../../shared/i18n/runtime';
 import { lang, locale } from '../../../shared/i18n/runtime';
 
 const missing = (v: unknown): v is null | undefined => v === null || v === undefined;
 
 export const fmtMin = (v: number | null | undefined) => (missing(v) ? '—' : `${v > 0 ? '+' : ''}${dec(v)} min`);
 export const fmtPct = (v: number | null | undefined) => (missing(v) ? '—' : lang() === 'en' ? `${v}%` : `${dec(v)} %`);
+
+/** A percentage out of `n` observations, or that they are too few to give one. */
+export const fmtRate = (v: number | null | undefined, n: unknown) => (missing(v) || enough(n) ? fmtPct(v) : t('dades.fewData', { n: Number(n) || 0 }));
 
 const onTimeBound = (max: unknown) => (max !== null && max !== undefined && max !== '' && Number.isFinite(Number(max)) ? Number(max) : 5);
 

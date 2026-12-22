@@ -12,6 +12,8 @@ export default {
   'dades.hourlySelectAria': 'Operator for hourly chart',
   'dades.tierFilterMeasured': 'Measured only',
   'dades.tierFilterAll': 'All (incl. predicted)',
+  'dades.fewData': 'too little data ({n})',
+  'dades.fewDataTitle': 'Below {min} observations no percentage is given.',
   'dades.minVisitsOn': '≥ {n} visits',
   'dades.minVisitsOff': 'All samples',
   'dades.showMore25': 'Show 25 more ({shown} of {total})',

@@ -2,6 +2,7 @@
 import { t, locale } from '../../../shared/i18n/runtime';
 import { num } from '../common/text';
 import { kpiSummary, type ReportModel } from '../report/model';
+import { enough } from '../common/sample';
 
 const missing = (v: unknown): v is null | undefined => v === null || v === undefined;
 const signedMinutes = (v: unknown) => `${Number(v) > 0 ? '+' : ''}${Number(v).toLocaleString(locale())} min`;
@@ -31,12 +32,14 @@ export function Kpis(props: { model: ReportModel; hours: number }) {
       (sum.totalSamples ? t('dades.kpiIndivSamples', { n: num(sum.totalSamples) }) : '')
     );
   };
-  const punct = () => (all() ? all()!.measuredPunctPct : s().networkPunctualityPct);
+  const visits = () => (all() ? all()!.totalVisits : s().totalRecordedArrivals || 0);
+  const punct = () => (!enough(visits()) ? null : all() ? all()!.measuredPunctPct : s().networkPunctualityPct);
   const punctSub = () => {
     const a = all();
     if (a) return measuredSub(a.measuredOpsCount);
     const sum = s();
     if (missing(sum.networkPunctualityPct)) return t('dades.kpiNoVisits');
+    if (!enough(visits())) return t('dades.fewData', { n: num(visits()) });
     return t('dades.kpiPunctBreakdown', {
       onTime: Number(sum.networkPunctualityPct).toLocaleString(locale()),
       early: Number(sum.earlyPct || 0).toLocaleString(locale()),
@@ -47,7 +50,7 @@ export function Kpis(props: { model: ReportModel; hours: number }) {
 
   return (
     <div class="dades-kpi-grid">
-      <Card label={t('dades.kpiVisits')} value={num(all() ? all()!.totalVisits : s().totalRecordedArrivals || 0)} tone="u-text-brand" sub={visitsSub()} />
+      <Card label={t('dades.kpiVisits')} value={num(visits())} tone="u-text-brand" sub={visitsSub()} />
       <Card
         label={t('dades.kpiPunctuality')}
         value={missing(punct()) ? '—' : `${Number(punct()).toLocaleString(locale())}%`}

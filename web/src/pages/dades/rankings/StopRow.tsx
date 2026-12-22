@@ -4,6 +4,8 @@ import type { StopDelay } from '../../../shared/api/analytics';
 import { t } from '../../../shared/i18n/runtime';
 import type { LineColors } from '../common/colors';
 import { signedMin } from '../common/text';
+import { FewData } from '../common/FewData';
+import { enough } from '../common/sample';
 
 export function StopRow(props: { stop: StopDelay; rank: number; colors: LineColors }) {
   const st = () => props.stop;
@@ -13,7 +15,8 @@ export function StopRow(props: { stop: StopDelay; rank: number; colors: LineColo
   const chip = () => props.colors.chip(st().lineCode, st().agencyId);
   const late = () => st().severeLatePct ?? 0;
   const severe = () => avg() >= 1.5 || late() >= 20;
-  const critical = () => st().criticalHour && st().criticalHour !== '--' && Number(st().criticalHourAvgDelay) >= 1.5;
+  const few = () => !enough(st().arrivalCount);
+  const critical = () => !few() && st().criticalHour && st().criticalHour !== '--' && Number(st().criticalHourAvgDelay) >= 1.5;
   return (
     <tr>
       <td class="sticky-col observatori-cell-primary">
@@ -22,6 +25,7 @@ export function StopRow(props: { stop: StopDelay; rank: number; colors: LineColo
             #{props.rank}
           </span>
           <span class="observatori-stop-name" title={st().stopName}>{st().stopName}</span>
+          <span class="dades-obs">{t('dades.contrastVisitsTip', { n: st().arrivalCount ?? 0 })}</span>
           <span class="observatori-mobile-only observatori-mobile-line-badge" style={chip()}>{st().lineCode}</span>
         </div>
       </td>
@@ -31,15 +35,19 @@ export function StopRow(props: { stop: StopDelay; rank: number; colors: LineColo
       <td class="observatori-col-desktop observatori-cell-muted-nowrap">{st().agency}</td>
       <td class={['observatori-cell-delay', avg() >= 1.5 ? 'u-text-danger' : avg() >= 0.8 ? 'u-text-warning' : 'u-text-live']}>{avgText()}</td>
       <td class="observatori-cell-center-nowrap">
-        <Show when={late() > 0} fallback={<span class="observatori-rate-zero">0%</span>}>
-          <span class={['observatori-rate-pill', late() >= 30 ? 'is-severe' : late() >= 20 ? 'is-warn' : 'is-mild']}>{late()}%</span>
+        <Show when={!few()} fallback={<FewData n={st().arrivalCount} />}>
+          <Show when={late() > 0} fallback={<span class="observatori-rate-zero">0%</span>}>
+            <span class={['observatori-rate-pill', late() >= 30 ? 'is-severe' : late() >= 20 ? 'is-warn' : 'is-mild']}>{late()}%</span>
+          </Show>
         </Show>
       </td>
       <td class="u-nowrap">
         <Show
           when={critical()}
           fallback={
-            severe() ? (
+            few() ? (
+              <span class="u-text-muted">—</span>
+            ) : severe() ? (
               <span class="observatori-stop-uniform">{t('dades.stopsUniform')}</span>
             ) : (
               <span class="observatori-stop-punctual">{t('dades.stopsPunctual')}</span>
