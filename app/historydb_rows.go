@@ -489,6 +489,24 @@ func (r *dbReader) vehicleNames(names map[int64]string) error {
 	})
 }
 
+// delaysInWindowsSQL is a condition on delay_logs: samples after lo and up to
+// hi of one of the windows. delays is kept vehicle by vehicle through time, so
+// it looks up each vehicle's stretch instead of reading the table.
+func delaysInWindowsSQL(windows []tsWindow) (string, []any) {
+	args := make([]any, 0, 2*len(windows))
+	for _, w := range windows {
+		args = append(args, w.lo, w.hi)
+	}
+	return ` AND id IN (
+          WITH RECURSIVE veh(v) AS (
+            SELECT min(vehicle) FROM delays
+            UNION ALL
+            SELECT (SELECT min(vehicle) FROM delays WHERE vehicle > v) FROM veh WHERE v IS NOT NULL
+          ), win(lo, hi) AS (VALUES ` + strings.TrimSuffix(strings.Repeat("(?, ?),", len(windows)), ",") + `)
+          SELECT d.id FROM veh CROSS JOIN win CROSS JOIN delays d
+          WHERE d.vehicle = veh.v AND d.timestamp > win.lo AND d.timestamp <= win.hi)`, args
+}
+
 type delayScan struct {
 	rowScope
 	withTimes    bool // also read the scheduled and actual times

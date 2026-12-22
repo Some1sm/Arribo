@@ -1833,7 +1833,7 @@ func TestIncidentBatchWindowFilterSparseMultiDay(t *testing.T) {
 	if !strings.Contains(trajSQL, "AND ((timestamp >= ? AND timestamp <= ?) OR (timestamp >= ? AND timestamp <= ?))") {
 		t.Fatalf("expected merged window predicate in trajectory query, got:\n%s", trajSQL)
 	}
-	if !strings.Contains(fallbackSQL, "AND ((timestamp > ? AND timestamp <= ?) OR (timestamp > ? AND timestamp <= ?))") {
+	if !strings.Contains(fallbackSQL, "win(lo, hi) AS (VALUES (?, ?),(?, ?))") {
 		t.Fatalf("expected merged window predicate in fallback query, got:\n%s", fallbackSQL)
 	}
 
@@ -1885,7 +1885,7 @@ func TestIncidentBatchWindowFilterSparseMultiDay(t *testing.T) {
 		lo := float64(i * 1000)
 		many = append(many, tsWindow{lo: lo, hi: lo + 100})
 	}
-	if sql, args := buildWindowFilterSQL(mergeTimeWindows(many), false); sql != "" || len(args) != 0 {
+	if sql, args := buildWindowFilterSQL(mergeTimeWindows(many)); sql != "" || len(args) != 0 {
 		t.Errorf("expected empty window SQL when > 32 intervals, got sql=%q args=%d", sql, len(args))
 	}
 }

@@ -1372,13 +1372,9 @@ func mergeTimeWindows(windows []tsWindow) []tsWindow {
 	return merged
 }
 
-func buildWindowFilterSQL(merged []tsWindow, exclusiveLower bool) (string, []any) {
+func buildWindowFilterSQL(merged []tsWindow) (string, []any) {
 	if len(merged) <= 1 || len(merged) > maxMergedWindowPredicates {
 		return "", nil
-	}
-	lowerOp := ">="
-	if exclusiveLower {
-		lowerOp = ">"
 	}
 	var sb strings.Builder
 	sb.WriteString(" AND (")
@@ -1387,9 +1383,7 @@ func buildWindowFilterSQL(merged []tsWindow, exclusiveLower bool) (string, []any
 		if i > 0 {
 			sb.WriteString(" OR ")
 		}
-		sb.WriteString("(timestamp ")
-		sb.WriteString(lowerOp)
-		sb.WriteString(" ? AND timestamp <= ?)")
+		sb.WriteString("(timestamp >= ? AND timestamp <= ?)")
 		args = append(args, w.lo, w.hi)
 	}
 	sb.WriteByte(')')
@@ -1458,7 +1452,7 @@ func (r *dbReader) fetchTrajectoryRowsBatch(clusters []*incTrack) ([][]trajRow, 
 		merged := mergeTimeWindows(windows)
 		minTs := merged[0].lo
 		maxTs := merged[len(merged)-1].hi
-		winSQL, winArgs := buildWindowFilterSQL(merged, false)
+		winSQL, winArgs := buildWindowFilterSQL(merged)
 
 		args := make([]any, 0, len(chunk)+2+len(winArgs))
 		for _, id := range chunk {
@@ -1662,7 +1656,11 @@ func (r *dbReader) fetchFallbackRowsBatch(clusters []*incTrack, minDelay float64
 		merged := mergeTimeWindows(windows)
 		minTs := merged[0].lo
 		maxTs := merged[len(merged)-1].hi
-		winSQL, winArgs := buildWindowFilterSQL(merged, true)
+		var winSQL string
+		var winArgs []any
+		if len(merged) <= maxMergedWindowPredicates {
+			winSQL, winArgs = delaysInWindowsSQL(merged)
+		}
 
 		args := make([]any, 0, len(chunk)+3+len(winArgs))
 		for _, lc := range chunk {
