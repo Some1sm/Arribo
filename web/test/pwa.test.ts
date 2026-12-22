@@ -103,4 +103,30 @@ describe('pwa', () => {
     expect(update.hidden).toBe(true);
     expect(registration.update).toHaveBeenCalled();
   });
+
+  it('warms the locale through the ready worker when none is active yet', async () => {
+    const active = registration.active;
+    Object.assign(registration, { active: null });
+    let ready!: (value: unknown) => void;
+    const before = container.ready;
+    Object.assign(container, { ready: new Promise((done) => { ready = done; }) });
+    await start('en');
+    expect(posted).toEqual([]);
+    Object.assign(registration, { active });
+    ready(registration);
+    await new Promise((r) => setTimeout(r, 0));
+    Object.assign(container, { ready: before });
+    expect(posted).toContainEqual(expect.objectContaining({ type: 'WARM_LOCALE', lang: 'en' }));
+  });
+
+  it('hides the button in a tab whose update another tab applied, without reloading it', async () => {
+    waiting = { postMessage: vi.fn() };
+    vi.stubGlobal('location', { reload, protocol: 'https:' });
+    const { update } = await start();
+    expect(update.hidden).toBe(false);
+    waiting = null;
+    container.dispatchEvent(new Event('controllerchange'));
+    expect(update.hidden).toBe(true);
+    expect(reload).not.toHaveBeenCalled();
+  });
 });

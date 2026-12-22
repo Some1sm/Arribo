@@ -42,7 +42,7 @@ function StopSelect() {
   // The picker names the stop the card is about, which may be the server's choice.
   const shownStop = () => {
     const stop = arrivals()?.stop;
-    return [stop?.id, stop?.code, targetStopId()].filter(Boolean).map(String);
+    return [stop?.id, stop?.code, stop?.mouteStopId, targetStopId()].filter(Boolean).map(String);
   };
   createEffect(() => [groups(), shownStop(), String(direction())] as const, ([list, wanted, dir]) => {
     if (dir !== 'both') lastSingle = dir;

@@ -231,14 +231,22 @@ export async function refresh(fit = false, background = false): Promise<void> {
     publishVehicles(data.activeBuses ?? []);
     if (autoDirection && !data.activeBuses?.some((v) => !v.stale)) void findActiveDirection(line, direction, data, visit);
 
+    const targetStop = () => shown?.stops.find((s) => stopId(s) === targetId) ?? shown?.stops[0];
+    if (station) {
+      // Together with the view, with no await between: the station board asks once per refresh.
+      const stop = targetStop();
+      if (stop) setArrivals({ status: 'station', stop });
+      return;
+    }
+
     const eta = await etaTask;
     if (!current()) return;
     if (eta) {
       chimeWhenNear(targetId);
       return;
     }
-    const stop = shown?.stops.find((s) => stopId(s) === targetId) ?? shown?.stops[0];
-    if (stop) setArrivals({ status: station ? 'station' : 'none', stop });
+    const stop = targetStop();
+    if (stop) setArrivals({ status: 'none', stop });
   } catch (err) {
     if (!isAbortError(err)) console.error('Line refresh error:', err);
   } finally {

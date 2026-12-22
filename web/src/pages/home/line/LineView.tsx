@@ -17,7 +17,6 @@ import { NoticeBanner, OutageBanner } from './panel/Banners';
 import { DeparturesCard } from './panel/DeparturesCard';
 import { DirectionBar } from './panel/DirectionBar';
 import { LineBanner } from './panel/LineBanner';
-import { usePendingFocus } from './panel/pendingFocus';
 import { createStation } from './panel/station';
 import { TargetCard } from './panel/TargetCard';
 import { ScheduleCard } from './schedule/ScheduleCard';
@@ -30,7 +29,6 @@ export default function LineView(props: { active: boolean }) {
   let order: CardOrder | null = null;
 
   useExplore();
-  usePendingFocus();
 
   createEffect(() => props.active, (active) => {
     if (!active) {
