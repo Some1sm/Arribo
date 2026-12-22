@@ -1,12 +1,5 @@
 # Arribo v4 overnight: status
 
-State: IN PROGRESS. Instructions: `/home/some1sm/arribo-night/PROMPT.md`. Started from `fb6772e1`.
-Work happens in the worktree `/home/some1sm/arribo-night/v4`, branch `rewrite/v4-overnight`.
+State: FINISHED. Branch `rewrite/v4-overnight`, from `fb6772e1`. Result, numbers and next steps: [MORNING_REPORT.md](MORNING_REPORT.md).
 
-## Next step
-
-Wait for the last baseline agents (reports, pageload, interaction), check their numbers, add the findings to PROMPT.md, then stage 0 (comparison tool).
-
-## Mergeable stages
-
-None yet.
+All three stages are complete and mergeable as one. Production's history file must be converted before the new version can start (OPERATIONS.md, "Converting the history database"); the deploy job checks that.
