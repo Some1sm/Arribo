@@ -4,13 +4,15 @@ const vm = require('vm');
 
 let fileCount = 0;
 let errorCount = 0;
+// The served frontend (scripts/build_public.js): generated ES modules, not sources.
+const BUILD_OUTPUT = path.join(process.cwd(), 'public');
 
 function checkJsFiles(dir) {
   const entries = fs.readdirSync(dir, { withFileTypes: true });
   for (const entry of entries) {
     const fullPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (entry.name !== 'node_modules' && entry.name !== 'dist' && entry.name !== 'dist-sw' && entry.name !== '.agents' && entry.name !== '.git' && entry.name !== '.direnv') {
+      if (entry.name !== 'node_modules' && entry.name !== 'dist' && entry.name !== 'dist-sw' && entry.name !== '.agents' && entry.name !== '.git' && entry.name !== '.direnv' && fullPath !== BUILD_OUTPUT) {
         checkJsFiles(fullPath);
       }
     } else if (entry.name.endsWith('.js')) {

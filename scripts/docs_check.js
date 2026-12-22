@@ -4,14 +4,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const GUIDES = ['README.md', 'AGENTS.md', 'OPERATIONS.md', 'CLAUDE.md', 'UI_GUIDE.md', 'app/README.md'];
+const GUIDES = ['README.md', 'AGENTS.md', 'OPERATIONS.md', 'CLAUDE.md', 'UI_GUIDE.md', 'app/README.md', 'web/README.md'];
 
 const COMPOSE_PARITY_GUIDES = new Set(['README.md', 'OPERATIONS.md', 'CLAUDE.md', 'app/README.md', 'AGENTS.md']);
 
 const MAX_BRACE_CANDIDATES = 128;
 
 const REPO_ROOT_PREFIXES = new Set([
-  'app', 'public', 'data', 'src', 'scripts', 'test', 'docs', '.github', '.forgejo', '.githooks'
+  'app', 'public', 'web', 'data', 'src', 'scripts', 'test', 'docs', '.github', '.forgejo', '.githooks'
 ]);
 
 const RUNTIME_PATH_ALLOWLIST = new Set([
@@ -19,8 +19,17 @@ const RUNTIME_PATH_ALLOWLIST = new Set([
   'data/reports',
   'data/reports/',
   'data/transit_history.db',
-  'app/arribo'
+  'app/arribo',
+  // Built or installed, never in a checkout.
+  'public/',
+  'public/assets/',
+  'public/sw.js',
+  'web/dist/',
+  'web/dist-sw/',
+  'web/node_modules/'
 ]);
+
+const GENERATED_PREFIXES = ['web/node_modules/'];
 
 // Intentional retired-Node mapping table in app/README.md (pre-Go port reference).
 const GUIDE_HISTORICAL_PATH_ALLOWLIST = {
@@ -37,6 +46,7 @@ const BANNED_MONOLITH_NAMES = [
   ...['style'].map(n => `${n}.css`)
 ];
 
+// Names of split modules that share a name with a retired monolith; older plans still cite them.
 const VALID_MODULAR_SUFFIXES = [
   'screens/observatori/operators.js',
   'observatori/operators.js',
@@ -44,7 +54,7 @@ const VALID_MODULAR_SUFFIXES = [
   'shared/utils.js'
 ];
 
-const MONOLITH_SCAN_EXTS = new Set(['.js', '.cjs', '.html', '.css', '.md']);
+const MONOLITH_SCAN_EXTS = new Set(['.js', '.cjs', '.mjs', '.ts', '.tsx', '.html', '.css', '.md']);
 
 const MONOLITH_SCAN_EXCLUDED_PREFIXES = [
   'docs/history/',
@@ -61,18 +71,39 @@ const RETIRED_MONOLITHIC_I18N_PATH_RE =
 
 const ENV_VAR_ALLOWLIST = new Set(['TZ']);
 
+// The frontend is TypeScript in web/, built into the generated public/ by scripts/build_public.js.
 const STALE_BUILD_CLAIM_PATTERNS = [
   {
-    re: /\brecursive(?:ly)?\s+(?:js\s+|css\s+|js\/css\s+)?minif(?:ier|y|ies|ying)\b/i,
-    reason: 'stale recursive minification claim (minify_public.js emits per-page esbuild bundles)'
+    re: /\bpublic\/`?\s+(?:is|holds|contains)\s+(?:the\s+)?(?:(?:browser|frontend)\s+)?(?:sources?\b|code\b)/i,
+    reason: 'public/ is generated from web/, not source'
   },
   {
-    re: /\bminif(?:y|ies|ying)\b[^.\n]*\brecursively\b/i,
-    reason: 'stale recursive minification claim (minify_public.js emits per-page esbuild bundles)'
+    re: /\b(?:frontend|browser code|modular (?:js|css))\b[^.\n]{0,40}\b(?:in|under)\s+`?public\//i,
+    reason: 'public/ is generated from web/, not source'
+  },
+  {
+    re: /\bvanilla[- ](?:js\b|javascript\b)/i,
+    reason: 'the frontend is TypeScript and Solid in web/'
+  },
+  {
+    re: /\b(?:no\s+build\s+step|without\s+a\s+build\s+step|build[- ]less)\b/i,
+    reason: 'the frontend is built by Vite (scripts/build_public.js)'
+  },
+  {
+    re: /\bminify_public\b|\brecursive(?:ly)?\s+(?:js\s+|css\s+|js\/css\s+)?minif(?:ier|y|ies|ying)\b|\bminif(?:y|ies|ying)\b[^.\n]*\brecursively\b/i,
+    reason: 'the old minifier is gone (scripts/build_public.js runs the Vite build)'
+  },
+  {
+    re: /\?v=/,
+    reason: 'there are no ?v= asset versions; file names are hashed by the build'
+  },
+  {
+    re: /\bunpkg\b/i,
+    reason: 'no script comes from unpkg; Leaflet is bundled'
   },
   {
     re: /\b(?:html\b[^.\n]{0,30}\bsw\.js|\bsw\.js\b[^.\n]{0,30}\bhtml)\b[^.\n]{0,40}\b(?:served\s+)?unchanged\b/i,
-    reason: 'stale unchanged HTML/sw.js claim (minify_public.js rewrites HTML script tags and sw.js)'
+    reason: 'the build prerenders the HTML and writes sw.js'
   }
 ];
 
@@ -91,6 +122,9 @@ const STALE_ENV_CLAIM_PATTERNS = [
   }
 ];
 
+const CSS_ROOT = 'web/src/styles';
+const I18N_ROOT = 'web/src/shared/i18n/dict';
+
 function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -108,7 +142,7 @@ function isRetiredMonolithicI18nPath(token) {
 }
 
 function discoverCssEntrypoints(root) {
-  const cssDir = path.join(root, 'public', 'css');
+  const cssDir = path.join(root, CSS_ROOT);
   if (!fs.existsSync(cssDir)) return [];
   return fs.readdirSync(cssDir, { withFileTypes: true })
     .filter(entry => entry.isFile() && entry.name.endsWith('.css'))
@@ -117,7 +151,7 @@ function discoverCssEntrypoints(root) {
 }
 
 function discoverCssCoreFiles(root) {
-  const coreDir = path.join(root, 'public', 'css', 'core');
+  const coreDir = path.join(root, CSS_ROOT, 'core');
   if (!fs.existsSync(coreDir)) return [];
   return fs.readdirSync(coreDir, { withFileTypes: true })
     .filter(entry => entry.isFile() && entry.name.endsWith('.css'))
@@ -126,7 +160,7 @@ function discoverCssCoreFiles(root) {
 }
 
 function discoverI18nNamespaces(root) {
-  const i18nDir = path.join(root, 'public', 'js', 'i18n');
+  const i18nDir = path.join(root, I18N_ROOT);
   if (!fs.existsSync(i18nDir)) return [];
   return fs.readdirSync(i18nDir, { withFileTypes: true })
     .filter(entry => entry.isDirectory())
@@ -138,7 +172,7 @@ function extractI18nDocSection(text) {
   const lines = text.split(/\r?\n/);
   const blocks = [];
   for (let i = 0; i < lines.length; i++) {
-    if (!lines[i].includes('public/js/i18n/')) continue;
+    if (!lines[i].includes('src/shared/i18n/')) continue;
     let start = i;
     while (start > 0 && lines[start - 1].trim() !== '' && !/^\s*#{1,6}\s/.test(lines[start - 1])) {
       if (/^\s*-\s/.test(lines[start])) break;
@@ -432,10 +466,15 @@ function checkBacktickedPaths(root, file, nonFencedLines, fail) {
       const target = raw.replace(/:L?\d+(?:-L?\d+)?$/, '');
       if (!/^(?:\.?[a-zA-Z0-9_-]+\/)+[a-zA-Z0-9_.-]*$/.test(target)) continue;
       const firstSeg = target.split('/')[0];
-      if (!REPO_ROOT_PREFIXES.has(firstSeg)) continue;
+      // web/README.md names paths relative to web/.
+      const fromWeb = file.startsWith('web/') && fs.existsSync(path.resolve(root, 'web', target));
+      if (!REPO_ROOT_PREFIXES.has(firstSeg) || fromWeb) continue;
       if (RUNTIME_PATH_ALLOWLIST.has(target)) continue;
+      if (GENERATED_PREFIXES.some(prefix => target.startsWith(prefix))) continue;
       if (historicalAllow && historicalAllow.has(target)) continue;
-      if (!fs.existsSync(path.resolve(root, target))) {
+      // Anything else under public/ is build output: naming it as a file to read or edit is stale,
+      // whether or not this checkout has been built.
+      if (firstSeg === 'public' || !fs.existsSync(path.resolve(root, target))) {
         fail(file, `Missing backticked path at line ${i + 1}: ${raw}`);
       }
     }
@@ -729,7 +768,7 @@ function extractValueEntry(segment) {
 }
 
 function checkUiGuideTokenParity(root, uiText, fail) {
-  const tokensPath = path.join(root, 'public', 'css', 'core', 'tokens.css');
+  const tokensPath = path.join(root, CSS_ROOT, 'core', 'tokens.css');
   if (!fs.existsSync(tokensPath)) return;
 
   const tokens = parseCssTokenBlocks(fs.readFileSync(tokensPath, 'utf8'));
@@ -799,7 +838,7 @@ function checkUiGuideTokenParity(root, uiText, fail) {
         if (docDark !== null && hasDark) {
           const actualDark = getCssToken(tokens, 'dark', name);
           if (!actualDark) {
-            fail('UI_GUIDE.md', `Token parity: ${name} (dark) at line ${i + 1} is not defined in public/css/core/tokens.css`);
+            fail('UI_GUIDE.md', `Token parity: ${name} (dark) at line ${i + 1} is not defined in ${CSS_ROOT}/core/tokens.css`);
           } else if (!matchesDocumentedTokenValue(docDark, actualDark)) {
             fail('UI_GUIDE.md', `Token parity mismatch for ${name} (dark) at line ${i + 1}: documented ${docDark}, tokens.css has ${actualDark.resolved}`);
           }
@@ -808,7 +847,7 @@ function checkUiGuideTokenParity(root, uiText, fail) {
         if (docLight !== null && hasLight) {
           const actualLight = getCssToken(tokens, 'light', name);
           if (!actualLight) {
-            fail('UI_GUIDE.md', `Token parity: ${name} (light) at line ${i + 1} is not defined in public/css/core/tokens.css`);
+            fail('UI_GUIDE.md', `Token parity: ${name} (light) at line ${i + 1} is not defined in ${CSS_ROOT}/core/tokens.css`);
           } else if (!matchesDocumentedTokenValue(docLight, actualLight)) {
             fail('UI_GUIDE.md', `Token parity mismatch for ${name} (light) at line ${i + 1}: documented ${docLight}, tokens.css has ${actualLight.resolved}`);
           }
@@ -826,7 +865,7 @@ function checkUiGuideTokenParity(root, uiText, fail) {
       for (const themeName of themesToCheck) {
         const actual = getCssToken(tokens, themeName, name);
         if (!actual) {
-          fail('UI_GUIDE.md', `Token parity: ${name} (${themeName}) at line ${i + 1} is not defined in public/css/core/tokens.css`);
+          fail('UI_GUIDE.md', `Token parity: ${name} (${themeName}) at line ${i + 1} is not defined in ${CSS_ROOT}/core/tokens.css`);
         } else if (!matchesDocumentedTokenValue(docVal, actual)) {
           fail('UI_GUIDE.md', `Token parity mismatch for ${name} (${themeName}) at line ${i + 1}: documented ${docVal}, tokens.css has ${actual.raw}`);
         }
@@ -841,12 +880,12 @@ function checkFrontendParity(root, guideTexts, fail) {
     const hasModularEntrypoints =
       cssEntrypoints.length > 1 ||
       cssEntrypoints.some(name =>
-        /@import\b/.test(fs.readFileSync(path.join(root, 'public', 'css', name), 'utf8'))
+        /@import\b/.test(fs.readFileSync(path.join(root, CSS_ROOT, name), 'utf8'))
       );
     for (const file of GUIDES) {
       const text = guideTexts.get(file);
       if (text === undefined) continue;
-      if (!hasModularEntrypoints && !/\.css\b|public\/css\//.test(text)) continue;
+      if (!hasModularEntrypoints && !/\.css\b|src\/styles\//.test(text)) continue;
       for (const entry of cssEntrypoints) {
         if (!hasDocToken(text, entry)) {
           fail(file, `Missing CSS entrypoint reference: ${entry}`);
@@ -860,7 +899,7 @@ function checkFrontendParity(root, guideTexts, fail) {
     const uiText = guideTexts.get('UI_GUIDE.md');
     for (const coreFile of cssCoreFiles) {
       if (!hasDocToken(uiText, coreFile)) {
-        fail('UI_GUIDE.md', `Missing public/css/core/ file reference: ${coreFile}`);
+        fail('UI_GUIDE.md', `Missing ${CSS_ROOT}/core/ file reference: ${coreFile}`);
       }
     }
     checkUiGuideTokenParity(root, uiText, fail);
@@ -874,13 +913,13 @@ function checkFrontendParity(root, guideTexts, fail) {
       const i18nSection = extractI18nDocSection(text);
       if (!i18nSection) {
         if (file === 'AGENTS.md') {
-          fail('AGENTS.md', 'Missing public/js/i18n/ namespace documentation');
+          fail('AGENTS.md', `Missing ${I18N_ROOT}/ namespace documentation`);
         }
         continue;
       }
       for (const ns of i18nNamespaces) {
         if (!hasDocToken(i18nSection, ns)) {
-          fail(file, `Missing public/js/i18n/ namespace reference: ${ns}`);
+          fail(file, `Missing ${I18N_ROOT}/ namespace reference: ${ns}`);
         }
       }
     }
@@ -940,13 +979,13 @@ function checkFrontendBracePaths(root, file, nonFencedLines, fail) {
     const line = nonFencedLines[i];
     if (!line || !line.includes('{')) continue;
 
-    for (const match of line.matchAll(/`(public\/(?:js|css)\/[^`\s)]+)`/g)) {
+    for (const match of line.matchAll(/`((?:public|web)\/[^`\s)]+)`/g)) {
       const raw = match[1].replace(/(?::L?\d+(?:-L?\d+)?|#.*)$/, '');
       if (/[*?]/.test(raw) || isRetiredMonolithicI18nPath(raw)) continue;
       if (!raw.includes('{')) continue;
       const candidates = expandBraces(raw, MAX_BRACE_CANDIDATES);
       for (const relPath of candidates) {
-        if (!fs.existsSync(path.join(root, relPath))) {
+        if (relPath.startsWith('public/') || !fs.existsSync(path.join(root, relPath))) {
           fail(file, `Missing frontend path at line ${i + 1}: ${relPath}`);
         }
       }
@@ -1132,6 +1171,7 @@ function walkFiles(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
+      if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === 'dist-sw') continue;
       walkFiles(full, out);
     } else if (entry.isFile() && MONOLITH_SCAN_EXTS.has(path.extname(entry.name))) {
       out.push(full);
@@ -1142,12 +1182,7 @@ function walkFiles(dir, out = []) {
 
 function isValidModularPath(token) {
   const normalized = token.replace(/\\/g, '/');
-  for (const suffix of VALID_MODULAR_SUFFIXES) {
-    if (normalized === suffix || normalized.endsWith('/' + suffix)) {
-      return true;
-    }
-  }
-  return false;
+  return VALID_MODULAR_SUFFIXES.some(suffix => normalized === suffix || normalized.endsWith('/' + suffix));
 }
 
 function isMonolithScanExcluded(relPath) {
@@ -1163,7 +1198,7 @@ function checkBannedMonoliths(root, fail) {
     const absGuide = path.join(root, guide);
     if (fs.existsSync(absGuide)) targetSet.add(absGuide);
   }
-  for (const dir of ['scripts', 'public', 'test', 'docs']) {
+  for (const dir of ['scripts', 'web/src', 'web/test', 'web/scripts', 'test', 'docs']) {
     for (const f of walkFiles(path.join(root, dir))) {
       targetSet.add(f);
     }
@@ -1195,6 +1230,10 @@ function checkDocs(root = path.join(__dirname, '..')) {
   const scripts = fs.existsSync(pkgPath)
     ? (JSON.parse(fs.readFileSync(pkgPath, 'utf8')).scripts || {})
     : {};
+  const webPkgPath = path.join(root, 'web', 'package.json');
+  if (fs.existsSync(webPkgPath)) {
+    Object.assign(scripts, JSON.parse(fs.readFileSync(webPkgPath, 'utf8')).scripts);
+  }
   const actualSuiteCount = discoverNodeTestSuiteCount(root);
   const errors = [];
   const guideTexts = new Map();
@@ -1222,7 +1261,8 @@ function checkDocs(root = path.join(__dirname, '..')) {
       if (!Object.hasOwn(scripts, match[1])) fail(file, `Unknown npm script: ${match[1]}`);
     }
     for (const match of text.matchAll(/\bnode (scripts\/[\w.-]+\.js)/g)) {
-      if (!fs.existsSync(path.join(root, match[1]))) fail(file, `Missing script: ${match[1]}`);
+      const bases = file.startsWith('web/') ? [root, path.join(root, 'web')] : [root];
+      if (!bases.some(base => fs.existsSync(path.join(base, match[1])))) fail(file, `Missing script: ${match[1]}`);
     }
 
     checkCodeFences(file, lines, fail);

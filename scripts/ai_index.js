@@ -4,7 +4,7 @@
  * Low-context AI codebase index for Arribo!.
  *
  * Scans the repository using only Node built-ins and extracts a compact map of
- * Go backend files/routes/symbols, modular frontend JS/CSS/HTML assets, scripts,
+ * Go backend files/routes/symbols, the frontend's exports, styles and pages, scripts,
  * tests, and documentation so AI agents can locate targets with exact file:line
  * references without reading entire directories into context.
  */
@@ -20,7 +20,9 @@ function toPosix(relPath) {
 
 function readLines(absPath) {
   const text = fs.readFileSync(absPath, 'utf8');
-  return { text, lines: text.split(/\r?\n/) };
+  const lines = text.split(/\r?\n/);
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop(); // as wc -l counts
+  return { text, lines };
 }
 
 function walkFiles(dirAbs, predicate, out = []) {
@@ -28,7 +30,8 @@ function walkFiles(dirAbs, predicate, out = []) {
   const entries = fs.readdirSync(dirAbs, { withFileTypes: true })
     .sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
-    if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === '.direnv' || entry.name === '.agents') {
+    if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === '.direnv' || entry.name === '.agents'
+      || entry.name === 'dist' || entry.name === 'dist-sw') {
       continue;
     }
     const full = path.join(dirAbs, entry.name);
@@ -175,79 +178,49 @@ function extractGoRoutes(lines, relPath) {
   return routes;
 }
 
-const JS_CONTROL_KEYWORDS = new Set([
-  'if', 'for', 'while', 'switch', 'catch', 'function', 'else', 'try', 'finally', 'do', 'return'
-]);
+const LOCALE_FILE = /^web\/src\/shared\/i18n\/dict\/([^/]+)\/(ca|es|en)(?:\.(part\d+))?\.ts$/;
 
-function extractJsSymbols(lines, relPath) {
+function countKeys(lines) {
+  return lines.filter((line) => /^\s*['"][a-zA-Z0-9_.-]+['"]\s*:/.test(line)).length;
+}
+
+const EXPORTED = /^export\s+(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(function\*?|class|const|let|type|interface|enum)\s+([A-Za-z_$][\w$]*)/;
+
+/** Exports of a TypeScript module. A capitalised function or const in a .tsx file is a component. */
+function extractTsSymbols(lines, relPath) {
   const symbols = [];
-  const localeMatch = relPath.match(/^public\/js\/i18n\/(?:([^/]+)\/)?(ca|es|en)\.js$/);
-  if (localeMatch) {
-    const namespace = localeMatch[1];
-    const lang = localeMatch[2];
-    let keyCount = 0;
-    for (let i = 0; i < lines.length; i++) {
-      if (/^\s*['"][a-zA-Z0-9_.-]+['"]\s*:/.test(lines[i])) keyCount++;
-    }
-    const label = namespace ? `${namespace}/${lang}` : lang;
-    symbols.push({ kind: 'locale', name: `${label} (${keyCount} keys)`, line: 1 });
-    return symbols;
-  }
-
-  let inProtoMixin = false;
-  let mixinIndent = '';
-  let mixinMethodIndent = null;
-
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+    const match = lines[i].match(EXPORTED);
+    if (!match) continue;
+    const [, keyword, name] = match;
+    let kind = keyword.startsWith('function') ? 'func' : keyword === 'let' ? 'const' : keyword;
+    if (relPath.endsWith('.tsx') && (kind === 'func' || kind === 'const') && /^[A-Z][a-zA-Z0-9]*[a-z]/.test(name)) {
+      kind = 'component';
+    }
+    symbols.push({ kind, name, line: i + 1 });
+  }
+  return symbols;
+}
 
-    if (inProtoMixin && line.startsWith(`${mixinIndent}})`)) {
-      inProtoMixin = false;
-      mixinIndent = '';
-      mixinMethodIndent = null;
-      continue;
-    }
+/** A locale file has one symbol, its key count; `<ns>/<lang>.ts` includes its `.partN` files. */
+function localeSymbols(files) {
+  const counted = files.map((f) => ({ file: f.file, match: f.file.match(LOCALE_FILE), keys: countKeys(f.lines) }));
+  return new Map(counted.map(({ file, match, keys }) => {
+    const [, ns, lang, part] = match;
+    const total = part ? keys : counted
+      .filter((other) => other.match[1] === ns && other.match[2] === lang)
+      .reduce((acc, other) => acc + other.keys, 0);
+    const label = `${ns}/${lang}${part ? ` ${part}` : ''}`;
+    return [file, [{ kind: 'locale', name: `${label} (${total} keys)`, line: 1 }]];
+  }));
+}
 
-    const classMatch = line.match(/^\s*class\s+([A-Za-z_$][\w$]*)/);
-    if (classMatch) {
-      symbols.push({ kind: 'class', name: classMatch[1], line: i + 1 });
-      continue;
-    }
-    const fnMatch = line.match(/^\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/);
-    if (fnMatch) {
-      symbols.push({ kind: 'func', name: fnMatch[1], line: i + 1 });
-      continue;
-    }
-    const protoAssign = line.match(/^(\s*)Object\.assign\(\s*([A-Za-z_$][\w$.]*\.prototype)\b/);
-    if (protoAssign) {
-      symbols.push({ kind: 'mixin', name: protoAssign[2], line: i + 1 });
-      if (/,\s*\{\s*$/.test(line)) {
-        inProtoMixin = true;
-        mixinIndent = protoAssign[1];
-        mixinMethodIndent = null;
-      }
-      continue;
-    }
-    const protoProp = line.match(/^\s*([A-Za-z_$][\w$.]*\.prototype\.[A-Za-z_$][\w$]*)\s*=/);
-    if (protoProp) {
-      symbols.push({ kind: 'method', name: protoProp[1], line: i + 1 });
-      continue;
-    }
-    const methodMatch = line.match(/^( +)(?:async\s+|static\s+|get\s+|set\s+)?([A-Za-z_$][\w$]*)\s*\([^\n]*?\)\s*\{/);
-    if (methodMatch && !JS_CONTROL_KEYWORDS.has(methodMatch[2])) {
-      const indent = methodMatch[1];
-      if (inProtoMixin) {
-        const expected = mixinMethodIndent
-          ? indent === mixinMethodIndent
-          : (indent === mixinIndent || indent === `${mixinIndent}  `);
-        if (expected) {
-          if (!mixinMethodIndent) mixinMethodIndent = indent;
-          symbols.push({ kind: 'method', name: methodMatch[2], line: i + 1 });
-        }
-      } else if (indent === '  ') {
-        symbols.push({ kind: 'method', name: methodMatch[2], line: i + 1 });
-      }
-    }
+/** Functions and classes of a maintenance script. */
+function extractJsSymbols(lines) {
+  const symbols = [];
+  for (let i = 0; i < lines.length; i++) {
+    const match = lines[i].match(/^\s*(?:export\s+)?(?:(class)|(?:async\s+)?function)\s+([A-Za-z_$][\w$]*)/);
+    if (match) symbols.push({ kind: match[1] ? 'class' : 'func', name: match[2], line: i + 1 });
   }
   return symbols;
 }
@@ -265,7 +238,7 @@ function extractHtmlInfo(lines) {
   const assets = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    for (const m of line.matchAll(/(?:href|src)="(\/(?:css|js)\/[^"]+)"/g)) {
+    for (const m of line.matchAll(/(?:href|src)="(\/(?:src|icons)\/[^"]+|\/manifest\.webmanifest)"/g)) {
       assets.push({ path: m[1], line: i + 1 });
     }
   }
@@ -280,19 +253,12 @@ function extractDocHeading(lines) {
   return { title: '', line: 1 };
 }
 
-function classifyJsGroup(relPath) {
-  const parts = relPath.split('/');
-  // public/js/<area>/<sub?>/...
-  if (parts.length >= 5 && parts[2] === 'i18n') {
-    return `i18n/${parts[3]}`;
-  }
-  if (parts.length >= 4 && parts[2] === 'screens') {
-    return `screens/${parts[3]}`;
-  }
-  if (parts.length >= 4 && parts[2] === 'features') {
-    return `features/${parts[3]}`;
-  }
-  return parts[2] || 'other';
+function classifyWebGroup(relPath) {
+  const locale = relPath.match(LOCALE_FILE);
+  if (locale) return `i18n/${locale[1]}`;
+  const parts = relPath.split('/').slice(2); // after web/src/
+  if (parts[0] === 'pages' && parts.length > 2) return `pages/${parts[1]}`;
+  return parts.length > 1 ? parts[0] : 'other';
 }
 
 function buildIndex(rootDir = ROOT) {
@@ -314,58 +280,54 @@ function buildIndex(rootDir = ROOT) {
     }
   }
 
-  const jsFiles = [];
-  for (const abs of walkFiles(path.join(rootDir, 'public', 'js'), (_, name) => name.endsWith('.js'))) {
-    const rel = toPosix(path.relative(rootDir, abs));
-    const { lines } = readLines(abs);
-    jsFiles.push({
-      file: rel,
-      group: classifyJsGroup(rel),
-      lines: lines.length,
-      symbols: extractJsSymbols(lines, rel)
-    });
-  }
+  const sources = walkFiles(path.join(rootDir, 'web', 'src'), (_, name) => /\.tsx?$/.test(name))
+    .map((abs) => ({ file: toPosix(path.relative(rootDir, abs)), lines: readLines(abs).lines }));
+  const locales = localeSymbols(sources.filter((f) => LOCALE_FILE.test(f.file)));
+  const webFiles = sources.map(({ file, lines }) => ({
+    file,
+    group: classifyWebGroup(file),
+    lines: lines.length,
+    symbols: locales.get(file) || extractTsSymbols(lines, file)
+  }));
 
-  const swAbs = path.join(rootDir, 'public', 'sw.js');
-  if (fs.existsSync(swAbs)) {
-    const { lines } = readLines(swAbs);
-    jsFiles.push({
-      file: 'public/sw.js',
-      group: 'pwa',
-      lines: lines.length,
-      symbols: extractJsSymbols(lines, 'public/sw.js')
-    });
-  }
-
+  const stylesRoot = 'web/src/styles';
   const cssFiles = [];
-  for (const abs of walkFiles(path.join(rootDir, 'public', 'css'), (_, name) => name.endsWith('.css'))) {
+  for (const abs of walkFiles(path.join(rootDir, stylesRoot), (_, name) => name.endsWith('.css'))) {
     const rel = toPosix(path.relative(rootDir, abs));
     const { lines } = readLines(abs);
     const info = extractCssInfo(lines);
     cssFiles.push({
       file: rel,
-      entrypoint: path.dirname(rel) === 'public/css',
+      entrypoint: path.posix.dirname(rel) === stylesRoot,
       lines: lines.length,
       imports: info.imports
     });
   }
 
   const htmlFiles = [];
-  for (const abs of walkFiles(path.join(rootDir, 'public'), (_, name) => name.endsWith('.html'))) {
-    const rel = toPosix(path.relative(rootDir, abs));
+  const webDir = path.join(rootDir, 'web');
+  const pageNames = fs.existsSync(webDir) ? fs.readdirSync(webDir).filter((f) => f.endsWith('.html')).sort() : [];
+  for (const name of pageNames) {
+    const { lines } = readLines(path.join(webDir, name));
+    htmlFiles.push({ file: `web/${name}`, lines: lines.length, assets: extractHtmlInfo(lines).assets });
+  }
+
+  const webTests = [];
+  for (const abs of walkFiles(path.join(webDir, 'test'), (_, name) => /\.tsx?$/.test(name))) {
     const { lines } = readLines(abs);
-    const info = extractHtmlInfo(lines);
-    htmlFiles.push({ file: rel, lines: lines.length, assets: info.assets });
+    webTests.push({ file: toPosix(path.relative(rootDir, abs)), lines: lines.length });
   }
 
   const scriptFiles = [];
-  for (const abs of walkFiles(path.join(rootDir, 'scripts'), (_, name) => name.endsWith('.js') || name.endsWith('.py') || name.endsWith('.sh'))) {
+  const isScript = (_, name) => /\.(?:js|mjs|py|sh)$/.test(name);
+  const scriptPaths = ['scripts', 'web/scripts'].flatMap((dir) => walkFiles(path.join(rootDir, dir), isScript));
+  for (const abs of scriptPaths) {
     const rel = toPosix(path.relative(rootDir, abs));
     const { lines } = readLines(abs);
     scriptFiles.push({
       file: rel,
       lines: lines.length,
-      symbols: rel.endsWith('.js') ? extractJsSymbols(lines, rel) : []
+      symbols: /\.m?js$/.test(rel) ? extractJsSymbols(lines) : []
     });
   }
 
@@ -382,7 +344,7 @@ function buildIndex(rootDir = ROOT) {
     .map((d) => path.join(rootDir, d.name));
   const nestedDocs = [
     ...walkFiles(path.join(rootDir, 'docs'), (_, name) => name.endsWith('.md')),
-    ...(fs.existsSync(path.join(rootDir, 'app', 'README.md')) ? [path.join(rootDir, 'app', 'README.md')] : [])
+    ...['app', 'web'].map((dir) => path.join(rootDir, dir, 'README.md')).filter((file) => fs.existsSync(file))
   ];
   for (const abs of [...rootDocs, ...nestedDocs].sort()) {
     const rel = toPosix(path.relative(rootDir, abs));
@@ -397,7 +359,8 @@ function buildIndex(rootDir = ROOT) {
       goFiles: goFiles.length,
       goTests: goTests.length,
       routes: routes.length,
-      jsFiles: jsFiles.length,
+      webFiles: webFiles.length,
+      webTests: webTests.length,
       cssFiles: cssFiles.length,
       htmlFiles: htmlFiles.length,
       scriptFiles: scriptFiles.length,
@@ -407,7 +370,8 @@ function buildIndex(rootDir = ROOT) {
     go: goFiles,
     goTests,
     routes,
-    js: jsFiles,
+    web: webFiles,
+    webTests,
     css: cssFiles,
     html: htmlFiles,
     scripts: scriptFiles,
@@ -421,7 +385,7 @@ function formatSummary(index) {
   const s = index.stats;
   out.push('# Arribo! AI Codebase Index');
   out.push('');
-  out.push(`Counts: ${s.goFiles} Go files (+${s.goTests} tests), ${s.routes} routes, ${s.jsFiles} JS modules, ${s.cssFiles} CSS files, ${s.htmlFiles} HTML shells, ${s.scriptFiles} scripts, ${s.testFiles} Node tests, ${s.docFiles} docs.`);
+  out.push(`Counts: ${s.goFiles} Go files (+${s.goTests} tests), ${s.routes} routes, ${s.webFiles} frontend modules, ${s.cssFiles} CSS files, ${s.htmlFiles} HTML shells, ${s.scriptFiles} scripts, ${s.testFiles} Node tests, ${s.webTests} web test files, ${s.docFiles} docs.`);
   out.push('');
 
   out.push('## Go Backend (`app/`)');
@@ -433,36 +397,35 @@ function formatSummary(index) {
   }
   out.push('');
 
-  out.push('## Frontend JS (`public/js/`)');
+  out.push('## Frontend (`web/src/`)');
   const groups = new Map();
-  for (const f of index.js) {
+  for (const f of index.web) {
     if (!groups.has(f.group)) groups.set(f.group, []);
     groups.get(f.group).push(f);
   }
   for (const [group, files] of [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
     const totalLines = files.reduce((acc, f) => acc + f.lines, 0);
-    const groupPrefix = `public/js/${group}/`;
-    const names = files.map((f) => {
-      const displayName = f.file.startsWith(groupPrefix) ? f.file.slice(groupPrefix.length) : path.basename(f.file);
-      return `${displayName}(${f.lines}L)`;
-    }).join(', ');
+    let prefix = `web/src/${group}/`;
+    if (group.startsWith('i18n/')) prefix = `web/src/shared/i18n/dict/${group.slice(5)}/`;
+    else if (group === 'other') prefix = 'web/src/';
+    const names = files.map((f) => `${f.file.slice(prefix.length)}(${f.lines}L)`).join(', ');
     out.push(`- **${group}** (${files.length} files, ${totalLines}L): ${names}`);
   }
   out.push('');
 
-  out.push('## Frontend CSS Entrypoints (`public/css/`)');
+  out.push('## CSS Entrypoints (`web/src/styles/`)');
   for (const f of index.css.filter((c) => c.entrypoint)) {
     out.push(`- ${f.file} (${f.imports.length} @imports)`);
   }
   out.push('');
 
-  out.push('## HTML Shells (`public/*.html`)');
+  out.push('## Pages (`web/*.html`)');
   for (const f of index.html) {
     out.push(`- ${f.file} (${f.lines}L, ${f.assets.length} local assets)`);
   }
   out.push('');
 
-  out.push('Tip: use `--search <term>`, `--area <go|routes|js|css|html|scripts|tests|docs>`, `--sizes [--max 950]`, or `--json`.');
+  out.push('Tip: use `--search <term>`, `--area <go|routes|js|css|html|scripts|tests|docs>`, `--sizes [--max 500]`, or `--json`.');
   return out.join('\n');
 }
 
@@ -487,16 +450,16 @@ function formatArea(index, area) {
     }
     return out.join('\n');
   }
-  if (key === 'js') {
-    out.push('# Area: Frontend JS (`public/js/`)');
-    for (const f of index.js) {
+  if (key === 'js' || key === 'web') {
+    out.push('# Area: Frontend (`web/src/`)');
+    for (const f of index.web) {
       const syms = f.symbols.slice(0, 12).map((sym) => `${sym.name}:${sym.line}`).join(', ');
       out.push(`- ${f.file} (${f.lines}L)${syms ? ` — ${syms}` : ''}`);
     }
     return out.join('\n');
   }
   if (key === 'css') {
-    out.push('# Area: Frontend CSS (`public/css/`)');
+    out.push('# Area: Styles (`web/src/styles/`)');
     for (const f of index.css) {
       const tag = f.entrypoint ? ` [entrypoint, ${f.imports.length} imports]` : '';
       out.push(`- ${f.file} (${f.lines}L)${tag}`);
@@ -504,7 +467,7 @@ function formatArea(index, area) {
     return out.join('\n');
   }
   if (key === 'html') {
-    out.push('# Area: HTML Shells (`public/*.html`)');
+    out.push('# Area: Pages (`web/*.html`)');
     for (const f of index.html) {
       out.push(`\n## ${f.file} (${f.lines}L)`);
       for (const a of f.assets) out.push(`- ${a.path} (${f.file}:${a.line})`);
@@ -520,7 +483,9 @@ function formatArea(index, area) {
     return out.join('\n');
   }
   if (key === 'tests') {
-    out.push('# Area: Tests (`test/` & `app/*_test.go`)');
+    out.push('# Area: Tests (`test/`, `web/test/` & `app/*_test.go`)');
+    out.push(`\n## Web tests (${index.webTests.length})`);
+    for (const f of index.webTests) out.push(`- ${f.file} (${f.lines}L)`);
     out.push(`\n## Node tests (${index.tests.length})`);
     for (const f of index.tests) out.push(`- ${f.file} (${f.lines}L)`);
     out.push(`\n## Go tests (${index.goTests.length})`);
@@ -556,10 +521,10 @@ function searchIndex(index, query, limit = 40) {
       if (sym.name.toLowerCase().includes(q)) push(`go-${sym.kind}`, sym.name, f.file, sym.line);
     }
   }
-  for (const f of index.js) {
-    if (f.file.toLowerCase().includes(q)) push('js-file', `${f.file} (${f.lines}L)`, f.file, 1);
+  for (const f of index.web) {
+    if (f.file.toLowerCase().includes(q)) push('web-file', `${f.file} (${f.lines}L)`, f.file, 1);
     for (const sym of f.symbols) {
-      if (sym.name.toLowerCase().includes(q)) push(`js-${sym.kind}`, sym.name, f.file, sym.line);
+      if (sym.name.toLowerCase().includes(q)) push(`web-${sym.kind}`, sym.name, f.file, sym.line);
     }
   }
   for (const f of index.css) {
@@ -574,6 +539,9 @@ function searchIndex(index, query, limit = 40) {
   for (const f of index.tests) {
     if (f.file.toLowerCase().includes(q)) push('test', `${f.file} (${f.lines}L)`, f.file, 1);
   }
+  for (const f of index.webTests) {
+    if (f.file.toLowerCase().includes(q)) push('web-test', `${f.file} (${f.lines}L)`, f.file, 1);
+  }
   for (const f of index.goTests) {
     if (f.file.toLowerCase().includes(q)) push('go-test', `${f.file} (${f.lines}L)`, f.file, 1);
   }
@@ -585,9 +553,9 @@ function searchIndex(index, query, limit = 40) {
   return hits;
 }
 
-function formatSizes(index, maxLines = 950) {
+function formatSizes(index, maxLines = 500) {
   const all = [
-    ...index.js.map((f) => ({ area: 'js', file: f.file, lines: f.lines })),
+    ...index.web.map((f) => ({ area: 'web', file: f.file, lines: f.lines })),
     ...index.css.map((f) => ({ area: 'css', file: f.file, lines: f.lines })),
     ...index.go.map((f) => ({ area: 'go', file: f.file, lines: f.lines }))
   ].sort((a, b) => b.lines - a.lines);
@@ -606,7 +574,7 @@ function formatSizes(index, maxLines = 950) {
 }
 
 function parseArgs(argv) {
-  const opts = { mode: 'summary', query: '', area: '', limit: 40, max: 950, writePath: '' };
+  const opts = { mode: 'summary', query: '', area: '', limit: 40, max: 500, writePath: '' };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') opts.mode = 'help';
@@ -622,7 +590,7 @@ function parseArgs(argv) {
     } else if (arg === '--limit') {
       opts.limit = Math.max(1, parseInt(argv[++i], 10) || 40);
     } else if (arg === '--max') {
-      opts.max = Math.max(1, parseInt(argv[++i], 10) || 950);
+      opts.max = Math.max(1, parseInt(argv[++i], 10) || 500);
     } else if (arg === '--write') {
       opts.mode = 'write';
       const next = argv[i + 1];
@@ -646,7 +614,7 @@ function printHelp() {
     '  --area <name>             Inspect one area: go, routes, js, css, html, scripts, tests, docs',
     '  --search, -s <query>      Search symbols, routes, files, and docs (exact file:line)',
     '  --limit <N>               Max search results (default: 40)',
-    '  --sizes [--max <N>]       List largest source files and check god-file ceiling (default: 950)',
+    '  --sizes [--max <N>]       List largest source files and check god-file ceiling (default: 500)',
     '  --json                    Emit full machine-readable JSON index to stdout',
     '  --write [path]            Write JSON index to disk (default: .cache/ai-index.json)',
     '  --help, -h                Show this help'
@@ -668,7 +636,7 @@ function main(argv = process.argv.slice(2)) {
     const dest = path.resolve(ROOT, opts.writePath);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, JSON.stringify(index, null, 2) + '\n', 'utf8');
-    console.log(`Wrote AI index to ${toPosix(path.relative(ROOT, dest))} (${index.stats.goFiles} Go, ${index.stats.jsFiles} JS, ${index.stats.cssFiles} CSS, ${index.stats.routes} routes).`);
+    console.log(`Wrote AI index to ${toPosix(path.relative(ROOT, dest))} (${index.stats.goFiles} Go, ${index.stats.webFiles} web, ${index.stats.cssFiles} CSS, ${index.stats.routes} routes).`);
     return 0;
   }
   if (opts.mode === 'area') {

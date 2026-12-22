@@ -52,6 +52,21 @@ function createTempRepo() {
     writeFile(path.join(dir, doc), `# ${doc}\n`);
   }
 
+  // Stand-ins for web/'s own checks: each records that it ran and fails on a marker in web/src.
+  writeFile(path.join(dir, 'web', 'package.json'), JSON.stringify({
+    scripts: { typecheck: 'node check.js typecheck', lint: 'node check.js lint' }
+  }));
+  writeFile(path.join(dir, 'web', 'check.js'), [
+    "const fs = require('node:fs');",
+    'const name = process.argv[2];',
+    "fs.appendFileSync('node_modules/ran.log', name + '\\n');",
+    "const bad = fs.existsSync('src') && fs.readdirSync('src', { recursive: true })",
+    "  .some((f) => f.endsWith('.ts') && fs.readFileSync('src/' + f, 'utf8').includes('BAD_' + name));",
+    "if (bad) { console.error(name + ' failed'); process.exit(1); }"
+  ].join('\n') + '\n');
+  fs.mkdirSync(path.join(dir, 'web', 'node_modules'));
+  writeFile(path.join(dir, '.gitignore'), 'node_modules\n');
+
   run('git', ['add', '.'], { cwd: dir });
   const initialCommit = run('git', ['commit', '-m', 'init', '--no-verify'], { cwd: dir });
   assert.equal(initialCommit.status, 0, `initial commit failed: ${initialCommit.stderr}`);
@@ -101,6 +116,13 @@ function createMinimalBinDir(commands) {
       hookDocsPatterns.has(doc),
       `.githooks/pre-commit need_docs trigger must include ${doc} from scripts/docs_check.js`
     );
+  }
+
+  // The hook runs these two scripts of web/.
+  const webScripts = JSON.parse(fs.readFileSync(path.join(ROOT, 'web', 'package.json'), 'utf8')).scripts;
+  for (const name of ['typecheck', 'lint']) {
+    assert.equal(typeof webScripts[name], 'string', `web/package.json must define ${name}`);
+    assert.ok(hookText.includes(`cd web && npm run -s ${name}`), `.githooks/pre-commit must run web's ${name}`);
   }
 
   // Running prepare outside a git worktree must exit 0.
@@ -233,30 +255,30 @@ try {
 
   // 2e. JS syntax error fails.
   {
-    writeFile(path.join(repoDir, 'public', 'js', 'bad_syntax.js'), 'function broken( {\n');
-    run('git', ['add', 'public/js/bad_syntax.js'], { cwd: repoDir });
+    writeFile(path.join(repoDir, 'scripts', 'bad_syntax.js'), 'function broken( {\n');
+    run('git', ['add', 'scripts/bad_syntax.js'], { cwd: repoDir });
     const badSyntax = run('git', ['commit', '-m', 'js syntax error'], { cwd: repoDir });
     assert.notEqual(badSyntax.status, 0, 'JS syntax error should block commit');
     assert.ok(
       (badSyntax.stdout + badSyntax.stderr).includes('Syntax Error'),
       `expected syntax error output: ${badSyntax.stdout}${badSyntax.stderr}`
     );
-    run('git', ['reset', 'HEAD', '--', 'public/js/bad_syntax.js'], { cwd: repoDir });
-    fs.rmSync(path.join(repoDir, 'public', 'js', 'bad_syntax.js'));
+    run('git', ['reset', 'HEAD', '--', 'scripts/bad_syntax.js'], { cwd: repoDir });
+    fs.rmSync(path.join(repoDir, 'scripts', 'bad_syntax.js'));
   }
 
   // 2f. JS/CJS ESLint errors and warnings fail; valid JS and CJS pass.
   {
-    writeFile(path.join(repoDir, 'public', 'js', 'bad_lint.js'), 'const x = 1;\nx = 2;\n');
-    run('git', ['add', 'public/js/bad_lint.js'], { cwd: repoDir });
+    writeFile(path.join(repoDir, 'scripts', 'bad_lint.js'), 'const x = 1;\nx = 2;\n');
+    run('git', ['add', 'scripts/bad_lint.js'], { cwd: repoDir });
     const badLint = run('git', ['commit', '-m', 'js eslint error'], { cwd: repoDir });
     assert.notEqual(badLint.status, 0, 'JS ESLint error should block commit');
     assert.ok(
       (badLint.stdout + badLint.stderr).includes('no-const-assign'),
       `expected no-const-assign in output: ${badLint.stdout}${badLint.stderr}`
     );
-    run('git', ['reset', 'HEAD', '--', 'public/js/bad_lint.js'], { cwd: repoDir });
-    fs.rmSync(path.join(repoDir, 'public', 'js', 'bad_lint.js'));
+    run('git', ['reset', 'HEAD', '--', 'scripts/bad_lint.js'], { cwd: repoDir });
+    fs.rmSync(path.join(repoDir, 'scripts', 'bad_lint.js'));
 
     writeFile(path.join(repoDir, 'test', 'warn_lint.js'), 'const unusedVar = 1;\n');
     run('git', ['add', 'test/warn_lint.js'], { cwd: repoDir });
@@ -269,8 +291,8 @@ try {
     run('git', ['reset', 'HEAD', '--', 'test/warn_lint.js'], { cwd: repoDir });
     fs.rmSync(path.join(repoDir, 'test', 'warn_lint.js'));
 
-    writeFile(path.join(repoDir, 'public', 'js', 'good.js'), 'window.arriboHookTest = 1;\n');
-    run('git', ['add', 'public/js/good.js'], { cwd: repoDir });
+    writeFile(path.join(repoDir, 'scripts', 'good.js'), 'globalThis.arriboHookTest = 1;\n');
+    run('git', ['add', 'scripts/good.js'], { cwd: repoDir });
     const goodJs = run('git', ['commit', '-m', 'valid js'], { cwd: repoDir });
     assert.equal(goodJs.status, 0, `valid JS should pass: ${goodJs.stdout}${goodJs.stderr}`);
 
@@ -356,7 +378,7 @@ try {
     assert.equal(renameFixed.status, 0, `rename with updated link should pass: ${renameFixed.stdout}${renameFixed.stderr}`);
   }
 
-  // 2h. Expanded docs triggers: UI_GUIDE.md, app/README.md, and deleted public/* files trigger docs_check.js.
+  // 2h. Expanded docs triggers: UI_GUIDE.md, app/README.md, and deleted web/* files trigger docs_check.js.
   {
     writeFile(path.join(repoDir, 'UI_GUIDE.md'), '# UI Guide\n```css\nbody { color: red; }\n');
     run('git', ['add', 'UI_GUIDE.md'], { cwd: repoDir });
@@ -371,7 +393,7 @@ try {
     const goodUiGuide = run('git', ['commit', '-m', 'valid UI_GUIDE.md'], { cwd: repoDir });
     assert.equal(goodUiGuide.status, 0, `valid UI_GUIDE.md should pass: ${goodUiGuide.stdout}${goodUiGuide.stderr}`);
 
-    writeFile(path.join(repoDir, 'app', 'README.md'), '# App\nMissing `public/js/missing_app_ref.js`.\n');
+    writeFile(path.join(repoDir, 'app', 'README.md'), '# App\nMissing `web/src/missing_app_ref.ts`.\n');
     run('git', ['add', 'app/README.md'], { cwd: repoDir });
     const badAppReadme = run('git', ['commit', '-m', 'broken path in app/README.md'], { cwd: repoDir });
     assert.notEqual(badAppReadme.status, 0, 'broken backticked path in app/README.md should block commit');
@@ -383,81 +405,94 @@ try {
     run('git', ['add', 'app/README.md'], { cwd: repoDir });
     const goodAppReadme = run('git', ['commit', '-m', 'valid app/README.md'], { cwd: repoDir });
     assert.equal(goodAppReadme.status, 0, `valid app/README.md should pass: ${goodAppReadme.stdout}${goodAppReadme.stderr}`);
-
-    // Deleting a public/* file referenced in README.md must trigger docs_check.js and block commit.
-    writeFile(path.join(repoDir, 'public', 'js', 'ephemeral.js'), 'window.__ephemeral = 1;\n');
-    writeFile(path.join(repoDir, 'README.md'), '# README\nUses `public/js/ephemeral.js`.\n');
-    run('git', ['add', 'public/js/ephemeral.js', 'README.md'], { cwd: repoDir });
-    const addPublic = run('git', ['commit', '-m', 'add public file referenced in README'], { cwd: repoDir });
-    assert.equal(addPublic.status, 0, `adding referenced public file should pass: ${addPublic.stdout}${addPublic.stderr}`);
-
-    run('git', ['rm', 'public/js/ephemeral.js'], { cwd: repoDir });
-    const delPublic = run('git', ['commit', '-m', 'delete referenced public file'], { cwd: repoDir });
-    assert.notEqual(delPublic.status, 0, 'deleting referenced public/* file should trigger docs_check and block commit');
-    assert.ok(
-      (delPublic.stdout + delPublic.stderr).includes('public/js/ephemeral.js'),
-      `expected missing backticked path for deleted public file: ${delPublic.stdout}${delPublic.stderr}`
-    );
-    run('git', ['reset', 'HEAD', '--', 'public/js/ephemeral.js'], { cwd: repoDir });
-    run('git', ['checkout', '--', 'public/js/ephemeral.js'], { cwd: repoDir });
   }
 
-  // 2h. Staged edits to UI_GUIDE.md, app/README.md, and public/* trigger docs_check.js
-  // and verify backticked public/js/... and public/css/... paths exist on disk.
+  // 2i. A documented web/ file: adding it passes, deleting it blocks, and staging web/ alone
+  // runs docs_check.js even when no doc is staged.
   {
-    writeFile(path.join(repoDir, 'UI_GUIDE.md'), '# UI_GUIDE\nSee `public/css/missing-sheet.css`.\n');
+    const sheet = 'web/src/styles/components/present.css';
+    writeFile(path.join(repoDir, 'UI_GUIDE.md'), `# UI_GUIDE\nSee \`${sheet}\`.\n`);
     run('git', ['add', 'UI_GUIDE.md'], { cwd: repoDir });
     const badUiGuide = run('git', ['commit', '-m', 'broken css path in UI_GUIDE'], { cwd: repoDir });
     assert.notEqual(badUiGuide.status, 0, 'broken backticked CSS path in UI_GUIDE.md should block commit');
     assert.ok(
-      /Missing (?:frontend|backticked) path.*public\/css\/missing-sheet\.css/.test(badUiGuide.stdout + badUiGuide.stderr),
-      `expected missing frontend path error: ${badUiGuide.stdout}${badUiGuide.stderr}`
+      (badUiGuide.stdout + badUiGuide.stderr).includes(sheet),
+      `expected missing path error: ${badUiGuide.stdout}${badUiGuide.stderr}`
     );
 
-    writeFile(path.join(repoDir, 'public', 'css', 'present.css'), 'body { margin: 0; }\n');
-    writeFile(path.join(repoDir, 'UI_GUIDE.md'), '# UI_GUIDE\nSee `public/css/present.css`.\n');
-    run('git', ['add', 'UI_GUIDE.md', 'public/css/present.css'], { cwd: repoDir });
+    writeFile(path.join(repoDir, sheet), 'body { margin: 0; }\n');
+    run('git', ['add', 'UI_GUIDE.md', sheet], { cwd: repoDir });
     const goodUiGuide = run('git', ['commit', '-m', 'valid css path in UI_GUIDE'], { cwd: repoDir });
     assert.equal(goodUiGuide.status, 0, `valid UI_GUIDE.md should pass: ${goodUiGuide.stdout}${goodUiGuide.stderr}`);
 
-    writeFile(path.join(repoDir, 'app', 'README.md'), '# app/README\nSee `public/js/missing-script.js`.\n');
-    run('git', ['add', 'app/README.md'], { cwd: repoDir });
-    const badAppReadme = run('git', ['commit', '-m', 'broken js path in app/README'], { cwd: repoDir });
-    assert.notEqual(badAppReadme.status, 0, 'broken backticked JS path in app/README.md should block commit');
+    run('git', ['rm', sheet], { cwd: repoDir });
+    const delSheet = run('git', ['commit', '-m', 'delete documented css'], { cwd: repoDir });
+    assert.notEqual(delSheet.status, 0, 'deleting a documented web/ file should trigger docs_check and block commit');
     assert.ok(
-      /Missing (?:frontend|backticked) path.*public\/js\/missing-script\.js/.test(badAppReadme.stdout + badAppReadme.stderr),
-      `expected missing frontend path error: ${badAppReadme.stdout}${badAppReadme.stderr}`
+      (delSheet.stdout + delSheet.stderr).includes(`Missing backticked path at line 2: ${sheet}`),
+      `expected missing path error on delete: ${delSheet.stdout}${delSheet.stderr}`
     );
+    run('git', ['reset', 'HEAD', '--', sheet], { cwd: repoDir });
+    run('git', ['checkout', '--', sheet], { cwd: repoDir });
 
-    writeFile(path.join(repoDir, 'app', 'README.md'), '# app/README\nSee `public/js/good.js`.\n');
-    run('git', ['add', 'app/README.md'], { cwd: repoDir });
-    const goodAppReadme = run('git', ['commit', '-m', 'valid js path in app/README'], { cwd: repoDir });
-    assert.equal(goodAppReadme.status, 0, `valid app/README.md should pass: ${goodAppReadme.stdout}${goodAppReadme.stderr}`);
-
-    // Deleting a documented public/* file triggers docs_check.js and blocks commit.
-    run('git', ['rm', 'public/css/present.css'], { cwd: repoDir });
-    const delPublic = run('git', ['commit', '-m', 'delete documented css'], { cwd: repoDir });
-    assert.notEqual(delPublic.status, 0, 'deleting a documented public/* file should trigger docs_check and block commit');
+    writeFile(path.join(repoDir, 'UI_GUIDE.md'), '# UI_GUIDE\nSee `web/src/not-there.ts`.\n');
+    writeFile(path.join(repoDir, 'web', 'src', 'sample.ts'), 'export const sample = 1;\n');
+    run('git', ['add', 'web/src/sample.ts'], { cwd: repoDir });
+    const webEdit = run('git', ['commit', '-m', 'edit web with broken doc'], { cwd: repoDir });
+    assert.notEqual(webEdit.status, 0, 'staging a web/ edit should trigger docs_check.js');
     assert.ok(
-      /Missing (?:frontend|backticked) path.*public\/css\/present\.css/.test(delPublic.stdout + delPublic.stderr),
-      `expected missing frontend path error on delete: ${delPublic.stdout}${delPublic.stderr}`
+      (webEdit.stdout + webEdit.stderr).includes('web/src/not-there.ts'),
+      `expected docs_check failure on web/ edit: ${webEdit.stdout}${webEdit.stderr}`
     );
-    run('git', ['reset', 'HEAD', '--', 'public/css/present.css'], { cwd: repoDir });
-    run('git', ['checkout', '--', 'public/css/present.css'], { cwd: repoDir });
-
-    // Editing a public/* file triggers docs_check.js even when no doc file is staged.
-    writeFile(path.join(repoDir, 'UI_GUIDE.md'), '# UI_GUIDE\nSee `public/js/not-there.js`.\n');
-    writeFile(path.join(repoDir, 'public', 'js', 'screens', 'main', 'sample.js'), '(function () { window.__s = 1; })();\n');
-    run('git', ['add', 'public/js/screens/main/sample.js'], { cwd: repoDir });
-    const publicEdit = run('git', ['commit', '-m', 'edit public js with broken doc'], { cwd: repoDir });
-    assert.notEqual(publicEdit.status, 0, 'staging public/* edit should trigger docs_check.js');
-    assert.ok(
-      /Missing (?:frontend|backticked) path.*public\/js\/not-there\.js/.test(publicEdit.stdout + publicEdit.stderr),
-      `expected docs_check failure on public/* edit: ${publicEdit.stdout}${publicEdit.stderr}`
-    );
-    run('git', ['reset', 'HEAD', '--', 'public/js/screens/main/sample.js'], { cwd: repoDir });
-    fs.rmSync(path.join(repoDir, 'public/js/screens/main/sample.js'));
+    run('git', ['reset', 'HEAD', '--', 'web/src/sample.ts'], { cwd: repoDir });
+    fs.rmSync(path.join(repoDir, 'web', 'src', 'sample.ts'));
     run('git', ['checkout', '--', 'UI_GUIDE.md'], { cwd: repoDir });
+  }
+
+  // 2j. Staged web/ files are type-checked and linted by web/'s own scripts.
+  {
+    const log = path.join(repoDir, 'web', 'node_modules', 'ran.log');
+    const ran = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean) : []);
+    const commitFile = (rel, content, message) => {
+      writeFile(path.join(repoDir, rel), content);
+      run('git', ['add', rel], { cwd: repoDir });
+      fs.rmSync(log, { force: true });
+      return run('git', ['commit', '-m', message], { cwd: repoDir });
+    };
+    const unstage = (rel) => {
+      run('git', ['reset', 'HEAD', '--', rel], { cwd: repoDir });
+      fs.rmSync(path.join(repoDir, rel));
+    };
+
+    const good = commitFile('web/src/good.ts', 'export const good = 1;\n', 'valid ts');
+    assert.equal(good.status, 0, `valid web file should pass: ${good.stdout}${good.stderr}`);
+    assert.deepEqual(ran(), ['typecheck', 'lint']);
+
+    for (const check of ['typecheck', 'lint']) {
+      const bad = commitFile('web/src/bad.ts', `// BAD_${check}\n`, `${check} failure`);
+      assert.notEqual(bad.status, 0, `a ${check} failure in web/ should block the commit`);
+      assert.ok((bad.stdout + bad.stderr).includes(`${check} failed`), `${bad.stdout}${bad.stderr}`);
+      unstage('web/src/bad.ts');
+    }
+
+    const outside = commitFile('scripts/other.js', 'globalThis.other = 1;\n', 'no web files');
+    assert.equal(outside.status, 0, `${outside.stdout}${outside.stderr}`);
+    assert.deepEqual(ran(), [], 'web checks must not run without web/ changes');
+
+    run('git', ['rm', 'web/src/good.ts'], { cwd: repoDir });
+    fs.rmSync(log, { force: true });
+    const deletion = run('git', ['commit', '-m', 'delete web file'], { cwd: repoDir });
+    assert.equal(deletion.status, 0, `${deletion.stdout}${deletion.stderr}`);
+    assert.deepEqual(ran(), ['typecheck', 'lint'], 'a deletion under web/ can break the types');
+
+    fs.rmSync(path.join(repoDir, 'web', 'node_modules'), { recursive: true });
+    const notInstalled = commitFile('web/src/later.ts', 'export const later = 1;\n', 'no web deps');
+    assert.notEqual(notInstalled.status, 0, 'web files without web/node_modules must fail');
+    assert.ok(
+      (notInstalled.stdout + notInstalled.stderr).includes('web/node_modules is missing'),
+      `expected a clear message: ${notInstalled.stdout}${notInstalled.stderr}`
+    );
+    unstage('web/src/later.ts');
   }
 
   console.log('githooks_test: all checks passed.');

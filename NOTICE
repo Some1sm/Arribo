@@ -45,6 +45,10 @@ David Cepero:
     GTFS-RT, SIRI, map tiles, geocoding) is likewise under its providers'
     terms.
   - The certificate authority certificates in src/data/certs/ (Sectigo).
-  - Go modules listed in app/go.mod and npm packages listed in package.json,
-    each under its own license.
-  - Leaflet (BSD-2-Clause), loaded from a CDN by the web pages.
+  - Go modules listed in app/go.mod and npm packages listed in package.json
+    and web/package.json, each under its own license.
+  - Libraries built into the scripts that the web pages load:
+      Leaflet (BSD-2-Clause), Copyright (c) 2010-2023 Volodymyr Agafonkin,
+      Copyright (c) 2010-2011 CloudMade;
+      Solid, the solid-js and @solidjs packages (MIT), Copyright (c)
+      2016-2025 Ryan Carniato.

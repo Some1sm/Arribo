@@ -4,7 +4,7 @@ This file provides guidance to AI coding agents (Claude Code, Antigravity/Gemini
 
 ## Project
 
-Arribo! is a real-time transit platform for **Catalonia** — originating from **Mataró Bus Urbà L1–L8** (8 lines, 155 stops) and expanded across regional rail, metro, tram, and metropolitan/interurban bus networks: live map/arrivals, multimodal journey planner, and historical punctuality "Observatori". The server is one static **Go** binary (`app/`, Go 1.26, SQLite's C library via mattn/go-sqlite3, linked statically by `app/build.sh`); the frontend is vanilla JS/CSS in `public/`, with no build step for development (Docker runs `scripts/minify_public.js` in a Node stage to bundle CSS entrypoints via `scripts/lib/css_bundle.js`, emit shared esbuild JS chunks `js/bundles/common.bundle.js` and `js/bundles/feature-map.bundle.js` plus slim per-page bundles `js/bundles/<page>.bundle.js`, preserve split on-demand locale files, and rewrite HTML `<script>` tags plus `public/sw.js`). Node is only used for that build step, the 81 browser/data test suites, and maintenance scripts.
+Arribo! is a real-time transit platform for **Catalonia** — originating from **Mataró Bus Urbà L1–L8** (8 lines, 155 stops) and expanded across regional rail, metro, tram, and metropolitan/interurban bus networks: live map/arrivals, multimodal journey planner, and historical punctuality "Observatori". The server is one static **Go** binary (`app/`, Go 1.26, SQLite's C library via mattn/go-sqlite3, linked statically by `app/build.sh`); the frontend is TypeScript + Solid 2 + Vite in `web/`, which `scripts/build_public.js` builds into the served `public/` folder (generated, not in git). Node is only used for that build, the tests (`test/`, `web/test/`) and maintenance scripts.
 
 The Go server was ported from a Node/Express backend (removed 2026-11-13) and kept its HTTP contract byte for byte: JSON key order, number formatting, headers and error texts. [app/README.md](app/README.md) explains how (the `Obj` ordered object, the `World` lock standing in for the event loop) and lists transport-level differences.
 
@@ -32,13 +32,15 @@ Production does not use this: a push to `main` deploys (see *Deploying*).
 Node side (browser code, scripts):
 
 ```bash
-npm ci                  # dev tools only: esbuild, eslint
+npm ci                  # root tools (ESLint)
 npm run test:syntax     # vm.Script parse of every .js in the repo
-npm run lint            # ESLint (correctness rules; --max-warnings 0 fails on warnings)
+npm run lint            # ESLint for scripts/ and test/ (--max-warnings 0 fails on warnings)
 npm test                # auto-discovers test/*.js, one process per suite, isolated temp storage
 npm run test:list       # show which suites run
 npm run index           # low-context AI codebase index (--summary, --area, --search, --sizes, --write)
-node scripts/docs_check.js   # validates relative links + npm scripts in core docs + UI_GUIDE + app/README
+node scripts/docs_check.js   # validates links, paths, scripts, routes and settings in the guides
+npm run build           # scripts/build_public.js: web/ into public/ (needs npm ci in web/)
+(cd web && npm ci && npm run typecheck && npm run lint && npm test)   # npm run dev proxies /api to :3000
 ```
 
 **Operational / data scripts**
@@ -59,10 +61,10 @@ node scripts/history_backup.js backup <src.db> <dest.db>   # also: verify | rest
 ### Two worlds, strict ownership
 
 ```
-Browser (vanilla JS + Leaflet)
+Browser (TypeScript + Solid, Leaflet)
       │  /api/* (GET/HEAD only, read-only guard + rate limit)
 Server world  ── app/server.go (+ server_probes.go, express.go, qs.go)
-      │  • serves public/, owns in-memory fleet + report caches
+      │  • serves the built public/, owns in-memory fleet + report caches
       │  • flight recorder = server-side MEMORY replica only
       │  WorkerBridge (app/bridge.go): start, heartbeat, watchdog, restart
       │  DB_REQUEST / DB_RESPONSE  +  REPORT / INGEST_* messages (JSON round trip)
@@ -109,9 +111,9 @@ The platform distinguishes three things and must not conflate them: **fresh GPS*
 
 ### Frontend
 
-`public/` has 4 HTML shells (`index.html`, `dades.html`, `fonts.html`, `sobre.html`), modular JS in `public/js/{i18n,shared,features,screens}/` (`screens/{main,observatori,sources,about}/`), and modular CSS in `public/css/{core,components,screens,dades}/` imported via `@import`-only entrypoints (`base.css`, `index.css`, `dades.css`). The journey planner (`/plan`) is Solid + TypeScript in `web/` ([web/README.md](web/README.md)). `scripts/lib/css_bundle.js` bundles CSS entrypoints and `scripts/minify_public.js` emits shared esbuild JS chunks (`js/bundles/common.bundle.js`) plus slim per-page bundles (`js/bundles/<page>.bundle.js`), preserves split on-demand locale files, minifies bundled CSS, and rewrites HTML `<script>` tags plus `public/sw.js`; `test/helpers/frontendLoader.cjs` loads modular slices for the 81 Node test suites. `public/sw.js` **and** HTML `?v=` asset versions move together. Dynamic arrivals, fleet, and planner responses stay out of offline caches; catalog and stop search may cache (32 entries, 24h TTL).
+[web/README.md](web/README.md) is the guide: five pages (`web/*.html`, code in `web/src/pages/`), maps in `web/src/map/`, shared code in `web/src/shared/` (strings in `shared/i18n/dict/`, namespaces `common`, `main`, `dades`, `plan`, `static`), styles in `web/src/styles/` behind `base.css`, `index.css`, `dades.css` and `plan.css`, the pre-paint script in `web/src/boot/` and the service worker in `web/src/sw/`. `public/` is build output: never edit it; file names are hashed, so there is nothing to version by hand. Dynamic arrivals, fleet, and planner responses stay out of offline caches; catalog and stop search may cache (32 entries, 24h TTL).
 
-Vanilla-JS constraints: Leaflet canvas renderer, event delegation, bounded caches, visibility deep sleep, async state guards (stale-search invalidation in `web/src/pages/plan/planner.ts`), scrollable departure boards. [UI_GUIDE.md](UI_GUIDE.md) defines tokens (`--c10-primary`, `--bg-surface*`, `--btn-*`), `150 ms` `cubic-bezier(0.2, 0, 0, 1)`, and button hierarchy.
+Rules: no `fetch` outside `shared/api`, no Leaflet outside `web/src/map/`, no inline or third-party scripts (CSP), never `x()!` inside `<Show>` (use `held()`), no source file over 500 lines. Solid 2 is not Solid 1: read `web/node_modules/solid-js/skills/`. Keep the Leaflet canvas renderer, bounded caches, visibility deep sleep and stale-answer guards. [UI_GUIDE.md](UI_GUIDE.md) defines tokens (`--c10-primary`, `--bg-surface*`, `--btn-*`), `150 ms` `cubic-bezier(0.2, 0, 0, 1)`, and button hierarchy.
 
 ### Data files
 
@@ -128,7 +130,7 @@ Timetables (`src/data/mataro_schedules*.json`), routes and stops (`data/cities/m
 | `ORS_BASE_URL` / `ORS_API_KEY` | unset | Walking is **disabled** without these; there is no silent public-provider default |
 | `TRUSTED_PROXIES` | unset | Feeds the trusted-proxy check |
 | `MATARO_SIRI_ACCOUNT_ID` / `MATARO_SIRI_ACCOUNT_KEY` | built-in Avanza defaults | Override the SIRI account; public well-known values, not secrets |
-| `ARRIBO_ROOT` | the binary's directory | Holds `public/`, `src/data/` and `data/` |
+| `ARRIBO_ROOT` | the binary's directory | Holds `public/` (built), `src/data/` and `data/` |
 | `GOGC` / `GOMEMLIMIT` | `50` / `384MiB` in compose | See *Memory* in [app/README.md](app/README.md) |
 | `ARRIBO_MOVENTIS` / `_MARESME` / `_ALL` / `_VALLES` | `1` in compose | Moventis stop-prediction pollers (`moventis.go`, ≥11s crawl-delay + backoff, `/api/moventis`), NAP feeds (`moventisnap*.go`), Vallès Sarbus + Lleida `120/121/122/401` (`moventisvalles.go`) |
 | `ARRIBO_MOVENTIS_LINES` | unset | Optional comma-separated Moventis line IDs overriding the default Mataró/Maresme list (`moventis.go`) |
@@ -156,6 +158,7 @@ Validate before reporting done — a run is not finished while a check is red:
 # Go (in app/: golang:1.26-alpine with `apk add gcc musl-dev`; golang:1.26 for -race; GOFLAGS=-tags=sqlite_stat4 in both):
 #   gofmt -l . must print nothing; go vet ./...; CGO_ENABLED=1 go test -count=1 ./...; CGO_ENABLED=1 go test -race -count=1 ./...; go build
 npm run test:syntax && npm run lint && npm test && node scripts/docs_check.js
+(cd web && npm run typecheck && npm run lint && npm test) && node scripts/build_public.js
 ```
 
 Go unit tests live alongside the server code in `app/*_test.go` and run in CI (`.github/workflows/ci.yml` on GitHub pull requests/`main` and `.forgejo/workflows/deploy.yaml` on Forgejo). For major Mataró server changes, also compare the old and new binary side by side (*Checking a server change* below).
@@ -195,7 +198,7 @@ Issues can be closed automatically by referencing `Closes #N` / `Fixes #N` in co
 
 **Every push to `main` deploys to production** through [.forgejo/workflows/deploy.yaml](.forgejo/workflows/deploy.yaml) on the server's runner:
 
-1. `go` (gofmt must print nothing, `go vet`, `go test -count=1 ./...`) and `node` (`npm ci`, `test:syntax`, `lint`, `npm test`, `docs_check`) run in parallel. A red check stops the deploy.
+1. `go` (gofmt must print nothing, `go vet`, `go test -count=1 ./...`) and `node` (`npm ci`, `test:syntax`, `lint`, `npm test`, `docs_check`, then `web/`: typecheck, lint, tests and `scripts/build_public.js`) run in parallel. A red check stops the deploy.
 2. `deploy` tags the running image `arribo-arribo:previous`, then `vps-common/forgejo-actions/deploy-compose@v1.1` builds `arribo-arribo:latest` from the repository, copies `compose.yaml` and `data/cities/mataro/` into the stack folder and runs `docker compose up -d` (`CLOUDFLARE_TUNNEL_TOKEN` is required in `.env` for full-stack Compose startup; `arribo-cloudflared` waits for `arribo` to pass its healthcheck). It never pulls base images, never overwrites `.env`, and refuses to run if a project called `arribo` is running from another folder.
 3. It waits up to 2 minutes for `arribo`'s healthcheck, then verifies `arribo-cloudflared` is `running` and stays stable (not restarting, unchanged restart count) across a short stabilization window; if either check fails, it prints container logs and fails the job (roll back by hand).
 

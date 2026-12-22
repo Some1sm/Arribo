@@ -1,5 +1,5 @@
 {
-  description = "Arribo! — Real-time Catalonia transit platform (Go + Vanilla JS/CSS, AI-led dev shell)";
+  description = "Arribo! — Real-time Catalonia transit platform (Go server, TypeScript frontend, AI-led dev shell)";
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
@@ -29,8 +29,11 @@
           root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
           cd "$root"
 
-          echo "Installing Node dev dependencies (ESLint, esbuild)..."
+          echo "Installing Node dev dependencies (ESLint)..."
           npm ci
+
+          echo "Installing the frontend's dependencies (web/)..."
+          (cd web && npm ci)
 
           echo "Downloading Go modules..."
           (cd app && go mod download)
@@ -48,6 +51,9 @@
 
           echo "==> ESLint (--max-warnings 0)"
           npm run lint
+
+          echo "==> web/ typecheck & lint"
+          (cd web && npm run typecheck && npm run lint)
 
           echo "==> Docs link & script check"
           node scripts/docs_check.js
@@ -75,6 +81,8 @@
           if [ "$#" -gt 0 ]; then
             exec node "$@"
           fi
+          npm test
+          cd web
           exec npm test
         '';
 
@@ -95,6 +103,7 @@
           arribo-lint
           arribo-test-js
           arribo-test-go
+          (cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" && node scripts/build_public.js)
           echo "All Arribo! CI parity checks passed."
         '';
 
@@ -102,6 +111,10 @@
           set -euo pipefail
           root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
           cd "$root"
+
+          echo "Building the frontend into public/..."
+          [ -d web/node_modules ] || (cd web && npm ci)
+          node scripts/build_public.js
 
           echo "Building app/arribo..."
           (cd app && CGO_ENABLED=1 go build -trimpath -o arribo .)
@@ -155,12 +168,12 @@
           shellHook = ''
             echo ""
             echo "Arribo! Dev Shell ($(go version | awk '{print $3}') | node $(node -v) | $(python3 --version))"
-            echo "  arribo-bootstrap          - npm ci + go mod download"
-            echo "  arribo-dev                - build & run Go server locally (PORT=3000)"
-            echo "  arribo-lint               - JS syntax, ESLint, docs_check, gofmt & go vet"
-            echo "  arribo-test-js [file]     - run Node/frontend test suites (or one file)"
+            echo "  arribo-bootstrap          - npm ci (root, web/) + go mod download"
+            echo "  arribo-dev                - build public/ and run the Go server (PORT=3000)"
+            echo "  arribo-lint               - JS syntax, ESLint, web typecheck/lint, docs, gofmt, go vet"
+            echo "  arribo-test-js [file]     - run the Node and web/ test suites (or one Node file)"
             echo "  arribo-test-go [--race]   - run Go unit tests in app/"
-            echo "  arribo-check              - full CI parity gate (lint + JS + Go)"
+            echo "  arribo-check              - full CI parity gate (lint + tests + build)"
             echo "  arribo-index [flags]      - AI codebase index (--search, --area, --json, --write)"
             echo "  arribo-sizes [--max N]    - check largest files / god-file ceiling"
             echo ""

@@ -1,86 +1,130 @@
-# web/: the new frontend (TypeScript + Solid 2 + Vite)
+# web/: the frontend (TypeScript, Solid 2, Vite)
 
-`npm ci`, then `npm run dev` (proxies `/api` to localhost:3000), `typecheck`, `lint`, `test`, `build`.
+```bash
+npm ci
+npm run dev        # Vite; /api is proxied to the Go server on localhost:3000, page aliases work
+npm run typecheck
+npm run lint
+npm test           # Vitest
+npm run build      # Vite build only; `node scripts/build_public.js` (repo root) makes the served folder
+```
+
 Read `node_modules/solid-js/skills/` before writing components: Solid 2 is not Solid 1.
-`scripts/build_public.js <outDir>` (repo root) puts ported pages, old pages and the service worker together.
-A page that no longer exists in `public/` (such as `/plan`) is served by the Go binary only from that output;
-from a plain checkout use `npm run dev`.
+
+## Where things live
+
+| Path | Contents |
+| --- | --- |
+| `*.html` | One per page: `index`, `plan`, `dades`, `fonts`, `sobre` |
+| `src/pages/<name>/` | The code of each page (the home page is `home`) |
+| `src/map/` | Every map. The only code that imports Leaflet |
+| `src/shared/` | API client (`api/`), strings (`i18n/`), storage and settings, dialogs and header (`ui/`), accessibility, stops, journeys |
+| `src/styles/` | `core/`, `components/`, `screens/`, `dades/`, `plan/`, behind the entrypoints `base.css`, `index.css`, `dades.css`, `plan.css` |
+| `src/boot/` | The small script that runs before the first paint |
+| `src/sw/` | The service worker |
+| `public/` | Copied as is: icons and the web manifest |
+| `test/` | Vitest tests |
+
+No source file is longer than 500 lines: split it.
+
+## Build and service worker
+
+`node scripts/build_public.js [outDir]` (also `npm run build` in the repository root) writes the
+folder the Go server serves, by default `public/` at the root. That folder is generated and ignored
+by git: never edit it. It refuses a folder that holds anything else.
+
+1. Vite builds every `web/*.html`; file names under `/assets/` carry a content hash, so there is
+   nothing to version by hand.
+2. `scripts/prerender.mjs` renders each page's Catalan shell into its HTML and adds
+   `/assets/boot-<hash>.js`, which sets the theme and preloads the strings, map and line view
+   before the first paint. It is a file because the CSP allows no inline script.
+3. `vite.sw.config.ts` builds `src/sw/`; `build_public.js` puts the list of this build's files in
+   front of it, names the cache after their hash, and writes `.br` and `.gz` copies.
+
+The worker keeps the shell of one build in its own cache and the last catalogue and stop-search
+answers for offline use (32 per endpoint, 24 hours). Live arrivals, fleet and planner answers are
+never cached. A new version waits until the user accepts it.
 
 ## Add a page
 
-A page is ported as soon as `web/<name>.html` exists. Copy `fonts.html` (same `<head>`, `<!--app-->` in
-`<body>`, `<script type="module" src="/src/pages/<name>/main.ts">`), then:
+1. `web/<name>.html`: copy `fonts.html` (same `<head>`, `<!--app-->` in `<body>`,
+   `<script type="module" src="/src/pages/<name>/main.ts">`).
+2. `src/pages/<name>/main.ts`:
 
 ```ts
-// src/pages/<name>/main.ts
 import '../../styles/base.css';
 import { mountPage } from '../../shared/ui/mountPage';
 import * as page from './Page';
 mountPage(page);
 ```
 
-`Page.tsx` exports `namespaces` (the i18n namespaces it uses) and the component as default. It is also
-prerendered in Node at build time, so touch `window`/`document` only in `onSettled`, effects and handlers.
-Delete the old page's files and tests in the same change that ports its tests here.
+3. `Page.tsx` exports `namespaces` (the i18n namespaces it uses) and the component as default.
+4. The build prerenders every `src/pages/*/Page.tsx` in Node, so touch `window` and `document`
+   only in `onSettled`, effects and handlers.
+5. For an address without `.html`, add the route in the Go server, the alias in `vite.config.ts`
+   and the path in `canonicalRoute` (`src/sw/worker.ts`).
 
-## Strings
+## Add a string
+
+Strings are in `src/shared/i18n/dict/` in five namespaces (`common`, `main`, `dades`, `plan`,
+`static`), one file per language: `ca.ts`, `es.ts`, `en.ts` (large ones are split into
+`ca.part1.ts`, ...). Add the key to all three; Catalan is the reference, and a wrong key or a
+missing placeholder does not compile.
 
 ```tsx
 <h1>{t('sources.heroTitle')}</h1>
 <span>{t('landing.linesMany', { n: lines() })}</span>
 ```
 
-`t` and `lang` read a signal: call them in JSX, a memo or an effect compute, not once in the component
-body, and not as the bare return value of a `<Show>`/`<For>` callback (wrap it in an element or use a
-function). A wrong key or missing placeholder does not compile. New strings go in
-`src/shared/i18n/dict/<ns>/{ca,es,en}.ts`, all three. `setLang` switches without reload; code outside
+`t` and `lang` read a signal: call them in JSX, a memo or an effect compute, not once in the
+component body, and not as the bare return value of a `<Show>` or `<For>` callback. Code outside
 Solid listens to `LANG_EVENT` on `document`.
 
-## API
+## Add a style
+
+Put it in the slice it belongs to, or add a file and `@import` it from the entrypoint that loads it
+(`base.css` for all pages; `index.css`, `dades.css`, `plan.css` for one). The order of the imports
+is the cascade. Use the tokens of [UI_GUIDE.md](../UI_GUIDE.md); no `style` attributes unless the
+value is only known at run time.
+
+## Add a map or a map layer
+
+Write it in `src/map/` behind a small typed interface (`types.ts`), starting from `createBaseMap`
+(`base.ts`: tiles, theme, resizing). Pages load it with a dynamic `import()`, so Leaflet is only
+fetched when a map is shown, and import `leaflet/dist/leaflet.css` in their `main.ts` before
+`base.css`. Thousands of markers go on a canvas layer (`vehicleCanvas.ts`), not one element each.
+If the start-up script should fetch the map ahead, list it in `scripts/prerender.mjs`.
+
+## Data, storage and dialogs
 
 ```ts
-const request = new LatestRequest();              // one per search box / board
+const request = new LatestRequest();              // one per search box or board
 const data = await request.json<T>(url);          // aborts the previous call; 15 s timeout
 // catch: if (isAbortError(err)) return;
 const lines = await fetchShared<T>('key', url, { ttlMs: 60000 });   // null on an HTTP error
 onSettled(() => () => request.dispose());
+
+store.write('key', entries, 20);                  // localStorage "arribo_store_v1:key", memory fallback
 ```
 
-Pages never call `fetch` themselves (lint). Put response types in `src/shared/api/<area>.ts`.
-Fleet positions and other data that changes every few seconds stay out of signals and stores.
+Response types go in `src/shared/api/<area>.ts`. Data that changes every few seconds (fleet
+positions) stays out of signals and stores. Storage keys and formats are a contract with devices
+that already hold them: do not change them. Also in `src/shared/`: `Dialog`, `showToast`,
+`announceStatus`, `AppHeader`, `attachCombobox`, the formatters and the stop picker.
 
-## Storage and settings
+## Do not
 
-```ts
-store.write('key', entries, 20);                   // localStorage "arribo_store_v1:key", memory fallback
-cookies.getJSON('prefs', {});
-const favs = createFavorites();                    // favs.toggleStop(id, name)
-journeys.addRecent(from, to, 'fastest');
-theme(); nerdMode(); reducedMotion();              // reactive; setTheme(...) etc. write
-followSystemTheme();                               // home page only; returns the unsubscribe
-connectivity.subscribe(({ offline, recovered }) => {});   // returns the unsubscribe
-```
-
-Keys and formats are the old ones: do not change them.
-
-## Dialogs, toasts, chrome
-
-```tsx
-<Dialog class="modal-backdrop" id="stop-modal" open={open()} onClose={() => setOpen(false)} initialFocus="#x">
-  <div class="modal-content">...</div>
-</Dialog>
-showToast(t('...'));                 announceStatus(t('...'), 'polite');
-<SkipLink /> <AppHeader nav={<NavLink .../>} settings={{ idPrefix: 'btn-page', ... }} /> <AppFooter>...</AppFooter>
-```
-
-Also in `src/shared/`: `attachCombobox`, `ModalFocusManager.preserveFocus`, `bindAccessibleTooltip`,
-`copyTextWithFeedback`, formatters (`format.ts`, `vehicles.ts`, `coords.ts`, `colors.ts`, `text.ts`),
-`stops/NearbySection` and `stops/ZonePickerDialog`. The picker takes a `ZoneMapFactory`
-(`stops/zoneMap.ts`), which `src/map/` implements: only `src/map/` imports Leaflet, loaded lazily.
+- Call `fetch` or make an `AbortController` in a page: use `shared/api` (lint).
+- Import Leaflet outside `src/map/` (lint).
+- Read a possibly null accessor with `!` inside `<Show>`: its children can run once more after the
+  value is gone. Use `held()` (`src/shared/ui/held.ts`).
+- Add inline scripts or load code from another host: the CSP blocks both.
+- Edit anything in the generated `public/`.
 
 ## Tests
 
-`test/*.test.ts(x)` with Vitest + jsdom. See `test/pages.test.tsx` for a page (stub `fetch`,
-`initI18n`, `render`) and call `flush()` from `solid-js` before reading the DOM after a change.
-Add `// @vitest-environment node` for worker or build tests. CSS in `src/styles/` must stay equal to
-`public/css/` while old pages use it (`test/build.test.ts`): change both. The planner's styles are only here.
+`test/*.test.ts(x)` with Vitest and jsdom. For a page, stub `fetch`, call `initI18n`, `render`, and
+call `flush()` from `solid-js` before reading the DOM after a change (`test/pages.test.tsx`). Add
+`// @vitest-environment node` for worker and build tests. Style rules are checked on the bundled
+stylesheets (`test/cssRules.ts`); repository-wide rules on styles and sources are in the root
+`test/`.
