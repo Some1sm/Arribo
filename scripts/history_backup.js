@@ -8,18 +8,23 @@ const { DatabaseSync } = require('node:sqlite');
 
 const SIDECAR_SUFFIXES = Object.freeze(['-wal', '-shm', '-journal']);
 
+// PRAGMA user_version of the compact format (app/historydb_schema.go). Older
+// archives have 0 and hold delay_logs and stop_visits as plain tables.
+const COMPACT_FORMAT = 10;
+
 // Tables an archive must hold to be accepted at all: the raw history the
 // worker cannot rebuild. Every other table in EXPECTED_TABLES is created by
-// app/historydb.go on open (CREATE TABLE IF NOT EXISTS) or rebuilt from the raw
+// the server on open (CREATE TABLE IF NOT EXISTS) or rebuilt from the raw
 // rows, so an archive taken before it existed (e.g. schema_migrations, added
 // 2026-12-16) must still verify and restore; its absence is reported instead.
-const REQUIRED_TABLES = Object.freeze(['vehicle_snapshots', 'delay_logs', 'stop_visits']);
+const REQUIRED_TABLES = Object.freeze([
+  'vehicle_snapshots', 'delays', 'visits', 'delay_kinds', 'visit_kinds', 'vehicles', 'operators'
+]);
+const OLD_REQUIRED_TABLES = Object.freeze(['vehicle_snapshots', 'delay_logs', 'stop_visits']);
 
-// Every table app/historydb.go creates (kept in sync by test/history_backup_test.js).
+// Every table the server creates (kept in sync by test/history_backup_test.js).
 const EXPECTED_TABLES = Object.freeze([
-  'vehicle_snapshots',
-  'delay_logs',
-  'stop_visits',
+  ...REQUIRED_TABLES,
   'hourly_visit_rollup_progress',
   'hourly_line_visit_stats',
   'hourly_rollup_progress',
@@ -140,16 +145,23 @@ function verify(file) {
     const tables = new Set(
       db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name)
     );
-    const missingTables = REQUIRED_TABLES.filter(name => !tables.has(name));
+    const { user_version: format } = db.prepare('PRAGMA user_version').get();
+    if (format !== 0 && format !== COMPACT_FORMAT) {
+      throw new Error(format === -COMPACT_FORMAT
+        ? 'Unfinished output of arribo migrate: run the same command again to finish it'
+        : `Unknown history database format ${format}`);
+    }
+    const compact = format === COMPACT_FORMAT;
+    const missingTables = (compact ? REQUIRED_TABLES : OLD_REQUIRED_TABLES).filter(name => !tables.has(name));
     if (missingTables.length > 0) {
       throw new Error(`Not an Arribo history database (missing tables: ${missingTables.join(', ')})`);
     }
     const summary = {
-      delays: db.prepare('SELECT count(*) AS count FROM delay_logs').get().count,
+      delays: db.prepare(`SELECT count(*) AS count FROM ${compact ? 'delays' : 'delay_logs'}`).get().count,
       snapshots: db.prepare('SELECT count(*) AS count FROM vehicle_snapshots').get().count,
-      visits: db.prepare('SELECT count(*) AS count FROM stop_visits').get().count
+      visits: db.prepare(`SELECT count(*) AS count FROM ${compact ? 'visits' : 'stop_visits'}`).get().count
     };
-    const absentTables = EXPECTED_TABLES.filter(name => !tables.has(name));
+    const absentTables = EXPECTED_TABLES.filter(name => !tables.has(name) && (compact || !REQUIRED_TABLES.includes(name)));
     if (absentTables.length > 0) summary.missingTables = absentTables;
     return summary;
   } finally {
@@ -219,6 +231,8 @@ module.exports = {
   restore,
   verify,
   REQUIRED_TABLES,
+  OLD_REQUIRED_TABLES,
+  COMPACT_FORMAT,
   EXPECTED_TABLES,
   SIDECAR_SUFFIXES
 };

@@ -12,12 +12,14 @@ const {
   restore,
   verify,
   REQUIRED_TABLES,
+  OLD_REQUIRED_TABLES,
+  COMPACT_FORMAT,
   EXPECTED_TABLES,
   SIDECAR_SUFFIXES
 } = require('../scripts/history_backup');
 
 const CLI_PATH = path.resolve(__dirname, '..', 'scripts', 'history_backup.js');
-const HISTORYDB_GO_PATH = path.resolve(__dirname, '..', 'app', 'historydb.go');
+const HISTORY_SCHEMA_GO = ['historydb_schema.go', 'historydb_tables.go'].map(f => path.resolve(__dirname, '..', 'app', f));
 
 const tests = [];
 function test(name, fn) {
@@ -28,12 +30,13 @@ function makeTempDir(prefix = 'arribo-backup-test-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
+// A file of the layout from before the compact format.
 function createFullSchemaDb(dbPath, { journalMode = 'WAL', seed = true } = {}) {
   const db = new DatabaseSync(dbPath);
   if (journalMode) {
     db.exec(`PRAGMA journal_mode = ${journalMode};`);
   }
-  for (const table of EXPECTED_TABLES) {
+  for (const table of [...OLD_REQUIRED_TABLES, ...EXPECTED_TABLES.filter(name => !REQUIRED_TABLES.includes(name))]) {
     if (table === 'delay_logs') {
       db.exec(`
         CREATE TABLE IF NOT EXISTS delay_logs (
@@ -88,6 +91,22 @@ function createFullSchemaDb(dbPath, { journalMode = 'WAL', seed = true } = {}) {
   return db;
 }
 
+// A file of the compact format, with one row of each kind.
+function createCompactDb(dbPath, { journalMode = 'WAL' } = {}) {
+  const db = new DatabaseSync(dbPath);
+  db.exec(`PRAGMA journal_mode = ${journalMode};`);
+  for (const table of EXPECTED_TABLES) {
+    db.exec(`CREATE TABLE ${table} (id INTEGER PRIMARY KEY);`);
+    if (REQUIRED_TABLES.includes(table)) db.exec(`INSERT INTO ${table} VALUES (1);`);
+  }
+  db.exec(`
+    CREATE VIEW stop_visits AS SELECT id FROM visits;
+    CREATE VIEW delay_logs AS SELECT id FROM delays;
+    PRAGMA user_version = ${COMPACT_FORMAT};
+  `);
+  return db;
+}
+
 function runCli(args) {
   return spawnSync(process.execPath, [CLI_PATH, ...args], {
     encoding: 'utf8'
@@ -102,15 +121,65 @@ test('exports dedicated restore function alongside backup and verify', () => {
   assert.deepEqual([...SIDECAR_SUFFIXES], ['-wal', '-shm', '-journal']);
 });
 
-test('EXPECTED_TABLES matches all 20 CREATE TABLE definitions in app/historydb.go', () => {
-  const goSource = fs.readFileSync(HISTORYDB_GO_PATH, 'utf8');
+test('EXPECTED_TABLES matches all 24 CREATE TABLE definitions of the Go schema', () => {
+  const goSource = HISTORY_SCHEMA_GO.map(f => fs.readFileSync(f, 'utf8')).join('\n');
   const goTables = new Set();
   for (const match of goSource.matchAll(/CREATE TABLE IF NOT EXISTS ([a-z_]+)\s*\(/g)) {
     goTables.add(match[1]);
   }
-  assert.equal(goTables.size, 20, `expected 20 tables in app/historydb.go, got ${goTables.size}`);
+  assert.equal(goTables.size, 24, `expected 24 tables in the Go schema, got ${goTables.size}`);
   assert.deepEqual([...EXPECTED_TABLES].sort(), [...goTables].sort());
   for (const table of REQUIRED_TABLES) assert.ok(goTables.has(table), `${table} must be a Go history table`);
+  const format = /historyFormat\s+= (\d+)/.exec(goSource);
+  assert.equal(Number(format[1]), COMPACT_FORMAT, 'the script must know the format the server writes');
+});
+
+test('a compact history is backed up, verified and restored with its format', () => {
+  const dir = makeTempDir();
+  try {
+    const livePath = path.join(dir, 'live.db');
+    const backupPath = path.join(dir, 'backup.db');
+    const restoredPath = path.join(dir, 'restored.db');
+    const writer = createCompactDb(livePath);
+    try {
+      writer.exec('PRAGMA wal_autocheckpoint = 0; INSERT INTO visits VALUES (2);');
+      const expected = { delays: 1, snapshots: 1, visits: 2 };
+      assert.deepEqual(backup(livePath, backupPath), expected);
+      assert.deepEqual(verify(backupPath), expected);
+      assert.deepEqual(restore(backupPath, restoredPath), expected);
+    } finally {
+      writer.close();
+    }
+    const restored = new DatabaseSync(restoredPath, { readOnly: true });
+    try {
+      assert.equal(restored.prepare('PRAGMA user_version').get().user_version, COMPACT_FORMAT);
+      assert.equal(restored.prepare('SELECT count(*) AS n FROM stop_visits').get().n, 2);
+    } finally {
+      restored.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('verify() refuses compact histories that lack a table, are unfinished or of an unknown format', () => {
+  const dir = makeTempDir();
+  try {
+    for (const [name, sql, message] of [
+      ['missing', 'DROP VIEW stop_visits; DROP TABLE visits;', /missing tables: visits\)/],
+      ['names', 'DROP TABLE vehicles;', /missing tables: vehicles\)/],
+      ['unfinished', `PRAGMA user_version = -${COMPACT_FORMAT};`, /Unfinished output of arribo migrate/],
+      ['future', `PRAGMA user_version = ${COMPACT_FORMAT + 1};`, /Unknown history database format 11/]
+    ]) {
+      const dbPath = path.join(dir, `${name}.db`);
+      const db = createCompactDb(dbPath, { journalMode: 'DELETE' });
+      db.exec(sql);
+      db.close();
+      assert.throws(() => verify(dbPath), message, name);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('backup and restore capture uncheckpointed live WAL rows with 0600 permissions', () => {
