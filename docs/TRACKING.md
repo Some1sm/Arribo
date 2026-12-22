@@ -1,0 +1,154 @@
+<!-- Written by scripts/tracking_inventory.js; do not edit by hand. -->
+
+# What we track, and how
+
+Every provider and line Arribo! knows, and what live data each one really gives. Checked on **2026-12-22** against the running production server.
+Keys, flags, request pace and which sources are official: [DATA_SOURCES.md](DATA_SOURCES.md).
+
+**1,547 lines** from **22 providers**.
+
+| How well a line is tracked | Lines | Share | Meaning |
+| --- | --- | --- | --- |
+| GPS and delays | 260 | 17% | real position on the map, and its delays are recorded |
+| GPS, no delays | 43 | 3% | real position on the map, but no delays recorded |
+| Estimated and delays | 26 | 2% | position worked out from predictions, and its delays are recorded |
+| Estimated, no delays | 6 | 0% | position worked out from predictions, no delays recorded |
+| Delays only | 168 | 11% | delays recorded, but never seen on the map |
+| Live source, nothing seen | 93 | 6% | its source is polled, but gave neither a position nor a delay while we looked |
+| Live times on request | 161 | 10% | live departures when someone opens a stop; nothing recorded |
+| Timetable only | 790 | 51% | no live data at all |
+
+## Providers
+
+| Provider | Lines | GPS | Estimated position | Delays recorded | Live source, nothing seen | Live on request | Timetable only |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [Mataró Bus](tracking/mataro.md) `mataro` | 8 | 7 | 1 | 8 | 0 | 0 | 0 |
+| [Rodalies de Catalunya (Renfe)](tracking/renfe_rodalies.md) `renfe_rodalies` | 17 | 13 | 0 | 0 | 4 | 0 | 0 |
+| [Ferrocarrils de la Generalitat (FGC)](tracking/fgc.md) `fgc` | 22 | 12 | 0 | 14 | 7 | 0 | 0 |
+| [Moventis](tracking/moventis.md) `moventis` | 24 | 19 | 0 | 22 | 2 | 0 | 0 |
+| [AMB Bus Metropolità](tracking/amb.md) `amb` | 140 | 109 | 0 | 109 | 31 | 0 | 0 |
+| [TRAM · Trambaix](tracking/tram_tbx.md) `tram_tbx` | 3 | 0 | 3 | 3 | 0 | 0 | 0 |
+| [TRAM · Trambesòs](tracking/tram_tbs.md) `tram_tbs` | 3 | 0 | 3 | 3 | 0 | 0 | 0 |
+| [TMB Metro i Bus](tracking/tmb.md) `tmb` | 114 | 0 | 6 | 0 | 0 | 103 | 5 |
+| [Sagalés](tracking/sagales.md) `sagales` | 265 | 101 | 0 | 211 | 46 | 0 | 0 |
+| [TMG Girona](tracking/girona.md) `girona` | 8 | 0 | 8 | 8 | 0 | 0 | 0 |
+| [EMT Tarragona](tracking/emt_tarragona.md) `emt_tarragona` | 21 | 0 | 0 | 0 | 0 | 0 | 21 |
+| [Reus Transport](tracking/reus_transport.md) `reus_transport` | 16 | 0 | 7 | 15 | 1 | 0 | 0 |
+| [TUS Sabadell](tracking/tus_sabadell.md) `tus_sabadell` | 26 | 0 | 0 | 0 | 0 | 0 | 26 |
+| [TMESA Terrassa](tracking/tmesa_terrassa.md) `tmesa_terrassa` | 17 | 0 | 0 | 0 | 0 | 0 | 17 |
+| [Rubíbus](tracking/rubibus.md) `rubibus` | 7 | 0 | 0 | 0 | 0 | 0 | 7 |
+| [Urbans de Catalunya (ATM)](tracking/atm_urban.md) `atm_urban` | 97 | 0 | 0 | 0 | 0 | 0 | 97 |
+| [Moventis Sarfa](tracking/moventis_sarfa.md) `moventis_sarfa` | 29 | 0 | 0 | 16 | 0 | 13 | 0 |
+| [Moventis Costa](tracking/moventis_costa.md) `moventis_costa` | 10 | 0 | 0 | 2 | 0 | 8 | 0 |
+| [Moventis Lleida](tracking/moventis_lleida.md) `moventis_lleida` | 19 | 0 | 4 | 13 | 2 | 4 | 0 |
+| [Moventis TCC](tracking/moventis_tcc.md) `moventis_tcc` | 7 | 0 | 0 | 1 | 0 | 6 | 0 |
+| [Moventis Sarbus](tracking/moventis_sarbus.md) `moventis_sarbus` | 57 | 27 | 0 | 29 | 0 | 22 | 0 |
+| [Bus Interurbà (Generalitat)](tracking/gencat_bus.md) `gencat_bus` | 637 | 15 | 0 | 0 | 0 | 5 | 617 |
+
+## How each provider is tracked
+
+| Provider | Positions | Delays | Delays kept in | What is there now |
+| --- | --- | --- | --- | --- |
+| Mataró Bus | GPS of every bus (Avanza SIRI), every 20 s; the gaps are extrapolated and marked as such | the bus's position against the timetable, at every stop | database, every stop visit |  |
+| Rodalies de Catalunya (Renfe) | GPS of every train (Renfe GTFS-RT), every 30 s | predicted times against the timetable. On 18 December 2026 Renfe stopped sending delays and dates, only times; version 9.4.259 cannot use those, the `dev` branch can | database, every station visit | 3 days, until 18 December 2026 |
+| Ferrocarrils de la Generalitat (FGC) | GPS of every train (FGC GTFS-RT), every 30 s | predicted times against the timetable | database, every station visit | 7 days, until 22 December 2026 |
+| Moventis | GPS from the AMB app; where it has none, estimated from the predictions at sampled stops | predictions of moventis.es against the timetable, else the GPS position against it | file, 7 days but at most 10,000 delays |  |
+| AMB Bus Metropolità | GPS of the buses from the AMB app (unofficial key); AMB's open feed has no positions | predicted times of the open feed (GTFS-RT) against the timetable | file, 7 days but at most 60,000 delays | 4 hours, until 22 December 2026 |
+| TRAM · Trambaix | estimated from the predicted times (TRAM GTFS-RT, no positions), every 30 s | predicted times against the timetable | file, 7 days but at most 60,000 delays (their terms do not allow the database) | 7 days, until 22 December 2026 |
+| TRAM · Trambesòs | estimated from the predicted times (TRAM GTFS-RT, no positions), every 30 s | predicted times against the timetable | file, 7 days but at most 60,000 delays (their terms do not allow the database) | 7 days, until 22 December 2026 |
+| TMB Metro i Bus | metro: estimated from the arrival predictions, every 30 s; bus: estimated, only while its line is open | none: neither the metro nor the bus predictions are compared with the timetable | none |  |
+| Sagalés | GPS from the operator's website (unofficial), line by line; idle lines are asked less often | the delay the website gives for the bus's next stop | file, 7 days but at most 60,000 delays | 3 days, until 22 December 2026 |
+| TMG Girona | estimated from the predictions at a few stops of each line (city website, unofficial) | predictions against the timetable | file, 7 days but at most 60,000 delays | 7 days, until 22 December 2026 |
+| EMT Tarragona | none | none | none |  |
+| Reus Transport | estimated from the predictions at a few stops of each line (operator's website, unofficial) | predictions against the timetable | file, 7 days but at most 60,000 delays | 7 days, until 22 December 2026 |
+| TUS Sabadell | none | none | none |  |
+| TMESA Terrassa | none | none | none |  |
+| Rubíbus | none | none | none |  |
+| Urbans de Catalunya (ATM) | none | none | none |  |
+| Moventis Sarfa | estimated from the predictions at up to 12 hub stops | only from the predictions at the hub stops, so very few | file, 7 days but at most 60,000 delays | 5 days, until 22 December 2026 |
+| Moventis Costa | estimated from the predictions at up to 6 hub stops | only from the predictions at the hub stops, so very few | file, 7 days but at most 60,000 delays | 5 days, until 22 December 2026 |
+| Moventis Lleida | estimated from the predictions at a few central stops, one stop every 45 s | predictions against the timetable | file, 7 days but at most 60,000 delays | 7 days, until 22 December 2026 |
+| Moventis TCC | estimated from the predictions at up to 5 hub stops | only from the predictions at the hub stops, so very few | file, 7 days but at most 60,000 delays | 6 days, until 22 December 2026 |
+| Moventis Sarbus | GPS from the AMB app; else estimated from the predictions at up to 8 hub stops | only from the predictions at the hub stops, so very few | file, 7 days but at most 60,000 delays | 5 days, until 22 December 2026 |
+| Bus Interurbà (Generalitat) | none of its own; GPS from the AMB app for the lines that enter the Barcelona area | none | none |  |
+
+**Stopped:** Rodalies de Catalunya (Renfe) has recorded no delay since 18 December 2026, so its lines count as having none.
+
+## Where work would help
+
+By provider, those with the most lines without a recorded delay first.
+
+| Provider | Lines without delays | What is missing |
+| --- | --- | --- |
+| Bus Interurbà (Generalitat) | 637 of 637 | The largest gap. The Generalitat publishes timetables only, so each company needs its own source. |
+| TMB Metro i Bus | 114 of 114 | Metro L9, L10 and the Montjuïc funicular have no predictions. Buses are only asked stop by stop: no buses on the map and no delays. |
+| Urbans de Catalunya (ATM) | 97 of 97 | Town networks with timetables only; no public live source found. |
+| Sagalés | 54 of 265 | The website offers no official feed. Lines with nothing recorded have few buses, or the site never shows them. |
+| AMB Bus Metropolità | 31 of 140 | The GPS is only drawn on the map: delays still come from predictions, and AMB's contain phantom trips. |
+| Moventis Sarbus | 28 of 57 | There is GPS, but it is not used for delays: matching it to the timetable would give this network real punctuality. |
+| TUS Sabadell | 26 of 26 | A live system exists behind a login (GeoActio); it needs permission. |
+| EMT Tarragona | 21 of 21 | A live system exists behind a login (Avanza); it needs permission. |
+| Rodalies de Catalunya (Renfe) | 17 of 17 | Production records no delays until the fix on `dev` is released. Regional trains come from a separate Renfe feed that runs about an hour behind; Renfe's own web map is fresher but unofficial. |
+| TMESA Terrassa | 17 of 17 | A live system exists behind a login (Avanza, GeoActio); it needs permission. |
+| Moventis Sarfa | 13 of 29 | No GPS source known. Limited by the pace moventis.es allows. |
+| Ferrocarrils de la Generalitat (FGC) | 8 of 22 | Nothing seen yet from the Núria rack railway, the Vallvidrera funicular and the Lleida–La Pobla line: check whether FGC sends them at all. |
+| Moventis Costa | 8 of 10 | No GPS source known. Limited by the pace moventis.es allows. |
+| Rubíbus | 7 of 7 | A live system exists behind a login (GeoActio); it needs permission. |
+| Moventis Lleida | 6 of 19 | No GPS source known. |
+| Moventis TCC | 6 of 7 | No GPS source known. Limited by the pace moventis.es allows. |
+| Moventis | 2 of 24 | The GPS depends on an unofficial AMB key that can stop working. moventis.es allows one request every 10 s, so a round of its stops takes about 14 minutes. |
+| Reus Transport | 1 of 16 | No GPS source known. |
+| TRAM · Trambaix | 0 of 3 | TRAM publishes no GPS. |
+| TRAM · Trambesòs | 0 of 3 | TRAM publishes no GPS. |
+| TMG Girona | 0 of 8 | No GPS source known. |
+
+### Companies with timetable-only lines
+
+The Generalitat's interurban network is run by many companies. A live source from one of the first in this list would cover the most lines.
+
+| Company | Timetable only | Lines |
+| --- | --- | --- |
+| SA Alsina Graells de Auto Transportes | 93 | 93 |
+| Teresa y José Plana, Empresa Plana, SL | 81 | 81 |
+| Monbus (La Hispano Igualadina) | 51 | 51 |
+| Transports Elèctrics Interurbans, SA -TEISA- | 49 | 54 |
+| La Hispano de Fuente en Segures, SA (HIFE) | 48 | 48 |
+| Transportes Generales de Olesa, SA | 21 | 21 |
+| Cots Alsina, SL | 19 | 19 |
+| E. MONTFERRI HNOS., S.L. | 18 | 18 |
+| Autocars del Penedès, SA | 16 | 16 |
+| Cintoi Bus, SL | 15 | 15 |
+| Hispano Hilarienca, SA | 12 | 12 |
+| HIFE | 11 | 11 |
+| ALSINA GRAELLS | 10 | 10 |
+| La Hispano Llacunense, SL | 10 | 10 |
+| SA Masats Transports Generals | 10 | 10 |
+| Soler i Sauret, SA | 10 | 22 |
+| Autocars Agramunt, SL | 9 | 9 |
+| Miguel Gamón, SL | 8 | 8 |
+| Autocorb, SA | 7 | 7 |
+| Montferri Hermanos, SL | 7 | 7 |
+| Serveis Turístics Gabriel, SL | 6 | 6 |
+| Autocares Barrera, SL | 5 | 5 |
+| Balliu SL | 5 | 5 |
+| Teisa Interurbans | 5 | 5 |
+| Transports Públics del Priorat i Doménech, SL | 5 | 5 |
+
+99 more companies have 183 such lines between them; see [gencat_bus](tracking/gencat_bus.md).
+
+### Vehicles whose line we do not list
+
+Seen with a position, but their line code matches no line of that provider in the catalogue:
+
+- `amb`: 1316, 1317, 1330, 1338, 1340, 410, 446, 603, 621, 648, 86, L2, L51A, L57A, L63, L68, RTA, RVE, VDX1, VDX3
+
+## Keeping this up to date
+
+```bash
+node scripts/tracking_inventory.js --url http://127.0.0.1:3000 --samples 5   # a running server with every feed on
+```
+
+- It takes the lines from the server and notes which ones have vehicles and delays. The results are in [tracking/lines.json](tracking/lines.json), and the pages are written from that file.
+- A run only sees the lines in service at that moment. Sightings keep their date, add up from run to run and count for 30 days, so runs at night, at rush hour and at the weekend complete the picture.
+- "Nothing seen" and "timetable only" are therefore not the same: the first may just have had no service while we looked.
+- The text about each provider is in `PROVIDERS` in [scripts/tracking_inventory.js](../scripts/tracking_inventory.js). A new provider must be described there, or the script stops. `test/tracking_inventory_test.js` checks that the pages match the data.

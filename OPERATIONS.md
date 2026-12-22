@@ -727,7 +727,7 @@ Each runs as its own poller or GTFS-RT source with `noHistory: true` (never writ
 - **TMG Girona (`app/girona.go`, `ARRIBO_GIRONA=1`)**: static GTFS from NAP feed `1570` (`NAP_API_KEY` in `.env`) plus on-demand unofficial live stop predictions (`web2.girona.cat/appbus/cat/busos_json.php`, 20 s TTL cache, falls back to GTFS when "(sense informació)"). Labelled "font no oficial".
 - **Reus Transport (`app/reus.go`, `ARRIBO_REUS=1`)**: static GTFS from NAP feed `1788` (`NAP_API_KEY` in `.env`) plus unofficial live stop predictions (`rtp.amersam.net/timetoarrival_real_time/{route}/{stopId}`, 25 s TTL cache). Labelled "font no oficial".
 
-Full provenance ledger (endpoints, NAP IDs, licensing/official status, and confirmed static-only interior Catalonia operators): [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
+Full provenance ledger (endpoints, NAP IDs, licensing/official status, and confirmed static-only interior Catalonia operators): [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md). How each provider and line is tracked: [docs/TRACKING.md](docs/TRACKING.md), written by `node scripts/tracking_inventory.js --url <server>`; run it again after adding or changing a source.
 
 ### Refreshing ATM GTFS-Fares v2 (`src/data/fares.json`)
 

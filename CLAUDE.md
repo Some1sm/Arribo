@@ -10,7 +10,7 @@ The Go server was ported from a Node/Express backend (removed 2026-11-13) and ke
 
 **License:** custom source-available "Arribo! Noncommercial License 1.0" (`LicenseRef-Arribo-Noncommercial-1.0`), copyright David Cepero, who alone sells commercial and public-sector licenses ([LICENSE](LICENSE), [NOTICE](NOTICE)). Keep the About-page credit and `NOTICE`; never copy in third-party code whose license would conflict with it or stop commercial relicensing (e.g. GPL/AGPL code), and keep operator data listed as third-party in `NOTICE`.
 
-**Read [AGENTS.md](AGENTS.md) first** — authoritative contract for ownership, invariants, and validation (`~49 KB`, may truncate at 24 KB; read from line ~250 on demand). [README.md](README.md) and [OPERATIONS.md](OPERATIONS.md) are current; [docs/history/ARCHITECTURE.md](docs/history/ARCHITECTURE.md) is historical (former Node code). Verify against source.
+**Read [AGENTS.md](AGENTS.md) first** — authoritative contract for ownership, invariants, and validation (`~49 KB`, may truncate at 24 KB; read from line ~250 on demand). [README.md](README.md) and [OPERATIONS.md](OPERATIONS.md) are current; [docs/TRACKING.md](docs/TRACKING.md) says how each provider and line is tracked (generated: `node scripts/tracking_inventory.js`; describe a new provider in its `PROVIDERS`) and [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md) where the data comes from; [docs/history/ARCHITECTURE.md](docs/history/ARCHITECTURE.md) is historical (former Node code). Verify against source.
 
 ## Agent orchestration
 
