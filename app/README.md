@@ -2,8 +2,8 @@
 
 `app/` is the Arribo server: one static Go binary, ported from the former Node
 backend (`server.js` and `src/`, removed on 2026-11-13 once the port had run in
-production). The browser app in `public/`, the data files in `src/data/` and the
-SQLite schema of `data/transit_history.db` were left unchanged by the port.
+production). The history database has had its own compact format since v10; see
+*Storage*.
 
 The table below maps the old modules to their Go files (each Go file's header
 names the module it came from), for reading the git history before the removal.
@@ -25,6 +25,34 @@ back to the caller, so ordering matches Node (synchronous code first, then
 callbacks). Values that cross between the two worlds are deep-cloned, as IPC
 serialisation does. `Obj` (`jsobj.go`) is an insertion-ordered JS object;
 `JSON.stringify` key order and number formatting are reproduced exactly.
+
+## Storage
+
+SQLite is the C library, through `mattn/go-sqlite3` and the small driver in
+`internal/sqlitec/`: it reads rows in batches (one call into C for many rows)
+and sets the pragmas of each connection. Building needs a C compiler;
+`build.sh` holds the flags of the static binary.
+
+`transit_history.db` (format 10, `PRAGMA user_version`) keeps stop visits and
+delay samples in two tables of small integers, `visits` and `delays`, with each
+repeated text once in a lookup table (`historydb_schema.go`). `stop_visits` and
+`delay_logs` are views with the old columns and triggers for writing, so tools
+and rare queries keep working. Queries that read many rows go to the two
+tables through `historydb_rows.go`: filter, group and count in SQL and let few
+rows reach Go. An old file is refused at start; `arribo migrate` converts it
+(*Converting the history database* in [OPERATIONS.md](../OPERATIONS.md)).
+
+## Request path
+
+- **Compression** (`compress.go`): files the build compressed are sent as they
+  are; an answer seen twice is kept compressed; the rest goes through a few
+  compressors that stay allocated.
+- **Catalogue search** (`catalogsearch.go`): one index of every operator's
+  lines and stops, rebuilt when a feed changes and read without the `World`
+  lock. The rail planner and the nearby stops use it too.
+- **Planner** (`planner_candidates.go`, `planner_times.go`, `planner_rank.go`,
+  `planner_stops.go`): typed values from candidate to ranking; the `Obj` of the
+  answer is only built for the journeys that are returned.
 
 ## Catalonia & Platform Extensions
 
@@ -125,11 +153,6 @@ What keeps it there:
 
 Most of the remaining heap is the same bounded caches Node keeps (stop
 boards, planner candidates, incident and GPS-gap results).
-
-Speed: the planner answers about 3.5× faster. The incident analytics
-(month-long SQLite scans with per-row SQL functions) take about as long as
-Node on a fresh process and up to ~25% longer once the caches are full,
-because the collector then has a larger heap to mark.
 
 ## Parity testing
 
