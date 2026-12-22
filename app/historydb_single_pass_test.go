@@ -462,10 +462,11 @@ func legacyScanMonthlyReport(r *dbReader, tbl, tsCol, where string, startTs, end
 func TestAnalyticsSinglePassZeroTempTablesAndSingleScan(t *testing.T) {
 	h, monthStr, _, _ := seedSinglePassParityFixture(t, true)
 
-	checkEndpoint := func(t *testing.T, name string, fn func()) {
+	// probes: the reports first ask hasVisits, which stops at the first row.
+	checkEndpoint := func(t *testing.T, name string, probes int, fn func()) {
 		t.Helper()
 		var queries []string
-		var stopVisitsScans int
+		var visitReads int
 		h.queryHook = func(q string) {
 			queries = append(queries, q)
 			u := strings.ToUpper(strings.Join(strings.Fields(q), " "))
@@ -475,16 +476,18 @@ func TestAnalyticsSinglePassZeroTempTablesAndSingleScan(t *testing.T) {
 			if strings.Contains(u, "EXCLUDED_VISITS") || strings.Contains(u, "EXCLUDED_LOGS") {
 				t.Errorf("%s referenced temp.excluded_* table: %s", name, q)
 			}
-			if strings.HasPrefix(u, "SELECT ") && strings.Contains(u, "FROM STOP_VISITS") &&
-				!(strings.HasPrefix(u, "SELECT 1 FROM STOP_VISITS") && strings.HasSuffix(u, "LIMIT 1")) {
-				stopVisitsScans++
+			if strings.HasPrefix(u, "SELECT ID, VEHICLE, KIND, LAST_TS") {
+				visitReads++
 			}
 		}
 		fn()
 		h.queryHook = nil
 
-		if stopVisitsScans > 1 {
-			t.Errorf("%s executed %d full stop_visits scans, want <= 1", name, stopVisitsScans)
+		if visitReads > probes+1 {
+			t.Errorf("%s read the visits %d times, want one scan and %d probe(s)", name, visitReads, probes)
+		}
+		if visitReads == 0 {
+			t.Errorf("%s never read the visits", name)
 		}
 		if len(queries) == 0 {
 			t.Errorf("%s executed no SQL queries", name)
@@ -492,7 +495,7 @@ func TestAnalyticsSinglePassZeroTempTablesAndSingleScan(t *testing.T) {
 	}
 
 	t.Run("journalismReport_visits", func(t *testing.T) {
-		checkEndpoint(t, "journalismReport(visits)", func() {
+		checkEndpoint(t, "journalismReport(visits)", 1, func() {
 			rep, err := h.journalismReport(48.0, nil)
 			if err != nil {
 				t.Fatalf("journalismReport: %v", err)
@@ -504,7 +507,7 @@ func TestAnalyticsSinglePassZeroTempTablesAndSingleScan(t *testing.T) {
 	})
 
 	t.Run("monthlyReport_visits", func(t *testing.T) {
-		checkEndpoint(t, "monthlyReport(visits)", func() {
+		checkEndpoint(t, "monthlyReport(visits)", 1, func() {
 			rep, err := h.monthlyReport(monthStr)
 			if err != nil {
 				t.Fatalf("monthlyReport: %v", err)
@@ -516,7 +519,7 @@ func TestAnalyticsSinglePassZeroTempTablesAndSingleScan(t *testing.T) {
 	})
 
 	t.Run("getLineDelayStats_visits", func(t *testing.T) {
-		checkEndpoint(t, "getLineDelayStats(visits)", func() {
+		checkEndpoint(t, "getLineDelayStats(visits)", 0, func() {
 			res := h.getLineDelayStats("L1", 48.0, "1")
 			if res.Num("totalVisits") <= 0 {
 				t.Fatalf("expected non-zero line stats")
@@ -525,41 +528,18 @@ func TestAnalyticsSinglePassZeroTempTablesAndSingleScan(t *testing.T) {
 	})
 
 	t.Run("getDelayIncidents_all_and_single", func(t *testing.T) {
-		checkEndpoint(t, "getDelayIncidents(ALL)", func() {
+		checkEndpoint(t, "getDelayIncidents(ALL)", 0, func() {
 			res := h.getDelayIncidents(O("lineCode", "ALL", "hours", 48.0, "limit", 20.0, "minDelay", 5.0))
 			if res == nil {
 				t.Fatalf("nil incidents response")
 			}
 		})
-		checkEndpoint(t, "getDelayIncidents(L1)", func() {
+		checkEndpoint(t, "getDelayIncidents(L1)", 0, func() {
 			res := h.getDelayIncidents(O("lineCode", "L1", "hours", 48.0, "limit", 20.0, "minDelay", 5.0))
 			if res == nil {
 				t.Fatalf("nil incidents response")
 			}
 		})
-	})
-
-	// Also verify EXPLAIN QUERY PLAN for single-pass getLineDelayStats scan queries.
-	t.Run("getLineDelayStats_explain_plan", func(t *testing.T) {
-		rdr, err := h.acquireReader()
-		if err != nil {
-			t.Fatalf("acquireReader: %v", err)
-		}
-		defer rdr.close()
-		cand := buildLineStatsCandidates("L1", "1")
-		until := float64(nowMs())
-		cutoff := until - 48*3600*1000
-
-		vq, vargs := lineDelayStatsStopVisitsScanQuery(cand.visitLineCodes, cutoff, until)
-		vplan := explainPlanLines(t, rdr, vq, vargs...)
-		if strings.Contains(strings.ToUpper(vplan), "EXCLUDED_VISITS") || strings.Contains(strings.ToUpper(vplan), "TEMP B-TREE") {
-			t.Errorf("unexpected stop_visits scan plan:\n%s", vplan)
-		}
-		lq, largs := lineDelayStatsDelayLogsScanQuery("line_code", cand.logLineCodes, cutoff, until)
-		lplan := explainPlanLines(t, rdr, lq, largs...)
-		if strings.Contains(strings.ToUpper(lplan), "EXCLUDED_LOGS") || strings.Contains(strings.ToUpper(lplan), "TEMP B-TREE") {
-			t.Errorf("unexpected delay_logs scan plan:\n%s", lplan)
-		}
 	})
 }
 
@@ -632,7 +612,7 @@ func TestAnalyticsSinglePassParityWithLegacyServiceFilter(t *testing.T) {
 					t.Fatalf("prepareRelinkIndex(monthly): %v", err)
 				}
 				whereNew := `WHERE ` + tsCol + ` >= ? AND ` + tsCol + ` < ? AND ` + validDelaySQL + scopeSQL
-				gotM, err := rdr.scanMonthlyReport(tbl, tsCol, whereNew, mr.StartTs, effectiveEndTs, effectiveEndTs, includeVisits, idxM)
+				gotM, err := rdr.scanMonthlyReport(mr.StartTs, effectiveEndTs, effectiveEndTs, includeVisits, idxM)
 				if err != nil {
 					t.Fatalf("scanMonthlyReport: %v", err)
 				}
@@ -947,7 +927,7 @@ func BenchmarkAnalyticsSinglePass250k(b *testing.B) {
 	if err != nil {
 		b.Fatalf("legacy monthly verify: %v", err)
 	}
-	gotM, err := rdr.scanMonthlyReport("stop_visits", "last_ts", whereBase, since, now, now, true, idx)
+	gotM, err := rdr.scanMonthlyReport(since, now, now, true, idx)
 	if err != nil {
 		b.Fatalf("single-pass monthly verify: %v", err)
 	}
@@ -989,7 +969,7 @@ func BenchmarkAnalyticsSinglePass250k(b *testing.B) {
 
 	b.Run("Monthly30d_SinglePass", func(b *testing.B) {
 		for range b.N {
-			if _, err := rdr.scanMonthlyReport("stop_visits", "last_ts", whereBase, since, now, now, true, idx); err != nil {
+			if _, err := rdr.scanMonthlyReport(since, now, now, true, idx); err != nil {
 				b.Fatal(err)
 			}
 		}

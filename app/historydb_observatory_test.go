@@ -436,8 +436,7 @@ func BenchmarkObservatoryStreaming100k(b *testing.B) {
 			return err
 		}
 		defer rdr.close()
-		where := `WHERE last_ts >= ? AND last_ts < ? AND ` + validDelaySQL + mataroVisitsScopeSQL
-		_, err = rdr.scanMonthlyReport("stop_visits", "last_ts", where, mr.StartTs, mr.EndTs, effectiveEndTs, true, &anomalyIndex{})
+		_, err = rdr.scanMonthlyReport(mr.StartTs, mr.EndTs, effectiveEndTs, true, &anomalyIndex{})
 		return err
 	}
 
