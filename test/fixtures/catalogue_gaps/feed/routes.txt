@@ -1,0 +1,6 @@
+route_id,agency_id,route_short_name,route_long_name,route_type
+r1,A,L1,"Port - ""Centre""",3
+r2,A,L2,Port - Platja,3
+r3,A,,Sense codi,3
+r4,A,OUT,Fora,3
+r5,A,EMPTY,Sense viatges,3
