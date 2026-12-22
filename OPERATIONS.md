@@ -236,8 +236,9 @@ arribo migrate <old.db> <new.db>
 
 The old file is only read and may be in use by a running server. The command
 copies everything, compares every value of every table with the original, and
-only then marks the new file as complete. For the ~640 MB production file it
-takes about 15 seconds and 120 MB of memory, and leaves about 200 MB.
+only then marks the new file as complete. A copy of the ~640 MB production file
+took 52 seconds on the VPS (about 15 on a workstation) and 120 MB of memory, and
+became about 200 MB.
 
 If it is interrupted, run it again: it continues. Run again on a complete file
 that no server has opened yet, it only copies what the old file has gained
@@ -245,7 +246,7 @@ since. That keeps the downtime short:
 
 1. With the old server running: `arribo migrate transit_history.db history-v10.db`.
 2. Stop the server.
-3. Run the same command again (a few seconds).
+3. Run the same command again (shorter than the first run; not timed on the VPS yet).
 4. Rename `transit_history.db` (with its `-wal` and `-shm`, if they are there) to
    `transit_history.v9.db`, and `history-v10.db` to `transit_history.db`.
 5. Start the new version.
@@ -632,6 +633,51 @@ What it does not give:
 
 The credit is "Àrea Metropolitana de Barcelona (dades obertes)", on the line view and the
 departures.
+
+## The preview at dev.arribo.cat
+
+`https://dev.arribo.cat` runs the branch `dev` next to production, on the same
+VPS. Every push to `dev` rebuilds and restarts only the preview
+(`.forgejo/workflows/deploy-dev.yaml`). The full checks do not run there: they
+run on the way to `main`.
+
+- **Folder:** `/home/server/containers/apps-dave/arribo-dev`, project and
+  container `arribo-dev`, from `deploy/dev/compose.yaml`. It has its own `.env`
+  (only the ORS settings and `NAP_API_KEY`) and its own `data/`, which started
+  as a converted copy of production's. Nothing is shared with production except
+  the Docker network `arribo_default`, through which the tunnel reaches both.
+- **Cloudflare:** a second hostname on the tunnel `arribo-vps`, and a response
+  header rule that sends `X-Robots-Tag: noindex, nofollow` for this host.
+  Anybody with the address can open it. The zone's firewall rules apply to it
+  too; the one that protects `/api/` lets a request through for its
+  `Sec-Fetch-Site: same-origin` header or a referrer on `https://arribo.cat/`,
+  so a `curl` needs that header, and browsers that do not send it (Safari
+  before 16.4) get no data on the preview.
+- **Live data:** Mataró, Rodalies, FGC and the AMB arrival predictions. Moventis,
+  Sagalés, Girona, Reus, TMB, TRAM, the unofficial AMB and Renfe positions and
+  `/mcp` are off, because a second poller from the same address could get
+  production blocked. The history of those networks stops at the day of the
+  copy, so they drop out of the reports.
+
+**Fresh data from production.** In the preview's folder; production stays up and
+its file is only read:
+
+```bash
+P=/home/server/containers/apps-dave/arribo/data
+docker run --rm --network none --user 1000:1000 -v "$P:/from:ro" -v "$PWD/data:/app/data" \
+  arribo-dev:latest migrate /from/transit_history.db /app/data/fresh.db
+docker compose stop
+rm -f data/transit_history.db data/transit_history.db-wal data/transit_history.db-shm
+mv data/fresh.db data/transit_history.db && docker compose up -d
+```
+
+This works while production has the old format. Once it has format 10, copy its
+file with `scripts/history_backup.js` instead.
+
+**Going back one version:** `docker tag arribo-dev:previous arribo-dev:latest &&
+docker compose up -d`. **Switching it off:** `docker compose down`; to remove it,
+also delete the folder, the images `arribo-dev`, the DNS record, the tunnel
+hostname and the header rule.
 
 ## Vercel domain (proxy only)
 

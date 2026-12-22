@@ -1,0 +1,55 @@
+# Every push to the branch dev updates https://dev.arribo.cat, and nothing else:
+# production is deployed from main by deploy.yaml. The full checks run there; here
+# only what the image build does, so that a preview is quick.
+name: Deploy preview
+on:
+  push:
+    branches:
+      - dev
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-dev-${{ github.repository }}
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: docker
+    timeout-minutes: 15
+    container:
+      image: docker:latest
+    env:
+      TARGET: /home/server/containers/apps-dave/arribo-dev
+    steps:
+      - name: Fetch Repository
+        uses: http://forgejo:3000/vps-common/forgejo-actions/checkout@v1.1
+
+      - name: Build the image and check the history file
+        shell: sh
+        run: |
+          set -e
+          docker build -t arribo-dev:next .
+          docker run --rm --network none --user 1000:1000 -v "$TARGET/data:/app/data" \
+            arribo-dev:next migrate --check /app/data/transit_history.db
+
+      - name: Replace the running preview
+        shell: sh
+        run: |
+          set -e
+          if docker image inspect arribo-dev:latest >/dev/null 2>&1; then
+            docker tag arribo-dev:latest arribo-dev:previous
+          fi
+          docker tag arribo-dev:next arribo-dev:latest
+          cp -f deploy/dev/compose.yaml "$TARGET/compose.yaml"
+          mkdir -p "$TARGET/data/cities"
+          cp -rf data/cities/mataro "$TARGET/data/cities/"
+          cd "$TARGET"
+          docker compose up -d
+          for i in $(seq 1 120); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' arribo-dev 2>/dev/null || echo missing)
+            [ "$status" = "healthy" ] && { echo ">>> arribo-dev is healthy"; exit 0; }
+            sleep 1
+          done
+          echo ">>> arribo-dev is not healthy after 2 minutes (status: $status). Last log lines:"
+          docker logs --tail 40 arribo-dev 2>&1
+          exit 1

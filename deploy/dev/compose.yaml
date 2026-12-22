@@ -1,0 +1,73 @@
+# The preview at https://dev.arribo.cat, next to production on the same host.
+# Folder: /home/server/containers/apps-dave/arribo-dev (project and container
+# `arribo-dev`), with its own data/. Production's tunnel serves it, so it joins
+# production's network. See OPERATIONS.md, "The preview at dev.arribo.cat".
+services:
+  arribo-dev:
+    image: arribo-dev:latest
+    container_name: arribo-dev
+    restart: unless-stopped
+    stop_grace_period: 15s
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    networks:
+      - arribo
+    environment:
+      - PORT=3000
+      - TZ=Europe/Madrid
+      - ORS_BASE_URL=${ORS_BASE_URL:-}
+      - ORS_API_KEY=${ORS_API_KEY:-}
+      - NAP_API_KEY=${NAP_API_KEY:-}
+      - GOGC=50
+      - GOMEMLIMIT=384MiB
+      # Open feeds and timetables, polled a second time from this host.
+      - ARRIBO_GTFSRT=1
+      - ARRIBO_AMB=1
+      - ARRIBO_GENCAT_BUS=1
+      - ARRIBO_TARRAGONA=1
+      - ARRIBO_CATALONIA_URBAN=1
+      # Off: these ask for few requests per address (Moventis: one every 10 s)
+      # or use an app's key. A second poller could get production blocked too.
+      - ARRIBO_MOVENTIS=0
+      - ARRIBO_MOVENTIS_MARESME=0
+      - ARRIBO_MOVENTIS_ALL=0
+      - ARRIBO_MOVENTIS_VALLES=0
+      - ARRIBO_SAGALES=0
+      - ARRIBO_GIRONA=0
+      - ARRIBO_REUS=0
+      - ARRIBO_TMB=0
+      - ARRIBO_TRAM=0
+      - ARRIBO_AMB_VEHICLES=0
+      - ARRIBO_RENFE_MAP=0
+      - ARRIBO_MCP=0
+    ulimits:
+      core:
+        soft: 0
+        hard: 0
+    deploy:
+      resources:
+        limits:
+          memory: 600M
+    healthcheck:
+      test: ["CMD", "/app/arribo", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    volumes:
+      - ./data:/app/data
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "2"
+
+networks:
+  arribo:
+    name: arribo_default
+    external: true
