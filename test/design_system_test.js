@@ -19,7 +19,7 @@ const fl = require('./helpers/frontendLoader.cjs');
 
 const read = f => fl.read(f).replace(/\r\n/g, '\n');
 const ok = msg => console.log(`  ✓ ${msg}`);
-const cssFiles = ['public/css/base.css', 'public/css/index.css', 'public/css/plan.css', 'public/css/dades.css'];
+const cssFiles = ['public/css/base.css', 'public/css/index.css', 'web/src/styles/plan.css','public/css/dades.css'];
 const css = fl.readAllCss().replace(/\r\n/g, '\n');
 const sources = [...fl.HTML_PAGE_FILES, ...fl.listJsFiles()];
 

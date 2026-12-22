@@ -2,7 +2,7 @@
  * test/native_button_cards_test.js
  *
  * Verifies WCAG 2.2 keyboard & semantic invariants for native button cards,
- * sibling secondary actions, selection state, and focusable planner results.
+ * sibling secondary actions, selection state, and focusable lists.
  */
 
 const assert = require('node:assert/strict');
@@ -13,17 +13,13 @@ const ok = (msg) => console.log(`  ✓ ${msg}`);
 console.log('🧪 Testing native button cards and sibling actions...');
 
 const indexHtml = fl.read('public/index.html');
-const planHtml = fl.read('public/plan.html');
 const appJs = fl.readConcat(fl.MAIN_APP_CORE_FILES);
 const mapJs = fl.readConcat(fl.MAP_FILES);
 const stopFeaturesJs = fl.read(fl.STOP_FEATURES_FILE);
-const planJs = fl.readConcat(fl.PLANNER_CORE_FILES);
 const css = fl.bundleCss('public/css/base.css') + '\n' + fl.bundleCss('public/css/index.css');
 
 // 1. Single-action controls converted to native <button type="button">
 assert.match(indexHtml, /<button\s+type="button"\s+class="line-selector-current"\s+id="line-selector-current-info"/, '#line-selector-current-info is a native button');
-assert.match(planHtml, /<button\s+type="button"\s+class="trip-summary-content"\s+id="btn-expand-search"/, '#btn-expand-search is a native button');
-assert.doesNotMatch(planHtml, /id="btn-expand-search"[^>]*role="button"/, '#btn-expand-search does not use redundant role="button"');
 assert.match(appJs, /<button\s+type="button"\s+class="landing-line-card landing-stop-card"/, 'landing stop search card is a native button');
 assert.match(appJs, /<button\s+type="button"\s+class="line-grid-card[^"]*"[^>]*aria-current="true"/, 'line picker card is a native button with aria-current="true"');
 ok('single-action controls render as native <button type="button"> elements');
@@ -45,29 +41,23 @@ assert.doesNotMatch(mapJs, /class="user-location-badge-msg"/, 'geolocation banne
 ok('composite cards separate primary native buttons from sibling secondary actions');
 
 // 3. Focusable labeled regions and itinerary cards
-assert.match(planHtml, /<div class="plan-results-area" id="page-planner-results"[^>]*tabindex="0"[^>]*role="region"[^>]*data-i18n-aria-label="plan\.resultsAria"/, '#page-planner-results is a focusable labeled region');
 assert.match(indexHtml, /<div class="departures-list" id="departures-list-container"[^>]*tabindex="0"[^>]*role="region"[^>]*aria-labelledby="departures-card-title"/, '#departures-list-container is a focusable labeled region');
 assert.match(indexHtml, /<h4 id="modal-arrivals-heading"/, '#modal-arrivals-heading labels the stop modal arrivals list');
 assert.match(indexHtml, /<div class="departures-list[^"]*" id="modal-departures-list"[^>]*tabindex="0"[^>]*role="region"[^>]*aria-labelledby="modal-arrivals-heading"/, '#modal-departures-list is a focusable labeled region');
 assert.doesNotMatch(appJs, /hasActiveBus \? 'tabindex="0" role="button"' : 'role="listitem"'/, 'departure rows do not emit orphaned role="listitem" inside role="region"');
-assert.match(planJs, /<button type="button" class="planner-itinerary-select-btn"[^>]*aria-pressed=/, 'planner itinerary card exposes native button with aria-pressed');
-assert.match(planJs, /selectBtn\.setAttribute\('aria-pressed',\s*isSelected \? 'true' : 'false'\)/, 'selectItinerary syncs aria-pressed state');
-ok('focusable labeled regions and itinerary selection buttons meet WCAG 2.2 requirements');
+ok('focusable labeled regions meet WCAG 2.2 requirements');
 
 // 4. Focus-visible styling using --focus-ring token
 for (const sel of [
   'button.line-selector-current:focus-visible',
   'button.line-grid-card:focus-visible',
   'button.landing-stop-card:focus-visible',
-  'button.trip-summary-content:focus-visible',
   '.landing-line-card-main:focus-visible',
   '.landing-fav-card-main:focus-visible',
   '.landing-nearby-card-main:focus-visible',
   '.schematic-station-btn:focus-visible',
   '.schematic-bus-chip-main:focus-visible',
   '.stop-row-main:focus-visible',
-  '.planner-itinerary-select-btn:focus-visible',
-  '.plan-results-area:focus-visible',
   '.departures-list:focus-visible',
   '.user-location-badge-retry:focus-visible',
   '.user-location-badge-close:focus-visible',

@@ -13,7 +13,10 @@ describe('the two copies of the CSS', () => {
   it('are equal until the old one is removed', () => {
     const old = join(root, 'public/css');
     const next = join(root, 'web/src/styles');
-    expect(files(next)).toEqual(files(old));
+    // The styles of the pages whose old version is gone: only here.
+    const moved = [/^plan\.css$/, /^plan\//, /^screens\/planner[-.]/];
+    expect(files(next).filter((file) => !moved.some((m) => m.test(file)))).toEqual(files(old));
+    expect(files(next)).toContain('plan.css');
     for (const file of files(old)) expect([file, readFileSync(join(next, file), 'utf8')]).toEqual([file, readFileSync(join(old, file), 'utf8')]);
   });
 });
@@ -45,13 +48,13 @@ describe('build_public', () => {
     const out = join(tmp, 'out');
     const { ported, unported, info } = buildPublic(out, { webDir, buildWeb: false });
     expect(ported).toEqual(['fonts.html']);
-    expect(unported).toEqual(['dades.html', 'index.html', 'plan.html', 'sobre.html']);
+    expect(unported).toEqual(['dades.html', 'index.html', 'sobre.html']);
     expect(readFileSync(join(out, 'fonts.html'), 'utf8')).toContain('<p>new</p>');
     expect(existsSync(join(out, '.vite'))).toBe(false);
     expect(readFileSync(join(out, 'sw.js'), 'utf8')).toMatch(/^self\.__ARRIBO_BUILD__=\{.*\};\n\/\*worker\*\/$/s);
     expect(info.cache).toMatch(/^arribo-mataro-cache-v260-[0-9a-f]{8}$/);
     expect(info.core).toContain('/index.html');
-    expect(info.optional).toEqual(expect.arrayContaining(['/fonts.html', '/assets/fonts-a.js', '/plan.html']));
+    expect(info.optional).toEqual(expect.arrayContaining(['/fonts.html', '/assets/fonts-a.js', '/dades.html']));
     expect([...info.core, ...info.optional]).not.toContain('/assets/en-common-b.js');
     expect(info.locales.en!.common).toEqual(['/assets/en-common-b.js', `/js/i18n/common/en.js?v=${info.version}`]);
     // Every file the worker will cache exists.

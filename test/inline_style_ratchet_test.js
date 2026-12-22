@@ -39,9 +39,7 @@ const DYNAMIC_STYLE_ALLOWLIST = {
   'public/js/screens/observatori/obs-incidents.js': 3,
   'public/js/screens/observatori/obs-report-render.js': 4,
   'public/js/screens/observatori/obs-report.js': 7,
-  'public/js/screens/observatori/obs-termometre.js': 2,
-  'public/js/screens/planner/planner-guide.js': 1,
-  'public/js/screens/planner/planner-results.js': 1
+  'public/js/screens/observatori/obs-termometre.js': 2
 };
 
 // Static layout/typography CSS properties that must never be mixed into a
@@ -102,7 +100,7 @@ console.log('🧪 Testing inline-style migration ratchet...');
   const htmlFiles = fs.readdirSync(PUBLIC_DIR)
     .filter(name => name.endsWith('.html'))
     .sort();
-  assert.ok(htmlFiles.length >= 5, `expected at least 5 HTML files in public/, found ${htmlFiles.length}`);
+  assert.ok(htmlFiles.length >= 4, `expected at least 4 HTML files in public/, found ${htmlFiles.length}`);
 
   const htmlViolations = [];
   for (const name of htmlFiles) {

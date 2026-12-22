@@ -3,6 +3,8 @@
 `npm ci`, then `npm run dev` (proxies `/api` to localhost:3000), `typecheck`, `lint`, `test`, `build`.
 Read `node_modules/solid-js/skills/` before writing components: Solid 2 is not Solid 1.
 `scripts/build_public.js <outDir>` (repo root) puts ported pages, old pages and the service worker together.
+A page that no longer exists in `public/` (such as `/plan`) is served by the Go binary only from that output;
+from a plain checkout use `npm run dev`.
 
 ## Add a page
 
@@ -81,4 +83,4 @@ Also in `src/shared/`: `attachCombobox`, `ModalFocusManager.preserveFocus`, `bin
 `test/*.test.ts(x)` with Vitest + jsdom. See `test/pages.test.tsx` for a page (stub `fetch`,
 `initI18n`, `render`) and call `flush()` from `solid-js` before reading the DOM after a change.
 Add `// @vitest-environment node` for worker or build tests. CSS in `src/styles/` must stay equal to
-`public/css/` while old pages use it (`test/build.test.ts`): change both.
+`public/css/` while old pages use it (`test/build.test.ts`): change both. The planner's styles are only here.

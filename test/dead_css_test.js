@@ -37,7 +37,7 @@ const DYNAMIC_CLASS_PREFIXES = [
   { prefix: 'op-seg-', source: 'public/js/screens/observatori/obs-adapters.js:310' },
   { prefix: 'dh-', source: 'public/js/screens/observatori/obs-health.js:35,61' },
   { prefix: 'edge-signal-', source: 'public/js/screens/observatori/obs-incidents-export.js:82' },
-  { prefix: 'plan-pick-pin-', source: 'public/js/screens/planner/planner-form.js:187' },
+  { prefix: 'plan-pick-pin-', source: 'web/src/map/itineraryMap.ts' },
   { prefix: 'heat-', source: 'public/js/screens/observatori/obs-heatmap.js:55' }
 ];
 
@@ -245,7 +245,9 @@ function buildRuntimeCorpus(rootDir) {
     ...walkFiles(path.join(rootDir, 'public'), abs => !abs.startsWith(cssDirPrefix) && RUNTIME_EXT_RE.test(abs)),
     ...walkFiles(path.join(rootDir, 'app'), abs => RUNTIME_EXT_RE.test(abs)),
     ...walkFiles(path.join(rootDir, 'src'), abs => RUNTIME_EXT_RE.test(abs)),
-    ...walkFiles(path.join(rootDir, 'scripts'), abs => RUNTIME_EXT_RE.test(abs))
+    ...walkFiles(path.join(rootDir, 'scripts'), abs => RUNTIME_EXT_RE.test(abs)),
+    // The ported pages render classes of the shared stylesheets from web/src.
+    ...walkFiles(path.join(rootDir, 'web', 'src'), abs => /\.(ts|tsx)$/.test(abs))
   ];
   return runtimeFiles.map(abs => fs.readFileSync(abs, 'utf8')).join('\n');
 }

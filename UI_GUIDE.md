@@ -25,13 +25,13 @@ Stylesheets are organized into modular slices behind four `@import`-only entrypo
 - **Entrypoints**:
   - `public/css/base.css` — shared `core/` and cross-page `components/` slices only (zero `screens/*` imports; imported on all pages).
   - `public/css/index.css` — main screen (`index.html`) component and screen slices loaded after `base.css`.
-  - `public/css/plan.css` — journey planner layout and advanced-option slices (`public/css/plan/`).
+  - `web/src/styles/plan.css` — journey planner layout and advanced-option slices (`web/src/styles/plan/`).
   - `public/css/dades.css` — Observatori heatmap, scorecard, table, chart, incident, health, GPS-gap, monthly, and rail slices (`public/css/dades/`).
 - **Slice directories**:
   - `public/css/core/` — `tokens.css`, `reset.css`, `motion.css`, `utilities.css`.
   - `public/css/components/` — `design-system.css` plus sibling component sheets (`header.css`, `buttons.css`, `departures.css`, `favorites.css`, `modals.css`, etc.).
-  - `public/css/screens/` — screen-specific sheets (`line-workspace.css`, `landing-desktop.css`, `landing-mobile.css`, `planner.css`, `data-page.css`, `responsive.css`, etc.).
-  - `public/css/dades/` & `public/css/plan/` — page-scoped slices for `/dades` and `/plan`.
+  - `public/css/screens/` — screen-specific sheets (`line-workspace.css`, `landing-desktop.css`, `landing-mobile.css`, `data-page.css`, `responsive.css`, etc.).
+  - `public/css/dades/` — page-scoped slices for `/dades`.
 - **Bundling & minification**: In development the browser resolves the `@import` graph natively; at Docker build time `scripts/minify_public.js` uses `scripts/lib/css_bundle.js` (`bundleCss`) to inline all relative `@import` slices in exact cascade order into each top-level entrypoint, minify them with esbuild, and remove the slice subdirectories. Frontend tests use `test/helpers/frontendLoader.cjs` (`fl.bundleCss` / `fl.readAllCss`) to inspect the bundled CSS.
 
 ### 2.0.1 Design System v1 (use these in new code)

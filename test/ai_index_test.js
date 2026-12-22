@@ -14,7 +14,7 @@ assert.ok(index.stats.goFiles >= 40, `Expected >= 40 Go files, got ${index.stats
 assert.ok(index.stats.routes >= 20, `Expected >= 20 HTTP routes, got ${index.stats.routes}`);
 assert.ok(index.stats.jsFiles >= 50, `Expected >= 50 JS modules, got ${index.stats.jsFiles}`);
 assert.ok(index.stats.cssFiles >= 40, `Expected >= 40 CSS files, got ${index.stats.cssFiles}`);
-assert.strictEqual(index.stats.htmlFiles, 5, `Expected 5 HTML shells, got ${index.stats.htmlFiles}`);
+assert.strictEqual(index.stats.htmlFiles, 4, `Expected 4 HTML shells, got ${index.stats.htmlFiles}`);
 assert.ok(index.stats.testFiles >= 60, `Expected >= 60 Node tests, got ${index.stats.testFiles}`);
 assert.ok(index.stats.docFiles >= 6, `Expected >= 6 markdown docs, got ${index.stats.docFiles}`);
 
@@ -30,8 +30,8 @@ assert.ok(summary.split('\n').length < 220, 'Summary should stay compact for low
 const healthHits = aiIndex.searchIndex(index, '/api/health');
 assert.ok(healthHits.some((h) => h.kind === 'route' && h.file === 'app/server.go' && h.line > 0));
 
-const plannerHits = aiIndex.searchIndex(index, 'PlannerPageApp');
-assert.ok(plannerHits.some((h) => h.file === 'public/js/screens/planner/planner-core.js' && h.line > 0));
+const classHits = aiIndex.searchIndex(index, 'ObservatoriApp');
+assert.ok(classHits.some((h) => h.file === 'public/js/screens/observatori/obs-core.js' && h.line > 0));
 
 const routeArea = aiIndex.formatArea(index, 'routes');
 assert.ok(routeArea.includes('/api/ready'));
@@ -81,7 +81,7 @@ assert.ok(routeArea.includes('DELETE /mcp'), 'Expected --area routes to list DEL
 assert.ok(routeArea.includes('OPTIONS /mcp'), 'Expected --area routes to list OPTIONS /mcp');
 
 // 3c. Split i18n namespace dictionaries and unambiguous --summary labels
-const i18nNamespaces = ['common', 'dades', 'main', 'plan', 'static'];
+const i18nNamespaces = ['common', 'dades', 'main', 'static'];
 const i18nLangs = ['ca', 'en', 'es'];
 for (const ns of i18nNamespaces) {
   assert.ok(

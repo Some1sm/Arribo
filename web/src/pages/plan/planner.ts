@@ -1,0 +1,357 @@
+/**
+ * The planner page's state and actions: search, results, selection, refresh and guide.
+ * Components read the boxes and call these; the map is attached when it has loaded.
+ */
+import { flush } from 'solid-js';
+import { announceStatus } from '../../shared/a11y/announce';
+import { LatestRequest } from '../../shared/api/client';
+import type { Itinerary, PlanResponse, PlanStop } from '../../shared/api/plan';
+import { t } from '../../shared/i18n/runtime';
+import type { JourneyHandle } from '../../shared/journeys/JourneyLibrary';
+import { connectivity, type ConnectivityEvent } from '../../shared/pwa';
+import { prefersReducedMotion } from '../../shared/settings';
+import type { ItineraryMap } from '../../map/itineraryMap';
+import { box } from './box';
+import { createEndpoints } from './endpoints';
+import { failureText } from './failure';
+import { guideSteps, type GuideStep } from './guide';
+import { createPoller } from './poller';
+import { classifyFailure, fingerprint, hasRealTime, planUrl, type NetworkFailure, type Preference, type TimeMode } from './query';
+import { createSheet, isNarrow, type SheetState } from './sheet';
+
+export interface Results {
+  kind: 'results';
+  itineraries: Itinerary[];
+  originName: string;
+  destName: string;
+  /** The connection that was selected is gone. */
+  lost: boolean;
+}
+
+export type View =
+  | { kind: 'empty' }
+  | { kind: 'loading' }
+  | { kind: 'not_found' | 'no_routes'; serverMessage: string | null }
+  | NetworkFailure
+  | Results;
+
+export interface Guide {
+  open: boolean;
+  steps: GuideStep[];
+  index: number;
+  originName: string;
+  destName: string;
+}
+
+/** The suggestion lists, which the sheet closes or moves. */
+export interface Lists {
+  close: () => void;
+  reposition: () => void;
+}
+
+export function createPlanner() {
+  const view = box<View>({ kind: 'empty' });
+  const active = box(0);
+  const preference = box<Preference>('fastest');
+  const timeMode = box<TimeMode>('now');
+  const hasResults = box(false);
+  const routeCount = box(0);
+  const summary = box<{ from: string; to: string } | null>(null);
+  const hint = box({ visible: false, dismissed: false });
+  const offline = box(false);
+  const guide = box<Guide>({ open: false, steps: [], index: 0, originName: '', destName: '' });
+  const refs: { results?: HTMLDivElement } = {};
+  const lists: Lists[] = [];
+  const searchRequest = new LatestRequest();
+  const pollRequest = new LatestRequest();
+
+  let itineraries: Itinerary[] = [];
+  let shownFingerprint: string | null = null;
+  let lastUrl: string | null = null;
+  let originStop: PlanStop | null = null;
+  let destStop: PlanStop | null = null;
+  let generation = 0;
+  let journeys: JourneyHandle | null = null;
+  let map: ItineraryMap | null = null;
+  let drawn: Itinerary | null = null;
+
+  const sheet = createSheet({
+    changed(state: SheetState) {
+      for (const list of lists) {
+        if (state === 'peek') list.close();
+        else list.reposition();
+      }
+    },
+    settled(state: SheetState) {
+      if (state !== 'peek') for (const list of lists) list.reposition();
+      map?.resized();
+    },
+  });
+
+  const endpoints = createEndpoints({
+    sheet,
+    preference,
+    search: () => void search(),
+    setTimeMode: (mode) => setTimeMode(mode),
+    pin: (side, lat, lon) => map?.setPickMarker(side, lat, lon),
+    picking: (on) => map?.setPicking(on),
+  });
+
+  const draw = (itinerary: Itinerary, fitBounds = true) => {
+    drawn = itinerary;
+    map?.render(itinerary, { fitBounds });
+  };
+  const clearMap = () => {
+    drawn = null;
+    map?.clear();
+  };
+
+  const poller = createPoller({
+    eligible: () => Boolean(lastUrl) && itineraries.length > 0 && timeMode.now !== 'future' && !connectivity.isOffline(),
+    realTime: () => hasRealTime(itineraries),
+    generation: () => generation,
+    cancel: () => pollRequest.cancel(),
+    async refresh() {
+      const asked = generation;
+      const selectedId = itineraries[active.now]?.id;
+      const data = await pollRequest.json<PlanResponse>(lastUrl!, { timeoutMs: 10000 });
+      if (asked !== generation) return 'failed';
+      poller.fetched();
+      if (!data.success || !data.itineraries?.length) return 'failed';
+      connectivity.markOnline();
+      offline.set(false);
+      const selected = data.itineraries.findIndex((it) => it.id === selectedId);
+      const lost = Boolean(selectedId && selected < 0);
+      const next = fingerprint(data.itineraries);
+      const unchanged = next === (shownFingerprint ?? fingerprint(itineraries));
+      active.set(Math.max(0, selected));
+      itineraries = data.itineraries;
+      originStop = data.originStop || originStop;
+      destStop = data.destStop || destStop;
+      if (unchanged && !lost) return 'unchanged';
+      if (lost) closeGuide();
+      show(lost);
+      return 'changed';
+    },
+  });
+
+  function show(lost: boolean): void {
+    shownFingerprint = fingerprint(itineraries);
+    view.set({
+      kind: 'results',
+      itineraries,
+      originName: originStop?.name || endpoints.refs.origin?.value || '',
+      destName: destStop?.name || endpoints.refs.dest?.value || '',
+      lost,
+    });
+  }
+
+  function select(index: number, repaint = true): void {
+    const itinerary = itineraries[index];
+    if (!itinerary) return;
+    active.set(index);
+    if (!repaint) return;
+    draw(itinerary);
+    // On a phone, a full sheet would hide the route just drawn.
+    if (isNarrow() && sheet.state.now === 'expanded') sheet.set('split');
+    poller.reset();
+    if (!poller.busy()) poller.start();
+  }
+
+  function fail(next: Exclude<View, Results>): void {
+    itineraries = [];
+    shownFingerprint = null;
+    hint.set({ visible: false, dismissed: false });
+    hasResults.set(false);
+    sheet.options.set(false);
+    clearMap();
+    view.set(next);
+    const { title, desc } = failureText(next);
+    announceStatus(`${title}. ${desc}`, next.kind === 'network_error' ? 'assertive' : 'polite');
+  }
+
+  const scrollTop = () => {
+    flush();
+    if (refs.results) refs.results.scrollTop = 0;
+  };
+
+  async function search(targetIndex = 0): Promise<void> {
+    poller.stop();
+    searchRequest.cancel();
+    const asked = ++generation;
+    if (!endpoints.validate()) return;
+
+    hint.set({ visible: false, dismissed: false });
+    clearMap();
+    sheet.options.set(false);
+    view.set({ kind: 'loading' });
+    announceStatus(t('plan.calculating'), 'polite');
+
+    const from = endpoints.data('origin');
+    const to = endpoints.data('dest');
+    const url = planUrl({
+      from,
+      to,
+      preference: preference.now,
+      timeMode: timeMode.now,
+      time: endpoints.refs.time?.value ?? '',
+      date: endpoints.refs.date?.value ?? '',
+      walkingSpeed: endpoints.refs.speed?.value ?? '',
+      maxWalk: endpoints.refs.maxWalk?.value ?? '',
+    });
+    try {
+      const data = await searchRequest.json<PlanResponse>(url, { parseErrorBody: true });
+      if (asked !== generation) return;
+      if (!data.success) {
+        fail({ kind: 'not_found', serverMessage: data.error || data.message || null });
+        scrollTop();
+        return;
+      }
+      itineraries = data.itineraries ?? [];
+      journeys?.record(endpoints.trip());
+      if (!itineraries.length) {
+        fail({ kind: 'no_routes', serverMessage: data.message || null });
+        scrollTop();
+        return;
+      }
+
+      map?.clearPickMarkers();
+      sheet.options.set(false);
+      hasResults.set(true);
+      lastUrl = url;
+      originStop = data.originStop ?? null;
+      destStop = data.destStop ?? null;
+      poller.fetched();
+      poller.reset();
+      summary.set({ from: from.value, to: to.value });
+      routeCount.set(itineraries.length);
+      // A phone shows the routes over the whole sheet before drawing the first one.
+      sheet.collapseSearch(true);
+      if (isNarrow()) sheet.set('expanded');
+      hint.set({ visible: itineraries.length > 1, dismissed: false });
+      connectivity.markOnline();
+
+      const index = targetIndex >= 0 && targetIndex < itineraries.length ? targetIndex : 0;
+      active.set(index);
+      show(false);
+      announceStatus(t(itineraries.length === 1 ? 'plan.announceResultsOne' : 'plan.announceResultsMany', { n: itineraries.length }), 'polite');
+      scrollTop();
+      select(index);
+      poller.start();
+      window.history.replaceState({}, '', `${window.location.pathname}?from=${encodeURIComponent(from.value)}&to=${encodeURIComponent(to.value)}&itin=${index}`);
+    } catch (err) {
+      if ((err as { name?: string }).name === 'AbortError' || asked !== generation) return;
+      fail(classifyFailure(err, navigator.onLine !== false));
+    }
+  }
+
+  function setPreference(next: Preference): void {
+    preference.set(next);
+    endpoints.searchIfFilled();
+  }
+
+  function setTimeMode(mode: TimeMode): void {
+    timeMode.set(mode);
+    endpoints.searchIfFilled();
+  }
+
+  function pan(): void {
+    const current = guide.now;
+    const coord = current.steps[current.index]?.coord;
+    if (coord) map?.panTo(coord, !prefersReducedMotion());
+  }
+
+  function startGuide(index: number): void {
+    const itinerary = itineraries[index];
+    if (!itinerary) return;
+    select(index);
+    guide.set({
+      open: true,
+      steps: guideSteps(itinerary),
+      index: 0,
+      originName: endpoints.refs.origin?.value.trim() ?? '',
+      destName: endpoints.refs.dest?.value.trim() ?? '',
+    });
+    pan();
+  }
+
+  function closeGuide(): void {
+    guide.set({ ...guide.now, open: false });
+  }
+
+  function stepGuide(by: 1 | -1): void {
+    const current = guide.now;
+    const next = current.index + by;
+    if (next >= current.steps.length) {
+      closeGuide();
+    } else if (next >= 0) {
+      guide.set({ ...current, index: next });
+      pan();
+    }
+  }
+
+  return {
+    view,
+    active,
+    preference,
+    timeMode,
+    hasResults,
+    routeCount,
+    summary,
+    hint,
+    offline,
+    guide,
+    sheet,
+    endpoints,
+    refs,
+    lists,
+    search,
+    select,
+    setPreference,
+    setTimeMode,
+    startGuide,
+    closeGuide,
+    stepGuide,
+    count: () => itineraries.length,
+    setJourneys(handle: JourneyHandle): void {
+      journeys = handle;
+    },
+    attachMap(next: ItineraryMap): void {
+      map = next;
+      if (drawn) next.render(drawn, { fitBounds: true });
+      if (endpoints.pickMode.now) next.setPicking(true);
+    },
+    /** The text on the map is in another language now. */
+    relabel(): void {
+      if (drawn) map?.render(drawn, { fitBounds: false });
+      map?.relabel();
+    },
+    visibilityChanged: () => poller.visibilityChanged(),
+    /** Offline stops the refreshing; the browser coming back online asks at once. */
+    connectivityChanged({ offline: lost, recovered }: ConnectivityEvent): void {
+      offline.set(lost);
+      if (lost) poller.stop();
+      else if (recovered && lastUrl) {
+        void poller.refresh();
+        poller.start();
+      }
+    },
+    start(): void {
+      const params = new URLSearchParams(window.location.search);
+      const from = params.get('from') || params.get('origin');
+      const to = params.get('to') || params.get('dest') || params.get('destination');
+      const itin = parseInt(params.get('itin') ?? '', 10);
+      if (from) endpoints.refs.origin!.value = from;
+      if (to) endpoints.refs.dest!.value = to;
+      if (from && to) void search(Number.isNaN(itin) ? 0 : itin);
+    },
+    dispose(): void {
+      poller.stop();
+      searchRequest.dispose();
+      endpoints.dispose();
+      sheet.dispose();
+    },
+  };
+}
+
+export type Planner = ReturnType<typeof createPlanner>;

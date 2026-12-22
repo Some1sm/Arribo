@@ -3,7 +3,7 @@
  * The markup stays in the DOM while closed, as the CSS expects; `open` toggles the class.
  */
 import type { JSX } from '@solidjs/web';
-import { createEffect, merge, omit } from 'solid-js';
+import { createEffect, createMemo, merge, omit } from 'solid-js';
 import { ModalFocusManager, type FocusTarget } from '../a11y/modal';
 
 export interface DialogProps extends Omit<JSX.HTMLAttributes<HTMLDivElement>, 'ref' | 'role'> {
@@ -25,8 +25,12 @@ export function Dialog(props: DialogProps) {
   const rest = omit(merged, 'open', 'onClose', 'activeClass', 'initialFocus', 'fallbackFocus', 'ref', 'children', 'onClick');
   let backdrop!: HTMLDivElement;
 
+  // A memo: an effect re-runs when its source changes even if the value stays the same, and
+  // closing to reopen would move the focus on every such change.
+  const isOpen = createMemo(() => merged.open);
+
   createEffect(
-    () => merged.open,
+    isOpen,
     (open) => {
       if (!open) return undefined;
       ModalFocusManager.open(backdrop, {
