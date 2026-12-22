@@ -47,11 +47,9 @@ const EXPECTED_HOME_SHELL = [
 
 const EXPECTED_OPTIONAL_SHELL = [
   '/plan.html',
-  '/dades.html',
   '/fonts.html',
   '/sobre.html',
-  `/css/plan.css?v=${swVer}`,
-  `/css/dades.css?v=${swVer}`
+  `/css/plan.css?v=${swVer}`
 ];
 
 const FORBIDDEN_STATIC_PRECACHE = [
@@ -65,12 +63,8 @@ const FORBIDDEN_STATIC_PRECACHE = [
   '/sobre',
   '/sobre.html',
   `/css/plan.css?v=${swVer}`,
-  `/css/dades.css?v=${swVer}`,
   ...fl.PLANNER_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
   `/${fl.PLANNER_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
-  ...fl.OBSERVATORI_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
-  `/${fl.OBSERVATORI_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
-  `/${fl.OPERATORS_FILE.replace(/^public\//, '')}?v=${swVer}`,
   `/${fl.SOURCES_FILE.replace(/^public\//, '')}?v=${swVer}`,
   `/${fl.ABOUT_FILE.replace(/^public\//, '')}?v=${swVer}`,
   `/js/i18n/dades/ca.js?v=${swVer}`,
@@ -382,11 +376,11 @@ async function run() {
     }
 
     sw.setOnline(false);
-    for (const route of ['/', '/plan', '/plan.html', '/com-anar-hi', '/dades', '/dades.html', '/fonts', '/fonts.html', '/sobre', '/sobre.html']) {
+    for (const route of ['/', '/plan', '/plan.html', '/com-anar-hi', '/fonts', '/fonts.html', '/sobre', '/sobre.html']) {
       const navRes = await sw.swFetch(route, 'navigate');
       assert.equal(navRes.status, 200, `Offline navigation to ${route} must return 200 immediately after install + activate`);
     }
-    for (const asset of [...EXPECTED_HOME_SHELL, `/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`]) {
+    for (const asset of [...EXPECTED_HOME_SHELL, `/css/plan.css?v=${swVer}`]) {
       const res = await sw.swFetch(asset);
       assert.ok(res, `SW must respond to precached asset ${asset}`);
       assert.equal(res.status, 200, `Offline fetch for ${asset} must return 200`);

@@ -17,6 +17,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { listCssFiles } = require('./helpers/frontendLoader.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -30,15 +31,18 @@ const THIRD_PARTY_PREFIXES = [
 // Dynamically interpolated class families constructed at runtime via template
 // literals or string concatenation. Keep each entry tied to its JS call site.
 const DYNAMIC_CLASS_PREFIXES = [
-  { prefix: 'line-', pattern: /^line-\d+$/, source: 'public/js/screens/observatori/obs-heatmap.js:169' },
-  { prefix: 'line-chip-', source: 'public/js/screens/observatori/obs-gps-gaps.js:337' },
-  { prefix: 'line-dot-', source: 'public/js/screens/observatori/obs-incidents.js:387' },
-  { prefix: 'rank-', source: 'public/js/screens/observatori/obs-report.js:451' },
-  { prefix: 'op-seg-', source: 'public/js/screens/observatori/obs-adapters.js:310' },
-  { prefix: 'dh-', source: 'public/js/screens/observatori/obs-health.js:35,61' },
-  { prefix: 'edge-signal-', source: 'public/js/screens/observatori/obs-incidents-export.js:82' },
+  { prefix: 'line-', pattern: /^line-\d+$/, source: 'web/src/pages/dades/rankings/Drilldown.tsx' },
+  { prefix: 'line-chip-', source: 'web/src/pages/dades/gps/LineChip.tsx' },
+  { prefix: 'line-dot-', source: 'web/src/pages/dades/incidents/Header.tsx' },
+  { prefix: 'rank-', source: 'web/src/pages/dades/rankings/StopRow.tsx' },
+  { prefix: 'op-seg-', source: 'web/src/pages/dades/common/BucketBar.tsx' },
+  { prefix: 'dh-', source: 'web/src/pages/dades/health/Panel.tsx' },
+  { prefix: 'edge-signal-', source: 'web/src/pages/dades/incidents/EdgeCases.tsx' },
   { prefix: 'plan-pick-pin-', source: 'public/js/screens/planner/planner-form.js:187' },
-  { prefix: 'heat-', source: 'public/js/screens/observatori/obs-heatmap.js:55' }
+  { prefix: 'op-fill-', source: 'web/src/pages/dades/common/Columns.tsx' },
+  { prefix: 'termometre-metric-tile--', source: 'web/src/pages/dades/termometre/Panel.tsx' },
+  { prefix: 'termometre-metric-val--', source: 'web/src/pages/dades/termometre/Panel.tsx' },
+  { prefix: 'heat-', source: 'web/src/pages/dades/rankings/Heatmap.tsx' }
 ];
 
 function isAllowlistedClass(className) {
@@ -241,8 +245,12 @@ function escapeRegex(text) {
 
 function buildRuntimeCorpus(rootDir) {
   const cssDirPrefix = path.join(rootDir, 'public', 'css') + path.sep;
+  const webStyles = path.join(rootDir, 'web', 'src', 'styles') + path.sep;
   const runtimeFiles = [
     ...walkFiles(path.join(rootDir, 'public'), abs => !abs.startsWith(cssDirPrefix) && RUNTIME_EXT_RE.test(abs)),
+    // The pages ported to web/ use the same class names.
+    ...walkFiles(path.join(rootDir, 'web', 'src'), abs => !abs.startsWith(webStyles) && /\.(tsx?|html)$/i.test(abs)),
+    ...['dades', 'fonts', 'sobre'].map(page => path.join(rootDir, 'web', `${page}.html`)).filter(abs => fs.existsSync(abs)),
     ...walkFiles(path.join(rootDir, 'app'), abs => RUNTIME_EXT_RE.test(abs)),
     ...walkFiles(path.join(rootDir, 'src'), abs => RUNTIME_EXT_RE.test(abs)),
     ...walkFiles(path.join(rootDir, 'scripts'), abs => RUNTIME_EXT_RE.test(abs))
@@ -251,8 +259,7 @@ function buildRuntimeCorpus(rootDir) {
 }
 
 function findDeadCssRules(rootDir) {
-  const cssDir = path.join(rootDir, 'public', 'css');
-  const cssFiles = walkFiles(cssDir, abs => abs.endsWith('.css'));
+  const cssFiles = listCssFiles(rootDir);
   const corpus = buildRuntimeCorpus(rootDir);
   const refCache = new Map();
   const violations = [];
@@ -311,7 +318,7 @@ assert.equal(
     .map(v => `  - ${v.file}: ${v.selector} (unreferenced: ${v.classes.map(c => `.${c}`).join(', ')})`)
     .join('\n')
 );
-console.log(`  ✓ All ${repoAudit.cssFilesCount} stylesheets under public/css/ have zero dead CSS rules`);
+console.log(`  ✓ All ${repoAudit.cssFilesCount} stylesheets (public/css/ and /dades in web/src/styles/) have zero dead CSS rules`);
 
 // ── 2. Synthetic self-tests on an isolated temp fixture ──
 function writeFixture(dir, rel, content) {

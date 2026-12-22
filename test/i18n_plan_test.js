@@ -403,7 +403,6 @@ async function run() {
   // and must be covered by each page's declared data-i18n-namespaces.
   const htmlFiles = [
     { rel: 'public/index.html', minKeys: 90, expectedNs: ['common', 'main'] },
-    { rel: 'public/dades.html', minKeys: 30, expectedNs: ['common', 'dades'] },
     { rel: 'public/plan.html', minKeys: 40, expectedNs: ['common', 'plan'] },
     { rel: 'public/fonts.html', minKeys: 25, expectedNs: ['common', 'static'] },
     { rel: 'public/sobre.html', minKeys: 45, expectedNs: ['common', 'static'] }
@@ -687,8 +686,6 @@ async function run() {
   const jsFiles = fl.listJsFiles()
     .filter(rel => !/^public\/js\/i18n\//.test(rel));
   for (const requiredScript of [
-    ...fl.OBSERVATORI_CORE_FILES,
-    fl.OPERATORS_FILE,
     fl.SOURCES_FILE,
     fl.JOURNEYS_FILE,
     fl.STORAGE_FILE,
@@ -708,7 +705,7 @@ async function run() {
       foundJsKeys.add(key);
     }
   }
-  assert.ok(foundJsKeys.size >= 1500, `Expected >=1500 JS i18n keys across public/js scripts, found ${foundJsKeys.size}`);
+  assert.ok(foundJsKeys.size >= 700, `Expected >=700 JS i18n keys across public/js scripts, found ${foundJsKeys.size}`);
   const missingJs = [];
   for (const key of foundJsKeys) {
     for (const lang of ['ca', 'es', 'en']) {
@@ -784,28 +781,6 @@ async function run() {
         assert.notEqual(resolved, key, `plan.html ${lang} t('${key}') must not fall back to raw key`);
         assert.equal(resolved, expectedText, `plan.html ${lang} t('${key}') mismatch`);
       }
-    }
-  }
-
-  // 3b. Regression check: Catalan GPS-gaps bus keys used by observatori modules syncGpsGapAgencyUi()
-  // must resolve to Catalan strings (never raw key names) and be captured by the ternary extractor.
-  {
-    const expectedCatalanGpsKeys = {
-      'dades.gpsTitle': 'On perden el GPS els autobusos',
-      'dades.gpsSubtitle': "Llocs on un bus deixa d'enviar la seva posició durant 90 s o més i el mapa en directe l'ha d'estimar.",
-      'dades.gpsLegendRecurrent': 'Punt recurrent (3+ pèrdues, 2+ busos)',
-      'dades.gpsBusesTitle': 'Quins busos el perden més',
-      'dades.gpsBusesIntro': "Cada bus comparat amb els altres que fan les mateixes línies, per cada 100 parades. Si un bus el perd molt més que els companys pels mateixos carrers, apunta a l'equip del bus; si el perd on els altres també el perden, és la cobertura.",
-      'dades.gpsAllLines': 'Totes'
-    };
-    const caEnv = loadI18nAndUtils({ i18nOnly: true, namespaces: ['common', 'dades'], languages: ['ca-ES'] });
-    await caEnv.sandbox.ArriboI18n.ready;
-    assert.equal(caEnv.sandbox.ArriboI18n.lang, 'ca');
-    for (const [key, expectedText] of Object.entries(expectedCatalanGpsKeys)) {
-      assert.ok(foundJsKeys.has(key), `JS i18n extractor must discover ${key}`);
-      const resolved = caEnv.sandbox.ArriboI18n.t(key);
-      assert.notEqual(resolved, key, `Catalan t('${key}') must not fall back to raw key`);
-      assert.equal(resolved, expectedText, `Catalan t('${key}') mismatch`);
     }
   }
 
@@ -981,8 +956,7 @@ async function run() {
     'plan.theoretical',
     'plan.officialSched',
     'plan.legTimetable',
-    'plan.guideSourceOfficial',
-    'tier.timetable'
+    'plan.guideSourceOfficial'
   ]) {
     for (const lang of ['ca', 'es', 'en']) {
       const val = STRINGS[lang][key].toLowerCase();
@@ -1010,34 +984,11 @@ async function run() {
       assert.match(STRINGS[lang][key], approxPattern, `Approximate walk key ${lang}.${key} must stay marked approximate`);
     }
   }
-  // 5c. Semantic drift and language leakage regression checks across dades and static namespaces
+  // 5c. Semantic drift and language leakage regression checks of the static namespace
   {
-    const caGpsStopSummaryAll = BY_NAMESPACE.dades.ca['dades.gpsStopSummaryAll'];
-    assert.match(caGpsStopSummaryAll, /\bmediana \{median\}/, 'ca dades.gpsStopSummaryAll must label {median} as mediana');
-    assert.doesNotMatch(caGpsStopSummaryAll, /\bmitjana\b/i, 'ca dades.gpsStopSummaryAll must not mislabel {median} as mitjana');
-
     const enHowRtDesc = BY_NAMESPACE.static.en['about.howRtDesc'];
     assert.match(enHowRtDesc, /operator-reported positions/, 'en about.howRtDesc must keep all-operator scope');
     assert.doesNotMatch(enHowRtDesc, /\btrain\b/i, 'en about.howRtDesc must not narrow positions to trains only');
-
-    const enRailScopeNote = BY_NAMESPACE.dades.en['dades.railScopeNote'];
-    assert.match(enRailScopeNote, /\bThermometer\b/, 'en dades.railScopeNote must translate Termòmetre as Thermometer');
-    assert.doesNotMatch(enRailScopeNote, /Termòmetre/, 'en dades.railScopeNote must not leak Catalan Termòmetre');
-
-    for (const lang of ['ca', 'es']) {
-      for (const [key, val] of Object.entries(BY_NAMESPACE.dades[lang])) {
-        const textWithoutPlaceholders = String(val).replace(/\{[a-zA-Z0-9_]+\}/g, '');
-        assert.doesNotMatch(
-          textWithoutPlaceholders,
-          /\braw\b/i,
-          `${lang} ${key} must not leak standalone English "raw": "${val}"`
-        );
-      }
-    }
-    assert.equal(BY_NAMESPACE.dades.ca['dades.incRawOne'], 'mostra en brut');
-    assert.equal(BY_NAMESPACE.dades.ca['dades.incRawMany'], 'mostres en brut');
-    assert.equal(BY_NAMESPACE.dades.es['dades.incRawOne'], 'muestra en bruto');
-    assert.equal(BY_NAMESPACE.dades.es['dades.incRawMany'], 'muestras en bruto');
   }
 
   // 5c. Copy-style guards across all loaded catalogs
@@ -1458,243 +1409,6 @@ async function run() {
     assert.ok(pill.title.includes('custom-unknown-source'), `Unknown source must fall back to raw text in ${lang}: ${pill.title}`);
   }
 
-  // 9. Data-quality tier keys and observatori/observatori/operators.js runtime rules
-  for (const key of [
-    'tier.measured',
-    'tier.predicted',
-    'tier.timetable',
-    'tier.method.gps',
-    'tier.method.operator_delay',
-    'tier.method.operator_prediction',
-    'tier.noRealtime',
-    'tier.groupMeasured',
-    'tier.groupPredicted',
-    'tier.groupTimetable',
-    'tier.predictedNote'
-  ]) {
-    for (const lang of ['ca', 'es', 'en']) {
-      assert.ok(key in STRINGS[lang] && STRINGS[lang][key].length > 0, `Missing ${lang}.${key}`);
-    }
-  }
-
-  // Verify dades.html carries Mataró Bus measured/gps data-i18n attributes
-  const dadesHtml = fl.read('public/dades.html');
-  assert.ok(dadesHtml.includes('data-i18n="tier.measured"'), 'dades.html must show Mataró Bus tier.measured badge');
-  assert.ok(dadesHtml.includes('data-i18n="tier.method.gps"'), 'dades.html must show Mataró Bus tier.method.gps explanation');
-
-  async function runOperatorsScenario(operatorsPayload) {
-    const listeners = new Map();
-    const elements = new Map();
-    function makeEl(id) {
-      return {
-        id,
-        hidden: true,
-        innerHTML: '',
-        textContent: '',
-        title: '',
-        dataset: {},
-        classList: {
-          _set: new Set(),
-          toggle(cls, force) { if (force) this._set.add(cls); else this._set.delete(cls); },
-          contains(cls) { return this._set.has(cls); }
-        },
-        setAttribute() {},
-        removeAttribute() {},
-        querySelectorAll() { return []; },
-        addEventListener() {}
-      };
-    }
-    const documentObj = {
-      readyState: 'complete',
-      hidden: false,
-      title: '',
-      body: { dataset: {} },
-      documentElement: { lang: 'ca', setAttribute() {} },
-      getElementById(id) {
-        if (!elements.has(id)) elements.set(id, makeEl(id));
-        return elements.get(id);
-      },
-      querySelectorAll() { return []; },
-      addEventListener(type, fn) {
-        if (!listeners.has(type)) listeners.set(type, []);
-        listeners.get(type).push(fn);
-      },
-      dispatchEvent(ev) {
-        for (const fn of listeners.get(ev.type) || []) fn(ev);
-      }
-    };
-    const sandbox = {
-      console, Date, Math, Number, String, Array, Object, Map, Set, RegExp, Intl, URL, URLSearchParams,
-      CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
-      localStorage: { getItem: () => null, setItem: () => {} },
-      navigator: { languages: ['ca-ES'], language: 'ca-ES' },
-      location: { search: '', href: 'http://localhost:3000/dades.html' },
-      history: { replaceState() {} },
-      setInterval: () => 0,
-      clearInterval: () => {},
-      document: documentObj,
-      fetch: async (url) => {
-        if (String(url).startsWith('/api/analytics/operators')) {
-          return { ok: true, json: async () => ({ operators: operatorsPayload, generatedAt: 1760000000000 }) };
-        }
-        return { ok: true, json: async () => ({ lines: [], operators: [] }) };
-      }
-    };
-    sandbox.window = sandbox;
-    sandbox.self = sandbox;
-    sandbox.globalThis = sandbox;
-    vm.createContext(sandbox);
-    fl.loadSharedUtils(sandbox);
-    for (const code of ['ca', 'es', 'en']) {
-      for (const localeFile of fl.I18N_LOCALE_FILES(code, ['common', 'dades'])) {
-        vm.runInContext(fl.read(localeFile), sandbox, { filename: localeFile });
-      }
-    }
-    vm.runInContext(fl.read(fl.I18N_ENGINE_FILE), sandbox, { filename: fl.I18N_ENGINE_FILE });
-    vm.runInContext(fl.read(fl.OPERATORS_FILE), sandbox, { filename: fl.OPERATORS_FILE });
-    await new Promise(r => setImmediate(r));
-    return {
-      sandbox,
-      body: documentObj.getElementById('operators-body'),
-      section: documentObj.getElementById('operators-section')
-    };
-  }
-
-  const baseOp = {
-    visits: 42,
-    trips: 12,
-    onTimeMaxMins: 5,
-    onTimePct: 88,
-    avgDelay: 2.1,
-    maxDelay: 11,
-    buckets: { early: 2, onTime: 35, late15: 5, late30: 0, late60: 0, lateOver60: 0 },
-    lines: [{ line: 'R1', avgDelay: 2.1, onTimePct: 88, maxDelay: 11, visits: 42 }],
-    worstStations: [{ station: 'Mataró', avgDelay: 2.4, visits: 20 }],
-    source: 'GTFS-RT',
-    feed: { vehiclesNow: 8, fetchAgeSec: 12 }
-  };
-
-  // 9a. Missing tier/method works cleanly and renders nothing for tier/method
-  {
-    const res = await runOperatorsScenario([{ ...baseOp, id: 'renfe_rodalies', name: 'Rodalies de Catalunya' }]);
-    assert.equal(res.section.hidden, false);
-    assert.ok(!res.body.innerHTML.includes('data-tier='), 'Missing tier must render no tier badge');
-    assert.ok(!res.body.innerHTML.includes('data-method='), 'Missing method must render no method line');
-    assert.ok(res.body.innerHTML.includes('class="op-kpis"'), 'KPIs must still render when tier/method absent');
-  }
-
-  // 9b. Measured operators show localized tier badge + method explanation and redraw on arribo:lang
-  const unesc = s => String(s).replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-  {
-    const res = await runOperatorsScenario([
-      { ...baseOp, id: 'renfe_rodalies', name: 'Rodalies de Catalunya', tier: 'measured', method: 'operator_delay' },
-      { ...baseOp, id: 'fgc', name: 'FGC', tier: 'measured', method: 'operator_prediction' }
-    ]);
-    assert.equal(res.body.classList.contains('op-grid-grouped'), false, 'Same-tier measured ops stay in standard grid');
-    for (const lang of ['ca', 'es', 'en']) {
-      res.sandbox.ArriboI18n.setLang(lang);
-      const html = res.body.innerHTML;
-      const text = unesc(html);
-      assert.ok(text.includes(STRINGS[lang]['tier.measured']), `Missing measured badge in ${lang}`);
-      assert.ok(text.includes(STRINGS[lang]['tier.method.operator_delay']), `Missing operator_delay method in ${lang}`);
-      assert.ok(text.includes(STRINGS[lang]['tier.method.operator_prediction']), `Missing operator_prediction method in ${lang}`);
-      assert.ok(html.includes('class="op-kpis"'), `Measured ops must show KPIs in ${lang}`);
-    }
-  }
-
-  // 9c. Timetable-tier operator shows NO punctuality numbers at all (even if payload includes stats)
-  {
-    const res = await runOperatorsScenario([
-      { ...baseOp, id: 'regional_tt', name: 'Regional Bus', tier: 'timetable', source: 'Static GTFS' }
-    ]);
-    assert.equal(res.section.hidden, false, 'Timetable-only operator must still display section');
-    for (const lang of ['ca', 'es', 'en']) {
-      res.sandbox.ArriboI18n.setLang(lang);
-      const html = res.body.innerHTML;
-      assert.ok(html.includes(STRINGS[lang]['tier.timetable']), `Missing timetable badge in ${lang}`);
-      assert.ok(html.includes(STRINGS[lang]['tier.noRealtime']), `Missing no-realtime text in ${lang}`);
-      assert.ok(!html.includes('class="op-kpis"'), `Timetable tier must NOT render KPIs in ${lang}`);
-      assert.ok(!html.includes('class="op-bar"'), `Timetable tier must NOT render bucket bar in ${lang}`);
-      assert.ok(!html.includes('class="op-table"'), `Timetable tier must NOT render lines table in ${lang}`);
-      assert.ok(!html.includes('class="op-stations"'), `Timetable tier must NOT render worst stations in ${lang}`);
-      assert.ok(!html.includes('88%') && !html.includes('88 %'), `Timetable tier must NOT leak onTimePct in ${lang}`);
-      assert.ok(!html.includes(STRINGS[lang]['ops.realtimeForecast']), `Timetable tier must NOT show realtimeForecast chip in ${lang}`);
-    }
-  }
-
-  // 9d. Predicted operator is separated into its own tier group and never mixed with measured ones
-  {
-    const res = await runOperatorsScenario([
-      { ...baseOp, id: 'renfe_rodalies', name: 'Rodalies de Catalunya', tier: 'measured', method: 'operator_delay' },
-      { ...baseOp, id: 'pred_rail', name: 'Predicted Rail', tier: 'predicted', method: 'operator_prediction' }
-    ]);
-    assert.equal(res.body.classList.contains('op-grid-grouped'), true, 'Mixed measured+predicted must enable grouped layout');
-    for (const lang of ['ca', 'es', 'en']) {
-      res.sandbox.ArriboI18n.setLang(lang);
-      const html = res.body.innerHTML;
-      const mStart = html.indexOf('data-tier-group="measured"');
-      const pStart = html.indexOf('data-tier-group="predicted"');
-      assert.ok(mStart >= 0 && pStart > mStart, `Measured and predicted must be in separate tier groups in ${lang}`);
-      const measuredBlock = html.slice(mStart, pStart);
-      const predictedBlock = html.slice(pStart);
-      assert.ok(measuredBlock.includes('Rodalies de Catalunya') && !measuredBlock.includes('Predicted Rail'), 'Measured group must only contain measured ops');
-      assert.ok(predictedBlock.includes('Predicted Rail') && !predictedBlock.includes('Rodalies de Catalunya'), 'Predicted group must only contain predicted ops');
-      assert.ok(predictedBlock.includes(STRINGS[lang]['tier.predicted']), `Predicted group must show predicted badge in ${lang}`);
-      assert.ok(predictedBlock.includes(STRINGS[lang]['tier.predictedNote']), `Predicted group must show separation note in ${lang}`);
-    }
-  }
-
-  // 9e. Operator delay verdicts and cell classes respect each operator's onTimeMaxMins (falling back to 5)
-  {
-    const res = await runOperatorsScenario([
-      {
-        ...baseOp,
-        id: 'sagales',
-        name: 'Sagalés',
-        mode: 'bus',
-        onTimeMaxMins: 3,
-        avgDelay: 4.3,
-        lines: [{ line: '400', avgDelay: 4.3, onTimePct: 59.2, maxDelay: 12, visits: 42 }],
-        worstStations: [{ station: 'Granollers', avgDelay: 4.3, visits: 20 }]
-      },
-      {
-        ...baseOp,
-        id: 'renfe_rodalies',
-        name: 'Rodalies de Catalunya',
-        mode: 'rail',
-        onTimeMaxMins: 5,
-        avgDelay: 4.3,
-        lines: [{ line: 'R1', avgDelay: 4.3, onTimePct: 88, maxDelay: 11, visits: 42 }],
-        worstStations: [{ station: 'Mataró', avgDelay: 4.3, visits: 20 }]
-      },
-      {
-        ...baseOp,
-        id: 'fallback_op',
-        name: 'Fallback Op',
-        mode: 'rail',
-        onTimeMaxMins: undefined,
-        avgDelay: 4.3,
-        lines: [{ line: 'F1', avgDelay: 4.3, onTimePct: 88, maxDelay: 11, visits: 42 }],
-        worstStations: [{ station: 'Estació', avgDelay: 4.3, visits: 20 }]
-      }
-    ]);
-    const html = res.body.innerHTML;
-    const sagCard = html.slice(html.indexOf('id="op-sagales"'), html.indexOf('id="op-renfe_rodalies"'));
-    const railCard = html.slice(html.indexOf('id="op-renfe_rodalies"'), html.indexOf('id="op-fallback_op"'));
-    const fallbackCard = html.slice(html.indexOf('id="op-fallback_op"'));
-
-    assert.ok(sagCard.includes('kpi-value is-warn'), `Sagalés (+4.3 min, onTimeMaxMins: 3) KPI must be is-warn, got: ${sagCard}`);
-    assert.ok(!sagCard.includes('kpi-value is-good'), 'Sagalés (+4.3 min, onTimeMaxMins: 3) KPI must NOT be is-good');
-    assert.ok(sagCard.includes('class="op-late"'), 'Sagalés line/station +4.3 min must be op-late');
-    assert.ok(!sagCard.includes('class="op-ontime"'), 'Sagalés line/station +4.3 min must NOT be op-ontime');
-
-    assert.ok(railCard.includes('kpi-value is-good'), 'Rail (+4.3 min, onTimeMaxMins: 5) KPI must stay is-good');
-    assert.ok(railCard.includes('class="op-ontime"'), 'Rail line/station +4.3 min must stay op-ontime');
-
-    assert.ok(fallbackCard.includes('kpi-value is-good'), 'Missing onTimeMaxMins must fall back to 5 (is-good at +4.3 min)');
-    assert.ok(fallbackCard.includes('class="op-ontime"'), 'Missing onTimeMaxMins must fall back to 5 (op-ontime at +4.3 min)');
-  }
-
   // 10. Service worker slim precache & on-demand route/asset caching
   {
     const cacheStore = new Map();
@@ -1779,11 +1493,9 @@ async function run() {
     ];
     const expectedOptionalShell = [
       '/plan.html',
-      '/dades.html',
       '/fonts.html',
       '/sobre.html',
-      `/css/plan.css?v=${swVer}`,
-      `/css/dades.css?v=${swVer}`
+      `/css/plan.css?v=${swVer}`
     ];
     assert.deepEqual(staticAssets, expectedHomeShell, 'STATIC_SHELL_ASSETS must stay strictly scoped to home shell');
     assert.deepEqual(optionalAssets, expectedOptionalShell, 'OPTIONAL_SHELL_ASSETS must warm secondary HTML shells and CSS');
@@ -1803,16 +1515,11 @@ async function run() {
       '/fonts.html',
       '/sobre',
       '/sobre.html',
-      ...fl.OBSERVATORI_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
-      `/${fl.OBSERVATORI_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
-      `/${fl.OPERATORS_FILE.replace(/^public\//, '')}?v=${swVer}`,
       ...fl.PLANNER_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
       `/${fl.PLANNER_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
       `/${fl.SOURCES_FILE.replace(/^public\//, '')}?v=${swVer}`,
       `/${fl.ABOUT_FILE.replace(/^public\//, '')}?v=${swVer}`,
       `/css/plan.css?v=${swVer}`,
-      `/css/dades.css?v=${swVer}`,
-      `/js/i18n/dades/ca.js?v=${swVer}`,
       `/js/i18n/plan/ca.js?v=${swVer}`,
       `/js/i18n/static/ca.js?v=${swVer}`,
       `/js/i18n/common/es.js?v=${swVer}`,
@@ -1842,7 +1549,7 @@ async function run() {
       const res = await swFetch(route, 'navigate');
       assert.equal(res.status, 200);
     }
-    for (const asset of [`/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`, `/js/screens/planner/planner-core.js?v=${swVer}`, `/js/i18n/common/es.js?v=${swVer}`, `/js/i18n/plan/es.js?v=${swVer}`]) {
+    for (const asset of [`/css/plan.css?v=${swVer}`, `/js/screens/planner/planner-core.js?v=${swVer}`, `/js/i18n/common/es.js?v=${swVer}`, `/js/i18n/plan/es.js?v=${swVer}`]) {
       const res = await swFetch(asset);
       assert.equal(res.status, 200);
     }
@@ -1853,7 +1560,7 @@ async function run() {
       assert.equal(res.status, 200, `Offline reload of ${route} must succeed`);
       assert.equal(await res.text(), expectedBody);
     }
-    for (const asset of [`/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`, `/js/screens/planner/planner-core.js?v=${swVer}`, `/js/i18n/common/es.js?v=${swVer}`, `/js/i18n/plan/es.js?v=${swVer}`]) {
+    for (const asset of [`/css/plan.css?v=${swVer}`, `/js/screens/planner/planner-core.js?v=${swVer}`, `/js/i18n/common/es.js?v=${swVer}`, `/js/i18n/plan/es.js?v=${swVer}`]) {
       const res = await swFetch(asset);
       assert.equal(res.status, 200, `Offline fetch of ${asset} must succeed`);
     }

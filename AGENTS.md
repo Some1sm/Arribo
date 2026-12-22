@@ -109,20 +109,20 @@ backend was removed on 2026-11-13 after the port was verified against it).
   (ordered `Obj`, `JSON.stringify` number formatting) so key order and numbers stay
   what the browser code expects; do not switch a route to Go maps or `encoding/json`.
 - Modular frontend JS lives under `public/js/i18n/` (`public/js/i18n/i18n.js` plus
-  5 split screen namespaces `public/js/i18n/{common,main,dades,plan,static}/`),
+  5 split screen namespaces `public/js/i18n/{common,main,plan,static}/`),
   `public/js/shared/` (formatting, caching, theme, a11y, storage, requests, PWA),
   `public/js/features/` (map/network-map, stops, journeys), and
-  `public/js/screens/{main,planner,observatori,sources,about}/`. Modular CSS lives under
-  `public/css/{core,components,screens,dades,plan}/` and is imported in cascade order
+  `public/js/screens/{main,planner,sources,about}/`. Modular CSS lives under
+  `public/css/{core,components,screens,plan}/` and is imported in cascade order
   via `@import`-only entrypoints [base.css](public/css/base.css),
-  [index.css](public/css/index.css), [dades.css](public/css/dades.css), and
+  [index.css](public/css/index.css) and
   [plan.css](public/css/plan.css).
 - [app-core.js](public/js/screens/main/app-core.js) coordinates the main UI;
   [stopFeatures.js](public/js/features/stops/stopFeatures.js) extracts favorite/nearby
   behavior behind existing app delegates.
-- [dades.html](public/dades.html) and [obs-core.js](public/js/screens/observatori/obs-core.js)
-  (with `public/js/screens/observatori/*.js`) own standalone historical delay analysis,
-  peak hours, stop heatmaps, termòmetre, and incident deep-dives.
+- [web/dades.html](web/dades.html) and [web/src/pages/dades/](web/src/pages/dades/main.ts)
+  (Solid, built by Vite; styles in `web/src/styles/dades.css` and `dades/`) own standalone
+  historical delay analysis, peak hours, stop heatmaps, termòmetre, and incident deep-dives.
 - [storage.js](public/js/shared/storage.js), [requests.js](public/js/shared/requests.js),
   [journeys.js](public/js/features/journeys/journeys.js), and
   [journeyControls.js](public/js/features/journeys/journeyControls.js)
@@ -219,7 +219,7 @@ backend was removed on 2026-11-13 after the port was verified against it).
   break alignment is taking cells out of table layout (`display:block` on `td`),
   which measured as a 0px column offset. A CDP check that rendered the real
   renderer with adversarial text lengths confirmed this (it was removed with the Node
-  server it launched); `test/investigate_table_ui_test.js` guards markup and stylesheet.
+  server it launched); `web/test/dades/page.test.tsx` covers the markup.
   Do not assert a fix works by scanning source for a string a COMMENT may quote —
   that trap has already bitten this repo once here, and in the TLS sweep.
 - **Never match on a localized display string.** `startTime` is an en-GB
@@ -341,11 +341,11 @@ backend was removed on 2026-11-13 after the port was verified against it).
   fleet and planner responses stay out of offline caches.
 - Keep HTML script order/versions aligned with the service-worker shell across all five pages.
 - **Four things move together for any shell asset change** (modular CSS entrypoints
-  `base.css`, `index.css`, `dades.css`, `plan.css` — or slices under
-  `public/css/{core,components,screens,dades,plan}/` — and any `public/js/**/*.js`):
-  the `?v=` query in all five HTML files (`index.html`, `plan.html`, `dades.html`,
-  `fonts.html`, `sobre.html`), the 67 `?v=<VERSION>` CSS `@import` rules across
-  `public/css/base.css`, `public/css/index.css`, `public/css/dades.css`, and
+  `base.css`, `index.css`, `plan.css` — or slices under
+  `public/css/{core,components,screens,plan}/` — and any `public/js/**/*.js`):
+  the `?v=` query in all four HTML files (`index.html`, `plan.html`,
+  `fonts.html`, `sobre.html`), the `?v=<VERSION>` CSS `@import` rules across
+  `public/css/base.css`, `public/css/index.css` and
   `public/css/plan.css`, `VERSION` in [sw.js](public/sw.js), **and** `CACHE_NAME`.
   Bumping only the HTML `?v=` is not enough — the worker precaches
   `/css/base.css?v=VERSION` (and validates relative CSS `@import` `?v=` versions),

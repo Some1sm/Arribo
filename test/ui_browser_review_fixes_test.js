@@ -111,184 +111,6 @@ function makeItinerary(overrides = {}) {
   };
 }
 
-async function testObservatoriMonthlyLifecycleAndErrors() {
-  const elements = new Map([
-    ['journalism-content-container', makeElement('journalism-content-container')],
-    ['journalism-termometre-container', makeElement('journalism-termometre-container')],
-    ['journalism-incidents-container', makeElement('journalism-incidents-container')],
-    ['journalism-monthly-container', makeElement('journalism-monthly-container')],
-    ['journalism-search-bar-wrap', makeElement('journalism-search-bar-wrap')],
-    ['dades-tab-status', makeElement('dades-tab-status')]
-  ]);
-
-  let retryBtn = null;
-  let fetchMode = 'hang';
-  let fetchCalls = 0;
-  let lastAbortSignal = null;
-
-  const docBody = makeElement('body', 'body');
-  const sandbox = {
-    console,
-    setTimeout,
-    clearTimeout,
-    AbortController,
-    Date,
-    Map,
-    Set,
-    URLSearchParams,
-    encodeURIComponent,
-    requestAnimationFrame: (fn) => fn(),
-    location: { search: '', pathname: '/dades' },
-    history: { replaceState() {} },
-    TransitUtils: { esc: (s) => String(s ?? ''), t: (k, v, fb) => (sandbox.ArriboI18n ? sandbox.ArriboI18n.t(k, v) : (fb ?? k)) },
-    ArriboI18n: {
-      lang: 'en',
-      t: (k, vars) => (vars ? `${k}:${JSON.stringify(vars)}` : k)
-    },
-    document: {
-      body: docBody,
-      documentElement: makeElement('html', 'html'),
-      getElementById(id) {
-        if (id === 'btn-retry-monthly-report') return retryBtn;
-        return elements.get(id) || null;
-      },
-      querySelector: () => null,
-      querySelectorAll: () => [],
-      addEventListener() {}
-    },
-    fetch(url, opts = {}) {
-      fetchCalls++;
-      lastAbortSignal = opts.signal || null;
-      if (fetchMode === 'hang') {
-        return new Promise((_resolve, reject) => {
-          opts.signal?.addEventListener('abort', () => {
-            const err = new Error('Aborted');
-            err.name = 'AbortError';
-            reject(err);
-          });
-        });
-      }
-      if (fetchMode === 'http_500_non_json') {
-        return Promise.resolve({
-          ok: false,
-          status: 500,
-          json: async () => { throw new SyntaxError('Unexpected token < in JSON'); }
-        });
-      }
-      if (fetchMode === 'network_type_error') {
-        return Promise.reject(new TypeError('Failed to fetch'));
-      }
-      if (fetchMode === 'error_shell') {
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          json: async () => ({ success: true, error: 'Monthly report query failed', month: '2026-12' })
-        });
-      }
-      return Promise.resolve({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          success: true,
-          month: '2026-12',
-          summary: { totalVisits: 120, onTimePct: 88, earlyPct: 4, latePct: 6, severeLatePct: 2 },
-          linesPunctuality: [],
-          hourlyPunctuality: [],
-          worstStops: [],
-          dataCoverage: { coveragePct: 95, activeFeedHours: 400, scheduledServiceHours: 420 },
-          methodology: 'Test methodology'
-        })
-      });
-    }
-  };
-  sandbox.globalThis = sandbox;
-  sandbox.window = sandbox;
-
-  const ctx = vm.createContext(sandbox);
-  fl.loadObservatori(ctx);
-
-  const app = Object.assign(Object.create(ctx.ObservatoriApp.prototype), {
-    currentHours: 24,
-    currentTab: 'monthly',
-    currentView: 'monthly',
-    _monthlyCache: new Map(),
-    _monthlyTimeoutMs: 30,
-    _monthlyAbort: null,
-    _monthlyTimeout: null,
-    _currentMonthlyMonth: '2026-12',
-    renderLineFilter() {},
-    showGpsGaps() {},
-    loadJournalismReport() {},
-    renderAccessibleTable: () => '<table></table>',
-    initObservatoriTableScrolls() {}
-  });
-
-  const mc = elements.get('journalism-monthly-container');
-
-  // 1. Switching away via real obs-core.js setView('overview') aborts in-flight monthly fetch
-  //    and non-timeout AbortError renders no stale error banner.
-  app._monthlyTimeoutMs = 5000;
-  fetchMode = 'hang';
-  const pendingLoad = app.loadMonthlyReport('2026-12', true);
-  assert.ok(app._monthlyReq && app._monthlyReq.controller, 'in-flight monthly fetch must register _monthlyReq.controller');
-  assert.equal(mc.getAttribute('aria-busy'), 'true', 'aria-busy must be true while loading');
-  const inflightSignal = lastAbortSignal;
-  assert.equal(inflightSignal.aborted, false);
-
-  app.setView('overview');
-  await pendingLoad;
-  assert.equal(inflightSignal.aborted, true, 'setView must abort in-flight monthly fetch');
-  assert.equal(app._monthlyReq.controller, null, '_monthlyReq.controller must be cleared after abort');
-  assert.equal(mc.getAttribute('aria-busy'), 'false', 'aria-busy must clear after abort');
-  assert.equal(mc.innerHTML.includes('monthly-error-state'), false, 'non-timeout AbortError must not render error banner');
-  assert.equal(mc.innerHTML.includes('dades.mTimeoutError'), false, 'non-timeout AbortError must not render timeout error');
-  assert.equal(mc.innerHTML.includes('dades.mConnError'), false, 'non-timeout AbortError must not render connection error');
-
-  // 2. Non-JSON HTTP 500 must render HTTP 500 fallback + Retry button
-  fetchMode = 'http_500_non_json';
-  retryBtn = makeElement('btn-retry-monthly-report', 'button');
-  await app.loadMonthlyReport('2026-12', true);
-  assert.equal(mc.getAttribute('aria-busy'), 'false', 'aria-busy must clear after HTTP 500');
-  assert.ok(mc.innerHTML.includes('monthly-error-state') && mc.innerHTML.includes('role="alert"'), 'HTTP 500 must render alert error state');
-  assert.ok(mc.innerHTML.includes('HTTP 500'), 'non-JSON HTTP 500 must display HTTP 500 fallback detail');
-  assert.ok(mc.innerHTML.includes('btn-retry-monthly-report'), 'retry button must render on HTTP 500');
-
-  // 3. Network TypeError must render dades.mConnError + Retry button
-  fetchMode = 'network_type_error';
-  retryBtn = makeElement('btn-retry-monthly-report', 'button');
-  await app.loadMonthlyReport('2026-12', true);
-  assert.equal(mc.getAttribute('aria-busy'), 'false', 'aria-busy must clear after network TypeError');
-  assert.ok(mc.innerHTML.includes('monthly-error-state') && mc.innerHTML.includes('role="alert"'), 'TypeError must render alert error state');
-  assert.ok(mc.innerHTML.includes('dades.mConnError'), 'network TypeError must render dades.mConnError');
-  assert.ok(mc.innerHTML.includes('Failed to fetch'), 'network TypeError must include error message');
-  assert.ok(mc.innerHTML.includes('btn-retry-monthly-report'), 'retry button must render on TypeError');
-
-  // 4. Timeout must exit spinner, show timeout error, and render a Retry button
-  app._monthlyTimeoutMs = 30;
-  fetchMode = 'hang';
-  retryBtn = makeElement('btn-retry-monthly-report', 'button');
-  await app.loadMonthlyReport('2026-12', true);
-  assert.equal(mc.getAttribute('aria-busy'), 'false', 'aria-busy must clear after timeout');
-  assert.ok(mc.innerHTML.includes('dades.mTimeoutError'), 'timeout message must render');
-  assert.ok(mc.innerHTML.includes('btn-retry-monthly-report'), 'retry button must render on timeout');
-
-  // 5. Server success:true + error field must also render error + Retry
-  fetchMode = 'error_shell';
-  retryBtn = makeElement('btn-retry-monthly-report', 'button');
-  await app.loadMonthlyReport('2026-12', true);
-  assert.ok(mc.innerHTML.includes('Monthly report query failed'), 'res.error must be shown instead of empty report');
-  assert.ok(mc.innerHTML.includes('btn-retry-monthly-report'), 'retry button must render on res.error');
-
-  // 6. Clicking Retry forces reload and renders the monthly report
-  fetchMode = 'ok';
-  const callsBeforeRetry = fetchCalls;
-  retryBtn.dispatchEvent('click');
-  await new Promise((r) => setTimeout(r, 20));
-  assert.ok(fetchCalls > callsBeforeRetry, 'Retry button must trigger a fresh fetch');
-  assert.ok(mc.innerHTML.includes('monthly-report-wrapper'), 'successful retry must render monthly report');
-  console.log('  ✓ Observatori real modules (obs-core + obs-monthly): setView abort, AbortError suppression, HTTP 500, TypeError, timeout, and Retry verified');
-}
-
 function testZeroInlineScriptsOrHandlers() {
   const htmlFiles = fl.HTML_PAGE_FILES.map(f => f.replace(/^public\//, ''));
   for (const name of htmlFiles) {
@@ -301,7 +123,7 @@ function testZeroInlineScriptsOrHandlers() {
     }
     assert.equal(/\son(click|change|input|error|load|submit|keydown|keyup|focus|blur)\s*=/i.test(html), false, `${name} must not contain inline event handler attributes`);
   }
-  console.log('  ✓ All 5 HTML shells contain zero inline <script> tags and zero inline on*= attributes');
+  console.log('  ✓ All 4 HTML shells contain zero inline <script> tags and zero inline on*= attributes');
 }
 
 function testStopListViewControlsAndCss() {
@@ -751,7 +573,6 @@ function testPlannerGpsInlineErrors() {
 
 (async () => {
   console.log('Running UI browser-review fixes regression tests...');
-  await testObservatoriMonthlyLifecycleAndErrors();
   testZeroInlineScriptsOrHandlers();
   testStopListViewControlsAndCss();
   testStopsViewKeyboardNavigationAndRovingTabindex();

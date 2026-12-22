@@ -81,4 +81,5 @@ Also in `src/shared/`: `attachCombobox`, `ModalFocusManager.preserveFocus`, `bin
 `test/*.test.ts(x)` with Vitest + jsdom. See `test/pages.test.tsx` for a page (stub `fetch`,
 `initI18n`, `render`) and call `flush()` from `solid-js` before reading the DOM after a change.
 Add `// @vitest-environment node` for worker or build tests. CSS in `src/styles/` must stay equal to
-`public/css/` while old pages use it (`test/build.test.ts`): change both.
+`public/css/` while old pages use it (`test/build.test.ts`): change both. `dades.css` and
+`dades/` exist only here; `/dades` has no copy under `public/`.

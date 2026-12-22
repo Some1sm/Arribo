@@ -13,7 +13,10 @@ describe('the two copies of the CSS', () => {
   it('are equal until the old one is removed', () => {
     const old = join(root, 'public/css');
     const next = join(root, 'web/src/styles');
-    expect(files(next)).toEqual(files(old));
+    // /dades is ported, so its sheets exist only in web/.
+    const ported = (file: string) => file === 'dades.css' || file.startsWith('dades/');
+    expect(files(old).filter(ported)).toEqual([]);
+    expect(files(next).filter((file) => !ported(file))).toEqual(files(old));
     for (const file of files(old)) expect([file, readFileSync(join(next, file), 'utf8')]).toEqual([file, readFileSync(join(old, file), 'utf8')]);
   });
 });
@@ -45,7 +48,7 @@ describe('build_public', () => {
     const out = join(tmp, 'out');
     const { ported, unported, info } = buildPublic(out, { webDir, buildWeb: false });
     expect(ported).toEqual(['fonts.html']);
-    expect(unported).toEqual(['dades.html', 'index.html', 'plan.html', 'sobre.html']);
+    expect(unported).toEqual(['index.html', 'plan.html', 'sobre.html']);
     expect(readFileSync(join(out, 'fonts.html'), 'utf8')).toContain('<p>new</p>');
     expect(existsSync(join(out, '.vite'))).toBe(false);
     expect(readFileSync(join(out, 'sw.js'), 'utf8')).toMatch(/^self\.__ARRIBO_BUILD__=\{.*\};\n\/\*worker\*\/$/s);

@@ -22,7 +22,7 @@ const fl = require('./helpers/frontendLoader.cjs');
 
 const ok = msg => console.log(`  ✓ ${msg}`);
 const css = fl.readAllCss().replace(/\r\n/g, '\n');
-const obs = fl.readConcat([...fl.OBSERVATORI_CORE_FILES, fl.OBSERVATORI_BOOT_FILE]).replace(/\r\n/g, '\n');
+const obs = fl.read('web/src/pages/dades/incidents/Header.tsx').replace(/\r\n/g, '\n');
 
 // Every @media block with this query, concatenated (a query can appear many
 // times in public/css/base.css bundles; a rule may sit in any of them).

@@ -27,15 +27,13 @@ const { minifyPublicDir } = require('../scripts/minify_public');
 const { bundleCss } = require('../scripts/lib/css_bundle');
 
 const SOURCE = path.join(__dirname, '..', 'public');
-const PAGES = ['dades', 'fonts', 'index', 'plan', 'sobre'];
+const PAGES = ['fonts', 'index', 'plan', 'sobre'];
 const SHARED_CHUNKS = ['common', 'feature-map'];
 const FEATURE_MAP_PAGES = new Set(['index', 'plan']);
 const MAX_TOTAL_BUNDLE_BYTES = 910 * 1024;
 const PRESERVED_LOCALES = [
   'js/i18n/common/en.js',
   'js/i18n/common/es.js',
-  'js/i18n/dades/en.js',
-  'js/i18n/dades/es.js',
   'js/i18n/main/en.js',
   'js/i18n/main/es.js',
   'js/i18n/plan/en.js',
@@ -184,11 +182,11 @@ async function run() {
     const cssFiles = listCssFiles(SOURCE);
     const result = minifyPublicDir(copy);
     const expectedBundleCount = SHARED_CHUNKS.length + PAGES.length;
-    assert.equal(result.bundles, expectedBundleCount, 'must emit 2 shared chunks + 5 per-page JS bundles');
+    assert.equal(result.bundles, expectedBundleCount, 'must emit 2 shared chunks + 4 per-page JS bundles');
     assert.equal(
       result.files,
       expectedBundleCount + PRESERVED_LOCALES.length + cssFiles.length,
-      'must count 7 bundles + 10 preserved split locales + 4 css files'
+      'must count 6 bundles + 8 preserved split locales + 3 css files'
     );
     assert.ok(result.bytesAfter < result.bytesBefore, 'minified total must be smaller');
 
@@ -204,7 +202,7 @@ async function run() {
     const featureMapScripts = pageSourceLocal.index.filter(
       (u) => !commonScripts.includes(u) && pageSourceLocal.plan.includes(u)
     );
-    assert.equal(commonScripts.length, 11, 'all 5 pages must share 11 common scripts');
+    assert.equal(commonScripts.length, 11, 'all 4 pages must share 11 common scripts');
     assert.equal(featureMapScripts.length, 8, 'index and plan must share 8 feature-map scripts');
 
     // 1. Verify emitted shared chunks exist, shrink, parse cleanly, and total bundle size < 900 KB
@@ -253,7 +251,6 @@ async function run() {
     for (const page of ['index', 'plan', 'fonts', 'sobre']) {
       assert.ok(!bundleCodeByName[page].includes('TransitRequest=class'), `${page}.bundle.js must not duplicate TransitRequest=class`);
     }
-    assert.ok(bundleCodeByName.dades.includes('TransitRequest=class'), 'dades.bundle.js includes TransitRequest=class (does not load feature-map)');
 
     // 2. Verify each page's rewritten HTML script tags, ordering, shrinking, and top-level declarations
     for (const page of PAGES) {
@@ -433,12 +430,9 @@ async function run() {
     ]);
     assert.deepEqual(optionalAssets, [
       '/plan.html',
-      '/dades.html',
       '/fonts.html',
       '/sobre.html',
       `/css/plan.css?v=${swVer}`,
-      `/css/dades.css?v=${swVer}`,
-      `/js/bundles/dades.bundle.js?v=${swVer}`,
       `/js/bundles/fonts.bundle.js?v=${swVer}`,
       `/js/bundles/plan.bundle.js?v=${swVer}`,
       `/js/bundles/sobre.bundle.js?v=${swVer}`
@@ -469,11 +463,11 @@ async function run() {
       await sw.message({ type: 'WARM_LOCALE', lang: 'es', namespaces: allNamespaces });
       await sw.message({ type: 'WARM_LOCALE', lang: 'en', namespaces: allNamespaces });
       sw.setOnline(false);
-      for (const route of ['/', '/plan', '/com-anar-hi', '/dades', '/fonts', '/sobre']) {
+      for (const route of ['/', '/plan', '/com-anar-hi', '/fonts', '/sobre']) {
         const navRes = await sw.swFetch(route, 'navigate');
         assert.equal(navRes.status, 200, `cold offline navigate to ${route} must serve 200`);
       }
-      for (const cssUrl of [`/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`]) {
+      for (const cssUrl of [`/css/plan.css?v=${swVer}`]) {
         const cssRes = await sw.swFetch(cssUrl);
         assert.equal(cssRes.status, 200, `${cssUrl} must serve 200 offline`);
       }
@@ -483,7 +477,7 @@ async function run() {
           assert.equal(res.status, 200, `WARM_LOCALE ${ns}/${lang} must serve 200 offline`);
         }
       }
-      for (const chunk of ['common', 'feature-map', 'index', 'plan', 'dades', 'fonts', 'sobre']) {
+      for (const chunk of ['common', 'feature-map', 'index', 'plan', 'fonts', 'sobre']) {
         const bundleRes = await sw.swFetch(`/js/bundles/${chunk}.bundle.js?v=${swVer}`);
         assert.equal(bundleRes.status, 200, `${chunk}.bundle.js must serve 200 offline`);
       }
@@ -498,7 +492,7 @@ async function run() {
         assert.ok(shell.has(url), `core asset ${url} must be cached despite ${failedOptional} failure`);
       }
       assert.ok(!shell.has(failedOptional), `failed optional asset ${failedOptional} must be skipped`);
-      assert.ok(shell.has(`/js/bundles/dades.bundle.js?v=${swVer}`), 'other optional assets must still cache');
+      assert.ok(shell.has(`/js/bundles/sobre.bundle.js?v=${swVer}`), 'other optional assets must still cache');
     }
 
     // Failure on any critical home shell chunk must still abort SW install atomically

@@ -26,12 +26,12 @@ Stylesheets are organized into modular slices behind four `@import`-only entrypo
   - `public/css/base.css` — shared `core/` and cross-page `components/` slices only (zero `screens/*` imports; imported on all pages).
   - `public/css/index.css` — main screen (`index.html`) component and screen slices loaded after `base.css`.
   - `public/css/plan.css` — journey planner layout and advanced-option slices (`public/css/plan/`).
-  - `public/css/dades.css` — Observatori heatmap, scorecard, table, chart, incident, health, GPS-gap, monthly, and rail slices (`public/css/dades/`).
+  - `web/src/styles/dades.css` — Observatori heatmap, scorecard, table, chart, incident, health, GPS-gap, monthly, and rail slices (`web/src/styles/dades/`).
 - **Slice directories**:
   - `public/css/core/` — `tokens.css`, `reset.css`, `motion.css`, `utilities.css`.
   - `public/css/components/` — `design-system.css` plus sibling component sheets (`header.css`, `buttons.css`, `departures.css`, `favorites.css`, `modals.css`, etc.).
   - `public/css/screens/` — screen-specific sheets (`line-workspace.css`, `landing-desktop.css`, `landing-mobile.css`, `planner.css`, `data-page.css`, `responsive.css`, etc.).
-  - `public/css/dades/` & `public/css/plan/` — page-scoped slices for `/dades` and `/plan`.
+  - `web/src/styles/dades/` & `public/css/plan/` — page-scoped slices for `/dades` and `/plan`.
 - **Bundling & minification**: In development the browser resolves the `@import` graph natively; at Docker build time `scripts/minify_public.js` uses `scripts/lib/css_bundle.js` (`bundleCss`) to inline all relative `@import` slices in exact cascade order into each top-level entrypoint, minify them with esbuild, and remove the slice subdirectories. Frontend tests use `test/helpers/frontendLoader.cjs` (`fl.bundleCss` / `fl.readAllCss`) to inspect the bundled CSS.
 
 ### 2.0.1 Design System v1 (use these in new code)
@@ -186,7 +186,7 @@ Used for multi-option switchers, timeframes, line pickers, and view mode tabs.
 
 ### 3.4 Header Navigation Pill (`.btn-header-nav`)
 
-Used in top navigation bars across all five HTML shells (`index.html`, `plan.html`, `dades.html`, `fonts.html`, `sobre.html`).
+Used in top navigation bars across all five HTML shells (`index.html`, `plan.html`, `web/dades.html`, `fonts.html`, `sobre.html`).
 
 ```html
 <a href="/dades" class="btn-header-nav">

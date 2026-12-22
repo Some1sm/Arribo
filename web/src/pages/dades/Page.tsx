@@ -1,5 +1,5 @@
 /** /dades: the delay and punctuality Observatori. */
-import { createEffect, createMemo, createSignal, lazy, Loading, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, lazy, Loading, Show, untrack } from 'solid-js';
 import { t } from '../../shared/i18n/runtime';
 import { commonNs } from '../../shared/i18n/ns/common';
 import { dadesNs } from '../../shared/i18n/ns/dades';
@@ -71,7 +71,8 @@ export default function DadesPage() {
   const [announced, setAnnounced] = createSignal('');
   let first = true;
   createEffect(state.view, (current: View) => {
-    if (!first) setAnnounced(TABS.find((tab) => tab.view === current)?.full() ?? current);
+    // Untracked: a language change does not announce the view again.
+    if (!first) setAnnounced(untrack(() => TABS.find((tab) => tab.view === current)?.full()) ?? current);
     first = false;
   });
 

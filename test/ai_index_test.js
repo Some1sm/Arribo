@@ -14,7 +14,7 @@ assert.ok(index.stats.goFiles >= 40, `Expected >= 40 Go files, got ${index.stats
 assert.ok(index.stats.routes >= 20, `Expected >= 20 HTTP routes, got ${index.stats.routes}`);
 assert.ok(index.stats.jsFiles >= 50, `Expected >= 50 JS modules, got ${index.stats.jsFiles}`);
 assert.ok(index.stats.cssFiles >= 40, `Expected >= 40 CSS files, got ${index.stats.cssFiles}`);
-assert.strictEqual(index.stats.htmlFiles, 5, `Expected 5 HTML shells, got ${index.stats.htmlFiles}`);
+assert.strictEqual(index.stats.htmlFiles, 4, `Expected 4 HTML shells, got ${index.stats.htmlFiles}`);
 assert.ok(index.stats.testFiles >= 60, `Expected >= 60 Node tests, got ${index.stats.testFiles}`);
 assert.ok(index.stats.docFiles >= 6, `Expected >= 6 markdown docs, got ${index.stats.docFiles}`);
 
@@ -81,7 +81,7 @@ assert.ok(routeArea.includes('DELETE /mcp'), 'Expected --area routes to list DEL
 assert.ok(routeArea.includes('OPTIONS /mcp'), 'Expected --area routes to list OPTIONS /mcp');
 
 // 3c. Split i18n namespace dictionaries and unambiguous --summary labels
-const i18nNamespaces = ['common', 'dades', 'main', 'plan', 'static'];
+const i18nNamespaces = ['common', 'main', 'plan', 'static'];
 const i18nLangs = ['ca', 'en', 'es'];
 for (const ns of i18nNamespaces) {
   assert.ok(
@@ -111,20 +111,7 @@ for (const summaryLine of summary.split('\n').filter((l) => l.startsWith('- **i1
 // 3d. Prototype mixin method extraction across 4-space and 2-space mixin files
 const requiredMixinFiles = [
   'public/js/screens/main/line-desktop.js',
-  'public/js/screens/main/line-mobile.js',
-  'public/js/screens/observatori/obs-adapters.js',
-  'public/js/screens/observatori/obs-boot.js',
-  'public/js/screens/observatori/obs-drilldown.js',
-  'public/js/screens/observatori/obs-gps-gaps.js',
-  'public/js/screens/observatori/obs-gps-gaps-render.js',
-  'public/js/screens/observatori/obs-health.js',
-  'public/js/screens/observatori/obs-heatmap.js',
-  'public/js/screens/observatori/obs-incidents.js',
-  'public/js/screens/observatori/obs-incidents-export.js',
-  'public/js/screens/observatori/obs-monthly.js',
-  'public/js/screens/observatori/obs-report.js',
-  'public/js/screens/observatori/obs-report-render.js',
-  'public/js/screens/observatori/obs-termometre.js'
+  'public/js/screens/main/line-mobile.js'
 ];
 const forbiddenMethodNames = new Set(['if', 'for', 'while', 'switch', 'catch', 'function', 'else', 'try', 'finally', 'do', 'return']);
 for (const mixinFile of requiredMixinFiles) {
@@ -141,11 +128,6 @@ for (const entry of index.js.filter((f) => f.symbols.some((s) => s.kind === 'mix
   assert.ok(methods.length > 0, `Expected every prototype mixin file to report methods, got 0 in ${entry.file}`);
 }
 
-const incidentTabHits = aiIndex.searchIndex(index, 'openDelayIncidentsTab');
-assert.ok(
-  incidentTabHits.some((h) => h.kind === 'js-method' && h.file === 'public/js/screens/observatori/obs-incidents.js' && h.line > 0),
-  'Expected searchIndex to find openDelayIncidentsTab in public/js/screens/observatori/obs-incidents.js'
-);
 const desktopLineHits = aiIndex.searchIndex(index, 'isDesktopLineView');
 assert.ok(
   desktopLineHits.some((h) => h.kind === 'js-method' && h.file === 'public/js/screens/main/line-desktop.js' && h.line > 0),

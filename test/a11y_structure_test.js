@@ -123,124 +123,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
   const sobreHtml = read('public/sobre.html');
   assertNoSkippedHeadings(headingLevels(sobreHtml), 'public/sobre.html');
 
-  // dades.html + observatori (Rankings & Monthly Report)
-  const dadesHtml = read('public/dades.html');
-  assertNoSkippedHeadings(headingLevels(dadesHtml), 'public/dades.html');
-
-  const obsJs = fl.readConcat([...fl.OBSERVATORI_CORE_FILES, fl.OBSERVATORI_BOOT_FILE]);
-  // Rankings tables and heatmap must use h3 (not h4 directly under h2)
-  assert.ok(!/<h4 class="observatori-table-title">/.test(obsJs), 'public/js/screens/observatori/ must not use h4 for .observatori-table-title');
-  assert.ok(!/<div class="dades-hourly-controls">\s*<h4 class="hourly-chart-title">/.test(obsJs), 'public/js/screens/observatori/ overview hourly chart must use h3, not h4');
-  assert.ok(!/<section class="stop-hourly-section"><h4>/.test(obsJs), 'public/js/screens/observatori/ heatmap section must use h3, not h4');
-
-  // Monthly report template: headings must start at h2 and never skip to h4
-  const monthlyStart = obsJs.indexOf('monthlyContainer.innerHTML = `');
-  const monthlyEnd = obsJs.indexOf('monthly-methodology-box', obsJs.indexOf('dades.mSec4', monthlyStart));
-  assert.ok(monthlyStart > 0 && monthlyEnd > monthlyStart, 'public/js/screens/observatori/obs-monthly.js monthly report template found');
-  const monthlyLevels = headingLevels(obsJs.slice(monthlyStart, monthlyEnd));
-  assert.equal(monthlyLevels[0], 2, 'monthly report starts at h2');
-  for (let i = 1; i < monthlyLevels.length; i++) {
-    assert.ok(
-      monthlyLevels[i] <= monthlyLevels[i - 1] + 1,
-      `monthly report skipped heading level from h${monthlyLevels[i - 1]} to h${monthlyLevels[i]}`
-    );
-  }
   ok('all static and dynamic views have an active <h1> and zero skipped heading levels');
-}
-
-// ── 3. Observatory #dades-view-tabs ARIA tabpanel bindings & live region ─
-{
-  const dadesHtml = read('public/dades.html');
-
-  // Extract the #dades-view-tabs tablist block
-  const tablistStart = dadesHtml.indexOf('id="dades-view-tabs"');
-  assert.ok(tablistStart > 0, 'dades.html has #dades-view-tabs');
-  const tablistEnd = dadesHtml.indexOf('</div>', tablistStart);
-  const tablistHtml = dadesHtml.slice(tablistStart, tablistEnd);
-
-  const tabTags = [...tablistHtml.matchAll(/<button\b([^>]*role="tab"[^>]*)>/gi)];
-  assert.ok(tabTags.length >= 6, `expected at least 6 tabs in #dades-view-tabs, found ${tabTags.length}`);
-
-  const tabIds = new Set();
-  const controlledIds = new Set();
-  for (const m of tabTags) {
-    const attrs = m[1];
-    const id = getAttr(attrs, 'id');
-    const controls = getAttr(attrs, 'aria-controls');
-    assert.ok(id, `every role="tab" must have an id (${m[0]})`);
-    assert.ok(!tabIds.has(id), `duplicate tab id "${id}"`);
-    tabIds.add(id);
-    assert.ok(controls, `tab #${id} must declare aria-controls`);
-    controlledIds.add(controls);
-  }
-
-  for (const panelId of controlledIds) {
-    const panelRe = new RegExp(`<([a-z0-9]+)\\b([^>]*\\bid="${panelId}"[^>]*)>`, 'i');
-    const pm = panelRe.exec(dadesHtml);
-    assert.ok(pm, `controlled panel #${panelId} must exist in dades.html`);
-    const attrs = pm[2];
-    assert.equal(getAttr(attrs, 'role'), 'tabpanel', `#${panelId} must have role="tabpanel"`);
-    const labelledBy = getAttr(attrs, 'aria-labelledby');
-    assert.ok(labelledBy && tabIds.has(labelledBy), `#${panelId} aria-labelledby ("${labelledBy}") must reference an existing tab id`);
-    assert.equal(getAttr(attrs, 'aria-live'), null, `#${panelId} must not set aria-live on a full tabpanel container`);
-  }
-
-  // Dedicated .sr-only status live region exists
-  const statusMatch = /<div\b([^>]*\bid="dades-tab-status"[^>]*)>/i.exec(dadesHtml);
-  assert.ok(statusMatch, 'dades.html has dedicated #dades-tab-status live region');
-  assert.ok(/\bsr-only\b/.test(getAttr(statusMatch[1], 'class') || ''), '#dades-tab-status uses .sr-only');
-  assert.equal(getAttr(statusMatch[1], 'aria-live'), 'polite', '#dades-tab-status sets aria-live="polite"');
-
-  // Behavioral check: public/js/screens/observatori/ updates aria-labelledby and #dades-tab-status on view switch
-  const contentAttrs = new Map();
-  const contentPanel = {
-    setAttribute(k, v) { contentAttrs.set(k, String(v)); },
-    getAttribute(k) { return contentAttrs.get(k) || null; }
-  };
-  const statusEl = { textContent: '' };
-  const tabLabels = { overview: 'Resum', rankings: 'Línies i Parades', signal: 'GPS i Salut' };
-  const sandbox = {
-    window: { addEventListener() {}, location: { search: '' }, history: { replaceState() {} } },
-    document: {
-      activeElement: null,
-      body: { dataset: {}, style: {}, classList: { toggle() {} } },
-      getElementById: id => (id === 'journalism-content-container' ? contentPanel : id === 'dades-tab-status' ? statusEl : null),
-      querySelector: sel => {
-        for (const [k, label] of Object.entries(tabLabels)) {
-          if (sel.includes(`"${k}"`)) return { querySelector: () => ({ textContent: label }) };
-        }
-        return null;
-      },
-      querySelectorAll: () => []
-    },
-    AbortController, URLSearchParams, console,
-    requestAnimationFrame: fn => fn(),
-    setTimeout, clearTimeout, setInterval, clearInterval,
-    Intl, Date, Math, JSON, Object, Array, String, Number, Boolean, Promise, RegExp, Map, Set, Error, isNaN, parseInt, parseFloat, encodeURIComponent
-  };
-  sandbox.globalThis = sandbox;
-  fl.loadSharedUtils(sandbox);
-  fl.loadObservatori(sandbox);
-  vm.runInContext('globalThis.__ObservatoriApp = ObservatoriApp;', sandbox, { filename: 'observatori-export.js' });
-  const app = Object.create(sandbox.__ObservatoriApp.prototype);
-  app.currentTab = 'journalism';
-  app.currentHours = 24;
-  app.updateUrl = () => {};
-  app.loadJournalismReport = () => {};
-  app.loadGpsGaps = () => {};
-
-  app.setView('rankings');
-  assert.equal(contentPanel.getAttribute('aria-labelledby'), 'tab-dades-rankings', 'switching to rankings updates #journalism-content-container aria-labelledby');
-  assert.equal(statusEl.textContent, 'Línies i Parades', 'switching to rankings announces tab change in #dades-tab-status');
-
-  app.setView('overview');
-  assert.equal(contentPanel.getAttribute('aria-labelledby'), 'tab-dades-overview', 'switching to overview updates #journalism-content-container aria-labelledby');
-  assert.equal(statusEl.textContent, 'Resum', 'switching to overview announces tab change in #dades-tab-status');
-
-  app.setView('signal');
-  assert.equal(statusEl.textContent, 'GPS i Salut', 'switching to signal announces tab change in #dades-tab-status');
-
-  ok('#dades-view-tabs tabpanel ARIA bindings and #dades-tab-status live announcements verified');
 }
 
 // ── 4. Accessible map resize controls (WCAG 2.2 SC 2.1.1, 2.4.7, 2.5.7, 4.1.2) ─
@@ -486,7 +369,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 // ── 5. Sticky header scroll-padding-top & syncStickyHeaderOffset (WCAG 2.2 SC 2.4.11 / 2.4.12 / C43) ─
 {
   const baseCss = fl.bundleCss('public/css/base.css');
-  const dadesCss = fl.bundleCss('public/css/dades.css');
+  const dadesCss = fl.bundleCss('web/src/styles/dades.css');
   const planCss = fl.bundleCss('public/css/plan.css');
 
   // Static CSS checks: :root defaults, html scroll-padding-top, mobile defaults, dades & plan containers
@@ -1397,7 +1280,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 
 // ── Observatori scope toggle CSS visibility, overflow, and hit targets ──
 {
-  const railCss = read('public/css/dades/rail.css');
+  const railCss = read('web/src/styles/dades/rail.css');
 
   const toggleRule = railCss.match(/\.dades-scope-toggle\s*\{([^}]*)\}/);
   assert.ok(toggleRule, 'rail.css defines .dades-scope-toggle rule');
@@ -1828,8 +1711,8 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 console.log('🎉 ALL ACCESSIBILITY STRUCTURE ASSERTIONS PASSED!');
 
 // =========================================================================
-// 13. Shared disclosure helper, trilingual keys, and three disclosure controls
-//     (stop-modal .modal-hub-toggle, observatori .stop-heat-col-expand,
+// 13. Shared disclosure helper, trilingual keys, and two disclosure controls
+//     (stop-modal .modal-hub-toggle
 //     and bus popup [data-toggle-ghost-notice] live/lang refresh preservation)
 // =========================================================================
 console.log('\n13. Shared disclosure helpers and dynamic disclosure controls (WCAG 2.2 SC 4.1.2)');
@@ -1852,8 +1735,6 @@ const localeDicts = {
 const REQUIRED_DISCLOSURE_KEYS = [
   'modal.hubToggleExpand',
   'modal.hubToggleCollapse',
-  'dades.heatColExpand',
-  'dades.heatColCollapse',
   'map.popup.noGpsToggleExpand',
   'map.popup.noGpsToggleCollapse'
 ];
@@ -1865,10 +1746,8 @@ for (const lang of ['ca', 'es', 'en']) {
     assert.ok(val.trim().length > 0, `${lang} key ${key} must be non-empty`);
   }
   assert.ok(localeDicts[lang]['modal.hubToggleExpand'].includes('{count}'), `${lang} modal.hubToggleExpand must include {count}`);
-  assert.notEqual(localeDicts[lang]['dades.heatColExpand'], localeDicts[lang]['dades.heatColStopLine'], `${lang} heatColExpand must not reuse static heading`);
-  assert.notEqual(localeDicts[lang]['dades.heatColCollapse'], localeDicts[lang]['dades.heatColStopLine'], `${lang} heatColCollapse must not reuse static heading`);
 }
-ok('all 6 disclosure i18n keys exist and are non-empty across ca, es, and en');
+ok('all 4 disclosure i18n keys exist and are non-empty across ca, es, and en');
 
 function makeTestTranslator(langRef) {
   return (key, vars) => {
@@ -2128,100 +2007,6 @@ const stopModalCheckPromise = (async () => {
   ok('.modal-hub-toggle exposes aria-controls and localized expand/collapse accessible names across ca, es, en');
 })();
 
-// 13c. Behavioral VM test: .stop-heat-col-expand in obs-heatmap.js + obs-boot.js across ca, es, en
-for (const lang of ['ca', 'es', 'en']) {
-  const langRef = { current: lang };
-  const t = makeTestTranslator(langRef);
-
-  const mainClickHandlers = [];
-  const mainContainer = {
-    addEventListener(type, fn) {
-      if (type === 'click') mainClickHandlers.push(fn);
-    }
-  };
-  const doc = {
-    readyState: 'complete',
-    body: { dataset: {} },
-    addEventListener() {},
-    getElementById: () => null,
-    querySelector: sel => (sel === '.observatori-page-container' ? mainContainer : null),
-    querySelectorAll: () => []
-  };
-  const win = {
-    document: doc,
-    location: { search: '', pathname: '/dades' },
-    addEventListener() {},
-    ObservatoriApp: function ObservatoriApp() { this.t = t; this.esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); },
-    TransitUtils: { esc: s => String(s ?? '') }
-  };
-  win.ObservatoriApp.prototype.renderCellButton = ({ className, attrs, title, ariaLabel, label, content }) =>
-    `<button type="button" class="${className}" ${attrs || ''} title="${title || ''}" aria-label="${ariaLabel || ''}">${content || label || ''}</button>`;
-  win.ObservatoriApp.prototype.renderScrollableTableWrapper = ({ content }) => `<div class="wrapper">${content}</div>`;
-
-  const sandbox = {
-    window: win,
-    document: doc,
-    location: win.location,
-    console, Math, Number, String, Boolean, Array, Object, Map, Set, WeakMap, WeakSet, Error, URLSearchParams,
-    setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {}
-  };
-  sandbox.globalThis = win;
-
-  vm.runInNewContext(read('public/js/shared/a11y.js'), sandbox, { filename: 'public/js/shared/a11y.js' });
-  vm.runInNewContext(read('public/js/screens/observatori/obs-heatmap.js'), sandbox, { filename: 'public/js/screens/observatori/obs-heatmap.js' });
-  vm.runInNewContext(read('public/js/screens/observatori/obs-boot.js'), sandbox, { filename: 'public/js/screens/observatori/obs-boot.js' });
-
-  const obs = new win.ObservatoriApp();
-  const html = obs.renderStopHeatmap([{
-    stopName: 'Plaça de les Tereses',
-    lineCode: 'L1',
-    hourly: Array.from({ length: 24 }, (_, h) => (h === 8 ? { sampleCount: 6, avgDelay: 2.1, maxDelay: 4, severeLatePct: 0 } : { sampleCount: 0 }))
-  }]);
-
-  const tableMatch = /<table\b([^>]*)>/i.exec(html);
-  assert.ok(tableMatch, `${lang}: heatmap renders <table>`);
-  const tableId = getAttr(tableMatch[1], 'id');
-  assert.ok(tableId, `${lang}: heatmap table has an id`);
-
-  const expandBtnBlock = extractTagBlocks(html, 'button').find(b => (getAttr(b.attrs, 'class') || '').includes('stop-heat-col-expand'));
-  assert.ok(expandBtnBlock, `${lang}: heatmap renders .stop-heat-col-expand`);
-  assert.equal(getAttr(expandBtnBlock.attrs, 'aria-expanded'), 'false');
-  assert.equal(getAttr(expandBtnBlock.attrs, 'aria-controls'), tableId);
-  assert.equal(getAttr(expandBtnBlock.attrs, 'aria-label'), t('dades.heatColExpand'));
-  assert.equal(getAttr(expandBtnBlock.attrs, 'title'), t('dades.heatColExpand'));
-  assert.notEqual(getAttr(expandBtnBlock.attrs, 'aria-label'), t('dades.heatColStopLine'));
-
-  // Simulate clicking .stop-heat-col-expand through obs-boot.js delegated handler
-  obs.bindEvents();
-  const tableEl = { id: tableId, classList: makeMiniClassList(['observatori-table', 'stop-heatmap']) };
-  const btnAttrs = new Map([
-    ['aria-expanded', 'false'],
-    ['aria-label', t('dades.heatColExpand')],
-    ['title', t('dades.heatColExpand')],
-    ['aria-controls', tableId]
-  ]);
-  const btnEl = {
-    closest: sel => (sel === '.stop-heatmap button.stop-heat-col-expand' ? btnEl : (sel === '.stop-heatmap' ? tableEl : null)),
-    setAttribute: (k, v) => btnAttrs.set(k, String(v)),
-    getAttribute: k => btnAttrs.get(k) ?? null
-  };
-
-  assert.ok(mainClickHandlers.length > 0, `${lang}: obs-boot binds click handler on .observatori-page-container`);
-  for (const fn of mainClickHandlers) fn({ target: btnEl, preventDefault() {} });
-
-  assert.equal(tableEl.classList.contains('is-col-expanded'), true, `${lang}: click expands heatmap column`);
-  assert.equal(btnEl.getAttribute('aria-expanded'), 'true');
-  assert.equal(btnEl.getAttribute('aria-label'), t('dades.heatColCollapse'));
-  assert.equal(btnEl.getAttribute('title'), t('dades.heatColCollapse'));
-
-  for (const fn of mainClickHandlers) fn({ target: btnEl, preventDefault() {} });
-  assert.equal(tableEl.classList.contains('is-col-expanded'), false, `${lang}: second click collapses heatmap column`);
-  assert.equal(btnEl.getAttribute('aria-expanded'), 'false');
-  assert.equal(btnEl.getAttribute('aria-label'), t('dades.heatColExpand'));
-  assert.equal(btnEl.getAttribute('title'), t('dades.heatColExpand'));
-}
-ok('.stop-heat-col-expand exposes localized expand/collapse labels and updates on click across ca, es, en');
-
 // 13d. Behavioral VM test: [data-toggle-ghost-notice] live refresh + network refresh + language switch
 {
   const langRef = { current: 'ca' };
@@ -2461,7 +2246,7 @@ ok('.stop-heat-col-expand exposes localized expand/collapse labels and updates o
 // ── Mobile landing footer containment & Observatori feed chip wrapping ─
 {
   const landingMobileCss = read('public/css/screens/landing-mobile.css');
-  const railCss = read('public/css/dades/rail.css');
+  const railCss = read('web/src/styles/dades/rail.css');
   const designSystemCss = read('public/css/components/design-system.css');
 
   const mobileFooterRule = /body\.is-landing-view\s+\.app-footer\s*\{([^}]+)\}/.exec(landingMobileCss);

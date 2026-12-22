@@ -374,7 +374,7 @@ console.log('🧪 Testing shared JS coordinate helpers and zero-coordinate prese
   assert.ok(cacheMatch, 'public/sw.js defines CACHE_NAME');
   assert.ok(verMatch, 'public/sw.js defines VERSION');
   const version = verMatch[1];
-  for (const htmlPath of ['public/index.html', 'public/plan.html', 'public/dades.html', 'public/fonts.html', 'public/sobre.html']) {
+  for (const htmlPath of ['public/index.html', 'public/plan.html', 'public/fonts.html', 'public/sobre.html']) {
     const html = read(htmlPath);
     const refs = [...html.matchAll(/\?v=([0-9.]+)/g)].map(m => m[1]);
     assert.ok(refs.length > 0, `${htmlPath} has versioned assets`);
@@ -382,7 +382,7 @@ console.log('🧪 Testing shared JS coordinate helpers and zero-coordinate prese
       assert.equal(ref, version, `${htmlPath} asset version ${ref} matches sw.js VERSION ${version}`);
     }
   }
-  ok('public/sw.js and all five HTML shells share the same bumped asset version');
+  ok('public/sw.js and all four HTML shells share the same bumped asset version');
 }
 
 console.log('🎉 ALL ZERO COORDINATE TESTS PASSED!');

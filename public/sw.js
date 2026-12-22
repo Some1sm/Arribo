@@ -61,11 +61,9 @@ const STATIC_SHELL_ASSETS = [
 ];
 const OPTIONAL_SHELL_ASSETS = [
   '/plan.html',
-  '/dades.html',
   '/fonts.html',
   '/sobre.html',
-  `/css/plan.css?v=${VERSION}`,
-  `/css/dades.css?v=${VERSION}`
+  `/css/plan.css?v=${VERSION}`
 ];
 
 const canonicalRoute = pathname => {

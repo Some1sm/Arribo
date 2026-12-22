@@ -102,25 +102,31 @@ console.log('🧪 Testing inline-style migration ratchet...');
   const htmlFiles = fs.readdirSync(PUBLIC_DIR)
     .filter(name => name.endsWith('.html'))
     .sort();
-  assert.ok(htmlFiles.length >= 5, `expected at least 5 HTML files in public/, found ${htmlFiles.length}`);
+  assert.ok(htmlFiles.length >= 4, `expected at least 4 HTML files in public/, found ${htmlFiles.length}`);
+
+  // /dades is built from web/, so its shell is checked there.
+  const shells = [
+    ...htmlFiles.map(name => [`public/${name}`, path.join(PUBLIC_DIR, name)]),
+    ['web/dades.html', path.join(PUBLIC_DIR, '..', 'web', 'dades.html')]
+  ];
 
   const htmlViolations = [];
-  for (const name of htmlFiles) {
-    const content = fs.readFileSync(path.join(PUBLIC_DIR, name), 'utf8');
+  for (const [name, file] of shells) {
+    const content = fs.readFileSync(file, 'utf8');
     const lines = content.split(/\r?\n/);
     lines.forEach((line, idx) => {
       const matches = line.match(/\sstyle\s*=\s*(?:"[^"]*"|'[^']*')/gi) || [];
       for (const m of matches) {
-        htmlViolations.push(`public/${name}:${idx + 1}: ${m.trim()}`);
+        htmlViolations.push(`${name}:${idx + 1}: ${m.trim()}`);
       }
     });
   }
   assert.deepEqual(
     htmlViolations,
     [],
-    `Found inline style attributes in public/*.html:\n${htmlViolations.join('\n')}`
+    `Found inline style attributes in the HTML shells:\n${htmlViolations.join('\n')}`
   );
-  ok(`0 inline style attributes across ${htmlFiles.length} public/*.html files`);
+  ok(`0 inline style attributes across ${shells.length} HTML shells`);
 }
 
 // 2. Scan public/js/**/*.js for static, mixed, or unallowlisted inline styles

@@ -6,9 +6,6 @@
     "public/js/features/map/map-vehicles.js": 770,
     "public/js/features/map/network-core.js": 560,
     "public/js/features/stops/stopFeatures.js": 642,
-    "public/js/i18n/dades/ca.js": 875,
-    "public/js/i18n/dades/en.js": 946,
-    "public/js/i18n/dades/es.js": 946,
     "public/js/i18n/main/en.js": 621,
     "public/js/i18n/main/es.js": 621,
     "public/js/screens/main/app-core.js": 931,
@@ -22,12 +19,6 @@
     "public/js/screens/main/network-lifecycle.js": 706,
     "public/js/screens/main/stops-browser.js": 745,
     "public/js/screens/main/stops-schematic.js": 741,
-    "public/js/screens/observatori/obs-drilldown.js": 558,
-    "public/js/screens/observatori/obs-gps-gaps-render.js": 543,
-    "public/js/screens/observatori/obs-incidents.js": 708,
-    "public/js/screens/observatori/obs-report-render.js": 570,
-    "public/js/screens/observatori/obs-report.js": 598,
-    "public/js/screens/observatori/operators.js": 869,
     "public/js/screens/planner/planner-results.js": 521,
     "public/js/shared/a11y.js": 646
   },
@@ -39,7 +30,6 @@
     "public/js/features/map/network-routes.js",
     "public/js/features/map/network-vehicles.js",
     "public/js/screens/main/app-core.js",
-    "public/js/screens/observatori/obs-core.js",
     "public/js/screens/planner/planner-core.js"
   ]
 }

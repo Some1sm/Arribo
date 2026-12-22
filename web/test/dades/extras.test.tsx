@@ -52,6 +52,21 @@ describe('/dades heatmap', () => {
     await click('#stop-drilldown-close-btn');
     expect(document.activeElement).not.toBe(document.body);
   });
+
+  it('gives focus to the chosen tab when the button that opened the modal is gone', async () => {
+    vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
+    await openDades('?view=rankings');
+    const button = await waitFor('.stop-heat-row-btn');
+    button.focus();
+    await click(button);
+    await waitFor('#stop-drilldown-modal-backdrop');
+    await new Promise((r) => setTimeout(r, 60));
+    button.remove();
+    key('Escape');
+    await new Promise((r) => setTimeout(r, 60));
+    await settle();
+    expect(document.activeElement).toBe($('#tab-dades-rankings'));
+  });
 });
 
 describe('/dades scope list', () => {

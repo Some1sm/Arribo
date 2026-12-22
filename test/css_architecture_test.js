@@ -27,6 +27,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { bundleCss } = require('../scripts/lib/css_bundle');
+const { cssDirOf, listCssFiles } = require('./helpers/frontendLoader.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const CSS_DIR = path.join(ROOT, 'public', 'css');
@@ -80,15 +81,6 @@ const swSandbox = { URL };
 vm.runInNewContext(`const VERSION = ${JSON.stringify(VERSION)};\n${isVersionedMatch[0]}\nthis.isVersionedAsset = isVersionedAsset;`, swSandbox);
 const { isVersionedAsset } = swSandbox;
 
-function listAllCssFiles(dir) {
-  const out = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const abs = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...listAllCssFiles(abs));
-    else if (entry.isFile() && entry.name.endsWith('.css')) out.push(abs);
-  }
-  return out.sort();
-}
 
 function extractRelativeImports(entrypointName) {
   const src = fs.readFileSync(path.join(CSS_DIR, entrypointName), 'utf8');
@@ -219,7 +211,6 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
 {
   const pageExpectations = [
     { page: 'index.html', expected: [`/css/base.css?v=${VERSION}`, `/css/index.css?v=${VERSION}`] },
-    { page: 'dades.html', expected: [`/css/base.css?v=${VERSION}`, `/css/dades.css?v=${VERSION}`] },
     { page: 'plan.html', expected: [`/css/base.css?v=${VERSION}`, `/css/plan.css?v=${VERSION}`] },
     { page: 'fonts.html', expected: [`/css/base.css?v=${VERSION}`] },
     { page: 'sobre.html', expected: [`/css/base.css?v=${VERSION}`] }
@@ -230,12 +221,15 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
       .map((m) => m[1]);
     assert.deepEqual(localLinks, expected, `${page} local CSS links must be ${expected.join(', ')}`);
   }
+  // /dades is built from web/: it takes the shared sheet and its own, in that order.
+  const main = fs.readFileSync(path.join(ROOT, 'web/src/pages/dades/main.ts'), 'utf8');
+  assert.deepEqual([...main.matchAll(/^import '([^']+\.css)';$/gm)].map((m) => m[1]), ['../../styles/base.css', '../../styles/dades.css']);
   console.log('  ✓ all 5 HTML pages load only their scoped CSS entrypoints at VERSION ' + VERSION);
 }
 
 // 3. No CSS file under public/css/ exceeds 500 lines.
 {
-  const allFiles = listAllCssFiles(CSS_DIR);
+  const allFiles = listCssFiles();
   const offenders = [];
   for (const abs of allFiles) {
     const content = fs.readFileSync(abs, 'utf8').replace(/\r\n/g, '\n');
@@ -252,7 +246,7 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
 {
   let totalImports = 0;
   for (const name of ROOT_ENTRYPOINTS) {
-    const abs = path.join(CSS_DIR, name);
+    const abs = path.join(cssDirOf(name), name);
     const src = fs.readFileSync(abs, 'utf8');
     const specs = [...src.matchAll(IMPORT_RE)].map((m) => m[1] ?? m[2]);
     assert.ok(specs.length > 0, `public/css/${name} must declare at least one @import`);
@@ -278,7 +272,7 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
 // 5. bundleCss() resolves all 4 root entrypoints cleanly.
 {
   for (const name of ROOT_ENTRYPOINTS) {
-    const bundled = bundleCss(path.join(CSS_DIR, name));
+    const bundled = bundleCss(path.join(cssDirOf(name), name));
     assert.ok(bundled.length > 0, `bundleCss(public/css/${name}) must be non-empty`);
     const withoutComments = bundled.replace(/\/\*[\s\S]*?\*\//g, '');
     assert.ok(!/(?:^|[;{}])\s*@import\b/i.test(withoutComments), `bundled ${name} must have zero remaining @import rules`);
@@ -328,7 +322,7 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
 
 // 6-8. Single-file :root ownership, internal !important ceiling, and cross-file selector split ceilings.
 {
-  const allFiles = listAllCssFiles(CSS_DIR);
+  const allFiles = listCssFiles();
   const bareRootOwners = new Set();
   let internalImportantCount = 0;
   const internalImportantByFile = new Map();
@@ -336,7 +330,7 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
   const allContextSelectors = new Map();
 
   for (const abs of allFiles) {
-    const rel = path.relative(CSS_DIR, abs).replace(/\\/g, '/');
+    const rel = path.relative(abs.startsWith(CSS_DIR) ? CSS_DIR : cssDirOf('dades.css'), abs).replace(/\\/g, '/');
     const src = fs.readFileSync(abs, 'utf8');
     const rules = parseStyleRules(src);
 
@@ -408,8 +402,8 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
 }
 
 // Blurring what is behind a panel makes the phone redraw it on every map move.
-for (const file of fs.readdirSync(CSS_DIR, { recursive: true }).filter(f => f.endsWith('.css'))) {
-  const css = fs.readFileSync(path.join(CSS_DIR, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+for (const file of listCssFiles()) {
+  const css = fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.ok(!/backdrop-filter/.test(css), `${file}: use an opaque or tinted background instead of backdrop-filter`);
 }
 console.log('  ✓ no stylesheet uses backdrop-filter');
