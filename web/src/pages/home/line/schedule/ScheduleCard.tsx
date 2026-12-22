@@ -1,5 +1,5 @@
 /** `#line-schedule-card`: the full timetable of the line, as a dock that folds on the desktop. */
-import { createEffect, createSignal, onSettled, Show } from 'solid-js';
+import { createEffect, createSignal, onSettled, Show, untrack } from 'solid-js';
 import { t } from '../../../../shared/i18n/runtime';
 import { savedTargetStopId } from '../../state/line';
 import { withLineMap } from '../../state/lineMap';
@@ -9,9 +9,16 @@ import { ScheduleView } from './ScheduleView';
 import { followPage, scheduleState, scheduleSummary, selection, type ScheduleContext } from './store';
 
 const DESKTOP = '(min-width: 1081px)';
+const DOCK_KEY = 'arribo_schedule_dock';
+/** On the desktop the dock lies over the map: folded until the visitor opens it, then as left. */
+const startsFolded = (): boolean => {
+  if (!globalThis.matchMedia?.(DESKTOP).matches) return false;
+  try { return localStorage.getItem(DOCK_KEY) !== 'open'; } catch { return true; }
+};
 
 export const ScheduleCard = () => {
-  const [folded, setFolded] = createSignal(false);
+  const [folded, setFolded] = createSignal(startsFolded());
+  let isFolded = untrack(folded);
   const page = followPage();
 
   createEffect(
@@ -26,7 +33,9 @@ export const ScheduleCard = () => {
   onSettled(() => page.dispose);
 
   function toggle(): void {
-    setFolded((f) => !f);
+    isFolded = !isFolded;
+    setFolded(isFolded);
+    try { localStorage.setItem(DOCK_KEY, isFolded ? 'folded' : 'open'); } catch { /* this visit only */ }
     // The route stays framed in what the dock leaves free.
     if (window.matchMedia?.(DESKTOP).matches && document.body.classList.contains('is-active-line-view')) {
       withLineMap((map) => {

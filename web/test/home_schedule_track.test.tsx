@@ -82,6 +82,27 @@ describe('timetable', () => {
     expect(text('#schedule-dock-toggle-label')).toBe('Ocultar');
   });
 
+  it('starts folded on the desktop, where it lies over the map, and is then as the visitor left it', async () => {
+    const real = window.matchMedia;
+    window.matchMedia = ((query: string) => ({ matches: query === '(min-width: 1081px)', addEventListener() {}, removeEventListener() {} })) as never;
+    try {
+      server.schedule = timetable();
+      const card = () => $('#line-schedule-card').classList.contains('is-collapsed');
+      await open({ direction: '0', stops: STOPS });
+      expect(card()).toBe(true);
+      click('#btn-toggle-schedule-dock');
+      expect(card()).toBe(false);
+      await open({ direction: '0', stops: STOPS });
+      expect(card()).toBe(false);
+      click('#btn-toggle-schedule-dock');
+      await open({ direction: '0', stops: STOPS });
+      expect(card()).toBe(true);
+    } finally {
+      window.matchMedia = real;
+      localStorage.removeItem('arribo_schedule_dock');
+    }
+  });
+
   it('moves into the tab on a wide map and back', async () => {
     server.schedule = timetable({
       cutoverWarning: { notices: { ca: 'Nou horari <oficial>' }, referenceUrl: 'javascript:alert(1)' },
