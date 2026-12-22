@@ -64,7 +64,6 @@ const OPTIONAL_SHELL_ASSETS = [
   '/dades.html',
   '/fonts.html',
   '/sobre.html',
-  `/css/plan.css?v=${VERSION}`,
   `/css/dades.css?v=${VERSION}`
 ];
 

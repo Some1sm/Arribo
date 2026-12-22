@@ -404,7 +404,6 @@ async function run() {
   const htmlFiles = [
     { rel: 'public/index.html', minKeys: 90, expectedNs: ['common', 'main'] },
     { rel: 'public/dades.html', minKeys: 30, expectedNs: ['common', 'dades'] },
-    { rel: 'public/plan.html', minKeys: 40, expectedNs: ['common', 'plan'] },
     { rel: 'public/fonts.html', minKeys: 25, expectedNs: ['common', 'static'] },
     { rel: 'public/sobre.html', minKeys: 45, expectedNs: ['common', 'static'] }
   ];
@@ -693,7 +692,6 @@ async function run() {
     fl.JOURNEYS_FILE,
     fl.STORAGE_FILE,
     fl.REQUESTS_FILE,
-    ...fl.PLANNER_CORE_FILES,
     ...fl.MAIN_APP_CORE_FILES
   ]) {
     assert.ok(jsFiles.includes(requiredScript), `Expected ${requiredScript} to be included in JS i18n scan`);
@@ -708,7 +706,8 @@ async function run() {
       foundJsKeys.add(key);
     }
   }
-  assert.ok(foundJsKeys.size >= 1500, `Expected >=1500 JS i18n keys across public/js scripts, found ${foundJsKeys.size}`);
+  // Floor against a broken extractor; it drops as pages move to web/.
+  assert.ok(foundJsKeys.size >= 1400, `Expected >=1400 JS i18n keys across public/js scripts, found ${foundJsKeys.size}`);
   const missingJs = [];
   for (const key of foundJsKeys) {
     for (const lang of ['ca', 'es', 'en']) {
@@ -747,44 +746,6 @@ async function run() {
       [],
       `JS i18n keys missing from page data-i18n-namespaces: ${missingPageJsNs.join(', ')}`
     );
-  }
-
-  // 3a2. Runtime regression check: plan.html loads ['common', 'plan'] namespaces and must resolve
-  // shared ghost-vehicle toggle labels and formatter direction labels in ca, es, and en.
-  {
-    const expectedPlanSharedKeys = {
-      ca: {
-        'map.popup.noGpsToggleExpand': "Mostrar explicació de l'horari teòric sense GPS",
-        'map.popup.noGpsToggleCollapse': "Amagar explicació de l'horari teòric sense GPS",
-        'timeline.dir1': 'Sentit 1',
-        'timeline.dir2': 'Sentit 2'
-      },
-      es: {
-        'map.popup.noGpsToggleExpand': 'Mostrar explicación del horario teórico sin GPS',
-        'map.popup.noGpsToggleCollapse': 'Ocultar explicación del horario teórico sin GPS',
-        'timeline.dir1': 'Sentido 1',
-        'timeline.dir2': 'Sentido 2'
-      },
-      en: {
-        'map.popup.noGpsToggleExpand': 'Show no-GPS timetable explanation',
-        'map.popup.noGpsToggleCollapse': 'Hide no-GPS timetable explanation',
-        'timeline.dir1': 'Direction 1',
-        'timeline.dir2': 'Direction 2'
-      }
-    };
-    const planEnv = loadI18nAndUtils({ i18nOnly: true, namespaces: ['common', 'plan'], languages: ['ca-ES'] });
-    await planEnv.sandbox.ArriboI18n.ready;
-    for (const lang of ['ca', 'es', 'en']) {
-      if (planEnv.sandbox.ArriboI18n.lang !== lang) {
-        await planEnv.sandbox.ArriboI18n.setLang(lang);
-      }
-      assert.equal(planEnv.sandbox.ArriboI18n.lang, lang);
-      for (const [key, expectedText] of Object.entries(expectedPlanSharedKeys[lang])) {
-        const resolved = planEnv.sandbox.ArriboI18n.t(key);
-        assert.notEqual(resolved, key, `plan.html ${lang} t('${key}') must not fall back to raw key`);
-        assert.equal(resolved, expectedText, `plan.html ${lang} t('${key}') mismatch`);
-      }
-    }
   }
 
   // 3b. Regression check: Catalan GPS-gaps bus keys used by observatori modules syncGpsGapAgencyUi()
@@ -977,11 +938,7 @@ async function run() {
   for (const key of [
     'util.fresh.timetable',
     'map.popup.speedTimetable',
-    'plan.statusScheduled',
-    'plan.theoretical',
-    'plan.officialSched',
-    'plan.legTimetable',
-    'plan.guideSourceOfficial',
+    // The planner's own keys are checked in web/test/planStrings.test.ts.
     'tier.timetable'
   ]) {
     for (const lang of ['ca', 'es', 'en']) {
@@ -998,13 +955,7 @@ async function run() {
     'map.itin.walkOriginApprox',
     'map.itin.walkTransferApprox',
     'map.itin.walkDestApprox',
-    'map.itin.walkPinMetaApprox',
-    'plan.approxWalkPrefix',
-    'plan.walkMetaApprox',
-    'plan.transferWalkToApprox',
-    'plan.guideWalkFirstDetailsApprox',
-    'plan.guideTransferDescApprox',
-    'plan.guideDestDescApprox'
+    'map.itin.walkPinMetaApprox'
   ]) {
     for (const lang of ['ca', 'es', 'en']) {
       assert.match(STRINGS[lang][key], approxPattern, `Approximate walk key ${lang}.${key} must stay marked approximate`);
@@ -1782,7 +1733,6 @@ async function run() {
       '/dades.html',
       '/fonts.html',
       '/sobre.html',
-      `/css/plan.css?v=${swVer}`,
       `/css/dades.css?v=${swVer}`
     ];
     assert.deepEqual(staticAssets, expectedHomeShell, 'STATIC_SHELL_ASSETS must stay strictly scoped to home shell');
@@ -1806,11 +1756,8 @@ async function run() {
       ...fl.OBSERVATORI_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
       `/${fl.OBSERVATORI_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
       `/${fl.OPERATORS_FILE.replace(/^public\//, '')}?v=${swVer}`,
-      ...fl.PLANNER_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
-      `/${fl.PLANNER_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
       `/${fl.SOURCES_FILE.replace(/^public\//, '')}?v=${swVer}`,
       `/${fl.ABOUT_FILE.replace(/^public\//, '')}?v=${swVer}`,
-      `/css/plan.css?v=${swVer}`,
       `/css/dades.css?v=${swVer}`,
       `/js/i18n/dades/ca.js?v=${swVer}`,
       `/js/i18n/plan/ca.js?v=${swVer}`,
@@ -1842,7 +1789,7 @@ async function run() {
       const res = await swFetch(route, 'navigate');
       assert.equal(res.status, 200);
     }
-    for (const asset of [`/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`, `/js/screens/planner/planner-core.js?v=${swVer}`, `/js/i18n/common/es.js?v=${swVer}`, `/js/i18n/plan/es.js?v=${swVer}`]) {
+    for (const asset of [`/css/dades.css?v=${swVer}`, `/js/screens/observatori/obs-core.js?v=${swVer}`, `/js/i18n/common/es.js?v=${swVer}`, `/js/i18n/dades/es.js?v=${swVer}`]) {
       const res = await swFetch(asset);
       assert.equal(res.status, 200);
     }
@@ -1853,7 +1800,7 @@ async function run() {
       assert.equal(res.status, 200, `Offline reload of ${route} must succeed`);
       assert.equal(await res.text(), expectedBody);
     }
-    for (const asset of [`/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`, `/js/screens/planner/planner-core.js?v=${swVer}`, `/js/i18n/common/es.js?v=${swVer}`, `/js/i18n/plan/es.js?v=${swVer}`]) {
+    for (const asset of [`/css/dades.css?v=${swVer}`, `/js/screens/observatori/obs-core.js?v=${swVer}`, `/js/i18n/common/es.js?v=${swVer}`, `/js/i18n/dades/es.js?v=${swVer}`]) {
       const res = await swFetch(asset);
       assert.equal(res.status, 200, `Offline fetch of ${asset} must succeed`);
     }
@@ -1861,7 +1808,7 @@ async function run() {
     // Unversioned modular CSS slices are cached online and served offline,
     // while top-level entrypoints, unversioned JS, mismatched versions, and `..` paths remain rejected.
     online = true;
-    const modularSlices = ['/css/core/tokens.css', '/css/plan/layout.css'];
+    const modularSlices = ['/css/core/tokens.css', '/css/components/buttons.css'];
     for (const slice of modularSlices) {
       const res = await swFetch(slice);
       assert.ok(res, `Online fetch of modular CSS slice ${slice} must be intercepted by SW`);
@@ -1871,7 +1818,7 @@ async function run() {
 
     const rejectedUnversioned = [
       '/css/base.css',
-      '/css/plan.css',
+      '/css/dades.css',
       '/js/shared/utils.js',
       '/css/core/tokens.css?v=0.0.0',
       '/css/core/../base.css',

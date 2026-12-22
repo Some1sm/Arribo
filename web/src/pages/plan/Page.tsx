@@ -31,7 +31,7 @@ export default function PlanPage() {
     events.on<KeyboardEvent>(document, 'keydown', (e) => {
       if (e.key === 'Escape' && endpoints.pickMode.now && !ModalFocusManager.isOpen()) endpoints.setPickMode(null);
     });
-    const unsubscribe = connectivity.subscribe(({ offline }) => planner.offline.set(offline));
+    const unsubscribe = connectivity.subscribe((event) => planner.connectivityChanged(event));
     planner.offline.set(connectivity.isOffline());
     // After this settles: a search from the URL writes state and measures the page.
     queueMicrotask(() => {

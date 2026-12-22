@@ -45,8 +45,6 @@ const PRESERVED_LOCALE_FILES = [
   'js/i18n/main/en.js',
   'js/i18n/dades/es.js',
   'js/i18n/dades/en.js',
-  'js/i18n/plan/es.js',
-  'js/i18n/plan/en.js',
   'js/i18n/static/es.js',
   'js/i18n/static/en.js'
 ];

@@ -361,14 +361,6 @@ const { __STRINGS: STRINGS, ArriboI18n, TransitMap } = sandbox;
     assert.ok(a.options.icon.html.includes('aria-hidden="true"'), 'direction arrow glyph must be aria-hidden');
   }
 
-  // 5b. Map-pick pins in planner-form.js set interactive: false and keyboard: false
-  const plannerFormSrc = fl.read('public/js/screens/planner/planner-form.js');
-  assert.match(
-    plannerFormSrc,
-    /placePickMarker[\s\S]*?interactive:\s*false,\s*keyboard:\s*false/,
-    'placePickMarker must pass interactive: false, keyboard: false to L.marker'
-  );
-
   // 5c. Itinerary node badges and walking pins expose localized accessible names via title + aria-label
   const { buildItineraryWalkPinLabel, buildItineraryNodeLabel } = sandbox.TransitMapHelpers;
   const walkLabel = buildItineraryWalkPinLabel(

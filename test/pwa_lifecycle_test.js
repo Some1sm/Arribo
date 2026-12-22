@@ -50,7 +50,6 @@ const EXPECTED_OPTIONAL_SHELL = [
   '/dades.html',
   '/fonts.html',
   '/sobre.html',
-  `/css/plan.css?v=${swVer}`,
   `/css/dades.css?v=${swVer}`
 ];
 
@@ -64,10 +63,7 @@ const FORBIDDEN_STATIC_PRECACHE = [
   '/fonts.html',
   '/sobre',
   '/sobre.html',
-  `/css/plan.css?v=${swVer}`,
   `/css/dades.css?v=${swVer}`,
-  ...fl.PLANNER_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
-  `/${fl.PLANNER_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
   ...fl.OBSERVATORI_CORE_FILES.map(rel => `/${rel.replace(/^public\//, '')}?v=${swVer}`),
   `/${fl.OBSERVATORI_BOOT_FILE.replace(/^public\//, '')}?v=${swVer}`,
   `/${fl.OPERATORS_FILE.replace(/^public\//, '')}?v=${swVer}`,
@@ -386,7 +382,7 @@ async function run() {
       const navRes = await sw.swFetch(route, 'navigate');
       assert.equal(navRes.status, 200, `Offline navigation to ${route} must return 200 immediately after install + activate`);
     }
-    for (const asset of [...EXPECTED_HOME_SHELL, `/css/plan.css?v=${swVer}`, `/css/dades.css?v=${swVer}`]) {
+    for (const asset of [...EXPECTED_HOME_SHELL, `/css/dades.css?v=${swVer}`]) {
       const res = await sw.swFetch(asset);
       assert.ok(res, `SW must respond to precached asset ${asset}`);
       assert.equal(res.status, 200, `Offline fetch for ${asset} must return 200`);
@@ -395,7 +391,7 @@ async function run() {
   }
 
   // 1b. Transient failure on any optional secondary asset must NOT abort SW install
-  for (const failedOptional of ['/plan.html', `/css/plan.css?v=${swVer}`]) {
+  for (const failedOptional of ['/plan.html', `/css/dades.css?v=${swVer}`]) {
     const sw = createSwHarness({ failUrl: failedOptional });
     await sw.install();
     const shell = sw.cacheStore.get(swCacheName);

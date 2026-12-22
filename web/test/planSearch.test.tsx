@@ -1,10 +1,11 @@
 /** /plan: searching, its views, the URL, the form's bindings and the suggestions. */
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { journeys } from '../src/shared/journeys/journeys';
 import { deferred, reply } from './helpers';
 import {
-  $, $$, announced, click, close, dest, found, itinerary, map, mapOptions, openPlan, origin, press, reset, searchFor, settle, type,
-} from './planHarness';
+  $, $$, announced, click, close, dest, found, itinerary, map, mapOptions, openPlan, origin, press, reset, searchFor, settle, type, hang } from './planHarness';
 
 vi.mock('../src/map/itineraryMap', async () => (await import('./planHarness')).mapModule);
 
@@ -139,6 +140,17 @@ describe('search', () => {
     expect(plans()).toHaveLength(2);
   });
 
+  it('gives up after 15 s with an error', async () => {
+    const { plans } = await openPlan({ answer: (_url, init) => hang(init) });
+    await searchFor();
+    await settle(14999);
+    expect(plans()[0]![1]!.signal!.aborted).toBe(false);
+    await settle(1);
+    expect(plans()[0]![1]!.signal!.aborted).toBe(true);
+    await settle(200);
+    expect(results().querySelector('.plan-retry-btn')).not.toBeNull();
+  });
+
   it('says it is offline, as an alert', async () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     await openPlan({ answer: () => Promise.reject(new Error('network down')) });
@@ -232,6 +244,54 @@ describe('search', () => {
     expect($('.planner-fare')).toBeNull();
     expect($('.planner-itinerary-card').textContent).toContain('~350 g');
     expect($('.planner-itinerary-card').textContent).toContain('--:--');
+  });
+});
+
+describe('markup', () => {
+  it('has a labelled guide dialog with a polite body', async () => {
+    await openPlan();
+    const dialog = $('#nav-guide-modal');
+    expect(dialog.getAttribute('aria-labelledby')).toBe('nav-guide-title');
+    expect($('#nav-guide-title')).not.toBeNull();
+    expect($('#nav-guide-body').getAttribute('aria-live')).toBe('polite');
+    expect(dialog.hasAttribute('style')).toBe(false);
+  });
+
+  it('skips no heading level, with routes and the guide open', async () => {
+    await openPlan();
+    await searchFor();
+    click('.btn-start-guided-nav');
+    await settle(100);
+    expect($('.nav-step-title').tagName).toBe('H2');
+    const levels = $$('h1,h2,h3,h4,h5,h6').map((h) => Number(h.tagName[1]));
+    expect(levels[0]).toBe(1);
+    levels.forEach((level, i) => expect(level).toBeLessThanOrEqual((levels[i - 1] ?? 1) + 1));
+  });
+
+  it('has a labelled results region, native buttons and no second live region', async () => {
+    await openPlan();
+    const list = results();
+    expect([list.getAttribute('tabindex'), list.getAttribute('role'), Boolean(list.getAttribute('aria-label')), list.hasAttribute('aria-live')])
+      .toEqual(['0', 'region', true, false]);
+    for (const id of ['#btn-expand-search', '#btn-trip-edit']) {
+      expect([$(id).tagName, $(id).getAttribute('type'), $(id).hasAttribute('role')]).toEqual(['BUTTON', 'button', false]);
+    }
+    for (const input of [origin(), dest()]) {
+      expect(input.getAttribute('role')).toBe('combobox');
+      expect(input.getAttribute('aria-autocomplete')).toBe('list');
+      expect($(`#${input.getAttribute('aria-controls')}`).getAttribute('role')).toBe('listbox');
+      expect($(`#${input.id}-error`).hidden).toBe(true);
+    }
+    expect([$('#plan-map-pick-banner').getAttribute('role'), $('#plan-map-pick-banner').getAttribute('aria-live')]).toEqual(['status', 'polite']);
+  });
+
+  it('keeps a focus ring on its own controls', () => {
+    const styles = resolve(import.meta.dirname, '../src/styles');
+    const css = readdirSync(styles, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.css'))
+      .map((f) => readFileSync(resolve(styles, f), 'utf8')).join('\n');
+    for (const selector of ['button.trip-summary-content', '.planner-itinerary-select-btn', '.plan-results-area']) {
+      expect(css).toContain(`${selector}:focus-visible`);
+    }
   });
 });
 
@@ -349,6 +409,22 @@ describe('form', () => {
     expect([origin().value, origin().dataset.stopId]).toEqual(['Central Plaza', 'STOP_12']);
     expect(origin().hasAttribute('aria-invalid')).toBe(false);
     expect([button.disabled, button.textContent]).toEqual([false, 'GPS']);
+  });
+
+  it.each([
+    [1, 'denied'],
+    [2, 'Could not get your location'],
+    [3, 'timed out'],
+  ])('GPS: error %i is said in the field, and typing can start there', async (code, words) => {
+    const { calls } = geo();
+    await openPlan();
+    click('#btn-page-planner-gps');
+    calls[0]!.error({ code } as GeolocationPositionError);
+    await settle(200);
+    const said = $('#page-planner-origin-error').textContent!;
+    expect(said.toLowerCase()).toContain(words.toLowerCase());
+    expect($('#arribo-live-assertive').textContent).toBe(said);
+    expect(document.activeElement).toBe(origin());
   });
 
   it('GPS: keeps what was typed meanwhile, and recovers from errors', async () => {

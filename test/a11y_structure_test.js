@@ -108,15 +108,6 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
     assert.equal(lvl, 2, `public/js/screens/main/ dynamic landing group heading must be h2 (got h${lvl})`);
   }
 
-  // plan.html + journeyControls.js
-  const planHtml = read('public/plan.html');
-  const jcJs = read(fl.JOURNEY_CONTROLS_FILE);
-  const planHeadings = headingLevels(planHtml);
-  const jcRenderMatch = /this\.root\.innerHTML\s*=\s*`([^`]+)`/.exec(jcJs);
-  assert.ok(jcRenderMatch, 'journeyControls.js render template found');
-  const jcHeadings = headingLevels(jcRenderMatch[1]);
-  assertNoSkippedHeadings([...planHeadings, ...jcHeadings], 'public/plan.html + journeyControls.js');
-
   // fonts.html & sobre.html
   const fontsHtml = read('public/fonts.html');
   assertNoSkippedHeadings(headingLevels(fontsHtml), 'public/fonts.html');
@@ -487,7 +478,7 @@ console.log('🧪 Testing semantic landmarks, heading hierarchy, and tabpanel AR
 {
   const baseCss = fl.bundleCss('public/css/base.css');
   const dadesCss = fl.bundleCss('public/css/dades.css');
-  const planCss = fl.bundleCss('public/css/plan.css');
+  const planCss = fl.bundleCss('web/src/styles/plan.css');
 
   // Static CSS checks: :root defaults, html scroll-padding-top, mobile defaults, dades & plan containers
   const constsStart = baseCss.indexOf('/* Constants */\n:root {');

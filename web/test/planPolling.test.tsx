@@ -1,8 +1,9 @@
 /** /plan: refreshing the shown routes, its backoff, idle cap, hidden tab and lost connection. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Itinerary } from '../src/shared/api/plan';
+import { initPwa } from '../src/shared/pwa';
 import { deferred, reply } from './helpers';
-import { $, $$, click, close, found, itinerary, map, openPlan, reset, searchFor, settle } from './planHarness';
+import { $, $$, click, close, found, itinerary, map, openPlan, reset, searchFor, settle, hang } from './planHarness';
 
 vi.mock('../src/map/itineraryMap', async () => (await import('./planHarness')).mapModule);
 
@@ -22,8 +23,8 @@ const timetable = () => itinerary({ isRealTime: false, legs: [{ ...itinerary().l
 
 /** A search that is followed by polls, answered by whatever `answer` is now. */
 async function open(first: () => Itinerary[] = () => [itinerary()]) {
-  const server = { answer: (): Response | Promise<Response> => reply(found(...first())) };
-  const page = await openPlan({ answer: () => server.answer() });
+  const server = { answer: (_init?: RequestInit): Response | Promise<Response> => reply(found(...first())) };
+  const page = await openPlan({ answer: (_url, init) => server.answer(init) });
   await searchFor();
   const asked = () => page.plans().length;
   /** The number of requests after `ms` more. */
@@ -206,5 +207,56 @@ describe('an answer', () => {
     await settle();
     expect(page.asked()).toBe(polled + 1);
     expect($('#page-planner-results').textContent).toContain('~44 min');
+  });
+});
+
+describe('the connection', () => {
+  const label = () => [$('[data-planner-status-label]').textContent, $('[data-planner-status-dot]').classList.contains('is-offline')];
+  const live = ['Updating forecasts', false];
+  const cached = ['Offline · Showing loaded routes (live arrivals paused)', true];
+
+  it('offline: says the data is cached and stops; online again: asks at once', async () => {
+    initPwa({ register: false });
+    const page = await open();
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    window.dispatchEvent(new Event('offline'));
+    await settle();
+    expect(label()).toEqual(cached);
+    expect(await page.after(300000)).toBe(1);
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    await settle();
+    expect(page.asked()).toBe(2);
+    expect(label()).toEqual(live);
+    expect(await page.after(60000)).toBeGreaterThan(2);
+  });
+
+  it('an answer proves the connection, whatever the browser reports', async () => {
+    initPwa({ register: false });
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const page = await open();
+    expect(label()).toEqual(live);
+    expect(document.documentElement.classList.contains('is-offline')).toBe(false);
+    expect(await page.after(30000)).toBe(2);
+  });
+
+  it('drops an answer still on its way when the connection goes', async () => {
+    initPwa({ register: false });
+    const page = await open();
+    const pending = deferred<Response>();
+    page.server.answer = () => pending.promise;
+    await settle(30000);
+    window.dispatchEvent(new Event('offline'));
+    await settle();
+    expect(page.plans()[1]![1]!.signal!.aborted).toBe(true);
+  });
+
+  it('a refresh that times out lengthens the wait', async () => {
+    const page = await open();
+    page.server.answer = hang;
+    expect(await page.after(30000)).toBe(2);
+    await settle(10000);
+    expect(await page.after(59999)).toBe(2);
+    expect(await page.after(1)).toBe(3);
   });
 });

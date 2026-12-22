@@ -8,7 +8,7 @@ import { LatestRequest } from '../../shared/api/client';
 import type { Itinerary, PlanResponse, PlanStop } from '../../shared/api/plan';
 import { t } from '../../shared/i18n/runtime';
 import type { JourneyHandle } from '../../shared/journeys/JourneyLibrary';
-import { connectivity } from '../../shared/pwa';
+import { connectivity, type ConnectivityEvent } from '../../shared/pwa';
 import { prefersReducedMotion } from '../../shared/settings';
 import type { ItineraryMap } from '../../map/itineraryMap';
 import { box } from './box';
@@ -327,6 +327,15 @@ export function createPlanner() {
       map?.relabel();
     },
     visibilityChanged: () => poller.visibilityChanged(),
+    /** Offline stops the refreshing; the browser coming back online asks at once. */
+    connectivityChanged({ offline: lost, recovered }: ConnectivityEvent): void {
+      offline.set(lost);
+      if (lost) poller.stop();
+      else if (recovered && lastUrl) {
+        void poller.refresh();
+        poller.start();
+      }
+    },
     start(): void {
       const params = new URLSearchParams(window.location.search);
       const from = params.get('from') || params.get('origin');

@@ -39,6 +39,11 @@ export const found = (...itineraries: Itinerary[]): PlanResponse => ({
   itineraries: itineraries.length ? itineraries : [itinerary()],
 });
 
+/** A request that never answers: it only fails when aborted, as fetch does. */
+export const hang = (init?: RequestInit) => new Promise<Response>((_, reject) => {
+  init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+});
+
 export type Answer = (url: string, init?: RequestInit) => Response | Promise<Response>;
 
 export const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;

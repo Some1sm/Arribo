@@ -55,17 +55,6 @@ const OBSERVATORI_CORE_FILES = [
 
 const OBSERVATORI_BOOT_FILE = 'public/js/screens/observatori/obs-boot.js';
 
-const PLANNER_CORE_FILES = [
-  'public/js/screens/planner/planner-core.js',
-  'public/js/screens/planner/planner-bindings.js',
-  'public/js/screens/planner/planner-form.js',
-  'public/js/screens/planner/planner-guide.js',
-  'public/js/screens/planner/planner-polling.js',
-  'public/js/screens/planner/planner-results.js'
-];
-
-const PLANNER_BOOT_FILE = 'public/js/screens/planner/planner-boot.js';
-
 const MAIN_APP_CORE_FILES = [
   'public/js/screens/main/app-core.js',
   'public/js/screens/main/fleet-realtime.js',
@@ -94,7 +83,7 @@ const STORAGE_FILE = 'public/js/shared/storage.js';
 const REQUESTS_FILE = 'public/js/shared/requests.js';
 const PWA_FILE = 'public/js/shared/pwa.js';
 const I18N_ENGINE_FILE = 'public/js/i18n/i18n.js';
-const I18N_NAMESPACES = ['common', 'main', 'dades', 'plan', 'static'];
+const I18N_NAMESPACES = ['common', 'main', 'dades', 'static'];
 const I18N_NAMESPACE_FILE = (ns, lang) => `public/js/i18n/${ns}/${lang}.js`;
 const I18N_LOCALE_FILES = (lang, namespaces = I18N_NAMESPACES) => namespaces.map((ns) => I18N_NAMESPACE_FILE(ns, lang));
 const STOP_FEATURES_FILE = 'public/js/features/stops/stopFeatures.js';
@@ -110,12 +99,6 @@ const HTML_PAGE_MANIFEST = [
     canonicalRoute: '/index.html',
     aliases: ['/', '/index.html'],
     minI18nKeys: 90
-  },
-  {
-    file: 'public/plan.html',
-    canonicalRoute: '/plan.html',
-    aliases: ['/plan', '/plan.html', '/com-anar-hi', '/itinerari', '/rutes'],
-    minI18nKeys: 40
   },
   {
     file: 'public/dades.html',
@@ -153,7 +136,7 @@ const CSS_IMPORT_RE = /^[ \t]*@import[ \t]+(?:url\([ \t]*)?(?:"([^"]+)"|'([^']+)
 function readAllCss() {
   const seen = new Set();
   const chunks = [];
-  for (const entry of ['public/css/base.css', 'public/css/index.css', 'public/css/plan.css', 'public/css/dades.css']) {
+  for (const entry of ['public/css/base.css', 'public/css/index.css', 'web/src/styles/plan.css', 'public/css/dades.css']) {
     const absEntry = path.resolve(ROOT, entry);
     const src = fs.readFileSync(absEntry, 'utf8');
     const dir = path.dirname(absEntry);
@@ -166,7 +149,10 @@ function readAllCss() {
       continue;
     }
     for (const spec of imports) {
-      const target = path.resolve(dir, spec.split('?')[0]);
+      let target = path.resolve(dir, spec.split('?')[0]);
+      // web/src/styles repeats the shared slices; count each rule once, from public/css.
+      const shared = path.resolve(ROOT, 'public/css', path.relative(path.resolve(ROOT, 'web/src/styles'), target));
+      if (entry.startsWith('web/') && fs.existsSync(shared)) target = shared;
       if (seen.has(target)) continue;
       seen.add(target);
       chunks.push(bundleCss(target));
@@ -263,10 +249,6 @@ function loadObservatori(ctx, opts) {
   return loadScreen(OBSERVATORI_CORE_FILES, OBSERVATORI_BOOT_FILE, ctx, opts);
 }
 
-function loadPlanner(ctx, opts) {
-  return loadScreen(PLANNER_CORE_FILES, PLANNER_BOOT_FILE, ctx, opts);
-}
-
 function loadMainApp(ctx, opts) {
   return loadScreen(MAIN_APP_CORE_FILES, MAIN_APP_BOOT_FILE, ctx, opts);
 }
@@ -286,8 +268,6 @@ module.exports = {
   NETWORK_MAP_FILES,
   OBSERVATORI_CORE_FILES,
   OBSERVATORI_BOOT_FILE,
-  PLANNER_CORE_FILES,
-  PLANNER_BOOT_FILE,
   MAIN_APP_CORE_FILES,
   MAIN_APP_BOOT_FILE,
   STORAGE_FILE,
@@ -309,6 +289,5 @@ module.exports = {
   loadMap,
   loadNetworkMap,
   loadObservatori,
-  loadPlanner,
   loadMainApp
 };

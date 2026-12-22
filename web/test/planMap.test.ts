@@ -109,7 +109,12 @@ describe('the route', () => {
       expect(walk.options.dashArray).toBe('6, 8');
       expect(tooltip(walk)).not.toBe('');
     }
-    expect(markers(made, 'polyline-dir-arrow').length).toBeGreaterThanOrEqual(2);
+    const arrows = markers(made, 'polyline-dir-arrow');
+    expect(arrows.length).toBeGreaterThanOrEqual(2);
+    for (const arrow of arrows) {
+      expect([arrow.options.interactive, arrow.options.keyboard]).toEqual([false, false]);
+      expect(badgeHtml(arrow)).toContain('aria-hidden="true"');
+    }
     expect(dots.map((d) => d.options.color)).toEqual(['#0ea5e9', '#16a34a']);
     expect(tooltip(dots[0]!)).toContain('Midway Stop');
     expect(tooltip(dots[1]!)).toContain('Park Gate');
@@ -342,6 +347,7 @@ describe('picked points and the visitor', () => {
     itineraryMap!.setPickMarker('origin', 41.532, 2.442);
     expect(pins()).toEqual(['A']);
     itineraryMap!.setPickMarker('dest', 41.545, 2.455);
+    for (const pin of element.querySelectorAll('.plan-pick-pin')) expect(pin.parentElement!.getAttribute('tabindex')).toBeNull();
     expect(pins()).toEqual(['A', 'B']);
     itineraryMap!.clearPickMarkers();
     expect(pins()).toEqual([]);
