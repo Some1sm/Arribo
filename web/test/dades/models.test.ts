@@ -33,6 +33,7 @@ describe('address', () => {
     expect(readUrl('?view=rankings&h=168&q=a&linia=l2&grouped=1&stops=all&month=2026-09')).toMatchObject({ view: 'rankings', hours: 168, text: 'a', line: 'L2', grouped: true, stopsMode: 'all', month: '2026-09' });
     expect(readUrl('?view=x&tab=y&h=5&linia=<x>&month=june')).toMatchObject({ view: 'overview', hours: 24, line: '', month: '' });
     expect(readUrl('?tab=monthly').view).toBe('monthly');
+    expect(['?tab=incidents&line=L2', '?tab=incidents', '?line=L2', '?tab=incidents&line=<x>'].map((q) => readUrl(q).incidentLine)).toEqual(['L2', 'all', 'all', 'all']);
   });
   it('writes only what differs, per tab', () => {
     expect(buildQuery(NO_URL)).toBe('');

@@ -1,7 +1,8 @@
 /** The map side of the page. Leaflet loads after the first content. */
-import { createEffect, onSettled, untrack } from 'solid-js';
+import { createEffect, createSignal, onSettled, Show, untrack } from 'solid-js';
 import { lang, t } from '../../shared/i18n/runtime';
 import { theme } from '../../shared/settings';
+import { LoadFailed, loadModule } from '../../shared/ui/lazyView';
 import type { ItineraryMap } from '../../map/itineraryMap';
 import { FloatingListIcon } from './icons';
 import type { Planner } from './planner';
@@ -11,14 +12,18 @@ export function MapView(props: { planner: Planner }) {
   const { endpoints, sheet } = planner;
   let element!: HTMLDivElement;
   let map: ItineraryMap | null = null;
+  const [broken, setBroken] = createSignal(false);
 
   onSettled(() => {
     let gone = false;
-    void import('../../map/itineraryMap').then(({ createItineraryMap }) => {
+    void loadModule(() => import('../../map/itineraryMap')).then(({ createItineraryMap }) => {
       if (gone) return;
       map = createItineraryMap(element, { onClick: (lat, lon) => void endpoints.mapClicked(lat, lon) });
       planner.attachMap(map);
-    }).catch((err: unknown) => console.error('Error initializing map:', err));
+    }).catch((err: unknown) => {
+      console.error('Error initializing map:', err);
+      if (!gone) setBroken(true);
+    });
     return () => {
       gone = true;
       map?.destroy();
@@ -31,7 +36,8 @@ export function MapView(props: { planner: Planner }) {
 
   return (
     <section class="plan-map-view" aria-label={t('plan.mapAria')}>
-      <div id="plan-map" ref={element} />
+      <Show when={broken()}><LoadFailed /></Show>
+      <div id="plan-map" hidden={broken()} ref={element} />
       <div class="plan-map-pick-banner" id="plan-map-pick-banner" role="status" aria-live="polite" hidden={!picking()}>
         <span class={['plan-map-pick-dot', { 'is-dest': picking() === 'dest' }]} id="plan-map-pick-dot" />
         <span id="plan-map-pick-text">{t(picking() === 'dest' ? 'plan.pickDestBanner' : 'plan.pickOriginBanner')}</span>

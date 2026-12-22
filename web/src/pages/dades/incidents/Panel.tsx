@@ -1,7 +1,8 @@
 /** The incidents tab of Mataró's bus. */
-import { createEffect, createSignal, flush, lazy, Loading, Match, onSettled, Show, Switch } from 'solid-js';
+import { createEffect, createSignal, flush, Loading, Match, onSettled, Show, Switch } from 'solid-js';
 import type { IncidentsResponse } from '../../../shared/api/gaps';
 import { t } from '../../../shared/i18n/runtime';
+import { lazyView } from '../../../shared/ui/lazyView';
 import type { LineColors } from '../common/colors';
 import { tablistKeys } from '../common/tablist';
 import type { DadesState, IncidentMode } from '../state';
@@ -13,7 +14,7 @@ import type { InspectTarget } from './parts';
 import { TopSection } from './Top';
 import { TripsSection } from './Trips';
 
-const Drilldown = lazy(() => import('./drilldown/Drilldown'));
+const Drilldown = lazyView(() => import('./drilldown/Drilldown'));
 
 type Ready = Extract<IncidentsStatus, { kind: 'ready' }>;
 

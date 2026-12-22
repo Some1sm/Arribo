@@ -1,6 +1,7 @@
 /** The report panel: loading, error, or the scope's overview and rankings. */
-import { createEffect, createSignal, lazy, Loading, Match, Show, Switch } from 'solid-js';
+import { createEffect, createSignal, Loading, Match, Show, Switch } from 'solid-js';
 import { t } from '../../../shared/i18n/runtime';
+import { lazyView } from '../../../shared/ui/lazyView';
 import type { LineColors } from '../common/colors';
 import { MoventisLines } from '../moventis/Lines';
 import { Overview } from '../overview/Overview';
@@ -8,8 +9,8 @@ import type { DadesState } from '../state';
 import type { ReportController } from './controller';
 import type { ReportView } from './view';
 
-const Rankings = lazy(() => import('../rankings/Rankings'));
-const MoventisExtras = lazy(() => import('../moventis/Extras'));
+const Rankings = lazyView(() => import('../rankings/Rankings'));
+const MoventisExtras = lazyView(() => import('../moventis/Extras'));
 
 export interface ContentProps {
   state: DadesState;

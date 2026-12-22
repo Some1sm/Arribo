@@ -19,6 +19,8 @@ export interface Initial {
   grouped: boolean;
   stopsMode: 'bottlenecks' | 'all';
   month: string;
+  /** The line of the incidents tab, or 'all'. */
+  incidentLine: string;
 }
 
 export function readUrl(search: string): Initial {
@@ -37,13 +39,13 @@ export function readUrl(search: string): Initial {
     grouped: params.get('grouped') === '1',
     stopsMode: stops === 'all' ? 'all' : 'bottlenecks',
     month: /^\d{4}-\d{2}$/.test(month) ? month : '',
+    incidentLine: tab === 'incidents' && /^[A-Za-z0-9]{1,6}$/.test(params.get('line') || '') ? params.get('line')! : 'all',
   };
 }
 
 export interface UrlState extends Initial {
   xarxa: string;
   lineActive: boolean;
-  incidentLine: string;
 }
 
 /** The query string of the current choice; defaults are left out. */
@@ -81,7 +83,7 @@ export function createDadesState(search: string) {
   const [tier, setTier] = createSignal<'measured' | 'all'>('measured');
   const [minVisitsOnly, setMinVisitsOnly] = createSignal(true);
   const [hourlyOp, setHourlyOp] = createSignal('mataro');
-  const [incidentLine, setIncidentLine] = createSignal('all');
+  const [incidentLine, setIncidentLine] = createSignal(initial.incidentLine);
   const [incidentHours, setIncidentHours] = createSignal(168);
   const [incidentMode, setIncidentMode] = createSignal<IncidentMode>('top');
 

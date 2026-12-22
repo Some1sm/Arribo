@@ -192,6 +192,8 @@ const dict = {
   'util.season.srcNoticeDetail': 'aviso del operador ({detail})',
   'util.season.srcWindow': 'calendario de temporada',
   'util.season.srcWindowDetail': 'calendario de temporada ({detail})',
+  'util.loadFailed': 'No se ha podido cargar esta parte. Comprueba la conexión y vuelve a cargar la página.',
+  'util.reload': 'Volver a cargar',
   'util.combobox.oneResult': '1 resultado disponible',
   'util.combobox.manyResults': '{count} resultados disponibles',
   'util.combobox.noResults': 'No se han encontrado resultados',

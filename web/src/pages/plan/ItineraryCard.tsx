@@ -172,8 +172,12 @@ export function ItineraryCard(props: Props) {
       </Show>
 
       <div class="planner-eco-strip">
-        <span>{rich('plan.co2Savings', { amount: <strong>{fmtCo2(it())}</strong> })}</span>
-        <span class="planner-eco-distance">{t('plan.busDistance', { km: fmtKm(it().transitDistanceKm || 3.5) })}</span>
+        <Show when={fmtCo2(it())}>
+          {(amount) => <span>{rich('plan.co2Savings', { amount: <strong>{amount()}</strong> })}</span>}
+        </Show>
+        <Show when={it().transitDistanceKm}>
+          {(km) => <span class="planner-eco-distance">{t('plan.busDistance', { km: fmtKm(km()) })}</span>}
+        </Show>
       </div>
 
       <Fare it={it()} />

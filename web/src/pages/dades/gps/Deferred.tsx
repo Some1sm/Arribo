@@ -1,9 +1,10 @@
 /** The GPS section: its code, the map and Leaflet load when it comes near the screen. */
-import { createSignal, lazy, Loading, onSettled, Show } from 'solid-js';
+import { createSignal, Loading, onSettled, Show } from 'solid-js';
 import { t } from '../../../shared/i18n/runtime';
+import { lazyView } from '../../../shared/ui/lazyView';
 import { SignalOffIcon } from '../shell/icons';
 
-const GpsSection = lazy(() => import('./Section'));
+const GpsSection = lazyView(() => import('./Section'));
 
 export interface GpsProps {
   hours: number;

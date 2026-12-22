@@ -1,12 +1,13 @@
 /** How every page starts. The HTML already holds the Catalan shell (prerendered at build). */
 import { render, type JSX } from '@solidjs/web';
-import { createEffect } from 'solid-js';
+import { createEffect, Errored } from 'solid-js';
 import { mountLiveRegions } from '../a11y/announce';
 import { syncStickyHeaderOffset } from '../a11y/sticky';
 import { initI18n, type Namespace } from '../i18n/runtime';
 import { meterWanted } from '../perf/wanted';
 import { initPwa } from '../pwa';
 import { initSettings } from '../settings';
+import { failed } from './lazyView';
 
 /** Keeps document.title in the current language. Call in the page component. */
 export function usePageTitle(title: () => string): void {
@@ -16,14 +17,14 @@ export function usePageTitle(title: () => string): void {
 }
 
 export function mountPage(page: { namespaces: readonly Namespace[]; default: () => JSX.Element }): () => void {
-  if (meterWanted(location.search)) void import('../perf/meter').then((m) => m.startMeter());
+  if (meterWanted(location.search)) void import('../perf/meter').then((m) => m.startMeter()).catch(() => {});
   initSettings();
   void initI18n(page.namespaces);
   // Replace the prerendered shell in the same task: nothing is painted in between.
   for (const el of [...document.body.children]) {
     if (el.tagName !== 'SCRIPT') el.remove();
   }
-  const dispose = render(() => <page.default />, document.body);
+  const dispose = render(() => <Errored fallback={failed}><page.default /></Errored>, document.body);
   mountLiveRegions();
   syncStickyHeaderOffset();
   initPwa();

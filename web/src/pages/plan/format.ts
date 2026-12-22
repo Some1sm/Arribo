@@ -12,7 +12,7 @@ export function fmtEuro(value: unknown): string {
 
 export function fmtKm(value: unknown): string {
   const num = Number(value);
-  if (!Number.isFinite(num)) return String(value || '3.5');
+  if (!Number.isFinite(num)) return String(value || '');
   return new Intl.NumberFormat(lang(), { maximumFractionDigits: 1 }).format(num);
 }
 
@@ -27,7 +27,7 @@ export function fmtCo2(it: Itinerary): string {
     const nf = new Intl.NumberFormat(lang(), { maximumFractionDigits: 1 });
     return g >= 1000 ? `~${nf.format(g / 1000)} kg` : `~${nf.format(Math.round(g))} g`;
   }
-  return it.co2Formatted || '~350 g';
+  return it.co2Formatted || '';
 }
 
 /** The server says `En breu` when it has no clock time. */

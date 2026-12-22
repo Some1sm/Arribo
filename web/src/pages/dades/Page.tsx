@@ -1,9 +1,10 @@
 /** /dades: the delay and punctuality Observatori. */
-import { createEffect, createMemo, createSignal, lazy, Loading, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, Loading, Show, untrack } from 'solid-js';
 import { t } from '../../shared/i18n/runtime';
 import { commonNs } from '../../shared/i18n/ns/common';
 import { dadesNs } from '../../shared/i18n/ns/dades';
 import { SkipLink } from '../../shared/ui/chrome';
+import { lazyView } from '../../shared/ui/lazyView';
 import { usePageTitle } from '../../shared/ui/mountPage';
 import { createLineColors } from './common/colors';
 import { GpsDeferred } from './gps/Deferred';
@@ -31,9 +32,9 @@ import { createDadesState, createUrlSync, isReportView, type View } from './stat
 
 export const namespaces = [commonNs, dadesNs];
 
-const Termometre = lazy(() => import('./termometre/Panel'));
-const Incidents = lazy(() => import('./incidents/Panel'));
-const Monthly = lazy(() => import('./monthly/Panel'));
+const Termometre = lazyView(() => import('./termometre/Panel'));
+const Incidents = lazyView(() => import('./incidents/Panel'));
+const Monthly = lazyView(() => import('./monthly/Panel'));
 
 const spinner = () => (
   <div class="u-state-box-lg">

@@ -190,6 +190,8 @@ const dict = {
   'util.season.srcNoticeDetail': 'avís de l\'operador ({detail})',
   'util.season.srcWindow': 'calendari de temporada',
   'util.season.srcWindowDetail': 'calendari de temporada ({detail})',
+  'util.loadFailed': 'Aquesta part no s\'ha pogut carregar. Comprova la connexió i torna a carregar la pàgina.',
+  'util.reload': 'Torna a carregar',
   'util.combobox.oneResult': '1 resultat disponible',
   'util.combobox.manyResults': '{count} resultats disponibles',
   'util.combobox.noResults': 'Cap resultat trobat',

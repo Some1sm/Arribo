@@ -192,6 +192,8 @@ const dict = {
   'util.season.srcNoticeDetail': 'operator notice ({detail})',
   'util.season.srcWindow': 'season calendar',
   'util.season.srcWindowDetail': 'season calendar ({detail})',
+  'util.loadFailed': 'This part could not be loaded. Check your connection and reload the page.',
+  'util.reload': 'Reload',
   'util.combobox.oneResult': '1 suggestion available',
   'util.combobox.manyResults': '{count} suggestions available',
   'util.combobox.noResults': 'No suggestions found',

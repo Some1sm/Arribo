@@ -1,10 +1,11 @@
 /** The live map of the whole network, with its filters, legend and full screen. */
-import { createEffect, createSignal, For, onSettled, untrack } from 'solid-js';
+import { createEffect, createSignal, For, onSettled, Show, untrack } from 'solid-js';
 import type { LegendItem, NetworkCounts, NetworkFilter, NetworkMap } from '../../../map/types';
 import { OverlayCoordinator } from '../../../shared/a11y/overlays';
 import { bindAccessibleTooltip } from '../../../shared/a11y/tooltip';
 import { t } from '../../../shared/i18n/runtime';
 import { theme } from '../../../shared/settings';
+import { LoadFailed, loadModule } from '../../../shared/ui/lazyView';
 import { catalog } from '../state/catalog';
 import { onFleet, onWake } from '../state/fleet';
 import { landingFilter } from '../state/landing';
@@ -39,6 +40,7 @@ export function NetworkMapSection(props: { active: boolean }) {
   let helpButton!: HTMLButtonElement;
   let helpTooltip!: HTMLSpanElement;
   let instance: NetworkMap | null = null;
+  const [broken, setBroken] = createSignal(false);
 
   /** Legend, buttons and wheel follow the window: background of the page, or full screen. */
   const syncWindow = () => {
@@ -53,7 +55,7 @@ export function NetworkMapSection(props: { active: boolean }) {
 
   /** Leaflet and the map code load only now: after the first content, when the section nears. */
   const load = async (gone: () => boolean) => {
-    const { createNetworkMap } = await import('../../../map/networkMap');
+    const { createNetworkMap } = await loadModule(() => import('../../../map/networkMap'));
     if (gone()) return;
     const created = createNetworkMap(container, {
       theme: untrack(theme),
@@ -102,7 +104,11 @@ export function NetworkMapSection(props: { active: boolean }) {
       if (loading) return;
       loading = true;
       // After the first content has been painted.
-      requestAnimationFrame(() => { if (!gone) void load(() => gone).catch(() => { loading = false; }); });
+      requestAnimationFrame(() => { if (!gone) void load(() => gone).catch((err: unknown) => {
+        console.error('Error initializing map:', err);
+        loading = false;
+        if (!gone) setBroken(true);
+      }); });
     };
     if (untrack(wanted)) start();
 
@@ -273,7 +279,8 @@ export function NetworkMapSection(props: { active: boolean }) {
         </div>
       </div>
       <div class="network-map-frame">
-        <div id="network-map-container" ref={(el) => { container = el; }} />
+        <Show when={broken()}><LoadFailed /></Show>
+        <div id="network-map-container" hidden={broken()} ref={(el) => { container = el; }} />
         <div class="network-map-legend" id="network-map-legend" hidden={legend().length === 0} ref={(el) => { legendBox = el; }}>
           <For each={legend()} keyed={false}>
             {(item) => (

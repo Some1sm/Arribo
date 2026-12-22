@@ -246,7 +246,7 @@ describe('track section', () => {
     await open({ direction: '0', stops: STOPS });
     expect($('#telemetry-toggle').getAttribute('aria-expanded')).toBe('false');
     expect(text('#telemetry-coords')).toBe('Sense autobusos en ruta');
-    expect(text('#telemetry-eta-next')).toBe('Pas per Parada: 06:45');
+    expect(text('#telemetry-eta-next')).toBe('Pas per Parada: --:--');
     expect($('#telemetry-vehicles-bar').style.display).toBe('');
   });
 });

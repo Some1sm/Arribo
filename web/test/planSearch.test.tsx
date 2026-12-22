@@ -55,6 +55,16 @@ describe('search', () => {
     expect(announced()).toContain('2');
   });
 
+  it('a search that is cancelled by an incomplete form does not leave the spinner on', async () => {
+    await openPlan({ answer: () => new Promise<Response>(() => {}) });
+    await searchFor();
+    const waiting = results().innerHTML;
+    origin().value = '';
+    click('#btn-page-planner-search');
+    await settle();
+    expect(results().innerHTML).not.toBe(waiting);
+  });
+
   it('shows what is missing instead of asking', async () => {
     const { plans } = await openPlan();
     click('#btn-page-planner-search');
@@ -238,11 +248,11 @@ describe('search', () => {
     expect($('.planner-wait-badge').textContent).toContain('Soon');
   });
 
-  it('leaves the fare out without a single ticket price, and says when a time is unknown', async () => {
+  it('leaves out the fare, CO₂ and distance the server does not give, and says when a time is unknown', async () => {
     await openPlan({ answer: () => reply(found(itinerary({ fare: {}, isRealTime: false, legs: [{ lineCode: 'L1', fromStop: { name: 'A' }, toStop: { name: 'B' } }] }))) });
     await searchFor();
     expect($('.planner-fare')).toBeNull();
-    expect($('.planner-itinerary-card').textContent).toContain('~350 g');
+    expect($('.planner-eco-strip').textContent).toBe('');
     expect($('.planner-itinerary-card').textContent).toContain('--:--');
   });
 });
@@ -409,6 +419,17 @@ describe('form', () => {
     expect([origin().value, origin().dataset.stopId]).toEqual(['Central Plaza', 'STOP_12']);
     expect(origin().hasAttribute('aria-invalid')).toBe(false);
     expect([button.disabled, button.textContent]).toEqual([false, 'GPS']);
+  });
+
+  it('GPS: a position that arrives after another origin was typed is not given to it', async () => {
+    const { calls } = geo();
+    const { fetch } = await openPlan();
+    click('#btn-page-planner-gps');
+    origin().value = 'Hospital';
+    calls[0]!.ok(position(41.536, 2.442));
+    await settle();
+    expect([origin().value, origin().dataset.lat, fetch.mock.calls.length]).toEqual(['Hospital', undefined, 0]);
+    expect($<HTMLButtonElement>('#btn-page-planner-gps').disabled).toBe(false);
   });
 
   it.each([

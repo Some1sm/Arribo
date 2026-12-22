@@ -7,6 +7,7 @@ import { countVehicles, mergeFleet, stopsInView } from '../src/pages/home/state/
 import * as line from '../src/pages/home/state/line';
 import { followAddress, goHome, lineNotFound, openLine, parseAddress, pending, routeNow, setDirection, watchAddress } from '../src/pages/home/state/route';
 import { startFleet } from '../src/pages/home/state/fleet';
+import { initPwa } from '../src/shared/pwa';
 import { reply, until } from './helpers';
 
 const LINES = [
@@ -205,6 +206,23 @@ describe('the open line', () => {
     expect(seen.at(-1)).toEqual(['2680', 'EST_1']);
     // A moving bus renders nothing again.
     expect(line.lineView()).toBe(before);
+  });
+
+  it('refreshes at once when the connection is back, and not for the first report of being online', async () => {
+    initPwa({ register: false });
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    const fetch = serve({ '/api/line/3/target-eta': eta('1001'), '/api/line/3?': answer('0', [bus('1')]) });
+    openLine('3', '0');
+    line.showLine();
+    await until(() => !line.loadingLine() && line.lineView() !== null);
+    const asked = () => fetch.mock.calls.filter(([u]) => String(u).startsWith('/api/line/3?')).length;
+    window.dispatchEvent(new Event('online'));
+    expect(asked()).toBe(1);
+    online.mockReturnValue(false);
+    window.dispatchEvent(new Event('offline'));
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    await until(() => asked() === 2);
   });
 
   it('remembers the target stop per line and direction', async () => {

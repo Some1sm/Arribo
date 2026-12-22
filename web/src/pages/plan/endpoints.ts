@@ -107,10 +107,16 @@ export function createEndpoints(hooks: EndpointHooks) {
     }
     if (locating.now) return;
     locating.set(true);
+    const asked = refs.origin!.value;
     navigator.geolocation.getCurrentPosition(
       async (position) => {
         const { latitude: lat, longitude: lon } = position.coords;
         const el = refs.origin!;
+        if (el.value !== asked) {
+          // Another origin was written meanwhile: the position is not that place's.
+          locating.set(false);
+          return;
+        }
         el.dataset.lat = String(lat);
         el.dataset.lon = String(lon);
         const before = el.value;

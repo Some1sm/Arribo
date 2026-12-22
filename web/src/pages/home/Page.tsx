@@ -1,9 +1,10 @@
 /** `/`: the landing page and, once a line is open, the line view. */
-import { createEffect, createSignal, lazy, Loading, onSettled, Show } from 'solid-js';
+import { createEffect, createSignal, Loading, onSettled, Show } from 'solid-js';
 import { t } from '../../shared/i18n/runtime';
 import { commonNs } from '../../shared/i18n/ns/common';
 import { mainNs } from '../../shared/i18n/ns/main';
 import { SkipLink } from '../../shared/ui/chrome';
+import { lazyView } from '../../shared/ui/lazyView';
 import { usePageTitle } from '../../shared/ui/mountPage';
 import { AlarmDialog } from './chrome/AlarmDialog';
 import { HomeFooter } from './chrome/HomeFooter';
@@ -21,7 +22,7 @@ import { startHome } from './state/start';
 export const namespaces = [commonNs, mainNs];
 
 const loadLineView = () => import('./line/LineView');
-const LineView = lazy(loadLineView);
+const LineView = lazyView(loadLineView);
 
 /** "L3 — Camí de la Serra", without repeating the code when the name starts with it. */
 export function lineTitle(line: { code?: string | undefined; id?: string | undefined; name?: string | undefined } | null | undefined, fallback: string): string {
@@ -54,7 +55,7 @@ export default function HomePage() {
   onSettled(() => {
     const stop = startHome();
     // Fetched ahead, so that the first line opens without waiting for its code.
-    const idle = setTimeout(() => { void loadLineView(); }, 4000);
+    const idle = setTimeout(() => { loadLineView().catch(() => {}); }, 4000);
     return () => {
       clearTimeout(idle);
       stop();

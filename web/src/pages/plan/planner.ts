@@ -179,7 +179,11 @@ export function createPlanner() {
     poller.stop();
     searchRequest.cancel();
     const asked = ++generation;
-    if (!endpoints.validate()) return;
+    if (!endpoints.validate()) {
+      // The search under way was cancelled: do not leave its spinner on.
+      if (view.now.kind === 'loading') view.set({ kind: 'empty' });
+      return;
+    }
 
     hint.set({ visible: false, dismissed: false });
     clearMap();

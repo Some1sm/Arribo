@@ -6,6 +6,7 @@ import { stopId } from '../../../shared/api/line';
 import { isRailLineId } from '../../../shared/colors';
 import { t } from '../../../shared/i18n/runtime';
 import { currentTheme, theme } from '../../../shared/settings';
+import { LoadFailed, loadModule } from '../../../shared/ui/lazyView';
 import { catalog, catalogLine } from '../state/catalog';
 import { inspectStop } from '../state/dialogs';
 import { explore, toggleExplore } from '../state/explore';
@@ -26,6 +27,7 @@ export function MapCard(props: { active: boolean }) {
   const [traffic, setTraffic] = createSignal(false);
   const [card, setCard] = createSignal<string | null>(null);
   const [opened, setOpened] = createSignal(false);
+  const [broken, setBroken] = createSignal(false);
   let container: HTMLDivElement | undefined;
   let resize: { reset: () => void } | undefined;
   /** The view the map has drawn: vehicles of another one wait for it. */
@@ -88,7 +90,7 @@ export function MapCard(props: { active: boolean }) {
       const now = lineViewNow();
       if (drawn && now?.line === drawn.line && now.direction === drawn.direction) made?.setVehicles(vehicles);
     });
-    void import('../../../map/lineMap').then(({ createLineMap }) => {
+    void loadModule(() => import('../../../map/lineMap')).then(({ createLineMap }) => {
       if (!alive || !container) return;
       made = createLineMap(container, {
         theme: currentTheme(),
@@ -107,6 +109,9 @@ export function MapCard(props: { active: boolean }) {
       if (view) show(made, view);
       disconnect = connectLineMap(made);
       setMap(made);
+    }).catch((err: unknown) => {
+      console.error('Error initializing map:', err);
+      if (alive) setBroken(true);
     });
     return () => {
       alive = false;
@@ -263,7 +268,8 @@ export function MapCard(props: { active: boolean }) {
         </Show>
       </div>
 
-      <div id="map-container" ref={(el) => { container = el; }} />
+      <Show when={broken()}><LoadFailed /></Show>
+      <div id="map-container" hidden={broken()} ref={(el) => { container = el; }} />
 
       <MapResize target={() => container} onResize={() => map()?.refreshSize()} ref={(api) => { resize = api; }} />
 

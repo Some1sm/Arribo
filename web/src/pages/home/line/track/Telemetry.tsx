@@ -132,7 +132,7 @@ function idle(): Fields {
   const known = arrivals();
   const eta = known.status === 'ready' ? known.eta : null;
   const service = lineView()?.data['serviceStatus'] as { firstServiceTomorrow?: string } | undefined;
-  const time = eta?.nextBus?.departureTime || service?.firstServiceTomorrow || '06:45';
+  const time = eta?.nextBus?.departureTime || service?.firstServiceTomorrow || '--:--';
   return {
     coords: t('veh.noBuses'),
     bearing: '--',

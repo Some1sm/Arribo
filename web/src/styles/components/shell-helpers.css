@@ -161,3 +161,29 @@
 }
 
 
+
+/* A part of the page whose code did not arrive (shared/ui/lazyView.tsx) */
+.load-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 160px;
+  padding: 24px 16px;
+  text-align: center;
+  color: var(--text-secondary);
+}
+
+/* A dialog, or the whole page: in the middle of the screen. */
+body > .load-failed {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  margin: auto;
+  width: min(90vw, 360px);
+  height: fit-content;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+}

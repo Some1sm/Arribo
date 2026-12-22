@@ -8,6 +8,7 @@ import { createSignal } from 'solid-js';
 import { isAbortError, LatestRequest } from '../../../shared/api/client';
 import { linePath, stopId, type Answer, type LineData, type LineStop, type TargetEta, type Vehicle } from '../../../shared/api/line';
 import { isRailLineId } from '../../../shared/colors';
+import { connectivity } from '../../../shared/pwa';
 import { catalogLine } from './catalog';
 import { checkUpstream, isStreaming, isTabVisible, onFleet, onWake } from './fleet';
 import { countVehicles, mergeFleet, stopsInView, type VehicleCounts } from './fleetMerge';
@@ -310,10 +311,20 @@ export function startLine(): () => void {
     publishVehicles(mergeFleet(snapshot.vehicles, vehicles, shown.line, shown.direction));
   });
   const offWake = onWake(() => { void refresh(false); });
+  // The first event only says how things are; a refresh is due after a real loss.
+  let lost = false;
+  const offConnection = connectivity.subscribe(({ offline, recovered }) => {
+    if (offline) lost = true;
+    else if (recovered && lost) {
+      lost = false;
+      if (routeNow().line) void refresh(false);
+    }
+  });
   return () => {
     clearInterval(timer);
     offFleet();
     offWake();
+    offConnection();
     leaveLine();
   };
 }

@@ -1,15 +1,17 @@
 /** Stops near a chosen point: the section and the "choose a zone" dialog. */
-import { createEffect, createSignal, lazy, Loading, Show } from 'solid-js';
+import { createEffect, createSignal, Loading, Show } from 'solid-js';
 import { NearbySection } from '../../../shared/stops/NearbySection';
 import type { Nearby, Zone } from '../../../shared/stops/nearby';
+import type { ZonePickerProps } from '../../../shared/stops/ZonePickerDialog';
 import type { ZoneMapFactory } from '../../../shared/stops/zoneMap';
+import { lazyView, loadModule } from '../../../shared/ui/lazyView';
 import { closeZonePicker, openZonePicker, zonePickerOpen } from '../state/dialogs';
 import { openLine } from '../state/route';
 import { openStopCard } from './openStop';
 
 // The dialog and its map load when first asked for.
-const ZonePickerDialog = lazy(() => import('../../../shared/stops/ZonePickerDialog').then((m) => ({ default: m.ZonePickerDialog })));
-const createMap: ZoneMapFactory = (element, options) => import('../../../map/zoneMap').then((m) => m.createZoneMap(element, options));
+const ZonePickerDialog = lazyView<ZonePickerProps>(() => import('../../../shared/stops/ZonePickerDialog').then((m) => ({ default: m.ZonePickerDialog })));
+const createMap: ZoneMapFactory = (element, options) => loadModule(() => import('../../../map/zoneMap')).then((m) => m.createZoneMap(element, options));
 
 export function NearbyStops(props: { nearby: Nearby }) {
   return <NearbySection nearby={props.nearby} onChangeZone={openZonePicker} onLine={openLine} onStop={openStopCard} />;
