@@ -51,6 +51,7 @@ const [seconds, setSeconds] = createSignal(POLL_S);
 const [busy, setBusy] = createSignal(false);
 const [counts, setCounts] = createSignal<VehicleCounts>({ live: 0, estimated: 0, predicted: false }, { equals: sameCounts });
 const [selected, setSelected] = createSignal<string | null>(null);
+const [saved, setSaved] = createSignal<string | null>(null);
 
 /** Null while a line is loading for the first time. All reactive. */
 export const lineView = view;
@@ -61,6 +62,8 @@ export const refreshIn = seconds;
 export const loadingLine = busy;
 export const vehicleCounts = counts;
 export const selectedVehicle = selected;
+/** The target the visitor chose themselves for this line, not the default first stop. */
+export const savedTargetStopId = saved;
 
 const lineRequest = new LatestRequest();
 const etaRequest = new LatestRequest();
@@ -96,6 +99,8 @@ function remember<T>(cache: Map<string, T>, key: string, value: T, limit: number
 
 const viewKey = () => `${routeNow().line}_${routeNow().direction}`;
 const savedTarget = (): string | null => targets[viewKey()] ?? null;
+/** The line's own choice wins over the direction's, as the stop lists show it. */
+export const savedTargetStopIdNow = (): string | null => targets[routeNow().line ?? ''] || targets[viewKey()] || null;
 
 function publishVehicles(next: readonly Vehicle[]): void {
   vehicles = next;
@@ -111,6 +116,7 @@ function publishView(line: string, direction: string, data: LineData, fit: boole
   shown = { line, direction, data, stops, fit };
   setView(shown);
   setTarget(id);
+  setSaved(savedTargetStopIdNow());
   return id;
 }
 
@@ -162,6 +168,7 @@ export function leaveLine(): void {
   shown = null;
   setView(null);
   setTarget(null);
+  setSaved(null);
   setSelected(null);
   setBusy(false);
   publishVehicles([]);
@@ -180,6 +187,7 @@ export function chooseTarget(wanted: string): void {
   targets = { ...targets, [viewKey()]: id, [line]: id };
   try { localStorage.setItem(TARGETS_KEY, JSON.stringify(targets)); } catch { /* this visit only */ }
   setTarget(id);
+  setSaved(id);
   publishKnownArrivals(id);
   void refresh(false);
 }
