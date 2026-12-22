@@ -575,19 +575,6 @@ func (s *Server) historyQuery(ctx context.Context, op string, args any, timeoutM
 	return res, err
 }
 
-// searchStreets is `await streetGeocoder.searchStreets(q, limit)`; a thrown
-// error comes back as err.
-func (s *Server) searchStreets(query string, limit int) ([]*Obj, error) {
-	var catalog func() []*Obj
-	if !streetGeocoder.hasCatalog() {
-		stops := s.allStops()
-		catalog = func() []*Obj { return stops }
-	}
-	var out []*Obj
-	err := tryJS(func() { s.w.await(func() { out = streetGeocoder.searchStreets(query, limit, catalog) }) })
-	return out, err
-}
-
 func (s *Server) allStops() []*Obj {
 	m := s.w.tracker.allStopsMap
 	out := make([]*Obj, 0, m.Len())
@@ -1767,8 +1754,20 @@ func (s *Server) hSearchStops(q *xreq, res *xres) error {
 	}
 	// Openable lines and stops across all Catalonia operators (Rodalies, FGC,
 	// Moventis, AMB, TMB, TRAM, Sagalés, Girona). Lines first, then stops.
-	catLines := searchCatalogLines(qs, 15)
-	catStops := searchCatalogStops(qs, 20)
+	geoQ := ""
+	if trimmed := jsTrim(qs); utf16Count(trimmed) >= 3 {
+		geoQ = truncateGeocodeQuery(trimmed)
+	}
+	var catLines, catStops []any
+	streets := []any{}
+	s.searchAside(geoQ, 4, func(found []*Obj, err error) {
+		if err == nil {
+			streets = objsAny(found)
+		}
+	}, func() {
+		catLines = searchCatalogLines(qs, 15)
+		catStops = searchCatalogStops(qs, 20)
+	})
 	results := make([]any, 0, len(mataroLines)+len(catLines)+len(mataroStops)+len(catStops))
 	results = append(results, mataroLines...)
 	results = append(results, catLines...)
@@ -1806,16 +1805,8 @@ func (s *Server) hSearchStops(q *xreq, res *xres) error {
 			"lon", r.Get("lon"),
 		))
 	}
-	streets := []any{}
-	trimmed := jsTrim(qs)
-	if utf16Count(trimmed) >= 3 {
-		geoQ := truncateGeocodeQuery(trimmed)
-		if found, err := s.searchStreets(geoQ, 4); err == nil {
-			streets = objsAny(found)
-		}
-		if len(streets) < 2 {
-			streets = s.appendCataloniaStreetHits(q.r.Context(), geoQ, streets, 4)
-		}
+	if geoQ != "" && len(streets) < 2 {
+		streets = s.appendCataloniaStreetHits(q.r.Context(), geoQ, streets, 4)
 	}
 	res.json(O("success", true, "query", qs, "results", results, "stops", stops, "streets", streets))
 	return nil

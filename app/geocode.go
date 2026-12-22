@@ -483,3 +483,31 @@ func firstNonEmpty(vals ...string) string {
 	}
 	return ""
 }
+
+// searchStreets is `await streetGeocoder.searchStreets(q, limit)`; a thrown
+// error comes back as err.
+func (s *Server) searchStreets(query string, limit int) (out []*Obj, err error) {
+	s.searchAside(query, limit, func(found []*Obj, e error) { out, err = found, e }, nil)
+	return out, err
+}
+
+// searchAside looks up streets (query != "") without holding the World, after
+// first, which must not read anything the World guards.
+func (s *Server) searchAside(query string, limit int, done func([]*Obj, error), first func()) {
+	var catalog func() []*Obj
+	if query != "" && !streetGeocoder.hasCatalog() {
+		stops := s.allStops()
+		catalog = func() []*Obj { return stops }
+	}
+	s.w.await(func() {
+		if first != nil {
+			first()
+		}
+		if query == "" {
+			return
+		}
+		var out []*Obj
+		err := tryJS(func() { out = streetGeocoder.searchStreets(query, limit, catalog) })
+		done(out, err)
+	})
+}

@@ -15,7 +15,7 @@
     "app/historydb_report.go": 1515,
     "app/httpguard.go": 1049,
     "app/ingestion.go": 1193,
-    "app/jsobj.go": 987,
+    "app/jsobj.go": 938,
     "app/lineschedule.go": 1567,
     "app/lleida.go": 1083,
     "app/moventis.go": 1799,

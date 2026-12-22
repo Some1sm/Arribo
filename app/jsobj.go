@@ -641,64 +641,15 @@ func appendJSFloat(dst []byte, f float64) []byte {
 		dst = append(dst, '-')
 		f = -f
 	}
-	var scratch [32]byte
-	e := strconv.AppendFloat(scratch[:0], f, 'e', -1, 64) // d.ddde±xx
-	ei := bytes.IndexByte(e, 'e')
-	mant := e[:ei]
-	expBytes := e[ei+1:]
-	expSign := 1
-	expIdx := 0
-	if expBytes[0] == '-' {
-		expSign = -1
-		expIdx = 1
-	} else if expBytes[0] == '+' {
-		expIdx = 1
+	if f >= 1e-6 && f < 1e21 { // JavaScript writes these without an exponent
+		return strconv.AppendFloat(dst, f, 'f', -1, 64)
 	}
-	exp := 0
-	for ; expIdx < len(expBytes); expIdx++ {
-		exp = exp*10 + int(expBytes[expIdx]-'0')
+	dst = strconv.AppendFloat(dst, f, 'e', -1, 64)
+	// Go pads the exponent to two digits (1e-07), JavaScript does not.
+	if i := len(dst) - 2; dst[i] == '0' && (dst[i-1] == '-' || dst[i-1] == '+') {
+		dst = append(dst[:i], dst[i+1])
 	}
-	exp *= expSign
-
-	digits := mant
-	if len(mant) > 1 && mant[1] == '.' {
-		copy(mant[1:], mant[2:])
-		digits = mant[:len(mant)-1]
-	}
-	k := len(digits)
-	n := exp + 1 // decimal point position
-	switch {
-	case k <= n && n <= 21:
-		dst = append(dst, digits...)
-		for i := 0; i < n-k; i++ {
-			dst = append(dst, '0')
-		}
-		return dst
-	case 0 < n && n <= 21:
-		dst = append(dst, digits[:n]...)
-		dst = append(dst, '.')
-		return append(dst, digits[n:]...)
-	case -6 < n && n <= 0:
-		dst = append(dst, '0', '.')
-		for i := 0; i < -n; i++ {
-			dst = append(dst, '0')
-		}
-		return append(dst, digits...)
-	}
-	dst = append(dst, digits[0])
-	if k > 1 {
-		dst = append(dst, '.')
-		dst = append(dst, digits[1:]...)
-	}
-	dst = append(dst, 'e')
-	ex := n - 1
-	if ex < 0 {
-		dst = append(dst, '-')
-		ex = -ex
-	} else {
-		dst = append(dst, '+')
-	}
-	return strconv.AppendInt(dst, int64(ex), 10)
+	return dst
 }
 
 // numToString is JavaScript Number::toString (also JSON number output).
