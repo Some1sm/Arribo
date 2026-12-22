@@ -214,21 +214,21 @@ func TestMatchGtfsRouteFilterAndAtmUrbanFormat(t *testing.T) {
 		{"ALS_720", "ALS_3229", "L1-L4", "Urb. Balaguer Ruta Principal Linea 1 Y 4", "BAL-L1-L4", "Urb. Balaguer Ruta Principal Linea 1 Y 4"},
 		{"ALS_720", "ALS_3703", "L2-L3", "Urb. Balaguer Escolar Linea 2 Y 3", "BAL-L2-L3", "Urb. Balaguer Escolar Linea 2 Y 3"},
 		{"BLB_1", "BLB_1", "Bos-Bau", "Bossòst - Les - Bausen", "ARAN-Bos-Bau", "Val d'Aran · Bossòst - Les - Bausen"},
-		{"BLB_1", "BLB_2", "Bau-Bos", "Basuen - Les - Bossòst", "ARAN-Bau-Bos", "Val d'Aran · Basuen - Les - Bossòst"},
+		{"BLB_1", "BLB_2", "Bau-Bos", "Basuen - Les - Bossòst", "ARAN-Bau-Bos", "Val d'Aran · Bausen - Les - Bossòst"},
 		{"ALS_720", "ALS_9403", "Arro", "Arro-Arros-Vila-Vielha", "ARAN-Arro", "Val d'Aran · Arro-Arros-Vila-Vielha"},
 		{"ALS_720", "ALS_9404", "Canejan", "Canejan-Les-Bossost", "ARAN-Canejan", "Val d'Aran · Canejan-Les-Bossost"},
 		{"ALS_720", "ALS_9405", "Arros", "Arros-Vila-Vielha", "ARAN-Arros", "Val d'Aran · Arros-Vila-Vielha"},
-		{"ALS_720", "ALS_2241", "Bcn-Andor", "Barcelona-Andorra Internaciona", "AND-Bcn-Andor", "Barcelona-Andorra Internaciona"},
+		{"ALS_720", "ALS_2241", "Bcn-Andor", "Barcelona-Andorra Internaciona", "AND-Bcn-Andor", "Barcelona-Andorra Internacional"},
 		{"ALS_720", "ALS_2251", "And-Bcn I", "Andorra-Barcelona Intern.", "AND-And-Bcn I", "Andorra-Barcelona Intern."},
 		{"ALS_720", "ALS_2267", "Bcn-Ball-A", "Barcelona-Balltarga-Andorra", "AND-Bcn-Ball-A", "Barcelona-Balltarga-Andorra"},
 		{"ALS_720", "ALS_2209", "Llei-Andor", "Lleida-Andorra Int", "AND-Llei-Andor", "Lleida-Andorra Int"},
 		{"ALS_720", "ALS_2219", "And-Lleida", "Andorra-Lleida Int.", "AND-And-Lleida", "Andorra-Lleida Int."},
-		{"LIO_31", "LIO_395", "395", "LES (VAL D'ARAN) - BARBAZAN - SAINT-GAUDENS", "LIO-395", "liO Occitanie · LES (VAL D'ARAN) - BARBAZAN - SAINT-GAUDENS"},
-		{"LIO_66", "LIO_566", "566", "BOURG MADAME - MONT LOUIS", "LIO-566", "liO Occitanie · BOURG MADAME - MONT LOUIS"},
-		{"LIO_66", "LIO_569", "569", "FORMIGUERES - ERR", "LIO-569", "liO Occitanie · FORMIGUERES - ERR"},
+		{"LIO_31", "LIO_395", "395", "LES (VAL D'ARAN) - BARBAZAN - SAINT-GAUDENS", "LIO-395", "LES (VAL D'ARAN) - BARBAZAN - SAINT-GAUDENS"},
+		{"LIO_66", "LIO_566", "566", "BOURG MADAME - MONT LOUIS", "LIO-566", "BOURG MADAME - MONT LOUIS"},
+		{"LIO_66", "LIO_569", "569", "FORMIGUERES - ERR", "LIO-569", "FORMIGUERES - ERR"},
 	}
 	for _, tc := range formatCases {
-		code, name := formatAtmUrbanRoute(tc.agencyID, tc.routeID, tc.shortName, tc.longName)
+		code, name := formatAtmUrbanRoute(tc.agencyID, "", tc.routeID, tc.shortName, tc.longName)
 		if code != tc.wantCode || name != tc.wantName {
 			t.Errorf("formatAtmUrbanRoute(%q, %q, %q, %q) = (%q, %q), want (%q, %q)",
 				tc.agencyID, tc.routeID, tc.shortName, tc.longName, code, name, tc.wantCode, tc.wantName)

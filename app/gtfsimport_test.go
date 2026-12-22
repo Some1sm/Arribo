@@ -2075,6 +2075,8 @@ func TestGtfsImport_AtmUrbanTorredembarraAndTorderaIsolation(t *testing.T) {
 		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
 			"TOR_1,HIFE,https://www.hife.es/,Europe/Madrid\n" +
 			"TRD_,Autocares Barrera SL,https://www.autocarsbarrera.cat/,Europe/Madrid\n" +
+			// The two towns have had each other's ids: the company decides.
+			"TOR_B,Autocares Barrera SL,https://www.autocarsbarrera.cat/,Europe/Madrid\n" +
 			"TTS_1,HIFE,https://www.hife.es/,Europe/Madrid\n" +
 			"HIF_1,HIFE Legacy,https://www.hife.es/,Europe/Madrid\n" +
 			"AMB_44,AMB,https://www.amb.cat/,Europe/Madrid\n",
@@ -2083,6 +2085,7 @@ func TestGtfsImport_AtmUrbanTorredembarraAndTorderaIsolation(t *testing.T) {
 			"TOR_zrwf,TOR_1,L2,Pl. del Mar - Rotonda N-340 (C. Comercial) per Poligon Centre Onada,3,7393f3,ffffff\n" +
 			"TRD_1,TRD_,U1,Urbanitzacions 1,3,0066cc,ffffff\n" +
 			"TRD_5,TRD_,Citybus,,3,0066cc,ffffff\n" +
+			"TOR_B9,TOR_B,L9,Ruta 9,3,0066cc,ffffff\n" +
 			"TTS_2,TTS_1,L2,Línia 2,3,cc0000,ffffff\n" +
 			"TRD_fzvo,HIF_1,L1,Stale legacy Torredembarra ID,3,98dfbf,000000\n" +
 			"AMB_B25,AMB_44,B25,Badalona - Barcelona,3,ff0000,ffffff\n",
@@ -2091,6 +2094,7 @@ func TestGtfsImport_AtmUrbanTorredembarraAndTorderaIsolation(t *testing.T) {
 			"TOR_zrwf,S1,T_TOR2,Centre Onada,0,\n" +
 			"TRD_1,S1,T_TRD1,Urbanitzacions 1,0,\n" +
 			"TRD_5,S1,T_TRD5,Citybus,0,\n" +
+			"TOR_B9,S1,T_TORB9,Ruta 9,0,\n" +
 			"TTS_2,S1,T_TTS2,Línia 2,0,\n" +
 			"TRD_fzvo,S1,T_STALE,Stale,0,\n" +
 			"AMB_B25,S1,T_AMB,Barcelona,0,\n",
@@ -2107,6 +2111,7 @@ func TestGtfsImport_AtmUrbanTorredembarraAndTorderaIsolation(t *testing.T) {
 			"T_TOR2,08:45:00,08:45:00,TOR_1071,2\n" +
 			"T_TRD1,09:00:00,09:00:00,TRD_S1,1\n" +
 			"T_TRD5,09:15:00,09:15:00,TRD_S1,1\n" +
+			"T_TORB9,09:20:00,09:20:00,TRD_S1,1\n" +
 			"T_TTS2,09:30:00,09:30:00,TTS_S1,1\n" +
 			"T_STALE,10:00:00,10:00:00,TOR_1070,1\n" +
 			"T_AMB,10:15:00,10:15:00,AMB_S1,1\n",
@@ -2148,6 +2153,7 @@ func TestGtfsImport_AtmUrbanTorredembarraAndTorderaIsolation(t *testing.T) {
 		"TOR_zrwf": {"TDB-L2", "Torredembarra · Pl. del Mar - Rotonda N-340 (C. Comercial) per Poligon Centre Onada"},
 		"TRD_1":    {"TRD-U1", "Tordera · Urbanitzacions 1"},
 		"TRD_5":    {"TRD-Citybus", "Tordera · Citybus"},
+		"TOR_B9":   {"TRD-L9", "Tordera · Ruta 9"},
 		"TTS_2":    {"TOR-L2", "Tortosa · Línia 2"},
 	}
 	if len(got) != len(want) {
@@ -2524,18 +2530,18 @@ func TestGtfsImport_AtmUrbanPyreneesRoutesAndExclusions(t *testing.T) {
 		"ALS_3229": {"BAL-L1-L4", "Urb. Balaguer Ruta Principal Linea 1 Y 4"},
 		"ALS_3703": {"BAL-L2-L3", "Urb. Balaguer Escolar Linea 2 Y 3"},
 		"BLB_1":    {"ARAN-Bos-Bau", "Val d'Aran · Bossòst - Les - Bausen"},
-		"BLB_2":    {"ARAN-Bau-Bos", "Val d'Aran · Basuen - Les - Bossòst"},
+		"BLB_2":    {"ARAN-Bau-Bos", "Val d'Aran · Bausen - Les - Bossòst"},
 		"ALS_9403": {"ARAN-Arro", "Val d'Aran · Arro-Arros-Vila-Vielha"},
 		"ALS_9404": {"ARAN-Canejan", "Val d'Aran · Canejan-Les-Bossost"},
 		"ALS_9405": {"ARAN-Arros", "Val d'Aran · Arros-Vila-Vielha"},
-		"ALS_2241": {"AND-Bcn-Andor", "Barcelona-Andorra Internaciona"},
+		"ALS_2241": {"AND-Bcn-Andor", "Barcelona-Andorra Internacional"},
 		"ALS_2251": {"AND-And-Bcn I", "Andorra-Barcelona Intern."},
 		"ALS_2267": {"AND-Bcn-Ball-A", "Barcelona-Balltarga-Andorra"},
 		"ALS_2209": {"AND-Llei-Andor", "Lleida-Andorra Int"},
 		"ALS_2219": {"AND-And-Lleida", "Andorra-Lleida Int."},
-		"LIO_395":  {"LIO-395", "liO Occitanie · LES (VAL D'ARAN) - BARBAZAN - SAINT-GAUDENS"},
-		"LIO_566":  {"LIO-566", "liO Occitanie · BOURG MADAME - MONT LOUIS"},
-		"LIO_569":  {"LIO-569", "liO Occitanie · FORMIGUERES - ERR"},
+		"LIO_395":  {"LIO-395", "LES (VAL D'ARAN) - BARBAZAN - SAINT-GAUDENS"},
+		"LIO_566":  {"LIO-566", "BOURG MADAME - MONT LOUIS"},
+		"LIO_569":  {"LIO-569", "FORMIGUERES - ERR"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("imported %d routes (%v), want %d (%v)", len(got), got, len(want), want)

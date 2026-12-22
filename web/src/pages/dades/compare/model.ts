@@ -20,6 +20,8 @@ export const splitRef = (ref: string) => {
 export interface Choice {
   ref: string;
   label: string;
+  /** The company that runs it. */
+  company: string;
 }
 
 /** The operators whose delays are recorded, with their lines. */
@@ -29,10 +31,10 @@ export function choices(lines: readonly CatalogLine[], recorded: ReadonlySet<str
     const agency = l.agencyId || 'mataro';
     if (!recorded.has(agency)) continue;
     let entry = out.get(agency);
-    if (!entry) out.set(agency, (entry = { name: l.agency || agency, lines: [] }));
+    if (!entry) out.set(agency, (entry = { name: l.groupName || l.agency || agency, lines: [] }));
     const code = l.lineRef?.startsWith(`${agency}:`) ? l.lineRef.slice(agency.length + 1) : l.code;
     const ref = `${agency}:${code}`;
-    if (REF.test(ref) && !ref.includes(',')) entry.lines.push({ ref, label: l.name ? `${l.code} · ${l.name}` : l.code });
+    if (REF.test(ref) && !ref.includes(',')) entry.lines.push({ ref, company: l.agency || entry.name, label: l.name ? `${l.code} · ${l.name}` : l.code });
   }
   return [...out].map(([id, e]) => ({ id, ...e }));
 }

@@ -64,6 +64,13 @@ describe('compared lines', () => {
     expect(got[0]!.lines[0]!.ref).toBe('fgc:S1');
   });
 
+  it('go by group, and each line keeps the company that runs it', () => {
+    const line = { id: 'L1', code: 'L1', name: 'Igualada', agency: 'Monbus', agencyId: 'gencat_bus', groupName: 'Bus Interurbà', lineRef: 'gencat_bus:L1' };
+    const [group] = choices([line], new Set(['gencat_bus']));
+    expect(group!.name).toBe('Bus Interurbà');
+    expect(group!.lines[0]!.company).toBe('Monbus');
+  });
+
   it('are called slow against their own timetable only', () => {
     expect(slower({ realKmh: 15, scheduledKmh: 20 })).toBe(25);
     expect(slower({ realKmh: 15 })).toBeNull();

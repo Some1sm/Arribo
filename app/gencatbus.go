@@ -64,29 +64,6 @@ func isMonbusSubAgency(subAgency string) bool {
 		strings.Contains(ag, "bus manresa")
 }
 
-// gencatSubOperatorLabel returns a clean rider-facing sub-operator label for a
-// Generalitat or ATM urban GTFS sub-agency, normalizing Monbus group brands
-// while passing through other concessionaires unchanged.
-func gencatSubOperatorLabel(subAgency string) string {
-	clean := strings.Join(strings.Fields(strings.TrimSpace(subAgency)), " ")
-	if clean == "" {
-		return ""
-	}
-	ag := strings.ToLower(clean)
-	switch {
-	case strings.Contains(ag, "hispano igualadina") || strings.Contains(ag, "hispano-igualadina"):
-		return "Monbus (La Hispano Igualadina)"
-	case strings.Contains(ag, "bus manresa"):
-		return "Monbus (Bus Manresa)"
-	case strings.Contains(ag, "castromil"):
-		return "Monbus (Castromil)"
-	case strings.Contains(ag, "monbus"):
-		return "Monbus"
-	default:
-		return clean
-	}
-}
-
 // gencatBusLineAttribution combines explicit sub-operator attribution with the
 // official Generalitat de Catalunya open-data credit.
 func gencatBusLineAttribution(subAgency string) string {
@@ -94,36 +71,6 @@ func gencatBusLineAttribution(subAgency string) string {
 		return label + " · " + gencatBusAttribution
 	}
 	return gencatBusAttribution
-}
-
-// enrichCatalogLineMeta attaches an additive rider-facing sub-operator label
-// to gencat_bus and atm_urban catalog entries. The licence attribution and the
-// realtime tier stay on the operator entry and in the line details: a
-// per-line copy would repeat the same text on every line, and the operator
-// tier is wrong for the gencat_bus lines that carry Girona predictions.
-func enrichCatalogLineMeta(lineObj *Obj, info operatorInfo, r rtRoute, disp string) *Obj {
-	if subLabel := catalogSubOperatorLabel(info, r.SubAgency, disp); subLabel != "" {
-		lineObj.Set("subAgency", subLabel)
-	}
-	return lineObj
-}
-
-// catalogSubOperatorLabel is the sub-operator label of a gencat_bus or
-// atm_urban line; Abrera urban lines (ABR-) are Monbus even when the feed
-// leaves the sub-agency out.
-func catalogSubOperatorLabel(info operatorInfo, subAgency, disp string) string {
-	switch info.ID {
-	case gencatBusAgencyID:
-		return gencatSubOperatorLabel(subAgency)
-	case atmUrbanAgencyID:
-		if label := gencatSubOperatorLabel(subAgency); label != "" {
-			return label
-		}
-		if strings.HasPrefix(strings.ToUpper(disp), "ABR-") {
-			return "Monbus (La Hispano Igualadina)"
-		}
-	}
-	return ""
 }
 
 // defaultAtmUrbanRouteColor supplies Monbus magenta branding for Abrera urban

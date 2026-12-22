@@ -55,7 +55,7 @@ function operatorList(operators: readonly Operator[] | null, lines: readonly Cat
     const id = l.agencyId || 'mataro';
     if (seen.has(id)) continue;
     seen.add(id);
-    list.push({ id, name: l.agency || id, shortName: l.agency || id, mode: l.mode || '' });
+    list.push({ id, name: l.groupName || l.agency || id, shortName: l.groupName || l.agency || id, mode: l.mode || '' });
   }
   return list;
 }

@@ -26,7 +26,7 @@ export function searchKeys(line: CatalogLine): Keys {
   if (!keys) {
     const code = foldSearchText(line.code || String(line.id));
     const id = foldSearchText(line.id == null ? '' : String(line.id));
-    keys = { code, codeCompact: compact(code), id, idCompact: compact(id), name: foldSearchText(line.name), agency: foldSearchText(line.agency) };
+    keys = { code, codeCompact: compact(code), id, idCompact: compact(id), name: foldSearchText(line.name), agency: foldSearchText(line.groupName ? `${line.agency} ${line.groupName}` : line.agency) };
     cache.set(line, keys);
   }
   return keys;

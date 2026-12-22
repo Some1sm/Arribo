@@ -19,7 +19,10 @@ export function Picker(props: Props) {
   const [agency, setAgency] = createSignal('');
   const operator = () => props.options.find((o) => o.id === agency()) ?? props.options[0];
   const full = () => props.refs.length >= MAX_LINES;
-  const name = (id: string) => props.options.find((o) => o.id === id)?.name ?? id;
+  const name = (id: string, ref: string) => {
+    const operator = props.options.find((o) => o.id === id);
+    return operator?.lines.find((l) => l.ref === ref)?.company ?? operator?.name ?? id;
+  };
   const add = (ref: string) => {
     if (ref && !props.refs.includes(ref) && !full()) props.onChange([...props.refs, ref]);
   };
@@ -60,12 +63,12 @@ export function Picker(props: Props) {
             return (
               <li class="cmp-line">
                 <LineBadge code={line} agency={id} colors={props.colors} />
-                <span class="cmp-line-operator">{name(id)}</span>
+                <span class="cmp-line-operator">{name(id, ref)}</span>
                 <Show when={props.refs.length > 1}>
                   <button
                     type="button"
                     class="cmp-remove"
-                    aria-label={t('cmp.remove', { line, operator: name(id) })}
+                    aria-label={t('cmp.remove', { line, operator: name(id, ref) })}
                     onClick={() => props.onChange(props.refs.filter((r) => r !== ref))}
                   >
                     ✕

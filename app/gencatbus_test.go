@@ -745,7 +745,7 @@ func TestMonbusCorridorsNormalizationBrandingAndTimetableTier(t *testing.T) {
 			{"ABR_1", "ABR_2", "ABR_2", "Línia 2", "ABR-2", "Abrera · Línia 2"},
 		}
 		for _, tc := range abrCases {
-			gotCode, gotName := formatAtmUrbanRoute(tc.agencyID, tc.routeID, tc.shortName, tc.longName)
+			gotCode, gotName := formatAtmUrbanRoute(tc.agencyID, "", tc.routeID, tc.shortName, tc.longName)
 			if gotCode != tc.wantCode || gotName != tc.wantName {
 				t.Errorf("formatAtmUrbanRoute(%q, %q, %q, %q) = (%q, %q), want (%q, %q)",
 					tc.agencyID, tc.routeID, tc.shortName, tc.longName, gotCode, gotName, tc.wantCode, tc.wantName)

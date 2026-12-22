@@ -14,9 +14,12 @@ export interface CatalogLine {
   name: string;
   color?: string;
   textColor?: string;
+  /** The company that runs the line. */
   agency?: string;
   agencyId?: string;
   subAgency?: string;
+  /** The name of the operator's group (agencyId), where it is not the company. */
+  groupName?: string;
   group?: string;
   mode?: string;
   lineRef?: string;

@@ -1445,7 +1445,7 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 		"lineId", info.ID+":"+route.Code,
 		"code", route.displayCode(),
 		"name", route.Name,
-		"agency", info.Name,
+		"agency", lineCompany(info, route),
 		"source", "gtfs_timetable",
 		"todayDayType", todayRegionalScheduleDayType(now),
 		"calendarExpired", calExpired,

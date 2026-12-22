@@ -386,7 +386,7 @@ func (s *liveDelaysStore) networkReports(hours float64, feeds map[string]*Obj, n
 			n := float64(it.a.n)
 			lines = append(lines, O(
 				"cancelled", 0.0,
-				"lineCode", it.key, "agency", op.ShortName, "agencyId", op.ID,
+				"lineCode", it.key, "agency", lineCompanyByCode(op, it.key, op.ShortName), "agencyId", op.ID,
 				"visitCount", n, "sampleCount", n,
 				"avgDelay", round1(it.a.sum/n), "maxDelay", round1(it.a.max),
 				"onTimePercentage", liveDelayPct(float64(it.a.onTime), n),
@@ -406,7 +406,7 @@ func (s *liveDelaysStore) networkReports(hours float64, feeds map[string]*Obj, n
 			sev := liveDelayPct(float64(it.a.severe), n)
 			stops = append(stops, O(
 				"stopId", it.key.stop, "stopName", it.key.stop, "lineCode", it.key.line,
-				"agency", op.ShortName, "agencyId", op.ID,
+				"agency", lineCompanyByCode(op, it.key.line, op.ShortName), "agencyId", op.ID,
 				"arrivalCount", n, "visitCount", n, "sampleCount", n,
 				"avgDelay", avg, "maxDelay", round1(it.a.max), "severeLatePct", sev,
 				"isBottleneck", avg >= liveDelayBottleneckAvg || jsNumber(sev) >= railBottleneckSevere,

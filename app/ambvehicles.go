@@ -1445,7 +1445,7 @@ func precomputeAmbCatalogVeh(v ambVeh, snapAt time.Time, info operatorInfo, op *
 	}
 
 	agencyID := info.ID
-	agencyName := info.Name
+	agencyName := lineCompany(info, route)
 	if agencyID == "" {
 		agencyID = ambAgencyID
 		agencyName = ambOperator.Name

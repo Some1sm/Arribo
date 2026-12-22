@@ -73,9 +73,9 @@ func gironaEnabled() bool {
 	return os.Getenv("ARRIBO_GIRONA") == "1"
 }
 
-func gironaAgencyName(agencyID string) string {
+func gironaAgencyName(agencyID string, route rtRoute) string {
 	if agencyID == gencatBusAgencyID {
-		return gencatBusOperator.Name
+		return lineCompany(gencatBusOperator, route)
 	}
 	return gironaOperator.Name
 }
@@ -1358,7 +1358,7 @@ func gironaEstimateLineBusRecords(agencyID string, route rtRoute, prof *rtLinePr
 		agencyID = gironaAgencyID
 	}
 	ref := agencyID + ":" + route.Code
-	agencyName := gironaAgencyName(agencyID)
+	agencyName := gironaAgencyName(agencyID, route)
 	color := route.Color
 	if color == "" {
 		color = "#007a5a"

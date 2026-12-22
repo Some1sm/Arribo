@@ -215,7 +215,7 @@ func catalogComparedLine(op *operatorInfo, line string, history bool) *Obj {
 			return nil
 		}
 	}
-	return O("agencyId", op.ID, "line", line, "operator", op.ShortName, "tier", op.Tier, "history", history)
+	return O("agencyId", op.ID, "line", line, "operator", lineCompanyByCode(*op, line, op.ShortName), "tier", op.Tier, "history", history)
 }
 
 func (s *Server) hCompare(q *xreq, res *xres) error {

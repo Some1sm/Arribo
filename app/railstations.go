@@ -101,6 +101,7 @@ func nearbyCatalogStops(lat, lon, radiusM float64, limit int) []*Obj {
 		if short == "" {
 			short = h.agency.Name
 		}
+		short = stopCompanies(*h.agency, h.lines, short)
 		out = append(out, O(
 			"id", primaryStopID,
 			"code", primaryStopID,
@@ -211,6 +212,7 @@ func searchCatalogLines(q string, limit int) []any {
 		if short == "" {
 			short = h.l.info.Name
 		}
+		short = lineCompanyOr(*h.l.info, *h.l.r, short)
 		out = append(out, O(
 			"type", "line",
 			"isLine", true,
@@ -218,7 +220,7 @@ func searchCatalogLines(q string, limit int) []any {
 			"lineCode", h.l.r.displayCode(),
 			"lineName", h.l.r.Name,
 			"lineColor", color,
-			"agency", h.l.info.Name,
+			"agency", lineCompany(*h.l.info, *h.l.r),
 			"agencyId", h.l.info.ID,
 			"mode", h.l.mode,
 			"isTrain", h.l.mode == "rail",

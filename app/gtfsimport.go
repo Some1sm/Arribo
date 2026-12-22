@@ -460,8 +460,8 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 	parentOf := make(map[string]string)
 	filtered := bbox != nil || routeFilter != ""
 
+	agencyNamesByID := make(map[string]string)
 	if routeFilter != "" {
-		agencyNamesByID := make(map[string]string)
 		if err := eachCSV(ctx, agencyFile, budget, func(r *csvRow) error {
 			if name := strings.TrimSpace(r.get("agency_name")); name != "" {
 				agencyNamesByID[r.get("agency_id")] = name
@@ -686,7 +686,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 			}
 			seenGencatShort[shortName] = true
 		} else if agencyID == atmUrbanAgencyID {
-			shortName, longName = formatAtmUrbanRoute(gid, id, shortName, longName)
+			shortName, longName = formatAtmUrbanRoute(gid, agencyNamesByID[gid], id, shortName, longName)
 		}
 		_, err := stmtRoute.ExecContext(ctx, agencyID, id, gid, shortName, longName, rt, r.get("route_color"), r.get("route_text_color"))
 		return err

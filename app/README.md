@@ -81,7 +81,8 @@ Modules added after the Mataró port (all in `app/`):
   `girona.go` (TMG Girona), `reus.go` (Reus Transport), `tarragona.go` (EMT
   Tarragona), `lleida.go` (Autobusos de Lleida), `gencatbus.go`
   (Catalonia-wide interurban GTFS), and `cataloniaurban.go` (TUS Sabadell,
-  TMESA Terrassa, Rubíbus and ATM urban networks).
+  TMESA Terrassa, Rubíbus and ATM urban networks). The last two hold the lines of
+  about 130 companies: `operatornames.go` (`lineCompany`) names the one to show.
 - **Planner and platform services:** `fares.go` (ATM GTFS-Fares v2 and the
   override fare table `src/data/fares.json`) and `mcp.go` and `mcptrip.go` (read-only
   Streamable HTTP MCP endpoint `/mcp`, also for planning trips, enabled with `ARRIBO_MCP=1` or

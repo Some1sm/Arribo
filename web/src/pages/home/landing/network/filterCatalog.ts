@@ -30,7 +30,7 @@ export function filterOptions(catalog: Catalog): FilterOptions {
   const seen = new Set<string>();
   for (const l of [...catalog.available, ...(catalog.all ?? [])]) {
     const agencyId = String(l.agencyId || 'mataro');
-    if (!operators.has(agencyId)) operators.set(agencyId, String(l.agency || agencyId));
+    if (!operators.has(agencyId)) operators.set(agencyId, String(l.groupName || l.agency || agencyId));
     const code = String(l.code || (l.id ? `L${l.id}` : '')).trim();
     if (!code) continue;
     const key = l.lineRef ? String(l.lineRef) : `${agencyId}:${code.toUpperCase()}`;

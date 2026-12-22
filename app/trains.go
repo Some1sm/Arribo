@@ -127,7 +127,7 @@ var trainAttribution = map[string]string{
 	tusSabadellAgencyID:   "TUS Sabadell · Dades GTFS ATM/T-mobilitat (NAP 2059)",
 	tmesaTerrassaAgencyID: "TMESA Terrassa · Dades GTFS (NAP 1175)",
 	rubibusAgencyID:       rubibusLineAttribution(),
-	atmUrbanAgencyID:      "Urbans de Catalunya · Dades GTFS ATM/T-mobilitat (NAP 2059)",
+	atmUrbanAgencyID:      "Dades GTFS ATM/T-mobilitat (NAP 2059)",
 	gencatBusAgencyID:     gencatBusAttribution,
 }
 

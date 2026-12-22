@@ -270,6 +270,9 @@ func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCata
 		}
 		fAgency := foldStationName(info.Name)
 		fShort := foldStationName(info.ShortName)
+		if info.ID == gencatBusAgencyID || info.ID == atmUrbanAgencyID {
+			fShort = foldStationName(info.ShortName + " " + info.Name)
+		}
 		byKey := map[stopKey]*indexedCatalogStop{}
 		planByKey := map[stopKey]*indexedCatalogStop{}
 		folds := map[string]string{}
@@ -286,6 +289,10 @@ func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCata
 			suppressed := mode == "bus" && dedup.isSuppressed(info.ID, r.Code)
 			if !suppressed {
 				fCode := foldStationName(disp)
+				fCompany := fAgency
+				if company := lineCompany(*info, *r); company != info.Name {
+					fCompany = foldStationName(company)
+				}
 				snap.lines = append(snap.lines, indexedCatalogLine{
 					info:         info,
 					r:            r,
@@ -293,7 +300,7 @@ func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCata
 					fCode:        fCode,
 					fCodeCompact: strings.ReplaceAll(fCode, " ", ""),
 					fName:        foldStationName(r.Name),
-					fAgency:      fAgency,
+					fAgency:      fCompany,
 					fShort:       fShort,
 					idx:          lineIdx,
 				})
@@ -434,6 +441,7 @@ func searchOperatorStops(ops []operatorInfo, q string, limit int) []any {
 		if short == "" {
 			short = h.agency.Name
 		}
+		short = stopCompanies(*h.agency, h.lines, short)
 		out = append(out, O(
 			"type", "stop",
 			"lineId", h.agency.ID+":"+first.Code,
@@ -447,7 +455,7 @@ func searchOperatorStops(ops []operatorInfo, q string, limit int) []any {
 			"directionText", "",
 			"destinations", []any{},
 			"isTrain", h.mode == "rail",
-			"agency", h.agency.Name,
+			"agency", stopCompanies(*h.agency, h.lines, h.agency.Name),
 			"agencyId", h.agency.ID,
 			"mode", h.mode,
 			"lines", codes,

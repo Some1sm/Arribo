@@ -234,13 +234,13 @@ func mcpClock(iso any) (time.Time, bool) {
 	return at.In(madrid), err == nil
 }
 
-func mcpOperatorName(agencyID string) string {
+func mcpOperatorName(agencyID, line string) string {
 	if agencyID == mataroAgency.ID {
 		return mataroAgency.Name
 	}
 	for _, info := range lineOperators() {
 		if info.ID == agencyID {
-			return info.Name
+			return lineCompanyByCode(info, line, info.Name)
 		}
 	}
 	return agencyID
@@ -365,7 +365,7 @@ func mcpTripOption(it *Obj, link url.Values, site string) *Obj {
 		agencyID := jsString(or(leg.Get("agencyId"), mataroAgency.ID))
 		legLive := truthy(leg.Get("isRealTime"))
 		live = live && legLive
-		ride := O("type", "ride", "mode", or(leg.Get("mode"), "bus"), "line", leg.Get("lineCode"), "operator", mcpOperatorName(agencyID),
+		ride := O("type", "ride", "mode", or(leg.Get("mode"), "bus"), "line", leg.Get("lineCode"), "operator", mcpOperatorName(agencyID, jsString(leg.Get("lineCode"))),
 			"towards", leg.Get("destination"), "board", stopName(leg, "fromStop"), "boardAt", board.Format("15:04"),
 			"alight", stopName(leg, "toStop"), "alightAt", alight.Format("15:04"), "live", legLive)
 		if n := leg.Num("stopsCount"); isFinite(n) && n > 0 {

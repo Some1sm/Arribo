@@ -4,13 +4,14 @@ package main
 //   - TUS Sabadell (tus_sabadell): 24 urban lines via ATM/T-mobilitat CGIM (NAP 2059, agency TUS_)
 //   - TMESA Terrassa (tmesa_terrassa): 17 urban lines via NAP 1175
 //   - Rubíbus (rubibus): 7 urban lines via ATM/T-mobilitat CGIM (NAP 2059, agency RUB_); its live GPS is in rubibus.go
-//   - Urbans de Catalunya (atm_urban): 26 municipal urban networks via ATM/T-mobilitat CGIM (NAP 2059):
+//   - Urbans i altres (atm_urban): 26 municipal urban networks and 13 cross-border or Pyrenean routes of
+//     about 20 companies via ATM/T-mobilitat CGIM (NAP 2059); operatornames.go names each line's company:
 //       Barcelona: Vilafranca del Penedès (VFP_), Martorell (SSL_), Cubelles (CUB_), Abrera (ABR_),
-//                  Tordera (TRD_), Piera (PIE_), Súria (SUR_), Fogars de la Selva (FOG_)
+//                  Tordera (TRD_ or TOR_, see torderaOrTorredembarra), Piera (PIE_), Súria (SUR_), Fogars de la Selva (FOG_)
 //       Girona:    Figueres (FIG_), Olot (OLO_, TEI_529..TEI_532), Banyoles (TEI_1648), Roses (ROS_),
 //                  Castelló d'Empúries/Empuriabrava (EMP_), Puigcerdà (PUI_), Maçanet de la Selva (MAC_)
 //       Tarragona: Tortosa (TTS_), Calafell (CAL_), Valls (VAL_), Amposta (AMP_),
-//                  Torredembarra (TOR_), Cunit (CUN_), Mont-roig del Camp (MON_),
+//                  Torredembarra (TOR_ or TRD_), Cunit (CUN_), Mont-roig del Camp (MON_),
 //                  Vandellòs i l'Hospitalet de l'Infant (VHI_), la Bisbal del Penedès (BIS_),
 //                  Móra d'Ebre (MOR_)
 //       Lleida:    Balaguer (ALS_3229, ALS_3703), Val d'Aran (BLB_1, BLB_2, ALS_9403..ALS_9405)
@@ -25,6 +26,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -41,7 +43,8 @@ const (
 
 	tusSabadellFilter = "agency:TUS_"
 	rubibusFilter     = "agency:RUB_;agency_name:rubí,rubibus"
-	atmUrbanFilter    = "agency:VFP_,CUB_,SSL_,ABR_,FIG_,OLO_,ROS_,EMP_,PUI_,TTS_,CAL_,VAL_,AMP_,TRD_,TOR_,CUN_,MON_,PIE_,VHI_,MAC_,SUR_,FOG_,BIS_,MOR_;route:TEI_1648,TEI_529,TEI_530,TEI_531,TEI_532,ALS_3229,ALS_3703,BLB_1,BLB_2,ALS_9403,ALS_9404,ALS_9405,ALS_2241,ALS_2251,ALS_2267,ALS_2209,ALS_2219,LIO_395,LIO_566,LIO_569"
+	// Saved timetables carry this text: they are imported again when it changes.
+	atmUrbanFilter = "agency:VFP_,CUB_,SSL_,ABR_,FIG_,OLO_,ROS_,EMP_,PUI_,TTS_,CAL_,VAL_,AMP_,TOR_,TRD_,CUN_,MON_,PIE_,VHI_,MAC_,SUR_,FOG_,BIS_,MOR_;route:TEI_1648,TEI_529,TEI_530,TEI_531,TEI_532,ALS_3229,ALS_3703,BLB_1,BLB_2,ALS_9403,ALS_9404,ALS_9405,ALS_2241,ALS_2251,ALS_2267,ALS_2209,ALS_2219,LIO_395,LIO_566,LIO_569"
 )
 
 var (
@@ -56,7 +59,7 @@ var (
 		Source: "Recorreguts i horaris oficials GTFS de TMESA Terrassa via NAP 1175 (sense API pública de temps real).",
 	}
 	atmUrbanOperator = operatorInfo{
-		ID: atmUrbanAgencyID, Name: "Urbans de Catalunya (ATM)", ShortName: "Urbans",
+		ID: atmUrbanAgencyID, Name: "Urbans i altres (dades de l'ATM)", ShortName: "Urbans i altres",
 		Mode: "bus", Tier: "timetable", Method: "timetable",
 		Source: "Recorreguts i horaris oficials GTFS de 26 xarxes urbanes municipals (Figueres, Olot, Banyoles, Roses, Empuriabrava, Puigcerdà, Maçanet de la Selva, Tortosa, Calafell, Valls, Amposta, Torredembarra, Cunit, Mont-roig, Vandellòs i l'Hospitalet de l'Infant, la Bisbal del Penedès, Móra d'Ebre, Vilafranca, Martorell, Cubelles, Abrera, Tordera, Piera, Súria, Fogars de la Selva i Balaguer) i 13 rutes pirinenques i transfrontereres (Val d'Aran, Andorra i liO Occitanie) via ATM/T-mobilitat (NAP 2059); a Calafell, posició GPS del web d'HIFE (font no oficial).",
 	}
@@ -267,9 +270,9 @@ var atmUrbanRouteOverride = map[string]atmUrbanCityMeta{
 	"ALS_2267": {"AND", "Andorra"},
 	"ALS_2209": {"AND", "Andorra"},
 	"ALS_2219": {"AND", "Andorra"},
-	"LIO_395":  {"LIO", "liO Occitanie"},
-	"LIO_566":  {"LIO", "liO Occitanie"},
-	"LIO_569":  {"LIO", "liO Occitanie"},
+	"LIO_395":  {"LIO", ""}, // liO Occitanie: the company says it
+	"LIO_566":  {"LIO", ""},
+	"LIO_569":  {"LIO", ""},
 }
 
 var atmUrbanCityPrefix = map[string]atmUrbanCityMeta{
@@ -286,8 +289,6 @@ var atmUrbanCityPrefix = map[string]atmUrbanCityMeta{
 	"CAL_": {"CAL", "Calafell"},
 	"VAL_": {"VAL", "Valls"},
 	"AMP_": {"AMP", "Amposta"},
-	"TRD_": {"TRD", "Tordera"},
-	"TOR_": {"TDB", "Torredembarra"},
 	"CUN_": {"CUN", "Cunit"},
 	"MON_": {"MON", "Mont-roig del Camp"},
 	"ALS_": {"BAL", "Balaguer"},
@@ -300,12 +301,35 @@ var atmUrbanCityPrefix = map[string]atmUrbanCityMeta{
 	"MOR_": {"MOR", "Móra d'Ebre"},
 }
 
+// torderaOrTorredembarra tells apart the two towns whose TRD_ and TOR_ ids the
+// ATM has swapped at least once: by the company (HIFE runs Torredembarra,
+// Barrera runs Tordera), else by the line codes (L1, L2 are Torredembarra's).
+func torderaOrTorredembarra(agencyName, shortName string) atmUrbanCityMeta {
+	name := strings.ToLower(agencyName)
+	hife := strings.Contains(name, "hife") || strings.Contains(name, "fuente en segures")
+	if hife || (!strings.Contains(name, "barrera") && reUrbanLCode.MatchString(shortName)) {
+		return torredembarra
+	}
+	return tordera
+}
+
+var (
+	tordera       = atmUrbanCityMeta{"TRD", "Tordera"}
+	torredembarra = atmUrbanCityMeta{"TDB", "Torredembarra"}
+	reUrbanLCode  = regexp.MustCompile(`^L\d$`)
+)
+
 // formatAtmUrbanRoute namespaces each municipal urban line code with its city
 // tag (e.g. "FIG-L1", "CAL-L1") so identical short names across cities never
-// collide in rtCatalog, and prepends the city name to route_long_name.
-func formatAtmUrbanRoute(gtfsAgencyID, routeID, shortName, longName string) (string, string) {
+// collide in rtCatalog, prepends the city name to route_long_name, and corrects
+// two published names.
+func formatAtmUrbanRoute(gtfsAgencyID, agencyName, routeID, shortName, longName string) (string, string) {
 	shortName = strings.TrimSpace(shortName)
 	longName = strings.TrimSpace(longName)
+	longName = strings.ReplaceAll(longName, "Basuen", "Bausen")
+	if strings.HasSuffix(longName, "Internaciona") {
+		longName += "l"
+	}
 	if shortName == "" {
 		shortName = routeID
 	}
@@ -319,7 +343,7 @@ func formatAtmUrbanRoute(gtfsAgencyID, routeID, shortName, longName string) (str
 		code := meta.tag + "-" + sn
 		name := longName
 		if name == "" {
-			name = meta.city + " · " + sn
+			name = strings.TrimPrefix(meta.city+" · "+sn, " · ")
 		} else if !strings.Contains(strings.ToLower(name), strings.ToLower(meta.city)) {
 			name = meta.city + " · " + name
 		}
@@ -328,6 +352,11 @@ func formatAtmUrbanRoute(gtfsAgencyID, routeID, shortName, longName string) (str
 	baseRouteID, _, _ := strings.Cut(strings.TrimSpace(routeID), ".")
 	if meta, ok := atmUrbanRouteOverride[baseRouteID]; ok {
 		return apply(meta)
+	}
+	for _, pref := range []string{"TRD_", "TOR_"} {
+		if strings.HasPrefix(gtfsAgencyID, pref) || strings.HasPrefix(routeID, pref) {
+			return apply(torderaOrTorredembarra(agencyName, shortName))
+		}
 	}
 	for pref, meta := range atmUrbanCityPrefix {
 		if strings.HasPrefix(gtfsAgencyID, pref) || strings.HasPrefix(routeID, pref) {
@@ -338,7 +367,8 @@ func formatAtmUrbanRoute(gtfsAgencyID, routeID, shortName, longName string) (str
 }
 
 var atmUrbanCityTags = func() map[string]bool {
-	tags := make(map[string]bool, len(atmUrbanCityPrefix)+len(atmUrbanRouteOverride))
+	tags := make(map[string]bool, len(atmUrbanCityPrefix)+len(atmUrbanRouteOverride)+2)
+	tags[tordera.tag], tags[torredembarra.tag] = true, true
 	for _, meta := range atmUrbanCityPrefix {
 		if meta.tag != "" {
 			tags[meta.tag] = true
