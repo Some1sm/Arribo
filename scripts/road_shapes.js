@@ -225,7 +225,7 @@ async function main() {
   console.log(`${chains.length} directions and jumps looked at, ${added} roads added, ${refused} left straight, ${segments.length} in the file`);
 }
 
-module.exports = { decode, encode, simplify, plausible, meters };
+module.exports = { decode, encode, simplify, plausible, meters, offLine };
 
 if (require.main === module) {
   main().catch((err) => {

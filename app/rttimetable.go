@@ -489,7 +489,7 @@ func (t *rtTimetable) lineProfiles(ctx context.Context) ([]rtLineProfile, error)
 			out = append(out, prof)
 		}
 	}
-	return out, nil
+	return completePaths(out), nil
 }
 
 func (t *rtTimetable) queryLineProfileTrips(ctx context.Context, useStopCount bool) (*sql.Rows, error) {

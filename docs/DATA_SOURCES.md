@@ -36,7 +36,7 @@
 
 ---
 
-**Paths.** Lines are drawn along the operator's own path (GTFS `shapes` or its website). Where it publishes none, along the road between the stops, computed from OpenStreetMap (© OpenStreetMap contributors, ODbL) by `scripts/road_shapes.js` and labelled as estimated.
+**Paths.** Lines are drawn along the operator's own path (GTFS `shapes` or its website). Where it publishes none, along the road between the stops, computed from OpenStreetMap (© OpenStreetMap contributors, ODbL) by `scripts/road_shapes.js` and labelled as estimated. Some published paths stop short of the line: Renfe's of the R2 leaves out both ends, and that of the R15 ends at Riba-roja d'Ebre although trains go on to Quinto. `app/pathfill.go` completes them with the path of another line of the same operator, or with OpenStreetMap's railway (`scripts/rail_shapes.js`).
 
 ## 2. Live Sources Found, Not Yet Used (checked 2026-12-22)
 

@@ -1,0 +1,39 @@
+{
+  "_comment": "Railway between stations that no published path of the operator reaches. Computed by scripts/rail_shapes.js (Overpass). `path` is an encoded polyline of [lat, lon].",
+  "attribution": "© OpenStreetMap contributors",
+  "license": "ODbL-1.0",
+  "segments": [
+    {"from":[41.18218,-0.36876],"to":[41.2244,-0.43859],"path":"skjzFv_gANqIg@oEvFlqAJdIg@xLeA|HiLdj@uD~JgBvCyFjGe_@tW{DjB_Fx@kG[uE_Be\\qUoFmB}GiAq[iDgGEgItBwEpDsCzDuAzCmBdH{@~J~Ahl@WzIe@hDwBxHuUtl@}HtUmFxToI~h@}BfJyCvIuCvFb@dA"},
+    {
+      "from": [41.18218,-0.36876],
+      "to": [41.23974,-0.0427],
+      "path": "skjzFv_gANqIkCg]wGor@aCaQ_SqfAsCsJwHoOmCeJg@sFCu`@}@qIc@_CmCmHcQa[uBmGe@wCUsJPqe@uAeKoAiDoCoEoDwCiE{A_HY{[jC}Fq@iBs@}D{CkBcC_D{Iun@yzD{@aNPgl@UoGqA{K{Pwk@ePec@iBcI[sJ~@mJzPin@n@sJg@oLm`@ggCoD}IuBqC{^o\\_CiDuCeH_Gu\\Q}CJiJxA}Jz\\au@tCeMpAaMPgGSuNuFqm@}Cqr@p@yL~Jqh@RmCGoLsAia@b@im@e@iJaCaSQyIp@{Hv@gDbLgUhB}EnA}Gb@}IQcHi@eEmS}cAiBcHuEcHgQoLqD{D{AsC{BqIg@}HZsHxHy^zAkPc@}Pi@wEyFiVo@yDs@wJXiPxF}e@TkHo@aH{BqGkQmSsCgIu@qGKiEn@}`@v@G"
+    },
+    {"from":[41.21379,0.24247],"to":[41.22506,0.3511],"path":"eqpzFmjn@P~@SeZmI{|@HuGXwBdEiOr@kFDoGs@cG{BaGkBcCuMkIkCcD}o@{~AwRcYyAeFm@aG[wVlQg`CzAuFzAmC`TaXfCqEhB}GnCiVF_Fw@iR_D}OqAeDiNgTsAaDsBgJi@uIJaJ`Gec@c@g@"},
+    {"from":[41.21379,0.24247],"to":[41.23441,0.14328],"path":"eqpzFmjn@PfC?xe@}BnOiBtGoFpLuLfM}P|YcOpRoN|MkB`E{@`E[vHpB|^m@vp@z@dIzJx`@b@fGE|BsAnJkMhf@cDjRw@xNcAdHyElOgFbWuGhNaFrQ_HbO{H`a@WpGZ`F`KvbAJQ"},
+    {"from":[41.2244,-0.43859],"to":[41.18218,-0.36876],"path":"osrzFdttAc@eAtCwFxCwI|BgJnI_i@lFyT|HuUtUul@vByHd@iDV{I_Bil@z@_KlBeHtA{CrC{DvEqDfIuBfGDp[hD|GhAnFlBd\\pUtE~AjGZ~Ey@zDkBd_@uWxFkGfBwCtD_KhLej@dA}Hf@yLKeIwFmqAf@nEOpI"},
+    {"from":[41.2244,-0.43859],"to":[41.32054,-0.42711],"path":"osrzFdttAc@eAcExGyFrG_~FduF{LfIml@rYkG~@iCEwGuA{d@_SwGuE_EyEiD{GiD{N_@aEQcJtBma@fBcNtLmp@n@sEd@mIA{~@eAqHeDcIg{@keAqDkDsFeDeKiCkm@yDcdAaB"},
+    {"from":[41.22506,0.3511],"to":[41.21379,0.24247],"path":"swrzFkqcAb@f@aGdc@K`Jh@tIrBfJrA`DhNfTpAdD~C|Ov@hRG~EoChViB|GgCpEaT`X{AlC{AtFmQf`CZvVl@`GxAdFvRbY|o@z~AjCbDtMjIjBbCzB`Gr@bGEnGs@jFeEhOYvBItGlIz|@RdZQ_A"},
+    {"from":[41.22506,0.3511],"to":[41.24856,0.48103],"path":"swrzFkqcAb@f@zGye@PmEsHckEo@{H{AaG_gAwxFNqE|E}S|AiKL{MfBs]mAif@}AaJqN_k@kPyb@}FiXyHgNwJkLqIaOgFoHBg@"},
+    {"from":[41.23441,0.14328],"to":[41.21379,0.24247],"path":"artzFo~ZKPaKwbA[aFVqGzHaa@~GcO`FsQtGiNfFcWxEmObAeHv@yNbDkRjMif@rAoJD}Bc@gG{Jy`@{@eIl@wp@qB}^ZwHz@aEjBaEnN}MbOqR|P}YtLgMnFqLhBuG|BoO?ye@QgC"},
+    {
+      "from": [41.23441,0.14328],
+      "to": [41.23974,-0.0427],
+      "path": "artzFo~ZKP|End@pAvDlClEhH~ItBzEhAjHZ~K]nG_EtN}@pI@`PzDj[B`HY`DwIdf@o@fH`@~IvGhU^fCJfGKlCeAvFkI|Ww@|FAxGVjCtDnKzMrQ~BvErAtGNzH_AbHkErPYvG@lNaAlJ_VbwAeJh\\yExZcHrZWzIl@|Yg@`GoKt\\eBfHa@tGPjXbDbm@?`H[~CuArFyBlD}M|K_EtEeBtE_DrQqBlEaIxLs@nB_AfFSfFx@fJhHnRrBtDxRjRpSnIpDvBbEjGzAbHjCp[vDd[_@`Rc@dGgBxGoBhDmItJsBvGe@xEeAjl@v@G"
+    },
+    {
+      "from": [41.23974,-0.0427],
+      "to": [41.18218,-0.36876],
+      "path": "ksuzFziGw@Fo@|`@JhEt@pGrCfIjQlSzBpGn@`HUjHyF|e@YhPr@vJn@xDxFhVh@vEb@|P{AjPyHx^[rHf@|HzBpIzArCpDzDfQnLtEbHhBbHlS|cAh@dEPbHc@|IoA|GiB|EcLfUw@fDq@zHPxI`C`Sd@hJc@hm@rAha@FnLSlC_Kph@q@xL|Cpr@tFpm@RtNQfGqA`MuCdM{\\`u@yA|JKhJP|C~Ft\\tCdH~BhDz^n\\tBpCnD|Il`@fgCf@nLo@rJ{Phn@_AlJZrJhBbIdPdc@zPvk@pAzKTnGQfl@z@`Ntn@xzD~CzIjBbC|DzChBr@|Fp@z[kC~GXhEzAnDvCnCnEnAhDtAdKQpe@TrJd@vCtBlGbQ`[lClHb@~B|@pIBt`@f@rFlCdJvHnOrCrJ~RpfA`C`QvGnr@jCf]OpI"
+    },
+    {
+      "from": [41.23974,-0.0427],
+      "to": [41.23441,0.14328],
+      "path": "ksuzFziGw@FdAkl@d@yErBwGlIuJnBiDfByGb@eG^aRwDe[kCq[{AcHcEkGqDwBqSoIyRkRsBuDiHoRy@gJRgF~@gFr@oB`IyLpBmE~CsQdBuE~DuE|M}KxBmDtAsFZ_D?aHcDcm@QkX`@uGdBgHnKu\\f@aGm@}YV{IbHsZxEyZdJi\\~UcwA`AmJAmNXwGjEsP~@cHO{HsAuG_CwE{MsQuDoKWkC@yGv@}FjI}WdAwFJmCKgG_@gCwGiUa@_Jn@gHvIef@XaDCaH{Dk[AaP|@qI~DuN\\oG[_LiAkHuB{EiH_JmCmEqAwD}Eod@JQ"
+    },
+    {"from":[41.24856,0.48103],"to":[41.22506,0.3511],"path":"ojwzFm}|ACf@fFnHpI`OvJjLxHfN|FhXjPxb@pN~j@|A`JlAhf@gBr]MzM}AhK}E|SOpE~fAvxFzA`Gn@zHrHbkEQlE{Gxe@c@g@"},
+    {"from":[41.32054,-0.42711],"to":[41.2244,-0.43859],"path":"kle{FllrAbdA`Bjm@xDdKhCrFdDpDjDf{@jeAdDbIdApH@z~@e@lIo@rEuLlp@gBbNuBla@PbJ^`EhDzNhDzG~DxEvGtEzd@~RvGtAhCDjG_All@sYzLgI~}FeuFxFsGbEyGb@dA"},
+    {"from":[41.32054,-0.42711],"to":[41.41953,-0.49067],"path":"kle{FllrAt@IgMIuF~@mCnAuCxBgC~CcTta@wCbEaBtAcIrDod@hNqH~CiFxDwOrNuD|BmEvA{Fb@ge@uA{I^oeA~X{PxHuPvNukBpiBchAlt@uNpGceBnaAA\\"},
+    {"from":[41.41953,-0.49067],"to":[41.32054,-0.42711],"path":"awx{Fty~A@]beBoaAtNqGbhAmt@tkBqiBtPwNzPyHneA_YzI_@fe@tAzFc@lEwAtD}BvOsNhFyDpH_Dnd@iNbIsD`BuAvCcEbTua@fC_DtCyBlCoAtF_AfMHu@H"}
+  ]
+}

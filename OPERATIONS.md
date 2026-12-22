@@ -266,6 +266,17 @@ everything), and sends them nothing but the stops' positions. `OSRM_URL` and
 `OSRM_FOOT_URL` name other routers. The file is OpenStreetMap data (ODbL, see
 NOTICE).
 
+A published path can also end before the line does. `app/pathfill.go` joins the
+stops beyond it with the path of another line of the same operator. Where no
+line has one (the R15 from Riba-roja d'Ebre to Quinto), a railway comes from
+`src/data/rail_shapes.json`, also OpenStreetMap data. If a rail line stops short
+on the map after a timetable change, add what is missing (a few seconds, one
+Overpass request per line):
+
+```bash
+node scripts/rail_shapes.js --server http://localhost:3000
+```
+
 ## Converting the history database to format 10
 
 Production was converted on 2026-12-22. This section is kept for older copies

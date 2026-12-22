@@ -2,7 +2,8 @@ package main
 
 // The road between stops for bus lines whose operator publishes no path
 // (GTFS without shapes): src/data/road_shapes.json, computed beforehand by
-// scripts/road_shapes.js from OpenStreetMap. It is the way a bus most likely
+// scripts/road_shapes.js from OpenStreetMap (paths that end before their line
+// does: pathfill.go). It is the way a bus most likely
 // takes, not one the operator confirms, so a direction drawn with it still
 // says GeometryFromStops: the line view labels it as estimated.
 
