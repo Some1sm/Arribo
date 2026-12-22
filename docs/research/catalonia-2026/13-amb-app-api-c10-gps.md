@@ -33,7 +33,7 @@ Two endpoints answer (one polite request each, 2026-11-25):
 
 Barcelona is lon ~2.18, Montgat ~2.28, Mataró ~2.44. Buses east of 2.43 prove the feed is **not** cut at the AMB perimeter: it has the entire line. (This is better than the earlier research expected, and better than what the per-stop boards in the app show — those stop at the AMB fare zone, which is why the phone only shows times to Montgat.)
 
-**Route → line/direction mapping** is stable from `routeId`: `11940001` C-10, `11950001`/`11950002` e11.1 dirs, `11960001/2` e11.2, `11870001/2` C-30, `11830001` C-20, `11920201` 865. Last digit = direction.
+**Route → line/direction mapping** is stable from `routeId`: `11940001` C-10, `11950001`/`11950002` e11.1 dirs, `11960001/2` e11.2, `11870001/2` C-30, `11830001` C-20, `11920201` 865. Last digit = direction. (2026-12-22: not GTFS's `direction_id`; on AMB's own lines it is as often the other way round, see `app/nextstop.go`.)
 
 ## 4. Is this OK to use?
 

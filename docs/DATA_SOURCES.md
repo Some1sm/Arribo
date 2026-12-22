@@ -105,6 +105,7 @@ Exhaustive live probes (Pass 1 & Pass 2) confirmed no unauthenticated public rea
 
 The feeds above say what is *asked for*. This is what came back on a working afternoon. Current figures, by provider and line: [TRACKING.md](TRACKING.md).
 
+- **Next stop and direction of the buses with GPS** (AMB app, Sagalés, HIFE) are worked out in `app/nextstop.go` from how the bus moves along its route, and shown with the distance, not a time. The direction in the AMB app's data cannot be used: it was the wrong one for 35 of 63 buses followed on 2026-12-22, and the first stop in AMB's trip updates is seldom the next one.
 - **AMB app GPS** is the widest source of bus positions: about 626 `amb` buses on some 110 lines, 71 `moventis_sarbus` buses on 27 lines, 41 `moventis` buses on 19 lines and 37 `gencat_bus` buses on 15 lines. It depends on an unofficial key. Only `moventis` turns these positions into delays; for the others they are just drawn on the map.
 - **Sagalés** gives about 200 buses with GPS on about 100 lines, each with its own delay.
 - **Estimated positions** (from arrival predictions): 41 buses for Girona, 9–13 for Lleida (before its stops and its place in the queue were fixed the same evening), 23 for Reus, plus the TRAM and TMB metro L1–L5 and L11. Metro L9, L10 and the Montjuïc funicular have no predictions.

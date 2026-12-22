@@ -269,7 +269,7 @@ describe('a regional bus', () => {
 
   it('fills the gaps, keeps a safe colour and credits the feed', () => {
     const empty = bus({ color: 'url(x)' }, { attribution: 'Moventis, font no oficial' });
-    expect([...empty.querySelectorAll('.map-popup-metric-val')].map((el) => el.textContent)).toEqual(['--', '--', 'Moventis', '--']);
+    expect([...empty.querySelectorAll('.map-popup-metric-val')].map((el) => el.textContent)).toEqual(['Moventis', '--']);
     expect(empty.querySelector<HTMLElement>('.map-popup-line-pill')!.style.background).toBe('rgb(0, 122, 90)');
     expect(text(empty, '.source-tag')).toContain(t('trainPopup.unofficialTag'));
     expect(empty.querySelector<HTMLElement>('[data-open-rail-line]')!.dataset.openRailLine).toBe('moventis:e11');

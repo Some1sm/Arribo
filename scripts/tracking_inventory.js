@@ -101,7 +101,7 @@ const PROVIDERS = {
     live: always, history: 'file, 7 days but at most 60,000 delays',
     positions: 'GPS of the buses from the AMB app (unofficial key); AMB\'s open feed has no positions',
     delays: 'predicted times of the open feed (GTFS-RT) against the timetable',
-    next: 'The GPS is only drawn on the map: delays still come from predictions, and AMB\'s contain phantom trips.',
+    next: 'The next stop and the direction are worked out from how the bus moves, since the direction in the feed is often the wrong one. Delays still come from predictions, and AMB\'s contain phantom trips.',
   },
   tmb: {
     live: (code, id, mode) => (mode === 'metro' && !METRO.has(code) ? '' : 'always'), history: 'buses: file, 7 days but at most 60,000 delays; metro: none',

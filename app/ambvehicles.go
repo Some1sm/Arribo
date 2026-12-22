@@ -829,7 +829,7 @@ func ambVehicleJSONWithPreds(s *movStatic, id int, line movLine, v ambVeh, preds
 	var totalProgress any = nil
 	var fromSeq any = nil
 	var fromStop any = nil
-	var toStop any = nil
+	var toStop, toStopM any
 	isTerminalLayover := res.isTerminalLayover
 	if rt != nil {
 		dest = rt.Dest
@@ -868,7 +868,7 @@ func ambVehicleJSONWithPreds(s *movStatic, id int, line movLine, v ambVeh, preds
 			fromSeq = float64(idx + 1)
 			fromStop = strOrNil(rt.Stops[idx].Name)
 			if idx+1 < len(rt.Stops) {
-				toStop = strOrNil(rt.Stops[idx+1].Name)
+				toStop, toStopM = strOrNil(rt.Stops[idx+1].Name), jsRound((rt.Stops[idx+1].Km-km)*1000)
 			} else {
 				toStop = strOrNil(rt.Stops[idx].Name)
 			}
@@ -931,6 +931,7 @@ func ambVehicleJSONWithPreds(s *movStatic, id int, line movLine, v ambVeh, preds
 		"toStop", toStop,
 		"vehicleRef", strOrNil(v.VehID),
 		"stopName", toStop,
+		"nextStopMeters", toStopM,
 		"currentStatus", "IN_TRANSIT_TO",
 		"isTerminalLayover", isTerminalLayover,
 		"isEstimated", !isLive,
@@ -1405,8 +1406,10 @@ func ambResolveCatalogMatch(v ambVeh, catalogs []ambCatalogEntry, prec *busCatal
 
 const (
 	ambKVCount            = 37
-	ambKVStopName         = 21
-	ambKVToStop           = 22
+	ambKVDirection        = 13
+	ambKVDirectionID      = 14
+	ambKVDestination      = 15
+	ambKVBearing          = 20
 	ambKVPredictionAgeSec = 29
 	ambKVAgeSec           = 30
 	ambKVDelayMins        = 31
@@ -1428,6 +1431,7 @@ type ambPrecomputedVeh struct {
 	code       string
 	dest       string
 	bearingVal float64
+	dir        int // GTFS direction, -1 unknown
 	inCatalog  bool
 	attr       string
 	op         *rtCatalogOp
@@ -1467,6 +1471,7 @@ func precomputeAmbCatalogVeh(v ambVeh, snapAt time.Time, info operatorInfo, op *
 
 	dirStr := ambDirToGTFS(v.Dir)
 	dest := ""
+	var dirVal any
 	bearingVal := 0.0
 	if op != nil && op.Profiles != nil {
 		if prof := op.Profiles[routeKey]; prof != nil {
@@ -1481,8 +1486,12 @@ func precomputeAmbCatalogVeh(v ambVeh, snapAt time.Time, info operatorInfo, op *
 			if sel == nil && len(prof.Directions) > 0 {
 				sel = &prof.Directions[0]
 			}
+			// Which way it goes is seen from its movement (nextstop.go), not from
+			// the feed: until then only a line with one way has a destination.
+			if len(prof.Directions) == 1 {
+				dest, dirVal = sel.Headsign, strconv.Itoa(sel.DirectionID)
+			}
 			if sel != nil {
-				dest = sel.Headsign
 				bearingVal = ambBearingNearProfile(sel, v.Lat, v.Lon, v.Bearing, v.HasBearing)
 			}
 		}
@@ -1503,7 +1512,6 @@ func precomputeAmbCatalogVeh(v ambVeh, snapAt time.Time, info operatorInfo, op *
 
 	roundLat := jsRound(v.Lat*1e6) / 1e6
 	roundLon := jsRound(v.Lon*1e6) / 1e6
-	dirVal := strOrNil(dirStr)
 	rec := ambPrecomputedVeh{
 		lat:        v.Lat,
 		lon:        v.Lon,
@@ -1513,6 +1521,7 @@ func precomputeAmbCatalogVeh(v ambVeh, snapAt time.Time, info operatorInfo, op *
 		code:       routeKey,
 		dest:       dest,
 		bearingVal: bearingVal,
+		dir:        v.Dir - 1, // 1 and 2, as ambDirToGTFS reads them
 		inCatalog:  inCatalog,
 		attr:       attr + " · " + ambGpsAttribution,
 		op:         op,
@@ -1581,15 +1590,18 @@ func (rec *ambPrecomputedVeh) toJSON(now time.Time, liveTrips map[string]ambVehT
 				kvs[ambKVDelayStatus].v = st
 				kvs[ambKVDelayBadgeText].v = bd
 			}
-			if live.stopID != "" {
-				if sn := ambStopNameFromProfile(rec.op, rec.code, live.stopID); sn != "" {
-					kvs[ambKVStopName].v = sn
-					kvs[ambKVToStop].v = sn
-				}
-			}
 		}
 	}
-	return &Obj{kvs: kvs}
+	ahead := busSpeedsLive.Load().aheadOf(rec.agencyID, rec.code, rec.rawVehID, now)
+	if ahead != nil && ahead.dir >= 0 {
+		dir := strconv.Itoa(ahead.dir)
+		kvs[ambKVBearing].v = jsRound(ahead.bearing)
+		kvs[ambKVDirection].v, kvs[ambKVDirectionID].v = dir, dir
+		kvs[ambKVDestination].v = strOrNil(ahead.headsign)
+	}
+	o := &Obj{kvs: kvs}
+	ahead.tell(o)
+	return o
 }
 
 func ambCatalogVehicleJSONWithTrips(v ambVeh, snapAt, now time.Time, info operatorInfo, op *rtCatalogOp, route rtRoute, inCatalog bool, liveTrips map[string]ambVehTripLive) *Obj {
@@ -1607,7 +1619,6 @@ func ambCatalogVehicleJSONWithTrips(v ambVeh, snapAt, now time.Time, info operat
 type ambVehTripLive struct {
 	delayMins float64
 	hasDelay  bool
-	stopID    string
 }
 
 var (
@@ -1647,10 +1658,7 @@ func ambLiveTripMap() map[string]ambVehTripLive {
 			info.delayMins = math.Round(float64(dSec) / 60.0)
 			info.hasDelay = true
 		}
-		if stops := snap.TripStops[tripID]; len(stops) > 0 {
-			info.stopID = stops[0]
-		}
-		if info.hasDelay || info.stopID != "" {
+		if info.hasDelay {
 			m[vLabel] = info
 		}
 	}
@@ -1659,22 +1667,6 @@ func ambLiveTripMap() map[string]ambVehTripLive {
 	ambVehLiveJoinMap = m
 	ambVehLiveJoinMu.Unlock()
 	return m
-}
-
-func ambStopNameFromProfile(op *rtCatalogOp, code, stopID string) string {
-	if op == nil || op.Profiles == nil || stopID == "" {
-		return ""
-	}
-	if prof := op.Profiles[code]; prof != nil {
-		for _, d := range prof.Directions {
-			for _, st := range d.Stops {
-				if st.ID == stopID {
-					return st.Name
-				}
-			}
-		}
-	}
-	return ""
 }
 
 type ambCatalogCacheKey struct {
@@ -2083,6 +2075,10 @@ func ambLineBuses(agencyID, code, direction string, now time.Time) (buses []any,
 			prof = op.Profiles[code]
 		}
 	}
+	followed := code
+	if inCatalog && route.Code != "" {
+		followed = route.Code
+	}
 	liveTrips := ambLiveTripMap()
 	lookupKeys := []string{code}
 	if inCatalog {
@@ -2119,8 +2115,7 @@ func ambLineBuses(agencyID, code, direction string, now time.Time) (buses []any,
 				continue
 			}
 		}
-		dirStr := ambDirToGTFS(v.Dir)
-		if direction != "both" && direction != "" && dirStr != "" && dirStr != direction {
+		if a := busSpeedsLive.Load().aheadOf(agencyID, followed, v.VehID, now); a != nil && a.dir >= 0 && !onDirection(a.dir, direction) {
 			continue
 		}
 		obsAt := v.ObservedAt

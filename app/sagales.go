@@ -1254,7 +1254,7 @@ func sagalesLineBuses(code, direction string, now time.Time) (buses []any, stale
 					delayMins = math.Round(float64(*b.DelaySec) / 60)
 				}
 				status, badge := busDelayLabelAny(delayMins)
-				buses = append(buses, O(
+				buses = append(buses, b.tellAhead(O(
 					"id", sagalesAgencyID+":"+b.VehicleID,
 					"agencyId", sagalesAgencyID,
 					"agency", sagalesOperator.Name,
@@ -1294,7 +1294,7 @@ func sagalesLineBuses(code, direction string, now time.Time) (buses []any, stale
 					"delaySource", "sagales_unofficial",
 					"delayDiscarded", false,
 					"attribution", sagalesAttribution,
-				))
+				), now))
 			}
 		}
 	}
@@ -1347,7 +1347,7 @@ func sagalesAllVehicles(now time.Time, box *trainBox) []any {
 					continue
 				}
 				ref := sagalesAgencyID + ":" + b.LineCode
-				out = append(out, O(
+				out = append(out, b.tellAhead(O(
 					"id", sagalesAgencyID+":"+b.VehicleID,
 					"agencyId", sagalesAgencyID,
 					"agency", sagalesOperator.Name,
@@ -1379,7 +1379,7 @@ func sagalesAllVehicles(now time.Time, box *trainBox) []any {
 					"delayMins", nil,
 					"stale", false,
 					"attribution", sagalesAttribution,
-				))
+				), now))
 			}
 		}
 	}

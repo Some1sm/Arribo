@@ -369,10 +369,20 @@ func TestAmbCatalogVehiclesAndBBox(t *testing.T) {
 		t.Fatalf("ambCatalogVehicles(bcnBox) = %d, want 2 (%s)", len(inBox), toJSON(inBox))
 	}
 
-	// Single-line view direction filtering for amb:B25.
+	// Single-line view direction filtering for amb:B25: by the way a bus is seen
+	// to go, whatever the feed says. One nothing is known of shows both ways.
+	store := newBusSpeedStore("")
+	store.tracks[ambAgencyID+"|B25|4501"] = &busTrack{ahead: &busAhead{dir: 0, headsign: "Barcelona"}, at: now.Unix()}
+	store.tracks[ambAgencyID+"|B25|4502"] = &busTrack{ahead: &busAhead{dir: 1, headsign: "Badalona"}, at: now.Unix()}
+	prevSpeeds := busSpeedsLive.Swap(store)
+	t.Cleanup(func() { busSpeedsLive.Store(prevSpeeds) })
 	dir0, stale0 := ambLineBuses(ambAgencyID, "B25", "0", now)
 	if len(dir0) != 1 || stale0 != 1 || jsString(dir0[0].(*Obj).Get("vehicleId")) != "4501" {
 		t.Fatalf("ambLineBuses(amb, B25, 0) = %d (stale %d), want 1 live (4501) + 1 stale", len(dir0), stale0)
+	}
+	delete(store.tracks, ambAgencyID+"|B25|4502")
+	if open, _ := ambLineBuses(ambAgencyID, "B25", "0", now); len(open) != 2 {
+		t.Fatalf("a bus with no known direction is left out: %s", toJSON(open))
 	}
 	both, staleBoth := ambLineBuses(ambAgencyID, "B25", "both", now)
 	if len(both) != 2 || staleBoth != 1 {
@@ -1006,28 +1016,26 @@ func TestAmbCatalogVehiclesLiveTripsStayFreshOnWarmCache(t *testing.T) {
 	rtp.snap.Store(&rtSnapshot{
 		TripVehicles: map[string]string{"T1": "4501"},
 		TripDelays:   map[string]int32{"T1": 180}, // +3 min
-		TripStops:    map[string][]string{"T1": {"S1"}},
 	})
 	pollers := []*rtPoller{rtp}
 	prevRT := rtLivePollers.Swap(&pollers)
 	t.Cleanup(func() { rtLivePollers.Store(prevRT) })
 
 	first := ambCatalogVehicles(now, nil)
-	if len(first) != 1 || first[0].(*Obj).Num("delayMins") != 3 || first[0].(*Obj).Str("stopName") != "Pomar" {
-		t.Fatalf("expected delayMins=3 and stopName=Pomar, got %s", toJSON(first))
+	if len(first) != 1 || first[0].(*Obj).Num("delayMins") != 3 {
+		t.Fatalf("expected delayMins=3, got %s", toJSON(first))
 	}
 
-	// Update GTFS-RT snapshot while AMB GPS snapshot stays unchanged: live delay/stop updates
+	// Update GTFS-RT snapshot while AMB GPS snapshot stays unchanged: live delay updates
 	// without re-running spatial catalog matches.
 	mBefore := ambResolveMatchCalls.Load()
 	rtp.snap.Store(&rtSnapshot{
 		TripVehicles: map[string]string{"T1": "4501"},
 		TripDelays:   map[string]int32{"T1": 420}, // +7 min
-		TripStops:    map[string][]string{"T1": {"S2"}},
 	})
 	second := ambCatalogVehicles(now.Add(5*time.Second), nil)
-	if len(second) != 1 || second[0].(*Obj).Num("delayMins") != 7 || second[0].(*Obj).Str("stopName") != "Rda. St. Pere" {
-		t.Fatalf("expected updated delayMins=7 and stopName=Rda. St. Pere, got %s", toJSON(second))
+	if len(second) != 1 || second[0].(*Obj).Num("delayMins") != 7 {
+		t.Fatalf("expected updated delayMins=7, got %s", toJSON(second))
 	}
 	if ambResolveMatchCalls.Load() != mBefore {
 		t.Fatalf("expected GTFS-RT refresh not to re-run spatial catalog matches")
@@ -1700,7 +1708,6 @@ func TestAmbHelpersDelayTextBearingCacheAndCatalogLookup(t *testing.T) {
 	rtp.snap.Store(&rtSnapshot{
 		TripVehicles: map[string]string{"T99": "4501"},
 		TripDelays:   map[string]int32{"T99": 240}, // +4 min
-		TripStops:    map[string][]string{"T99": {"S1"}},
 	})
 	pollers := []*rtPoller{rtp}
 	prevRT := rtLivePollers.Swap(&pollers)
@@ -1711,8 +1718,8 @@ func TestAmbHelpersDelayTextBearingCacheAndCatalogLookup(t *testing.T) {
 		t.Error("ambLiveTripMap()[\"\"] should return false")
 	}
 	lt, ok := liveTrips["4501"]
-	if !ok || !lt.hasDelay || lt.delayMins != 4 || lt.stopID != "S1" {
-		t.Fatalf("ambLiveTripMap()[\"4501\"] = (%+v, %v), want delay=4 stop=S1", lt, ok)
+	if !ok || !lt.hasDelay || lt.delayMins != 4 {
+		t.Fatalf("ambLiveTripMap()[\"4501\"] = (%+v, %v), want delay=4", lt, ok)
 	}
 	if _, ok := liveTrips["unknown-veh"]; ok {
 		t.Error("ambLiveTripMap()[\"unknown-veh\"] should return false")
@@ -1723,8 +1730,8 @@ func TestAmbHelpersDelayTextBearingCacheAndCatalogLookup(t *testing.T) {
 		ambVeh{Line: "B25", Dir: 1, Lat: 41.448, Lon: 2.246, VehID: "4501", ObservedAt: now},
 		now, now, ambOperator, liveOp, liveOp.Lines[0], true, liveTrips,
 	)
-	if freshObj == nil || freshObj.Num("delayMins") != 4 || freshObj.Str("stopName") != "Pomar" {
-		t.Fatalf("ambCatalogVehicleJSONWithTrips fresh = %s, want delayMins=4 stopName=Pomar", toJSON(freshObj))
+	if freshObj == nil || freshObj.Num("delayMins") != 4 || freshObj.Get("stopName") != nil {
+		t.Fatalf("ambCatalogVehicleJSONWithTrips fresh = %s, want delayMins=4 and no stop before it is known", toJSON(freshObj))
 	}
 	staleObj := ambCatalogVehicleJSONWithTrips(
 		ambVeh{Line: "B25", Dir: 1, Lat: 41.448, Lon: 2.246, VehID: "4501", ObservedAt: now.Add(-5 * time.Minute)},
@@ -2292,23 +2299,6 @@ func TestAmbCatalogIndexProfileDistStopNameAndLineBuses(t *testing.T) {
 		d := ambProfileMinDistKm(prof, 41.4000, 2.1700)
 		if math.IsInf(d, 1) || d > 0.01 {
 			t.Fatalf("geometry fallback distance = %v, want ~0", d)
-		}
-	})
-
-	t.Run("ambStopNameFromProfile_guards", func(t *testing.T) {
-		if got := ambStopNameFromProfile(nil, "B25", "S1"); got != "" {
-			t.Errorf("nil op: got %q, want empty", got)
-		}
-		op := &rtCatalogOp{
-			Profiles: map[string]*rtLineProfile{
-				"B25": {Directions: []rtLineDirection{{Stops: []rtLineStop{{ID: "S1", Name: "Pomar"}}}}},
-			},
-		}
-		if got := ambStopNameFromProfile(op, "B25", ""); got != "" {
-			t.Errorf("empty stopID: got %q, want empty", got)
-		}
-		if got := ambStopNameFromProfile(op, "B25", "MISSING"); got != "" {
-			t.Errorf("unknown stopID: got %q, want empty", got)
 		}
 	})
 

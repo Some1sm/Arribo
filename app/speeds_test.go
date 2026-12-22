@@ -215,7 +215,7 @@ func TestBusSpeedStore(t *testing.T) {
 			m = 6000 - m
 		}
 		p := atMetre(m)
-		s.observe(context.Background(), []busFix{{sagalesAgencyID, "7", "101", p.Lat, p.Lon, start + int64(i)*10}})
+		s.observe(context.Background(), []busFix{{sagalesAgencyID, "7", "101", p.Lat, p.Lon, start + int64(i)*10, -1}})
 	}
 	sums, _ := s.sections(sagalesAgencyID, "7", time.Now().AddDate(0, 0, -7))
 	for _, k := range []speedKey{{Dir: 0, From: "A", To: "B"}, {Dir: 0, From: "B", To: "C"}, {Dir: 1, From: "C", To: "B"}, {Dir: 1, From: "B", To: "A"}} {

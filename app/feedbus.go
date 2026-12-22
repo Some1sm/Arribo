@@ -105,6 +105,9 @@ func (b *feedBus) toJSON(op *rtCatalogOp, now time.Time) *Obj {
 		"unofficial", b.unofficial,
 		"positionSource", b.source,
 	)
+	if !b.estimated && b.next == nil {
+		busSpeedsLive.Load().aheadOf(b.agencyID, b.line, b.id, now).tell(o)
+	}
 	if !b.estimated {
 		o.Set("observedAt", float64(b.at.UnixMilli()))
 		o.Set("ageSec", age)

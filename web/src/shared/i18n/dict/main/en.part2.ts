@@ -93,6 +93,8 @@ export default {
   'movPopup.tileGpsAge': 'GPS age',
   'movPopup.minutes': '{n} min',
   'movPopup.lessThanMin': 'under 1 min',
+  'movPopup.atStop': 'At the stop',
+  'movPopup.noteNext': 'The next stop is worked out from its position and route.',
   'movPopup.note': 'We receive no GPS for this vehicle: its position is estimated from the arrival times the operator predicts.',
   'movPopup.noteGps': 'The bus\'s GPS position.',
   'movPopup.noteGpsExtrap': 'The signal was lost: the position is estimated from the last GPS received.',

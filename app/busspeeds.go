@@ -38,7 +38,7 @@ const (
 	busSpeedMaxSections = 100000
 	busSpeedMaxBuses    = 10000
 	busSpeedSaveEvery   = 15 * time.Minute
-	busSpeedLoadsPerRun = 4  // lines prepared per poll: each reads the timetable
+	busSpeedLoadsPerRun = 12 // lines prepared per poll: each reads the timetable
 	busSpeedSchedTrips  = 80 // trips of a line the scheduled times are taken from
 	busSpeedStopOffM    = 120.0
 	busSpeedReloadAfter = 24 * time.Hour // a timetable may have changed
@@ -75,6 +75,7 @@ type busSpeedStore struct {
 	path     string
 	lines    map[busSpeedLineKey]*busSpeedLine
 	buses    map[string]*speedTrip // agency|line|vehicle|direction
+	tracks   map[string]*busTrack  // agency|line|vehicle (nextstop.go)
 	trams    map[string]*tramSpeedTrip
 	sums     map[speedKey]*speedSum
 	dirty    bool
@@ -98,7 +99,7 @@ func startBusSpeedStore() (stop func()) {
 }
 
 func newBusSpeedStore(path string) *busSpeedStore {
-	s := &busSpeedStore{path: path, lines: map[busSpeedLineKey]*busSpeedLine{}, buses: map[string]*speedTrip{},
+	s := &busSpeedStore{path: path, lines: map[busSpeedLineKey]*busSpeedLine{}, buses: map[string]*speedTrip{}, tracks: map[string]*busTrack{},
 		trams: map[string]*tramSpeedTrip{}, sums: map[speedKey]*speedSum{}, lastSave: time.Now()}
 	s.load()
 	return s
@@ -292,7 +293,7 @@ func newBusSpeedRoute(p busSpeedPath, sched map[[2]string]float64) *busSpeedRout
 	coords, cum, kept, along := placeStops(at, p.path, busSpeedStopOffM)
 	r.coords, r.cum = coords, cum
 	for j, i := range kept {
-		s := speedStop{name: p.stops[i].Name, along: along[j]}
+		s := speedStop{id: p.stops[i].ID, name: p.stops[i].Name, along: along[j], gap: (j == 0 && i > 0) || (j > 0 && i > kept[j-1]+1)}
 		if j > 0 {
 			sec, ok := sched[[2]string{p.stops[kept[j-1]].ID, p.stops[i].ID}]
 			s.noSched = !ok
@@ -463,6 +464,7 @@ type busFix struct {
 	agencyID, line, vehicle string
 	lat, lon                float64
 	at                      int64 // unix s
+	dir                     int   // direction the feed gives, -1 without one
 }
 
 // observe follows the vehicles of one poll. Lines not seen before are
@@ -499,7 +501,9 @@ func (s *busSpeedStore) observe(ctx context.Context, fixes []busFix) {
 		for _, f := range fixes {
 			newest = max(newest, f.at)
 			s.followLocked(f, out)
+			s.noteAheadLocked(f)
 		}
+		s.forgetTracksLocked(newest)
 		s.addLocked(out)
 		if len(s.buses) > busSpeedMaxBuses/2 {
 			for id, tr := range s.buses {
@@ -548,7 +552,7 @@ func noteAmbSpeeds(ctx context.Context, snap *ambVehSnapshot, now time.Time) {
 		for i := range e.vehicles {
 			v := &e.vehicles[i]
 			if _, ok := busSpeedAgencies[v.agencyID]; ok && v.inCatalog && v.rawVehID != "" && v.obsAt.Equal(now) {
-				fixes = append(fixes, busFix{v.agencyID, v.code, v.rawVehID, v.lat, v.lon, now.Unix()})
+				fixes = append(fixes, busFix{v.agencyID, v.code, v.rawVehID, v.lat, v.lon, now.Unix(), v.dir})
 			}
 		}
 	}
@@ -558,7 +562,7 @@ func noteAmbSpeeds(ctx context.Context, snap *ambVehSnapshot, now time.Time) {
 				code := ms.Static.Lines[id].Code
 				for _, v := range snap.ByLine[ambNormLine(code)] {
 					if code != "" && v.VehID != "" && v.ObservedAt.Equal(now) {
-						fixes = append(fixes, busFix{movAgencyID, code, v.VehID, v.Lat, v.Lon, now.Unix()})
+						fixes = append(fixes, busFix{movAgencyID, code, v.VehID, v.Lat, v.Lon, now.Unix(), v.Dir})
 					}
 				}
 			}
@@ -572,7 +576,7 @@ func noteSagalesSpeeds(ctx context.Context, buses []sagalesBus) {
 	var fixes []busFix
 	for i := range buses {
 		if b := &buses[i]; b.ObservedMs > 0 && b.VehicleID != "" && b.LineCode != "" && (b.Lat != 0 || b.Lon != 0) {
-			fixes = append(fixes, busFix{sagalesAgencyID, b.LineCode, b.VehicleID, b.Lat, b.Lon, b.ObservedMs / 1000})
+			fixes = append(fixes, busFix{sagalesAgencyID, b.LineCode, b.VehicleID, b.Lat, b.Lon, b.ObservedMs / 1000, b.DirID})
 		}
 	}
 	busSpeedsLive.Load().observe(ctx, fixes)

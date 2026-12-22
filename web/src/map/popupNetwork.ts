@@ -4,6 +4,7 @@ import { t } from '../shared/i18n/runtime';
 import { esc } from '../shared/text';
 import { isPredictedPosition, positionOrigin } from '../shared/vehicles';
 import { BUS_ICON, POPUP_ICONS, vehicleIconForMode } from './icons';
+import { stopDistance } from './stopDistance';
 
 export interface Train {
   id?: string;
@@ -56,6 +57,8 @@ export interface RegionalBus {
   isEstimated?: boolean;
   positionSource?: string;
   nextStopEtaSec?: number;
+  /** Along the route, for a bus whose GPS we have; the operator predicts no time. */
+  nextStopMeters?: number | null;
   predictionAgeSec?: number;
   stopName?: string;
   destination?: string;
@@ -155,17 +158,20 @@ export function regionalPopupHtml(bus: RegionalBus, feed?: { attribution?: strin
   const live = Boolean(bus.isRealTime && !bus.isEstimated);
   const origin = positionOrigin(bus);
   const extrapolated = origin === 'lastGps' && bus.positionSource === 'gps_extrapolated';
-  const eta = Number(bus.nextStopEtaSec);
+  const eta = bus.nextStopEtaSec ?? NaN;
+  const metres = bus.nextStopMeters ?? NaN;
   const age = Number(bus.predictionAgeSec);
   const mins = (s: number) => (s < 60 ? t('movPopup.lessThanMin') : t('movPopup.minutes', { n: Math.round(s / 60) }));
   const note = live ? t(origin === 'ambApp' ? 'map.popup.sourceDetailAmbGps' : origin === 'operatorWeb' ? 'map.popup.sourceDetailWebGps' : 'movPopup.noteGps') : extrapolated ? t('movPopup.noteGpsExtrap') : t('movPopup.note');
+  const byDistance = !Number.isFinite(eta) && Number.isFinite(metres);
+  const next = Number.isFinite(eta) ? mins(eta) : byDistance ? stopDistance(metres) : '';
   const pill = isHexColor(bus.color) ? bus.color : '#007a5a';
   const lineRef = bus.lineRef || (bus.agencyId && bus.lineCode ? `${bus.agencyId}:${bus.lineCode}` : '');
   const attribution = attributionText(bus.attribution || feed?.attribution);
   const stop = bus.stopName
     ? `<div class="map-popup-route-ribbon single"><div class="map-popup-route-stop from"><span class="map-popup-stop-dot dest"></span><span class="map-popup-stop-name">${esc(t('trainPopup.towards'))} ${esc(bus.stopName)}</span></div></div>`
     : '';
-  return `<div class="map-popup-card moventis-popup-card"><div class="map-popup-header"><div class="map-popup-title-group"><div class="map-popup-bus-icon">${BUS_ICON}</div><div class="map-popup-title-text"><div class="map-popup-title"><span class="map-popup-line-pill" style="background: ${esc(pill)}; color: ${esc(contrastInk(pill, bus.textColor))};">${esc(bus.lineCode)}</span><span class="map-popup-bus-id">${esc(t('movPopup.bus'))}</span></div><div class="map-popup-subtitle">${esc(bus.lineName || bus.agency || 'Moventis')}</div></div></div><div class="map-popup-header-status"><span class="map-popup-status-badge ${live ? 'live' : 'ghost'}"><span class="status-pulse-dot"></span><span>${esc(live ? t('movPopup.liveGps') : t('movPopup.estimated'))}</span></span></div></div>${stop}<div class="map-popup-metrics-grid">${tile('', t('movPopup.tileNext'), Number.isFinite(eta) ? mins(eta) : '--')}${tile('', t('movPopup.tileDest'), bus.destination || '--')}${tile('', t('trainPopup.tileOperator'), bus.agency || 'Moventis')}${tile('', live || extrapolated ? t('movPopup.tileGpsAge') : t('movPopup.tileAge'), Number.isFinite(age) ? mins(age) : '--')}</div><div class="train-popup-note">${esc(note)}</div>${attribution ? `<div class="map-popup-coords-footer nerd-only"><span class="source-tag">${esc(attribution)}</span></div>` : ''}${openLineButton(lineRef, bus.lineCode)}</div>`;
+  return `<div class="map-popup-card moventis-popup-card"><div class="map-popup-header"><div class="map-popup-title-group"><div class="map-popup-bus-icon">${BUS_ICON}</div><div class="map-popup-title-text"><div class="map-popup-title"><span class="map-popup-line-pill" style="background: ${esc(pill)}; color: ${esc(contrastInk(pill, bus.textColor))};">${esc(bus.lineCode)}</span><span class="map-popup-bus-id">${esc(t('movPopup.bus'))}</span></div><div class="map-popup-subtitle">${esc(bus.lineName || bus.agency || 'Moventis')}</div></div></div><div class="map-popup-header-status"><span class="map-popup-status-badge ${live ? 'live' : 'ghost'}"><span class="status-pulse-dot"></span><span>${esc(live ? t('movPopup.liveGps') : t('movPopup.estimated'))}</span></span></div></div>${stop}<div class="map-popup-metrics-grid">${next ? tile('', t('movPopup.tileNext'), next) : ''}${bus.destination ? tile('', t('movPopup.tileDest'), bus.destination) : ''}${tile('', t('trainPopup.tileOperator'), bus.agency || 'Moventis')}${tile('', live || extrapolated ? t('movPopup.tileGpsAge') : t('movPopup.tileAge'), Number.isFinite(age) ? mins(age) : '--')}</div><div class="train-popup-note">${esc(byDistance ? `${note} ${t('movPopup.noteNext')}` : note)}</div>${attribution ? `<div class="map-popup-coords-footer nerd-only"><span class="source-tag">${esc(attribution)}</span></div>` : ''}${openLineButton(lineRef, bus.lineCode)}</div>`;
 }
 
 export interface RouteHit {

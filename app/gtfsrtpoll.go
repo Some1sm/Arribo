@@ -645,10 +645,9 @@ func (p *rtPoller) pollTrips(ctx context.Context) error {
 		tripVehicles = map[string]string{}
 	}
 	canceled := map[string]bool{}
-	var tripStops map[string][]string // stops (platforms, for FGC; first stop, for AMB) each trip update names
+	var tripStops map[string][]string // stops (platforms, for FGC) each trip update names
 	keepAllTripStops := p.src.AgencyID == "fgc"
-	keepFirstTripStop := p.src.AgencyID == ambAgencyID
-	if keepAllTripStops || keepFirstTripStop {
+	if keepAllTripStops {
 		tripStops = map[string][]string{}
 	}
 	var cancels []railCancel // announced cancellations for the history database
@@ -699,13 +698,6 @@ func (p *rtPoller) pollTrips(ctx context.Context) error {
 				for _, s := range e.TripUpdate.StopTimeUpdates {
 					if s.StopID != "" {
 						tripStops[e.TripUpdate.Trip.TripID] = append(tripStops[e.TripUpdate.Trip.TripID], s.StopID)
-					}
-				}
-			} else if keepFirstTripStop {
-				for _, s := range e.TripUpdate.StopTimeUpdates {
-					if s.StopID != "" {
-						tripStops[e.TripUpdate.Trip.TripID] = []string{s.StopID}
-						break
 					}
 				}
 			}

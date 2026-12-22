@@ -45,6 +45,8 @@ export interface Vehicle extends VehicleIdentity {
   toSeq?: number;
   currentStopSeq?: number;
   secondsToNextStop?: number | null;
+  /** Along the route, when the operator predicts no time. */
+  nextStopMeters?: number | null;
   stale?: boolean;
   positionSource?: string;
   lastUpdate?: number | string | null;

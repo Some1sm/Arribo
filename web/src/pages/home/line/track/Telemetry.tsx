@@ -4,6 +4,7 @@ import type { Vehicle } from '../../../../shared/api/line';
 import { isRailLineId } from '../../../../shared/colors';
 import { t } from '../../../../shared/i18n/runtime';
 import { arrivals, lineView, selectedVehicle, selectVehicle } from '../../state/line';
+import { stopDistance } from '../../../../map/stopDistance';
 import { busNumber } from '../../../../shared/vehicles';
 import { withLineMap } from '../../state/lineMap';
 
@@ -172,7 +173,7 @@ function describe(v: Vehicle | null): Fields {
     bearing: `${compass || t('veh.noData')} (${v.bearing || 0}°)`,
     speed: ghost || (estimated && !measured) ? t('veh.speedEst') : measured ? `${Math.round(Number(v.speedKmh))} km/h` : t('veh.noData'),
     segment: `${v.fromStop || t('veh.origin')} ➔ ${v.toStop || t('common.destination')}`,
-    next: v.secondsToNextStop ? `~${Math.round(v.secondsToNextStop / 60)} min (${v.toStop})` : v.toStop || t('veh.enRoute'),
+    next: v.secondsToNextStop ? `~${Math.round(v.secondsToNextStop / 60)} min (${v.toStop})` : !v.toStop ? t('veh.enRoute') : v.nextStopMeters == null ? v.toStop : `${v.toStop} (${stopDistance(v.nextStopMeters)})`,
     ...tripStart(v),
     progress: Math.min(100, Math.max(0, Number(v['totalProgress']) || 0)),
     badge: ghost ? t('veh.ghostBadge') : String(v['statusText'] || (v['isTerminalLayover'] ? t('veh.layover') : estimated ? t('veh.estimated') : t('veh.gpsLive'))),

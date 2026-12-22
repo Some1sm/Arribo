@@ -268,6 +268,20 @@ describe('network map: popups and clicks', () => {
     }
   });
 
+  it('tells how far the next stop is when nobody predicts a time, and never "--"', () => {
+    const bus = { id: 'a', agencyId: 'amb', lineCode: 'L96', isRealTime: true, stopName: 'Els Canyars', destination: 'Castelldefels' };
+    const text = (extra: object) => regionalPopupHtml({ ...bus, ...extra }).replace(/<[^>]+>/g, '|');
+    expect(text({ nextStopMeters: 338 })).toMatch(/Propera parada[|]+350 m/);
+    expect(text({ nextStopMeters: 338 })).toContain('es calcula amb la posició i el recorregut');
+    expect(text({ nextStopMeters: 1240 })).toContain('1,2 km');
+    expect(text({ nextStopMeters: 12 })).toContain('A la parada');
+    expect(text({ nextStopMeters: 338, nextStopEtaSec: 130 })).toMatch(/Propera parada[|]+2 min/);
+    for (const unknown of [text({}), text({ nextStopMeters: null, nextStopEtaSec: null, destination: null })]) {
+      expect(unknown).not.toContain('Propera parada');
+      expect(unknown).not.toMatch(/Destinació[|]+--/);
+    }
+  });
+
   it('keeps a measured, an estimated and a timetable bus apart', () => {
     const measured = vehiclePopupHtml({ id: '1', lat: 41, lon: 2 }, {});
     const estimated = vehiclePopupHtml({ id: '1', lat: 41, lon: 2 }, { isEst: true });

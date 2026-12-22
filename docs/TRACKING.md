@@ -82,7 +82,7 @@ By provider, those with the most lines without a recorded delay first.
 | TMB Metro i Bus | 114 of 114 | Metro L9, L10 and the Montjuïc funicular have no predictions. TMB draws the Bus Turístic with real positions, so it has them; no public one found for the other buses. |
 | Urbans de Catalunya (ATM) | 97 of 97 | Town networks with timetables only, except Calafell; no public source found for the others. The HIFE website gives no trip, so Calafell has no delays. |
 | Sagalés | 54 of 265 | The website offers no official feed. Lines with nothing recorded have few buses, or the site never shows them. |
-| AMB Bus Metropolità | 31 of 140 | The GPS is only drawn on the map: delays still come from predictions, and AMB's contain phantom trips. |
+| AMB Bus Metropolità | 31 of 140 | The next stop and the direction are worked out from how the bus moves, since the direction in the feed is often the wrong one. Delays still come from predictions, and AMB's contain phantom trips. |
 | Moventis Sarbus | 28 of 57 | There is GPS, but it is not used for delays: matching it to the timetable would give this network real punctuality. |
 | TUS Sabadell | 26 of 26 | Its website has arrival times per stop, but the server refuses them to every visitor (403); the app's system is behind a login (GeoActio) and needs permission. |
 | EMT Tarragona | 21 of 21 | A live system exists behind a login (Avanza); it needs permission. |

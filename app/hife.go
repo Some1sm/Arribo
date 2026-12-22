@@ -269,7 +269,7 @@ func startHifePoller() (stop func()) {
 			}
 			fixes := make([]busFix, 0, len(live))
 			for _, b := range live {
-				fixes = append(fixes, busFix{b.agencyID, b.line, b.id, b.lat, b.lon, b.at.Unix()})
+				fixes = append(fixes, busFix{b.agencyID, b.line, b.id, b.lat, b.lon, b.at.Unix(), b.dir})
 			}
 			busSpeedsLive.Load().observe(ctx, fixes)
 		}

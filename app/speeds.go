@@ -100,6 +100,7 @@ type speedStop struct {
 	arr, dep float64 // scheduled seconds of the service day
 	along    float64
 	noSched  bool // the timetable has no time for the section that ends here
+	gap      bool // stops between the last one and this are not on the path
 }
 
 // speedTrip is a train being followed along its trip.

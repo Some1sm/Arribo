@@ -559,7 +559,7 @@ func (c *rubibusClient) recordDelays(ctx context.Context, op *rtCatalogOp, st co
 func (c *rubibusClient) noteSpeeds(ctx context.Context, buses []rubibusBus) {
 	fixes := make([]busFix, 0, len(buses))
 	for _, b := range buses {
-		fixes = append(fixes, busFix{rubibusAgencyID, b.line, b.id, b.lat, b.lon, b.seenAt.Unix()})
+		fixes = append(fixes, busFix{rubibusAgencyID, b.line, b.id, b.lat, b.lon, b.seenAt.Unix(), b.dir})
 	}
 	busSpeedsLive.Load().observe(ctx, fixes)
 }

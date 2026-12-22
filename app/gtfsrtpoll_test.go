@@ -2182,24 +2182,8 @@ func TestPollTripsTripStopsGating(t *testing.T) {
 		}
 	})
 
-	t.Run("amb keeps only first non-empty stop per trip", func(t *testing.T) {
-		p := &rtPoller{src: rtSource{AgencyID: ambAgencyID, Mode: "bus", tripURL: fixedURL(srv.URL), noHistory: true}}
-		if err := p.pollTrips(ctx); err != nil {
-			t.Fatalf("pollTrips: %v", err)
-		}
-		if got := strings.Join(p.tripStops["T1"], ","); got != "S1" {
-			t.Errorf("amb tripStops[T1] = %q, want S1", got)
-		}
-		if got := strings.Join(p.tripStops["T2"], ","); got != "S10" {
-			t.Errorf("amb tripStops[T2] = %q, want S10", got)
-		}
-		if _, has := p.tripStops["T_CAN"]; has {
-			t.Errorf("amb canceled trip must not be in tripStops")
-		}
-	})
-
 	t.Run("other operators leave tripStops nil", func(t *testing.T) {
-		for _, agency := range []string{"renfe_rodalies", tramTbxAgencyID} {
+		for _, agency := range []string{"renfe_rodalies", tramTbxAgencyID, ambAgencyID} {
 			p := &rtPoller{src: rtSource{AgencyID: agency, Mode: "rail", tripURL: fixedURL(srv.URL), noHistory: true}}
 			if err := p.pollTrips(ctx); err != nil {
 				t.Fatalf("%s pollTrips: %v", agency, err)

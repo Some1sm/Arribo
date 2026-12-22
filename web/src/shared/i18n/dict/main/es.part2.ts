@@ -93,6 +93,8 @@ export default {
   'movPopup.tileGpsAge': 'Posición de hace',
   'movPopup.minutes': '{n} min',
   'movPopup.lessThanMin': 'menos de 1 min',
+  'movPopup.atStop': 'En la parada',
+  'movPopup.noteNext': 'La próxima parada se calcula con la posición y el recorrido.',
   'movPopup.note': 'No recibimos el GPS de este vehículo: la posición se estima con las horas de paso que prevé el operador.',
   'movPopup.noteGps': 'Posición GPS del bus.',
   'movPopup.noteGpsExtrap': 'Se ha perdido la señal: la posición se estima a partir del último GPS recibido.',
