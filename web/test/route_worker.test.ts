@@ -29,7 +29,7 @@ class FakeWorker {
 
 let map: L.Map;
 let layer: RouteLayer;
-const transfer = vi.fn();
+const shown = vi.fn();
 const canvas = () => (layer as unknown as { _container: HTMLCanvasElement })._container;
 
 function open(): FakeWorker {
@@ -41,15 +41,15 @@ function open(): FakeWorker {
 }
 
 beforeEach(() => {
-  transfer.mockClear();
+  shown.mockClear();
   stubCanvas();
   const flat = document.createElement('canvas').getContext('2d');
+  // Only '2d': a 'bitmaprenderer' canvas covers the map in black in Chrome on Android.
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(((kind: string) => {
-    return kind === 'bitmaprenderer' ? { transferFromImageBitmap: transfer } : flat;
+    return kind === '2d' ? Object.assign(flat!, { drawImage: shown }) : null;
   }) as never);
   vi.stubGlobal('Worker', FakeWorker);
   vi.stubGlobal('OffscreenCanvas', class {});
-  vi.stubGlobal('ImageBitmapRenderingContext', class {});
 });
 afterEach(() => {
   map.remove();
@@ -62,7 +62,7 @@ describe('the routes are stroked by a worker', () => {
     expect('strokes' in worker.orders[0]! && worker.orders[0].strokes).toHaveLength(2);
     expect([...worker.views[0]!.visible]).toEqual([1, 0]);
     worker.finish();
-    expect(transfer).toHaveBeenCalledTimes(1);
+    expect(shown).toHaveBeenCalledTimes(1);
     layer.strokes[1]!.visible = true;
     layer.draw();
     expect([...worker.views[1]!.visible]).toEqual([1, 1]);
@@ -104,12 +104,12 @@ describe('the routes are stroked by a worker', () => {
     expect(canvas().style.visibility).toBe('hidden');
     // Jumps again before the picture of zoom 14 is there.
     map.setView([41.4, 2.15], 10, { animate: false });
-    transfer.mockClear();
+    shown.mockClear();
     const late = worker.finish();
-    expect(transfer).not.toHaveBeenCalled();
+    expect(shown).not.toHaveBeenCalled();
     expect(late.close).toHaveBeenCalled();
     worker.finish();
-    expect(transfer).toHaveBeenCalledTimes(1);
+    expect(shown).toHaveBeenCalledTimes(1);
     expect(canvas().style.visibility).toBe('');
     expect(worker.views.at(-1)!.view.scale).toBe(256 * 2 ** 10);
   });
@@ -118,11 +118,11 @@ describe('the routes are stroked by a worker', () => {
     const worker = open();
     const old = canvas();
     const paint = vi.spyOn(layer as unknown as { paint: () => void }, 'paint');
+    old.style.visibility = 'hidden';
     worker.onerror!();
     expect(worker.terminate).toHaveBeenCalled();
-    expect(canvas()).not.toBe(old);
-    expect(canvas().isConnected && !old.isConnected).toBe(true);
-    expect(canvas().className).toBe(old.className);
+    expect(canvas()).toBe(old);
+    expect(old.style.visibility).toBe('');
     expect(paint).toHaveBeenCalled();
 
     map.remove();

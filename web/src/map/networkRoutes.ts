@@ -23,7 +23,7 @@ export function routeStroke(path: readonly LatLon[], color: string, style: { wid
 }
 
 function startWorker(): Worker | null {
-  if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' || typeof ImageBitmapRenderingContext === 'undefined') return null;
+  if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return null;
   try {
     return new Worker(new URL('./routeWorker.ts', import.meta.url), { type: 'module' });
   } catch {
@@ -50,12 +50,9 @@ export class RouteLayer extends CanvasLayer {
   private again = false;
 
   override _initContainer(): void {
+    super._initContainer();
     this.worker = startWorker();
-    if (!this.worker) {
-      super._initContainer();
-      return;
-    }
-    this.internals._container = document.createElement('canvas');
+    if (!this.worker) return;
     this.worker.onmessage = (event: MessageEvent<ImageBitmap>) => this.show(event.data);
     // Its file may be gone after an update of the site: paint on the page instead.
     this.worker.onerror = () => this.withoutWorker();
@@ -74,11 +71,7 @@ export class RouteLayer extends CanvasLayer {
 
   private withoutWorker(): void {
     this.dropWorker();
-    const old = this.internals._container;
-    super._initContainer();
-    const canvas = this.internals._container;
-    canvas.className = old.className;
-    old.replaceWith(canvas);
+    this.internals._container.style.visibility = '';
     this._update();
   }
 
@@ -137,12 +130,16 @@ export class RouteLayer extends CanvasLayer {
   private show(picture: ImageBitmap): void {
     const { asked: frame, again } = this;
     const { _map: map, _container: canvas } = this.internals;
+    const { context } = this;
     this.asked = null;
     this.again = false;
     // Zoomed meanwhile: the end of the zoom asks for its own picture.
-    if (frame && !map._animatingZoom && map.getZoom() === frame.zoom && map.getPixelOrigin().equals(frame.origin)) {
+    if (context && frame && !map._animatingZoom && map.getZoom() === frame.zoom && map.getPixelOrigin().equals(frame.origin)) {
       this.place(frame);
-      canvas.getContext('bitmaprenderer')?.transferFromImageBitmap(picture);
+      // Not a 'bitmaprenderer' canvas: Chrome on Android shows its transparent pixels black.
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(picture, 0, 0);
       canvas.style.visibility = '';
     }
     picture.close();

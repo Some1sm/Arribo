@@ -115,7 +115,7 @@ export interface RendererInternals {
  */
 export abstract class CanvasLayer extends L.Renderer {
   private frame = 0;
-  private context: CanvasRenderingContext2D | null = null;
+  protected context: CanvasRenderingContext2D | null = null;
   protected ratio = 1;
 
   protected get internals(): RendererInternals {
