@@ -42,7 +42,7 @@ export interface LineMap {
   /** Adds, moves (gliding along the path) and removes markers. */
   setVehicles: (vehicles: readonly Vehicle[]) => void;
   /** Highlights a vehicle; `pan` also brings it into view, at `at` when it has no marker yet. */
-  selectVehicle: (id: string | null, options?: { pan?: boolean; at?: { lat: number; lon: number } | null; popup?: boolean }) => void;
+  selectVehicle: (id: string | null, options?: { pan?: boolean; at?: { lat: number; lon: number } | null }) => void;
   showTrail: (points: ReadonlyArray<{ lat: number; lon: number }>, color: string) => void;
   clearTrail: () => void;
   focusStop: (lat: number, lon: number, stopId?: string | null) => void;

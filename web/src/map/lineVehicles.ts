@@ -38,8 +38,6 @@ interface Entry {
 export interface VehicleLayer {
   set: (vehicles: readonly Vehicle[], route: VehicleRoute) => void;
   select: (id: string | null) => L.LatLng | null;
-  /** The card of one vehicle, or null. */
-  popup: (id: string) => { vehicle: Vehicle; html: string } | null;
   /** One animation frame; false when nothing is left to move. */
   step: (dt: number, instant: boolean) => boolean;
   relabel: () => void;
@@ -250,12 +248,6 @@ export function createVehicleLayer(map: L.Map, onPress: (vehicle: Vehicle, html:
         if (on) found = entry.at;
       }
       return found;
-    },
-    popup(id) {
-      for (const entry of entries.values()) {
-        if (matchesVehicle(entry.bus, id.trim())) return { vehicle: entry.bus, html: htmlOf(entry) };
-      }
-      return null;
     },
     step(dt, instant) {
       let moving = false;

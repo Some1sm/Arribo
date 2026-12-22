@@ -4,6 +4,7 @@ import type { JSX } from '@solidjs/web';
 import type { LineStop, TargetEta } from '../../../../shared/api/line';
 import { resolveDirection, type DirectedLine } from '../../../../shared/format';
 import { t } from '../../../../shared/i18n/runtime';
+import { scrollToMap } from '../../state/vehicleActions';
 import { favorites } from '../../state/favorites';
 import { arrivals, chooseTarget, lineView, targetStopId } from '../../state/line';
 import { withLineMap } from '../../state/lineMap';
@@ -249,7 +250,7 @@ export function TargetCard(props: { station: StationSignal }) {
           title={t('stop.focusMapTitle')}
           onClick={() => {
             const s = stop();
-            document.getElementById('map-card')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+            scrollToMap();
             withLineMap((map) => {
               if (s?.lat && s.lon) map.focusStop(s.lat, s.lon, s.id || s.code);
               else map.refreshSize();

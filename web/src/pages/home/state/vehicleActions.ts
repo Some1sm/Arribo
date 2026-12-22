@@ -3,7 +3,9 @@ import { LatestRequest } from '../../../shared/api/client';
 import { stopId as idOfStop, vehicleKey } from '../../../shared/api/line';
 import { copyTextWithFeedback } from '../../../shared/clipboard';
 import { t } from '../../../shared/i18n/runtime';
+import { prefersReducedMotion } from '../../../shared/settings';
 import { showToast } from '../../../shared/ui/toast';
+import { isPhoneLine } from '../line/layout/metrics';
 import { resolveVehicle, type StopContext } from '../line/panel/resolve';
 import { closeStop } from './dialogs';
 import { lineViewNow, selectVehicle, selectedVehicle, vehiclesNow } from './line';
@@ -17,9 +19,9 @@ export interface VehicleTarget extends StopContext {
   coords?: { lat: number; lon: number } | null | undefined;
 }
 
+/** The map stays fixed behind the page: on a phone a page scrolled down lies over all of it. */
 export function scrollToMap(): void {
-  const map = document.getElementById('map-container') || document.querySelector('.explorer-grid');
-  map?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+  if (isPhoneLine()) window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
 }
 
 /**
@@ -48,7 +50,7 @@ export function focusVehicle(target: VehicleTarget): void {
     return;
   }
   selectVehicle(id);
-  withLineMap((map) => map.selectVehicle(id, { pan: true, at: coords, popup: true }));
+  withLineMap((map) => map.selectVehicle(id, { pan: true, at: coords }));
   if (id) void showTrail(id);
   scrollToMap();
 }

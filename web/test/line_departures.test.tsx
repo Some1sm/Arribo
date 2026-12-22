@@ -109,22 +109,24 @@ describe('departure rows', () => {
   });
 
   it('a row with a vehicle is a button: click and Enter go to it, one without is not', () => {
+    // On a phone, going to it brings the page back up to the map.
     const scroll = vi.fn();
-    Element.prototype.scrollIntoView = scroll;
+    vi.stubGlobal('scrollTo', scroll);
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 1080px)' }));
+    document.body.className = 'is-active-line-view';
     document.body.innerHTML = '';
     const [first, second] = rows(deps);
     expect(first!.getAttribute('role')).toBe('button');
     expect(first!.getAttribute('tabindex')).toBe('0');
     expect(second!.getAttribute('role')).toBe('group');
     expect(second!.hasAttribute('tabindex')).toBe(false);
-    const map = document.createElement('div');
-    map.id = 'map-container';
-    document.body.append(map);
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}')));
     first!.click();
     first!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     second!.click();
     expect(scroll).toHaveBeenCalledTimes(2);
+    expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ top: 0 }));
+    document.body.className = '';
     vi.unstubAllGlobals();
   });
 });

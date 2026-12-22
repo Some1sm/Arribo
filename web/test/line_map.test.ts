@@ -376,7 +376,28 @@ describe('overlays', () => {
     map.focusStop(41.2, 0);
     map.focusStop(0, 2.4);
     map.focusStop(null as never, 2);
-    expect(flyTo.mock.calls.map(([center]) => center)).toEqual([[41.2, 0], [0, 2.4]]);
+    expect(flyTo.mock.calls.map(([center]) => center)).toEqual([L.latLng(41.2, 0), L.latLng(0, 2.4)]);
+  });
+
+  it('centres a vehicle in what the panels leave free, also from a page scrolled down', () => {
+    document.body.className = 'is-active-line-view';
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    document.body.insertAdjacentHTML('beforeend', '<div id="view-active-line"><div class="direction-bar"></div><div class="target-card"></div></div>');
+    const height = leaflet.getSize().y;
+    let scrolled = 0;
+    vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => scrolled);
+    document.querySelector('.direction-bar')!.getBoundingClientRect = () => ({ bottom: 20 - scrolled }) as DOMRect;
+    document.querySelector('.target-card')!.getBoundingClientRect = () => ({ top: height * 0.7 - scrolled }) as DOMRect;
+    const setView = vi.spyOn(leaflet, 'setView').mockReturnValue(leaflet);
+    const shownAt = () => {
+      map.selectVehicle('gone', { pan: true, at: { lat: 41.53, lon: 2.43 } });
+      const [center, zoom] = setView.mock.lastCall!;
+      return height / 2 + leaflet.project([41.53, 2.43], zoom).y - leaflet.project(center, zoom).y;
+    };
+    const top = shownAt();
+    expect(top).toBeLessThan(height / 2 - 5);
+    scrolled = 400;
+    expect(shownAt()).toBeCloseTo(top, 3);
   });
 
   it('leaves room for the panels when it fits the route', async () => {

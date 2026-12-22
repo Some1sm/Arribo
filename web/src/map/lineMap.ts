@@ -7,7 +7,7 @@ import { serviceArea } from '../shared/serviceArea';
 import { prefersReducedMotion } from '../shared/settings';
 import { esc } from '../shared/text';
 import { createBaseMap } from './base';
-import { fitOptions } from './lineFit';
+import { centerInView, fitOptions } from './lineFit';
 import { createRouteLayer } from './lineStops';
 import { createVehicleLayer } from './lineVehicles';
 import type { LineMap, LineMapFactory, LineOnMap, TrafficSegment } from './types';
@@ -153,11 +153,8 @@ export const createLineMap: LineMapFactory = (element, { theme, handlers }): Lin
         if (pair) at = L.latLng(pair.lat, pair.lon);
       }
       if (options?.pan && at) {
-        map.setView(at, Math.max(map.getZoom(), 15), prefersReducedMotion() ? { animate: false } : { animate: true, duration: 0.6 });
-      }
-      if (options?.popup && id) {
-        const card = vehicles.popup(id);
-        if (card) handlers.onVehicle(card.vehicle, card.html);
+        const zoom = Math.max(map.getZoom(), 15);
+        map.setView(centerInView(map, at, zoom), zoom, prefersReducedMotion() ? { animate: false } : { animate: true, duration: 0.6 });
       }
     },
     showTrail(points, color) {
@@ -178,8 +175,9 @@ export const createLineMap: LineMapFactory = (element, { theme, handlers }): Lin
       if (!pair) return;
       // Leaflet cannot fly on a map without a size (behind another tab of the phone view).
       const size = map.getSize();
-      if (prefersReducedMotion() || !size.x || !size.y) map.setView([pair.lat, pair.lon], 16, { animate: false });
-      else map.flyTo([pair.lat, pair.lon], 16, { duration: 1 });
+      const center = centerInView(map, L.latLng(pair.lat, pair.lon), 16);
+      if (prefersReducedMotion() || !size.x || !size.y) map.setView(center, 16, { animate: false });
+      else map.flyTo(center, 16, { duration: 1 });
       refreshSize();
       route.focus(pair.lat, pair.lon, id);
     },

@@ -13,11 +13,13 @@ export function fitOptions(size: { x: number; y: number }): L.FitBoundsOptions {
   if (!window.matchMedia?.(DESKTOP).matches) {
     if (size.y < 140 || size.x < 120) return plain;
     // Phone and tablet: the direction bar lies over the top, the arrivals sheet over the bottom.
+    // Both scroll with the page and the map does not: measured as with the page at its top.
+    const scrolled = window.scrollY || 0;
     const top = q('#map-container')?.getBoundingClientRect().top || 0;
-    const barBottom = q('#view-active-line .direction-bar')?.getBoundingClientRect().bottom || top;
-    const sheetTop = q('#view-active-line .target-card')?.getBoundingClientRect().top || top + size.y;
-    let above = Math.max(48, Math.min(Math.round(barBottom - top + 60), Math.floor(size.y * 0.38)));
-    let below = Math.max(36, Math.min(Math.round(top + size.y - sheetTop + 20), Math.floor(size.y * 0.38)));
+    const barBottom = q('#view-active-line .direction-bar')?.getBoundingClientRect().bottom ?? top - scrolled;
+    const sheetTop = q('#view-active-line .target-card')?.getBoundingClientRect().top ?? top + size.y - scrolled;
+    let above = Math.max(48, Math.min(Math.round(barBottom + scrolled - top + 60), Math.floor(size.y * 0.38)));
+    let below = Math.max(36, Math.min(Math.round(top + size.y - sheetTop - scrolled + 20), Math.floor(size.y * 0.38)));
     const max = Math.floor(size.y * 0.65);
     if (above + below > max) {
       const k = max / (above + below);
@@ -33,4 +35,13 @@ export function fitOptions(size: { x: number; y: number }): L.FitBoundsOptions {
     paddingTopLeft: [Math.min(panel + 48, Math.floor(size.x * 0.45)), 88],
     paddingBottomRight: [48, Math.min(dock + 56, Math.floor(size.y * 0.62))],
   };
+}
+
+/** The centre that puts a point in the middle of what the panels leave free of the map. */
+export function centerInView(map: L.Map, at: L.LatLng, zoom: number): L.LatLng {
+  const { paddingTopLeft, paddingBottomRight } = fitOptions(map.getSize());
+  if (!paddingTopLeft || !paddingBottomRight) return at;
+  const [left, top] = paddingTopLeft as [number, number];
+  const [right, bottom] = paddingBottomRight as [number, number];
+  return map.unproject(map.project(at, zoom).add([(right - left) / 2, (bottom - top) / 2]), zoom);
 }

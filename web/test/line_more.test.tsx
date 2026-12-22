@@ -58,7 +58,7 @@ describe('finding a vehicle on the map', () => {
     await open({ direction: '0', stops: STOPS, activeBuses: [bus('71'), bus('72')] });
     dialogs.inspectStop({ id: 'S1', name: 'Parada 1' });
     focusVehicle({});
-    expect(map.selectVehicle).toHaveBeenLastCalledWith('71', expect.objectContaining({ pan: true, popup: true }));
+    expect(map.selectVehicle).toHaveBeenLastCalledWith('71', { pan: true, at: { lat: expect.any(Number), lon: expect.any(Number) } });
     flush();
     expect(dialogs.inspectedStop()).toBeNull();
   });
