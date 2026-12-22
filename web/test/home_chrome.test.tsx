@@ -347,6 +347,24 @@ describe('zone picker', () => {
     expect(shown()).toBe(false);
   });
 
+  it('follows the language without asking again, and a refused position shows no alert', async () => {
+    const fetch = fetcher();
+    vi.stubGlobal('fetch', fetch);
+    const alert = vi.fn();
+    vi.stubGlobal('alert', alert);
+    geolocation({ getCurrentPosition: (_ok: unknown, refused: (err: { code: number }) => void) => refused({ code: 1 }) });
+    await open();
+    await setLang('en');
+    flush();
+    expect(pill()).toBe(t('zones.previewFound', { stops: 2, lines: 2, r: '800 m' }));
+    click($('#btn-zone-picker-gps'));
+    geolocation(undefined);
+    click($('#btn-zone-picker-gps'));
+    await pass(300);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(alert).not.toHaveBeenCalled();
+  });
+
   it('cancels its requests on close and ignores GPS outside a secure context', async () => {
     const { fetch, calls } = hangingFetch();
     vi.stubGlobal('fetch', fetch);

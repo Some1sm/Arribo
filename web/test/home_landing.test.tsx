@@ -5,6 +5,7 @@
 import { createSignal, flush } from 'solid-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FilterChips } from '../src/pages/home/landing/FilterChips';
+import { createFavArrivals } from '../src/pages/home/landing/favArrivals';
 import { Favorites } from '../src/pages/home/landing/Favorites';
 import { Hero } from '../src/pages/home/landing/Hero';
 import { LineList } from '../src/pages/home/landing/LineList';
@@ -302,6 +303,24 @@ describe('favourites', () => {
     flush();
     await pass();
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops a late answer and keeps what it knew when a run is aborted', async () => {
+    const { fetch, calls } = hangingFetch();
+    vi.stubGlobal('fetch', fetch);
+    const arrivals = createFavArrivals();
+    const stops = [{ id: '101', lines: ['3'] }];
+    const answer = (destination: string) => reply({ data: { 101: { departures: [{ destination }] } } });
+    void arrivals.fetch(stops);
+    void arrivals.fetch(stops);
+    expect(calls[0]!.signal.aborted).toBe(true);
+    calls[1]!.answer.resolve(answer('Fresh'));
+    calls[0]!.answer.resolve(answer('Stale'));
+    await pass();
+    void arrivals.fetch(stops);
+    arrivals.cancel();
+    await pass();
+    expect(arrivals.get('101')).toEqual({ status: 'ok', departures: [{ destination: 'Fresh' }] });
   });
 
   it('asks another operator one line at a time and says when nothing could be read', async () => {
