@@ -4,12 +4,7 @@ package main
 // temporary table that SQL joins against. The tests use it to check the
 // readers of historydb_rows.go against plain SQL over the views.
 
-import (
-	"database/sql"
-	"strings"
-)
-
-const csvFilterInsertBatchSize = 500
+import "database/sql"
 
 type serviceSQL struct{ visits, logs string }
 
@@ -40,7 +35,7 @@ func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 			filter += " AND id <= ?"
 			args = append(args, o.maxID)
 		}
-		if _, _, err := r.populateExcludedTable(name, table, tsCol, filter, args, isVisits, idx, 0); err != nil {
+		if err := r.populateExcludedTable(name, table, tsCol, filter, args, isVisits, idx); err != nil {
 			return "", err
 		}
 		return " AND id NOT IN (SELECT id FROM temp." + name + ")", nil
@@ -63,36 +58,16 @@ func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
 	return out, nil
 }
 
-func (r *dbReader) insertExcludedBatch(tempName string, chunk []int64) error {
-	var qb strings.Builder
-	qb.WriteString("INSERT INTO temp.")
-	qb.WriteString(tempName)
-	qb.WriteString(" (id) VALUES ")
-	args := make([]any, len(chunk))
-	for i, id := range chunk {
-		if i > 0 {
-			qb.WriteByte(',')
-		}
-		qb.WriteString("(?)")
-		args[i] = id
-	}
-	return r.exec(qb.String(), args...)
-}
-
-func (r *dbReader) populateExcludedTable(tempName, table, tsCol, filterSQL string, args []any, isVisits bool, idx *anomalyIndex, maxRetainIDs int) ([]int64, bool, error) {
-	var q string
+// populateExcludedTable fills temp.<name> with the ids of the rows the
+// statistics leave out.
+func (r *dbReader) populateExcludedTable(tempName, table, tsCol, filterSQL string, args []any, isVisits bool, idx *anomalyIndex) error {
+	firstTs := tsCol
 	if isVisits {
-		q = `SELECT id, vehicle_id, line_code, first_ts, last_ts, delay_mins, stop_name FROM ` + table +
-			` WHERE ` + tsCol + ` >= ? AND ` + tsCol + ` <= ?` + filterSQL
-	} else {
-		q = `SELECT id, vehicle_id, line_code, timestamp, delay_mins, stop_name FROM ` + table +
-			` WHERE ` + tsCol + ` >= ? AND ` + tsCol + ` <= ?` + filterSQL
+		firstTs = "first_ts"
 	}
-	var (
-		retained  []int64
-		overLimit bool
-	)
-	err := r.withDeferredTx(func() error {
+	q := `SELECT id, vehicle_id, line_code, ` + firstTs + `, ` + tsCol + `, delay_mins, stop_name FROM ` + table +
+		` WHERE ` + tsCol + ` >= ? AND ` + tsCol + ` <= ?` + filterSQL
+	return r.withDeferredTx(func() error {
 		if err := r.exec("CREATE TEMP TABLE IF NOT EXISTS " + tempName + " (id INTEGER PRIMARY KEY)"); err != nil {
 			return err
 		}
@@ -106,76 +81,31 @@ func (r *dbReader) populateExcludedTable(tempName, table, tsCol, filterSQL strin
 		defer cancel()
 		defer rows.Close()
 		var (
-			batch                                  = make([]int64, 0, csvFilterInsertBatchSize)
-			retain                                 = maxRetainIDs > 0
-			excludedCount                          int
-			idVal                                  int64
-			vehNS, lineNS, stopNS, lastLineNS      sql.NullString
-			firstTsVal, lastTsVal, tsVal, delayVal numScan
-			lastLineAny                            any
-			lineCacheInit                          bool
+			ids                  []int64
+			id                   int64
+			vehicle, line, stop  sql.NullString
+			first, last, delayed numScan
 		)
 		for rows.Next() {
-			if isVisits {
-				err = rows.Scan(&idVal, &vehNS, &lineNS, &firstTsVal, &lastTsVal, &delayVal, &stopNS)
-			} else {
-				err = rows.Scan(&idVal, &vehNS, &lineNS, &tsVal, &delayVal, &stopNS)
-			}
-			if err != nil {
+			if err := rows.Scan(&id, &vehicle, &line, &first, &last, &delayed, &stop); err != nil {
 				return err
 			}
-			if !lineCacheInit || lineNS != lastLineNS {
-				lastLineNS, lastLineAny, lineCacheInit = lineNS, nullStrToAny(lineNS), true
-			}
 			excluded := false
-			if isVisits {
-				if vehNS.Valid && lineNS.Valid && firstTsVal.valid {
-					excluded = idx.hasOverlapping(vehNS.String, lineNS.String, firstTsVal.f, lastTsVal.f)
-				}
-				if !excluded {
-					excluded = isTelemetryAnomalyValues(lastTsVal.valid && truthyNum(lastTsVal.f), lastTsVal.f, delayVal.f, stopNS.String, lastLineAny)
-				}
-			} else {
-				if vehNS.Valid && lineNS.Valid {
-					excluded = idx.hasCovering(vehNS.String, lineNS.String, tsVal.f)
-				}
-				if !excluded {
-					excluded = isTelemetryAnomalyValues(tsVal.valid && truthyNum(tsVal.f), tsVal.f, delayVal.f, stopNS.String, lastLineAny)
+			if vehicle.Valid && line.Valid {
+				switch {
+				case !isVisits:
+					excluded = idx.hasCovering(vehicle.String, line.String, last.f)
+				case first.valid:
+					excluded = idx.hasOverlapping(vehicle.String, line.String, first.f, last.f)
 				}
 			}
-			if !excluded {
-				continue
-			}
-			excludedCount++
-			if retain {
-				if excludedCount <= maxRetainIDs {
-					retained = append(retained, idVal)
-				} else {
-					retained = nil
-					retain = false
-					overLimit = true
-				}
-			}
-			batch = append(batch, idVal)
-			if len(batch) >= csvFilterInsertBatchSize {
-				if err := r.insertExcludedBatch(tempName, batch); err != nil {
-					return err
-				}
-				batch = batch[:0]
+			if excluded || isTelemetryAnomalyValues(last.valid && truthyNum(last.f), last.f, delayed.f, stop.String, nullStrToAny(line)) {
+				ids = append(ids, id)
 			}
 		}
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		if len(batch) > 0 {
-			if err := r.insertExcludedBatch(tempName, batch); err != nil {
-				return err
-			}
-		}
-		return nil
+		return r.execInts("INSERT INTO temp."+tempName+" (id) VALUES (?)", ids)
 	})
-	if err != nil {
-		return nil, false, err
-	}
-	return retained, overLimit, nil
 }

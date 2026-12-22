@@ -457,17 +457,10 @@ func TestCsvExportPhantomSnapshotCacheMultiPageParityAndSQLCounts(t *testing.T) 
 
 	// Capture uncached reference outputs for 4 pages of delay_logs (pageSize=5)
 	// and 3 pages of stop_visits (pageSize=3) by clearing cache before each call.
-	clearSnapCache := func() {
-		h.csvSnapMu.Lock()
-		h.csvSnaps = nil
-		h.readerSnaps = nil
-		h.csvSnapMu.Unlock()
-	}
-
 	const hours = 168.0
 	uncachedLogs := make([]*Obj, 4)
 	for p := 1; p <= 4; p++ {
-		clearSnapCache()
+		h.clearCsvSnaps()
 		uncachedLogs[p-1] = h.exportDelayLogsCsv(hours, float64(p), 5.0)
 		if !uncachedLogs[p-1].IsUndef("error") {
 			t.Fatalf("uncached delay_logs page %d error: %v", p, uncachedLogs[p-1].Get("error"))
@@ -475,31 +468,23 @@ func TestCsvExportPhantomSnapshotCacheMultiPageParityAndSQLCounts(t *testing.T) 
 	}
 	uncachedVisits := make([]*Obj, 3)
 	for p := 1; p <= 3; p++ {
-		clearSnapCache()
+		h.clearCsvSnaps()
 		uncachedVisits[p-1] = h.exportStopVisitsCsv(hours, float64(p), 3.0)
 		if !uncachedVisits[p-1].IsUndef("error") {
 			t.Fatalf("uncached stop_visits page %d error: %v", p, uncachedVisits[p-1].Get("error"))
 		}
 	}
 
-	// Now run cached multi-page exports across BOTH tables with queryHook counting SQL ops.
-	clearSnapCache()
-	var phantomRuns, countRuns, totalSQL atomic.Int64
-	h.queryHook = func(q string) {
-		totalSQL.Add(1)
-		if strings.Contains(q, "INDEXED BY idx_delay_veh_cover") && strings.Contains(q, "ORDER BY vehicle_id, timestamp, id") {
-			phantomRuns.Add(1)
-		}
-		if strings.Contains(q, "SELECT COUNT(*) as total") {
-			countRuns.Add(1)
-		}
-	}
+	// Now run cached multi-page exports across BOTH tables, counting queries.
+	h.clearCsvSnaps()
+	queries := countStorageQueries(h)
 	defer func() { h.queryHook = nil }()
 
-	// Page 1..4 of delay_logs.
+	// The first page finds the phantom stretches, counts and reads. What the
+	// finder costs on its own is coldWalks - 2.
+	var coldWalks int64
 	for p := 1; p <= 4; p++ {
-		beforePhantom := phantomRuns.Load()
-		beforeCount := countRuns.Load()
+		walks, counts := queries.delayWalks.Load(), queries.csvCounts.Load()
 		got := h.exportDelayLogsCsv(hours, float64(p), 5.0)
 		if !got.IsUndef("error") {
 			t.Fatalf("cached delay_logs page %d error: %v", p, got.Get("error"))
@@ -511,17 +496,19 @@ func TestCsvExportPhantomSnapshotCacheMultiPageParityAndSQLCounts(t *testing.T) 
 			t.Errorf("delay_logs page %d meta mismatch: got total=%v pages=%v, want total=%v pages=%v",
 				p, got.Num("total"), got.Num("totalPages"), uncachedLogs[p-1].Num("total"), uncachedLogs[p-1].Num("totalPages"))
 		}
-		// Warm pages repopulate temp.excluded_logs from cached excludedIDs after dbReader.close()
-		// drops temp tables, without re-running findPhantomStretches or COUNT(*).
-		if p >= 2 && (phantomRuns.Load() != beforePhantom || countRuns.Load() != beforeCount) {
-			t.Errorf("delay_logs warm page %d unexpectedly re-ran phantom/count queries", p)
+		if p == 1 {
+			coldWalks = queries.delayWalks.Load() - walks
+			if coldWalks < 3 {
+				t.Errorf("cold page walked delays %d times, want the phantom scan, the count and the read", coldWalks)
+			}
+		} else if queries.delayWalks.Load()-walks != 1 || queries.csvCounts.Load() != counts {
+			t.Errorf("delay_logs warm page %d re-ran the phantom scan or the count", p)
 		}
 	}
 
-	// Page 1..3 of stop_visits for the same hoursBack should reuse findPhantomStretches!
+	// stop_visits of the same period reuses the phantom stretches.
 	for p := 1; p <= 3; p++ {
-		beforePhantom := phantomRuns.Load()
-		beforeCount := countRuns.Load()
+		walks, counts := queries.delayWalks.Load(), queries.csvCounts.Load()
 		got := h.exportStopVisitsCsv(hours, float64(p), 3.0)
 		if !got.IsUndef("error") {
 			t.Fatalf("cached stop_visits page %d error: %v", p, got.Get("error"))
@@ -533,74 +520,33 @@ func TestCsvExportPhantomSnapshotCacheMultiPageParityAndSQLCounts(t *testing.T) 
 			t.Errorf("stop_visits page %d meta mismatch: got total=%v pages=%v, want total=%v pages=%v",
 				p, got.Num("total"), got.Num("totalPages"), uncachedVisits[p-1].Num("total"), uncachedVisits[p-1].Num("totalPages"))
 		}
-		if p >= 2 && (phantomRuns.Load() != beforePhantom || countRuns.Load() != beforeCount) {
-			t.Errorf("stop_visits warm page %d unexpectedly re-ran phantom/count queries", p)
+		if queries.delayWalks.Load() != walks {
+			t.Errorf("stop_visits page %d re-ran the phantom scan", p)
+		}
+		if p >= 2 && queries.csvCounts.Load() != counts {
+			t.Errorf("stop_visits warm page %d counted again", p)
 		}
 	}
-
-	if got := phantomRuns.Load(); got != 1 {
-		t.Errorf("findPhantomStretches ran %d times across 7 pages of both tables, want 1", got)
+	if got := queries.csvCounts.Load(); got != 2 {
+		t.Errorf("rows counted %d times (once per table), want 2", got)
 	}
-	if got := countRuns.Load(); got != 2 {
-		t.Errorf("COUNT(*) ran %d times (once per table), want 2", got)
-	}
-
-	// Simulate another caller running serviceFilter on the pooled reader connection,
-	// overwriting temp.excluded_logs with a different scope.
-	rdr, err := h.acquireReader()
-	if err != nil {
-		t.Fatalf("acquireReader: %v", err)
-	}
-	if _, err := rdr.serviceFilter(serviceFilterOpts{
-		since:    float64(nowMs()) - 3600*1000,
-		until:    float64(nowMs()),
-		lineCode: "L2",
-		tables:   []string{"logs"},
-	}); err != nil {
-		rdr.close()
-		t.Fatalf("serviceFilter: %v", err)
-	}
-	rdr.close()
-
-	// Next CSV page must detect the invalidated connection generation, repopulate temp.excluded_logs
-	// from cached IDs (without re-running findPhantomStretches), and match uncached parity.
-	phantomBefore := phantomRuns.Load()
-	afterOverwrite := h.exportDelayLogsCsv(hours, 2.0, 5.0)
-	if afterOverwrite.Str("csv") != uncachedLogs[1].Str("csv") {
-		t.Errorf("delay_logs page 2 after pooled serviceFilter overwrite did not match uncached parity")
-	}
-	if phantomRuns.Load() != phantomBefore {
-		t.Errorf("expected repopulation from cached excludedIDs without re-running findPhantomStretches")
-	}
-
-	// Memory-cap fallback: set csvSnapMaxIDs=1 so excludedIDs exceeds cap, forcing setRelinkWindows + serviceFilter fallback.
-	clearSnapCache()
-	h.csvSnapMaxIDs = 1
-	phantomRuns.Store(0)
-	fb1 := h.exportDelayLogsCsv(hours, 1.0, 5.0)
-	fb2 := h.exportDelayLogsCsv(hours, 2.0, 5.0)
-	if fb1.Str("csv") != uncachedLogs[0].Str("csv") || fb2.Str("csv") != uncachedLogs[1].Str("csv") {
-		t.Errorf("memory-cap fallback CSV mismatch")
-	}
-	if got := phantomRuns.Load(); got != 1 {
-		t.Errorf("memory-cap fallback ran findPhantomStretches %d times, want 1", got)
-	}
-	h.csvSnapMaxIDs = 0
+	csvAllPages(t, func(p float64) *Obj { return h.exportDelayLogsCsv(hours, p, 5.0) }, 5)
+	csvAllPages(t, func(p float64) *Obj { return h.exportStopVisitsCsv(hours, p, 3.0) }, 3)
 
 	// TTL expiry test.
-	clearSnapCache()
+	h.clearCsvSnaps()
 	h.csvSnapTTL = 25 * time.Millisecond
-	phantomRuns.Store(0)
+	queries.delayWalks.Store(0)
 	_ = h.exportDelayLogsCsv(hours, 1.0, 5.0)
 	time.Sleep(40 * time.Millisecond)
 	_ = h.exportDelayLogsCsv(hours, 1.0, 5.0)
-	if got := phantomRuns.Load(); got != 2 {
-		t.Errorf("TTL expiry: findPhantomStretches ran %d times, want 2", got)
+	if got := queries.delayWalks.Load(); got != 2*coldWalks {
+		t.Errorf("TTL expiry: delays walked %d times over two exports, want %d", got, 2*coldWalks)
 	}
 	h.csvSnapTTL = 0
 
 	// Entry cap eviction test (cap = 8).
-	clearSnapCache()
+	h.clearCsvSnaps()
 	for i := 1; i <= csvFilterCacheMaxEntries+3; i++ {
 		_ = h.exportDelayLogsCsv(float64(i*12), 1.0, 5.0)
 	}
@@ -614,10 +560,10 @@ func TestCsvExportPhantomSnapshotCacheMultiPageParityAndSQLCounts(t *testing.T) 
 	// Closing HistoryDB clears cached snapshots and reader connection state.
 	h.close()
 	h.csvSnapMu.Lock()
-	snapsNil := h.csvSnaps == nil && h.csvSnapFlights == nil && h.readerSnaps == nil
+	snapsNil := h.csvSnaps == nil && h.csvSnapCalls == nil
 	h.csvSnapMu.Unlock()
 	if !snapsNil {
-		t.Errorf("expected HistoryDB.close to clear csvSnaps, csvSnapFlights, and readerSnaps")
+		t.Errorf("expected HistoryDB.close to clear csvSnaps and csvSnapCalls")
 	}
 }
 
@@ -771,13 +717,6 @@ func BenchmarkCsvExportMultiPageFiltered(b *testing.B) {
 		b.Fatalf("COMMIT: %v", err)
 	}
 
-	clearSnapCache := func() {
-		h.csvSnapMu.Lock()
-		h.csvSnaps = nil
-		h.readerSnaps = nil
-		h.csvSnapMu.Unlock()
-	}
-
 	b.Run("Uncached4Pages", func(b *testing.B) {
 		var sqlOps atomic.Int64
 		h.queryHook = func(string) { sqlOps.Add(1) }
@@ -785,7 +724,7 @@ func BenchmarkCsvExportMultiPageFiltered(b *testing.B) {
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
 			for p := 1; p <= 4; p++ {
-				clearSnapCache()
+				h.clearCsvSnaps()
 				res := h.exportDelayLogsCsv(168.0, float64(p), 100.0)
 				if !res.IsUndef("error") {
 					b.Fatalf("export error: %v", res.Get("error"))
@@ -802,7 +741,7 @@ func BenchmarkCsvExportMultiPageFiltered(b *testing.B) {
 		defer func() { h.queryHook = nil }()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			clearSnapCache()
+			h.clearCsvSnaps()
 			for p := 1; p <= 4; p++ {
 				res := h.exportDelayLogsCsv(168.0, float64(p), 100.0)
 				if !res.IsUndef("error") {
