@@ -154,6 +154,26 @@ describe('install and activate', () => {
   });
 });
 
+describe('pages', () => {
+  it.each(['/sources', '/fuentes'])('keeps %s under its own page, never the home page', async (alias) => {
+    await extendable('install');
+    page = '<script src="/assets/fonts-1.js"></script><p>sources</p>';
+    await get(alias, { mode: 'navigate' });
+    online = false;
+    expect(await (await get('/fonts', { mode: 'navigate' }))!.text()).toContain('sources');
+    expect(await (await get('/', { mode: 'navigate' }))!.text()).not.toContain('sources');
+  });
+
+  it('does not keep an unknown address, and answers it with the home page offline', async () => {
+    await extendable('install');
+    page = '<p>unknown</p>';
+    await get('/nope', { mode: 'navigate' });
+    expect([...stores.get(BUILD.cache)!.keys()]).not.toContain('/nope');
+    online = false;
+    expect(await (await get('/nope', { mode: 'navigate' }))!.text()).toBe('<html></html>');
+  });
+});
+
 describe('data cache', () => {
   it('never touches live data, other origins or writes', async () => {
     for (const url of ['/api/arrivals/1', '/api/fleet', '/api/fleet/events', '/api/plan?from=a', '/api/search/stops?q=a&x=1', 'https://other.test/api/lines']) {

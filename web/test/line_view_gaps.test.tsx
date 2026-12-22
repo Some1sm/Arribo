@@ -44,7 +44,7 @@ function body(url: string): unknown {
   if (url.includes('/stats')) return { success: true, stats: { totalVisits: 40, latePct: 8, avgDelayMins: 1 } };
   if (url.includes('/schedule') || url.includes('/trail')) return { success: false };
   if (url.includes('/target-eta')) {
-    const wanted = townStops.find((s) => url.includes(`stopId=${s.id}`) || url.includes(`stopId=${String(s.mouteStopId)}`)) ?? townStops[1]!;
+    const wanted = townStops.find((s) => url.includes(`stopId=${s.id}`) || url.includes(`stopId=${String((s as { mouteStopId?: string }).mouteStopId)}`)) ?? townStops[1]!;
     return {
       success: true,
       data: {
