@@ -24,7 +24,7 @@ func orderStationsAlongLine(stations []any, prof *rtLineProfile) {
 		n := 0
 		for _, d := range prof.Directions {
 			for _, s := range d.Stops {
-				key := strings.ToLower(s.Name)
+				key := strings.ToLower(tidyName(s.Name))
 				if _, seen := pos[key]; !seen {
 					pos[key] = n
 					n++
@@ -33,7 +33,7 @@ func orderStationsAlongLine(stations []any, prof *rtLineProfile) {
 		}
 	}
 	rank := func(o *Obj) (int, float64) {
-		if p, ok := pos[strings.ToLower(jsString(o.Get("station")))]; ok {
+		if p, ok := pos[strings.ToLower(tidyName(jsString(o.Get("station"))))]; ok {
 			return p, 0
 		}
 		return len(pos), -jsNumber(o.Get("avgDelay"))

@@ -1178,7 +1178,7 @@ func (s *movStatic) publishCatalog(lineIDs []int) {
 		op.Profiles[l.Code] = followRoads(prof)
 	}
 	if len(op.Lines) > 0 {
-		rtCatalog.Store(movAgencyID, op)
+		storeRTCatalog(movAgencyID, op)
 	}
 }
 
@@ -1240,28 +1240,16 @@ func cleanMovStopName(s string) string {
 	if strings.HasSuffix(s, "(") {
 		s = strings.TrimSpace(strings.TrimSuffix(s, "("))
 	}
-	return s
+	return tidyName(s)
 }
 
-// movTitle turns "VILASSAR DE DALT" into "Vilassar De Dalt"-like title case
-// for headsigns, keeping short words lower case ("de", "del", "la").
+// movTitle writes a headsign ("VILASSAR DE DALT") as names are shown,
+// whatever case the source used.
 func movTitle(s string) string {
 	if strings.EqualFold(strings.TrimSpace(s), "BCN") {
 		return "Barcelona"
 	}
-	words := strings.Fields(strings.ToLower(s))
-	small := map[string]bool{"de": true, "del": true, "la": true, "les": true, "el": true, "els": true, "i": true, "d'": true}
-	for i, w := range words {
-		if i > 0 && small[w] {
-			continue
-		}
-		r := []rune(w)
-		if len(r) > 0 {
-			r[0] = []rune(strings.ToUpper(string(r[0])))[0]
-		}
-		words[i] = string(r)
-	}
-	return strings.Join(words, " ")
+	return tidyName(strings.ToUpper(s))
 }
 
 // retryMissing asks again for the followed lines that have no routes

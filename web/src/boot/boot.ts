@@ -4,6 +4,7 @@
  * line, a page that does not show the landing first. Keep it tiny: it blocks the first paint.
  */
 import { HOME_WORDS, LINE_PARAMS } from '../shared/address';
+import { renamedHash } from '../shared/lineCodes';
 
 export interface BootFiles {
   /** Built files per language and namespace. */
@@ -46,11 +47,22 @@ function preloadAnswer(url: string): void {
   document.head.append(link);
 }
 
+/** An old link to a line that changed code: rewritten before the page reads the address. */
+function followRenamedLine(): void {
+  const hash = renamedHash(location.hash);
+  if (hash) history.replaceState(history.state, '', hash);
+}
+
 export function boot(files: BootFiles, page: string, namespaces: readonly string[], theme: string, lang: string): void {
   document.documentElement.setAttribute('data-theme', theme);
   for (const ns of namespaces) {
     const file = files.locales[lang]?.[ns];
     if (file) preload(file);
+  }
+  if (page === 'index') {
+    followRenamedLine();
+    // Registered before the app's own listeners, so they read the new address.
+    window.addEventListener('hashchange', followRenamedLine);
   }
   const line = page === 'index' && namesLine(location.hash, location.search);
   if (line) document.documentElement.classList.add(BOOT_LINE_CLASS);

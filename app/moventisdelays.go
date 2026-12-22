@@ -361,7 +361,7 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 	if static != nil {
 		for _, l := range static.Lines {
 			if l.Code != "" && l.Name != "" {
-				lineNames[l.Code] = l.Name
+				lineNames[l.Code] = tidyName(l.Name)
 			}
 		}
 		for _, rs := range static.Routes {

@@ -1,6 +1,7 @@
 /** Favourite stops and lines: the same localStorage keys and records as before the rewrite. */
 import { createSignal } from 'solid-js';
 import { t } from '../i18n/runtime';
+import { renamedLine } from '../lineCodes';
 
 export const FAV_STOPS_KEY = 'arribo_mataro_fav_stops';
 export const FAV_LINES_KEY = 'arribo_mataro_fav_lines';
@@ -41,9 +42,17 @@ function persist(key: string, value: unknown): void {
   try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* this page only */ }
 }
 
+/** A favourite saved before its line changed code. */
+function present(line: FavoriteLine): FavoriteLine {
+  const id = renamedLine(String(line.id));
+  if (!id) return line;
+  const bare = (ref: string) => ref.slice(ref.indexOf(':') + 1);
+  return { ...line, id, ...(line.code === bare(String(line.id)) ? { code: bare(id) } : {}) };
+}
+
 export function createFavorites() {
   let stopList = load<FavoriteStop>(FAV_STOPS_KEY, 100);
-  let lineList = load<FavoriteLine>(FAV_LINES_KEY, 50);
+  let lineList = load<FavoriteLine>(FAV_LINES_KEY, 50).map(present);
   const [stops, setStops] = createSignal<readonly FavoriteStop[]>(stopList);
   const [lines, setLines] = createSignal<readonly FavoriteLine[]>(lineList);
 
