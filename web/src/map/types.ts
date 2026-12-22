@@ -1,7 +1,11 @@
 /** What the pages ask of the maps. The implementations import Leaflet; this file must not. */
 import type { DirectionShape, LatLon, LineStop, Vehicle } from '../shared/api/line';
 import type { CatalogLine, Operator } from '../shared/api/lines';
+import type { CardMarkup } from '../shared/a11y/mapPopup';
 import type { MapTheme } from './base';
+
+/** The card of a pressed vehicle, shown as a dialog by the page. */
+export type VehicleCard = CardMarkup;
 
 /** A line as the line map draws it. */
 export interface LineOnMap {
@@ -83,8 +87,8 @@ export interface NetworkMapHandlers {
   onZoomedIn: (zoomedIn: boolean) => void;
   openLine: (lineId: string) => void;
   openRailLine: (lineRef: string) => void;
-  /** "Share" in a bus popup. */
-  share: (vehicleId: string, line: string) => void;
+  /** A vehicle was pressed, or the one whose card is open has news. */
+  onVehicle: (card: VehicleCard) => void;
 }
 
 /** The map of the whole network on the landing page. */
@@ -103,6 +107,8 @@ export interface NetworkMap {
   zoomAt: (event: MouseEvent, direction: 1 | -1) => void;
   /** Back to the view before the first wheel step. */
   resetView: () => void;
+  /** The page closed the card: no more news of that vehicle. */
+  releaseVehicle: () => void;
   setTheme: (theme: MapTheme) => void;
   setWheelZoom: (on: boolean) => void;
   refreshSize: () => void;

@@ -185,14 +185,12 @@
   background: #ffffff !important;
 }
 
-[data-theme="light"] .arribo-bus-popup .leaflet-popup-close-button,
 [data-theme="light"] .leaflet-popup-close-button {
   background: rgba(15, 23, 42, 0.06) !important;
   border-color: rgba(15, 23, 42, 0.12) !important;
   color: var(--text-secondary) !important;
 }
 
-[data-theme="light"] .arribo-bus-popup .leaflet-popup-close-button:hover,
 [data-theme="light"] .leaflet-popup-close-button:hover {
   background: rgba(15, 23, 42, 0.12) !important;
   color: var(--text-primary) !important;

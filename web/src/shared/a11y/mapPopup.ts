@@ -1,83 +1,37 @@
-/**
- * Redraws a map popup that is open without losing its opened notice or the focus, and wires
- * the share button once. Knows nothing of Leaflet: src/map passes its markers in.
- */
+/** What the cards of the maps share: redrawing one that is open, and the buttons that open a line. */
 
-export interface PopupMarker {
-  getPopup?: () => unknown;
-  isPopupOpen?: () => boolean;
-  setPopupContent?: (html: string) => unknown;
-  on?: (event: string, handler: () => void) => unknown;
+export interface CardNotices {
+  ghostNoticeOpen: boolean;
+  sourceNoticeOpen: boolean;
 }
 
-const noticeOpen = new WeakMap<object, boolean>();
-const cleanupBound = new WeakSet<object>();
-
-function popupRoot(marker: PopupMarker): HTMLElement | null {
-  const popup = marker.getPopup?.() as
-    | { getElement?: () => HTMLElement | undefined; _contentNode?: HTMLElement; _container?: HTMLElement }
-    | null
-    | undefined;
-  return popup?.getElement?.() || popup?._contentNode || popup?._container || null;
+/** Markup of a vehicle's card, every value in it escaped by src/map. */
+export interface CardMarkup {
+  html: (notices: CardNotices) => string;
 }
 
-export function clearMarkerPopupState(marker: PopupMarker): void {
-  noticeOpen.delete(marker);
+const BUTTONS = ['data-toggle-ghost-notice', 'data-toggle-source-notice', 'data-open-line', 'data-open-rail-line', 'data-share-vehicle'];
+const drawn = new WeakMap<HTMLElement, string>();
+
+/** Draws a card in `root`, keeping its opened notices and the focus unless it is a `fresh` one. */
+export function redrawCard(root: HTMLElement, card: CardMarkup, fresh = false): void {
+  const isOpen = (kind: string) => !fresh && Boolean(root.querySelector(`.map-popup-${kind}-notice.is-open`));
+  const html = card.html({ ghostNoticeOpen: isOpen('ghost'), sourceNoticeOpen: isOpen('source') });
+  // The same again would only take the button from under a finger.
+  if (!fresh && drawn.get(root) === html) return;
+  drawn.set(root, html);
+  const focused = root.contains(document.activeElement) ? document.activeElement : null;
+  const button = focused && BUTTONS.find((name) => focused.hasAttribute(name));
+  root.innerHTML = html;
+  if (button) root.querySelector<HTMLElement>(`[${button}]`)?.focus({ preventScroll: true });
 }
 
-export function refreshMarkerPopup(
-  marker: PopupMarker | null | undefined,
-  buildHtml: (state: { ghostNoticeOpen: boolean }) => string,
-  options: { onlyIfOpen?: boolean; toggleSelector?: string; noticeSelector?: string } = {},
-): boolean {
-  if (!marker?.setPopupContent) return false;
-  const isOpen = Boolean(marker.isPopupOpen?.());
-  if (options.onlyIfOpen !== false && !isOpen) return false;
-  const toggleSelector = options.toggleSelector || '[data-toggle-ghost-notice]';
-  const noticeSelector = options.noticeSelector || '.map-popup-ghost-notice';
-  let ghostNoticeOpen = false;
-  let toggleHadFocus = false;
-
-  if (isOpen) {
-    if (marker.on && !cleanupBound.has(marker)) {
-      cleanupBound.add(marker);
-      marker.on('popupclose', () => noticeOpen.delete(marker));
-      marker.on('remove', () => noticeOpen.delete(marker));
-    }
-    const root = popupRoot(marker);
-    const toggle = root?.querySelector(toggleSelector) ?? null;
-    const notice = root?.querySelector(noticeSelector) ?? null;
-    if (notice || toggle) {
-      ghostNoticeOpen = Boolean(notice?.classList.contains('is-open') || toggle?.getAttribute('aria-expanded') === 'true');
-      if (ghostNoticeOpen) noticeOpen.set(marker, true);
-      else noticeOpen.delete(marker);
-    } else {
-      ghostNoticeOpen = Boolean(noticeOpen.get(marker));
-    }
-    toggleHadFocus = Boolean(toggle && toggle.contains(document.activeElement));
-  }
-
-  marker.setPopupContent(buildHtml({ ghostNoticeOpen }));
-  if (isOpen && toggleHadFocus) popupRoot(marker)?.querySelector<HTMLElement>(toggleSelector)?.focus({ preventScroll: true });
-  return true;
-}
-
-const popupsBound = new WeakSet<HTMLElement>();
-
-export function bindMapPopupHandlers(
-  popupOrRoot: HTMLElement | { getElement: () => HTMLElement | undefined } | null | undefined,
-  handlers: { share?: (vehicle: string, line: string) => void; click?: (event: MouseEvent) => void },
-): boolean {
-  const root = popupOrRoot && 'getElement' in popupOrRoot ? popupOrRoot.getElement() : popupOrRoot;
-  if (!root || popupsBound.has(root)) return false;
-  popupsBound.add(root);
-  root.addEventListener('click', (event) => {
-    const share = (event.target as Element | null)?.closest<HTMLElement>('[data-share-vehicle]');
-    if (share && handlers.share) {
-      handlers.share(share.dataset.shareVehicle ?? '', share.dataset.shareLine ?? '');
-      return;
-    }
-    handlers.click?.(event);
-  });
-  return true;
+/** Opens the line of the pressed "open line" button; false when the click was on something else. */
+export function openLineFrom(event: Event, open: { openLine: (id: string) => void; openRailLine: (ref: string) => void }): boolean {
+  const target = event.target as Element | null;
+  const rail = target?.closest<HTMLElement>('[data-open-rail-line]')?.dataset.openRailLine;
+  const code = target?.closest<HTMLElement>('[data-open-line]')?.dataset.openLine?.trim().replace(/^L/i, '');
+  if (rail) open.openRailLine(rail);
+  else if (code) open.openLine(code);
+  return Boolean(rail || code);
 }

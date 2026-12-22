@@ -1,38 +1,13 @@
-import { describe, expect, it, vi } from 'vitest';
-import { bindMapPopupHandlers, refreshMarkerPopup } from '../src/shared/a11y/mapPopup';
+import { expect, it, vi } from 'vitest';
+import { openLineFrom } from '../src/shared/a11y/mapPopup';
 
-describe('map popup', () => {
-  it('wires the share button once and passes other clicks on', () => {
-    document.body.innerHTML = '<div><button data-share-vehicle="71" data-share-line="3"><span>share</span></button><p>x</p></div>';
-    const root = document.querySelector('div')!;
-    const share = vi.fn();
-    const click = vi.fn();
-    expect(bindMapPopupHandlers({ getElement: () => root }, { share, click })).toBe(true);
-    expect(bindMapPopupHandlers(root, { share, click })).toBe(false);
-    root.querySelector('span')!.click();
-    expect(share).toHaveBeenCalledTimes(1);
-    expect(share).toHaveBeenCalledWith('71', '3');
-    expect(click).not.toHaveBeenCalled();
-    root.querySelector('p')!.click();
-    expect(click).toHaveBeenCalledTimes(1);
-  });
-
-  it('redraws an open popup without closing its notice or losing the focus', () => {
-    const root = document.body.appendChild(document.createElement('div'));
-    let open = true;
-    const marker = {
-      isPopupOpen: () => open,
-      getPopup: () => ({ getElement: () => root }),
-      setPopupContent: (html: string) => { root.innerHTML = html; },
-    };
-    const build = vi.fn(({ ghostNoticeOpen }: { ghostNoticeOpen: boolean }) =>
-      `<button data-toggle-ghost-notice aria-expanded="${ghostNoticeOpen}">?</button>`);
-    root.innerHTML = '<button data-toggle-ghost-notice aria-expanded="true">?</button>';
-    root.querySelector('button')!.focus();
-    expect(refreshMarkerPopup(marker, build)).toBe(true);
-    expect(build).toHaveBeenLastCalledWith({ ghostNoticeOpen: true });
-    expect(document.activeElement).toBe(root.querySelector('button'));
-    open = false;
-    expect(refreshMarkerPopup(marker, build)).toBe(false);
-  });
+it('opens the line of the pressed button, whichever kind it is', () => {
+  document.body.innerHTML = '<div><button data-open-line="L3"><span>a</span></button><button data-open-rail-line="fgc:R5"><i>b</i></button><p>x</p></div>';
+  const open = { openLine: vi.fn(), openRailLine: vi.fn() };
+  const opened: boolean[] = [];
+  document.querySelector('div')!.addEventListener('click', (event) => opened.push(openLineFrom(event, open)));
+  for (const pressed of ['span', 'i', 'p']) document.querySelector<HTMLElement>(pressed)!.click();
+  expect(opened).toEqual([true, true, false]);
+  expect(open.openLine).toHaveBeenCalledExactlyOnceWith('3');
+  expect(open.openRailLine).toHaveBeenCalledExactlyOnceWith('fgc:R5');
 });

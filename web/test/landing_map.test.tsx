@@ -9,7 +9,7 @@ import { readFilter, saveFilter } from '../src/pages/home/landing/network/filter
 import { shareBus } from '../src/pages/home/landing/network/share';
 import { buildCatalog } from '../src/pages/home/state/catalog';
 import { setLandingFilter } from '../src/pages/home/state/landing';
-import { goHome, openLine } from '../src/pages/home/state/route';
+import { goHome, openLine, route } from '../src/pages/home/state/route';
 import { ModalFocusManager } from '../src/shared/a11y/modal';
 import { mainNs } from '../src/shared/i18n/ns/main';
 import { commonNs } from '../src/shared/i18n/ns/common';
@@ -28,7 +28,7 @@ vi.mock('../src/map/networkMap', () => ({
   },
 }));
 
-const methods = ['setCatalog', 'setLineFilter', 'setUserFilter', 'setAllBusRoutes', 'applySnapshot', 'fit', 'zoomAt', 'resetView', 'setTheme', 'setWheelZoom', 'refreshSize', 'pause', 'resume', 'destroy'] as const;
+const methods = ['setCatalog', 'setLineFilter', 'setUserFilter', 'setAllBusRoutes', 'applySnapshot', 'fit', 'zoomAt', 'resetView', 'releaseVehicle', 'setTheme', 'setWheelZoom', 'refreshSize', 'pause', 'resume', 'destroy'] as const;
 const spies = () => fake.map as unknown as Record<(typeof methods)[number], ReturnType<typeof vi.fn>>;
 
 let dispose: (() => void) | undefined;
@@ -131,6 +131,28 @@ describe('landing map section', () => {
     await setLang('en');
     flush();
     expect($('#network-map-fleet-full').textContent).toContain('1,203');
+  });
+
+  it('shows a pressed vehicle in a dialog that follows it, and opens its line', async () => {
+    await open();
+    const card = (text: string) => ({ html: () => `<div class="map-popup-card">${text}<button data-open-rail-line="sagales:710">x</button></div>` });
+    fake.handlers.onVehicle(card('4 min'));
+    await tick();
+    const dialog = $('#network-vehicle-backdrop');
+    expect(dialog.classList.contains('active')).toBe(true);
+    fake.handlers.onVehicle(card('5 min'));
+    await tick();
+    expect($('#network-vehicle-body').textContent).toContain('5 min');
+    $('#network-vehicle-close-btn').click();
+    await tick();
+    expect(dialog.classList.contains('active')).toBe(false);
+    expect(spies().releaseVehicle).toHaveBeenCalled();
+    fake.handlers.onVehicle(card('6 min'));
+    await tick();
+    $('#network-vehicle-body [data-open-rail-line]').click();
+    await tick();
+    expect(dialog.classList.contains('active')).toBe(false);
+    expect(route().line).toBe('sagales:710');
   });
 
   it('expands the counter pill on a phone', async () => {

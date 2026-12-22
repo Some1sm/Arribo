@@ -1,6 +1,6 @@
 /** `#map-card`: the map of the open line with its title, counters, traffic and size controls. */
 import { createEffect, createSignal, For, onSettled, Show } from 'solid-js';
-import type { LineMap } from '../../../map/types';
+import type { LineMap, VehicleCard } from '../../../map/types';
 import { LatestRequest, isAbortError } from '../../../shared/api/client';
 import { stopId } from '../../../shared/api/line';
 import { isRailLineId } from '../../../shared/colors';
@@ -15,7 +15,8 @@ import { connectLineMap } from '../state/lineMap';
 import { activeLine, direction, routeNow } from '../state/route';
 import { lineOnMap, SECOND_COLOR, showsBoth } from './map/lineOnMap';
 import { MapResize } from './map/MapResize';
-import { VehicleDialog } from './map/VehicleDialog';
+import { shareVehicle } from '../state/vehicleActions';
+import { VehicleDialog } from '../VehicleDialog';
 
 interface TrafficAnswer {
   success?: boolean;
@@ -25,7 +26,7 @@ interface TrafficAnswer {
 export function MapCard(props: { active: boolean }) {
   const [map, setMap] = createSignal<LineMap | null>(null);
   const [traffic, setTraffic] = createSignal(false);
-  const [card, setCard] = createSignal<string | null>(null);
+  const [card, setCard] = createSignal<VehicleCard | null>(null);
   const [opened, setOpened] = createSignal(false);
   const [broken, setBroken] = createSignal(false);
   let container: HTMLDivElement | undefined;
@@ -101,7 +102,7 @@ export function MapCard(props: { active: boolean }) {
             selectVehicle(id || null);
             made?.selectVehicle(id || null);
             setOpened(true);
-            setCard(html);
+            setCard({ html: () => html });
           },
         },
       });
@@ -274,7 +275,7 @@ export function MapCard(props: { active: boolean }) {
       <MapResize target={() => container} onResize={() => map()?.refreshSize()} ref={(api) => { resize = api; }} />
 
       <Show when={opened()}>
-        <VehicleDialog card={card()} lineId={lineView()?.line ?? ''} lineCode={code()} onClose={close} />
+        <VehicleDialog id="vehicle-modal" card={card()} onShare={shareVehicle} onClose={close} />
       </Show>
     </div>
   );

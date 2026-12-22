@@ -50,7 +50,7 @@ function answers(url: string): Response {
 
 async function start(handlers: Partial<NetworkMapHandlers> = {}) {
   const all: NetworkMapHandlers = {
-    onCounts: vi.fn(), onLegend: vi.fn(), onZoomedIn: vi.fn(), openLine: vi.fn(), openRailLine: vi.fn(), share: vi.fn(), ...handlers,
+    onCounts: vi.fn(), onLegend: vi.fn(), onZoomedIn: vi.fn(), openLine: vi.fn(), openRailLine: vi.fn(), onVehicle: vi.fn(), ...handlers,
   };
   map = createNetworkMap(sized(), { theme: 'dark', handlers: all });
   map.setCatalog(LINES, OPERATORS);
@@ -224,13 +224,23 @@ describe('network map: popups and clicks', () => {
   const click = (lat: number, lon: number) => map!.leaflet.fire('click', { latlng: { lat, lng: lon } });
   const popup = () => map!.leaflet.getContainer().querySelector<HTMLElement>('.leaflet-popup');
 
-  it('opens the bus under the click, and its buttons work', async () => {
+  it('gives the page the card of the vehicle under the click, and its news until the page closes it', async () => {
     const handlers = await start();
+    const onVehicle = vi.mocked(handlers.onVehicle);
+    const card = () => onVehicle.mock.lastCall![0].html({ ghostNoticeOpen: false, sourceNoticeOpen: false });
     map!.leaflet.setView([41.53, 2.43], 15, { animate: false });
     click(41.53, 2.43);
-    expect(popup()?.classList.contains('arribo-bus-popup')).toBe(true);
-    popup()!.querySelector<HTMLElement>('[data-open-line]')!.click();
-    expect(handlers.openLine).toHaveBeenCalledWith('1');
+    expect(popup()).toBeNull();
+    expect(card()).toContain('data-open-line="L1"');
+    map!.applySnapshot([{ id: 'b1', lat: 41.53, lon: 2.43, lineCode: 'L1', destination: 'Cirera' }]);
+    expect(card()).toContain('Cirera');
+    map!.releaseVehicle();
+    const calls = onVehicle.mock.calls.length;
+    map!.applySnapshot([{ id: 'b1', lat: 41.53, lon: 2.43, lineCode: 'L1', destination: 'Rocafonda' }]);
+    expect(onVehicle.mock.calls.length).toBe(calls);
+    map!.leaflet.setView([41.55, 1.95], 15, { animate: false });
+    click(41.55, 1.95);
+    expect(card()).toContain('data-open-rail-line="fgc:R5"');
   });
 
   it('lists the lines under a click on a route', async () => {

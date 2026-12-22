@@ -1,6 +1,5 @@
 /** Framing, theme colours and popups of the network map that need the page around it. */
 import type L from 'leaflet';
-import { refreshMarkerPopup } from '../shared/a11y/mapPopup';
 import { prefersReducedMotion } from '../shared/settings';
 import type { Tokens } from './networkFleet';
 
@@ -51,16 +50,4 @@ export function panPopupIntoView(map: L.Map, popup: L.Popup): void {
       map.panBy([Math.round(dx), Math.round(dy)], { animate: !prefersReducedMotion(), duration: 0.25 });
     }
   });
-}
-
-/** Redraws an open popup, keeping its opened notices and the focus on the toggle. */
-export function refreshPopup(popup: L.Popup, build: (notices: { ghostNoticeOpen: boolean; sourceNoticeOpen: boolean }) => string): void {
-  const before = popup.getElement();
-  const sourceNoticeOpen = Boolean(before?.querySelector('.map-popup-source-notice.is-open'));
-  const sourceFocused = before?.querySelector('[data-toggle-source-notice]') === document.activeElement;
-  refreshMarkerPopup(
-    { isPopupOpen: () => popup.isOpen(), getPopup: () => popup, setPopupContent: (html) => popup.setContent(html) },
-    ({ ghostNoticeOpen }) => build({ ghostNoticeOpen, sourceNoticeOpen }),
-  );
-  if (sourceFocused) popup.getElement()?.querySelector<HTMLElement>('[data-toggle-source-notice]')?.focus({ preventScroll: true });
 }

@@ -137,6 +137,7 @@ const dict = {
   'map.popup.statusTitle': 'Status: {val}',
   'map.popup.regulatingSchedule': 'Regulating schedule',
   'map.popup.terminusTag': 'Terminus',
+  'map.popup.dialogLabel': 'Vehicle',
   'map.popup.shareBus': 'Share live tracking for this bus',
   'map.popup.oppositeDir': 'Opposite direction',
   'map.popup.destPrefix': 'Dest: {dest}',

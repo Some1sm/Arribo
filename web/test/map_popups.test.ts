@@ -1,11 +1,10 @@
 /** Every state of the map popups, built by the real functions and read back from the DOM. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { vehiclePopupHtml, type VehiclePopupContext } from '../src/map/popup';
 import { formatAge, regionalPopupHtml, routePopupHtml, trainPopupHtml } from '../src/map/popupNetwork';
 import { BUS_ICON } from '../src/map/icons';
 import { BUS_ICON as LINE_BUS_ICON } from '../src/map/lineIcons';
-import { refreshPopup } from '../src/map/networkView';
-import { bindMapPopupHandlers, refreshMarkerPopup } from '../src/shared/a11y/mapPopup';
+import { redrawCard } from '../src/shared/a11y/mapPopup';
 import { disclosureProps } from '../src/shared/a11y/disclosure';
 import { contrastInk } from '../src/shared/colors';
 import { initI18n, setLang, t } from '../src/shared/i18n/runtime';
@@ -155,10 +154,9 @@ describe('a town bus', () => {
 describe('redrawing an open popup', () => {
   function open(isGhost: boolean) {
     const element = dom('');
-    const fake = { isOpen: () => true, getElement: () => element, setContent: (html: string) => { element.innerHTML = html; } };
-    const build = (notices: VehiclePopupContext) => vehiclePopupHtml({ vehicleId: 'v7' } as Vehicle, { isGhost, ...notices });
-    fake.setContent(build({}));
-    return { element, redraw: () => refreshPopup(fake as never, build) };
+    const card = { html: (notices: VehiclePopupContext) => vehiclePopupHtml({ vehicleId: 'v7' } as Vehicle, { isGhost, ...notices }) };
+    redrawCard(element, card, true);
+    return { element, redraw: (fresh = false) => redrawCard(element, card, fresh) };
   }
 
   it.each([['ghost', true], ['source', false]] as const)('keeps the %s notice open and the focus on its button, in the new language', async (kind, isGhost) => {
@@ -173,34 +171,14 @@ describe('redrawing an open popup', () => {
     expect(button().getAttribute('aria-label')).toBe(t(isGhost ? 'map.popup.noGpsToggleCollapse' : 'map.popup.sourceInfoCollapse'));
   });
 
-  it('does nothing to a closed marker popup and remembers an open notice until it closes', () => {
-    const set = vi.fn();
-    expect(refreshMarkerPopup({ isPopupOpen: () => false, setPopupContent: set }, () => '')).toBe(false);
-    expect(set).not.toHaveBeenCalled();
-    const element = dom('<button data-toggle-ghost-notice aria-expanded="true"></button>');
-    const handlers: Record<string, () => void> = {};
-    const marker = {
-      isPopupOpen: () => true,
-      getPopup: () => ({ getElement: () => element }),
-      setPopupContent: (html: string) => { element.innerHTML = html; },
-      on: (event: string, handler: () => void) => { handlers[event] = handler; },
-    };
-    const seen: boolean[] = [];
-    const build = ({ ghostNoticeOpen }: { ghostNoticeOpen: boolean }) => { seen.push(ghostNoticeOpen); return ''; };
-    refreshMarkerPopup(marker, build);
-    refreshMarkerPopup(marker, build);
-    handlers.popupclose!();
-    refreshMarkerPopup(marker, build);
-    expect(seen).toEqual([true, true, false]);
-  });
-
-  it('wires a popup once and passes the shared bus on', () => {
-    const element = popup();
-    const share = vi.fn();
-    expect(bindMapPopupHandlers(element, { share })).toBe(true);
-    expect(bindMapPopupHandlers(element, { share })).toBe(false);
-    element.querySelector<HTMLElement>('[data-share-vehicle] span')!.click();
-    expect(share).toHaveBeenCalledExactlyOnceWith('v7', 'L1');
+  it('leaves the same card alone, and starts a new one with its notices closed', () => {
+    const { element, redraw } = open(true);
+    const first = element.firstElementChild;
+    redraw();
+    expect(element.firstElementChild).toBe(first);
+    element.querySelector<HTMLElement>('[data-toggle-ghost-notice]')!.click();
+    redraw(true);
+    expect(element.querySelector('.map-popup-ghost-notice')!.classList.contains('is-open')).toBe(false);
   });
 
   it('refuses a toggle without both names', () => {

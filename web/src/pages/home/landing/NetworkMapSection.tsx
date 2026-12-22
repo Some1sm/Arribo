@@ -1,6 +1,7 @@
 /** The live map of the whole network, with its filters, legend and full screen. */
 import { createEffect, createSignal, For, onSettled, Show, untrack } from 'solid-js';
-import type { LegendItem, NetworkCounts, NetworkFilter, NetworkMap } from '../../../map/types';
+import type { LegendItem, NetworkCounts, NetworkFilter, NetworkMap, VehicleCard } from '../../../map/types';
+import { openLineFrom } from '../../../shared/a11y/mapPopup';
 import { OverlayCoordinator } from '../../../shared/a11y/overlays';
 import { bindAccessibleTooltip } from '../../../shared/a11y/tooltip';
 import { t } from '../../../shared/i18n/runtime';
@@ -10,6 +11,7 @@ import { catalog } from '../state/catalog';
 import { onFleet, onWake } from '../state/fleet';
 import { landingFilter } from '../state/landing';
 import { openLine, route } from '../state/route';
+import { VehicleDialog } from '../VehicleDialog';
 import { badgeTexts } from './network/badge';
 import { FilterDialog } from './network/FilterDialog';
 import { filterCount, readFilter, saveFilter } from './network/filterStore';
@@ -27,6 +29,8 @@ export function NetworkMapSection(props: { active: boolean }) {
   const [legend, setLegend] = createSignal<LegendItem[]>([]);
   const [filter, setFilter] = createSignal<NetworkFilter>(readFilter());
   const [filtering, setFiltering] = createSignal(false);
+  const [vehicle, setVehicle] = createSignal<VehicleCard | null>(null);
+  const [pressed, setPressed] = createSignal(false);
   const [busRoutes, setBusRoutes] = createSignal(false);
   const [zoomedIn, setZoomedIn] = createSignal(false);
   const [explore, setExplore] = createSignal(false);
@@ -65,7 +69,10 @@ export function NetworkMapSection(props: { active: boolean }) {
         onZoomedIn: (on) => setZoomedIn(on && onLanding()),
         openLine: (id) => openLine(id),
         openRailLine: (ref) => openLine(ref),
-        share: shareBus,
+        onVehicle: (card) => {
+          setPressed(true);
+          setVehicle(card);
+        },
       },
     });
     created.setUserFilter(untrack(filter));
@@ -170,6 +177,7 @@ export function NetworkMapSection(props: { active: boolean }) {
     if (next.line) {
       setFiltering(false);
       setZoomedIn(false);
+      closeVehicle();
       OverlayCoordinator.dismissAll();
       leaveMapWindow();
     } else {
@@ -178,6 +186,11 @@ export function NetworkMapSection(props: { active: boolean }) {
       else syncWindow();
     }
   });
+
+  const closeVehicle = () => {
+    instance?.releaseVehicle();
+    setVehicle(null);
+  };
 
   const changeFilter = (next: NetworkFilter) => {
     setFilter(next);
@@ -311,6 +324,15 @@ export function NetworkMapSection(props: { active: boolean }) {
         onClose={() => setFiltering(false)}
         trigger={() => filterButton}
       />
+      <Show when={pressed()}>
+        <VehicleDialog
+          id="network-vehicle"
+          card={vehicle()}
+          onShare={shareBus}
+          onCardClick={(event) => { if (openLineFrom(event, { openLine, openRailLine: openLine })) closeVehicle(); }}
+          onClose={closeVehicle}
+        />
+      </Show>
     </section>
   );
 }

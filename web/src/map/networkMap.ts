@@ -1,10 +1,10 @@
 /**
- * The map of the whole network: routes, every vehicle, popups and legend. The landing page
+ * The map of the whole network: routes, every vehicle, their cards and legend. The landing page
  * drives it through `NetworkMap` (types.ts). Nothing runs while nothing changes: routes and
  * vehicles repaint after a move or new data, the animation only while a town bus is gliding.
  */
 import L from 'leaflet';
-import { bindMapPopupHandlers } from '../shared/a11y/mapPopup';
+import { openLineFrom } from '../shared/a11y/mapPopup';
 import type { LatLon } from '../shared/api/line';
 import type { CatalogLine, Operator } from '../shared/api/lines';
 import { isHexColor } from '../shared/colors';
@@ -15,12 +15,12 @@ import { NetworkFeeds, type NetworkLinePayload } from './networkFeeds';
 import { canonicalLineCode, otherLineVisible, otherLinesOpen, parseLineFilter, townLineVisible, userFilter } from './networkFilter';
 import { Fleet, type FleetDot, type Tokens } from './networkFleet';
 import { decodePolyline, emptyBox, extend, normalizeCoords, unitX, unitY, type UnitBox } from './networkGeo';
-import { frameCatalonia, panPopupIntoView, readTokens, refreshPopup } from './networkView';
+import { frameCatalonia, panPopupIntoView, readTokens } from './networkView';
 import { buildLegend, routeHits, type TownRoute, type OtherRoute } from './networkRoutesView';
 import { RouteLayer, routeStroke, type RouteStroke } from './networkRoutes';
 import { vehiclePopupHtml } from './popup';
 import { regionalPopupHtml, routePopupHtml, trainPopupHtml } from './popupNetwork';
-import type { NetworkFilter, NetworkMap, NetworkMapHandlers } from './types';
+import type { NetworkFilter, NetworkMap, NetworkMapHandlers, VehicleCard } from './types';
 import { VehicleLayer } from './vehicleCanvas';
 
 const CENTER: [number, number] = [41.72, 1.82];
@@ -48,7 +48,8 @@ export class ArriboNetworkMap implements NetworkMap {
   private lineIds: Set<string> | null = null;
   private operators = new Map<string, string>();
   private allBusRoutes = false;
-  private open: { popup: L.Popup; dot: FleetDot } | null = null;
+  /** The vehicle whose card the page is showing. */
+  private open: FleetDot | null = null;
   private legendTimer: ReturnType<typeof setTimeout> | undefined;
   private legendKey = '';
   private countsKey = '';
@@ -93,9 +94,6 @@ export class ArriboNetworkMap implements NetworkMap {
     });
     map.on('click', (e: L.LeafletMouseEvent) => this.click(e));
     map.on('mousemove', (e: L.LeafletMouseEvent) => this.hover(e));
-    map.on('popupclose', (e: L.PopupEvent) => {
-      if (this.open?.popup === e.popup) this.open = null;
-    });
     map.on('popupopen', (e: L.PopupEvent) => this.popupOpened(e.popup));
     map.on('zoomend', () => this.zoomedIn());
     document.addEventListener(LANG_EVENT, this.relabel);
@@ -244,7 +242,7 @@ export class ArriboNetworkMap implements NetworkMap {
 
   // ---------------------------------------------------------------- painting
 
-  /** The visible dots, repainted; the popup follows; counter and legend are brought up. */
+  /** The visible dots, repainted; the open card follows; counter and legend are brought up. */
   private fleetChanged(others = true): void {
     this.repaint(others);
     this.reportCounts();
@@ -263,7 +261,7 @@ export class ArriboNetworkMap implements NetworkMap {
     for (const dot of this.fleet.town.values()) if (dot.visible) town.push(dot);
     this.townVehicles.dots = town;
     this.townVehicles.requestDraw();
-    this.refreshOpenPopup();
+    this.refreshCard();
     this.scheduleLegend();
   }
 
@@ -306,7 +304,6 @@ export class ArriboNetworkMap implements NetworkMap {
       this.lastFrame = now;
       this.fleet.step(dt, prefersReducedMotion());
       this.townVehicles.draw();
-      if (this.open?.dot.source === 'town') this.open.popup.setLatLng([this.open.dot.lat, this.open.dot.lon]);
       if (this.fleet.isMoving) this.animation = requestAnimationFrame(frame);
     };
     this.animation = requestAnimationFrame(frame);
@@ -370,7 +367,7 @@ export class ArriboNetworkMap implements NetworkMap {
     this.leaflet.invalidateSize();
   }
 
-  // ---------------------------------------------------------------- popups and clicks
+  // ---------------------------------------------------------------- cards, popups and clicks
 
   private dotAt(latlng: L.LatLng): FleetDot | null {
     const x = unitX(latlng.lng);
@@ -380,49 +377,43 @@ export class ArriboNetworkMap implements NetworkMap {
     return (this.townVehicles.hit(x, y, zoom) ?? this.vehicles.hit(x, y, zoom)) as FleetDot | null;
   }
 
-  private popupHtml(dot: FleetDot, open: { ghostNoticeOpen?: boolean; sourceNoticeOpen?: boolean } = {}): string {
-    if (dot.source === 'train') return trainPopupHtml(dot.data, dot.operator, dot.lineRef);
-    if (dot.source === 'regional') return regionalPopupHtml(dot.data, this.fleet.regionalAttribution);
-    return vehiclePopupHtml(dot.data, { ...dot.context, ...open });
+  private card(dot: FleetDot): VehicleCard {
+    return {
+      html: (notices) => {
+        if (dot.source === 'train') return trainPopupHtml(dot.data, dot.operator, dot.lineRef);
+        if (dot.source === 'regional') return regionalPopupHtml(dot.data, this.fleet.regionalAttribution);
+        return vehiclePopupHtml(dot.data, { ...dot.context, ...notices });
+      },
+    };
   }
 
-  openPopup(dot: FleetDot): void {
-    const popup = L.popup({
-      className: 'arribo-bus-popup', minWidth: 290, maxWidth: 350, autoPan: true, autoPanPadding: [20, 20],
-      closeButton: true, offset: [0, 7], ...(dot.source === 'town' ? { maxHeight: 520 } : {}),
-    }).setLatLng([dot.lat, dot.lon]).setContent(this.popupHtml(dot));
-    this.open = { popup, dot };
-    popup.openOn(this.leaflet);
+  /** The page shows it as a dialog: in a popup on the map the search card could cover it. */
+  openCard(dot: FleetDot): void {
+    this.leaflet.closePopup();
+    this.open = dot;
+    this.handlers.onVehicle(this.card(dot));
   }
 
-  private refreshOpenPopup(): void {
-    const open = this.open;
-    if (!open) return;
-    const { dot, popup } = open;
+  releaseVehicle(): void {
+    this.open = null;
+  }
+
+  private refreshCard(): void {
+    const dot = this.open;
+    if (!dot) return;
     const current = (dot.source === 'train' ? this.fleet.trains : dot.source === 'regional' ? this.fleet.regional : this.fleet.town).get(dot.id);
-    if (current !== dot) return;
-    popup.setLatLng([dot.lat, dot.lon]);
-    refreshPopup(popup, (notices) => this.popupHtml(dot, notices));
+    if (current === dot) this.handlers.onVehicle(this.card(dot));
   }
 
   private popupOpened(popup: L.Popup): void {
     panPopupIntoView(this.leaflet, popup);
-    bindMapPopupHandlers(popup.getElement(), {
-      share: (vehicle, line) => this.handlers.share(vehicle, line),
-      click: (event) => {
-        const target = event.target as Element | null;
-        const rail = target?.closest<HTMLElement>('[data-open-rail-line]')?.dataset.openRailLine;
-        if (rail) return this.handlers.openRailLine(rail);
-        const code = target?.closest<HTMLElement>('[data-open-line]')?.dataset.openLine?.trim().replace(/^L/i, '');
-        if (code) this.handlers.openLine(code);
-      },
-    });
+    popup.getElement()?.addEventListener('click', (event) => openLineFrom(event, this.handlers));
   }
 
   private click(event: L.LeafletMouseEvent): void {
     const dot = this.dotAt(event.latlng);
     if (dot) {
-      this.openPopup(dot);
+      this.openCard(dot);
       return;
     }
     const hits = routeHits(this, event.latlng, this.leaflet.getZoom());
@@ -441,7 +432,7 @@ export class ArriboNetworkMap implements NetworkMap {
   }
 
   private relabel = (): void => {
-    this.refreshOpenPopup();
+    this.refreshCard();
     this.legendKey = '';
     this.scheduleLegend();
   };

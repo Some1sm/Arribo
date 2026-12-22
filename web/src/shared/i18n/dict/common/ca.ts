@@ -135,6 +135,7 @@ const dict = {
   'map.popup.statusTitle': 'Estat: {val}',
   'map.popup.regulatingSchedule': 'Regulant horari',
   'map.popup.terminusTag': 'Capçalera',
+  'map.popup.dialogLabel': 'Vehicle',
   'map.popup.shareBus': 'Compartir seguiment d\'aquest bus',
   'map.popup.oppositeDir': 'Sentit contrari',
   'map.popup.destPrefix': 'Dest: {dest}',
