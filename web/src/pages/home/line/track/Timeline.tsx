@@ -2,7 +2,7 @@
 import { createEffect, createMemo, For, onSettled, Show } from 'solid-js';
 import { stopId, type LineStop, type Vehicle } from '../../../../shared/api/line';
 import { t } from '../../../../shared/i18n/runtime';
-import { chooseTarget, lineView, targetStopId } from '../../state/line';
+import { chooseTarget, lineView, targetStopId, type LineView } from '../../state/line';
 import { setDirection } from '../../state/route';
 import { bothDirections } from '../stops/stops';
 import { stepState, vehiclesOfDirection } from './timeline';
@@ -93,15 +93,24 @@ function watchTracks(box: HTMLElement): () => void {
   };
 }
 
+const hasStops = (view: LineView): boolean =>
+  Boolean(view.data.stops?.length || bothDirections(view.data, view.direction)?.some((group) => group.stops.length));
+
 export function Timeline() {
   let box!: HTMLDivElement;
+  // A refresh that lost its stops keeps what was drawn of this line and direction.
+  const source = createMemo((previous?: LineView | null): LineView | null => {
+    const next = lineView();
+    if (!next || hasStops(next)) return next;
+    return previous && previous.line === next.line && previous.direction === next.direction ? previous : next;
+  });
   const groups = createMemo(() => {
-    const view = lineView();
+    const view = source();
     return view ? bothDirections(view.data, view.direction) : null;
   });
   const both = held(groups);
-  const vehicles = createMemo(() => lineView()?.data.activeBuses ?? []);
-  const view = held(lineView);
+  const vehicles = createMemo(() => source()?.data.activeBuses ?? []);
+  const view = held(source);
   let resizes: ResizeObserver | null = null;
 
   // Also when a row first gets a width: the line view can be hidden while it draws.
@@ -122,7 +131,7 @@ export function Timeline() {
 
   return (
     <div ref={box} class={['corridor-timeline', { 'multi-dir-grid': Boolean(groups()) }]} id="corridor-timeline-container">
-      <Show when={lineView()}>
+      <Show when={source()}>
         <Show
           when={groups()}
           fallback={

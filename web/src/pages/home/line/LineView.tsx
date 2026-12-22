@@ -1,5 +1,5 @@
 /** The view of one line. Loaded on demand. */
-import { createEffect, onSettled } from 'solid-js';
+import { createEffect, onSettled, untrack } from 'solid-js';
 import { LANG_EVENT, t } from '../../../shared/i18n/runtime';
 import { reducedMotion } from '../../../shared/settings';
 import { setExplore } from '../state/explore';
@@ -52,7 +52,8 @@ export default function LineView(props: { active: boolean }) {
     line = next;
   });
 
-  createEffect(reordering, (on) => { order?.setReordering(on); });
+  // The buttons' labels are read once: a language change relabels them (below).
+  createEffect(reordering, (on) => { untrack(() => order?.setReordering(on)); });
 
   onSettled(() => {
     order = createCardOrder(grid, () => withLineMap((map) => map.refreshSize()));

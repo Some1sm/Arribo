@@ -67,7 +67,16 @@ export function parseAddress(hash: string, search: string): { line: string | nul
     stop: first('stop', 'stopId'),
     query: first('q', 'cerca'),
   };
-  return { line: resolveLine((name || first(...LINE_PARAMS) || '').toLowerCase().trim()), direction: first('dir', 'direction'), focus };
+  return { line: resolveLine((decoded(name) || first(...LINE_PARAMS) || '').toLowerCase().trim()), direction: first('dir', 'direction'), focus };
+}
+
+/** The line's name in the hash: links encode it, and the browser encodes spaces and accents. */
+function decoded(name: string): string {
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
 }
 
 function resolveLine(hash: string): string | null {
