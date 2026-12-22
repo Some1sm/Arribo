@@ -95,7 +95,7 @@ export function Guide(props: { planner: Planner }) {
         <div class="nav-guide-header">
           <div class="nav-guide-title-row">
             <span class="nav-guide-badge">
-              <CompassBadgeIcon />
+              <CompassBadgeIcon />{' '}
               <span id="nav-guide-title">{t('plan.guideTitle')}</span>
             </span>
             <span class="nav-guide-step-counter" id="nav-guide-step-counter">

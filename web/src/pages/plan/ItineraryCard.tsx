@@ -24,7 +24,7 @@ function WalkRow(props: { walk: PlanWalk; end?: boolean; name: string }) {
     <div class={['planner-walk-row', props.end ? 'planner-walk-row--end' : 'planner-walk-row--start']}>
       <span class="planner-walk-badge">{t('plan.walkBadge')}</span>
       <div>
-        <span>{rich(props.end ? 'plan.walkTo' : 'plan.walkFrom', { name: <strong>{props.name}</strong> })}</span>
+        <span>{rich(props.end ? 'plan.walkTo' : 'plan.walkFrom', { name: <strong>{props.name}</strong> })}</span>{' '}
         <span class="planner-walk-meta">
           {t(props.walk.approximate ? 'plan.walkMetaApprox' : 'plan.walkMeta', { min: props.walk.walkingMinutes, dist: fmtMeters(props.walk.distanceMeters) })}
         </span>

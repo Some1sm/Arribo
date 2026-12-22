@@ -57,7 +57,7 @@ export default function PlanPage() {
         logoTitle={t('plan.brandTitle')}
         nav={<>
           <NavLink href="/" id="btn-header-map" class="map-btn" icon="map" title={t('plan.navMapTitle')} label={t('plan.navMap')} />
-          <NavLink href="/dades" id="btn-open-journalism" class="journalism-btn" icon="chart" title={t('plan.navDadesTitle')} label={t('plan.navDades')} />
+          <NavLink href="/dades" id="btn-open-journalism" class="journalism-btn" icon="bars" title={t('plan.navDadesTitle')} label={t('plan.navDades')} />
         </>}
         settings={{ idPrefix: 'btn-page', themeTitle: t('plan.themeTitle'), themeAria: t('plan.themeAria') }}
       />
