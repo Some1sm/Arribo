@@ -241,6 +241,9 @@ node scripts/history_backup.js restore /backups/history-2026-09-17.db /restore-c
 
 ## Converting the history database to format 10
 
+Production was converted on 2026-12-22. This section is kept for older copies
+and for going back.
+
 Since version 10 the two big tables of `transit_history.db` (stop visits and
 delay samples) are stored in a compact form: about a third of the size, and
 the long reports read them several times faster. A server never converts a file
@@ -263,7 +266,7 @@ since. That keeps the downtime short:
 
 1. With the old server running: `arribo migrate transit_history.db history-v10.db`.
 2. Stop the server.
-3. Run the same command again (shorter than the first run; not timed on the VPS yet).
+3. Run the same command again (17 seconds on the VPS; the site was down for 22 in all).
 4. Rename `transit_history.db` (with its `-wal` and `-shm`, if they are there) to
    `transit_history.v9.db`, and `history-v10.db` to `transit_history.db`.
 5. Start the new version.
@@ -691,8 +694,9 @@ rm -f data/transit_history.db data/transit_history.db-wal data/transit_history.d
 mv data/fresh.db data/transit_history.db && docker compose up -d
 ```
 
-This works while production has the old format. Once it has format 10, copy its
-file with `scripts/history_backup.js` instead.
+That was for the old format. Production has had format 10 since 2026-12-22, so
+make `fresh.db` with `scripts/history_backup.js backup` instead of `migrate`; the
+other steps stay the same.
 
 **Going back one version:** `docker tag arribo-dev:previous arribo-dev:latest &&
 docker compose up -d`. **Switching it off:** `docker compose down`; to remove it,
