@@ -94,7 +94,8 @@ backend was removed on 2026-11-13 after the port was verified against it).
 - [bridge.go](app/bridge.go): worker supervisor and historical RPC.
 - [worker.go](app/worker.go), [worker_shutdown.go](app/worker_shutdown.go), and [ingestion.go](app/ingestion.go): SIRI polling,
   notices, reports, persistence, bounded worker persistence shutdown. The worker is a second *world* in the same process.
-- [historydb.go](app/historydb.go) and `app/historydb_*.go`: SQLite WAL, worker-owned
+- [historydb.go](app/historydb.go) and `app/historydb_*.go`: SQLite (C library through
+  [internal/sqlitec](app/internal/sqlitec), compact format 10, WAL), worker-owned
   during service. The server world never opens SQLite; DB_REQUEST/DB_RESPONSE proxy
   historical operations, and the HTTP side never blocks on SQLite.
   The flight recorder is a server-side memory replica, with persistence only in the worker.

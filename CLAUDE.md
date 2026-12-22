@@ -78,6 +78,7 @@ Both worlds live in one process. Each has its own lock (`World` in `app/tracker.
 Consequences that are easy to get wrong:
 - **The server world must never open SQLite.** All history access goes through `historyQuery(op, args, timeout)` on the bridge and is answered by the worker. The HTTP side must never block on SQLite.
 - Values crossing between the worlds get JSON semantics (`passJSON`), as IPC serialisation did; do not share mutable objects across them. `passJSON` uses `jsonClone` (app/jsmap.go), which builds the same value `parseJSON(toJSON(v))` would without writing the text, so a big report is not held three times at once. A new value type that `writeJSON` knows must get a matching case in `jsonClone` (otherwise it falls back to the slower text round trip).
+- `transit_history.db` has format 10: `visits` and `delays` hold integers, `stop_visits` and `delay_logs` are views over them. Queries that read many rows use the builders in `app/historydb_rows.go`; the server refuses an older file (`arribo migrate`, OPERATIONS.md).
 - `HistoryDB.all` builds one object per row. For a query that can return thousands of rows only to reduce them (the incident clustering reads up to 30 000), use `HistoryDB.each` and keep a small struct per row (see `incRow` in app/historydb_incidents.go); keep the SQL text unchanged so the row order stays the same.
 - Backup/restore is a **separate local CLI**, deliberately not an HTTP endpoint.
 - Geocoding and ORS walking are request-time clients on the server side; they do not touch DB or ingestion ownership.
