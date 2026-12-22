@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { choices, parseRefs, slower, speedClass } from '../../src/pages/dades/compare/model';
+import { choices, limitText, parseRefs, slower, speedClass } from '../../src/pages/dades/compare/model';
 import { setLang } from '../../src/shared/i18n/runtime';
 import { reply } from '../helpers';
 import { $, $$, asked, click, closeDades, LINES, openDades, settle, waitFor } from './fixtures';
@@ -42,8 +42,9 @@ const SPEEDS = {
       directionId: 0,
       headsign: 'Hospital',
       missing: 1,
-      total: { scheduledKmh: 20, realKmh: 15 },
-      sections: [{ from: 'Stop Alpha', to: 'Stop Beta', runs: 4, held: 1, scheduledKmh: 20, realKmh: 14 }],
+      overLimit: 1,
+      total: { scheduledKmh: 20, realKmh: 15, limitKmh: 43 },
+      sections: [{ from: 'Stop Alpha', to: 'Stop Beta', runs: 4, held: 1, scheduledKmh: 20, realKmh: 14, limitLow: 30, limitHigh: 50, limitKnownPct: 80, overLimit: true }],
     },
   ],
 };
@@ -84,6 +85,9 @@ describe('/dades comparison', () => {
     await waitFor('#compare-section .spd-direction');
     for (const table of $$('#compare-section table')) expect(table.querySelector('caption')?.textContent).toBeTruthy();
     expect($('#compare-section .spd-direction').textContent).toContain('Stop Beta');
+    expect($$('#compare-section .spd-table tbody td').slice(0, 2).map((td) => td.textContent)).toEqual(['30–50', '20 ⚠']);
+    expect($('#compare-section .spd-direction').textContent).toContain('43 km/h');
+    expect($('[data-spd-over]').textContent).toContain('1');
     expect(asked(fetch, '/api/analytics/speeds')[0]).toContain('agency=mataro&line=L1');
 
     const add = $<HTMLSelectElement>('[data-cmp-line]');
@@ -128,5 +132,14 @@ describe('/dades comparison', () => {
     const before = await waitFor('#compare-section [data-spd-none]');
     expect(before.textContent).toBeTruthy();
     expect($('#compare-section .spd-direction')).toBeNull();
+  });
+});
+
+describe('speed limits', () => {
+  it('shows one limit, a range, or that it is the general one', () => {
+    expect(limitText({ limitLow: 50, limitHigh: 50, limitKnownPct: 100 })).toBe('50');
+    expect(limitText({ limitLow: 30, limitHigh: 80, limitKnownPct: 90 })).toBe('30–80');
+    expect(limitText({ limitLow: 30, limitHigh: 30, limitKnownPct: 0 })).toBe('≈30');
+    expect(limitText({})).toBe('—');
   });
 });

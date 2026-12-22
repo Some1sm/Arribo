@@ -277,6 +277,25 @@ Overpass request per line):
 node scripts/rail_shapes.js --server http://localhost:3000
 ```
 
+## Speed limits between stops
+
+`src/data/speed_limits.csv` holds what may be driven between each two consecutive
+stops of the lines whose real speed is measured (*Real speed* in Dades;
+`app/speedlimits.go`). A stop may move up to 50 m; a section that is not in the
+file shows no limit. After a timetable change, or once or twice a year, write it
+again (the server answers 120 requests a minute, so about 20 minutes, and one
+minute more for the map; the extract is about 280 MB):
+
+```bash
+curl -LO https://download.geofabrik.de/europe/spain/cataluna-latest.osm.pbf
+osmium tags-filter cataluna-latest.osm.pbf w/highway w/railway -o ways.osm.pbf
+osmium export ways.osm.pbf -f geojsonseq -x print_record_separator=false --geometry-types=linestring -o ways.geojsonl
+node scripts/speed_limits.js --server http://localhost:3000 --ways ways.geojsonl
+```
+
+`osmium` is in nixpkgs (`nix shell nixpkgs#osmium-tool`). The file is OpenStreetMap
+data (ODbL, see NOTICE).
+
 ## Converting the history database to format 10
 
 Production was converted on 2026-12-22. This section is kept for older copies

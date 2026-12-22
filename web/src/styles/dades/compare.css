@@ -19,6 +19,7 @@
 .cmp-hours th, .cmp-hours td { padding-inline: var(--space-2); }
 .spd-direction { margin-top: var(--space-4); }
 .spd-total { margin: var(--space-1) 0; font-size: 0.9rem; font-weight: 600; }
+.spd-note { margin: var(--space-1) 0; font-size: 0.85rem; }
 .spd .op-trend-sub { margin-top: var(--space-3); }
 .spd-table th:first-child { min-width: 9rem; font-weight: 500; white-space: normal; }
 @media (max-width: 640px) {

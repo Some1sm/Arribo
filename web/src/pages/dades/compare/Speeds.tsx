@@ -6,7 +6,7 @@ import type { LineColors } from '../common/colors';
 import { TableScroll } from '../common/TableScroll';
 import { dec, num } from '../common/text';
 import { fmtDay } from '../operators/format';
-import { slower, speedClass, splitRef } from './model';
+import { limitText, slower, speedClass, splitRef } from './model';
 import { AnswerNote } from './AnswerNote';
 import { createAnswer } from './request';
 
@@ -33,6 +33,8 @@ function Direction(props: { d: SpeedDirection }) {
         <span class={speedClass(props.d.total)}>{summary()}</span>
         <Show when={props.d.missing}>{(n) => <span class="op-muted"> {t('spd.missing', { n: n() })}</span>}</Show>
       </p>
+      <Show when={props.d.total.limitKmh}>{(limit) => <p class="op-muted spd-note">{t('spd.limitTotal', { limit: num(limit()) })}</p>}</Show>
+      <Show when={props.d.overLimit}>{(n) => <p class="spd-note" data-spd-over>{t('spd.over', { n: n() })}</p>}</Show>
       <details class="op-source">
         <summary>{t('spd.sections', { n: props.d.sections.length })}</summary>
         <TableScroll class="op-table-wrap" label={caption()}>
@@ -41,6 +43,7 @@ function Direction(props: { d: SpeedDirection }) {
             <thead>
               <tr>
                 <th scope="col">{t('spd.section')}</th>
+                <th scope="col">{t('spd.limit')}</th>
                 <th scope="col">{t('spd.scheduled')}</th>
                 <th scope="col">{t('spd.real')}</th>
                 <th scope="col">{t('spd.difference')}</th>
@@ -52,7 +55,8 @@ function Direction(props: { d: SpeedDirection }) {
                 {(s) => (
                   <tr>
                     <th scope="row">{s.from} → {s.to}</th>
-                    <td>{s.runs ? kmh(s.scheduledKmh) : '—'}</td>
+                    <td>{limitText(s)}</td>
+                    <td class={s.overLimit ? 'op-severe' : ''}>{s.runs ? kmh(s.scheduledKmh) : '—'}{s.overLimit ? ' ⚠' : ''}</td>
                     <td>{s.runs ? kmh(s.realKmh) : '—'}</td>
                     <td class={speedClass(s)}>{gap(s)}</td>
                     <td>{num(s.runs)}</td>
@@ -110,7 +114,8 @@ export function Speeds(props: { refs: readonly string[]; colors: LineColors }) {
               <For each={d().directions}>{(dir) => <Direction d={dir} />}</For>
               <p class="op-muted cmp-note">
                 {t(BASIS[d().basis ?? 'gps'], { date: fmtDay(d().since) })}{' '}
-                {t('spd.rounding')}
+                {t('spd.rounding')}{' '}
+                <Show when={d().directions.some((dir) => dir.sections.some((s) => s.limitLow))}>{t('spd.limitSource')}</Show>
               </p>
             </Show>
           </Show>

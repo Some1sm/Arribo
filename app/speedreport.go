@@ -28,6 +28,7 @@ func mataroSpeedLines(t *MataroTracker, line string) ([]speedLine, map[speedKey]
 		l := speedLine{dir: dir}
 		for i, s := range stops {
 			l.stops = append(l.stops, reStopSuffix.ReplaceAllLiteralString(jsString(s.Get("name")), ""))
+			l.at = append(l.at, LatLon{jsNumber(s.Get("lat")), jsNumber(s.Get("lon"))})
 			if i > 0 && at != nil {
 				metres[speedKey{AgencyID: "mataro", Line: line, Dir: dir, From: l.stops[i-1], To: l.stops[i]}] = at[i] - at[i-1]
 			}
@@ -191,7 +192,7 @@ func (s *Server) hSpeeds(q *xreq, res *xres) error {
 			for _, d := range prof.Directions {
 				l := speedLine{dir: d.DirectionID, headsign: d.Headsign}
 				for _, st := range d.Stops {
-					l.stops = append(l.stops, st.Name)
+					l.stops, l.at = append(l.stops, st.Name), append(l.at, LatLon{st.Lat, st.Lon})
 				}
 				lines = append(lines, l)
 			}

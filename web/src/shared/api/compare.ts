@@ -39,14 +39,23 @@ export interface SpeedSection extends SpeedFigures {
   from: string;
   to: string;
   runs: number;
+  /** km/h allowed on the way, the lowest and the highest that matter; absent when not known. */
+  limitLow?: number;
+  limitHigh?: number;
+  /** % of the way whose limit is on the map; the rest is the general one for its kind of road. */
+  limitKnownPct?: number;
+  /** The timetable asks for more than the limits allow. */
+  overLimit?: boolean;
 }
 
 export interface SpeedDirection {
   directionId: number;
   headsign?: string;
-  total: SpeedFigures;
+  total: SpeedFigures & { limitKmh?: N };
   /** Sections nothing passed over yet. */
   missing: number;
+  /** Sections whose timetable asks for more than the limits allow. */
+  overLimit?: number;
   sections: SpeedSection[];
 }
 

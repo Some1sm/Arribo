@@ -519,17 +519,27 @@ type speedLine struct {
 	dir      int
 	headsign string
 	stops    []string
+	at       []LatLon // where they are
+}
+
+func (l speedLine) limit(i int, metres float64) *speedLimit {
+	if i >= len(l.at) {
+		return nil
+	}
+	return speedLimits().between(l.at[i-1], l.at[i], metres)
 }
 
 // speedDirections lists the sections in line order, each direction with the
 // whole line's average (the sum of its sections' average runs). Sections of
-// trains that skip stations have no place in that list and are left out.
+// trains that skip stations have no place in that list and are left out. The
+// speeds of the sections are those of spreadSchedule and spreadReal.
 func speedDirections(lines []speedLine, sums map[speedKey]*speedSum, agencyID, line string) []any {
 	out := []any{}
 	for _, l := range lines {
-		sections := []any{}
+		sections, timed, took := []any{}, []timedSection{}, []timedSection{}
 		var total speedSum
 		missing, unscheduled := 0, false
+		atLimitSec := 0.0
 		for i := 1; i < len(l.stops); i++ {
 			from, to := l.stops[i-1], l.stops[i]
 			if from == to {
@@ -542,25 +552,66 @@ func speedDirections(lines []speedLine, sums map[speedKey]*speedSum, agencyID, l
 				if s != nil {
 					held = float64(s.Held)
 				}
-				sections = append(sections, O("from", from, "to", to, "runs", 0.0, "held", held))
+				limit := l.limit(i, 0)
+				sections = append(sections, limitObj(O("from", from, "to", to, "runs", 0.0, "held", held), limit))
+				timed, took = append(timed, timedSection{sec: -1}), append(took, timedSection{sec: -1})
 				continue
 			}
 			n := float64(s.Runs)
 			unscheduled = unscheduled || s.SchedSec < 0
 			total.add(speedSum{Held: s.Held, Metres: s.Metres / n, SchedSec: s.SchedSec / n, RealSec: s.RealSec / n})
-			sections = append(sections, speedObj(O("from", from, "to", to), *s))
+			limit := l.limit(i, s.Metres/n)
+			if limit != nil {
+				atLimitSec += s.Metres / n / limit.average
+			} else {
+				atLimitSec = math.NaN()
+			}
+			sections = append(sections, limitObj(speedObj(O("from", from, "to", to), *s), limit))
+			timed = append(timed, timedSection{metres: s.Metres / n, sec: s.SchedSec / n, limit: limit})
+			took = append(took, timedSection{metres: s.Metres / n, sec: s.RealSec / n, limit: limit})
 		}
 		if len(sections) == missing {
 			continue
+		}
+		spreadSchedule(timed, paceOf(agencyID))
+		spreadReal(took, paceOf(agencyID))
+		over := 0
+		for i, s := range timed {
+			if took[i].sec < 0 {
+				continue
+			}
+			o := sections[i].(*Obj)
+			o.Set("scheduledSec", secOrNil(s.shared))
+			o.Set("scheduledKmh", kmhOrNil(s.metres, s.shared))
+			o.Set("realSec", secOrNil(took[i].shared))
+			o.Set("realKmh", kmhOrNil(s.metres, took[i].shared))
+			if s.overLimit {
+				over++
+				o.Set("overLimit", true)
+			}
 		}
 		if unscheduled {
 			total.SchedSec = -1
 		}
 		t := speedObj(O(), total)
 		t.Delete("runs")
-		out = append(out, O("directionId", float64(l.dir), "headsign", l.headsign, "total", t, "missing", float64(missing), "sections", sections))
+		t.Set("limitKmh", nil)
+		if atLimitSec > 0 {
+			t.Set("limitKmh", jsRound(total.Metres/atLimitSec))
+		}
+		out = append(out, O("directionId", float64(l.dir), "headsign", l.headsign, "total", t, "missing", float64(missing), "overLimit", float64(over), "sections", sections))
 	}
 	return out
+}
+
+func limitObj(o *Obj, l *speedLimit) *Obj {
+	if l == nil {
+		return o
+	}
+	o.Set("limitLow", l.low)
+	o.Set("limitHigh", l.high)
+	o.Set("limitKnownPct", l.knownOnRoad)
+	return o
 }
 
 // speedSince is the first Madrid day of a period of that many days.

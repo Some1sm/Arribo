@@ -46,7 +46,8 @@ David Cepero:
     terms.
   - src/data/road_shapes.json, the roads between the stops of bus lines
     without a published path, and src/data/rail_shapes.json, the railway
-    beyond the end of a published one: made from OpenStreetMap data, © OpenStreetMap
+    beyond the end of a published one, and src/data/speed_limits.csv, the
+    speed limits between stops: made from OpenStreetMap data, © OpenStreetMap
     contributors, under the Open Database License 1.0
     (https://www.openstreetmap.org/copyright).
   - The certificate authority certificates in src/data/certs/ (Sectigo).

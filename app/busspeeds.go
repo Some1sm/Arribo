@@ -691,7 +691,7 @@ func busSpeedLines(agencyID, line string) ([]speedLine, bool) {
 	for _, p := range paths {
 		l := speedLine{dir: p.dir, headsign: p.headsign}
 		for _, st := range p.stops {
-			l.stops = append(l.stops, st.Name)
+			l.stops, l.at = append(l.stops, st.Name), append(l.at, LatLon{st.Lat, st.Lon})
 		}
 		out = append(out, l)
 	}

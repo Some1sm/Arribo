@@ -1,6 +1,7 @@
 /** Which lines are compared, and how they are written in the address (?compara=mataro:L1,fgc:S1). */
 import type { CatalogLine } from '../../../shared/api/lines';
-import type { SpeedFigures } from '../../../shared/api/compare';
+import type { SpeedFigures, SpeedSection } from '../../../shared/api/compare';
+import { num } from '../common/text';
 
 export const MAX_LINES = 4;
 /** Shown until the reader chooses: the city bus and the train of Mataró. */
@@ -40,6 +41,13 @@ export function choices(lines: readonly CatalogLine[], recorded: ReadonlySet<str
 export function slower(f: SpeedFigures): number | null {
   if (!f.realKmh || !f.scheduledKmh) return null;
   return Math.round((1 - f.realKmh / f.scheduledKmh) * 100);
+}
+
+/** "50", "30–80", or "≈50" where most of the way has no limit on the map. */
+export function limitText(s: Pick<SpeedSection, 'limitLow' | 'limitHigh' | 'limitKnownPct'>): string {
+  if (!s.limitLow || !s.limitHigh) return '—';
+  const range = s.limitLow === s.limitHigh ? num(s.limitHigh) : `${num(s.limitLow)}–${num(s.limitHigh)}`;
+  return (s.limitKnownPct ?? 0) < 50 ? `≈${range}` : range;
 }
 
 export const speedClass = (f: SpeedFigures) => {
