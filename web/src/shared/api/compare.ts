@@ -57,6 +57,6 @@ export interface SpeedsResponse {
   days: number;
   since: string;
   /** Where the real times come from; null: this operator gives nothing to measure. */
-  basis: 'gps' | 'predicted' | null;
+  basis: 'gps' | 'gps_sparse' | 'predicted' | null;
   directions: SpeedDirection[];
 }

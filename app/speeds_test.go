@@ -127,6 +127,27 @@ func TestSpeedTrackerSections(t *testing.T) {
 	}
 }
 
+// FGC's positions are minutes apart: its limit takes them, the usual one does
+// not.
+func TestSpeedTrackerSparseReadings(t *testing.T) {
+	const t0 = 1797900000
+	for agency, want := range map[string]int{"fgc": 2, "renfe_rodalies": 0} {
+		k := newSpeedTracker(agency)
+		tr, out := testTrip(k), map[speedKey]*speedSum{}
+		for i := 0; i <= 2; i++ { // 10 m/s, read every 150 s
+			k.advance(tr, atMetre(float64(i)*1500), t0+int64(i)*150, out)
+		}
+		if len(out) != want {
+			t.Errorf("%s: %d sections, want %d", agency, len(out), want)
+		}
+		for key, s := range out {
+			if s.Runs != 1 || math.Abs(s.RealSec-100) > 12 {
+				t.Errorf("%s %s-%s: %+v, want one run of about 100 s", agency, key.From, key.To, *s)
+			}
+		}
+	}
+}
+
 func TestSpeedRun(t *testing.T) {
 	if _, ok := speedRun(1000, 60, 10, 45); ok {
 		t.Error("360 km/h accepted")

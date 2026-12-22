@@ -9,6 +9,8 @@ import { fmtDay } from '../operators/format';
 import { slower, speedClass, splitRef } from './model';
 import { createAnswer } from './request';
 
+const BASIS = { gps: 'spd.basisGps', gps_sparse: 'spd.basisSparse', predicted: 'spd.basisPredicted' } as const;
+
 const kmh = (v: number | null | undefined) => (v === null || v === undefined ? '—' : dec(v));
 
 function gap(f: SpeedFigures): string {
@@ -106,7 +108,7 @@ export function Speeds(props: { refs: readonly string[]; colors: LineColors }) {
             <Show when={d().directions.length} fallback={<p class="op-empty">{t('spd.notYet')}</p>}>
               <For each={d().directions}>{(dir) => <Direction d={dir} />}</For>
               <p class="op-muted cmp-note">
-                {t(d().basis === 'predicted' ? 'spd.basisPredicted' : 'spd.basisGps', { date: fmtDay(d().since) })}{' '}
+                {t(BASIS[d().basis ?? 'gps'], { date: fmtDay(d().since) })}{' '}
                 {t('spd.rounding')}
               </p>
             </Show>

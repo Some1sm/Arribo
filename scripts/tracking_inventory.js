@@ -197,7 +197,7 @@ const WEEKS = 'a file with 5 weeks of totals';
 const SPEEDS = {
   mataro: 'from its GPS and the stop visits in the database',
   renfe_rodalies: 'from the GPS, kept in the database per day',
-  fgc: 'from the GPS, kept in the database per day',
+  fgc: 'from the GPS (published every 2-3 minutes), kept in the database per day',
   moventis: `from the AMB app's GPS, ${WEEKS}`,
   moventis_sarbus: `from the AMB app's GPS, ${WEEKS}`,
   gencat_bus: `only the lines in the AMB app, ${WEEKS}`,

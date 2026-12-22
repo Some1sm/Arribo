@@ -7,7 +7,7 @@
 - **Positions:** GPS of every train (FGC GTFS-RT), every 30 s.
 - **Delays:** predicted times against the timetable.
 - **Delays kept in:** database, every station visit. There now: 7 days, until 22 December 2026.
-- **Real speeds:** from the GPS, kept in the database per day.
+- **Real speeds:** from the GPS (published every 2-3 minutes), kept in the database per day.
 - **Missing:** Nothing seen yet from the Núria rack railway, the Vallvidrera funicular and the Lleida–La Pobla line: check whether FGC sends them at all.
 
 GPS and delays: 11 · GPS, no delays: 1 · Delays only: 3 · Live source, nothing seen: 7

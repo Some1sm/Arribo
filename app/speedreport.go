@@ -229,10 +229,18 @@ func (s *Server) hSpeeds(q *xreq, res *xres) error {
 			Runs: int(o.Num("runs")), Held: int(o.Num("held")), Metres: o.Num("metres"), SchedSec: o.Num("sched"), RealSec: o.Num("real"),
 		}
 	}
-	data := O("success", true, "agencyId", agency, "line", line, "days", days, "since", speedSince(days).Format("2006-01-02"), "basis", "gps",
+	data := O("success", true, "agencyId", agency, "line", line, "days", days, "since", speedSince(days).Format("2006-01-02"), "basis", railSpeedBasis(agency),
 		"directions", speedDirections(lines, sums, agency, line))
 	s.storeOperatorCache(key, data, now)
 	res.h.Set("X-Cache", "MISS")
 	res.json(data)
 	return nil
+}
+
+// railSpeedBasis says how the figures of an operator in SQLite are measured.
+func railSpeedBasis(agencyID string) string {
+	if agencyID == "fgc" {
+		return "gps_sparse"
+	}
+	return "gps"
 }

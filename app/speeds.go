@@ -9,7 +9,7 @@ package main
 // are added up per operator, line, direction, section and Madrid day in
 // speed_sections, so a day costs a few hundred rows whatever the traffic.
 //
-// Positions come every 20 to 60 seconds, so one arrival or departure is only
+// Positions come every 20 to 60 seconds (FGC: see fgcMaxPause), so one arrival or departure is only
 // known to lie between two readings; the middle of the two is used, which is
 // not biased over many trains. A section is dropped when a pause between
 // readings hides one of its ends.
@@ -45,6 +45,11 @@ type speedParams struct {
 }
 
 var railSpeedParams = speedParams{stationM: 150, offLineM: 300, maxPause: 90, maxMps: 45}
+
+// fgcMaxPause: FGC publishes its positions every 2 or 3 minutes, often two
+// stations apart. The time between is shared out by distance, so a line's
+// total is as good as Rodalies' and a single short section is not.
+const fgcMaxPause = 200
 
 // speedAgencies are the operators whose positions are tracked.
 var speedAgencies = map[string]bool{"renfe_rodalies": true, "fgc": true}
@@ -124,7 +129,11 @@ type speedTracker struct {
 }
 
 func newSpeedTracker(agencyID string) *speedTracker {
-	return &speedTracker{speedParams: railSpeedParams, agencyID: agencyID, trips: map[string]*speedTrip{}}
+	limits := railSpeedParams
+	if agencyID == "fgc" {
+		limits.maxPause = fgcMaxPause
+	}
+	return &speedTracker{speedParams: limits, agencyID: agencyID, trips: map[string]*speedTrip{}}
 }
 
 // speedTripStops reads a trip's timed stops and shape, and places the stops

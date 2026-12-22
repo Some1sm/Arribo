@@ -107,6 +107,12 @@ names files and the worker's cache after their content (see [web/README.md](web/
 
 With `ARRIBO_MOVENTIS=1` the poller asks moventis.es for one stop at a time, at least 11 s apart (plus a small jitter so scheduled slots do not line up). `/api/moventis` (field `status`) shows how it is doing: `sampledStops` is how many stops a cycle picks (spaced about as far apart as consecutive buses, preferring stops shared by several followed lines); `askedStops` and `skippedStops` split the last cycle's samples into those asked and those skipped because the stop's last answer showed no live bus and no timetable departure within 60 min (every stop is asked at least every 30 min); `lastCycleSec` is the duration of the last full cycle; `throttled` counts the site's placeholder answers (each starts a back-off, `backoffSec`, and grows the polite gap floor until the site has been quiet for ten times the back-off and five consecutive answers came back clean), `requests` and `errors` count all calls. Off-peak, `skippedStops` rises and `lastCycleSec` falls. If a cycle asks nothing, the poller waits a minute before the next.
 
+## What the boards and reports add
+
+- **Slow operators** (`app/livewait.go`). A departures board waits at most 0.8 s for an operator's live server. After that it goes out with the timetable and `livePending: true`, the request carries on, and the page asks again a few times to pick the live times up.
+- **"Usually late"** (`app/usualdelay.go`): `usualDelayMins` on a departure. How it is worked out, by operator: [DATA_SOURCES.md](docs/DATA_SOURCES.md). The log line `[UsualDelays] <n> stops and hours usually late` appears 2 minutes after the start and every 6 hours.
+- **Real speeds** (`app/speeds.go`, `app/busspeeds.go`; `/api/analytics/speeds?agency=&line=&days=`) and **comparing lines of any operators** (`app/linecompare.go`; `/api/analytics/compare?lines=mataro:1,amb:M30&hours=`). The trains' runs are in the SQLite table `speed_sections`, one row per section and day; the other operators' are in `DATA_DIR/live_speeds.json`.
+
 ## Health, logs and shutdown
 
 - `/api/health` is the liveness probe and Docker healthcheck target. It normally returns
@@ -213,6 +219,8 @@ Non-root operation (uid 1000, all capabilities dropped, no-new-privileges),
 The `assets` stage runs a locked `npm ci` in `web/` and then `scripts/build_public.js`, which writes the served `public/` folder (see [web/README.md](web/README.md)); only that folder reaches the runtime image. The stylesheets of the entrypoints `base.css`, `index.css`, `dades.css` and `plan.css` are bundled in that step. The built scripts are minified and carry no source maps; to debug with readable code, run `npm run dev` in `web/` against a local server.
 
 ## Consistent backup and isolated restore
+
+**Every night** at 03:00 the server's borgmatic copies all containers' folders, and dumps this database (`arribo` in its `sqlite_databases`), because the copy of a file in use may not open. The archives are on the same disk as the live data, so they do not cover losing the disk. To get the dump back: `docker exec borgmatic borgmatic restore --archive latest --database arribo --restore-path /tmp/arribo.db`, then `docker cp` it out and follow *Promoting a restore* (the live folder is read-only for borgmatic).
 
 The administrative CLI uses SQLite `VACUUM INTO` from a read-only source, including
 committed WAL contents, sets `0600` permissions on POSIX staging files before
@@ -633,11 +641,14 @@ up to two hours ahead; those stay on timetable times.
 
 What it does not give:
 
-- **Buses on the map.** No source publishes AMB GPS. The map counter says "Sense posició
-  dels busos (AMB)".
+- **Official positions.** The buses on the map come from the AMB app's unofficial GPS
+  (`app/ambvehicles.go`, `ARRIBO_AMB_VEHICLES=1` and `AMB_API_KEY`); without it the map
+  counter says "Sense posició dels busos (AMB)".
 - **Dades history.** The source has `noHistory`: about 30 000 trips a day would add some
-  750 000 stop-visit rows a day to the history database. A punctuality report for AMB needs
-  sampled or aggregated storage first.
+  750 000 stop-visit rows a day to the history database. Dades uses the
+  samples in `live_delays.json` (the last few hours). A trip only counts while its bus is
+  running it: the feed keeps lost trips and gives them the next bus's times, which read as
+  long delays (`ambRunningTrips` and `ambDelayCounts` in `app/amb.go`).
 - **`/api/trains` and the rail planner.** These stay with the train operators.
 
 The credit is "Àrea Metropolitana de Barcelona (dades obertes)", on the line view and the
@@ -719,6 +730,8 @@ The Rodalies poller (`app/gtfsrtpoll.go`, `app/gtfsrtld.go`, only with `ARRIBO_G
 - **Deduplication.** A number found in the commuter feed (by label or by static trip id) is skipped in the LD feed: the commuter entity wins because it has the line label, the platform and its own timestamp. Several LD entities with one number are one train.
 - **Honesty.** An LD train has no timestamp of its own, so its position time is the LD feed's header time (`positionTimeSource: "feed"`), judged stale after 180 s like any other. `/api/trains` marks these trains with the additive key `feedVariant: "ld"`. The delay comes from the LD trip updates by number (`delaySource: "feed"`). A failure of the LD feeds is logged and kept in the snapshot (`LDErr`, `LDTripsErr`) and never affects the commuter feed.
 - **Lag.** While the LD header is further behind the commuter feed's header than the stale window (180 s), no LD train is added and the `[GTFS-RT]` line says `long-distance feed <n> s behind the commuter feed: not shown`. On 2026-11-24 it was about 3 600 s behind, and the positions really were that old: trains in both feeds were 4-75 km from where the commuter feed put them. Watch that log line; LD trains appear by themselves once the feed catches up.
+- **Fallback.** While the LD feed is that far behind, the regional trains come from Renfe's own web map (`appendVisorVehicles`, `feedVariant: "ld_visor"`, only with `ARRIBO_RENFE_MAP=1`), marked as unofficial and never written to the history. The log line counts them.
+- **Delays without `delay`.** Since 2026-12-18 Renfe's trip updates give only predicted times, without `delay` or `start_date`. The delay is then the predicted time against the timetable (`computed from the timetable` in the log line).
 - **Not done.** LD delays are not in the trip-level delay map used by station boards (boards still show the timetable for those trips); cancellations in the LD trip updates are ignored; LD-only trains get no station visits, platform sightings or history rows from trip updates.
 
 `src/data/renfe_fleet.json` is the static rolling-stock table (series, manufacturer, cars, length, seats, speed, accessibility, usual lines), from research report 02 section 4. All figures are marked unverified; series 470 is in service on R15/R17 (seen 2026-11-24). The server (`app/renfefleet.go`) reads it once and adds `usualSeries` (the series in service whose `usual_lines` include the train's line) to each Rodalies train in `/api/trains`; the train popup shows it as "Sèries habituals en aquesta línia: …. No se sap quina unitat fa aquest tren." When `ARRIBO_RENFE_MAP=1` (`app/renfemap.go`), regional trains seen in `flotaLD.json` get their actual coupled units (`unit`, enriched with `renfeSeriesSpecFor`), commuter trains get unofficial `nextVia`/`via` platforms when official GTFS-RT labels omit them, and `accesible` populates `wheelchairAccessible` — all labelled "font no oficial".
