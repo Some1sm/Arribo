@@ -69,13 +69,14 @@ function body(url: string): unknown {
     };
   }
   if (url.startsWith('/api/line/fgc')) {
-    const turning = url.includes('L7');
+    const turning = url.includes('L7') || url.includes('L8');
+    const down = url.includes('L8');
     return {
       success: true,
       data: {
         id: turning ? 'L7' : 'L6', lineRef: turning ? 'fgc:L7' : 'fgc:L6', code: turning ? 'L7' : 'L6', mode: 'rail', agencyId: 'fgc', stops: townStops,
         activeBuses: turning ? [] : [{ vehicleId: 't1', lat: 41.5, lon: 2.4, toStop: 'Parada 2', destination: 'Parada 3', delayStatus: 'delayed', delayMins: 20 }],
-        railData: { staleTrains: 1, attribution: 'FGC' },
+        railData: { staleTrains: 1, attribution: 'FGC', ...(down ? { feedDown: true } : {}) },
         turnaround: turning ? { fromDestination: 'A', terminusName: 'B', etaMinutes: 4, etaTime: '12:10' } : undefined,
         railAlerts: turning ? [] : [{ header: 'Obres', description: 'x' }],
       },
@@ -382,5 +383,15 @@ describe('nothing due', () => {
     inspectStop({ id: 's2', name: 'Parada 2', seq: 2 });
     await settle(() => $('.modal-departures-empty') !== null);
     expect(text('.modal-departures-empty')).toBe(t('modal.none'));
+  });
+
+  it('is not said of trains when the feed is what is missing', async () => {
+    const note = () => $$('.rail-departures-note').map((e) => e.textContent).join(' ');
+    mount();
+    await open('fgc:L7');
+    await settle(() => note().includes(t('rail.listNone')));
+    await open('fgc:L8');
+    await settle(() => note().includes(t('rail.feedDown')));
+    expect(note()).not.toContain(t('rail.listNone'));
   });
 });

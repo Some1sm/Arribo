@@ -192,7 +192,7 @@ The Go binary does not read `.env` files itself; export variables in the shell o
 | `ARRIBO_TARRAGONA` | `1` in compose | EMT Tarragona static GTFS via NAP 1694 (requires `ARRIBO_GTFSRT=1` + `NAP_API_KEY`; `app/tarragona.go`) |
 | `ARRIBO_CATALONIA_URBAN` | `1` in compose | Catalonia municipal urban bus networks via NAP 2059/1175 (`app/cataloniaurban.go`) |
 | `ARRIBO_RUBIBUS` | `1` in compose | Real GPS and predictions of Rubíbus from the operator's public website (`app/rubibus.go`); needs `ARRIBO_CATALONIA_URBAN=1` |
-| `ARRIBO_FGC_LIVE` | on | `0` leaves FGC with its timetable only. FGC allows 5,000 requests a day per address and one server uses about 4,600, so the preview has it off (`app/fgcgeotren.go`) |
+| `ARRIBO_FGC_LIVE` | on | `0` leaves FGC with its timetable only. FGC allows 5,000 requests a day per address and one server uses about 3,900, so the preview has it off (`app/fgcgeotren.go`, `app/fgcbudget.go`) |
 | `ARRIBO_HIFE` | `1` in compose | Real GPS of the Calafell town buses from the operator's public website (`app/hife.go`); needs `ARRIBO_CATALONIA_URBAN=1` |
 | `ARRIBO_MONBUS` | `1` in compose | Predictions of Monbus / La Hispano Igualadina from their public website (`app/monbus.go`); needs `ARRIBO_GENCAT_BUS=1` and `ARRIBO_GTFSRT=1` |
 | `ARRIBO_TMOBILITAT` | `1` in compose | TMB buses in T-mobilitat's open trip updates (`app/tmobilitat.go`); needs `ARRIBO_TMB=1` with its keys |
@@ -670,10 +670,15 @@ additive `unit` key to those trains: `series`, `occupancyPercent` (the mean of t
 `cars`, `observedAt` and `source: "fgc_geotren"`. A record older than 7 minutes is dropped.
 The train popup shows "Unitat de la sèrie 112 · Ocupació segons FGC: 39%".
 
-**Quota.** FGC allows 5 000 anonymous requests a day per address. The poller uses about
-4 610: positions every 30 s (2 880), trip updates every 90 s (960), alerts every 5 min (288),
-Geotren every 3 min (480), plus a few dataset lookups. Do not add another FGC request without
-lowering one of these.
+**Quota.** FGC allows 5 000 anonymous requests a day per address, counted from midnight UTC.
+At its normal pace the poller would use about 4 610: positions every 30 s (2 880), trip updates
+every 90 s (960), alerts every 5 min (288), Geotren every 3 min (480). `app/fgcbudget.go`
+counts every request to `dadesobertes.fgc.cat` in `DATA_DIR/fgc_requests.json`, so a restart
+does not forget them, asks every 3 min while no train runs and half as often while fewer than 6
+do (about 3 850 a day in all), and slows every feed down by the same factor when the rest of the
+day does not fit in what is left. What visitors ask (accessible routes) has 150 requests of its
+own. A new FGC request must go through `rtFetch`, which counts it. When FGC refuses anyway, it
+is left alone for 15 minutes and the line page says that its positions are missing.
 
 ## AMB Bus Metropolità
 

@@ -40,7 +40,7 @@ function ageText(data: LineData, seconds: unknown): string {
 /** The vehicles of the line now, under the station's departures. */
 function TrainsOnLine(props: { station: Station }) {
   const data = () => props.station.data;
-  const rail = () => (data().railData ?? {}) as { staleTrains?: number; attribution?: string };
+  const rail = () => (data().railData ?? {}) as { staleTrains?: number; attribution?: string; feedDown?: boolean };
   const trains = createMemo(() => ((data().activeBuses ?? []) as Train[]).filter((b) => b && !b.isGhostVehicle));
   const stale = () => Number(rail().staleTrains) || 0;
   const turnaround = () => (trains().length === 0 ? data().turnaround as Turnaround | undefined : undefined);
@@ -58,7 +58,7 @@ function TrainsOnLine(props: { station: Station }) {
       <h4 class="rail-section-title">{operatorText(data(), 'rail.trainsOnLine', { n: trains().length })}</h4>
       <Show when={trains().length === 0}>
         <p class="rail-departures-note">
-          {operatorText(data(), 'rail.listNone')}
+          {rail().feedDown ? t('rail.feedDown') : operatorText(data(), 'rail.listNone')}
           {stale() > 0 ? operatorText(data(), stale() === 1 ? 'rail.staleOne' : 'rail.staleMany', { n: stale() }) : ''}
         </p>
         <Show when={turnaround()}>

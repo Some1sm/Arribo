@@ -228,6 +228,7 @@ export default {
   'rail.forecast': 'Previsión del operador',
   'rail.scheduled': 'Horario teórico',
   'rail.listNone': 'Ahora no vemos ningún tren en este sentido.',
+  'rail.feedDown': 'El operador no nos envía ahora las posiciones en directo. Eso no significa que no haya servicio.',
   'rail.staleOne': ' {n} tren tiene una posición de hace más de 3 min y no se muestra.',
   'rail.staleMany': ' {n} trenes tienen una posición de hace más de 3 min y no se muestran.',
   'rail.noDelay': 'Sin dato de retraso',

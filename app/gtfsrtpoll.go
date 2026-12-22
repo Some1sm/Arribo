@@ -350,6 +350,13 @@ func rtFetchAuth(ctx context.Context, url, auth string) ([]byte, error) {
 }
 
 func rtFetchAuthWithNow(ctx context.Context, url, auth string, nowFn func() time.Time) ([]byte, error) {
+	now := time.Now()
+	if nowFn != nil {
+		now = nowFn()
+	}
+	if err := fgcRequests.take(url, now); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, errors.New("bad request")
@@ -363,11 +370,8 @@ func rtFetchAuthWithNow(ctx context.Context, url, auth string, nowFn func() time
 		return nil, errors.New(nodeErrMessage(err))
 	}
 	defer res.Body.Close()
+	fgcRequests.answered(url, res.StatusCode, res.Header, now)
 	if res.StatusCode != http.StatusOK {
-		now := time.Now()
-		if nowFn != nil {
-			now = nowFn()
-		}
 		ra, hasRA := parseRetryAfter(res.Header.Get("Retry-After"), now, rtMaxBackoff)
 		return nil, &upstreamHTTPError{StatusCode: res.StatusCode, RetryAfter: ra, HasRetry: hasRA}
 	}
@@ -547,8 +551,8 @@ func defaultRtSources() []rtSource {
 			staticBBox: "40.5,42.9,0.15,3.4",
 		},
 		{
-			// FGC's open-data API allows 5,000 anonymous requests a day:
-			// positions every 30 s (2,880) + trip updates every 90 s (960).
+			// FGC allows 5,000 requests a day: positions every 30 s (2,880) and
+			// trip updates every 90 s (960) at most; fgcbudget.go keeps the count.
 			AgencyID: "fgc", Mode: "rail",
 			vehicleURL:   fgcVP,
 			vehicleReset: fgcVPReset,
@@ -988,9 +992,9 @@ func (p *rtPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 	alertErr := safePoll("alerts", func() error { return p.pollAlerts(ctx) })
 	recoverRun("GTFS-RT:"+p.src.AgencyID+":logSnapshot", p.logSnapshot)
 
-	vt := time.NewTimer(rtNextInterval(guard, vehKey, p.src.vehicleEvery, vehErr))
-	tt := time.NewTimer(rtNextInterval(guard, tripKey, p.src.tripEvery, tripErr))
-	at := time.NewTimer(rtNextInterval(guard, alertKey, railAlertEvery, alertErr))
+	vt := time.NewTimer(rtNextInterval(guard, vehKey, p.every(p.src.vehicleEvery), vehErr))
+	tt := time.NewTimer(rtNextInterval(guard, tripKey, p.every(p.src.tripEvery), tripErr))
+	at := time.NewTimer(rtNextInterval(guard, alertKey, p.every(railAlertEvery), alertErr))
 	defer vt.Stop()
 	defer tt.Stop()
 	defer at.Stop()
@@ -998,7 +1002,7 @@ func (p *rtPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 	var gt *time.Timer
 	var geoC <-chan time.Time
 	if p.src.geotrenURL != "" {
-		gt = time.NewTimer(rtNextInterval(guard, geoKey, fgcGeotrenEvery, geoErr))
+		gt = time.NewTimer(rtNextInterval(guard, geoKey, p.every(fgcGeotrenEvery), geoErr))
 		defer gt.Stop()
 		geoC = gt.C
 	}
@@ -1023,13 +1027,13 @@ func (p *rtPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 			return
 		case <-tt.C:
 			err := safePoll("trips", func() error { return p.pollTrips(ctx) })
-			tt.Reset(rtNextInterval(guard, tripKey, p.src.tripEvery, err))
+			tt.Reset(rtNextInterval(guard, tripKey, p.every(p.src.tripEvery), err))
 		case <-at.C:
 			err := safePoll("alerts", func() error { return p.pollAlerts(ctx) })
-			at.Reset(rtNextInterval(guard, alertKey, railAlertEvery, err))
+			at.Reset(rtNextInterval(guard, alertKey, p.every(railAlertEvery), err))
 		case <-geoC:
 			err := safePoll("geotren", func() error { return p.pollGeotren(ctx) })
-			gt.Reset(rtNextInterval(guard, geoKey, fgcGeotrenEvery, err))
+			gt.Reset(rtNextInterval(guard, geoKey, p.every(fgcGeotrenEvery), err))
 		case <-rmC:
 			err := safePoll("renfemap", func() error { return p.pollRenfeMap(ctx) })
 			rt.Reset(rtNextInterval(guard, rmKey, renfeMapEvery, err))
@@ -1038,7 +1042,7 @@ func (p *rtPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 			mt.Reset(rtNextInterval(guard, tmbKey, tmbMetroEvery, err))
 		case <-vt.C:
 			err := safePoll("vehicles", func() error { return p.pollVehicles(ctx) })
-			vt.Reset(rtNextInterval(guard, vehKey, p.src.vehicleEvery, err))
+			vt.Reset(rtNextInterval(guard, vehKey, p.every(p.src.vehicleEvery), err))
 			polls++
 			// About every 10 minutes, and right after a timetable opens.
 			if polls%20 == 0 || p.logNext {

@@ -6,8 +6,8 @@ package main
 // 213...) and the occupancy FGC reports per car (ocupacio_<car>_percent).
 // Its `ut` is the GTFS-RT vehicle id and its `id` the trip id, so it joins
 // the FGC trains exactly. The dataset shares FGC's 5 000 anonymous requests
-// a day with the GTFS-RT polling (about 4 130 a day): one request every
-// fgcGeotrenEvery adds 480. A record older than fgcGeotrenMaxAge is not shown.
+// a day with the GTFS-RT polling (fgcbudget.go). A record older than
+// fgcGeotrenMaxAge is not shown.
 
 import (
 	"context"
@@ -23,7 +23,7 @@ import (
 )
 
 // fgcQuota leaves FGC with its timetable only when ARRIBO_FGC_LIVE=0. The 5 000
-// requests are counted per address, and one server needs about 4 600: a second
+// requests are counted per address, and one server needs about 3 900: a second
 // one behind the same address (the preview) would leave both without trains.
 func fgcQuota(src rtSource) rtSource {
 	if os.Getenv("ARRIBO_FGC_LIVE") == "0" {

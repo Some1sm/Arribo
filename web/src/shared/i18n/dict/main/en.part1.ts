@@ -228,6 +228,7 @@ export default {
   'rail.forecast': 'Operator forecast',
   'rail.scheduled': 'Timetable only',
   'rail.listNone': 'We see no train in this direction right now.',
+  'rail.feedDown': 'The operator is not sending us live positions right now. That does not mean there is no service.',
   'rail.staleOne': ' {n} train has a position more than 3 min old and is not shown.',
   'rail.staleMany': ' {n} trains have positions more than 3 min old and are not shown.',
   'rail.noDelay': 'No delay data',

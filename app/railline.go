@@ -385,6 +385,11 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 	if subLabel != "" {
 		details.Set("subAgency", subLabel)
 	}
+	for _, f := range feeds {
+		if f.info.ID == info.ID && len(buses) == 0 && f.snap.feedDown(info.ID, now) {
+			details.Get("railData").(*Obj).Set("feedDown", true) // no trains seen is not "no trains"
+		}
+	}
 	return details
 }
 
