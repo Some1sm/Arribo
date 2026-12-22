@@ -3,7 +3,7 @@
  * The stops are Solid rows that stay in place from refresh to refresh; the vehicles are put
  * between them by `chips.ts`.
  */
-import { createEffect, createMemo, For, onSettled, Show } from 'solid-js';
+import { createEffect, createMemo, For, onSettled, Show, untrack } from 'solid-js';
 import type { LineStop } from '../../../../shared/api/line';
 import { contrastInk } from '../../../../shared/colors';
 import { parseCoordPair } from '../../../../shared/coords';
@@ -86,7 +86,8 @@ export function Schematic(props: { shown: boolean; query: string }) {
     () => [current(), lang()] as const,
     ([next]) => {
       drawn = next;
-      placeAll();
+      // The language is tracked above; the chips read it outside Solid.
+      untrack(placeAll);
     },
   );
   onSettled(() => onVehicles(placeAll));
