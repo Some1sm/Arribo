@@ -423,6 +423,10 @@ func (h *HistoryDB) pruneOldRecords() {
 			if err := h.pruneVehicles(); err != nil {
 				return err
 			}
+			speedCutoff := madridTime(nowMs() - speedRetentionDays*86400*1000).Format("2006-01-02")
+			if _, err := h.pruneTableBatched("speed_sections", "service_date", speedCutoff, pruneBatchSize); err != nil {
+				return err
+			}
 			h.vehiclesPrunedOn = today
 		}
 		// Bounded vacuum loop: a single pass reclaims at most ~2000 pages,

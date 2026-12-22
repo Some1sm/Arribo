@@ -7,6 +7,7 @@
 - **Positions:** GPS from the AMB app; else estimated from the predictions at up to 8 hub stops.
 - **Delays:** only from the predictions at the hub stops, so very few.
 - **Delays kept in:** file, 7 days but at most 60,000 delays. There now: 5 days, until 22 December 2026.
+- **Real speeds:** from the AMB app's GPS, a file with 5 weeks of totals.
 - **Missing:** There is GPS, but it is not used for delays: matching it to the timetable would give this network real punctuality.
 
 GPS and delays: 21 · GPS, no delays: 6 · Delays only: 8 · Live times on request: 22

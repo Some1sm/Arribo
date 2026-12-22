@@ -693,6 +693,7 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 			bg.observeGPS(sagalesAgencyID, b.VehicleID, b.LineCode, dirStr, b.StopName, b.Lat, b.Lon, obsMs)
 		}
 	}
+	noteSagalesSpeeds(ctx, buses)
 	return nil
 }
 

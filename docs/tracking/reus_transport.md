@@ -7,6 +7,7 @@
 - **Positions:** estimated from the predictions at a few stops of each line (operator's website, unofficial).
 - **Delays:** predictions against the timetable.
 - **Delays kept in:** file, 7 days but at most 60,000 delays. There now: 7 days, until 22 December 2026.
+- **Real speeds:** none, it gives no real positions.
 - **Missing:** No GPS source known.
 
 Estimated and delays: 7 · Delays only: 8 · Live source, nothing seen: 1

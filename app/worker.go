@@ -210,7 +210,7 @@ type Worker struct {
 	stopReus            func()          // stops the Reus Transport bus estimator (a no-op unless ARRIBO_REUS=1)
 	stopFgcMeta         func()          // stops the FGC Open Data station ridership sync
 	stopBusG            func()          // flushes and stops the multi-operator bus gap store
-	stopLiveD           func()          // flushes persisted non-SQLite live delay samples
+	stopLiveD           func()          // flushes the delays and speeds kept outside SQLite
 	pollersMu           sync.Mutex      // guards poller stop handles for safe teardown/replacement
 	railTT              *railTimetables // shared read-only rail timetables pool (app/raildepartures.go)
 	inbox               *msgQueue[workerMsg]
@@ -272,7 +272,11 @@ func (k *Worker) boot() {
 	k.registry.isInitialized = true
 	k.daemon.start()
 	stopBusG := startBusGapStore()
-	stopLiveD := startLiveDelayStore()
+	stopDelays, stopSpeeds := startLiveDelayStore(), startBusSpeedStore()
+	stopLiveD := func() {
+		stopDelays()
+		stopSpeeds()
+	}
 	stopRt := startGtfsRtPollers()
 	stopMov := startMoventisPoller()
 	stopSag := startSagalesPoller()
@@ -733,7 +737,7 @@ func isReadOnlyDbOp(op string) bool {
 		"exportDelayLogsCsv", "exportStopVisitsCsv", "getDelayIncidents", "inspectDelayIncident",
 		"getRailLineStats", "getNetworkReport", "getRailHistory", "getOperatorLineReport",
 		"getRailDepartures", "getOperatorReport", "getGpsGapHotspots", "getGpsGapPasses",
-		"getGpsGapPaths", "getGtfsFeedHealth":
+		"getGpsGapPaths", "getGtfsFeedHealth", "getSpeedSections", "getLineDelayProfile":
 		return true
 	}
 	return false
@@ -836,6 +840,10 @@ func (k *Worker) executeDbOperation(ctx context.Context, op string, rawArgs any)
 		agencyID, line, hrs := jsString(args.Get("agencyId")), jsString(args.Get("line")), jsNumber(args.Get("hours"))
 		k.w.await(func() { res, err = db.getOperatorLineReportCtx(ctx, agencyID, line, hrs) })
 		return res, err
+	case "getSpeedSections":
+		return k.speedSectionsOp(ctx, jsString(args.Get("agencyId")), jsString(args.Get("line")), jsNumber(args.Get("days")))
+	case "getLineDelayProfile":
+		return k.lineDelayProfileOp(ctx, jsString(args.Get("agencyId")), jsString(args.Get("line")), jsNumber(args.Get("hours")))
 	case "planRail":
 		return k.railPlanOp(ctx, args)
 	case "getRailDepartures":

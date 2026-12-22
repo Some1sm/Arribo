@@ -7,6 +7,7 @@
 - **Positions:** none.
 - **Delays:** none.
 - **Delays kept in:** none.
+- **Real speeds:** none, it gives no real positions.
 - **Missing:** A live system exists behind a login (GeoActio); it needs permission.
 
 Timetable only: 26

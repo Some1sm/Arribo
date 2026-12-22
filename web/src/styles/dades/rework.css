@@ -33,7 +33,8 @@
 #journalism-monthly-container { order: 9; }
 #journalism-content-container { order: 10; }
 #journalism-operators-container { order: 11; }
-#operators-section { order: 12; }
+#operators-section,
+#compare-section { order: 12; }
 #gps-gaps-section { order: 13; }
 
 /* In All Catalonia scope: hide Mataró-only banner & Mataró-only telemetry card in Overview,

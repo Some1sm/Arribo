@@ -7,6 +7,7 @@
 - **Positions:** none of its own; GPS from the AMB app for the lines that enter the Barcelona area.
 - **Delays:** none.
 - **Delays kept in:** none.
+- **Real speeds:** only the lines in the AMB app, a file with 5 weeks of totals.
 - **Missing:** The largest gap. The Generalitat publishes timetables only, so each company needs its own source.
 
 GPS, no delays: 15 · Live times on request: 5 · Timetable only: 617

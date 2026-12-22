@@ -7,6 +7,7 @@
 - **Positions:** estimated from the predictions at up to 12 hub stops.
 - **Delays:** only from the predictions at the hub stops, so very few.
 - **Delays kept in:** file, 7 days but at most 60,000 delays. There now: 5 days, until 22 December 2026.
+- **Real speeds:** none, it gives no real positions.
 - **Missing:** No GPS source known. Limited by the pace moventis.es allows.
 
 Delays only: 16 · Live times on request: 13

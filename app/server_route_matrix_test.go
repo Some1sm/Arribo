@@ -1049,6 +1049,44 @@ func buildServeHTTPRouteContracts() []serveHTTPRouteContract {
 			},
 		},
 		{
+			pattern: "/api/analytics/compare",
+			run: func(t *testing.T, s, failS *Server, _ string) {
+				rec := serveReq(s, http.MethodGet, "/api/analytics/compare?lines=renfe_rodalies:R1", nil)
+				assertAPIHeaders(t, rec)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("GET /api/analytics/compare status = %d, want 200: %s", rec.Code, rec.Body.String())
+				}
+				if o := decodeObj(t, rec.Body.Bytes()); o.Get("success") != true || len(objList(o.Get("lines"))) != 1 {
+					t.Errorf("GET /api/analytics/compare schema mismatch: %s", rec.Body.String())
+				}
+				if rec := serveReq(s, http.MethodGet, "/api/analytics/compare?lines=unknown_op:1", nil); rec.Code != http.StatusBadRequest {
+					t.Errorf("GET /api/analytics/compare (invalid) status = %d, want 400", rec.Code)
+				}
+				if rec := serveReq(failS, http.MethodGet, "/api/analytics/compare?lines=renfe_rodalies:R1", nil); rec.Code != http.StatusInternalServerError {
+					t.Errorf("GET /api/analytics/compare (error) status = %d, want 500", rec.Code)
+				}
+			},
+		},
+		{
+			pattern: "/api/analytics/speeds",
+			run: func(t *testing.T, s, failS *Server, _ string) {
+				rec := serveReq(s, http.MethodGet, "/api/analytics/speeds?agency=girona&line=L1", nil)
+				assertAPIHeaders(t, rec)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("GET /api/analytics/speeds status = %d, want 200: %s", rec.Code, rec.Body.String())
+				}
+				if o := decodeObj(t, rec.Body.Bytes()); o.Get("success") != true || o.Get("basis") != nil {
+					t.Errorf("GET /api/analytics/speeds schema mismatch: %s", rec.Body.String())
+				}
+				if rec := serveReq(s, http.MethodGet, "/api/analytics/speeds?agency=unknown_op&line=1", nil); rec.Code != http.StatusBadRequest {
+					t.Errorf("GET /api/analytics/speeds (invalid) status = %d, want 400", rec.Code)
+				}
+				if rec := serveReq(failS, http.MethodGet, "/api/analytics/speeds?agency=mataro&line=L1", nil); rec.Code != http.StatusInternalServerError {
+					t.Errorf("GET /api/analytics/speeds (error) status = %d, want 500", rec.Code)
+				}
+			},
+		},
+		{
 			pattern: "/api/analytics/operators/history",
 			run: func(t *testing.T, s, failS *Server, _ string) {
 				rec := serveReq(s, http.MethodGet, "/api/analytics/operators/history?agency=renfe_rodalies&line=R1&days=30", nil)

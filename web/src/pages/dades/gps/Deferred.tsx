@@ -1,7 +1,8 @@
 /** The GPS section: its code, the map and Leaflet load when it comes near the screen. */
-import { createSignal, Loading, onSettled, Show } from 'solid-js';
+import { Loading, Show } from 'solid-js';
 import { t } from '../../../shared/i18n/runtime';
 import { lazyView } from '../../../shared/ui/lazyView';
+import { createNearScreen } from '../common/nearScreen';
 import { SignalOffIcon } from '../shell/icons';
 
 const GpsSection = lazyView(() => import('./Section'));
@@ -30,27 +31,9 @@ export function Placeholder(props: { ref?: (el: HTMLElement) => void }) {
 }
 
 export function GpsDeferred(props: GpsProps) {
-  const [near, setNear] = createSignal(false);
-  let target: HTMLElement | undefined;
-  onSettled(() => {
-    if (!target || typeof IntersectionObserver !== 'function') {
-      setNear(true);
-      return undefined;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          observer.disconnect();
-          setNear(true);
-        }
-      },
-      { rootMargin: '200px' },
-    );
-    observer.observe(target);
-    return () => observer.disconnect();
-  });
+  const { near, ref } = createNearScreen();
   return (
-    <Show when={near()} fallback={<Placeholder ref={(el) => (target = el)} />}>
+    <Show when={near()} fallback={<Placeholder ref={ref} />}>
       <Loading fallback={<Placeholder />}>
         <GpsSection hours={props.hours} locked={props.locked} />
       </Loading>

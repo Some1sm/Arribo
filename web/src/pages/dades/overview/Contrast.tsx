@@ -3,6 +3,7 @@ import { For, Show } from 'solid-js';
 import type { DelayComparison } from '../../../shared/api/analytics';
 import { locale, t } from '../../../shared/i18n/runtime';
 import type { LineColors } from '../common/colors';
+import { LineBadge } from '../common/LineBadge';
 import { TableScroll } from '../common/TableScroll';
 import { num } from '../common/text';
 import { Rich } from '../common/Rich';
@@ -56,7 +57,7 @@ export function Contrast(props: { comp: DelayComparison; line: string; busOnly: 
                 {(l) => (
                   <tr>
                     <td class="sticky-col">
-                      <span class="observatori-line-badge" style={props.colors.chip(l.lineCode)}>{l.lineCode}</span>
+                      <LineBadge class="observatori-line-badge" code={l.lineCode} colors={props.colors} />
                     </td>
                     <td>{num(l.comparedVisits)}</td>
                     <td class="u-fw-700" style={{ color: tone(l.agreementPct) }}>{pct(l.agreementPct)}</td>

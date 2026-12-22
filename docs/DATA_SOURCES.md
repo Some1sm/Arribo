@@ -71,6 +71,8 @@ The feeds above say what is *asked for*. This is what came back on a working aft
 - **`gencat_bus`** has 617 of 637 lines on timetable alone; it is the largest gap.
 - **AMB vehicle codes without a line** in the catalogue: 20, listed in [TRACKING.md](TRACKING.md#vehicles-whose-line-we-do-not-list).
 
+**Real speeds** (Dades, *Real speed*; `/api/analytics/speeds`) need positions of the vehicles themselves. `mataro` works them out from its stop visits. `renfe_rodalies` and `fgc` keep the runs between stations in SQLite (`speed_sections`), as each train's trip is known. `moventis`, `amb`, `moventis_sarbus`, `gencat_bus` (AMB app GPS) and `sagales` follow each vehicle along its line and keep weekly totals for 5 weeks in `DATA_DIR/live_speeds.json`, never in SQLite. The TRAM has no positions: the last time predicted for a stop stands for the passage, and the page says so. Sagalés has no timetable to compare with. `girona`, `reus_transport`, `tmb`, the other Moventis networks and the timetable-only operators give nothing to measure.
+
 **How far back the delays go.** The limits by number of samples are reached long before 7 days on the busy networks:
 
 | Store | Limit | What it held |

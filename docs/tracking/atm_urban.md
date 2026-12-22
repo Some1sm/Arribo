@@ -7,6 +7,7 @@
 - **Positions:** none.
 - **Delays:** none.
 - **Delays kept in:** none.
+- **Real speeds:** none, it gives no real positions.
 - **Missing:** Town networks with timetables only; no public live source found.
 
 Timetable only: 97

@@ -1,5 +1,6 @@
 /** What the reader chose (view, period, filters, sorts) and the address it is kept in. */
 import { createEffect, createSignal, flush } from 'solid-js';
+import { parseRefs } from './compare/model';
 import { DEFAULT_SORTS, nextSort, type SortTable, type Sorts } from './report/rank';
 
 export type View = 'overview' | 'rankings' | 'signal' | 'termometre' | 'incidents' | 'monthly';
@@ -21,6 +22,8 @@ export interface Initial {
   month: string;
   /** The line of the incidents tab, or 'all'. */
   incidentLine: string;
+  /** The lines compared, as operator:line; none: the usual ones. */
+  compare: readonly string[];
 }
 
 export function readUrl(search: string): Initial {
@@ -40,6 +43,7 @@ export function readUrl(search: string): Initial {
     stopsMode: stops === 'all' ? 'all' : 'bottlenecks',
     month: /^\d{4}-\d{2}$/.test(month) ? month : '',
     incidentLine: tab === 'incidents' && /^[A-Za-z0-9]{1,6}$/.test(params.get('line') || '') ? params.get('line')! : 'all',
+    compare: parseRefs(params.get('compara')),
   };
 }
 
@@ -63,6 +67,7 @@ export function buildQuery(s: UrlState): string {
     if (s.line && s.lineActive) params.set('linia', s.line);
     if (s.grouped) params.set('grouped', '1');
     if (s.stopsMode !== 'bottlenecks') params.set('stops', s.stopsMode);
+    if (s.compare.length) params.set('compara', s.compare.join(','));
   }
   const query = params.toString();
   return query ? `?${query}` : '';
@@ -83,6 +88,7 @@ export function createDadesState(search: string) {
   const [tier, setTier] = createSignal<'measured' | 'all'>('measured');
   const [minVisitsOnly, setMinVisitsOnly] = createSignal(true);
   const [hourlyOp, setHourlyOp] = createSignal('mataro');
+  const [compare, setCompare] = createSignal<readonly string[]>(initial.compare);
   const [incidentLine, setIncidentLine] = createSignal(initial.incidentLine);
   const [incidentHours, setIncidentHours] = createSignal(168);
   const [incidentMode, setIncidentMode] = createSignal<IncidentMode>('top');
@@ -126,6 +132,8 @@ export function createDadesState(search: string) {
     setMinVisitsOnly,
     hourlyOp,
     setHourlyOp,
+    compare,
+    setCompare: (refs: readonly string[]) => setCompare(refs),
     incidentLine,
     setIncidentLine,
     incidentHours,
@@ -153,6 +161,7 @@ export function createUrlSync(state: DadesState, scope: { xarxa: () => string; l
         xarxa: scope.xarxa(),
         lineActive: scope.lineActive(),
         incidentLine: state.incidentLine(),
+        compare: state.compare(),
       }),
     (query) => {
       const first = last === null;

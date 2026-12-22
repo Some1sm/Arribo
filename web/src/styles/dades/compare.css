@@ -1,0 +1,25 @@
+/* Dades: lines side by side and real speeds (web/src/pages/dades/compare). */
+.cmp-card { margin-bottom: 1.5rem; }
+.cmp-picker { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-4); }
+.cmp-chosen { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.cmp-line { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 40px; padding: 0 var(--space-3); border: 1px solid var(--border-subtle); border-radius: var(--radius-full); }
+.cmp-line-operator { font-size: 0.75rem; font-weight: 500; color: var(--text-secondary); }
+.cmp-remove { min-width: 32px; min-height: 32px; padding: 0; border: 0; border-radius: var(--radius-full); background: none; color: var(--text-secondary); cursor: pointer; }
+.cmp-remove:hover { color: var(--text-primary); }
+.cmp-remove:focus-visible, .cmp-select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.cmp-add { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.cmp-add label { display: grid; gap: 4px; font-size: 0.72rem; color: var(--text-secondary); }
+.cmp-select { min-height: 40px; max-width: min(100%, 260px); padding: 0 var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-surface-panel); color: var(--text-primary); font: inherit; font-size: 0.85rem; }
+.cmp-note { margin: var(--space-2) 0 var(--space-4); font-size: 0.72rem; }
+.cmp-heading { margin: var(--space-5) 0 0; font-size: 0.95rem; }
+.cmp-hours th, .cmp-hours td { padding-inline: var(--space-2); }
+.spd-direction { margin-top: var(--space-4); }
+.spd-total { margin: var(--space-1) 0; font-size: 0.9rem; font-weight: 600; }
+.spd .op-trend-sub { margin-top: var(--space-3); }
+.spd-table th:first-child { min-width: 9rem; font-weight: 500; white-space: normal; }
+@media (max-width: 640px) {
+  .cmp-table tbody th { min-width: 7.5rem; white-space: normal; }
+  .spd-table th, .spd-table td { padding-inline: var(--space-2); }
+  .cmp-add, .cmp-add label { width: 100%; }
+  .cmp-select { width: 100%; max-width: none; }
+}

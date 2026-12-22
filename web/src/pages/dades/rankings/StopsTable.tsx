@@ -3,6 +3,7 @@ import { createMemo, For, Show } from 'solid-js';
 import type { StopDelay } from '../../../shared/api/analytics';
 import { t } from '../../../shared/i18n/runtime';
 import type { LineColors } from '../common/colors';
+import { LineBadge } from '../common/LineBadge';
 import { SortHeader } from '../common/SortHeader';
 import { TableScroll } from '../common/TableScroll';
 import { signedMin } from '../common/text';
@@ -41,7 +42,7 @@ function GroupRows(props: { group: Group; rank: Ranked['rank']; colors: LineColo
         <td colspan="7">
           <div class="observatori-group-header-content">
             <div class="observatori-group-header-left">
-              <span class="observatori-line-badge" style={props.colors.chip(g().lineCode, g().agencyId)}>{g().lineCode}</span>
+              <LineBadge class="observatori-line-badge" code={g().lineCode} agency={g().agencyId} colors={props.colors} />
               <span class="observatori-group-title">{title()}</span>
               <span class="observatori-group-count">({g().stops.length} {t(g().stops.length === 1 ? 'dades.stopOne' : 'dades.stopMany')})</span>
             </div>

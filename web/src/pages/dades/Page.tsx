@@ -8,6 +8,7 @@ import { lazyView } from '../../shared/ui/lazyView';
 import { usePageTitle } from '../../shared/ui/mountPage';
 import { createLineColors } from './common/colors';
 import { GpsDeferred } from './gps/Deferred';
+import { CompareDeferred } from './compare/Deferred';
 import { createDataHealth } from './health/controller';
 import { busPanel, moventisPanel, railPanel } from './health/items';
 import { DataHealthPanel } from './health/Panel';
@@ -105,6 +106,9 @@ export default function DadesPage() {
     scope.set(id);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+  const recorded = createMemo(
+    () => new Set(['mataro', ...(scope.movEnabled() ? ['moventis'] : []), ...operators.ops().filter((o) => o.tier !== 'timetable').map((o) => o.id)]),
+  );
   const lockedGps = () => {
     const s = scope.dadesScope();
     return s === '' || s === 'all' ? null : s === 'bus' ? 'mataro' : s === 'est' ? 'moventis' : scope.id();
@@ -160,6 +164,10 @@ export default function DadesPage() {
         </div>
 
         <OperatorsSection controller={operators} scope={scope.id} onJump={jump} />
+
+        <Show when={isReportView(state.view())}>
+          <CompareDeferred state={state} colors={colors} recorded={recorded()} />
+        </Show>
 
         <Show when={!lockedGps() || ['mataro', 'moventis', 'amb', 'sagales', 'renfe_rodalies', 'fgc'].includes(lockedGps()!)}>
           <GpsDeferred hours={state.hours()} locked={lockedGps()} />

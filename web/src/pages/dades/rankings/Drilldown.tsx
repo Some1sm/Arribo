@@ -6,6 +6,7 @@ import { t } from '../../../shared/i18n/runtime';
 import { Dialog } from '../../../shared/ui/Dialog';
 import { lineKey } from '../../../shared/colors';
 import type { LineColors } from '../common/colors';
+import { LineBadge } from '../common/LineBadge';
 import { TableScroll } from '../common/TableScroll';
 import { delayColor, hh, signedMin } from '../common/text';
 import type { HeatRules } from './heat';
@@ -194,7 +195,7 @@ function HourBody(props: BodyProps & { hour: number }) {
                         onClick={() => props.onOpen({ type: 'stop', stop: row.stop, hour: props.hour })}
                       >
                         <span class="drilldown-stop-btn-inner">
-                          <span class="drilldown-stop-line-chip" style={props.colors.chip(row.stop.lineCode)}>{row.stop.lineCode}</span>
+                          <LineBadge class="drilldown-stop-line-chip" code={row.stop.lineCode} colors={props.colors} />
                           <span>{row.stop.stopName}</span>
                         </span>
                       </button>

@@ -26,7 +26,7 @@ beforeEach(async () => {
   await setLang('ca');
 });
 
-const NO_URL = { view: 'overview' as const, hours: 24 as const, text: '', line: '', grouped: false, stopsMode: 'bottlenecks' as const, month: '', xarxa: 'all', lineActive: true, incidentLine: 'all' };
+const NO_URL = { view: 'overview' as const, hours: 24 as const, text: '', line: '', grouped: false, stopsMode: 'bottlenecks' as const, month: '', xarxa: 'all', lineActive: true, incidentLine: 'all', compare: [] };
 
 describe('address', () => {
   it('reads what it knows and ignores the rest', () => {

@@ -4,7 +4,8 @@ import type { IncidentTrip, TripStop } from '../../../shared/api/gaps';
 import { t } from '../../../shared/i18n/runtime';
 import type { LineColors } from '../common/colors';
 import { afterStop, signedMin } from '../common/text';
-import { BusBadge, LineBadge, LocateButton } from './parts';
+import { LineBadge } from '../common/LineBadge';
+import { BusBadge, LocateButton } from './parts';
 import { Rich } from '../common/Rich';
 
 function endLabel(reason: string | undefined): string {

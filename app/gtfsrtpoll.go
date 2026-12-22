@@ -137,6 +137,8 @@ type rtPoller struct {
 	pendingCancels                           []railCancel           // cancelled trips waiting for the worker (guarded by mu)
 	pendingPlatforms                         []railPlatformSighting // platform announcements waiting for the worker (guarded by mu)
 	pendingGaps                              []*Obj                 // position losses waiting for the worker (guarded by mu; railgaps.go)
+	speeds                                   *speedTracker          // runs between stations (poller goroutine only; speeds.go)
+	pendingSpeeds                            map[speedKey]*speedSum // finished runs waiting for the worker (guarded by mu)
 	gapDet                                   *GpsGapDetector        // this operator's position-loss detector (poller goroutine only)
 	platSeen                                 map[string]int64       // trip+station already counted (poll goroutine only)
 	closedVisits, droppedVisits, implausible int                    // counters (guarded by mu)
@@ -742,6 +744,7 @@ func (p *rtPoller) pollTrips(ctx context.Context) error {
 		}
 		if isTramAgency(p.src.AgencyID) {
 			synthVeh = tramVehiclesFromFeed(ctx, p.src.AgencyID, p.tt, fm, out, computedTrips, time.Now())
+			busSpeedsLive.Load().observeTram(ctx, p.src.AgencyID, p.tt, fm, time.Now().Unix())
 		}
 		return out, nil
 	}()
@@ -880,6 +883,7 @@ func (p *rtPoller) pollVehicles(ctx context.Context) error {
 	p.appendLDVehicles(ctx, snap)
 	p.notePlatforms(snap.Vehicles, time.Now())
 	p.noteGaps(snap)
+	p.noteSpeeds(ctx, snap)
 	p.appendVisorVehicles(ctx, snap, time.Now())
 	p.snap.Store(snap)
 	return nil

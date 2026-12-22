@@ -47,30 +47,30 @@ Keys, flags, request pace and which sources are official: [DATA_SOURCES.md](DATA
 
 ## How each provider is tracked
 
-| Provider | Positions | Delays | Delays kept in | What is there now |
-| --- | --- | --- | --- | --- |
-| Mataró Bus | GPS of every bus (Avanza SIRI), every 20 s; the gaps are extrapolated and marked as such | the bus's position against the timetable, at every stop | database, every stop visit |  |
-| Rodalies de Catalunya (Renfe) | GPS of every train (Renfe GTFS-RT), every 30 s | predicted times against the timetable. On 18 December 2026 Renfe stopped sending delays and dates, only times; version 9.4.259 cannot use those, the `dev` branch can | database, every station visit | 3 days, until 18 December 2026 |
-| Ferrocarrils de la Generalitat (FGC) | GPS of every train (FGC GTFS-RT), every 30 s | predicted times against the timetable | database, every station visit | 7 days, until 22 December 2026 |
-| Moventis | GPS from the AMB app; where it has none, estimated from the predictions at sampled stops | predictions of moventis.es against the timetable, else the GPS position against it | file, 7 days but at most 10,000 delays |  |
-| AMB Bus Metropolità | GPS of the buses from the AMB app (unofficial key); AMB's open feed has no positions | predicted times of the open feed (GTFS-RT) against the timetable | file, 7 days but at most 60,000 delays | 4 hours, until 22 December 2026 |
-| TRAM · Trambaix | estimated from the predicted times (TRAM GTFS-RT, no positions), every 30 s | predicted times against the timetable | file, 7 days but at most 60,000 delays (their terms do not allow the database) | 7 days, until 22 December 2026 |
-| TRAM · Trambesòs | estimated from the predicted times (TRAM GTFS-RT, no positions), every 30 s | predicted times against the timetable | file, 7 days but at most 60,000 delays (their terms do not allow the database) | 7 days, until 22 December 2026 |
-| TMB Metro i Bus | metro: estimated from the arrival predictions, every 30 s; bus: estimated, only while its line is open | none: neither the metro nor the bus predictions are compared with the timetable | none |  |
-| Sagalés | GPS from the operator's website (unofficial), line by line; idle lines are asked less often | the delay the website gives for the bus's next stop | file, 7 days but at most 60,000 delays | 3 days, until 22 December 2026 |
-| TMG Girona | estimated from the predictions at a few stops of each line (city website, unofficial) | predictions against the timetable | file, 7 days but at most 60,000 delays | 7 days, until 22 December 2026 |
-| EMT Tarragona | none | none | none |  |
-| Reus Transport | estimated from the predictions at a few stops of each line (operator's website, unofficial) | predictions against the timetable | file, 7 days but at most 60,000 delays | 7 days, until 22 December 2026 |
-| TUS Sabadell | none | none | none |  |
-| TMESA Terrassa | none | none | none |  |
-| Rubíbus | none | none | none |  |
-| Urbans de Catalunya (ATM) | none | none | none |  |
-| Moventis Sarfa | estimated from the predictions at up to 12 hub stops | only from the predictions at the hub stops, so very few | file, 7 days but at most 60,000 delays | 5 days, until 22 December 2026 |
-| Moventis Costa | estimated from the predictions at up to 6 hub stops | only from the predictions at the hub stops, so very few | file, 7 days but at most 60,000 delays | 5 days, until 22 December 2026 |
-| Moventis Lleida | estimated from the predictions at a few central stops, one stop every 45 s | predictions against the timetable | file, 7 days but at most 60,000 delays | 7 days, until 22 December 2026 |
-| Moventis TCC | estimated from the predictions at up to 5 hub stops | only from the predictions at the hub stops, so very few | file, 7 days but at most 60,000 delays | 6 days, until 22 December 2026 |
-| Moventis Sarbus | GPS from the AMB app; else estimated from the predictions at up to 8 hub stops | only from the predictions at the hub stops, so very few | file, 7 days but at most 60,000 delays | 5 days, until 22 December 2026 |
-| Bus Interurbà (Generalitat) | none of its own; GPS from the AMB app for the lines that enter the Barcelona area | none | none |  |
+| Provider | Positions | Delays | Delays kept in | What is there now | Real speeds |
+| --- | --- | --- | --- | --- | --- |
+| Mataró Bus | GPS of every bus (Avanza SIRI), every 20 s; the gaps are extrapolated and marked as such | the bus's position against the timetable, at every stop | database, every stop visit |  | from its GPS and the stop visits in the database |
+| Rodalies de Catalunya (Renfe) | GPS of every train (Renfe GTFS-RT), every 30 s | predicted times against the timetable. On 18 December 2026 Renfe stopped sending delays and dates, only times; version 9.4.259 cannot use those, the `dev` branch can | database, every station visit | 3 days, until 18 December 2026 | from the GPS, kept in the database per day |
+| Ferrocarrils de la Generalitat (FGC) | GPS of every train (FGC GTFS-RT), every 30 s | predicted times against the timetable | database, every station visit | 7 days, until 22 December 2026 | from the GPS, kept in the database per day |
+| Moventis | GPS from the AMB app; where it has none, estimated from the predictions at sampled stops | predictions of moventis.es against the timetable, else the GPS position against it | file, 7 days but at most 10,000 delays |  | from the AMB app's GPS, a file with 5 weeks of totals |
+| AMB Bus Metropolità | GPS of the buses from the AMB app (unofficial key); AMB's open feed has no positions | predicted times of the open feed (GTFS-RT) against the timetable | file, 7 days but at most 60,000 delays | 4 hours, until 22 December 2026 | from the AMB app's GPS, a file with 5 weeks of totals |
+| TRAM · Trambaix | estimated from the predicted times (TRAM GTFS-RT, no positions), every 30 s | predicted times against the timetable | file, 7 days but at most 60,000 delays (their terms do not allow the database) | 7 days, until 22 December 2026 | from the last time predicted for each stop, not measured, a file with 5 weeks of totals |
+| TRAM · Trambesòs | estimated from the predicted times (TRAM GTFS-RT, no positions), every 30 s | predicted times against the timetable | file, 7 days but at most 60,000 delays (their terms do not allow the database) | 7 days, until 22 December 2026 | from the last time predicted for each stop, not measured, a file with 5 weeks of totals |
+| TMB Metro i Bus | metro: estimated from the arrival predictions, every 30 s; bus: estimated, only while its line is open | none: neither the metro nor the bus predictions are compared with the timetable | none |  | none, it gives no real positions |
+| Sagalés | GPS from the operator's website (unofficial), line by line; idle lines are asked less often | the delay the website gives for the bus's next stop | file, 7 days but at most 60,000 delays | 3 days, until 22 December 2026 | from its GPS, a file with 5 weeks of totals; no timetable to compare them with |
+| TMG Girona | estimated from the predictions at a few stops of each line (city website, unofficial) | predictions against the timetable | file, 7 days but at most 60,000 delays | 7 days, until 22 December 2026 | none, it gives no real positions |
+| EMT Tarragona | none | none | none |  | none, it gives no real positions |
+| Reus Transport | estimated from the predictions at a few stops of each line (operator's website, unofficial) | predictions against the timetable | file, 7 days but at most 60,000 delays | 7 days, until 22 December 2026 | none, it gives no real positions |
+| TUS Sabadell | none | none | none |  | none, it gives no real positions |
+| TMESA Terrassa | none | none | none |  | none, it gives no real positions |
+| Rubíbus | none | none | none |  | none, it gives no real positions |
+| Urbans de Catalunya (ATM) | none | none | none |  | none, it gives no real positions |
+| Moventis Sarfa | estimated from the predictions at up to 12 hub stops | only from the predictions at the hub stops, so very few | file, 7 days but at most 60,000 delays | 5 days, until 22 December 2026 | none, it gives no real positions |
+| Moventis Costa | estimated from the predictions at up to 6 hub stops | only from the predictions at the hub stops, so very few | file, 7 days but at most 60,000 delays | 5 days, until 22 December 2026 | none, it gives no real positions |
+| Moventis Lleida | estimated from the predictions at a few central stops, one stop every 45 s | predictions against the timetable | file, 7 days but at most 60,000 delays | 7 days, until 22 December 2026 | none, it gives no real positions |
+| Moventis TCC | estimated from the predictions at up to 5 hub stops | only from the predictions at the hub stops, so very few | file, 7 days but at most 60,000 delays | 6 days, until 22 December 2026 | none, it gives no real positions |
+| Moventis Sarbus | GPS from the AMB app; else estimated from the predictions at up to 8 hub stops | only from the predictions at the hub stops, so very few | file, 7 days but at most 60,000 delays | 5 days, until 22 December 2026 | from the AMB app's GPS, a file with 5 weeks of totals |
+| Bus Interurbà (Generalitat) | none of its own; GPS from the AMB app for the lines that enter the Barcelona area | none | none |  | only the lines in the AMB app, a file with 5 weeks of totals |
 
 **Stopped:** Rodalies de Catalunya (Renfe) has recorded no delay since 18 December 2026, so its lines count as having none.
 
@@ -151,4 +151,4 @@ node scripts/tracking_inventory.js --url http://127.0.0.1:3000 --samples 5   # a
 - It takes the lines from the server and notes which ones have vehicles and delays. The results are in [tracking/lines.json](tracking/lines.json), and the pages are written from that file.
 - A run only sees the lines in service at that moment. Sightings keep their date, add up from run to run and count for 30 days, so runs at night, at rush hour and at the weekend complete the picture.
 - "Nothing seen" and "timetable only" are therefore not the same: the first may just have had no service while we looked.
-- The text about each provider is in `PROVIDERS` in [scripts/tracking_inventory.js](../scripts/tracking_inventory.js). A new provider must be described there, or the script stops. `test/tracking_inventory_test.js` checks that the pages match the data.
+- The text about each provider is in `PROVIDERS` and `SPEEDS` in [scripts/tracking_inventory.js](../scripts/tracking_inventory.js). A new provider must be described there, or the script stops. `test/tracking_inventory_test.js` checks that the pages match the data.

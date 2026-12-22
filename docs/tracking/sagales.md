@@ -7,6 +7,7 @@
 - **Positions:** GPS from the operator's website (unofficial), line by line; idle lines are asked less often.
 - **Delays:** the delay the website gives for the bus's next stop.
 - **Delays kept in:** file, 7 days but at most 60,000 delays. There now: 3 days, until 22 December 2026.
+- **Real speeds:** from its GPS, a file with 5 weeks of totals; no timetable to compare them with.
 - **Missing:** The website offers no official feed. Lines with nothing recorded have few buses, or the site never shows them.
 
 GPS and delays: 93 · GPS, no delays: 8 · Delays only: 118 · Live source, nothing seen: 46

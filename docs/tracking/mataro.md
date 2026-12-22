@@ -7,6 +7,7 @@
 - **Positions:** GPS of every bus (Avanza SIRI), every 20 s; the gaps are extrapolated and marked as such.
 - **Delays:** the bus's position against the timetable, at every stop.
 - **Delays kept in:** database, every stop visit.
+- **Real speeds:** from its GPS and the stop visits in the database.
 
 GPS and delays: 7 · Estimated and delays: 1
 

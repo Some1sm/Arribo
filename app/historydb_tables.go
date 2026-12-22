@@ -134,6 +134,22 @@ const smallTablesSQL = `
             last_seen INTEGER NOT NULL,
             PRIMARY KEY (agency_id, stop_id, line_code, direction, platform)
           );
+          -- Runs between consecutive stations from the trains' GPS, added up per
+          -- day (speeds.go).
+          CREATE TABLE IF NOT EXISTS speed_sections (
+            agency_id TEXT NOT NULL,
+            line_code TEXT NOT NULL,
+            service_date TEXT NOT NULL,
+            direction INTEGER NOT NULL,
+            from_stop TEXT NOT NULL,
+            to_stop TEXT NOT NULL,
+            runs INTEGER NOT NULL,
+            held INTEGER NOT NULL,
+            metres REAL NOT NULL,
+            sched_sec REAL NOT NULL,
+            real_sec REAL NOT NULL,
+            PRIMARY KEY (agency_id, line_code, service_date, direction, from_stop, to_stop)
+          );
           -- Train punctuality kept beyond the raw retention (railhistory.go).
           CREATE TABLE IF NOT EXISTS rail_hourly_stats (
             agency_id TEXT NOT NULL,

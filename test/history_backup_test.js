@@ -121,13 +121,13 @@ test('exports dedicated restore function alongside backup and verify', () => {
   assert.deepEqual([...SIDECAR_SUFFIXES], ['-wal', '-shm', '-journal']);
 });
 
-test('EXPECTED_TABLES matches all 24 CREATE TABLE definitions of the Go schema', () => {
+test('EXPECTED_TABLES matches all 25 CREATE TABLE definitions of the Go schema', () => {
   const goSource = HISTORY_SCHEMA_GO.map(f => fs.readFileSync(f, 'utf8')).join('\n');
   const goTables = new Set();
   for (const match of goSource.matchAll(/CREATE TABLE IF NOT EXISTS ([a-z_]+)\s*\(/g)) {
     goTables.add(match[1]);
   }
-  assert.equal(goTables.size, 24, `expected 24 tables in the Go schema, got ${goTables.size}`);
+  assert.equal(goTables.size, 25, `expected 25 tables in the Go schema, got ${goTables.size}`);
   assert.deepEqual([...EXPECTED_TABLES].sort(), [...goTables].sort());
   for (const table of REQUIRED_TABLES) assert.ok(goTables.has(table), `${table} must be a Go history table`);
   const format = /historyFormat\s+= (\d+)/.exec(goSource);

@@ -3,6 +3,7 @@ import { createMemo, For, Show } from 'solid-js';
 import { locale, t } from '../../../shared/i18n/runtime';
 import { ActivityIcon } from '../shell/icons';
 import type { LineColors } from '../common/colors';
+import { LineBadge } from '../common/LineBadge';
 import type { Item, Panel } from './items';
 
 function Row(props: { item: Item }) {
@@ -64,7 +65,7 @@ export function DataHealthPanel(props: { panel: Panel | null; colors: LineColors
                         <For each={fleet().lines}>
                           {(line) => (
                             <div class={['dh-line', { 'has-gap': line.gap }]}>
-                              <span class="dh-line-code" style={props.colors.chip(line.code)}>{line.code}</span>
+                              <LineBadge class="dh-line-code" code={line.code} colors={props.colors} />
                               <span class="dh-line-count">{line.count ?? t('dades.dhFleetLineNoData')}</span>
                               <Show when={line.note}>
                                 <span class="dh-line-note">{line.note}</span>

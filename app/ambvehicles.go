@@ -230,6 +230,7 @@ func (p *ambVehPoller) poll(ctx context.Context) error {
 	p.snap.Store(&ambVehSnapshot{At: now, ByLine: byLine})
 	p.saveTracked(now, false)
 	recordAmbDelays(byLine, now)
+	noteAmbSpeeds(ctx, p.snap.Load(), now)
 	if bg := busGapsLive.Load(); bg != nil {
 		obsMs := float64(now.UnixMilli())
 		for _, v := range fresh {
@@ -250,8 +251,7 @@ func (p *ambVehPoller) poll(ctx context.Context) error {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		recovered = p.lastErr != ""
-		p.lastOK = now
-		p.lastErr = ""
+		p.lastOK, p.lastErr = now, ""
 		p.count = len(fresh)
 	}()
 	if recovered {

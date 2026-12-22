@@ -32,6 +32,7 @@ const EXPECTED_TABLES = Object.freeze([
   'gps_gaps',
   'rail_cancellations',
   'rail_platforms',
+  'speed_sections',
   'rail_hourly_stats',
   'rail_daily_station_stats',
   'rail_rollup_progress',

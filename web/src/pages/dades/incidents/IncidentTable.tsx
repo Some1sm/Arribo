@@ -5,7 +5,8 @@ import { t } from '../../../shared/i18n/runtime';
 import type { LineColors } from '../common/colors';
 import { TableScroll } from '../common/TableScroll';
 import { anomalyKind, rankOf } from './model';
-import { BusBadge, InspectButton, LineBadge, LocateButton, type InspectTarget } from './parts';
+import { LineBadge } from '../common/LineBadge';
+import { BusBadge, InspectButton, LocateButton, type InspectTarget } from './parts';
 
 export type TableKind = 'top' | 'investigation' | 'anomalies';
 
@@ -59,7 +60,7 @@ function Row(props: Props & { row: Incident; index: number }) {
       <td class="inc-cell-delay" style={{ color: delayColor(props.kind, props.row.delayMins) }}>+{props.row.delayMins} min</td>
       <td>
         <span class="inc-line-wrap">
-          <LineBadge code={props.row.lineCode} colors={props.colors} />
+          <LineBadge code={props.row.lineCode} colors={props.colors} class="inc-line-badge" />
           <BusBadge id={props.row.vehicleId} />
         </span>
       </td>

@@ -7,6 +7,7 @@
 - **Positions:** GPS of every train (Renfe GTFS-RT), every 30 s.
 - **Delays:** predicted times against the timetable. On 18 December 2026 Renfe stopped sending delays and dates, only times; version 9.4.259 cannot use those, the `dev` branch can.
 - **Delays kept in:** database, every station visit. There now: 3 days, until 18 December 2026.
+- **Real speeds:** from the GPS, kept in the database per day.
 - **Missing:** Production records no delays until the fix on `dev` is released. Regional trains come from a separate Renfe feed that runs about an hour behind; Renfe's own web map is fresher but unofficial.
 
 GPS, no delays: 13 · Live source, nothing seen: 4

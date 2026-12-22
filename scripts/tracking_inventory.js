@@ -191,6 +191,23 @@ function levelOf(line, today, stopped = false) {
   return live === 'always' ? 'polled' : live === 'asked' ? 'asked' : 'timetable';
 }
 
+// Real speed between stops (Dades, "Real speed"). A provider needs positions of
+// its own for it; the others have nothing to measure.
+const WEEKS = 'a file with 5 weeks of totals';
+const SPEEDS = {
+  mataro: 'from its GPS and the stop visits in the database',
+  renfe_rodalies: 'from the GPS, kept in the database per day',
+  fgc: 'from the GPS, kept in the database per day',
+  moventis: `from the AMB app's GPS, ${WEEKS}`,
+  moventis_sarbus: `from the AMB app's GPS, ${WEEKS}`,
+  gencat_bus: `only the lines in the AMB app, ${WEEKS}`,
+  amb: `from the AMB app's GPS, ${WEEKS}`,
+  sagales: `from its GPS, ${WEEKS}; no timetable to compare them with`,
+  tram_tbx: `from the last time predicted for each stop, not measured, ${WEEKS}`,
+  tram_tbs: `from the last time predicted for each stop, not measured, ${WEEKS}`,
+};
+const speedsOf = (id) => SPEEDS[id] || 'none, it gives no real positions';
+
 const getter = (base) => async (route) => {
   const res = await fetch(new URL(route, base), { headers: { 'User-Agent': 'arribo-tracking-inventory' }, signal: AbortSignal.timeout(30000) });
   if (!res.ok) throw new Error(`${route}: HTTP ${res.status}`);
@@ -347,7 +364,7 @@ ${table(['Provider', 'Lines', 'GPS', 'Estimated position', 'Delays recorded', 'L
 
 ## How each provider is tracked
 
-${table(['Provider', 'Positions', 'Delays', 'Delays kept in', 'What is there now'], groups.map((g) => [g.name, g.facts.positions, g.facts.delays, g.facts.history, covers(g)]))}
+${table(['Provider', 'Positions', 'Delays', 'Delays kept in', 'What is there now', 'Real speeds'], groups.map((g) => [g.name, g.facts.positions, g.facts.delays, g.facts.history, covers(g), speedsOf(g.id)]))}
 
 ${stopped.size ? `**Stopped:** ${groups.filter((g) => stopped.has(g.id)).map((g) => `${g.name} has recorded no delay since ${day(g.delaysTo)}, so its lines count as having none`).join('; ')}.
 
@@ -378,7 +395,7 @@ node scripts/tracking_inventory.js --url http://127.0.0.1:3000 --samples 5   # a
 - It takes the lines from the server and notes which ones have vehicles and delays. The results are in [tracking/lines.json](tracking/lines.json), and the pages are written from that file.
 - A run only sees the lines in service at that moment. Sightings keep their date, add up from run to run and count for ${FORGET_DAYS} days, so runs at night, at rush hour and at the weekend complete the picture.
 - "Nothing seen" and "timetable only" are therefore not the same: the first may just have had no service while we looked.
-- The text about each provider is in \`PROVIDERS\` in [scripts/tracking_inventory.js](../scripts/tracking_inventory.js). A new provider must be described there, or the script stops. \`test/tracking_inventory_test.js\` checks that the pages match the data.
+- The text about each provider is in \`PROVIDERS\` and \`SPEEDS\` in [scripts/tracking_inventory.js](../scripts/tracking_inventory.js). A new provider must be described there, or the script stops. \`test/tracking_inventory_test.js\` checks that the pages match the data.
 `;
 
   for (const g of groups) {
@@ -393,6 +410,7 @@ node scripts/tracking_inventory.js --url http://127.0.0.1:3000 --samples 5   # a
 - **Positions:** ${g.facts.positions}.
 - **Delays:** ${g.facts.delays}.
 - **Delays kept in:** ${g.facts.history}.${g.delaysTo ? ` There now: ${covers(g)}.` : ''}
+- **Real speeds:** ${speedsOf(g.id)}.
 ${g.facts.next ? `- **Missing:** ${g.facts.next}\n` : ''}
 ${LEVELS.filter(([id]) => of(g.lines, id)).map(([id, name]) => `${name}: ${of(g.lines, id)}`).join(' · ')}
 
@@ -443,4 +461,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { PROVIDERS, LEVELS, FORGET_DAYS, levelOf, stoppedAt, seenPositions, readData, stale };
+module.exports = { PROVIDERS, SPEEDS, LEVELS, FORGET_DAYS, levelOf, stoppedAt, seenPositions, readData, stale };

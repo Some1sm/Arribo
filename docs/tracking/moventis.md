@@ -7,6 +7,7 @@
 - **Positions:** GPS from the AMB app; where it has none, estimated from the predictions at sampled stops.
 - **Delays:** predictions of moventis.es against the timetable, else the GPS position against it.
 - **Delays kept in:** file, 7 days but at most 10,000 delays.
+- **Real speeds:** from the AMB app's GPS, a file with 5 weeks of totals.
 - **Missing:** The GPS depends on an unofficial AMB key that can stop working. moventis.es allows one request every 10 s, so a round of its stops takes about 14 minutes.
 
 GPS and delays: 19 · Delays only: 3 · Live source, nothing seen: 2

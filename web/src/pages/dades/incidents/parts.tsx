@@ -1,16 +1,7 @@
 /** Pieces the three incident tables and the trips list share. */
 import { Show } from 'solid-js';
 import { t } from '../../../shared/i18n/runtime';
-import type { LineColors } from '../common/colors';
 import { busNumber, stopHref } from './model';
-
-export function LineBadge(props: { code: string; colors: LineColors; class?: string }) {
-  return (
-    <span class={props.class ?? 'inc-line-badge'} style={props.colors.chip(props.code)}>
-      {props.code}
-    </span>
-  );
-}
 
 export function BusBadge(props: { id: string | undefined }) {
   return (
