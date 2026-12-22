@@ -2,7 +2,7 @@
 import { createEffect, createSignal, lazy, Loading, Match, Show, Switch } from 'solid-js';
 import { t } from '../../../shared/i18n/runtime';
 import type { LineColors } from '../common/colors';
-import { MoventisLines } from '../moventis/Extras';
+import { MoventisLines } from '../moventis/Lines';
 import { Overview } from '../overview/Overview';
 import type { DadesState } from '../state';
 import type { ReportController } from './controller';
