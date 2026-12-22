@@ -170,7 +170,6 @@ input#plan-max-walk:focus {
 
   .plan-pref-pill,
   .plan-time-tab,
-  .plan-preset-chip,
   .btn-toggle-secondary-options {
     min-height: var(--target-size-min);
     touch-action: manipulation;
@@ -179,7 +178,6 @@ input#plan-max-walk:focus {
 
   .plan-pref-pill:focus-visible,
   .plan-time-tab:focus-visible,
-  .plan-preset-chip:focus-visible,
   .btn-toggle-secondary-options:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
@@ -211,28 +209,6 @@ input#plan-max-walk:focus {
     padding: 0 4px;
     font-size: 0.68rem;
   }
-}
-
-/* Preset Chips */
-.plan-preset-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.32rem 0.7rem;
-  border-radius: var(--radius-full);
-  font-size: 0.74rem;
-  font-weight: 500;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: all var(--transition-fast);
-}
-
-.plan-preset-chip:hover {
-  color: var(--text-primary);
-  border-color: var(--border-strong);
-  background: var(--bg-surface-hover);
 }
 
 /* Planner Secondary Options & Collapsible Toggle Bar */

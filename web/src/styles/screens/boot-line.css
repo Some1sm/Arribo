@@ -24,10 +24,3 @@
 }
 
 .boot-line .app-main > .line-view-loading::before { display: none; }
-
-@media (prefers-reduced-motion: reduce) {
-  .boot-line .app-main::before,
-  .line-view-loading::before { animation: none; border-style: dotted; border-color: var(--brand); }
-}
-:root[data-motion="reduced"].boot-line .app-main::before,
-:root[data-motion="reduced"] .line-view-loading::before { animation: none; border-style: dotted; border-color: var(--brand); }

@@ -30,16 +30,24 @@ const THIRD_PARTY_PREFIXES = [
 // Dynamically interpolated class families constructed at runtime via template
 // literals or string concatenation. Keep each entry tied to its JS call site.
 const DYNAMIC_CLASS_PREFIXES = [
-  { prefix: 'line-', pattern: /^line-\d+$/, source: 'TODO' },
-  { prefix: 'line-chip-', source: 'TODO' },
-  { prefix: 'line-dot-', source: 'TODO' },
-  { prefix: 'rank-', source: 'TODO' },
-  { prefix: 'op-seg-', source: 'TODO' },
-  { prefix: 'dh-', source: 'TODO' },
-  { prefix: 'edge-signal-', source: 'TODO' },
+  { prefix: 'line-', pattern: /^line-\d+$/, source: 'web/src/pages/dades/rankings/Drilldown.tsx' },
+  { prefix: 'line-chip-', source: 'web/src/pages/dades/gps/LineChip.tsx' },
+  { prefix: 'line-dot-', source: 'web/src/pages/dades/incidents/Header.tsx' },
+  { prefix: 'rank-', source: 'web/src/pages/dades/rankings/StopRow.tsx' },
+  { prefix: 'op-seg-', source: 'web/src/pages/dades/common/BucketBar.tsx' },
+  { prefix: 'op-fill-', source: 'web/src/pages/dades/common/Columns.tsx' },
+  { prefix: 'dh-', source: 'web/src/pages/dades/health/Panel.tsx' },
+  { prefix: 'edge-signal-', source: 'web/src/pages/dades/incidents/EdgeCases.tsx' },
+  { prefix: 'termometre-metric-', pattern: /^termometre-metric-(?:tile|val)--/, source: 'web/src/pages/dades/termometre/Panel.tsx' },
   { prefix: 'plan-pick-pin-', source: 'web/src/map/itineraryMap.ts' },
-  { prefix: 'heat-', source: 'TODO' }
+  { prefix: 'itinerary-node-rt--', source: 'web/src/map/itineraryMap.ts' },
+  { prefix: 'sheet-', pattern: /^sheet-(?:peek|split|expanded)$/, source: 'web/src/pages/plan/Page.tsx' },
+  { prefix: 'heat-', source: 'web/src/pages/dades/rankings/Heatmap.tsx' }
 ];
+
+for (const { prefix, source } of DYNAMIC_CLASS_PREFIXES) {
+  assert.ok(fs.readFileSync(path.join(ROOT, source), 'utf8').includes(prefix), `${source} no longer builds ${prefix}* classes`);
+}
 
 function isAllowlistedClass(className) {
   if (THIRD_PARTY_PREFIXES.some(prefix => className.startsWith(prefix))) {

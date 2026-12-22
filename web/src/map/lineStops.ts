@@ -109,7 +109,7 @@ export function directionArrows(path: readonly LatLon[], color: string, spacing 
     walked += distanceM(p1[0], p1[1], p2[0], p2[1]);
     if (walked < spacing) continue;
     walked = 0;
-    const html = `<div style="transform: rotate(${bearingDeg(p1[0], p1[1], p2[0], p2[1])}deg); color: ${color}; font-size: 13px; font-weight: 900; line-height: 1; display: flex; align-items: center; justify-content: center; text-shadow: 0 0 3px #000, 0 0 6px #000; pointer-events: none; user-select: none;" aria-hidden="true">▲</div>`;
+    const html = `<div class="polyline-dir-glyph" style="transform: rotate(${bearingDeg(p1[0], p1[1], p2[0], p2[1])}deg); color: ${color};" aria-hidden="true">▲</div>`;
     const icon = L.divIcon({ html, className: 'polyline-dir-arrow', iconSize: [14, 14], iconAnchor: [7, 7] });
     arrows.push(L.marker([(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], { icon, interactive: false, keyboard: false }));
   }

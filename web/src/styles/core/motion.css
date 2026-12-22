@@ -42,6 +42,8 @@
     border-color: currentColor;
   }
 
+  .boot-line .app-main::before,
+  .line-view-loading::before,
   .loading-spinner-inline {
     border-style: dotted;
     border-color: var(--brand);
@@ -93,6 +95,8 @@
   border-color: currentColor;
 }
 
+:root[data-motion="reduced"].boot-line .app-main::before,
+:root[data-motion="reduced"] .line-view-loading::before,
 :root[data-motion="reduced"] .loading-spinner-inline {
   border-style: dotted;
   border-color: var(--brand);

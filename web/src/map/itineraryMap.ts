@@ -63,7 +63,7 @@ function arrows(line: Point[], color: string, layer: L.LayerGroup): void {
     travelled += Math.hypot((b[0] - a[0]) * 111320, (b[1] - a[1]) * 111320 * Math.cos((a[0] * Math.PI) / 180));
     if (travelled < 800) continue;
     travelled = 0;
-    const html = `<div style="transform: rotate(${bearing(a, b)}deg);color: ${color};font-size: 13px;font-weight: 900;line-height: 1;display: flex;align-items: center;justify-content: center;text-shadow: 0 0 3px #000, 0 0 6px #000;pointer-events: none;user-select: none;" aria-hidden="true">▲</div>`;
+    const html = `<div class="polyline-dir-glyph" style="transform: rotate(${bearing(a, b)}deg); color: ${color};" aria-hidden="true">▲</div>`;
     const icon = L.divIcon({ html, className: 'polyline-dir-arrow', iconSize: [14, 14], iconAnchor: [7, 7] });
     layer.addLayer(L.marker([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], { icon, interactive: false, keyboard: false }));
   }

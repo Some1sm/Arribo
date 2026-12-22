@@ -18,6 +18,7 @@ export function tierClass(op: Operator): 'is-gps' | 'is-live' | 'is-estimated' |
       return 'is-live';
     case 'estimated':
       return 'is-estimated';
+    case 'timetable':
     default:
       return 'is-static';
   }
@@ -32,6 +33,7 @@ export function tierLabel(op: Operator): string {
     case 'predictions': return t('sources.tierPred');
     case 'estimated': return t('sources.tierEst');
     case 'unofficial': return t('sources.tierUnofficial');
+    case 'timetable':
     default: return t('sources.tierSchedule');
   }
 }

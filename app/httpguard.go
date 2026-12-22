@@ -31,11 +31,11 @@ import (
 
 var cspHeader = strings.Join([]string{
 	"default-src 'self'",
-	"script-src 'self' https://unpkg.com/leaflet@1.9.4/dist/leaflet.js https://static.cloudflareinsights.com",
+	"script-src 'self' https://static.cloudflareinsights.com",
 	"script-src-attr 'none'",
-	"style-src 'self' 'unsafe-inline' https://unpkg.com/leaflet@1.9.4/dist/leaflet.css https://fonts.googleapis.com",
+	"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
 	"font-src 'self' https://fonts.gstatic.com",
-	"img-src 'self' data: blob: https://*.basemaps.cartocdn.com https://unpkg.com/leaflet@1.9.4/dist/images/",
+	"img-src 'self' data: blob: https://*.basemaps.cartocdn.com",
 	"connect-src 'self' https://cloudflareinsights.com",
 	"worker-src 'self'",
 	"media-src 'self' blob: data:",

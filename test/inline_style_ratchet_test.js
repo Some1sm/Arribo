@@ -15,7 +15,7 @@ const WEB = path.join(__dirname, '..', 'web');
 const ok = msg => console.log(`  ✓ ${msg}`);
 
 /** Lower it whenever a run-time style is removed. */
-const MAX_DYNAMIC = 999;
+const MAX_DYNAMIC = 84;
 
 const LAYOUT = 'display|padding(?:-(?:top|right|bottom|left))?|margin(?:-(?:top|right|bottom|left))?|font-size|border-radius|flex(?:-(?:direction|wrap|grow|shrink|basis))?|gap|align-items|justify-content|text-align|white-space|cursor|line-height|text-decoration';
 /** In HTML text: `padding: 4px` next to `${...}`. */

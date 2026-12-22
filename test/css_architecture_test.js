@@ -17,7 +17,7 @@
  *  6. web/src/styles/core/tokens.css is the only stylesheet declaring bare :root.
  *  7. Internal !important declarations across web/src/styles/ stay <= 116
  *     (excluding .leaflet-*, @media print, and prefers-reduced-motion).
- *  8. Cross-file selector splits stay <= 49 top-level and <= 202 all-context.
+ *  8. Cross-file selector splits stay <= 49 top-level and <= 199 all-context.
  */
 
 const assert = require('node:assert/strict');
@@ -28,9 +28,9 @@ const { bundleCss } = require('../scripts/lib/css_bundle');
 const ROOT = path.resolve(__dirname, '..');
 const CSS_DIR = path.join(ROOT, 'web', 'src', 'styles');
 const MAX_LINES = 500;
-const MAX_INTERNAL_IMPORTANT = 119;
-const MAX_TOP_LEVEL_SPLIT_SELECTORS = 51;
-const MAX_ALL_CONTEXT_SPLIT_SELECTORS = 203;
+const MAX_INTERNAL_IMPORTANT = 116;
+const MAX_TOP_LEVEL_SPLIT_SELECTORS = 49;
+const MAX_ALL_CONTEXT_SPLIT_SELECTORS = 199;
 const ROOT_ENTRYPOINTS = ['base.css', 'index.css', 'dades.css', 'plan.css'];
 const IMPORT_RE = /^[ \t]*@import[ \t]+(?:url\([ \t]*)?(?:"([^"]+)"|'([^']+)')[ \t]*\)?[ \t]*;[ \t]*$/gm;
 

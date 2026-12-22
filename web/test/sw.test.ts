@@ -108,7 +108,7 @@ describe('install and activate', () => {
   it('caches the whole core, and the optional files it can', async () => {
     failing = new Set(['/assets/fonts-1.js']);
     await extendable('install');
-    expect([...stores.get(BUILD.cache)!.keys()].sort()).toEqual(['/fonts.html', '/index.html', '/assets/a.js']);
+    expect([...stores.get(BUILD.cache)!.keys()].sort()).toEqual(['/assets/a.js', '/fonts.html', '/index.html']);
   });
 
   it('fails the install when a core file fails, leaving the old cache', async () => {

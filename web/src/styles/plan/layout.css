@@ -69,35 +69,6 @@
       background: var(--bg-main);
     }
 
-    /* Preset Hub Chips */
-    .plan-presets {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-top: 0.75rem;
-      padding-bottom: 2px;
-    }
-
-    .plan-preset-chip {
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.15));
-      border-radius: 12px;
-      color: var(--text-secondary, #94a3b8);
-      font-size: 0.72rem;
-      font-weight: 600;
-      padding: 3px 8px;
-      cursor: pointer;
-      white-space: nowrap;
-      transition: all 0.15s ease;
-    }
-
-    .plan-preset-chip:hover {
-      background: var(--status-scheduled-tint);
-      color: var(--status-scheduled);
-      border-color: var(--status-scheduled);
-    }
-
     .plan-itinerary-active {
       border: 2px solid #38bdf8 !important;
       box-shadow: 0 0 16px rgba(56, 189, 248, 0.35) !important;

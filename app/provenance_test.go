@@ -130,10 +130,10 @@ func TestCanonicalOperatorProvenanceContract(t *testing.T) {
 		t.Errorf("railCatalog emt_tarragona = %v, want realtime=timetable positions=none", o)
 	}
 
-	// 4. Cross-layer contract: sources.js and landing-catalog.js must reference every canonical token.
-	sourcesBytes, err := os.ReadFile(filepath.Join("..", "public", "js", "screens", "sources", "sources.js"))
+	// 4. Cross-layer contract: the sources page must handle every canonical token.
+	sourcesBytes, err := os.ReadFile(filepath.Join("..", "web", "src", "pages", "fonts", "operators.ts"))
 	if err != nil {
-		t.Fatalf("read sources.js: %v", err)
+		t.Fatalf("read operators.ts: %v", err)
 	}
 	sourcesSrc := string(sourcesBytes)
 	for _, token := range []string{
@@ -144,7 +144,7 @@ func TestCanonicalOperatorProvenanceContract(t *testing.T) {
 		catalogRealtimeTimetable,
 	} {
 		if !strings.Contains(sourcesSrc, "case '"+token+"':") {
-			t.Errorf("sources.js missing switch case for canonical realtime token %q", token)
+			t.Errorf("operators.ts missing switch case for canonical realtime token %q", token)
 		}
 	}
 }

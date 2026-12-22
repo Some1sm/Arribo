@@ -486,3 +486,15 @@
   box-shadow: 0 0 8px var(--stop-color, var(--brand-primary));
   transition: transform 0.2s ease;
 }
+
+.polyline-dir-glyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 1;
+  text-shadow: 0 0 3px #000, 0 0 6px #000;
+  pointer-events: none;
+  user-select: none;
+}

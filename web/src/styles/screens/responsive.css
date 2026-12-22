@@ -240,7 +240,6 @@
     gap: 0.45rem;
   }
   .line-selector-actions .btn-line-fav,
-  .line-selector-actions .btn-back-to-landing,
   .line-selector-actions .btn-change-line {
     flex: 1 1 auto;
     min-width: 0;
@@ -334,18 +333,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.35rem;
-  }
-
-  .stops-card-dir-toolbar {
-    gap: 0.3rem;
-    padding: 0.25rem;
-  }
-
-  .btn-stops-dir-tab {
-    font-size: 0.72rem;
-    padding: 0.4rem 0.35rem;
-    min-height: 36px;
-    min-width: 80px;
   }
 }
 

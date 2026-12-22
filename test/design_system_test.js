@@ -23,7 +23,9 @@ const ROOT = path.join(__dirname, '..');
 const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const ok = msg => console.log(`  ✓ ${msg}`);
 const cssFiles = ['base', 'index', 'plan', 'dades'].map(name => `web/src/styles/${name}.css`);
-const css = cssFiles.map(f => bundleCss(path.join(ROOT, f))).join('\n');
+// Every sheet once, in the order the pages load them (several pages share some).
+const slices = new Set(cssFiles.flatMap(f => [...read(f).matchAll(/^@import '\.\/([^']+)';/gm)].map(m => m[1])));
+const css = [...slices].map(f => read(`web/src/styles/${f}`)).join('\n');
 const sources = fs.readdirSync(path.join(ROOT, 'web', 'src'), { recursive: true }).filter(f => /\.tsx?$/.test(f)).map(f => `web/src/${f.split(path.sep).join('/')}`);
 
 const CEILING = { hex: 198, rgba: 250, lightRules: 17 };
@@ -233,7 +235,6 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     { sel: '.map-popup-btn-share.map-popup-btn-primary:hover', bg: '--action-hover', fg: '--on-action' },
     { sel: '.map-popup-status-badge.ghost', bg: '--status-estimated-tint', fg: '--status-estimated' },
     { sel: '.map-popup-ghost-notice', bg: '--status-estimated-tint', fg: '--status-estimated' },
-    { sel: '.plan-preset-chip:hover', bg: '--status-scheduled-tint', fg: '--status-scheduled' },
     { sel: '.btn-trip-edit', bg: '--btn-secondary-bg', fg: '--btn-secondary-color' },
     { sel: '.plan-pref-pill.active', bg: '--status-scheduled-tint', fg: '--status-scheduled' },
     { sel: '.incident-badge-traffic', bg: '--status-scheduled-tint', fg: '--status-scheduled' },

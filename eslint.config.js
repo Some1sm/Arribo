@@ -4,7 +4,7 @@
  * Deliberately conservative: correctness rules that catch real defects
  * (unreachable code, duplicate keys, NaN comparisons) rather than style
  * churn. `npm run lint` runs with `--max-warnings 0` as a strict CI gate
- * alongside `npm run test:syntax`.
+ * alongside `npm run test:syntax`. The frontend has its own: web/eslint.config.js.
  */
 const globals = require('globals');
 
@@ -30,18 +30,7 @@ const correctness = {
 };
 
 module.exports = [
-  { ignores: ['node_modules/**', 'data/**', 'web/**', 'dist/**', '.agents/**', 'prompts/**', '.direnv/**'] },
-
-  // Service worker: classic script with ServiceWorker globals.
-  {
-    files: ['public/sw.js'],
-    languageOptions: {
-      ecmaVersion: 2023,
-      sourceType: 'script',
-      globals: { ...globals.serviceworker }
-    },
-    rules: correctness
-  },
+  { ignores: ['node_modules/**', 'data/**', 'web/**', 'public/**', 'dist/**', '.agents/**', 'prompts/**', '.direnv/**'] },
 
   // ESLint config, maintenance scripts, and tests (including .cjs helpers): CommonJS on Node.
   {
@@ -52,61 +41,5 @@ module.exports = [
       globals: { ...globals.node }
     },
     rules: correctness
-  },
-
-  // Browser bundle: classic scripts, no module syntax, relies on DOM globals.
-  {
-    files: ['public/js/**/*.js'],
-    languageOptions: {
-      ecmaVersion: 2023,
-      sourceType: 'script',
-      globals: {
-        ...globals.browser,
-        // Leaflet is loaded as a classic script from unpkg and sets window.L.
-        // public/js/features/map/map-core.js guards on `typeof L === 'undefined'` before first use.
-        L: 'readonly',
-        // Cross-file globals in the classic-script bundle. These are NOT
-        // properties of `window`; they resolve through the shared global
-        // lexical scope, which means they only work while the HTML script
-        // order is preserved (public/js/features/map/map-core.js defines
-        // TransitMap and exposes it on window).
-        TransitMap: 'readonly',
-        // public/js/features/map/map-helpers.js defines these;
-        // public/js/features/map/network-core.js subclasses TransitMap and
-        // reuses its snapping helper and bus/train icon markup rather than forking
-        // them, so it reads them from the same shared lexical scope.
-        snapStopToPolyline: 'readonly',
-        CANONICAL_BUS_ICON_INNER_SVG: 'readonly',
-        TRAIN_ICON_INNER_SVG: 'readonly'
-      }
-    },
-    rules: correctness
-  },
-
-  // Screen and feature modules must use window.TransitRequest (public/js/shared/requests.js)
-  // instead of raw fetch() or manual AbortController allocation.
-  {
-    files: ['public/js/screens/**/*.js', 'public/js/features/**/*.js'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector: 'CallExpression[callee.name="fetch"]',
-          message: 'Use window.TransitRequest instead of raw fetch() in screen/feature modules.'
-        },
-        {
-          selector: 'CallExpression[callee.type="MemberExpression"][callee.property.name="fetch"][callee.object.name=/^(window|globalThis|self)$/]',
-          message: 'Use window.TransitRequest instead of raw fetch() in screen/feature modules.'
-        },
-        {
-          selector: 'NewExpression[callee.name="AbortController"]',
-          message: 'Use window.TransitRequest instead of manual new AbortController() in screen/feature modules.'
-        },
-        {
-          selector: 'NewExpression[callee.type="MemberExpression"][callee.property.name="AbortController"][callee.object.name=/^(window|globalThis|self)$/]',
-          message: 'Use window.TransitRequest instead of manual new AbortController() in screen/feature modules.'
-        }
-      ]
-    }
   }
 ];
