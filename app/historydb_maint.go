@@ -251,8 +251,8 @@ func pruneBatchSQL(table, tsCol string, batchSize int) string {
             UNION ALL
             SELECT (SELECT MIN(@run) FROM @table WHERE @run > r) FROM runs WHERE r IS NOT NULL
           )
-          DELETE FROM @table WHERE (@run, @ts, id) IN (
-            SELECT t.@run, t.@ts, t.id FROM runs CROSS JOIN @table t
+          DELETE FROM @table WHERE id IN (
+            SELECT t.id FROM runs CROSS JOIN @table t
             WHERE t.@run = runs.r AND t.@ts < ? LIMIT @n)`)
 }
 
