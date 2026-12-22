@@ -188,7 +188,7 @@ describe('target card', () => {
     // The picker's value is the operator's own stop id.
     expect($<HTMLSelectElement>('#target-stop-select').value).toBe('M2');
     expect($('#target-maps-link').getAttribute('href')).toBe(`https://www.google.com/maps/search/?api=1&query=${townStops[1]!.lat},2.44`);
-    expect($('#btn-target-plan-from').getAttribute('href')).toBe('/plan?from=Parada%202');
+    expect($('#btn-target-plan-from').getAttribute('href')).toBe(`/plan?from=Parada+2&fromStop=s2&fromLat=${townStops[1]!.lat}&fromLon=2.44`);
     expect($('#btn-target-plan-from').title).toContain('Parada 2');
 
     const fav = $('#btn-target-toggle-fav');

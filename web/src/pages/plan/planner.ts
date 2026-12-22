@@ -354,7 +354,15 @@ export function createPlanner() {
       const from = params.get('from') || params.get('origin');
       const to = params.get('to') || params.get('dest') || params.get('destination');
       const itin = parseInt(params.get('itin') ?? '', 10);
-      if (from) endpoints.refs.origin!.value = from;
+      if (from) {
+        const origin = endpoints.refs.origin!;
+        origin.value = from;
+        // A stop's own link says which stop: the name alone may be several.
+        for (const [key, name] of [['stopId', 'fromStop'], ['lat', 'fromLat'], ['lon', 'fromLon']] as const) {
+          const value = params.get(name);
+          if (value) origin.dataset[key] = value;
+        }
+      }
       if (to) endpoints.refs.dest!.value = to;
       if (from && to) void search(Number.isNaN(itin) ? 0 : itin);
     },
