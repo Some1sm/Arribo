@@ -2,7 +2,7 @@
 
 Real-time public transit tracking, multimodal journey planning, and punctuality observatory for **Catalonia** — originally built for **Mataró Bus Urbà (L1–L8)** and expanded across regional rail, metro, tram, and metropolitan/interurban bus networks.
 
-Arribo! runs as a single static **Go 1.26** binary serving a vanilla HTML/CSS/JavaScript PWA with Leaflet maps and a SQLite history store (the C library, compiled in). The interface is available in **Catalan, Spanish, and English** (`ca`, `es`, `en`).
+Arribo! runs as a single static **Go 1.26** binary serving a PWA written in TypeScript with Solid and Leaflet maps and a SQLite history store (the C library, compiled in). The interface is available in **Catalan, Spanish, and English** (`ca`, `es`, `en`).
 
 See [OPERATIONS.md](OPERATIONS.md) for planner tuning, OpenRouteService configuration, TLS chain maintenance, backups, and feed notes, and [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md) for engineering invariants and deployment workflow.
 
@@ -16,7 +16,7 @@ See [OPERATIONS.md](OPERATIONS.md) for planner tuning, OpenRouteService configur
 | `/plan` | `/com-anar-hi`, `/rutes`, `/itinerari` | Multimodal journey planner (bus + rail + walking), direct & transfer itineraries, live departure matching, step-by-step guide |
 | `/dades` | `/observatori`, `/analytics` | **Observatori**: delay reports (24 h / 48 h / 7 d / monthly), line rankings, Termòmetre del Bus, delay incident inspector, GPS signal-gap map, operator comparisons, and CSV export |
 | `/fonts` | `/sources`, `/fuentes` | Live data-source attribution, feed tiers, and licensing |
-| `/sobre` | `/about`, `/info`, `/contacte`, `/contacto` | About Arribo!, data-transparency overview, and contact / issue reporting (`public/sobre.html`) |
+| `/sobre` | `/about`, `/info`, `/contacte`, `/contacto` | About Arribo!, data-transparency overview, and contact / issue reporting |
 
 ### Key capabilities
 - **Live network & single-line maps:** Leaflet canvas-rendered maps showing live trains, metro, trams, and buses, route alignments, stop departure boards, vehicle telemetry, and live congestion heatmaps (Mataró).
@@ -73,10 +73,10 @@ See [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md) for the complete provenance led
 ## Architecture
 
 ```text
-Browser (vanilla JS/CSS/HTML PWA + Leaflet canvas maps)
+Browser (Solid + TypeScript PWA, Leaflet canvas maps)
                  │
    Go 1.26 HTTP server (server world — app/server.go)
-        /api/* + SSE /api/fleet/events + static public/
+        /api/* + SSE /api/fleet/events + static public/ (built from web/)
                  │
          in-process bridge (app/bridge.go)
                  │
@@ -88,9 +88,9 @@ Browser (vanilla JS/CSS/HTML PWA + Leaflet canvas maps)
 ```
 
 - **Backend:** Single static Go 1.26 binary with SQLite's C library linked in ([app/build.sh](app/build.sh); needs `gcc`). See [app/README.md](app/README.md).
-- **Frontend:** Vanilla HTML/CSS/JS with zero build step for local development across 4 HTML shells (`index.html`, `dades.html`, `fonts.html`, `sobre.html`), modular JS (`public/js/{i18n,shared,features,screens}/`, with `screens/{main,observatori,sources,about}/`), and modular CSS (`public/css/{core,components,screens,dades}/`) exposed via `@import`-only entrypoints (`base.css`, `index.css`, `dades.css`). The journey planner (`/plan`) is Solid + TypeScript in [web/](web/README.md). During the Docker build, [scripts/lib/css_bundle.js](scripts/lib/css_bundle.js) resolves CSS `@import` graphs and [scripts/minify_public.js](scripts/minify_public.js) emits shared esbuild JS chunks (`js/bundles/common.bundle.js`) plus slim per-page bundles (`js/bundles/<page>.bundle.js`), preserves and minifies the split on-demand locale files (`public/js/i18n/{common,main,dades,static}/{es,en}.js`), minifies the bundled CSS entrypoints, and rewrites the HTML `<script>` tags plus `public/sw.js` precache arrays.
+- **Frontend:** TypeScript, Solid 2 and Vite in [web/](web/README.md): five pages (`index`, `plan`, `dades`, `fonts`, `sobre`), maps in `web/src/map/`, strings in `web/src/shared/i18n/dict/` (namespaces `common`, `main`, `dades`, `plan`, `static`), styles in `web/src/styles/` behind the entrypoints `base.css`, `index.css`, `dades.css` and `plan.css`. [scripts/build_public.js](scripts/build_public.js) writes the served `public/` folder: hashed assets, prerendered Catalan HTML, precompressed copies and the service worker. `public/` is generated and not in git.
 - **Container:** Minimal `FROM scratch` image ([Dockerfile](Dockerfile)) running as uid `1000` with read-only rootfs and dropped capabilities.
-- **CI/CD:** GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) and Forgejo Actions ([.forgejo/workflows/deploy.yaml](.forgejo/workflows/deploy.yaml)) run Go (`gofmt`, `go vet`, `go test`, `go test -race`) and Node (`test:syntax`, `eslint`, `npm test`, `docs_check.js`) checks on every push/PR; GitHub Actions also verifies the Docker build, and Forgejo Actions deploys pushes to `main`.
+- **CI/CD:** GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) and Forgejo Actions ([.forgejo/workflows/deploy.yaml](.forgejo/workflows/deploy.yaml)) run Go (`gofmt`, `go vet`, `go test`, `go test -race`), Node (`test:syntax`, `eslint`, `npm test`, `docs_check.js`) and `web/` (typecheck, lint, tests, build) checks; GitHub Actions also verifies the Docker build, and Forgejo Actions deploys pushes to `main`.
 
 ---
 
@@ -120,23 +120,25 @@ Custom helper commands included in the shell:
 
 | Command | Purpose |
 | --- | --- |
-| `arribo-bootstrap` | Run `npm ci` and `go mod download` |
-| `arribo-dev` | Build `app/arribo` and start the local server (`PORT=3000`, `TZ=Europe/Madrid`) |
-| `arribo-lint` | Run JS syntax check, ESLint (`--max-warnings 0`), `docs_check.js`, `gofmt`, and `go vet` |
-| `arribo-test-js [file]` | Run all Node/frontend test suites or a single test file |
+| `arribo-bootstrap` | Run `npm ci` (root and `web/`) and `go mod download` |
+| `arribo-dev` | Build `public/` and `app/arribo` and start the local server (`PORT=3000`, `TZ=Europe/Madrid`) |
+| `arribo-lint` | JS syntax check, ESLint, `web/` typecheck and lint, `docs_check.js`, `gofmt`, `go vet` |
+| `arribo-test-js [file]` | Run the Node and `web/` test suites, or a single Node test file |
 | `arribo-test-go [--race]` | Run Go unit tests in `app/` (optionally with `-race`) |
-| `arribo-check` | Full CI parity gate (`arribo-lint` + `arribo-test-js` + `arribo-test-go`) |
+| `arribo-check` | Full CI parity gate (`arribo-lint` + `arribo-test-js` + `arribo-test-go` + frontend build) |
 | `arribo-index [flags]` | Low-context AI codebase index (`--summary`, `--area`, `--search`, `--json`, `--write`) |
 | `arribo-sizes [--max N]` | List largest source files against the god-file line ceiling |
 
-### Without Docker (Go 1.26 toolchain)
+### Without Docker (Go 1.26, Node 22)
 
 ```bash
+npm ci && (cd web && npm ci)
+node scripts/build_public.js                                               # writes public/
 cd app && CGO_ENABLED=1 go build -tags sqlite_stat4 -o arribo . && cd ..   # needs gcc
 ARRIBO_ROOT=$PWD app/arribo
 ```
 
-The binary serves the unminified `public/` assets directly. Note that the binary does not parse `.env` files itself—export env vars in your shell or run via Docker Compose.
+The server serves only the built `public/`. For frontend work, leave it running and use `npm run dev` in `web/`, which proxies `/api` to it. The binary does not read `.env` files: export variables in your shell or use Docker Compose.
 
 ### Key Environment Variables
 
@@ -195,16 +197,18 @@ CGO_ENABLED=1 go test -tags sqlite_stat4 -count=1 ./...           # unit & integ
 CGO_ENABLED=1 go test -tags sqlite_stat4 -race -count=1 ./...  # race detector
 ```
 
-### Frontend, data & docs checks (Node ≥ 22.5)
+### Frontend, data & docs checks (Node 22)
 
 ```bash
-npm ci                           # installs esbuild and eslint
-npm run test:syntax              # JS syntax check across public/, scripts/, test/
-npm run lint                     # ESLint (0 errors)
-npm test                         # runs all test/*.js suites (design system, i18n, TLS, data format, minify, etc.)
-npm run test:list                # list discovered suites
+npm ci                           # root tools
+npm run test:syntax              # JS syntax of scripts/ and test/
+npm run lint                     # ESLint for scripts/ and test/
+npm test                         # test/*.js: data files, styles, scripts, docs, TLS
 npm run index                    # compact AI codebase index (--summary, --area, --search, --sizes)
-node scripts/docs_check.js       # verifies local doc links and npm script references
+node scripts/docs_check.js       # guides: links, paths, scripts, routes, settings
+
+cd web && npm ci
+npm run typecheck && npm run lint && npm test
 ```
 
 ---
@@ -213,11 +217,12 @@ node scripts/docs_check.js       # verifies local doc links and npm script refer
 
 ```text
 app/            Go 1.26 server, trackers, planner, operator pollers, SQLite store, *_test.go
-public/         Modular vanilla PWA: 4 HTML shells (index, dades, fonts, sobre), js/{i18n,shared,features,screens}/, css/{core,components,screens,dades}/ (@import entrypoints base.css, index.css, dades.css), sw.js, manifest.webmanifest
+web/            Frontend sources (TypeScript, Solid, Vite) and their tests
+public/         Served frontend, generated by scripts/build_public.js (not in git)
 data/           Runtime & city geometry/stop files (cities/mataro/), poller caches (e.g. sagales/static.json), generated reports/
 src/data/       Published timetables (mataro_schedules*.json, gencat_casas.json, fares.json, holidays.json, certs/)
-scripts/        AI codebase index (ai_index.js), CSS bundler (lib/css_bundle.js), shared-chunk & per-page esbuild bundler/minifier (minify_public.js), timetable scrapers, GTFS importers, SQLite backup/verify, docs check
-test/           81 Node test suites (AI index, design system ratchet, i18n, portal TLS, data format, minification, UI checks) + test/helpers/frontendLoader.cjs
+scripts/        Frontend build, AI codebase index, timetable scrapers, GTFS importers, SQLite backup/verify, docs check
+test/           Node tests on data, scripts, styles and docs
 flake.nix       Nix dev shell (Go 1.26, Node 22, Python 3, arribo-* helpers) + .envrc for nix-direnv
 docs/           Architecture history, Catalonia integration research & implementation plans
 .github/        GitHub Actions CI workflow (workflows/ci.yml)

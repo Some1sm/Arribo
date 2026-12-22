@@ -109,29 +109,22 @@ backend was removed on 2026-11-13 after the port was verified against it).
 - Responses are built with the JavaScript value types in [jsobj.go](app/jsobj.go)
   (ordered `Obj`, `JSON.stringify` number formatting) so key order and numbers stay
   what the browser code expects; do not switch a route to Go maps or `encoding/json`.
-- Modular frontend JS lives under `public/js/i18n/` (`public/js/i18n/i18n.js` plus
-  4 split screen namespaces `public/js/i18n/{common,main,dades,static}/`),
-  `public/js/shared/` (formatting, caching, theme, a11y, storage, requests, PWA),
-  `public/js/features/` (map/network-map, stops, journeys), and
-  `public/js/screens/{main,observatori,sources,about}/`. Modular CSS lives under
-  `public/css/{core,components,screens,dades}/` and is imported in cascade order
-  via `@import`-only entrypoints [base.css](public/css/base.css),
-  [index.css](public/css/index.css), and [dades.css](public/css/dades.css).
-- The `/plan` page is Solid + TypeScript under `web/` ([web/README.md](web/README.md)):
-  `web/src/pages/plan/`, `web/src/map/itineraryMap.ts` and `web/src/styles/plan.css`.
-- [app-core.js](public/js/screens/main/app-core.js) coordinates the main UI;
-  [stopFeatures.js](public/js/features/stops/stopFeatures.js) extracts favorite/nearby
-  behavior behind existing app delegates.
-- [dades.html](public/dades.html) and [obs-core.js](public/js/screens/observatori/obs-core.js)
-  (with `public/js/screens/observatori/*.js`) own standalone historical delay analysis,
-  peak hours, stop heatmaps, termòmetre, and incident deep-dives.
-- [storage.js](public/js/shared/storage.js), [requests.js](public/js/shared/requests.js),
-  [journeys.js](public/js/features/journeys/journeys.js), and
-  [journeyControls.js](public/js/features/journeys/journeyControls.js)
-  own safe storage, cancellable requests and saved/recent journey controls.
-- [planner.ts](web/src/pages/plan/planner.ts) guards stale searches and
-  refresh selection; [map-core.js](public/js/features/map/map-core.js) renders walking
-  geometry; [pwa.js](public/js/shared/pwa.js) and [sw.js](public/sw.js) own offline/update behavior.
+- The frontend is TypeScript + Solid 2 + Vite under `web/`; read [web/README.md](web/README.md)
+  before changing it. `public/` is build output (`scripts/build_public.js`): generated, not in git.
+  Pages are `web/*.html` with code in `web/src/pages/{home,plan,dades,fonts,sobre}/`; every map is
+  in `web/src/map/`, the only code that imports Leaflet; `web/src/shared/api/` is the only code that
+  calls `fetch`; typed strings are in `web/src/shared/i18n/dict/` (namespaces `common`, `main`,
+  `dades`, `plan`, `static`).
+- Styles live under `web/src/styles/{core,components,screens,dades,plan}/` and are imported in
+  cascade order by the `@import`-only entrypoints [base.css](web/src/styles/base.css),
+  [index.css](web/src/styles/index.css), [dades.css](web/src/styles/dades.css) and
+  [plan.css](web/src/styles/plan.css).
+- The Observatori (`web/src/pages/dades/`) owns historical delay analysis, peak hours, stop
+  heatmaps, termòmetre and incident deep-dives. The planner (`web/src/pages/plan/`,
+  [planner.ts](web/src/pages/plan/planner.ts)) guards stale searches and refresh selection.
+  [storage.ts](web/src/shared/storage.ts) and [journeys.ts](web/src/shared/journeys/journeys.ts) own
+  device storage; [pwa.ts](web/src/shared/pwa.ts) and [sw/worker.ts](web/src/sw/worker.ts) own
+  offline and update behaviour.
 
 ## 3. Invariants
 
@@ -220,8 +213,7 @@ backend was removed on 2026-11-13 after the port was verified against it).
   long value widening the table past its container. The regression that *does*
   break alignment is taking cells out of table layout (`display:block` on `td`),
   which measured as a 0px column offset. A CDP check that rendered the real
-  renderer with adversarial text lengths confirmed this (it was removed with the Node
-  server it launched); `test/investigate_table_ui_test.js` guards markup and stylesheet.
+  renderer with adversarial text lengths confirmed this.
   Do not assert a fix works by scanning source for a string a COMMENT may quote —
   that trap has already bitten this repo once here, and in the TLS sweep.
 - **Never match on a localized display string.** `startTime` is an en-GB
@@ -341,20 +333,10 @@ backend was removed on 2026-11-13 after the port was verified against it).
 - Preserve unbuffered SSE (200 streams, 8 per client address; a refused browser
   polls) and close its clients/timers on shutdown. Dynamic arrivals,
   fleet and planner responses stay out of offline caches.
-- Keep HTML script order/versions aligned with the service-worker shell across all `public/` pages.
-- **Four things move together for any shell asset change** (modular CSS entrypoints
-  `base.css`, `index.css`, `dades.css` — or slices under
-  `public/css/{core,components,screens,dades}/` — and any `public/js/**/*.js`):
-  the `?v=` query in all `public/` HTML files (`index.html`, `dades.html`,
-  `fonts.html`, `sobre.html`), the `?v=<VERSION>` CSS `@import` rules across
-  `public/css/base.css`, `public/css/index.css` and `public/css/dades.css`,
-  `VERSION` in [sw.js](public/sw.js), **and** `CACHE_NAME`.
-  Bumping only the HTML `?v=` is not enough — the worker precaches
-  `/css/base.css?v=VERSION` (and validates relative CSS `@import` `?v=` versions),
-  so an unchanged URL keeps serving the stale copy and the fix appears to do nothing
-  in the browser. The `CACHE_NAME` bump is what evicts the old shell on activate;
-  `VERSION` alone does not. When a CSS/JS change mysteriously has no effect locally,
-  check for a precached shell before re-debugging.
+- In `web/`: no `fetch` outside `shared/api`, no Leaflet outside `web/src/map/`, no inline scripts or
+  scripts from other hosts (CSP), and never read a possibly null accessor with `!` inside `<Show>`
+  (use `held()`). File names are hashed by the build, so nothing is versioned by hand. Fleet
+  positions and other fast-changing data stay out of signals and stores.
 - **Observatori rates are per stop visit (one bus, one stop), use the shared punctuality bands (`anomalies.go`), and report early running separately. Raw sample counts are only ever labelled as samples.** Consolidated stop visits (`stop_visits`) eliminate dwell/congestion sampling bias. The platform punctuality contract is: early (< -1 min), on-time (-1..+3 min), late (> 3 min), severe late (>= 5 min). Delays <= -15 min are sentinels, not genuine time-travel.
 - The planner is a full-bleed app shell: `body.planner-page-body .header-container`
   spans the viewport while the map and Observatori pages keep a centred
@@ -534,8 +516,8 @@ backend was removed on 2026-11-13 after the port was verified against it).
   ratchets hard-coded colours, light overrides and inline styles: they may only go down,
   and a change that removes some lowers its ceilings. Phone-width rules that once broke
   silently (icon-only header links, hero glow and badge, filter pill rows, the delay
-  investigation's width) are pinned by `test/mobile_layout_test.js`; check a layout change
-  at 412 px.
+  investigation's width) are pinned by the style tests in `web/test/` (such as
+  `landing_styles.test.ts`); check a layout change at 412 px.
 
 ## 4. Runtime, configuration and privacy
 
@@ -595,7 +577,8 @@ git config core.hooksPath .githooks
 `.githooks/pre-commit` inspects staged files (`git diff --cached --name-only --diff-filter=ACMR`) and staged deletions (`--no-renames --diff-filter=D`):
 - Staged `.go` files under `app/`: runs `gofmt -l` and blocks commit if any file needs formatting.
 - Staged `.js` and `.cjs` files: runs `npm run test:syntax` when `.js` files are staged, and runs ESLint with `--max-warnings 0` on staged `.js` and `.cjs` files matching `eslint.config.js` (including `eslint.config.js` and `test/**/*.cjs`).
-- Staged or deleted changes touching `README.md`, `AGENTS.md`, `OPERATIONS.md`, `CLAUDE.md`, `UI_GUIDE.md`, `app/README.md`, `package.json`, `eslint.config.js`, `scripts/`, `public/`, or `test/`: runs `node scripts/docs_check.js`.
+- Staged or deleted files under `web/`: runs the `typecheck` and `lint` scripts of `web/` (fails with a message when `web/node_modules` is missing).
+- Staged or deleted changes touching `README.md`, `AGENTS.md`, `OPERATIONS.md`, `CLAUDE.md`, `UI_GUIDE.md`, `app/README.md`, `web/README.md`, `package.json`, `eslint.config.js`, `scripts/`, `web/`, or `test/`: runs `node scripts/docs_check.js`.
 
 Toolchain resolution tries host `gofmt` / `node` on `PATH` first, falls back to Docker
 (`golang:1.26-alpine` / `node:22-alpine`), and exits non-zero with a clear error if neither is
@@ -605,7 +588,7 @@ available. Slow checks (`go vet`, `go test -race`, `npm test`) stay outside the 
 
 Inside the Nix dev shell ([flake.nix](flake.nix) / [.envrc](.envrc) via `nix-direnv` or
 `nix develop`), run `arribo-check` (which executes `arribo-lint`, `arribo-test-js`, and
-`arribo-test-go`). Or run the full validation suite directly before pushing (mirrors
+`arribo-test-go`, then the frontend build). Or run the full validation suite directly before pushing (mirrors
 `.github/workflows/ci.yml` and `.forgejo/workflows/deploy.yaml`):
 
 ```bash
@@ -617,15 +600,17 @@ npm run test:syntax
 npm run lint
 npm test
 node scripts/docs_check.js
+(cd web && npm ci && npm run typecheck && npm run lint && npm test)
+node scripts/build_public.js
 DOCKER_BUILDKIT=1 docker build --tag arribo:ci .
 ```
 
-The Node runner discovers test/*.js (browser code, scripts, the TLS chain) with isolated
+The Node runner discovers test/*.js (data files, styles, scripts, docs, the TLS chain) with isolated
 DATA_DIR/DB_PATH/REPORTS_DIR, and Go unit tests live in `app/*_test.go` (all checks run in
 `.github/workflows/ci.yml` on GitHub pull requests/`main` and in
-`.forgejo/workflows/deploy.yaml` on push to `main`). `npm run lint` runs with
+`.forgejo/workflows/deploy.yaml` on push to `main`). Browser tests are Vitest suites in `web/test/`. `npm run lint` runs with
 `--max-warnings 0` (failing on warnings as well as errors) and covers `eslint.config.js`
-and `test/**/*.cjs` helpers alongside `.js` scripts, tests, and browser files. For major Mataró server changes,
+and `test/**/*.cjs` helpers alongside `.js` scripts and tests; `web/` has its own ESLint config. For major Mataró server changes,
 also compare the binary on a copy of the database before and after. Freeze schedule-sensitive
 fixtures and compare unexpected failures with HEAD before modifying assertions or production
 code. Use local ORS stubs, not personal coordinates. Review git diff/status and report files,

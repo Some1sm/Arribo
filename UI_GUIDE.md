@@ -16,23 +16,15 @@ Arribo! is a high-precision transit telemetry platform for Catalonia-wide public
 
 ## 2. Standardized Design Tokens
 
-All buttons and interactive controls reference CSS Custom Properties defined in `:root` and `[data-theme="light"]` inside `public/css/core/tokens.css`.
+All buttons and interactive controls reference CSS Custom Properties defined in `:root` and `[data-theme="light"]` inside `web/src/styles/core/tokens.css`.
 
 ### 2.0 Modular Stylesheet Architecture
 
-Stylesheets are organized into modular slices behind four `@import`-only entrypoints in `public/css/`:
+Stylesheets live in `web/src/styles/`, as slices behind four entrypoints that hold only `@import`s, in cascade order:
 
-- **Entrypoints**:
-  - `public/css/base.css` — shared `core/` and cross-page `components/` slices only (zero `screens/*` imports; imported on all pages).
-  - `public/css/index.css` — main screen (`index.html`) component and screen slices loaded after `base.css`.
-  - `web/src/styles/plan.css` — journey planner layout and advanced-option slices (`web/src/styles/plan/`).
-  - `public/css/dades.css` — Observatori heatmap, scorecard, table, chart, incident, health, GPS-gap, monthly, and rail slices (`public/css/dades/`).
-- **Slice directories**:
-  - `public/css/core/` — `tokens.css`, `reset.css`, `motion.css`, `utilities.css`.
-  - `public/css/components/` — `design-system.css` plus sibling component sheets (`header.css`, `buttons.css`, `departures.css`, `favorites.css`, `modals.css`, etc.).
-  - `public/css/screens/` — screen-specific sheets (`line-workspace.css`, `landing-desktop.css`, `landing-mobile.css`, `data-page.css`, `responsive.css`, etc.).
-  - `public/css/dades/` — page-scoped slices for `/dades`.
-- **Bundling & minification**: In development the browser resolves the `@import` graph natively; at Docker build time `scripts/minify_public.js` uses `scripts/lib/css_bundle.js` (`bundleCss`) to inline all relative `@import` slices in exact cascade order into each top-level entrypoint, minify them with esbuild, and remove the slice subdirectories. Frontend tests use `test/helpers/frontendLoader.cjs` (`fl.bundleCss` / `fl.readAllCss`) to inspect the bundled CSS.
+- **Entrypoints**: `web/src/styles/base.css` (shared `core/` and cross-page `components/`, on every page; no `screens/`), `web/src/styles/index.css` (home page), `web/src/styles/dades.css` (Observatori) and `web/src/styles/plan.css` (planner).
+- **Slice directories**: `web/src/styles/core/` (`tokens.css`, `reset.css`, `motion.css`, `utilities.css`), `web/src/styles/components/`, `web/src/styles/screens/`, `web/src/styles/dades/` and `web/src/styles/plan/`.
+- **Build**: `scripts/lib/css_bundle.js` inlines the imports, for Vite and for the tests that check the cascade.
 
 ### 2.0.1 Design System v1 (use these in new code)
 
@@ -56,7 +48,7 @@ The older names below stay valid (several now carry the corrected values) and ar
 
 ### 2.0.2 Design System v1 components (the component layer)
 
-The seven components of the Arribo! Design System live in `public/css/components/design-system.css` (imported by `public/css/base.css`, block "DESIGN SYSTEM v1 — COMPONENT LAYER", sourced from the design system's `components/bundle.css`), alongside sibling component sheets in `public/css/components/`. **All new markup uses them**; old classes move onto them screen by screen, as each component's "Replaces" list in the design system says.
+The seven components of the Arribo! Design System live in `web/src/styles/components/design-system.css` (imported by `web/src/styles/base.css`, block "DESIGN SYSTEM v1 — COMPONENT LAYER", sourced from the design system's `components/bundle.css`), alongside sibling component sheets in `web/src/styles/components/`. **All new markup uses them**; old classes move onto them screen by screen, as each component's "Replaces" list in the design system says.
 
 | Component | Markup | Notes |
 |---|---|---|
@@ -70,7 +62,7 @@ The seven components of the Arribo! Design System live in `public/css/components
 
 - **Shared names are scoped.** Where an old class already had the name (`.btn-primary`, `.btn-secondary`, `.btn-sm`, `.btn-icon`, `.card-title`), the design-system rule only applies inside its component (`.btn.btn-primary`, `.card .card-title`), so unmigrated screens keep their look. Always write the full form (`class="btn btn-primary"`).
 - **Line colours come from data.** A line's colour and ink are the operator's (GTFS `route_color` / `route_text_color`; Mataró's values from its catalog), set on the badge as `--line-color` / `--line-ink`. Nothing is computed from the colour at runtime. With no colour the badge falls back to `bg-surface-elevated` / `text-primary`.
-- **How:** `/api/lines` gives each line `agencyId` and `textColor` and lists the `operators` (name, mode, bounds, starting view). `TransitUtils.applyLineColors(lines)` writes one `<style id="arribo-line-colors">` with a rule per line on `[data-line="<operator>:<id>"]`; badges only carry `data-line` (`TransitUtils.lineKey(line)`), never inline colours. `TransitUtils.serviceArea()` gives maps their starting view and the geolocation check its area.
+- **How:** `/api/lines` gives each line `agencyId` and `textColor` and lists the `operators` (name, mode, bounds, starting view). `applyLineColors(lines)` (`web/src/shared/colors.ts`) writes one `<style id="arribo-line-colors">` with a rule per line on `[data-line="<operator>:<id>"]`; badges only carry `data-line` (`lineKey(line)`), never inline colours. `serviceArea()` (`web/src/shared/serviceArea.ts`) gives maps their starting view and the geolocation check its area.
 - No `[data-theme="light"]` overrides inside components; L7's outline uses `border-strong` in both themes.
 
 ### 2.1 Color & Surface Tokens
@@ -134,7 +126,7 @@ Used for main calls-to-action (e.g., sharing reports, pagination, primary modal 
 
 ---
 
-### 3.2 Secondary / Surface Action (`.btn-secondary`, `.btn-csv-export`, `.btn-change-line`, `.btn-back-to-landing`)
+### 3.2 Secondary / Surface Action (`.btn-secondary`, `.btn-csv-export`)
 
 Used for secondary operations, exports, filters, and modal navigation.
 
@@ -158,7 +150,7 @@ Used for secondary operations, exports, filters, and modal navigation.
 
 ---
 
-### 3.3 Segmented Control & Filter Pills (`.line-filter-tab`, `.observatori-pill-btn`, `.incident-filter-pill`, `.incident-view-mode-tab`, `.landing-filter-tab`)
+### 3.3 Segmented Control & Filter Pills (`.line-filter-tab`, `.observatori-pill-btn`, `.incident-filter-pill`, `.incident-view-mode-tab`)
 
 Used for multi-option switchers, timeframes, line pickers, and view mode tabs.
 
@@ -186,7 +178,7 @@ Used for multi-option switchers, timeframes, line pickers, and view mode tabs.
 
 ### 3.4 Header Navigation Pill (`.btn-header-nav`)
 
-Used in top navigation bars across all five HTML shells (`index.html`, `plan.html`, `dades.html`, `fonts.html`, `sobre.html`).
+Used in top navigation bars on all five pages (`AppHeader` and `NavLink` in `web/src/shared/ui/`).
 
 ```html
 <a href="/dades" class="btn-header-nav">
@@ -224,7 +216,7 @@ Used for theme toggle, audio alarms, refresh, and dialog close controls.
 
 ### 3.5b Location permission
 
-Never open the browser's location dialog on page load. `TransitMap.autoLocateUser()` locates only when permission is already granted; otherwise the map shows a dismissible "Enable your location" button. Every other request must also start from a button the user presses (GPS in the planner, nearby stops, arrival alarm), never from a plain click on the map.
+Never open the browser's location dialog on page load. The map (`web/src/map/userLocation.ts`) locates only when permission is already granted; otherwise the map shows a dismissible "Enable your location" button. Every other request must also start from a button the user presses (GPS in the planner, nearby stops, arrival alarm), never from a plain click on the map.
 
 ### 3.6 Contextual Table & Report Actions (`.btn-locate-incident-stop`, `.btn-report-action`)
 

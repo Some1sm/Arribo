@@ -95,16 +95,11 @@ There is no Go toolchain on the Windows machine; build in a container:
 docker run --rm -v "$PWD/app":/src -w /src golang:1.26-alpine sh -c 'apk add --no-cache gcc musl-dev && sh build.sh arribo'
 ```
 
-The `Dockerfile` builds the image: its `assets` stage runs
-`scripts/minify_public.js`, which bundles each top-level CSS entrypoint's
-(`public/css/base.css`, `index.css`, `plan.css`) `@import` graph
-through `scripts/lib/css_bundle.js` and minifies it with esbuild, emits
-shared esbuild JS chunks (`js/bundles/common.bundle.js`,
-`js/bundles/feature-map.bundle.js`) plus slim per-page bundles
-(`js/bundles/<page>.bundle.js`), preserves and
-minifies the split on-demand locale files, and rewrites the HTML `<script>`
-tags plus `public/sw.js` precache arrays; the `build` stage compiles the Go binary;
-the `scratch` runtime copies the minified `public/`, `src/data/` and the
+The `Dockerfile` builds the image: its `assets` stage builds the frontend with
+`scripts/build_public.js` (see [web/README.md](../web/README.md)), which bundles the
+stylesheet entrypoints `base.css`, `index.css`, `dades.css` and `plan.css`; the `build`
+stage compiles the Go binary; the `scratch` runtime copies the built `public/`,
+`src/data/` and the
 binary. The same environment
 variables apply (`PORT`, `TZ`, `DATA_DIR`, `DB_PATH`, `REPORTS_DIR`,
 `TRUSTED_PROXIES`, `SNAPSHOT_RETENTION_HOURS`, `VEHICLE_SNAPSHOT_INTERVAL_MS`,

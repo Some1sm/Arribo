@@ -100,8 +100,8 @@ but calculating a route requires network.
 
 Essential shell caching is atomic. New workers wait for the user to press
 “Nova versió disponible · Actualitzar”, then activate and reload the accepting page
-once. Cleanup affects only Arribo-owned caches. Update both HTML asset versions and
-service-worker versions together when shell assets change.
+once. Cleanup affects only Arribo-owned caches. There are no versions to bump: the build
+names files and the worker's cache after their content (see [web/README.md](web/README.md)).
 
 ## Moventis poller metrics
 
@@ -192,16 +192,16 @@ The Go binary does not read `.env` files itself; export variables in the shell o
 ## Reproducible installation
 
 The Dockerfile has three stages. `assets` uses the pinned official
-`node:22.23.4-alpine` manifest digest only to minify the browser files; `build`
+`node:22.23.4-alpine` manifest digest only to build the frontend; `build`
 compiles the Go server with `golang:1.26-alpine` against the locked `go.sum`; the
 runtime image is `scratch` with the binary, CA certificates, the timezone data,
-`public/` and `src/data/`. The digest pin ensures repeatability, not that the image is
+the built `public/` and `src/data/`. The digest pin ensures repeatability, not that the image is
 the latest security patch. For updates, verify an existing official tag/digest, review
 security fixes, run the tests and container boot/shutdown checks, then update the pin.
 Non-root operation (uid 1000, all capabilities dropped, no-new-privileges),
 `GOGC=50` / `GOMEMLIMIT=384MiB` and the 600 MB Compose limit remain.
 
-The `assets` stage runs a full locked `npm ci` (dev dependencies included) and runs `scripts/minify_public.js` on a copy of `public/`: ordered local `<script defer>` tags shared across all HTML pages are concatenated and minified with esbuild into `js/bundles/common.bundle.js`, and each page's remaining local scripts into a slim per-page bundle (`js/bundles/<page>.bundle.js`); the 8 split on-demand locale files (`public/js/i18n/{common,main,dades,static}/{es,en}.js`) are minified and preserved while superseded individual JS source files are removed, and each top-level CSS entrypoint (`public/css/base.css`, `public/css/index.css`, `public/css/dades.css`) has its relative `@import` graph expanded in declaration order by `scripts/lib/css_bundle.js` before esbuild minifies it; the modular CSS subdirectories (`core/`, `components/`, `dades/`, `screens/`) are removed from the copy. The HTML pages are rewritten to load 2 script tags per page — the shared chunk (`js/bundles/common.bundle.js`) plus their slim per-page bundle (preserving external scripts such as Leaflet) — `public/sw.js` is rewritten so its precache arrays reference the emitted bundles and core shell, and the manifest is served unchanged. The runtime stage copies this built `public/` output over the readable sources. To debug a browser error with readable stack traces, run the binary from a checkout (see README, *Run locally*), which serves the unminified sources.
+The `assets` stage runs a locked `npm ci` in `web/` and then `scripts/build_public.js`, which writes the served `public/` folder (see [web/README.md](web/README.md)); only that folder reaches the runtime image. The stylesheets of the entrypoints `base.css`, `index.css`, `dades.css` and `plan.css` are bundled in that step. The built scripts are minified and carry no source maps; to debug with readable code, run `npm run dev` in `web/` against a local server.
 
 ## Consistent backup and isolated restore
 
