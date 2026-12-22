@@ -1,0 +1,430 @@
+/* ===================================================================
+   ARRIBO! — MATERIAL 3 COMPACT COMMAND STRIP & MAP-FIRST HUB
+   =================================================================== */
+
+.landing-hero-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xl);
+  padding: 1.15rem 1.4rem 1rem;
+  margin-bottom: 1.1rem;
+  box-shadow: var(--shadow-sm);
+  text-align: center;
+  position: relative;
+  overflow: visible;
+}
+
+.landing-hero-card::before {
+  content: '';
+  position: absolute;
+  top: -40%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 60%;
+  height: 80%;
+  background: radial-gradient(closest-side, var(--c10-primary-glow) 0%, transparent 100%);
+  pointer-events: none;
+  opacity: 0;
+}
+
+/* Compact Volvo 7900 side-view mark so the live Catalonia map fits above the fold. */
+.landing-hero-bus {
+  display: block;
+  width: min(108px, 34%);
+  height: auto;
+  margin: 0 auto 0.5rem;
+  position: relative;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .landing-hero-bus {
+    animation: hero-bus-arrive 700ms var(--ease-out) both;
+  }
+}
+
+@keyframes hero-bus-arrive {
+  from { transform: translateX(-32px); opacity: 0.35; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+.landing-hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.22rem 0.7rem;
+  border-radius: var(--radius-full);
+  background: var(--brand-tint);
+  color: var(--brand);
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 0.45rem;
+}
+
+.landing-hero-title {
+  font-size: 1.45rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  margin-bottom: 0.25rem;
+  line-height: 1.25;
+}
+
+.landing-hero-subtitle {
+  font-size: 0.86rem;
+  color: var(--text-secondary);
+  max-width: 600px;
+  margin: 0 auto 0.9rem auto;
+  line-height: 1.45;
+}
+
+.landing-hero-search-wrapper {
+  position: relative;
+  max-width: 640px;
+  margin: 0 auto 0.85rem auto;
+  display: flex;
+  align-items: center;
+}
+
+.landing-search-icon-svg {
+  position: absolute;
+  left: 1.15rem;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.landing-hero-search-input {
+  width: 100%;
+  background: var(--bg-input);
+  border: 1px solid var(--border-control);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.95rem;
+  font-weight: 500;
+  padding: 0.72rem 2.8rem 0.72rem 3rem;
+  border-radius: var(--radius-full);
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+}
+
+.landing-hero-search-input:focus {
+  border-color: var(--border-focus);
+  box-shadow: var(--shadow-md);
+}
+
+.landing-search-clear-btn {
+  position: absolute;
+  right: 0.5rem;
+  min-width: var(--target-size-min);
+  min-height: var(--target-size-min);
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 1.4rem;
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  border-radius: 50%;
+}
+
+.landing-search-clear-btn:hover {
+  color: var(--text-primary);
+}
+
+.landing-search-results-dropdown {
+  width: 100%;
+  max-width: 100%;
+  text-align: left;
+  border-radius: var(--radius-lg);
+}
+
+.landing-filter-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  justify-content: center;
+  margin-top: 0.65rem;
+}
+
+/* Landing Lines Container & Cards */
+.landing-lines-section {
+  margin-bottom: 2rem;
+}
+
+.landing-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 1.5rem 0 0.85rem 0;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.landing-group-header h2 {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.landing-group-badge {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-muted);
+}
+
+.network-map-header-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* Rodalies / FGC train popup on the network map (tokens only). */
+.train-popup-note { color: var(--text-muted); font-size: 0.75rem; }
+/* "Trains on the line now", under a station's departures in the train line view. */
+.rail-section-title { margin: var(--space-5) 0 var(--space-2); font-size: 0.8rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+/* A train/bus line's service alerts, smoothly animated inside the disruption banner. */
+.rail-alerts-drawer {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.28s cubic-bezier(0.2, 0, 0, 1), opacity 0.22s ease;
+}
+.rail-alerts-drawer.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.rail-alerts-drawer-inner {
+  overflow: hidden;
+}
+.rail-alerts-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: grid; gap: var(--space-3); }
+.rail-alerts-list li {
+  border-top: 1px solid var(--alert-border);
+  padding-top: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.rail-alerts-list p { margin: var(--space-1) 0 0; color: var(--text-secondary); font-size: 0.82rem; line-height: 1.4; }
+.rail-alerts-list .rail-alerts-stops { font-size: 0.78rem; color: var(--text-muted); }
+.rail-alerts-list a,
+.rail-alerts-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: var(--space-2);
+  padding: 0.26rem 0.72rem;
+  border-radius: var(--radius-full);
+  background: var(--alert-btn-bg);
+  border: 1px solid var(--alert-border);
+  color: var(--alert-btn-fg);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: filter var(--transition-fast);
+}
+.rail-alerts-list a:hover,
+.rail-alerts-link:hover {
+  filter: brightness(1.1);
+}
+.rail-train-row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.6rem 0.25rem; border-bottom: 1px solid var(--border-subtle); }
+.rail-train-main { display: grid; gap: 0.15rem; min-width: 0; }
+.rail-train-sub { color: var(--text-muted); font-size: 0.75rem; }
+#telemetry-card[hidden] { display: none; }
+/* A train's feed gives no heading here: no direction cone on its pin. */
+.live-bus-marker-wrap.is-train .bus-heading-cone { display: none; }
+.rail-departures-note { color: var(--text-muted); font-size: 0.85rem; padding: 0.5rem; margin: 0; }
+/* The train popup uses the bus popup's card; its line colour comes from
+   data-line on the card (applyLineColors), never an inline style. */
+.train-popup-card .map-popup-line-pill { background: var(--line-color, var(--action)); color: var(--line-ink, var(--on-action)); }
+.train-popup-card .map-popup-bus-icon.is-train { color: var(--line-color, var(--c10-primary)); border-color: var(--line-color, var(--border-subtle)); }
+.train-popup-card .map-popup-stop-dot.dest { background: var(--line-color, var(--c10-primary)); }
+.train-popup-card .train-popup-note { color: var(--text-muted); font-size: 0.75rem; margin: var(--space-2) 0; }
+.train-popup-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: var(--space-2);
+}
+.train-popup-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 2px 9px;
+  line-height: 1.3;
+}
+
+.landing-lines-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: 0.85rem;
+}
+
+.landing-line-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 0.85rem 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  cursor: pointer;
+  transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+  text-decoration: none;
+  position: relative;
+  overflow: hidden;
+}
+
+.landing-line-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+  background: var(--bg-surface-elevated);
+}
+
+.landing-line-badge {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--line-ink, var(--on-action));
+  background: var(--line-color, var(--action));
+  padding: 0.45rem 0.75rem;
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 54px;
+  flex-shrink: 0;
+}
+
+.landing-line-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.landing-line-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 0.2rem;
+}
+
+.landing-line-operator {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.landing-line-arrow {
+  color: var(--text-muted);
+  transition: transform 0.2s ease, color 0.2s ease;
+  flex-shrink: 0;
+}
+
+.landing-line-card:hover .landing-line-arrow {
+  transform: translateX(3px);
+  color: var(--c10-primary);
+}
+
+/* Landing Stats Grid */
+.landing-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 1rem;
+  margin-bottom: 2rem;
+}
+
+.landing-stat-card {
+  background: var(--bg-card-gradient);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 1.35rem 1.2rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.7rem;
+}
+
+.stat-icon-badge {
+  font-size: 1.4rem;
+  background: rgba(255, 255, 255, 0.05);
+  padding: 0.5rem;
+  border-radius: var(--radius-xs);
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.stat-card-text {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.stat-card-text strong {
+  font-size: 0.9rem;
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.stat-card-text span {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.header-mode-badge.universal {
+  background: rgba(16, 185, 129, 0.15);
+  color: #10b981;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+
+
+/* Estimated-route badge: shown when the drawn polyline is calculated
+   (OSRM / interpolation) rather than official operator shape data. */
+.route-source-badge {
+  position: absolute;
+  /* Below the Leaflet zoom control (top-left ~10px + ~70px control height)
+     so the badge never overlaps the +/- buttons. */
+  top: 92px;
+  left: 10px;
+  z-index: 500;
+  background: rgba(15, 23, 42, 0.85);
+  color: #e2e8f0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  pointer-events: none;
+  display: none;
+}

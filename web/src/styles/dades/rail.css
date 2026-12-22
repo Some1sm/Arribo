@@ -1,0 +1,218 @@
+/* ---------------------------------------------------------------- Trains: per-operator punctuality (public/js/screens/observatori/operators.js) */
+#operators-section { margin-bottom: 1.5rem; }
+#operators-section[hidden] { display: none; }
+/* Dades: a train line's drill-down (public/js/screens/observatori/operators.js). */
+.op-line-btn { background: none; border: 0; padding: 0; cursor: pointer; border-radius: var(--radius-sm); }
+.op-line-btn:focus-visible { outline: 2px solid var(--c10-primary); outline-offset: 2px; }
+.op-line-btn[aria-expanded="true"] .line-badge { box-shadow: 0 0 0 2px var(--text-primary); }
+.op-line-detail:empty { display: none; }
+.op-line-detail { margin: var(--space-3) 0; padding: var(--space-3); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
+.op-line-detail-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.op-line-detail-head h5 { margin: 0; display: flex; align-items: center; gap: var(--space-2); font-size: 0.9rem; }
+/* Dades with the network scope "Tot": trains listed beside Mataró (public/js/screens/observatori/obs-adapters.js). */
+body:not([data-dades-scope="all"]) .dades-all-only { display: none; }
+.observatori-line-badge[data-line] { background: var(--line-color, var(--action)); color: var(--line-ink, var(--on-action)); }
+.dades-op-rule { margin-left: var(--space-2); font-size: 0.7rem; font-weight: 500; color: var(--text-muted); }
+.dades-bus-only-note { margin: 0 0 var(--space-2); font-size: 0.72rem; color: var(--text-muted); }
+.dades-rail-hourly { margin-bottom: 1.5rem; }
+/* Train charts (public/js/screens/observatori/operators.js columnChart) reuse Mataró's .hourly-chart-*
+   component; these add its tones as classes, from the punctuality tokens. */
+.op-trend-block { margin: var(--space-4) 0; }
+.op-fill-good { background: linear-gradient(180deg, var(--punct-on-time) 0%, color-mix(in srgb, var(--punct-on-time) 65%, black) 100%); }
+.op-fill-mid { background: linear-gradient(180deg, var(--punct-late) 0%, color-mix(in srgb, var(--punct-late) 65%, black) 100%); }
+.op-fill-bad { background: linear-gradient(180deg, var(--punct-severe) 0%, color-mix(in srgb, var(--punct-severe) 65%, black) 100%); }
+.op-fill-none { background: var(--border-subtle); }
+.hourly-legend-dot.op-fill-none { background: var(--text-muted); opacity: 0.5; }
+.hourly-bar-fill.is-partial { opacity: 0.55; }
+.op-trend-sub { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); }
+.op-trend-sub .op-trend-summary { margin: 0; }
+/* The train charts fill the width like Mataró's hourly chart, also with a
+   short history (a few days). */
+/* 90 days: narrow columns, no values (they are in each column's tooltip). */
+.op-chart.is-dense,
+.op-chart.is-dense .hourly-chart-track { gap: 2px; }
+.op-chart.is-dense .hourly-bar-col { min-width: 6px; }
+.op-chart.is-dense .hourly-bar-val { visibility: hidden; }
+.op-chart.is-dense .hourly-bar-label { overflow: visible; white-space: nowrap; }
+.op-trend-pills { display: flex; gap: var(--space-2); }
+.op-trend-summary { margin: var(--space-2) 0 0; font-size: 0.78rem; color: var(--text-secondary); }
+.op-trend-note { margin: var(--space-2) 0 0; font-size: 0.72rem; }
+.op-off-profile th { color: var(--text-muted); font-weight: 500; }
+/* Dades network scope (public/js/screens/observatori/operators.js). The bus blocks' own scripts
+   set inline display on some of them, hence !important. */
+.dades-scope { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-bottom: 1.25rem; }
+.dades-scope[hidden] { display: none; }
+.dades-scope-label { font-size: 0.8rem; font-weight: 600; color: var(--text-muted); }
+.dades-scope .pill-group { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.dades-scope-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0.35rem 0.55rem;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.dades-scope-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.dades-scope-chevron { transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1); }
+.dades-scope-toggle.is-open .dades-scope-chevron { transform: rotate(180deg); }
+.dades-scope-extra {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  max-width: 0;
+  max-height: 0;
+  opacity: 0;
+  overflow: hidden;
+  visibility: hidden;
+  transform: translateX(-6px);
+  pointer-events: none;
+  transition: max-width 260ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease, transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.dades-scope-extra.is-open {
+  flex-wrap: wrap;
+  white-space: normal;
+  max-width: 100%;
+  max-height: none;
+  opacity: 1;
+  overflow: visible;
+  visibility: visible;
+  transform: translateX(0);
+  pointer-events: auto;
+}
+@media (max-width: 900px) {
+  .dades-scope-extra.is-open {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+}
+@media (max-width: 640px) {
+  .dades-scope {
+    width: 100%;
+    gap: 0.45rem;
+  }
+  .dades-scope .pill-group {
+    width: 100%;
+    justify-content: space-between;
+    gap: 5px;
+  }
+  .dades-scope .pill-group .pill:not(.dades-scope-toggle) {
+    flex: 1 1 auto;
+    justify-content: center;
+    text-align: center;
+  }
+  .dades-scope-toggle {
+    flex: 0 0 auto;
+    min-width: 40px;
+    min-height: 40px;
+  }
+  /* Unwrap extra pills directly into .pill-group on mobile so providers flow
+     immediately after the chevron toggle with no empty gap on the first row. */
+  .dades-scope-extra:not(.is-open) {
+    display: none;
+  }
+  .dades-scope-extra.is-open {
+    display: contents;
+    max-height: none;
+    overflow: visible;
+    visibility: visible;
+  }
+}
+body[data-dades-scope="rail"] .dades-bus-only { display: none !important; }
+/* Moventis ("est": buses estimated from stop predictions): shares the
+   period toolbar and search filter with Rodalies/FGC while hiding Mataró-only
+   GPS/monthly/termòmetre blocks and the rail operator card. */
+body[data-dades-scope="est"] .dades-bus-only,
+body[data-dades-scope="est"] .dades-bus-tool,
+body[data-dades-scope="est"] #operators-section,
+body[data-dades-scope="est"] .dades-bus-scope-only { display: none !important; }
+.dades-mov-section { margin-bottom: 1.5rem; }
+.dades-mov-dist-body { display: flex; flex-direction: column; gap: var(--space-4); padding-top: var(--space-2); }
+#gps-gaps-lines.is-dynamic-lines { display: flex; flex-wrap: wrap; }
+.observatori-mode-toggle-group[hidden] { display: none; }
+.line-chip[data-line] { background: var(--line-color, var(--action)); color: var(--line-ink, var(--on-action)); }
+.dades-mov-name { margin-left: var(--space-2); color: var(--text-secondary); font-weight: 500; }
+.dades-mov-muted { color: var(--text-muted); }
+.dades-mov-open { white-space: nowrap; }
+@media (min-width: 900px) { .dh-list.dh-cols-3 { grid-template-columns: repeat(3, 1fr); } }
+/* A train operator in Mataró's layout: the bus-only tools go, and the train
+   card keeps only what the report above does not show (daily chart, line
+   drill-down, feed line). */
+body[data-dades-scope="rail"] .dades-bus-tool { display: none !important; }
+body[data-dades-scope="rail"] #operators-section .op-kpis,
+body[data-dades-scope="rail"] #operators-section .op-operator > .op-bar,
+body[data-dades-scope="rail"] #operators-section .op-operator > .op-legend,
+body[data-dades-scope="rail"] #operators-section .op-stations { display: none; }
+.op-own-period[hidden] { display: none; }
+.dades-rail-scope-note { margin: 0 0 1.25rem; padding: 0.6rem 0.95rem; border: 1px solid var(--border-subtle); border-radius: var(--radius-md, 8px); background: var(--bg-elevated); font-size: 0.78rem; color: var(--text-secondary); line-height: 1.5; }
+.bottleneck-item .bottleneck-line[data-line] { background: var(--line-color, var(--action)); color: var(--line-ink, var(--on-action)); }
+body[data-dades-scope="all"] .dades-bus-scope-only,
+body[data-dades-scope="rail"] .dades-bus-scope-only { display: none !important; }
+body[data-dades-scope="bus"] #operators-section { display: none !important; }
+.op-section-tools { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.op-updated { font-size: 0.75rem; color: var(--text-muted); font-family: var(--font-sans); font-variant-numeric: tabular-nums; }
+.dades-bus-head { display: flex; flex-direction: column; gap: var(--space-1); margin-bottom: var(--space-4); padding: var(--space-3) var(--space-4); background: var(--bg-surface-elevated); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
+.dades-bus-name { margin: 0; font-size: 1rem; font-weight: 700; color: var(--text-primary); }
+.op-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: var(--space-5); }
+.op-grid.op-grid-grouped { display: flex; flex-direction: column; gap: var(--space-5); }
+.op-tier-group { display: flex; flex-direction: column; gap: var(--space-3); width: 100%; min-width: 0; }
+.op-tier-group + .op-tier-group { padding-top: var(--space-4); border-top: 1px solid var(--border-subtle); }
+.op-tier-group-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.op-tier-group-title { margin: 0; font-size: 0.85rem; font-weight: 700; color: var(--text-primary); }
+.op-tier-group-note { margin: 0; font-size: 0.78rem; color: var(--text-secondary); line-height: 1.45; }
+.op-operator { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.op-card-header { display: flex; flex-direction: column; gap: var(--space-1); }
+.op-card-head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.op-head-title { display: inline-flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; min-width: 0; }
+.op-name { margin: 0; font-size: 0.95rem; font-weight: 700; color: var(--text-primary); }
+.op-method { margin: 0; font-size: 0.78rem; color: var(--text-secondary); line-height: 1.45; }
+.op-inline-chip { margin-left: var(--space-2); vertical-align: middle; }
+.op-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: var(--space-3); }
+.op-kpis .kpi { padding: var(--space-3) var(--space-4); }
+.op-kpis .kpi-value { font-size: 1.15rem; }
+.op-ontime { color: var(--punct-on-time); }
+.op-early { color: var(--punct-early); }
+.op-late { color: var(--punct-late); }
+.op-severe { color: var(--punct-severe); }
+.op-bar { width: 100%; height: 12px; border-radius: var(--radius-xs); overflow: hidden; background: var(--bg-surface); display: block; }
+.op-seg-early { fill: var(--punct-early); background: var(--punct-early); }
+.op-seg-ontime { fill: var(--punct-on-time); background: var(--punct-on-time); }
+.op-seg-late { fill: var(--punct-late); background: var(--punct-late); opacity: 0.55; }
+.op-seg-late30 { fill: var(--punct-late); background: var(--punct-late); }
+.op-seg-late60 { fill: var(--punct-severe); background: var(--punct-severe); opacity: 0.7; }
+.op-seg-severe { fill: var(--punct-severe); background: var(--punct-severe); }
+.op-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); font-size: 0.72rem; color: var(--text-secondary); }
+.op-legend li { display: inline-flex; align-items: center; gap: var(--space-2); }
+.op-legend strong { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.op-dot { width: 10px; height: 10px; border-radius: var(--radius-full); display: inline-block; }
+.op-table-wrap { overflow-x: auto; }
+.op-table-wrap:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.op-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+.op-table caption { text-align: left; font-size: 0.75rem; color: var(--text-secondary); padding-bottom: var(--space-2); }
+.op-table th, .op-table td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border-subtle); text-align: right; white-space: nowrap; }
+.op-table th:first-child, .op-table thead th:first-child { text-align: left; }
+.op-table thead th { font-size: 0.72rem; color: var(--text-secondary); font-weight: 600; }
+.op-table tbody th { color: var(--text-primary); font-weight: 700; }
+.op-stations h4 { margin: 0 0 var(--space-2); font-size: 0.8rem; color: var(--text-secondary); font-weight: 600; }
+.op-stations ol { margin: 0; padding-left: 1.2rem; display: flex; flex-direction: column; gap: var(--space-1); font-size: 0.8rem; }
+.op-stations li { display: grid; grid-template-columns: 1fr auto auto; gap: var(--space-3); font-variant-numeric: tabular-nums; }
+.op-station { color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.op-muted { color: var(--text-muted); }
+.op-source summary { cursor: pointer; font-size: 0.75rem; color: var(--brand); }
+.op-source summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-xs); }
+.op-source p { margin: var(--space-2) 0 0; font-size: 0.75rem; color: var(--text-secondary); }
+.op-feed { margin: 0; font-size: 0.72rem; color: var(--text-muted); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100%; }
+.op-dropped-chip { font-size: 0.7rem; color: var(--text-muted); background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-full); padding: 0.1rem 0.5rem; white-space: nowrap; }
+.op-feed .chip,
+.op-feed .op-dropped-chip { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+.op-feed .chip::before { flex-shrink: 0; }
+.op-card-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; margin-top: auto; padding-top: var(--space-2); border-top: 1px solid var(--border-subtle); }
+.op-card-inspect { display: none; white-space: nowrap; }
+.op-empty { margin: 0; font-size: 0.8rem; color: var(--text-muted); }
+

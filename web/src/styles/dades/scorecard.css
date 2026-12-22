@@ -1,0 +1,423 @@
+/* ======================================================== */
+/* "EL TERMÒMETRE DEL BUS" SCORECARD INFOGRAPHIC            */
+/* ======================================================== */
+.termometre-scorecard {
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  padding: 1.25rem;
+  box-shadow: var(--shadow-md);
+  position: relative;
+  overflow: hidden;
+}
+
+.termometre-scorecard::before {
+  content: '';
+  position: absolute;
+  top: -50px;
+  right: -50px;
+  width: 140px;
+  height: 140px;
+  background: radial-gradient(circle, var(--status-scheduled-tint) 0%, transparent 70%);
+  pointer-events: none;
+}
+
+.termometre-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.termometre-grade-badge {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  background: var(--status-live-tint);
+  border: 1.5px solid var(--status-live);
+  padding: 0.35rem 0.85rem;
+  border-radius: var(--radius-sm);
+}
+
+.termometre-grade-letter {
+  font-size: 1.6rem;
+  font-weight: 900;
+  color: var(--status-live);
+  line-height: 1;
+}
+
+.termometre-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.termometre-metric-tile {
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.termometre-metric-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.termometre-metric-val {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.termometre-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* Dades Segmented Control Dock — matches .pill-group / .pill (UI_GUIDE.md) */
+.observatori-page .line-picker-filter-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin: 0;
+  padding: 3px;
+  background: var(--bg-main);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  overflow: visible;
+  box-shadow: none;
+}
+
+.observatori-page .line-filter-tab {
+  min-height: 28px;
+  height: auto;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.76rem;
+  font-weight: 700;
+  line-height: 1.2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+  user-select: none;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.observatori-page .line-filter-tab:hover:not(.active):not(.is-active) {
+  background: var(--bg-hover-strong);
+  color: var(--text-primary);
+}
+
+.observatori-page .line-filter-tab.active,
+.observatori-page .line-filter-tab.is-active,
+.observatori-page .line-filter-tab[aria-selected="true"] {
+  background: var(--action);
+  color: var(--on-action);
+  box-shadow: none;
+}
+
+.observatori-page .line-filter-tab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@media (max-width: 768px) {
+  .observatori-page .line-picker-filter-tabs {
+    gap: var(--space-2);
+    padding: var(--space-1);
+  }
+
+  .observatori-page .line-filter-tab {
+    min-height: var(--target-size-min);
+    padding: 0 12px;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .observatori-filter-group,
+  .observatori-mode-toggle-group {
+    gap: var(--space-2);
+    padding: var(--space-1);
+  }
+
+  .observatori-pill-btn {
+    min-height: var(--target-size-min);
+    padding: 0 0.85rem;
+  }
+}
+
+/* Icons inside tabs */
+.tab-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  stroke: currentColor;
+}
+
+/* Vertical divider inside toolbar — matches .pill-group-divider */
+.tab-divider {
+  align-self: stretch;
+  width: 1px;
+  margin: var(--space-1) var(--space-2);
+  background: var(--border-subtle);
+  flex-shrink: 0;
+}
+
+/* Neutral threshold badge inside Top Incidents (danger token as text only) */
+.tab-badge-alert {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.25;
+  background: var(--bg-surface-elevated);
+  color: var(--danger);
+  border: 1px solid var(--border-subtle);
+  margin-left: 2px;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+.observatori-page .incidents-tab.active .tab-badge-alert,
+.observatori-page .incidents-tab.is-active .tab-badge-alert,
+.observatori-page .incidents-tab[aria-selected="true"] .tab-badge-alert {
+  background: transparent;
+  color: var(--on-action);
+  border-color: currentColor;
+}
+
+/* CSV export button group beside the toolbar */
+.observatori-csv-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.observatori-toolbar .btn-csv-export {
+  gap: var(--space-2);
+}
+
+/* Observatori Controls Toolbar & Docks */
+.observatori-filter-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.observatori-filter-label {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  padding: 0 4px;
+  font-weight: 700;
+  user-select: none;
+}
+
+.observatori-filter-group,
+.observatori-mode-toggle-group {
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg-main);
+  padding: 2px 3px;
+  border-radius: var(--btn-radius-md, 8px);
+  border: 1px solid var(--border-subtle);
+  gap: 2px;
+}
+
+.observatori-pill-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-family: inherit;
+  padding: 0.32rem 0.72rem;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: var(--btn-transition);
+  line-height: 1.3;
+  user-select: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.observatori-pill-btn:hover:not(.active) {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+  transform: translateY(-1px);
+}
+
+[data-theme="light"] .observatori-pill-btn:hover:not(.active) {
+  background: rgba(0, 0, 0, 0.06);
+  color: var(--text-primary);
+}
+
+.observatori-pill-btn:active {
+  transform: translateY(0);
+}
+
+.observatori-pill-btn.active {
+  background: var(--action) !important;
+  color: var(--on-action) !important;
+  border-color: var(--c10-primary) !important;
+  font-weight: 700;
+  box-shadow: 0 2px 8px var(--c10-primary-glow) !important;
+  transform: translateY(0);
+}
+
+.observatori-pill-btn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+/* Table sorting headers in Observatori */
+#journalism-content-container th {
+  transition: background 0.15s ease, color 0.15s ease;
+  user-select: none;
+}
+
+#journalism-content-container th:hover {
+  background: rgba(255, 255, 255, 0.06) !important;
+  color: var(--text-primary) !important;
+}
+
+[data-theme="light"] #journalism-content-container th:hover {
+  background: rgba(0, 0, 0, 0.04) !important;
+}
+
+.termometre-eyebrow {
+  font-size: 0.75rem;
+  font-weight: 800;
+  color: var(--accent-scheduled);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.termometre-title {
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  margin: 0.2rem 0;
+}
+
+.termometre-subtitle {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.termometre-grade-label {
+  font-size: 0.65rem;
+  font-weight: 800;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.termometre-grade-badge--empty {
+  border-color: var(--border-subtle);
+  background: var(--bg-hover-strong);
+}
+
+.termometre-grade-letter--empty {
+  color: var(--text-muted);
+}
+
+.termometre-metric-tile--live {
+  border-left: 3px solid var(--accent-live);
+}
+
+.termometre-metric-tile--danger {
+  border-left: 3px solid var(--accent-danger);
+}
+
+.termometre-metric-tile--warning {
+  border-left: 3px solid var(--accent-warning);
+}
+
+.termometre-metric-tile--scheduled {
+  border-left: 3px solid var(--accent-scheduled);
+}
+
+.termometre-metric-tile--muted {
+  border-left: 3px solid var(--border-subtle);
+}
+
+.termometre-metric-val--live {
+  color: var(--accent-live);
+}
+
+.termometre-metric-val--danger {
+  color: var(--accent-danger);
+  font-size: 1rem;
+}
+
+.termometre-metric-val--warning {
+  color: var(--accent-warning);
+}
+
+.termometre-metric-val--scheduled {
+  color: var(--accent-scheduled);
+}
+
+.termometre-metric-val--muted {
+  color: var(--text-muted);
+}
+
+.termometre-metric-val--sm {
+  font-size: 1rem;
+}
+
+.termometre-metric-sub {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.termometre-window-note {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.termometre-actions-group {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.termometre-nodata-banner {
+  margin: 1.25rem 0;
+  padding: 1rem 1.1rem;
+  background: var(--status-estimated-tint);
+  border: 1px solid var(--alert-border);
+  border-radius: 10px;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+

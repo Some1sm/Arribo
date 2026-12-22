@@ -1,0 +1,315 @@
+/* ===================================================================
+   DESKTOP LANDING — OPTION B: FULL-VIEWPORT LIVE MAP BACKGROUND
+   (Desktop >= 960px only; mobile keeps its standard stacked layout.)
+   =================================================================== */
+
+.landing-map-window,
+.landing-sheet-handle,
+.landing-sheet-expand-map-btn,
+.network-map-fleet-full,
+.network-map-fleet-compact,
+.network-map-fleet-chevron {
+  display: none;
+}
+
+.network-map-fleet-pill {
+  display: none;
+}
+
+@media (min-width: 960px) {
+  body.is-landing-view .app-main {
+    position: relative;
+    pointer-events: none;
+  }
+
+  body.is-landing-view #view-landing {
+    position: relative;
+    pointer-events: none;
+  }
+
+  /* Flatten map wrapper stacking so HUD pills layer cleanly between map canvas and foreground cards */
+  body.is-landing-view #landing-network-map-section {
+    position: static;
+    margin: 0;
+    pointer-events: none;
+    animation: none;
+  }
+
+  body.is-landing-view .landing-network-map-section .network-map-frame {
+    position: static;
+    width: auto;
+    height: auto;
+    min-height: 0;
+    pointer-events: none;
+  }
+
+  /* Fixed full-viewport Catalonia network map canvas below the sticky header */
+  body.is-landing-view #network-map-container {
+    position: fixed;
+    top: var(--header-height);
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 1;
+    width: auto;
+    max-width: none;
+    height: auto;
+    min-height: 0;
+    border-radius: 0;
+    border: none;
+    box-shadow: none;
+    pointer-events: auto;
+  }
+
+  /* Floating top-right glass HUD pills (fleet badge, bus routes, filter) */
+  body.is-landing-view .landing-network-map-section .landing-group-header {
+    position: fixed;
+    top: calc(var(--header-height) + 14px);
+    right: 58px;
+    z-index: 10;
+    width: auto;
+    min-height: 34px;
+    align-items: center;
+    margin: 0;
+    padding: 0;
+    border-bottom: none;
+    gap: 0.45rem;
+    pointer-events: none;
+  }
+
+  body.is-landing-view .landing-network-map-section .network-map-header-left h2 {
+    display: none;
+  }
+
+  body.is-landing-view .landing-network-map-section .network-map-header-left,
+  body.is-landing-view .landing-network-map-section .network-map-header-tools {
+    pointer-events: auto;
+  }
+
+  body.is-landing-view .landing-network-map-section .landing-group-badge,
+  body.is-landing-view .landing-network-map-section .network-map-bus-routes-wrap,
+  body.is-landing-view .landing-network-map-section .network-map-filter-btn {
+    min-height: 34px;
+    display: inline-flex;
+    align-items: center;
+    background: var(--bg-surface-glass);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-sm);
+    border-radius: var(--radius-full);
+  }
+
+  body.is-landing-view .landing-network-map-section .network-map-bus-routes-wrap {
+    padding: 0.12rem 0.25rem;
+  }
+
+  /* Explore / Fullscreen toggle aligned with the top-right HUD pill row */
+  body.is-landing-view .network-map-fullscreen-btn {
+    position: fixed;
+    top: calc(var(--header-height) + 14px);
+    right: 16px;
+    bottom: auto;
+    left: auto;
+    z-index: 10;
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: var(--radius-full);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: auto;
+    background: var(--bg-surface-glass);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-sm);
+  }
+
+  body.is-landing-view .network-map-legend {
+    position: fixed;
+    left: 16px;
+    bottom: 16px;
+    right: auto;
+    z-index: 520;
+    max-width: min(680px, calc(100vw - 140px));
+    background: var(--bg-surface-glass);
+    border: 1px solid var(--border-strong);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateY(10px);
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 200ms;
+  }
+
+  body.is-landing-view.is-map-explore .network-map-legend {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: translateY(0);
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
+  }
+
+  /* Centered floating frosted-glass hero command card */
+  body.is-landing-view .landing-hero-card {
+    width: 100%;
+    max-width: 720px;
+    margin: 2.75rem auto 0;
+    padding: 0.95rem 1.35rem 0.9rem;
+    background: var(--bg-surface-glass);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-lg);
+    visibility: visible;
+    pointer-events: auto;
+    position: relative;
+    z-index: 20;
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
+  }
+
+  body.is-landing-view .landing-hero-bus {
+    width: 82px;
+    margin-bottom: 0.35rem;
+  }
+
+  body.is-landing-view .landing-hero-badge,
+  body.is-landing-view .landing-hero-subtitle {
+    display: none;
+  }
+
+  /* Unobstructed live Catalonia map window between floating hero and discovery sheet */
+  body.is-landing-view .landing-map-window {
+    display: block;
+    height: clamp(220px, calc(100vh - 500px), 640px);
+    pointer-events: none;
+    transition: height 280ms var(--ease-out);
+  }
+
+  body.is-landing-view.is-map-collapsed .landing-map-window {
+    height: 0.85rem;
+  }
+
+  body.is-landing-view.is-map-collapsed .landing-sheet-handle {
+    display: none;
+  }
+
+  /* Hide duplicate header search bar on landing view (map overlay bubble has its own search) */
+  body.is-landing-view .global-search-container {
+    display: none;
+  }
+
+  /* Rounded frosted-glass scrollable discovery sheet */
+  body.is-landing-view .landing-discovery-sheet {
+    position: relative;
+    z-index: 15;
+    width: 100%;
+    max-width: 1140px;
+    margin: 0 auto 1rem;
+    padding: 0.75rem 1.4rem 1.5rem;
+    border-radius: var(--radius-xl);
+    background: var(--bg-surface-glass);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-lg);
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
+  }
+
+  body.is-landing-view .landing-sheet-handle {
+    display: block;
+    width: 44px;
+    height: 4px;
+    margin: 0 auto 0.9rem;
+    border-radius: var(--radius-full);
+    background: var(--border-strong);
+  }
+
+  /* Keep site footer above the fixed map background when scrolled to the bottom */
+  body.is-landing-view .app-footer {
+    position: relative;
+    z-index: 15;
+    width: 100%;
+    max-width: 1140px;
+    margin: 0 auto 1.5rem;
+    border-radius: var(--radius-xl);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-md);
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 0s;
+  }
+
+  /* Keep bus-routes help tooltip legible above the hero card when opened in default mode */
+  body.is-landing-view:not(.is-map-explore) .landing-network-map-section .landing-group-header:has(.network-map-help-tooltip:not([hidden])) {
+    z-index: 30;
+  }
+
+  /* Explore-map mode: hide foreground hero & discovery sheet for unobstructed map browsing */
+  body.is-landing-view.is-map-explore .landing-network-map-section :is(.landing-group-header, .network-map-fullscreen-btn) {
+    z-index: 520;
+  }
+
+  body.is-landing-view.is-map-explore .landing-hero-card {
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-14px);
+    pointer-events: none;
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 200ms;
+  }
+
+  body.is-landing-view.is-map-explore .landing-discovery-sheet,
+  body.is-landing-view.is-map-explore .app-footer {
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(20px);
+    pointer-events: none;
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), visibility 0s linear 200ms;
+  }
+
+  body.is-landing-view.is-map-explore .network-map-fullscreen-btn .fs-icon-enter {
+    display: none;
+  }
+
+  body.is-landing-view.is-map-explore .network-map-fullscreen-btn .fs-icon-exit {
+    display: block;
+  }
+}
+
+.network-map-reset-view-btn { display: inline-flex; align-items: center; gap: 0.3rem; min-height: 30px; padding: 0.2rem 0.65rem; border-radius: var(--radius-full); border: 1px solid var(--border-strong); background: var(--bg-surface-glass); color: var(--text-primary); font-size: 0.74rem; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background 150ms var(--ease-out), border-color 150ms var(--ease-out); }
+.network-map-reset-view-btn:hover { background: var(--bg-surface-hover); border-color: var(--brand); }
+.network-map-reset-view-btn[hidden] { display: none; }
+
+body.is-landing-view.is-map-collapsed .landing-sheet-expand-map-btn {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  margin: 0 auto 0.8rem;
+  padding: 0.38rem 0.9rem;
+  min-height: max(32px, var(--target-size-min));
+  border-radius: var(--radius-full);
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-control);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+
+body.is-landing-view.is-map-collapsed .landing-sheet-expand-map-btn:hover,
+body.is-landing-view.is-map-collapsed .landing-sheet-expand-map-btn:focus-visible {
+  background: var(--bg-surface-hover);
+  border-color: var(--brand);
+  color: var(--text-primary);
+}
+
+body.is-landing-view.is-map-collapsed .landing-sheet-expand-map-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+

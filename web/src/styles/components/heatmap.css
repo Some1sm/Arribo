@@ -1,0 +1,19 @@
+/* ======================================================== */
+/* MAP CONGESTION HEATMAP & TOGGLES                         */
+/* ======================================================== */
+.btn-traffic-toggle.active {
+  background: rgba(16, 185, 129, 0.25) !important;
+  color: #10b981 !important;
+  border-color: #10b981 !important;
+}
+
+.traffic-tooltip {
+  background: rgba(15, 23, 42, 0.92) !important;
+  border: 1px solid var(--border-subtle) !important;
+  color: #f8fafc !important;
+  border-radius: 6px !important;
+  font-size: 11px !important;
+  padding: 3px 7px !important;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3) !important;
+}
+

@@ -1,0 +1,391 @@
+/* ===================================================================
+   BAD AMB BUS TRACKER — MODERN DESIGN SYSTEM & MULTI-THEME ENGINE
+   =================================================================== */
+
+/* Fonts are loaded via non-blocking <link> tags in the HTML head. */
+
+.telemetry-progress-text {
+  font-weight: 700;
+  font-size: 0.8rem;
+  color: var(--text-primary);
+}
+
+/* ===================================================================
+   1. THEME TOKENS (LIGHT & DARK MODES)
+   =================================================================== */
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  /* Theme Identity */
+  --theme-name: 'dark';
+
+  /* Primary Accent & Brand (Material 3 Dark Transit Emerald) */
+  --c10-primary: #34d399;
+  --c10-primary-dark: #10b981;
+  --c10-primary-light: #6ee7b7;
+  --c10-primary-glow: rgba(52, 211, 153, 0.18);
+  --brand-primary: #34d399;
+
+  /* Backgrounds & Surfaces (Material 3 Neutral Graphite Tonal Scale) */
+  --bg-main: #111315;
+  --bg-surface: #1b1d20;
+  --bg-surface-elevated: #25282c;
+  /* OPAQUE, unlike overlays: sticky cells paint over scrolled-under rows. */
+  --bg-surface-hover: #2f3338;
+  --bg-hover: rgba(255, 255, 255, 0.04);
+  --bg-hover-strong: rgba(255, 255, 255, 0.08);
+  --bg-surface-glass: #1b1d20;
+  --bg-surface-panel: #1b1d20;
+  --bg-input: #25282c;
+  --bg-card-gradient: #1b1d20;
+  --bg-target-gradient: #1b1d20;
+
+  /* Typography (Material 3 Dark Ink Scale — >= 4.5:1 on every surface) */
+  --text-primary: #e8eaed;
+  --text-secondary: #bdc1c6;
+  --text-muted: #9aa0a6;
+  --text-inverse: #111315;
+
+  /* Transit Accents */
+  --accent-live: #34d399;
+  --accent-live-glow: rgba(52, 211, 153, 0.25);
+  --accent-scheduled: #60a5fa;
+  --accent-warning: #fbbf24;
+  --accent-danger: #fb7185;
+  --accent-amb: #fb923c;
+  --accent-maresme: #38bdf8;
+  --accent-regulating: #d8b4fe;
+  --accent-regulating-bg: rgba(192, 132, 252, 0.16);
+  --accent-regulating-border: rgba(192, 132, 252, 0.32);
+
+  /* Map Chrome, Alerts & Material Tonal Chips */
+  --map-ctrl-bg: #1b1d20;
+  --map-ctrl-fg: #e8eaed;
+  --map-ctrl-border: rgba(255, 255, 255, 0.14);
+  --map-ctrl-hover: #2f3338;
+  --alert-surface: #2b2213;
+  --alert-border: rgba(251, 191, 36, 0.38);
+  --alert-fg: #fcd34d;
+  --alert-btn-bg: rgba(251, 191, 36, 0.16);
+  --alert-btn-fg: #fef3c7;
+  --chip-tonal-bg: #25282c;
+  --chip-tonal-fg: #e8eaed;
+  --chip-tonal-border: rgba(255, 255, 255, 0.12);
+
+  /* Micro-Borders & Dividers (MD3 Outline-Variant / Outline) */
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --border-control: #747981;
+  --border-focus: #34d399;
+
+  /* Material 3 Elevation Shadows */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.22);
+  --shadow-md: 0 2px 6px rgba(0, 0, 0, 0.42), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 6px 20px rgba(0, 0, 0, 0.55);
+  --shadow-glow: 0 2px 10px rgba(0, 0, 0, 0.35);
+
+  /* Scrollbar */
+  --scrollbar-thumb: rgba(255, 255, 255, 0.18);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
+
+  /* Standardized Button Design Tokens (Dark Theme) */
+  --btn-font-family: var(--font-sans);
+  --btn-font-weight: 600;
+  --btn-radius-sm: 8px;
+  --btn-radius-md: 12px;
+  --btn-radius-lg: 16px;
+  --btn-radius-pill: 9999px;
+  --btn-transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1), border-color 150ms cubic-bezier(0.2, 0, 0, 1), color 150ms cubic-bezier(0.2, 0, 0, 1), transform 150ms cubic-bezier(0.2, 0, 0, 1), box-shadow 150ms cubic-bezier(0.2, 0, 0, 1), opacity 150ms cubic-bezier(0.2, 0, 0, 1);
+
+  --btn-primary-bg: var(--action);
+  --btn-primary-bg-hover: var(--action-hover);
+  --btn-primary-color: var(--on-action);
+  --btn-primary-border: var(--action);
+  --btn-primary-border-hover: var(--action-hover);
+  --btn-primary-shadow: none;
+  --btn-primary-shadow-hover: var(--shadow-sm);
+
+  --btn-secondary-bg: var(--bg-surface-elevated);
+  --btn-secondary-bg-hover: var(--bg-surface-hover);
+  --btn-secondary-color: var(--text-primary);
+  --btn-secondary-color-hover: var(--text-primary);
+  --btn-secondary-border: var(--border-subtle);
+  --btn-secondary-border-hover: var(--border-strong);
+  --btn-secondary-shadow: none;
+  --btn-secondary-shadow-hover: var(--shadow-sm);
+
+  --btn-ghost-bg: transparent;
+  --btn-ghost-bg-hover: var(--bg-hover-strong);
+  --btn-ghost-color: var(--text-secondary);
+  --btn-ghost-color-hover: var(--text-primary);
+  --btn-ghost-border: transparent;
+  --btn-ghost-border-hover: var(--border-subtle);
+
+  /* Arribo! Design System v1: the names new code uses (see UI_GUIDE.md) */
+  --brand: #34d399;
+  --brand-strong: #10b981;
+  --brand-soft: #6ee7b7;
+  --brand-tint: rgba(52, 211, 153, 0.14);
+  --action: #34d399;
+  --action-hover: #6ee7b7;
+  --on-action: #042f20;
+  --focus-ring: #6ee7b7;
+  --bg-glass: #1b1d20;
+  --status-live: var(--brand);
+  --status-estimated: #fbbf24;
+  --status-scheduled: #60a5fa;
+  --status-regulating: #d8b4fe;
+  --danger: #fb7185;
+  --status-live-tint: var(--brand-tint);
+  --status-estimated-tint: rgba(251, 191, 36, 0.15);
+  --status-scheduled-tint: rgba(96, 165, 250, 0.12);
+  --status-regulating-tint: rgba(216, 180, 254, 0.16);
+  --danger-tint: rgba(251, 113, 133, 0.12);
+
+  /* Bus illustration (Volvo 7900 Hybrid in the service livery) */
+  --bus-body: #eef2f6;
+  --bus-roof: #d4dbe3;
+  --bus-blue: #1f63c6;
+  --bus-glass: #101826;
+  --bus-glass-hi: #2a3a55;
+  --bus-pillar: #1c2638;
+  --bus-arch: #1a1f29;
+  --bus-tyre: #0a0c10;
+  --bus-hub: #a3adba;
+  --bus-outline: rgba(255, 255, 255, 0);
+  --bus-led-bg: #050806;
+  --bus-led: #c4f58a;
+  --bus-lamp: #fff3c4;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  /* Theme Identity */
+  --theme-name: 'light';
+
+  /* Primary Accent & Brand (Material 3 / Google Maps Transit Green) */
+  --c10-primary: var(--brand);
+  --c10-primary-dark: var(--brand-strong);
+  --c10-primary-light: var(--brand-soft);
+  --c10-primary-glow: rgba(0, 105, 80, 0.16);
+  --brand-primary: var(--brand);
+
+  /* Backgrounds & Surfaces (Material 3 Clean Tonal Light) */
+  --bg-main: #f3f4f6;
+  --bg-surface: #ffffff;
+  --bg-surface-elevated: #eef0f3;
+  /* Opaque for sticky cells over scrolled rows. */
+  --bg-surface-hover: #e3e7ec;
+  --bg-hover: rgba(31, 31, 31, 0.04);
+  --bg-hover-strong: rgba(31, 31, 31, 0.08);
+  --bg-surface-glass: #ffffff;
+  --bg-surface-panel: #ffffff;
+  --bg-input: #ffffff;
+  --bg-card-gradient: #ffffff;
+  --bg-target-gradient: #ffffff;
+
+  /* Typography (Google / Material 3 High-Contrast Ink Scale) */
+  --text-primary: #1f1f1f;
+  --text-secondary: #444746;
+  --text-muted: #5f6368;
+  --text-inverse: #ffffff;
+
+  /* Transit Accents */
+  --accent-live: var(--status-live);
+  --accent-live-glow: rgba(0, 105, 80, 0.2);
+  --accent-scheduled: var(--status-scheduled);
+  --accent-warning: var(--status-estimated);
+  --accent-danger: var(--danger);
+  --accent-amb: #d95300;
+  --accent-maresme: #0277bd;
+  --accent-regulating: var(--status-regulating);
+  --accent-regulating-bg: var(--status-regulating-tint);
+  --accent-regulating-border: rgba(126, 34, 206, 0.28);
+
+  /* Map Chrome, Alerts & Material Tonal Chips */
+  --map-ctrl-bg: #ffffff;
+  --map-ctrl-fg: #1f1f1f;
+  --map-ctrl-border: rgba(31, 31, 31, 0.14);
+  --map-ctrl-hover: #eef0f3;
+  --alert-surface: #fef7e0;
+  --alert-border: #f5c351;
+  --alert-fg: #7c4a03;
+  --alert-btn-bg: #f5c351;
+  --alert-btn-fg: #1f1f1f;
+  --chip-tonal-bg: #eef0f3;
+  --chip-tonal-fg: #1f1f1f;
+  --chip-tonal-border: rgba(31, 31, 31, 0.12);
+
+  /* Borders & Dividers (MD3 Outline-Variant / Outline) */
+  --border-subtle: rgba(31, 31, 31, 0.1);
+  --border-strong: rgba(31, 31, 31, 0.2);
+  --border-control: #7e8389;
+  --border-focus: var(--focus-ring);
+
+  /* Material 3 Elevation Shadows */
+  --shadow-sm: 0 1px 2px rgba(60, 64, 67, 0.12), 0 1px 3px rgba(60, 64, 67, 0.08);
+  --shadow-md: 0 2px 6px rgba(60, 64, 67, 0.14), 0 1px 2px rgba(60, 64, 67, 0.1);
+  --shadow-lg: 0 6px 20px rgba(60, 64, 67, 0.18);
+  --shadow-glow: 0 2px 8px rgba(60, 64, 67, 0.12);
+
+  /* Scrollbar */
+  --scrollbar-thumb: rgba(31, 31, 31, 0.2);
+  --scrollbar-thumb-hover: rgba(31, 31, 31, 0.36);
+
+  /* Standardized Button Design Tokens (Light Theme) */
+  --btn-font-family: var(--font-sans);
+  --btn-font-weight: 600;
+  --btn-radius-sm: 8px;
+  --btn-radius-md: 12px;
+  --btn-radius-lg: 16px;
+  --btn-radius-pill: 9999px;
+  --btn-transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1), border-color 150ms cubic-bezier(0.2, 0, 0, 1), color 150ms cubic-bezier(0.2, 0, 0, 1), transform 150ms cubic-bezier(0.2, 0, 0, 1), box-shadow 150ms cubic-bezier(0.2, 0, 0, 1), opacity 150ms cubic-bezier(0.2, 0, 0, 1);
+
+  --btn-primary-bg: var(--action);
+  --btn-primary-bg-hover: var(--action-hover);
+  --btn-primary-color: var(--on-action);
+  --btn-primary-border: var(--action);
+  --btn-primary-border-hover: var(--action-hover);
+  --btn-primary-shadow: none;
+  --btn-primary-shadow-hover: var(--shadow-sm);
+
+  --btn-secondary-bg: var(--bg-surface-elevated);
+  --btn-secondary-bg-hover: var(--bg-surface-hover);
+  --btn-secondary-color: var(--text-primary);
+  --btn-secondary-color-hover: var(--text-primary);
+  --btn-secondary-border: var(--border-subtle);
+  --btn-secondary-border-hover: var(--border-strong);
+  --btn-secondary-shadow: none;
+  --btn-secondary-shadow-hover: var(--shadow-sm);
+
+  --btn-ghost-bg: transparent;
+  --btn-ghost-bg-hover: var(--bg-hover-strong);
+  --btn-ghost-color: var(--text-secondary);
+  --btn-ghost-color-hover: var(--text-primary);
+  --btn-ghost-border: transparent;
+  --btn-ghost-border-hover: var(--border-subtle);
+
+  /* Arribo! Design System v1 */
+  --brand: #006950;
+  --brand-strong: #00523e;
+  --brand-soft: #00795c;
+  --brand-tint: rgba(0, 105, 80, 0.09);
+  --action: #006950;
+  --action-hover: #00523e;
+  --on-action: #ffffff;
+  --focus-ring: #006950;
+  --bg-glass: #ffffff;
+  --status-live: var(--brand);
+  --status-estimated: #92400e;
+  --status-scheduled: #0b57d0;
+  --status-regulating: #7e22ce;
+  --danger: #b91c1c;
+  --status-live-tint: var(--brand-tint);
+  --status-estimated-tint: rgba(146, 64, 14, 0.09);
+  --status-scheduled-tint: rgba(11, 87, 208, 0.09);
+  --status-regulating-tint: rgba(126, 34, 206, 0.09);
+  --danger-tint: rgba(185, 28, 28, 0.09);
+
+  --bus-body: #ffffff;
+  --bus-roof: #dfe5ec;
+  --bus-blue: #1a56b0;
+  --bus-glass: #142033;
+  --bus-glass-hi: #33476a;
+  --bus-pillar: #22304a;
+  --bus-arch: #2a303b;
+  --bus-tyre: #0d1015;
+  --bus-hub: #b3bcc7;
+  --bus-outline: #b9c3cf;
+  --bus-led-bg: #050806;
+  --bus-led: #c4f58a;
+  --bus-lamp: #fff3c4;
+}
+
+/* Constants */
+:root {
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 9999px;
+
+  --space-1: 4px;
+  --space-2: 6px;
+  --space-3: 8px;
+  --space-4: 12px;
+  --space-5: 16px;
+  --space-6: 20px;
+  --space-7: 24px;
+  --space-8: 32px;
+
+  --target-size-min: 24px;
+
+  --header-height: 56px;
+  --sticky-offset-top: 72px;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-fast: 150ms;
+
+  /* The operator's line colours, identical in both themes, with the ink that
+     reads on each (dark on L1, L3-L7; white on L2 and L8). */
+  --line-1: #ff00ff;
+  --line-2: #804000;
+  --line-3: #808080;
+  --line-4: #ff0000;
+  --line-5: #00ea00;
+  --line-6: #febf01;
+  --line-7: #80ffff;
+  --line-8: #008040;
+  --on-line-1: #09090b;
+  --on-line-2: #ffffff;
+  --on-line-3: #09090b;
+  --on-line-4: #09090b;
+  --on-line-5: #09090b;
+  --on-line-6: #09090b;
+  --on-line-7: #09090b;
+  --on-line-8: #ffffff;
+
+  /* Punctuality states, and names the code used but never defined (they
+     painted nothing: the methodology card had no background). */
+  --punct-early: var(--status-scheduled);
+  --punct-on-time: var(--brand);
+  --punct-late: var(--status-estimated);
+  --punct-severe: var(--danger);
+  --color-early: var(--punct-early);
+  --color-on-time: var(--punct-on-time);
+  --color-late: var(--punct-late);
+  --color-severe: var(--punct-severe);
+  --text-danger: var(--danger);
+  --accent: var(--brand);
+  --bg-elevated: var(--bg-surface-elevated);
+  --bg-secondary: var(--bg-surface-elevated);
+  --bg-card: var(--bg-surface-elevated);
+  --bg-surface-2: var(--bg-surface-elevated);
+  --bg-surface-soft: var(--bg-surface-elevated);
+
+  --node-color: #10b981;
+
+  --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+
+  --transition-fast: 150ms ease;
+  --transition-normal: 250ms cubic-bezier(0.16, 1, 0.3, 1);
+  --transition-slow: 400ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Mobile & touch pointer minimum hit target (UI_GUIDE.md §4.2) */
+@media (max-width: 768px), (pointer: coarse) {
+  :root {
+    --target-size-min: 40px;
+  }
+}
+
+@media (max-width: 768px) {
+  :root {
+    --header-height: 136px;
+    --sticky-offset-top: 152px;
+  }
+}
+
