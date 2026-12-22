@@ -38,8 +38,15 @@ function StopSelect() {
   let select!: HTMLSelectElement;
   // Of the two directions a stop may be in both: the one the visitor came from.
   let lastSingle = '';
-  createEffect(() => [groups(), targetStopId(), String(direction())] as const, ([list, target, dir]) => {
+  // The picker names the stop the card is about, which may be the server's choice.
+  const shownStop = () => {
+    const stop = arrivals()?.stop;
+    return [stop?.id, stop?.code, targetStopId()].filter(Boolean).map(String);
+  };
+  createEffect(() => [groups(), shownStop(), String(direction())] as const, ([list, wanted, dir]) => {
     if (dir !== 'both') lastSingle = dir;
+    const values = new Set(list.flatMap((g) => g.stops.map(optionValue)));
+    const target = wanted.find((v) => values.has(v));
     let index = 0;
     let fallback = -1;
     let preferred = -1;
