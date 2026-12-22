@@ -65,7 +65,7 @@ export function Facts(props: { episode: Episode }) {
               </Show>
             }
           >
-            <For each={ep().distinctVehicles!}>
+            <For each={ep().distinctVehicles ?? []}>
               {(vehicle) => (
                 <>
                   <span class="drilldown-bus-chip">{vehicle}</span>{' '}

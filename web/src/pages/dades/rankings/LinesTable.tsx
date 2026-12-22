@@ -20,6 +20,8 @@ const finite = (v: unknown): number | null => (v !== null && v !== undefined && 
 function Row(props: { line: LineDelay; rank: number }) {
   const l = () => props.line;
   const onTime = () => finite(l().onTimePercentage);
+  // Read where a row may briefly outlive its figure.
+  const pct = () => onTime() ?? 0;
   const text = (v: unknown) => Number(v || 0).toLocaleString(locale());
   return (
     <tr>
@@ -35,13 +37,13 @@ function Row(props: { line: LineDelay; rank: number }) {
         <Show when={onTime() !== null} fallback="—">
           <div class="observatori-punct-cell">
             <div class="observatori-punct-row">
-              <span class={['observatori-punct-val', onTime()! >= 85 ? 'u-text-live' : 'u-text-warning']}>{onTime()!.toLocaleString(locale())}%</span>
+              <span class={['observatori-punct-val', pct() >= 85 ? 'u-text-live' : 'u-text-warning']}>{pct().toLocaleString(locale())}%</span>
               <div class="observatori-punct-track">
-                <div class={['observatori-punct-fill', onTime()! >= 85 ? 'is-good' : 'is-warn']} style={{ width: `${onTime()}%` }} />
+                <div class={['observatori-punct-fill', pct() >= 85 ? 'is-good' : 'is-warn']} style={{ width: `${onTime()}%` }} />
               </div>
             </div>
             <div class="observatori-punct-sub">
-              {t('dades.kpiPunctBreakdown', { onTime: onTime()!.toLocaleString(locale()), early: text(l().earlyPercentage), late: text(l().latePercentage) })}
+              {t('dades.kpiPunctBreakdown', { onTime: pct().toLocaleString(locale()), early: text(l().earlyPercentage), late: text(l().latePercentage) })}
             </div>
           </div>
         </Show>

@@ -14,9 +14,9 @@ function Origin(props: { episode: Episode; onJump: () => void }) {
           <strong>{t('dades.invOriginTitle')}</strong>{' '}
           {origin().onTime
             ? t('dades.invOriginLastOnTime', {
-                time: hhmm(origin().onTime!.time),
-                stop: origin().onTime!.stopName,
-                delay: signed(origin().onTime!.delayMins),
+                time: hhmm(origin().onTime?.time ?? 0),
+                stop: origin().onTime?.stopName ?? '',
+                delay: signed(origin().onTime?.delayMins ?? 0),
                 before:
                   origin().tripsBefore > 0
                     ? origin().tripsBefore === 1
