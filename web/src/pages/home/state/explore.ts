@@ -1,11 +1,16 @@
-/**
- * "Wide" mode of the line map: the panels step aside. The map card's button toggles it; what it
- * does to the page (classes on body, inert panels, Escape) is the line panel's job.
- */
+/** "Wide" map of the line view: the panels step aside. The layout code does the rest. */
 import { createSignal } from 'solid-js';
 
+let current = false;
 const [value, setValue] = createSignal(false);
+
 /** Reactive. */
 export const explore = value;
-export const toggleExplore = (): void => { setValue((on) => !on); };
-export const closeExplore = (): void => { setValue(false); };
+export const exploreNow = () => current;
+
+export function setExplore(on: boolean): void {
+  current = on;
+  setValue(on);
+}
+
+export const toggleExplore = (): void => { setExplore(!current); };
