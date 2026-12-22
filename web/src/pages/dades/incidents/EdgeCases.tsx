@@ -14,7 +14,7 @@ function Row(props: { item: EdgeCase; hours: number; onInspect: (target: Inspect
   return (
     <tr>
       <td>
-        <span class={`edge-kind edge-kind-${c().kind}`} title={kindTip(c().kind)}>{row().kind}</span>
+        <span class={['edge-kind', `edge-kind-${c().kind}`]} title={kindTip(c().kind)}>{row().kind}</span>
       </td>
       <td>{c().lineCode}</td>
       <td>{c().vehicleId || '—'}</td>
@@ -23,7 +23,7 @@ function Row(props: { item: EdgeCase; hours: number; onInspect: (target: Inspect
       <td class="edge-delay">{row().delay}</td>
       <td>{row().detail}</td>
       <td class={['edge-gps', { 'has-gps': (c().gpsPoints ?? 0) > 0 }]}>{row().gps}</td>
-      <td class={`edge-signal edge-signal-${c().signal || 'unknown'}`}>{row().signal}</td>
+      <td class={['edge-signal', `edge-signal-${c().signal || 'unknown'}`]}>{row().signal}</td>
       <td>
         <InspectButton
           line={c().lineCode}
@@ -63,7 +63,7 @@ export function EdgeCases(props: { list: readonly EdgeCase[]; hours: number; onI
       <div class="edge-kinds">
         <For each={Object.keys(EDGE_KINDS)}>
           {(kind) => (
-            <span class={`edge-kind edge-kind-${kind}`} title={kindTip(kind)}>
+            <span class={['edge-kind', `edge-kind-${kind}`]} title={kindTip(kind)}>
               {kindLabel(kind)} <strong>{count(kind)}</strong>
             </span>
           )}

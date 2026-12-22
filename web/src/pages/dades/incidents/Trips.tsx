@@ -5,6 +5,7 @@ import { t } from '../../../shared/i18n/runtime';
 import type { LineColors } from '../common/colors';
 import { afterStop, signedMin } from '../common/text';
 import { BusBadge, LineBadge, LocateButton } from './parts';
+import { Rich } from '../common/Rich';
 
 function endLabel(reason: string | undefined): string {
   switch (reason) {
@@ -146,7 +147,7 @@ function Explainer() {
       <div class="inc-trips-explainer-row">
         <div class="inc-trips-explainer-body">
           <div class="inc-trips-explainer-title">{t('dades.incTripsHowTitle')}</div>
-          <div class="inc-trips-explainer-intro" innerHTML={t('dades.incTripsHowIntro')} />
+          <div class="inc-trips-explainer-intro"><Rich text={t('dades.incTripsHowIntro')} /></div>
           <div class="inc-trips-cards-grid">
             <div class="inc-trips-card">
               <strong class="inc-trips-card-title">{t('dades.incTripsCard1Title')}</strong>

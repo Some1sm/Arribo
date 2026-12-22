@@ -30,7 +30,7 @@ export function OperatorsSection(props: { controller: OperatorsController; scope
   };
   const layout = () => groupByTier(shown());
   // Rows keyed by id: a poll rebuilds only the cards whose figures changed.
-  const card = (op: () => Operator) => <OperatorCard controller={c()} operator={op()} onJump={props.onJump} />;
+  const Card = (p: { op: () => Operator }) => <OperatorCard controller={c()} operator={p.op()} onJump={props.onJump} />;
   const updated = () => {
     const at = c().generatedAt();
     return at ? new Date(at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : '';
@@ -48,7 +48,7 @@ export function OperatorsSection(props: { controller: OperatorsController; scope
       </div>
       <div id="operators-body" class={['op-grid', { 'op-grid-grouped': layout().grouped }]}>
         <Show when={!c().failed()} fallback={<p class="op-empty">{t('ops.loadError')}</p>}>
-          <Show when={layout().grouped} fallback={<For each={shown()} keyed={(o) => o.id}>{(op) => card(op)}</For>}>
+          <Show when={layout().grouped} fallback={<For each={shown()} keyed={(o) => o.id}>{(op) => <Card op={op} />}</For>}>
             <For each={layout().groups} keyed={(g) => g.tier}>
               {(group) => (
                 <section class="op-tier-group" data-tier-group={group().tier} aria-labelledby={`op-tier-heading-${group().tier}`}>
@@ -60,7 +60,7 @@ export function OperatorsSection(props: { controller: OperatorsController; scope
                     <p class="op-tier-group-note">{tk(group().note)}</p>
                   </Show>
                   <div class="op-grid">
-                    <For each={group().ops} keyed={(o) => o.id}>{(op) => card(op)}</For>
+                    <For each={group().ops} keyed={(o) => o.id}>{(op) => <Card op={op} />}</For>
                   </div>
                 </section>
               )}

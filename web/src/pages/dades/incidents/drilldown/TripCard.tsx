@@ -56,7 +56,7 @@ export function TripCard(props: { trip: IncidentTrip; onTrips: () => void }) {
       <Show when={outcomeOf(trip())}>
         <p class="drilldown-trip-outcome">{outcomeOf(trip())}</p>
       </Show>
-      <button type="button" class="btn-locate-incident-stop" data-incident-tab="trips" title={t('dades.matchTripBtnTitle')} onClick={props.onTrips}>
+      <button type="button" class="btn-locate-incident-stop" data-incident-tab="trips" title={t('dades.matchTripBtnTitle')} onClick={() => props.onTrips()}>
         <span>{t('dades.matchTripBtn')}</span>
       </button>
     </div>

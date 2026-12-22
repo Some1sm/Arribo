@@ -9,7 +9,7 @@ import { dec } from '../common/text';
 
 const onMax = (m: Moventis | null) => Number(m?.delays?.summary?.onTimeMaxMins) || 3;
 
-export function dailyColumns(daily: ReadonlyArray<{ date: string; onTimePct?: unknown; avgDelayMins?: unknown; observations?: number }>, today: string): Column[] {
+export function dailyColumns(daily: ReadonlyArray<{ date?: string | undefined; onTimePct?: unknown; avgDelayMins?: unknown; observations?: number }>, today: string): Column[] {
   const fmtDay = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString(locale(), { day: 'numeric', month: 'short', timeZone: 'UTC' });
   return daily.map((r) => {
     const pct = Number(r.onTimePct) || 0;
@@ -20,7 +20,7 @@ export function dailyColumns(daily: ReadonlyArray<{ date: string; onTimePct?: un
       h: Math.round(Math.max(6, pct)),
       val: `${Math.round(pct)}%`,
       label: r.date === today ? t('ops.trendToday') : `${date.getUTCDate()}/${date.getUTCMonth() + 1}`,
-      tip: t('ops.trendTooltip', { day: fmtDay(r.date), pct: `${dec(pct.toFixed(1))}%`, avg, visits: r.observations ?? 0 }),
+      tip: t('ops.trendTooltip', { day: fmtDay(r.date ?? ''), pct: `${dec(pct.toFixed(1))}%`, avg, visits: r.observations ?? 0 }),
     };
   });
 }

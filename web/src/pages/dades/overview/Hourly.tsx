@@ -62,7 +62,7 @@ function PeakCard(props: { peak: PeakHour; rank: number }) {
       <div class="peak-hour-metrics">
         <div class="peak-hour-stat">
           <span class="stat-label">{t('dades.peakAvgDelay')}</span>
-          <strong class={`stat-val ${p().avgDelay >= (p().severeFrom ?? 3) ? 'severe' : 'warning'}`}>{signedMin(p().avgDelay, ' min', { dec: true })}</strong>
+          <strong class={['stat-val', p().avgDelay >= (p().severeFrom ?? 3) ? 'severe' : 'warning']}>{signedMin(p().avgDelay, ' min', { dec: true })}</strong>
         </div>
         <div class="peak-hour-stat">
           <span class="stat-label">{t('dades.peakAffected')}</span>

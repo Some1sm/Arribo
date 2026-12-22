@@ -69,7 +69,7 @@ export function IncidentHeader(props: FilterProps & { min: number }) {
                   aria-pressed={active() === code ? 'true' : 'false'}
                   onClick={() => props.onLine(code)}
                 >
-                  <span class={`line-dot line-dot-${code.slice(1)}`} />
+                  <span class={['line-dot', `line-dot-${code.slice(1)}`]} />
                   <span>{code}</span>
                 </button>
               )}

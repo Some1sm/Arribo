@@ -5,11 +5,11 @@ import type { HourBucket, StopDelay } from '../../../shared/api/analytics';
 import { t } from '../../../shared/i18n/runtime';
 import { Dialog } from '../../../shared/ui/Dialog';
 import { lineKey } from '../../../shared/colors';
-import { esc } from '../../../shared/text';
 import type { LineColors } from '../common/colors';
 import { TableScroll } from '../common/TableScroll';
 import { delayColor, hh, signedMin } from '../common/text';
 import type { HeatRules } from './heat';
+import { Rich } from '../common/Rich';
 
 export type Opened = { type: 'stop'; stop: StopDelay; hour: number | null } | { type: 'hour'; hour: number };
 
@@ -245,7 +245,7 @@ export function Drilldown(props: BodyProps & { opened: Opened | null; onClose: (
       >
         <div class="modal-card stop-drilldown-modal" id="stop-drilldown-modal-content">
           <Show when={props.opened}>
-            <button type="button" class="modal-close-btn" id="stop-drilldown-close-btn" aria-label={t('dades.modalCloseAria')} onClick={props.onClose}>
+            <button type="button" class="modal-close-btn" id="stop-drilldown-close-btn" aria-label={t('dades.modalCloseAria')} onClick={() => props.onClose()}>
               ×
             </button>
           </Show>
@@ -256,13 +256,11 @@ export function Drilldown(props: BodyProps & { opened: Opened | null; onClose: (
                   () => <Badge stop={view().stop} colors={props.colors} />,
                   () => view().stop.stopName,
                   () => (
-                    <span
-                      innerHTML={t('dades.modalStopSub', {
-                        count: esc(view().stop.arrivalCount),
-                        avg: esc(signedMin(view().stop.avgDelay)),
-                        max: esc(signedMin(view().stop.maxDelay)),
-                      })}
-                    />
+                    <span><Rich text={t('dades.modalStopSub', {
+                        count: view().stop.arrivalCount ?? '',
+                        avg: signedMin(view().stop.avgDelay),
+                        max: signedMin(view().stop.maxDelay),
+                      })} /></span>
                   ),
                 )}
                 <StopBody {...props} stop={view().stop} hour={view().hour} />

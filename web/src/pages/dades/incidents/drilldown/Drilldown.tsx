@@ -4,13 +4,13 @@ import type { Episode, IncidentTrip, InspectResponse } from '../../../../shared/
 import { ModalFocusManager } from '../../../../shared/a11y/modal';
 import { isAbortError, LatestRequest } from '../../../../shared/api/client';
 import { t } from '../../../../shared/i18n/runtime';
-import { esc } from '../../../../shared/text';
 import type { InspectTarget } from '../parts';
 import { Facts } from './Facts';
 import { contextDetail, hhmm, matchTrip, runOf, sampleRows } from './model';
 import { Notes } from './Notes';
 import { Samples } from './Samples';
 import { TripCard } from './TripCard';
+import { Rich } from '../../common/Rich';
 
 type Status =
   | { kind: 'loading' }
@@ -35,16 +35,16 @@ function Body(props: Props & { data: InspectResponse; episode: Episode }) {
         ? t('dades.invContextBelow', { from: hhmm(rows[0]!.time), to: hhmm(rows[rows.length - 1]!.time) })
         : '';
     return t('dades.invContextStop', {
-      stop: esc(clicked ? clicked.stopName : props.data.stopName || props.target.stop),
-      at: clicked?.time ? esc(t('dades.invContextAt', { time: hhmm(clicked.time) })) : '',
-      detail: esc(contextDetail(props.episode)),
-      below: esc(below),
+      stop: (clicked ? clicked.stopName : props.data.stopName || props.target.stop) ?? '',
+      at: clicked?.time ? t('dades.invContextAt', { time: hhmm(clicked.time) }) : '',
+      detail: contextDetail(props.episode),
+      below,
     });
   };
   return (
     <>
       <Notes episode={props.episode} onJump={() => jump()} />
-      <p class="drilldown-context" innerHTML={context()} />
+      <p class="drilldown-context"><Rich text={context()} /></p>
       <Show when={matchTrip(props.episode, props.trips)}>{(trip) => <TripCard trip={trip()} onTrips={props.onTrips} />}</Show>
       <Samples episode={props.episode} jumpRef={(fn) => (jump = fn)} />
       <p class="drilldown-legend">{t('dades.invLegend')}</p>

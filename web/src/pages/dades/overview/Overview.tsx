@@ -1,7 +1,6 @@
 /** The "Resum" blocks of the report. */
 import { Show } from 'solid-js';
 import { locale, t } from '../../../shared/i18n/runtime';
-import { esc } from '../../../shared/text';
 import type { LineColors } from '../common/colors';
 import { num } from '../common/text';
 import type { ReportModel } from '../report/model';
@@ -9,6 +8,7 @@ import { Contrast } from './Contrast';
 import { HealthStrip } from './HealthStrip';
 import { Hourly } from './Hourly';
 import { Kpis } from './Kpis';
+import { Rich } from '../common/Rich';
 
 export interface OverviewProps {
   model: ReportModel;
@@ -35,7 +35,7 @@ export function Overview(props: OverviewProps) {
   const sampling = () => {
     const sb = report().summary?.samplingBreakdown;
     if (props.model.isAllScope || !sb || !sb.totalSamples || !((sb.nonRealtimeSamples ?? 0) > 0)) return null;
-    return t('dades.samplingText', { total: esc(num(sb.totalSamples)), nonRt: esc(num(sb.nonRealtimeSamples)), pct: esc(sb.nonRealtimePct) });
+    return t('dades.samplingText', { total: num(sb.totalSamples), nonRt: num(sb.nonRealtimeSamples), pct: sb.nonRealtimePct ?? '' });
   };
   // A report cached by an older build lacks the operator_trip fields; no panel until it is regenerated.
   const comparison = () => {
@@ -60,7 +60,7 @@ export function Overview(props: OverviewProps) {
         {(text) => (
           <div class="dades-sampling-notice">
             <strong class="dades-sampling-title">{t('dades.samplingTitle')}</strong>{' '}
-            <span innerHTML={text()} />
+            <span><Rich text={text()} /></span>
           </div>
         )}
       </Show>

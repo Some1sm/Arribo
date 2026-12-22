@@ -40,7 +40,7 @@ function Row(props: { agency: AgencyStats; showRules: boolean; onJump: (id: stri
       <td class="observatori-col-desktop observatori-cell-muted">{(a().totalVisits || a().totalSamples || 0).toLocaleString(locale())}</td>
       <td class="observatori-cell-delay" style={{ color: delayColor(a().avgDelay, a().onTimeMaxMins ?? 3) }}>{signedMin(a().avgDelay)}</td>
       <td class="u-nowrap">
-        <span class={`u-fw-700 ${onTime() === null ? 'u-text-muted' : onTime()! >= 85 ? 'u-text-live' : 'u-text-warning'}`}>
+        <span class={['u-fw-700', onTime() === null ? 'u-text-muted' : onTime()! >= 85 ? 'u-text-live' : 'u-text-warning']}>
           {onTime() === null ? '—' : `${onTime()!.toLocaleString(locale())}%`}
         </span>{' '}
         <span class="observatori-op-punct-meta">

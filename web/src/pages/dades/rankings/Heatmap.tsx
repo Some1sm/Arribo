@@ -4,9 +4,10 @@ import type { StopDelay } from '../../../shared/api/analytics';
 import { t } from '../../../shared/i18n/runtime';
 import type { LineColors } from '../common/colors';
 import { TableScroll } from '../common/TableScroll';
-import { hh } from '../common/text';
+import { hh, tk } from '../common/text';
 import { Drilldown, type Opened } from './Drilldown';
 import { bandOf, legendKeys, level, toNumber, visibleHours, type HeatRules } from './heat';
+import { Rich } from '../common/Rich';
 
 export type { HeatRules } from './heat';
 
@@ -20,14 +21,14 @@ function Cell(props: { stop: StopDelay; hour: number; rules: HeatRules; onOpen: 
       ? t('dades.heatCellLabel', { avg: cell()!.avgDelay ?? 0, n: cell()!.sampleCount ?? 0, max: cell()!.maxDelay ?? 0, severe: cell()!.severeLatePct ?? 0 })
       : t('dades.gpsNoDataShort');
   return (
-    <td class={`stop-heat-cell heat-${level(cell(), bandOf(props.stop, props.rules))}`}>
+    <td class={['stop-heat-cell', `heat-${level(cell(), bandOf(props.stop, props.rules))}`]}>
       <button
         type="button"
         class="observatori-cell-btn stop-heat-cell-btn"
         data-hour={props.hour}
         title={t('dades.heatCellTip', { label: label() })}
         aria-label={`${props.stop.stopName} (${props.stop.lineCode}) ${hh(props.hour)}:00 — ${label()}`}
-        onClick={props.onOpen}
+        onClick={() => props.onOpen()}
       >
         <span>{hasValue() ? cell()!.avgDelay : '—'}</span>
         <Show when={(cell()?.sampleCount ?? 0) > 0 && cell()!.sampleCount! < 5}>
@@ -51,7 +52,7 @@ export function Heatmap(props: { stops: readonly StopDelay[]; rules: HeatRules; 
     const bands = stops().map((s) => bandOf(s, props.rules));
     const [low, mid, high] = legendKeys(bands);
     const first = { ...bands[0]! };
-    return [t(low, first), t(mid, first), t(high, first)] as const;
+    return [tk(low, first), tk(mid, first), tk(high, first)] as const;
   };
   const expandLabel = () => t(expanded() ? 'dades.heatColCollapse' : 'dades.heatColExpand');
 
@@ -60,7 +61,7 @@ export function Heatmap(props: { stops: readonly StopDelay[]; rules: HeatRules; 
       <Show when={stops().length}>
         <section class="stop-hourly-section">
           <h3>{t('dades.heatTitle')}</h3>
-          <p innerHTML={t('dades.heatDesc')} />
+          <p><Rich text={t('dades.heatDesc')} /></p>
           <p class="stop-heat-legend">
             <span class="heat-regular">{legend()[0]}</span> <span class="heat-moderate">{legend()[1]}</span>{' '}
             <span class="heat-late">{legend()[2]}</span> <span>{t('dades.heatLegendEmpty')}</span>

@@ -2,18 +2,18 @@
 import { Show } from 'solid-js';
 import type { IncidentsResponse } from '../../../shared/api/gaps';
 import { t } from '../../../shared/i18n/runtime';
-import { esc } from '../../../shared/text';
 import type { LineColors } from '../common/colors';
 import { num } from '../common/text';
 import { IncidentTable } from './IncidentTable';
 import type { Summary } from './model';
 import type { InspectTarget } from './parts';
+import { Rich } from '../common/Rich';
 
 function DataQuality(props: { summary: Summary }) {
   const q = () => props.summary.dataQuality ?? {};
   const listed = () => {
     const n = props.summary.listedCommercialEpisodes;
-    return n !== undefined ? esc(t('dades.dqListed', { n, limit: props.summary.commercialEpisodeLimit ?? '' })) : '';
+    return n !== undefined ? t('dades.dqListed', { n, limit: props.summary.commercialEpisodeLimit ?? '' }) : '';
   };
   const body = () =>
     t('dades.dqBody', {
@@ -27,13 +27,11 @@ function DataQuality(props: { summary: Summary }) {
         <div class="inc-dq-layout">
           <div>
             <div class="inc-dq-title">{t('dades.dqTitle')}</div>
-            <div class="inc-dq-body" innerHTML={body()} />
+            <div class="inc-dq-body"><Rich text={body()} /></div>
             <div class="inc-dq-note">{q().episodesNote}</div>
             <Show when={(props.summary.nonRealtimeSampleCount ?? 0) > 0}>
               <div
-                class="inc-dq-note"
-                innerHTML={t('dades.dqNonRt', { n: num(props.summary.nonRealtimeSampleCount), pct: props.summary.nonRealtimeSamplePct ?? 0 })}
-              />
+                class="inc-dq-note"><Rich text={t('dades.dqNonRt', { n: num(props.summary.nonRealtimeSampleCount), pct: props.summary.nonRealtimeSamplePct ?? 0 })} /></div>
             </Show>
           </div>
           <div class="inc-dq-meta">

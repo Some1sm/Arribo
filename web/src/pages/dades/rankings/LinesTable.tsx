@@ -35,9 +35,9 @@ function Row(props: { line: LineDelay; rank: number }) {
         <Show when={onTime() !== null} fallback="—">
           <div class="observatori-punct-cell">
             <div class="observatori-punct-row">
-              <span class={`observatori-punct-val ${onTime()! >= 85 ? 'u-text-live' : 'u-text-warning'}`}>{onTime()!.toLocaleString(locale())}%</span>
+              <span class={['observatori-punct-val', onTime()! >= 85 ? 'u-text-live' : 'u-text-warning']}>{onTime()!.toLocaleString(locale())}%</span>
               <div class="observatori-punct-track">
-                <div class={`observatori-punct-fill ${onTime()! >= 85 ? 'is-good' : 'is-warn'}`} style={{ width: `${onTime()}%` }} />
+                <div class={['observatori-punct-fill', onTime()! >= 85 ? 'is-good' : 'is-warn']} style={{ width: `${onTime()}%` }} />
               </div>
             </div>
             <div class="observatori-punct-sub">

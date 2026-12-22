@@ -1,5 +1,5 @@
 /** One row per stop visit of the run, under a header row for each of its trips. */
-import { createEffect, createMemo, For, Show } from 'solid-js';
+import { createEffect, createMemo, For, Show, untrack } from 'solid-js';
 import type { Episode, RunStop, RunTrip } from '../../../../shared/api/gaps';
 import { t } from '../../../../shared/i18n/runtime';
 import { TableScroll } from '../../common/TableScroll';
@@ -96,7 +96,8 @@ export function Samples(props: { episode: Episode; jumpRef: (jump: () => void) =
   const rows = createMemo(() => sampleRows(props.episode));
   const trips = createMemo(() => new Map((runOf(props.episode)?.trips ?? []).map((trip, order) => [trip.startIndex, { trip, order }])));
 
-  props.jumpRef(() => {
+  // Handed up once: the button that uses it lives in the notes above.
+  untrack(() => props.jumpRef)(() => {
     let row = scroller?.querySelector<HTMLElement>('tr.is-origin-start') ?? scroller?.querySelector<HTMLElement>('tbody tr');
     const before = row?.previousElementSibling;
     if (before?.classList.contains('drilldown-trip-row')) row = before as HTMLElement;

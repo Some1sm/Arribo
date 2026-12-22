@@ -30,16 +30,16 @@ export function ScopeBar(props: { scope: Scope; items: readonly ScopeItem[] }) {
   };
   const label = () => t(expanded() ? 'ops.scopeLess' : 'ops.scopeMore');
 
-  const pill = (item: () => ScopeItem, folded: () => boolean) => (
+  const Pill = (p: { item: () => ScopeItem; folded: boolean }) => (
     <button
       type="button"
-      class={['pill', { 'is-active': props.scope.id() === item().id }]}
-      aria-pressed={props.scope.id() === item().id ? 'true' : 'false'}
-      data-dades-scope={item().id}
-      tabindex={folded() ? '-1' : undefined}
-      onClick={() => props.scope.set(item().id)}
+      class={['pill', { 'is-active': props.scope.id() === p.item().id }]}
+      aria-pressed={props.scope.id() === p.item().id ? 'true' : 'false'}
+      data-dades-scope={p.item().id}
+      tabindex={p.folded ? '-1' : undefined}
+      onClick={() => props.scope.set(p.item().id)}
     >
-      {item().label}
+      {p.item().label}
     </button>
   );
 
@@ -47,7 +47,7 @@ export function ScopeBar(props: { scope: Scope; items: readonly ScopeItem[] }) {
     <div class="dades-scope" id="dades-scope-wrap" hidden={!props.scope.shown()}>
       <span class="dades-scope-label" id="dades-scope-label">{t('dades.scopeLabel')}</span>
       <div class="pill-group" id="dades-scope" role="group" aria-labelledby="dades-scope-label">
-        <For each={primary()} keyed={(i) => i.id}>{(item) => pill(item, () => false)}</For>
+        <For each={primary()} keyed={(i) => i.id}>{(item) => <Pill item={item} folded={false} />}</For>
         <Show when={rest().length}>
           <button
             type="button"
@@ -71,7 +71,7 @@ export function ScopeBar(props: { scope: Scope; items: readonly ScopeItem[] }) {
             inert={!expanded()}
             ref={(el) => (extra = el)}
           >
-            <For each={rest()} keyed={(i) => i.id}>{(item) => pill(item, () => !expanded())}</For>
+            <For each={rest()} keyed={(i) => i.id}>{(item) => <Pill item={item} folded={!expanded()} />}</For>
           </span>
         </Show>
       </div>

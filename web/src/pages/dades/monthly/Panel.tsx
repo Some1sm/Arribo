@@ -1,5 +1,5 @@
 /** "Informe Mensual". */
-import { onSettled, Show } from 'solid-js';
+import { onSettled, Show, untrack } from 'solid-js';
 import { t } from '../../../shared/i18n/runtime';
 import type { LineColors } from '../common/colors';
 import type { DadesState } from '../state';
@@ -14,17 +14,18 @@ function message(failure: Failure): string {
 
 export default function MonthlyPanel(props: { state: DadesState; colors: LineColors }) {
   const monthly = createMonthly();
+  const state = untrack(() => props.state);
   let month = '';
   // The month asked for; the answer's own month is written to the address.
-  const load = (force: boolean) => void monthly.load(month, force, (answered) => props.state.setMonth(answered));
+  const load = (force: boolean) => void monthly.load(month, force, (answered) => state.setMonth(answered));
   onSettled(() => {
-    month = props.state.month();
+    month = state.month();
     load(false);
     return () => monthly.dispose();
   });
   const choose = (next: string) => {
     month = next;
-    props.state.setMonth(next);
+    state.setMonth(next);
     load(false);
   };
   const data = () => {

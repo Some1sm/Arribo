@@ -29,10 +29,10 @@ export function StopRow(props: { stop: StopDelay; rank: number; colors: LineColo
         <span class="observatori-line-badge observatori-line-badge-compact" style={chip()}>{st().lineCode}</span>
       </td>
       <td class="observatori-col-desktop observatori-cell-muted-nowrap">{st().agency}</td>
-      <td class={`observatori-cell-delay ${avg() >= 1.5 ? 'u-text-danger' : avg() >= 0.8 ? 'u-text-warning' : 'u-text-live'}`}>{avgText()}</td>
+      <td class={['observatori-cell-delay', avg() >= 1.5 ? 'u-text-danger' : avg() >= 0.8 ? 'u-text-warning' : 'u-text-live']}>{avgText()}</td>
       <td class="observatori-cell-center-nowrap">
         <Show when={late() > 0} fallback={<span class="observatori-rate-zero">0%</span>}>
-          <span class={`observatori-rate-pill ${late() >= 30 ? 'is-severe' : late() >= 20 ? 'is-warn' : 'is-mild'}`}>{late()}%</span>
+          <span class={['observatori-rate-pill', late() >= 30 ? 'is-severe' : late() >= 20 ? 'is-warn' : 'is-mild']}>{late()}%</span>
         </Show>
       </td>
       <td class="u-nowrap">

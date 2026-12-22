@@ -1,5 +1,5 @@
 /** "Estat de les dades i telemetria" (nerd mode). */
-import { createMemo, createSignal, For, Show } from 'solid-js';
+import { createMemo, For, Show } from 'solid-js';
 import { locale, t } from '../../../shared/i18n/runtime';
 import { ActivityIcon } from '../shell/icons';
 import type { LineColors } from '../common/colors';

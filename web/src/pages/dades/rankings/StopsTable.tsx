@@ -2,7 +2,6 @@
 import { createMemo, For, Show } from 'solid-js';
 import type { StopDelay } from '../../../shared/api/analytics';
 import { t } from '../../../shared/i18n/runtime';
-import { esc } from '../../../shared/text';
 import type { LineColors } from '../common/colors';
 import { SortHeader } from '../common/SortHeader';
 import { TableScroll } from '../common/TableScroll';
@@ -11,6 +10,7 @@ import type { Ranked, SortState, SortTable } from '../report/rank';
 import { groupStops, type Group } from './group';
 import { Heatmap, type HeatRules } from './Heatmap';
 import { StopRow } from './StopRow';
+import { Rich } from '../common/Rich';
 
 export interface StopsTableProps {
   ranked: Ranked;
@@ -89,14 +89,12 @@ export function StopsTable(props: StopsTableProps) {
         <div class="observatori-filter-notice">
           <div class="observatori-filter-notice-body">
             <div>
-              <span innerHTML={t('dades.stopsNoticeBottlenecks')} />
+              <span><Rich text={t('dades.stopsNoticeBottlenecks')} /></span>
               <span
-                class="observatori-filter-notice-sub"
-                innerHTML={t('dades.stopsNoticePunctual', {
+                class="observatori-filter-notice-sub"><Rich text={t('dades.stopsNoticePunctual', {
                   n: props.ranked.matchingPunctual,
-                  scope: esc(props.filtered ? t('dades.stopsNoticeLine') : t('dades.stopsNoticeNet')),
-                })}
-              />
+                  scope: props.filtered ? t('dades.stopsNoticeLine') : t('dades.stopsNoticeNet'),
+                })} /></span>
             </div>
           </div>
           <button type="button" class="observatori-action-btn btn-secondary btn-sm" data-toggle-stop-mode="all" onClick={() => props.onMode('all')}>
@@ -108,7 +106,7 @@ export function StopsTable(props: StopsTableProps) {
         <div class="observatori-filter-notice is-all">
           <div class="observatori-filter-notice-body">
             <div>
-              <span innerHTML={t('dades.stopsNoticeAll', { n: total() })} />
+              <span><Rich text={t('dades.stopsNoticeAll', { n: total() })} /></span>
               <span class="observatori-filter-notice-sub">{t('dades.stopsNoticeAllCount', { n: props.ranked.matchingBottlenecks })}</span>
             </div>
           </div>

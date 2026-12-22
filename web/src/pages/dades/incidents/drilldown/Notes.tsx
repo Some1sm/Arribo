@@ -2,9 +2,9 @@
 import { Show } from 'solid-js';
 import type { Episode } from '../../../../shared/api/gaps';
 import { t } from '../../../../shared/i18n/runtime';
-import { esc } from '../../../../shared/text';
 import { afterStop } from '../../common/text';
 import { headlineOf, hhmm, originOf, originPlace, shortTurnOf, shortTurnWhy, signed } from './model';
+import { Rich } from '../../common/Rich';
 
 function Origin(props: { episode: Episode; onJump: () => void }) {
   return (
@@ -46,8 +46,8 @@ function ShortTurn(props: { episode: Episode }) {
         const intro = () => {
           const towards = turn().trip.towards;
           return t('dades.stIntro', {
-            towards: towards ? esc(t('dades.invTripTowards', { dest: towards })) : '',
-            stop: esc(turn().firstStop),
+            towards: towards ? t('dades.invTripTowards', { dest: towards }) : '',
+            stop: turn().firstStop,
           });
         };
         const skipped = () => {
@@ -56,7 +56,7 @@ function ShortTurn(props: { episode: Episode }) {
         };
         return (
           <div class="drilldown-callout">
-            <strong>{t('dades.stTitle')}</strong> <span innerHTML={intro()} /> {skipped()} {shortTurnWhy(joined())}
+            <strong>{t('dades.stTitle')}</strong> <span><Rich text={intro()} /></span> {skipped()} {shortTurnWhy(joined())}
           </div>
         );
       }}
