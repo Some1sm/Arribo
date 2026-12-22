@@ -8,7 +8,7 @@
  *  2. Fails on stale documented Node test suite counts and passes on exact count
  *  3. Fails on unmatched / stray markdown code fences (mid-doc and unclosed EOF)
  *  4. Fails on banned pre-modularization monolith filenames across eslint.config.js,
- *     scripts/, public/, and test/ while allowing valid modular paths and docs/history/
+ *     scripts/, web/ and test/ while allowing modular names and docs/history/
  *  5. Passes cleanly on the actual repository via both API and CLI execution
  */
 
@@ -35,7 +35,7 @@ function createFixtureRepo() {
   );
   writeFile(path.join(dir, 'eslint.config.js'), 'module.exports = [];\n');
   writeFile(path.join(dir, 'scripts', 'helper.js'), '// clean script\n');
-  writeFile(path.join(dir, 'public', 'js', 'shared', 'formatters.js'), '// clean\n');
+  writeFile(path.join(dir, 'web', 'src', 'shared', 'format.ts'), '// clean\n');
   writeFile(path.join(dir, 'test', 'run.js'), '// runner\n');
   writeFile(path.join(dir, 'test', 'syntax_check.js'), '// excluded\n');
   writeFile(path.join(dir, 'test', 'sample_a_test.js'), '// suite 1\n');
@@ -71,15 +71,15 @@ withFixture(dir => {
     path.join(dir, 'README.md'),
     [
       '# README',
-      'Existing: `scripts/helper.js` and `public/js/shared/formatters.js`.',
+      'Existing: `scripts/helper.js` and `web/src/shared/format.ts`.',
       'Runtime allowlisted: `data/sagales/static.json`, `data/reports/`, `data/transit_history.db`, `app/arribo`.',
-      'Missing: `scripts/does_not_exist.js` and `public/js/missing_file.js`.'
+      'Missing: `scripts/does_not_exist.js` and `web/src/missing_file.ts`.'
     ].join('\n') + '\n'
   );
   const res = checkDocs(dir);
   assert.equal(res.failures, 2, `expected 2 missing path errors, got: ${res.errors.join('\n')}`);
   assert.ok(res.errors.some(e => e.includes('scripts/does_not_exist.js')));
-  assert.ok(res.errors.some(e => e.includes('public/js/missing_file.js')));
+  assert.ok(res.errors.some(e => e.includes('web/src/missing_file.ts')));
 });
 
 // 3. Stale documented test suite count fails; exact count passes
@@ -133,34 +133,34 @@ withFixture(dir => {
   assert.ok(unclosed.errors[0].includes('Unclosed code fence'));
 });
 
-// 5. Banned monolith filenames fail across eslint.config.js, scripts/, public/, and test/
+// 5. Banned monolith filenames fail across eslint.config.js, scripts/, web/, and test/
 withFixture(dir => {
   writeFile(path.join(dir, 'eslint.config.js'), `// ${legacy('map')} defines globals\nmodule.exports = [];\n`);
   writeFile(path.join(dir, 'scripts', 'helper.js'), `// mirrors ${legacy('app')}\n`);
-  writeFile(path.join(dir, 'public', 'js', 'shared', 'formatters.js'), `// legacy /js/${legacy('i18n')} and public/js/${legacy('utils')}\n`);
+  writeFile(path.join(dir, 'web', 'src', 'shared', 'format.ts'), `// legacy /js/${legacy('i18n')} and js/${legacy('utils')}\n`);
   writeFile(path.join(dir, 'test', 'sample_a_test.js'), `// checks ${legacy('style', 'css')} and ${legacy('operators')}\n`);
+  writeFile(path.join(dir, 'web', 'node_modules', 'dep', 'index.js'), `// ${legacy('app')} of a dependency\n`);
 
   const res = checkDocs(dir);
   assert.equal(res.failures, 6, `expected 6 banned monolith errors, got:\n${res.errors.join('\n')}`);
   assert.ok(res.errors.some(e => e.startsWith('eslint.config.js:')));
   assert.ok(res.errors.some(e => e.startsWith('scripts/helper.js:')));
-  assert.ok(res.errors.some(e => e.startsWith('public/js/shared/formatters.js:') && e.includes('/js/' + legacy('i18n'))));
-  assert.ok(res.errors.some(e => e.startsWith('public/js/shared/formatters.js:') && e.includes('public/js/' + legacy('utils'))));
+  assert.ok(res.errors.some(e => e.startsWith('web/src/shared/format.ts:') && e.includes('/js/' + legacy('i18n'))));
+  assert.ok(res.errors.some(e => e.startsWith('web/src/shared/format.ts:') && e.includes('js/' + legacy('utils'))));
   assert.ok(res.errors.some(e => e.startsWith('test/sample_a_test.js:') && e.includes(legacy('style', 'css'))));
   assert.ok(res.errors.some(e => e.startsWith('test/sample_a_test.js:') && e.includes(legacy('operators'))));
 });
 
-// 6. Valid modular paths and docs/history/ do not trigger false positives
+// 6. Modular names and docs/history/ do not trigger false positives
 withFixture(dir => {
   writeFile(
-    path.join(dir, 'public', 'js', 'shared', 'formatters.js'),
+    path.join(dir, 'web', 'src', 'shared', 'format.ts'),
     [
-      `// Valid modular paths:`,
-      `// public/js/screens/observatori/${legacy('operators')}`,
-      `// public/js/i18n/${legacy('i18n')}`,
-      `// public/js/shared/${legacy('utils')}`,
-      `// /js/i18n/${legacy('i18n')}`,
-      `// shared/${legacy('utils')}`
+      `// Valid modular names:`,
+      `// screens/observatori/${legacy('operators')}, i18n/${legacy('i18n')} and shared/${legacy('utils')}`,
+      `// web/src/map/network-${legacy('map')}`,
+      `// web/src/map/networkMap.ts`,
+      `// web/src/styles/dades.css and web/src/styles/plan.css`
     ].join('\n') + '\n'
   );
   writeFile(
@@ -177,18 +177,19 @@ withFixture(dir => {
   );
 
   const res = checkDocs(dir);
-  assert.equal(res.failures, 0, `expected 0 errors for valid modular paths and excluded docs/, got:\n${res.errors.join('\n')}`);
+  assert.equal(res.failures, 0, `expected 0 errors for modular names and excluded docs/, got:\n${res.errors.join('\n')}`);
 });
 
 // 7. Frontend CSS entrypoint, CSS core, and i18n namespace live-filesystem parity checks
 withFixture(dir => {
-  writeFile(path.join(dir, 'public', 'css', 'base.css'), '/* base */\n');
-  writeFile(path.join(dir, 'public', 'css', 'index.css'), '/* index */\n');
-  writeFile(path.join(dir, 'public', 'css', 'core', 'tokens.css'), '/* tokens */\n');
-  writeFile(path.join(dir, 'public', 'css', 'core', 'utilities.css'), '/* utilities */\n');
-  writeFile(path.join(dir, 'public', 'js', 'i18n', legacy('i18n')), '// loader\n');
-  writeFile(path.join(dir, 'public', 'js', 'i18n', 'common', 'es.js'), '// common\n');
-  writeFile(path.join(dir, 'public', 'js', 'i18n', 'main', 'es.js'), '// main\n');
+  const styles = path.join(dir, 'web', 'src', 'styles');
+  const dict = path.join(dir, 'web', 'src', 'shared', 'i18n', 'dict');
+  writeFile(path.join(styles, 'base.css'), '/* base */\n');
+  writeFile(path.join(styles, 'index.css'), '/* index */\n');
+  writeFile(path.join(styles, 'core', 'tokens.css'), '/* tokens */\n');
+  writeFile(path.join(styles, 'core', 'utilities.css'), '/* utilities */\n');
+  writeFile(path.join(dict, 'common', 'es.ts'), '// common\n');
+  writeFile(path.join(dict, 'main', 'es.ts'), '// main\n');
 
   for (const guide of GUIDES) {
     writeFile(path.join(dir, guide), `# ${guide}\nUses base.css and index.css.\n`);
@@ -198,7 +199,7 @@ withFixture(dir => {
   writeFile(path.join(dir, 'UI_GUIDE.md'), '# UI Guide\nEntrypoints: base.css, index.css.\nCore: tokens.css.\n');
   writeFile(
     path.join(dir, 'AGENTS.md'),
-    '# AGENTS\n- Uses `public/js/i18n/` (`public/js/i18n/i18n.js`, namespace `common`).\nEntrypoints: base.css, index.css.\n'
+    '# AGENTS\n- Strings are in `web/src/shared/i18n/dict/` (namespace `common`).\nEntrypoints: base.css, index.css.\n'
   );
 
   const bad = checkDocs(dir);
@@ -212,7 +213,7 @@ withFixture(dir => {
   writeFile(path.join(dir, 'UI_GUIDE.md'), '# UI Guide\nEntrypoints: base.css, index.css.\nCore: tokens.css, utilities.css.\n');
   writeFile(
     path.join(dir, 'AGENTS.md'),
-    '# AGENTS\n- Uses `public/js/i18n/` (`public/js/i18n/i18n.js`, namespaces `common`, `main`).\nEntrypoints: base.css, index.css.\n'
+    '# AGENTS\n- Strings are in `web/src/shared/i18n/dict/` (namespaces `common`, `main`).\nEntrypoints: base.css, index.css.\n'
   );
   const good = checkDocs(dir);
   assert.equal(good.failures, 0, `expected 0 errors once parity synced, got:\n${good.errors.join('\n')}`);
@@ -220,40 +221,58 @@ withFixture(dir => {
 
 // 8. Retired monolithic i18n filenames fail when cited outside a namespace subdirectory
 withFixture(dir => {
-  writeFile(path.join(dir, 'public', 'js', 'i18n', 'common', 'es.js'), '// common es\n');
-  writeFile(path.join(dir, 'public', 'js', 'i18n', 'common', 'en.js'), '// common en\n');
+  writeFile(path.join(dir, 'web', 'src', 'shared', 'i18n', 'dict', 'common', 'es.ts'), '// common es\n');
+  writeFile(path.join(dir, 'web', 'src', 'shared', 'i18n', 'dict', 'common', 'en.ts'), '// common en\n');
   writeFile(
     path.join(dir, 'AGENTS.md'),
     [
       '# AGENTS',
-      '- Uses `public/js/i18n/` (`common`) and `public/js/i18n/common/es.js` plus `public/js/i18n/{common}/{es,en}.js`.',
+      '- Strings: `web/src/shared/i18n/dict/` (`common`), `web/src/shared/i18n/dict/common/es.ts`.',
       '- Stale bare refs: `ca.js`, `es.js`, `en.js`.',
       '- Stale flat paths: `/js/i18n/es.js` and `public/js/i18n/{ca,es,en}.js`.'
     ].join('\n') + '\n'
   );
 
   const res = checkDocs(dir);
-  assert.equal(res.failures, 5, `expected 5 retired i18n errors, got:\n${res.errors.join('\n')}`);
-  assert.ok(res.errors.every(e => e.includes('Retired monolithic i18n path')));
+  const retired = res.errors.filter(e => e.includes('Retired monolithic i18n path'));
+  assert.equal(retired.length, 5, `expected 5 retired i18n errors, got:\n${res.errors.join('\n')}`);
+  assert.equal(res.failures, 5, `expected nothing else, got:\n${res.errors.join('\n')}`);
 });
 
-// 9. Stale recursive JS minification and unchanged HTML/sw.js claims fail in GUIDES
+// 9. Claims about the old frontend fail in GUIDES
 withFixture(dir => {
-  writeFile(path.join(dir, 'README.md'), '# README\nThe build recursively minifies JS and CSS.\n');
-  writeFile(path.join(dir, 'CLAUDE.md'), '# CLAUDE\nScripts include a recursive minifier.\n');
-  writeFile(path.join(dir, 'OPERATIONS.md'), '# OPERATIONS\nHTML, `sw.js` and the manifest are served unchanged.\n');
-
-  const res = checkDocs(dir);
-  assert.equal(res.failures, 3, `expected 3 stale build claim errors, got:\n${res.errors.join('\n')}`);
-  assert.ok(res.errors.some(e => e.startsWith('README.md:') && e.includes('Stale build claim')));
-  assert.ok(res.errors.some(e => e.startsWith('CLAUDE.md:') && e.includes('Stale build claim')));
-  assert.ok(res.errors.some(e => e.startsWith('OPERATIONS.md:') && e.includes('Stale build claim')));
+  const claims = [
+    'The build recursively minifies JS and CSS.',
+    'Scripts include a recursive minifier.',
+    'HTML, `sw.js` and the manifest are served unchanged.',
+    'public/ is the frontend source.',
+    'The browser code lives in public/js.',
+    'The frontend is vanilla JS.',
+    'There is no build step for development.',
+    'scripts/minify_public.js bundles it.',
+    'Bump the `?v=` versions.',
+    'Leaflet is loaded from unpkg.'
+  ];
+  for (const claim of claims) {
+    writeFile(path.join(dir, 'README.md'), `# README\n${claim}\n`);
+    const res = checkDocs(dir);
+    assert.ok(
+      res.errors.some(e => e.startsWith('README.md:') && e.includes('Stale build claim')),
+      `expected a stale build claim for "${claim}", got:\n${res.errors.join('\n')}`
+    );
+  }
+  writeFile(
+    path.join(dir, 'README.md'),
+    '# README\n`public/` is generated, never source. There is no asset version to bump by hand.\n'
+  );
+  const good = checkDocs(dir);
+  assert.equal(good.failures, 0, `expected 0 errors for true claims, got:\n${good.errors.join('\n')}`);
 });
 
 // 10. Banned monolith references fail in GUIDES and active docs/
 withFixture(dir => {
-  writeFile(path.join(dir, 'README.md'), `# README\nEdit public/css/${legacy('style', 'css')} directly.\n`);
-  writeFile(path.join(dir, 'docs', 'plan', 'ACTIVE_PLAN.md'), `# Plan\nTouch public/js/${legacy('app')} and ${legacy('networkMap')}.\n`);
+  writeFile(path.join(dir, 'README.md'), `# README\nEdit ${legacy('style', 'css')} directly.\n`);
+  writeFile(path.join(dir, 'docs', 'plan', 'ACTIVE_PLAN.md'), `# Plan\nTouch js/${legacy('app')} and ${legacy('networkMap')}.\n`);
 
   const res = checkDocs(dir);
   assert.equal(res.failures, 3, `expected 3 banned monolith errors in GUIDES/docs, got:\n${res.errors.join('\n')}`);
@@ -264,34 +283,51 @@ withFixture(dir => {
 
 // 11. Recursive multi-brace expansion detects missing files and stays bounded
 withFixture(dir => {
-  writeFile(path.join(dir, 'public', 'js', 'i18n', 'common', 'es.js'), '// common es\n');
-  writeFile(path.join(dir, 'public', 'js', 'i18n', 'common', 'en.js'), '// common en\n');
-  writeFile(path.join(dir, 'public', 'js', 'i18n', 'main', 'es.js'), '// main es\n');
-  // Intentionally omit public/js/i18n/main/en.js
-  writeFile(
-    path.join(dir, 'AGENTS.md'),
-    '# AGENTS\n- Uses `public/js/i18n/` (`common`, `main`).\n'
-  );
-  writeFile(
-    path.join(dir, 'README.md'),
-    '# README\nLocale files: `public/js/i18n/{common,main}/{es,en}.js`.\n'
-  );
+  const dict = path.join(dir, 'web', 'src', 'shared', 'i18n', 'dict');
+  writeFile(path.join(dict, 'common', 'es.ts'), '// common es\n');
+  writeFile(path.join(dict, 'common', 'en.ts'), '// common en\n');
+  writeFile(path.join(dict, 'main', 'es.ts'), '// main es\n');
+  // Intentionally omit main/en.ts
+  writeFile(path.join(dir, 'AGENTS.md'), '# AGENTS\n- Strings: `web/src/shared/i18n/dict/` (`common`, `main`).\n');
+  writeFile(path.join(dir, 'README.md'), '# README\nLocale files: `web/src/shared/i18n/dict/{common,main}/{es,en}.ts`.\n');
 
   const bad = checkDocs(dir);
   assert.equal(bad.failures, 1, `expected 1 missing multi-brace path error, got:\n${bad.errors.join('\n')}`);
-  assert.ok(bad.errors[0].includes('README.md') && bad.errors[0].includes('public/js/i18n/main/en.js'));
+  assert.ok(bad.errors[0].includes('README.md') && bad.errors[0].includes('web/src/shared/i18n/dict/main/en.ts'));
 
   // Add the missing file and also verify a huge brace expression stays bounded without hanging
-  writeFile(path.join(dir, 'public', 'js', 'i18n', 'main', 'en.js'), '// main en\n');
+  writeFile(path.join(dict, 'main', 'en.ts'), '// main en\n');
   const good = checkDocs(dir);
   assert.equal(good.failures, 0, `expected 0 errors once multi-brace files exist, got:\n${good.errors.join('\n')}`);
 
   writeFile(
     path.join(dir, 'OPERATIONS.md'),
-    '# OPERATIONS\nBounded: `public/js/{a,b}/{c,d}/{e,f}/{g,h}/{i,j}/{k,l}/{m,n}/{o,p}.js`.\n'
+    '# OPERATIONS\nBounded: `web/{a,b}/{c,d}/{e,f}/{g,h}/{i,j}/{k,l}/{m,n}/{o,p}.ts`.\n'
   );
   const bounded = checkDocs(dir);
   assert.ok(bounded.failures > 0 && bounded.failures <= 128, `expected bounded failures (1..128), got ${bounded.failures}`);
+});
+
+// 11b. public/ is build output: only the folder itself and its fixed files may be named
+withFixture(dir => {
+  writeFile(path.join(dir, 'public', 'js', 'built.js'), '// present in this checkout\n');
+  writeFile(path.join(dir, 'README.md'), '# README\nServed: `public/`, `public/sw.js`, `public/assets/`.\n');
+  assert.equal(checkDocs(dir).failures, 0);
+  writeFile(path.join(dir, 'README.md'), '# README\nEdit `public/js/built.js` or `public/{js,css}/x.js`.\n');
+  const bad = checkDocs(dir);
+  assert.equal(bad.failures, 3, `expected 3 generated-path errors, got:\n${bad.errors.join('\n')}`);
+});
+
+// 11c. web/README.md may name paths, scripts and npm scripts relative to web/
+withFixture(dir => {
+  writeFile(path.join(dir, 'web', 'package.json'), JSON.stringify({ scripts: { dev: 'vite' } }));
+  writeFile(path.join(dir, 'web', 'src', 'map', 'base.ts'), '// map\n');
+  writeFile(path.join(dir, 'web', 'README.md'), '# web\nRun `npm run dev`. Maps are in `src/map/`.\n');
+  const good = checkDocs(dir);
+  assert.equal(good.failures, 0, `expected 0 errors, got:\n${good.errors.join('\n')}`);
+  writeFile(path.join(dir, 'web', 'README.md'), '# web\nRun `npm run nope`. See `src/gone/`.\n');
+  const bad = checkDocs(dir);
+  assert.equal(bad.failures, 2, `expected 2 errors, got:\n${bad.errors.join('\n')}`);
 });
 
 // 12. Backticked :line, :Lline, and :line-line path suffixes are validated on disk
@@ -358,23 +394,24 @@ withFixture(dir => {
   assert.equal(good.failures, 0, `expected 0 errors with valid anchors, got:\n${good.errors.join('\n')}`);
 });
 
-// 14. Cross-guide public/js/i18n/ namespace parity flags omissions in README.md and OPERATIONS.md
+// 14. Cross-guide i18n namespace parity flags omissions in README.md and OPERATIONS.md
 withFixture(dir => {
-  writeFile(path.join(dir, 'public', 'js', 'i18n', 'common', 'es.js'), '// common\n');
-  writeFile(path.join(dir, 'public', 'js', 'i18n', 'main', 'es.js'), '// main\n');
-  writeFile(path.join(dir, 'public', 'js', 'i18n', 'dades', 'es.js'), '// dades\n');
+  for (const ns of ['common', 'main', 'dades']) {
+    writeFile(path.join(dir, 'web', 'src', 'shared', 'i18n', 'dict', ns, 'es.ts'), `// ${ns}\n`);
+  }
+  const locales = (list) => `Locales: \`web/src/shared/i18n/dict/{${list}}/es.ts\`.\n`;
 
-  writeFile(path.join(dir, 'AGENTS.md'), '# AGENTS\n- Uses `public/js/i18n/` (`common`, `main`, `dades`).\n');
-  writeFile(path.join(dir, 'README.md'), '# README\nLocales: `public/js/i18n/{common,main}/es.js`.\n');
-  writeFile(path.join(dir, 'OPERATIONS.md'), '# OPERATIONS\nLocales: `public/js/i18n/{common,dades}/es.js`.\n');
+  writeFile(path.join(dir, 'AGENTS.md'), '# AGENTS\n- Strings: `web/src/shared/i18n/dict/` (`common`, `main`, `dades`).\n');
+  writeFile(path.join(dir, 'README.md'), `# README\n${locales('common,main')}`);
+  writeFile(path.join(dir, 'OPERATIONS.md'), `# OPERATIONS\n${locales('common,dades')}`);
 
   const bad = checkDocs(dir);
   assert.equal(bad.failures, 2, `expected 2 cross-guide i18n parity errors, got:\n${bad.errors.join('\n')}`);
   assert.ok(bad.errors.some(e => e.startsWith('README.md:') && e.includes('dades')));
   assert.ok(bad.errors.some(e => e.startsWith('OPERATIONS.md:') && e.includes('main')));
 
-  writeFile(path.join(dir, 'README.md'), '# README\nLocales: `public/js/i18n/{common,main,dades}/es.js`.\n');
-  writeFile(path.join(dir, 'OPERATIONS.md'), '# OPERATIONS\nLocales: `public/js/i18n/{common,main,dades}/es.js`.\n');
+  writeFile(path.join(dir, 'README.md'), `# README\n${locales('common,main,dades')}`);
+  writeFile(path.join(dir, 'OPERATIONS.md'), `# OPERATIONS\n${locales('common,main,dades')}`);
   const good = checkDocs(dir);
   assert.equal(good.failures, 0, `expected 0 errors once cross-guide i18n synced, got:\n${good.errors.join('\n')}`);
 });
@@ -683,9 +720,9 @@ withFixture(dir => {
   assert.ok(res.errors.some(e => e.startsWith('README.md:') && e.includes('ARRIBO_MOVENTIS_LINES')));
 });
 
-// 21. UI_GUIDE.md token parity against public/css/core/tokens.css (including var() aliases and graceful skip)
+// 21. UI_GUIDE.md token parity against web/src/styles/core/tokens.css (including var() aliases and graceful skip)
 withFixture(dir => {
-  // Minimal fixture without public/css/core/tokens.css skips token parity gracefully
+  // Minimal fixture without web/src/styles/core/tokens.css skips token parity gracefully
   writeFile(
     path.join(dir, 'UI_GUIDE.md'),
     [
@@ -700,7 +737,7 @@ withFixture(dir => {
 
   // Add tokens.css with dark, light (including var() aliases), and button tokens
   writeFile(
-    path.join(dir, 'public', 'css', 'core', 'tokens.css'),
+    path.join(dir, 'web', 'src', 'styles', 'core', 'tokens.css'),
     [
       ':root,',
       '[data-theme="dark"] {',
