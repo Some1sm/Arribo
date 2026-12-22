@@ -254,7 +254,7 @@ On the VPS, where only the container has the program (in the stack folder; the
 new image must be built or pulled first):
 
 ```bash
-migrate() { docker run --rm --user 1000:1000 -v "$PWD/data:/app/data" arribo-arribo:latest /app/arribo migrate /app/data/transit_history.db /app/data/history-v10.db; }
+migrate() { docker run --rm --user 1000:1000 -v "$PWD/data:/app/data" arribo-arribo:latest migrate /app/data/transit_history.db /app/data/history-v10.db; }
 migrate && docker compose stop arribo && migrate
 ```
 
