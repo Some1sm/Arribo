@@ -113,7 +113,7 @@ export function createGapsMap(element: HTMLElement, options: GapsMapOptions) {
 
     focus(cell: GapCell) {
       const entry = entryOf(cell);
-      if (entry) map.setView(entry.marker.getLatLng(), 16);
+      if (entry) map.setView(entry.marker.getLatLng(), 16, { animate: false });
     },
 
     /** The streets of the selected spot's losses, one stripe width per line so shared streets show all. */
@@ -147,7 +147,8 @@ export function createGapsMap(element: HTMLElement, options: GapsMapOptions) {
       for (const p of paths) points.push(...p.path);
       if (!points.length) return;
       const bounds = L.latLngBounds(points);
-      if (!map.getBounds().pad(-0.05).contains(bounds)) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 17 });
+      // Not animated: the detail keeps growing the map, and an animation would end centred in the new height, off screen.
+      if (!map.getBounds().contains(bounds)) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 17, animate: false });
     },
 
     /** Shows one loss's street and fades the others; null shows them all. */
