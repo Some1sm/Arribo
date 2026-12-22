@@ -53,7 +53,17 @@ Requests an anonymous visitor's browser makes, open data, or endpoints of an API
 
 **Coming by law.** Decret llei 5/2026, of 28 April (DOGC 9656, 30.4.2026), article 3.1, asks every interurban operator that wants its concession extended to commit to two things within 8 months at most: (h) a fleet system giving arrival predictions and vehicle positions to passengers, and (i) automatic feeds to the Generalitat in GTFS or Transmodel, NeTEx and SIRI, which "will be part of the open data of T-Mobilitat" for anyone to reuse. That is the way to the companies with no public source at all (Alsina Graells, Plana, TEISA, HIFE and others). The T-mobilitat open feed has none of them yet: its trip updates are TMB 751, AMB 709, Rodalies 70, FGC 64, and `vehicle_positions` answers 404.
 
-**Look again by day:** the Barcelona Bus Turístic (`barcelonabusturistic.cat/ca/tmb-module/line-live-buses/{line}`, no buses at night), HIFE Tortosa (its website has texts for a bus tracker that only works 7:30–15:28), liO, and mou-te's `realtime` flag (false in all of about 1,600 departures).
+**How good a position worked out from arrival times is** (measured on 2026-12-22, 21:15–21:28; small evening samples):
+
+| Test | Result |
+| --- | --- |
+| Tram estimate shown today against the tram's own GPS, same trip (33 pairs, 11 trams) | median 62 m, 9 of 10 within 180 m |
+| Rubíbus worked out from the arrival time at one stop and the timetable, against the GPS in the same answer (27 buses) | median about 650 m, 9 of 10 within 1.2 km |
+| TMB's time for a stop, against its last value before the bus passed (no GPS to compare with) | from 1–2 min away it changes by 11 s (median), 9 of 10 by less than 43 s; from under 1 min, 0 s and 22 s |
+
+So the time at the **next** stop places a vehicle well, and the time at a stop further on does not. The TMB feed always gives the next stop (75 s away in the middle case), but is renewed once a minute and is 24–54 s old when read. Girona, Reus and Moventis are asked at a few stops of each line, so their buses can be several hundred metres off: they must stay marked as estimated, and asking more stops would help more than any other change.
+
+**Look again by day** (planned for 2026-12-23): the Barcelona Bus Turístic (`barcelonabusturistic.cat/ca/tmb-module/line-live-buses/{line}`, no buses at night), HIFE Tortosa (its website has texts for a bus tracker that only works 7:30–15:28), liO, and mou-te's `realtime` flag (false in all of about 1,600 departures).
 
 **Arrival times do not always mean public positions.** An operator that predicts arrivals follows its buses, but what it publishes is another matter. Looked at twice on 2026-12-22:
 
@@ -63,7 +73,9 @@ Requests an anonymous visitor's browser makes, open data, or endpoints of an API
 | TMB buses | Yes: the Bus Turístic website draws its buses from TMB's coordinates | Times. No per-line position call found in `api.tmb.cat` (five likely names answer 404; its documentation needs a login) | The T-mobilitat feed above; look in the documentation with our own account |
 | Figueres, TEISA | Their apps (`mybuslive`) advertise the bus's real position | Nothing on the web | Ask Fisersa and TEISA |
 | TMESA, TUS, Autocorb, Masats, TGO, Montferri | Autocorb's and TGO's apps advertise it; all are GeoActio apps | Nothing without a password | Ask the operators; one supplier covers all six |
-| Moventis, Girona, Reus | Not shown anywhere we looked | Times only | Keep estimating, as now |
+| Girona | A GPS system on TMG's 36 buses was being installed in [2011](https://naciodigital.cat/girona/societat-girona/les-parades-informen-del-bus-en-temps-real.html); no newer source | Times only | Keep estimating; ask the city |
+| Reus | GPS on its buses since [2010](https://www.esmartcity.es/2010/08/06/reus-se-convierte-en-la-primera-ciudad-de-cataluna) | Times only | Keep estimating; ask Reus Transport |
+| Moventis (Lleida, Sarfa, Costa, TCC) | Not confirmed: we found no document that says how it follows its buses | Times only | Keep estimating; ask Moventis |
 | EMT Tarragona | Not known | Nothing on the web, only its app | Ask EMT |
 
 ## 3. Verified Static-Only / Credential-Walled Catalonia Operators (2026-12-21 Audit; line counts 2026-12-22)
