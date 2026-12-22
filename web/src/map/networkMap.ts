@@ -195,7 +195,8 @@ export class ArriboNetworkMap implements NetworkMap {
   applySnapshot(vehicles: Parameters<NetworkMap['applySnapshot']>[0]): void {
     if (!vehicles.length) return;
     this.fleet.applySnapshot(vehicles, this.inView);
-    this.fleetChanged();
+    // The stream reports the town's buses only: the other canvas has nothing new to show.
+    this.fleetChanged(false);
   }
 
   // ---------------------------------------------------------------- filters
@@ -244,21 +245,23 @@ export class ArriboNetworkMap implements NetworkMap {
   // ---------------------------------------------------------------- painting
 
   /** The visible dots, repainted; the popup follows; counter and legend are brought up. */
-  private fleetChanged(): void {
-    this.repaint();
+  private fleetChanged(others = true): void {
+    this.repaint(others);
     this.reportCounts();
     this.animate();
   }
 
-  private repaint(): void {
-    const vehicles: FleetDot[] = [];
-    for (const dot of this.fleet.trains.values()) if (dot.visible) vehicles.push(dot);
-    for (const dot of this.fleet.regional.values()) if (dot.visible) vehicles.push(dot);
+  private repaint(others = true): void {
+    if (others) {
+      const vehicles: FleetDot[] = [];
+      for (const dot of this.fleet.trains.values()) if (dot.visible) vehicles.push(dot);
+      for (const dot of this.fleet.regional.values()) if (dot.visible) vehicles.push(dot);
+      this.vehicles.dots = vehicles;
+      this.vehicles.requestDraw();
+    }
     const town: FleetDot[] = [];
     for (const dot of this.fleet.town.values()) if (dot.visible) town.push(dot);
-    this.vehicles.dots = vehicles;
     this.townVehicles.dots = town;
-    this.vehicles.requestDraw();
     this.townVehicles.requestDraw();
     this.refreshOpenPopup();
     this.scheduleLegend();
