@@ -33,6 +33,11 @@ export default function SourcesPage() {
     return s.status === 'ready' ? s : null;
   };
 
+  const summary = () => {
+    const c = ready();
+    return c ? t('sources.summary', { ops: c.operators.length, lines: c.lineCount.toLocaleString(locale()) }) : '...';
+  };
+
   onSettled(() => {
     let alive = true;
     const fail = () => {
@@ -64,9 +69,7 @@ export default function SourcesPage() {
         <div class="sources-section-header">
           <h2>{t('sources.operatorsHeading')}</h2>
           <span class="sources-count-pill" id="sources-summary-pill">
-            <Show when={ready()} fallback="...">
-              {(c) => t('sources.summary', { ops: c().operators.length, lines: c().lineCount.toLocaleString(locale()) })}
-            </Show>
+            {summary()}
           </span>
         </div>
         <div class="sources-grid" id="sources-operators-grid">
