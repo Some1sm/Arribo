@@ -32,8 +32,8 @@ func TestNewAPILimiterBenchmarkModeAndEnv(t *testing.T) {
 		t.Setenv("BENCHMARK_MODE", "")
 		t.Setenv("RATE_LIMIT_ANALYTICS_MAX", "")
 		l := newAPILimiter()
-		if l.analyticsLimit != 12 {
-			t.Fatalf("analyticsLimit = %d, want 12", l.analyticsLimit)
+		if l.analyticsLimit != 40 {
+			t.Fatalf("analyticsLimit = %d, want 40", l.analyticsLimit)
 		}
 	})
 

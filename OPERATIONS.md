@@ -198,8 +198,8 @@ The Go binary does not read `.env` files itself; export variables in the shell o
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `BENCHMARK_MODE` | Unset | When `"true"`, raises the default analytics rate limit from `12` to `120` req/min (`app/httpguard.go`) |
-| `RATE_LIMIT_ANALYTICS_MAX` | `12` (`120` in benchmark mode) | Per-client analytics requests per minute (`app/httpguard.go`) |
+| `BENCHMARK_MODE` | Unset | When `"true"`, raises the default analytics rate limit from `40` to `120` req/min (`app/httpguard.go`) |
+| `RATE_LIMIT_ANALYTICS_MAX` | `40` (`120` in benchmark mode) | Per-client analytics requests per minute (`app/httpguard.go`) |
 | `RATE_LIMIT_MAP_MAX` | `60` | Per-client map endpoint requests per minute (`app/httpguard.go`) |
 | `RATE_LIMIT_GEOCODE_MAX` | `30` | Per-client geocoding requests per minute (`app/httpguard.go`) |
 | `RATE_LIMIT_FGC_ACCESS_MAX` | `30` | Per-client FGC PRM accessibility requests per minute (`app/httpguard.go`) |

@@ -1,10 +1,10 @@
 /** Lines of any operators side by side: how late they run, and how fast they really go. */
 import { Show } from 'solid-js';
 import type { CompareResponse } from '../../../shared/api/compare';
-import { t } from '../../../shared/i18n/runtime';
 import type { LineColors } from '../common/colors';
 import type { DadesState } from '../state';
 import { Delays } from './Delays';
+import { AnswerNote } from './AnswerNote';
 import { choices, DEFAULT_LINES } from './model';
 import { Picker } from './Picker';
 import { createAnswer } from './request';
@@ -26,13 +26,13 @@ export default function CompareSection(props: CompareProps) {
     const known = new Set(options().flatMap((o) => o.lines.map((l) => l.ref)));
     return DEFAULT_LINES.filter((r) => known.has(r));
   };
-  const answer = createAnswer<CompareResponse>(() =>
+  const { answer, retry } = createAnswer<CompareResponse>(() =>
     refs().length ? `/api/analytics/compare?hours=${props.state.hours()}&lines=${refs().map(encodeURIComponent).join(',')}` : null,
   );
   return (
     <>
       <Picker refs={refs()} options={options()} colors={props.colors} onChange={props.state.setCompare} />
-      <Show when={answer().data} fallback={<p class="op-empty">{t(answer().status === 'error' ? 'ops.loadError' : 'ops.loading')}</p>}>
+      <Show when={answer().data} fallback={<AnswerNote answer={answer()} onRetry={retry} />}>
         {(data) => <Delays data={data()} colors={props.colors} />}
       </Show>
       <Speeds refs={refs()} colors={props.colors} />

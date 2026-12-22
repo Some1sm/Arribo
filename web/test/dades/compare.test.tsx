@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { choices, parseRefs, slower, speedClass } from '../../src/pages/dades/compare/model';
 import { setLang } from '../../src/shared/i18n/runtime';
+import { reply } from '../helpers';
 import { $, $$, asked, click, closeDades, LINES, openDades, settle, waitFor } from './fixtures';
 
 vi.mock('../../src/map/gapsMap', () => ({
@@ -105,6 +106,21 @@ describe('/dades comparison', () => {
     await click('.cmp-remove');
     expect($<HTMLSelectElement>('[data-cmp-line]').disabled).toBe(false);
     expect($('[data-cmp-full]')).toBeNull();
+  });
+
+  it('asks again by itself when refused, and offers to when it keeps failing', async () => {
+    let status = 429;
+    const compare = () => (status === 200 ? reply(DELAYS) : ({ ...reply({}, status), headers: new Headers({ 'Retry-After': '1' }) }) as Response);
+    await openDades('?compara=mataro:L1,fgc:S1', { '/api/analytics/compare': compare, '/api/analytics/speeds': SPEEDS });
+    const waiting = await waitFor('[data-cmp-wait="waiting"]');
+    expect(waiting.textContent).toContain('1 s');
+    expect(waiting.querySelector('button')).toBeNull();
+    status = 400;
+    await vi.waitFor(() => expect($('[data-cmp-retry]')).toBeTruthy(), 3000);
+    status = 200;
+    await click('[data-cmp-retry]');
+    await waitFor('[data-cmp-row="fgc:S1"]');
+    expect($('[data-cmp-wait]')).toBeNull();
   });
 
   it('says so when an operator gives nothing to measure speeds with', async () => {

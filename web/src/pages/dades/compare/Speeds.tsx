@@ -7,6 +7,7 @@ import { TableScroll } from '../common/TableScroll';
 import { dec, num } from '../common/text';
 import { fmtDay } from '../operators/format';
 import { slower, speedClass, splitRef } from './model';
+import { AnswerNote } from './AnswerNote';
 import { createAnswer } from './request';
 
 const BASIS = { gps: 'spd.basisGps', gps_sparse: 'spd.basisSparse', predicted: 'spd.basisPredicted' } as const;
@@ -70,7 +71,7 @@ export function Speeds(props: { refs: readonly string[]; colors: LineColors }) {
   const [wanted, setWanted] = createSignal('');
   const [days, setDays] = createSignal(7);
   const chosen = () => (props.refs.includes(wanted()) ? wanted() : props.refs[0] ?? '');
-  const answer = createAnswer<SpeedsResponse>(() => {
+  const { answer, retry } = createAnswer<SpeedsResponse>(() => {
     const { agency, line } = splitRef(chosen());
     return line ? `/api/analytics/speeds?agency=${encodeURIComponent(agency)}&line=${encodeURIComponent(line)}&days=${days()}` : null;
   });
@@ -102,7 +103,7 @@ export function Speeds(props: { refs: readonly string[]; colors: LineColors }) {
           </For>
         </div>
       </div>
-      <Show when={data()} fallback={<p class="op-empty">{t(answer().status === 'error' ? 'ops.lineError' : 'ops.loading')}</p>}>
+      <Show when={data()} fallback={<AnswerNote answer={answer()} onRetry={retry} />}>
         {(d) => (
           <Show when={d().basis} fallback={<p class="op-empty" data-spd-none>{t('spd.none')}</p>}>
             <Show when={d().directions.length} fallback={<p class="op-empty">{t('spd.notYet')}</p>}>

@@ -462,7 +462,7 @@ backend was removed on 2026-11-13 after the port was verified against it).
   `getGpsGapPasses`): a stop visit to the stop its losses were heading to is a pass with GPS
   unless that bus lost GPS on its way there (20 min before to 1 min after the visit).
   `/api/analytics/gps-gaps*` has its own rate budget (60/min, `RATE_LIMIT_MAP_MAX`) apart
-  from the 12/min heavy reports; the page reuses answers for 60 s, sends one request for
+  from the 40/min heavy reports; the page reuses answers for 60 s, sends one request for
   quick clicks, and on a 429 keeps the map on screen and retries after `Retry-After`.
 - **The Investigar "Pas" is the last sample before the stop, a trajectory card says how it ended, and an incident is one bus trip.**
   The run table's first column used to show the FIRST sample logged while the bus was heading to a stop, which

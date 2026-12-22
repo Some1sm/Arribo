@@ -185,7 +185,7 @@ func envNumberOr(name string, def float64) float64 {
 }
 
 func newAPILimiter() *apiLimiter {
-	analyticsDefault := 12.0
+	analyticsDefault := 40.0 // opening /dades takes about five, every filter one or two more
 	if os.Getenv("BENCHMARK_MODE") == "true" {
 		analyticsDefault = 120
 	}
