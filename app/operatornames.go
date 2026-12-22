@@ -32,6 +32,10 @@ var companyAliases = []struct{ part, label string }{
 	{"nex continental", "ALSA"},
 	{"montferri h", "Montferri Hermanos"},
 	{"nostreserveis", "Nostreserveis"},
+	{"barrera", "Autocars Barrera"},
+	{"autocares izaro", "Autocares Ízaro"},
+	{"miguel gamon", "Miguel Gamón i Autobusos de Lleida"},
+	{"sarfa sl", "Sarfa"},
 	{"puigcerdà", "TPVP (Puigcerdà)"},
 	{"bus municipal vandell", "Bus municipal de Vandellòs i l'Hospitalet de l'Infant"},
 }
