@@ -1,0 +1,166 @@
+/** /api/line/:id, its target ETA, a vehicle's trail and /api/ready. */
+import type { Freshable, VehicleIdentity } from '../vehicles';
+import type { LineDirection } from './lines';
+
+/** [lat, lon], as Leaflet wants it. */
+export type LatLon = [number, number];
+
+export interface LineStop {
+  id?: string;
+  mouteStopId?: string;
+  gtfsStopId?: string;
+  code?: string;
+  name: string;
+  seq?: number;
+  lat: number;
+  lon: number;
+  zone?: string;
+  color?: string;
+  isCancelled?: boolean;
+  cancelledReason?: string | null;
+  [field: string]: unknown;
+}
+
+/** A bus or train of a line: measured, extrapolated or timetable-only (see shared/vehicles.ts). */
+export interface Vehicle extends VehicleIdentity {
+  tripId?: string;
+  lineId?: string;
+  lineCode?: string;
+  lineName?: string;
+  direction?: string;
+  lat: number;
+  lon: number;
+  bearing?: number | null;
+  speedKmh?: number | null;
+  hasSpeed?: boolean;
+  delayMins?: number | null;
+  hasDelay?: boolean;
+  origin?: string;
+  destination?: string;
+  fromStop?: string;
+  toStop?: string;
+  toStopId?: string;
+  nextStopId?: string;
+  fromSeq?: number;
+  toSeq?: number;
+  currentStopSeq?: number;
+  secondsToNextStop?: number | null;
+  stale?: boolean;
+  positionSource?: string;
+  lastUpdate?: number | string | null;
+  lastSeen?: number | string | null;
+  recordedAt?: number | string | null;
+  timestamp?: number | string | null;
+  [field: string]: unknown;
+}
+
+export interface DelayStats {
+  totalVisits?: number;
+  totalSamples?: number;
+  avgDelayMins?: number;
+  latePct?: number;
+  [field: string]: unknown;
+}
+
+export interface Disruption {
+  id?: string;
+  title?: string;
+  description?: string;
+  linesAffected?: string[];
+  affectedLines?: string;
+  agency?: string;
+  severity?: string;
+  isSpecific?: boolean;
+  url?: string;
+  expiresAt?: string;
+  active?: boolean;
+  [field: string]: unknown;
+}
+
+export interface DirectionShape {
+  dirId?: string;
+  name?: string;
+  polyline?: LatLon[];
+  coords?: LatLon[];
+  stops?: LineStop[];
+}
+
+export interface LineData {
+  id?: string;
+  lineId?: string;
+  lineRef?: string;
+  code?: string;
+  name?: string;
+  color?: string;
+  textColor?: string;
+  agency?: string;
+  agencyId?: string;
+  operatorWebsite?: string;
+  direction?: string;
+  directions?: LineDirection[];
+  stops?: LineStop[];
+  coords?: LatLon[] | null;
+  polyline?: LatLon[] | null;
+  secondaryCoords?: LatLon[] | null;
+  secondaryStops?: LineStop[] | null;
+  secondaryColor?: string | null;
+  allDirections?: DirectionShape[];
+  geometrySource?: string;
+  geometryEstimated?: boolean;
+  activeBuses?: Vehicle[];
+  disruptions?: Disruption[];
+  delayStats?: DelayStats | null;
+  calendarInfo?: { calendarTag?: string };
+  serviceStatus?: { calendarTag?: string };
+  [field: string]: unknown;
+}
+
+export interface Departure extends Freshable {
+  lineId?: string;
+  lineCode?: string;
+  destination?: string;
+  direction?: string;
+  directionId?: string;
+  departureTime?: string;
+  scheduledTime?: string;
+  expectedIso?: string;
+  minutesAway?: number | null;
+  delayMinutes?: number | null;
+  delayStatus?: string;
+  isRegulating?: boolean;
+  isToday?: boolean;
+  isFirstOfDay?: boolean;
+  vehicleId?: string | null;
+  tripId?: string | null;
+  busCoords?: { lat: number; lon: number } | null;
+  statusText?: string;
+  [field: string]: unknown;
+}
+
+/** /api/line/:id/target-eta: the arrivals of one stop. */
+export interface TargetEta {
+  targetStop: LineStop;
+  nextBus: Departure | null;
+  upcomingDepartures: Departure[];
+  allDepartures?: Departure[];
+  serviceStatus?: { isOperating?: boolean; period?: string; firstServiceTomorrow?: string; statusText?: string };
+  calendarInfo?: { calendarTag?: string };
+  [field: string]: unknown;
+}
+
+export interface Answer<T> {
+  success?: boolean;
+  data?: T;
+}
+
+export interface ReadyResponse {
+  status?: string;
+  fleet?: { anomaly?: string | null };
+  upstream?: { canaryOk?: boolean };
+}
+
+export const linePath = (lineId: string, rest = '') => `/api/line/${encodeURIComponent(lineId)}${rest}`;
+
+/** The id a stop goes by in every request and data attribute. */
+export const stopId = (stop: LineStop | null | undefined): string => String(stop?.id || stop?.mouteStopId || stop?.code || '');
+export const vehicleKey = (v: Vehicle): string => String(v.vehicleId || v.tripId || '');

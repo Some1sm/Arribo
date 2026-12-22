@@ -7,5 +7,6 @@ const modules = import.meta.glob<{ namespaces: readonly Namespace[]; default: ()
 export const pages: Record<string, string> = {};
 for (const [path, page] of Object.entries(modules)) {
   void initI18n(page.namespaces);
-  pages[path.split('/')[1]!] = renderToString(() => <page.default />);
+  const name = path.split('/')[1]!;
+  pages[name === 'home' ? 'index' : name] = renderToString(() => <page.default />);
 }
