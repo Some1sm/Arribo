@@ -98,7 +98,7 @@ function Row(props: Props & { row: Incident; index: number }) {
 export function IncidentTable(props: Props) {
   const anomalies = () => props.kind === 'anomalies';
   return (
-    <TableScroll label={caption(props.kind, props.rows.length)} hint>
+    <TableScroll label={caption(props.kind, props.rows.length)}>
       <table class="observatori-table">
         <caption class="sr-only">{caption(props.kind, props.rows.length)}</caption>
         <thead>

@@ -70,7 +70,7 @@ export function EdgeCases(props: { list: readonly EdgeCase[]; hours: number; onI
         </For>
       </div>
       <Show when={props.list.length} fallback={<p class="edge-cases-note">{t('dades.ecEmpty')}</p>}>
-        <TableScroll label={t('dades.ecTitle')} hint>
+        <TableScroll label={t('dades.ecTitle')}>
           <table class="observatori-table edge-cases-table">
             <caption class="sr-only">{t('dades.ecTitle')}</caption>
             <thead>
