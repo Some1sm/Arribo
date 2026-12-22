@@ -1,15 +1,106 @@
 /** The view of one line. Loaded on demand. */
+import { createEffect, onSettled } from 'solid-js';
+import { LANG_EVENT, t } from '../../../shared/i18n/runtime';
+import { reducedMotion } from '../../../shared/settings';
+import { setExplore } from '../state/explore';
+import { withLineMap } from '../state/lineMap';
+import { reordering, reorderingNow, stopReordering } from '../state/reorder';
+import { activeLine, direction, routeNow } from '../state/route';
+import { cancelTrail } from '../state/vehicleActions';
+import { createCardOrder, type CardOrder } from './layout/cardOrder';
+import { useExplore } from './layout/explore';
+import { syncBannerOffset, syncPhoneMetrics, watchMetrics } from './layout/metrics';
+import { bindSheetDrag } from './layout/sheetDrag';
+import { SheetTabs } from './layout/SheetTabs';
 import { MapCard } from './MapCard';
+import { NoticeBanner, OutageBanner } from './panel/Banners';
+import { DeparturesCard } from './panel/DeparturesCard';
+import { DirectionBar } from './panel/DirectionBar';
+import { LineBanner } from './panel/LineBanner';
+import { usePendingFocus } from './panel/pendingFocus';
+import { createStation } from './panel/station';
+import { TargetCard } from './panel/TargetCard';
 import { ScheduleCard } from './schedule/ScheduleCard';
 import { StopsCard } from './stops/StopsCard';
 import { TrackSection } from './track/TrackSection';
 
 export default function LineView(props: { active: boolean }) {
+  const station = createStation();
+  let grid!: HTMLElement;
+  let order: CardOrder | null = null;
+
+  useExplore();
+  usePendingFocus();
+
+  createEffect(() => props.active, (active) => {
+    if (!active) {
+      setExplore(false);
+      stopReordering();
+    }
+    // The classes of <body> change in this same turn: measure after it.
+    queueMicrotask(() => {
+      syncBannerOffset();
+      syncPhoneMetrics();
+      if (active) withLineMap((map) => map.refreshSize());
+    });
+  });
+
+  // Another line starts at the top; a trail belongs to the line and direction it was asked on.
+  let line = routeNow().line;
+  createEffect(() => [activeLine(), direction()] as const, ([next]) => {
+    cancelTrail();
+    withLineMap((map) => map.clearTrail());
+    if (next && next !== line) window.scrollTo?.({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
+    line = next;
+  });
+
+  createEffect(reordering, (on) => { order?.setReordering(on); });
+
+  onSettled(() => {
+    order = createCardOrder(grid, () => withLineMap((map) => map.refreshSize()));
+    order.setReordering(reorderingNow());
+    grid.addEventListener('arribo:reorder-done', stopReordering);
+    const relabel = () => queueMicrotask(() => order?.relabel());
+    document.addEventListener(LANG_EVENT, relabel);
+    const unwatch = watchMetrics(() => withLineMap((map) => map.refreshSize()));
+    syncBannerOffset();
+    syncPhoneMetrics();
+    const handle = grid.querySelector<HTMLElement>('.mobile-sheet-drag-handle');
+    const card = grid.querySelector<HTMLElement>('.target-card');
+    const unbind = handle && card ? bindSheetDrag(handle, card, () => withLineMap((map) => map.refreshSize())) : null;
+    return () => {
+      unbind?.();
+      unwatch();
+      document.removeEventListener(LANG_EVENT, relabel);
+      grid.removeEventListener('arribo:reorder-done', stopReordering);
+      order?.destroy();
+      order = null;
+    };
+  });
+
   return (
     <div class={['page-view', { active: props.active }]} id="view-active-line">
-      <section class="explorer-grid line-workspace-grid" id="view-explorer-grid">
+      <LineBanner />
+      <OutageBanner />
+      <NoticeBanner />
+      <DirectionBar />
+
+      <div class="reorder-mode-banner" id="reorder-mode-banner" role="region" aria-label={t('settings.sectionOrder')} hidden={!reordering()}>
+        <span class="reorder-mode-banner-label">{t('settings.sectionOrder')}</span>
+        <div class="reorder-mode-banner-actions">
+          <button type="button" class="reorder-mode-reset-btn" id="btn-reorder-reset" title={t('line.reorderReset')} onClick={() => order?.reset()}>{t('line.reorderReset')}</button>
+          <button type="button" class="reorder-mode-done-btn" id="btn-reorder-done" onClick={stopReordering}>{t('line.reorderDone')}</button>
+        </div>
+      </div>
+
+      <section class="explorer-grid line-workspace-grid" id="view-explorer-grid" aria-label={t('index.explorerAria')} ref={(el: HTMLElement) => { grid = el; }}>
         <div class="line-workspace-panel">
+          <TargetCard station={station} />
+          <DeparturesCard station={station} />
           <StopsCard />
+          <section class="hero-eta-grid" aria-label={t('line.etaAria')}>
+            <SheetTabs />
+          </section>
         </div>
         <div class="line-workspace-map">
           <MapCard active={props.active} />

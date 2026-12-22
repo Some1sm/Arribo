@@ -180,6 +180,7 @@ export default {
   'fav.targetIsFav': 'Esta parada está en tus favoritas (haz clic para quitarla)',
   'fav.targetAdd': 'Añade esta parada a tus favoritas',
   'stop.loadSchedules': 'Sincronizando horarios...',
+  'stops.loadingOption': 'Cargando paradas...',
   'stop.loadSync': 'Sincronizando...',
   'stop.loadNext': 'Calculando el próximo paso en tiempo real...',
   'stop.loadGps': 'Sincronizando GPS',

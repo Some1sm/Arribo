@@ -180,6 +180,7 @@ export default {
   'fav.targetIsFav': 'This stop is in your favourites (click to remove it)',
   'fav.targetAdd': 'Add this stop to your favourites',
   'stop.loadSchedules': 'Syncing timetables...',
+  'stops.loadingOption': 'Loading stops...',
   'stop.loadSync': 'Syncing...',
   'stop.loadNext': 'Working out the next bus in real time...',
   'stop.loadGps': 'Syncing GPS',
