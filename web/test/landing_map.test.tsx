@@ -355,6 +355,33 @@ describe('map filters', () => {
   });
 });
 
+describe('Escape with two things open', () => {
+  it('closes the filter dialog first and leaves full screen after', async () => {
+    await open();
+    $('#network-map-fullscreen').click();
+    $('#network-map-filter-btn').click();
+    await tick(50);
+    const escape = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    escape();
+    await tick();
+    expect($('#network-map-filter-menu').hidden).toBe(true);
+    expect(body().contains('is-map-explore')).toBe(true);
+    escape();
+    expect(body().contains('is-map-explore')).toBe(false);
+  });
+
+  it('frees the page when a line opens over the filter dialog', async () => {
+    await open();
+    $('#network-map-filter-btn').click();
+    await tick(50);
+    expect(ModalFocusManager.isOpen()).toBe(true);
+    openLine('1');
+    await tick();
+    expect(ModalFocusManager.isOpen()).toBe(false);
+    expect(body().contains('network-map-filter-open')).toBe(false);
+  });
+});
+
 describe('counter and share', () => {
   it('says when there is no bus', () => {
     const none = { live: 0, estimated: 0, trains: 1, staleTrains: 0, trainsInView: false, scope: 'L3' };
