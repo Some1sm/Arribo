@@ -228,3 +228,15 @@ describe('the first answers', () => {
     feeds.stop();
   });
 });
+
+describe('a bus off its route', () => {
+  it('is drawn where it says it is, not pulled onto the road', () => {
+    const f = fleet();
+    f.townLines.set('L1', { color: '#ff0000', name: 'Línia 1', primary: [[41.53, 2.42], [41.53, 2.44]], secondary: [] });
+    const near = { lat: 41.5302, lon: 2.43 };
+    f.applyLineBuses('L1', [bus({ vehicleId: 'on', ...near }), bus({ vehicleId: 'off', offRoute: true, ...near })], inView);
+    const at = [...f.town.values()].map((dot) => dot.targetLat);
+    expect(at[0]).toBeCloseTo(41.53, 6);
+    expect(at[1]).toBe(41.5302);
+  });
+});

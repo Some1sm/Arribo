@@ -393,4 +393,21 @@ describe('overlays', () => {
     map.fitRoute();
     expect(fit.mock.lastCall![1]).toEqual({ maxZoom: 15, padding: [35, 35] });
   });
+
+  it('clears stops, route, vehicles, trail and the badge', () => {
+    map.showLine(line({ geometry: { estimated: true, source: 'x' } }), { fit: true });
+    map.setVehicles([bus('2675', 2)]);
+    map.showTrail([{ lat: 41.5, lon: 2.4 }, { lat: 41.501, lon: 2.401 }], '#22c55e');
+    map.clear();
+    expect([markers('c10-stop-marker').length, markers('c10-live-bus-icon').length, lines().length]).toEqual([0, 0, 0]);
+    expect(document.getElementById('route-source-badge')!.style.display).toBe('none');
+  });
+
+  it('keeps the look of a cancelled stop that is the target', () => {
+    map.showLine(line(), { fit: true });
+    map.showLine(line({ targetStopId: 'c' }), { fit: false });
+    const cancelled = dots()[2]!;
+    expect([cancelled.style.width, cancelled.classList.contains('target')]).toEqual(['20px', false]);
+    expect(dots()[1]!.style.width).toBe('14px');
+  });
 });
