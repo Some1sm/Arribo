@@ -93,6 +93,78 @@ func (r *TransitRouter) materializeCandidate(cand cachedCandidate, o, d *stopCan
 	)
 }
 
+// walkPoint is where the walk to or from stop candidate c starts or ends when
+// it is not the stop itself, with walkTo's and walkFrom's error for a name
+// that is not a text.
+func walkPoint(c *stopCand, optName, query any) ([]float64, error) {
+	if truthy(c.obj.Get("pointCoord")) && truthy(c.obj.Get("distanceMeters")) {
+		if _, err := trimStrict(or(or(or(c.obj.Get("pointName"), optName), objectName(query)), "")); err != nil {
+			return nil, err
+		}
+		return latLonOf(c.obj.ObjAt("pointCoord")), nil
+	}
+	if rq := c.obj.ObjAt("requestedStop"); rq != nil && c.id != rq.Str("id") {
+		return latLonOf(rq), nil
+	}
+	return nil, nil
+}
+
+// candidateJourneys are the candidates to time, whose JSON objects are built
+// only when they are shown.
+func (r *TransitRouter) candidateJourneys(candidates []cachedCandidate, origByID, destByID map[string]*stopCand, opt planOptions, origin, destination any) ([]*journey, error) {
+	directOnly := strictEq(opt.preference, "direct_only")
+	points := map[*stopCand][]float64{}
+	pointOf := func(c *stopCand, optName, query any) ([]float64, error) {
+		if p, ok := points[c]; ok {
+			return p, nil
+		}
+		p, err := walkPoint(c, optName, query)
+		points[c] = p
+		return p, err
+	}
+	js := make([]*journey, 0, len(candidates))
+	for i := range candidates {
+		cand := &candidates[i]
+		if directOnly && cand.isTransfer {
+			continue
+		}
+		o, d := origByID[cand.origID], destByID[cand.destID]
+		from, err := pointOf(o, opt.originName, origin)
+		if err != nil {
+			return nil, err
+		}
+		to, err := pointOf(d, opt.destName, destination)
+		if err != nil {
+			return nil, err
+		}
+		j := &journey{}
+		if from != nil {
+			j.walks[walkToStop] = journeyWalk{present: true, from: from, to: cand.firstStop().latLon()}
+		}
+		if to != nil {
+			j.walks[walkFromStop] = journeyWalk{present: true, from: cand.lastStop().latLon(), to: to}
+		}
+		s1, e1 := cand.r1.stops[cand.s1Start], cand.r1.stops[cand.s1End]
+		j.legsBuf[0] = journeyLeg{lineID: cand.r1.lineID, direction: cand.r1.direction, fromID: s1.id, toID: e1.id, fallbackSec: math.Max(minRideSec, cand.ride1*60)}
+		j.legs = j.legsBuf[:1]
+		if cand.isTransfer {
+			s2, e2 := cand.r2.stops[cand.s2Start], cand.r2.stops[cand.s2End]
+			j.legsBuf[1] = journeyLeg{lineID: cand.r2.lineID, direction: cand.r2.direction, fromID: s2.id, toID: e2.id, fallbackSec: math.Max(minRideSec, cand.ride2*60)}
+			j.legs = j.legsBuf[:2]
+			j.transfers = 1
+			j.walks[walkTransfer] = journeyWalk{present: true, from: e1.latLon(), to: s2.latLon()}
+		}
+		j.object = func() *Obj {
+			// Neither can fail: walkPoint went through the same checks.
+			w1, _ := walkTo(o, cand.firstStop(), opt, origin)
+			w2, _ := walkFrom(d, cand.lastStop(), opt, destination)
+			return r.materializeCandidate(*cand, o, d, w1, w2)
+		}
+		js = append(js, j)
+	}
+	return js, nil
+}
+
 func candidateCacheKey(orig, dest []*stopCand) string {
 	var b strings.Builder
 	for i, o := range orig {
