@@ -27,6 +27,8 @@ export function routeStroke(path: readonly LatLon[], color: string, style: { wid
 /** Points closer than this to the last one drawn are skipped (pixels). */
 const SMOOTH = 1.8;
 const DASH = [6, 6];
+/** Past the canvas edge by more than any line is wide. */
+const EDGE = 8;
 const SOLID: number[] = [];
 
 export class RouteLayer extends CanvasLayer {
@@ -41,14 +43,23 @@ export class RouteLayer extends CanvasLayer {
       if (!stroke.visible || !overlaps(stroke.box, view)) continue;
       const xy = stroke.xy;
       ctx.beginPath();
+      // Only what is near the canvas goes into the path: dashing and stroking a line that
+      // runs thousands of pixels outside costs as much as drawing it.
       let px = xy[0]! * scale - left;
       let py = xy[1]! * scale - top;
-      ctx.moveTo(px, py);
+      let pen = false;
       for (let i = 2; i < xy.length; i += 2) {
         const x = xy[i]! * scale - left;
         const y = xy[i + 1]! * scale - top;
         if (i < xy.length - 2 && (x - px) ** 2 + (y - py) ** 2 < SMOOTH * SMOOTH) continue;
-        ctx.lineTo(x, y);
+        const outside = (x < -EDGE && px < -EDGE) || (y < -EDGE && py < -EDGE)
+          || (x > width + EDGE && px > width + EDGE) || (y > height + EDGE && py > height + EDGE);
+        if (outside) pen = false;
+        else {
+          if (!pen) ctx.moveTo(px, py);
+          ctx.lineTo(x, y);
+          pen = true;
+        }
         px = x;
         py = y;
       }
