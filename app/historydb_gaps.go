@@ -144,7 +144,7 @@ func (h *HistoryDB) getGpsGapHotspotsCtx(ctx context.Context, o gapOpts) (*Obj, 
 				}
 			}
 		}
-		visits, err := h.scanGapVisitCountsCtx(ctx, lineSQL, params)
+		visits, err := h.scanGapVisitCountsCtx(ctx, lineSQL, params[2:], since, now)
 		if err != nil {
 			return nil, err
 		}
@@ -400,6 +400,34 @@ func (h *HistoryDB) getGpsGapHotspotsCtx(ctx context.Context, o gapOpts) (*Obj, 
 	return res, nil
 }
 
+// visitsAtStopsCtx lists the visits at Mataró stops, stop by stop.
+func (h *HistoryDB) visitsAtStopsCtx(ctx context.Context, stops []string, since, until float64) ([]visitRow, error) {
+	r, err := h.acquireReaderCtx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer r.close()
+	var out []visitRow
+	if err := r.eachVisit(visitScan{withDetails: true, rowScope: rowScope{since: since, until: until, untilOpen: true, anyDelay: true,
+		where: " AND stop_name IN (" + sqlPlaceholders(len(stops)) + ")" + mataroAgencySQL, args: stringsToAny(stops)}}, func(v *visitRow) error {
+		out = append(out, *v)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := &out[i], &out[j]
+		if a.kind.stopName.String != b.kind.stopName.String {
+			return a.kind.stopName.String < b.kind.stopName.String
+		}
+		if a.lastTs != b.lastTs {
+			return a.lastTs < b.lastTs
+		}
+		return a.id < b.id
+	})
+	return out, nil
+}
+
 func (h *HistoryDB) getGpsGapPassesCtx(ctx context.Context, ids any, days any, now float64) (*Obj, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -495,34 +523,18 @@ func (h *HistoryDB) getGpsGapPassesCtx(ctx context.Context, ids any, days any, n
 				b.lines = append(b.lines, s)
 			}
 		}
-		if err := func() error {
-			rows, cancel, err := h.queryRowsCtx(ctx, `
-        SELECT vehicle_id AS vehicleId, line_code AS lineCode, stop_name AS stopName, first_ts AS firstTs, last_ts AS lastTs
-        FROM stop_visits WHERE stop_name IN (`+marks+`) AND last_ts >= ? AND last_ts < ?`+mataroAgencySQL+`
-      `, append(append([]any{}, args...), since, now)...)
-			if err != nil {
-				return err
-			}
-			defer cancel()
-			defer rows.Close()
-			var (
-				vehNS, lineNS, stopNS sql.NullString
-				firstTs, lastTs       numScan
-			)
-			for rows.Next() {
-				if err := rows.Scan(&vehNS, &lineNS, &stopNS, &firstTs, &lastTs); err != nil {
-					return normalizeCtxErr(ctx, err)
-				}
-				if !vehNS.Valid || !reAnyDigit.MatchString(vehNS.String) || lostBefore(vehNS.String, stopNS.String, firstTs.f, lastTs.f) {
-					continue
-				}
-				b := bus(vehNS.String)
-				b.gpsPasses++
-				addLine(b, nullStrToAny(lineNS))
-			}
-			return normalizeCtxErr(ctx, rows.Err())
-		}(); err != nil {
+		visits, err := h.visitsAtStopsCtx(ctx, stops, since, now)
+		if err != nil {
 			return nil, err
+		}
+		for i := range visits {
+			v := &visits[i]
+			if !reAnyDigit.MatchString(v.vehicleID) || lostBefore(v.vehicleID, v.kind.stopName.String, v.firstTs, v.lastTs) {
+				continue
+			}
+			b := bus(v.vehicleID)
+			b.gpsPasses++
+			addLine(b, v.kind.lineAny)
 		}
 		for _, g := range here {
 			if !isFleet(g.Get("vehicleId")) {

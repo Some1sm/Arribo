@@ -30,17 +30,43 @@ type delayDataQualityAcc struct {
 	rowsWithoutProvenance int
 	byKey                 map[string]*[]episodeSpan
 	keyBuf                []byte
+	lastSpans             *[]episodeSpan // of lastVehicle on lastLine (addDelay)
+	lastVehicle           int64
+	lastLine              sql.NullString
 }
 
 func (a *delayDataQualityAcc) add(lineCode, stopName, vehicleID sql.NullString, ts float64, scheduledTime, actualTime sql.NullString) {
 	a.totalRawRows++
-	hasVeh := vehicleID.Valid && vehicleID.String != ""
-	if !hasVeh {
+	if vehicleID.String == "" {
 		a.rowsWithoutVehicleId++
 	}
-	if !scheduledTime.Valid || scheduledTime.String == "" || !actualTime.Valid || actualTime.String == "" {
+	if scheduledTime.String == "" || actualTime.String == "" {
 		a.rowsWithoutProvenance++
 	}
+	spans := a.spansOf(lineCode, stopName, vehicleID)
+	*spans = insertEpisodeSample(*spans, ts)
+}
+
+// addDelay is add for a row of eachDelay, whose neighbours usually belong to
+// the same vehicle and line.
+func (a *delayDataQualityAcc) addDelay(d *delayRow) {
+	a.totalRawRows++
+	if d.vehicleID == "" {
+		a.rowsWithoutVehicleId++
+	}
+	if d.scheduled.empty() || d.actual.empty() {
+		a.rowsWithoutProvenance++
+	}
+	k := d.kind
+	if a.lastSpans == nil || d.vehicleID == "" || d.vehicle != a.lastVehicle || k.lineCode != a.lastLine {
+		a.lastSpans = a.spansOf(k.lineCode, k.stopName, sql.NullString{String: d.vehicleID, Valid: true})
+		a.lastVehicle, a.lastLine = d.vehicle, k.lineCode
+	}
+	*a.lastSpans = insertEpisodeSample(*a.lastSpans, d.ts)
+}
+
+func (a *delayDataQualityAcc) spansOf(lineCode, stopName, vehicleID sql.NullString) *[]episodeSpan {
+	hasVeh := vehicleID.String != ""
 	// Same epKey as the former SQL; built in a reused buffer so the map lookup
 	// does not allocate per row (only a new key's first sample does).
 	a.keyBuf = append(a.keyBuf[:0], lineCode.String...)
@@ -59,7 +85,7 @@ func (a *delayDataQualityAcc) add(lineCode, stopName, vehicleID sql.NullString, 
 		spans = new([]episodeSpan)
 		a.byKey[string(a.keyBuf)] = spans
 	}
-	*spans = insertEpisodeSample(*spans, ts)
+	return spans
 }
 
 // insertEpisodeSample adds one timestamp to a key's sorted, gap-separated span

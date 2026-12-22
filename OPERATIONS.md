@@ -222,6 +222,50 @@ node scripts/history_backup.js verify /backups/history-2026-09-17.db
 node scripts/history_backup.js restore /backups/history-2026-09-17.db /restore-check/history.db
 ```
 
+## Converting the history database to format 10
+
+Since version 10 the two big tables of `transit_history.db` (stop visits and
+delay samples) are stored in a compact form: about a third of the size, and
+the long reports read them several times faster. A server never converts a file
+by itself. It refuses to start on an old one and says so; a file of the old
+format is never written to.
+
+```bash
+arribo migrate <old.db> <new.db>
+```
+
+The old file is only read and may be in use by a running server. The command
+copies everything, compares every value of every table with the original, and
+only then marks the new file as complete. For the ~640 MB production file it
+takes about 15 seconds and 120 MB of memory, and leaves about 200 MB.
+
+If it is interrupted, run it again: it continues. Run again on a complete file
+that no server has opened yet, it only copies what the old file has gained
+since. That keeps the downtime short:
+
+1. With the old server running: `arribo migrate transit_history.db history-v10.db`.
+2. Stop the server.
+3. Run the same command again (a few seconds).
+4. Rename `transit_history.db` (with its `-wal` and `-shm`, if they are there) to
+   `transit_history.v9.db`, and `history-v10.db` to `transit_history.db`.
+5. Start the new version.
+
+On the VPS, where only the container has the program (in the stack folder; the
+new image must be built or pulled first):
+
+```bash
+migrate() { docker run --rm --user 1000:1000 -v "$PWD/data:/app/data" arribo-arribo:latest /app/arribo migrate /app/data/transit_history.db /app/data/history-v10.db; }
+migrate && docker compose stop arribo && migrate
+```
+
+**Going back:** the old file is unchanged. Stop the server, put
+`transit_history.v9.db` back in place and start the previous image. What was
+recorded after the switch stays only in the new file. Keep the old file until
+you are sure.
+
+`SQLITE_TMPDIR` names the folder for the sorting files of the conversion; by
+default that is the folder of the new database.
+
 ## Stop visits backfill
 
 The historical analytics system measures punctuality per **stop visit** (one vehicle

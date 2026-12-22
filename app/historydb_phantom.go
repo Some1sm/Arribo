@@ -608,17 +608,14 @@ func sqlStr(v any) string {
 	return jsString(v)
 }
 
-func phantomScanQuerySQL(lineWhereSQL string) string {
-	return `
-      SELECT vehicle_id, line_code, direction, timestamp, delay_mins, stop_name
-      FROM delay_logs INDEXED BY idx_delay_veh_cover
-      WHERE vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?` + lineWhereSQL + ` AND ` + validDelaySQL + `
-      ORDER BY vehicle_id, timestamp, id
-    `
-}
-
 func (r *dbReader) scanPhantomCandidates(sc lineScope, collectBacks bool) (phantomCands, []*Obj, error) {
 	return r.scanPhantomCandidatesWithStopIndex(sc, collectBacks, nil)
+}
+
+// phantomScan is the scope of lineScope for the phantom finders: every valid
+// sample of a named vehicle.
+func (s lineScope) phantomScan() delayScan {
+	return delayScan{rowScope: rowScope{since: s.since, until: s.until, where: s.lineWhereSQL, args: s.lineParams}, namedVehicle: true}
 }
 
 func (r *dbReader) scanPhantomCandidatesWithStopIndex(sc lineScope, collectBacks bool, stopIndex StopIndexFn) (phantomCands, []*Obj, error) {
@@ -630,45 +627,23 @@ func (r *dbReader) scanPhantomCandidatesWithStopIndex(sc lineScope, collectBacks
 		}
 		backScanner = newBackwardLegScanner(stopIndex)
 	}
-
 	var (
-		hasPrev, prevHasLine         bool
-		prevVehID, prevLineUpper     string
-		prevDirNS                    sql.NullString
-		prevTs, prevDelay            float64
-		vehNS, lineNS, dirNS, stopNS sql.NullString
-		tsVal, delayVal              numScan
+		prevKind        *delayKind
+		prevVehicle     int64
+		prevTs, prevDly float64
 	)
-
-	rows, cancel, err := r.queryRows(phantomScanQuerySQL(sc.lineWhereSQL), sc.args()...)
-	if err != nil {
-		return phantomCands{}, nil, err
-	}
-	defer cancel()
-	defer rows.Close()
-	for rows.Next() {
-		if err := rows.Scan(&vehNS, &lineNS, &dirNS, &tsVal, &delayVal, &stopNS); err != nil {
-			return phantomCands{}, nil, err
-		}
-		vehID := vehNS.String
-		hasLine := lineNS.Valid
-		lineUpper := ""
-		if hasLine {
-			lineUpper = upperStringFast(lineNS.String)
-		}
-		dirStr := dirNS.String
-		ts, delay := tsVal.f, delayVal.f
-
-		if hasPrev && vehID == prevVehID && hasLine && prevHasLine && lineUpper == prevLineUpper {
-			prevDir := prevDirNS.String
-			isDrop := prevDelay-delay >= relinkDropMins && ts-prevTs <= relinkWindowMs && dirStr != "" && dirStr == prevDir
-			isChange := dirStr != "" && prevDir != "" && dirStr != prevDir
-			isRise := prevDelay >= jumpFromMinMins && delay-prevDelay >= jumpMinMins && ts-prevTs <= jumpMaxGapMs && (delay-prevDelay)*60000 > (ts-prevTs)+jumpSlackMins*60000
+	if err := r.eachDelay(sc.phantomScan(), func(d *delayRow) error {
+		k, ts, delay := d.kind, d.ts, d.delay
+		if prevKind != nil && d.vehicle == prevVehicle && k.lineUpper == prevKind.lineUpper {
+			dir, prevDir := k.direction.String, prevKind.direction.String
+			isDrop := prevDly-delay >= relinkDropMins && ts-prevTs <= relinkWindowMs && dir != "" && dir == prevDir
+			isChange := dir != "" && prevDir != "" && dir != prevDir
+			isRise := prevDly >= jumpFromMinMins && delay-prevDly >= jumpMinMins && ts-prevTs <= jumpMaxGapMs && (delay-prevDly)*60000 > (ts-prevTs)+jumpSlackMins*60000
 			if isDrop || isChange || isRise {
 				row := O(
-					"vehicleId", vehID, "lineCode", lineUpper,
-					"direction", nullStrToAny(dirNS), "timestamp", ts, "delayMins", delay,
-					"prevTs", prevTs, "prevDelay", prevDelay, "prevDirection", nullStrToAny(prevDirNS),
+					"vehicleId", d.vehicleID, "lineCode", k.lineUpper,
+					"direction", k.directionAny, "timestamp", ts, "delayMins", delay,
+					"prevTs", prevTs, "prevDelay", prevDly, "prevDirection", prevKind.directionAny,
 				)
 				if isDrop {
 					pc.drops = append(pc.drops, row)
@@ -681,15 +656,12 @@ func (r *dbReader) scanPhantomCandidatesWithStopIndex(sc lineScope, collectBacks
 				}
 			}
 		}
-
-		prevVehID, prevHasLine, prevLineUpper = vehID, hasLine, lineUpper
-		prevDirNS, prevTs, prevDelay, hasPrev = dirNS, ts, delay, true
-
+		prevVehicle, prevKind, prevTs, prevDly = d.vehicle, k, ts, delay
 		if backScanner != nil && delay >= backMinDelayMins {
-			backScanner.add(vehID, lineUpper, dirStr, stopNS.String, ts, delay)
+			backScanner.add(d.vehicleID, k.lineUpper, k.direction.String, k.stopName.String, ts, delay)
 		}
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	}); err != nil {
 		return phantomCands{}, nil, err
 	}
 	if backScanner == nil {
@@ -708,25 +680,13 @@ func (r *dbReader) phantomCandidates(sc lineScope) (phantomCands, error) {
 }
 
 func (r *dbReader) findBackwardLegsDB(sc lineScope) ([]*Obj, error) {
-	args := []any{backMinDelayMins, sc.since, sc.until}
-	args = append(args, sc.lineParams...)
+	scan := sc.phantomScan()
+	scan.minDelay, scan.hasMinDelay = backMinDelayMins, true
 	scanner := newBackwardLegScanner(scheduleStopIndex())
-	err := r.each(`
-      SELECT vehicle_id, line_code, direction, delay_mins, timestamp, stop_name
-      FROM delay_logs INDEXED BY idx_delay_veh_cover
-      WHERE vehicle_id <> '' AND delay_mins >= ? AND timestamp >= ? AND timestamp <= ?`+sc.lineWhereSQL+`
-      ORDER BY vehicle_id, timestamp, id
-      LIMIT 200000
-    `, args, func(_ []string, vals []any) bool {
-		vehID := sqlStr(vals[0])
-		lineUpper := ""
-		if vals[1] != nil {
-			lineUpper = upperStringFast(sqlStr(vals[1]))
-		}
-		scanner.add(vehID, lineUpper, sqlStr(vals[2]), sqlStr(vals[5]), jsNumber(vals[4]), jsNumber(vals[3]))
-		return true
-	})
-	if err != nil {
+	if err := r.eachDelay(scan, func(d *delayRow) error {
+		scanner.add(d.vehicleID, d.kind.lineUpper, d.kind.direction.String, d.kind.stopName.String, d.ts, d.delay)
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	backs, hitCap := scanner.finish()
@@ -796,8 +756,6 @@ type serviceFilterOpts struct {
 	maxID        int64
 }
 
-type serviceSQL struct{ visits, logs string }
-
 func (r *dbReader) relinkIndex() (*anomalyIndex, error) {
 	if r.relinkIdxValid {
 		return r.relinkIdx, nil
@@ -853,56 +811,6 @@ func (r *dbReader) prepareRelinkIndex(o serviceFilterOpts) (*anomalyIndex, error
 		}
 	}
 	return r.relinkIndex()
-}
-
-func (r *dbReader) serviceFilter(o serviceFilterOpts) (serviceSQL, error) {
-	lineCodes, lineIDs, buildDelayLogsScope := resolveServiceFilterScope(o)
-
-	if o.tables == nil {
-		o.tables = []string{"visits", "logs"}
-	}
-	idx, err := r.prepareRelinkIndex(o)
-	if err != nil {
-		return serviceSQL{}, err
-	}
-	exclude := func(name, table, tsCol, scopeSQL string, isVisits bool) (string, error) {
-		filter := scopeSQL
-		args := []any{o.since, o.until}
-		if isVisits {
-			if len(lineCodes) > 0 {
-				filter = mataroAgencySQL + " AND line_code IN (" + sqlPlaceholders(len(lineCodes)) + ")"
-				args = append(args, stringsToAny(lineCodes)...)
-			}
-		} else if len(lineCodes) > 0 || len(lineIDs) > 0 {
-			var extraParams []any
-			filter, extraParams = buildDelayLogsScope()
-			args = append(args, extraParams...)
-		}
-		if o.hasMaxID {
-			filter += " AND id <= ?"
-			args = append(args, o.maxID)
-		}
-		if _, _, err := r.populateExcludedTable(name, table, tsCol, filter, args, isVisits, idx, 0); err != nil {
-			return "", err
-		}
-		return " AND id NOT IN (SELECT id FROM temp." + name + ")", nil
-	}
-	var out serviceSQL
-	for _, t := range o.tables {
-		if t == "visits" {
-			if out.visits, err = exclude("excluded_visits", "stop_visits", "last_ts", mataroVisitsScopeSQL, true); err != nil {
-				return out, err
-			}
-		}
-	}
-	for _, t := range o.tables {
-		if t == "logs" {
-			if out.logs, err = exclude("excluded_logs", "delay_logs", "timestamp", mataroScopeSQL, false); err != nil {
-				return out, err
-			}
-		}
-	}
-	return out, nil
 }
 
 func (r *dbReader) writeRelinkWindows(n int, rowArgs func(i int) (vehicleID, lineCode, fromTs, toTs any)) error {

@@ -94,8 +94,15 @@ func TestMigrateRepairsSentinelTaintedRollups(t *testing.T) {
 	// Seed delay_logs: H1 has 3 valid (-2, 1, 5) + 2 sentinels (-15, -80) folded,
 	// plus 1 unfolded valid row (+4) after hourly_rollup_progress.last_id.
 	// H2 has 1 sentinel-only row (-25) folded.
+	newestID := func(table string) float64 {
+		row, err := h.getWriter("SELECT MAX(id) AS id FROM " + table)
+		if err != nil {
+			t.Fatalf("newest id of %s: %v", table, err)
+		}
+		return row.Num("id")
+	}
 	insertDelay := func(line string, delay, ts float64) float64 {
-		res, err := h.run(`
+		_, err := h.run(`
 			INSERT INTO delay_logs
 			  (vehicle_id, line_id, line_code, agency, stop_id, stop_name, delay_mins, timestamp, agency_id, mode)
 			VALUES ('v1', ?, ?, 'Mataró Bus', 's1', 'Stop', ?, ?, 'mataro', 'bus')`,
@@ -103,7 +110,7 @@ func TestMigrateRepairsSentinelTaintedRollups(t *testing.T) {
 		if err != nil {
 			t.Fatalf("insert delay_log: %v", err)
 		}
-		return res.lastID
+		return newestID("delay_logs")
 	}
 	insertDelay("L1", -2, h1Ts)
 	insertDelay("L1", 1, h1Ts+1000)
@@ -133,7 +140,7 @@ func TestMigrateRepairsSentinelTaintedRollups(t *testing.T) {
 	// plus 1 unfolded valid visit (3) after rail_rollup_progress.last_id.
 	// R2/D2 has 1 sentinel-only visit (-90) folded.
 	insertVisit := func(agency, veh, line, stop string, delay, ts float64) float64 {
-		res, err := h.run(`
+		_, err := h.run(`
 			INSERT INTO stop_visits
 			  (vehicle_id, line_code, direction, stop_name, first_ts, last_ts, delay_mins, sample_count, agency_id, mode)
 			VALUES (?, ?, '', ?, ?, ?, ?, 1, ?, 'rail')`,
@@ -141,7 +148,7 @@ func TestMigrateRepairsSentinelTaintedRollups(t *testing.T) {
 		if err != nil {
 			t.Fatalf("insert stop_visit: %v", err)
 		}
-		return res.lastID
+		return newestID("stop_visits")
 	}
 	insertVisit("renfe_rodalies", "v1", "R1", "Mataró", -2, r1Ts)
 	insertVisit("renfe_rodalies", "v2", "R1", "Mataró", 8, r1Ts+1000)
@@ -253,17 +260,17 @@ func TestMigrateRepairsSentinelTaintedRollups(t *testing.T) {
 		t.Errorf("D1 after incremental fold: %s", toJSON(d1After))
 	}
 
-	// 5. Subsequent migrate() is a no-op (migration marker remains unchanged).
+	// 5. Subsequent openSchema() is a no-op (migration marker remains unchanged).
 	m1, err := h2.get(`SELECT applied_at FROM schema_migrations WHERE name = ?`, validDelayRollupRepairMigration)
 	if err != nil || m1 == nil {
 		t.Fatalf("migration marker missing: %v", err)
 	}
-	if err := h2.migrate(); err != nil {
-		t.Fatalf("second migrate: %v", err)
+	if err := h2.openSchema(); err != nil {
+		t.Fatalf("second openSchema: %v", err)
 	}
 	m2, _ := h2.get(`SELECT applied_at FROM schema_migrations WHERE name = ?`, validDelayRollupRepairMigration)
 	if m2 == nil || m2.Num("applied_at") != m1.Num("applied_at") {
-		t.Errorf("second migrate re-ran repair: before=%s after=%s", toJSON(m1), toJSON(m2))
+		t.Errorf("second openSchema re-ran repair: before=%s after=%s", toJSON(m1), toJSON(m2))
 	}
 }
 
@@ -312,7 +319,8 @@ func TestMigrateLegacyStopVisitsAndRepairRailRollupsEdgeCases(t *testing.T) {
 	defer h.close()
 
 	for _, col := range []string{"measured_method", "trip_agrees", "agency_id", "mode"} {
-		ok, err := h.hasColumn("stop_visits", col)
+		info, err := h.get("SELECT 1 AS ok FROM pragma_table_info('stop_visits') WHERE name = ?", col)
+		ok := info != nil
 		if err != nil || !ok {
 			t.Fatalf("expected migrated stop_visits column %q: ok=%v err=%v", col, ok, err)
 		}

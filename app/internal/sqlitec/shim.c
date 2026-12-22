@@ -185,6 +185,20 @@ int ax_run(sqlite3 *db, sqlite3_stmt *st, const unsigned char *args, int len,
   return SQLITE_OK;
 }
 
+// ax_run_ints runs a statement with one parameter once for every value.
+int ax_run_ints(sqlite3_stmt *st, const int64_t *v, int n) {
+  for (int i = 0; i < n; i++) {
+    int rc = sqlite3_bind_int64(st, 1, v[i]);
+    if (rc != SQLITE_OK) return rc;
+    do {
+      rc = sqlite3_step(st);
+    } while (rc == SQLITE_ROW);
+    if (rc != SQLITE_DONE) return rc;
+    sqlite3_reset(st);
+  }
+  return SQLITE_OK;
+}
+
 // write_row appends the current row to buf at *pos. Returns 0, or the number
 // of bytes the row needs when it does not fit.
 static int write_row(sqlite3_stmt *st, int ncol, unsigned char *buf, int cap, int *pos) {

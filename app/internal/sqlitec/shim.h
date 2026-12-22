@@ -57,6 +57,7 @@ const char *ax_column_name(sqlite3_stmt *st, int i);
 int ax_bind(sqlite3_stmt *st, const unsigned char *args, int len);
 int ax_run(sqlite3 *db, sqlite3_stmt *st, const unsigned char *args, int len,
            int64_t *changes, int64_t *last_id);
+int ax_run_ints(sqlite3_stmt *st, const int64_t *v, int n);
 int ax_step_rows(sqlite3_stmt *st, int pending, unsigned char *buf, int cap, int *used, int *rows);
 
 int ax_create_go_function(sqlite3 *db, const char *name, int nargs, int id);

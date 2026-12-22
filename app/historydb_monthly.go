@@ -124,7 +124,7 @@ type monthlyScan struct {
 	activeFeedHourKeys map[string]struct{}
 }
 
-func (r *dbReader) scanMonthlyReport(tbl, tsCol, where string, startTs, endTs, effectiveEndTs float64, useVisits bool, idx *anomalyIndex) (*monthlyScan, error) {
+func (r *dbReader) scanMonthlyReport(startTs, endTs, effectiveEndTs float64, useVisits bool, idx *anomalyIndex) (*monthlyScan, error) {
 	sc := &monthlyScan{
 		monitoredLines:     map[string]struct{}{},
 		lineAggs:           map[sql.NullString]*monthlyLineAgg{},
@@ -132,71 +132,24 @@ func (r *dbReader) scanMonthlyReport(tbl, tsCol, where string, startTs, endTs, e
 		activeFeedHourKeys: map[string]struct{}{},
 	}
 
-	var selectCols string
-	if useVisits {
-		selectCols = `
-          vehicle_id,
-          line_code,
-          stop_name,
-          first_ts,
-          last_ts,
-          delay_mins`
-	} else {
-		selectCols = `
-          vehicle_id,
-          line_code,
-          stop_name,
-          ` + tsCol + `,
-          delay_mins`
-	}
-	rows, cancel, err := r.queryRows(`
-        SELECT`+selectCols+`
-        FROM `+tbl+`
-        `+where+`
-      `, startTs, endTs)
+	x, err := r.newRowExcluder(idx)
 	if err != nil {
 		return nil, err
 	}
-	defer cancel()
-	defer rows.Close()
-
 	var (
 		hourCache         madridHourCache
-		vehicleID         sql.NullString
-		lineCode          sql.NullString
-		stopName          sql.NullString
-		firstTsVal        numScan
-		tsVal             numScan
-		delayVal          numScan
 		lastLineKey       sql.NullString
 		lastLineAgg       *monthlyLineAgg
 		lastActiveHourKey string
 	)
-
-	for rows.Next() {
-		if useVisits {
-			if err := rows.Scan(&vehicleID, &lineCode, &stopName, &firstTsVal, &tsVal, &delayVal); err != nil {
-				return nil, err
-			}
-			if isVisitRowExcluded(idx, vehicleID, lineCode, stopName, firstTsVal, tsVal, delayVal) {
-				continue
-			}
-		} else {
-			if err := rows.Scan(&vehicleID, &lineCode, &stopName, &tsVal, &delayVal); err != nil {
-				return nil, err
-			}
-			if isLogRowExcluded(idx, vehicleID, lineCode, stopName, tsVal, delayVal) {
-				continue
-			}
-		}
-		hourKey, hourStr, hourIdx, lookupErr := hourCache.lookupFloat(tsVal.f, tsVal.valid)
+	add := func(lineCode, stopName sql.NullString, ts, delay float64) error {
+		hourKey, hourStr, hourIdx, lookupErr := hourCache.lookupFloat(ts, true)
 		if lookupErr != nil {
-			return nil, lookupErr
+			return lookupErr
 		}
-		delay := delayVal.f
 		onTime, early, late, severe := classifyPunctuality(delay)
 
-		sc.overall.addRow(delay, onTime, early, late, severe, delayVal.valid)
+		sc.overall.addRow(delay, onTime, early, late, severe, true)
 
 		la := lastLineAgg
 		if la == nil || lineCode != lastLineKey {
@@ -211,31 +164,51 @@ func (r *dbReader) scanMonthlyReport(tbl, tsCol, where string, startTs, endTs, e
 			lastLineKey = lineCode
 			lastLineAgg = la
 		}
-		la.agg.addRow(delay, onTime, early, late, severe, delayVal.valid)
+		la.agg.addRow(delay, onTime, early, late, severe, true)
 
 		ha := sc.hourAggs[hourIdx]
 		if ha == nil {
 			ha = &monthlyHourAgg{hourStr: hourStr}
 			sc.hourAggs[hourIdx] = ha
 		}
-		ha.agg.addRow(delay, onTime, early, late, severe, delayVal.valid)
+		ha.agg.addRow(delay, onTime, early, late, severe, true)
 
 		sa := sc.stopAggs[stopName]
 		if sa == nil {
 			sa = &monthlyStopAgg{stopName: nullStrToAny(stopName), lines: map[string]struct{}{}}
 			sc.stopAggs[stopName] = sa
 		}
-		sa.agg.addRow(delay, onTime, early, late, severe, delayVal.valid)
+		sa.agg.addRow(delay, onTime, early, late, severe, true)
 		if lineCode.Valid {
 			sa.lines[lineCode.String] = struct{}{}
 		}
 
-		if tsVal.f < effectiveEndTs && hourKey != "" && hourKey != lastActiveHourKey {
+		if ts < effectiveEndTs && hourKey != "" && hourKey != lastActiveHourKey {
 			sc.activeFeedHourKeys[hourKey] = struct{}{}
 			lastActiveHourKey = hourKey
 		}
+		return nil
 	}
-	if err := rows.Err(); err != nil {
+
+	scope := rowScope{since: startTs, until: endTs, untilOpen: true}
+	if useVisits {
+		scope.where = mataroVisitsScopeSQL
+		err = r.eachVisit(visitScan{rowScope: scope}, func(v *visitRow) error {
+			if x.visit(v) {
+				return nil
+			}
+			return add(v.kind.lineCode, v.kind.stopName, v.lastTs, v.delay)
+		})
+	} else {
+		scope.where = mataroScopeSQL
+		err = r.eachDelay(delayScan{rowScope: scope}, func(d *delayRow) error {
+			if x.delay(d) {
+				return nil
+			}
+			return add(d.kind.lineCode, d.kind.stopName, d.ts, d.delay)
+		})
+	}
+	if err != nil {
 		return nil, err
 	}
 	return sc, nil
@@ -255,24 +228,19 @@ func (h *HistoryDB) monthlyReportCtx(ctx context.Context, monthStr any) (*Obj, e
 	var basis string
 	var scan *monthlyScan
 	if err := rdr.withDeferredTx(func() error {
-		hv, err := rdr.get("SELECT 1 FROM stop_visits WHERE last_ts >= ? AND last_ts < ? AND "+validDelaySQL+mataroVisitsScopeSQL+" LIMIT 1", startTs, effectiveEndTs)
-		if err != nil {
+		var err error
+		if useVisits, err = rdr.hasVisits(rowScope{since: startTs, until: effectiveEndTs, untilOpen: true, where: mataroVisitsScopeSQL}); err != nil {
 			return err
 		}
-		useVisits = hv != nil
-		tbl, tsCol, scopeSQL := "delay_logs", "timestamp", mataroScopeSQL
 		basis = "delay_logs"
 		if useVisits {
-			tbl, tsCol, scopeSQL = "stop_visits", "last_ts", mataroVisitsScopeSQL
 			basis = "stop_visits"
 		}
 		idx, err := rdr.prepareRelinkIndex(serviceFilterOpts{since: startTs, until: effectiveEndTs})
 		if err != nil {
 			return err
 		}
-		where := `WHERE ` + tsCol + ` >= ? AND ` + tsCol + ` < ? AND ` + validDelaySQL + scopeSQL
-
-		scan, err = rdr.scanMonthlyReport(tbl, tsCol, where, startTs, effectiveEndTs, effectiveEndTs, useVisits, idx)
+		scan, err = rdr.scanMonthlyReport(startTs, effectiveEndTs, effectiveEndTs, useVisits, idx)
 		return err
 	}); err != nil {
 		return nil, err
@@ -498,12 +466,8 @@ func csvQuotedSrc(v any) string {
 type csvExportSpec struct {
 	methodName string
 	header     string
-	snapTable  string
-	table      string
-	tsCol      string
-	scopeSQL   string
-	selectCols string
-	formatRow  func(b *strings.Builder, vals []any)
+	src        csvSource
+	formatRow  func(b *strings.Builder, row *csvLine)
 }
 
 func (h *HistoryDB) exportCsvTableCtx(ctx context.Context, spec csvExportSpec, hoursBack, page, pageSize any, raw ...any) (*Obj, error) {
@@ -521,96 +485,51 @@ func (h *HistoryDB) exportCsvTableCtx(ctx context.Context, spec csvExportSpec, h
 		return O("csv", spec.header, "total", 0.0, "page", pageNum, "totalPages", 1.0, "error", "History database unavailable"), nil
 	}
 	res, err := func() (*Obj, error) {
-		var rdr *dbReader
-		var err error
-		var cutoff, until, total float64
-		var snap *csvPhantomSnapshot
-		var tbl *csvTableSnapshot
-		var alreadyApplied bool
-		serviceSQL := ""
-		whereBounds := spec.tsCol + " >= ?"
-		queryArgsPrefix := []any{}
+		// A raw export lists everything since the cutoff; it is counted anew
+		// for every page.
+		counts := &csvRowCounts{byHour: map[int64]int{}}
+		scope := rowScope{since: float64(nowMs()) - jsNumber(hoursBack)*3600*1000, until: math.Inf(1)}
+		var idx *anomalyIndex
 		if !rawMode {
-			var snapRdr *dbReader
-			snap, tbl, snapRdr, alreadyApplied, err = h.getCsvFilterSnapshotCtx(ctx, jsNumber(hoursBack), spec.snapTable)
+			snap, t, err := h.getCsvFilterSnapshotCtx(ctx, jsNumber(hoursBack), spec.src)
 			if err != nil {
 				return nil, err
 			}
-			if snapRdr != nil {
-				rdr = snapRdr
-			} else {
-				rdr, err = h.acquireReaderCtx(ctx)
-				if err != nil {
-					return nil, err
-				}
-			}
-			defer rdr.close()
-			cutoff = snap.cutoff
-			until = snap.until
-			total = tbl.total
-			whereBounds = spec.tsCol + " >= ? AND " + spec.tsCol + " <= ? AND id <= ?"
-			queryArgsPrefix = []any{cutoff, until, tbl.maxID}
-		} else {
-			rdr, err = h.acquireReaderCtx(ctx)
-			if err != nil {
-				return nil, err
-			}
-			defer rdr.close()
-			now := float64(nowMs())
-			cutoff = now - jsNumber(hoursBack)*3600*1000
-			c, err := rdr.get(`
-        SELECT COUNT(*) as total
-        FROM `+spec.table+`
-        WHERE `+spec.tsCol+` >= ? AND `+validDelaySQL+spec.scopeSQL+`
-      `, cutoff)
-			if err != nil {
-				return nil, err
-			}
-			if c != nil {
-				total = jsNumber(or(c.Get("total"), 0.0))
-			}
-			queryArgsPrefix = []any{cutoff}
+			counts, idx = t, snap.idx
+			scope = rowScope{since: snap.cutoff, until: snap.until, maxID: t.maxID}
 		}
-		totalPages := math.Max(1, math.Ceil(total/limit))
-		var b strings.Builder
-		b.WriteString(spec.header)
-		runPage := func() error {
-			queryArgs := append(queryArgsPrefix, limit, offset)
-			return rdr.each(`
-        SELECT
-          `+spec.selectCols+`
-        FROM `+spec.table+`
-        WHERE `+whereBounds+` AND `+validDelaySQL+spec.scopeSQL+serviceSQL+`
-        ORDER BY `+spec.tsCol+` DESC
-        LIMIT ? OFFSET ?
-      `, queryArgs, func(_ []string, vals []any) bool {
-				spec.formatRow(&b, vals)
-				return true
-			})
-		}
-		if !rawMode {
-			if !tbl.hasIDs {
-				err = rdr.withDeferredTx(func() error {
-					var filterErr error
-					serviceSQL, filterErr = h.applyCsvTableFilter(rdr, snap, tbl, spec.snapTable, alreadyApplied)
-					if filterErr != nil {
-						return filterErr
-					}
-					return runPage()
-				})
-			} else {
-				serviceSQL, err = h.applyCsvTableFilter(rdr, snap, tbl, spec.snapTable, alreadyApplied)
-				if err == nil {
-					err = runPage()
-				}
-			}
-		} else {
-			err = runPage()
-		}
+		rdr, err := h.acquireReaderCtx(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return O("csv", b.String(), "total", total, "page", pageNum, "totalPages", totalPages), nil
+		defer rdr.close()
+		var b strings.Builder
+		b.WriteString(spec.header)
+		if err := rdr.withDeferredTx(func() error {
+			var x *rowExcluder
+			if rawMode {
+				if err := rdr.countCsvRowsIn(spec.src, scope, nil, counts); err != nil {
+					return err
+				}
+			} else {
+				var err error
+				if x, err = rdr.newRowExcluder(idx); err != nil {
+					return err
+				}
+			}
+			rows, err := rdr.readCsvPage(spec.src, scope, x, counts, limit, offset)
+			if err != nil {
+				return err
+			}
+			for i := range rows {
+				spec.formatRow(&b, &rows[i])
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		totalPages := math.Max(1, math.Ceil(counts.total/limit))
+		return O("csv", b.String(), "total", counts.total, "page", pageNum, "totalPages", totalPages), nil
 	}()
 	if err != nil {
 		if isCtxErr(err) {
@@ -631,26 +550,15 @@ func (h *HistoryDB) exportDelayLogsCsvCtx(ctx context.Context, hoursBack, page, 
 	return h.exportCsvTableCtx(ctx, csvExportSpec{
 		methodName: "exportDelayLogsCsv",
 		header:     delayLogsCsvHeader,
-		snapTable:  "logs",
-		table:      "delay_logs",
-		tsCol:      "timestamp",
-		scopeSQL:   mataroScopeSQL,
-		selectCols: `madrid_datetime(timestamp) as formatted_date,
-          vehicle_id,
-          line_code,
-          direction,
-          agency,
-          stop_name,
-          delay_mins,
-          scheduled_time,
-          actual_time,
-          times_source,
-          is_realtime`,
-		formatRow: func(b *strings.Builder, vals []any) {
-			b.WriteString(`"` + jsString(vals[0]) + `","` + csvClean(vals[1]) + `","` + jsString(vals[2]) +
-				`","` + csvClean(vals[3]) + `","` + csvClean(vals[4]) + `","` + csvClean(vals[5]) + `",` +
-				jsString(vals[6]) + `,"` + jsString(or(vals[7], "")) + `","` + jsString(or(vals[8], "")) +
-				`",` + csvQuotedSrc(vals[9]) + `,` + jsString(vals[10]) + "\n")
+		src:        delaysCsvSource,
+		formatRow: func(b *strings.Builder, row *csvLine) {
+			k := row.delay.kind
+			writeCsvStart(b, row, k.lineCode.String, k.directionAny)
+			b.WriteString(csvClean(k.agencyAny) + `","` + csvClean(k.stopNameAny) + `",` + numToString(row.delay.delay) + `,"`)
+			b.WriteString(row.scheduled.str().String)
+			b.WriteString(`","`)
+			b.WriteString(row.actual.str().String)
+			b.WriteString(`",` + csvQuotedSrc(k.timesSource.String) + `,` + jsString(numScanToAny(k.isRealtime)) + "\n")
 		},
 	}, hoursBack, page, pageSize, raw...)
 }
@@ -664,39 +572,70 @@ func (h *HistoryDB) exportStopVisitsCsvCtx(ctx context.Context, hoursBack, page,
 	return h.exportCsvTableCtx(ctx, csvExportSpec{
 		methodName: "exportStopVisitsCsv",
 		header:     stopVisitsCsvHeader,
-		snapTable:  "visits",
-		table:      "stop_visits",
-		tsCol:      "last_ts",
-		scopeSQL:   mataroVisitsScopeSQL,
-		selectCols: `madrid_datetime(last_ts) as formatted_date,
-          vehicle_id,
-          line_code,
-          direction,
-          stop_name,
-          delay_mins,
-          measured_delay_mins,
-          measured_method,
-          trip_agrees,
-          sample_count,
-          scheduled_time,
-          actual_time,
-          times_source,
-          is_realtime,
-          source`,
-		formatRow: func(b *strings.Builder, vals []any) {
-			var measured any = ""
-			if vals[7] == "operator_trip" && !isNullish(vals[6]) {
-				measured = vals[6]
+		src:        visitsCsvSource,
+		formatRow: func(b *strings.Builder, row *csvLine) {
+			v, k := &row.visit, row.visit.kind
+			measured, confirmed, source := "", "", "live"
+			if k.measuredMethod.String == "operator_trip" && v.measured.valid {
+				measured = numToString(v.measured.f)
 			}
-			var tripConfirmed any = ""
-			if ta := vals[8]; strictEq(ta, 1.0) || strictEq(ta, 0.0) {
-				tripConfirmed = ta
+			if k.tripAgrees.valid && (k.tripAgrees.f == 1 || k.tripAgrees.f == 0) {
+				confirmed = numToString(k.tripAgrees.f)
 			}
-			b.WriteString(`"` + jsString(vals[0]) + `","` + csvClean(vals[1]) + `","` + jsString(vals[2]) +
-				`","` + csvClean(vals[3]) + `","` + csvClean(vals[4]) + `",` + jsString(vals[5]) +
-				`,"` + jsString(measured) + `",` + jsString(vals[9]) + `,"` + jsString(or(vals[10], "")) +
-				`","` + jsString(or(vals[11], "")) + `",` + csvQuotedSrc(vals[12]) + `,` + jsString(vals[13]) +
-				`,"` + jsString(or(vals[14], "live")) + `","` + jsString(tripConfirmed) + "\"\n")
+			if k.source.String != "" {
+				source = k.source.String
+			}
+			writeCsvStart(b, row, k.lineCode.String, nullStrToAny(k.direction))
+			b.WriteString(csvClean(k.stopName.String) + `",` + numToString(v.delay) + `,"` + measured + `",` + numToString(v.samples) + `,"`)
+			b.WriteString(row.scheduled.str().String)
+			b.WriteString(`","`)
+			b.WriteString(row.actual.str().String)
+			b.WriteString(`",` + csvQuotedSrc(k.timesSource.String) + `,` + jsString(numScanToAny(k.isRealtime)) +
+				`,"` + source + `","` + confirmed + "\"\n")
 		},
 	}, hoursBack, page, pageSize, raw...)
 }
+
+// writeCsvStart writes the columns both exports begin with, up to the quote
+// that opens the next one.
+func writeCsvStart(b *strings.Builder, row *csvLine, lineCode string, direction any) {
+	date, _ := madridDatetimeAny(row.ts)
+	b.WriteString(`"` + date + `","` + csvClean(row.vehicleID) + `","` + lineCode + `","` + csvClean(direction) + `","`)
+}
+
+var delaysCsvSource = csvSource{table: "delays", newer: func(a, b *csvLine) bool {
+	if la, lb := a.delay.kind.lineCode.String, b.delay.kind.lineCode.String; la != lb {
+		return la > lb
+	}
+	return a.id > b.id
+}, each: func(r *dbReader, sc rowScope, x *rowExcluder, details bool, fn func(*csvLine)) error {
+	sc.where = mataroScopeSQL
+	var row csvLine
+	return r.eachDelay(delayScan{rowScope: sc, withTimes: details}, func(d *delayRow) error {
+		if x != nil && x.delay(d) {
+			return nil
+		}
+		row.id, row.ts = d.id, d.ts
+		if details {
+			row.delay, row.vehicleID, row.scheduled, row.actual = *d, d.vehicleID, d.scheduled, d.actual
+		}
+		fn(&row)
+		return nil
+	})
+}}
+
+var visitsCsvSource = csvSource{table: "visits", newer: func(a, b *csvLine) bool { return a.id > b.id }, each: func(r *dbReader, sc rowScope, x *rowExcluder, details bool, fn func(*csvLine)) error {
+	sc.where = mataroVisitsScopeSQL
+	var row csvLine
+	return r.eachVisit(visitScan{rowScope: sc, withDetails: details}, func(v *visitRow) error {
+		if x != nil && x.visit(v) {
+			return nil
+		}
+		row.id, row.ts = v.id, v.lastTs
+		if details {
+			row.visit, row.vehicleID, row.scheduled, row.actual = *v, v.vehicleID, v.scheduled, v.actual
+		}
+		fn(&row)
+		return nil
+	})
+}}

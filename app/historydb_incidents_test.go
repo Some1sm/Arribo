@@ -2092,9 +2092,9 @@ func TestFetchFallbackRowsBatchCap10AndChunkNormalization(t *testing.T) {
 }
 
 func TestHistoryDBStartupIndexesAndGpsGapLowerBound(t *testing.T) {
-	// 1. historySchema must not create the obsolete idx_line_time index on every cold start.
-	if strings.Contains(historySchema, "idx_line_time") {
-		t.Fatalf("historySchema still references obsolete idx_line_time")
+	// 1. compactTablesSQL+compactIndexesSQL+smallTablesSQL+compactViewsSQL() must not create the obsolete idx_line_time index on every cold start.
+	if strings.Contains(compactTablesSQL+compactIndexesSQL+smallTablesSQL+compactViewsSQL(), "idx_line_time") {
+		t.Fatalf("compactTablesSQL+compactIndexesSQL+smallTablesSQL+compactViewsSQL() still references obsolete idx_line_time")
 	}
 
 	dbPath := filepath.Join(t.TempDir(), "startup_idx.db")

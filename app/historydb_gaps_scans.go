@@ -8,171 +8,87 @@ import (
 
 // Line delay-stat scans (stop_visits / delay_logs) used by getLineDelayStatsCtx.
 
-func lineDelayStatsStopVisitsScanQuery(codes []string, cutoff, until float64) (string, []any) {
-	q := `
-        SELECT
-          vehicle_id,
-          line_code,
-          stop_name,
-          first_ts,
-          last_ts,
-          delay_mins,
-          sample_count
-        FROM stop_visits
-        WHERE line_code IN (` + sqlPlaceholders(len(codes)) + `) AND last_ts >= ? AND last_ts <= ? AND ` + validDelaySQL + mataroAgencySQL
-	args := append(stringsToAny(codes), cutoff, until)
-	return q, args
+// lineDelayTotals adds up the visits or samples of a line.
+type lineDelayTotals struct {
+	cnt, samples, delaySum, maxDelay          float64
+	onTime, early, late, moderateLate, severe float64
 }
 
-func lineDelayStatsDelayLogsScanQuery(filterCol string, values []string, cutoff, until float64) (string, []any) {
-	q := `
-        SELECT
-          vehicle_id,
-          line_code,
-          stop_name,
-          timestamp,
-          delay_mins
-        FROM delay_logs
-        WHERE ` + filterCol + ` IN (` + sqlPlaceholders(len(values)) + `) AND timestamp >= ? AND timestamp <= ? AND ` + validDelaySQL + mataroAgencySQL
-	args := append(stringsToAny(values), cutoff, until)
-	return q, args
+func (t *lineDelayTotals) add(delay, samples float64) {
+	if t.cnt == 0 || delay > t.maxDelay {
+		t.maxDelay = delay
+	}
+	t.cnt++
+	t.samples += samples
+	t.delaySum += delay
+	onTime, early, late, severe := classifyPunctuality(delay)
+	t.onTime += onTime
+	t.early += early
+	t.late += late
+	t.severe += severe
+	if late > 0 && severe == 0 {
+		t.moderateLate++
+	}
+}
+
+func (t *lineDelayTotals) toObj(src string) *Obj {
+	if t.cnt == 0 {
+		return nil
+	}
+	return O(
+		"src", src,
+		"totalVisits", t.cnt,
+		"totalSamples", t.samples,
+		"avgDelayMins", t.delaySum/t.cnt,
+		"maxDelayMins", t.maxDelay,
+		"onTimeCount", t.onTime,
+		"earlyCount", t.early,
+		"lateCount", t.late,
+		"moderateLateCount", t.moderateLate,
+		"severeLateCount", t.severe,
+		"legacyHours", 0.0,
+	)
+}
+
+func lineDelayScope(filterCol string, values []string, cutoff, until float64) rowScope {
+	return rowScope{since: cutoff, until: until, args: stringsToAny(values),
+		where: " AND " + filterCol + " IN (" + sqlPlaceholders(len(values)) + ")" + mataroAgencySQL}
 }
 
 func (r *dbReader) scanLineDelayStatsVisits(codes []string, cutoff, until float64, idx *anomalyIndex) (*Obj, error) {
-	q, args := lineDelayStatsStopVisitsScanQuery(codes, cutoff, until)
-	rows, cancel, err := r.queryRows(q, args...)
+	var t lineDelayTotals
+	x, err := r.newRowExcluder(idx)
 	if err != nil {
 		return nil, err
 	}
-	defer cancel()
-	defer rows.Close()
-
-	var (
-		vehicleID, lineCode, stopName             sql.NullString
-		firstTs, lastTs, delayVal, sampleCountVal numScan
-		cnt, delaySum, maxDelay                   float64
-		sampleSum                                 float64
-		hasMax, hasSampleSum                      bool
-		onTime, early, late, moderateLate, severe float64
-	)
-	for rows.Next() {
-		if err := rows.Scan(&vehicleID, &lineCode, &stopName, &firstTs, &lastTs, &delayVal, &sampleCountVal); err != nil {
-			return nil, err
+	err = r.eachVisit(visitScan{rowScope: lineDelayScope("line_code", codes, cutoff, until)}, func(v *visitRow) error {
+		if !x.visit(v) {
+			t.add(v.delay, v.samples)
 		}
-		if isVisitRowExcluded(idx, vehicleID, lineCode, stopName, firstTs, lastTs, delayVal) {
-			continue
-		}
-		cnt++
-		if sampleCountVal.valid {
-			sampleSum += sampleCountVal.f
-			hasSampleSum = true
-		}
-		d := delayVal.f
-		delaySum += d
-		if delayVal.valid && (!hasMax || d > maxDelay) {
-			maxDelay = d
-			hasMax = true
-		}
-		ot, ea, la, sv := classifyPunctuality(d)
-		onTime += ot
-		early += ea
-		late += la
-		severe += sv
-		if la > 0 && sv == 0 {
-			moderateLate++
-		}
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	if cnt == 0 {
-		return nil, nil
-	}
-	var totalSamples any
-	if hasSampleSum {
-		totalSamples = sampleSum
-	}
-	var maxDelayAny any
-	if hasMax {
-		maxDelayAny = maxDelay
-	}
-	return O(
-		"src", "stop_visits",
-		"totalVisits", cnt,
-		"totalSamples", totalSamples,
-		"avgDelayMins", delaySum/cnt,
-		"maxDelayMins", maxDelayAny,
-		"onTimeCount", onTime,
-		"earlyCount", early,
-		"lateCount", late,
-		"moderateLateCount", moderateLate,
-		"severeLateCount", severe,
-		"legacyHours", 0.0,
-	), nil
+	return t.toObj("stop_visits"), nil
 }
 
 func (r *dbReader) scanLineDelayStatsLogs(filterCol string, values []string, cutoff, until float64, idx *anomalyIndex) (*Obj, error) {
-	q, args := lineDelayStatsDelayLogsScanQuery(filterCol, values, cutoff, until)
-	rows, cancel, err := r.queryRows(q, args...)
+	var t lineDelayTotals
+	x, err := r.newRowExcluder(idx)
 	if err != nil {
 		return nil, err
 	}
-	defer cancel()
-	defer rows.Close()
-
-	var (
-		vehicleID, lineCode, stopName             sql.NullString
-		tsVal, delayVal                           numScan
-		cnt, delaySum, maxDelay                   float64
-		hasMax                                    bool
-		onTime, early, late, moderateLate, severe float64
-	)
-	for rows.Next() {
-		if err := rows.Scan(&vehicleID, &lineCode, &stopName, &tsVal, &delayVal); err != nil {
-			return nil, err
+	err = r.eachDelay(delayScan{rowScope: lineDelayScope(filterCol, values, cutoff, until)}, func(d *delayRow) error {
+		if !x.delay(d) {
+			t.add(d.delay, 1)
 		}
-		if isLogRowExcluded(idx, vehicleID, lineCode, stopName, tsVal, delayVal) {
-			continue
-		}
-		cnt++
-		d := delayVal.f
-		delaySum += d
-		if delayVal.valid && (!hasMax || d > maxDelay) {
-			maxDelay = d
-			hasMax = true
-		}
-		ot, ea, la, sv := classifyPunctuality(d)
-		onTime += ot
-		early += ea
-		late += la
-		severe += sv
-		if la > 0 && sv == 0 {
-			moderateLate++
-		}
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	if cnt == 0 {
-		return nil, nil
-	}
-	var maxDelayAny any
-	if hasMax {
-		maxDelayAny = maxDelay
-	}
-	return O(
-		"src", "delay_logs",
-		"totalVisits", cnt,
-		"totalSamples", cnt,
-		"avgDelayMins", delaySum/cnt,
-		"maxDelayMins", maxDelayAny,
-		"onTimeCount", onTime,
-		"earlyCount", early,
-		"lateCount", late,
-		"moderateLateCount", moderateLate,
-		"severeLateCount", severe,
-		"legacyHours", 0.0,
-	), nil
+	return t.toObj("delay_logs"), nil
 }
 
 // gapHotspotRow is the compact typed representation of a gps_gaps row scanned
@@ -424,37 +340,19 @@ func (h *HistoryDB) scanGapHotspotRowsCtx(ctx context.Context, lineSQL string, p
 	return all, lineMapped, nil
 }
 
-func (h *HistoryDB) scanGapVisitCountsCtx(ctx context.Context, lineSQL string, params []any) ([]VisitRow, error) {
-	rows, cancel, err := h.queryRowsCtx(ctx, `
-        SELECT vehicle_id AS vehicleId, line_code AS lineCode, COUNT(*) AS n
-        FROM stop_visits
-        WHERE last_ts >= ? AND last_ts < ?`+lineSQL+`
-        GROUP BY vehicle_id, line_code
-      `, params...)
+func (h *HistoryDB) scanGapVisitCountsCtx(ctx context.Context, where string, whereArgs []any, since, until float64) ([]VisitRow, error) {
+	r, err := h.acquireReaderCtx(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer cancel()
-	defer rows.Close()
-
-	var (
-		visits []VisitRow
-		vehNS  sql.NullString
-		lineNS sql.NullString
-		nVal   numScan
-	)
-	for rows.Next() {
-		if err := rows.Scan(&vehNS, &lineNS, &nVal); err != nil {
-			return nil, normalizeCtxErr(ctx, err)
-		}
-		visits = append(visits, VisitRow{
-			VehicleID: vehNS.String,
-			LineCode:  lineNS.String,
-			N:         nVal.f,
-		})
+	defer r.close()
+	counts, err := r.countVisits(rowScope{since: since, until: until, untilOpen: true, anyDelay: true, where: where, args: whereArgs})
+	if err != nil {
+		return nil, err
 	}
-	if err := rows.Err(); err != nil {
-		return nil, normalizeCtxErr(ctx, err)
+	visits := make([]VisitRow, len(counts))
+	for i, c := range counts {
+		visits[i] = VisitRow{VehicleID: c.vehicleID, LineCode: c.lineCode, N: c.n}
 	}
 	return visits, nil
 }

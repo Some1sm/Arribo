@@ -758,57 +758,31 @@ func (r *dbReader) scanJournalismReport(cutoff, until float64, useVisits bool, i
 	}
 
 	var hourCache madridHourCache
+	x, err := r.newRowExcluder(idx)
+	if err != nil {
+		return nil, err
+	}
 
 	if useVisits {
-		where := `WHERE last_ts >= ? AND last_ts <= ? AND ` + validDelaySQL + mataroVisitsScopeSQL
 		mataroVisitAgency := sql.NullString{String: "Mataró Bus (Avanza)", Valid: true}
-		rows, cancel, err := r.queryRows(`
-        SELECT
-          vehicle_id,
-          line_code,
-          stop_name,
-          first_ts,
-          last_ts,
-          delay_mins,
-          sample_count,
-          is_realtime,
-          measured_delay_mins,
-          measured_method,
-          trip_agrees
-        FROM stop_visits
-        `+where+`
-      `, cutoff, until)
-		if err != nil {
-			return nil, err
-		}
-		defer cancel()
-		defer rows.Close()
-
 		var (
-			vehicleID, lineCode, stopName, measMethod sql.NullString
-			firstTs, ts, delayVal, sampleCount, isRt  numScan
-			measDelay, tripAgrees                     numScan
-			lastCompLine                              sql.NullString
-			lastCompUpper                             any
-			lastRecLineKey, lastRecLineVal            sql.NullString
+			lastCompLine                   sql.NullString
+			lastCompUpper                  any
+			lastRecLineKey, lastRecLineVal sql.NullString
 		)
-		for rows.Next() {
-			if err := rows.Scan(&vehicleID, &lineCode, &stopName, &firstTs, &ts, &delayVal, &sampleCount, &isRt, &measDelay, &measMethod, &tripAgrees); err != nil {
-				return nil, err
+		err := r.eachVisit(visitScan{rowScope: rowScope{since: cutoff, until: until, where: mataroVisitsScopeSQL}}, func(v *visitRow) error {
+			if x.visit(v) {
+				return nil
 			}
-			if isVisitRowExcluded(idx, vehicleID, lineCode, stopName, firstTs, ts, delayVal) {
-				continue
-			}
-			_, hourOfDay, hourIdx, lookupErr := hourCache.lookupFloat(ts.f, ts.valid)
+			_, hourOfDay, hourIdx, lookupErr := hourCache.lookupFloat(v.lastTs, true)
 			if lookupErr != nil {
-				return nil, lookupErr
+				return lookupErr
 			}
-			delay := delayVal.f
+			lineCode, stopName, delay := v.kind.lineCode, v.kind.stopName, v.delay
 			onTime, early, late, severe := classifyPunctuality(delay)
-			rawSampleCount := sampleCount.f
 			var nonRt float64
-			if isRt.valid && isRt.f == 0 {
-				nonRt = rawSampleCount
+			if v.kind.isRealtime.valid && v.kind.isRealtime.f == 0 {
+				nonRt = v.samples
 			}
 			recLineID := lastRecLineVal
 			if lineCode != lastRecLineKey || !lastRecLineKey.Valid {
@@ -820,16 +794,16 @@ func (r *dbReader) scanJournalismReport(cutoff, until float64, useVisits bool, i
 				lastRecLineVal = recLineID
 			}
 			ingestRow(mataroVisitAgency, lineCode, recLineID, stopName, stopName, hourOfDay, hourIdx,
-				delay, onTime, early, late, severe, rawSampleCount, nonRt, delayVal.valid)
+				delay, onTime, early, late, severe, v.samples, nonRt, true)
 
-			if measMethod.Valid && measMethod.String == "operator_trip" && measDelay.valid {
+			if v.kind.measuredMethod.String == "operator_trip" && v.measured.valid {
 				var agreed, checked, confirmed float64
-				if math.Abs(delay-measDelay.f) <= 1 {
+				if math.Abs(delay-v.measured.f) <= 1 {
 					agreed = 1
 				}
-				if tripAgrees.valid {
+				if v.kind.tripAgrees.valid {
 					checked = 1
-					if tripAgrees.f == 1 {
+					if v.kind.tripAgrees.f == 1 {
 						confirmed = 1
 					}
 				}
@@ -842,62 +816,36 @@ func (r *dbReader) scanJournalismReport(cutoff, until float64, useVisits bool, i
 					}
 				}
 				sc.comp.add(lastCompUpper, float64(hourIdx), 1,
-					delay, measDelay.f, measDelay.f-delay,
+					delay, v.measured.f, v.measured.f-delay,
 					agreed, checked, confirmed)
 			}
-		}
-		if err := rows.Err(); err != nil {
+			return nil
+		})
+		if err != nil {
 			return nil, err
 		}
 		return sc, nil
 	}
 
-	where := `WHERE timestamp >= ? AND timestamp <= ? AND ` + validDelaySQL + mataroScopeSQL
-	rows, cancel, err := r.queryRows(`
-      SELECT
-        vehicle_id,
-        agency,
-        line_code,
-        line_id,
-        stop_id,
-        stop_name,
-        timestamp,
-        delay_mins,
-        is_realtime
-      FROM delay_logs
-      `+where+`
-    `, cutoff, until)
-	if err != nil {
-		return nil, err
-	}
-	defer cancel()
-	defer rows.Close()
-
-	var (
-		vehicleID, agency, lineCode, lineID, stopID, stopName sql.NullString
-		ts, delayVal, isRt                                    numScan
-	)
-	for rows.Next() {
-		if err := rows.Scan(&vehicleID, &agency, &lineCode, &lineID, &stopID, &stopName, &ts, &delayVal, &isRt); err != nil {
-			return nil, err
+	err = r.eachDelay(delayScan{rowScope: rowScope{since: cutoff, until: until, where: mataroScopeSQL}}, func(d *delayRow) error {
+		if x.delay(d) {
+			return nil
 		}
-		if isLogRowExcluded(idx, vehicleID, lineCode, stopName, ts, delayVal) {
-			continue
-		}
-		_, hourOfDay, hourIdx, lookupErr := hourCache.lookupFloat(ts.f, ts.valid)
+		_, hourOfDay, hourIdx, lookupErr := hourCache.lookupFloat(d.ts, true)
 		if lookupErr != nil {
-			return nil, lookupErr
+			return lookupErr
 		}
-		delay := delayVal.f
-		onTime, early, late, severe := classifyPunctuality(delay)
+		k := d.kind
+		onTime, early, late, severe := classifyPunctuality(d.delay)
 		var nonRt float64
-		if isRt.valid && isRt.f == 0 {
+		if k.isRealtime.valid && k.isRealtime.f == 0 {
 			nonRt = 1
 		}
-		ingestRow(agency, lineCode, lineID, stopID, stopName, hourOfDay, hourIdx,
-			delay, onTime, early, late, severe, 1, nonRt, delayVal.valid)
-	}
-	if err := rows.Err(); err != nil {
+		ingestRow(k.agency, k.lineCode, k.lineID, k.stopID, k.stopName, hourOfDay, hourIdx,
+			d.delay, onTime, early, late, severe, 1, nonRt, true)
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	return sc, nil
@@ -922,11 +870,10 @@ func (h *HistoryDB) journalismReportCtx(ctx context.Context, hoursBack any, cata
 	var useVisits bool
 	var scan *journalismScan
 	if err := r.withDeferredTx(func() error {
-		hv, err := r.get("SELECT 1 FROM stop_visits WHERE last_ts >= ? AND last_ts <= ? AND "+validDelaySQL+mataroVisitsScopeSQL+" LIMIT 1", cutoff, now)
-		if err != nil {
+		var err error
+		if useVisits, err = r.hasVisits(rowScope{since: cutoff, until: now, where: mataroVisitsScopeSQL}); err != nil {
 			return err
 		}
-		useVisits = hv != nil
 		idx, err := r.prepareRelinkIndex(serviceFilterOpts{since: cutoff, until: now})
 		if err != nil {
 			return err

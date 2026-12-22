@@ -141,8 +141,6 @@ type incTrack struct {
 	direction       any
 	closeReason     any
 	firstTs, lastTs float64
-	startTime       any
-	endTime         any
 	hourOfDay       any
 	maxDelay        float64
 	delaySum        float64
@@ -161,44 +159,51 @@ type incTrack struct {
 	nextTrip     any
 }
 
-// incRow is one clustering sample from an incidentColumns query: the
-// values the clustering reads, as the row object would have returned them.
+// incRow is one clustering sample.
 type incRow struct {
-	vehicleID, lineCode, agency, stopName, direction any
-	delayMins, hourOfDay                             any
-	formattedDate                                    sql.NullString
-	ts, delay                                        float64
+	kind      *delayKind
+	vehicleID string
+	id        int64
+	ts, delay float64
 }
 
-const incidentColumns = `
-          id,
-          vehicle_id as vehicleId,
-          line_id as lineId,
-          line_code as lineCode,
-          agency,
-          stop_id as stopId,
-          stop_name as stopName,
-          direction,
-          delay_mins as delayMins,
-          is_realtime as isRealTime,
-          timestamp,
-          madrid_datetime(timestamp) as formattedDate,
-          madrid_hour(timestamp) as hourOfDay`
+// newestRows keeps the newest n samples it is given.
+type newestRows struct {
+	n     int
+	rows  []incRow
+	since float64 // older samples cannot be among them
+}
 
-const incidentRawColumns = `
-          id,
-          vehicle_id,
-          line_id,
-          line_code,
-          agency,
-          stop_id,
-          stop_name,
-          direction,
-          delay_mins,
-          is_realtime,
-          timestamp,
-          scheduled_time,
-          actual_time`
+func newestIncRows(n int) *newestRows { return &newestRows{n: n, since: math.Inf(-1)} }
+
+func (s *newestRows) add(d *delayRow) {
+	if d.ts < s.since {
+		return
+	}
+	s.rows = append(s.rows, incRow{kind: d.kind, vehicleID: d.vehicleID, id: d.id, ts: d.ts, delay: d.delay})
+	if len(s.rows) >= 2*s.n {
+		s.trim()
+	}
+}
+
+func (s *newestRows) trim() {
+	sort.Slice(s.rows, func(i, j int) bool {
+		if s.rows[i].ts != s.rows[j].ts {
+			return s.rows[i].ts > s.rows[j].ts
+		}
+		return s.rows[i].id > s.rows[j].id
+	})
+	if len(s.rows) > s.n {
+		s.rows = s.rows[:s.n]
+		s.since = s.rows[s.n-1].ts
+	}
+}
+
+// sorted returns the samples, newest first.
+func (s *newestRows) sorted() []incRow {
+	s.trim()
+	return s.rows
+}
 
 type incidentCand struct {
 	id         any
@@ -234,6 +239,22 @@ func incidentCandBetter(a, b incidentCand) bool {
 type incidentTopKHeap struct {
 	items  []incidentCand
 	maxCap int
+}
+
+// offer considers a sample. Equal delays at the same moment rank in the
+// order they were recorded.
+func (h *incidentTopKHeap) offer(d *delayRow) {
+	if !h.wouldAccept(d.delay, d.ts, int(d.id)) {
+		return
+	}
+	k := d.kind
+	h.consider(incidentCand{
+		id: float64(d.id), vehicleID: d.vehicleID, lineID: k.lineIDAny,
+		lineCode: k.lineAny, agency: k.agencyAny, stopID: k.stopIDAny,
+		stopName: k.stopNameAny, direction: k.directionAny,
+		delayMins: boxNumber(d.delay), isRealTime: numScanToAny(k.isRealtime),
+		timestamp: d.ts, delay: d.delay, ts: d.ts, seq: int(d.id),
+	})
 }
 
 func newIncidentTopKHeap(maxCap int) *incidentTopKHeap {
@@ -354,7 +375,7 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 		relinks, deadheads, jumps, backs                        []*Obj
 		relinkIdx, deadheadIdx, jumpIdx, backIdx, allWindowsIdx *anomalyIndex
 		totalVisits                                             float64
-		visitStopCounts                                         = map[string]*stopCountAgg{}
+		visitStopCounts                                         = map[sql.NullString]*stopCountAgg{}
 		visitHourCounts                                         = map[string]*hourVisitAgg{}
 		hasVisits                                               bool
 		worstStopRow, worstHourRow                              *Obj
@@ -371,8 +392,6 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 		aggNonRealtimeCount                                     float64
 		fallbackStopCounts                                      map[string]*stopCountAgg
 		fallbackHourCounts                                      map[string]float64
-		scanSeq                                                 int
-		scanErr                                                 error
 		clusterRowsDesc                                         []incRow
 		dataQualityAcc                                          delayDataQualityAcc
 	)
@@ -405,68 +424,40 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 			visitLineWhere = mataroAgencySQL + " AND line_code IN (?, ?)"
 			visitLineParams = []any{codeWithL, codeWithoutL}
 		}
-		visitServiceWhere := "last_ts >= ? AND last_ts <= ? AND " + validDelaySQL + visitLineWhere
-
-		visitArgs := make([]any, 0, 2+len(visitLineParams))
-		visitArgs = append(visitArgs, cutoff, now)
-		visitArgs = append(visitArgs, visitLineParams...)
-		err = func() error {
-			rows, cancel, err := rdr.queryRows(`
-              SELECT
-                vehicle_id,
-                line_code,
-                stop_name,
-                first_ts,
-                last_ts,
-                delay_mins
-              FROM stop_visits
-              WHERE `+visitServiceWhere+`
-            `, visitArgs...)
-			if err != nil {
-				return err
+		x, err := rdr.newRowExcluder(allWindowsIdx)
+		if err != nil {
+			return err
+		}
+		var hourCache madridHourCache
+		err = rdr.eachVisit(visitScan{rowScope: rowScope{since: cutoff, until: now, where: visitLineWhere, args: visitLineParams}}, func(v *visitRow) error {
+			if x.visit(v) {
+				return nil
 			}
-			defer cancel()
-			defer rows.Close()
-
-			var (
-				hourCache                     madridHourCache
-				vehicleID, lineCode, stopName sql.NullString
-				firstTs, lastTs, delayVal     numScan
-			)
-			for rows.Next() {
-				if err := rows.Scan(&vehicleID, &lineCode, &stopName, &firstTs, &lastTs, &delayVal); err != nil {
-					return err
-				}
-				if isVisitRowExcluded(allWindowsIdx, vehicleID, lineCode, stopName, firstTs, lastTs, delayVal) {
-					continue
-				}
-				_, hourOfDay, _, lookupErr := hourCache.lookupFloat(lastTs.f, lastTs.valid)
-				if lookupErr != nil {
-					return lookupErr
-				}
-				totalVisits++
-				var lateCnt float64
-				if delayVal.valid && delayVal.f >= minDelayNum {
-					lateCnt = 1
-					stopNameAny := nullStrToAny(stopName)
-					sk := valueKey(stopNameAny)
-					sa := visitStopCounts[sk]
-					if sa == nil {
-						sa = &stopCountAgg{stopName: stopNameAny, key: sk}
-						visitStopCounts[sk] = sa
-					}
-					sa.cnt++
-				}
-				ha := visitHourCounts[hourOfDay]
-				if ha == nil {
-					ha = &hourVisitAgg{hourOfDay: hourOfDay}
-					visitHourCounts[hourOfDay] = ha
-				}
-				ha.visits++
-				ha.cnt += lateCnt
+			_, hourOfDay, _, lookupErr := hourCache.lookupFloat(v.lastTs, true)
+			if lookupErr != nil {
+				return lookupErr
 			}
-			return rows.Err()
-		}()
+			totalVisits++
+			var lateCnt float64
+			if v.delay >= minDelayNum {
+				lateCnt = 1
+				sa := visitStopCounts[v.kind.stopName]
+				if sa == nil {
+					stopNameAny := nullStrToAny(v.kind.stopName)
+					sa = &stopCountAgg{stopName: stopNameAny, key: valueKey(stopNameAny)}
+					visitStopCounts[v.kind.stopName] = sa
+				}
+				sa.cnt++
+			}
+			ha := visitHourCounts[hourOfDay]
+			if ha == nil {
+				ha = &hourVisitAgg{hourOfDay: hourOfDay}
+				visitHourCounts[hourOfDay] = ha
+			}
+			ha.visits++
+			ha.cnt += lateCnt
+			return nil
+		})
 		if err != nil {
 			return err
 		}
@@ -477,112 +468,65 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 			fallbackHourCounts = map[string]float64{}
 		}
 
-		err = func() error {
-			rows, cancel, err := rdr.queryRows(`
-        SELECT `+incidentRawColumns+`
-        FROM delay_logs
-        WHERE `+sqlWhere+`
-      `, baseParams...)
-			if err != nil {
-				return err
+		newest := newestIncRows(30001)
+		scope := rowScope{since: cutoff, until: now, where: visitLineWhere, args: visitLineParams, minDelay: minDelayNum, hasMinDelay: true}
+		if isAll {
+			scope.where = mataroScopeSQL
+		}
+		if err := rdr.eachDelay(delayScan{rowScope: scope, withTimes: true}, func(d *delayRow) error {
+			dataQualityAcc.addDelay(d)
+			newest.add(d)
+			if telemetryAnomaly(d.ts, d.delay, d.kind.depot, d.kind.lineAny) {
+				rawAnomalyHeap.offer(d)
+				return nil
 			}
-			defer cancel()
-			defer rows.Close()
-
-			var (
-				idVal, delayVal, isRtVal, tsVal                                    numScan
-				vehNS, lineIDNS, lineCodeNS, agencyNS, stopIDNS, stopNameNS, dirNS sql.NullString
-				schedTimeNS, actualTimeNS                                          sql.NullString
-				lastLineNS                                                         sql.NullString
-				lastLineAny                                                        any
-				lineCacheInit                                                      bool
-				hourCache                                                          madridHourCache
-			)
-			buildCand := func(seq int) incidentCand {
-				return incidentCand{
-					id: numScanToAny(idVal), vehicleID: nullStrToAny(vehNS), lineID: nullStrToAny(lineIDNS),
-					lineCode: lastLineAny, agency: nullStrToAny(agencyNS), stopID: nullStrToAny(stopIDNS),
-					stopName: nullStrToAny(stopNameNS), direction: nullStrToAny(dirNS),
-					delayMins: numScanToAny(delayVal), isRealTime: numScanToAny(isRtVal),
-					timestamp: numScanToAny(tsVal), delay: delayVal.f, ts: tsVal.f, seq: seq,
+			if d.vehicleID != "" && x.phantomDelay(d) {
+				relinkHeap.offer(d)
+				return nil
+			}
+			aggTotalCount++
+			if !aggHasMaxDelay || d.delay > aggMaxDelay {
+				aggMaxDelay, aggHasMaxDelay = d.delay, true
+			}
+			if d.delay < incidentSevereDelayMin {
+				if !aggHasMaxCommercialDelay || d.delay > aggMaxCommercialDelay {
+					aggMaxCommercialDelay, aggHasMaxCommercialDelay = d.delay, true
 				}
 			}
-			for rows.Next() {
-				if err := rows.Scan(&idVal, &vehNS, &lineIDNS, &lineCodeNS, &agencyNS, &stopIDNS, &stopNameNS, &dirNS, &delayVal, &isRtVal, &tsVal, &schedTimeNS, &actualTimeNS); err != nil {
+			if d.kind.isRealtime.valid && d.kind.isRealtime.f == 0 {
+				aggNonRealtimeCount++
+			}
+			if !hasVisits {
+				sk := "null"
+				if d.kind.stopName.Valid {
+					sk = "s" + d.kind.stopName.String
+				}
+				sa := fallbackStopCounts[sk]
+				if sa == nil {
+					sa = &stopCountAgg{stopName: d.kind.stopNameAny, key: sk}
+					fallbackStopCounts[sk] = sa
+				}
+				sa.cnt++
+				_, hr, _, err := hourCache.lookupFloat(d.ts, true)
+				if err != nil {
 					return err
 				}
-				if !lineCacheInit || lineCodeNS != lastLineNS {
-					lastLineNS, lastLineAny, lineCacheInit = lineCodeNS, nullStrToAny(lineCodeNS), true
-				}
-				delayNum, tsNum := delayVal.f, tsVal.f
-				dataQualityAcc.add(lineCodeNS, stopNameNS, vehNS, tsNum, schedTimeNS, actualTimeNS)
-				seq := scanSeq
-				scanSeq++
-
-				if isTelemetryAnomalyValues(tsVal.valid && truthyNum(tsNum), tsNum, delayNum, stopNameNS.String, lastLineAny) {
-					if rawAnomalyHeap.wouldAccept(delayNum, tsNum, seq) {
-						rawAnomalyHeap.consider(buildCand(seq))
-					}
-					continue
-				}
-				if vehNS.Valid && vehNS.String != "" && allWindowsIdx.hasCovering(vehNS.String, lineCodeNS.String, tsNum) {
-					if relinkHeap.wouldAccept(delayNum, tsNum, seq) {
-						relinkHeap.consider(buildCand(seq))
-					}
-					continue
-				}
-
-				aggTotalCount++
-				if !aggHasMaxDelay || delayNum > aggMaxDelay {
-					aggMaxDelay, aggHasMaxDelay = delayNum, true
-				}
-				if delayNum < incidentSevereDelayMin {
-					if !aggHasMaxCommercialDelay || delayNum > aggMaxCommercialDelay {
-						aggMaxCommercialDelay, aggHasMaxCommercialDelay = delayNum, true
-					}
-				}
-				if isRtVal.valid && isRtVal.f == 0 {
-					aggNonRealtimeCount++
-				}
-				if !hasVisits {
-					sk := "null"
-					if stopNameNS.Valid {
-						sk = "s" + stopNameNS.String
-					}
-					sa := fallbackStopCounts[sk]
-					if sa == nil {
-						sa = &stopCountAgg{stopName: nullStrToAny(stopNameNS), key: sk}
-						fallbackStopCounts[sk] = sa
-					}
-					sa.cnt++
-					_, hr, _, herr := hourCache.lookupFloat(tsNum, tsVal.valid)
-					if herr != nil {
-						scanErr = herr
-						break
-					}
-					fallbackHourCounts[hr]++
-				}
-				if delayNum < incidentSevereDelayMin {
-					if regularHeap.wouldAccept(delayNum, tsNum, seq) {
-						regularHeap.consider(buildCand(seq))
-					}
-				} else if investigationHeap.wouldAccept(delayNum, tsNum, seq) {
-					investigationHeap.consider(buildCand(seq))
-				}
+				fallbackHourCounts[hr]++
 			}
-			return rows.Err()
-		}()
-		if err != nil {
+			if d.delay < incidentSevereDelayMin {
+				regularHeap.offer(d)
+			} else {
+				investigationHeap.offer(d)
+			}
+			return nil
+		}); err != nil {
 			return err
 		}
-		if scanErr != nil {
-			return scanErr
-		}
 
-		// Up to 30 000 samples feed the clustering; fetch 30 001 so an exact
+		// Up to 30 000 samples feed the clustering; 30 001 are kept so an exact
 		// 30 000-row result is not misreported as truncated.
-		clusterRowsDesc, err = scanDelayIncidentClusterRows(rdr, sqlWhere, baseParams, scanSeq)
-		return err
+		clusterRowsDesc = newest.sorted()
+		return nil
 	}); err != nil {
 		return nil, err
 	}
@@ -848,8 +792,7 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 	var clusterRows []*incRow
 	for i := len(clusterRowsDesc) - 1; i >= 0; i-- {
 		r := &clusterRowsDesc[i]
-		vehStr, _ := r.vehicleID.(string)
-		lineStr, _ := r.lineCode.(string)
+		vehStr, lineStr := r.vehicleID, r.kind.lineCode.String
 		if !(vehStr != "" && (deadheadIdx.hasCovering(vehStr, lineStr, r.ts) ||
 			backIdx.hasCovering(vehStr, lineStr, r.ts) ||
 			jumpIdx.hasCovering(vehStr, lineStr, r.ts))) {
@@ -858,12 +801,12 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 	}
 	sort.SliceStable(clusterRows, func(i, j int) bool {
 		a, b := clusterRows[i], clusterRows[j]
-		return orF(float64(localeCompareJS(jsString(a.lineCode), jsString(b.lineCode), false)), a.ts-b.ts) < 0
+		return orF(float64(localeCompareJS(jsString(a.kind.lineAny), jsString(b.kind.lineAny), false)), a.ts-b.ts) < 0
 	})
 
 	byLine := newJSMap()
 	for _, r := range clusterRows {
-		k := valueKey(r.lineCode)
+		k := valueKey(r.kind.lineAny)
 		cur, _ := byLine.Get(k)
 		list, _ := cur.([]*incRow)
 		byLine.Set(k, append(list, r))
@@ -872,18 +815,18 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 	for _, key := range byLine.Keys() {
 		cur, _ := byLine.Get(key)
 		rows := cur.([]*incRow)
-		lk := rows[0].lineCode
+		lk := rows[0].kind.lineAny
 		var activeTracks []*incTrack
 		for _, r := range rows {
 			rts := r.ts
 			rDelay := r.delay
-			isDepotHour := isOutsideRevenueService(r.lineCode, rts)
+			isDepotHour := isOutsideRevenueService(r.kind.lineAny, rts)
 			for i := len(activeTracks) - 1; i >= 0; i-- {
 				t := activeTracks[i]
 				gap := rts - t.lastTs
 				dur := rts - t.firstTs
-				newTrip := truthy(t.vehicleID) && truthy(r.vehicleID) && strictEq(t.vehicleID, r.vehicleID) &&
-					truthy(t.direction) && truthy(r.direction) && jsString(t.direction) != jsString(r.direction)
+				newTrip := truthy(t.vehicleID) && r.vehicleID != "" && strictEq(t.vehicleID, r.vehicleID) &&
+					truthy(t.direction) && truthy(r.kind.directionAny) && jsString(t.direction) != jsString(r.kind.directionAny)
 				capped := !truthy(t.vehicleID) && dur > 45*60*1000
 				if gap > 12*60*1000 || capped || newTrip {
 					switch {
@@ -904,7 +847,7 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 				if isDepotHour != t.isDepot {
 					continue
 				}
-				if truthy(r.vehicleID) && truthy(t.vehicleID) {
+				if r.vehicleID != "" && truthy(t.vehicleID) {
 					if strictEq(r.vehicleID, t.vehicleID) {
 						bestTrack = t
 						break
@@ -916,7 +859,7 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 				if dtSec < 180 && dDelay > 6 {
 					continue
 				}
-				if dv := h.stopDistanceAny(t.lastStop, r.stopName); dv != nil {
+				if dv := h.stopDistanceAny(t.lastStop, r.kind.stopNameAny); dv != nil {
 					distMeters := dv.(float64)
 					impliedSpeed := distMeters / dtSec
 					isSyncTestFixture := dtSec <= 2 && dDelay <= 3
@@ -937,49 +880,50 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 			}
 			if bestTrack != nil {
 				bestTrack.lastTs = rts
-				if !truthy(bestTrack.direction) && truthy(r.direction) {
-					bestTrack.direction = r.direction
+				if !truthy(bestTrack.direction) && truthy(r.kind.directionAny) {
+					bestTrack.direction = r.kind.directionAny
 				}
-				bestTrack.endTime = nullStrToAny(r.formattedDate)
 				bestTrack.sampleCount++
 				bestTrack.delaySum += rDelay
-				bestTrack.lastDelay = r.delayMins
-				if truthy(r.vehicleID) && !truthy(bestTrack.vehicleID) {
+				bestTrack.lastDelay = boxNumber(r.delay)
+				if r.vehicleID != "" && !truthy(bestTrack.vehicleID) {
 					bestTrack.vehicleID = r.vehicleID
 				}
 				if rDelay > bestTrack.maxDelay {
 					bestTrack.maxDelay = rDelay
 				}
-				if !includesAny(bestTrack.stops, r.stopName) {
-					bestTrack.stops = append(bestTrack.stops, r.stopName)
-					bestTrack.stopProgression = append(bestTrack.stopProgression, O("stopName", r.stopName, "delayMins", r.delayMins, "isRecovered", false))
+				if !includesAny(bestTrack.stops, r.kind.stopNameAny) {
+					bestTrack.stops = append(bestTrack.stops, r.kind.stopNameAny)
+					bestTrack.stopProgression = append(bestTrack.stopProgression, O("stopName", r.kind.stopNameAny, "delayMins", boxNumber(r.delay), "isRecovered", false))
 				} else if n := len(bestTrack.stopProgression); n > 0 {
 					lastEntry := bestTrack.stopProgression[n-1]
-					if strictEq(lastEntry.Get("stopName"), r.stopName) && rDelay > lastEntry.Num("delayMins") {
-						lastEntry.Set("delayMins", r.delayMins)
+					if strictEq(lastEntry.Get("stopName"), r.kind.stopNameAny) && rDelay > lastEntry.Num("delayMins") {
+						lastEntry.Set("delayMins", boxNumber(r.delay))
 					}
 				}
-				bestTrack.lastStop = r.stopName
+				bestTrack.lastStop = r.kind.stopNameAny
 			} else {
+				hourOfDay, err := madridHourAny(rts)
+				if err != nil {
+					return nil, err
+				}
 				activeTracks = append(activeTracks, &incTrack{
-					vehicleID:       or(r.vehicleID, ""),
+					vehicleID:       r.vehicleID,
 					lineCode:        lk,
-					agency:          r.agency,
-					direction:       or(r.direction, ""),
+					agency:          r.kind.agencyAny,
+					direction:       or(r.kind.directionAny, ""),
 					closeReason:     nil,
 					firstTs:         rts,
 					lastTs:          rts,
-					startTime:       nullStrToAny(r.formattedDate),
-					endTime:         nullStrToAny(r.formattedDate),
-					hourOfDay:       r.hourOfDay,
+					hourOfDay:       hourOfDay,
 					maxDelay:        rDelay,
 					delaySum:        rDelay,
-					lastDelay:       r.delayMins,
+					lastDelay:       boxNumber(r.delay),
 					sampleCount:     1,
-					stops:           []any{r.stopName},
-					stopProgression: []*Obj{O("stopName", r.stopName, "delayMins", r.delayMins, "isRecovered", false)},
-					firstStop:       r.stopName,
-					lastStop:        r.stopName,
+					stops:           []any{r.kind.stopNameAny},
+					stopProgression: []*Obj{O("stopName", r.kind.stopNameAny, "delayMins", boxNumber(r.delay), "isRecovered", false)},
+					firstStop:       r.kind.stopNameAny,
+					lastStop:        r.kind.stopNameAny,
 					isDepot:         isDepotHour,
 				})
 			}
@@ -1232,10 +1176,10 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 			"endMomentTs", c.endMomentTs,
 			"endDelayMins", c.endDelayMins,
 			"nextTrip", c.nextTrip,
-			"startTime", c.startTime,
+			"startTime", clusterTime(c.firstTs),
 			"startTs", c.firstTs,
 			"endTs", c.lastTs,
-			"endTime", c.endTime,
+			"endTime", clusterTime(c.lastTs),
 			"durationMinutes", durMins,
 			"maxDelayMins", c.maxDelay,
 			"avgDelayMins", jsRound(c.delaySum/c.sampleCount*10)/10,
@@ -2273,4 +2217,12 @@ func jsMathMax(a, b float64) float64 {
 		return math.NaN()
 	}
 	return math.Max(a, b)
+}
+
+func clusterTime(ts float64) any {
+	s, err := madridDatetimeAny(ts)
+	if err != nil {
+		return nil
+	}
+	return s
 }

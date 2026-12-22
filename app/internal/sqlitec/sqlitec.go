@@ -482,6 +482,8 @@ func (c *Conn) encodeArgs(args []driver.NamedValue) ([]byte, error) {
 
 func bytePtr(b []byte) *C.uchar { return (*C.uchar)(unsafe.Pointer(unsafe.SliceData(b))) }
 
+var errOneParam = errors.New("sqlite: ExecInts needs a statement with one parameter")
+
 type result struct{ changes, lastID int64 }
 
 func (r result) LastInsertId() (int64, error) { return r.lastID, nil }
@@ -778,29 +780,40 @@ func (r *Rows) fill(size int) error {
 	}
 }
 
+// more makes sure a row is left in the buffer, reading the next batch when it
+// is empty. It returns false after the last row.
+func (r *Rows) more() (bool, error) {
+	if r.left > 0 {
+		return true, nil
+	}
+	if r.err != nil {
+		return false, r.err
+	}
+	if r.done {
+		return false, nil
+	}
+	if r.ctx != nil {
+		if err := r.ctx.Err(); err != nil {
+			return false, err
+		}
+	}
+	if len(r.buf) < fullRowsBuf {
+		r.buf = make([]byte, fullRowsBuf)
+	}
+	if err := r.fill(len(r.buf)); err != nil {
+		return false, err
+	}
+	return r.left > 0, nil
+}
+
 // Next implements driver.Rows.
 func (r *Rows) Next(dest []driver.Value) error {
-	if r.left == 0 {
-		if r.err != nil {
-			return r.err
-		}
-		if r.done {
-			return io.EOF
-		}
-		if r.ctx != nil {
-			if err := r.ctx.Err(); err != nil {
-				return err
-			}
-		}
-		if len(r.buf) < fullRowsBuf {
-			r.buf = make([]byte, fullRowsBuf)
-		}
-		if err := r.fill(len(r.buf)); err != nil {
-			return err
-		}
-		if r.left == 0 {
-			return io.EOF
-		}
+	more, err := r.more()
+	if err != nil {
+		return err
+	}
+	if !more {
+		return io.EOF
 	}
 	r.left--
 	b, p := r.buf[:r.end], r.pos

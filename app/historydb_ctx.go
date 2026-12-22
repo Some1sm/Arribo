@@ -673,12 +673,12 @@ func (h *HistoryDB) inspectIncident(opts *Obj) (*Obj, error) {
 	return h.inspectIncidentCtx(context.Background(), opts)
 }
 
-func (h *HistoryDB) getOrComputeCsvPhantomSnapshot(hoursBack float64) (*csvPhantomSnapshot, *dbReader, error) {
+func (h *HistoryDB) getOrComputeCsvPhantomSnapshot(hoursBack float64) (*csvPhantomSnapshot, error) {
 	return h.getOrComputeCsvPhantomSnapshotCtx(context.Background(), hoursBack)
 }
 
-func (h *HistoryDB) getCsvFilterSnapshot(hoursBack float64, table string) (*csvPhantomSnapshot, *csvTableSnapshot, *dbReader, bool, error) {
-	return h.getCsvFilterSnapshotCtx(context.Background(), hoursBack, table)
+func (h *HistoryDB) getCsvFilterSnapshot(hoursBack float64, src csvSource) (*csvPhantomSnapshot, *csvRowCounts, error) {
+	return h.getCsvFilterSnapshotCtx(context.Background(), hoursBack, src)
 }
 
 func (h *HistoryDB) signalEvidence(vehicleID, fromTs, toTs any) *Obj {

@@ -11,6 +11,8 @@ import (
 	"log"
 	"math"
 	"runtime/debug"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -234,7 +236,27 @@ func (h *HistoryDB) aggregateHourlyVisitStats() (*Obj, error) {
 // maximum window in hNetwork across DST transitions without unbounded growth.
 const railStationHourlyRetentionDays = 8
 
-// pruneTableBatched deletes expired rows from table in bounded rowid batches,
+// pruneBatchSQL deletes one batch of rows older than the cutoff. visits and
+// delays are ordered by operator or vehicle first, so their old rows are at
+// the start of each one's run: the walk visits every run once.
+func pruneBatchSQL(table, tsCol string, batchSize int) string {
+	clustered := map[string][2]string{"stop_visits": {"visits", "operator"}, "delay_logs": {"delays", "vehicle"}}
+	c, ok := clustered[table]
+	if !ok {
+		return fmt.Sprintf("DELETE FROM %s WHERE rowid IN (SELECT rowid FROM %s WHERE %s < ? LIMIT %d)", table, table, tsCol, batchSize)
+	}
+	return strings.NewReplacer("@table", c[0], "@run", c[1], "@ts", tsCol, "@n", strconv.Itoa(batchSize)).Replace(`
+          WITH RECURSIVE runs(r) AS (
+            SELECT MIN(@run) FROM @table
+            UNION ALL
+            SELECT (SELECT MIN(@run) FROM @table WHERE @run > r) FROM runs WHERE r IS NOT NULL
+          )
+          DELETE FROM @table WHERE (@run, @ts, id) IN (
+            SELECT t.@run, t.@ts, t.id FROM runs CROSS JOIN @table t
+            WHERE t.@run = runs.r AND t.@ts < ? LIMIT @n)`)
+}
+
+// pruneTableBatched deletes expired rows from table in bounded batches,
 // acquiring and releasing h.writeMu per batch and yielding briefly between
 // chunks so concurrent live ingestion writers do not stall.
 func (h *HistoryDB) pruneTableBatched(table, tsCol string, cutoff any, batchSize int) (float64, error) {
@@ -242,7 +264,7 @@ func (h *HistoryDB) pruneTableBatched(table, tsCol string, cutoff any, batchSize
 		batchSize = pruneBatchSize
 	}
 	mctx := h.maintContext()
-	q := fmt.Sprintf("DELETE FROM %s WHERE rowid IN (SELECT rowid FROM %s WHERE %s < ? LIMIT %d)", table, table, tsCol, batchSize)
+	q := pruneBatchSQL(table, tsCol, batchSize)
 	var total float64
 	for {
 		if h.isClosed() {
