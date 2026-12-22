@@ -4,8 +4,8 @@ import { LANG_EVENT, t } from '../../../shared/i18n/runtime';
 import { reducedMotion } from '../../../shared/settings';
 import { setExplore } from '../state/explore';
 import { withLineMap } from '../state/lineMap';
-import { reordering, stopReordering } from '../state/reorder';
-import { activeLine, direction } from '../state/route';
+import { reordering, reorderingNow, stopReordering } from '../state/reorder';
+import { activeLine, direction, routeNow } from '../state/route';
 import { cancelTrail } from '../state/vehicleActions';
 import { createCardOrder, type CardOrder } from './layout/cardOrder';
 import { useExplore } from './layout/explore';
@@ -46,7 +46,7 @@ export default function LineView(props: { active: boolean }) {
   });
 
   // Another line starts at the top; a trail belongs to the line and direction it was asked on.
-  let line = activeLine();
+  let line = routeNow().line;
   createEffect(() => [activeLine(), direction()] as const, ([next]) => {
     cancelTrail();
     withLineMap((map) => map.clearTrail());
@@ -58,7 +58,7 @@ export default function LineView(props: { active: boolean }) {
 
   onSettled(() => {
     order = createCardOrder(grid, () => withLineMap((map) => map.refreshSize()));
-    order.setReordering(reordering());
+    order.setReordering(reorderingNow());
     grid.addEventListener('arribo:reorder-done', stopReordering);
     const relabel = () => queueMicrotask(() => order?.relabel());
     document.addEventListener(LANG_EVENT, relabel);
