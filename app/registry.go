@@ -153,7 +153,7 @@ func (r *TrackerRegistry) searchStopsAndLines(query any, limit int) []any {
 		return []any{}
 	}
 	normQ := reRegSearchStrip.ReplaceAllLiteralString(q, "")
-	fq := foldStationName(q)
+	fq := foldQuery(q)
 	tokens := splitSearchTokens(fq)
 	results := []any{}
 

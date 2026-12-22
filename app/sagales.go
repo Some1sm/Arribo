@@ -887,7 +887,7 @@ func (p *sagalesPoller) publishCatalog() {
 		op.Profiles[win.Code] = followRoads(prof)
 	}
 	if len(op.Lines) > 0 {
-		rtCatalog.Store(sagalesAgencyID, op)
+		storeRTCatalog(sagalesAgencyID, op)
 	}
 }
 

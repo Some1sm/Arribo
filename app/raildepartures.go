@@ -227,6 +227,7 @@ func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID str
 					continue
 				}
 				d.DepartUnix = ref.Unix() + sec.Int64
+				d.Headsign = tidyName(d.Headsign)
 				out = append(out, d)
 				added++
 			}

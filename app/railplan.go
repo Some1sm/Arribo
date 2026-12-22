@@ -954,9 +954,9 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 			l.Agency = agency
 			l.Trip = interner.intern(l.Trip)
 			l.Line = interner.intern(l.Line)
-			l.Headsign = interner.intern(l.Headsign)
-			l.BoardStop, l.BoardName = interner.intern(l.BoardStop), interner.intern(l.BoardName)
-			l.AlightStop, l.AlightName = interner.intern(l.AlightStop), interner.intern(l.AlightName)
+			l.Headsign = interner.intern(tidyName(l.Headsign))
+			l.BoardStop, l.BoardName = interner.intern(l.BoardStop), interner.intern(tidyName(l.BoardName))
+			l.AlightStop, l.AlightName = interner.intern(l.AlightStop), interner.intern(tidyName(l.AlightName))
 			l.BoardKey, l.AlightKey = interner.internKey(l.BoardKey), interner.internKey(l.AlightKey)
 			l.Board, l.Alight = refUnix+bsec.Int64, refUnix+asec.Int64
 			*dst = appendRailLeg(*dst, l)

@@ -127,7 +127,7 @@ func (t *rtTimetable) tripLine(ctx context.Context, tripID string) string {
 // tripHeadsign is a trip's headsign (the import fills a missing one with its
 // last station), or "".
 func (t *rtTimetable) tripHeadsign(ctx context.Context, tripID string) string {
-	return t.lookupString(ctx, "H\x00"+tripID, `SELECT COALESCE(headsign, '') FROM trips WHERE trip_id = ? LIMIT 1`, tripID)
+	return tidyName(t.lookupString(ctx, "H\x00"+tripID, `SELECT COALESCE(headsign, '') FROM trips WHERE trip_id = ? LIMIT 1`, tripID))
 }
 
 func (t *rtTimetable) routeLine(ctx context.Context, routeID string) string {

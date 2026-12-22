@@ -622,7 +622,7 @@ func (p *rtPoller) syncTimetable(ctx context.Context) {
 			if p.src.AgencyID == movSarbusAgencyID {
 				op = normalizeMovSarbusCatalog(op)
 			}
-			rtCatalog.Store(p.src.AgencyID, op)
+			storeRTCatalog(p.src.AgencyID, op)
 			syncSecondaryRtCatalogs(p.src.AgencyID)
 		}
 	} else {

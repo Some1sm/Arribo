@@ -137,7 +137,7 @@ func modeSearchRank(mode string) int {
 // searchCatalogLines returns up to limit openable lines across all non-Mataró
 // operators in rtCatalog matching q by code, route name, or operator name.
 func searchCatalogLines(q string, limit int) []any {
-	fq := foldStationName(q)
+	fq := foldQuery(q)
 	if fq == "" || limit <= 0 {
 		return nil
 	}

@@ -187,7 +187,7 @@ func buildMovLineRouteAndProfile(agencyID string, seedID int, l movLine, routes 
 	route := rtRoute{
 		RouteIDs:  []string{strconv.Itoa(seedID)},
 		Code:      l.Code,
-		Name:      l.Name,
+		Name:      tidyName(l.Name),
 		Color:     strings.ToUpper(l.Color),
 		TextColor: strings.ToUpper(l.TextColor),
 		RouteType: 3,
@@ -580,7 +580,7 @@ func publishMovVallesAndLleidaStatic(s *movStatic) {
 	// CV1-CV5) remain here, so Sarbus routes are never listed twice.
 	vallesOp := buildMovCatalogFromStatic(movVallesAgencyID, movVallesActiveSeedLines(), snap)
 	if len(vallesOp.Lines) > 0 {
-		rtCatalog.Store(movVallesAgencyID, vallesOp)
+		storeRTCatalog(movVallesAgencyID, vallesOp)
 	} else if movSarbusNapActive() {
 		rtCatalog.Delete(movVallesAgencyID)
 		movVallesProfileCache.prune(movVallesAgencyID, nil, currentGencatBusCatalog())
@@ -590,7 +590,7 @@ func publishMovVallesAndLleidaStatic(s *movStatic) {
 		baseLleida = v.(*rtCatalogOp)
 	}
 	if merged := mergeLleidaInterurbanCatalog(baseLleida); merged != nil && len(merged.Lines) > 0 {
-		rtCatalog.Store(movLleidaAgencyID, merged)
+		storeRTCatalog(movLleidaAgencyID, merged)
 	}
 }
 

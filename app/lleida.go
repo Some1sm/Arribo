@@ -503,7 +503,7 @@ func lleidaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 		deps = append(deps, O(
 			"tripId", nil,
 			"vehicleId", nil,
-			"destination", strOrNil(a.Headsign),
+			"destination", strOrNil(tidyName(a.Headsign)),
 			"direction", strOrNil(direction),
 			"departureTime", hhmm,
 			"scheduledTime", schedTime,

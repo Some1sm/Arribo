@@ -404,7 +404,7 @@ func stopSearchRank(h *indexedCatalogStop, fq string) uint64 {
 }
 
 func searchOperatorStops(ops []operatorInfo, q string, limit int) []any {
-	fq := foldStationName(q)
+	fq := foldQuery(q)
 	if utf16Count(fq) < 2 || limit <= 0 {
 		return nil
 	}

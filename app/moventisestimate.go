@@ -469,7 +469,7 @@ func movVehicleJSON(s *movStatic, line movLine, rt movRoute, pt *movPoint, km fl
 		"lineId", float64(rt.LineID),
 		"lineCode", code,
 		"lineRef", movAgencyID+":"+code,
-		"lineName", strOrNil(line.Name),
+		"lineName", strOrNil(tidyName(line.Name)),
 		"color", strOrNil(line.Color),
 		"textColor", strOrNil(line.TextColor),
 		"direction", numToString(float64(rt.Trayecto)),
@@ -587,7 +587,7 @@ func (s *Server) hMoventis(q *xreq, res *xres) error {
 			for _, rt := range snap.Static.Routes[id] {
 				routes = append(routes, O("trayecto", float64(rt.Trayecto), "desc", rt.Desc, "dest", rt.Dest, "stops", float64(len(rt.Stops))))
 			}
-			lines = append(lines, O("id", float64(id), "code", strOrNil(l.Code), "name", strOrNil(l.Name), "color", strOrNil(l.Color),
+			lines = append(lines, O("id", float64(id), "code", strOrNil(l.Code), "name", strOrNil(tidyName(l.Name)), "color", strOrNil(l.Color),
 				"textColor", strOrNil(l.TextColor), "lineRef", movAgencyID+":"+l.Code, "routes", routes))
 		}
 		// The live counters (a short lock on the poller, no database).

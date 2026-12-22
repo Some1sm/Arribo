@@ -914,7 +914,7 @@ func ambVehicleJSONWithPreds(s *movStatic, id int, line movLine, v ambVeh, preds
 		"lineId", float64(id),
 		"lineCode", code,
 		"lineRef", movAgencyID+":"+code,
-		"lineName", strOrNil(line.Name),
+		"lineName", strOrNil(tidyName(line.Name)),
 		"color", strOrNil(line.Color),
 		"textColor", strOrNil(line.TextColor),
 		"direction", numToString(float64(dirID)),
