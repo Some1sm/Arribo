@@ -135,7 +135,6 @@ body[data-dades-scope="est"] #operators-section,
 body[data-dades-scope="est"] .dades-bus-scope-only { display: none !important; }
 .dades-mov-section { margin-bottom: 1.5rem; }
 .dades-mov-dist-body { display: flex; flex-direction: column; gap: var(--space-4); padding-top: var(--space-2); }
-#gps-gaps-lines.is-dynamic-lines { display: flex; flex-wrap: wrap; }
 .observatori-mode-toggle-group[hidden] { display: none; }
 .line-chip[data-line] { background: var(--line-color, var(--action)); color: var(--line-ink, var(--on-action)); }
 .dades-mov-name { margin-left: var(--space-2); color: var(--text-secondary); font-weight: 500; }

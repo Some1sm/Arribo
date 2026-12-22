@@ -32,27 +32,34 @@
 .gps-gaps-filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.gps-gaps-filters label {
+  display: grid;
+  gap: 4px;
+  min-width: 9rem;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
 }
 
 @media (max-width: 768px) {
-  .gps-gaps-filters,
+  .gps-gaps-filters {
+    width: 100%;
+  }
+
+  .gps-gaps-filters label {
+    flex: 1 1 8rem;
+    min-width: 0;
+  }
+
   .gps-gaps-filters .observatori-mode-toggle-group {
     width: 100%;
   }
 
-  #gps-gaps-lines {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: var(--space-2);
-    padding: var(--space-2);
-  }
-
-  #gps-gaps-lines .observatori-pill-btn:first-child {
-    grid-column: 1 / -1;
-  }
-
   .gps-gaps-filters .observatori-pill-btn {
+    flex: 1;
     justify-content: center;
     min-width: var(--target-size-min);
     min-height: var(--target-size-min);
@@ -61,41 +68,40 @@
   }
 }
 
-.gps-gaps-filters .observatori-mode-toggle-group {
-  flex-wrap: wrap;
+/* The previous answer stays, faded, while the next one loads. */
+.gps-figures,
+.gps-gaps-layout {
+  transition: opacity 150ms cubic-bezier(0.2, 0, 0, 1);
 }
 
-/* Minimum losses at one spot: hides the one-off points in a busy period. */
-.gps-gaps-min {
-  gap: 0.5rem;
-  padding: 0.2rem 0.6rem;
-  font-size: 0.78rem;
-  color: var(--text-secondary);
+.gps-gaps-card[aria-busy="true"] .gps-figures,
+.gps-gaps-card[aria-busy="true"] .gps-gaps-layout {
+  opacity: 0.6;
 }
 
-.gps-gaps-min[hidden] {
-  display: none;
+.gps-figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
 }
 
-.gps-gaps-min input[type="range"] {
-  width: 9rem;
-  margin: 0;
-  accent-color: var(--brand-primary);
-  cursor: pointer;
+.gps-figures .kpi {
+  padding: var(--space-3) var(--space-4);
 }
 
-.gps-gaps-min output {
-  min-width: 2.4rem;
-  font-weight: 700;
-  color: var(--text-primary);
-  font-variant-numeric: tabular-nums;
-}
-
-@media (max-width: 600px) {
-  .gps-gaps-min input[type="range"] {
-    flex: 1;
-    width: auto;
+@media (max-width: 640px) {
+  .gps-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .gps-figures .kpi:last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+.gps-picked-bus {
+  margin-bottom: var(--space-3);
 }
 
 .gps-gaps-summary {
@@ -105,17 +111,16 @@
   color: var(--text-secondary);
 }
 
-.gps-gaps-summary strong {
-  color: var(--text-primary);
+.gps-gaps-summary[hidden] {
+  display: none;
 }
 
-/* The map column stretches to the height of the list beside it, so there is
-   no empty band under the map when the list is the taller of the two. */
+/* The map keeps its height and stays in view beside the longer column. */
 .gps-gaps-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-columns: minmax(0, 1fr) 340px;
   gap: 1rem;
-  align-items: stretch;
+  align-items: start;
 }
 
 .gps-gaps-map-wrap {
@@ -124,10 +129,16 @@
   min-width: 0;
 }
 
+@media (min-width: 901px) {
+  .gps-gaps-map-wrap {
+    position: sticky;
+    top: 8.5rem;
+  }
+}
+
 .gps-gaps-map-box {
   position: relative;
-  flex: 1 1 auto;
-  min-height: 420px;
+  height: 440px;
 }
 
 .gps-gaps-map {
@@ -162,16 +173,38 @@
 .gps-gaps-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem 1rem;
+  align-items: center;
+  gap: 0.2rem 1rem;
   margin-top: 0.5rem;
   font-size: 0.74rem;
   color: var(--text-secondary);
 }
 
-.gps-gaps-legend span {
+.gps-gaps-legend > span,
+.gps-gaps-legend label {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
+}
+
+.gps-gaps-legend label {
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.gps-gaps-legend input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--brand-primary);
+}
+
+/* The place of a spot in the list, over its circle. */
+.gps-gaps-map-rank {
+  color: white;
+  font: 800 0.72rem/20px var(--font-sans);
+  text-align: center;
+  text-shadow: 0 0 3px rgb(0 0 0 / 0.9), 0 0 1px rgb(0 0 0 / 0.9);
 }
 
 .gps-gaps-dot {
@@ -185,11 +218,6 @@
 .gps-gaps-dot.recurrent {
   border-color: var(--danger);
   background: var(--danger-tint);
-}
-
-.gps-gaps-line {
-  width: 18px;
-  border-top: 2px dashed var(--status-estimated);
 }
 
 /* Beside the map (under it on a phone): the selected hotspot's detail, then
@@ -307,6 +335,10 @@
 
 .gps-gaps-item-main .observatori-line-badge {
   margin-right: 0.25rem;
+}
+
+.gps-gaps-item-who {
+  white-space: nowrap;
 }
 
 .gps-gaps-item-count {

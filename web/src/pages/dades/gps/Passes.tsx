@@ -29,7 +29,7 @@ function Result(props: { data: GapPasses; days: number; count: number; asked: nu
   const Loser = (row: { bus: PassBus }) => (
     <li>
       <span>
-        <For each={row.bus.lines.slice(0, 2)}>{(code) => <LineChip code={code} agency="mataro" />}</For>
+        <span class="gps-gaps-popup-lines"><For each={row.bus.lines.slice(0, 2)}>{(code) => <LineChip code={code} agency="mataro" />}</For></span>
         <span>{row.bus.vehicleId}</span>
         <b>{t('dades.gpsPassesLostOf', { lost: row.bus.lost, total: row.bus.lost + row.bus.gpsPasses })}</b>
       </span>
@@ -38,6 +38,7 @@ function Result(props: { data: GapPasses; days: number; count: number; asked: nu
   return (
     <>
       <h5>{t('dades.gpsPassesTitle')}</h5>
+      <p class="gps-gaps-passes-verdict">{passesVerdict(props.data)}</p>
       <p><Rich text={summary()} /></p>
       <Show when={losers().length}>
         <ul class="gps-gaps-popup-paths">
@@ -47,7 +48,6 @@ function Result(props: { data: GapPasses; days: number; count: number; asked: nu
       <Show when={clean().length}>
         <p>{always()}</p>
       </Show>
-      <p class="gps-gaps-passes-verdict">{passesVerdict(props.data)}</p>
       <Show when={props.count > props.asked}>
         <p>{t('dades.gpsPassesRecentNote', { n: props.asked })}</p>
       </Show>

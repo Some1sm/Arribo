@@ -35,56 +35,67 @@ export function lastSeen(value: unknown): string {
     : '—';
 }
 
-/** The sentence over the map, with the `<strong>` marks Rich draws. */
-export function summaryText(data: GpsGaps, agency: string, shown: number, min: number): string {
+export interface Figure {
+  label: string;
+  value: string;
+  note: string;
+}
+
+const periodOf = (data: GpsGaps) => (data.days === 1 ? t('dades.gpsPeriod24h') : t('dades.gpsPeriodLastDays', { n: data.days ?? 1 }));
+const repeats = (data: GpsGaps) => (data.cells ?? []).filter((c) => c.recurrent).length;
+
+/** How many losses, how long they last and how many happen where it keeps happening. */
+export function figures(data: GpsGaps, agency: string): Figure[] {
   const stopMode = data.signalMode === 'stop';
-  const rail = isRailAgency(data.agency || agency);
   const totals = data.totals ?? {};
-  const all = data.cells ?? [];
-  const period = data.days === 1 ? t('dades.gpsPeriod24h') : t('dades.gpsPeriodLastDays', { n: data.days ?? 1 });
-  const left: string[] = [];
-  if (totals.atTerminal) left.push(t('dades.gpsExcludedTerminal', { n: totals.atTerminal }));
-  if (totals.feedWide) left.push(t('dades.gpsExcludedFeed', { n: totals.feedWide }));
-  const leftText = left.length ? t('dades.gpsExcludedText', { items: left.join(t('dades.gpsExcludedJoin')) }) : '';
-
-  if (!totals.mapped) {
-    const onLine = data.lineCode ? t('dades.gpsOnLine', { line: data.lineCode }) : '';
-    return stopMode ? t('dades.gpsStopEmpty', { onLine, period }) : t('dades.gpsEmptySummary', { onLine, period, left: leftText });
-  }
-
-  const onLine = data.lineCode ? t('dades.gpsOnLine', { line: data.lineCode }) : '';
-  const median = gapDuration(totals.medianGapSec);
-  const common = { mapped: totals.mapped, onLine, period: period, median };
+  const spots = data.cells?.length ?? 0;
   const vehicles = totals.vehicles ?? 0;
-  let text: string;
-  if (data.vehicleId) text = t('dades.gpsSummaryBus', common);
-  else if (stopMode) text = t('dades.gpsStopSummaryAll', { ...common, vehicles });
-  else if (rail) text = t('dades.gpsSummaryAllRail', { ...common, vehicles });
-  else text = t('dades.gpsSummaryAll', { ...common, vehicles });
+  const word = vehicleWord(vehicles, stopMode, isRailAgency(data.agency || agency));
+  const picked = data.vehicleId ? data.buses?.find((b) => b.vehicleId === data.vehicleId) : undefined;
+  const repeated = repeats(data);
+  const third = data.vehicleId
+    // One bus: repeating needs two of them, so say in how many places instead.
+    ? { label: t('dades.gpsFigSpots'), value: String(spots), note: picked ? t('dades.gpsFigShared', { pct: picked.sharedPct ?? 0 }) : '' }
+    : {
+      label: t('dades.gpsFigRepeat'),
+      value: `${repeated ? totals.recurrentShare ?? 0 : 0}%`,
+      note: !repeated ? t('dades.gpsFigNoRepeat') : t(repeated === 1 ? 'dades.gpsFigRepeatOne' : 'dades.gpsFigRepeatMany', { n: repeated }),
+    };
+  return [
+    {
+      label: t(stopMode ? 'dades.gpsFigLossesStop' : 'dades.gpsFigLosses'),
+      value: String(totals.mapped ?? 0),
+      note: data.vehicleId ? t('dades.gpsFigIn', { period: periodOf(data) }) : t('dades.gpsFigWho', { n: vehicles, word, period: periodOf(data) }),
+    },
+    { label: t('dades.gpsFigMedian'), value: gapDuration(totals.medianGapSec), note: t('dades.gpsFigMedianNote') },
+    third,
+  ];
+}
 
-  // One bus: "recurrent" needs two buses, so say where instead.
-  const recurrent = all.filter((c) => c.recurrent).length;
-  if (data.vehicleId) {
-    const picked = data.buses?.find((b) => b.vehicleId === data.vehicleId);
-    text += t('dades.gpsBusWhere', {
-      n: all.length,
-      spots: all.length === 1 ? t('dades.gpsSpotOne') : t('dades.gpsSpotMany'),
-      shared: picked ? t('dades.gpsBusWhereShared', { pct: picked.sharedPct ?? 0 }) : '',
-    });
-  } else if (recurrent) {
-    const word = recurrent === 1 ? t('dades.gpsRecurrentOne') : t('dades.gpsRecurrentMany');
-    text += t('dades.gpsRecurrentShare', { share: totals.recurrentShare ?? 0, n: recurrent, word: word });
-  } else text += t('dades.gpsNoRecurrent');
+export function emptyText(data: GpsGaps): string {
+  const at = { onLine: data.lineCode ? t('dades.gpsOnLine', { line: data.lineCode }) : '', period: periodOf(data) };
+  return t(data.signalMode === 'stop' ? 'dades.gpsStopEmpty' : 'dades.gpsEmptySummary', at);
+}
 
-  text += leftText;
-  if (min > 1) {
-    text += shown === 1 ? t('dades.gpsSliderSingle', { min, total: all.length }) : t('dades.gpsSliderMany', { shown, min, total: all.length });
-  }
+/** The losses left out of the figures, and the buses hidden from the map. */
+export function notCounted(data: GpsGaps): string {
+  const { atTerminal, feedWide } = data.totals ?? {};
+  const left: string[] = [];
+  if (atTerminal) left.push(t('dades.gpsExcludedTerminal', { n: atTerminal }));
+  if (feedWide) left.push(t('dades.gpsExcludedFeed', { n: feedWide }));
   const hidden = data.hidden ?? [];
-  if (hidden.length) {
-    text += t('dades.gpsHiddenNote', { n: hidden.length, word: vehicleWord(hidden.length, false, rail), ids: hidden.join(', ') });
-  }
-  return text;
+  return [
+    left.length ? t('dades.gpsExcludedText', { items: left.join(t('dades.gpsExcludedJoin')) }) : '',
+    hidden.length ? t('dades.gpsHiddenNote', { n: hidden.length, word: vehicleWord(hidden.length, false, false), ids: hidden.join(', ') }) : '',
+  ].filter(Boolean).join(' ');
+}
+
+/**
+ * One-off losses are everywhere and bury the spots where it keeps happening: unless the reader
+ * says otherwise they stay off the map as soon as there are a few of those.
+ */
+export function singlesByDefault(data: GpsGaps): boolean {
+  return Boolean(data.vehicleId) || repeats(data) < 3;
 }
 
 /** What the passes past a spot say about it: the place, or the buses that lost it. */

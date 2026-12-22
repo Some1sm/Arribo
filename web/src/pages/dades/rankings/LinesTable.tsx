@@ -100,7 +100,7 @@ export function LinesTable(props: LinesTableProps) {
                 {header('onTimePercentage', t('dades.colOnTimePct'))}
                 {header('maxDelay', t('dades.colMaxDelay'), 'observatori-col-desktop')}
                 {header('sampleCount', t('dades.colVisits'), 'observatori-col-desktop')}
-                {header('agency', t('dades.gpsAgencyAria'), 'observatori-col-desktop')}
+                {header('agency', t('cmp.operator'), 'observatori-col-desktop')}
               </tr>
             </thead>
             <tbody>

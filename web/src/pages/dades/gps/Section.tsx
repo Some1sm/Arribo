@@ -1,4 +1,4 @@
-/** "Where buses lose GPS": filters, the sentence, the map with its list and the ranking of buses. */
+/** "Where buses lose GPS": two lists to choose from, three figures, the map with its list and the ranking of buses. */
 import { createEffect, createMemo, createSignal, flush, onSettled, Show, untrack } from 'solid-js';
 import type { GapCell } from '../../../shared/api/gaps';
 import { t } from '../../../shared/i18n/runtime';
@@ -13,20 +13,20 @@ import { GapDetail } from './Detail';
 import { createSpotExtras } from './extras';
 import { GapFilters } from './Filters';
 import { GapList } from './List';
-import { summaryText } from './model';
-import { Rich } from '../common/Rich';
+import { GapFigures } from './Figures';
+import { HowCounted } from './HowCounted';
+import { emptyText, singlesByDefault } from './model';
 
 export default function GpsSection(props: GpsProps) {
   const gaps = createGaps();
   const extras = createSpotExtras();
   const [choice, setChoice] = createSignal<Filters>(untrack(() => defaultFilters(props.locked)));
-  const [minChoice, setMin] = createSignal(1);
+  /** The reader's word on one-off losses; null leaves it to `singlesByDefault`. */
+  const [singlesChoice, setSingles] = createSignal<boolean | null>(null);
   const [selected, setSelected] = createSignal<GapCell | null>(null);
   let mapElement!: HTMLDivElement;
   let map: GapsMap | null = null;
   const [mapReady, setMapReady] = createSignal(false);
-  // Framed on a new answer and when the slider is let go, not while it is dragged.
-  let fit = true;
 
   const data = () => gaps.loaded().data;
   const agency = () => data()?.agency || choice().agency;
@@ -34,10 +34,11 @@ export default function GpsSection(props: GpsProps) {
   const rail = () => isRailAgency(agency());
   const stopMode = () => data()?.signalMode === 'stop';
   const allCells = createMemo(() => data()?.cells ?? []);
-  const max = () => allCells().reduce((m, c) => Math.max(m, c.count || 0), 1);
-  const min = () => Math.min(Math.max(1, minChoice()), max());
-  const cells = createMemo(() => (min() > 1 ? allCells().filter((c) => c.count >= min()) : allCells()));
+  const singles = () => allCells().filter((c) => !c.recurrent).length;
+  const showSingles = () => singlesChoice() ?? (data() ? singlesByDefault(data()!) : true);
+  const cells = createMemo(() => (showSingles() ? allCells() : allCells().filter((c) => c.recurrent)));
   const mapped = () => Boolean(data()?.totals?.mapped);
+  const faulty = () => data()?.buses?.some((b) => b.verdict === 'suspect') || Boolean(choice().hide);
 
   const set = (patch: Partial<Filters>) => {
     const next = { ...choice(), ...patch };
@@ -100,36 +101,15 @@ export default function GpsSection(props: GpsProps) {
   });
 
   createEffect(theme, (next) => map?.setTheme(next));
-  createEffect(data, () => {
-    fit = true;
-  });
   createEffect(
-    () => ({ ready: mapReady(), data: data(), min: min() }),
-    ({ ready, data: answer, min: least }) => {
+    () => ({ ready: mapReady(), data: data(), cells: cells() }),
+    ({ ready, data: answer, cells: shown }) => {
       setSelected(null);
       if (!ready) return;
-      map?.show(
-        answer?.totals?.mapped ? { cells: answer.cells ?? [], gaps: answer.gaps ?? [], stopMode: answer.signalMode === 'stop' } : null,
-        least,
-        fit,
-      );
-      fit = false;
+      map?.show(answer?.totals?.mapped ? { cells: shown, gaps: answer.gaps ?? [], all: answer.cells ?? [], stopMode: answer.signalMode === 'stop' } : null);
     },
   );
   createEffect(selected, (cell) => map?.select(cell));
-
-  const onMin = (value: number, released: boolean) => {
-    if (released) fit = true;
-    setMin(value);
-    // Letting go on the value already drawn still frames it.
-    if (released) {
-      flush();
-      if (fit && data()?.totals?.mapped) {
-        map?.show({ cells: allCells(), gaps: data()!.gaps ?? [], stopMode: stopMode() }, min(), true);
-        fit = false;
-      }
-    }
-  };
 
   const busChip = () => data()?.vehicleId || '';
   const empty = () => {
@@ -139,53 +119,33 @@ export default function GpsSection(props: GpsProps) {
     return '';
   };
 
-  function Summary() {
+  /** What is going on with the answer; empty when the figures speak for themselves. */
+  function Status() {
     const note = () => gaps.loaded().note;
     const kept = () => (data() ? t('dades.gpsKeptPrev') : '');
+    const text = () => {
+      const n = note();
+      if (n?.kind === 'loading') return data() ? '' : t('dades.gpsLoading');
+      if (n?.kind === 'rate') return t('dades.gpsRateLimited', { s: n.seconds, kept: kept() });
+      if (n?.kind === 'error') return t('dades.gpsLoadError', { kept: kept() });
+      const d = data();
+      return d && !d.totals?.mapped ? emptyText(d) : '';
+    };
     return (
-      <p class="gps-gaps-summary" id="gps-gaps-summary" aria-live="polite">
-        <Show
-          when={!note()}
-          fallback={
-            <>
-              <Show when={note()?.kind === 'loading'}>{t('dades.gpsLoading')}</Show>
-              <Show when={note()?.kind === 'rate'}>
-                {t('dades.gpsRateLimited', { s: (note() as { seconds?: number } | null)?.seconds ?? 0, kept: kept() })}
-              </Show>
-              <Show when={note()?.kind === 'error'}>
-                {t('dades.gpsLoadError', { kept: kept() })}{' '}
-                <button type="button" class="observatori-pill-btn gps-bus-clear" data-gps-retry onClick={() => gaps.load(gapsUrl(choice(), daysOf(props.hours)))}>
-                  {t('dades.gpsRetry')}
-                </button>
-              </Show>
-            </>
-          }
-        >
-          <Show when={data()}>
-            {(d) => (
-              <>
-                <Show when={busChip()}>
-                  <button
-                    type="button"
-                    class="observatori-pill-btn active gps-bus-clear"
-                    data-gps-bus-clear
-                    aria-label={t('dades.gpsShowAllBusesAria')}
-                    onClick={() => pickBus('')}
-                  >
-                    {t('dades.gpsBusChip', { id: busChip() })}
-                  </button>{' '}
-                </Show>
-                <span><Rich text={summaryText(d(), choice().agency, cells().length, min())} /></span>
-              </>
-            )}
-          </Show>
+      <p class="gps-gaps-summary" id="gps-gaps-summary" aria-live="polite" hidden={!text()}>
+        {text()}
+        <Show when={note()?.kind === 'error'}>
+          {' '}
+          <button type="button" class="observatori-pill-btn gps-bus-clear" data-gps-retry onClick={() => gaps.load(gapsUrl(choice(), daysOf(props.hours)))}>
+            {t('dades.gpsRetry')}
+          </button>
         </Show>
       </p>
     );
   }
 
   return (
-    <section class="gps-gaps-card" id="gps-gaps-section" role="tabpanel" aria-labelledby="tab-dades-signal">
+    <section class="gps-gaps-card" id="gps-gaps-section" role="tabpanel" aria-labelledby="tab-dades-signal" aria-busy={gaps.loaded().note?.kind === 'loading' ? 'true' : 'false'}>
       <div class="gps-gaps-head">
         <div class="data-health-header-left">
           <SignalOffIcon />
@@ -194,7 +154,6 @@ export default function GpsSection(props: GpsProps) {
             <p class="gps-gaps-subtitle" id="gps-gaps-subtitle">
               {stopMode() ? t('dades.gpsStopSubtitle') : rail() ? t('dades.gpsSubtitleRail') : t('dades.gpsSubtitle')}
             </p>
-            <p class="gps-gaps-subtitle dades-all-only">{t('dades.gpsTrainsNote')}</p>
           </div>
         </div>
         <GapFilters
@@ -204,13 +163,28 @@ export default function GpsSection(props: GpsProps) {
           dataLines={data()?.lines ?? []}
           mode={mode()}
           agency={agency()}
-          min={min()}
-          max={max()}
           set={set}
-          onMin={onMin}
         />
       </div>
-      <Summary />
+      <Status />
+      <Show when={mapped() && data()}>
+        {(d) => (
+          <>
+            <Show when={busChip()}>
+              <button
+                type="button"
+                class="observatori-pill-btn active gps-picked-bus"
+                data-gps-bus-clear
+                aria-label={t('dades.gpsShowAllBusesAria')}
+                onClick={() => pickBus('')}
+              >
+                {t('dades.gpsBusChip', { id: busChip() })}
+              </button>
+            </Show>
+            <GapFigures data={d()} agency={choice().agency} />
+          </>
+        )}
+      </Show>
       <div class="gps-gaps-layout">
         <div class="gps-gaps-map-wrap">
           <div class="gps-gaps-map-box">
@@ -222,14 +196,19 @@ export default function GpsSection(props: GpsProps) {
               <i class="gps-gaps-dot recurrent" />
               <span id="gps-gaps-legend-recurrent">{rail() ? t('dades.gpsLegendRecurrentRail') : t('dades.gpsLegendRecurrent')}</span>
             </span>
-            <span>
-              <i class="gps-gaps-dot" />
-              <span>{t('dades.gpsTagSingle')}</span>
-            </span>
-            <span>
-              <i class="gps-gaps-line" />
-              <span>{t('dades.gpsLegendSegment')}</span>
-            </span>
+            <Show when={singles() && singles() < allCells().length && !busChip()}>
+              <label>
+                <input type="checkbox" id="gps-gaps-singles" checked={showSingles()} onChange={(e) => setSingles(e.currentTarget.checked)} />
+                <i class="gps-gaps-dot" />
+                <span>{t('dades.gpsShowSingles', { n: singles() })}</span>
+              </label>
+            </Show>
+            <Show when={agency() === 'mataro' && !busChip() && faulty()}>
+              <label>
+                <input type="checkbox" id="gps-gaps-hide" checked={Boolean(choice().hide)} onChange={(e) => set({ hide: e.currentTarget.checked ? 'suspect' : '', vehicle: '' })} />
+                <span>{t('dades.gpsHideFaulty')}</span>
+              </label>
+            </Show>
           </div>
         </div>
         <div class="gps-gaps-side">
@@ -258,6 +237,7 @@ export default function GpsSection(props: GpsProps) {
       <Show when={data()}>
         {(d) => <GapBuses data={d()} agency={agency()} rail={rail()} picked={choice().vehicle} onPick={pickBus} />}
       </Show>
+      <HowCounted data={data()} stopMode={stopMode()} rail={rail()} />
     </section>
   );
 }

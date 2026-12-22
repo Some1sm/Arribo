@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { busPanel, describeError, moventisPanel, railPanel } from '../../src/pages/dades/health/items';
 import { gapsUrl, createGaps, daysOf, defaultFilters } from '../../src/pages/dades/gps/controller';
-import { gapDuration, passesVerdict, regainMetres, summaryText } from '../../src/pages/dades/gps/model';
+import { emptyText, figures, gapDuration, notCounted, passesVerdict, regainMetres, singlesByDefault } from '../../src/pages/dades/gps/model';
 import { contextDetail, matchTrip, originOf, outcomeOf, shortTurnWhy, verdictOf, headlineOf } from '../../src/pages/dades/incidents/drilldown/model';
 import { delayChange, edgeRow } from '../../src/pages/dades/incidents/edges';
 import { failureOf } from '../../src/pages/dades/monthly/controller';
@@ -266,12 +266,29 @@ describe('GPS gaps', () => {
     expect(new Set([verdict({ gpsPasses: 2 }), verdict({ lost: 20, lossBuses: 2 }), verdict({ cleanBuses: 1 }), verdict({})]).size).toBe(4);
   });
 
-  it('notes what the slider and the bus filter leave out', () => {
-    const data = { success: true, days: 1, totals: { mapped: 3, vehicles: 2, medianGapSec: 100, atTerminal: 1 }, cells: [{}, {}] as never[], hidden: ['2699'] };
-    const text = summaryText(data, 'mataro', 1, 2);
+  const spots = (...repeats: boolean[]) => repeats.map((recurrent) => ({ recurrent })) as never[];
+
+  it('sums an answer up in three figures', () => {
+    const totals = { mapped: 30, vehicles: 2, medianGapSec: 100, recurrentShare: 64 };
+    const values = (over: object) => figures({ success: true, days: 7, totals, cells: spots(true, true, false), ...over }, 'mataro').map((f) => f.value);
+    expect(values({})).toEqual(['30', '1 min 40 s', '64%']);
+    expect(values({ cells: spots(false) })[2]).toBe('0%');
+    // One bus: in how many places.
+    expect(values({ vehicleId: '2601', buses: [{ vehicleId: '2601', sharedPct: 40 }] })[2]).toBe('3');
+    expect(emptyText({ success: true, lineCode: 'L4', totals: { mapped: 0 } })).toContain('L4');
+  });
+
+  it('says what is left out of the figures and of the map', () => {
+    const text = notCounted({ success: true, totals: { atTerminal: 12 }, hidden: ['2699'] });
+    expect(text).toContain('12');
     expect(text).toContain('2699');
-    expect(text).toContain('2');
-    expect(summaryText({ success: true, totals: { mapped: 0 } }, 'mataro', 0, 1)).toBeTruthy();
+    expect(notCounted({ success: true })).toBe('');
+  });
+
+  it('leaves one-off losses off the map once a few spots repeat', () => {
+    expect(singlesByDefault({ cells: spots(true, true, true, false) })).toBe(false);
+    expect(singlesByDefault({ cells: spots(true, true, false) })).toBe(true);
+    expect(singlesByDefault({ vehicleId: '2601', cells: spots(true, true, true, false) })).toBe(true);
   });
 
   it('sends one request for quick changes, keeps the map on a 429 and retries', async () => {

@@ -1,9 +1,12 @@
-/** The eight spots with most losses. */
-import { For } from 'solid-js';
+/** The spots with most losses; the first ones carry the same number on the map. */
+import { createSignal, For, Show } from 'solid-js';
 import type { GapCell } from '../../../shared/api/gaps';
 import { t } from '../../../shared/i18n/runtime';
 import { LineChip } from './LineChip';
-import { gapDuration, vehicleWord } from './model';
+import { vehicleWord } from './model';
+
+const FEW = 5;
+const MANY = 15;
 
 interface Props {
   cells: readonly GapCell[];
@@ -15,9 +18,12 @@ interface Props {
 }
 
 export function GapList(props: Props) {
+  const [all, setAll] = createSignal(false);
   return (
-    <ol class="gps-gaps-list" id="gps-gaps-list" aria-label={t('dades.gpsListAria')}>
-      <For each={props.cells.slice(0, 8)}>
+    <Show when={props.cells.length}>
+    <h4 class="gps-bus-title" id="gps-gaps-list-title">{t('dades.gpsListTitle')}</h4>
+    <ol class="gps-gaps-list" id="gps-gaps-list" aria-labelledby="gps-gaps-list-title">
+      <For each={props.cells.slice(0, all() ? MANY : FEW)}>
         {(cell, index) => (
           <li>
             <button
@@ -31,7 +37,7 @@ export function GapList(props: Props) {
                 <strong>{cell.stopName ? t('dades.gpsNearStop', { stop: cell.stopName }) : t('dades.gpsListNoNearStop')}</strong>
                 <span>
                   <For each={cell.lines}>{(code) => <><LineChip code={code} agency={props.agency} />{' '}</>}</For>
-                  {cell.vehicles} {vehicleWord(cell.vehicles, props.stopMode, props.rail)} · {t('dades.gpsListMedian', { val: gapDuration(cell.medianGapSec) })}
+                  <span class="gps-gaps-item-who">{cell.vehicles} {vehicleWord(cell.vehicles, props.stopMode, props.rail)}</span>
                 </span>
               </span>
               <span class="gps-gaps-item-count">
@@ -43,5 +49,11 @@ export function GapList(props: Props) {
         )}
       </For>
     </ol>
+    <Show when={props.cells.length > FEW}>
+      <button type="button" class="pill gps-more" data-gps-more="spots" aria-expanded={all() ? 'true' : 'false'} onClick={() => setAll(!all())}>
+        {t(all() ? 'dades.gpsLess' : 'dades.gpsMore')}
+      </button>
+    </Show>
+    </Show>
   );
 }

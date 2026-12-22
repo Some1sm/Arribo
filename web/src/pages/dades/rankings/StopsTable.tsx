@@ -146,7 +146,7 @@ export function StopsTable(props: StopsTableProps) {
               <tr>
                 {header('overallRank', t(all() ? 'dades.colRankStop' : 'dades.colRankStopBottleneck'), 'sticky-col')}
                 {header('lineCode', t('dades.contrastColLine'), 'observatori-col-desktop')}
-                {header('agency', t('dades.gpsAgencyAria'), 'observatori-col-desktop')}
+                {header('agency', t('cmp.operator'), 'observatori-col-desktop')}
                 {header('avgDelay', t('dades.peakAvgDelay'))}
                 {header('severeLatePct', t('dades.colSeverePct'))}
                 {header('criticalHourAvgDelay', t('dades.colCriticalHour'))}

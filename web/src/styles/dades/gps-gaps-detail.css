@@ -1,3 +1,17 @@
+.gps-more {
+  justify-self: start;
+  align-self: flex-start;
+}
+
+.gps-how {
+  margin-top: var(--space-5);
+}
+
+.gps-how p {
+  max-width: 70ch;
+  line-height: 1.5;
+}
+
 /* Which buses lose GPS the most, each against the others on its lines. */
 .gps-bus-block {
   display: grid;
@@ -20,8 +34,7 @@
   color: var(--text-primary);
 }
 
-.gps-bus-intro,
-.gps-bus-foot {
+.gps-bus-intro {
   margin: 0;
   font-size: 0.78rem;
   line-height: 1.45;
@@ -251,8 +264,6 @@
   }
 
   .gps-gaps-map-box {
-    flex: none;
-    min-height: 0;
     height: 320px;
   }
 }

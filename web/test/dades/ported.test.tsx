@@ -72,8 +72,8 @@ describe('/dades dictionaries', () => {
   it('keeps the Catalan GPS texts', () => {
     expect(all.ca).toMatchObject({
       'dades.gpsTitle': 'On perden el GPS els autobusos',
-      'dades.gpsSubtitle': "Llocs on un bus deixa d'enviar la seva posició durant 90 s o més i el mapa en directe l'ha d'estimar.",
-      'dades.gpsLegendRecurrent': 'Punt recurrent (3+ pèrdues, 2+ busos)',
+      'dades.gpsSubtitle': 'Llocs on els busos passen 90 s o més sense enviar la seva posició.',
+      'dades.gpsLegendRecurrent': 'Es repeteix (3+ pèrdues, 2+ busos)',
       'dades.gpsBusesTitle': 'Quins busos el perden més',
       'dades.gpsAllLines': 'Totes',
     });
@@ -81,8 +81,8 @@ describe('/dades dictionaries', () => {
   });
 
   it('does not drift in meaning', () => {
-    expect(all.ca!['dades.gpsStopSummaryAll']).toContain('mediana {median}');
-    expect(all.ca!['dades.gpsStopSummaryAll']).not.toContain('mitjana');
+    // The figure is a median: half of the losses are shorter.
+    expect(all.ca!['dades.gpsFigMedianNote']).toContain('meitat');
     expect(all.en!['dades.railScopeNote']).toContain('Thermometer');
     expect(all.en!['dades.railScopeNote']).not.toContain('Termòmetre');
     for (const lang of ['ca', 'es']) expect([lang, Object.values(all[lang]!).filter((v) => /\braw\b/i.test(v.replace(/\{\w+\}/g, '')))]).toEqual([lang, []]);

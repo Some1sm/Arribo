@@ -1,4 +1,4 @@
-/** Where buses lose GPS: a circle per spot, a dashed line per loss and the streets driven without it. */
+/** Where buses lose GPS: a circle per spot, the first ones numbered as in the list, and for the selected one where its buses went without it. */
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 import type { Gap, GapCell, GapPath } from '../shared/api/gaps';
@@ -13,8 +13,11 @@ export interface GapsMapOptions {
 }
 
 export interface GapsData {
+  /** The spots to draw, most losses first. */
   cells: readonly GapCell[];
+  /** Each names its spot by its position in `all`. */
   gaps: readonly Gap[];
+  all: readonly GapCell[];
   /** Per-stop mode has no street segment between loss and recovery. */
   stopMode: boolean;
 }
@@ -22,8 +25,12 @@ export interface GapsData {
 interface Entry {
   cell: GapCell;
   marker: L.CircleMarker;
-  lines: L.Polyline[];
+  /** 0 to 1: its losses against the busiest spot's. */
+  share: number;
 }
+
+/** As many as the list shows at first. */
+const NUMBERED = 5;
 
 const cssVar = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
@@ -33,38 +40,41 @@ export function createGapsMap(element: HTMLElement, options: GapsMapOptions) {
   const spots = L.layerGroup().addTo(map);
   const streets = L.layerGroup().addTo(map);
   let entries: Entry[] = [];
-  let orphans: L.Polyline[] = [];
   let source: GapsData | null = null;
   let selected: GapCell | null = null;
   let parts = new Map<number, Array<{ layer: L.Path; opacity: number }>>();
 
-  const style = (cell: GapCell, on: boolean): L.PathOptions => {
+  const style = ({ cell, share }: Entry, on: boolean): L.PathOptions => {
     const colour = cell.recurrent ? '#f43f5e' : '#f59e0b';
-    if (!on) return { color: colour, weight: 2, fillColor: colour, fillOpacity: cell.recurrent ? 0.5 : 0.28 };
+    if (!on) return { color: colour, weight: 1.5, opacity: 0.45 + 0.5 * share, fillColor: colour, fillOpacity: 0.18 + 0.5 * share };
     return { color: cssVar('--text-primary') || colour, weight: 3, fillColor: colour, fillOpacity: 0.75 };
   };
   const entryOf = (cell: GapCell) => entries.find((e) => e.cell === cell);
 
   const build = (data: GapsData) => {
-    source = data;
+    const busiest = data.cells.reduce((m, c) => Math.max(m, c.count || 0), 1);
     entries = data.cells.map((cell) => {
-      const marker = L.circleMarker([cell.lat, cell.lon], { radius: Math.min(26, 6 + 4 * Math.sqrt(cell.count)), ...style(cell, false) });
+      const share = (cell.count || 0) / busiest;
+      const marker = L.circleMarker([cell.lat, cell.lon], { radius: cell.recurrent ? 4 + 14 * share : 3 + 3 * share });
+      const entry = { cell, marker, share };
+      marker.setStyle(style(entry, false));
       marker.on('click', (event) => {
         L.DomEvent.stopPropagation(event);
         options.onSelect(cell);
       });
-      return { cell, marker, lines: [] };
+      return entry;
     });
-    orphans = [];
-    if (data.stopMode) return;
-    for (const g of data.gaps) {
-      if (g.lostLat === g.regainedLat && g.lostLon === g.regainedLon) continue;
-      const line = L.polyline([[g.lostLat, g.lostLon], [g.regainedLat, g.regainedLon]], {
-        color: '#fbbf24', weight: 2.5, opacity: 0.7, dashArray: '4 6', interactive: false,
-      });
-      const at = typeof g.cell === 'number' ? entries[g.cell] : undefined;
-      if (at) at.lines.push(line);
-      else orphans.push(line);
+  };
+
+  /** A dashed line per loss of the spot, from where the signal went to where it came back. */
+  const drawGaps = (cell: GapCell) => {
+    if (!source || source.stopMode) return;
+    const at = source.all.indexOf(cell);
+    for (const g of source.gaps) {
+      if (g.cell !== at || (g.lostLat === g.regainedLat && g.lostLon === g.regainedLon)) continue;
+      streets.addLayer(L.polyline([[g.lostLat, g.lostLon], [g.regainedLat, g.regainedLon]], {
+        color: '#fbbf24', weight: 2.5, opacity: 0.8, dashArray: '4 6', interactive: false,
+      }));
     }
   };
 
@@ -78,37 +88,38 @@ export function createGapsMap(element: HTMLElement, options: GapsMapOptions) {
   return {
     setTheme(theme: MapTheme) {
       base.setTheme(theme);
-      if (selected) entryOf(selected)?.marker.setStyle(style(selected, true));
+      const entry = selected && entryOf(selected);
+      if (entry) entry.marker.setStyle(style(entry, true));
     },
 
-    /** Draws the spots with at least `min` losses; `fit` frames them. */
-    show(data: GapsData | null, min: number, fit: boolean) {
+    /** Draws the spots and frames them. */
+    show(data: GapsData | null) {
       spots.clearLayers();
       clearStreets();
       selected = null;
-      if (!data) {
-        entries = [];
-        source = null;
-        return;
-      }
-      if (data !== source) build(data);
-      const shown = entries.filter((e) => min <= 1 || e.cell.count >= min);
-      if (min <= 1) for (const line of orphans) spots.addLayer(line);
-      for (const e of shown) for (const line of e.lines) spots.addLayer(line);
+      source = data;
+      entries = [];
+      if (!data) return;
+      build(data);
       // Smallest first, so the busiest points are drawn on top.
-      for (let i = shown.length - 1; i >= 0; i--) {
-        shown[i]!.marker.setStyle(style(shown[i]!.cell, false));
-        spots.addLayer(shown[i]!.marker);
-      }
+      for (const e of [...entries].reverse()) spots.addLayer(e.marker);
+      entries.slice(0, NUMBERED).forEach((e, n) => {
+        const icon = L.divIcon({ className: 'gps-gaps-map-rank', html: String(n + 1), iconSize: [20, 20] });
+        spots.addLayer(L.marker([e.cell.lat, e.cell.lon], { icon, interactive: false, keyboard: false, zIndexOffset: 100 - n }));
+      });
       map.invalidateSize();
-      if (fit && shown.length) map.fitBounds(shown.map((e): [number, number] => [e.cell.lat, e.cell.lon]), { padding: [30, 30], maxZoom: 16 });
+      if (entries.length) map.fitBounds(entries.map((e): [number, number] => [e.cell.lat, e.cell.lon]), { padding: [30, 30], maxZoom: 16 });
     },
 
     select(cell: GapCell | null) {
       clearStreets();
-      if (selected) entryOf(selected)?.marker.setStyle(style(selected, false));
+      const before = selected && entryOf(selected);
+      if (before) before.marker.setStyle(style(before, false));
       selected = cell;
-      if (cell) entryOf(cell)?.marker.setStyle(style(cell, true)).bringToFront();
+      const entry = cell && entryOf(cell);
+      if (!entry) return;
+      entry.marker.setStyle(style(entry, true)).bringToFront();
+      drawGaps(entry.cell);
     },
 
     focus(cell: GapCell) {
