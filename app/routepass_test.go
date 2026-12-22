@@ -136,3 +136,73 @@ func TestBusLostWhileStoppedIsHeld(t *testing.T) {
 		}
 	}
 }
+
+// L1 on 22 Dec 2026: the bus had left the hospital and stood at the roundabout
+// 255 m on, and the map showed it parked at the terminus.
+func TestBusStoppedAfterLeavingIsNotAtTheTerminus(t *testing.T) {
+	tr := realMataroTracker(t)
+	const now = 1797958567000.0
+	for _, line := range []string{"1", "2", "3", "4", "5", "6", "7", "8"} {
+		routes := tr.routes(line)
+		for dir, route := range routes {
+			coords, table := tr.routePolyTable(route)
+			stops := objList(route.Get("stops"))
+			parked := func(along float64) bool {
+				at, brg, _ := pointAtDistance(coords, &table, along)
+				bus := makeSyntheticVehicle("2662", line, jsString(float64(dir)), at.Lat, at.Lon, 0, 2, now-60000, now-60000, "bearing", brg)
+				tr.vehicleHistory.Clear()
+				out := tr.processBusesWithDeadReckoning([]any{bus}, route, stops, jsString(float64(dir)), []any{bus}, now, routes)
+				if len(out) != 1 {
+					t.Fatalf("L%s dir %d: got %d buses, want 1", line, dir, len(out))
+				}
+				return truthy(out[0].Get("isTerminalLayover"))
+			}
+			start := stopsAlongRoute(stops, coords, table.Cum)[0]
+			if !parked(start) {
+				t.Errorf("L%s dir %d: a bus stopped at its first stop is not shown waiting", line, dir)
+			}
+			for along := start; along < table.Total/2; along += 20 {
+				at, _, _ := pointAtDistance(coords, &table, along)
+				if !atTerminus(at.Lat, at.Lon, stops[0]) && parked(along) {
+					t.Errorf("L%s dir %d: shown waiting %.0f m into the route", line, dir, along-start)
+					break
+				}
+			}
+		}
+	}
+}
+
+// Only a bus standing at the first stop waits for the next departure: one that
+// has left and stands at a junction reaches the stops ahead without that wait.
+func TestArrivalsOfABusStoppedAfterLeaving(t *testing.T) {
+	baseMs := localTimeToUtcDate(2026, 2, 18, 12, 30, 0)
+	w, routes, _ := newSyntheticLine1World(t, baseMs, []string{"12:55"}, []string{}, 20*60, 20*60, 0.01)
+	stops := objList(routes[0].Get("stops"))
+	origin, target := stops[0], stops[1]
+	now := float64(baseMs)
+	minutes := func(ahead float64) float64 {
+		at := func(key string) float64 {
+			return origin.Num(key) + ahead*(target.Num(key)-origin.Num(key))
+		}
+		bus := makeSyntheticVehicle("2662", "1", "0", at("latitude"), at("longitude"), 0, 2, now-5000, now-5000)
+		fleet := []any{bus}
+		entry := &siriCacheEntry{ts: now, data: &fleet}
+		w.tracker.w.siri.setCache("veh_1", entry)
+		w.tracker.lineDetailsCache.Set("1_both", &lineDetailsEntry{result: O("activeBuses", fleet), source: entry,
+			bucket: int64(now / 1000), generation: w.tracker.lineCacheGen})
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		est, ok := w.tracker.estimateArrivalsForStop(target.Str("id"), "1", nil, O())
+		if !ok || len(est) != 1 {
+			t.Fatalf("estimates = %s", toJSON(est))
+		}
+		return asObj(est[0]).Num("minutesAway")
+	}
+	gap := distM(origin.Num("latitude"), origin.Num("longitude"), target.Num("latitude"), target.Num("longitude"))
+	if got := minutes(0); got < 25 {
+		t.Errorf("a bus at the first stop arrives in %v min, before its departure in 25", got)
+	}
+	if got := minutes(200 / gap); got > 10 {
+		t.Errorf("a bus 200 m into the route arrives in %v min: it was made to wait for the next departure", got)
+	}
+}

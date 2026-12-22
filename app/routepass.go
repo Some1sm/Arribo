@@ -190,6 +190,15 @@ func (t *MataroTracker) findSegmentOnPass(lat, lon float64, stops []*Obj, coords
 	return t.segmentFromStop(lat, lon, stops, i)
 }
 
+// terminusWaitM is how far from its terminus stop a bus may wait for its next
+// trip. In the recorded positions every wait of 4 minutes or more was closer;
+// a bus stopped farther out has left and is at a junction or in traffic.
+const terminusWaitM = 150
+
+func atTerminus(lat, lon float64, terminus *Obj) bool {
+	return distM(lat, lon, jsNumber(stopCoord(terminus, "latitude", "lat")), jsNumber(stopCoord(terminus, "longitude", "lon"))) <= terminusWaitM
+}
+
 // stoppedKmh is the reported speed up to which a bus counts as stopped.
 const stoppedKmh = 3
 

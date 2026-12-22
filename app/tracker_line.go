@@ -684,7 +684,7 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 			speedCmp = f
 		}
 		isTerminal := (!hasSpeed || speedCmp <= 3) &&
-			((seg.Num("totalProgress") > 92 && seg.Num("distanceToNextMeters") <= 50) || seg.Num("totalProgress") < 8)
+			((seg.Num("totalProgress") > 92 && seg.Num("distanceToNextMeters") <= 50) || (seg.Num("totalProgress") < 8 && len(stops) > 0 && atTerminus(roadLat, roadLon, stops[0])))
 		busAgeSec := math.Max(0, (now-jsNumber(or(fixAt, or(b.Get("lastSeen"), now))))/1000)
 		isStaleFix := busAgeSec > 45
 		isEst := truthy(b.Get("isEstimated")) || isStaleFix

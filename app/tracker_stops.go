@@ -230,7 +230,7 @@ func (t *MataroTracker) estimateArrivalsForStop(stopID, lineID any, existing []a
 				}
 				speedMps := math.Max(4.5, jsNumber(or(veh.Get("speedKmh"), 22.0))/3.6)
 				transit := jsRound(math.Max(0, remainingMeters)/speedMps) + remainingStops*25
-				if vehStopIdx == 0 && (jsNumber(veh.Get("speedKmh")) <= 5 || truthy(veh.Get("isTerminalLayover"))) {
+				if vehStopIdx == 0 && atTerminus(snapped.Lat, snapped.Lon, routeStops[0]) && (jsNumber(veh.Get("speedKmh")) <= 5 || truthy(veh.Get("isTerminalLayover"))) {
 					if dirSched != nil && dirSched.Departures != nil {
 						for _, tr := range dirSched.Departures {
 							if timeStringToSeconds(tr) >= currentSec-60 {
@@ -1156,7 +1156,7 @@ func (t *MataroTracker) applyOriginRegulation(dep, matching *Obj, sID, dayToday 
 	} else {
 		vehSpeed = Undefined
 	}
-	atOrigin := distToOrigin <= 350 && (isUndef(vehSpeed) || jsNumber(vehSpeed) <= 10 || truthy(dep.Get("isTerminalLayover")))
+	atOrigin := distToOrigin <= terminusWaitM && (isUndef(vehSpeed) || jsNumber(vehSpeed) <= 10 || truthy(dep.Get("isTerminalLayover")))
 
 	until := math.Inf(1)
 	if !math.IsNaN(originDepSec) {
