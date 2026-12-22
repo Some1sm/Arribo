@@ -234,7 +234,7 @@ function Station(props: { stop: LineStop; index: number; last: boolean; dirId: s
               <span class="schematic-hub-badge"><span>{hub()!.icon}</span><span>{hub()!.label}</span></span>
             </Show>
             <span class="schematic-stop-meta">
-              <span class="nerd-only">{`#${props.stop.code || id()}`}</span>
+              <span class="nerd-only">{`#${props.stop.code || id()}`}</span>{' '}
               <Show when={props.stop.zone}><span>{props.stop.zone}</span></Show>
             </span>
           </button>
