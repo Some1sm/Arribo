@@ -68,7 +68,7 @@ export default function HomePage() {
       <main class="app-main" id="main-content" tabindex="-1">
         <Landing active={!activeLine()} />
         <Show when={visited()}>
-          <Loading><LineView active={Boolean(activeLine())} /></Loading>
+          <Loading fallback={<div class="line-view-loading" />}><LineView active={Boolean(activeLine())} /></Loading>
         </Show>
       </main>
       <LinePicker />

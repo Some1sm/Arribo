@@ -1,4 +1,5 @@
 /** The order in which the page comes to life. */
+import { BOOT_LINE_CLASS } from '../../../boot/boot';
 import { followSystemTheme } from '../../../shared/settings';
 import { refreshCatalog, restoreCatalog } from './catalog';
 import { checkUpstream, startFleet } from './fleet';
@@ -13,9 +14,13 @@ export function startHome(): () => void {
   restoreCatalog();
   // A line known from the last visit opens now; another one waits for the catalogue.
   const settled = followAddress(false);
+  // Until then the boot script keeps the landing page of a line's address hidden.
+  const show = () => document.documentElement.classList.remove(BOOT_LINE_CLASS);
+  if (settled) show();
   const stops = [followSystemTheme(), startFleet(), startLine(), watchAddress()];
   void refreshCatalog().then(() => {
     if (alive && !settled) followAddress(true);
+    show();
   });
   void checkUpstream();
   return () => {

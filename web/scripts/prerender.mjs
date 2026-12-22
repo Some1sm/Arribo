@@ -1,7 +1,9 @@
 /**
  * Puts each page's Catalan shell into its built HTML, so the first paint does not wait for
- * JavaScript. The client then renders over it (shared/ui/mountPage.tsx).
+ * JavaScript. The client then renders over it (shared/ui/mountPage.tsx). Also adds the script
+ * that runs before that first paint (src/boot/).
  */
+import { createHash } from 'node:crypto';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -23,12 +25,52 @@ await build({
   ssr: { noExternal: true },
 });
 
-const { pages } = await import(pathToFileURL(resolve(out, 'prerender.mjs')).href);
+await build({
+  root,
+  configFile: false,
+  logLevel: 'warn',
+  publicDir: false,
+  build: { outDir: out, emptyOutDir: false, lib: { entry: resolve(root, 'src/boot/main.ts'), formats: ['iife'], name: 'arriboBoot', fileName: () => 'boot.js' } },
+});
+const boot = bootScript();
+
+const { pages, namespaces } = await import(pathToFileURL(resolve(out, 'prerender.mjs')).href);
 for (const [name, html] of Object.entries(pages)) {
   const file = resolve(dist, `${name}.html`);
   const source = readFileSync(file, 'utf8');
   if (!source.includes(MARK)) throw new Error(`${name}.html has no ${MARK}`);
-  writeFileSync(file, source.replace(MARK, () => html));
+  const charset = '<meta charset="UTF-8">';
+  if (!source.includes(charset)) throw new Error(`${name}.html has no ${charset}`);
+  const tag = `${charset}\n  <script src="${boot}" data-page="${name}" data-ns="${namespaces[name].join(' ')}"></script>`;
+  writeFileSync(file, source.replace(charset, tag).replace(MARK, () => html));
+}
+
+/** Writes /assets/boot-<hash>.js with the names of this build's files in front. */
+function bootScript() {
+  const manifest = JSON.parse(readFileSync(resolve(dist, '.vite/manifest.json'), 'utf8'));
+  const files = { locales: { es: {}, en: {} }, line: [] };
+  for (const [key, chunk] of Object.entries(manifest)) {
+    const locale = /src\/shared\/i18n\/dict\/(\w+)\/(es|en)\.ts$/.exec(key);
+    if (locale) files.locales[locale[2]][locale[1]] = `/${chunk.file}`;
+  }
+  const inPage = new Set();
+  collect('index.html', inPage);
+  const line = new Set();
+  collect('src/pages/home/line/LineView.tsx', line);
+  files.line = [...line].filter((file) => !inPage.has(file)).map((file) => `/${file}`);
+  const source = `var __BOOT_FILES__=${JSON.stringify(files)};${readFileSync(resolve(out, 'boot.js'), 'utf8')}`;
+  const name = `/assets/boot-${createHash('sha256').update(source).digest('base64url').slice(0, 8)}.js`;
+  writeFileSync(resolve(dist, `.${name}`), source);
+  return name;
+
+  function collect(key, into) {
+    const chunk = manifest[key];
+    if (!chunk) throw new Error(`the build has no ${key}`);
+    if (into.has(chunk.file)) return;
+    into.add(chunk.file);
+    for (const css of chunk.css ?? []) into.add(css);
+    for (const next of chunk.imports ?? []) collect(next, into);
+  }
 }
 rmSync(out, { recursive: true, force: true });
 console.log(`[prerender] ${Object.keys(pages).join(', ')}`);

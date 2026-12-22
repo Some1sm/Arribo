@@ -1,42 +1,13 @@
 /** Theme, reduced motion and nerd mode: saved choices, mirrored as attributes of <html>. */
 import { createSignal } from 'solid-js';
+import { getStoredTheme, isTheme, LEGACY_THEME_KEYS, mediaMatches as matches, readChoice as read, THEME_STORAGE_KEY, writeChoice as write, type Theme } from './preferences';
 
-export type Theme = 'light' | 'dark';
-
-export const THEME_STORAGE_KEY = 'arribo_theme';
-export const LEGACY_THEME_KEYS = ['bad_amb_theme', 'transit-theme'];
+export { getStoredTheme, THEME_STORAGE_KEY, type Theme };
 export const MOTION_STORAGE_KEY = 'arribo_motion';
 export const NERD_STORAGE_KEY = 'arribo_nerd_mode';
 const REDUCED_QUERY = '(prefers-reduced-motion: reduce)';
 
-const read = (key: string): string | null => {
-  try { return window.localStorage.getItem(key); } catch { return null; }
-};
-const write = (key: string, value: string | null): void => {
-  try {
-    if (value === null) window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, value);
-  } catch { /* storage unavailable: this page only */ }
-};
-const matches = (query: string): boolean => {
-  try { return Boolean(window.matchMedia?.(query).matches); } catch { return false; }
-};
 const root = () => document.documentElement;
-const isTheme = (value: unknown): value is Theme => value === 'light' || value === 'dark';
-
-/** The saved choice (migrating the two old keys), else the system preference. */
-export function getStoredTheme(): Theme {
-  const stored = read(THEME_STORAGE_KEY);
-  if (isTheme(stored)) return stored;
-  for (const key of LEGACY_THEME_KEYS) {
-    const legacy = read(key);
-    if (isTheme(legacy)) {
-      write(THEME_STORAGE_KEY, legacy);
-      return legacy;
-    }
-  }
-  return matches('(prefers-color-scheme: light)') ? 'light' : 'dark';
-}
 
 export function getStoredMotion(): 'reduced' | 'default' | null {
   const stored = read(MOTION_STORAGE_KEY);

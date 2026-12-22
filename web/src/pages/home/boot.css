@@ -1,0 +1,33 @@
+/* The address names a line: neither the landing nor the footer show while the line view is on its way. */
+.boot-line #view-landing,
+.boot-line .app-footer,
+.boot-line .landing-map-window {
+  display: none !important;
+}
+
+.boot-line .app-main,
+.line-view-loading {
+  min-height: 100vh;
+}
+
+.boot-line .app-main::before,
+.line-view-loading::before {
+  content: '';
+  display: block;
+  width: 24px;
+  height: 24px;
+  margin: 30vh auto 0;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--brand);
+  border-radius: 50%;
+  animation: spinner-rotate 0.75s linear infinite;
+}
+
+.boot-line .app-main > .line-view-loading::before { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .boot-line .app-main::before,
+  .line-view-loading::before { animation: none; border-style: dotted; border-color: var(--brand); }
+}
+:root[data-motion="reduced"].boot-line .app-main::before,
+:root[data-motion="reduced"] .line-view-loading::before { animation: none; border-style: dotted; border-color: var(--brand); }

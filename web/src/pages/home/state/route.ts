@@ -5,6 +5,7 @@
  * Signals update after the current task: event handlers and async code read `routeNow()`.
  */
 import { createSignal } from 'solid-js';
+import { HOME_WORDS, LINE_PARAMS } from '../../../shared/address';
 import { isRailLineId } from '../../../shared/colors';
 import { catalogNow, catalogLine, railCatalogLine } from './catalog';
 
@@ -48,8 +49,6 @@ function go(next: Partial<Route>): void {
 /** The address already followed: one move of the history fires both popstate and hashchange. */
 let followed = '';
 
-const HOME_WORDS = new Set(['', 'home', 'inici', 'lines', 'linies', 'totes', 'index']);
-
 /** Reads the address and the pending focus. Null for the landing page. */
 export function parseAddress(hash: string, search: string): { line: string | null; direction: string | undefined; focus: PendingFocus } {
   const raw = hash.replace(/^#/, '').trim();
@@ -68,7 +67,7 @@ export function parseAddress(hash: string, search: string): { line: string | nul
     stop: first('stop', 'stopId'),
     query: first('q', 'cerca'),
   };
-  return { line: resolveLine((name || first('line', 'lineId', 'linia') || '').toLowerCase().trim()), direction: first('dir', 'direction'), focus };
+  return { line: resolveLine((name || first(...LINE_PARAMS) || '').toLowerCase().trim()), direction: first('dir', 'direction'), focus };
 }
 
 function resolveLine(hash: string): string | null {

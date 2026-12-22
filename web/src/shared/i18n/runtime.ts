@@ -5,6 +5,7 @@
  * compute updates when the language changes; nothing is reloaded or re-rendered as a whole.
  */
 import { createSignal } from 'solid-js';
+import { initialLang, isLang, LANG_STORAGE_KEY, type Lang } from '../preferences';
 import type { Placeholders } from './check';
 import type commonCa from './dict/common/ca';
 import type dadesCa from './dict/dades/ca';
@@ -12,11 +13,10 @@ import type mainCa from './dict/main/ca';
 import type planCa from './dict/plan/ca';
 import type staticCa from './dict/static/ca';
 
-export type Lang = 'ca' | 'es' | 'en';
+export { initialLang, isLang, LANG_STORAGE_KEY, type Lang };
 export type NamespaceName = 'common' | 'main' | 'dades' | 'plan' | 'static';
 export const LANGS: readonly Lang[] = ['ca', 'es', 'en'];
 export const LANG_LABELS: Record<Lang, string> = { ca: 'CA', es: 'ES', en: 'EN' };
-export const LANG_STORAGE_KEY = 'arribo_lang';
 /** Fired on `document` after the language changed, for code outside Solid. */
 export const LANG_EVENT = 'arribo:lang';
 
@@ -43,24 +43,6 @@ const strings: Record<Lang, Record<string, string>> = { ca: {}, es: {}, en: {} }
 const loaded: Record<OtherLang, Set<NamespaceName>> = { es: new Set(), en: new Set() };
 const pending: Partial<Record<OtherLang, Promise<boolean>>> = {};
 const used = new Map<NamespaceName, Namespace>();
-
-export function initialLang(): Lang {
-  try {
-    const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
-    if (isLang(saved)) return saved;
-  } catch { /* storage unavailable: detect */ }
-  const nav = typeof navigator === 'undefined' ? undefined : navigator;
-  const candidates = nav?.languages?.length ? nav.languages : [nav?.language ?? ''];
-  for (const candidate of candidates) {
-    const base = String(candidate || '').toLowerCase().split(/[-_]/)[0];
-    if (isLang(base)) return base;
-  }
-  return 'ca';
-}
-
-export function isLang(value: unknown): value is Lang {
-  return value === 'ca' || value === 'es' || value === 'en';
-}
 
 let current: Lang = typeof window === 'undefined' ? 'ca' : initialLang();
 let switchSeq = 0;

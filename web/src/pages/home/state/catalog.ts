@@ -92,6 +92,9 @@ const [value, setValue] = createSignal<Catalog>(current);
 
 /** Reactive. */
 export const catalog = value;
+const [guess, setGuess] = createSignal(true);
+/** Nothing is known of the lines yet, neither from the server nor from the last visit. Reactive. */
+export const catalogIsGuess = guess;
 /** The newest catalogue, for event handlers and other code outside the graph. */
 export const catalogNow = () => current;
 
@@ -141,10 +144,17 @@ export function restoreCatalog(): void {
   const lines = readStored<CatalogLine>(LINES_KEY);
   operators = readStored<Operator>(OPERATORS_KEY);
   apply(lines?.length ? lines : null);
+  if (lines?.length) setGuess(false);
 }
 
 /** Resolves false when the server did not answer in time: what was restored stays. */
 export async function refreshCatalog(): Promise<boolean> {
+  const known = await fetchCatalog();
+  setGuess(false);
+  return known;
+}
+
+async function fetchCatalog(): Promise<boolean> {
   try {
     const json = await fetchLines({ signal: AbortSignal.timeout(4000) });
     if (!json?.success || !Array.isArray(json.lines) || !json.lines.length) return false;

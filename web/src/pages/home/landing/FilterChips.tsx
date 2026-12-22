@@ -6,7 +6,7 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'so
 import { ModalFocusManager } from '../../../shared/a11y/modal';
 import { OverlayCoordinator } from '../../../shared/a11y/overlays';
 import { t } from '../../../shared/i18n/runtime';
-import { catalog } from '../state/catalog';
+import { catalog, catalogIsGuess } from '../state/catalog';
 import { landingFilter, landingFilterNow, setLandingFilter } from '../state/landing';
 import { watchClippedRow } from './clipRow';
 import { filterOperatorKey, lineChips, mainChips, type Chip } from './filterModel';
@@ -119,7 +119,8 @@ export function FilterChips(props: FilterChipsProps) {
             </button>
           </Show>
         </div>
-        <Show when={lines().length}>
+        {/* Not from the guess: with the real catalogue the row nearly always goes away again. */}
+        <Show when={!catalogIsGuess() && lines().length}>
           <div class={['landing-op-subdock', { 'is-expanded': expanded() }]}>
             <Show when={lines().length > COLLAPSED}>
               <div class="landing-op-subdock-bar">
