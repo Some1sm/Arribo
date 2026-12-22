@@ -15,7 +15,7 @@ import { catalogLine } from '../src/pages/home/state/catalog';
 import { closeLinePicker, openLinePicker } from '../src/pages/home/state/dialogs';
 import { favorites, toggleFavoriteLine, toggleFavoriteStop } from '../src/pages/home/state/favorites';
 import { landingFilter, landingFilterNow, setLandingFilter } from '../src/pages/home/state/landing';
-import { goHome, routeNow } from '../src/pages/home/state/route';
+import { goHome, activeLine as routeNowSignal, routeNow } from '../src/pages/home/state/route';
 import { setLang, t } from '../src/shared/i18n/runtime';
 import { hangingFetch, reply } from './helpers';
 import { $, $$, click, fakeTimers, LINES, mount, pass, prepare, type, unmountAll, useCatalog } from './home_landing_helpers';
@@ -284,6 +284,18 @@ describe('favourites', () => {
     setActive(false);
     await pass(120_000);
     expect(fetch).toHaveBeenCalledTimes(5);
+  });
+
+  it('does not ask again when the address changes and the page stays seen', async () => {
+    const fetch = answer();
+    vi.stubGlobal('fetch', fetch);
+    starStops(1);
+    mount(() => <Favorites active={!routeNowSignal()} />);
+    await pass();
+    goHome();
+    flush();
+    await pass();
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('asks another operator one line at a time and says when nothing could be read', async () => {

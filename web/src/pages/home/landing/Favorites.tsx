@@ -138,8 +138,9 @@ export function Favorites(props: { active: boolean }) {
   const ids = createMemo(() => favorites.stops().map((s) => String(s.id)).join('\n'));
 
   // Coming to the landing page asks for all of them, then once a minute while it is seen.
+  const active = createMemo(() => props.active);
   createEffect(
-    () => props.active,
+    active,
     (active) => {
       if (!active) return undefined;
       void arrivals.fetch(favorites.stops());
