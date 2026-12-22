@@ -18,7 +18,7 @@ function RouteList(props: { planner: Planner; results: ResultsView }) {
         <span class="planner-results-status">
           <span class={['planner-live-dot', { 'is-offline': planner.offline() }]} data-planner-status-dot />
           <span data-planner-status-label>
-            {planner.offline() ? t('plan.statusOfflineCached') : planner.timeMode() === 'future' ? t('plan.statusScheduled') : t('plan.statusUpdating')}
+            {planner.offline() ? t('plan.statusOfflineCached') : planner.searchedMode() === 'future' ? t('plan.statusScheduled') : t('plan.statusUpdating')}
           </span>
         </span>
       </div>

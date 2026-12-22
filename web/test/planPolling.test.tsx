@@ -147,6 +147,12 @@ describe('cadence', () => {
     expect(page.plans()).toHaveLength(1);
   });
 
+  it('keeps refreshing what is shown while another departure time is being chosen', async () => {
+    const page = await open();
+    click('#btn-time-future');
+    expect(await page.after(300000)).toBeGreaterThan(1);
+  });
+
   it('never asks while offline', async () => {
     const page = await open();
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);

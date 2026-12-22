@@ -377,19 +377,27 @@ describe('form', () => {
     expect($<HTMLInputElement>('#plan-date-val').value).toMatch(/^\d{4}-\d\d-\d\d$/);
 
     const before = plans().length;
-    await change('#plan-time-val');
-    await change('#plan-date-val');
-    expect(plans()).toHaveLength(before);
+    click('#btn-toggle-secondary-options');
     click('#btn-time-future');
     await settle();
     expect($('#planner-time-inputs').getAttribute('style')).toContain('block');
-    expect(plans().at(-1)![0]).toContain('departureTime=');
+    $<HTMLInputElement>('#plan-time-val').value = '09:15';
     await change('#plan-time-val');
+    $<HTMLInputElement>('#plan-date-val').value = '2026-12-24';
     await change('#plan-date-val');
-    expect(plans()).toHaveLength(before + 3);
+    // Still being filled in: nothing is asked and the options stay open.
+    expect(plans()).toHaveLength(before);
+    expect($('#planner-secondary-options').classList.contains('is-collapsed')).toBe(false);
+    click('#btn-page-planner-search');
+    await settle();
+    expect(plans()).toHaveLength(before + 1);
+    expect(plans().at(-1)![0]).toContain('departureTime=09%3A15&departureDate=2026-12-24');
     click('#btn-time-now');
     await settle();
     expect($('#planner-time-inputs').hasAttribute('style')).toBe(false);
+    expect(plans()).toHaveLength(before + 1);
+    click('#btn-page-planner-search');
+    await settle();
     expect(plans().at(-1)![0]).not.toContain('departureTime=');
   });
 

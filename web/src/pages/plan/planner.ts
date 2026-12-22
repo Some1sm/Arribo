@@ -55,6 +55,8 @@ export function createPlanner() {
   const active = box(0);
   const preference = box<Preference>('fastest');
   const timeMode = box<TimeMode>('now');
+  /** The mode of the last search: the tabs may already say something else. */
+  const searchedMode = box<TimeMode>('now');
   const hasResults = box(false);
   const routeCount = box(0);
   const summary = box<{ from: string; to: string } | null>(null);
@@ -93,7 +95,7 @@ export function createPlanner() {
     sheet,
     preference,
     search: () => void search(),
-    setTimeMode: (mode) => setTimeMode(mode),
+    setTimeMode: (mode) => timeMode.set(mode),
     pin: (side, lat, lon) => map?.setPickMarker(side, lat, lon),
     picking: (on) => map?.setPicking(on),
   });
@@ -108,7 +110,7 @@ export function createPlanner() {
   };
 
   const poller = createPoller({
-    eligible: () => Boolean(lastUrl) && itineraries.length > 0 && timeMode.now !== 'future' && !connectivity.isOffline(),
+    eligible: () => Boolean(lastUrl) && itineraries.length > 0 && searchedMode.now !== 'future' && !connectivity.isOffline(),
     realTime: () => hasRealTime(itineraries),
     generation: () => generation,
     cancel: () => pollRequest.cancel(),
@@ -189,6 +191,7 @@ export function createPlanner() {
     hint.set({ visible: false, dismissed: false });
     clearMap();
     sheet.options.set(false);
+    searchedMode.set(timeMode.now);
     view.set({ kind: 'loading' });
     announceStatus(t('plan.calculating'), 'polite');
 
@@ -257,11 +260,6 @@ export function createPlanner() {
     endpoints.searchIfFilled();
   }
 
-  function setTimeMode(mode: TimeMode): void {
-    timeMode.set(mode);
-    endpoints.searchIfFilled();
-  }
-
   function pan(): void {
     const current = guide.now;
     const coord = current.steps[current.index]?.coord;
@@ -302,6 +300,7 @@ export function createPlanner() {
     active,
     preference,
     timeMode,
+    searchedMode,
     hasResults,
     routeCount,
     summary,
@@ -315,7 +314,6 @@ export function createPlanner() {
     search,
     select,
     setPreference,
-    setTimeMode,
     startGuide,
     closeGuide,
     stepGuide,

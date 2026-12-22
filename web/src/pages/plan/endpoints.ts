@@ -222,9 +222,8 @@ export function createEndpoints(hooks: EndpointHooks) {
     if (journey.departureDate) refs.date!.value = journey.departureDate;
     if (journey.departureTime) refs.time!.value = journey.departureTime;
     flush();
-    // Choosing the tab searches when both ends are filled; otherwise the search shows what is missing.
     hooks.setTimeMode(journey.departureDate || journey.departureTime ? 'future' : 'now');
-    if (!filled()) hooks.search();
+    hooks.search();
   }
 
   return {

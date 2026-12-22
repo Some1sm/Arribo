@@ -29,16 +29,15 @@ export function TripForm(props: { planner: Planner }) {
       <span>{label}</span>
     </button>
   );
+  // Neither the tabs nor the hour and date search: a search closes these options, and there may
+  // be more to set. The search button does.
   const timeTab = (mode: TimeMode, id: string, icon: () => JSX.Element, label: string) => (
     <button type="button" class={['plan-time-tab', { active: planner.timeMode() === mode }]} id={id} data-time-mode={mode}
-      onClick={() => planner.setTimeMode(mode)}>
+      onClick={() => planner.timeMode.set(mode)}>
       {icon()}
       <span>{label}</span>
     </button>
   );
-  const timeChanged = () => {
-    if (planner.timeMode.now === 'future') endpoints.searchIfFilled();
-  };
 
   return (
     <div class="planner-form-container plan-form-bare">
@@ -92,12 +91,12 @@ export function TripForm(props: { planner: Planner }) {
               <div class="time-field-wrapper">
                 <label for="plan-time-val" class="time-field-label">{t('plan.hourLabel')}</label>
                 <input type="time" id="plan-time-val" class="planner-native-input" aria-label={t('plan.hourAria')}
-                  ref={(el) => { endpoints.refs.time = el; }} onChange={timeChanged} />
+                  ref={(el) => { endpoints.refs.time = el; }} />
               </div>
               <div class="time-field-wrapper">
                 <label for="plan-date-val" class="time-field-label">{t('plan.dateLabel')}</label>
                 <input type="date" id="plan-date-val" class="planner-native-input" aria-label={t('plan.dateAria')}
-                  ref={(el) => { endpoints.refs.date = el; }} onChange={timeChanged} />
+                  ref={(el) => { endpoints.refs.date = el; }} />
               </div>
             </div>
           </div>
