@@ -610,6 +610,25 @@ func (h *HistoryDB) getOperatorLineReport(agencyID, line string, hours float64) 
 	return h.getOperatorLineReportCtx(context.Background(), agencyID, line, hours)
 }
 
+// addOperatorLineVisits counts the visits in scope per station and, those
+// before hoursUntil, per Madrid hour.
+func (r *dbReader) addOperatorLineVisits(sc visitScan, onTimeMax, hoursUntil float64,
+	addStation func(stopName string, n, dSum, mDelay, rOnTime float64),
+	addHour func(hr int, n, dSum, rOnTime float64),
+) error {
+	return r.eachVisit(sc, func(v *visitRow) error {
+		inOnTime := 0.0
+		if v.delay >= -1 && v.delay <= onTimeMax {
+			inOnTime = 1
+		}
+		addStation(v.kind.stopName.String, 1, v.delay, v.delay, inOnTime)
+		if v.lastTs < hoursUntil {
+			addHour(madridTime(int64(v.lastTs)).Hour(), 1, v.delay, inOnTime)
+		}
+		return nil
+	})
+}
+
 func (h *HistoryDB) getOperatorLineReportCtx(ctx context.Context, agencyID, line string, hours float64) (*Obj, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
@@ -670,22 +689,8 @@ func (h *HistoryDB) getOperatorLineReportCtx(ctx context.Context, agencyID, line
 		}
 
 		sc := visitScan{rowScope: rowScope{since: cutoff, until: endOfTime, where: " AND agency_id = ? AND line_code = ?", args: []any{agencyID, line}}}
-		// Stations always count; hours only up to hoursUntil.
-		read := func(sc visitScan, hoursUntil float64) error {
-			return r.eachVisit(sc, func(v *visitRow) error {
-				inOnTime := 0.0
-				if v.delay >= -1 && v.delay <= on {
-					inOnTime = 1
-				}
-				addStation(v.kind.stopName.String, 1, v.delay, v.delay, inOnTime)
-				if v.lastTs < hoursUntil {
-					addHour(madridTime(int64(v.lastTs)).Hour(), 1, v.delay, inOnTime)
-				}
-				return nil
-			})
-		}
 		if lastID == 0 {
-			if err := read(sc, endOfTime); err != nil {
+			if err := r.addOperatorLineVisits(sc, on, endOfTime, addStation, addHour); err != nil {
 				return err
 			}
 		} else {
@@ -735,12 +740,12 @@ func (h *HistoryDB) getOperatorLineReportCtx(ctx context.Context, agencyID, line
 			// dayBoundaryEnd), then what came after the last fold.
 			boundary := sc
 			boundary.until, boundary.untilOpen, boundary.maxID = dayBoundaryEnd, true, int64(lastID)
-			if err := read(boundary, hourBoundaryEnd); err != nil {
+			if err := r.addOperatorLineVisits(boundary, on, hourBoundaryEnd, addStation, addHour); err != nil {
 				return err
 			}
 			if maxID > lastID {
 				sc.afterID = int64(lastID)
-				if err := read(sc, endOfTime); err != nil {
+				if err := r.addOperatorLineVisits(sc, on, endOfTime, addStation, addHour); err != nil {
 					return err
 				}
 			}

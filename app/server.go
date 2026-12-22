@@ -1354,20 +1354,6 @@ func newServer() (*Server, error) {
 
 var reCoreDump = regexp.MustCompile(`^core(\.\d+)?$`)
 
-func cleanCoreDumps() {
-	entries, err := os.ReadDir(appRoot)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if reCoreDump.MatchString(e.Name()) {
-			if os.Remove(filepath.Join(appRoot, e.Name())) == nil {
-				log.Printf("[Startup] Cleaned residual core dump file: %s", e.Name())
-			}
-		}
-	}
-}
-
 const (
 	serverReadHeaderTimeout = 10 * time.Second
 	serverReadTimeout       = 15 * time.Second
@@ -1391,9 +1377,7 @@ func runServer() int {
 	log.SetOutput(os.Stdout)
 	cleanCoreDumps()
 	startPprof()
-	// Without its history the server would run, and record nothing.
-	if err := checkHistoryFile(newHistoryDB().dbPath); err != nil {
-		fmt.Fprintln(os.Stderr, "[HistoryDB]", err)
+	if !historyFileUsable() {
 		return 1
 	}
 	stopMemTrim := startMemTrimmer()
