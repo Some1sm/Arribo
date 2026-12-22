@@ -10,7 +10,7 @@ import (
 
 func resetHubCatalogSearchCache() {
 	catSearchMu.Lock()
-	catSearchCache = nil
+	catSearchCache.Store(nil)
 	catSearchMu.Unlock()
 }
 

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -652,18 +651,6 @@ var (
 	busDedupCache *busDedupSnapshot
 )
 
-func busDedupCatalogKey(ops []operatorInfo, loaded []*rtCatalogOp) string {
-	var b strings.Builder
-	for i, info := range ops {
-		if i >= len(loaded) || loaded[i] == nil {
-			continue
-		}
-		op := loaded[i]
-		fmt.Fprintf(&b, "%s:%p:%d|", info.ID, op, len(op.Lines))
-	}
-	return b.String()
-}
-
 func buildBusDedupSnapshot(key string, ops []operatorInfo, loaded []*rtCatalogOp) *busDedupSnapshot {
 	snap := &busDedupSnapshot{
 		key:        key,
@@ -721,7 +708,7 @@ func getBusDedupSnapshotWithKey(key string, ops []operatorInfo, loaded []*rtCata
 }
 
 func getBusDedupSnapshotFor(ops []operatorInfo, loaded []*rtCatalogOp) *busDedupSnapshot {
-	return getBusDedupSnapshotWithKey(busDedupCatalogKey(ops, loaded), ops, loaded)
+	return getBusDedupSnapshotWithKey(catalogKey(ops, loaded), ops, loaded)
 }
 
 func getBusDedupSnapshot() *busDedupSnapshot {

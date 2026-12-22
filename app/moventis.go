@@ -1142,24 +1142,6 @@ func parseMovKML(b []byte) [][2]float64 {
 var movOperator = operatorInfo{ID: movAgencyID, Name: "Moventis", ShortName: "Moventis", Mode: "bus", Tier: "predicted", Method: "operator_prediction",
 	Source: "Previsions d'arribada a cada parada que Moventis publica al seu web de temps real; la posició dels busos s'estima a partir d'aquestes previsions."}
 
-// lineOperators is the operators whose lines the catalog lists and the
-// line view opens: the train operators, and Moventis and AMB while their
-// lines are in the catalog.
-func lineOperators() []operatorInfo {
-	extras := append([]operatorInfo{movOperator, ambOperator, tramTbxOperator, tramTbsOperator, tmbOperator, sagalesOperator, gironaOperator, emtTarragonaOperator, reusOperator}, cataloniaUrbanOperators...)
-	extras = append(extras, moventisNapOperators...)
-	extras = append(extras, movVallesOperator)
-	extras = append(extras, gencatBusOperator)
-	ops := make([]operatorInfo, len(reportOperators), len(reportOperators)+len(extras))
-	copy(ops, reportOperators)
-	for _, extra := range extras {
-		if _, ok := rtCatalog.Load(extra.ID); ok {
-			ops = append(ops, extra)
-		}
-	}
-	return ops
-}
-
 // publishCatalog puts the followed lines in the line catalog (rtCatalog):
 // code, name, colours, and per route its stops and path, as the train
 // lines' profiles. Directions are the routes in trayecto order (0, 1...).

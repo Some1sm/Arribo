@@ -387,3 +387,15 @@ func newWorkerWithStatic(out func(serverMsg), static *mataroStaticData) *Worker 
 	k.daemon.setIpcCallback(k.sendToMaster)
 	return k
 }
+
+func (t *MataroTracker) travelTimeFallback(stops any, sID string) float64 {
+	tt := estimateStopTravelTimes(objList(stops), O("speedMps", 4.8, "dwellSecPerStop", 25.0, "defaultSegmentMeters", 300.0))
+	return getTravelTimeToStop(tt, sID)
+}
+
+func dateKeyOf(v any) string {
+	if d, ok := v.(JSDate); ok {
+		return "D" + numToString(d.Ms)
+	}
+	return jsString(v)
+}

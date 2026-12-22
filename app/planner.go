@@ -643,14 +643,15 @@ func walkLegKey(from, to []float64) string {
 	return fmt.Sprintf("%.5f,%.5f->%.5f,%.5f", from[0], from[1], to[0], to[1])
 }
 
-// safeStopDepartures is the live board, or nil when it fails.
+// safeStopDepartures is the live board, only to be read, or nil when it fails.
 func safeStopDepartures(trk *MataroTracker, stopID, lineID, direction string) (b *Obj) {
 	defer func() {
 		if r := recover(); r != nil {
 			b = nil
 		}
 	}()
-	return trk.getStopDepartures(stopID, lineID, direction, nil)
+	b, _ = trk.stopDepartures(stopID, lineID, direction, nil)
+	return b
 }
 
 func msUTC(ms int64) time.Time { return time.UnixMilli(ms).UTC() }

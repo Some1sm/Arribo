@@ -2182,8 +2182,8 @@ func TestCrossAgencyBusDedupAmbVsMoventisSarbus(t *testing.T) {
 			t.Errorf("buildCatalogSearchSnapshot unexpectedly indexed duplicate %s", forbid)
 		}
 	}
-	if len(snap.stopsByOp[movSarbusAgencyID]) != 0 {
-		t.Errorf("buildCatalogSearchSnapshot indexed %d stops for fully deduplicated moventis_sarbus, want 0", len(snap.stopsByOp[movSarbusAgencyID]))
+	if x := snap.stopsByOp[movSarbusAgencyID]; x != nil {
+		t.Errorf("buildCatalogSearchSnapshot indexed %d stops for fully deduplicated moventis_sarbus, want 0", len(x.stops))
 	}
 
 	// 4. Direct railLineRef bookmark lookup for hidden duplicate lineRef must still succeed.

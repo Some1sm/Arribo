@@ -539,11 +539,11 @@ func TestRailSQLiteQueriesHonorCallerContextCancellation(t *testing.T) {
 			rtCatalog.Delete(agency)
 		}
 		catSearchMu.Lock()
-		catSearchCache = nil
+		catSearchCache.Store(nil)
 		catSearchMu.Unlock()
 	})
 	catSearchMu.Lock()
-	catSearchCache = nil
+	catSearchCache.Store(nil)
 	catSearchMu.Unlock()
 
 	k.w.mu.Lock()

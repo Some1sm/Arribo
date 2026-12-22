@@ -264,21 +264,6 @@ func encodePolyline5(pts [][2]float64) string {
 	return b.String()
 }
 
-func railRoutesCatalogKey(ops []operatorInfo) (string, []*rtCatalogOp) {
-	var b strings.Builder
-	loaded := make([]*rtCatalogOp, len(ops))
-	for i, info := range ops {
-		v, ok := rtCatalog.Load(info.ID)
-		if !ok {
-			continue
-		}
-		op := v.(*rtCatalogOp)
-		loaded[i] = op
-		fmt.Fprintf(&b, "%s:%p:%d|", info.ID, op, len(op.Lines))
-	}
-	return b.String(), loaded
-}
-
 func buildRailRoutesJSONMode(ops []operatorInfo, loaded []*rtCatalogOp, encoded bool) []byte {
 	lines := []any{}
 	dedup := getBusDedupSnapshotFor(ops, loaded)

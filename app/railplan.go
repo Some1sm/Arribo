@@ -621,7 +621,7 @@ func bridgeStopsForSecond(second []railLeg) map[string][]string {
 		maxCLon := int(math.Floor((pt.lon + dLon) * 100))
 		for cLat := minCLat; cLat <= maxCLat; cLat++ {
 			for cLon := minCLon; cLon <= maxCLon; cLon++ {
-				for _, st := range snap.planSpatialMap[[2]int{cLat, cLon}] {
+				for _, st := range snap.spatialMap[[2]int{cLat, cLon}] {
 					if !allowed[st.agency.ID] {
 						continue
 					}
@@ -1172,17 +1172,7 @@ func flattenPlatformGroups(groups map[string][]string) []string {
 // can participate in multimodal journey planning (Rodalies, FGC, TMB Metro/Bus,
 // TRAM, AMB, Girona, Lleida, Reus, Tarragona, Sabadell, Terrassa, Rubíbus,
 // ATM urban networks, Moventis NAP, and Generalitat interurban buses).
-func railPlanOperators() []operatorInfo {
-	all := lineOperators()
-	out := make([]operatorInfo, 0, len(all))
-	for _, info := range all {
-		if info.ID == movAgencyID || info.ID == sagalesAgencyID || info.ID == movVallesAgencyID {
-			continue // no local GTFS SQLite timetable for these web-polled operators
-		}
-		out = append(out, info)
-	}
-	return out
-}
+func railPlanOperators() []operatorInfo { return currentCatalog().planOps }
 
 // railEndsFor resolves one end of the journey to stations/stops: confident
 // named matches across operators when there is no point (so hubs like
@@ -1232,10 +1222,7 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 	minCLon := int(math.Floor((lon - dLon) * 100))
 	maxCLon := int(math.Floor((lon + dLon) * 100))
 
-	allowed := map[string]bool{}
-	for _, info := range railPlanOperators() {
-		allowed[info.ID] = true
-	}
+	allowed := currentCatalog().planIDs
 	type nearEnd struct {
 		end       railEnd
 		lineCount int
@@ -1244,7 +1231,7 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 	seenStop := map[string]bool{}
 	for cLat := minCLat; cLat <= maxCLat; cLat++ {
 		for cLon := minCLon; cLon <= maxCLon; cLon++ {
-			for _, st := range snap.planSpatialMap[[2]int{cLat, cLon}] {
+			for _, st := range snap.spatialMap[[2]int{cLat, cLon}] {
 				if !allowed[st.agency.ID] {
 					continue
 				}
