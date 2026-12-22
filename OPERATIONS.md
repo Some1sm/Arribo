@@ -192,6 +192,7 @@ The Go binary does not read `.env` files itself; export variables in the shell o
 | `ARRIBO_TARRAGONA` | `1` in compose | EMT Tarragona static GTFS via NAP 1694 (requires `ARRIBO_GTFSRT=1` + `NAP_API_KEY`; `app/tarragona.go`) |
 | `ARRIBO_CATALONIA_URBAN` | `1` in compose | Catalonia municipal urban bus networks via NAP 2059/1175 (`app/cataloniaurban.go`) |
 | `ARRIBO_RUBIBUS` | `1` in compose | Real GPS and predictions of Rubíbus from the operator's public website (`app/rubibus.go`); needs `ARRIBO_CATALONIA_URBAN=1` |
+| `ARRIBO_FGC_LIVE` | on | `0` leaves FGC with its timetable only. FGC allows 5,000 requests a day per address and one server uses about 4,600, so the preview has it off (`app/fgcgeotren.go`) |
 | `ARRIBO_HIFE` | `1` in compose | Real GPS of the Calafell town buses from the operator's public website (`app/hife.go`); needs `ARRIBO_CATALONIA_URBAN=1` |
 | `ARRIBO_MONBUS` | `1` in compose | Predictions of Monbus / La Hispano Igualadina from their public website (`app/monbus.go`); needs `ARRIBO_GENCAT_BUS=1` and `ARRIBO_GTFSRT=1` |
 | `ARRIBO_TMOBILITAT` | `1` in compose | TMB buses in T-mobilitat's open trip updates (`app/tmobilitat.go`); needs `ARRIBO_TMB=1` with its keys |

@@ -561,6 +561,7 @@ func defaultRtSources() []rtSource {
 			geotrenURL: fgcGeotrenURL,
 		},
 	}
+	srcs[1] = fgcQuota(srcs[1])
 	if amb, ok := ambSource(); ok {
 		srcs = append(srcs, amb)
 	}

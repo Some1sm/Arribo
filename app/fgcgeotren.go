@@ -14,12 +14,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
+
+// fgcQuota leaves FGC with its timetable only when ARRIBO_FGC_LIVE=0. The 5 000
+// requests are counted per address, and one server needs about 4 600: a second
+// one behind the same address (the preview) would leave both without trains.
+func fgcQuota(src rtSource) rtSource {
+	if os.Getenv("ARRIBO_FGC_LIVE") == "0" {
+		src.vehicleURL, src.vehicleReset, src.tripURL, src.tripReset, src.alertURL, src.alertReset, src.geotrenURL = nil, nil, nil, nil, nil, nil, ""
+	}
+	return src
+}
 
 const (
 	fgcGeotrenURL    = "https://dadesobertes.fgc.cat/api/explore/v2.1/catalog/datasets/posicionament-dels-trens/records?limit=100"

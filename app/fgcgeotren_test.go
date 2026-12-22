@@ -403,3 +403,19 @@ func TestPollGeotrenPaginationAndErrors(t *testing.T) {
 		t.Fatalf("unexpected geotrenTestPageJSON output: err=%v len=%d", err, len(doc.Results))
 	}
 }
+
+func TestFgcLiveCanBeOffWhereTheQuotaIsShared(t *testing.T) {
+	src := rtSource{AgencyID: "fgc", staticURL: "timetable", geotrenURL: fgcGeotrenURL,
+		tripURL: func(context.Context) (string, error) { return "x", nil }}
+	if got := fgcQuota(src); got.tripURL == nil || got.geotrenURL == "" {
+		t.Fatal("FGC must be asked unless it is switched off")
+	}
+	t.Setenv("ARRIBO_FGC_LIVE", "0")
+	got := fgcQuota(src)
+	if got.vehicleURL != nil || got.tripURL != nil || got.alertURL != nil || got.geotrenURL != "" {
+		t.Error("switched off, but it would still ask FGC")
+	}
+	if got.staticURL != "timetable" {
+		t.Error("the timetable must stay")
+	}
+}
