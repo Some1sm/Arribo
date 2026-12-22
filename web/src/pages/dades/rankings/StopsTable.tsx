@@ -89,7 +89,7 @@ export function StopsTable(props: StopsTableProps) {
         <div class="observatori-filter-notice">
           <div class="observatori-filter-notice-body">
             <div>
-              <span><Rich text={t('dades.stopsNoticeBottlenecks')} /></span>
+              <span><Rich text={t('dades.stopsNoticeBottlenecks')} /></span>{' '}
               <span
                 class="observatori-filter-notice-sub"><Rich text={t('dades.stopsNoticePunctual', {
                   n: props.ranked.matchingPunctual,

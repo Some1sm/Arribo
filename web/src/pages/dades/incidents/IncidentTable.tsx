@@ -80,7 +80,7 @@ function Row(props: Props & { row: Incident; index: number }) {
       </td>
       <td class="inc-cell-center">
         <Show when={!maintenance()} fallback={<span class="inc-maint-dash" title={t('dades.incMaintNaTip')}>—</span>}>
-          <LocateButton line={props.row.lineCode} stop={props.row.stopName} stopId={props.row.stopId} title={t('dades.incLocateTip')} label={t('dades.incColMap')} />
+          <LocateButton line={props.row.lineCode} stop={props.row.stopName} stopId={props.row.stopId} title={t('dades.incLocateTip')} label={t('dades.incColMap')} />{' '}
           <InspectButton
             line={props.row.lineCode}
             stop={props.row.stopName}
