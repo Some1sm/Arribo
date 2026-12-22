@@ -44,6 +44,10 @@ David Cepero:
     National Access Point). Data fetched while the server runs (GTFS,
     GTFS-RT, SIRI, map tiles, geocoding) is likewise under its providers'
     terms.
+  - src/data/road_shapes.json, the roads between the stops of bus lines
+    without a published path: made from OpenStreetMap data, © OpenStreetMap
+    contributors, under the Open Database License 1.0
+    (https://www.openstreetmap.org/copyright).
   - The certificate authority certificates in src/data/certs/ (Sectigo).
   - Go modules listed in app/go.mod and npm packages listed in package.json
     and web/package.json, each under its own license.

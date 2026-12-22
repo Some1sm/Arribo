@@ -302,7 +302,7 @@ func buildRailRoutesJSONMode(ops []operatorInfo, loaded []*rtCatalogOp, encoded 
 					"code", disp,
 					"mode", mode,
 					"color", color,
-					"fromStops", d.GeometryFromStops,
+					"fromStops", d.GeometryFromStops && !d.GeometryByRoad,
 					"enc", encodePolyline5(pts),
 				))
 			} else {
@@ -317,7 +317,7 @@ func buildRailRoutesJSONMode(ops []operatorInfo, loaded []*rtCatalogOp, encoded 
 					"mode", mode,
 					"color", color,
 					// The path joins the stations when the timetable has no shape.
-					"fromStops", d.GeometryFromStops,
+					"fromStops", d.GeometryFromStops && !d.GeometryByRoad,
 					"path", path,
 				))
 			}

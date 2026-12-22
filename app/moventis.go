@@ -1187,7 +1187,7 @@ func (s *movStatic) publishCatalog(lineIDs []int) {
 			}
 			prof.Directions = append(prof.Directions, d)
 		}
-		op.Profiles[l.Code] = prof
+		op.Profiles[l.Code] = followRoads(prof)
 	}
 	if len(op.Lines) > 0 {
 		rtCatalog.Store(movAgencyID, op)

@@ -35,6 +35,8 @@
 
 ---
 
+**Paths.** Lines are drawn along the operator's own path (GTFS `shapes` or its website). Where it publishes none, along the road between the stops, computed from OpenStreetMap (© OpenStreetMap contributors, ODbL) by `scripts/road_shapes.js` and labelled as estimated.
+
 ## 2. Verified Static-Only / Credential-Walled Catalonia Operators (2026-12-21 Audit; line counts 2026-12-22)
 
 Exhaustive live probes (Pass 1 & Pass 2) confirmed no unauthenticated public real-time feed exists for the following operators/aggregators:

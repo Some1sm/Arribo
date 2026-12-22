@@ -314,19 +314,19 @@ type rtLineStop struct {
 
 // rtLineDirection is one direction of a rail line as the timetable
 // describes it: the stations of its longest trip in that direction and
-// the trip's GTFS shape (else the straight segments between the
-// stations, which GeometryFromStops says).
+// the trip's GTFS shape (else the way between the stations).
 type rtLineDirection struct {
-	DirectionID       int
-	Headsign          string
-	Stops             []rtLineStop
-	Geometry          [][2]float64 // [lat, lon]
-	GeometryFromStops bool
-	Trips             int    // trips of the line in this direction in the timetable
-	FirstService      string // "HH:MM" first service when published by operator
-	LastService       string // "HH:MM" last service when published by operator
-	Principal         bool   // main branch vs variant when published
-	Sentido           string // "I" / "V" when published
+	DirectionID int
+	Headsign    string
+	Stops       []rtLineStop
+	Geometry    [][2]float64 // [lat, lon]
+	// No published path; ByRoad: it follows the likely road all the same (roadshapes.go).
+	GeometryFromStops, GeometryByRoad bool
+	Trips                             int    // trips of the line in this direction in the timetable
+	FirstService                      string // "HH:MM" first service when published by operator
+	LastService                       string // "HH:MM" last service when published by operator
+	Principal                         bool   // main branch vs variant when published
+	Sentido                           string // "I" / "V" when published
 }
 
 // rtLineProfile is one line (grouped by short name, as in the catalog).
@@ -667,7 +667,7 @@ func (t *rtTimetable) shapePointsBatch(ctx context.Context, shapeIDs []string) (
 		return nil, err
 	}
 	for id, pts := range out {
-		out[id] = thinShapePoints(pts)
+		out[id] = thinShapePoints(roadShapes().fillJumps(pts))
 	}
 	return out, nil
 }

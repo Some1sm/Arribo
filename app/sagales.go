@@ -884,7 +884,7 @@ func (p *sagalesPoller) publishCatalog() {
 			Color:     color,
 			TextColor: win.TextColor,
 		})
-		op.Profiles[win.Code] = prof
+		op.Profiles[win.Code] = followRoads(prof)
 	}
 	if len(op.Lines) > 0 {
 		rtCatalog.Store(sagalesAgencyID, op)

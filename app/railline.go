@@ -167,14 +167,14 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 	stops := []any{}
 	var coords [][2]float64
 	directionName := any("Ambdós sentits")
-	fromStops := false
+	fromStops, byRoad := false, false
 	if sel != nil {
 		if isBoth && dir0Stops != nil {
 			stops = dir0Stops
 		} else {
 			stops = stopsJSON(*sel)
 		}
-		coords, fromStops = sel.Geometry, sel.GeometryFromStops
+		coords, fromStops, byRoad = sel.Geometry, sel.GeometryFromStops, sel.GeometryByRoad
 		if !isBoth {
 			directionName = dirName(*sel)
 		}
@@ -185,11 +185,14 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		if len(allDirections) < 2 {
 			secStops = stopsJSON(dirs[1])
 		}
-		fromStops = fromStops || dirs[1].GeometryFromStops
+		fromStops, byRoad = fromStops || dirs[1].GeometryFromStops, byRoad || dirs[1].GeometryByRoad
 	}
 	geometrySource := "gtfs_shape"
 	if fromStops {
 		geometrySource = "gtfs_stops"
+		if byRoad {
+			geometrySource = "roads"
+		}
 	}
 
 	headsign := map[int]string{}
@@ -334,7 +337,8 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		"stops", stops,
 		"coords", coords,
 		// "gtfs_stops": straight segments between stations, because the
-		// operator publishes no track shape for this line.
+		// operator publishes no track shape for this line. "roads": the
+		// likely road between the stops instead (roadshapes.go).
 		"geometrySource", geometrySource,
 		"geometryEstimated", fromStops,
 		"secondaryCoords", secCoords,

@@ -25,6 +25,7 @@ const FILES = [
   'src/data/fares.json',
   'src/data/renfe_fleet.json',
   'src/data/mataro_events.json',
+  'src/data/road_shapes.json',
 ];
 
 for (const rel of FILES) {

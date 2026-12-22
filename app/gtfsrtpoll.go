@@ -610,10 +610,7 @@ func (p *rtPoller) syncTimetable(ctx context.Context) {
 		} else {
 			op := &rtCatalogOp{AgencyID: p.src.AgencyID, Mode: p.src.Mode, Lines: routes}
 			if profiles, err := tt.lineProfiles(ctx); err == nil {
-				op.Profiles = map[string]*rtLineProfile{}
-				for i := range profiles {
-					op.Profiles[profiles[i].Code] = &profiles[i]
-				}
+				op.Profiles = profilesByCode(profiles, operatorInfo{ID: p.src.AgencyID, Mode: p.src.Mode})
 			} else {
 				log.Printf("[GTFS-RT] %s: line profiles not read: %v", p.src.AgencyID, err)
 			}

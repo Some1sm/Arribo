@@ -239,6 +239,28 @@ node scripts/history_backup.js verify /backups/history-2026-09-17.db
 node scripts/history_backup.js restore /backups/history-2026-09-17.db /restore-check/history.db
 ```
 
+## Roads for bus lines without a published path
+
+Some operators publish their stops but no path (Tarragona and Terrassa's city
+buses, the coaches to Andorra, the Vall d'Aran, a few Sarfa lines).
+`src/data/road_shapes.json` holds the road between each two of their stops, and
+across a few jumps in published paths. The server draws the lines with it
+(`app/roadshapes.go`, `geometrySource: "roads"`) and the line view still calls
+the path estimated: it is the way a car would take, not one the operator
+confirmed. A stop may move up to 50 m before its road stops matching; then that
+piece is straight again.
+
+To add what is missing after a timetable change or a new operator:
+
+```bash
+node scripts/road_shapes.js --server http://localhost:3000 [--gtfs data/gtfs]
+```
+
+It asks the public OSRM servers, one request a second (about four minutes for
+everything), and sends them nothing but the stops' positions. `OSRM_URL` and
+`OSRM_FOOT_URL` name other routers. The file is OpenStreetMap data (ODbL, see
+NOTICE).
+
 ## Converting the history database to format 10
 
 Production was converted on 2026-12-22. This section is kept for older copies
