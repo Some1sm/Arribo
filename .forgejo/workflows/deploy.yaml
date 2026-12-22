@@ -195,7 +195,8 @@ jobs:
           npm run typecheck
           npm run lint
           npm test
-          npm run build
+          cd ..
+          node scripts/build_public.js
 
   deploy:
     needs: [changes, go, go-race, node]

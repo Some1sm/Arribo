@@ -108,14 +108,16 @@ jobs:
       - name: Docs check
         run: node scripts/docs_check.js
 
-      - name: Frontend (web/) install, types, lint, tests, build
+      - name: Frontend (web/) install, types, lint, tests
         working-directory: web
         run: |
           npm ci --no-audit --no-fund
           npm run typecheck
           npm run lint
           npm test
-          npm run build
+
+      - name: Build the served folder
+        run: node scripts/build_public.js
 
   docker-build:
     runs-on: ubuntu-latest
