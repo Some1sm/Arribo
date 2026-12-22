@@ -1,4 +1,7 @@
-/** The chosen lines, and the two lists to add another: operator, then line. */
+/**
+ * The two lists to add a line (operator, then line), and the chosen lines below:
+ * whatever is chosen, the lists stay where they are.
+ */
 import { createSignal, For, Show } from 'solid-js';
 import { t } from '../../../shared/i18n/runtime';
 import type { LineColors } from '../common/colors';
@@ -15,12 +18,41 @@ interface Props {
 export function Picker(props: Props) {
   const [agency, setAgency] = createSignal('');
   const operator = () => props.options.find((o) => o.id === agency()) ?? props.options[0];
+  const full = () => props.refs.length >= MAX_LINES;
   const name = (id: string) => props.options.find((o) => o.id === id)?.name ?? id;
   const add = (ref: string) => {
-    if (ref && !props.refs.includes(ref) && props.refs.length < MAX_LINES) props.onChange([...props.refs, ref]);
+    if (ref && !props.refs.includes(ref) && !full()) props.onChange([...props.refs, ref]);
   };
   return (
     <div class="cmp-picker">
+      <Show when={operator()}>
+        {(op) => (
+          <div class="cmp-add">
+            <label>
+              <span>{t('cmp.operator')}</span>
+              <select class="cmp-select" data-cmp-operator value={op().id} onChange={(e) => setAgency(e.currentTarget.value)}>
+                <For each={props.options}>{(o) => <option value={o.id}>{o.name}</option>}</For>
+              </select>
+            </label>
+            <label>
+              <span>{t('cmp.addLine')}</span>
+              <select
+                class="cmp-select"
+                data-cmp-line
+                disabled={full()}
+                onChange={(e) => {
+                  const ref = e.currentTarget.value;
+                  e.currentTarget.value = '';
+                  add(ref);
+                }}
+              >
+                <option value="">{t('cmp.choose')}</option>
+                <For each={op().lines}>{(l) => <option value={l.ref} disabled={props.refs.includes(l.ref)}>{l.label}</option>}</For>
+              </select>
+            </label>
+          </div>
+        )}
+      </Show>
       <ul class="cmp-chosen" aria-label={t('cmp.chosen')}>
         <For each={props.refs}>
           {(ref) => {
@@ -44,32 +76,8 @@ export function Picker(props: Props) {
           }}
         </For>
       </ul>
-      <Show when={props.refs.length < MAX_LINES && operator()} fallback={<p class="op-muted">{props.options.length ? t('cmp.full', { n: MAX_LINES }) : ''}</p>}>
-        {(op) => (
-          <div class="cmp-add">
-            <label>
-              <span>{t('cmp.operator')}</span>
-              <select class="cmp-select" data-cmp-operator value={op().id} onChange={(e) => setAgency(e.currentTarget.value)}>
-                <For each={props.options}>{(o) => <option value={o.id}>{o.name}</option>}</For>
-              </select>
-            </label>
-            <label>
-              <span>{t('cmp.addLine')}</span>
-              <select
-                class="cmp-select"
-                data-cmp-line
-                onChange={(e) => {
-                  const ref = e.currentTarget.value;
-                  e.currentTarget.value = '';
-                  add(ref);
-                }}
-              >
-                <option value="">{t('cmp.choose')}</option>
-                <For each={op().lines}>{(l) => <option value={l.ref} disabled={props.refs.includes(l.ref)}>{l.label}</option>}</For>
-              </select>
-            </label>
-          </div>
-        )}
+      <Show when={full()}>
+        <p class="op-muted cmp-full" data-cmp-full>{t('cmp.full', { n: MAX_LINES })}</p>
       </Show>
     </div>
   );

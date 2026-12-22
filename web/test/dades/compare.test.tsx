@@ -94,6 +94,19 @@ describe('/dades comparison', () => {
     expect(new URLSearchParams(location.search).get('compara')).toBe('fgc:S1,mataro:L2');
   });
 
+  it('keeps both lists in place, above the lines, when no more fit', async () => {
+    await open('?compara=mataro:L1,fgc:S1,mataro:L2,fgc:S2');
+    await waitFor('[data-cmp-row="fgc:S1"]');
+    const picker = $('.cmp-picker');
+    expect(picker.firstElementChild).toBe($('.cmp-add'));
+    expect($<HTMLSelectElement>('[data-cmp-line]').disabled).toBe(true);
+    expect($<HTMLSelectElement>('[data-cmp-operator]').disabled).toBe(false);
+    expect($('[data-cmp-full]').textContent).toBeTruthy();
+    await click('.cmp-remove');
+    expect($<HTMLSelectElement>('[data-cmp-line]').disabled).toBe(false);
+    expect($('[data-cmp-full]')).toBeNull();
+  });
+
   it('says so when an operator gives nothing to measure speeds with', async () => {
     await open('?compara=mataro:L1', { ...SPEEDS, since: null, basis: null, directions: [] });
     const before = await waitFor('#compare-section [data-spd-none]');
