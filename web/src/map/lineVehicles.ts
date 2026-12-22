@@ -179,7 +179,7 @@ export function createVehicleLayer(map: L.Map, onPress: (vehicle: Vehicle, html:
     const bearing = Math.round(own ?? (follow ? snap.bearing : 0));
     const atLat = follow ? snap.lat : lat;
     const atLon = follow ? snap.lon : lon;
-    const context: VehiclePopupContext = { isGhost: look === 'ghost', isEst: Boolean(bus.isEstimated), isSecDir: secondary, busColor: color, lineCode };
+    const context: VehiclePopupContext = { isGhost: look === 'ghost', isEst: Boolean(bus.isEstimated), isSecDir: secondary, busColor: color, lineCode, snapped: { lat: atLat, lon: atLon }, bearingAngle: bearing };
 
     replaceOthers(key, bus, atLat, atLon, keys);
 

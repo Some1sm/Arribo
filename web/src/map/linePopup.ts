@@ -14,6 +14,8 @@ export interface VehiclePopupContext {
   isSecDir: boolean;
   busColor: string;
   lineCode: string;
+  snapped: { lat: number; lon: number };
+  bearingAngle: number;
 }
 
 export function vehiclePopupHtml(vehicle: Vehicle, context: VehiclePopupContext): string {

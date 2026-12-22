@@ -6,12 +6,6 @@ import { copyTextWithFeedback } from '../../../../shared/clipboard';
 import { Dialog } from '../../../../shared/ui/Dialog';
 import { showToast } from '../../../../shared/ui/toast';
 
-/** Opens the toggled notice of a vehicle card (why there is no GPS, where the position is from). */
-const TOGGLES = [
-  ['[data-toggle-ghost-notice]', '.map-popup-ghost-notice', 'map.popup.noGpsToggleExpand', 'map.popup.noGpsToggleCollapse'],
-  ['[data-toggle-source-notice]', '.map-popup-source-notice', 'map.popup.sourceInfoExpand', 'map.popup.sourceInfoCollapse'],
-] as const;
-
 export function shareVehicle(vehicleId: string, lineId: string, lineCode: string): void {
   const { origin, pathname } = window.location;
   const url = lineId ? `${origin}${pathname}#l${lineId}?bus=${encodeURIComponent(vehicleId)}` : `${origin}${pathname}`;
@@ -44,23 +38,10 @@ export function VehicleDialog(props: {
     (html) => { if (body && html !== null) body.innerHTML = html; },
   );
 
+  // The notices of a card are opened by the listener the popup markup registers itself.
   function click(event: MouseEvent): void {
-    const target = event.target as Element;
-    const share = target.closest<HTMLElement>('[data-share-vehicle]');
-    if (share) {
-      shareVehicle(share.dataset.shareVehicle ?? '', props.lineId, props.lineCode);
-      return;
-    }
-    for (const [button, notice, expand, collapse] of TOGGLES) {
-      const pressed = target.closest<HTMLElement>(button);
-      const found = pressed?.closest('.map-popup-card')?.querySelector(notice);
-      if (!pressed || !found) continue;
-      const open = found.classList.toggle('is-open');
-      const label = t(open ? collapse : expand);
-      pressed.setAttribute('aria-expanded', String(open));
-      pressed.setAttribute('aria-label', label);
-      pressed.title = label;
-    }
+    const share = (event.target as Element).closest<HTMLElement>('[data-share-vehicle]');
+    if (share) shareVehicle(share.dataset.shareVehicle ?? '', props.lineId, props.lineCode);
   }
 
   return (
