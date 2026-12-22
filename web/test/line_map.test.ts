@@ -316,11 +316,13 @@ describe('overlays', () => {
     return found;
   };
 
-  it('draws the traffic segments, escaped, and replaces them', () => {
+  it('draws the speed only where a bus is, and replaces it', () => {
     const coords: LatLon[] = [[41.5, 2.4], [41.51, 2.41]];
     map.setTraffic([
-      { coords, color: '#ef4444', label: '<img src=x onerror=alert(1)>', avgSpeedKmh: '12 <script>' },
-      { coords, label: 'Avinguda Central', avgSpeedKmh: 28 },
+      { coords, avgSpeedKmh: 8, hasLiveVehicle: true },
+      { coords, avgSpeedKmh: 28, hasLiveVehicle: true },
+      { coords, label: 'Fluid', avgSpeedKmh: 26, hasLiveVehicle: false },
+      { coords, avgSpeedKmh: '12 <script>' },
       { coords: [[41.5, 2.4]] },
       {},
     ]);
@@ -329,10 +331,8 @@ describe('overlays', () => {
     expect(drawn.map((l) => l.options.color)).toEqual(['#ef4444', '#10b981']);
     const tooltip = drawn[0]!.getTooltip()!;
     expect(tooltip.options).toMatchObject({ sticky: true, className: 'traffic-tooltip' });
-    expect(tooltip.getContent()).toContain('&lt;img src=x onerror=alert(1)&gt;');
-    expect(tooltip.getContent()).toContain('12 &lt;script&gt;');
-    expect(drawn[1]!.getTooltip()!.getContent()).toBe('<strong>Avinguda Central</strong> • 28 km/h');
-    map.setTraffic([{ coords }]);
+    expect(tooltip.getContent()).toBe('Hi ha un bus a 8 km/h');
+    map.setTraffic([{ coords, avgSpeedKmh: 15 }]);
     expect(lines()).toHaveLength(1);
     map.setTraffic(null);
     expect(lines()).toHaveLength(0);

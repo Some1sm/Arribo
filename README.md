@@ -19,7 +19,7 @@ See [OPERATIONS.md](OPERATIONS.md) for planner tuning, OpenRouteService configur
 | `/sobre` | `/about`, `/info`, `/contacte`, `/contacto` | About Arribo!, data-transparency overview, and contact / issue reporting |
 
 ### Key capabilities
-- **Live network & single-line maps:** Leaflet canvas-rendered maps showing live trains, metro, trams, and buses, route alignments, stop departure boards, vehicle telemetry, and live congestion heatmaps (Mataró).
+- **Live network & single-line maps:** Leaflet canvas-rendered maps showing live trains, metro, trams, and buses, route alignments, stop departure boards, vehicle telemetry, and the speed of the buses on each stretch (Mataró).
 - **Live vs. estimated vs. theoretical transparency:** Every vehicle and arrival distinguishes measured GPS, operator stop-prediction estimates, dead-reckoned positions during GPS dropouts, and scheduled timetable fallbacks. Synthetic vehicles (`EST_`, `isGhostVehicle`, `isTheoretical`) are never recorded as real GPS fixes.
 - **Stop discovery & proximity wake-up alarm:** Unified search for stops, lines, and street addresses, geolocation-based nearby stops, custom area picker, and a browser-based arrival proximity alarm.
 - **Multimodal journey planning:** Combines Mataró urban bus routing with GTFS-backed rail and regional bus timetables (Rodalies, FGC, TMB, TRAM, AMB, Moventis, and municipal networks) plus optional OpenRouteService foot routing.
@@ -174,7 +174,7 @@ All REST API endpoints are read-only (`GET` / `HEAD`); `/mcp` serves read-only S
 | `/api/health`, `/api/ready`, `/api/data-health` | Process health, subsystem readiness, seasonal timetable provenance & drift status |
 | `/api/lines`, `/api/search/stops`, `/api/geocode`, `/api/stops/nearby` | Multi-operator line catalog, stop/street search, geocoding & nearby stops |
 | `/api/line/:lineId` (+ `/vehicles`, `/target-eta`, `/stop/:stopId/departures`, `/stats`, `/schedule`) | Single-line geometry, live vehicles, stop boards, stats & schedules |
-| `/api/mataro/line/:lineId/traffic`, `/api/mataro/stops/departures` | Mataró line congestion segments & batch multi-stop departure boards |
+| `/api/mataro/line/:lineId/traffic`, `/api/mataro/stops/departures` | Mataró line speed by stretch (only where a bus is) & batch multi-stop departure boards |
 | `/api/plan?from=...&to=...` | Multimodal bus + rail + walking journey planner |
 | `/api/network/vehicles`, `/api/network/bus-routes`, `/api/network/rail-routes`, `/api/fleet/events` (SSE) | Catalonia-wide live vehicle feed, Mataró bus route geometry, rail polylines, and real-time SSE stream |
 | `/api/vehicles`, `/api/fleet/live`, `/api/trains`, `/api/vehicle/:id/trail`, `/api/moventis` | Recorder-backed fleet state, rail snapshots, trails & Moventis status |

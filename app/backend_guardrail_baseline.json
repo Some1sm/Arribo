@@ -31,7 +31,7 @@
     "app/tracker.go": 1127,
     "app/tracker_avisos.go": 1366,
     "app/tracker_line.go": 1582,
-    "app/tracker_stops.go": 1470,
+    "app/tracker_stops.go": 1366,
     "app/worker.go": 1007
   }
 }

@@ -185,10 +185,12 @@ export const createLineMap: LineMapFactory = (element, { theme, handlers }): Lin
     setTraffic(segments) {
       traffic.clearLayers();
       for (const segment of segments ?? []) {
-        const { coords, color, label, avgSpeedKmh } = segment as TrafficSegment & { coords?: [number, number][]; color?: string; label?: string; avgSpeedKmh?: number };
-        if (!coords || coords.length < 2) continue;
-        L.polyline(coords, { color: color || '#10b981', weight: 6, opacity: 0.85, lineCap: 'round', lineJoin: 'round' })
-          .bindTooltip(`<strong>${esc(label)}</strong> • ${esc(avgSpeedKmh)} km/h`, { sticky: true, className: 'traffic-tooltip' })
+        const { coords, avgSpeedKmh, hasLiveVehicle } = segment as TrafficSegment & { coords?: [number, number][]; avgSpeedKmh?: number | null; hasLiveVehicle?: boolean };
+        // Without a bus on it nobody knows how fast a stretch is.
+        if (!coords || coords.length < 2 || hasLiveVehicle === false || !Number.isFinite(avgSpeedKmh)) continue;
+        const speed = avgSpeedKmh!;
+        L.polyline(coords, { color: speed < 10 ? '#ef4444' : speed < 20 ? '#f59e0b' : '#10b981', weight: 6, opacity: 0.85, lineCap: 'round', lineJoin: 'round' })
+          .bindTooltip(esc(t('line.speedTip', { n: speed })), { sticky: true, className: 'traffic-tooltip' })
           .addTo(traffic);
       }
     },

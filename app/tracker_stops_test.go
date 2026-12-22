@@ -1521,10 +1521,10 @@ func TestGetLineCongestion(t *testing.T) {
 			wantLive   []bool
 		}{
 			{
-				name:       "no vehicles defaults all segments to fluid",
+				name:       "no vehicles leaves every segment unknown",
 				vehicles:   []any{},
-				wantStatus: []string{"fluid", "fluid", "fluid", "fluid"},
-				wantColor:  []string{"#10b981", "#10b981", "#10b981", "#10b981"},
+				wantStatus: []string{"unknown", "unknown", "unknown", "unknown"},
+				wantColor:  []string{"#94a3b8", "#94a3b8", "#94a3b8", "#94a3b8"},
 				wantLive:   []bool{false, false, false, false},
 			},
 			{
@@ -1534,8 +1534,8 @@ func TestGetLineCongestion(t *testing.T) {
 					O("vehicleId", "V2", "lat", 41.5400, "lon", 2.4800, "speedKmh", 15.0, "delayMinutes", 0.0),
 					O("vehicleId", "V3", "lat", 41.5400, "lon", 2.5300, "speedKmh", 6.0, "delayMinutes", 0.0),
 				},
-				wantStatus: []string{"fluid", "moderate", "congested", "fluid"},
-				wantColor:  []string{"#10b981", "#f59e0b", "#ef4444", "#10b981"},
+				wantStatus: []string{"fluid", "moderate", "congested", "unknown"},
+				wantColor:  []string{"#10b981", "#f59e0b", "#ef4444", "#94a3b8"},
 				wantLive:   []bool{true, true, true, false},
 			},
 			{
@@ -1545,8 +1545,8 @@ func TestGetLineCongestion(t *testing.T) {
 					O("vehicleId", "V5", "latitude", 41.5400, "longitude", 2.4800, "speed", 28.0, "delayMins", 4.0),
 					O("vehicleId", "V6", "lat", 41.5400, "lon", 2.5300, "speedKmh", 24.0), // non-finite delay -> nil -> fluid
 				},
-				wantStatus: []string{"moderate", "congested", "fluid", "fluid"},
-				wantColor:  []string{"#f59e0b", "#ef4444", "#10b981", "#10b981"},
+				wantStatus: []string{"moderate", "congested", "fluid", "unknown"},
+				wantColor:  []string{"#f59e0b", "#ef4444", "#10b981", "#94a3b8"},
 				wantLive:   []bool{true, true, true, false},
 			},
 		}

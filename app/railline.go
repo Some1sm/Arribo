@@ -653,7 +653,14 @@ func (s *Server) hRailLine(q *xreq, res *xres, kind string) bool {
 		now := time.Now()
 		var body []byte
 		build := func() {
-			data := railLineDetails(info, op, code, direction, liveLineFeeds(), now)
+			feeds := liveLineFeeds()
+			if info.ID == tmbAgencyID {
+				// The metro has no poller of its own: its trains come from the station predictions.
+				if mf, ok := tmbMetroTrainFeed(now); ok {
+					feeds = append(feeds, mf)
+				}
+			}
+			data := railLineDetails(info, op, code, direction, feeds, now)
 			// The operator's active service alerts for this line: those naming
 			// it, and those naming only stations it stops at.
 			lineStops := map[string]bool{}
