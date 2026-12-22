@@ -25,7 +25,7 @@ export function delayChange(c: EdgeCase): string {
   if (c.delayBefore === null) return '—';
   const sign = (v: number) => (v >= 0 ? `+${v}` : String(v));
   if (c.delayAfter === null || c.delayAfter === c.delayBefore) return `${sign(c.delayBefore)} min`;
-  return `${sign(c.delayBefore)} → ${sign(c.delayAfter)} min`;
+  return `${sign(c.delayBefore)} → ${c.delayAfter > 0 ? `+${c.delayAfter}` : c.delayAfter} min`;
 }
 
 function detailOf(c: EdgeCase): string {
