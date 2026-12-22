@@ -309,6 +309,7 @@ export default {
   'ops.bucketSevere': '> 60 min',
   'ops.distAria': 'Delay distribution',
   'ops.feedPaused': 'Live collection paused: showing already recorded data.',
+  'ops.feedTrips': 'predictions for {n} trips (no positions)',
   'ops.feedLiveTrains': '{n} trains now',
   'ops.feedLiveBuses': '{n} buses now',
   'ops.feedLiveTrams': '{n} trams now',

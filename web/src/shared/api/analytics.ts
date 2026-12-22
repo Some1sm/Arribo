@@ -159,6 +159,9 @@ export interface NetworkResponse {
 
 export interface OperatorFeed {
   vehiclesNow?: number;
+  /** False: the feed gives predictions only, and `tripsNow` counts them. */
+  positions?: boolean;
+  tripsNow?: number;
   fetchAgeSec?: number;
   vehiclesError?: string;
   tripUpdatesError?: string;

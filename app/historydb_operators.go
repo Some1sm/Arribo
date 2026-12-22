@@ -586,7 +586,14 @@ func gtfsRtFeedStats() map[string]*Obj {
 		)
 		p.mu.Unlock()
 		if s != nil {
-			o.Set("vehiclesNow", float64(len(s.Vehicles)))
+			// A source that publishes no positions says what it does give,
+			// not "0 vehicles".
+			if p.src.vehicleURL == nil && len(s.Vehicles) == 0 {
+				o.Set("positions", false)
+				o.Set("tripsNow", float64(s.TripUpdates))
+			} else {
+				o.Set("vehiclesNow", float64(len(s.Vehicles)))
+			}
 			o.Set("fetchAgeSec", math.Round(time.Since(s.FetchedAt).Seconds()))
 			o.Set("vehiclesError", strOrNil(s.VehiclesErr))
 			o.Set("tripUpdatesError", strOrNil(s.TripsErr))

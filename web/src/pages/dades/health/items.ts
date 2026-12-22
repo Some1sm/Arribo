@@ -243,6 +243,19 @@ export function moventisPanel(m: Moventis | null, now = Date.now()): Panel {
   return panel(items, { threeColumns: true });
 }
 
+/** What the feed gives now: vehicles on the map, or only predictions when it sends no positions. */
+function vehiclesItem(mode: string | undefined, f: NonNullable<NetworkOperator['feed']>): Item {
+  const kind = mode === 'bus' ? 'Buses' : mode === 'tram' ? 'Trams' : 'Trains';
+  if (f.positions === false) {
+    const trips = Number(f.tripsNow) || 0;
+    return item(t('dades.rhTripsTitle'), trips > 0 ? 'status-success' : 'status-neutral', String(trips), t('dades.rhTripsDesc'));
+  }
+  const n = Number(f.vehiclesNow) || 0;
+  return n > 0
+    ? item(t(`dades.rh${kind}Title`), 'status-success', String(n), t(`dades.rh${kind}Desc`, { n }))
+    : item(t(`dades.rh${kind}Title`), 'status-neutral', '0', t(`dades.rh${kind}None`));
+}
+
 /** A train operator's live feed. */
 export function railPanel(op: NetworkOperator, hours: number): Panel {
   const f = op.feed;
@@ -255,7 +268,7 @@ export function railPanel(op: NetworkOperator, hours: number): Panel {
     items.push(
       err
         ? item(feedTitle, 'status-danger', t('dades.dhConnCircuitBadge'), t('dades.rhFeedErrDesc', { err }))
-        : item(feedTitle, 'status-success', t('dades.rhFeedOk'), t('dades.rhFeedOkDesc')),
+        : item(feedTitle, 'status-success', t('dades.rhFeedOk'), t(f.positions === false ? 'dades.rhFeedOkTripsDesc' : 'dades.rhFeedOkDesc')),
     );
     const age = Number(f.fetchAgeSec);
     const max = Number(op.staleAfterSec) || 180;
@@ -267,12 +280,7 @@ export function railPanel(op: NetworkOperator, hours: number): Panel {
           : item(fresh, 'status-warning', t('dades.rhFreshLate'), t('dades.rhFreshDesc', { n: age, max }))
         : item(fresh, 'status-neutral', t('dades.gpsNoDataShort'), t('dades.rhFreshNone')),
     );
-    const n = Number(f.vehiclesNow) || 0;
-    items.push(
-      n > 0
-        ? item(t('dades.rhTrainsTitle'), 'status-success', String(n), t('dades.rhTrainsDesc', { n }))
-        : item(t('dades.rhTrainsTitle'), 'status-neutral', '0', t('dades.rhTrainsNone')),
-    );
+    items.push(vehiclesItem(op.mode, f));
     const dropped = Number(f.implausibleDropped) || 0;
     items.push(item(t('dades.rhDroppedTitle'), dropped > 0 ? 'status-warning' : 'status-success', String(dropped), t('dades.rhDroppedDesc')));
   }

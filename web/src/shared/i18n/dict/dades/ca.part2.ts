@@ -309,6 +309,7 @@ export default {
   'ops.bucketSevere': '> 60 min',
   'ops.distAria': 'Distribució dels retards',
   'ops.feedPaused': 'Recollida en directe aturada: es mostren les dades ja registrades.',
+  'ops.feedTrips': 'previsions de {n} viatges (sense posicions)',
   'ops.feedLiveTrains': '{n} trens ara',
   'ops.feedLiveBuses': '{n} busos ara',
   'ops.feedLiveTrams': '{n} tramvies ara',

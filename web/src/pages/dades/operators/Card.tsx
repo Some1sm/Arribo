@@ -26,7 +26,8 @@ function Feed(props: { operator: Operator }) {
     if (!f) return [];
     const mode = props.operator.mode;
     const out: string[] = [];
-    if (f.vehiclesNow !== undefined) {
+    if (f.positions === false) out.push(t('ops.feedTrips', { n: f.tripsNow ?? 0 }));
+    else if (f.vehiclesNow !== undefined) {
       out.push(t(mode === 'bus' ? 'ops.feedLiveBuses' : mode === 'tram' ? 'ops.feedLiveTrams' : 'ops.feedLiveTrains', { n: f.vehiclesNow }));
     }
     if (f.fetchAgeSec !== undefined) out.push(t('ops.feedAgeSec', { n: f.fetchAgeSec }));
