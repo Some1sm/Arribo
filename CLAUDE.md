@@ -92,7 +92,7 @@ Consequences that are easy to get wrong:
 - `planner.go` — candidate generation (direct + one transfer) and the journey timeline: walks, catchable departures, absolute times, ranking, dedupe.
 - `schedules.go` (timetables, fleet registry), `schedlogic.go` (trip matching, delay engine, service hours), `synth.go` (schedule synthesis).
 - `geo.go` (geometry, GPS gap detection) + `walkgeo.go` (ORS foot-walking or labeled approximate fallback — **never substitute driving routes**; street geocoder).
-- `agency.go`, `tracker*.go`, `registry.go` (`TrackerRegistry` registers Mataró only), plus Catalonia pollers/modules: `gtfsrtpoll.go`, `amb.go`, `ambvehicles.go`, `moventis*.go`, `lleida.go`, `sagales.go`, `tmb.go`, `tram.go`, `girona.go`, `reus.go`, `tarragona.go`, `gencatbus.go`, `cataloniaurban.go`, `fares.go`, `mcp.go`.
+- `agency.go`, `tracker*.go`, `registry.go` (`TrackerRegistry` registers Mataró only), plus Catalonia pollers/modules: `gtfsrtpoll.go`, `amb.go`, `ambvehicles.go`, `moventis*.go`, `lleida.go`, `sagales.go`, `tmb.go`, `tram.go`, `girona.go`, `reus.go`, `rubibus.go`, `tarragona.go`, `gencatbus.go`, `cataloniaurban.go`, `fares.go`, `mcp.go`.
 - `httpguard.go` — security headers, API rate limiter, trusted proxies, bounded bodies, the per-host TLS chain repair; `anomalies.go`, `incidentrun.go` — phantom-stretch and incident logic.
 - `jsobj.go`, `jsonparse.go`, `jsmap.go`, `jscase.go`, `mathjs.go` — JavaScript value semantics (ordered objects, `JSON.stringify` formatting, case mapping). Build responses with these, not Go maps or `encoding/json`, or key order and number formatting change.
 

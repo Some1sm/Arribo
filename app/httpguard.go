@@ -374,7 +374,7 @@ func readBoundedBody(r io.Reader, maxBytes int64) (string, error) {
 
 // ---------------------------------------------------------------- outbound TLS
 
-var chainRepairHosts = map[string]bool{"mataro.avanzagrupo.com": true}
+var chainRepairHosts = map[string]bool{"mataro.avanzagrupo.com": true, rubibusHost: true}
 
 var (
 	repairMu     sync.Mutex

@@ -288,6 +288,12 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		cancel()
 		stale = 0
 		source = "moventis_lleida_predictions"
+	case rubibusAgencyID:
+		// Rubíbus: real GPS from the operator's website (unofficial).
+		if rubibusLive.Load() != nil {
+			buses, stale = rubibusLineBuses(op, code, direction, now), 0
+			source = rubibusSourceName
+		}
 	case reusAgencyID:
 		// Reus Transport: estimate positions from sampled rtp.amersam.net live
 		// stop ETAs (unofficial, 25 s cache).

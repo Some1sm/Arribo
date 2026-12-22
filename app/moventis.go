@@ -356,24 +356,12 @@ var errMovRateLimited = errors.New("rate limited by the site (HTTP 429)")
 // Each scheduled slot carries a small random jitter (movGapJitterMs) so the
 // request pattern is not a metronome; it never falls below the crawl delay.
 func (p *movPoller) get(ctx context.Context, path string) ([]byte, error) {
-	var wait time.Duration
-	func() {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		now := time.Now()
-		nextAt := now
-		if p.until.After(nextAt) {
-			nextAt = p.until
-		}
-		wait = nextAt.Sub(now)
-		p.until = nextAt.Add(p.effectiveGapLocked())
-	}()
-	if wait > 0 {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(wait):
-		}
+	wait, err := p.takeTurn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if wait > 0 && !sleepWithContext(ctx, wait) {
+		return nil, ctx.Err()
 	}
 	return p.doGet(ctx, path, true)
 }

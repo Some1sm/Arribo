@@ -593,7 +593,13 @@ func liveDelayOperators() []operatorInfo {
 	srb.OnTimeMaxMins = liveDelayOnTimeMax
 	reu := reusOperator
 	reu.OnTimeMaxMins = liveDelayOnTimeMax
-	return []operatorInfo{amb, tbx, tbs, sag, gir, lle, sar, cos, tcc, srb, reu}
+	out := []operatorInfo{amb, tbx, tbs, sag, gir, lle, sar, cos, tcc, srb, reu}
+	if rubibusEnabled() {
+		rub := rubibusOperator
+		rub.OnTimeMaxMins = liveDelayOnTimeMax
+		out = append(out, rub)
+	}
+	return out
 }
 
 func isLiveDelayOperator(agencyID string) (operatorInfo, bool) {
@@ -757,6 +763,9 @@ func (s *liveDelaysStore) operatorActive(agencyID string, feeds map[string]*Obj)
 		return true
 	}
 	if agencyID == reusAgencyID && reusFleetLive.Load() != nil {
+		return true
+	}
+	if agencyID == rubibusAgencyID && rubibusLive.Load() != nil {
 		return true
 	}
 	s.mu.RLock()

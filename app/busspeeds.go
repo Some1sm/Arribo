@@ -49,7 +49,7 @@ var busSpeedParams = speedParams{stationM: 40, offLineM: 60, maxPause: 600, maxM
 
 // busSpeedAgencies are the operators followed here; predicted ones have no GPS.
 var busSpeedAgencies = map[string]struct{ predicted bool }{
-	movAgencyID: {}, ambAgencyID: {}, sagalesAgencyID: {}, "moventis_sarbus": {}, "gencat_bus": {},
+	movAgencyID: {}, ambAgencyID: {}, sagalesAgencyID: {}, rubibusAgencyID: {}, "moventis_sarbus": {}, "gencat_bus": {},
 	"tram_tbx": {predicted: true}, "tram_tbs": {predicted: true},
 }
 

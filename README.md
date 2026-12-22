@@ -59,12 +59,13 @@ Arribo! integrates operators across four data tiers (each gated by environment t
 | **Moventis Costa (Blanes / Lloret / Malgrat)** | Static GTFS (NAP 1577) + `moventis.es` hub & stop predictions (`ARRIBO_MOVENTIS_ALL=1`) | 10 coastal routes: live stop predictions, `/dades` delays, and estimated positions (unofficial) |
 | **Moventis TCC (Sitges / Garraf)** | Static GTFS (NAP 1580) + `moventis.es` hub & stop predictions (`ARRIBO_MOVENTIS_ALL=1`) | 7 Garraf/Sant Sadurní routes: live stop predictions, `/dades` delays, and estimated positions (unofficial) |
 | **TMG Girona** | Static GTFS (NAP 1570) + live stop predictions (`ARRIBO_GIRONA=1`) | Live stop departures and estimated bus positions (unofficial) |
+| **Rubíbus** | Static GTFS (NAP 2059) + the operator's public website `rubi.avanzagrupo.com` (`ARRIBO_RUBIBUS=1`) | Real GPS positions, live stop departures and delays (unofficial) |
 | **Reus Transport** | Static GTFS (NAP 1788) + `rtp.amersam.net` live stop predictions (`ARRIBO_REUS=1`) | Live stop departures and estimated bus positions (unofficial) |
 
 ### Timetable-Only (`timetable`)
 - **Bus Interurbà Generalitat (`gencat_bus`):** Catalonia-wide interurban GTFS schedules (`ARRIBO_GENCAT_BUS=1`, enriched with live AMB GPS where available).
 - **Moventis Sarbus (`moventis_sarbus`, NAP 1581):** AMB Sud lines (enriched with live AMB GPS via `ARRIBO_AMB_VEHICLES=1`).
-- **EMT Tarragona** (`ARRIBO_TARRAGONA=1`, NAP 1694) and **Catalonia urban networks** (`ARRIBO_CATALONIA_URBAN=1`: TUS Sabadell, TMESA Terrassa, Rubíbus, plus 18 ATM/T-mobilitat urban networks).
+- **EMT Tarragona** (`ARRIBO_TARRAGONA=1`, NAP 1694) and **Catalonia urban networks** (`ARRIBO_CATALONIA_URBAN=1`: TUS Sabadell, TMESA Terrassa, plus 18 ATM/T-mobilitat urban networks).
 
 See [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md) for the complete provenance ledger (exact endpoints, NAP file IDs, official vs. unofficial status, rate-limit rules, and verified static-only operators), and [docs/TRACKING.md](docs/TRACKING.md) for how well each provider and line is tracked and where work would help most.
 
@@ -157,7 +158,7 @@ See [compose.yaml](compose.yaml) and [.env.example](.env.example) for the comple
 | `ARRIBO_MOVENTIS` / `ARRIBO_MOVENTIS_MARESME` / `ARRIBO_MOVENTIS_ALL` / `ARRIBO_MOVENTIS_VALLES` | `1` in compose | Moventis stop-prediction pollers, NAP networks, Vallès Sarbus (`moventis_valles`), and Lleida `120/121/122/401` |
 | `ARRIBO_MOVENTIS_LINES` | Unset | Optional comma-separated Moventis line IDs overriding the default Mataró/Maresme list |
 | `ARRIBO_MCP` / `ARRIBO_MCP_TOKEN` | `1` in compose / unset | Read-only Streamable HTTP MCP endpoint at `/mcp` (`ARRIBO_MCP_TOKEN` requires `Authorization: Bearer <token>`) |
-| `ARRIBO_SAGALES` / `ARRIBO_GIRONA` / `ARRIBO_REUS` / `ARRIBO_TARRAGONA` / `ARRIBO_GENCAT_BUS` / `ARRIBO_CATALONIA_URBAN` | `1` in compose | Regional & urban Catalonia bus feeds |
+| `ARRIBO_SAGALES` / `ARRIBO_GIRONA` / `ARRIBO_REUS` / `ARRIBO_RUBIBUS` / `ARRIBO_TARRAGONA` / `ARRIBO_GENCAT_BUS` / `ARRIBO_CATALONIA_URBAN` | `1` in compose | Regional & urban Catalonia bus feeds |
 | `ARRIBO_TMB` / `TMB_APP_ID` / `TMB_APP_KEY` | `1` / unset | TMB Metro & Bus iTransit + GTFS |
 | `ARRIBO_TRAM` / `TRAM_CLIENT_ID` / `TRAM_CLIENT_SECRET` | `1` / unset | TRAM Barcelona OAuth GTFS-RT |
 | `NAP_API_KEY` | Unset | Spain NAP key for official GTFS downloads (Girona, Reus, Tarragona, ATM, etc.) |

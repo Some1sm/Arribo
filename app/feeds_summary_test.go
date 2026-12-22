@@ -400,6 +400,7 @@ func TestFeedsSummaryDifferentialParity(t *testing.T) {
 		countSnap("lleida", "Moventis Autobusos de Lleida", lleidaFleetLive.Load() != nil, lleidaAllVehicles(at, nil), nil)
 		countSnap("moventis_nap", "Moventis Sarfa / Costa / TCC / Sarbus", movNapFleetLive.Load() != nil, movNapAllVehicles(at, nil), nil)
 		countSnap("reus", "Reus Transport", reusFleetLive.Load() != nil, reusAllVehicles(at, nil), nil)
+		countSnap("rubibus", "Rubíbus GPS", rubibusLive.Load() != nil, rubibusAllVehicles(at, nil), nil)
 		return O("timestamp", float64(at.UnixMilli()), "gtfsRtAndRail", tr.Get("operators"), "busPollers", busFeeds)
 	}(now)
 	if !bytes.Equal(toJSON(gotMCP), toJSON(legacyMCP)) {

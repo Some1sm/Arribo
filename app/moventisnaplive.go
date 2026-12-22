@@ -226,11 +226,7 @@ func parseMovNapStopTimes(body []byte) ([]movNapArrival, error) {
 			continue
 		}
 		for headsign, rawList := range trMap {
-			list, ok := rawList.([]any)
-			if !ok {
-				continue
-			}
-			for _, item := range list {
+			for _, item := range movTripRows(rawList) {
 				obj, ok := item.(map[string]any)
 				if !ok {
 					continue
@@ -954,7 +950,7 @@ func startMovNapLivePoller() (stop func()) {
 				if len(flatHubs) > 0 {
 					hub := flatHubs[idx%len(flatHubs)]
 					idx++
-					pctx, pcancel := context.WithTimeout(ctx, 20*time.Second)
+					pctx, pcancel := context.WithTimeout(ctx, movHubWait)
 					defer pcancel()
 					arrs, at, fetched := fetchMovNapStopTimes(pctx, hub.stopID, hub.movLineID, false, movNapNow())
 					if fetched {

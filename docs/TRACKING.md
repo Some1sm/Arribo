@@ -14,9 +14,9 @@ Keys, flags, request pace and which sources are official: [DATA_SOURCES.md](DATA
 | Estimated and delays | 26 | 2% | position worked out from predictions, and its delays are recorded |
 | Estimated, no delays | 6 | 0% | position worked out from predictions, no delays recorded |
 | Delays only | 168 | 11% | delays recorded, but never seen on the map |
-| Live source, nothing seen | 93 | 6% | its source is polled, but gave neither a position nor a delay while we looked |
+| Live source, nothing seen | 100 | 6% | its source is polled, but gave neither a position nor a delay while we looked |
 | Live times on request | 161 | 10% | live departures when someone opens a stop; nothing recorded |
-| Timetable only | 790 | 51% | no live data at all |
+| Timetable only | 783 | 51% | no live data at all |
 
 ## Providers
 
@@ -36,7 +36,7 @@ Keys, flags, request pace and which sources are official: [DATA_SOURCES.md](DATA
 | [Reus Transport](tracking/reus_transport.md) `reus_transport` | 16 | 0 | 7 | 15 | 1 | 0 | 0 |
 | [TUS Sabadell](tracking/tus_sabadell.md) `tus_sabadell` | 26 | 0 | 0 | 0 | 0 | 0 | 26 |
 | [TMESA Terrassa](tracking/tmesa_terrassa.md) `tmesa_terrassa` | 17 | 0 | 0 | 0 | 0 | 0 | 17 |
-| [Rubíbus](tracking/rubibus.md) `rubibus` | 7 | 0 | 0 | 0 | 0 | 0 | 7 |
+| [Rubíbus](tracking/rubibus.md) `rubibus` | 7 | 0 | 0 | 0 | 7 | 0 | 0 |
 | [Urbans de Catalunya (ATM)](tracking/atm_urban.md) `atm_urban` | 97 | 0 | 0 | 0 | 0 | 0 | 97 |
 | [Moventis Sarfa](tracking/moventis_sarfa.md) `moventis_sarfa` | 29 | 0 | 0 | 16 | 0 | 13 | 0 |
 | [Moventis Costa](tracking/moventis_costa.md) `moventis_costa` | 10 | 0 | 0 | 2 | 0 | 8 | 0 |
@@ -63,11 +63,11 @@ Keys, flags, request pace and which sources are official: [DATA_SOURCES.md](DATA
 | Reus Transport | estimated from the predictions at a few stops of each line (operator's website, unofficial) | predictions against the timetable | file, 7 days but at most 60,000 delays | 7 days, until 22 December 2026 | none, it gives no real positions |
 | TUS Sabadell | none | none | none |  | none, it gives no real positions |
 | TMESA Terrassa | none | none | none |  | none, it gives no real positions |
-| Rubíbus | none | none | none |  | none, it gives no real positions |
+| Rubíbus | GPS from the operator's public website (unofficial), about once a minute | the website's predictions against the timetable | file, 7 days but at most 60,000 delays |  | from its GPS, a file with 5 weeks of totals |
 | Urbans de Catalunya (ATM) | none | none | none |  | none, it gives no real positions |
 | Moventis Sarfa | estimated from the predictions at up to 12 hub stops | only from the predictions at the hub stops, so very few | file, 7 days but at most 60,000 delays | 5 days, until 22 December 2026 | none, it gives no real positions |
 | Moventis Costa | estimated from the predictions at up to 6 hub stops | only from the predictions at the hub stops, so very few | file, 7 days but at most 60,000 delays | 5 days, until 22 December 2026 | none, it gives no real positions |
-| Moventis Lleida | estimated from the predictions at a few central stops, one stop every 45 s | predictions against the timetable | file, 7 days but at most 60,000 delays | 7 days, until 22 December 2026 | none, it gives no real positions |
+| Moventis Lleida | estimated from the predictions at up to 9 stops, chosen to show both ways of every line, one about every 45 s | predictions against the timetable | file, 7 days but at most 60,000 delays | 7 days, until 22 December 2026 | none, it gives no real positions |
 | Moventis TCC | estimated from the predictions at up to 5 hub stops | only from the predictions at the hub stops, so very few | file, 7 days but at most 60,000 delays | 6 days, until 22 December 2026 | none, it gives no real positions |
 | Moventis Sarbus | GPS from the AMB app; else estimated from the predictions at up to 8 hub stops | only from the predictions at the hub stops, so very few | file, 7 days but at most 60,000 delays | 5 days, until 22 December 2026 | from the AMB app's GPS, a file with 5 weeks of totals |
 | Bus Interurbà (Generalitat) | none of its own; GPS from the AMB app for the lines that enter the Barcelona area | none | none |  | only the lines in the AMB app, a file with 5 weeks of totals |
@@ -93,7 +93,7 @@ By provider, those with the most lines without a recorded delay first.
 | Moventis Sarfa | 13 of 29 | No GPS source known. Limited by the pace moventis.es allows. |
 | Ferrocarrils de la Generalitat (FGC) | 8 of 22 | Nothing seen yet from the Núria rack railway, the Vallvidrera funicular and the Lleida–La Pobla line: check whether FGC sends them at all. |
 | Moventis Costa | 8 of 10 | No GPS source known. Limited by the pace moventis.es allows. |
-| Rubíbus | 7 of 7 | A live system exists behind a login (GeoActio); it needs permission. |
+| Rubíbus | 7 of 7 | The website gives no bus numbers, so a bus cannot be followed from one day to the next and lost signal is not studied. |
 | Moventis Lleida | 6 of 19 | No GPS source known. |
 | Moventis TCC | 6 of 7 | No GPS source known. Limited by the pace moventis.es allows. |
 | Moventis | 2 of 24 | The GPS depends on an unofficial AMB key that can stop working. moventis.es allows one request every 10 s, so a round of its stops takes about 14 minutes. |

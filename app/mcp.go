@@ -732,6 +732,7 @@ func (s *Server) mcpBuildCataloniaFeedsStatusAt(now time.Time) *Obj {
 	addBusFeed("lleida", "Moventis Autobusos de Lleida", lleidaFleetLive.Load() != nil, lleidaVehicleCounts(now, nil), nil)
 	addBusFeed("moventis_nap", "Moventis Sarfa / Costa / TCC / Sarbus", movNapFleetLive.Load() != nil, movNapVehicleCounts(now, nil), nil)
 	addBusFeed("reus", "Reus Transport", reusFleetLive.Load() != nil, reusVehicleCounts(now, nil), nil)
+	addBusFeed("rubibus", "Rubíbus GPS", rubibusLive.Load() != nil, rubibusVehicleCounts(now), nil)
 
 	return O(
 		"timestamp", float64(now.UnixMilli()),

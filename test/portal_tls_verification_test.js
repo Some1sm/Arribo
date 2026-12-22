@@ -152,8 +152,11 @@ console.log('📌 Test 1: No blanket TLS verification bypass remains in applicat
   }
   check(goFiles.length > 20, `The Go sweep found a plausible number of files (${goFiles.length})`);
   const guard = fs.readFileSync(path.join(REPO, 'app', 'httpguard.go'), 'utf8');
-  check(/chainRepairHosts\s*=\s*map\[string\]bool\{"mataro\.avanzagrupo\.com":\s*true\}/.test(guard),
-    'The Go server must repair the chain for the portal host only');
+  // Rubí's portal is the same server and leaves out the same certificate.
+  const rubibus = fs.readFileSync(path.join(REPO, 'app', 'rubibus.go'), 'utf8');
+  check(/chainRepairHosts\s*=\s*map\[string\]bool\{"mataro\.avanzagrupo\.com":\s*true, rubibusHost:\s*true\}/.test(guard)
+    && /rubibusHost\s*=\s*"rubi\.avanzagrupo\.com"/.test(rubibus),
+    'The Go server must repair the chain for the two Avanza portals only');
 
   check(!/NODE_TLS_REJECT_UNAUTHORIZED/.test(scraper),
     'scripts/scrape_avanza_schedules.js must not disable TLS verification');

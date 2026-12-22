@@ -202,7 +202,8 @@ export function vehicleLabel(v: Vehicle, look: Look, lineCode: string): string {
         ? t('map.vehicle.statusEstimated')
         : t('map.vehicle.statusLive');
   const line = String(v.lineCode || v.lineId || lineCode || '').trim();
-  const id = String(v.vehicleRef || v.vehicleId || '').trim();
+  // A "GPS_…" id is ours: the operator gives no bus number.
+  const id = String(v.vehicleRef || v.vehicleId || '').trim().replace(/^GPS_.*/, '');
   if (line && id) return t('map.vehicle.ariaLabel', { line, id, status });
   return t('map.vehicle.ariaLabelNoId', { line: line || id || 'Bus', status });
 }

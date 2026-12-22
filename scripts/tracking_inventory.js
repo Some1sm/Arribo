@@ -84,7 +84,7 @@ const PROVIDERS = {
   },
   moventis_lleida: {
     live: (code) => (/^(120|121|122|401)$/.test(code) ? 'asked' : 'always'), history: 'file, 7 days but at most 60,000 delays',
-    positions: 'estimated from the predictions at a few central stops, one stop every 45 s',
+    positions: 'estimated from the predictions at up to 9 stops, chosen to show both ways of every line, one about every 45 s',
     delays: 'predictions against the timetable',
     next: 'No GPS source known.',
   },
@@ -159,8 +159,10 @@ const PROVIDERS = {
     next: 'A live system exists behind a login (Avanza, GeoActio); it needs permission.',
   },
   rubibus: {
-    live: never, history: 'none', positions: 'none', delays: 'none',
-    next: 'A live system exists behind a login (GeoActio); it needs permission.',
+    live: always, history: 'file, 7 days but at most 60,000 delays',
+    positions: 'GPS from the operator\'s public website (unofficial), about once a minute',
+    delays: 'the website\'s predictions against the timetable',
+    next: 'The website gives no bus numbers, so a bus cannot be followed from one day to the next and lost signal is not studied.',
   },
 };
 
@@ -203,6 +205,7 @@ const SPEEDS = {
   gencat_bus: `only the lines in the AMB app, ${WEEKS}`,
   amb: `from the AMB app's GPS, ${WEEKS}`,
   sagales: `from its GPS, ${WEEKS}; no timetable to compare them with`,
+  rubibus: `from its GPS, ${WEEKS}`,
   tram_tbx: `from the last time predicted for each stop, not measured, ${WEEKS}`,
   tram_tbs: `from the last time predicted for each stop, not measured, ${WEEKS}`,
 };

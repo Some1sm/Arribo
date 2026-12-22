@@ -208,6 +208,7 @@ type Worker struct {
 	stopLleida          func()          // stops the Moventis Lleida hub poller (a no-op unless ARRIBO_MOVENTIS_ALL=1)
 	stopMovNap          func()          // stops the Moventis Sarfa/Costa/TCC hub poller (a no-op unless ARRIBO_MOVENTIS_ALL=1)
 	stopReus            func()          // stops the Reus Transport bus estimator (a no-op unless ARRIBO_REUS=1)
+	stopRubi            func()          // stops the Rubíbus GPS poller (a no-op unless ARRIBO_RUBIBUS=1)
 	stopFgcMeta         func()          // stops the FGC Open Data station ridership sync
 	stopBusG            func()          // flushes and stops the multi-operator bus gap store
 	stopLiveD           func()          // flushes the delays and speeds kept outside SQLite
@@ -285,7 +286,7 @@ func (k *Worker) boot() {
 	stopGir := startGironaPoller()
 	stopLleida := startLleidaPoller()
 	stopMovNap := startMovNapLivePoller()
-	stopReus := startReusPoller()
+	stopReus, stopRubi := startReusPoller(), startRubibusPoller()
 	var stopFgcMeta func()
 	if os.Getenv("ARRIBO_GTFSRT") == "1" {
 		stopFgcMeta = startFgcRidershipSync(os.Getenv("DATA_DIR"))
@@ -300,7 +301,7 @@ func (k *Worker) boot() {
 	k.stopGir = stopGir
 	k.stopLleida = stopLleida
 	k.stopMovNap = stopMovNap
-	k.stopReus = stopReus
+	k.stopReus, k.stopRubi = stopReus, stopRubi
 	k.stopFgcMeta = stopFgcMeta
 	k.pollersMu.Unlock()
 	k.sendToMaster("WORKER_READY", O("pid", float64(os.Getpid()), "version", "3.0.0-mataro"))
@@ -313,14 +314,14 @@ func (k *Worker) boot() {
 // invokes them concurrently, and returns a channel closed when all complete.
 func (k *Worker) stopPollers() <-chan struct{} {
 	k.pollersMu.Lock()
-	stops := []func(){k.stopMov, k.stopSag, k.stopAmbV, k.stopGir, k.stopLleida, k.stopMovNap, k.stopReus, k.stopRt, k.stopFgcMeta}
+	stops := []func(){k.stopMov, k.stopSag, k.stopAmbV, k.stopGir, k.stopLleida, k.stopMovNap, k.stopReus, k.stopRubi, k.stopRt, k.stopFgcMeta}
 	k.stopMov = nil
 	k.stopSag = nil
 	k.stopAmbV = nil
 	k.stopGir = nil
 	k.stopLleida = nil
 	k.stopMovNap = nil
-	k.stopReus = nil
+	k.stopReus, k.stopRubi = nil, nil
 	k.stopRt = nil
 	k.stopFgcMeta = nil
 	k.pollersMu.Unlock()

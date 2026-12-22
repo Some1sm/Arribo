@@ -40,6 +40,7 @@ services:
       - ARRIBO_SAGALES=0
       - ARRIBO_GIRONA=0
       - ARRIBO_REUS=0
+      - ARRIBO_RUBIBUS=1
       - ARRIBO_TMB=0
       - ARRIBO_TRAM=0
       - ARRIBO_AMB_VEHICLES=0

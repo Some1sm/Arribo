@@ -200,8 +200,8 @@ export function vehiclePopupHtml(vehicle: Vehicle, context: VehiclePopupContext 
   const compass = bus.compass?.label || COMPASS[Math.round((((bearing % 360) + 360) % 360) / 45) % 8]!;
   const coords = `${snapped.lat.toFixed(5)}°, ${snapped.lon.toFixed(5)}°`;
   const line = bus.lineCode || bus.lineId || context.lineCode || '';
-  // An "EST_…" id is ours: no bus has that number.
-  const busId = [bus.vehicleRef, bus.vehicleId].find((id) => id && !/^EST_/.test(String(id))) || '';
+  // An "EST_…" or "GPS_…" id is ours: no bus has that number.
+  const busId = [bus.vehicleRef, bus.vehicleId].find((id) => id && !/^(EST|GPS)_/.test(String(id))) || '';
   const from = bus.fromStop ? esc(bus.fromStop) : '';
   const to = bus.toStop || bus.destination ? esc(bus.toStop || bus.destination) : '';
 

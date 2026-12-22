@@ -532,8 +532,9 @@ func (s *Server) hMoventis(q *xreq, res *xres) error {
 		extraBuses = append(extraBuses, lleidaAllVehicles(now, box)...)
 		extraBuses = append(extraBuses, movNapAllVehicles(now, box)...)
 		extraBuses = append(extraBuses, reusAllVehicles(now, box)...)
+		extraBuses = append(extraBuses, rubibusAllVehicles(now, box)...)
 	}
-	if p == nil && len(extraBuses) == 0 && ambVehLive.Load() == nil && sagalesLive.Load() == nil && gironaFleetLive.Load() == nil && lleidaFleetLive.Load() == nil && movNapFleetLive.Load() == nil && reusFleetLive.Load() == nil {
+	if p == nil && len(extraBuses) == 0 && ambVehLive.Load() == nil && sagalesLive.Load() == nil && gironaFleetLive.Load() == nil && lleidaFleetLive.Load() == nil && movNapFleetLive.Load() == nil && reusFleetLive.Load() == nil && rubibusLive.Load() == nil {
 		disabled := O("success", true, "enabled", false, "lines", []any{}, "vehicles", []any{})
 		if !includeVehicles {
 			disabled.Set("vehicleCount", 0.0)

@@ -8,7 +8,7 @@ package main
 //     Lleida lines serving that stop in a single response!
 //   - Shares movLive's polite pacing/backoff when movPoller is active (respecting
 //     moventis.es Crawl-delay: 10), and polls a minimal greedy set-cover of ~6-8
-//     central Lleida hub stops (1 stop every 45 s) to estimate live bus positions
+//     central Lleida hub stops (1 stop every 45 s or so) to estimate live bus positions
 //     on both the homepage network map and single-line view, plus live stop
 //     departures and in-memory /dades punctuality vs GTFS schedule (noHistory: true).
 
@@ -33,8 +33,10 @@ const (
 	lleidaAttribution   = "Moventis Autobusos de Lleida · Previsions en temps real (font no oficial)"
 	lleidaCacheTTL      = 60 * time.Second
 	lleidaCacheMax      = 256
-	lleidaHubPollStep   = 45 * time.Second
-	lleidaObsMaxAge     = 7 * time.Minute
+	lleidaHubPollStep   = 30 * time.Second // plus the turn it waits for
+	lleidaObsMaxAge     = 9 * time.Minute
+	lleidaMaxHubs       = 9
+	lleidaHubMinGain    = 0.25
 	lleidaCommercialKmh = 15.0
 	lleidaDedupKm       = 0.45
 )
@@ -135,11 +137,7 @@ func parseLleidaStopTimes(body []byte) ([]lleidaArrival, error) {
 			continue
 		}
 		for headsign, rawList := range trMap {
-			list, ok := rawList.([]any)
-			if !ok {
-				continue
-			}
-			for _, item := range list {
+			for _, item := range movTripRows(rawList) {
 				obj, ok := item.(map[string]any)
 				if !ok {
 					continue
@@ -638,7 +636,8 @@ func lleidaEstimateLineBusRecords(route rtRoute, prof *rtLineProfile, direction 
 		for _, c := range cands {
 			dup := false
 			for _, k := range kept {
-				if math.Abs(c.busKm-k.busKm) <= lleidaDedupKm {
+				// The same bus from a stop further on: the guess drifts with the distance.
+				if math.Abs(c.busKm-k.busKm) <= lleidaDedupKm+0.2*math.Abs(cum[c.stopIdx]-cum[k.stopIdx]) {
 					dup = true
 					break
 				}
@@ -723,81 +722,15 @@ type lleidaHubStop struct {
 	movLineID int
 }
 
-// lleidaPickHubStops chooses a minimal greedy set-cover of central Lleida
-// stops that together serve every known Lleida line (typically 5-7 stops).
+// lleidaPickHubStops chooses the stops that together show the most of every
+// urban line, each way (coverstops.go).
 func lleidaPickHubStops(op *rtCatalogOp) []lleidaHubStop {
-	if op == nil || op.Profiles == nil {
-		return nil
-	}
-	stopLines := map[string]map[string]bool{}
-	stopNames := map[string]string{}
-	stopAnyMovID := map[string]int{}
-	uncovered := map[string]bool{}
-	for _, r := range op.Lines {
-		code := strings.ToUpper(strings.TrimSpace(r.Code))
-		if isLleidaInterurbanCode(code) {
-			continue
-		}
-		movID, ok := lleidaMovLineID[code]
-		if !ok {
-			continue
-		}
-		prof := op.Profiles[r.Code]
-		if prof == nil {
-			continue
-		}
-		uncovered[code] = true
-		for _, d := range prof.Directions {
-			// Prefer middle-of-route stops (not terminals) so approaching buses have positive ETAs.
-			start, end := 1, len(d.Stops)-1
-			if end <= start {
-				start, end = 0, len(d.Stops)
-			}
-			for i := start; i < end; i++ {
-				st := d.Stops[i]
-				if st.ID == "" {
-					continue
-				}
-				if stopLines[st.ID] == nil {
-					stopLines[st.ID] = map[string]bool{}
-				}
-				stopLines[st.ID][code] = true
-				if stopNames[st.ID] == "" {
-					stopNames[st.ID] = st.Name
-				}
-				if stopAnyMovID[st.ID] == 0 {
-					stopAnyMovID[st.ID] = movID
-				}
-			}
-		}
-	}
+	movID := func(code string) int { return lleidaMovLineID[strings.ToUpper(strings.TrimSpace(code))] }
 	var hubs []lleidaHubStop
-	for len(uncovered) > 0 && len(hubs) < 10 {
-		bestStop := ""
-		bestGain := 0
-		for sid, lines := range stopLines {
-			gain := 0
-			for code := range lines {
-				if uncovered[code] {
-					gain++
-				}
-			}
-			if gain > bestGain || (gain == bestGain && gain > 0 && sid < bestStop) {
-				bestGain = gain
-				bestStop = sid
-			}
-		}
-		if bestStop == "" || bestGain == 0 {
-			break
-		}
-		hubs = append(hubs, lleidaHubStop{
-			stopID:    bestStop,
-			stopName:  stopNames[bestStop],
-			movLineID: stopAnyMovID[bestStop],
-		})
-		for code := range stopLines[bestStop] {
-			delete(uncovered, code)
-		}
+	for _, s := range pickCoverStops(op, func(code string) bool {
+		return movID(code) > 0 && !isLleidaInterurbanCode(strings.ToUpper(strings.TrimSpace(code)))
+	}, lleidaMaxHubs, lleidaHubMinGain) {
+		hubs = append(hubs, lleidaHubStop{stopID: s.stopID, stopName: s.stopName, movLineID: movID(s.code)})
 	}
 	return hubs
 }
@@ -830,7 +763,7 @@ func startLleidaPoller() (stop func()) {
 					if len(hubs) > 0 {
 						hub := hubs[idx%len(hubs)]
 						idx++
-						pctx, pcancel := context.WithTimeout(ctx, 20*time.Second)
+						pctx, pcancel := context.WithTimeout(ctx, movHubWait)
 						defer pcancel()
 						arrs, at, fetched := fetchLleidaStopTimes(pctx, hub.stopID, hub.movLineID, false, time.Now())
 						if fetched {

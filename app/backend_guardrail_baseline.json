@@ -17,7 +17,7 @@
     "app/ingestion.go": 1193,
     "app/jsobj.go": 938,
     "app/lineschedule.go": 1567,
-    "app/lleida.go": 1083,
+    "app/lleida.go": 1010,
     "app/moventis.go": 1799,
     "app/moventisline.go": 1360,
     "app/moventisnaplive.go": 1251,

@@ -37,7 +37,7 @@ assert.equal(levelOf(line({ delays: 5, delaysOn: today }), today), 'delays');
 assert.equal(levelOf(line(), today), 'polled');
 assert.equal(levelOf(line({ gps: '2026-11-22' }), today), 'gps', `${FORGET_DAYS} days ago still counts`);
 assert.equal(levelOf(line({ gps: '2026-11-21' }), today), 'polled');
-assert.equal(levelOf(line({ agency: 'rubibus' }), today), 'timetable');
+assert.equal(levelOf(line({ agency: 'tus_sabadell' }), today), 'timetable');
 const names = new Set(LEVELS.map(([id]) => id));
 for (const l of data.lines) assert.ok(names.has(levelOf(l, data.checkedOn)), `${l.agency}:${l.id}`);
 
