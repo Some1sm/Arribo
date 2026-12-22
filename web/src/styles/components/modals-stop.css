@@ -4,10 +4,11 @@
   overflow-x: hidden;
 }
 
+/* The counter stays in the middle; each button is as wide as the name it shows. */
 .stop-modal-nav-bar {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 0.75rem;
   margin-bottom: 1rem;
   padding-bottom: 0.75rem;
@@ -23,6 +24,7 @@
 .stop-modal-nav-right {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 0.65rem;
   min-width: 0;
 }
@@ -36,6 +38,9 @@
 }
 
 .btn-stop-nav {
+  justify-self: start;
+  min-width: 0;
+  max-width: 100%;
   background: var(--bg-surface-elevated);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);

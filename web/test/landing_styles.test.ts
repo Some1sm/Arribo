@@ -33,18 +33,16 @@ describe('phone widths', () => {
     expect(declarations(css, '.map-bus-counter-tag')).not.toContain('max-height: 32px');
   });
 
-  it('keeps the stop dialog inside the screen with balanced previous and next buttons', () => {
+  it('keeps the stop dialog inside the screen: its buttons fit their names, the counter in the middle', () => {
     declares(css, '.stop-modal', 'overflow-y: auto', 'overflow-x: hidden');
-    declares(css, '.stop-modal-nav-bar', 'flex-shrink: 0');
+    declares(css, '.stop-modal-nav-bar', 'flex-shrink: 0', 'grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr)');
     declares(css, '.modal-hub-connections, .modal-actions-footer-bar', 'flex-shrink: 0');
-    declares(css, '.stop-modal-nav-right', 'min-width: 0');
+    declares(css, '.stop-modal-nav-right', 'min-width: 0', 'justify-content: flex-end');
+    declares(css, '.btn-stop-nav', 'justify-self: start', 'min-width: 0', 'max-width: 100%');
     declares(css, '.btn-stop-nav svg', 'flex-shrink: 0');
     declares(css, '.stop-modal-arrivals-wrap', 'display: flex', 'flex-direction: column', 'flex: 1 1 auto', 'min-height: 0');
     declares(css, '.stop-modal-departures-list', 'flex: 1 1 auto', 'min-height: 120px', 'max-height: 280px', 'overflow-y: auto');
     const narrow = media(css, '(max-width: 640px)');
-    declares(narrow, '#modal-prev-stop-btn', 'flex: 1 1 24px', 'min-width: 0');
-    declares(narrow, '.stop-modal-nav-right', 'flex: 1 1 calc(56px + 0.35rem)', 'min-width: 0');
-    declares(narrow, '.stop-modal-nav-right .btn-stop-nav', 'flex: 1 1 0', 'min-width: 0');
     declares(narrow, '.btn-stop-nav', 'min-height: 32px', 'box-sizing: border-box');
     declares(narrow, '.stop-nav-label', 'min-width: 0', 'text-overflow: ellipsis');
   });
