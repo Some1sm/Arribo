@@ -16,8 +16,7 @@ export default function MonthlyPanel(props: { state: DadesState; colors: LineCol
   const monthly = createMonthly();
   const state = untrack(() => props.state);
   let month = '';
-  // The month asked for; the answer's own month is written to the address.
-  const load = (force: boolean) => void monthly.load(month, force, (answered) => state.setMonth(answered));
+  const load = (force: boolean) => void monthly.load(month, force);
   onSettled(() => {
     month = state.month();
     load(false);

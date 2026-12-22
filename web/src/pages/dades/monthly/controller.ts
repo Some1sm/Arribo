@@ -29,15 +29,14 @@ export function createMonthly() {
   return {
     state,
     busy,
-    /** `month` '' asks for the newest. Calls back with the month the answer is for. */
-    async load(month: string, force: boolean, onMonth: (month: string) => void): Promise<void> {
+    /** `month` '' asks for the newest. */
+    async load(month: string, force: boolean): Promise<void> {
       request.cancel();
       const key = month || defaultMonth;
       const hit = !force && key ? cache.get(key) : undefined;
       if (hit && Date.now() - hit.at < TTL_MS) {
         setBusy(false);
         setState({ status: 'ready', data: hit.data });
-        onMonth(hit.data.month || key);
         return;
       }
       setState({ status: 'loading' });
@@ -49,7 +48,6 @@ export function createMonthly() {
           if (!month && data.month) defaultMonth = data.month;
           cache.set(data.month || month || 'default', { at: Date.now(), data });
           setState({ status: 'ready', data });
-          if (data.month) onMonth(data.month);
         } else {
           setState({ status: 'error', failure: { kind: 'load', detail: data?.error ?? null } });
         }

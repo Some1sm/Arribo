@@ -157,7 +157,7 @@ export default function DadesPage() {
           <ReportContent state={state} report={report} view={view} colors={colors} onJump={jump} />
         </div>
 
-        <OperatorsSection controller={operators} scope={scope.dadesScope} onJump={jump} />
+        <OperatorsSection controller={operators} scope={scope.id} onJump={jump} />
 
         <Show when={!lockedGps() || ['mataro', 'moventis', 'amb', 'sagales', 'renfe_rodalies', 'fgc'].includes(lockedGps()!)}>
           <GpsDeferred hours={state.hours()} locked={lockedGps()} />
