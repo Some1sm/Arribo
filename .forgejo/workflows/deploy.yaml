@@ -58,7 +58,7 @@ jobs:
             if [ -n "$changed" ]; then
               echo "Changed files:"
               echo "$changed"
-              if ! echo "$changed" | grep -qE '^(app/|src/data/|data/|\.forgejo/workflows/deploy\.yaml$)'; then
+              if ! echo "$changed" | grep -qE '^(app/|src/data/|data/|web/src/pages/fonts/operators\.ts$|\.forgejo/workflows/deploy\.yaml$)'; then
                 run_go=false
               fi
             else
