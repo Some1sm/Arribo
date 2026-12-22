@@ -146,7 +146,8 @@ describe('vehicles', () => {
     map.setVehicles([bus('2675', 2), bus('EST_1', 15, { isGhostVehicle: true }), bus('2679', 28, { isTerminalLayover: true })]);
     expect(labels('.c10-live-bus-icon')).toEqual([
       'Vehicle línia 1, #2675, en directe',
-      'Vehicle línia 1, #EST_1, horari programat',
+      // EST_1 is an id of ours, not a number painted on a bus.
+      'Vehicle línia 1, horari programat',
       'Vehicle línia 1, #2679, aturat a capçalera',
     ]);
     const element0 = all('.c10-live-bus-icon')[0]!;
@@ -186,7 +187,8 @@ describe('vehicles', () => {
       bus('2680', 5), bus('2681', 5),
       ghost('EST_FAR', 29, '1'),
     ]);
-    const ids = labels('.c10-live-bus-icon').map((label) => /#([^,]+),/.exec(label!)![1]);
+    for (const marker of all('.c10-live-bus-icon')) marker.click();
+    const ids = onVehicle.mock.calls.map(([v]) => (v as Vehicle).vehicleId);
     expect(ids.sort()).toEqual(['2680', '2681', 'EST_FAR']);
   });
 
@@ -194,13 +196,15 @@ describe('vehicles', () => {
     const T = Date.now();
     const ghost = bus('EST_1', 28, { isGhostVehicle: true, isEstimated: true });
     const tick = () => { clock.run(); };
+    const ghostElement = () => all('.c10-live-bus-icon').find((e) => !e.title.includes('#'));
     map.setVehicles([bus('2680', 10, { observedAt: T }), ghost]);
     tick();
-    const element1 = vehicle('EST_1')!.getElement();
+    const element1 = ghostElement();
+    expect(element1).toBeDefined();
     map.setVehicles([bus('2680', 5, { observedAt: T - 20_000 }), ghost]);
     tick();
     expect(at('2680').lat).toBeCloseTo(path[10]![0], 6);
-    expect(vehicle('EST_1')!.getElement()).toBe(element1);
+    expect(ghostElement()).toBe(element1);
     map.setVehicles([bus('2680', 12, { observedAt: T + 20_000 }), ghost]);
     tick();
     expect(at('2680').lat).toBeCloseTo(path[12]![0], 6);

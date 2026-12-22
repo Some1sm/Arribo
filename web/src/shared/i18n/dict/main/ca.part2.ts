@@ -46,6 +46,7 @@ export default {
   'app.disruptionsError': 'No s\'han pogut carregar els avisos: {err}',
   'app.disruptionsEmpty': 'No hem rebut cap avís que hi encaixi.',
   'app.shareText': 'Segueix el Bus #{id} de la línia {line}:',
+  'app.shareTextNoId': 'Segueix aquest bus de la línia {line}:',
   'app.shareDone': '✅ Enllaç compartit',
   'app.shareCopiedBus': '📋 Enllaç copiat: Bus #{id}',
   'app.shareCopied': '📋 Enllaç copiat al porta-retalls!',

@@ -62,7 +62,7 @@ describe('thermometer', () => {
     expect(text('.schematic-header-summary .schematic-bus-active-count')).toBe(' 5 busos actius');
     // Native buttons, each action its own.
     expect(chip('V1').querySelector(':scope > button.schematic-bus-chip-main')).not.toBeNull();
-    expect(chip('V1').querySelector(':scope > button.btn-share-bus')!.getAttribute('aria-label')).toBe('Compartir l\'enllaç del Bus #V1');
+    expect(chip('V1').querySelector(':scope > button.btn-share-bus')!.getAttribute('aria-label')).toBe('Compartir l\'enllaç del Bus #2670');
     expect($('.schematic-content-col > button.schematic-station-btn + .schematic-docked-buses-container')).not.toBeNull();
   });
 

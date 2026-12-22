@@ -5,7 +5,7 @@
 import type { LatLon, Vehicle } from '../shared/api/line';
 import { contrastInk } from '../shared/colors';
 import { esc } from '../shared/text';
-import { isPredictedPosition } from '../shared/vehicles';
+import { busNumber, isPredictedPosition } from '../shared/vehicles';
 import { t } from '../shared/i18n/runtime';
 import { vehicleIconFor } from './lineIcons';
 
@@ -202,8 +202,7 @@ export function vehicleLabel(v: Vehicle, look: Look, lineCode: string): string {
         ? t('map.vehicle.statusEstimated')
         : t('map.vehicle.statusLive');
   const line = String(v.lineCode || v.lineId || lineCode || '').trim();
-  // A "GPS_…" id is ours: the operator gives no bus number.
-  const id = String(v.vehicleRef || v.vehicleId || '').trim().replace(/^GPS_.*/, '');
+  const id = busNumber(v);
   if (line && id) return t('map.vehicle.ariaLabel', { line, id, status });
   return t('map.vehicle.ariaLabelNoId', { line: line || id || 'Bus', status });
 }

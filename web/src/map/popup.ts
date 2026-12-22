@@ -11,7 +11,7 @@ import type { Vehicle } from '../shared/api/line';
 import { contrastInk, isHexColor } from '../shared/colors';
 import { t } from '../shared/i18n/runtime';
 import { esc } from '../shared/text';
-import { isPredictedPosition, positionOrigin } from '../shared/vehicles';
+import { busNumber, isPredictedPosition, positionOrigin } from '../shared/vehicles';
 import { BUS_ICON, POPUP_ICONS } from './icons';
 import { trainPopupHtml } from './popupNetwork';
 
@@ -200,8 +200,7 @@ export function vehiclePopupHtml(vehicle: Vehicle, context: VehiclePopupContext 
   const compass = bus.compass?.label || COMPASS[Math.round((((bearing % 360) + 360) % 360) / 45) % 8]!;
   const coords = `${snapped.lat.toFixed(5)}°, ${snapped.lon.toFixed(5)}°`;
   const line = bus.lineCode || bus.lineId || context.lineCode || '';
-  // An "EST_…" or "GPS_…" id is ours: no bus has that number.
-  const busId = [bus.vehicleRef, bus.vehicleId].find((id) => id && !/^(EST|GPS)_/.test(String(id))) || '';
+  const busId = busNumber(bus);
   const from = bus.fromStop ? esc(bus.fromStop) : '';
   const to = bus.toStop || bus.destination ? esc(bus.toStop || bus.destination) : '';
 

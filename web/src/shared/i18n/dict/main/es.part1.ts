@@ -274,6 +274,7 @@ export default {
   'timeline.hybridEco': 'Híbrido Eco',
   'timeline.centreBusTitle': 'Haz clic para centrar este bus en el mapa',
   'timeline.shareTitle': 'Compartir el enlace del Bus #{id}',
+  'timeline.shareTitleNoId': 'Compartir el enlace de este bus',
   'timeline.bothSummary': '⇄ Ambos sentidos ({dirs} recorridos, {stops} paradas)',
   'timeline.lineFallback': 'Línea',
   'timeline.goTo': 'Ir a:',

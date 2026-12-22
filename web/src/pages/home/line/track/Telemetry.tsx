@@ -4,6 +4,7 @@ import type { Vehicle } from '../../../../shared/api/line';
 import { isRailLineId } from '../../../../shared/colors';
 import { t } from '../../../../shared/i18n/runtime';
 import { arrivals, lineView, selectedVehicle, selectVehicle } from '../../state/line';
+import { busNumber } from '../../../../shared/vehicles';
 import { withLineMap } from '../../state/lineMap';
 
 const OPEN_KEY = 'arribo_telemetry_open';
@@ -17,7 +18,8 @@ const keyOf = (v: Vehicle) => String(v.tripId || v.vehicleId || '');
 
 function chipLabel(v: Vehicle, index: number): string {
   if (isGhost(v)) return t('veh.chipTimetableOnly', { time: v.departureTime || t('veh.chipTimetable') });
-  return v.vehicleId ? `Bus #${v.vehicleId}` : `Bus ${index + 1}`;
+  const number = busNumber(v);
+  return number ? `Bus #${number}` : `Bus ${index + 1}`;
 }
 
 export function Telemetry() {

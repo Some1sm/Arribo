@@ -46,6 +46,7 @@ export default {
   'app.disruptionsError': 'Could not load the notices: {err}',
   'app.disruptionsEmpty': 'We have received no matching notice.',
   'app.shareText': 'Follow Bus #{id} on line {line}:',
+  'app.shareTextNoId': 'Follow this bus on line {line}:',
   'app.shareDone': '✅ Link shared',
   'app.shareCopiedBus': '📋 Link copied: Bus #{id}',
   'app.shareCopied': '📋 Link copied to clipboard!',

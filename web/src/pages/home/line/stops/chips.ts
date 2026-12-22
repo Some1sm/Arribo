@@ -6,13 +6,13 @@
 import type { Vehicle } from '../../../../shared/api/line';
 import { formatCoordAttr, pickCoord } from '../../../../shared/coords';
 import { t } from '../../../../shared/i18n/runtime';
-import { allEstimatedVehicles, formatFriendlyBusLabel, isEstimatedVehicle } from '../../../../shared/vehicles';
+import { allEstimatedVehicles, busNumber, formatFriendlyBusLabel, isEstimatedVehicle } from '../../../../shared/vehicles';
 
 export type ChipMode = 'docked' | 'in-transit';
 
 export interface ChipView {
   vehicleId: string;
-  /** The number on the chip. */
+  /** The number on the chip; '' when the operator gives none. */
   number: string;
   mode: ChipMode;
   delayClass: 'delay-neutral' | 'delay-late' | 'delay-warning' | 'delay-on-time';
@@ -35,7 +35,7 @@ export function chipView(v: Vehicle, mode: ChipMode): ChipView {
   const speed = v.speedKmh ? Math.round(v.speedKmh) : null;
   return {
     vehicleId: String(v.vehicleId ?? ''),
-    number: String(v.vehicleRef || v.vehicleId || ''),
+    number: busNumber(v),
     mode,
     delayClass: delay === null ? 'delay-neutral' : delay > 3 ? 'delay-late' : delay > 0 ? 'delay-warning' : 'delay-on-time',
     badge: delay === null
@@ -46,7 +46,7 @@ export function chipView(v: Vehicle, mode: ChipMode): ChipView {
       : synth ? (speed ? { text: `~${speed} km/h`, nerdOnly: true } : null)
         : { text: speed ? `${speed} km/h` : t('timeline.inTransit'), nerdOnly: false },
     eco: String(v['propulsionBadge'] || (v['isHybrid'] || v['propulsion'] === 'hybrid' ? t('timeline.hybridEco') : '')),
-    shareTitle: synth ? t('timeline.sharePlannedTitle') : t('timeline.shareTitle', { id: String(v.vehicleId ?? '') }),
+    shareTitle: synth ? t('timeline.sharePlannedTitle') : busNumber(v) ? t('timeline.shareTitle', { id: busNumber(v) }) : t('timeline.shareTitleNoId'),
     lat: formatCoordAttr(pickCoord(v, 'latitude', 'lat')),
     lon: formatCoordAttr(pickCoord(v, 'longitude', 'lon')),
   };
@@ -93,8 +93,11 @@ function draw(chip: Chip, view: ChipView): void {
   chip.root.classList.add(view.mode, view.delayClass);
   chip.main.title = title;
   const parts: HTMLElement[] = [view.mode === 'in-transit' ? el('span', 'schematic-transit-arrow', '↓') : el('span', 'schematic-bus-pulse-dot')];
-  if (view.friendly === null) parts.push(el('strong', 'schematic-bus-id', `#${view.number}`));
-  else parts.push(el('strong', 'schematic-bus-id schematic-friendly-id', view.friendly), el('strong', 'schematic-bus-id nerd-only', `#${view.number}`));
+  if (view.friendly === null) parts.push(el('strong', 'schematic-bus-id', view.number ? `#${view.number}` : 'Bus'));
+  else {
+    parts.push(el('strong', 'schematic-bus-id schematic-friendly-id', view.friendly));
+    if (view.number) parts.push(el('strong', 'schematic-bus-id nerd-only', `#${view.number}`));
+  }
   if (view.speed) parts.push(el('span', view.speed.nerdOnly ? 'schematic-bus-speed nerd-only' : 'schematic-bus-speed', view.speed.text));
   parts.push(el('span', 'schematic-bus-badge', view.badge));
   if (view.eco) parts.push(el('span', 'schematic-bus-eco is-hybrid', view.eco));

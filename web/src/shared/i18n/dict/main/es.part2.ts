@@ -46,6 +46,7 @@ export default {
   'app.disruptionsError': 'No se han podido cargar los avisos: {err}',
   'app.disruptionsEmpty': 'No hemos recibido ningún aviso que encaje.',
   'app.shareText': 'Sigue el Bus #{id} de la línea {line}:',
+  'app.shareTextNoId': 'Sigue este bus de la línea {line}:',
   'app.shareDone': '✅ Enlace compartido',
   'app.shareCopiedBus': '📋 Enlace copiado: Bus #{id}',
   'app.shareCopied': '📋 ¡Enlace copiado al portapapeles!',

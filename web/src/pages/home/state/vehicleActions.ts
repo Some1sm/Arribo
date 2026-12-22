@@ -5,6 +5,7 @@ import { copyTextWithFeedback } from '../../../shared/clipboard';
 import { t } from '../../../shared/i18n/runtime';
 import { prefersReducedMotion } from '../../../shared/settings';
 import { showToast } from '../../../shared/ui/toast';
+import { busNumber } from '../../../shared/vehicles';
 import { isPhoneLine } from '../line/layout/metrics';
 import { resolveVehicle, type StopContext } from '../line/panel/resolve';
 import { closeStop } from './dialogs';
@@ -79,15 +80,16 @@ export function shareVehicle(vehicleId: string, lineHint?: string): void {
   const hint = String(lineHint ?? '').trim();
   const line = String(routeNow().line ?? activeLine() ?? '').trim() || (/^l\d+$/i.test(hint) ? hint.slice(1) : hint);
   const code = lineViewNow()?.data.code || (/^\d+$/.test(line) ? `L${line}` : line);
+  const id = busNumber({ vehicleId });
   const url = `${window.location.origin}${window.location.pathname}${line ? `#l${line}?bus=${encodeURIComponent(vehicleId)}` : ''}`;
   const copy = (done: string) =>
     void copyTextWithFeedback(url, null, { promptLabel: t('app.sharePrompt'), onSuccess: () => showToast(done) });
   if (typeof navigator.share === 'function' && /mobile|android|iphone|ipad/i.test(navigator.userAgent)) {
-    const title = `Arribo! — Bus #${vehicleId}${code ? ` (${code})` : ''}`;
-    navigator.share({ title, text: t('app.shareText', { id: vehicleId, line: code }), url })
+    const title = `Arribo! — Bus${id ? ` #${id}` : ''}${code ? ` (${code})` : ''}`;
+    navigator.share({ title, text: id ? t('app.shareText', { id, line: code }) : t('app.shareTextNoId', { line: code }), url })
       .then(() => showToast(t('app.shareDone')))
       .catch((err: unknown) => {
-        if ((err as Error).name !== 'AbortError') copy(t('app.shareCopiedBus', { id: vehicleId }));
+        if ((err as Error).name !== 'AbortError') copy(id ? t('app.shareCopiedBus', { id }) : t('app.shareCopied'));
       });
   } else {
     copy(t('app.shareCopied'));

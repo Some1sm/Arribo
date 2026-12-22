@@ -7,7 +7,7 @@ import { mainNs } from '../src/shared/i18n/ns/main';
 import { initI18n } from '../src/shared/i18n/runtime';
 import { seasonProvenance } from '../src/shared/season';
 import { esc, safeUrl } from '../src/shared/text';
-import { allEstimatedVehicles, formatFriendlyBusLabel, freshness, isEstimatedVehicle, newestGpsFix } from '../src/shared/vehicles';
+import { allEstimatedVehicles, formatFriendlyBusLabel, freshness, busNumber, isEstimatedVehicle, newestGpsFix } from '../src/shared/vehicles';
 
 beforeAll(() => initI18n([commonNs, mainNs]));
 
@@ -131,5 +131,14 @@ describe('season pill', () => {
     expect(seasonProvenance(null)).toBeNull();
     expect(seasonProvenance({ season: 'summer', seasonKnown: false } as never)!.text).toMatch(/\?$/);
     expect(seasonProvenance({ season: 'winter', seasonSource: 'calendar' } as never)!.known).toBe(true);
+  });
+});
+
+describe('busNumber', () => {
+  it('is what the bus carries, never an id of ours', () => {
+    expect(busNumber({ vehicleId: '4031' })).toBe('4031');
+    expect(busNumber({ vehicleId: 'EST_0_1', vehicleRef: '712' })).toBe('712');
+    for (const id of ['EST_0_1', 'GPS_2_9', '', null]) expect(busNumber({ vehicleId: id, vehicleRef: id })).toBe('');
+    expect(busNumber(undefined)).toBe('');
   });
 });

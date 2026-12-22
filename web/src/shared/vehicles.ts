@@ -77,6 +77,12 @@ export interface VehicleIdentity extends Freshable {
   departureTime?: string | null;
 }
 
+/** The number a bus carries, or '' when its id ("EST_…", "GPS_…") is only ours. */
+export function busNumber(bus: Pick<VehicleIdentity, 'vehicleId' | 'vehicleRef'> | null | undefined): string {
+  const real = [bus?.vehicleRef, bus?.vehicleId].map((id) => String(id ?? '').trim());
+  return real.find((id) => id && !/^(EST|GPS)_/.test(id)) ?? '';
+}
+
 export function isEstimatedVehicle(bus: VehicleIdentity | null | undefined): boolean {
   if (!bus) return false;
   const id = String(bus.vehicleRef || bus.vehicleId || '');
