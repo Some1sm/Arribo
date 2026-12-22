@@ -67,7 +67,7 @@ So the time at the **next** stop places a vehicle well, and the time at a stop f
 | Network | Are there positions? | What a visitor can get | What to do |
 | --- | --- | --- | --- |
 | Monbus | Yes: its supplier's app (`mybusmanage.com`) has a position call, behind a login | Times, vehicle id and delay | In use since 2026-12-22, estimated from trip and delay; ask Monbus for access |
-| TMB buses | Yes: the Bus Turístic website draws its buses from TMB's coordinates | Times. No per-line position call found in `api.tmb.cat` (five likely names answer 404; its documentation needs a login) | The T-mobilitat feed is in use (section 1); look in the documentation with our own account |
+| TMB buses | Yes: the Bus Turístic website draws its buses from TMB's coordinates | Times and bus number. None of the 42 calls documented in `api.tmb.cat` v1 gives a position (all five sections of [its documentation](https://developer.tmb.cat/api-docs/v1) read on 2026-12-22); it says the times are worked out from the last known place of the bus | The T-mobilitat feed is in use (section 1); ask TMB (developer@tmb.cat) for the positions |
 | Figueres, TEISA | Their apps (`mybuslive`) advertise the bus's real position | Nothing on the web | Ask Fisersa and TEISA |
 | TMESA, TUS, Autocorb, Masats, TGO, Montferri | Autocorb's and TGO's apps advertise it; all are GeoActio apps | Nothing without a password | Ask the operators; one supplier covers all six |
 | Girona | A GPS system on TMG's 36 buses was being installed in [2011](https://naciodigital.cat/girona/societat-girona/les-parades-informen-del-bus-en-temps-real.html); no newer source | Times only | Keep estimating; ask the city |
