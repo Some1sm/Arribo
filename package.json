@@ -9,6 +9,7 @@
   },
   "scripts": {
     "prepare": "node -e \"const cp=require('node:child_process');const r=cp.spawnSync('git',['rev-parse','--is-inside-work-tree'],{encoding:'utf8'});if(r.status===0&&r.stdout.trim()==='true'){const s=cp.spawnSync('git',['config','core.hooksPath','.githooks'],{stdio:'inherit'});if(s.status!==0)process.exit(s.status||1);}\"",
+    "build": "node scripts/build_public.js",
     "lint": "eslint . --max-warnings 0",
     "test:syntax": "node test/syntax_check.js",
     "test": "node test/run.js",
@@ -16,7 +17,6 @@
     "index": "node scripts/ai_index.js"
   },
   "devDependencies": {
-    "esbuild": "0.28.2",
     "eslint": "^10.11.0",
     "globals": "^17.12.0"
   }

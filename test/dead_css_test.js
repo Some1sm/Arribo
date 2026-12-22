@@ -4,13 +4,13 @@
  * test/dead_css_test.js
  *
  * Zero-dependency dead-CSS guardrail (discovered automatically by test/run.js).
- * Scans all stylesheets under public/css/, extracts class selectors from CSS
+ * Scans all stylesheets under web/src/styles/, extracts class selectors from CSS
  * rules, and verifies that every rule is referenced by runtime code under
- * public/, app/, src/, or scripts/.
+ * web/, app/, src/, or scripts/.
  *
  * When a UI component uses dynamically interpolated class names (for example
  * `heat-${level}`), add its prefix to DYNAMIC_CLASS_PREFIXES with a comment
- * citing the runtime JS file.
+ * citing the source file.
  */
 
 const assert = require('node:assert/strict');
@@ -30,15 +30,15 @@ const THIRD_PARTY_PREFIXES = [
 // Dynamically interpolated class families constructed at runtime via template
 // literals or string concatenation. Keep each entry tied to its JS call site.
 const DYNAMIC_CLASS_PREFIXES = [
-  { prefix: 'line-', pattern: /^line-\d+$/, source: 'public/js/screens/observatori/obs-heatmap.js:169' },
-  { prefix: 'line-chip-', source: 'public/js/screens/observatori/obs-gps-gaps.js:337' },
-  { prefix: 'line-dot-', source: 'public/js/screens/observatori/obs-incidents.js:387' },
-  { prefix: 'rank-', source: 'public/js/screens/observatori/obs-report.js:451' },
-  { prefix: 'op-seg-', source: 'public/js/screens/observatori/obs-adapters.js:310' },
-  { prefix: 'dh-', source: 'public/js/screens/observatori/obs-health.js:35,61' },
-  { prefix: 'edge-signal-', source: 'public/js/screens/observatori/obs-incidents-export.js:82' },
+  { prefix: 'line-', pattern: /^line-\d+$/, source: 'TODO' },
+  { prefix: 'line-chip-', source: 'TODO' },
+  { prefix: 'line-dot-', source: 'TODO' },
+  { prefix: 'rank-', source: 'TODO' },
+  { prefix: 'op-seg-', source: 'TODO' },
+  { prefix: 'dh-', source: 'TODO' },
+  { prefix: 'edge-signal-', source: 'TODO' },
   { prefix: 'plan-pick-pin-', source: 'web/src/map/itineraryMap.ts' },
-  { prefix: 'heat-', source: 'public/js/screens/observatori/obs-heatmap.js:55' }
+  { prefix: 'heat-', source: 'TODO' }
 ];
 
 function isAllowlistedClass(className) {
@@ -240,20 +240,18 @@ function escapeRegex(text) {
 }
 
 function buildRuntimeCorpus(rootDir) {
-  const cssDirPrefix = path.join(rootDir, 'public', 'css') + path.sep;
   const runtimeFiles = [
-    ...walkFiles(path.join(rootDir, 'public'), abs => !abs.startsWith(cssDirPrefix) && RUNTIME_EXT_RE.test(abs)),
     ...walkFiles(path.join(rootDir, 'app'), abs => RUNTIME_EXT_RE.test(abs)),
     ...walkFiles(path.join(rootDir, 'src'), abs => RUNTIME_EXT_RE.test(abs)),
     ...walkFiles(path.join(rootDir, 'scripts'), abs => RUNTIME_EXT_RE.test(abs)),
-    // The ported pages render classes of the shared stylesheets from web/src.
-    ...walkFiles(path.join(rootDir, 'web', 'src'), abs => /\.(ts|tsx)$/.test(abs))
+    ...walkFiles(path.join(rootDir, 'web', 'src'), abs => /\.(ts|tsx)$/.test(abs)),
+    ...walkFiles(path.join(rootDir, 'web'), abs => abs.endsWith('.html') && path.dirname(abs) === path.join(rootDir, 'web'))
   ];
   return runtimeFiles.map(abs => fs.readFileSync(abs, 'utf8')).join('\n');
 }
 
 function findDeadCssRules(rootDir) {
-  const cssDir = path.join(rootDir, 'public', 'css');
+  const cssDir = path.join(rootDir, 'web', 'src', 'styles');
   const cssFiles = walkFiles(cssDir, abs => abs.endsWith('.css'));
   const corpus = buildRuntimeCorpus(rootDir);
   const refCache = new Map();
@@ -313,7 +311,7 @@ assert.equal(
     .map(v => `  - ${v.file}: ${v.selector} (unreferenced: ${v.classes.map(c => `.${c}`).join(', ')})`)
     .join('\n')
 );
-console.log(`  ✓ All ${repoAudit.cssFilesCount} stylesheets under public/css/ have zero dead CSS rules`);
+console.log(`  ✓ All ${repoAudit.cssFilesCount} stylesheets under web/src/styles/ have zero dead CSS rules`);
 
 // ── 2. Synthetic self-tests on an isolated temp fixture ──
 function writeFixture(dir, rel, content) {
@@ -327,17 +325,17 @@ try {
   // 2a. Clean fixture: live classes, dynamic prefixes, Leaflet classes, and :not(...) pass.
   writeFixture(
     tmpDir,
-    'public/index.html',
+    'web/index.html',
     '<header><a class="btn-header-nav"><span>Home</span></a></header><div class="live-card"></div>\n'
   );
   writeFixture(
     tmpDir,
-    'public/js/shared/sample.js',
+    'web/src/shared/sample.ts',
     'window.__x = "heat-" + 3;\n'
   );
   writeFixture(
     tmpDir,
-    'public/css/components/sample.css',
+    'web/src/styles/components/sample.css',
     [
       '/* Comment mentioning .never-used should be ignored */',
       '.live-card { display: block; }',
@@ -362,7 +360,7 @@ try {
   // 2b. Adding an unreferenced class fails with exact file and selector.
   writeFixture(
     tmpDir,
-    'public/css/components/dead.css',
+    'web/src/styles/components/dead.css',
     [
       '.orphan-modal-card { display: flex; }',
       '.line-not-found-back-btn { padding: 8px; }',
@@ -377,15 +375,15 @@ try {
   const deadResult = findDeadCssRules(tmpDir);
   assert.equal(deadResult.violations.length, 3, `expected 3 dead rules, got ${deadResult.violations.length}`);
   assert.ok(
-    deadResult.violations.some(v => v.file === 'public/css/components/dead.css' && v.classes.includes('orphan-modal-card')),
+    deadResult.violations.some(v => v.file === 'web/src/styles/components/dead.css' && v.classes.includes('orphan-modal-card')),
     'must report .orphan-modal-card with exact stylesheet path'
   );
   assert.ok(
-    deadResult.violations.some(v => v.file === 'public/css/components/dead.css' && v.classes.includes('line-not-found-back-btn')),
+    deadResult.violations.some(v => v.file === 'web/src/styles/components/dead.css' && v.classes.includes('line-not-found-back-btn')),
     'must catch non-numeric .line-* dead selectors'
   );
   assert.ok(
-    deadResult.violations.some(v => v.file === 'public/css/components/dead.css' && v.classes.includes('orphan-mobile-banner')),
+    deadResult.violations.some(v => v.file === 'web/src/styles/components/dead.css' && v.classes.includes('orphan-mobile-banner')),
     'must catch dead rules nested inside @media blocks'
   );
 

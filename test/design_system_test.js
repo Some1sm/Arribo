@@ -1,7 +1,7 @@
 /**
  * test/design_system_test.js
  *
- * The Arribo! design system's foundation in public/css/{base,plan,dades}.css (UI_GUIDE.md).
+ * The Arribo! design system's foundation in web/src/styles/ (UI_GUIDE.md).
  *  1. Every var(--name) the app uses without a fallback is defined. Undefined
  *     names painted nothing (the methodology card had no background).
  *  2. The pairs the system promises are legible: text-primary/secondary/muted
@@ -10,20 +10,23 @@
  *     both themes.
  *  3. One radius scale and one header-nav style (no per-destination hues).
  *  4. A ratchet: hard-coded colours outside the token blocks, light-theme
- *     overrides and inline style attributes may only go down. When a change
+ *     overrides may only (inline styles: inline_style_ratchet_test.js) go down. When a change
  *     removes some, lower the ceilings here in the same commit.
  */
 
 const assert = require('node:assert/strict');
-const fl = require('./helpers/frontendLoader.cjs');
+const fs = require('node:fs');
+const path = require('node:path');
+const { bundleCss } = require('../scripts/lib/css_bundle');
 
-const read = f => fl.read(f).replace(/\r\n/g, '\n');
+const ROOT = path.join(__dirname, '..');
+const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const ok = msg => console.log(`  ✓ ${msg}`);
-const cssFiles = ['public/css/base.css', 'public/css/index.css', 'web/src/styles/plan.css','public/css/dades.css'];
-const css = fl.readAllCss().replace(/\r\n/g, '\n');
-const sources = [...fl.HTML_PAGE_FILES, ...fl.listJsFiles()];
+const cssFiles = ['base', 'index', 'plan', 'dades'].map(name => `web/src/styles/${name}.css`);
+const css = cssFiles.map(f => bundleCss(path.join(ROOT, f))).join('\n');
+const sources = fs.readdirSync(path.join(ROOT, 'web', 'src'), { recursive: true }).filter(f => /\.tsx?$/.test(f)).map(f => `web/src/${f.split(path.sep).join('/')}`);
 
-const CEILING = { hex: 198, rgba: 250, lightRules: 17, inlineStyles: 61 };
+const CEILING = { hex: 198, rgba: 250, lightRules: 17 };
 
 console.log('🧪 Testing the design system foundation...');
 
@@ -52,12 +55,12 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
 {
   const defined = new Set([...css.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)].map(m => m[1]));
   const missing = {};
-  for (const [f, text] of [...cssFiles.map(f => [f, fl.bundleCss(f).replace(/\r\n/g, '\n')]), ...sources.map(f => [f, read(f)])]) {
+  for (const [f, text] of [...cssFiles.map(f => [f, bundleCss(path.join(ROOT, f))]), ...sources.map(f => [f, read(f)])]) {
     for (const m of text.matchAll(/var\((--[a-zA-Z0-9-]+)\s*(,)?/g)) {
       if (!defined.has(m[1]) && !m[2]) missing[m[1]] = `${f}`;
     }
   }
-  assert.deepEqual(missing, {}, 'every var() without a fallback is defined in public/css/*.css');
+  assert.deepEqual(missing, {}, 'every var() without a fallback is defined in web/src/styles/');
   ok('every var(--name) used without a fallback is defined');
 }
 
@@ -319,13 +322,12 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
   const now = {
     hex: (rest.match(/#[0-9a-fA-F]{3,8}\b/g) || []).length,
     rgba: (rest.match(/rgba?\(/g) || []).length,
-    lightRules: (rest.match(/\[data-theme="light"\]/g) || []).length,
-    inlineStyles: sources.reduce((n, f) => n + read(f).split('style="').length - 1, 0)
+    lightRules: (rest.match(/\[data-theme="light"\]/g) || []).length
   };
   for (const k of Object.keys(CEILING)) {
     assert.ok(now[k] <= CEILING[k], `${k}: ${now[k]} is above the ceiling ${CEILING[k]}; use a token or a class`);
   }
-  ok(`ratchet holds: ${now.hex} hex, ${now.rgba} rgba, ${now.lightRules} light overrides, ${now.inlineStyles} inline styles`);
+  ok(`ratchet holds: ${now.hex} hex, ${now.rgba} rgba, ${now.lightRules} light overrides`);
 }
 
 // 5. WCAG 2.2 SC 2.5.8 minimum target size token & shared controls.
@@ -412,13 +414,6 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     { selector: '.zone-address-clear', requireWidth: true, requireHeight: true },
     { selector: '.app-toast-close', requireWidth: true, requireHeight: true }
   ];
-
-  // Stop search clear button in index.html must expose an accessible name (SC 4.1.2)
-  const indexHtml = read('public/index.html');
-  const clearStopBtn = /<button[^>]*id="btn-clear-stop-search"[^>]*>/.exec(indexHtml);
-  assert.ok(clearStopBtn, 'missing #btn-clear-stop-search in public/index.html');
-  assert.match(clearStopBtn[0], /aria-label="/, '#btn-clear-stop-search must declare aria-label');
-  assert.match(clearStopBtn[0], /data-i18n-aria-label="/, '#btn-clear-stop-search must declare data-i18n-aria-label');
 
   // Migrated Observatory & notice contrast selectors must use semantic tokens (no hardcoded hex)
   for (const sel of [

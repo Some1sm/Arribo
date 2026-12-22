@@ -3,15 +3,11 @@
 /**
  * scripts/build_public.js
  *
- * Assembles the folder the server serves while the frontend is being rewritten:
- *  - the pages already ported (every web/*.html) from the Vite build, with their /assets/;
- *  - the old, not yet ported pages of public/, minified by scripts/minify_public.js;
- *  - icons, manifest, and the service worker of web/src/sw with the list of this build's files.
+ * Builds the folder the server serves: the Vite build of web/ (every web/*.html is a page), the
+ * service worker with the list of this build's files, and a .br and .gz copy of every text file.
  *
- * The old pages are minified from the whole of public/, so their bundles are byte for byte the
- * ones served today under the same `?v=`; bundles only a ported page used are then removed.
- *
- * Usage: node scripts/build_public.js <outDir>     (npm ci in the root and in web/ first)
+ * Usage: node scripts/build_public.js [outDir]     (npm ci in the root and in web/ first)
+ * The default is public/, where the Go server looks for it; that folder is generated, never edited.
  */
 
 const crypto = require('node:crypto');
@@ -19,10 +15,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { execFileSync } = require('node:child_process');
-const { minifyPublicDir } = require('./minify_public');
 
 const ROOT = path.resolve(__dirname, '..');
-const ASSET_REF = /(?:src|href)="(\/(?:assets|js|css)\/[^"]+)"/g;
+const ASSET_REF = /(?:src|href)="(\/assets\/[^"]+)"/g;
 const LOCALE_CHUNK = /src\/shared\/i18n\/dict\/(common|main|dades|plan|static)\/(es|en)\.ts$/;
 const SHELL_FILES = ['manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
@@ -36,7 +31,7 @@ function walk(dir) {
     .flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
 }
 
-/** Every file a ported page may load: its chunks, their imports, lazy imports and styles. */
+/** Every file a page may load: its chunks, their imports, lazy imports and styles. */
 function manifestFiles(manifest, key, seen = new Set(), out = new Set()) {
   if (seen.has(key) || LOCALE_CHUNK.test(key) || !manifest[key]) return out;
   seen.add(key);
@@ -48,21 +43,17 @@ function manifestFiles(manifest, key, seen = new Set(), out = new Set()) {
   return out;
 }
 
-function workerBuildInfo(out, ported, manifest, version, hash) {
-  const exists = (url) => fs.existsSync(path.join(out, url.split('?')[0]));
+function workerBuildInfo(out, pages, manifest, hash) {
   const filesOf = (name) => {
     const html = fs.readFileSync(path.join(out, name), 'utf8');
-    const refs = new Set([...html.matchAll(ASSET_REF)].map((m) => m[1]));
-    if (ported.includes(name)) for (const file of manifestFiles(manifest, name)) refs.add(file);
-    return [...refs];
+    return new Set([...[...html.matchAll(ASSET_REF)].map((m) => m[1]), ...manifestFiles(manifest, name)]);
   };
-  const pages = htmlNames(out);
   const core = new Set();
   if (pages.includes('index.html')) {
     core.add('/index.html');
     for (const url of filesOf('index.html')) core.add(url);
   }
-  for (const rel of SHELL_FILES) if (exists(`/${rel}`)) core.add(`/${rel}`);
+  for (const rel of SHELL_FILES) if (fs.existsSync(path.join(out, rel))) core.add(`/${rel}`);
   const optional = new Set();
   for (const name of pages) {
     if (name === 'index.html') continue;
@@ -71,18 +62,11 @@ function workerBuildInfo(out, ported, manifest, version, hash) {
   }
 
   const locales = { es: {}, en: {} };
-  const add = (lang, ns, url) => (locales[lang][ns] ||= []).push(url);
   for (const [key, chunk] of Object.entries(manifest)) {
     const match = LOCALE_CHUNK.exec(key);
-    if (match) add(match[2], match[1], `/${chunk.file}`);
+    if (match) locales[match[2]][match[1]] = [`/${chunk.file}`];
   }
-  for (const lang of ['es', 'en']) {
-    for (const ns of ['common', 'main', 'dades', 'plan', 'static']) {
-      const url = `/js/i18n/${ns}/${lang}.js`;
-      if (exists(url)) add(lang, ns, `${url}?v=${version}`);
-    }
-  }
-  return { version, cache: `arribo-mataro-cache-v260-${hash}`, core: [...core], optional: [...optional], locales };
+  return { cache: `arribo-mataro-cache-v300-${hash}`, core: [...core], optional: [...optional], locales };
 }
 
 /** Compressed copies next to each text file; the server sends them as they are (app/compress.go). */
@@ -97,58 +81,38 @@ function precompress(out) {
   }
 }
 
-function buildPublic(outDir, { publicDir = path.join(ROOT, 'public'), webDir = path.join(ROOT, 'web'), buildWeb = true } = {}) {
+function buildPublic(outDir = path.join(ROOT, 'public'), { webDir = path.join(ROOT, 'web'), buildWeb = true } = {}) {
   const out = path.resolve(outDir);
-  if (inside(out, path.resolve(publicDir)) || inside(out, path.resolve(webDir)) || inside(path.resolve(publicDir), out)) {
+  if (inside(out, path.resolve(webDir)) || inside(path.resolve(webDir), out)) {
     throw new Error('refusing to build over the sources; pass another folder');
   }
-  const ported = htmlNames(webDir);
+  const pages = htmlNames(webDir);
   if (buildWeb) execFileSync('npm', ['run', 'build'], { cwd: webDir, stdio: 'inherit' });
   const dist = path.join(webDir, 'dist');
-  for (const name of ported) {
+  for (const name of pages) {
     if (!fs.existsSync(path.join(dist, name))) throw new Error(`web build has no ${name}`);
+  }
+  if (fs.existsSync(out) && fs.readdirSync(out).length && !fs.existsSync(path.join(out, 'sw.js'))) {
+    throw new Error(`${out} has other files in it; pass an empty folder`);
   }
 
   fs.rmSync(out, { recursive: true, force: true });
-  fs.cpSync(publicDir, out, { recursive: true });
-  const oldSw = fs.readFileSync(path.join(out, 'sw.js'), 'utf8');
-  const oldVersion = /const VERSION = '([^']+)';/.exec(oldSw)?.[1];
-  if (!oldVersion) throw new Error('public/sw.js does not define VERSION');
-  const unported = htmlNames(out).filter((name) => !ported.includes(name));
-  if (unported.length) {
-    minifyPublicDir(out);
-    const used = unported.map((name) => fs.readFileSync(path.join(out, name), 'utf8')).join('\n');
-    for (const file of walk(path.join(out, 'js', 'bundles'))) {
-      if (!used.includes(`/js/bundles/${path.basename(file)}`)) fs.rmSync(file);
-    }
-  } else {
-    for (const dir of ['js', 'css']) fs.rmSync(path.join(out, dir), { recursive: true, force: true });
-  }
-  for (const name of [...ported, 'sw.js']) fs.rmSync(path.join(out, name), { force: true });
+  fs.cpSync(dist, out, { recursive: true, filter: (src) => path.basename(src) !== '.vite' });
 
   const worker = fs.readFileSync(path.join(webDir, 'dist-sw', 'sw.js'), 'utf8');
   const manifest = JSON.parse(fs.readFileSync(path.join(dist, '.vite', 'manifest.json'), 'utf8'));
-  fs.cpSync(dist, out, { recursive: true, filter: (src) => path.basename(src) !== '.vite' });
-
   const digest = crypto.createHash('sha256').update(worker);
   for (const file of walk(out)) digest.update(path.relative(out, file)).update(fs.readFileSync(file));
-  const hash = digest.digest('hex').slice(0, 8);
-
-  const info = workerBuildInfo(out, ported, manifest, oldVersion, hash);
+  const info = workerBuildInfo(out, pages, manifest, digest.digest('hex').slice(0, 8));
   fs.writeFileSync(path.join(out, 'sw.js'), `self.__ARRIBO_BUILD__=${JSON.stringify(info)};\n${worker}`);
   precompress(out);
-  return { ported, unported, info };
+  return { pages, info };
 }
 
 if (require.main === module) {
-  const dir = process.argv[2];
-  if (!dir) {
-    console.error('Usage: node scripts/build_public.js <outDir>');
-    process.exit(2);
-  }
   try {
-    const { ported, unported, info } = buildPublic(dir);
-    console.log(`[build_public] ported: ${ported.join(', ')}; old: ${unported.join(', ')}; ${info.cache}`);
+    const { pages, info } = buildPublic(process.argv[2]);
+    console.log(`[build_public] ${pages.join(', ')}; ${info.cache}`);
   } catch (err) {
     console.error(`[build_public] ${err.message}`);
     process.exit(1);

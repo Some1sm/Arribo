@@ -47,3 +47,5 @@ result-*
 app/arribo
 .cache/ai-index.json
 dist/
+# The served frontend, built from web/ by scripts/build_public.js.
+/public/

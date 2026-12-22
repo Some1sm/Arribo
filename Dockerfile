@@ -1,17 +1,13 @@
-# Stage 1: the served frontend (scripts/build_public.js): the pages ported to web/ (Vite) and
-# minified copies of the old ones in public/ (the repository keeps the readable sources).
+# Stage 1: the served frontend, built from web/ (scripts/build_public.js).
 # Keep the node digest in sync with .forgejo/workflows/deploy.yaml.
 FROM node:22.23.4-alpine@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS assets
 WORKDIR /build
-COPY package*.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY web/package*.json ./web/
 RUN --mount=type=cache,target=/root/.npm cd web && npm ci --no-audit --no-fund
-COPY scripts/build_public.js scripts/minify_public.js ./scripts/
+COPY scripts/build_public.js ./scripts/
 COPY scripts/lib/css_bundle.js ./scripts/lib/
-COPY public ./public
 COPY web ./web
-RUN node scripts/build_public.js dist/public
+RUN node scripts/build_public.js
 
 # Stage 2: the server, one static binary (app/; SQLite is compiled in from C, hence gcc).
 FROM golang:1.26-alpine AS build
@@ -36,7 +32,7 @@ WORKDIR /app
 COPY --chown=1000:1000 data ./data
 COPY package.json ./
 COPY src/data ./src/data
-COPY --from=assets /build/dist/public ./public
+COPY --from=assets /build/public ./public
 COPY --from=build /out/arribo ./arribo
 
 ENV PORT=3000 TZ=Europe/Madrid ARRIBO_ROOT=/app

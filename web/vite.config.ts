@@ -1,16 +1,15 @@
 /// <reference types="vitest/config" />
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import solid from '@solidjs/vite-plugin';
 import { defineConfig, type Plugin } from 'vite';
 
 const WEB = import.meta.dirname;
-const PUBLIC = resolve(WEB, '../public');
 const STYLES = resolve(WEB, 'src/styles');
 const { bundleCss } = createRequire(import.meta.url)('../scripts/lib/css_bundle.js') as { bundleCss: (file: string) => string };
 
-/** Every web/*.html is a ported page: scripts/build_public.js uses the same rule. */
+/** Every web/*.html is a page: scripts/build_public.js uses the same rule. */
 const pages = Object.fromEntries(
   readdirSync(WEB)
     .filter((name) => name.endsWith('.html'))
@@ -18,8 +17,8 @@ const pages = Object.fromEntries(
 );
 
 /**
- * The entry stylesheets (src/styles/*.css) are byte copies of public/css: only `@import`s, with
- * the old `?v=` stamp. They are bundled with the same function the old build uses.
+ * The entry stylesheets (src/styles/*.css) hold only `@import`s, in the order of the cascade. They
+ * are bundled by scripts/lib/css_bundle.js, which the style tests of the repository use too.
  */
 function entryStylesheets(): Plugin {
   return {
@@ -41,7 +40,7 @@ const ALIASES: Record<string, string> = {
   '/contacte': '/sobre.html', '/contacto': '/sobre.html',
 };
 
-/** Dev server only: the Go server's page aliases, and the icons and manifest still in public/. */
+/** Dev server only: the Go server's page aliases. */
 function devLikeGo(): Plugin {
   return {
     name: 'arribo-dev-like-go',
@@ -51,14 +50,6 @@ function devLikeGo(): Plugin {
         const path = (req.url ?? '/').split('?')[0] ?? '/';
         const page = ALIASES[path];
         if (page && existsSync(resolve(WEB, `.${page}`))) req.url = page + (req.url?.slice(path.length) ?? '');
-        if (path === '/manifest.webmanifest' || path.startsWith('/icons/')) {
-          const file = resolve(PUBLIC, `.${path}`);
-          if (file.startsWith(PUBLIC) && existsSync(file)) {
-            res.setHeader('Content-Type', path.endsWith('.png') ? 'image/png' : 'application/manifest+json');
-            res.end(readFileSync(file));
-            return;
-          }
-        }
         next();
       });
     },
@@ -67,7 +58,6 @@ function devLikeGo(): Plugin {
 
 export default defineConfig({
   plugins: [solid(), entryStylesheets(), devLikeGo()],
-  publicDir: false,
   server: { proxy: { '/api': 'http://localhost:3000' } },
   build: {
     manifest: true,

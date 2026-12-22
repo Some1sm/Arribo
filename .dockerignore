@@ -38,3 +38,4 @@ web/dist
 web/dist-sw
 web/test
 dist
+public

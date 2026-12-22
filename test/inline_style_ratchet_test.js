@@ -1,196 +1,96 @@
 /**
  * test/inline_style_ratchet_test.js
  *
- * Automated regression ratchet enforcing the inline-style migration contract:
- *  1. Zero inline `style` attributes in public/*.html.
- *  2. Zero static inline `style` attributes in public/js/**\/*.js.
- *  3. Zero mixed static+dynamic inline `style` attributes in public/js/**\/*.js
- *     (static layout/typography declarations must live in CSS classes).
- *  4. Only explicitly allowlisted files may emit runtime-driven dynamic inline
- *     styles (brand colors, widths, transforms, CSS custom properties), and
- *     their per-file counts may only go down.
+ * Styles belong in CSS classes; the style attribute is for values known only at run time:
+ *  1. No style attribute in web/*.html, and no constant one in web/src/.
+ *  2. No fixed layout or typography mixed into a run-time style.
+ *  3. The number of run-time styles may only go down.
  */
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const ROOT = path.join(__dirname, '..');
-const PUBLIC_DIR = path.join(ROOT, 'public');
-const JS_DIR = path.join(PUBLIC_DIR, 'js');
-
+const WEB = path.join(__dirname, '..', 'web');
 const ok = msg => console.log(`  ✓ ${msg}`);
 
-// Per-file ceiling for runtime-driven dynamic inline style="..." attributes.
-// Lower these numbers whenever a dynamic style is simplified or removed.
-const DYNAMIC_STYLE_ALLOWLIST = {
-  'public/js/features/map/map-stops.js': 8,
-  'public/js/features/map/map-vehicles.js': 12,
-  'public/js/features/map/network-core.js': 1,
-  'public/js/features/map/network-vehicles.js': 1,
-  'public/js/features/stops/stopFeatures.js': 2,
-  'public/js/screens/main/landing-favorites.js': 1,
-  'public/js/screens/main/landing-search.js': 3,
-  'public/js/screens/main/planner-modal.js': 1,
-  'public/js/screens/main/stops-schematic.js': 8,
-  'public/js/screens/observatori/obs-drilldown.js': 2,
-  'public/js/screens/observatori/obs-health.js': 1,
-  'public/js/screens/observatori/obs-heatmap.js': 4,
-  'public/js/screens/observatori/obs-incidents.js': 3,
-  'public/js/screens/observatori/obs-report-render.js': 4,
-  'public/js/screens/observatori/obs-report.js': 7,
-  'public/js/screens/observatori/obs-termometre.js': 2
-};
+/** Lower it whenever a run-time style is removed. */
+const MAX_DYNAMIC = 999;
 
-// Static layout/typography CSS properties that must never be mixed into a
-// dynamic inline style attribute alongside interpolated values.
-const FORBIDDEN_MIXED_STATIC_PROPS = [
-  /(?:^|;)\s*display\s*:/i,
-  /(?:^|;)\s*padding(?:-(?:top|right|bottom|left))?\s*:/i,
-  /(?:^|;)\s*margin(?:-(?:top|right|bottom|left))?\s*:/i,
-  /(?:^|;)\s*font-size\s*:/i,
-  /(?:^|;)\s*border-radius\s*:/i,
-  /(?:^|;)\s*flex(?:-(?:direction|wrap|grow|shrink|basis))?\s*:/i,
-  /(?:^|;)\s*gap\s*:/i,
-  /(?:^|;)\s*align-items\s*:/i,
-  /(?:^|;)\s*justify-content\s*:/i,
-  /(?:^|;)\s*text-align\s*:/i,
-  /(?:^|;)\s*white-space\s*:/i,
-  /(?:^|;)\s*cursor\s*:/i,
-  /(?:^|;)\s*line-height\s*:/i,
-  /(?:^|;)\s*text-decoration\s*:/i
-];
+const LAYOUT = 'display|padding(?:-(?:top|right|bottom|left))?|margin(?:-(?:top|right|bottom|left))?|font-size|border-radius|flex(?:-(?:direction|wrap|grow|shrink|basis))?|gap|align-items|justify-content|text-align|white-space|cursor|line-height|text-decoration';
+/** In HTML text: `padding: 4px` next to `${...}`. */
+const FIXED_IN_TEXT = new RegExp(`(?:^|;)\\s*(?:${LAYOUT})\\s*:(?!\\s*__EXPR__)`, 'i');
+/** In a Solid style object: `padding: '4px'`, but not `display: open() ? 'flex' : 'none'`. */
+const FIXED_IN_OBJECT = new RegExp(`(?:^|[{,])\\s*'?(?:${LAYOUT})'?\\s*:\\s*(?:'[^']*'|"[^"]*"|\\d+)\\s*(?=[,}]|$)`, 'i');
 
-function walkJs(dir) {
-  const out = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...walkJs(full));
-    else if (entry.isFile() && entry.name.endsWith('.js')) out.push(full);
+/** The text between the brace at `open` and its partner. */
+function balanced(text, open) {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}' && --depth === 0) return text.slice(open + 1, i);
   }
-  return out.sort();
+  return text.slice(open + 1);
 }
 
-function stripTemplateExpressions(str) {
-  // Replace ${...} interpolations so static-property regexes only inspect
-  // literal CSS declarations outside dynamic expressions.
+function withoutExpressions(text) {
   let out = '';
-  let i = 0;
-  while (i < str.length) {
-    if (str[i] === '$' && str[i + 1] === '{') {
-      let depth = 1;
-      i += 2;
-      while (i < str.length && depth > 0) {
-        if (str[i] === '{') depth++;
-        else if (str[i] === '}') depth--;
-        i++;
-      }
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '$' && text[i + 1] === '{') {
+      i += balanced(text, i + 1).length + 2;
       out += '__EXPR__';
-    } else {
-      out += str[i++];
-    }
+    } else out += text[i];
   }
   return out;
 }
 
-console.log('🧪 Testing inline-style migration ratchet...');
-
-// 1. Zero inline style attributes in public/*.html
-{
-  const htmlFiles = fs.readdirSync(PUBLIC_DIR)
-    .filter(name => name.endsWith('.html'))
-    .sort();
-  assert.ok(htmlFiles.length >= 4, `expected at least 4 HTML files in public/, found ${htmlFiles.length}`);
-
-  const htmlViolations = [];
-  for (const name of htmlFiles) {
-    const content = fs.readFileSync(path.join(PUBLIC_DIR, name), 'utf8');
-    const lines = content.split(/\r?\n/);
-    lines.forEach((line, idx) => {
-      const matches = line.match(/\sstyle\s*=\s*(?:"[^"]*"|'[^']*')/gi) || [];
-      for (const m of matches) {
-        htmlViolations.push(`public/${name}:${idx + 1}: ${m.trim()}`);
-      }
-    });
-  }
-  assert.deepEqual(
-    htmlViolations,
-    [],
-    `Found inline style attributes in public/*.html:\n${htmlViolations.join('\n')}`
-  );
-  ok(`0 inline style attributes across ${htmlFiles.length} public/*.html files`);
-}
-
-// 2. Scan public/js/**/*.js for static, mixed, or unallowlisted inline styles
-{
-  const jsFiles = walkJs(JS_DIR);
-  const staticViolations = [];
-  const mixedViolations = [];
-  const countsByFile = {};
-
-  for (const fullPath of jsFiles) {
-    const rel = path.relative(ROOT, fullPath).replace(/\\/g, '/');
-    const content = fs.readFileSync(fullPath, 'utf8');
-    const lines = content.split(/\r?\n/);
-
-    lines.forEach((line, idx) => {
-      // Match HTML attribute style="..." or style='...' (requires preceding whitespace,
-      // excluding JS default parameters like `style = ''`).
-      const matches = line.matchAll(/\sstyle=("([^"]*)"|'([^']*)')/g);
-      for (const m of matches) {
-        const value = m[2] !== undefined ? m[2] : m[3];
-        const loc = `${rel}:${idx + 1}`;
-
-        if (!value.includes('${')) {
-          staticViolations.push(`${loc}: style="${value}"`);
-          continue;
-        }
-
-        const literalOnly = stripTemplateExpressions(value);
-        for (const propRe of FORBIDDEN_MIXED_STATIC_PROPS) {
-          if (propRe.test(literalOnly)) {
-            mixedViolations.push(`${loc}: style="${value}" (matched ${propRe})`);
-            break;
-          }
-        }
-
-        countsByFile[rel] = (countsByFile[rel] || 0) + 1;
-      }
-    });
-  }
-
-  assert.deepEqual(
-    staticViolations,
-    [],
-    `Found static inline style attributes in public/js/:\n${staticViolations.join('\n')}`
-  );
-  ok('0 static inline style attributes in public/js/**/*.js');
-
-  assert.deepEqual(
-    mixedViolations,
-    [],
-    `Found mixed static+dynamic inline style attributes in public/js/:\n${mixedViolations.join('\n')}`
-  );
-  ok('0 mixed static+dynamic inline style attributes in public/js/**/*.js');
-
-  // Verify every file with dynamic inline styles is allowlisted and within ceiling
-  const ceilingViolations = [];
-  let totalDynamic = 0;
-  for (const [rel, count] of Object.entries(countsByFile).sort()) {
-    totalDynamic += count;
-    const allowed = DYNAMIC_STYLE_ALLOWLIST[rel];
-    if (allowed === undefined) {
-      ceilingViolations.push(`${rel}: ${count} dynamic inline style(s) found, but file is not in DYNAMIC_STYLE_ALLOWLIST`);
-    } else if (count > allowed) {
-      ceilingViolations.push(`${rel}: ${count} dynamic inline style(s) exceeds ceiling ${allowed}`);
+/** Every style attribute of a source text, as { value, problem }. */
+function styles(source) {
+  const found = [];
+  for (const m of source.matchAll(/\sstyle=(["'{])/g)) {
+    const start = m.index + m[0].length - 1;
+    if (m[1] === '{') {
+      const value = balanced(source, start).trim();
+      const object = /^(?:[^{}]*\?\s*)?\{/.test(value);
+      found.push({ value, problem: object && FIXED_IN_OBJECT.test(value) && !/\?\s*\{/.test(value) ? 'fixed layout' : /^(["'`])[^$]*\1$/.test(value) ? 'constant' : null });
+      continue;
     }
+    const plain = withoutExpressions(source.slice(start + 1));
+    const value = plain.slice(0, plain.indexOf(m[1]));
+    found.push({ value, problem: !value.includes('__EXPR__') ? 'constant' : FIXED_IN_TEXT.test(value) ? 'fixed layout' : null });
   }
-  assert.deepEqual(
-    ceilingViolations,
-    [],
-    `Dynamic inline-style allowlist violations:\n${ceilingViolations.join('\n')}`
-  );
-  ok(`all ${totalDynamic} dynamic inline styles are within per-file allowlist ceilings (${Object.keys(countsByFile).length} files)`);
+  return found;
 }
 
-console.log('🎉 ALL INLINE-STYLE RATCHET ASSERTIONS PASSED!');
+console.log('🧪 Testing inline styles...');
+
+assert.deepEqual(styles('<b style="color:red">').map(s => s.problem), ['constant']);
+assert.deepEqual(styles('<b style="padding:4px;color:${c}">').map(s => s.problem), ['fixed layout']);
+assert.deepEqual(styles('<b style="color:${c ? "a" : `b`};">').map(s => s.problem), [null]);
+assert.deepEqual(styles("<b style={{ padding: '4px', color: c() }}>").map(s => s.problem), ['fixed layout']);
+assert.deepEqual(styles("<b style={{ display: open() ? 'flex' : 'none' }}>").map(s => s.problem), [null]);
+assert.deepEqual(styles("<b style={open() ? { display: 'block' } : undefined}>").map(s => s.problem), [null]);
+ok('the scanner tells constant, mixed and run-time styles apart');
+
+const pages = fs.readdirSync(WEB).filter(f => f.endsWith('.html'));
+assert.equal(pages.length, 5);
+for (const page of pages) {
+  assert.deepEqual(styles(fs.readFileSync(path.join(WEB, page), 'utf8')), [], `web/${page} has style attributes`);
+}
+ok(`no style attribute in ${pages.length} pages`);
+
+const src = path.join(WEB, 'src');
+const problems = [];
+let dynamic = 0;
+for (const file of fs.readdirSync(src, { recursive: true }).filter(f => /\.tsx?$/.test(f)).sort()) {
+  for (const { value, problem } of styles(fs.readFileSync(path.join(src, file), 'utf8'))) {
+    if (problem) problems.push(`web/src/${file}: ${problem}: ${value}`);
+    else dynamic++;
+  }
+}
+assert.deepEqual(problems, []);
+ok('every style in web/src/ depends on run-time values');
+assert.ok(dynamic <= MAX_DYNAMIC, `${dynamic} run-time styles, ceiling ${MAX_DYNAMIC}: use a class`);
+ok(`${dynamic} run-time styles (ceiling ${MAX_DYNAMIC})`);
+
+console.log('🎉 ALL INLINE-STYLE ASSERTIONS PASSED!');

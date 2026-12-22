@@ -4,21 +4,18 @@
  * test/css_architecture_test.js
  *
  * Guards the modular CSS architecture invariants:
- *  1. public/css/base.css imports only allowlisted shared core/ and cross-page
+ *  1. web/src/styles/base.css imports only allowlisted shared core/ and cross-page
  *     components/ slices (zero screens/* or feature-only slices), while
  *     index.css and web/src/styles/plan.css load their moved feature slices
  *     before screen rules.
- *  2. public/index.html loads base.css and index.css; fonts.html and sobre.html
- *     load only base.css; dades.html loads base.css + dades.css — all pinned to
- *     sw.js VERSION.
- *  3. No stylesheet under public/css/ exceeds 500 lines.
- *  4. Every relative @import in public/css/*.css carries ?v=<VERSION> matching
- *     public/sw.js and passes sw.js's isVersionedAsset() predicate.
+ *  2. Each page loads base.css first and then only the entrypoint of its own screen.
+ *  3. No stylesheet under web/src/styles/ exceeds 500 lines.
+ *  4. Every @import is relative and names an existing file, without a query.
  *  5. bundleCss() resolves all 4 root CSS entrypoints with zero missing imports.
- *  6. public/css/index.css imports ./screens/responsive.css after base component
+ *  6. web/src/styles/index.css imports ./screens/responsive.css after base component
  *     and screen stylesheets and before landing-mode viewport overrides.
- *  6. public/css/core/tokens.css is the only stylesheet declaring bare :root.
- *  7. Internal !important declarations across public/css/ stay <= 116
+ *  6. web/src/styles/core/tokens.css is the only stylesheet declaring bare :root.
+ *  7. Internal !important declarations across web/src/styles/ stay <= 116
  *     (excluding .leaflet-*, @media print, and prefers-reduced-motion).
  *  8. Cross-file selector splits stay <= 49 top-level and <= 202 all-context.
  */
@@ -26,16 +23,15 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 const { bundleCss } = require('../scripts/lib/css_bundle');
 
 const ROOT = path.resolve(__dirname, '..');
-const CSS_DIR = path.join(ROOT, 'public', 'css');
+const CSS_DIR = path.join(ROOT, 'web', 'src', 'styles');
 const MAX_LINES = 500;
 const MAX_INTERNAL_IMPORTANT = 119;
 const MAX_TOP_LEVEL_SPLIT_SELECTORS = 51;
 const MAX_ALL_CONTEXT_SPLIT_SELECTORS = 203;
-const ROOT_ENTRYPOINTS = ['base.css', 'index.css', 'dades.css'];
+const ROOT_ENTRYPOINTS = ['base.css', 'index.css', 'dades.css', 'plan.css'];
 const IMPORT_RE = /^[ \t]*@import[ \t]+(?:url\([ \t]*)?(?:"([^"]+)"|'([^']+)')[ \t]*\)?[ \t]*;[ \t]*$/gm;
 
 const BASE_CSS_ALLOWLIST = new Set([
@@ -68,18 +64,6 @@ const INDEX_ONLY_MOVED_SLICES = [
   'components/modals-stop.css',
   ...SHARED_LEAFLET_SLICES
 ];
-
-const swSrc = fs.readFileSync(path.join(ROOT, 'public', 'sw.js'), 'utf8');
-const swVerMatch = /const VERSION = '([^']+)';/.exec(swSrc);
-assert.ok(swVerMatch, 'public/sw.js must define VERSION');
-const VERSION = swVerMatch[1];
-
-// Extract isVersionedAsset() from public/sw.js to verify real SW behavior.
-const isVersionedMatch = /const isVersionedAsset = [\s\S]*?\n\};/.exec(swSrc);
-assert.ok(isVersionedMatch, 'public/sw.js must define isVersionedAsset');
-const swSandbox = { URL };
-vm.runInNewContext(`const VERSION = ${JSON.stringify(VERSION)};\n${isVersionedMatch[0]}\nthis.isVersionedAsset = isVersionedAsset;`, swSandbox);
-const { isVersionedAsset } = swSandbox;
 
 function listAllCssFiles(dir) {
   const out = [];
@@ -205,9 +189,7 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
     'index.css must load the five moved feature slices first in cascade order'
   );
 
-  // The planner's entrypoint moved with its page, to web/src/styles.
-  const planImports = [...fs.readFileSync(path.join(ROOT, 'web', 'src', 'styles', 'plan.css'), 'utf8').matchAll(IMPORT_RE)]
-    .map((m) => (m[1] || m[2]).replace(/^\.\//, '').replace(/\?.*$/, ''));
+  const planImports = extractRelativeImports('plan.css');
   assert.deepEqual(
     planImports.slice(0, SHARED_LEAFLET_SLICES.length),
     SHARED_LEAFLET_SLICES,
@@ -215,27 +197,27 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
   );
   assert.ok(!planImports.includes('components/modals-stop.css'), 'plan.css must not import index-only components/modals-stop.css');
 
-  console.log(`  ✓ public/css/base.css imports only ${baseImports.length} allowlisted shared slices; index.css and plan.css scope feature slices before screen rules`);
+  console.log(`  ✓ web/src/styles/base.css imports only ${baseImports.length} allowlisted shared slices; index.css and plan.css scope feature slices before screen rules`);
 }
 
-// 2. HTML page stylesheet links.
+// 2. What each page loads.
 {
-  const pageExpectations = [
-    { page: 'index.html', expected: [`/css/base.css?v=${VERSION}`, `/css/index.css?v=${VERSION}`] },
-    { page: 'dades.html', expected: [`/css/base.css?v=${VERSION}`, `/css/dades.css?v=${VERSION}`] },
-    { page: 'fonts.html', expected: [`/css/base.css?v=${VERSION}`] },
-    { page: 'sobre.html', expected: [`/css/base.css?v=${VERSION}`] }
-  ];
-  for (const { page, expected } of pageExpectations) {
-    const html = fs.readFileSync(path.join(ROOT, 'public', page), 'utf8');
-    const localLinks = [...html.matchAll(/<link\b[^>]*rel="stylesheet"[^>]*href="(\/css\/[^"]+)"[^>]*>/gi)]
-      .map((m) => m[1]);
-    assert.deepEqual(localLinks, expected, `${page} local CSS links must be ${expected.join(', ')}`);
+  const pageExpectations = {
+    home: ['base.css', 'index.css'],
+    dades: ['base.css', 'dades.css'],
+    plan: ['base.css', 'plan.css'],
+    fonts: ['base.css'],
+    sobre: ['base.css']
+  };
+  for (const [page, expected] of Object.entries(pageExpectations)) {
+    const main = fs.readFileSync(path.join(ROOT, 'web', 'src', 'pages', page, 'main.ts'), 'utf8');
+    const sheets = [...main.matchAll(/^import '\.\.\/\.\.\/styles\/([^']+)';/gm)].map((m) => m[1]);
+    assert.deepEqual(sheets, expected, `web/src/pages/${page}/main.ts must load ${expected.join(', ')}`);
   }
-  console.log('  ✓ all public/ HTML pages load only their scoped CSS entrypoints at VERSION ' + VERSION);
+  console.log('  ✓ every page loads only its own CSS entrypoints');
 }
 
-// 3. No CSS file under public/css/ exceeds 500 lines.
+// 3. No CSS file under web/src/styles/ exceeds 500 lines.
 {
   const allFiles = listAllCssFiles(CSS_DIR);
   const offenders = [];
@@ -247,41 +229,29 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
     }
   }
   assert.deepEqual(offenders, [], `CSS files exceeding ${MAX_LINES} lines: ${offenders.join(', ')}`);
-  console.log(`  ✓ all ${allFiles.length} CSS files under public/css/ are <= ${MAX_LINES} lines`);
+  console.log(`  ✓ all ${allFiles.length} CSS files under web/src/styles/ are <= ${MAX_LINES} lines`);
 }
 
-// 4. Every relative @import in root entrypoints carries ?v=VERSION and passes isVersionedAsset().
+// 4. Every @import in the entrypoints is relative and names an existing file, without a query.
 {
   let totalImports = 0;
   for (const name of ROOT_ENTRYPOINTS) {
-    const abs = path.join(CSS_DIR, name);
-    const src = fs.readFileSync(abs, 'utf8');
-    const specs = [...src.matchAll(IMPORT_RE)].map((m) => m[1] ?? m[2]);
-    assert.ok(specs.length > 0, `public/css/${name} must declare at least one @import`);
+    const specs = [...fs.readFileSync(path.join(CSS_DIR, name), 'utf8').matchAll(IMPORT_RE)].map((m) => m[1] ?? m[2]);
+    assert.ok(specs.length > 0, `${name} must declare at least one @import`);
     for (const spec of specs) {
-      if (!/^\.{1,2}\//.test(spec)) continue;
       totalImports++;
-      const resolvedUrl = new URL(spec, `https://arribo.example/css/${name}`);
-      assert.equal(
-        resolvedUrl.searchParams.get('v'),
-        VERSION,
-        `${name} @import "${spec}" must carry ?v=${VERSION}`
-      );
-      assert.equal(
-        isVersionedAsset(resolvedUrl),
-        true,
-        `sw.js isVersionedAsset() must return true for ${resolvedUrl.pathname}${resolvedUrl.search}`
-      );
+      assert.match(spec, /^\.\/[a-z0-9/-]+\.css$/, `${name}: @import "${spec}"`);
+      assert.ok(fs.existsSync(path.join(CSS_DIR, spec)), `${name}: ${spec} does not exist`);
     }
   }
-  console.log(`  ✓ all ${totalImports} relative @import rules across ${ROOT_ENTRYPOINTS.length} entrypoints carry ?v=${VERSION} and pass isVersionedAsset()`);
+  console.log(`  ✓ all ${totalImports} @import rules name existing files`);
 }
 
 // 5. bundleCss() resolves all 4 root entrypoints cleanly.
 {
   for (const name of ROOT_ENTRYPOINTS) {
     const bundled = bundleCss(path.join(CSS_DIR, name));
-    assert.ok(bundled.length > 0, `bundleCss(public/css/${name}) must be non-empty`);
+    assert.ok(bundled.length > 0, `bundleCss(web/src/styles/${name}) must be non-empty`);
     const withoutComments = bundled.replace(/\/\*[\s\S]*?\*\//g, '');
     assert.ok(!/(?:^|[;{}])\s*@import\b/i.test(withoutComments), `bundled ${name} must have zero remaining @import rules`);
   }
@@ -294,7 +264,7 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
   const indexImports = [...indexCss.matchAll(IMPORT_RE)]
     .map((m) => (m[1] ?? m[2]).split('?')[0]);
   const responsiveIdx = indexImports.indexOf('./screens/responsive.css');
-  assert.ok(responsiveIdx >= 0, 'public/css/index.css must import ./screens/responsive.css');
+  assert.ok(responsiveIdx >= 0, 'web/src/styles/index.css must import ./screens/responsive.css');
 
   const mustPrecede = [
     './screens/command-strip.css',
@@ -305,10 +275,10 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
   ];
   for (const spec of mustPrecede) {
     const idx = indexImports.indexOf(spec);
-    assert.ok(idx >= 0, `public/css/index.css must import ${spec}`);
+    assert.ok(idx >= 0, `web/src/styles/index.css must import ${spec}`);
     assert.ok(
       responsiveIdx > idx,
-      `public/css/index.css must import ./screens/responsive.css after ${spec} (got ${responsiveIdx} vs ${idx})`
+      `web/src/styles/index.css must import ./screens/responsive.css after ${spec} (got ${responsiveIdx} vs ${idx})`
     );
   }
 
@@ -318,14 +288,14 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
   ];
   for (const spec of mustFollow) {
     const idx = indexImports.indexOf(spec);
-    assert.ok(idx >= 0, `public/css/index.css must import ${spec}`);
+    assert.ok(idx >= 0, `web/src/styles/index.css must import ${spec}`);
     assert.ok(
       responsiveIdx < idx,
-      `public/css/index.css must import ./screens/responsive.css before ${spec} (got ${responsiveIdx} vs ${idx})`
+      `web/src/styles/index.css must import ./screens/responsive.css before ${spec} (got ${responsiveIdx} vs ${idx})`
     );
   }
 
-  console.log('  ✓ public/css/index.css imports ./screens/responsive.css after base sheets and before landing overrides');
+  console.log('  ✓ web/src/styles/index.css imports ./screens/responsive.css after base sheets and before landing overrides');
 }
 
 // 6-8. Single-file :root ownership, internal !important ceiling, and cross-file selector split ceilings.
@@ -374,9 +344,9 @@ console.log('🧪 Testing CSS architecture, line limits, versioned @imports, and
   assert.deepEqual(
     [...bareRootOwners].sort(),
     ['core/tokens.css'],
-    `only public/css/core/tokens.css may declare bare :root; found: ${[...bareRootOwners].sort().join(', ')}`
+    `only web/src/styles/core/tokens.css may declare bare :root; found: ${[...bareRootOwners].sort().join(', ')}`
   );
-  console.log('  ✓ public/css/core/tokens.css is the sole stylesheet declaring :root');
+  console.log('  ✓ web/src/styles/core/tokens.css is the sole stylesheet declaring :root');
 
   // 7. Internal !important ceiling.
   assert.ok(

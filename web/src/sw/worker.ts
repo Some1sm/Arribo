@@ -2,14 +2,10 @@
  * The service worker: the shell of this build in a cache of its own, the last catalogue and
  * stop-search answers for offline use, never live arrivals, fleet or planner answers. A new
  * version waits until the user accepts it.
- *
- * During the rewrite the shell holds old pages (`/js|/css` with `?v=`) and new ones (`/assets/`).
  */
 
 /** Written in front of the built worker by scripts/build_public.js. */
 export interface BuildInfo {
-  /** The `?v=` stamp of the old pages' files. */
-  version: string;
   /** Cache name; the `arribo-mataro-cache-` prefix is what every version's clean-up looks for. */
   cache: string;
   /** Must all be cached for the install to succeed. */
@@ -65,18 +61,14 @@ export function installWorker(scope: WorkerScope, build: BuildInfo): void {
   const shell = new Set([...build.core, ...build.optional]);
   let dataWrites: Promise<unknown> = Promise.resolve();
 
-  const isVersionedAsset = (url: URL) =>
-    url.searchParams.get('v') === build.version && !url.pathname.includes('..')
-    && (/^\/css\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.css$/.test(url.pathname)
-      || /^\/js\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.js$/.test(url.pathname));
   /** Vite's files: the name carries the content hash. */
   const isHashedAsset = (url: URL) => url.search === '' && /^\/assets\/[A-Za-z0-9_.-]+$/.test(url.pathname) && !url.pathname.includes('..');
 
   /** A page of a newer deployment must not enter this shell: its files are not here. */
   const belongsHere = (html: string) =>
-    [...html.matchAll(/(?:src|href)="(\/(?:assets|js|css)\/[^"]+)"/g)].every(([, ref]) => {
+    [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].every(([, ref]) => {
       const url = new URL(ref!, scope.location.origin);
-      return shell.has(url.pathname + url.search) || isVersionedAsset(url);
+      return shell.has(url.pathname + url.search);
     });
 
   async function storeData(request: Request, response: Response, now: number): Promise<void> {
@@ -209,6 +201,6 @@ export function installWorker(scope: WorkerScope, build: BuildInfo): void {
     if (catalogue) event.respondWith(staticData(event));
     else if (url.pathname.startsWith('/api/')) return;
     else if (request.mode === 'navigate') event.respondWith(navigate(event, url));
-    else if (shell.has(url.pathname + url.search) || isVersionedAsset(url) || isHashedAsset(url)) event.respondWith(cacheFirst(request));
+    else if (shell.has(url.pathname + url.search) || isHashedAsset(url)) event.respondWith(cacheFirst(request));
   });
 }

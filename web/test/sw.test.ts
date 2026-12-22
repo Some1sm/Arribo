@@ -4,11 +4,10 @@ import { canonicalRoute, DATA_CACHE_TTL_MS, installWorker, isExpiredDataEntry, P
 
 const ORIGIN = 'https://arribo.test';
 const BUILD: BuildInfo = {
-  version: '9.0.0',
   cache: 'arribo-mataro-cache-v260-abc',
-  core: ['/index.html', '/js/a.js?v=9.0.0'],
+  core: ['/index.html', '/assets/a.js'],
   optional: ['/fonts.html', '/assets/fonts-1.js'],
-  locales: { es: { common: ['/assets/es-common.js'], main: ['/js/i18n/main/es.js?v=9.0.0'] }, en: {} },
+  locales: { es: { common: ['/assets/es-common.js'], main: ['/assets/es-main.js'] }, en: {} },
 };
 const DATA = `${BUILD.cache}-data`;
 
@@ -109,7 +108,7 @@ describe('install and activate', () => {
   it('caches the whole core, and the optional files it can', async () => {
     failing = new Set(['/assets/fonts-1.js']);
     await extendable('install');
-    expect([...stores.get(BUILD.cache)!.keys()].sort()).toEqual(['/fonts.html', '/index.html', '/js/a.js?v=9.0.0']);
+    expect([...stores.get(BUILD.cache)!.keys()].sort()).toEqual(['/fonts.html', '/index.html', '/assets/a.js']);
   });
 
   it('fails the install when a core file fails, leaving the old cache', async () => {
@@ -136,7 +135,7 @@ describe('install and activate', () => {
   it('serves the shell cache-first, offline too', async () => {
     await extendable('install');
     online = false;
-    for (const url of ['/js/a.js?v=9.0.0', '/assets/fonts-1.js']) expect((await get(url))!.status).toBe(200);
+    for (const url of ['/assets/a.js', '/assets/fonts-1.js']) expect((await get(url))!.status).toBe(200);
     for (const url of ['/', '/fonts', '/unknown']) expect((await get(url, { mode: 'navigate' }))!.status).toBe(200);
   });
 
@@ -230,7 +229,7 @@ describe('WARM_LOCALE', () => {
 
   it('caches the files of the asked namespaces, old and new', async () => {
     await warm('es', ['common', 'main']);
-    expect(cached()).toEqual(['/assets/es-common.js', '/js/i18n/main/es.js?v=9.0.0']);
+    expect(cached()).toEqual(['/assets/es-common.js', '/assets/es-main.js']);
   });
 
   it('refuses anything else', async () => {
