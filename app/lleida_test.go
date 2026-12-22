@@ -815,6 +815,7 @@ func TestLleidaLiveDeparturesGTFSDelayOverlay(t *testing.T) {
 
 	registerSyntheticBusTimetable(t, movLleidaAgencyID, []syntheticGTFSTrip{
 		{RouteCode: "1", DirectionID: 0, Headsign: "Estació", StopID: "10380", DepartHHMM: "11:20:00"},
+		{RouteCode: "1", DirectionID: 0, Headsign: "Estació", StopID: "10380", DepartHHMM: "11:28:00"},
 		{RouteCode: "1", DirectionID: 0, Headsign: "Estació", StopID: "10380", DepartHHMM: "11:50:00"},
 		{RouteCode: "1", DirectionID: 1, Headsign: "Interior", StopID: "10380", DepartHHMM: "11:25:00"},
 	})
@@ -830,11 +831,11 @@ func TestLleidaLiveDeparturesGTFSDelayOverlay(t *testing.T) {
 
 	// 1. Direction "0":
 	//    - 3 min (11:18) matches 11:20 -> -2 min ("early", "−2 min", "timetable")
-	//    - 9 min (11:24) matches 11:20 -> +4 min ("delayed", "+4 min", "timetable")
-	//    - 70 min (12:25) is >25 min after 11:50 -> out-of-window fallback ("live", "Temps real", "moventis_lleida_unofficial")
+	//    - 17 min (11:32) matches 11:28 -> +4 min ("delayed", "+4 min", "timetable")
+	//    - 70 min (12:25) is >25 min after 11:50 -> out-of-window fallback ("live", "Previsió", "moventis_lleida_unofficial")
 	body = `[{"idLinea":129,"trayectos":{"ESTACIO":[
 		{"minutos":"3 min 00 s","real":"S"},
-		{"minutos":"9 min 00 s","real":"S"},
+		{"minutos":"17 min 00 s","real":"S"},
 		{"minutos":"01 h 10 min 00 s","real":"S"}
 	]}}]`
 	gotDir0 := lleidaLiveDepartures(ctx, stop, "1", "0", now)
@@ -852,14 +853,14 @@ func TestLleidaLiveDeparturesGTFSDelayOverlay(t *testing.T) {
 		t.Errorf("dir=0 early dep = %s", toJSON(early))
 	}
 	delayed := deps0[1].(*Obj)
-	if delayed.Str("scheduledTime") != "11:20" || delayed.Num("delayMins") != 4 ||
+	if delayed.Str("scheduledTime") != "11:28" || delayed.Num("delayMins") != 4 ||
 		delayed.Str("delayStatus") != "delayed" || delayed.Str("delayBadgeText") != "+4 min" ||
 		delayed.Str("delaySource") != "timetable" {
 		t.Errorf("dir=0 delayed dep = %s", toJSON(delayed))
 	}
 	outOfWindow := deps0[2].(*Obj)
 	if outOfWindow.Get("delayMins") != nil || outOfWindow.Str("delayStatus") != "live" ||
-		outOfWindow.Str("delayBadgeText") != "Temps real" || outOfWindow.Str("delaySource") != "moventis_lleida_unofficial" {
+		outOfWindow.Str("delayBadgeText") != "Previsió" || outOfWindow.Str("delaySource") != "moventis_lleida_unofficial" {
 		t.Errorf("dir=0 out-of-window dep = %s", toJSON(outOfWindow))
 	}
 

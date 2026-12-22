@@ -71,6 +71,8 @@ export interface NetworkCounts {
   staleTrains: number;
   /** The trains were asked for the visible area only. */
   trainsInView: boolean;
+  /** The buses could not be asked: none on the map does not mean none running. */
+  busesUnknown?: boolean;
   /** The town line the chips picked, or ''. */
   scope: string;
 }

@@ -7,7 +7,7 @@ import { createItineraryMap, type ItineraryMap } from '../src/map/itineraryMap';
 import type { Itinerary, PlanStop } from '../src/shared/api/plan';
 import { planNs } from '../src/shared/i18n/ns/plan';
 import { commonNs } from '../src/shared/i18n/ns/common';
-import { initI18n, setLang } from '../src/shared/i18n/runtime';
+import { initI18n, setLang, t } from '../src/shared/i18n/runtime';
 import { deferred, reply } from './helpers';
 
 const stop = (id: string, name: string, lat: number, lon: number, code?: string): PlanStop => ({ id, name, lat, lon, ...(code ? { code } : {}) });
@@ -223,7 +223,7 @@ describe('stop popups', () => {
     expect(box).not.toContain('14:30');
   });
 
-  it('a transfer shows both lines; an arrival has no departure time; failures say there are none', async () => {
+  it('a transfer shows both lines; an arrival has no departure time; a failure is not "none"', async () => {
     const { answers } = server();
     const { badges } = open();
     badges[1]!.fire('click');
@@ -232,12 +232,12 @@ describe('stop popups', () => {
     expect(popup().textContent).toContain('14:22');
     answers[0]!.resolve(reply({ departures: [] }));
     await flushed();
-    expect(departures()!.querySelector('.itin-stop-dep-empty')).not.toBeNull();
+    expect(departures()!.querySelector('.itin-stop-dep-empty')!.textContent).toBe(t('map.itin.stopDepsEmpty'));
     badges[2]!.fire('click');
     expect(popup().querySelector('.itin-stop-time')).toBeNull();
     answers[1]!.reject(new Error('network error'));
     await flushed();
-    expect(departures()!.querySelector('.itin-stop-dep-empty')).not.toBeNull();
+    expect(departures()!.querySelector('.itin-stop-dep-empty')!.textContent).toBe(t('map.itin.stopDepsError'));
   });
 
   it('an intermediate stop says which one it is', () => {

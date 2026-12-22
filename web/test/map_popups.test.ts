@@ -303,3 +303,14 @@ describe('the bus pictogram', () => {
     }
   });
 });
+
+it('a measured position that is minutes old says its age, not "live"', () => {
+  const badge = (ageSec: number | null) => {
+    document.body.innerHTML = vehiclePopupHtml({ vehicleId: '1413', lineCode: '550', lat: 41.5, lon: 2.4, positionSource: 'gps', ageSec } as never);
+    return document.querySelector('.map-popup-status-badge')!;
+  };
+  const live = badge(20).textContent;
+  expect(badge(null).textContent).toBe(live);
+  expect(badge(300).textContent).toMatch(/^\D*5 min/);
+  expect(badge(300).className).toContain('estimated');
+});

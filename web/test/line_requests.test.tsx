@@ -100,6 +100,36 @@ afterEach(() => {
 });
 
 describe('the open line', () => {
+  it('says the arrivals could not be loaded, not that there are none', async () => {
+    mount();
+    await open('74');
+    await answer(asked('/api/line/74/target-eta'), { error: 'down' }, 503);
+    await answer(asked('/api/line/74?'), lineBody('74'));
+    expect(text('#eta-big-display')).toBe('--');
+    expect(text('.target-card')).toContain('No answer');
+    expect(text('#departures-list-container')).toBe('Could not load the departures.');
+    expect(text('#dep-count-badge')).toBe('—');
+  });
+
+  it('says the line could not be loaded instead of loading for ever, and recovers', async () => {
+    mount();
+    await open('75');
+    expect(text('.stops-browser-card')).not.toContain('Could not load');
+    await answer(asked('/api/line/75/target-eta'), { error: 'down' }, 503);
+    await answer(asked('/api/line/75?'), { error: 'down' }, 503);
+    expect(text('.stops-browser-card')).toContain('Could not load the stops.');
+    expect(text('.target-card')).toContain('No answer');
+    expect(text('.target-card')).not.toContain('Loading');
+    expect(text('#departures-list-container')).toBe('Could not load the departures.');
+
+    void line.refresh();
+    await pass();
+    await answer(asked('/api/line/75?'), lineBody('75'));
+    await answer(asked('/api/line/75/target-eta'), etaBody('10', '12:05'));
+    expect(text('.stops-browser-card')).not.toContain('Could not load');
+    expect(text('#departures-list-container')).toContain('12:05');
+  });
+
   it('switching line aborts what the old one asked, and its late answer is never drawn', async () => {
     mount();
     await open('71');
@@ -271,6 +301,11 @@ describe('timetable', () => {
     await open('79');
     expect(pending.signal.aborted).toBe(true);
     await answer(asked('/api/line/79/schedule'), {}, 500);
+    expect(text('#line-schedule-under-map .sched-empty')).toBe('Could not load the timetable. Try again in a moment.');
+
+    line.chooseTarget('30');
+    await pass();
+    await answer(asked('/api/line/79/schedule'), { success: false }, 404);
     expect(text('#line-schedule-under-map .sched-empty')).toBe('Full schedule not available for this line.');
   });
 });

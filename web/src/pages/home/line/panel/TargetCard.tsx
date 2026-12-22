@@ -6,12 +6,12 @@ import { resolveDirection, type DirectedLine } from '../../../../shared/format';
 import { t } from '../../../../shared/i18n/runtime';
 import { scrollToMap } from '../../state/vehicleActions';
 import { favorites } from '../../state/favorites';
-import { arrivals, chooseTarget, lineView, targetStopId } from '../../state/line';
+import { arrivals, chooseTarget, lineFailed, lineView, targetStopId } from '../../state/line';
 import { withLineMap } from '../../state/lineMap';
 import { activeLine, direction } from '../../state/route';
 import { directionName } from './DirectionBar';
-import type { BoardDeparture } from './departureModel';
-import { etaModel, type EtaModel, type Segment } from './etaModel';
+import { delayWords, type BoardDeparture } from './departureModel';
+import { etaModel, failedEta, type EtaModel, type Segment } from './etaModel';
 import { useLine } from './LineBanner';
 import { nextRunning, operatorText, type Station, type StationSignal } from './station';
 import { held } from '../../../../shared/ui/held';
@@ -76,7 +76,7 @@ function StopSelect() {
         if (e.currentTarget.value) chooseTarget(e.currentTarget.value);
       }}
     >
-      <Show when={groups().length} fallback={<option value="">{t('stops.loadingOption')}</option>}>
+      <Show when={groups().length} fallback={<option value="">{t(lineFailed() ? 'stop.noAnswer' : 'stops.loadingOption')}</option>}>
         <For each={groups()}>
           {(group) => (
             <Show when={group.label !== null} fallback={<For each={group.stops}>{option}</For>}>
@@ -104,8 +104,8 @@ function stationEta(station: Station): EtaModel {
   const estimated = Boolean(!live && next?.isEstimated);
   const delay = Number(next?.delayMins ?? 0);
   const kind = live ? 'live' : estimated ? (delay >= 2 ? 'delayed' : delay <= -1 ? 'early' : 'estimated') : 'scheduled';
-  const estimateText = next?.delayBadgeText ? `${t('dep.estUpstreamTag')} (${next.delayBadgeText})` : t('dep.estUpstreamTag');
-  const text = !next ? operatorText(station.data, 'rail.noneReported')
+  const estimateText = delay >= 1 || delay <= -1 ? `${t('dep.estUpstreamTag')} (${delayWords(next)})` : t('dep.estUpstreamTag');
+  const text = !next ? station.failed ? t('stop.noAnswer') : t('stop.noForecast')
     : next.delayDiscarded ? t('trainPopup.delayDiscarded')
       : live ? operatorText(station.data, 'rail.forecast')
         : estimated ? estimateText : operatorText(station.data, 'rail.scheduled');
@@ -144,7 +144,7 @@ export function TargetCard(props: { station: StationSignal }) {
   const model = createMemo((): EtaModel | null => {
     const state = arrivals();
     if (state.status === 'ready') return etaModel(next());
-    if (state.status === 'none') return etaModel(null);
+    if (state.status === 'failed') return failedEta();
     if (state.status === 'station') {
       const station = props.station();
       return station && (station.departures || station.failed) ? stationEta(station) : null;
@@ -156,7 +156,7 @@ export function TargetCard(props: { station: StationSignal }) {
   const calendar = () => (eta()?.calendarInfo?.calendarTag ?? '');
   const directionText = () => {
     if (arrivals().status === 'loading') return directionName(data()?.directions?.[0]?.name) || t('stop.loadSchedules');
-    return (eta()?.directionName as string | undefined) || t('common.inService');
+    return (eta()?.directionName as string | undefined) || '';
   };
   const id = () => stop()?.id || stop()?.code || '';
   const isFavorite = () => favorites.isFavoriteStop(id());

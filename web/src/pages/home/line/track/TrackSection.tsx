@@ -28,7 +28,8 @@ function originText(): string {
   switch (catalog().operators.find((o) => o.id === id)?.positions) {
     case 'gps': return t(id === 'amb' ? 'timeline.fromAmbApp' : 'timeline.fromWeb');
     case 'positions': return t('timeline.fromFeed');
-    case 'estimated': return t('timeline.fromPredictions');
+    // Some Moventis lines are in the AMB app too, with GPS.
+    case 'estimated': return t(id === 'moventis' || id === 'moventis_sarbus' ? 'timeline.fromMixed' : 'timeline.fromPredictions');
     default: return t('timeline.fromTimetable');
   }
 }

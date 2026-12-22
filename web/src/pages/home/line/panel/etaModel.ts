@@ -2,7 +2,7 @@
 import { formatTimeHHMM, timeStringToSeconds } from '../../../../shared/format';
 import { t } from '../../../../shared/i18n/runtime';
 import { freshness } from '../../../../shared/vehicles';
-import { isoClock, type BoardDeparture } from './departureModel';
+import { delayWords, isoClock, type BoardDeparture } from './departureModel';
 
 export type Segment = string | { strong: string } | { class: string; title?: string | undefined; parts: Segment[] };
 
@@ -12,6 +12,10 @@ export interface EtaModel {
   clock: Segment[];
   pill: { class: string; text: string; title?: string | undefined };
 }
+
+/** The stop was asked and nothing came back: that is not "no buses". */
+export const failedEta = (): EtaModel =>
+  ({ big: '--', empty: true, clock: [t('inspect.fetchError')], pill: { class: 'scheduled', text: t('stop.noAnswer') } });
 
 export function etaModel(next: BoardDeparture | null): EtaModel {
   if (!next) {
@@ -35,11 +39,13 @@ export function etaModel(next: BoardDeparture | null): EtaModel {
   const sched = rawSched ? formatTimeHHMM(rawSched) : null;
   let line: Segment[] = sched && sched !== clock && observed
     ? [`${t('stop.estTime')} `, { strong: clock }, ' ', { class: 'eta-sched-tag', title: t('stop.officialTitle'), parts: [`(${t('stop.official')} `, { strong: sched }, ')'] }]
-    : [`${t('stop.estTime')} ${clock}`];
+    : [`${t(observed ? 'stop.estTime' : 'dep.timetableLabel')} ${clock}`];
 
   // Stale predictions (fallback data, an old observation) are not presented as live.
   const fresh = freshness(next);
   const stale = Boolean(fresh.stale && next.isRealTime);
+  // Never a made-up number: the badge's when the minutes are missing, else no number.
+  const words = () => delayWords({ ...next, delayMins: next.delayMins ?? /[+-]?\d+/.exec(next.delayBadgeText ?? '')?.[0] }) || t('trainPopup.noDelay');
   let kind = '';
   let text: string;
   if (next.delayStatus === 'regulating' || next.isRegulating || next.isTerminalLayover) {
@@ -66,10 +72,10 @@ export function etaModel(next: BoardDeparture | null): EtaModel {
     text = origin ? t('stop.regulatingAt', { name: origin }) : t(arriving ? 'dep.onWay' : 'stop.regulatingTerminus');
   } else if (next.delayStatus === 'delayed') {
     kind = 'delayed';
-    text = t('stop.delayedTag', { delay: (next.delayBadgeText || '+2 min').replace(/retard/gi, '').trim() });
+    text = words();
   } else if (next.delayStatus === 'early') {
     kind = 'early';
-    text = t('stop.earlyTag', { delay: (next.delayBadgeText || '-2 min').replace(/avançat/gi, '').trim() });
+    text = words();
   } else if (next.isEstimated) {
     kind = 'estimated';
     text = t('stop.estimatedOnRoute');

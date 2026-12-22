@@ -506,7 +506,14 @@ func movNapLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 		}
 	}
 	deps := make([]any, 0, len(matching))
-	for _, a := range matching {
+	expected := make([]time.Time, len(matching))
+	for i, item := range matching {
+		if item.RealTime {
+			expected[i] = fetchedAt.Add(time.Duration(item.EtaSec) * time.Second)
+		}
+	}
+	trips := matchForecasts(expected, gtfsDeps)
+	for i, a := range matching {
 		exp := fetchedAt.Add(time.Duration(a.EtaSec) * time.Second)
 		remSec := exp.Sub(now).Seconds()
 		if remSec < 0 {
@@ -520,21 +527,8 @@ func movNapLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 		status, badge := "scheduled", "Horari"
 		var src any = nil
 		if a.RealTime {
-			status, badge, src = "live", "Temps real", cfg.sourceTag
-			bestIdx := -1
-			bestDiff := int64(25 * 60)
-			for i, d := range gtfsDeps {
-				diff := exp.Unix() - d.DepartUnix
-				absDiff := diff
-				if absDiff < 0 {
-					absDiff = -absDiff
-				}
-				if diff >= -5*60 && diff <= 25*60 && absDiff < bestDiff {
-					bestDiff = absDiff
-					bestIdx = i
-				}
-			}
-			if bestIdx >= 0 {
+			status, badge, src = "live", "Previsió", cfg.sourceTag
+			if bestIdx := trips[i]; bestIdx >= 0 {
 				schedAt := time.Unix(gtfsDeps[bestIdx].DepartUnix, 0)
 				dMin := math.Round(exp.Sub(schedAt).Minutes())
 				schedTime = schedAt.In(madrid).Format("15:04")

@@ -221,7 +221,6 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     { sel: '.planner-status-badge.is-scheduled', bg: '--status-estimated-tint', fg: '--status-estimated' },
     { sel: '.dep-map-cta', bg: '--brand-tint', fg: '--brand' },
     { sel: '.dep-tag-sub', bg: '--brand-tint', fg: '--brand' },
-    { sel: '.dep-tag-sub.first-service', bg: '--status-estimated-tint', fg: '--status-estimated' },
     { sel: '.observatori-table-scroll-hint', bg: '--brand-tint', fg: '--brand', forbidOpacity: true },
     { sel: '.maps-link', bg: '--btn-secondary-bg', fg: '--btn-secondary-color' },
     { sel: '.maps-link:hover', bg: '--btn-secondary-bg-hover', fg: '--btn-secondary-color-hover' },

@@ -283,7 +283,7 @@ func reusMergeLiveAndGTFSAt(mins int, fetchedAt time.Time, direction string, gtf
 	var aimedIso any = isoString(exp.UnixMilli())
 	var delayMins any
 	delayStatus := "live"
-	delayBadge := "Temps real"
+	delayBadge := "Previsió"
 	delaySource := "reus_amersam_unofficial"
 
 	matchedIdx := -1

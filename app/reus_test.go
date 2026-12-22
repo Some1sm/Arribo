@@ -864,7 +864,7 @@ func TestReusLiveDeparturesGTFSDelayOverlay(t *testing.T) {
 	}
 	liveFB := depsFB[0].(*Obj)
 	if liveFB.Get("delayMins") != nil || liveFB.Str("delayStatus") != "live" ||
-		liveFB.Str("delayBadgeText") != "Temps real" || liveFB.Str("delaySource") != "reus_amersam_unofficial" {
+		liveFB.Str("delayBadgeText") != "Previsió" || liveFB.Str("delaySource") != "reus_amersam_unofficial" {
 		t.Errorf("fallback live dep = %s", toJSON(liveFB))
 	}
 }

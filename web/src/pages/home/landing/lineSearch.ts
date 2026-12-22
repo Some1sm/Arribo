@@ -3,6 +3,7 @@
  * compares strings, so it stays quick with thousands of lines.
  */
 import type { CatalogLine } from '../../../shared/api/lines';
+import { t } from '../../../shared/i18n/runtime';
 import type { CatalogOperator } from '../state/catalog';
 
 export const foldSearchText = (s: unknown): string =>
@@ -75,3 +76,12 @@ export function linesByOperator(lines: readonly CatalogLine[], operators: readon
 }
 
 export const modeOf = (l: CatalogLine): string => l.mode || (l.agencyId === 'renfe_rodalies' || l.agencyId === 'fgc' ? 'rail' : 'bus');
+
+/** The server names the kind of line in Catalan; the visitor reads it in their language. */
+export function modeText(mode: string | undefined): string {
+  switch (String(mode ?? '').toLowerCase()) {
+    case 'tren': case 'rail': return t('common.train');
+    case 'tramvia': case 'tram': return t('trainPopup.tram');
+    default: return mode ?? '';
+  }
+}

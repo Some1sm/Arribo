@@ -202,7 +202,7 @@ describe('the legend and the lines under a click', () => {
 
 describe('the first answers', () => {
   const sink = () => ({
-    bbox: () => '1,2,3,4', railRoutes: vi.fn(), busRoutes: vi.fn(), vehicles: vi.fn(), framed: vi.fn(), trains: vi.fn(), regional: vi.fn(),
+    bbox: () => '1,2,3,4', railRoutes: vi.fn(), busRoutes: vi.fn(), vehicles: vi.fn(), vehiclesFailed: vi.fn(), framed: vi.fn(), trains: vi.fn(), regional: vi.fn(),
   }) satisfies FeedSink;
 
   it('draws routes and buses without waiting for slow or failing trains, and asks for no single line', async () => {
@@ -225,6 +225,23 @@ describe('the first answers', () => {
     trainsAnswer(reply({ error: 'down' }, 503));
     await until(() => to.regional.mock.calls.length > 0);
     expect(to.trains).toHaveBeenCalledWith(null);
+    feeds.stop();
+  });
+});
+
+describe('buses that could not be asked', () => {
+  it('are reported as such, never as an empty fleet', async () => {
+    clearSharedCache();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.startsWith('/api/network/vehicles')
+      ? reply({ error: 'down' }, 503) : reply({ lines: [{ id: '1', code: 'L1' }] }))));
+    const to = {
+      bbox: () => '1,2,3,4', railRoutes: vi.fn(), busRoutes: vi.fn(), vehicles: vi.fn(), vehiclesFailed: vi.fn(), framed: vi.fn(), trains: vi.fn(), regional: vi.fn(),
+    } satisfies FeedSink;
+    const feeds = new NetworkFeeds(to);
+    feeds.start();
+    await until(() => to.framed.mock.calls.length > 0);
+    expect(to.vehiclesFailed).toHaveBeenCalledTimes(1);
+    expect(to.vehicles).not.toHaveBeenCalled();
     feeds.stop();
   });
 });

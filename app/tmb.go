@@ -525,7 +525,7 @@ func tmbDeparturesResponse(stop rtLineStop, arrivals []tmbArrival, direction str
 			"delayMins", nil,
 			"delayMinutes", nil,
 			"delayStatus", "live",
-			"delayBadgeText", "Temps real",
+			"delayBadgeText", "Previsió",
 			"delaySource", "tmb_itransit",
 			"delayDiscarded", false,
 			"isRealTime", true,

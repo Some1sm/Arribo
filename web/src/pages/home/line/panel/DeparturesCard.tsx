@@ -5,7 +5,7 @@ import { t } from '../../../../shared/i18n/runtime';
 import { arrivals, lineView, onVehicles, vehiclesNow } from '../../state/line';
 import { activeLine, direction } from '../../state/route';
 import { useLine } from './LineBanner';
-import type { BoardDeparture } from './departureModel';
+import { delayWords, type BoardDeparture } from './departureModel';
 import { DepartureRows } from './DepartureRows';
 import { resolveVehicle } from './resolve';
 import { operatorText, type Station, type StationSignal } from './station';
@@ -30,9 +30,10 @@ interface Turnaround {
   etaTime?: string;
 }
 
+/** '' when the operator does not say when it was. */
 function ageText(data: LineData, seconds: unknown): string {
   const n = Number(seconds);
-  if (seconds === null || !Number.isFinite(n)) return operatorText(data, 'rail.ageUnknown');
+  if (seconds === null || !Number.isFinite(n)) return '';
   return n < 60 ? operatorText(data, 'rail.ageSec', { n: Math.round(n) }) : operatorText(data, 'rail.ageMin', { n: Math.round(n / 60) });
 }
 
@@ -43,10 +44,14 @@ function TrainsOnLine(props: { station: Station }) {
   const trains = createMemo(() => ((data().activeBuses ?? []) as Train[]).filter((b) => b && !b.isGhostVehicle));
   const stale = () => Number(rail().staleTrains) || 0;
   const turnaround = () => (trains().length === 0 ? data().turnaround as Turnaround | undefined : undefined);
+  const age = (b: Train) => {
+    const text = ageText(data(), b.ageSec);
+    return text && t(isPredictedPosition(b['positionSource']) ? 'rail.positionPred' : 'rail.position', { age: text });
+  };
   const chip = (b: Train) => {
     const cls = b.delayStatus === 'delayed' ? (Number(b.delayMins) > 15 ? 'chip-severe' : 'chip-late')
       : b.delayStatus === 'on_time' || b.delayStatus === 'early' ? 'chip-on-time' : 'chip-neutral chip-plain';
-    return <span class={`chip ${cls}`}>{b.delayBadgeText || operatorText(data(), 'rail.noDelay')}</span>;
+    return <span class={`chip ${cls}`}>{delayWords(b) || operatorText(data(), 'rail.noDelay')}</span>;
   };
   return (
     <>
@@ -79,9 +84,7 @@ function TrainsOnLine(props: { station: Station }) {
                 {b.platform ? ` · ${t('dep.platform', { n: b.platform })}` : ''}
               </strong>
               <span class="rail-train-sub">
-                {b.destination ? `${operatorText(data(), 'rail.dest', { name: b.destination })} · ` : ''}
-                {t(isPredictedPosition(b['positionSource']) ? 'rail.positionPred' : 'rail.position', { age: ageText(data(), b.ageSec) })}
-                {b.delaySource === 'timetable' ? ` · ${operatorText(data(), 'rail.delayTimetable')}` : ''}
+                {[b.destination ? operatorText(data(), 'rail.dest', { name: b.destination }) : '', age(b), b.delaySource === 'timetable' ? operatorText(data(), 'rail.delayTimetable') : ''].filter(Boolean).join(' · ')}
               </span>
             </div>
             {chip(b)}
@@ -119,7 +122,7 @@ export function DeparturesCard(props: { station: StationSignal }) {
   const departures = createMemo((): BoardDeparture[] | null => {
     const state = arrivals();
     if (state.status === 'ready') return (state.eta.upcomingDepartures ?? []).slice(0, BOARD) as BoardDeparture[];
-    if (state.status === 'none') return [];
+    if (state.status === 'failed') return [];
     const at = station();
     if (at) return at.departures ? at.departures.slice(0, BOARD) : at.failed ? [] : null;
     return null;
@@ -133,6 +136,7 @@ export function DeparturesCard(props: { station: StationSignal }) {
   const badge = () => {
     const list = departures();
     if (!list) return '...';
+    if (arrivals().status === 'failed' || station()?.failed) return '—';
     if (station() && !list.length) return '0';
     return t(list.length === 1 ? 'dep.countOne' : 'dep.count', { n: list.length });
   };
@@ -184,7 +188,7 @@ export function DeparturesCard(props: { station: StationSignal }) {
           <Show
             when={rows().length}
             fallback={(
-              <Show when={station()} fallback={<div class="departure-item departure-item--empty">{t('dep.none')}</div>}>
+              <Show when={station()} fallback={<div class="departure-item departure-item--empty">{t(arrivals().status === 'failed' ? 'inspect.fetchError' : 'dep.none')}</div>}>
                 <p class="rail-departures-note">{operatorText(board().data, board().failed ? 'rail.departuresError' : 'rail.noDepartures')}</p>
               </Show>
             )}

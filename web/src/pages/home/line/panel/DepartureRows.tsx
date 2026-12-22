@@ -93,7 +93,7 @@ function DepartureRow(props: RowsProps & { dep: BoardDeparture; index: number })
           <Show when={model().regulating}>{(r) => <span class="dep-regulating-pill" title={r().title}>{r().text}</span>}</Show>
           <Show when={model().official}>{(o) => <span class="dep-sched-pill" title={o().title}>{o().text}</span>}</Show>
           <Show when={model().tag}>
-            {(tag) => <span class={['dep-tag-sub', { 'first-service': tag().first }]} title={tag().text}>{tag().text}</span>}
+            {(tag) => <span class="dep-tag-sub">{tag().text}</span>}
           </Show>
           <Show when={platform()}>{(p) => <span class={p().class} title={p().title}>{p().text}</span>}</Show>
           <Show when={props.dep.accessible === true}>
@@ -112,7 +112,6 @@ function DepartureRow(props: RowsProps & { dep: BoardDeparture; index: number })
           <span>
             {model().note.text}
             <Show when={model().note.strong}><strong class="sched-strong">{model().note.strong}</strong></Show>
-            <Show when={model().note.delay}>{(d) => <>{' '}<span class={d().class}>{d().text}</span></>}</Show>
           </span>
         </div>
       </div>

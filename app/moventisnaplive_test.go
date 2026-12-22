@@ -682,7 +682,7 @@ func TestMovNapLiveDeparturesGTFSDelayMatching(t *testing.T) {
 	// - 10:16 (EtaSec 960) -> matches T0_1010 (+6 min -> delayed)
 	// - 10:27 (EtaSec 1620) -> matches T0_1030 (-3 min -> early)
 	// - 10:50 (EtaSec 3000) -> matches T0_1050 (0 min -> on_time)
-	// - 11:30 (EtaSec 5400) -> >25 min past 10:50 -> unmatched live ("Temps real")
+	// - 11:30 (EtaSec 5400) -> >25 min past 10:50 -> unmatched live ("Previsió")
 	// - 11:45 (EtaSec 6300, RealTime: false) -> theoretical ("Horari")
 	movNapStopCache.mu.Lock()
 	movNapStopCache.entries[stop.ID] = movNapStopCacheEntry{
@@ -727,7 +727,7 @@ func TestMovNapLiveDeparturesGTFSDelayMatching(t *testing.T) {
 
 	// 4) Unmatched live arrival (>25m from any GTFS trip)
 	d3 := deps[3].(*Obj)
-	if d3.Str("delayStatus") != "live" || d3.Str("delayBadgeText") != "Temps real" || d3.Str("delaySource") != movNapLiveCfgs[movSarfaAgencyID].sourceTag || d3.Get("delayMins") != nil {
+	if d3.Str("delayStatus") != "live" || d3.Str("delayBadgeText") != "Previsió" || d3.Str("delaySource") != movNapLiveCfgs[movSarfaAgencyID].sourceTag || d3.Get("delayMins") != nil {
 		t.Fatalf("unmatched live departure mismatch: %s", toJSON(d3))
 	}
 

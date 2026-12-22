@@ -12,7 +12,7 @@ export function badgeTexts(counts: NetworkCounts | null): { full: string; compac
     : '';
   const total = counts.live + counts.estimated;
   if (total === 0) {
-    const none = scope + t('netMap.noBusesNow');
+    const none = scope + t(counts.busesUnknown ? 'netMap.busesUnknown' : 'netMap.noBusesNow');
     return { full: none + trains, compact: none };
   }
   const number = (n: number) => n.toLocaleString(LOCALES[lang()]);

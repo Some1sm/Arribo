@@ -100,7 +100,7 @@ export function useHomeCards(): void {
     Element.prototype.scrollIntoView = vi.fn();
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       server.requests.push(String(url));
-      if (url.includes('/schedule')) return reply(server.schedule ? { success: true, data: server.schedule } : { success: false });
+      if (url.includes('/schedule')) return server.schedule ? reply({ success: true, data: server.schedule }) : reply({ success: false }, 404);
       if (url.includes('target-eta') || url.includes('/trail')) return reply({ success: false });
       if (url.startsWith('/api/line/')) return reply({ success: true, data: server.data });
       return reply({});

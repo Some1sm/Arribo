@@ -41,6 +41,8 @@ export interface FeedSink {
   railRoutes: (lines: NetworkLinePayload[]) => void;
   busRoutes: (lines: NetworkLinePayload[]) => void;
   vehicles: (lines: NetworkLinePayload[]) => void;
+  /** The town's buses were asked and there was no answer. */
+  vehiclesFailed: () => void;
   /** After the first geometry: frame it before the area feeds are asked. */
   framed: () => void;
   trains: (feed: TrainFeed | null) => void;
@@ -163,14 +165,16 @@ export class NetworkFeeds {
           this.haveGeometry = true;
           this.sink.busRoutes(routes!);
         }
-        this.sink.vehicles(vehicles!);
+        if (settled[1]!.status === 'fulfilled') this.sink.vehicles(vehicles!);
+        else this.sink.vehiclesFailed();
         if (routes!.length) this.sink.framed();
         area = this.areaRequests();
       } else {
         area = this.areaRequests();
         const vehicles = await this.buses.json<unknown>(VEHICLES_URL).catch(() => null);
         if (!current()) return;
-        this.sink.vehicles(list(vehicles));
+        if (vehicles) this.sink.vehicles(list(vehicles));
+        else this.sink.vehiclesFailed();
       }
       const trains = await area.trains;
       if (!current()) return;

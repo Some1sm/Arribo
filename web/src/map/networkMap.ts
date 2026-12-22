@@ -20,13 +20,15 @@ import { buildLegend, routeHits, type TownRoute, type OtherRoute } from './netwo
 import { RouteLayer, routeStroke, type RouteStroke } from './networkRoutes';
 import { vehiclePopupHtml } from './popup';
 import { regionalPopupHtml, routePopupHtml, trainPopupHtml } from './popupNetwork';
-import type { NetworkFilter, NetworkMap, NetworkMapHandlers, VehicleCard } from './types';
+import type { NetworkCounts, NetworkFilter, NetworkMap, NetworkMapHandlers, VehicleCard } from './types';
 import { VehicleLayer } from './vehicleCanvas';
 
 const CENTER: [number, number] = [41.72, 1.82];
 const ZOOM = 8;
 /** Town and regional bus routes show from this zoom, or when asked. */
 const BUS_ROUTES_ZOOM = 11;
+/** The town's last positions are shown this long when the server stops answering. */
+const TOWN_TTL_MS = 2 * 60_000;
 
 export interface NetworkMapOptions {
   theme: MapTheme;
@@ -48,6 +50,9 @@ export class ArriboNetworkMap implements NetworkMap {
   private lineIds: Set<string> | null = null;
   private operators = new Map<string, string>();
   private allBusRoutes = false;
+  private townAt = 0;
+  private townLost = false;
+  private regionalLost = false;
   /** The vehicle whose card the page is showing. */
   private open: FleetDot | null = null;
   private legendTimer: ReturnType<typeof setTimeout> | undefined;
@@ -80,12 +85,13 @@ export class ArriboNetworkMap implements NetworkMap {
       railRoutes: (lines) => this.setRailRoutes(lines),
       busRoutes: (lines) => this.setBusRoutes(lines),
       vehicles: (lines) => this.setVehicles(lines),
+      vehiclesFailed: () => this.townFailed(),
       framed: () => {
         this.fit(false);
         this.feeds.settle();
       },
       trains: (feed) => { this.fleet.applyTrains(feed); this.fleetChanged(); },
-      regional: (feed) => { this.fleet.applyRegional(feed); this.fleetChanged(); },
+      regional: (feed) => { this.regionalLost = feed === null; this.fleet.applyRegional(feed); this.fleetChanged(); },
     });
 
     map.on('moveend', () => {
@@ -182,7 +188,21 @@ export class ArriboNetworkMap implements NetworkMap {
     this.routes.strokes = strokes;
   }
 
+  private townSeen(): void {
+    this.townAt = Date.now();
+    this.townLost = false;
+  }
+
+  /** After two minutes without an answer the last positions say nothing any more. */
+  private townFailed(): void {
+    if (Date.now() - this.townAt < TOWN_TTL_MS) return;
+    this.townLost = true;
+    for (const code of [...this.fleet.townBuses.keys()]) this.fleet.applyLineBuses(code, [], this.inView);
+    this.fleetChanged();
+  }
+
   private setVehicles(payloads: NetworkLinePayload[]): void {
+    this.townSeen();
     for (const payload of payloads) {
       if (!this.wanted(payload)) continue;
       this.fleet.applyLineBuses(String(payload.code || payload.id).toUpperCase(), payload.activeBuses, this.inView);
@@ -192,6 +212,7 @@ export class ArriboNetworkMap implements NetworkMap {
 
   applySnapshot(vehicles: Parameters<NetworkMap['applySnapshot']>[0]): void {
     if (!vehicles.length) return;
+    this.townSeen();
     this.fleet.applySnapshot(vehicles, this.inView);
     // The stream reports the town's buses only: the other canvas has nothing new to show.
     this.fleetChanged(false);
@@ -266,7 +287,8 @@ export class ArriboNetworkMap implements NetworkMap {
   }
 
   private reportCounts(): void {
-    const counts = this.fleet.counts();
+    const counts: NetworkCounts = this.fleet.counts();
+    if (this.townLost || this.regionalLost) counts.busesUnknown = true;
     const key = Object.values(counts).join('|');
     if (key === this.countsKey) return;
     this.countsKey = key;

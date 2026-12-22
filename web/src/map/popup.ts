@@ -55,7 +55,12 @@ export type PopupVehicle = Vehicle & {
   offRoute?: boolean | undefined;
   offRouteM?: number | undefined;
   isHeldPosition?: boolean | undefined;
+  /** How old the position is. */
+  ageSec?: number | null | undefined;
 };
+
+/** A measured position is not "live" from this age on. */
+const OLD_FIX_SEC = 120;
 
 const ghostLabels = () => ({ expandLabel: t('map.popup.noGpsToggleExpand'), collapseLabel: t('map.popup.noGpsToggleCollapse') });
 const sourceLabels = () => ({ expandLabel: t('map.popup.sourceInfoExpand'), collapseLabel: t('map.popup.sourceInfoCollapse') });
@@ -186,6 +191,9 @@ export function vehiclePopupHtml(vehicle: Vehicle, context: VehiclePopupContext 
   const predicted = isPredictedPosition(bus.positionSource) || bus.positionSource === 'gps_extrapolated';
   const isGhost = Boolean(context.isGhost) && !predicted;
   const isEst = Boolean(context.isEst);
+  // Some operators' GPS arrives minutes late: then its age is said, not "live".
+  const ageSec = Number(bus.ageSec) || 0;
+  const old = ageSec >= OLD_FIX_SEC;
   const color = context.busColor || '';
   const snapped = context.snapped ?? { lat: Number(bus.lat), lon: Number(bus.lon) };
   const bearing = Math.round(Number(context.bearingAngle) || 0);
@@ -272,7 +280,7 @@ export function vehiclePopupHtml(vehicle: Vehicle, context: VehiclePopupContext 
     iconHtml: POPUP_ICONS.bus18,
     subtitle,
     subtitleTitle: bus.destination || '',
-    statusCls: isGhost ? 'ghost' : isEst ? 'estimated' : 'live',
-    statusText: isGhost ? t('map.popup.noGpsBadge') : isEst ? t('map.popup.statusEstimated') : t('map.popup.statusLive'),
+    statusCls: isGhost ? 'ghost' : isEst || old ? 'estimated' : 'live',
+    statusText: isGhost ? t('map.popup.noGpsBadge') : isEst ? t('map.popup.statusEstimated') : old ? t('util.fresh.agoMin', { n: Math.round(ageSec / 60) }) : t('map.popup.statusLive'),
   })}${isGhost ? ghostNotice(t('map.popup.ghostNotice', { dep })) : sourceNotice}${offRoute}${held}${ribbon}<div class="map-popup-metrics-grid">${metrics}</div>${chips(bus, isGhost)}<div class="map-popup-coords-footer nerd-only"><div class="coords-item nerd-only"><span class="radar-dot ${isGhost ? 'ghost' : isEst ? 'estimated' : ''}"></span><span>${coords}</span></div>${source ? `<span class="source-tag">${esc(source.short)}</span>` : ''}</div><div class="map-popup-actions">${openLine}${shareButton(bus.vehicleId, line)}</div></div>`;
 }

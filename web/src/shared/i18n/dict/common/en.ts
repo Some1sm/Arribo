@@ -104,6 +104,7 @@ const dict = {
   'map.itin.stopDepsHeading': 'Next departures',
   'map.itin.stopDepsLoading': 'Loading departures...',
   'map.itin.stopDepsEmpty': 'No upcoming departures',
+  'map.itin.stopDepsError': 'Could not load the departures',
   'map.itin.stopOpenLine': 'View line',
   'map.itin.stopMaps': 'Google Maps',
   'map.itin.stopClickHint': 'Click for more info',

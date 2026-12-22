@@ -73,13 +73,13 @@ export function createStopPopups(map: L.Map) {
       const box = map.getContainer().querySelector(`.itin-stop-deps[data-popup-seq="${seq}"]`);
       if (box) box.innerHTML = head + body;
     };
-    const none = () => show(`<div class="itin-stop-dep-empty">${esc(t('map.itin.stopDepsEmpty'))}</div>`);
+    const note = (text: string) => show(`<div class="itin-stop-dep-empty">${esc(text)}</div>`);
     const direction = leg.direction !== undefined && leg.direction !== null && leg.direction !== '' ? `?direction=${encodeURIComponent(leg.direction)}` : '';
     request
       .board<{ data?: { departures?: Departure[]; livePending?: boolean }; departures?: Departure[] }>(`/api/line/${encodeURIComponent(lineId)}/stop/${encodeURIComponent(stopId)}/departures${direction}`, (payload) => {
         const list = payload.data?.departures ?? payload.departures ?? [];
         if (!list.length) {
-          none();
+          note(t('map.itin.stopDepsEmpty'));
           return;
         }
         const rows = list.slice(0, 3).map((d) => {
@@ -92,7 +92,7 @@ export function createStopPopups(map: L.Map) {
         show(`<div class="itin-stop-deps-list">${rows}</div>`);
       })
       .catch((err: unknown) => {
-        if (!isAbortError(err)) none();
+        if (!isAbortError(err)) note(t('map.itin.stopDepsError'));
       });
   }
 

@@ -102,6 +102,7 @@ const dict = {
   'map.itin.stopDepsHeading': 'Pròximes sortides',
   'map.itin.stopDepsLoading': 'Carregant sortides...',
   'map.itin.stopDepsEmpty': 'Sense sortides imminents',
+  'map.itin.stopDepsError': 'No s\'han pogut carregar les sortides',
   'map.itin.stopOpenLine': 'Veure línia',
   'map.itin.stopMaps': 'Google Maps',
   'map.itin.stopClickHint': 'Clica per més info',

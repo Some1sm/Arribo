@@ -407,7 +407,8 @@ describe('Escape with two things open', () => {
 describe('counter and share', () => {
   it('says when there is no bus', () => {
     const none = { live: 0, estimated: 0, trains: 1, staleTrains: 0, trainsInView: false, scope: 'L3' };
-    expect(badgeTexts(none)).toEqual({ full: 'L3 · Sense autobusos ara · 1 tren', compact: 'L3 · Sense autobusos ara' });
+    expect(badgeTexts(none)).toEqual({ full: 'L3 · Ara no veiem cap bus · 1 tren', compact: 'L3 · Ara no veiem cap bus' });
+    expect(badgeTexts({ ...none, busesUnknown: true }).compact).toBe('L3 · No s\'han pogut carregar els busos');
   });
 
   it('copies a link to the line and the bus', async () => {

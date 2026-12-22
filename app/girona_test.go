@@ -632,6 +632,7 @@ func TestGironaLiveDeparturesGTFSDelayOverlay(t *testing.T) {
 
 	registerSyntheticBusTimetable(t, gironaAgencyID, []syntheticGTFSTrip{
 		{RouteCode: "L1", DirectionID: 0, Headsign: "Avellaneda", StopID: "15164", DepartHHMM: "10:35:00"},
+		{RouteCode: "L1", DirectionID: 0, Headsign: "Avellaneda", StopID: "15164", DepartHHMM: "10:40:00"},
 		{RouteCode: "L1", DirectionID: 0, Headsign: "Avellaneda", StopID: "15164", DepartHHMM: "11:00:00"},
 		{RouteCode: "L1", DirectionID: 1, Headsign: "Montjuïc", StopID: "15164", DepartHHMM: "10:40:00"},
 	})
@@ -639,9 +640,9 @@ func TestGironaLiveDeparturesGTFSDelayOverlay(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("dir") {
 		case "anada":
-			// 3 min (10:33 vs 10:35 = -2m early), 9 min (10:39 vs 10:35 = +4m delayed),
+			// 3 min (10:33 vs 10:35 = -2m early), 14 min (10:44 vs 10:40 = +4m delayed),
 			// 65 min (11:35, >25m after 11:00 -> out-of-window fallback).
-			_, _ = w.Write([]byte(`{"contingut":"<div>3 min</div><div>9 min</div><div>65 min</div>"}`))
+			_, _ = w.Write([]byte(`{"contingut":"<div>3 min</div><div>14 min</div><div>65 min</div>"}`))
 		case "tornada":
 			// 10 min (10:40 vs 10:40 = 0m on_time).
 			_, _ = w.Write([]byte(`{"contingut":"<div>10 min</div>"}`))
@@ -675,14 +676,14 @@ func TestGironaLiveDeparturesGTFSDelayOverlay(t *testing.T) {
 		t.Errorf("dir=0 early dep = %s", toJSON(early))
 	}
 	delayed := deps0[1].(*Obj)
-	if delayed.Str("scheduledTime") != "10:35" || delayed.Num("delayMins") != 4 ||
+	if delayed.Str("scheduledTime") != "10:40" || delayed.Num("delayMins") != 4 ||
 		delayed.Str("delayStatus") != "delayed" || delayed.Str("delayBadgeText") != "+4 min" ||
 		delayed.Str("delaySource") != "timetable" {
 		t.Errorf("dir=0 delayed dep = %s", toJSON(delayed))
 	}
 	fallback := deps0[2].(*Obj)
 	if fallback.Get("delayMins") != nil || fallback.Str("delayStatus") != "live" ||
-		fallback.Str("delayBadgeText") != "Temps real" || fallback.Str("delaySource") != "girona_appbus_unofficial" {
+		fallback.Str("delayBadgeText") != "Previsió" || fallback.Str("delaySource") != "girona_appbus_unofficial" {
 		t.Errorf("dir=0 out-of-window dep = %s", toJSON(fallback))
 	}
 

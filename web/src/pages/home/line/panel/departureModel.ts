@@ -63,8 +63,6 @@ export interface Note {
   text: string;
   strong?: string;
   after?: string;
-  /** The delay, coloured, after the highlighted time. */
-  delay?: { class: string; text: string };
 }
 
 export interface DepartureModel {
@@ -75,7 +73,7 @@ export interface DepartureModel {
   minutesClass: string;
   regulating: { text: string; title: string } | null;
   official: { text: string; title: string } | null;
-  tag: { text: string; first: boolean } | null;
+  tag: { text: string } | null;
   turnaround: { text: string; title: string } | null;
   usual: { text: string; title: string } | null;
   note: Note;
@@ -87,6 +85,14 @@ export interface DepartureModel {
 export interface ModelOptions {
   /** Position on the board: 0 is the next departure. */
   index: number;
+}
+
+/** "+3 min late", "2 min early", "On time"; '' when no delay is known. */
+export function delayWords(dep: { delayMins?: unknown; delayStatus?: unknown; delayDiscarded?: unknown } | null | undefined): string {
+  if (dep?.delayDiscarded) return t('trainPopup.delayDiscarded');
+  if (dep?.delayMins === null || dep?.delayMins === undefined || !Number.isFinite(Number(dep.delayMins))) return '';
+  const n = Math.round(Number(dep.delayMins));
+  return n >= 1 && dep.delayStatus !== 'on_time' ? t('dep.late', { n }) : n <= -1 ? t('dep.early', { n: -n }) : t('dep.onTime');
 }
 
 export function departureModel(dep: BoardDeparture, { index }: ModelOptions): DepartureModel {
@@ -135,8 +141,8 @@ export function departureModel(dep: BoardDeparture, { index }: ModelOptions): De
 
   const sourceTag = () => dep.isEstimated ? `⚡ ${t(dep.delaySource === 'upstream_propagated' ? 'dep.estUpstreamTag' : 'dep.enRoute')}`
     : dep.isRealTime ? `🟢 ${t('dep.realtime')}` : t('dep.scheduled');
-  const tagText = dep.isCancelled || parked ? ''
-    : first ? `🌅 ${t('stop.firstService')}` : tomorrow ? t('dep.scheduled') : sourceTag();
+  // The line below the time says where it comes from; a holding bus uses that line for its wait.
+  const tagText = approaching && !dep.isCancelled ? sourceTag() : '';
 
   let regulating: DepartureModel['regulating'] = null;
   if (isRegulating) {
@@ -215,11 +221,7 @@ export function departureModel(dep: BoardDeparture, { index }: ModelOptions): De
     noteTitle = t('dep.tomorrowTitle', { time: clock });
   } else if (dep.isRealTime) {
     if (sched && differs) {
-      note = {
-        text: `📅 ${t('dep.timetableLabel')} `,
-        strong: sched,
-        delay: { class: `dep-delay-note ${late ? 'delay' : early ? 'early' : 'on-time'}`, text: `(${delayText})` },
-      };
+      note = { text: `🟢 ${t('dep.realtimeSub')} · ${t('dep.timetableLabel')} `, strong: sched };
       noteTitle = t('dep.tRealDiff', { time: sched, delay: delayText });
     } else {
       note = { text: `🟢 ${t('dep.realtimeSub')}` };
@@ -247,10 +249,10 @@ export function departureModel(dep: BoardDeparture, { index }: ModelOptions): De
     minutes,
     minutesClass: first ? 'dep-mins is-first-service' : tomorrow ? 'dep-mins is-tomorrow' : 'dep-mins',
     regulating,
-    official: !isRegulating && differs && sched
+    official: !isRegulating && !observed && differs && sched
       ? { text: t('dep.officialPill', { time: sched }), title: t('dep.officialTitle', { time: sched }) }
       : null,
-    tag: !parked && tagText ? { text: tagText, first } : null,
+    tag: tagText ? { text: tagText } : null,
     turnaround: Number.isFinite(lateTurn) && lateTurn >= 2
       ? { text: t('dep.turnaroundLate', { n: lateTurn }), title: t('dep.turnaroundLateTitle', { n: lateTurn }) }
       : null,
@@ -260,7 +262,7 @@ export function departureModel(dep: BoardDeparture, { index }: ModelOptions): De
     pill: {
       class: /^[a-z0-9_-]+$/i.test(pillClass) ? pillClass : 'scheduled',
       text: pill,
-      title: dep.isEstimated && delay >= 2 ? pill : dep.delayBadgeText || pill,
+      title: pill,
     },
     first,
   };

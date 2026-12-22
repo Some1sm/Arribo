@@ -163,7 +163,7 @@ describe('target countdown', () => {
     expect(text(regulating.clock)).toContain('14:00');
     const early = etaModel({ departureTime: '12:00', minutesAway: 5, delayStatus: 'early', delayBadgeText: '-2 min avançat' });
     expect(early.pill.class).toBe('early');
-    expect(early.pill.text).toContain('-2 min');
+    expect(early.pill.text).toContain('2 min early');
     expect(early.pill.text).not.toContain('avançat');
     expect(etaModel({ departureTime: '12:00', minutesAway: 5 }).pill.class).toBe('scheduled');
   });

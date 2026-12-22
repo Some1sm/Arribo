@@ -37,8 +37,8 @@ export type Arrivals =
   /** `stop` is null until the line's stops are known. */
   | { status: 'loading'; stop: LineStop | null }
   | { status: 'ready'; stop: LineStop; eta: TargetEta }
-  /** No answer for this stop. */
-  | { status: 'none'; stop: LineStop }
+  /** Asked, and there was no answer. `stop` is null when the line's stops are missing too. */
+  | { status: 'failed'; stop: LineStop | null }
   /** Not a line of the town: its arrivals come from the station's own endpoint. */
   | { status: 'station'; stop: LineStop };
 
@@ -50,6 +50,7 @@ const [target, setTarget] = createSignal<string | null>(null);
 const [arrivalsValue, setArrivals] = createSignal<Arrivals>({ status: 'loading', stop: null });
 const [seconds, setSeconds] = createSignal(POLL_S);
 const [busy, setBusy] = createSignal(false);
+const [failed, setFailed] = createSignal(false);
 const [counts, setCounts] = createSignal<VehicleCounts>({ live: 0, estimated: 0, predicted: false }, { equals: sameCounts });
 const [selected, setSelected] = createSignal<string | null>(null);
 const [saved, setSaved] = createSignal<string | null>(null);
@@ -61,6 +62,8 @@ export const arrivals = arrivalsValue;
 export const refreshIn = seconds;
 /** A line or direction the visitor asked for is loading. */
 export const loadingLine = busy;
+/** The last request for the line got no answer; the next refresh asks again. */
+export const lineFailed = failed;
 export const vehicleCounts = counts;
 export const selectedVehicle = selected;
 /** The target the visitor chose themselves for this line, not the default first stop. */
@@ -131,6 +134,15 @@ function publishKnownArrivals(id: string | null): void {
   setArrivals({ status: 'loading', stop: shown?.stops.find((s) => stopId(s) === id) ?? shown?.stops[0] ?? null });
 }
 
+/** No answer for the line: arrivals that are not known, or too old by now, are not shown. */
+function lineUnanswered(): void {
+  setFailed(true);
+  const id = shown ? savedTarget() ?? stopId(shown.stops[0]) : null;
+  const known = id ? etaCache.get(`${viewKey()}_${id}`) : undefined;
+  if (known && Date.now() - known.at < ETA_TTL_MS) return;
+  setArrivals({ status: 'failed', stop: shown?.stops.find((s) => stopId(s) === id) ?? null });
+}
+
 function restartCountdown(): void {
   left = isStreaming() ? STREAMING_POLL_S : POLL_S;
   setSeconds(left);
@@ -143,6 +155,7 @@ export function showLine(): void {
   const cached = lineCache.get(viewKey());
   const before = shown;
   setSelected(null);
+  setFailed(false);
   if (cached) {
     publishKnownArrivals(publishView(line, direction, cached, true));
   } else {
@@ -228,8 +241,13 @@ export async function refresh(fit = false, background = false): Promise<void> {
 
   try {
     const res = await lineRequest.json<Answer<LineData>>(linePath(line, query));
-    if (!current() || !res.success || !res.data) return;
+    if (!current()) return;
+    if (!res.success || !res.data) {
+      lineUnanswered();
+      return;
+    }
     const data = res.data;
+    setFailed(false);
     remember(lineCache, `${line}_${direction}`, data, LINE_CACHE);
     const targetId = publishView(line, direction, data, fit);
     publishVehicles(data.activeBuses ?? []);
@@ -250,9 +268,11 @@ export async function refresh(fit = false, background = false): Promise<void> {
       return;
     }
     const stop = targetStop();
-    if (stop) setArrivals({ status: 'none', stop });
+    if (stop) setArrivals({ status: 'failed', stop });
   } catch (err) {
-    if (!isAbortError(err)) console.error('Line refresh error:', err);
+    if (isAbortError(err)) return;
+    console.error('Line refresh error:', err);
+    if (current()) lineUnanswered();
   } finally {
     if (current()) {
       running = null;

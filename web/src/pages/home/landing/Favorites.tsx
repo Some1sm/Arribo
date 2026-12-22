@@ -3,6 +3,7 @@ import { createEffect, createMemo, For, Show } from 'solid-js';
 import type { CatalogLine } from '../../../shared/api/lines';
 import { contrastInk, lineKey } from '../../../shared/colors';
 import { t } from '../../../shared/i18n/runtime';
+import { modeText } from './lineSearch';
 import type { FavoriteLine, FavoriteStop } from '../../../shared/stops/favorites';
 import { catalog, catalogLine } from '../state/catalog';
 import { favorites, toggleFavoriteLine, toggleFavoriteStop } from '../state/favorites';
@@ -24,7 +25,7 @@ function FavoriteLineCard(props: { fav: FavoriteLine }) {
   const openId = () => meta().lineRef || props.fav.id;
   const code = () => meta().code || props.fav.code || props.fav.id;
   const agency = () => meta().agency || props.fav.agency || '';
-  const sub = () => meta().mode || (meta().directions ? t('common.directions', { n: meta().directions!.length }) : '');
+  const sub = () => modeText(meta().mode) || (meta().directions ? t('common.directions', { n: meta().directions!.length }) : '');
   return (
     <div class="landing-line-card landing-fav-line-card" data-line-id={openId()} onClick={() => openLine(openId())}>
       <button type="button" class="landing-line-card-main" data-line-id={openId()} title={t('landing.followLine', { code: code() })}>

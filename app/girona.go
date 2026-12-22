@@ -1260,7 +1260,14 @@ func gironaLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 		}
 	}
 	deps := []any{}
-	for _, item := range active {
+	expected := make([]time.Time, len(active))
+	for i, item := range active {
+		if item.arr.RealTime {
+			expected[i] = item.fetchedAt.Add(time.Duration(item.arr.MinutesAway) * time.Minute)
+		}
+	}
+	trips := matchForecasts(expected, gtfsDeps)
+	for i, item := range active {
 		a := item.arr
 		exp := item.fetchedAt.Add(time.Duration(a.MinutesAway) * time.Minute)
 		remSec := exp.Sub(now).Seconds()
@@ -1278,21 +1285,8 @@ func gironaLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 		status, badge := "scheduled", "Horari"
 		var src any = nil
 		if a.RealTime {
-			status, badge, src = "live", "Temps real", "girona_appbus_unofficial"
-			bestIdx := -1
-			bestDiff := int64(25 * 60)
-			for i, d := range gtfsDeps {
-				diff := exp.Unix() - d.DepartUnix
-				absDiff := diff
-				if absDiff < 0 {
-					absDiff = -absDiff
-				}
-				if diff >= -5*60 && diff <= 25*60 && absDiff < bestDiff {
-					bestDiff = absDiff
-					bestIdx = i
-				}
-			}
-			if bestIdx >= 0 {
+			status, badge, src = "live", "Previsió", "girona_appbus_unofficial"
+			if bestIdx := trips[i]; bestIdx >= 0 {
 				schedAt := time.Unix(gtfsDeps[bestIdx].DepartUnix, 0)
 				dMin := math.Round(exp.Sub(schedAt).Minutes())
 				schedTime = schedAt.In(madrid).Format("15:04")

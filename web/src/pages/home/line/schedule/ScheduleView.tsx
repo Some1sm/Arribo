@@ -17,6 +17,8 @@ function directionName(name: string): string {
   return match ? t('rail.toward', { name: match[1]! }) : name;
 }
 
+const MESSAGE = { loading: 'schedule.loading', unavailable: 'schedule.unavailable', failed: 'schedule.failed' } as const;
+
 export function ScheduleView() {
   const data = () => {
     const state = scheduleState();
@@ -28,7 +30,7 @@ export function ScheduleView() {
       when={data()}
       fallback={
         <Show when={scheduleState().status !== 'idle'}>
-          <div class="sched-empty">{t(scheduleState().status === 'unavailable' ? 'schedule.unavailable' : 'schedule.loading')}</div>
+          <div class="sched-empty">{t(MESSAGE[scheduleState().status as keyof typeof MESSAGE] ?? 'schedule.loading')}</div>
         </Show>
       }
     >

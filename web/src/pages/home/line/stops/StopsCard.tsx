@@ -1,7 +1,7 @@
 /** `.stops-browser-card`: the line's stops as a schematic, a list, or (wide map) the timetable. */
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js';
 import { t } from '../../../../shared/i18n/runtime';
-import { lineView, loadingLine } from '../../state/line';
+import { lineFailed, lineView, loadingLine } from '../../state/line';
 import { ScheduleView } from '../schedule/ScheduleView';
 import { mapExpanded, setStopsMode, stopsMode, watchMapExpanded, type StopsMode } from './mode';
 import { Schematic } from './Schematic';
@@ -108,6 +108,7 @@ export const StopsCard = () => {
         >✕</button>
       </div>
 
+      <Show when={lineFailed() && !lineView() && stopsMode() !== 'schedule'}><div class="sched-empty" role="status">{t('stops.failed')}</div></Show>
       <Schematic shown={stopsMode() === 'schematic'} query={wanted()} />
       <Show when={listUsed()} fallback={<div class="stops-list-scroll u-hidden" id="stops-list-scroll" />}>
         <StopList shown={stopsMode() === 'list'} query={wanted()} />

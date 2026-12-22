@@ -185,11 +185,6 @@
   flex-shrink: 1;
 }
 
-.dep-tag-sub.first-service {
-  color: var(--status-estimated);
-  background: var(--status-estimated-tint);
-}
-
 .dep-sched-pill {
   font-size: 0.68rem;
   font-weight: 600;
@@ -222,20 +217,6 @@
 
 .sched-strong {
   color: var(--text-primary);
-  font-weight: 700;
-}
-
-.dep-delay-note {
-  font-weight: 600;
-}
-
-.dep-delay-note.delay {
-  color: var(--accent-danger);
-  font-weight: 700;
-}
-
-.dep-delay-note.early {
-  color: var(--accent-warning);
   font-weight: 700;
 }
 

@@ -10,7 +10,7 @@ import { LoadFailed, loadModule } from '../../../shared/ui/lazyView';
 import { catalog, catalogLine } from '../state/catalog';
 import { inspectStop } from '../state/dialogs';
 import { explore, toggleExplore } from '../state/explore';
-import { lineView, lineViewNow, onVehicles, selectedVehicle, selectVehicle, targetStopId, vehicleCounts, vehiclesNow, type LineView } from '../state/line';
+import { lineFailed, lineView, lineViewNow, onVehicles, selectedVehicle, selectVehicle, targetStopId, vehicleCounts, vehiclesNow, type LineView } from '../state/line';
 import { connectLineMap } from '../state/lineMap';
 import { activeLine, direction, routeNow } from '../state/route';
 import { lineOnMap, SECOND_COLOR, showsBoth } from './map/lineOnMap';
@@ -42,7 +42,7 @@ export function MapCard(props: { active: boolean }) {
 
   function counter(): string | null {
     const view = lineView();
-    if (!view) return null;
+    if (!view) return lineFailed() ? '—' : null;
     const { live, estimated, predicted } = vehicleCounts();
     const total = live + estimated;
     const mode = view.data['mode'];
@@ -57,8 +57,8 @@ export function MapCard(props: { active: boolean }) {
     // An operator that publishes no bus positions: say so, not "no buses in service".
     const operator = catalog().operators.find((o) => o.id === String(view.data.agencyId ?? ''));
     if (operator?.positions === 'none') return t('map.noPositions', { op: operator.shortName || operator.name });
-    // Of other operators we only know what we see, not whether they are running.
-    return t(isRailLineId(view.line) ? 'map.noneSeen' : 'map.none');
+    // We only know what we see, not whether they are running.
+    return t('map.noneSeen');
   }
 
   /** Both directions of a line, from the answer or, before it, from the catalogue. */

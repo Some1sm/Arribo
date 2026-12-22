@@ -90,6 +90,8 @@ export default function StopDialogBody() {
         } else if (isRailLineId(line)) {
           // A station whose timetable cannot be read: an empty board would read as "no trains".
           setAnswer({ key, board: null, error: 'rail' });
+        } else if (!known) {
+          setAnswer({ key, board: null, error: 'fetch' });
         }
       })
       .catch((err: unknown) => {

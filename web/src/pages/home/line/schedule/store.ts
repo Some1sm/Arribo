@@ -3,14 +3,14 @@
  * tab of the stops card). Day type, direction and stop stay while the line is open.
  */
 import { createSignal } from 'solid-js';
-import { isAbortError, LatestRequest } from '../../../../shared/api/client';
+import { ApiError, isAbortError, LatestRequest } from '../../../../shared/api/client';
 import { linePath, type Answer } from '../../../../shared/api/line';
 import type { DayType, LineSchedule, ScheduleDay, ScheduleDirection } from '../../../../shared/api/schedule';
 import { t } from '../../../../shared/i18n/runtime';
 import { savedTargetStopIdNow } from '../../state/line';
 import { routeNow } from '../../state/route';
 
-export type ScheduleState = { status: 'idle' | 'loading' | 'unavailable' } | { status: 'ready'; data: LineSchedule };
+export type ScheduleState = { status: 'idle' | 'loading' | 'unavailable' | 'failed' } | { status: 'ready'; data: LineSchedule };
 
 const [state, setState] = createSignal<ScheduleState>({ status: 'idle' });
 const [day, setDay] = createSignal<DayType | null>(null);
@@ -52,7 +52,11 @@ export async function loadSchedule(stop: string | null = null): Promise<void> {
   try {
     const res = await request.json<Answer<LineSchedule>>(linePath(line, `/schedule${wanted ? `?stopId=${encodeURIComponent(wanted)}` : ''}`));
     if (routeNow().line !== line) return;
-    const data = res.success ? res.data : undefined;
+    if (!res.success) {
+      setState({ status: 'failed' });
+      return;
+    }
+    const data = res.data;
     if (!data || !Array.isArray(data.directions) || !data.directions.length) {
       setState({ status: 'unavailable' });
       return;
@@ -65,7 +69,7 @@ export async function loadSchedule(stop: string | null = null): Promise<void> {
     }
     setState({ status: 'ready', data });
   } catch (err) {
-    if (!isAbortError(err) && routeNow().line === line) setState({ status: 'unavailable' });
+    if (!isAbortError(err) && routeNow().line === line) setState({ status: err instanceof ApiError && err.status === 404 ? 'unavailable' : 'failed' });
   }
 }
 
