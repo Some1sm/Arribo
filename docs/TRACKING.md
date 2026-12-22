@@ -37,7 +37,7 @@ Keys, flags, request pace and which sources are official: [DATA_SOURCES.md](DATA
 | [TUS Sabadell](tracking/tus_sabadell.md) `tus_sabadell` | 26 | 0 | 0 | 0 | 0 | 0 | 26 |
 | [TMESA Terrassa](tracking/tmesa_terrassa.md) `tmesa_terrassa` | 17 | 0 | 0 | 0 | 0 | 0 | 17 |
 | [Rubíbus](tracking/rubibus.md) `rubibus` | 7 | 7 | 0 | 0 | 0 | 0 | 0 |
-| [Urbans de Catalunya (ATM)](tracking/atm_urban.md) `atm_urban` | 97 | 0 | 0 | 0 | 3 | 0 | 94 |
+| [Urbans i altres (dades de l'ATM)](tracking/atm_urban.md) `atm_urban` | 97 | 0 | 0 | 0 | 3 | 0 | 94 |
 | [Moventis Sarfa](tracking/moventis_sarfa.md) `moventis_sarfa` | 29 | 0 | 2 | 17 | 0 | 12 | 0 |
 | [Moventis Costa](tracking/moventis_costa.md) `moventis_costa` | 10 | 0 | 0 | 2 | 0 | 8 | 0 |
 | [Moventis Lleida](tracking/moventis_lleida.md) `moventis_lleida` | 19 | 0 | 10 | 13 | 2 | 4 | 0 |
@@ -64,7 +64,7 @@ Keys, flags, request pace and which sources are official: [DATA_SOURCES.md](DATA
 | TUS Sabadell | none | none | none |  | none, it gives no real positions |
 | TMESA Terrassa | none | none | none |  | none, it gives no real positions |
 | Rubíbus | GPS from the operator's public website (unofficial), about once a minute | the website's predictions against the timetable | file, 7 days but at most 60,000 delays |  | from its GPS, a file with 5 weeks of totals |
-| Urbans de Catalunya (ATM) | Calafell: GPS from the HIFE website (unofficial), every 24 s; none for the others | none | none |  | only Calafell, from its GPS, a file with 5 weeks of totals |
+| Urbans i altres (dades de l'ATM) | Calafell: GPS from the HIFE website (unofficial), every 24 s; none for the others | none | none |  | only Calafell, from its GPS, a file with 5 weeks of totals |
 | Moventis Sarfa | estimated from the predictions at up to 12 hub stops | only from the predictions at the hub stops, so very few | file, 7 days but at most 60,000 delays | 6 days, until 22 December 2026 | none, it gives no real positions |
 | Moventis Costa | estimated from the predictions at up to 6 hub stops | only from the predictions at the hub stops, so very few | file, 7 days but at most 60,000 delays | 6 days, until 22 December 2026 | none, it gives no real positions |
 | Moventis Lleida | estimated from the predictions at up to 9 stops, chosen to show both ways of every line, one about every 45 s | predictions against the timetable | file, 7 days but at most 60,000 delays | 7 days, until 22 December 2026 | none, it gives no real positions |
@@ -80,7 +80,7 @@ By provider, those with the most lines without a recorded delay first.
 | --- | --- | --- |
 | Bus Interurbà (Generalitat) | 637 of 637 | The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus is the first with one. |
 | TMB Metro i Bus | 114 of 114 | Metro L9, L10 and the Montjuïc funicular have no predictions. TMB draws the Bus Turístic with real positions, so it has them; no public one found for the other buses. |
-| Urbans de Catalunya (ATM) | 97 of 97 | Town networks with timetables only, except Calafell; no public source found for the others. The HIFE website gives no trip, so Calafell has no delays. |
+| Urbans i altres (dades de l'ATM) | 97 of 97 | Town networks with timetables only, except Calafell; no public source found for the others. The HIFE website gives no trip, so Calafell has no delays. |
 | Sagalés | 54 of 265 | The website offers no official feed. Lines with nothing recorded have few buses, or the site never shows them. |
 | AMB Bus Metropolità | 31 of 140 | The next stop and the direction are worked out from how the bus moves, since the direction in the feed is often the wrong one. Delays still come from predictions, and AMB's contain phantom trips. |
 | Moventis Sarbus | 28 of 57 | There is GPS, but it is not used for delays: matching it to the timetable would give this network real punctuality. |
@@ -106,33 +106,33 @@ The Generalitat's interurban network is run by many companies. A live source fro
 
 | Company | Timetable only | Lines |
 | --- | --- | --- |
-| SA Alsina Graells de Auto Transportes | 93 | 93 |
-| Teresa y José Plana, Empresa Plana, SL | 81 | 81 |
-| Transports Elèctrics Interurbans, SA -TEISA- | 49 | 54 |
-| La Hispano de Fuente en Segures, SA (HIFE) | 48 | 48 |
+| Alsina Graells | 103 | 103 |
+| Empresa Plana | 82 | 82 |
+| HIFE | 59 | 62 |
+| TEISA | 56 | 61 |
 | Monbus (La Hispano Igualadina) | 31 | 51 |
-| Transportes Generales de Olesa, SA | 21 | 21 |
-| Cots Alsina, SL | 19 | 19 |
-| E. MONTFERRI HNOS., S.L. | 18 | 18 |
-| Autocars del Penedès, SA | 16 | 16 |
-| Cintoi Bus, SL | 15 | 15 |
-| Hispano Hilarienca, SA | 12 | 12 |
-| HIFE | 11 | 11 |
-| ALSINA GRAELLS | 10 | 10 |
-| La Hispano Llacunense, SL | 10 | 10 |
-| SA Masats Transports Generals | 10 | 10 |
-| Autocars Agramunt, SL | 9 | 9 |
-| Miguel Gamón, SL | 8 | 8 |
-| Soler i Sauret, SA | 8 | 22 |
-| Autocorb, SA | 7 | 7 |
-| Montferri Hermanos, SL | 7 | 7 |
-| Serveis Turístics Gabriel, SL | 6 | 6 |
-| Autocares Barrera, SL | 5 | 5 |
-| Balliu SL | 5 | 5 |
-| Teisa Interurbans | 5 | 5 |
-| Transports Públics del Priorat i Doménech, SL | 5 | 5 |
+| Montferri Hermanos | 25 | 25 |
+| Transportes Generales de Olesa | 21 | 21 |
+| Cots Alsina | 19 | 19 |
+| Autocars del Penedès | 18 | 18 |
+| Cintoi Bus | 15 | 15 |
+| Hispano Hilarienca | 12 | 12 |
+| La Hispano Llacunense | 10 | 10 |
+| Masats Transports Generals | 10 | 10 |
+| Autocars Agramunt | 9 | 9 |
+| Miguel Gamón | 8 | 8 |
+| Soler i Sauret | 8 | 22 |
+| Autocars Barrera | 7 | 7 |
+| Autocorb | 7 | 7 |
+| Estarriol Bus | 6 | 6 |
+| Serveis Turístics Gabriel | 6 | 6 |
+| Autocares Ízaro | 5 | 5 |
+| Balliu | 5 | 5 |
+| Transports Públics del Priorat i Doménech | 5 | 5 |
+| VallsBus - Forbus | 5 | 5 |
+| Autocars del Pla | 4 | 4 |
 
-98 more companies have 180 such lines between them; see [gencat_bus](tracking/gencat_bus.md).
+86 more companies have 153 such lines between them; see [gencat_bus](tracking/gencat_bus.md).
 
 ### Vehicles whose line we do not list
 
