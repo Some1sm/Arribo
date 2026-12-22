@@ -246,19 +246,36 @@
     border-color: var(--action);
   }
 
+/* One line along the bottom of the map window, right above the sheet. The margins add up to
+     nothing, so the sheet starts where it would without the legend. */
   body.is-active-line-view.is-mobile-line-view .map-direction-legend {
+    --legend-h: 26px;
+    --legend-top: max(0px, calc(var(--mobile-map-window) - var(--legend-h) - var(--space-2)));
     order: 7;
     align-self: flex-start;
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    box-sizing: border-box;
     position: relative;
-    z-index: 20;
-    margin: var(--space-2) 0 0 46px;
-    padding: 0.22rem 0.62rem;
+    z-index: 14;
+    max-width: 100%;
+    height: var(--legend-h);
+    margin: var(--legend-top) 0 calc(-1 * var(--legend-top) - var(--legend-h));
+    padding: 0 0.62rem;
     font-size: 0.68rem;
     background: var(--bg-surface-panel);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-full);
     box-shadow: var(--shadow-sm);
-    pointer-events: auto;
+    pointer-events: none;
+  }
+  body.is-active-line-view.is-mobile-line-view .map-dir-legend-label { display: none; }
+  body.is-active-line-view.is-mobile-line-view .map-dir-legend-items { flex-wrap: nowrap; }
+  body.is-active-line-view.is-mobile-line-view .map-dir-legend-item { min-width: 0; }
+  body.is-active-line-view.is-mobile-line-view .map-dir-legend-item > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* Seamless edge-to-edge frosted bottom sheet over the live map */
@@ -456,7 +473,15 @@
     touch-action: none;
   }
   body.is-active-line-view.is-mobile-line-view.is-line-map-explore .map-direction-legend {
-    touch-action: none;
+    position: fixed;
+    bottom: calc(30px + env(safe-area-inset-bottom, 0px));
+    left: var(--space-3);
+    max-width: calc(100% - 2 * var(--space-3));
+    margin: 0;
+  }
+  /* Above the "enable your location" notice, which takes the same corner. */
+  body.is-active-line-view.is-mobile-line-view.is-line-map-explore:has(.user-location-badge) .map-direction-legend {
+    bottom: calc(72px + env(safe-area-inset-bottom, 0px));
   }
   body.is-active-line-view.is-mobile-line-view.is-line-map-explore :is(#upstream-outage-banner, #route-disruption-banner, #reorder-mode-banner, .line-selector-section, .direction-bar, .target-card, .mobile-sheet-tabs, .departures-card, #line-schedule-card, .stops-browser-card, .corridor-section, .app-footer) {
     position: fixed;

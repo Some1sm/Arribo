@@ -1,5 +1,5 @@
 /** Phones: the three sections of the bottom sheet (departures, timetable, stops). */
-import { createEffect, createSignal, For, onSettled, Show } from 'solid-js';
+import { createEffect, createSignal, For } from 'solid-js';
 import { t } from '../../../../shared/i18n/runtime';
 
 const TABS = ['departures', 'schedule', 'stops'] as const;
@@ -9,24 +9,9 @@ const CONTROLS: Partial<Record<Tab, string>> = { departures: 'departures-list-co
 
 export function SheetTabs() {
   const [tab, setTab] = createSignal<Tab>((document.body.dataset.mobileSheetTab as Tab) || 'departures');
-  const [count, setCount] = createSignal('');
   const buttons: Partial<Record<Tab, HTMLButtonElement>> = {};
 
   createEffect(tab, (value) => { document.body.dataset.mobileSheetTab = value; });
-
-  // The stops card counts its stops; the tab repeats the number.
-  onSettled(() => {
-    const source = document.getElementById('stops-total-count');
-    if (!source) return undefined;
-    const sync = () => {
-      const value = (source.textContent || '').trim();
-      setCount(value && value !== '--' ? value : '');
-    };
-    sync();
-    const observer = new MutationObserver(sync);
-    observer.observe(source, { childList: true, characterData: true, subtree: true });
-    return () => observer.disconnect();
-  });
 
   const onKeyDown = (e: KeyboardEvent) => {
     const i = TABS.indexOf((e.target as HTMLElement).dataset.sheetTab as Tab);
@@ -55,10 +40,7 @@ export function SheetTabs() {
               ref={(el) => { buttons[name] = el; }}
               onClick={() => setTab(name)}
             >
-              <Show when={name === 'stops'} fallback={t(LABELS[name])}>
-                <span>{t(LABELS[name])}</span>
-                <span id="mobile-sheet-stops-count">{count() ? ` (${count()})` : ''}</span>
-              </Show>
+              {t(LABELS[name])}
             </button>
           )}
         </For>

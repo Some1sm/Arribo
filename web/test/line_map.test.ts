@@ -106,6 +106,7 @@ describe('stops', () => {
     first.dispatchEvent(new KeyboardEvent('keypress', { key: 'Enter', keyCode: 13, bubbles: true }));
     expect(onStop.mock.calls.map(([s]) => (s as LineStop).id)).toEqual(['a', 'a']);
     expect(dots().at(-1)!.classList.contains('secondary')).toBe(true);
+    expect(dots()[0]!.style.backgroundColor, 'the colour the legend gives this direction').toBe('rgb(0, 148, 133)');
     expect(labels('.c10-stop-marker').at(-1)).toBe('Parada 1: Parada z (Sentit 2)');
     await setLang('en');
     expect(labels('.c10-stop-marker')).toEqual(['Stop 1: Parada a', 'Stop 2: Parada b', 'Stop 3: Parada c, out of service', 'Stop 1: Parada z (Direction 2)']);

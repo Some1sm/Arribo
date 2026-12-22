@@ -82,8 +82,9 @@ function stopIcon(color: string, cancelled: boolean, secondary: boolean): L.DivI
   });
 }
 
-/** The look of a dot of the shown direction, set on the element itself. */
-function paintDot(dot: HTMLElement, entry: { color: string; cancelled: boolean }, target: boolean): void {
+/** The look of a dot of the shown direction, set on the element itself. `both`: the other direction is drawn too, so
+ *  the dots take their line's colour, as the legend says. */
+function paintDot(dot: HTMLElement, entry: { color: string; cancelled: boolean }, target: boolean, both: boolean): void {
   const style = dot.style;
   if (entry.cancelled) {
     style.background = 'linear-gradient(135deg, #ef4444 0%, #b91c1c 100%)';
@@ -94,7 +95,7 @@ function paintDot(dot: HTMLElement, entry: { color: string; cancelled: boolean }
   }
   dot.classList.toggle('target', target);
   style.width = style.height = target ? '22px' : '14px';
-  style.backgroundColor = target ? entry.color : '#06b6d4';
+  style.backgroundColor = target || both ? entry.color : '#06b6d4';
   style.boxShadow = target ? `0 0 10px ${entry.color}` : '0 0 10px rgba(0,0,0,0.5)';
   style.animation = target ? 'pulse-dot 1.5s 2' : '';
 }
@@ -208,10 +209,11 @@ export function createRouteLayer(map: L.Map, onStop: (stop: LineStop) => void): 
     draw,
     /** Styles the chosen stop on the markers there are; no marker is rebuilt. */
     setTarget(id) {
+      const both = secondary !== null || entries.some((entry) => entry.secondary);
       for (const entry of entries) {
         if (entry.secondary) continue;
         const dot = entry.marker.getElement()?.querySelector<HTMLElement>('.stop-marker-dot');
-        if (dot) paintDot(dot, entry, Boolean(id) && entry.id === id);
+        if (dot) paintDot(dot, entry, Boolean(id) && entry.id === id, both);
       }
     },
     relabel() {
