@@ -26,3 +26,9 @@ const [notices, setNotices] = createSignal<string | null>(null);
 export const noticesQuery = notices;
 export const openNotices = (query = ''): void => { setNotices(query); };
 export const closeNotices = (): void => { setNotices(null); };
+
+const [zone, setZone] = createSignal(false);
+/** "Choose a zone on the map" (landing/NearbyStops). */
+export const zonePickerOpen = zone;
+export const openZonePicker = (): void => { setZone(true); };
+export const closeZonePicker = (): void => { setZone(false); };

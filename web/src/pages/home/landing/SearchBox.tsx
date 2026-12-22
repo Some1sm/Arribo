@@ -1,0 +1,191 @@
+/** A search field for lines and stops with its suggestions: the header's and the hero's. */
+import type { JSX } from '@solidjs/web';
+import { createSignal, flush, For, onSettled, Show } from 'solid-js';
+import { isAbortError, LatestRequest } from '../../../shared/api/client';
+import { contrastInk, safeCssColor } from '../../../shared/colors';
+import { attachCombobox, type Combobox } from '../../../shared/combobox';
+import { formatCoordAttr } from '../../../shared/coords';
+import { normalizeDisplayLineName } from '../../../shared/format';
+import { t } from '../../../shared/i18n/runtime';
+import { activeLine, openLine } from '../state/route';
+import { openStop } from './openStop';
+import { clearLandingSearch, type SearchResult } from './searchState';
+
+/** Picking a result empties every search field of the page. */
+const boxes = new Set<() => void>();
+
+export interface SearchBoxProps {
+  id: string;
+  class: string;
+  listId: string;
+  listClass: string;
+  placeholder: string;
+  ariaLabel: string;
+  icon: JSX.Element;
+  /** Between the field and the suggestions. */
+  hint?: JSX.Element;
+  /** The hero field has a button that empties it. */
+  clearId?: string;
+  /** The text as it is typed, trimmed; '' at once when the field is emptied. */
+  onQuery?: (query: string) => void;
+  onResults?: (results: readonly SearchResult[]) => void;
+}
+
+const lineHas = (zone: string, code: string) =>
+  new RegExp(`(^|[^a-zA-Z0-9])${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-zA-Z0-9]|$)`, 'i').test(zone);
+
+function LineItem(props: { result: SearchResult }) {
+  const color = () => safeCssColor(props.result.lineColor);
+  return (
+    <div class="search-result-item line-item" data-type="line" data-line-id={props.result.lineId} style={{ 'border-left': `3px solid ${color()}` }}>
+      <div class="search-result-left">
+        <span class="search-result-badge" style={{ background: color(), color: contrastInk(color()) }}>{props.result.lineCode}</span>
+        <div class="search-result-info">
+          <div class="search-result-name">{normalizeDisplayLineName(props.result.lineName)}</div>
+          <div class="search-result-zone">{props.result.zone || props.result.agency || t('app.searchLineFallback')}</div>
+        </div>
+      </div>
+      <span class="search-result-action">{activeLine() ? t('app.searchSwitch') : t('app.searchView')}</span>
+    </div>
+  );
+}
+
+function StopItem(props: { result: SearchResult }) {
+  const color = () => safeCssColor(props.result.lineColor);
+  const zone = () => String(props.result.zone || '');
+  const code = () => String(props.result.lineCode || '').trim();
+  return (
+    <div class="search-result-item stop-item" data-type="stop" data-line-id={props.result.lineId} data-stop-id={props.result.stopId}
+      data-name={props.result.stopName || ''} data-lat={formatCoordAttr(props.result.lat)} data-lon={formatCoordAttr(props.result.lon)}>
+      <div class="search-result-left">
+        <span class="search-result-stop-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12Z" /><circle cx="12" cy="10" r="2.5" /></svg>
+        </span>
+        <div class="search-result-info">
+          <div class="search-result-name">{props.result.stopName}</div>
+          <div class="search-result-zone">
+            <Show when={code() && !lineHas(zone(), code())}>
+              <span class="search-result-mini-badge" style={{ background: color(), color: contrastInk(color()) }}>{code()}</span>{' '}
+            </Show>
+            {zone()}{props.result.code && !props.result.isTrain ? ` • ${t('app.searchCode', { code: props.result.code })}` : ''}
+          </div>
+        </div>
+      </div>
+      <span class="search-result-action">{t('app.searchView')}</span>
+    </div>
+  );
+}
+
+export function SearchBox(props: SearchBoxProps) {
+  const [results, setResults] = createSignal<readonly SearchResult[] | null>(null);
+  const [typed, setTyped] = createSignal(false);
+  const request = new LatestRequest();
+  let input!: HTMLInputElement;
+  let listbox!: HTMLDivElement;
+  let combo: Combobox | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let found: readonly SearchResult[] | null = null;
+
+  const cancel = () => {
+    clearTimeout(timer);
+    request.cancel();
+  };
+  const show = (next: readonly SearchResult[]) => {
+    setResults(next);
+    flush();
+    combo?.open({ announce: true, emptyMessage: next.length ? null : t('app.searchNoResults') });
+  };
+  const hide = () => {
+    found = null;
+    setResults(null);
+    combo?.close({ clearStatus: true });
+  };
+  const reset = () => {
+    cancel();
+    input.value = '';
+    setTyped(false);
+    hide();
+  };
+  const search = async (q: string) => {
+    try {
+      const res = await request.json<{ success?: boolean; results?: SearchResult[] }>(`/api/search/stops?q=${encodeURIComponent(q)}`);
+      if (input.value.trim() !== q || !res.success || !Array.isArray(res.results)) return;
+      found = res.results;
+      props.onResults?.(found);
+      show(found);
+    } catch (err) {
+      if (!isAbortError(err)) console.error('Search error:', err);
+    }
+  };
+  const onInput = () => {
+    cancel();
+    const q = input.value.trim();
+    setTyped(Boolean(input.value));
+    props.onQuery?.(q);
+    if (!q) hide();
+    else timer = setTimeout(() => { void search(q); }, 180);
+  };
+  const pick = (item: HTMLElement) => {
+    for (const other of boxes) other();
+    clearLandingSearch();
+    const { type, lineId = '', stopId, name, lat, lon } = item.dataset;
+    if (type === 'line') openLine(lineId);
+    else openStop({ lineId, stopId, stopName: name, lat, lon });
+  };
+
+  onSettled(() => {
+    combo = attachCombobox({
+      input,
+      listbox,
+      optionSelector: '.search-result-item',
+      activeClass: 'is-highlighted',
+      openClass: 'active',
+      selectFirstOnEnter: true,
+      onSelect: pick,
+    });
+    boxes.add(reset);
+    return () => {
+      boxes.delete(reset);
+      cancel();
+      combo?.destroy();
+    };
+  });
+
+  const lines = () => results()?.filter((r) => r.isLine) ?? [];
+  const stops = () => results()?.filter((r) => !r.isLine) ?? [];
+
+  return (
+    <>
+      {props.icon}
+      <input ref={input} type="text" id={props.id} class={props.class} placeholder={props.placeholder} aria-label={props.ariaLabel}
+        autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls={props.listId}
+        onInput={onInput}
+        onFocus={() => { if (input.value.trim() && found) show(found); }} />
+      {props.hint}
+      <Show when={props.clearId}>
+        <button type="button" class="landing-search-clear-btn u-hidden" id={props.clearId} aria-label={t('landing.searchClear')}
+          style={typed() ? { display: 'inline-flex' } : undefined}
+          onClick={(e) => {
+            e.preventDefault();
+            reset();
+            input.focus();
+            props.onQuery?.('');
+          }}>×</button>
+      </Show>
+      <div ref={listbox} class={props.listClass} id={props.listId} role="listbox" aria-label={t('util.combobox.suggestionsLabel')}>
+        <Show when={results()}>
+          <Show when={results()!.length} fallback={<div class="search-results-empty">{t('app.searchNoResults')}</div>}>
+            <Show when={lines().length}>
+              <div class="search-results-section" role="presentation">{t('app.searchSectionLines')} ({lines().length})</div>
+              <For each={lines()}>{(r) => <LineItem result={r} />}</For>
+            </Show>
+            <Show when={stops().length}>
+              <div class="search-results-section" role="presentation">{t('app.searchSectionStops')} ({stops().length})</div>
+              <For each={stops()}>{(r) => <StopItem result={r} />}</For>
+            </Show>
+          </Show>
+        </Show>
+      </div>
+    </>
+  );
+}
