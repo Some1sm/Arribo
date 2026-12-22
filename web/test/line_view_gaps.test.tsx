@@ -16,7 +16,7 @@ import { closeStop, inspectStop, inspectedStop } from '../src/pages/home/state/d
 import * as line from '../src/pages/home/state/line';
 import { followAddress, openLine, pending, routeNow, setDirection } from '../src/pages/home/state/route';
 import { clearSharedCache } from '../src/shared/api/client';
-import { initI18n, setLang } from '../src/shared/i18n/runtime';
+import { initI18n, setLang, t } from '../src/shared/i18n/runtime';
 import { deferred, reply, until } from './helpers';
 
 // The real map has its own suites; Leaflet's zoom timers would outlive these short-lived views.
@@ -37,6 +37,7 @@ const directions = [{ dirId: '1', name: 'Cap a <Centre>' }, { dirId: '2', name: 
 let requests: string[] = [];
 let held: { prefix: string; wait: Promise<void> } | null = null;
 let connections: unknown[] = [];
+let noDepartures = false;
 
 function body(url: string): unknown {
   if (url.startsWith('/api/ready')) return { status: 'ready' };
@@ -48,12 +49,12 @@ function body(url: string): unknown {
     return {
       success: true,
       data: {
-        targetStop: wanted, nextBus: departure, upcomingDepartures: [departure],
+        targetStop: wanted, nextBus: noDepartures ? null : departure, upcomingDepartures: noDepartures ? [] : [departure],
         directionName: 'Cap a <Sud>', calendarInfo: { calendarTag: 'FEINER <2026>' },
       },
     };
   }
-  if (url.includes('/stop/')) return { success: true, data: { departures: [departure], stop: { name: 'Parada', lat: 41.5, lon: 2.4 } } };
+  if (url.includes('/stop/')) return { success: true, data: { departures: noDepartures ? [] : [departure], stop: { name: 'Parada', lat: 41.5, lon: 2.4 } } };
   const town = /^\/api\/line\/(\d+)\?direction=(\w+)/.exec(url);
   if (town) {
     const single = town[1] === '94';
@@ -120,6 +121,7 @@ beforeEach(async () => {
   requests = [];
   held = null;
   connections = [];
+  noDepartures = false;
   document.body.innerHTML = '';
   window.history.replaceState(null, '', '/');
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -367,5 +369,18 @@ describe('moving between lines', () => {
     line.showLine();
     await settle(() => !line.loadingLine());
     expect(errors).not.toHaveBeenCalled();
+  });
+});
+
+describe('nothing due', () => {
+  it('is said on the card and in the stop dialog', async () => {
+    noDepartures = true;
+    mount();
+    await open('95', '1');
+    await settle(() => $('#departures-list-container .departure-item--empty') !== null);
+    expect(text('#departures-list-container .departure-item--empty')).toBe(t('dep.none'));
+    inspectStop({ id: 's2', name: 'Parada 2', seq: 2 });
+    await settle(() => $('.modal-departures-empty') !== null);
+    expect(text('.modal-departures-empty')).toBe(t('modal.none'));
   });
 });
