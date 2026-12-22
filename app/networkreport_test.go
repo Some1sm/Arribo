@@ -663,11 +663,15 @@ func TestNetworkReportQueryRegression(t *testing.T) {
 		h := newOperatorTestDB(t)
 		seedOperatorReportFixture(t, h, 200)
 
-		var allQueries, stopVisitsQueries []string
+		var allQueries, passes []string
+		kindLoads := 0
 		h.onQuery = func(q string) {
 			allQueries = append(allQueries, q)
-			if strings.Contains(q, "FROM stop_visits") {
-				stopVisitsQueries = append(stopVisitsQueries, q)
+			if isVisitKindsLoad(q) {
+				kindLoads++
+			}
+			if isVisitPass(q) {
+				passes = append(passes, q)
 			}
 		}
 		rep, err := h.getNetworkReport(168, nil, nil)
@@ -683,26 +687,10 @@ func TestNetworkReportQueryRegression(t *testing.T) {
 				t.Fatalf("unfolded getNetworkReport called madrid_hour UDF: %s", q)
 			}
 		}
-		if len(stopVisitsQueries) != 1 {
-			t.Fatalf("unfolded stop_visits queries = %d, want 1", len(stopVisitsQueries))
+		if kindLoads != 1 {
+			t.Fatalf("unfolded report read the visits %d times, want 1", kindLoads)
 		}
-		cutoff := float64(nowMs()) - 168*3600000
-		var opArgs []any
-		for _, op := range reportOperators {
-			opArgs = append(opArgs, op.ID)
-		}
-		for i, q := range stopVisitsQueries {
-			planRows, err := h.all("EXPLAIN QUERY PLAN "+q, append(append([]any{}, opArgs...), cutoff)...)
-			if err != nil {
-				t.Fatalf("EXPLAIN QUERY PLAN [%d]: %v", i, err)
-			}
-			for _, pr := range planRows {
-				detail := jsString(pr.Get("detail"))
-				if strings.Contains(strings.ToUpper(detail), "TEMP B-TREE") {
-					t.Errorf("unfolded query [%d] built a temporary B-tree: %s", i, detail)
-				}
-			}
-		}
+		assertPeriodReadOnce(t, h, passes)
 	})
 
 	t.Run("folded reads rail rollups and shares bounded boundary and tail scans", func(t *testing.T) {
@@ -716,7 +704,8 @@ func TestNetworkReportQueryRegression(t *testing.T) {
 		h.recordStopVisit(O("vehicleId", "tail_v", "lineCode", "R1", "stopName", "Estacio_00",
 			"delayMins", 6.0, "firstTs", now-1000, "lastTs", now-1000, "agencyId", "renfe_rodalies", "mode", "rail"))
 
-		var allQueries, hourlyQueries, stationQueries, stopVisitsQueries []string
+		var allQueries, hourlyQueries, stationQueries, boundary, tail []string
+		kindLoads := 0
 		h.onQuery = func(q string) {
 			allQueries = append(allQueries, q)
 			switch {
@@ -724,8 +713,14 @@ func TestNetworkReportQueryRegression(t *testing.T) {
 				hourlyQueries = append(hourlyQueries, q)
 			case strings.Contains(q, "FROM rail_hourly_station_stats"):
 				stationQueries = append(stationQueries, q)
-			case strings.Contains(q, "FROM stop_visits"):
-				stopVisitsQueries = append(stopVisitsQueries, q)
+			case isVisitKindsLoad(q):
+				kindLoads++
+			case isVisitPass(q) && strings.Contains(q, "id > ?"):
+				tail = append(tail, q)
+			case isVisitPass(q) && strings.Contains(q, "id <= ?"):
+				boundary = append(boundary, q)
+			case isVisitPass(q):
+				t.Errorf("unbounded visit pass in folded mode: %s", q)
 			}
 		}
 		rep, err := h.getNetworkReport(168, nil, nil)
@@ -741,53 +736,46 @@ func TestNetworkReportQueryRegression(t *testing.T) {
 				t.Fatalf("folded getNetworkReport called madrid_hour UDF: %s", q)
 			}
 		}
-		if len(hourlyQueries) != 1 {
-			t.Errorf("rail_hourly_stats queries = %d, want 1", len(hourlyQueries))
+		// One statement per operator on each rollup, so that none has to sort.
+		if len(hourlyQueries) != len(reportOperators) {
+			t.Errorf("rail_hourly_stats queries = %d, want %d", len(hourlyQueries), len(reportOperators))
 		}
-		if len(stationQueries) != 1 {
-			t.Errorf("rail_hourly_station_stats queries = %d, want 1", len(stationQueries))
-		}
-		cutoff := now - 168*3600000
-		_, hourEnd := railHourCutoff(cutoff)
-		lastID, _ := h.railRollupLastID()
-		var opArgs []any
-		for _, op := range reportOperators {
-			opArgs = append(opArgs, op.ID)
-		}
-		boundaryCount, tailCount := 0, 0
-		for _, q := range stopVisitsQueries {
-			if strings.Contains(q, "MAX(id)") {
-				continue
-			}
-			var planRows []*Obj
-			if strings.Contains(q, "last_ts < ?") {
-				boundaryCount++
-				args := append(append([]any{}, opArgs...), cutoff, hourEnd, lastID)
-				planRows, err = h.all("EXPLAIN QUERY PLAN "+q, args...)
-			} else if strings.Contains(q, "id > ?") {
-				tailCount++
-				args := append([]any{lastID}, opArgs...)
-				args = append(args, cutoff)
-				planRows, err = h.all("EXPLAIN QUERY PLAN "+q, args...)
-			} else {
-				t.Fatalf("unbounded stop_visits query in folded mode: %s", q)
-			}
-			if err != nil {
-				t.Fatalf("EXPLAIN QUERY PLAN: %v (%s)", err, q)
-			}
-			for _, pr := range planRows {
-				detail := jsString(pr.Get("detail"))
-				if strings.Contains(strings.ToUpper(detail), "TEMP B-TREE") {
-					t.Errorf("stop_visits query built a temporary B-tree: %s (%s)", detail, q)
-				}
-			}
+		if len(stationQueries) != len(reportOperators) {
+			t.Errorf("rail_hourly_station_stats queries = %d, want %d", len(stationQueries), len(reportOperators))
 		}
 		// Shared boundary and tail passes: 1 boundary + 1 tail across all rail operators.
-		if boundaryCount != 1 || tailCount != 1 {
-			t.Errorf("shared scan counts = (boundary:%d, tail:%d), want (1, 1)",
-				boundaryCount, tailCount)
+		if kindLoads != 2 || len(tail) != 1 {
+			t.Errorf("shared reads = %d with %d tail statements, want 2 and 1", kindLoads, len(tail))
 		}
+		assertPeriodReadOnce(t, h, boundary)
+		assertPeriodReadOnce(t, h, tail)
 	})
+}
+
+// assertPeriodReadOnce fails if a pass over the visits repeats a statement (one
+// per operator is expected), sorts in a temporary B-tree or walks all visits.
+func assertPeriodReadOnce(t *testing.T, h *HistoryDB, passes []string) {
+	t.Helper()
+	if len(passes) == 0 {
+		t.Error("no visit pass seen")
+	}
+	seen := map[string]bool{}
+	for _, q := range passes {
+		if seen[q] {
+			t.Errorf("visit pass repeated: %s", q)
+		}
+		seen[q] = true
+		planRows, err := h.all("EXPLAIN QUERY PLAN "+q, make([]any, strings.Count(q, "?"))...)
+		if err != nil {
+			t.Fatalf("EXPLAIN QUERY PLAN: %v (%s)", err, q)
+		}
+		for _, pr := range planRows {
+			detail := jsString(pr.Get("detail"))
+			if strings.Contains(strings.ToUpper(detail), "TEMP B-TREE") || strings.HasPrefix(detail, "SCAN visits") {
+				t.Errorf("visit pass built a temporary B-tree or walks all visits: %s (%s)", detail, q)
+			}
+		}
+	}
 }
 
 func TestGetNetworkReportWALSnapshotIsolation(t *testing.T) {

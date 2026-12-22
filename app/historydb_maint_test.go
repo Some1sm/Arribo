@@ -188,7 +188,8 @@ func TestPruneOldRecordsAllSixTablesAndPassiveCheckpoint(t *testing.T) {
 			truncateCalls++
 		}
 		if strings.Contains(q, "WHERE rowid IN (SELECT rowid FROM ") ||
-			strings.Contains(q, "DELETE FROM visits WHERE id IN") || strings.Contains(q, "DELETE FROM delays WHERE id IN") {
+			strings.Contains(q, "DELETE FROM visits INDEXED BY idx_visits_id WHERE id IN") ||
+			strings.Contains(q, "DELETE FROM delays INDEXED BY idx_delays_id WHERE id IN") {
 			batchedDeleteCalls++
 		}
 	}

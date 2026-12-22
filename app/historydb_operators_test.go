@@ -933,11 +933,15 @@ func TestGetOperatorLineReportQueryRegression(t *testing.T) {
 		h := newOperatorTestDB(t)
 		seedOperatorReportFixture(t, h, 200)
 
-		var allQueries, stopVisitsQueries []string
+		var allQueries, passes []string
+		kindLoads := 0
 		h.onQuery = func(q string) {
 			allQueries = append(allQueries, q)
-			if strings.Contains(q, "FROM stop_visits") {
-				stopVisitsQueries = append(stopVisitsQueries, q)
+			if isVisitKindsLoad(q) {
+				kindLoads++
+			}
+			if isVisitPass(q) {
+				passes = append(passes, q)
 			}
 		}
 		rep, err := h.getOperatorLineReport("renfe_rodalies", "R1", 168)
@@ -953,17 +957,17 @@ func TestGetOperatorLineReportQueryRegression(t *testing.T) {
 				t.Fatalf("getOperatorLineReport called madrid_hour UDF: %s", q)
 			}
 		}
-		if len(stopVisitsQueries) != 1 {
-			t.Fatalf("unfolded stop_visits queries = %d, want 1", len(stopVisitsQueries))
+		if kindLoads != 1 || len(passes) != 1 {
+			t.Fatalf("unfolded line report: %d reads and %d statements, want 1 and 1", kindLoads, len(passes))
 		}
-		planRows, err := h.all("EXPLAIN QUERY PLAN "+stopVisitsQueries[0], "renfe_rodalies", "R1", float64(nowMs())-168*3600000)
+		planRows, err := h.all("EXPLAIN QUERY PLAN "+passes[0], make([]any, strings.Count(passes[0], "?"))...)
 		if err != nil {
 			t.Fatalf("EXPLAIN QUERY PLAN: %v", err)
 		}
 		for _, pr := range planRows {
 			detail := jsString(pr.Get("detail"))
-			if strings.Contains(strings.ToUpper(detail), "TEMP B-TREE") {
-				t.Errorf("unfolded line query built a temporary B-tree: %s", detail)
+			if strings.Contains(strings.ToUpper(detail), "TEMP B-TREE") || strings.HasPrefix(detail, "SCAN visits") {
+				t.Errorf("unfolded line query built a temporary B-tree or walks all visits: %s", detail)
 			}
 		}
 	})

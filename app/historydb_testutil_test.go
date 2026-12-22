@@ -112,9 +112,11 @@ func isDelayPass(q string) bool {
 	return strings.HasPrefix(q, "SELECT id, timestamp, kind, delay_mins")
 }
 
-// isVisitKindsLoad matches the statement that starts every eachVisit and
-// countVisits.
-func isVisitKindsLoad(q string) bool { return strings.Contains(q, "FROM visit_kinds k JOIN operators") }
+// isVisitKindsLoad matches the statement with which every eachVisit and
+// countVisits (and each other use of the kinds) starts.
+func isVisitKindsLoad(q string) bool {
+	return q == "SELECT COUNT(*), COALESCE(MAX(id), 0) FROM visit_kinds"
+}
 
 // timedWalks counts the eachDelay walks that also read the clock times: the
 // main pass of the incident report.

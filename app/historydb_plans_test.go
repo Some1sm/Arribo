@@ -32,7 +32,7 @@ func TestBigTableQueriesDoNotScan(t *testing.T) {
 	capture := func() {
 		h.queryHook = func(q string) {
 			q = strings.TrimSpace(q)
-			if bigTableQueryRe.MatchString(q) && !strings.HasPrefix(q, "CREATE") && !slices.Contains(queries, q) {
+			if bigTableQueryRe.MatchString(q) && !strings.HasPrefix(q, "CREATE") && !strings.HasPrefix(q, "INSERT INTO stop_visits") && !slices.Contains(queries, q) {
 				queries = append(queries, q)
 			}
 		}
@@ -50,7 +50,9 @@ func TestBigTableQueriesDoNotScan(t *testing.T) {
 		defer r.close()
 		for _, q := range queries {
 			plan := explainPlanLines(t, r, q, make([]any, strings.Count(q, "?"))...)
-			if scan := bigTableScanRe.FindString(plan); scan != "" {
+			// pruneVehicles asks, once a day, which vehicles any visit still
+			// names: it needs every row, and visits has no vehicle index.
+			if scan := bigTableScanRe.FindString(plan); scan != "" && q != "SELECT vehicle FROM visits" {
 				t.Errorf("%s: %q in the plan of\n%s\nplan:\n%s", path, scan, strings.Join(strings.Fields(q), " "), plan)
 			}
 		}
@@ -90,6 +92,19 @@ func TestBigTableQueriesDoNotScan(t *testing.T) {
 			_, _ = r.fetchFallbackRowsBatch([]*incTrack{{lineCode: "L1", lastTs: now - 3600*1000}}, 5.0)
 		}},
 		{"prune", h.pruneOldRecords},
+		{"rail fold", func() {
+			if _, err := h.aggregateRailHistory(); err != nil {
+				t.Fatalf("aggregateRailHistory: %v", err)
+			}
+		}},
+		{"folded reports", func() {
+			// A visit after the fold, so that the tail is read too.
+			h.recordStopVisit(O("vehicleId", "t2", "lineCode", "R1", "stopName", "Mataró", "delayMins", 3.0,
+				"firstTs", float64(nowMs())-1000, "lastTs", float64(nowMs())-1000, "agencyId", "renfe_rodalies", "mode", "rail"))
+			_, _ = h.getNetworkReport(24.0, nil, nil)
+			_, _ = h.getOperatorReport(24.0, nil)
+			_, _ = h.getOperatorLineReport("renfe_rodalies", "R1", 24.0)
+		}},
 	} {
 		capture()
 		p.run()

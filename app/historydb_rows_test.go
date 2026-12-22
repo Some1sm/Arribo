@@ -105,10 +105,10 @@ func randomRowsScopes(table string) []rowScope {
 	var out []rowScope
 	for _, w := range wheres {
 		for _, untilOpen := range []bool{false, true} {
-			for _, maxID := range []int64{0, rowsTestN / 2} {
+			for _, ids := range [][2]int64{{0, 0}, {0, rowsTestN / 2}, {rowsTestN / 2, 0}} {
 				for _, hasMin := range []bool{false, true} {
 					for _, anyDelay := range []bool{false, true} {
-						sc := rowScope{since: since, until: until, untilOpen: untilOpen, maxID: maxID,
+						sc := rowScope{since: since, until: until, untilOpen: untilOpen, afterID: ids[0], maxID: ids[1],
 							where: w.sql, args: w.args, hasMinDelay: hasMin, anyDelay: anyDelay}
 						if hasMin {
 							sc.minDelay = 5
@@ -252,9 +252,15 @@ func TestEachVisitMatchesViewSQL(t *testing.T) {
 			var got []string
 			var ids []int64
 			lastTs := map[int64]float64{}
+			var lastID int64
 			unordered := 0
 			if err := r.eachVisit(visitScan{rowScope: sc, withDetails: details}, func(v *visitRow) error {
-				if v.lastTs < lastTs[v.kind.operator] {
+				if sc.afterID > 0 { // read by id
+					if v.id <= lastID {
+						unordered++
+					}
+					lastID = v.id
+				} else if v.lastTs < lastTs[v.kind.operator] {
 					unordered++
 				}
 				lastTs[v.kind.operator] = v.lastTs
@@ -266,8 +272,8 @@ func TestEachVisitMatchesViewSQL(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("eachVisit: %v", err)
 			}
-			if unordered > 0 && !byKindNow {
-				t.Errorf("eachVisit %+v: %d rows end before the previous one of their operator", sc, unordered)
+			if unordered > 0 && (sc.afterID > 0 || !byKindNow) {
+				t.Errorf("eachVisit %+v: %d rows out of order", sc, unordered)
 			}
 			if details {
 				slices.SortFunc(got, byRowID)
