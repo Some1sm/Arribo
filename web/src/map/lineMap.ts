@@ -33,6 +33,9 @@ export const createLineMap: LineMapFactory = (element, { theme, handlers }): Lin
   const vehicles = createVehicleLayer(map, handlers.onVehicle);
   const location = createUserLocation(map);
 
+  /** The canvas Leaflet draws the paths on, once there is one. */
+  const paths = () => (map as unknown as { _renderer?: { _container?: HTMLCanvasElement; _update: () => void } })._renderer;
+
   let line: LineOnMap | null = null;
   let latest: readonly Vehicle[] = [];
   let trail: L.Polyline | null = null;
@@ -128,6 +131,8 @@ export const createLineMap: LineMapFactory = (element, { theme, handlers }): Lin
   return {
     showLine(next, { fit }) {
       line = next;
+      // `clear` gave its pixels back.
+      if (paths()?._container?.width === 0) paths()!._update();
       if (route.draw(next)) {
         vehicles.clear();
         clearTrail();
@@ -205,6 +210,9 @@ export const createLineMap: LineMapFactory = (element, { theme, handlers }): Lin
       traffic.clearLayers();
       clearTrail();
       sourceBadge();
+      // The map stays for the next line, but behind the home page its canvas is megabytes for nothing.
+      const canvas = paths()?._container;
+      if (canvas) canvas.width = canvas.height = 0;
     },
     setTheme: base.setTheme,
     refreshSize,
