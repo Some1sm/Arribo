@@ -1,4 +1,5 @@
 /** GET /api/mataro/plan: the journey planner. */
+import type { DayNote } from './service';
 
 export interface PlanStop {
   id?: string;
@@ -25,6 +26,9 @@ export interface PlanLeg {
   isRealTime?: boolean;
   /** Only the Generalitat's timetable has this bus. */
   unconfirmed?: boolean;
+  /** The timetable may not hold that day. */
+  holiday?: DayNote['kind'];
+  notice?: DayNote;
   nextDepartureMins?: number | null;
   stopsCount?: number;
   stopCount?: number;

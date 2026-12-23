@@ -132,6 +132,8 @@ The feeds above say what is *asked for*. This is what came back on a working aft
 
 **How far back the delays go.** 7 days for every operator with delays, and longer for `mataro`, `renfe_rodalies` and `fgc`, which are in SQLite. `/api/analytics/since` says when each one's data begins (first delay, and first lost signal); Dades says it under the period when that is later than its start, and so do the copied incident reports and the names of the CSV files. Until 23 December 2026 the other operators had 60,000 delays at most (3.6 hours of AMB, 2.8 days of Sagalés) and `moventis` 10,000 (about 2 days), so for the first week after the change some of them still begin later. `renfe_rodalies` has a hole from 18 December 2026 12:58 UTC until the fix for its feed was deployed.
 
+**Holidays.** The timetables are compared with themselves on every public holiday, and put right or marked where they ignore it (OPERATIONS.md, *Holidays in the operators' files*). A line that does not run on a day is said not to run, with the next day it does (`noServiceToday`). Until 23 December 2026 its board showed the buses of the next same weekday.
+
 **Known problems of the sources**
 
 - **Renfe** stopped sending `delay` and `start_date` on 2026-12-18. They are now worked out from the predicted times (79 of 80 trains agreed with Renfe's own map within a minute).

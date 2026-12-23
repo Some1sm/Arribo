@@ -83,6 +83,7 @@ type railLeg struct {
 	Live                         bool
 	Twin                         bool // of a line its operator publishes too
 	Unsure                       bool // and the operator joins the two places, at other times
+	Holiday                      legHoliday
 }
 
 func (l railLeg) boardAt() int64  { return l.Board + l.Delay }
@@ -334,6 +335,7 @@ func (t *rtTimetable) railLegsRead(ctx context.Context, agency string, ids []str
 	reader, bufs := newRailRowReader(agency, stops, leaving), railBufsOf(ctx)
 	queryDay := func(dst *[]railLeg, day time.Time, activeCTE string, activeArgs []any) error {
 		date := day.Format("20060102")
+		reader.on(day, t.holidayOn(ctx, day))
 		from, room := prev.rest(date, from)
 		ref, err := gtfsServiceDayRef(date)
 		if err != nil {
@@ -386,8 +388,7 @@ func (t *rtTimetable) railLegsRead(ctx context.Context, agency string, ids []str
 			if status != "expired" {
 				continue
 			}
-			col := gtfsWeekdayColumn[day.Weekday()]
-			if err := queryDay(&fb, day, `SELECT service_id FROM calendar WHERE `+col+` = 1`, nil); err != nil {
+			if err := queryDay(&fb, day, `SELECT service_id FROM calendar WHERE `+standInColumn(day)+` = 1`, nil); err != nil {
 				ferr = err
 				break
 			}
@@ -417,20 +418,18 @@ func (t *rtTimetable) railLegsRead(ctx context.Context, agency string, ids []str
 			break
 		}
 		day := serviceDay(back)
-		date := day.Format("20060102")
 		_, status := classifyGtfsFeedHorizon(endDate, day, gtfsExpiringSoonDays)
 		dayExpired := status == "expired"
-		if !dayExpired && h.CalendarEndDate != "" && date <= h.CalendarEndDate {
+		if !dayExpired && t.hasDay(ctx, day) {
 			continue
 		}
-		candidates := nearestMatchingCalendarDates(calDates, day, isRegularWeekday(day), dayExpired, railPlanCalDateFallbackCandidates)
+		candidates := nearestMatchingCalendarDates(calDates, day, isWorkday(day), dayExpired, railPlanCalDateFallbackCandidates)
 		if len(candidates) == 0 {
 			continue
 		}
-		col := gtfsWeekdayColumn[day.Weekday()]
-		cte := standardActiveCTE(col)
 		for _, repDate := range candidates {
 			before := len(fb3)
+			cte := standardActiveCTE(gtfsDateColumn(repDate))
 			if err := queryDay(&fb3, day, cte, []any{repDate, repDate, repDate, repDate}); err != nil {
 				clear(fb3[before:])
 				fb3 = fb3[:before]
@@ -973,6 +972,12 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 		))
 		if l.Unsure {
 			legs[i].(*Obj).Set("unconfirmed", true)
+		}
+		if l.Holiday != 0 {
+			legs[i].(*Obj).Set("holiday", l.Holiday.kind())
+			if a := reducedNotice(l.Agency, l.Line, serviceNoon(time.Unix(l.Board, 0))); a != nil && l.Holiday.kind() == holidayReduced {
+				legs[i].(*Obj).Set("notice", a.note(serviceNoon(time.Unix(l.Board, 0))))
+			}
 		}
 	}
 	first, last := it.Legs[0], it.Legs[len(it.Legs)-1]

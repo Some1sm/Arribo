@@ -898,6 +898,9 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 		gtfsImportFormat, strconv.Itoa(inferred), strconv.FormatInt(nFilled, 10)); err != nil {
 		return fmt.Errorf("meta: %w", err)
 	}
+	if err := fixHolidays(ctx, db); err != nil {
+		return fmt.Errorf("holidays: %w", err)
+	}
 	if _, err := db.ExecContext(ctx, "ANALYZE"); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return fmt.Errorf("analyze: %w", ctxErr)

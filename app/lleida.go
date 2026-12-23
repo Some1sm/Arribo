@@ -462,9 +462,7 @@ func lleidaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 			} else if direction == "1" {
 				dirInt = 1
 			}
-			if list, calExpired, derr := tt.departuresWithStatus(ctx, lineCode, stop.ID, dirInt, now); derr == nil && !calExpired {
-				gtfsDeps = list
-			}
+			gtfsDeps = tt.knownDepartures(ctx, lineCode, stop.ID, dirInt, now)
 		}
 	}
 	deps := make([]any, 0, len(matching))

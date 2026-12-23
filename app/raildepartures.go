@@ -174,11 +174,10 @@ func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID str
 				continue
 			}
 			if mode == 3 {
-				if !dayExpired && h.CalendarEndDate != "" && date <= h.CalendarEndDate {
-					continue
+				if !dayExpired && t.hasDay(ctx, day) {
+					continue // the line does not run
 				}
-				skipHolidays := isRegularWeekday(day) && !isRegionalHoliday(day.UnixMilli())
-				repDate, past := t.findNearestMatchingCalendarDateOpts(ctx, code, stopID, dir, day, skipHolidays, dayExpired)
+				repDate, past := t.findNearestMatchingCalendarDateOpts(ctx, code, stopID, dir, day, isWorkday(day), dayExpired)
 				if repDate == "" || repDate == date {
 					continue
 				}
@@ -186,12 +185,12 @@ func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID str
 				isPast = past
 			}
 
-			col := gtfsWeekdayColumn[day.Weekday()]
+			col := gtfsDateColumn(queryDate)
 			activeCTE := `SELECT service_id FROM calendar WHERE start_date <= ?1 AND end_date >= ?1 AND ` + col + ` = 1
 		    UNION SELECT service_id FROM calendar_dates WHERE date = ?1 AND exception_type = 1
 		    EXCEPT SELECT service_id FROM calendar_dates WHERE date = ?1 AND exception_type = 2`
 			if mode == 2 {
-				activeCTE = `SELECT service_id FROM calendar WHERE ` + col + ` = 1`
+				activeCTE = `SELECT service_id FROM calendar WHERE ` + standInColumn(day) + ` = 1`
 			}
 			q := `WITH active(service_id) AS (
 		    ` + activeCTE + `
@@ -261,9 +260,9 @@ func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID str
 		}
 	}
 	// Pass 3: if a calendar_dates-only feed expired (e.g. TMG Girona NAP 1570) or
-	// has a single-day gap on an active feed, fall back to the nearest matching
-	// weekday in calendar_dates while keeping departure timestamps anchored to
-	// today's service day.
+	// has nothing at all for a day, fall back to the nearest day that can stand in
+	// for it (standInDay) while keeping departure timestamps anchored to today's
+	// service day.
 	if len(out) == 0 {
 		if fb3, exp3, ferr3 := runPass(3); ferr3 == nil && len(fb3) > 0 {
 			out = fb3
@@ -322,7 +321,16 @@ func (k *Worker) railDeparturesOp(ctx context.Context, args *Obj) (any, error) {
 			platforms.Set(p[0], p[1])
 		}
 	}
-	return O("departures", list, "platforms", platforms, "usualPlatforms", k.usualPlatformsFor(ctx, agency, stop, code), "calendarExpired", calendarExpired), nil
+	out := O("departures", list, "platforms", platforms, "usualPlatforms", k.usualPlatformsFor(ctx, agency, stop, code), "calendarExpired", calendarExpired)
+	if len(list) > 0 && !calendarExpired && !tt.hasDay(ctx, serviceNoon(time.UnixMilli(nowMs()))) {
+		out.Set("timetableGap", true)
+	}
+	if len(list) == 0 {
+		if none := tt.noServiceToday(ctx, code, stop, dir, time.UnixMilli(nowMs())); none != nil {
+			out.Set("noServiceToday", none)
+		}
+	}
+	return out, nil
 }
 
 // railDeparturesResponse turns the worker's scheduled departures into the

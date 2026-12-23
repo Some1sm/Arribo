@@ -29,6 +29,8 @@ type rtTimetable struct {
 	calDates          []gtfsCalDate       // sorted ascending distinct active calendar_dates (exception_type = 1)
 	routeNamesChecked bool                // routeShortNames queried once per immutable DB handle
 	routeNames        map[string]struct{} // cached uppercased route short_name/route_id set
+	holidays          []*holidayDay       // the last days holidayOn was asked for
+	runsOn            map[string]bool     // days feedRuns was asked for
 	numMu             sync.Mutex          // guards byNumber, built on first use (gtfsrtld.go)
 	byNumber          map[string][]string // train number -> trip ids
 }
@@ -1097,7 +1099,6 @@ func nearestMatchingCalendarDates(calDates []gtfsCalDate, day time.Time, skipHol
 	if len(calDates) == 0 || maxCandidates <= 0 {
 		return nil
 	}
-	wantWD := day.Weekday()
 	wantStr := day.Format("20060102")
 	var future []string
 	var past []string
@@ -1105,10 +1106,7 @@ func nearestMatchingCalendarDates(calDates []gtfsCalDate, day time.Time, skipHol
 		if cd.date == wantStr {
 			return nil
 		}
-		if cd.weekday != wantWD {
-			continue
-		}
-		if skipHolidays && isRegionalHoliday(cd.noonMs) {
+		if !standInDay(day, cd.weekday, cd.noonMs, skipHolidays) {
 			continue
 		}
 		if cd.date > wantStr {

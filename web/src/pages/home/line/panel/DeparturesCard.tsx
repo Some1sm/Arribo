@@ -10,6 +10,7 @@ import { DepartureRows } from './DepartureRows';
 import { resolveVehicle } from './resolve';
 import { operatorText, type Station, type StationSignal } from './station';
 import { held } from '../../../../shared/ui/held';
+import { ServiceNote } from '../../../../shared/ui/ServiceNote';
 import { isPredictedPosition } from '../../../../shared/vehicles';
 
 const BOARD = 5;
@@ -201,6 +202,7 @@ export function DeparturesCard(props: { station: StationSignal }) {
               resolve={resolve}
             />
           </Show>
+          <ServiceNote of={station()?.service} />
           <Show when={station()}><TrainsOnLine station={board()} /></Show>
         </Show>
       </div>

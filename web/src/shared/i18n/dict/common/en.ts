@@ -238,6 +238,14 @@ const dict = {
   'settings.nerdMode': 'Nerd mode',
   'settings.nerdModeTitle': 'Show technical data (operator, stop code, schedule type, and GPS telemetry)',
   'footer.about': 'About & contact',
+  'service.deduced': 'Public holiday missing from the published timetable. These are the times of other holidays; check with the operator.',
+  'service.unsure': 'Public holiday, but the published timetable has a normal day: this may not run. Check with the operator.',
+  'service.reduced': 'The operator announces less service that day: this may not run.',
+  'service.notice': 'See the notice',
+  'service.none': 'This line does not call at this stop today.',
+  'service.noneUntil': 'This line does not call at this stop today. It is back on {date}.',
+  'service.expired': 'The published timetable has ended: take it only as a guide.',
+  'service.gap': 'The published timetable has no data for today: these are another day’s times.',
   'footer.reportIssue': 'Report an issue',
 } as const;
 

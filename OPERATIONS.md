@@ -660,6 +660,33 @@ node scripts/update_holidays.js --check
 
 reports any date the open data and the file disagree on (exit 1) and the years not published yet; without `--check` it adds published dates the file lacks (generic name, dataset as source) and never removes one. `--ine <code>` and `--years 2026,2027` choose another municipality or years. Review the diff, give new entries their proper name and legal source, and deploy.
 
+### Holidays in the operators' files
+
+Some timetables keep their weekday service on a public holiday. On 23 December 2026 the
+Generalitat's had it on 8 and 25 December, Good Friday and Easter Monday (18 217 trips on
+Christmas Day, against 5 116 on 1 January), and the AMB's and Girona's on the holidays more
+than some weeks ahead. `app/holidayservice.go` compares each holiday with the others of the
+same file, for the companies that left most of their trips as on a normal day:
+
+- a weekday service that is off on two other holidays is taken off, and a Sunday service that
+  is on in two others is put on: the line is marked `deduced`;
+- a line left with a weekday service and nothing to compare it with is marked `unsure`;
+- a company that changed most of its trips that day is left as it is, and so is a service it
+  uses on other holidays (FGC's Saturday timetable).
+
+It is done at the end of each import, and once more at start when the holidays or the method
+changed (`[GTFS] <agency>: holidays worked out`; `app/holidaydb.go`), in the timetable's own
+`calendar_dates`. What the operator published stays in `holiday_changes`, and the marks are in
+`holiday_service`. Raise `holidayMethod` when the rule changes. The bundled
+`gencat_casas.json` gets the same when it is loaded.
+
+A marked line has a note on its board and its timetable (`holiday` in the answers), its rides
+go under "Check before you go" in the planner when another route is sure, and its predicted
+buses get no delay. A notice such as "Reducció horaris. Dijous 24 i dijous 31 de desembre"
+(`app/reducednotice.go`) does the same for the lines it names on the days it names; a span of
+days ("del 24 al 31") is not read. For 24 and 31 December and 5 January the files of TMB,
+TRAM, FGC, Rodalies and the AMB have their own services; the Generalitat's has not.
+
 ### Service overrides for special days
 
 Each year in `src/data/holidays.json` has a `serviceOverrides` list (empty today). An entry makes one calendar date use another day type's timetable, whatever the weekday or holiday calendar says:

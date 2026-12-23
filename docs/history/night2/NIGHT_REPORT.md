@@ -1,6 +1,6 @@
 **Safe to merge.** Every target is met and nothing a visitor waits for got slower beyond the variation between runs; the two costs are named below. The branch also carries the 5 commits of `dev` that production does not have yet (speed limits, company names, Tordera and Torredembarra). Nothing is live: `main`, `dev` and the server were not touched.
 
-Branch `night2`, on top of `dev`; every commit builds. "Before" is the last commit of `dev`, measured on this computer in the same session. A first version of this report called the branch finished with one planner trip wrong and three things slower; those are fixed now, and the memory list ([RAM_HANDOFF.md](docs/RAM_HANDOFF.md)) is done on top.
+Branch `night2`, on top of `dev`; every commit builds. "Before" is the last commit of `dev`, measured on this computer in the same session. A first version of this report called the branch finished with one planner trip wrong and three things slower; those are fixed now, and the memory list ([RAM_HANDOFF.md](../../RAM_HANDOFF.md)) is done on top.
 
 ## 1. Targets
 
@@ -44,19 +44,19 @@ Branch `night2`, on top of `dev`; every commit builds. "Before" is the last comm
 - **No data found:** L51A, Barcelona Bus Turístic, Santa Cova funicular. AMB codes `446 LV VDX1 VDX3` are still unidentified; `1316 1318 1330 1339 1341` look like vehicle numbers.
 - **Closed or tourist:** Sant Joan and Gelida funiculars, cable cars, boats.
 
-**Look at soon:** Terrassa's 17 lines have had no timetable since 11 May. AMB's ends on 27 December and Tarragona's between 26 and 31. The full list is in [13-missing-lines.md](docs/research/catalonia-2026/13-missing-lines.md).
+**Look at soon:** Terrassa's 17 lines have had no timetable since 11 May. AMB's ends on 27 December and Tarragona's between 26 and 31. The full list is in [13-missing-lines.md](../../research/catalonia-2026/13-missing-lines.md).
 
 ## 3. What you will notice (before, then now)
 
 A phone held sideways finally shows the map:
 
-![Line page](docs/history/night2/line-sideways.jpg)
+![Line page](line-sideways.jpg)
 
 "Girona" is the city, not a metro station in Barcelona:
 
-![Planner](docs/history/night2/planner-girona.jpg)
+![Planner](planner-girona.jpg)
 
-Also: after opening a line and going back, the map moves smoothly again (its background worker used to be lost); AVE and Avant lines ([picture](docs/history/night2/ave.jpg)); names written normally and no longer cut; the timetable opens on your direction; "Plan" leaves from that exact stop; Dades has one period selector, says since when it has data ([picture](docs/history/night2/dades-since.jpg)) and gives no percentage below 10 observations; when FGC refuses us the page says so; no page asks Google for anything.
+Also: after opening a line and going back, the map moves smoothly again (its background worker used to be lost); AVE and Avant lines ([picture](ave.jpg)); names written normally and no longer cut; the timetable opens on your direction; "Plan" leaves from that exact stop; Dades has one period selector, says since when it has data ([picture](dades-since.jpg)) and gives no percentage below 10 observations; when FGC refuses us the page says so; no page asks Google for anything.
 
 ## 4. Checks
 

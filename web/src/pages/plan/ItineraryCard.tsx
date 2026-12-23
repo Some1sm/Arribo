@@ -1,8 +1,10 @@
 /** One route: duration, the walk and ride legs, notices, CO₂, fare and the guide button. */
 import { For, Show } from 'solid-js';
 import type { Itinerary, PlanLeg, PlanWalk } from '../../shared/api/plan';
+import type { DayNote } from '../../shared/api/service';
 import { safeCssColor } from '../../shared/colors';
 import { t } from '../../shared/i18n/runtime';
+import { DayNoteText } from '../../shared/ui/ServiceNote';
 import { fmtClock, fmtCo2, fmtDepartureTime, fmtEuro, fmtKm, fmtMeters } from './format';
 import { rich } from './rich';
 
@@ -18,6 +20,15 @@ interface Props {
 
 /** Renfe's long-distance trains book a seat and publish no price (its regional ones, MD*, do neither). */
 const needsBooking = (legs: PlanLeg[] | undefined) => (legs ?? []).some((leg) => leg.agencyId === 'renfe_ld' && !String(leg.lineCode).startsWith('MD'));
+
+/** What to check of its rides that day, each thing once. */
+function dayNotesOf(legs: PlanLeg[] | undefined): DayNote[] {
+  const notes = new Map<string, DayNote>();
+  for (const leg of legs ?? []) {
+    if (leg.holiday) notes.set(leg.holiday + (leg.notice?.url ?? ''), leg.notice ?? { kind: leg.holiday });
+  }
+  return [...notes.values()];
+}
 
 /** A stop code is no place name. */
 const placeName = (name: string | undefined) => (name && !/^\d+$/.test(name.trim()) ? name : '');
@@ -162,6 +173,9 @@ export function ItineraryCard(props: Props) {
       <Show when={it().legs?.some((leg) => leg.unconfirmed)}>
         <p class="planner-timing-note">{t('plan.unconfirmed')}</p>
       </Show>
+      <For each={dayNotesOf(it().legs)} keyed={false}>
+        {(note) => <p class="planner-timing-note"><DayNoteText note={note()} /></p>}
+      </For>
       <Show when={it().notices?.length}>
         <div class="planner-itinerary-notices">
           <For each={it().notices}>

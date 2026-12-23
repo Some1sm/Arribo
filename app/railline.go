@@ -597,6 +597,7 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 			out.Set("livePending", true)
 		}
 		addUsualDelays(out, info.ID, code, now)
+		s.w.await(func() { addHoliday(reqCtx, out, info.ID, code, now) })
 		res.json(O("success", true, "data", out))
 	}
 	if ask := onDemandBoard(info, stop, code, direction, now); ask != nil {
@@ -657,6 +658,11 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 	usual, _ := field(data, "usualPlatforms").(*Obj)
 	calExpired, _ := field(data, "calendarExpired").(bool)
 	out := railDeparturesResponse(info, stop, sched, snap, platforms, usual, now, calExpired)
+	for _, key := range []string{"noServiceToday", "timetableGap"} {
+		if v := field(data, key); truthy(v) {
+			out.Set(key, v)
+		}
+	}
 	if info.ID == tmbAgencyID {
 		out.Set("attribution", tmbAttributionWithDate(now))
 		out.Set("dataUpdatedAt", now.In(madrid).Format("2006-01-02"))
