@@ -95,8 +95,8 @@ func writeStreamAtomic(path string, writeFn func(w io.Writer) error) (string, er
 	return writeStreamAtomicOp(path, "write", writeFn)
 }
 
-// writeJSONAtomic streams v as JSON directly to path+".tmp" via a 64 KiB
-// bufio.Writer and json.NewEncoder, then atomically renames it over path.
+// writeJSONAtomic writes v as JSON to path+".tmp", then atomically renames it
+// over path. json.Encoder builds the whole document before it writes any.
 // It returns the failing operation stage ("marshal", "mkdir", "write", or
 // "rename") and error.
 func writeJSONAtomic(path string, v any) (string, error) {
