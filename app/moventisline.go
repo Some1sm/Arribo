@@ -633,7 +633,7 @@ func movBuildLiveAndSchedDeps(p *movPoller, lineID, stopNum int, routes []movRou
 // background poller's last snapshot.
 func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction string, now time.Time) *Obj {
 	deps := []any{}
-	note, holiday := "not_sampled", ""
+	note, holiday, gap := "not_sampled", "", false
 	p := movLive.Load()
 	var snap *movSnapshot
 	if p != nil {
@@ -784,7 +784,9 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 					if destFallback != "" {
 						times := gc.upcomingDeparturesForDir(id, stopNum, gcDir, now, 180*time.Minute)
 						if len(times) > 0 {
-							holiday = gc.holidayKind(id, serviceNoon(now))
+							today := serviceNoon(now)
+							holiday = gc.holidayKind(id, today)
+							gap = holiday == "" && gc.standsIn(id, today)
 						}
 						for _, at := range times {
 							note = ""
@@ -819,6 +821,9 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 	)
 	if about := holidayNote(serviceNoon(now), holiday); about != nil {
 		out.Set("holiday", about)
+	}
+	if gap {
+		out.Set("timetableGap", true)
 	}
 	return out
 }

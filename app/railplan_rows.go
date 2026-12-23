@@ -49,8 +49,8 @@ type railRowReader struct {
 	mov        *movSnapshot
 	movAllowed map[movLegKey]bool
 
-	day            time.Time    // being read
-	holiday        *holidayDay  // of that day; nil when ordinary
+	holiday        *holidayDay  // of the day being read; nil when ordinary
+	reduced        reducedDay   // of that day
 	line, headsign string       // as the last row has them
 	board, alight  *railRowStop // nil before the first row
 	last           railLeg
@@ -74,7 +74,7 @@ func newRailRowReader(agency string, stops *railStops, leaving bool) *railRowRea
 
 // on says which day the rows that follow are of.
 func (r *railRowReader) on(day time.Time, holiday *holidayDay) {
-	r.day, r.holiday, r.board, r.line = day, holiday, nil, ""
+	r.reduced, r.holiday, r.board, r.line = reducedOn(r.agency, day), holiday, nil, ""
 	r.last.Holiday = 0
 }
 
@@ -102,7 +102,7 @@ func (r *railRowReader) ride(w *sqlitec.Row, day int64) *railLeg {
 		if string(w.Bytes(1)) != r.line {
 			r.line = w.Text(1)
 			l.Line, l.Holiday = r.line, legHolidayOf(r.holiday.kind(r.line))
-			if l.Holiday == 0 && reducedNotice(r.agency, r.line, r.day) != nil {
+			if l.Holiday == 0 && r.reduced.notice(r.line) != nil {
 				l.Holiday = legHolidayOf(holidayReduced)
 			}
 			operator, hidden := r.hidden[r.line]

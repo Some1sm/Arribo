@@ -210,6 +210,10 @@ func TestGencatBundleHolidays(t *testing.T) {
 		}
 		return n
 	}
+	// Its weekdays are missing until January: not a holiday for that.
+	if c10 := g.Crosswalk.LineIds["C-10"]; c10 == 0 || g.holidayKind(c10, dayAt(2026, 12, 23, 12, 0)) != "" {
+		t.Error("an ordinary day is taken for a holiday")
+	}
 	marked := 0
 	for id := range g.byMovLine {
 		if kind := g.holidayKind(id, dayAt(2026, 12, 25, 12, 0)); kind != "" {
@@ -241,6 +245,12 @@ func TestReducedServiceNotices(t *testing.T) {
 		{"Reducció d'horaris a partir del 7 de gener", "", nil},               // nor an open one
 		{"Reducció de velocitat", "Obres a l'avinguda, 24 de desembre.", nil}, // not of the service
 		{"Reducció d'horaris", "Dies 31 de febrer", nil},
+		{"Reducció horaris 24 i 31 de desembre", "Consulteu els horaris al web o al telèfon.", []string{"20261224", "20261231"}},
+		{"Reducció d'horaris a les línies 1, 2 i els dies 24 i 31 de desembre", "", []string{"20261224", "20261231"}},
+		{"Horaris reduïts del 24 de desembre al 7 de gener", "", nil},
+		{"Horaris reduïts del 24 de desembre", "", []string{"20261224"}},
+		{"Horario reducido entre el 24 y el 31 de diciembre", "", nil},
+		{"Servei reduït fins al 6 de gener", "", nil},
 	} {
 		if got := reducedDays(&railAlert{Header: c.header, Description: c.text}, now); !slices.Equal(got, c.days) {
 			t.Errorf("%q: %v, want %v", c.header, got, c.days)

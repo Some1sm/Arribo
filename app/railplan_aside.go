@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	railAsideMax   = 3   // journeys to check added to an answer
+	railAsideMax   = 3   // journeys to check added beside the sure ones
 	railUnsureGain = 180 // seconds an unsure bus must arrive before every sure journey
 )
 
@@ -70,7 +70,7 @@ func addAside(sure, all []railItin, preference string) []railItin {
 	out := slices.Clone(sure)
 	added, unsureAdded := 0, false
 	for _, c := range all {
-		if added == railAsideMax || !asideRailItin(c) || slices.ContainsFunc(sure, func(k railItin) bool {
+		if added == railAsideMax && len(sure) > 0 || !asideRailItin(c) || slices.ContainsFunc(sure, func(k railItin) bool {
 			return k.Leave >= c.Leave && k.Arrive <= c.Arrive && len(k.Legs) <= len(c.Legs) && k.WalkM <= c.WalkM
 		}) {
 			continue
