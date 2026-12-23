@@ -1514,8 +1514,12 @@ func TestRefreshMovVallesStaticAbortsOnThrottleAndRetryableErrors(t *testing.T) 
 		if got == nil || got == prev {
 			t.Fatalf("expected new *movStatic published when 1 route loaded before abort")
 		}
-		if len(got.Routes[297]) != 1 || got.Routes[297][0].Desc != "NEW e1" {
-			t.Fatalf("expected refreshed route 297, got %+v", got.Routes[297])
+		first := movVallesAllSeedLines()[0].ID // the only one read before the 503
+		if len(got.Routes[first]) != 1 || got.Routes[first][0].Desc != "NEW e1" {
+			t.Fatalf("expected refreshed route %d, got %+v", first, got.Routes[first])
+		}
+		if len(got.Routes[297]) != 1 || got.Routes[297][0].Desc != "OLD e1" {
+			t.Fatalf("expected unrefreshed route 297 copied from prev, got %+v", got.Routes[297])
 		}
 		if len(got.Routes[298]) != 1 || got.Routes[298][0].Desc != "OLD e2.1" {
 			t.Fatalf("expected unrefreshed route 298 copied from prev, got %+v", got.Routes[298])
@@ -1524,7 +1528,7 @@ func TestRefreshMovVallesStaticAbortsOnThrottleAndRetryableErrors(t *testing.T) 
 			t.Fatalf("expected unrefreshed route 178 copied from prev, got %+v", got.Routes[178])
 		}
 		disk := loadMovVallesStaticCache(cachePath)
-		if disk == nil || len(disk.Routes[297]) != 1 || len(disk.Routes[298]) != 1 || len(disk.Routes[178]) != 1 {
+		if disk == nil || len(disk.Routes[first]) != 1 || len(disk.Routes[297]) != 1 || len(disk.Routes[298]) != 1 || len(disk.Routes[178]) != 1 {
 			t.Fatalf("expected persisted cache to contain refreshed + prev routes, got %+v", disk)
 		}
 	})

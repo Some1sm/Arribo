@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -116,5 +117,33 @@ func TestSarbusTimetableFromTheATMFile(t *testing.T) {
 	}
 	if have["L1"] || have["B4"] || !have["e1"] || !have["B1"] || !have["CV1"] {
 		t.Errorf("lines on moventis.es' timetable: %v, want e1, B1 and CV1 but not L1 nor B4", have)
+	}
+}
+
+// Barcelona - Vallirana (e17) runs along the first half of L57A, which goes on
+// to Avinyonet: it was hidden as a copy of it.
+func TestALineOnTheSameRoadIsNotACopy(t *testing.T) {
+	road := make([][2]float64, 20)
+	for i := range road {
+		road[i] = [2]float64{41.39 - float64(i)*0.002, 2.14 - float64(i)*0.02}
+	}
+	idx := newDedicatedBusIndex()
+	recordDedicatedBus(idx, atmUrbanAgencyID, "L57A", lineThrough("L57A", road...))
+	if w, dup := busCatalogDuplicateSuperseder(gencatBusAgencyID, "L1724", "e17", "Soler i Sauret, SA", lineThrough("e17", road[:13]...), idx); dup {
+		t.Errorf("e17 hidden as a copy of %s's L57A", w)
+	}
+	// The Generalitat's own copy of L57A, under another code, is one.
+	if _, dup := busCatalogDuplicateSuperseder(gencatBusAgencyID, "L1085", "L57M", "Soler i Sauret, SA", lineThrough("L57M", road[:19]...), idx); !dup {
+		t.Error("L57M, the same line as L57A, is listed twice")
+	}
+}
+
+// The lines of moventis.es are read one by one, minutes apart: Sant Cugat's go
+// first, because the Generalitat's file has the others.
+func TestSantCugatIsReadFirst(t *testing.T) {
+	for i, l := range movVallesSeedLines[:15] {
+		if !strings.HasPrefix(l.Name, "SANT CUGAT: ") {
+			t.Fatalf("line %d is %s (%s), want one of Sant Cugat", i, l.Code, l.Name)
+		}
 	}
 }

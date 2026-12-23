@@ -53,6 +53,23 @@ var movVallesOperator = operatorInfo{
 // verified idLinea:"N" / no live SAE) and Sant Cugat TAD demand-responsive
 // services are excluded.
 var movVallesSeedLines = []movLine{
+	// Sant Cugat del Vallès urban bus (Zone 8/3, live real:"S" via GetTiemposParada).
+	// First, because lines are read in this order, minutes apart, and no other file has these.
+	{ID: 24, Code: "L1", Name: "SANT CUGAT: MIRA-SOL - NUCLI - TORRENT DE FERRUSSONS", Color: "#F70023", TextColor: "#FFFFFF"},
+	{ID: 388, Code: "L2A", Name: "SANT CUGAT: NUCLI - COLOMER", Color: "#6735A1", TextColor: "#FFFFFF"},
+	{ID: 389, Code: "L2B", Name: "SANT CUGAT: NUCLI - TURÓ DE CAN MATES", Color: "#6735A1", TextColor: "#FFFFFF"},
+	{ID: 26, Code: "L3", Name: "SANT CUGAT: LES PLANES - LA FLORESTA - FGC SANT CUGAT", Color: "#17CF00", TextColor: "#000000"},
+	{ID: 28, Code: "L4", Name: "SANT CUGAT: LA FLORESTA", Color: "#FFFF40", TextColor: "#000000"},
+	{ID: 29, Code: "L5", Name: "SANT CUGAT: LES PLANES", Color: "#6C4836", TextColor: "#FFFFFF"},
+	{ID: 343, Code: "L7A", Name: "SANT CUGAT: RBLA. CELLER - COLL FAVÀ - VOLPELLERES - SANT JOAN", Color: "#5700D6", TextColor: "#FFFFFF"},
+	{ID: 175, Code: "L7B", Name: "SANT CUGAT: RBLA. CELLER - COLL FAVÀ - VOLPELLERES C.C.", Color: "#5700D6", TextColor: "#FFFFFF"},
+	{ID: 344, Code: "L7C", Name: "SANT CUGAT: RBLA. CELLER - COLL FAVÀ - VOLPELLERES - H. GENERAL", Color: "#5700D6", TextColor: "#FFFFFF"},
+	{ID: 183, Code: "L8", Name: "SANT CUGAT: NUCLI - ESADE - TORRENT DE FERRUSSONS", Color: "#0B3EBA", TextColor: "#FFFFFF"},
+	{ID: 259, Code: "L9", Name: "SANT CUGAT: RBLA. CELLER - VOLPELLERES CENTRE COMERCIAL", Color: "#0BA5BA", TextColor: "#FFFFFF"},
+	{ID: 334, Code: "L10", Name: "SANT CUGAT: CAN TRABAL", Color: "#FF69FF", TextColor: "#000000"},
+	{ID: 296, Code: "L11", Name: "SANT CUGAT: MIRA-SOL - TURÓ DE CAN MATES", Color: "#088C00", TextColor: "#FFFFFF"},
+	{ID: 362, Code: "R9", Name: "SANT CUGAT: RBLA. CELLER - LA GUINARDERA", Color: "#0BA5BA", TextColor: "#FFFFFF"},
+	{ID: 375, Code: "PR", Name: "SANT CUGAT: LLANÇADORA ROQUETES CENTRE", Color: "#FF0E23", TextColor: "#FFFFFF"},
 	// Exprés.cat Vallès
 	{ID: 297, Code: "e1", Name: "BARCELONA - SABADELL - CASTELLAR DEL VALLÈS", Color: "#0A8BA0", TextColor: "#FFFFFF"},
 	{ID: 298, Code: "e2.1", Name: "BARCELONA - TERRASSA", Color: "#0A8AB0", TextColor: "#FFFFFF"},
@@ -92,22 +109,6 @@ var movVallesSeedLines = []movLine{
 	// Barberà & Polígon Sant Joan (present in gencat_bus)
 	{ID: 30, Code: "LB1", Name: "PL. ESPANYA - BARICENTRO", Color: "#F7000C", TextColor: "#FFFFFF"},
 	{ID: 45, Code: "SJ", Name: "POLÍGON SANT JOAN", Color: "#F7000C", TextColor: "#FFFFFF"},
-	// Sant Cugat del Vallès urban bus (Zone 8/3, live real:"S" via GetTiemposParada)
-	{ID: 24, Code: "L1", Name: "SANT CUGAT: MIRA-SOL - NUCLI - TORRENT DE FERRUSSONS", Color: "#F70023", TextColor: "#FFFFFF"},
-	{ID: 388, Code: "L2A", Name: "SANT CUGAT: NUCLI - COLOMER", Color: "#6735A1", TextColor: "#FFFFFF"},
-	{ID: 389, Code: "L2B", Name: "SANT CUGAT: NUCLI - TURÓ DE CAN MATES", Color: "#6735A1", TextColor: "#FFFFFF"},
-	{ID: 26, Code: "L3", Name: "SANT CUGAT: LES PLANES - LA FLORESTA - FGC SANT CUGAT", Color: "#17CF00", TextColor: "#000000"},
-	{ID: 28, Code: "L4", Name: "SANT CUGAT: LA FLORESTA", Color: "#FFFF40", TextColor: "#000000"},
-	{ID: 29, Code: "L5", Name: "SANT CUGAT: LES PLANES", Color: "#6C4836", TextColor: "#FFFFFF"},
-	{ID: 343, Code: "L7A", Name: "SANT CUGAT: RBLA. CELLER - COLL FAVÀ - VOLPELLERES - SANT JOAN", Color: "#5700D6", TextColor: "#FFFFFF"},
-	{ID: 175, Code: "L7B", Name: "SANT CUGAT: RBLA. CELLER - COLL FAVÀ - VOLPELLERES C.C.", Color: "#5700D6", TextColor: "#FFFFFF"},
-	{ID: 344, Code: "L7C", Name: "SANT CUGAT: RBLA. CELLER - COLL FAVÀ - VOLPELLERES - H. GENERAL", Color: "#5700D6", TextColor: "#FFFFFF"},
-	{ID: 183, Code: "L8", Name: "SANT CUGAT: NUCLI - ESADE - TORRENT DE FERRUSSONS", Color: "#0B3EBA", TextColor: "#FFFFFF"},
-	{ID: 259, Code: "L9", Name: "SANT CUGAT: RBLA. CELLER - VOLPELLERES CENTRE COMERCIAL", Color: "#0BA5BA", TextColor: "#FFFFFF"},
-	{ID: 334, Code: "L10", Name: "SANT CUGAT: CAN TRABAL", Color: "#FF69FF", TextColor: "#000000"},
-	{ID: 296, Code: "L11", Name: "SANT CUGAT: MIRA-SOL - TURÓ DE CAN MATES", Color: "#088C00", TextColor: "#FFFFFF"},
-	{ID: 362, Code: "R9", Name: "SANT CUGAT: RBLA. CELLER - LA GUINARDERA", Color: "#0BA5BA", TextColor: "#FFFFFF"},
-	{ID: 375, Code: "PR", Name: "SANT CUGAT: LLANÇADORA ROQUETES CENTRE", Color: "#FF0E23", TextColor: "#FFFFFF"},
 	// Cerdanyola del Vallès urban bus (Zone 8/1, live real:"S" via GetTiemposParada)
 	{ID: 719, Code: "CV1", Name: "CERDANYOLA: CAP CANALETES - CAN COLL", Color: "#107E00", TextColor: "#FFFFFF"},
 	{ID: 720, Code: "CV2", Name: "CERDANYOLA: FARIGOLA - BELLATERRA (PL. GRECO)", Color: "#F7000C", TextColor: "#FFFFFF"},

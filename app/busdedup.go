@@ -371,7 +371,9 @@ func findSameStopsLine(norm string, candStops [][2]float64, dedicated *dedicated
 
 // twinOfTownLine finds the town lines that are in both files under other codes
 // and companies, such as Banyoles' L053, the Generalitat's L1423: nearly all
-// its stops are the town line's, and most of the town line's are its own.
+// its stops are the town line's, and most of the town line's are its own. A line
+// of the ATM's file that is no town's (L57A) shares its road with others (e17,
+// 567), so there nearly all must match both ways.
 func twinOfTownLine(candStops [][2]float64, dedicated *dedicatedBusIndex) bool {
 	stops := dedupGeoPoints(candStops, gencatStopDedupRadiusKm)
 	if len(stops) < twinMinStops {
@@ -391,7 +393,11 @@ func twinOfTownLine(candStops [][2]float64, dedicated *dedicatedBusIndex) bool {
 	}
 	mid := stops[len(stops)/2]
 	for _, dl := range dedicated.byAgency[atmUrbanAgencyID] {
-		if len(dl.stops) >= twinMinStops && dl.bounds.contains(mid[0], mid[1]) && !isAtmUrbanCrossBorderCode(dl.code) && on(stops, dl.stops, twinRatio) && on(dl.stops, stops, twinBack) {
+		back := twinBack
+		if atmUrbanUnprefixedCode(dl.code) == "" {
+			back = twinRatio
+		}
+		if len(dl.stops) >= twinMinStops && dl.bounds.contains(mid[0], mid[1]) && !isAtmUrbanCrossBorderCode(dl.code) && on(stops, dl.stops, twinRatio) && on(dl.stops, stops, back) {
 			return true
 		}
 	}
