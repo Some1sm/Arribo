@@ -178,3 +178,26 @@ func TestPlannerTripsOnRealTimetables(t *testing.T) {
 		}
 	})
 }
+
+// "Girona" is a city with a railway station and a metro station of Barcelona.
+func TestANameStandsForOnePlace(t *testing.T) {
+	ends := func() map[string]railEnd {
+		return map[string]railEnd{
+			"renfe": {Agency: "renfe_rodalies", StopID: "79300", Lat: 41.9793, Lon: 2.8166},
+			"bus":   {Agency: "gencat_bus", StopID: "g", Lat: 41.9781, Lon: 2.8170},
+			"metro": {Agency: tmbAgencyID, StopID: "m", Lat: 41.3950, Lon: 2.1706},
+		}
+	}
+	if got := onePlace(ends(), 0, 0, false); len(got) != 2 || got["metro"].StopID != "" {
+		t.Errorf("without an address: %v, want the city", got)
+	}
+	if got := onePlace(ends(), 41.98, 2.82, true); len(got) != 2 || got["metro"].StopID != "" {
+		t.Errorf("address in the city: %v", got)
+	}
+	if got := onePlace(ends(), 41.39, 2.17, true); len(got) != 1 || got["metro"].StopID != "m" {
+		t.Errorf("address in Barcelona: %v", got)
+	}
+	if got := onePlace(map[string]railEnd{}, 0, 0, false); len(got) != 0 {
+		t.Errorf("no stop: %v", got)
+	}
+}

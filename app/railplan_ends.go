@@ -4,7 +4,9 @@ package main
 
 import (
 	"context"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -220,7 +222,9 @@ func (k *Worker) railEndsOf(ctx context.Context, o *Obj, maxWalk float64, now in
 	// Coordinates the visitor sent win; then the text as typed, when it
 	// names a station; then the point the street geocoder found.
 	if !truthy(o.Get("explicitPoint")) {
-		named := find(func() map[string]railEnd { return railEndsWithout(ranOut, o.Str("typed"), 0, 0, false, maxWalk) })
+		named := onePlace(find(func() map[string]railEnd {
+			return railEndsWithout(ranOut, o.Str("typed"), 0, 0, false, maxWalk)
+		}), lat, lon, hasPoint)
 		if len(named) > 0 {
 			return named
 		}
@@ -233,6 +237,33 @@ func (k *Worker) railEndsOf(ctx context.Context, o *Obj, maxWalk float64, now in
 		k.addDoorStops(ctx, ends, lat, lon, o.Str("name"), maxWalk, ranOut)
 		return ends
 	})
+}
+
+// railSamePlaceM is how far apart stops of one name still are one place.
+const railSamePlaceM = 5000.0
+
+// onePlace keeps the stops around one of those a name stands for: Girona is a
+// city and a metro station of Barcelona. The one nearest the address found
+// counts; without an address, the railway station, then the operators in order.
+func onePlace(named map[string]railEnd, lat, lon float64, hasPoint bool) map[string]railEnd {
+	var main railEnd
+	best := math.Inf(1)
+	for _, key := range slices.Sorted(maps.Keys(named)) {
+		e, d := named[key], 2.0
+		switch {
+		case hasPoint:
+			d = distM(lat, lon, named[key].Lat, named[key].Lon)
+		case e.Agency == "renfe_rodalies":
+			d = 0
+		case e.Agency == "fgc" || e.Agency == renfeLDAgencyID:
+			d = 1
+		}
+		if d < best {
+			main, best = e, d
+		}
+	}
+	maps.DeleteFunc(named, func(_ string, e railEnd) bool { return distM(main.Lat, main.Lon, e.Lat, e.Lon) > railSamePlaceM })
+	return named
 }
 
 // at is the end as seen from the platform really used: the walk from the
