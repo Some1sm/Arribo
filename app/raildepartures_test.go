@@ -255,7 +255,7 @@ func TestRailDeparturesTimetableFallbacksAndErrors(t *testing.T) {
 			"R1": {
 				Code: "R1",
 				Directions: []rtLineDirection{
-					{DirectionID: 0, Stops: []rtLineStop{{ID: "ST_A", Name: "Synth A"}}},
+					{DirectionID: 0, Stops: []*rtLineStop{{ID: "ST_A", Name: "Synth A"}}},
 				},
 			},
 		},

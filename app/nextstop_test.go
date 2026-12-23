@@ -14,9 +14,9 @@ func streetLine() (*rtCatalogOp, func(m float64) LatLon) {
 	there, back := rtLineDirection{DirectionID: 0, Headsign: "Estació"}, rtLineDirection{DirectionID: 1, Headsign: "Alba"}
 	for i, n := range names {
 		p, q := at(float64(i)*500), at(2000-float64(i)*500)
-		there.Stops = append(there.Stops, rtLineStop{ID: n, Name: n, Lat: p.Lat, Lon: p.Lon})
+		there.Stops = append(there.Stops, &rtLineStop{ID: n, Name: n, Lat: p.Lat, Lon: p.Lon})
 		m := names[len(names)-1-i]
-		back.Stops = append(back.Stops, rtLineStop{ID: m, Name: m, Lat: q.Lat, Lon: q.Lon})
+		back.Stops = append(back.Stops, &rtLineStop{ID: m, Name: m, Lat: q.Lat, Lon: q.Lon})
 		there.Geometry, back.Geometry = append(there.Geometry, [2]float64{p.Lat, p.Lon}), append(back.Geometry, [2]float64{q.Lat, q.Lon})
 	}
 	return &rtCatalogOp{
@@ -103,7 +103,7 @@ func TestNextStopLeavesDoubtsOpen(t *testing.T) {
 	}
 	// Two branches over the same street with other stops: either may be next.
 	short := op.Profiles["X9"].Directions[0]
-	short.DirectionID, short.Stops = 2, []rtLineStop{short.Stops[0], short.Stops[4]}
+	short.DirectionID, short.Stops = 2, []*rtLineStop{short.Stops[0], short.Stops[4]}
 	var b busTrack
 	routes := []*busSpeedRoute{line(&op.Profiles["X9"].Directions[0]), line(&short)}
 	b.note(fix(600, 0), routes)
@@ -119,7 +119,7 @@ func TestNextStopLeavesDoubtsOpen(t *testing.T) {
 
 	// A stop that is not on the path may be the next one.
 	far := op.Profiles["X9"].Directions[0]
-	far.Stops = append([]rtLineStop(nil), far.Stops...)
+	far.Stops = append([]*rtLineStop(nil), far.Stops...)
 	far.Stops[2].Lat += 0.01
 	var c busTrack
 	routes = []*busSpeedRoute{line(&far)}

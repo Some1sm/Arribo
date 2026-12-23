@@ -98,7 +98,7 @@ func TestGironaBusEstimateLinePositions(t *testing.T) {
 		Directions: []rtLineDirection{{
 			DirectionID: 0,
 			Headsign:    "Avellaneda",
-			Stops: []rtLineStop{
+			Stops: []*rtLineStop{
 				{ID: "10", Name: "Montjuïc", Lat: 41.990, Lon: 2.835},
 				{ID: "11", Name: "Plaça Independència", Lat: 41.984, Lon: 2.824},
 				{ID: "12", Name: "Estació", Lat: 41.979, Lon: 2.817},
@@ -278,7 +278,7 @@ func TestGironaTeisaBusLineBusesAndRailLineDetails(t *testing.T) {
 		Directions: []rtLineDirection{{
 			DirectionID: 1,
 			Headsign:    "Girona",
-			Stops: []rtLineStop{
+			Stops: []*rtLineStop{
 				{ID: "PF1", StopCode: "15225", Name: "Origin Stop", Lat: 41.970, Lon: 2.785},
 				{ID: "PF2", StopCode: "", Name: "No Code Mid-Route Stop", Lat: 41.973, Lon: 2.789},
 				{ID: "PF3", StopCode: "15226", Name: "Santa Eugènia 44", Lat: 41.979, Lon: 2.817},
@@ -737,7 +737,7 @@ func TestGironaReadTimeAgingAndExpiration(t *testing.T) {
 		Directions: []rtLineDirection{{
 			DirectionID: 0,
 			Headsign:    "Avellaneda",
-			Stops: []rtLineStop{
+			Stops: []*rtLineStop{
 				{ID: "10", Name: "Montjuïc", Lat: 41.990, Lon: 2.835},
 				{ID: "11", Name: "Plaça Independència", Lat: 41.984, Lon: 2.824},
 				{ID: "12", Name: "Estació", Lat: 41.979, Lon: 2.817},
@@ -940,7 +940,7 @@ func TestGironaInvertedInferredDirectionFallback(t *testing.T) {
 			{
 				DirectionID: 0,
 				Headsign:    "Montjuïc",
-				Stops: []rtLineStop{
+				Stops: []*rtLineStop{
 					{ID: "15014", StopCode: "15014", Name: "Avellaneda", Lat: 41.972, Lon: 2.808},
 					{ID: "15015", StopCode: "15015", Name: "Estació", Lat: 41.979, Lon: 2.817},
 				},
@@ -948,7 +948,7 @@ func TestGironaInvertedInferredDirectionFallback(t *testing.T) {
 			{
 				DirectionID: 1,
 				Headsign:    "Avellaneda",
-				Stops: []rtLineStop{
+				Stops: []*rtLineStop{
 					{ID: "15001", StopCode: "15001", Name: "Montjuïc", Lat: 41.990, Lon: 2.835},
 					{ID: "15002", StopCode: "15002", Name: "Centre", Lat: 41.984, Lon: 2.824},
 				},
@@ -1149,12 +1149,12 @@ func TestGironaDynamicDirectionResolutionAll13Lines(t *testing.T) {
 			},
 		}
 
-		makeStops := func(wantWord string) []rtLineStop {
+		makeStops := func(wantWord string) []*rtLineStop {
 			src := cat.AnadaStops
 			if wantWord == "tornada" {
 				src = cat.TornadaStops
 			}
-			out := make([]rtLineStop, len(src))
+			out := make([]*rtLineStop, len(src))
 			for i, s := range src {
 				sc := s.Codi
 				id := s.Codi
@@ -1166,7 +1166,7 @@ func TestGironaDynamicDirectionResolutionAll13Lines(t *testing.T) {
 						sc = "1707907" // invalid Generalitat code
 					}
 				}
-				out[i] = rtLineStop{ID: id, StopCode: sc, Name: s.Name}
+				out[i] = &rtLineStop{ID: id, StopCode: sc, Name: s.Name}
 			}
 			return out
 		}
@@ -1234,12 +1234,12 @@ func TestGironaInvertedLiveDeparturesAndTeisaStopFallback(t *testing.T) {
 			"L1": {
 				Code: "L1",
 				Directions: []rtLineDirection{
-					{DirectionID: 0, Headsign: "Avellaneda", Stops: []rtLineStop{
+					{DirectionID: 0, Headsign: "Avellaneda", Stops: []*rtLineStop{
 						{ID: "15099", Name: "Montjuïc"},
 						{ID: "15060", Name: "Tennis Palau"},
 						{ID: "15014", Name: "L'Avellaneda"},
 					}},
-					{DirectionID: 1, Headsign: "Montjuïc", Stops: []rtLineStop{
+					{DirectionID: 1, Headsign: "Montjuïc", Stops: []*rtLineStop{
 						{ID: "15014", Name: "L'Avellaneda"},
 						{ID: "15059", Name: "Tennis Palau"},
 						{ID: "15099", Name: "Montjuïc"},
@@ -1254,12 +1254,12 @@ func TestGironaInvertedLiveDeparturesAndTeisaStopFallback(t *testing.T) {
 			"L0968": {
 				Code: "L0968",
 				Directions: []rtLineDirection{
-					{DirectionID: 0, Headsign: "Salt", Stops: []rtLineStop{
+					{DirectionID: 0, Headsign: "Salt", Stops: []*rtLineStop{
 						{ID: "PF1", StopCode: "null", Name: "Girona - Pl. Marquès de Camps"},
 						{ID: "PF2", StopCode: "1707907", Name: "Salt - C. Major - C. Mercè Rodoreda"},
 						{ID: "PF3", StopCode: "null", Name: "Salt - Espai Gironès"},
 					}},
-					{DirectionID: 1, Headsign: "Girona", Stops: []rtLineStop{
+					{DirectionID: 1, Headsign: "Girona", Stops: []*rtLineStop{
 						{ID: "PF4", StopCode: "null", Name: "Salt - Espai Gironès"},
 						{ID: "PF5", StopCode: "1707907", Name: "Salt - C. Major - C. Mercè Rodoreda"},
 						{ID: "PF6", StopCode: "15226", Name: "Santa Eugènia 44"},
@@ -1402,7 +1402,7 @@ func TestGironaBusLineBusesPreFilterSamplingAndWeekendExclusion(t *testing.T) {
 		Directions: []rtLineDirection{{
 			DirectionID: 0,
 			Headsign:    "Sant Julià de Ramis",
-			Stops: []rtLineStop{
+			Stops: []*rtLineStop{
 				{ID: "PF1", StopCode: "null", Name: "Vila-roja", Lat: 41.970, Lon: 2.830},
 				{ID: "PF2", StopCode: "1707907", Name: "Unknown Stop A", Lat: 41.972, Lon: 2.828},
 				{ID: "PF3", StopCode: "16915", Name: "Unknown Stop B", Lat: 41.974, Lon: 2.826},

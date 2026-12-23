@@ -117,14 +117,14 @@ func TestBusesNotDepartedYetAreNotDrawnAtTheFirstStop(t *testing.T) {
 	}
 
 	now := time.Date(2026, 12, 21, 10, 0, 0, 0, madrid)
-	prof := &rtLineProfile{Code: "L10", Directions: []rtLineDirection{{Headsign: "Centre", Stops: []rtLineStop{
+	prof := &rtLineProfile{Code: "L10", Directions: []rtLineDirection{{Headsign: "Centre", Stops: []*rtLineStop{
 		{ID: "1", Lat: 41.145, Lon: 1.100}, {ID: "2", Lat: 41.155, Lon: 1.105}, {ID: "3", Lat: 41.165, Lon: 1.110},
 	}}}}
 	route := rtRoute{Code: "L10"}
 	if n := len(reusEstimateLineBusRecords(route, prof, "0", map[string]reusStopSample{"1": {mins: 12, at: now}}, now)); n != 0 {
 		t.Errorf("Reus: a bus due at the first stop in 12 min is drawn there already (%d)", n)
 	}
-	tmbProf := &rtLineProfile{Code: "V15", Directions: []rtLineDirection{{Headsign: "Centre", Stops: []rtLineStop{
+	tmbProf := &rtLineProfile{Code: "V15", Directions: []rtLineDirection{{Headsign: "Centre", Stops: []*rtLineStop{
 		{ID: "2.1001", Lat: 41.380, Lon: 2.180}, {ID: "2.1002", Lat: 41.390, Lon: 2.170},
 	}}}}
 	sample := func(min int) map[string][]tmbArrival {

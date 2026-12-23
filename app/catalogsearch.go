@@ -171,7 +171,8 @@ func (x *catalogStopNames) build() {
 		x.nameEnd = append(x.nameEnd, uint32(names.Len()))
 		x.idsEnd = append(x.idsEnd, uint32(ids.Len()))
 	}
-	x.names, x.ids = names.String(), ids.String()
+	x.names, x.ids = strings.Clone(names.String()), strings.Clone(ids.String()) // without the room left for more
+	x.nameEnd, x.idsEnd = slices.Clone(x.nameEnd), slices.Clone(x.idsEnd)
 	start := uint32(0)
 	for i, h := range x.stops {
 		h.fold = x.names[start+1 : x.nameEnd[i]]
@@ -309,7 +310,7 @@ func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCata
 			for di := range prof.Directions {
 				stops := prof.Directions[di].Stops
 				for si := range stops {
-					st := &stops[si]
+					st := stops[si]
 					f, ok := folds[st.Name]
 					if !ok {
 						f = foldStationName(st.Name)

@@ -20,16 +20,18 @@ func (t textsOnce) of(s string) string {
 	return s
 }
 
-// stopsOnce collects the stops of trips.
+// stopsOnce collects the stops of trips, which share them: a stop is never
+// changed once it is in a profile.
 type stopsOnce struct {
-	byTrip map[string][]rtLineStop
-	known  map[string]rtLineStop
+	byTrip map[string][]*rtLineStop
+	known  map[string]*rtLineStop
+	row    rtLineStop
 }
 
 // add reads a row of trip id, stop id, name, lat, lon and code.
 func (c *stopsOnce) add(rows *sql.Rows) error {
 	var tripID string
-	var s rtLineStop
+	s := &c.row
 	var lat, lon sql.NullFloat64
 	if err := rows.Scan(&tripID, &s.ID, &s.Name, &lat, &lon, &s.StopCode); err != nil {
 		return err
@@ -42,15 +44,16 @@ func (c *stopsOnce) add(rows *sql.Rows) error {
 		s.Name = spaceName(s.Name)
 		s.StopCode = strings.TrimSpace(s.StopCode)
 		s.Lat, s.Lon = lat.Float64, lon.Float64
-		first = s
-		c.known[s.ID] = s
+		kept := *s
+		first = &kept
+		c.known[s.ID] = first
 	}
 	c.byTrip[tripID] = append(c.byTrip[tripID], first)
 	return nil
 }
 
 // trips returns the stops without the room their lists had left for more.
-func (c *stopsOnce) trips() map[string][]rtLineStop {
+func (c *stopsOnce) trips() map[string][]*rtLineStop {
 	for id, stops := range c.byTrip {
 		c.byTrip[id] = slices.Clone(stops)
 	}

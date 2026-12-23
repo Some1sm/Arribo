@@ -55,7 +55,7 @@ func TestEncodedSlashLineIDRoutes(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Blanes Renfe",
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "ST1", Name: "Estació Lloret", Lat: 41.7000, Lon: 2.8450},
 						{ID: "ST2", Name: "Blanes Renfe", Lat: 41.6740, Lon: 2.7890},
 					},
@@ -66,7 +66,7 @@ func TestEncodedSlashLineIDRoutes(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Blanes Centre",
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "ST1", Name: "Estació Lloret", Lat: 41.7000, Lon: 2.8450},
 						{ID: "ST2", Name: "Blanes Renfe", Lat: 41.6740, Lon: 2.7890},
 					},

@@ -21,7 +21,7 @@ const (
 // tripPattern is the list of stops and the path several trips share.
 type tripPattern struct {
 	seqs   []uint32
-	stops  []rtLineStop
+	stops  []*rtLineStop
 	path   [][2]float64
 	cum    []float64
 	alongM []float64 // of each stop
@@ -99,7 +99,7 @@ func (c *tripBook) load(ctx context.Context, id string) (*plannedTrip, error) {
 	var key strings.Builder
 	for rows.Next() {
 		var seq uint32
-		var st rtLineStop
+		st := new(rtLineStop)
 		var sec sql.NullInt64
 		if err := rows.Scan(&seq, &st.ID, &st.Name, &st.Lat, &st.Lon, &sec); err != nil {
 			return nil, err
@@ -251,7 +251,7 @@ func (r *tripRun) bus(now time.Time) (feedBus, bool) {
 	}
 	b := feedBus{
 		id: "EST_" + t.id, number: r.number, line: t.line, tripID: t.id, dest: t.dest, dir: t.dir,
-		next: &t.pat.stops[next], etaSec: float64(left) - float64(t.secs[to.stop]-t.secs[next]),
+		next: t.pat.stops[next], etaSec: float64(left) - float64(t.secs[to.stop]-t.secs[next]),
 		at: r.at, estimated: true, hasBrg: true,
 	}
 	b.lat, b.lon, b.bearing = movShapeAt(t.pat.path, t.pat.cum, t.pat.alongM[from]+share*(t.pat.alongM[next]-t.pat.alongM[from]))

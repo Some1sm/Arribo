@@ -758,7 +758,7 @@ func tmbSampleStopIndices(n, maxSamples int) []int {
 	return out
 }
 
-func tmbCumKm(stops []rtLineStop) []float64 {
+func tmbCumKm(stops []*rtLineStop) []float64 {
 	cum := make([]float64, len(stops))
 	for i := 1; i < len(stops); i++ {
 		cum[i] = cum[i-1] + haversineKm(stops[i-1].Lat, stops[i-1].Lon, stops[i].Lat, stops[i].Lon)
@@ -766,7 +766,7 @@ func tmbCumKm(stops []rtLineStop) []float64 {
 	return cum
 }
 
-func tmbInterpolateStops(stops []rtLineStop, cum []float64, targetKm float64) (lat, lon, brg float64, nextIdx int) {
+func tmbInterpolateStops(stops []*rtLineStop, cum []float64, targetKm float64) (lat, lon, brg float64, nextIdx int) {
 	if len(stops) == 0 {
 		return 0, 0, 0, 0
 	}

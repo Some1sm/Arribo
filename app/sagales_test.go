@@ -121,12 +121,12 @@ func TestSagalesDefaultLinesIncludeNightBuses(t *testing.T) {
 	dedicated := newDedicatedBusIndex()
 	sagProf := &rtLineProfile{
 		Code:       "N82",
-		Directions: []rtLineDirection{{Stops: []rtLineStop{{Lat: 41.39, Lon: 2.17}, {Lat: 41.54, Lon: 2.44}, {Lat: 41.65, Lon: 2.74}}}},
+		Directions: []rtLineDirection{{Stops: []*rtLineStop{{Lat: 41.39, Lon: 2.17}, {Lat: 41.54, Lon: 2.44}, {Lat: 41.65, Lon: 2.74}}}},
 	}
 	recordDedicatedBus(dedicated, sagalesAgencyID, "N82", sagProf)
 	gencatProf := &rtLineProfile{
 		Code:       "N82",
-		Directions: []rtLineDirection{{Stops: []rtLineStop{{Lat: 41.39, Lon: 2.17}, {Lat: 41.54, Lon: 2.45}, {Lat: 41.65, Lon: 2.74}}}},
+		Directions: []rtLineDirection{{Stops: []*rtLineStop{{Lat: 41.39, Lon: 2.17}, {Lat: 41.54, Lon: 2.45}, {Lat: 41.65, Lon: 2.74}}}},
 	}
 	if !isGencatBusDuplicate("N82", "Empresa Sagalés, SA", gencatProf, dedicated) {
 		t.Fatal("expected gencat_bus:N82 to be deduplicated against sagales:N82")
@@ -183,7 +183,7 @@ func TestOperatorDedupAndLookupFixes(t *testing.T) {
 	recordDedicatedBus(idx, sagalesAgencyID, "L1", nil)
 	gencatL1 := &rtLineProfile{
 		Code:       "L1",
-		Directions: []rtLineDirection{{Stops: []rtLineStop{{Lat: 41.22, Lon: 1.53}}}},
+		Directions: []rtLineDirection{{Stops: []*rtLineStop{{Lat: 41.22, Lon: 1.53}}}},
 	}
 	if isGencatBusDuplicate("L1", "Empresa Sagalés, SA", gencatL1, idx) {
 		t.Fatal("nil-geometry dedicated bus must not shadow gencat_bus:L1")
@@ -194,7 +194,7 @@ func TestOperatorDedupAndLookupFixes(t *testing.T) {
 	// Airport = 2/5 stops) and unrelated operators stay visible.
 	sagCorridor := &rtLineProfile{
 		Code: "607",
-		Directions: []rtLineDirection{{Stops: []rtLineStop{
+		Directions: []rtLineDirection{{Stops: []*rtLineStop{
 			{Lat: 41.9790, Lon: 2.8170}, // Girona Bus Station
 			{Lat: 41.9350, Lon: 2.8110}, // Fornells de la Selva
 			{Lat: 41.8980, Lon: 2.7610}, // Girona Airport
@@ -207,7 +207,7 @@ func TestOperatorDedupAndLookupFixes(t *testing.T) {
 	for _, subAg := range []string{"Barcelona Bus, SL", "Barcelona Bus SL i SARFA", "Eix-Bus, SA", "Empresa Sagalés, SA"} {
 		dupProf := &rtLineProfile{
 			Code: "L0328",
-			Directions: []rtLineDirection{{Stops: []rtLineStop{
+			Directions: []rtLineDirection{{Stops: []*rtLineStop{
 				{Lat: 41.9791, Lon: 2.8171},
 				{Lat: 41.9351, Lon: 2.8111},
 				{Lat: 41.8981, Lon: 2.7611},
@@ -222,7 +222,7 @@ func TestOperatorDedupAndLookupFixes(t *testing.T) {
 	// only 2 of 5 stops (40% < 50%) with sagales:607 -> must stay visible.
 	l1516 := &rtLineProfile{
 		Code: "L1516",
-		Directions: []rtLineDirection{{Stops: []rtLineStop{
+		Directions: []rtLineDirection{{Stops: []*rtLineStop{
 			{Lat: 42.2620, Lon: 3.1760}, // Roses
 			{Lat: 42.2660, Lon: 2.9610}, // Figueres
 			{Lat: 42.1190, Lon: 2.8510}, // Bàscara
@@ -237,7 +237,7 @@ func TestOperatorDedupAndLookupFixes(t *testing.T) {
 	// Unrelated operator sharing Girona + Fornells + Airport with sagales:607 -> must NOT be suppressed.
 	if isGencatBusDuplicate("L9999", "TEISA", &rtLineProfile{
 		Code: "L9999",
-		Directions: []rtLineDirection{{Stops: []rtLineStop{
+		Directions: []rtLineDirection{{Stops: []*rtLineStop{
 			{Lat: 41.9791, Lon: 2.8171},
 			{Lat: 41.9351, Lon: 2.8111},
 			{Lat: 41.8981, Lon: 2.7611},
@@ -913,10 +913,10 @@ func TestParseSagalesIncidencies(t *testing.T) {
 
 func TestCrossAgencyBusDedupMoventisVsSagales(t *testing.T) {
 	mkProf := func(code string, pts ...[2]float64) *rtLineProfile {
-		stops := make([]rtLineStop, len(pts))
+		stops := make([]*rtLineStop, len(pts))
 		geom := make([][2]float64, len(pts))
 		for i, p := range pts {
-			stops[i] = rtLineStop{ID: fmt.Sprintf("%s-S%d", code, i+1), Name: fmt.Sprintf("Maresme %d", i+1), Lat: p[0], Lon: p[1]}
+			stops[i] = &rtLineStop{ID: fmt.Sprintf("%s-S%d", code, i+1), Name: fmt.Sprintf("Maresme %d", i+1), Lat: p[0], Lon: p[1]}
 			geom[i] = p
 		}
 		return &rtLineProfile{

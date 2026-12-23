@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -67,13 +68,12 @@ func (rdr *dbReader) loadVehicleSampleCache(windows []vehicleTimeWindow, needSch
 }
 
 func (rdr *dbReader) loadVehicleSampleCacheWithCap(windows []vehicleTimeWindow, needSchedTime bool, maxTotalRows int) (*vehicleSampleCache, error) {
-	cache := &vehicleSampleCache{
-		byVehicle:    map[string][]mergedVehicleRange{},
-		hasSchedTime: needSchedTime,
-	}
-	if len(windows) == 0 || maxTotalRows <= 0 {
-		return cache, nil
-	}
+	return rdr.loadVehicleRanges(mergeVehicleWindows(windows), needSchedTime, maxTotalRows)
+}
+
+// mergeVehicleWindows joins the windows of each vehicle that overlap, sorted
+// by vehicle and start.
+func mergeVehicleWindows(windows []vehicleTimeWindow) []mergedVehicleRange {
 	byVeh := map[string][]vehicleTimeWindow{}
 	for _, w := range windows {
 		byVeh[w.vehicleID] = append(byVeh[w.vehicleID], w)
@@ -106,6 +106,16 @@ func (rdr *dbReader) loadVehicleSampleCacheWithCap(windows []vehicleTimeWindow, 
 			}
 		}
 		allRanges = append(allRanges, cur)
+	}
+	return allRanges
+}
+
+// loadVehicleRanges reads the samples of the ranges, up to maxTotalRows. A
+// range that does not fit is left out and read on its own when it is asked for.
+func (rdr *dbReader) loadVehicleRanges(allRanges []mergedVehicleRange, needSchedTime bool, maxTotalRows int) (*vehicleSampleCache, error) {
+	cache := &vehicleSampleCache{
+		byVehicle:    map[string][]mergedVehicleRange{},
+		hasSchedTime: needSchedTime,
 	}
 
 	colsSQL := "vehicle_id AS vehicleId, line_code AS lineCode, direction, delay_mins AS delayMins, timestamp, stop_name AS stopName"
@@ -259,4 +269,39 @@ func (c *vehicleSampleCache) slice(rdr *dbReader, vehicleID string, fromTs, toTs
 		}
 	}
 	return out, nil
+}
+
+// eachWindowSamples calls fn with the samples of every window, reading and
+// keeping one batch of vehicles at a time. The rows are only valid inside fn,
+// which sees the windows in the batches' order, not in their own.
+func (rdr *dbReader) eachWindowSamples(windows []vehicleTimeWindow, needSchedTime func(i int) bool, fn func(i int, rows []vehicleSample)) error {
+	ranges := mergeVehicleWindows(windows)
+	inRange := make([][]int, len(ranges))
+	for i, w := range windows {
+		at := sort.Search(len(ranges), func(j int) bool {
+			r := &ranges[j]
+			return r.vehicleID > w.vehicleID || (r.vehicleID == w.vehicleID && r.toTs >= w.toTs)
+		})
+		inRange[at] = append(inRange[at], i)
+	}
+	for start := 0; start < len(ranges); start += phantomBatchMaxRanges {
+		end := min(start+phantomBatchMaxRanges, len(ranges))
+		sched := slices.ContainsFunc(inRange[start:end], func(is []int) bool { return slices.ContainsFunc(is, needSchedTime) })
+		cache, err := rdr.loadVehicleRanges(ranges[start:end], sched, phantomCacheMaxTotalRows)
+		if err != nil {
+			return err
+		}
+		for _, is := range inRange[start:end] {
+			for _, i := range is {
+				w := &windows[i]
+				rows, err := cache.sliceSamples(rdr, w.vehicleID, w.fromTs, w.toTs, needSchedTime(i))
+				if err != nil {
+					return err
+				}
+				fn(i, rows)
+			}
+		}
+		clear(ranges[start:end])
+	}
+	return nil
 }

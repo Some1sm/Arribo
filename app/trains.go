@@ -461,7 +461,7 @@ func placeVehicleOnProfile(prof *rtLineProfile, wantDir int, match func(rtLineSt
 				continue
 			}
 			for j, st := range d.Stops {
-				if match(st) {
+				if match(*st) {
 					dirObj = d
 					stopIdx = j
 					return
@@ -498,7 +498,7 @@ func placeVehicleOnProfile(prof *rtLineProfile, wantDir int, match func(rtLineSt
 	}
 	return rtStopPlacement{
 		DirectionID: dirObj.DirectionID,
-		Stop:        nextSt,
+		Stop:        *nextSt,
 		Lat:         lat,
 		Lon:         lon,
 		Status:      status,

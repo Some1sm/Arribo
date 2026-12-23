@@ -7,16 +7,16 @@ import (
 )
 
 func TestSearchRailStations(t *testing.T) {
-	st := func(id, name string) rtLineStop { return rtLineStop{ID: id, Name: name, Lat: 41.4, Lon: 2.1} }
+	st := func(id, name string) *rtLineStop { return &rtLineStop{ID: id, Name: name, Lat: 41.4, Lon: 2.1} }
 	op := &rtCatalogOp{AgencyID: "fgc", Mode: "rail",
 		Lines: []rtRoute{{Code: "L6", Name: "Sarrià - Pl. Catalunya", Color: "#7C7CBF"}, {Code: "S1", Name: "Terrassa - Pl. Catalunya", Color: "#F4802E"}, {Code: "L12", Name: "Sarrià - Reina Elisenda"}},
 		Profiles: map[string]*rtLineProfile{
 			"L6": {Code: "L6", Directions: []rtLineDirection{
-				{DirectionID: 0, Stops: []rtLineStop{st("SR1", "Sarrià"), st("GR1", "Gràcia"), st("PC1", "Barcelona - Plaça Catalunya")}},
-				{DirectionID: 1, Stops: []rtLineStop{st("PC2", "Barcelona - Plaça Catalunya"), st("GR2", "Gràcia"), st("SR2", "Sarrià")}},
+				{DirectionID: 0, Stops: []*rtLineStop{st("SR1", "Sarrià"), st("GR1", "Gràcia"), st("PC1", "Barcelona - Plaça Catalunya")}},
+				{DirectionID: 1, Stops: []*rtLineStop{st("PC2", "Barcelona - Plaça Catalunya"), st("GR2", "Gràcia"), st("SR2", "Sarrià")}},
 			}},
 			"S1": {Code: "S1", Directions: []rtLineDirection{
-				{DirectionID: 0, Stops: []rtLineStop{st("TN1", "Terrassa Nacions Unides"), st("GR3", "Gràcia"), st("PC3", "Barcelona - Plaça Catalunya")}},
+				{DirectionID: 0, Stops: []*rtLineStop{st("TN1", "Terrassa Nacions Unides"), st("GR3", "Gràcia"), st("PC3", "Barcelona - Plaça Catalunya")}},
 			}},
 			// L12 has no profile in this test: its stations are not searched.
 		}}
@@ -49,13 +49,13 @@ func TestSearchRailStations(t *testing.T) {
 }
 
 func TestSearchCatalogLinesAndStops(t *testing.T) {
-	st := func(id, name string) rtLineStop { return rtLineStop{ID: id, Name: name, Lat: 41.5, Lon: 2.4} }
+	st := func(id, name string) *rtLineStop { return &rtLineStop{ID: id, Name: name, Lat: 41.5, Lon: 2.4} }
 	rtCatalog.Store("moventis", &rtCatalogOp{
 		AgencyID: "moventis", Mode: "bus",
 		Lines: []rtRoute{{Code: "C-10", Name: "Mataró - Barcelona", Color: "#00A651"}},
 		Profiles: map[string]*rtLineProfile{
 			"C-10": {Code: "C-10", Directions: []rtLineDirection{
-				{DirectionID: 0, Stops: []rtLineStop{st("M100", "Plaça Tereses"), st("B200", "Ronda Universitat")}},
+				{DirectionID: 0, Stops: []*rtLineStop{st("M100", "Plaça Tereses"), st("B200", "Ronda Universitat")}},
 			}},
 		},
 	})
@@ -64,7 +64,7 @@ func TestSearchCatalogLinesAndStops(t *testing.T) {
 		Lines: []rtRoute{{Code: "R1", Name: "Molins de Rei - Maçanet", Color: "#7DBCEC"}},
 		Profiles: map[string]*rtLineProfile{
 			"R1": {Code: "R1", Directions: []rtLineDirection{
-				{DirectionID: 0, Stops: []rtLineStop{st("71801", "Barcelona-Sants")}},
+				{DirectionID: 0, Stops: []*rtLineStop{st("71801", "Barcelona-Sants")}},
 			}},
 		},
 	})
@@ -140,7 +140,7 @@ func TestNearbyCatalogStops(t *testing.T) {
 		Lines: []rtRoute{{Code: "C-10", Name: "Mataró - Barcelona", Color: "#9AFF1F"}},
 		Profiles: map[string]*rtLineProfile{
 			"C-10": {Code: "C-10", Directions: []rtLineDirection{
-				{DirectionID: 0, Stops: []rtLineStop{
+				{DirectionID: 0, Stops: []*rtLineStop{
 					{ID: "7193", Name: "Francesc Layret", Lat: 41.4501, Lon: 2.2474},
 					{ID: "7204", Name: "Ocata", Lat: 41.4820, Lon: 2.3170},
 				}},
@@ -152,7 +152,7 @@ func TestNearbyCatalogStops(t *testing.T) {
 		Lines: []rtRoute{{Code: "R1", Name: "Molins de Rei - Maçanet", Color: "#7DBCEC"}},
 		Profiles: map[string]*rtLineProfile{
 			"R1": {Code: "R1", Directions: []rtLineDirection{
-				{DirectionID: 0, Stops: []rtLineStop{
+				{DirectionID: 0, Stops: []*rtLineStop{
 					{ID: "79600", Name: "Badalona", Lat: 41.4485, Lon: 2.2490},
 				}},
 			}},
@@ -200,7 +200,7 @@ func TestSearchCatalogLinesRankingAndEdges(t *testing.T) {
 		return &rtLineProfile{
 			Code: code,
 			Directions: []rtLineDirection{
-				{DirectionID: 0, Stops: []rtLineStop{{ID: code + "_S1", Name: "Stop " + code, Lat: 41.4, Lon: 2.1}}},
+				{DirectionID: 0, Stops: []*rtLineStop{{ID: code + "_S1", Name: "Stop " + code, Lat: 41.4, Lon: 2.1}}},
 			},
 		}
 	}
@@ -328,7 +328,7 @@ func TestNearbyCatalogStopsAndSnapshotEdges(t *testing.T) {
 		},
 		Profiles: map[string]*rtLineProfile{
 			"C-10": {Code: "C-10", Directions: []rtLineDirection{
-				{DirectionID: 0, Stops: []rtLineStop{
+				{DirectionID: 0, Stops: []*rtLineStop{
 					{ID: "MULTI_STOP", Name: "Estació Central", Lat: 41.4450, Lon: 2.2450},
 					{ID: "UNNAMED_1", Name: "---", Lat: 41.4450, Lon: 2.2450},
 					{ID: "", Name: "Sense Codi", Lat: 41.4450, Lon: 2.2450},
@@ -336,7 +336,7 @@ func TestNearbyCatalogStopsAndSnapshotEdges(t *testing.T) {
 				}},
 			}},
 			"C-11": {Code: "C-11", Directions: []rtLineDirection{
-				{DirectionID: 0, Stops: []rtLineStop{
+				{DirectionID: 0, Stops: []*rtLineStop{
 					{ID: "MULTI_STOP", Name: "Estació Central", Lat: 41.4450, Lon: 2.2450},
 				}},
 			}},
@@ -395,7 +395,7 @@ func TestSearchOperatorStopsTieBreakersAndFallbacks(t *testing.T) {
 		},
 		Profiles: map[string]*rtLineProfile{
 			"B1": {Code: "B1", Directions: []rtLineDirection{
-				{DirectionID: 0, Stops: []rtLineStop{
+				{DirectionID: 0, Stops: []*rtLineStop{
 					{ID: "S_SUB", Name: "Barcelona-Sants", Lat: 41.379, Lon: 2.140},
 					{ID: "S_PREF_B", Name: "Sants Rambla", Lat: 41.375, Lon: 2.135},
 					{ID: "S_PREF_A", Name: "Sants Estació", Lat: 41.378, Lon: 2.139},
@@ -403,7 +403,7 @@ func TestSearchOperatorStopsTieBreakersAndFallbacks(t *testing.T) {
 				}},
 			}},
 			"B2": {Code: "B2", Directions: []rtLineDirection{
-				{DirectionID: 0, Stops: []rtLineStop{
+				{DirectionID: 0, Stops: []*rtLineStop{
 					{ID: "S_PREF_B", Name: "Sants Rambla", Lat: 41.375, Lon: 2.135},
 				}},
 			}},
@@ -437,7 +437,7 @@ func TestSearchOperatorStopsRanksHubsAboveLocalBusStops(t *testing.T) {
 		AgencyID: "tus_sabadell", Mode: "bus",
 		Lines: []rtRoute{{Code: "L1", Name: "Sab1"}},
 		Profiles: map[string]*rtLineProfile{
-			"L1": {Code: "L1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+			"L1": {Code: "L1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{
 				{ID: "TUS_14255", Name: "Barcelona", Lat: 41.5316, Lon: 2.1158},
 			}}}},
 		},
@@ -446,7 +446,7 @@ func TestSearchOperatorStopsRanksHubsAboveLocalBusStops(t *testing.T) {
 		AgencyID: "sagales", Mode: "bus",
 		Lines: []rtRoute{{Code: "L2", Name: "Manresa"}},
 		Profiles: map[string]*rtLineProfile{
-			"L2": {Code: "L2", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+			"L2": {Code: "L2", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{
 				{ID: "8133", Name: "Barcelona", Lat: 41.7334, Lon: 1.8227},
 			}}}},
 		},
@@ -455,10 +455,10 @@ func TestSearchOperatorStopsRanksHubsAboveLocalBusStops(t *testing.T) {
 		AgencyID: "renfe_rodalies", Mode: "rail",
 		Lines: []rtRoute{{Code: "R1", Name: "R1"}, {Code: "R2", Name: "R2"}},
 		Profiles: map[string]*rtLineProfile{
-			"R1": {Code: "R1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+			"R1": {Code: "R1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{
 				{ID: "71801", Name: "Barcelona-Sants", Lat: 41.3799, Lon: 2.1410},
 			}}}},
-			"R2": {Code: "R2", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+			"R2": {Code: "R2", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{
 				{ID: "71801", Name: "Barcelona-Sants", Lat: 41.3799, Lon: 2.1410},
 			}}}},
 		},
@@ -467,7 +467,7 @@ func TestSearchOperatorStopsRanksHubsAboveLocalBusStops(t *testing.T) {
 		AgencyID: "fgc", Mode: "rail",
 		Lines: []rtRoute{{Code: "L6", Name: "L6"}},
 		Profiles: map[string]*rtLineProfile{
-			"L6": {Code: "L6", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+			"L6": {Code: "L6", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{
 				{ID: "PC1", Name: "Barcelona - Plaça Catalunya", Lat: 41.3856, Lon: 2.1687},
 			}}}},
 		},
@@ -476,7 +476,7 @@ func TestSearchOperatorStopsRanksHubsAboveLocalBusStops(t *testing.T) {
 		AgencyID: "gencat_bus", Mode: "bus",
 		Lines: []rtRoute{{Code: "L0415", Name: "Interurbà"}},
 		Profiles: map[string]*rtLineProfile{
-			"L0415": {Code: "L0415", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+			"L0415": {Code: "L0415", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{
 				{ID: "PF08019212", Name: "Barcelona Nord (estació d'autobusos)", Lat: 41.3940, Lon: 2.1823},
 			}}}},
 		},
@@ -515,7 +515,7 @@ func TestSearchOperatorStopsRanksHubsAboveLocalBusStops(t *testing.T) {
 }
 
 func TestPlanSpatialMapIncludesSuppressedGTFSBusStops(t *testing.T) {
-	c10Pts := []rtLineStop{
+	c10Pts := []*rtLineStop{
 		{ID: "MP", Name: "Mataró Parc (c. Brussel·les) (AH)", Lat: 41.5549, Lon: 2.4320},
 		{ID: "BCN", Name: "Ronda Universitat", Lat: 41.3865, Lon: 2.1670},
 	}
@@ -530,7 +530,7 @@ func TestPlanSpatialMapIncludesSuppressedGTFSBusStops(t *testing.T) {
 		AgencyID: gencatBusAgencyID, Mode: "bus",
 		Lines: []rtRoute{{Code: "L0498", DisplayCode: "C10", Name: "(C10) Mataró - Barcelona"}},
 		Profiles: map[string]*rtLineProfile{
-			"L0498": {Code: "L0498", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+			"L0498": {Code: "L0498", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{
 				{ID: "PF08121098", Name: "Mataró Parc (c. Brussel·les) (AH)", Lat: 41.5549, Lon: 2.4320},
 				{ID: "PF08019210", Name: "Ronda Universitat", Lat: 41.3865, Lon: 2.1670},
 			}}}},

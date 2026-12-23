@@ -545,7 +545,7 @@ func lineStop(op *rtCatalogOp, code, stopID string) (rtLineStop, bool) {
 	for _, d := range op.Profiles[code].Directions {
 		for _, s := range d.Stops {
 			if s.ID == stopID {
-				return s, true
+				return *s, true
 			}
 		}
 	}

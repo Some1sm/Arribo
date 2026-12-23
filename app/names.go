@@ -394,16 +394,18 @@ func tidyCatalog(op *rtCatalogOp) *rtCatalogOp {
 		}
 	}
 	if op.Profiles != nil {
+		stops := map[*rtLineStop]*rtLineStop{}
 		out.Profiles = make(map[string]*rtLineProfile, len(op.Profiles))
 		for code, p := range op.Profiles {
-			out.Profiles[code] = tidyProfile(p)
+			out.Profiles[code] = tidyProfile(p, stops)
 		}
 	}
 	return &out
 }
 
-// tidyProfile returns p itself when all its names are already as shown.
-func tidyProfile(p *rtLineProfile) *rtLineProfile {
+// tidyProfile returns p itself when all its names are already as shown. Lines
+// that share a stop share its tidied copy, kept in stops.
+func tidyProfile(p *rtLineProfile, stops map[*rtLineStop]*rtLineStop) *rtLineProfile {
 	if p == nil {
 		return nil
 	}
@@ -423,8 +425,19 @@ func tidyProfile(p *rtLineProfile) *rtLineProfile {
 		d := &out.Directions[i]
 		d.Headsign = tidyName(d.Headsign)
 		d.Stops = slices.Clone(d.Stops)
-		for j := range d.Stops {
-			d.Stops[j].Name = tidyName(d.Stops[j].Name)
+		for j, s := range d.Stops {
+			name := tidyName(s.Name)
+			if name == s.Name {
+				continue
+			}
+			t := stops[s]
+			if t == nil {
+				c := *s
+				t = &c
+				t.Name = name
+				stops[s] = t
+			}
+			d.Stops[j] = t
 		}
 	}
 	return &out

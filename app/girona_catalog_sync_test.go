@@ -531,7 +531,7 @@ func TestGironaStopMatchingAndProfileHelpers(t *testing.T) {
 		prof := &rtLineProfile{
 			Code: "L1",
 			Directions: []rtLineDirection{
-				{DirectionID: 2, Headsign: "Special", Stops: []rtLineStop{{ID: "15001", Name: "Stop 1"}}},
+				{DirectionID: 2, Headsign: "Special", Stops: []*rtLineStop{{ID: "15001", Name: "Stop 1"}}},
 			},
 		}
 		cat := &gironaAppBusLineCatalog{
@@ -906,7 +906,7 @@ func TestGironaLiveDeparturesEdgePaths(t *testing.T) {
 
 func TestGironaEstimateLineBusRecordsEdgeCases(t *testing.T) {
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, madrid)
-	stops := []rtLineStop{
+	stops := []*rtLineStop{
 		{ID: "S1", Name: "Stop 1", Lat: 41.970, Lon: 2.820},
 		{ID: "S2", Name: "Stop 2", Lat: 41.980, Lon: 2.825},
 		{ID: "S3", Name: "Stop 3", Lat: 41.990, Lon: 2.830},
@@ -1026,8 +1026,8 @@ func TestGironaBusLineBusRecordsEdgePaths(t *testing.T) {
 				"L1": {
 					Code: "L1",
 					Directions: []rtLineDirection{
-						{DirectionID: 1, Stops: []rtLineStop{{ID: "15001", Name: "Skipped Dir"}}},
-						{DirectionID: 2, Stops: []rtLineStop{{ID: "", Name: "Empty ID"}, {ID: "BAD_CODE", Name: "Unmapped"}}},
+						{DirectionID: 1, Stops: []*rtLineStop{{ID: "15001", Name: "Skipped Dir"}}},
+						{DirectionID: 2, Stops: []*rtLineStop{{ID: "", Name: "Empty ID"}, {ID: "BAD_CODE", Name: "Unmapped"}}},
 					},
 				},
 			},
@@ -1042,9 +1042,9 @@ func TestGironaBusLineBusRecordsEdgePaths(t *testing.T) {
 	t.Run("cancelled context in semaphore wait", func(t *testing.T) {
 		setupGironaTestEnv(t)
 		// 6 stops so >4 goroutines contend on the 4-slot semaphore while ctx is cancelled.
-		stops := make([]rtLineStop, 6)
+		stops := make([]*rtLineStop, 6)
 		for i := range stops {
-			stops[i] = rtLineStop{
+			stops[i] = &rtLineStop{
 				ID:   fmt.Sprintf("1510%d", i),
 				Name: fmt.Sprintf("Stop %d", i),
 				Lat:  41.97 + float64(i)*0.005,
@@ -1074,7 +1074,7 @@ func TestGironaBusLineBusRecordsEdgePaths(t *testing.T) {
 					Directions: []rtLineDirection{{
 						DirectionID: 0,
 						Headsign:    "Avellaneda",
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "15201", Name: "Stop 1", Lat: 41.970, Lon: 2.820},
 							{ID: "15202", Name: "Stop 2", Lat: 41.985, Lon: 2.825},
 						},

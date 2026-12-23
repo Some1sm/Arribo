@@ -76,7 +76,7 @@ func TestStoreRTCatalogTidiesACopy(t *testing.T) {
 		AgencyID: "names_test",
 		Lines:    []rtRoute{{Code: "L1", Name: "EL PINAR - CAN ROSÉS"}},
 		Profiles: map[string]*rtLineProfile{"L1": {Code: "L1", Directions: []rtLineDirection{
-			{Headsign: "CAN ROSÉS", Stops: []rtLineStop{{ID: "A1", Name: "EL PINAR"}}},
+			{Headsign: "CAN ROSÉS", Stops: []*rtLineStop{{ID: "A1", Name: "EL PINAR"}}},
 		}}},
 	}
 	storeRTCatalog(op.AgencyID, op)

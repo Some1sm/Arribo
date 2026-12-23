@@ -74,7 +74,7 @@ func TestLleidaEstimateAndHubPick(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Estació",
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "10001", Name: "Start", Lat: 41.610, Lon: 0.620},
 						{ID: "10380", Name: "Universitat", Lat: 41.615, Lon: 0.623},
 						{ID: "10002", Name: "End", Lat: 41.620, Lon: 0.626},
@@ -86,7 +86,7 @@ func TestLleidaEstimateAndHubPick(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Mariola",
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "10003", Name: "Start4", Lat: 41.611, Lon: 0.619},
 						{ID: "10380", Name: "Universitat", Lat: 41.615, Lon: 0.623},
 						{ID: "10004", Name: "End4", Lat: 41.621, Lon: 0.627},
@@ -512,7 +512,7 @@ func TestLleidaIngestExternalHubObsAndBusLineBuses(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Estació",
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "10001", Name: "Start", Lat: 41.610, Lon: 0.620},
 						{ID: "10380", Name: "Universitat", Lat: 41.615, Lon: 0.623},
 						{ID: "10002", Name: "End", Lat: 41.620, Lon: 0.626},
@@ -524,7 +524,7 @@ func TestLleidaIngestExternalHubObsAndBusLineBuses(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Alcarràs",
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "20001", Name: "Lleida Estació", Lat: 41.620, Lon: 0.632},
 						{ID: "20002", Name: "Ronda", Lat: 41.612, Lon: 0.618},
 						{ID: "20003", Name: "Alcarràs", Lat: 41.564, Lon: 0.524},
@@ -924,7 +924,7 @@ func TestLleidaBusLineBusesDirectionFilterAndStandalonePacing(t *testing.T) {
 						{
 							DirectionID: 0,
 							Headsign:    "Estació",
-							Stops: []rtLineStop{
+							Stops: []*rtLineStop{
 								{ID: "10379", Name: "Start 0", Lat: 41.610, Lon: 0.620},
 								{ID: "10380", Name: "Mid 0", Lat: 41.615, Lon: 0.625},
 								{ID: "10381", Name: "End 0", Lat: 41.620, Lon: 0.630},
@@ -933,7 +933,7 @@ func TestLleidaBusLineBusesDirectionFilterAndStandalonePacing(t *testing.T) {
 						{
 							DirectionID: 1,
 							Headsign:    "Centre",
-							Stops: []rtLineStop{
+							Stops: []*rtLineStop{
 								{ID: "20379", Name: "Start 1", Lat: 41.620, Lon: 0.630},
 								{ID: dir1MidID, Name: "Mid 1", Lat: 41.615, Lon: 0.625},
 								{ID: "20381", Name: "End 1", Lat: 41.610, Lon: 0.620},
@@ -1121,7 +1121,7 @@ func TestLleidaReadTimeAgingAndExpiration(t *testing.T) {
 		Directions: []rtLineDirection{{
 			DirectionID: 0,
 			Headsign:    "Estació",
-			Stops: []rtLineStop{
+			Stops: []*rtLineStop{
 				{ID: "10001", Name: "Start", Lat: 41.600, Lon: 0.600},
 				{ID: "10380", Name: "Universitat", Lat: 41.625, Lon: 0.625},
 				{ID: "10002", Name: "End", Lat: 41.650, Lon: 0.650},
@@ -1398,8 +1398,8 @@ func TestPollerLiveDelayDirectionAndDedup(t *testing.T) {
 	prof := &rtLineProfile{
 		Code: "1",
 		Directions: []rtLineDirection{
-			{DirectionID: 0, Headsign: "Estació", Stops: []rtLineStop{{ID: "HUB"}, {ID: "ONLY0"}}},
-			{DirectionID: 1, Headsign: "Interior", Stops: []rtLineStop{{ID: "HUB"}, {ID: "ONLY1"}}},
+			{DirectionID: 0, Headsign: "Estació", Stops: []*rtLineStop{{ID: "HUB"}, {ID: "ONLY0"}}},
+			{DirectionID: 1, Headsign: "Interior", Stops: []*rtLineStop{{ID: "HUB"}, {ID: "ONLY1"}}},
 		},
 	}
 	if got := resolveProfileLiveDelayDirection(prof, "ONLY0", "Different Label"); got != 0 {

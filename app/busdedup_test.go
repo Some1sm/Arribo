@@ -6,9 +6,9 @@ import (
 )
 
 func lineThrough(code string, pts ...[2]float64) *rtLineProfile {
-	stops := make([]rtLineStop, len(pts))
+	stops := make([]*rtLineStop, len(pts))
 	for i, p := range pts {
-		stops[i] = rtLineStop{ID: code + string(rune('a'+i)), Name: "Stop", Lat: p[0], Lon: p[1]}
+		stops[i] = &rtLineStop{ID: code + string(rune('a'+i)), Name: "Stop", Lat: p[0], Lon: p[1]}
 	}
 	return &rtLineProfile{Code: code, Directions: []rtLineDirection{{Stops: stops}}}
 }

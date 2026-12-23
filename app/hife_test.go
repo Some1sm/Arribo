@@ -17,7 +17,7 @@ func TestHifeFollowsTheBuses(t *testing.T) {
 
 	way := rtLineDirection{DirectionID: 0, Headsign: "Estació"}
 	for i := 0; i < 4; i++ {
-		way.Stops = append(way.Stops, rtLineStop{ID: "S", Lat: 41.19 + 0.005*float64(i), Lon: 1.6})
+		way.Stops = append(way.Stops, &rtLineStop{ID: "S", Lat: 41.19 + 0.005*float64(i), Lon: 1.6})
 		way.Geometry = append(way.Geometry, [2]float64{41.19 + 0.005*float64(i), 1.6})
 	}
 	op := &rtCatalogOp{AgencyID: atmUrbanAgencyID, Lines: []rtRoute{{Code: "CAL-L1", Name: "Línia 1"}},

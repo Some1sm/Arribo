@@ -54,7 +54,7 @@ func TestMovNapPickHubsAndEstimate(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Palafrugell",
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "10001", Name: "Girona Estació", Lat: 41.979, Lon: 2.817},
 						{ID: "10545", Name: "Palamós Centre", Lat: 41.848, Lon: 3.129},
 						{ID: "10999", Name: "Palafrugell", Lat: 41.917, Lon: 3.163},
@@ -65,7 +65,7 @@ func TestMovNapPickHubsAndEstimate(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Palafrugell",
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "10001", Name: "Girona Estació", Lat: 41.979, Lon: 2.817},
 						{ID: "10545", Name: "Palamós Centre", Lat: 41.848, Lon: 3.129},
 						{ID: "10999", Name: "Palafrugell", Lat: 41.917, Lon: 3.163},
@@ -512,7 +512,7 @@ func TestMovNapBusLineBuses(t *testing.T) {
 					{
 						DirectionID: 0,
 						Headsign:    "Palafrugell",
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "10001", Name: "Girona Estació", Lat: 41.979, Lon: 2.817},
 							{ID: "10545", Name: "Palamós Centre", Lat: 41.848, Lon: 3.129},
 							{ID: "10999", Name: "Palafrugell", Lat: 41.917, Lon: 3.163},
@@ -527,7 +527,7 @@ func TestMovNapBusLineBuses(t *testing.T) {
 						// Mid-route stop with empty ID should be skipped cleanly during fallback.
 						DirectionID: 2,
 						Headsign:    "BlankMid",
-						Stops:       []rtLineStop{{ID: ""}},
+						Stops:       []*rtLineStop{{ID: ""}},
 					},
 				},
 			},
@@ -536,7 +536,7 @@ func TestMovNapBusLineBuses(t *testing.T) {
 				Code: "NOMOV",
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
-					Stops:       []rtLineStop{{ID: "10001", Lat: 41.979, Lon: 2.817}},
+					Stops:       []*rtLineStop{{ID: "10001", Lat: 41.979, Lon: 2.817}},
 				}},
 			},
 		},
@@ -766,7 +766,7 @@ func TestMovNapEstimateLineBusesDedupAndStoppedAt(t *testing.T) {
 			{
 				DirectionID: 0,
 				Headsign:    "Palafrugell",
-				Stops: []rtLineStop{
+				Stops: []*rtLineStop{
 					{ID: "S0", Name: "Stop 0", Lat: 41.9700, Lon: 2.8200},
 					{ID: "S1", Name: "Stop 1", Lat: 41.9700, Lon: 2.8320}, // ~1.0 km east
 					{ID: "S2", Name: "Stop 2", Lat: 41.9700, Lon: 2.8440}, // ~2.0 km east
@@ -776,7 +776,7 @@ func TestMovNapEstimateLineBusesDedupAndStoppedAt(t *testing.T) {
 			{
 				DirectionID: 1,
 				Headsign:    "Girona",
-				Stops: []rtLineStop{
+				Stops: []*rtLineStop{
 					{ID: "R0", Name: "Rev 0", Lat: 41.9700, Lon: 2.9040},
 					{ID: "R1", Name: "Rev 1", Lat: 41.9700, Lon: 2.8200},
 				},
@@ -893,7 +893,7 @@ func TestMovNapBusLineBusesDirectionFilterAndStandalonePacing(t *testing.T) {
 						{
 							DirectionID: 0,
 							Headsign:    "Palafrugell",
-							Stops: []rtLineStop{
+							Stops: []*rtLineStop{
 								{ID: "10001", Name: "Origin 0", Lat: 41.970, Lon: 2.820},
 								{ID: "10002", Name: "Mid 0", Lat: 41.970, Lon: 2.835},
 								{ID: "10003", Name: "End 0", Lat: 41.970, Lon: 2.850},
@@ -902,7 +902,7 @@ func TestMovNapBusLineBusesDirectionFilterAndStandalonePacing(t *testing.T) {
 						{
 							DirectionID: 1,
 							Headsign:    "Girona",
-							Stops: []rtLineStop{
+							Stops: []*rtLineStop{
 								{ID: "20001", Name: "Origin 1", Lat: 41.970, Lon: 2.850},
 								{ID: dir1MidID, Name: "Mid 1", Lat: 41.970, Lon: 2.835},
 								{ID: "20003", Name: "End 1", Lat: 41.970, Lon: 2.820},
@@ -1183,7 +1183,7 @@ func TestStartMovNapLivePollerOffline(t *testing.T) {
 						Directions: []rtLineDirection{{
 							DirectionID: 0,
 							Headsign:    "Centre",
-							Stops: []rtLineStop{
+							Stops: []*rtLineStop{
 								{ID: stopID + "0", Name: stopName + " Orig", Lat: lat - 0.01, Lon: lon - 0.01},
 								{ID: stopID, Name: stopName, Lat: lat, Lon: lon},
 							},
@@ -1342,7 +1342,7 @@ func TestMovSarbusHubSelectionExcludesTADAndValldoreix(t *testing.T) {
 			Code: code,
 			Directions: []rtLineDirection{{
 				DirectionID: 0,
-				Stops: []rtLineStop{
+				Stops: []*rtLineStop{
 					{ID: fmt.Sprintf("REG_%02d_A", i), Name: "Orig"},
 					{ID: fmt.Sprintf("REG_%02d_M", i), Name: "Mid"},
 					{ID: fmt.Sprintf("REG_%02d_Z", i), Name: "Dest"},
@@ -1372,7 +1372,7 @@ func TestMovSarbusHubSelectionExcludesTADAndValldoreix(t *testing.T) {
 			IsOnDemandService: ex.onDemand,
 			Directions: []rtLineDirection{{
 				DirectionID: 0,
-				Stops: []rtLineStop{
+				Stops: []*rtLineStop{
 					{ID: "EX_START", Name: "Ex Start"},
 					{ID: "EX_HUB_HIGH_DEGREE", Name: "Excluded Hub"},
 					{ID: "EX_END", Name: "Ex End"},
@@ -1744,7 +1744,7 @@ func TestMovNapSarbusExclusionsEstimateClampAndHubEdges(t *testing.T) {
 			Directions: []rtLineDirection{{
 				DirectionID: 0,
 				Headsign:    "Dest",
-				Stops: []rtLineStop{
+				Stops: []*rtLineStop{
 					{ID: "SYN_0", Name: "Origin", Lat: 41.900, Lon: 2.800},
 					{ID: "SYN_1", Name: "Target", Lat: 41.905, Lon: 2.810},
 				},
@@ -1789,17 +1789,17 @@ func TestMovNapSarbusExclusionsEstimateClampAndHubEdges(t *testing.T) {
 			Profiles: map[string]*rtLineProfile{
 				"BAD_ID": {
 					Code:       "BAD_ID",
-					Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "S_BAD", Name: "Bad"}}}},
+					Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "S_BAD", Name: "Bad"}}}},
 				},
 				"EMPTY_STOPS": {
 					Code:       "EMPTY_STOPS",
-					Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "", Name: "Blank"}}}},
+					Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "", Name: "Blank"}}}},
 				},
 				"VALID": {
 					Code: "VALID",
 					Directions: []rtLineDirection{{
 						DirectionID: 0,
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "SYN_START", Name: "Start"},
 							{ID: "", Name: "Blank Mid"},
 							{ID: "SYN_MID", Name: "Mid"},
@@ -1898,7 +1898,7 @@ func TestStartMovNapLivePollerGuardsAndPanicRecovery(t *testing.T) {
 					Directions: []rtLineDirection{{
 						DirectionID: 0,
 						Headsign:    "Centre",
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "SYN_SB_0", Name: "Orig", Lat: 41.470, Lon: 2.080},
 							{ID: "SYN_SB_1", Name: "Hub", Lat: 41.475, Lon: 2.085},
 							{ID: "SYN_SB_2", Name: "End", Lat: 41.480, Lon: 2.090},
@@ -1910,7 +1910,7 @@ func TestStartMovNapLivePollerGuardsAndPanicRecovery(t *testing.T) {
 					Directions: []rtLineDirection{{
 						DirectionID: 0,
 						Headsign:    "Valldoreix",
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "SYN_SB_0", Name: "Orig", Lat: 41.470, Lon: 2.080},
 							{ID: "SYN_SB_1", Name: "Hub", Lat: 41.475, Lon: 2.085},
 						},

@@ -17,28 +17,26 @@ const (
 	railDoorPerOp = 6
 )
 
-type railDoorStop struct {
-	id, name string
-	lat, lon float64
-}
-
 // railStop is what a ride says of a stop it starts or ends at.
 type railStop struct {
-	name, key string // tidied name; station (the parent stop, or itself)
-	lat, lon  float64
+	id, name string // the name tidied
+	written  string // the name as the file has it
+	key      string // station: the parent stop, or itself
+	lat, lon float64
+	used     bool // some trip calls at it
 }
 
 // railStops are a timetable's stops, read once for each imported file.
 type railStops struct {
 	of   *rtTimetable
-	byID map[string]railStop
-	door []railDoorStop // those some trip calls at, by latitude
+	all  []railStop // by latitude
+	byID map[string]int32
 }
 
 // stop is the one with that id; one the file does not describe is its own name.
 func (r *railStops) stop(id string) railStop {
-	if s, ok := r.byID[id]; ok {
-		return s
+	if i, ok := r.byID[id]; ok {
+		return r.all[i]
 	}
 	return railStop{name: tidyName(id), key: id}
 }
@@ -49,7 +47,8 @@ func railStopsOf(ctx context.Context, agency string, t *rtTimetable) *railStops 
 	if v, ok := railStopCache.Load(agency); ok && v.(*railStops).of == t {
 		return v.(*railStops)
 	}
-	out := &railStops{of: t, byID: map[string]railStop{}}
+	out := &railStops{of: t, byID: map[string]int32{}}
+	texts := textsOnce{}
 	rows, err := t.db.QueryContext(ctx, `SELECT stop_id, COALESCE(name, stop_id), COALESCE(NULLIF(parent_station, ''), stop_id),
 	    COALESCE(lat, 0), COALESCE(lon, 0), EXISTS (SELECT 1 FROM stop_times st WHERE st.stop_id = stops.stop_id)
 	  FROM stops ORDER BY lat`)
@@ -58,18 +57,16 @@ func railStopsOf(ctx context.Context, agency string, t *rtTimetable) *railStops 
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id string
 		var s railStop
-		var used bool
-		if rows.Scan(&id, &s.name, &s.key, &s.lat, &s.lon, &used) != nil {
+		if rows.Scan(&s.id, &s.written, &s.key, &s.lat, &s.lon, &s.used) != nil {
 			continue
 		}
-		if used && s.lat != 0 {
-			out.door = append(out.door, railDoorStop{id, s.name, s.lat, s.lon})
-		}
-		s.name = tidyName(s.name)
-		out.byID[id] = s
+		s.id, s.written, s.key = texts.of(s.id), texts.of(s.written), texts.of(s.key)
+		s.name = tidyName(s.written)
+		out.byID[s.id] = int32(len(out.all))
+		out.all = append(out.all, s)
 	}
+	out.all = slices.Clone(out.all) // without the room left for more
 	if rows.Err() == nil {
 		railStopCache.Store(agency, out)
 	}
@@ -116,18 +113,21 @@ func (k *Worker) addDoorStops(ctx context.Context, ends map[string]railEnd, lat,
 			if err != nil {
 				return
 			}
-			all := railStopsOf(ctx, ag, t).door
+			all := railStopsOf(ctx, ag, t).all
 			from := sort.Search(len(all), func(i int) bool { return all[i].lat >= lat-span })
 			var near []railEnd
 			for _, s := range all[from:] {
 				if s.lat > lat+span {
 					break
 				}
+				if !s.used || s.lat == 0 {
+					continue
+				}
 				m := distM(lat, lon, s.lat, s.lon)
 				if _, seen := ends[ag+"\x00"+s.id]; seen || m > railDoorM || railWalkExceedsMax(m, maxWalk) {
 					continue
 				}
-				near = append(near, railEnd{Agency: ag, StopID: s.id, Name: s.name, Lat: s.lat, Lon: s.lon,
+				near = append(near, railEnd{Agency: ag, StopID: s.id, Name: s.written, Lat: s.lat, Lon: s.lon,
 					PointLat: lat, PointLon: lon, PointName: name, WalkM: math.Round(m)})
 			}
 			sort.Slice(near, func(i, j int) bool {

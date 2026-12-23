@@ -218,7 +218,7 @@ func findTripRelinksSamples(samples []vehicleSample, stopIndex StopIndexFn) []*O
 
 type dhSampleRun struct {
 	lineCode, direction string
-	samples             []vehicleSample
+	samples             []int32 // positions in the vehicle's list
 	stops               map[string]struct{}
 	firstIndex          float64
 	maxIndex            float64
@@ -249,13 +249,13 @@ func findDeadheadReturnsSamples(samples []vehicleSample, stopIndex StopIndexFn, 
 			steppedBack := run != nil && minIdx(run.lastPos.Indexes) > maxIdx(pos.Indexes)
 			if run == nil || run.lineCode != lc || run.direction != dir || steppedBack || ts-run.lastTs > dhRunGapMs {
 				runs = append(runs, dhSampleRun{
-					lineCode: lc, direction: dir, samples: []vehicleSample{s}, stops: map[string]struct{}{stop: {}},
+					lineCode: lc, direction: dir, samples: []int32{int32(i)}, stops: map[string]struct{}{stop: {}},
 					firstIndex: minIdx(pos.Indexes), maxIndex: maxIdx(pos.Indexes), lastIndex: pos.LastIndex,
 					lastPos: pos, firstTs: ts, lastTs: ts,
 				})
 				continue
 			}
-			run.samples = append(run.samples, s)
+			run.samples = append(run.samples, int32(i))
 			run.stops[stop] = struct{}{}
 			run.maxIndex = math.Max(run.maxIndex, maxIdx(pos.Indexes))
 			run.lastPos = pos
@@ -282,25 +282,26 @@ func findDeadheadReturnsSamples(samples []vehicleSample, stopIndex StopIndexFn, 
 			if before.maxIndex-after.firstIndex < math.Max(dhMinJumpStops, float64(after.lastIndex)/2) {
 				continue
 			}
-			var between []vehicleSample
+			var between []int32
 			for j := served + 1; j < k; j++ {
 				if runs[j].lineCode == after.lineCode {
 					between = append(between, runs[j].samples...)
 				}
 			}
-			var opposite []vehicleSample
+			var closed *vehicleSample // the first one the other way
 			oppStops := map[string]struct{}{}
-			for i := range between {
-				s := between[i]
-				if s.direction != after.direction {
-					opposite = append(opposite, s)
+			for _, at := range between {
+				if s := &list[at]; s.direction != after.direction {
+					if closed == nil {
+						closed = s
+					}
 					oppStops[s.stopName] = struct{}{}
 				}
 			}
 			if len(oppStops) != 1 {
 				continue
 			}
-			oppDir := opposite[0].direction
+			oppDir := closed.direction
 			oppMinutes := jsNumber(tripMinutes(after.lineCode, oppDir))
 			if !isFinite(oppMinutes) || oppMinutes <= 0 {
 				continue
@@ -309,11 +310,11 @@ func findDeadheadReturnsSamples(samples []vehicleSample, stopIndex StopIndexFn, 
 			if returnMs <= 0 || returnMs >= dhSpeedFactor*oppMinutes*60000 {
 				continue
 			}
-			lastServed := before.samples[len(before.samples)-1]
+			lastServed := &list[before.samples[len(before.samples)-1]]
 			lsPos := stopIndex(before.lineCode, lastServed.direction, lastServed.stopName)
 			var phantoms []*Obj
-			for i := range between {
-				s := between[i]
+			for _, at := range between {
+				s := &list[at]
 				if n := len(phantoms); n > 0 {
 					last := phantoms[n-1]
 					if last.Str("stopName") == s.stopName && last.Str("direction") == s.direction {
@@ -349,19 +350,19 @@ func findDeadheadReturnsSamples(samples []vehicleSample, stopIndex StopIndexFn, 
 				"lastServedDelay", lastServed.delayMins,
 				"lastServedIndex", lastServedIndex,
 				"directionLastIndex", after.lastIndex,
-				"resumeStop", after.samples[0].stopName,
+				"resumeStop", list[after.samples[0]].stopName,
 				"resumeTs", after.firstTs,
 				"resumeIndex", after.firstIndex,
 				"returnMinutes", jsRound(returnMs/60000),
 				"oppositeTripMinutes", oppMinutes,
-				"phantomFromTs", between[0].timestamp,
-				"phantomToTs", between[len(between)-1].timestamp,
+				"phantomFromTs", list[between[0]].timestamp,
+				"phantomToTs", list[between[len(between)-1]].timestamp,
 				"phantoms", ph,
 				"closedTrip", O(
 					"direction", oppDir,
-					"stopName", opposite[0].stopName,
-					"scheduledTime", opposite[0].scheduledTime,
-					"timestamp", opposite[0].timestamp,
+					"stopName", closed.stopName,
+					"scheduledTime", closed.scheduledTime,
+					"timestamp", closed.timestamp,
 				),
 			))
 		}

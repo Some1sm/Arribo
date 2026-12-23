@@ -1153,7 +1153,7 @@ func (s *movStatic) publishCatalog(lineIDs []int) {
 				Sentido:      rt.Sentido,
 			}
 			for _, st := range rt.Stops {
-				d.Stops = append(d.Stops, rtLineStop{
+				d.Stops = append(d.Stops, &rtLineStop{
 					ID:       numToString(float64(st.ID)),
 					Name:     cleanMovStopName(st.Name),
 					Lat:      st.Lat,

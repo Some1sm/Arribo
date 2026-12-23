@@ -16,7 +16,7 @@ func rubibusTestOp() *rtCatalogOp {
 	way := func(dir int, headsign string, stops ...string) rtLineDirection {
 		d := rtLineDirection{DirectionID: dir, Headsign: headsign}
 		for i, s := range stops {
-			d.Stops = append(d.Stops, rtLineStop{ID: s, Name: "Stop " + s, Lat: 41.48 + float64(i)*0.004, Lon: 2.03})
+			d.Stops = append(d.Stops, &rtLineStop{ID: s, Name: "Stop " + s, Lat: 41.48 + float64(i)*0.004, Lon: 2.03})
 			d.Geometry = append(d.Geometry, [2]float64{41.48 + float64(i)*0.004, 2.03})
 		}
 		return d

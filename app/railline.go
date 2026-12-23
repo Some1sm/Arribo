@@ -550,7 +550,7 @@ func findNearestProfileStop(prof *rtLineProfile, stop rtLineStop, maxKm float64)
 			dist := haversineKm(stop.Lat, stop.Lon, st.Lat, st.Lon)
 			if dist <= maxKm && dist < bestDist {
 				bestDist = dist
-				best = st
+				best = *st
 			}
 		}
 	}

@@ -269,7 +269,7 @@ func TestNearestStopNameForBus(t *testing.T) {
 			"B-25": {
 				Directions: []rtLineDirection{
 					{
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{Name: "Catalog Near", Lat: 41.4480, Lon: 2.2430},
 							{Name: "Catalog Far", Lat: 41.4600, Lon: 2.2600},
 						},

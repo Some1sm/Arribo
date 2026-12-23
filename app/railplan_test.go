@@ -3179,7 +3179,7 @@ func TestRailEndsForNamedAndSpatialHubCaps(t *testing.T) {
 			// regardless of map iteration order in railEndsFor.
 			latOffset = 0.0004
 		}
-		stops := []rtLineStop{
+		stops := []*rtLineStop{
 			{ID: ag + "_S1", Name: "Hub Sintètic", Lat: 41.5500 + latOffset, Lon: 2.4500},
 			{ID: ag + "_S2", Name: "Hub Sintètic Nord", Lat: 41.5500 + latOffset, Lon: 2.4500}, // exact same coord -> tie-break
 			{ID: ag + "_S3", Name: "Parada Petita", Lat: 41.5508 + latOffset, Lon: 2.4500},
@@ -3192,8 +3192,8 @@ func TestRailEndsForNamedAndSpatialHubCaps(t *testing.T) {
 		}
 		profs := map[string]*rtLineProfile{
 			lines[0].Code: {Code: lines[0].Code, Directions: []rtLineDirection{{DirectionID: 0, Stops: stops}}},
-			lines[1].Code: {Code: lines[1].Code, Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{stops[0], stops[3]}}}},
-			lines[2].Code: {Code: lines[2].Code, Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{stops[3]}}}},
+			lines[1].Code: {Code: lines[1].Code, Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{stops[0], stops[3]}}}},
+			lines[2].Code: {Code: lines[2].Code, Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{stops[3]}}}},
 		}
 		setTestRTCatalogOp(t, ag, &rtCatalogOp{AgencyID: ag, Mode: "rail", Lines: lines, Profiles: profs})
 	}
@@ -3236,7 +3236,7 @@ func TestRailPlanOpEdgeAndErrorBranches(t *testing.T) {
 				Code: "L6",
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "S0", Name: "Origen Sintètic", Lat: 41.500, Lon: 2.400},
 						{ID: "S1", Name: "Destí Sintètic", Lat: 41.560, Lon: 2.460},
 					},
@@ -3253,7 +3253,7 @@ func TestRailPlanOpEdgeAndErrorBranches(t *testing.T) {
 				Code: "R1",
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "R_O", Name: "Origen Sintètic", Lat: 41.500, Lon: 2.400},
 						{ID: "R_D", Name: "Destí Sintètic", Lat: 41.560, Lon: 2.460},
 					},
@@ -3340,7 +3340,7 @@ func TestRailLegGeometryAndStopsFallbacks(t *testing.T) {
 					{
 						// Non-monotonic (reversed) geometry: gi > gj triggers stop-to-stop fallback.
 						DirectionID: 0,
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "A", Name: "Stop A", Lat: 41.500, Lon: 2.400},
 							{ID: "B", Name: "Stop B", Lat: 41.510, Lon: 2.410},
 							{ID: "C", Name: "Stop C", Lat: 41.520, Lon: 2.420},
@@ -3957,7 +3957,7 @@ func TestRailEndsForAndRailPlanOpDeterminismAtCutoff(t *testing.T) {
 					Code: code,
 					Directions: []rtLineDirection{{
 						DirectionID: 0,
-						Stops: []rtLineStop{{
+						Stops: []*rtLineStop{{
 							ID:   ag + "_S1",
 							Name: "Interchange " + ag,
 							Lat:  baseLat,
@@ -4034,7 +4034,7 @@ func TestRailEndsForDetourMaxWalk(t *testing.T) {
 				Code: "R1",
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "NEAR", Name: "Estació Propera", Lat: nearLat, Lon: originLon},
 						{ID: "OVER", Name: "Estació Llunyana", Lat: overLat, Lon: originLon},
 					},
@@ -4266,9 +4266,9 @@ func TestRailLegsQueryBusDedupSuppressionAndWebPolledFallback(t *testing.T) {
 	t.Setenv("ARRIBO_GTFS_DIR", "")
 
 	makeProf := func(code string, pts ...[2]float64) *rtLineProfile {
-		stops := make([]rtLineStop, len(pts))
+		stops := make([]*rtLineStop, len(pts))
 		for i, p := range pts {
-			stops[i] = rtLineStop{ID: code + "_" + itoa(i), Name: code + " Stop " + itoa(i), Lat: p[0], Lon: p[1]}
+			stops[i] = &rtLineStop{ID: code + "_" + itoa(i), Name: code + " Stop " + itoa(i), Lat: p[0], Lon: p[1]}
 		}
 		return &rtLineProfile{Code: code, Directions: []rtLineDirection{{DirectionID: 0, Stops: stops, Geometry: pts}}}
 	}

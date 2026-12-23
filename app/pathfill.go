@@ -55,7 +55,7 @@ func measurePath(path [][2]float64) measuredPath {
 }
 
 // nearest is how far s is from the path, and where along it.
-func (m measuredPath) nearest(s rtLineStop) (off, along float64) {
+func (m measuredPath) nearest(s *rtLineStop) (off, along float64) {
 	off = math.Inf(1)
 	for i := 0; i+1 < len(m.pts); i++ {
 		if _, d, a := segmentProjection(LatLon{s.Lat, s.Lon}, m.pts, m.cum, i); d < off {
@@ -108,7 +108,7 @@ type pathFiller struct {
 }
 
 // between is the best known way from a to b, nil without one.
-func (f *pathFiller) between(a, b rtLineStop) [][2]float64 {
+func (f *pathFiller) between(a, b *rtLineStop) [][2]float64 {
 	straight := distM(a.Lat, a.Lon, b.Lat, b.Lon)
 	var best [][2]float64
 	bestLen := straight*fillDetour + fillDetourM
@@ -144,7 +144,7 @@ func (f *pathFiller) chain(d *rtLineDirection, from, to int) [][2]float64 {
 
 // against reports whether m runs the other way than stops: more of them lie on
 // it, in their order, when it is turned round.
-func (m measuredPath) against(stops []rtLineStop) bool {
+func (m measuredPath) against(stops []*rtLineStop) bool {
 	path, at := make([][2]float64, len(m.pts)), make([]movStop, len(stops))
 	for i, p := range m.pts {
 		path[i] = [2]float64{p.Lat, p.Lon}
@@ -165,7 +165,7 @@ func (m measuredPath) against(stops []rtLineStop) bool {
 }
 
 // passes is where a path first and last goes by a stop.
-func (m measuredPath) passes(s rtLineStop) (first, last float64) {
+func (m measuredPath) passes(s *rtLineStop) (first, last float64) {
 	near, at := m.nearest(s)
 	near = math.Max(near+30, 60)
 	first, last = at, at
@@ -200,7 +200,7 @@ func overhang(d *rtLineDirection) (m measuredPath, from, to float64, ok bool) {
 // trimPaths ends each path with its line: what it goes on beyond the first and
 // the last stop goes, unless other trips of the line stop there. stopsOf gives
 // all the stops of some lines, not only those of the listed trips.
-func trimPaths(profiles []rtLineProfile, stopsOf func(codes []string) map[string][]rtLineStop) {
+func trimPaths(profiles []rtLineProfile, stopsOf func(codes []string) map[string][]*rtLineStop) {
 	type long struct {
 		code     string
 		d        *rtLineDirection
@@ -250,7 +250,7 @@ func trimPaths(profiles []rtLineProfile, stopsOf func(codes []string) map[string
 }
 
 // keeps reports whether every stop on the old path is on the new one.
-func keeps(old, path measuredPath, stops []rtLineStop) bool {
+func keeps(old, path measuredPath, stops []*rtLineStop) bool {
 	for _, s := range stops {
 		if off, _ := old.nearest(s); off > fillMissM {
 			continue
@@ -266,7 +266,7 @@ func keeps(old, path measuredPath, stops []rtLineStop) bool {
 // the path of a trip that goes round another way (Sagalés 250 and 710).
 func (f *pathFiller) redraw(d *rtLineDirection) {
 	m := measurePath(d.Geometry)
-	if !slices.ContainsFunc(d.Stops, func(s rtLineStop) bool { off, _ := m.nearest(s); return off > fillMissM }) {
+	if !slices.ContainsFunc(d.Stops, func(s *rtLineStop) bool { off, _ := m.nearest(s); return off > fillMissM }) {
 		return
 	}
 	if way := f.chain(d, 0, len(d.Stops)-1); way != nil {
@@ -439,13 +439,13 @@ func completePaths(profiles []rtLineProfile) []rtLineProfile {
 // fitPaths makes the published paths of a timetable those of its lines.
 func (t *rtTimetable) fitPaths(ctx context.Context, profiles []rtLineProfile) []rtLineProfile {
 	completePaths(profiles)
-	trimPaths(profiles, func(codes []string) map[string][]rtLineStop { return t.lineStops(ctx, codes) })
+	trimPaths(profiles, func(codes []string) map[string][]*rtLineStop { return t.lineStops(ctx, codes) })
 	return profiles
 }
 
 // lineStops is where any trip of each line stops; empty when it cannot be read.
-func (t *rtTimetable) lineStops(ctx context.Context, codes []string) map[string][]rtLineStop {
-	out := map[string][]rtLineStop{}
+func (t *rtTimetable) lineStops(ctx context.Context, codes []string) map[string][]*rtLineStop {
+	out := map[string][]*rtLineStop{}
 	err := t.queryBatchIDs(ctx, codes, func(ph string) string {
 		return `SELECT l.code, s.stop_id, s.lat, s.lon FROM (
 		  SELECT DISTINCT COALESCE(NULLIF(r.short_name, ''), r.route_id) AS code, st.stop_id AS stop_id
@@ -454,7 +454,7 @@ func (t *rtTimetable) lineStops(ctx context.Context, codes []string) map[string]
 		) l JOIN stops s ON s.stop_id = l.stop_id WHERE s.lat IS NOT NULL AND s.lon IS NOT NULL`
 	}, func(rows *sql.Rows) error {
 		var code string
-		var s rtLineStop
+		s := new(rtLineStop)
 		if err := rows.Scan(&code, &s.ID, &s.Lat, &s.Lon); err != nil {
 			return err
 		}

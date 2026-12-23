@@ -240,9 +240,9 @@ func TestParseGencatBusRouteCode(t *testing.T) {
 
 func TestGencatBusDedupConsistentAcrossCatalogRoutesAndSearch(t *testing.T) {
 	makeProf := func(code string, pts [][2]float64) *rtLineProfile {
-		stops := make([]rtLineStop, len(pts))
+		stops := make([]*rtLineStop, len(pts))
 		for i, p := range pts {
-			stops[i] = rtLineStop{ID: code + "_" + itoa(i), Name: code + " Stop " + itoa(i), Lat: p[0], Lon: p[1]}
+			stops[i] = &rtLineStop{ID: code + "_" + itoa(i), Name: code + " Stop " + itoa(i), Lat: p[0], Lon: p[1]}
 		}
 		return &rtLineProfile{
 			Code:       code,
@@ -369,9 +369,9 @@ func TestGencatBusDedupConsistentAcrossCatalogRoutesAndSearch(t *testing.T) {
 
 func TestGencatBusMultiOperatorSubAgencyAndAtmUrbanUnprefixedDedup(t *testing.T) {
 	prof := func(code string, pts ...[2]float64) *rtLineProfile {
-		stops := make([]rtLineStop, len(pts))
+		stops := make([]*rtLineStop, len(pts))
 		for i, p := range pts {
-			stops[i] = rtLineStop{ID: code + "_" + itoa(i), Name: code + " Stop " + itoa(i), Lat: p[0], Lon: p[1]}
+			stops[i] = &rtLineStop{ID: code + "_" + itoa(i), Name: code + " Stop " + itoa(i), Lat: p[0], Lon: p[1]}
 		}
 		return &rtLineProfile{Code: code, Directions: []rtLineDirection{{Stops: stops, Geometry: pts}}}
 	}
@@ -668,9 +668,9 @@ func TestGencatNormCodeCandidates(t *testing.T) {
 
 func TestGencatBusDuplicateSupersederScheduleAliasAndCodeFallback(t *testing.T) {
 	prof := func(code string, pts ...[2]float64) *rtLineProfile {
-		stops := make([]rtLineStop, len(pts))
+		stops := make([]*rtLineStop, len(pts))
 		for i, p := range pts {
-			stops[i] = rtLineStop{ID: code + "_" + itoa(i), Name: code + " Stop " + itoa(i), Lat: p[0], Lon: p[1]}
+			stops[i] = &rtLineStop{ID: code + "_" + itoa(i), Name: code + " Stop " + itoa(i), Lat: p[0], Lon: p[1]}
 		}
 		return &rtLineProfile{Code: code, Directions: []rtLineDirection{{Stops: stops, Geometry: pts}}}
 	}
@@ -796,7 +796,7 @@ func TestMonbusCorridorsNormalizationBrandingAndTimetableTier(t *testing.T) {
 					Directions: []rtLineDirection{{
 						DirectionID: 0,
 						Headsign:    "Tarragona",
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "REU1", Name: "Aeroport de Reus", Lat: 41.147, Lon: 1.167},
 							{ID: "TAR1", Name: "Tarragona", Lat: 41.119, Lon: 1.245},
 						},
@@ -808,7 +808,7 @@ func TestMonbusCorridorsNormalizationBrandingAndTimetableTier(t *testing.T) {
 					Directions: []rtLineDirection{{
 						DirectionID: 0,
 						Headsign:    "Barcelona",
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "ESP1", Name: "Esparreguera", Lat: 41.538, Lon: 1.870},
 							{ID: "BCN1", Name: "Barcelona Zona Universitària", Lat: 41.384, Lon: 2.112},
 						},
@@ -829,7 +829,7 @@ func TestMonbusCorridorsNormalizationBrandingAndTimetableTier(t *testing.T) {
 					Directions: []rtLineDirection{{
 						DirectionID: 0,
 						Headsign:    "Abrera Centre",
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "AB1", Name: "Abrera Estació", Lat: 41.515, Lon: 1.901},
 							{ID: "AB2", Name: "Abrera Centre", Lat: 41.518, Lon: 1.905},
 						},

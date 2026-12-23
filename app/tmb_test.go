@@ -187,7 +187,7 @@ func TestTmbMetroTrainFeed(t *testing.T) {
 				Code: "L1",
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "1.111", Name: "Hospital de Bellvitge", Lat: 41.344, Lon: 2.107},
 						{ID: "1.112", Name: "Bellvitge", Lat: 41.351, Lon: 2.111},
 						{ID: "1.113", Name: "Av. Carrilet", Lat: 41.358, Lon: 2.103},
@@ -251,14 +251,14 @@ func TestTmbMetroTrainFeedPlacementBranches(t *testing.T) {
 				Directions: []rtLineDirection{
 					{
 						DirectionID: 0,
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "1.111", Name: "Hospital de Bellvitge", Lat: 41.344, Lon: 2.107},
 							{ID: "1.112", Name: "Bellvitge", Lat: 41.351, Lon: 2.111},
 						},
 					},
 					{
 						DirectionID: 1,
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "1.201", Name: "Fondo", Lat: 41.450, Lon: 2.220},
 							{ID: "1.202", Name: "Santa Coloma", Lat: 41.440, Lon: 2.210},
 						},
@@ -307,7 +307,7 @@ func TestTmbBusEstimateLinePositions(t *testing.T) {
 			{
 				DirectionID: 0,
 				Headsign:    "Olímpic de Badalona",
-				Stops: []rtLineStop{
+				Stops: []*rtLineStop{
 					{ID: "2.100", Name: "Pl. Sants", Lat: 41.375, Lon: 2.135},
 					{ID: "2.101", Name: "Mallorca - Viladomat", Lat: 41.385, Lon: 2.150},
 					{ID: "2.102", Name: "València - Balmes", Lat: 41.392, Lon: 2.162},
@@ -317,7 +317,7 @@ func TestTmbBusEstimateLinePositions(t *testing.T) {
 			{
 				DirectionID: 1,
 				Headsign:    "Pl. Sants",
-				Stops: []rtLineStop{
+				Stops: []*rtLineStop{
 					{ID: "2.200", Name: "Clot", Lat: 41.408, Lon: 2.187},
 					{ID: "2.201", Name: "Pl. Sants", Lat: 41.375, Lon: 2.135},
 				},
@@ -776,7 +776,7 @@ func TestTmbLiveDeparturesBusBranchAndLineBuses(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Olímpic de Badalona",
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "2.100", Name: "Pl. Sants", Lat: 41.375, Lon: 2.135},
 						{ID: "2.108", Name: "Mallorca - Viladomat", Lat: 41.385, Lon: 2.150},
 						{ID: "2.109", Name: "València - Balmes", Lat: 41.392, Lon: 2.162},
@@ -1033,10 +1033,10 @@ func TestTmbBusLineBusesUpstreamGuardFanOut(t *testing.T) {
 		}, nil
 	})
 
-	makeStops := func(prefix int) []rtLineStop {
-		stops := make([]rtLineStop, 12)
+	makeStops := func(prefix int) []*rtLineStop {
+		stops := make([]*rtLineStop, 12)
 		for i := range stops {
-			stops[i] = rtLineStop{
+			stops[i] = &rtLineStop{
 				ID:   fmt.Sprintf("2.%d", prefix+i),
 				Name: fmt.Sprintf("Stop %d", prefix+i),
 				Lat:  41.38 + float64(i)*0.002,

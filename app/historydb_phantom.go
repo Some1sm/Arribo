@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -70,14 +71,21 @@ func (r *dbReader) findTripRelinksDBWith(sc lineScope, candidates []*Obj, cache 
 		if err != nil {
 			return nil, err
 		}
-		for _, rl := range findTripRelinksSamples(rows, stopIndex) {
-			if strictEq(rl.Get("relinkTs"), d.timestamp) {
-				relinks = append(relinks, rl)
-				break
-			}
+		if rl := relinkAt(rows, stopIndex, d.timestamp); rl != nil {
+			relinks = append(relinks, rl)
 		}
 	}
 	return relinks, nil
+}
+
+// relinkAt is the relink that a drop at ts belongs to, nil when it is none.
+func relinkAt(rows []vehicleSample, stopIndex StopIndexFn, ts float64) *Obj {
+	for _, rl := range findTripRelinksSamples(rows, stopIndex) {
+		if strictEq(rl.Get("relinkTs"), ts) {
+			return rl
+		}
+	}
+	return nil
 }
 
 type deadheadPair struct {
@@ -147,16 +155,31 @@ func (r *dbReader) findDeadheadReturnsDBWith(sc lineScope, candidates []*Obj, ca
 	if stopIndex == nil {
 		stopIndex = scheduleStopIndex()
 	}
-	found := newJSMap()
-	for _, p := range pairs {
+	found := make([][]*Obj, len(pairs))
+	for i, p := range pairs {
 		rows, err := cache.sliceSamples(r, p.vehicleID, p.fromTs, p.toTs, true)
 		if err != nil {
 			return nil, err
 		}
-		for _, d := range findDeadheadReturnsSamples(rows, stopIndex, scheduleTripMinutes) {
-			if jsNumber(d.Get("phantomFromTs")) <= p.outTs && jsNumber(d.Get("phantomToTs")) >= p.outTs {
-				found.Set(jsString(d.Get("vehicleId"))+"|"+jsString(d.Get("resumeTs")), d)
-			}
+		found[i] = deadheadsAt(rows, stopIndex, p.outTs)
+	}
+	return joinDeadheads(found), nil
+}
+
+// deadheadsAt is every empty return that covers the direction change at outTs.
+func deadheadsAt(rows []vehicleSample, stopIndex StopIndexFn, outTs float64) []*Obj {
+	return slices.DeleteFunc(findDeadheadReturnsSamples(rows, stopIndex, scheduleTripMinutes), func(d *Obj) bool {
+		return !(jsNumber(d.Get("phantomFromTs")) <= outTs && jsNumber(d.Get("phantomToTs")) >= outTs)
+	})
+}
+
+// joinDeadheads puts the returns of each pair in one list, in the pairs' order,
+// with one entry (the last one found) for each vehicle and return time.
+func joinDeadheads(perPair [][]*Obj) []*Obj {
+	found := newJSMap()
+	for _, ds := range perPair {
+		for _, d := range ds {
+			found.Set(jsString(d.Get("vehicleId"))+"|"+jsString(d.Get("resumeTs")), d)
 		}
 	}
 	res := []*Obj{}
@@ -164,7 +187,7 @@ func (r *dbReader) findDeadheadReturnsDBWith(sc lineScope, candidates []*Obj, ca
 		v, _ := found.Get(k)
 		res = append(res, v.(*Obj))
 	}
-	return res, nil
+	return res
 }
 
 func (h *HistoryDB) describeBackwardLeg(b *Obj) *Obj {
@@ -402,13 +425,23 @@ func (r *dbReader) findDelayJumpsDBWithCache(sc lineScope, candidates []*Obj, ca
 			return nil, err
 		}
 	}
-	found := newJSMap()
-	for _, row := range rises {
+	found := make([][]*Obj, len(rises))
+	for i, row := range rises {
 		rows, err := cache.sliceSamples(r, row.vehicleID, row.prevTs, math.Min(sc.until, row.prevTs+3*3600*1000), false)
 		if err != nil {
 			return nil, err
 		}
-		for _, j := range findDelayJumpsSamples(rows) {
+		found[i] = findDelayJumpsSamples(rows)
+	}
+	return joinDelayJumps(found), nil
+}
+
+// joinDelayJumps puts the jumps of each rise in one list by vehicle and time,
+// with one entry (the first one found) for each vehicle and jump time.
+func joinDelayJumps(perRise [][]*Obj) []*Obj {
+	found := newJSMap()
+	for _, js := range perRise {
+		for _, j := range js {
 			k := jsString(j.Get("vehicleId")) + "|" + jsString(j.Get("jumpTs"))
 			if !found.Has(k) {
 				found.Set(k, j)
@@ -426,7 +459,7 @@ func (r *dbReader) findDelayJumpsDBWithCache(sc lineScope, candidates []*Obj, ca
 		}
 		return res[i].Num("jumpTs") < res[j].Num("jumpTs")
 	})
-	return res, nil
+	return res
 }
 
 const backwardLegRowCap = 200000
@@ -707,32 +740,44 @@ func (r *dbReader) findPhantomStretches(sc lineScope) (*phantomStretches, error)
 		return nil, err
 	}
 	dhPairs := qualifyingDeadheadPairs(c.changes)
+	// The windows of the drops, the pairs and the rises, in that order.
 	windows := make([]vehicleTimeWindow, 0, len(c.drops)+len(dhPairs)+len(c.rises))
 	for _, d := range c.drops {
 		ts := jsNumber(d.Get("timestamp"))
 		windows = append(windows, vehicleTimeWindow{vehicleID: jsString(d.Get("vehicleId")), fromTs: ts - 3*3600*1000, toTs: ts})
 	}
+	firstPair := len(windows)
 	for _, p := range dhPairs {
 		windows = append(windows, vehicleTimeWindow{vehicleID: p.vehicleID, fromTs: p.fromTs, toTs: p.toTs})
 	}
+	firstRise := len(windows)
 	for _, r := range c.rises {
 		pts := jsNumber(r.Get("prevTs"))
 		windows = append(windows, vehicleTimeWindow{vehicleID: jsString(r.Get("vehicleId")), fromTs: pts, toTs: math.Min(sc.until, pts+3*3600*1000)})
 	}
-	cache, err := r.loadVehicleSampleCache(windows, len(dhPairs) > 0)
-	if err != nil {
-		return nil, err
-	}
+	c = phantomCands{} // a month has thousands of them, and the windows say it all
 
-	p := &phantomStretches{backs: backs}
-	if p.relinks, err = r.findTripRelinksDBWith(sc, c.drops, cache, stopIndex); err != nil {
+	// A batch of vehicles at a time, so a month of samples is never held whole.
+	relinks := make([]*Obj, firstPair)
+	deadheads := make([][]*Obj, len(dhPairs))
+	jumps := make([][]*Obj, len(windows)-firstRise)
+	if err := r.eachWindowSamples(windows, func(i int) bool { return i >= firstPair && i < firstRise }, func(i int, rows []vehicleSample) {
+		switch {
+		case i < firstPair:
+			relinks[i] = relinkAt(rows, stopIndex, windows[i].toTs)
+		case i < firstRise:
+			deadheads[i-firstPair] = deadheadsAt(rows, stopIndex, dhPairs[i-firstPair].outTs)
+		default:
+			jumps[i-firstRise] = findDelayJumpsSamples(rows)
+		}
+	}); err != nil {
 		return nil, err
 	}
-	if p.deadheads, err = r.findDeadheadReturnsDBWith(sc, c.changes, cache, stopIndex); err != nil {
-		return nil, err
-	}
-	if p.jumps, err = r.findDelayJumpsDBWithCache(sc, c.rises, cache); err != nil {
-		return nil, err
+	p := &phantomStretches{
+		relinks:   slices.DeleteFunc(relinks, func(o *Obj) bool { return o == nil }),
+		deadheads: joinDeadheads(deadheads),
+		jumps:     joinDelayJumps(jumps),
+		backs:     backs,
 	}
 	p.windows = append(p.windows, p.relinks...)
 	for _, d := range p.deadheads {

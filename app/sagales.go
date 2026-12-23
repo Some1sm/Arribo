@@ -867,7 +867,7 @@ func (p *sagalesPoller) publishCatalog() {
 				GeometryFromStops: len(dm.Coords) == 0,
 			}
 			for _, s := range dm.Stops {
-				rd.Stops = append(rd.Stops, rtLineStop{ID: s.ID, Name: s.Name, Lat: s.Lat, Lon: s.Lon})
+				rd.Stops = append(rd.Stops, &rtLineStop{ID: s.ID, Name: s.Name, Lat: s.Lat, Lon: s.Lon})
 			}
 			prof.Directions = append(prof.Directions, rd)
 		}

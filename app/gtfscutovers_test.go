@@ -73,7 +73,7 @@ func makeTestEmtCatalogOp(routeCode string) *rtCatalogOp {
 					{
 						DirectionID: 0,
 						Headsign:    "Centre",
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "ST1", Name: "Stop 1"},
 							{ID: "ST2", Name: "Stop 2"},
 						},

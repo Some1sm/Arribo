@@ -185,11 +185,11 @@ func TestSpeedDirections(t *testing.T) {
 
 func busSpeedTestCatalog(t *testing.T) {
 	t.Helper()
-	line := func(p [][2]float64, dir int, stops ...rtLineStop) rtLineDirection {
+	line := func(p [][2]float64, dir int, stops ...*rtLineStop) rtLineDirection {
 		return rtLineDirection{DirectionID: dir, Headsign: stops[len(stops)-1].Name, Stops: stops, Geometry: p}
 	}
-	stop := func(name string, m float64) rtLineStop {
-		return rtLineStop{ID: name, Name: name, Lat: atMetre(m).Lat, Lon: atMetre(m).Lon}
+	stop := func(name string, m float64) *rtLineStop {
+		return &rtLineStop{ID: name, Name: name, Lat: atMetre(m).Lat, Lon: atMetre(m).Lon}
 	}
 	a, b, c := stop("A", 200), stop("B", 1200), stop("C", 2200)
 	prof := &rtLineProfile{Code: "7", Directions: []rtLineDirection{line(northLine(3), 0, a, b, c), line(reversedPath(northLine(3)), 1, c, b, a)}}

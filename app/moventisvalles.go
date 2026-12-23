@@ -204,7 +204,7 @@ func buildMovLineRouteAndProfile(agencyID string, seedID int, l movLine, routes 
 			GeometryFromStops: true,
 		}
 		for _, st := range rt.Stops {
-			d.Stops = append(d.Stops, rtLineStop{
+			d.Stops = append(d.Stops, &rtLineStop{
 				ID:       strconv.Itoa(st.ID),
 				Name:     cleanMovStopName(st.Name),
 				Lat:      st.Lat,

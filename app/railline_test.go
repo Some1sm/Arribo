@@ -237,7 +237,7 @@ func TestRailLineDetails(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Dest",
-					Stops:       []rtLineStop{{ID: "S1", Name: "Stop 1", Lat: 41.4, Lon: 2.1}},
+					Stops:       []*rtLineStop{{ID: "S1", Name: "Stop 1", Lat: 41.4, Lon: 2.1}},
 					Geometry:    nil,
 				}},
 			},
@@ -853,7 +853,7 @@ func TestRailDeparturesHandlerAndOperators(t *testing.T) {
 					Code: code,
 					Directions: []rtLineDirection{{
 						DirectionID: 0,
-						Stops:       []rtLineStop{stop},
+						Stops:       []*rtLineStop{&stop},
 					}},
 				},
 			},
@@ -1071,9 +1071,9 @@ func TestRailAttribution(t *testing.T) {
 
 func benchmarkRailLineFixture() (operatorInfo, *rtCatalogOp, string, time.Time) {
 	makeDir := func(dirID int, headsign string) rtLineDirection {
-		stops := make([]rtLineStop, 30)
+		stops := make([]*rtLineStop, 30)
 		for i := range stops {
-			stops[i] = rtLineStop{
+			stops[i] = &rtLineStop{
 				ID:       "ST_" + numToString(float64(dirID*100+i)),
 				StopCode: "C" + numToString(float64(dirID*100+i)),
 				Name:     "Estació " + numToString(float64(i+1)),
@@ -1145,7 +1145,7 @@ func TestRailLineDetailsFallbacksAndOperatorLiveDispatchOffline(t *testing.T) {
 					{
 						DirectionID: 0,
 						Headsign:    "",
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "A", Name: "Stop A", Lat: 41.40, Lon: 2.12},
 							{ID: "B", Name: "Stop B", Lat: 41.41, Lon: 2.13},
 						},
@@ -1177,7 +1177,7 @@ func TestRailLineDetailsFallbacksAndOperatorLiveDispatchOffline(t *testing.T) {
 					Directions: []rtLineDirection{{
 						DirectionID: 0,
 						Headsign:    "Centre",
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "101", Name: "Stop 1", Lat: 41.540, Lon: 2.440},
 							{ID: "102", Name: "Stop 2", Lat: 41.545, Lon: 2.445},
 						},
@@ -1409,7 +1409,7 @@ func TestRailLineTrainsRenfeMapEnrichmentAndFindNearestProfileStop(t *testing.T)
 	}
 	prof := &rtLineProfile{
 		Directions: []rtLineDirection{{
-			Stops: []rtLineStop{
+			Stops: []*rtLineStop{
 				{ID: "ZERO", Lat: 0, Lon: 0},
 				{ID: "FAR", Lat: 42.00, Lon: 3.00},
 			},
@@ -1795,7 +1795,7 @@ func TestMoventisLleida401DelegatesToZeroBasedTwoStopGencatL0755(t *testing.T) {
 				Code: "401",
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "55001", Name: "Alcarràs", Lat: 41.5630, Lon: 0.5240},
 						{ID: "55002", Name: "Torres de Segre", Lat: 41.5340, Lon: 0.5140},
 					},
@@ -1850,7 +1850,7 @@ func TestMovSarbusHybridLiveTrackingAndOnDemand(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Barcelona",
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "12001", Name: "Sabadell", Lat: 41.546, Lon: 2.108},
 						{ID: "12002", Name: "Barcelona", Lat: 41.430, Lon: 2.183},
 					},
@@ -1862,7 +1862,7 @@ func TestMovSarbusHybridLiveTrackingAndOnDemand(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Nucli",
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "9071", Name: "Mira-sol", Lat: 41.470, Lon: 2.060},
 						{ID: "9072", Name: "Sant Cugat Centre", Lat: 41.474, Lon: 2.086},
 					},
@@ -1875,7 +1875,7 @@ func TestMovSarbusHybridLiveTrackingAndOnDemand(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Les Planes",
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "9101", Name: "Les Planes", Lat: 41.430, Lon: 2.090},
 						{ID: "9102", Name: "FGC Les Planes", Lat: 41.428, Lon: 2.092},
 					},
@@ -1887,7 +1887,7 @@ func TestMovSarbusHybridLiveTrackingAndOnDemand(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Valldoreix",
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "9201", Name: "Estació Valldoreix", Lat: 41.459, Lon: 2.068},
 						{ID: "9202", Name: "Can Cadena", Lat: 41.462, Lon: 2.060},
 					},
@@ -2000,7 +2000,7 @@ func TestRailLineDetailsGencatAndAmbAttribution(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Tremp",
-					Stops:       []rtLineStop{{ID: "LL1", Name: "Lleida", Lat: 41.617, Lon: 0.620}},
+					Stops:       []*rtLineStop{{ID: "LL1", Name: "Lleida", Lat: 41.617, Lon: 0.620}},
 					Geometry:    [][2]float64{{41.617, 0.620}, {42.167, 0.895}},
 				}},
 			},
@@ -2009,7 +2009,7 @@ func TestRailLineDetailsGencatAndAmbAttribution(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Bigues",
-					Stops:       []rtLineStop{{ID: "CM1", Name: "Caldes de Montbui", Lat: 41.634, Lon: 2.164}},
+					Stops:       []*rtLineStop{{ID: "CM1", Name: "Caldes de Montbui", Lat: 41.634, Lon: 2.164}},
 					Geometry:    [][2]float64{{41.634, 2.164}, {41.675, 2.210}},
 				}},
 			},
@@ -2027,7 +2027,7 @@ func TestRailLineDetailsGencatAndAmbAttribution(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Badalona",
-					Stops:       []rtLineStop{{ID: "S1", Name: "Pl. Sants", Lat: 41.375, Lon: 2.135}},
+					Stops:       []*rtLineStop{{ID: "S1", Name: "Pl. Sants", Lat: 41.375, Lon: 2.135}},
 					Geometry:    [][2]float64{{41.375, 2.135}, {41.440, 2.230}},
 				}},
 			},

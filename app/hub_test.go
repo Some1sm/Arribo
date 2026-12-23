@@ -84,7 +84,7 @@ func TestHHubConnectionsRadiusClampingAndExclude(t *testing.T) {
 				Code: "L6",
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "FGC_ST1", Name: "Estació Nord", Lat: baseLat + 0.00027, Lon: baseLon},
 					},
 				}},
@@ -190,7 +190,7 @@ func TestHHubConnectionsDedupSortCapAndTruncated(t *testing.T) {
 				Code: "L6",
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "FGC_FAR", Name: "FGC Lluny", Lat: baseLat + 0.00081, Lon: baseLon},
 						{ID: "FGC_NEAR", Name: "FGC Prop", Lat: baseLat + 0.00036, Lon: baseLon},
 					},
@@ -208,7 +208,7 @@ func TestHHubConnectionsDedupSortCapAndTruncated(t *testing.T) {
 				Code: "L1",
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "1.101", Name: "Metro Centre", Lat: baseLat + 0.00054, Lon: baseLon},
 					},
 				}},
@@ -225,7 +225,7 @@ func TestHHubConnectionsDedupSortCapAndTruncated(t *testing.T) {
 				Code: "T1",
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "TRAM_1", Name: "Tram Plaça", Lat: baseLat + 0.00027, Lon: baseLon},
 					},
 				}},
@@ -242,7 +242,7 @@ func TestHHubConnectionsDedupSortCapAndTruncated(t *testing.T) {
 				Code: "H10",
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "AMB_1", Name: "AMB Parada", Lat: baseLat + 0.00013, Lon: baseLon},
 					},
 				}},
@@ -294,7 +294,7 @@ func TestHHubConnectionsDedupSortCapAndTruncated(t *testing.T) {
 			Code: code,
 			Directions: []rtLineDirection{{
 				DirectionID: 0,
-				Stops: []rtLineStop{{
+				Stops: []*rtLineStop{{
 					ID:   fmt.Sprintf("AMB_S%02d", i),
 					Name: fmt.Sprintf("Parada %02d", i),
 					Lat:  baseLat + float64(i)*0.00002,
@@ -338,7 +338,7 @@ func TestHHubConnectionsOmittedExcludeLineId(t *testing.T) {
 				Code: "L6",
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "FGC_ST1", Name: "Estació Nord", Lat: baseLat + 0.00027, Lon: baseLon},
 					},
 				}},
@@ -416,7 +416,7 @@ func TestHHubConnectionsDeterminismAtCutoff(t *testing.T) {
 				Code: code,
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
-					Stops: []rtLineStop{{
+					Stops: []*rtLineStop{{
 						ID:   ag + "_S",
 						Name: "Hub Stop",
 						Lat:  baseLat,

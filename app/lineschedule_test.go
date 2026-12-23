@@ -54,7 +54,7 @@ func TestGencatBusSpatialDedup(t *testing.T) {
 	// Moventis C-10 in Mataró-Barcelona
 	movC10 := &rtLineProfile{
 		Code: "C-10",
-		Directions: []rtLineDirection{{Stops: []rtLineStop{
+		Directions: []rtLineDirection{{Stops: []*rtLineStop{
 			{Lat: 41.5381, Lon: 2.4447},
 			{Lat: 41.4820, Lon: 2.3180},
 			{Lat: 41.3902, Lon: 2.1801},
@@ -64,20 +64,20 @@ func TestGencatBusSpatialDedup(t *testing.T) {
 	// Girona L1 in Girona
 	girL1 := &rtLineProfile{
 		Code:       "L1",
-		Directions: []rtLineDirection{{Stops: []rtLineStop{{Lat: 41.98, Lon: 2.82}, {Lat: 41.97, Lon: 2.81}}}},
+		Directions: []rtLineDirection{{Stops: []*rtLineStop{{Lat: 41.98, Lon: 2.82}, {Lat: 41.97, Lon: 2.81}}}},
 	}
 	recordDedicatedBus(idx, gironaAgencyID, "L1", girL1)
 	// Reus Transport L11 and L33 in Reus (~6 km from Vila-seca)
 	reusL11 := &rtLineProfile{
 		Code: "L11",
-		Directions: []rtLineDirection{{Stops: []rtLineStop{
+		Directions: []rtLineDirection{{Stops: []*rtLineStop{
 			{Lat: 41.1557, Lon: 1.1069},
 			{Lat: 41.1490, Lon: 1.1120},
 		}}},
 	}
 	reusL33 := &rtLineProfile{
 		Code: "L33",
-		Directions: []rtLineDirection{{Stops: []rtLineStop{
+		Directions: []rtLineDirection{{Stops: []*rtLineStop{
 			{Lat: 41.1560, Lon: 1.1080},
 			{Lat: 41.1470, Lon: 1.1150},
 		}}},
@@ -87,14 +87,14 @@ func TestGencatBusSpatialDedup(t *testing.T) {
 	// Calafell atm_urban CAL-L1 and CAL-L2 (~4.5 km from El Vendrell)
 	calL1 := &rtLineProfile{
 		Code: "CAL-L1",
-		Directions: []rtLineDirection{{Stops: []rtLineStop{
+		Directions: []rtLineDirection{{Stops: []*rtLineStop{
 			{Lat: 41.1900, Lon: 1.5680},
 			{Lat: 41.1960, Lon: 1.5750},
 		}}},
 	}
 	calL2 := &rtLineProfile{
 		Code: "CAL-L2",
-		Directions: []rtLineDirection{{Stops: []rtLineStop{
+		Directions: []rtLineDirection{{Stops: []*rtLineStop{
 			{Lat: 41.1910, Lon: 1.5690},
 			{Lat: 41.1980, Lon: 1.5760},
 		}}},
@@ -105,7 +105,7 @@ func TestGencatBusSpatialDedup(t *testing.T) {
 	// gencat_bus C10 overlapping moventis:C-10 in Mataró-Barcelona -> duplicate!
 	gcC10 := &rtLineProfile{
 		Code: "0010",
-		Directions: []rtLineDirection{{Stops: []rtLineStop{
+		Directions: []rtLineDirection{{Stops: []*rtLineStop{
 			{Lat: 41.5385, Lon: 2.4450},
 			{Lat: 41.4830, Lon: 2.3190},
 			{Lat: 41.3910, Lon: 2.1810},
@@ -118,14 +118,14 @@ func TestGencatBusSpatialDedup(t *testing.T) {
 	// gencat_bus L11 and L33 in Vila-seca (~6 km from Reus) -> NOT duplicates!
 	vilaSecaL11 := &rtLineProfile{
 		Code: "0711",
-		Directions: []rtLineDirection{{Stops: []rtLineStop{
+		Directions: []rtLineDirection{{Stops: []*rtLineStop{
 			{Lat: 41.1108, Lon: 1.1456},
 			{Lat: 41.1060, Lon: 1.1520},
 		}}},
 	}
 	vilaSecaL33 := &rtLineProfile{
 		Code: "0733",
-		Directions: []rtLineDirection{{Stops: []rtLineStop{
+		Directions: []rtLineDirection{{Stops: []*rtLineStop{
 			{Lat: 41.1112, Lon: 1.1460},
 			{Lat: 41.1050, Lon: 1.1510},
 		}}},
@@ -140,14 +140,14 @@ func TestGencatBusSpatialDedup(t *testing.T) {
 	// gencat_bus L1 and L2 in El Vendrell -> NOT shadowed by Girona L1 or Calafell CAL-L1/CAL-L2!
 	gcVendrellL1 := &rtLineProfile{
 		Code: "0801",
-		Directions: []rtLineDirection{{Stops: []rtLineStop{
+		Directions: []rtLineDirection{{Stops: []*rtLineStop{
 			{Lat: 41.2200, Lon: 1.5350},
 			{Lat: 41.2160, Lon: 1.5400},
 		}}},
 	}
 	gcVendrellL2 := &rtLineProfile{
 		Code: "0802",
-		Directions: []rtLineDirection{{Stops: []rtLineStop{
+		Directions: []rtLineDirection{{Stops: []*rtLineStop{
 			{Lat: 41.2210, Lon: 1.5340},
 			{Lat: 41.2170, Lon: 1.5410},
 		}}},
@@ -163,9 +163,9 @@ func TestGencatBusSpatialDedup(t *testing.T) {
 func TestGencatBusMultiTokenLPrefixAndSubAgencyOverlap(t *testing.T) {
 	idx := newDedicatedBusIndex()
 	prof := func(code string, pts ...[2]float64) *rtLineProfile {
-		stops := make([]rtLineStop, len(pts))
+		stops := make([]*rtLineStop, len(pts))
 		for i, p := range pts {
-			stops[i] = rtLineStop{Lat: p[0], Lon: p[1]}
+			stops[i] = &rtLineStop{Lat: p[0], Lon: p[1]}
 		}
 		return &rtLineProfile{Code: code, Directions: []rtLineDirection{{Stops: stops}}}
 	}
@@ -238,8 +238,8 @@ func TestGencatBusMultiTokenLPrefixAndSubAgencyOverlap(t *testing.T) {
 	tamariuBothDirs := &rtLineProfile{
 		Code: "L1148",
 		Directions: []rtLineDirection{
-			{Stops: []rtLineStop{{Lat: 41.9170, Lon: 3.1630}, {Lat: 41.9220, Lon: 3.1850}, {Lat: 41.9190, Lon: 3.2070}}},
-			{Stops: []rtLineStop{{Lat: 41.9190, Lon: 3.2070}, {Lat: 41.9220, Lon: 3.1850}, {Lat: 41.9171, Lon: 3.1631}}},
+			{Stops: []*rtLineStop{{Lat: 41.9170, Lon: 3.1630}, {Lat: 41.9220, Lon: 3.1850}, {Lat: 41.9190, Lon: 3.2070}}},
+			{Stops: []*rtLineStop{{Lat: 41.9190, Lon: 3.2070}, {Lat: 41.9220, Lon: 3.1850}, {Lat: 41.9171, Lon: 3.1631}}},
 		},
 	}
 	if isGencatBusDuplicate("L1148", "SARFA SL", tamariuBothDirs, idx) {
@@ -271,19 +271,19 @@ func TestFindGencatBusScheduleMatchSpatialDisambiguation(t *testing.T) {
 			{Code: "0102", DisplayCode: "e1", Name: "Tarragona - El Vendrell"},
 		},
 		Profiles: map[string]*rtLineProfile{
-			"0101": {Code: "0101", Directions: []rtLineDirection{{Stops: []rtLineStop{{Lat: 41.546, Lon: 2.108}, {Lat: 41.422, Lon: 2.187}}}}},
-			"0102": {Code: "0102", Directions: []rtLineDirection{{Stops: []rtLineStop{{Lat: 41.119, Lon: 1.245}, {Lat: 41.220, Lon: 1.535}}}}},
+			"0101": {Code: "0101", Directions: []rtLineDirection{{Stops: []*rtLineStop{{Lat: 41.546, Lon: 2.108}, {Lat: 41.422, Lon: 2.187}}}}},
+			"0102": {Code: "0102", Directions: []rtLineDirection{{Stops: []*rtLineStop{{Lat: 41.119, Lon: 1.245}, {Lat: 41.220, Lon: 1.535}}}}},
 		},
 	})
 	t.Cleanup(func() { rtCatalog.Delete(gencatBusAgencyID) })
 
-	srcSab := &rtLineProfile{Directions: []rtLineDirection{{Stops: []rtLineStop{{Lat: 41.544, Lon: 2.109}, {Lat: 41.425, Lon: 2.185}}}}}
+	srcSab := &rtLineProfile{Directions: []rtLineDirection{{Stops: []*rtLineStop{{Lat: 41.544, Lon: 2.109}, {Lat: 41.425, Lon: 2.185}}}}}
 	gotCode, gotProf, ok := findGencatBusScheduleMatch(movVallesAgencyID, "e1", srcSab)
 	if !ok || gotCode != "0101" || gotProf == nil {
 		t.Fatalf("findGencatBusScheduleMatch(e1, Sabadell) = (%q, %v, %v), want (0101, non-nil, true)", gotCode, gotProf, ok)
 	}
 
-	srcTar := &rtLineProfile{Directions: []rtLineDirection{{Stops: []rtLineStop{{Lat: 41.120, Lon: 1.250}, {Lat: 41.218, Lon: 1.530}}}}}
+	srcTar := &rtLineProfile{Directions: []rtLineDirection{{Stops: []*rtLineStop{{Lat: 41.120, Lon: 1.250}, {Lat: 41.218, Lon: 1.530}}}}}
 	gotCode, gotProf, ok = findGencatBusScheduleMatch("", "e1", srcTar)
 	if !ok || gotCode != "0102" || gotProf == nil {
 		t.Fatalf("findGencatBusScheduleMatch(e1, Tarragona) = (%q, %v, %v), want (0102, non-nil, true)", gotCode, gotProf, ok)
@@ -462,7 +462,7 @@ func TestBuildRailLineScheduleWeekdayFallback(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Estació Rubí",
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "S1", Name: "Can Serrafossà"},
 						{ID: "S2", Name: "Estació Rubí"},
 					},
@@ -714,7 +714,7 @@ func TestFindGencatBusScheduleMatchAliases(t *testing.T) {
 	mkProf := func(code string, lat, lon float64) *rtLineProfile {
 		return &rtLineProfile{
 			Code:       code,
-			Directions: []rtLineDirection{{Stops: []rtLineStop{{ID: "S1", Lat: lat, Lon: lon}}}},
+			Directions: []rtLineDirection{{Stops: []*rtLineStop{{ID: "S1", Lat: lat, Lon: lon}}}},
 		}
 	}
 	gbOp := &rtCatalogOp{
@@ -1301,7 +1301,7 @@ func TestBuildRailLineScheduleMidpointReuseAndWeekdayPriority(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Terminus",
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "S1", Name: "Branch Start"},
 						{ID: "S2", Name: "Stop 2"},
 						{ID: "S3", Name: "Midpoint Hub"},
@@ -1401,12 +1401,12 @@ func TestBuildRailLineScheduleQueryBudget2DirWeekendOnly(t *testing.T) {
 					{
 						DirectionID: 0,
 						Headsign:    "Stop A4",
-						Stops:       []rtLineStop{{ID: "A1"}, {ID: "A2"}, {ID: "A3"}, {ID: "A4"}},
+						Stops:       []*rtLineStop{{ID: "A1"}, {ID: "A2"}, {ID: "A3"}, {ID: "A4"}},
 					},
 					{
 						DirectionID: 1,
 						Headsign:    "Stop A1",
-						Stops:       []rtLineStop{{ID: "A4"}, {ID: "A3"}, {ID: "A2"}, {ID: "A1"}},
+						Stops:       []*rtLineStop{{ID: "A4"}, {ID: "A3"}, {ID: "A2"}, {ID: "A1"}},
 					},
 				},
 			},
@@ -1594,11 +1594,11 @@ func buildBench120kTimetable(b *testing.B) (*rtTimetable, string, *rtCatalogOp) 
 	}
 	b.Cleanup(func() { _ = tt.db.Close() })
 
-	fwdStops := make([]rtLineStop, 20)
-	revStops := make([]rtLineStop, 20)
+	fwdStops := make([]*rtLineStop, 20)
+	revStops := make([]*rtLineStop, 20)
 	for i := 0; i < 20; i++ {
-		fwdStops[i] = rtLineStop{ID: fmt.Sprintf("S%02d", i+1)}
-		revStops[i] = rtLineStop{ID: fmt.Sprintf("S%02d", 20-i)}
+		fwdStops[i] = &rtLineStop{ID: fmt.Sprintf("S%02d", i+1)}
+		revStops[i] = &rtLineStop{ID: fmt.Sprintf("S%02d", 20-i)}
 	}
 	op := &rtCatalogOp{
 		AgencyID: rubibusAgencyID,
@@ -1700,7 +1700,7 @@ func TestBuildRailLineScheduleActiveFeedExpiringSoon(t *testing.T) {
 					Directions: []rtLineDirection{{
 						DirectionID: 0,
 						Headsign:    "Centre",
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "S1", Name: "Origin"},
 							{ID: "S2", Name: "Centre"},
 						},
@@ -1846,7 +1846,7 @@ func TestBuildRailLineScheduleMondayThursdayRoute(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Stop 2",
-					Stops:       []rtLineStop{{ID: "S1", Name: "Stop 1"}, {ID: "S2", Name: "Stop 2"}},
+					Stops:       []*rtLineStop{{ID: "S1", Name: "Stop 1"}, {ID: "S2", Name: "Stop 2"}},
 				}},
 			},
 		},
@@ -1927,7 +1927,7 @@ func TestBuildRailLineScheduleHolidayOnlyRouteActiveFeed(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Centre",
-					Stops:       []rtLineStop{{ID: "S1", Name: "Can Rull"}, {ID: "S2", Name: "Centre"}},
+					Stops:       []*rtLineStop{{ID: "S1", Name: "Can Rull"}, {ID: "S2", Name: "Centre"}},
 				}},
 			},
 		},
@@ -1995,7 +1995,7 @@ func TestBuildRailLineScheduleSaturdayOnlyRouteWithPastSundayHoliday(t *testing.
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Hospital",
-					Stops:       []rtLineStop{{ID: "S1", Name: "Estació"}, {ID: "S2", Name: "Hospital"}},
+					Stops:       []*rtLineStop{{ID: "S1", Name: "Estació"}, {ID: "S2", Name: "Hospital"}},
 				}},
 			},
 		},
@@ -2023,10 +2023,10 @@ func TestBuildRailLineScheduleSaturdayOnlyRouteWithPastSundayHoliday(t *testing.
 
 func TestCrossAgencyBusDedupAmbVsMoventisSarbus(t *testing.T) {
 	mkProf := func(code string, pts ...[2]float64) *rtLineProfile {
-		stops := make([]rtLineStop, len(pts))
+		stops := make([]*rtLineStop, len(pts))
 		geom := make([][2]float64, len(pts))
 		for i, p := range pts {
-			stops[i] = rtLineStop{ID: fmt.Sprintf("%s-S%d", code, i+1), Name: fmt.Sprintf("Stop %d", i+1), Lat: p[0], Lon: p[1]}
+			stops[i] = &rtLineStop{ID: fmt.Sprintf("%s-S%d", code, i+1), Name: fmt.Sprintf("Stop %d", i+1), Lat: p[0], Lon: p[1]}
 			geom[i] = p
 		}
 		return &rtLineProfile{
@@ -2417,7 +2417,7 @@ func TestRollingFeedScheduleProbeUsesServiceEndDate(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Terminus",
-					Stops:       []rtLineStop{{ID: "S1", Name: "Origin"}, {ID: "S2", Name: "Terminus"}},
+					Stops:       []*rtLineStop{{ID: "S1", Name: "Origin"}, {ID: "S2", Name: "Terminus"}},
 				}},
 			},
 		},
@@ -2467,9 +2467,9 @@ func TestRollingFeedScheduleProbeUsesServiceEndDate(t *testing.T) {
 }
 
 func mkTestStopProfile(code string, pts ...[2]float64) *rtLineProfile {
-	stops := make([]rtLineStop, len(pts))
+	stops := make([]*rtLineStop, len(pts))
 	for i, p := range pts {
-		stops[i] = rtLineStop{
+		stops[i] = &rtLineStop{
 			ID:  fmt.Sprintf("%s_S%d", code, i+1),
 			Lat: p[0],
 			Lon: p[1],
@@ -3528,9 +3528,9 @@ func TestMovSarbusCatalogTADClassificationAndZeroStopOmission(t *testing.T) {
 			{Code: "TAD CB", Name: "TRANSPORT A DEMANDA CAN BARATA", RouteIDs: []string{"703"}},
 		},
 		Profiles: map[string]*rtLineProfile{
-			"L1":     {Code: "L1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "9072", Name: "Mira-sol", Lat: 41.47, Lon: 2.06}}}}},
-			"TAD LP": {Code: "TAD LP", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "9101", Name: "Les Planes", Lat: 41.43, Lon: 2.09}}}}},
-			"TAD CT": {Code: "TAD CT", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "9102", Name: "Can Trabal", Lat: 41.46, Lon: 2.08}}}}},
+			"L1":     {Code: "L1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "9072", Name: "Mira-sol", Lat: 41.47, Lon: 2.06}}}}},
+			"TAD LP": {Code: "TAD LP", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "9101", Name: "Les Planes", Lat: 41.43, Lon: 2.09}}}}},
+			"TAD CT": {Code: "TAD CT", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "9102", Name: "Can Trabal", Lat: 41.46, Lon: 2.08}}}}},
 			// TAD CB intentionally has no stop profile (totalStops == 0).
 		},
 	}

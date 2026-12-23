@@ -318,8 +318,8 @@ type rtLineStop struct {
 type rtLineDirection struct {
 	DirectionID int
 	Headsign    string
-	Stops       []rtLineStop
-	Geometry    [][2]float64 // [lat, lon]
+	Stops       []*rtLineStop // shared between the lines that pass there: never changed in place
+	Geometry    [][2]float64  // [lat, lon]
 	// No published path; ByRoad: it follows the likely road all the same (roadshapes.go).
 	GeometryFromStops, GeometryByRoad bool
 	Trips                             int    // trips of the line in this direction in the timetable
@@ -475,7 +475,7 @@ func (t *rtTimetable) lineProfiles(ctx context.Context) ([]rtLineProfile, error)
 				}
 			}
 			if len(d.Geometry) < 2 {
-				d.Geometry, d.GeometryFromStops = nil, true
+				d.Geometry, d.GeometryFromStops = make([][2]float64, 0, len(d.Stops)), true
 				for _, s := range d.Stops {
 					d.Geometry = append(d.Geometry, [2]float64{s.Lat, s.Lon})
 				}
@@ -528,7 +528,7 @@ func (t *rtTimetable) queryLineProfileTrips(ctx context.Context, useStopCount bo
 }
 
 // tripStops is a trip's stations in stop_sequence order.
-func (t *rtTimetable) tripStops(ctx context.Context, tripID string) ([]rtLineStop, error) {
+func (t *rtTimetable) tripStops(ctx context.Context, tripID string) ([]*rtLineStop, error) {
 	stopCodeExpr := "''"
 	if t.hasStopCodes(ctx) {
 		stopCodeExpr = "COALESCE(s.stop_code, '')"
@@ -540,9 +540,9 @@ func (t *rtTimetable) tripStops(ctx context.Context, tripID string) ([]rtLineSto
 		return nil, err
 	}
 	defer rows.Close()
-	var out []rtLineStop
+	var out []*rtLineStop
 	for rows.Next() {
-		var s rtLineStop
+		s := new(rtLineStop)
 		var lat, lon sql.NullFloat64
 		if err := rows.Scan(&s.ID, &s.Name, &lat, &lon, &s.StopCode); err != nil {
 			return nil, err
@@ -588,8 +588,8 @@ func (t *rtTimetable) queryBatchIDs(ctx context.Context, ids []string, buildQuer
 }
 
 // tripStopsBatch loads stations in stop_sequence order for all tripIDs in 500-ID chunks.
-func (t *rtTimetable) tripStopsBatch(ctx context.Context, tripIDs []string) (map[string][]rtLineStop, error) {
-	got := stopsOnce{byTrip: make(map[string][]rtLineStop, len(tripIDs)), known: map[string]rtLineStop{}}
+func (t *rtTimetable) tripStopsBatch(ctx context.Context, tripIDs []string) (map[string][]*rtLineStop, error) {
+	got := stopsOnce{byTrip: make(map[string][]*rtLineStop, len(tripIDs)), known: map[string]*rtLineStop{}}
 	if len(tripIDs) == 0 {
 		return got.byTrip, nil
 	}

@@ -55,7 +55,7 @@ func TestReusEstimateLineBuses(t *testing.T) {
 		Directions: []rtLineDirection{{
 			DirectionID: 0,
 			Headsign:    "Barri Gaudí",
-			Stops: []rtLineStop{
+			Stops: []*rtLineStop{
 				{ID: "1", Name: "Montserrat", Lat: 41.145, Lon: 1.100},
 				{ID: "2", Name: "Oques", Lat: 41.155, Lon: 1.105},
 				{ID: "3", Name: "Barri Gaudí", Lat: 41.165, Lon: 1.110},
@@ -663,7 +663,7 @@ func TestReusBusLineBusesAndAllVehicles(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Barri Gaudí",
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "1", Name: "Montserrat", Lat: 41.145, Lon: 1.100},
 						{ID: "2", Name: "Oques", Lat: 41.155, Lon: 1.105},
 						{ID: "3", Name: "Barri Gaudí", Lat: 41.165, Lon: 1.110},
@@ -880,7 +880,7 @@ func TestReusReadTimeAgingAndExpiration(t *testing.T) {
 		Directions: []rtLineDirection{{
 			DirectionID: 0,
 			Headsign:    "Barri Gaudí",
-			Stops: []rtLineStop{
+			Stops: []*rtLineStop{
 				{ID: "1", Name: "Montserrat", Lat: 41.145, Lon: 1.100},
 				{ID: "2", Name: "Oques", Lat: 41.155, Lon: 1.105},
 				{ID: "3", Name: "Barri Gaudí", Lat: 41.165, Lon: 1.110},
@@ -1068,7 +1068,7 @@ func TestReusFetchAndLineStatusSeparation(t *testing.T) {
 				Code: "L31",
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "1", Name: "S1", Lat: 41.145, Lon: 1.100},
 						{ID: "2", Name: "S2", Lat: 41.155, Lon: 1.105},
 						{ID: "3", Name: "S3", Lat: 41.165, Lon: 1.110},
@@ -1130,7 +1130,7 @@ func makeSyntheticReusCatalog(codes []string) *rtCatalogOp {
 			Directions: []rtLineDirection{{
 				DirectionID: 0,
 				Headsign:    "Dest " + code,
-				Stops: []rtLineStop{
+				Stops: []*rtLineStop{
 					{ID: fmt.Sprintf("%d", baseID+1), Name: code + "-S1", Lat: 41.145, Lon: 1.100},
 					{ID: fmt.Sprintf("%d", baseID+2), Name: code + "-S2", Lat: 41.155, Lon: 1.105},
 					{ID: fmt.Sprintf("%d", baseID+3), Name: code + "-S3", Lat: 41.165, Lon: 1.110},
@@ -1350,7 +1350,7 @@ func TestReusLongRouteL50PredictionsAndDelaySampling(t *testing.T) {
 		Directions: []rtLineDirection{{
 			DirectionID: 0,
 			Headsign:    "Centre",
-			Stops: []rtLineStop{
+			Stops: []*rtLineStop{
 				{ID: "1", Name: "Start", Lat: 41.145, Lon: 1.100},
 				{ID: "2", Name: "Mid", Lat: 41.155, Lon: 1.105},
 				{ID: "3", Name: "End", Lat: 41.165, Lon: 1.110},
@@ -1371,7 +1371,7 @@ func TestReusLongRouteL50PredictionsAndDelaySampling(t *testing.T) {
 		Directions: []rtLineDirection{{
 			DirectionID: 0,
 			Headsign:    "Aeroport de Reus",
-			Stops: []rtLineStop{
+			Stops: []*rtLineStop{
 				{ID: "1", Name: "Estació", Lat: 41.150, Lon: 1.100},
 				{ID: "2", Name: "Centre", Lat: 41.150, Lon: 1.150},
 				{ID: "3", Name: "Aeroport", Lat: 41.150, Lon: 1.235},
@@ -1463,7 +1463,7 @@ func TestReusBusLineBusRecordsSkipsSharedStopLiveDelay(t *testing.T) {
 			{
 				DirectionID: 0,
 				Headsign:    "Barri Gaudí",
-				Stops: []rtLineStop{
+				Stops: []*rtLineStop{
 					{ID: "4", Name: "Origen 0", Lat: 41.140, Lon: 1.095},
 					{ID: "1", Name: "Montserrat", Lat: 41.145, Lon: 1.100},
 					{ID: "2", Name: "Oques", Lat: 41.155, Lon: 1.105},
@@ -1472,7 +1472,7 @@ func TestReusBusLineBusRecordsSkipsSharedStopLiveDelay(t *testing.T) {
 			{
 				DirectionID: 1,
 				Headsign:    "Montserrat",
-				Stops: []rtLineStop{
+				Stops: []*rtLineStop{
 					{ID: "5", Name: "Origen 1", Lat: 41.170, Lon: 1.115},
 					{ID: "2", Name: "Oques", Lat: 41.155, Lon: 1.105},
 					{ID: "3", Name: "Barri Gaudí", Lat: 41.165, Lon: 1.110},

@@ -25,7 +25,7 @@ func TestMetroLinePageListsPredictedTrains(t *testing.T) {
 		AgencyID: tmbAgencyID,
 		Mode:     "metro",
 		Lines:    []rtRoute{{Code: "L1", Name: "Hospital de Bellvitge - Fondo", Color: "#E2001A"}},
-		Profiles: map[string]*rtLineProfile{"L1": {Code: "L1", Directions: []rtLineDirection{{Stops: []rtLineStop{
+		Profiles: map[string]*rtLineProfile{"L1": {Code: "L1", Directions: []rtLineDirection{{Stops: []*rtLineStop{
 			{ID: "1.111", Name: "Hospital de Bellvitge", Lat: 41.344, Lon: 2.107},
 			{ID: "1.112", Name: "Bellvitge", Lat: 41.351, Lon: 2.111},
 			{ID: "1.113", Name: "Av. Carrilet", Lat: 41.358, Lon: 2.103},

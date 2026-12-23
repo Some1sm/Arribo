@@ -656,7 +656,7 @@ func gironaScoreDirection(agencyID string, d *rtLineDirection, catStops []girona
 	score := 0.0
 	matchedIndices := make([]int, 0, len(d.Stops))
 	for _, st := range d.Stops {
-		code := gironaStopCodi(agencyID, st)
+		code := gironaStopCodi(agencyID, *st)
 		if code != "" {
 			if idx, ok := catCodeIdx[code]; ok {
 				if oppCodes[code] {
@@ -1591,14 +1591,14 @@ func gironaBusLineBusRecords(ctx context.Context, agencyID string, op *rtCatalog
 			if st.ID == "" {
 				continue
 			}
-			codi := gironaStopCodiForLine(agencyID, lineNum, dirWord, st, si, len(d.Stops))
+			codi := gironaStopCodiForLine(agencyID, lineNum, dirWord, *st, si, len(d.Stops))
 			if codi == "" {
 				continue
 			}
 			if gironaIsWeekendOnlyStop(st.Name, cat.stopNameByCodi(dirWord, codi), now) {
 				continue
 			}
-			eligible = append(eligible, eligibleStop{stop: st, codi: codi})
+			eligible = append(eligible, eligibleStop{stop: *st, codi: codi})
 		}
 		for _, idx := range tmbSampleStopIndices(len(eligible), gironaSamplePerDir) {
 			es := eligible[idx]

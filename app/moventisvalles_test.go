@@ -155,8 +155,8 @@ func TestMoventisSarbusNap1581RetiresMoventisVallesAndPreservesLleidaInterurban(
 			{RouteIDs: []string{"719"}, Code: "CV1", Name: "CERDANYOLA CV1"},
 		},
 		Profiles: map[string]*rtLineProfile{
-			"B1":  {Code: "B1", Directions: []rtLineDirection{{Stops: []rtLineStop{{ID: "9998"}, {ID: "9999"}}}}},
-			"CV1": {Code: "CV1", Directions: []rtLineDirection{{Stops: []rtLineStop{{ID: "27301"}, {ID: "27358"}}}}},
+			"B1":  {Code: "B1", Directions: []rtLineDirection{{Stops: []*rtLineStop{{ID: "9998"}, {ID: "9999"}}}}},
+			"CV1": {Code: "CV1", Directions: []rtLineDirection{{Stops: []*rtLineStop{{ID: "27301"}, {ID: "27358"}}}}},
 		},
 	}
 	hubs := movPickVallesLleidaHubs(staleValles, lleidaOp, movVallesMaxHubs)
@@ -294,7 +294,7 @@ func TestEnrichMovProfileWithGencatGeometryReplacesStraightLine(t *testing.T) {
 					DirectionID:       0,
 					GeometryFromStops: false,
 					Geometry:          curvedRoad,
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "1", Lat: 41.5630, Lon: 2.0080},
 						{ID: "2", Lat: 41.4300, Lon: 2.1830},
 					},
@@ -309,7 +309,7 @@ func TestEnrichMovProfileWithGencatGeometryReplacesStraightLine(t *testing.T) {
 			DirectionID:       0,
 			GeometryFromStops: true,
 			Geometry:          [][2]float64{{41.5630, 2.0080}, {41.4300, 2.1830}},
-			Stops: []rtLineStop{
+			Stops: []*rtLineStop{
 				{ID: "101", Name: "Terrassa", Lat: 41.5630, Lon: 2.0080},
 				{ID: "102", Name: "Barcelona", Lat: 41.4300, Lon: 2.1830},
 			},
@@ -371,7 +371,7 @@ func TestEnrichMovProfileAsymmetricMidpointAndLB1Collision(t *testing.T) {
 				Directions: []rtLineDirection{
 					{
 						DirectionID: 0,
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "b1", Lat: 41.4250, Lon: 2.1860},
 							{ID: "b2", Lat: 41.4300, Lon: 2.1830}, // midpoint in Barcelona (~21 km from Terrassa)
 							{ID: "t1", Lat: 41.5630, Lon: 2.0080},
@@ -388,7 +388,7 @@ func TestEnrichMovProfileAsymmetricMidpointAndLB1Collision(t *testing.T) {
 				Code: "L1008",
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
-					Stops:       []rtLineStop{{ID: "lb1", Lat: 41.5220, Lon: 2.1260}, {ID: "lb2", Lat: 41.5210, Lon: 2.1290}},
+					Stops:       []*rtLineStop{{ID: "lb1", Lat: 41.5220, Lon: 2.1260}, {ID: "lb2", Lat: 41.5210, Lon: 2.1290}},
 					Geometry:    lb1Shape,
 				}},
 			},
@@ -396,7 +396,7 @@ func TestEnrichMovProfileAsymmetricMidpointAndLB1Collision(t *testing.T) {
 				Code: "L0618",
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
-					Stops:       []rtLineStop{{ID: "s1", Lat: 41.5480, Lon: 2.1080}, {ID: "s2", Lat: 41.5100, Lon: 2.1160}},
+					Stops:       []*rtLineStop{{ID: "s1", Lat: 41.5480, Lon: 2.1080}, {ID: "s2", Lat: 41.5100, Lon: 2.1160}},
 					Geometry:    b1Shape,
 				}},
 			},
@@ -409,7 +409,7 @@ func TestEnrichMovProfileAsymmetricMidpointAndLB1Collision(t *testing.T) {
 			DirectionID:       0,
 			GeometryFromStops: true,
 			Geometry:          [][2]float64{{41.5630, 2.0080}, {41.5625, 2.0085}, {41.4300, 2.1830}},
-			Stops: []rtLineStop{
+			Stops: []*rtLineStop{
 				{ID: "1", Lat: 41.5630, Lon: 2.0080},
 				{ID: "2", Lat: 41.5625, Lon: 2.0085}, // midpoint in Terrassa
 				{ID: "3", Lat: 41.4300, Lon: 2.1830},
@@ -427,7 +427,7 @@ func TestEnrichMovProfileAsymmetricMidpointAndLB1Collision(t *testing.T) {
 			DirectionID:       0,
 			GeometryFromStops: true,
 			Geometry:          [][2]float64{{41.5480, 2.1080}, {41.5220, 2.1260}, {41.5100, 2.1160}},
-			Stops: []rtLineStop{
+			Stops: []*rtLineStop{
 				{ID: "1", Lat: 41.5480, Lon: 2.1080},
 				{ID: "2", Lat: 41.5220, Lon: 2.1260}, // right on LB1
 				{ID: "3", Lat: 41.5100, Lon: 2.1160},
@@ -569,8 +569,8 @@ func TestMoventisVallesAndLleidaCatalogCacheAndDedup(t *testing.T) {
 			{Code: "e1", Name: "Tarragona - El Vendrell (unrelated)"},
 		},
 		Profiles: map[string]*rtLineProfile{
-			"e1":  {Directions: []rtLineDirection{{Stops: []rtLineStop{{ID: "g1", Lat: 41.545, Lon: 2.109}}}}},
-			"120": {Directions: []rtLineDirection{{Stops: []rtLineStop{{ID: "g2", Lat: 41.618, Lon: 0.621}}}}},
+			"e1":  {Directions: []rtLineDirection{{Stops: []*rtLineStop{{ID: "g1", Lat: 41.545, Lon: 2.109}}}}},
+			"120": {Directions: []rtLineDirection{{Stops: []*rtLineStop{{ID: "g2", Lat: 41.618, Lon: 0.621}}}}},
 		},
 	})
 
@@ -626,7 +626,7 @@ func TestMoventisVallesAndLleidaInterurbanInteractiveStopBoards(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Sabadell",
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "12839", Name: "Fabra i Puig", Lat: 41.430, Lon: 2.183},
 						{ID: "12840", Name: "Sabadell Centre", Lat: 41.546, Lon: 2.108},
 					},
@@ -712,7 +712,7 @@ func TestMovPickVallesLleidaHubsBounded(t *testing.T) {
 			Code: code,
 			Directions: []rtLineDirection{{
 				DirectionID: 0,
-				Stops: []rtLineStop{
+				Stops: []*rtLineStop{
 					{ID: "START_" + code, Lat: 41.5, Lon: 2.1},
 					{ID: hubID, Name: "Hub " + hubID, Lat: 41.54, Lon: 2.11},
 					{ID: "END_" + code, Lat: 41.58, Lon: 2.12},
@@ -732,11 +732,11 @@ func TestMovPickVallesLleidaHubsBounded(t *testing.T) {
 			{RouteIDs: []string{"181"}, Code: "401", Name: "Alcarràs-Torres de Segre"},
 		},
 		Profiles: map[string]*rtLineProfile{
-			"1":   {Directions: []rtLineDirection{{Stops: []rtLineStop{{ID: "LU1"}, {ID: "LU2"}, {ID: "LU3"}}}}},
-			"120": {Directions: []rtLineDirection{{Stops: []rtLineStop{{ID: "L1"}, {ID: "LH_ESTACIO"}, {ID: "L2"}}}}},
-			"121": {Directions: []rtLineDirection{{Stops: []rtLineStop{{ID: "L1"}, {ID: "LH_ESTACIO"}, {ID: "L3"}}}}},
-			"122": {Directions: []rtLineDirection{{Stops: []rtLineStop{{ID: "L1"}, {ID: "LH_ESTACIO"}, {ID: "L4"}}}}},
-			"401": {Directions: []rtLineDirection{{Stops: []rtLineStop{{ID: "L5"}, {ID: "LH_ALCARRAS"}, {ID: "L4"}}}}},
+			"1":   {Directions: []rtLineDirection{{Stops: []*rtLineStop{{ID: "LU1"}, {ID: "LU2"}, {ID: "LU3"}}}}},
+			"120": {Directions: []rtLineDirection{{Stops: []*rtLineStop{{ID: "L1"}, {ID: "LH_ESTACIO"}, {ID: "L2"}}}}},
+			"121": {Directions: []rtLineDirection{{Stops: []*rtLineStop{{ID: "L1"}, {ID: "LH_ESTACIO"}, {ID: "L3"}}}}},
+			"122": {Directions: []rtLineDirection{{Stops: []*rtLineStop{{ID: "L1"}, {ID: "LH_ESTACIO"}, {ID: "L4"}}}}},
+			"401": {Directions: []rtLineDirection{{Stops: []*rtLineStop{{ID: "L5"}, {ID: "LH_ALCARRAS"}, {ID: "L4"}}}}},
 		},
 	}
 
@@ -1610,11 +1610,11 @@ func TestBuildRailLineScheduleMoventisVallesAndLleidaDelegation(t *testing.T) {
 			{Code: "L0755", DisplayCode: "L0755", Name: "Alcarràs - Torres de Segre"},
 		},
 		Profiles: map[string]*rtLineProfile{
-			"e1":    {Code: "e1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "GE1_1", Name: "Fabra i Puig", Lat: 41.430, Lon: 2.183}, {ID: "GE1_2", Name: "Sabadell", Lat: 41.546, Lon: 2.108}}}}},
-			"L0425": {Code: "L0425", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "GL_1", Name: "Lleida Estació", Lat: 41.617, Lon: 0.620}, {ID: "GL_2", Name: "L'Albagés", Lat: 41.450, Lon: 0.740}}}}},
-			"L0271": {Code: "L0271", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "GL_1", Name: "Lleida Estació", Lat: 41.617, Lon: 0.620}, {ID: "GL_2", Name: "El Cogul", Lat: 41.450, Lon: 0.740}}}}},
-			"L0756": {Code: "L0756", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "GL_1", Name: "Lleida Estació", Lat: 41.617, Lon: 0.620}, {ID: "GL_2", Name: "Torres de Segre", Lat: 41.450, Lon: 0.740}}}}},
-			"L0755": {Code: "L0755", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "GL_1", Name: "Alcarràs", Lat: 41.617, Lon: 0.620}, {ID: "GL_2", Name: "Torres de Segre", Lat: 41.450, Lon: 0.740}}}}},
+			"e1":    {Code: "e1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "GE1_1", Name: "Fabra i Puig", Lat: 41.430, Lon: 2.183}, {ID: "GE1_2", Name: "Sabadell", Lat: 41.546, Lon: 2.108}}}}},
+			"L0425": {Code: "L0425", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "GL_1", Name: "Lleida Estació", Lat: 41.617, Lon: 0.620}, {ID: "GL_2", Name: "L'Albagés", Lat: 41.450, Lon: 0.740}}}}},
+			"L0271": {Code: "L0271", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "GL_1", Name: "Lleida Estació", Lat: 41.617, Lon: 0.620}, {ID: "GL_2", Name: "El Cogul", Lat: 41.450, Lon: 0.740}}}}},
+			"L0756": {Code: "L0756", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "GL_1", Name: "Lleida Estació", Lat: 41.617, Lon: 0.620}, {ID: "GL_2", Name: "Torres de Segre", Lat: 41.450, Lon: 0.740}}}}},
+			"L0755": {Code: "L0755", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "GL_1", Name: "Alcarràs", Lat: 41.617, Lon: 0.620}, {ID: "GL_2", Name: "Torres de Segre", Lat: 41.450, Lon: 0.740}}}}},
 		},
 	})
 
@@ -1628,9 +1628,9 @@ func TestBuildRailLineScheduleMoventisVallesAndLleidaDelegation(t *testing.T) {
 			{Code: "CV1", Name: "CERDANYOLA: CAP CANALETES - CAN COLL"},
 		},
 		Profiles: map[string]*rtLineProfile{
-			"e1":  {Code: "e1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "12839", Lat: 41.430, Lon: 2.183}, {ID: "12840", Lat: 41.546, Lon: 2.108}}}}},
-			"L1":  {Code: "L1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "9072", Lat: 41.473, Lon: 2.086}}}}},
-			"CV1": {Code: "CV1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "27358", Lat: 41.491, Lon: 2.141}}}}},
+			"e1":  {Code: "e1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "12839", Lat: 41.430, Lon: 2.183}, {ID: "12840", Lat: 41.546, Lon: 2.108}}}}},
+			"L1":  {Code: "L1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "9072", Lat: 41.473, Lon: 2.086}}}}},
+			"CV1": {Code: "CV1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "27358", Lat: 41.491, Lon: 2.141}}}}},
 		},
 	}
 
@@ -1675,11 +1675,11 @@ func TestBuildRailLineScheduleMoventisVallesAndLleidaDelegation(t *testing.T) {
 			{Code: "401", Name: "ALCARRÀS - TORRES DE SEGRE"},
 		},
 		Profiles: map[string]*rtLineProfile{
-			"1":   {Code: "1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "LU1", Lat: 41.620, Lon: 0.630}, {ID: "LU2", Lat: 41.615, Lon: 0.618}}}}},
-			"120": {Code: "120", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "55001", Lat: 41.617, Lon: 0.620}, {ID: "55002", Lat: 41.450, Lon: 0.740}}}}},
-			"121": {Code: "121", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "55001", Lat: 41.617, Lon: 0.620}, {ID: "55003", Lat: 41.450, Lon: 0.740}}}}},
-			"122": {Code: "122", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "55001", Lat: 41.617, Lon: 0.620}, {ID: "55004", Lat: 41.450, Lon: 0.740}}}}},
-			"401": {Code: "401", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "55001", Lat: 41.617, Lon: 0.620}, {ID: "55005", Lat: 41.450, Lon: 0.740}}}}},
+			"1":   {Code: "1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "LU1", Lat: 41.620, Lon: 0.630}, {ID: "LU2", Lat: 41.615, Lon: 0.618}}}}},
+			"120": {Code: "120", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "55001", Lat: 41.617, Lon: 0.620}, {ID: "55002", Lat: 41.450, Lon: 0.740}}}}},
+			"121": {Code: "121", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "55001", Lat: 41.617, Lon: 0.620}, {ID: "55003", Lat: 41.450, Lon: 0.740}}}}},
+			"122": {Code: "122", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "55001", Lat: 41.617, Lon: 0.620}, {ID: "55004", Lat: 41.450, Lon: 0.740}}}}},
+			"401": {Code: "401", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "55001", Lat: 41.617, Lon: 0.620}, {ID: "55005", Lat: 41.450, Lon: 0.740}}}}},
 		},
 	}
 
@@ -1810,8 +1810,8 @@ func TestRailDeparturesMoventisVallesAndLleidaNever500(t *testing.T) {
 			{Code: "L0425", DisplayCode: "L0425", Name: "Lleida - L'Albagés"},
 		},
 		Profiles: map[string]*rtLineProfile{
-			"e1":    {Code: "e1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "GC_E1_STOP", Name: "Sabadell", Lat: 41.5461, Lon: 2.1081}}}}},
-			"L0425": {Code: "L0425", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "GC_120_STOP", Name: "Lleida Estació", Lat: 41.6171, Lon: 0.6201}}}}},
+			"e1":    {Code: "e1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "GC_E1_STOP", Name: "Sabadell", Lat: 41.5461, Lon: 2.1081}}}}},
+			"L0425": {Code: "L0425", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "GC_120_STOP", Name: "Lleida Estació", Lat: 41.6171, Lon: 0.6201}}}}},
 		},
 	})
 
@@ -1824,9 +1824,9 @@ func TestRailDeparturesMoventisVallesAndLleidaNever500(t *testing.T) {
 			{RouteIDs: []string{"719"}, Code: "CV1", Name: "CERDANYOLA: CAP CANALETES - CAN COLL"},
 		},
 		Profiles: map[string]*rtLineProfile{
-			"e1":  {Code: "e1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "12964", Name: "Sabadell", Lat: 41.5460, Lon: 2.1080}}}}},
-			"L1":  {Code: "L1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "9072", Name: "Sant Cugat", Lat: 41.4730, Lon: 2.0860}}}}},
-			"CV1": {Code: "CV1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "27358", Name: "Pl. Marconi", Lat: 41.4912, Lon: 2.1407}}}}},
+			"e1":  {Code: "e1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "12964", Name: "Sabadell", Lat: 41.5460, Lon: 2.1080}}}}},
+			"L1":  {Code: "L1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "9072", Name: "Sant Cugat", Lat: 41.4730, Lon: 2.0860}}}}},
+			"CV1": {Code: "CV1", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "27358", Name: "Pl. Marconi", Lat: 41.4912, Lon: 2.1407}}}}},
 		},
 	}
 	lleidaOp := &rtCatalogOp{
@@ -1836,7 +1836,7 @@ func TestRailDeparturesMoventisVallesAndLleidaNever500(t *testing.T) {
 			{RouteIDs: []string{"178"}, Code: "120", Name: "LLEIDA - L'ALBAGÉS"},
 		},
 		Profiles: map[string]*rtLineProfile{
-			"120": {Code: "120", Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{ID: "55001", Name: "Lleida Estació", Lat: 41.6170, Lon: 0.6200}}}}},
+			"120": {Code: "120", Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{ID: "55001", Name: "Lleida Estació", Lat: 41.6170, Lon: 0.6200}}}}},
 		},
 	}
 
@@ -1961,7 +1961,7 @@ func TestLleidaInterurbanCatalogDedupAndGencatGeometry(t *testing.T) {
 				DirectionID:       0,
 				GeometryFromStops: false,
 				Geometry:          curvedRoad,
-				Stops: []rtLineStop{
+				Stops: []*rtLineStop{
 					{ID: code + "_1", Lat: 41.6170, Lon: 0.6200},
 					{ID: code + "_2", Lat: 41.4500, Lon: 0.7400},
 				},
@@ -1987,7 +1987,7 @@ func TestLleidaInterurbanCatalogDedupAndGencatGeometry(t *testing.T) {
 				Code: "L0425_FAR",
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "FAR_1", Lat: 42.1000, Lon: 2.8000},
 						{ID: "FAR_2", Lat: 42.1200, Lon: 2.8200},
 					},
@@ -2003,7 +2003,7 @@ func TestLleidaInterurbanCatalogDedupAndGencatGeometry(t *testing.T) {
 				DirectionID:       0,
 				GeometryFromStops: true,
 				Geometry:          [][2]float64{{41.6170, 0.6200}, {41.4500, 0.7400}},
-				Stops: []rtLineStop{
+				Stops: []*rtLineStop{
 					{ID: code + "_S1", Lat: 41.6170, Lon: 0.6200},
 					{ID: code + "_S2", Lat: 41.4500, Lon: 0.7400},
 				},
@@ -2077,7 +2077,7 @@ func makeTestMovVallesGencatCatalog(e1Road, l120Road [][2]float64) *rtCatalogOp 
 					DirectionID:       0,
 					GeometryFromStops: false,
 					Geometry:          e1Road,
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "g1", Lat: 41.4300, Lon: 2.1830},
 						{ID: "g2", Lat: 41.5460, Lon: 2.1080},
 					},
@@ -2089,7 +2089,7 @@ func makeTestMovVallesGencatCatalog(e1Road, l120Road [][2]float64) *rtCatalogOp 
 					DirectionID:       0,
 					GeometryFromStops: false,
 					Geometry:          l120Road,
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "l1", Lat: 41.6170, Lon: 0.6200},
 						{ID: "l2", Lat: 41.4500, Lon: 0.7400},
 					},
@@ -2637,7 +2637,7 @@ func TestMoventisVallesCerdanyolaHubsProvenanceAndRealN(t *testing.T) {
 		Mode:     "bus",
 		Profiles: map[string]*rtLineProfile{},
 	}
-	addLine := func(movID int, code, name string, stops []rtLineStop) {
+	addLine := func(movID int, code, name string, stops []*rtLineStop) {
 		vallesOp.Lines = append(vallesOp.Lines, rtRoute{
 			RouteIDs: []string{strconv.Itoa(movID)},
 			Code:     code,
@@ -2654,7 +2654,7 @@ func TestMoventisVallesCerdanyolaHubsProvenanceAndRealN(t *testing.T) {
 		for j := 0; j < 3; j++ {
 			idx := h*3 + j
 			code := fmt.Sprintf("V%d", idx+1)
-			addLine(2000+idx, code, "Vallès "+code, []rtLineStop{
+			addLine(2000+idx, code, "Vallès "+code, []*rtLineStop{
 				{ID: "S_" + code, Lat: 41.50, Lon: 2.10},
 				{ID: hubID, Name: "Hub " + hubID, Lat: 41.52, Lon: 2.11},
 				{ID: "E_" + code, Lat: 41.54, Lon: 2.12},
@@ -2662,28 +2662,28 @@ func TestMoventisVallesCerdanyolaHubsProvenanceAndRealN(t *testing.T) {
 		}
 	}
 	// 5 Cerdanyola urban lines: CV1-CV4 share 27358 (Pl. Marconi), CV1 & CV5 share 27391 (Pl. Europa).
-	addLine(719, "CV1", "CERDANYOLA: CAP CANALETES - CAN COLL", []rtLineStop{
+	addLine(719, "CV1", "CERDANYOLA: CAP CANALETES - CAN COLL", []*rtLineStop{
 		{ID: "27301", Name: "CAP Canaletes", Lat: 41.486, Lon: 2.144},
 		{ID: "27358", Name: "Pl. Marconi", Lat: 41.491, Lon: 2.141},
 		{ID: "27391", Name: "Pl. Europa", Lat: 41.495, Lon: 2.135},
 		{ID: "27399", Name: "Can Coll", Lat: 41.471, Lon: 2.129},
 	})
-	addLine(720, "CV2", "CERDANYOLA: FARIGOLA - BELLATERRA (PL. GRECO)", []rtLineStop{
+	addLine(720, "CV2", "CERDANYOLA: FARIGOLA - BELLATERRA (PL. GRECO)", []*rtLineStop{
 		{ID: "27302", Name: "La Farigola", Lat: 41.490, Lon: 2.149},
 		{ID: "27358", Name: "Pl. Marconi", Lat: 41.491, Lon: 2.141},
 		{ID: "27398", Name: "Bellaterra", Lat: 41.501, Lon: 2.091},
 	})
-	addLine(722, "CV3", "CERDANYOLA: CAP CANALETES - RENFE CERDANYOLA UNIVERSITAT", []rtLineStop{
+	addLine(722, "CV3", "CERDANYOLA: CAP CANALETES - RENFE CERDANYOLA UNIVERSITAT", []*rtLineStop{
 		{ID: "27301", Name: "CAP Canaletes", Lat: 41.486, Lon: 2.144},
 		{ID: "27358", Name: "Pl. Marconi", Lat: 41.491, Lon: 2.141},
 		{ID: "27397", Name: "Renfe Cerdanyola Universitat", Lat: 41.496, Lon: 2.114},
 	})
-	addLine(721, "CV4", "CERDANYOLA: FARIGOLA - CAN CERDÀ", []rtLineStop{
+	addLine(721, "CV4", "CERDANYOLA: FARIGOLA - CAN CERDÀ", []*rtLineStop{
 		{ID: "27302", Name: "La Farigola", Lat: 41.490, Lon: 2.149},
 		{ID: "27358", Name: "Pl. Marconi", Lat: 41.491, Lon: 2.141},
 		{ID: "27396", Name: "Can Cerdà", Lat: 41.479, Lon: 2.132},
 	})
-	addLine(718, "CV5", "CERDANYOLA: FGC BELLATERRA - PARC DE L'ALBA - PARC TECNOLÒGIC", []rtLineStop{
+	addLine(718, "CV5", "CERDANYOLA: FGC BELLATERRA - PARC DE L'ALBA - PARC TECNOLÒGIC", []*rtLineStop{
 		{ID: "27305", Name: "FGC Bellaterra", Lat: 41.501, Lon: 2.091},
 		{ID: "27391", Name: "Pl. Europa", Lat: 41.495, Lon: 2.135},
 		{ID: "27395", Name: "Parc Tecnològic", Lat: 41.489, Lon: 2.126},
@@ -2697,8 +2697,8 @@ func TestMoventisVallesCerdanyolaHubsProvenanceAndRealN(t *testing.T) {
 			{RouteIDs: []string{"181"}, Code: "401"},
 		},
 		Profiles: map[string]*rtLineProfile{
-			"120": {Directions: []rtLineDirection{{Stops: []rtLineStop{{ID: "L1"}, {ID: "LH_ESTACIO"}, {ID: "L2"}}}}},
-			"401": {Directions: []rtLineDirection{{Stops: []rtLineStop{{ID: "L3"}, {ID: "LH_ALCARRAS"}, {ID: "L4"}}}}},
+			"120": {Directions: []rtLineDirection{{Stops: []*rtLineStop{{ID: "L1"}, {ID: "LH_ESTACIO"}, {ID: "L2"}}}}},
+			"401": {Directions: []rtLineDirection{{Stops: []*rtLineStop{{ID: "L3"}, {ID: "LH_ALCARRAS"}, {ID: "L4"}}}}},
 		},
 	}
 

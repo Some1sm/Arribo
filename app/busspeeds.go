@@ -222,7 +222,7 @@ func (s *busSpeedStore) sections(agencyID, line string, since time.Time) (map[sp
 type busSpeedPath struct {
 	dir      int
 	headsign string
-	stops    []rtLineStop
+	stops    []*rtLineStop
 	path     [][2]float64
 }
 
@@ -241,7 +241,7 @@ func busSpeedPaths(agencyID, line string) []busSpeedPath {
 				p.path = rt.Geometry
 			}
 			for _, st := range rt.Stops {
-				p.stops = append(p.stops, rtLineStop{ID: strconv.Itoa(st.ID), Name: st.Name, Lat: st.Lat, Lon: st.Lon})
+				p.stops = append(p.stops, &rtLineStop{ID: strconv.Itoa(st.ID), Name: st.Name, Lat: st.Lat, Lon: st.Lon})
 			}
 			out = append(out, p)
 		}

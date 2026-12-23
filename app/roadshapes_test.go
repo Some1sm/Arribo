@@ -15,7 +15,7 @@ var (
 func roadDirection(stops ...[2]float64) *rtLineDirection {
 	d := &rtLineDirection{GeometryFromStops: true}
 	for _, s := range stops {
-		d.Stops = append(d.Stops, rtLineStop{Lat: s[0], Lon: s[1]})
+		d.Stops = append(d.Stops, &rtLineStop{Lat: s[0], Lon: s[1]})
 		d.Geometry = append(d.Geometry, s)
 	}
 	return d

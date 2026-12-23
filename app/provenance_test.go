@@ -73,7 +73,7 @@ func TestCanonicalOperatorProvenanceContract(t *testing.T) {
 					Directions: []rtLineDirection{{
 						DirectionID: 0,
 						Headsign:    "End",
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "S1", Name: "Start", Lat: 41.38, Lon: 2.17},
 							{ID: "S2", Name: "End", Lat: 41.39, Lon: 2.18},
 						},
@@ -164,7 +164,7 @@ func TestTMBMetroAndBusLineProvenance(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Fondo",
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "1.111", Name: "Catalunya", Lat: 41.387, Lon: 2.170},
 						{ID: "1.112", Name: "Urquinaona", Lat: 41.389, Lon: 2.173},
 					},
@@ -176,7 +176,7 @@ func TestTMBMetroAndBusLineProvenance(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Besòs",
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "2.108", Name: "Gran Via", Lat: 41.385, Lon: 2.165},
 						{ID: "2.109", Name: "Tetuan", Lat: 41.394, Lon: 2.175},
 					},

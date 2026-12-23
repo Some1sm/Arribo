@@ -553,7 +553,7 @@ func TestHNearbyOffline(t *testing.T) {
 			"R1": {
 				Code: "R1",
 				Directions: []rtLineDirection{
-					{Stops: []rtLineStop{{ID: "RENFE_MATARO", Name: "Mataró", Lat: 41.5345, Lon: 2.4445}}},
+					{Stops: []*rtLineStop{{ID: "RENFE_MATARO", Name: "Mataró", Lat: 41.5345, Lon: 2.4445}}},
 				},
 			},
 		},

@@ -104,7 +104,7 @@ func TestTramVehiclesFromFeed(t *testing.T) {
 				Code: "T1",
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "S1", Name: "Francesc Macià", Lat: 41.392, Lon: 2.144},
 						{ID: "S2", Name: "L'Illa", Lat: 41.389, Lon: 2.135},
 						{ID: "S3", Name: "Numància", Lat: 41.387, Lon: 2.131},
@@ -158,14 +158,14 @@ func TestTramVehiclesFromFeedPlacementBranches(t *testing.T) {
 				Directions: []rtLineDirection{
 					{
 						DirectionID: 0,
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "S1", Name: "Francesc Macià", Lat: 41.392, Lon: 2.144},
 							{ID: "S2", Name: "L'Illa", Lat: 41.389, Lon: 2.135},
 						},
 					},
 					{
 						DirectionID: 1,
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "R1", Name: "Bon Viatge", Lat: 41.370, Lon: 2.050},
 							{ID: "R2", Name: "Fontsanta", Lat: 41.374, Lon: 2.060},
 						},
@@ -278,7 +278,7 @@ func TestTramVehiclesFromFeedTimestampPreservation(t *testing.T) {
 				Code: "T1",
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "S1", Name: "Francesc Macià", Lat: 41.392, Lon: 2.144},
 						{ID: "S2", Name: "L'Illa", Lat: 41.389, Lon: 2.135},
 					},
@@ -573,7 +573,7 @@ func TestTramVehiclesFromFeedGuardsAndFallbacks(t *testing.T) {
 				Code: "T1",
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "SYN_S1", Name: "Stop One", Lat: 41.400, Lon: 2.150},
 						{ID: "SYN_S2", Name: "Stop Two", Lat: 41.402, Lon: 2.154},
 					},

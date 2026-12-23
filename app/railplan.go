@@ -1825,7 +1825,7 @@ func railLegGeometryAndStops(
 	if prof == nil {
 		return interStops, fallback, true
 	}
-	findStopIdx := func(stops []rtLineStop, id string, lat, lon float64) int {
+	findStopIdx := func(stops []*rtLineStop, id string, lat, lon float64) int {
 		for i, s := range stops {
 			if s.ID == id {
 				return i

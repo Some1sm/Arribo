@@ -105,7 +105,7 @@ func TestStopBoardDoesNotWaitForSlowArrivals(t *testing.T) {
 func TestRailDeparturesPending(t *testing.T) {
 	stop := rtLineStop{ID: "1000", Name: "Plaça", Lat: 41.5, Lon: 2.1}
 	op := &rtCatalogOp{AgencyID: tmbAgencyID, Mode: "bus", Lines: []rtRoute{{Code: "H8"}},
-		Profiles: map[string]*rtLineProfile{"H8": {Code: "H8", Directions: []rtLineDirection{{Stops: []rtLineStop{stop}}}}}}
+		Profiles: map[string]*rtLineProfile{"H8": {Code: "H8", Directions: []rtLineDirection{{Stops: []*rtLineStop{&stop}}}}}}
 	info := operatorInfo{ID: tmbAgencyID, Name: "TMB"}
 	s := newTestServer(t, func(string, any, float64) (any, error) {
 		return O("departures", []any{O("tripId", "T", "headsign", "Fòrum", "directionId", 0.0, "departUnix", float64(nowMs()/1000+600), "stopId", "1000", "platform", "")}), nil

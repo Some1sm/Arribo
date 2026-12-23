@@ -8,13 +8,13 @@ import (
 )
 
 // Stations every 0.1 degrees along a parallel; line A's path covers 1 to 3.
-func fillStops(from, to int) (out []rtLineStop) {
+func fillStops(from, to int) (out []*rtLineStop) {
 	step := 1
 	if to < from {
 		step = -1
 	}
 	for i := from; i != to+step; i += step {
-		out = append(out, rtLineStop{Lat: 41, Lon: 1 + float64(i)/10})
+		out = append(out, &rtLineStop{Lat: 41, Lon: 1 + float64(i)/10})
 	}
 	return out
 }
@@ -26,7 +26,7 @@ func fillPath(from, to int, lat float64) (out [][2]float64) {
 	return out
 }
 
-func fillLine(code string, stops []rtLineStop, path [][2]float64) rtLineProfile {
+func fillLine(code string, stops []*rtLineStop, path [][2]float64) rtLineProfile {
 	return rtLineProfile{Code: code, Directions: []rtLineDirection{{Stops: stops, Geometry: path}}}
 }
 
@@ -88,7 +88,7 @@ func TestAPathGoesThroughTheStopsItSkips(t *testing.T) {
 	path := fillPath(0, 4, 41)
 	got := completePaths([]rtLineProfile{
 		fillLine("A", stops, path),
-		fillLine("B", append(fillStops(0, 1), rtLineStop{Lat: 41.05, Lon: 1.3}, rtLineStop{Lat: 41, Lon: 1.4}), path), // no road known
+		fillLine("B", append(fillStops(0, 1), &rtLineStop{Lat: 41.05, Lon: 1.3}, &rtLineStop{Lat: 41, Lon: 1.4}), path), // no road known
 	})
 	m := measurePath(got[0].Directions[0].Geometry)
 	for i, s := range stops {
@@ -110,9 +110,9 @@ func TestAPathGoesThroughTheStopsItSkips(t *testing.T) {
 // FGC's path of the L8 goes on where no train of the line does.
 func TestAPathEndsWithItsLine(t *testing.T) {
 	long := fillPath(0, 9, 41)
-	line := func(all []rtLineStop) (from, to float64) {
+	line := func(all []*rtLineStop) (from, to float64) {
 		got := []rtLineProfile{fillLine("L8", fillStops(3, 5), long)}
-		trimPaths(got, func([]string) map[string][]rtLineStop { return map[string][]rtLineStop{"L8": all} })
+		trimPaths(got, func([]string) map[string][]*rtLineStop { return map[string][]*rtLineStop{"L8": all} })
 		from, to, _ = ends(got[0])
 		return from, to
 	}

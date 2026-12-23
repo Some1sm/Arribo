@@ -524,7 +524,7 @@ func TestRailSQLiteQueriesHonorCallerContextCancellation(t *testing.T) {
 			"R1": {
 				Code: "R1",
 				Directions: []rtLineDirection{{
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "MAT", Name: "Mataró", Lat: 41.533, Lon: 2.444},
 						{ID: "SAN", Name: "Barcelona Sants", Lat: 41.379, Lon: 2.140},
 					},

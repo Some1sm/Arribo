@@ -126,7 +126,7 @@ func TestStationNamed(t *testing.T) {
 			rtCatalog.Store("renfe_rodalies", old)
 		}
 	})
-	rtCatalog.Store("renfe_rodalies", &rtCatalogOp{Profiles: map[string]*rtLineProfile{"R1": {Directions: []rtLineDirection{{Stops: []rtLineStop{
+	rtCatalog.Store("renfe_rodalies", &rtCatalogOp{Profiles: map[string]*rtLineProfile{"R1": {Directions: []rtLineDirection{{Stops: []*rtLineStop{
 		{ID: "79500", Name: "Mataró", Lat: 41.5333, Lon: 2.4455}, {ID: "71801", Name: "Barcelona-Sants", Lat: 41.3798, Lon: 2.141},
 	}}}}}})
 	for phrase, want := range map[string]string{

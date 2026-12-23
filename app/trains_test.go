@@ -189,7 +189,7 @@ func TestPlaceVehicleOnProfile(t *testing.T) {
 		Directions: []rtLineDirection{
 			{
 				DirectionID: 0,
-				Stops: []rtLineStop{
+				Stops: []*rtLineStop{
 					{ID: "A0", Name: "Alpha", Lat: 41.0, Lon: 2.0},
 					{ID: "B0", Name: "Beta", Lat: 41.1, Lon: 2.1},
 					{ID: "SHARED", Name: "Shared Dir0", Lat: 41.2, Lon: 2.2},
@@ -197,7 +197,7 @@ func TestPlaceVehicleOnProfile(t *testing.T) {
 			},
 			{
 				DirectionID: 1,
-				Stops: []rtLineStop{
+				Stops: []*rtLineStop{
 					{ID: "X1", Name: "Xray", Lat: 42.0, Lon: 3.0},
 					{ID: "SHARED", Name: "Shared Dir1", Lat: 42.1, Lon: 3.1},
 					{ID: "Z1", Name: "Zulu", Lat: 42.2, Lon: 3.2},

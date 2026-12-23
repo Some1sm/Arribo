@@ -53,8 +53,8 @@ func TestOperatorLineReport(t *testing.T) {
 
 func TestOrderStationsAlongLine(t *testing.T) {
 	prof := &rtLineProfile{Code: "L6", Directions: []rtLineDirection{
-		{Stops: []rtLineStop{{Name: "Sarrià"}, {Name: "Gràcia"}, {Name: "Pl. Catalunya"}}},
-		{Stops: []rtLineStop{{Name: "Pl. Catalunya"}, {Name: "Provença"}}},
+		{Stops: []*rtLineStop{{Name: "Sarrià"}, {Name: "Gràcia"}, {Name: "Pl. Catalunya"}}},
+		{Stops: []*rtLineStop{{Name: "Pl. Catalunya"}, {Name: "Provença"}}},
 	}}
 	st := []any{
 		O("station", "Pl. Catalunya", "avgDelay", 1.0),
@@ -143,7 +143,7 @@ func TestHOperatorLineValidationCacheAndRouting(t *testing.T) {
 			"L6": {
 				Code: "L6",
 				Directions: []rtLineDirection{
-					{Stops: []rtLineStop{{Name: "Sarrià"}, {Name: "Gràcia"}, {Name: "Pl. Catalunya"}}},
+					{Stops: []*rtLineStop{{Name: "Sarrià"}, {Name: "Gràcia"}, {Name: "Pl. Catalunya"}}},
 				},
 			},
 		},
@@ -325,7 +325,7 @@ func TestHOperatorHistoryValidationCacheAndDaysClamping(t *testing.T) {
 
 func TestOrderStationsAlongLineAndHandlerDeterminism(t *testing.T) {
 	prof := &rtLineProfile{Code: "B25", Directions: []rtLineDirection{
-		{Stops: []rtLineStop{{Name: "Origin"}, {Name: "Terminus"}}},
+		{Stops: []*rtLineStop{{Name: "Origin"}, {Name: "Terminus"}}},
 	}}
 
 	// Direct unit check: tied off-profile stations sort deterministically by station name

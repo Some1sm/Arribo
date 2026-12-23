@@ -848,7 +848,7 @@ func TestRequestFanOutGoroutinesRecoverPanics(t *testing.T) {
 				"H12": {
 					Directions: []rtLineDirection{{
 						DirectionID: 0,
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "2.1000", Name: "Stop 0", Lat: 41.37, Lon: 2.16},
 							{ID: "2.1001", Name: "Stop 1", Lat: 41.38, Lon: 2.17},
 							{ID: "2.1002", Name: "Stop 2", Lat: 41.39, Lon: 2.18},
@@ -933,7 +933,7 @@ func TestRequestFanOutGoroutinesRecoverPanics(t *testing.T) {
 				"L1": {
 					Directions: []rtLineDirection{{
 						DirectionID: 1,
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "2000", Name: "Stop 0", Lat: 41.97, Lon: 2.81},
 							{ID: "2001", Name: "Stop 1", Lat: 41.98, Lon: 2.82},
 							{ID: "2002", Name: "Stop 2", Lat: 41.99, Lon: 2.83},
@@ -996,7 +996,7 @@ func TestRequestFanOutGoroutinesRecoverPanics(t *testing.T) {
 				"L10": {
 					Directions: []rtLineDirection{{
 						DirectionID: 0,
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "3000", Name: "Stop 0", Lat: 41.14, Lon: 1.09},
 							{ID: "3001", Name: "Stop 1", Lat: 41.15, Lon: 1.10},
 							{ID: "3002", Name: "Stop 2", Lat: 41.16, Lon: 1.11},
@@ -1368,7 +1368,7 @@ func TestRailPlanFanOutRecoversPanics(t *testing.T) {
 					Code: "R1",
 					Directions: []rtLineDirection{{
 						DirectionID: 0,
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "ROD_MID", Name: "Rodalies Bridge", Lat: 41.4300, Lon: 2.2100},
 						},
 					}},

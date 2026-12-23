@@ -303,8 +303,8 @@ func TestAmbCatalogVehiclesAndBBox(t *testing.T) {
 		Profiles: map[string]*rtLineProfile{
 			"B25": {
 				Directions: []rtLineDirection{
-					{DirectionID: 0, Headsign: "Barcelona", Stops: []rtLineStop{{Lat: 41.45, Lon: 2.25}, {Lat: 41.39, Lon: 2.17}}},
-					{DirectionID: 1, Headsign: "Badalona", Stops: []rtLineStop{{Lat: 41.39, Lon: 2.17}, {Lat: 41.45, Lon: 2.25}}},
+					{DirectionID: 0, Headsign: "Barcelona", Stops: []*rtLineStop{{Lat: 41.45, Lon: 2.25}, {Lat: 41.39, Lon: 2.17}}},
+					{DirectionID: 1, Headsign: "Badalona", Stops: []*rtLineStop{{Lat: 41.39, Lon: 2.17}, {Lat: 41.45, Lon: 2.25}}},
 				},
 			},
 		},
@@ -402,13 +402,13 @@ func TestAmbMultiCatalogMatchingAndGencatCodeParse(t *testing.T) {
 	rtCatalog.Store(ambAgencyID, &rtCatalogOp{
 		Lines: []rtRoute{{Code: "A1", Name: "Aerobús T1", Color: "#0099CC"}},
 		Profiles: map[string]*rtLineProfile{
-			"A1": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{Lat: 41.297, Lon: 2.078}}}}},
+			"A1": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{Lat: 41.297, Lon: 2.078}}}}},
 		},
 	})
 	rtCatalog.Store(movSarbusAgencyID, &rtCatalogOp{
 		Lines: []rtRoute{{Code: "A1", Name: "Sabadell - Barcelona", Color: "#E30613"}},
 		Profiles: map[string]*rtLineProfile{
-			"A1": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{Lat: 41.546, Lon: 2.108}}}}},
+			"A1": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{Lat: 41.546, Lon: 2.108}}}}},
 		},
 	})
 	rtCatalog.Store(gencatBusAgencyID, &rtCatalogOp{
@@ -417,8 +417,8 @@ func TestAmbMultiCatalogMatchingAndGencatCodeParse(t *testing.T) {
 			{Code: "e9", Name: "Barcelona - Caldes de Montbui", Color: "#0D9488", RouteIDs: []string{"0211"}},
 		},
 		Profiles: map[string]*rtLineProfile{
-			"221": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{Lat: 41.634, Lon: 2.164}}}}},
-			"e9":  {Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{Lat: 41.634, Lon: 2.164}}}}},
+			"221": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{Lat: 41.634, Lon: 2.164}}}}},
+			"e9":  {Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{Lat: 41.634, Lon: 2.164}}}}},
 		},
 	})
 	t.Cleanup(func() {
@@ -484,8 +484,8 @@ func TestAmbSpatialDisambiguationForCollidingGencatDisplayCodes(t *testing.T) {
 			{Code: "0102", DisplayCode: "e1", Name: "Tarragona - El Vendrell", Color: "#7CBA07", RouteIDs: []string{"R_E1_TAR"}},
 		},
 		Profiles: map[string]*rtLineProfile{
-			"0101": {Code: "0101", Directions: []rtLineDirection{{DirectionID: 0, Headsign: "Barcelona", Stops: []rtLineStop{{Lat: 41.546, Lon: 2.108}, {Lat: 41.422, Lon: 2.187}}}}},
-			"0102": {Code: "0102", Directions: []rtLineDirection{{DirectionID: 0, Headsign: "El Vendrell", Stops: []rtLineStop{{Lat: 41.119, Lon: 1.245}, {Lat: 41.220, Lon: 1.535}}}}},
+			"0101": {Code: "0101", Directions: []rtLineDirection{{DirectionID: 0, Headsign: "Barcelona", Stops: []*rtLineStop{{Lat: 41.546, Lon: 2.108}, {Lat: 41.422, Lon: 2.187}}}}},
+			"0102": {Code: "0102", Directions: []rtLineDirection{{DirectionID: 0, Headsign: "El Vendrell", Stops: []*rtLineStop{{Lat: 41.119, Lon: 1.245}, {Lat: 41.220, Lon: 1.535}}}}},
 		},
 	})
 	t.Cleanup(func() { rtCatalog.Delete(gencatBusAgencyID) })
@@ -795,13 +795,13 @@ func TestAmbCatalogVehiclesCacheReuseAndInvalidation(t *testing.T) {
 		Profiles: map[string]*rtLineProfile{
 			"B25": {
 				Directions: []rtLineDirection{
-					{DirectionID: 0, Headsign: "Barcelona", Stops: []rtLineStop{{ID: "S1", Name: "Pomar", Lat: 41.45, Lon: 2.25}, {ID: "S2", Name: "Rda. St. Pere", Lat: 41.39, Lon: 2.17}}},
-					{DirectionID: 1, Headsign: "Badalona", Stops: []rtLineStop{{ID: "S2", Name: "Rda. St. Pere", Lat: 41.39, Lon: 2.17}, {ID: "S1", Name: "Pomar", Lat: 41.45, Lon: 2.25}}},
+					{DirectionID: 0, Headsign: "Barcelona", Stops: []*rtLineStop{{ID: "S1", Name: "Pomar", Lat: 41.45, Lon: 2.25}, {ID: "S2", Name: "Rda. St. Pere", Lat: 41.39, Lon: 2.17}}},
+					{DirectionID: 1, Headsign: "Badalona", Stops: []*rtLineStop{{ID: "S2", Name: "Rda. St. Pere", Lat: 41.39, Lon: 2.17}, {ID: "S1", Name: "Pomar", Lat: 41.45, Lon: 2.25}}},
 				},
 			},
 			"A1": {
 				Directions: []rtLineDirection{
-					{DirectionID: 0, Headsign: "Aeroport T1", Stops: []rtLineStop{{Lat: 41.297, Lon: 2.078}, {Lat: 41.385, Lon: 2.170}}},
+					{DirectionID: 0, Headsign: "Aeroport T1", Stops: []*rtLineStop{{Lat: 41.297, Lon: 2.078}, {Lat: 41.385, Lon: 2.170}}},
 				},
 			},
 		},
@@ -809,7 +809,7 @@ func TestAmbCatalogVehiclesCacheReuseAndInvalidation(t *testing.T) {
 	rtCatalog.Store(movSarbusAgencyID, &rtCatalogOp{
 		Lines: []rtRoute{{Code: "A1", Name: "Sabadell - Barcelona", Color: "#E30613", TextColor: "#FFFFFF"}},
 		Profiles: map[string]*rtLineProfile{
-			"A1": {Directions: []rtLineDirection{{DirectionID: 0, Headsign: "Sabadell", Stops: []rtLineStop{{Lat: 41.546, Lon: 2.108}, {Lat: 41.450, Lon: 2.170}}}}},
+			"A1": {Directions: []rtLineDirection{{DirectionID: 0, Headsign: "Sabadell", Stops: []*rtLineStop{{Lat: 41.546, Lon: 2.108}, {Lat: 41.450, Lon: 2.170}}}}},
 		},
 	})
 	rtCatalog.Delete(gencatBusAgencyID)
@@ -947,7 +947,7 @@ func TestAmbCatalogVehiclesCacheReuseAndInvalidation(t *testing.T) {
 	rtCatalog.Store(ambAgencyID, &rtCatalogOp{
 		Lines: []rtRoute{{Code: "A1", Name: "Aerobús Updated", Color: "#112233", TextColor: "#FFFFFF"}},
 		Profiles: map[string]*rtLineProfile{
-			"A1": {Directions: []rtLineDirection{{DirectionID: 0, Headsign: "New Terminal", Stops: []rtLineStop{{Lat: 41.297, Lon: 2.078}}}}},
+			"A1": {Directions: []rtLineDirection{{DirectionID: 0, Headsign: "New Terminal", Stops: []*rtLineStop{{Lat: 41.297, Lon: 2.078}}}}},
 		},
 	})
 	afterCat := ambCatalogVehicles(now, nil)
@@ -991,7 +991,7 @@ func TestAmbCatalogVehiclesLiveTripsStayFreshOnWarmCache(t *testing.T) {
 		Profiles: map[string]*rtLineProfile{
 			"B25": {
 				Directions: []rtLineDirection{
-					{DirectionID: 0, Headsign: "Barcelona", Stops: []rtLineStop{
+					{DirectionID: 0, Headsign: "Barcelona", Stops: []*rtLineStop{
 						{ID: "S1", Name: "Pomar", Lat: 41.45, Lon: 2.25},
 						{ID: "S2", Name: "Rda. St. Pere", Lat: 41.39, Lon: 2.17},
 					}},
@@ -1048,14 +1048,14 @@ func setupAmbCatalogBenchmark(b *testing.B) time.Time {
 
 	// Build realistic catalogs with multiple lines, stops, and geometry vertices.
 	mkProfile := func(baseLat, baseLon float64) *rtLineProfile {
-		stops0 := make([]rtLineStop, 35)
-		stops1 := make([]rtLineStop, 35)
+		stops0 := make([]*rtLineStop, 35)
+		stops1 := make([]*rtLineStop, 35)
 		geom0 := make([][2]float64, 120)
 		geom1 := make([][2]float64, 120)
 		for i := range stops0 {
 			lat := baseLat + float64(i)*0.002
 			lon := baseLon + float64(i)*0.0025
-			stops0[i] = rtLineStop{ID: "S" + string(rune('A'+i%26)), Name: "Stop", Lat: lat, Lon: lon}
+			stops0[i] = &rtLineStop{ID: "S" + string(rune('A'+i%26)), Name: "Stop", Lat: lat, Lon: lon}
 			stops1[len(stops1)-1-i] = stops0[i]
 		}
 		for i := range geom0 {
@@ -1639,12 +1639,12 @@ func TestAmbHelpersDelayTextBearingCacheAndCatalogLookup(t *testing.T) {
 		t.Errorf("ambBearingNearProfile(geom end) = %v, want ~0 (North)", got)
 	}
 	stopsDir := &rtLineDirection{
-		Stops: []rtLineStop{{Lat: 41.40, Lon: 2.17}, {Lat: 41.40, Lon: 2.18}},
+		Stops: []*rtLineStop{{Lat: 41.40, Lon: 2.17}, {Lat: 41.40, Lon: 2.18}},
 	}
 	if got := ambBearingNearProfile(stopsDir, 41.40, 2.18, 0, false); got < 80 || got > 100 {
 		t.Errorf("ambBearingNearProfile(stops end) = %v, want ~90 (East)", got)
 	}
-	if got := ambBearingNearProfile(&rtLineDirection{Stops: []rtLineStop{{Lat: 41.40, Lon: 2.17}}}, 41.40, 2.17, 0, false); got != 0 {
+	if got := ambBearingNearProfile(&rtLineDirection{Stops: []*rtLineStop{{Lat: 41.40, Lon: 2.17}}}, 41.40, 2.17, 0, false); got != 0 {
 		t.Errorf("ambBearingNearProfile(<2 stops) = %v, want 0", got)
 	}
 
@@ -1667,7 +1667,7 @@ func TestAmbHelpersDelayTextBearingCacheAndCatalogLookup(t *testing.T) {
 	liveOp := &rtCatalogOp{
 		Lines: []rtRoute{{Code: "B25", Name: "Badalona - BCN", Color: "#FFE600"}},
 		Profiles: map[string]*rtLineProfile{
-			"B25": {Directions: []rtLineDirection{{DirectionID: 0, Headsign: "BCN", Stops: []rtLineStop{
+			"B25": {Directions: []rtLineDirection{{DirectionID: 0, Headsign: "BCN", Stops: []*rtLineStop{
 				{ID: "S1", Name: "Pomar", Lat: 41.45, Lon: 2.25},
 				{ID: "S2", Name: "Urquinaona", Lat: 41.39, Lon: 2.17},
 			}}}},
@@ -2337,11 +2337,11 @@ func TestAmbCatalogIndexProfileDistStopNameAndLineBuses(t *testing.T) {
 		op := &rtCatalogOp{
 			Lines: []rtRoute{{Code: "L0256", Name: "Line 256", RouteIDs: []string{"256", "0256"}}},
 			Profiles: map[string]*rtLineProfile{
-				"L0256": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+				"L0256": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{
 					{ID: "S1", Name: "Stop 1", Lat: 41.45, Lon: 2.25},
 					{ID: "S2", Name: "Stop 2", Lat: 41.44, Lon: 2.24},
 				}}}},
-				"UNLISTED": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{
+				"UNLISTED": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{
 					{ID: "U1", Name: "Unlisted 1", Lat: 41.45, Lon: 2.25},
 				}}}},
 			},
@@ -2377,14 +2377,14 @@ func TestAmbResolveCatalogMatchSpatialCapAndNoGeometry(t *testing.T) {
 		AgencyID: movLleidaAgencyID,
 		Lines:    []rtRoute{{Code: "L1", Name: "Lleida Interior"}},
 		Profiles: map[string]*rtLineProfile{
-			"L1": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{Lat: 41.617, Lon: 0.620}}}}},
+			"L1": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{Lat: 41.617, Lon: 0.620}}}}},
 		},
 	}
 	sarfaOp := &rtCatalogOp{
 		AgencyID: movSarfaAgencyID,
 		Lines:    []rtRoute{{Code: "1", Name: "Girona - Costa Brava"}},
 		Profiles: map[string]*rtLineProfile{
-			"1": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{Lat: 41.979, Lon: 2.821}}}}},
+			"1": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{Lat: 41.979, Lon: 2.821}}}}},
 		},
 	}
 	gencatOp := &rtCatalogOp{
@@ -2395,7 +2395,7 @@ func TestAmbResolveCatalogMatchSpatialCapAndNoGeometry(t *testing.T) {
 			{Code: "L0889", DisplayCode: "889", Name: "Empty-profile route"},
 		},
 		Profiles: map[string]*rtLineProfile{
-			"L0777": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []rtLineStop{{Lat: 42.356, Lon: 1.462}}}}},
+			"L0777": {Directions: []rtLineDirection{{DirectionID: 0, Stops: []*rtLineStop{{Lat: 42.356, Lon: 1.462}}}}},
 			"L0889": {Directions: []rtLineDirection{{DirectionID: 0}}}, // no stops or geometry -> +Inf
 		},
 	}

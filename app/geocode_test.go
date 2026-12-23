@@ -441,7 +441,7 @@ func TestGeocodeCataloniaLocalStreetAndCatalogFallbackAndDedup(t *testing.T) {
 				Code: "L6",
 				Directions: []rtLineDirection{
 					{
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "ST_NEAR", Name: "La Riera Estació", Lat: 41.5391, Lon: 2.4445}, // ~11 m -> deduped
 							{ID: "ST_FAR", Name: "La Riera Sud", Lat: 41.5320, Lon: 2.4445},      // ~778 m -> kept
 						},
@@ -690,7 +690,7 @@ func TestGeocodeCataloniaEdgeCases(t *testing.T) {
 				Code: "L6",
 				Directions: []rtLineDirection{
 					{
-						Stops: []rtLineStop{
+						Stops: []*rtLineStop{
 							{ID: "ZERO_ST", Name: "Rambla Zero", Lat: 0, Lon: 0},
 							{ID: "FAR_1", Name: "Rambla Nord", Lat: 41.5500, Lon: 2.4445},
 							{ID: "FAR_2", Name: "Rambla Sud", Lat: 41.5200, Lon: 2.4445},

@@ -58,9 +58,9 @@ func saveAndRestoreBusPollers(t *testing.T) {
 }
 
 func mkTestBusProfile(code string, pts ...[2]float64) *rtLineProfile {
-	stops := make([]rtLineStop, 0, len(pts))
+	stops := make([]*rtLineStop, 0, len(pts))
 	for i, pt := range pts {
-		stops = append(stops, rtLineStop{
+		stops = append(stops, &rtLineStop{
 			ID:   code + "_S" + numToString(float64(i+1)),
 			Name: code + " Stop " + numToString(float64(i+1)),
 			Lat:  pt[0],
@@ -530,7 +530,7 @@ func TestMovVallesSingleLinePrefersAmbGpsAndFallsBack(t *testing.T) {
 				Directions: []rtLineDirection{{
 					DirectionID: 0,
 					Headsign:    "Can Fatjó",
-					Stops: []rtLineStop{
+					Stops: []*rtLineStop{
 						{ID: "27358", Name: "Pl. Marconi", Lat: 41.491, Lon: 2.141},
 						{ID: "27359", Name: "Av. Catalunya", Lat: 41.495, Lon: 2.136},
 						{ID: "27360", Name: "Can Fatjó", Lat: 41.499, Lon: 2.132},
