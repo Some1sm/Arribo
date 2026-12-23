@@ -16,6 +16,11 @@ const (
 	gencatMinStopOverlapCount = 2
 	gencatMinStopOverlapRatio = 0.5
 	gencatStopBoundsPadDeg    = 0.006
+
+	twinMinStops = 5
+	twinStopKm   = 0.15
+	twinRatio    = 0.9 // of the Generalitat's stops
+	twinBack     = 0.6 // of the town's: its longest trip can have more
 )
 
 type dedicatedBusLine struct {
@@ -364,6 +369,35 @@ func findSameStopsLine(norm string, candStops [][2]float64, dedicated *dedicated
 	return "", false
 }
 
+// twinOfTownLine finds the town lines that are in both files under other codes
+// and companies, such as Banyoles' L053, the Generalitat's L1423: nearly all
+// its stops are the town line's, and most of the town line's are its own.
+func twinOfTownLine(candStops [][2]float64, dedicated *dedicatedBusIndex) bool {
+	stops := dedupGeoPoints(candStops, gencatStopDedupRadiusKm)
+	if len(stops) < twinMinStops {
+		return false
+	}
+	on := func(a, b [][2]float64, ratio float64) bool {
+		n := 0
+		for _, p := range a {
+			for _, q := range b {
+				if haversineKm(p[0], p[1], q[0], q[1]) <= twinStopKm {
+					n++
+					break
+				}
+			}
+		}
+		return float64(n) >= ratio*float64(len(a))
+	}
+	mid := stops[len(stops)/2]
+	for _, dl := range dedicated.byAgency[atmUrbanAgencyID] {
+		if len(dl.stops) >= twinMinStops && dl.bounds.contains(mid[0], mid[1]) && !isAtmUrbanCrossBorderCode(dl.code) && on(stops, dl.stops, twinRatio) && on(dl.stops, stops, twinBack) {
+			return true
+		}
+	}
+	return false
+}
+
 // gencatBusDuplicateSuperseder reports whether a gencat_bus route duplicates an
 // already registered dedicated bus line and returns the superseding operator ID.
 func gencatBusDuplicateSuperseder(displayCode, subAgency string, prof *rtLineProfile, dedicated *dedicatedBusIndex) (string, bool) {
@@ -396,6 +430,9 @@ func gencatBusDuplicateSuperseder(displayCode, subAgency string, prof *rtLinePro
 		}
 	}
 
+	if twinOfTownLine(candStops, dedicated) {
+		return atmUrbanAgencyID, true
+	}
 	targetAgencies := gencatSubAgencyToDedicatedOperator(subAgency)
 	if len(targetAgencies) == 0 {
 		return "", false

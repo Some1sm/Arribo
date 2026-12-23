@@ -32,6 +32,38 @@ func TestLPrefixIsTheSameLineOnlyWithTheSameStops(t *testing.T) {
 	}
 }
 
+// A town line that is in both files under other codes is listed once; a line
+// that only passes through the town is another line.
+func TestTownLineInBothFiles(t *testing.T) {
+	town := [][2]float64{{42.120, 2.760}, {42.123, 2.765}, {42.126, 2.770}, {42.129, 2.768}, {42.132, 2.764}}
+	idx := newDedicatedBusIndex()
+	recordDedicatedBus(idx, atmUrbanAgencyID, "BAN-L053", lineThrough("BAN-L053", town...))
+	if w, dup := busCatalogDuplicateSuperseder(gencatBusAgencyID, "L1423", "L1423", "Transports Elèctrics Interurbans, SA -TEISA-", lineThrough("L1423", town...), idx); !dup || w != atmUrbanAgencyID {
+		t.Errorf("the same town line: got (%q, %v), want it hidden", w, dup)
+	}
+	through := append(append([][2]float64{}, town...), [2]float64{42.10, 2.80}, [2]float64{42.05, 2.81}, [2]float64{42.00, 2.82})
+	if _, dup := busCatalogDuplicateSuperseder(gencatBusAgencyID, "L0958", "L0958", "Unknown company", lineThrough("L0958", through...), idx); dup {
+		t.Error("a line that goes on to another town was hidden")
+	}
+}
+
+// Lines that a file lists without trips, or with one stop per trip, cannot be
+// opened (fgc:BusBV, Sabadell N1, Sitges SL5).
+func TestLinesNobodyCanRideAreNotListed(t *testing.T) {
+	tt := openRailTestTimetableWith(t, map[string]string{
+		"agency.txt":     "agency_id,agency_name,agency_url,agency_timezone\nA,FGC,http://example.invalid,Europe/Madrid\n",
+		"routes.txt":     "route_id,agency_id,route_short_name,route_long_name,route_type\nR1,A,S1,Terrassa,2\nR2,A,BusBV,Replacement,3\nR3,A,SL5,School,3\n",
+		"stops.txt":      "stop_id,stop_name,stop_lat,stop_lon\nST1,Origin,41.40,2.17\nST2,End,41.56,2.01\n",
+		"calendar.txt":   "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,20260101,20261231\n",
+		"trips.txt":      "route_id,service_id,trip_id,direction_id\nR1,ALL,T1,0\nR3,ALL,T3,0\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT1,08:00:00,08:00:00,ST1,1\nT1,08:30:00,08:30:00,ST2,2\nT3,08:00:00,08:00:00,ST1,1\n",
+	})
+	routes, err := tt.catalogRoutes(t.Context())
+	if err != nil || len(routes) != 1 || routes[0].Code != "S1" {
+		t.Fatalf("lines = %+v (%v), want only S1", routes, err)
+	}
+}
+
 // The ATM's file has Sarbus' ids with a prefix; the predictions of moventis.es
 // need Moventis' own numbers.
 func TestSarbusTimetableFromTheATMFile(t *testing.T) {

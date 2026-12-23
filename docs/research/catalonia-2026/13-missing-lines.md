@@ -4,6 +4,16 @@ What was compared: every route list we import, against `/api/lines`; the dataset
 
 **The catalogue compared** is the preview server's answer of 23 December, completed with [the tracking inventory](../../tracking/lines.json) (production, 22 December) for the providers it did not have. The timetables are copies imported on 22 December, and files downloaded on 23 December.
 
+## What was done (23 December 2026)
+
+- **1** Sarbus is read from the ATM's file (`app/moventisnap.go`); the lines that file lacks are back on moventis.es' own timetable.
+- **2** L63, L67 and L68 are listed: a code that only matches with an L added must share its stops too (`app/busdedup.go`).
+- **3** Renfe: see [DATA_SOURCES](../../DATA_SOURCES.md).
+- **4** L57A and L61A are in `atm_urban`. L51A is not: no file has it.
+- **5** Ouigo is not added: its file needs the key, so nobody has looked inside it.
+- *Listed twice*: both pairs now give one line, the town's.
+- *The seven that cannot be opened*: a line without a trip between two stops is not listed (`app/rideable.go`). The Núria rack railway does run; it will be listed when FGC's file has its trips.
+
 ## Summary
 
 In order of usefulness:

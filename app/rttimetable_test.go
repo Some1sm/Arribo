@@ -460,8 +460,8 @@ func TestCatalogRoutesDuplicateCodeDisambiguation(t *testing.T) {
 				"ST1,Origin,40.81,0.52,0,\nST2,End,40.71,0.58,0,\n",
 			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
 				"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
-			"trips.txt":      "route_id,service_id,trip_id,trip_headsign,direction_id\nL0501,ALL,T1,End,0\n",
-			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT1,08:00:00,08:00:00,ST1,1\nT1,08:30:00,08:30:00,ST2,2\n",
+			"trips.txt":      "route_id,service_id,trip_id,trip_headsign,direction_id\nL0501,ALL,T1,End,0\nL0502,ALL,T2,End,0\n",
+			"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT1,08:00:00,08:00:00,ST1,1\nT1,08:30:00,08:30:00,ST2,2\nT2,09:00:00,09:00:00,ST1,1\nT2,09:30:00,09:30:00,ST2,2\n",
 		}
 		writeTestZip(t, zipPath, feed)
 		if err := importGTFS(gencatBusAgencyID, zipPath, dbPath, nil, ""); err != nil {

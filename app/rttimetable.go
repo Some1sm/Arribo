@@ -298,7 +298,7 @@ func (t *rtTimetable) catalogRoutes(ctx context.Context) ([]rtRoute, error) {
 		}
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	return t.rideable(ctx, out), rows.Err()
 }
 
 // rtLineStop is one station of a line profile, in travel order.
