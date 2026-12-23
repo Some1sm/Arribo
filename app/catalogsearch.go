@@ -34,7 +34,7 @@ var catalogNow atomic.Pointer[catalogState]
 // catalogOperatorList is every operator that can have lines in the catalog,
 // after reportOperators, which are always listed.
 var catalogOperatorList = sync.OnceValue(func() []operatorInfo {
-	extras := append([]operatorInfo{movOperator, ambOperator, tramTbxOperator, tramTbsOperator, tmbOperator, sagalesOperator, gironaOperator, emtTarragonaOperator, reusOperator}, cataloniaUrbanOperators...)
+	extras := append([]operatorInfo{movOperator, ambOperator, tramTbxOperator, tramTbsOperator, tmbOperator, sagalesOperator, gironaOperator, emtTarragonaOperator, reusOperator, renfeLDOperator}, cataloniaUrbanOperators...)
 	extras = append(extras, moventisNapOperators...)
 	extras = append(extras, movVallesOperator, gencatBusOperator)
 	return append(slices.Clone(reportOperators), extras...)

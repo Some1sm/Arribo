@@ -13,6 +13,7 @@ import (
 	"log"
 	"math"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -661,6 +662,12 @@ func itineraryFare(itin *Obj) any {
 	}
 	legs, ok := fareLegsOf(itin)
 	if !ok {
+		return nil
+	}
+
+	// Renfe's AVE, Avant and long-distance trains have their own fares, which
+	// no open data gives: say nothing rather than an ATM or Rodalies price.
+	if slices.ContainsFunc(legs, func(l fareLeg) bool { return l.agency == renfeLDAgencyID }) {
 		return nil
 	}
 	n := len(legs)

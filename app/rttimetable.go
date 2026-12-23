@@ -1197,7 +1197,7 @@ func allGTFSFeedOperators() []operatorInfo {
 	ops = append(ops, ambOperator, tramTbxOperator, tramTbsOperator, tmbOperator, gironaOperator, emtTarragonaOperator, reusOperator)
 	ops = append(ops, cataloniaUrbanOperators...)
 	ops = append(ops, moventisNapOperators...)
-	ops = append(ops, gencatBusOperator)
+	ops = append(append(ops, gencatBusOperator), renfeLDOperators()...)
 	return ops
 }
 

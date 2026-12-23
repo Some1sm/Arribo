@@ -109,6 +109,7 @@ func rtTripsFresh(agencyID string, s *rtSnapshot, now time.Time) bool {
 // requires wherever its data is shown.
 var trainAttribution = map[string]string{
 	"renfe_rodalies":      "Origen de los datos: Renfe Operadora",
+	renfeLDAgencyID:       renfeLDAttribution,
 	"fgc":                 "Ferrocarrils de la Generalitat de Catalunya",
 	ambAgencyID:           ambAttribution,
 	tramTbxAgencyID:       tramAttribution,

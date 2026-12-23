@@ -27,6 +27,7 @@ services:
       - GOMEMLIMIT=384MiB
       # Open feeds and timetables, polled a second time from this host.
       - ARRIBO_GTFSRT=1
+      - ARRIBO_RENFE_LD=1
       # FGC counts 5,000 requests a day per address; production needs them.
       - ARRIBO_FGC_LIVE=0
       - ARRIBO_AMB=1

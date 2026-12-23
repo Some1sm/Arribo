@@ -49,6 +49,12 @@ const PROVIDERS = {
     delays: 'predicted times against the timetable. Since 18 December 2026 Renfe sends times only, without delays or dates, so they are worked out from the times',
     next: 'Regional trains come from a separate Renfe feed that runs about an hour behind; Renfe\'s own web map is fresher but unofficial.',
   },
+  renfe_ld: {
+    live: always, history: 'none',
+    positions: 'GPS of the trains in Renfe\'s long-distance GTFS-RT, every 30 s',
+    delays: 'the delay Renfe publishes for each train',
+    next: 'The long-distance feed has been seen running an hour behind; then there are no positions.',
+  },
   fgc: {
     live: always, history: 'database, every station visit',
     positions: 'GPS of every train (FGC GTFS-RT), every 30 s',

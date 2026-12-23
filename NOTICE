@@ -44,6 +44,9 @@ David Cepero:
     National Access Point). Data fetched while the server runs (GTFS,
     GTFS-RT, SIRI, map tiles, geocoding) is likewise under its providers'
     terms.
+  - Renfe's timetables and real-time data (Rodalies, AVE, Avant and long
+    distance): "Origen de los datos: Renfe Operadora", CC BY 4.0
+    (https://data.renfe.com).
   - src/data/road_shapes.json, the roads between the stops of bus lines
     without a published path or that it misses, and src/data/rail_shapes.json, the railway
     beyond the end of a published one, and src/data/speed_limits.csv, the
