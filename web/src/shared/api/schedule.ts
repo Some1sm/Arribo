@@ -39,4 +39,6 @@ export interface LineSchedule extends Pick<ServiceToday, 'holiday' | 'noServiceT
   todayDayType?: DayType;
   calendarExpired?: boolean;
   cutoverWarning?: CutoverWarning | null;
+  /** Day types the operator's timetable has no data for, though the line runs. */
+  missingDays?: DayType[];
 }

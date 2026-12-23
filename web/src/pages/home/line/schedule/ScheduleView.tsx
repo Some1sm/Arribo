@@ -43,6 +43,7 @@ export function ScheduleView() {
 function Timetable(props: { data: LineSchedule }) {
   const shown = createMemo(() => selection(props.data));
   const rows = createMemo(() => hourRows(shown().day.times ?? [], shown().dayType === props.data.todayDayType));
+  const missing = (day: DayType) => props.data.missingDays?.includes(day) ?? false;
   const many = () => props.data.directions.length > 1;
   return (
     <>
@@ -52,7 +53,7 @@ function Timetable(props: { data: LineSchedule }) {
             {(day) => (
               <button type="button" class={['sched-seg-btn', { active: day.key === shown().dayType }]} data-sched-day={day.key} onClick={() => chooseDay(day.key)}>
                 <span>{t(day.label)}</span>
-                <span class="sched-seg-count">{shown().direction.days?.[day.key]?.count || 0}</span>
+                <span class="sched-seg-count">{missing(day.key) ? '?' : shown().direction.days?.[day.key]?.count || 0}</span>
               </button>
             )}
           </For>
@@ -95,12 +96,12 @@ function Timetable(props: { data: LineSchedule }) {
       <div class="sched-kpis">
         <Figure label={t('schedule.first')} value={shown().day.first || '—'} />
         <Figure label={t('schedule.last')} value={shown().day.last || '—'} />
-        <Figure label={t('schedule.trips')} value={shown().day.count || 0} />
+        <Figure label={t('schedule.trips')} value={missing(shown().dayType) ? '?' : shown().day.count || 0} />
         <Figure label={t('schedule.headway')} value={headwayText(shown().day)} />
       </div>
       <Note data={props.data} />
       <ServiceNote of={{ holiday: props.data.holiday, noServiceToday: props.data.noServiceToday }} />
-      <Show when={rows().length} fallback={<div class="sched-empty">{t('schedule.noService')}</div>}>
+      <Show when={rows().length} fallback={<div class="sched-empty">{t(missing(shown().dayType) ? 'service.missing' : 'schedule.noService')}</div>}>
         <div class={['sched-grid', { 'sched-grid-wide': !mapExpanded() && rows().length >= 6 }]}>
           <For each={rows()} keyed={false}>
             {(row) => (

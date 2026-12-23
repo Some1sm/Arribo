@@ -2,8 +2,8 @@ package main
 
 // Journeys a visitor has to check before going: a long-distance train whose
 // seat is booked in advance, a bus that only one of its line's two official
-// timetables has, or one on a holiday its timetable does not have or on a day the
-// operator announces fewer. The sure journeys are picked as if these did not exist; a few
+// timetables has, one on a holiday its timetable does not have or on a day the
+// operator announces fewer, or one from a timetable that has ended or lacks the day. The sure journeys are picked as if these did not exist; a few
 // of these are worked out beside them and go in a list of their own.
 
 import (
@@ -16,25 +16,31 @@ const (
 	railUnsureGain = 180 // seconds an unsure bus must arrive before every sure journey
 )
 
-// legHoliday is holidayDeduced, holidayUnsure or holidayReduced in a ride: a search has tens of
-// thousands of them.
+// legHoliday is why the times of a ride are not certain (holidayDeduced and so
+// on): a search has tens of thousands of them.
 type legHoliday uint8
 
+// Besides those of a holiday.
+const (
+	rideEnded = "ended" // the timetable is over
+	rideGap   = "gap"   // it lacks the day: another one's times
+)
+
+var legHolidayKinds = [...]string{"", holidayDeduced, holidayUnsure, holidayReduced, rideEnded, rideGap}
+
 func legHolidayOf(kind string) legHoliday {
-	switch kind {
-	case holidayDeduced:
-		return 1
-	case holidayUnsure:
-		return 2
-	case holidayReduced:
-		return 3
-	}
-	return 0
+	return legHoliday(max(0, slices.Index(legHolidayKinds[:], kind)))
 }
 
-func (h legHoliday) kind() string {
-	return [...]string{"", holidayDeduced, holidayUnsure, holidayReduced}[h]
+// standInRide is what to say of a ride on another day's times.
+func standInRide(ended bool) legHoliday {
+	if ended {
+		return legHolidayOf(rideEnded)
+	}
+	return legHolidayOf(rideGap)
 }
+
+func (h legHoliday) kind() string { return legHolidayKinds[h] }
 
 func asideRailItin(it railItin) bool {
 	return slices.ContainsFunc(it.Legs, asideRailLeg)

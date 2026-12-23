@@ -238,6 +238,8 @@ func mcpClock(iso any) (time.Time, bool) {
 var mcpHolidayNotes = map[string]string{
 	holidayDeduced: "Public holiday missing from the operator's open timetable: these are the times of its other holidays, check first",
 	holidayReduced: "The operator announces reduced service that day: this may not run, check first",
+	rideEnded:      "The operator's open timetable has ended: take these times only as a guide, check first",
+	rideGap:        "The open timetable has no data for that day: these are another day's times, check first",
 	holidayUnsure:  "Public holiday, but the open timetable has a normal day: this may not run, check first",
 }
 

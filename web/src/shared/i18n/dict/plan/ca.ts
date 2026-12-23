@@ -168,6 +168,9 @@ const dict = {
   'plan.server.badDate': 'Data o hora no vàlida',
   'plan.server.noSuchTime': 'Data o hora inexistent a Europe/Madrid',
   'plan.server.expired': 'L\'horari publicat ha caducat i no el fem servir per planificar',
+  'plan.server.missing': 'L\'horari publicat no té dades d\'aquest dia',
+  'plan.leftOut.expired': 'No hi surt {names}: el seu horari publicat ha caducat.',
+  'plan.leftOut.missing': 'Hi pot faltar servei de {names}: el seu horari publicat no té dades d’aquest dia.',
 } as const;
 
 export default dict;

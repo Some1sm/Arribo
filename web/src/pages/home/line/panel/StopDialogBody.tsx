@@ -2,10 +2,12 @@
 import { createEffect, createMemo, createSignal, Show } from 'solid-js';
 import { isAbortError, LatestRequest } from '../../../../shared/api/client';
 import { linePath, stopId, type LineStop } from '../../../../shared/api/line';
+import type { ServiceToday } from '../../../../shared/api/service';
 import { isRailLineId } from '../../../../shared/colors';
 import { parseCoord, parseCoordPair } from '../../../../shared/coords';
 import { t } from '../../../../shared/i18n/runtime';
 import { Dialog } from '../../../../shared/ui/Dialog';
+import { ServiceNote } from '../../../../shared/ui/ServiceNote';
 import { activeAlarm, toggleAlarm } from '../../state/alarm';
 import { closeStop, inspectedStop, inspectStop, type StopRequest } from '../../state/dialogs';
 import { favorites } from '../../state/favorites';
@@ -18,7 +20,7 @@ import { HubConnections } from './HubConnections';
 import { resolveVehicle } from './resolve';
 import { held } from '../../../../shared/ui/held';
 
-interface Board {
+interface Board extends ServiceToday {
   departures?: BoardDeparture[];
   stop?: { name?: string; lat?: number; lon?: number };
 }
@@ -224,6 +226,7 @@ export default function StopDialogBody() {
                   resolve={resolve}
                 />
               </Show>
+              <ServiceNote of={current()?.board} />
             </Show>
           </div>
         </div>

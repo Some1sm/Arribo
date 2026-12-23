@@ -245,7 +245,10 @@ const dict = {
   'service.none': 'This line does not call at this stop today.',
   'service.noneUntil': 'This line does not call at this stop today. It is back on {date}.',
   'service.expired': 'The published timetable has ended: take it only as a guide.',
-  'service.gap': 'The published timetable has no data for today: these are another day’s times.',
+  'service.gap': 'The published timetable has no data for this day: these are another day’s times.',
+  'service.missing': 'The published timetable has no data for this day: we do not know what runs.',
+  'service.endedShort': 'Timetable ended',
+  'service.ended': 'The published timetable of this line ended on {date}.',
   'footer.reportIssue': 'Report an issue',
 } as const;
 

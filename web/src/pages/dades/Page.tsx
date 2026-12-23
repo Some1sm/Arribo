@@ -12,7 +12,8 @@ import { CompareDeferred } from './compare/Deferred';
 import { CoverageNote } from './coverage/Note';
 import { createDataHealth } from './health/controller';
 import { busPanel, moventisPanel, railPanel } from './health/items';
-import { DataHealthPanel } from './health/Panel';
+import { DataHealthPanel, TimetablesPanel } from './health/Panel';
+import { timetablePanel } from './health/timetables';
 import { createLifecycle } from './lifecycle';
 import { createOperators } from './operators/controller';
 import { OperatorsSection } from './operators/Section';
@@ -93,6 +94,8 @@ export default function DadesPage() {
     return data === undefined ? null : busPanel(data);
   });
 
+  const timetables = createMemo(() => timetablePanel(health.data()?.gtfsFeeds));
+
   // The pills list Mataró's trackable lines; an unknown ?linia= is dropped.
   const codes = createMemo(() => filterCodes(colors.lines()));
   createEffect(
@@ -130,6 +133,7 @@ export default function DadesPage() {
         <LineFilter state={state} codes={codes()} hidden={!scope.busActive() || !isReportView(state.view())} />
         <Methodology />
         <DataHealthPanel panel={healthPanel()} colors={colors} />
+        <TimetablesPanel panel={timetables()} />
         <div id="dades-tab-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true">{announced()}</div>
 
         <div class={panelClass('termometre', '')} id="journalism-termometre-container" role="tabpanel" aria-labelledby="btn-observatori-termometre">

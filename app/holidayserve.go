@@ -97,8 +97,17 @@ func (t *rtTimetable) feedRuns(ctx context.Context, day time.Time) bool {
 // hasDay is whether a timetable that has not ended says what runs that day. An
 // empty holiday is an answer; an empty ordinary day is a hole in it.
 func (t *rtTimetable) hasDay(ctx context.Context, day time.Time) bool {
-	end := t.feedHorizon(ctx).CalendarEndDate
-	return end != "" && gtfsDay(day) <= end || isRegionalHoliday(day.UnixMilli()) || t.feedRuns(ctx, day)
+	h, date := t.feedHorizon(ctx), gtfsDay(day)
+	if date < h.FirstDay && date >= gtfsDay(serviceNoon(time.UnixMilli(nowMs()))) {
+		return false // it begins later
+	}
+	return h.CalendarEndDate != "" && date <= h.CalendarEndDate || isRegionalHoliday(day.UnixMilli()) || t.feedRuns(ctx, day)
+}
+
+// lineHasDay is hasDay without the days on which all of the line's network is
+// missing.
+func (t *rtTimetable) lineHasDay(ctx context.Context, code string, day time.Time) bool {
+	return t.hasDay(ctx, day) && !t.watch(ctx).missing(code, day)
 }
 
 // nextServiceDays is how far ahead a line that does not run today is looked up.
@@ -119,11 +128,18 @@ func (b *stopScheduleBatch) nextDay(day time.Time) any {
 }
 
 // noServiceToday is what a board says of a line that does not call at its stop
-// that day: nil when it does, or when the timetable does not say.
+// that day: nil when it does, or when the timetable does not say. A line whose
+// own timetable is over gets its last day.
 func (t *rtTimetable) noServiceToday(ctx context.Context, code, stopID string, dir int, now time.Time) *Obj {
 	day := serviceNoon(now)
 	_, status := classifyGtfsFeedHorizon(t.feedHorizon(ctx).scheduleEndDate(), day, gtfsExpiringSoonDays)
-	if status == "expired" || !t.hasDay(ctx, day) {
+	if status == "expired" {
+		return O("ended", formatGtfsDateISO(t.feedHorizon(ctx).scheduleEndDate()))
+	}
+	if last := t.watch(ctx).ended(code, day); last != "" {
+		return O("ended", formatGtfsDateISO(last))
+	}
+	if !t.lineHasDay(ctx, code, day) {
 		return nil
 	}
 	b, err := t.loadStopScheduleBatch(ctx, code, stopID, dir)
@@ -283,6 +299,7 @@ func (g *gcData) holidayKind(lineID int, day time.Time) string {
 type scheduleToday struct {
 	day     time.Time
 	known   bool   // the operator's timetable has this day
+	ended   string // the last day of the line's own timetable, when it is over
 	holiday string // deduced or unsure
 	reduced *railAlert
 	runs    bool
@@ -314,7 +331,9 @@ func (s *scheduleToday) note(out *Obj) {
 	} else if note := holidayNote(s.day, s.holiday); note != nil {
 		out.Set("holiday", note)
 	}
-	if s.known && s.asked && !s.runs {
+	if s.ended != "" {
+		out.Set("noServiceToday", O("ended", formatGtfsDateISO(s.ended)))
+	} else if s.known && s.asked && !s.runs {
 		out.Set("noServiceToday", O("next", s.next))
 	}
 }

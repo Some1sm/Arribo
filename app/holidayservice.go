@@ -50,8 +50,9 @@ func (s *serviceDays) on(d time.Time, date string) bool {
 
 // routeService is how many trips a line has in a service.
 type routeService struct {
-	route, company, service string
-	trips                   int
+	route, name, company, service string
+	trips                         int
+	mode                          int // GTFS route_type
 }
 
 type holidayChange struct {

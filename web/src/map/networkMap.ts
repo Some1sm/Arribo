@@ -123,6 +123,7 @@ export class ArriboNetworkMap implements NetworkMap {
         color: isHexColor(l.color) ? l.color.trim() : '',
         lineRef: ref,
         openable: Boolean(l.openable),
+        ended: Boolean(l.timetableEnded),
       };
       this.fleet.meta.set(ref, meta);
       if (!this.fleet.meta.has(byCode)) this.fleet.meta.set(byCode, meta);

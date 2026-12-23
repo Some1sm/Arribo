@@ -106,6 +106,7 @@ export function routeHits(map: Drawn, at: L.LatLng, zoom: number, busesLast = fa
       code: meta?.code || route.code,
       name: meta?.name || route.code,
       agency: meta?.agency || route.agencyId,
+      ended: meta?.ended,
       color: meta?.color || route.stroke.color,
       openLine: null,
       openRailLine: meta && !meta.openable ? null : meta?.lineRef || route.lineRef,

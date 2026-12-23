@@ -1365,7 +1365,11 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 	weekdayDates := resolveWeekdayProbeDates(now, feedActive, scheduleEnd)
 	sat := resolveWeekendProbeDate(now, time.Saturday, feedActive, scheduleEnd)
 	sun := resolveWeekendProbeDate(now, time.Sunday, feedActive, scheduleEnd)
-	today := scheduleToday{day: serviceNoon(now), known: !feedExpired && tt.hasDay(ctx, serviceNoon(now))}
+	gaps := tt.probeAround(ctx, queryCode, scheduleEnd, &weekdayDates, &sat, &sun)
+	today := scheduleToday{day: serviceNoon(now), known: !feedExpired && tt.lineHasDay(ctx, queryCode, serviceNoon(now))}
+	if !feedExpired {
+		today.ended = tt.watch(ctx).ended(queryCode, today.day)
+	}
 	today.holiday, today.reduced = tt.holidayOn(ctx, today.day).kind(queryCode), reducedNotice(info.ID, route.Code, today.day)
 
 	calExpired := cutover != nil
@@ -1410,6 +1414,16 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 		}
 		satSecs, exp2 := batch.daySecsForHorizon(sat, feedExpired)
 		sunSecs, exp3 := batch.daySecsForHorizon(sun, feedExpired)
+		for _, day := range gaps {
+			switch day { // a day that can stand in for it is a public holiday
+			case "weekday":
+				wkSecs, exp1 = nil, false
+			case "saturday":
+				satSecs, exp2 = nil, false
+			case "sunday":
+				sunSecs, exp3 = nil, false
+			}
+		}
 		if own := today.of(batch); len(own) > 0 {
 			sunSecs, exp3 = own, false
 		}
@@ -1444,6 +1458,9 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 	)
 	if cutover != nil {
 		out.Set("cutoverWarning", cutover.toWarningObj())
+	}
+	if len(gaps) > 0 {
+		out.Set("missingDays", stringSliceToAny(gaps))
 	}
 	today.note(out)
 	return out

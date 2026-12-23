@@ -564,7 +564,7 @@ func (s *Server) finalizePlanWithRail(
 	mergeRailItineraries(plan, railItins, jsString(preference))
 	dropBeatenItineraries(plan)
 	setAside(plan)
-	defer sayExpired(plan, rail.expired)
+	defer sayLeftOut(plan, rail)
 	if !truthy(plan.Get("success")) {
 		if rail.originFound && rail.destFound {
 			plan.Set("success", true)

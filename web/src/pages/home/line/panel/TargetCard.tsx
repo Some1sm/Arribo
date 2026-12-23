@@ -13,6 +13,7 @@ import { directionName } from './DirectionBar';
 import { delayWords, type BoardDeparture } from './departureModel';
 import { etaModel, failedEta, type EtaModel, type Segment } from './etaModel';
 import { useLine } from './LineBanner';
+import { whyNone } from '../../../../shared/ui/ServiceNote';
 import { nextRunning, operatorText, type Station, type StationSignal } from './station';
 import { held } from '../../../../shared/ui/held';
 import { planFromStop } from '../../../../shared/planLink';
@@ -118,7 +119,7 @@ function stationEta(station: Station): EtaModel {
   } else {
     clock = [{
       class: 'eta-notice-callout',
-      parts: [{ class: 'eta-notice-icon', parts: ['!'] }, { class: '', parts: [operatorText(station.data, station.failed ? 'rail.departuresError' : 'rail.noDeparturesHint')] }],
+      parts: [{ class: 'eta-notice-icon', parts: ['!'] }, { class: '', parts: [(!station.failed && whyNone(station.service)) || operatorText(station.data, station.failed ? 'rail.departuresError' : 'rail.noDeparturesHint')] }],
     }];
   }
   return {

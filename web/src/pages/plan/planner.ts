@@ -5,7 +5,7 @@
 import { flush } from 'solid-js';
 import { announceStatus } from '../../shared/a11y/announce';
 import { LatestRequest } from '../../shared/api/client';
-import type { Itinerary, PlanResponse, PlanStop } from '../../shared/api/plan';
+import type { Itinerary, LeftOut, PlanResponse, PlanStop } from '../../shared/api/plan';
 import { t } from '../../shared/i18n/runtime';
 import type { JourneyHandle } from '../../shared/journeys/JourneyLibrary';
 import { connectivity, type ConnectivityEvent } from '../../shared/pwa';
@@ -25,6 +25,7 @@ export interface Results {
   itineraries: Itinerary[];
   /** How many of them are sure; the others go under their own heading. */
   sure: number;
+  leftOut: LeftOut[];
   originName: string;
   destName: string;
   /** The connection that was selected is gone. */
@@ -72,6 +73,7 @@ export function createPlanner() {
 
   let itineraries: Itinerary[] = [];
   let sure = 0;
+  let leftOut: LeftOut[] = [];
   let shownFingerprint: string | null = null;
   let lastUrl: string | null = null;
   let originStop: PlanStop | null = null;
@@ -105,6 +107,7 @@ export function createPlanner() {
 
   const take = (data: PlanResponse) => {
     sure = data.itineraries?.length ?? 0;
+    leftOut = data.leftOut ?? [];
     itineraries = [...(data.itineraries ?? []), ...(data.toCheck ?? [])];
   };
 
@@ -153,6 +156,7 @@ export function createPlanner() {
       kind: 'results',
       itineraries,
       sure,
+      leftOut,
       originName: originStop?.name || endpoints.refs.origin?.value || '',
       destName: destStop?.name || endpoints.refs.dest?.value || '',
       lost,

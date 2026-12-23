@@ -894,8 +894,10 @@ type gtfsFeedHorizon struct {
 	FeedEndDate      string // YYYYMMDD or ""
 	CalendarEndDate  string // YYYYMMDD or ""
 	CalDatesEndDate  string // YYYYMMDD or ""
+	FirstDay         string // of service, YYYYMMDD or ""
 	ServiceEndDate   string // YYYYMMDD or ""
 	EffectiveEndDate string // YYYYMMDD or ""
+	watch            *timetableWatch
 }
 
 // scheduleEndDate returns the calendar/calendar_dates service end date when
@@ -969,7 +971,7 @@ func (t *rtTimetable) feedHorizon(ctx context.Context) gtfsFeedHorizon {
 	t.mu.Unlock()
 
 	var h gtfsFeedHorizon
-	if rows, err := t.db.QueryContext(ctx, `SELECT key, value FROM gtfs_meta WHERE key IN ('feed_version', 'imported_at', 'feed_start_date', 'feed_end_date')`); err == nil {
+	if rows, err := t.db.QueryContext(ctx, `SELECT key, value FROM gtfs_meta WHERE key IN ('feed_version', 'imported_at', 'feed_start_date', 'feed_end_date', 'holidays_from', 'watch')`); err == nil {
 		for rows.Next() {
 			var k, v string
 			if rows.Scan(&k, &v) == nil {
@@ -979,6 +981,10 @@ func (t *rtTimetable) feedHorizon(ctx context.Context) gtfsFeedHorizon {
 					h.FeedVersion = v
 				case "imported_at":
 					h.ImportedAt = v
+				case "holidays_from":
+					h.FirstDay = v
+				case watchKey:
+					h.watch = readWatch(v)
 				case "feed_start_date":
 					if isValidGtfsDate(v) {
 						h.FeedStartDate = v
@@ -1306,6 +1312,7 @@ func gtfsFeedHealthListFrom(ctx context.Context, ttPool *railTimetables, now tim
 			"daysRemaining", daysRem,
 			"status", status,
 		)
+		tt.addWatch(ctx, entry, now, h.EffectiveEndDate)
 		if cutover != nil {
 			entry.Set("cutoverEffectiveDate", cutover.Cutover.EffectiveDate)
 			if cutover.Cutover.ReferenceURL != "" {

@@ -22,6 +22,9 @@ function RouteList(props: { planner: Planner; results: ResultsView }) {
           </span>
         </span>
       </div>
+      <For each={props.results.leftOut} keyed={false}>
+        {(out) => <p class="service-note" role="note">{t(`plan.leftOut.${out().reason}`, { names: out().names.join(', ') })}</p>}
+      </For>
       <For each={props.results.itineraries} keyed={false}>
         {(it, index) => (
           <>

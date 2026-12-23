@@ -48,6 +48,7 @@ function LineCard(props: { line: CatalogLine; operator: string }) {
             <span>{props.line.agency || props.operator}</span>{' '}
             <span>•</span>{' '}
             <span>{detail()}</span>
+            <Show when={props.line.timetableEnded}>{' '}<span class="line-ended">{t('service.endedShort')}</span></Show>
           </span>
         </span>
       </button>

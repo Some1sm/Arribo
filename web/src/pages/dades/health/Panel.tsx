@@ -22,6 +22,33 @@ function Row(props: { item: Item }) {
   );
 }
 
+/** The published timetables that need a look, whatever operator is chosen (nerd mode). */
+export function TimetablesPanel(props: { panel: Panel | null }) {
+  return (
+    <Show when={props.panel}>
+      {(panel) => (
+        <section class="data-health-card nerd-only" aria-labelledby="timetables-title">
+          <div class="data-health-header">
+            <div>
+              <h3 id="timetables-title" class="data-health-title">{t('dades.ttTitle')}</h3>
+              <p class="data-health-subtitle">{t('dades.ttSubtitle')}</p>
+            </div>
+          </div>
+          <div class="dh-body">
+            <p class={`dh-summary dh-${panel().summary.tone}`}>
+              <span class="dh-dot" aria-hidden="true" />
+              {panel().summary.text}
+            </p>
+            <div class="dh-list">
+              <For each={panel().items}>{(item) => <Row item={item} />}</For>
+            </div>
+          </div>
+        </section>
+      )}
+    </Show>
+  );
+}
+
 export function DataHealthPanel(props: { panel: Panel | null; colors: LineColors }) {
   // The clock says when the figures on screen were drawn.
   const drawnAt = createMemo(() =>

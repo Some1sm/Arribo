@@ -233,6 +233,7 @@ func railCatalog() (lines []any, ops []any) {
 		if op == nil {
 			continue
 		}
+		ended := timetableEnds(info.ID)
 		emitted := 0
 		for _, r := range op.Lines {
 			prof, hasProfile := op.Profiles[r.Code]
@@ -259,6 +260,9 @@ func railCatalog() (lines []any, ops []any) {
 				"directions", []any{}, "trackable", false,
 				"lineRef", info.ID+":"+r.Code, "openable", hasProfile,
 			), info, r))
+			if last := ended(r.Code); last != "" {
+				lines[len(lines)-1].(*Obj).Set("timetableEnded", formatGtfsDateISO(last))
+			}
 			emitted++
 		}
 		if emitted == 0 {

@@ -243,7 +243,10 @@ const dict = {
   'service.none': 'Avui aquesta línia no passa per aquesta parada.',
   'service.noneUntil': 'Avui aquesta línia no passa per aquesta parada. Hi torna {date}.',
   'service.expired': 'L’horari publicat ha caducat: pren-lo només com a orientació.',
-  'service.gap': 'L’horari publicat no té dades d’avui: mostrem el d’un altre dia.',
+  'service.gap': 'L’horari publicat no té dades d’aquest dia: mostrem el d’un altre dia.',
+  'service.missing': 'L’horari publicat no té dades d’aquest dia: no sabem què hi passa.',
+  'service.endedShort': 'Horari caducat',
+  'service.ended': 'L’horari publicat d’aquesta línia va acabar {date}.',
   'footer.reportIssue': 'Reportar un error',
 } as const;
 

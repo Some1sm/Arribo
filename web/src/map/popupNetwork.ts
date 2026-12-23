@@ -182,6 +182,8 @@ export interface RouteHit {
   /** What the button opens: a town bus code or a lineRef; null without a button. */
   openLine: string | null;
   openRailLine: string | null;
+  /** Its published timetable is over. */
+  ended?: boolean;
 }
 
 export function routePopupHtml(hits: readonly RouteHit[]): string {
@@ -189,7 +191,7 @@ export function routePopupHtml(hits: readonly RouteHit[]): string {
   const rows = hits.map((h) => {
     const attr = h.openLine ? `data-open-line="${esc(h.openLine)}"` : h.openRailLine ? `data-open-rail-line="${esc(h.openRailLine)}"` : '';
     const action = attr ? `<button type="button" class="netmap-route-popup-open" ${attr}>${esc(t('netMap.routePopupOpen'))}</button>` : '';
-    return `<div class="netmap-route-popup-row"><span class="netmap-route-popup-badge" style="background:${esc(h.color)};color:${esc(contrastInk(h.color))};">${esc(h.code)}</span><div class="netmap-route-popup-info"><div class="netmap-route-popup-name">${esc(h.name)}</div><div class="netmap-route-popup-agency">${esc(h.agency)}</div></div>${action}</div>`;
+    return `<div class="netmap-route-popup-row"><span class="netmap-route-popup-badge" style="background:${esc(h.color)};color:${esc(contrastInk(h.color))};">${esc(h.code)}</span><div class="netmap-route-popup-info"><div class="netmap-route-popup-name">${esc(h.name)}</div><div class="netmap-route-popup-agency">${esc(h.agency)}${h.ended ? ` <span class="line-ended">${esc(t('service.endedShort'))}</span>` : ''}</div></div>${action}</div>`;
   }).join('');
   return `<div class="netmap-route-popup">${head}${rows}</div>`;
 }

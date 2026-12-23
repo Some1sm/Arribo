@@ -51,6 +51,7 @@ type railRowReader struct {
 
 	holiday        *holidayDay  // of the day being read; nil when ordinary
 	reduced        reducedDay   // of that day
+	standIn        legHoliday   // the rows are not that day's: rideEnded or rideGap
 	line, headsign string       // as the last row has them
 	board, alight  *railRowStop // nil before the first row
 	last           railLeg
@@ -104,6 +105,9 @@ func (r *railRowReader) ride(w *sqlitec.Row, day int64) *railLeg {
 			l.Line, l.Holiday = r.line, legHolidayOf(r.holiday.kind(r.line))
 			if l.Holiday == 0 && r.reduced.notice(r.line) != nil {
 				l.Holiday = legHolidayOf(holidayReduced)
+			}
+			if r.standIn != 0 {
+				l.Holiday = r.standIn
 			}
 			operator, hidden := r.hidden[r.line]
 			l.Twin, r.cover = hidden, nil

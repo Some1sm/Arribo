@@ -317,12 +317,15 @@ func (k *Worker) railDeparturesOp(ctx context.Context, args *Obj) (any, error) {
 		}
 	}
 	out := O("departures", list, "platforms", platforms, "usualPlatforms", k.usualPlatformsFor(ctx, agency, stop, code), "calendarExpired", calendarExpired)
-	if len(list) > 0 && !calendarExpired && !tt.hasDay(ctx, serviceNoon(time.UnixMilli(nowMs()))) {
+	today := serviceNoon(time.UnixMilli(nowMs()))
+	if len(list) > 0 && !calendarExpired && !tt.hasDay(ctx, today) {
 		out.Set("timetableGap", true)
 	}
 	if len(list) == 0 {
 		if none := tt.noServiceToday(ctx, code, stop, dir, time.UnixMilli(nowMs())); none != nil {
 			out.Set("noServiceToday", none)
+		} else if !tt.lineHasDay(ctx, code, today) {
+			out.Set("timetableMissing", true)
 		}
 	}
 	return out, nil

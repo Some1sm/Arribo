@@ -342,6 +342,22 @@ export interface DataHealth {
   holidaysKnownForYear?: boolean | null;
   holidayCoverage?: { warning?: string } | null;
   reportFreshness?: Array<{ fresh?: boolean }> | null;
+  gtfsFeeds?: TimetableHealth[];
+}
+
+/** One operator's published timetable. Dates are YYYY-MM-DD. */
+export interface TimetableHealth {
+  agencyId: string;
+  name: string;
+  effectiveEndDate?: string | null;
+  daysRemaining?: number | null;
+  status?: 'ok' | 'expiring_soon' | 'expired' | 'unknown' | 'cutover_stale';
+  /** Days in the next 60 on which a whole network has no trips, or less than half. */
+  holes?: Array<{ kind: 'none' | 'few'; mode: 'bus' | 'tram' | 'metro' | 'train'; company?: string | null; lines: number; dates: string[] }>;
+  /** Lines whose own timetable ends in the next 14 days, before the rest. */
+  linesEnding?: Array<{ date: string; lines: string[] }>;
+  /** A newer timetable was not used: it was much worse. */
+  kept?: { since: string; reason: 'lines' | 'trips' | 'days'; lines: number; newLines: number };
 }
 
 /* Termòmetre */

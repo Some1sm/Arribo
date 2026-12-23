@@ -20,8 +20,8 @@ import (
 	"time"
 )
 
-// holidayMethod changes when findHolidayFix does.
-const holidayMethod = "1"
+// holidayMethod changes when findHolidayFix or findTimetableHoles does.
+const holidayMethod = "2"
 
 const holidayTables = `
 CREATE TABLE IF NOT EXISTS holiday_service (date TEXT, route_id TEXT, kind TEXT, PRIMARY KEY (date, route_id)) WITHOUT ROWID;
@@ -101,10 +101,10 @@ func readServices(ctx context.Context, db dbRunner) (services map[string]*servic
 		})
 	}
 	if err == nil {
-		err = eachSQLRow(ctx, db, `SELECT t.route_id, COALESCE(MAX(r.gtfs_agency_id), ''), t.service_id, COUNT(*)
-		  FROM (SELECT route_id, service_id FROM trips) t LEFT JOIN routes r ON r.route_id = t.route_id GROUP BY 1, 3 ORDER BY 1, 3`, func(r *sql.Rows) error {
+		err = eachSQLRow(ctx, db, `SELECT t.route_id, COALESCE(NULLIF(MAX(r.short_name), ''), t.route_id), COALESCE(MAX(r.gtfs_agency_id), ''), t.service_id, COUNT(*), COALESCE(MAX(r.route_type), 3)
+		  FROM (SELECT route_id, service_id FROM trips) t LEFT JOIN routes r ON r.route_id = t.route_id GROUP BY 1, 4 ORDER BY 1, 4`, func(r *sql.Rows) error {
 			var l routeService
-			if err := r.Scan(&l.route, &l.company, &l.service, &l.trips); err != nil {
+			if err := r.Scan(&l.route, &l.name, &l.company, &l.service, &l.trips, &l.mode); err != nil {
 				return err
 			}
 			lines = append(lines, l)
@@ -166,6 +166,9 @@ func fixHolidays(ctx context.Context, db dbRunner) error {
 		  VALUES ((SELECT value FROM gtfs_meta WHERE key = 'agency_id'), ?, ?, ?)`, c.service, c.date, now); err != nil {
 			return err
 		}
+	}
+	if err := writeWatch(ctx, db, services, lines, from, to); err != nil {
+		return err
 	}
 	for date, marks := range fix.marks {
 		for route, kind := range marks {

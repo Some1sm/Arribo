@@ -26,6 +26,8 @@ export interface CatalogLine {
   directions?: LineDirection[];
   trackable?: boolean;
   openable?: boolean;
+  /** The last day of its published timetable, YYYY-MM-DD, when it is over. */
+  timetableEnded?: string;
 }
 
 export interface Bounds {

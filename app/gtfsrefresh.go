@@ -330,8 +330,17 @@ func refreshTimetableConditional(ctx context.Context, src rtSource, sharedZip st
 			zipPath = prepared
 		}
 	}
-	err := importGTFSContextWithMeta(ctx, src.AgencyID, zipPath, db, bbox, src.staticBBox, src.staticRouteFilter, defaultGTFSZipLimits, importValidators)
-	return false, err
+	nf, err := os.CreateTemp(gtfsDir(), filepath.Base(db)+".tmp-next-*")
+	if err != nil {
+		return false, err
+	}
+	next := nf.Name()
+	_ = nf.Close()
+	defer os.Remove(next)
+	if err := importGTFSContextWithMeta(ctx, src.AgencyID, zipPath, next, bbox, src.staticBBox, src.staticRouteFilter, defaultGTFSZipLimits, importValidators); err != nil {
+		return false, err
+	}
+	return false, replaceTimetable(ctx, src, next, db)
 }
 
 // runTimetableRefresher imports stale timetables now and keeps checking
@@ -463,6 +472,7 @@ func runTimetableRefresher(ctx context.Context, srcs []rtSource) {
 	safeCheck := func() {
 		recoverRun("GTFS:holidays", func() { refixHolidaysOf(ctx, srcs) })
 		recoverRun("GTFS:refresher", check)
+		recoverRun("GTFS:watch", func() { warnTimetables(ctx, &sharedRailTT, gtfsRefreshNow()) })
 	}
 	safeCheck()
 	if gtfsInitialPassHook != nil {

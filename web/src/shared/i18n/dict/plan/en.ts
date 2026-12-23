@@ -170,6 +170,9 @@ const dict = {
   'plan.server.badDate': 'Invalid date or time',
   'plan.server.noSuchTime': 'That date or time does not exist in Europe/Madrid',
   'plan.server.expired': 'The published timetable has expired and we do not plan with it',
+  'plan.server.missing': 'The published timetable has no data for this day',
+  'plan.leftOut.expired': '{names} is not included: its published timetable has ended.',
+  'plan.leftOut.missing': 'Services of {names} may be missing: its published timetable has no data for this day.',
 } as const;
 
 /** Compile error naming the keys that are missing, extra or with other placeholders than Catalan. */

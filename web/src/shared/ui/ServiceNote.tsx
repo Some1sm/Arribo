@@ -4,10 +4,14 @@ import type { DayNote, ServiceToday } from '../api/service';
 import { locale, t } from '../i18n/runtime';
 import { held } from './held';
 
-const DAY_TEXT = { deduced: 'service.deduced', unsure: 'service.unsure', reduced: 'service.reduced' } as const;
+const DAY_TEXT = {
+  deduced: 'service.deduced', unsure: 'service.unsure', reduced: 'service.reduced', ended: 'service.expired', gap: 'service.gap',
+} as const;
 
-export const dayText = (iso: string) =>
-  new Date(`${iso}T12:00:00Z`).toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+export const dayText = (iso: string, year = false) =>
+  new Date(`${iso}T12:00:00Z`).toLocaleDateString(locale(), {
+    ...(year ? { year: 'numeric' } : { weekday: 'long' }), day: 'numeric', month: 'long', timeZone: 'UTC',
+  });
 
 export function DayNoteText(props: { note: DayNote }) {
   const link = () => (/^https?:\/\//i.test(props.note.url ?? '') ? props.note.url : null);
@@ -23,17 +27,22 @@ export function DayNoteText(props: { note: DayNote }) {
   );
 }
 
+/** Why there are no times today; '' when the timetable says nothing of it. */
+export function whyNone(now: ServiceToday | null | undefined): string {
+  if (now?.noServiceToday) {
+    const { next, ended } = now.noServiceToday;
+    if (ended) return t('service.ended', { date: dayText(ended, true) });
+    return next ? t('service.noneUntil', { date: dayText(next) }) : t('service.none');
+  }
+  return now?.timetableMissing ? t('service.missing') : '';
+}
+
 export function ServiceNote(props: { of: ServiceToday | null | undefined }) {
   const holiday = () => props.of?.holiday;
   const shownHoliday = held(holiday);
   const plain = () => {
     const now = props.of;
-    if (now?.noServiceToday) {
-      const next = now.noServiceToday.next;
-      return next ? t('service.noneUntil', { date: dayText(next) }) : t('service.none');
-    }
-    if (now?.calendarExpired) return t('service.expired');
-    return now?.timetableGap ? t('service.gap') : '';
+    return whyNone(now) || (now?.calendarExpired ? t('service.expired') : now?.timetableGap ? t('service.gap') : '');
   };
   return (
     <>

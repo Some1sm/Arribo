@@ -85,6 +85,11 @@ export interface Itinerary {
   legs: PlanLeg[];
 }
 
+export interface LeftOut {
+  reason: 'expired' | 'missing';
+  names: string[];
+}
+
 export interface PlanResponse {
   success?: boolean;
   error?: string;
@@ -92,6 +97,8 @@ export interface PlanResponse {
   itineraries?: Itinerary[];
   /** Offered apart: a train whose seat is booked, or a bus only one of its line's two timetables has. */
   toCheck?: Itinerary[];
+  /** Operators at either end that are not in the answer: their timetable has ended or lacks the day. */
+  leftOut?: LeftOut[];
   originStop?: PlanStop | null;
   destStop?: PlanStop | null;
 }

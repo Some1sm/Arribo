@@ -92,6 +92,7 @@ export interface LineMeta {
   color: string;
   lineRef: string;
   openable: boolean;
+  ended?: boolean;
 }
 
 type TownVehicle = Vehicle & { isSpecialService?: boolean; isTerminalLayover?: boolean; offRoute?: boolean; observedAt?: number | string | null };

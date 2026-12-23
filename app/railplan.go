@@ -374,6 +374,7 @@ func (t *rtTimetable) railLegsRead(ctx context.Context, agency string, ids []str
 	}
 
 	look.otherDay = true
+	reader.standIn = standInRide(true)
 	h := t.feedHorizon(ctx)
 	endDate := h.scheduleEndDate()
 
@@ -423,6 +424,7 @@ func (t *rtTimetable) railLegsRead(ctx context.Context, agency string, ids []str
 		if !dayExpired && t.hasDay(ctx, day) {
 			continue
 		}
+		reader.standIn = standInRide(dayExpired)
 		candidates := nearestMatchingCalendarDates(calDates, day, isWorkday(day), dayExpired, railPlanCalDateFallbackCandidates)
 		if len(candidates) == 0 {
 			continue
@@ -603,13 +605,13 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 	ctx, cancel := context.WithTimeout(ctx, railPlanQueryTimeout)
 	defer cancel()
 	var origins, dests map[string]railEnd
-	var expired []any
+	var expired, missing []any
 	// The first look at a timetable reads all its stops: not under the World lock.
 	findEnds := func() {
 		ranOut := expiredOps{}
 		origins = k.railEndsOf(ctx, args.ObjAt("from"), maxWalk, now, ranOut)
 		dests = k.railEndsOf(ctx, args.ObjAt("to"), maxWalk, now, ranOut)
-		expired = ranOut.names()
+		expired, missing = ranOut.names(), k.missingAt(ctx, serviceNoon(time.Unix(depart, 0)), origins, dests)
 	}
 	if k.w != nil {
 		k.w.await(findEnds)
@@ -617,7 +619,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		findEnds()
 	}
 	if len(origins) == 0 || len(dests) == 0 {
-		return O("itineraries", []any{}, "originFound", len(origins) > 0, "destFound", len(dests) > 0, "expired", expired), nil
+		return O("itineraries", []any{}, "originFound", len(origins) > 0, "destFound", len(dests) > 0, "expired", expired, "missing", missing), nil
 	}
 	// Two points close together (both ends found by coordinates, not by a
 	// station name) are a trip across one town: the bus planner's.
@@ -747,7 +749,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 	for _, it := range itins {
 		list = append(list, railItinJSON(it, depart, now, speed))
 	}
-	return O("itineraries", list, "originFound", true, "destFound", true, "expired", expired), nil
+	return O("itineraries", list, "originFound", true, "destFound", true, "expired", expired, "missing", missing), nil
 }
 
 // buildExpandedRailEnds maps every expanded platform back to its originating
@@ -1080,8 +1082,7 @@ func (s *Server) railPlanFor(ctx context.Context, typedFrom, typedTo, origin, de
 		return nil, railAnswer{}
 	}
 	list, _ := o.Get("itineraries").([]any)
-	expired, _ := o.Get("expired").([]any)
-	return list, railAnswer{truthy(o.Get("originFound")), truthy(o.Get("destFound")), expired}
+	return list, railAnswer{truthy(o.Get("originFound")), truthy(o.Get("destFound")), o.Arr("expired"), o.Arr("missing")}
 }
 
 const railPlanMinTripM = 3000.0
