@@ -6,8 +6,8 @@ Work files (not in git): `/home/some1sm/arribo-night/work1/` (`old/` and `new/` 
 
 | Part | State |
 | --- | --- |
-| 1. holidays | built, being reviewed |
-| 2. timetables that run out | not started |
+| 1. holidays | done, reviewed, pushed (`df70b3c8`): can go live alone |
+| 2. timetables that run out | built and tested; being compared and reviewed |
 | 3. notices | not started |
 | 4. 40 moments | not started |
 
@@ -17,6 +17,11 @@ Work files (not in git): `/home/some1sm/arribo-night/work1/` (`old/` and `new/` 
 - A company that changed most of its trips on a holiday is believed, also in what it left.
 - A line without service on a day has no board that day. The next same weekday stands in only when the whole timetable has nothing for an ordinary day, and that is said.
 - Rides on a marked line are never first: they go under "Check before you go" when there is another way.
+
+- TMB's missing Saturdays are in TMB's file. We say "no data", we do not put Sunday times.
+- Sant Cugat and Valldoreix: the last good file (21 December, valid to 17 March) comes with Arribo and is used only while the ATM's lacks them. Two live predictions agreed with it within 2 minutes.
+- No newer timetable exists in public for Terrassa, Tarragona or Reus. Rubí's is renewed daily.
+- One search was sent to `opendata.terrassa.cat/api/` before its robots.txt, which excludes it, had been read. Its answer was not used and the path not asked again.
 
 ## Failed or left out
 

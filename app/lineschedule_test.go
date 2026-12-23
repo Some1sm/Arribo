@@ -2316,6 +2316,16 @@ func TestGTFSRollingFeedThresholdAndClassification(t *testing.T) {
 			want: gtfsExpiringSoonDays,
 		},
 		{
+			name: "six days of service without feed dates (Rubíbus, renewed daily)",
+			h:    gtfsFeedHorizon{FirstDay: "20261223", ServiceEndDate: "20261228"},
+			want: 2,
+		},
+		{
+			name: "two weeks and more of service without feed dates",
+			h:    gtfsFeedHorizon{FirstDay: "20261201", ServiceEndDate: "20261228"},
+			want: gtfsExpiringSoonDays,
+		},
+		{
 			name: "missing both feed_start_date and imported_at keeps 14-day threshold",
 			h:    gtfsFeedHorizon{FeedEndDate: "20261221", ServiceEndDate: "20281231"},
 			want: gtfsExpiringSoonDays,

@@ -85,6 +85,9 @@ var moventisNapFeeds = []struct {
 const (
 	movSarbusIDPrefix = "SAB_"
 	movSarbusFilter   = "agency:" + movSarbusIDPrefix
+	// Sarbus in the ATM's file of 21 December 2026, to 17 March 2027. The next
+	// day's came without Sant Cugat's and Valldoreix's lines, which still run.
+	movSarbusBundle = "moventis_sarbus.zip"
 )
 
 // movSarbusOwnIDs takes the prefix off the ids of a Sarbus timetable being
@@ -116,6 +119,10 @@ func moventisNapSources() []rtSource {
 	}
 	out := make([]rtSource, 0, len(moventisNapFeeds))
 	for _, f := range moventisNapFeeds {
+		bundle := ""
+		if f.agencyID == movSarbusAgencyID {
+			bundle = movSarbusBundle
+		}
 		out = append(out, rtSource{
 			AgencyID:      f.agencyID,
 			Mode:          "bus",
@@ -125,6 +132,7 @@ func moventisNapSources() []rtSource {
 			staticHeaders: map[string]string{"ApiKey": napKey},
 
 			staticRouteFilter: f.filter,
+			bundle:            bundle,
 			noHistory:         true,
 		})
 	}

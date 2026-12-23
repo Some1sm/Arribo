@@ -102,6 +102,7 @@ type rtSource struct {
 	staticURL, staticBBox string
 	staticRouteFilter     string
 	staticHeaders         map[string]string
+	bundle                string // zip of src/data/gtfs used while the operator's is much worse
 	// noHistory: keep no station visits or cancellations for the history
 	// database (AMB buses: about 750 000 stop visits a day, too many to store
 	// as rows); the live line view and departures still use the feed.

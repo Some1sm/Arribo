@@ -1198,10 +1198,14 @@ func allGTFSFeedOperators() []operatorInfo {
 // gtfsExpiringSoonThreshold returns the expiring_soon warning threshold in days.
 // For rolling feeds whose feed_end_date ends earlier than the underlying service
 // calendar and whose window span is at most gtfsExpiringSoonDays (14 days), the
-// threshold scales to max(1, spanDays/2) so healthy daily rolling exports stay
+// threshold scales to max(1, spanDays/2), as it does for one without feed dates
+// that only has days of service close together, so healthy daily rolling exports stay
 // "ok" while stalled imports still warn and expire.
 func gtfsExpiringSoonThreshold(h gtfsFeedHorizon) int {
-	if !isValidGtfsDate(h.FeedEndDate) || !isValidGtfsDate(h.ServiceEndDate) || h.FeedEndDate >= h.ServiceEndDate {
+	if h.FeedEndDate == "" && isValidGtfsDate(h.FirstDay) && isValidGtfsDate(h.ServiceEndDate) {
+		// Rubíbus gives no feed_info: six days of service, a new file every day.
+		h.FeedStartDate, h.FeedEndDate = h.FirstDay, h.ServiceEndDate
+	} else if !isValidGtfsDate(h.FeedEndDate) || !isValidGtfsDate(h.ServiceEndDate) || h.FeedEndDate >= h.ServiceEndDate {
 		return gtfsExpiringSoonDays
 	}
 	var startUTC time.Time

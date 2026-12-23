@@ -687,6 +687,50 @@ buses get no delay. A notice such as "Reducció horaris. Dijous 24 i dijous 31 d
 days ("del 24 al 31") is not read. For 24 and 31 December and 5 January the files of TMB,
 TRAM, FGC, Rodalies and the AMB have their own services; the Generalitat's has not.
 
+### Timetables that end or have holes
+
+At the end of each import (`writeWatch`, `app/timetablewatch.go`) every timetable is read to its
+last day and two things are kept in its `gtfs_meta`: the last day of each line, and its holes. A
+hole is an ordinary day on which a company's buses, trams, metro or trains (5 lines or more) have
+no trip, or fewer than half of what the 8 nearest same weekdays have (`app/timetableholes.go`).
+TMB's file of 21 December 2026 has no Saturday service for its 97 bus lines from 2 January: that
+hole is in TMB's file, not in the import.
+
+Where it is said, for the next 60 days:
+
+- `/api/data-health`, in each entry of `gtfsFeeds`: `holes` (kind `none` or `few`, mode, company,
+  lines, dates), `linesEnding` (lines that end in the next 14 days, before the rest) and `kept`;
+- the log, once a day and when it changes: `[GTFS] WARNING <agency>: ...`;
+- the *GPS & Health* tab of Dades in Frikibus mode, *Published timetables*.
+
+None of it touches `/api/ready` or `/api/health`. For visitors:
+
+| | List and map | Line and stop | Planner |
+| --- | --- | --- | --- |
+| the line's timetable has ended | "Timetable ended" | "ended on ..." instead of times (`noServiceToday.ended`) | not used |
+| the whole timetable has ended | the same | its times, "only as a guide" | under "Check before you go"; after 30 days not used, and the operator is named (`leftOut`) |
+| the day is a hole | | "no data for this day" (`timetableMissing`), `?` in the schedule | not used, and the operator is named (`leftOut`) |
+
+**A new file that is much worse is not used** (`app/timetableguard.go`): half the lines or fewer,
+half the trips or fewer, or seven days in a row without trips that ours has, over the next 14 days.
+The old one stays for at most 14 days, or until the file is good again. `<agency>.kept.json` beside
+the timetable says why; delete it together with the `.db` to take the new file at once.
+
+**A bundled timetable** (`src/data/gtfs/`) stands in while the operator's file is that much worse and
+the bundled one has not ended. There is one: `moventis_sarbus.zip`, the 25 lines of Sant Cugat,
+Valldoreix and Sarbus of the ATM's file of 21 December 2026, good until 17 March 2027. The file of the
+next day came without them, though the buses still run to those times. Made with:
+
+```bash
+node scripts/bundle_timetable.js nap2059.zip SAB_ src/data/gtfs/moventis_sarbus.zip
+```
+
+Newer files looked for on 23 December 2026, in the ATM's two files (NAP 2059 and 2060), the
+operators' own on the NAP, the Mobility Database and the town councils: none for Terrassa (the NAP's
+ended on 11 May 2026; the town's open data on 22 February 2025), Tarragona (31 December) or Reus
+(4 January). Rubíbus' file covers six days and is made again every day, so it only warns when it has
+stopped for three.
+
 ### Service overrides for special days
 
 Each year in `src/data/holidays.json` has a `serviceOverrides` list (empty today). An entry makes one calendar date use another day type's timetable, whatever the weekday or holiday calendar says:

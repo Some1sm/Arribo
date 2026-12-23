@@ -340,7 +340,14 @@ func refreshTimetableConditional(ctx context.Context, src rtSource, sharedZip st
 	if err := importGTFSContextWithMeta(ctx, src.AgencyID, zipPath, next, bbox, src.staticBBox, src.staticRouteFilter, defaultGTFSZipLimits, importValidators); err != nil {
 		return false, err
 	}
-	return false, replaceTimetable(ctx, src, next, db)
+	bundled, err := useBundle(ctx, src, next, importValidators)
+	if err != nil {
+		log.Printf("[GTFS] %s: the bundled timetable: %v", src.AgencyID, err)
+	}
+	if err := replaceTimetable(ctx, src, next, db); err != nil || bundled == nil {
+		return false, err
+	}
+	return false, writeKept(db, *bundled)
 }
 
 // runTimetableRefresher imports stale timetables now and keeps checking

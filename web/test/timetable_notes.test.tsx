@@ -1,0 +1,83 @@
+/** What the pages say when a published timetable has ended or has nothing for a day. */
+import { render } from '@solidjs/web';
+import { flush } from 'solid-js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { timetablePanel } from '../src/pages/dades/health/timetables';
+import { namespaces } from '../src/pages/dades/Page';
+import type { TimetableHealth } from '../src/shared/api/analytics';
+import type { ServiceToday } from '../src/shared/api/service';
+import { initI18n, setLang } from '../src/shared/i18n/runtime';
+import { ServiceNote, whyNone } from '../src/shared/ui/ServiceNote';
+
+vi.mock('../src/map/gapsMap', () => ({ createGapsMap: () => ({}) }));
+
+let dispose: (() => void) | undefined;
+beforeEach(async () => {
+  document.body.innerHTML = '';
+  await initI18n(namespaces);
+  await setLang('en');
+});
+afterEach(async () => {
+  dispose?.();
+  dispose = undefined;
+  await setLang('ca');
+});
+
+function note(of: ServiceToday | null): string[] {
+  dispose?.();
+  document.body.innerHTML = '';
+  dispose = render(() => <ServiceNote of={of} />, document.body);
+  flush();
+  return [...document.querySelectorAll('.service-note')].map((e) => e.textContent!);
+}
+
+describe('the note of a line', () => {
+  it('keeps apart no service, a timetable that ended and one without data', () => {
+    expect(note(null)).toEqual([]);
+    expect(note({})).toEqual([]);
+    expect(note({ noServiceToday: { next: null } })).toEqual(['This line does not call at this stop today.']);
+    expect(note({ noServiceToday: { next: null, ended: '2026-12-28' } })[0]).toMatch(/^The published timetable of this line ended on .*28.*2026\.$/);
+    expect(note({ timetableMissing: true })).toEqual(['The published timetable has no data for this day: we do not know what runs.']);
+    expect(note({ timetableGap: true })).toEqual(['The published timetable has no data for this day: these are another day’s times.']);
+  });
+
+  it('gives the big card a reason only when there are no times', () => {
+    expect(whyNone({ timetableMissing: true })).toContain('we do not know');
+    expect(whyNone({ timetableGap: true })).toBe('');
+    expect(whyNone({ calendarExpired: true })).toBe('');
+    expect(whyNone(undefined)).toBe('');
+  });
+});
+
+describe('the list of published timetables', () => {
+  const feed = (over: Partial<TimetableHealth>): TimetableHealth => ({ agencyId: 'x', name: 'X', status: 'ok', effectiveEndDate: '2027-08-17', daysRemaining: 200, ...over });
+  const text = (over: Partial<TimetableHealth>) => timetablePanel([feed(over)])!.items.map((i) => i.text).join('|');
+
+  it('says nothing of the ones that are right', () => {
+    expect(timetablePanel(null)).toBeNull();
+    expect(timetablePanel([])).toBeNull();
+    const panel = timetablePanel([feed({}), feed({})])!;
+    expect(panel.items).toEqual([]);
+    expect(panel.summary).toEqual({ tone: 'ok', text: 'All 2 timetables have service for the next 60 days.' });
+  });
+
+  it('puts the ended ones first and counts the warnings', () => {
+    const panel = timetablePanel([
+      feed({ name: 'A' }),
+      feed({ name: 'B', status: 'expiring_soon', effectiveEndDate: '2027-01-04', daysRemaining: 2 }),
+      feed({ name: 'C', status: 'expired', effectiveEndDate: '2026-05-11' }),
+    ])!;
+    expect(panel.items.map((i) => [i.title, i.tone, i.badgeText])).toEqual([['C', 'bad', 'Ended'], ['B', 'warn', 'Attention']]);
+    expect(panel.items[1]!.text).toMatch(/^It ends on .*4 Jan.* \(in 2 days\)\.$/);
+    expect(panel.summary).toEqual({ tone: 'bad', text: '2 of 3 timetables with warnings' });
+  });
+
+  it('names the network, the lines and at most three days', () => {
+    const dates = ['2027-01-02', '2027-01-09', '2027-01-16', '2027-01-23', '2027-01-30'];
+    const said = text({ name: 'TMB Metro i Bus', holes: [{ kind: 'none', mode: 'bus', company: 'TMB', lines: 97, dates }] });
+    expect(said).toMatch(/^No buses \(97 lines\) on .*2 Jan.*9 Jan.*16 Jan and 2 more days\.$/);
+    expect(text({ holes: [{ kind: 'few', mode: 'train', company: 'Company', lines: 6, dates: ['2027-01-04'] }] })).toMatch(/^Less than half of the trains \(6 lines\) on .*4 Jan\. \(Company\)$/);
+    expect(text({ kept: { since: '2026-12-22', reason: 'lines', lines: 40, newLines: 12 } })).toContain('12 lines, we had 40');
+    expect(text({ linesEnding: [{ date: '2026-12-31', lines: ['FIG-L1', 'FIG-L4'] }] })).toMatch(/31 Dec: FIG-L1, FIG-L4\.$/);
+  });
+});

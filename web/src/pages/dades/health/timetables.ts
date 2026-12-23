@@ -25,7 +25,7 @@ function timetable(feed: TimetableHealth): Item | null {
   if (feed.kept) said.push(t('dades.ttKept', { ours: feed.kept.lines, theirs: feed.kept.newLines }));
   for (const hole of feed.holes ?? []) {
     const what = { mode: t(`dades.ttMode.${hole.mode}`), lines: hole.lines, days: days(hole.dates) };
-    said.push(t(hole.kind === 'none' ? 'dades.ttNone' : 'dades.ttFew', what) + (hole.company && hole.company !== feed.name ? ` (${hole.company})` : ''));
+    said.push(t(hole.kind === 'none' ? 'dades.ttNone' : 'dades.ttFew', what) + (hole.company && !feed.name.includes(hole.company) ? ` (${hole.company})` : ''));
   }
   for (const ending of feed.linesEnding ?? []) said.push(t('dades.ttLinesEnd', { lines: ending.lines.join(', '), date: day(ending.date) }));
   if (!said.length) return null;

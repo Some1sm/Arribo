@@ -82,6 +82,12 @@ describe('start from the URL', () => {
 });
 
 describe('search', () => {
+  it('names the operators that are not in the answer', async () => {
+    await openPlan({ answer: () => reply({ ...found(), leftOut: [{ reason: 'expired', names: ['A', 'B'] }, { reason: 'missing', names: ['C'] }] }) });
+    await searchFor();
+    expect($$('.service-note').map((e) => e.textContent)).toEqual([expect.stringContaining('A, B'), expect.stringContaining('C')]);
+  });
+
   it('a route without distance or savings has no empty strip', async () => {
     await openPlan({ answer: () => reply(found(itinerary(), itinerary({ id: 'b', transitDistanceKm: 4 }))) });
     await searchFor();

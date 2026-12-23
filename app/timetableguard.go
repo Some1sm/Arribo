@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -42,6 +43,14 @@ func readKept(db string) *keptTimetable {
 		return nil
 	}
 	return &k
+}
+
+func writeKept(db string, k keptTimetable) error {
+	b, err := json.Marshal(k)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(keptPath(db), b, 0o644)
 }
 
 // timetableLoad is what a timetable has for the days ahead.
@@ -113,6 +122,41 @@ func (now timetableLoad) worse(next timetableLoad) string {
 	return ""
 }
 
+// useBundle puts the timetable that comes with Arribo over the one just
+// imported to next when that one is much worse, and says why. It stops by itself:
+// the operator's file is good again, or the bundled one has ended.
+func useBundle(ctx context.Context, src rtSource, next string, validators gtfsHTTPValidators) (*keptTimetable, error) {
+	if src.bundle == "" {
+		return nil, nil
+	}
+	own := next + "-bundle"
+	defer os.Remove(own)
+	zip := filepath.Join(srcDataDir(), "gtfs", src.bundle)
+	if err := importGTFSContextWithMeta(ctx, src.AgencyID, zip, own, nil, src.staticBBox, src.staticRouteFilter, defaultGTFSZipLimits, validators); err != nil {
+		return nil, err
+	}
+	now := gtfsRefreshNow()
+	ours, err := loadAhead(ctx, own, now)
+	if err != nil {
+		return nil, err
+	}
+	theirs, err := loadAhead(ctx, next, now)
+	if err != nil {
+		return nil, err
+	}
+	why := ours.worse(theirs)
+	if why == "" {
+		return nil, nil
+	}
+	k := keptTimetable{Since: now, Reason: why, Lines: [2]int{ours.lines, theirs.lines}, Trips: [2]int{ours.trips, theirs.trips}}
+	if old := readKept(gtfsTimetablePath(src.AgencyID)); old != nil {
+		k.Since = old.Since
+	}
+	log.Printf("[GTFS] WARNING %s: the operator's timetable has %d lines and %d trips in %d days; using the one that comes with Arribo (%s: %d and %d)",
+		src.AgencyID, theirs.lines, theirs.trips, guardDays, src.bundle, ours.lines, ours.trips)
+	return &k, os.Rename(own, next)
+}
+
 // replaceTimetable puts the timetable imported to next in the place of the one
 // at db, unless it is much worse. The old one must still have service this week
 // and be made as we make them now.
@@ -153,11 +197,7 @@ func keepTimetable(db string, old *keptTimetable, k keptTimetable) error {
 	if old != nil {
 		k.Since = old.Since
 	}
-	b, err := json.Marshal(k)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(keptPath(db), b, 0o644); err != nil {
+	if err := writeKept(db, k); err != nil {
 		return err
 	}
 	// Asked for again when it is due, not every hour.

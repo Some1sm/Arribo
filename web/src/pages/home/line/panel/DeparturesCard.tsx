@@ -10,7 +10,7 @@ import { DepartureRows } from './DepartureRows';
 import { resolveVehicle } from './resolve';
 import { operatorText, type Station, type StationSignal } from './station';
 import { held } from '../../../../shared/ui/held';
-import { ServiceNote } from '../../../../shared/ui/ServiceNote';
+import { ServiceNote, whyNone } from '../../../../shared/ui/ServiceNote';
 import { isPredictedPosition } from '../../../../shared/vehicles';
 
 const BOARD = 5;
@@ -129,6 +129,11 @@ export function DeparturesCard(props: { station: StationSignal }) {
     return null;
   });
   const rows = held(departures);
+  /** Without times the big card above already says why. */
+  const note = () => {
+    const service = station()?.service;
+    return departures()?.length || !whyNone(service) ? service : { holiday: service?.holiday };
+  };
   const title = () => {
     const at = station();
     if (!at) return t('dep.nextTitle');
@@ -202,7 +207,7 @@ export function DeparturesCard(props: { station: StationSignal }) {
               resolve={resolve}
             />
           </Show>
-          <ServiceNote of={station()?.service} />
+          <ServiceNote of={note()} />
           <Show when={station()}><TrainsOnLine station={board()} /></Show>
         </Show>
       </div>

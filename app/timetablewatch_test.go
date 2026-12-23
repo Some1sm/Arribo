@@ -266,3 +266,118 @@ func TestMuchWorseTimetableIsNotUsed(t *testing.T) {
 		})
 	}
 }
+
+// The planner says which operator it has nothing of, and rides on another day's
+// times are never sure ones.
+func TestPlannerSaysWhatTheTimetableLacks(t *testing.T) {
+	loadHolidays("../src/data/holidays.json")
+	files := watchFeed{lines: 6, trips: 4, weekdays: "1,1,1,1,1,1,1", from: "20261201", to: "20270430", company: "C"}.files()
+	files["calendar_dates.txt"] = "service_id,date,exception_type\nS,20270210,2\n"
+	k := setupRailPlanTestEnv(t, "fgc", files)
+	ask := func(date string) *Obj {
+		res, err := k.railPlanOp(t.Context(), O(
+			"from", O("name", "A", "lat", 41.5005, "lon", 2.4, "hasPoint", true, "explicitPoint", true),
+			"to", O("name", "B", "lat", 41.6005, "lon", 2.5, "hasPoint", true, "explicitPoint", true),
+			"departUnix", float64(atNoon(t, date).Add(-5*time.Hour).Unix()),
+			"walkingSpeed", 80.0, "maxWalkingDistance", 2000.0, "preference", "fastest"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.(*Obj)
+	}
+	marks := func(plan *Obj) (out []string) {
+		for _, it := range plan.Arr("itineraries") {
+			for _, l := range it.(*Obj).Arr("legs") {
+				mark := ""
+				if leg := l.(*Obj); leg.Has("holiday") {
+					mark = leg.Str("holiday")
+				}
+				if !slices.Contains(out, mark) {
+					out = append(out, mark)
+				}
+			}
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name, date      string
+		marks           []string
+		expired, absent int
+	}{
+		{"an ordinary day", "20270209", []string{""}, 0, 0},
+		{"a day it lacks", "20270210", nil, 0, 1},
+		{"it ended last week", "20270505", []string{rideEnded}, 0, 0},
+		{"months after its end", "20270615", []string{rideEnded}, 0, 0},
+	} {
+		plan := ask(c.date)
+		if got := marks(plan); !slices.Equal(got, c.marks) || len(plan.Arr("expired")) != c.expired || len(plan.Arr("missing")) != c.absent {
+			t.Errorf("%s: marks %q, expired %v, missing %v", c.name, got, plan.Arr("expired"), plan.Arr("missing"))
+		}
+	}
+	plan := O("error", "none", "itineraries", []any{})
+	sayLeftOut(plan, railAnswer{missing: []any{"TMB (bus)"}})
+	if plan.Str("message") != railMissingText+": TMB (bus)." || plan.Has("error") {
+		t.Errorf("with no route: %s", toJSON(plan))
+	}
+	plan = O("itineraries", []any{O()})
+	sayLeftOut(plan, railAnswer{expired: []any{"X"}, missing: []any{"Y"}})
+	if got := string(toJSON(plan.Get("leftOut"))); got != `[{"reason":"expired","names":["X"]},{"reason":"missing","names":["Y"]}]` {
+		t.Errorf("leftOut = %s", got)
+	}
+}
+
+// Sant Cugat's lines are missing from the ATM's file since 22 December 2026: the
+// one of the day before, which comes with Arribo, is used until it ends.
+func TestBundledTimetableIsUsedWhileTheFileLacksItsLines(t *testing.T) {
+	loadHolidays("../src/data/holidays.json")
+	oldRoot := appRoot
+	appRoot = ".."
+	t.Cleanup(func() { appRoot = oldRoot })
+	src := rtSource{AgencyID: movSarbusAgencyID, staticRouteFilter: movSarbusFilter, bundle: movSarbusBundle}
+	small := watchFeed{lines: 1, trips: 4, weekdays: "1,1,1,1,1,1,1", from: "20261201", to: "20270630", company: "SAB_1"}
+	whole := small
+	whole.lines, whole.trips = 28, 40
+	for _, c := range []struct {
+		name, day string
+		file      watchFeed
+		bundled   bool
+	}{
+		{"one line in the file", "20261224", small, true},
+		{"the file is whole again", "20261224", whole, false},
+		{"the bundled one has ended", "20270401", small, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("ARRIBO_GTFS_DIR", t.TempDir())
+			freezeRefresh(t, atNoon(t, c.day))
+			zip := filepath.Join(t.TempDir(), "file")
+			writeTestZip(t, zip, c.file.files())
+			for range 2 { // the second time it takes the place of itself
+				if err := refreshTimetableWithZip(t.Context(), src, zip); err != nil {
+					t.Fatal(err)
+				}
+			}
+			db := gtfsTimetablePath(src.AgencyID)
+			tt, err := openRtTimetable(db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tt.db.Close()
+			var lines int
+			var valldoreix string
+			_ = tt.db.QueryRow(`SELECT COUNT(*) FROM routes`).Scan(&lines)
+			_ = tt.db.QueryRow(`SELECT route_id FROM routes WHERE short_name LIKE '%V1'`).Scan(&valldoreix)
+			if want := map[bool]int{true: 25, false: c.file.lines}[c.bundled]; lines != want {
+				t.Errorf("%d lines, want %d", lines, want)
+			}
+			if c.bundled && valldoreix != "441" {
+				t.Errorf("V1 has the id %q, want Moventis' own number", valldoreix)
+			}
+			if kept := readKept(db); (kept != nil) != c.bundled {
+				t.Errorf("kept = %+v", kept)
+			}
+			if left, _ := filepath.Glob(filepath.Join(gtfsDir(), "*.tmp-*")); len(left) > 0 {
+				t.Errorf("files left behind: %v", left)
+			}
+		})
+	}
+}
