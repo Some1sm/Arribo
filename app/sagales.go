@@ -983,7 +983,7 @@ func (p *sagalesPoller) loadCache() int {
 			p.staticTried[k] = true
 		}
 	}
-	loaded := 0
+	loaded, texts := 0, textsOnce{}
 	seen := map[int]bool{}
 	addLine := func(id int, lm *sagalesLineMeta) {
 		if lm == nil || lm.Code == "" || seen[id] {
@@ -994,6 +994,7 @@ func (p *sagalesPoller) loadCache() int {
 		for d := 0; d < 2; d++ {
 			if dm := lm.Dirs[d]; dm != nil {
 				dm.Alerts = nil // never resurrect stale alerts from disk
+				dm.compact(texts)
 				for _, s := range dm.Stops {
 					p.stopName[s.ID] = s.Name
 				}

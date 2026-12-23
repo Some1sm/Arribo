@@ -40,46 +40,80 @@ type precompressedCache struct {
 	gz      []byte
 	etagRaw string
 	etagGz  string
+	flight  *precompressedFlight
+}
+
+// precompressedFlight is an answer being built. Whoever asks for the same one
+// meanwhile waits for it: the network map's routes take many times their size
+// to build, and a hundred visitors at once must not each do it.
+type precompressedFlight struct {
+	key             string
+	done            chan struct{}
+	ok              bool // false if building it panicked
+	raw, gz         []byte
+	etagRaw, etagGz string
 }
 
 func (c *precompressedCache) serve(s *Server, q *xreq, res *xres, key string, ttl time.Duration, maxAgeSec int, buildRaw func() []byte) {
-	now := time.Now()
-	c.mu.RLock()
-	if (c.gz != nil || c.raw != nil) && c.key == key && now.Sub(c.at) <= ttl {
-		raw, gz, eRaw, eGz := c.raw, c.gz, c.etagRaw, c.etagGz
-		c.mu.RUnlock()
-		sendPrecompressedJSONWithETag(q, res, raw, gz, eRaw, eGz, maxAgeSec)
-		return
-	}
-	c.mu.RUnlock()
-
-	var raw, gz []byte
-	var eRaw, eGz string
-	build := func() {
-		raw = buildRaw()
-		gz = gzipBytes(raw)
-		eRaw = weakETagBytes(raw)
-		eGz = weakETagBytes(gz)
-	}
+	aside := func(fn func()) { fn() }
 	if s != nil && s.w != nil {
-		s.w.await(build)
-	} else {
-		build()
+		aside = s.w.await
 	}
-	storedRaw := raw
-	if len(gz) > 0 {
-		storedRaw = nil // keep only gzipped bytes in RAM; rare non-gzip clients decompress on the fly
-	}
-	c.mu.Lock()
-	c.key = key
-	c.at = now
-	c.raw = storedRaw
-	c.gz = gz
-	c.etagRaw = eRaw
-	c.etagGz = eGz
-	c.mu.Unlock()
+	for {
+		now := time.Now()
+		c.mu.RLock()
+		if (c.gz != nil || c.raw != nil) && c.key == key && now.Sub(c.at) <= ttl {
+			raw, gz, eRaw, eGz := c.raw, c.gz, c.etagRaw, c.etagGz
+			c.mu.RUnlock()
+			sendPrecompressedJSONWithETag(q, res, raw, gz, eRaw, eGz, maxAgeSec)
+			return
+		}
+		c.mu.RUnlock()
 
-	sendPrecompressedJSONWithETag(q, res, raw, gz, eRaw, eGz, maxAgeSec)
+		c.mu.Lock()
+		if c.key == key && c.at.After(now) {
+			c.mu.Unlock()
+			continue // finished since the look above
+		}
+		f := c.flight
+		mine := f == nil || f.key != key
+		if mine {
+			f = &precompressedFlight{key: key, done: make(chan struct{})}
+			c.flight = f
+		}
+		c.mu.Unlock()
+		if mine {
+			aside(func() { c.build(f, now, buildRaw) })
+		} else {
+			aside(func() { <-f.done })
+		}
+		if f.ok {
+			sendPrecompressedJSONWithETag(q, res, f.raw, f.gz, f.etagRaw, f.etagGz, maxAgeSec)
+			return
+		}
+	}
+}
+
+func (c *precompressedCache) build(f *precompressedFlight, now time.Time, buildRaw func() []byte) {
+	defer func() {
+		c.mu.Lock()
+		if c.flight == f {
+			c.flight = nil
+		}
+		if f.ok {
+			c.key, c.at, c.gz, c.etagRaw, c.etagGz = f.key, now, f.gz, f.etagRaw, f.etagGz
+			c.raw = nil // only the compressed bytes stay; the rare client without gzip gets them decompressed on the fly
+			if len(f.gz) == 0 {
+				c.raw = f.raw
+			}
+		}
+		c.mu.Unlock()
+		close(f.done)
+	}()
+	f.raw = buildRaw()
+	f.gz = gzipBytes(f.raw)
+	f.etagRaw, f.etagGz = weakETagBytes(f.raw), weakETagBytes(f.gz)
+	f.ok = true
 }
 
 func weakETagBytes(b []byte) string {
@@ -306,9 +340,9 @@ func buildRailRoutesJSONMode(ops []operatorInfo, loaded []*rtCatalogOp, encoded 
 					"enc", encodePolyline5(pts),
 				))
 			} else {
-				path := make([]any, len(pts))
+				path := make([][2]float64, len(pts))
 				for j, p := range pts {
-					path[j] = []any{round5(p[0]), round5(p[1])}
+					path[j] = [2]float64{round5(p[0]), round5(p[1])}
 				}
 				lines = append(lines, O(
 					"lineRef", info.ID+":"+r.Code,
@@ -625,6 +659,7 @@ func simplifyPath(pts [][2]float64, tol float64) [][2]float64 {
 	k := math.Cos(pts[0][0] * math.Pi / 180)
 	keep := make([]bool, len(pts))
 	keep[0], keep[len(pts)-1] = true, true
+	kept := 2
 	type span struct{ a, b int }
 	stack := []span{{0, len(pts) - 1}}
 	for len(stack) > 0 {
@@ -650,10 +685,11 @@ func simplifyPath(pts [][2]float64, tol float64) [][2]float64 {
 		}
 		if best >= 0 && far > tol {
 			keep[best] = true
+			kept++
 			stack = append(stack, span{sp.a, best}, span{best, sp.b})
 		}
 	}
-	out := make([][2]float64, 0, len(pts)/4+2)
+	out := make([][2]float64, 0, kept) // exact: these paths stay in memory
 	for i, p := range pts {
 		if keep[i] {
 			out = append(out, p)

@@ -589,9 +589,9 @@ func (t *rtTimetable) queryBatchIDs(ctx context.Context, ids []string, buildQuer
 
 // tripStopsBatch loads stations in stop_sequence order for all tripIDs in 500-ID chunks.
 func (t *rtTimetable) tripStopsBatch(ctx context.Context, tripIDs []string) (map[string][]rtLineStop, error) {
-	out := make(map[string][]rtLineStop, len(tripIDs))
+	got := stopsOnce{byTrip: make(map[string][]rtLineStop, len(tripIDs)), known: map[string]rtLineStop{}}
 	if len(tripIDs) == 0 {
-		return out, nil
+		return got.byTrip, nil
 	}
 	stopCodeExpr := "''"
 	if t.hasStopCodes(ctx) {
@@ -601,26 +601,11 @@ func (t *rtTimetable) tripStopsBatch(ctx context.Context, tripIDs []string) (map
 		return `SELECT st.trip_id, st.stop_id, COALESCE(s.name, st.stop_id), s.lat, s.lon, ` + stopCodeExpr + `
 		  FROM stop_times st LEFT JOIN stops s ON s.stop_id = st.stop_id
 		  WHERE st.trip_id IN (` + ph + `) ORDER BY st.trip_id, st.stop_sequence`
-	}, func(rows *sql.Rows) error {
-		var tripID string
-		var s rtLineStop
-		var lat, lon sql.NullFloat64
-		if err := rows.Scan(&tripID, &s.ID, &s.Name, &lat, &lon, &s.StopCode); err != nil {
-			return err
-		}
-		if !lat.Valid || !lon.Valid { // a station without coordinates cannot be drawn
-			return nil
-		}
-		s.Name = strings.Join(strings.Fields(s.Name), " ")
-		s.StopCode = strings.TrimSpace(s.StopCode)
-		s.Lat, s.Lon = lat.Float64, lon.Float64
-		out[tripID] = append(out[tripID], s)
-		return nil
-	})
+	}, got.add)
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	return got.trips(), nil
 }
 
 // shapePoints is a shape's points in order, thinned to rtMaxShapePoints.

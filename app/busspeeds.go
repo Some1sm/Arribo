@@ -134,6 +134,7 @@ func (s *busSpeedStore) load() {
 	oldest := oldestSpeedWeek(time.Now())
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	texts := textsOnce{} // a stop's name once, not once per week and direction
 	for id, rows := range file {
 		part := strings.Split(id, "|")
 		if len(part) != 4 || part[3] < oldest {
@@ -153,7 +154,7 @@ func (s *busSpeedStore) load() {
 				n[i], ok = v, ok && isNum
 			}
 			if ok {
-				s.sums[speedKey{AgencyID: part[0], Line: part[1], Dir: dir, Date: part[3], From: from, To: to}] =
+				s.sums[speedKey{AgencyID: part[0], Line: part[1], Dir: dir, Date: texts.of(part[3]), From: texts.of(from), To: texts.of(to)}] =
 					&speedSum{Runs: int(n[0]), Held: int(n[1]), Metres: n[2], SchedSec: n[3], RealSec: n[4]}
 			}
 		}

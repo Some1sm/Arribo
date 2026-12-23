@@ -12,7 +12,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func resetRailRoutesCaches(t *testing.T) {
@@ -486,5 +488,61 @@ func TestBuildBusRoutesJSONModeSkipsShortAndSimplifyDegenerate(t *testing.T) {
 	simp := simplifyPath(loop, 0.001)
 	if len(simp) != 3 {
 		t.Fatalf("simplifyPath degenerate loop = %v, want all 3 points kept", simp)
+	}
+}
+
+// Many visitors asking at once for something not built yet get one build, not
+// one each: the routes of all of Catalonia take tens of megabytes to build.
+func TestPrecompressedCacheBuildsOnce(t *testing.T) {
+	s := newNetworkVehiclesTestServer(t, nil)
+	var c precompressedCache
+	var builds atomic.Int32
+	body := bytes.Repeat([]byte("catalunya "), 500)
+	ask := func(key string, build func() []byte) (gz bool, got []byte) {
+		req := httptest.NewRequest(http.MethodGet, "/x", nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		q := &xreq{r: req}
+		res := newXres(httptest.NewRecorder(), q)
+		s.w.mu.Lock()
+		defer s.w.mu.Unlock()
+		c.serve(s, q, res, key, time.Minute, 60, build)
+		return res.h.Get("Content-Encoding") == "gzip", gunzipBytes(res.body)
+	}
+	var wg sync.WaitGroup
+	for range 40 {
+		wg.Go(func() {
+			if gz, got := ask("a", func() []byte {
+				builds.Add(1)
+				time.Sleep(30 * time.Millisecond)
+				return body
+			}); !gz || !bytes.Equal(got, body) {
+				t.Errorf("gzip %v, %d bytes", gz, len(got))
+			}
+		})
+	}
+	wg.Wait()
+	if n := builds.Load(); n != 1 {
+		t.Fatalf("built %d times", n)
+	}
+
+	// One that fails must not leave the others waiting, nor give them nothing.
+	var tries atomic.Int32
+	for range 10 {
+		wg.Go(func() {
+			defer func() { _ = recover() }()
+			if _, got := ask("b", func() []byte {
+				if tries.Add(1) == 1 {
+					time.Sleep(20 * time.Millisecond)
+					panic("no")
+				}
+				return body
+			}); !bytes.Equal(got, body) {
+				t.Errorf("%d bytes after a failed build", len(got))
+			}
+		})
+	}
+	wg.Wait()
+	if n := tries.Load(); n != 2 {
+		t.Fatalf("%d tries, want the failed one and one more", n)
 	}
 }

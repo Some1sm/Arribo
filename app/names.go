@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 )
@@ -91,8 +90,8 @@ func dropUnopened(s string) string {
 func spaceName(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 var (
-	tidyCache     sync.Map // source name -> shown name
-	tidyCacheSize atomic.Int64
+	tidyMu    sync.RWMutex
+	tidyCache = map[string]string{} // source name -> shown name
 )
 
 const tidyCacheMax = 60000
@@ -100,10 +99,13 @@ const tidyCacheMax = 60000
 // tidyName is the name as it is shown. It is remembered, so a name costs a map
 // lookup after the first time.
 func tidyName(s string) string {
-	if v, ok := tidyCache.Load(s); ok {
-		return v.(string)
+	tidyMu.RLock()
+	out, ok := tidyCache[s]
+	tidyMu.RUnlock()
+	if ok {
+		return out
 	}
-	out := spaceName(s)
+	out = spaceName(s)
 	// Judged on the source: the rules below write "ctra." in small letters.
 	caps := allCapsName(out)
 	out = applyNameRules(out, abbrevRules)
@@ -112,13 +114,16 @@ func tidyName(s string) string {
 	if caps {
 		out = accentTowns(recaseName(out))
 	}
-	if out == "" {
-		out = s
+	if out == "" || out == s {
+		out = s // the same text, not a copy of it
 	}
-	if tidyCacheSize.Load() < tidyCacheMax {
-		if _, loaded := tidyCache.LoadOrStore(s, out); !loaded {
-			tidyCacheSize.Add(1)
-		}
+	tidyMu.Lock()
+	defer tidyMu.Unlock()
+	if known, ok := tidyCache[s]; ok {
+		return known
+	}
+	if len(tidyCache) < tidyCacheMax {
+		tidyCache[s] = out
 	}
 	return out
 }
