@@ -144,7 +144,7 @@ func (t *rtTimetable) loadTripNumbers(ctx context.Context) (map[string][]string,
 		if rows.Scan(&id) != nil {
 			continue
 		}
-		if m := reStaticNumber.FindStringSubmatch(strings.TrimSpace(id)); m != nil {
+		if m := ldNumberOfTripID(id); m != nil {
 			out[m[1]] = append(out[m[1]], id)
 		}
 	}

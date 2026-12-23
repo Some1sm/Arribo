@@ -268,15 +268,15 @@ func (t ldTaken) has(r *ldRun, date string) bool {
 }
 
 // ldSharedEnd counts the calls a and b share from their first (or, reversed,
-// their last) stop.
-func ldSharedEnd(a, b []ldCall, reversed bool) int {
+// their last) stop, leaving within tol seconds of each other.
+func ldSharedEnd(a, b []ldCall, tol int, reversed bool) int {
 	n := 0
 	for n < len(a) && n < len(b) {
 		x, y := a[n], b[n]
 		if reversed {
 			x, y = a[len(a)-1-n], b[len(b)-1-n]
 		}
-		if x.stop != y.stop || absInt(x.dep-y.dep) > ldCopyMin {
+		if x.stop != y.stop || absInt(x.dep-y.dep) > tol {
 			break
 		}
 		n++
@@ -284,62 +284,82 @@ func ldSharedEnd(a, b []ldCall, reversed bool) int {
 	return n
 }
 
-func ldContains(a, b []ldCall) bool {
-	for _, c := range b {
-		if !slices.ContainsFunc(a, func(x ldCall) bool { return x.stop == c.stop && absInt(x.dep-c.dep) <= ldCopyMin }) {
+// ldContains reports whether a calls wherever and whenever b does (b's last
+// call may give the arrival as its time).
+func ldContains(a, b []ldCall, tol int) bool {
+	for i, c := range b {
+		if !slices.ContainsFunc(a, func(x ldCall) bool {
+			return x.stop == c.stop && (absInt(x.dep-c.dep) <= tol || (i == len(b)-1 && absInt(x.arr-c.arr) <= tol))
+		}) {
 			return false
 		}
 	}
 	return true
 }
 
-// dedupeLDRuns leaves one copy of each train per day: a shorter copy of a
-// longer trip goes, and of portions that split (or join) the later ones keep
-// only their own part, so a shared stretch is listed once.
+// dedupeLDRuns leaves one copy of each train per day. Renfe lists a train more
+// than once: a shorter copy of a longer trip, under the same number or another
+// (the Avant numbers of an AVE's Catalan stretch), and portions that split or
+// join (00621; 03940 and 03990). The copy that goes furthest stays whole; a
+// portion keeps only its own part, so a shared stretch is listed once.
 func dedupeLDRuns(runs []*ldRun, stops map[string]ldStop) []*ldRun {
-	byNumber := map[string][]*ldRun{}
-	var keys []string
+	byDate := map[string][]*ldRun{}
 	for _, r := range runs {
 		for d := range r.dates {
-			k := r.number + "|" + d
-			if byNumber[k] == nil {
-				keys = append(keys, k)
-			}
-			byNumber[k] = append(byNumber[k], r)
+			byDate[d] = append(byDate[d], r)
 		}
 	}
-	sort.Strings(keys)
+	dates := make([]string, 0, len(byDate))
+	for d := range byDate {
+		dates = append(dates, d)
+	}
+	sort.Strings(dates)
 	variants := map[string]*ldRun{}
 	var order []string
-	for _, k := range keys {
-		_, date, _ := strings.Cut(k, "|")
-		group := byNumber[k]
-		sort.SliceStable(group, func(i, j int) bool { return len(group[i].calls) > len(group[j].calls) })
-		var kept []*ldRun
-		var branches []string
+	for _, date := range dates {
+		group := byDate[date]
+		sort.SliceStable(group, func(i, j int) bool {
+			if a, b := len(group[i].calls), len(group[j].calls); a != b {
+				return a > b
+			}
+			return group[i].id < group[j].id
+		})
+		at := map[string][]*ldRun{} // stop -> trains kept so far that day
+		branches := map[*ldRun][]string{}
 		for _, r := range group {
 			from, to := 0, len(r.calls)
 			copyOf := false
-			for _, a := range kept {
-				if ldContains(a.calls, r.calls) {
-					copyOf = true
-					break
-				}
-				if n := ldSharedEnd(a.calls, r.calls, false); n > 1 {
-					from = max(from, n-1)
-					branches = append(branches, stops[r.calls[len(r.calls)-1].stop].name)
-				} else if n := ldSharedEnd(a.calls, r.calls, true); n > 1 {
-					to = min(to, len(r.calls)-n+1)
+			for _, end := range []ldCall{r.calls[0], r.calls[len(r.calls)-1]} {
+				for _, a := range at[end.stop] {
+					// Another number is the same train only to the minute or two.
+					tol := 2 * 60
+					if a.number == r.number {
+						tol = ldCopyMin
+					}
+					if ldContains(a.calls, r.calls, tol) {
+						copyOf = true
+						break
+					}
+					if n := ldSharedEnd(a.calls, r.calls, tol, false); n > 1 {
+						if n-1 > from {
+							from = n - 1
+							branches[a] = append(branches[a], stops[r.calls[len(r.calls)-1].stop].name)
+						}
+					} else if n := ldSharedEnd(a.calls, r.calls, tol, true); n > 1 {
+						to = min(to, len(r.calls)-n+1)
+					}
 				}
 			}
 			if copyOf || to-from < 2 {
 				continue
 			}
-			kept = append(kept, r)
-			key, id := fmt.Sprintf("%s|%d|%d", r.id, from, to), r.id
+			for _, c := range r.calls {
+				at[c.stop] = append(at[c.stop], r)
+			}
+			key := fmt.Sprintf("%s|%d|%d", r.id, from, to)
 			v := variants[key]
 			if v == nil {
-				c := *r
+				c, id := *r, r.id
 				c.calls, c.dates = r.calls[from:to], map[string]bool{}
 				if from > 0 || to < len(r.calls) {
 					id += ldPartSuffix
@@ -354,11 +374,11 @@ func dedupeLDRuns(runs []*ldRun, stops map[string]ldStop) []*ldRun {
 			}
 			v.dates[date] = true
 		}
-		if main := kept; len(main) > 0 && len(branches) > 0 {
-			first := variants[fmt.Sprintf("%s|0|%d", main[0].id, len(main[0].calls))]
-			if first != nil {
-				names := append([]string{stops[first.calls[len(first.calls)-1].stop].name}, branches...)
-				first.headsign = strings.Join(slices.Compact(names), " / ")
+		for a, ends := range branches {
+			if v := variants[fmt.Sprintf("%s|0|%d", a.id, len(a.calls))]; v != nil && v.headsign == "" {
+				sort.Strings(ends)
+				names := append([]string{stops[v.calls[len(v.calls)-1].stop].name}, ends...)
+				v.headsign = strings.Join(slices.Compact(names), " / ")
 			}
 		}
 	}
@@ -641,7 +661,7 @@ var ldLines = []ldLine{
 	{"AVL", "Barcelona – Camp de Tarragona – Lleida (Avant)", "7A1F5C"},
 	{"AVG", "Barcelona – Girona – Figueres (Avant)", "7A1F5C"},
 	{"AVT", "Barcelona – Tarragona – Tortosa (Avant Exprés)", "7A1F5C"},
-	{"AVEM", "Barcelona – Lleida – Zaragoza – Madrid (AVE, Avlo)", "5B2A86"},
+	{"AVEM", "Figueres – Barcelona – Zaragoza – Madrid (AVE, Avlo)", "5B2A86"},
 	{"AVEA", "Barcelona – Zaragoza – Sevilla / Málaga / Granada (AVE)", "5B2A86"},
 	{"AVEF", "Barcelona – Girona – Perpignan – Lyon / Marseille (AVE)", "5B2A86"},
 	{"EM", "Figueres – Barcelona – València – Alacant (Euromed)", "1F4E79"},

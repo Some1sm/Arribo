@@ -35,14 +35,6 @@ var renfeLDOperator = operatorInfo{
 
 func renfeLDEnabled() bool { return os.Getenv("ARRIBO_RENFE_LD") == "1" }
 
-// renfeLDOperators is the operator to report on, when it is on.
-func renfeLDOperators() []operatorInfo {
-	if renfeLDEnabled() {
-		return []operatorInfo{renfeLDOperator}
-	}
-	return nil
-}
-
 // rtHooks are the parts of a source that work on its files before the general
 // code reads them.
 type rtHooks struct {
