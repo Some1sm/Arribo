@@ -85,8 +85,7 @@ has it (`app/railplan_hidden.go`):
 - `dst-05`, `06`, `08` to `14` are on days some timetables do not reach yet. The
   planner uses the same weekday and does not say so. The script lists them apart
   and does not check those rides.
-- `bcn-23` (Puigcerdà to Barcelona, 14:00) arrives at night. With R3 cut short,
-  the train needs two changes, and the planner makes one.
+- `bcn-23` (Puigcerdà to Barcelona, 14:00) arrives at night, because R3 is cut short.
 - `city-29` (inside Rubí, 22 December) arrives the next day: the saved Rubí
   timetable starts on the 23rd.
 - `holiday-13` (two points 300 m apart in Vilafranca) gets an empty answer, not

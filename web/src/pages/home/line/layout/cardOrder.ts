@@ -78,7 +78,8 @@ export function createCardOrder(grid: HTMLElement, onMoved: () => void): CardOrd
       place(left, order.filter((id) => LEFT.has(id)));
       place(right, order.filter((id) => !LEFT.has(id)));
     }
-    for (const id of cards.keys()) {
+    // Asking which cards are visible makes the browser lay the page out: only with the buttons on the screen.
+    if (reordering()) for (const id of cards.keys()) {
       const peers = group(id);
       const at = peers.indexOf(id);
       const up = button(id, 'up');

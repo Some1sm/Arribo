@@ -35,11 +35,16 @@ export function syncBannerOffset(): void {
   setVar(style, '--line-banner-offset', `${Math.max(0, Math.round(bottom - header))}px`);
 }
 
-/** `controlsOnly`: while scrolling, only the map's controls move. */
-export function syncPhoneMetrics(): void {
-  const style = document.body.style;
+/** The class of a phone's line view, without measuring anything. */
+export function markPhone(): boolean {
   const phone = isPhoneLine();
   body().toggle('is-mobile-line-view', phone);
+  return phone;
+}
+
+export function syncPhoneMetrics(): void {
+  const style = document.body.style;
+  const phone = markPhone();
   // Only the map's controls read their offset, so it lives on the map and not on <body>.
   const map = document.getElementById('map-container')?.style;
   if (!phone) {
@@ -60,7 +65,10 @@ export function syncPhoneMetrics(): void {
   setVar(map, '--mobile-map-ctrl-top', `${bar && bar.height > 0 ? Math.round(bar.bottom - header + 12) : 12}px`);
 }
 
-/** Follows the window, the banners and the header. Returns the cleanup. */
+/**
+ * Follows the window, the banners and the header. Returns the cleanup. The first measure is taken
+ * by the observer, once the browser has laid the page out and before it paints.
+ */
 export function watchMetrics(onColumnsChange: () => void): () => void {
   const sync = () => {
     syncBannerOffset();
@@ -92,6 +100,7 @@ export function watchMetrics(onColumnsChange: () => void): () => void {
   for (const el of [document.querySelector('.app-header'), document.querySelector(DIRECTION_BAR), ...BANNERS.map((id) => document.getElementById(id))]) {
     if (el) observer?.observe(el);
   }
+  if (!observer) sync();
   return () => {
     cancelAnimationFrame(frame);
     desktop?.removeEventListener?.('change', onColumns);

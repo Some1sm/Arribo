@@ -9,7 +9,7 @@ import { activeLine, direction, routeNow } from '../state/route';
 import { cancelTrail } from '../state/vehicleActions';
 import { createCardOrder, type CardOrder } from './layout/cardOrder';
 import { useExplore } from './layout/explore';
-import { syncBannerOffset, syncPhoneMetrics, watchMetrics } from './layout/metrics';
+import { markPhone, syncBannerOffset, syncPhoneMetrics, watchMetrics } from './layout/metrics';
 import { bindSheetDrag } from './layout/sheetDrag';
 import { SheetTabs } from './layout/SheetTabs';
 import { MapCard } from './MapCard';
@@ -27,6 +27,7 @@ export default function LineView(props: { active: boolean }) {
   const station = createStation();
   let grid!: HTMLElement;
   let order: CardOrder | null = null;
+  let first = true;
 
   useExplore();
 
@@ -37,8 +38,13 @@ export default function LineView(props: { active: boolean }) {
     }
     // The classes of <body> change in this same turn: measure after it.
     queueMicrotask(() => {
-      syncBannerOffset();
-      syncPhoneMetrics();
+      // The first time watchMetrics() measures, when the page is laid out anyway.
+      if (first) markPhone();
+      else {
+        syncBannerOffset();
+        syncPhoneMetrics();
+      }
+      first = false;
       if (active) withLineMap((map) => map.refreshSize());
     });
   });
@@ -63,13 +69,16 @@ export default function LineView(props: { active: boolean }) {
     const relabel = () => queueMicrotask(() => order?.relabel());
     document.addEventListener(LANG_EVENT, relabel);
     const unwatch = watchMetrics(() => withLineMap((map) => map.refreshSize()));
-    syncBannerOffset();
-    syncPhoneMetrics();
     const handle = grid.querySelector<HTMLElement>('.mobile-sheet-drag-handle');
     const card = grid.querySelector<HTMLElement>('.target-card');
-    const unbind = handle && card ? bindSheetDrag(handle, card, () => withLineMap((map) => map.refreshSize())) : null;
+    // It reads its place at once: in the next frame that costs nothing, here the page would be laid out for it.
+    let unbind = () => {};
+    const frame = requestAnimationFrame(() => {
+      if (handle && card) unbind = bindSheetDrag(handle, card, () => withLineMap((map) => map.refreshSize()));
+    });
     return () => {
-      unbind?.();
+      cancelAnimationFrame(frame);
+      unbind();
       unwatch();
       document.removeEventListener(LANG_EVENT, relabel);
       grid.removeEventListener('arribo:reorder-done', stopReordering);

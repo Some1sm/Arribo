@@ -21,9 +21,22 @@ export { scrollToLandingTop };
 
 const DESKTOP = '(min-width: 960px)';
 
+let code: ReturnType<typeof readCode> | undefined;
+const readCode = () => loadModule(() => import('../../../map/networkMap'));
+
+/** Leaflet and the map's code. One promise for all: asking the browser for it twice costs a turn behind other work. */
+export const mapCode = () => {
+  code ??= readCode().catch((err: unknown) => {
+    code = undefined;
+    throw err;
+  });
+  return code;
+};
+
 export function NetworkMapSection(props: { active: boolean }) {
   const [map, setMap] = createSignal<NetworkMap | null>(null);
-  const [near, setNear] = createSignal(false);
+  // The landing page opens on its map: only then is it known to be near without waiting for the observer.
+  const [near, setNear] = createSignal(untrack(() => props.active));
   const [counts, setCounts] = createSignal<NetworkCounts | null>(null);
   const [legend, setLegend] = createSignal<LegendItem[]>([]);
   const [filter, setFilter] = createSignal<NetworkFilter>(readFilter());
@@ -53,9 +66,9 @@ export function NetworkMapSection(props: { active: boolean }) {
     requestAnimationFrame(() => instance?.refreshSize());
   };
 
-  /** Leaflet and the map code load only now: after the first content, when the section nears. */
+  /** Only when the section nears. */
   const load = async (gone: () => boolean) => {
-    const { createNetworkMap } = await loadModule(() => import('../../../map/networkMap'));
+    const { createNetworkMap } = await mapCode();
     if (gone()) return;
     const created = createNetworkMap(container, {
       theme: untrack(theme),
@@ -105,8 +118,8 @@ export function NetworkMapSection(props: { active: boolean }) {
     start = () => {
       if (loading) return;
       loading = true;
-      // After the first content has been painted.
-      requestAnimationFrame(() => { if (!gone) void load(() => gone).catch((err: unknown) => {
+      // In a task of its own; the prerendered shell is on the screen already.
+      setTimeout(() => { if (!gone) void load(() => gone).catch((err: unknown) => {
         console.error('Error initializing map:', err);
         loading = false;
         if (!gone) setBroken(true);

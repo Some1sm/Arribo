@@ -13,6 +13,7 @@ import { LineNotFoundDialog } from './chrome/LineNotFoundDialog';
 import { NoticesDialog } from './chrome/NoticesDialog';
 import { Landing } from './landing/Landing';
 import { LinePicker } from './landing/LinePicker';
+import { mapCode } from './landing/NetworkMapSection';
 import { StopDialog } from './line/StopDialog';
 import { catalog, catalogLine } from './state/catalog';
 import { leaveLine, lineView, showLine } from './state/line';
@@ -53,7 +54,7 @@ export default function HomePage() {
   });
 
   onSettled(() => {
-    const stop = startHome(loadLineView);
+    const stop = startHome(loadLineView, mapCode);
     // Fetched ahead, so that the first line opens without waiting for its code.
     const idle = setTimeout(() => { loadLineView().catch(() => {}); }, 4000);
     return () => {

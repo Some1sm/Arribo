@@ -10,9 +10,13 @@ import { initSound } from './sound';
 
 /** The catalogue is as big as all the arrivals need: it lets them go first, for this long at most. */
 const CATALOG_WAITS_MS = 4000;
+/** On the landing page the map goes first if its code is about to arrive: its pictures take the longest. */
+const LIST_WAITS_MS = 100;
 
-/** `lineCode` loads the line view. Returns the cleanup. */
-export function startHome(lineCode: () => Promise<unknown>): () => void {
+const atMost = (ms: number, work: Promise<unknown>) => Promise.race([work, new Promise<void>((done) => { setTimeout(done, ms); })]);
+
+/** `lineCode` loads the line view, `mapCode` the landing page's map. Returns the cleanup. */
+export function startHome(lineCode: () => Promise<unknown>, mapCode: () => Promise<unknown>): () => void {
   let alive = true;
   initSound();
   restoreCatalog();
@@ -23,9 +27,9 @@ export function startHome(lineCode: () => Promise<unknown>): () => void {
   if (settled) show();
   const stops = [followSystemTheme(), startFleet(), startLine(), watchAddress()];
   const arrivalsFirst = settled && routeNow().line && !isRailLineId(routeNow().line);
-  const turn: Promise<unknown> = arrivalsFirst
-    ? Promise.race([Promise.allSettled([firstTry, lineCode()]), new Promise<void>((done) => { setTimeout(done, CATALOG_WAITS_MS); })])
-    : Promise.resolve();
+  const turn = arrivalsFirst
+    ? atMost(CATALOG_WAITS_MS, Promise.allSettled([firstTry, lineCode()]))
+    : settled && !routeNow().line ? atMost(LIST_WAITS_MS, mapCode().catch(() => {})) : Promise.resolve();
   void turn.then(refreshCatalog).then(() => {
     if (alive && !settled) followAddress(true);
     show();

@@ -262,7 +262,8 @@ export function createPlanner() {
       show(false);
       announceStatus(t(itineraries.length === 1 ? 'plan.announceResultsOne' : 'plan.announceResultsMany', { n: itineraries.length }), 'polite');
       scrollTop();
-      select(index);
+      // The map draws in a task of its own: the routes are on the screen first, and a tap is not held up.
+      setTimeout(() => { if (asked === generation && active.now === index) select(index); });
       poller.start();
       // A link's address stays: it holds the points that the names alone do not say.
       if (!link) window.history.replaceState({}, '', `${window.location.pathname}?from=${encodeURIComponent(from.value)}${linkedStop?.key === placeOf(from) ? linkedStop.params : ''}&to=${encodeURIComponent(to.value)}&itin=${index}`);

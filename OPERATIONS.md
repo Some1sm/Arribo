@@ -18,7 +18,12 @@ Without date/time the search leaves now. Missing date uses today; missing time u
 the current local clock. Invalid inputs return 400. Nonexistent spring-DST times are
 rejected; repeated autumn times select the earlier occurrence. The horizon is 24 hours
 from the requested instant; no feasible service returns no itineraries rather than a
-missed connection. Bus journeys are Mataró's, direct or with one transfer. Train journeys (Rodalies, FGC) are added when an endpoint names a station (as typed, accents, case and punctuation ignored) or is a point within 1.5 km of stations, and the two points are at least 3 km apart: direct or with one change, at the same station (3 min minimum) or at a nearby station up to 400 m away, across operators too. They use the operators' timetables, with the live delay only for trains the operator reports running (`timingSource` `live`, else `timetable`); walks to, from and between stations are straight lines with a detour factor, marked `approximate`. Train itineraries carry `mode: "rail"`, legs `mode: "rail"`, `agencyId`, `lineId` = the line's ref (`renfe_rodalies:R1`) and `tripId`. A journey needing two changes is not found yet.
+missed connection. Bus journeys are Mataró's, direct or with one transfer. Train journeys (Rodalies, FGC) are added when an endpoint names a station (as typed, accents, case and punctuation ignored) or is a point within 1.5 km of stations, and the two points are at least 3 km apart: direct or with one change, at the same station (3 min minimum) or at a nearby station up to 400 m away, across operators too. They use the operators' timetables, with the live delay only for trains the operator reports running (`timingSource` `live`, else `timetable`); walks to, from and between stations are straight lines with a detour factor, marked `approximate`. Train itineraries carry `mode: "rail"`, legs `mode: "rail"`, `agencyId`, `lineId` = the line's ref (`renfe_rodalies:R1`) and `tripId`. A journey with two changes is looked for only when there is none with fewer.
+
+The stop times of each timetable carry two indexes that hold everything a search reads, so no
+search opens the table itself. They make the timetables 22% bigger on disk (740 MB → 904 MB with
+every operator). The first start after an update that changes the format imports them all again.
+Every 5 seconds the server looks for a new file and reads its stops before a visitor needs them.
 
 Journeys to look into before going come apart, in `toCheck` (left out when empty, and
 part of `itineraries` when there is nothing else): trains with a booked seat, and buses
@@ -742,7 +747,7 @@ open and keyless:
   come as HTML; `ambAlertText` turns them into plain text.
 - `https://www.ambmobilitat.cat/OpenData/google_transit.zip`: the static GTFS (8 MB, a
   six-day window, republished daily), imported by the daily timetable refresh. The import
-  takes ~3 s, ~30 MB of memory, and gives a ~95 MB timetable under `DATA_DIR/gtfs/amb.db`.
+  takes ~3 s, ~30 MB of memory, and gives a ~140 MB timetable under `DATA_DIR/gtfs/amb.db`.
 
 What it gives: the lines in the catalog (group "AMB", mode "Bus", `positions: "none"`),
 their line views (stops and paths from the GTFS, AMB alerts), and departures at each stop.
