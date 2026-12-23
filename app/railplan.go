@@ -1154,7 +1154,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		tripM := distM(fLat, fLon, tLat, tLon)
 		inMataro := mataroAgency.Bounds.contains(fLat, fLon) && mataroAgency.Bounds.contains(tLat, tLon)
 		minM := 350.0
-		if inMataro {
+		if inMataro && cityBusHours(depart) {
 			minM = railPlanMinTripM // let Mataró's urban bus graph handle short intra-Mataró trips
 		}
 		if tripM < minM {

@@ -79,3 +79,10 @@ func sayExpired(plan *Obj, names []any) {
 	plan.Set("itineraries", []any{})
 	plan.Set("message", railExpiredText+": "+strings.Join(list, ", ")+".")
 }
+
+// cityBusHours is whether Mataró's own buses are about all the time. Late at
+// night they are not, and the night buses of other operators are asked too.
+func cityBusHours(at int64) bool {
+	h := time.Unix(at, 0).In(madrid).Hour()
+	return h >= 6 && h < 22
+}
