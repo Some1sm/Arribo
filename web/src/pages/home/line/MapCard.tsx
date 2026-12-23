@@ -273,7 +273,7 @@ export function MapCard(props: { active: boolean }) {
       </div>
 
       <Show when={broken()}><LoadFailed /></Show>
-      <div id="map-container" hidden={broken()} ref={(el) => { container = el; }} />
+      <div id="map-container" role="group" aria-label={t('map.canvasAria')} hidden={broken()} ref={(el) => { container = el; }} />
 
       <MapResize target={() => container} onResize={() => map()?.refreshSize()} ref={(api) => { resize = api; }} />
 

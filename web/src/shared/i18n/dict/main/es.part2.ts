@@ -245,6 +245,7 @@ export default {
   'banner.dismissAria': 'Cerrar aviso',
   'schedule.toggleAria': 'Mostrar u ocultar el horario completo',
   'map.dirLegendAria': 'Leyenda de sentidos',
+  'map.canvasAria': 'Mapa: las flechas lo mueven; más y menos, acercan y alejan',
   'index.globalSearchAria': 'Buscar línea o parada',
   'index.heroSearchAria': 'Buscar por línea o parada',
   'index.homeTitle': 'Arribo! - Volver al inicio',

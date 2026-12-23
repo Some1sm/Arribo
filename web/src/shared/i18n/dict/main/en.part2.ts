@@ -245,6 +245,7 @@ export default {
   'banner.dismissAria': 'Dismiss alert',
   'schedule.toggleAria': 'Show or hide the full timetable',
   'map.dirLegendAria': 'Direction legend',
+  'map.canvasAria': 'Map: arrow keys move it, plus and minus zoom',
   'index.globalSearchAria': 'Search line or stop',
   'index.heroSearchAria': 'Search by line or stop',
   'index.homeTitle': 'Arribo! - Back to home',

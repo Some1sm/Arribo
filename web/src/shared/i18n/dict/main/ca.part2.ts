@@ -245,6 +245,7 @@ export default {
   'banner.dismissAria': 'Tancar avís',
   'schedule.toggleAria': 'Mostrar o ocultar l\'horari complet',
   'map.dirLegendAria': 'Llegenda de sentits',
+  'map.canvasAria': 'Mapa: les fletxes el mouen; més i menys, apropen i allunyen',
   'index.globalSearchAria': 'Cercar línia o parada',
   'index.heroSearchAria': 'Cercar per línia o parada',
   'index.homeTitle': 'Arribo! - Tornar a l\'inici',
