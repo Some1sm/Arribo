@@ -13,7 +13,11 @@ const journeyFar = math.MaxInt32 / 4
 
 // journeyBound is by how many rides are left: ready is from being able to board at a
 // stop, off from getting off there to change.
-type journeyBound struct{ ready, off [journeyMaxRides + 1][]int32 }
+type journeyBound struct {
+	ready, off [journeyMaxRides + 1][]int32
+	rides      int     // worked out so far
+	marked     []int32 // the stops whose change got quicker with the last of them
+}
 
 // quickest notes, of each stop of each pattern, the least seconds to the next one.
 func (n *netTimetable) quickest() {
@@ -43,11 +47,9 @@ func (n *netTimetable) quickest() {
 	}
 }
 
-// bound works them out from the destination back.
-func (s *journeySearch) bound() {
-	a := s.ask
-	net, stops := a.net, len(a.net.lat)
-	b := &s.least
+// boundStart is the destination, with no ride left.
+func (s *journeySearch) boundStart() {
+	b, stops := &s.least, len(s.ask.net.lat)
 	for k := range b.ready {
 		if len(b.ready[k]) != stops {
 			b.ready[k], b.off[k] = make([]int32, stops), make([]int32, stops)
@@ -56,11 +58,19 @@ func (s *journeySearch) bound() {
 	for i := range stops {
 		b.ready[0][i], b.off[0][i] = journeyFar, journeyFar
 	}
-	marked := s.marked[:0]
-	for _, e := range a.dests {
-		marked = append(marked, e.stop)
+	b.rides, b.marked = 0, b.marked[:0]
+	for _, e := range s.ask.dests {
+		b.marked = append(b.marked, e.stop)
 	}
-	for k := 1; k <= journeyMaxRides; k++ {
+}
+
+// bound works them out from the destination back for that many rides, but for the
+// stops from which it takes longer than the limit.
+func (s *journeySearch) bound(rides int, limit int32) {
+	a := s.ask
+	net, b := a.net, &s.least
+	marked := b.marked
+	for k := b.rides + 1; k <= rides; k++ {
 		ready, off, before := b.ready[k], b.off[k], b.off[k-1]
 		copy(ready, b.ready[k-1])
 		copy(off, before)
@@ -96,8 +106,9 @@ func (s *journeySearch) bound() {
 			for pos := last; pos >= 0; pos-- {
 				stop := base + int32(calls[pos])
 				if left < journeyFar {
-					left += int32(quick[pos])
-					if left < ready[stop] {
+					if left += int32(quick[pos]); left > limit {
+						left = journeyFar
+					} else if left < ready[stop] {
 						ready[stop] = left
 						if !s.isMark[stop] {
 							s.isMark[stop] = true
@@ -114,7 +125,7 @@ func (s *journeySearch) bound() {
 			}
 		}
 		// The stops whose change got quicker are the next round's.
-		better := s.arrived[:0]
+		better := s.better[:0]
 		for _, stop := range marked {
 			s.isMark[stop] = false
 			for _, w := range net.walks[net.walkFrom[stop]:net.walkFrom[stop+1]] {
@@ -126,8 +137,8 @@ func (s *journeySearch) bound() {
 				}
 			}
 		}
-		s.arrived = better[:0]
+		s.better = better
 		marked = append(marked[:0], better...)
 	}
-	s.marked = marked[:0]
+	b.rides, b.marked = max(b.rides, rides), marked
 }

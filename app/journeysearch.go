@@ -16,6 +16,7 @@ const (
 	journeyBoardSec = 60        // to be at the first stop before it leaves
 	journeyHorizon  = 20 * 3600 // seconds looked ahead
 	journeyGainSec  = 120       // an extra change that wins less is not worth it
+	journeySlackSec = 1800      // and arriving this much later is not made good by less walking or changes
 	journeyLazyM    = 150       // walking this much less is no reason to go on looking
 )
 
@@ -92,16 +93,21 @@ type journeySearch struct {
 	readies []journeyReady
 	rides   []journeyRide
 	found   []journeyFound
-	marked  []int32 // stops with new readies
+	rivals  []journeyFound // found with fewer changes
+	marked  []int32        // stops with new readies
 	isMark  []bool
 	egress  []int32 // metres from each stop to the destination, -1 for none
 	least   journeyBound
+	better  []int32
+	secs    [512]int32 // to walk so many metres, for the changes
+	speed   float64
 	first   []int16 // of each operator's patterns, one after the other: where to begin
 	base    []int32
 	queue   []int32
 	on      []riding
 	arrived []int32 // rides of this round to walk on from
 	shift   [][]int32
+	later   int32
 	best    int32
 }
 
@@ -133,7 +139,13 @@ func newJourneySearch(ask *journeyAsk) *journeySearch {
 	for _, e := range ask.dests {
 		s.egress[e.stop] = e.metres
 	}
-	s.bound()
+	if s.speed != ask.speed {
+		s.speed = ask.speed
+		for m := range s.secs {
+			s.secs[m] = int32(walkSecsFor(float64(m), s.speed))
+		}
+	}
+	s.boundStart()
 	return s
 }
 
@@ -155,7 +167,10 @@ func (s *journeySearch) reset() {
 }
 
 func (s *journeySearch) walk(metres int32) int32 {
-	return int32(walkSecsFor(float64(metres), s.ask.speed))
+	if metres >= 0 && metres < int32(len(s.secs)) {
+		return s.secs[metres]
+	}
+	return int32(walkSecsFor(float64(metres), s.speed))
 }
 
 // hopeless is whether a way that arrives at that time at best cannot be one to show.
@@ -163,8 +178,12 @@ func (s *journeySearch) hopeless(arrive, metres int32, rides int8, check bool) b
 	if arrive > s.best {
 		return true
 	}
-	for i := range s.found {
-		f := &s.found[i]
+	return outdone(s.found, arrive, metres, rides, check) || outdone(s.rivals, arrive, metres, rides, check)
+}
+
+func outdone(found []journeyFound, arrive, metres int32, rides int8, check bool) bool {
+	for i := range found {
+		f := &found[i]
 		if f.check && !check || f.rides > rides || f.metres > metres+journeyLazyM {
 			continue
 		}
@@ -202,11 +221,12 @@ func (s *journeySearch) addReady(stop int32, r journeyReady) bool {
 	return true
 }
 
-// run looks for the ways to leave from the moment asked, plus later seconds.
-func (s *journeySearch) run(later int32) []journeyFound {
+// run looks for the ways to leave from the moment asked, plus later seconds, that
+// arrive by a time.
+func (s *journeySearch) run(later, by int32) []journeyFound {
 	a := s.ask
 	s.reset()
-	s.best = journeyHorizon + later
+	s.later, s.best = later, by
 	s.shift = s.shift[:0]
 	for i := range a.net.ops {
 		var of []int32
@@ -410,9 +430,10 @@ func (s *journeySearch) arrive(o *riding, op, day uint8, pattern int32, pos int,
 		leaves: o.leaves, delay: o.delay, board: o.board, alight: int16(pos), op: op, day: day, check: check, why: why})
 	if !check {
 		// Much later than the best one is no answer, however little one walks or changes.
-		slack := max(45*60, arrive/2)
+		takes := arrive - s.later
+		slack := min(max(journeySlackSec, takes/4), 2*journeySlackSec)
 		if s.ask.leastWalking {
-			slack = max(2*3600, arrive)
+			slack = max(4*journeySlackSec, takes)
 		}
 		s.best = min(s.best, arrive+slack)
 	}

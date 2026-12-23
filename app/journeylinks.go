@@ -24,6 +24,7 @@ type journeyNet struct {
 
 	// Where one can go from each stop: walks[walkFrom[s]:walkFrom[s+1]], itself first.
 	walks    []netWalk
+	rules    atomic.Pointer[rideRules]
 	walkFrom []int32
 	cells    map[[2]int16][]int32
 }
@@ -176,6 +177,7 @@ func (s *journeyStore) renew(ctx context.Context, tts *railTimetables) (*journey
 	}
 	var ops []*netTimetable
 	var broken []error
+	start := time.Now()
 	for _, info := range railPlanOperators() {
 		tt, err := tts.get(info.ID)
 		if err != nil {
@@ -219,7 +221,16 @@ func (s *journeyStore) renew(ctx context.Context, tts *railTimetables) (*journey
 	net := newJourneyNet(ops)
 	net.broken = broken
 	s.net.Store(net)
+	log.Printf("[Planner] Timetables of %d operators ready (%d stops, %d trips) in %d ms.", len(ops), len(net.lat), net.trips(), time.Since(start).Milliseconds())
 	return net, nil
+}
+
+func (j *journeyNet) trips() int {
+	count := 0
+	for _, n := range j.ops {
+		count += len(n.trips)
+	}
+	return count
 }
 
 // keep puts a timetable in the place of the one before it, whose days go.

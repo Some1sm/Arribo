@@ -143,27 +143,36 @@ type journeyPool struct {
 	s        *journeySearch
 	from, to *journeyPlace
 	list     []journeyOption
+	first    *journeyOption // of those that leave from one moment on, what arrives first
 }
 
 // take adds what a search found, each leaving as late as it can.
-func (p *journeyPool) take(found []journeyFound) (next int32) {
-	next = -1
-	var best *journeyOption
+func (p *journeyPool) take(found []journeyFound) {
 	for _, f := range found {
 		o := journeyOption{rides: p.s.legs(f), arrive: f.arrive, metres: f.metres, check: f.check}
 		o.unsure = slices.ContainsFunc(o.rides, func(r journeyRide) bool { return r.why == rideUnsure })
 		p.s.leaveLater(o.rides)
 		o.leave = o.rides[0].leaves - journeyBoardSec - p.s.walk(o.rides[0].metres)
-		if best == nil || best.check && !o.check || best.check == o.check && (o.arrive < best.arrive || o.arrive == best.arrive && o.leave > best.leave) {
+		if best := p.first; best == nil || best.check && !o.check || best.check == o.check && (o.arrive < best.arrive || o.arrive == best.arrive && o.leave > best.leave) {
 			c := o
-			best, next = &c, o.leave
+			p.first = &c
 		}
 		if slices.ContainsFunc(p.list, func(k journeyOption) bool { return k.beats(&o) }) {
 			continue
 		}
 		p.list = append(slices.DeleteFunc(p.list, func(k journeyOption) bool { return o.beats(&k) }), o)
 	}
-	return next
+}
+
+// fewest is how few rides a journey found, and not to check, needs.
+func (p *journeyPool) fewest() int {
+	n := journeyMaxRides
+	for i := range p.list {
+		if !p.list[i].check {
+			n = min(n, len(p.list[i].rides))
+		}
+	}
+	return n
 }
 
 func (p *journeyPool) sure() int {
@@ -305,22 +314,34 @@ func (s *journeySearch) stopAt(r *journeyRide, pos int16) int32 {
 }
 
 // search fills the pool.
-func (p *journeyPool) search(ctx context.Context, preference string) {
-	a := p.s.ask
-	// The best ones without changes first, whatever else there is.
-	a.rides = 1
-	next := p.take(p.s.run(0))
-	if preference != "direct_only" {
-		a.rides = journeyMaxRides
-		next = p.take(p.s.run(0))
-	}
+func (p *journeyPool) search(ctx context.Context, rides int) {
+	next := p.leaving(0, 1, rides)
 	first := next
 	for run := 1; next >= 0 && run < journeyRuns && next < first+journeyWindow && p.sure() < railPlanMaxResults && ctx.Err() == nil; run++ {
-		if next = p.take(p.s.run(next + 1)); next < 0 {
-			break
-		}
+		next = p.leaving(next+1, p.fewest(), rides)
 	}
 	p.oneOfTwins()
+}
+
+// leaving adds the journeys from a moment on, from so few rides to so many: what
+// arrives with few says how far to look with more. It returns when the one that
+// arrives first leaves, -1 for none.
+func (p *journeyPool) leaving(later int32, few, rides int) int32 {
+	s, by := p.s, later+journeyHorizon
+	p.first, s.rivals = nil, s.rivals[:0]
+	for n := min(few, rides); n <= rides; n++ {
+		if n > few && n < rides && (n == rides-1 || by < later+journeyLongSec) {
+			continue // not worth a step
+		}
+		s.ask.rides = n
+		s.bound(n, by)
+		p.take(s.run(later, by))
+		s.rivals, by = append(s.rivals, s.found...), s.best
+	}
+	if p.first == nil {
+		return -1
+	}
+	return p.first.leave
 }
 
 // itinerary writes an option with the names of its trips.
@@ -439,7 +460,11 @@ func (k *Worker) journeysOp(ctx context.Context, args *Obj) (any, error) {
 		s := newJourneySearch(ask)
 		defer s.close()
 		pool := journeyPool{s: s, from: from, to: to}
-		pool.search(ctx, preference)
+		rides := journeyMaxRides
+		if preference == "direct_only" {
+			rides = 1
+		}
+		pool.search(ctx, rides)
 		for _, o := range pool.pick(preference) {
 			var it railItin
 			if it, err = pool.itinerary(ctx, &o); err != nil {

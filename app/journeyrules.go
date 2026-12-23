@@ -94,7 +94,13 @@ func (r *routeRule) kind(n *netTimetable, b, e uint16) uint8 {
 }
 
 // rideRules are the rules of every line at the moment of a search.
-type rideRules struct{ ops [][]*routeRule }
+type rideRules struct {
+	ops [][]*routeRule
+	// What they were worked out from.
+	notes *noticeIndex
+	mov   *movSnapshot
+	twins *busDedupSnapshot
+}
 
 func (r *rideRules) of(op uint8, n *netTimetable, pattern int32) *routeRule {
 	if r.ops[op] == nil {
@@ -106,14 +112,18 @@ func (r *rideRules) of(op uint8, n *netTimetable, pattern int32) *routeRule {
 // newRideRules looks at the notices, the live lines of Moventis and the lines
 // published twice, as they are now.
 func newRideRules(ctx context.Context, net *journeyNet) *rideRules {
-	r := &rideRules{ops: make([][]*routeRule, len(net.ops))}
-	notes := notices()
+	notes, twins := notices(), getBusDedupSnapshot()
 	var mov *movSnapshot
 	if p := movLive.Load(); p != nil {
 		if snap := p.snap.Load(); snap != nil && snap.Static != nil {
 			mov = snap
 		}
 	}
+	if r := net.rules.Load(); r != nil && r.notes == notes && r.mov == mov && r.twins == twins {
+		return r
+	}
+	r := &rideRules{ops: make([][]*routeRule, len(net.ops)), notes: notes, mov: mov, twins: twins}
+	whole := true
 	for i, n := range net.ops {
 		hidden := plannerSuppressedLinesForAgency(n.agency)
 		tracks := notes.tracks(ctx, n.agency, n.tt)
@@ -129,6 +139,7 @@ func newRideRules(ctx context.Context, net *journeyNet) *rideRules {
 			}
 			if rule.shut = notes.shutLine(n.agency, line, tracks); rule.shut != nil && len(rule.shut.tracks) > 0 {
 				rule.trips = n.tripIDs(ctx, int32(k))
+				whole = whole && rule.trips != nil
 			}
 			if !rule.train && !rule.twin && rule.mov == nil && rule.shut == nil {
 				continue
@@ -141,6 +152,9 @@ func newRideRules(ctx context.Context, net *journeyNet) *rideRules {
 			}
 			r.ops[i][k] = &rule
 		}
+	}
+	if whole && ctx.Err() == nil {
+		net.rules.Store(r)
 	}
 	return r
 }
