@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -47,6 +48,7 @@ type liveDelaySample struct {
 	DelayMins  float64 `json:"d"`
 	madridDay  int32   `json:"-"`
 	madridHour uint8   `json:"-"`
+	trip       uint32  // liveDelayTripHash of a row read from the files, which do not keep TripKey
 }
 
 func madridDayHour(tsMs int64) (int32, uint8) {
@@ -64,9 +66,11 @@ func firstLiveDelayIndex(samples []liveDelaySample, cutoff int64) int {
 }
 
 type liveDelayBucket struct {
-	samples  []liveDelaySample
+	samples  []liveDelaySample // those not in the files yet (livedelayarchive.go)
 	lastSeen map[string]int64
 	dropped  int
+	// The files have every row before archivedTo; firstMs is the oldest one.
+	archivedTo, firstMs int64
 }
 
 type liveDelaysStore struct {
@@ -78,6 +82,9 @@ type liveDelaysStore struct {
 	writeSeq uint64
 	lastSave time.Time
 	byAgency map[string]*liveDelayBucket
+
+	archiveDir string       // "" until openArchive
+	moveMu     sync.RWMutex // held while rows leave the memory for the files
 }
 
 var liveDelaysLive = &liveDelaysStore{
@@ -110,15 +117,6 @@ func pruneLiveDelaySamples(samples []liveDelaySample, cutoffMs int64, max int) [
 	kept := make([]liveDelaySample, len(samples)-start)
 	copy(kept, samples[start:])
 	return kept
-}
-
-// startLiveDelayStore loads persisted non-SQLite operator delay samples so
-// deploys/restarts don't wipe /dades for AMB, TRAM, Sagalés, Girona, Lleida, Reus.
-func startLiveDelayStore() func() {
-	liveDelaysLive.initPath(liveDelaysFilePath())
-	return func() {
-		liveDelaysLive.save(true)
-	}
 }
 
 type liveDelayDiskFile struct {
@@ -750,6 +748,9 @@ func (s *liveDelaysStore) record(agencyID, lineCode, stopName, tripKey string, d
 		go func() {
 			defer s.saving.Store(false)
 			recoverRun("LiveDelays:save", func() {
+				if err := s.archive(time.Now()); err != nil {
+					log.Printf("[LiveDelays] archive: %s", nodeErrMessage(err))
+				}
 				s.save(false)
 			})
 		}()
@@ -780,10 +781,8 @@ func (s *liveDelaysStore) operatorActive(agencyID string, feeds map[string]*Obj)
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if b := s.byAgency[agencyID]; b != nil && len(b.samples) > 0 {
-		return true
-	}
-	return false
+	b := s.byAgency[agencyID]
+	return b != nil && (len(b.samples) > 0 || b.firstMs > 0)
 }
 
 func (s *liveDelaysStore) forEachSampleSince(agencyID string, cutoff int64, line string, scratch []liveDelaySample, fn func(*liveDelaySample)) int {
@@ -791,17 +790,25 @@ func (s *liveDelaysStore) forEachSampleSince(agencyID string, cutoff int64, line
 		return 0
 	}
 	normLine := strings.ToUpper(strings.TrimSpace(line))
+	s.moveMu.RLock()
+	defer s.moveMu.RUnlock()
 	s.mu.RLock()
 	b := s.byAgency[agencyID]
 	if b == nil {
 		s.mu.RUnlock()
 		return 0
 	}
-	dropped := b.dropped
+	dropped, archivedTo, dir := b.dropped, b.archivedTo, s.archiveDir
 	hasSamples := len(b.samples) > 0
 	s.mu.RUnlock()
 
-	if (line != "" && normLine == "") || !hasSamples || fn == nil {
+	if (line != "" && normLine == "") || fn == nil {
+		return dropped
+	}
+	if dir != "" && cutoff < archivedTo {
+		eachLiveDelayRow(dir, agencyID, cutoff, archivedTo, normLine, fn)
+	}
+	if !hasSamples {
 		return dropped
 	}
 	if len(scratch) == 0 {

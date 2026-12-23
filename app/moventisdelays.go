@@ -21,9 +21,13 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"log"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,6 +66,12 @@ type movDelayTracker struct {
 	byKey    map[[3]int64]movDelayObs // (lineID, stopID, schedUnix) -> closest observation
 	dirty    bool
 	lastSave time.Time
+
+	// The settled ones are in files (moventisdelayarchive.go), all up to
+	// archivedTo; firstMs is the oldest.
+	archiving           bool
+	archivedTo, firstMs int64
+	moveMu              sync.RWMutex // held while they leave byKey for the files
 }
 
 func newMovDelayTracker(dir string) *movDelayTracker {
@@ -108,16 +118,22 @@ func (t *movDelayTracker) save(force bool) {
 		t.mu.Unlock()
 		return
 	}
+	t.dirty = false
+	t.lastSave = time.Now()
+	t.mu.Unlock()
+	if err := t.archive(time.Now()); err != nil {
+		log.Printf("[MovDelays] archive: %s", nodeErrMessage(err))
+	}
+
+	t.saveMu.Lock()
+	defer t.saveMu.Unlock()
+	t.mu.Lock()
+	t.dirty = false // the list has what came since too
 	list := make([]movDelayObs, 0, len(t.byKey))
 	for _, o := range t.byKey {
 		list = append(list, o)
 	}
-	t.dirty = false
-	t.lastSave = time.Now()
 	t.mu.Unlock()
-
-	t.saveMu.Lock()
-	defer t.saveMu.Unlock()
 
 	sort.Slice(list, func(i, j int) bool { return list[i].ObservedAt < list[j].ObservedAt })
 	writeJSONAtomicWithRetry(t.path(), list, "[MovDelays]", &t.mu, func() {
@@ -341,21 +357,6 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 	cutoff := now.Add(-time.Duration(hours * float64(time.Hour))).Unix()
 	dailyCutoff := now.Add(-movDelayRetention).Unix()
 
-	var obs []movDelayObs
-	var allWindowObs []movDelayObs
-	if t != nil {
-		t.mu.Lock()
-		for _, o := range t.byKey {
-			if o.ObservedAt >= dailyCutoff {
-				allWindowObs = append(allWindowObs, o)
-			}
-			if o.ObservedAt >= cutoff {
-				obs = append(obs, o)
-			}
-		}
-		t.mu.Unlock()
-	}
-
 	stopNames := map[int]string{}
 	lineNames := map[string]string{}
 	if static != nil {
@@ -442,8 +443,19 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 	byLine := map[string]*statCounts{}
 	var byHourCounts [24]statCounts
 	byStop := map[stopKey]*stopAgg{}
+	byDay := map[int32]*statCounts{}
 
-	for _, o := range obs {
+	t.each(dailyCutoff, func(o *movDelayObs) {
+		day, h := madridDayHour(o.SchedUnix * 1000)
+		dc := byDay[day]
+		if dc == nil {
+			dc = &statCounts{}
+			byDay[day] = dc
+		}
+		addCount(dc, o.DelaySec)
+		if o.ObservedAt < cutoff {
+			return
+		}
 		if isAmbGpsDelaySource(o.Source) {
 			gpsObs++
 		} else {
@@ -472,10 +484,7 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 		}
 		addCount(la, o.DelaySec)
 
-		h := time.Unix(o.SchedUnix, 0).In(madrid).Hour()
-		if h >= 0 && h < 24 {
-			addCount(&byHourCounts[h], o.DelaySec)
-		}
+		addCount(&byHourCounts[h], o.DelaySec)
 
 		sk := stopKey{lineCode: o.LineCode, stopID: o.StopID}
 		sa := byStop[sk]
@@ -484,10 +493,8 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 			byStop[sk] = sa
 		}
 		addCount(&sa.counts, o.DelaySec)
-		if h >= 0 && h < 24 {
-			addCount(&sa.hourly[h], o.DelaySec)
-		}
-	}
+		addCount(&sa.hourly[h], o.DelaySec)
+	})
 
 	tier := "predicted"
 	source := "prediction_vs_timetable"
@@ -503,6 +510,7 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 	avg, med, maxM, earlyPct, onPct, latePct, severePct := calcCounts(&allCounts)
 	summary := O(
 		"hours", hours,
+		"coveredFrom", t.coveredFrom(cutoff),
 		"observations", float64(len(allCounts.delays)),
 		"linesCount", float64(len(byLine)),
 		"earlyPct", earlyPct,
@@ -677,27 +685,13 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 	}
 
 	// Build 7-day rolling daily punctuality trend from all retained observations.
-	byDay := map[string]*statCounts{}
-	for _, o := range allWindowObs {
-		dayKey := time.Unix(o.SchedUnix, 0).In(madrid).Format("2006-01-02")
-		dc := byDay[dayKey]
-		if dc == nil {
-			dc = &statCounts{}
-			byDay[dayKey] = dc
-		}
-		addCount(dc, o.DelaySec)
-	}
-	dayKeys := make([]string, 0, len(byDay))
-	for d := range byDay {
-		dayKeys = append(dayKeys, d)
-	}
-	sort.Strings(dayKeys)
+	dayKeys := slices.Sorted(maps.Keys(byDay))
 	dailyRows := make([]any, 0, len(dayKeys))
 	for _, d := range dayKeys {
 		dc := byDay[d]
 		dAvg, _, dMax, _, dOn, _, _ := calcCounts(dc)
 		dailyRows = append(dailyRows, O(
-			"date", d,
+			"date", fmt.Sprintf("%04d-%02d-%02d", d/10000, d/100%100, d%100),
 			"observations", float64(len(dc.delays)),
 			"onTimePct", dOn,
 			"avgDelayMins", dAvg,
@@ -720,13 +714,11 @@ func (t *movDelayTracker) lineStats24h(lineCode string, now time.Time) *Obj {
 	if t == nil || lineCode == "" {
 		return nil
 	}
-	cutoff := now.Add(-24 * time.Hour).Unix()
-	t.mu.Lock()
 	var n, late, onTime, early float64
 	var sum float64
-	for _, o := range t.byKey {
-		if o.ObservedAt < cutoff || !strings.EqualFold(o.LineCode, lineCode) {
-			continue
+	t.each(now.Add(-24*time.Hour).Unix(), func(o *movDelayObs) {
+		if !strings.EqualFold(o.LineCode, lineCode) {
+			return
 		}
 		dMin := float64(o.DelaySec) / 60.0
 		n++
@@ -739,8 +731,7 @@ func (t *movDelayTracker) lineStats24h(lineCode string, now time.Time) *Obj {
 		default:
 			onTime++
 		}
-	}
-	t.mu.Unlock()
+	})
 	if n == 0 {
 		return nil
 	}

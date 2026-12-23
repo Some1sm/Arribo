@@ -165,15 +165,12 @@ func (t *movDelayTracker) lineProfile(line string, hours float64, now time.Time)
 	if t == nil {
 		return &p
 	}
-	cutoff := now.Unix() - int64(hours*3600)
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for _, o := range t.byKey {
-		if o.ObservedAt >= cutoff && strings.EqualFold(o.LineCode, line) {
+	t.each(now.Unix()-int64(hours*3600), func(o *movDelayObs) {
+		if strings.EqualFold(o.LineCode, line) {
 			_, hour := madridDayHour(o.SchedUnix * 1000)
 			p.add(float64(o.DelaySec)/60, float64(o.ObservedAt*1000), int(hour))
 		}
-	}
+	})
 	return &p
 }
 

@@ -313,7 +313,7 @@ func startMoventisPoller() (stop func()) {
 		lineIDs: ids,
 		primary: primary,
 		dir:     dir,
-		delays:  newMovDelayTracker(dir),
+		delays:  startMovDelayTracker(dir),
 		sched:   newMovSchedStore(dir),
 		preds:   map[[3]int]movPrediction{},
 		minGap:  movMinGap,
