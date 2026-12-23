@@ -5,10 +5,12 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"log"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -143,6 +145,13 @@ func (s *busSpeedStore) load() {
 	}
 }
 
+type busSumGroup struct{ line, week uint32 }
+
+type busSumRow struct {
+	from, to uint32
+	sum      busSum
+}
+
 func (s *busSpeedStore) save(force bool) {
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
@@ -152,20 +161,75 @@ func (s *busSpeedStore) save(force bool) {
 		return
 	}
 	oldest := oldestSpeedWeek(time.Now())
-	file := busSpeedFile{}
+	rows := map[busSumGroup][]busSumRow{}
 	for k, v := range s.sums.m {
-		week := s.sums.texts[k.week]
-		if week < oldest {
+		if s.sums.texts[k.week] < oldest {
 			delete(s.sums.m, k)
 			continue
 		}
-		l := s.sums.lines[k.line]
-		id := l.agencyID + "|" + l.line + "|" + strconv.Itoa(l.dir) + "|" + week
-		file[id] = append(file[id], [7]any{s.sums.texts[k.from], s.sums.texts[k.to], v.runs, v.held, math.Round(v.metres), math.Round(v.schedSec), math.Round(v.realSec)})
+		g := busSumGroup{k.line, k.week}
+		rows[g] = append(rows[g], busSumRow{k.from, k.to, v})
 	}
+	texts, lines := s.sums.texts, s.sums.lines
 	s.dirty, s.lastSave = false, time.Now()
 	s.mu.Unlock()
-	writeJSONAtomicWithRetry(s.path, file, "[Speeds]", &s.mu, func() {
+	writeStreamAtomicWithRetry(s.path, func(w io.Writer) error {
+		return writeBusSpeedFile(w, texts, lines, rows)
+	}, "[Speeds]", &s.mu, func() {
 		s.dirty, s.lastSave = true, time.Time{}
 	})
+}
+
+// writeBusSpeedFile writes a busSpeedFile a row at a time, byte for byte as
+// encoding/json writes one whose rows are in the same order.
+func writeBusSpeedFile(w io.Writer, texts []string, lines []busSumLine, rows map[busSumGroup][]busSumRow) error {
+	type group struct {
+		id  string
+		key busSumGroup
+	}
+	groups := make([]group, 0, len(rows))
+	for k := range rows {
+		l := lines[k.line]
+		groups = append(groups, group{l.agencyID + "|" + l.line + "|" + strconv.Itoa(l.dir) + "|" + texts[k.week], k})
+	}
+	slices.SortFunc(groups, func(a, b group) int { return strings.Compare(a.id, b.id) })
+	var err error
+	write := func(s string) {
+		if err == nil {
+			_, err = io.WriteString(w, s)
+		}
+	}
+	value := func(v any) {
+		b, e := json.Marshal(v)
+		if err == nil {
+			err = e
+		}
+		if err == nil {
+			_, err = w.Write(b)
+		}
+	}
+	write("{")
+	for i, g := range groups {
+		if i > 0 {
+			write(",")
+		}
+		value(g.id)
+		write(":[")
+		list := rows[g.key]
+		slices.SortFunc(list, func(a, b busSumRow) int {
+			if c := strings.Compare(texts[a.from], texts[b.from]); c != 0 {
+				return c
+			}
+			return strings.Compare(texts[a.to], texts[b.to])
+		})
+		for j, r := range list {
+			if j > 0 {
+				write(",")
+			}
+			value([7]any{texts[r.from], texts[r.to], r.sum.runs, r.sum.held, math.Round(r.sum.metres), math.Round(r.sum.schedSec), math.Round(r.sum.realSec)})
+		}
+		write("]")
+	}
+	write("}\n")
+	return err
 }
