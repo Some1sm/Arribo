@@ -70,14 +70,15 @@ func (l *liveBoards) run(ctx context.Context, key string, t *liveTask, timeout t
 		if r := recover(); r != nil {
 			log.Printf("[LiveBoards] Recovered panic: %v", r)
 		}
-		close(t.done)
 		// One that came in time is in its operator's own cache; a late one is
-		// what the next request comes for, also when it is empty.
+		// what the next request comes for, also when it is empty. Forgotten
+		// first, so that whoever gets it and asks again is not given it twice.
 		if time.Since(started) < liveWait {
 			forget()
 		} else {
 			time.AfterFunc(liveKeep, forget)
 		}
+		close(t.done)
 	}()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

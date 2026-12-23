@@ -138,3 +138,15 @@ func TestRailDeparturesPending(t *testing.T) {
 		t.Errorf("the live board: %s", toJSON(d))
 	}
 }
+
+// A board that came in time is forgotten before anyone gets it: whoever asks
+// next asks again, and is not given the one before.
+func TestLiveBoardsAskAgainAfterAnAnswer(t *testing.T) {
+	boards := &liveBoards{tasks: map[string]*liveTask{}}
+	for i := range 5000 {
+		got, pending := boards.within(context.Background(), "k", time.Minute, time.Minute, func(context.Context) *Obj { return O("n", float64(i)) })
+		if pending || got.Num("n") != float64(i) {
+			t.Fatalf("request %d: got %v, pending %v", i, got, pending)
+		}
+	}
+}
