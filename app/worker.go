@@ -739,7 +739,8 @@ func isReadOnlyDbOp(op string) bool {
 		"exportDelayLogsCsv", "exportStopVisitsCsv", "getDelayIncidents", "inspectDelayIncident",
 		"getRailLineStats", "getNetworkReport", "getRailHistory", "getOperatorLineReport",
 		"getRailDepartures", "getOperatorReport", "getGpsGapHotspots", "getGpsGapPasses",
-		"getGpsGapPaths", "getGtfsFeedHealth", "getSpeedSections", "getLineDelayProfile":
+		"getGpsGapPaths", "getGtfsFeedHealth", "getSpeedSections", "getLineDelayProfile",
+		"getDataSince":
 		return true
 	}
 	return false
@@ -844,6 +845,8 @@ func (k *Worker) executeDbOperation(ctx context.Context, op string, rawArgs any)
 		return res, err
 	case "getSpeedSections":
 		return k.speedSectionsOp(ctx, jsString(args.Get("agencyId")), jsString(args.Get("line")), jsNumber(args.Get("days")))
+	case "getDataSince":
+		return k.dataSinceOp(ctx)
 	case "getLineDelayProfile":
 		return k.lineDelayProfileOp(ctx, jsString(args.Get("agencyId")), jsString(args.Get("line")), jsNumber(args.Get("hours")))
 	case "planRail":

@@ -493,28 +493,6 @@ func dropOldLiveDelayFiles(dir string, now time.Time) (first int64, dropped bool
 	return first, dropped
 }
 
-// coveredFrom is when an operator's rows begin, nil if that is before cutoff:
-// a period that starts earlier is only partly covered.
-func (s *liveDelaysStore) coveredFrom(agency string, cutoff int64) any {
-	if s == nil {
-		return nil
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	b := s.byAgency[agency]
-	if b == nil {
-		return nil
-	}
-	first := b.firstMs
-	if first == 0 && len(b.samples) > 0 {
-		first = b.samples[0].TsMs
-	}
-	if first <= cutoff {
-		return nil
-	}
-	return float64(first)
-}
-
 // keepOldDelayFile gives the file of the last version without archives a second
 // name, for the way back. It costs nothing: saving replaces the first one.
 func keepOldDelayFile(p, archiveDir string) {

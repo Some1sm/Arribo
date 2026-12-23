@@ -48,5 +48,4 @@
     top: calc(var(--header-height) + var(--space-2));
     right: var(--space-2);
   }
-  body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-top.leaflet-left { top: var(--space-2); margin-top: 0; left: calc(var(--side-column) + var(--space-2)); }
 }

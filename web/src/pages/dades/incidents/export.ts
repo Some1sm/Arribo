@@ -1,14 +1,22 @@
 /** The plain-text reports and the tab-separated table the copy buttons put on the clipboard. */
 import type { EdgeCase, Incident } from '../../../shared/api/gaps';
 import { locale, t } from '../../../shared/i18n/runtime';
+import { beginsAfter, hoursAgo, moment } from '../coverage/since';
 import { edgeRow } from './edges';
 import { anomalyKind, diagnosis } from './model';
 
 const vehicleTag = (id: string | undefined) =>
   id && !id.toLowerCase().endsWith('bus') ? ` | Bus #${id.replace(/^mataro_\w+_/, '')}` : '';
 
+/** The incidents are Mataró's: since when, if the period starts earlier. */
+const sinceLine = (hours: number) => {
+  const first = beginsAfter('mataro', hoursAgo(hours));
+  return first === null ? [] : [t('dades.repSince', { date: moment(first) })];
+};
+
 const head = (hours: number, line: string) => [
   t('dades.repPeriodLine', { h: hours, line: line === 'all' ? t('dades.gpsAllLines') : line }),
+  ...sinceLine(hours),
   t('dades.repExtracted', { date: new Date().toLocaleString(locale()) }),
 ];
 

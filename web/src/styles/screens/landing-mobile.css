@@ -486,3 +486,8 @@ body.is-landing-view .landing-hero-card.is-op-expanded,
 body.is-landing-view .landing-hero-card:has(.landing-search-results-dropdown.active) {
   z-index: 600;
 }
+
+/* A phone held sideways (sideways.css): the zoom beside the column of cards. */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 959px) {
+  body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-top.leaflet-left { top: var(--space-2); margin-top: 0; left: calc(var(--side-column) + var(--space-2)); }
+}

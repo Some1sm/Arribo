@@ -124,7 +124,7 @@ Timetables (`src/data/mataro_schedules*.json`), routes and stops (`data/cities/m
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `PORT` | `3000` | |
-| `DATA_DIR` | `./data` | Base directory for SQLite history (`transit_history.db`), GTFS timetables (`gtfs/` unless `ARRIBO_GTFS_DIR` is set), poller caches (`moventis/`, `sagales/`, `girona/`), `bus_gaps.json`, `live_delays.json`, `live_speeds.json`, `usual_delays.json`, and `fgc_ridership.json` |
+| `DATA_DIR` | `./data` | Base directory for SQLite history (`transit_history.db`), GTFS timetables (`gtfs/` unless `ARRIBO_GTFS_DIR` is set), poller caches (`moventis/`, `sagales/`, `girona/`), `bus_gaps.json`, `live_delays.json` with `live_delays/`, `live_speeds.json`, `usual_delays.json`, and `fgc_ridership.json` |
 | `REPORTS_DIR` | `./data/reports` | Independent of `DATA_DIR` |
 | `DB_PATH` | `transit_history.db` under `DATA_DIR` | |
 | `ORS_BASE_URL` / `ORS_API_KEY` | unset | Walking is **disabled** without these; there is no silent public-provider default |

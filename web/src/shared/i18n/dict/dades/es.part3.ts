@@ -60,4 +60,7 @@ export default {
   'dades.gpsHowTitle': 'Cómo se cuenta',
   'dades.gpsHowSpot': 'Un punto se repite cuando hay 3 pérdidas o más de 2 buses o más. Si pierden la señal muchos buses, falla la cobertura del lugar; si casi siempre es el mismo bus, falla el equipo del bus.',
   'dades.gpsHowSpotRail': 'Un punto se repite cuando hay 3 pérdidas o más de 2 trenes o más. Si pierden la señal muchos trenes, falla la cobertura del lugar; si casi siempre es el mismo tren, falla el equipo del tren.',
+  'dades.partialOne': 'Solo hay datos desde el {date}: el periodo no está entero.',
+  'dades.partialSome': 'El periodo no está entero para todos. Hay datos desde: {list}.',
+  'dades.repSince': 'Datos disponibles desde el {date}',
 } as const;

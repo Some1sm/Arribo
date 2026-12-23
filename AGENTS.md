@@ -532,7 +532,7 @@ to start only `arribo` locally when no tunnel token is configured, run
 `CLOUDFLARE_TUNNEL_TOKEN=local docker compose up -d --build arribo`. `DATA_DIR` controls
 SQLite history (`transit_history.db`), GTFS timetables (`gtfs/` unless `ARRIBO_GTFS_DIR`
 is set), poller caches (`moventis/`, `sagales/`, `girona/`), `bus_gaps.json`,
-`live_delays.json`, and `fgc_ridership.json`; `REPORTS_DIR` independently controls reports.
+`live_delays.json` with `live_delays/`, and `fgc_ridership.json`; `REPORTS_DIR` independently controls reports.
 
 /api/health is liveness: it normally returns HTTP 200 (`"ok"`), and returns HTTP 503
 (`"unhealthy"`) when `probeSnapshot.isWedged` detects a wedged worker, startup crash loop,

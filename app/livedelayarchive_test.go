@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"math/rand"
 	"os"
@@ -126,8 +127,8 @@ func TestLiveDelayArchiveHourByHourAndRetention(t *testing.T) {
 	if n := len(liveDelayDayFiles(filepath.Join(dir, ambAgencyID))); n > liveDelayKeepDays+1 {
 		t.Fatalf("%d files kept", n)
 	}
-	if from := s.coveredFrom(ambAgencyID, cutoff); from != nil {
-		t.Fatalf("a whole week says it starts at %v", from)
+	if since := s.since(ambAgencyID); since > float64(cutoff) || since < float64(now.AddDate(0, 0, -liveDelayKeepDays-1).UnixMilli()) {
+		t.Fatalf("a whole week starts at %v", since)
 	}
 }
 
@@ -206,23 +207,34 @@ func TestLiveDelayArchiveFullDiskKeepsTheRows(t *testing.T) {
 	}
 }
 
-func TestLiveDelaysCoveredFrom(t *testing.T) {
-	now := time.Date(2026, 11, 25, 12, 10, 0, 0, madrid)
-	first := now.Add(-30 * time.Hour).UnixMilli()
-	s := archiveTestStore([]liveDelaySample{{TsMs: first, Line: "B25", TripKey: "a", DelayMins: 1}, {TsMs: now.UnixMilli(), Line: "B25", TripKey: "b", DelayMins: 1}})
-	check := func(where string) {
-		t.Helper()
-		for hours, want := range map[float64]any{24: nil, 48: float64(first), 168: float64(first)} {
-			if got := s.lineReport(ambAgencyID, "B25", hours, now).Get("coveredFrom"); got != want {
-				t.Errorf("%s, %v h: covered from %v, want %v", where, hours, got, want)
-			}
-		}
+func TestDataSince(t *testing.T) {
+	live, archived := archiveTestStore(nil), 0.0
+	defer func(old *liveDelaysStore) { liveDelaysLive = old }(liveDelaysLive)
+	liveDelaysLive = live
+	now := time.Now()
+	first := now.Add(-30 * time.Hour)
+	live.record(ambAgencyID, "B25", "Pomar", "a", 60, first)
+	live.record(ambAgencyID, "B25", "Pomar", "b", 60, now)
+	if got := live.since(ambAgencyID); got != float64(first.UnixMilli()) {
+		t.Fatalf("in memory: %v", got)
 	}
-	check("in memory")
-	mustArchive(t, s, t.TempDir(), now)
-	check("in files")
-	if got := s.coveredFrom("nobody", 0); got != nil {
-		t.Errorf("an operator without rows is covered from %v", got)
+	mustArchive(t, live, t.TempDir(), now)
+	if archived = live.since(ambAgencyID); archived != float64(first.UnixMilli()) {
+		t.Fatalf("in files: %v", archived)
+	}
+	if got := live.since("nobody"); got != 0 {
+		t.Fatalf("an operator without rows: %v", got)
+	}
+
+	h := newTestHistoryDB(t)
+	seen := now.Add(-50 * time.Hour).UnixMilli()
+	for i := range int64(3) {
+		insertStopVisitRow(t, h, "mataro", float64(seen+i*3600000), "101", "L1", "1", "Pl. de les Tereses", 1)
+	}
+	insertGapRow(t, h, "101", "L1", "Rocafonda", float64(seen+7200000), "mataro")
+	got, gaps, err := h.dataSince(context.Background())
+	if err != nil || len(got) != 1 || got["mataro"] != float64(seen) || gaps["mataro"] != float64(seen+7200000) {
+		t.Fatalf("history: %v, %v, %v", got, gaps, err)
 	}
 }
 

@@ -172,7 +172,7 @@ The Go binary does not read `.env` files itself; export variables in the shell o
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `PORT` | `3000` | HTTP listen port (`app/main.go`, `app/server.go`) |
-| `DATA_DIR` | `./data` | Base directory for `transit_history.db`, imported GTFS timetables (`gtfs/` unless `ARRIBO_GTFS_DIR` is set), poller caches (`moventis/`, `sagales/`, `girona/`), `bus_gaps.json`, `live_delays.json`, `live_speeds.json`, `usual_delays.json`, and `fgc_ridership.json` |
+| `DATA_DIR` | `./data` | Base directory for `transit_history.db`, imported GTFS timetables (`gtfs/` unless `ARRIBO_GTFS_DIR` is set), poller caches (`moventis/`, `sagales/`, `girona/`), `bus_gaps.json`, `live_delays.json` with `live_delays/`, `live_speeds.json`, `usual_delays.json`, and `fgc_ridership.json` |
 | `DB_PATH` | `DATA_DIR/transit_history.db` | Explicit SQLite history database file path (`app/historydb.go`) |
 | `ARRIBO_GTFS_DIR` | `DATA_DIR/gtfs` | Override directory for imported GTFS SQLite timetables (`app/gtfsrefresh.go`) |
 | `REPORTS_DIR` | `./data/reports` | Generated report directory, independent of `DATA_DIR` (`app/reportcache.go`) |
@@ -222,6 +222,27 @@ Non-root operation (uid 1000, all capabilities dropped, no-new-privileges),
 `GOGC=50` / `GOMEMLIMIT=384MiB` and the 600 MB Compose limit remain.
 
 The `assets` stage runs a locked `npm ci` in `web/` and then `scripts/build_public.js`, which writes the served `public/` folder (see [web/README.md](web/README.md)); only that folder reaches the runtime image. The stylesheets of the entrypoints `base.css`, `index.css`, `dades.css` and `plan.css` are bundled in that step. The built scripts are minified and carry no source maps; to debug with readable code, run `npm run dev` in `web/` against a local server.
+
+## The week of delays in files, and going back
+
+The operators that are not in SQLite keep their week in `DATA_DIR/live_delays/` (Moventis in
+`DATA_DIR/moventis/delays/`): one append-only file per operator and UTC day. The first start of
+a version with them moves the rows of `live_delays.json` and `moventis/delays.json` there by
+itself (0.2 s for 17.8 MB, which become 3.2 MB) and keeps both files as they were, as
+`live_delays.before-archive.json` and `moventis/delays.before-archive.json`; delete those two
+once there is no going back. A block that a crash cut short is taken off at the next start, and
+its rows are still in the JSON file.
+
+An older version reads only the JSON files, so it would start with the last hour. To give it
+the whole week, with the server stopped:
+
+```bash
+arribo delays-export /app/data /app/data/delays-old   # writes live_delays.json and moventis/delays.json there
+```
+
+Move the two files over the ones in `DATA_DIR`, then remove `live_delays/` and
+`moventis/delays/` and start the older version. It keeps at most 60,000 delays of each
+operator and 10,000 of Moventis.
 
 ## Consistent backup and isolated restore
 
@@ -726,7 +747,7 @@ What it does not give:
   counter says "Sense posició dels busos (AMB)".
 - **Dades history.** The source has `noHistory`: about 30 000 trips a day would add some
   750 000 stop-visit rows a day to the history database. Dades uses the
-  samples in `live_delays.json` (the last few hours). A trip only counts while its bus is
+  samples in `live_delays/` (7 days). A trip only counts while its bus is
   running it: the feed keeps lost trips and gives them the next bus's times, which read as
   long delays (`ambRunningTrips` and `ambDelayCounts` in `app/amb.go`).
 - **`/api/trains` and the rail planner.** These stay with the train operators.

@@ -6,6 +6,7 @@ import { fetchMoventisSummary } from '../../shared/api/moventis';
 import { fetchLines, type Operator as CatalogOperator } from '../../shared/api/lines';
 import { setFooterOperators } from '../../shared/ui/chrome';
 import type { LineColors } from './common/colors';
+import { loadSince } from './coverage/since';
 import type { createDataHealth } from './health/controller';
 import type { OperatorsController } from './operators/controller';
 import type { ReportController } from './report/controller';
@@ -85,6 +86,7 @@ export function createLifecycle({ state, report, operators, scope, health, color
     let alive = true;
     void operators.load();
     void health.load();
+    void loadSince();
     (fetchMoventisSummary(state.initial.hours) as Promise<Moventis | null>).then(
       (answer) => {
         if (alive) scope.moventisAnswered(answer);

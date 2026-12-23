@@ -510,7 +510,6 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 	avg, med, maxM, earlyPct, onPct, latePct, severePct := calcCounts(&allCounts)
 	summary := O(
 		"hours", hours,
-		"coveredFrom", t.coveredFrom(cutoff),
 		"observations", float64(len(allCounts.delays)),
 		"linesCount", float64(len(byLine)),
 		"earlyPct", earlyPct,

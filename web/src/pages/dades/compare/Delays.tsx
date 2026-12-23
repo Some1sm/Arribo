@@ -7,6 +7,7 @@ import { LineBadge } from '../common/LineBadge';
 import { TableScroll } from '../common/TableScroll';
 import { num, serviceOrder } from '../common/text';
 import { TierChip } from '../common/TierChip';
+import { hoursAgo, partialText } from '../coverage/since';
 import { delayClass, fmtMin, fmtRate } from '../operators/format';
 
 /** Hours any of the lines has data for, from the start of the service day. */
@@ -17,6 +18,8 @@ export function Delays(props: { data: CompareResponse; colors: LineColors }) {
   const max = () => props.data.onTimeMaxMins;
   const hours = () => hoursOf(props.data.lines);
   const badge = (l: ComparedLine) => <LineBadge code={l.line} agency={l.agencyId} colors={props.colors} />;
+  const partial = () =>
+    partialText([...new Map(props.data.lines.map((l) => [l.agencyId, { id: l.agencyId, name: l.operator }])).values()], hoursAgo(props.data.hours));
   const caption = () => t(props.data.hours > 48 ? 'cmp.captionWeek' : 'cmp.captionHours', { hours: props.data.hours });
   return (
     <>
@@ -54,6 +57,9 @@ export function Delays(props: { data: CompareResponse; colors: LineColors }) {
         </table>
       </TableScroll>
       <p class="op-muted cmp-note">{t('cmp.rule', { max: max() })}</p>
+      <Show when={partial()}>
+        <p class="op-muted cmp-note" data-cmp-partial>{partial()}</p>
+      </Show>
       <Show when={hours().length > 1}>
         <TableScroll class="op-table-wrap" label={t('cmp.byHour')}>
           <table class="op-table cmp-hours">

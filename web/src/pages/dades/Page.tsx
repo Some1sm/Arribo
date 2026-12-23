@@ -9,6 +9,7 @@ import { usePageTitle } from '../../shared/ui/mountPage';
 import { createLineColors } from './common/colors';
 import { GpsDeferred } from './gps/Deferred';
 import { CompareDeferred } from './compare/Deferred';
+import { CoverageNote } from './coverage/Note';
 import { createDataHealth } from './health/controller';
 import { busPanel, moventisPanel, railPanel } from './health/items';
 import { DataHealthPanel } from './health/Panel';
@@ -124,6 +125,7 @@ export default function DadesPage() {
         <ScopeBar scope={scope} items={items()} />
         <BusHead head={head()} />
         <Toolbar state={state} />
+        <CoverageNote state={state} scope={scope} operators={operators.ops()} />
         <SearchBar state={state} />
         <LineFilter state={state} codes={codes()} hidden={!scope.busActive() || !isReportView(state.view())} />
         <Methodology />

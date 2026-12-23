@@ -60,4 +60,7 @@ export default {
   'dades.gpsHowTitle': 'Com es compta',
   'dades.gpsHowSpot': 'Un punt es repeteix quan hi ha 3 pèrdues o més de 2 busos o més. Si hi perden el senyal molts busos, falla la cobertura del lloc; si gairebé sempre és el mateix bus, falla l\'equip del bus.',
   'dades.gpsHowSpotRail': 'Un punt es repeteix quan hi ha 3 pèrdues o més de 2 trens o més. Si hi perden el senyal molts trens, falla la cobertura del lloc; si gairebé sempre és el mateix tren, falla l\'equip del tren.',
+  'dades.partialOne': 'Només hi ha dades des del {date}: el període no hi és sencer.',
+  'dades.partialSome': 'El període no hi és sencer per a tothom. Hi ha dades des de: {list}.',
+  'dades.repSince': 'Dades disponibles des del {date}',
 } as const;

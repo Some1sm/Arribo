@@ -132,6 +132,7 @@ export const ROUTES: Routes = {
   '/api/analytics/incidents/inspect': EPISODE,
   '/api/analytics/incidents': INCIDENTS,
   '/api/analytics/termometre': TERMOMETRE,
+  '/api/analytics/since': { success: true, delays: {}, gaps: {} },
   '/api/analytics/report/monthly': MONTHLY,
   '/api/analytics/gps-gaps': { success: true, cells: [], gaps: [] },
   '/api/moventis': { enabled: false },

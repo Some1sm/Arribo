@@ -169,27 +169,6 @@ func (t *movDelayTracker) each(cutoff int64, fn func(*movDelayObs)) {
 	})
 }
 
-// coveredFrom is liveDelaysStore.coveredFrom, with the cutoff in unix s.
-func (t *movDelayTracker) coveredFrom(cutoff int64) any {
-	if t == nil {
-		return nil
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	first := t.firstMs
-	if first == 0 {
-		for _, o := range t.byKey {
-			if ms := o.ObservedAt * 1000; first == 0 || ms < first {
-				first = ms
-			}
-		}
-	}
-	if first <= cutoff*1000 {
-		return nil
-	}
-	return float64(first)
-}
-
 // exportMovDelays writes delays.json as it was before the files.
 func exportMovDelays(dir, to string) error {
 	t := newMovDelayTracker(dir)

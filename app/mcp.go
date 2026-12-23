@@ -774,6 +774,9 @@ func (s *Server) mcpBuildPunctualitySummary(ctx context.Context, hours int) (*Ob
 	if opErr == nil && truthy(opReport) {
 		out.Set("railOperators", opReport)
 	}
+	if since, err := s.dataSince(ctx); err == nil {
+		out.Set("dataSince", since) // a report over a longer period is only partly covered
+	}
 	return out, nil
 }
 

@@ -233,7 +233,6 @@ func (s *liveDelaysStore) operatorReports(hours float64, feeds map[string]*Obj, 
 				"late60", late60, "lateOver60", lateOver60,
 			),
 			"firstTs", firstTsVal, "lastTs", lastTsVal,
-			"coveredFrom", s.coveredFrom(op.ID, cutoff),
 			"lines", lineRows, "worstStations", stationRows,
 			"feed", feed,
 		))
@@ -298,7 +297,6 @@ func (s *liveDelaysStore) lineReport(agencyID, line string, hours float64, now t
 		"agencyId", agencyID,
 		"line", line,
 		"hours", hours,
-		"coveredFrom", s.coveredFrom(agencyID, cutoff),
 		"visits", float64(visitCount),
 		"onTimeMaxMins", on,
 		"stations", stationRows,
@@ -449,7 +447,6 @@ func (s *liveDelaysStore) networkReports(hours float64, feeds map[string]*Obj, n
 			"delayMeasurementComparison", nil,
 			"gpsGaps", nil,
 			"feed", feedOrNil(feeds, op.ID),
-			"coveredFrom", s.coveredFrom(op.ID, cutoff),
 			"staleAfterSec", trainStaleAfter(op.ID),
 			"scheduledHours", nil,
 		))

@@ -60,4 +60,7 @@ export default {
   'dades.gpsHowTitle': 'How it is counted',
   'dades.gpsHowSpot': 'A spot repeats when it has 3 or more losses from 2 or more buses. If many buses lose the signal there, the coverage of the place is at fault; if it is almost always the same bus, its equipment is.',
   'dades.gpsHowSpotRail': 'A spot repeats when it has 3 or more losses from 2 or more trains. If many trains lose the signal there, the coverage of the place is at fault; if it is almost always the same train, its equipment is.',
+  'dades.partialOne': 'There is only data since {date}: the period is not complete.',
+  'dades.partialSome': 'The period is not complete for everyone. There is data since: {list}.',
+  'dades.repSince': 'Data available since {date}',
 } as const;

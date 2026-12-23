@@ -1068,6 +1068,20 @@ func buildServeHTTPRouteContracts() []serveHTTPRouteContract {
 			},
 		},
 		{
+			pattern: "/api/analytics/since",
+			run: func(t *testing.T, s, failS *Server, _ string) {
+				rec := serveReq(s, http.MethodGet, "/api/analytics/since", nil)
+				assertAPIHeaders(t, rec)
+				o := decodeObj(t, rec.Body.Bytes())
+				if _, ok := o.Get("delays").(*Obj); rec.Code != http.StatusOK || o.Get("success") != true || !ok {
+					t.Errorf("GET /api/analytics/since = %d: %s", rec.Code, rec.Body.String())
+				}
+				if rec := serveReq(failS, http.MethodGet, "/api/analytics/since", nil); rec.Code != http.StatusInternalServerError {
+					t.Errorf("GET /api/analytics/since (error) status = %d, want 500", rec.Code)
+				}
+			},
+		},
+		{
 			pattern: "/api/analytics/speeds",
 			run: func(t *testing.T, s, failS *Server, _ string) {
 				rec := serveReq(s, http.MethodGet, "/api/analytics/speeds?agency=girona&line=L1", nil)
