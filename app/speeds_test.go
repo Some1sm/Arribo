@@ -236,14 +236,14 @@ func TestBusSpeedStore(t *testing.T) {
 
 	// Weeks too old go.
 	s.mu.Lock()
-	s.sums[speedKey{AgencyID: sagalesAgencyID, Line: "7", From: "A", To: "B", Date: "2020-01-06"}] = &speedSum{Runs: 1}
+	s.sums.set(speedKey{AgencyID: sagalesAgencyID, Line: "7", From: "A", To: "B", Date: "2020-01-06"}, speedSum{Runs: 1})
 	s.dirty = true
 	s.mu.Unlock()
 	s.save(true)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for k := range s.sums {
-		if k.Date < oldestSpeedWeek(time.Now()) {
+	for k := range s.sums.m {
+		if s.sums.texts[k.week] < oldestSpeedWeek(time.Now()) {
 			t.Errorf("kept %v", k)
 		}
 	}
