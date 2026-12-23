@@ -1757,8 +1757,10 @@ func (s *Server) hSearchStops(q *xreq, res *xres) error {
 	}
 	// Openable lines and stops across all Catalonia operators (Rodalies, FGC,
 	// Moventis, AMB, TMB, TRAM, Sagalés, Girona).
+	// streets=0: the caller shows no streets (the home search), so it does not
+	// wait for the street services and they are not sent what was typed.
 	geoQ := ""
-	if trimmed := jsTrim(qs); utf16Count(trimmed) >= 3 {
+	if trimmed := jsTrim(qs); utf16Count(trimmed) >= 3 && qvStr(q, "streets") != "0" {
 		geoQ = truncateGeocodeQuery(trimmed)
 	}
 	var catLines, catStops []any

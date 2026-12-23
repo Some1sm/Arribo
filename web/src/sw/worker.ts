@@ -197,7 +197,7 @@ export function installWorker(scope: WorkerScope, build: BuildInfo): void {
     const url = new URL(request.url);
     if (request.method !== 'GET' || url.origin !== scope.location.origin) return;
     const catalogue = url.pathname === '/api/lines'
-      || (url.pathname === '/api/search/stops' && url.searchParams.has('q') && [...url.searchParams.keys()].every((key) => key === 'q'));
+      || (url.pathname === '/api/search/stops' && url.searchParams.has('q') && [...url.searchParams.keys()].every((key) => key === 'q' || key === 'streets'));
     if (catalogue) event.respondWith(staticData(event));
     else if (url.pathname.startsWith('/api/')) return;
     else if (request.mode === 'navigate') event.respondWith(navigate(event, url));

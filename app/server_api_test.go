@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -412,6 +413,48 @@ func TestHSearchStopsOffline(t *testing.T) {
 	}
 	if len(obj.Get("streets").([]any)) < 2 {
 		t.Errorf("expected cached street + Catalonia geocode supplement (>=2), got %d", len(obj.Get("streets").([]any)))
+	}
+}
+
+// The home search shows no streets: with streets=0 it gets the same stops and
+// lines, and what was typed goes to no street service.
+func TestHSearchStopsWithoutStreetsAsksNobody(t *testing.T) {
+	var asked atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		_, _ = w.Write([]byte("[]"))
+	}))
+	defer ts.Close()
+	resetGeocodeState(t, ts.URL)
+	streetGeocoder.mu.Lock()
+	origCache, origOrder := streetGeocoder.cache, streetGeocoder.order
+	streetGeocoder.cache = map[string]*geocodeEntry{"santa anna": {ts: float64(nowMs()), results: []*Obj{
+		O("name", "Plaça de Santa Anna", "cityName", "Mataró", "lat", 41.5391, "lon", 2.4446),
+	}}}
+	streetGeocoder.order = []string{"santa anna"}
+	streetGeocoder.mu.Unlock()
+	t.Cleanup(func() {
+		streetGeocoder.mu.Lock()
+		streetGeocoder.cache, streetGeocoder.order = origCache, origOrder
+		streetGeocoder.mu.Unlock()
+	})
+
+	s := newOfflineAPITestServer(t, nil)
+	without := decodeObj(t, serveReq(s, http.MethodGet, "/api/search/stops?q=santa+anna&streets=0", nil).Body.Bytes())
+	if n := asked.Load(); n != 0 {
+		t.Errorf("street service asked %d times, want 0", n)
+	}
+	if n := len(without.Get("streets").([]any)); n != 0 {
+		t.Errorf("streets = %d, want none", n)
+	}
+	with := decodeObj(t, serveReq(s, http.MethodGet, "/api/search/stops?q=santa+anna", nil).Body.Bytes())
+	if asked.Load() == 0 || len(with.Get("streets").([]any)) == 0 {
+		t.Error("the planner's search must still look for streets")
+	}
+	for _, k := range []string{"results", "stops"} {
+		if a, b := string(toJSON(without.Get(k))), string(toJSON(with.Get(k))); a != b || a == "[]" {
+			t.Errorf("%s differ without streets:\n%s\n%s", k, a, b)
+		}
 	}
 }
 

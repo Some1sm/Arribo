@@ -61,7 +61,7 @@ describe('the two search fields', () => {
     type($<HTMLInputElement>('#head'), 'est');
     expect(asked[0]!.signal.aborted).toBe(true);
     await pass(180);
-    expect(asked.map((r) => r.url)).toEqual(['/api/search/stops?q=es', '/api/search/stops?q=est']);
+    expect(asked.map((r) => r.url)).toEqual(['/api/search/stops?q=es&streets=0', '/api/search/stops?q=est&streets=0']);
   });
 
   it('empties both and aborts what runs when a result is picked', async () => {

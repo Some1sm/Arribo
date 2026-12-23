@@ -191,6 +191,13 @@ describe('data cache', () => {
     expect((await search('zz'))!.status).toBe(503);
   });
 
+  it('keeps the home search, which asks for no streets, apart from the planner\'s', async () => {
+    await search('a&streets=0');
+    online = false;
+    expect((await search('a&streets=0'))!.status).toBe(200);
+    expect((await search('a'))!.status).toBe(503);
+  });
+
   it('keeps the newest 32 searches and always the catalogue', async () => {
     await get('/api/lines');
     for (let i = 1; i <= PER_ENDPOINT_CAP; i++) await search(`s${i}`);

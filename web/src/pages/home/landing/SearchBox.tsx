@@ -110,7 +110,7 @@ export function SearchBox(props: SearchBoxProps) {
   };
   const search = async (q: string) => {
     try {
-      const res = await request.json<{ success?: boolean; results?: SearchResult[] }>(`/api/search/stops?q=${encodeURIComponent(q)}`);
+      const res = await request.json<{ success?: boolean; results?: SearchResult[] }>(`/api/search/stops?q=${encodeURIComponent(q)}&streets=0`);
       if (input.value.trim() !== q || !res.success || !Array.isArray(res.results)) return;
       found = res.results;
       props.onResults?.(found);

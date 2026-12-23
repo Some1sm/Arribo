@@ -171,7 +171,7 @@ describe('search and the list of lines', () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(codes().length).toBeGreaterThan(8);
     await pass(180);
-    expect(calls.map((c) => c.url)).toEqual(['/api/search/stops?q=ramal']);
+    expect(calls.map((c) => c.url)).toEqual(['/api/search/stops?q=ramal&streets=0']);
     expect(codes()).toHaveLength(29);
 
     type(hero(), 'ramal 2');
