@@ -55,12 +55,28 @@ func (s *railSide) size() (rows, stops int) {
 // stops the others.
 type railReader struct {
 	k      *Worker
+	label  string // of a panic in the log
 	ctx    context.Context
 	cancel context.CancelFunc
 	sem    chan struct{}
 	wg     sync.WaitGroup
 	mu     sync.Mutex
 	err    error
+}
+
+func (k *Worker) newRailReader(ctx context.Context, label string) *railReader {
+	r := &railReader{k: k, label: label, sem: make(chan struct{}, railPlanMaxConcurrency)}
+	r.ctx, r.cancel = context.WithCancel(ctx)
+	return r
+}
+
+// done waits for what was started.
+func (r *railReader) done(ctx context.Context) error {
+	r.wg.Wait()
+	if r.err == nil {
+		r.err = ctx.Err()
+	}
+	return r.err
 }
 
 func (r *railReader) fail(err error) {
@@ -82,7 +98,7 @@ func (r *railReader) spawn(fn func()) bool {
 	go func() {
 		defer r.wg.Done()
 		defer func() { <-r.sem }()
-		if recoverRun("RailPlan:query", fn) {
+		if recoverRun(r.label, fn) {
 			r.fail(errRecoveredPanic)
 		}
 	}()
@@ -139,16 +155,8 @@ func (r *railReader) read(s *railSide, from, to int64, only map[string][]string,
 // readRailSides reads the rides that leave the origin and those that reach the
 // destination. With prune, the larger end only has the rides that meet the other.
 func (k *Worker) readRailSides(ctx context.Context, orig, dest *railSide, from, leaveTo, arriveTo int64, directOnly, prune bool) error {
-	r := &railReader{k: k, sem: make(chan struct{}, railPlanMaxConcurrency)}
-	r.ctx, r.cancel = context.WithCancel(ctx)
+	r := k.newRailReader(ctx, "RailPlan:query")
 	defer r.cancel()
-	done := func() error {
-		r.wg.Wait()
-		if r.err == nil {
-			r.err = ctx.Err()
-		}
-		return r.err
-	}
 	small, smallTo, big, bigTo := orig, leaveTo, dest, arriveTo
 	smallRows, smallStops := small.size()
 	bigRows, bigStops := big.size()
@@ -162,43 +170,55 @@ func (k *Worker) readRailSides(ctx context.Context, orig, dest *railSide, from, 
 	if !prune || directOnly || bigRows < railPruneRatio*smallRows {
 		r.read(orig, from, leaveTo, nil, true)
 		r.read(dest, from, arriveTo, nil, !directOnly)
-		return done()
+		return r.done(ctx)
 	}
 	r.read(small, from, smallTo, nil, true)
-	if err := done(); err != nil {
+	if err := r.done(ctx); err != nil {
 		return err
 	}
-	only, err := k.stopsMeeting(r.ctx, small, big)
+	only, err := r.stopsMeeting(mergeRailLooks(small.looks, true, railBufsOf(ctx)), small.leaving, small.platforms, big.agencies)
 	if err != nil {
 		return err
 	}
 	r.read(big, from, bigTo, only, true)
-	return done()
+	return r.done(ctx)
 }
 
-// stopsMeeting are the stops, of each operator of the larger end, where one of
-// its rides can meet one of the smaller end: those a change can reach, and the
-// platforms of the smaller end itself, for a ride without changes.
-func (k *Worker) stopsMeeting(ctx context.Context, small, big *railSide) (map[string][]string, error) {
+// middleRides are the rides of [from, to] that reach a stop of bridges from
+// where one of the first rides ends.
+func (k *Worker) middleRides(ctx context.Context, first []railLeg, bridges map[string][]string, from, to int64) ([]railLeg, error) {
+	mid := &railSide{stops: bridges, agencies: slices.Sorted(maps.Keys(bridges)), groups: map[string]map[string][]string{}, platforms: map[string][]string{}}
+	mid.looks = make([]*railLook, len(mid.agencies))
+	r := k.newRailReader(ctx, "RailPlan:midQuery")
+	defer r.cancel()
+	only, err := r.stopsMeeting(first, true, nil, mid.agencies)
+	if err != nil {
+		return nil, err
+	}
+	r.read(mid, from, to, only, true)
+	err = r.done(ctx)
+	return mergeRailLooks(mid.looks, false, railBufsOf(ctx)), err
+}
+
+// stopsMeeting are the stops of each operator where a ride can meet one of
+// legs, at the end those reach (leaving) or start from: the stops a change can
+// reach, and platforms, for a ride without changes.
+func (r *railReader) stopsMeeting(legs []railLeg, leaving bool, platforms map[string][]string, agencies []string) (map[string][]string, error) {
 	type place struct{ lat, lon float64 }
 	cell := func(lat, lon float64) [2]int { return [2]int{int(math.Floor(lat * 200)), int(math.Floor(lon * 150))} }
 	places := map[[2]int][]place{}
-	stations, seen := map[string]bool{}, map[string]bool{}
-	for _, look := range small.looks {
-		if look == nil {
-			continue
+	type stopOf struct{ agency, id string }
+	stations, seen := map[string]bool{}, map[stopOf]bool{}
+	for i := range legs {
+		l := &legs[i]
+		id, station, at := l.BoardStop, l.BoardKey, place{l.BoardLat, l.BoardLon}
+		if leaving {
+			id, station, at = l.AlightStop, l.AlightKey, place{l.AlightLat, l.AlightLon}
 		}
-		for i := range look.legs {
-			l := &look.legs[i]
-			id, station, at := l.BoardStop, l.BoardKey, place{l.BoardLat, l.BoardLon}
-			if small.leaving {
-				id, station, at = l.AlightStop, l.AlightKey, place{l.AlightLat, l.AlightLon}
-			}
-			if key := l.Agency + "\x00" + id; !seen[key] {
-				seen[key], stations[station] = true, true
-				c := cell(at.lat, at.lon)
-				places[c] = append(places[c], at)
-			}
+		if key := (stopOf{l.Agency, id}); !seen[key] {
+			seen[key], stations[station] = true, true
+			c := cell(at.lat, at.lon)
+			places[c] = append(places[c], at)
 		}
 	}
 	meets := func(s *railStop) bool {
@@ -214,23 +234,31 @@ func (k *Worker) stopsMeeting(ctx context.Context, small, big *railSide) (map[st
 		}
 		return false
 	}
-	out := make(map[string][]string, len(big.agencies))
-	for _, ag := range big.agencies {
-		t, err := k.railTT.get(ag)
-		if err != nil {
-			continue
+	out := make(map[string][]string, len(agencies))
+	for _, ag := range agencies {
+		var err error
+		if recoverRun(r.label, func() {
+			t, missing := r.k.railTT.get(ag)
+			if missing != nil {
+				return
+			}
+			var stops *railStops
+			if stops, err = railStopsOf(r.ctx, ag, t); err != nil {
+				return
+			}
+			ids := slices.Clone(platforms[ag])
+			for i := range stops.all {
+				if s := &stops.all[i]; stations[ag+":"+s.key] || meets(s) {
+					ids = append(ids, s.id)
+				}
+			}
+			out[ag] = ids
+		}) {
+			err = errRecoveredPanic
 		}
-		stops, err := railStopsOf(ctx, ag, t)
 		if err != nil {
 			return nil, err
 		}
-		ids := slices.Clone(small.platforms[ag])
-		for i := range stops.all {
-			if s := &stops.all[i]; stations[ag+":"+s.key] || meets(s) {
-				ids = append(ids, s.id)
-			}
-		}
-		out[ag] = ids
 	}
 	return out, nil
 }
@@ -238,17 +266,13 @@ func (k *Worker) stopsMeeting(ctx context.Context, small, big *railSide) (map[st
 // laterDirects are the rides of [from, to] from one end to the other without
 // changes.
 func (k *Worker) laterDirects(ctx context.Context, orig, dest *railSide, from, to int64) ([]railLeg, error) {
-	r := &railReader{k: k, sem: make(chan struct{}, railPlanMaxConcurrency)}
-	r.ctx, r.cancel = context.WithCancel(ctx)
+	r := k.newRailReader(ctx, "RailPlan:query")
 	defer r.cancel()
 	straight := *orig
 	straight.looks = make([]*railLook, len(orig.agencies))
 	r.read(&straight, from, to, dest.platforms, true)
-	r.wg.Wait()
-	if r.err == nil {
-		r.err = ctx.Err()
-	}
-	return mergeRailLooks(straight.looks, false, railBufsOf(ctx)), r.err
+	err := r.done(ctx)
+	return mergeRailLooks(straight.looks, false, railBufsOf(ctx)), err
 }
 
 // railQuickEnough is whether the first, short look already holds the answer:

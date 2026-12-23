@@ -8,7 +8,6 @@ import (
 	"context"
 	"math"
 	"os"
-	"slices"
 )
 
 const (
@@ -56,17 +55,6 @@ func (t *rtTimetable) railLegsLook(ctx context.Context, agency string, ids []str
 		look.legs = mergeRailLegSlices([][]railLeg{prev.legs, legs}, railBufsOf(ctx))
 	}
 	return look, nil
-}
-
-// railLegsQueryWithPlatforms executes railLegsQuery using pre-expanded platform
-// stop IDs so callers that already expanded platforms do not query stops twice.
-// It leaves out the unsure rides: here are no operator's rides to settle them.
-func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency string, ids []string, leaving bool, from, to int64) ([]railLeg, error) {
-	look, err := t.railLegsLook(ctx, agency, ids, leaving, from, to, nil)
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(look.legs, func(l railLeg) bool { return l.Unsure }), nil
 }
 
 // plannerSuppressedLinesForAgency returns the route codes for agency

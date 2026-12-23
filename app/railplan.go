@@ -202,22 +202,6 @@ func bridgeStopsForSecond(second []railLeg) map[string][]string {
 	return out
 }
 
-// railLegsQuery reads the legs touching the given stops of one timetable,
-// on the service days covering [from, to] (absolute unix seconds).
-// leaving=true: legs boarding at stops (all later alightings); false: legs
-// alighting at stops (all earlier boardings). Platforms of the same parent
-// station count as the station.
-func (t *rtTimetable) railLegsQuery(ctx context.Context, agency string, stops []string, leaving bool, from, to int64) ([]railLeg, error) {
-	if len(stops) == 0 {
-		return nil, nil
-	}
-	ids, err := t.stationPlatforms(ctx, stops)
-	if err != nil || len(ids) == 0 {
-		return nil, err
-	}
-	return t.railLegsQueryWithPlatforms(ctx, agency, ids, leaving, from, to)
-}
-
 const railLegsUnionMaxStops = 64
 
 // buildRailLegsSQL builds the per-service-day rail legs SQL query and bind
@@ -715,59 +699,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 					var middle []railLeg
 					var midErr error
 					runMid := func() {
-						mCtx, mCancel := context.WithCancel(ctx)
-						defer mCancel()
-
-						midAgencies := slices.Sorted(maps.Keys(bridgeByAgency))
-						midByIdx := make([][]railLeg, len(midAgencies))
-						sem := make(chan struct{}, railPlanMaxConcurrency)
-						var wg sync.WaitGroup
-						var errMu sync.Mutex
-						recordErr := func(err error) {
-							errMu.Lock()
-							if midErr == nil {
-								midErr = err
-								mCancel()
-							}
-							errMu.Unlock()
-						}
-					midLoop:
-						for i, agency := range midAgencies {
-							idx, ag := i, agency
-							stops := bridgeByAgency[ag]
-							select {
-							case sem <- struct{}{}:
-							case <-mCtx.Done():
-								break midLoop
-							}
-							wg.Add(1)
-							go func() {
-								defer wg.Done()
-								defer func() { <-sem }()
-								if recoverRun("RailPlan:midQuery", func() {
-									tt, err := k.railTT.get(ag)
-									if err != nil {
-										return
-									}
-									ls, err := tt.railLegsQuery(mCtx, ag, stops, false, minFirstAlight-lookbackSec, maxSecondBoard)
-									if err != nil {
-										recordErr(err)
-										return
-									}
-									midByIdx[idx] = ls
-								}) {
-									recordErr(errRecoveredPanic)
-								}
-							}()
-						}
-						wg.Wait()
-						if midErr == nil && ctx.Err() != nil {
-							midErr = ctx.Err()
-						}
-						if midErr != nil {
-							return
-						}
-						middle = mergeRailLegSlices(midByIdx)
+						middle, midErr = k.middleRides(ctx, first, bridgeByAgency, minFirstAlight-lookbackSec, maxSecondBoard)
 					}
 					if k.w != nil {
 						k.w.await(runMid)
