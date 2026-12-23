@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -569,5 +570,18 @@ func TestSnapToGridStaysCloseAndKeepsALine(t *testing.T) {
 	twice := [][2]float64{{41.5, 2.1}, {41.50001, 2.1}, {41.6, 2.1}}
 	if got := snapToGrid(twice, railRouteGrid); len(got) != 2 {
 		t.Fatalf("points that fall together must be one: %v", got)
+	}
+}
+
+// The compressed answers are cached, so they keep no room for more.
+func TestGzipBytesKeepsNoSpareRoom(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	raw := make([]byte, 700_000) // compresses to about half: a buffer grown to fit has much to spare
+	for i := range raw {
+		raw[i] = byte(rng.Intn(16))
+	}
+	gz := gzipBytes(raw)
+	if spare := cap(gz) - len(gz); spare > len(gz)/8+8192 {
+		t.Fatalf("%d bytes with %d to spare", len(gz), spare)
 	}
 }

@@ -139,7 +139,7 @@ func gzipBytes(raw []byte) []byte {
 	if err != nil {
 		return nil
 	}
-	return buf.Bytes()
+	return bytes.Clone(buf.Bytes()) // these are cached: without the room left for more
 }
 
 const maxGunzipPrealloc = 16 << 20 // 16 MiB cap against corrupt gzip ISIZE trailers
