@@ -66,7 +66,7 @@ export class ArriboNetworkMap implements NetworkMap {
 
   constructor(element: HTMLElement, options: NetworkMapOptions) {
     this.handlers = options.handlers;
-    this.base = createBaseMap(element, { theme: options.theme, center: CENTER, zoom: ZOOM, zoomControl: true, scrollWheelZoom: true });
+    this.base = createBaseMap(element, { theme: options.theme, center: CENTER, zoom: ZOOM, zoomControl: true });
     const map = (this.leaflet = this.base.map);
     if (document.body.classList.contains('is-landing-view')) frameCatalonia(map);
     const pane = map.createPane('busPane');
@@ -379,7 +379,7 @@ export class ArriboNetworkMap implements NetworkMap {
   }
 
   setWheelZoom(on: boolean): void {
-    this.leaflet.scrollWheelZoom[on ? 'enable' : 'disable']();
+    this.base.setWheelZoom(on);
   }
 
   refreshSize(): void {

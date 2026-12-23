@@ -1,6 +1,10 @@
-/** The wheel of the line map, on a real Leaflet. */
+/** The wheel of every map, on a real Leaflet. */
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import L from 'leaflet';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createBaseMap, type BaseMap } from '../src/map/base';
+import { VehicleLayer } from '../src/map/vehicleCanvas';
 import { followWheel, restLevel, wheelLevels } from '../src/map/wheelZoom';
 import { frameClock, mapElement } from './mapDom';
 
@@ -10,8 +14,21 @@ describe('the wheel', () => {
   it('asks for a level per notch, whatever the unit', () => {
     expect(wheelLevels(wheel(-120))).toBe(1);
     expect(wheelLevels(wheel(3, { deltaMode: 1 }))).toBe(-1);
+    expect(wheelLevels(wheel(-6, { deltaMode: 1 })), 'Firefox on Linux: six lines a notch').toBe(1);
+    expect(wheelLevels(wheel(-0.75, { deltaMode: 1 })), 'a wheel with fine steps').toBe(0.25);
     expect(wheelLevels(wheel(-5000))).toBe(2);
     expect(wheelLevels(wheel(-3, { ctrlKey: true })), 'a pinch on a trackpad').toBeCloseTo(0.1);
+  });
+
+  it('asks for the unit before the distance, so that Firefox answers in lines', () => {
+    const read: string[] = [];
+    const event = new Proxy(wheel(-3), {
+      get(target, key: 'deltaY' | 'deltaMode' | 'ctrlKey') {
+        read.push(key);
+        return key === 'deltaMode' && read[0] === 'deltaMode' ? 1 : target[key];
+      },
+    });
+    expect(wheelLevels(event)).toBe(1);
   });
 
   it('ends on a whole level, and a clear turn always counts', () => {
@@ -76,5 +93,60 @@ describe('a map that follows the wheel', () => {
     clock.run(60);
     expect(map.getZoom()).toBe(12);
     expect(map.getCenter().lat).toBeCloseTo(41.6, 2);
+  });
+});
+
+describe('every map of the site', () => {
+  let base: BaseMap;
+  let clock: ReturnType<typeof frameClock>;
+  const turn = () => {
+    const event = wheel(-120);
+    base.map.getContainer().dispatchEvent(event);
+    return event;
+  };
+
+  beforeEach(() => {
+    clock = frameClock();
+    base = createBaseMap(mapElement(), { theme: 'light', center: [41.5, 2.4], zoom: 13 });
+  });
+  afterEach(() => {
+    base.destroy();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('is made by createBaseMap, so none is left with the wheel of Leaflet', () => {
+    const dir = resolve(import.meta.dirname, '../src/map');
+    const own = readdirSync(dir).filter((file) => /L\.map\(|scrollWheelZoom/.test(readFileSync(resolve(dir, file), 'utf8')));
+    expect(own.sort()).toEqual(['base.ts', 'wheelZoom.ts']);
+    expect(base.map.scrollWheelZoom.enabled()).toBe(false);
+  });
+
+  it('reacts on the next frame, and leaves the wheel to the page while switched off', () => {
+    base.setWheelZoom(false);
+    expect(turn().defaultPrevented).toBe(false);
+    clock.run(5);
+    expect(base.map.getZoom()).toBe(13);
+    base.setWheelZoom(true);
+    base.setWheelZoom(true);
+    expect(turn().defaultPrevented).toBe(true);
+    clock.run(1);
+    expect(base.map.getZoom()).toBeGreaterThan(13);
+    clock.run(60);
+    expect(base.map.getZoom(), 'one notch counts once').toBe(14);
+  });
+
+  it('does not repaint the vehicles over the picture that is being scaled', () => {
+    const layer = new VehicleLayer();
+    layer.addTo(base.map);
+    const paint = vi.spyOn(layer as unknown as { paint: () => void }, 'paint');
+    layer.draw();
+    expect(paint).toHaveBeenCalledTimes(1);
+    turn();
+    clock.run(2);
+    layer.draw();
+    expect(paint, 'mid-zoom').toHaveBeenCalledTimes(1);
+    clock.run(60);
+    expect(paint, 'at rest').toHaveBeenCalledTimes(2);
   });
 });

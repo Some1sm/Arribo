@@ -5,6 +5,7 @@
  */
 import L from 'leaflet';
 import { tileLayerUrl } from '../shared/tiles';
+import { followWheel } from './wheelZoom';
 
 export type MapTheme = 'light' | 'dark';
 
@@ -12,12 +13,14 @@ export interface BaseMap {
   readonly map: L.Map;
   /** Swaps the tiles only: nothing else on the map depends on the theme. */
   setTheme: (theme: MapTheme) => void;
+  /** Whether the wheel zooms the map (it does at first). */
+  setWheelZoom: (on: boolean) => void;
   destroy: () => void;
 }
 
 const ATTRIBUTION = '&copy; <a href="https://carto.com/">CARTO</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 
-export interface BaseMapOptions extends L.MapOptions {
+export interface BaseMapOptions extends Omit<L.MapOptions, 'scrollWheelZoom'> {
   theme: MapTheme;
   center: [number, number];
   zoom: number;
@@ -28,7 +31,8 @@ export interface BaseMapOptions extends L.MapOptions {
 export function createBaseMap(element: HTMLElement, options: BaseMapOptions): BaseMap {
   const { theme, center, zoom, tilesWhileDragging, ...rest } = options;
   // Canvas for the vectors: thousands of vehicles and long routes would be too many elements.
-  const map = L.map(element, { preferCanvas: true, ...rest }).setView(center, zoom);
+  const map = L.map(element, { preferCanvas: true, ...rest, scrollWheelZoom: false }).setView(center, zoom);
+  let stopWheel: (() => void) | null = followWheel(map);
   let current = theme;
   const tiles = L.tileLayer(tileLayerUrl(theme), {
     attribution: ATTRIBUTION,
@@ -53,7 +57,13 @@ export function createBaseMap(element: HTMLElement, options: BaseMapOptions): Ba
       current = next;
       tiles.setUrl(tileLayerUrl(next));
     },
+    setWheelZoom(on) {
+      if (on === Boolean(stopWheel)) return;
+      stopWheel?.();
+      stopWheel = on ? followWheel(map) : null;
+    },
     destroy() {
+      stopWheel?.();
       observer.disconnect();
       map.remove();
     },

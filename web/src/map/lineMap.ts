@@ -12,7 +12,6 @@ import { createRouteLayer } from './lineStops';
 import { createVehicleLayer } from './lineVehicles';
 import type { LineMap, LineMapFactory, LineOnMap } from './types';
 import { createUserLocation } from './userLocation';
-import { followWheel } from './wheelZoom';
 
 /** Two trail points further apart than this (degrees², about 2 km) are a gap, not a drive. */
 const TRAIL_GAP_SQ = 0.0004;
@@ -24,14 +23,11 @@ export const createLineMap: LineMapFactory = (element, { theme, handlers }): Lin
     center: area?.center ?? [41.54, 2.44],
     zoom: area?.zoom ?? 13,
     zoomControl: true,
-    // The wheel is followWheel's.
-    scrollWheelZoom: false,
     tilesWhileDragging: true,
     fadeAnimation: true,
     zoomAnimation: true,
   });
   const map = base.map;
-  const stopWheel = followWheel(map);
   const speeds = L.layerGroup().addTo(map);
   const route = createRouteLayer(map, handlers.onStop);
   const vehicles = createVehicleLayer(map, handlers.onVehicle);
@@ -238,7 +234,6 @@ export const createLineMap: LineMapFactory = (element, { theme, handlers }): Lin
     refreshSize,
     destroy() {
       sleep();
-      stopWheel();
       clearTimeout(fitTimer);
       document.removeEventListener('visibilitychange', onVisibility);
       document.removeEventListener(LANG_EVENT, relabel);

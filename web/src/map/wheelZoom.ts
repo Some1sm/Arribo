@@ -11,7 +11,7 @@ const PX_PER_LEVEL = 120;
 /** No wheel for this long: the gesture is over and the zoom goes to a whole level. */
 const REST_MS = 110;
 /** How fast the zoom catches up with the wheel (time constant, ms). */
-const EASE_MS = 55;
+const EASE_MS = 50;
 const DONE = 0.004;
 
 /** What Leaflet's own pinch zoom moves the map with. */
@@ -26,8 +26,12 @@ interface ZoomableMap {
 
 /** Levels a wheel event asks for; up is in. A pinch on a trackpad arrives as a wheel with Ctrl and small steps. */
 export function wheelLevels(event: Pick<WheelEvent, 'deltaY' | 'deltaMode' | 'ctrlKey'>): number {
-  const px = event.deltaY * (event.deltaMode === 1 ? PX_PER_LEVEL / 3 : event.deltaMode === 2 ? PX_PER_LEVEL : 1);
-  const levels = -px / (event.ctrlKey && Math.abs(px) < 50 ? PX_PER_LEVEL / 4 : PX_PER_LEVEL);
+  // The unit before the distance: only then does Firefox tell a mouse (lines) from a trackpad (pixels).
+  // In pixels a notch is a few lines of text, whose height depends on the page and the settings.
+  const { deltaMode, deltaY } = event;
+  // Three lines or six, by the system: a notch is a notch.
+  if (deltaMode) return -Math.max(-1, Math.min(1, deltaMode === 1 ? deltaY / 3 : deltaY)) || 0;
+  const levels = -deltaY / (event.ctrlKey && Math.abs(deltaY) < 50 ? PX_PER_LEVEL / 4 : PX_PER_LEVEL);
   return Math.max(-2, Math.min(2, levels));
 }
 
@@ -88,7 +92,8 @@ export function followWheel(map: L.Map): () => void {
   function onWheel(event: WheelEvent): void {
     event.preventDefault();
     event.stopPropagation();
-    if (!event.deltaY) return;
+    const levels = wheelLevels(event);
+    if (!levels) return;
     const size = map.getSize();
     if (!size.x || !size.y) return;
     if (!anchor) {
@@ -96,7 +101,7 @@ export function followWheel(map: L.Map): () => void {
       if (inner._animatingZoom) inner._onZoomTransitionEnd();
       inner._stop();
       start = zoom = goal = map.getZoom();
-      if (clamp(goal + wheelLevels(event)) === goal) return;
+      if (clamp(goal + levels) === goal) return;
     }
     const at = map.mouseEventToContainerPoint(event);
     const moved = at.subtract(size.divideBy(2));
@@ -114,7 +119,7 @@ export function followWheel(map: L.Map): () => void {
     }
     resting = false;
     lastWheel = 0;
-    goal = clamp(goal + wheelLevels(event));
+    goal = clamp(goal + levels);
   }
 
   /** Forgets the gesture and leaves the map to whoever moves it now. */

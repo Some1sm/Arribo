@@ -187,8 +187,8 @@ export abstract class CanvasLayer extends L.Renderer {
   draw(): void {
     const ctx = this.context;
     const { _map: map, _bounds: bounds, _container: canvas } = this.internals;
-    // During a zoom animation the old picture is being scaled: `_update` repaints at its end.
-    if (!ctx || !map || !bounds || map._animatingZoom) return;
+    // While zooming, by animation, wheel or pinch, the old picture is being scaled: `_update` repaints at the end.
+    if (!ctx || !map || !bounds || map._animatingZoom || map.getZoom() !== this.internals._zoom) return;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     const origin = map.getPixelOrigin();
