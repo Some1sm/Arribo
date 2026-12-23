@@ -37,7 +37,8 @@ function manifestFiles(manifest, key, seen = new Set(), out = new Set()) {
   seen.add(key);
   const chunk = manifest[key];
   for (const file of [chunk.file, ...(chunk.css || []), ...(chunk.assets || [])]) {
-    if (file && !file.endsWith('.html')) out.add(`/${file}`);
+    // The -ext fonts hold letters our texts hardly use: fetched when one appears.
+    if (file && !file.endsWith('.html') && !/-ext-[^/]*\.woff2$/.test(file)) out.add(`/${file}`);
   }
   for (const next of [...(chunk.imports || []), ...(chunk.dynamicImports || [])]) manifestFiles(manifest, next, seen, out);
   return out;
@@ -69,7 +70,7 @@ function workerBuildInfo(out, pages, manifest, hash) {
   return { cache: `arribo-mataro-cache-v300-${hash}`, core: [...core], optional: [...optional], locales };
 }
 
-/** The licences of the libraries in the scripts (and what they need): the minifier drops them. */
+/** The licences of the libraries in the scripts (and what they need), which the minifier drops, and of the fonts. */
 function licenceTexts(webDir) {
   const read = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
   const texts = new Map();
@@ -83,8 +84,12 @@ function licenceTexts(webDir) {
     Object.keys(dependencies).forEach(add);
   };
   Object.keys(read(webDir).dependencies).forEach(add);
+  const fonts = path.join(webDir, 'src', 'fonts');
+  for (const file of fs.existsSync(fonts) ? fs.readdirSync(fonts).filter((f) => f.endsWith('.OFL.txt')) : []) {
+    texts.set(`~${file}`, `Font: ${file.replace('.OFL.txt', '')}\n\n${fs.readFileSync(path.join(fonts, file), 'utf8').trim()}\n`);
+  }
   const rule = `\n${'-'.repeat(72)}\n\n`;
-  return `Third-party software in the scripts of this site\n${rule}${[...texts.keys()].sort().map((name) => texts.get(name)).join(rule)}`;
+  return `Third-party software and fonts of this site\n${rule}${[...texts.keys()].sort().map((name) => texts.get(name)).join(rule)}`;
 }
 
 /** Compressed copies next to each text file; the server sends them as they are (app/compress.go). */

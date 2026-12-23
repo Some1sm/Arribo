@@ -62,3 +62,7 @@ David Cepero:
       Copyright (c) 2010-2011 CloudMade;
       Solid, the solid-js and @solidjs packages (MIT), Copyright (c)
       2016-2025 Ryan Carniato.
+  - The fonts in web/src/fonts/, under the SIL Open Font License 1.1 (texts
+    next to them):
+      Geist, Copyright 2024 The Geist Project Authors;
+      JetBrains Mono, Copyright 2020 The JetBrains Mono Project Authors.

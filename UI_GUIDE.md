@@ -23,7 +23,7 @@ All buttons and interactive controls reference CSS Custom Properties defined in 
 Stylesheets live in `web/src/styles/`, as slices behind four entrypoints that hold only `@import`s, in cascade order:
 
 - **Entrypoints**: `web/src/styles/base.css` (shared `core/` and cross-page `components/`, on every page; no `screens/`), `web/src/styles/index.css` (home page), `web/src/styles/dades.css` (Observatori) and `web/src/styles/plan.css` (planner).
-- **Slice directories**: `web/src/styles/core/` (`tokens.css`, `reset.css`, `motion.css`, `utilities.css`), `web/src/styles/components/`, `web/src/styles/screens/`, `web/src/styles/dades/` and `web/src/styles/plan/`.
+- **Slice directories**: `web/src/styles/core/` (`fonts.css`, `tokens.css`, `reset.css`, `motion.css`, `utilities.css`), `web/src/styles/components/`, `web/src/styles/screens/`, `web/src/styles/dades/` and `web/src/styles/plan/`.
 - **Build**: `scripts/lib/css_bundle.js` inlines the imports, for Vite and for the tests that check the cascade.
 
 ### 2.0.1 Design System v1 (use these in new code)

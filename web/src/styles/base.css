@@ -5,6 +5,7 @@
    the browser does the same natively in development.
    =================================================================== */
 
+@import './core/fonts.css';
 @import './core/tokens.css';
 @import './core/reset.css';
 @import './components/header.css';

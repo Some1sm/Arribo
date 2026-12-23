@@ -35,6 +35,7 @@ const ROOT_ENTRYPOINTS = ['base.css', 'index.css', 'dades.css', 'plan.css'];
 const IMPORT_RE = /^[ \t]*@import[ \t]+(?:url\([ \t]*)?(?:"([^"]+)"|'([^']+)')[ \t]*\)?[ \t]*;[ \t]*$/gm;
 
 const BASE_CSS_ALLOWLIST = new Set([
+  'core/fonts.css',
   'core/tokens.css',
   'core/reset.css',
   'components/header.css',

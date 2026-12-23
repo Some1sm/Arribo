@@ -36,7 +36,7 @@ by git: never edit it. It refuses a folder that holds anything else.
 1. Vite builds every `web/*.html`; file names under `/assets/` carry a content hash, so there is
    nothing to version by hand.
 2. `scripts/prerender.mjs` renders each page's Catalan shell into its HTML and adds
-   `/assets/boot-<hash>.js`, which sets the theme and preloads the strings, map and line view
+   `/assets/boot-<hash>.js`, which sets the theme and preloads the strings, map and line view (for a line, its first answers too, so the arrivals do not wait for the catalogue)
    before the first paint. It is a file because the CSP allows no inline script.
 3. `vite.sw.config.ts` builds `src/sw/`; `build_public.js` puts the list of this build's files in
    front of it, names the cache after their hash, and writes `.br` and `.gz` copies.

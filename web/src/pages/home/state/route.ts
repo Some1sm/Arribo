@@ -5,7 +5,7 @@
  * Signals update after the current task: event handlers and async code read `routeNow()`.
  */
 import { createSignal } from 'solid-js';
-import { HOME_WORDS, LINE_PARAMS } from '../../../shared/address';
+import { FIRST_DIRECTION, HOME_WORDS, LINE_PARAMS } from '../../../shared/address';
 import { isRailLineId } from '../../../shared/colors';
 import { catalogNow, catalogLine, railCatalogLine } from './catalog';
 
@@ -26,7 +26,7 @@ export interface PendingFocus {
   query?: string | undefined;
 }
 
-let current: Route = { line: null, direction: '1', autoDirection: false, visit: 0 };
+let current: Route = { line: null, direction: FIRST_DIRECTION, autoDirection: false, visit: 0 };
 const [value, setValue] = createSignal<Route>(current);
 const [missing, setMissing] = createSignal<string | null>(null);
 

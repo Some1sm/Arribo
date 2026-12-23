@@ -5,6 +5,7 @@
  * does not. In between the stream moves the vehicles through `onVehicles`, outside the signals.
  */
 import { createSignal } from 'solid-js';
+import { TARGETS_KEY } from '../../../shared/address';
 import { isAbortError, LatestRequest } from '../../../shared/api/client';
 import { linePath, stopId, type Answer, type LineData, type LineStop, type TargetEta, type Vehicle } from '../../../shared/api/line';
 import { isRailLineId } from '../../../shared/colors';
@@ -19,7 +20,6 @@ const POLL_S = 20;
 /** Two requests per refresh and tab against a limit of 120 per minute and address. */
 const STREAMING_POLL_S = 30;
 const ETA_TTL_MS = 60_000;
-const TARGETS_KEY = 'bad_amb_target_stops';
 const LINE_CACHE = 8;
 const ETA_CACHE = 32;
 
@@ -83,6 +83,10 @@ let sequence = 0;
 let running: string | null = null;
 let left = POLL_S;
 let lastChime: string | null = null;
+
+let answered = () => {};
+/** Resolves after the first try at a line, answered or not. */
+export const firstTry = new Promise<void>((done) => { answered = done; });
 
 /** The newest values, for event handlers and the map. */
 export const lineViewNow = () => shown;
@@ -274,6 +278,7 @@ export async function refresh(fit = false, background = false): Promise<void> {
     console.error('Line refresh error:', err);
     if (current()) lineUnanswered();
   } finally {
+    answered();
     if (current()) {
       running = null;
       restartCountdown();

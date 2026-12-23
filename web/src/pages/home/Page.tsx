@@ -53,7 +53,7 @@ export default function HomePage() {
   });
 
   onSettled(() => {
-    const stop = startHome();
+    const stop = startHome(loadLineView);
     // Fetched ahead, so that the first line opens without waiting for its code.
     const idle = setTimeout(() => { loadLineView().catch(() => {}); }, 4000);
     return () => {
