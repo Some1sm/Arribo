@@ -125,6 +125,8 @@ exit 0 when `/api/health` answers 200),
 (import static GTFS into a per-agency SQLite timetable; `gtfsimport.go`), and
 `arribo gtfsrt-dump <file.pb | http(s)://url> [--json]` (decode and inspect a
 GTFS-RT protobuf feed; `gtfsrt.go`).
+Any other word is an error (exit 2) and never the server: a mistyped command beside
+the live container must not poll the operators a second time.
 
 ## Memory
 
