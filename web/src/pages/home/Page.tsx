@@ -19,6 +19,7 @@ import { catalog, catalogLine } from './state/catalog';
 import { leaveLine, lineView, showLine } from './state/line';
 import { activeLine, route } from './state/route';
 import { startHome } from './state/start';
+import { NO_CODE } from '../../shared/lineCode';
 
 export const namespaces = [commonNs, mainNs];
 
@@ -29,6 +30,7 @@ const LineView = lazyView(loadLineView);
 export function lineTitle(line: { code?: string | undefined; id?: string | undefined; name?: string | undefined } | null | undefined, fallback: string): string {
   const code = String(line?.code || line?.id || fallback).trim();
   const name = String(line?.name || '').trim();
+  if (name && code === NO_CODE) return name;
   if (!name || name.toLowerCase() === code.toLowerCase()) return code;
   return !code || name.toLowerCase().startsWith(code.toLowerCase()) ? name : `${code} — ${name}`;
 }

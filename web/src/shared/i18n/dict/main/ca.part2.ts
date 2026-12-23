@@ -209,6 +209,8 @@ export default {
   'line.traffic': 'Velocitat',
   'line.speedTip': 'De mitjana {v} km/h ({n} viatges)',
   'line.speedTipOne': '{v} km/h (1 viatge)',
+  'line.speedTipFew': '{v} km/h (només {n} viatges)',
+  'line.speedFew': 'Color clar: menys de {n} viatges, encara no és una mitjana',
   'line.speedKey': 'Mitjana de {n} dies (km/h):',
   'line.speedUnknown': 'Sense mesures aquí',
   'line.speedNone': 'Encara no hem mesurat la velocitat d\'aquesta línia',

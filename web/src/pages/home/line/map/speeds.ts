@@ -4,6 +4,8 @@ import type { SpeedDirection, SpeedSection } from '../../../../shared/api/compar
 import type { LatLon } from '../../../../shared/api/line';
 
 export const SPEED_DAYS = 7;
+/** Below this many trips a speed is what those trips did, not an average. */
+export const MIN_RUNS = 5;
 
 /** A stop further than this from the path is not on it. */
 const NEAR_M = 150;
@@ -95,7 +97,7 @@ function layOn(path: readonly LatLon[], direction: SpeedDirection): { fit: numbe
     const to = places[2 * i + 1];
     if (typeof from !== 'number' || typeof to !== 'number' || to <= from) return;
     fit++;
-    if (measured(section)) stretches.push({ coords: sliceOf(path, from, to), kmh: section.realKmh as number, runs: section.runs });
+    if (measured(section)) stretches.push({ coords: sliceOf(path, from, to), kmh: section.realKmh as number, runs: section.runs, few: section.runs < MIN_RUNS });
   });
   return { fit: sections.length ? fit / sections.length : 0, stretches };
 }

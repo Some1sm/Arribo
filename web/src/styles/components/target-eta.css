@@ -367,10 +367,6 @@
   box-sizing: border-box;
 }
 
-#btn-header-favorites[hidden] {
-  display: none !important;
-}
-
 .btn-target-action:hover {
   background: rgba(0, 148, 133, 0.15);
   border-color: var(--c10-primary);

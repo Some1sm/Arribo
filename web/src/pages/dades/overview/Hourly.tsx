@@ -2,6 +2,7 @@
 import { For, Show } from 'solid-js';
 import type { HourBucket, NetworkOperator, PeakHour } from '../../../shared/api/analytics';
 import { locale, t } from '../../../shared/i18n/runtime';
+import { codeOf } from '../common/colors';
 import { ColumnChart, Legend } from '../common/Columns';
 import { TableScroll } from '../common/TableScroll';
 import { num, signedMin } from '../common/text';
@@ -82,7 +83,7 @@ function PeakCard(props: { peak: PeakHour; rank: number }) {
               {(s) => (
                 <div class="bottleneck-item">
                   <span class="bottleneck-stop" title={s.stopName}>{s.stopName}</span>
-                  <span class="bottleneck-line" data-line={s.agencyId && s.agencyId !== 'mataro' ? `${s.agencyId}:${s.lineCode}` : undefined}>{s.lineCode}</span>
+                  <span class="bottleneck-line" data-line={s.agencyId && s.agencyId !== 'mataro' ? `${s.agencyId}:${s.lineCode}` : undefined}>{codeOf(s.lineCode, s.agencyId)}</span>
                   <span class="bottleneck-delay">{signedMin(s.avgDelay, 'm', { dec: true })}</span>
                 </div>
               )}

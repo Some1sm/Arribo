@@ -17,9 +17,10 @@ import { connectLineMap } from '../state/lineMap';
 import { activeLine, direction, routeNow } from '../state/route';
 import { lineOnMap, SECOND_COLOR, showsBoth } from './map/lineOnMap';
 import { MapResize } from './map/MapResize';
-import { measuredStretches, SPEED_DAYS, speedColor, speedScale } from './map/speeds';
+import { measuredStretches, MIN_RUNS, SPEED_DAYS, speedColor, speedScale } from './map/speeds';
 import { shareVehicle } from '../state/vehicleActions';
 import { VehicleDialog } from '../VehicleDialog';
+import { lineLabel } from '../../../shared/lineCode';
 
 /** Operator and code of a line id: `moventis:C-10`, or `3` for a town line. */
 function splitLineId(id: string): { agency: string; line: string } {
@@ -30,6 +31,8 @@ function splitLineId(id: string): { agency: string; line: string } {
 export function MapCard(props: { active: boolean }) {
   const [map, setMap] = createSignal<LineMap | null>(null);
   const [speedsOn, setSpeeds] = createSignal(false);
+  /** Some stretch on the map has too few trips for an average. */
+  const [fewTrips, setFewTrips] = createSignal(false);
   const [card, setCard] = createSignal<VehicleCard | null>(null);
   const [opened, setOpened] = createSignal(false);
   const [broken, setBroken] = createSignal(false);
@@ -228,6 +231,7 @@ export function MapCard(props: { active: boolean }) {
           if (!view || view.line !== line) return;
           const { path, secondaryPath } = lineOnMap(view, null);
           const stretches = measuredStretches([path, secondaryPath], answer.directions ?? []);
+          setFewTrips(stretches.some((s) => s.few));
           if (stretches.length) ready.setSpeeds(stretches.map((s) => ({ ...s, color: speedColor(s.kmh, speedScale(view.data['mode'])) })));
           else off(t('line.speedNone'));
         },
@@ -248,7 +252,7 @@ export function MapCard(props: { active: boolean }) {
         <div>
           <h3 class="card-title map-card-title">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6" /><line x1="8" y1="2" x2="8" y2="18" /><line x1="16" y1="6" x2="16" y2="22" /></svg>
-            <span id="map-line-title">{activeLine() ? t('map.lineTitle', { code: code() }) : ''}</span>
+            <span id="map-line-title">{activeLine() ? t('map.lineTitle', { code: lineLabel({ code: code(), name: lineView()?.data.name ?? catalogLine(activeLine(), catalog())?.name }) }) : ''}</span>
           </h3>
           <span class="map-header-hint">{t('line.mapHint')}</span>
         </div>
@@ -299,6 +303,12 @@ export function MapCard(props: { active: boolean }) {
                 </span>
               )}
             </For>
+            <Show when={fewTrips()}>
+              <span class="map-dir-legend-item" id="map-speed-few">
+                <span class="map-dir-legend-dot speed-dot-few" aria-hidden="true" />
+                <span>{t('line.speedFew', { n: MIN_RUNS })}</span>
+              </span>
+            </Show>
           </div>
         </Show>
         <Show when={!speeds() && legend()}>

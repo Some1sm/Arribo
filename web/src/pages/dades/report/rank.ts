@@ -1,6 +1,7 @@
 /** Filtering and sorting of the rankings. Returns the same row objects, only chosen and ordered. */
 import type { AgencyStats, LineDelay, StopDelay, Tier } from '../../../shared/api/analytics';
 import type { ReportModel } from './model';
+import { codeOf } from '../common/colors';
 import { fewLast } from '../common/sample';
 
 export interface SortState {
@@ -95,19 +96,23 @@ export function rankReport(model: ReportModel, f: Filters): Ranked {
   const onLine = (x: { lineCode?: string }) => !f.line || String(x.lineCode || '').toUpperCase() === f.line;
   const stopText = matcher(f.text, (r) => { const s = r as StopDelay; return [s.stopName, s.lineCode, s.agency]; });
   const lineText = matcher(f.text, (r) => { const l = r as LineDelay; return [l.lineCode, l.agency, l.name]; });
+  // The code people know, apart from the cache: the catalogue may arrive after the report.
+  const needle = plain(f.text);
+  const shown = (x: { lineCode?: string; agencyId?: string }) => needle !== '' && plain(codeOf(x.lineCode, x.agencyId)).includes(needle);
   const agencyText = matcher(f.text, (r) => [(r as AgencyStats).agency]);
   const usable = (s: StopDelay) => (s.arrivalCount || 0) > 0 && passes(s, s.arrivalCount);
 
-  const matching = model.stops.filter((s) => usable(s) && stopText(s) && onLine(s));
+  const matching = model.stops.filter((s) => usable(s) && (stopText(s) || shown(s)) && onLine(s));
   const bottleneckCount = matching.filter((s) => s.isBottleneck).length;
   const source = fewLast((f.stopsMode === 'all' ? model.stops : model.bottlenecks).filter(usable), (s) => s.arrivalCount);
   const rank = new Map<StopDelay, number>();
   source.forEach((s, i) => rank.set(s, i + 1));
-  const stops = source.filter((s) => stopText(s) && onLine(s));
-  const lines = model.lines.filter((l) => passes(l, l.sampleCount) && lineText(l) && onLine(l));
+  const stops = source.filter((s) => (stopText(s) || shown(s)) && onLine(s));
+  const lines = model.lines.filter((l) => passes(l, l.sampleCount) && (lineText(l) || shown(l)) && onLine(l));
   const agencies = model.agencies.filter(agencyText);
 
-  const value = <T>(key: string) => (row: T) => (row as Record<string, unknown>)[key];
+  const value = <T extends { lineCode?: string; agencyId?: string }>(key: string) => (row: T) =>
+    (key === 'lineCode' ? codeOf(row.lineCode, row.agencyId) : (row as Record<string, unknown>)[key]);
   const { sorts } = f;
   const ranked = <T>(rows: T[], sort: SortState, by: (row: T) => unknown, samples: (row: T) => unknown) => {
     const out = sorted(rows, sort, by);

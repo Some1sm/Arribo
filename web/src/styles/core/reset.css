@@ -8,6 +8,11 @@
   padding: 0;
 }
 
+/* A class that sets `display` beats the browser's own rule for `hidden`: hidden is hidden, whatever the class. */
+[hidden] {
+  display: none !important;
+}
+
 html {
   scroll-behavior: smooth;
   scroll-padding-top: var(--sticky-offset-top);

@@ -13,6 +13,7 @@ import { createFavArrivals, stopLines, type FavDeparture } from './favArrivals';
 import { CardArrow } from './LineCardArrow';
 import { openStopCard } from './openStop';
 import { held } from '../../../shared/ui/held';
+import { lineLabel } from '../../../shared/lineCode';
 
 const REFRESH_MS = 60_000;
 
@@ -28,7 +29,7 @@ function FavoriteLineCard(props: { fav: FavoriteLine }) {
   const sub = () => modeText(meta().mode) || (meta().directions ? t('common.directions', { n: meta().directions!.length }) : '');
   return (
     <div class="landing-line-card landing-fav-line-card" data-line-id={openId()} onClick={() => openLine(openId())}>
-      <button type="button" class="landing-line-card-main" data-line-id={openId()} title={t('landing.followLine', { code: code() })}>
+      <button type="button" class="landing-line-card-main" data-line-id={openId()} title={t('landing.followLine', { code: lineLabel({ code: code(), name: meta().name || props.fav.name }) })}>
         <span class="landing-line-badge" data-line={lineKey(meta())}>{code()}</span>
         <span class="landing-line-info">
           <span class="landing-line-title">{meta().name || props.fav.name || code()}</span>

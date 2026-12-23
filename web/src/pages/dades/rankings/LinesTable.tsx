@@ -2,6 +2,7 @@
 import { createMemo, For, Show } from 'solid-js';
 import type { LineDelay } from '../../../shared/api/analytics';
 import { locale, t } from '../../../shared/i18n/runtime';
+import { codeOf } from '../common/colors';
 import { SortHeader } from '../common/SortHeader';
 import { TableScroll } from '../common/TableScroll';
 import { delayColor, signedMin } from '../common/text';
@@ -30,7 +31,7 @@ function Row(props: { line: LineDelay; rank: number }) {
       <td class="sticky-col observatori-cell-primary-bold">
         <div class="observatori-line-cell">
           <span class="observatori-rank-num">#{props.rank}</span>
-          <span class="observatori-line-badge" data-line={l().agencyId && l().agencyId !== 'mataro' ? `${l().agencyId}:${l().lineCode}` : undefined}>{l().lineCode}</span>
+          <span class="observatori-line-badge" data-line={l().agencyId && l().agencyId !== 'mataro' ? `${l().agencyId}:${l().lineCode}` : undefined}>{codeOf(l().lineCode, l().agencyId)}</span>
           <span class="observatori-line-name" title={l().name}>{l().name}</span>
         </div>
       </td>

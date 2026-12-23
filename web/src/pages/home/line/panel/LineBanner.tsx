@@ -11,6 +11,7 @@ import { favorites } from '../../state/favorites';
 import { lineView } from '../../state/line';
 import { activeLine } from '../../state/route';
 import { cachedStats, lineStats, statsView } from './lineStats';
+import { NO_CODE } from '../../../../shared/lineCode';
 
 /** What is known of the open line: the answer of the API, else the catalogue at once. */
 export function useLine() {
@@ -73,7 +74,9 @@ export function LineBanner() {
     const params = new URLSearchParams();
     const agencyId = data()?.agencyId;
     if (agencyId && agencyId !== 'mataro') params.set('xarxa', agencyId);
-    params.set('q', String(data()?.code || data()?.id || activeLine() || ''));
+    // "Bus" is what lines without a code show: it would find every bus stop.
+    const shown = data()?.code;
+    params.set('q', String((shown !== NO_CODE && shown) || data()?.id || activeLine() || ''));
     window.location.assign(`/dades?${params.toString()}`);
   };
 

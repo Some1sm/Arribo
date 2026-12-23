@@ -13,6 +13,7 @@ import { CardArrow } from './LineCardArrow';
 import { lineMatcher, linesByOperator, modeOf, modeText } from './lineSearch';
 import { openStop } from './openStop';
 import { landingQuery, landingStops, type SearchResult } from './searchState';
+import { lineLabel } from '../../../shared/lineCode';
 
 /** A group shows this many lines until asked for more, then batches. */
 const PREVIEW = 8;
@@ -39,7 +40,7 @@ function LineCard(props: { line: CatalogLine; operator: string }) {
   };
   return (
     <div class="landing-line-card" data-line-id={openId()} onClick={() => openLine(openId())}>
-      <button type="button" class="landing-line-card-main" data-line-id={openId()} title={t('landing.followLine', { code: props.line.code })}>
+      <button type="button" class="landing-line-card-main" data-line-id={openId()} title={t('landing.followLine', { code: lineLabel(props.line) })}>
         <span class="landing-line-badge" data-line={lineKey(props.line)}>{props.line.code}</span>
         <span class="landing-line-info">
           <span class="landing-line-title">{lineName(props.line)}</span>

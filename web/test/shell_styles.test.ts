@@ -6,6 +6,10 @@ const css = bundled('base', 'index');
 const plan = bundled('base', 'plan');
 const reducedRoot = ':root[data-motion="reduced"]';
 
+it('keeps every hidden element off the screen, whatever its class', () => {
+  for (const page of ['index', 'plan', 'dades']) declares(bundled('base', page), '[hidden]', 'display: none !important');
+});
+
 describe('settings', () => {
   it('hides the extra detail unless nerd mode is on', () => {
     declares(css, ':root:not([data-nerd-mode="on"]) .nerd-only', 'display: none !important');

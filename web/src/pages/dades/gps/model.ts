@@ -1,6 +1,7 @@
 /** The words and figures of the signal-loss map. */
 import type { GapCell, GapPasses, GpsGaps } from '../../../shared/api/gaps';
 import { locale, t } from '../../../shared/i18n/runtime';
+import { codeOf } from '../common/colors';
 import { isRailAgency } from './controller';
 
 export function gapDuration(sec: unknown): string {
@@ -73,7 +74,7 @@ export function figures(data: GpsGaps, agency: string): Figure[] {
 }
 
 export function emptyText(data: GpsGaps): string {
-  const at = { onLine: data.lineCode ? t('dades.gpsOnLine', { line: data.lineCode }) : '', period: periodOf(data) };
+  const at = { onLine: data.lineCode ? t('dades.gpsOnLine', { line: codeOf(data.lineCode, data.agency) }) : '', period: periodOf(data) };
   return t(data.signalMode === 'stop' ? 'dades.gpsStopEmpty' : 'dades.gpsEmptySummary', at);
 }
 

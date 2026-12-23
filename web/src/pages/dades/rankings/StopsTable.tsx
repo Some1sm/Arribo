@@ -2,7 +2,7 @@
 import { createMemo, For, Show } from 'solid-js';
 import type { StopDelay } from '../../../shared/api/analytics';
 import { t } from '../../../shared/i18n/runtime';
-import type { LineColors } from '../common/colors';
+import { codeOf, lineOf, type LineColors } from '../common/colors';
 import { LineBadge } from '../common/LineBadge';
 import { SortHeader } from '../common/SortHeader';
 import { TableScroll } from '../common/TableScroll';
@@ -31,8 +31,7 @@ export interface StopsTableProps {
 function GroupRows(props: { group: Group; rank: Ranked['rank']; colors: LineColors }) {
   const g = () => props.group;
   const title = () =>
-    props.colors.lines().find((l) => (l.agencyId || 'mataro') === g().agencyId && String(l.code || l.id).toUpperCase() === g().lineCode.toUpperCase())?.name ||
-    t('dades.lineNameFallback', { code: g().lineCode });
+    lineOf(g().lineCode, g().agencyId)?.name || t('dades.lineNameFallback', { code: codeOf(g().lineCode, g().agencyId) });
   const average = () => (g().stops.reduce((sum, s) => sum + (Number(s.avgDelay) || 0), 0) / g().stops.length).toFixed(1);
   const rankOf = (s: StopDelay) => props.rank.get(s) ?? 0;
   const slowest = () => g().stops.reduce((a, b) => (rankOf(a) < rankOf(b) ? a : b));

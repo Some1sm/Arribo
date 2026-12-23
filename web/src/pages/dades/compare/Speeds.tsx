@@ -2,7 +2,7 @@
 import { createSignal, For, Show } from 'solid-js';
 import type { SpeedDirection, SpeedFigures, SpeedsResponse } from '../../../shared/api/compare';
 import { t } from '../../../shared/i18n/runtime';
-import type { LineColors } from '../common/colors';
+import { codeOf, type LineColors } from '../common/colors';
 import { TableScroll } from '../common/TableScroll';
 import { dec, num } from '../common/text';
 import { fmtDay } from '../operators/format';
@@ -92,7 +92,7 @@ export function Speeds(props: { refs: readonly string[]; colors: LineColors }) {
           <For each={props.refs}>
             {(ref) => (
               <button type="button" class={['pill', { 'is-active': ref === chosen() }]} aria-pressed={ref === chosen() ? 'true' : 'false'} data-spd-line={ref} onClick={() => setWanted(ref)}>
-                {splitRef(ref).line}
+                {codeOf(splitRef(ref).line, splitRef(ref).agency)}
               </button>
             )}
           </For>

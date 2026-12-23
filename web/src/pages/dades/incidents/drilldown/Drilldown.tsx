@@ -10,6 +10,7 @@ import { contextDetail, hhmm, matchTrip, runOf, sampleRows } from './model';
 import { Notes } from './Notes';
 import { Samples } from './Samples';
 import { TripCard } from './TripCard';
+import { codeOf } from '../../common/colors';
 import { Rich } from '../../common/Rich';
 
 type Status =
@@ -137,7 +138,7 @@ export default function Drilldown(props: Props) {
           <div id="drilldown-summary">
             <Switch>
               <Match when={error('missing')}>
-                <p class="drilldown-no-samples">{t('dades.invNoSamples60', { line: props.target.line, stop: props.target.stop })}</p>
+                <p class="drilldown-no-samples">{t('dades.invNoSamples60', { line: codeOf(props.target.line), stop: props.target.stop })}</p>
               </Match>
               <Match when={ready()}>{(s) => <Facts episode={s().episode} />}</Match>
             </Switch>

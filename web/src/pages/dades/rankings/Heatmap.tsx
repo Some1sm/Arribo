@@ -2,7 +2,7 @@
 import { createMemo, createSignal, For, flush, Show } from 'solid-js';
 import type { StopDelay } from '../../../shared/api/analytics';
 import { t } from '../../../shared/i18n/runtime';
-import type { LineColors } from '../common/colors';
+import { codeOf, type LineColors } from '../common/colors';
 import { TableScroll } from '../common/TableScroll';
 import { hh, tk } from '../common/text';
 import { Drilldown, type Opened } from './Drilldown';
@@ -27,7 +27,7 @@ function Cell(props: { stop: StopDelay; hour: number; rules: HeatRules; onOpen: 
         class="observatori-cell-btn stop-heat-cell-btn"
         data-hour={props.hour}
         title={t('dades.heatCellTip', { label: label() })}
-        aria-label={`${props.stop.stopName} (${props.stop.lineCode}) ${hh(props.hour)}:00 — ${label()}`}
+        aria-label={`${props.stop.stopName} (${codeOf(props.stop.lineCode, props.stop.agencyId)}) ${hh(props.hour)}:00 — ${label()}`}
         onClick={() => props.onOpen()}
       >
         <span>{hasValue() ? cell()!.avgDelay : '—'}</span>
@@ -118,7 +118,7 @@ export function Heatmap(props: { stops: readonly StopDelay[]; rules: HeatRules; 
                           title={t('dades.heatRowStopTip', { stop: stop.stopName })}
                           onClick={() => open({ type: 'stop', stop, hour: null })}
                         >
-                          <span class="stop-heat-name">{stop.stopName}</span> <span class="stop-heat-line-code">{stop.lineCode}</span>
+                          <span class="stop-heat-name">{stop.stopName}</span> <span class="stop-heat-line-code">{codeOf(stop.lineCode, stop.agencyId)}</span>
                         </button>
                       </th>
                       <For each={hours()}>

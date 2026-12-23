@@ -6,6 +6,7 @@ import { catalog } from '../../state/catalog';
 import { lineView } from '../../state/line';
 import { Telemetry } from './Telemetry';
 import { Timeline } from './Timeline';
+import { codeAndName } from '../../../../shared/lineCode';
 
 const ORIGIN: Record<PositionOrigin, Key> = {
   siri: 'timeline.subtitleBus',
@@ -46,7 +47,7 @@ function subtitle(): string {
 export const TrackSection = () => {
   const title = () => {
     const view = lineView();
-    return view ? t('timeline.title', { code: view.data.code || view.data.id || '', name: view.data.name || '' }) : t('timeline.routeFallback');
+    return view ? t('timeline.title', { line: codeAndName({ code: String(view.data.code || view.data.id || ''), name: view.data.name || '' }) }) : t('timeline.routeFallback');
   };
   return (
     <section class="corridor-section" data-workspace-card="telemetry" aria-label={t('line.trackAria')}>

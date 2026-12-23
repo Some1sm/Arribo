@@ -2,6 +2,7 @@
 import { For, Show } from 'solid-js';
 import type { LineDetail as Detail, Operator } from '../../../shared/api/analytics';
 import { t } from '../../../shared/i18n/runtime';
+import { codeOf } from '../common/colors';
 import { ColumnChart, Legend, type Column } from '../common/Columns';
 import { TableScroll } from '../common/TableScroll';
 import { dec, serviceOrder } from '../common/text';
@@ -42,10 +43,10 @@ export function LineDetail(props: { controller: OperatorsController; operator: O
   const cols = () => hourColumns(d().byHour ?? [], d().onTimeMaxMins || 5);
   const caption = () => t('ops.byStationCaption', { order: d().stationOrder === 'line' ? t('ops.orderLine') : t('ops.orderDelay') });
   return (
-    <Show when={d().visits} fallback={<p class="op-empty">{t('ops.lineEmpty', { line: d().line })}</p>}>
+    <Show when={d().visits} fallback={<p class="op-empty">{t('ops.lineEmpty', { line: codeOf(d().line, d().agencyId) })}</p>}>
       <div class="op-line-detail-head">
         <h5>
-          <span class="line-badge" data-line={`${d().agencyId}:${d().line}`}>{d().line}</span>{' '}
+          <span class="line-badge" data-line={`${d().agencyId}:${d().line}`}>{codeOf(d().line, d().agencyId)}</span>{' '}
           {t('dades.contrastVisitsTip', { n: d().visits ?? 0 })}
         </h5>
         <button type="button" class="btn btn-ghost btn-sm" data-op-line-close onClick={() => props.controller.toggleLine(null)}>

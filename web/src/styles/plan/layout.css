@@ -204,6 +204,11 @@
         position: relative;
       }
 
+      /* Put away, the results leave once the sheet has slid down (the height above), not before. */
+      .plan-results-wrapper {
+        transition: display 0.3s allow-discrete;
+      }
+
       /* Sheet Snap Heights */
       .plan-sidebar.sheet-peek {
         height: 125px !important;

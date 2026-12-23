@@ -12,6 +12,7 @@ import { createBaseMap } from './base';
 import { layoutBadges, type Badge } from './itineraryBadges';
 import { createStopPopups, type StopInfo } from './itineraryPopup';
 import { createPlanLocation } from './planLocation';
+import { NO_CODE } from '../shared/lineCode';
 
 type Point = [number, number];
 type Side = 'origin' | 'dest';
@@ -175,11 +176,15 @@ export function createItineraryMap(element: HTMLElement, options: { onClick: (la
     if (!stop || !at) return;
     points.push(at);
     const departure = leg.departureTime && leg.departureTime !== 'En breu' ? leg.departureTime : '';
+    const nameless = leg.lineCode === NO_CODE;
+    const action = role === 'alight'
+      ? t(nameless ? 'map.itin.alightBus' : 'map.itin.alightLine', { line: leg.lineCode || '' })
+      : t(nameless ? 'map.itin.boardBus' : 'map.itin.boardLine', { line: leg.lineCode || '' });
     let html: string;
     let size: Point;
     let anchor: Point;
     if (role === 'alight') {
-      html = `<div class="itinerary-node-badge node-destination"><span class="node-icon">🏁</span><div class="node-label"><div class="node-action">${esc(t('map.itin.alightLine', { line: leg.lineCode }))}</div><div class="node-name">${esc(stop.name)}</div></div></div>`;
+      html = `<div class="itinerary-node-badge node-destination"><span class="node-icon">🏁</span><div class="node-label"><div class="node-action">${esc(action)}</div><div class="node-name">${esc(stop.name)}</div></div></div>`;
       size = [160, 36];
       anchor = [20, 18];
     } else {
@@ -190,10 +195,10 @@ export function createItineraryMap(element: HTMLElement, options: { onClick: (la
       anchor = [20, 21];
       const time = departure ? `<span class="itinerary-node-time" style="--time-color:${timeColor};--time-bg:${timeBg};">🕐 ${esc(departure)}</span>` : '';
       const live = `<span class="itinerary-node-rt itinerary-node-rt--${leg.isRealTime ? 'live' : 'sched'}">${esc(t(leg.isRealTime ? 'map.itin.live' : 'map.itin.timetable'))}</span>`;
-      html = `<div class="itinerary-node-badge ${board ? 'node-origin' : 'node-transfer'}" style="--node-color:${nodeColor};min-width:${size[0]}px;"><span class="node-icon">${board ? '🟢' : '🔄'}</span><div class="node-label"><div class="node-action node-action--row"><span>${esc(t('map.itin.boardLine', { line: leg.lineCode }))}</span>${time}</div><div class="node-name node-name--row"><span class="node-name-text">${esc(stop.name)}</span>${live}</div></div></div>`;
+      html = `<div class="itinerary-node-badge ${board ? 'node-origin' : 'node-transfer'}" style="--node-color:${nodeColor};min-width:${size[0]}px;"><span class="node-icon">${board ? '🟢' : '🔄'}</span><div class="node-label"><div class="node-action node-action--row"><span>${esc(action)}</span>${time}</div><div class="node-name node-name--row"><span class="node-name-text">${esc(stop.name)}</span>${live}</div></div></div>`;
     }
     const label = [
-      t(role === 'alight' ? 'map.itin.alightLine' : 'map.itin.boardLine', { line: leg.lineCode || '' }),
+      action,
       stop.name,
       role === 'alight' ? '' : departure,
     ].filter(Boolean).join(' · ');

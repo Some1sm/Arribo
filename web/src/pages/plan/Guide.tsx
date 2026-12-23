@@ -9,6 +9,7 @@ import type { GuideStep } from './guide';
 import { CompassBadgeIcon } from './icons';
 import type { Guide as GuideState, Planner } from './planner';
 import { rich } from './rich';
+import { NO_CODE } from '../../shared/lineCode';
 
 interface Words {
   title: string;
@@ -33,7 +34,7 @@ function words(step: GuideStep, guide: GuideState): Words {
       };
     case 'board':
       return {
-        title: t('plan.guideBoardTitle', { line: step.leg.lineCode }),
+        title: step.leg.lineCode === NO_CODE ? t('plan.guideBoardBus') : t('plan.guideBoardTitle', { line: step.leg.lineCode }),
         desc: rich('plan.guideBoardDesc', {
           badge: <span class="planner-leg-badge planner-leg-badge-inline" style={{ background: safeCssColor(step.leg.lineColor) }}>{step.leg.lineCode}</span>,
           stop: strong(step.leg.fromStop.name),
@@ -62,7 +63,7 @@ function words(step: GuideStep, guide: GuideState): Words {
           from: strong(step.leg.toStop.name),
           to: strong(step.next.fromStop.name),
         }),
-        details: t('plan.guideTransferDetails', { line: step.next.lineCode }),
+        details: step.next.lineCode === NO_CODE ? t('plan.guideTransferBus') : t('plan.guideTransferDetails', { line: step.next.lineCode }),
       };
     case 'dest':
       return {

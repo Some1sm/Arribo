@@ -250,7 +250,7 @@ export default {
   'timeline.fromWeb': 'Busos amb el GPS del web de l\'operador (font no oficial).',
   'timeline.fromAmbApp': 'Busos amb el GPS de l\'app de l\'AMB (font no oficial); si es perd, la posició s\'estima.',
   'timeline.approxTrace': '; traç aproximat entre estacions',
-  'timeline.title': 'Recorregut {code}: {name}',
+  'timeline.title': 'Recorregut {line}',
   'timeline.onlyDirTitle': 'Veure i fixar només {name}',
   'timeline.onlyDir': 'Veure només aquest sentit',
   'timeline.scrollLeft': 'Desplaçar a l\'esquerra',

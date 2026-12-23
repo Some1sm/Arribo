@@ -2,6 +2,7 @@
 import { For, Show } from 'solid-js';
 import type { EdgeCase } from '../../../shared/api/gaps';
 import { t } from '../../../shared/i18n/runtime';
+import { codeOf } from '../common/colors';
 import { TableScroll } from '../common/TableScroll';
 import { copyTable } from './copy';
 import { EDGE_KINDS, edgeRow, kindLabel, kindTip } from './edges';
@@ -16,7 +17,7 @@ function Row(props: { item: EdgeCase; hours: number; onInspect: (target: Inspect
       <td>
         <span class={['edge-kind', `edge-kind-${c().kind}`]} title={kindTip(c().kind)}>{row().kind}</span>
       </td>
-      <td>{c().lineCode}</td>
+      <td>{codeOf(c().lineCode)}</td>
       <td>{c().vehicleId || '—'}</td>
       <td class="edge-when">{row().from} → {row().to}</td>
       <td>{c().fromStop || '—'} → {c().toStop || '—'}</td>

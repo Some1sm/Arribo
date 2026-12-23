@@ -4,6 +4,7 @@ import type { Operator } from '../../../shared/api/analytics';
 import { t } from '../../../shared/i18n/runtime';
 import { dadesNs } from '../../../shared/i18n/ns/dades';
 import { serverText } from '../../../shared/i18n/serverText';
+import { codeOf } from '../common/colors';
 import { BucketBar } from '../common/BucketBar';
 import { TableScroll } from '../common/TableScroll';
 import { MethodLine, TierChip } from '../common/TierChip';
@@ -97,10 +98,10 @@ function LinesTable(props: { controller: OperatorsController; operator: Operator
                     data-op-agency={props.operator.id}
                     data-op-line={l.line}
                     aria-expanded={expanded(l.line) ? 'true' : 'false'}
-                    title={t('ops.lineDetailTitle', { line: l.line })}
+                    title={t('ops.lineDetailTitle', { line: codeOf(l.line, props.operator.id) })}
                     onClick={() => props.controller.toggleLine({ agency: props.operator.id, line: l.line })}
                   >
-                    <span class="line-badge" data-line={`${props.operator.id}:${l.line}`}>{l.line}</span>
+                    <span class="line-badge" data-line={`${props.operator.id}:${l.line}`}>{codeOf(l.line, props.operator.id)}</span>
                   </button>
                 </th>
                 <td class={delayClass(l.avgDelay, props.operator.onTimeMaxMins)}>{fmtMin(l.avgDelay)}</td>

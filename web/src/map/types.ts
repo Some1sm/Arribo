@@ -32,6 +32,8 @@ export interface MeasuredStretch {
   /** Runs the average is made of. */
   runs: number;
   color?: string;
+  /** Too few runs for an average: drawn faded. */
+  few?: boolean;
 }
 
 export interface LineMapHandlers {

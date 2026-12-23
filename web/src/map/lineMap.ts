@@ -212,9 +212,9 @@ export const createLineMap: LineMapFactory = (element, { theme, handlers }): Lin
             .addTo(speeds);
         }
       }
-      for (const { coords, kmh, runs, color } of stretches) {
-        L.polyline(coords, { color: color ?? '#10b981', weight: 7, opacity: 1, lineCap: 'butt', lineJoin: 'round' })
-          .bindTooltip(esc(t(runs === 1 ? 'line.speedTipOne' : 'line.speedTip', { v: Math.round(kmh), n: runs })), { sticky: true, className: 'traffic-tooltip' })
+      for (const { coords, kmh, runs, color, few } of stretches) {
+        L.polyline(coords, { color: color ?? '#10b981', weight: 7, opacity: few ? 0.45 : 1, lineCap: 'butt', lineJoin: 'round' })
+          .bindTooltip(esc(t(runs === 1 ? 'line.speedTipOne' : few ? 'line.speedTipFew' : 'line.speedTip', { v: Math.round(kmh), n: runs })), { sticky: true, className: 'traffic-tooltip' })
           .addTo(speeds);
       }
     },

@@ -11,6 +11,7 @@ import { withLineMap } from '../../state/lineMap';
 import { pending } from '../../state/route';
 import { focusVehicle } from '../../state/vehicleActions';
 import { takePendingTarget } from '../panel/pendingTarget';
+import { lineLabel } from '../../../../shared/lineCode';
 
 /** The map and the diagram draw the loaded line first. */
 const DELAY_MS = 400;
@@ -52,7 +53,7 @@ function focusBus(wanted: string, view: LineView): void {
   const id = vehicleKey(found);
   focusVehicle({ vehicleId: id, coords: { lat: found.lat, lon: found.lon } });
   highlightVehicle(id);
-  showToast(t('app.focusBusLive', { id, line: view.data.code || t('timeline.lineFallback') }));
+  showToast(t('app.focusBusLive', { id, line: lineLabel(view.data) || t('timeline.lineFallback') }));
 }
 
 function focusStop(wanted: string, view: LineView): void {

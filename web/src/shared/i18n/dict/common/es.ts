@@ -97,6 +97,8 @@ const dict = {
   'map.itin.destFallback': 'Punto de destino',
   'map.itin.boardLine': 'Subir a {line}',
   'map.itin.alightLine': 'Bajar de {line}',
+  'map.itin.boardBus': 'Subir al bus',
+  'map.itin.alightBus': 'Bajar del bus',
   'map.itin.stopRoleBoard': 'Subida',
   'map.itin.stopRoleTransfer': 'Transbordo',
   'map.itin.stopRoleAlight': 'Bajada',

@@ -5,7 +5,7 @@ import type { HourBucket, StopDelay } from '../../../shared/api/analytics';
 import { t } from '../../../shared/i18n/runtime';
 import { Dialog } from '../../../shared/ui/Dialog';
 import { lineKey } from '../../../shared/colors';
-import type { LineColors } from '../common/colors';
+import { codeOf, lineOf, type LineColors } from '../common/colors';
 import { LineBadge } from '../common/LineBadge';
 import { TableScroll } from '../common/TableScroll';
 import { delayColor, hh, signedMin } from '../common/text';
@@ -31,10 +31,10 @@ function Badge(props: { stop: StopDelay; colors: LineColors }) {
   const agency = () => props.stop.agencyId || 'mataro';
   const code = () => String(props.stop.lineCode || '').trim();
   const mataro = () => (agency() === 'mataro' ? /^L([1-8])$/i.exec(code()) : null);
-  const catalog = () =>
-    mataro()
-      ? undefined
-      : props.colors.lines().find((l) => (l.agencyId || 'mataro') === agency() && String(l.code || l.id).toUpperCase() === code().toUpperCase() && l.color);
+  const catalog = () => {
+    const line = mataro() ? undefined : lineOf(code(), agency());
+    return line?.color ? line : undefined;
+  };
   const chip = () => {
     const c = props.colors.chip(code(), agency());
     return c.background === 'var(--brand-primary)' ? undefined : c;
@@ -48,11 +48,11 @@ function Badge(props: { stop: StopDelay; colors: LineColors }) {
           data-line={catalog() ? lineKey(catalog()!) || `${agency()}:${catalog()!.id ?? code()}` : undefined}
           style={catalog() ? undefined : chip()}
         >
-          {props.stop.lineCode}
+          {codeOf(code(), agency())}
         </span>
       }
     >
-      {(m) => <span class={`stop-drilldown-line-badge line-badge line-${m()[1]}`}>{props.stop.lineCode}</span>}
+      {(m) => <span class={`stop-drilldown-line-badge line-badge line-${m()[1]}`}>{codeOf(code(), agency())}</span>}
     </Show>
   );
 }
@@ -79,7 +79,7 @@ function StopBody(props: BodyProps & { stop: StopDelay; hour: number | null }) {
   const selected = () => (props.hour !== null ? props.stop.hourly?.[props.hour] : undefined);
   const severe = () => selected()?.severeLatePct;
   const hasSevere = () => enough(selected()?.sampleCount) && severe() !== null && severe() !== undefined;
-  const caption = () => t('dades.modalStopTableCaption', { stop: props.stop.stopName, line: props.stop.lineCode });
+  const caption = () => t('dades.modalStopTableCaption', { stop: props.stop.stopName, line: codeOf(props.stop.lineCode, props.stop.agencyId) });
   const rows = () => (props.stop.hourly ?? []).filter((b) => props.hours.includes(Number(b.hour)));
   return (
     <>
@@ -196,7 +196,7 @@ function HourBody(props: BodyProps & { hour: number }) {
                         onClick={() => props.onOpen({ type: 'stop', stop: row.stop, hour: props.hour })}
                       >
                         <span class="drilldown-stop-btn-inner">
-                          <LineBadge class="drilldown-stop-line-chip" code={row.stop.lineCode} colors={props.colors} />
+                          <LineBadge class="drilldown-stop-line-chip" code={row.stop.lineCode} agency={row.stop.agencyId} colors={props.colors} />
                           <span>{row.stop.stopName}</span>
                         </span>
                       </button>

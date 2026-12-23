@@ -4,7 +4,7 @@
  */
 import { createSignal, For, Show } from 'solid-js';
 import { t } from '../../../shared/i18n/runtime';
-import type { LineColors } from '../common/colors';
+import { codeOf, type LineColors } from '../common/colors';
 import { LineBadge } from '../common/LineBadge';
 import { MAX_LINES, splitRef, type choices } from './model';
 
@@ -68,7 +68,7 @@ export function Picker(props: Props) {
                   <button
                     type="button"
                     class="cmp-remove"
-                    aria-label={t('cmp.remove', { line, operator: name(id, ref) })}
+                    aria-label={t('cmp.remove', { line: codeOf(line, id), operator: name(id, ref) })}
                     onClick={() => props.onChange(props.refs.filter((r) => r !== ref))}
                   >
                     ✕

@@ -3,6 +3,7 @@ import type { JSX } from '@solidjs/web';
 import { For, Show } from 'solid-js';
 import type { MonthlyReport, MonthlyRow } from '../../../shared/api/analytics';
 import { locale, t } from '../../../shared/i18n/runtime';
+import { codeOf } from '../common/colors';
 import { TableScroll } from '../common/TableScroll';
 import { enough } from '../common/sample';
 
@@ -57,7 +58,7 @@ function LineBadge(props: { row: MonthlyRow }) {
       class={['line-badge', mataro() ? `line-${mataro()![1]}` : '']}
       data-line={!mataro() && props.row.agencyId ? `${props.row.agencyId}:${props.row.lineCode}` : undefined}
     >
-      {props.row.lineCode}
+      {codeOf(props.row.lineCode, props.row.agencyId)}
     </span>
   );
 }

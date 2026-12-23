@@ -250,7 +250,7 @@ export default {
   'timeline.fromWeb': 'Buses use the GPS from the operator\'s website (unofficial source).',
   'timeline.fromAmbApp': 'Buses use the GPS from the AMB app (unofficial source); when it is lost, the position is estimated.',
   'timeline.approxTrace': '; approximate path between stations',
-  'timeline.title': 'Route {code}: {name}',
+  'timeline.title': 'Route {line}',
   'timeline.onlyDirTitle': 'View and pin only {name}',
   'timeline.onlyDir': 'View this direction only',
   'timeline.scrollLeft': 'Scroll left',

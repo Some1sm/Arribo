@@ -250,7 +250,7 @@ export default {
   'timeline.fromWeb': 'Buses con el GPS de la web del operador (fuente no oficial).',
   'timeline.fromAmbApp': 'Buses con el GPS de la app del AMB (fuente no oficial); si se pierde, la posición se estima.',
   'timeline.approxTrace': '; trazado aproximado entre estaciones',
-  'timeline.title': 'Recorrido {code}: {name}',
+  'timeline.title': 'Recorrido {line}',
   'timeline.onlyDirTitle': 'Ver y fijar solo {name}',
   'timeline.onlyDir': 'Ver solo este sentido',
   'timeline.scrollLeft': 'Desplazar a la izquierda',

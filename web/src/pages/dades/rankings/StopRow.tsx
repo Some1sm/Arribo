@@ -2,7 +2,7 @@
 import { Show } from 'solid-js';
 import type { StopDelay } from '../../../shared/api/analytics';
 import { t } from '../../../shared/i18n/runtime';
-import type { LineColors } from '../common/colors';
+import { codeOf, type LineColors } from '../common/colors';
 import { signedMin } from '../common/text';
 import { FewData } from '../common/FewData';
 import { enough } from '../common/sample';
@@ -25,12 +25,12 @@ export function StopRow(props: { stop: StopDelay; rank: number; colors: LineColo
             #{props.rank}
           </span>
           <span class="observatori-stop-name" title={st().stopName}>{st().stopName}</span>
-          <span class="observatori-mobile-only observatori-mobile-line-badge" style={chip()}>{st().lineCode}</span>
+          <span class="observatori-mobile-only observatori-mobile-line-badge" style={chip()}>{codeOf(st().lineCode, st().agencyId)}</span>
           <span class="dades-obs">{t('dades.contrastVisitsTip', { n: st().arrivalCount ?? 0 })}</span>
         </div>
       </td>
       <td class="observatori-col-desktop observatori-cell-center-bold">
-        <span class="observatori-line-badge observatori-line-badge-compact" style={chip()}>{st().lineCode}</span>
+        <span class="observatori-line-badge observatori-line-badge-compact" style={chip()}>{codeOf(st().lineCode, st().agencyId)}</span>
       </td>
       <td class="observatori-col-desktop observatori-cell-muted-nowrap">{st().agency}</td>
       <td class={['observatori-cell-delay', avg() >= 1.5 ? 'u-text-danger' : avg() >= 0.8 ? 'u-text-warning' : 'u-text-live']}>{avgText()}</td>

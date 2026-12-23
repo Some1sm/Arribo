@@ -2,6 +2,7 @@
 import { For, Show } from 'solid-js';
 import type { IncidentTrip, TripStop } from '../../../../shared/api/gaps';
 import { t } from '../../../../shared/i18n/runtime';
+import { codeOf } from '../../common/colors';
 import { madridClock, signedMin } from '../../common/text';
 import { outcomeOf } from './model';
 
@@ -14,7 +15,7 @@ export function TripCard(props: { trip: IncidentTrip; onTrips: () => void }) {
   const meta = () => {
     const end = madridClock(trip().endMomentTs);
     return t('dades.matchTripMeta', {
-      line: trip().lineCode || '',
+      line: codeOf(trip().lineCode),
       bus: trip().vehicleId ?? '',
       start: trip().startTime || '',
       end: end ? t('dades.matchTripEnd', { time: end }) : '',

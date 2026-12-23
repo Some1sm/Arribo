@@ -209,6 +209,7 @@ npm ci                           # root tools
 npm run test:syntax              # JS syntax of scripts/ and test/
 npm run lint                     # ESLint for scripts/ and test/
 npm test                         # test/*.js: data files, styles, scripts, docs, TLS
+                                 # browser_look_test.js opens the pages in Chrome; without Chrome it says it was skipped
 npm run index                    # compact AI codebase index (--summary, --area, --search, --sizes)
 node scripts/docs_check.js       # guides: links, paths, scripts, routes, settings
 

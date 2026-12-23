@@ -42,6 +42,11 @@ describe('the measured stretches', () => {
     expect(places[2]).toBeCloseTo(7, 5);
   });
 
+  it('are an average from five trips on', () => {
+    const line = direction(0, [section(at(41.5), at(41.51), 12, 1), section(at(41.51), at(41.52), 12, 4), section(at(41.52), at(41.53), 12, 5)]);
+    expect(measuredStretches([north(5)], [line]).map((s) => [s.runs, s.few])).toEqual([[1, true], [4, true], [5, false]]);
+  });
+
   it('have the scale of what runs there', () => {
     expect([8, 15, 25].map((v) => speedColor(v, speedScale('Bus')))).toEqual(['#ef4444', '#f59e0b', '#10b981']);
     expect([25, 45, 70].map((v) => speedColor(v, speedScale('Tren')))).toEqual(['#ef4444', '#f59e0b', '#10b981']);

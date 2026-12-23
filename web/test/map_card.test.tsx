@@ -28,7 +28,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const speedButton = () => $<HTMLButtonElement>('btn-map-toggle-traffic');
 const path = Array.from({ length: 12 }, (_, i) => [41.5 + i / 1000, 2.4 + i / 1000]);
 const directions = [{ directionId: 0, total: {}, missing: 0, sections: [{ from: 'A', to: 'B', runs: 4, realKmh: 14.6, fromAt: [41.5, 2.4], toAt: [41.51, 2.41] }] }];
-const painted = [{ coords: path.slice(0, 11), kmh: 14.6, runs: 4, color: '#f59e0b' }];
+const painted = [{ coords: path.slice(0, 11), kmh: 14.6, runs: 4, few: true, color: '#f59e0b' }];
 const stops = [{ id: '1', name: 'A', lat: 41.5, lon: 2.4 }, { id: '2', name: 'B', lat: 41.51, lon: 2.41 }];
 let dispose: (() => void) | undefined;
 let requests: Array<{ url: string; signal?: AbortSignal | undefined }>;
@@ -189,7 +189,7 @@ describe('the map card', () => {
     expect(speedRequests().map((r) => r.url)).toEqual(['/api/analytics/speeds?agency=fgc&line=L6&days=7']);
     expect(speedButton().getAttribute('aria-pressed')).toBe('true');
     expect($('map-direction-legend').hidden).toBe(false);
-    expect([...document.querySelectorAll('#map-speed-legend .map-dir-legend-item')].map((x) => x.textContent)).toEqual(['< 10', '10–20', '> 20']);
+    expect([...document.querySelectorAll('#map-speed-legend .map-dir-legend-item')].map((x) => x.textContent)).toEqual(['< 10', '10–20', '> 20', 'Faded: fewer than 5 trips, not an average yet']);
     expect(document.querySelector('.map-speed-key')!.textContent).toBe('7-day average (km/h):');
     slow = (url) => (url.includes('/speeds') ? Promise.resolve(reply({ success: true, basis: null, directions: [] })) : null);
     await open('tmb:H12');

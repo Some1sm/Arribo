@@ -209,6 +209,8 @@ export default {
   'line.traffic': 'Speed',
   'line.speedTip': '{v} km/h on average ({n} trips)',
   'line.speedTipOne': '{v} km/h (1 trip)',
+  'line.speedTipFew': '{v} km/h (only {n} trips)',
+  'line.speedFew': 'Faded: fewer than {n} trips, not an average yet',
   'line.speedKey': '{n}-day average (km/h):',
   'line.speedUnknown': 'Nothing measured here',
   'line.speedNone': 'We have not measured the speed of this line yet',
