@@ -6,7 +6,7 @@
 
 - **Positions:** GPS from the operator's public website (unofficial), about once a minute.
 - **Delays:** the website's predictions against the timetable.
-- **Delays kept in:** file, 7 days but at most 60,000 delays.
+- **Delays kept in:** file, 7 days.
 - **Real speeds:** from its GPS, a file with 5 weeks of totals.
 - **Missing:** The website gives no bus numbers, so a bus cannot be followed from one day to the next and lost signal is not studied.
 

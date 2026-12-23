@@ -6,7 +6,7 @@
 
 - **Positions:** GPS of the buses from the AMB app (unofficial key); AMB's open feed has no positions.
 - **Delays:** predicted times of the open feed (GTFS-RT) against the timetable.
-- **Delays kept in:** file, 7 days but at most 60,000 delays. There now: 3 hours, until 22 December 2026.
+- **Delays kept in:** file, 7 days. There now: 3 hours, until 22 December 2026.
 - **Real speeds:** from the AMB app's GPS, a file with 5 weeks of totals.
 - **Missing:** The next stop and the direction are worked out from how the bus moves, since the direction in the feed is often the wrong one. Delays still come from predictions, and AMB's contain phantom trips.
 

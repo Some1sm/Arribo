@@ -6,7 +6,7 @@
 
 - **Positions:** GPS of each tram (TRAM GTFS-RT, official), every 20 s; estimated from the predicted times while that feed does not answer.
 - **Delays:** predicted times against the timetable.
-- **Delays kept in:** file, 7 days but at most 60,000 delays (their terms do not allow the database). There now: 7 days, until 22 December 2026.
+- **Delays kept in:** file, 7 days (their terms do not allow the database). There now: 7 days, until 22 December 2026.
 - **Real speeds:** from the last time predicted for each stop, not measured, a file with 5 weeks of totals.
 - **Missing:** The time given with each position is not the moment the tram was there, so speeds are still worked out from the predictions.
 

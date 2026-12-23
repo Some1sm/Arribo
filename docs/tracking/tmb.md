@@ -6,7 +6,7 @@
 
 - **Positions:** metro: estimated from the arrival predictions, every 30 s; bus: estimated from the trip and its next stop in the T-mobilitat open data, every minute.
 - **Delays:** buses: the time at the next stop against the timetable; metro: none.
-- **Delays kept in:** buses: file, 7 days but at most 60,000 delays; metro: none.
+- **Delays kept in:** buses: file, 7 days; metro: none.
 - **Real speeds:** none, it gives no real positions.
 - **Missing:** Metro L9, L10 and the Montjuïc funicular have no predictions. TMB draws the Bus Turístic with real positions, so it has them; no public one found for the other buses.
 
