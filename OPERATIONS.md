@@ -822,6 +822,12 @@ The source is `https://ssl.renfe.com/gtransit/Fichero_AV_LD/google_transit.zip` 
 - **No train twice.** Per service day, a train is dropped when Rodalies has its number, or (regional trains) another trip leaves two of its stations within 3 minutes: Renfe numbers many Lleida trains differently in the two files. Of copies of one number, the shorter goes; of portions that split or join, the second keeps only its own stretch.
 - **Live.** The long-distance GTFS-RT feeds are read once for both operators (a 25 s shared answer). `renfe_ld` keeps the trains its timetable has, by number; positions are Renfe's, with the feed's time, and none is estimated.
 - **Fares** are not given for these trains: ATM and Rodalies fares do not apply.
+- **Planner.** AVE, Avlo, Avant and Intercity need a seat reservation: the page says so, at most three such journeys are added, and they never take the place of a local one.
+- **Paths** (`src/data/renfe_ld_shapes.json`) run along OpenStreetMap's rails, high-speed trains preferring the high-speed lines; a pair with no way on the rails keeps the straight line, marked "from stops". Redo after Renfe adds a station:
+
+  ```bash
+  node scripts/ld_rail_shapes.js --zip google_transit.zip --cache /tmp/rails
+  ```
 
 - **Delays without `delay`.** Since 2026-12-18 Renfe's trip updates give only predicted times, without `delay` or `start_date`. The delay is then the predicted time against the timetable (`computed from the timetable` in the log line).
 - **Not done.** LD delays are not in the trip-level delay map used by station boards (boards still show the timetable for those trips); cancellations in the LD trip updates are ignored; LD-only trains get no station visits, platform sightings or history rows from trip updates.

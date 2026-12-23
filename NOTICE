@@ -49,7 +49,8 @@ David Cepero:
     (https://data.renfe.com).
   - src/data/road_shapes.json, the roads between the stops of bus lines
     without a published path or that it misses, and src/data/rail_shapes.json, the railway
-    beyond the end of a published one, and src/data/speed_limits.csv, the
+    beyond the end of a published one, src/data/renfe_ld_shapes.json, the railway
+    between the stations of the long-distance trains, and src/data/speed_limits.csv, the
     speed limits between stops: made from OpenStreetMap data, © OpenStreetMap
     contributors, under the Open Database License 1.0
     (https://www.openstreetmap.org/copyright).

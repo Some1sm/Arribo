@@ -126,6 +126,34 @@ func followRoads(prof *rtLineProfile) *rtLineProfile {
 	return prof
 }
 
+// ldRailShapes are the railway paths of Renfe's long-distance trains, which
+// publish none (scripts/ld_rail_shapes.js). Each is good both ways.
+var ldRailShapes = sync.OnceValue(func() roadIndex {
+	idx, err := readRoadShapes(filepath.Join(srcDataDir(), "renfe_ld_shapes.json"))
+	if err != nil && !os.IsNotExist(err) {
+		log.Printf("[GTFS] Could not load renfe_ld_shapes.json: %v", err)
+	}
+	return idx.bothWays()
+})
+
+// bothWays adds every segment turned round.
+func (idx roadIndex) bothWays() roadIndex {
+	out := roadIndex{}
+	for cell, segments := range idx {
+		out[cell] = append(out[cell], segments...)
+		for _, s := range segments {
+			path := decodePolyline(s.Path)
+			turned := make([][2]float64, len(path))
+			for i, p := range path {
+				turned[len(path)-1-i] = [2]float64{p.Lat, p.Lon}
+			}
+			back := roadSegment{From: s.To, To: s.From, Path: encodePolyline5(turned)}
+			out[roadCell(back.From)] = append(out[roadCell(back.From)], back)
+		}
+	}
+	return out
+}
+
 // profilesByCode indexes the profiles of a timetable; a bus follows the road.
 func profilesByCode(profiles []rtLineProfile, info operatorInfo) map[string]*rtLineProfile {
 	out := make(map[string]*rtLineProfile, len(profiles))
@@ -133,6 +161,10 @@ func profilesByCode(profiles []rtLineProfile, info operatorInfo) map[string]*rtL
 		p := &profiles[i]
 		if routeModeFor(info, p.Code) == "bus" {
 			followRoads(p)
+		} else if info.ID == renfeLDAgencyID {
+			for j := range p.Directions {
+				ldRailShapes().follow(&p.Directions[j])
+			}
 		}
 		out[p.Code] = p
 	}

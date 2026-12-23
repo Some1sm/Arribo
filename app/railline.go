@@ -192,6 +192,9 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		geometrySource = "gtfs_stops"
 		if byRoad {
 			geometrySource = "roads"
+			if info.ID == renfeLDAgencyID {
+				geometrySource = "rails"
+			}
 		}
 	}
 
