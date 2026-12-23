@@ -546,3 +546,28 @@ func TestPrecompressedCacheBuildsOnce(t *testing.T) {
 		t.Fatalf("%d tries, want the failed one and one more", n)
 	}
 }
+
+func TestSnapToGridStaysCloseAndKeepsALine(t *testing.T) {
+	var pts [][2]float64
+	for i := range 400 {
+		pts = append(pts, [2]float64{41.5 + 0.0007*float64(i)*0.313, 2.1 + 0.0002*math.Sin(float64(i))})
+	}
+	got := snapToGrid(pts, railRouteGrid)
+	if len(got) != len(pts) {
+		t.Fatalf("%d points, want %d: none lands on the one before", len(got), len(pts))
+	}
+	for i := range pts {
+		if d := distM(pts[i][0], pts[i][1], got[i][0], got[i][1]); d > 6 {
+			t.Fatalf("point %d moved %.1f m", i, d)
+		}
+	}
+	// Shorter than the grid: a line all the same.
+	short := [][2]float64{{41.50001, 2.10001}, {41.50002, 2.10001}}
+	if got := snapToGrid(short, railRouteGrid); len(got) != 2 || got[0] == got[1] {
+		t.Fatalf("a short path became %v", got)
+	}
+	twice := [][2]float64{{41.5, 2.1}, {41.50001, 2.1}, {41.6, 2.1}}
+	if got := snapToGrid(twice, railRouteGrid); len(got) != 2 {
+		t.Fatalf("points that fall together must be one: %v", got)
+	}
+}

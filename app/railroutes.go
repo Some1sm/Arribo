@@ -28,8 +28,11 @@ import (
 const (
 	railRouteTolerance      = 0.00025
 	gencatBusRouteTolerance = 0.00050
-	railRouteCacheTTL       = 5 * time.Minute
-	linesCacheTTL           = 2 * time.Minute
+	// The overview paths are written on a grid of about 9 m, which moves a point
+	// by 6 m at most: with every point to the metre the download is a fifth bigger.
+	railRouteGrid     = 8 // hundred-thousandths of a degree
+	railRouteCacheTTL = 5 * time.Minute
+	linesCacheTTL     = 2 * time.Minute
 )
 
 type precompressedCache struct {
@@ -324,7 +327,7 @@ func buildRailRoutesJSONMode(ops []operatorInfo, loaded []*rtCatalogOp, encoded 
 			if d.pathLen() < 2 {
 				continue
 			}
-			pts := simplifyPath(d.path(), tol)
+			pts := snapToGrid(simplifyPath(d.path(), tol), railRouteGrid)
 			var color any
 			if r.Color != "" {
 				color = r.Color
@@ -648,6 +651,24 @@ func (s *Server) hBusRoutes(q *xreq, res *xres) error {
 }
 
 func round5(v float64) float64 { return math.Round(v*1e5) / 1e5 }
+
+// snapToGrid moves every point to the nearest multiple of step hundred-thousandths
+// of a degree, and drops those that land on the one before. A path that would be
+// left without a line keeps its own points.
+func snapToGrid(pts [][2]float64, step float64) [][2]float64 {
+	snap := func(v float64) float64 { return math.Round(v*1e5/step) * step / 1e5 }
+	out := make([][2]float64, 0, len(pts))
+	for _, p := range pts {
+		q := [2]float64{snap(p[0]), snap(p[1])}
+		if len(out) == 0 || out[len(out)-1] != q {
+			out = append(out, q)
+		}
+	}
+	if len(out) < 2 {
+		return pts
+	}
+	return out
+}
 
 // simplifyPath is Douglas-Peucker on [lat, lon] points, with distances in
 // degrees and longitude scaled by cos(latitude) so the tolerance is the
