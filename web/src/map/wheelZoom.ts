@@ -9,9 +9,13 @@ import { prefersReducedMotion } from '../shared/settings';
 /** Wheel travel of one zoom level: about one notch of a mouse. */
 const PX_PER_LEVEL = 120;
 /** No wheel for this long: the gesture is over and the zoom goes to a whole level. */
-const REST_MS = 110;
+const REST_MS = 60;
 /** How fast the zoom catches up with the wheel (time constant, ms). */
 const EASE_MS = 50;
+/** A whole level is reached in this time, instead of creeping into it: after one notch, after more in a row, and at rest. */
+const ARRIVE_MS = { one: 115, more: 60, rest: 40 };
+/** Steps closer than this are one turn of the wheel, also when the map came to rest between them. */
+const CHAIN_MS = 250;
 const DONE = 0.004;
 
 /** What Leaflet's own pinch zoom moves the map with. */
@@ -54,6 +58,11 @@ export function followWheel(map: L.Map): () => void {
   /** Time of the first frame after the last wheel event; 0 while that frame is due. */
   let lastWheel = 0;
   let resting = false;
+  /** When a whole level has to be reached; 0 while the goal is not one. */
+  let due = 0;
+  /** The step before came just now. */
+  let chained = false;
+  let lastStep = -Infinity;
   /** The place under the pointer stays under it. */
   let anchor: L.LatLng | null = null;
   let offset = L.point(0, 0);
@@ -85,7 +94,11 @@ export function followWheel(map: L.Map): () => void {
     }
     const left = goal - zoom;
     if (resting && Math.abs(left) < DONE) return finish();
-    if (Math.abs(left) >= DONE) show(prefersReducedMotion() ? goal : zoom + left * (1 - Math.exp(-dt / EASE_MS)));
+    if (Math.abs(left) >= DONE) {
+      if (Number.isInteger(goal)) due ||= now + ARRIVE_MS[resting ? 'rest' : chained ? 'more' : 'one'];
+      const share = Math.max(1 - Math.exp(-dt / EASE_MS), due ? dt / Math.max(dt, due - now + dt) : 0);
+      show(prefersReducedMotion() || share >= 1 ? goal : zoom + left * share);
+    }
     frame = requestAnimationFrame(tick);
   }
 
@@ -105,6 +118,8 @@ export function followWheel(map: L.Map): () => void {
     }
     const at = map.mouseEventToContainerPoint(event);
     const moved = at.subtract(size.divideBy(2));
+    chained = event.timeStamp - lastStep < CHAIN_MS;
+    lastStep = event.timeStamp;
     if (!anchor || !moved.equals(offset)) {
       const first = !anchor;
       offset = moved;
@@ -118,6 +133,7 @@ export function followWheel(map: L.Map): () => void {
       }
     }
     resting = false;
+    due = 0;
     lastWheel = 0;
     goal = clamp(goal + levels);
   }

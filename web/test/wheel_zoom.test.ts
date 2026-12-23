@@ -73,6 +73,18 @@ describe('a map that follows the wheel', () => {
     expect(Math.abs(now.x - 100) + Math.abs(now.y - 80)).toBeLessThan(2);
   });
 
+  it('reaches a whole level within 135 ms of a notch, and within 85 ms of the last of several', () => {
+    for (const notches of [1, 3]) {
+      const from = map.getZoom();
+      for (let i = 0; i < notches; i++) {
+        turn(-120);
+        clock.run(notches > 1 ? 5 : 8);
+      }
+      expect(map.getZoom(), `${notches} notches`).toBe(from + notches);
+      clock.run(60);
+    }
+  });
+
   it('counts the notches that come while it is moving', () => {
     for (let i = 0; i < 3; i++) {
       turn(120);
