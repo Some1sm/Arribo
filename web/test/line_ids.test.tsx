@@ -10,6 +10,8 @@ import { createStopPopups } from '../src/map/itineraryPopup';
 import { createFavArrivals } from '../src/pages/home/landing/favArrivals';
 import LineView from '../src/pages/home/line/LineView';
 import { StopDialog } from '../src/pages/home/line/StopDialog';
+// Its code loads with the first stop: read before the tests, which count turns and not time.
+import '../src/pages/home/line/panel/StopDialogBody';
 import { namespaces } from '../src/pages/home/Page';
 import { closeStop, inspectStop } from '../src/pages/home/state/dialogs';
 import * as line from '../src/pages/home/state/line';

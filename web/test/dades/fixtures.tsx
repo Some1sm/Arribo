@@ -8,6 +8,15 @@ import { clearSharedCache } from '../../src/shared/api/client';
 import { initI18n } from '../../src/shared/i18n/runtime';
 import { initSettings } from '../../src/shared/settings';
 import { reply, until } from '../helpers';
+// The parts that load on demand: read before the tests, so that none waits for the disk.
+import '../../src/pages/dades/compare/Section';
+import '../../src/pages/dades/gps/Section';
+import '../../src/pages/dades/incidents/drilldown/Drilldown';
+import '../../src/pages/dades/incidents/Panel';
+import '../../src/pages/dades/monthly/Panel';
+import '../../src/pages/dades/moventis/Extras';
+import '../../src/pages/dades/rankings/Rankings';
+import '../../src/pages/dades/termometre/Panel';
 
 export const hours = (...filled: Array<[number, number, number]>) =>
   Array.from({ length: 24 }, (_, h) => {

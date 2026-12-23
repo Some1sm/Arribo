@@ -11,6 +11,8 @@ import { namespaces } from '../src/pages/home/Page';
 import LineView from '../src/pages/home/line/LineView';
 import { setStopsMode } from '../src/pages/home/line/stops/mode';
 import { StopDialog } from '../src/pages/home/line/StopDialog';
+// Its code loads with the first stop: read before the tests, which count turns and not time.
+import '../src/pages/home/line/panel/StopDialogBody';
 import { activeAlarm, clearAlarm } from '../src/pages/home/state/alarm';
 import { closeStop, inspectStop, inspectedStop } from '../src/pages/home/state/dialogs';
 import * as line from '../src/pages/home/state/line';
