@@ -117,7 +117,10 @@ type sagalesLineMeta struct {
 	TextColor string
 	ClicCat   bool
 	Dirs      [2]*sagalesDirMeta
-	FetchedAt time.Time
+	FetchedAt time.Time // the latest answer for either direction
+	// DirFetchedAt is the time of each direction's own answer; zero in a
+	// cache file from before it was kept.
+	DirFetchedAt [2]time.Time
 }
 
 type sagalesBus struct {
@@ -621,47 +624,7 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 				p.staticTried = map[string]bool{}
 			}
 			p.staticTried[dirKey] = true
-			lm := p.lines[routeID]
-			if lm == nil {
-				lm = &sagalesLineMeta{RouteID: routeID, Code: code}
-				p.lines[routeID] = lm
-			}
-			if code != "" {
-				lm.Code = code
-			}
-			if name != "" {
-				lm.Name = name
-			}
-			if color != "" {
-				lm.Color = color
-			}
-			if textColor != "" {
-				lm.TextColor = textColor
-			}
-			if meta != nil {
-				lm.Dirs[dirID] = meta
-				if meta.ClicCat {
-					lm.ClicCat = true
-				}
-				for _, s := range meta.Stops {
-					p.stopName[s.ID] = s.Name
-				}
-			}
-			lm.FetchedAt = now
-			if lm.Code != "" {
-				up := strings.ToUpper(lm.Code)
-				exists := false
-				for _, existingID := range p.byCode[up] {
-					if existingID == routeID {
-						exists = true
-						break
-					}
-				}
-				if !exists {
-					p.byCode[up] = append(p.byCode[up], routeID)
-				}
-			}
-			p.catalogVer++
+			p.storeStaticLocked(routeID, dirID, sagalesLineMeta{Code: code, Name: name, Color: color, TextColor: textColor}, meta, now)
 		}
 		if buses != nil {
 			p.buses[dirKey] = buses
@@ -914,7 +877,7 @@ func (p *sagalesPoller) shouldPollDir(routeID, dirID, cycle int, now time.Time) 
 	}
 	dirKey := fmt.Sprintf("%d:%d", routeID, dirID)
 	lm := p.lines[routeID]
-	if lm == nil || !p.staticTried[dirKey] || now.Sub(lm.FetchedAt) > sagalesStaticMaxAge {
+	if lm == nil || !p.staticTried[dirKey] || now.Sub(lm.dirFetchedAt(dirID)) > sagalesStaticMaxAge {
 		return true, true
 	}
 	dm := lm.Dirs[dirID]
@@ -1070,99 +1033,6 @@ func (p *sagalesPoller) saveCache() {
 	}
 
 	_, _ = writeJSONAtomic(path, &sc)
-}
-
-// sagalesNextGap computes the next inter-request delay for Sagalés, retaining
-// jitter during exponential error backoff and honoring Retry-After headers.
-func sagalesNextGap(guard *upstreamBackoff, key string, err error) time.Duration {
-	if guard == nil {
-		guard = upstreamGuard
-	}
-	if err == nil {
-		guard.recordSuccess(key)
-		return sagalesMinGap + time.Duration(guard.randFloat()*float64(sagalesJitterMs))*time.Millisecond
-	}
-	status, ra, hasRA := upstreamErrorMeta(err)
-	return guard.recordFailureWithRetryAfter(key, status, ra, hasRA, upstreamBackoffConfig{
-		Base: sagalesMinGap * 2,
-		Min:  sagalesMinGap,
-		Max:  sagalesMaxBackoff,
-	})
-}
-
-func (p *sagalesPoller) run(ctx context.Context, wg *sync.WaitGroup) {
-	defer wg.Done()
-	guard := p.backoffGuard()
-	backoffKey := "sagales:" + upstreamHostKey(p.baseURL)
-	dirtyCache := false
-	defer func() {
-		if dirtyCache {
-			recoverRun("Sagalés:saveCache", p.saveCache)
-		}
-	}()
-	for {
-		staticChanged := false
-		pendingStatic := 0
-		lastPublish := time.Time{}
-		var cycle int
-		func() {
-			p.mu.RLock()
-			defer p.mu.RUnlock()
-			cycle = p.cycles
-		}()
-		for _, id := range p.lineIDs {
-			for d := 0; d < 2; d++ {
-				if ctx.Err() != nil {
-					return
-				}
-				var poll, wantStatic bool
-				func() {
-					p.mu.RLock()
-					defer p.mu.RUnlock()
-					poll, wantStatic = p.shouldPollDir(id, d, cycle, time.Now())
-				}()
-				if !poll {
-					continue
-				}
-				var pollErr error
-				if recoverRun("Sagalés", func() {
-					pollErr = p.pollOne(ctx, id, d, wantStatic)
-					if wantStatic {
-						staticChanged = true
-						dirtyCache = true
-						pendingStatic++
-						// Debounce catalog publication during cold start so railRoutesCache
-						// and linesCache are not invalidated on every single line.
-						if lastPublish.IsZero() || pendingStatic >= 15 || time.Since(lastPublish) >= 30*time.Second {
-							p.publishCatalog()
-							p.saveCache()
-							dirtyCache = false
-							pendingStatic = 0
-							lastPublish = time.Now()
-						}
-					}
-				}) {
-					pollErr = errRecoveredPanic
-				}
-				gap := sagalesNextGap(guard, backoffKey, pollErr)
-				if !sleepWithContext(ctx, gap) {
-					return
-				}
-			}
-		}
-		if staticChanged && pendingStatic > 0 {
-			recoverRun("Sagalés:publish", func() {
-				p.publishCatalog()
-				p.saveCache()
-				dirtyCache = false
-			})
-		}
-		func() {
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			p.cycles++
-		}()
-	}
 }
 
 func startSagalesPoller() (stop func()) {
