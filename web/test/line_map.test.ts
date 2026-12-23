@@ -6,6 +6,7 @@
  */
 import L from 'leaflet';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ArrowLayer } from '../src/map/arrows';
 import { createLineMap } from '../src/map/lineMap';
 import type { LineMap, LineOnMap } from '../src/map/types';
 import type { LatLon, LineStop, Vehicle } from '../src/shared/api/line';
@@ -137,14 +138,20 @@ describe('stops', () => {
     expect(css).toMatch(/\.c10-stop-marker:focus-visible,\s*\.c10-live-bus-icon:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus-ring\);/);
   });
 
-  it('leave the direction arrows out of the keyboard order', () => {
+  it('leave the direction arrows to the canvas, out of the keyboard order, and without them while the speeds show', () => {
     map.showLine(line({ path: Array.from({ length: 30 }, (_, i) => [41.5 + i * 0.002, 2.4] as LatLon) }), { fit: true });
-    const arrows = markers('polyline-dir-arrow');
-    expect(arrows.length).toBeGreaterThan(0);
-    for (const arrow of arrows) {
-      expect([arrow.options.interactive, arrow.options.keyboard]).toEqual([false, false]);
-      expect(arrow.getElement()!.querySelector('[aria-hidden="true"]')).not.toBeNull();
-    }
+    const arrows = () => {
+      const found: ArrowLayer[] = [];
+      leaflet.eachLayer((layer) => { if (layer instanceof ArrowLayer) found.push(layer); });
+      return found;
+    };
+    expect(arrows()).toHaveLength(1);
+    expect(arrows()[0]!.placed.length).toBeGreaterThan(0);
+    expect(arrows()[0]!.options.interactive).toBe(false);
+    map.setSpeeds([{ coords: [[41.5, 2.4], [41.51, 2.4]], kmh: 20, runs: 9, color: '#10b981', few: false }]);
+    expect(arrows()).toHaveLength(0);
+    map.setSpeeds(null);
+    expect(arrows()).toHaveLength(1);
   });
 });
 

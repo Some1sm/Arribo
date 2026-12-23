@@ -8,6 +8,7 @@ import { pickCoord } from '../shared/coords';
 import { t } from '../shared/i18n/runtime';
 import { currentTheme, type Theme } from '../shared/settings';
 import { esc } from '../shared/text';
+import { ArrowLayer } from './arrows';
 import { createBaseMap } from './base';
 import { layoutBadges, type Badge } from './itineraryBadges';
 import { createStopPopups, type StopInfo } from './itineraryPopup';
@@ -46,28 +47,6 @@ function nameMarker(marker: L.Marker, label: string): void {
   const el = marker.getElement();
   el?.setAttribute('aria-label', label);
   el?.setAttribute('title', label);
-}
-
-function bearing([lat1, lon1]: Point, [lat2, lon2]: Point): number {
-  const rad = Math.PI / 180;
-  const y = Math.sin((lon2 - lon1) * rad) * Math.cos(lat2 * rad);
-  const x = Math.cos(lat1 * rad) * Math.sin(lat2 * rad) - Math.sin(lat1 * rad) * Math.cos(lat2 * rad) * Math.cos((lon2 - lon1) * rad);
-  return Math.round((Math.atan2(y, x) / rad + 360) % 360);
-}
-
-/** A ▲ pointing along the line about every 800 m. */
-function arrows(line: Point[], color: string, layer: L.LayerGroup): void {
-  let travelled = 0;
-  for (let i = 0; i < line.length - 1; i++) {
-    const a = line[i]!;
-    const b = line[i + 1]!;
-    travelled += Math.hypot((b[0] - a[0]) * 111320, (b[1] - a[1]) * 111320 * Math.cos((a[0] * Math.PI) / 180));
-    if (travelled < 800) continue;
-    travelled = 0;
-    const html = `<div class="polyline-dir-glyph" style="transform: rotate(${bearing(a, b)}deg); color: ${color};" aria-hidden="true">▲</div>`;
-    const icon = L.divIcon({ html, className: 'polyline-dir-arrow', iconSize: [14, 14], iconAnchor: [7, 7] });
-    layer.addLayer(L.marker([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], { icon, interactive: false, keyboard: false }));
-  }
 }
 
 export function createItineraryMap(element: HTMLElement, options: { onClick: (lat: number, lon: number) => void }): ItineraryMap {
@@ -123,7 +102,7 @@ export function createItineraryMap(element: HTMLElement, options: { onClick: (la
         min: leg.durationMinutes || leg.travelTimeMins || 0,
       }), { sticky: true, className: 'stop-hover-tooltip' });
       layer.addLayer(path);
-      arrows(line, color, layer);
+      layer.addLayer(new ArrowLayer(line, color));
     }
     const between = leg.intermediateStops ?? [];
     between.slice(1, -1).forEach((stop, i) => {

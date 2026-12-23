@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import L from 'leaflet';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ArrowLayer } from '../src/map/arrows';
 import { createItineraryMap, type ItineraryMap } from '../src/map/itineraryMap';
 import type { Itinerary, PlanStop } from '../src/shared/api/plan';
 import { planNs } from '../src/shared/i18n/ns/plan';
@@ -109,12 +110,9 @@ describe('the route', () => {
       expect(walk.options.dashArray).toBe('6, 8');
       expect(tooltip(walk)).not.toBe('');
     }
-    const arrows = markers(made, 'polyline-dir-arrow');
-    expect(arrows.length).toBeGreaterThanOrEqual(2);
-    for (const arrow of arrows) {
-      expect([arrow.options.interactive, arrow.options.keyboard]).toEqual([false, false]);
-      expect(badgeHtml(arrow)).toContain('aria-hidden="true"');
-    }
+    const arrows: ArrowLayer[] = [];
+    leaflet.eachLayer((layer) => { if (layer instanceof ArrowLayer) arrows.push(layer); });
+    expect(arrows.map((a) => [a.options.color, a.options.interactive, a.placed.length > 0])).toEqual([['#0ea5e9', false, true], ['#16a34a', false, true]]);
     expect(dots.map((d) => d.options.color)).toEqual(['#0ea5e9', '#16a34a']);
     expect(tooltip(dots[0]!)).toContain('Midway Stop');
     expect(tooltip(dots[1]!)).toContain('Park Gate');

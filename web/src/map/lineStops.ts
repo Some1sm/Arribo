@@ -7,7 +7,8 @@ import { parseCoordPair } from '../shared/coords';
 import { t } from '../shared/i18n/runtime';
 import { esc } from '../shared/text';
 import type { LineOnMap } from './types';
-import { bearingDeg, distanceM } from './vehicleMarkers';
+import { ArrowLayer } from './arrows';
+import { distanceM } from './vehicleMarkers';
 
 interface StopEntry {
   marker: L.Marker;
@@ -21,7 +22,7 @@ interface StopEntry {
 
 /**
  * A marker that stays where it is on the map. Leaflet moves every marker with `translate3d`, which gives each one
- * a graphics layer of its own; a line with a hundred stops and arrows had a hundred to put together on every frame.
+ * a graphics layer of its own; a line with a hundred stops had a hundred to put together on every frame.
  */
 const StillMarker = L.Marker.extend({
   _setPos(this: { _icon?: HTMLElement; _zIndex: number; options: L.MarkerOptions; _resetZIndex: () => void }, pos: L.Point) {
@@ -115,26 +116,11 @@ function paintDot(dot: HTMLElement, entry: { color: string; cancelled: boolean }
   style.animation = target ? 'pulse-dot 1.5s 2' : '';
 }
 
-/** An arrow about every `spacing` metres, pointing along the path. */
-export function directionArrows(path: readonly LatLon[], color: string, spacing = 800): L.Marker[] {
-  const arrows: L.Marker[] = [];
-  let walked = 0;
-  for (let i = 0; i + 1 < path.length; i++) {
-    const p1 = path[i]!;
-    const p2 = path[i + 1]!;
-    walked += distanceM(p1[0], p1[1], p2[0], p2[1]);
-    if (walked < spacing) continue;
-    walked = 0;
-    const html = `<div class="polyline-dir-glyph" style="transform: rotate(${bearingDeg(p1[0], p1[1], p2[0], p2[1])}deg); color: ${color};" aria-hidden="true">▲</div>`;
-    const icon = L.divIcon({ html, className: 'polyline-dir-arrow', iconSize: [14, 14], iconAnchor: [7, 7] });
-    arrows.push(new StillMarker([(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], { icon, interactive: false, keyboard: false }));
-  }
-  return arrows;
-}
-
 export interface RouteLayer {
   /** True when the route was drawn anew (and everything that lay on the old one should go). */
   draw: (line: LineOnMap) => boolean;
+  /** Whether the arrows show (they do at first). */
+  showArrows: (on: boolean) => void;
   setTarget: (id: string) => void;
   relabel: () => void;
   focus: (lat: number, lon: number, id?: string | null) => void;
@@ -150,6 +136,7 @@ const fingerprint = (path: readonly LatLon[] | null) => (path?.length ? `${path.
 
 export function createRouteLayer(map: L.Map, onStop: (stop: LineStop) => void): RouteLayer {
   const group = L.layerGroup().addTo(map);
+  const arrows = L.layerGroup().addTo(map);
   let entries: StopEntry[] = [];
   let primary: LatLon[] = [];
   let secondary: LatLon[] | null = null;
@@ -172,13 +159,13 @@ export function createRouteLayer(map: L.Map, onStop: (stop: LineStop) => void): 
 
   function polyline(path: LatLon[], color: string, style: L.PolylineOptions): void {
     lines.push(L.polyline(path, { color, lineCap: 'round', lineJoin: 'round', ...style }).addTo(group));
-    for (const arrow of directionArrows(path, color)) arrow.addTo(group);
   }
 
   function clear(): void {
     clearTimeout(open);
     clearTimeout(pulse);
     group.clearLayers();
+    arrows.clearLayers();
     entries = [];
     lines = [];
     primary = [];
@@ -217,11 +204,18 @@ export function createRouteLayer(map: L.Map, onStop: (stop: LineStop) => void): 
     if (primary.length > 1) polyline(primary, color, { weight: 4.5, opacity: 0.9 });
     secondary = line.secondaryPath && line.secondaryPath.length > 1 ? [...line.secondaryPath] : null;
     if (secondary) polyline(secondary, otherColor, { weight: 4, opacity: 0.85, dashArray: '8, 8' });
+    // After both lines, so that neither covers the arrows of the other.
+    if (primary.length > 1) arrows.addLayer(new ArrowLayer(primary, color));
+    if (secondary) arrows.addLayer(new ArrowLayer(secondary, otherColor));
     return true;
   }
 
   return {
     draw,
+    showArrows(on) {
+      if (on) arrows.addTo(map);
+      else arrows.remove();
+    },
     /** Styles the chosen stop on the markers there are; no marker is rebuilt. */
     setTarget(id) {
       const both = secondary !== null || entries.some((entry) => entry.secondary);

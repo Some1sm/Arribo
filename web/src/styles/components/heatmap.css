@@ -28,7 +28,3 @@
 .has-speeds .stop-marker-dot:not(.target, .cancelled, :hover) {
   transform: scale(0.5);
 }
-
-.has-speeds .polyline-dir-arrow {
-  display: none;
-}

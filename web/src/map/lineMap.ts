@@ -199,6 +199,7 @@ export const createLineMap: LineMapFactory = (element, { theme, handlers }): Lin
     setSpeeds(stretches) {
       speeds.clearLayers();
       element.classList.toggle('has-speeds', Boolean(stretches?.length));
+      route.showArrows(!stretches?.length);
       if (!stretches?.length) return;
       // The line's own colour would read as a speed: grey where nothing was measured.
       for (const path of [route.primary, route.secondary]) {
@@ -224,6 +225,7 @@ export const createLineMap: LineMapFactory = (element, { theme, handlers }): Lin
       vehicles.clear();
       speeds.clearLayers();
       element.classList.remove('has-speeds');
+      route.showArrows(true);
       clearTrail();
       sourceBadge();
       // The map stays for the next line, but behind the home page its canvas is megabytes for nothing.
