@@ -257,6 +257,7 @@ body .u-hidden {
 }
 
 .stop-tooltip-badge {
+  /* The ink of a line colour is set with it (map/lineStops.ts). */
   color: white;
   font-size: 10px;
   font-weight: 800;

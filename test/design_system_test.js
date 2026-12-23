@@ -241,7 +241,9 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     { sel: '.schematic-bus-active-count', bg: '--status-live-tint', fg: '--status-live' },
     { sel: '.schematic-hub-badge', bg: '--status-scheduled-tint', fg: '--status-scheduled' },
     { sel: '.btn-proximity-alarm', bg: '--status-estimated-tint', fg: '--status-estimated' },
-    { sel: '.disruption-tag', bg: '--status-estimated-tint', fg: '--status-estimated' }
+    { sel: '.disruption-tag', bg: '--status-estimated-tint', fg: '--status-estimated' },
+    { sel: '.map-popup-status-badge.layover', bg: '--status-regulating-tint', fg: '--status-regulating' },
+    { sel: '.map-popup-route-badge-layover', bg: '--status-regulating-tint', fg: '--status-regulating' }
   ];
   for (const { sel, bg, fg, forbidOpacity } of semanticPairedGuards) {
     const bodies = getRuleBodies(sel);
@@ -276,6 +278,7 @@ const tok = (theme, name) => resolve(theme, theme[name] ?? consts[name]);
     { sel: '.step-node.target', prop: 'color', tokName: '--status-estimated' },
     { sel: '.map-popup-metric-val.early', prop: 'color', tokName: '--status-scheduled' },
     { sel: '.map-popup-metric-val.ghost', prop: 'color', tokName: '--status-estimated' },
+    { sel: '.map-popup-metric-val.layover', prop: 'color', tokName: '--status-regulating' },
     { sel: '.nav-guide-badge', prop: 'color', tokName: '--status-scheduled' },
     { sel: '.drilldown-trip-delay.is-recovered', prop: 'color', tokName: '--status-live' },
     { sel: '.map-bus-counter-tag', prop: 'color', tokName: '--status-scheduled' }
