@@ -133,6 +133,7 @@ Timetables (`src/data/mataro_schedules*.json`), routes and stops (`data/cities/m
 | `ARRIBO_ROOT` | the binary's directory | Holds `public/` (built), `src/data/` and `data/` |
 | `GOGC` / `GOMEMLIMIT` | `50` / `384MiB` in compose | See *Memory* in [app/README.md](app/README.md) |
 | `ARRIBO_MOVENTIS` / `_MARESME` / `_ALL` / `_VALLES` | `1` in compose | Moventis stop-prediction pollers (`moventis.go`, ≥11s crawl-delay + backoff, `/api/moventis`), NAP feeds (`moventisnap*.go`), Vallès Sarbus + Lleida `120/121/122/401` (`moventisvalles.go`) |
+| `ARRIBO_MOVENTIS_SAMPLE` | unset (`1` on the preview) | With `ARRIBO_MOVENTIS` off: Moventis lines from saved files, marked as not live, no request to moventis.es (`moventissample.go`) |
 | `ARRIBO_MOVENTIS_LINES` | unset | Optional comma-separated Moventis line IDs overriding the default Mataró/Maresme list (`moventis.go`) |
 | `ARRIBO_AMB` / `ARRIBO_AMB_VEHICLES` / `AMB_API_KEY` | `1` / `1` / unset | AMB GTFS-RT trip updates (`amb.go`, `noHistory`) & Maresme/Casas live GPS (`ambvehicles.go`, requires `AMB_API_KEY`) |
 | `ARRIBO_TMOBILITAT` / `ARRIBO_HIFE` / `ARRIBO_MONBUS` | `1` in compose | TMB buses from T-mobilitat's open data (`tmobilitat.go`), Calafell GPS (`hife.go`), Monbus predictions (`monbus.go`) |

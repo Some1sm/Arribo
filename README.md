@@ -160,6 +160,7 @@ See [compose.yaml](compose.yaml) and [.env.example](.env.example) for the comple
 | `ARRIBO_RENFE_LD` | `1` in compose | Renfe AVE, Avant, Euromed, Intercity and the regional trains Rodalies lacks |
 | `ARRIBO_AMB` / `ARRIBO_AMB_VEHICLES` / `AMB_API_KEY` | `1` / `1` / unset | AMB Bus Metropolità trip updates & Maresme live GPS |
 | `ARRIBO_MOVENTIS` / `ARRIBO_MOVENTIS_MARESME` / `ARRIBO_MOVENTIS_ALL` / `ARRIBO_MOVENTIS_VALLES` | `1` in compose | Moventis stop-prediction pollers, NAP networks, Vallès Sarbus (`moventis_valles`), and Lleida `120/121/122/401` |
+| `ARRIBO_MOVENTIS_SAMPLE` | Unset | `1` with `ARRIBO_MOVENTIS` off lists the Moventis lines from saved files, marked as not live, without asking moventis.es (the preview at dev.arribo.cat) |
 | `ARRIBO_MOVENTIS_LINES` | Unset | Optional comma-separated Moventis line IDs overriding the default Mataró/Maresme list |
 | `ARRIBO_MCP` / `ARRIBO_MCP_TOKEN` | `1` in compose / unset | Read-only Streamable HTTP MCP endpoint at `/mcp` (`ARRIBO_MCP_TOKEN` requires `Authorization: Bearer <token>`) |
 | `ARRIBO_SAGALES` / `ARRIBO_GIRONA` / `ARRIBO_REUS` / `ARRIBO_RUBIBUS` / `ARRIBO_HIFE` / `ARRIBO_MONBUS` / `ARRIBO_TARRAGONA` / `ARRIBO_GENCAT_BUS` / `ARRIBO_CATALONIA_URBAN` | `1` in compose | Regional & urban Catalonia bus feeds |

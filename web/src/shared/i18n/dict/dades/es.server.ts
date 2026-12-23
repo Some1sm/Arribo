@@ -11,6 +11,7 @@ export default {
   'dades.server.fgc': 'Hora prevista que FGC publica en tiempo real (GTFS-RT), comparada con el horario oficial publicado (GTFS) en cada estación, justo cuando el tren pasa.',
   'dades.server.monbus': 'Previsiones de paso de la web de Monbus (La Hispano Igualadina), comparadas con el horario de la Generalitat (fuente no oficial). Solo sus líneas: el resto de interurbanos no publican tiempo real.',
   'dades.server.moventis': 'Previsiones de paso de la web de Moventis (fuente no oficial), comparadas con el horario. La posición es el GPS de la app del AMB (fuente no oficial) en las líneas que aparecen en ella; en las demás se estima con las previsiones.',
+  'dades.server.moventisSample': 'Muestra guardada de la web de Moventis (fuente no oficial): líneas, paradas, recorridos y horarios. No hay buses ni previsiones en directo.',
   'dades.server.sarfa': 'Previsiones en tiempo real de Moventis Sarfa (Costa Brava y Girona, moventis.es, fuente no oficial) y horarios oficiales GTFS vía NAP 1576. Sin GPS.',
   'dades.server.costa': 'Previsiones en tiempo real de Moventis Costa (Blanes, Lloret, Tossa, Malgrat, moventis.es, fuente no oficial) y horarios oficiales GTFS vía NAP 1577. Sin GPS.',
   'dades.server.lleida': 'Previsiones en tiempo real de Autobusos de Lleida (moventis.es, fuente no oficial) y horarios oficiales GTFS vía NAP 1579. Sin GPS.',

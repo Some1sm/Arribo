@@ -37,6 +37,9 @@ services:
       # Off: these ask for few requests per address (Moventis: one every 10 s)
       # or use an app's key. A second poller could get production blocked too.
       - ARRIBO_MOVENTIS=0
+      # Its lines come from files production saved, marked as not live: the
+      # deployment copies them and nothing asks moventis.es.
+      - ARRIBO_MOVENTIS_SAMPLE=1
       - ARRIBO_MOVENTIS_MARESME=0
       - ARRIBO_MOVENTIS_ALL=0
       - ARRIBO_MOVENTIS_VALLES=0

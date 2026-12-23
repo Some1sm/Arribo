@@ -280,7 +280,7 @@ func (k *Worker) boot() {
 		stopUsual()
 	}
 	stopRt := startGtfsRtPollers()
-	stopMov := startMoventisPoller()
+	stopMov := startMoventis()
 	stopSag := startSagalesPoller()
 	stopAmbV := startAmbVehiclesPoller()
 	stopGir := startGironaPoller()

@@ -11,6 +11,7 @@ export default {
   'dades.server.fgc': 'The predicted time FGC publishes in real time (GTFS-RT), compared with the official published timetable (GTFS) at each station, just as the train passes.',
   'dades.server.monbus': 'Arrival predictions from the Monbus website (La Hispano Igualadina), compared with the Generalitat timetable (unofficial source). Its own lines only: the other intercity operators publish no real time.',
   'dades.server.moventis': 'Arrival predictions from the Moventis website (unofficial source), compared with the timetable. The position is the GPS of the AMB app (unofficial source) on the lines it covers; on the rest it is estimated from the predictions.',
+  'dades.server.moventisSample': 'Saved sample of the Moventis website (unofficial source): lines, stops, routes and timetables. There are no live buses or predictions.',
   'dades.server.sarfa': 'Real-time predictions of Moventis Sarfa (Costa Brava and Girona, moventis.es, unofficial source) and official GTFS timetables via NAP 1576. No GPS.',
   'dades.server.costa': 'Real-time predictions of Moventis Costa (Blanes, Lloret, Tossa, Malgrat, moventis.es, unofficial source) and official GTFS timetables via NAP 1577. No GPS.',
   'dades.server.lleida': 'Real-time predictions of Autobusos de Lleida (moventis.es, unofficial source) and official GTFS timetables via NAP 1579. No GPS.',

@@ -521,6 +521,9 @@ func movErrText(err error) string {
 // Moventis buses. No lock, no database: it reads the pollers' published snapshots.
 func (s *Server) hMoventis(q *xreq, res *xres) error {
 	p := movLive.Load()
+	if p.isSample() {
+		p = nil // no bus and no prediction in it
+	}
 	box := parseTrainBox(qvStr(q, "bbox"))
 	includeVehicles := qvStr(q, "includeVehicles") != "false"
 	now := time.Now()

@@ -218,7 +218,7 @@ func movFetchStopLive(ctx context.Context, p *movPoller, s *movStatic, lineID, s
 		return etas, at, true
 	}
 	movOnDemandMu.Unlock()
-	if cachedOnly(ctx) {
+	if cachedOnly(ctx) || p.isSample() {
 		return nil, time.Time{}, false
 	}
 

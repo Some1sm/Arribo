@@ -20,6 +20,7 @@ jobs:
       image: docker:latest
     env:
       TARGET: /home/server/containers/apps-dave/arribo-dev
+      LIVE_DATA: /home/server/containers/apps-dave/arribo/data
     steps:
       - name: Fetch Repository
         uses: http://forgejo:3000/vps-common/forgejo-actions/checkout@v1.1
@@ -44,6 +45,20 @@ jobs:
           mkdir -p "$TARGET/data/cities"
           cp -rf data/cities/mataro "$TARGET/data/cities/"
           cd "$TARGET"
+          # The Moventis lines and the speeds of past trips, as production last
+          # saved them (ARRIBO_MOVENTIS_SAMPLE). Production's files are only read.
+          # The preview writes its speeds when it stops, so it stops first.
+          docker compose stop
+          mkdir -p data/moventis
+          for f in moventis/static.json moventis/schedules.json live_speeds.json; do
+            if [ -f "$LIVE_DATA/$f" ]; then
+              cp -f "$LIVE_DATA/$f" "data/$f"
+              chown 1000:1000 "data/$f"
+            else
+              echo ">>> production has no $f: the preview keeps what it had"
+            fi
+          done
+          chown 1000:1000 data/moventis
           docker compose up -d
           for i in $(seq 1 120); do
             status=$(docker inspect -f '{{.State.Health.Status}}' arribo-dev 2>/dev/null || echo missing)

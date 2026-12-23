@@ -799,6 +799,14 @@ run on the way to `main`.
   unofficial AMB positions are off, because a second poller from the same
   address could get production blocked. The history of those networks stops at the day of the
   copy, so they drop out of the reports.
+- **Moventis, saved:** its Maresme lines (C-10 and the rest) are listed all the
+  same, from files production saved (`ARRIBO_MOVENTIS_SAMPLE=1`,
+  `app/moventissample.go`). Each deployment copies `moventis/static.json`,
+  `moventis/schedules.json` and `live_speeds.json` from production's `data/`,
+  which is only read. The lines, stops, paths, timetables and past speeds are
+  real but old; there are no buses and no predictions, the operator is called
+  "Moventis (mostra desada, no en directe)", and the program cannot ask
+  moventis.es in this mode.
 
 **Fresh data from production.** In the preview's folder; production stays up and
 its file is only read:
