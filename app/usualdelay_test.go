@@ -144,7 +144,7 @@ func TestUsualDelayPerStop(t *testing.T) {
 			visit("fgc", "S1", "Gràcia", "", true, 9, at)
 		}
 	})
-	table := map[usualKey]int8{}
+	table := newUsualTable()
 	r, err := h.acquireReaderCtx(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -155,10 +155,10 @@ func TestUsualDelayPerStop(t *testing.T) {
 		}
 	}
 	r.close()
-	if len(table) != 2 {
-		t.Errorf("table: %v", table)
+	if len(table.mins) != 2 {
+		t.Errorf("table: %v %v", table.places, table.mins)
 	}
-	s.perStop.Store(&table)
+	s.perStop.Store(table)
 
 	now := usualTime(t, "2026-12-22 07:50")
 	board := O("stop", O("name", "Hospital de Mataró"), "departures", []any{
@@ -182,4 +182,27 @@ func TestUsualDelayPerStop(t *testing.T) {
 	}
 	addUsualDelays(nil, "mataro", "", now)
 	withUsualDelaysEach(O("1", O("error", "x", "departures", []any{})), "")
+}
+
+// A place's four texts are kept once, not once for each of its hours.
+func TestUsualTableSharesPlaces(t *testing.T) {
+	table := newUsualTable()
+	here := usualPlace{"fgc", "S1", "gràcia", ""}
+	there := usualPlace{"fgc", "S1", "provença", ""}
+	for hour := uint8(0); hour < 24; hour++ {
+		table.set(here, 0, hour, int8(hour))
+		table.set(there, 1, hour, 5)
+	}
+	if len(table.places) != 2 || len(table.mins) != 48 {
+		t.Fatalf("%d places, %d hours", len(table.places), len(table.mins))
+	}
+	if m, ok := table.of(here, 0, 7); !ok || m != 7 {
+		t.Errorf("here at 7: %d %v", m, ok)
+	}
+	if _, ok := table.of(here, 1, 7); ok {
+		t.Error("another kind of day")
+	}
+	if _, ok := table.of(usualPlace{"fgc", "S2", "gràcia", ""}, 0, 7); ok {
+		t.Error("another line")
+	}
 }
