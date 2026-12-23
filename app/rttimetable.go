@@ -154,6 +154,7 @@ func (t *rtTimetable) stopName(ctx context.Context, stopID string) string {
 // rtRoute is one line of an imported timetable, for the line catalog.
 type rtRoute struct {
 	Code, DisplayCode, Name, Color, TextColor, SubAgency string
+	SourceCode                                           string // DisplayCode before labelLine changed it
 	RouteType                                            int
 	RouteIDs                                             []string // underlying GTFS route_id(s) for cross-feed matching
 }

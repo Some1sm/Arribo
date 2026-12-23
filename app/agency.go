@@ -258,7 +258,7 @@ func railCatalog() (lines []any, ops []any) {
 				"agency", lineCompany(info, r), "agencyId", info.ID, "group", info.ID, "mode", catalogLineModeLabel(info, disp),
 				"directions", []any{}, "trackable", false,
 				"lineRef", info.ID+":"+r.Code, "openable", hasProfile,
-			), info, r, disp))
+			), info, r))
 			emitted++
 		}
 		if emitted == 0 {

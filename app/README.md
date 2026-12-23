@@ -83,6 +83,10 @@ Modules added after the Mataró port (all in `app/`):
   (Catalonia-wide interurban GTFS), and `cataloniaurban.go` (TUS Sabadell,
   TMESA Terrassa, Rubíbus and ATM urban networks). The last two hold the lines of
   about 130 companies: `operatornames.go` (`lineCompany`) names the one to show.
+- What a line is called on screen: `linelabels.go` and its reviewed table `linelabels.tsv`, applied when a
+  catalogue is published. `rtRoute.Code` is the key (links, favourites, history) and never changes,
+  `displayCode()` is what people see (`Bus` when the line has no code in public), `sourceCode()` is what two
+  sources are matched on, `searchCode()` what the search finds.
 - **Planner and platform services:** `fares.go` (ATM GTFS-Fares v2 and the
   override fare table `src/data/fares.json`) and `mcp.go` and `mcptrip.go` (read-only
   Streamable HTTP MCP endpoint `/mcp`, also for planning trips, enabled with `ARRIBO_MCP=1` or

@@ -1234,7 +1234,7 @@ func ambCatalogRouteIndex(op *rtCatalogOp) map[string][]rtRoute {
 		if r.Code == "" {
 			continue
 		}
-		disp := r.displayCode()
+		disp := r.sourceCode()
 		addCandidate(disp, r)
 		addCandidate(r.Code, r)
 		if trimmed := strings.TrimLeft(strings.TrimSpace(r.Code), "0"); trimmed != "" {
@@ -1883,7 +1883,7 @@ func ambLineBuses(agencyID, code, direction string, now time.Time) (buses []any,
 	liveTrips := ambLiveTripMap()
 	lookupKeys := []string{code}
 	if inCatalog {
-		if disp := route.displayCode(); disp != "" && !strings.EqualFold(disp, code) {
+		if disp := route.sourceCode(); disp != "" && !strings.EqualFold(disp, code) {
 			lookupKeys = append([]string{disp}, lookupKeys...)
 		}
 		for _, rid := range route.RouteIDs {

@@ -24,12 +24,15 @@ var companyAliases = []struct{ part, label string }{
 	{"castromil", "Monbus (Castromil)"},
 	{"monbus", "Monbus"},
 	{".lio", "liO Occitanie"},
-	{"graells at, lhife", "Alsina Graells i HIFE"},
-	{"alsina graells", "Alsina Graells"},
+	{"graells at, lhife", "ALSA (Alsina Graells) i HIFE"},
+	{"alsina graells", "ALSA (Alsina Graells)"},
 	{"fuente en segures", "HIFE"},
 	{"teisa", "TEISA"},
 	{"y josé plana, empresa plana", "Empresa Plana"},
 	{"nex continental", "ALSA"},
+	{"cintoi bus, sl", "BusGarraf (Cintoi Bus)"},
+	{"la vallesana", "Moventis (La Vallesana)"},
+	{"priorat i dom", "Transports Públics del Priorat i Domènech"},
 	{"montferri h", "Montferri Hermanos"},
 	{"nostreserveis", "Nostreserveis"},
 	{"barrera", "Autocars Barrera"},
@@ -96,12 +99,12 @@ func titleWords(s string) string {
 // catalogSubOperatorLabel is the company of a gencat_bus or atm_urban line, ""
 // for the other operators; Abrera's town lines (ABR-) are Monbus even when the
 // feed leaves the company out.
-func catalogSubOperatorLabel(info operatorInfo, published, disp string) string {
+func catalogSubOperatorLabel(info operatorInfo, published, code string) string {
 	if info.ID != gencatBusAgencyID && info.ID != atmUrbanAgencyID {
 		return ""
 	}
 	label := gencatSubOperatorLabel(published)
-	if label == "" && info.ID == atmUrbanAgencyID && strings.HasPrefix(strings.ToUpper(disp), "ABR-") {
+	if label == "" && info.ID == atmUrbanAgencyID && strings.HasPrefix(strings.ToUpper(code), "ABR-") {
 		return "Monbus (La Hispano Igualadina)"
 	}
 	return label
@@ -112,7 +115,7 @@ func catalogSubOperatorLabel(info operatorInfo, published, disp string) string {
 func lineCompany(info operatorInfo, r rtRoute) string { return lineCompanyOr(info, r, info.Name) }
 
 func lineCompanyOr(info operatorInfo, r rtRoute, fallback string) string {
-	if label := catalogSubOperatorLabel(info, r.SubAgency, r.displayCode()); label != "" {
+	if label := catalogSubOperatorLabel(info, r.SubAgency, r.Code); label != "" {
 		return label
 	}
 	return fallback
@@ -140,7 +143,7 @@ func stopCompanies(info operatorInfo, lines []catalogStopLine, fallback string) 
 	var names []string
 next:
 	for _, l := range lines {
-		label := catalogSubOperatorLabel(info, l.SubAgency, l.displayCode())
+		label := catalogSubOperatorLabel(info, l.SubAgency, l.Code)
 		if label == "" {
 			continue
 		}
@@ -164,8 +167,8 @@ next:
 // the company of a shared file: the operator lists and filters go by group. The
 // licence attribution and the realtime tier stay on the operator entry and in
 // the line details.
-func enrichCatalogLineMeta(lineObj *Obj, info operatorInfo, r rtRoute, disp string) *Obj {
-	if label := catalogSubOperatorLabel(info, r.SubAgency, disp); label != "" {
+func enrichCatalogLineMeta(lineObj *Obj, info operatorInfo, r rtRoute) *Obj {
+	if label := catalogSubOperatorLabel(info, r.SubAgency, r.Code); label != "" {
 		lineObj.Set("subAgency", label)
 		lineObj.Set("groupName", info.Name)
 	}

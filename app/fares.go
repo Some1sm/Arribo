@@ -442,7 +442,7 @@ func fareLegsOf(itin *Obj) ([]fareLeg, bool) {
 		if !okb || !oka {
 			return nil, false
 		}
-		lineCode := l.Str("lineCode")
+		lineCode := legLine(l)
 		if lineCode == "" {
 			lineCode = l.Str("lineId")
 		}

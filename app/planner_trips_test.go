@@ -119,7 +119,7 @@ func TestPlannerTripsOnRealTimetables(t *testing.T) {
 	})
 	t.Run("late at night inside Mataro the night bus is found", func(t *testing.T) {
 		routes, _ := plan(t, "2026-12-22 23:30", 41.5333, 2.44474, 41.5553, 2.42927)
-		has(t, routes, "L0109 23:50-00:02")
+		has(t, routes, "N80 23:50-00:02")
 	})
 	t.Run("the night the clocks go forward", func(t *testing.T) {
 		routes, _ := plan(t, "2027-03-28 01:30", 41.37986, 2.14102, 41.38861, 2.15108)

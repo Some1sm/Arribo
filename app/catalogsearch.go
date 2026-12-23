@@ -290,7 +290,7 @@ func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCata
 			mode := routeModeFor(*info, disp)
 			suppressed := mode == "bus" && dedup.isSuppressed(info.ID, r.Code)
 			if !suppressed {
-				fCode := foldStationName(disp)
+				fCode := foldStationName(r.searchCode())
 				fCompany := fAgency
 				if company := lineCompany(*info, *r); company != info.Name {
 					fCompany = foldStationName(company)
@@ -432,11 +432,16 @@ func searchOperatorStops(ops []operatorInfo, q string, limit int) []any {
 	out := make([]any, 0, len(hits))
 	for _, h := range hits {
 		first := h.lines[0]
-		codes := make([]any, len(h.lines))
-		names := make([]string, len(h.lines))
-		for i, l := range h.lines {
+		codes := make([]any, 0, len(h.lines))
+		names := make([]string, 0, len(h.lines))
+		for _, l := range h.lines {
 			disp := l.displayCode()
-			codes[i], names[i] = disp, disp
+			if !slices.Contains(codes, any(disp)) {
+				codes = append(codes, disp)
+				if disp != noPublicCode {
+					names = append(names, disp)
+				}
+			}
 		}
 		var color any
 		if first.Color != "" {
@@ -446,7 +451,10 @@ func searchOperatorStops(ops []operatorInfo, q string, limit int) []any {
 		if short == "" {
 			short = h.agency.Name
 		}
-		short = stopCompanies(*h.agency, h.lines, short)
+		zone := stopCompanies(*h.agency, h.lines, short)
+		if len(names) > 0 {
+			zone += " · " + strings.Join(names, ", ")
+		}
 		out = append(out, O(
 			"type", "stop",
 			"lineId", h.agency.ID+":"+first.Code,
@@ -456,7 +464,7 @@ func searchOperatorStops(ops []operatorInfo, q string, limit int) []any {
 			"stopId", h.stopID,
 			"stopName", h.name,
 			"code", h.stopID,
-			"zone", short+" · "+strings.Join(names, ", "),
+			"zone", zone,
 			"directionText", "",
 			"destinations", []any{},
 			"isTrain", h.mode == "rail",
@@ -496,7 +504,7 @@ func isLineCodeQuery(q string, found ...[]any) bool {
 	}
 	for _, lines := range found {
 		for _, x := range lines {
-			if line, ok := x.(*Obj); ok && compact(jsString(line.Get("lineCode"))) == want {
+			if line, ok := x.(*Obj); ok && line.Str("lineCode") != noPublicCode && compact(line.Str("lineCode")) == want {
 				return true
 			}
 		}

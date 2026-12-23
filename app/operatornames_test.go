@@ -5,8 +5,8 @@ import "testing"
 func TestCompaniesOfTheSharedFilesHaveTheNamesRidersKnow(t *testing.T) {
 	for published, want := range map[string]string{
 		".liO 31": "liO Occitanie", ".liO 66": "liO Occitanie",
-		"ALSINA GRAELLS": "Alsina Graells", "SA Alsina Graells de Auto Transportes": "Alsina Graells",
-		"Grup d'empreses: SA Alsina Graells AT, LHIFE": "Alsina Graells i HIFE",
+		"ALSINA GRAELLS": "ALSA (Alsina Graells)", "SA Alsina Graells de Auto Transportes": "ALSA (Alsina Graells)",
+		"Grup d'empreses: SA Alsina Graells AT, LHIFE": "ALSA (Alsina Graells) i HIFE",
 		"HIFE": "HIFE", "La Hispano de Fuente en Segures, SA (HIFE)": "HIFE",
 		"HIFE - Hispano de Fuente en Segures, SA":       "HIFE",
 		"Transports Elèctrics Interurbans, SA -TEISA-":  "TEISA",
@@ -53,7 +53,7 @@ func TestALineShowsItsCompanyAndNotTheFileItComesFrom(t *testing.T) {
 	if got := lineCompany(rubibusOperator, rtRoute{Code: "L1", SubAgency: "Rubíbus, SA"}); got != rubibusOperator.Name {
 		t.Errorf("Rubí = %q", got)
 	}
-	obj := enrichCatalogLineMeta(O("agency", lineCompany(atmUrbanOperator, lio)), atmUrbanOperator, lio, "LIO-395")
+	obj := enrichCatalogLineMeta(O("agency", lineCompany(atmUrbanOperator, lio)), atmUrbanOperator, lio)
 	if obj.Str("groupName") != atmUrbanOperator.Name || obj.Str("agency") != "liO Occitanie" {
 		t.Errorf("catalogue line = %v", toJSON(obj))
 	}

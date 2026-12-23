@@ -865,7 +865,7 @@ var (
 // schedule matching. Multi-code display names (e.g. "551 553", "591 BUC",
 // "470 L5") are split via gencatNormCodeCandidates, raw r.Code is indexed as
 // an exact key for explicit aliases in gencatBusScheduleAliases, and leading
-// L0/0 prefixes are stripped ONLY when r.displayCode() equals r.Code so
+// L0/0 prefixes are stripped ONLY when r.sourceCode() equals r.Code so
 // internal concession IDs (e.g. L0618 for B1) never alias unrelated lines.
 func buildGencatScheduleIndex(op *rtCatalogOp) *gencatScheduleIndex {
 	if op == nil || len(op.Lines) == 0 {
@@ -907,7 +907,7 @@ func buildGencatScheduleIndex(op *rtCatalogOp) *gencatScheduleIndex {
 			bounds:        bounds,
 			dedicatedOps:  dedicatedOps,
 		}
-		disp := r.displayCode()
+		disp := r.sourceCode()
 		for _, cand := range gencatNormCodeCandidates(disp) {
 			addCode(cand, entry)
 		}

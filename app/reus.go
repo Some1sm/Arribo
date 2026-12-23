@@ -520,7 +520,7 @@ func reusEstimateLineBusRecords(route rtRoute, prof *rtLineProfile, direction st
 				"vehicleRef", vid,
 				"label", route.Code+"-"+vid,
 				"lineId", ref,
-				"lineCode", route.Code,
+				"lineCode", route.displayCode(),
 				"lineRef", ref,
 				"lineName", strOrNil(route.Name),
 				"color", color,

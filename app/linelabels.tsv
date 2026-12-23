@@ -1,0 +1,399 @@
+# How the lines are shown when their source does not say it, or says it wrong.
+# Read by app/linelabels.go. One line each: agency, code of the source (the key of
+# the links, never changed), code to show ("-": it has none in public), name,
+# company; an empty field leaves what the source says. Where each one comes from:
+# docs/research/catalonia-2026/14-labels/, read on 23 December 2026.
+
+# Rodalies (Renfe's file names some lines after a part of their trips).
+# rodalies.gencat.cat, linies i estacions, regionals
+renfe_rodalies	R11		Barcelona Sants - Portbou
+renfe_rodalies	R13		Barcelona Estació de França - Lleida per Valls
+renfe_rodalies	R14		Barcelona Estació de França - Lleida per Tarragona i Reus
+renfe_rodalies	R15		Barcelona Estació de França - Reus - Riba-roja d'Ebre
+renfe_rodalies	RG1		L'Hospitalet de Llobregat - Figueres / Portbou
+
+# TRAM. T4 ends at Verdaguer since the lines were joined (barcelona.cat, 10 September 2026)
+tram_tbs	T4		Verdaguer - Estació de Sant Adrià
+tram_tbx	T2		Llevant-Les Planes - Francesc Macià
+tram_tbx	T3		Sant Feliu (Consell Comarcal) - Francesc Macià
+
+# TMESA Terrassa: tmesa.com/es/linia. Its file loses the apostrophes
+tmesa_terrassa	2		Les Arenes - Rambla d'Ègara
+tmesa_terrassa	4		Can Parellada - Ca n'Aurell
+tmesa_terrassa	12		C.P. de Vista Alegre - Rambla d'Ègara
+tmesa_terrassa	13		Can Gonteres - Rambla d'Ègara
+tmesa_terrassa	16	BUS DNIT	Bus nocturn
+
+# Moventis. Lleida: moventis.es/es/zonas/lleida; Costa: the operator's leaflets; Sarfa: the line's own name
+moventis_lleida	6		Mercat Bordeta Agrònoms Tanatori
+moventis_lleida	7		Costa Magraners - Av. Sant Pere
+moventis_lleida	9		Polígons
+moventis_lleida	16		Ciutat Jardí
+moventis_lleida	BT		Bus Turístic
+moventis_lleida	N1		Magraners - Secà - Balàfia
+moventis_costa	L1 LLO/BLA	L1
+moventis_costa	L2 BL/URBÀ	L2
+moventis_costa	L4 BLA-REN	L4
+moventis_costa	L4M		Urbà Malgrat de Mar
+moventis_costa	L5PALAFOLL	L5
+moventis_costa	L53 BLANES	L53	Blanes · Valldolitg - Barris - Campings - Port
+moventis_costa	L69		Tossa - Lloret - Blanes RENFE
+moventis_sarfa	31	e6	Roses - Figueres
+moventis_sarfa	44	e3	Girona - Palamós - Palafrugell
+moventis_tcc	SSDA L1	L1
+
+# Bus Manresa: Guia Manresabús 1025 (web.manresa.cat), timetables of 20 October 2025.
+# e9: sagales.com lists its three branches
+sagales	L 1	L1	Manresa · Balconada
+sagales	L 2	L2	Manresa · La Parada
+sagales	L 3	L3	Manresa · Mion
+sagales	L 4	L4	Manresa · Font - Valldaura
+sagales	L 5	L5	Manresa · Sant Pau - Viladordis
+sagales	L 8	L8	Manresa · Perimetral - Estacions
+sagales	FB	L6	Manresa · Balconada (festius)
+sagales	FP	L7	Manresa · La Parada (festius)
+sagales	N9	L9	Manresa · Balconada (nocturn)
+sagales	N10	L10	Manresa · La Parada (nocturn)
+sagales	e9		Barcelona - Caldes de Montbui / Sant Feliu de Codines / Santa Maria d'Oló
+
+# The ATM's file (atm_urban). A town's prefix comes off by rule (atmUrbanShownCode);
+# here are the codes that are not the town's code and a remainder
+atm_urban	VAL-L1	L1		HIFE
+atm_urban	VAL-L1diss	L1		HIFE
+atm_urban	VAL-L2	L2		HIFE
+atm_urban	VAL-L2diss	L2		HIFE
+atm_urban	VAL-L2p	L2		HIFE
+atm_urban	TOR-L2A	L2
+atm_urban	TOR-L3A	L3
+atm_urban	TOR-LDA	LD
+atm_urban	BAL-L1-L4	L1/L4	Balaguer · Línies 1 i 4
+atm_urban	BAL-L2-L3	L2/L3	Balaguer · Línies 2 i 3 (escolar)
+atm_urban	OLO-LA	L-A
+atm_urban	OLO-LB	L-B
+atm_urban	OLO-LC	L-C
+atm_urban	OLO-LD	L-D
+atm_urban	EMP-Verda	Verda
+atm_urban	EMP-Groga	Groga
+atm_urban	EMP-VermellaDLLDISS	Vermella
+atm_urban	EMP-VermellaDMGFEST	Vermella
+atm_urban	TRD-Citybus	Citybus
+atm_urban	TRD-Línia 3 Temporal	L3
+atm_urban	AND-Llei-Andor	-	Lleida - Andorra (internacional)
+atm_urban	AND-And-Lleida	-	Andorra - Lleida (internacional)
+atm_urban	AND-Bcn-Andor	-	Barcelona - Andorra (internacional)
+atm_urban	AND-And-Bcn I	-	Andorra - Barcelona (internacional)
+atm_urban	AND-Bcn-Ball-A	-	Barcelona - Balltarga - Andorra
+
+# The Generalitat's file (gencat_bus). It has an internal number for every line.
+# Girona's town lines: web2.girona.cat/tmg
+gencat_bus	L0968	L3	Girona (pl. Joan Brossa) - Salt (per carrer Major)
+gencat_bus	L1383	L4	Girona - Salt (per Espai Gironès)
+gencat_bus	L1665	L6	Sarrià de Ter - Girona - Vila-roja
+gencat_bus	L1800	L9	Girona (UdG Montilivi) - Salt (per Emili Grahit)
+gencat_bus	L2021	L16	Sant Julià de Ramis - Sarrià de Ter - Girona - Vila-roja
+
+# The code is in the line's own name
+gencat_bus	L0440	e2
+gencat_bus	L1898	R1	Clic.cat Ripollès · Camprodon - Setcases
+gencat_bus	L1899	R2	Clic.cat Ripollès · Camprodon - Beget
+gencat_bus	L1900	R3	Clic.cat Ripollès · Ripoll - Vallfogona del Ripollès
+gencat_bus	L1901	R4	Clic.cat Ripollès · Ripoll - la Farga de Bebié
+gencat_bus	L2181	R5	Clic.cat Ripollès · Ripoll - Sant Joan de les Abadesses - Ogassa
+gencat_bus	L2263	R1	Clic.cat de la Vall de Llémena
+gencat_bus	L2260	R2	Clic.cat Sant Gregori - Canet d'Adri
+gencat_bus	L2179	R2	Clic.cat Baix Empordà · La Bisbal d'Empordà - Casavells
+gencat_bus	L2170	TA1	Prat de Compte - El Pinell de Brai - Gandesa (Clic.cat)
+gencat_bus	L2171	TA2	Arnes - Horta de Sant Joan - Bot - Gandesa (Clic.cat)
+gencat_bus	L2172	TA3	Caseres - Gandesa (Clic.cat)
+gencat_bus	L2173	TA4	Batea - Gandesa (Clic.cat)
+gencat_bus	L2174	TA5	La Pobla de Massaluca - Vilalba dels Arcs - Gandesa (Clic.cat)
+gencat_bus	L2175	TA6	La Fatarella - Corbera d'Ebre - Gandesa (Clic.cat)
+
+# busgarraf.cat's list of lines
+gencat_bus	L2209	e15.3
+
+# ATM Lleida's public codes: atmlleida.cat/horaris, matched by the ends of the line
+gencat_bus	L0576	901
+gencat_bus	L0288	701
+gencat_bus	L0101	131
+gencat_bus	L1446	807
+gencat_bus	L1652	126
+gencat_bus	L0057	103
+gencat_bus	L0092	704
+gencat_bus	L0056	205
+gencat_bus	L0462	904
+gencat_bus	L0825	112
+gencat_bus	L0696	806
+gencat_bus	L0011	102
+gencat_bus	L1748	311
+gencat_bus	L1598	301
+gencat_bus	L1753	509
+gencat_bus	L0399	110
+gencat_bus	L0747	309
+gencat_bus	L0695	503
+gencat_bus	L0578	114
+gencat_bus	L0732	116
+gencat_bus	L0165	308
+gencat_bus	L0020	124
+gencat_bus	L0431	305
+gencat_bus	L0246	505
+gencat_bus	L0393	903
+gencat_bus	L0243	504
+gencat_bus	L1751	508
+gencat_bus	L0292	602
+gencat_bus	L1747	315
+gencat_bus	L0247	507
+gencat_bus	L0245	109
+gencat_bus	L0729	115
+gencat_bus	L0022	201
+gencat_bus	L0731	313
+gencat_bus	L2206	607
+gencat_bus	L1103	707
+gencat_bus	L0392	809
+gencat_bus	L1536	NL1	Lleida - la Granja d'Escarp
+gencat_bus	L1871	304
+gencat_bus	L0063	111
+gencat_bus	L0889	113
+gencat_bus	L0066	603
+gencat_bus	L1537	NL2	Lleida - Alfarràs
+gencat_bus	L1565	207
+gencat_bus	L1105	601
+gencat_bus	L1714	101
+gencat_bus	L0184	123
+gencat_bus	L0972	206
+gencat_bus	L0415	705
+gencat_bus	L0131	810
+gencat_bus	L0857	118
+gencat_bus	L0503	105
+gencat_bus	L0394	805
+gencat_bus	L0606	104
+gencat_bus	L0386	119
+gencat_bus	L0679	127
+gencat_bus	L0814	204
+gencat_bus	L1112	706
+gencat_bus	L1821	708
+gencat_bus	L0158	808
+gencat_bus	L0801	310
+gencat_bus	L1749	318
+gencat_bus	L0730	312
+gencat_bus	L0395	801
+gencat_bus	L0010	203
+gencat_bus	L0064	302
+gencat_bus	L1841	316
+gencat_bus	L1845	317
+gencat_bus	L0581	402
+gencat_bus	L0248	506
+gencat_bus	L1752	510
+gencat_bus	L1750	511
+gencat_bus	L1791	512
+gencat_bus	L1754	513
+gencat_bus	L1730	202
+gencat_bus	L0570	307
+gencat_bus	L1756	319
+gencat_bus	L1647	709
+gencat_bus	L1589	303
+
+# Small lines whose licence holder is a person: the file gives the person's name as the company
+gencat_bus	L0012			Operador local
+gencat_bus	L0023			Operador local
+gencat_bus	L0032			Operador local
+gencat_bus	L0035			Operador local
+gencat_bus	L0037			Operador local
+gencat_bus	L0041			Operador local
+gencat_bus	L0043			Operador local
+gencat_bus	L0164			Operador local
+gencat_bus	L0185			Operador local
+gencat_bus	L0186			Operador local
+gencat_bus	L0193			Operador local
+gencat_bus	L0219			Operador local
+gencat_bus	L0235			Operador local
+gencat_bus	L0279			Operador local
+gencat_bus	L0281			Operador local
+gencat_bus	L0287			Operador local
+gencat_bus	L0296			Operador local
+gencat_bus	L0297			Operador local
+gencat_bus	L0315			Operador local
+gencat_bus	L0383			Operador local
+gencat_bus	L0384			Operador local
+gencat_bus	L0423			Operador local
+gencat_bus	L0426			Operador local
+gencat_bus	L0443			Operador local
+gencat_bus	L0445			Operador local
+gencat_bus	L0504			Operador local
+gencat_bus	L0515			Operador local
+gencat_bus	L0610			Operador local
+gencat_bus	L0613			Operador local
+gencat_bus	L0699			Operador local
+gencat_bus	L0734			Operador local
+gencat_bus	L0748			Operador local
+gencat_bus	L0749			Operador local
+gencat_bus	L0812			Operador local
+gencat_bus	L0839			Operador local
+gencat_bus	L0840			Operador local
+gencat_bus	L0841			Operador local
+gencat_bus	L0842			Operador local
+gencat_bus	L0843			Operador local
+gencat_bus	L0844			Operador local
+gencat_bus	L0845			Operador local
+gencat_bus	L0846			Operador local
+gencat_bus	L0847			Operador local
+gencat_bus	L0848			Operador local
+gencat_bus	L0850			Operador local
+gencat_bus	L0854			Operador local
+gencat_bus	L0855			Operador local
+gencat_bus	L0860			Operador local
+gencat_bus	L0891			Operador local
+gencat_bus	L0892			Operador local
+gencat_bus	L0975			Operador local
+gencat_bus	L1021			Operador local
+gencat_bus	L1026			Operador local
+gencat_bus	L1032			Operador local
+gencat_bus	L1059			Operador local
+gencat_bus	L1090			Operador local
+gencat_bus	L1603			Operador local
+gencat_bus	L1612			Operador local
+gencat_bus	L1648			Operador local
+gencat_bus	L1880			Operador local
+gencat_bus	L1882			Operador local
+gencat_bus	L1918			Operador local
+
+# AMB's own names: www.ambmobilitat.cat, one page per line
+amb	87		Metro Horta - Madrazo / FGC Gràcia
+amb	A1		Aerobús (Pl. Catalunya - Aeroport Terminal T1)
+amb	B14		Sta. Coloma de G. (Can Franquesa) - Sant Adrià de B. (Estació Rodalies)
+amb	B21		Sant Adrià de B. (Estació Rodalies) - Barcelona (Besòs)
+amb	B23		Badalona (Montigalà) - Barcelona (Diagonal Mar)
+amb	B24		Badalona (Hospital Can Ruti) - Barcelona (Rda. Sant Pere)
+amb	B25		Badalona (Pomar) - Barcelona (Rda. Sant Pere)
+amb	B29		Badalona (Montigalà) - Tiana (Poliesportiu Municipal)
+amb	B31		Montgat (Les Costes - Plaça de la Mare)
+amb	CF1		Castelldefels (Can Roca - El Poal)
+amb	EP1		Esplugues de Llobregat (La Miranda - Hospital Sant Joan de Déu)
+amb	EP2		Esplugues de Llobregat (Ajuntament - La Miranda)
+amb	GA1		Gavà (La Sentiu - Gavà Mar)
+amb	JM		Barcelona (Zona Universitària) - Sant Just Desvern (Pl. Monfalcone)
+amb	JT		St. Just Desvern (Basses de Sant Pere) - Esplugues de L. (Ajuntament)
+amb	L16		L'Hospitalet de L. (Pubilla Cases) - Barcelona (Plaça Cerdà)
+amb	L46		Cornellà de L. (Gavarra) - Sant Just Desvern (Pl. Parador)
+amb	L52		L'Hospitalet de L. (Ciutat de la Justícia) - Sant Feliu de L. (Mas Lluí)
+amb	L70		Barcelona (Pl. Espanya) - Sant Boi de L. (Hospital / Ciutat Cooperativa)
+amb	L72		Barcelona (Pl. Espanya) - Sant Boi de L. (Hospital / Ciutat Cooperativa)
+amb	L74		Sant Boi de L. (Pl. Assemblea de Catalunya) - Cornellà de L. (Sant Ildefons)
+amb	L76		St. Boi de L. (Hospital / Ciutat Cooperativa) - Torrelles de L. (Can Coll)
+amb	L77		Sant Feliu de L. (Consell Comarcal) - Gavà (Gavà Mar)
+amb	L78		Sant Boi de L. (Benviure) - El Prat de L. (Av. Onze de Setembre)
+amb	L80		Barcelona (Pl. Espanya) - Gavà (Can Tries)
+amb	L82		L'Hospitalet de L. (Ciutat de la Justícia) - Gavà (Cementiri)
+amb	L85		L'Hospitalet de L. (Ciutat de la Justícia) - Gavà (Cementiri)
+amb	L86		Barcelona (Pl. Espanya) - Viladecans (Can Palmer)
+amb	L88		Viladecans (Estació Rodalies) - Sant Climent de L. (La Rodera)
+amb	L94		Barcelona (Estació de Sants) - Castelldefels Platja (Port Ginesta/Les Botigues)
+amb	L95		Barcelona (Pl. Catalunya) - Castelldefels (La Muntanyeta)
+amb	L96		Castelldefels (Bellamar) - Sant Boi de L. (FGC Sant Boi)
+amb	L97		Barcelona (Maria Cristina) - Castelldefels (El Poal)
+amb	LH1		Tanatori - Bellvitge - Collblanc - Sta. Eulàlia - Hosp. Bellvitge - Tanatori
+amb	LH2		Tanatori - Hosp. Bellvitge - Sta. Eulàlia - Collblanc - Hosp. Bellvitge - Tanatori
+amb	N0		Pla de Palau - Lesseps - Pla de Palau
+amb	N1		Zona Franca / Mercabarna - Trinitat Nova
+amb	N11		Barcelona (Pl. Catalunya) - Badalona (Hospital Can Ruti)
+amb	N12		Barcelona (Pg. Marítim) - Pl. Catalunya - St. Feliu L. (La Salut)
+amb	N13		Barcelona (Rda. Sant Pere) - St. Boi L. (Hospital / Ciutat Cooperativa)
+amb	N14		Barcelona (Pl. Catalunya) - Castelldefels (Centre)
+amb	N15		Barcelona (Pg. Marítim) - Pl. Catalunya - St. Joan D. (Torreblanca)
+amb	N16		Barcelona (Pl. Catalunya) - Castelldefels (Bellamar)
+amb	N17		Barcelona (Pl. Catalunya) - El Prat L. (Aeroport T1)
+amb	N2		L'Hospitalet L. (Av. Carrilet) - Badalona (Centre)
+amb	N3		Barcelona (Collblanc) - Montcada i Reixac (Can Cuiàs)
+amb	N4		Estació Marítima (WTC) - El Carmel
+amb	N5		Pl. Catalunya - El Carmel
+amb	N6		Sta. Coloma G. (Les Oliveres) - Pl. Catalunya - Barcelona (Canyelles)
+amb	N7		Pedralbes - Pl. Catalunya - Diagonal Mar / Fòrum
+amb	N8		Barcelona (Can Caralleu) - Pl. Catalunya - Sta. Coloma G. (Can Franquesa)
+amb	N9		Barcelona (Pl. Catalunya) - Tiana (Can Gaietà)
+amb	PR1		El Prat de Llobregat (Aeroport T1 - Aeroport T2)
+amb	PR2		El Prat de Llobregat (Estació Rodalies - Sant Cosme)
+amb	PR3		El Prat de Llobregat (Estació Rodalies - Platja del Prat)
+amb	PR4		El Prat de Llobregat (Estació Rodalies - ZAL Prat)
+amb	SB1		Sant Boi de L. (Camps Blancs - FGC Molí Nou)
+amb	SB2		Sant Boi de L. (FGC Sant Boi - Camps Blancs)
+amb	SB3		Sant Boi de L. (Tanatori - Marianao)
+amb	SF1		Sant Feliu de L. (Pl. Estació - Comte Vilardaga - Rbla. M. Castellbell - Laureà Miró - Pl. Estació)
+amb	SF2		Sant Feliu de L. (Pl. Estació - Sant Joan - Rbla. M. Castellbell - Pl. Estació)
+amb	VB1		Viladecans (Estació Rodalies - Can Guardiola)
+amb	VB2		Viladecans (Estació Rodalies - Can Palmer)
+amb	VB3		Viladecans (Ca n'Alemany - Mas Ratés)
+amb	L99		Castelldefels (Pg. Pitort) - El Prat de L. (Aeroport T1)
+amb	A2		Aerobús (Pl. Catalunya - Aeroport Terminal T2)
+amb	B8		Badalona (Bonavista - Bufalà - CAP Dr. Robert - Bonavista)
+amb	B80		Sta. Coloma de G. (Riera Alta - Can Franquesa)
+amb	B81		Sta. Coloma de G. (Hospital Esperit Sant - Can Franquesa)
+amb	B82		Sta. Coloma de G. (Recinte Torribera) - Badalona (Montigalà / Centre d'Atenció Intermèdia El Carme)
+amb	B15		Sta. Coloma de G. (Les Oliveres) - Badalona (Montigalà)
+amb	B18		Sta. Coloma de G. (Can Peixauet) - Badalona (Hospital Can Ruti)
+amb	B20		Sta. Coloma de G. (Les Oliveres) - Barcelona (Rda. Sant Pere)
+amb	B2		Badalona (Manresà - Hospital Esperit Sant)
+amb	B3		Badalona (Llefià - Les Guixeres)
+amb	B4		Badalona (Montigalà - Mas Ram)
+amb	B5		Badalona (Estació Rodalies - Hospital Esperit Sant)
+amb	B7		Badalona (Bonavista/Bufalà) - Sant Adrià de B. (Estació Rodalies)
+amb	SF3		St. Feliu L. (Pl. Estació - Comte Vilardaga - Rbla. Castellbell - Tanatori - Falguera - Pl. Estació)
+amb	VB4		Viladecans (Centre - Platja de la Murtra)
+amb	MB1		Molins de Rei (Riera Bonet - Can Graner)
+amb	MB2		Molins de Rei (Can Graner - Riera Bonet)
+amb	MB3		Molins de Rei (Les Guardioles) - St. Cugat V. (FGC La Floresta)
+amb	N18		Barcelona (Pl. Catalunya) - El Prat L. (Aeroport T1-T2)
+amb	N28		Barcelona (Diagonal Mar / Fòrum) - Pl. Catalunya - L'Hospitalet de L. (Can Serra)
+amb	M27		Sta. Coloma de G. (Les Oliveres) - Badalona (Centre)
+amb	M28		Badalona (H. Can Ruti) - Barcelona (Est. Sant Andreu)
+amb	X95		Barcelona (Pl. Catalunya) - Castelldefels (La Muntanyeta)
+amb	M19		Badalona (H. Can Ruti) - Barcelona (H. Vall d'Hebron)
+amb	M26		Badalona (Hospital Can Ruti) - Sant Adrià de B. (Estació Rodalies)
+amb	M30		Sta. Coloma de G. (Can Franquesa) - Montgat (La Virreina (Tiana) / Pla de Montgat)
+amb	M12		Barcelona (Maria Cristina) - Cornellà de L. (Almeda)
+amb	M14		L'Hospitalet de L. (Bellvitge) - Barcelona (Diagonal - L'Illa)
+amb	M5		Castelldefels (Av. Constitució) - Cornellà de Llobregat (Intercanviador Cornellà)
+amb	X97		Barcelona (Maria Cristina) - Castelldefels (Centre)
+amb	X86		Barcelona (Pl. Espanya) - Viladecans (Can Palmer)
+amb	X70		Barcelona (Pl. Espanya) - Sant Boi de L. (Hospital / Ciutat Cooperativa)
+amb	X79		Barcelona (Diagonal - L'Illa) - Sant Boi de L. (FGC Molí Nou)
+amb	X43		Barcelona (Diagonal - L'Illa) - Sant Joan Despí (Les Planes)
+amb	X30		Sant Feliu de Llobregat (Rbla. Marquesa Castellbell) - Barcelona (Diagonal - L'Illa)
+amb	M1		Badalona (Metro Pep Ventura) - Sta. Coloma de G. (Metro Fondo)
+amb	M6		Badalona (Hospital Can Ruti - Estació Rodalies)
+amb	PA1		El Papiol (Estació Rodalies - Nucli urbà - El Trull - Polígon industrial - Estació Rodalies)
+amb	SV1		St. Vicenç dels Horts (Vila Vella - Can Ros - St. Josep - La Guàrdia)
+amb	SV2		St. Vicenç dels Horts (Vila Vella - Can Ros - St. Josep - La Font del Llargarut)
+amb	SV3		St. Vicenç dels Horts (Vila Vella - Can Ros - el Turó - Can Costa - Sant Antoni)
+amb	SV4		St. Vicenç dels Horts (Sant Roc)
+amb	ESC		St. Vicenç dels Horts (Estació FGC - Gabriela Mistral - Frederic Mompou)
+amb	N19		Castelldefels (Pg. Pitort) - Aeroport T1/T2 - El Prat L. (Estació Rodalies)
+amb	X80		Barcelona (Pl. Espanya) - Gavà (Can Tries)
+amb	M75		Cornellà de L. (Metro - TRAM - Rodalies Cornellà Centre) - Sant Boi de L. (Pl. Forces Armades)
+amb	CF2		Castelldefels (Port Ginesta/Les Botigues - Vista Alegre)
+amb	L22		El Prat de L. (CAP Ramona Via) - L'Hospitalet de L. (Hospital de Bellvitge)
+amb	N20		Barcelona (Rda. Sant Pere) - Sant Boi de L. (Hospital / Ciutat Cooperativa)
+amb	89		Barcelona (Metro Paral·lel) - El Prat de L. (ZAL Prat / Terminal BEST)
+amb	X83		Barcelona (Maria Cristina) - Gavà (Cementiri)
+amb	X84		Barcelona (Maria Cristina) - Viladecans (Camp de Beisbol)
+amb	GA2		Gavà (Ca n'Espinós - Gavà Mar)
+amb	PF1		Pallejà (Nucli urbà - Fontpineda) - Corbera de L. (Can Xorra)
+amb	PF2		Pallejà (Nucli urbà) - Fontpineda (Parc Central)
+amb	L20		Sant Joan Despí (Hospital Moisès Broggi) - El Prat de L. (Sant Cosme)
+amb	L21		L'Hospitalet de L. (Hospital de Bellvitge) - St. Feliu de L. (Consell Comarcal)
+amb	PR5		El Prat de Llobregat (Les Moreres - Platja del Prat)
+amb	N23		Barcelona (Estació de Sants) - Montcada i Reixac (Montcada Nova)
+amb	N24		La Barceloneta - Les Roquetes
+amb	CS1		Castellbisbal (Estació Rodalies - Nucli urbà - Estació Rodalies)
+amb	CS2		Castellbisbal (Ajuntament - Estació Rodalies - Can Santeugini)
+amb	CS3		Castellbisbal (Nucli urbà - Comte de Sert - Can Costa - Nucli urbà)
+amb	CS4		Castellbisbal (Nucli urbà - El Canyet / Santa Teresita)
+amb	PA2		El Papiol (Estació Rodalies - Polígon industrial - El Trull - Nucli urbà - Estació Rodalies)
+amb	CV1		Cerdanyola del Vallès (Canaletes - Flor de Maig)
+amb	CV2		Cerdanyola del Vallès (La Farigola - Bellaterra)
+amb	CV3		Cerdanyola del Vallès (Canaletes - Estació Rodalies Cerdanyola Universitat)
+amb	CV4		Cerdanyola del Vallès (La Farigola - Can Cerdà)
+amb	CV5		Cerdanyola del Vallès (FGC Bellaterra - Parc Tecnològic)
+amb	B32		Tiana (Can Gaietà) - Montgat (Estació de Montgat)
+amb	M15		Barcelona (Diagonal - L'Illa) - Cornellà de L. (Parc de la Ribera)
+amb	X73		Barcelona (Diagonal - L'Illa) - Sant Boi de L. (FGC Molí Nou)
+amb	N21		Sant Climent de L. (Pl. de la Vila) - Gavà (Gavà Mar)

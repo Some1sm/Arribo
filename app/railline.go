@@ -50,7 +50,7 @@ func railLineRef(lineID any) (info operatorInfo, op *rtCatalogOp, code string, o
 			var matchCode string
 			matches := 0
 			for _, r := range c.Lines {
-				if strings.EqualFold(r.displayCode(), want) {
+				if strings.EqualFold(r.displayCode(), want) || strings.EqualFold(r.sourceCode(), want) {
 					matchCode = r.Code
 					matches++
 				}
@@ -336,7 +336,7 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		name = disp
 	}
 	attribution := railAttribution(info.ID)
-	subLabel := catalogSubOperatorLabel(info, route.SubAgency, disp)
+	subLabel := catalogSubOperatorLabel(info, route.SubAgency, code)
 	switch {
 	case source == "girona_bus_predictions":
 		// TMG Girona and the 5 TEISA lines under gencat_bus.

@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, flush, For, onSettled, Show, un
 import { ModalFocusManager } from '../../../shared/a11y/modal';
 import type { CatalogLine } from '../../../shared/api/lines';
 import { lineKey } from '../../../shared/colors';
+import { codeAndName } from '../../../shared/lineCode';
 import { t } from '../../../shared/i18n/runtime';
 import { Dialog } from '../../../shared/ui/Dialog';
 import { catalog, lineRefOf, type CatalogOperator } from '../state/catalog';
@@ -196,7 +197,7 @@ export function LinePicker() {
                               <span class="line-card-left">
                                 <span class="line-card-badge" data-line={lineKey(line)}>{line.code}</span>
                                 <span class="line-card-details">
-                                  <span class="line-card-name">{line.code}: {line.name}</span>
+                                  <span class="line-card-name">{codeAndName(line)}</span>
                                   <span class="line-card-sub">
                                     <span>{line.agency || group().op.name}</span>{' '}
                                     <span>•</span>{' '}

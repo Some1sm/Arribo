@@ -139,7 +139,7 @@ func monbusLineCode(op *rtCatalogOp, theirs string) string {
 		if r.Code == want {
 			return want
 		}
-		if strings.HasPrefix(strings.ToLower(r.Name), label) || strings.EqualFold(r.displayCode(), short) {
+		if strings.HasPrefix(strings.ToLower(r.Name), label) || strings.EqualFold(r.sourceCode(), short) {
 			named = r.Code
 		}
 	}

@@ -928,14 +928,7 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 	accessWalkSec := int64(walkSecsFor(it.From.WalkM, speed))
 	for i, l := range it.Legs {
 		ref := l.Agency + ":" + l.Line
-		color := any(nil)
-		if v, ok := rtCatalog.Load(l.Agency); ok {
-			for _, r := range v.(*rtCatalogOp).Lines {
-				if r.Code == l.Line && r.Color != "" {
-					color = r.Color
-				}
-			}
-		}
+		shown, color := shownLine(l.Agency, l.Line)
 		wait := l.boardAt() - (depart + accessWalkSec)
 		if i > 0 {
 			wait = l.boardAt() - prevAlight
@@ -963,7 +956,7 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 		interStops, poly, geomEst := railLegGeometryAndStops(l.Agency, l.Line, l.BoardStop, l.AlightStop, l.BoardLat, l.BoardLon, l.AlightLat, l.AlightLon, stopObj, pt)
 		legs = append(legs, O(
 			"mode", legMode, "agencyId", l.Agency,
-			"lineId", ref, "lineCode", l.Line, "lineColor", color, "color", color,
+			"lineId", ref, "lineCode", shown, "lineColor", color, "color", color,
 			"direction", dir, "destination", strOrNil(l.Headsign), "tripId", l.Trip,
 			"fromStop", stopObj(l.BoardStop, l.BoardName, l.BoardLat, l.BoardLon),
 			"toStop", stopObj(l.AlightStop, l.AlightName, l.AlightLat, l.AlightLon),

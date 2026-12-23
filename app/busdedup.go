@@ -525,7 +525,7 @@ func buildBusDedupSnapshot(key string, ops []operatorInfo, loaded []*rtCatalogOp
 			if info.ID == movSarbusAgencyID && op.Profiles != nil && profileTotalStops(prof) == 0 {
 				continue
 			}
-			disp := r.displayCode()
+			disp := r.sourceCode()
 			mode := routeModeFor(info, disp)
 			if mode != "bus" {
 				continue
@@ -646,7 +646,7 @@ func cachedBusCatalogPrecedence() *busCatalogPrecedence {
 			if info.ID == movSarbusAgencyID && op.Profiles != nil && profileTotalStops(prof) == 0 {
 				continue
 			}
-			disp := r.displayCode()
+			disp := r.sourceCode()
 			mode := routeModeFor(info, disp)
 			if mode == "bus" && isBusCatalogDuplicate(info.ID, r.Code, disp, r.SubAgency, prof, dedicatedBus) {
 				suppressed[busRouteKey{agencyID: info.ID, code: r.Code}] = true

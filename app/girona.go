@@ -1469,7 +1469,7 @@ func gironaEstimateLineBusRecords(agencyID string, route rtRoute, prof *rtLinePr
 				"vehicleRef", vid,
 				"label", route.Code+"-"+vid,
 				"lineId", ref,
-				"lineCode", route.Code,
+				"lineCode", route.displayCode(),
 				"lineRef", ref,
 				"lineName", strOrNil(route.Name),
 				"color", color,

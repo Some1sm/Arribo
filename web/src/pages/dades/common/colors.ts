@@ -1,4 +1,4 @@
-/** A line's colour by code within its operator: FGC's L6 is not Mataró's L6. */
+/** A line's colour and code as shown, by its code within its operator: FGC's L6 is not Mataró's L6. */
 import { createSignal } from 'solid-js';
 import type { CatalogLine } from '../../../shared/api/lines';
 import { applyLineColors, chipTextColor } from '../../../shared/colors';
@@ -10,22 +10,25 @@ export function createLineColors(extra: () => ReadonlyArray<{ code?: string; col
   const [lines, setLines] = createSignal<readonly CatalogLine[]>([]);
   // Made once per list: there are over a thousand lines, and every badge asks.
   let of: readonly CatalogLine[] | undefined;
-  let map = new Map<string, string>();
+  let map = new Map<string, CatalogLine>();
   const byKey = () => {
     const all = lines();
     if (all === of) return map;
     of = all;
     map = new Map();
-    for (const l of all) {
-      const key = `${l.agencyId || 'mataro'}:${String(l.code || l.id).toUpperCase()}`;
-      if (l.color && !map.has(key)) map.set(key, l.color);
+    // The history keeps the source's code (the id); the catalogue may show another.
+    for (const by of ['id', 'code'] as const) {
+      for (const l of all) {
+        const key = `${l.agencyId || 'mataro'}:${String(l[by] ?? '').toUpperCase()}`;
+        if (l[by] && !map.has(key)) map.set(key, l);
+      }
     }
     return map;
   };
 
   const colorOf = (code: unknown, agencyId = 'mataro'): string => {
     const upper = String(code).toUpperCase();
-    let color = byKey().get(`${agencyId || 'mataro'}:${upper}`);
+    let color = byKey().get(`${agencyId || 'mataro'}:${upper}`)?.color;
     if (!color && agencyId === 'moventis') color = extra().find((l) => String(l.code || '').toUpperCase() === upper)?.color;
     return color && SAFE.test(color.trim()) ? color.trim() : FALLBACK;
   };
@@ -37,6 +40,8 @@ export function createLineColors(extra: () => ReadonlyArray<{ code?: string; col
       applyLineColors(next);
     },
     colorOf,
+    /** The code people know the line by. */
+    codeOf: (code: string, agencyId = 'mataro'): string => byKey().get(`${agencyId}:${code.toUpperCase()}`)?.code || code,
     /** `style` of a line-colour chip: its ink is dark on pale lines. */
     chip(code: unknown, agencyId = 'mataro') {
       const background = colorOf(code, agencyId);

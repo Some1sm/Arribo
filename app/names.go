@@ -31,6 +31,7 @@ type nameRule struct {
 // abbrevRules leave one form of each street word: "c.", "av.", "ctra.",
 // "rbla.", with the capital the source wrote.
 var abbrevRules = []nameRule{
+	{regexp.MustCompile(`<M>\s*`), "Metro "}, // TMB's sign for an interchange with the metro
 	{regexp.MustCompile(`(^|[\s(/,\-])([Cc])/\.?\s*`), "${1}${2}. "},
 	{regexp.MustCompile(`(^|[\s(/,\-])([Aa])(?i:vda|vgda|vd|v)(?:\s*\.\s*|/\s*|\s+)`), "${1}${2}v. "},
 	{regexp.MustCompile(`(^|[\s(/,\-])([Cc])(?i:rta|ta|tra)(?:\s*\.\s*|\s+)`), "${1}${2}tra. "},
@@ -376,13 +377,13 @@ func accentTowns(s string) string {
 
 // ---- the catalog ----
 
-// storeRTCatalog publishes an operator's catalog with its names as shown. The
+// storeRTCatalog publishes an operator's catalog with its names and codes as shown. The
 // poller's own profiles, and the timetable, keep the source's spelling.
 func storeRTCatalog(agencyID string, op *rtCatalogOp) {
-	rtCatalog.Store(agencyID, tidyCatalog(op))
+	rtCatalog.Store(agencyID, tidyCatalog(agencyID, op))
 }
 
-func tidyCatalog(op *rtCatalogOp) *rtCatalogOp {
+func tidyCatalog(agencyID string, op *rtCatalogOp) *rtCatalogOp {
 	if op == nil {
 		return nil
 	}
@@ -391,6 +392,7 @@ func tidyCatalog(op *rtCatalogOp) *rtCatalogOp {
 		out.Lines = slices.Clone(op.Lines)
 		for i := range out.Lines {
 			out.Lines[i].Name = tidyName(out.Lines[i].Name)
+			labelLine(agencyID, &out.Lines[i])
 		}
 	}
 	if op.Profiles != nil {

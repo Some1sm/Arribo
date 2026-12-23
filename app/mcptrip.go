@@ -376,10 +376,10 @@ func mcpTripOption(it *Obj, link url.Values, site string) *Obj {
 		agencyID := jsString(or(leg.Get("agencyId"), mataroAgency.ID))
 		legLive := truthy(leg.Get("isRealTime"))
 		live = live && legLive
-		ride := O("type", "ride", "mode", or(leg.Get("mode"), "bus"), "line", leg.Get("lineCode"), "operator", mcpOperatorName(agencyID, jsString(leg.Get("lineCode"))),
+		ride := O("type", "ride", "mode", or(leg.Get("mode"), "bus"), "line", leg.Get("lineCode"), "operator", mcpOperatorName(agencyID, legLine(leg)),
 			"towards", leg.Get("destination"), "board", stopName(leg, "fromStop"), "boardAt", board.Format("15:04"),
 			"alight", stopName(leg, "toStop"), "alightAt", alight.Format("15:04"), "live", legLive)
-		if reservedTrain(agencyID, jsString(leg.Get("lineCode"))) {
+		if reservedTrain(agencyID, legLine(leg)) {
 			ride.Set("note", "Seat reservation needed; price not known")
 		} else if truthy(leg.Get("unconfirmed")) {
 			ride.Set("note", "Only in the Generalitat's timetable, not in the operator's: check it first")
@@ -395,7 +395,7 @@ func mcpTripOption(it *Obj, link url.Values, site string) *Obj {
 			if agencyID == mataroAgency.ID {
 				dir = usualMataroDirection(reLeadingL.ReplaceAllString(jsString(leg.Get("lineId")), ""), jsString(leg.Get("direction")))
 			}
-			if m, ok := usualDelays.of(agencyID, jsString(leg.Get("lineCode")), stopName(leg, "fromStop"), dir, board); ok {
+			if m, ok := usualDelays.of(agencyID, legLine(leg), stopName(leg, "fromStop"), dir, board); ok {
 				ride.Set("usuallyLateMinutes", float64(m))
 			}
 		}

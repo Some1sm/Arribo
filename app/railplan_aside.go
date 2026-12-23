@@ -24,7 +24,7 @@ func asideRailLeg(l railLeg) bool { return l.Unsure || reservedTrain(l.Agency, l
 func asideItinObj(it *Obj) bool {
 	return slices.ContainsFunc(listOf(it.Get("legs")), func(x any) bool {
 		l, _ := x.(*Obj)
-		return l != nil && (truthy(l.Get("unconfirmed")) || reservedTrain(l.Str("agencyId"), l.Str("lineCode")))
+		return l != nil && (truthy(l.Get("unconfirmed")) || reservedTrain(l.Str("agencyId"), legLine(l)))
 	})
 }
 

@@ -4,6 +4,7 @@
  */
 import type { CatalogLine } from '../../../shared/api/lines';
 import { t } from '../../../shared/i18n/runtime';
+import { NO_CODE } from '../../../shared/lineCode';
 import type { CatalogOperator } from '../state/catalog';
 
 export const foldSearchText = (s: unknown): string =>
@@ -24,7 +25,8 @@ const compact = (s: string) => s.replace(/[^a-z0-9]/g, '');
 export function searchKeys(line: CatalogLine): Keys {
   let keys = cache.get(line);
   if (!keys) {
-    const code = foldSearchText(line.code || String(line.id));
+    // A line without a public code is found by its own number, not by the word shown for it.
+    const code = foldSearchText(line.code && line.code !== NO_CODE ? line.code : String(line.id));
     const id = foldSearchText(line.id == null ? '' : String(line.id));
     keys = { code, codeCompact: compact(code), id, idCompact: compact(id), name: foldSearchText(line.name), agency: foldSearchText(line.groupName ? `${line.agency} ${line.groupName}` : line.agency) };
     cache.set(line, keys);

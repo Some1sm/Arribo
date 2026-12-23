@@ -1,5 +1,6 @@
 /** Which lines are compared, and how they are written in the address (?compara=mataro:L1,fgc:S1). */
 import type { CatalogLine } from '../../../shared/api/lines';
+import { codeAndName } from '../../../shared/lineCode';
 import type { SpeedFigures, SpeedSection } from '../../../shared/api/compare';
 import { num } from '../common/text';
 
@@ -34,7 +35,7 @@ export function choices(lines: readonly CatalogLine[], recorded: ReadonlySet<str
     if (!entry) out.set(agency, (entry = { name: l.groupName || l.agency || agency, lines: [] }));
     const code = l.lineRef?.startsWith(`${agency}:`) ? l.lineRef.slice(agency.length + 1) : l.code;
     const ref = `${agency}:${code}`;
-    if (REF.test(ref) && !ref.includes(',')) entry.lines.push({ ref, company: l.agency || entry.name, label: l.name ? `${l.code} · ${l.name}` : l.code });
+    if (REF.test(ref) && !ref.includes(',')) entry.lines.push({ ref, company: l.agency || entry.name, label: codeAndName(l, ' · ') });
   }
   return [...out].map(([id, e]) => ({ id, ...e }));
 }

@@ -194,8 +194,8 @@ func searchCatalogLines(q string, limit int) []any {
 		if mi != mj {
 			return mi < mj
 		}
-		if len(hits[i].l.r.displayCode()) != len(hits[j].l.r.displayCode()) {
-			return len(hits[i].l.r.displayCode()) < len(hits[j].l.r.displayCode())
+		if a, b := len(hits[i].l.r.searchCode()), len(hits[j].l.r.searchCode()); a != b {
+			return a < b
 		}
 		return hits[i].l.idx < hits[j].l.idx
 	})
