@@ -20,7 +20,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"log"
 	"math"
 	"os"
@@ -77,7 +76,7 @@ type busSpeedStore struct {
 	buses    map[string]*speedTrip // agency|line|vehicle|direction
 	tracks   map[string]*busTrack  // agency|line|vehicle (nextstop.go)
 	trams    map[string]*tramSpeedTrip
-	sums     map[speedKey]*speedSum
+	sums     busSums
 	dirty    bool
 	lastSave time.Time
 	saveMu   sync.Mutex
@@ -100,7 +99,7 @@ func startBusSpeedStore() (stop func()) {
 
 func newBusSpeedStore(path string) *busSpeedStore {
 	s := &busSpeedStore{path: path, lines: map[busSpeedLineKey]*busSpeedLine{}, buses: map[string]*speedTrip{}, tracks: map[string]*busTrack{},
-		trams: map[string]*tramSpeedTrip{}, sums: map[speedKey]*speedSum{}, lastSave: time.Now()}
+		trams: map[string]*tramSpeedTrip{}, sums: newBusSums(), lastSave: time.Now()}
 	s.load()
 	return s
 }
@@ -115,84 +114,12 @@ func oldestSpeedWeek(now time.Time) string {
 	return speedWeek(now.In(madrid).AddDate(0, 0, -7*(busSpeedWeeks-1)))
 }
 
-// ---- the file ----
-
-// busSpeedFile keeps the sections by "agency|line|direction|week"; a section
-// is [from, to, runs, held, metres, scheduled s, real s].
-type busSpeedFile map[string][][7]any
-
-func (s *busSpeedStore) load() {
-	b, err := os.ReadFile(s.path)
-	if err != nil {
-		return
-	}
-	var file busSpeedFile
-	if err := json.Unmarshal(b, &file); err != nil {
-		log.Printf("[Speeds] %s cannot be read, starting anew", filepath.Base(s.path))
-		return
-	}
-	oldest := oldestSpeedWeek(time.Now())
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	texts := textsOnce{} // a stop's name once, not once per week and direction
-	for id, rows := range file {
-		part := strings.Split(id, "|")
-		if len(part) != 4 || part[3] < oldest {
-			continue
-		}
-		dir, err := strconv.Atoi(part[2])
-		if err != nil {
-			continue
-		}
-		for _, r := range rows {
-			from, ok1 := r[0].(string)
-			to, ok2 := r[1].(string)
-			var n [5]float64
-			ok := ok1 && ok2
-			for i := range n {
-				v, isNum := r[i+2].(float64)
-				n[i], ok = v, ok && isNum
-			}
-			if ok {
-				s.sums[speedKey{AgencyID: part[0], Line: part[1], Dir: dir, Date: texts.of(part[3]), From: texts.of(from), To: texts.of(to)}] =
-					&speedSum{Runs: int(n[0]), Held: int(n[1]), Metres: n[2], SchedSec: n[3], RealSec: n[4]}
-			}
-		}
-	}
-}
-
-func (s *busSpeedStore) save(force bool) {
-	s.saveMu.Lock()
-	defer s.saveMu.Unlock()
-	s.mu.Lock()
-	if s.path == "" || !s.dirty || (!force && time.Since(s.lastSave) < busSpeedSaveEvery) {
-		s.mu.Unlock()
-		return
-	}
-	oldest := oldestSpeedWeek(time.Now())
-	file := busSpeedFile{}
-	for k, v := range s.sums {
-		if k.Date < oldest {
-			delete(s.sums, k)
-			continue
-		}
-		id := k.AgencyID + "|" + k.Line + "|" + strconv.Itoa(k.Dir) + "|" + k.Date
-		file[id] = append(file[id], [7]any{k.From, k.To, v.Runs, v.Held, math.Round(v.Metres), math.Round(v.SchedSec), math.Round(v.RealSec)})
-	}
-	s.dirty, s.lastSave = false, time.Now()
-	s.mu.Unlock()
-	writeJSONAtomicWithRetry(s.path, file, "[Speeds]", &s.mu, func() {
-		s.dirty, s.lastSave = true, time.Time{}
-	})
-}
-
 func (s *busSpeedStore) addLocked(runs map[speedKey]*speedSum) {
 	for k, v := range runs {
 		if t, err := time.ParseInLocation("2006-01-02", k.Date, madrid); err == nil {
 			k.Date = speedWeek(t.Add(12 * time.Hour))
 		}
-		if s.sums[k] != nil || len(s.sums) < busSpeedMaxSections {
-			addSpeed(s.sums, k, *v)
+		if s.sums.add(k, *v, busSpeedMaxSections) {
 			s.dirty = true
 		}
 	}
@@ -208,10 +135,10 @@ func (s *busSpeedStore) sections(agencyID, line string, since time.Time) (map[sp
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for k, v := range s.sums {
-		if k.AgencyID == agencyID && k.Line == line && k.Date >= first {
-			k.Date = ""
-			addSpeed(out, k, *v)
+	for k, v := range s.sums.m {
+		l := s.sums.lines[k.line]
+		if l.agencyID == agencyID && l.line == line && s.sums.texts[k.week] >= first {
+			addSpeed(out, speedKey{AgencyID: l.agencyID, Line: l.line, Dir: l.dir, From: s.sums.texts[k.from], To: s.sums.texts[k.to]}, v.speed())
 		}
 	}
 	return out, first
@@ -506,11 +433,9 @@ func (s *busSpeedStore) observe(ctx context.Context, fixes []busFix) {
 		}
 		s.forgetTracksLocked(newest)
 		s.addLocked(out)
-		if len(s.buses) > busSpeedMaxBuses/2 {
-			for id, tr := range s.buses {
-				if newest-tr.t > speedForgetSec {
-					delete(s.buses, id)
-				}
+		for id, tr := range s.buses {
+			if newest-tr.t > speedForgetSec {
+				delete(s.buses, id)
 			}
 		}
 	}()

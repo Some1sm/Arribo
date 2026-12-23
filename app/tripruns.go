@@ -7,7 +7,9 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +27,7 @@ type tripPattern struct {
 	path   [][2]float64
 	cum    []float64
 	alongM []float64 // of each stop
+	asked  bool      // for a trip since the last keep
 }
 
 type plannedTrip struct {
@@ -77,12 +80,22 @@ func (c *tripBook) trip(ctx context.Context, id string) (*plannedTrip, error) {
 	return t, err
 }
 
-// keep forgets every trip but those of the latest answer.
+// keep forgets every trip but those of the latest answer, and the patterns that
+// neither one of them follows nor a trip asked for since the last time: Monbus
+// looks at trips it does not keep, again at the next answer.
 func (c *tripBook) keep(used map[string]bool) {
-	for id := range c.trips {
+	for id, t := range c.trips {
 		if !used[id] {
 			delete(c.trips, id)
+		} else if t != nil {
+			t.pat.asked = true
 		}
+	}
+	for key, p := range c.patterns {
+		if !p.asked {
+			delete(c.patterns, key)
+		}
+		p.asked = false
 	}
 }
 
@@ -115,11 +128,10 @@ func (c *tripBook) load(ctx context.Context, id string) (*plannedTrip, error) {
 	if n < 2 || !t.timed[0] || !t.timed[n-1] {
 		return nil, nil
 	}
-	t.line, t.dir, t.dest = tt.tripLine(ctx, id), tt.tripDirection(ctx, id), tt.tripHeadsign(ctx, id)
-	if t.line == "" {
-		return nil, nil
+	shape, err := tt.tripOfRun(ctx, t)
+	if err != nil || t.line == "" {
+		return nil, err
 	}
-	shape := tt.lookupString(ctx, "speedshape\x00"+id, `SELECT COALESCE(shape_id, '') FROM trips WHERE trip_id = ?`, id)
 	key.WriteString(shape)
 	if had := c.patterns[key.String()]; had != nil {
 		p = had
@@ -129,11 +141,46 @@ func (c *tripBook) load(ctx context.Context, id string) (*plannedTrip, error) {
 			return nil, err
 		}
 		p.place(pts)
+		c.sharePath(p)
 		c.patterns[key.String()] = p
 	}
+	p.asked = true
 	t.pat = p
 	t.fillSecs()
 	return t, nil
+}
+
+// tripOfRun reads what else the book keeps of a trip and returns its shape. It
+// asks the timetable itself, not through its cache of names: the book is one.
+func (t *rtTimetable) tripOfRun(ctx context.Context, p *plannedTrip) (shape string, err error) {
+	var line, direction, dest sql.NullString
+	err = t.db.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(r.short_name, ''), r.long_name), CAST(t.direction_id AS TEXT), COALESCE(t.headsign, ''), COALESCE(t.shape_id, '')
+	  FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE t.trip_id = ? LIMIT 1`, p.id).Scan(&line, &direction, &dest, &shape)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	p.line, p.dest, p.dir = line.String, tidyName(dest.String), -1
+	switch direction.String {
+	case "0":
+		p.dir = 0
+	case "1":
+		p.dir = 1
+	}
+	return shape, err
+}
+
+// sharePath gives a new pattern the path another one already holds: the short
+// workings of a line run on the same one. A path is never changed once placed.
+func (c *tripBook) sharePath(p *tripPattern) {
+	for _, o := range c.patterns {
+		if slices.Equal(o.path, p.path) {
+			if slices.Equal(p.alongM, p.cum) { // straight from stop to stop
+				p.alongM = o.cum
+			}
+			p.path, p.cum = o.path, o.cum
+			return
+		}
+	}
 }
 
 // place puts the stops on the path, or makes the path go straight from stop to

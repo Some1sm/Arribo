@@ -252,6 +252,7 @@ func (k *speedTracker) observe(ctx context.Context, tt *rtTimetable, vehicles []
 				continue // asked again at the next poll
 			}
 			tr.reset()
+			k.sharePath(tr)
 			k.trips[v.TripID] = tr
 		}
 		k.advance(tr, LatLon{v.Lat, v.Lon}, ts, out)
@@ -262,6 +263,17 @@ func (k *speedTracker) observe(ctx context.Context, tt *rtTimetable, vehicles []
 		}
 	}
 	return out
+}
+
+// sharePath gives a new trip the path another one is followed on: many trips of
+// a line run on the same one, and none changes it.
+func (k *speedTracker) sharePath(tr *speedTrip) {
+	for _, o := range k.trips {
+		if slices.Equal(o.coords, tr.coords) {
+			tr.coords, tr.cum = o.coords, o.cum
+			return
+		}
+	}
 }
 
 // advance moves a train to a new reading and notes the stations it reached
