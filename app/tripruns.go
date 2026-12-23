@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"math"
 	"strconv"
 	"strings"
@@ -115,11 +116,10 @@ func (c *tripBook) load(ctx context.Context, id string) (*plannedTrip, error) {
 	if n < 2 || !t.timed[0] || !t.timed[n-1] {
 		return nil, nil
 	}
-	t.line, t.dir, t.dest = tt.tripLine(ctx, id), tt.tripDirection(ctx, id), tt.tripHeadsign(ctx, id)
-	if t.line == "" {
-		return nil, nil
+	shape, err := tt.tripOfRun(ctx, t)
+	if err != nil || t.line == "" {
+		return nil, err
 	}
-	shape := tt.lookupString(ctx, "speedshape\x00"+id, `SELECT COALESCE(shape_id, '') FROM trips WHERE trip_id = ?`, id)
 	key.WriteString(shape)
 	if had := c.patterns[key.String()]; had != nil {
 		p = had
@@ -134,6 +134,25 @@ func (c *tripBook) load(ctx context.Context, id string) (*plannedTrip, error) {
 	t.pat = p
 	t.fillSecs()
 	return t, nil
+}
+
+// tripOfRun reads what else the book keeps of a trip and returns its shape. It
+// asks the timetable itself, not through its cache of names: the book is one.
+func (t *rtTimetable) tripOfRun(ctx context.Context, p *plannedTrip) (shape string, err error) {
+	var line, direction, dest sql.NullString
+	err = t.db.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(r.short_name, ''), r.long_name), CAST(t.direction_id AS TEXT), COALESCE(t.headsign, ''), COALESCE(t.shape_id, '')
+	  FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE t.trip_id = ? LIMIT 1`, p.id).Scan(&line, &direction, &dest, &shape)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	p.line, p.dest, p.dir = line.String, tidyName(dest.String), -1
+	switch direction.String {
+	case "0":
+		p.dir = 0
+	case "1":
+		p.dir = 1
+	}
+	return shape, err
 }
 
 // place puts the stops on the path, or makes the path go straight from stop to
