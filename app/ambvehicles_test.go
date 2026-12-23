@@ -2112,8 +2112,8 @@ func TestAmbResolveVehEstimateDelayAndAngleDiff(t *testing.T) {
 			lineSvc:   map[int]map[string]bool{53: {svcKey: true}},
 			times: map[[4]int][]gcStopTime{
 				{53, rt.Stops[0].ID, -1, 1}: {
-					{service: svcKey, sec: depSec},
-					{service: svcKey, sec: lastSec},
+					{trip: gcTestTrip(svcKey), sec: depSec},
+					{trip: gcTestTrip(svcKey), sec: lastSec},
 				},
 			},
 			added:   map[string]map[string]bool{},
@@ -2585,17 +2585,17 @@ func TestAmbNextTerminalDepartureBoardableAndConcurrentInit(t *testing.T) {
 			times: map[[4]int][]gcStopTime{
 				// Outgoing boardable departures at origin stop 7100: 14:02 and 22:00.
 				{53, 7100, -1, 1}: {
-					{service: svcKey, sec: 14*3600 + 2*60},
-					{service: svcKey, sec: 22 * 3600},
+					{trip: gcTestTrip(svcKey), sec: 14*3600 + 2*60},
+					{trip: gcTestTrip(svcKey), sec: 22 * 3600},
 				},
 				// Incoming drop-off arrivals at stop 99999: 13:35 (mid-day) and 22:25 (post-EOS).
 				{53, 99999, -1, 0}: {
-					{service: svcKey, sec: 13*3600 + 35*60},
-					{service: svcKey, sec: 22*3600 + 25*60},
+					{trip: gcTestTrip(svcKey), sec: 13*3600 + 35*60},
+					{trip: gcTestTrip(svcKey), sec: 22*3600 + 25*60},
 				},
 				{53, 99999, -1, 1}: {
-					{service: svcKey, sec: 13*3600 + 35*60},
-					{service: svcKey, sec: 22*3600 + 25*60},
+					{trip: gcTestTrip(svcKey), sec: 13*3600 + 35*60},
+					{trip: gcTestTrip(svcKey), sec: 22*3600 + 25*60},
 				},
 			},
 			added:   map[string]map[string]bool{},

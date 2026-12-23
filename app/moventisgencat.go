@@ -20,6 +20,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -73,22 +74,21 @@ type gcService struct {
 	Removed []string `json:"removed"`
 }
 
-// gcStopTime is one published departure of a line at a stop.
+// gcStopTime is one published departure of a line at a stop. The trip holds
+// its service and its notes: many departures are cached for every trip.
 type gcStopTime struct {
-	service     string
-	sec         int // seconds after the service day's midnight (may pass 24 h)
-	noteAdded   map[string]bool
-	noteRemoved map[string]bool
+	trip *gcTrip
+	sec  int // seconds after the service day's midnight (may pass 24 h)
 }
 
 func (st gcStopTime) runsOn(g *gcData, date string) bool {
-	if st.noteRemoved[date] {
+	if slices.Contains(st.trip.NoteRemoved, date) {
 		return false
 	}
-	if st.noteAdded[date] {
+	if slices.Contains(st.trip.NoteAdded, date) {
 		return true
 	}
-	return g.runs(st.service, date)
+	return g.runs(st.trip.Service.String(), date)
 }
 
 type gcData struct {
@@ -332,7 +332,8 @@ func (g *gcData) stopTimesFor(lineID, stopID, dirID int, excludeTerminus bool) (
 			if dirID >= 0 && d.DirectionID != dirID {
 				continue
 			}
-			for _, t := range d.Trips {
+			for ti := range d.Trips {
+				t := &d.Trips[ti]
 				if t.Pattern < 0 || t.Pattern >= len(d.Patterns) {
 					continue
 				}
@@ -343,20 +344,7 @@ func (g *gcData) stopTimesFor(lineID, stopID, dirID int, excludeTerminus bool) (
 					}
 					if si >= 0 && si < len(d.Stops) && d.Stops[si].ID == gtfs && i < len(t.Times) {
 						if sec := gcClock(t.Times[i]); sec >= 0 {
-							st := gcStopTime{service: t.Service.String(), sec: sec}
-							if len(t.NoteAdded) > 0 {
-								st.noteAdded = make(map[string]bool, len(t.NoteAdded))
-								for _, dd := range t.NoteAdded {
-									st.noteAdded[dd] = true
-								}
-							}
-							if len(t.NoteRemoved) > 0 {
-								st.noteRemoved = make(map[string]bool, len(t.NoteRemoved))
-								for _, dd := range t.NoteRemoved {
-									st.noteRemoved[dd] = true
-								}
-							}
-							out = append(out, st)
+							out = append(out, gcStopTime{trip: t, sec: sec})
 						}
 					}
 				}
@@ -364,6 +352,8 @@ func (g *gcData) stopTimesFor(lineID, stopID, dirID int, excludeTerminus bool) (
 		}
 		if len(out) == 0 {
 			out = nil // the stop is matched but this line does not call there
+		} else {
+			out = slices.Clone(out) // without the room left for more
 		}
 	}
 	g.times[key] = out

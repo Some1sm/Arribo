@@ -66,8 +66,8 @@ func TestRecordAmbDelays(t *testing.T) {
 		},
 		lineSvc: map[int]map[string]bool{53: {svcKey: true}},
 		times: map[[4]int][]gcStopTime{
-			{53, 7164, -1, 0}: {{service: svcKey, sec: depSec}},
-			{53, 7164, 0, 1}:  {{service: svcKey, sec: depSec}},
+			{53, 7164, -1, 0}: {{trip: gcTestTrip(svcKey), sec: depSec}},
+			{53, 7164, 0, 1}:  {{trip: gcTestTrip(svcKey), sec: depSec}},
 		},
 		added:   map[string]map[string]bool{},
 		removed: map[string]map[string]bool{},
@@ -206,8 +206,8 @@ func TestRecordAmbDelaysFiltering(t *testing.T) {
 		},
 		lineSvc: map[int]map[string]bool{53: {svcKey: true}},
 		times: map[[4]int][]gcStopTime{
-			{53, 7164, -1, 0}: {{service: svcKey, sec: depSec}},
-			{53, 7164, 0, 1}:  {{service: svcKey, sec: depSec}},
+			{53, 7164, -1, 0}: {{trip: gcTestTrip(svcKey), sec: depSec}},
+			{53, 7164, 0, 1}:  {{trip: gcTestTrip(svcKey), sec: depSec}},
 		},
 		added:   map[string]map[string]bool{},
 		removed: map[string]map[string]bool{},
