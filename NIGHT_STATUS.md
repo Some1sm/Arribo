@@ -9,7 +9,7 @@ Work files (not in git): `/home/some1sm/arribo-night/work1/` (`old/` and `new/` 
 | 1. holidays | done, reviewed, pushed (`df70b3c8`): can go live alone |
 | 2. timetables that run out | done, reviewed (5 findings, all fixed), compared: only the intended additions |
 | 3. notices | done, reviewed, compared, pushed (`fce8821a`) |
-| 4. 43 moments | causes fixed, kept as `app/moments_test.go`; to compare, look at and review |
+| 4. 43 moments | done, reviewed (3 findings, all fixed), compared, last round without a mistake |
 
 ## Decisions
 
@@ -28,4 +28,4 @@ Work files (not in git): `/home/some1sm/arribo-night/work1/` (`old/` and `new/` 
 
 ## Failed or left out
 
-Nothing yet.
+Nothing. The night is finished: see NIGHT_REPORT.md. Next: `2-PLANNER.md`, branch `planner-anywhere`, on top of this one.

@@ -122,7 +122,8 @@ export function departureModel(dep: BoardDeparture, { index }: ModelOptions): De
       : firstToday && (away === undefined || away > 180) ? `🌅 ${clock}`
         : away !== undefined && away >= 0 && away <= 180 ? minutesLabel(away) : clock;
 
-  const isRegulating = Boolean(dep.delayStatus === 'regulating' || dep.isRegulating || dep.isTerminalLayover || dep.arrivalTime);
+  // A pause the timetable plans is not a bus seen waiting: only a live row may say so.
+  const isRegulating = (dep.isRealTime !== false || Boolean(dep.isEstimated)) && Boolean(dep.delayStatus === 'regulating' || dep.isRegulating || dep.isTerminalLayover || dep.arrivalTime);
   const arrival = dep.arrivalTime ? formatTimeHHMM(String(dep.arrivalTime).trim()) : null;
   let leaves = dep.departureTime && dep.departureTime !== '--:--' ? formatTimeHHMM(String(dep.departureTime).trim()) : clock;
   const departsIn = dep.minutesAway ?? null;

@@ -88,6 +88,14 @@ describe('departure rows', () => {
     expect(model.note.text).toContain('10');
   });
 
+  it('a pause that only the timetable plans is not a bus seen waiting', () => {
+    const planned = departureModel({ arrivalTime: '09:54', departureTime: '09:59', minutesAway: 0, arrivalMinutesAway: -5, isRegulating: true, isTerminalLayover: true, isRealTime: false }, { index: 1 });
+    expect(planned.regulating).toBeNull();
+    expect(planned.pill).toEqual(departureModel({ departureTime: '09:59', minutesAway: 0, isRealTime: false }, { index: 1 }).pill);
+    const seen = departureModel({ arrivalTime: '09:54', departureTime: '09:59', minutesAway: 0, arrivalMinutesAway: -5, isRegulating: true, isRealTime: true }, { index: 1 });
+    expect(seen.regulating).not.toBeNull();
+  });
+
   it('a departure is never shown earlier than its arrival', () => {
     const model = departureModel({ arrivalTime: '14:05', departureTime: '14:00', minutesAway: 3 }, { index: 0 });
     expect(model.clock).toBe('14:05');
