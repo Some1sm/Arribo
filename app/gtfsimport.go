@@ -655,6 +655,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 			return nil
 		}
 		kept["stops"]++
+		lat, lon = rightStopPlace(agencyID, id, lat, lon)
 		_, err := stmtStop.ExecContext(ctx, agencyID, id, r.get("stop_name"), lat, lon, locType, r.get("parent_station"), r.get("platform_code"), r.get("stop_code"))
 		return err
 	}); err != nil {

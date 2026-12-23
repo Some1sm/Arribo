@@ -24,6 +24,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
+const { cachedServerLines } = require('./lib/serverLines');
 
 const OUT = path.join(__dirname, '..', 'src', 'data', 'speed_limits.csv');
 const RAD = Math.PI / 180;
@@ -32,39 +33,9 @@ const M_PER_DEG = 111195;
 const MEASURED = new Set(['mataro', 'renfe_rodalies', 'fgc', 'moventis', 'moventis_sarbus', 'amb', 'sagales', 'rubibus', 'gencat_bus', 'atm_urban', 'tram_tbx', 'tram_tbs']);
 const RAIL = new Set(['renfe_rodalies', 'fgc', 'tram_tbx', 'tram_tbs']);
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function getJson(url) {
-  for (let tries = 0; ; tries++) {
-    const res = await fetch(url, { signal: AbortSignal.timeout(60000) });
-    if (res.ok) return res.json();
-    if (res.status === 404 || tries > 8) return null;
-    await sleep(8000);
-  }
-}
-
-/** Every measured direction: { ref, rail, stops, coords }. */
-async function linesOf(server) {
-  const [list, drawn] = [await getJson(`${server}/api/lines`), await getJson(`${server}/api/network/rail-routes`)];
-  const refs = new Set();
-  for (const l of [...list.lines, ...drawn.lines]) {
-    if (MEASURED.has(l.agencyId)) refs.add(l.agencyId === 'mataro' ? String(l.id ?? l.code).replace(/^L/, '') : l.lineRef);
-  }
-  const todo = [...refs].filter(Boolean).flatMap((ref) => [0, 1].map((direction) => ({ ref, direction })));
-  const out = [];
-  const work = async () => {
-    for (let job = todo.pop(); job; job = todo.pop()) {
-      const data = (await getJson(`${server}/api/line/${encodeURIComponent(job.ref)}?direction=${job.direction}`))?.data;
-      if (!data?.stops?.length || !(data.coords?.length > 1) || data.geometrySource === 'gtfs_stops') continue;
-      out.push({ ref: job.ref, rail: RAIL.has(job.ref.split(':')[0]), stops: data.stops.map((s) => [s.lat, s.lon]), coords: data.coords.map((c) => (Array.isArray(c) ? c : [c.lat, c.lon])) });
-    }
-  };
-  await Promise.all([work(), work(), work()]);
-  return out;
-}
-
 // ---- the limit of a way ----
 
+const BESIDE_M = 10; // the other track of a line
 const FORWARD = 1;
 const BACKWARD = -1;
 const TOWN = /residential|living_street|pedestrian/;
@@ -160,6 +131,8 @@ class Ways {
     const k = Math.cos(p[0] * RAD);
     let best = null;
     let bestScore = Infinity;
+    let limited = null;
+    let limitedScore = Infinity;
     for (const y of [-1, 0, 1]) {
       for (const x of [-1, 0, 1]) {
         for (const s of this.cells.get(cellOf(p[0] + y * CELL, p[1] + x * CELL)) || []) {
@@ -183,9 +156,12 @@ class Ways {
           if (last && last.id === s.id) score -= 8;
           else if (before && (tags.name || tags.ref) && tags.name === before.name && tags.ref === before.ref) score -= 6;
           if (score < bestScore) [best, bestScore] = [{ id: s.id, way: angle > 90 ? BACKWARD : FORWARD }, score];
+          if (rail && score < limitedScore && railLimit(tags, FORWARD)) [limited, limitedScore] = [{ id: s.id, way: angle > 90 ? BACKWARD : FORWARD }, score];
         }
       }
     }
+    // On a double track the map may give the limit of one track only.
+    if (limited && limitedScore <= bestScore + BESIDE_M && !railLimit(this.tags[best.id], best.way) && this.tags[limited.id].railway === this.tags[best.id].railway) return limited;
     return best;
   }
 }
@@ -289,12 +265,10 @@ const whole = (deg) => Math.round(deg * 1e5);
 async function main() {
   const arg = (name) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : null);
   const [server, waysFile, linesFile] = [arg('--server'), arg('--ways'), arg('--lines')];
-  let lines = linesFile && fs.existsSync(linesFile) ? JSON.parse(fs.readFileSync(linesFile, 'utf8')) : null;
-  if (!waysFile || (!lines && !server)) throw new Error('needs --server <url> and --ways <file.geojsonl>');
-  if (!lines) {
-    lines = await linesOf(server.replace(/\/$/, ''));
-    if (linesFile) fs.writeFileSync(linesFile, JSON.stringify(lines));
-  }
+  if (!waysFile || !server) throw new Error('needs --server <url> and --ways <file.geojsonl>');
+  const lines = (await cachedServerLines(server.replace(/\/$/, ''), linesFile, (agency) => MEASURED.has(agency)))
+    .filter((l) => MEASURED.has(l.ref.includes(':') ? l.ref.split(':')[0] : 'mataro'))
+    .map((l) => ({ ...l, rail: RAIL.has(l.ref.split(':')[0]) }));
   const wanted = new Set();
   for (const line of lines) {
     const cum = measure(line.coords);

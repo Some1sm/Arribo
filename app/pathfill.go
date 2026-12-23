@@ -2,24 +2,32 @@ package main
 
 // Published paths that do not fit their line. Renfe's path of the R15 ends at
 // Riba-roja d'Ebre although some trains go on to Quinto, the one of the R2
-// leaves out both its ends, and most of its paths run against the train. The
-// stops beyond the end of a path are joined by the path of another line of the
-// operator that goes the same way, or by the known track or road; where there
-// is neither, the path ends where it was published.
+// leaves out both its ends, most of its paths run against the train, and many
+// a bus path belongs to a trip that skips some of the stops (Sagalés 250, the
+// on-demand stops of Sitges). The stretch to a stop the path misses is taken
+// from another line of the operator that goes that way, or from the known track
+// or road; where there is neither, the path stays as it was published. A path
+// that goes on for kilometres where the line has no stop (the L8 past Plaça
+// Espanya) ends with the line.
 
 import (
+	"context"
+	"database/sql"
 	"log"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 )
 
 const (
-	fillMissM   = 700.0 // a stop farther from the path is not on it
-	fillNearM   = 250.0 // a borrowed path runs this near both stops
+	fillMissM   = 150.0 // a stop farther from the path is not on it
+	fillNearM   = 150.0 // a borrowed path runs this near both stops
 	fillDetour  = 1.8   // times the straight way
 	fillDetourM = 500.0
+	fillCutM    = 1000.0 // what a stretch may replace beyond 1.5 times its length
+	fillOverM   = 500.0  // a path may go on this far past the last stop
 )
 
 var railShapes = sync.OnceValue(func() roadIndex {
@@ -120,38 +128,212 @@ func (f *pathFiller) between(a, b rtLineStop) [][2]float64 {
 	return best
 }
 
-// complete turns the path of a direction the way of its stops and leads it on
-// to the stops beyond its ends.
+// chain is the known way along d's stops from one to another, nil when a part
+// of it is not known.
+func (f *pathFiller) chain(d *rtLineDirection, from, to int) [][2]float64 {
+	var out [][2]float64
+	for i := from; i < to; i++ {
+		way := f.between(d.Stops[i], d.Stops[i+1])
+		if way == nil {
+			return nil
+		}
+		out = append(out, way...)
+	}
+	return out
+}
+
+// against reports whether m runs the other way than stops: more of them lie on
+// it, in their order, when it is turned round.
+func (m measuredPath) against(stops []rtLineStop) bool {
+	path, at := make([][2]float64, len(m.pts)), make([]movStop, len(stops))
+	for i, p := range m.pts {
+		path[i] = [2]float64{p.Lat, p.Lon}
+	}
+	for i, s := range stops {
+		at[i] = movStop{Lat: s.Lat, Lon: s.Lon}
+	}
+	fits := func(path [][2]float64) (n int) {
+		_, off, _ := gcFit(path, at)
+		for _, o := range off {
+			if o <= fillMissM {
+				n++
+			}
+		}
+		return n
+	}
+	return fits(backwards(path)) > fits(path)+len(stops)/10
+}
+
+// passes is where a path first and last goes by a stop.
+func (m measuredPath) passes(s rtLineStop) (first, last float64) {
+	near, at := m.nearest(s)
+	near = math.Max(near+30, 60)
+	first, last = at, at
+	for i := 0; i+1 < len(m.pts); i++ {
+		if _, d, a := segmentProjection(LatLon{s.Lat, s.Lon}, m.pts, m.cum, i); d <= near {
+			first, last = math.Min(first, a), math.Max(last, a)
+		}
+	}
+	return first, last
+}
+
+// overhang is the part of a direction's path between its first and last stop,
+// ok when the path goes on beyond them.
+func overhang(d *rtLineDirection) (m measuredPath, from, to float64, ok bool) {
+	n := len(d.Stops)
+	if d.GeometryFromStops || n < 2 || len(d.Geometry) < 2 {
+		return m, 0, 0, false
+	}
+	m = measurePath(d.Geometry)
+	from, _ = m.passes(d.Stops[0])
+	_, to = m.passes(d.Stops[n-1])
+	total := m.cum[len(m.cum)-1]
+	if from <= fillOverM {
+		from = 0
+	}
+	if total-to <= fillOverM {
+		to = total
+	}
+	return m, from, to, from < to && (from > 0 || to < total)
+}
+
+// trimPaths ends each path with its line: what it goes on beyond the first and
+// the last stop goes, unless other trips of the line stop there. stopsOf gives
+// all the stops of some lines, not only those of the listed trips.
+func trimPaths(profiles []rtLineProfile, stopsOf func(codes []string) map[string][]rtLineStop) {
+	type long struct {
+		code     string
+		d        *rtLineDirection
+		m        measuredPath
+		from, to float64
+	}
+	var found []long
+	var codes []string
+	for i := range profiles {
+		p := &profiles[i]
+		for j := range p.Directions {
+			if m, from, to, ok := overhang(&p.Directions[j]); ok {
+				found = append(found, long{p.Code, &p.Directions[j], m, from, to})
+				if len(codes) == 0 || codes[len(codes)-1] != p.Code {
+					codes = append(codes, p.Code)
+				}
+			}
+		}
+	}
+	if len(found) == 0 {
+		return
+	}
+	all := stopsOf(codes)
+	for _, l := range found {
+		if len(all[l.code]) == 0 {
+			continue
+		}
+		total := l.m.cum[len(l.m.cum)-1]
+		from, to := l.from, l.to
+		for _, s := range all[l.code] {
+			if off, at := l.m.nearest(s); off <= fillMissM {
+				if at < l.from-fillMissM {
+					from = 0
+				}
+				if at > l.to+fillMissM {
+					to = total
+				}
+			}
+		}
+		if from == 0 && to == total {
+			continue
+		}
+		if cut := l.m.cut(from, to); keeps(l.m, measurePath(cut), l.d.Stops) {
+			l.d.Geometry = cut
+		}
+	}
+}
+
+// keeps reports whether every stop on the old path is on the new one.
+func keeps(old, path measuredPath, stops []rtLineStop) bool {
+	for _, s := range stops {
+		if off, _ := old.nearest(s); off > fillMissM {
+			continue
+		}
+		if off, _ := path.nearest(s); off > fillMissM {
+			return false
+		}
+	}
+	return true
+}
+
+// redraw takes the known way from stop to stop when the path still misses one:
+// the path of a trip that goes round another way (Sagalés 250 and 710).
+func (f *pathFiller) redraw(d *rtLineDirection) {
+	m := measurePath(d.Geometry)
+	if !slices.ContainsFunc(d.Stops, func(s rtLineStop) bool { off, _ := m.nearest(s); return off > fillMissM }) {
+		return
+	}
+	if way := f.chain(d, 0, len(d.Stops)-1); way != nil {
+		if len(way) > rtMaxShapePoints {
+			way = simplifyPath(way, roadSimplifyTo)
+		}
+		d.Geometry = way
+	}
+}
+
+// complete turns the path of a direction the way of its stops and leads it to
+// the stops it misses, at its ends and on its way.
 func (f *pathFiller) complete(d *rtLineDirection) {
 	n := len(d.Stops)
 	if d.GeometryFromStops || n < 2 || len(d.Geometry) < 2 {
 		return
 	}
-	m := measurePath(d.Geometry)
-	first, last, up, down, before := -1, -1, 0, 0, 0.0
-	along := make([]float64, n)
+	path := d.Geometry // shared with other directions: never changed in place
+	m := measurePath(path)
+	on, at := make([]bool, n), make([]movStop, 0, n)
+	up, down, before := 0, 0, 0.0
 	for i, s := range d.Stops {
 		off, a := m.nearest(s)
 		if off > fillMissM {
 			continue
 		}
-		if along[i] = a; first < 0 {
-			first = i
-		} else if a > before {
+		if len(at) > 0 && a > before {
 			up++
-		} else if a < before {
+		} else if len(at) > 0 && a < before {
 			down++
 		}
-		last, before = i, a
+		on[i], before = true, a
+		at = append(at, movStop{Lat: s.Lat, Lon: s.Lon})
 	}
-	if last <= first || (first == 0 && last == n-1 && down <= 4*up) {
+	if len(at) == n && down <= up {
 		return
 	}
-	path := d.Geometry // shared with other directions: never changed in place
-	if down > 4*up {
-		path, m = backwards(path), measurePath(backwards(path))
-		_, along[first] = m.nearest(d.Stops[first])
-		_, along[last] = m.nearest(d.Stops[last])
+	if len(at) < n {
+		defer f.redraw(d)
+	}
+	if len(at) < 2 {
+		return
+	}
+	if down > up && m.against(d.Stops) {
+		path = backwards(path)
+		m = measurePath(path)
+	}
+	d.Geometry = path
+	if len(at) == n {
+		return
+	}
+	// Where each stop on the path lies along it, in their order if they can be
+	// placed so: a path may pass a stop twice.
+	placed, off, _ := gcFit(path, at)
+	inOrder := slices.Max(off) <= fillMissM
+	along := make([]float64, n)
+	for i, k := 0, 0; i < n; i++ {
+		if on[i] {
+			if along[i] = placed[k]; !inOrder {
+				_, along[i] = m.nearest(d.Stops[i])
+			}
+			k++
+		}
+	}
+	first, last := slices.Index(on, true), n-1
+	for !on[last] {
+		last--
 	}
 	var head, tail [][2]float64
 	for i := first; i > 0; i-- {
@@ -168,27 +350,43 @@ func (f *pathFiller) complete(d *rtLineDirection) {
 		}
 		tail = append(tail, way...)
 	}
-	if head != nil || tail != nil {
-		from, to := 0.0, m.cum[len(m.cum)-1]
-		if head != nil {
-			from = along[first]
-		}
-		if tail != nil {
-			to = along[last]
-		}
-		if from >= to {
-			return
-		}
-		path = append(append(head, m.cut(from, to)...), tail...)
-		if len(path) > rtMaxShapePoints {
-			path = simplifyPath(path, roadSimplifyTo)
-		}
+	from, to := 0.0, m.cum[len(m.cum)-1]
+	if head != nil {
+		from = along[first]
 	}
-	d.Geometry = path
+	if tail != nil {
+		to = along[last]
+	}
+	out, filled := head, head != nil || tail != nil
+	for p := first; p < last; p++ {
+		if on[p+1] {
+			continue
+		}
+		q := p + 1
+		for !on[q] {
+			q++
+		}
+		if way := f.chain(d, p, q); way != nil && along[p] >= from && along[q] > along[p] &&
+			along[q]-along[p] <= 1.5*measurePath(way).cum[len(way)-1]+fillCutM {
+			out = append(append(out, m.cut(from, along[p])...), way...)
+			from, filled = along[q], true
+		}
+		p = q - 1
+	}
+	if !filled || from > to {
+		return
+	}
+	out = append(append(out, m.cut(from, to)...), tail...)
+	if len(out) > rtMaxShapePoints {
+		out = simplifyPath(out, roadSimplifyTo)
+	}
+	if keeps(m, measurePath(out), d.Stops) {
+		d.Geometry = out
+	}
 }
 
-func completePaths(profiles []rtLineProfile) []rtLineProfile {
-	f := pathFiller{tracks: []roadIndex{railShapes(), roadShapes()}}
+func newPathFiller(profiles []*rtLineProfile) *pathFiller {
+	f := &pathFiller{tracks: []roadIndex{railShapes(), roadShapes()}}
 	f.paths = sync.OnceValue(func() (out []measuredPath) { // few timetables need it
 		for _, p := range profiles {
 			for _, d := range p.Directions {
@@ -199,10 +397,72 @@ func completePaths(profiles []rtLineProfile) []rtLineProfile {
 		}
 		return out
 	})
+	return f
+}
+
+// completeOperator does it for the lines of an operator without a timetable.
+func completeOperator(op *rtCatalogOp) *rtCatalogOp {
+	var profiles []*rtLineProfile
+	for _, l := range op.Lines {
+		if p := op.Profiles[l.Code]; p != nil {
+			profiles = append(profiles, p)
+		}
+	}
+	completeLines(profiles...)
+	return op
+}
+
+func completeLines(profiles ...*rtLineProfile) {
+	f := newPathFiller(profiles)
+	for _, p := range profiles {
+		for i := range p.Directions {
+			f.complete(&p.Directions[i])
+		}
+	}
+}
+
+// completePaths does it for the lines of a timetable.
+func completePaths(profiles []rtLineProfile) []rtLineProfile {
+	refs := make([]*rtLineProfile, len(profiles))
+	for i := range profiles {
+		refs[i] = &profiles[i]
+	}
+	f := newPathFiller(refs)
 	for i := range profiles {
 		for j := range profiles[i].Directions {
 			f.complete(&profiles[i].Directions[j])
 		}
 	}
 	return profiles
+}
+
+// fitPaths makes the published paths of a timetable those of its lines.
+func (t *rtTimetable) fitPaths(ctx context.Context, profiles []rtLineProfile) []rtLineProfile {
+	completePaths(profiles)
+	trimPaths(profiles, func(codes []string) map[string][]rtLineStop { return t.lineStops(ctx, codes) })
+	return profiles
+}
+
+// lineStops is where any trip of each line stops; empty when it cannot be read.
+func (t *rtTimetable) lineStops(ctx context.Context, codes []string) map[string][]rtLineStop {
+	out := map[string][]rtLineStop{}
+	err := t.queryBatchIDs(ctx, codes, func(ph string) string {
+		return `SELECT l.code, s.stop_id, s.lat, s.lon FROM (
+		  SELECT DISTINCT COALESCE(NULLIF(r.short_name, ''), r.route_id) AS code, st.stop_id AS stop_id
+		  FROM routes r JOIN trips tr ON tr.route_id = r.route_id JOIN stop_times st ON st.trip_id = tr.trip_id
+		  WHERE COALESCE(NULLIF(r.short_name, ''), r.route_id) IN (` + ph + `)
+		) l JOIN stops s ON s.stop_id = l.stop_id WHERE s.lat IS NOT NULL AND s.lon IS NOT NULL`
+	}, func(rows *sql.Rows) error {
+		var code string
+		var s rtLineStop
+		if err := rows.Scan(&code, &s.ID, &s.Lat, &s.Lon); err != nil {
+			return err
+		}
+		out[code] = append(out[code], s)
+		return nil
+	})
+	if err != nil {
+		return nil // a path is only cut when all the stops are known
+	}
+	return out
 }

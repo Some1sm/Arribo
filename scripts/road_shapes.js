@@ -9,13 +9,16 @@
  * It asks a running Arribo server which lines are still drawn from stop to stop
  * (`fromStops` in /api/network/rail-routes) and adds what is missing. With
  * --gtfs it also looks for jumps inside the published paths of the imported
- * timetables. What the file already holds stays.
+ * timetables, and with --off-path for the stops that a published path misses
+ * (app/pathfill.go leads it there). What the file already holds stays.
  *
  * The roads are OpenStreetMap's (ODbL), routed for a car by OSRM: the way a bus
  * most likely takes, not one the operator has confirmed. The site says so.
  *
  * USAGE
  *   node scripts/road_shapes.js --server http://localhost:3000 [--gtfs data/gtfs]
+ *   node scripts/road_shapes.js --server http://localhost:3000 --off-path [--lines cache.json]
+ *     (asks for every line; --lines keeps the answers. --dry only lists the stops)
  *   OSRM_URL=http://localhost:5000 node scripts/road_shapes.js ...   # own router
  */
 
@@ -24,6 +27,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { dataFileText } = require('./lib/dataJson');
+const { cachedServerLines } = require('./lib/serverLines');
 
 const OUT = path.join(__dirname, '..', 'src', 'data', 'road_shapes.json');
 const OSRM = (process.env.OSRM_URL || 'https://router.project-osrm.org').replace(/\/$/, '');
@@ -33,6 +37,7 @@ const OSRM_FOOT = (process.env.OSRM_FOOT_URL || 'https://routing.openstreetmap.d
 const PAUSE_MS = process.env.OSRM_URL ? 0 : 1100; // the public server allows one request a second
 const MAX_POINTS = 90;
 const SIMPLIFY_M = 8;
+const MISS_M = 150; // fillMissM in app/pathfill.go
 const JUMP_M = 1500; // two consecutive points of a published path this far apart
 const RAD = Math.PI / 180;
 
@@ -176,6 +181,24 @@ function jumpChains(dir) {
   return chains;
 }
 
+/** The stretches between stops that a published path does not follow: [from, to] indexes. */
+function offPath(stops, coords) {
+  const off = stops.map((s) => coords.slice(1).reduce((best, c, i) => Math.min(best, offLine(s, coords[i], c)), Infinity));
+  return off.slice(1).map((d, i) => [i, i + 1, Math.max(d, off[i])]).filter(([, , d]) => d > MISS_M);
+}
+
+async function offPathChains(server, cache) {
+  const chains = [];
+  for (const line of await cachedServerLines(server, cache)) {
+    if (/^(renfe|fgc|tram)/.test(line.ref)) continue; // rail_shapes.js
+    for (const [i, j, off] of offPath(line.stops, line.coords)) {
+      console.log(`  ${line.ref} ${line.direction}: stop ${i + 1} to ${j + 1} of ${line.stops.length}, ${Math.round(off)} m off its path`);
+      chains.push({ name: `${line.ref} ${line.direction}`, points: [point(line.stops[i]), point(line.stops[j])] });
+    }
+  }
+  return chains;
+}
+
 async function main() {
   const arg = (name) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : null);
   const server = arg('--server');
@@ -183,7 +206,10 @@ async function main() {
   if (!server && !gtfs) throw new Error('say where to look: --server <url> and/or --gtfs <folder>');
   const old = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, 'utf8')).segments : [];
   const known = new Map(old.map((s) => [keyOf(s.from, s.to), s]));
-  const chains = [...(server ? await lineChains(server.replace(/\/$/, '')) : []), ...(gtfs ? jumpChains(gtfs) : [])];
+  const base = server?.replace(/\/$/, '');
+  const stops = process.argv.includes('--off-path') ? offPathChains(base, arg('--lines')) : base ? lineChains(base) : [];
+  const chains = [...await stops, ...(gtfs ? jumpChains(gtfs) : [])];
+  if (process.argv.includes('--dry')) return;
   const asked = new Set(known.keys());
   let added = 0;
   let refused = 0;
@@ -225,7 +251,7 @@ async function main() {
   console.log(`${chains.length} directions and jumps looked at, ${added} roads added, ${refused} left straight, ${segments.length} in the file`);
 }
 
-module.exports = { decode, encode, simplify, plausible, meters, offLine };
+module.exports = { decode, encode, simplify, plausible, meters, offLine, offPath };
 
 if (require.main === module) {
   main().catch((err) => {

@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { decode, encode, simplify, plausible, meters } = require('../scripts/road_shapes');
+const { decode, encode, simplify, plausible, meters, offPath } = require('../scripts/road_shapes');
 
 const line = [[41.38506, 2.17341], [41.4, -0.5], [-12.3, 2.2], [42.50478, 1.52139]];
 assert.deepEqual(decode(encode(line)), line);
@@ -23,6 +23,11 @@ assert.equal(plausible(a, b, leg(500, [[41.51, 2], b])), null, 'starts somewhere
 const far = [41.55, 2]; // 5.5 km: a mountain road
 assert.ok(plausible(a, far, leg(15000, [a, [41.52, 2.05], far])));
 console.log('  ✓ detours no bus would make are refused');
+
+const way = [[41, 2], [41, 2.1]];
+assert.deepEqual(offPath([[41, 2], [41, 2.05], [41, 2.1]], way), []);
+assert.deepEqual(offPath([[41, 2], [41.01, 2.05], [41, 2.1]], way).map(([i, j]) => [i, j]), [[0, 1], [1, 2]]);
+console.log('  ✓ stops that a published path misses');
 
 const file = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src/data/road_shapes.json'), 'utf8'));
 assert.equal(file.license, 'ODbL-1.0');

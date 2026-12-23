@@ -1432,12 +1432,13 @@ func buildMultiRouteLineProfileFeed(numRoutes, tripsPerDir, stopsPerTrip int) ma
 		fmt.Fprintf(&stops, "ST_%03d,Stop %03d,%.5f,%.5f,0,,SC%03d\n",
 			s, s, 41.35+float64(s)*0.005, 2.10+float64(s)*0.005, s)
 	}
+	span := float64(stopsPerTrip-1) * 0.005 // the paths run from the first stop to the last
 	// Shared shape (>40 points to exercise simplifyPath) and a long shape (>600 points to exercise thinning).
 	for i := 0; i < 60; i++ {
-		fmt.Fprintf(&shapes, "SH_SHARED,%d,%.6f,%.6f\n", i+1, 41.35+float64(i)*0.001, 2.10+float64(i)*0.001)
+		fmt.Fprintf(&shapes, "SH_SHARED,%d,%.6f,%.6f\n", i+1, 41.35+float64(i)*span/59, 2.10+float64(i)*span/59)
 	}
 	for i := 0; i < rtMaxShapePoints+40; i++ {
-		fmt.Fprintf(&shapes, "SH_THIN,%d,%.6f,%.6f\n", i+1, 41.35+float64(i)*0.0001, 2.10+float64(i)*0.0001)
+		fmt.Fprintf(&shapes, "SH_THIN,%d,%.6f,%.6f\n", i+1, 41.35+float64(i)*span/(rtMaxShapePoints+39), 2.10+float64(i)*span/(rtMaxShapePoints+39))
 	}
 
 	for r := 0; r < numRoutes; r++ {
@@ -1455,7 +1456,7 @@ func buildMultiRouteLineProfileFeed(numRoutes, tripsPerDir, stopsPerTrip int) ma
 				shapeID = fmt.Sprintf("SH_%04d_%d", r, dir)
 				for pt := 0; pt < 6; pt++ {
 					fmt.Fprintf(&shapes, "%s,%d,%.5f,%.5f\n",
-						shapeID, pt+1, 41.35+float64(pt)*0.004, 2.10+float64(pt)*0.004)
+						shapeID, pt+1, 41.35+float64(pt)*span/5, 2.10+float64(pt)*span/5)
 				}
 			}
 			for tr := 0; tr < tripsPerDir; tr++ {

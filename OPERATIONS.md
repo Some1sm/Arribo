@@ -266,9 +266,24 @@ everything), and sends them nothing but the stops' positions. `OSRM_URL` and
 `OSRM_FOOT_URL` name other routers. The file is OpenStreetMap data (ODbL, see
 NOTICE).
 
-A published path can also end before the line does. `app/pathfill.go` joins the
-stops beyond it with the path of another line of the same operator. Where no
-line has one (the R15 from Riba-roja d'Ebre to Quinto), a railway comes from
+A published path can also end before the line does, or belong to a trip that
+skips some of the stops. `app/pathfill.go` leads it through every stop more than
+150 m away with the path of another line of the same operator, or with a road of
+`road_shapes.json`; and it ends a path that goes on for kilometres where the
+line has no stop. To add the roads that are missing after a change (it asks the
+server for every line, about 25 minutes at its limit of requests; `--dry` only
+lists the stops):
+
+```bash
+node scripts/road_shapes.js --server http://localhost:3000 --off-path --lines lines.json
+```
+
+A stop an operator publishes in the wrong place is put right at import from
+`src/data/stop_fixes.json`, with where the right place comes from. The fix is
+ignored once the operator publishes the stop within 300 m of it.
+
+Where no line has a path (the R15 from Riba-roja d'Ebre to Quinto), a railway
+comes from
 `src/data/rail_shapes.json`, also OpenStreetMap data. If a rail line stops short
 on the map after a timetable change, add what is missing (a few seconds, one
 Overpass request per line):

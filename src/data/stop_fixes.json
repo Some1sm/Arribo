@@ -1,0 +1,14 @@
+{
+  "_comment": "Stops an operator publishes in the wrong place (app/stopfixes.go). `published` is what its file said when this was written, `source` where the right place comes from.",
+  "stops": [
+    {
+      "agencyId": "gencat_bus",
+      "stopId": "PF17169015",
+      "name": "Av. de França N-II",
+      "published": [42.18657,3.26163],
+      "lat": 42.02279,
+      "lon": 2.82581,
+      "source": "The terminus of Girona's L6 and L16 is \"NIIa - Hostal Les Claus (Sant Julià de Ramis)\" on TMG's site; Sagalés stop 15102 and OpenStreetMap (ref 16241) place it here. The published point is in Empuriabrava, 40 km away."
+    }
+  ]
+}

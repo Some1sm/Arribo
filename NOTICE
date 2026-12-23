@@ -45,7 +45,7 @@ David Cepero:
     GTFS-RT, SIRI, map tiles, geocoding) is likewise under its providers'
     terms.
   - src/data/road_shapes.json, the roads between the stops of bus lines
-    without a published path, and src/data/rail_shapes.json, the railway
+    without a published path or that it misses, and src/data/rail_shapes.json, the railway
     beyond the end of a published one, and src/data/speed_limits.csv, the
     speed limits between stops: made from OpenStreetMap data, © OpenStreetMap
     contributors, under the Open Database License 1.0

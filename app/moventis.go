@@ -1178,7 +1178,7 @@ func (s *movStatic) publishCatalog(lineIDs []int) {
 		op.Profiles[l.Code] = followRoads(prof)
 	}
 	if len(op.Lines) > 0 {
-		storeRTCatalog(movAgencyID, op)
+		storeRTCatalog(movAgencyID, completeOperator(op))
 	}
 }
 

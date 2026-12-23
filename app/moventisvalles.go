@@ -218,7 +218,8 @@ func buildMovLineRouteAndProfile(agencyID string, seedID int, l movLine, routes 
 		prof.Directions = append(prof.Directions, d)
 	}
 	enrichMovProfileWithGencatGeometryForAgency(agencyID, l.Code, prof)
-	return route, followRoads(prof)
+	completeLines(followRoads(prof))
+	return route, prof
 }
 
 func (c *movEnrichedProfileCache) getOrBuild(agencyID string, seedID int, l movLine, routes []movRoute, gencatOp *rtCatalogOp) (rtRoute, *rtLineProfile) {
