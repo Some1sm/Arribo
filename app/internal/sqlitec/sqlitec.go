@@ -49,6 +49,10 @@ const (
 	fullRowsBuf   = 64 << 10
 )
 
+// fullRows lends the large row buffers. Only the queries with many rows need
+// one, so a connection keeps no more than the small one.
+var fullRows = sync.Pool{New: func() any { return new([fullRowsBuf]byte) }}
+
 func init() {
 	if rc := C.ax_init(); rc != 0 {
 		panic(fmt.Sprintf("sqlite: initialisation failed (%d)", int(rc)))
@@ -734,12 +738,13 @@ func (r *Rows) Close() error {
 		r.c.release(r.query, r.s, r.keep)
 		r.s = nil
 	}
-	if r.buf != nil {
-		if len(r.buf) <= fullRowsBuf {
-			r.c.rowsBuf = r.buf
-		}
-		r.buf = nil
+	switch {
+	case len(r.buf) == fullRowsBuf:
+		fullRows.Put((*[fullRowsBuf]byte)(r.buf))
+	case len(r.buf) <= firstRowsBuf:
+		r.c.rowsBuf = r.buf
 	}
+	r.buf = nil
 	r.left, r.done = 0, true
 	return nil
 }
@@ -796,7 +801,7 @@ func (r *Rows) more() (bool, error) {
 		}
 	}
 	if len(r.buf) < fullRowsBuf {
-		r.buf = make([]byte, fullRowsBuf)
+		r.buf = fullRows.Get().(*[fullRowsBuf]byte)[:]
 	}
 	if err := r.fill(len(r.buf)); err != nil {
 		return false, err
