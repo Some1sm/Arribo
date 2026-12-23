@@ -41,8 +41,11 @@ for (const [name, html] of Object.entries(pages)) {
   if (!source.includes(MARK)) throw new Error(`${name}.html has no ${MARK}`);
   const charset = '<meta charset="UTF-8">';
   if (!source.includes(charset)) throw new Error(`${name}.html has no ${charset}`);
-  const tag = `${charset}\n  <script src="${boot}" data-page="${name}" data-ns="${namespaces[name].join(' ')}"></script>`;
-  writeFileSync(file, source.replace(charset, tag).replace(MARK, () => html));
+  // The styles hold back the first paint: asked for before the scripts, which do not.
+  const styles = source.match(/<link rel="stylesheet"[^>]*>/g) ?? [];
+  const rest = source.replace(/\n? *<link rel="stylesheet"[^>]*>/g, '');
+  const first = `<script src="${boot}" data-page="${name}" data-ns="${namespaces[name].join(' ')}"></script>`; // before the styles, or it waits for them
+  writeFileSync(file, rest.replace(charset, [charset, first, ...styles].join('\n  ')).replace(MARK, () => html));
 }
 
 /** Writes /assets/boot-<hash>.js with the names of this build's files in front. */

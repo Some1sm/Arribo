@@ -129,19 +129,28 @@ function announceChange(): void {
 }
 
 /**
- * Registers the page's namespaces. Catalan is usable at once; if the language is es or en the
- * returned promise resolves when its strings are in and the page has been told.
+ * Registers the page's namespaces and fetches their strings, before the page is drawn: with them
+ * in time it is drawn once, in its language.
  */
-export async function initI18n(namespaces: readonly Namespace[]): Promise<void> {
+export function prepareI18n(namespaces: readonly Namespace[]): Promise<boolean> {
   for (const ns of namespaces) {
     used.set(ns.name, ns);
     Object.assign(strings.ca, ns.ca);
   }
+  return load(current);
+}
+
+/**
+ * Registers the page's namespaces. Catalan is usable at once; if the language is es or en the
+ * returned promise resolves when its strings are in and the page has been told.
+ */
+export async function initI18n(namespaces: readonly Namespace[]): Promise<void> {
+  const strings = prepareI18n(namespaces);
   applyDocumentLang();
   const bootLang = current;
   const bootSeq = switchSeq;
   if (isReady(bootLang)) return;
-  const ok = await load(bootLang);
+  const ok = await strings;
   if (ok && bootSeq === switchSeq && current === bootLang) announceChange();
 }
 

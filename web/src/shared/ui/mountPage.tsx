@@ -3,7 +3,7 @@ import { render, type JSX } from '@solidjs/web';
 import { createEffect, Errored } from 'solid-js';
 import { mountLiveRegions } from '../a11y/announce';
 import { syncStickyHeaderOffset } from '../a11y/sticky';
-import { initI18n, type Namespace } from '../i18n/runtime';
+import { initI18n, prepareI18n, type Namespace } from '../i18n/runtime';
 import { meterWanted } from '../perf/wanted';
 import { initPwa } from '../pwa';
 import { initSettings } from '../settings';
@@ -36,6 +36,7 @@ export function mountPage(page: { namespaces: readonly Namespace[]; default: () 
  * to hold the first paint back when all its files come from the cache.
  */
 export function mountAfterPaint(page: Parameters<typeof mountPage>[0]): void {
+  void prepareI18n(page.namespaces);
   let started = false;
   const start = () => {
     if (started) return;

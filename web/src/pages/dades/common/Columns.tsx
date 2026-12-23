@@ -42,7 +42,8 @@ export function ColumnChart(props: { cols: readonly Column[]; label: string; ari
     () => (props.atEnd ? props.cols.length : 0),
     (days) => {
       pending = days > 0;
-      toEnd();
+      // With the frame: measuring here would lay the page out in the middle of drawing it.
+      requestAnimationFrame(toEnd);
     },
   );
   // A chart drawn while hidden has no width yet.
