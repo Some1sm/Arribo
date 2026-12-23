@@ -17,7 +17,7 @@ Builds to compare: `/home/some1sm/arribo-night/night2/start-musl/` (starting poi
 
 ## Next
 
-Nothing. The result is in [NIGHT_REPORT.md](NIGHT_REPORT.md); what goes live is decided by the owner of the repository.
+The six parts are done and checked; the result is in [NIGHT_REPORT.md](NIGHT_REPORT.md). What goes live is decided by the owner of the repository. After it, on the same branch: the memory list of `docs/RAM_HANDOFF.md`.
 
 ## Decisions
 
@@ -28,7 +28,9 @@ Nothing. The result is in [NIGHT_REPORT.md](NIGHT_REPORT.md); what goes live is 
 - The home search asks for no streets (it never showed them): `/api/search/stops?q=…&streets=0`. Two web tests that pin that address were updated; they are as strict as before.
 - Overview paths are rounded to a grid of 9 m, inside the 25 m they are already simplified to.
 - A typed place name stands for one place, the one nearest the address found; "Girona" was a metro station of Barcelona.
-- The planner keeps a local train beside a faster AVE, although our own check calls that a fault: a booked seat of unknown price is no substitute.
+- Trains with a booked seat and buses that only the Generalitat's timetable has go in a list of their own (`toCheck`), so they never replace a journey that is sure.
+- The timetables carry wider indexes (+22% disk) so that a search never opens the tables.
+- The home page starts its map before drawing the list of lines, at most 100 ms.
 
 ## Failed or left out
 

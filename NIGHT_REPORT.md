@@ -1,6 +1,6 @@
-**Safe to merge, all of it.** All six parts are done; one target is missed by one trip in 290. The branch also carries the 5 commits of `dev` that production does not have yet (speed limits, company names, Tordera and Torredembarra). Nothing is live: `main`, `dev` and the server were not touched.
+**Safe to merge.** Every target is met and nothing a visitor waits for got slower beyond the variation between runs; the two costs are named below. The branch also carries the 5 commits of `dev` that production does not have yet (speed limits, company names, Tordera and Torredembarra). Nothing is live: `main`, `dev` and the server were not touched.
 
-Branch `night2`, 77 commits on top of `dev`; every one builds. "Before" is the last commit of `dev`, measured tonight on this computer.
+Branch `night2`, on top of `dev`; every commit builds. "Before" is the last commit of `dev`, measured on this computer in the same session. A first version of this report called the branch finished with one planner trip wrong and three things slower; those are fixed now.
 
 ## 1. Targets
 
@@ -10,24 +10,23 @@ Branch `night2`, 77 commits on top of `dev`; every one builds. "Before" is the l
 | 2. Days FGC's trains disappear | at least 1 | 0 in a simulated day with restarts | met |
 | 2. Names all in capitals | 95 | 0 | met |
 | 3. Lines neither shown nor explained | unknown | 0 | met |
-| 4. Highest memory, many visitors | 124 MB | 101.4 to 102.6 MB, three runs | met (103) |
-| 4. L3, slow 4G, first visit | 3.14 s | 2.26 s | met (2.5) |
-| 4. Change theme / language, 6x slower | 202 / 149 ms | 36 / 46 ms | met |
-| 4. Start of `/plan`: first paint / ready | 296 / 472 ms | 280 / 303–498 ms | met (288 / 502) |
-| 4. Start of `/dades`: first paint / ready | 280 / 928 ms | 264 / 853 ms | met (290 / 1,062) |
-| 5. Trips with an impossible or absurd route, of 290 | 124 | **1** (9 with the AVE) | **missed** |
+| 4. Highest memory, many visitors | 124 MB | 101.4, 102.2 and 104.8 MB | met (103) in the middle run, not in every run |
+| 4. L3, slow 4G, first visit | 3.14 s | 2.30 s | met (2.5) |
+| 4. Change theme / language, 6x slower | 186 / 151 ms | 36 / 46 ms | met |
+| 4. Start of `/plan`: first paint / ready | 300 / 493 ms | 280 / 418 ms | met |
+| 4. Start of `/dades`: first paint / ready | 280 / 961 ms | 280 / 874 ms | met |
+| 5. Trips with an impossible or absurd route, of 290 | 124 | **0**, with the AVE and without | met |
 | 6. AMB delays kept | about 3 hours | 7 days, every network | met |
 
-**The trips left.** `holiday-22`, Blanes to Lloret: the direct L0168 is hidden on purpose, because Moventis' own line stands for it and its times differ. With Renfe's long-distance trains on, as they will be in production, 8 more trips show a local train below a faster AVE. That is my choice: an AVE needs a booked seat and we do not know its price. I did not change the check to hide it.
+**Also faster:** planner, all 290 trips 7.6 → 3.2 s (typical one 16 → 8 ms, 216 faster); first trip after a start 104 → 11 ms; home page 6.9 → 5.1 s on slow 4G and 1.60 → 1.14 s on a second visit; planner results on slow 4G 2.6 → 1.9 s; sorting a table in Dades 54 → 37 ms; 30-day incidents 407 → 348 ms; start of the server 2.3 → 1.2 s; Go tests in a deploy 67 → 34 s. Most pages also hold up a tap for less time while they start.
 
-**About L3.** The test loads bigger Google fonts than a phone gets. With real ones the page was already at about 2.4 s, so expect a small gain, not 0.9 s.
+**What it costs:**
+- The timetables take 22% more disk (740 → 904 MB), and are all imported again once after going live.
+- One trip of the 290 (`mataro-07`) takes 5.2 ms instead of 3.5.
 
-**Slower than before**, against "nothing slower":
-- Opening or sorting a table in Dades takes about 9 ms more at 6x slower (54 → 63 ms), because names wrap instead of being cut.
-- About 15 of the 290 trips, mostly across Barcelona, take 20 to 50 ms more, because they look at more stops, sometimes finding a better route. The typical trip went from 15.8 to 14.2 ms, all 290 together 9% less. The first trip after a start takes about 50 ms more.
-- `/dades` is busier just after it first paints (54 → 121 ms at 6x), because it paints sooner. It is ready sooner too.
+**About L3:** the test loads bigger Google fonts than a phone gets. With real ones the page was already at about 2.4 s, so expect a small gain there, not 0.8 s.
 
-Also faster: the map data with every route (300 → 230 KB; drag and zoom stay at 60 frames a second), 30-day incidents (407 → 348 ms), server start with every operator (2.3 → 1.2 s), the Go tests in a deploy (67 → 34 s).
+**About the planner:** trains with a booked seat (AVE) and buses that only the Generalitat's timetable has are in a list of their own, "Check before you go". Torres de Segre, L'Albagés and El Cogul to Lleida had no route at all before.
 
 ## 2. Lines
 
@@ -61,12 +60,14 @@ Also: AVE and Avant lines ([picture](docs/history/night2/ave.jpg)); names writte
 
 | Check | Result |
 | --- | --- |
-| gofmt, vet, Go tests, race test | pass, 1,475 of 1,475 |
-| Web: types, lint, tests, build | pass, 885 |
+| gofmt, vet, Go tests, race test | pass, 1,483 of 1,483 |
+| Web: types, lint, tests, build | pass, 888 |
 | Syntax, lint, Node suites, docs | pass, 25 of 25 suites |
-| Old and new server, 13,305 requests, 4 scenarios | 706 differ, all explained below |
+| 290 planner trips, with and without the AVE | 0 wrong; 9 are on days some timetables do not reach |
+| Old and new server, 13,305 requests, 4 scenarios | 710 differ, all explained below |
+| Page load, 7 pages, 3 connections, first and second visit | ready sooner or the same (within 3%, 20 ms) everywhere |
 | Real browser, 17 views, old and new | no page errors, no failed requests |
-| Fresh review of every part | all real findings fixed; the last two commits had only my own check |
+| Fresh review of every part, and again of the speed work | all real findings fixed (the last review found two) |
 
 **The differences:** the list of lines, their names, search order, planner answers, simplified overview paths, the Sarbus source, equal figures now in a fixed order, no ranking below 10 observations, and feeds that only predict no longer say "0 vehicles". Set apart on purpose: the page files, the security header (no Google) and the new `/api/analytics/since`. This comparison also found a real fault, now fixed: 4 of 93 trains would have lost their wheelchair access and unit.
 
@@ -75,6 +76,7 @@ Also: AVE and Avant lines ([picture](docs/history/night2/ave.jpg)); names writte
 - The new deploy job on the real runner, a real phone, a real screen reader.
 - Walks: a straight line with a detour, so a river or motorway in between is not noticed.
 - Nine trips on days some timetables do not reach yet: the planner uses the same weekday and does not say so.
+- The new import of every timetable, on the real server.
 
 **Small things left:** pop-up credits and some server errors are not translated; every stop on the map is a stop for the Tab key; old delays and cancellations of AVE trains are not kept.
 

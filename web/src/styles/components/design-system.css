@@ -281,6 +281,10 @@
   contain-intrinsic-size: auto none auto 600px;
   overflow-clip-margin: 8px;
 }
+/* The cards stand side by side: a group is about half as tall, and the scroll bar must not jump. */
+@media (min-width: 960px) {
+  .landing-group-section + .landing-group-section { contain-intrinsic-size: auto none auto 325px; }
+}
 /* "Show all N lines" under a long operator group (Rodalies, FGC). */
 .landing-group-section > .btn-expand-landing-group { margin-top: var(--space-4); }
 
