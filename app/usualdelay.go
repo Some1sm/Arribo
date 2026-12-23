@@ -444,9 +444,11 @@ func usualMataroDirection(lineID, dir string) string {
 	return dir
 }
 
-// withUsualDelays is a Mataró board with addUsualDelays done.
+// withUsualDelays is a Mataró board with addUsualDelays done, and the note of a day
+// its timetable is not sure of.
 func withUsualDelays(board *Obj, line any) *Obj {
 	addUsualDelays(board, "mataro", jsString(or(line, "")), time.UnixMilli(nowMs()))
+	addMataroDay(board)
 	return board
 }
 

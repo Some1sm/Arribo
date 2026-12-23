@@ -27,6 +27,19 @@ describe('arrivals of starred stops', () => {
     expect(got.departures[0]!.lineCode).toBe('C10');
   });
 
+  it('marks the timetable’s times on a day it is not sure of, not the buses that were seen', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('fgc')) return reply({ success: true, data: { holiday: { kind: 'unsure' }, departures: [departure(1, { isRealTime: true }), departure(3)] } });
+      if (url.includes('renfe')) return reply({ success: true, data: { holiday: { kind: 'section', some: true }, departures: [departure(5), departure(7, { mayNotRun: true })] } });
+      return reply({ data: { 9: { holiday: { kind: 'early' }, departures: [departure(9)] } } });
+    }));
+    const favs = createFavArrivals();
+    await favs.fetch([stop('8', ['fgc:L6', 'renfe:R1']), stop('9', ['1'])]);
+    flush();
+    expect(favs.get('8')!.departures.map((d) => d.mayNotRun ?? false)).toEqual([false, true, false, true]);
+    expect(favs.get('9')!.departures[0]!.mayNotRun).toBe(true);
+  });
+
   it('asks for town stops in batches of 50 and marks a failed batch', async () => {
     const asked: number[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {

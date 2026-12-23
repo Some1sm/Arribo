@@ -558,6 +558,30 @@ func (s *Server) mcpDepartures(ctx context.Context, a *mcpArgs, site string) (*O
 		}
 		list = append(list, o)
 	}
-	return O("stop", field(data.Get("stop"), "name"), "departures", list,
-		"link", site+"/#"+url.PathEscape(line)+"?stop="+url.QueryEscape(stop)), nil
+	out := O("stop", field(data.Get("stop"), "name"), "departures", list,
+		"link", site+"/#"+url.PathEscape(line)+"?stop="+url.QueryEscape(stop))
+	if note := mcpBoardNote(data); note != "" {
+		out.Set("note", note)
+	}
+	return out, nil
+}
+
+// mcpBoardNote is what a board's page says beside its times, or instead of them.
+func mcpBoardNote(board *Obj) string {
+	none, _ := board.Get("noServiceToday").(*Obj)
+	switch {
+	case none != nil && truthy(none.Get("ended")):
+		return "The published timetable of this line ended on " + none.Str("ended")
+	case none != nil && truthy(none.Get("next")):
+		return "This line does not call at this stop today: it does again on " + none.Str("next")
+	case none != nil:
+		return "This line does not call at this stop today"
+	case truthy(board.Get("timetableMissing")):
+		return "The published timetable has no data for this day: it is not known what runs"
+	case truthy(board.Get("calendarExpired")):
+		return mcpHolidayNotes[rideEnded]
+	case truthy(board.Get("timetableGap")):
+		return mcpHolidayNotes[rideGap]
+	}
+	return mcpHolidayNotes[jsString(or(field(board.Get("holiday"), "kind"), ""))]
 }

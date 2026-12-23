@@ -207,7 +207,7 @@ func TestMataroBoardsAtHardMoments(t *testing.T) {
 func checkMataroBoard(t *testing.T, trk *MataroTracker, file *mataroFile, line, stop string, now time.Time) {
 	t.Helper()
 	board := trk.getStopDepartures(stop, line, Undefined, O("skipSiri", true))
-	addMataroDay(board, "departures")
+	addMataroDay(board)
 	due := append(file.calls(line, stop, now), file.calls(line, stop, now.AddDate(0, 0, 1))...)
 	shown, evening, timetable := []time.Time{}, false, false
 	for _, x := range board.Arr("departures") {
@@ -530,5 +530,67 @@ func TestRideOfNoTime(t *testing.T) {
 	legs, err := tt.railLegsQueryWithPlatforms(t.Context(), "rubibus", []string{"A"}, true, from, from+7200)
 	if err != nil || len(legs) != 1 || legs[0].AlightStop != "B" { // 420 m, in the same minute
 		t.Fatalf("%v, %+v", err, legs)
+	}
+}
+
+// A town bus that may have stopped running does not take a sure train's place.
+func TestDoubtfulTownBusBesideASureTrain(t *testing.T) {
+	useMataroCalendar(t)
+	loadTestSchedules(t)
+	journey := func(agency, line, board, alight string) *Obj {
+		return O("departureAt", board, "arrivalAt", alight, "transfersCount", 0.0, "walkingDistanceMeters", 100.0,
+			"legs", []any{O("agencyId", agency, "lineId", line, "lineCode", line, "boardAt", board, "alightAt", alight)})
+	}
+	bus := journey("mataro", "1", "2027-12-24T20:10:00.000Z", "2027-12-24T20:30:00.000Z")
+	train := journey("fgc", "fgc:S1", "2027-12-24T20:05:00.000Z", "2027-12-24T20:50:00.000Z")
+	plan := O("success", true, "itineraries", []any{bus})
+	(&Server{}).finalizePlanWithRail(t.Context(), plan, []any{train}, nil, railAnswer{}, nil, nil, nil, nil, nil, nil, false, false, 0, nil, nil, "fastest", nil, nil)
+	sure, check := plan.Arr("itineraries"), plan.Arr("toCheck")
+	if len(sure) != 1 || sure[0] != any(train) || len(check) != 1 || asObj(asObj(check[0]).Arr("legs")[0]).Str("holiday") != doubtEarly {
+		t.Fatalf("got %s", toJSON(plan))
+	}
+}
+
+// Late in the evening of a day the timetable lacks, what stands in for it stays
+// beside tomorrow's first buses.
+func TestStandInAndTomorrow(t *testing.T) {
+	loadHolidays("../src/data/holidays.json")
+	dates := "service_id,date,exception_type\n"
+	for d := dayAt(2026, 11, 2, 12, 0); d.Year() < 2027; d = d.AddDate(0, 0, 1) {
+		if isRegularWeekday(d) && gtfsDay(d) != "20261215" {
+			dates += "WD," + gtfsDay(d) + ",1\n"
+		}
+	}
+	tt, _ := importTestTimetable(t, "renfe_rodalies", map[string]string{
+		"agency.txt":         "agency_id,agency_name,agency_url,agency_timezone\nA,A,http://example.invalid,Europe/Madrid\n",
+		"routes.txt":         "route_id,agency_id,route_short_name,route_long_name,route_type\nW,A,W,A - B,3\n",
+		"stops.txt":          "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\nST1,Estació,41.979,2.817,0,\nST2,Centre,42.105,2.824,0,\n",
+		"trips.txt":          "route_id,service_id,trip_id,trip_headsign,direction_id\nW,WD,E,Centre,0\nW,WD,L,Centre,0\n",
+		"stop_times.txt":     "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nE,00:15:00,00:15:00,ST1,1\nE,00:45:00,00:45:00,ST2,2\nL,23:10:00,23:10:00,ST1,1\nL,23:40:00,23:40:00,ST2,2\n",
+		"calendar_dates.txt": dates,
+	})
+	deps, _, err := tt.departuresWithStatus(t.Context(), "W", "ST1", 0, dayAt(2026, 12, 15, 22, 45))
+	var got []int64
+	for _, d := range deps {
+		got = append(got, d.DepartUnix)
+	}
+	if want := []string{"15 23:10", "16 00:15"}; err != nil || !slices.Equal(clocksOf(got), want) {
+		t.Fatalf("%v, %v, want %v", err, clocksOf(got), want)
+	}
+}
+
+func TestAssistantsHearTheNotes(t *testing.T) {
+	for want, board := range map[string]*Obj{
+		"": O("departures", []any{}),
+		"The published timetable of this line ended on 2026-12-31":                    O("noServiceToday", O("ended", "2026-12-31")),
+		"This line does not call at this stop today: it does again on 2027-01-07":     O("noServiceToday", O("next", "2027-01-07")),
+		"This line does not call at this stop today":                                  O("noServiceToday", O("next", nil)),
+		"The published timetable has no data for this day: it is not known what runs": O("timetableMissing", true),
+		mcpHolidayNotes[doubtEarly]:                                                   O("holiday", O("kind", doubtEarly)),
+		mcpHolidayNotes[rideEnded]:                                                    O("calendarExpired", true),
+	} {
+		if got := mcpBoardNote(board); got != want {
+			t.Errorf("%s: %q, want %q", toJSON(board), got, want)
+		}
 	}
 }

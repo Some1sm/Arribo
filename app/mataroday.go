@@ -65,8 +65,11 @@ func mataroDoubt(lineID string, ms int64) string {
 
 // addMataroDay says on a Mataró Bus board what is not certain of its timetable
 // departures.
-func addMataroDay(board *Obj, list string) {
-	for _, x := range board.Arr(list) {
+func addMataroDay(board *Obj) {
+	if board == nil {
+		return
+	}
+	for _, x := range append(slices.Clone(board.Arr("departures")), board.Arr("upcomingDepartures")...) {
 		d, _ := x.(*Obj)
 		if d == nil || truthy(d.Get("isRealTime")) {
 			continue

@@ -6,10 +6,11 @@ import { createSignal } from 'solid-js';
 import { isAbortError, LatestRequest, LIVE_AGAIN_MS, LIVE_TRIES } from '../../../shared/api/client';
 import type { Departure } from '../../../shared/api/line';
 import type { CatalogLine } from '../../../shared/api/lines';
+import type { ServiceToday } from '../../../shared/api/service';
 import type { FavoriteStop } from '../../../shared/stops/favorites';
 import { catalogLine } from '../state/catalog';
 
-export type FavDeparture = Departure & { lineColor?: string | null; lineTextColor?: string | null; textColor?: string; delayBadgeText?: string; isRealTime?: boolean };
+export type FavDeparture = Departure & { lineColor?: string | null; lineTextColor?: string | null; textColor?: string; delayBadgeText?: string; isRealTime?: boolean; mayNotRun?: boolean };
 export interface Arrival {
   status: 'ok' | 'error';
   departures: FavDeparture[];
@@ -20,6 +21,8 @@ export interface ExternalLine {
   lineRef: string;
   meta: Partial<CatalogLine> | null;
 }
+
+type Board = ServiceToday & { error?: unknown; departures?: FavDeparture[]; livePending?: boolean };
 
 const BATCH = 50;
 
@@ -37,6 +40,12 @@ export function stopLines(stop: FavoriteStop | undefined): { town: string[]; ext
     else if (!external.some((e) => e.lineRef === lineRef)) external.push({ lineRef, meta: meta || { id: lineRef, code: lineRef.split(':').pop()! } });
   }
   return { town, external };
+}
+
+/** The board's page says why its timetable is not certain today; here each time is only marked. */
+function marked(board: ServiceToday & { departures?: FavDeparture[] }): FavDeparture[] {
+  const doubt = (board.holiday && !board.holiday.some) || board.calendarExpired || board.timetableGap;
+  return (board.departures ?? []).map((d) => (doubt && !d.isRealTime ? { ...d, mayNotRun: true } : d));
 }
 
 const minutes = (d: FavDeparture) => (d.minutesAway != null && Number.isFinite(Number(d.minutesAway)) ? Number(d.minutesAway) : Infinity);
@@ -71,11 +80,11 @@ export function createFavArrivals() {
   async function town(chunk: string[]): Promise<Map<string, Arrival>> {
     const failed: Arrival = { status: 'error', departures: [] };
     try {
-      const res = await ask<{ data?: Record<string, { error?: unknown; departures?: FavDeparture[]; livePending?: boolean }> }>(
+      const res = await ask<{ data?: Record<string, Board> }>(
         `/api/mataro/stops/departures?stopIds=${encodeURIComponent(chunk.join(','))}`);
       return new Map(chunk.map((id) => {
         const data = res?.data?.[id];
-        return [id, !data || data.error ? failed : { status: 'ok' as const, departures: data.departures || [], ...(data.livePending ? { pending: true } : {}) }];
+        return [id, !data || data.error ? failed : { status: 'ok' as const, departures: marked(data), ...(data.livePending ? { pending: true } : {}) }];
       }));
     } catch (err) {
       if (isAbortError(err)) throw err;
@@ -85,14 +94,14 @@ export function createFavArrivals() {
 
   async function line(stopId: string, { lineRef, meta }: ExternalLine): Promise<Arrival> {
     try {
-      const res = await ask<{ success?: boolean; data?: { error?: unknown; departures?: FavDeparture[]; livePending?: boolean } }>(
+      const res = await ask<{ success?: boolean; data?: Board }>(
         `/api/line/${encodeURIComponent(lineRef)}/stop/${encodeURIComponent(stopId)}/departures?direction=both`);
       if (!res?.success || !res.data || res.data.error) return { status: 'error', departures: [] };
       const code = meta?.code || lineRef.split(':').pop()!;
       return {
         status: 'ok',
         ...(res.data.livePending ? { pending: true } : {}),
-        departures: (res.data.departures ?? []).map((d) => ({
+        departures: marked(res.data).map((d) => ({
           ...d,
           lineId: d.lineId || lineRef,
           lineCode: d.lineCode || code,

@@ -70,7 +70,7 @@ function DeparturePill(props: { departure: FavDeparture }) {
   };
   const badge = (): { class: string; text: string } => {
     const d = props.departure;
-    if (!d.isRealTime) return { class: 'status-scheduled', text: t('fav.scheduled') };
+    if (!d.isRealTime) return { class: 'status-scheduled', text: t(d.mayNotRun ? 'service.mayNotRun' : 'fav.scheduled') };
     const text = String(d.delayBadgeText || '').replace(/^[🟢⏱️⚠️]\s*/u, '').trim().toLowerCase();
     if (text.includes('regulaci') || d.delayBadgeText?.includes('⏱️')) return { class: 'status-regulation', text: t('fav.regulation') };
     if (text.includes('retard') || (d.delayMinutes && d.delayMinutes > 3)) return { class: 'status-delay', text: `+${d.delayMinutes || 4}m` };

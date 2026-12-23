@@ -142,7 +142,7 @@ func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID str
 		}
 		return horizon
 	}
-	runPass := func(mode int) ([]railDeparture, bool, error) {
+	runPass := func(mode int, days ...int) ([]railDeparture, bool, error) {
 		var out []railDeparture
 		usedExpired := false
 		today := now.In(madrid)
@@ -152,7 +152,7 @@ func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID str
 			h = getHorizon()
 			endDate = h.scheduleEndDate()
 		}
-		for _, back := range []int{1, 0, -1} {
+		for _, back := range days {
 			day := time.Date(today.Year(), today.Month(), today.Day()-back, 12, 0, 0, 0, madrid)
 			date := day.Format("20060102")
 			ref, err := gtfsServiceDayRef(date)
@@ -162,7 +162,7 @@ func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID str
 			from := now.Unix() - ref.Unix() - railDepLookbackSec
 			to := now.Unix() - ref.Unix() + railDepWindowSec
 			if to < 0 {
-				continue // tomorrow's: only near midnight
+				continue
 			}
 
 			queryDate := date
@@ -245,14 +245,14 @@ func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID str
 		return out, usedExpired, nil
 	}
 
-	out, calendarExpired, err := runPass(1)
+	out, calendarExpired, err := runPass(1, 1, 0)
 	if err != nil {
 		return nil, false, err
 	}
 	// Pass 2: if a GTFS feed's calendar range expired (e.g. TMESA Terrassa NAP 1175),
 	// fall back to the weekday bitmask only on expired service days.
 	if len(out) == 0 && getHorizon().CalendarEndDate != "" {
-		if fb, exp, ferr := runPass(2); ferr == nil && len(fb) > 0 {
+		if fb, exp, ferr := runPass(2, 1, 0); ferr == nil && len(fb) > 0 {
 			out = fb
 			calendarExpired = exp
 		}
@@ -262,10 +262,15 @@ func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID str
 	// for it (standInDay) while keeping departure timestamps anchored to today's
 	// service day.
 	if len(out) == 0 {
-		if fb3, exp3, ferr3 := runPass(3); ferr3 == nil && len(fb3) > 0 {
+		if fb3, exp3, ferr3 := runPass(3, 1, 0); ferr3 == nil && len(fb3) > 0 {
 			out = fb3
 			calendarExpired = exp3
 		}
+	}
+	// The first ones of tomorrow, near midnight. They say nothing of today, so they
+	// come after what stands in for it.
+	if next, _, nerr := runPass(1, -1); nerr == nil {
+		out = append(out, next...)
 	}
 	// Merge the service days in time order (each is already sorted).
 	for i := 1; i < len(out); i++ {
