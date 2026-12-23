@@ -102,8 +102,10 @@ jobs:
             sh build.sh /tmp/arribo
           fi
 
+  # After go and not beside it: each builds the test program with more than
+  # 2 GB, on a machine with 3.9 GB that also runs the live server.
   go-race:
-    needs: [changes]
+    needs: [changes, go]
     if: needs.changes.outputs.go == 'true'
     runs-on: docker
     timeout-minutes: 15
