@@ -8,9 +8,15 @@ const FALLBACK = 'var(--brand-primary)';
 
 export function createLineColors(extra: () => ReadonlyArray<{ code?: string; color?: string }>) {
   const [lines, setLines] = createSignal<readonly CatalogLine[]>([]);
+  // Made once per list: there are over a thousand lines, and every badge asks.
+  let of: readonly CatalogLine[] | undefined;
+  let map = new Map<string, string>();
   const byKey = () => {
-    const map = new Map<string, string>();
-    for (const l of lines()) {
+    const all = lines();
+    if (all === of) return map;
+    of = all;
+    map = new Map();
+    for (const l of all) {
       const key = `${l.agencyId || 'mataro'}:${String(l.code || l.id).toUpperCase()}`;
       if (l.color && !map.has(key)) map.set(key, l.color);
     }

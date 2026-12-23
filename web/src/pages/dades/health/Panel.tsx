@@ -1,9 +1,10 @@
 /** "Estat de les dades i telemetria" (nerd mode). */
 import { createMemo, For, Show } from 'solid-js';
-import { locale, t } from '../../../shared/i18n/runtime';
+import { t } from '../../../shared/i18n/runtime';
 import { ActivityIcon } from '../shell/icons';
 import type { LineColors } from '../common/colors';
 import { LineBadge } from '../common/LineBadge';
+import { clock } from '../common/text';
 import type { Item, Panel } from './items';
 
 function Row(props: { item: Item }) {
@@ -24,7 +25,7 @@ function Row(props: { item: Item }) {
 export function DataHealthPanel(props: { panel: Panel | null; colors: LineColors }) {
   // The clock says when the figures on screen were drawn.
   const drawnAt = createMemo(() =>
-    props.panel ? new Date().toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '--:--:--',
+    props.panel ? clock(new Date(), 8) : '--:--:--',
   );
   return (
     <section class="data-health-card nerd-only" id="data-health-container" aria-labelledby="data-health-title">

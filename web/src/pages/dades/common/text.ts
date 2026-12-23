@@ -37,6 +37,9 @@ export function epochMs(value: unknown): number | null {
   return Number.isFinite(ms) && ms > 0 ? ms : null;
 }
 
+/** HH:MM:SS (or HH:MM) here of a time, as the three languages write it. No formatter: the page is starting. */
+export const clock = (at: Date, length: 5 | 8 = 5): string => at.toTimeString().slice(0, length);
+
 /** HH:MM in Madrid of an epoch-ms time, '' when it is not one. */
 export function madridClock(ts: unknown): string {
   const n = Number(ts);

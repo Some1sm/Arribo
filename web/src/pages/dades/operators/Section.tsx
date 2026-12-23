@@ -1,9 +1,9 @@
 /** The operators panel, grouped by how their figures are obtained. */
-import { For, Show } from 'solid-js';
+import { createEffect, createSignal, For, Show } from 'solid-js';
 import type { Operator } from '../../../shared/api/analytics';
-import { locale, t } from '../../../shared/i18n/runtime';
+import { t } from '../../../shared/i18n/runtime';
 import { TierChip } from '../common/TierChip';
-import { tk } from '../common/text';
+import { clock, tk } from '../common/text';
 import { isActive, type OperatorsController } from './controller';
 import { OperatorCard } from './Card';
 
@@ -21,19 +21,32 @@ export function groupByTier(ops: readonly Operator[]) {
   };
 }
 
+/** Cards drawn with the first answer; the rest follow in a task of their own, so a tap is not held up. */
+const FIRST_CARDS = 4;
+
 export function OperatorsSection(props: { controller: OperatorsController; scope: () => string; onJump: (id: string) => void }) {
   const c = () => props.controller;
   const hidden = () => (c().known() ? !isActive(c().ops()) : !c().failed());
+  const [started, setStarted] = createSignal(false);
+  createEffect(
+    () => c().ops().length > 0,
+    (some) => {
+      if (!some) return undefined;
+      const rest = setTimeout(() => setStarted(true));
+      return () => clearTimeout(rest);
+    },
+  );
   const shown = () => {
     const s = props.scope();
-    return s === 'all' || s === 'mataro' ? c().ops() : c().ops().filter((o) => o.id === s);
+    const ops = s === 'all' || s === 'mataro' ? c().ops() : c().ops().filter((o) => o.id === s);
+    return started() ? ops : ops.slice(0, FIRST_CARDS);
   };
   const layout = () => groupByTier(shown());
   // Rows keyed by id: a poll rebuilds only the cards whose figures changed.
   const Card = (p: { op: () => Operator }) => <OperatorCard controller={c()} operator={p.op()} onJump={props.onJump} />;
   const updated = () => {
     const at = c().generatedAt();
-    return at ? new Date(at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : '';
+    return at ? clock(new Date(at)) : '';
   };
   return (
     <section id="operators-section" class="card" aria-labelledby="operators-title" hidden={hidden()}>

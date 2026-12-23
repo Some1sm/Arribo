@@ -9,6 +9,7 @@ import type { LineColors } from './common/colors';
 import { loadSince } from './coverage/since';
 import type { createDataHealth } from './health/controller';
 import type { OperatorsController } from './operators/controller';
+import { fmtDay } from './operators/format';
 import type { ReportController } from './report/controller';
 import type { Scope } from './scope';
 import { isReportView, type DadesState } from './state';
@@ -84,6 +85,8 @@ export function createLifecycle({ state, report, operators, scope, health, color
 
   onSettled(() => {
     let alive = true;
+    // A browser's first date formatter takes a phone 16 ms: made while the answers are on their way.
+    const dates = setTimeout(() => fmtDay('2026-01-01'));
     void operators.load();
     void health.load();
     void loadSince();
@@ -115,6 +118,7 @@ export function createLifecycle({ state, report, operators, scope, health, color
     window.addEventListener('popstate', onPopState);
     return () => {
       alive = false;
+      clearTimeout(dates);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('popstate', onPopState);
       operators.dispose();

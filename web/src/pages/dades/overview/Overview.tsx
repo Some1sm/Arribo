@@ -1,8 +1,8 @@
 /** The "Resum" blocks of the report. */
 import { Show } from 'solid-js';
-import { locale, t } from '../../../shared/i18n/runtime';
+import { t } from '../../../shared/i18n/runtime';
 import type { LineColors } from '../common/colors';
-import { num } from '../common/text';
+import { clock, num } from '../common/text';
 import type { ReportModel } from '../report/model';
 import { Contrast } from './Contrast';
 import { HealthStrip } from './HealthStrip';
@@ -29,7 +29,7 @@ export function Overview(props: OverviewProps) {
   };
   const compiledAt = () => {
     const at = report().meta?.generatedAt;
-    return at ? new Date(at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : '';
+    return at ? clock(new Date(at)) : '';
   };
   // Extrapolated rows are part of the figures above: said, with how many.
   const sampling = () => {

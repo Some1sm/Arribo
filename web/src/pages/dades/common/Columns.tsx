@@ -33,6 +33,7 @@ export function ColumnChart(props: { cols: readonly Column[]; label: string; ari
   let region: HTMLDivElement | undefined;
   // A history opens at its newest day. Once per period: after that the reader's scrolling stays.
   let pending = false;
+  let observer: ResizeObserver | undefined;
   const toEnd = () => {
     if (!pending || !region?.clientWidth) return;
     region.scrollLeft = region.scrollWidth;
@@ -42,16 +43,20 @@ export function ColumnChart(props: { cols: readonly Column[]; label: string; ari
     () => (props.atEnd ? props.cols.length : 0),
     (days) => {
       pending = days > 0;
-      // With the frame: measuring here would lay the page out in the middle of drawing it.
-      requestAnimationFrame(toEnd);
+      // Measuring here would lay the page out in the middle of drawing it: an observer
+      // tells again of what it starts to observe, once the frame's layout is done.
+      if (observer && region) {
+        observer.unobserve(region);
+        observer.observe(region);
+      } else if (typeof ResizeObserver !== 'function') requestAnimationFrame(toEnd);
     },
   );
   // A chart drawn while hidden has no width yet.
   onSettled(() => {
     if (!region || typeof ResizeObserver !== 'function') return undefined;
-    const observer = new ResizeObserver(toEnd);
+    observer = new ResizeObserver(toEnd);
     observer.observe(region);
-    return () => observer.disconnect();
+    return () => observer?.disconnect();
   });
   return (
     <TableScroll class={`hourly-chart-container ${props.class ?? ''}`.trim()} label={props.label} ref={(el) => (region = el)}>
