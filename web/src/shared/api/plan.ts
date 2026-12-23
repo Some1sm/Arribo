@@ -12,6 +12,7 @@ export interface PlanStop {
 }
 
 export interface PlanLeg {
+  agencyId?: string;
   lineCode: string;
   lineId?: string;
   lineColor?: string | null;

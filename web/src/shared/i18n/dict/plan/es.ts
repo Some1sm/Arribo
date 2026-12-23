@@ -52,6 +52,7 @@ const dict = {
   'plan.timingAvailable': 'Tiempos según horario y datos disponibles',
   'plan.walkBadge': 'A PIE',
   'plan.transferBadge': 'ENLACE',
+  'plan.booking': 'Tren con reserva de asiento obligatoria. No sabemos el precio.',
   'plan.serviceNotice': 'Aviso de servicio en la línea',
   'plan.co2Savings': 'Ahorro aprox. {amount} CO₂ respecto al coche',
   'plan.fareSingle': 'Billete {price}',

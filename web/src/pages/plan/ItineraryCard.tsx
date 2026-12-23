@@ -16,6 +16,9 @@ interface Props {
   onGuide: (index: number) => void;
 }
 
+/** Renfe's long-distance trains book a seat and publish no price (its regional ones, MD*, do neither). */
+const needsBooking = (legs: PlanLeg[] | undefined) => (legs ?? []).some((leg) => leg.agencyId === 'renfe_ld' && !String(leg.lineCode).startsWith('MD'));
+
 /** A stop code is no place name. */
 const placeName = (name: string | undefined) => (name && !/^\d+$/.test(name.trim()) ? name : '');
 
@@ -153,6 +156,9 @@ export function ItineraryCard(props: Props) {
         <Show when={longWalk(it().walkFromLastStop)}>{(walk) => <WalkRow end walk={walk()} name={endName()} />}</Show>
       </div>
 
+      <Show when={needsBooking(it().legs)}>
+        <p class="planner-timing-note">{t('plan.booking')}</p>
+      </Show>
       <Show when={it().notices?.length}>
         <div class="planner-itinerary-notices">
           <For each={it().notices}>
