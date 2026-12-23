@@ -83,6 +83,8 @@
 
 .departure-item {
   display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0;
   flex-shrink: 0; /* a full list scrolls; its rows never get smaller than their text */
   align-items: center;
   justify-content: space-between;
@@ -149,7 +151,7 @@
   flex-direction: column;
   gap: 0.15rem;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 9rem;
   margin-right: 0.75rem;
 }
 
@@ -295,6 +297,7 @@
   align-items: flex-end;
   gap: 0.25rem;
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 .dep-mins {
@@ -435,3 +438,11 @@
   color: var(--accent-regulating);
 }
 
+
+/* Text large for the screen: a departure's words are read whole. */
+@media (max-width: 20em), (min-width: 960px) and (max-width: 60em) {
+  .dep-dest,
+  .dep-time-sub { white-space: normal; overflow-wrap: anywhere; }
+  .dep-status { max-width: 100%; }
+  .dep-mins { white-space: normal; text-align: right; }
+}

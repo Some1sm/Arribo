@@ -45,6 +45,11 @@
   overflow: hidden;
 }
 
+/* The outage notice has no dialog to open: it is read here, whole. */
+.disruption-banner-content > #upstream-outage-banner-desc {
+  display: block;
+}
+
 .disruption-banner-actions {
   display: inline-flex;
   align-items: center;
