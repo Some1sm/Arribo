@@ -38,6 +38,13 @@ function serviceDayStart(date) {
   return utcNoon - (hour - 12) * 3600000 - 12 * 3600000;
 }
 
+/** The instant a Madrid clock shows date ('YYYYMMDD') and time ('HH:MM'); of two, the first. */
+function madridInstant(date, time) {
+  const asUtc = Date.UTC(+date.slice(0, 4), +date.slice(4, 6) - 1, +date.slice(6), ...time.split(':').map(Number));
+  const shows = (ms) => wall(ms).date === date && wall(ms).clock.startsWith(time);
+  return [2, 1].map((h) => asUtc - h * 3600000).find(shows) ?? asUtc - 3600000;
+}
+
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 const weekdayOf = (date) => new Date(Date.UTC(+date.slice(0, 4), +date.slice(4, 6) - 1, +date.slice(6))).getUTCDay();
 
@@ -192,4 +199,4 @@ function openFeeds(dir) {
   return feeds;
 }
 
-module.exports = { dist, wall, openFeeds, Mataro };
+module.exports = { dist, wall, madridInstant, openFeeds, Mataro };

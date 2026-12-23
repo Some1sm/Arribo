@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"database/sql"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -129,6 +132,89 @@ func TestRenfeLongDistancePreparation(t *testing.T) {
 	remapRenfeLD(ctx, tt, fm)
 	if len(fm.Entities) != 2 || fm.Entities[0].Vehicle.Trip.TripID != "0306012026-12-22" || fm.Entities[1].TripUpdate.Trip.TripID != "0062112026-12-22" {
 		t.Errorf("remapped = %+v", fm.Entities)
+	}
+}
+
+// Without the long-distance file a timetable that has its regional trains stays
+// for some days; one without them, or too old, gives way to the commuter one.
+func TestRenfeRodaliesKeepsRegionalTrainsWithoutTheFile(t *testing.T) {
+	cer, ld := renfeTestZips(t)
+	ctx := context.Background()
+	t.Setenv("ARRIBO_GTFS_DIR", t.TempDir())
+	gone := httptest.NewServer(http.NotFoundHandler())
+	defer gone.Close()
+	prepare := prepareRenfeRodalies(gone.URL)
+
+	if got, err := prepare(ctx, cer); err != nil || got != cer {
+		t.Fatalf("first start: %q, %v; want the commuter file", got, err)
+	}
+	merged, _, err := writePrepared(cer, func(f *os.File) (int, error) { return renfeRodaliesZip(ctx, cer, ld, f) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := importGTFS("renfe_rodalies", merged, gtfsTimetablePath("renfe_rodalies"), nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	now := gtfsRefreshNow
+	t.Cleanup(func() { gtfsRefreshNow = now })
+	// The timetable of the test ends on 23 December 2026.
+	at := func(day int) {
+		gtfsRefreshNow = func() time.Time { return time.Date(2026, 12, day, 12, 0, 0, 0, madrid) }
+	}
+	at(23)
+	setImportedAt(t, gtfsTimetablePath("renfe_rodalies"), "2026-12-22T03:00:00Z")
+	if got, err := prepare(ctx, cer); err == nil {
+		t.Errorf("a good timetable was replaced by %q", got)
+	}
+	at(24)
+	if got, err := prepare(ctx, cer); err != nil || got != cer {
+		t.Errorf("past its last day: %q, %v; want the commuter file", got, err)
+	}
+	at(23)
+	setImportedAt(t, gtfsTimetablePath("renfe_rodalies"), "2026-12-18T03:00:00Z")
+	if got, err := prepare(ctx, cer); err != nil || got != cer {
+		t.Errorf("five days old: %q, %v; want the commuter file", got, err)
+	}
+}
+
+func setImportedAt(t *testing.T, path, at string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE gtfs_meta SET value = ? WHERE key = 'imported_at'`, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A train's sign names the end of a portion only when it runs every day the train does.
+func TestRenfeSplitTrainNamesOnlyBranchesThatAlwaysRun(t *testing.T) {
+	stops := map[string]ldStop{"a": {name: "A"}, "b": {name: "B"}, "d": {name: "D"}, "e": {name: "E"}, "f": {name: "F"}}
+	run := func(id string, dates []string, ends ...string) *ldRun {
+		r := &ldRun{id: id, number: id[:1], dates: map[string]bool{}}
+		for i, s := range append([]string{"a", "b"}, ends...) {
+			r.calls = append(r.calls, ldCall{stop: s, arr: (i + 1) * 3600, dep: (i + 1) * 3600})
+		}
+		for _, d := range dates {
+			r.dates[d] = true
+		}
+		return r
+	}
+	sign := func(days ...string) string {
+		for _, r := range dedupeLDRuns([]*ldRun{run("1x", []string{"20270101", "20270102"}, "f", "e"), run("1y", days, "d")}, stops) {
+			if r.id == "1x" {
+				return r.headsign
+			}
+		}
+		return "missing"
+	}
+	if got := sign("20270101", "20270102"); got != "E / D" {
+		t.Errorf("both days: %q", got)
+	}
+	if got := sign("20270102"); got != "" {
+		t.Errorf("one of two days: %q, want no sign of its own", got)
 	}
 }
 

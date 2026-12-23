@@ -3,6 +3,7 @@ package main
 // Which stations and stops stand for each end of a journey.
 
 import (
+	"context"
 	"math"
 	"sort"
 	"strings"
@@ -13,6 +14,12 @@ import (
 // "Plaça Catalunya" match Rodalies + FGC + TMB Metro together), else the
 // nearest stops per operator within railEndpointNearM via the O(1) spatial grid.
 func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) map[string]railEnd {
+	return railEndsWithout(nil, name, lat, lon, hasPoint, maxWalk)
+}
+
+// railEndsWithout is railEndsFor among the operators whose timetable has not
+// run out: the others must not take the place of one that can be planned with.
+func railEndsWithout(ranOut expiredOps, name string, lat, lon float64, hasPoint bool, maxWalk float64) map[string]railEnd {
 	ends := map[string]railEnd{}
 	if !hasPoint {
 		hits := searchOperatorStops(railPlanOperators(), name, 24)
@@ -31,7 +38,7 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 				continue
 			}
 			ag, id := h.Str("agencyId"), h.Str("stopId")
-			if seenAg[ag] {
+			if seenAg[ag] || ranOut[ag] {
 				continue
 			}
 			seenAg[ag] = true
@@ -69,7 +76,7 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 	for cLat := minCLat; cLat <= maxCLat; cLat++ {
 		for cLon := minCLon; cLon <= maxCLon; cLon++ {
 			for _, st := range snap.spatialMap[[2]int{cLat, cLon}] {
-				if !allowed[st.agency.ID] {
+				if !allowed[st.agency.ID] || ranOut[st.agency.ID] {
 					continue
 				}
 				k := st.agency.ID + "\x00" + st.stopID
@@ -190,6 +197,42 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 		}
 	}
 	return ends
+}
+
+// railEndsOf is where one end of a journey (o: typed, name, lat, lon, hasPoint,
+// explicitPoint) gets on or off. Operators whose timetable has run out are left
+// out and noted in ranOut. It reads the timetables: not under the World lock.
+func (k *Worker) railEndsOf(ctx context.Context, o *Obj, maxWalk float64, now int64, ranOut expiredOps) map[string]railEnd {
+	if o == nil {
+		return nil
+	}
+	lat, lon := jsNumber(o.Get("lat")), jsNumber(o.Get("lon"))
+	hasPoint := isFinite(lat) && isFinite(lon) && truthy(o.Get("hasPoint"))
+	// Without the ones that ran out others may fit in: look again.
+	find := func(look func() map[string]railEnd) map[string]railEnd {
+		for {
+			ends := look()
+			if !k.noteExpired(ctx, ends, now, ranOut) {
+				return ends
+			}
+		}
+	}
+	// Coordinates the visitor sent win; then the text as typed, when it
+	// names a station; then the point the street geocoder found.
+	if !truthy(o.Get("explicitPoint")) {
+		named := find(func() map[string]railEnd { return railEndsWithout(ranOut, o.Str("typed"), 0, 0, false, maxWalk) })
+		if len(named) > 0 {
+			return named
+		}
+	}
+	if !hasPoint {
+		return nil
+	}
+	return find(func() map[string]railEnd {
+		ends := railEndsWithout(ranOut, o.Str("name"), lat, lon, true, maxWalk)
+		k.addDoorStops(ctx, ends, lat, lon, o.Str("name"), maxWalk, ranOut)
+		return ends
+	})
 }
 
 // at is the end as seen from the platform really used: the walk from the

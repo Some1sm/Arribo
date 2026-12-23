@@ -43,9 +43,9 @@ func (r *railStops) stop(id string) railStop {
 
 var railStopCache sync.Map // agency -> *railStops, replaced with its timetable
 
-func railStopsOf(ctx context.Context, agency string, t *rtTimetable) *railStops {
+func railStopsOf(ctx context.Context, agency string, t *rtTimetable) (*railStops, error) {
 	if v, ok := railStopCache.Load(agency); ok && v.(*railStops).of == t {
-		return v.(*railStops)
+		return v.(*railStops), nil
 	}
 	out := &railStops{of: t, byID: map[string]int32{}}
 	texts := textsOnce{}
@@ -53,7 +53,7 @@ func railStopsOf(ctx context.Context, agency string, t *rtTimetable) *railStops 
 	    COALESCE(lat, 0), COALESCE(lon, 0), EXISTS (SELECT 1 FROM stop_times st WHERE st.stop_id = stops.stop_id)
 	  FROM stops ORDER BY lat`)
 	if err != nil {
-		return out
+		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -67,10 +67,11 @@ func railStopsOf(ctx context.Context, agency string, t *rtTimetable) *railStops 
 		out.all = append(out.all, s)
 	}
 	out.all = slices.Clone(out.all) // without the room left for more
-	if rows.Err() == nil {
-		railStopCache.Store(agency, out)
+	if err := rows.Err(); err != nil {
+		return nil, err // half the stops would put the others at the point 0, 0
 	}
-	return out
+	railStopCache.Store(agency, out)
+	return out, nil
 }
 
 // railTidyNames tidies each headsign once, not on every row that carries it.
@@ -88,7 +89,7 @@ func (c railTidyNames) tidy(raw string) string {
 // addDoorStops adds to the ends of a point the stops right by it, of every
 // operator: a village can be served only by a path the catalog does not list.
 // Operators already looked at there come first; new ones up to the usual limit.
-func (k *Worker) addDoorStops(ctx context.Context, ends map[string]railEnd, lat, lon float64, name string, maxWalk float64) {
+func (k *Worker) addDoorStops(ctx context.Context, ends map[string]railEnd, lat, lon float64, name string, maxWalk float64, ranOut expiredOps) {
 	agencies := []string{}
 	for _, e := range ends {
 		if !slices.Contains(agencies, e.Agency) {
@@ -98,7 +99,7 @@ func (k *Worker) addDoorStops(ctx context.Context, ends map[string]railEnd, lat,
 	sort.Strings(agencies)
 	known, others := len(agencies), []string{}
 	for _, op := range railPlanOperators() {
-		if !slices.Contains(agencies, op.ID) {
+		if !ranOut[op.ID] && !slices.Contains(agencies, op.ID) {
 			others = append(others, op.ID)
 		}
 	}
@@ -113,7 +114,11 @@ func (k *Worker) addDoorStops(ctx context.Context, ends map[string]railEnd, lat,
 			if err != nil {
 				return
 			}
-			all := railStopsOf(ctx, ag, t).all
+			stops, err := railStopsOf(ctx, ag, t)
+			if err != nil {
+				return
+			}
+			all := stops.all
 			from := sort.Search(len(all), func(i int) bool { return all[i].lat >= lat-span })
 			var near []railEnd
 			for _, s := range all[from:] {

@@ -141,6 +141,22 @@ func TestPlannerTripsOnRealTimetables(t *testing.T) {
 			t.Fatalf("want no routes and the operator named, got %v and %v", routes, expired)
 		}
 	})
+	t.Run("a name only a timetable that ran out has does not hide the stops by the point", func(t *testing.T) {
+		when := time.Date(2026, 12, 22, 9, 30, 0, 0, madrid)
+		res, err := k.railPlanOp(context.Background(), O(
+			"from", O("typed", "Joaquim Sagrera", "name", "point", "lat", 41.37573, "lon", 2.13516, "hasPoint", true),
+			"to", O("name", "point", "lat", 41.37986, "lon", 2.14102, "hasPoint", true, "explicitPoint", true),
+			"departUnix", float64(when.Unix()), "walkingSpeed", 80.0, "maxWalkingDistance", 2000.0, "preference", "fastest"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ends := railEndsFor("Joaquim Sagrera", 0, 0, false, 2000); len(ends) != 1 {
+			t.Fatalf("the name stands for %d stops, want the one of Terrassa", len(ends))
+		}
+		if len(res.(*Obj).Arr("itineraries")) == 0 {
+			t.Error("no route from the point")
+		}
+	})
 	t.Run("a route another one beats is not shown", func(t *testing.T) {
 		route := func(leave, arrive string, changes, walked float64) *Obj {
 			return O("arrivalAt", "2026-12-22T"+arrive+":00+01:00", "legs", []any{O("boardAt", "2026-12-22T"+leave+":00+01:00")},

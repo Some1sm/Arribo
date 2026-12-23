@@ -808,7 +808,10 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 	}
 	interner := newRailStringInterner(agency)
 	headsigns := railTidyNames{}
-	stops := railStopsOf(ctx, agency, t)
+	stops, err := railStopsOf(ctx, agency, t)
+	if err != nil {
+		return nil, err
+	}
 	queryDay := func(dst *[]railLeg, day time.Time, activeCTE string, activeArgs []any) error {
 		date := day.Format("20060102")
 		ref, err := gtfsServiceDayRef(date)
@@ -1113,29 +1116,22 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		lookbackSec = railPlanLookbackSec(depart, now)
 	}
 	preference := jsString(or(args.Get("preference"), "fastest"))
-	end := func(key string) map[string]railEnd {
-		o := args.ObjAt(key)
-		if o == nil {
-			return nil
-		}
-		lat, lon := jsNumber(o.Get("lat")), jsNumber(o.Get("lon"))
-		hasPoint := isFinite(lat) && isFinite(lon) && truthy(o.Get("hasPoint"))
-		// Coordinates the visitor sent win; then the text as typed, when it
-		// names a station; then the point the street geocoder found.
-		if !truthy(o.Get("explicitPoint")) {
-			if named := railEndsFor(o.Str("typed"), 0, 0, false, maxWalk); len(named) > 0 {
-				return named
-			}
-		}
-		if !hasPoint {
-			return nil
-		}
-		ends := railEndsFor(o.Str("name"), lat, lon, true, maxWalk)
-		k.addDoorStops(ctx, ends, lat, lon, o.Str("name"), maxWalk)
-		return ends
+	ctx, cancel := context.WithTimeout(ctx, railPlanQueryTimeout)
+	defer cancel()
+	var origins, dests map[string]railEnd
+	var expired []any
+	// The first look at a timetable reads all its stops: not under the World lock.
+	findEnds := func() {
+		ranOut := expiredOps{}
+		origins = k.railEndsOf(ctx, args.ObjAt("from"), maxWalk, now, ranOut)
+		dests = k.railEndsOf(ctx, args.ObjAt("to"), maxWalk, now, ranOut)
+		expired = ranOut.names()
 	}
-	origins, dests := end("from"), end("to")
-	expired := k.dropExpiredEnds(ctx, dests, now, k.dropExpiredEnds(ctx, origins, now, nil))
+	if k.w != nil {
+		k.w.await(findEnds)
+	} else {
+		findEnds()
+	}
 	if len(origins) == 0 || len(dests) == 0 {
 		return O("itineraries", []any{}, "originFound", len(origins) > 0, "destFound", len(dests) > 0, "expired", expired), nil
 	}
@@ -1163,8 +1159,6 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 			return O("itineraries", []any{}), nil
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, railPlanQueryTimeout)
-	defer cancel()
 	byAgency := func(m map[string]railEnd) map[string][]string {
 		out := map[string][]string{}
 		for _, e := range m {

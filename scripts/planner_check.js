@@ -14,7 +14,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { dist, wall, openFeeds, Mataro } = require('./lib/plannerTimetables');
+const { dist, wall, madridInstant, openFeeds, Mataro } = require('./lib/plannerTimetables');
 
 const args = {};
 for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
@@ -182,8 +182,7 @@ async function main() {
       const got = await ask(trip);
       times.push({ ms: got.ms, id: trip.id });
       if (pass) continue;
-      const [y, m, d] = trip.date.split('-').map(Number);
-      got.asked = new Date(Date.UTC(y, m - 1, d, ...trip.time.split(':').map(Number)) - 3600000).toISOString();
+      got.asked = new Date(madridInstant(trip.date.replace(/-/g, ''), trip.time)).toISOString();
       results[trip.id] = checkTrip(trip, got, feeds, mataro);
     }
   }

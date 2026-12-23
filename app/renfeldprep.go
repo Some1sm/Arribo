@@ -315,6 +315,7 @@ func dedupeLDRuns(runs []*ldRun, stops map[string]ldStop) []*ldRun {
 	}
 	sort.Strings(dates)
 	variants := map[string]*ldRun{}
+	branchDays := map[*ldRun]map[string]int{} // train -> end of a branch -> on how many of its days
 	var order []string
 	for _, date := range dates {
 		group := byDate[date]
@@ -376,10 +377,28 @@ func dedupeLDRuns(runs []*ldRun, stops map[string]ldStop) []*ldRun {
 		}
 		for a, ends := range branches {
 			if v := variants[fmt.Sprintf("%s|0|%d", a.id, len(a.calls))]; v != nil && v.headsign == "" {
+				if branchDays[v] == nil {
+					branchDays[v] = map[string]int{}
+				}
 				sort.Strings(ends)
-				names := append([]string{stops[v.calls[len(v.calls)-1].stop].name}, ends...)
-				v.headsign = strings.Join(slices.Compact(names), " / ")
+				for _, name := range slices.Compact(ends) {
+					branchDays[v][name]++
+				}
 			}
+		}
+	}
+	// One trip stands for all its days: a branch is on the sign if it always runs.
+	for v, days := range branchDays {
+		last := stops[v.calls[len(v.calls)-1].stop].name
+		names := []string{}
+		for name, n := range days {
+			if n == len(v.dates) && name != last {
+				names = append(names, name)
+			}
+		}
+		if len(names) > 0 {
+			sort.Strings(names)
+			v.headsign = strings.Join(append([]string{last}, names...), " / ")
 		}
 	}
 	out := make([]*ldRun, 0, len(order))

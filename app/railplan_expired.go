@@ -42,26 +42,33 @@ func (k *Worker) timetableExpired(ctx context.Context, agency string, now int64)
 	return expired
 }
 
-// dropExpiredEnds removes the ends of expired timetables and adds their
-// operators' names to names.
-func (k *Worker) dropExpiredEnds(ctx context.Context, ends map[string]railEnd, now int64, names []any) []any {
-	expired := map[string]bool{}
-	for key, e := range ends {
-		gone, known := expired[e.Agency]
-		if !known {
-			gone = k.timetableExpired(ctx, e.Agency, now)
-			expired[e.Agency] = gone
-		}
-		if gone {
-			delete(ends, key)
-		}
-	}
+// expiredOps are the operators looked at for one request: true for those whose
+// timetable has run out.
+type expiredOps map[string]bool
+
+func (x expiredOps) names() []any {
+	var names []any
 	for _, info := range railPlanOperators() {
-		if expired[info.ID] && !slices.Contains(names, any(info.Name)) {
+		if x[info.ID] && !slices.Contains(names, any(info.Name)) {
 			names = append(names, info.Name)
 		}
 	}
 	return names
+}
+
+// noteExpired adds the operators of ends to ranOut, and says whether one of
+// them has run out.
+func (k *Worker) noteExpired(ctx context.Context, ends map[string]railEnd, now int64, ranOut expiredOps) bool {
+	found := false
+	for _, e := range ends {
+		gone, known := ranOut[e.Agency]
+		if !known {
+			gone = k.timetableExpired(ctx, e.Agency, now)
+			ranOut[e.Agency] = gone
+		}
+		found = found || gone
+	}
+	return found
 }
 
 // sayExpired tells a visitor who got no route that a timetable ran out, which

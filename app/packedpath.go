@@ -1,6 +1,9 @@
 package main
 
-import "math"
+import (
+	"encoding/json"
+	"math"
+)
 
 // packedPath is a drawn path that stays in memory: points of [lat, lon] in
 // ten-millionths of a degree (about a centimetre), in half the room of two
@@ -18,6 +21,19 @@ func packPath(pts [][2]float64) packedPath {
 		out[i] = [2]int32{int32(math.Round(p[0] * packedPerDegree)), int32(math.Round(p[1] * packedPerDegree))}
 	}
 	return out
+}
+
+// A saved path is in degrees, as before paths were packed: a file written by
+// one version is read right by the other.
+func (p packedPath) MarshalJSON() ([]byte, error) { return json.Marshal(p.points()) }
+
+func (p *packedPath) UnmarshalJSON(b []byte) error {
+	var pts [][2]float64
+	if err := json.Unmarshal(b, &pts); err != nil {
+		return err
+	}
+	*p = packPath(pts)
+	return nil
 }
 
 func (p packedPath) at(i int) [2]float64 {

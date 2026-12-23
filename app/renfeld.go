@@ -12,6 +12,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"strings"
@@ -88,6 +89,26 @@ func renfePrepared(path string) bool {
 	return err == nil && strings.HasSuffix(file, renfePrepTag)
 }
 
+// renfeKeepFor is how long a prepared Rodalies timetable is kept while the
+// long-distance file cannot be had.
+const renfeKeepFor = 4 * 24 * time.Hour
+
+// renfeStillGood reports whether the timetable at path has the regional trains,
+// is only some days old and still covers today.
+func renfeStillGood(ctx context.Context, path string) bool {
+	if !renfePrepared(path) {
+		return false
+	}
+	t, err := openRtTimetable(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = t.db.Close() }()
+	h, now := t.feedHorizon(ctx), gtfsRefreshNow()
+	at, err := time.Parse(time.RFC3339, h.ImportedAt)
+	return err == nil && now.Sub(at) < renfeKeepFor && h.scheduleEndDate() >= now.In(madrid).Format("20060102")
+}
+
 // writePrepared writes a prepared zip next to zipPath and returns its path.
 func writePrepared(zipPath string, build func(f *os.File) (int, error)) (string, int, error) {
 	out := zipPath + renfePrepTag
@@ -107,8 +128,8 @@ func writePrepared(zipPath string, build func(f *os.File) (int, error)) (string,
 }
 
 // prepareRenfeRodalies adds the missing regional trains to the commuter zip.
-// Without the long-distance file the commuter timetable is imported as it is:
-// Rodalies must not wait for it.
+// Without the long-distance file a timetable that has those trains stays for some
+// days more; then the commuter one is imported as it is: Rodalies must not wait.
 func prepareRenfeRodalies(ldURL string) func(context.Context, string) (string, error) {
 	return func(ctx context.Context, cerZip string) (string, error) {
 		ldZip := cerZip + ".ld"
@@ -124,6 +145,9 @@ func prepareRenfeRodalies(ldURL string) func(context.Context, string) (string, e
 		}
 		if ctx.Err() != nil {
 			return "", ctx.Err()
+		}
+		if renfeStillGood(ctx, gtfsTimetablePath("renfe_rodalies")) {
+			return "", fmt.Errorf("the timetable with the regional trains stays: %w", err)
 		}
 		log.Printf("[GTFS] renfe_rodalies: imported without the long-distance file's regional trains: %v", err)
 		return cerZip, nil
