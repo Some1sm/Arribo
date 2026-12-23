@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -70,5 +71,16 @@ func TestBusSumsLimit(t *testing.T) {
 	}
 	if k, ok := b.find(one); !ok || b.m[k].runs != 3 || len(b.m) != 1 || len(b.texts) != 3 {
 		t.Errorf("%+v, texts %q", b.m, b.texts)
+	}
+}
+
+// A bus gone is forgotten at the next poll, however few are followed.
+func TestBusSpeedsForgetsGoneBuses(t *testing.T) {
+	s := newBusSpeedStore("")
+	s.buses["a|1|gone|0"] = &speedTrip{t: 1000}
+	s.buses["a|1|here|0"] = &speedTrip{t: 1000 + speedForgetSec}
+	s.observe(context.Background(), []busFix{{agencyID: "a", line: "2", vehicle: "x", at: 1001 + speedForgetSec}})
+	if len(s.buses) != 1 || s.buses["a|1|here|0"] == nil {
+		t.Errorf("%v", s.buses)
 	}
 }

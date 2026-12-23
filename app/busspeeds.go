@@ -433,11 +433,9 @@ func (s *busSpeedStore) observe(ctx context.Context, fixes []busFix) {
 		}
 		s.forgetTracksLocked(newest)
 		s.addLocked(out)
-		if len(s.buses) > busSpeedMaxBuses/2 {
-			for id, tr := range s.buses {
-				if newest-tr.t > speedForgetSec {
-					delete(s.buses, id)
-				}
+		for id, tr := range s.buses {
+			if newest-tr.t > speedForgetSec {
+				delete(s.buses, id)
 			}
 		}
 	}()
