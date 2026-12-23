@@ -61,6 +61,7 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 		end       railEnd
 		lineCount int
 		mode      string
+		poles     []string
 		lines     []catalogStopLine
 	}
 	byOp := map[string][]nearEnd{}
@@ -88,7 +89,7 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 						PointLat: lat, PointLon: lon, PointName: name,
 						WalkM: walkM,
 					},
-					lineCount: len(st.lines), mode: st.mode, lines: st.lines,
+					lineCount: len(st.lines), mode: st.mode, lines: st.lines, poles: st.poles,
 				})
 			}
 		}
@@ -142,6 +143,15 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 		// ones lack: several bus stops at the door must not hide the metro station
 		// or the other line round the corner.
 		served := map[string]int{}
+		// A stop stands for every pole of its name: both directions of its lines.
+		use := func(ne nearEnd) {
+			ends[ne.end.Agency+"\x00"+ne.end.StopID] = ne.end
+			for _, id := range ne.poles {
+				end := ne.end
+				end.StopID = id
+				ends[end.Agency+"\x00"+id] = end
+			}
+		}
 		taken := 0
 		for i, ne := range pk.list {
 			station := ne.mode != "bus"
@@ -165,7 +175,7 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 			for _, l := range ne.lines {
 				served[l.Code]++
 			}
-			ends[ne.end.Agency+"\x00"+ne.end.StopID] = ne.end
+			use(ne)
 		}
 		// And the busiest stop within walking range (a town's bus station with many
 		// regional lines), even when smaller local stops are closer.
@@ -176,7 +186,7 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 			}
 		}
 		if hub >= 0 {
-			ends[pk.list[hub].end.Agency+"\x00"+pk.list[hub].end.StopID] = pk.list[hub].end
+			use(pk.list[hub])
 		}
 	}
 	return ends
