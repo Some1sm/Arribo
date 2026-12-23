@@ -1130,11 +1130,11 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		if !hasPoint {
 			return nil
 		}
-		return railEndsFor(o.Str("name"), lat, lon, true, maxWalk)
+		ends := railEndsFor(o.Str("name"), lat, lon, true, maxWalk)
+		k.addDoorStops(ctx, ends, lat, lon, o.Str("name"), maxWalk)
+		return ends
 	}
 	origins, dests := end("from"), end("to")
-	k.addDoorStops(ctx, origins)
-	k.addDoorStops(ctx, dests)
 	expired := k.dropExpiredEnds(ctx, dests, now, k.dropExpiredEnds(ctx, origins, now, nil))
 	if len(origins) == 0 || len(dests) == 0 {
 		return O("itineraries", []any{}, "originFound", len(origins) > 0, "destFound", len(dests) > 0, "expired", expired), nil

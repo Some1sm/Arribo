@@ -88,24 +88,29 @@ func (c railTidyNames) tidy(raw string) string {
 	return s
 }
 
-// addDoorStops adds to the ends of a point the stops right by it of every
-// operator already looked at there.
-func (k *Worker) addDoorStops(ctx context.Context, ends map[string]railEnd) {
+// addDoorStops adds to the ends of a point the stops right by it, of every
+// operator: a village can be served only by a path the catalog does not list.
+// Operators already looked at there come first; new ones up to the usual limit.
+func (k *Worker) addDoorStops(ctx context.Context, ends map[string]railEnd, lat, lon float64, name string, maxWalk float64) {
 	agencies := []string{}
-	var lat, lon float64
-	name := ""
 	for _, e := range ends {
-		if e.PointLat == 0 && e.PointLon == 0 {
-			continue
-		}
-		lat, lon, name = e.PointLat, e.PointLon, e.PointName
 		if !slices.Contains(agencies, e.Agency) {
 			agencies = append(agencies, e.Agency)
 		}
 	}
 	sort.Strings(agencies)
+	known, others := len(agencies), []string{}
+	for _, op := range railPlanOperators() {
+		if !slices.Contains(agencies, op.ID) {
+			others = append(others, op.ID)
+		}
+	}
+	sort.Strings(others)
 	span := railDoorM / 110574.0 * 1.05
-	for _, ag := range agencies {
+	for i, ag := range append(agencies, others...) {
+		if i >= known && known >= railEndpointMaxOps {
+			break
+		}
 		recoverRun("RailPlan:doorStops", func() {
 			t, err := k.railTT.get(ag)
 			if err != nil {
@@ -119,7 +124,7 @@ func (k *Worker) addDoorStops(ctx context.Context, ends map[string]railEnd) {
 					break
 				}
 				m := distM(lat, lon, s.lat, s.lon)
-				if _, known := ends[ag+"\x00"+s.id]; known || m > railDoorM {
+				if _, seen := ends[ag+"\x00"+s.id]; seen || m > railDoorM || railWalkExceedsMax(m, maxWalk) {
 					continue
 				}
 				near = append(near, railEnd{Agency: ag, StopID: s.id, Name: s.name, Lat: s.lat, Lon: s.lon,
@@ -133,6 +138,9 @@ func (k *Worker) addDoorStops(ctx context.Context, ends map[string]railEnd) {
 			})
 			for _, e := range near[:min(len(near), railDoorPerOp)] {
 				ends[ag+"\x00"+e.StopID] = e
+			}
+			if i >= known && len(near) > 0 {
+				known++
 			}
 		})
 	}
