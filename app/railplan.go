@@ -115,119 +115,6 @@ func railWalkExceedsMax(straightM, maxWalk float64) bool {
 	return math.Round(straightM*railWalkDetour) > maxWalk
 }
 
-type railTransferSpot struct {
-	key      string
-	lat, lon float64
-}
-
-type railReachableSpot struct {
-	idx      int
-	walk     float64
-	walkSecs int64
-}
-
-type indexedRailLeg struct {
-	idx      int
-	boardAt  int64
-	arrive   int64
-	destWalk float64
-}
-
-type indexedLegGroup struct {
-	key         string
-	legs        []indexedRailLeg
-	minArrive   []int64
-	minDestWalk []float64
-}
-
-func indexSecondRailLegs(second []railLeg, dests map[string]railEnd, speed float64) ([]railTransferSpot, []indexedLegGroup) {
-	byKey := map[string][]indexedRailLeg{}
-	for i := range second {
-		s := &second[i]
-		d, ok := dests[s.Agency+"\x00"+s.AlightStop]
-		if !ok {
-			continue
-		}
-		byKey[s.BoardKey] = append(byKey[s.BoardKey], indexedRailLeg{
-			idx:      i,
-			boardAt:  s.boardAt(),
-			arrive:   s.alightAt() + int64(walkSecsFor(d.WalkM, speed)),
-			destWalk: d.WalkM,
-		})
-	}
-	if len(byKey) == 0 {
-		return nil, nil
-	}
-	keys := make([]string, 0, len(byKey))
-	for k := range byKey {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	spots := make([]railTransferSpot, len(keys))
-	groups := make([]indexedLegGroup, len(keys))
-	for i, k := range keys {
-		ls := byKey[k]
-		firstLeg := &second[ls[0].idx]
-		spots[i] = railTransferSpot{key: k, lat: firstLeg.BoardLat, lon: firstLeg.BoardLon}
-		slices.SortStableFunc(ls, func(a, b indexedRailLeg) int {
-			if a.boardAt < b.boardAt {
-				return -1
-			}
-			if a.boardAt > b.boardAt {
-				return 1
-			}
-			return 0
-		})
-		minArr := make([]int64, len(ls))
-		minWalk := make([]float64, len(ls))
-		minArr[len(ls)-1] = ls[len(ls)-1].arrive
-		minWalk[len(ls)-1] = ls[len(ls)-1].destWalk
-		for j := len(ls) - 2; j >= 0; j-- {
-			if ls[j].arrive < minArr[j+1] {
-				minArr[j] = ls[j].arrive
-			} else {
-				minArr[j] = minArr[j+1]
-			}
-			if ls[j].destWalk < minWalk[j+1] {
-				minWalk[j] = ls[j].destWalk
-			} else {
-				minWalk[j] = minWalk[j+1]
-			}
-		}
-		groups[i] = indexedLegGroup{key: k, legs: ls, minArrive: minArr, minDestWalk: minWalk}
-	}
-	return spots, groups
-}
-
-func reachableTransferSpots(cache map[string][]railReachableSpot, key string, lat, lon float64, spots []railTransferSpot, speed float64) []railReachableSpot {
-	if r, ok := cache[key]; ok {
-		return r
-	}
-	var out []railReachableSpot
-	for i, sp := range spots {
-		walk := 0.0
-		if sp.key != key {
-			walk = distM(lat, lon, sp.lat, sp.lon)
-			if walk > railChangeWalkMaxM {
-				continue
-			}
-		}
-		out = append(out, railReachableSpot{
-			idx:      i,
-			walk:     walk,
-			walkSecs: int64(walkSecsFor(walk, speed)),
-		})
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].walk != out[j].walk {
-			return out[i].walk < out[j].walk
-		}
-		return spots[out[i].idx].key < spots[out[j].idx].key
-	})
-	cache[key] = out
-	return out
-}
-
 // combineRailLegs builds direct and one-change journeys from the legs that
 // leave an origin station (first) and those that reach a destination
 // station (second). speed is walking metres per minute; maxWalk is the
@@ -244,6 +131,7 @@ func combineRailLegs(first, second []railLeg, origins, dests map[string]railEnd,
 	for _, l := range first {
 		o, ok1 := endOf(origins, l.Agency, l.BoardStop)
 		d, ok2 := endOf(dests, l.Agency, l.AlightStop)
+		o, d = o.at(l.BoardLat, l.BoardLon), d.at(l.AlightLat, l.AlightLon)
 		if !ok1 || !ok2 || l.BoardKey == l.AlightKey {
 			continue
 		}
@@ -267,6 +155,7 @@ func combineRailLegs(first, second []railLeg, origins, dests map[string]railEnd,
 			if !ok {
 				continue
 			}
+			o = o.at(f.BoardLat, f.BoardLon)
 			if railWalkExceedsMax(o.WalkM, maxWalk) {
 				continue
 			}
@@ -274,7 +163,7 @@ func combineRailLegs(first, second []railLeg, origins, dests map[string]railEnd,
 			if leave < depart {
 				continue
 			}
-			reach := reachableTransferSpots(reachCache, f.AlightKey, f.AlightLat, f.AlightLon, spots, speed)
+			reach := reachableTransferSpots(reachCache, &f, spots, speed)
 			bestIdx := -1
 			var bestWalk float64
 			var bestTotalWalk float64
@@ -285,7 +174,7 @@ func combineRailLegs(first, second []railLeg, origins, dests map[string]railEnd,
 					break
 				}
 				g := &groups[r.idx]
-				if g.key == f.BoardKey {
+				if g.station == f.BoardKey {
 					continue
 				}
 				ready := fAlight + railChangeSec + r.walkSecs
@@ -323,6 +212,7 @@ func combineRailLegs(first, second []railLeg, origins, dests map[string]railEnd,
 			}
 			bestLeg := second[bestIdx]
 			d, _ := endOf(dests, bestLeg.Agency, bestLeg.AlightStop)
+			d = d.at(bestLeg.AlightLat, bestLeg.AlightLon)
 			out = append(out, railItin{Legs: []railLeg{f, bestLeg}, From: o, To: d, ChangeWalkM: bestWalk,
 				Leave: leave, Arrive: bestArrive, WalkM: o.WalkM + d.WalkM + bestWalk})
 		}
@@ -369,7 +259,7 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 		if m.BoardKey == m.AlightKey {
 			continue
 		}
-		reach := reachableTransferSpots(secReachCache, m.AlightKey, m.AlightLat, m.AlightLon, secSpots, speed)
+		reach := reachableTransferSpots(secReachCache, m, secSpots, speed)
 		var cands []tail
 		dominatedByCands := func(minArr int64, minWalk2, minTailWalk float64) bool {
 			for _, c := range cands {
@@ -386,7 +276,7 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 				break
 			}
 			g := &secGroups[r.idx]
-			if g.key == m.BoardKey {
+			if g.station == m.BoardKey {
 				continue
 			}
 			ready := mAlight + railChangeSec + r.walkSecs
@@ -450,14 +340,14 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 			})
 		}
 		if len(cands) > 0 {
-			tailsByKey[m.BoardKey] = append(tailsByKey[m.BoardKey], cands...)
+			tailsByKey[m.boardSpot()] = append(tailsByKey[m.boardSpot()], cands...)
 		}
 	}
 	if len(tailsByKey) == 0 {
 		return nil
 	}
 	type tailGroup struct {
-		key         string
+		station     string
 		tails       []tail
 		minArrive   []int64
 		minTailWalk []float64
@@ -472,7 +362,7 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 	for i, k := range midKeys {
 		ts := tailsByKey[k]
 		firstMid := &middle[ts[0].midIdx]
-		midSpots[i] = railTransferSpot{key: k, lat: firstMid.BoardLat, lon: firstMid.BoardLon}
+		midSpots[i] = railTransferSpot{key: k, station: firstMid.BoardKey, lat: firstMid.BoardLat, lon: firstMid.BoardLon}
 		slices.SortStableFunc(ts, func(a, b tail) int {
 			if a.boardAt < b.boardAt {
 				return -1
@@ -490,7 +380,7 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 			minArr[j] = min(ts[j].arrive, minArr[j+1])
 			minTW[j] = min(ts[j].tailWalk, minTW[j+1])
 		}
-		midGroups[i] = tailGroup{key: k, tails: ts, minArrive: minArr, minTailWalk: minTW}
+		midGroups[i] = tailGroup{station: firstMid.BoardKey, tails: ts, minArrive: minArr, minTailWalk: minTW}
 	}
 
 	var out []railItin
@@ -500,6 +390,7 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 		if !ok {
 			continue
 		}
+		o = o.at(f.BoardLat, f.BoardLon)
 		if railWalkExceedsMax(o.WalkM, maxWalk) {
 			continue
 		}
@@ -507,7 +398,7 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 		if leave < depart {
 			continue
 		}
-		reach := reachableTransferSpots(midReachCache, f.AlightKey, f.AlightLat, f.AlightLon, midSpots, speed)
+		reach := reachableTransferSpots(midReachCache, &f, midSpots, speed)
 		best := -1
 		var bestTail tail
 		var bestWalk1 float64
@@ -520,7 +411,7 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 				break
 			}
 			g := &midGroups[r.idx]
-			if g.key == f.BoardKey {
+			if g.station == f.BoardKey {
 				continue
 			}
 			ready := fAlight + railChangeSec + r.walkSecs
@@ -559,6 +450,7 @@ func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string
 		}
 		bestMid, bestSec := middle[bestTail.midIdx], second[bestTail.secIdx]
 		dest, _ := endOf(dests, bestSec.Agency, bestSec.AlightStop)
+		dest = dest.at(bestSec.AlightLat, bestSec.AlightLon)
 		out = append(out, railItin{
 			Legs:        []railLeg{f, bestMid, bestSec},
 			From:        o,

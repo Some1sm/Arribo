@@ -181,3 +181,12 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 	}
 	return ends
 }
+
+// at is the end as seen from the platform really used: the walk from the
+// visitor's point to it, not to the stop of the station that was found first.
+func (e railEnd) at(lat, lon float64) railEnd {
+	if e.PointLat != 0 || e.PointLon != 0 {
+		e.WalkM = math.Round(distM(e.PointLat, e.PointLon, lat, lon))
+	}
+	return e
+}
