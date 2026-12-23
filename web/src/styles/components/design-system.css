@@ -402,6 +402,7 @@
 }
 .source-card-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 0.6rem;
@@ -421,8 +422,7 @@
   border: 1px solid var(--border-subtle);
   border-radius: 999px;
   padding: 0.18rem 0.55rem;
-  white-space: nowrap;
-  flex-shrink: 0;
+  min-width: 0;
 }
 .source-card-meta[data-tier="is-gps"] .source-card-tier { color: var(--status-live); background: var(--status-live-tint); border-color: var(--status-live); }
 .source-card-meta[data-tier="is-live"] .source-card-tier { color: var(--status-scheduled); background: var(--status-scheduled-tint); border-color: var(--status-scheduled); }

@@ -156,6 +156,12 @@ const dict = {
   'plan.guideCloseTitle': 'Close guide',
   'plan.guidePrev': '← Previous step',
   'plan.guideNextStatic': 'Next step →',
+  'plan.server.noOrigin': 'We could not find the origin stop.',
+  'plan.server.noDest': 'We could not find the destination stop.',
+  'plan.server.sameStop': 'The origin and the destination are the same stop.',
+  'plan.server.badParams': 'The journey parameters are not valid.',
+  'plan.server.badDate': 'Invalid date or time',
+  'plan.server.noSuchTime': 'That date or time does not exist in Europe/Madrid',
 } as const;
 
 /** Compile error naming the keys that are missing, extra or with other placeholders than Catalan. */

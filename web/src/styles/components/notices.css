@@ -97,7 +97,7 @@
 .update-banner {
   cursor: pointer;
   border-color: var(--brand);
-  white-space: nowrap;
+  width: max-content;
   overflow: hidden;
   text-overflow: ellipsis;
   padding-right: 2.35rem;

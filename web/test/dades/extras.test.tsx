@@ -111,7 +111,7 @@ describe('/dades Moventis', () => {
     vehicleCountsByLine: { e11: 2 },
     delays: {
       summary: { observations, buckets: { early: 10, onTime: 60, late15: 15, late30: 10, late60: 5, lateOver60: 0 } },
-      daily: observations ? [{ date: '2026-10-14', onTimePct: 2, avgDelayMins: 9, observations: 5 }] : [],
+      daily: observations ? [{ date: '2026-10-14', onTimePct: 2, avgDelayMins: 9, observations: 50 }] : [],
       byLine: observations ? [{ lineCode: 'e11', observations, avgDelayMins: 2 }] : [],
     },
   });

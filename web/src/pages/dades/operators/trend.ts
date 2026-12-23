@@ -2,7 +2,8 @@
 import type { Trend } from '../../../shared/api/analytics';
 import { t } from '../../../shared/i18n/runtime';
 import type { Column } from '../common/Columns';
-import { dayList, fmtDay, fmtMin, fmtPct } from './format';
+import { dayList, fmtDay, fmtMin, fmtPct, fmtRate } from './format';
+import { enough } from '../common/sample';
 
 export interface TrendView {
   cols: Column[];
@@ -26,6 +27,7 @@ export function trendView(d: Trend): TrendView {
     const r = byDate.get(day);
     if (!r) return { tone: 'none', h: 4, val: '—', label: dayLabel(day, i), tip: t('ops.trendNoData', { day: fmtDay(day) }) };
     const pct = Number(r.onTimePct) || 0;
+    if (!enough(r.visits)) return { tone: 'none', partial: Boolean(r.partial), h: 4, val: '—', label: dayLabel(day, i), tip: `${fmtDay(day)}: ${t('dades.fewData', { n: r.visits ?? 0 })}` };
     const key = r.partialReason === 'first_day' ? 'ops.trendTooltipFirst' : r.partial ? 'ops.trendTooltipPartial' : 'ops.trendTooltip';
     const cancelled = typeof r.cancelled === 'number' ? ` · ${t('ops.trendCancelled', { n: r.cancelled })}` : '';
     return {
@@ -39,7 +41,7 @@ export function trendView(d: Trend): TrendView {
   });
   const tot = d.total!;
   const summary =
-    t('ops.trendSummary', { pct: fmtPct(tot.onTimePct), avg: fmtMin(tot.avgDelay), days: tot.daysWithData ?? 0, visits: tot.visits ?? 0 }) +
+    t('ops.trendSummary', { pct: fmtRate(tot.onTimePct, tot.visits), avg: fmtMin(tot.avgDelay), days: tot.daysWithData ?? 0, visits: tot.visits ?? 0 }) +
     (typeof tot.cancelled === 'number' ? ` · ${t('ops.trendSummaryCancelled', { n: tot.cancelled })}` : '');
   const notes: string[] = [];
   if (d.firstDate! > d.from) notes.push(t('ops.trendSince', { day: fmtDay(d.firstDate!) }));

@@ -7,6 +7,7 @@ import { TableScroll } from '../common/TableScroll';
 import { num, signedMin } from '../common/text';
 import type { ReportModel } from '../report/model';
 import { busColumns, busSummary, hourDelay, operatorColumns, serviceHours } from './hourly';
+import { enough } from '../common/sample';
 
 const hasVisits = (o: NetworkOperator) => (o.hourlyDelays ?? []).some((h) => (h.visitCount ?? 0) > 0);
 
@@ -36,7 +37,7 @@ function BusChart(props: { hours: readonly HourBucket[] }) {
                   <tr>
                     <th scope="row">{h.timeWindow || `${h.hour}:00`}</th>
                     <td>{delayText(h)}</td>
-                    <td>{hourDelay(h) === null ? '—' : `${h.latePercentage ?? 0}%`}</td>
+                    <td>{hourDelay(h) === null || !enough(h.sampleCount) ? '—' : `${h.latePercentage ?? 0}%`}</td>
                     <td>{num(h.sampleCount)}</td>
                   </tr>
                 )}
@@ -66,7 +67,7 @@ function PeakCard(props: { peak: PeakHour; rank: number }) {
         </div>
         <div class="peak-hour-stat">
           <span class="stat-label">{t('dades.peakAffected')}</span>
-          <strong class="stat-val">{p().latePercentage}%</strong>
+          <strong class="stat-val">{enough(p().sampleCount) ? `${p().latePercentage}%` : '—'}</strong>
         </div>
         <div class="peak-hour-stat">
           <span class="stat-label">{t('dades.peakTrips')}</span>

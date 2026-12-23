@@ -6,6 +6,8 @@ import { SortHeader } from '../common/SortHeader';
 import { TableScroll } from '../common/TableScroll';
 import { delayColor, signedMin } from '../common/text';
 import type { SortState, SortTable } from '../report/rank';
+import { FewData } from '../common/FewData';
+import { enough } from '../common/sample';
 
 export interface LinesTableProps {
   rows: readonly LineDelay[];
@@ -35,6 +37,7 @@ function Row(props: { line: LineDelay; rank: number }) {
       <td class="observatori-cell-delay" style={{ color: delayColor(l().avgDelay, l().onTimeMaxMins ?? 3) }}>{signedMin(l().avgDelay, ' min', { dec: true })}</td>
       <td class={['u-nowrap', { 'observatori-cell-null': onTime() === null }]}>
         <Show when={onTime() !== null} fallback="—">
+          <Show when={enough(l().sampleCount)} fallback={<FewData n={l().sampleCount} />}>
           <div class="observatori-punct-cell">
             <div class="observatori-punct-row">
               <span class={['observatori-punct-val', pct() >= 85 ? 'u-text-live' : 'u-text-warning']}>{pct().toLocaleString(locale())}%</span>
@@ -44,8 +47,10 @@ function Row(props: { line: LineDelay; rank: number }) {
             </div>
             <div class="observatori-punct-sub">
               {t('dades.kpiPunctBreakdown', { onTime: pct().toLocaleString(locale()), early: text(l().earlyPercentage), late: text(l().latePercentage) })}
+              <span class="observatori-mobile-only"> · {t('dades.contrastVisitsTip', { n: text(l().sampleCount) })}</span>
             </div>
           </div>
+          </Show>
         </Show>
       </td>
       <td class="observatori-col-desktop observatori-cell-muted-nowrap">{signedMin(l().maxDelay, ' min', { dec: true })}</td>

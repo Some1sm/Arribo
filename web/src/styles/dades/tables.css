@@ -33,7 +33,6 @@
   font-size: 0.74rem;
   font-weight: 400;
   color: var(--text-muted);
-  white-space: nowrap;
 }
 
 /* Scroll hint pill shown on mobile and narrow viewports */
@@ -265,6 +264,7 @@
 
 .observatori-stop-cell {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
 }
@@ -395,3 +395,8 @@
   display: inline;
 }
 
+
+/* Too few observations for a percentage, and the count under a stop's name. */
+.dades-few, .dades-obs { color: var(--text-muted); font-size: 0.75rem; }
+.dades-few { white-space: normal; }
+.dades-obs { flex-basis: 100%; }

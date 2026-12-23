@@ -156,6 +156,12 @@ const dict = {
   'plan.guideCloseTitle': 'Cerrar guía',
   'plan.guidePrev': '← Paso anterior',
   'plan.guideNextStatic': 'Siguiente paso →',
+  'plan.server.noOrigin': 'No hemos encontrado la parada de origen.',
+  'plan.server.noDest': 'No hemos encontrado la parada de destino.',
+  'plan.server.sameStop': 'El origen y el destino son la misma parada.',
+  'plan.server.badParams': 'Parámetros del trayecto no válidos.',
+  'plan.server.badDate': 'Fecha u hora no válida',
+  'plan.server.noSuchTime': 'Fecha u hora inexistente en Europe/Madrid',
 } as const;
 
 /** Compile error naming the keys that are missing, extra or with other placeholders than Catalan. */

@@ -11,10 +11,14 @@ export const HOURS: readonly Hours[] = [24, 48, 168];
 /** The views that only exist for Mataró's bus. */
 export const BUS_VIEWS: readonly View[] = ['termometre', 'incidents', 'monthly'];
 export const isReportView = (view: View) => !BUS_VIEWS.includes(view);
+/** The termòmetre and the monthly report have a window of their own: no period to choose. */
+export const usesPeriod = (view: View) => view !== 'termometre' && view !== 'monthly';
 
 export interface Initial {
   view: View;
   hours: Hours;
+  /** ?h= named the period; else each view starts with its own. */
+  picked?: boolean;
   text: string;
   line: string;
   grouped: boolean;
@@ -37,6 +41,7 @@ export function readUrl(search: string): Initial {
   return {
     view: BUS_VIEWS.includes(tab) ? tab : view === 'rankings' || view === 'signal' ? view : 'overview',
     hours: HOURS.includes(h) ? h : 24,
+    picked: HOURS.includes(h),
     text: params.get('q') || '',
     line: /^[A-Za-z0-9]{1,6}$/.test(linia) ? linia.toUpperCase() : '',
     grouped: params.get('grouped') === '1',
@@ -60,6 +65,8 @@ export function buildQuery(s: UrlState): string {
     params.set('tab', s.view);
     if (s.view === 'incidents' && s.incidentLine !== 'all') params.set('line', s.incidentLine);
     if (s.view === 'monthly' && s.month) params.set('month', s.month);
+    // 24 h too: without it the incidents would open at seven days again.
+    if (s.view === 'incidents' && s.picked) params.set('h', String(s.hours));
   } else {
     if (s.view !== 'overview') params.set('view', s.view);
     if (s.hours !== 24) params.set('h', String(s.hours));
@@ -76,7 +83,11 @@ export function buildQuery(s: UrlState): string {
 export function createDadesState(search: string) {
   const initial = readUrl(search);
   const [view, setViewSignal] = createSignal<View>(initial.view);
-  const [hours, setHours] = createSignal<Hours>(initial.hours);
+  // One period for the whole page. Until it is chosen, the incidents start at seven days
+  // (late visits are few) and everything else at 24 hours.
+  const [chosen, setChosen] = createSignal<Hours | null>(initial.picked ? initial.hours : null);
+  const hours = () => chosen() ?? 24;
+  const incidentHours = () => chosen() ?? 168;
   const [text, setText] = createSignal(initial.text);
   const [line, setLine] = createSignal(initial.line);
   const [grouped, setGrouped] = createSignal(initial.grouped);
@@ -90,7 +101,6 @@ export function createDadesState(search: string) {
   const [hourlyOp, setHourlyOp] = createSignal('mataro');
   const [compare, setCompare] = createSignal<readonly string[]>(initial.compare);
   const [incidentLine, setIncidentLine] = createSignal(initial.incidentLine);
-  const [incidentHours, setIncidentHours] = createSignal(168);
   const [incidentMode, setIncidentMode] = createSignal<IncidentMode>('top');
 
   return {
@@ -99,11 +109,13 @@ export function createDadesState(search: string) {
     /** Changes the view; the tab status line says its name (Page). */
     setView: (next: View) => setViewSignal(next),
     hours,
-    setHours,
-    /** The period pills: a bus-only tab gives way to the overview. */
+    /** The period the reader chose, if any. */
+    chosen,
+    /** What the period pills mark: the period of the view on screen. */
+    shownHours: () => (view() === 'incidents' ? incidentHours() : hours()),
     choosePeriod(next: Hours) {
-      setHours(next);
-      if (!isReportView(view())) setViewSignal('overview');
+      if (!usesPeriod(view())) setViewSignal('overview');
+      setChosen(next);
       flush();
     },
     text,
@@ -137,7 +149,6 @@ export function createDadesState(search: string) {
     incidentLine,
     setIncidentLine,
     incidentHours,
-    setIncidentHours,
     incidentMode,
     setIncidentMode,
   };
@@ -152,7 +163,8 @@ export function createUrlSync(state: DadesState, scope: { xarxa: () => string; l
     () =>
       buildQuery({
         view: state.view(),
-        hours: state.hours(),
+        hours: state.shownHours(),
+        picked: state.chosen() !== null,
         text: state.text(),
         line: state.line(),
         grouped: state.grouped(),

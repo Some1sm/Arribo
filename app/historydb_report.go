@@ -1347,7 +1347,7 @@ func (h *HistoryDB) journalismReportCtx(ctx context.Context, hoursBack any, cata
 	for _, c := range candidateLines {
 		maxLineVisits = math.Max(maxLineVisits, jsNumber(or(c.Get("sampleCount"), 0.0)))
 	}
-	minVisitsThreshold := 1.0
+	minVisitsThreshold := float64(minRateSamples)
 	if maxLineVisits >= 200 {
 		minVisitsThreshold = 200
 	}

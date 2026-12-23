@@ -155,9 +155,7 @@ export default function IncidentsPanel(props: { state: DadesState; colors: LineC
             <IncidentHeader
               min={status().data.summary?.minDelayThreshold || 5}
               line={status().line}
-              hours={status().hours}
               onLine={props.state.setIncidentLine}
-              onHours={props.state.setIncidentHours}
             />
             <IncidentKpis data={status().data} />
             <SubTabs data={status().data} mode={props.state.incidentMode()} onMode={setMode} />

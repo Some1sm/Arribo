@@ -2,11 +2,14 @@
 import { For, Show } from 'solid-js';
 import type { Operator } from '../../../shared/api/analytics';
 import { t } from '../../../shared/i18n/runtime';
+import { dadesNs } from '../../../shared/i18n/ns/dades';
+import { serverText } from '../../../shared/i18n/serverText';
 import { BucketBar } from '../common/BucketBar';
 import { TableScroll } from '../common/TableScroll';
 import { MethodLine, TierChip } from '../common/TierChip';
 import type { OperatorsController } from './controller';
-import { delayClass, delayVerdict, fmtMin, fmtPct } from './format';
+import { delayClass, delayVerdict, fmtMin, fmtRate } from './format';
+import { fewLast } from '../common/sample';
 import { LineDetail } from './LineDetail';
 import { TrendBlock } from './TrendBlock';
 
@@ -26,7 +29,8 @@ function Feed(props: { operator: Operator }) {
     if (!f) return [];
     const mode = props.operator.mode;
     const out: string[] = [];
-    if (f.vehiclesNow !== undefined) {
+    if (f.positions === false) out.push(t('ops.feedTrips', { n: f.tripsNow ?? 0 }));
+    else if (f.vehiclesNow !== undefined) {
       out.push(t(mode === 'bus' ? 'ops.feedLiveBuses' : mode === 'tram' ? 'ops.feedLiveTrams' : 'ops.feedLiveTrains', { n: f.vehiclesNow }));
     }
     if (f.fetchAgeSec !== undefined) out.push(t('ops.feedAgeSec', { n: f.fetchAgeSec }));
@@ -83,7 +87,7 @@ function LinesTable(props: { controller: OperatorsController; operator: Operator
           </tr>
         </thead>
         <tbody>
-          <For each={props.operator.lines}>
+          <For each={fewLast(props.operator.lines ?? [], (l) => l.visits)}>
             {(l) => (
               <tr>
                 <th scope="row">
@@ -100,7 +104,7 @@ function LinesTable(props: { controller: OperatorsController; operator: Operator
                   </button>
                 </th>
                 <td class={delayClass(l.avgDelay, props.operator.onTimeMaxMins)}>{fmtMin(l.avgDelay)}</td>
-                <td>{fmtPct(l.onTimePct)}</td>
+                <td>{fmtRate(l.onTimePct, l.visits)}</td>
                 <td>{fmtMin(l.maxDelay)}</td>
                 <td>{l.visits}</td>
                 <Show when={hasCancel()}>
@@ -123,7 +127,7 @@ function Figures(props: { controller: OperatorsController; operator: Operator })
   return (
     <>
       <div class="op-kpis">
-        <Kpi label={t('ops.kpiPunctuality', { max: op().onTimeMaxMins ?? 0 })} value={fmtPct(op().onTimePct)} />
+        <Kpi label={t('ops.kpiPunctuality', { max: op().onTimeMaxMins ?? 0 })} value={fmtRate(op().onTimePct, op().visits)} />
         <Kpi label={t('ops.colAvgDelay')} value={fmtMin(op().avgDelay)} verdict={delayVerdict(op().avgDelay, op().onTimeMaxMins)} />
         <Kpi label={t('ops.kpiMaxDelay')} value={fmtMin(op().maxDelay)} />
         <Kpi label={t(bus() || tram() ? 'dades.colVisits' : 'ops.kpiVisits')} value={op().visits ?? 0} />
@@ -167,7 +171,7 @@ function Figures(props: { controller: OperatorsController; operator: Operator })
         <div class="op-stations">
           <h4>{t(op().mode === 'rail' ? 'ops.worstStationsTitle' : 'ops.worstStopsTitle')}</h4>
           <ol>
-            <For each={op().worstStations}>
+            <For each={fewLast(op().worstStations ?? [], (s) => s.visits)}>
               {(s) => (
                 <li>
                   <span class="op-station">{s.station}</span>
@@ -186,16 +190,17 @@ function Figures(props: { controller: OperatorsController; operator: Operator })
 export function OperatorCard(props: { controller: OperatorsController; operator: Operator; onJump: (id: string) => void }) {
   const op = () => props.operator;
   const timetable = () => op().tier === 'timetable';
+  const source = () => op().source && serverText(dadesNs, 'dades.server.', op().source!);
   return (
     <article class="card-inset op-operator" aria-labelledby={`op-${op().id}`} data-operator-tier={op().tier}>
       <header class="op-card-header">
         <div class="op-card-head">
           <div class="op-head-title">
             <h4 id={`op-${op().id}`} class="op-name">{op().name}</h4>
-            <TierChip tier={op().tier} title={op().source} />
+            <TierChip tier={op().tier} title={source()} />
           </div>
           <Show when={!op().tier}>
-            <span class="chip chip-scheduled" title={op().source}>{t('ops.realtimeForecast')}</span>
+            <span class="chip chip-scheduled" title={source()}>{t('ops.realtimeForecast')}</span>
           </Show>
         </div>
         <MethodLine method={op().method} />
@@ -208,7 +213,7 @@ export function OperatorCard(props: { controller: OperatorsController; operator:
       <Show when={op().source}>
         <details class="op-source">
           <summary>{t('ops.sourceQuestion')}</summary>
-          <p>{op().source}</p>
+          <p>{source()}</p>
         </details>
       </Show>
       <div class="op-card-footer">

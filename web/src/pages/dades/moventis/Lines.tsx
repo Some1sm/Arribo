@@ -4,6 +4,7 @@ import type { Moventis, MoventisDelayRow } from '../../../shared/api/analytics';
 import { t } from '../../../shared/i18n/runtime';
 import { TableScroll } from '../common/TableScroll';
 import { dec } from '../common/text';
+import { enough } from '../common/sample';
 
 export function vehicleCounts(m: Moventis | null): Map<string, number> {
   const counts = new Map<string, number>();
@@ -61,7 +62,7 @@ export function MoventisLines(props: { data: Moventis | null }) {
                       <td>{routes().reduce((n, r) => n + (r.stops || 0), 0)}</td>
                       <td>{counts().get(line().code) || 0}</td>
                       <td>{delay() ? signedMinutes(delay()!.avgDelayMins) : '—'}</td>
-                      <td>{delay() ? `${percent(delay()!.onTimePct)} (${delay()!.observations})` : '—'}</td>
+                      <td>{delay() ? `${enough(delay()!.observations) ? percent(delay()!.onTimePct) : '—'} (${delay()!.observations})` : '—'}</td>
                       <td>
                         <Show when={line().lineRef && routes().length}>
                           <a class="btn-secondary dades-mov-open" href={`/#l${line().lineRef}`}>{t('dades.movOpen')}</a>

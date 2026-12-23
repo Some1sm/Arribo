@@ -7,6 +7,8 @@ import { TableScroll } from '../common/TableScroll';
 import { tierChipClass } from '../common/TierChip';
 import { delayColor, signedMin, tk } from '../common/text';
 import type { SortState, SortTable } from '../report/rank';
+import { FewData } from '../common/FewData';
+import { enough } from '../common/sample';
 
 export interface ComparisonProps {
   rows: readonly AgencyStats[];
@@ -24,6 +26,7 @@ function Row(props: { agency: AgencyStats; showRules: boolean; onJump: (id: stri
   const onTime = () => (a().onTimePct !== undefined && a().onTimePct !== null ? Number(a().onTimePct) : null);
   const title = () => t('dades.opJumpTitle', { op: a().agency ?? '' });
   const count = (v: unknown) => Number(v).toLocaleString(locale());
+  const visits = () => a().totalVisits || a().totalSamples || 0;
   return (
     <tr class="dades-op-row-clickable" data-jump-scope={id()} title={title()} onClick={() => props.onJump(id())}>
       <td class="sticky-col">
@@ -37,9 +40,10 @@ function Row(props: { agency: AgencyStats; showRules: boolean; onJump: (id: stri
         </button>
       </td>
       <td class="observatori-col-desktop observatori-cell-muted-center">{a().linesCount || 0}</td>
-      <td class="observatori-col-desktop observatori-cell-muted">{(a().totalVisits || a().totalSamples || 0).toLocaleString(locale())}</td>
+      <td class="observatori-col-desktop observatori-cell-muted">{visits().toLocaleString(locale())}</td>
       <td class="observatori-cell-delay" style={{ color: delayColor(a().avgDelay, a().onTimeMaxMins ?? 3) }}>{signedMin(a().avgDelay)}</td>
       <td class="u-nowrap">
+        <Show when={enough(visits())} fallback={<FewData n={visits()} />}>
         <span class={['u-fw-700', onTime() === null ? 'u-text-muted' : onTime()! >= 85 ? 'u-text-live' : 'u-text-warning']}>
           {onTime() === null ? '—' : `${onTime()!.toLocaleString(locale())}%`}
         </span>{' '}
@@ -47,7 +51,9 @@ function Row(props: { agency: AgencyStats; showRules: boolean; onJump: (id: stri
           {t('dades.opOnTimeWord')}
           {a().earlyPct ? t('dades.opEarlyPart', { n: count(a().earlyPct) }) : ''}
           {a().latePct ? t('dades.opLatePart', { n: count(a().latePct) }) : ''}
+          <span class="observatori-mobile-only"> · {t('dades.contrastVisitsTip', { n: count(visits()) })}</span>
         </span>
+        </Show>
       </td>
     </tr>
   );

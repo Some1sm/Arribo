@@ -3,6 +3,7 @@ import { For } from 'solid-js';
 import type { AgencyStats } from '../../../shared/api/analytics';
 import { locale, t } from '../../../shared/i18n/runtime';
 import { kpiSummary, type ReportModel } from '../report/model';
+import { enough } from '../common/sample';
 
 export function HealthStrip(props: { model: ReportModel; onJump: (id: string) => void }) {
   const agencies = () => props.model.agencies;
@@ -10,18 +11,19 @@ export function HealthStrip(props: { model: ReportModel; onJump: (id: string) =>
     const measured = kpiSummary(agencies()).measuredOpsCount;
     const estimated = Math.max(0, agencies().length - measured);
     return estimated > 0
-      ? `${t('dades.allKpiMeasuredSub', { n: measured })} · ${estimated} est./prev. · ${t('dades.healthStripHint')}`
+      ? `${t('dades.allKpiMeasuredSub', { n: measured })} · ${t('dades.healthEstimated', { n: estimated })} · ${t('dades.healthStripHint')}`
       : t('dades.healthStripHint');
   };
   const Pill = (p: { a: () => AgencyStats }) => {
     const id = () => p.a().agencyId || 'mataro';
-    const pct = () => (p.a().onTimePct !== null && p.a().onTimePct !== undefined ? Number(p.a().onTimePct) : null);
+    const visits = () => p.a().totalVisits || p.a().totalSamples || 0;
+    const pct = () => (enough(visits()) && p.a().onTimePct !== null && p.a().onTimePct !== undefined ? Number(p.a().onTimePct) : null);
     const dot = () => {
       const p = pct();
       return p === null || p >= 80 ? '' : p >= 60 ? 'is-warn' : 'is-bad';
     };
     const label = () => (id() === 'mataro' ? 'Mataró Bus' : props.model.netOps.find((o) => o.agencyId === id())?.shortName || p.a().agency);
-    const meta = () => (pct() !== null ? `${pct()!.toLocaleString(locale())}%` : (p.a().totalVisits || p.a().totalSamples || 0).toLocaleString(locale()));
+    const meta = () => (pct() !== null ? `${pct()!.toLocaleString(locale())}%` : t('dades.contrastVisitsTip', { n: visits().toLocaleString(locale()) }));
     return (
       <button
         type="button"

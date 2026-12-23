@@ -1350,7 +1350,7 @@ func TestGtfsRtFeedStats(t *testing.T) {
 	})
 
 	errPoller := &rtPoller{
-		src:          rtSource{AgencyID: "tram_bcn"},
+		src:          rtSource{AgencyID: "tram_bcn", vehicleURL: fixedURL("https://example.invalid/vehicles.pb")},
 		implausible:  5,
 		closedVisits: 12,
 	}
@@ -1408,6 +1408,40 @@ func TestGtfsRtFeedStats(t *testing.T) {
 	}
 	if tram.Get("vehiclesError") != "vehicles timeout" || tram.Get("tripUpdatesError") != "trips 503" {
 		t.Errorf("tram errors = (%v, %v), want (vehicles timeout, trips 503)", tram.Get("vehiclesError"), tram.Get("tripUpdatesError"))
+	}
+}
+
+// A feed with predictions only must not read as "0 buses".
+func TestGtfsRtFeedStatsWithoutPositions(t *testing.T) {
+	prevPollers := gtfsRtPollers
+	t.Cleanup(func() { gtfsRtPollers = prevPollers })
+	p := &rtPoller{src: rtSource{AgencyID: "amb"}}
+	p.snap.Store(&rtSnapshot{FetchedAt: time.Now(), TripUpdates: 512})
+	gtfsRtPollers = []*rtPoller{p}
+
+	amb := gtfsRtFeedStats()["amb"]
+	if amb.Has("vehiclesNow") {
+		t.Errorf("positionless feed reports vehiclesNow = %v", amb.Get("vehiclesNow"))
+	}
+	if amb.Get("positions") != false || amb.Get("tripsNow") != 512.0 {
+		t.Errorf("positionless feed = %s, want positions false and tripsNow 512", toJSON(amb))
+	}
+}
+
+// A station seen a couple of times does not lead the worst ones, nor does a
+// line or stop that has too few observations for a percentage.
+func TestWorstFirstPutsFewObservationsLast(t *testing.T) {
+	m := tallyMap{
+		"few":  {visits: 3, delaySum: 90},
+		"mild": {visits: 40, delaySum: 80},
+		"bad":  {visits: minRateSamples, delaySum: 60},
+	}
+	var got []string
+	for _, s := range m.worstFirst(3) {
+		got = append(got, s.name)
+	}
+	if want := "bad,mild,few"; strings.Join(got, ",") != want {
+		t.Errorf("worstFirst = %v, want %s", got, want)
 	}
 }
 

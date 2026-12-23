@@ -186,14 +186,14 @@
 
   .stop-heatmap:not(.is-col-expanded) thead th:first-child,
   .stop-heatmap:not(.is-col-expanded) tbody th:first-child {
-    min-width: 96px;
-    max-width: 116px;
+    min-width: 6rem;
+    max-width: min(7.25rem, 42vw);
   }
 
   .stop-heatmap:not(.is-col-expanded) .stop-heat-row-btn {
     padding: 0.5rem 0.55rem;
     font-size: 0.78rem;
-    max-width: 116px;
+    max-width: min(7.25rem, 42vw);
   }
 
   .stop-heatmap:not(.is-col-expanded) .stop-heat-name {
@@ -211,6 +211,21 @@
 
   .stop-heatmap .stop-heat-cell {
     min-width: 36px;
+  }
+}
+
+/* A phone with large text (em here is the browser's own size): the names wrap, not cut. */
+@media (max-width: 20em) {
+  .stop-heatmap:not(.is-col-expanded) .stop-heat-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .stop-heatmap .stop-heat-row-btn,
+  .stop-heat-corner-inner {
+    flex-wrap: wrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 

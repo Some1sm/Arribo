@@ -136,21 +136,21 @@ input#plan-max-walk:focus {
   color: var(--chip-tonal-fg);
 }
 
-/* The three preference pills must share ONE row. This block comes after the
+/* The three preference pills share one row. This block comes after the
    earlier .plan-pref-pill definition and therefore wins on source order, so
-   the layout-critical properties live here. Equal flex basis + no wrap keeps
-   them on one line; the labels shrink and ellipsis rather than stack. */
+   the layout-critical properties live here. A pill is never narrower than its
+   label: with large text they take a second row instead of overlapping. */
 .planner-prefs-pills {
   display: flex;
   align-items: stretch;
   gap: 5px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   min-width: 0;
 }
 
 .plan-pref-pill {
   flex: 1 1 0;
-  min-width: 0;
+  min-width: max-content;
   padding: 0.4rem 0.5rem;
   font-size: 0.74rem;
   justify-content: center;

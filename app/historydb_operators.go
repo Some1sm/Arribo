@@ -117,7 +117,12 @@ type namedTally struct {
 	*delayTally
 }
 
-// worstFirst lists the tallies with at least minVisits by average delay.
+// minRateSamples is the fewest observations a ranking or a punctuality figure
+// rests on (web: pages/dades/common/sample.ts).
+const minRateSamples = 10
+
+// worstFirst lists the tallies with at least minVisits by average delay, those
+// with minRateSamples or more ahead of the rest.
 func (m tallyMap) worstFirst(minVisits float64) []namedTally {
 	out := make([]namedTally, 0, len(m))
 	for name, t := range m {
@@ -126,6 +131,9 @@ func (m tallyMap) worstFirst(minVisits float64) []namedTally {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
+		if ei, ej := out[i].visits >= minRateSamples, out[j].visits >= minRateSamples; ei != ej {
+			return ei
+		}
 		ai, aj := out[i].delaySum/out[i].visits, out[j].delaySum/out[j].visits
 		if ai != aj {
 			return ai > aj
@@ -586,7 +594,14 @@ func gtfsRtFeedStats() map[string]*Obj {
 		)
 		p.mu.Unlock()
 		if s != nil {
-			o.Set("vehiclesNow", float64(len(s.Vehicles)))
+			// A source that publishes no positions says what it does give,
+			// not "0 vehicles".
+			if p.src.vehicleURL == nil && len(s.Vehicles) == 0 {
+				o.Set("positions", false)
+				o.Set("tripsNow", float64(s.TripUpdates))
+			} else {
+				o.Set("vehiclesNow", float64(len(s.Vehicles)))
+			}
 			o.Set("fetchAgeSec", math.Round(time.Since(s.FetchedAt).Seconds()))
 			o.Set("vehiclesError", strOrNil(s.VehiclesErr))
 			o.Set("tripUpdatesError", strOrNil(s.TripsErr))
