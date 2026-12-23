@@ -5,6 +5,7 @@
  */
 import L from 'leaflet';
 import { tileLayerUrl } from '../shared/tiles';
+import { wheelTiles } from './wheelTiles';
 import { followWheel } from './wheelZoom';
 
 export type MapTheme = 'light' | 'dark';
@@ -32,7 +33,6 @@ export function createBaseMap(element: HTMLElement, options: BaseMapOptions): Ba
   const { theme, center, zoom, tilesWhileDragging, ...rest } = options;
   // Canvas for the vectors: thousands of vehicles and long routes would be too many elements.
   const map = L.map(element, { preferCanvas: true, ...rest, scrollWheelZoom: false }).setView(center, zoom);
-  let stopWheel: (() => void) | null = followWheel(map);
   let current = theme;
   const tiles = L.tileLayer(tileLayerUrl(theme), {
     attribution: ATTRIBUTION,
@@ -42,6 +42,8 @@ export function createBaseMap(element: HTMLElement, options: BaseMapOptions): Ba
     updateWhenIdle: !tilesWhileDragging || L.Browser.mobile,
     updateInterval: 150,
   }).addTo(map);
+  const onTheWay = wheelTiles(map, tiles);
+  let stopWheel: (() => void) | null = followWheel(map, onTheWay);
 
   const observer = new ResizeObserver((entries) => {
     if (entries.some((e) => e.contentRect.width > 0 && e.contentRect.height > 0)) {
@@ -60,7 +62,7 @@ export function createBaseMap(element: HTMLElement, options: BaseMapOptions): Ba
     setWheelZoom(on) {
       if (on === Boolean(stopWheel)) return;
       stopWheel?.();
-      stopWheel = on ? followWheel(map) : null;
+      stopWheel = on ? followWheel(map, onTheWay) : null;
     },
     destroy() {
       stopWheel?.();

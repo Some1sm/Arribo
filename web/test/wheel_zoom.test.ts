@@ -148,6 +148,42 @@ describe('every map of the site', () => {
     expect(base.map.getZoom(), 'one notch counts once').toBe(14);
   });
 
+  it('asks for the tiles of one notch at once, and lays out no level that is only passed', () => {
+    const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src')!;
+    const asked: number[] = [];
+    vi.spyOn(HTMLImageElement.prototype, 'src', 'set').mockImplementation(function (this: HTMLImageElement, url: string) {
+      asked.push(Number(/\/(\d+)\/\d+\/\d+/.exec(url)?.[1]));
+      src.set!.call(this, url);
+    });
+    const laidOut = () => [...new Set([...base.map.getContainer().querySelectorAll<HTMLImageElement>('.leaflet-tile')].map((i) => /\/(\d+)\/\d+\/\d+/.exec(i.src)?.[1]))];
+    turn();
+    clock.run(4);
+    expect(new Set(asked)).toEqual(new Set([14]));
+    expect(laidOut()).toEqual(['13']);
+    turn();
+    turn();
+    const passed = new Set<string | undefined>();
+    while (clock.pending) {
+      clock.run(1);
+      laidOut().forEach((level) => passed.add(level));
+    }
+    expect(base.map.getZoom()).toBe(16);
+    expect([...passed]).toContain('16');
+    expect(passed.has('14') || passed.has('15'), 'a level on the way').toBe(false);
+  });
+
+  it('leaves the other zooms of Leaflet as they were', () => {
+    let tiles!: L.TileLayer;
+    base.map.eachLayer((layer) => { if (layer instanceof L.TileLayer) tiles = layer; });
+    turn();
+    expect(tiles.options.updateWhenZooming).toBe(false);
+    clock.run(60);
+    expect(tiles.options.updateWhenZooming).toBe(true);
+    turn();
+    base.map.setView([41.6, 2.5], 12, { animate: false });
+    expect(tiles.options.updateWhenZooming, 'moved by something else meanwhile').toBe(true);
+  });
+
   it('does not repaint the vehicles over the picture that is being scaled', () => {
     const layer = new VehicleLayer();
     layer.addTo(base.map);

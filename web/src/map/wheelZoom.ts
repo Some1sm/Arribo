@@ -5,6 +5,7 @@
  */
 import L from 'leaflet';
 import { prefersReducedMotion } from '../shared/settings';
+import type { WheelTiles } from './wheelTiles';
 
 /** Wheel travel of one zoom level: about one notch of a mouse. */
 const PX_PER_LEVEL = 120;
@@ -14,6 +15,12 @@ const REST_MS = 60;
 const EASE_MS = 50;
 /** A whole level is reached in this time, instead of creeping into it: after one notch, after more in a row, and at rest. */
 const ARRIVE_MS = { one: 115, more: 60, rest: 40 };
+/** The map is only drawn sharp again once the wheel is quiet this long: once per turn, not once per notch. */
+const QUIET_MS = 95;
+/** From here on a gesture knows where it goes, and the tiles of that level are asked for. */
+const AIM_MS = 35;
+/** A long gesture gets sharp tiles on the way this often. */
+const REDRAW_MS = 330;
 /** Steps closer than this are one turn of the wheel, also when the map came to rest between them. */
 const CHAIN_MS = 250;
 const DONE = 0.004;
@@ -47,7 +54,7 @@ export function restLevel(start: number, goal: number): number {
 }
 
 /** Zooms `map` with the wheel; returns how to stop. The map's own `scrollWheelZoom` has to be off. */
-export function followWheel(map: L.Map): () => void {
+export function followWheel(map: L.Map, tiles?: WheelTiles): () => void {
   const inner = map as unknown as ZoomableMap;
   const box = map.getContainer();
   let start = 0;
@@ -67,12 +74,39 @@ export function followWheel(map: L.Map): () => void {
   let anchor: L.LatLng | null = null;
   let offset = L.point(0, 0);
   let starting = false;
+  /** Asked once per gesture: where the pointer is needs a layout, and the setting a media query. */
+  let still = false;
+  let pointer: [number, number] = [NaN, NaN];
+  /** When the gesture began, when its tiles were last drawn (0: never), and whether they were asked for. */
+  let begun = 0;
+  let drawn = 0;
+  let aimed = false;
+  let tileLevel = 0;
 
   const clamp = (z: number) => Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), z));
 
+  /** The middle of the map at `level`, with the anchor under the pointer. */
+  const centre = (level: number) => map.unproject(map.project(anchor!, level).subtract(offset), level);
+
   function show(level: number): void {
     zoom = level;
-    inner._move(map.unproject(map.project(anchor!, zoom).subtract(offset), zoom), zoom, { pinch: true, round: false });
+    inner._move(centre(zoom), zoom, { pinch: true, round: false });
+  }
+
+  function loadTiles(now: number): void {
+    begun ||= now;
+    const notches = Number.isInteger(goal);
+    if (!aimed && now - begun >= AIM_MS) {
+      aimed = true;
+      // A swipe has not got far yet, but the next level is where it goes at least.
+      const next = notches ? goal : clamp(goal > start ? Math.floor(start) + 1 : Math.ceil(start) - 1);
+      tiles!.aim(centre(next), next);
+    }
+    const level = Math.round(zoom);
+    if (level === tileLevel || now - (drawn || begun) < (notches || drawn ? REDRAW_MS : 0)) return;
+    tileLevel = level;
+    drawn = now;
+    tiles!.draw(map.getCenter(), zoom);
   }
 
   function finish(): void {
@@ -80,6 +114,8 @@ export function followWheel(map: L.Map): () => void {
     frame = 0;
     if (!anchor) return;
     show(goal);
+    tiles?.draw(map.getCenter(), goal);
+    tiles?.end();
     anchor = null;
     inner._moveEnd(true);
   }
@@ -93,12 +129,13 @@ export function followWheel(map: L.Map): () => void {
       goal = clamp(restLevel(start, goal));
     }
     const left = goal - zoom;
-    if (resting && Math.abs(left) < DONE) return finish();
+    if (resting && Math.abs(left) < DONE && now - lastWheel >= QUIET_MS) return finish();
     if (Math.abs(left) >= DONE) {
       if (Number.isInteger(goal)) due ||= now + ARRIVE_MS[resting ? 'rest' : chained ? 'more' : 'one'];
       const share = Math.max(1 - Math.exp(-dt / EASE_MS), due ? dt / Math.max(dt, due - now + dt) : 0);
-      show(prefersReducedMotion() || share >= 1 ? goal : zoom + left * share);
+      show(still || share >= 1 ? goal : zoom + left * share);
     }
+    if (tiles) loadTiles(now);
     frame = requestAnimationFrame(tick);
   }
 
@@ -116,19 +153,23 @@ export function followWheel(map: L.Map): () => void {
       start = zoom = goal = map.getZoom();
       if (clamp(goal + levels) === goal) return;
     }
-    const at = map.mouseEventToContainerPoint(event);
-    const moved = at.subtract(size.divideBy(2));
     chained = event.timeStamp - lastStep < CHAIN_MS;
     lastStep = event.timeStamp;
-    if (!anchor || !moved.equals(offset)) {
+    if (!anchor || event.clientX !== pointer[0] || event.clientY !== pointer[1]) {
       const first = !anchor;
-      offset = moved;
+      const at = map.mouseEventToContainerPoint(event);
+      pointer = [event.clientX, event.clientY];
+      offset = at.subtract(size.divideBy(2));
       anchor = map.containerPointToLatLng(at);
       if (first) {
         starting = true;
         inner._moveStart(true, false);
         starting = false;
-        last = 0;
+        last = begun = drawn = 0;
+        aimed = false;
+        still = prefersReducedMotion();
+        tileLevel = Math.round(start);
+        tiles?.begin();
         frame = requestAnimationFrame(tick);
       }
     }
@@ -142,6 +183,7 @@ export function followWheel(map: L.Map): () => void {
   function drop(): void {
     cancelAnimationFrame(frame);
     frame = 0;
+    if (anchor) tiles?.end();
     anchor = null;
   }
   const yieldTo = () => { if (!starting) drop(); };
