@@ -335,12 +335,22 @@ func joinBridged(regional, bridged []any, preference string) []any {
 		return all[i].arrive < all[j].arrive
 	})
 	var out []any
+	counts := map[bool]int{}
 	for i, o := range all {
+		it, _ := o.itin.(*Obj)
+		reserved := reservedItinObj(it)
 		beaten := false
 		for j, other := range all {
-			beaten = beaten || (i != j && beats(other, o))
+			// A long-distance train never takes the place of a local journey.
+			by, _ := other.itin.(*Obj)
+			beaten = beaten || (i != j && (reserved || !reservedItinObj(by)) && beats(other, o))
 		}
-		if !beaten && len(out) < railPlanMaxResults {
+		limit := railPlanMaxResults
+		if reserved {
+			limit = renfeReservedMax
+		}
+		if !beaten && counts[reserved] < limit {
+			counts[reserved]++
 			out = append(out, o.itin)
 		}
 	}

@@ -12,7 +12,7 @@ package main
 //     timestamp (only the feed header's);
 //   - one train can have several entities (segment digits 1, 2, 3...);
 //   - its trip ids are NOT in the Cercanías static GTFS, whose ids look like
-//     "5127M15916R11".
+//     "5127M15916R11" (M: a Tuesday).
 //
 // So an LD train is only kept when its number matches exactly one trip of the
 // imported Cercanías timetable (which fixes its line and direction); LD trains
@@ -40,7 +40,7 @@ const (
 
 var (
 	reLDTripID     = regexp.MustCompile(`^(\d{5})\d\d{4}-\d{2}-\d{2}$`)
-	reStaticNumber = regexp.MustCompile(`^\d+M(\d{5})R\w+$`)
+	reStaticNumber = regexp.MustCompile(`^\d+[LMXJVSD](\d{5})R\w+$`) // the letter is the weekday
 	reLabelNumber  = regexp.MustCompile(`-(\d{5})(?:-|$)`)
 )
 
@@ -117,8 +117,8 @@ func commuterTrainNumbers(vs []rtVehicle) map[string]bool {
 }
 
 // tripsByNumber lists the imported timetable's trips for a train number
-// (built on first use; the number is the digits after "M" in Renfe's trip
-// id). A failed build is not kept: the next call tries again.
+// (built on first use; the number is the digits after the weekday letter
+// in Renfe's trip id). A failed build is not kept: the next call tries again.
 func (t *rtTimetable) tripsByNumber(ctx context.Context, number string) ([]string, bool) {
 	t.numMu.Lock()
 	defer t.numMu.Unlock()
@@ -144,7 +144,7 @@ func (t *rtTimetable) loadTripNumbers(ctx context.Context) (map[string][]string,
 		if rows.Scan(&id) != nil {
 			continue
 		}
-		if m := reStaticNumber.FindStringSubmatch(strings.TrimSpace(id)); m != nil {
+		if m := ldNumberOfTripID(id); m != nil {
 			out[m[1]] = append(out[m[1]], id)
 		}
 	}

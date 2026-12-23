@@ -112,7 +112,7 @@ const dict = {
   'map.itin.live': '🟢 Live',
   'map.itin.timetable': '📅 Timetable',
   'map.routeEst.badge': '⚠️ Estimated path',
-  'map.routeEst.title': 'This route path is computed (OSRM or interpolated between stops) and may not match the operator\'s exact street path.',
+  'map.routeEst.title': 'This path is computed between stops, along OpenStreetMap\'s streets and railways or in a straight line: it may not be exactly the operator\'s.',
   'map.popup.speedEst': '— (Estimated)',
   'map.popup.speedTimetable': '— (Timetable only)',
   'map.popup.speedStopped': '0 km/h (Stopped)',

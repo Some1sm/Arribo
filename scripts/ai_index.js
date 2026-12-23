@@ -380,6 +380,8 @@ function buildIndex(rootDir = ROOT) {
   };
 }
 
+const SMALL_GO_FILE = 100;
+
 function formatSummary(index) {
   const out = [];
   const s = index.stats;
@@ -389,12 +391,15 @@ function formatSummary(index) {
   out.push('');
 
   out.push('## Go Backend (`app/`)');
+  const small = index.go.filter((f) => f.lines < SMALL_GO_FILE); // together, to stay short
   for (const f of index.go) {
+    if (small.includes(f)) continue;
     const topTypes = f.symbols.filter((sym) => sym.kind === 'type').slice(0, 4).map((sym) => sym.name);
     const topFuncs = f.symbols.filter((sym) => sym.kind === 'func').slice(0, 5).map((sym) => sym.name);
     const hint = [...topTypes, ...topFuncs].slice(0, 6).join(', ');
     out.push(`- ${f.file} (${f.lines}L)${hint ? `: ${hint}` : ''}`);
   }
+  if (small.length) out.push(`- under ${SMALL_GO_FILE} lines (${small.length} files): ${small.map((f) => `${f.file}(${f.lines}L)`).join(', ')}`);
   out.push('');
 
   out.push('## Frontend (`web/src/`)');

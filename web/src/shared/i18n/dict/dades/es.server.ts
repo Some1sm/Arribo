@@ -7,6 +7,7 @@ export default {
   'dades.server.gencat': 'Recorridos y horarios oficiales GTFS de los autobuses interurbanos de toda Cataluña (Generalitat de Catalunya, incluidos Pirineos, Val d\'Aran, Lleida, Girona y Tarragona); posición GPS solo en las líneas que aparecen en la app del AMB (fuente no oficial); en las de Monbus, estimada con las previsiones de su web (fuente no oficial).',
   'dades.server.girona': 'Previsiones de paso publicadas por web2.girona.cat/appbus (fuente no oficial) y horarios GTFS TMG (NAP 1570). Sin GPS.',
   'dades.server.renfe': 'Retraso que Renfe publica en tiempo real (GTFS-RT) para cada tren, tomado en la estación justo cuando el tren pasa. Los valores imposibles (más de 10 min de adelanto o más de 3 h de retraso) se descartan y se cuentan.',
+  'dades.server.renfeLd': 'Retraso que Renfe publica en tiempo real (GTFS-RT) para los trenes de alta velocidad y larga distancia.',
   'dades.server.fgc': 'Hora prevista que FGC publica en tiempo real (GTFS-RT), comparada con el horario oficial publicado (GTFS) en cada estación, justo cuando el tren pasa.',
   'dades.server.monbus': 'Previsiones de paso de la web de Monbus (La Hispano Igualadina), comparadas con el horario de la Generalitat (fuente no oficial). Solo sus líneas: el resto de interurbanos no publican tiempo real.',
   'dades.server.moventis': 'Previsiones de paso de la web de Moventis (fuente no oficial), comparadas con el horario. La posición es el GPS de la app del AMB (fuente no oficial) en las líneas que aparecen en ella; en las demás se estima con las previsiones.',

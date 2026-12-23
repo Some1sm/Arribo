@@ -41,6 +41,8 @@ services:
       # daily into ./data/gtfs/ (~60 MB) and record train station visits for
       # the Dades "Trens" section. Measured ~36 MiB with it on. 0 to turn off.
       - ARRIBO_GTFSRT=${ARRIBO_GTFSRT:-1}
+      # Renfe AVE, Avant, Euromed and Intercity (renfe_ld) and the regional trains Rodalies lacks, from the long-distance GTFS; live positions from the feeds already polled (app/renfeld.go). Needs ARRIBO_GTFSRT.
+      - ARRIBO_RENFE_LD=${ARRIBO_RENFE_LD:-1}
       # Moventis buses (Mataró 7 lines + Maresme Casas C-12..C-22 live predictions; app/moventis.go)
       - ARRIBO_MOVENTIS=${ARRIBO_MOVENTIS:-1}
       - ARRIBO_MOVENTIS_MARESME=${ARRIBO_MOVENTIS_MARESME:-1}

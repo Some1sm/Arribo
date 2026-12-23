@@ -110,7 +110,7 @@ const dict = {
   'map.itin.live': '🟢 En directe',
   'map.itin.timetable': '📅 Horari',
   'map.routeEst.badge': '⚠️ Traçat estimat',
-  'map.routeEst.title': 'Aquest traçat està calculat (OSRM o interpolació entre parades) i pot no coincidir exactament amb la ruta real de l\'operador.',
+  'map.routeEst.title': 'Aquest traçat està calculat entre parades, pel mapa de carrers i vies d\'OpenStreetMap o en línia recta: pot no ser exactament el de l\'operador.',
   'map.popup.speedEst': '— (Estimat)',
   'map.popup.speedTimetable': '— (Horari teòric)',
   'map.popup.speedStopped': '0 km/h (Aturat)',

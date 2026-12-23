@@ -114,6 +114,7 @@ type rtSource struct {
 	authHeader func(context.Context) (string, error)
 	// tmbMetroURL: TMB iTransit Metro JSON endpoint, polled every tmbMetroEvery.
 	tmbMetroURL string
+	rtHooks
 }
 
 // rtPoller polls one rtSource.
@@ -349,7 +350,7 @@ func rtFetchAuth(ctx context.Context, url, auth string) ([]byte, error) {
 	return rtFetchAuthWithNow(ctx, url, auth, upstreamGuard.now)
 }
 
-func rtFetchAuthWithNow(ctx context.Context, url, auth string, nowFn func() time.Time) ([]byte, error) {
+func rtFetchDirect(ctx context.Context, url, auth string, nowFn func() time.Time) ([]byte, error) {
 	now := time.Now()
 	if nowFn != nil {
 		now = nowFn()
@@ -586,7 +587,7 @@ func defaultRtSources() []rtSource {
 	if reu, ok := reusSource(); ok {
 		srcs = append(srcs, reu)
 	}
-	srcs = append(srcs, cataloniaUrbanSources()...)
+	srcs = renfeSources(append(srcs, cataloniaUrbanSources()...))
 	return srcs
 }
 
@@ -662,7 +663,7 @@ func (p *rtPoller) pollTrips(ctx context.Context) error {
 		if err != nil {
 			return nil, err
 		}
-		fm, err := decodeGtfsRealtime(b)
+		fm, err := p.decodeFeed(ctx, b)
 		if err != nil {
 			return nil, err
 		}
@@ -832,7 +833,7 @@ func (p *rtPoller) pollVehicles(ctx context.Context) error {
 		if err != nil {
 			return nil, err
 		}
-		return decodeGtfsRealtime(b)
+		return p.decodeFeed(ctx, b)
 	}()
 	if err != nil {
 		// Keep the last good vehicles, marked with the error; their

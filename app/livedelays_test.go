@@ -2253,15 +2253,12 @@ func TestLiveDelaysStartLiveDelayStoreLifecycle(t *testing.T) {
 	stop := startLiveDelayStore()
 
 	// Startup must have loaded the seeded snapshot.
-	liveDelaysLive.mu.RLock()
-	loadedBkt := liveDelaysLive.byAgency[tramTbsAgencyID]
-	loadedCount := 0
-	loadedDropped := 0
-	if loadedBkt != nil {
-		loadedCount = len(loadedBkt.samples)
-		loadedDropped = loadedBkt.dropped
+	// (in the memory or, just after a full hour, already in the files).
+	count := func(s *liveDelaysStore, agency string) (n int, line string, dropped int) {
+		dropped = s.forEachSampleSince(agency, now.Add(-time.Hour).UnixMilli(), "", nil, func(sm *liveDelaySample) { n, line = n+1, sm.Line })
+		return n, line, dropped
 	}
-	liveDelaysLive.mu.RUnlock()
+	loadedCount, _, loadedDropped := count(liveDelaysLive, tramTbsAgencyID)
 	if loadedCount != 1 || loadedDropped != 2 {
 		t.Fatalf("expected 1 loaded sample and dropped=2 after startLiveDelayStore, got count=%d dropped=%d", loadedCount, loadedDropped)
 	}
@@ -2272,10 +2269,13 @@ func TestLiveDelaysStartLiveDelayStoreLifecycle(t *testing.T) {
 
 	reloaded := &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
 	reloaded.initPath(seedFile)
-	if bkt := reloaded.byAgency[tramTbsAgencyID]; bkt == nil || len(bkt.samples) != 1 {
-		t.Fatalf("expected seeded AMB sample persisted after shutdown flush, got %+v", bkt)
+	if err := reloaded.openArchive(filepath.Join(dataDir, "live_delays")); err != nil {
+		t.Fatal(err)
 	}
-	if bkt := reloaded.byAgency[tramTbxAgencyID]; bkt == nil || len(bkt.samples) != 1 || bkt.samples[0].Line != "T1" {
-		t.Fatalf("expected newly recorded TRAM sample persisted after shutdown flush, got %+v", bkt)
+	if n, line, _ := count(reloaded, tramTbsAgencyID); n != 1 || line != "B25" {
+		t.Fatalf("expected seeded AMB sample persisted after shutdown flush, got %d of line %q", n, line)
+	}
+	if n, line, _ := count(reloaded, tramTbxAgencyID); n != 1 || line != "T1" {
+		t.Fatalf("expected newly recorded TRAM sample persisted after shutdown flush, got %d of line %q", n, line)
 	}
 }

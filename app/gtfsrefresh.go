@@ -320,6 +320,16 @@ func refreshTimetableConditional(ctx context.Context, src rtSource, sharedZip st
 			LastModified: dlRes.LastModified,
 		}
 	}
+	if src.prepare != nil {
+		prepared, err := src.prepare(ctx, zipPath)
+		if err != nil {
+			return false, fmt.Errorf("prepare: %w", err)
+		}
+		if prepared != zipPath {
+			defer func() { _ = os.Remove(prepared) }()
+			zipPath = prepared
+		}
+	}
 	err := importGTFSContextWithMeta(ctx, src.AgencyID, zipPath, db, bbox, src.staticBBox, src.staticRouteFilter, defaultGTFSZipLimits, importValidators)
 	return false, err
 }
@@ -352,7 +362,7 @@ func runTimetableRefresher(ctx context.Context, srcs []rtSource) {
 				continue
 			}
 			p := gtfsTimetablePath(src.AgencyID)
-			if !gtfsStale(p, gtfsStaleAfter) && gtfsImportCurrent(p, src.staticBBox, src.staticRouteFilter) {
+			if !gtfsStale(p, gtfsStaleAfter) && gtfsImportCurrent(p, src.staticBBox, src.staticRouteFilter) && gtfsPreparedAs(p, src) {
 				v, ok := gtfsConditionalValidators(ctx, src.AgencyID, p, now)
 				if !ok {
 					continue

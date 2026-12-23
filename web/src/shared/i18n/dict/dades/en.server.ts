@@ -7,6 +7,7 @@ export default {
   'dades.server.gencat': 'Official GTFS routes and timetables of the intercity buses of all Catalonia (Generalitat de Catalunya, including the Pyrenees, Val d\'Aran, Lleida, Girona and Tarragona); GPS positions only on the lines the AMB app covers (unofficial source); on Monbus lines, estimated from the predictions on its website (unofficial source).',
   'dades.server.girona': 'Arrival predictions published by web2.girona.cat/appbus (unofficial source) and TMG GTFS timetables (NAP 1570). No GPS.',
   'dades.server.renfe': 'The delay Renfe publishes in real time (GTFS-RT) for each train, taken at the station just as the train passes. Impossible values (more than 10 min early or more than 3 h late) are discarded and counted.',
+  'dades.server.renfeLd': 'Delay that Renfe publishes in real time (GTFS-RT) for its high-speed and long-distance trains.',
   'dades.server.fgc': 'The predicted time FGC publishes in real time (GTFS-RT), compared with the official published timetable (GTFS) at each station, just as the train passes.',
   'dades.server.monbus': 'Arrival predictions from the Monbus website (La Hispano Igualadina), compared with the Generalitat timetable (unofficial source). Its own lines only: the other intercity operators publish no real time.',
   'dades.server.moventis': 'Arrival predictions from the Moventis website (unofficial source), compared with the timetable. The position is the GPS of the AMB app (unofficial source) on the lines it covers; on the rest it is estimated from the predictions.',

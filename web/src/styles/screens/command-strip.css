@@ -404,7 +404,7 @@
 
 
 /* Estimated-route badge: shown when the drawn polyline is calculated
-   (OSRM / interpolation) rather than official operator shape data. */
+   (streets and railways, or straight lines) rather than official operator shape data. */
 .route-source-badge {
   position: absolute;
   /* Below the Leaflet zoom control (top-left ~10px + ~70px control height)

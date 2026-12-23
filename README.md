@@ -44,6 +44,7 @@ Arribo! integrates operators across four data tiers (each gated by environment t
 | Operator | Feed / Source | Notes |
 | --- | --- | --- |
 | **Rodalies de Catalunya (Renfe)** | GTFS-RT vehicles, trip updates, alerts + LD feeds (`ARRIBO_GTFSRT=1`) | Live train positions, delays, cancellations, platforms, and SQLite rail history |
+| **Renfe AVE · Avant · Intercity** | Long-distance GTFS + the long-distance GTFS-RT feeds (`ARRIBO_RENFE_LD=1`) | Timetables, live train positions and delays; no fares |
 | **FGC (Ferrocarrils de la Generalitat)** | GTFS-RT + GeoTren + Open Data ridership/accessibility (`ARRIBO_GTFSRT=1`) | Live train positions, delays, station accessibility & annual ridership |
 | **AMB Bus Metropolità (140+ lines)** | GTFS-RT trip updates, alerts & daily GTFS (`ARRIBO_AMB=1`) | Live stop arrival predictions and routes (no upstream bus GPS) |
 | **TRAM Barcelona (Trambaix & Trambesòs)** | OAuth GTFS-RT (`ARRIBO_TRAM=1`, `TRAM_CLIENT_ID`/`SECRET`) | Live tram GPS and predictions |
@@ -156,6 +157,7 @@ See [compose.yaml](compose.yaml) and [.env.example](.env.example) for the comple
 | `SNAPSHOT_RETENTION_HOURS` / `DELAY_RETENTION_DAYS` | `6` / `30` | SQLite retention windows |
 | `ORS_BASE_URL` / `ORS_API_KEY` | Unset | Optional OpenRouteService foot-routing endpoint (straight-line fallback without it) |
 | `ARRIBO_GTFSRT` | `1` in compose | Rodalies, FGC & GTFS-RT pollers |
+| `ARRIBO_RENFE_LD` | `1` in compose | Renfe AVE, Avant, Euromed, Intercity and the regional trains Rodalies lacks |
 | `ARRIBO_AMB` / `ARRIBO_AMB_VEHICLES` / `AMB_API_KEY` | `1` / `1` / unset | AMB Bus Metropolità trip updates & Maresme live GPS |
 | `ARRIBO_MOVENTIS` / `ARRIBO_MOVENTIS_MARESME` / `ARRIBO_MOVENTIS_ALL` / `ARRIBO_MOVENTIS_VALLES` | `1` in compose | Moventis stop-prediction pollers, NAP networks, Vallès Sarbus (`moventis_valles`), and Lleida `120/121/122/401` |
 | `ARRIBO_MOVENTIS_LINES` | Unset | Optional comma-separated Moventis line IDs overriding the default Mataró/Maresme list |

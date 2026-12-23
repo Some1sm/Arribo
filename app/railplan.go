@@ -1592,8 +1592,8 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		}
 		first = applyLiveRailDelays(first, now)
 		second = applyLiveRailDelays(second, now)
-		itins := combineRailLegs(first, second, expOrigins, expDests, depart, speed, maxWalk, preference)
-		if len(itins) == 0 && preference != "direct_only" && len(first) > 0 && len(second) > 0 && ctx.Err() == nil {
+		local, itins := combineRailKeepingLocal(first, second, expOrigins, expDests, depart, speed, maxWalk, preference)
+		if len(local) == 0 && preference != "direct_only" && len(first) > 0 && len(second) > 0 && ctx.Err() == nil {
 			bridgeByAgency := bridgeStopsForSecond(second)
 			if len(bridgeByAgency) > 0 {
 				minFirstAlight := int64(0)
@@ -1676,7 +1676,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 					}
 					if midErr == nil && len(middle) > 0 {
 						middle = applyLiveRailDelays(middle, now)
-						itins = combineRailLegs3(first, middle, second, expOrigins, expDests, depart, speed, maxWalk, preference)
+						itins = addReserved(combineRailLegs3(localRailLegs(first), middle, localRailLegs(second), expOrigins, expDests, depart, speed, maxWalk, preference), itins, preference)
 					}
 				}
 			}
@@ -1688,7 +1688,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 	if queryErr != nil {
 		return nil, queryErr
 	}
-	if len(itins) == 0 && ctx.Err() == nil {
+	if !slices.ContainsFunc(itins, func(it railItin) bool { return !reservedRailItin(it) }) && ctx.Err() == nil {
 		if ext, err := runPlan(railPlanExtLeaveWindow, railPlanExtArriveWindow); err == nil && len(ext) > 0 {
 			itins = ext
 		}

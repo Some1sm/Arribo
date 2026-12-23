@@ -112,7 +112,7 @@ const dict = {
   'map.itin.live': '🟢 En directo',
   'map.itin.timetable': '📅 Horario',
   'map.routeEst.badge': '⚠️ Trazado estimado',
-  'map.routeEst.title': 'Este trazado está calculado (OSRM o interpolación entre paradas) y puede no coincidir exactamente con la ruta real del operador.',
+  'map.routeEst.title': 'Este trazado está calculado entre paradas, por el mapa de calles y vías de OpenStreetMap o en línea recta: puede no ser exactamente el del operador.',
   'map.popup.speedEst': '— (Estimado)',
   'map.popup.speedTimetable': '— (Horario teórico)',
   'map.popup.speedStopped': '0 km/h (Parado)',

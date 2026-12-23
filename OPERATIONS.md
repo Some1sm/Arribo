@@ -188,6 +188,7 @@ The Go binary does not read `.env` files itself; export variables in the shell o
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `ARRIBO_MOVENTIS_MARESME` | `1` in compose | Enables extra Maresme/Casas lines (C-12..C-22) in the Moventis poller when `ARRIBO_MOVENTIS_LINES` is unset (`app/moventis.go`) |
+| `ARRIBO_RENFE_LD` | `1` in compose | Renfe AVE, Avant, Euromed and Intercity (`renfe_ld`) and the regional trains Rodalies lacks; needs `ARRIBO_GTFSRT=1` (`app/renfeld.go`) |
 | `ARRIBO_GENCAT_BUS` | `1` in compose | Generalitat de Catalunya interurban bus GTFS (requires `ARRIBO_GTFSRT=1`; `app/gencatbus.go`) |
 | `ARRIBO_TARRAGONA` | `1` in compose | EMT Tarragona static GTFS via NAP 1694 (requires `ARRIBO_GTFSRT=1` + `NAP_API_KEY`; `app/tarragona.go`) |
 | `ARRIBO_CATALONIA_URBAN` | `1` in compose | Catalonia municipal urban bus networks via NAP 2059/1175 (`app/cataloniaurban.go`) |
@@ -833,6 +834,22 @@ The Rodalies poller (`app/gtfsrtpoll.go`, `app/gtfsrtld.go`, only with `ARRIBO_G
 - **Honesty.** An LD train has no timestamp of its own, so its position time is the LD feed's header time (`positionTimeSource: "feed"`), judged stale after 180 s like any other. `/api/trains` marks these trains with the additive key `feedVariant: "ld"`. The delay comes from the LD trip updates by number (`delaySource: "feed"`). A failure of the LD feeds is logged and kept in the snapshot (`LDErr`, `LDTripsErr`) and never affects the commuter feed.
 - **Lag.** While the LD header is further behind the commuter feed's header than the stale window (180 s), no LD train is added and the `[GTFS-RT]` line says `long-distance feed <n> s behind the commuter feed: not shown`. On 2026-11-24 it was about 3 600 s behind, and the positions really were that old: trains in both feeds were 4-75 km from where the commuter feed put them. Watch that log line; LD trains appear by themselves once the feed catches up.
 - **Fallback.** While the LD feed is that far behind, the regional trains come from Renfe's own web map (`appendVisorVehicles`, `feedVariant: "ld_visor"`, only with `ARRIBO_RENFE_MAP=1`), marked as unofficial and never written to the history. The log line counts them.
+## Renfe AVE, Avant and long-distance trains (`ARRIBO_RENFE_LD=1`)
+
+The source is `https://ssl.renfe.com/gtransit/Fichero_AV_LD/google_transit.zip` (no key, CC BY 4.0, no paths). Its routes are pairs of end stations, a train can appear twice and every field is padded, so `app/renfeldprep.go` writes ordinary GTFS before the importer reads it, once a day with the other timetables:
+
+- **renfe_rodalies** gets the commuter zip plus the regional trains it lacks, each on the Rodalies line its itinerary makes certain (ids like `90000M15804R11`). Without the long-distance file the commuter zip is imported as it is.
+- **renfe_ld** gets the other trains with a stop in Catalonia (Binéfar, Monzón, Nonaspe and Faió are in Aragon), one line per corridor (`AVL`, `AVG`, `AVT`, `AVEM`, `AVEA`, `AVEF`, `EM`, `ICN`, `ICS`) and `MDV`/`MDZ`/`MD` for regional trains of no Rodalies line. It waits for the Rodalies timetable.
+- **No train twice.** Per service day, a train is dropped when Rodalies has its number, or (regional trains) another trip leaves two of its stations within 3 minutes: Renfe numbers many Lleida trains differently in the two files. Of copies of one number, the shorter goes; of portions that split or join, the second keeps only its own stretch.
+- **Live.** The long-distance GTFS-RT feeds are read once for both operators (a 25 s shared answer). `renfe_ld` keeps the trains its timetable has, by number; positions are Renfe's, with the feed's time, and none is estimated.
+- **Fares** are not given for these trains: ATM and Rodalies fares do not apply.
+- **Planner.** AVE, Avlo, Avant and Intercity need a seat reservation: the page says so, at most three such journeys are added, and they never take the place of a local one.
+- **Paths** (`src/data/renfe_ld_shapes.json`) run along OpenStreetMap's rails, high-speed trains preferring the high-speed lines; a pair with no way on the rails keeps the straight line, marked "from stops". Redo after Renfe adds a station:
+
+  ```bash
+  node scripts/ld_rail_shapes.js --zip google_transit.zip --cache /tmp/rails
+  ```
+
 - **Delays without `delay`.** Since 2026-12-18 Renfe's trip updates give only predicted times, without `delay` or `start_date`. The delay is then the predicted time against the timetable (`computed from the timetable` in the log line).
 - **Not done.** LD delays are not in the trip-level delay map used by station boards (boards still show the timetable for those trips); cancellations in the LD trip updates are ignored; LD-only trains get no station visits, platform sightings or history rows from trip updates.
 
