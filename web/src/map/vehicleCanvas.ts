@@ -28,11 +28,13 @@ export interface Dot {
   style: DotStyle;
   /** Cache of `spriteKey`; empty after a change of style. */
   key: string;
+  /** The same for the sizes without a label, where lines that look alike share one sprite. */
+  plain?: string;
 }
 
 export function restyle(dot: Dot, style: DotStyle): void {
   dot.style = style;
-  dot.key = '';
+  dot.key = dot.plain = '';
 }
 
 export function radiusForZoom(zoom: number): number {
@@ -44,8 +46,12 @@ export function radiusForZoom(zoom: number): number {
 /** A click or the pointer counts this far outside the circle. */
 export const HIT_TOLERANCE = 6;
 
-function spriteKey(s: DotStyle): string {
-  return `${s.square ? 1 : 0}|${s.fill}|${s.fillOpacity}|${s.ring}|${s.dashed ? 1 : 0}|${s.label}|${s.ink}|${s.dot}|${s.dotRing}`;
+/** The smallest circle with the line code in it: from zoom 13. */
+const LABEL_RADIUS = 9;
+
+function spriteKey(s: DotStyle, labelled: boolean): string {
+  const text = labelled ? `${s.label}|${s.ink}` : '';
+  return `${s.square ? 1 : 0}|${s.fill}|${s.fillOpacity}|${s.ring}|${s.dashed ? 1 : 0}|${text}|${s.dot}|${s.dotRing}`;
 }
 
 /** Half the side of a sprite, in CSS pixels. */
@@ -81,7 +87,7 @@ export function drawDot(ctx: CanvasRenderingContext2D, style: DotStyle, radius: 
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.globalAlpha = 1;
-  if (r >= 9 && style.label) {
+  if (r >= LABEL_RADIUS && style.label) {
     const text = style.label.slice(0, 4);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -200,11 +206,12 @@ export class VehicleLayer extends CanvasLayer {
   private sprites = new Map<number, Map<string, HTMLCanvasElement>>();
 
   private sprite(dot: Dot, radius: number): HTMLCanvasElement {
-    if (!dot.key) dot.key = spriteKey(dot.style);
+    const labelled = radius >= LABEL_RADIUS;
+    const key = labelled ? (dot.key ||= spriteKey(dot.style, true)) : (dot.plain ||= spriteKey(dot.style, false));
     // Every size is kept: zooming in and out again draws no sprite twice.
     let sized = this.sprites.get(radius);
     if (!sized) this.sprites.set(radius, (sized = new Map()));
-    let sprite = sized.get(dot.key);
+    let sprite = sized.get(key);
     if (!sprite) {
       // Bounded: lines times states is a few hundred; past that start again.
       if (sized.size > 1500) sized.clear();
@@ -216,7 +223,7 @@ export class VehicleLayer extends CanvasLayer {
         ctx.scale(this.ratio, this.ratio);
         drawDot(ctx, dot.style, radius, half, half);
       }
-      sized.set(dot.key, sprite);
+      sized.set(key, sprite);
     }
     return sprite;
   }

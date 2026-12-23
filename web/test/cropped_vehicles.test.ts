@@ -2,7 +2,7 @@ import L from 'leaflet';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CroppedVehicleLayer, cropTo } from '../src/map/croppedVehicles';
 import { unitX, unitY } from '../src/map/networkGeo';
-import { halfSize, radiusForZoom, VehicleLayer, type Dot } from '../src/map/vehicleCanvas';
+import { halfSize, radiusForZoom, restyle, VehicleLayer, type Dot } from '../src/map/vehicleCanvas';
 import { sized, stubCanvas } from './mapStubs';
 
 const style = { square: false, fill: '#f00', fillOpacity: 1, ring: '#fff', dashed: false, label: '1', ink: '#fff', dot: '#0f0', dotRing: '#fff' };
@@ -98,5 +98,22 @@ describe('the canvas of the town buses', () => {
     expect(wide).toEqual({ x0: 64, y0: 64, x1: 512, y1: 128 });
     expect(cropTo(wide, { x0: 70, y0: 70, x1: 300, y1: 100 }, 1000, 800)).toBe(wide);
     expect(cropTo(wide, { x0: 70, y0: 70, x1: 100, y1: 100 }, 1000, 800)).toEqual(first);
+  });
+});
+
+describe('the sprites of the vehicles', () => {
+  it('are shared by lines that look alike until the zoom that writes the line code', () => {
+    const drawn = () => (layer as unknown as { sprites: Map<number, Map<string, unknown>> }).sprites.get(radiusForZoom(map.getZoom()))!.size;
+    layer.dots = [dot(41.54, 2.44), { ...dot(41.541, 2.441), style: { ...style, label: '2', ink: '#000' } }];
+    map.setView([41.54, 2.44], 12, { animate: false });
+    layer.draw();
+    expect(drawn()).toBe(1);
+    map.setView([41.54, 2.44], 13, { animate: false });
+    layer.draw();
+    expect(drawn()).toBe(2);
+    restyle(layer.dots[1]!, { ...style, fill: '#00f' });
+    map.setView([41.54, 2.44], 12, { animate: false });
+    layer.draw();
+    expect(drawn()).toBe(2);
   });
 });
