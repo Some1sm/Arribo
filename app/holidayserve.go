@@ -258,6 +258,12 @@ func (g *gcData) fixHolidays() {
 	g.holidays = fix.marks
 }
 
+// standsIn is whether another day's timetable is shown: the file has none.
+func (g *gcData) standsIn(lineID int, day time.Time) bool {
+	date, ok := g.effectiveDate(lineID, day)
+	return ok && date != gtfsDay(day)
+}
+
 // holidayKind is lineHoliday for a line of the bundled file.
 func (g *gcData) holidayKind(lineID int, day time.Time) string {
 	if g.byMovLine[lineID] == nil {
@@ -266,8 +272,8 @@ func (g *gcData) holidayKind(lineID int, day time.Time) string {
 	if kind := g.holidays[gtfsDay(day)][strconv.Itoa(lineID)]; kind != "" {
 		return kind
 	}
-	if date, ok := g.effectiveDate(lineID, day); ok && date != gtfsDay(day) {
-		return holidayDeduced // a Sunday stands in for it
+	if isRegionalHoliday(day.UnixMilli()) && g.standsIn(lineID, day) {
+		return holidayDeduced // a Sunday is shown
 	}
 	return ""
 }

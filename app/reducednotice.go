@@ -22,25 +22,29 @@ var (
 	// Days of one month: "24 i dijous 31 de desembre de 2026".
 	reNoticeDays = regexp.MustCompile(`((?:\d{1,2}|dies?|dias?|els|el|la|los|dilluns|dimarts|dimecres|dijous|divendres|dissabte|diumenge|lunes|martes|miercoles|jueves|viernes|sabado|domingo|de|i|y|,|\s)*\d{1,2})\s*(?:de\s+|d')([a-z]+)(?:\s+(?:de|del)\s+(20\d\d))?`)
 	reNoticeDay  = regexp.MustCompile(`\d{1,2}`)
-	reNoticeSpan = regexp.MustCompile(`\b(?:fins|hasta|al|a partir|des del?|desde|entre)\b`)
+	reNoticeWord = regexp.MustCompile(`.*\b(?:dies?|dias?)\b`)
+	// Around a day that opens or closes a span, or a number that is a line's.
+	reBeforeSpan = regexp.MustCompile(`(?:\bal|\b(?:fins|hasta|partir|desde|des|entre|linies|linia|lineas|linea)\b[^.\d]{0,12}|\d (?:a|i|y|-))\s*$`)
+	reAfterSpan  = regexp.MustCompile(`^\s*(?:-|(?:al|a|fins|hasta|i fins|y hasta)\b)`)
 )
 
-// noticeDays are the days a text names one by one, as YYYYMMDD. A text with a
-// span of days ("del 24 al 31") gives none: what happens between is not read.
+// noticeDays are the days a text names one by one, as YYYYMMDD. A span of days
+// ("del 24 al 31") gives none: what happens between is not read.
 func noticeDays(text string, now time.Time) []string {
 	norm := jsLower(stripMarks(strings.ReplaceAll(text, "’", "'")))
-	if reNoticeSpan.MatchString(norm) {
-		return nil
-	}
 	var out []string
-	for _, m := range reNoticeDays.FindAllStringSubmatch(norm, -1) {
-		month := monthNameToNum[m[2]]
-		if month == 0 {
+	for _, at := range reNoticeDays.FindAllStringSubmatchIndex(norm, -1) {
+		days, month, year := norm[at[2]:at[3]], monthNameToNum[norm[at[4]:at[5]]], ""
+		if at[6] >= 0 {
+			year = norm[at[6]:at[7]]
+		}
+		listed := reNoticeWord.ReplaceAllString(days, "")
+		if month == 0 || listed == days && reBeforeSpan.MatchString(norm[:at[2]]) || reAfterSpan.MatchString(norm[at[1]:]) {
 			continue
 		}
-		for _, n := range reNoticeDay.FindAllString(m[1], -1) {
+		for _, n := range reNoticeDay.FindAllString(listed, -1) {
 			day, _ := strconv.Atoi(n)
-			year, err := strconv.Atoi(m[3])
+			year, err := strconv.Atoi(year)
 			if err != nil {
 				// The nearest one: in December "5 de gener" is next year's.
 				year = now.In(madrid).Year()
@@ -124,24 +128,46 @@ func reducedLines(now time.Time) map[string]map[string]*railAlert {
 	return days
 }
 
-// reducedNotice is the notice that a line runs less that day, or nil. The
-// Generalitat's lines have those of the company that publishes them too.
-func reducedNotice(agency, line string, day time.Time) *railAlert {
-	lines := reducedLines(day)[gtfsDay(day)]
+// reducedDay are the notices of one operator's lines on one day; the zero value
+// has none.
+type reducedDay struct {
+	lines  map[string]*railAlert
+	agency string
+	of     map[string]string // the Generalitat's lines -> the company that publishes them too
+}
+
+func reducedOn(agency string, day time.Time) reducedDay {
+	lines := reducedLines(time.UnixMilli(nowMs()))[gtfsDay(day)]
 	if len(lines) == 0 {
-		return nil
+		return reducedDay{}
 	}
+	d := reducedDay{lines: lines, agency: agency}
 	if agency == gencatBusAgencyID {
 		dedup := getBusDedupSnapshot()
 		if dedup == nil {
-			return nil
+			return reducedDay{}
 		}
-		agency = dedup.byAgency[agency][line]
-		if agency == "" {
+		d.of = dedup.byAgency[agency]
+	}
+	return d
+}
+
+func (d reducedDay) notice(line string) *railAlert {
+	if d.lines == nil {
+		return nil
+	}
+	agency := d.agency
+	if agency == gencatBusAgencyID {
+		if agency = d.of[line]; agency == "" {
 			return nil
 		}
 	}
-	return lines[noticeAgency(agency)+"\x00"+ambNormLine(line)]
+	return d.lines[noticeAgency(agency)+"\x00"+ambNormLine(line)]
+}
+
+// reducedNotice is the notice that a line runs less that day, or nil.
+func reducedNotice(agency, line string, day time.Time) *railAlert {
+	return reducedOn(agency, day).notice(line)
 }
 
 func (a *railAlert) note(day time.Time) *Obj {

@@ -159,6 +159,9 @@ export function ItineraryCard(props: Props) {
       <p class="planner-timing-note">
         {approximate() ? t('plan.approxWalkPrefix') : ''}{t(it().timingSource === 'heuristic' ? 'plan.timingHeuristic' : 'plan.timingAvailable')}
       </p>
+      <For each={dayNotesOf(it().legs)} keyed={false}>
+        {(note) => <p class="service-note"><DayNoteText note={note()} /></p>}
+      </For>
       <div class="planner-legs-flow">
         <Show when={longWalk(it().walkToFirstStop)}>{(walk) => <WalkRow walk={walk()} name={startName()} />}</Show>
         <For each={it().legs}>
@@ -173,9 +176,6 @@ export function ItineraryCard(props: Props) {
       <Show when={it().legs?.some((leg) => leg.unconfirmed)}>
         <p class="planner-timing-note">{t('plan.unconfirmed')}</p>
       </Show>
-      <For each={dayNotesOf(it().legs)} keyed={false}>
-        {(note) => <p class="planner-timing-note"><DayNoteText note={note()} /></p>}
-      </For>
       <Show when={it().notices?.length}>
         <div class="planner-itinerary-notices">
           <For each={it().notices}>
