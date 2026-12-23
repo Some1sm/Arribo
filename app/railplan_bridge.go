@@ -552,6 +552,7 @@ func (s *Server) finalizePlanWithRail(
 		railDestFound = railDestFound || bDest
 	}
 	mergeRailItineraries(plan, railItins, jsString(preference))
+	dropBeatenItineraries(plan)
 	if !truthy(plan.Get("success")) {
 		if railOriginFound && railDestFound {
 			plan.Set("success", true)
