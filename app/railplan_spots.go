@@ -3,6 +3,7 @@ package main
 // Where a change between two rides can be made, and the walk it takes.
 
 import (
+	"math"
 	"slices"
 	"sort"
 )
@@ -109,11 +110,16 @@ func reachableTransferSpots(cache map[string][]railReachableSpot, l *railLeg, sp
 	}
 	var out []railReachableSpot
 	for i, sp := range spots {
-		walk := distM(l.AlightLat, l.AlightLon, sp.lat, sp.lon)
-		if sp.station != l.AlightKey && walk > railChangeWalkMaxM {
+		same := sp.station == l.AlightKey
+		// A degree of latitude is over 110 km: most platforms are out at a glance.
+		if !same && math.Abs(sp.lat-l.AlightLat)*110000 > railChangeWalkMaxM {
 			continue
 		}
-		if sp.station == l.AlightKey && walk <= railSamePlatformM {
+		walk := distM(l.AlightLat, l.AlightLon, sp.lat, sp.lon)
+		if !same && walk > railChangeWalkMaxM {
+			continue
+		}
+		if same && walk <= railSamePlatformM {
 			walk = 0
 		}
 		out = append(out, railReachableSpot{
