@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -13,10 +14,10 @@ import (
 // The preview's Moventis lines come from saved files: they are listed, they
 // say they are not live, and moventis.es is never asked.
 func TestMoventisSampleListsWithoutAsking(t *testing.T) {
-	asked := 0
+	var asked atomic.Int32
 	prevHTTP, prevLive, prevOp := movHTTP, movLive.Load(), movOperator
 	movHTTP = &http.Client{Transport: movRoundTripFunc(func(*http.Request) (*http.Response, error) {
-		asked++
+		asked.Add(1)
 		return movResp(http.StatusOK, `[]`, nil), nil
 	})}
 	t.Cleanup(func() {
@@ -33,8 +34,8 @@ func TestMoventisSampleListsWithoutAsking(t *testing.T) {
 
 	// Without files there are no lines, and no error.
 	startMoventis()()
-	if movLive.Load() != nil || asked != 0 {
-		t.Fatalf("no files: live %v, asked %d", movLive.Load() != nil, asked)
+	if movLive.Load() != nil || asked.Load() != 0 {
+		t.Fatalf("no files: live %v, asked %d", movLive.Load() != nil, asked.Load())
 	}
 
 	stops := []movStop{{ID: 1, Name: "A", Lat: 41.5, Lon: 2.4}, {ID: 2, Name: "B", Lat: 41.6, Lon: 2.5}}
@@ -84,8 +85,8 @@ func TestMoventisSampleListsWithoutAsking(t *testing.T) {
 	if _, err := p.getInteractive(context.Background(), "/api/json/GetTiemposParada/ca/1/53/0"); err == nil {
 		t.Error("a request was let through")
 	}
-	if asked != 0 {
-		t.Errorf("moventis.es was asked %d times", asked)
+	if asked.Load() != 0 {
+		t.Errorf("moventis.es was asked %d times", asked.Load())
 	}
 
 	stop()
