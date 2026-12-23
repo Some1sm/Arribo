@@ -238,6 +238,14 @@ const dict = {
   'settings.nerdMode': 'Modo Frikibus',
   'settings.nerdModeTitle': 'Mostrar datos técnicos (operador, código de parada, tipo de horario y telemetría GPS)',
   'footer.about': 'Acerca y contacto',
+  'service.deduced': 'Festivo: el horario publicado no lo tiene en cuenta. Mostramos el de otros festivos; confírmalo con el operador.',
+  'service.unsure': 'Festivo: el horario publicado es el de un día normal y puede que no pase. Confírmalo con el operador.',
+  'service.reduced': 'El operador anuncia menos servicio este día: puede que no pase.',
+  'service.notice': 'Ver el aviso',
+  'service.none': 'Hoy esta línea no pasa por esta parada.',
+  'service.noneUntil': 'Hoy esta línea no pasa por esta parada. Vuelve {date}.',
+  'service.expired': 'El horario publicado ha caducado: tómalo solo como orientación.',
+  'service.gap': 'El horario publicado no tiene datos de hoy: mostramos el de otro día.',
   'footer.reportIssue': 'Reportar un error',
 } as const;
 

@@ -103,21 +103,6 @@ func resolveWeekdayProbeDates(now time.Time, feedActive bool, effectiveEndDate s
 	return append(inWindow, shifted...)
 }
 
-// resolveWeekendProbeDate returns the next upcoming Saturday or Sunday, unless
-// the feed is active and that date falls past effectiveEndDate, in which case it
-// steps back to the most recent matching Saturday or Sunday within the active
-// feed window.
-func resolveWeekendProbeDate(now time.Time, target time.Weekday, feedActive bool, effectiveEndDate string) time.Time {
-	d := nextWeekdayDate(now, target)
-	if feedActive && isValidGtfsDate(effectiveEndDate) && d.Format("20060102") > effectiveEndDate {
-		prev := d.AddDate(0, 0, -7)
-		if prev.Format("20060102") <= effectiveEndDate {
-			return prev
-		}
-	}
-	return d
-}
-
 func formatScheduleDayObj(secs []int) *Obj {
 	if len(secs) == 0 {
 		return O("times", []any{}, "count", 0.0, "first", nil, "last", nil, "avgHeadwayMin", nil)
@@ -273,10 +258,10 @@ func (t *rtTimetable) dayScheduleSecsFallback(ctx context.Context, code, stopID 
 	// calendar_dates with gaps). Filter out public holidays on regular weekdays so
 	// holiday-only exceptions never pollute weekday timetables, and only allow past
 	// dates when the agency feed horizon is expired.
-	skipHolidays := isRegularWeekday(sampleDay)
+	skipHolidays := isWorkday(sampleDay)
 	repDate, isPast := t.findNearestMatchingCalendarDateOpts(ctx, code, stopID, dir, sampleDay, skipHolidays, feedExpired)
 	if repDate != "" && repDate != date {
-		fb2, err2 := t.queryDayScheduleSecs(ctx, code, stopID, dir, col, repDate, false)
+		fb2, err2 := t.queryDayScheduleSecs(ctx, code, stopID, dir, gtfsDateColumn(repDate), repDate, false)
 		if err2 == nil && len(fb2) > 0 {
 			return fb2, isPast || feedExpired, nil
 		}
@@ -310,7 +295,6 @@ func (t *rtTimetable) findNearestMatchingCalendarDate(ctx context.Context, code,
 }
 
 func (t *rtTimetable) findNearestMatchingCalendarDateOpts(ctx context.Context, code, stopID string, dir int, sampleDay time.Time, skipHolidays, allowPast bool) (string, bool) {
-	wantWD := sampleDay.Weekday()
 	wantStr := sampleDay.Format("20060102")
 	notLastCond := `EXISTS (SELECT 1 FROM stop_times st2 WHERE st2.trip_id = st.trip_id AND st2.stop_sequence > st.stop_sequence)`
 	if t.hasMaxStopSeq(ctx) {
@@ -357,14 +341,8 @@ func (t *rtTimetable) findNearestMatchingCalendarDateOpts(ctx context.Context, c
 			continue
 		}
 		parsed, err := time.ParseInLocation("20060102", d, madrid)
-		if err != nil || parsed.Weekday() != wantWD {
+		if err != nil || !standInDay(sampleDay, parsed.Weekday(), parsed.Add(12*time.Hour).UnixMilli(), skipHolidays) {
 			continue
-		}
-		if skipHolidays {
-			noon := time.Date(parsed.Year(), parsed.Month(), parsed.Day(), 12, 0, 0, 0, madrid)
-			if isRegionalHoliday(noon.UnixMilli()) {
-				continue
-			}
 		}
 		if d >= wantStr {
 			if bestFuture == "" {
@@ -702,7 +680,7 @@ func (b *stopScheduleBatch) daySecsFallback(sampleDay time.Time, feedExpired boo
 			return fb, true
 		}
 	}
-	skipHolidays := isRegularWeekday(sampleDay)
+	skipHolidays := isWorkday(sampleDay)
 	repDate, isPast := b.findNearestDateOpts(date, wd, skipHolidays, feedExpired)
 	if repDate != "" && repDate != date {
 		if fb2 := b.pass1Secs(repDate, wd); len(fb2) > 0 {
@@ -1156,10 +1134,16 @@ func buildMoventisGencatSchedule(info operatorInfo, code, reqStopID string, now 
 	if line == nil || len(line.Directions) == 0 {
 		return nil
 	}
-	wed := nextWeekdayDate(now, time.Wednesday)
-	sat := nextWeekdayDate(now, time.Saturday)
-	sun := nextWeekdayDate(now, time.Sunday)
+	wed := nextOrdinaryDate(now, time.Wednesday)
+	sat := nextOrdinaryDate(now, time.Saturday)
+	sun := nextOrdinaryDate(now, time.Sunday)
 	wedStr, satStr, sunStr := wed.Format("20060102"), sat.Format("20060102"), sun.Format("20060102")
+	today := serviceNoon(now)
+	lineID := g.Crosswalk.LineIds[line.Code]
+	holiday := g.holidayKind(lineID, today)
+	if isRegionalHoliday(today.UnixMilli()) && holiday != holidayUnsure && g.lineRuns(lineID, gtfsDay(today)) {
+		sunStr = gtfsDay(today)
+	}
 
 	// Collect departure seconds at stopIdx in direction d for a given date & weekday (0=Mon..6=Sun).
 	collectSecs := func(d *gcDir, stopIdx int, date string, monIdx int) []int {
@@ -1317,7 +1301,7 @@ func buildMoventisGencatSchedule(info operatorInfo, code, reqStopID string, now 
 			),
 		))
 	}
-	return O(
+	out := O(
 		"lineId", info.ID+":"+code,
 		"code", code,
 		"name", line.Name,
@@ -1327,6 +1311,8 @@ func buildMoventisGencatSchedule(info operatorInfo, code, reqStopID string, now 
 		"calendarExpired", false,
 		"directions", dirs,
 	)
+	(&scheduleToday{day: today, holiday: holiday, reduced: reducedNotice(info.ID, code, today)}).note(out)
+	return out
 }
 
 func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalogOp, code, reqStopID string, now time.Time) *Obj {
@@ -1379,6 +1365,8 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 	weekdayDates := resolveWeekdayProbeDates(now, feedActive, scheduleEnd)
 	sat := resolveWeekendProbeDate(now, time.Saturday, feedActive, scheduleEnd)
 	sun := resolveWeekendProbeDate(now, time.Sunday, feedActive, scheduleEnd)
+	today := scheduleToday{day: serviceNoon(now), known: !feedExpired && tt.hasDay(ctx, serviceNoon(now))}
+	today.holiday, today.reduced = tt.holidayOn(ctx, today.day).kind(queryCode), reducedNotice(info.ID, route.Code, today.day)
 
 	calExpired := cutover != nil
 	dirs := make([]any, 0, len(schedProf.Directions))
@@ -1422,6 +1410,9 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 		}
 		satSecs, exp2 := batch.daySecsForHorizon(sat, feedExpired)
 		sunSecs, exp3 := batch.daySecsForHorizon(sun, feedExpired)
+		if own := today.of(batch); len(own) > 0 {
+			sunSecs, exp3 = own, false
+		}
 		if exp1 || exp2 || exp3 {
 			calExpired = true
 		}
@@ -1454,6 +1445,7 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 	if cutover != nil {
 		out.Set("cutoverWarning", cutover.toWarningObj())
 	}
+	today.note(out)
 	return out
 }
 
@@ -1465,7 +1457,7 @@ func (s *Server) hLineSchedule(q *xreq, res *xres) error {
 		res.json(O("success", false, "error", "Missing lineId"))
 		return nil
 	}
-	now := time.Now()
+	now := time.UnixMilli(nowMs())
 	cacheKey := lineID + "\x00" + stopID + "\x00" + now.In(madrid).Format("2006-01-02")
 	lineScheduleCache.mu.Lock()
 	if e, hit := lineScheduleCache.entries[cacheKey]; hit && now.Sub(e.at) <= lineScheduleCacheTTL {

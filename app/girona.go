@@ -1255,9 +1255,7 @@ func gironaLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 		} else if direction == "1" {
 			dirInt = 1
 		}
-		if list, calExpired, derr := tt.departuresWithStatus(ctx, lineCode, stop.ID, dirInt, now); derr == nil && !calExpired {
-			gtfsDeps = list
-		}
+		gtfsDeps = tt.knownDepartures(ctx, lineCode, stop.ID, dirInt, now)
 	}
 	deps := []any{}
 	expected := make([]time.Time, len(active))

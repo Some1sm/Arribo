@@ -249,9 +249,7 @@ func reusLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, directio
 		} else if direction == "1" {
 			dirInt = 1
 		}
-		if list, calExpired, derr := tt.departuresWithStatus(ctx, lineCode, stop.ID, dirInt, now); derr == nil && !calExpired {
-			gtfsDeps = list
-		}
+		gtfsDeps = tt.knownDepartures(ctx, lineCode, stop.ID, dirInt, now)
 	}
 	deps := reusMergeLiveAndGTFSAt(mins, fetchedAt, direction, gtfsDeps, now)
 	return O(

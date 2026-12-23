@@ -21,8 +21,8 @@ func recordScheduleLiveDelayWithHeadsign(ctx context.Context, agencyID, lineCode
 	}
 	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	deps, calExpired, err := tt.departuresWithStatus(qctx, lineCode, stopID, dir, now)
-	if err != nil || calExpired || len(deps) == 0 {
+	deps := tt.knownDepartures(qctx, lineCode, stopID, dir, now)
+	if len(deps) == 0 {
 		return
 	}
 	if dir < 0 && hasMultipleDirections(deps) {

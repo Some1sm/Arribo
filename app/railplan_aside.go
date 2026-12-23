@@ -1,8 +1,9 @@
 package main
 
 // Journeys a visitor has to check before going: a long-distance train whose
-// seat is booked in advance, or a bus that only one of its line's two official
-// timetables has. The sure journeys are picked as if these did not exist; a few
+// seat is booked in advance, a bus that only one of its line's two official
+// timetables has, or one on a holiday its timetable does not have or on a day the
+// operator announces fewer. The sure journeys are picked as if these did not exist; a few
 // of these are worked out beside them and go in a list of their own.
 
 import (
@@ -15,16 +16,40 @@ const (
 	railUnsureGain = 180 // seconds an unsure bus must arrive before every sure journey
 )
 
+// legHoliday is holidayDeduced, holidayUnsure or holidayReduced in a ride: a search has tens of
+// thousands of them.
+type legHoliday uint8
+
+func legHolidayOf(kind string) legHoliday {
+	switch kind {
+	case holidayDeduced:
+		return 1
+	case holidayUnsure:
+		return 2
+	case holidayReduced:
+		return 3
+	}
+	return 0
+}
+
+func (h legHoliday) kind() string {
+	return [...]string{"", holidayDeduced, holidayUnsure, holidayReduced}[h]
+}
+
 func asideRailItin(it railItin) bool {
 	return slices.ContainsFunc(it.Legs, asideRailLeg)
 }
 
-func asideRailLeg(l railLeg) bool { return l.Unsure || reservedTrain(l.Agency, l.Line) }
+func asideRailLeg(l railLeg) bool { return l.Unsure || checkRailLeg(l) }
+
+// checkRailLeg is a ride that can be part of any journey to check, with changes:
+// not so an unsure bus.
+func checkRailLeg(l railLeg) bool { return l.Holiday != 0 || reservedTrain(l.Agency, l.Line) }
 
 func asideItinObj(it *Obj) bool {
 	return slices.ContainsFunc(listOf(it.Get("legs")), func(x any) bool {
 		l, _ := x.(*Obj)
-		return l != nil && (truthy(l.Get("unconfirmed")) || reservedTrain(l.Str("agencyId"), legLine(l)))
+		return l != nil && (truthy(l.Get("unconfirmed")) || truthy(l.Get("holiday")) || reservedTrain(l.Str("agencyId"), legLine(l)))
 	})
 }
 
@@ -77,8 +102,7 @@ func combineRailAside(first, second []railLeg, origins, dests map[string]railEnd
 	if len(sureFirst) == len(first) && len(sureSecond) == len(second) {
 		return sure, sure
 	}
-	reserved := func(l railLeg) bool { return reservedTrain(l.Agency, l.Line) }
-	if !slices.ContainsFunc(first, reserved) && !slices.ContainsFunc(second, reserved) {
+	if !slices.ContainsFunc(first, checkRailLeg) && !slices.ContainsFunc(second, checkRailLeg) {
 		// Only unsure buses, and those are offered without changes.
 		first = slices.DeleteFunc(slices.Clone(first), func(l railLeg) bool { return !l.Unsure })
 		second = nil

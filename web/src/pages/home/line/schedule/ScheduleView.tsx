@@ -5,6 +5,7 @@ import { isKey, lang, t, type Key } from '../../../../shared/i18n/runtime';
 import { mapExpanded } from '../stops/mode';
 import { chooseDay, headwayText, hourRows, loadSchedule, pickDirection, scheduleState, selection } from './store';
 import { held } from '../../../../shared/ui/held';
+import { ServiceNote } from '../../../../shared/ui/ServiceNote';
 
 const DAYS: { key: DayType; label: 'schedule.weekdayShort' | 'schedule.saturday' | 'schedule.sundayShort' }[] = [
   { key: 'weekday', label: 'schedule.weekdayShort' },
@@ -98,6 +99,7 @@ function Timetable(props: { data: LineSchedule }) {
         <Figure label={t('schedule.headway')} value={headwayText(shown().day)} />
       </div>
       <Note data={props.data} />
+      <ServiceNote of={{ holiday: props.data.holiday, noServiceToday: props.data.noServiceToday }} />
       <Show when={rows().length} fallback={<div class="sched-empty">{t('schedule.noService')}</div>}>
         <div class={['sched-grid', { 'sched-grid-wide': !mapExpanded() && rows().length >= 6 }]}>
           <For each={rows()} keyed={false}>

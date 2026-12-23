@@ -651,7 +651,11 @@ func rubibusLiveDepartures(ctx context.Context, stop rtLineStop, code, direction
 			timetable = list
 		}
 	}
-	trips := matchForecasts(expected, timetable)
+	known := timetable
+	if lineHoliday(ctx, rubibusAgencyID, code, serviceNoon(now)) != "" {
+		known = nil
+	}
+	trips := matchForecasts(expected, known)
 	deps := make([]any, 0, len(arrs))
 	last := expected[len(expected)-1].Unix()
 	for i, a := range arrs {

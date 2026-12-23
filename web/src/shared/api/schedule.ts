@@ -1,4 +1,5 @@
 /** /api/line/:id/schedule: the full timetable of a line at one stop. */
+import type { ServiceToday } from './service';
 
 export interface ScheduleStop {
   id: string;
@@ -32,7 +33,7 @@ export interface CutoverWarning {
   referenceUrl?: string;
 }
 
-export interface LineSchedule {
+export interface LineSchedule extends Pick<ServiceToday, 'holiday' | 'noServiceToday'> {
   agency?: string;
   directions: ScheduleDirection[];
   todayDayType?: DayType;

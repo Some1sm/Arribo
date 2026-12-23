@@ -4,6 +4,7 @@
  */
 import { createEffect, createMemo, createSignal } from 'solid-js';
 import { isAbortError, LatestRequest } from '../../../../shared/api/client';
+import type { ServiceToday } from '../../../../shared/api/service';
 import { linePath, stopId, type LineData, type LineStop } from '../../../../shared/api/line';
 import { isKey, t, type Key } from '../../../../shared/i18n/runtime';
 import { arrivals, lineView } from '../../state/line';
@@ -16,6 +17,8 @@ export interface Station {
   /** Null until the first answer, and when there is none. */
   departures: BoardDeparture[] | null;
   failed: boolean;
+  /** What the board says of the line today. */
+  service: ServiceToday | null;
 }
 
 /** The operator's wording first (".amb"), then the buses' (".bus"), then the trains'. */
@@ -33,8 +36,8 @@ export function operatorText(data: LineData | undefined, key: Key, values?: Reco
 /** Null for a line of the town. Call inside a component: it owns the request. */
 export function createStation() {
   const request = new LatestRequest();
-  const [answer, setAnswer] = createSignal<{ key: string; departures: BoardDeparture[] | null; failed: boolean } | null>(null);
-  let last: { key: string; departures: BoardDeparture[] } | null = null;
+  const [answer, setAnswer] = createSignal<{ key: string; departures: BoardDeparture[] | null; failed: boolean; service?: ServiceToday } | null>(null);
+  let last: { key: string; departures: BoardDeparture[]; service?: ServiceToday } | null = null;
 
   const wanted = createMemo(() => {
     const view = lineView();
@@ -53,10 +56,10 @@ export function createStation() {
     // At once from the last answer for this station, then anew.
     if (last?.key === at.key) setAnswer({ ...last, failed: false });
     request
-      .board<{ success?: boolean; data?: { departures?: BoardDeparture[]; livePending?: boolean } }>(linePath(at.line, `/stop/${encodeURIComponent(at.id)}/departures?direction=${at.dir}`), (res) => {
+      .board<{ success?: boolean; data?: ServiceToday & { departures?: BoardDeparture[]; livePending?: boolean } }>(linePath(at.line, `/stop/${encodeURIComponent(at.id)}/departures?direction=${at.dir}`), (res) => {
         const departures = res?.success && Array.isArray(res.data?.departures) ? res.data.departures : null;
-        if (departures) last = { key: at.key, departures };
-        setAnswer({ key: at.key, departures, failed: !departures });
+        if (departures) last = { key: at.key, departures, service: res.data };
+        setAnswer({ key: at.key, departures, failed: !departures, service: res.data });
       })
       .catch((err: unknown) => {
         if (!isAbortError(err) && last?.key !== at.key) setAnswer({ key: at.key, departures: null, failed: true });
@@ -69,7 +72,7 @@ export function createStation() {
     if (!at) return null;
     const got = answer();
     const own = got?.key === at.key ? got : null;
-    return { stop: at.stop, data: at.view.data, departures: own?.departures ?? null, failed: own?.failed ?? !at.id };
+    return { stop: at.stop, data: at.view.data, departures: own?.departures ?? null, failed: own?.failed ?? !at.id, service: own?.service ?? null };
   });
 }
 

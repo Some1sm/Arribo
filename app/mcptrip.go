@@ -234,6 +234,13 @@ func mcpClock(iso any) (time.Time, bool) {
 	return at.In(madrid), err == nil
 }
 
+// mcpHolidayNotes are for a ride on a holiday its timetable did not have.
+var mcpHolidayNotes = map[string]string{
+	holidayDeduced: "Public holiday missing from the operator's open timetable: these are the times of its other holidays, check first",
+	holidayReduced: "The operator announces reduced service that day: this may not run, check first",
+	holidayUnsure:  "Public holiday, but the open timetable has a normal day: this may not run, check first",
+}
+
 func mcpOperatorName(agencyID, line string) string {
 	if agencyID == mataroAgency.ID {
 		return mataroAgency.Name
@@ -383,6 +390,8 @@ func mcpTripOption(it *Obj, link url.Values, site string) *Obj {
 			ride.Set("note", "Seat reservation needed; price not known")
 		} else if truthy(leg.Get("unconfirmed")) {
 			ride.Set("note", "Only in the Generalitat's timetable, not in the operator's: check it first")
+		} else if note := mcpHolidayNotes[jsString(leg.Get("holiday"))]; note != "" {
+			ride.Set("note", note)
 		}
 		if n := leg.Num("stopsCount"); isFinite(n) && n > 0 {
 			ride.Set("stops", n)

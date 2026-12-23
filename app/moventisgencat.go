@@ -114,6 +114,8 @@ type gcData struct {
 	times   map[[4]int][]gcStopTime // (moventis line, moventis stop, dirID, excludeTerminus) -> departures; nil entry: unknown
 	lineSvc map[int]map[string]bool // moventis line -> the services its trips use
 	effDate map[[2]string]string    // (lineID, YYYYMMDD) -> representative YYYYMMDD ("" = none)
+
+	holidays map[string]map[string]string // date -> moventis line -> deduced or unsure
 }
 
 var (
@@ -179,6 +181,7 @@ func (g *gcData) index() {
 		}
 		g.lineSvc[id] = svc
 	}
+	g.fixHolidays()
 }
 
 // runs says whether service id runs on date (YYYYMMDD).

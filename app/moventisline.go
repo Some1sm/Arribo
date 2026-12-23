@@ -633,7 +633,7 @@ func movBuildLiveAndSchedDeps(p *movPoller, lineID, stopNum int, routes []movRou
 // background poller's last snapshot.
 func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction string, now time.Time) *Obj {
 	deps := []any{}
-	note := "not_sampled"
+	note, holiday := "not_sampled", ""
 	p := movLive.Load()
 	var snap *movSnapshot
 	if p != nil {
@@ -783,6 +783,9 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 					}
 					if destFallback != "" {
 						times := gc.upcomingDeparturesForDir(id, stopNum, gcDir, now, 180*time.Minute)
+						if len(times) > 0 {
+							holiday = gc.holidayKind(id, serviceNoon(now))
+						}
 						for _, at := range times {
 							note = ""
 							lineDeps = append(lineDeps, movTheoDep(strOrNil(destFallback), dirFallback, at, now))
@@ -805,7 +808,7 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 	sort.SliceStable(deps, func(i, j int) bool {
 		return jsString(deps[i].(*Obj).Get("expectedIso")) < jsString(deps[j].(*Obj).Get("expectedIso"))
 	})
-	return O(
+	out := O(
 		"stop", O("id", stop.ID, "name", stop.Name, "lat", stop.Lat, "lon", stop.Lon, "agencyId", movAgencyID),
 		"departures", deps,
 		"source", "moventis_predictions",
@@ -814,6 +817,10 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 		"note", strOrNil(note),
 		"attribution", movAttributionText(),
 	)
+	if about := holidayNote(serviceNoon(now), holiday); about != nil {
+		out.Set("holiday", about)
+	}
+	return out
 }
 
 // movAmbGpsStopDeps estimates stop departures from live AMB GPS buses when

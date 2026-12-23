@@ -461,6 +461,7 @@ func runTimetableRefresher(ctx context.Context, srcs []rtSource) {
 		}
 	}
 	safeCheck := func() {
+		recoverRun("GTFS:holidays", func() { refixHolidaysOf(ctx, srcs) })
 		recoverRun("GTFS:refresher", check)
 	}
 	safeCheck()

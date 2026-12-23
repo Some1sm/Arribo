@@ -349,3 +349,20 @@
 .leaflet-control-attribution a {
   color: var(--text-secondary) !important;
 }
+
+/* When the times shown are not certain (shared/ui/ServiceNote.tsx). */
+.service-note {
+  margin: 0.4rem 0;
+  padding: 0.45rem 0.65rem;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--accent-warning);
+  border-radius: var(--radius-md);
+}
+.service-note-link {
+  color: var(--brand-primary);
+  font-weight: 600;
+}
