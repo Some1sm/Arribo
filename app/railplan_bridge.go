@@ -338,19 +338,19 @@ func joinBridged(regional, bridged []any, preference string) []any {
 	counts := map[bool]int{}
 	for i, o := range all {
 		it, _ := o.itin.(*Obj)
-		reserved := reservedItinObj(it)
+		aside := asideItinObj(it)
 		beaten := false
 		for j, other := range all {
-			// A long-distance train never takes the place of a local journey.
+			// A journey to check before going never takes the place of a sure one.
 			by, _ := other.itin.(*Obj)
-			beaten = beaten || (i != j && (reserved || !reservedItinObj(by)) && beats(other, o))
+			beaten = beaten || (i != j && (aside || !asideItinObj(by)) && beats(other, o))
 		}
 		limit := railPlanMaxResults
-		if reserved {
-			limit = renfeReservedMax
+		if aside {
+			limit = railAsideMax
 		}
-		if !beaten && counts[reserved] < limit {
-			counts[reserved]++
+		if !beaten && counts[aside] < limit {
+			counts[aside]++
 			out = append(out, o.itin)
 		}
 	}
@@ -563,6 +563,7 @@ func (s *Server) finalizePlanWithRail(
 	}
 	mergeRailItineraries(plan, railItins, jsString(preference))
 	dropBeatenItineraries(plan)
+	setAside(plan)
 	defer sayExpired(plan, rail.expired)
 	if !truthy(plan.Get("success")) {
 		if rail.originFound && rail.destFound {

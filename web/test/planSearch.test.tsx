@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseTripLink } from '../src/pages/plan/link';
+import type { PlanResponse } from '../src/shared/api/plan';
 import { journeys } from '../src/shared/journeys/journeys';
 import { deferred, reply } from './helpers';
 import {
@@ -179,6 +180,30 @@ describe('search', () => {
     expect(results().textContent).toContain('No buses running at this hour.');
     expect(map.clear).toHaveBeenCalled();
     expect(journeys.listRecent()).toHaveLength(1);
+  });
+
+  it('puts the routes to check under a heading of their own, and they can be picked', async () => {
+    const leg = itinerary().legs[0]!;
+    const booked = itinerary({ id: 'ave', legs: [{ ...leg, agencyId: 'renfe_ld', lineCode: 'AVE' }] });
+    const unsure = itinerary({ id: 'l0168', legs: [{ ...leg, agencyId: 'gencat_bus', lineCode: 'L0168', unconfirmed: true }] });
+    let body: PlanResponse = { ...found(itinerary(), itinerary({ id: 'itin-2' })), toCheck: [booked, unsure] };
+    await openPlan({ answer: () => reply(body) });
+    await searchFor();
+    await settle(200);
+    const order = () => [...results().querySelectorAll('.planner-check-title, .planner-itinerary-card')].map((el) => (el.matches('h3') ? 'title' : 'card'));
+    expect(order()).toEqual(['card', 'card', 'title', 'card', 'card']);
+    expect($('.planner-check-title').textContent).toBe('Check before you go');
+    const notes = $$('.planner-itinerary-card').map((card) => card.textContent!);
+    expect(notes.map((text) => [text.includes('seat reservation'), text.includes('not in the operator’s')]))
+      .toEqual([[false, false], [false, false], [true, false], [false, true]]);
+    click('.planner-itinerary-card[data-itinerary-index="3"] button');
+    expect(map.render.mock.lastCall![0]).toMatchObject({ id: 'l0168' });
+
+    // Nothing sure: they are the answer, without the heading.
+    body = found(booked);
+    await searchFor();
+    await settle(200);
+    expect(order()).toEqual(['card']);
   });
 
   it.each([

@@ -23,6 +23,8 @@ export interface PlanLeg {
   toStop: PlanStop;
   departureTime?: string | null;
   isRealTime?: boolean;
+  /** Only the Generalitat's timetable has this bus. */
+  unconfirmed?: boolean;
   nextDepartureMins?: number | null;
   stopsCount?: number;
   stopCount?: number;
@@ -84,6 +86,8 @@ export interface PlanResponse {
   error?: string;
   message?: string;
   itineraries?: Itinerary[];
+  /** Offered apart: a train whose seat is booked, or a bus only one of its line's two timetables has. */
+  toCheck?: Itinerary[];
   originStop?: PlanStop | null;
   destStop?: PlanStop | null;
 }

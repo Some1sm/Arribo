@@ -131,6 +131,9 @@ function bestDirect(trip, wanted, feeds) {
   return best.arrive < onFoot - 180000 ? best : null;
 }
 
+/** A ride the visitor has to look into first: a long-distance train, or a bus that one of its two timetables does not have. */
+const hasToCheck = (leg) => (leg.agencyId === 'renfe_ld' && !leg.lineCode.startsWith('MD')) || (leg.agencyId === 'gencat_bus' && leg.unconfirmed === true);
+
 function checkTrip(trip, got, feeds, mataro) {
   const fails = [];
   const notes = [];
@@ -144,7 +147,10 @@ function checkTrip(trip, got, feeds, mataro) {
     fail('http', `status ${status}: ${body.error}`);
     return { fails, notes, routes: [] };
   }
-  const list = body.itineraries || [];
+  const sure = body.itineraries || [];
+  // Journeys offered apart: a seat to book, or a bus only one timetable has. The same rules, a list of their own.
+  const toCheck = body.toCheck || [];
+  const list = [...sure, ...toCheck];
   if (!body.success && !body.error) fail('no-service', 'no success and no error text');
   if (trip.expect === 'none' && list.length) fail('no-service', `a place without service got ${list.length} routes`);
   const wanted = list.length ? ms(list[0].requestedDepartureAt) : ms(got.asked);
@@ -152,11 +158,16 @@ function checkTrip(trip, got, feeds, mataro) {
   if (list.length && (w.date !== trip.date.replace(/-/g, '') || !w.clock.startsWith(trip.time))) fail('time', 'the answer is for another departure time');
   list.forEach((it, i) => checkItinerary(it, i, trip, wanted, feeds, mataro, fail, notes));
 
-  const routes = list.map(summary);
-  routes.forEach((a, i) => {
-    const j = routes.findIndex((b) => beats(b, a));
-    if (j >= 0) fail('dominated', `route ${i + 1} (${a.lines}) is no better than route ${j + 1} (${routes[j].lines}) in anything`);
+  toCheck.forEach((it, i) => {
+    if (!it.legs.some(hasToCheck)) fail('dominated', `route ${sure.length + i + 1} is set apart without a reason`);
   });
+  const routes = list.map(summary);
+  for (const part of [routes.slice(0, sure.length), routes.slice(sure.length)]) {
+    for (const a of part) {
+      const b = part.find((x) => beats(x, a));
+      if (b) fail('dominated', `route ${routes.indexOf(a) + 1} (${a.lines}) is no better than route ${routes.indexOf(b) + 1} (${b.lines}) in anything`);
+    }
+  }
   const direct = trip.expect === 'none' ? null : bestDirect(trip, wanted, feeds);
   if (direct && !routes.some((r) => r.changes === 0 && r.arrive <= direct.arrive + 180000 && r.walk <= direct.walk + 250)
       && !routes.some((r) => r.changes === 0 && r.arrive <= direct.arrive - 300000)) {

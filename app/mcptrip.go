@@ -49,7 +49,7 @@ func mcpTripToolDefinitions() []any {
 	}
 	return []any{
 		mcpTripTool("plan_trip",
-			"Plans a trip by public transport in Catalonia (bus, Rodalies, FGC, tram, metro) and returns up to 3 options: when to leave, each walk and ride with its times, whether they are live, the price, and a link that opens the route in Arribo. Use it for \"I want to go to...\". Pass the user's position as fromLat and fromLon when you have it.",
+			"Plans a trip by public transport in Catalonia (bus, Rodalies, FGC, tram, metro) and returns up to 3 options: when to leave, each walk and ride with its times, whether they are live, the price, and a link that opens the route in Arribo. Trips in checkFirst need a look before going; a note says why. Use it for \"I want to go to...\". Pass the user's position as fromLat and fromLon when you have it.",
 			O(
 				"from", mcpProp("string", "Start: a stop, station, address or place, with its town. May be left out when fromLat and fromLon are given.", "maxLength", 200.0),
 				"fromLat", lat("the start, for example the user's position"),
@@ -309,6 +309,17 @@ func (s *Server) mcpPlanTrip(ctx context.Context, a *mcpArgs, site string) (*Obj
 		}
 	}
 	out.Set("options", options)
+	toCheck := []any{}
+	for _, v := range plan.Arr("toCheck") {
+		if it, _ := v.(*Obj); it != nil {
+			if o := mcpTripOption(it, link, site); o != nil {
+				toCheck = append(toCheck, o)
+			}
+		}
+	}
+	if len(toCheck) > 0 {
+		out.Set("checkFirst", toCheck)
+	}
 	if len(options) == 0 {
 		out.Set("message", or(plan.Get("message"), "No trip found with at most one change. Try another time, a more exact place or a longer walk."))
 		out.Set("link", site+"/plan#"+link.Encode())
@@ -368,6 +379,11 @@ func mcpTripOption(it *Obj, link url.Values, site string) *Obj {
 		ride := O("type", "ride", "mode", or(leg.Get("mode"), "bus"), "line", leg.Get("lineCode"), "operator", mcpOperatorName(agencyID, jsString(leg.Get("lineCode"))),
 			"towards", leg.Get("destination"), "board", stopName(leg, "fromStop"), "boardAt", board.Format("15:04"),
 			"alight", stopName(leg, "toStop"), "alightAt", alight.Format("15:04"), "live", legLive)
+		if reservedTrain(agencyID, jsString(leg.Get("lineCode"))) {
+			ride.Set("note", "Seat reservation needed; price not known")
+		} else if truthy(leg.Get("unconfirmed")) {
+			ride.Set("note", "Only in the Generalitat's timetable, not in the operator's: check it first")
+		}
 		if n := leg.Num("stopsCount"); isFinite(n) && n > 0 {
 			ride.Set("stops", n)
 		}

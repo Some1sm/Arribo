@@ -50,6 +50,8 @@ const dict = {
   'plan.timingAvailable': 'Temps segons horari i dades disponibles',
   'plan.walkBadge': 'A PEU',
   'plan.transferBadge': 'ENLLAÇ',
+  'plan.toCheck': 'Comprova-ho abans d’anar-hi',
+  'plan.unconfirmed': 'Aquest bus és a l’horari de la Generalitat, però no al de l’operador.',
   'plan.booking': 'Tren amb reserva de seient obligatòria. No en sabem el preu.',
   'plan.serviceNotice': 'Avís de servei a la línia',
   'plan.co2Savings': 'Estalvi aprox. {amount} CO₂ respecte al cotxe',

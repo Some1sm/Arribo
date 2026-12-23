@@ -22,7 +22,7 @@ func TestRenfeReservedTrainsNeverReplaceLocalOnes(t *testing.T) {
 	const depart = 1000
 	// The AVE leaves later and arrives earlier: it would beat the local train.
 	first := []railLeg{leg("renfe_rodalies", "R11", 2000, 9000), leg(renfeLDAgencyID, "AVEF", 3000, 5000)}
-	local, all := combineRailKeepingLocal(first, nil, origins, dests, depart, 80, 2000, "fastest")
+	local, all := combineRailAside(first, nil, origins, dests, depart, 80, 2000, "fastest")
 	if len(local) != 1 || local[0].Legs[0].Line != "R11" {
 		t.Fatalf("local = %+v", local)
 	}

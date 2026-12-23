@@ -20,6 +20,10 @@ rejected; repeated autumn times select the earlier occurrence. The horizon is 24
 from the requested instant; no feasible service returns no itineraries rather than a
 missed connection. Bus journeys are Mataró's, direct or with one transfer. Train journeys (Rodalies, FGC) are added when an endpoint names a station (as typed, accents, case and punctuation ignored) or is a point within 1.5 km of stations, and the two points are at least 3 km apart: direct or with one change, at the same station (3 min minimum) or at a nearby station up to 400 m away, across operators too. They use the operators' timetables, with the live delay only for trains the operator reports running (`timingSource` `live`, else `timetable`); walks to, from and between stations are straight lines with a detour factor, marked `approximate`. Train itineraries carry `mode: "rail"`, legs `mode: "rail"`, `agencyId`, `lineId` = the line's ref (`renfe_rodalies:R1`) and `tripId`. A journey needing two changes is not found yet.
 
+Journeys to look into before going come apart, in `toCheck` (left out when empty, and
+part of `itineraries` when there is nothing else): trains with a booked seat, and buses
+only the Generalitat's timetable has, whose leg carries `unconfirmed: true`.
+
 Stops within 200 m of a point count even when the catalog does not list them. A
 change between two platforms more than 100 m apart is a walk. A route that another
 one of the same answer equals or betters in departure, arrival, changes and walking

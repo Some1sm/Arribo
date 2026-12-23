@@ -23,6 +23,8 @@ import { createSheet, isNarrow, type SheetState } from './sheet';
 export interface Results {
   kind: 'results';
   itineraries: Itinerary[];
+  /** How many of them are sure; the others go under their own heading. */
+  sure: number;
   originName: string;
   destName: string;
   /** The connection that was selected is gone. */
@@ -69,6 +71,7 @@ export function createPlanner() {
   const pollRequest = new LatestRequest();
 
   let itineraries: Itinerary[] = [];
+  let sure = 0;
   let shownFingerprint: string | null = null;
   let lastUrl: string | null = null;
   let originStop: PlanStop | null = null;
@@ -100,6 +103,11 @@ export function createPlanner() {
     picking: (on) => map?.setPicking(on),
   });
 
+  const take = (data: PlanResponse) => {
+    sure = data.itineraries?.length ?? 0;
+    itineraries = [...(data.itineraries ?? []), ...(data.toCheck ?? [])];
+  };
+
   const draw = (itinerary: Itinerary, fitBounds = true) => {
     drawn = itinerary;
     map?.render(itinerary, { fitBounds });
@@ -123,12 +131,13 @@ export function createPlanner() {
       if (!data.success || !data.itineraries?.length) return 'failed';
       connectivity.markOnline();
       offline.set(false);
-      const selected = data.itineraries.findIndex((it) => it.id === selectedId);
+      const before = shownFingerprint ?? fingerprint(itineraries);
+      const sureBefore = sure;
+      take(data);
+      const selected = itineraries.findIndex((it) => it.id === selectedId);
       const lost = Boolean(selectedId && selected < 0);
-      const next = fingerprint(data.itineraries);
-      const unchanged = next === (shownFingerprint ?? fingerprint(itineraries));
+      const unchanged = fingerprint(itineraries) === before && sure === sureBefore;
       active.set(Math.max(0, selected));
-      itineraries = data.itineraries;
       originStop = data.originStop || originStop;
       destStop = data.destStop || destStop;
       if (unchanged && !lost) return 'unchanged';
@@ -143,6 +152,7 @@ export function createPlanner() {
     view.set({
       kind: 'results',
       itineraries,
+      sure,
       originName: originStop?.name || endpoints.refs.origin?.value || '',
       destName: destStop?.name || endpoints.refs.dest?.value || '',
       lost,
@@ -222,7 +232,7 @@ export function createPlanner() {
         scrollTop();
         return;
       }
-      itineraries = data.itineraries ?? [];
+      take(data);
       journeys?.record(endpoints.trip());
       if (!itineraries.length) {
         fail({ kind: 'no_routes', serverMessage: data.message || null });

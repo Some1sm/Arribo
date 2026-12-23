@@ -24,8 +24,11 @@ function RouteList(props: { planner: Planner; results: ResultsView }) {
       </div>
       <For each={props.results.itineraries} keyed={false}>
         {(it, index) => (
-          <ItineraryCard it={it()} index={index} selected={planner.active() === index} originName={props.results.originName}
-            destName={props.results.destName} onSelect={planner.select} onGuide={planner.startGuide} />
+          <>
+            {index > 0 && index === props.results.sure ? <h3 class="planner-check-title">{t('plan.toCheck')}</h3> : null}
+            <ItineraryCard it={it()} index={index} selected={planner.active() === index} originName={props.results.originName}
+              destName={props.results.destName} onSelect={planner.select} onGuide={planner.startGuide} />
+          </>
         )}
       </For>
     </>

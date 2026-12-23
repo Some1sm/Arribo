@@ -60,19 +60,20 @@ func (t *rtTimetable) railLegsLook(ctx context.Context, agency string, ids []str
 
 // railLegsQueryWithPlatforms executes railLegsQuery using pre-expanded platform
 // stop IDs so callers that already expanded platforms do not query stops twice.
+// It leaves out the unsure rides: here are no operator's rides to settle them.
 func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency string, ids []string, leaving bool, from, to int64) ([]railLeg, error) {
 	look, err := t.railLegsLook(ctx, agency, ids, leaving, from, to, nil)
 	if err != nil {
 		return nil, err
 	}
-	return look.legs, nil
+	return slices.DeleteFunc(look.legs, func(l railLeg) bool { return l.Unsure }), nil
 }
 
-// plannerSuppressedLinesForAgency returns the set of route codes for agency
+// plannerSuppressedLinesForAgency returns the route codes for agency
 // that are suppressed in the shared bus deduplication snapshot AND whose
 // superseding higher-precedence operator also participates in railPlanOperators
-// with a loaded local SQLite timetable. Returns nil when nothing is suppressed.
-func plannerSuppressedLinesForAgency(agency string) map[string]struct{} {
+// with a loaded local SQLite timetable, each with that operator. Returns nil when nothing is suppressed.
+func plannerSuppressedLinesForAgency(agency string) map[string]string {
 	dedup := getBusDedupSnapshot()
 	if dedup == nil {
 		return nil
@@ -87,7 +88,7 @@ func plannerSuppressedLinesForAgency(agency string) map[string]struct{} {
 		planOpSet[op.ID] = true
 	}
 	winnerHasTT := make(map[string]bool, 4)
-	var suppressed map[string]struct{}
+	var suppressed map[string]string
 	for routeCode, winner := range agSuppressed {
 		hasTT, checked := winnerHasTT[winner]
 		if !checked {
@@ -102,9 +103,9 @@ func plannerSuppressedLinesForAgency(agency string) map[string]struct{} {
 			continue
 		}
 		if suppressed == nil {
-			suppressed = make(map[string]struct{}, len(agSuppressed))
+			suppressed = make(map[string]string, len(agSuppressed))
 		}
-		suppressed[routeCode] = struct{}{}
+		suppressed[routeCode] = winner
 	}
 	return suppressed
 }

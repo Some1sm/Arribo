@@ -159,6 +159,9 @@ export function ItineraryCard(props: Props) {
       <Show when={needsBooking(it().legs)}>
         <p class="planner-timing-note">{t('plan.booking')}</p>
       </Show>
+      <Show when={it().legs?.some((leg) => leg.unconfirmed)}>
+        <p class="planner-timing-note">{t('plan.unconfirmed')}</p>
+      </Show>
       <Show when={it().notices?.length}>
         <div class="planner-itinerary-notices">
           <For each={it().notices}>

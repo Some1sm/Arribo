@@ -54,20 +54,37 @@ older.json` lists what changed. The script prints no coordinates.
 `direct-missed` is also the check that a town's own line is offered instead of a
 way through another town. It only compares rides without changes.
 
-With Renfe's long-distance trains loaded (`ARRIBO_RENFE_LD=1`), eight trips fail
-`dominated` on purpose: `bcn-02`, `bcn-03`, `bcn-32`, `night-08`, `night-09`,
-`holiday-18`, `typed-01` and `typed-04`. The planner keeps the regional train or bus beside a faster AVE
-or Avant, because that seat must be booked and its price is not known
-(`reservedTrain` in `app/renfeldplan.go`). The check does not make an exception
-for it, so any other trip in that list is a real fault.
+An answer has two lists. `itineraries` holds the sure journeys. `toCheck` holds the
+ones a visitor has to look into first, under their own heading on the page: a
+long-distance train, whose seat must be booked and whose price is not known
+(`reservedTrain` in `app/renfeldplan.go`), and a bus that is in the
+Generalitat's timetable but not in its operator's. The script checks every ride
+of both. `dominated` compares within each list, so a train to book does not
+remove the regional one next to it; a route put in `toCheck` without one of
+those two reasons fails. `direct-missed` accepts a ride from either list.
+
+All 290 trips pass, with `ARRIBO_RENFE_LD=1` and without. If the two lists were
+one, eight trips would have a beaten route with the long-distance trains loaded.
+
+## Lines published twice
+
+45 lines of the Generalitat are hidden because their operator publishes them
+too. The two timetables are not equal, so a ride is hidden only when the operator
+has it (`app/railplan_hidden.go`):
+
+- Between places that no line of the operator joins, the Generalitat's ride is an
+  ordinary one, unless the operator has a bus there within 8 minutes. Torres de
+  Segre, L'Albagés and El Cogul to Lleida depend on this.
+- Between places that the operator joins, but at another time, it goes to
+  `toCheck`, without changes and only if it arrives before every sure journey.
+  Example: `holiday-22`, Blanes to Lloret on a Sunday. L0168 has a bus at 10:10;
+  the operator's L1 has 10:00 and 10:30.
 
 ## Trips that are not certain
 
 - `dst-05`, `06`, `08` to `14` are on days some timetables do not reach yet. The
   planner uses the same weekday and does not say so. The script lists them apart
   and does not check those rides.
-- `holiday-22` (Blanes to Lloret) is the one failure left. The Generalitat's
-  L0168 is hidden on purpose in favour of Moventis' own line, whose times differ.
 - `bcn-23` (Puigcerdà to Barcelona, 14:00) arrives at night. With R3 cut short,
   the train needs two changes, and the planner makes one.
 - `city-29` (inside Rubí, 22 December) arrives the next day: the saved Rubí

@@ -80,6 +80,8 @@ type railLeg struct {
 	Stops                        int   // stops ridden
 	Delay                        int64 // live delay (seconds) when the train is running, else 0
 	Live                         bool
+	Twin                         bool // of a line its operator publishes too
+	Unsure                       bool // and the operator joins the two places, at other times
 }
 
 func (l railLeg) boardAt() int64  { return l.Board + l.Delay }
@@ -811,8 +813,11 @@ func (t *rtTimetable) railLegsRead(ctx context.Context, agency string, ids []str
 			l.BoardName, l.BoardKey, l.BoardLat, l.BoardLon = board.name, board.key, board.lat, board.lon
 			l.AlightName, l.AlightKey, l.AlightLat, l.AlightLon = alight.name, alight.key, alight.lat, alight.lon
 			if suppressedLines != nil {
-				if _, suppressed := suppressedLines[l.Line]; suppressed {
-					continue
+				if operator, hidden := suppressedLines[l.Line]; hidden {
+					l.Twin, l.Unsure = true, railCoverOf(operator).joins(agency, board, alight)
+					if l.Unsure && (!leaving || agency != gencatBusAgencyID) {
+						continue
+					}
 				}
 			}
 			if movSnap != nil {
@@ -1308,10 +1313,10 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		if queryErr != nil {
 			return nil, queryErr
 		}
-		first = applyLiveRailDelays(first, now)
-		second = applyLiveRailDelays(second, now)
-		local, itins := combineRailKeepingLocal(first, second, expOrigins, expDests, depart, speed, maxWalk, preference)
-		if len(local) == 0 && leaveWin > railPlanQuickWindow && preference != "direct_only" && len(first) > 0 && len(second) > 0 && ctx.Err() == nil {
+		first = settleTwins(applyLiveRailDelays(first, now), expDests)
+		second = settleTwins(applyLiveRailDelays(second, now), expDests)
+		sure, itins := combineRailAside(first, second, expOrigins, expDests, depart, speed, maxWalk, preference)
+		if len(sure) == 0 && leaveWin > railPlanQuickWindow && preference != "direct_only" && len(first) > 0 && len(second) > 0 && ctx.Err() == nil {
 			bridgeByAgency := bridgeStopsForSecond(second)
 			maps.DeleteFunc(bridgeByAgency, func(ag string, _ []string) bool { return k.timetableExpired(ctx, ag, now) })
 			if len(bridgeByAgency) > 0 {
@@ -1395,7 +1400,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 					}
 					if midErr == nil && len(middle) > 0 {
 						middle = applyLiveRailDelays(middle, now)
-						itins = addReserved(combineRailLegs3(localRailLegs(first), middle, localRailLegs(second), expOrigins, expDests, depart, speed, maxWalk, preference), itins, preference)
+						itins = addAside(combineRailLegs3(sureRailLegs(first), middle, sureRailLegs(second), expOrigins, expDests, depart, speed, maxWalk, preference), itins, preference)
 					}
 				}
 			}
@@ -1410,7 +1415,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 	enough := false
 	if railEndsApart(origins, dests) < railQuickMaxM {
 		itins, queryErr = runPlan(railPlanQuickWindow, railPlanQuickWindow)
-		enough = railQuickEnough(localRailItins(itins), depart+railPlanQuickWindow, preference)
+		enough = railQuickEnough(sureRailItins(itins), depart+railPlanQuickWindow, preference)
 	}
 	if queryErr == nil && !enough {
 		itins, queryErr = runPlan(railPlanLeaveWindow, railPlanArriveWindow)
@@ -1418,7 +1423,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 	if queryErr != nil {
 		return nil, queryErr
 	}
-	if len(localRailItins(itins)) == 0 && ctx.Err() == nil {
+	if len(sureRailItins(itins)) == 0 && ctx.Err() == nil {
 		if ext, err := runPlan(railPlanExtLeaveWindow, railPlanExtArriveWindow); err == nil && len(ext) > 0 {
 			itins = ext
 		}
@@ -1657,6 +1662,9 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 			"delayMinutes", signedMins(l.Delay), "isRealTime", l.Live, "timingSource", timing,
 			"waitMinutes", mins(wait), "nextDepartureMinutes", mins(l.boardAt()-depart), "nextDepartureMins", mins(l.boardAt()-depart),
 		))
+		if l.Unsure {
+			legs[i].(*Obj).Set("unconfirmed", true)
+		}
 	}
 	first, last := it.Legs[0], it.Legs[len(it.Legs)-1]
 	kind, transfers := "direct", 0.0
@@ -1844,48 +1852,4 @@ func railLegGeometryAndStops(
 		return interStops, poly, true
 	}
 	return interStops, fallback, true
-}
-
-// mergeRailItineraries adds the train journeys to the bus planner's answer,
-// ordered as the preference says (fastest: arrival; least_walking: walking
-// then arrival; direct_only: no changes).
-func mergeRailItineraries(plan *Obj, rail []any, preference string) {
-	if plan == nil || len(rail) == 0 {
-		return
-	}
-	if preference == "direct_only" {
-		kept := rail[:0]
-		for _, x := range rail {
-			if o, _ := x.(*Obj); o != nil && o.Num("transfersCount") == 0 {
-				kept = append(kept, x)
-			}
-		}
-		rail = kept
-		if len(rail) == 0 {
-			return
-		}
-	}
-	all, _ := plan.Get("itineraries").([]any)
-	all = append(append([]any{}, all...), rail...)
-	key := func(x any) (string, float64) {
-		o, _ := x.(*Obj)
-		if o == nil {
-			return "", 0
-		}
-		return jsString(o.Get("arrivalAt")), o.Num("walkingDistanceMeters")
-	}
-	sort.SliceStable(all, func(i, j int) bool {
-		ai, wi := key(all[i])
-		aj, wj := key(all[j])
-		if preference == "least_walking" && wi != wj {
-			return wi < wj
-		}
-		return ai < aj
-	})
-	plan.Set("itineraries", all)
-	plan.Set("count", float64(len(all)))
-	if !truthy(plan.Get("success")) {
-		plan.Set("success", true)
-		plan.Delete("error")
-	}
 }
