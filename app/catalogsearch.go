@@ -137,7 +137,8 @@ type indexedCatalogStop struct {
 	lat        float64
 	lon        float64
 	lines      []catalogStopLine
-	suppressed bool // only for the planner: its lines are listed under another operator
+	suppressed bool     // only for the planner: its lines are listed under another operator
+	poles      []string // the other stops of this name here, such as the one across the street
 }
 
 func (h *indexedCatalogStop) addLine(r *rtRoute, stopID string) {
@@ -348,6 +349,9 @@ func buildCatalogSearchSnapshot(key string, ops []operatorInfo, loaded []*rtCata
 						}
 					}
 					h.addLine(r, st.ID)
+					if st.ID != h.stopID && !slices.Contains(h.poles, st.ID) {
+						h.poles = append(h.poles, st.ID)
+					}
 				}
 			}
 		}

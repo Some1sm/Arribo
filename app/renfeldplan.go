@@ -30,6 +30,10 @@ func reservedItinObj(it *Obj) bool {
 	})
 }
 
+func localRailItins(itins []railItin) []railItin {
+	return slices.DeleteFunc(slices.Clone(itins), reservedRailItin)
+}
+
 func localRailLegs(legs []railLeg) []railLeg {
 	return slices.DeleteFunc(slices.Clone(legs), func(l railLeg) bool { return reservedTrain(l.Agency, l.Line) })
 }

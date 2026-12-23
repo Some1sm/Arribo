@@ -1,0 +1,3 @@
+route_id,agency_id,route_short_name,route_long_name,route_type
+6a0a02f0-505a-495b-9b18-28bdba5c8467,A,1,St. Llorenç - Hospital,3
+265c671b-9ff3-420a-8f85-705bac87e198,A,6,Can Roca - La Cogullada,3

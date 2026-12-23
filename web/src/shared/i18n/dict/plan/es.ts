@@ -165,6 +165,7 @@ const dict = {
   'plan.server.badParams': 'Parámetros del trayecto no válidos.',
   'plan.server.badDate': 'Fecha u hora no válida',
   'plan.server.noSuchTime': 'Fecha u hora inexistente en Europe/Madrid',
+  'plan.server.expired': 'El horario publicado ha caducado y no lo usamos para planificar',
 } as const;
 
 /** Compile error naming the keys that are missing, extra or with other placeholders than Catalan. */

@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestRenfeReservedTrainsNeverReplaceLocalOnes(t *testing.T) {
 	end := func(agency, stop string) (string, railEnd) {
@@ -42,5 +45,33 @@ func TestRailPathsBothWays(t *testing.T) {
 	}
 	if got := idx.between(path[2], path[0], 0.001); len(got) != 3 || got[0] != path[2] || got[1] != path[1] {
 		t.Fatalf("back: %v", got)
+	}
+}
+
+// The last clean-up of an answer keeps local journeys next to a faster train
+// that has to be booked, and drops that train when a local one is as good.
+func TestReservedTrainsDoNotBeatLocalOnes(t *testing.T) {
+	itin := func(agency, line string, leave, arrive string) *Obj {
+		return O("arrivalAt", "2026-12-23T"+arrive+":00.000Z",
+			"transfersCount", 0.0, "walkingDistanceMeters", 200.0, "legs", []any{O("agencyId", agency, "lineCode", line, "boardAt", "2026-12-23T"+leave+":00.000Z")})
+	}
+	left := func(all ...any) (out []string) {
+		plan := O("itineraries", all, "count", float64(len(all)))
+		dropBeatenItineraries(plan)
+		for _, x := range plan.Arr("itineraries") {
+			out = append(out, x.(*Obj).Arr("legs")[0].(*Obj).Str("lineCode"))
+		}
+		return out
+	}
+	local, fast := itin("renfe_rodalies", "R11", "09:00", "10:30"), itin(renfeLDAgencyID, "AVEM", "09:10", "09:50")
+	if got := left(local, fast); !slices.Equal(got, []string{"R11", "AVEM"}) {
+		t.Fatalf("kept %v", got)
+	}
+	slow := itin(renfeLDAgencyID, "ICN", "08:50", "10:40")
+	if got := left(local, slow); !slices.Equal(got, []string{"R11"}) {
+		t.Fatalf("kept %v", got)
+	}
+	if got := left(itin("fgc", "S1", "08:50", "10:40"), local); !slices.Equal(got, []string{"R11"}) {
+		t.Fatalf("kept %v", got)
 	}
 }

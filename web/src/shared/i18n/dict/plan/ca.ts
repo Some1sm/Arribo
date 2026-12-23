@@ -163,6 +163,7 @@ const dict = {
   'plan.server.badParams': 'Paràmetres del trajecte no vàlids.',
   'plan.server.badDate': 'Data o hora no vàlida',
   'plan.server.noSuchTime': 'Data o hora inexistent a Europe/Madrid',
+  'plan.server.expired': 'L\'horari publicat ha caducat i no el fem servir per planificar',
 } as const;
 
 export default dict;

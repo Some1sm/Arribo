@@ -422,8 +422,8 @@ func (s *Server) bridgeMataroRail(
 		}
 		addBuses(busItins[1:])
 		trainsAt := func(ready float64) ([]any, bool) {
-			list, _, found := s.railPlanFor(ctx, mataroRodaliesRailName, to, hubObj, railDest, true, explicitTo, ready, speed, maxWalk, preference)
-			return firstItins(list, mataroRailMaxBridge), found
+			list, found := s.railPlanFor(ctx, mataroRodaliesRailName, to, hubObj, railDest, true, explicitTo, ready, speed, maxWalk, preference)
+			return firstItins(list, mataroRailMaxBridge), found.destFound
 		}
 		railList, rDF := trainsAt(best.ready)
 		if !rDF {
@@ -472,7 +472,8 @@ func (s *Server) bridgeMataroRail(
 	if distM(destLat, destLon, mataroRodaliesRailLat, mataroRodaliesRailLon) <= mataroRailBridgeMinM {
 		return nil, false, false
 	}
-	railList, rOF, _ := s.railPlanFor(ctx, from, mataroRodaliesRailName, railOrigin, hubObj, explicitFrom, true, departMs, speed, maxWalk, preference)
+	railList, rail := s.railPlanFor(ctx, from, mataroRodaliesRailName, railOrigin, hubObj, explicitFrom, true, departMs, speed, maxWalk, preference)
+	rOF := rail.originFound
 	if !rOF || len(railList) == 0 {
 		return nil, rOF, destLocal
 	}
@@ -542,7 +543,7 @@ func (s *Server) finalizePlanWithRail(
 	ctx context.Context,
 	plan *Obj,
 	railItins, bridged []any,
-	railOriginFound, railDestFound bool,
+	rail railAnswer,
 	from, to, origin, destination, railOrigin, railDest any,
 	explicitFrom, explicitTo bool,
 	departMs float64,
@@ -558,18 +559,19 @@ func (s *Server) finalizePlanWithRail(
 		if len(bridged) > 0 {
 			railItins = bridged
 		}
-		railOriginFound = railOriginFound || bOrig
-		railDestFound = railDestFound || bDest
+		rail = rail.or(bOrig, bDest)
 	}
 	mergeRailItineraries(plan, railItins, jsString(preference))
+	dropBeatenItineraries(plan)
+	defer sayExpired(plan, rail.expired)
 	if !truthy(plan.Get("success")) {
-		if railOriginFound && railDestFound {
+		if rail.originFound && rail.destFound {
 			plan.Set("success", true)
 			plan.Delete("error")
 			plan.Set("itineraries", []any{})
-		} else if !railOriginFound && railDestFound {
+		} else if !rail.originFound && rail.destFound {
 			plan.Set("error", "No hem trobat cap parada de connexió a prop de l'origen.")
-		} else if railOriginFound && !railDestFound {
+		} else if rail.originFound && !rail.destFound {
 			plan.Set("error", "No hem trobat cap parada de connexió a prop de la destinació.")
 		}
 	}

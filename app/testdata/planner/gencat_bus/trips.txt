@@ -1,0 +1,50 @@
+route_id,service_id,trip_id,trip_headsign,direction_id
+0576,184732,1905553,Puigcerdà (Hospital Transfronterer),0
+0576,184732,1905571,parada bus,0
+0576,184732,1905584,La Seu d'Urgell (estació d'autobusos),1
+0576,184732,1905588,Puigcerdà (Hospital Transfronterer),0
+0576,184732,1905554,parada bus,0
+0576,184732,1905562,Puigcerdà (Hospital Transfronterer),0
+0576,185464,1905568,La Seu d'Urgell (estació d'autobusos),1
+0576,184732,1905572,Puigcerdà (Hospital Transfronterer),0
+0576,184732,1905583,La Seu d'Urgell (estació d'autobusos),1
+0576,184732,1905603,parada bus,0
+0576,184862,1905611,"La Farga de Moles (ctra. N-145, pk 8,9) (A)",0
+0576,184732,1905558,Puigcerdà (Hospital Transfronterer),0
+0576,184732,1905561,parada bus,0
+0576,184732,1905570,La Seu d'Urgell (estació d'autobusos),1
+0576,184732,1905578,La Seu d'Urgell (estació d'autobusos),1
+0576,184732,1905579,"Bellver de Cerdanya (av. Cerdanya, 7-9)",1
+0576,184994,1905598,La Seu d'Urgell (estació d'autobusos),1
+0576,184732,1905600,"Bellver de Cerdanya (av. Cerdanya, 7-9)",1
+0576,185086,1905614,Estació d'autobusos de Lleida,1
+0576,184732,1905559,parada bus,0
+0576,184732,1905565,parada bus,0
+0576,184732,1905569,parada bus,0
+0576,184732,1905556,La Seu d'Urgell (estació d'autobusos),1
+0576,184732,1905576,Puigcerdà- Estació Renfe,1
+0576,184732,1905577,"Bellver de Cerdanya (av. Cerdanya, 7-9)",1
+0576,184732,1905589,parada bus,0
+0576,184732,1905591,parada bus,0
+0576,185923,1905608,Estació d'autobusos de Lleida,1
+0576,184732,1905575,"Bellver de Cerdanya (av. Cerdanya, 7-9)",1
+0576,184732,1905594,Puigcerdà (Hospital Transfronterer),0
+0576,184732,1905563,"Bellver de Cerdanya (av. Cerdanya, 7-9)",1
+0576,184732,1905580,"Bellver de Cerdanya (av. Cerdanya, 7-9)",1
+0576,184732,1905597,La Seu d'Urgell (estació d'autobusos),1
+0576,184862,1905612,"La Farga de Moles (ctra. N-145, pk 8,9) (A)",0
+0576,184732,1905552,La Seu d'Urgell (estació d'autobusos),1
+0576,184732,1905560,"Bellver de Cerdanya (av. Cerdanya, 7-9)",1
+0576,184732,1905574,parada bus,0
+0576,184732,1905596,parada bus,0
+0576,184994,1905599,Puigcerdà-Plaça,0
+0576,184732,1905606,Puigcerdà- Estació Renfe,0
+0619,185380,1911834,av. Matadepera - c. Mercè Rodoreda,0
+0619,185380,1911838,av. Matadepera - c. Mercè Rodoreda,0
+0619,185380,1911831,av. Matadepera - c. Mercè Rodoreda,0
+0619,185380,1911830,Barcelona Sant Andreu (estació d'autobusos),1
+0620,186945,1912150,ctra. Sabadell - rda. Tolosa MB0347,1
+0620,186945,1912151,pl. Antoni Llonch (estació d'autobusos) PNL,0
+0620,186945,1911909,pl. Antoni Llonch (estació d'autobusos) PNL,0
+0620,186945,1912145,ctra. Sabadell - rda. Tolosa MB0347,1
+0109,184862,1811150,"rda. Sant Pere, 15 (pl. Urquinaona)",1
