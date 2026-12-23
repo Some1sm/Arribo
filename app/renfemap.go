@@ -256,13 +256,15 @@ func renfeUnitSeries(unit string) string {
 	return u[:3]
 }
 
-// renfeTrainNumber recovers the 5-digit train number from a Rodalies static
-// trip id ("5127M15916R11"), vehicle label ("R2S-25547-PLATF.(11)"), or LD id.
+// renfeTrainNumber recovers the 5-digit train number from a vehicle label
+// ("R2S-25547-PLATF.(11)"), Rodalies static trip id ("5127M15916R11"), or LD id.
+// The label first: Renfe's web map has its number, and a few trips of the
+// timetable have another one ("5156X30531R15" is the train "R15-15031").
 func renfeTrainNumber(tripID, label string) string {
-	if m := reStaticNumber.FindStringSubmatch(tripID); m != nil {
+	if m := reLabelNumber.FindStringSubmatch(label); m != nil {
 		return m[1]
 	}
-	if m := reLabelNumber.FindStringSubmatch(label); m != nil {
+	if m := reStaticNumber.FindStringSubmatch(tripID); m != nil {
 		return m[1]
 	}
 	return ldTrainNumber(tripID, label)

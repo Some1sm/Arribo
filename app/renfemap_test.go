@@ -686,3 +686,17 @@ func TestRenfeMapLDPerTrainFreshnessAndFallbackHonesty(t *testing.T) {
 		t.Fatalf("fallback train missing honesty fields: %s", toJSON(o))
 	}
 }
+
+// Four of 93 trains seen on 23 December 2026 had another number in the trip
+// than in the label, and Renfe's web map had the label's.
+func TestRenfeTrainNumberOfTheLabelFirst(t *testing.T) {
+	for _, c := range []struct{ trip, label, want string }{
+		{"5156X30531R15", "R15-15031", "15031"},
+		{"5156X15904R11", "R11-15904", "15904"},
+		{"5156X15904R11", "", "15904"},
+	} {
+		if got := renfeTrainNumber(c.trip, c.label); got != c.want {
+			t.Errorf("%s %s: %q, want %q", c.trip, c.label, got, c.want)
+		}
+	}
+}

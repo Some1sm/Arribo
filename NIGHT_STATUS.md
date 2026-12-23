@@ -1,6 +1,6 @@
 # Night 2 status
 
-Read this first after an interruption. The task: `/home/some1sm/arribo-night/PROMPT_NIGHT.md`. Branch `night2` (worktree `/home/some1sm/arribo-night/v4`), started from `origin/dev` at `21850a6d` (six commits ahead of `main`: speed limits, company names, Tordera/Torredembarra). Pushed only as `git push origin night2:night2`.
+Read this first after an interruption. The task: `/home/some1sm/arribo-night/PROMPT_NIGHT.md`. Branch `night2` (worktree `/home/some1sm/arribo-night/v4`), started from `origin/dev` at `21850a6d` (five commits ahead of `main`: speed limits, company names, Tordera/Torredembarra). Pushed only as `git push origin night2:night2`.
 
 Builds to compare: `/home/some1sm/arribo-night/night2/start-musl/` (starting point) and `x-musl/` (now). An hourly watchdog (Gemini Helium, scheduled task `5d3e0c57-9d14-4612-9f99-0f4423028be0`) wakes this thread if it stopped; it deletes itself once `NIGHT_REPORT.md` and `/home/some1sm/arribo-night/NIGHT_DONE` exist.
 
@@ -10,17 +10,14 @@ Builds to compare: `/home/some1sm/arribo-night/night2/start-musl/` (starting poi
 | --- | --- |
 | 1. interface faults | done, reviewed, fixed |
 | 2. wrong data | done, reviewed, fixed |
-| 3. lines we don't list | done; Renfe long distance merged, review of that merge pending |
-| 4. speed and memory | code done; final measurements running (`night2/final.log`), review pending |
-| 5. planner | done, merged; review of that merge pending |
+| 3. lines we don't list | done, reviewed, fixed |
+| 4. speed and memory | done, measured, reviewed, fixed |
+| 5. planner | done, reviewed, fixed |
 | 6. a week of delays | done, reviewed, fixed |
 
 ## Next
 
-1. Read the final measurements: `night2/interact/`, `night2/load/fin-*`, `night2/bench/fin*`.
-2. Fresh review of the Renfe, planner and part 4 differences; fix what is real.
-3. Whole checks on the last commit: gofmt, vet, Go, race, Node, web, docs, `compare/run-all.sh`, browser old against new.
-4. `NIGHT_REPORT.md`, then `NIGHT_DONE`.
+Nothing. The result is in [NIGHT_REPORT.md](NIGHT_REPORT.md); what goes live is decided by the owner of the repository.
 
 ## Decisions
 
@@ -30,6 +27,8 @@ Builds to compare: `/home/some1sm/arribo-night/night2/start-musl/` (starting poi
 - The fonts are served by us: no page asks Google for anything.
 - The home search asks for no streets (it never showed them): `/api/search/stops?q=…&streets=0`. Two web tests that pin that address were updated; they are as strict as before.
 - Overview paths are rounded to a grid of 9 m, inside the 25 m they are already simplified to.
+- A typed place name stands for one place, the one nearest the address found; "Girona" was a metro station of Barcelona.
+- The planner keeps a local train beside a faster AVE, although our own check calls that a fault: a booked seat of unknown price is no substitute.
 
 ## Failed or left out
 

@@ -52,7 +52,7 @@ func orderStationsAlongLine(stations []any, prof *rtLineProfile) {
 	})
 	for _, s := range stations {
 		o := s.(*Obj)
-		_, onLine := pos[strings.ToLower(jsString(o.Get("station")))]
+		_, onLine := pos[strings.ToLower(tidyName(jsString(o.Get("station"))))]
 		o.Set("onProfile", onLine)
 	}
 }

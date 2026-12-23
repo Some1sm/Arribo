@@ -376,3 +376,25 @@ func TestOrderStationsAlongLineAndHandlerDeterminism(t *testing.T) {
 		}
 	}
 }
+
+// A station the history writes another way is still on the line, in its place.
+func TestStationsOnTheLineHoweverWritten(t *testing.T) {
+	prof := &rtLineProfile{Directions: []rtLineDirection{{Stops: []*rtLineStop{
+		{Name: "Terrassa Nacions Unides"}, {Name: "Terrassa Estació del Nord"}, {Name: "Les Fonts"},
+	}}}}
+	st := []any{
+		O("station", "Les Fonts", "avgDelay", 1.0),
+		O("station", "Terrassa  Estació del nord", "avgDelay", 1.0),
+		O("station", "Elsewhere", "avgDelay", 1.0),
+	}
+	orderStationsAlongLine(st, prof)
+	want := []struct {
+		name string
+		on   bool
+	}{{"Terrassa  Estació del nord", true}, {"Les Fonts", true}, {"Elsewhere", false}}
+	for i, w := range want {
+		if o := st[i].(*Obj); o.Str("station") != w.name || truthy(o.Get("onProfile")) != w.on {
+			t.Errorf("%d: %q on the line: %v, want %q %v", i, o.Str("station"), truthy(o.Get("onProfile")), w.name, w.on)
+		}
+	}
+}
