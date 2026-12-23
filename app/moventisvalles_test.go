@@ -55,12 +55,12 @@ func TestMoventisSarbusNap1581RetiresMoventisVallesAndPreservesLleidaInterurban(
 	t.Setenv("NAP_API_KEY", "test-nap-key")
 
 	seeds := movVallesAllSeedLines()
-	wantSeeds := len(movVallesOutsideNap1581) + len(movLleidaInterurbanSeedLines)
+	wantSeeds := len(movVallesOutsideNap) + len(movLleidaInterurbanSeedLines)
 	if len(seeds) != wantSeeds {
 		t.Fatalf("movVallesAllSeedLines() with NAP 1581 active = %d, want %d (Cerdanyola CV1-CV5 + Lleida interurban)", len(seeds), wantSeeds)
 	}
 	for _, s := range seeds {
-		if !isLleidaInterurbanCode(s.Code) && !movVallesOutsideNap1581[s.ID] {
+		if !isLleidaInterurbanCode(s.Code) && !movVallesOutsideNap[s.ID] {
 			t.Fatalf("unexpected NAP-covered seed line when NAP 1581 active: %+v", s)
 		}
 	}

@@ -865,6 +865,11 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit tx: %w", err)
 	}
+	if agencyID == movSarbusAgencyID {
+		if err := movSarbusOwnIDs(ctx, db); err != nil {
+			return fmt.Errorf("sarbus ids: %w", err)
+		}
+	}
 	if _, err := db.ExecContext(ctx, gtfsIndexes); err != nil {
 		return fmt.Errorf("create indexes: %w", err)
 	}

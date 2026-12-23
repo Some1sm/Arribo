@@ -255,6 +255,10 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		if gps, ok := hifeLineBuses(op, info.ID, code, direction, now); ok {
 			buses, stale = gps, 0
 			source = hifeSourceName
+		} else if ambBuses, ambStale := ambLineBuses(info.ID, code, direction, now); len(ambBuses) > 0 {
+			// Soler i Sauret's motorway lines, which the AMB follows.
+			buses, stale = ambBuses, ambStale
+			source = "amb_gps_unofficial"
 		}
 	case movSarfaAgencyID, movCostaAgencyID, movTccAgencyID, movSarbusAgencyID, movVallesAgencyID:
 		// Moventis Sarfa / Costa / TCC / Sarbus / Vallès: non-live Sarbus routes (TAD,

@@ -17,6 +17,8 @@ package main
 //       Lleida:    Balaguer (ALS_3229, ALS_3703), Val d'Aran (BLB_1, BLB_2, ALS_9403..ALS_9405)
 //       Cross-border: Andorra (ALS_2209, ALS_2219, ALS_2241, ALS_2251, ALS_2267),
 //                     Occitanie liO (LIO_395, LIO_566, LIO_569)
+//       Barcelona by motorway: Soler i Sauret L57A and L61A (SSI_649, SSI_650), which the Generalitat's
+//                  file does not have; their live GPS is the AMB's
 //
 // All are official NAP static GTFS feeds (no public real-time source is known for
 // the others; noHistory: true). Opt-in with ARRIBO_CATALONIA_URBAN=1 (on in compose)
@@ -44,7 +46,7 @@ const (
 	tusSabadellFilter = "agency:TUS_"
 	rubibusFilter     = "agency:RUB_;agency_name:rubí,rubibus"
 	// Saved timetables carry this text: they are imported again when it changes.
-	atmUrbanFilter = "agency:VFP_,CUB_,SSL_,ABR_,FIG_,OLO_,ROS_,EMP_,PUI_,TTS_,CAL_,VAL_,AMP_,TOR_,TRD_,CUN_,MON_,PIE_,VHI_,MAC_,SUR_,FOG_,BIS_,MOR_;route:TEI_1648,TEI_529,TEI_530,TEI_531,TEI_532,ALS_3229,ALS_3703,BLB_1,BLB_2,ALS_9403,ALS_9404,ALS_9405,ALS_2241,ALS_2251,ALS_2267,ALS_2209,ALS_2219,LIO_395,LIO_566,LIO_569"
+	atmUrbanFilter = "agency:VFP_,CUB_,SSL_,ABR_,FIG_,OLO_,ROS_,EMP_,PUI_,TTS_,CAL_,VAL_,AMP_,TOR_,TRD_,CUN_,MON_,PIE_,VHI_,MAC_,SUR_,FOG_,BIS_,MOR_;route:TEI_1648,TEI_529,TEI_530,TEI_531,TEI_532,ALS_3229,ALS_3703,BLB_1,BLB_2,ALS_9403,ALS_9404,ALS_9405,ALS_2241,ALS_2251,ALS_2267,ALS_2209,ALS_2219,LIO_395,LIO_566,LIO_569,SSI_649,SSI_650"
 )
 
 var (
@@ -61,7 +63,7 @@ var (
 	atmUrbanOperator = operatorInfo{
 		ID: atmUrbanAgencyID, Name: "Urbans i altres (dades de l'ATM)", ShortName: "Urbans i altres",
 		Mode: "bus", Tier: "timetable", Method: "timetable",
-		Source: "Recorreguts i horaris oficials GTFS de 26 xarxes urbanes municipals (Figueres, Olot, Banyoles, Roses, Empuriabrava, Puigcerdà, Maçanet de la Selva, Tortosa, Calafell, Valls, Amposta, Torredembarra, Cunit, Mont-roig, Vandellòs i l'Hospitalet de l'Infant, la Bisbal del Penedès, Móra d'Ebre, Vilafranca, Martorell, Cubelles, Abrera, Tordera, Piera, Súria, Fogars de la Selva i Balaguer) i 13 rutes pirinenques i transfrontereres (Val d'Aran, Andorra i liO Occitanie) via ATM/T-mobilitat (NAP 2059); a Calafell, posició GPS del web d'HIFE (font no oficial).",
+		Source: "Recorreguts i horaris oficials GTFS de 26 xarxes urbanes municipals (Figueres, Olot, Banyoles, Roses, Empuriabrava, Puigcerdà, Maçanet de la Selva, Tortosa, Calafell, Valls, Amposta, Torredembarra, Cunit, Mont-roig, Vandellòs i l'Hospitalet de l'Infant, la Bisbal del Penedès, Móra d'Ebre, Vilafranca, Martorell, Cubelles, Abrera, Tordera, Piera, Súria, Fogars de la Selva i Balaguer) i 13 rutes pirinenques i transfrontereres (Val d'Aran, Andorra i liO Occitanie) i les línies per autopista L57A i L61A de Soler i Sauret via ATM/T-mobilitat (NAP 2059); a Calafell, posició GPS del web d'HIFE i, a les línies per autopista, de l'AMB (fonts no oficials).",
 	}
 )
 

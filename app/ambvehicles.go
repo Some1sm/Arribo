@@ -1326,11 +1326,11 @@ func cachedAmbRouteIndex(op *rtCatalogOp) map[string][]rtRoute {
 }
 
 func ambBusCatalogCandidates() []operatorInfo {
-	candidates := make([]operatorInfo, 0, 3+len(moventisNapOperators))
+	candidates := make([]operatorInfo, 0, 4+len(moventisNapOperators))
 	candidates = append(candidates, ambOperator)
 	candidates = append(candidates, moventisNapOperators...)
 	candidates = append(candidates, movVallesOperator)
-	candidates = append(candidates, gencatBusOperator)
+	candidates = append(candidates, gencatBusOperator, atmUrbanOperator)
 	return candidates
 }
 
@@ -1761,7 +1761,7 @@ func ambPrecomputedEntry(snap *ambVehSnapshot) *ambCatalogCacheEntry {
 	// Collect current loaded *rtCatalogOp pointers in candidate priority order
 	// using a stack buffer so cache hits perform zero heap allocations.
 	var opsBuf [16]*rtCatalogOp
-	nCand := 3 + len(moventisNapOperators)
+	nCand := 4 + len(moventisNapOperators)
 	var ops []*rtCatalogOp
 	if nCand <= len(opsBuf) {
 		ops = opsBuf[:nCand]
@@ -1785,6 +1785,7 @@ func ambPrecomputedEntry(snap *ambVehSnapshot) *ambCatalogCacheEntry {
 	}
 	ops[1+len(moventisNapOperators)] = loadOp(movVallesOperator.ID)
 	ops[2+len(moventisNapOperators)] = loadOp(gencatBusOperator.ID)
+	ops[3+len(moventisNapOperators)] = loadOp(atmUrbanOperator.ID)
 
 	ambCatalogCacheMu.RLock()
 	cached := ambCatalogCache

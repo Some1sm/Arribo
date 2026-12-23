@@ -6,13 +6,17 @@ package main
 //   - NAP 1577: Moventis Costa / Pujol (10 routes — Blanes, Lloret, Tossa, Malgrat)
 //   - NAP 1579: Moventis Autobusos de Lleida (14 routes — Lleida urban)
 //   - NAP 1580: Moventis TCC (8 routes — Sitges, Sant Sadurní, Garraf)
-//   - NAP 1581: Moventis Sarbus (58 routes — Vallès Occidental, Sant Cugat, Valldoreix)
+//   - NAP 2059 (ATM), routes SAB_*: Moventis Sarbus (28 routes — Sant Cugat, Valldoreix). Its own
+//     file, NAP 1581, had 58 routes until 22 December 2026 and now has 13, all of them AMB lines.
 //
 // Empresa Casas (NAP 1578, Maresme C-10..C-22) stays on the live moventis.es
 // poller (app/moventis.go) so Mataró/Maresme lines are not duplicated.
 // Opt-in with ARRIBO_MOVENTIS_ALL=1 (on in compose) and requires NAP_API_KEY.
 
 import (
+	"context"
+	"database/sql"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -53,7 +57,7 @@ var movTccOperator = operatorInfo{
 var movSarbusOperator = operatorInfo{
 	ID: movSarbusAgencyID, Name: "Moventis Sarbus", ShortName: "Sarbus",
 	Mode: "bus", Tier: "predicted", Method: "operator_prediction",
-	Source: "Previsions en temps real de Moventis Sarbus (Vallès Occidental i Sant Cugat, moventis.es, font no oficial), GPS AMB (font no oficial) quan és actiu i horaris oficials GTFS via NAP 1581.",
+	Source: "Previsions en temps real de Moventis Sarbus (Vallès Occidental i Sant Cugat, moventis.es, font no oficial), GPS AMB (font no oficial) quan és actiu i horaris oficials GTFS via ATM/T-mobilitat (NAP 2059).",
 }
 
 var moventisNapOperators = []operatorInfo{
@@ -67,12 +71,37 @@ var moventisNapOperators = []operatorInfo{
 var moventisNapFeeds = []struct {
 	agencyID string
 	napID    string
+	filter   string
 }{
-	{movSarfaAgencyID, "1576"},
-	{movCostaAgencyID, "1577"},
-	{movLleidaAgencyID, "1579"},
-	{movTccAgencyID, "1580"},
-	{movSarbusAgencyID, "1581"},
+	{movSarfaAgencyID, "1576", ""},
+	{movCostaAgencyID, "1577", ""},
+	{movLleidaAgencyID, "1579", ""},
+	{movTccAgencyID, "1580", ""},
+	{movSarbusAgencyID, "2059", movSarbusFilter},
+}
+
+// In the ATM's file every id of Sarbus is Moventis' own number with this in
+// front: route SAB_24 is line 24 of moventis.es.
+const (
+	movSarbusIDPrefix = "SAB_"
+	movSarbusFilter   = "agency:" + movSarbusIDPrefix
+)
+
+// movSarbusOwnIDs takes the prefix off the ids of a Sarbus timetable being
+// imported, because the predictions are asked for by Moventis' numbers, and the
+// dot off a line published as ".B4".
+func movSarbusOwnIDs(ctx context.Context, db *sql.DB) error {
+	n := len(movSarbusIDPrefix)
+	for _, c := range []struct{ table, column string }{
+		{"routes", "route_id"}, {"trips", "route_id"},
+		{"stops", "stop_id"}, {"stops", "parent_station"}, {"stop_times", "stop_id"},
+	} {
+		if _, err := db.ExecContext(ctx, fmt.Sprintf("UPDATE %[1]s SET %[2]s = substr(%[2]s, %[3]d) WHERE substr(%[2]s, 1, %[4]d) = ?", c.table, c.column, n+1, n), movSarbusIDPrefix); err != nil {
+			return err
+		}
+	}
+	_, err := db.ExecContext(ctx, "UPDATE routes SET short_name = ltrim(short_name, '. ')")
+	return err
 }
 
 const napDownloadBaseURL = "https://nap.transportes.gob.es/api/Fichero/download/"
@@ -94,13 +123,15 @@ func moventisNapSources() []rtSource {
 			tripEvery:     time.Minute,
 			staticURL:     napDownloadBaseURL + f.napID,
 			staticHeaders: map[string]string{"ApiKey": napKey},
-			noHistory:     true,
+
+			staticRouteFilter: f.filter,
+			noHistory:         true,
 		})
 	}
 	return out
 }
 
-// movSarbusNapActive reports whether NAP 1581 (moventis_sarbus) is enabled via
+// movSarbusNapActive reports whether the Sarbus timetable (moventis_sarbus) is enabled via
 // ARRIBO_MOVENTIS_ALL=1 + NAP_API_KEY or already loaded in rtCatalog.
 func movSarbusNapActive() bool {
 	if os.Getenv("ARRIBO_MOVENTIS_ALL") == "1" && strings.TrimSpace(os.Getenv("NAP_API_KEY")) != "" {
@@ -148,7 +179,7 @@ func profileTotalStops(prof *rtLineProfile) int {
 }
 
 // normalizeMovSarbusCatalog classifies TAD routes as on-demand services and
-// omits NAP 1581 routes without stop profiles (totalStops == 0, such as TAD CB).
+// omits routes without stop profiles (totalStops == 0, such as TAD CB).
 func normalizeMovSarbusCatalog(op *rtCatalogOp) *rtCatalogOp {
 	if op == nil || op.Profiles == nil {
 		return op

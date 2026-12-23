@@ -176,6 +176,9 @@ func someLinesLive(agencyID string) string {
 		if hifeEnabled() {
 			from = append(from, hifeAttribution)
 		}
+		if os.Getenv("ARRIBO_AMB_VEHICLES") == "1" && os.Getenv("AMB_API_KEY") != "" {
+			from = append(from, ambGpsAttribution)
+		}
 	}
 	return strings.Join(from, " · ")
 }

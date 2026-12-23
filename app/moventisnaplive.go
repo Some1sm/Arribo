@@ -895,10 +895,10 @@ func startMovNapLivePoller() (stop func()) {
 					}
 				}
 				if vallesOn {
-					// moventis_valles holds every Vallès seed while NAP 1581 is
-					// off, and only the lines it does not publish (Cerdanyola
-					// CV1-CV5) while it is on; either way its hubs share the
-					// budget with the Lleida interurban lines.
+					// moventis_valles holds every Vallès seed while the Sarbus
+					// timetable is off, and only the lines it does not have
+					// while it is on; either way its hubs share the budget
+					// with the Lleida interurban lines.
 					var vallesOp, lleidaOp *rtCatalogOp
 					if v, ok := rtCatalog.Load(movVallesAgencyID); ok {
 						vallesOp = filterMovVallesOpForNap(v.(*rtCatalogOp))

@@ -257,8 +257,8 @@ func hasNonEmptyRtCatalog(agencyID string) bool {
 
 func syncSecondaryRtCatalogs(agencyID string) {
 	if agencyID == movSarbusAgencyID {
-		// NAP 1581 now owns Sarbus: shrink moventis_valles to the lines it
-		// does not publish (Cerdanyola CV1-CV5), or drop it if none loaded.
+		// The timetable now owns its lines: shrink moventis_valles to the ones
+		// it does not have, or drop it if none loaded.
 		if st := movLleidaInterurbanStatic.Load(); st != nil {
 			publishMovVallesAndLleidaStatic(st)
 		} else {

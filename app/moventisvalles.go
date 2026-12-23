@@ -276,23 +276,43 @@ func movVallesCachePath() string {
 	return filepath.Join(movCacheDir(), "valles_static.json")
 }
 
-// movVallesOutsideNap1581 holds the Moventis ID_LINEA of Vallès seed lines
-// that NAP 1581 (moventis_sarbus) does not publish: the Cerdanyola del Vallès
-// urban lines CV1-CV5. When Sarbus is served from NAP these stay on the
-// GetTrayectos path under moventis_valles; every other Vallès seed is retired
-// in favour of the NAP feed.
-var movVallesOutsideNap1581 = map[int]bool{718: true, 719: true, 720: true, 721: true, 722: true}
+// movVallesOutsideNap holds the Moventis ID_LINEA of the Vallès seed lines that
+// have never been in the Sarbus timetable (moventis_sarbus): the Cerdanyola del
+// Vallès urban lines CV1-CV5.
+var movVallesOutsideNap = map[int]bool{718: true, 719: true, 720: true, 721: true, 722: true}
+
+// movSarbusLineIDs returns the Moventis line ids of the Sarbus timetable, none
+// while it has not been read.
+func movSarbusLineIDs() map[int]string {
+	v, ok := rtCatalog.Load(movSarbusAgencyID)
+	if !ok {
+		return nil
+	}
+	ids, _ := movNapLineMaps(v.(*rtCatalogOp))
+	return ids
+}
+
+// movVallesOwns reports whether a Vallès seed line is moventis_valles' own right
+// now, on the GetTrayectos path: every line the Sarbus timetable does not have.
+// Until that timetable has been read, only CV1-CV5 are sure.
+func movVallesOwns(id int, sarbus map[int]string) bool {
+	if movVallesOutsideNap[id] {
+		return true
+	}
+	_, has := sarbus[id]
+	return len(sarbus) > 0 && !has
+}
 
 // movVallesRouteActive reports whether a moventis_valles catalog route is owned
-// by moventis_valles right now. While NAP 1581 (moventis_sarbus) is active,
-// only routes outside NAP 1581 (Cerdanyola CV1-CV5) remain active here so
-// stale pre-NAP catalog entries cannot be polled or duplicated.
+// by moventis_valles right now. While the Sarbus timetable (moventis_sarbus) is
+// active, its lines are not active here, so they cannot be polled or listed twice.
 func movVallesRouteActive(r rtRoute) bool {
 	if !movSarbusNapActive() {
 		return true
 	}
+	sarbus := movSarbusLineIDs()
 	for _, raw := range r.RouteIDs {
-		if id, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && movVallesOutsideNap1581[id] {
+		if id, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && movVallesOwns(id, sarbus) {
 			return true
 		}
 	}
@@ -303,8 +323,8 @@ func movVallesRouteActive(r rtRoute) bool {
 	return false
 }
 
-// filterMovVallesOpForNap returns vallesOp unchanged when NAP 1581 is inactive,
-// or a shallow copy restricted to routes outside NAP 1581 (nil if none).
+// filterMovVallesOpForNap returns vallesOp unchanged when the Sarbus timetable
+// is inactive, or a shallow copy without its routes (nil if none is left).
 func filterMovVallesOpForNap(vallesOp *rtCatalogOp) *rtCatalogOp {
 	if vallesOp == nil || !movSarbusNapActive() {
 		return vallesOp
@@ -332,17 +352,18 @@ func filterMovVallesOpForNap(vallesOp *rtCatalogOp) *rtCatalogOp {
 }
 
 // movVallesActiveSeedLines returns the Vallès seed lines that moventis_valles
-// owns right now: all of them while NAP 1581 is inactive, otherwise only the
-// lines NAP 1581 does not cover.
+// owns right now: all of them while the Sarbus timetable is inactive, otherwise
+// only the lines it does not have.
 func movVallesActiveSeedLines() []movLine {
 	if !movSarbusNapActive() {
 		out := make([]movLine, len(movVallesSeedLines))
 		copy(out, movVallesSeedLines)
 		return out
 	}
-	out := make([]movLine, 0, len(movVallesOutsideNap1581))
+	sarbus := movSarbusLineIDs()
+	out := make([]movLine, 0, len(movVallesSeedLines))
 	for _, l := range movVallesSeedLines {
-		if movVallesOutsideNap1581[l.ID] {
+		if movVallesOwns(l.ID, sarbus) {
 			out = append(out, l)
 		}
 	}
@@ -577,8 +598,8 @@ func publishMovVallesAndLleidaStatic(s *movStatic) {
 	movVallesPublishCalls.Add(1)
 	snap := cloneMovStaticShallow(s)
 	movLleidaInterurbanStatic.Store(snap)
-	// With NAP 1581 active only the lines it does not publish (Cerdanyola
-	// CV1-CV5) remain here, so Sarbus routes are never listed twice.
+	// With the Sarbus timetable active only the lines it does not have remain
+	// here, so Sarbus routes are never listed twice.
 	vallesOp := buildMovCatalogFromStatic(movVallesAgencyID, movVallesActiveSeedLines(), snap)
 	if len(vallesOp.Lines) > 0 {
 		storeRTCatalog(movVallesAgencyID, vallesOp)
@@ -598,8 +619,8 @@ func publishMovVallesAndLleidaStatic(s *movStatic) {
 func syncMovVallesOnCatalogStore(agencyID string) {
 	switch agencyID {
 	case movSarbusAgencyID:
-		// NAP 1581 now owns Sarbus: shrink moventis_valles to the lines it
-		// does not publish (Cerdanyola CV1-CV5), or drop it if none loaded.
+		// The timetable now owns its lines: shrink moventis_valles to the ones
+		// it does not have, or drop it if none loaded.
 		if st := movLleidaInterurbanStatic.Load(); st != nil {
 			publishMovVallesAndLleidaStatic(st)
 		} else {

@@ -66,7 +66,7 @@ Arribo! integrates operators across four data tiers (each gated by environment t
 
 ### Timetable-Only (`timetable`)
 - **Bus Interurbà Generalitat (`gencat_bus`):** Catalonia-wide interurban GTFS schedules (`ARRIBO_GENCAT_BUS=1`, enriched with live AMB GPS where available).
-- **Moventis Sarbus (`moventis_sarbus`, NAP 1581):** AMB Sud lines (enriched with live AMB GPS via `ARRIBO_AMB_VEHICLES=1`).
+- **Moventis Sarbus (`moventis_sarbus`, NAP 2059):** the Valldoreix lines and the on-demand ones; the Sant Cugat lines have live stop predictions.
 - **EMT Tarragona** (`ARRIBO_TARRAGONA=1`, NAP 1694) and **Catalonia urban networks** (`ARRIBO_CATALONIA_URBAN=1`: TUS Sabadell, TMESA Terrassa, plus 18 ATM/T-mobilitat urban networks).
 
 See [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md) for the complete provenance ledger (exact endpoints, NAP file IDs, official vs. unofficial status, rate-limit rules, and verified static-only operators), and [docs/TRACKING.md](docs/TRACKING.md) for how well each provider and line is tracked and where work would help most.
