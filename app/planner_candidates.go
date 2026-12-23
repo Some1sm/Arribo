@@ -3,7 +3,6 @@ package main
 import (
 	"math"
 	"strings"
-	"time"
 )
 
 type cachedCandidate struct {
@@ -172,13 +171,13 @@ func (r *TransitRouter) candidateJourneys(candidates []cachedCandidate, origByID
 // again.
 const (
 	vagueSearchSize = 2000
-	vagueSearchKeep = time.Minute
+	vagueSearchKeep = 60 * 1000 // ms
 )
 
 type vagueSearch struct {
 	key        string
 	candidates []cachedCandidate
-	at         time.Time
+	at         float64 // nowMs
 }
 
 func (r *TransitRouter) cachedCandidates(key string, orig, dest []*stopCand) []cachedCandidate {
@@ -190,7 +189,7 @@ func (r *TransitRouter) cachedCandidates(key string, orig, dest []*stopCand) []c
 	}
 	candidates := r.buildCandidates(orig, dest)
 	if len(candidates) > vagueSearchSize {
-		r.vague = vagueSearch{key, candidates, time.Now()}
+		r.vague = vagueSearch{key, candidates, float64(nowMs())}
 		return candidates
 	}
 	r.candidateCache.Set(key, candidates)
@@ -200,8 +199,8 @@ func (r *TransitRouter) cachedCandidates(key string, orig, dest []*stopCand) []c
 	return candidates
 }
 
-func (r *TransitRouter) dropVagueSearch(now time.Time) {
-	if now.Sub(r.vague.at) >= vagueSearchKeep {
+func (r *TransitRouter) dropVagueSearch(now float64) {
+	if now-r.vague.at >= vagueSearchKeep {
 		r.vague = vagueSearch{}
 	}
 }

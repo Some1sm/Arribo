@@ -7,8 +7,6 @@ package main
 // punctuality), and one is made per value of a parameter such as `hours`, so
 // a limit on their number alone let forgotten ones pile up.
 
-import "time"
-
 const (
 	responseCacheFreshMs  = 60 * 1000
 	responseCacheMaxBytes = 8 << 20 // per cache, as estimated by approxBytes
@@ -103,11 +101,10 @@ func (s *Server) storeMonthly(key string, data any, at float64) {
 }
 
 // sweepResponseCaches forgets the answers nobody asked for again, which no
-// later insert would drop.
-func (s *Server) sweepResponseCaches(now time.Time) {
+// later insert would drop. ms is the time of nowMs, the clock of the entries.
+func (s *Server) sweepResponseCaches(ms float64) {
 	s.w.mu.Lock()
 	defer s.w.mu.Unlock()
-	ms := float64(now.UnixMilli())
 	dropExpiredResponses(s.operatorCache, ms, responseCacheFreshMs)
 	dropExpiredResponses(s.gpsGapCache, ms, responseCacheFreshMs)
 	dropExpiredResponses(s.inspectCache, ms, inspectCacheTTLMs)
@@ -117,7 +114,7 @@ func (s *Server) sweepResponseCaches(now time.Time) {
 	s.w.fr.dropExpiredStats(ms)
 	s.w.tracker.dropExpiredStopBoards(ms)
 	if s.router != nil {
-		s.router.dropVagueSearch(now)
+		s.router.dropVagueSearch(ms)
 	}
 }
 

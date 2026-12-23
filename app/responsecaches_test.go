@@ -47,8 +47,7 @@ func TestStoreResponseIsBoundedInBytes(t *testing.T) {
 func TestSweepResponseCachesKeepsEachForItsOwnTime(t *testing.T) {
 	s := newTestServer(t, nil)
 	s.monthlyCache = newJSMap()
-	now := time.Now()
-	at := float64(now.UnixMilli())
+	at := float64(nowMs())
 	fill := func() {
 		s.storeOperatorCache("k", O(), at)
 		s.storeGpsGapCache("k", O(), at)
@@ -67,7 +66,7 @@ func TestSweepResponseCachesKeepsEachForItsOwnTime(t *testing.T) {
 		{10 * time.Minute, [5]int{0, 0, 0, 0, 1}},
 		{30 * time.Minute, [5]int{0, 0, 0, 0, 0}},
 	} {
-		s.sweepResponseCaches(now.Add(step.after))
+		s.sweepResponseCaches(at + float64(step.after.Milliseconds()))
 		got := [5]int{s.operatorCache.Len(), s.gpsGapCache.Len(), s.inspectCache.Len(), s.incidentCache.Len(), s.monthlyCache.Len()}
 		if got != step.want {
 			t.Fatalf("after %v: %v entries, want %v", step.after, got, step.want)
@@ -203,11 +202,11 @@ func TestOnlyTheLastVagueSearchIsKept(t *testing.T) {
 	if string(toJSON(first)) != string(toJSON(again)) {
 		t.Fatal("the same search gave another answer")
 	}
-	r.dropVagueSearch(r.vague.at.Add(vagueSearchKeep - time.Second))
+	r.dropVagueSearch(r.vague.at + vagueSearchKeep - 1)
 	if r.vague.candidates == nil {
 		t.Fatal("dropped too soon")
 	}
-	r.dropVagueSearch(r.vague.at.Add(vagueSearchKeep))
+	r.dropVagueSearch(r.vague.at + vagueSearchKeep)
 	if r.vague.candidates != nil || r.vague.key != "" {
 		t.Fatal("not dropped")
 	}

@@ -1369,7 +1369,7 @@ func runServer() int {
 		return 1
 	}
 	s.stopMemTrim = stopMemTrim
-	addIdleSweep(s.sweepResponseCaches)
+	addIdleSweep(func(time.Time) { s.sweepResponseCaches(float64(nowMs())) })
 	addIdleSweep(sweepCompression)
 	port := os.Getenv("PORT")
 	if port == "" {
