@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"arribo/internal/sqlitec"
 )
@@ -22,8 +23,7 @@ const (
 
 // railStop is what a ride says of a stop it starts or ends at.
 type railStop struct {
-	id, name string // the name tidied
-	written  string // the name as the file has it
+	id, name string // the name as the file has it
 	key      string // station: the parent stop, or itself
 	lat, lon float64
 }
@@ -47,7 +47,7 @@ func (r *railStops) stop(id string) railStop {
 	if i, ok := r.byID[id]; ok {
 		return r.all[i]
 	}
-	return railStop{name: tidyName(id), key: id}
+	return railStop{name: id, key: id}
 }
 
 var railStopCache sync.Map // agency -> *railStops, replaced with its timetable
@@ -121,29 +121,52 @@ func railStopsOf(ctx context.Context, agency string, t *rtTimetable) (*railStops
 	}
 	out := &railStops{of: t, byID: map[string]int32{}, calls: map[string]railCalls{}}
 	texts := textsOnce{}
-	rows, err := t.db.QueryContext(ctx, `SELECT stop_id, COALESCE(name, stop_id), COALESCE(NULLIF(parent_station, ''), stop_id),
+	// Any error is one: half the stops would put the others at the point 0, 0.
+	err := eachRow(ctx, t.db, `SELECT stop_id, COALESCE(name, stop_id), COALESCE(NULLIF(parent_station, ''), stop_id),
 	    COALESCE(lat, 0), COALESCE(lon, 0)
-	  FROM stops ORDER BY lat`)
+	  FROM stops ORDER BY lat`, nil, func(w *sqlitec.Row) bool {
+		s := railStop{id: texts.of(w.Text(0)), name: texts.of(w.Text(1)), key: texts.of(w.Text(2)), lat: w.Float(3), lon: w.Float(4)}
+		out.byID[s.id] = int32(len(out.all))
+		out.all = append(out.all, s)
+		return true
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var s railStop
-		if rows.Scan(&s.id, &s.written, &s.key, &s.lat, &s.lon) != nil {
-			continue
-		}
-		s.id, s.written, s.key = texts.of(s.id), texts.of(s.written), texts.of(s.key)
-		s.name = tidyName(s.written)
-		out.byID[s.id] = int32(len(out.all))
-		out.all = append(out.all, s)
-	}
 	out.all = slices.Clone(out.all) // without the room left for more
-	if err := rows.Err(); err != nil {
-		return nil, err // half the stops would put the others at the point 0, 0
-	}
 	railStopCache.Store(agency, out)
 	return out, nil
+}
+
+const railWarmEvery = 5 * time.Second
+
+// keepPlannerReady reads what the planner needs to know of its timetables, and
+// of the places a search can name, after a start and when a new file arrives, so
+// that no visitor waits for it. Once read, a round costs next to nothing.
+func keepPlannerReady(ctx context.Context) {
+	wait := time.NewTimer(3 * time.Second)
+	defer wait.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-wait.C:
+		}
+		for _, op := range railPlanOperators() {
+			if ctx.Err() != nil {
+				return
+			}
+			recoverRun("RailPlan:readAhead", func() {
+				if t, err := sharedRailTT.get(op.ID); err == nil {
+					if _, err := railStopsOf(ctx, op.ID, t); err == nil {
+						t.feedHorizon(ctx)
+					}
+				}
+			})
+		}
+		recoverRun("RailPlan:readAhead", func() { getCatalogSearchSnapshot() })
+		wait.Reset(railWarmEvery)
+	}
 }
 
 // railTidyNames tidies each headsign once, not on every row that carries it.
@@ -204,7 +227,7 @@ func (k *Worker) addDoorStops(ctx context.Context, ends map[string]railEnd, lat,
 				if _, seen := ends[ag+"\x00"+s.id]; seen || m > railDoorM || railWalkExceedsMax(m, maxWalk) {
 					continue
 				}
-				near = append(near, railEnd{Agency: ag, StopID: s.id, Name: s.written, Lat: s.lat, Lon: s.lon,
+				near = append(near, railEnd{Agency: ag, StopID: s.id, Name: s.name, Lat: s.lat, Lon: s.lon,
 					PointLat: lat, PointLon: lon, PointName: name, WalkM: math.Round(m)})
 			}
 			sort.Slice(near, func(i, j int) bool {

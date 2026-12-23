@@ -74,6 +74,7 @@ func (r *railRowReader) stop(id []byte) *railRowStop {
 	if !ok {
 		s = &railRowStop{id: string(id)}
 		s.railStop = r.stops.stop(s.id)
+		s.name = tidyName(s.name)
 		s.key = r.agency + ":" + s.railStop.key
 		r.known[s.id] = s
 	}

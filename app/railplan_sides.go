@@ -9,10 +9,14 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 )
 
-const railPruneRatio = 2 // the larger end waits for the other when it is that much larger
+const (
+	railPruneRatio = 2   // the larger end waits for the other when it is that much larger
+	railPruneRows  = 500 // and has this many rides, when that is known
+)
 
 // railSide is one end of a journey: its stops and the rides read there.
 type railSide struct {
@@ -166,6 +170,8 @@ func (k *Worker) readRailSides(ctx context.Context, orig, dest *railSide, from, 
 	}
 	if smallRows+bigRows == 0 {
 		smallRows, bigRows = smallStops, bigStops
+	} else if bigRows < railPruneRows {
+		prune = false
 	}
 	if !prune || directOnly || bigRows < railPruneRatio*smallRows {
 		r.read(orig, from, leaveTo, nil, true)
@@ -206,7 +212,7 @@ func (k *Worker) middleRides(ctx context.Context, first []railLeg, bridges map[s
 func (r *railReader) stopsMeeting(legs []railLeg, leaving bool, platforms map[string][]string, agencies []string) (map[string][]string, error) {
 	type place struct{ lat, lon float64 }
 	cell := func(lat, lon float64) [2]int { return [2]int{int(math.Floor(lat * 200)), int(math.Floor(lon * 150))} }
-	places := map[[2]int][]place{}
+	places := map[[2]int][]place{} // by the cells around each
 	type stopOf struct{ agency, id string }
 	stations, seen := map[string]bool{}, map[stopOf]bool{}
 	for i := range legs {
@@ -218,21 +224,18 @@ func (r *railReader) stopsMeeting(legs []railLeg, leaving bool, platforms map[st
 		if key := (stopOf{l.Agency, id}); !seen[key] {
 			seen[key], stations[station] = true, true
 			c := cell(at.lat, at.lon)
-			places[c] = append(places[c], at)
-		}
-	}
-	meets := func(s *railStop) bool {
-		c := cell(s.lat, s.lon)
-		for dy := -1; dy <= 1; dy++ {
-			for dx := -1; dx <= 1; dx++ {
-				for _, p := range places[[2]int{c[0] + dy, c[1] + dx}] {
-					if distM(p.lat, p.lon, s.lat, s.lon) <= railChangeWalkMaxM {
-						return true
-					}
+			for dy := -1; dy <= 1; dy++ {
+				for dx := -1; dx <= 1; dx++ {
+					near := [2]int{c[0] + dy, c[1] + dx}
+					places[near] = append(places[near], at)
 				}
 			}
 		}
-		return false
+	}
+	meets := func(s *railStop) bool {
+		return slices.ContainsFunc(places[cell(s.lat, s.lon)], func(p place) bool {
+			return distM(p.lat, p.lon, s.lat, s.lon) <= railChangeWalkMaxM
+		})
 	}
 	out := make(map[string][]string, len(agencies))
 	for _, ag := range agencies {
@@ -246,9 +249,15 @@ func (r *railReader) stopsMeeting(legs []railLeg, leaving bool, platforms map[st
 			if stops, err = railStopsOf(r.ctx, ag, t); err != nil {
 				return
 			}
+			own := map[string]bool{} // this operator's stations, as its stops name them
+			for station := range stations {
+				if key, ok := strings.CutPrefix(station, ag+":"); ok {
+					own[key] = true
+				}
+			}
 			ids := slices.Clone(platforms[ag])
 			for i := range stops.all {
-				if s := &stops.all[i]; stations[ag+":"+s.key] || meets(s) {
+				if s := &stops.all[i]; own[s.key] || meets(s) {
 					ids = append(ids, s.id)
 				}
 			}

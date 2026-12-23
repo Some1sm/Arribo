@@ -721,7 +721,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 	var itins []railItin
 	var queryErr error
 	enough := false
-	if railEndsApart(origins, dests) < railQuickMaxM {
+	if quickLookPays(origins, dests) {
 		itins, queryErr = runPlan(railPlanQuickWindow, railPlanQuickWindow, false)
 		var direct bool
 		enough, direct = railQuickEnough(sureRailItins(itins), depart+railPlanQuickWindow, preference)

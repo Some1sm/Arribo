@@ -13,7 +13,16 @@ import (
 const (
 	railLegsDayLimit = 20000   // rows read per operator and service day, as in buildRailLegsSQL
 	railQuickMaxM    = 45000.0 // ends further apart are not settled by the first look
+	railQuickFewM    = 7000.0  // nor these, when few stops serve them
+	railQuickFew     = 40
 )
+
+// quickLookPays is whether what arrives soon is likely to be enough: between
+// two towns with few stops it is not, and both looks would be needed.
+func quickLookPays(origins, dests map[string]railEnd) bool {
+	apart := railEndsApart(origins, dests)
+	return apart < railQuickFewM || (apart < railQuickMaxM && len(origins)+len(dests) > railQuickFew)
+}
 
 // railLook is what was read of one operator's timetable: the rides of a window.
 type railLook struct {

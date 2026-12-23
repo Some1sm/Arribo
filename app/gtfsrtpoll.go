@@ -1131,6 +1131,7 @@ func startGtfsRtPollers() (stop func()) {
 		defer wg.Done()
 		runTimetableRefresher(ctx, srcs)
 	}(srcs)
+	wg.Go(func() { keepPlannerReady(ctx) })
 	live := append([]*rtPoller(nil), gtfsRtPollers...)
 	rtLivePollers.Store(&live)
 	log.Printf("[GTFS-RT] polling %d operators (ARRIBO_GTFSRT=1)", len(gtfsRtPollers))
