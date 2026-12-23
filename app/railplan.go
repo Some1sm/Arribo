@@ -1851,10 +1851,10 @@ func railLegGeometryAndStops(
 			st := d.Stops[k]
 			interStops = append(interStops, stopObj(st.ID, st.Name, st.Lat, st.Lon))
 		}
-		if len(d.Geometry) >= 2 {
+		if path := d.path(); len(path) >= 2 {
 			nearestPt := func(lat, lon float64) int {
 				best, bestD := 0, math.MaxFloat64
-				for j, g := range d.Geometry {
+				for j, g := range path {
 					if dist := distM(lat, lon, g[0], g[1]); dist < bestD {
 						bestD = dist
 						best = j
@@ -1868,7 +1868,7 @@ func railLegGeometryAndStops(
 				poly = make([]any, 0, gj-gi+3)
 				poly = append(poly, pt(boardLat, boardLon))
 				for k := gi; k <= gj; k++ {
-					poly = append(poly, pt(d.Geometry[k][0], d.Geometry[k][1]))
+					poly = append(poly, pt(path[k][0], path[k][1]))
 				}
 				poly = append(poly, pt(alightLat, alightLon))
 				return interStops, poly, d.GeometryFromStops

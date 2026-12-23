@@ -276,6 +276,7 @@ func (c *vehicleSampleCache) slice(rdr *dbReader, vehicleID string, fromTs, toTs
 // which sees the windows in the batches' order, not in their own.
 func (rdr *dbReader) eachWindowSamples(windows []vehicleTimeWindow, needSchedTime func(i int) bool, fn func(i int, rows []vehicleSample)) error {
 	ranges := mergeVehicleWindows(windows)
+	var spare [phantomBatchMaxRanges][]vehicleSample // the lists of the batch before, to fill again
 	inRange := make([][]int, len(ranges))
 	for i, w := range windows {
 		at := sort.Search(len(ranges), func(j int) bool {
@@ -287,6 +288,9 @@ func (rdr *dbReader) eachWindowSamples(windows []vehicleTimeWindow, needSchedTim
 	for start := 0; start < len(ranges); start += phantomBatchMaxRanges {
 		end := min(start+phantomBatchMaxRanges, len(ranges))
 		sched := slices.ContainsFunc(inRange[start:end], func(is []int) bool { return slices.ContainsFunc(is, needSchedTime) })
+		for i := range ranges[start:end] {
+			ranges[start+i].rows = spare[i]
+		}
 		cache, err := rdr.loadVehicleRanges(ranges[start:end], sched, phantomCacheMaxTotalRows)
 		if err != nil {
 			return err
@@ -300,6 +304,9 @@ func (rdr *dbReader) eachWindowSamples(windows []vehicleTimeWindow, needSchedTim
 				}
 				fn(i, rows)
 			}
+		}
+		for i := range ranges[start:end] {
+			spare[i] = ranges[start+i].rows[:0]
 		}
 		clear(ranges[start:end])
 	}

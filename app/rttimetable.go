@@ -319,7 +319,8 @@ type rtLineDirection struct {
 	DirectionID int
 	Headsign    string
 	Stops       []*rtLineStop // shared between the lines that pass there: never changed in place
-	Geometry    [][2]float64  // [lat, lon]
+	Geometry    [][2]float64  // [lat, lon]; read it with path()
+	packed      packedPath    // the same once published, when Geometry is nil
 	// No published path; ByRoad: it follows the likely road all the same (roadshapes.go).
 	GeometryFromStops, GeometryByRoad bool
 	Trips                             int    // trips of the line in this direction in the timetable
@@ -475,7 +476,10 @@ func (t *rtTimetable) lineProfiles(ctx context.Context) ([]rtLineProfile, error)
 				}
 			}
 			if len(d.Geometry) < 2 {
-				d.Geometry, d.GeometryFromStops = make([][2]float64, 0, len(d.Stops)), true
+				d.Geometry, d.GeometryFromStops = nil, true
+				if len(d.Stops) > 0 {
+					d.Geometry = make([][2]float64, 0, len(d.Stops))
+				}
 				for _, s := range d.Stops {
 					d.Geometry = append(d.Geometry, [2]float64{s.Lat, s.Lon})
 				}

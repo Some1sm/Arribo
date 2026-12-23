@@ -174,14 +174,14 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		} else {
 			stops = stopsJSON(*sel)
 		}
-		coords, fromStops, byRoad = sel.Geometry, sel.GeometryFromStops, sel.GeometryByRoad
+		coords, fromStops, byRoad = sel.path(), sel.GeometryFromStops, sel.GeometryByRoad
 		if !isBoth {
 			directionName = dirName(*sel)
 		}
 	}
 	var secCoords, secStops any = nil, nil
 	if isBoth && len(dirs) > 1 {
-		secCoords = dirs[1].Geometry
+		secCoords = dirs[1].path()
 		if len(allDirections) < 2 {
 			secStops = stopsJSON(dirs[1])
 		}

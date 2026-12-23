@@ -629,7 +629,16 @@ func (s *backwardLegScanner) finish() ([]*Obj, bool) {
 	return s.legs, s.hitCap
 }
 
-type phantomCands struct{ drops, changes, rises []*Obj }
+// phantomCand is a sample that differs from the bus's previous one in a way
+// that may be the edge of a phantom stretch.
+type phantomCand struct {
+	vehicleID         string
+	kind, prevKind    *delayKind
+	ts, delay         float64
+	prevTs, prevDelay float64
+}
+
+type phantomCandRows struct{ drops, changes, rises []phantomCand }
 
 func sqlStr(v any) string {
 	if v == nil {
@@ -641,18 +650,14 @@ func sqlStr(v any) string {
 	return jsString(v)
 }
 
-func (r *dbReader) scanPhantomCandidates(sc lineScope, collectBacks bool) (phantomCands, []*Obj, error) {
-	return r.scanPhantomCandidatesWithStopIndex(sc, collectBacks, nil)
-}
-
 // phantomScan is the scope of lineScope for the phantom finders: every valid
 // sample of a named vehicle.
 func (s lineScope) phantomScan() delayScan {
 	return delayScan{rowScope: rowScope{since: s.since, until: s.until, where: s.lineWhereSQL, args: s.lineParams}, namedVehicle: true}
 }
 
-func (r *dbReader) scanPhantomCandidatesWithStopIndex(sc lineScope, collectBacks bool, stopIndex StopIndexFn) (phantomCands, []*Obj, error) {
-	pc := phantomCands{drops: []*Obj{}, changes: []*Obj{}, rises: []*Obj{}}
+func (r *dbReader) scanPhantomCandidatesWithStopIndex(sc lineScope, collectBacks bool, stopIndex StopIndexFn) (phantomCandRows, []*Obj, error) {
+	var pc phantomCandRows
 	var backScanner *backwardLegScanner
 	if collectBacks {
 		if stopIndex == nil {
@@ -673,11 +678,7 @@ func (r *dbReader) scanPhantomCandidatesWithStopIndex(sc lineScope, collectBacks
 			isChange := dir != "" && prevDir != "" && dir != prevDir
 			isRise := prevDly >= jumpFromMinMins && delay-prevDly >= jumpMinMins && ts-prevTs <= jumpMaxGapMs && (delay-prevDly)*60000 > (ts-prevTs)+jumpSlackMins*60000
 			if isDrop || isChange || isRise {
-				row := O(
-					"vehicleId", d.vehicleID, "lineCode", k.lineUpper,
-					"direction", k.directionAny, "timestamp", ts, "delayMins", delay,
-					"prevTs", prevTs, "prevDelay", prevDly, "prevDirection", prevKind.directionAny,
-				)
+				row := phantomCand{vehicleID: d.vehicleID, kind: k, prevKind: prevKind, ts: ts, delay: delay, prevTs: prevTs, prevDelay: prevDly}
 				if isDrop {
 					pc.drops = append(pc.drops, row)
 				}
@@ -695,7 +696,7 @@ func (r *dbReader) scanPhantomCandidatesWithStopIndex(sc lineScope, collectBacks
 		}
 		return nil
 	}); err != nil {
-		return phantomCands{}, nil, err
+		return phantomCandRows{}, nil, err
 	}
 	if backScanner == nil {
 		return pc, nil, nil
@@ -705,11 +706,6 @@ func (r *dbReader) scanPhantomCandidatesWithStopIndex(sc lineScope, collectBacks
 		log.Printf("[HistoryDB] findBackwardLegsDB hit row cap %d", backwardLegRowCap)
 	}
 	return pc, backs, nil
-}
-
-func (r *dbReader) phantomCandidates(sc lineScope) (phantomCands, error) {
-	pc, _, err := r.scanPhantomCandidates(sc, false)
-	return pc, err
 }
 
 func (r *dbReader) findBackwardLegsDB(sc lineScope) ([]*Obj, error) {
@@ -739,12 +735,15 @@ func (r *dbReader) findPhantomStretches(sc lineScope) (*phantomStretches, error)
 	if err != nil {
 		return nil, err
 	}
-	dhPairs := qualifyingDeadheadPairs(c.changes)
+	changes := make([]deadheadChangeCand, len(c.changes))
+	for i, d := range c.changes {
+		changes[i] = deadheadChangeCand{vehicleID: d.vehicleID, lineCode: d.kind.lineUpper, direction: d.kind.direction.String, timestamp: d.ts}
+	}
+	dhPairs := qualifyingDeadheadPairsTyped(changes)
 	// The windows of the drops, the pairs and the rises, in that order.
 	windows := make([]vehicleTimeWindow, 0, len(c.drops)+len(dhPairs)+len(c.rises))
 	for _, d := range c.drops {
-		ts := jsNumber(d.Get("timestamp"))
-		windows = append(windows, vehicleTimeWindow{vehicleID: jsString(d.Get("vehicleId")), fromTs: ts - 3*3600*1000, toTs: ts})
+		windows = append(windows, vehicleTimeWindow{vehicleID: d.vehicleID, fromTs: d.ts - 3*3600*1000, toTs: d.ts})
 	}
 	firstPair := len(windows)
 	for _, p := range dhPairs {
@@ -752,10 +751,9 @@ func (r *dbReader) findPhantomStretches(sc lineScope) (*phantomStretches, error)
 	}
 	firstRise := len(windows)
 	for _, r := range c.rises {
-		pts := jsNumber(r.Get("prevTs"))
-		windows = append(windows, vehicleTimeWindow{vehicleID: jsString(r.Get("vehicleId")), fromTs: pts, toTs: math.Min(sc.until, pts+3*3600*1000)})
+		windows = append(windows, vehicleTimeWindow{vehicleID: r.vehicleID, fromTs: r.prevTs, toTs: math.Min(sc.until, r.prevTs+3*3600*1000)})
 	}
-	c = phantomCands{} // a month has thousands of them, and the windows say it all
+	c, changes = phantomCandRows{}, nil // a month has thousands of them, and the windows say it all
 
 	// A batch of vehicles at a time, so a month of samples is never held whole.
 	relinks := make([]*Obj, firstPair)

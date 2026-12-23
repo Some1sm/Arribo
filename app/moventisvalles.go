@@ -503,11 +503,12 @@ func enrichMovProfileWithGencatGeometryForAgency(agencyID, code string, prof *rt
 
 		for gi := range gbProf.Directions {
 			gd := &gbProf.Directions[gi]
-			if gd.GeometryFromStops || len(gd.Geometry) < 2 {
+			if gd.GeometryFromStops || gd.pathLen() < 2 {
 				continue
 			}
-			along, off, cum := gcFitWithSlack(gd.Geometry, movStops, 50.0)
-			if len(along) != len(movStops) || len(cum) != len(gd.Geometry) {
+			shape := gd.path()
+			along, off, cum := gcFitWithSlack(shape, movStops, 50.0)
+			if len(along) != len(movStops) || len(cum) != len(shape) {
 				continue
 			}
 			// Require forward progress from first to last stop along the candidate shape.
@@ -523,7 +524,7 @@ func enrichMovProfileWithGencatGeometryForAgency(agencyID, code string, prof *rt
 			}
 			if fit > bestFit || (fit == bestFit && sum < bestOff) {
 				bestFit, bestOff = fit, sum
-				bestShape, bestAlong, bestCum = gd.Geometry, along, cum
+				bestShape, bestAlong, bestCum = shape, along, cum
 			}
 		}
 		if len(bestShape) < 2 || float64(bestFit) < minFitShare*float64(len(movStops)) {

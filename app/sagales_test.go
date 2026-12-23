@@ -284,7 +284,7 @@ func TestSagalesStaticCacheRoundTrip(t *testing.T) {
 						DirID:    0,
 						Headsign: "Malgrat de Mar",
 						Stops:    []sagalesStop{{ID: "7438", Code: "7438", Name: "Pg. de Gràcia 6", Lat: 41.3888, Lon: 2.1691, Seq: 1}},
-						Coords:   [][2]float64{{41.3888, 2.1691}, {41.5329, 2.4447}},
+						Coords:   packPath([][2]float64{{41.3888, 2.1691}, {41.5329, 2.4447}}),
 						Alerts:   []railAlert{{Header: "stale alert"}},
 					},
 					nil,
@@ -771,7 +771,7 @@ func TestSagalesPublishCatalogAndProfileStopCount(t *testing.T) {
 				Dirs: [2]*sagalesDirMeta{
 					{
 						DirID: 0, Headsign: "Barcelona",
-						Coords: [][2]float64{{41.63, 2.16}, {41.40, 2.18}},
+						Coords: packPath([][2]float64{{41.63, 2.16}, {41.40, 2.18}}),
 						Stops: []sagalesStop{
 							{ID: "s1", Name: "Caldes", Lat: 41.63, Lon: 2.16},
 							{ID: "s2", Name: "Sagrera", Lat: 41.42, Lon: 2.18},
@@ -827,7 +827,7 @@ func TestSagalesPublishCatalogAndProfileStopCount(t *testing.T) {
 	if profE9 == nil || !profE9.IsOnDemandService || len(profE9.Directions) != 2 {
 		t.Fatalf("unexpected E9 profile: %+v", profE9)
 	}
-	if profE9.Directions[0].GeometryFromStops || len(profE9.Directions[0].Geometry) != 2 || len(profE9.Directions[0].Stops) != 2 {
+	if profE9.Directions[0].GeometryFromStops || profE9.Directions[0].pathLen() != 2 || len(profE9.Directions[0].Stops) != 2 {
 		t.Errorf("unexpected E9 dir 0: %+v", profE9.Directions[0])
 	}
 	if !profE9.Directions[1].GeometryFromStops || len(profE9.Directions[1].Stops) != 1 {

@@ -1350,7 +1350,7 @@ func ambProfileMinDistKm(prof *rtLineProfile, lat, lon float64) float64 {
 			}
 		}
 		if math.IsInf(best, 1) {
-			for _, pt := range d.Geometry {
+			for _, pt := range d.path() {
 				if dist := haversineKm(lat, lon, pt[0], pt[1]); dist < best {
 					best = dist
 				}

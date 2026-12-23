@@ -1300,3 +1300,28 @@ func TestCsvFilterSnapshotEmptyTableAndOverflowMaxID(t *testing.T) {
 		}
 	})
 }
+
+// phantomCands are the candidates of a scope as the rows the first
+// implementation returned, to compare with it.
+type phantomCands struct{ drops, changes, rises []*Obj }
+
+func (r *dbReader) scanPhantomCandidates(sc lineScope, collectBacks bool) (phantomCands, []*Obj, error) {
+	pc, backs, err := r.scanPhantomCandidatesWithStopIndex(sc, collectBacks, nil)
+	objs := func(cs []phantomCand) []*Obj {
+		out := make([]*Obj, len(cs))
+		for i, c := range cs {
+			out[i] = O(
+				"vehicleId", c.vehicleID, "lineCode", c.kind.lineUpper,
+				"direction", c.kind.directionAny, "timestamp", c.ts, "delayMins", c.delay,
+				"prevTs", c.prevTs, "prevDelay", c.prevDelay, "prevDirection", c.prevKind.directionAny,
+			)
+		}
+		return out
+	}
+	return phantomCands{objs(pc.drops), objs(pc.changes), objs(pc.rises)}, backs, err
+}
+
+func (r *dbReader) phantomCandidates(sc lineScope) (phantomCands, error) {
+	pc, _, err := r.scanPhantomCandidates(sc, false)
+	return pc, err
+}

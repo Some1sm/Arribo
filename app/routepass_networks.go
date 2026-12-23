@@ -11,8 +11,8 @@ func ambBearingNearProfile(d *rtLineDirection, lat, lon, brg float64, hasBrg boo
 	if d == nil {
 		return 0
 	}
-	n := len(d.Geometry)
-	at := func(i int) (float64, float64) { return d.Geometry[i][0], d.Geometry[i][1] }
+	n := d.pathLen()
+	at := func(i int) (float64, float64) { p := d.pathAt(i); return p[0], p[1] }
 	if n < 2 {
 		n = len(d.Stops)
 		at = func(i int) (float64, float64) { return d.Stops[i].Lat, d.Stops[i].Lon }

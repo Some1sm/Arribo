@@ -259,7 +259,7 @@ func busSpeedPaths(agencyID, line string) []busSpeedPath {
 		d := &prof.Directions[i]
 		p := busSpeedPath{dir: d.DirectionID, headsign: d.Headsign, stops: d.Stops}
 		if !d.GeometryFromStops {
-			p.path = d.Geometry
+			p.path = d.path()
 		}
 		out = append(out, p)
 	}

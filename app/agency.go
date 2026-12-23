@@ -181,13 +181,14 @@ func profileSamplePoints(prof *rtLineProfile) [][2]float64 {
 		}
 		return pts
 	}
-	if n := len(d.Geometry); n > 0 {
-		add(d.Geometry[0][0], d.Geometry[0][1])
+	if n := d.pathLen(); n > 0 {
+		addAt := func(i int) { p := d.pathAt(i); add(p[0], p[1]) }
+		addAt(0)
 		if n > 2 {
-			add(d.Geometry[n/2][0], d.Geometry[n/2][1])
+			addAt(n / 2)
 		}
 		if n > 1 {
-			add(d.Geometry[n-1][0], d.Geometry[n-1][1])
+			addAt(n - 1)
 		}
 	}
 	return pts

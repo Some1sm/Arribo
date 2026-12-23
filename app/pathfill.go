@@ -181,10 +181,10 @@ func (m measuredPath) passes(s *rtLineStop) (first, last float64) {
 // ok when the path goes on beyond them.
 func overhang(d *rtLineDirection) (m measuredPath, from, to float64, ok bool) {
 	n := len(d.Stops)
-	if d.GeometryFromStops || n < 2 || len(d.Geometry) < 2 {
+	if d.GeometryFromStops || n < 2 || d.pathLen() < 2 {
 		return m, 0, 0, false
 	}
-	m = measurePath(d.Geometry)
+	m = measurePath(d.path())
 	from, _ = m.passes(d.Stops[0])
 	_, to = m.passes(d.Stops[n-1])
 	total := m.cum[len(m.cum)-1]
@@ -265,7 +265,7 @@ func keeps(old, path measuredPath, stops []*rtLineStop) bool {
 // redraw takes the known way from stop to stop when the path still misses one:
 // the path of a trip that goes round another way (Sagalés 250 and 710).
 func (f *pathFiller) redraw(d *rtLineDirection) {
-	m := measurePath(d.Geometry)
+	m := measurePath(d.path())
 	if !slices.ContainsFunc(d.Stops, func(s *rtLineStop) bool { off, _ := m.nearest(s); return off > fillMissM }) {
 		return
 	}
@@ -281,10 +281,10 @@ func (f *pathFiller) redraw(d *rtLineDirection) {
 // the stops it misses, at its ends and on its way.
 func (f *pathFiller) complete(d *rtLineDirection) {
 	n := len(d.Stops)
-	if d.GeometryFromStops || n < 2 || len(d.Geometry) < 2 {
+	if d.GeometryFromStops || n < 2 || d.pathLen() < 2 {
 		return
 	}
-	path := d.Geometry // shared with other directions: never changed in place
+	path := d.path() // shared with other directions: never changed in place
 	m := measurePath(path)
 	on, at := make([]bool, n), make([]movStop, 0, n)
 	up, down, before := 0, 0, 0.0
@@ -390,8 +390,8 @@ func newPathFiller(profiles []*rtLineProfile) *pathFiller {
 	f.paths = sync.OnceValue(func() (out []measuredPath) { // few timetables need it
 		for _, p := range profiles {
 			for _, d := range p.Directions {
-				if !d.GeometryFromStops && len(d.Geometry) > 1 {
-					out = append(out, measurePath(d.Geometry))
+				if !d.GeometryFromStops && d.pathLen() > 1 {
+					out = append(out, measurePath(d.path()))
 				}
 			}
 		}

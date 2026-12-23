@@ -104,7 +104,7 @@ type sagalesDirMeta struct {
 	DirID    int
 	Headsign string
 	Stops    []sagalesStop
-	Coords   [][2]float64
+	Coords   packedPath
 	ClicCat  bool
 	Alerts   []railAlert
 }
@@ -395,7 +395,7 @@ func parseSagalesResponse(routeID, dirID int, lineCodeFallback string, stopNames
 			DirID:    dirID,
 			Headsign: hs,
 			Stops:    stops,
-			Coords:   decodeSagalesPolyline(raw.Ruta.Shapes),
+			Coords:   packPath(decodeSagalesPolyline(raw.Ruta.Shapes)),
 			ClicCat:  clic,
 			Alerts:   alerts,
 		}
@@ -863,7 +863,7 @@ func (p *sagalesPoller) publishCatalog() {
 			rd := rtLineDirection{
 				DirectionID:       d,
 				Headsign:          dm.Headsign,
-				Geometry:          dm.Coords,
+				packed:            dm.Coords,
 				GeometryFromStops: len(dm.Coords) == 0,
 			}
 			for _, s := range dm.Stops {
@@ -887,7 +887,7 @@ func (p *sagalesPoller) publishCatalog() {
 		op.Profiles[win.Code] = followRoads(prof)
 	}
 	if len(op.Lines) > 0 {
-		storeRTCatalog(sagalesAgencyID, completeOperator(op))
+		storeRTCatalog(sagalesAgencyID, completeOperator(op).packPaths())
 	}
 }
 

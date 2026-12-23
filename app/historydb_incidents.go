@@ -159,52 +159,6 @@ type incTrack struct {
 	nextTrip     any
 }
 
-// incRow is one clustering sample.
-type incRow struct {
-	kind      *delayKind
-	vehicleID string
-	id        int64
-	ts, delay float64
-}
-
-// newestRows keeps the newest n samples it is given.
-type newestRows struct {
-	n     int
-	rows  []incRow
-	since float64 // older samples cannot be among them
-}
-
-func newestIncRows(n int) *newestRows { return &newestRows{n: n, since: math.Inf(-1)} }
-
-func (s *newestRows) add(d *delayRow) {
-	if d.ts < s.since {
-		return
-	}
-	s.rows = append(s.rows, incRow{kind: d.kind, vehicleID: d.vehicleID, id: d.id, ts: d.ts, delay: d.delay})
-	if len(s.rows) >= 2*s.n {
-		s.trim()
-	}
-}
-
-func (s *newestRows) trim() {
-	sort.Slice(s.rows, func(i, j int) bool {
-		if s.rows[i].ts != s.rows[j].ts {
-			return s.rows[i].ts > s.rows[j].ts
-		}
-		return s.rows[i].id > s.rows[j].id
-	})
-	if len(s.rows) > s.n {
-		s.rows = s.rows[:s.n]
-		s.since = s.rows[s.n-1].ts
-	}
-}
-
-// sorted returns the samples, newest first.
-func (s *newestRows) sorted() []incRow {
-	s.trim()
-	return s.rows
-}
-
 type incidentCand struct {
 	id         any
 	vehicleID  any
@@ -393,6 +347,7 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 		fallbackStopCounts                                      map[string]*stopCountAgg
 		fallbackHourCounts                                      map[string]float64
 		clusterRowsDesc                                         []incRow
+		vehicles                                                []string // of clusterRowsDesc
 		dataQualityAcc                                          delayDataQualityAcc
 	)
 
@@ -525,7 +480,7 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 
 		// Up to 30 000 samples feed the clustering; 30 001 are kept so an exact
 		// 30 000-row result is not misreported as truncated.
-		clusterRowsDesc = newest.sorted()
+		clusterRowsDesc, vehicles = newest.sorted(), newest.vehicles
 		return nil
 	}); err != nil {
 		return nil, err
@@ -792,7 +747,7 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 	var clusterRows []*incRow
 	for i := len(clusterRowsDesc) - 1; i >= 0; i-- {
 		r := &clusterRowsDesc[i]
-		vehStr, lineStr := r.vehicleID, r.kind.lineCode.String
+		vehStr, lineStr := vehicles[r.vehicle], r.kind.lineCode.String
 		if !(vehStr != "" && (deadheadIdx.hasCovering(vehStr, lineStr, r.ts) ||
 			backIdx.hasCovering(vehStr, lineStr, r.ts) ||
 			jumpIdx.hasCovering(vehStr, lineStr, r.ts))) {
@@ -819,13 +774,13 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 		var activeTracks []*incTrack
 		for _, r := range rows {
 			rts := r.ts
-			rDelay := r.delay
+			rDelay, rVehicle := r.delay, vehicles[r.vehicle]
 			isDepotHour := isOutsideRevenueService(r.kind.lineAny, rts)
 			for i := len(activeTracks) - 1; i >= 0; i-- {
 				t := activeTracks[i]
 				gap := rts - t.lastTs
 				dur := rts - t.firstTs
-				newTrip := truthy(t.vehicleID) && r.vehicleID != "" && strictEq(t.vehicleID, r.vehicleID) &&
+				newTrip := truthy(t.vehicleID) && rVehicle != "" && strictEq(t.vehicleID, rVehicle) &&
 					truthy(t.direction) && truthy(r.kind.directionAny) && jsString(t.direction) != jsString(r.kind.directionAny)
 				capped := !truthy(t.vehicleID) && dur > 45*60*1000
 				if gap > 12*60*1000 || capped || newTrip {
@@ -847,8 +802,8 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 				if isDepotHour != t.isDepot {
 					continue
 				}
-				if r.vehicleID != "" && truthy(t.vehicleID) {
-					if strictEq(r.vehicleID, t.vehicleID) {
+				if rVehicle != "" && truthy(t.vehicleID) {
+					if strictEq(rVehicle, t.vehicleID) {
 						bestTrack = t
 						break
 					}
@@ -886,8 +841,8 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 				bestTrack.sampleCount++
 				bestTrack.delaySum += rDelay
 				bestTrack.lastDelay = boxNumber(r.delay)
-				if r.vehicleID != "" && !truthy(bestTrack.vehicleID) {
-					bestTrack.vehicleID = r.vehicleID
+				if rVehicle != "" && !truthy(bestTrack.vehicleID) {
+					bestTrack.vehicleID = rVehicle
 				}
 				if rDelay > bestTrack.maxDelay {
 					bestTrack.maxDelay = rDelay
@@ -908,7 +863,7 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 					return nil, err
 				}
 				activeTracks = append(activeTracks, &incTrack{
-					vehicleID:       r.vehicleID,
+					vehicleID:       rVehicle,
 					lineCode:        lk,
 					agency:          r.kind.agencyAny,
 					direction:       or(r.kind.directionAny, ""),

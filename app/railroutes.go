@@ -321,10 +321,10 @@ func buildRailRoutesJSONMode(ops []operatorInfo, loaded []*rtCatalogOp, encoded 
 				continue
 			}
 			d := prof.Directions[0]
-			if len(d.Geometry) < 2 {
+			if d.pathLen() < 2 {
 				continue
 			}
-			pts := simplifyPath(d.Geometry, tol)
+			pts := simplifyPath(d.path(), tol)
 			var color any
 			if r.Color != "" {
 				color = r.Color
