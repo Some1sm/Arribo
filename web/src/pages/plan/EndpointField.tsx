@@ -75,10 +75,10 @@ export function EndpointField(props: { planner: Planner; side: Side }) {
                           <span aria-hidden="true">→</span> <span>{stop.directionText}</span>
                         </div>
                       </Show>
+                      <div class="planner-item-sub planner-item-zone">{stop.zone || 'Mataró'}</div>
                     </div>
                     <div class="planner-item-meta">
                       <span class="planner-item-code">#{stop.code || stop.id}</span>
-                      <span class="planner-item-zone">{stop.zone || 'Mataró'}</span>
                     </div>
                   </div>
                 )}

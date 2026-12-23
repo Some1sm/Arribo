@@ -32,6 +32,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 0.75rem;
   cursor: pointer;
   border-bottom: 1px solid var(--border-subtle);
   font-size: 0.88rem;
@@ -68,7 +69,9 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: 1 1 auto;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .planner-item-title {
@@ -116,9 +119,13 @@
   font-family: var(--font-mono);
 }
 
+/* A big station has a dozen lines: they go under its name, on two rows at most. */
 .planner-item-zone {
-  font-size: 0.7rem;
-  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
 }
 
 .planner-item-badge {

@@ -63,6 +63,12 @@ describe('phone widths', () => {
     declares(plan, '.custom-itinerary-marker', 'width: 0 !important', 'height: 0 !important');
   });
 
+  it('keeps a planner suggestion inside its row: the lines under the name, never over it', () => {
+    declares(plan, '.planner-dropdown-item', 'gap: 0.75rem');
+    declares(plan, '.planner-item-main', 'flex: 1 1 auto', 'min-width: 0', 'overflow-wrap: anywhere');
+    declares(plan, '.planner-item-zone', '-webkit-line-clamp: 2', 'overflow: hidden');
+  });
+
   it('lays the map out under the header with the lines in one column', () => {
     const narrow = media(css, '(max-width: 959px)');
     declares(narrow, 'body.is-landing-view #network-map-container', 'position: fixed');
