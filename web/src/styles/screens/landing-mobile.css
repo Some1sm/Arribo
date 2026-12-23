@@ -296,7 +296,9 @@
 
   /* Open live map window between hero card and peeking bottom sheet (max 1 row visible) */
   body.is-landing-view .landing-map-window {
-    display: block;
+    display: flex;
+    justify-content: flex-end;
+    align-items: flex-end;
     height: clamp(180px, calc(100dvh - 475px), 520px);
     pointer-events: none;
     transition: height 280ms var(--ease-out);
@@ -304,6 +306,28 @@
 
   body.is-landing-view.is-map-collapsed .landing-map-window {
     height: 0.65rem;
+  }
+
+  body.is-landing-view:not(.is-map-explore, .is-map-collapsed) .landing-map-credit {
+    display: block;
+    position: relative;
+    z-index: 2;
+    margin: 0 0 6px;
+    padding: 0 var(--space-2);
+    background: var(--map-ctrl-bg);
+    border: 1px solid var(--map-ctrl-border);
+    border-radius: var(--radius-full);
+    color: var(--text-secondary);
+    font-size: 0.7rem;
+    pointer-events: auto;
+  }
+
+  body.is-landing-view .landing-map-credit a {
+    display: inline-block;
+    padding: 0 2px;
+    line-height: 24px;
+    color: inherit;
+    text-decoration: underline;
   }
 
   body.is-landing-view.is-map-collapsed .landing-sheet-handle {
@@ -438,10 +462,10 @@
 }
 body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-bottom.leaflet-right { bottom: auto; top: 56px; right: 16px; }
 body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-control-attribution { margin: 0; border-radius: var(--radius-full); border: 1px solid var(--map-ctrl-border); padding: 2px 8px !important; font-size: 10px; }
-@media (max-width: 959px) {
-  /* Hide attribution pill in the collapsed mobile preview; full Explore Map mode keeps it visible for OSM/CARTO credit. */
+.landing-map-credit { display: none; }
+/* Upright, the preview's credit is .landing-map-credit; sideways the map is free and keeps its own. */
+@media (max-width: 959px) and (orientation: portrait), (max-width: 959px) and (min-height: 501px) {
   body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-bottom.leaflet-right { display: none; }
-  body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-control-attribution { font-size: 9px; padding: 2px 6px !important; max-width: calc(100vw - 72px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (max-height: 500px) and (max-width: 959px) {
   body.is-landing-view .landing-hero-card { margin-top: 0.35rem; padding: 0.45rem 0.65rem; }
