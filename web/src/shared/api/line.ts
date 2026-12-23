@@ -1,6 +1,7 @@
 /** /api/line/:id, its target ETA, a vehicle's trail and /api/ready. */
 import type { Freshable, VehicleIdentity } from '../vehicles';
 import type { LineDirection } from './lines';
+import type { DayNote } from './service';
 
 /** [lat, lon], as Leaflet wants it. */
 export type LatLon = [number, number];
@@ -147,6 +148,8 @@ export interface TargetEta {
   allDepartures?: Departure[];
   serviceStatus?: { isOperating?: boolean; period?: string; firstServiceTomorrow?: string; statusText?: string };
   calendarInfo?: { calendarTag?: string };
+  /** Why its timetable times are not certain today. */
+  holiday?: DayNote;
   /** The operator is slow: these are the timetable's times, ask again. */
   livePending?: boolean;
   [field: string]: unknown;

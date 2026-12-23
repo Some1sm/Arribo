@@ -7,9 +7,11 @@ export interface DayNote {
    * deduced: a holiday the timetable lacks, shown as its other holidays. unsure: it has a normal
    * day. reduced: the operator announces fewer. ended: the timetable is over. gap: it lacks the
    * day, and these are another one's times. section: the operator says part of the line has no
-   * trains. stopClosed: it says a stop of the ride is closed.
+   * trains. stopClosed: it says a stop of the ride is closed. season: the summer
+   * timetable has no dates yet. early: the last buses leave before, and it is not known when. endsEarly: they do, and the boards
+   * have it, not this timetable.
    */
-  kind: 'deduced' | 'unsure' | 'reduced' | 'ended' | 'gap' | 'section' | 'stopClosed';
+  kind: 'deduced' | 'unsure' | 'reduced' | 'ended' | 'gap' | 'section' | 'stopClosed' | 'season' | 'early' | 'endsEarly';
   /** Of the operator's notice, when there is one. */
   title?: string | null;
   lang?: string | null;

@@ -563,6 +563,7 @@ func (s *Server) finalizePlanWithRail(
 	}
 	mergeRailItineraries(plan, railItins, jsString(preference))
 	dropBeatenItineraries(plan)
+	addMataroDoubts(plan)
 	setAside(plan)
 	defer sayLeftOut(plan, rail)
 	if !truthy(plan.Get("success")) {

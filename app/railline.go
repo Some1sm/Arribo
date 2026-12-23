@@ -662,7 +662,7 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 	calExpired, _ := field(data, "calendarExpired").(bool)
 	out := railDeparturesResponse(info, stop, sched, snap, platforms, usual, now, calExpired)
 	for _, key := range []string{"noServiceToday", "timetableGap", "timetableMissing"} {
-		if v := field(data, key); truthy(v) {
+		if v := field(data, key); truthy(v) && (key == "timetableGap" || len(out.Arr("departures")) == 0) {
 			out.Set(key, v)
 		}
 	}

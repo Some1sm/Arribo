@@ -178,8 +178,8 @@ func (t *MataroTracker) estimateArrivalsForStop(stopID, lineID any, existing []a
 
 			for _, x := range live {
 				veh := asObj(x)
-				if existingIDs[jsString(veh.Get("vehicleId"))] && truthy(veh.Get("vehicleId")) {
-					continue
+				if existingIDs[jsString(veh.Get("vehicleId"))] && truthy(veh.Get("vehicleId")) || isSyntheticDeparture(veh) {
+					continue // nobody saw a timetable-only bus: its time is the timetable's
 				}
 				vehRouteIdx := t.matchVehicleToRouteIndex(veh, routes)
 				d := veh.Get("direction")
@@ -435,7 +435,7 @@ func (t *MataroTracker) stopDepartures(stopID, lineID, direction any, opts *Obj)
 		return nil, false
 	}
 	dayToday := resolveDayType(targetMs).DayType
-	dayTomorrow := resolveDayType(targetMs + 24*3600*1000).DayType
+	dayTomorrow := resolveDayType(daysAfter(targetMs, 1)).DayType
 	nowSecOf := func() float64 {
 		n := getNetworkTime(targetMs)
 		return float64(n.Hour*3600 + n.Minute*60 + n.Second)
@@ -651,10 +651,10 @@ func (t *MataroTracker) stopDepartures(stopID, lineID, direction any, opts *Obj)
 	if !truthy(opts.Get("isDownstreamCheck")) {
 		for _, r := range routesForStop {
 			stopIdx := t.stopIndexIn(r, sID)
-			if stopIdx <= 0 {
+			rStops := objList(r.Get("stops"))
+			if stopIdx <= 0 || stopIdx == len(rStops)-1 { // it does not leave from its last stop
 				continue
 			}
-			rStops := objList(r.Get("stops"))
 			originStop := rStops[0]
 			if originStop == nil {
 				continue
@@ -794,7 +794,7 @@ func (t *MataroTracker) stopDepartures(stopID, lineID, direction any, opts *Obj)
 			continue
 		}
 		schedToday := getDirectionScheduleOn(lIDStr, dk, dayToday, "", targetMs)
-		schedTomorrow := getDirectionScheduleOn(lIDStr, dk, dayTomorrow, "", targetMs+24*3600*1000)
+		schedTomorrow := getDirectionScheduleOn(lIDStr, dk, dayTomorrow, "", daysAfter(targetMs, 1))
 		stopTravelSec := getStopTravelTime(lIDStr, dk, sID, dayToday, "")
 		if stopTravelSec == 0 && nStops > 0 {
 			stopTravelSec = t.travelTimeFallback(r.Get("stops"), sID)
@@ -1288,9 +1288,9 @@ func (t *MataroTracker) getTargetStopETA(lineID, stopID, direction any, opts *Ob
 		return nil
 	}
 	now := d.ms()
-	dayTomorrow := resolveDayType(now + 24*3600*1000).DayType
+	dayTomorrow := resolveDayType(daysAfter(now, 1)).DayType
 	dirArgV := jsString(or(selected.Get("id"), numToString(float64(dirIdx))))
-	schedTomorrow := getDirectionScheduleOn(lID, dirArgV, dayTomorrow, "", now+24*3600*1000)
+	schedTomorrow := getDirectionScheduleOn(lID, dirArgV, dayTomorrow, "", daysAfter(now, 1))
 	depsTomorrow := departuresForStopFrom(schedTomorrow, sID)
 	first := "06:30"
 	if len(depsTomorrow) > 0 {

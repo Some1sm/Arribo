@@ -42,6 +42,12 @@ describe('the note of a line', () => {
     expect(note({ timetableGap: true })).toEqual(['The published timetable has no data for this day: these are another day’s times.']);
   });
 
+  it('says what Mataró’s timetable cannot know', () => {
+    expect(note({ holiday: { kind: 'season' } })).toEqual(['The operator has not published this summer’s dates yet: these are the winter times.']);
+    expect(note({ holiday: { kind: 'early' } })[0]).toContain('we do not have the times');
+    expect(note({ holiday: { kind: 'endsEarly' } })[0]).toContain('leave earlier today than this timetable says');
+  });
+
   it('says what an operator says of its trains and of a stop, with its words and a safe link', () => {
     expect(note({ holiday: { kind: 'section', url: 'https://x.example/n' } })[0]).toContain('has no trains');
     dispose!();

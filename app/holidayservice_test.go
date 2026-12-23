@@ -151,7 +151,7 @@ func TestStandInForAHoliday(t *testing.T) {
 	sunday, friday := dayAt(2027, 5, 2, 12, 0), dayAt(2027, 4, 30, 12, 0)
 	christmas, newYear, thursday := dayAt(2026, 12, 25, 12, 0), dayAt(2027, 1, 1, 12, 0), dayAt(2027, 4, 29, 12, 0)
 	in := func(want, day time.Time) bool {
-		return standInDay(want, day.Weekday(), day.UnixMilli(), isWorkday(want))
+		return standInDay(want, day.Weekday(), day.UnixMilli(), ordinaryDay(want))
 	}
 	if !in(newYear, sunday) || !in(newYear, christmas) || in(newYear, friday) || in(newYear, thursday) {
 		t.Error("a holiday takes a Sunday or another holiday")

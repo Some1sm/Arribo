@@ -653,7 +653,7 @@ func standardizeDeparture(d, def *Obj) *Obj {
 	}
 	return O(
 		"lineId", jsString(or(or(d.Get("lineId"), def.Get("lineId")), "line")),
-		"lineCode", jsString(or(or(or(d.Get("lineCode"), d.Get("lineName")), def.Get("lineCode")), "BUS")),
+		"lineCode", jsString(or(or(or(d.Get("lineCode"), def.Get("lineCode")), d.Get("lineName")), "BUS")),
 		"lineName", jsString(or(or(or(d.Get("lineName"), d.Get("lineCode")), def.Get("lineName")), "Bus")),
 		"destination", jsString(or(or(d.Get("destination"), def.Get("destination")), "Destinació")),
 		"directionId", dirID,

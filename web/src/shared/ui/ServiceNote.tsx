@@ -7,7 +7,7 @@ import { held } from './held';
 
 const DAY_TEXT = {
   deduced: 'service.deduced', unsure: 'service.unsure', reduced: 'service.reduced', ended: 'service.expired', gap: 'service.gap',
-  section: 'service.section', stopClosed: 'service.stopClosed',
+  season: 'service.season', early: 'service.early', endsEarly: 'service.endsEarly', section: 'service.section', stopClosed: 'service.stopClosed',
 } as const;
 
 export const dayText = (iso: string, year = false) =>

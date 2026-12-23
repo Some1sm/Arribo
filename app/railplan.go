@@ -426,7 +426,7 @@ func (t *rtTimetable) railLegsRead(ctx context.Context, agency string, ids []str
 			continue
 		}
 		reader.standIn = standInRide(dayExpired)
-		candidates := nearestMatchingCalendarDates(calDates, day, isWorkday(day), dayExpired, railPlanCalDateFallbackCandidates)
+		candidates := nearestMatchingCalendarDates(calDates, day, ordinaryDay(day), dayExpired, railPlanCalDateFallbackCandidates)
 		if len(candidates) == 0 {
 			continue
 		}

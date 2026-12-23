@@ -37,7 +37,7 @@ const api = (url: string): Response => {
   if (url.startsWith('/api/ready')) return reply(outage ? { status: 'degraded', upstream: { canaryOk: false } } : { status: 'ready' });
   if (url.startsWith('/api/line/3/stats')) return reply({ success: true, stats: { totalVisits: visits, latePct: 32, avgDelayMins: 3 } });
   if (url.startsWith('/api/line/3/target-eta')) {
-    return reply({ success: true, data: { targetStop: stops[1], upcomingDepartures: Array.from({ length: 6 }, () => departure), nextBus: departure } });
+    return reply({ success: true, data: { targetStop: stops[1], upcomingDepartures: Array.from({ length: 6 }, () => departure), nextBus: departure, holiday: { kind: 'season' } } });
   }
   if (url.startsWith('/api/line/3/stop/')) return reply({ success: true, data: { departures: [departure], stop: { name: 'Alfa', lat: 41.53, lon: 2.44 } } });
   if (url.startsWith('/api/line/3?')) {
@@ -116,6 +116,11 @@ describe('a town line', () => {
     select.dispatchEvent(new Event('change', { bubbles: true }));
     flush();
     expect(targetStopId()).toBe('s3');
+  });
+
+  it('says under the next buses why their times are not certain', async () => {
+    await settle(() => Boolean($('.service-note')));
+    expect(document.querySelector('.service-note')!.textContent).toContain('winter times');
   });
 
   it('under 20 visits there is no percentage', async () => {

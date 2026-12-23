@@ -687,6 +687,28 @@ buses get no delay. A notice such as "Reducció horaris. Dijous 24 i dijous 31 d
 days ("del 24 al 31") is not read. For 24 and 31 December and 5 January the files of TMB,
 TRAM, FGC, Rodalies and the AMB have their own services; the Generalitat's has not.
 
+### What Mataró Bus's timetable cannot know
+
+`app/mataroday.go`. The times stay and a note says why they are not certain (`holiday.kind`):
+
+- `season`: the summer timetable has other dates each year. From a week before to a week after the ones of
+  past years, and until this year's are known (`summerWindows` in `holidays.json`, or the operator's
+  notice), weekdays have the winter timetable with this note, and `seasonKnown` is false.
+- `early`: on 24 and 31 December the last buses leave earlier. From 20:00, for a line without the
+  operator's notice (`app/earlyfinish.go`) or a `lastDepartures` in `mataro_events.json`.
+- `endsEarly`: the same with the notice. The boards have the right times and the timetable page says that
+  its own are the usual ones.
+
+In the planner such a ride goes under "Check before you go".
+
+### The days and hours timetables go wrong on
+
+`app/moments_test.go` asks for boards and journeys at 43 moments: midnight, the first and last departures,
+the nights the clocks change, 24, 25, 26 and 31 December, 1, 5 and 6 January, Good Friday, 24 June, a
+holiday of Mataró, August and 29 February 2028. It reads the timetable files by itself and compares: every
+departure shown is in the file for that day, none is missing, and no bus that nobody saw is late. Add the
+moment there when a date or an hour goes wrong.
+
 ### Timetables that end or have holes
 
 At the end of each import (`writeWatch`, `app/timetablewatch.go`) every timetable is read to its

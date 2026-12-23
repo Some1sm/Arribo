@@ -258,7 +258,7 @@ func (t *rtTimetable) dayScheduleSecsFallback(ctx context.Context, code, stopID 
 	// calendar_dates with gaps). Filter out public holidays on regular weekdays so
 	// holiday-only exceptions never pollute weekday timetables, and only allow past
 	// dates when the agency feed horizon is expired.
-	skipHolidays := isWorkday(sampleDay)
+	skipHolidays := ordinaryDay(sampleDay)
 	repDate, isPast := t.findNearestMatchingCalendarDateOpts(ctx, code, stopID, dir, sampleDay, skipHolidays, feedExpired)
 	if repDate != "" && repDate != date {
 		fb2, err2 := t.queryDayScheduleSecs(ctx, code, stopID, dir, gtfsDateColumn(repDate), repDate, false)
@@ -680,9 +680,9 @@ func (b *stopScheduleBatch) daySecsFallback(sampleDay time.Time, feedExpired boo
 			return fb, true
 		}
 	}
-	skipHolidays := isWorkday(sampleDay)
+	skipHolidays := ordinaryDay(sampleDay)
 	repDate, isPast := b.findNearestDateOpts(date, wd, skipHolidays, feedExpired)
-	if repDate != "" && repDate != date {
+	if repDate != "" && repDate != date && !b.anotherSeason(sampleDay, repDate) {
 		if fb2 := b.pass1Secs(repDate, wd); len(fb2) > 0 {
 			return fb2, isPast || feedExpired
 		}
@@ -792,7 +792,7 @@ func (s *Server) buildMataroLineSchedule(lineID, reqStopID string, now time.Time
 			),
 		))
 	}
-	return O(
+	return mataroScheduleNote(canon, now, O(
 		"lineId", canon,
 		"code", l.Code,
 		"name", l.LineName,
@@ -801,7 +801,7 @@ func (s *Server) buildMataroLineSchedule(lineID, reqStopID string, now time.Time
 		"todayDayType", todayScheduleDayType(now),
 		"calendarExpired", false,
 		"directions", dirs,
-	)
+	))
 }
 
 // gencatBusScheduleAliases maps normalized Moventis line codes (Maresme and
@@ -1401,10 +1401,10 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 		wkSecs, exp1 := batch.weekdaySecsForHorizon(weekdayDates, feedExpired)
 		// If no stop was explicitly picked and the longest-trip first stop is a
 		// rare branch extension (0 or very few weekday trips), try the midpoint stop.
-		if !explicitStop && len(wkSecs) < 3 && len(d.Stops) >= 4 {
+		if notNow := batch.notNow(today.day); !explicitStop && (len(wkSecs) < 3 || notNow) && len(d.Stops) >= 4 {
 			midStop := d.Stops[len(d.Stops)/2]
 			if midBatch, merr := tt.loadStopScheduleBatch(ctx, queryCode, midStop.ID, dirParam); merr == nil {
-				if midSecs, midExp := midBatch.weekdaySecsForHorizon(weekdayDates, feedExpired); len(midSecs) > len(wkSecs) {
+				if midSecs, midExp := midBatch.weekdaySecsForHorizon(weekdayDates, feedExpired); len(midSecs) > len(wkSecs) || notNow && !midBatch.notNow(today.day) {
 					targetStop = midStop
 					batch = midBatch
 					wkSecs = midSecs
@@ -1424,6 +1424,7 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 				sunSecs, exp3 = nil, false
 			}
 		}
+		today.apart = reqStopID != "" && !explicitStop
 		if own := today.of(batch); len(own) > 0 {
 			sunSecs, exp3 = own, false
 		}

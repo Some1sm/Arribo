@@ -9,8 +9,9 @@ import (
 	"time"
 )
 
-// isWorkday is a Monday to Friday that is no public holiday.
-func isWorkday(d time.Time) bool { return isRegularWeekday(d) && !isRegionalHoliday(d.UnixMilli()) }
+// ordinaryDay is a day with the timetable of its weekday. The one of a holiday
+// cannot stand in for it, on a Saturday neither.
+func ordinaryDay(d time.Time) bool { return !isRegionalHoliday(d.UnixMilli()) }
 
 // standInDay is whether a day of a timetable can stand in for another it has
 // nothing for. For a holiday that is a Sunday or another holiday, never an
@@ -126,6 +127,28 @@ func (b *stopScheduleBatch) nextDay(day time.Time) any {
 	}
 	return nil
 }
+
+// anotherSeason is whether the next day with the line's service of a weekday is so
+// far away that it says nothing of now, for a line that runs on other days.
+func (b *stopScheduleBatch) anotherSeason(day time.Time, date string) bool {
+	return date > gtfsDay(day.AddDate(0, 0, sameSeasonDays)) && !b.notNow(day)
+}
+
+// notNow is whether the line only calls at the stop in another season.
+func (b *stopScheduleBatch) notNow(day time.Time) bool {
+	if b == nil || len(b.byService) == 0 {
+		return false
+	}
+	for n := -7; n <= sameSeasonDays; n++ {
+		if len(b.daySecsStrict(day.AddDate(0, 0, n))) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// sameSeasonDays is longer than any holidays without school buses but the summer's.
+const sameSeasonDays = 45
 
 // noServiceToday is what a board says of a line that does not call at its stop
 // that day: nil when it does, or when the timetable does not say. A line whose
@@ -303,6 +326,7 @@ type scheduleToday struct {
 	holiday string // deduced or unsure
 	reduced *railAlert
 	runs    bool
+	apart   bool // a stop was asked for, and this direction has another
 	asked   bool // the line calls at the stop on some day
 	next    any  // when not: the first day it does
 }
@@ -311,6 +335,9 @@ type scheduleToday struct {
 // what the Sundays and holidays column has to show today.
 func (s *scheduleToday) of(b *stopScheduleBatch) []int {
 	secs := b.daySecsStrict(s.day)
+	if s.apart {
+		s = &scheduleToday{day: s.day, holiday: s.holiday} // it says nothing of the stop asked for
+	}
 	s.asked = s.asked || b != nil && len(b.byService) > 0
 	if len(secs) == 0 {
 		if next := b.nextDay(s.day); s.next == nil || next != nil && jsString(next) < jsString(s.next) {

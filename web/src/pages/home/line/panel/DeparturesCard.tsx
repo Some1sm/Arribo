@@ -132,6 +132,8 @@ export function DeparturesCard(props: { station: StationSignal }) {
   const rows = held(departures);
   /** Without times the big card above already says why. */
   const note = () => {
+    const state = arrivals();
+    if (state.status === 'ready') return { holiday: state.eta.holiday };
     const service = station()?.service;
     return departures()?.length || !whyNone(service) ? service : { holiday: service?.holiday };
   };

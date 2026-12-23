@@ -770,12 +770,9 @@ func (s *Server) harmonizeDeparturesEnvelope(data any, lineID any) any {
 	} else {
 		out.Set("totalDepartures", float64(len(departures)))
 	}
-	if truthy(o.Get("calendarInfo")) {
-		out.Set("calendarInfo", o.Get("calendarInfo"))
-	} else {
-		out.Set("calendarInfo", s.calendarInfo())
-	}
+	out.Set("calendarInfo", s.calendarInfoOf(o))
 	out.Set("lastUpdated", or(o.Get("lastUpdated"), isoString(nowMs())))
+	addMataroDay(out, "departures")
 	return out
 }
 
@@ -844,13 +841,10 @@ func (s *Server) harmonizeTargetEta(data any, direction any) any {
 	}
 	out.Set("upcomingDepartures", mapHarmonize(upcoming))
 	out.Set("allDepartures", mapHarmonize(allDepartures))
-	if truthy(o.Get("calendarInfo")) {
-		out.Set("calendarInfo", o.Get("calendarInfo"))
-	} else {
-		out.Set("calendarInfo", s.calendarInfo())
-	}
+	out.Set("calendarInfo", s.calendarInfoOf(o))
 	out.Set("serviceStatus", or(o.Get("serviceStatus"), nil))
 	out.Set("lastUpdated", or(o.Get("lastUpdated"), isoString(nowMs())))
+	addMataroDay(out, "upcomingDepartures")
 	return out
 }
 

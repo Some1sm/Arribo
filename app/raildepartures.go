@@ -119,7 +119,7 @@ var gtfsWeekdayColumn = [...]string{"sunday", "monday", "tuesday", "wednesday", 
 // platform of the same parent station) in the next railDepWindowSec, for
 // direction dir (-1 = both). A trip's last stop is not a departure. Trips
 // after midnight are found on the previous service day (GTFS times above
-// 24:00). Service days follow calendar and calendar_dates.
+// 24:00) and, late in the evening, on the next one. Service days follow calendar and calendar_dates.
 func (t *rtTimetable) departures(ctx context.Context, code, stopID string, dir int, now time.Time) ([]railDeparture, error) {
 	deps, _, err := t.departuresWithStatus(ctx, code, stopID, dir, now)
 	return deps, err
@@ -152,7 +152,7 @@ func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID str
 			h = getHorizon()
 			endDate = h.scheduleEndDate()
 		}
-		for _, back := range []int{1, 0} {
+		for _, back := range []int{1, 0, -1} {
 			day := time.Date(today.Year(), today.Month(), today.Day()-back, 12, 0, 0, 0, madrid)
 			date := day.Format("20060102")
 			ref, err := gtfsServiceDayRef(date)
@@ -161,6 +161,9 @@ func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID str
 			}
 			from := now.Unix() - ref.Unix() - railDepLookbackSec
 			to := now.Unix() - ref.Unix() + railDepWindowSec
+			if to < 0 {
+				continue // tomorrow's: only near midnight
+			}
 
 			queryDate := date
 			dayExpired := false
@@ -176,7 +179,7 @@ func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID str
 				if !dayExpired && t.hasDay(ctx, day) {
 					continue // the line does not run
 				}
-				repDate, past := t.findNearestMatchingCalendarDateOpts(ctx, code, stopID, dir, day, isWorkday(day), dayExpired)
+				repDate, past := t.findNearestMatchingCalendarDateOpts(ctx, code, stopID, dir, day, ordinaryDay(day), dayExpired)
 				if repDate == "" || repDate == date {
 					continue
 				}
@@ -264,7 +267,7 @@ func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID str
 			calendarExpired = exp3
 		}
 	}
-	// Merge the two service days in time order (each is already sorted).
+	// Merge the service days in time order (each is already sorted).
 	for i := 1; i < len(out); i++ {
 		for j := i; j > 0 && out[j].DepartUnix < out[j-1].DepartUnix; j-- {
 			out[j], out[j-1] = out[j-1], out[j]
@@ -303,8 +306,11 @@ func (k *Worker) railDeparturesOp(ctx context.Context, args *Obj) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	list := make([]any, 0, len(deps))
+	list, ahead := make([]any, 0, len(deps)), 0
 	for _, d := range deps {
+		if d.DepartUnix*1000 >= nowMs()-60_000 {
+			ahead++
+		}
 		list = append(list, O("tripId", d.TripID, "headsign", d.Headsign, "directionId", float64(d.DirectionID), "departUnix", float64(d.DepartUnix),
 			"stopId", d.StopID, "platform", d.Platform))
 	}
@@ -321,7 +327,8 @@ func (k *Worker) railDeparturesOp(ctx context.Context, args *Obj) (any, error) {
 	if len(list) > 0 && !calendarExpired && !tt.hasDay(ctx, today) {
 		out.Set("timetableGap", true)
 	}
-	if len(list) == 0 {
+	// Those that have left are only there for the ones that run late.
+	if ahead == 0 {
 		if none := tt.noServiceToday(ctx, code, stop, dir, time.UnixMilli(nowMs())); none != nil {
 			out.Set("noServiceToday", none)
 		} else if !tt.lineHasDay(ctx, code, today) {

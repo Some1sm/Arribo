@@ -400,7 +400,7 @@ func resolveSeason(ms int64) SeasonResolution {
 			return SeasonResolution{Season: "summer", Source: w.Source, Known: true, Window: w}
 		}
 	}
-	return SeasonResolution{Season: "winter", Source: "default (no summer window covers this date)", Known: key >= dataKnownFrom}
+	return SeasonResolution{Season: "winter", Source: "default (no summer window covers this date)", Known: key >= dataKnownFrom && !summerUnknown(key)}
 }
 
 func getSeasonOutlook(ms int64) *Obj {

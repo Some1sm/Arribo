@@ -241,6 +241,10 @@ var mcpHolidayNotes = map[string]string{
 	rideEnded:      "The operator's open timetable has ended: take these times only as a guide, check first",
 	rideGap:        "The open timetable has no data for that day: these are another day's times, check first",
 	holidayUnsure:  "Public holiday, but the open timetable has a normal day: this may not run, check first",
+	rideSection:    "The operator says part of the line has no trains: this may not run, check first",
+	rideNoStop:     "The operator says a stop of this ride is closed: check first",
+	doubtSeason:    "The operator has not published this summer's dates: these are the winter times, check first",
+	doubtEarly:     "The last buses leave earlier that day, and the times are not known: check first",
 }
 
 func mcpOperatorName(agencyID, line string) string {

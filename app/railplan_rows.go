@@ -70,6 +70,11 @@ type railRowReader struct {
 	last          railLeg
 }
 
+// instantRideM is the longest ride of no seconds, between stops with the same minute.
+// Above it the trip has one time for all its stops: a bus on request that goes only
+// where it was booked (l'Alta Anoia's, 48 villages at 11:00).
+const instantRideM = 700
+
 type movLegKey struct{ line, boardStop, alightStop string }
 
 func newRailRowReader(agency string, stops *railStops, leaving bool) *railRowReader {
@@ -154,6 +159,9 @@ func (r *railRowReader) ride(w *sqlitec.Row, day int64) *railLeg {
 	if id := w.Bytes(6); r.alight == nil || string(id) != r.alight.id {
 		r.alight = r.stop(id)
 		l.AlightStop, l.AlightName, l.AlightKey, l.AlightLat, l.AlightLon = r.alight.id, r.alight.name, r.alight.key, r.alight.lat, r.alight.lon
+	}
+	if w.Int(7) == w.Int(5) && distM(l.BoardLat, l.BoardLon, l.AlightLat, l.AlightLon) > instantRideM {
+		return nil
 	}
 	if l.Twin {
 		l.Unsure = r.line.cover.joins(r.agency, r.board.railStop, r.alight.railStop)

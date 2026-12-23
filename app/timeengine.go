@@ -59,6 +59,12 @@ func nowMs() int64 {
 	return time.Now().UnixMilli()
 }
 
+// daysAfter is noon n days later. 24 hours more is another day when the clocks
+// go forward that night.
+func daysAfter(ms int64, n int) int64 {
+	return serviceNoon(time.UnixMilli(ms)).AddDate(0, 0, n).UnixMilli()
+}
+
 func madridTime(ms int64) time.Time { return time.UnixMilli(ms).In(madrid) }
 
 // ---------------------------------------------------------------------------
