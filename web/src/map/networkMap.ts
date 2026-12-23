@@ -11,6 +11,7 @@ import { isHexColor } from '../shared/colors';
 import { LANG_EVENT } from '../shared/i18n/runtime';
 import { prefersReducedMotion } from '../shared/settings';
 import { createBaseMap, type MapTheme } from './base';
+import { CroppedVehicleLayer } from './croppedVehicles';
 import { NetworkFeeds, type NetworkLinePayload } from './networkFeeds';
 import { canonicalLineCode, otherLineVisible, otherLinesOpen, parseLineFilter, townLineVisible, userFilter } from './networkFilter';
 import { Fleet, type FleetDot, type Tokens } from './networkFleet';
@@ -77,7 +78,7 @@ export class ArriboNetworkMap implements NetworkMap {
     map.on('zoomend', () => this.applyVisibility());
     this.routes = new RouteLayer({ padding: 0.15 }).addTo(map);
     this.vehicles = new VehicleLayer({ padding: 0.15, pane: 'busPane' }).addTo(map);
-    this.townVehicles = new VehicleLayer({ padding: 0.15, pane: 'busPane' }).addTo(map);
+    this.townVehicles = new CroppedVehicleLayer({ padding: 0.15, pane: 'busPane' }).addTo(map);
 
     this.feeds = new NetworkFeeds({
       bbox: () => this.bbox(),

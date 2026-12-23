@@ -112,13 +112,18 @@ export class RouteLayer extends CanvasLayer {
       return;
     }
     const frame = { ...this.measure(), origin: map.getPixelOrigin() };
+    const size = frame.bounds.getSize();
+    // A hidden map: the worker cannot take a picture of no size, and that would end it.
+    if (!size.x || !size.y) {
+      this.place(frame);
+      return;
+    }
     this.asked = frame;
     const order = (message: RouteOrder) => worker.postMessage(message);
     if (this.known !== this.strokes) {
       this.known = this.strokes;
       order({ strokes: this.strokes });
     }
-    const size = frame.bounds.getSize();
     const view: RouteView = {
       scale: 256 * 2 ** frame.zoom,
       left: frame.origin.x + frame.bounds.min!.x,

@@ -447,3 +447,16 @@ describe('overlays', () => {
     expect(dots()[1]!.style.width).toBe('14px');
   });
 });
+
+describe('the canvas of the paths', () => {
+  it('is 0x0 once the line is closed, and whole again with the next one', () => {
+    const canvas = () => element.querySelector<HTMLCanvasElement>('.leaflet-overlay-pane canvas')!;
+    map.showLine(line(), { fit: true });
+    const whole = [canvas().width, canvas().height];
+    expect(whole[0]).toBeGreaterThan(0);
+    map.clear();
+    expect([canvas().width, canvas().height]).toEqual([0, 0]);
+    map.showLine(line(), { fit: true });
+    expect([canvas().width, canvas().height]).toEqual(whole);
+  });
+});
