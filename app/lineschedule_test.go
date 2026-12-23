@@ -560,8 +560,8 @@ func TestDeparturesPass3CalendarDatesFallback(t *testing.T) {
 }
 
 func TestGTFSFeedHealthAndDataHealthEndpoint(t *testing.T) {
-	if got := len(allGTFSFeedOperators()); got != 19 {
-		t.Fatalf("len(allGTFSFeedOperators()) = %d, want 19", got)
+	if got := len(allGTFSFeedOperators()); got != 20 {
+		t.Fatalf("len(allGTFSFeedOperators()) = %d, want 20", got)
 	}
 
 	tmpDir := t.TempDir()
