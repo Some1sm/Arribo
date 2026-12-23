@@ -59,8 +59,9 @@
   .observatori-line-name {
     font-size: 0.72rem;
     color: var(--text-secondary);
+    min-width: 8rem;
     max-width: 130px;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
     white-space: normal;
     display: block;
   }

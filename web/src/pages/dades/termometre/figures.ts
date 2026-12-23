@@ -15,7 +15,7 @@ export function figures(d: Termometre) {
   const worst = d.worstBottleneck;
   return {
     hours: d.timeframeHours || 24,
-    grade: enough(d.totalTripsAnalyzed) ? d.grade ?? '' : '',
+    grade: enough(d.totalTripsAnalyzed) ? d.grade ?? '—' : '—',
     champion: champion ? champion.code : '—',
     championPct: champion ? pct(champion.onTimePct) : '—',
     championDelay: champion ? mins(champion.avgDelay) : '—',
@@ -37,6 +37,7 @@ export type Figures = ReturnType<typeof figures>;
  * standalone dark one where CSS variables do not resolve.
  */
 export function gradeColors(grade: string): { css: string; svg: string } {
+  if (grade === '—') return { css: 'var(--text-secondary)', svg: '#94a3b8' };
   if (grade.startsWith('A')) return { css: 'var(--accent-live)', svg: '#10b981' };
   if (grade.startsWith('B')) return { css: 'var(--accent-scheduled)', svg: '#38bdf8' };
   if (grade.startsWith('C')) return { css: 'var(--accent-warning)', svg: '#f59e0b' };

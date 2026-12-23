@@ -17,7 +17,7 @@ import { failureText } from './failure';
 import { guideSteps, type GuideStep } from './guide';
 import { linkedIndex, parseTripLink, type TripLink } from './link';
 import { createPoller } from './poller';
-import { classifyFailure, fingerprint, hasRealTime, planUrl, type NetworkFailure, type Preference, type TimeMode } from './query';
+import { classifyFailure, fingerprint, hasRealTime, planUrl, type EndpointData, type NetworkFailure, type Preference, type TimeMode } from './query';
 import { createSheet, isNarrow, type SheetState } from './sheet';
 
 export interface Results {
@@ -178,6 +178,13 @@ export function createPlanner() {
     if (refs.results) refs.results.scrollTop = 0;
   };
 
+  /**
+   * The stop that the page's own address named, to keep it there after a search. Only that one:
+   * any other place may be the visitor's position, which never goes in the address.
+   */
+  let linkedStop: { key: string; params: string } | null = null;
+  const placeOf = (end: EndpointData) => [end.stopId, end.lat, end.lon].join();
+
   async function search(targetIndex = 0, link?: TripLink): Promise<void> {
     poller.stop();
     searchRequest.cancel();
@@ -248,7 +255,7 @@ export function createPlanner() {
       select(index);
       poller.start();
       // A link's address stays: it holds the points that the names alone do not say.
-      if (!link) window.history.replaceState({}, '', `${window.location.pathname}?from=${encodeURIComponent(from.value)}&to=${encodeURIComponent(to.value)}&itin=${index}`);
+      if (!link) window.history.replaceState({}, '', `${window.location.pathname}?from=${encodeURIComponent(from.value)}${linkedStop?.key === placeOf(from) ? linkedStop.params : ''}&to=${encodeURIComponent(to.value)}&itin=${index}`);
     } catch (err) {
       if ((err as { name?: string }).name === 'AbortError' || asked !== generation) return;
       fail(classifyFailure(err, navigator.onLine !== false));
@@ -362,6 +369,8 @@ export function createPlanner() {
           const value = params.get(name);
           if (value) origin.dataset[key] = value;
         }
+        const kept = ['fromStop', 'fromLat', 'fromLon'].filter((name) => params.get(name));
+        if (params.get('fromStop')) linkedStop = { key: placeOf(endpoints.data('origin')), params: kept.map((name) => `&${name}=${encodeURIComponent(params.get(name)!)}`).join('') };
       }
       if (to) endpoints.refs.dest!.value = to;
       if (from && to) void search(Number.isNaN(itin) ? 0 : itin);

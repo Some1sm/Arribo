@@ -65,6 +65,12 @@ describe('start from the URL', () => {
     await settle();
     const asked = new URL(String(plans()[0]![0]), 'http://x').searchParams;
     expect(Object.fromEntries(asked)).toMatchObject({ from: '1016', fromName: 'Rodalies', fromLat: '41.5325', fromLon: '2.4447' });
+    // The address still says which stop, to reload or share it.
+    expect(window.location.search).toBe('?from=Rodalies&fromStop=1016&fromLat=41.5325&fromLon=2.4447&to=Hospital&itin=0');
+    type(origin(), 'Porta Laietana');
+    click('#btn-page-planner-search');
+    await settle();
+    expect(window.location.search).toBe('?from=Porta%20Laietana&to=Hospital&itin=0');
   });
 
   it('fills a single end without searching', async () => {

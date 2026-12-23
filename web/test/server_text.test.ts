@@ -31,7 +31,7 @@ describe('texts the server sends in Catalan', () => {
 
   it('knows the planner messages', () => {
     for (const text of known(planNs, 'plan.server.')) expect(go, text).toContain(`"${text}"`);
-    expect(known(planNs, 'plan.server.')).toHaveLength(6);
+    expect(known(planNs, 'plan.server.')).toHaveLength(8);
   });
 
   it('translates a joined text and leaves an unknown one alone', async () => {

@@ -156,6 +156,8 @@ const dict = {
   'plan.guideNextStatic': 'Següent pas →',
   'plan.server.noOrigin': 'No hem trobat la parada d\'origen.',
   'plan.server.noDest': 'No hem trobat la parada de destinació.',
+  'plan.server.noOriginNear': 'No hem trobat cap parada de connexió a prop de l\'origen.',
+  'plan.server.noDestNear': 'No hem trobat cap parada de connexió a prop de la destinació.',
   'plan.server.sameStop': 'L\'origen i la destinació són la mateixa parada.',
   'plan.server.badParams': 'Paràmetres del trajecte no vàlids.',
   'plan.server.badDate': 'Data o hora no vàlida',

@@ -158,6 +158,8 @@ const dict = {
   'plan.guideNextStatic': 'Siguiente paso →',
   'plan.server.noOrigin': 'No hemos encontrado la parada de origen.',
   'plan.server.noDest': 'No hemos encontrado la parada de destino.',
+  'plan.server.noOriginNear': 'No hemos encontrado ninguna parada de conexión cerca del origen.',
+  'plan.server.noDestNear': 'No hemos encontrado ninguna parada de conexión cerca del destino.',
   'plan.server.sameStop': 'El origen y el destino son la misma parada.',
   'plan.server.badParams': 'Parámetros del trayecto no válidos.',
   'plan.server.badDate': 'Fecha u hora no válida',
