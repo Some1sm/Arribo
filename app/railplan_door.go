@@ -31,6 +31,8 @@ type railStops struct {
 	of   *rtTimetable
 	all  []railStop // by latitude
 	byID map[string]int32
+	// the latest second of the service day any trip calls anywhere
+	latest int64
 }
 
 // stop is the one with that id; one the file does not describe is its own name.
@@ -50,7 +52,9 @@ func railStopsOf(ctx context.Context, agency string, t *rtTimetable) (*railStops
 	out := &railStops{of: t, byID: map[string]int32{}}
 	texts := textsOnce{}
 	rows, err := t.db.QueryContext(ctx, `SELECT stop_id, COALESCE(name, stop_id), COALESCE(NULLIF(parent_station, ''), stop_id),
-	    COALESCE(lat, 0), COALESCE(lon, 0), EXISTS (SELECT 1 FROM stop_times st WHERE st.stop_id = stops.stop_id)
+	    COALESCE(lat, 0), COALESCE(lon, 0), EXISTS (SELECT 1 FROM stop_times st WHERE st.stop_id = stops.stop_id),
+	    COALESCE((SELECT MAX(departure_sec) FROM stop_times st WHERE st.stop_id = stops.stop_id), 0),
+	    COALESCE((SELECT MAX(arrival_sec) FROM stop_times st WHERE st.stop_id = stops.stop_id), 0)
 	  FROM stops ORDER BY lat`)
 	if err != nil {
 		return nil, err
@@ -58,9 +62,11 @@ func railStopsOf(ctx context.Context, agency string, t *rtTimetable) (*railStops
 	defer rows.Close()
 	for rows.Next() {
 		var s railStop
-		if rows.Scan(&s.id, &s.written, &s.key, &s.lat, &s.lon, &s.used) != nil {
+		var dep, arr int64
+		if rows.Scan(&s.id, &s.written, &s.key, &s.lat, &s.lon, &s.used, &dep, &arr) != nil {
 			continue
 		}
+		out.latest = max(out.latest, dep, arr)
 		s.id, s.written, s.key = texts.of(s.id), texts.of(s.written), texts.of(s.key)
 		s.name = tidyName(s.written)
 		out.byID[s.id] = int32(len(out.all))

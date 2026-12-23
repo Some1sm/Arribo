@@ -1275,7 +1275,7 @@ func TestRailLegsQuery(t *testing.T) {
 		ttCalDates, _ := importRailPlanTestTimetable(t, t.TempDir(), "rubibus", calDatesFeed)
 
 		// Active calendar_dates-only feed, overnight 03:00..04:00 on Tuesday 2026-05-12:
-		// returns 0 legs and runs only Pass 1 (2 queries for back=1 and back=0).
+		// returns 0 legs and runs only Pass 1 (today; no trip of yesterday runs that late).
 		nightFrom := time.Date(2026, 5, 12, 3, 0, 0, 0, madrid).Unix()
 		nightTo := time.Date(2026, 5, 12, 4, 0, 0, 0, madrid).Unix()
 		beforeQ := railLegsSQLQueryCount.Load()
@@ -1286,12 +1286,12 @@ func TestRailLegsQuery(t *testing.T) {
 		if len(nightLegs) != 0 {
 			t.Fatalf("expected 0 legs in overnight empty window, got %+v", nightLegs)
 		}
-		if gotQ := railLegsSQLQueryCount.Load() - beforeQ; gotQ != 2 {
-			t.Fatalf("expected only 2 Pass 1 SQL queries for active overnight window, got %d", gotQ)
+		if gotQ := railLegsSQLQueryCount.Load() - beforeQ; gotQ != 1 {
+			t.Fatalf("expected only 1 Pass 1 SQL query for active overnight window, got %d", gotQ)
 		}
 
 		// Active calendar_dates-only weekday feed, Sunday 2026-05-17:
-		// returns 0 legs and runs only Pass 1 (2 queries).
+		// returns 0 legs and runs only Pass 1 (1 query).
 		sunFrom := time.Date(2026, 5, 17, 8, 30, 0, 0, madrid).Unix()
 		sunTo := time.Date(2026, 5, 17, 10, 0, 0, 0, madrid).Unix()
 		beforeQ = railLegsSQLQueryCount.Load()
@@ -1302,12 +1302,12 @@ func TestRailLegsQuery(t *testing.T) {
 		if len(sunLegs) != 0 {
 			t.Fatalf("expected 0 legs on active non-operating Sunday, got %+v", sunLegs)
 		}
-		if gotQ := railLegsSQLQueryCount.Load() - beforeQ; gotQ != 2 {
-			t.Fatalf("expected only 2 Pass 1 SQL queries for active non-operating Sunday, got %d", gotQ)
+		if gotQ := railLegsSQLQueryCount.Load() - beforeQ; gotQ != 1 {
+			t.Fatalf("expected only 1 Pass 1 SQL query for active non-operating Sunday, got %d", gotQ)
 		}
 
 		// Active calendar.txt feed (weekday-only covering 2026) queried on Sunday 2026-05-17:
-		// Pass 2 must be gated off so only Pass 1 (2 queries) executes.
+		// Pass 2 must be gated off so only Pass 1 (1 query) executes.
 		calFeed := map[string]string{
 			"agency.txt":     calDatesFeed["agency.txt"],
 			"routes.txt":     calDatesFeed["routes.txt"],
@@ -1326,8 +1326,8 @@ func TestRailLegsQuery(t *testing.T) {
 		if len(calSunLegs) != 0 {
 			t.Fatalf("expected 0 legs on active calendar Sunday, got %+v", calSunLegs)
 		}
-		if gotQ := railLegsSQLQueryCount.Load() - beforeQ; gotQ != 2 {
-			t.Fatalf("expected only 2 Pass 1 SQL queries for active calendar feed, got %d", gotQ)
+		if gotQ := railLegsSQLQueryCount.Load() - beforeQ; gotQ != 1 {
+			t.Fatalf("expected only 1 Pass 1 SQL query for active calendar feed, got %d", gotQ)
 		}
 	})
 
@@ -2896,9 +2896,9 @@ func TestRailLegsQueryWithPlatformsUnionAll(t *testing.T) {
 						t.Fatalf("railLegsQueryWithPlatforms: %v", err)
 					}
 					sqlQueries := railLegsSQLQueryCount.Load() - beforeQ
-					// Same-day window queries 2 service days (yesterday + today): 1 SQL query per service day.
-					if sqlQueries != 2 {
-						t.Fatalf("expected 2 SQL queries (1 per service day), got %d", sqlQueries)
+					// One SQL query for today; no trip of yesterday runs past midnight here.
+					if sqlQueries != 1 {
+						t.Fatalf("expected 1 SQL query (no late trips of yesterday), got %d", sqlQueries)
 					}
 					want, err := railLegsQueryBaselineIN(ctx, tt, "renfe", tc.ids, leaving, from, to)
 					if err != nil {

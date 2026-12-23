@@ -22,7 +22,6 @@ import (
 	"log"
 	"maps"
 	"math"
-	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -716,50 +715,9 @@ func buildRailLegsSQL(activeCTE string, activeArgs []any, ids []string, leaving 
 
 const railPlanCalDateFallbackCandidates = 3
 
-// plannerSuppressedLinesForAgency returns the set of route codes for agency
-// that are suppressed in the shared bus deduplication snapshot AND whose
-// superseding higher-precedence operator also participates in railPlanOperators
-// with a loaded local SQLite timetable. Returns nil when nothing is suppressed.
-func plannerSuppressedLinesForAgency(agency string) map[string]struct{} {
-	dedup := getBusDedupSnapshot()
-	if dedup == nil {
-		return nil
-	}
-	agSuppressed := dedup.byAgency[agency]
-	if len(agSuppressed) == 0 {
-		return nil
-	}
-	planOps := railPlanOperators()
-	planOpSet := make(map[string]bool, len(planOps))
-	for _, op := range planOps {
-		planOpSet[op.ID] = true
-	}
-	winnerHasTT := make(map[string]bool, 4)
-	var suppressed map[string]struct{}
-	for routeCode, winner := range agSuppressed {
-		hasTT, checked := winnerHasTT[winner]
-		if !checked {
-			if planOpSet[winner] {
-				if fi, err := os.Stat(gtfsTimetablePath(winner)); err == nil && !fi.IsDir() {
-					hasTT = true
-				}
-			}
-			winnerHasTT[winner] = hasTT
-		}
-		if !hasTT {
-			continue
-		}
-		if suppressed == nil {
-			suppressed = make(map[string]struct{}, len(agSuppressed))
-		}
-		suppressed[routeCode] = struct{}{}
-	}
-	return suppressed
-}
-
-// railLegsQueryWithPlatforms executes railLegsQuery using pre-expanded platform
-// stop IDs so callers that already expanded platforms do not query stops twice.
-func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency string, ids []string, leaving bool, from, to int64) ([]railLeg, error) {
+// railLegsRead reads the legs of [from, to], or with prev the ones it does not
+// have, and notes in look what it read.
+func (t *rtTimetable) railLegsRead(ctx context.Context, agency string, ids []string, leaving bool, from, to int64, prev, look *railLook) ([]railLeg, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -814,12 +772,18 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 	}
 	queryDay := func(dst *[]railLeg, day time.Time, activeCTE string, activeArgs []any) error {
 		date := day.Format("20060102")
+		from, room := prev.rest(date, from)
 		ref, err := gtfsServiceDayRef(date)
 		if err != nil {
 			return err
 		}
 		refUnix := ref.Unix()
 		lo, hi := from-refUnix, to-refUnix
+		read := 0
+		defer func() { look.rows[date] = railLegsDayLimit - room + read }()
+		if lo > stops.latest || room <= 0 {
+			return nil // the trips of that day are over, or read
+		}
 		q, args := buildRailLegsSQL(activeCTE, activeArgs, ids, leaving, lo, hi)
 		railLegsSQLQueryCount.Add(1)
 		rows, err := t.db.QueryContext(ctx, q, args...)
@@ -832,7 +796,8 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 			&l.Trip, &l.Line, &l.Headsign, &l.Dir,
 			&l.BoardStop, &bsec, &l.AlightStop, &asec, &l.Stops,
 		}
-		for rows.Next() {
+		for read < room && rows.Next() {
+			read++
 			l = railLeg{}
 			bsec, asec = sql.NullInt64{}, sql.NullInt64{}
 			if err := rows.Scan(scanDst...); err != nil {
@@ -885,10 +850,11 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 			return nil, err
 		}
 	}
-	if len(out) > 0 {
+	if len(out) > 0 || prev != nil {
 		return out, nil
 	}
 
+	look.otherDay = true
 	h := t.feedHorizon(ctx)
 	endDate := h.scheduleEndDate()
 
@@ -1184,6 +1150,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 
 	var expOrigins, expDests map[string]railEnd
 	var originPlatforms, destPlatforms map[string][]string
+	originLooks, destLooks := make([]*railLook, len(originAgencies)), make([]*railLook, len(destAgencies))
 	runPlan := func(leaveWin, arriveWin int64) ([]railItin, error) {
 		var first, second []railLeg
 		var queryErr error
@@ -1195,8 +1162,6 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 
 			needOriginExp := expOrigins == nil
 			needDestExp := expDests == nil
-			firstByIdx := make([][]railLeg, len(originAgencies))
-			secondByIdx := make([][]railLeg, len(destAgencies))
 			originGroupsByIdx := make([]map[string][]string, len(originAgencies))
 			destGroupsByIdx := make([]map[string][]string, len(destAgencies))
 			originPlatsByIdx := make([][]string, len(originAgencies))
@@ -1253,12 +1218,12 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 						originPlatsByIdx[idx] = ids
 						originHasPlats[idx] = true
 					}
-					ls, err := tt.railLegsQueryWithPlatforms(qCtx, ag, ids, true, depart-lookbackSec, depart+leaveWin)
+					look, err := tt.railLegsLook(qCtx, ag, ids, true, depart-lookbackSec, depart+leaveWin, originLooks[idx])
 					if err != nil {
 						recordErr(err)
 						return
 					}
-					firstByIdx[idx] = ls
+					originLooks[idx] = look
 				}) {
 					break
 				}
@@ -1290,12 +1255,12 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 						if preference == "direct_only" {
 							return
 						}
-						ls, err := tt.railLegsQueryWithPlatforms(qCtx, ag, ids, false, depart-lookbackSec, depart+arriveWin)
+						look, err := tt.railLegsLook(qCtx, ag, ids, false, depart-lookbackSec, depart+arriveWin, destLooks[idx])
 						if err != nil {
 							recordErr(err)
 							return
 						}
-						secondByIdx[idx] = ls
+						destLooks[idx] = look
 					}) {
 						break
 					}
@@ -1309,8 +1274,8 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 			if queryErr != nil {
 				return
 			}
-			first = mergeRailLegSlices(firstByIdx)
-			second = mergeRailLegSlices(secondByIdx)
+			first = mergeRailLooks(originLooks)
+			second = mergeRailLooks(destLooks)
 			if needOriginExp {
 				groupsMap := make(map[string]map[string][]string, len(originAgencies))
 				originPlatforms = make(map[string][]string, len(originAgencies))
@@ -1443,8 +1408,13 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 
 	// Most trips are settled by what arrives soon; only the others read the
 	// whole window.
-	itins, queryErr := runPlan(railPlanQuickWindow, railPlanQuickWindow)
-	if queryErr == nil && !railQuickEnough(localRailItins(itins), depart+railPlanQuickWindow, preference) {
+	var itins []railItin
+	var queryErr error
+	quick := railEndsApart(origins, dests) < railQuickMaxM
+	if quick {
+		itins, queryErr = runPlan(railPlanQuickWindow, railPlanQuickWindow)
+	}
+	if queryErr == nil && !(quick && railQuickEnough(localRailItins(itins), depart+railPlanQuickWindow, preference)) {
 		itins, queryErr = runPlan(railPlanLeaveWindow, railPlanArriveWindow)
 	}
 	if queryErr != nil {
