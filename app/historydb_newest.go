@@ -65,3 +65,13 @@ func (s *newestRows) sorted() []incRow {
 	s.trim()
 	return s.rows
 }
+
+// take gives the candidates, best first, and lets go of them.
+func (h *incidentTopKHeap) take() []incidentCand {
+	items := h.items
+	h.items = nil
+	sort.Slice(items, func(i, j int) bool {
+		return incidentCandBetter(items[i], items[j])
+	})
+	return items
+}

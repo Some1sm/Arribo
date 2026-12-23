@@ -131,7 +131,7 @@ func (r *dbReader) findDeadheadReturnsDBWith(sc lineScope, candidates []*Obj, ca
 		if len(changes) < 2 {
 			return []*Obj{}, nil
 		}
-		pairs = qualifyingDeadheadPairsTyped(changes)
+		pairs = qualifyingDeadheadPairsTyped(changes, scheduleTripMinutes)
 	} else {
 		if len(candidates) < 2 {
 			return []*Obj{}, nil
@@ -161,14 +161,14 @@ func (r *dbReader) findDeadheadReturnsDBWith(sc lineScope, candidates []*Obj, ca
 		if err != nil {
 			return nil, err
 		}
-		found[i] = deadheadsAt(rows, stopIndex, p.outTs)
+		found[i] = deadheadsAt(rows, stopIndex, scheduleTripMinutes, p.outTs)
 	}
 	return joinDeadheads(found), nil
 }
 
 // deadheadsAt is every empty return that covers the direction change at outTs.
-func deadheadsAt(rows []vehicleSample, stopIndex StopIndexFn, outTs float64) []*Obj {
-	return slices.DeleteFunc(findDeadheadReturnsSamples(rows, stopIndex, scheduleTripMinutes), func(d *Obj) bool {
+func deadheadsAt(rows []vehicleSample, stopIndex StopIndexFn, tripMinutes func(lineCode, direction string) any, outTs float64) []*Obj {
+	return slices.DeleteFunc(findDeadheadReturnsSamples(rows, stopIndex, tripMinutes), func(d *Obj) bool {
 		return !(jsNumber(d.Get("phantomFromTs")) <= outTs && jsNumber(d.Get("phantomToTs")) >= outTs)
 	})
 }
@@ -739,7 +739,8 @@ func (r *dbReader) findPhantomStretches(sc lineScope) (*phantomStretches, error)
 	for i, d := range c.changes {
 		changes[i] = deadheadChangeCand{vehicleID: d.vehicleID, lineCode: d.kind.lineUpper, direction: d.kind.direction.String, timestamp: d.ts}
 	}
-	dhPairs := qualifyingDeadheadPairsTyped(changes)
+	tripMinutes := tripMinutesOnce()
+	dhPairs := qualifyingDeadheadPairsTyped(changes, tripMinutes)
 	// The windows of the drops, the pairs and the rises, in that order.
 	windows := make([]vehicleTimeWindow, 0, len(c.drops)+len(dhPairs)+len(c.rises))
 	for _, d := range c.drops {
@@ -764,7 +765,7 @@ func (r *dbReader) findPhantomStretches(sc lineScope) (*phantomStretches, error)
 		case i < firstPair:
 			relinks[i] = relinkAt(rows, stopIndex, windows[i].toTs)
 		case i < firstRise:
-			deadheads[i-firstPair] = deadheadsAt(rows, stopIndex, dhPairs[i-firstPair].outTs)
+			deadheads[i-firstPair] = deadheadsAt(rows, stopIndex, tripMinutes, dhPairs[i-firstPair].outTs)
 		default:
 			jumps[i-firstRise] = findDelayJumpsSamples(rows)
 		}

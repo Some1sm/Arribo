@@ -8,7 +8,15 @@ import (
 	"net/http"
 	"net/http/pprof"
 	"os"
+	"runtime"
 )
+
+// Without it nobody reads the heap samples Go keeps, so none are taken.
+func init() {
+	if os.Getenv("ARRIBO_PPROF") == "" {
+		runtime.MemProfileRate = 0
+	}
+}
 
 func startPprof() {
 	addr := os.Getenv("ARRIBO_PPROF")

@@ -247,11 +247,9 @@ func (h *incidentTopKHeap) materialize(isAnomaly float64) ([]*Obj, error) {
 	if len(h.items) == 0 {
 		return []*Obj{}, nil
 	}
-	sort.Slice(h.items, func(i, j int) bool {
-		return incidentCandBetter(h.items[i], h.items[j])
-	})
-	out := make([]*Obj, len(h.items))
-	for i, c := range h.items {
+	items := h.take()
+	out := make([]*Obj, len(items))
+	for i, c := range items {
 		formattedDate, err := madridDatetimeAny(c.timestamp)
 		if err != nil {
 			return nil, err

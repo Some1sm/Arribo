@@ -432,3 +432,18 @@ func (c *stopIndexCache) lookup(lineCode, direction, stopName any) *StopPos {
 	}
 	return posByStop[c.normalize(rawStop)]
 }
+
+// tripMinutesOnce is scheduleTripMinutes for one report, which asks for the
+// same few directions thousands of times.
+func tripMinutesOnce() func(lineCode, direction string) any {
+	known := map[[2]string]any{}
+	return func(lineCode, direction string) any {
+		key := [2]string{lineCode, direction}
+		m, ok := known[key]
+		if !ok {
+			m = scheduleTripMinutes(lineCode, direction)
+			known[key] = m
+		}
+		return m
+	}
+}

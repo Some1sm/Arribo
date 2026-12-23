@@ -238,14 +238,14 @@ func (r *dbReader) scanDelayJumpCandidates(sc lineScope) ([]delayJumpRiseCand, e
 	return out, nil
 }
 
-func qualifyingDeadheadPairsTyped(changes []deadheadChangeCand) []deadheadPair {
+func qualifyingDeadheadPairsTyped(changes []deadheadChangeCand, tripMinutes func(lineCode, direction string) any) []deadheadPair {
 	var pairs []deadheadPair
 	for i := 1; i < len(changes); i++ {
 		out, back := changes[i-1], changes[i]
 		if out.vehicleID != back.vehicleID || out.lineCode != back.lineCode {
 			continue
 		}
-		tm := scheduleTripMinutes(out.lineCode, out.direction)
+		tm := tripMinutes(out.lineCode, out.direction)
 		if !truthy(tm) || back.timestamp-out.timestamp >= dhSpeedFactor*jsNumber(tm)*60000 {
 			continue
 		}
