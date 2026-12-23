@@ -42,9 +42,46 @@ var usualDayTypes = [3]string{"weekday", "saturday", "sunday"}
 // usualMinDays is how many days it takes to say "usually".
 var usualMinDays = [3]int{5, 3, 3}
 
+// usualKey is a line's hour of a kind of day.
 type usualKey struct {
-	agencyID, line, stop, dir string // stop and dir empty: the whole line
-	dayType, hour             uint8
+	agencyID, line string
+	dayType, hour  uint8
+}
+
+// usualTable is the delays per stop. A place has many hours, so its four texts
+// are kept once and the hours hold its number.
+type usualTable struct {
+	places map[usualPlace]uint32
+	mins   map[usualSpot]int8
+}
+
+type usualPlace struct{ agencyID, line, stop, dir string }
+
+type usualSpot struct {
+	place         uint32
+	dayType, hour uint8
+}
+
+func newUsualTable() *usualTable {
+	return &usualTable{map[usualPlace]uint32{}, map[usualSpot]int8{}}
+}
+
+func (t *usualTable) set(p usualPlace, dayType, hour uint8, mins int8) {
+	id, ok := t.places[p]
+	if !ok {
+		id = uint32(len(t.places))
+		t.places[p] = id
+	}
+	t.mins[usualSpot{id, dayType, hour}] = mins
+}
+
+func (t *usualTable) of(p usualPlace, dayType, hour uint8) (int, bool) {
+	id, ok := t.places[p]
+	if !ok {
+		return 0, false
+	}
+	m, found := t.mins[usualSpot{id, dayType, hour}]
+	return int(m), found
 }
 
 // usualSlot is the day (YYYYMMDD) a moment belongs to, its kind and its hour.
@@ -112,7 +149,7 @@ func (u *usualDays) close() {
 }
 
 type usualDelayStore struct {
-	perStop atomic.Pointer[map[usualKey]int8] // the operators in SQLite
+	perStop atomic.Pointer[usualTable] // the operators in SQLite
 
 	mu       sync.Mutex // guards what follows
 	path     string
@@ -154,8 +191,7 @@ func (s *usualDelayStore) of(agencyID, line, stop, dir string, at time.Time) (mi
 		if table == nil {
 			return 0, false
 		}
-		m, found := (*table)[usualKey{agencyID, line, usualStop(stop), dir, dayType, hour}]
-		return int(m), found
+		return table.of(usualPlace{agencyID, line, usualStop(stop), dir}, dayType, hour)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -176,8 +212,7 @@ func usualPerStop(agencyID string) bool {
 // usualDelayTable works out the delays per stop from an operator's visits.
 // They do not come in order of time, so each stop's hour of each day is added
 // up apart.
-func (r *dbReader) usualDelayTable(agencyID string, since float64, into map[usualKey]int8) error {
-	type place struct{ line, stop, dir string }
+func (r *dbReader) usualDelayTable(agencyID string, since float64, into *usualTable) error {
 	type slot struct {
 		place, day    int32
 		dayType, hour uint8
@@ -186,8 +221,8 @@ func (r *dbReader) usualDelayTable(agencyID string, since float64, into map[usua
 		n   int32
 		sum float32
 	}
-	var places []place
-	placeOf, kindPlace := map[place]int32{}, map[int]int32{}
+	var places []usualPlace
+	placeOf, kindPlace := map[usualPlace]int32{}, map[int]int32{}
 	totals := map[slot]total{}
 	at, atHour := slot{}, int64(-1)
 	err := r.eachVisit(visitScan{rowScope: rowScope{since: since, until: endOfTime, where: " AND agency_id = ?", args: []any{agencyID}}}, func(v *visitRow) error {
@@ -200,7 +235,7 @@ func (r *dbReader) usualDelayTable(agencyID string, since float64, into map[usua
 		}
 		id, seen := kindPlace[v.kind.id]
 		if !seen {
-			p := place{v.kind.lineCode.String, usualStop(v.kind.stopName.String), v.kind.direction.String}
+			p := usualPlace{agencyID, v.kind.lineCode.String, usualStop(v.kind.stopName.String), v.kind.direction.String}
 			if id, seen = placeOf[p]; !seen {
 				id = int32(len(places))
 				placeOf[p] = id
@@ -223,8 +258,7 @@ func (r *dbReader) usualDelayTable(agencyID string, since float64, into map[usua
 	}
 	for k, d := range days {
 		if m, ok := usualMedian(d, k.dayType); ok && m >= usualMinMins {
-			p := places[k.place]
-			into[usualKey{agencyID, p.line, p.stop, p.dir, k.dayType, k.hour}] = int8(m)
+			into.set(places[k.place], k.dayType, k.hour, int8(m))
 		}
 	}
 	return nil
@@ -235,7 +269,7 @@ func (s *usualDelayStore) refreshPerStop(ctx context.Context, h *HistoryDB) erro
 		return errors.New("database unavailable")
 	}
 	started := time.Now()
-	table := map[usualKey]int8{}
+	table := newUsualTable()
 	since := float64(time.UnixMilli(nowMs()).AddDate(0, 0, -30).UnixMilli())
 	for _, agencyID := range []string{"mataro", "renfe_rodalies", "fgc"} {
 		err := func() error {
@@ -250,8 +284,8 @@ func (s *usualDelayStore) refreshPerStop(ctx context.Context, h *HistoryDB) erro
 			return err
 		}
 	}
-	s.perStop.Store(&table)
-	log.Printf("[UsualDelays] %d stops and hours usually late (%d ms)", len(table), time.Since(started).Milliseconds())
+	s.perStop.Store(table)
+	log.Printf("[UsualDelays] %d stops and hours usually late (%d ms)", len(table.mins), time.Since(started).Milliseconds())
 	return nil
 }
 

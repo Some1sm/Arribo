@@ -800,3 +800,18 @@ func TestGencatMovDueFuncAndEnrich(t *testing.T) {
 			len(enriched.Routes[53][0].Shape), len(enriched.Routes[53][0].ShapeAlong), len(enriched.Routes[53][0].ShapeCum))
 	}
 }
+
+// gcTestTrip is a trip of one service, for a departure put in the cache by hand.
+func gcTestTrip(service string) *gcTrip { return &gcTrip{Service: json.Number(service)} }
+
+// A departure cached for a stop follows its trip's notes: a date added runs
+// although the service does not, a date removed does not although it does.
+func TestGencatStopTimeNotes(t *testing.T) {
+	g := &gcData{Services: map[string]gcService{"7": {Days: [7]int{1, 1, 1, 1, 1, 1, 1}, Start: "20260101", End: "20261231"}}}
+	st := gcStopTime{trip: &gcTrip{Service: "7", NoteAdded: []string{"20270102"}, NoteRemoved: []string{"20261224"}}}
+	for date, want := range map[string]bool{"20261223": true, "20261224": false, "20270102": true, "20270103": false} {
+		if st.runsOn(g, date) != want {
+			t.Errorf("%s: %v, want %v", date, !want, want)
+		}
+	}
+}

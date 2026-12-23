@@ -225,3 +225,26 @@ func TestExecInts(t *testing.T) {
 		usable(t, c)
 	})
 }
+
+// A connection that has read many rows keeps the small buffer only.
+func TestConnectionKeepsSmallRowBuffer(t *testing.T) {
+	rawConn(t)(func(c *Conn) {
+		mustExec(t, c, "CREATE TABLE t(s TEXT)")
+		for range 300 {
+			mustExec(t, c, "INSERT INTO t VALUES(?)", strings.Repeat("x", 100))
+		}
+		for range 2 {
+			rows := 0
+			err := c.Each(context.Background(), "SELECT s FROM t", nil, func(w *Row) bool {
+				rows++
+				return true
+			})
+			if err != nil || rows != 300 {
+				t.Fatalf("%d rows, %v", rows, err)
+			}
+			if len(c.rowsBuf) > firstRowsBuf {
+				t.Fatalf("the connection keeps %d bytes", len(c.rowsBuf))
+			}
+		}
+	})
+}

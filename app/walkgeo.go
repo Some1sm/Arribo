@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -83,6 +84,7 @@ func (pr *pedestrianRouter) cacheSet(key string, e *walkCacheEntry) {
 			}
 		}
 	}
+	pr.dropExpired(float64(nowMs()))
 	pr.cache[key] = e
 	pr.order = append(pr.order, key)
 	for len(pr.cache) > pr.maxEntry {
@@ -91,6 +93,17 @@ func (pr *pedestrianRouter) cacheSet(key string, e *walkCacheEntry) {
 		pr.order = pr.order[:len(pr.order)-1]
 		delete(pr.cache, oldest)
 	}
+}
+
+// dropExpired forgets the walks that would be asked for again anyway.
+func (pr *pedestrianRouter) dropExpired(now float64) {
+	pr.order = slices.DeleteFunc(pr.order, func(k string) bool {
+		if pr.cache[k].expires > now {
+			return false
+		}
+		delete(pr.cache, k)
+		return true
+	})
 }
 
 const streetWalkDetour = 1.25 // straight-line distance to estimated street walking distance

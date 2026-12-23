@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -920,5 +921,17 @@ func TestStreetGeocoderCacheEvictionAndRefreshNoRetention(t *testing.T) {
 		if backing[i] != "" {
 			t.Fatalf("vacated backing slot %d not cleared: %q", i, backing[i])
 		}
+	}
+}
+
+// Adding a walk forgets the expired ones.
+func TestWalkCacheDropsExpired(t *testing.T) {
+	pr := &pedestrianRouter{maxEntry: 256, cache: map[string]*walkCacheEntry{}}
+	later := float64(nowMs()) + 60000
+	pr.cacheSet("a", &walkCacheEntry{expires: later})
+	pr.cacheSet("old", &walkCacheEntry{expires: float64(nowMs()) - 1})
+	pr.cacheSet("b", &walkCacheEntry{expires: later})
+	if len(pr.cache) != 2 || !slices.Equal(pr.order, []string{"a", "b"}) {
+		t.Fatalf("kept %d walks, order %v", len(pr.cache), pr.order)
 	}
 }
