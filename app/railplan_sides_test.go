@@ -70,6 +70,20 @@ func TestRailStopsCalledAt(t *testing.T) {
 	}
 }
 
+// A look that skips an operator does not know its platforms; the next one does.
+func TestRailSideExpandAfterAPrunedLook(t *testing.T) {
+	ends := map[string]railEnd{"a": {Agency: "a", StopID: "1"}, "b": {Agency: "b", StopID: "2"}}
+	s := newRailSide(ends, false)
+	s.groups["a"] = map[string][]string{"1": {"1", "1A"}}
+	if got := s.expand(ends); len(got) != 3 {
+		t.Fatalf("first look: %d stops, want 3", len(got))
+	}
+	s.groups["b"] = map[string][]string{"2": {"2", "2A", "2B"}}
+	if got := s.expand(ends); len(got) != 5 || got["b\x002B"].StopID != "2" {
+		t.Errorf("second look: %v", got)
+	}
+}
+
 func TestQuickLookPays(t *testing.T) {
 	ends := func(lat float64, stops int) map[string]railEnd {
 		out := map[string]railEnd{}

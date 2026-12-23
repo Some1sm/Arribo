@@ -658,9 +658,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 				return
 			}
 			first, second = mergeRailLooks(orig.looks, quick, bufs), mergeRailLooks(dest.looks, quick, bufs)
-			if expOrigins == nil {
-				expOrigins, expDests = buildExpandedRailEnds(origins, orig.groups), buildExpandedRailEnds(dests, dest.groups)
-			}
+			expOrigins, expDests = orig.expand(origins), dest.expand(dests)
 		}
 		if k.w != nil {
 			k.w.await(runQueries)

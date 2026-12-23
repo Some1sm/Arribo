@@ -15,8 +15,12 @@ import { reply } from './helpers';
 import { stubCanvas } from './mapStubs';
 import { $, $$, fakeTimers, pass, prepare, useCatalog, LINES } from './home_landing_helpers';
 
+const homeMaps = vi.hoisted(() => ({ made: 0 }));
 vi.mock('../src/map/networkMap', () => ({
-  createNetworkMap: () => new Proxy({}, { get: (_, key) => (key === 'then' ? undefined : () => {}) }),
+  createNetworkMap: () => {
+    homeMaps.made++;
+    return new Proxy({}, { get: (_, key) => (key === 'then' ? undefined : () => {}) });
+  },
 }));
 
 let dispose: (() => void) | undefined;
@@ -79,6 +83,19 @@ describe.each([['home', home], ['sources', fonts], ['about', sobre]] as const)('
       expect(menu.querySelector(control), control).not.toBeNull();
     }
     expect(menu.querySelector('[data-nerd-toggle]')!.getAttribute('aria-pressed')).toBe('false');
+  });
+});
+
+describe('the map of the home page', () => {
+  it.each([['', 1], ['#l3', 0]])('is made at once on the home page only (%s)', async (hash, made) => {
+    window.history.replaceState(null, '', `/${hash}`);
+    homeMaps.made = 0;
+    await open(home);
+    await pass(200);
+    expect(homeMaps.made).toBe(made);
+    goHome();
+    await pass(200);
+    expect(homeMaps.made).toBe(1);
   });
 });
 

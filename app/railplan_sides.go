@@ -27,6 +27,8 @@ type railSide struct {
 	platforms map[string][]string            // operator -> all of those
 	looks     []*railLook                    // by operator, as in agencies
 	pruned    bool                           // the looks hold only rides that meet the other end
+	expanded  map[string]railEnd             // the ends by platform, of so many operators
+	operators int
 }
 
 func newRailSide(ends map[string]railEnd, leaving bool) *railSide {
@@ -40,6 +42,15 @@ func newRailSide(ends map[string]railEnd, leaving bool) *railSide {
 	s.agencies = slices.Sorted(maps.Keys(s.stops))
 	s.looks = make([]*railLook, len(s.agencies))
 	return s
+}
+
+// expand gives the ends by every platform known. A pruned look skips operators,
+// and a later one finds their platforms.
+func (s *railSide) expand(ends map[string]railEnd) map[string]railEnd {
+	if s.expanded == nil || s.operators != len(s.groups) {
+		s.expanded, s.operators = buildExpandedRailEnds(ends, s.groups), len(s.groups)
+	}
+	return s.expanded
 }
 
 // size is how much there is to read, by what an earlier look found.

@@ -76,7 +76,8 @@ has it (`app/railplan_hidden.go`):
   ordinary one, unless the operator has a bus there within 8 minutes. Torres de
   Segre, L'Albagés and El Cogul to Lleida depend on this.
 - Between places that the operator joins, but at another time, it goes to
-  `toCheck`, without changes and only if it arrives before every sure journey.
+  `toCheck`, without changes and only if it arrives more than 3 minutes before
+  every sure journey.
   Example: `holiday-22`, Blanes to Lloret on a Sunday. L0168 has a bus at 10:10;
   the operator's L1 has 10:00 and 10:30.
 

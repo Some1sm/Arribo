@@ -35,7 +35,7 @@ export const mapCode = () => {
 
 export function NetworkMapSection(props: { active: boolean }) {
   const [map, setMap] = createSignal<NetworkMap | null>(null);
-  // The landing page opens on its map: only then is it known to be near without waiting for the observer.
+  // The landing page opens on its map: it starts without waiting for the observer.
   const [near, setNear] = createSignal(untrack(() => props.active));
   const [counts, setCounts] = createSignal<NetworkCounts | null>(null);
   const [legend, setLegend] = createSignal<LegendItem[]>([]);
@@ -119,11 +119,18 @@ export function NetworkMapSection(props: { active: boolean }) {
       if (loading) return;
       loading = true;
       // In a task of its own; the prerendered shell is on the screen already.
-      setTimeout(() => { if (!gone) void load(() => gone).catch((err: unknown) => {
-        console.error('Error initializing map:', err);
-        loading = false;
-        if (!gone) setBroken(true);
-      }); });
+      setTimeout(() => {
+        // The address may name a line, which is known only now: then there is no map to show yet.
+        if (gone || !untrack(wanted)) {
+          loading = false;
+          return;
+        }
+        void load(() => gone).catch((err: unknown) => {
+          console.error('Error initializing map:', err);
+          loading = false;
+          if (!gone) setBroken(true);
+        });
+      });
     };
     if (untrack(wanted)) start();
 
