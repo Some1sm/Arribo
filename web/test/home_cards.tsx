@@ -58,7 +58,7 @@ let unmount: (() => void) | undefined;
 export function fakeMap() {
   const map = {
     showLine: vi.fn(), setVehicles: vi.fn(), selectVehicle: vi.fn(), showTrail: vi.fn(), clearTrail: vi.fn(), focusStop: vi.fn(),
-    fitRoute: vi.fn(), setTraffic: vi.fn(), clear: vi.fn(), setTheme: vi.fn(), refreshSize: vi.fn(), destroy: vi.fn(),
+    fitRoute: vi.fn(), setSpeeds: vi.fn(), clear: vi.fn(), setTheme: vi.fn(), refreshSize: vi.fn(), destroy: vi.fn(),
   } satisfies LineMap;
   cleanup.push(connectLineMap(map));
   return map;

@@ -1,0 +1,142 @@
+/**
+ * The mouse wheel on a map. Leaflet waits 40 ms, then plays a fixed 250 ms animation and throws away
+ * the steps that arrive meanwhile. Here the zoom starts on the next frame, follows every step around
+ * the pointer and comes to rest on a whole level, where the tiles are sharp.
+ */
+import L from 'leaflet';
+import { prefersReducedMotion } from '../shared/settings';
+
+/** Wheel travel of one zoom level: about one notch of a mouse. */
+const PX_PER_LEVEL = 120;
+/** No wheel for this long: the gesture is over and the zoom goes to a whole level. */
+const REST_MS = 110;
+/** How fast the zoom catches up with the wheel (time constant, ms). */
+const EASE_MS = 55;
+const DONE = 0.004;
+
+/** What Leaflet's own pinch zoom moves the map with. */
+interface ZoomableMap {
+  _stop: () => void;
+  _moveStart: (zoomChanged: boolean, noMoveStart: boolean) => void;
+  _move: (center: L.LatLng, zoom: number, data?: { pinch: boolean; round: boolean }) => void;
+  _moveEnd: (zoomChanged: boolean) => void;
+  _animatingZoom?: boolean;
+  _onZoomTransitionEnd: () => void;
+}
+
+/** Levels a wheel event asks for; up is in. A pinch on a trackpad arrives as a wheel with Ctrl and small steps. */
+export function wheelLevels(event: Pick<WheelEvent, 'deltaY' | 'deltaMode' | 'ctrlKey'>): number {
+  const px = event.deltaY * (event.deltaMode === 1 ? PX_PER_LEVEL / 3 : event.deltaMode === 2 ? PX_PER_LEVEL : 1);
+  const levels = -px / (event.ctrlKey && Math.abs(px) < 50 ? PX_PER_LEVEL / 4 : PX_PER_LEVEL);
+  return Math.max(-2, Math.min(2, levels));
+}
+
+/** The whole level a gesture ends on: the nearest one, but a clear turn of the wheel always counts. */
+export function restLevel(start: number, goal: number): number {
+  const near = Math.round(goal);
+  if (near === Math.round(start) && Math.abs(goal - start) > 0.15) return goal > start ? Math.floor(start) + 1 : Math.ceil(start) - 1;
+  return near;
+}
+
+/** Zooms `map` with the wheel; returns how to stop. The map's own `scrollWheelZoom` has to be off. */
+export function followWheel(map: L.Map): () => void {
+  const inner = map as unknown as ZoomableMap;
+  const box = map.getContainer();
+  let start = 0;
+  let zoom = 0;
+  let goal = 0;
+  let frame = 0;
+  let last = 0;
+  /** Time of the first frame after the last wheel event; 0 while that frame is due. */
+  let lastWheel = 0;
+  let resting = false;
+  /** The place under the pointer stays under it. */
+  let anchor: L.LatLng | null = null;
+  let offset = L.point(0, 0);
+  let starting = false;
+
+  const clamp = (z: number) => Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), z));
+
+  function show(level: number): void {
+    zoom = level;
+    inner._move(map.unproject(map.project(anchor!, zoom).subtract(offset), zoom), zoom, { pinch: true, round: false });
+  }
+
+  function finish(): void {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    if (!anchor) return;
+    show(goal);
+    anchor = null;
+    inner._moveEnd(true);
+  }
+
+  function tick(now: number): void {
+    const dt = last ? Math.min(50, Math.max(1, now - last)) : 1000 / 60;
+    last = now;
+    lastWheel ||= now;
+    if (!resting && now - lastWheel > REST_MS) {
+      resting = true;
+      goal = clamp(restLevel(start, goal));
+    }
+    const left = goal - zoom;
+    if (resting && Math.abs(left) < DONE) return finish();
+    if (Math.abs(left) >= DONE) show(prefersReducedMotion() ? goal : zoom + left * (1 - Math.exp(-dt / EASE_MS)));
+    frame = requestAnimationFrame(tick);
+  }
+
+  function onWheel(event: WheelEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.deltaY) return;
+    const size = map.getSize();
+    if (!size.x || !size.y) return;
+    if (!anchor) {
+      // A zoom of the buttons or a flight still under way ends where it was going.
+      if (inner._animatingZoom) inner._onZoomTransitionEnd();
+      inner._stop();
+      start = zoom = goal = map.getZoom();
+      if (clamp(goal + wheelLevels(event)) === goal) return;
+    }
+    const at = map.mouseEventToContainerPoint(event);
+    const moved = at.subtract(size.divideBy(2));
+    if (!anchor || !moved.equals(offset)) {
+      const first = !anchor;
+      offset = moved;
+      anchor = map.containerPointToLatLng(at);
+      if (first) {
+        starting = true;
+        inner._moveStart(true, false);
+        starting = false;
+        last = 0;
+        frame = requestAnimationFrame(tick);
+      }
+    }
+    resting = false;
+    lastWheel = 0;
+    goal = clamp(goal + wheelLevels(event));
+  }
+
+  /** Forgets the gesture and leaves the map to whoever moves it now. */
+  function drop(): void {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    anchor = null;
+  }
+  const yieldTo = () => { if (!starting) drop(); };
+  // A press settles the zoom first: a drag starts from a whole level.
+  const settle = () => {
+    if (!anchor) return;
+    goal = clamp(Math.round(zoom));
+    finish();
+  };
+  map.on('movestart', yieldTo);
+  box.addEventListener('wheel', onWheel, { passive: false });
+  box.addEventListener('pointerdown', settle, { capture: true });
+  return () => {
+    drop();
+    map.off('movestart', yieldTo);
+    box.removeEventListener('wheel', onWheel);
+    box.removeEventListener('pointerdown', settle, { capture: true });
+  };
+}

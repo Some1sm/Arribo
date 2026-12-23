@@ -227,7 +227,7 @@ const dict = {
   'dades.footerObservatory': 'Delay observatory',
   'settings.sourcesLink': 'Data sources',
   'settings.aboutLink': 'About Arribo!',
-  'settings.nerdModeHint': 'Stop codes, position data and technical IDs',
+  'settings.nerdModeHint': 'Stop codes, speeds on the map, position data and technical IDs',
   'settings.buttonAria': 'Settings',
   'settings.title': 'Settings',
   'settings.language': 'Language',

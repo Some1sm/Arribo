@@ -10,8 +10,9 @@ import { createBaseMap } from './base';
 import { centerInView, fitOptions } from './lineFit';
 import { createRouteLayer } from './lineStops';
 import { createVehicleLayer } from './lineVehicles';
-import type { LineMap, LineMapFactory, LineOnMap, TrafficSegment } from './types';
+import type { LineMap, LineMapFactory, LineOnMap } from './types';
 import { createUserLocation } from './userLocation';
+import { followWheel } from './wheelZoom';
 
 /** Two trail points further apart than this (degrees², about 2 km) are a gap, not a drive. */
 const TRAIL_GAP_SQ = 0.0004;
@@ -23,18 +24,30 @@ export const createLineMap: LineMapFactory = (element, { theme, handlers }): Lin
     center: area?.center ?? [41.54, 2.44],
     zoom: area?.zoom ?? 13,
     zoomControl: true,
-    scrollWheelZoom: true,
+    // The wheel is followWheel's.
+    scrollWheelZoom: false,
+    tilesWhileDragging: true,
     fadeAnimation: true,
     zoomAnimation: true,
   });
   const map = base.map;
-  const traffic = L.layerGroup().addTo(map);
+  const stopWheel = followWheel(map);
+  const speeds = L.layerGroup().addTo(map);
   const route = createRouteLayer(map, handlers.onStop);
   const vehicles = createVehicleLayer(map, handlers.onVehicle);
   const location = createUserLocation(map);
 
   /** The canvas Leaflet draws the paths on, once there is one. */
   const paths = () => (map as unknown as { _renderer?: { _container?: HTMLCanvasElement; _update: () => void } })._renderer;
+
+  /** Leaflet draws the paths again only when a drag ends: past the margin of its canvas the route is cut off. */
+  function keepPathsInView(event: L.LeafletEvent): void {
+    const drawn = (paths() as { _bounds?: L.Bounds } | undefined)?._bounds;
+    if (!line || !drawn || (event as { pinch?: boolean }).pinch || !Number.isInteger(map.getZoom())) return;
+    const from = map.containerPointToLayerPoint([0, 0]);
+    if (!drawn.contains(L.bounds(from, from.add(map.getSize())))) paths()!._update();
+  }
+  map.on('drag', keepPathsInView);
 
   let line: LineOnMap | null = null;
   let latest: readonly Vehicle[] = [];
@@ -187,16 +200,22 @@ export const createLineMap: LineMapFactory = (element, { theme, handlers }): Lin
       route.focus(pair.lat, pair.lon, id);
     },
     fitRoute: () => fitRoute(),
-    setTraffic(segments) {
-      traffic.clearLayers();
-      for (const segment of segments ?? []) {
-        const { coords, avgSpeedKmh, hasLiveVehicle } = segment as TrafficSegment & { coords?: [number, number][]; avgSpeedKmh?: number | null; hasLiveVehicle?: boolean };
-        // Without a bus on it nobody knows how fast a stretch is.
-        if (!coords || coords.length < 2 || hasLiveVehicle === false || !Number.isFinite(avgSpeedKmh)) continue;
-        const speed = avgSpeedKmh!;
-        L.polyline(coords, { color: speed < 10 ? '#ef4444' : speed < 20 ? '#f59e0b' : '#10b981', weight: 6, opacity: 0.85, lineCap: 'round', lineJoin: 'round' })
-          .bindTooltip(esc(t('line.speedTip', { n: speed })), { sticky: true, className: 'traffic-tooltip' })
-          .addTo(traffic);
+    setSpeeds(stretches) {
+      speeds.clearLayers();
+      element.classList.toggle('has-speeds', Boolean(stretches?.length));
+      if (!stretches?.length) return;
+      // The line's own colour would read as a speed: grey where nothing was measured.
+      for (const path of [route.primary, route.secondary]) {
+        if (path && path.length > 1) {
+          L.polyline([...path], { color: '#64748b', weight: 7, opacity: 1, lineCap: 'round', lineJoin: 'round' })
+            .bindTooltip(esc(t('line.speedUnknown')), { sticky: true, className: 'traffic-tooltip' })
+            .addTo(speeds);
+        }
+      }
+      for (const { coords, kmh, runs, color } of stretches) {
+        L.polyline(coords, { color: color ?? '#10b981', weight: 7, opacity: 1, lineCap: 'butt', lineJoin: 'round' })
+          .bindTooltip(esc(t(runs === 1 ? 'line.speedTipOne' : 'line.speedTip', { v: Math.round(kmh), n: runs })), { sticky: true, className: 'traffic-tooltip' })
+          .addTo(speeds);
       }
     },
     clear() {
@@ -207,7 +226,8 @@ export const createLineMap: LineMapFactory = (element, { theme, handlers }): Lin
       fitted = false;
       route.clear();
       vehicles.clear();
-      traffic.clearLayers();
+      speeds.clearLayers();
+      element.classList.remove('has-speeds');
       clearTrail();
       sourceBadge();
       // The map stays for the next line, but behind the home page its canvas is megabytes for nothing.
@@ -218,6 +238,7 @@ export const createLineMap: LineMapFactory = (element, { theme, handlers }): Lin
     refreshSize,
     destroy() {
       sleep();
+      stopWheel();
       clearTimeout(fitTimer);
       document.removeEventListener('visibilitychange', onVisibility);
       document.removeEventListener(LANG_EVENT, relabel);

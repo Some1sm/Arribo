@@ -534,6 +534,15 @@ type speedLine struct {
 	at       []LatLon // where they are
 }
 
+// placed adds where the section up to stop i begins and ends ([lat, lon]), for the map.
+func (l speedLine) placed(i int, o *Obj) *Obj {
+	if i < len(l.at) {
+		o.Set("fromAt", []any{l.at[i-1].Lat, l.at[i-1].Lon})
+		o.Set("toAt", []any{l.at[i].Lat, l.at[i].Lon})
+	}
+	return o
+}
+
 func (l speedLine) limit(i int, metres float64) *speedLimit {
 	if i >= len(l.at) {
 		return nil
@@ -565,7 +574,7 @@ func speedDirections(lines []speedLine, sums map[speedKey]*speedSum, agencyID, l
 					held = float64(s.Held)
 				}
 				limit := l.limit(i, 0)
-				sections = append(sections, limitObj(O("from", from, "to", to, "runs", 0.0, "held", held), limit))
+				sections = append(sections, l.placed(i, limitObj(O("from", from, "to", to, "runs", 0.0, "held", held), limit)))
 				timed, took = append(timed, timedSection{sec: -1}), append(took, timedSection{sec: -1})
 				continue
 			}
@@ -578,7 +587,7 @@ func speedDirections(lines []speedLine, sums map[speedKey]*speedSum, agencyID, l
 			} else {
 				atLimitSec = math.NaN()
 			}
-			sections = append(sections, limitObj(speedObj(O("from", from, "to", to), *s), limit))
+			sections = append(sections, l.placed(i, limitObj(speedObj(O("from", from, "to", to), *s), limit)))
 			timed = append(timed, timedSection{metres: s.Metres / n, sec: s.SchedSec / n, limit: limit})
 			took = append(took, timedSection{metres: s.Metres / n, sec: s.RealSec / n, limit: limit})
 		}

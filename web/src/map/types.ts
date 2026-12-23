@@ -25,8 +25,13 @@ export interface LineOnMap {
   targetStopId: string;
 }
 
-export interface TrafficSegment {
-  [field: string]: unknown;
+/** A stretch between two stops and how fast the vehicles went there. */
+export interface MeasuredStretch {
+  coords: LatLon[];
+  kmh: number;
+  /** Runs the average is made of. */
+  runs: number;
+  color?: string;
 }
 
 export interface LineMapHandlers {
@@ -47,7 +52,8 @@ export interface LineMap {
   clearTrail: () => void;
   focusStop: (lat: number, lon: number, stopId?: string | null) => void;
   fitRoute: () => void;
-  setTraffic: (segments: readonly TrafficSegment[] | null) => void;
+  /** Paints the route by speed; null takes it off. */
+  setSpeeds: (stretches: readonly MeasuredStretch[] | null) => void;
   /** Removes route, stops, vehicles and trail. */
   clear: () => void;
   setTheme: (theme: MapTheme) => void;

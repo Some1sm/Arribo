@@ -265,7 +265,7 @@
     box-shadow: var(--shadow-sm);
     pointer-events: none;
   }
-  body.is-active-line-view.is-mobile-line-view .map-dir-legend-label { display: none; }
+  body.is-active-line-view.is-mobile-line-view .map-dir-legend-label:not(.map-speed-key) { display: none; }
   body.is-active-line-view.is-mobile-line-view .map-dir-legend-items { flex-wrap: nowrap; }
   body.is-active-line-view.is-mobile-line-view .map-dir-legend-item { min-width: 0; }
   body.is-active-line-view.is-mobile-line-view .map-dir-legend-item > span:last-child {

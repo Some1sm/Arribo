@@ -425,8 +425,8 @@
   border-bottom: 8px solid var(--c10-primary);
 }
 
-/* Stop Marker Dot */
-.c10-stop-marker {
+/* Stop Marker Dot. Both classes: Leaflet's own `display: block` would put the dot in the corner of its box, 5 px off. */
+.leaflet-marker-icon.c10-stop-marker {
   display: flex;
   align-items: center;
   justify-content: center;

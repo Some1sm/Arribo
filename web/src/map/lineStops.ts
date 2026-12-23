@@ -19,6 +19,21 @@ interface StopEntry {
   color: string;
 }
 
+/**
+ * A marker that stays where it is on the map. Leaflet moves every marker with `translate3d`, which gives each one
+ * a graphics layer of its own; a line with a hundred stops and arrows had a hundred to put together on every frame.
+ */
+const StillMarker = L.Marker.extend({
+  _setPos(this: { _icon?: HTMLElement; _zIndex: number; options: L.MarkerOptions; _resetZIndex: () => void }, pos: L.Point) {
+    if (this._icon) {
+      L.DomUtil.setPosition(this._icon, pos);
+      if (L.Browser.any3d) this._icon.style.transform = `translate(${pos.x}px,${pos.y}px)`;
+    }
+    this._zIndex = pos.y + (this.options.zIndexOffset ?? 0);
+    this._resetZIndex();
+  },
+}) as unknown as new (at: L.LatLngExpression, options: L.MarkerOptions) => L.Marker;
+
 /** A stop drawn on the road: the closest vertex of the path, if it is near enough. */
 export function snapStopToPath(lat: number, lon: number, path: readonly LatLon[], maxM = 120): LatLon | null {
   if (path.length < 10) return null;
@@ -112,7 +127,7 @@ export function directionArrows(path: readonly LatLon[], color: string, spacing 
     walked = 0;
     const html = `<div class="polyline-dir-glyph" style="transform: rotate(${bearingDeg(p1[0], p1[1], p2[0], p2[1])}deg); color: ${color};" aria-hidden="true">▲</div>`;
     const icon = L.divIcon({ html, className: 'polyline-dir-arrow', iconSize: [14, 14], iconAnchor: [7, 7] });
-    arrows.push(L.marker([(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], { icon, interactive: false, keyboard: false }));
+    arrows.push(new StillMarker([(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], { icon, interactive: false, keyboard: false }));
   }
   return arrows;
 }
@@ -146,7 +161,7 @@ export function createRouteLayer(map: L.Map, onStop: (stop: LineStop) => void): 
   function add(stop: LineStop, seq: number, at: LatLon, color: string, secondaryStop: boolean): void {
     const cancelled = !secondaryStop && Boolean(stop.isCancelled);
     const label = stopLabel(stop, seq, cancelled, secondaryStop);
-    const marker = L.marker(at, { icon: stopIcon(color, cancelled, secondaryStop), title: label }).addTo(group);
+    const marker = new StillMarker(at, { icon: stopIcon(color, cancelled, secondaryStop), title: label }).addTo(group);
     nameMarker(marker, label);
     marker.bindTooltip(tooltipHtml(stop, seq, color, cancelled, secondaryStop), {
       direction: 'top', offset: [0, secondaryStop ? -6 : -8], className: 'stop-hover-tooltip', opacity: 0.95,

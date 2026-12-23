@@ -37,14 +37,6 @@
   height: 6px;
 }
 
-.traffic-dot-live {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--c10-primary-dark);
-  margin-right: 3px;
-}
 
 .corridor-subtitle-text {
   font-size: 0.78rem;

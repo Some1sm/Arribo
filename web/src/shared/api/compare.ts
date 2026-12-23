@@ -1,5 +1,6 @@
 /** GET /api/analytics/compare and /speeds: lines side by side, and real against scheduled speeds. */
 import type { N, Tier } from './analytics';
+import type { LatLon } from './line';
 
 export interface ComparedLine {
   agencyId: string;
@@ -39,6 +40,9 @@ export interface SpeedSection extends SpeedFigures {
   from: string;
   to: string;
   runs: number;
+  /** Where it begins and ends. */
+  fromAt?: LatLon;
+  toAt?: LatLon;
   /** km/h allowed on the way, the lowest and the highest that matter; absent when not known. */
   limitLow?: number;
   limitHigh?: number;

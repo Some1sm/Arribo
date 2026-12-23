@@ -12,20 +12,23 @@ import * as line from '../src/pages/home/state/line';
 import { goHome, openLine, setDirection } from '../src/pages/home/state/route';
 import { clearSharedCache } from '../src/shared/api/client';
 import { reply, until } from './helpers';
+import { setNerdMode } from '../src/shared/settings';
 import { language } from './mapDom';
 
 const made = vi.hoisted(() => ({ map: null as Record<string, ReturnType<typeof vi.fn>> | null }));
 vi.mock('../src/map/lineMap', () => ({
   createLineMap: () => {
-    const names = ['showLine', 'setVehicles', 'selectVehicle', 'showTrail', 'clearTrail', 'focusStop', 'fitRoute', 'setTraffic', 'clear', 'setTheme', 'refreshSize', 'destroy'];
+    const names = ['showLine', 'setVehicles', 'selectVehicle', 'showTrail', 'clearTrail', 'focusStop', 'fitRoute', 'setSpeeds', 'clear', 'setTheme', 'refreshSize', 'destroy'];
     made.map = Object.fromEntries(names.map((name) => [name, vi.fn()]));
     return made.map as unknown as LineMap;
   },
 }));
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const traffic = () => $<HTMLButtonElement>('btn-map-toggle-traffic');
-const segments = [{ coords: [[41.5, 2.4], [41.51, 2.41]] }];
+const speedButton = () => $<HTMLButtonElement>('btn-map-toggle-traffic');
+const path = Array.from({ length: 12 }, (_, i) => [41.5 + i / 1000, 2.4 + i / 1000]);
+const directions = [{ directionId: 0, total: {}, missing: 0, sections: [{ from: 'A', to: 'B', runs: 4, realKmh: 14.6, fromAt: [41.5, 2.4], toAt: [41.51, 2.41] }] }];
+const painted = [{ coords: path.slice(0, 11), kmh: 14.6, runs: 4, color: '#f59e0b' }];
 const stops = [{ id: '1', name: 'A', lat: 41.5, lon: 2.4 }, { id: '2', name: 'B', lat: 41.51, lon: 2.41 }];
 let dispose: (() => void) | undefined;
 let requests: Array<{ url: string; signal?: AbortSignal | undefined }>;
@@ -37,13 +40,13 @@ function serve() {
     requests.push({ url, signal: init?.signal ?? undefined });
     const held = slow?.(url);
     if (held) return held;
-    if (url.includes('/traffic')) return Promise.resolve(reply({ success: true, segments }));
+    if (url.includes('/speeds')) return Promise.resolve(reply({ success: true, basis: 'gps', directions }));
     if (url.includes('target-eta')) return Promise.resolve(reply({ success: false }, 404));
     const id = decodeURIComponent(/\/api\/line\/([^?]+)/.exec(url)?.[1] ?? '');
-    return Promise.resolve(reply({ success: true, data: { lineId: id, code: id === '3' ? 'L3' : 'R1', direction: '0', stops, activeBuses: buses, ...(url.includes('direction=both') ? { direction: 'both', directions: [{ dirId: '0', name: 'A' }, { dirId: '1', name: 'B' }] } : {}) } }));
+    return Promise.resolve(reply({ success: true, data: { lineId: id, code: id === '3' ? 'L3' : 'R1', direction: '0', stops, coords: path, activeBuses: buses, ...(url.includes('direction=both') ? { direction: 'both', directions: [{ dirId: '0', name: 'A' }, { dirId: '1', name: 'B' }] } : {}) } }));
   }));
 }
-const trafficRequests = () => requests.filter((r) => r.url.includes('/traffic'));
+const speedRequests = () => requests.filter((r) => r.url.includes('/speeds'));
 const settle = async () => {
   for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0));
   flush();
@@ -65,6 +68,7 @@ beforeEach(async () => {
   buses = [];
   made.map = null;
   serve();
+  setNerdMode(true);
   await language('en');
   goHome();
   line.leaveLine();
@@ -94,42 +98,42 @@ describe('the map card', () => {
     expect(made.map!.destroy!).toHaveBeenCalledOnce();
   });
 
-  it('asks for traffic only when pressed, and takes it off again', async () => {
+  it('asks for the speeds only when pressed, and takes it off again', async () => {
     await open();
-    expect(trafficRequests()).toHaveLength(0);
-    traffic().click();
+    expect(speedRequests()).toHaveLength(0);
+    speedButton().click();
     await settle();
-    expect(trafficRequests().map((r) => r.url)).toEqual(['/api/mataro/line/3/traffic?direction=0']);
-    expect(traffic().classList.contains('active')).toBe(true);
-    expect(made.map!.setTraffic!).toHaveBeenLastCalledWith(segments);
-    traffic().click();
+    expect(speedRequests().map((r) => r.url)).toEqual(['/api/analytics/speeds?agency=mataro&line=3&days=7']);
+    expect(speedButton().classList.contains('active')).toBe(true);
+    expect(made.map!.setSpeeds!).toHaveBeenLastCalledWith(painted);
+    speedButton().click();
     await settle();
-    expect(traffic().classList.contains('active')).toBe(false);
-    expect(made.map!.setTraffic!).toHaveBeenLastCalledWith(null);
-    expect(trafficRequests()).toHaveLength(1);
+    expect(speedButton().classList.contains('active')).toBe(false);
+    expect(made.map!.setSpeeds!).toHaveBeenLastCalledWith(null);
+    expect(speedRequests()).toHaveLength(1);
   });
 
   it('drops the answer of a request that was superseded, without a warning', async () => {
     await open();
     const warn = vi.spyOn(console, 'warn');
-    slow = (url) => (url.includes('/traffic') ? new Promise(() => {}) : null);
-    traffic().click();
+    slow = (url) => (url.includes('/speeds') ? new Promise(() => {}) : null);
+    speedButton().click();
     await settle();
-    traffic().click();
+    speedButton().click();
     await settle();
-    expect(trafficRequests()[0]!.signal!.aborted).toBe(true);
+    expect(speedRequests()[0]!.signal!.aborted).toBe(true);
     slow = null;
-    traffic().click();
+    speedButton().click();
     await settle();
-    expect(made.map!.setTraffic!).toHaveBeenLastCalledWith(segments);
+    expect(made.map!.setSpeeds!).toHaveBeenLastCalledWith(painted);
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('never draws the traffic of a direction or line the visitor left, and logs a failure', async () => {
+  it('never draws the speeds of a direction or line the visitor left, and logs a failure', async () => {
     await open();
     const late: Array<(r: Response) => void> = [];
-    slow = (url) => (url.includes('/traffic') ? new Promise((r) => { late.push(r); }) : null);
-    traffic().click();
+    slow = (url) => (url.includes('/speeds') ? new Promise((r) => { late.push(r); }) : null);
+    speedButton().click();
     await settle();
     setDirection('1');
     line.showLine();
@@ -137,17 +141,19 @@ describe('the map card', () => {
     openLine('5', '0');
     line.showLine();
     await settle();
-    made.map!.setTraffic!.mockClear();
-    for (const answer of late.slice(0, -1)) answer(reply({ success: true, segments }));
+    made.map!.setSpeeds!.mockClear();
+    for (const answer of late.slice(0, -1)) answer(reply({ success: true, directions }));
     await settle();
-    expect(made.map!.setTraffic!).not.toHaveBeenCalledWith(segments);
+    expect(made.map!.setSpeeds!).not.toHaveBeenCalledWith(painted);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    slow = (url) => (url.includes('/traffic') ? Promise.reject(new Error('network boom')) : null);
-    traffic().click();
+    slow = (url) => (url.includes('/speeds') ? Promise.reject(new Error('network boom')) : null);
+    speedButton().click();
     await settle();
-    traffic().click();
+    speedButton().click();
     await settle();
-    expect(warn).toHaveBeenCalledWith('Traffic fetch error:', expect.objectContaining({ message: 'network boom' }));
+    expect(warn).toHaveBeenCalledWith('Speed fetch error:', expect.objectContaining({ message: 'network boom' }));
+    expect(speedButton().classList.contains('active'), 'nothing is shown, so the button is not on').toBe(false);
+    expect(document.querySelector('.app-toast-msg')!.textContent).toBe('The speed could not be loaded. Please try again.');
   });
 
   it('shows the legend of both directions', async () => {
@@ -159,14 +165,37 @@ describe('the map card', () => {
     expect([...document.querySelectorAll('.map-dir-legend-item')]).toHaveLength(2);
   });
 
-  it('has no traffic for a rail line', async () => {
+  it('offers the speeds only in nerd mode, and takes them off with it', async () => {
+    setNerdMode(false);
     await open();
-    traffic().click();
+    expect(speedButton().hidden).toBe(true);
+    setNerdMode(true);
+    flush();
+    expect(speedButton().hidden).toBe(false);
+    speedButton().click();
     await settle();
+    expect(made.map!.setSpeeds!).toHaveBeenLastCalledWith(painted);
+    setNerdMode(false);
+    await settle();
+    expect(made.map!.setSpeeds!).toHaveBeenLastCalledWith(null);
+    expect([speedButton().hidden, $('map-direction-legend').hidden]).toEqual([true, true]);
+  });
+
+  it('has the speeds of every operator, with a key, and says when there are none', async () => {
     await open('fgc:L6');
-    expect(traffic().hidden).toBe(true);
-    expect(traffic().classList.contains('active')).toBe(false);
-    expect(trafficRequests()).toHaveLength(1);
+    expect(speedButton().hidden).toBe(false);
+    speedButton().click();
+    await settle();
+    expect(speedRequests().map((r) => r.url)).toEqual(['/api/analytics/speeds?agency=fgc&line=L6&days=7']);
+    expect(speedButton().getAttribute('aria-pressed')).toBe('true');
+    expect($('map-direction-legend').hidden).toBe(false);
+    expect([...document.querySelectorAll('#map-speed-legend .map-dir-legend-item')].map((x) => x.textContent)).toEqual(['< 10', '10–20', '> 20']);
+    expect(document.querySelector('.map-speed-key')!.textContent).toBe('7-day average (km/h):');
+    slow = (url) => (url.includes('/speeds') ? Promise.resolve(reply({ success: true, basis: null, directions: [] })) : null);
+    await open('tmb:H12');
+    expect(speedButton().classList.contains('active')).toBe(false);
+    expect($('map-direction-legend').hidden).toBe(true);
+    expect([...document.querySelectorAll('.app-toast-msg')].at(-1)!.textContent).toBe('We have not measured the speed of this line yet');
   });
 
   it('labels the wide button by what it will do', async () => {

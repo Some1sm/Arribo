@@ -329,26 +329,26 @@ describe('overlays', () => {
     return found;
   };
 
-  it('draws the speed only where a bus is, and replaces it', () => {
+  it('paints the measured stretches, says how fast, and replaces them', () => {
+    const before = lines().length;
     const coords: LatLon[] = [[41.5, 2.4], [41.51, 2.41]];
-    map.setTraffic([
-      { coords, avgSpeedKmh: 8, hasLiveVehicle: true },
-      { coords, avgSpeedKmh: 28, hasLiveVehicle: true },
-      { coords, label: 'Fluid', avgSpeedKmh: 26, hasLiveVehicle: false },
-      { coords, avgSpeedKmh: '12 <script>' },
-      { coords: [[41.5, 2.4]] },
-      {},
-    ]);
-    const drawn = lines();
-    expect(drawn).toHaveLength(2);
+    map.setSpeeds([{ coords, kmh: 8.4, runs: 12, color: '#ef4444' }, { coords, kmh: 28, runs: 1, color: '#10b981' }]);
+    const drawn = lines().slice(before);
     expect(drawn.map((l) => l.options.color)).toEqual(['#ef4444', '#10b981']);
     const tooltip = drawn[0]!.getTooltip()!;
     expect(tooltip.options).toMatchObject({ sticky: true, className: 'traffic-tooltip' });
-    expect(tooltip.getContent()).toBe('Hi ha un bus a 8 km/h');
-    map.setTraffic([{ coords, avgSpeedKmh: 15 }]);
+    expect(drawn.map((l) => l.getTooltip()!.getContent())).toEqual(['De mitjana 8 km/h (12 viatges)', '28 km/h (1 viatge)']);
+    map.setSpeeds([{ coords, kmh: 15, runs: 2 }]);
     expect(lines()).toHaveLength(1);
-    map.setTraffic(null);
+    expect(document.getElementById('map-container')!.classList.contains('has-speeds')).toBe(true);
+    map.setSpeeds(null);
     expect(lines()).toHaveLength(0);
+    expect(document.getElementById('map-container')!.classList.contains('has-speeds')).toBe(false);
+    map.showLine(line(), { fit: false });
+    const route = lines().length;
+    map.setSpeeds([{ coords, kmh: 15, runs: 2 }]);
+    expect(lines()[route]!.options.color, 'grey where nothing was measured').toBe('#64748b');
+    expect(lines()[route]!.getTooltip()!.getContent()).toBe('Sense mesures aquí');
   });
 
   it('draws the last unbroken stretch of a trail', () => {

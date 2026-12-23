@@ -20,11 +20,12 @@ import { clearSharedCache } from '../src/shared/api/client';
 import { initI18n } from '../src/shared/i18n/runtime';
 import { reply, until } from './helpers';
 import { sized, stubCanvas } from './mapStubs';
+import { setNerdMode } from '../src/shared/settings';
 
 vi.mock('../src/map/lineMap', () => ({
   createLineMap: () => ({
     showLine() {}, setVehicles() {}, selectVehicle() {}, showTrail() {}, clearTrail() {}, focusStop() {}, fitRoute() {},
-    setTraffic() {}, clear() {}, setTheme() {}, refreshSize() {}, destroy() {},
+    setSpeeds() {}, clear() {}, setTheme() {}, refreshSize() {}, destroy() {},
   }),
 }));
 
@@ -105,13 +106,15 @@ describe('ids in request paths', () => {
     const eta = rest.find((r) => r.startsWith('/target-eta'))!;
     expect(eta).toContain(`stopId=${segment(STOP)}`);
     expect(rest).toContain(`/stop/${segment(STOP)}/departures?direction=0`);
-    // The traffic of the line, and the same stop opened with no line on screen.
+    // The speeds of the line, and the same stop opened with no line on screen.
     await until(() => Boolean(document.getElementById('btn-map-toggle-traffic')));
     await new Promise((r) => setTimeout(r, 20));
+    setNerdMode(true);
+    flush();
     document.getElementById('btn-map-toggle-traffic')!.click();
     flush();
-    await until(() => asked.some((u) => u.includes('/traffic')));
-    expect(asked.find((u) => u.includes('/traffic'))).toBe(`/api/mataro/line/${segment(id)}/traffic?direction=0`);
+    await until(() => asked.some((u) => u.includes('/speeds')));
+    expect(asked.find((u) => u.includes('/speeds'))).toBe(`/api/analytics/speeds?agency=mataro&line=${segment(id)}&days=7`);
     closeStop();
     goHome();
     line.leaveLine();

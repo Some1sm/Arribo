@@ -17,3 +17,16 @@
   box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3) !important;
 }
 
+/* The key of the speeds: the colours of SPEED_COLORS in pages/home/line/map/speeds.ts. */
+.speed-dot-slow { --dir-dot-color: #ef4444; }
+.speed-dot-middle { --dir-dot-color: #f59e0b; }
+.speed-dot-fast { --dir-dot-color: #10b981; }
+
+/* The route painted by speed: the stops make room for it. */
+.has-speeds .stop-marker-dot:not(.target, .cancelled, :hover) {
+  transform: scale(0.5);
+}
+
+.has-speeds .polyline-dir-arrow {
+  display: none;
+}

@@ -21,10 +21,12 @@ export interface BaseMapOptions extends L.MapOptions {
   theme: MapTheme;
   center: [number, number];
   zoom: number;
+  /** Loads tiles while a mouse drags the map, not only when it rests. */
+  tilesWhileDragging?: boolean;
 }
 
 export function createBaseMap(element: HTMLElement, options: BaseMapOptions): BaseMap {
-  const { theme, center, zoom, ...rest } = options;
+  const { theme, center, zoom, tilesWhileDragging, ...rest } = options;
   // Canvas for the vectors: thousands of vehicles and long routes would be too many elements.
   const map = L.map(element, { preferCanvas: true, ...rest }).setView(center, zoom);
   let current = theme;
@@ -33,7 +35,7 @@ export function createBaseMap(element: HTMLElement, options: BaseMapOptions): Ba
     subdomains: 'abcd',
     maxZoom: 19,
     keepBuffer: 2,
-    updateWhenIdle: true,
+    updateWhenIdle: !tilesWhileDragging || L.Browser.mobile,
     updateInterval: 150,
   }).addTo(map);
 

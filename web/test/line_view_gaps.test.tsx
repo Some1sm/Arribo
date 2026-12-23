@@ -25,7 +25,7 @@ import { deferred, reply, until } from './helpers';
 vi.mock('../src/map/lineMap', () => ({
   createLineMap: () => ({
     showLine() {}, setVehicles() {}, selectVehicle() {}, showTrail() {}, clearTrail() {}, focusStop() {}, fitRoute() {},
-    setTraffic() {}, clear() {}, setTheme() {}, refreshSize() {}, destroy() {},
+    setSpeeds() {}, clear() {}, setTheme() {}, refreshSize() {}, destroy() {},
   }),
 }));
 

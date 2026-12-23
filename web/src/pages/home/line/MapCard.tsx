@@ -1,12 +1,14 @@
 /** `#map-card`: the map of the open line with its title, counters, traffic and size controls. */
-import { createEffect, createSignal, For, onSettled, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js';
 import type { LineMap, VehicleCard } from '../../../map/types';
-import { LatestRequest, isAbortError } from '../../../shared/api/client';
+import { ApiError, isAbortError, LatestRequest } from '../../../shared/api/client';
+import type { SpeedsResponse } from '../../../shared/api/compare';
 import { stopId } from '../../../shared/api/line';
 import { isRailLineId } from '../../../shared/colors';
 import { t } from '../../../shared/i18n/runtime';
-import { currentTheme, theme } from '../../../shared/settings';
+import { currentTheme, nerdMode, theme } from '../../../shared/settings';
 import { LoadFailed, loadModule } from '../../../shared/ui/lazyView';
+import { showToast } from '../../../shared/ui/toast';
 import { catalog, catalogLine } from '../state/catalog';
 import { inspectStop } from '../state/dialogs';
 import { explore, toggleExplore } from '../state/explore';
@@ -15,17 +17,19 @@ import { connectLineMap } from '../state/lineMap';
 import { activeLine, direction, routeNow } from '../state/route';
 import { lineOnMap, SECOND_COLOR, showsBoth } from './map/lineOnMap';
 import { MapResize } from './map/MapResize';
+import { measuredStretches, SPEED_DAYS, speedColor, speedScale } from './map/speeds';
 import { shareVehicle } from '../state/vehicleActions';
 import { VehicleDialog } from '../VehicleDialog';
 
-interface TrafficAnswer {
-  success?: boolean;
-  segments?: Record<string, unknown>[];
+/** Operator and code of a line id: `moventis:C-10`, or `3` for a town line. */
+function splitLineId(id: string): { agency: string; line: string } {
+  const at = isRailLineId(id) ? id.indexOf(':') : -1;
+  return at < 0 ? { agency: 'mataro', line: id } : { agency: id.slice(0, at), line: id.slice(at + 1) };
 }
 
 export function MapCard(props: { active: boolean }) {
   const [map, setMap] = createSignal<LineMap | null>(null);
-  const [traffic, setTraffic] = createSignal(false);
+  const [speedsOn, setSpeeds] = createSignal(false);
   const [card, setCard] = createSignal<VehicleCard | null>(null);
   const [opened, setOpened] = createSignal(false);
   const [broken, setBroken] = createSignal(false);
@@ -182,28 +186,58 @@ export function MapCard(props: { active: boolean }) {
     },
   );
 
+  /**
+   * The speeds are for those who turned the technical data on. Operators that publish no positions leave nothing
+   * to measure, unless another source follows some of their lines.
+   */
+  const offersSpeeds = () => {
+    const line = activeLine();
+    if (!line || !nerdMode()) return false;
+    const { agency } = splitLineId(line);
+    const operator = catalog().operators.find((o) => o.id === agency);
+    return operator?.positions !== 'none' || Boolean(operator.someLinesLive);
+  };
+  const speeds = () => speedsOn() && offersSpeeds();
+  const scale = () => speedScale(lineView()?.data['mode']);
+
   const request = new LatestRequest();
   onSettled(() => () => request.dispose());
+  /** What to ask for, as text: a refresh of the same view does not ask again. */
+  const wanted = createMemo(() => {
+    const view = speeds() ? lineView() : null;
+    return view ? `${view.line} ${view.direction}` : '';
+  });
   createEffect(
-    () => {
-      const view = lineView();
-      return [map(), traffic(), view?.line ?? null, view?.direction ?? null] as const;
-    },
-    ([ready, on, line, dir]) => {
+    () => [map(), wanted()] as const,
+    ([ready, asked]) => {
       if (!ready) return;
-      ready.setTraffic(null);
-      if (line && isRailLineId(line)) {
-        // Traffic is measured from the town's buses only.
-        if (on) setTraffic(false);
-        return;
-      }
-      if (!on || !line) {
+      ready.setSpeeds(null);
+      const line = lineViewNow()?.line;
+      if (!asked || !line) {
         request.cancel();
         return;
       }
-      request.json<TrafficAnswer>(`/api/mataro/line/${encodeURIComponent(line)}/traffic?direction=${encodeURIComponent(dir ?? '0')}`).then(
-        (res) => { if (res.success && Array.isArray(res.segments)) ready.setTraffic(res.segments); },
-        (err: unknown) => { if (!isAbortError(err)) console.warn('Traffic fetch error:', err); },
+      const { agency, line: lineCode } = splitLineId(line);
+      const off = (message: string) => {
+        setSpeeds(false);
+        showToast(message);
+      };
+      request.json<SpeedsResponse>(`/api/analytics/speeds?agency=${encodeURIComponent(agency)}&line=${encodeURIComponent(lineCode)}&days=${SPEED_DAYS}`).then(
+        (answer) => {
+          const view = lineViewNow();
+          if (!view || view.line !== line) return;
+          const { path, secondaryPath } = lineOnMap(view, null);
+          const stretches = measuredStretches([path, secondaryPath], answer.directions ?? []);
+          if (stretches.length) ready.setSpeeds(stretches.map((s) => ({ ...s, color: speedColor(s.kmh, speedScale(view.data['mode'])) })));
+          else off(t('line.speedNone'));
+        },
+        (err: unknown) => {
+          if (isAbortError(err)) return;
+          // An operator or line that is not followed answers 400 or 404.
+          const status = err instanceof ApiError ? err.status : 0;
+          if (status !== 400 && status !== 404) console.warn('Speed fetch error:', err);
+          off(t(status === 400 || status === 404 ? 'line.speedNone' : 'line.speedFailed'));
+        },
       );
     },
   );
@@ -229,13 +263,14 @@ export function MapCard(props: { active: boolean }) {
           </span>
           <button
             type="button"
-            class={['btn-map-control btn-traffic-toggle', { active: traffic() }]}
+            class={['btn-map-control btn-traffic-toggle', { active: speeds() }]}
+            aria-pressed={speeds() ? 'true' : 'false'}
             id="btn-map-toggle-traffic"
             title={t('line.trafficTitle')}
-            hidden={isRailLineId(activeLine())}
-            onClick={() => setTraffic((on) => !on)}
+            hidden={!offersSpeeds()}
+            onClick={() => setSpeeds((on) => !on)}
           >
-            <span class="traffic-dot traffic-dot-live" />
+            <span class="traffic-dot" />
             <span>{t('line.traffic')}</span>
           </button>
           <button
@@ -252,8 +287,21 @@ export function MapCard(props: { active: boolean }) {
         </div>
       </div>
 
-      <div class="map-direction-legend" id="map-direction-legend" role="region" aria-label={t('map.dirLegendAria')} hidden={!legend()}>
-        <Show when={legend()}>
+      <div class="map-direction-legend" id="map-direction-legend" role="region" aria-label={t(speeds() ? 'line.speedKeyAria' : 'map.dirLegendAria')} hidden={!speeds() && !legend()}>
+        <Show when={speeds()}>
+          <span class="map-dir-legend-label map-speed-key">{t('line.speedKey', { n: SPEED_DAYS })}</span>
+          <div class="map-dir-legend-items" id="map-speed-legend">
+            <For each={[['speed-dot-slow', `< ${scale().slow}`], ['speed-dot-middle', `${scale().slow}–${scale().fast}`], ['speed-dot-fast', `> ${scale().fast}`]] as const}>
+              {([band, text]) => (
+                <span class="map-dir-legend-item">
+                  <span class={['map-dir-legend-dot', band]} aria-hidden="true" />
+                  <span>{text}</span>
+                </span>
+              )}
+            </For>
+          </div>
+        </Show>
+        <Show when={!speeds() && legend()}>
           {(items) => (
             <>
               <span class="map-dir-legend-label">{t('map.dirLegendLabel')}</span>

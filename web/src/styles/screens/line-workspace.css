@@ -219,6 +219,10 @@
   transition: all var(--transition-fast);
 }
 
+.btn-map-control[hidden] {
+  display: none;
+}
+
 .btn-map-control svg {
   width: 14px;
   height: 14px;

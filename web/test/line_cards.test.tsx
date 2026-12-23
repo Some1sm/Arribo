@@ -20,7 +20,7 @@ vi.mock('../src/map/lineMap', () => ({
     map.handlers = options.handlers;
     return {
       showLine() {}, setVehicles() {}, selectVehicle() {}, showTrail() {}, clearTrail() {}, focusStop() {}, fitRoute() {},
-      setTraffic() {}, clear() {}, setTheme() {}, refreshSize() {}, destroy() {},
+      setSpeeds() {}, clear() {}, setTheme() {}, refreshSize() {}, destroy() {},
     };
   },
 }));

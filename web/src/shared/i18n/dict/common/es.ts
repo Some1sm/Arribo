@@ -227,7 +227,7 @@ const dict = {
   'dades.footerObservatory': 'Observatorio de retrasos',
   'settings.sourcesLink': 'Fuentes de datos',
   'settings.aboutLink': 'Acerca de Arribo!',
-  'settings.nerdModeHint': 'Códigos de parada, datos de posición e ID técnicos',
+  'settings.nerdModeHint': 'Códigos de parada, velocidad en el mapa, datos de posición e ID técnicos',
   'settings.buttonAria': 'Configuración',
   'settings.title': 'Configuración',
   'settings.language': 'Idioma',

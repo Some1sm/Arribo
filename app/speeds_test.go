@@ -164,7 +164,7 @@ func TestSpeedRun(t *testing.T) {
 }
 
 func TestSpeedDirections(t *testing.T) {
-	line := []speedLine{{dir: 0, headsign: "C", stops: []string{"A", "B", "C"}}}
+	line := []speedLine{{dir: 0, headsign: "C", stops: []string{"A", "B", "C"}, at: []LatLon{{41.5, 0}, {41.51, 2.1}, {41.52, 2.2}}}}
 	key := func(a, b string) speedKey { return speedKey{AgencyID: "x", Line: "1", From: a, To: b} }
 	sums := map[speedKey]*speedSum{key("A", "B"): {Runs: 2, Metres: 2000, SchedSec: 200, RealSec: 400}}
 	out := speedDirections(line, sums, "x", "1")
@@ -175,6 +175,11 @@ func TestSpeedDirections(t *testing.T) {
 	first := d.Get("sections").([]any)[0].(*Obj)
 	if first.Num("scheduledKmh") != 36 || first.Num("realKmh") != 18 || d.Num("missing") != 1 {
 		t.Errorf("got %s", toJSON(d))
+	}
+	// Where each section begins and ends, measured or not, for the map.
+	second := d.Get("sections").([]any)[1].(*Obj)
+	if got := string(toJSON(first.Get("fromAt"))) + string(toJSON(first.Get("toAt"))) + string(toJSON(second.Get("toAt"))); got != "[41.5,0][41.51,2.1][41.52,2.2]" {
+		t.Errorf("the ends of the sections = %s", got)
 	}
 	sums[key("B", "C")] = &speedSum{Runs: 1, Metres: 1000, SchedSec: -1, RealSec: 100}
 	total := speedDirections(line, sums, "x", "1")[0].(*Obj).Get("total").(*Obj)
