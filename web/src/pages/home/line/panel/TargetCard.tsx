@@ -15,6 +15,7 @@ import { etaModel, failedEta, type EtaModel, type Segment } from './etaModel';
 import { useLine } from './LineBanner';
 import { nextRunning, operatorText, type Station, type StationSignal } from './station';
 import { held } from '../../../../shared/ui/held';
+import { planFromStop } from '../../../../shared/planLink';
 
 interface Group {
   label: string | null;
@@ -261,7 +262,7 @@ export function TargetCard(props: { station: StationSignal }) {
           <span>{t('stop.toMap')}</span>
         </button>
         <a
-          href={stop()?.name ? `/plan?from=${encodeURIComponent(stop()!.name)}` : '/plan'}
+          href={planFromStop({ ...stop(), id: id() })}
           class="btn-target-action"
           id="btn-target-plan-from"
           title={stop()?.name ? t('stop.planFrom', { name: stop()!.name }) : t('stop.planTitle')}

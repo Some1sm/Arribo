@@ -89,6 +89,15 @@ describe('stops', () => {
     expect(cancelled.querySelector('[aria-hidden="true"]')!.textContent).toBe('✕');
   });
 
+  it('write the stop number on the line\'s colour in an ink that can be read', () => {
+    map.showLine(line(), { fit: true });
+    const badge = (html: unknown) => Object.assign(document.createElement('div'), { innerHTML: String(html) }).querySelector<HTMLElement>('.stop-tooltip-badge')!;
+    const first = badge(markers('c10-stop-marker')[0]!.getTooltip()!.getContent());
+    // The line is #009485: dark ink reads better on it than white.
+    expect(first.style.color).not.toBe('');
+    expect(first.style.color).not.toBe('white');
+  });
+
   it('only restyle when another stop is chosen', () => {
     map.showLine(line(), { fit: true });
     const before = dots();

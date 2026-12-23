@@ -18,7 +18,10 @@ export function Landing(props: { active: boolean }) {
         <Hero />
         <NetworkMapSection active={props.active} />
         {/* A window onto the map behind, between the hero and the sheet (desktop). */}
-        <div class="landing-map-window" aria-hidden="true" />
+        <div class="landing-map-window">
+          {/* On a phone the map's own credit would sit under a card: it is written here, in the gap. */}
+          <p class="landing-map-credit">© <a href="https://carto.com/">CARTO</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></p>
+        </div>
         <div class="landing-discovery-sheet" id="landing-discovery-sheet">
           <div class="landing-sheet-handle" aria-hidden="true" />
           <button type="button" class="landing-sheet-expand-map-btn" id="btn-landing-expand-map" aria-label={t('netMap.showMapWindow')}>

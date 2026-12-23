@@ -155,6 +155,11 @@ export function SearchBox(props: SearchBoxProps) {
 
   const lines = () => results()?.filter((r) => r.isLine) ?? [];
   const stops = () => results()?.filter((r) => !r.isLine) ?? [];
+  // The server leads with lines for a line's code and with stops for a name.
+  const sections = () => {
+    const linesLead = Boolean(results()?.[0]?.isLine);
+    return [linesLead, !linesLead].filter((isLines) => (isLines ? lines() : stops()).length);
+  };
 
   return (
     <>
@@ -177,14 +182,14 @@ export function SearchBox(props: SearchBoxProps) {
       <div ref={listbox} class={props.listClass} id={props.listId} role="listbox" aria-label={t('util.combobox.suggestionsLabel')}>
         <Show when={results()}>
           <Show when={listed().length} fallback={<div class="search-results-empty">{t('app.searchNoResults')}</div>}>
-            <Show when={lines().length}>
-              <div class="search-results-section" role="presentation">{t('app.searchSectionLines')} ({lines().length})</div>
-              <For each={lines()}>{(r) => <LineItem result={r} />}</For>
-            </Show>
-            <Show when={stops().length}>
-              <div class="search-results-section" role="presentation">{t('app.searchSectionStops')} ({stops().length})</div>
-              <For each={stops()}>{(r) => <StopItem result={r} />}</For>
-            </Show>
+            <For each={sections()}>{(isLines) => (
+              <>
+                <div class="search-results-section" role="presentation">
+                  {t(isLines ? 'app.searchSectionLines' : 'app.searchSectionStops')} ({isLines ? lines().length : stops().length})
+                </div>
+                <For each={isLines ? lines() : stops()}>{(r) => (isLines ? <LineItem result={r} /> : <StopItem result={r} />)}</For>
+              </>
+            )}</For>
           </Show>
         </Show>
       </div>

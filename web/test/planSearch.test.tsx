@@ -56,6 +56,17 @@ describe('start from the URL', () => {
     expect(link).toEqual({ from: { text: '0.0000, 2.4416', lat: '0', lon: '2.44161' }, to: { text: 'B' }, date: '', time: '', preference: null, maxWalk: '', trip: '', at: '' });
   });
 
+  it('a stop\'s own link leaves from that stop, not from whatever has its name', async () => {
+    const { plans, fetch } = await openPlan({ search: '?from=Rodalies&fromStop=1016&fromLat=41.5325&fromLon=2.4447', answer: two });
+    expect(origin().value).toBe('Rodalies');
+    expect(fetch).not.toHaveBeenCalled();
+    type(dest(), 'Hospital');
+    click('#btn-page-planner-search');
+    await settle();
+    const asked = new URL(String(plans()[0]![0]), 'http://x').searchParams;
+    expect(Object.fromEntries(asked)).toMatchObject({ from: '1016', fromName: 'Rodalies', fromLat: '41.5325', fromLon: '2.4447' });
+  });
+
   it('fills a single end without searching', async () => {
     const { fetch } = await openPlan({ search: '?from=OnlyOrigin' });
     expect([origin().value, dest().value]).toEqual(['OnlyOrigin', '']);

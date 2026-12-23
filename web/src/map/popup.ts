@@ -151,7 +151,7 @@ function delayState(bus: PopupVehicle, isGhost: boolean): { cls: string; text: s
   if (bus.delayStatus === 'delayed' || (bus.delayStatus !== 'on_time' && mins >= 2)) {
     return { cls: mins >= 5 ? 'critical' : 'delayed', text: t('map.popup.delayLate', { n: mins }) };
   }
-  if (bus.delayStatus === 'early' || mins <= -1) return { cls: 'early', text: t('map.popup.delayEarly', { n: mins }) };
+  if (bus.delayStatus === 'early' || mins <= -1) return { cls: 'early', text: t('map.popup.delayEarly', { n: Math.abs(mins) }) };
   const text = bus.delayFormatted || t('map.popup.onTime');
   return { cls: 'on-time', text: text.toLowerCase().includes('puntual') ? t('map.popup.onTime') : text };
 }

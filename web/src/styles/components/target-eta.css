@@ -395,3 +395,8 @@
   border-color: rgba(245, 158, 11, 0.4);
 }
 
+
+/* Text large for the screen: the stop's name has the whole row, under its label. */
+@media (max-width: 20em), (min-width: 960px) and (max-width: 60em) {
+  .target-select-wrapper { flex-wrap: wrap; }
+}

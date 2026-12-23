@@ -15,7 +15,7 @@ import { NetworkFeeds, type NetworkLinePayload } from './networkFeeds';
 import { canonicalLineCode, otherLineVisible, otherLinesOpen, parseLineFilter, townLineVisible, userFilter } from './networkFilter';
 import { Fleet, type FleetDot, type Tokens } from './networkFleet';
 import { decodePolyline, emptyBox, extend, normalizeCoords, unitX, unitY, type UnitBox } from './networkGeo';
-import { frameCatalonia, panPopupIntoView, readTokens } from './networkView';
+import { besideCards, frameCatalonia, panPopupIntoView, readTokens } from './networkView';
 import { buildLegend, routeHits, type TownRoute, type OtherRoute } from './networkRoutesView';
 import { RouteLayer, routeStroke, type RouteStroke } from './networkRoutes';
 import { vehiclePopupHtml } from './popup';
@@ -346,7 +346,7 @@ export class ArriboNetworkMap implements NetworkMap {
 
   fit(animate?: boolean): void {
     const map = this.leaflet;
-    const options: L.FitBoundsOptions = { padding: [30, 30], maxZoom: 15 };
+    const options: L.FitBoundsOptions = { padding: [30, 30], maxZoom: 15, ...besideCards() };
     if (animate !== undefined) options.animate = animate;
     if (this.fleet.filter.kind === 'all') {
       map.fitBounds([[40.52, 0.16], [42.86, 3.33]], options);

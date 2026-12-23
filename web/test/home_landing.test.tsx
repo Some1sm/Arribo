@@ -237,6 +237,24 @@ describe('search and the list of lines', () => {
     expect(routeNow().line).toBe('3');
   });
 
+  it('suggests in the order of the answer: a name leads with its stops, a code with its lines', async () => {
+    const line = { type: 'line', isLine: true, lineId: '1', lineCode: 'L1', lineName: 'Circular' };
+    const found = { type: 'stop', stopId: '501', stopName: 'Plaça', lineId: '1', lineCode: 'L1' };
+    let results = [found, line];
+    vi.stubGlobal('fetch', vi.fn(async () => reply({ success: true, results })));
+    mount(() => <Hero />);
+    const order = () => $$('.search-result-item').map((n) => n.dataset.type);
+    type(hero(), 'plaça');
+    await pass(200);
+    expect(order()).toEqual(['stop', 'line']);
+    expect($('.search-results-section').textContent).toContain(t('app.searchSectionStops'));
+    results = [line, found];
+    type(hero(), 'L1');
+    await pass(200);
+    expect(order()).toEqual(['line', 'stop']);
+    expect($('.search-results-section').textContent).toContain(t('app.searchSectionLines'));
+  });
+
   it('finds lines without accents, spaces or the word "linia", folding each name once', () => {
     const line = catalogLine('fgc:S30')!;
     for (const q of ['estacio', 'ESTACIÓ', 'del nord', 'linia s30']) expect(lineMatcher(q).matches(line), q).toBe(true);

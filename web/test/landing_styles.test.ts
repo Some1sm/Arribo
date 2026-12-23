@@ -84,6 +84,15 @@ describe('phone widths', () => {
     expect(sideways).not.toContain('.leaflet-bottom.leaflet-right');
   });
 
+  it('credits CARTO and OpenStreetMap in the gap over the map, or on the map when it is beside the cards', () => {
+    const narrow = media(css, '(max-width: 959px)');
+    declares(narrow, 'body.is-landing-view:not(.is-map-explore, .is-map-collapsed) .landing-map-credit', 'display: block', 'z-index: 2', 'pointer-events: auto');
+    declares(narrow, 'body.is-landing-view .landing-map-credit a', 'line-height: 24px');
+    declares(media(css, '(max-width: 959px) and (orientation: portrait), (max-width: 959px) and (min-height: 501px)'),
+      'body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-bottom.leaflet-right', 'display: none');
+    expect(narrow).not.toContain('text-overflow: ellipsis; white-space: nowrap');
+  });
+
   it('lifts the open search suggestions above the map controls, under the header', () => {
     const z = zIndex(css, 'body.is-landing-view .landing-hero-card:has(.landing-search-results-dropdown.active)');
     expect(z).toBeGreaterThan(520);

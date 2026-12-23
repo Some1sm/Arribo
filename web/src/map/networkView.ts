@@ -1,6 +1,7 @@
 /** Framing, theme colours and popups of the network map that need the page around it. */
 import type L from 'leaflet';
 import { prefersReducedMotion } from '../shared/settings';
+import { isSideways, sideColumnRight } from '../shared/sideways';
 import type { Tokens } from './networkFleet';
 
 export function readTokens(): Tokens {
@@ -9,11 +10,19 @@ export function readTokens(): Tokens {
   return { neutral: token('--text-muted'), ring: token('--bg-surface'), live: token('--accent-live'), estimated: token('--accent-warning') };
 }
 
+/** The room the landing page's cards take from a phone held sideways, or null. */
+export function besideCards(): L.FitBoundsOptions | null {
+  const body = document.body.classList;
+  if (!isSideways() || !body.contains('is-landing-view') || body.contains('is-map-explore')) return null;
+  return { paddingTopLeft: [sideColumnRight() + 16, 48], paddingBottomRight: [16, 16] };
+}
+
 /** Catalonia below the landing page's hero card and above its bottom sheet. */
 export function frameCatalonia(map: L.Map): void {
   const desktop = (window.innerWidth || 1280) >= 960;
   map.fitBounds([[40.52, 0.16], [42.86, 3.33]], {
     paddingTopLeft: [24, desktop ? 360 : 280], paddingBottomRight: [24, desktop ? 70 : 190], maxZoom: 9, animate: false,
+    ...besideCards(),
   });
 }
 

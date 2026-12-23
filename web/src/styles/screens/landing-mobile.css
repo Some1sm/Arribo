@@ -103,7 +103,7 @@
 
   body.is-landing-view .landing-hero-actions-row {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
     gap: 0.45rem;
     margin-top: 0;
     margin-bottom: 0.6rem;
@@ -114,7 +114,7 @@
     justify-content: center;
     padding: 0.5rem 0.55rem;
     font-size: 0.78rem;
-    white-space: nowrap;
+    white-space: normal;
   }
 
   body.is-landing-view .landing-filter-tabs {
@@ -159,6 +159,7 @@
   /* Keep Leaflet zoom controls clear of the hero card and HUD row */
   body.is-landing-view #network-map-container .leaflet-top.leaflet-left {
     top: 280px;
+    margin-top: calc((1rem - 16px) * 13);
   }
 
   /* Compact expandable fleet pill on mobile (shows "810 buses ▾", tap to expand full breakdown) */
@@ -296,14 +297,39 @@
 
   /* Open live map window between hero card and peeking bottom sheet (max 1 row visible) */
   body.is-landing-view .landing-map-window {
-    display: block;
-    height: clamp(180px, calc(100dvh - 475px), 520px);
+    display: flex;
+    justify-content: flex-end;
+    align-items: flex-end;
+    /* Larger text makes the card above taller: the window gives that back, so the credit stays in sight. */
+    height: clamp(180px, calc(calc(100dvh - 475px) - (1rem - 16px) * 12), 520px);
     pointer-events: none;
     transition: height 280ms var(--ease-out);
   }
 
   body.is-landing-view.is-map-collapsed .landing-map-window {
     height: 0.65rem;
+  }
+
+  body.is-landing-view:not(.is-map-explore, .is-map-collapsed) .landing-map-credit {
+    display: block;
+    position: relative;
+    z-index: 2;
+    margin: 0 0 6px;
+    padding: 0 var(--space-2);
+    background: var(--map-ctrl-bg);
+    border: 1px solid var(--map-ctrl-border);
+    border-radius: var(--radius-full);
+    color: var(--text-secondary);
+    font-size: 0.7rem;
+    pointer-events: auto;
+  }
+
+  body.is-landing-view .landing-map-credit a {
+    display: inline-block;
+    padding: 0 2px;
+    line-height: 24px;
+    color: inherit;
+    text-decoration: underline;
   }
 
   body.is-landing-view.is-map-collapsed .landing-sheet-handle {
@@ -438,16 +464,16 @@
 }
 body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-bottom.leaflet-right { bottom: auto; top: 56px; right: 16px; }
 body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-control-attribution { margin: 0; border-radius: var(--radius-full); border: 1px solid var(--map-ctrl-border); padding: 2px 8px !important; font-size: 10px; }
-@media (max-width: 959px) {
-  /* Hide attribution pill in the collapsed mobile preview; full Explore Map mode keeps it visible for OSM/CARTO credit. */
+.landing-map-credit { display: none; }
+/* Upright, the preview's credit is .landing-map-credit; sideways the map is free and keeps its own. */
+@media (max-width: 959px) and (orientation: portrait), (max-width: 959px) and (min-height: 501px) {
   body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-bottom.leaflet-right { display: none; }
-  body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-control-attribution { font-size: 9px; padding: 2px 6px !important; max-width: calc(100vw - 72px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (max-height: 500px) and (max-width: 959px) {
   body.is-landing-view .landing-hero-card { margin-top: 0.35rem; padding: 0.45rem 0.65rem; }
   body.is-landing-view .landing-hero-search-wrapper { margin-bottom: 0.4rem; }
   body.is-landing-view .landing-hero-search-input { padding: 0.45rem 2.2rem; font-size: 0.84rem; }
-  body.is-landing-view .landing-hero-actions-row { display: flex; justify-content: center; gap: 0.45rem; margin-bottom: 0.4rem; }
+  body.is-landing-view .landing-hero-actions-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.45rem; margin-bottom: 0.4rem; }
   body.is-landing-view .landing-hero-actions-row .btn-hero-action { width: auto; min-width: 0; padding: 0.35rem 0.85rem; }
   body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-top.leaflet-left { top: 254px; }
   body.is-landing-view:not(.is-map-explore) #network-map-container .leaflet-control-zoom { display: flex; margin-top: 0; }

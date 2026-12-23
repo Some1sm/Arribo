@@ -5,6 +5,7 @@
 import { ModalFocusManager } from '../../../../shared/a11y/modal';
 import { OverlayCoordinator } from '../../../../shared/a11y/overlays';
 import { prefersReducedMotion } from '../../../../shared/settings';
+import { isSideways } from '../../../../shared/sideways';
 
 const OVERSCROLL_BLOCK = '.modal-backdrop.active, .landing-search-results-dropdown, .landing-op-row.is-expanded, .network-map-filter-menu';
 
@@ -99,7 +100,8 @@ export function watchMapWindow(container: HTMLElement, hooks: MapWindowHooks): (
       if (!down) return;
       guard = false;
     }
-    if (has('is-map-explore') || has('is-map-collapsed')) return;
+    // Sideways the map stays beside the column: scrolling it does not cover the map.
+    if (has('is-map-explore') || has('is-map-collapsed') || isSideways()) return;
     if (down && y > 40) {
       document.body.classList.add('is-map-collapsed');
       apply();

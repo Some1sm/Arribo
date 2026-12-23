@@ -256,7 +256,7 @@ export function NetworkMapSection(props: { active: boolean }) {
       </div>
       <div class="network-map-frame">
         <Show when={broken()}><LoadFailed /></Show>
-        <div id="network-map-container" hidden={broken()} ref={(el) => { container = el; }} />
+        <div id="network-map-container" role="group" aria-label={t('map.canvasAria')} hidden={broken()} ref={(el) => { container = el; }} />
         <div class="network-map-legend" id="network-map-legend" hidden={legend().length === 0} ref={(el) => { legendBox = el; }}>
           <For each={legend()} keyed={false}>
             {(item) => (

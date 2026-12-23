@@ -1,5 +1,6 @@
 /** How the line map fits the route so that the panels lying over it do not hide any of it. */
 import type L from 'leaflet';
+import { isSideways, sideColumnRight } from '../shared/sideways';
 
 const DESKTOP = '(min-width: 1081px)';
 
@@ -10,6 +11,9 @@ export function fitOptions(size: { x: number; y: number }): L.FitBoundsOptions {
   const plain: L.FitBoundsOptions = { maxZoom: 15, padding: [35, 35] };
   if (!body.contains('is-active-line-view') || body.contains('is-line-map-explore')) return plain;
   const q = (selector: string) => document.querySelector<HTMLElement>(selector);
+  if (isSideways()) {
+    return { maxZoom: 15, paddingTopLeft: [Math.min(sideColumnRight() + 24, Math.floor(size.x * 0.6)), 48], paddingBottomRight: [24, 36] };
+  }
   if (!window.matchMedia?.(DESKTOP).matches) {
     if (size.y < 140 || size.x < 120) return plain;
     // Phone and tablet: the direction bar lies over the top, the arrivals sheet over the bottom.

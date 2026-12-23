@@ -137,9 +137,9 @@
 }
 
 .map-popup-bus-icon.layover {
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.18) 0%, rgba(59, 130, 246, 0.05) 100%);
-  border-color: rgba(59, 130, 246, 0.3);
-  color: #60a5fa;
+  background: var(--status-regulating-tint);
+  border-color: var(--status-regulating);
+  color: var(--status-regulating);
   font-size: 16px;
 }
 
@@ -267,9 +267,9 @@
 }
 
 .map-popup-status-badge.layover {
-  background: rgba(59, 130, 246, 0.15);
-  color: #60a5fa;
-  border: 1px solid rgba(59, 130, 246, 0.3);
+  background: var(--status-regulating-tint);
+  color: var(--status-regulating);
+  border: 1px solid var(--status-regulating);
 }
 
 .status-pulse-dot {
@@ -348,11 +348,11 @@
 .map-popup-route-badge-layover {
   font-size: 0.68rem;
   font-weight: 700;
-  color: #60a5fa;
-  background: rgba(59, 130, 246, 0.12);
+  color: var(--status-regulating);
+  background: var(--status-regulating-tint);
   padding: 2px 7px;
   border-radius: 6px;
-  border: 1px solid rgba(59, 130, 246, 0.25);
+  border: 1px solid var(--status-regulating);
   white-space: nowrap;
 }
 
@@ -441,7 +441,7 @@
 }
 
 .map-popup-metric-val.layover {
-  color: #60a5fa;
+  color: var(--status-regulating);
 }
 
 .map-popup-metric-val.ghost {

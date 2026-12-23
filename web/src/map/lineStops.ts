@@ -2,7 +2,7 @@
 import L from 'leaflet';
 import type { LatLon, LineStop } from '../shared/api/line';
 import { stopId } from '../shared/api/line';
-import { safeCssColor } from '../shared/colors';
+import { contrastInk, safeCssColor } from '../shared/colors';
 import { parseCoordPair } from '../shared/coords';
 import { t } from '../shared/i18n/runtime';
 import { esc } from '../shared/text';
@@ -60,12 +60,12 @@ export function pressable(marker: L.Marker, press: () => void): void {
 
 function tooltipHtml(stop: LineStop, seq: number, color: string, cancelled: boolean, secondary: boolean): string {
   if (secondary) {
-    return `<div class="stop-tooltip-row"><span class="stop-tooltip-badge" style="background:${color};">${esc(t('map.stop.dir2'))}</span><span>${esc(stop.name)}</span></div>`;
+    return `<div class="stop-tooltip-row"><span class="stop-tooltip-badge" style="background:${color};color:${contrastInk(color)};">${esc(t('map.stop.dir2'))}</span><span>${esc(stop.name)}</span></div>`;
   }
   if (cancelled) {
     return `<div class="stop-tooltip-col"><div class="stop-tooltip-row"><span class="stop-tooltip-badge stop-tooltip-badge--cancelled">${esc(t('map.stop.outOfService'))}</span><span class="stop-tooltip-name-cancelled">${esc(stop.name)}</span></div><div class="stop-tooltip-desc">${esc(t('map.stop.cancelledDesc'))}</div></div>`;
   }
-  return `<div class="stop-tooltip-row"><span class="stop-tooltip-badge" style="background:${color};">#${esc(seq)}</span><span>${esc(stop.name)}</span></div>`;
+  return `<div class="stop-tooltip-row"><span class="stop-tooltip-badge" style="background:${color};color:${contrastInk(color)};">#${esc(seq)}</span><span>${esc(stop.name)}</span></div>`;
 }
 
 function stopIcon(color: string, cancelled: boolean, secondary: boolean): L.DivIcon {

@@ -7,8 +7,9 @@ import { ApiError, isAbortError, LatestRequest } from '../../../../shared/api/cl
 import { linePath, type Answer } from '../../../../shared/api/line';
 import type { DayType, LineSchedule, ScheduleDay, ScheduleDirection } from '../../../../shared/api/schedule';
 import { t } from '../../../../shared/i18n/runtime';
-import { savedTargetStopIdNow } from '../../state/line';
+import { lineView, savedTargetStopIdNow } from '../../state/line';
 import { routeNow } from '../../state/route';
+import { matchDirection } from './direction';
 
 export type ScheduleState = { status: 'idle' | 'loading' | 'unavailable' | 'failed' } | { status: 'ready'; data: LineSchedule };
 
@@ -17,13 +18,14 @@ const [day, setDay] = createSignal<DayType | null>(null);
 const [dir, setDir] = createSignal<string | null>(null);
 export const scheduleState = state;
 export const chosenDay = day;
-export const chosenDirection = dir;
 
 const request = new LatestRequest();
 let loaded: { line: string; stop: string; data: LineSchedule } | null = null;
 let stopWanted = '';
 let dayNow: DayType | null = null;
 let dirNow: string | null = null;
+/** The timetable direction of the page's last single direction: kept while both are on the map. */
+let pageDirection: string | null = null;
 
 const chooseDirection = (value: string | null) => { dirNow = value; setDir(value); };
 export const chooseDay = (value: DayType | null): void => { dayNow = value; setDay(value); };
@@ -34,6 +36,7 @@ function reset(): void {
   stopWanted = '';
   chooseDay(null);
   chooseDirection(null);
+  pageDirection = null;
   setState({ status: 'idle' });
 }
 
@@ -63,10 +66,7 @@ export async function loadSchedule(stop: string | null = null): Promise<void> {
     }
     loaded = { line, stop: wanted, data };
     if (!dayNow) chooseDay(data.todayDayType || 'weekday');
-    if (!dirNow || !data.directions.some((d) => String(d.direction) === dirNow)) {
-      const active = data.directions.find((d) => String(d.direction) === routeNow().direction);
-      chooseDirection(String((active || data.directions[0]!).direction));
-    }
+    if (dirNow && !data.directions.some((d) => String(d.direction) === dirNow)) chooseDirection(null);
     setState({ status: 'ready', data });
   } catch (err) {
     if (!isAbortError(err) && routeNow().line === line) setState({ status: err instanceof ApiError && err.status === 404 ? 'unavailable' : 'failed' });
@@ -97,11 +97,11 @@ export function followPage(): { step: (next: ScheduleContext) => void; dispose: 
         reset();
       } else {
         if (next.direction !== before.direction && next.direction !== 'both') {
-          chooseDirection(next.direction);
+          chooseDirection(null);
           stopWanted = '';
         }
         if (next.target && next.target !== before.target) {
-          if (next.direction !== 'both') chooseDirection(next.direction);
+          if (next.direction !== 'both') chooseDirection(null);
           stopWanted = next.target;
         }
       }
@@ -112,9 +112,17 @@ export function followPage(): { step: (next: ScheduleContext) => void; dispose: 
   };
 }
 
+/** The direction of the timetable that is the page's, unless the visitor picked another. */
+function ofThePage(data: LineSchedule): string | null {
+  const view = lineView();
+  if (view && view.direction !== 'both') pageDirection = matchDirection(data, view.data, view.direction, view.stops);
+  return pageDirection;
+}
+
 /** The direction and day on screen. */
 export function selection(data: LineSchedule): { direction: ScheduleDirection; dayType: DayType; day: ScheduleDay } {
-  const direction = data.directions.find((d) => String(d.direction) === dir()) || data.directions[0]!;
+  const wanted = dir() ?? ofThePage(data);
+  const direction = data.directions.find((d) => String(d.direction) === wanted) || data.directions[0]!;
   const dayType = day() || data.todayDayType || 'weekday';
   return { direction, dayType, day: direction.days?.[dayType] || { times: [], count: 0 } };
 }
