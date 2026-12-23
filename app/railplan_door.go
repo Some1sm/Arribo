@@ -9,7 +9,10 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
+
+	"arribo/internal/sqlitec"
 )
 
 const (
@@ -23,16 +26,20 @@ type railStop struct {
 	written  string // the name as the file has it
 	key      string // station: the parent stop, or itself
 	lat, lon float64
-	used     bool // some trip calls at it
 }
+
+// railCalls are the first and last seconds of the service day at which trips
+// leave a stop and reach it; first is after last when none does.
+type railCalls struct{ left, reached [2]int64 }
 
 // railStops are a timetable's stops, read once for each imported file.
 type railStops struct {
 	of   *rtTimetable
 	all  []railStop // by latitude
 	byID map[string]int32
-	// the latest second of the service day any trip calls anywhere
-	latest int64
+
+	mu    sync.Mutex
+	calls map[string]railCalls // by stop, read when first asked for
 }
 
 // stop is the one with that id; one the file does not describe is its own name.
@@ -45,16 +52,77 @@ func (r *railStops) stop(id string) railStop {
 
 var railStopCache sync.Map // agency -> *railStops, replaced with its timetable
 
+// callsAt reads when trips call at the given stops.
+func (r *railStops) callsAt(ctx context.Context, ids []string) ([]railCalls, error) {
+	out := make([]railCalls, len(ids))
+	var missing []string
+	r.mu.Lock()
+	for i, id := range ids {
+		var ok bool
+		if out[i], ok = r.calls[id]; !ok {
+			missing = append(missing, id)
+		}
+	}
+	r.mu.Unlock()
+	if len(missing) == 0 {
+		return out, nil
+	}
+	never := railCalls{left: [2]int64{1, 0}, reached: [2]int64{1, 0}}
+	read := make(map[string]railCalls, len(missing))
+	err := eachRow(ctx, r.of.db, `SELECT value,
+	    (SELECT MIN(departure_sec) FROM stop_times WHERE stop_id = value), (SELECT MAX(departure_sec) FROM stop_times WHERE stop_id = value),
+	    (SELECT MIN(arrival_sec) FROM stop_times WHERE stop_id = value), (SELECT MAX(arrival_sec) FROM stop_times WHERE stop_id = value)
+	  FROM json_each(?)`, []any{string(toJSON(missing))}, func(w *sqlitec.Row) bool {
+		c := never
+		if !w.Null(1) && !w.Null(2) {
+			c.left = [2]int64{w.Int(1), w.Int(2)}
+		}
+		if !w.Null(3) && !w.Null(4) {
+			c.reached = [2]int64{w.Int(3), w.Int(4)}
+		}
+		read[strings.Clone(w.Text(0))] = c
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i, id := range ids {
+		if c, ok := read[id]; ok {
+			out[i], r.calls[id] = c, c
+		}
+	}
+	return out, nil
+}
+
+// calledAt are the stops trips leave (or reach) in [lo, hi] of a service day.
+func (r *railStops) calledAt(ctx context.Context, ids []string, leaving bool, lo, hi int64) ([]string, error) {
+	calls, err := r.callsAt(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(ids))
+	for i, c := range calls {
+		at := c.reached
+		if leaving {
+			at = c.left
+		}
+		if at[0] <= at[1] && at[0] <= hi && at[1] >= lo {
+			out = append(out, ids[i])
+		}
+	}
+	return out, nil
+}
+
 func railStopsOf(ctx context.Context, agency string, t *rtTimetable) (*railStops, error) {
 	if v, ok := railStopCache.Load(agency); ok && v.(*railStops).of == t {
 		return v.(*railStops), nil
 	}
-	out := &railStops{of: t, byID: map[string]int32{}}
+	out := &railStops{of: t, byID: map[string]int32{}, calls: map[string]railCalls{}}
 	texts := textsOnce{}
 	rows, err := t.db.QueryContext(ctx, `SELECT stop_id, COALESCE(name, stop_id), COALESCE(NULLIF(parent_station, ''), stop_id),
-	    COALESCE(lat, 0), COALESCE(lon, 0), EXISTS (SELECT 1 FROM stop_times st WHERE st.stop_id = stops.stop_id),
-	    COALESCE((SELECT MAX(departure_sec) FROM stop_times st WHERE st.stop_id = stops.stop_id), 0),
-	    COALESCE((SELECT MAX(arrival_sec) FROM stop_times st WHERE st.stop_id = stops.stop_id), 0)
+	    COALESCE(lat, 0), COALESCE(lon, 0)
 	  FROM stops ORDER BY lat`)
 	if err != nil {
 		return nil, err
@@ -62,11 +130,9 @@ func railStopsOf(ctx context.Context, agency string, t *rtTimetable) (*railStops
 	defer rows.Close()
 	for rows.Next() {
 		var s railStop
-		var dep, arr int64
-		if rows.Scan(&s.id, &s.written, &s.key, &s.lat, &s.lon, &s.used, &dep, &arr) != nil {
+		if rows.Scan(&s.id, &s.written, &s.key, &s.lat, &s.lon) != nil {
 			continue
 		}
-		out.latest = max(out.latest, dep, arr)
 		s.id, s.written, s.key = texts.of(s.id), texts.of(s.written), texts.of(s.key)
 		s.name = tidyName(s.written)
 		out.byID[s.id] = int32(len(out.all))
@@ -131,7 +197,7 @@ func (k *Worker) addDoorStops(ctx context.Context, ends map[string]railEnd, lat,
 				if s.lat > lat+span {
 					break
 				}
-				if !s.used || s.lat == 0 {
+				if s.lat == 0 {
 					continue
 				}
 				m := distM(lat, lon, s.lat, s.lon)
@@ -147,10 +213,22 @@ func (k *Worker) addDoorStops(ctx context.Context, ends map[string]railEnd, lat,
 				}
 				return near[i].StopID < near[j].StopID
 			})
-			for _, e := range near[:min(len(near), railDoorPerOp)] {
-				ends[ag+"\x00"+e.StopID] = e
+			ids := make([]string, len(near))
+			for j, e := range near {
+				ids[j] = e.StopID
 			}
-			if i >= known && len(near) > 0 {
+			calls, err := stops.callsAt(ctx, ids)
+			if err != nil {
+				return
+			}
+			added := 0
+			for j, e := range near {
+				if c := calls[j]; added < railDoorPerOp && (c.left[0] <= c.left[1] || c.reached[0] <= c.reached[1]) {
+					ends[ag+"\x00"+e.StopID] = e
+					added++
+				}
+			}
+			if i >= known && added > 0 {
 				known++
 			}
 		})

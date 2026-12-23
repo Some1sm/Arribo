@@ -356,13 +356,13 @@ func (t *rtTimetable) railLegsRead(ctx context.Context, agency string, ids []str
 			return err
 		}
 		refUnix := ref.Unix()
-		lo, hi := from-refUnix, to-refUnix
-		read := 0
+		lo, hi, read := from-refUnix, to-refUnix, 0
 		defer func() { look.rows[date] = railLegsDayLimit - room + read }()
-		if lo > stops.latest || room <= 0 {
-			return nil // the trips of that day are over, or read
+		called, err := stops.calledAt(ctx, ids, leaving, lo, hi)
+		if err != nil || len(called) == 0 || room <= 0 {
+			return err // the trips of that day are over, have not begun, or are read
 		}
-		q, args := buildRailLegsSQL(activeCTE, activeArgs, ids, leaving, lo, hi, only...)
+		q, args := buildRailLegsSQL(activeCTE, activeArgs, called, leaving, lo, hi, only...)
 		railLegsSQLQueryCount.Add(1)
 		return eachRow(ctx, t.db, q, args, func(w *sqlitec.Row) bool {
 			read++

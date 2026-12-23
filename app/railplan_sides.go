@@ -94,9 +94,11 @@ func (r *railReader) spawn(fn func()) bool {
 // only looks the platforms up, and a timetable that fails is left out.
 func (r *railReader) read(s *railSide, from, to int64, only map[string][]string, rides bool) {
 	s.pruned = only != nil
-	var mu sync.Mutex
+	var mu sync.Mutex // of the platforms, while the first operators are still read
 	for i, ag := range s.agencies {
+		mu.Lock()
 		ids, known := s.platforms[ag]
+		mu.Unlock()
 		prev := takeLook(s.looks, i)
 		if only != nil && len(only[ag]) == 0 {
 			continue
@@ -224,7 +226,7 @@ func (k *Worker) stopsMeeting(ctx context.Context, small, big *railSide) (map[st
 		}
 		ids := slices.Clone(small.platforms[ag])
 		for i := range stops.all {
-			if s := &stops.all[i]; s.used && (stations[ag+":"+s.key] || meets(s)) {
+			if s := &stops.all[i]; stations[ag+":"+s.key] || meets(s) {
 				ids = append(ids, s.id)
 			}
 		}

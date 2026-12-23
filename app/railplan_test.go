@@ -1275,7 +1275,7 @@ func TestRailLegsQuery(t *testing.T) {
 		ttCalDates, _ := importRailPlanTestTimetable(t, t.TempDir(), "rubibus", calDatesFeed)
 
 		// Active calendar_dates-only feed, overnight 03:00..04:00 on Tuesday 2026-05-12:
-		// returns 0 legs and runs only Pass 1 (today; no trip of yesterday runs that late).
+		// returns 0 legs without a query: no trip of either day calls at the stop then.
 		nightFrom := time.Date(2026, 5, 12, 3, 0, 0, 0, madrid).Unix()
 		nightTo := time.Date(2026, 5, 12, 4, 0, 0, 0, madrid).Unix()
 		beforeQ := railLegsSQLQueryCount.Load()
@@ -1286,8 +1286,8 @@ func TestRailLegsQuery(t *testing.T) {
 		if len(nightLegs) != 0 {
 			t.Fatalf("expected 0 legs in overnight empty window, got %+v", nightLegs)
 		}
-		if gotQ := railLegsSQLQueryCount.Load() - beforeQ; gotQ != 1 {
-			t.Fatalf("expected only 1 Pass 1 SQL query for active overnight window, got %d", gotQ)
+		if gotQ := railLegsSQLQueryCount.Load() - beforeQ; gotQ != 0 {
+			t.Fatalf("expected no SQL query for active overnight window, got %d", gotQ)
 		}
 
 		// Active calendar_dates-only weekday feed, Sunday 2026-05-17:
