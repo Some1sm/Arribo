@@ -28,7 +28,9 @@ import (
 // 5: stops.stop_code (Generalitat GTFS stop_code matches Girona appbus codi).
 // 6: trips.stop_count (exact stop count per trip for lineProfiles).
 // 7: spatial stop pairing and endpoint-reversal direction inference.
-// 8: stops published in the wrong place are put right (stopfixes.go).
+// 8: stops published in the wrong place are put right (stopfixes.go), and the
+// indexes hold what the planner reads of a departure: twice as fast. service_id
+// goes last, or SQLite looks each trip up once per service of the day.
 const gtfsImportFormat = "8"
 
 const (

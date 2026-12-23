@@ -41,19 +41,19 @@ func (l *railLook) rest(date string, from int64) (int64, int) {
 }
 
 // railLegsLook is railLegsQueryWithPlatforms going on from an earlier look at
-// the same stops (nil: none).
-func (t *rtTimetable) railLegsLook(ctx context.Context, agency string, ids []string, leaving bool, from, to int64, prev *railLook) (*railLook, error) {
+// the same stops (nil: none). only: the stops at the other end (none: any).
+func (t *rtTimetable) railLegsLook(ctx context.Context, agency string, ids []string, leaving bool, from, to int64, prev *railLook, only ...string) (*railLook, error) {
 	if !prev.goesOn(t, from, to) {
 		prev = nil
 	}
 	look := &railLook{of: t, from: from, to: to, rows: map[string]int{}}
-	legs, err := t.railLegsRead(ctx, agency, ids, leaving, from, to, prev, look)
+	legs, err := t.railLegsRead(ctx, agency, ids, leaving, from, to, prev, look, only...)
 	if err != nil {
 		return nil, err
 	}
 	look.legs = legs
 	if prev != nil {
-		look.legs = slices.Concat(prev.legs, legs)
+		look.legs = mergeRailLegSlices([][]railLeg{prev.legs, legs}, railBufsOf(ctx))
 	}
 	return look, nil
 }
@@ -113,22 +113,19 @@ func plannerSuppressedLinesForAgency(agency string) map[string]string {
 // mergeRailLooks is the rides of every operator in one slice. With keep the
 // looks stay for a wider one, so the slice is always a new one: live delays are
 // written into it. Without, they are let go: together they can be large.
-func mergeRailLooks(looks []*railLook, keep bool) []railLeg {
-	byIdx, with := make([][]railLeg, len(looks)), 0
-	for i, l := range looks {
+func mergeRailLooks(looks []*railLook, keep bool, bufs ...*railBufs) []railLeg {
+	lists := make([][]railLeg, 0, len(looks)+1)
+	for _, l := range looks {
 		if l != nil && len(l.legs) > 0 {
-			byIdx[i] = l.legs
-			with++
+			lists = append(lists, l.legs)
 		}
 	}
 	if !keep {
 		clear(looks)
+	} else if len(lists) == 1 {
+		return append(roomIn(bufs, len(lists[0])), lists[0]...)
 	}
-	legs := mergeRailLegSlices(byIdx)
-	if keep && with == 1 {
-		legs = slices.Clone(legs)
-	}
-	return legs
+	return mergeRailLegSlices(lists, bufs...)
 }
 
 // takeLook takes a look out of the list: when the wider one cannot be read, the

@@ -18,7 +18,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"log"
 	"maps"
 	"math"
@@ -28,6 +27,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"arribo/internal/sqlitec"
 )
 
 var (
@@ -118,359 +119,6 @@ func railWalkExceedsMax(straightM, maxWalk float64) bool {
 	return math.Round(straightM*railWalkDetour) > maxWalk
 }
 
-// combineRailLegs builds direct and one-change journeys from the legs that
-// leave an origin station (first) and those that reach a destination
-// station (second). speed is walking metres per minute; maxWalk is the
-// detour-adjusted walking distance budget in metres.
-func combineRailLegs(first, second []railLeg, origins, dests map[string]railEnd, depart int64, speed, maxWalk float64, preference string) []railItin {
-	maxWalk = effectiveRailMaxWalk(maxWalk)
-	leastWalking := preference == "least_walking"
-	var out []railItin
-	endOf := func(m map[string]railEnd, agency, stop string) (railEnd, bool) {
-		e, ok := m[agency+"\x00"+stop]
-		return e, ok
-	}
-	// Direct: a leg from an origin station that alights at a destination station.
-	for _, l := range first {
-		o, ok1 := endOf(origins, l.Agency, l.BoardStop)
-		d, ok2 := endOf(dests, l.Agency, l.AlightStop)
-		o, d = o.at(l.BoardLat, l.BoardLon), d.at(l.AlightLat, l.AlightLon)
-		if !ok1 || !ok2 || l.BoardKey == l.AlightKey {
-			continue
-		}
-		if railWalkExceedsMax(o.WalkM+d.WalkM, maxWalk) {
-			continue
-		}
-		leave := l.boardAt() - int64(walkSecsFor(o.WalkM, speed)) - 60
-		if leave < depart {
-			continue
-		}
-		out = append(out, railItin{Legs: []railLeg{l}, From: o, To: d, Leave: leave,
-			Arrive: l.alightAt() + int64(walkSecsFor(d.WalkM, speed)), WalkM: o.WalkM + d.WalkM})
-	}
-	// One change: index the second legs by boarding station, sorted by boardAt
-	// with suffix-minimum arrival times (and destination walks) for pruning.
-	spots, groups := indexSecondRailLegs(second, dests, speed)
-	if len(groups) > 0 {
-		reachCache := map[string][]railReachableSpot{}
-		for _, f := range first {
-			o, ok := endOf(origins, f.Agency, f.BoardStop)
-			if !ok {
-				continue
-			}
-			o = o.at(f.BoardLat, f.BoardLon)
-			if railWalkExceedsMax(o.WalkM, maxWalk) {
-				continue
-			}
-			leave := f.boardAt() - int64(walkSecsFor(o.WalkM, speed)) - 60
-			if leave < depart {
-				continue
-			}
-			reach := reachableTransferSpots(reachCache, &f, spots, speed)
-			bestIdx := -1
-			var bestWalk float64
-			var bestTotalWalk float64
-			var bestArrive int64
-			fAlight := f.alightAt()
-			for _, r := range reach {
-				if railWalkExceedsMax(o.WalkM+r.walk, maxWalk) {
-					break
-				}
-				g := &groups[r.idx]
-				if g.station == f.BoardKey {
-					continue
-				}
-				ready := fAlight + railChangeSec + r.walkSecs
-				idx := sort.Search(len(g.legs), func(i int) bool { return g.legs[i].boardAt >= ready })
-				for i := idx; i < len(g.legs); i++ {
-					if bestIdx >= 0 {
-						if leastWalking {
-							minWalk := r.walk + g.minDestWalk[i]
-							if minWalk > bestTotalWalk || (minWalk == bestTotalWalk && g.minArrive[i] >= bestArrive) {
-								break
-							}
-						} else if g.minArrive[i] > bestArrive || (g.minArrive[i] == bestArrive && r.walk >= bestWalk) {
-							break
-						}
-					}
-					sl := g.legs[i]
-					if second[sl.idx].sameTrip(f) {
-						continue
-					}
-					if railWalkExceedsMax(o.WalkM+r.walk+sl.destWalk, maxWalk) {
-						continue
-					}
-					if leastWalking {
-						candWalk := r.walk + sl.destWalk
-						if bestIdx < 0 || candWalk < bestTotalWalk || (candWalk == bestTotalWalk && sl.arrive < bestArrive) {
-							bestIdx, bestWalk, bestTotalWalk, bestArrive = sl.idx, r.walk, candWalk, sl.arrive
-						}
-					} else if bestIdx < 0 || sl.arrive < bestArrive || (sl.arrive == bestArrive && r.walk < bestWalk) {
-						bestIdx, bestWalk, bestArrive = sl.idx, r.walk, sl.arrive
-					}
-				}
-			}
-			if bestIdx < 0 {
-				continue
-			}
-			bestLeg := second[bestIdx]
-			d, _ := endOf(dests, bestLeg.Agency, bestLeg.AlightStop)
-			d = d.at(bestLeg.AlightLat, bestLeg.AlightLon)
-			out = append(out, railItin{Legs: []railLeg{f, bestLeg}, From: o, To: d, ChangeWalkM: bestWalk,
-				Leave: leave, Arrive: bestArrive, WalkM: o.WalkM + d.WalkM + bestWalk})
-		}
-	}
-	for i := range out {
-		out[i].WalkSecs = walkSecsFor(out[i].WalkM, speed)
-	}
-	return pickRailItins(out, preference)
-}
-
-// combineRailLegs3 builds 2-transfer (3-leg) journeys: origin -> bridge -> dest,
-// used when 0-1 transfer routing finds no connection (e.g. during line cuts).
-func combineRailLegs3(first, middle, second []railLeg, origins, dests map[string]railEnd, depart int64, speed, maxWalk float64, preference string) []railItin {
-	if len(first) == 0 || len(middle) == 0 || len(second) == 0 {
-		return nil
-	}
-	maxWalk = effectiveRailMaxWalk(maxWalk)
-	leastWalking := preference == "least_walking"
-	endOf := func(m map[string]railEnd, agency, stop string) (railEnd, bool) {
-		e, ok := m[agency+"\x00"+stop]
-		return e, ok
-	}
-	// Index valid second legs by boarding station, sorted by boardAt with suffix-min arrive/walk.
-	secSpots, secGroups := indexSecondRailLegs(second, dests, speed)
-	if len(secGroups) == 0 {
-		return nil
-	}
-
-	// Pair each middle leg with its Pareto-optimal valid second legs (arrival
-	// vs walking distance), indexed by m.BoardKey, so a faster higher-walk
-	// second transfer cannot discard a shorter-walk alternative that fits maxWalk.
-	type tail struct {
-		midIdx, secIdx int
-		boardAt        int64
-		walk2          float64
-		destWalk       float64
-		tailWalk       float64 // walk2 + destWalk
-		arrive         int64
-	}
-	tailsByKey := map[string][]tail{}
-	secReachCache := map[string][]railReachableSpot{}
-	for mi := range middle {
-		m := &middle[mi]
-		if m.BoardKey == m.AlightKey {
-			continue
-		}
-		reach := reachableTransferSpots(secReachCache, m, secSpots, speed)
-		var cands []tail
-		dominatedByCands := func(minArr int64, minWalk2, minTailWalk float64) bool {
-			for _, c := range cands {
-				if c.walk2+c.destWalk <= minTailWalk &&
-					(c.arrive < minArr || (c.arrive == minArr && c.walk2 <= minWalk2)) {
-					return true
-				}
-			}
-			return false
-		}
-		mAlight := m.alightAt()
-		for _, r := range reach {
-			if railWalkExceedsMax(r.walk, maxWalk) {
-				break
-			}
-			g := &secGroups[r.idx]
-			if g.station == m.BoardKey {
-				continue
-			}
-			ready := mAlight + railChangeSec + r.walkSecs
-			idx := sort.Search(len(g.legs), func(i int) bool { return g.legs[i].boardAt >= ready })
-			for i := idx; i < len(g.legs); i++ {
-				if dominatedByCands(g.minArrive[i], r.walk, r.walk+g.minDestWalk[i]) {
-					break
-				}
-				sl := g.legs[i]
-				if second[sl.idx].sameTrip(*m) {
-					continue
-				}
-				if railWalkExceedsMax(r.walk+sl.destWalk, maxWalk) {
-					continue
-				}
-				cand := tail{
-					midIdx:   mi,
-					secIdx:   sl.idx,
-					boardAt:  m.boardAt(),
-					walk2:    r.walk,
-					destWalk: sl.destWalk,
-					tailWalk: r.walk + sl.destWalk,
-					arrive:   sl.arrive,
-				}
-				if dominatedByCands(cand.arrive, cand.walk2, cand.walk2+cand.destWalk) {
-					continue
-				}
-				n := 0
-				for _, c := range cands {
-					if cand.walk2+cand.destWalk <= c.walk2+c.destWalk &&
-						(cand.arrive < c.arrive || (cand.arrive == c.arrive && cand.walk2 <= c.walk2)) {
-						continue
-					}
-					cands[n] = c
-					n++
-				}
-				cands = append(cands[:n], cand)
-			}
-		}
-		if len(cands) > 1 {
-			slices.SortStableFunc(cands, func(a, b tail) int {
-				if a.arrive != b.arrive {
-					if a.arrive < b.arrive {
-						return -1
-					}
-					return 1
-				}
-				if a.walk2 != b.walk2 {
-					if a.walk2 < b.walk2 {
-						return -1
-					}
-					return 1
-				}
-				if a.destWalk < b.destWalk {
-					return -1
-				}
-				if a.destWalk > b.destWalk {
-					return 1
-				}
-				return 0
-			})
-		}
-		if len(cands) > 0 {
-			tailsByKey[m.boardSpot()] = append(tailsByKey[m.boardSpot()], cands...)
-		}
-	}
-	if len(tailsByKey) == 0 {
-		return nil
-	}
-	type tailGroup struct {
-		station     string
-		tails       []tail
-		minArrive   []int64
-		minTailWalk []float64
-	}
-	midKeys := make([]string, 0, len(tailsByKey))
-	for k := range tailsByKey {
-		midKeys = append(midKeys, k)
-	}
-	sort.Strings(midKeys)
-	midSpots := make([]railTransferSpot, len(midKeys))
-	midGroups := make([]tailGroup, len(midKeys))
-	for i, k := range midKeys {
-		ts := tailsByKey[k]
-		firstMid := &middle[ts[0].midIdx]
-		midSpots[i] = railTransferSpot{key: k, station: firstMid.BoardKey, lat: firstMid.BoardLat, lon: firstMid.BoardLon}
-		slices.SortStableFunc(ts, func(a, b tail) int {
-			if a.boardAt < b.boardAt {
-				return -1
-			}
-			if a.boardAt > b.boardAt {
-				return 1
-			}
-			return 0
-		})
-		minArr := make([]int64, len(ts))
-		minTW := make([]float64, len(ts))
-		minArr[len(ts)-1] = ts[len(ts)-1].arrive
-		minTW[len(ts)-1] = ts[len(ts)-1].tailWalk
-		for j := len(ts) - 2; j >= 0; j-- {
-			minArr[j] = min(ts[j].arrive, minArr[j+1])
-			minTW[j] = min(ts[j].tailWalk, minTW[j+1])
-		}
-		midGroups[i] = tailGroup{station: firstMid.BoardKey, tails: ts, minArrive: minArr, minTailWalk: minTW}
-	}
-
-	var out []railItin
-	midReachCache := map[string][]railReachableSpot{}
-	for _, f := range first {
-		o, ok := endOf(origins, f.Agency, f.BoardStop)
-		if !ok {
-			continue
-		}
-		o = o.at(f.BoardLat, f.BoardLon)
-		if railWalkExceedsMax(o.WalkM, maxWalk) {
-			continue
-		}
-		leave := f.boardAt() - int64(walkSecsFor(o.WalkM, speed)) - 60
-		if leave < depart {
-			continue
-		}
-		reach := reachableTransferSpots(midReachCache, &f, midSpots, speed)
-		best := -1
-		var bestTail tail
-		var bestWalk1 float64
-		var bestTotalWalk float64
-		var bestJourneyWalk float64
-		var bestArrive int64
-		fAlight := f.alightAt()
-		for _, r := range reach {
-			if railWalkExceedsMax(o.WalkM+r.walk, maxWalk) {
-				break
-			}
-			g := &midGroups[r.idx]
-			if g.station == f.BoardKey {
-				continue
-			}
-			ready := fAlight + railChangeSec + r.walkSecs
-			idx := sort.Search(len(g.tails), func(i int) bool { return g.tails[i].boardAt >= ready })
-			for i := idx; i < len(g.tails); i++ {
-				if best >= 0 {
-					if leastWalking {
-						minWalk := r.walk + g.minTailWalk[i]
-						if minWalk > bestJourneyWalk || (minWalk == bestJourneyWalk && g.minArrive[i] >= bestArrive) {
-							break
-						}
-					} else if g.minArrive[i] > bestArrive || (g.minArrive[i] == bestArrive && r.walk >= bestTotalWalk) {
-						break
-					}
-				}
-				tl := g.tails[i]
-				if middle[tl.midIdx].sameTrip(f) || second[tl.secIdx].sameTrip(f) {
-					continue
-				}
-				if railWalkExceedsMax(o.WalkM+r.walk+tl.walk2+tl.destWalk, maxWalk) {
-					continue
-				}
-				totalWalk := r.walk + tl.walk2
-				if leastWalking {
-					candWalk := r.walk + tl.tailWalk
-					if best < 0 || candWalk < bestJourneyWalk || (candWalk == bestJourneyWalk && tl.arrive < bestArrive) {
-						best, bestTail, bestWalk1, bestTotalWalk, bestJourneyWalk, bestArrive = 1, tl, r.walk, totalWalk, candWalk, tl.arrive
-					}
-				} else if best < 0 || tl.arrive < bestArrive || (tl.arrive == bestArrive && totalWalk < bestTotalWalk) {
-					best, bestTail, bestWalk1, bestTotalWalk, bestArrive = 1, tl, r.walk, totalWalk, tl.arrive
-				}
-			}
-		}
-		if best < 0 {
-			continue
-		}
-		bestMid, bestSec := middle[bestTail.midIdx], second[bestTail.secIdx]
-		dest, _ := endOf(dests, bestSec.Agency, bestSec.AlightStop)
-		dest = dest.at(bestSec.AlightLat, bestSec.AlightLon)
-		out = append(out, railItin{
-			Legs:        []railLeg{f, bestMid, bestSec},
-			From:        o,
-			To:          dest,
-			ChangeWalkM: bestTotalWalk,
-			ChangeWalks: []float64{bestWalk1, bestTail.walk2},
-			Leave:       leave,
-			Arrive:      bestArrive,
-			WalkM:       o.WalkM + dest.WalkM + bestTotalWalk,
-		})
-	}
-	for i := range out {
-		out[i].WalkSecs = walkSecsFor(out[i].WalkM, speed)
-	}
-	return pickRailItins(out, preference)
-}
-
 // bridgeStopsForSecond collects boarding stations from second legs plus nearby
 // cross-operator transfer stops within railChangeWalkMaxM, capped per agency.
 func bridgeStopsForSecond(second []railLeg) map[string][]string {
@@ -554,67 +202,6 @@ func bridgeStopsForSecond(second []railLeg) map[string][]string {
 	return out
 }
 
-// pickRailItins sorts candidates according to preference ("least_walking" sorts
-// by walking distance first; otherwise arrival first) and drops journeys another
-// one beats: leaving no earlier, arriving no later, with no more changes and no
-// more walking.
-func pickRailItins(all []railItin, preference string) []railItin {
-	if preference == "least_walking" {
-		sort.SliceStable(all, func(i, j int) bool {
-			a, b := all[i], all[j]
-			if a.WalkM != b.WalkM {
-				return a.WalkM < b.WalkM
-			}
-			if a.Arrive != b.Arrive {
-				return a.Arrive < b.Arrive
-			}
-			if len(a.Legs) != len(b.Legs) {
-				return len(a.Legs) < len(b.Legs)
-			}
-			return a.Leave > b.Leave
-		})
-	} else {
-		sort.SliceStable(all, func(i, j int) bool {
-			a, b := all[i], all[j]
-			if a.Arrive != b.Arrive {
-				return a.Arrive < b.Arrive
-			}
-			if len(a.Legs) != len(b.Legs) {
-				return len(a.Legs) < len(b.Legs)
-			}
-			if a.WalkM != b.WalkM {
-				return a.WalkM < b.WalkM
-			}
-			return a.Leave > b.Leave
-		})
-	}
-	var out []railItin
-	direct := false
-	for _, c := range all {
-		dominated := false
-		for _, k := range out {
-			if k.Leave >= c.Leave && k.Arrive <= c.Arrive && len(k.Legs) <= len(c.Legs) && k.WalkM <= c.WalkM {
-				dominated = true
-				break
-			}
-		}
-		if dominated {
-			continue
-		}
-		if len(out) < railPlanMaxResults {
-			out = append(out, c)
-			direct = direct || len(c.Legs) == 1
-		} else if len(c.Legs) == 1 && !direct {
-			// A later journey without changes takes the last place.
-			out[len(out)-1], direct = c, true
-		}
-		if len(out) == railPlanMaxResults && direct {
-			break
-		}
-	}
-	return out
-}
-
 // railLegsQuery reads the legs touching the given stops of one timetable,
 // on the service days covering [from, to] (absolute unix seconds).
 // leaving=true: legs boarding at stops (all later alightings); false: legs
@@ -634,16 +221,20 @@ func (t *rtTimetable) railLegsQuery(ctx context.Context, agency string, stops []
 const railLegsUnionMaxStops = 64
 
 // buildRailLegsSQL builds the per-service-day rail legs SQL query and bind
-// arguments. For 1 stop it uses an equality predicate; for 2..64 stops it
+// arguments. only: the stops at the other end of the ride (none: any). For 1 stop it uses an equality predicate; for 2..64 stops it
 // joins per-stop SELECT arms with UNION ALL and orders by the raw indexed time
 // column so SQLite merges arms in index order (MERGE (UNION ALL)) without a
 // temporary B-tree sort. Above railLegsUnionMaxStops it falls back to IN (...).
-func buildRailLegsSQL(activeCTE string, activeArgs []any, ids []string, leaving bool, lo, hi int64) (string, []any) {
+func buildRailLegsSQL(activeCTE string, activeArgs []any, ids []string, leaving bool, lo, hi int64, only ...string) (string, []any) {
 	anchor, other, timeCol, cmp := "a", "b", "a.departure_sec", "b.stop_sequence > a.stop_sequence"
 	boardTimeExpr, alightTimeExpr, orderPos := "a.departure_sec", "COALESCE(b.arrival_sec, b.departure_sec)", "6"
 	if !leaving {
 		anchor, other, timeCol, cmp = "b", "a", "b.arrival_sec", "a.stop_sequence < b.stop_sequence"
 		boardTimeExpr, alightTimeExpr, orderPos = "COALESCE(a.departure_sec, a.arrival_sec)", "b.arrival_sec", "8"
+	}
+
+	if len(only) > 0 {
+		cmp += " AND +" + other + ".stop_id IN (SELECT stop_id FROM only)"
 	}
 
 	// Names and places of the stops are not joined: the same few stops repeat on
@@ -661,6 +252,10 @@ func buildRailLegsSQL(activeCTE string, activeArgs []any, ids []string, leaving 
 	qb.WriteString("WITH active(service_id) AS (\n\t\t    ")
 	qb.WriteString(activeCTE)
 	qb.WriteString("\n\t\t  )\n\t\t  ")
+	if len(only) > 0 {
+		qb.WriteString(", only(stop_id) AS (SELECT value FROM json_each(?))\n\t\t  ")
+		activeArgs = append(slices.Clone(activeArgs), string(toJSON(only)))
+	}
 
 	if len(ids) == 1 {
 		args := make([]any, 0, len(activeArgs)+3)
@@ -719,27 +314,9 @@ const railPlanCalDateFallbackCandidates = 3
 
 // railLegsRead reads the legs of [from, to], or with prev the ones it does not
 // have, and notes in look what it read.
-func (t *rtTimetable) railLegsRead(ctx context.Context, agency string, ids []string, leaving bool, from, to int64, prev, look *railLook) ([]railLeg, error) {
+func (t *rtTimetable) railLegsRead(ctx context.Context, agency string, ids []string, leaving bool, from, to int64, prev, look *railLook, only ...string) ([]railLeg, error) {
 	if len(ids) == 0 {
 		return nil, nil
-	}
-	suppressedLines := plannerSuppressedLinesForAgency(agency)
-	var movSnap *movSnapshot
-	if agency == gencatBusAgencyID || strings.HasPrefix(agency, "moventis") {
-		if p := movLive.Load(); p != nil {
-			if snap := p.snap.Load(); snap != nil && snap.Static != nil {
-				movSnap = snap
-			}
-		}
-	}
-	type movLegKey struct {
-		line       string
-		boardStop  string
-		alightStop string
-	}
-	var movAllowedCache map[movLegKey]bool
-	if movSnap != nil {
-		movAllowedCache = make(map[movLegKey]bool, 64)
 	}
 	seen := make(map[string]struct{}, len(ids))
 	uniq := make([]string, 0, len(ids))
@@ -766,12 +343,11 @@ func (t *rtTimetable) railLegsRead(ctx context.Context, agency string, ids []str
 		    UNION SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 1
 		    EXCEPT SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 2`
 	}
-	interner := newRailStringInterner(agency)
-	headsigns := railTidyNames{}
 	stops, err := railStopsOf(ctx, agency, t)
 	if err != nil {
 		return nil, err
 	}
+	reader, bufs := newRailRowReader(agency, stops, leaving), railBufsOf(ctx)
 	queryDay := func(dst *[]railLeg, day time.Time, activeCTE string, activeArgs []any) error {
 		date := day.Format("20060102")
 		from, room := prev.rest(date, from)
@@ -786,63 +362,15 @@ func (t *rtTimetable) railLegsRead(ctx context.Context, agency string, ids []str
 		if lo > stops.latest || room <= 0 {
 			return nil // the trips of that day are over, or read
 		}
-		q, args := buildRailLegsSQL(activeCTE, activeArgs, ids, leaving, lo, hi)
+		q, args := buildRailLegsSQL(activeCTE, activeArgs, ids, leaving, lo, hi, only...)
 		railLegsSQLQueryCount.Add(1)
-		rows, err := t.db.QueryContext(ctx, q, args...)
-		if err != nil {
-			return err
-		}
-		var l railLeg
-		var bsec, asec sql.NullInt64
-		scanDst := []any{
-			&l.Trip, &l.Line, &l.Headsign, &l.Dir,
-			&l.BoardStop, &bsec, &l.AlightStop, &asec, &l.Stops,
-		}
-		for read < room && rows.Next() {
+		return eachRow(ctx, t.db, q, args, func(w *sqlitec.Row) bool {
 			read++
-			l = railLeg{}
-			bsec, asec = sql.NullInt64{}, sql.NullInt64{}
-			if err := rows.Scan(scanDst...); err != nil {
-				rows.Close()
-				return err
+			if l := reader.ride(w, refUnix); l != nil {
+				*dst = bufs.add(*dst, *l)
 			}
-			if !bsec.Valid || !asec.Valid {
-				continue
-			}
-			board, alight := stops.stop(l.BoardStop), stops.stop(l.AlightStop)
-			l.BoardName, l.BoardKey, l.BoardLat, l.BoardLon = board.name, board.key, board.lat, board.lon
-			l.AlightName, l.AlightKey, l.AlightLat, l.AlightLon = alight.name, alight.key, alight.lat, alight.lon
-			if suppressedLines != nil {
-				if operator, hidden := suppressedLines[l.Line]; hidden {
-					l.Twin, l.Unsure = true, railCoverOf(operator).joins(agency, board, alight)
-					if l.Unsure && (!leaving || agency != gencatBusAgencyID) {
-						continue
-					}
-				}
-			}
-			if movSnap != nil {
-				key := movLegKey{line: l.Line, boardStop: l.BoardStop, alightStop: l.AlightStop}
-				allowed, ok := movAllowedCache[key]
-				if !ok {
-					allowed = movLegAllowedInSnapshot(movSnap, l.Line, l.BoardLat, l.BoardLon, l.AlightLat, l.AlightLon)
-					movAllowedCache[key] = allowed
-				}
-				if !allowed {
-					continue
-				}
-			}
-			l.Agency = agency
-			l.Trip = interner.intern(l.Trip)
-			l.Line = interner.intern(l.Line)
-			l.Headsign = headsigns.tidy(l.Headsign)
-			l.BoardStop, l.AlightStop = interner.intern(l.BoardStop), interner.intern(l.AlightStop)
-			l.BoardKey, l.AlightKey = interner.internKey(l.BoardKey), interner.internKey(l.AlightKey)
-			l.Board, l.Alight = refUnix+bsec.Int64, refUnix+asec.Int64
-			*dst = appendRailLeg(*dst, l)
-		}
-		err = rows.Err()
-		rows.Close()
-		return err
+			return read < room
+		})
 	}
 
 	// Pass 1: strict active calendar + calendar_dates on each queried service day.
@@ -1087,6 +615,8 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		lookbackSec = railPlanLookbackSec(depart, now)
 	}
 	preference := jsString(or(args.Get("preference"), "fastest"))
+	ctx, bufs := withRailBufs(ctx)
+	defer bufs.giveBack()
 	ctx, cancel := context.WithTimeout(ctx, railPlanQueryTimeout)
 	defer cancel()
 	var origins, dests map[string]railEnd
@@ -1130,179 +660,22 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 			return O("itineraries", []any{}), nil
 		}
 	}
-	byAgency := func(m map[string]railEnd) map[string][]string {
-		out := map[string][]string{}
-		for _, e := range m {
-			out[e.Agency] = append(out[e.Agency], e.StopID)
-		}
-		for ag := range out {
-			sort.Strings(out[ag])
-		}
-		return out
-	}
-	sortedKeys := func(m map[string][]string) []string {
-		return slices.Sorted(maps.Keys(m))
-	}
-	originsByAg := byAgency(origins)
-	originAgencies := sortedKeys(originsByAg)
-	destsByAg := byAgency(dests)
-	destAgencies := sortedKeys(destsByAg)
-
+	orig, dest := newRailSide(origins, true), newRailSide(dests, false)
 	var expOrigins, expDests map[string]railEnd
-	var originPlatforms, destPlatforms map[string][]string
-	originLooks, destLooks := make([]*railLook, len(originAgencies)), make([]*railLook, len(destAgencies))
-	runPlan := func(leaveWin, arriveWin int64) ([]railItin, error) {
+	runPlan := func(leaveWin, arriveWin int64, prune bool) ([]railItin, error) {
 		var first, second []railLeg
 		var queryErr error
 		// Run read-only GTFS SQLite queries outside the worker World lock so
 		// heavy planner queries cannot stall SIRI polling or PING heartbeats.
 		runQueries := func() {
-			qCtx, qCancel := context.WithCancel(ctx)
-			defer qCancel()
-
-			needOriginExp := expOrigins == nil
-			needDestExp := expDests == nil
-			originGroupsByIdx := make([]map[string][]string, len(originAgencies))
-			destGroupsByIdx := make([]map[string][]string, len(destAgencies))
-			originPlatsByIdx := make([][]string, len(originAgencies))
-			destPlatsByIdx := make([][]string, len(destAgencies))
-			originHasPlats := make([]bool, len(originAgencies))
-			destHasPlats := make([]bool, len(destAgencies))
-
-			sem := make(chan struct{}, railPlanMaxConcurrency)
-			var wg sync.WaitGroup
-			var errMu sync.Mutex
-			recordErr := func(err error) {
-				errMu.Lock()
-				if queryErr == nil {
-					queryErr = err
-					qCancel()
-				}
-				errMu.Unlock()
-			}
-			spawn := func(fn func()) bool {
-				select {
-				case sem <- struct{}{}:
-				case <-qCtx.Done():
-					return false
-				}
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					defer func() { <-sem }()
-					if recoverRun("RailPlan:query", fn) {
-						recordErr(errRecoveredPanic)
-					}
-				}()
-				return true
-			}
-
-			for i, agency := range originAgencies {
-				idx, ag := i, agency
-				stops := originsByAg[ag]
-				cachedPlats, hasCached := originPlatforms[ag]
-				prev := takeLook(originLooks, idx)
-				if !spawn(func() {
-					tt, err := k.railTT.get(ag)
-					if err != nil {
-						return
-					}
-					ids := cachedPlats
-					if !hasCached {
-						groups, err := tt.stationPlatformGroups(qCtx, stops)
-						if err != nil {
-							recordErr(err)
-							return
-						}
-						originGroupsByIdx[idx] = groups
-						ids = flattenPlatformGroups(groups)
-						originPlatsByIdx[idx] = ids
-						originHasPlats[idx] = true
-					}
-					look, err := tt.railLegsLook(qCtx, ag, ids, true, depart-lookbackSec, depart+leaveWin, prev)
-					if err != nil {
-						recordErr(err)
-						return
-					}
-					originLooks[idx] = look
-				}) {
-					break
-				}
-			}
-			if preference != "direct_only" || needDestExp {
-				for i, agency := range destAgencies {
-					idx, ag := i, agency
-					stops := destsByAg[ag]
-					cachedPlats, hasCached := destPlatforms[ag]
-					prev := takeLook(destLooks, idx)
-					if !spawn(func() {
-						tt, err := k.railTT.get(ag)
-						if err != nil {
-							return
-						}
-						ids := cachedPlats
-						if !hasCached {
-							groups, err := tt.stationPlatformGroups(qCtx, stops)
-							if err != nil {
-								if preference != "direct_only" || qCtx.Err() != nil {
-									recordErr(err)
-								}
-								return
-							}
-							destGroupsByIdx[idx] = groups
-							ids = flattenPlatformGroups(groups)
-							destPlatsByIdx[idx] = ids
-							destHasPlats[idx] = true
-						}
-						if preference == "direct_only" {
-							return
-						}
-						look, err := tt.railLegsLook(qCtx, ag, ids, false, depart-lookbackSec, depart+arriveWin, prev)
-						if err != nil {
-							recordErr(err)
-							return
-						}
-						destLooks[idx] = look
-					}) {
-						break
-					}
-				}
-			}
-
-			wg.Wait()
-			if queryErr == nil && ctx.Err() != nil {
-				queryErr = ctx.Err()
-			}
+			quick := leaveWin == railPlanQuickWindow
+			queryErr = k.readRailSides(ctx, orig, dest, depart-lookbackSec, depart+leaveWin, depart+arriveWin, preference == "direct_only", prune)
 			if queryErr != nil {
 				return
 			}
-			first = mergeRailLooks(originLooks, leaveWin == railPlanQuickWindow)
-			second = mergeRailLooks(destLooks, leaveWin == railPlanQuickWindow)
-			if needOriginExp {
-				groupsMap := make(map[string]map[string][]string, len(originAgencies))
-				originPlatforms = make(map[string][]string, len(originAgencies))
-				for i, ag := range originAgencies {
-					if originGroupsByIdx[i] != nil {
-						groupsMap[ag] = originGroupsByIdx[i]
-					}
-					if originHasPlats[i] {
-						originPlatforms[ag] = originPlatsByIdx[i]
-					}
-				}
-				expOrigins = buildExpandedRailEnds(origins, groupsMap)
-			}
-			if needDestExp {
-				groupsMap := make(map[string]map[string][]string, len(destAgencies))
-				destPlatforms = make(map[string][]string, len(destAgencies))
-				for i, ag := range destAgencies {
-					if destGroupsByIdx[i] != nil {
-						groupsMap[ag] = destGroupsByIdx[i]
-					}
-					if destHasPlats[i] {
-						destPlatforms[ag] = destPlatsByIdx[i]
-					}
-				}
-				expDests = buildExpandedRailEnds(dests, groupsMap)
+			first, second = mergeRailLooks(orig.looks, quick, bufs), mergeRailLooks(dest.looks, quick, bufs)
+			if expOrigins == nil {
+				expOrigins, expDests = buildExpandedRailEnds(origins, orig.groups), buildExpandedRailEnds(dests, dest.groups)
 			}
 		}
 		if k.w != nil {
@@ -1316,6 +689,9 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		first = settleTwins(applyLiveRailDelays(first, now), expDests)
 		second = settleTwins(applyLiveRailDelays(second, now), expDests)
 		sure, itins := combineRailAside(first, second, expOrigins, expDests, depart, speed, maxWalk, preference)
+		if len(sure) == 0 && (orig.pruned || dest.pruned) {
+			return nil, nil // a journey with two changes may use any ride: read them all
+		}
 		if len(sure) == 0 && leaveWin > railPlanQuickWindow && preference != "direct_only" && len(first) > 0 && len(second) > 0 && ctx.Err() == nil {
 			bridgeByAgency := bridgeStopsForSecond(second)
 			maps.DeleteFunc(bridgeByAgency, func(ag string, _ []string) bool { return k.timetableExpired(ctx, ag, now) })
@@ -1342,7 +718,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 						mCtx, mCancel := context.WithCancel(ctx)
 						defer mCancel()
 
-						midAgencies := sortedKeys(bridgeByAgency)
+						midAgencies := slices.Sorted(maps.Keys(bridgeByAgency))
 						midByIdx := make([][]railLeg, len(midAgencies))
 						sem := make(chan struct{}, railPlanMaxConcurrency)
 						var wg sync.WaitGroup
@@ -1414,17 +790,27 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 	var queryErr error
 	enough := false
 	if railEndsApart(origins, dests) < railQuickMaxM {
-		itins, queryErr = runPlan(railPlanQuickWindow, railPlanQuickWindow)
-		enough = railQuickEnough(sureRailItins(itins), depart+railPlanQuickWindow, preference)
+		itins, queryErr = runPlan(railPlanQuickWindow, railPlanQuickWindow, false)
+		var direct bool
+		enough, direct = railQuickEnough(sureRailItins(itins), depart+railPlanQuickWindow, preference)
+		if enough && !direct && orig.stops[renfeLDAgencyID] != nil && dest.stops[renfeLDAgencyID] != nil {
+			enough = false // its trains are listed too, and may leave later
+		}
+		if queryErr == nil && enough && !direct {
+			// All but a later one without changes, for the last place.
+			itins, queryErr = k.addLaterDirect(ctx, itins, orig, dest, expOrigins, expDests, depart, now, speed, maxWalk)
+		}
 	}
 	if queryErr == nil && !enough {
-		itins, queryErr = runPlan(railPlanLeaveWindow, railPlanArriveWindow)
+		if itins, queryErr = runPlan(railPlanLeaveWindow, railPlanArriveWindow, true); queryErr == nil && len(itins) == 0 && (orig.pruned || dest.pruned) {
+			itins, queryErr = runPlan(railPlanLeaveWindow, railPlanArriveWindow, false)
+		}
 	}
 	if queryErr != nil {
 		return nil, queryErr
 	}
 	if len(sureRailItins(itins)) == 0 && ctx.Err() == nil {
-		if ext, err := runPlan(railPlanExtLeaveWindow, railPlanExtArriveWindow); err == nil && len(ext) > 0 {
+		if ext, err := runPlan(railPlanExtLeaveWindow, railPlanExtArriveWindow, false); err == nil && len(ext) > 0 {
 			itins = ext
 		}
 	}

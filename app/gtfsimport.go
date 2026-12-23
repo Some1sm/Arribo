@@ -320,11 +320,11 @@ CREATE TABLE frequencies (agency_id TEXT, trip_id TEXT, start_sec INTEGER, end_s
 CREATE TABLE shapes (agency_id TEXT, shape_id TEXT, seq INTEGER, lat REAL, lon REAL);
 `
 	gtfsIndexes = `
-CREATE INDEX idx_stop_times_stop ON stop_times(stop_id, departure_sec);
-CREATE INDEX idx_stop_times_stop_arr ON stop_times(stop_id, arrival_sec);
+CREATE INDEX idx_stop_times_stop ON stop_times(stop_id, departure_sec, trip_id, stop_sequence);
+CREATE INDEX idx_stop_times_stop_arr ON stop_times(stop_id, arrival_sec, trip_id, stop_sequence);
 CREATE INDEX idx_stop_times_trip ON stop_times(trip_id, stop_sequence);
 CREATE INDEX idx_trips_route ON trips(route_id);
-CREATE INDEX idx_trips_trip ON trips(trip_id);
+CREATE INDEX idx_trips_trip ON trips(trip_id, route_id, service_id);
 CREATE INDEX idx_trips_service ON trips(service_id);
 CREATE INDEX idx_calendar_dates_service ON calendar_dates(service_id, date);
 CREATE INDEX idx_calendar_dates_date ON calendar_dates(date, exception_type, service_id);

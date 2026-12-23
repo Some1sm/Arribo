@@ -3,6 +3,7 @@ package main
 // Where a change between two rides can be made, and the walk it takes.
 
 import (
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -42,33 +43,38 @@ type indexedLegGroup struct {
 }
 
 func indexSecondRailLegs(second []railLeg, dests map[string]railEnd, speed float64) ([]railTransferSpot, []indexedLegGroup) {
-	byKey := map[string][]indexedRailLeg{}
+	place := map[string]int{} // of each boarding spot, in lists
+	var lists [][]indexedRailLeg
+	to := railEndMemo{ends: dests}
+	var key []byte
 	for i := range second {
 		s := &second[i]
-		d, ok := dests[s.Agency+"\x00"+s.AlightStop]
-		if !ok {
+		d := to.alight(s)
+		if d == nil {
 			continue
 		}
-		d = d.at(s.AlightLat, s.AlightLon)
-		byKey[s.boardSpot()] = append(byKey[s.boardSpot()], indexedRailLeg{
+		key = append(append(append(key[:0], s.BoardKey...), 0), s.BoardStop...)
+		at, ok := place[string(key)]
+		if !ok {
+			at = len(lists)
+			place[string(key)] = at
+			lists = append(lists, nil)
+		}
+		lists[at] = append(lists[at], indexedRailLeg{
 			idx:      i,
 			boardAt:  s.boardAt(),
 			arrive:   s.alightAt() + int64(walkSecsFor(d.WalkM, speed)),
 			destWalk: d.WalkM,
 		})
 	}
-	if len(byKey) == 0 {
+	if len(lists) == 0 {
 		return nil, nil
 	}
-	keys := make([]string, 0, len(byKey))
-	for k := range byKey {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+	keys := slices.Sorted(maps.Keys(place))
 	spots := make([]railTransferSpot, len(keys))
 	groups := make([]indexedLegGroup, len(keys))
 	for i, k := range keys {
-		ls := byKey[k]
+		ls := lists[place[k]]
 		firstLeg := &second[ls[0].idx]
 		spots[i] = railTransferSpot{key: k, station: firstLeg.BoardKey, lat: firstLeg.BoardLat, lon: firstLeg.BoardLon}
 		slices.SortStableFunc(ls, func(a, b indexedRailLeg) int {
@@ -104,8 +110,9 @@ func indexSecondRailLegs(second []railLeg, dests map[string]railEnd, speed float
 // reachableTransferSpots are the platforms a change can reach from where leg l
 // is left: any of its own station, others within railChangeWalkMaxM.
 func reachableTransferSpots(cache map[string][]railReachableSpot, l *railLeg, spots []railTransferSpot, speed float64) []railReachableSpot {
-	key := l.AlightKey + "\x00" + l.AlightStop
-	if r, ok := cache[key]; ok {
+	var room [96]byte
+	key := append(append(append(room[:0], l.AlightKey...), 0), l.AlightStop...)
+	if r, ok := cache[string(key)]; ok {
 		return r
 	}
 	var out []railReachableSpot
@@ -134,6 +141,6 @@ func reachableTransferSpots(cache map[string][]railReachableSpot, l *railLeg, sp
 		}
 		return spots[out[i].idx].key < spots[out[j].idx].key
 	})
-	cache[key] = out
+	cache[string(key)] = out
 	return out
 }
