@@ -6,7 +6,7 @@ What was compared: every route list we import, against `/api/lines`; the dataset
 
 ## What was done (23 December 2026)
 
-- **1** Sarbus is read from the ATM's file (`app/moventisnap.go`); the lines that file lacks are back on moventis.es' own timetable.
+- **1** Sarbus is read from the ATM's file (`app/moventisnap.go`); the lines that file lacks are back on moventis.es' own timetable. That same morning the ATM's file lost Sant Cugat's lines too: see [14-labels](14-labels/README.md).
 - **2** L63, L67 and L68 are listed: a code that only matches with an L added must share its stops too (`app/busdedup.go`).
 - **3** Renfe: see [DATA_SOURCES](../../DATA_SOURCES.md).
 - **4** L57A and L61A are in `atm_urban`. L51A is not: no file has it.
