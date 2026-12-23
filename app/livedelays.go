@@ -91,13 +91,16 @@ var liveDelaysLive = &liveDelaysStore{
 	byAgency: map[string]*liveDelayBucket{},
 }
 
-func liveDelaysFilePath() string {
-	dir := os.Getenv("DATA_DIR")
-	if dir == "" {
-		dir = filepath.Join(appRoot, "data")
+// serverDataDir is DATA_DIR, or data/ next to the binary when it is not set (as
+// in compose.yaml, which passes it empty).
+func serverDataDir() string {
+	if dir := os.Getenv("DATA_DIR"); dir != "" {
+		return dir
 	}
-	return filepath.Join(dir, "live_delays.json")
+	return filepath.Join(appRoot, "data")
 }
+
+func liveDelaysFilePath() string { return filepath.Join(serverDataDir(), "live_delays.json") }
 
 // pruneLiveDelaySamples keeps samples with TsMs >= cutoffMs, capped at the
 // most recent max samples, assuming samples is sorted in ascending TsMs order.

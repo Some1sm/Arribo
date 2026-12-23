@@ -61,11 +61,9 @@ func (b *fgcBudget) rollLocked(now time.Time) {
 	if !b.loaded {
 		b.loaded = true
 		if b.path == "" {
-			if dir := os.Getenv("DATA_DIR"); dir != "" {
-				b.path = filepath.Join(dir, "fgc_requests.json")
-			}
+			b.path = filepath.Join(serverDataDir(), "fgc_requests.json")
 		}
-		if raw, err := os.ReadFile(b.path); b.path != "" && err == nil {
+		if raw, err := os.ReadFile(b.path); err == nil {
 			var f fgcBudgetFile
 			if json.Unmarshal(raw, &f) == nil && f.Used >= 0 && f.Extras >= 0 {
 				// What was asked after the last write is not in the file.

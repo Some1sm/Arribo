@@ -106,19 +106,9 @@ func (t *movDelayTracker) archive(now time.Time) error {
 			}
 			return strings.Compare(a.Stop, b.Stop)
 		})
-		if err := writeLiveDelayRows(t.dir, movDelayArchive, rows, through); err != nil {
+		if err := writeLiveDelayRows(t.dir, movDelayArchive, rows, through, func(done int64) { t.moved(rows[0].TsMs, done) }); err != nil {
 			return err
 		}
-		t.moveMu.Lock()
-		t.mu.Lock()
-		t.archivedTo = through
-		if t.firstMs == 0 {
-			t.firstMs = rows[0].TsMs
-		}
-		t.forgetArchived()
-		t.dirty = true
-		t.mu.Unlock()
-		t.moveMu.Unlock()
 	}
 	if first, dropped := dropOldLiveDelayFiles(filepath.Join(t.dir, movDelayArchive), now); dropped {
 		t.mu.Lock()
@@ -126,6 +116,20 @@ func (t *movDelayTracker) archive(now time.Time) error {
 		t.mu.Unlock()
 	}
 	return nil
+}
+
+// moved takes the delays before done, which the files have now, out of the memory.
+func (t *movDelayTracker) moved(first, done int64) {
+	t.moveMu.Lock()
+	defer t.moveMu.Unlock()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.archivedTo = max(t.archivedTo, done)
+	if t.firstMs == 0 {
+		t.firstMs = first
+	}
+	t.forgetArchived()
+	t.dirty = true
 }
 
 // each calls fn for every delay seen since cutoff (unix s), in no order. fn must

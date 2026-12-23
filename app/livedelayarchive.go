@@ -13,12 +13,15 @@ package main
 //
 //	magic, payload length, CRC-32C of the payload   3 x uint32
 //	through, first, last                            3 x int64 (unix ms)
+//	CRC-32C of the 36 bytes before                  uint32
 //	payload: names (uvarint count, then uvarint length + text each)
 //	         rows  (14 bytes each: ms of the day uint32, line uint16, stop
 //	                uint16, trip uint32, delay in tenths of a minute int16)
 //
 // "through" says that every row before it is in the files: rows of the JSON
 // file that are older were already moved when the server stopped halfway.
+//
+// A damaged block costs its own rows: reading goes on at the next one.
 
 import (
 	"bytes"
@@ -42,7 +45,7 @@ const (
 	liveDelayDayMs      = 24 * 3600 * 1000
 	liveDelayHourMs     = 3600 * 1000
 	liveDelayBlockMagic = 0x31444c41 // "ALD1"
-	liveDelayBlockHead  = 36
+	liveDelayBlockHead  = 40
 	liveDelayRowSize    = 14
 	liveDelayBlockRows  = 16000
 	// The day before the longest period stays too, so that "since when" can
@@ -119,11 +122,14 @@ func appendLiveDelayBlock(dst []byte, rows []liveDelaySample, through int64) []b
 	for _, v := range []int64{through, rows[0].TsMs, rows[len(rows)-1].TsMs} {
 		dst = binary.LittleEndian.AppendUint64(dst, uint64(v))
 	}
+	dst = binary.LittleEndian.AppendUint32(dst, crc32.Checksum(dst[len(dst)-liveDelayBlockHead+4:], liveDelayCRC))
 	return append(dst, payload...)
 }
 
 func readLiveDelayBlockHead(b []byte) (liveDelayBlockInfo, bool) {
-	if len(b) < liveDelayBlockHead || binary.LittleEndian.Uint32(b) != liveDelayBlockMagic {
+	const sum = liveDelayBlockHead - 4
+	if len(b) < liveDelayBlockHead || binary.LittleEndian.Uint32(b) != liveDelayBlockMagic ||
+		binary.LittleEndian.Uint32(b[sum:]) != crc32.Checksum(b[:sum], liveDelayCRC) {
 		return liveDelayBlockInfo{}, false
 	}
 	at := func(i int) int64 { return int64(binary.LittleEndian.Uint64(b[i:])) }
@@ -145,40 +151,77 @@ type liveDelayScanner struct {
 }
 
 // eachBlock calls fn for the whole blocks of a file, with the payload only when
-// want says so. It returns where the whole blocks end.
-func (sc *liveDelayScanner) eachBlock(f io.ReaderAt, want func(liveDelayBlockInfo) bool, fn func(liveDelayBlockInfo, []byte) error) (int64, error) {
-	var at int64
-	for {
+// want says so. It returns where a block cut by a crash begins at the end of the
+// file (its size if there is none) and how many damaged bytes it stepped over.
+func (sc *liveDelayScanner) eachBlock(f *os.File, want func(liveDelayBlockInfo) bool, fn func(liveDelayBlockInfo, []byte) error) (end, damaged int64, err error) {
+	st, err := f.Stat()
+	if err != nil {
+		return 0, 0, err
+	}
+	size := st.Size()
+	for at := int64(0); at < size; {
+		if size-at < liveDelayBlockHead {
+			return at, damaged, nil
+		}
 		if _, err := f.ReadAt(sc.head[:], at); err != nil {
-			if errors.Is(err, io.EOF) {
-				err = nil // the end, or a head cut by a crash
-			}
-			return at, err
+			return at, damaged, err
 		}
 		b, ok := readLiveDelayBlockHead(sc.head[:])
-		if !ok {
-			return at, nil
+		next := at + liveDelayBlockHead + int64(b.size)
+		if ok && next > size {
+			return at, damaged, nil
 		}
-		if want(b) {
+		if ok && want(b) {
 			if cap(sc.buf) < b.size {
 				sc.buf = make([]byte, b.size+b.size/4)
 			}
 			p := sc.buf[:b.size]
 			if _, err := f.ReadAt(p, at+liveDelayBlockHead); err != nil {
-				if errors.Is(err, io.EOF) {
-					err = nil
+				return at, damaged, err
+			}
+			if ok = crc32.Checksum(p, liveDelayCRC) == b.crc; ok {
+				if err := fn(b, p); err != nil {
+					return at, damaged, err
 				}
-				return at, err
-			}
-			if crc32.Checksum(p, liveDelayCRC) != b.crc {
-				return at, nil
-			}
-			if err := fn(b, p); err != nil {
-				return at, err
 			}
 		}
-		at += liveDelayBlockHead + int64(b.size)
+		if !ok {
+			if next, err = nextLiveDelayBlock(f, at+1, size); err != nil {
+				return at, damaged, err
+			}
+			damaged += next - at
+		}
+		at = next
 	}
+	return size, damaged, nil
+}
+
+// nextLiveDelayBlock finds the first block head from a place on, or the end.
+func nextLiveDelayBlock(f io.ReaderAt, from, size int64) (int64, error) {
+	magic := binary.LittleEndian.AppendUint32(nil, liveDelayBlockMagic)
+	buf := make([]byte, 64<<10)
+	for from < size {
+		n, err := f.ReadAt(buf, from)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return from, err
+		}
+		b := buf[:n]
+		for {
+			i := bytes.Index(b, magic)
+			if i < 0 || len(b)-i < liveDelayBlockHead {
+				break
+			}
+			if _, ok := readLiveDelayBlockHead(b[i:]); ok {
+				return from + int64(n-len(b)+i), nil
+			}
+			b = b[i+1:]
+		}
+		if from+int64(n) >= size || n < liveDelayBlockHead {
+			break
+		}
+		from += int64(n - liveDelayBlockHead + 1) // a head may lie across two reads
+	}
+	return size, nil
 }
 
 var errLiveDelayBlock = errors.New("damaged block")
@@ -243,6 +286,8 @@ func (sc *liveDelayScanner) rows(b liveDelayBlockInfo, p []byte, from, until int
 	return nil
 }
 
+var liveDelayDamageSaid sync.Map // once for each file
+
 // eachLiveDelayRow calls fn for an operator's rows in the files, from <= t < until.
 func eachLiveDelayRow(dir, agency string, from, until int64, line string, fn func(*liveDelaySample)) {
 	sc := liveDelayScanners.Get().(*liveDelayScanner)
@@ -260,12 +305,16 @@ func (sc *liveDelayScanner) eachArchived(dir, agency string, from, until int64, 
 		if err != nil {
 			continue // no service that day, or before the first one
 		}
-		_, err = sc.eachBlock(f,
+		_, damaged, err := sc.eachBlock(f,
 			func(b liveDelayBlockInfo) bool { return b.last >= from && b.first < until },
 			func(b liveDelayBlockInfo, p []byte) error { return sc.rows(b, p, from, until, line, fn) })
 		_ = f.Close()
-		if err != nil {
-			log.Printf("[LiveDelays] %s %s not read whole: %s", agency, time.UnixMilli(day).UTC().Format("2006-01-02"), nodeErrMessage(err))
+		if name := agency + time.UnixMilli(day).UTC().Format(" 2006-01-02"); err != nil {
+			log.Printf("[LiveDelays] %s not read whole: %s", name, nodeErrMessage(err))
+		} else if damaged > 0 {
+			if _, said := liveDelayDamageSaid.LoadOrStore(name, true); !said {
+				log.Printf("[LiveDelays] %s: %d damaged bytes left out", name, damaged)
+			}
 		}
 	}
 }
@@ -342,26 +391,18 @@ func (sc *liveDelayScanner) checkFile(path string, newest bool) (first, through 
 		return 0, 0, err
 	}
 	defer f.Close()
-	end, err := sc.eachBlock(f, func(b liveDelayBlockInfo) bool { return newest }, func(b liveDelayBlockInfo, _ []byte) error {
+	end, _, err := sc.eachBlock(f, func(b liveDelayBlockInfo) bool { return newest || first == 0 }, func(b liveDelayBlockInfo, _ []byte) error {
 		if first == 0 {
 			first = b.first
 		}
 		through = max(through, b.through)
 		return nil
 	})
-	if err != nil {
-		return 0, 0, err
-	}
-	if !newest {
-		if _, err := f.ReadAt(sc.head[:], 0); err == nil {
-			if b, ok := readLiveDelayBlockHead(sc.head[:]); ok {
-				first = b.first
-			}
-		}
-		return first, through, nil
+	if err != nil || !newest {
+		return first, through, err
 	}
 	if st, err := f.Stat(); err == nil && st.Size() > end {
-		log.Printf("[LiveDelays] %s: %d bytes after the last whole block taken off", filepath.Base(path), st.Size()-end)
+		log.Printf("[LiveDelays] %s: %d bytes of a block cut at the end taken off", filepath.Base(path), st.Size()-end)
 		if err := f.Truncate(end); err != nil {
 			return 0, 0, err
 		}
@@ -385,24 +426,28 @@ func (s *liveDelaysStore) archive(now time.Time) error {
 		b := s.byAgency[agency]
 		rows := slices.Clone(b.samples[:firstLiveDelayIndex(b.samples, through)])
 		s.mu.RUnlock()
-		if err := writeLiveDelayRows(dir, agency, rows, through); err != nil {
+		if err := writeLiveDelayRows(dir, agency, rows, through, func(done int64) { s.moved(b, rows[0].TsMs, done) }); err != nil {
 			return err
 		}
-		// Whoever is reading sees the rows in one of the two places.
-		s.moveMu.Lock()
-		s.mu.Lock()
-		b.samples = slices.Clone(b.samples[firstLiveDelayIndex(b.samples, through):])
-		b.archivedTo = through
-		if b.firstMs == 0 {
-			b.firstMs = rows[0].TsMs
-		}
-		s.dirty = true
-		s.writeSeq++
-		s.mu.Unlock()
-		s.moveMu.Unlock()
 	}
 	s.dropOldArchives(dir, now)
 	return nil
+}
+
+// moved takes the rows before done, which the files have now, out of the memory.
+func (s *liveDelaysStore) moved(b *liveDelayBucket, first, done int64) {
+	// Whoever is reading sees the rows in one of the two places.
+	s.moveMu.Lock()
+	defer s.moveMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b.samples = slices.Clone(b.samples[firstLiveDelayIndex(b.samples, done):])
+	b.archivedTo = max(b.archivedTo, done) // the clock may have been put back
+	if b.firstMs == 0 {
+		b.firstMs = first
+	}
+	s.dirty = true
+	s.writeSeq++
 }
 
 func (s *liveDelaysStore) archiveDue(through int64) (dir string, due []string) {
@@ -420,25 +465,36 @@ func (s *liveDelaysStore) archiveDue(through int64) (dir string, due []string) {
 	return s.archiveDir, due
 }
 
-func writeLiveDelayRows(dir, agency string, rows []liveDelaySample, through int64) error {
+// writeLiveDelayRows appends rows, all older than through, to the files of their
+// days. It calls moved after each day, with the time before which the files have
+// every row: if the next day fails, the first is not written again.
+func writeLiveDelayRows(dir, agency string, rows []liveDelaySample, through int64, moved func(done int64)) error {
 	if err := os.MkdirAll(filepath.Join(dir, agency), 0o755); err != nil {
 		return err
 	}
 	for len(rows) > 0 {
 		day := rows[0].TsMs - rows[0].TsMs%liveDelayDayMs
 		n := firstLiveDelayIndex(rows, day+liveDelayDayMs)
+		done := min(day+liveDelayDayMs, through)
 		var out []byte
-		for part := range slices.Chunk(rows[:n], liveDelayBlockRows) {
-			// Only the last block can promise that nothing older is missing.
-			done := part[len(part)-1].TsMs
-			if n == len(rows) && &part[len(part)-1] == &rows[n-1] {
-				done = through
+		for left := rows[:n]; len(left) > 0; {
+			// Rows of the same moment go together, so that each block can say
+			// up to where nothing is missing.
+			k := min(liveDelayBlockRows, len(left))
+			for k < len(left) && left[k].TsMs == left[k-1].TsMs {
+				k++
 			}
-			out = appendLiveDelayBlock(out, part, done)
+			upTo := done
+			if k < len(left) {
+				upTo = left[k].TsMs
+			}
+			out = appendLiveDelayBlock(out, left[:k], upTo)
+			left = left[k:]
 		}
 		if err := appendLiveDelayFile(liveDelayArchiveFile(dir, agency, day), out); err != nil {
 			return err
 		}
+		moved(done)
 		rows = rows[n:]
 	}
 	return nil
@@ -573,10 +629,8 @@ func exportLiveDelays(dataDir, to string) error {
 			if n > 0 {
 				out.WriteByte(',')
 			}
-			row := *sm
-			if row.TripKey == "" {
-				row.TripKey = strconv.FormatUint(uint64(row.trip), 36)
-			}
+			row := *sm // one name for a trip with rows in the files and in the memory
+			row.TripKey = strconv.FormatUint(uint64(sm.tripID()), 36)
 			if err := formatLiveDelaySampleJSON(&out, num[:0], &row); err != nil {
 				failed = err
 			}

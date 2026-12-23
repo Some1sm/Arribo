@@ -241,6 +241,9 @@ func TestDataSince(t *testing.T) {
 func TestLiveDelayExportGoesBack(t *testing.T) {
 	now := time.Now()
 	rows := archiveTestRows(now, 4000)
+	for i := range 40 { // a trip with rows in the files and in the memory
+		rows[len(rows)-1-i].TripKey = "trip-long"
+	}
 	data := t.TempDir()
 	t.Setenv("DATA_DIR", data)
 	old := archiveTestStore(rows)
@@ -420,5 +423,184 @@ func BenchmarkLiveDelaysArchivedReports168(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		s.operatorReports(168, nil, now)
+	}
+}
+
+func archivedRows(t *testing.T, dir string, now time.Time) int {
+	t.Helper()
+	s := archiveTestStore(nil)
+	if err := s.openArchive(dir); err != nil {
+		t.Fatal(err)
+	}
+	return countDelayRows(s, now)
+}
+
+func countDelayRows(s *liveDelaysStore, now time.Time) (n int) {
+	s.forEachSampleSince(ambAgencyID, now.Add(-liveDelayMaxAge).UnixMilli(), "", nil, func(*liveDelaySample) { n++ })
+	return n
+}
+
+// A day that cannot be written must not make the days before it be written twice.
+func TestLiveDelayArchiveRetriesOnlyWhatFailed(t *testing.T) {
+	now := time.Date(2026, 11, 25, 12, 10, 0, 0, madrid)
+	rows := archiveTestRows(now.Add(-3*time.Hour), 400)
+	rows = rows[firstLiveDelayIndex(rows, now.Add(-liveDelayMaxAge).UnixMilli()):]
+	s, dir := archiveTestStore(rows), t.TempDir()
+	if err := s.openArchive(dir); err != nil {
+		t.Fatal(err)
+	}
+	// A folder in the place of the fourth day's file.
+	blocked := liveDelayArchiveFile(dir, ambAgencyID, now.AddDate(0, 0, -3).UnixMilli())
+	if err := os.MkdirAll(blocked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if err := s.archive(now); err == nil {
+			t.Fatal("no error")
+		}
+	}
+	if len(s.byAgency[ambAgencyID].samples) == len(rows) {
+		t.Fatal("the days that were written are still in memory")
+	}
+	if err := os.Remove(blocked); err != nil {
+		t.Fatal(err)
+	}
+	if n := countDelayRows(s, now); n != len(rows) {
+		t.Fatalf("%d rows after three failures, want %d", n, len(rows))
+	}
+	if err := s.archive(now); err != nil {
+		t.Fatal(err)
+	}
+	if n := archivedRows(t, dir, now); n != len(rows) {
+		t.Fatalf("%d rows in the files, want %d", n, len(rows))
+	}
+}
+
+// The server stopped between the files of two days: the JSON still has every
+// row, several of them of the same moment as the last one written.
+func TestLiveDelayArchiveStoppedBetweenDays(t *testing.T) {
+	now := time.Date(2026, 11, 25, 12, 10, 0, 0, madrid)
+	rows := archiveTestRows(now.Add(-3*time.Hour), 400)
+	rows = rows[firstLiveDelayIndex(rows, now.AddDate(0, 0, -2).UnixMilli()):]
+	day := now.UnixMilli() - now.UnixMilli()%liveDelayDayMs
+	n := firstLiveDelayIndex(rows, day)
+	for i := n - 4; i < n; i++ {
+		rows[i].TsMs = rows[n-1].TsMs
+	}
+	dir := t.TempDir()
+	if err := writeLiveDelayRows(dir, ambAgencyID, rows[:n], now.UnixMilli(), func(int64) {}); err != nil {
+		t.Fatal(err)
+	}
+	s := archiveTestStore(rows)
+	mustArchive(t, s, dir, now)
+	if got := archivedRows(t, dir, now); got != len(rows) {
+		t.Fatalf("%d rows, want %d", got, len(rows))
+	}
+}
+
+func TestLiveDelayBlocksEndBetweenMoments(t *testing.T) {
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, madrid)
+	rows := make([]liveDelaySample, 2*liveDelayBlockRows)
+	for i := range rows {
+		rows[i] = liveDelaySample{TsMs: now.UnixMilli() + int64(i/7), Line: "B25"}
+	}
+	dir := t.TempDir()
+	if err := writeLiveDelayRows(dir, ambAgencyID, rows, now.UnixMilli()+1e6, func(int64) {}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(liveDelayArchiveFile(dir, ambAgencyID, now.UnixMilli()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	last := int64(0)
+	_, _, err = new(liveDelayScanner).eachBlock(f, func(liveDelayBlockInfo) bool { return true }, func(b liveDelayBlockInfo, _ []byte) error {
+		if b.first <= last || b.through <= b.last {
+			t.Errorf("block %d..%d through %d after %d", b.first, b.last, b.through, last)
+		}
+		last = b.last
+		return nil
+	})
+	if err != nil || last != rows[len(rows)-1].TsMs {
+		t.Fatal(last, err)
+	}
+}
+
+// Whatever byte is wrong, only the rows of its block are lost: also after a
+// restart, and for what is written afterwards.
+func TestLiveDelayArchiveDamage(t *testing.T) {
+	now := time.Date(2026, 11, 25, 15, 10, 0, 0, madrid)
+	s, dir := archiveTestStore(nil), t.TempDir()
+	if err := s.openArchive(dir); err != nil {
+		t.Fatal(err)
+	}
+	const perHour, hours = 5, 4
+	for h := range hours {
+		at := now.Add(time.Duration(h-hours) * time.Hour)
+		for i := range perHour {
+			s.record(ambAgencyID, "B25", "Pomar", fmt.Sprintf("t%d-%d", h, i), 60, at.Add(time.Duration(i)*time.Minute))
+		}
+		if err := s.archive(at.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := liveDelayArchiveFile(dir, ambAgencyID, now.UnixMilli())
+	whole, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := archivedRows(t, dir, now); n != perHour*hours {
+		t.Fatalf("%d rows", n)
+	}
+	block := len(whole) / hours
+	for _, at := range []int{0, 5, 7, 9, 13, 21, 30, 38, 45, block - 1, block + 7, 3*block + 6, len(whole) - 1} {
+		for _, flip := range []byte{0x01, 0x80, 0xff} {
+			b := append([]byte(nil), whole...)
+			b[at] ^= flip
+			if err := os.WriteFile(path, b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if n := archivedRows(t, dir, now); n != perHour*(hours-1) {
+					t.Fatalf("byte %d ^ %#x: %d rows left", at, flip, n)
+				}
+			}
+			if st, err := os.Stat(path); err != nil || st.Size() != int64(len(whole)) {
+				t.Fatalf("byte %d: the file was cut (%v)", at, err)
+			}
+			later := archiveTestStore(nil)
+			if err := later.openArchive(dir); err != nil {
+				t.Fatal(err)
+			}
+			later.record(ambAgencyID, "B25", "Pomar", "later", 60, now)
+			if err := later.archive(now.Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			if n := archivedRows(t, dir, now); n != perHour*(hours-1)+1 {
+				t.Fatalf("byte %d ^ %#x: %d rows with the one written later", at, flip, n)
+			}
+		}
+	}
+}
+
+func TestLiveDelayArchiveClockPutBack(t *testing.T) {
+	now := time.Date(2026, 11, 25, 15, 10, 0, 0, madrid)
+	s, dir := archiveTestStore(nil), t.TempDir()
+	if err := s.openArchive(dir); err != nil {
+		t.Fatal(err)
+	}
+	total := 0
+	for _, back := range []time.Duration{0, time.Hour, 5 * time.Hour, 4 * time.Hour} {
+		at := now.Add(-back)
+		for i := range 3 {
+			s.record(ambAgencyID, "B25", "Pomar", fmt.Sprintf("%s-%d", back, i), 60, at.Add(time.Duration(i-10)*time.Minute))
+			total++
+		}
+		if err := s.archive(at.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if n := countDelayRows(s, now); n != total {
+			t.Fatalf("%d of %d rows after %s back", n, total, back)
+		}
 	}
 }

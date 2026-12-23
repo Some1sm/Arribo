@@ -289,7 +289,7 @@ func (k *Worker) boot() {
 	stopReus, stopWeb := startReusPoller(), startWebPollers()
 	var stopFgcMeta func()
 	if os.Getenv("ARRIBO_GTFSRT") == "1" {
-		stopFgcMeta = startFgcRidershipSync(os.Getenv("DATA_DIR"))
+		stopFgcMeta = startFgcRidershipSync(serverDataDir())
 	}
 	k.pollersMu.Lock()
 	k.stopBusG = stopBusG
