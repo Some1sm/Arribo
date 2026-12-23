@@ -1,0 +1,552 @@
+package main
+
+// The planner's answer from the search over all timetables (journeysearch.go):
+// where the trip can start and end, the journeys that leave later, and which of
+// them are worth showing.
+
+import (
+	"cmp"
+	"context"
+	"math"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"arribo/internal/sqlitec"
+)
+
+const (
+	journeyWindow     = 12 * 3600 // later journeys leave this soon after the first
+	journeyRuns       = 8         // searches for one answer, at most
+	journeySameM      = 150       // a walk this much shorter is another option
+	journeySpareM     = 100       // and with another change, this much more
+	journeyUnsureGain = 1200      // an unsure bus with changes must arrive this much sooner
+	journeyNearSec    = 120
+	journeyLongSec    = 3600
+)
+
+var journeyPlanner = os.Getenv("ARRIBO_JOURNEYS") == "1"
+
+// journeyPlace is one end of the trip.
+type journeyPlace struct {
+	ends  []journeyEnd
+	stops map[int32]railEnd
+}
+
+func (p *journeyPlace) add(net *journeyNet, stop int32, metres float64, from railEnd) {
+	s := net.stop(stop)
+	from.Agency, from.StopID, from.Name, from.Lat, from.Lon, from.WalkM = net.ops[net.opOf[stop]].agency, s.id, s.name, s.lat, s.lon, math.Round(metres)
+	if old, seen := p.stops[stop]; seen {
+		if old.WalkM <= from.WalkM {
+			return
+		}
+		p.ends = slices.DeleteFunc(p.ends, func(e journeyEnd) bool { return e.stop == stop })
+	}
+	p.stops[stop] = from
+	p.ends = append(p.ends, journeyEnd{stop, int32(from.WalkM)})
+}
+
+// journeyPlaceOf finds the stops of one end of a trip (o: typed, name, lat, lon,
+// hasPoint, explicitPoint): those of the name typed, and the ones close to them, or
+// all one can walk to from the point.
+func (k *Worker) journeyPlaceOf(ctx context.Context, net *journeyNet, o *Obj, limit float64, now int64, ranOut expiredOps) *journeyPlace {
+	p := &journeyPlace{stops: map[int32]railEnd{}}
+	if o == nil {
+		return p
+	}
+	lat, lon := jsNumber(o.Get("lat")), jsNumber(o.Get("lon"))
+	hasPoint := isFinite(lat) && isFinite(lon) && truthy(o.Get("hasPoint"))
+	usable := func(stop int32) bool {
+		agency := net.ops[net.opOf[stop]].agency
+		gone, known := ranOut[agency]
+		if !known {
+			gone = k.timetableExpired(ctx, agency, now)
+			ranOut[agency] = gone
+		}
+		return !gone
+	}
+	if !truthy(o.Get("explicitPoint")) {
+		for _, e := range railEndsNamed(ranOut, o.Str("typed"), lat, lon, hasPoint) {
+			for _, stop := range net.station(e.Agency, e.StopID) {
+				if usable(stop) {
+					p.add(net, stop, 0, railEnd{})
+				}
+			}
+		}
+		if len(p.ends) > 0 {
+			return p
+		}
+	}
+	if hasPoint {
+		point := railEnd{PointLat: lat, PointLon: lon, PointName: o.Str("name")}
+		net.around(lat, lon, limit, func(stop int32, m float64) {
+			if usable(stop) {
+				p.add(net, stop, m, point)
+			}
+		})
+	}
+	return p
+}
+
+// station are the stops of the station a stop is of, itself included.
+func (j *journeyNet) station(agency, id string) []int32 {
+	for i, n := range j.ops {
+		if n.agency != agency {
+			continue
+		}
+		at, ok := n.stops.byID[id]
+		if !ok {
+			return nil
+		}
+		var out []int32
+		for k := range n.stops.all {
+			if s := &n.stops.all[k]; (s.key == n.stops.all[at].key || s.id == id) && j.calls(j.base[i]+int32(k)) {
+				out = append(out, j.base[i]+int32(k))
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func (p *journeyPlace) byStop() map[string]railEnd {
+	out := make(map[string]railEnd, len(p.stops))
+	for _, e := range p.stops {
+		out[e.Agency+"\x00"+e.StopID] = e
+	}
+	return out
+}
+
+// journeyOption is a journey found, its times in seconds after the departure asked.
+type journeyOption struct {
+	rides         []journeyRide
+	leave, arrive int32
+	metres        int32
+	check         bool
+	unsure        bool
+}
+
+// beats is whether another option is no reason to show this one.
+func (o *journeyOption) beats(c *journeyOption) bool {
+	return o.leave >= c.leave && o.arrive <= c.arrive && len(o.rides) <= len(c.rides) && o.metres <= c.metres && (!o.check || c.check)
+}
+
+// asGood is whether nobody would take c instead of o, chosen already: what it is
+// better in is too little for what it costs.
+func (o *journeyOption) asGood(c *journeyOption) bool {
+	more := int32(len(c.rides) - len(o.rides))
+	return more >= 0 && o.leave >= c.leave-journeyNearSec && o.arrive <= c.arrive+more*journeyGainSec && o.metres <= c.metres+journeySameM+more*journeySpareM
+}
+
+type journeyPool struct {
+	s        *journeySearch
+	from, to *journeyPlace
+	list     []journeyOption
+}
+
+// take adds what a search found, each leaving as late as it can.
+func (p *journeyPool) take(found []journeyFound) (next int32) {
+	next = -1
+	var best *journeyOption
+	for _, f := range found {
+		o := journeyOption{rides: p.s.legs(f), arrive: f.arrive, metres: f.metres, check: f.check}
+		o.unsure = slices.ContainsFunc(o.rides, func(r journeyRide) bool { return r.why == rideUnsure })
+		p.s.leaveLater(o.rides)
+		o.leave = o.rides[0].leaves - journeyBoardSec - p.s.walk(o.rides[0].metres)
+		if best == nil || best.check && !o.check || best.check == o.check && (o.arrive < best.arrive || o.arrive == best.arrive && o.leave > best.leave) {
+			c := o
+			best, next = &c, o.leave
+		}
+		if slices.ContainsFunc(p.list, func(k journeyOption) bool { return k.beats(&o) }) {
+			continue
+		}
+		p.list = append(slices.DeleteFunc(p.list, func(k journeyOption) bool { return o.beats(&k) }), o)
+	}
+	return next
+}
+
+func (p *journeyPool) sure() int {
+	n := 0
+	for i := range p.list {
+		if !p.list[i].check {
+			n++
+		}
+	}
+	return n
+}
+
+// leaveLater puts each ride but the last on the latest trip that still makes the
+// change, so that nobody leaves home to wait.
+func (s *journeySearch) leaveLater(rides []journeyRide) {
+	for i := len(rides) - 2; i >= 0; i-- {
+		r, next := &rides[i], &rides[i+1]
+		n, d := s.ask.net.ops[r.op], s.ask.days[r.op][r.day]
+		p, shift := &n.patterns[r.pattern], s.shift[r.op][r.day]
+		by := next.leaves - railChangeSec - s.walk(next.metres-r.metres)
+		rule, live := s.ask.rules.of(r.op, n, r.pattern), s.ask.live[r.op].on(d, r.pattern)
+		for li := d.from[r.pattern]; li < d.from[r.pattern+1]; li++ {
+			trips := d.lanes[li].trips
+			for j := len(trips) - 1; j >= 0; j-- {
+				t := trips[j]
+				late, runs := live.of(t, n.left(t, int(r.board)))
+				leaves, arrives := n.left(t, int(r.board))+shift+late, n.reached(t, int(r.alight))+shift+late
+				if leaves <= r.leaves && live == nil {
+					break
+				}
+				if !runs || arrives > by || leaves <= r.leaves || n.left(t, int(r.board)) < 0 || n.reached(t, int(r.alight)) < 0 {
+					continue
+				}
+				if ok, why := rule.ride(d, n, p, t, int(r.board), int(r.alight), d.marks[p.route]); ok && why == r.why {
+					r.trip, r.leaves, r.arrive, r.delay = t, leaves, arrives, late
+					break
+				}
+			}
+		}
+	}
+}
+
+// pick chooses what to show: what arrives first, and always the one with the fewest
+// changes and the one with the least walking; then a few to check before going.
+func (p *journeyPool) pick(preference string) []journeyOption {
+	order := func(a, b journeyOption) int {
+		walk, arrive := cmp.Compare(a.metres, b.metres), cmp.Compare(a.arrive, b.arrive)
+		if preference == "least_walking" {
+			return cmp.Or(walk, arrive, len(a.rides)-len(b.rides), cmp.Compare(b.leave, a.leave))
+		}
+		return cmp.Or(arrive, len(a.rides)-len(b.rides), walk, cmp.Compare(b.leave, a.leave))
+	}
+	slices.SortStableFunc(p.list, order)
+	quickest := int32(math.MaxInt32 / 4)
+	for _, o := range p.list {
+		if !o.check {
+			quickest = min(quickest, o.arrive-o.leave)
+		}
+	}
+	var sure, check []journeyOption
+	for _, o := range p.list {
+		switch {
+		case len(sure) > 0 && o.arrive-o.leave > 2*quickest+journeyLongSec:
+			// Not one to spend the night at a station when another is home by then.
+		case o.check:
+			check = append(check, o)
+		case !slices.ContainsFunc(sure, func(k journeyOption) bool { return k.asGood(&o) }):
+			sure = append(sure, o)
+		}
+	}
+	out := slices.Clone(sure[:min(len(sure), railPlanMaxResults)])
+	if len(sure) > len(out) {
+		last := len(out)
+		keep := func(better func(a, b *journeyOption) bool) {
+			best := &sure[0]
+			for i := range sure {
+				if better(&sure[i], best) {
+					best = &sure[i]
+				}
+			}
+			if !slices.ContainsFunc(out, func(k journeyOption) bool { return !better(best, &k) }) {
+				last--
+				out[last] = *best
+			}
+		}
+		keep(func(a, b *journeyOption) bool { return len(a.rides) < len(b.rides) })
+		keep(func(a, b *journeyOption) bool { return a.metres < b.metres-journeySameM })
+	}
+	added, unsure := 0, false
+	for _, o := range check {
+		if added == railAsideMax && len(sure) > 0 || added == railPlanMaxResults {
+			break
+		}
+		if o.unsure {
+			// One is enough to know, and only when it would be sooner: with changes,
+			// much sooner.
+			gain := int32(railUnsureGain)
+			if len(o.rides) > 1 {
+				gain = max(journeyUnsureGain, (o.arrive-o.leave)/10)
+			}
+			if unsure || slices.ContainsFunc(sure, func(k journeyOption) bool { return k.arrive <= o.arrive+gain }) {
+				continue
+			}
+			unsure = true
+		}
+		out = append(out, o)
+		added++
+	}
+	slices.SortStableFunc(out, order)
+	return out
+}
+
+// oneOfTwins drops the journeys with a bus of a line two companies publish when
+// another has the same bus from its operator: the same places, minutes apart.
+func (p *journeyPool) oneOfTwins() {
+	same := func(a, b *journeyRide) bool {
+		net := p.s.ask.net
+		near := func(x, y int32) bool { return distM(net.lat[x], net.lon[x], net.lat[y], net.lon[y]) <= railCoverM }
+		if a.op == b.op || a.leaves-b.leaves > railSameBusSec || b.leaves-a.leaves > railSameBusSec {
+			return false
+		}
+		return near(p.s.stopAt(a, a.board), p.s.stopAt(b, b.board)) && near(p.s.stopAt(a, a.alight), p.s.stopAt(b, b.alight))
+	}
+	p.list = slices.DeleteFunc(p.list, func(o journeyOption) bool {
+		return slices.ContainsFunc(o.rides, func(r journeyRide) bool {
+			if rule := p.s.ask.rules.of(r.op, p.s.ask.net.ops[r.op], r.pattern); rule == nil || !rule.twin {
+				return false
+			}
+			return slices.ContainsFunc(p.list, func(k journeyOption) bool {
+				return len(k.rides) <= len(o.rides) && slices.ContainsFunc(k.rides, func(q journeyRide) bool { return same(&r, &q) })
+			})
+		})
+	})
+}
+
+func (s *journeySearch) stopAt(r *journeyRide, pos int16) int32 {
+	n := s.ask.net.ops[r.op]
+	return s.ask.net.base[r.op] + int32(n.stopsOf(&n.patterns[r.pattern])[pos])
+}
+
+// search fills the pool.
+func (p *journeyPool) search(ctx context.Context, preference string) {
+	a := p.s.ask
+	// The best ones without changes first, whatever else there is.
+	a.rides = 1
+	next := p.take(p.s.run(0))
+	if preference != "direct_only" {
+		a.rides = journeyMaxRides
+		next = p.take(p.s.run(0))
+	}
+	first := next
+	for run := 1; next >= 0 && run < journeyRuns && next < first+journeyWindow && p.sure() < railPlanMaxResults && ctx.Err() == nil; run++ {
+		if next = p.take(p.s.run(next + 1)); next < 0 {
+			break
+		}
+	}
+	p.oneOfTwins()
+}
+
+// itinerary writes an option with the names of its trips.
+func (p *journeyPool) itinerary(ctx context.Context, o *journeyOption) (railItin, error) {
+	a := p.s.ask
+	it := railItin{From: p.from.stops[p.s.stopAt(&o.rides[0], o.rides[0].board)], Leave: a.depart + int64(o.leave), Arrive: a.depart + int64(o.arrive),
+		WalkM: float64(o.metres)}
+	last := &o.rides[len(o.rides)-1]
+	it.To = p.to.stops[p.s.stopAt(last, last.alight)]
+	it.WalkSecs = walkSecsFor(it.WalkM, a.speed)
+	for i := range o.rides {
+		r := &o.rides[i]
+		n, d := a.net.ops[r.op], a.days[r.op][r.day]
+		pattern := &n.patterns[r.pattern]
+		from, to := a.net.stop(p.s.stopAt(r, r.board)), a.net.stop(p.s.stopAt(r, r.alight))
+		l := railLeg{Agency: n.agency, Line: n.routes[pattern.route].line, Dir: int(pattern.dir),
+			BoardStop: from.id, AlightStop: to.id, BoardName: from.name, AlightName: to.name,
+			BoardKey: n.agency + "\x00" + from.key, AlightKey: n.agency + "\x00" + to.key,
+			BoardLat: from.lat, BoardLon: from.lon, AlightLat: to.lat, AlightLon: to.lon,
+			Board: d.start + int64(n.left(r.trip, int(r.board))), Alight: d.start + int64(n.reached(r.trip, int(r.alight))),
+			Stops: int(r.alight - r.board), Delay: int64(r.delay), Holiday: r.why}
+		if l.Holiday == rideUnsure {
+			l.Unsure, l.Holiday = true, d.marks[pattern.route]
+		}
+		if live := a.live[r.op].on(d, r.pattern); live != nil {
+			_, l.Live = live.delays[r.trip]
+		}
+		if err := n.nameTrip(ctx, r, &l); err != nil {
+			return it, err
+		}
+		it.Legs = append(it.Legs, l)
+		if i > 0 {
+			m := float64(r.metres - o.rides[i-1].metres)
+			it.ChangeWalks = append(it.ChangeWalks, m)
+			it.ChangeWalkM += m
+		}
+	}
+	return it, nil
+}
+
+// nameTrip reads what the packed timetable does not keep of a ride.
+func (n *netTimetable) nameTrip(ctx context.Context, r *journeyRide, l *railLeg) error {
+	if n.city {
+		return nil // written by the server (cityLegs)
+	}
+	err := eachRow(ctx, n.tt.db, `SELECT trip_id, COALESCE(headsign, '') FROM trips WHERE rowid = ?`, []any{int64(n.trips[r.trip].row)}, func(w *sqlitec.Row) bool {
+		l.Trip, l.Headsign = strings.Clone(w.Text(0)), tidyName(strings.Clone(w.Text(1)))
+		return true
+	})
+	if err != nil || !n.guesses {
+		return err
+	}
+	pos := int16(-1)
+	return eachRow(ctx, n.tt.db, `SELECT arrival_sec IS NULL AND departure_sec IS NULL FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence`, []any{l.Trip}, func(w *sqlitec.Row) bool {
+		if pos++; pos == r.board || pos == r.alight {
+			l.Guessed = l.Guessed || w.Int(0) != 0
+		}
+		return pos < r.alight
+	})
+}
+
+// journeysOp is railPlanOp with the search over all timetables.
+func (k *Worker) journeysOp(ctx context.Context, args *Obj) (any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	speed := orF(jsNumber(args.Get("walkingSpeed")), 80)
+	if speed <= 0 {
+		speed = 80
+	}
+	limit := effectiveRailMaxWalk(orF(jsNumber(args.Get("maxWalkingDistance")), railDefaultMaxWalkM)) / railWalkDetour
+	now := railPlanNow()
+	depart := now
+	if at := jsNumber(args.Get("departUnix")); isFinite(at) && at > 0 {
+		depart = int64(at)
+	}
+	preference := jsString(or(args.Get("preference"), "fastest"))
+	ctx, cancel := context.WithTimeout(ctx, railPlanQueryTimeout)
+	defer cancel()
+	out := O("itineraries", []any{})
+	var itins []railItin
+	var broken []error
+	var err error
+	work := func() {
+		var net *journeyNet
+		if net, err = k.railTT.journeys.get(ctx, k.railTT); err != nil {
+			return
+		}
+		broken = net.broken
+		ranOut := expiredOps{}
+		from := k.journeyPlaceOf(ctx, net, args.ObjAt("from"), min(limit, railEndpointNearM), now, ranOut)
+		to := k.journeyPlaceOf(ctx, net, args.ObjAt("to"), min(limit, railEndpointNearM), now, ranOut)
+		if len(from.ends) > 0 && len(to.ends) > 0 && acrossTown(args, from, to, depart) {
+			return
+		}
+		out.Set("originFound", len(from.ends) > 0)
+		out.Set("destFound", len(to.ends) > 0)
+		out.Set("expired", ranOut.names())
+		out.Set("missing", k.missingAt(ctx, serviceNoon(time.Unix(depart, 0)), from.byStop(), to.byStop()))
+		if len(from.ends) == 0 || len(to.ends) == 0 {
+			return
+		}
+		ask := &journeyAsk{net: net, origins: from.ends, dests: to.ends, depart: depart, speed: speed, limit: int32(math.Ceil(limit)),
+			leastWalking: preference == "least_walking", rules: newRideRules(ctx, net)}
+		city := inCity(from, to)
+		for _, n := range net.ops {
+			var days []*netDay
+			if gone, known := ranOut[n.agency]; !gone && (!n.city || !city) && (known || !k.timetableExpired(ctx, n.agency, now)) {
+				recoverRun("Planner:days", func() { days, _ = k.railTT.journeys.around(ctx, n, depart) })
+				if err = ctx.Err(); err != nil {
+					return
+				}
+			}
+			ask.days, ask.live = append(ask.days, days), append(ask.live, n.liveOf(ctx, now))
+		}
+		s := newJourneySearch(ask)
+		defer s.close()
+		pool := journeyPool{s: s, from: from, to: to}
+		pool.search(ctx, preference)
+		for _, o := range pool.pick(preference) {
+			var it railItin
+			if it, err = pool.itinerary(ctx, &o); err != nil {
+				return
+			}
+			itins = append(itins, it)
+		}
+	}
+	if k.w != nil {
+		k.w.await(work)
+	} else {
+		work()
+	}
+	if err == nil && len(itins) == 0 && len(broken) > 0 {
+		err = broken[0] // its trips may be the ones asked for
+	}
+	if err != nil {
+		return nil, err
+	}
+	list := make([]any, 0, len(itins))
+	for _, it := range itins {
+		list = append(list, railItinJSON(it, depart, now, speed))
+	}
+	out.Set("itineraries", list)
+	return out, nil
+}
+
+// acrossTown is whether a trip between two points is too short for these timetables:
+// one inside Mataró by day is its own buses' (planner.go).
+func acrossTown(args *Obj, from, to *journeyPlace, depart int64) bool {
+	for _, p := range []*journeyPlace{from, to} {
+		for _, e := range p.stops {
+			if e.WalkM == 0 {
+				return false // from a stop, or a named station
+			}
+		}
+	}
+	f, t := args.ObjAt("from"), args.ObjAt("to")
+	fLat, fLon := jsNumber(f.Get("lat")), jsNumber(f.Get("lon"))
+	tLat, tLon := jsNumber(t.Get("lat")), jsNumber(t.Get("lon"))
+	least := 350.0
+	if mataroAgency.Bounds.contains(fLat, fLon) && mataroAgency.Bounds.contains(tLat, tLon) && cityBusHours(depart) {
+		least = railPlanMinTripM
+	}
+	return distM(fLat, fLon, tLat, tLon) < least
+}
+
+// around are the days of a timetable a search from a moment on can use: trips of the
+// day before run past midnight.
+func (s *journeyStore) around(ctx context.Context, n *netTimetable, depart int64) ([]*netDay, error) {
+	noon := serviceNoon(time.Unix(depart, 0))
+	var out []*netDay
+	for _, add := range []int{-1, 0, 1} {
+		day := time.Date(noon.Year(), noon.Month(), noon.Day()+add, 12, 0, 0, 0, madrid)
+		d, err := s.day(ctx, n, day)
+		if err != nil {
+			return nil, err
+		}
+		if len(d.lanes) > 0 {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+func (s *journeyStore) day(ctx context.Context, n *netTimetable, day time.Time) (*netDay, error) {
+	if n.city {
+		return n.onCity(day), nil // a notice can end the day earlier at any time
+	}
+	date := gtfsDay(day)
+	s.daysMu.Lock()
+	for i, d := range s.days[n] {
+		if d.date == date {
+			// Last asked for, last to go.
+			s.days[n] = append(slices.Delete(s.days[n], i, i+1), d)
+			s.daysMu.Unlock()
+			return n.reduce(d, day), nil
+		}
+	}
+	s.daysMu.Unlock()
+	d, err := n.on(ctx, day)
+	if err != nil {
+		return nil, err
+	}
+	s.daysMu.Lock()
+	defer s.daysMu.Unlock()
+	if s.packed[n.agency] == n {
+		s.days[n] = append(s.days[n], d)
+		if len(s.days[n]) > journeyDays {
+			s.days[n] = slices.Delete(s.days[n], 0, 1)
+		}
+	}
+	return n.reduce(d, day), nil
+}
+
+// reduce marks the lines an operator announces fewer trips of that day.
+func (n *netTimetable) reduce(d *netDay, day time.Time) *netDay {
+	reduced := reducedOn(n.agency, day)
+	if reduced.lines == nil {
+		return d
+	}
+	out := *d
+	out.marks = slices.Clone(d.marks)
+	for i := range n.routes {
+		if out.marks[i] == 0 && reduced.notice(n.routes[i].line) != nil {
+			out.marks[i] = legHolidayOf(holidayReduced)
+		}
+	}
+	return &out
+}

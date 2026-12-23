@@ -36,9 +36,10 @@ var sharedRailTT railTimetables
 // railTimetables is the worker's own read-only handles, one per operator,
 // reopened when a refresh replaces the file. Safe for concurrent readers.
 type railTimetables struct {
-	mu   sync.Mutex
-	open map[string]*rtTimetable
-	mod  map[string]time.Time
+	journeys journeyStore
+	mu       sync.Mutex
+	open     map[string]*rtTimetable
+	mod      map[string]time.Time
 }
 
 func (r *railTimetables) get(agencyID string) (*rtTimetable, error) {

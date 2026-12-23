@@ -48,6 +48,21 @@ function madridInstant(date, time) {
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 const weekdayOf = (date) => new Date(Date.UTC(+date.slice(0, 4), +date.slice(4, 6) - 1, +date.slice(6))).getUTCDay();
 
+/** Fills the times an operator does not publish (TMB, between main stops) by distance. */
+function fillTimes(calls) {
+  let last = 0;
+  for (let i = 1; i < calls.length; i++) {
+    if (calls[i].dep === null) continue;
+    if (i > last + 1) {
+      const km = [0];
+      for (let j = last + 1; j <= i; j++) km.push(km[km.length - 1] + dist(calls[j - 1].lat, calls[j - 1].lon, calls[j].lat, calls[j].lon));
+      const span = calls[i].arr - calls[last].dep;
+      for (let j = last + 1; j < i; j++) calls[j].arr = calls[j].dep = Math.round(calls[last].dep + span * (km[km.length - 1] ? km[j - last] / km[km.length - 1] : (j - last) / (i - last)));
+    }
+    last = i;
+  }
+}
+
 class Feed {
   constructor(agency, file) {
     this.agency = agency;
@@ -87,7 +102,12 @@ class Feed {
 
   tripTimes(trip) {
     let t = this.times.get(trip);
-    if (!t) { t = this.qTimes.all(trip); this.times.set(trip, t); }
+    if (!t) {
+      this.places ||= new Map(this.stops.map((s) => [s.id, s]));
+      t = this.qTimes.all(trip).map((c) => ({ ...c, arr: c.arr ?? c.dep, dep: c.dep ?? c.arr, guessed: c.arr === null && c.dep === null, lat: this.places.get(c.stop)?.lat, lon: this.places.get(c.stop)?.lon }));
+      fillTimes(t);
+      this.times.set(trip, t);
+    }
     return t;
   }
 
@@ -95,7 +115,8 @@ class Feed {
   checkRide(leg, board, alight, today) {
     const trip = this.qTrip.get(leg.tripId);
     if (!trip) return 'no-such-trip';
-    if (trip.line !== leg.lineCode) return 'other-line';
+    // lineCode is the name visitors know; lineId holds the timetable's own.
+    if (`${this.agency}:${trip.line}` !== leg.lineId) return 'other-line';
     const times = this.tripTimes(leg.tripId);
     const day = wall(board).date;
     let wrongDay = '';
@@ -109,6 +130,7 @@ class Feed {
         if (times[i].stop !== leg.fromStop.id || Math.abs(times[i].dep - bs) >= 60) continue;
         const to = times.slice(i + 1).find((x) => x.stop === leg.toStop.id && Math.abs((x.arr ?? x.dep) - as) < 60);
         if (!to) continue;
+        if ((times[i].guessed || to.guessed) && leg.timingSource !== 'heuristic') return 'worked-out-time-not-said';
         if (this.runs(trip.service, date)) return null;
         if (this.covers(date)) wrongDay = 'not-on-this-day';
         else wrongDay = this.expired(today) ? 'expired-timetable' : 'beyond-timetable';
@@ -199,4 +221,4 @@ function openFeeds(dir) {
   return feeds;
 }
 
-module.exports = { dist, wall, madridInstant, openFeeds, Mataro };
+module.exports = { fillTimes, dist, wall, madridInstant, addDays, serviceDayStart, openFeeds, Mataro };

@@ -81,6 +81,7 @@ type railLeg struct {
 	Stops                        int   // stops ridden
 	Delay                        int64 // live delay (seconds) when the train is running, else 0
 	Live                         bool
+	Guessed                      bool // one of the two times is not published: worked out from its neighbours
 	Twin                         bool // of a line its operator publishes too
 	Unsure                       bool // and the operator joins the two places, at other times
 	Holiday                      legHoliday
@@ -582,6 +583,9 @@ func railPlanLookbackSec(depart, now int64) int64 {
 // from / to (name, and lat/lon when a point), departUnix, walkingSpeed,
 // maxWalkingDistance. It answers with the itineraries, ready to merge.
 func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
+	if journeyPlanner {
+		return k.journeysOp(ctx, args)
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -928,7 +932,7 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 			"source", "approximate", "approximate", true)
 	}
 	legs := []any{}
-	live := true
+	live, guessed := true, false
 	ride := int64(0)
 	stops := 0
 	prevAlight := int64(0)
@@ -941,9 +945,12 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 			wait = l.boardAt() - prevAlight
 		}
 		timing := "timetable"
-		if l.Live {
+		switch {
+		case l.Guessed:
+			timing, live, guessed = "heuristic", false, true
+		case l.Live:
 			timing = "live"
-		} else {
+		default:
 			live = false
 		}
 		ride += l.alightAt() - l.boardAt()
@@ -1007,6 +1014,8 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 	timingSource := "timetable"
 	if live {
 		timingSource = "live"
+	} else if guessed {
+		timingSource = "heuristic"
 	}
 	total := it.Arrive - depart
 	idParts := []string{"rail"}
@@ -1080,6 +1089,9 @@ func (s *Server) railPlanFor(ctx context.Context, typedFrom, typedTo, origin, de
 		return nil, railAnswer{}
 	}
 	list, _ := o.Get("itineraries").([]any)
+	if journeyPlanner {
+		list = s.cityLegs(list, departMs)
+	}
 	return list, railAnswer{truthy(o.Get("originFound")), truthy(o.Get("destFound")), o.Arr("expired"), o.Arr("missing")}
 }
 

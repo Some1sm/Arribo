@@ -1,7 +1,9 @@
 # Checking the journey planner
 
-Two checks: a small automatic test that runs with the Go suite, and 290 trips
-across Catalonia that are run by hand against a full server.
+Three checks: a small automatic test that runs with the Go suite, 290 trips
+across Catalonia whose answers must not be wrong, and 400 town pairs whose answers
+must be as good as the best there is. The last two are run by hand against a full
+server.
 
 ## The automatic test
 
@@ -97,3 +99,33 @@ has it (`app/railplan_hidden.go`):
 - Terrassa's own buses have no current timetable, so their trips are answered
   with other operators or with a note that the timetable has expired.
 - Live delays and cancellations are not part of the check.
+
+## The 400 town pairs
+
+[test/fixtures/planner_towns.json](../test/fixtures/planner_towns.json) has 400
+trips from any town to any other: the capitals of all comarques, Barcelona, the
+coast, the mountains, hospitals, universities, airports, Sundays, nights and the
+last trips of the day. Public places only. The clock is 22 December 2026, 09:00;
+the trips are on 23, 27 and 29 December and 14 January.
+
+[scripts/planner_truth.js](../scripts/planner_truth.js) works out the best answer
+for each, slowly and simply, without the server's code: it looks at every ride
+between two stops in the order they leave, over all timetables at once, with up to
+four changes. Its rules are the planner's: 2 km on foot in all, 400 m to change, 3
+minutes and the walk to do it. Sharing the trips among processes it takes about
+eight minutes:
+
+```bash
+node scripts/planner_truth.js --db <DATA_DIR>/gtfs --out truth.json --jobs 8
+node scripts/planner_towns.js --base http://127.0.0.1:3000 --truth truth.json --show 20
+```
+
+`--only id --print` prints the best trips with their rides, to follow them in the
+timetables by hand.
+
+| Result | Meaning |
+| --- | --- |
+| none | the server finds nothing and a trip exists |
+| slower | the best answer takes over 15% longer than the best trip |
+| apart | it is as quick, but only among those to check: a booked train, a closed section, a bus one of two timetables lacks |
+| better | the server is quicker than the comparison: one of the two is wrong |

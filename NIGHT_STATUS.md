@@ -1,31 +1,20 @@
-# Night status: true times
+# Night status: a planner that gets you anywhere
 
-Read this first after an interruption. The task: `/home/some1sm/arribo-night/prompts/1-TRUE-TIMES.md` with `COMMON.md`. Branch `true-times` (worktree `/home/some1sm/arribo-night/true-times`), from `origin/main` at `0e0531d7`. Pushed only as `git push origin true-times`.
+Read this first after an interruption. The task: `/home/some1sm/arribo-night/prompts/2-PLANNER.md` with `COMMON.md`. Branch `planner-anywhere` (worktree `/home/some1sm/arribo-night/planner-anywhere`), on top of `true-times` (`631c0994`). Pushed only as `git push origin planner-anywhere`.
 
-Work files (not in git): `/home/some1sm/arribo-night/work1/` (`old/` and `new/` builds, `both.sh <time> <command>` runs both offline with real timetables and a frozen clock).
+Work files (not in git): `/home/some1sm/arribo-night/work2/`. `mk.sh` builds `net/`; `off.sh <time> <command>` runs the old planner on 3902 and the new one on 3903 from the same binary, offline, with real timetables and a frozen clock; `chk.sh` the 290 trips, `towns.sh` the 400 pairs, `go.sh '<regex>'` the Go tests.
 
 | Part | State |
 | --- | --- |
-| 1. holidays | done, reviewed, pushed (`df70b3c8`): can go live alone |
-| 2. timetables that run out | done, reviewed (5 findings, all fixed), compared: only the intended additions |
-| 3. notices | done, reviewed, compared, pushed (`fce8821a`) |
-| 4. 43 moments | done, reviewed (3 findings, all fixed), compared, last round without a mistake |
+| 1. the truth to compare with | done |
+| 2. more than one change | the search works and wins on both sets, behind `ARRIBO_JOURNEYS=1`; Mataró's own buses still to join |
+| 3. changes you can trust | to do |
+| 4. what people ask | to do |
+| 5. speed | to do |
 
 ## Decisions
 
-- A holiday is only put right from the other holidays of the same file. Nothing is taken from memory or from another company.
-- A company that changed most of its trips on a holiday is believed, also in what it left.
-- A line without service on a day has no board that day. The next same weekday stands in only when the whole timetable has nothing for an ordinary day, and that is said.
-- Rides on a marked line are never first: they go under "Check before you go" when there is another way.
-
-- TMB's missing Saturdays are in TMB's file. We say "no data", we do not put Sunday times.
-- Sant Cugat and Valldoreix: the last good file (21 December, valid to 17 March) comes with Arribo and is used only while the ATM's lacks them. Two live predictions agreed with it within 2 minutes.
-- No newer timetable exists in public for Terrassa, Tarragona or Reus. Rubí's is renewed daily.
-- One search was sent to `opendata.terrassa.cat/api/` before its robots.txt, which excludes it, had been read. Its answer was not used and the path not asked again.
-
-- Notices: only the clear ones change the planner (OPERATIONS.md, *What the operators' notices change*). A ride they touch is set aside, never deleted: the operator's own timetable still has it.
-- An old notice without an end date stays listed, under its operator: 107 are older than a month and many still apply (Cornellà, 2020).
-
-## Failed or left out
-
-Nothing. The night is finished: see NIGHT_REPORT.md. Next: `2-PLANNER.md`, branch `planner-anywhere`, on top of this one.
+- RAPTOR in rounds, over one packed timetable of all operators (about 8 MB), with the least possible time to the destination worked out first: everything that cannot arrive in time is left out at once.
+- A connection scan in time order is the comparison (`scripts/planner_truth.js`): simple, slow, and written apart from the server's code.
+- TMB gives times for the main stops only. The others are worked out by distance and said to be approximate; before, those stops could not be used at all.
+- A journey twice as long as the quickest (plus an hour) is not shown: nobody wants a night at a station.

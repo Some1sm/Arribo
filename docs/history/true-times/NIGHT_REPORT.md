@@ -24,15 +24,15 @@
 
 Barcelona to Igualada on 25 December, before and now. The bus of 8:50 is the weekday one:
 
-![Planner on 25 December, before and now](docs/history/true-times/christmas-planner.jpg)
+![Planner on 25 December, before and now](christmas-planner.jpg)
 
 Manresa to Barcelona on 25 December, before and now:
 
-![Line on 25 December, before and now](docs/history/true-times/christmas-line.jpg)
+![Line on 25 December, before and now](christmas-line.jpg)
 
 Notices, now:
 
-![A route with a closed section, and the list of notices](docs/history/true-times/notices.jpg)
+![A route with a closed section, and the list of notices](notices.jpg)
 
 ## 3. Checks
 

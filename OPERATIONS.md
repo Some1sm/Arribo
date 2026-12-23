@@ -2,6 +2,8 @@
 
 ## Planner contract
 
+`ARRIBO_JOURNEYS=1` answers with the search over all timetables at once (`app/journeysearch.go`) instead of the older one of up to two changes. It is being measured against it.
+
 `GET /api/plan` (alias `/api/mataro/plan`) takes `from` and `to` stop IDs or text.
 Optional `fromLat/fromLon` and `toLat/toLon` must be paired finite coordinates within
 latitude/longitude ranges. Endpoint queries can identify a home or workplace: do not log them.

@@ -521,7 +521,7 @@ func firstItins(list []any, n int) []any { return list[:min(n, len(list))] }
 // cityBusAndTrain are the journeys by Mataró's bus and a train for a request
 // that localPointTrip accepts. Without them the other journeys still stand.
 func (s *Server) cityBusAndTrain(ctx context.Context, q *xreq, origin, destination, railOrigin, railDest any, explicitFrom, explicitTo bool, departMs float64) (itins []any) {
-	if s.router == nil || !s.localPointTrip(origin, destination) {
+	if journeyPlanner || s.router == nil || !s.localPointTrip(origin, destination) {
 		return nil
 	}
 	if err := tryJS(func() {
@@ -551,7 +551,7 @@ func (s *Server) finalizePlanWithRail(
 ) {
 	if len(bridged) > 0 {
 		railItins = joinBridged(railItins, bridged, jsString(preference))
-	} else if len(railItins) == 0 && !truthy(plan.Get("success")) && ctx.Err() == nil {
+	} else if !journeyPlanner && len(railItins) == 0 && !truthy(plan.Get("success")) && ctx.Err() == nil {
 		bridged, bOrig, bDest := s.bridgeMataroRail(
 			ctx, from, to, origin, destination, railOrigin, railDest,
 			explicitFrom, explicitTo, departMs, speed, maxWalk, preference, depTime, depDate,

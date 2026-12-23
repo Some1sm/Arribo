@@ -144,6 +144,7 @@ const railWarmEvery = 5 * time.Second
 // of the places a search can name, after a start and when a new file arrives, so
 // that no visitor waits for it. Once read, a round costs next to nothing.
 func keepPlannerReady(ctx context.Context) {
+	defer sharedRailTT.journeys.kept.Store(false)
 	wait := time.NewTimer(3 * time.Second)
 	defer wait.Stop()
 	for {
@@ -166,6 +167,13 @@ func keepPlannerReady(ctx context.Context) {
 			})
 		}
 		recoverRun("RailPlan:readAhead", func() { getCatalogSearchSnapshot() })
+		if journeyPlanner {
+			recoverRun("RailPlan:readAhead", func() {
+				if _, err := sharedRailTT.journeys.renew(ctx, &sharedRailTT); err == nil {
+					sharedRailTT.journeys.kept.Store(true)
+				}
+			})
+		}
 		wait.Reset(railWarmEvery)
 	}
 }

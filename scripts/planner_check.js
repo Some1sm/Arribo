@@ -131,8 +131,8 @@ function bestDirect(trip, wanted, feeds) {
   return best.arrive < onFoot - 180000 ? best : null;
 }
 
-/** A ride the visitor has to look into first: a long-distance train, or a bus that one of its two timetables does not have. */
-const hasToCheck = (leg) => (leg.agencyId === 'renfe_ld' && !leg.lineCode.startsWith('MD')) || (leg.agencyId === 'gencat_bus' && leg.unconfirmed === true);
+/** A ride the visitor has to look into first: a long-distance train, a bus that one of its two timetables does not have, or a day or a closure that changes it. */
+const hasToCheck = (leg) => (leg.agencyId === 'renfe_ld' && !leg.lineCode.startsWith('MD')) || (leg.agencyId === 'gencat_bus' && leg.unconfirmed === true) || Boolean(leg.holiday);
 
 function checkTrip(trip, got, feeds, mataro) {
   const fails = [];
