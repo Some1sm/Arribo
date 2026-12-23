@@ -29,6 +29,8 @@ services:
       # Catalonia feeds enabled, page cache ~132 MiB).
       - GOGC=50
       - GOMEMLIMIT=384MiB
+      # No heap profile samples: 1.5-2 MB. Remove it to take one (ARRIBO_PPROF).
+      - GODEBUG=memprofilerate=0
       # Storage controls for the persistent SQLite flight recorder
       - DATA_DIR=${DATA_DIR:-}
       - DB_PATH=${DB_PATH:-}

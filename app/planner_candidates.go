@@ -3,6 +3,7 @@ package main
 import (
 	"math"
 	"strings"
+	"time"
 )
 
 type cachedCandidate struct {
@@ -163,6 +164,46 @@ func (r *TransitRouter) candidateJourneys(candidates []cachedCandidate, origByID
 		js = append(js, j)
 	}
 	return js, nil
+}
+
+// vagueSearchSize: a search with more candidates than this is vague, such as
+// the text "a", which matches most stops. Its candidates take megabytes, so
+// only the last one is kept, for vagueSearchKeep: the same visitor may ask
+// again.
+const (
+	vagueSearchSize = 2000
+	vagueSearchKeep = time.Minute
+)
+
+type vagueSearch struct {
+	key        string
+	candidates []cachedCandidate
+	at         time.Time
+}
+
+func (r *TransitRouter) cachedCandidates(key string, orig, dest []*stopCand) []cachedCandidate {
+	if v, ok := r.candidateCache.Get(key); ok {
+		return v.([]cachedCandidate)
+	}
+	if r.vague.key == key {
+		return r.vague.candidates
+	}
+	candidates := r.buildCandidates(orig, dest)
+	if len(candidates) > vagueSearchSize {
+		r.vague = vagueSearch{key, candidates, time.Now()}
+		return candidates
+	}
+	r.candidateCache.Set(key, candidates)
+	if r.candidateCache.Len() > 32 {
+		r.candidateCache.DeleteOldest()
+	}
+	return candidates
+}
+
+func (r *TransitRouter) dropVagueSearch(now time.Time) {
+	if now.Sub(r.vague.at) >= vagueSearchKeep {
+		r.vague = vagueSearch{}
+	}
 }
 
 func candidateCacheKey(orig, dest []*stopCand) string {

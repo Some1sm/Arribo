@@ -236,6 +236,8 @@ the latest security patch. For updates, verify an existing official tag/digest, 
 security fixes, run the tests and container boot/shutdown checks, then update the pin.
 Non-root operation (uid 1000, all capabilities dropped, no-new-privileges),
 `GOGC=50` / `GOMEMLIMIT=384MiB` and the 600 MB Compose limit remain.
+`GODEBUG=memprofilerate=0` turns off Go's heap samples, which take 1.5-2 MB;
+remove it to take a heap profile through `ARRIBO_PPROF`.
 
 The `assets` stage runs a locked `npm ci` in `web/` and then `scripts/build_public.js`, which writes the served `public/` folder (see [web/README.md](web/README.md)); only that folder reaches the runtime image. The stylesheets of the entrypoints `base.css`, `index.css`, `dades.css` and `plan.css` are bundled in that step. The built scripts are minified and carry no source maps; to debug with readable code, run `npm run dev` in `web/` against a local server.
 
@@ -404,7 +406,9 @@ recorded after the switch stays only in the new file. Keep the old file until
 you are sure.
 
 `SQLITE_TMPDIR` names the folder for the sorting files of the conversion; by
-default that is the folder of the new database.
+default that is the folder of the new database. The server uses it too, for the
+daily timetable imports; by default that is `DATA_DIR`, not `/tmp`, which is
+memory in the container.
 
 ## Stop visits backfill
 

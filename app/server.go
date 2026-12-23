@@ -83,11 +83,6 @@ type csvFlightKey struct {
 	raw   bool
 }
 
-type cachedData struct {
-	data      any
-	timestamp float64
-}
-
 const (
 	gtfsHealthCacheTTL     = 60 * time.Second
 	gtfsHealthQueryTimeout = 2 * time.Second
@@ -211,16 +206,6 @@ func (s *Server) singleflightQuery(ctx context.Context, key, op string, args any
 	return singleflightDo(s, ctx, &s.queryFlights, key, func(flightCtx context.Context) (any, error) {
 		return s.historyQuery(flightCtx, op, args, timeoutMs)
 	})
-}
-
-func (s *Server) storeOperatorCache(key string, data any, at float64) {
-	if s.operatorCache == nil {
-		s.operatorCache = newJSMap()
-	}
-	s.operatorCache.Set(key, &cachedData{data: data, timestamp: at})
-	if s.operatorCache.Len() > 64 {
-		s.operatorCache.DeleteOldest()
-	}
 }
 
 // ---------------------------------------------------------------- dispatch
@@ -1364,6 +1349,9 @@ func runServer() int {
 	log.SetOutput(os.Stdout)
 	cleanCoreDumps()
 	startPprof()
+	if err := sortFilesIn(serverDataDir()); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
 	if !historyFileUsable() {
 		return 1
 	}
@@ -1381,6 +1369,8 @@ func runServer() int {
 		return 1
 	}
 	s.stopMemTrim = stopMemTrim
+	addIdleSweep(s.sweepResponseCaches)
+	addIdleSweep(sweepCompression)
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "3000"
@@ -2719,13 +2709,6 @@ func (s *Server) hMonthly(q *xreq, res *xres) error {
 	return nil
 }
 
-func (s *Server) storeMonthly(key string, data any, at float64) {
-	s.monthlyCache.Set(key, &cachedData{data: data, timestamp: at})
-	if s.monthlyCache.Len() > 24 {
-		s.monthlyCache.DeleteOldest()
-	}
-}
-
 func (s *Server) singleflightCsv(ctx context.Context, which string, hours, page float64, raw bool) (any, error) {
 	key := csvFlightKey{which: which, hours: hours, page: page, raw: raw}
 	return singleflightDo(s, ctx, &s.csvFlights, key, func(flightCtx context.Context) (any, error) {
@@ -2850,49 +2833,6 @@ func (s *Server) hTermometre(q *xreq, res *xres) error {
 	return nil
 }
 
-func cacheGetFreshTTL(c *JSMap, key string, now, ttlMs float64) (any, bool) {
-	if c == nil {
-		return nil, false
-	}
-	if v, ok := c.Get(key); ok {
-		e := v.(*cachedData)
-		if now-e.timestamp < ttlMs {
-			return e.data, true
-		}
-	}
-	return nil, false
-}
-
-func cacheGetFresh(c *JSMap, key string, now float64) (any, bool) {
-	return cacheGetFreshTTL(c, key, now, 60000)
-}
-
-const (
-	gpsGapCacheMaxEntries  = 32
-	inspectCacheTTLMs      = 30 * 1000
-	inspectCacheMaxEntries = 64
-)
-
-func (s *Server) storeGpsGapCache(key string, data any, at float64) {
-	if s.gpsGapCache == nil {
-		s.gpsGapCache = newJSMap()
-	}
-	s.gpsGapCache.Set(key, &cachedData{data: data, timestamp: at})
-	if s.gpsGapCache.Len() > gpsGapCacheMaxEntries {
-		s.gpsGapCache.DeleteOldest()
-	}
-}
-
-func (s *Server) storeInspectCache(key string, data any, at float64) {
-	if s.inspectCache == nil {
-		s.inspectCache = newJSMap()
-	}
-	s.inspectCache.Set(key, &cachedData{data: data, timestamp: at})
-	if s.inspectCache.Len() > inspectCacheMaxEntries {
-		s.inspectCache.DeleteOldest()
-	}
-}
-
 type cacheStatus string
 
 const (
@@ -2900,20 +2840,6 @@ const (
 	cacheStale cacheStatus = "STALE"
 	cacheMiss  cacheStatus = "MISS"
 )
-
-// incidentStaleMs: how old a cached incidents result may be and still be
-// served (marked X-Cache: STALE) while a background query refreshes it.
-const incidentStaleMs = 10 * 60 * 1000
-
-func (s *Server) storeIncidents(key string, data any, at float64) {
-	if s.incidentCache == nil {
-		s.incidentCache = newJSMap()
-	}
-	s.incidentCache.Set(key, &cachedData{data: data, timestamp: at})
-	if s.incidentCache.Len() > 40 {
-		s.incidentCache.DeleteOldest()
-	}
-}
 
 // cachedDelayIncidents serves delay incidents through the shared 60s fresh
 // cache, 10m stale-while-revalidate window, and singleflight group. Caller

@@ -59,6 +59,7 @@ type TransitRouter struct {
 	isBuilt        bool
 	stops          atomic.Pointer[stopIndex]
 	candidateCache *JSMap // canonical stop-ID key -> []cachedCandidate
+	vague          vagueSearch
 }
 
 var (
@@ -90,6 +91,7 @@ func cleanName(v any) string {
 
 func (r *TransitRouter) buildGraph() {
 	r.candidateCache.Clear()
+	r.vague = vagueSearch{}
 	r.routesGraph = nil
 	r.routesByKey = nil
 	r.transfers = nil
@@ -446,16 +448,7 @@ func (r *TransitRouter) planJourney(w *World, origin, destination any, opt planO
 			"message", "L'origen i la destinació són la mateixa parada.", "itineraries", []any{}), nil
 	}
 	cacheKey := candidateCacheKey(orig, dest)
-	var candidates []cachedCandidate
-	if v, ok := r.candidateCache.Get(cacheKey); ok {
-		candidates = v.([]cachedCandidate)
-	} else {
-		candidates = r.buildCandidates(orig, dest)
-		r.candidateCache.Set(cacheKey, candidates)
-		if r.candidateCache.Len() > 32 {
-			r.candidateCache.DeleteOldest()
-		}
-	}
+	candidates := r.cachedCandidates(cacheKey, orig, dest)
 	origByID := make(map[string]*stopCand, len(orig))
 	for _, o := range orig {
 		if _, ok := origByID[o.id]; !ok {

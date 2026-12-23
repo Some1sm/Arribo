@@ -5,9 +5,9 @@ package main
 //   - files the build already compressed (scripts/build_public.js writes
 //     x.js.br and x.js.gz next to x.js) are copied as they are;
 //   - a body or file sent more than once is compressed the second time it is
-//     seen and kept in memory, by content;
+//     seen and kept in memory, by content, while it is being asked for;
 //   - anything else is compressed as it is written, with one of a few
-//     compressors that stay allocated (a gzip writer is 0.8 MB, and a
+//     compressors kept from one answer to the next (a gzip writer is 0.8 MB, and a
 //     sync.Pool loses them at every garbage collection).
 
 import (
@@ -17,7 +17,9 @@ import (
 	"container/list"
 	"io"
 	"os"
+	"slices"
 	"sync"
+	"time"
 
 	"github.com/andybalholm/brotli"
 )
@@ -27,22 +29,38 @@ type compressor interface {
 	Reset(io.Writer)
 }
 
-// idleCompressors keeps up to cap(free) unused compressors for the next
-// response. More than that in use at once are left to the garbage collector.
+// idleCompressors keeps up to max unused compressors for the next response,
+// the last one used on top. More than that in use at once are left to the
+// garbage collector, and so is one that waited longer than compressorIdle:
+// about a megabyte each, only worth holding while answers are being sent.
 type idleCompressors struct {
-	free  chan compressor
+	mu    sync.Mutex
+	free  []idleCompressor
+	max   int
 	build func() compressor
 }
 
+type idleCompressor struct {
+	c    compressor
+	used time.Time
+}
+
+const compressorIdle = time.Minute
+
 func newIdleCompressors(n int, build func() compressor) *idleCompressors {
-	return &idleCompressors{free: make(chan compressor, n), build: build}
+	return &idleCompressors{max: n, build: build}
 }
 
 func (p *idleCompressors) get(w io.Writer) compressor {
 	var c compressor
-	select {
-	case c = <-p.free:
-	default:
+	p.mu.Lock()
+	if n := len(p.free); n > 0 {
+		c = p.free[n-1].c
+		p.free[n-1] = idleCompressor{}
+		p.free = p.free[:n-1]
+	}
+	p.mu.Unlock()
+	if c == nil {
 		c = p.build()
 	}
 	c.Reset(w)
@@ -51,17 +69,39 @@ func (p *idleCompressors) get(w io.Writer) compressor {
 
 func (p *idleCompressors) put(c compressor) {
 	c.Reset(io.Discard)
-	select {
-	case p.free <- c:
-	default:
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.free) < p.max {
+		p.free = append(p.free, idleCompressor{c, time.Now()})
 	}
 }
 
+// dropIdle lets go of the compressors last used before cutoff. The list is
+// in order of use, so they are at its start.
+func (p *idleCompressors) dropIdle(cutoff time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := 0
+	for n < len(p.free) && p.free[n].used.Before(cutoff) {
+		n++
+	}
+	p.free = slices.Delete(p.free, 0, n)
+}
+
+// sweepCompression frees the compressors and compressed answers not used
+// lately.
+func sweepCompression(now time.Time) {
+	for _, p := range compressors {
+		p.dropIdle(now.Add(-compressorIdle))
+	}
+	responseCompressed.dropIdle(now.Add(-compressedCacheIdle))
+}
+
 var compressors = map[string]*idleCompressors{
-	"br": newIdleCompressors(4, func() compressor {
+	"br": newIdleCompressors(2, func() compressor {
 		return brotli.NewWriterOptions(io.Discard, brotli.WriterOptions{Quality: 2, LGWin: 18})
 	}),
-	"gzip": newIdleCompressors(4, func() compressor {
+	"gzip": newIdleCompressors(2, func() compressor {
 		w, _ := gzip.NewWriterLevel(io.Discard, gzip.DefaultCompression)
 		return w
 	}),
@@ -105,6 +145,7 @@ const (
 	compressedCacheBytes    = 6 << 20
 	compressedCacheMaxEntry = 512 << 10
 	compressedCacheEntries  = 512
+	compressedCacheIdle     = 10 * time.Minute
 )
 
 // compressedCache holds compressed bodies by method and content, most
@@ -120,6 +161,7 @@ type compressedCache struct {
 type compressedEntry struct {
 	key  string
 	data []byte
+	used time.Time
 	big  bool // over compressedCacheMaxEntry: sent as it is compressed, every time
 }
 
@@ -137,9 +179,10 @@ func (c *compressedCache) lookup(key string) (data []byte, keep bool) {
 	if el, ok := c.entries[key]; ok {
 		c.order.MoveToFront(el)
 		e := el.Value.(*compressedEntry)
+		e.used = time.Now()
 		return e.data, !e.big
 	}
-	c.entries[key] = c.order.PushFront(&compressedEntry{key: key})
+	c.entries[key] = c.order.PushFront(&compressedEntry{key: key, used: time.Now()})
 	c.trim()
 	return nil, false
 }
@@ -163,11 +206,24 @@ func (c *compressedCache) store(key string, data []byte) {
 
 func (c *compressedCache) trim() {
 	for c.bytes > compressedCacheBytes || c.order.Len() > compressedCacheEntries {
-		last := c.order.Back()
-		e := last.Value.(*compressedEntry)
-		c.bytes -= len(e.data)
-		delete(c.entries, e.key)
-		c.order.Remove(last)
+		c.removeLast()
+	}
+}
+
+func (c *compressedCache) removeLast() {
+	last := c.order.Back()
+	e := last.Value.(*compressedEntry)
+	c.bytes -= len(e.data)
+	delete(c.entries, e.key)
+	c.order.Remove(last)
+}
+
+// dropIdle forgets what was last asked for before cutoff.
+func (c *compressedCache) dropIdle(cutoff time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for last := c.order.Back(); last != nil && last.Value.(*compressedEntry).used.Before(cutoff); last = c.order.Back() {
+		c.removeLast()
 	}
 }
 

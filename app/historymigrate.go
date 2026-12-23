@@ -81,12 +81,8 @@ func migrateHistory(ctx context.Context, oldPath, newPath string, logf func(stri
 	if newInfo, statErr := os.Stat(newPath); statErr == nil && os.SameFile(oldInfo, newInfo) {
 		return errors.New("the old and the new file are the same")
 	}
-	// Large sorts go to a file next to the new database: the container has no
-	// /tmp.
-	if os.Getenv("SQLITE_TMPDIR") == "" {
-		if err := os.Setenv("SQLITE_TMPDIR", filepath.Dir(newPath)); err != nil {
-			return err
-		}
+	if err := sortFilesIn(filepath.Dir(newPath)); err != nil {
+		return err
 	}
 	registerSQLFunctions()
 	db, err := sql.Open("sqlite", newPath)

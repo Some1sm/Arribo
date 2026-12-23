@@ -1033,20 +1033,20 @@ func (t *MataroTracker) stopDepartures(stopID, lineID, direction any, opts *Obj)
 		result.Set("livePending", true)
 	} else if knownStop {
 		t.stopDeparturesMemoryCache.Set(cacheKey, &stopDepCacheEntry{timestamp: float64(nowMs()), data: result})
-		if t.stopDeparturesMemoryCache.Len() > 200 {
-			now := float64(nowMs())
-			for _, k := range t.stopDeparturesMemoryCache.Keys() {
-				v, _ := t.stopDeparturesMemoryCache.Get(k)
-				if now-v.(*stopDepCacheEntry).timestamp > 60000 {
-					t.stopDeparturesMemoryCache.Delete(k)
-				}
-			}
-			for t.stopDeparturesMemoryCache.Len() > 256 {
-				t.stopDeparturesMemoryCache.DeleteOldest()
-			}
+		t.dropExpiredStopBoards(float64(nowMs()))
+		for t.stopDeparturesMemoryCache.Len() > 256 {
+			t.stopDeparturesMemoryCache.DeleteOldest()
 		}
 	}
 	return result, false
+}
+
+func (t *MataroTracker) dropExpiredStopBoards(now float64) {
+	for _, k := range t.stopDeparturesMemoryCache.Keys() {
+		if v, _ := t.stopDeparturesMemoryCache.Get(k); now-v.(*stopDepCacheEntry).timestamp >= t.stopCacheTtlMs {
+			t.stopDeparturesMemoryCache.Delete(k)
+		}
+	}
 }
 
 // applyOriginRegulation marks a downstream departure whose bus is still

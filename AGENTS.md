@@ -439,7 +439,7 @@ backend was removed on 2026-11-13 after the port was verified against it).
   reported delay, a bus at a terminal, or two trips in one minute give none; the UI says
   "(horari)". The technical telemetry card starts folded.
 - **A GPS gap is a silence between two real fixes, recorded by the worker.** The feed sends
-  a fix about every 30 s; the gap detector in [geo.go](app/geo.go) records a
+  a fix about every 30 s; the gap detector in [gpsgapdetector.go](app/gpsgapdetector.go) records a
   silence of 90 s - 15 min (only when `observedAt` moves forward, so re-emits and
   dead-reckoned positions never count) in `gps_gaps`: last fix before, first fix after,
   duration. Silences at a terminal (`at_terminal`) or while no other bus reported

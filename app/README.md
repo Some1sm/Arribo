@@ -139,8 +139,14 @@ What keeps it there:
   `GOMEMLIMIT=384MiB` as a soft ceiling inside the 600 MiB Compose limit
   (raised from 128 MiB / 400 MiB after Catalonia-wide feeds and a ~635 MB
   history DB pushed live anon RSS to ~192 MiB + ~132 MiB page cache).
-- `memtrim.go`: freed heap goes back to the kernel within 30 s instead of
-  staying resident after a burst.
+- `memtrim.go`: every 30 s, what was only useful for a while is dropped (expired
+  answers, idle compressors), and freed heap or garbage over 8 MiB goes back to
+  the kernel instead of staying resident after a burst.
+- `responsecaches.go`: finished reports are kept while they may still be served
+  and no longer, up to 8 MB per cache. One answer can be megabytes, and there is
+  one per value of a parameter such as `hours`.
+- Sorting files of SQLite go to `DATA_DIR` (`sortfiles.go`): `/tmp` is memory in
+  the container.
 - Parsed JSON is compact (`jsonparse.go`): interned keys and short strings,
   one shared box for small integers, arrays and objects at their exact size.
   Worker results and the datasets are kept in this form.

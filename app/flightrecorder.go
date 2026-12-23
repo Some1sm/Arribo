@@ -528,11 +528,22 @@ func (f *FlightRecorder) getLineStats(lineCode, lineID any) any {
 		data = noLineStats()
 	}
 	fl.data = data
+	f.dropExpiredStats(now)
 	f.statsCache.Set(key, &statsEntry{data: data, timestamp: now})
 	if f.statsCache.Len() > 500 {
 		f.statsCache.DeleteOldest()
 	}
 	return data
+}
+
+// dropExpiredStats forgets the stats too old to be served again; without it
+// every line ever asked for, even one that does not exist, stays.
+func (f *FlightRecorder) dropExpiredStats(now float64) {
+	for _, k := range f.statsCache.Keys() {
+		if v, _ := f.statsCache.Get(k); now-v.(*statsEntry).timestamp >= f.statsCacheTtlMs {
+			f.statsCache.Delete(k)
+		}
+	}
 }
 
 var errNoGateway = errString("No history gateway configured")

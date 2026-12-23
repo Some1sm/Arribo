@@ -297,6 +297,7 @@ func (d *IngestionDaemon) start() {
 	d.after(stop, 1500*time.Millisecond, d.pollCanary)
 	d.every(stop, 5*time.Minute, d.pollCanary)
 	d.every(stop, 60*time.Second, func() { d.checkScheduleDriftSchedule(d.nowMsF()) })
+	d.every(stop, time.Minute, d.w.siri.dropExpired)
 	d.every(stop, 30*time.Second, d.writeRailVisits)
 	d.every(stop, 30*time.Second, d.writeRailCancels)
 	d.every(stop, 30*time.Second, d.writeRailPlatforms)
