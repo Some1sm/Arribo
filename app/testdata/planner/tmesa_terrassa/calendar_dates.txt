@@ -1,0 +1,3 @@
+service_id,date,exception_type
+8909aadf-d12b-403e-bc2c-ee7cccb4d233,20260421,1
+8909aadf-d12b-403e-bc2c-ee7cccb4d233,20260501,1

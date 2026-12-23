@@ -1,0 +1,5 @@
+route_id,agency_id,route_short_name,route_long_name,route_type
+0576,A,L0576,Llívia-Puigcerdà-la Seu d'Urgell-Lleida,3
+0619,A,L0619,(A1) Sabadell-Barberà del Vallès-Barcelona,3
+0620,A,L0620,(C1) Sabadell - Castellar del Vallès,3
+0109,A,L0109,(N80) Barcelona - Mataró (SN),3
