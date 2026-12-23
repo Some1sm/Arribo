@@ -26,6 +26,7 @@ type tripPattern struct {
 	path   [][2]float64
 	cum    []float64
 	alongM []float64 // of each stop
+	asked  bool      // for a trip since the last keep
 }
 
 type plannedTrip struct {
@@ -78,12 +79,22 @@ func (c *tripBook) trip(ctx context.Context, id string) (*plannedTrip, error) {
 	return t, err
 }
 
-// keep forgets every trip but those of the latest answer.
+// keep forgets every trip but those of the latest answer, and the patterns that
+// neither one of them follows nor a trip asked for since the last time: Monbus
+// looks at trips it does not keep, again at the next answer.
 func (c *tripBook) keep(used map[string]bool) {
-	for id := range c.trips {
+	for id, t := range c.trips {
 		if !used[id] {
 			delete(c.trips, id)
+		} else if t != nil {
+			t.pat.asked = true
 		}
+	}
+	for key, p := range c.patterns {
+		if !p.asked {
+			delete(c.patterns, key)
+		}
+		p.asked = false
 	}
 }
 
@@ -131,6 +142,7 @@ func (c *tripBook) load(ctx context.Context, id string) (*plannedTrip, error) {
 		p.place(pts)
 		c.patterns[key.String()] = p
 	}
+	p.asked = true
 	t.pat = p
 	t.fillSecs()
 	return t, nil
