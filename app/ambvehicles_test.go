@@ -2804,3 +2804,28 @@ func TestAmbNextTerminalDepartureBoardableAndConcurrentInit(t *testing.T) {
 		}
 	})
 }
+
+// A bus's answer has its keys where the ambKV positions say, with no room for
+// more, and what is filled in for one answer does not stay for the next.
+func TestAmbAnswerIsBuiltAnew(t *testing.T) {
+	now := time.Now()
+	rec := precomputeAmbCatalogVeh(ambVeh{Line: "X9", VehID: "7", Lat: 41.4, Lon: 2.1, ObservedAt: now}, now, ambOperator, nil, rtRoute{}, false)
+	kvs := rec.answer()
+	for i, key := range map[int]string{
+		ambKVDirection: "direction", ambKVDirectionID: "directionId", ambKVDestination: "destination",
+		ambKVBearing: "bearing", ambKVPredictionAgeSec: "predictionAgeSec", ambKVAgeSec: "ageSec",
+		ambKVDelayMins: "delayMins", ambKVDelayMinutes: "delayMinutes", ambKVDelayStatus: "delayStatus",
+		ambKVDelayBadgeText: "delayBadgeText",
+	} {
+		if kvs[i].k != key {
+			t.Errorf("key %d is %q, want %q", i, kvs[i].k, key)
+		}
+	}
+	if len(kvs) != cap(kvs) {
+		t.Errorf("%d keys in room for %d", len(kvs), cap(kvs))
+	}
+	first := rec.toJSON(now, map[string]ambVehTripLive{"7": {delayMins: 4, hasDelay: true}})
+	if first.Get("delayMins") != 4.0 || rec.toJSON(now, nil).Get("delayMins") != nil {
+		t.Error("a delay must be in its answer only")
+	}
+}
