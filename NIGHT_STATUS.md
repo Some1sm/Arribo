@@ -17,7 +17,7 @@ Builds to compare: `/home/some1sm/arribo-night/night2/start-musl/` (starting poi
 
 ## Next
 
-The six parts are done and checked; the result is in [NIGHT_REPORT.md](NIGHT_REPORT.md). What goes live is decided by the owner of the repository. After it, on the same branch: the memory list of `docs/RAM_HANDOFF.md`.
+The six parts are done and checked; the result is in [NIGHT_REPORT.md](NIGHT_REPORT.md). The memory list ([docs/RAM_HANDOFF.md](docs/RAM_HANDOFF.md), section 3a) is done too. What goes live is decided by the owner of the repository.
 
 ## Decisions
 
@@ -34,6 +34,7 @@ The six parts are done and checked; the result is in [NIGHT_REPORT.md](NIGHT_REP
 
 ## Failed or left out
 
+- From the memory list: R7, R17, R21, W3, W5 brought nothing or made something worse; the figures are in section 3a.
 - "The filter is forgotten" was not a fault: it is in a cookie.
 - `docs/TRACKING.md` has counts from a running server: make it again against production after a deploy.
 - `GOGC=40` and loading fonts at low priority brought nothing: undone.

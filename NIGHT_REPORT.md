@@ -1,6 +1,6 @@
 **Safe to merge.** Every target is met and nothing a visitor waits for got slower beyond the variation between runs; the two costs are named below. The branch also carries the 5 commits of `dev` that production does not have yet (speed limits, company names, Tordera and Torredembarra). Nothing is live: `main`, `dev` and the server were not touched.
 
-Branch `night2`, on top of `dev`; every commit builds. "Before" is the last commit of `dev`, measured on this computer in the same session. A first version of this report called the branch finished with one planner trip wrong and three things slower; those are fixed now.
+Branch `night2`, on top of `dev`; every commit builds. "Before" is the last commit of `dev`, measured on this computer in the same session. A first version of this report called the branch finished with one planner trip wrong and three things slower; those are fixed now, and the memory list ([RAM_HANDOFF.md](docs/RAM_HANDOFF.md)) is done on top.
 
 ## 1. Targets
 
@@ -10,7 +10,7 @@ Branch `night2`, on top of `dev`; every commit builds. "Before" is the last comm
 | 2. Days FGC's trains disappear | at least 1 | 0 in a simulated day with restarts | met |
 | 2. Names all in capitals | 95 | 0 | met |
 | 3. Lines neither shown nor explained | unknown | 0 | met |
-| 4. Highest memory, many visitors | 124 MB | 101.4, 102.2 and 104.8 MB | met (103) in the middle run, not in every run |
+| 4. Highest memory, many visitors | 124 MB | 96.9, 97.5 and 98.3 MB | met (103) |
 | 4. L3, slow 4G, first visit | 3.14 s | 2.30 s | met (2.5) |
 | 4. Change theme / language, 6x slower | 186 / 151 ms | 36 / 46 ms | met |
 | 4. Start of `/plan`: first paint / ready | 300 / 493 ms | 280 / 418 ms | met |
@@ -20,9 +20,11 @@ Branch `night2`, on top of `dev`; every commit builds. "Before" is the last comm
 
 **Also faster:** planner, all 290 trips 7.6 → 3.2 s (typical one 16 → 8 ms, 216 faster); first trip after a start 104 → 11 ms; home page 6.9 → 5.1 s on slow 4G and 1.60 → 1.14 s on a second visit; planner results on slow 4G 2.6 → 1.9 s; sorting a table in Dades 54 → 37 ms; 30-day incidents 407 → 348 ms; start of the server 2.3 → 1.2 s; Go tests in a deploy 67 → 34 s. Most pages also hold up a tap for less time while they start.
 
+**Memory, worst case:** after 30 different reports and four vague searches the server kept 202 MB; now 98. Its highest figure falls from 301 to 200 MB. In the browser, the map's pictures take 16 MB on a phone instead of 25, and 16 instead of 31 after opening a line. Measured without live feeds: the real server will show other figures.
+
 **What it costs:**
 - The timetables take 22% more disk (740 → 904 MB), and are all imported again once after going live.
-- One trip of the 290 (`mataro-07`) takes 5.2 ms instead of 3.5.
+- One trip of the 290 (`mataro-07`) takes 5 ms instead of 3.5, and `typed-04` 17 instead of 14.
 
 **About L3:** the test loads bigger Google fonts than a phone gets. With real ones the page was already at about 2.4 s, so expect a small gain there, not 0.8 s.
 
@@ -54,26 +56,27 @@ A phone held sideways finally shows the map:
 
 ![Planner](docs/history/night2/planner-girona.jpg)
 
-Also: AVE and Avant lines ([picture](docs/history/night2/ave.jpg)); names written normally and no longer cut; the timetable opens on your direction; "Plan" leaves from that exact stop; Dades has one period selector, says since when it has data ([picture](docs/history/night2/dades-since.jpg)) and gives no percentage below 10 observations; when FGC refuses us the page says so; no page asks Google for anything.
+Also: after opening a line and going back, the map moves smoothly again (its background worker used to be lost); AVE and Avant lines ([picture](docs/history/night2/ave.jpg)); names written normally and no longer cut; the timetable opens on your direction; "Plan" leaves from that exact stop; Dades has one period selector, says since when it has data ([picture](docs/history/night2/dades-since.jpg)) and gives no percentage below 10 observations; when FGC refuses us the page says so; no page asks Google for anything.
 
 ## 4. Checks
 
 | Check | Result |
 | --- | --- |
-| gofmt, vet, Go tests, race test | pass, 1,483 of 1,483 |
-| Web: types, lint, tests, build | pass, 888 |
+| gofmt, vet, Go tests, race test | pass, 1,509 of 1,509 |
+| Web: types, lint, tests, build | pass, 897 |
 | Syntax, lint, Node suites, docs | pass, 25 of 25 suites |
 | 290 planner trips, with and without the AVE | 0 wrong; 9 are on days some timetables do not reach |
-| Old and new server, 13,305 requests, 4 scenarios | 710 differ, all explained below |
+| Old and new server, 13,305 requests, 4 scenarios | 712 differ, all explained below; the memory work added none of its own |
 | Page load, 7 pages, 3 connections, first and second visit | ready sooner or the same (within 3%, 20 ms) everywhere |
 | Real browser, 17 views, old and new | no page errors, no failed requests |
-| Fresh review of every part, and again of the speed work | all real findings fixed (the last review found two) |
+| Fresh review of every part, and again of the speed work | all real findings fixed; the memory review found one, minor |
 
 **The differences:** the list of lines, their names, search order, planner answers, simplified overview paths, the Sarbus source, equal figures now in a fixed order, no ranking below 10 observations, and feeds that only predict no longer say "0 vehicles". Set apart on purpose: the page files, the security header (no Google) and the new `/api/analytics/since`. This comparison also found a real fault, now fixed: 4 of 93 trains would have lost their wheelchair access and unit.
 
 **Not verified:**
 - Live Renfe long-distance positions and delays, and the ATM and Sant Cugat downloads (they need our key).
-- The new deploy job on the real runner, a real phone, a real screen reader.
+- Memory with live feeds on: the parts that only fill with live buses were tested with recorded or generated data.
+- The new deploy job on the real runner (its race tests now start after the others, to need less memory), a real phone, a real screen reader.
 - Walks: a straight line with a detour, so a river or motorway in between is not noticed.
 - Nine trips on days some timetables do not reach yet: the planner uses the same weekday and does not say so.
 - The new import of every timetable, on the real server.

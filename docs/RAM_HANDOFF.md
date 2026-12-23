@@ -93,17 +93,21 @@ Same data and requests for the three columns, no live feeds, then the worst case
 
 | | `dev` (before the night) | `night2` before this list | `night2` now |
 | --- | --- | --- | --- |
-| After the start | 127 | 109 | 86 |
-| After the home page's requests | 160 | 118 | 95 |
-| After 42 planner trips | 253 | 197 | 184 |
-| After the reports, 35 s later | 166 | 115 | 92 |
-| 30 network reports with other `hours`, 35 s later | 199 | 171 | 94 |
-| After 4 vague searches, 130 s later | 202 | 130 | **84** |
-| Highest of all | 301 | 250 | **186** |
+| After the start | 127 | 109 | 95 |
+| After the home page's requests | 160 | 118 | 107 |
+| After 42 planner trips | 253 | 197 | 189 |
+| After the reports, 35 s later | 166 | 115 | 126 |
+| 30 network reports with other `hours`, 35 s later | 199 | 171 | 114 |
+| After 4 vague searches, 130 s later | 202 | 130 | **98** |
+| Highest of all | 301 | 250 | **200** |
+
+One run of each; the last column is the higher of two. Runs of the same build differ by up to 25 MiB at a step, which is all there is
+to "35 s later". The official test of this branch (many visitors at once, highest figure, three runs): 101.4, 102.2 and 104.8 MiB before
+this list, 96.9, 97.5 and 98.3 now.
 
 | Id | Result |
 | --- | --- |
-| R1 | Done with 512 KB, not 256: nearly the same memory (planner step 164 against 161, from 212), and the planner takes 4% longer instead of 11%. |
+| R1 | Done with 1 MB, not 256 KB. 256 KB made the planner 11% slower; 512 KB 3-4%, and one search 7 ms. With 1 MB it is 0.6% and the memory falls by 15–35 MiB of the 20–50 that 256 KB gives. |
 | R2 | Done (`app/responsecaches.go`): dropped on insert and every 30 s, at most 8 MB per cache. The largest real report counts as 2.2 MB. |
 | R3 | Done differently: not keeping a vague search made repeating it 30% slower, so the last one is kept, for one minute. |
 | R4 | Done but for two parts. The brotli window stays, so answers do not grow; the cache of compressed answers keeps its 6 MB but forgets after 10 minutes. |
