@@ -86,3 +86,20 @@ func cityBusHours(at int64) bool {
 	h := time.Unix(at, 0).In(madrid).Hour()
 	return h >= 6 && h < 22
 }
+
+// railQuickEnough is whether the first, short look already holds the answer:
+// every journey arriving by until was seen, so a full list of them, one of
+// them without changes, is the list the whole window would give.
+func railQuickEnough(itins []railItin, until int64, preference string) bool {
+	if preference == "least_walking" || len(itins) < railPlanMaxResults {
+		return false
+	}
+	direct := false
+	for _, it := range itins {
+		if it.Arrive > until {
+			return false
+		}
+		direct = direct || len(it.Legs) == 1
+	}
+	return direct
+}

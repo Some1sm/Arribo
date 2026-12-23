@@ -40,6 +40,7 @@ var (
 const (
 	railPlanLeaveWindow     = 4 * 3600  // seconds after the departure instant
 	railPlanArriveWindow    = 8 * 3600  // seconds after the departure instant
+	railPlanQuickWindow     = 3 * 1800  // first look: all that arrives this soon
 	railPlanExtLeaveWindow  = 12 * 3600 // fallback overnight/morning window when no trips found
 	railPlanExtArriveWindow = 16 * 3600
 	railPlanLiveWindow      = railDepWindowSec // max seconds ahead of now for live cancellations/delays
@@ -638,24 +639,22 @@ const railLegsUnionMaxStops = 64
 // temporary B-tree sort. Above railLegsUnionMaxStops it falls back to IN (...).
 func buildRailLegsSQL(activeCTE string, activeArgs []any, ids []string, leaving bool, lo, hi int64) (string, []any) {
 	anchor, other, timeCol, cmp := "a", "b", "a.departure_sec", "b.stop_sequence > a.stop_sequence"
-	boardTimeExpr, alightTimeExpr, orderPos := "a.departure_sec", "COALESCE(b.arrival_sec, b.departure_sec)", "10"
+	boardTimeExpr, alightTimeExpr, orderPos := "a.departure_sec", "COALESCE(b.arrival_sec, b.departure_sec)", "6"
 	if !leaving {
 		anchor, other, timeCol, cmp = "b", "a", "b.arrival_sec", "a.stop_sequence < b.stop_sequence"
-		boardTimeExpr, alightTimeExpr, orderPos = "COALESCE(a.departure_sec, a.arrival_sec)", "b.arrival_sec", "16"
+		boardTimeExpr, alightTimeExpr, orderPos = "COALESCE(a.departure_sec, a.arrival_sec)", "b.arrival_sec", "8"
 	}
 
+	// Names and places of the stops are not joined: the same few stops repeat on
+	// thousands of rows, so they are read once per timetable (doorStops).
 	selectPrefix := `SELECT ` + anchor + `.trip_id, COALESCE(NULLIF(r.short_name, ''), r.route_id), COALESCE(tr.headsign, ''), COALESCE(tr.direction_id, -1),
-		      a.stop_id, COALESCE(sa.name, a.stop_id), COALESCE(NULLIF(sa.parent_station, ''), a.stop_id), COALESCE(sa.lat, 0), COALESCE(sa.lon, 0),
-		      ` + boardTimeExpr + `,
-		      b.stop_id, COALESCE(sb.name, b.stop_id), COALESCE(NULLIF(sb.parent_station, ''), b.stop_id), COALESCE(sb.lat, 0), COALESCE(sb.lon, 0),
-		      ` + alightTimeExpr + `,
+		      a.stop_id, ` + boardTimeExpr + `,
+		      b.stop_id, ` + alightTimeExpr + `,
 		      b.stop_sequence - a.stop_sequence
 		    FROM stop_times ` + anchor + `
 		    JOIN trips tr ON tr.trip_id = ` + anchor + `.trip_id
 		    JOIN routes r ON r.route_id = tr.route_id
-		    JOIN stop_times ` + other + ` ON ` + other + `.trip_id = ` + anchor + `.trip_id AND ` + cmp + `
-		    LEFT JOIN stops sa ON sa.stop_id = a.stop_id
-		    LEFT JOIN stops sb ON sb.stop_id = b.stop_id`
+		    JOIN stop_times ` + other + ` ON ` + other + `.trip_id = ` + anchor + `.trip_id AND ` + cmp
 
 	var qb strings.Builder
 	qb.WriteString("WITH active(service_id) AS (\n\t\t    ")
@@ -808,6 +807,8 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 		    EXCEPT SELECT service_id FROM calendar_dates WHERE date = ? AND exception_type = 2`
 	}
 	interner := newRailStringInterner(agency)
+	headsigns := railTidyNames{}
+	stops := railStopsOf(ctx, agency, t)
 	queryDay := func(dst *[]railLeg, day time.Time, activeCTE string, activeArgs []any) error {
 		date := day.Format("20060102")
 		ref, err := gtfsServiceDayRef(date)
@@ -826,8 +827,7 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 		var bsec, asec sql.NullInt64
 		scanDst := []any{
 			&l.Trip, &l.Line, &l.Headsign, &l.Dir,
-			&l.BoardStop, &l.BoardName, &l.BoardKey, &l.BoardLat, &l.BoardLon, &bsec,
-			&l.AlightStop, &l.AlightName, &l.AlightKey, &l.AlightLat, &l.AlightLon, &asec, &l.Stops,
+			&l.BoardStop, &bsec, &l.AlightStop, &asec, &l.Stops,
 		}
 		for rows.Next() {
 			l = railLeg{}
@@ -839,6 +839,9 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 			if !bsec.Valid || !asec.Valid {
 				continue
 			}
+			board, alight := stops.stop(l.BoardStop), stops.stop(l.AlightStop)
+			l.BoardName, l.BoardKey, l.BoardLat, l.BoardLon = board.name, board.key, board.lat, board.lon
+			l.AlightName, l.AlightKey, l.AlightLat, l.AlightLon = alight.name, alight.key, alight.lat, alight.lon
 			if suppressedLines != nil {
 				if _, suppressed := suppressedLines[l.Line]; suppressed {
 					continue
@@ -858,9 +861,8 @@ func (t *rtTimetable) railLegsQueryWithPlatforms(ctx context.Context, agency str
 			l.Agency = agency
 			l.Trip = interner.intern(l.Trip)
 			l.Line = interner.intern(l.Line)
-			l.Headsign = interner.intern(tidyName(l.Headsign))
-			l.BoardStop, l.BoardName = interner.intern(l.BoardStop), interner.intern(tidyName(l.BoardName))
-			l.AlightStop, l.AlightName = interner.intern(l.AlightStop), interner.intern(tidyName(l.AlightName))
+			l.Headsign = headsigns.tidy(l.Headsign)
+			l.BoardStop, l.AlightStop = interner.intern(l.BoardStop), interner.intern(l.AlightStop)
 			l.BoardKey, l.AlightKey = interner.internKey(l.BoardKey), interner.internKey(l.AlightKey)
 			l.Board, l.Alight = refUnix+bsec.Int64, refUnix+asec.Int64
 			*dst = appendRailLeg(*dst, l)
@@ -1353,7 +1355,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		first = applyLiveRailDelays(first, now)
 		second = applyLiveRailDelays(second, now)
 		itins := combineRailLegs(first, second, expOrigins, expDests, depart, speed, maxWalk, preference)
-		if len(itins) == 0 && preference != "direct_only" && len(first) > 0 && len(second) > 0 && ctx.Err() == nil {
+		if len(itins) == 0 && leaveWin > railPlanQuickWindow && preference != "direct_only" && len(first) > 0 && len(second) > 0 && ctx.Err() == nil {
 			bridgeByAgency := bridgeStopsForSecond(second)
 			maps.DeleteFunc(bridgeByAgency, func(ag string, _ []string) bool { return k.timetableExpired(ctx, ag, now) })
 			if len(bridgeByAgency) > 0 {
@@ -1445,7 +1447,12 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		return itins, nil
 	}
 
-	itins, queryErr := runPlan(railPlanLeaveWindow, railPlanArriveWindow)
+	// Most trips are settled by what arrives soon; only the others read the
+	// whole window.
+	itins, queryErr := runPlan(railPlanQuickWindow, railPlanQuickWindow)
+	if queryErr == nil && !railQuickEnough(itins, depart+railPlanQuickWindow, preference) {
+		itins, queryErr = runPlan(railPlanLeaveWindow, railPlanArriveWindow)
+	}
 	if queryErr != nil {
 		return nil, queryErr
 	}

@@ -22,35 +22,70 @@ type railDoorStop struct {
 	lat, lon float64
 }
 
-type railDoorList struct {
-	of    *rtTimetable
-	stops []railDoorStop // by latitude
+// railStop is what a ride says of a stop it starts or ends at.
+type railStop struct {
+	name, key string // tidied name; station (the parent stop, or itself)
+	lat, lon  float64
 }
 
-var railDoorStops sync.Map // agency -> *railDoorList, replaced with its timetable
+// railStops are a timetable's stops, read once for each imported file.
+type railStops struct {
+	of   *rtTimetable
+	byID map[string]railStop
+	door []railDoorStop // those some trip calls at, by latitude
+}
 
-func doorStopsOf(ctx context.Context, agency string, t *rtTimetable) []railDoorStop {
-	if v, ok := railDoorStops.Load(agency); ok && v.(*railDoorList).of == t {
-		return v.(*railDoorList).stops
+// stop is the one with that id; one the file does not describe is its own name.
+func (r *railStops) stop(id string) railStop {
+	if s, ok := r.byID[id]; ok {
+		return s
 	}
-	rows, err := t.db.QueryContext(ctx, `SELECT stop_id, COALESCE(name, stop_id), lat, lon FROM stops
-	  WHERE lat != 0 AND EXISTS (SELECT 1 FROM stop_times st WHERE st.stop_id = stops.stop_id) ORDER BY lat`)
+	return railStop{name: tidyName(id), key: id}
+}
+
+var railStopCache sync.Map // agency -> *railStops, replaced with its timetable
+
+func railStopsOf(ctx context.Context, agency string, t *rtTimetable) *railStops {
+	if v, ok := railStopCache.Load(agency); ok && v.(*railStops).of == t {
+		return v.(*railStops)
+	}
+	out := &railStops{of: t, byID: map[string]railStop{}}
+	rows, err := t.db.QueryContext(ctx, `SELECT stop_id, COALESCE(name, stop_id), COALESCE(NULLIF(parent_station, ''), stop_id),
+	    COALESCE(lat, 0), COALESCE(lon, 0), EXISTS (SELECT 1 FROM stop_times st WHERE st.stop_id = stops.stop_id)
+	  FROM stops ORDER BY lat`)
 	if err != nil {
-		return nil
+		return out
 	}
 	defer rows.Close()
-	var out []railDoorStop
 	for rows.Next() {
-		var s railDoorStop
-		if rows.Scan(&s.id, &s.name, &s.lat, &s.lon) == nil {
-			out = append(out, s)
+		var id string
+		var s railStop
+		var used bool
+		if rows.Scan(&id, &s.name, &s.key, &s.lat, &s.lon, &used) != nil {
+			continue
 		}
+		if used && s.lat != 0 {
+			out.door = append(out.door, railDoorStop{id, s.name, s.lat, s.lon})
+		}
+		s.name = tidyName(s.name)
+		out.byID[id] = s
 	}
-	if rows.Err() != nil {
-		return nil
+	if rows.Err() == nil {
+		railStopCache.Store(agency, out)
 	}
-	railDoorStops.Store(agency, &railDoorList{t, out})
 	return out
+}
+
+// railTidyNames tidies each headsign once, not on every row that carries it.
+type railTidyNames map[string]string
+
+func (c railTidyNames) tidy(raw string) string {
+	s, ok := c[raw]
+	if !ok {
+		s = tidyName(raw)
+		c[raw] = s
+	}
+	return s
 }
 
 // addDoorStops adds to the ends of a point the stops right by it of every
@@ -76,7 +111,7 @@ func (k *Worker) addDoorStops(ctx context.Context, ends map[string]railEnd) {
 			if err != nil {
 				return
 			}
-			all := doorStopsOf(ctx, ag, t)
+			all := railStopsOf(ctx, ag, t).door
 			from := sort.Search(len(all), func(i int) bool { return all[i].lat >= lat-span })
 			var near []railEnd
 			for _, s := range all[from:] {
