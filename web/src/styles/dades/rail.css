@@ -172,8 +172,8 @@ body[data-dades-scope="bus"] #operators-section { display: none !important; }
 .op-name { margin: 0; font-size: 0.95rem; font-weight: 700; color: var(--text-primary); }
 .op-method { margin: 0; font-size: 0.78rem; color: var(--text-secondary); line-height: 1.45; }
 .op-inline-chip { margin-left: var(--space-2); vertical-align: middle; }
-.op-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: var(--space-3); }
-.op-kpis .kpi { padding: var(--space-3) var(--space-4); }
+.op-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.9rem), 1fr)); gap: var(--space-3); }
+.op-kpis .kpi { padding: var(--space-3) var(--space-4); overflow-wrap: anywhere; }
 .op-kpis .kpi-value { font-size: 1.15rem; }
 .op-ontime { color: var(--punct-on-time); }
 .op-early { color: var(--punct-early); }

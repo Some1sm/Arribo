@@ -87,11 +87,11 @@ export function Toolbar(props: { state: DadesState }) {
         <div class={['observatori-csv-actions dades-bus-tool dades-bus-scope-only', { 'u-hidden': !usesPeriod(props.state.view()) }]}>
           <a href={csv('visits.csv')} class="btn btn-secondary btn-csv-export" download="" title={t('dades.csvVisitsTitle')}>
             <DownloadIcon />
-            <span>{t('dades.csvVisits')}</span>
+            <span><span class="csv-word">CSV </span>{t('dades.csvVisits')}</span>
           </a>
           <a href={csv('csv')} class="btn btn-secondary btn-csv-export" download="" title={t('dades.csvSamplesTitle')}>
             <DownloadIcon />
-            <span>{t('dades.csvSamples')}</span>
+            <span><span class="csv-word">CSV </span>{t('dades.csvSamples')}</span>
           </a>
         </div>
       </div>

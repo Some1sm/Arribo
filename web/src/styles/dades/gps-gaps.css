@@ -328,9 +328,7 @@
 .gps-gaps-item-main strong {
   font-size: 0.82rem;
   color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .gps-gaps-item-main .observatori-line-badge {

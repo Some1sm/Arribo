@@ -94,10 +94,6 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
-  .incident-filter-options--period {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
   .incident-filter-options .incident-filter-pill {
     justify-content: center;
     min-width: 0;

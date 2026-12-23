@@ -25,8 +25,8 @@ export function StopRow(props: { stop: StopDelay; rank: number; colors: LineColo
             #{props.rank}
           </span>
           <span class="observatori-stop-name" title={st().stopName}>{st().stopName}</span>
-          <span class="dades-obs">{t('dades.contrastVisitsTip', { n: st().arrivalCount ?? 0 })}</span>
           <span class="observatori-mobile-only observatori-mobile-line-badge" style={chip()}>{st().lineCode}</span>
+          <span class="dades-obs">{t('dades.contrastVisitsTip', { n: st().arrivalCount ?? 0 })}</span>
         </div>
       </td>
       <td class="observatori-col-desktop observatori-cell-center-bold">

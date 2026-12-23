@@ -221,6 +221,11 @@
   gap: var(--space-2);
 }
 
+@media (max-width: 768px) {
+  .observatori-toolbar .btn-csv-export { padding-inline: var(--space-3); gap: var(--space-1); }
+  .csv-word { display: none; }
+}
+
 /* Observatori Controls Toolbar & Docks */
 .observatori-filter-toolbar {
   display: flex;
@@ -240,6 +245,8 @@
 .observatori-filter-group,
 .observatori-mode-toggle-group {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   background: var(--bg-main);
   padding: 2px 3px;
