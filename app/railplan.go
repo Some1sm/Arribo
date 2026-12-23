@@ -1131,6 +1131,8 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		return railEndsFor(o.Str("name"), lat, lon, true, maxWalk)
 	}
 	origins, dests := end("from"), end("to")
+	k.addDoorStops(ctx, origins)
+	k.addDoorStops(ctx, dests)
 	expired := k.dropExpiredEnds(ctx, dests, now, k.dropExpiredEnds(ctx, origins, now, nil))
 	if len(origins) == 0 || len(dests) == 0 {
 		return O("itineraries", []any{}, "originFound", len(origins) > 0, "destFound", len(dests) > 0, "expired", expired), nil
