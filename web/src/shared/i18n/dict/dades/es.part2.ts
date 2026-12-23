@@ -79,6 +79,7 @@ export default {
   'dades.incEyebrow': 'Mataró Bus',
   'dades.incTitle': 'Retrasos grandes',
   'dades.incIntro': 'Retrasos según Avanza. Los de {min} a 24 min están en el ranking; los de 25 min o más, aparte, porque a menudo son errores de los datos. Por qué pasan no lo sabemos.',
+  'dades.healthEstimated': '{n} est./prev.',
   'dades.incPeriod24h': '24 horas',
   'dades.incPeriod48h': '48 horas',
   'dades.incPeriod7d': '7 días',

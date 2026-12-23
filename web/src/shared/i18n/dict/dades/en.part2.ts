@@ -79,6 +79,7 @@ export default {
   'dades.incEyebrow': 'Mataró Bus',
   'dades.incTitle': 'Large delays',
   'dades.incIntro': 'Delays as reported by Avanza. Those of {min} to 24 min are in the ranking; those of 25 min or more are apart, as they are often data errors. We do not know why they happen.',
+  'dades.healthEstimated': '{n} est./pred.',
   'dades.incPeriod24h': '24 hours',
   'dades.incPeriod48h': '48 hours',
   'dades.incPeriod7d': '7 days',

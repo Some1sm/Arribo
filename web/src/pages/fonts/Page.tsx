@@ -6,6 +6,7 @@ import { fetchLines } from '../../shared/api/lines';
 import { locale, t } from '../../shared/i18n/runtime';
 import { commonNs } from '../../shared/i18n/ns/common';
 import { staticNs } from '../../shared/i18n/ns/static';
+import { serverText } from '../../shared/i18n/serverText';
 import { setFooterOperators } from '../../shared/ui/chrome';
 import { usePageTitle } from '../../shared/ui/mountPage';
 import { StaticShell } from '../../shared/ui/StaticShell';
@@ -87,7 +88,7 @@ export default function SourcesPage() {
                     return (
                       <article class="source-card">
                         <h3 class="source-card-title">{op.name || op.id}</h3>
-                        <p class="source-card-attribution">{linkify(attribution + some)}</p>
+                        <p class="source-card-attribution">{linkify(serverText(staticNs, 'sources.server.', attribution + some))}</p>
                         <div class="source-card-meta" data-tier={tierClass(op)}>
                           <span class="source-card-tier">{tierLabel(op)}</span>
                           <Show when={lines() > 0}>

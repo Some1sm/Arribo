@@ -79,6 +79,7 @@ export default {
   'dades.incEyebrow': 'Mataró Bus',
   'dades.incTitle': 'Retards grans',
   'dades.incIntro': 'Retards segons Avanza. Els de {min} a 24 min són al rànquing; els de 25 min o més, a part, perquè sovint són errors de les dades. Per què passen no ho sabem.',
+  'dades.healthEstimated': '{n} est./prev.',
   'dades.incPeriod24h': '24 hores',
   'dades.incPeriod48h': '48 hores',
   'dades.incPeriod7d': '7 dies',

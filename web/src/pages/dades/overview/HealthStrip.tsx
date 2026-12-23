@@ -11,7 +11,7 @@ export function HealthStrip(props: { model: ReportModel; onJump: (id: string) =>
     const measured = kpiSummary(agencies()).measuredOpsCount;
     const estimated = Math.max(0, agencies().length - measured);
     return estimated > 0
-      ? `${t('dades.allKpiMeasuredSub', { n: measured })} · ${estimated} est./prev. · ${t('dades.healthStripHint')}`
+      ? `${t('dades.allKpiMeasuredSub', { n: measured })} · ${t('dades.healthEstimated', { n: estimated })} · ${t('dades.healthStripHint')}`
       : t('dades.healthStripHint');
   };
   const Pill = (p: { a: () => AgencyStats }) => {

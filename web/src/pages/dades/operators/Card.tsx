@@ -2,6 +2,8 @@
 import { For, Show } from 'solid-js';
 import type { Operator } from '../../../shared/api/analytics';
 import { t } from '../../../shared/i18n/runtime';
+import { dadesNs } from '../../../shared/i18n/ns/dades';
+import { serverText } from '../../../shared/i18n/serverText';
 import { BucketBar } from '../common/BucketBar';
 import { TableScroll } from '../common/TableScroll';
 import { MethodLine, TierChip } from '../common/TierChip';
@@ -188,16 +190,17 @@ function Figures(props: { controller: OperatorsController; operator: Operator })
 export function OperatorCard(props: { controller: OperatorsController; operator: Operator; onJump: (id: string) => void }) {
   const op = () => props.operator;
   const timetable = () => op().tier === 'timetable';
+  const source = () => op().source && serverText(dadesNs, 'dades.server.', op().source!);
   return (
     <article class="card-inset op-operator" aria-labelledby={`op-${op().id}`} data-operator-tier={op().tier}>
       <header class="op-card-header">
         <div class="op-card-head">
           <div class="op-head-title">
             <h4 id={`op-${op().id}`} class="op-name">{op().name}</h4>
-            <TierChip tier={op().tier} title={op().source} />
+            <TierChip tier={op().tier} title={source()} />
           </div>
           <Show when={!op().tier}>
-            <span class="chip chip-scheduled" title={op().source}>{t('ops.realtimeForecast')}</span>
+            <span class="chip chip-scheduled" title={source()}>{t('ops.realtimeForecast')}</span>
           </Show>
         </div>
         <MethodLine method={op().method} />
@@ -210,7 +213,7 @@ export function OperatorCard(props: { controller: OperatorsController; operator:
       <Show when={op().source}>
         <details class="op-source">
           <summary>{t('ops.sourceQuestion')}</summary>
-          <p>{op().source}</p>
+          <p>{source()}</p>
         </details>
       </Show>
       <div class="op-card-footer">

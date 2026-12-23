@@ -154,6 +154,12 @@ const dict = {
   'plan.guideCloseTitle': 'Tancar guia',
   'plan.guidePrev': '← Pas anterior',
   'plan.guideNextStatic': 'Següent pas →',
+  'plan.server.noOrigin': 'No hem trobat la parada d\'origen.',
+  'plan.server.noDest': 'No hem trobat la parada de destinació.',
+  'plan.server.sameStop': 'L\'origen i la destinació són la mateixa parada.',
+  'plan.server.badParams': 'Paràmetres del trajecte no vàlids.',
+  'plan.server.badDate': 'Data o hora no vàlida',
+  'plan.server.noSuchTime': 'Data o hora inexistent a Europe/Madrid',
 } as const;
 
 export default dict;
