@@ -114,6 +114,24 @@ describe('the routes are stroked by a worker', () => {
     expect(worker.views.at(-1)!.view.scale).toBe(256 * 2 ** 10);
   });
 
+  it('asks for nothing while the map has no size, and draws again when it has one', () => {
+    const worker = open();
+    worker.finish();
+    const asked = worker.views.length;
+    const hidden = vi.spyOn(map, 'getSize').mockReturnValue(L.point(0, 0));
+    // Another view hides the map: the worker cannot take a picture of no size.
+    layer.draw();
+    expect(worker.views).toHaveLength(asked);
+    expect([canvas().width, canvas().height]).toEqual([0, 0]);
+    hidden.mockRestore();
+    layer.draw();
+    expect(worker.views).toHaveLength(asked + 1);
+    expect(worker.views.at(-1)!.view.width).toBeGreaterThan(0);
+    worker.finish();
+    expect(canvas().width).toBeGreaterThan(0);
+    expect(worker.terminate).not.toHaveBeenCalled();
+  });
+
   it('paints on the page when the worker cannot load, and stops it with the map', () => {
     const worker = open();
     const old = canvas();
