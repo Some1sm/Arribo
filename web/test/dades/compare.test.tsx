@@ -134,6 +134,14 @@ describe('/dades comparison', () => {
     expect($('[data-cmp-wait]')).toBeNull();
   });
 
+  it('says when the limit of a section is not known', async () => {
+    const [direction] = SPEEDS.directions;
+    const { limitLow: _low, limitHigh: _high, limitKnownPct: _known, overLimit: _over, ...bare } = direction!.sections[0]!;
+    await open('?compara=mataro:L1', { ...SPEEDS, directions: [{ ...direction, sections: [bare] }] });
+    await waitFor('#compare-section .spd-direction');
+    expect($('#compare-section .spd-table tbody td').textContent).toBe('desconegut');
+  });
+
   it('says so when an operator gives nothing to measure speeds with', async () => {
     await open('?compara=mataro:L1', { ...SPEEDS, since: null, basis: null, directions: [] });
     const before = await waitFor('#compare-section [data-spd-none]');

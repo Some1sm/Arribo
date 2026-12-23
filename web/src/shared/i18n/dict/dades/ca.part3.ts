@@ -36,6 +36,7 @@ export default {
   'spd.basisPredicted': 'Calculat amb les previsions de pas des del {date}, no mesurat.',
   'spd.rounding': 'Els horaris van en minuts sencers: repartim aquests minuts entre parades seguides segons el límit de cada tram.',
   'spd.limit': 'Límit',
+  'spd.limitUnknown': 'desconegut',
   'spd.limitTotal': 'Anant sempre al límit, i sense comptar parades, la mitjana seria de {limit} km/h.',
   'spd.over': '⚠ Trams on l\'horari demana més velocitat de la que permet la via: {n}.',
   'spd.limitSource': 'Els límits són aproximats i surten d\'OpenStreetMap. Amb ≈, gairebé tot el tram està sense indicar i fem servir el general per a aquell tipus de via.',

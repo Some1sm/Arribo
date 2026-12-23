@@ -36,6 +36,7 @@ export default {
   'spd.basisPredicted': 'Calculado con las previsiones de paso desde el {date}, no medido.',
   'spd.rounding': 'Los horarios van en minutos enteros: repartimos esos minutos entre paradas seguidas según el límite de cada tramo.',
   'spd.limit': 'Límite',
+  'spd.limitUnknown': 'desconocido',
   'spd.limitTotal': 'Yendo siempre al límite, y sin contar paradas, la media sería de {limit} km/h.',
   'spd.over': '⚠ Tramos donde el horario pide más velocidad de la que permite la vía: {n}.',
   'spd.limitSource': 'Los límites son aproximados y salen de OpenStreetMap. Con ≈, casi todo el tramo está sin indicar y usamos el general para ese tipo de vía.',

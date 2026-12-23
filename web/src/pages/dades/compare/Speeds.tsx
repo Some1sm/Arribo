@@ -55,7 +55,7 @@ function Direction(props: { d: SpeedDirection }) {
                 {(s) => (
                   <tr>
                     <th scope="row">{s.from} → {s.to}</th>
-                    <td>{limitText(s)}</td>
+                    <td>{s.limitLow ? limitText(s) : <span class="op-muted">{t('spd.limitUnknown')}</span>}</td>
                     <td class={s.overLimit ? 'op-severe' : ''}>{s.runs ? kmh(s.scheduledKmh) : '—'}{s.overLimit ? ' ⚠' : ''}</td>
                     <td>{s.runs ? kmh(s.realKmh) : '—'}</td>
                     <td class={speedClass(s)}>{gap(s)}</td>

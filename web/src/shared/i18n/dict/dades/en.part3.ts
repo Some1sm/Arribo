@@ -36,6 +36,7 @@ export default {
   'spd.basisPredicted': 'Worked out from predicted times since {date}, not measured.',
   'spd.rounding': 'Timetables go in whole minutes: we share those minutes out between nearby stops by the limit of each section.',
   'spd.limit': 'Limit',
+  'spd.limitUnknown': 'unknown',
   'spd.limitTotal': 'Always driving at the limit, stops not counted, the average would be {limit} km/h.',
   'spd.over': '⚠ Sections where the timetable asks for more speed than the road allows: {n}.',
   'spd.limitSource': 'Limits are approximate and come from OpenStreetMap. With ≈, most of the section has none marked and we use the general one for that kind of road.',
