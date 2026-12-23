@@ -195,10 +195,9 @@ All REST API endpoints are read-only (`GET` / `HEAD`); `/mcp` serves read-only S
 
 ```bash
 cd app
-gofmt -l .                       # must output nothing
-go vet ./...
-CGO_ENABLED=1 go test -tags sqlite_stat4 -count=1 ./...           # unit & integration tests
-CGO_ENABLED=1 go test -tags sqlite_stat4 -race -count=1 ./...  # race detector
+sh test.sh          # gofmt, go vet and every test, in 4 processes (about 25 s)
+sh test.sh --race   # every test with the race detector (about 1 min)
+CGO_ENABLED=1 go test -tags sqlite_stat4 -count=1 -run TestName .   # one test
 ```
 
 ### Frontend, data & docs checks (Node 22)

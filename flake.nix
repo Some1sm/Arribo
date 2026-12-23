@@ -91,7 +91,9 @@
           root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
           cd "$root/app"
 
-          if [ "''${1:-}" = "--race" ]; then
+          # Without a package or a flag: what the deploy runs, faster than go test.
+          case "$*" in "" | "--race") exec sh test.sh "$@" ;; esac
+          if [ "$1" = "--race" ]; then
             shift
             exec env CGO_ENABLED=1 go test -race -count=1 "''${@:-./...}"
           fi

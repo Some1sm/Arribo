@@ -1198,7 +1198,7 @@ func TestStartMovNapLivePollerOffline(t *testing.T) {
 		rtCatalog.Store(movCostaAgencyID, mkOp(movCostaAgencyID, "601", "431", "2001", "Costa Hub", 41.674, 2.790))
 		rtCatalog.Store(movTccAgencyID, mkOp(movTccAgencyID, "e16", "501", "3001", "TCC Hub", 41.237, 1.805))
 		rtCatalog.Store(movSarbusAgencyID, mkOp(movSarbusAgencyID, "L1", "24", "4001", "Sarbus Hub", 41.473, 2.086))
-		rtCatalog.Store(movVallesAgencyID, mkOp(movVallesAgencyID, "B1", "14", "9999", "Shadowed Vallès Hub", 41.548, 2.110))
+		rtCatalog.Store(movVallesAgencyID, mkOp(movVallesAgencyID, "L1", "24", "9999", "Shadowed Vallès Hub", 41.548, 2.110))
 		rtCatalog.Store(movLleidaAgencyID, mkOp(movLleidaAgencyID, "120", "178", "5001", "Lleida Hub", 41.617, 0.620))
 
 		baseNow := time.Date(2026, 12, 16, 11, 0, 0, 0, madrid)

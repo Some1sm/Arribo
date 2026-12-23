@@ -35,6 +35,7 @@ type sseTestWriter struct {
 	writes             int
 	onFlush            func(flushNum int) error
 	onWrite            func(writeNum int, p []byte) error
+	onWritten          func(writeNum int, p []byte) // when p is already in the body
 	onSetWriteDeadline func(t time.Time) error
 	writeDeadlin       time.Time
 }
@@ -65,8 +66,12 @@ func (w *sseTestWriter) Write(p []byte) (int, error) {
 	}
 
 	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.buf.Write(p)
+	written, err := w.buf.Write(p)
+	w.mu.Unlock()
+	if w.onWritten != nil {
+		w.onWritten(n, p)
+	}
+	return written, err
 }
 
 func (w *sseTestWriter) FlushError() error {
@@ -423,7 +428,12 @@ func TestSSEHeartbeatPreservesQueuedFleetSnapshotsAndPriority(t *testing.T) {
 		if n == 1 {
 			close(firstWriteStarted)
 			<-releaseFirstWrite
-			return nil
+		}
+		return nil
+	}
+	w.onWritten = func(n int, p []byte) {
+		if n == 1 {
+			return
 		}
 		cur := writes.Add(1)
 		if cur == int32(sseMaxQueued) {
@@ -432,7 +442,6 @@ func TestSSEHeartbeatPreservesQueuedFleetSnapshotsAndPriority(t *testing.T) {
 		if string(p) == ": ping\n\n" {
 			close(pingWritten)
 		}
-		return nil
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())

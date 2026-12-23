@@ -84,7 +84,7 @@ jobs:
       - name: Fetch Repository
         uses: http://forgejo:3000/vps-common/forgejo-actions/checkout@v1.1
 
-      - name: gofmt, go vet, go test, and go build
+      - name: gofmt, go vet, go test, and go build on pull requests
         shell: sh
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -97,12 +97,7 @@ jobs:
             mkdir -p "$GOMODCACHE" "$GOCACHE"
           fi
           cd app
-          unformatted=$(gofmt -l .)
-          if [ -n "$unformatted" ]; then
-            echo "gofmt would change:"; echo "$unformatted"; exit 1
-          fi
-          go vet ./...
-          go test -count=1 ./...
+          sh test.sh # gofmt, go vet and every test, in 4 processes
           if [ "$EVENT_NAME" = "pull_request" ]; then
             sh build.sh /tmp/arribo
           fi
@@ -133,36 +128,7 @@ jobs:
             mkdir -p "$GOMODCACHE" "$GOCACHE"
           fi
           cd app
-          go test -race -count=1 ./internal/...
-          go test -race -c -o /tmp/arribo.test .
-          tests=$(/tmp/arribo.test -test.list='^Test' | sort)
-          total=$(printf '%s\n' "$tests" | grep -c . || true)
-          [ "$total" -gt 0 ] || { echo "No Go tests discovered"; exit 1; }
-          # Run latency-budget tests after sharding so cross-shard CPU load cannot flake them;
-          # split all other tests round-robin into 2 parallel OS processes from one compile.
-          serial_re='^(TestPruneOldRecordsConcurrentReadsAndWrites|TestWorkerPingAndWriteResponsiveDuringConcurrentReads)$'
-          serial=$(printf '%s\n' "$tests" | awk -v re="$serial_re" '$0 ~ re { s = s (s ? "|" : "") $0 } END { print s }')
-          shard1=$(printf '%s\n' "$tests" | awk -v re="$serial_re" '$0 !~ re' | awk 'NR%2==1 { s = s (s ? "|" : "") $0 } END { print s }')
-          shard2=$(printf '%s\n' "$tests" | awk -v re="$serial_re" '$0 !~ re' | awk 'NR%2==0 { s = s (s ? "|" : "") $0 } END { print s }')
-          [ -n "$shard1" ] && [ -n "$shard2" ] || { echo "Failed to partition Go tests into 2 shards"; exit 1; }
-          echo "Running $total Go tests with -race (2 parallel shards + serial latency checks)..."
-          rc1=0; rc2=0; rc3=0
-          /tmp/arribo.test -test.count=1 -test.run="^(${shard1})$" > /tmp/race-shard-1.log 2>&1 &
-          pid1=$!
-          /tmp/arribo.test -test.count=1 -test.run="^(${shard2})$" > /tmp/race-shard-2.log 2>&1 &
-          pid2=$!
-          wait "$pid1" || rc1=$?
-          wait "$pid2" || rc2=$?
-          echo "=== shard 1 (exit $rc1) ==="
-          cat /tmp/race-shard-1.log
-          echo "=== shard 2 (exit $rc2) ==="
-          cat /tmp/race-shard-2.log
-          if [ -n "$serial" ]; then
-            echo "=== serial latency checks ==="
-            /tmp/arribo.test -test.count=1 -test.run="^(${serial})$" || rc3=$?
-          fi
-          rm -f /tmp/arribo.test /tmp/race-shard-1.log /tmp/race-shard-2.log
-          [ "$rc1" -eq 0 ] && [ "$rc2" -eq 0 ] && [ "$rc3" -eq 0 ]
+          sh test.sh --race
 
   node:
     runs-on: docker

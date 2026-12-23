@@ -157,7 +157,7 @@ Validate before reporting done — a run is not finished while a check is red:
 
 ```bash
 # Go (in app/: golang:1.26-alpine with `apk add gcc musl-dev`; golang:1.26 for -race; GOFLAGS=-tags=sqlite_stat4 in both):
-#   gofmt -l . must print nothing; go vet ./...; CGO_ENABLED=1 go test -count=1 ./...; CGO_ENABLED=1 go test -race -count=1 ./...; go build
+#   sh test.sh (gofmt, go vet and every test, split over 4 processes); sh test.sh --race; sh build.sh <output>
 npm run test:syntax && npm run lint && npm test && node scripts/docs_check.js
 (cd web && npm run typecheck && npm run lint && npm test) && node scripts/build_public.js
 ```
@@ -199,7 +199,7 @@ Issues can be closed automatically by referencing `Closes #N` / `Fixes #N` in co
 
 **Every push to `main` deploys to production** through [.forgejo/workflows/deploy.yaml](.forgejo/workflows/deploy.yaml) on the server's runner:
 
-1. `go` (gofmt must print nothing, `go vet`, `go test -count=1 ./...`) and `node` (`npm ci`, `test:syntax`, `lint`, `npm test`, `docs_check`, then `web/`: typecheck, lint, tests and `scripts/build_public.js`) run in parallel. A red check stops the deploy.
+1. `go` (`app/test.sh`: gofmt must print nothing, `go vet`, every test once in 4 processes), `go-race` (`app/test.sh --race`, 3 processes) and `node` (`npm ci`, `test:syntax`, `lint`, `npm test`, `docs_check`, then `web/`: typecheck, lint, tests and `scripts/build_public.js`) run in parallel. A red check stops the deploy.
 2. `deploy` tags the running image `arribo-arribo:previous`, then `vps-common/forgejo-actions/deploy-compose@v1.1` builds `arribo-arribo:latest` from the repository, copies `compose.yaml` and `data/cities/mataro/` into the stack folder and runs `docker compose up -d` (`CLOUDFLARE_TUNNEL_TOKEN` is required in `.env` for full-stack Compose startup; `arribo-cloudflared` waits for `arribo` to pass its healthcheck). It never pulls base images, never overwrites `.env`, and refuses to run if a project called `arribo` is running from another folder.
 3. It waits up to 2 minutes for `arribo`'s healthcheck, then verifies `arribo-cloudflared` is `running` and stays stable (not restarting, unchanged restart count) across a short stabilization window; if either check fails, it prints container logs and fails the job (roll back by hand).
 

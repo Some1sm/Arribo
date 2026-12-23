@@ -595,8 +595,7 @@ Inside the Nix dev shell ([flake.nix](flake.nix) / [.envrc](.envrc) via `nix-dir
 
 ```bash
 # Go, in app/ (golang:1.26-alpine with `apk add gcc musl-dev`; golang:1.26 for -race; GOFLAGS=-tags=sqlite_stat4 in both):
-#   gofmt -l . (no output), go vet ./..., CGO_ENABLED=1 go test -count=1 ./...,
-#   CGO_ENABLED=1 go test -race -count=1 ./...,
+#   sh test.sh (gofmt, go vet and every test in 4 processes), sh test.sh --race,
 #   sh build.sh /tmp/arribo
 npm run test:syntax
 npm run lint
