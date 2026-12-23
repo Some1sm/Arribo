@@ -49,7 +49,7 @@ function spriteKey(s: DotStyle): string {
 }
 
 /** Half the side of a sprite, in CSS pixels. */
-const halfSize = (radius: number) => Math.ceil(radius + 5);
+export const halfSize = (radius: number) => Math.ceil(radius + 5);
 
 export function drawDot(ctx: CanvasRenderingContext2D, style: DotStyle, radius: number, cx: number, cy: number): void {
   const r = Math.max(Math.round(radius), 1);
