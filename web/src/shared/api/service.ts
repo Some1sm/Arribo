@@ -14,6 +14,8 @@ export interface DayNote {
   title?: string | null;
   lang?: string | null;
   url?: string | null;
+  /** Only the departures marked `mayNotRun`. */
+  some?: boolean;
 }
 
 /** An operator's notice about a stop. affected: it says more than the server can read. */

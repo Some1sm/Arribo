@@ -672,11 +672,13 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		}
 		first = settleTwins(applyLiveRailDelays(first, now), expDests)
 		second = settleTwins(applyLiveRailDelays(second, now), expDests)
-		sure, itins := combineRailAside(first, second, expOrigins, expDests, depart, speed, maxWalk, preference)
-		if len(sure) == 0 && (orig.pruned || dest.pruned) {
+		_, itins := combineRailAside(first, second, expOrigins, expDests, depart, speed, maxWalk, preference)
+		answered := slices.ContainsFunc(itins, settlesTrip)
+		if !answered && (orig.pruned || dest.pruned) {
 			return nil, nil // a journey with two changes may use any ride: read them all
 		}
-		if len(sure) == 0 && leaveWin > railPlanQuickWindow && preference != "direct_only" && len(first) > 0 && len(second) > 0 && ctx.Err() == nil {
+		first, second = first[:asideLast(first)], second[:asideLast(second)] // two changes are only offered with sure rides
+		if !answered && leaveWin > railPlanQuickWindow && preference != "direct_only" && len(first) > 0 && len(second) > 0 && ctx.Err() == nil {
 			bridgeByAgency := bridgeStopsForSecond(second)
 			maps.DeleteFunc(bridgeByAgency, func(ag string, _ []string) bool { return k.timetableExpired(ctx, ag, now) })
 			if len(bridgeByAgency) > 0 {
@@ -708,7 +710,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 					}
 					if midErr == nil && len(middle) > 0 {
 						middle = applyLiveRailDelays(middle, now)
-						itins = addAside(combineRailLegs3(sureRailLegs(first), middle, sureRailLegs(second), expOrigins, expDests, depart, speed, maxWalk, preference), itins, preference)
+						itins = addAside(combineRailLegs3(first, middle, second, expOrigins, expDests, depart, speed, maxWalk, preference), itins, preference)
 					}
 				}
 			}
@@ -725,6 +727,9 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		itins, queryErr = runPlan(railPlanQuickWindow, railPlanQuickWindow, false)
 		var direct bool
 		enough, direct = railQuickEnough(sureRailItins(itins), depart+railPlanQuickWindow, preference)
+		// Trains and buses on another date's times answer, but others may be sure.
+		orig.settled = slices.ContainsFunc(itins, settlesTrip)
+		dest.settled = orig.settled
 		if enough && !direct && orig.stops[renfeLDAgencyID] != nil && dest.stops[renfeLDAgencyID] != nil {
 			enough = false // its trains are listed too, and may leave later
 		}
@@ -741,7 +746,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 	if queryErr != nil {
 		return nil, queryErr
 	}
-	if len(sureRailItins(itins)) == 0 && ctx.Err() == nil {
+	if !slices.ContainsFunc(itins, settlesTrip) && ctx.Err() == nil {
 		if ext, err := runPlan(railPlanExtLeaveWindow, railPlanExtArriveWindow, false); err == nil && len(ext) > 0 {
 			itins = ext
 		}

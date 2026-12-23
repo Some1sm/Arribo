@@ -749,11 +749,14 @@ the ones of 23 December 2026, and `app/notices_test.go` what must and must not b
   on the tracks of the notice's lines, less the stretches it says have trains. A train of the timetable
   that goes through is marked `section` and offered under "Check before you go". The buses in the
   timetable are not touched and are labelled "Bus instead of train". It does nothing when a station cannot
-  be told apart, or the notice has days or hours in it.
+  be told apart. On a stop's board where only some trains go through, those are marked (`mayNotRun`).
 - **Closed stops**: a ride that gets on or off there, while the timetable still has it, is marked
   `stopClosed`. Closed and moved stops are said on the stop's board (`stopNotices`) and on the route.
   Moventis gives names and no ids: the page says that there is a notice about the stop, no more.
-- A notice without an end is believed for the next 30 days.
+- **When**: from the day and hour the notice gives with its year ("a partir del 11 de gener de 2027 a les 7:00")
+  to the last one it gives. With any other day, weekday or hour in it ("el dissabte", "de 10 a 14 h") it closes
+  nothing: the stop's page only says that there is a notice. Neither do lifts, single trips, or a text that
+  says something has ended. A notice without an end is believed for the next 30 days.
 
 On 23 December this set aside the R13 and R14 trains between Sant Vicenç de Calders and Barcelona, which
 Renfe's timetable has though the track is closed. For the R3 the timetable already has the buses.

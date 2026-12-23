@@ -117,6 +117,14 @@ func sureRailItins(itins []railItin) []railItin {
 	return slices.DeleteFunc(slices.Clone(itins), asideRailItin)
 }
 
+// settlesTrip is whether a journey answers a trip as far as its timetable goes: it
+// is only not certain because of the day. A wider search has the same doubt.
+func settlesTrip(it railItin) bool {
+	return !slices.ContainsFunc(it.Legs, func(l railLeg) bool {
+		return l.Unsure || reservedTrain(l.Agency, l.Line) || l.Holiday >= legHolidayOf(rideSection)
+	})
+}
+
 func sureRailLegs(legs []railLeg) []railLeg {
 	if !slices.ContainsFunc(legs, asideRailLeg) {
 		return legs
@@ -155,19 +163,47 @@ func addAside(sure, all []railItin, preference string) []railItin {
 }
 
 // combineRailAside is combineRailLegs with the journeys to check added beside
-// its answer.
+// its answer. The two lists are reordered: the sure rides first.
 func combineRailAside(first, second []railLeg, origins, dests map[string]railEnd, depart int64, speed, maxWalk float64, preference string) (sure, all []railItin) {
-	sureFirst, sureSecond := sureRailLegs(first), sureRailLegs(second)
-	sure = combineRailLegs(sureFirst, sureSecond, origins, dests, depart, speed, maxWalk, preference)
-	if len(sureFirst) == len(first) && len(sureSecond) == len(second) {
+	combine := func(first, second []railLeg) []railItin {
+		if len(first) == 0 {
+			return nil
+		}
+		return combineRailLegs(first, second, origins, dests, depart, speed, maxWalk, preference)
+	}
+	f, s := asideLast(first), asideLast(second)
+	sure = combine(first[:f], second[:s])
+	if f == len(first) && s == len(second) {
 		return sure, sure
 	}
-	if !slices.ContainsFunc(first, checkRailLeg) && !slices.ContainsFunc(second, checkRailLeg) {
-		// Only unsure buses, and those are offered without changes.
-		first = slices.DeleteFunc(slices.Clone(first), func(l railLeg) bool { return !l.Unsure })
-		second = nil
+	// Only what has a ride to check in it is still to be worked out.
+	var more []railItin
+	if slices.ContainsFunc(first[f:], checkRailLeg) || slices.ContainsFunc(second[s:], checkRailLeg) {
+		more = append(combine(first[f:], second), combine(first[:f], second[s:])...)
+	} else {
+		more = combine(first[f:], nil) // unsure buses, and those are offered without changes
 	}
-	return sure, addAside(sure, combineRailLegs(first, second, origins, dests, depart, speed, maxWalk, preference), preference)
+	return sure, addAside(sure, pickRailItins(append(slices.Clone(sure), more...), preference), preference)
+}
+
+// asideLast puts the rides to check after the others, which keep their order, and
+// tells how many of those there are. The lists are large and few are to check.
+func asideLast(legs []railLeg) int {
+	n := slices.IndexFunc(legs, asideRailLeg)
+	if n < 0 {
+		return len(legs)
+	}
+	var aside []railLeg
+	for i := n; i < len(legs); i++ {
+		if asideRailLeg(legs[i]) {
+			aside = append(aside, legs[i])
+		} else {
+			legs[n] = legs[i]
+			n++
+		}
+	}
+	copy(legs[n:], aside)
+	return n
 }
 
 // setAside moves the journeys to check out of a finished answer into a list of

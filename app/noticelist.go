@@ -82,7 +82,7 @@ func noticeToday(a *railAlert, r noticeRead, now time.Time) bool {
 	case r.kind == noticeTransfer:
 		return false
 	case r.kind == noticeTrain || r.kind == noticeSection:
-		return true
+		return r.since < now.Unix()+86400
 	case len(r.days) > 0 && r.kind == noticeReduced:
 		today := serviceNoon(now)
 		return slices.Contains(r.days, gtfsDay(today)) || slices.Contains(r.days, gtfsDay(today.AddDate(0, 0, 1)))

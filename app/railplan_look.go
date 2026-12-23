@@ -38,6 +38,9 @@ func (l *railLook) goesOn(t *rtTimetable, from, to int64) bool {
 	return l != nil && l.of == t && l.from == from && l.to < to && len(l.legs) > 0 && !l.otherDay
 }
 
+// standsIn is whether these are rides of another date, none of them sure.
+func (l *railLook) standsIn() bool { return l != nil && l.otherDay && len(l.legs) > 0 }
+
 // rest is from when a service day is still to be read, and how many rows.
 func (l *railLook) rest(date string, from int64) (int64, int) {
 	if l != nil {

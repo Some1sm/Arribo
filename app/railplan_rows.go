@@ -38,6 +38,16 @@ type railRowStop struct {
 	id, key string
 }
 
+// railRowLine is what all rides of a line have in common on one day. The rows come
+// by time, so the line is another one at nearly every trip.
+type railRowLine struct {
+	name    string
+	twin    bool
+	cover   *railCover // when published twice
+	shut    *lineShut
+	dayOnly legHoliday
+}
+
 type railRowReader struct {
 	agency     string
 	leaving    bool
@@ -45,20 +55,19 @@ type railRowReader struct {
 	known      map[string]*railRowStop
 	headsigns  railTidyNames
 	hidden     map[string]string // lines published twice -> their operator
-	cover      *railCover        // of the last line, when hidden
 	mov        *movSnapshot
 	movAllowed map[movLegKey]bool
 
-	holiday        *holidayDay // of the day being read; nil when ordinary
-	reduced        reducedDay  // of that day
-	notices        *noticeIndex
-	tracks         map[string][]*trackClosure // with trains through a closed section
-	shut           *lineShut                  // of the last line
-	dayOnly        legHoliday                 // of the last line, for all its rides
-	standIn        legHoliday                 // the rows are not that day's: rideEnded or rideGap
-	line, headsign string                     // as the last row has them
-	board, alight  *railRowStop               // nil before the first row
-	last           railLeg
+	holiday       *holidayDay // of the day being read; nil when ordinary
+	reduced       reducedDay  // of that day
+	notices       *noticeIndex
+	tracks        map[string][]*trackClosure // with trains through a closed section
+	standIn       legHoliday                 // the rows are not that day's: rideEnded or rideGap
+	lines         map[string]*railRowLine    // of that day
+	line          *railRowLine               // of the last row
+	headsign      string
+	board, alight *railRowStop // nil before the first row
+	last          railLeg
 }
 
 type movLegKey struct{ line, boardStop, alightStop string }
@@ -79,8 +88,32 @@ func newRailRowReader(agency string, stops *railStops, leaving bool) *railRowRea
 
 // on says which day the rows that follow are of.
 func (r *railRowReader) on(day time.Time, holiday *holidayDay) {
-	r.reduced, r.holiday, r.board, r.line = reducedOn(r.agency, day), holiday, nil, ""
-	r.last.Holiday = 0
+	r.reduced, r.holiday, r.board = reducedOn(r.agency, day), holiday, nil
+	r.lines, r.line = map[string]*railRowLine{}, &railRowLine{}
+}
+
+func (r *railRowReader) lineOf(name []byte) *railRowLine {
+	l := r.lines[string(name)]
+	if l != nil {
+		return l
+	}
+	l = &railRowLine{name: string(name)}
+	r.lines[l.name] = l
+	switch {
+	case r.standIn != 0:
+		l.dayOnly = r.standIn
+	default:
+		l.dayOnly = legHolidayOf(r.holiday.kind(l.name))
+		if l.dayOnly == 0 && r.reduced.notice(l.name) != nil {
+			l.dayOnly = legHolidayOf(holidayReduced)
+		}
+	}
+	l.shut = r.notices.shutLine(r.agency, l.name, r.tracks)
+	operator, hidden := r.hidden[l.name]
+	if l.twin = hidden; hidden {
+		l.cover = railCoverOf(operator)
+	}
+	return l
 }
 
 func (r *railRowReader) stop(id []byte) *railRowStop {
@@ -104,21 +137,9 @@ func (r *railRowReader) ride(w *sqlitec.Row, day int64) *railLeg {
 	l := &r.last
 	if r.board == nil || string(w.Bytes(0)) != l.Trip {
 		l.Trip = w.Text(0)
-		if string(w.Bytes(1)) != r.line {
-			r.line = w.Text(1)
-			l.Line, l.Holiday = r.line, legHolidayOf(r.holiday.kind(r.line))
-			if l.Holiday == 0 && r.reduced.notice(r.line) != nil {
-				l.Holiday = legHolidayOf(holidayReduced)
-			}
-			if r.standIn != 0 {
-				l.Holiday = r.standIn
-			}
-			r.dayOnly, r.shut = l.Holiday, r.notices.shutLine(r.agency, r.line, r.tracks)
-			operator, hidden := r.hidden[r.line]
-			l.Twin, r.cover = hidden, nil
-			if hidden {
-				r.cover = railCoverOf(operator)
-			}
+		if name := w.Bytes(1); r.board == nil || string(name) != r.line.name {
+			r.line = r.lineOf(name)
+			l.Line, l.Holiday, l.Twin = r.line.name, r.line.dayOnly, r.line.twin
 		}
 		if string(w.Bytes(2)) != r.headsign {
 			r.headsign = w.Text(2)
@@ -135,7 +156,7 @@ func (r *railRowReader) ride(w *sqlitec.Row, day int64) *railLeg {
 		l.AlightStop, l.AlightName, l.AlightKey, l.AlightLat, l.AlightLon = r.alight.id, r.alight.name, r.alight.key, r.alight.lat, r.alight.lon
 	}
 	if l.Twin {
-		l.Unsure = r.cover.joins(r.agency, r.board.railStop, r.alight.railStop)
+		l.Unsure = r.line.cover.joins(r.agency, r.board.railStop, r.alight.railStop)
 		if l.Unsure && (!r.leaving || r.agency != gencatBusAgencyID) {
 			return nil
 		}
@@ -154,9 +175,9 @@ func (r *railRowReader) ride(w *sqlitec.Row, day int64) *railLeg {
 		}
 	}
 	l.Board, l.Alight, l.Stops = day+w.Int(5), day+w.Int(7), int(w.Int(8))
-	if r.shut != nil {
-		l.Holiday = r.dayOnly
-		if why, _ := r.shut.ride(l.Trip, l.BoardStop, l.AlightStop, l.Board); why != "" {
+	if shut := r.line.shut; shut != nil {
+		l.Holiday = r.line.dayOnly
+		if why, _ := shut.ride(l.Trip, l.BoardStop, l.AlightStop, l.Board); why != "" {
 			l.Holiday = legHolidayOf(why)
 		}
 	}

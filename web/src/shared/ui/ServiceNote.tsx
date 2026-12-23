@@ -20,7 +20,7 @@ export function DayNoteText(props: { note: DayNote }) {
   const shownLink = held(link);
   return (
     <>
-      {t(DAY_TEXT[props.note.kind] ?? 'service.unsure')}
+      {t(props.note.some ? 'service.sectionSome' : DAY_TEXT[props.note.kind] ?? 'service.unsure')}
       <Show when={!link() && props.note.title}>
         <details class="service-note-text">
           <summary>{t('service.notice')}</summary>

@@ -122,6 +122,16 @@ func TestWhatANoticeSaysForCertain(t *testing.T) {
 
 		{"a bus instead", "", "Servei alternatiu per carretera entre Gavà i Sitges.", nil, "section [[gava sitges]]"},
 		{"no trains", "", "Circulación interrumpida entre Ripoll y Ribes de Freser.", nil, "section [[ripoll ribes de freser]]"},
+		{"back here, closed there", "", "Circulació restablerta entre Gavà i Sitges. Continua interrompuda la circulació entre Sitges i Cubelles.", nil, ""},
+		{"back, and still cut", "", "Circulación restablecida en la línea R2. Sigue cortada la vía entre Sitges y Cubelles.", nil, ""},
+		{"back, but not all stops", "", "Servicio restablecido entre Gavà y Sitges. Los trenes de la R2 no efectúan parada en Cubelles.", nil, ""},
+		{"the bus is over", "", "Finalizado el servicio alternativo por carretera entre Gavà y Sitges.", nil, ""},
+		{"no bus any more", "", "Ja no hi ha servei alternatiu per carretera entre Gavà i Sitges.", nil, ""},
+		{"from a day of next year", "", "A partir del 11 de gener de 2027, servei alternatiu per carretera entre Gavà i Sitges.", nil, "section [[gava sitges]] since 2027-01-11"},
+		{"from a day without its year", "", "A partir del 11 de gener, servei alternatiu per carretera entre Gavà i Sitges.", nil, "section []"},
+		{"two days", "", "Del 9 al 10 de gener. Servei alternatiu per carretera entre Gavà i Sitges.", nil, "section []"},
+		{"one day", "", "El dia 26 de desembre, sense servei entre Gavà i Sitges.", nil, "section []"},
+		{"this weekend", "", "Este sábado y domingo, servicio alternativo por carretera entre Gavà y Sitges.", nil, "section []"},
 		{"only at weekends", "", "Els caps de setmana, servei alternatiu per carretera entre Gavà i Sitges.", nil, "section []"},
 		{"only at night", "", "Servei alternatiu per carretera entre Gavà i Sitges a partir de les 22:00 h.", nil, "section []"},
 		{"only some trains", "", "Alguns trens: servei alternatiu per carretera entre Gavà i Sitges.", nil, "section []"},
@@ -129,7 +139,19 @@ func TestWhatANoticeSaysForCertain(t *testing.T) {
 		{"a bus as well as the trains", "", "Servicio complementario por carretera entre La Garriga - Puigcerdà.", nil, ""},
 		{"trains that run", "", "Circulación ferroviaria entre Lleida Pirineus y Manresa.", nil, ""},
 
-		{"a closed stop", "Parada anul·lada provisionalment al carrer Major", "A partir de dilluns s'anul·la la parada 0001 Pl Major.", []railAlertStop{a}, "closed 0001"},
+		{"a closed stop", "Parada anul·lada provisionalment al carrer Major", "A partir de dilluns 21 de desembre de 2026 a les 7:00 i fins a nou avís, s'anul·la la parada 0001 Pl Major.", []railAlertStop{a}, "closed 0001"},
+		{"a street with a date for a name", "Parada anul·lada a la ronda 8 de març", "S'anul·la la parada 0001 Pl Major.", []railAlertStop{a}, "closed 0001"},
+		{"closed from a day it does not say", "", "A partir de dilluns s'anul·la la parada 0001 Pl Major.", []railAlertStop{a}, "closed "},
+		{"closed one day", "", "El dissabte 26 de desembre s'anul·la la parada 0001 Pl Major.", []railAlertStop{a}, "closed "},
+		{"closed one day, with its year", "", "El dissabte 26 de desembre de 2026 s'anul·la la parada 0001 Pl Major.", []railAlertStop{a}, "closed "},
+		{"closed for two days", "", "A partir de dimarts 22 de desembre de 2026 des de les 07:00 hores i fins dimecres 23 de desembre de 2026 a les 21:00 hores, s'anul·la la parada 0001 Pl Major.", []railAlertStop{a}, "closed 0001"},
+		{"closed for some hours", "", "De 10 a 14 h s'anul·la la parada 0001 Pl Major.", []railAlertStop{a}, "closed "},
+		{"closed in two goes", "", "A partir del 7 de gener de 2027 s'anul·la la parada 0001 i a partir del 9 de gener de 2027 la 0002.", []railAlertStop{a, b}, "closed "},
+		{"a lift", "", "Ascensor fuera de servicio en la parada Pl Major.", []railAlertStop{a}, ""},
+		{"a lift of a station", "", "L'ascensor de l'estació està fora de servei.", []railAlertStop{a}, ""},
+		{"a trip", "", "S'anul·la l'expedició de les 7:15 h de la parada Pl Major.", []railAlertStop{a}, ""},
+		{"a stop that is back", "", "Es restableix la parada 0001 Pl Major que estava anul·lada.", []railAlertStop{a}, ""},
+		{"a moved stop near a closed one", "Trasllat provisional de parada", "Es trasllada la parada Nord uns metres. La parada 0009 continua anul·lada.", []railAlertStop{a}, "moved "},
 		{"and the one to use instead", "Parada anul·lada al carrer Major", "S'anul·la la parada 0001 Pl Major. Parada alternativa: 0002 Av del Nord.", []railAlertStop{a, b}, "closed 0001"},
 		{"a moved stop", "Trasllat provisional de parada al carrer Major", "Es trasllada la parada 0001 Pl Major uns metres.", []railAlertStop{a}, "moved 0001"},
 		{"closed on Saturdays", "Parades anul·lades al centre", "Tots els dissabtes s'anul·la la parada 0001 Pl Major.", []railAlertStop{a}, "closed "},
@@ -143,6 +165,14 @@ func TestWhatANoticeSaysForCertain(t *testing.T) {
 		switch r.kind {
 		case noticeSection:
 			got += " " + fmt.Sprint(r.sections)
+			if r.since != 0 {
+				got += " since " + time.Unix(r.since, 0).In(madrid).Format(time.DateOnly)
+				for day, want := range map[int]bool{10: false, 11: true} {
+					if in := r.inForce(&railAlert{}, time.Date(2027, 1, day, 12, 0, 0, 0, madrid).Unix()); in != want {
+						t.Errorf("%s: in force on 1/%d is %v", c.name, day, in)
+					}
+				}
+			}
 		case noticeClosed:
 			got += " " + strings.Join(r.closed, ",")
 		case noticeMoved:
@@ -183,6 +213,10 @@ func TestWhenANoticeIsOver(t *testing.T) {
 		{"a day of no year", "Fins al 23 de desembre.", 0},
 		{"until further notice", "A partir del 20 de juny de 2020 i fins a nou avís.", 0},
 		{"a train, its delay and half an hour", "Tren 18129 Barcelona-Est. de França 14:45 h- Tortosa 17:37 h, circula con una demora de 20 minutos.", at(23, 18, 27)},
+		{"a train of tomorrow", "El tren 15010 Reus 12:36 h- Barcelona 14:24 h no circularà demà.", at(24, 14, 54)},
+		{"a train of a day", "El tren 15010 Reus 12:36 h- Barcelona 14:24 h no circulará el día 29.", 0},
+		{"a train of early tomorrow", "Tren 15010 Reus 05:36 h- Barcelona 07:24 h no circula.", at(24, 7, 54)},
+		{"one end of two", "Tall fins al 20 de desembre de 2026. La parada 0001 Pl Major continuarà anul·lada fins que acabin les obres.", 0},
 		{"a train past midnight", "Tren 18129 Barcelona 23:45 h- Tortosa 01:37 h, circula con una demora de 20 minutos.", at(24, 2, 27)},
 	} {
 		if r := readNotice(&railAlert{Description: c.text, Periods: start}); r.until != c.until {
@@ -355,6 +389,9 @@ func TestStopBoardSaysWhatTheNoticesSayOfTheStop(t *testing.T) {
 			if d.(*Obj).Has("replacementBus") {
 				out += d.(*Obj).Str("tripId")
 			}
+			if d.(*Obj).Has("mayNotRun") {
+				out += "not:" + d.(*Obj).Str("tripId") + " "
+			}
 		}
 		return out
 	}
@@ -369,7 +406,7 @@ func TestStopBoardSaysWhatTheNoticesSayOfTheStop(t *testing.T) {
 		{"closed on Sundays", "B", railAlert{Header: "Parada anul·lada els diumenges", Stops: stop}, "affected bus9"},
 		{"moved", "B", railAlert{Header: "Trasllat de parada", Stops: stop}, "moved bus9"},
 		{"a connection", "B", railAlert{Header: "Enllaç amb autobús", Stops: stop}, "bus9"},
-		{"trains to a closed section", "B", railAlert{Description: "Sin servicio entre Beta y Gamma."}, "trains:section bus9"},
+		{"trains to a closed section", "B", railAlert{Description: "Sin servicio entre Beta y Gamma."}, "trains:section not:train9 bus9"},
 		{"trains past a closed section", "C", railAlert{Description: "Sin servicio entre Beta y Gamma."}, "bus9"},
 	} {
 		useNotices(t, notice(c.notice))
@@ -377,6 +414,13 @@ func TestStopBoardSaysWhatTheNoticesSayOfTheStop(t *testing.T) {
 		if got := strings.TrimSpace(board("renfe_rodalies", "R9", c.stop, name)); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
+	}
+	// Without another way at the stop, the note is of all of them.
+	useNotices(t, notice(railAlert{Description: "Sin servicio entre Beta y Gamma."}))
+	b := O("departures", []any{O("tripId", "train9", "isRealTime", false), O("tripId", "train10", "isRealTime", false)})
+	addStopNotices(t.Context(), b, "renfe_rodalies", "R9", "B", "Beta", now)
+	if h, _ := b.Get("holiday").(*Obj); h == nil || h.Has("some") || strings.Contains(string(toJSON(b)), "mayNotRun") {
+		t.Errorf("all trains stop here: %s", toJSON(b))
 	}
 	// Moventis gives names: it can be the stop across the street.
 	useNotices(t, railAlert{ID: "1", AgencyID: movAgencyID, Lines: []string{"C-30"}, Header: "CABRERA. Trasllat parada Av. del Mar, sentit Mataró."})

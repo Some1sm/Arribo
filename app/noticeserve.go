@@ -31,7 +31,7 @@ const (
 
 // inForce is whether the notice is about that moment.
 func (r noticeRead) inForce(a *railAlert, at int64) bool {
-	if noticeIsOver(r, at) || !railAlertActive(a, at) {
+	if noticeIsOver(r, at) || at < r.since || !railAlertActive(a, at) {
 		return false
 	}
 	open := r.until == 0 && !slices.ContainsFunc(a.Periods, func(p TimeRange) bool { return p.End != 0 })
@@ -237,11 +237,9 @@ func closedTracks(ctx context.Context, agency, line string, tt *rtTimetable, r n
 	}
 	// Every stop of the line, whichever the train: some skip a few.
 	stops := map[string]LatLon{}
-	err = eachRow(ctx, tt.db, `SELECT DISTINCT st.stop_id FROM (
-	    SELECT MIN(t.trip_id) AS trip FROM routes r JOIN trips t ON t.route_id = r.route_id
-	    WHERE LOWER(REPLACE(COALESCE(NULLIF(r.short_name, ''), r.route_id), '-', '')) = ?
-	    GROUP BY t.shape_id, t.direction_id, t.stop_count
-	  ) p JOIN stop_times st ON st.trip_id = p.trip`, []any{line}, func(w *sqlitec.Row) bool {
+	err = eachRow(ctx, tt.db, `SELECT DISTINCT st.stop_id FROM routes r JOIN trips t ON t.route_id = r.route_id
+	    JOIN stop_times st ON st.trip_id = t.trip_id
+	  WHERE LOWER(REPLACE(COALESCE(NULLIF(r.short_name, ''), r.route_id), '-', '')) = ?`, []any{line}, func(w *sqlitec.Row) bool {
 		s := stations.stop(strings.Clone(w.Text(0)))
 		stops[s.id] = LatLon{s.lat, s.lon}
 		return true
@@ -478,15 +476,31 @@ func addStopNotices(ctx context.Context, board *Obj, agency, line, stopID, stopN
 	if len(tracks) == 0 || board.Has("holiday") {
 		return
 	}
-	shut := &lineShut{tracks: tracks}
+	// The operator's note is of the whole board; when only some of its trains go
+	// that far, those are marked.
+	shut, some := &lineShut{tracks: tracks}, false
+	var through []*Obj
+	var notice *railAlert
 	for _, r := range board.Arr("departures") {
 		d, _ := r.(*Obj)
-		if d == nil || truthy(d.Get("isRealTime")) {
+		if d == nil {
 			continue
 		}
-		if kind, a := shut.ride(d.Str("tripId"), stopID, "", now.Unix()); kind != "" {
-			board.Set("holiday", a.noteOf(kind, now.Unix()))
-			return
+		if kind, a := shut.ride(d.Str("tripId"), stopID, "", now.Unix()); kind != "" && !truthy(d.Get("isRealTime")) {
+			through, notice = append(through, d), a
+		} else {
+			some = true
 		}
 	}
+	if notice == nil {
+		return
+	}
+	note := notice.noteOf(rideSection, now.Unix())
+	if some {
+		note.Set("some", true)
+		for _, d := range through {
+			d.Set("mayNotRun", true)
+		}
+	}
+	board.Set("holiday", note)
 }

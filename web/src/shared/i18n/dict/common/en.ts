@@ -242,6 +242,8 @@ const dict = {
   'service.unsure': 'Public holiday, but the published timetable has a normal day: this may not run. Check with the operator.',
   'service.reduced': 'The operator announces less service that day: this may not run.',
   'service.section': 'The operator says part of the line has no trains: this one may not run.',
+  'service.sectionSome': 'The operator says part of the line has no trains: the marked ones may not run.',
+  'service.mayNotRun': 'May not run',
   'service.stopClosed': 'The operator says one of these stops is closed.',
   'stopNotice.closed': 'The operator says this stop is closed.',
   'stopNotice.moved': 'The operator says this stop has moved.',

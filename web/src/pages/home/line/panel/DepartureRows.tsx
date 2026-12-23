@@ -97,6 +97,7 @@ function DepartureRow(props: RowsProps & { dep: BoardDeparture; index: number })
           </Show>
           <Show when={platform()}>{(p) => <span class={p().class} title={p().title}>{p().text}</span>}</Show>
           <Show when={props.dep.replacementBus}><span class="replacement-bus">{t('bus.insteadOfTrain')}</span></Show>
+          <Show when={props.dep.mayNotRun}><span class="replacement-bus">{t('service.mayNotRun')}</span></Show>
           <Show when={props.dep.accessible === true}>
             <span class="dep-accessible" title={t('dep.accessibleTitle')} aria-label={t('dep.accessibleTitle')}>♿ {t('dep.accessible')}</span>
           </Show>

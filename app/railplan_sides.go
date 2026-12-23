@@ -27,6 +27,7 @@ type railSide struct {
 	platforms map[string][]string            // operator -> all of those
 	looks     []*railLook                    // by operator, as in agencies
 	pruned    bool                           // the looks hold only rides that meet the other end
+	settled   bool                           // a look has answered, but not for sure
 	expanded  map[string]railEnd             // the ends by platform, of so many operators
 	operators int
 }
@@ -131,6 +132,10 @@ func (r *railReader) read(s *railSide, from, to int64, only map[string][]string,
 		ids, known := s.platforms[ag]
 		mu.Unlock()
 		prev := takeLook(s.looks, i)
+		if s.settled && prev.standsIn() {
+			s.looks[i] = prev // the wider look is for sure rides: it has none
+			continue
+		}
 		if only != nil && len(only[ag]) == 0 {
 			continue
 		}

@@ -240,6 +240,8 @@ const dict = {
   'service.unsure': 'Festiu: l’horari publicat és el d’un dia normal i pot ser que no passi. Confirma’l amb l’operador.',
   'service.reduced': 'L’operador anuncia menys servei aquest dia: pot ser que no passi.',
   'service.section': 'L’operador diu que hi ha un tram sense trens: pot ser que aquest tren no hi passi.',
+  'service.sectionSome': 'L’operador diu que una part de la línia està sense trens: els marcats poden no circular.',
+  'service.mayNotRun': 'Pot no circular',
   'service.stopClosed': 'L’operador diu que una d’aquestes parades està anul·lada.',
   'stopNotice.closed': 'L’operador diu que aquesta parada està anul·lada.',
   'stopNotice.moved': 'L’operador diu que aquesta parada s’ha traslladat.',

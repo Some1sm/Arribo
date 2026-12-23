@@ -30,6 +30,7 @@ type noticeRead struct {
 	over     bool        // it only says that all is well again
 	until    int64       // the last moment it is about, unix; 0 when it does not say
 	since    int64       // when it began by its own words, 0 when it does not say
+	sure     bool        // it is about all the time between them
 	sections [][2]string // stations with no trains between them, by name
 	open     [][2]string // and those with trains, where a bus runs too
 	closed   []string    // ids of stops, or names when the feed gives no id
@@ -44,25 +45,34 @@ func noticeNorm(s string) string {
 var (
 	reNoticeOver = regexp.MustCompile(`^(?:la |el )?(?:circulacio|circulacion|servei|servicio|transit|trafico)(?: ferroviari| ferroviaria| ferroviario)?(?: (?:de|a|en) (?:la|les|las|el) (?:linia|linea|linies|lineas) [a-z0-9, ]{1,20})? ?(?:ja |ya )?(?:es |esta |queda |ha quedat |ha quedado )?(?:completament |totalment |totalmente )?(?:normalitza(?:da|t)|normaliza(?:da|do)|restabler(?:ta|t)|restableci(?:da|do)|restaura(?:da|t|do))\b`)
 	// What still goes wrong in the same text.
-	reNoticeStill = regexp.MustCompile(`\b(?:demor\w*|retard\w*|retras\w*|afectac\w*|alternati\w*|sense servei|sin servicio|excepte|excepto|salvo|tret de|parcial\w*|gradual\w*|encara|aun|todavia)\b`)
+	reNoticeStill = regexp.MustCompile(`\b(?:demor\w*|retard\w*|retras\w*|afectac\w*|alternati\w*|sense servei|sin servicio|excepte|excepto|salvo|tret de|parcial\w*|gradual\w*|encara|aun|todavia|no|continu\w*|segu?ei\w*|segui\w*|sigue\w*|interr\w*|talla\w*|corta\w*|suspe\w*|anul·?la\w*)\b`)
 
 	reNoticeTrain = regexp.MustCompile(`^(?:el )?tre[nm] (\d{4,5}) .{2,60}?(\d{1,2}):(\d{2}) ?h?.{0,6}?[ -].{2,60}?(\d{1,2}):(\d{2})\b`)
 	reNoticeLate  = regexp.MustCompile(`(?:demora|retard|retras|retraso)[^.\d]{0,20}(\d{1,3}) min`)
 
-	reNoticeUntil   = regexp.MustCompile(`\b(?:fins|hasta)(?: (?:al|a|el|les|las))*(?: (?:proper|proximo|dia))?(?: (?:dilluns|dimarts|dimecres|dijous|divendres|dissabte|diumenge|lunes|martes|miercoles|jueves|viernes|sabado|domingo))?(?: dia)?,? (\d{1,2}) (?:de |d')([a-z]+) (?:de|del) (20\d\d)\b(?: (?:inclos|incluido))?(?: a les| a las)?(?: (\d{1,2})[:.](\d{2}))?`)
-	reNoticeForever = regexp.MustCompile(`\b(?:fins|hasta)(?: a)? (?:nou|nuevo) avi`)
+	reNoticeUntil = regexp.MustCompile(`\b(?:fins|hasta)(?: (?:al|a|el|les|las))*(?: (?:proper|proximo|dia))?(?: (?:dilluns|dimarts|dimecres|dijous|divendres|dissabte|diumenge|lunes|martes|miercoles|jueves|viernes|sabado|domingo))?(?: dia)?,? (\d{1,2}) (?:de |d')([a-z]+) (?:de|del) (20\d\d)\b(?: (?:inclos|incluido))?(?: a les| a las)?(?: (\d{1,2})[:.](\d{2})(?: ?h\b| hor[ae]s)?)?`)
+	// Something in it has no end, or another one.
+	reNoticeForever = regexp.MustCompile(`\b(?:fins|hasta)(?: a)? (?:nou|nuevo) avi|\b(?:fins|hasta) que\b|\bcontinu|\bsegu?ei|\bsegui|\bsigue`)
 
 	// Trains replaced by a bus, or none, between two stations.
 	reNoticeSection = regexp.MustCompile(`\b(?:(?:servei|servicio) alternati(?:u|vo) (?:per|por) carretera|(?:servei|servicio) (?:ferroviari |ferroviario )?(?:interromput|interrumpido|tallat|cortado|suspes|suspendido)|(?:circulacio|circulacion) (?:ferroviaria )?(?:interrompuda|interrumpida|tallada|cortada|suspesa|suspendida)|(?:sense|sin) (?:servei|servicio|circulacio|circulacion)(?: ferroviari| ferroviario| ferroviaria)?|(?:interrupcio|interrupcion) (?:del servei|del servicio|de la circulacio|de la circulacion)(?: ferroviari| ferroviario| ferroviaria)?) (entre .+)$`)
 
 	reNoticeOpen  = regexp.MustCompile(`^(?:(?:servei|servicio) ferroviari(?:o)?|(?:circulacio|circulacion) ferroviaria) (entre .+)$`)
-	reNoticeSince = regexp.MustCompile(`\bpartir (?:del |de |d')(?:dia )?(?:(?:dilluns|dimarts|dimecres|dijous|divendres|dissabte|diumenge|lunes|martes|miercoles|jueves|viernes|sabado|domingo),? )?(\d{1,2}) (?:de |d')([a-z]+) (?:de|del) (20\d\d)\b`)
+	reNoticeSince = regexp.MustCompile(`(\bpartir )?(?:del |de |d'|el |\b)(?:dia )?(?:dilluns|dimarts|dimecres|dijous|divendres|dissabte|diumenge|lunes|martes|miercoles|jueves|viernes|sabado|domingo)?,? ?(?:dia )?\b(\d{1,2}) (?:de |d')([a-z]+) (?:de|del) (20\d\d)\b(?:,? (?:des de |desde |a partir de )?(?:a )?(?:les|las) (\d{1,2})[:.](\d{2})(?: ?h\b| hor[ae]s)?| (?:des del|desde el) primer servei)?,?( (?:i )?f(?:i?n)s\b| y hasta\b)?`)
 
-	// Only on some days or at some hours: said, but not worked with.
-	reNoticeSometimes = regexp.MustCompile(`\b(?:tots els|totes les|todos los|todas las|cada|caps? de setmana|fin(?:es)? de semana|festius|festivos|dissabtes|diumenges|sabados|domingos|laborables|lectius|entre setmana|nits|noches|nocturn\w*|de dilluns a|de lunes a|(?:algun|alguna|alguns|algunes|algunos|algunas|certs|determina\w*))\b`)
-	reNoticeHours     = regexp.MustCompile(`\d ?h\b|\d[:.]\d\d|\bhor(?:a|es|as)\b`)
+	// Only on some days or at some hours, or from a day we cannot place: said, but
+	// not worked with. A street can have a date for a name.
+	reNoticeSometimes = regexp.MustCompile(`\b(?:tots els|totes les|todos los|todas las|cada|caps? de setmana|fin(?:es)? de semana|festius|festivos|laborables|lectius|entre setmana|nits?|noches?|nocturn\w*|(?:algun|alguna|alguns|algunes|algunos|algunas|certs|determina\w*)|(?:dilluns|dimarts|dimecres|dijous|divendres|dissabtes?|diumenges?|lunes|martes|miercoles|jueves|viernes|sabados?|domingos?)|avui|hoy|dema|manana|matinada|madrugada|dies|dias?|setmana|semana|previst\w*|prevision|previsio)\b`)
+	reNoticeHours     = regexp.MustCompile(`\d ?h\b|\d[:.]\d\d|\bhor(?:a|es|as)\b|\b\d{1,2}/\d{1,2}\b|\b\d{1,2} (?:de |d')?(?:gener|febrer|marc|abril|maig|juny|juliol|agost|setembre|octubre|novembre|desembre|enero|febrero|marzo|mayo|junio|julio|agosto|septiembre|noviembre|diciembre)\b`)
+	reNoticeStreet    = regexp.MustCompile(`\b(?:ronda|carrer|calle|placa|plaza|avinguda|avenida|rambla|parc|pl|av|c/?)\.? (?:de |de l'|del |l')?\d{1,2} (?:de |d')[a-z]+\b`)
 
-	reNoticeClosed   = regexp.MustCompile(`\banul·?la|\bsuprimi(?:da|des|das)\b|\bfora de servei\b|\bfuera de servicio\b`)
+	reNoticeClosed = regexp.MustCompile(`\banul·?la|\bsuprimi(?:da|des|das)\b|\bfora de servei\b|\bfuera de servicio\b`)
+	// It must be stops that are closed: not a lift in one, nor a trip, nor one that
+	// is back.
+	reNoticeStop    = regexp.MustCompile(`\bparad(?:a|es|as)\b`)
+	reNoticeNotStop = regexp.MustCompile(`\b(?:ascensor\w*|escal(?:a|es|era|eras)|maquin\w*|validador\w*|marquesin\w*|panell?\w*|expedici\w*|viatges?|viajes?|serveis|servicios|cap parada|ninguna parada|no s'anul|no se anul)`)
+	// What the text says has ended or is to end.
+	reNoticeEnded    = regexp.MustCompile(`\b(?:finalitza\w*|finaliza\w*|acaba\w*|ja no|ya no|no hi ha|no hay|no caldra|no sera|deixa\w*|deja\w*|fi del|fin del|restabl\w*|reobr\w*|reabr\w*|reobert\w*|recuper\w*|torna\w*|vuelve\w*|entra(?:da)? en servei|entra(?:da)? en servicio)\b`)
 	reNoticeMoved    = regexp.MustCompile(`\btras(?:l|ll)a(?:t|ts|da|des|d|den|do|dos|das|dada|dades|dara|daran)\b|\btrasllad|\btraslad`)
 	reNoticeOther    = regexp.MustCompile(`\bpara(?:da|des|das) alter\w*`)
 	reNoticeStopID   = regexp.MustCompile(`\b\d{4,6}\b`)
@@ -79,7 +89,8 @@ func readNotice(a *railAlert) noticeRead {
 	if first == "" {
 		first = body
 	}
-	r := noticeRead{lang: noticeLang(text, a.Lang), until: noticeUntil(text), since: noticeSince(text), days: noticeDays(text, time.UnixMilli(nowMs()))}
+	r := noticeRead{lang: noticeLang(text, a.Lang), until: noticeUntil(text), days: noticeDays(text, time.UnixMilli(nowMs()))}
+	r.since, r.sure = noticeSince(text)
 	if reNoticeOver.MatchString(first) && !reNoticeStill.MatchString(text) {
 		r.over = true
 		return r
@@ -99,12 +110,11 @@ func readNotice(a *railAlert) noticeRead {
 			continue
 		}
 		m := reNoticeSection.FindStringSubmatch(sentence)
-		if m == nil {
+		if m == nil || reNoticeEnded.MatchString(sentence) {
 			continue
 		}
 		r.kind = noticeSection
-		// A date or an hour in it: it is not all the time.
-		if reNoticeSometimes.MatchString(text) || reNoticeHours.MatchString(text) || strings.ContainsAny(m[1], "0123456789") {
+		if !r.sure || strings.ContainsAny(m[1], "0123456789") {
 			continue
 		}
 		for _, s := range noticeSections(m[1]) {
@@ -116,13 +126,15 @@ func readNotice(a *railAlert) noticeRead {
 	if r.kind != "" {
 		return r
 	}
-	closed, moved := reNoticeClosed.MatchString(text), reNoticeMoved.MatchString(text)
+	closed := reNoticeClosed.MatchString(text) && reNoticeStop.MatchString(text) && !reNoticeNotStop.MatchString(text) && !reNoticeEnded.MatchString(text)
+	moved := reNoticeMoved.MatchString(text)
 	if closed || moved {
 		r.kind = noticeClosed
-		if !closed {
+		if !closed || reNoticeMoved.MatchString(header) && !reNoticeClosed.MatchString(header) {
 			r.kind = noticeMoved
 		}
-		if !reNoticeSometimes.MatchString(text) {
+		// Without ids they are names, which only say that there is a notice.
+		if r.sure || len(a.Stops) == 0 {
 			r.closed, r.moved = noticeStops(a, text, closed, moved)
 		}
 		if len(a.Stops) > 0 || len(r.closed)+len(r.moved) > 0 || !reNoticeDetour.MatchString(text) {
@@ -183,17 +195,38 @@ func noticeUntil(text string) int64 {
 	return last
 }
 
-// noticeSince is the first day that a text gives as its beginning. The feed's own
-// date can be that of the last correction.
-func noticeSince(text string) int64 {
-	m := reNoticeSince.FindStringSubmatch(text)
-	if m == nil || monthNameToNum[m[2]] == 0 {
-		return 0
-	}
-	day, _ := strconv.Atoi(m[1])
-	year, _ := strconv.Atoi(m[3])
-	return time.Date(year, time.Month(monthNameToNum[m[2]]), day, 0, 0, 0, 0, madrid).Unix()
+// noticeSince is the first day that a text gives as its beginning, and whether it
+// has no other days or hours than that one and its end. The feed's own date can be
+// that of the last correction.
+func noticeSince(text string) (since int64, sure bool) {
+	sure = true
+	rest := reNoticeSince.ReplaceAllStringFunc(reNoticeUntil.ReplaceAllString(text, " "), func(s string) string {
+		m := reNoticeSince.FindStringSubmatch(s)
+		month := monthNameToNum[m[3]]
+		if m[1] == "" && m[7] == "" || month == 0 {
+			return s // one day, not the first of many
+		}
+		day, _ := strconv.Atoi(m[2])
+		year, _ := strconv.Atoi(m[4])
+		h, _ := strconv.Atoi(m[5])
+		min, _ := strconv.Atoi(m[6])
+		at := time.Date(year, time.Month(month), day, h, min, 0, 0, madrid).Unix()
+		if since != 0 && since != at {
+			sure = false
+		}
+		if since == 0 || at < since {
+			since = at
+		}
+		return " "
+	})
+	rest = reNoticeStreet.ReplaceAllString(rest, " ")
+	return since, sure && !reNoticeSometimes.MatchString(rest) && !reNoticeHours.MatchString(rest)
 }
+
+var (
+	reNoticeTomorrow = regexp.MustCompile(`\b(?:dema|manana)\b`)
+	reNoticeNamedDay = regexp.MustCompile(`\b(?:dilluns|dimarts|dimecres|dijous|divendres|dissabtes?|diumenges?|lunes|martes|miercoles|jueves|viernes|sabados?|domingos?|dia \d+|dies|dias)\b`)
+)
 
 // trainNoticeEnd is half an hour after the train of a notice got to its last
 // station, with the delay the notice gives.
@@ -202,6 +235,11 @@ func trainNoticeEnd(a *railAlert, m []string, text string) int64 {
 		return 0
 	}
 	from := time.Unix(int64(a.Periods[0].Start), 0).In(madrid)
+	if reNoticeTomorrow.MatchString(text) {
+		from = from.AddDate(0, 0, 1)
+	} else if reNoticeNamedDay.MatchString(text) {
+		return 0
+	}
 	hour, _ := strconv.Atoi(m[4])
 	min, _ := strconv.Atoi(m[5])
 	end := time.Date(from.Year(), from.Month(), from.Day(), hour, min, 0, 0, madrid)
@@ -212,7 +250,11 @@ func trainNoticeEnd(a *railAlert, m []string, text string) int64 {
 	if d := reNoticeLate.FindStringSubmatch(text); d != nil {
 		late, _ = strconv.Atoi(d[1])
 	}
-	return end.Add(time.Duration(late+30) * time.Minute).Unix()
+	end = end.Add(time.Duration(late+30) * time.Minute)
+	if end.Before(time.Unix(int64(a.Periods[0].Start), 0)) {
+		end = end.AddDate(0, 0, 1) // published the evening before
+	}
+	return end.Unix()
 }
 
 // noticeSections are the pairs of "entre a i b (i entre c - d)".
