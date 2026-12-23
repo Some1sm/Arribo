@@ -20,6 +20,7 @@ import (
 	"context"
 	"database/sql"
 	"log"
+	"maps"
 	"math"
 	"os"
 	"slices"
@@ -1130,8 +1131,9 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		return railEndsFor(o.Str("name"), lat, lon, true, maxWalk)
 	}
 	origins, dests := end("from"), end("to")
+	expired := k.dropExpiredEnds(ctx, dests, now, k.dropExpiredEnds(ctx, origins, now, nil))
 	if len(origins) == 0 || len(dests) == 0 {
-		return O("itineraries", []any{}, "originFound", len(origins) > 0, "destFound", len(dests) > 0), nil
+		return O("itineraries", []any{}, "originFound", len(origins) > 0, "destFound", len(dests) > 0, "expired", expired), nil
 	}
 	// Two points close together (both ends found by coordinates, not by a
 	// station name) are a trip across one town: the bus planner's.
@@ -1351,6 +1353,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		itins := combineRailLegs(first, second, expOrigins, expDests, depart, speed, maxWalk, preference)
 		if len(itins) == 0 && preference != "direct_only" && len(first) > 0 && len(second) > 0 && ctx.Err() == nil {
 			bridgeByAgency := bridgeStopsForSecond(second)
+			maps.DeleteFunc(bridgeByAgency, func(ag string, _ []string) bool { return k.timetableExpired(ctx, ag, now) })
 			if len(bridgeByAgency) > 0 {
 				minFirstAlight := int64(0)
 				for _, f := range first {
@@ -1453,7 +1456,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 	for _, it := range itins {
 		list = append(list, railItinJSON(it, depart, now, speed))
 	}
-	return O("itineraries", list, "originFound", true, "destFound", true), nil
+	return O("itineraries", list, "originFound", true, "destFound", true, "expired", expired), nil
 }
 
 // buildExpandedRailEnds maps every expanded platform back to its originating
@@ -1756,7 +1759,7 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 // endpoints (a name, or an *Obj with lat/lon/name after geocoding). Nothing
 // when the endpoints are points less than railPlanMinTripM apart: a trip
 // across one town is the bus planner's.
-func (s *Server) railPlanFor(ctx context.Context, typedFrom, typedTo, origin, destination any, explicitFrom, explicitTo bool, departMs float64, speed, maxWalk, preference any) ([]any, bool, bool) {
+func (s *Server) railPlanFor(ctx context.Context, typedFrom, typedTo, origin, destination any, explicitFrom, explicitTo bool, departMs float64, speed, maxWalk, preference any) ([]any, railAnswer) {
 	end := func(typed, v any, explicit bool) *Obj {
 		e := O("typed", jsString(or(typed, "")), "explicitPoint", explicit)
 		if o, ok := v.(*Obj); ok {
@@ -1777,14 +1780,15 @@ func (s *Server) railPlanFor(ctx context.Context, typedFrom, typedTo, origin, de
 		"preference", jsString(or(preference, "fastest")))
 	data, err := s.historyQuery(ctx, "planRail", args, 12000)
 	if err != nil {
-		return nil, false, false
+		return nil, railAnswer{}
 	}
 	o, _ := data.(*Obj)
 	if o == nil {
-		return nil, false, false
+		return nil, railAnswer{}
 	}
 	list, _ := o.Get("itineraries").([]any)
-	return list, truthy(o.Get("originFound")), truthy(o.Get("destFound"))
+	expired, _ := o.Get("expired").([]any)
+	return list, railAnswer{truthy(o.Get("originFound")), truthy(o.Get("destFound")), expired}
 }
 
 const railPlanMinTripM = 3000.0
