@@ -1,6 +1,9 @@
 package main
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 // getLineCongestion colours route segments by the speed of nearby buses. A
 // segment with no bus near is "unknown": nobody measured a speed there.
@@ -41,7 +44,7 @@ func (t *MataroTracker) getLineCongestion(lineID, direction any) *Obj {
 		if len(coords) < 2 {
 			continue
 		}
-		mid := coords[len(coords)/2].([]any)
+		mid := coords[len(coords)/2]
 		speed := 0.0
 		var delay any = 0.0
 		found := false
@@ -102,7 +105,7 @@ func (t *MataroTracker) getLineCongestion(lineID, direction any) *Obj {
 			"avgSpeedKmh", avgSpeed,
 			"delayMins", jsRound(dNum),
 			"hasLiveVehicle", found,
-			"coords", append([]any{}, coords...),
+			"coords", slices.Clone(coords),
 		))
 	}
 	return O(

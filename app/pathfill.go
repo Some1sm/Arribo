@@ -39,12 +39,33 @@ var railShapes = sync.OnceValue(func() roadIndex {
 })
 
 type measuredPath struct {
-	pts []LatLon
-	cum []float64
+	pts   []LatLon
+	cum   []float64
+	boxes []pathBox // around each pathBoxLen segments
+}
+
+const pathBoxLen = 16
+
+type pathBox struct{ minLat, maxLat, minLon, maxLon float64 }
+
+// beyond is a distance no point of the box is nearer than, on the scale of
+// segmentProjection (k is the cosine of the latitude).
+func (b *pathBox) beyond(lat, lon, k float64) float64 {
+	dLat := max(b.minLat-lat, lat-b.maxLat, 0)
+	dLon := max(b.minLon-lon, lon-b.maxLon, 0) * k
+	return math.Sqrt(dLat*dLat+dLon*dLon)*111320 - 0.001 // less what rounding may take
 }
 
 func measurePath(path [][2]float64) measuredPath {
-	m := measuredPath{make([]LatLon, len(path)), make([]float64, len(path))}
+	m := measuredPath{make([]LatLon, len(path)), make([]float64, len(path)), make([]pathBox, 0, len(path)/pathBoxLen+1)}
+	for at := 0; at+1 < len(path); at += pathBoxLen {
+		b := pathBox{path[at][0], path[at][0], path[at][1], path[at][1]}
+		for _, p := range path[at+1 : min(at+pathBoxLen+1, len(path))] {
+			b.minLat, b.maxLat = min(b.minLat, p[0]), max(b.maxLat, p[0])
+			b.minLon, b.maxLon = min(b.minLon, p[1]), max(b.maxLon, p[1])
+		}
+		m.boxes = append(m.boxes, b)
+	}
 	for i, p := range path {
 		m.pts[i] = LatLon{p[0], p[1]}
 		if i > 0 {
@@ -56,10 +77,22 @@ func measurePath(path [][2]float64) measuredPath {
 
 // nearest is how far s is from the path, and where along it.
 func (m measuredPath) nearest(s *rtLineStop) (off, along float64) {
-	off = math.Inf(1)
-	for i := 0; i+1 < len(m.pts); i++ {
-		if _, d, a := segmentProjection(LatLon{s.Lat, s.Lon}, m.pts, m.cum, i); d < off {
-			off, along = d, a
+	return m.nearestWithin(s, math.Inf(1))
+}
+
+// nearestWithin is nearest for a stop at most that far; more than that when
+// the path does not come so near.
+func (m measuredPath) nearestWithin(s *rtLineStop, most float64) (off, along float64) {
+	off = math.Nextafter(most, math.Inf(1))
+	k := math.Cos(toRad(s.Lat))
+	for b := range m.boxes {
+		if m.boxes[b].beyond(s.Lat, s.Lon, k) >= off {
+			continue
+		}
+		for i := b * pathBoxLen; i < min((b+1)*pathBoxLen, len(m.pts)-1); i++ {
+			if _, d, a := segmentProjection(LatLon{s.Lat, s.Lon}, m.pts, m.cum, i); d < off {
+				off, along = d, a
+			}
 		}
 	}
 	return off, along
@@ -113,11 +146,11 @@ func (f *pathFiller) between(a, b *rtLineStop) [][2]float64 {
 	var best [][2]float64
 	bestLen := straight*fillDetour + fillDetourM
 	for _, m := range f.paths() {
-		offA, from := m.nearest(a)
+		offA, from := m.nearestWithin(a, fillNearM)
 		if offA > fillNearM {
 			continue
 		}
-		offB, to := m.nearest(b)
+		offB, to := m.nearestWithin(b, fillNearM)
 		if long := math.Abs(to-from) + offA + offB; offB <= fillNearM && long < bestLen {
 			best, bestLen = m.cut(from, to), long
 		}
@@ -169,9 +202,15 @@ func (m measuredPath) passes(s *rtLineStop) (first, last float64) {
 	near, at := m.nearest(s)
 	near = math.Max(near+30, 60)
 	first, last = at, at
-	for i := 0; i+1 < len(m.pts); i++ {
-		if _, d, a := segmentProjection(LatLon{s.Lat, s.Lon}, m.pts, m.cum, i); d <= near {
-			first, last = math.Min(first, a), math.Max(last, a)
+	k := math.Cos(toRad(s.Lat))
+	for b := range m.boxes {
+		if m.boxes[b].beyond(s.Lat, s.Lon, k) > near {
+			continue
+		}
+		for i := b * pathBoxLen; i < min((b+1)*pathBoxLen, len(m.pts)-1); i++ {
+			if _, d, a := segmentProjection(LatLon{s.Lat, s.Lon}, m.pts, m.cum, i); d <= near {
+				first, last = math.Min(first, a), math.Max(last, a)
+			}
 		}
 	}
 	return first, last

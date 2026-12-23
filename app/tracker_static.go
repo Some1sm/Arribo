@@ -234,12 +234,12 @@ func (s *mataroStaticData) staticStops(route *Obj, line *Obj) []any {
 func (s *mataroStaticData) precompileStaticRoutes() {
 	// A route's polyline is the same in every variant of its line; the
 	// templates are only read (responses copy them), so they share one slice.
-	polylines := map[*Obj][]any{}
-	routePolyline := func(r *Obj) []any {
+	polylines := map[*Obj]any{}
+	routePolyline := func(r *Obj) any {
 		if p, ok := polylines[r]; ok {
 			return p
 		}
-		p := polylinePairs(r)
+		p := polylineValue(r)
 		polylines[r] = p
 		return p
 	}

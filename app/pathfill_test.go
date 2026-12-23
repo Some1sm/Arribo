@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"math/rand"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -137,6 +138,45 @@ func TestTheR15HasATrackToQuinto(t *testing.T) {
 	for i := 1; i < len(stations); i++ {
 		if len(idx.between(stations[i-1], stations[i], roadStopM)) < 3 || len(idx.between(stations[i], stations[i-1], roadStopM)) < 3 {
 			t.Errorf("no track between %v and %v", stations[i-1], stations[i])
+		}
+	}
+}
+
+// Skipping the far parts of a path gives what measuring every segment gives.
+func TestNearestSkipsOnlyWhatIsFarther(t *testing.T) {
+	rnd := rand.New(rand.NewSource(7))
+	for range 300 {
+		n := 2 + rnd.Intn(120)
+		path := make([][2]float64, n)
+		lat, lon := 41.5, 2.4
+		for i := range path {
+			lat, lon = lat+(rnd.Float64()-0.5)*0.004, lon+(rnd.Float64()-0.5)*0.004
+			path[i] = [2]float64{lat, lon}
+		}
+		m := measurePath(path)
+		s := &rtLineStop{Lat: 41.5 + (rnd.Float64()-0.5)*0.03, Lon: 2.4 + (rnd.Float64()-0.5)*0.03}
+		off, along := math.Inf(1), 0.0
+		for i := 0; i+1 < n; i++ {
+			if _, d, a := segmentProjection(LatLon{s.Lat, s.Lon}, m.pts, m.cum, i); d < off {
+				off, along = d, a
+			}
+		}
+		if o, a := m.nearest(s); o != off || a != along {
+			t.Fatalf("nearest = %v at %v, want %v at %v", o, a, off, along)
+		}
+		near := math.Max(off+30, 60)
+		first, last := along, along
+		for i := 0; i+1 < n; i++ {
+			if _, d, a := segmentProjection(LatLon{s.Lat, s.Lon}, m.pts, m.cum, i); d <= near {
+				first, last = math.Min(first, a), math.Max(last, a)
+			}
+		}
+		if f, l := m.passes(s); f != first || l != last {
+			t.Fatalf("passes = %v, %v, want %v, %v", f, l, first, last)
+		}
+		o, a := m.nearestWithin(s, fillNearM)
+		if off <= fillNearM && (o != off || a != along) || off > fillNearM && o <= fillNearM {
+			t.Fatalf("nearestWithin = %v at %v, want %v at %v", o, a, off, along)
 		}
 	}
 }

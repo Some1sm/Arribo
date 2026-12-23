@@ -38,31 +38,58 @@ func (s *newestRows) add(d *delayRow) {
 		at = int32(len(s.vehicles))
 		s.vehicle[d.vehicle], s.vehicles = at, append(s.vehicles, d.vehicleID)
 	}
-	if len(s.rows) == cap(s.rows) { // twice the room each time, up to the most it holds
-		s.rows = slices.Grow(s.rows, max(1024, min(len(s.rows), 2*s.n-len(s.rows))))
-	}
-	s.rows = append(s.rows, incRow{kind: d.kind, vehicle: at, id: d.id, ts: d.ts, delay: d.delay})
-	if len(s.rows) >= 2*s.n {
-		s.trim()
-	}
-}
-
-func (s *newestRows) trim() {
-	sort.Slice(s.rows, func(i, j int) bool {
-		if s.rows[i].ts != s.rows[j].ts {
-			return s.rows[i].ts > s.rows[j].ts
+	row := incRow{kind: d.kind, vehicle: at, id: d.id, ts: d.ts, delay: d.delay}
+	if len(s.rows) < s.n {
+		if len(s.rows) == cap(s.rows) { // twice the room each time, up to the most it holds
+			s.rows = slices.Grow(s.rows, max(1024, min(len(s.rows), s.n-len(s.rows))))
 		}
-		return s.rows[i].id > s.rows[j].id
-	})
-	if len(s.rows) > s.n {
-		s.rows = s.rows[:s.n]
-		s.since = s.rows[s.n-1].ts
+		if s.rows = append(s.rows, row); len(s.rows) == s.n {
+			for i := s.n/2 - 1; i >= 0; i-- {
+				s.sink(i)
+			}
+			s.since = s.rows[0].ts
+		}
+		return
 	}
+	if !row.before(&s.rows[0]) {
+		return
+	}
+	s.rows[0] = row
+	s.sink(0)
+	s.since = s.rows[0].ts
 }
 
-// sorted returns the samples, newest first.
+// before reports whether r comes before q: newest first.
+func (r *incRow) before(q *incRow) bool {
+	if r.ts != q.ts {
+		return r.ts > q.ts
+	}
+	return r.id > q.id
+}
+
+// sink puts row i in its place. A full list is a heap, its oldest row on top.
+func (s *newestRows) sink(i int) {
+	row := s.rows[i]
+	for {
+		kid := 2*i + 1
+		if kid >= len(s.rows) {
+			break
+		}
+		if kid+1 < len(s.rows) && s.rows[kid].before(&s.rows[kid+1]) {
+			kid++
+		}
+		if !row.before(&s.rows[kid]) {
+			break
+		}
+		s.rows[i] = s.rows[kid]
+		i = kid
+	}
+	s.rows[i] = row
+}
+
+// sorted returns the samples, newest first. Nothing is added after it.
 func (s *newestRows) sorted() []incRow {
-	s.trim()
+	sort.Slice(s.rows, func(i, j int) bool { return s.rows[i].before(&s.rows[j]) })
 	return s.rows
 }
 

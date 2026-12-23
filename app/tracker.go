@@ -201,17 +201,25 @@ func (t *MataroTracker) routePolyTable(r *Obj) ([]LatLon, PolyTable) {
 }
 
 // polylinePairs is coords.map(c => [parseFloat(c.Latitude), parseFloat(c.Longitude)]).
-func polylinePairs(r *Obj) []any {
+func polylinePairs(r *Obj) [][2]float64 {
 	raw, _ := r.Get("coords").([]any)
-	out := make([]any, 0, len(raw))
+	out := make([][2]float64, 0, len(raw))
 	for _, x := range raw {
 		c, _ := x.(*Obj)
 		if c == nil {
 			continue
 		}
-		out = append(out, []any{parseFloatJS(c.Get("Latitude")), parseFloatJS(c.Get("Longitude"))})
+		out = append(out, [2]float64{parseFloatJS(c.Get("Latitude")), parseFloatJS(c.Get("Longitude"))})
 	}
 	return out
+}
+
+// polylineValue is polylinePairs as an answer holds it, [] without points.
+func polylineValue(r *Obj) any {
+	if p := polylinePairs(r); len(p) > 0 {
+		return p
+	}
+	return []any{}
 }
 
 func objList(v any) []*Obj {

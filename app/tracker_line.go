@@ -488,7 +488,7 @@ func (t *MataroTracker) assembleLineDetails(lineID any, direction any, opts *Obj
 	if setup.staticTemplate != nil {
 		polyline = setup.staticTemplate.Get("polyline")
 	} else {
-		polyline = polylinePairs(setup.selected)
+		polyline = polylineValue(setup.selected)
 	}
 
 	disruptions := t.getDisruptions(lID)
