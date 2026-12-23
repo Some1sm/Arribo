@@ -1,5 +1,5 @@
 /** GET /api/mataro/plan: the journey planner. */
-import type { DayNote } from './service';
+import type { DayNote, StopNotice } from './service';
 
 export interface PlanStop {
   id?: string;
@@ -29,6 +29,8 @@ export interface PlanLeg {
   /** The timetable may not hold that day. */
   holiday?: DayNote['kind'];
   notice?: DayNote;
+  /** A bus that the timetable has in the place of a train. */
+  replacementBus?: boolean;
   nextDepartureMins?: number | null;
   stopsCount?: number;
   stopCount?: number;
@@ -57,7 +59,7 @@ export interface PlanFare {
   needsRevalidation?: boolean;
 }
 
-export interface PlanNotice {
+export interface PlanNotice extends Partial<Omit<StopNotice, 'title' | 'url'>> {
   title: string;
   url?: string;
 }

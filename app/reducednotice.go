@@ -89,25 +89,11 @@ var reducedCache struct {
 
 // reducedLines are the notices of each day: YYYYMMDD -> agency and line.
 func reducedLines(now time.Time) map[string]map[string]*railAlert {
-	lists := map[string]*[]railAlert{}
-	if l := movAlertsLive.Load(); l != nil {
-		lists[movFamily] = l
-	}
-	if pp := rtLivePollers.Load(); pp != nil {
-		for _, p := range *pp {
-			if l := p.alerts.Load(); l != nil {
-				lists[p.src.AgencyID] = l
-			}
-		}
-	}
+	lists := alertLists()
 	c := &reducedCache
 	c.Lock()
 	defer c.Unlock()
-	same := len(lists) == len(c.from)
-	for k, l := range lists {
-		same = same && c.from[k] == l
-	}
-	if same {
+	if sameAlertLists(lists, c.from) {
 		return c.days
 	}
 	days := map[string]map[string]*railAlert{}

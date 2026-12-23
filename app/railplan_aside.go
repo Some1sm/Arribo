@@ -7,8 +7,10 @@ package main
 // of these are worked out beside them and go in a list of their own.
 
 import (
+	"context"
 	"slices"
 	"sort"
+	"time"
 )
 
 const (
@@ -26,7 +28,7 @@ const (
 	rideGap   = "gap"   // it lacks the day: another one's times
 )
 
-var legHolidayKinds = [...]string{"", holidayDeduced, holidayUnsure, holidayReduced, rideEnded, rideGap}
+var legHolidayKinds = [...]string{"", holidayDeduced, holidayUnsure, holidayReduced, rideEnded, rideGap, rideSection, rideNoStop}
 
 func legHolidayOf(kind string) legHoliday {
 	return legHoliday(max(0, slices.Index(legHolidayKinds[:], kind)))
@@ -41,6 +43,58 @@ func standInRide(ended bool) legHoliday {
 }
 
 func (h legHoliday) kind() string { return legHolidayKinds[h] }
+
+// addMarks says on a ride's answer what is not certain of it.
+func (l railLeg) addMarks(leg *Obj) {
+	if l.Unsure {
+		leg.Set("unconfirmed", true)
+	}
+	if l.Holiday != 0 {
+		leg.Set("holiday", l.Holiday.kind())
+		if note := l.dayNotice(); note != nil {
+			leg.Set("notice", note)
+		}
+	}
+	if replacementBus(context.Background(), l.Agency, l.Trip) {
+		leg.Set("replacementBus", true)
+	}
+}
+
+// dayNotice is the operator's notice that makes a ride uncertain, or nil.
+func (l railLeg) dayNotice() *Obj {
+	switch kind := l.Holiday.kind(); kind {
+	case holidayReduced:
+		if a := reducedNotice(l.Agency, l.Line, serviceNoon(time.Unix(l.Board, 0))); a != nil {
+			return a.noteOf(kind, l.Board)
+		}
+	case rideSection, rideNoStop:
+		if why, a := shutRide(context.Background(), l.Agency, l.Line, l.Trip, l.BoardStop, l.AlightStop, l.Board); why == kind {
+			return a.noteOf(kind, l.Board)
+		}
+	}
+	return nil
+}
+
+// stopNoticesOf are the notices of the stops where a journey gets on and off,
+// besides those its rides carry.
+func stopNoticesOf(legs []railLeg) []any {
+	out, seen := []any{}, map[string]bool{}
+	for _, l := range legs {
+		if l.Holiday.kind() == rideNoStop {
+			continue
+		}
+		for _, s := range [][2]string{{l.BoardStop, l.BoardName}, {l.AlightStop, l.AlightName}} {
+			for _, x := range stopNotices(l.Agency, l.Line, s[0], s[1], l.Board) {
+				n := x.(*Obj)
+				if key := n.Str("id") + "\x00" + s[0]; !seen[key] {
+					seen[key] = true
+					out = append(out, n)
+				}
+			}
+		}
+	}
+	return out
+}
 
 func asideRailItin(it railItin) bool {
 	return slices.ContainsFunc(it.Legs, asideRailLeg)

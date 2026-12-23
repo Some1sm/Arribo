@@ -640,7 +640,7 @@ func TestSagalesStopDeparturesAndAlertsFor(t *testing.T) {
 	if empty.Str("source") != "sagales_unofficial" || len(empty.Arr("departures")) != 0 {
 		t.Fatalf("expected empty departures when sagalesLive is nil, got %s", toJSON(empty))
 	}
-	if alerts := sagalesAlertsFor(sagalesAgencyID, "691"); alerts != nil {
+	if alerts := listedAlerts(sagalesAlertsFor, sagalesAgencyID, "691", time.Now()); alerts != nil {
 		t.Fatalf("expected nil alerts when sagalesLive is nil, got %v", alerts)
 	}
 
@@ -714,17 +714,17 @@ func TestSagalesStopDeparturesAndAlertsFor(t *testing.T) {
 	}
 
 	// 4. sagalesAlertsFor: wrong agency -> nil; line filter and unfiltered deduplicate A1.
-	if got := sagalesAlertsFor("other_agency", "691"); got != nil {
+	if got := listedAlerts(sagalesAlertsFor, "other_agency", "691", time.Now()); got != nil {
 		t.Fatalf("expected nil for non-sagales agency, got %v", got)
 	}
-	lineAlerts := sagalesAlertsFor(sagalesAgencyID, "691")
+	lineAlerts := listedAlerts(sagalesAlertsFor, sagalesAgencyID, "691", time.Now())
 	if len(lineAlerts) != 2 {
 		t.Fatalf("expected 2 deduplicated alerts for line 691, got %d (%s)", len(lineAlerts), toJSON(lineAlerts))
 	}
 	if lineAlerts[0].(*Obj).Str("id") != "A1" || lineAlerts[1].(*Obj).Str("id") != "A2" {
 		t.Errorf("unexpected alert IDs: %s", toJSON(lineAlerts))
 	}
-	allAlerts := sagalesAlertsFor("", "")
+	allAlerts := listedAlerts(sagalesAlertsFor, "", "", time.Now())
 	if len(allAlerts) != 2 {
 		t.Fatalf("expected 2 deduplicated alerts across all lines, got %d", len(allAlerts))
 	}

@@ -100,26 +100,20 @@ func (k *Worker) missingAt(ctx context.Context, day time.Time, ends ...map[strin
 			if len(empty) == 0 {
 				return
 			}
-			args := make([]any, len(stops[info.ID]))
-			for i, id := range stops[info.ID] {
-				args[i] = id
-			}
-			rows, err := tt.db.QueryContext(ctx, `SELECT DISTINCT COALESCE(r.gtfs_agency_id, ''), COALESCE(r.route_type, 3)
-			  FROM stop_times st JOIN trips t ON t.trip_id = st.trip_id JOIN routes r ON r.route_id = t.route_id
-			  WHERE st.stop_id IN (`+schedulePlaceholders(len(args))+`)`, args...)
-			if err != nil {
-				return
-			}
-			defer rows.Close()
-			for rows.Next() {
-				var n network
-				if rows.Scan(&n.company, &n.mode) == nil && empty[n] {
-					name := cmp.Or(tt.companyName(ctx, n.company), info.Name)
-					names = append(names, name+" ("+networkWord(n.mode)+")")
+			for n, at := range tt.holeStops(ctx) {
+				if !empty[n] || !slices.ContainsFunc(stops[info.ID], func(id string) bool { return at[id] }) {
+					continue
 				}
+				name := cmp.Or(tt.companyName(ctx, n.company), info.Name)
+				// The other words are the same in our three languages.
+				if word := networkWord(n.mode); word != "train" {
+					name += " (" + word + ")"
+				}
+				names = append(names, name)
 			}
 		})
 	}
+	slices.SortFunc(names, func(a, b any) int { return strings.Compare(jsString(a), jsString(b)) })
 	return names
 }
 

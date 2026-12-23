@@ -333,6 +333,7 @@ func (t *rtTimetable) railLegsRead(ctx context.Context, agency string, ids []str
 		return nil, err
 	}
 	reader, bufs := newRailRowReader(agency, stops, leaving), railBufsOf(ctx)
+	reader.tracks = reader.notices.tracks(ctx, agency, t)
 	queryDay := func(dst *[]railLeg, day time.Time, activeCTE string, activeArgs []any) error {
 		date := day.Format("20060102")
 		reader.on(day, t.holidayOn(ctx, day))
@@ -972,15 +973,7 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 			"delayMinutes", signedMins(l.Delay), "isRealTime", l.Live, "timingSource", timing,
 			"waitMinutes", mins(wait), "nextDepartureMinutes", mins(l.boardAt()-depart), "nextDepartureMins", mins(l.boardAt()-depart),
 		))
-		if l.Unsure {
-			legs[i].(*Obj).Set("unconfirmed", true)
-		}
-		if l.Holiday != 0 {
-			legs[i].(*Obj).Set("holiday", l.Holiday.kind())
-			if a := reducedNotice(l.Agency, l.Line, serviceNoon(time.Unix(l.Board, 0))); a != nil && l.Holiday.kind() == holidayReduced {
-				legs[i].(*Obj).Set("notice", a.note(serviceNoon(time.Unix(l.Board, 0))))
-			}
-		}
+		l.addMarks(legs[i].(*Obj))
 	}
 	first, last := it.Legs[0], it.Legs[len(it.Legs)-1]
 	kind, transfers := "direct", 0.0
@@ -1036,7 +1029,7 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 		"initialWaitMinutes", mins(first.boardAt()-depart-accessWalkSec),
 		"id", strings.Join(idParts, "|"),
 		"requestedDepartureAt", iso(depart), "arrivalAt", iso(it.Arrive),
-		"notices", []any{},
+		"notices", stopNoticesOf(it.Legs),
 		"walkingMinutes", mins(int64(it.WalkSecs)), "walkingDistanceMeters", math.Round(it.WalkM*railWalkDetour),
 		"waitMinutes", mins(total-ride-int64(it.WalkSecs)),
 		"departureTime", clock(first.boardAt()),

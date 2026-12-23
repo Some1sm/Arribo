@@ -8,6 +8,7 @@ import { parseCoord, parseCoordPair } from '../../../../shared/coords';
 import { t } from '../../../../shared/i18n/runtime';
 import { Dialog } from '../../../../shared/ui/Dialog';
 import { ServiceNote } from '../../../../shared/ui/ServiceNote';
+import { StopNotices } from '../../../../shared/ui/StopNotices';
 import { activeAlarm, toggleAlarm } from '../../state/alarm';
 import { closeStop, inspectedStop, inspectStop, type StopRequest } from '../../state/dialogs';
 import { favorites } from '../../state/favorites';
@@ -194,6 +195,14 @@ export default function StopDialogBody() {
             <p class="target-subname nerd-only stop-modal-subtitle" id="modal-stop-subtitle">{t('inspect.codeId', { code: shown()?.id || '--' })}</p>
           </div>
         </div>
+
+        <Show when={at()?.stop?.isCancelled}>
+          <div class="cancelled-stop-banner">
+            <span class="cancelled-stop-banner-icon">⚠️</span>
+            <div><strong>{t('dep.cancelledTitle')}</strong> {t('dep.cancelledText')}</div>
+          </div>
+        </Show>
+        <StopNotices list={current()?.board?.stopNotices} />
 
         <div class="stop-modal-arrivals-wrap">
           <div class="stop-modal-arrivals-head">

@@ -7,7 +7,7 @@
 import { createSignal, flush } from 'solid-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AlarmDialog } from '../src/pages/home/chrome/AlarmDialog';
-import { isDisruptionActive, plainText } from '../src/pages/home/chrome/disruptions';
+import { groupNotices, isDisruptionActive, lineKey, plainText, prepareNotices } from '../src/pages/home/chrome/disruptions';
 import { HomeFooter } from '../src/pages/home/chrome/HomeFooter';
 import { HomeHeader } from '../src/pages/home/chrome/HomeHeader';
 import { LineNotFoundDialog } from '../src/pages/home/chrome/LineNotFoundDialog';
@@ -204,6 +204,37 @@ describe('service notices', () => {
     await pass();
     expect(fetch).toHaveBeenCalledTimes(2);
     expect([search().value, cards().length]).toEqual(['riera', 1]);
+  });
+
+  it('puts the starred lines first, then today, and the rest closed by operator', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => reply({ disruptions: [
+      { title: 'Tren amb retard', affectedCities: 'Renfe', agencyId: 'renfe_rodalies', lines: ['R1'], kind: 'train', today: true },
+      { title: 'Desviament vell', affectedCities: 'AMB', agencyId: 'amb', lines: ['L80'], kind: 'detour', today: false },
+      { title: 'Parada anul·lada', affectedCities: 'AMB', agencyId: 'amb', lines: ['L95'], kind: 'closed', today: false, lang: 'ca' },
+      { title: 'Cap de setmana', affectedCities: 'AMB', agencyId: 'amb', lines: ['L10'], today: false },
+      { title: 'Trasllat', affectedCities: 'Moventis', agencyId: 'moventis', lines: ['C-30'], kind: 'moved', today: false },
+    ] })));
+    toggleFavoriteLine('amb:L95', { code: 'L95', agencyId: 'amb' });
+    await setLang('en');
+    mount(() => <NoticesDialog />);
+    openNotices();
+    await pass();
+    expect($$('.notice-group-title').map((e) => e.textContent)).toEqual(['Your lines', 'Today', 'Other notices']);
+    expect($$('#disruptions-list-container > .disruption-item-card .disruption-title').map((e) => e.textContent)).toEqual(['⚠️ Parada anul·lada [CA]', '⚠️ Tren amb retard']);
+    expect($('.disruption-tag--kind').textContent).toBe('Stop closed');
+    const groups = $$('details.notice-group') as HTMLDetailsElement[];
+    expect(groups.map((g) => [g.open, g.querySelector('summary')!.textContent])).toEqual([[false, 'AMB 2'], [false, 'Moventis 1']]);
+    type(search(), 'l80');
+    await pass(120);
+    expect([$$('details').length, cards().length]).toEqual([0, 1]);
+  });
+
+  it('knows a line by its operator, however it is written', () => {
+    expect(lineKey('moventis_maresme', 'C-30')).toBe(lineKey('moventis', 'C30'));
+    expect(lineKey('mataro', 'L1')).toBe(lineKey(undefined, '1'));
+    expect(lineKey('fgc', 'L1')).not.toBe(lineKey('tmb', 'L1'));
+    const [town] = prepareNotices([{ title: 'Tall', linesAffected: ['1'] }]);
+    expect(groupNotices([town!], new Set([lineKey('mataro', 'L1')])).mine).toHaveLength(1);
   });
 
   it('aborts the request of a closed dialog and reports a failure', async () => {

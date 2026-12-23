@@ -714,7 +714,9 @@ None of it touches `/api/ready` or `/api/health`. For visitors:
 **A new file that is much worse is not used** (`app/timetableguard.go`): half the lines or fewer,
 half the trips or fewer, or seven days in a row without trips that ours has, over the next 14 days.
 The old one stays for at most 14 days, or until the file is good again. `<agency>.kept.json` beside
-the timetable says why; delete it together with the `.db` to take the new file at once.
+the timetable says why; delete it together with the `.db` to take the new file at once. Nothing is
+compared after a deploy that changes `gtfsImportFormat` or a feed's filters: the old timetable is not
+made the same way, and the operator's file is used as it comes.
 
 **A bundled timetable** (`src/data/gtfs/`) stands in while the operator's file is that much worse and
 the bundled one has not ended. There is one: `moventis_sarbus.zip`, the 25 lines of Sant Cugat,
@@ -730,6 +732,31 @@ operators' own on the NAP, the Mobility Database and the town councils: none for
 ended on 11 May 2026; the town's open data on 22 February 2025), Tarragona (31 December) or Reus
 (4 January). Rubíbus' file covers six days and is made again every day, so it only warns when it has
 stopped for three.
+
+### What the operators' notices change
+
+`app/noticeread.go` reads the notices of Renfe, FGC, AMB, Moventis and Sagalés. It only uses what is beyond
+doubt; everything else is shown as text and changes nothing. `app/testdata/notices_20261223.json` has
+the ones of 23 December 2026, and `app/notices_test.go` what must and must not be read from them.
+
+- **Finished** (hidden everywhere): it only says that service is back; its train arrived half an hour
+  ago, counting its delay; or the last day it gives, with its year, has passed. An old notice without an
+  end is not finished: it is listed under its operator.
+- **Order** (`app/noticelist.go`): each text once, with all its lines and stops; first what changes a trip
+  made today (one train, a section, less service today or tomorrow, or a notice of the last 7 days).
+  The page puts the open line and the starred ones before that.
+- **Closed sections** (`app/noticeserve.go`): "servicio alternativo por carretera entre A y B" closes A-B
+  on the tracks of the notice's lines, less the stretches it says have trains. A train of the timetable
+  that goes through is marked `section` and offered under "Check before you go". The buses in the
+  timetable are not touched and are labelled "Bus instead of train". It does nothing when a station cannot
+  be told apart, or the notice has days or hours in it.
+- **Closed stops**: a ride that gets on or off there, while the timetable still has it, is marked
+  `stopClosed`. Closed and moved stops are said on the stop's board (`stopNotices`) and on the route.
+  Moventis gives names and no ids: the page says that there is a notice about the stop, no more.
+- A notice without an end is believed for the next 30 days.
+
+On 23 December this set aside the R13 and R14 trains between Sant Vicenç de Calders and Barcelona, which
+Renfe's timetable has though the track is closed. For the R3 the timetable already has the buses.
 
 ### Service overrides for special days
 

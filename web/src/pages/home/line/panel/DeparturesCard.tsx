@@ -11,6 +11,7 @@ import { resolveVehicle } from './resolve';
 import { operatorText, type Station, type StationSignal } from './station';
 import { held } from '../../../../shared/ui/held';
 import { ServiceNote, whyNone } from '../../../../shared/ui/ServiceNote';
+import { StopNotices } from '../../../../shared/ui/StopNotices';
 import { isPredictedPosition } from '../../../../shared/vehicles';
 
 const BOARD = 5;
@@ -191,6 +192,7 @@ export function DeparturesCard(props: { station: StationSignal }) {
               <div><strong>{t('dep.cancelledTitle')}</strong> {t('dep.cancelledText')}</div>
             </div>
           </Show>
+          <StopNotices list={station()?.service?.stopNotices} />
           <Show
             when={rows().length}
             fallback={(

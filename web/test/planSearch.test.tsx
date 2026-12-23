@@ -88,6 +88,18 @@ describe('search', () => {
     expect($$('.service-note').map((e) => e.textContent)).toEqual([expect.stringContaining('A, B'), expect.stringContaining('C')]);
   });
 
+  it('says of a route which stop has moved and which ride is a bus instead of a train', async () => {
+    const base = itinerary();
+    await openPlan({ answer: () => reply(found(itinerary({
+      notices: [{ id: '1', kind: 'moved', title: 'Trasllat de parada', stopName: 'Beta' }, { title: 'Desviament L1' }],
+      legs: base.legs.map((leg) => ({ ...leg, replacementBus: true })),
+    }))) });
+    await searchFor();
+    expect($('.service-note').textContent).toContain('Beta');
+    expect($$('.planner-service-notice-link').map((e) => e.textContent)).toEqual(['Desviament L1']);
+    expect($('.replacement-bus').textContent).toBe('Bus instead of train');
+  });
+
   it('a route without distance or savings has no empty strip', async () => {
     await openPlan({ answer: () => reply(found(itinerary(), itinerary({ id: 'b', transitDistanceKm: 4 }))) });
     await searchFor();

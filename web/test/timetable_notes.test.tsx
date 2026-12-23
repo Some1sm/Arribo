@@ -8,6 +8,7 @@ import type { TimetableHealth } from '../src/shared/api/analytics';
 import type { ServiceToday } from '../src/shared/api/service';
 import { initI18n, setLang } from '../src/shared/i18n/runtime';
 import { ServiceNote, whyNone } from '../src/shared/ui/ServiceNote';
+import { StopNotices } from '../src/shared/ui/StopNotices';
 
 vi.mock('../src/map/gapsMap', () => ({ createGapsMap: () => ({}) }));
 
@@ -39,6 +40,27 @@ describe('the note of a line', () => {
     expect(note({ noServiceToday: { next: null, ended: '2026-12-28' } })[0]).toMatch(/^The published timetable of this line ended on .*28.*2026\.$/);
     expect(note({ timetableMissing: true })).toEqual(['The published timetable has no data for this day: we do not know what runs.']);
     expect(note({ timetableGap: true })).toEqual(['The published timetable has no data for this day: these are another day’s times.']);
+  });
+
+  it('says what an operator says of its trains and of a stop, with its words and a safe link', () => {
+    expect(note({ holiday: { kind: 'section', url: 'https://x.example/n' } })[0]).toContain('has no trains');
+    dispose!();
+    document.body.innerHTML = '';
+    dispose = render(() => (
+      <StopNotices named list={[
+        { kind: 'closed', stopName: 'Pl Major', title: 'Tall', text: 'Obres<br>al carrer', lang: 'ca', url: 'ftp://x.example/n' },
+        { kind: 'moved', title: 'Trasllat', url: 'https://x.example/n' },
+        { kind: 'affected' },
+      ]} />
+    ), document.body);
+    flush();
+    const notes = [...document.querySelectorAll('.service-note')];
+    const says = ['Pl Major: The operator says this stop is closed.', 'The operator says this stop has moved.', 'There is an operator’s notice that may affect this stop.'];
+    notes.forEach((e, i) => expect(e.textContent!.startsWith(says[i]!)).toBe(true));
+    expect(notes).toHaveLength(3);
+    expect([notes[0]!.querySelector('p')!.textContent, notes[0]!.querySelector('p')!.lang, notes[0]!.querySelector('a')]).toEqual(['Obres\nal carrer', 'ca', null]);
+    expect(notes[1]!.querySelector('a')!.href).toBe('https://x.example/n');
+    expect(notes[2]!.querySelector('details')).toBeNull();
   });
 
   it('gives the big card a reason only when there are no times', () => {

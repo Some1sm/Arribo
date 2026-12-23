@@ -1,12 +1,13 @@
 /** `#disruptions-modal-backdrop`: the service notices, with those of the open train line first. */
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js';
 import { isAbortError, LatestRequest } from '../../../shared/api/client';
-import { t } from '../../../shared/i18n/runtime';
+import { isKey, lang as pageLang, t } from '../../../shared/i18n/runtime';
 import { Dialog } from '../../../shared/ui/Dialog';
 import { BusMark } from '../../../shared/ui/icons';
 import { closeNotices, noticesQuery } from '../state/dialogs';
+import { favorites } from '../state/favorites';
 import { lineViewNow } from '../state/line';
-import { prepareNotices, type Notice, type PreparedNotice } from './disruptions';
+import { groupNotices, lineKey, prepareNotices, type Notice, type NoticeGroups, type PreparedNotice } from './disruptions';
 
 type Load = { status: 'loading' } | { status: 'ready'; notices: readonly PreparedNotice[] } | { status: 'error'; error: string };
 
@@ -16,6 +17,10 @@ interface RailAlert {
   description?: string;
   lines?: string[];
   url?: string;
+  agencyId?: string;
+  kind?: string | null;
+  lang?: string | null;
+  today?: boolean;
 }
 
 /** The open line's own alerts come with its data. */
@@ -30,15 +35,36 @@ function lineAlerts(): Notice[] {
     affectedCities: data.agency || '',
     url: a.url || '',
     active: true,
+    agencyId: a.agencyId ?? data.agencyId,
+    // One that names only stations of the line is of the line too.
+    lines: [...(a.lines ?? []), data.code],
+    kind: a.kind,
+    lang: a.lang,
+    today: a.today,
   }));
 }
 
+/** The open line and the starred ones. */
+function myLines(): Set<string> {
+  const open = lineViewNow()?.data;
+  const keys = favorites.lines().map((l) => lineKey(l.agencyId, l.code || l.id));
+  if (open) keys.push(lineKey(open.agencyId, open.code ?? open.lineId ?? open.id));
+  return new Set(keys);
+}
+
+const kindText = (kind: string) => {
+  const key = `notices.kind.${kind}`;
+  return isKey(key) ? (t as (k: string) => string)(key) : '';
+};
+
 function Card(props: { notice: PreparedNotice }) {
-  const lang = () => (props.notice.spanish ? 'es' : undefined);
+  const lang = () => props.notice.lang || undefined;
+  const foreign = () => props.notice.lang && props.notice.lang !== pageLang();
   return (
     <div class="disruption-item-card">
       <div class="disruption-header-row">
-        <span class="disruption-title" lang={lang()}>⚠️ {props.notice.title}</span>
+        <span class="disruption-title" lang={lang()}>⚠️ {props.notice.title}{foreign() ? ` [${props.notice.lang.toUpperCase()}]` : ''}</span>
+        <Show when={kindText(props.notice.kind)}><span class="disruption-tag disruption-tag--kind">{kindText(props.notice.kind)}</span></Show>
         <Show when={props.notice.operator}><span class="disruption-tag">{props.notice.operator}</span></Show>
       </div>
       <Show when={props.notice.lines}>
@@ -50,8 +76,31 @@ function Card(props: { notice: PreparedNotice }) {
         </div>
       </Show>
       <Show when={props.notice.stops}><div class="disruption-affected-stops">🚏 {props.notice.stops}</div></Show>
-      <div class="disruption-body-text" lang={lang()}>{props.notice.description}</div>
+      <Show when={props.notice.description}><div class="disruption-body-text" lang={lang()}>{props.notice.description}</div></Show>
     </div>
+  );
+}
+
+const Cards = (props: { of: readonly PreparedNotice[] }) => <For each={props.of}>{(notice) => <Card notice={notice} />}</For>;
+
+/** What the visitor's lines and today have, open; the rest closed, by operator. */
+function Groups(props: { of: NoticeGroups }) {
+  return (
+    <>
+      <Show when={props.of.mine.length}><h4 class="notice-group-title">{t('notices.mine')}</h4><Cards of={props.of.mine} /></Show>
+      <Show when={props.of.today.length}><h4 class="notice-group-title">{t('notices.today')}</h4><Cards of={props.of.today} /></Show>
+      <Show when={props.of.others.length}>
+        <h4 class="notice-group-title">{t('notices.others')}</h4>
+        <For each={props.of.others}>
+          {(group) => (
+            <details class="notice-group">
+              <summary>{group.operator || t('notices.others')} <span class="notice-group-count">{group.notices.length}</span></summary>
+              <Cards of={group.notices} />
+            </details>
+          )}
+        </For>
+      </Show>
+    </>
   );
 }
 
@@ -103,6 +152,8 @@ export function NoticesDialog() {
     const q = query().toLowerCase().trim();
     return q ? state.notices.filter((n) => n.searchText.includes(q)) : state.notices;
   });
+  /** Null while searching: then one list. */
+  const groups = createMemo(() => (query().trim() || !open() ? null : groupNotices(found(), untrack(myLines))));
   const message = () => {
     const state = load();
     if (state.status === 'loading') return t('app.disruptionsLoading');
@@ -134,7 +185,14 @@ export function NoticesDialog() {
 
         <div class="modal-body modal-body-scroll" id="disruptions-list-container">
           <Show when={open()}>
-            <Show when={message()} fallback={<For each={found()}>{(notice) => <Card notice={notice} />}</For>}>
+            <Show
+              when={message()}
+              fallback={(
+                <Show when={groups()} fallback={<Cards of={found()} />}>
+                  {(g) => <Groups of={g()} />}
+                </Show>
+              )}
+            >
               <div class="u-state-box">{message()}</div>
             </Show>
           </Show>

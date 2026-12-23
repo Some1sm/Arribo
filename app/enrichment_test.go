@@ -104,7 +104,7 @@ func TestMoventisAdaptadaAndFeaturedAlerts(t *testing.T) {
 	}
 	prevAlerts := movAlertsLive.Swap(&parsed)
 	defer movAlertsLive.Store(prevAlerts)
-	out := moventisAlertsFor(movAgencyID, "C-10", time.Now())
+	out := listedAlerts(moventisAlertsFor, movAgencyID, "C-10", time.Now())
 	if len(out) != 2 || out[0].(*Obj).Get("id") != "moventis:2" {
 		t.Fatalf("expected featured alert sorted first, got %+v", out)
 	}

@@ -159,7 +159,8 @@ func keepPlannerReady(ctx context.Context) {
 			recoverRun("RailPlan:readAhead", func() {
 				if t, err := sharedRailTT.get(op.ID); err == nil {
 					if _, err := railStopsOf(ctx, op.ID, t); err == nil {
-						t.feedHorizon(ctx)
+						t.holeStops(ctx)
+						notices().tracks(ctx, op.ID, t)
 					}
 				}
 			})

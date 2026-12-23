@@ -14,7 +14,9 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -254,7 +256,9 @@ func movAlertsBody(body []byte, lastErr *string) {
 	if err != nil {
 		return
 	}
-	movAlertsLive.Store(&alerts)
+	if old := movAlertsLive.Load(); old == nil || !reflect.DeepEqual(*old, alerts) {
+		movAlertsLive.Store(&alerts)
+	}
 	if *lastErr != "" {
 		log.Printf("[Moventis-Alerts] recovered (%d active alerts)", len(alerts))
 		*lastErr = ""
@@ -279,68 +283,23 @@ func movLiveBackoff(d time.Duration) {
 	}
 }
 
-// moventisAlertsFor returns active Moventis alerts formatted identically to
-// railAlertsJSON for agencyID ("" = all, or "moventis" / "moventis_*") and
-// optional line code.
-func moventisAlertsFor(agencyID, line string, now time.Time) []any {
+// moventisAlertsFor adds the active Moventis alerts for agencyID ("" = all, or
+// "moventis" / "moventis_*") and optional line code.
+func moventisAlertsFor(list *noticeList, agencyID, line string) {
 	if agencyID != "" && agencyID != movAgencyID && !strings.HasPrefix(agencyID, "moventis_") {
-		return nil
+		return
 	}
 	lp := movAlertsLive.Load()
 	if lp == nil {
-		return nil
+		return
 	}
-	wantLine := ambNormLine(line)
-	var out []any
+	want := ambNormLine(line)
 	for i := range *lp {
 		a := &(*lp)[i]
-		if !railAlertActive(a, now.Unix()) {
+		if !railAlertActive(a, list.now.Unix()) ||
+			want != "" && !slices.ContainsFunc(a.Lines, func(l string) bool { return ambNormLine(l) == want }) {
 			continue
 		}
-		if wantLine != "" {
-			match := false
-			for _, l := range a.Lines {
-				if ambNormLine(l) == wantLine {
-					match = true
-					break
-				}
-			}
-			if !match {
-				continue
-			}
-		}
-		lines := make([]any, len(a.Lines))
-		for j, l := range a.Lines {
-			lines[j] = l
-		}
-		periods := make([]any, 0, len(a.Periods))
-		for _, pr := range a.Periods {
-			var start, end any
-			if pr.Start > 0 {
-				start = float64(pr.Start) * 1000
-			}
-			if pr.End > 0 {
-				end = float64(pr.End) * 1000
-			}
-			periods = append(periods, O("start", start, "end", end))
-		}
-		ag := a.AgencyID
-		if agencyID != "" {
-			ag = agencyID
-		}
-		out = append(out, O(
-			"id", a.ID, "agencyId", ag,
-			"header", strOrNil(a.Header), "description", strOrNil(a.Description),
-			"lang", strOrNil(a.Lang), "url", strOrNil(a.URL),
-			"cause", a.Cause, "effect", a.Effect,
-			"featured", a.Featured,
-			"lines", lines, "stops", []any{}, "activePeriods", periods,
-		))
+		list.add(a, firstNonEmpty(agencyID, a.AgencyID))
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		fi := truthy(out[i].(*Obj).Get("featured"))
-		fj := truthy(out[j].(*Obj).Get("featured"))
-		return fi && !fj
-	})
-	return out
 }

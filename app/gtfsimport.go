@@ -492,7 +492,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 		}
 		if len(keptRouteIDs) == 0 {
 			logUnmatchedGtfsRouteFilter(agencyID, routeFilter, seenRouteCount, seenRouteAgencyIDs, agencyNamesByID)
-			return fmt.Errorf("empty GTFS import for %s: routeFilter %q matched 0 routes", agencyID, routeFilter)
+			return fmt.Errorf("%w for %s: routeFilter %q matched 0 routes", errEmptyImport, agencyID, routeFilter)
 		}
 		keptTripIDs, keptServiceIDs, keptShapeIDs = make(idSet), make(idSet), make(idSet)
 		if err := eachCSV(ctx, tripsFile, budget, func(r *csvRow) error {
@@ -860,7 +860,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 		return err
 	}
 	if kept["routes"] == 0 || kept["trips"] == 0 {
-		return fmt.Errorf("empty GTFS import for %s: kept %d routes, %d trips", agencyID, kept["routes"], kept["trips"])
+		return fmt.Errorf("%w for %s: kept %d routes, %d trips", errEmptyImport, agencyID, kept["routes"], kept["trips"])
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit tx: %w", err)

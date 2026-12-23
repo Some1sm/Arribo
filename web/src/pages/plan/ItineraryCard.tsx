@@ -1,10 +1,11 @@
 /** One route: duration, the walk and ride legs, notices, CO₂, fare and the guide button. */
 import { For, Show } from 'solid-js';
 import type { Itinerary, PlanLeg, PlanWalk } from '../../shared/api/plan';
-import type { DayNote } from '../../shared/api/service';
+import type { DayNote, StopNotice } from '../../shared/api/service';
 import { safeCssColor } from '../../shared/colors';
 import { t } from '../../shared/i18n/runtime';
 import { DayNoteText } from '../../shared/ui/ServiceNote';
+import { StopNotices } from '../../shared/ui/StopNotices';
 import { fmtClock, fmtCo2, fmtDepartureTime, fmtEuro, fmtKm, fmtMeters } from './format';
 import { rich } from './rich';
 
@@ -72,6 +73,7 @@ function Leg(props: { leg: PlanLeg; transfer: PlanWalk | null | undefined }) {
           <div class="planner-leg-header">
             <div class="planner-leg-title-group">
               <span class="planner-leg-badge" style={{ background: safeCssColor(props.leg.lineColor) }}>{props.leg.lineCode}</span>
+              <Show when={props.leg.replacementBus}><span class="replacement-bus">{t('bus.insteadOfTrain')}</span></Show>
               <span class="planner-leg-dest">{destination() ? t('plan.towards', { dest: destination() }) : ''}</span>
             </div>
             <Show when={props.leg.departureTime && props.leg.departureTime !== 'En breu'}>
@@ -129,6 +131,8 @@ export function ItineraryCard(props: Props) {
   const approximate = () => Boolean(it().walkToFirstStop?.approximate || it().transferWalk?.approximate || it().walkFromLastStop?.approximate);
   const startName = () => placeName(it().walkToFirstStop?.fromName) || props.originName || t('plan.originFallback');
   const endName = () => placeName(it().walkFromLastStop?.toName) || props.destName || t('plan.destFallback');
+  const stopNotices = () => (it().notices ?? []).filter((n) => n.kind) as StopNotice[];
+  const cityNotices = () => (it().notices ?? []).filter((n) => !n.kind);
   const longWalk = (walk: PlanWalk | null | undefined) => (walk && walk.distanceMeters > 15 ? walk : null);
 
   return (
@@ -160,7 +164,7 @@ export function ItineraryCard(props: Props) {
         {approximate() ? t('plan.approxWalkPrefix') : ''}{t(it().timingSource === 'heuristic' ? 'plan.timingHeuristic' : 'plan.timingAvailable')}
       </p>
       <For each={dayNotesOf(it().legs)} keyed={false}>
-        {(note) => <p class="service-note"><DayNoteText note={note()} /></p>}
+        {(note) => <div class="service-note"><DayNoteText note={note()} /></div>}
       </For>
       <div class="planner-legs-flow">
         <Show when={longWalk(it().walkToFirstStop)}>{(walk) => <WalkRow walk={walk()} name={startName()} />}</Show>
@@ -176,9 +180,10 @@ export function ItineraryCard(props: Props) {
       <Show when={it().legs?.some((leg) => leg.unconfirmed)}>
         <p class="planner-timing-note">{t('plan.unconfirmed')}</p>
       </Show>
-      <Show when={it().notices?.length}>
+      <StopNotices list={stopNotices()} named />
+      <Show when={cityNotices().length}>
         <div class="planner-itinerary-notices">
-          <For each={it().notices}>
+          <For each={cityNotices()}>
             {(notice) => (
               <div class="disruption-banner-card planner-service-notice">
                 <span class="disruption-banner-icon planner-service-notice-icon">⚠️</span>

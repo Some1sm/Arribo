@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -122,10 +123,13 @@ func (now timetableLoad) worse(next timetableLoad) string {
 	return ""
 }
 
+// errEmptyImport is a file with none of the lines asked for.
+var errEmptyImport = errors.New("empty GTFS import")
+
 // useBundle puts the timetable that comes with Arribo over the one just
 // imported to next when that one is much worse, and says why. It stops by itself:
 // the operator's file is good again, or the bundled one has ended.
-func useBundle(ctx context.Context, src rtSource, next string, validators gtfsHTTPValidators) (*keptTimetable, error) {
+func useBundle(ctx context.Context, src rtSource, next string, validators gtfsHTTPValidators, empty bool) (*keptTimetable, error) {
 	if src.bundle == "" {
 		return nil, nil
 	}
@@ -140,9 +144,11 @@ func useBundle(ctx context.Context, src rtSource, next string, validators gtfsHT
 	if err != nil {
 		return nil, err
 	}
-	theirs, err := loadAhead(ctx, next, now)
-	if err != nil {
-		return nil, err
+	var theirs timetableLoad // nothing, when the file has none of our lines
+	if !empty {
+		if theirs, err = loadAhead(ctx, next, now); err != nil {
+			return nil, err
+		}
 	}
 	why := ours.worse(theirs)
 	if why == "" {

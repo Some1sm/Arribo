@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"arribo/internal/sqlitec"
 )
 
 // watchKey is where it is kept in gtfs_meta, so that it is read with the last
@@ -115,6 +117,9 @@ type timetableWatch struct {
 	holes []timetableHole // in order of date
 	empty map[string]map[network]bool
 	lines map[string]*watchedLine // lowercase short name and route id
+
+	stopsMu sync.Mutex
+	stops   map[network]map[string]bool // of the networks in empty, see holeStops
 }
 
 // noWatch is a timetable imported before it was looked at.
@@ -161,6 +166,42 @@ func (t *rtTimetable) watch(ctx context.Context) *timetableWatch {
 		return w
 	}
 	return noWatch
+}
+
+// holeStops are the stops of each network that has nothing on some day. Reading
+// the calls of a stop takes long at a busy one, so one trip of each path is read,
+// once per timetable.
+func (t *rtTimetable) holeStops(ctx context.Context) map[network]map[string]bool {
+	w := t.watch(ctx)
+	if len(w.empty) == 0 {
+		return nil
+	}
+	w.stopsMu.Lock()
+	defer w.stopsMu.Unlock()
+	if w.stops != nil {
+		return w.stops
+	}
+	out := map[network]map[string]bool{}
+	for _, day := range w.empty {
+		for n := range day {
+			out[n] = map[string]bool{}
+		}
+	}
+	for n, at := range out {
+		err := eachRow(ctx, t.db, `SELECT DISTINCT st.stop_id FROM (
+		    SELECT MIN(t.trip_id) AS trip FROM routes r JOIN trips t ON t.route_id = r.route_id
+		    WHERE COALESCE(r.gtfs_agency_id, '') = ? AND COALESCE(r.route_type, 3) = ?
+		    GROUP BY t.route_id, t.direction_id, t.shape_id, t.headsign, t.stop_count
+		  ) p JOIN stop_times st ON st.trip_id = p.trip`, []any{n.company, n.mode}, func(row *sqlitec.Row) bool {
+			at[strings.Clone(row.Text(0))] = true
+			return true
+		})
+		if err != nil {
+			return nil // asked for again by the next search
+		}
+	}
+	w.stops = out
+	return out
 }
 
 // missing is whether the timetable has nothing that day for the network of a

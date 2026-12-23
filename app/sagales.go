@@ -1372,21 +1372,20 @@ func sagalesStopDepartures(stop rtLineStop, code, direction string, now time.Tim
 	)
 }
 
-// sagalesAlertsFor returns active inline alerts parsed from Sagalés
-// real-time-bus schedule.incidencies, formatted identically to railAlertsJSON.
-func sagalesAlertsFor(agencyID, line string) []any {
+// sagalesAlertsFor adds the active alerts parsed from Sagalés real-time-bus
+// schedule.incidencies.
+func sagalesAlertsFor(list *noticeList, agencyID, line string) {
 	if agencyID != "" && agencyID != sagalesAgencyID {
-		return nil
+		return
 	}
 	p := sagalesLive.Load()
 	if p == nil {
-		return nil
+		return
 	}
 	want := strings.ToUpper(strings.TrimSpace(line))
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	seen := map[string]bool{}
-	var out []any
 	var targets []*sagalesLineMeta
 	if want != "" {
 		for _, id := range p.routesForCodeLocked(want) {
@@ -1412,20 +1411,8 @@ func sagalesAlertsFor(agencyID, line string) []any {
 					continue
 				}
 				seen[a.ID] = true
-				lines := make([]any, len(a.Lines))
-				for i, l := range a.Lines {
-					lines[i] = l
-				}
-				out = append(out, O(
-					"id", a.ID, "agencyId", sagalesAgencyID,
-					"header", strOrNil(a.Header), "description", strOrNil(a.Description),
-					"lang", strOrNil(a.Lang), "url", nil,
-					"cause", a.Cause, "effect", a.Effect,
-					"featured", false,
-					"lines", lines, "stops", []any{}, "activePeriods", []any{},
-				))
+				list.add(&a, sagalesAgencyID)
 			}
 		}
 	}
-	return out
 }

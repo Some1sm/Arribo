@@ -40,13 +40,13 @@ func TestParseMovAlertsDedupAndMatch(t *testing.T) {
 	movAlertsLive.Store(&alerts)
 	t.Cleanup(func() { movAlertsLive.Store(nil) })
 
-	if got := moventisAlertsFor("moventis", "c10", now); len(got) != 1 {
+	if got := listedAlerts(moventisAlertsFor, "moventis", "c10", now); len(got) != 1 {
 		t.Fatalf("expected C-10 match, got %d", len(got))
 	}
-	if got := moventisAlertsFor("moventis", "e11.1", now); len(got) != 0 {
+	if got := listedAlerts(moventisAlertsFor, "moventis", "e11.1", now); len(got) != 0 {
 		t.Fatalf("unexpected match for e11.1: %d", len(got))
 	}
-	if got := moventisAlertsFor("renfe_rodalies", "R1", now); len(got) != 0 {
+	if got := listedAlerts(moventisAlertsFor, "renfe_rodalies", "R1", now); len(got) != 0 {
 		t.Fatalf("unexpected match for renfe_rodalies: %d", len(got))
 	}
 }
@@ -175,7 +175,7 @@ func TestParseMovAlertsStrikeAndFeaturedPromotion(t *testing.T) {
 		},
 	}
 	movAlertsLive.Store(&stored)
-	if got := moventisAlertsFor("moventis", "C-10", now); len(got) != 0 {
+	if got := listedAlerts(moventisAlertsFor, "moventis", "C-10", now); len(got) != 0 {
 		t.Fatalf("expected expired stored alert to be filtered out, got %d", len(got))
 	}
 }

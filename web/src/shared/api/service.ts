@@ -6,15 +6,29 @@ export interface DayNote {
   /**
    * deduced: a holiday the timetable lacks, shown as its other holidays. unsure: it has a normal
    * day. reduced: the operator announces fewer. ended: the timetable is over. gap: it lacks the
-   * day, and these are another one's times.
+   * day, and these are another one's times. section: the operator says part of the line has no
+   * trains. stopClosed: it says a stop of the ride is closed.
    */
-  kind: 'deduced' | 'unsure' | 'reduced' | 'ended' | 'gap';
-  /** Of the operator's notice, when reduced. */
+  kind: 'deduced' | 'unsure' | 'reduced' | 'ended' | 'gap' | 'section' | 'stopClosed';
+  /** Of the operator's notice, when there is one. */
   title?: string | null;
+  lang?: string | null;
+  url?: string | null;
+}
+
+/** An operator's notice about a stop. affected: it says more than the server can read. */
+export interface StopNotice {
+  id?: string;
+  kind: 'closed' | 'moved' | 'affected';
+  stopName?: string;
+  title?: string | null;
+  text?: string | null;
+  lang?: string | null;
   url?: string | null;
 }
 
 export interface ServiceToday {
+  stopNotices?: StopNotice[];
   holiday?: DayNote;
   /** The line does not run today: the first day it does, or the last of its timetable, YYYY-MM-DD. */
   noServiceToday?: { next?: string | null; ended?: string };

@@ -597,7 +597,10 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 			out.Set("livePending", true)
 		}
 		addUsualDelays(out, info.ID, code, now)
-		s.w.await(func() { addHoliday(reqCtx, out, info.ID, code, now) })
+		s.w.await(func() {
+			addHoliday(reqCtx, out, info.ID, code, now)
+			addStopNotices(reqCtx, out, info.ID, code, stopID, stop.Name, now)
+		})
 		res.json(O("success", true, "data", out))
 	}
 	if ask := onDemandBoard(info, stop, code, direction, now); ask != nil {

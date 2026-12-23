@@ -49,18 +49,22 @@ type railRowReader struct {
 	mov        *movSnapshot
 	movAllowed map[movLegKey]bool
 
-	holiday        *holidayDay  // of the day being read; nil when ordinary
-	reduced        reducedDay   // of that day
-	standIn        legHoliday   // the rows are not that day's: rideEnded or rideGap
-	line, headsign string       // as the last row has them
-	board, alight  *railRowStop // nil before the first row
+	holiday        *holidayDay // of the day being read; nil when ordinary
+	reduced        reducedDay  // of that day
+	notices        *noticeIndex
+	tracks         map[string][]*trackClosure // with trains through a closed section
+	shut           *lineShut                  // of the last line
+	dayOnly        legHoliday                 // of the last line, for all its rides
+	standIn        legHoliday                 // the rows are not that day's: rideEnded or rideGap
+	line, headsign string                     // as the last row has them
+	board, alight  *railRowStop               // nil before the first row
 	last           railLeg
 }
 
 type movLegKey struct{ line, boardStop, alightStop string }
 
 func newRailRowReader(agency string, stops *railStops, leaving bool) *railRowReader {
-	r := &railRowReader{agency: agency, leaving: leaving, stops: stops, known: map[string]*railRowStop{}, headsigns: railTidyNames{},
+	r := &railRowReader{agency: agency, leaving: leaving, stops: stops, known: map[string]*railRowStop{}, headsigns: railTidyNames{}, notices: notices(),
 		hidden: plannerSuppressedLinesForAgency(agency), movAllowed: map[movLegKey]bool{}}
 	r.last.Agency = agency
 	if agency == gencatBusAgencyID || strings.HasPrefix(agency, "moventis") {
@@ -109,6 +113,7 @@ func (r *railRowReader) ride(w *sqlitec.Row, day int64) *railLeg {
 			if r.standIn != 0 {
 				l.Holiday = r.standIn
 			}
+			r.dayOnly, r.shut = l.Holiday, r.notices.shutLine(r.agency, r.line, r.tracks)
 			operator, hidden := r.hidden[r.line]
 			l.Twin, r.cover = hidden, nil
 			if hidden {
@@ -149,5 +154,11 @@ func (r *railRowReader) ride(w *sqlitec.Row, day int64) *railLeg {
 		}
 	}
 	l.Board, l.Alight, l.Stops = day+w.Int(5), day+w.Int(7), int(w.Int(8))
+	if r.shut != nil {
+		l.Holiday = r.dayOnly
+		if why, _ := r.shut.ride(l.Trip, l.BoardStop, l.AlightStop, l.Board); why != "" {
+			l.Holiday = legHolidayOf(why)
+		}
+	}
 	return l
 }

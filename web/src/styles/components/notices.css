@@ -373,3 +373,26 @@
   color: var(--brand-primary);
   font-weight: 600;
 }
+.service-note-text summary {
+  width: fit-content;
+  padding: 0.35rem 0;
+  color: var(--brand-primary);
+  font-weight: 600;
+  cursor: pointer;
+}
+.service-note-text p {
+  margin: 0 0 0.35rem;
+  color: var(--text-secondary);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+/* A bus the timetable has instead of a train. */
+.replacement-bus {
+  padding: 0 0.35rem;
+  color: var(--text-primary);
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+  border: 1px solid var(--accent-warning);
+  border-radius: var(--radius-sm);
+}

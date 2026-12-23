@@ -337,12 +337,15 @@ func TestBundledTimetableIsUsedWhileTheFileLacksItsLines(t *testing.T) {
 	small := watchFeed{lines: 1, trips: 4, weekdays: "1,1,1,1,1,1,1", from: "20261201", to: "20270630", company: "SAB_1"}
 	whole := small
 	whole.lines, whole.trips = 28, 40
+	others := small
+	others.company = "XYZ_1"
 	for _, c := range []struct {
 		name, day string
 		file      watchFeed
 		bundled   bool
 	}{
 		{"one line in the file", "20261224", small, true},
+		{"no line in the file", "20261224", others, true},
 		{"the file is whole again", "20261224", whole, false},
 		{"the bundled one has ended", "20270401", small, false},
 	} {
@@ -374,6 +377,10 @@ func TestBundledTimetableIsUsedWhileTheFileLacksItsLines(t *testing.T) {
 			}
 			if kept := readKept(db); (kept != nil) != c.bundled {
 				t.Errorf("kept = %+v", kept)
+			}
+			// Not asked for every hour while it is not used.
+			if _, hourly := gtfsConditionalValidators(t.Context(), src.AgencyID, db, gtfsRefreshNow()); hourly && c.bundled {
+				t.Error("a file that is not used is asked for every hour")
 			}
 			if left, _ := filepath.Glob(filepath.Join(gtfsDir(), "*.tmp-*")); len(left) > 0 {
 				t.Errorf("files left behind: %v", left)

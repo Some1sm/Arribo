@@ -595,11 +595,11 @@ func TestDisruptionAlerts(t *testing.T) {
 			name:     "headerless single short sentence clears redundant description",
 			agencyID: "fgc",
 			alerts: []railAlert{
-				{ID: "single-1", AgencyID: "fgc", Description: "Circulació normalitzada a tota la línia."},
+				{ID: "single-1", AgencyID: "fgc", Description: "Circulació alterada a tota la línia."},
 			},
 			wantCount: 1,
 			check: func(t *testing.T, cards []*Obj) {
-				if cards[0].Str("title") != "Circulació normalitzada a tota la línia." {
+				if cards[0].Str("title") != "Circulació alterada a tota la línia." {
 					t.Errorf("title = %q", cards[0].Str("title"))
 				}
 				if cards[0].Str("description") != "" {

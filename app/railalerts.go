@@ -10,6 +10,7 @@ package main
 
 import (
 	"context"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -196,7 +197,9 @@ func (p *rtPoller) pollAlerts(ctx context.Context) error {
 		return err
 	}
 	list := buildRailAlerts(ctx, p.src.AgencyID, p.tt, fm)
-	p.alerts.Store(&list)
+	if old := p.alerts.Load(); old == nil || !reflect.DeepEqual(*old, list) {
+		p.alerts.Store(&list) // what was read of the same ones stays
+	}
 	return nil
 }
 
@@ -205,7 +208,7 @@ func (p *rtPoller) pollAlerts(ctx context.Context) error {
 // that names only stations is listed for every line through them, which
 // the caller decides by passing the line's station ids).
 func railAlertsJSON(agencyID, line string, lineStops map[string]bool, now time.Time) []any {
-	out := []any{}
+	list := newNoticeList(now)
 	if pp := rtLivePollers.Load(); pp != nil {
 		for _, p := range *pp {
 			if agencyID != "" && p.src.AgencyID != agencyID {
@@ -238,43 +241,13 @@ func railAlertsJSON(agencyID, line string, lineStops map[string]bool, now time.T
 						continue
 					}
 				}
-				lines := make([]any, len(a.Lines))
-				for i, l := range a.Lines {
-					lines[i] = l
-				}
-				stops := make([]any, len(a.Stops))
-				for i, s := range a.Stops {
-					stops[i] = O("id", s.ID, "name", s.Name)
-				}
-				periods := make([]any, 0, len(a.Periods))
-				for _, pr := range a.Periods {
-					var start, end any
-					if pr.Start > 0 {
-						start = float64(pr.Start) * 1000
-					}
-					if pr.End > 0 {
-						end = float64(pr.End) * 1000
-					}
-					periods = append(periods, O("start", start, "end", end))
-				}
-				out = append(out, O(
-					"id", a.ID, "agencyId", a.AgencyID,
-					"header", strOrNil(a.Header), "description", strOrNil(a.Description),
-					"lang", strOrNil(a.Lang), "url", strOrNil(a.URL),
-					"cause", a.Cause, "effect", a.Effect,
-					"featured", a.Featured,
-					"lines", lines, "stops", stops, "activePeriods", periods,
-				))
+				list.add(a, a.AgencyID)
 			}
 		}
 	}
-	if mov := moventisAlertsFor(agencyID, line, now); len(mov) > 0 {
-		out = append(out, mov...)
-	}
-	if sag := sagalesAlertsFor(agencyID, line); len(sag) > 0 {
-		out = append(out, sag...)
-	}
-	return out
+	moventisAlertsFor(list, agencyID, line)
+	sagalesAlertsFor(list, agencyID, line)
+	return list.json()
 }
 
 // disruptionAlerts formats active Catalonia-wide GTFS-RT, Moventis, and Sagalés
@@ -381,6 +354,8 @@ func disruptionAlerts(now time.Time) []any {
 			"affectedStops", affectedStops,
 			"url", o.Get("url"),
 			"active", true,
+			"lang", o.Get("lang"), "lines", o.Arr("lines"),
+			"kind", o.Get("kind"), "today", o.Get("today"),
 		))
 	}
 	return out

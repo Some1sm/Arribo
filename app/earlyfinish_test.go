@@ -28,6 +28,7 @@ Línia 8
 Última sortida Galícia 20:26 hores, finalitza a Rodalies 21:45 hores`
 
 func TestParseAndRegisterEarlyFinishNotice(t *testing.T) {
+	loadTestSchedules(t)
 	ref := madridMs(t, "2026-12-21 18:00")
 	dateKey, parsed, ok := parseEarlyFinishNotice("HORARIS 24 DE DESEMBRE DE 2026", liveDec24NoticeBody, ref)
 	if !ok || dateKey != "2026-12-24" {

@@ -226,6 +226,11 @@ func downloadFileConditional(ctx context.Context, url, path string, headers map[
 // (ETag or Last-Modified). Feeds without validators fall back to gtfsStaleAfter
 // (20h).
 func gtfsConditionalValidators(ctx context.Context, agencyID, dbPath string, now time.Time) (gtfsHTTPValidators, bool) {
+	if readKept(dbPath) != nil {
+		// The file there was read and not used: its validators are not the ones
+		// we have, so every hour would bring it whole.
+		return gtfsHTTPValidators{}, false
+	}
 	tt, err := openRtTimetable(dbPath)
 	if err != nil || tt == nil {
 		return gtfsHTTPValidators{}, false
@@ -337,12 +342,16 @@ func refreshTimetableConditional(ctx context.Context, src rtSource, sharedZip st
 	next := nf.Name()
 	_ = nf.Close()
 	defer os.Remove(next)
-	if err := importGTFSContextWithMeta(ctx, src.AgencyID, zipPath, next, bbox, src.staticBBox, src.staticRouteFilter, defaultGTFSZipLimits, importValidators); err != nil {
-		return false, err
+	nothing := importGTFSContextWithMeta(ctx, src.AgencyID, zipPath, next, bbox, src.staticBBox, src.staticRouteFilter, defaultGTFSZipLimits, importValidators)
+	if nothing != nil && !errors.Is(nothing, errEmptyImport) {
+		return false, nothing
 	}
-	bundled, err := useBundle(ctx, src, next, importValidators)
+	bundled, err := useBundle(ctx, src, next, importValidators, nothing != nil)
 	if err != nil {
 		log.Printf("[GTFS] %s: the bundled timetable: %v", src.AgencyID, err)
+	}
+	if nothing != nil && bundled == nil {
+		return false, nothing
 	}
 	if err := replaceTimetable(ctx, src, next, db); err != nil || bundled == nil {
 		return false, err

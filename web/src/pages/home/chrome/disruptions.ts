@@ -11,6 +11,15 @@ export interface Notice {
   affectedStops?: string;
   mode?: string;
   url?: string;
+  agencyId?: string;
+  /** Line codes; Mataró's notices have `linesAffected`. */
+  lines?: unknown[];
+  linesAffected?: unknown[];
+  /** What it is about, when the server could read it. */
+  kind?: string | null;
+  /** It changes a trip made today. */
+  today?: boolean;
+  lang?: string | null;
 }
 
 /** The feed gives no end date: it is read from "del 01/09 al 02/09", "05/09/2026", "a 22.30 h". */
@@ -68,8 +77,38 @@ export interface PreparedNotice {
   lines: string;
   stops: string;
   rail: boolean;
-  /** Renfe writes in Spanish. */
-  spanish: boolean;
+  /** Of the text: '' when unknown. */
+  lang: string;
+  kind: string;
+  today: boolean;
+  /** `operator|line`, as lineKey makes them. */
+  keys: readonly string[];
+}
+
+/** The same for a notice and for a line: Moventis' companies are one, and "L-1", "L1" and "1" are too in Mataró. */
+export function lineKey(agencyId: unknown, code: unknown): string {
+  const agency = String(agencyId || 'mataro').toLowerCase();
+  const line = String(code ?? '').toLowerCase().replace(/^.*:/, '').replace(/[\s-]/g, '');
+  return `${agency.startsWith('moventis') ? 'moventis' : agency}|${agency === 'mataro' ? line.replace(/^l/, '') : line}`;
+}
+
+export interface NoticeGroups {
+  mine: PreparedNotice[];
+  today: PreparedNotice[];
+  /** By operator, the one with most first. */
+  others: Array<{ operator: string; notices: PreparedNotice[] }>;
+}
+
+export function groupNotices(notices: readonly PreparedNotice[], mine: ReadonlySet<string>): NoticeGroups {
+  const out: NoticeGroups = { mine: [], today: [], others: [] };
+  const byOperator = new Map<string, PreparedNotice[]>();
+  for (const n of notices) {
+    if (n.keys.some((k) => mine.has(k))) out.mine.push(n);
+    else if (n.today) out.today.push(n);
+    else byOperator.set(n.operator, [...(byOperator.get(n.operator) ?? []), n]);
+  }
+  out.others = [...byOperator].map(([operator, list]) => ({ operator, notices: list })).sort((a, b) => b.notices.length - a.notices.length);
+  return out;
 }
 
 export function prepareNotices(notices: readonly Notice[]): PreparedNotice[] {
@@ -79,14 +118,18 @@ export function prepareNotices(notices: readonly Notice[]): PreparedNotice[] {
     const lines = plainText(d.affectedLines);
     const description = noticeText(d.description);
     return {
-      searchText: [title, lines, cities, description.replace(/\s+/g, ' ')].join('\0').toLowerCase(),
+      searchText: [title, lines, (d.lines ?? []).join(' '), cities, description.replace(/\s+/g, ' ')].join('\0').toLowerCase(),
       title,
       description,
       operator: cities || (/^L[1-8]\b/i.test(lines) ? 'Mataró Bus' : ''),
       lines,
       stops: plainText(d.affectedStops),
       rail: d.mode === 'rail' || d.mode === 'metro' || d.mode === 'tram' || /\b(rodalies|renfe|fgc|tram|metro)\b/i.test(`${cities} ${title}`),
-      spanish: /\b(circulaci[oó]n|ferroviaria|tramo|mediante|servicios de la l[ií]nea|hasta nuevo aviso)\b/i.test(`${title} ${description}`),
+      lang: d.lang || (/\b(circulaci[oó]n|ferroviaria|tramo|mediante|servicios de la l[ií]nea|hasta nuevo aviso)\b/i.test(`${title} ${description}`) ? 'es' : ''),
+      kind: d.kind || '',
+      // Mataró's have no such mark, and are few.
+      today: d.today ?? !d.agencyId,
+      keys: (d.lines ?? d.linesAffected ?? []).map((line) => lineKey(d.agencyId, line)),
     };
   });
 }

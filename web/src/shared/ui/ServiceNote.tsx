@@ -2,10 +2,12 @@
 import { Show } from 'solid-js';
 import type { DayNote, ServiceToday } from '../api/service';
 import { locale, t } from '../i18n/runtime';
+import { noticeText } from '../text';
 import { held } from './held';
 
 const DAY_TEXT = {
   deduced: 'service.deduced', unsure: 'service.unsure', reduced: 'service.reduced', ended: 'service.expired', gap: 'service.gap',
+  section: 'service.section', stopClosed: 'service.stopClosed',
 } as const;
 
 export const dayText = (iso: string, year = false) =>
@@ -19,6 +21,12 @@ export function DayNoteText(props: { note: DayNote }) {
   return (
     <>
       {t(DAY_TEXT[props.note.kind] ?? 'service.unsure')}
+      <Show when={!link() && props.note.title}>
+        <details class="service-note-text">
+          <summary>{t('service.notice')}</summary>
+          <p lang={props.note.lang ?? undefined}>{noticeText(props.note.title)}</p>
+        </details>
+      </Show>
       <Show when={link()}>
         {' '}
         <a class="service-note-link" href={shownLink()} target="_blank" rel="noopener noreferrer">{t('service.notice')}</a>
@@ -47,7 +55,7 @@ export function ServiceNote(props: { of: ServiceToday | null | undefined }) {
   return (
     <>
       <Show when={plain()}><p class="service-note" role="note">{plain()}</p></Show>
-      <Show when={holiday()}><p class="service-note" role="note"><DayNoteText note={shownHoliday()} /></p></Show>
+      <Show when={holiday()}><div class="service-note" role="note"><DayNoteText note={shownHoliday()} /></div></Show>
     </>
   );
 }

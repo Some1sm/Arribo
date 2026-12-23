@@ -26,6 +26,8 @@ export interface BoardDeparture extends Departure {
   platformSource?: string;
   scheduledPlatform?: string;
   accessible?: boolean;
+  /** A bus that the timetable has in the place of a train. */
+  replacementBus?: boolean;
   turnaroundDelayMins?: number | null;
   /** How late this line usually is here at this hour; only sent when it is worth saying. */
   usualDelayMins?: number | null;
