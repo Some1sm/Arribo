@@ -5,7 +5,7 @@
  * checks each answer against the timetable databases themselves.
  *
  *   node scripts/planner_check.js --base http://127.0.0.1:3000 --db <DATA_DIR>/gtfs
- *     [--trips file] [--out report.json] [--compare older.json] [--repeat 3] [--only id,id]
+ *     [--today YYYY-MM-DD] [--trips file] [--out report.json] [--compare older.json] [--repeat 3] [--only id,id]
  *
  * The server must run with TRUSTED_PROXIES=127.0.0.1 (one address per request,
  * or the API limit answers 429). Nothing printed holds coordinates.
@@ -20,6 +20,8 @@ const args = {};
 for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
 const BASE = args.base || 'http://127.0.0.1:3000';
 const TRIPS = args.trips || path.join(__dirname, '..', 'test', 'fixtures', 'planner_trips.json');
+/** The server's day: the offline servers run with a frozen clock. */
+const TODAY = (args.today || wall(Date.now()).date).replace(/-/g, '');
 const SPEED = 80;
 const MAX_WALK = 2000;
 /** The planner takes this long to be at a stop before a train or bus leaves. */
@@ -76,7 +78,7 @@ function checkWalk(w, fromPt, toPt, where, fail) {
   if (d > 60 && Math.abs(walkSecs(w) - d / SPEED * 60) > 90) fail('walk', `${where}: ${Math.round(walkSecs(w))} s for ${Math.round(d)} m`);
 }
 
-function checkItinerary(it, i, trip, wanted, feeds, mataro, fail) {
+function checkItinerary(it, i, trip, wanted, feeds, mataro, fail, notes) {
   const n = `route ${i + 1}`;
   let ready = wanted;
   let prev = null;
@@ -86,8 +88,10 @@ function checkItinerary(it, i, trip, wanted, feeds, mataro, fail) {
     const delay = (leg.delayMinutes || 0) * 60000;
     const name = `${n} ${leg.agencyId || 'mataro'} ${leg.lineCode} ${leg.departureTime}`;
     const source = leg.agencyId && leg.agencyId !== 'mataro' ? feeds.get(leg.agencyId) : mataro;
-    const wrong = source ? source.checkRide(leg, board - delay, alight - delay) : 'no-timetable';
-    if (wrong) fail('ride', `${name}: ${wrong}`, wrong);
+    const wrong = source ? source.checkRide(leg, board - delay, alight - delay, TODAY) : 'no-timetable';
+    // Past a current timetable's last day nothing is published: listed apart.
+    if (wrong === 'beyond-timetable') notes.push('beyond the published timetable');
+    else if (wrong) fail('ride', `${name}: ${wrong}`, wrong);
     if (alight < board) fail('time', `${name}: arrives before it leaves`);
 
     const before = prev ? (k === 1 && it.transferWalks?.[0]) || (it.legs.length === 2 ? it.transferWalk : null) : it.walkToFirstStop;
@@ -146,7 +150,7 @@ function checkTrip(trip, got, feeds, mataro) {
   const wanted = list.length ? ms(list[0].requestedDepartureAt) : ms(got.asked);
   const w = wall(wanted);
   if (list.length && (w.date !== trip.date.replace(/-/g, '') || !w.clock.startsWith(trip.time))) fail('time', 'the answer is for another departure time');
-  list.forEach((it, i) => checkItinerary(it, i, trip, wanted, feeds, mataro, fail));
+  list.forEach((it, i) => checkItinerary(it, i, trip, wanted, feeds, mataro, fail, notes));
 
   const routes = list.map(summary);
   routes.forEach((a, i) => {
@@ -197,6 +201,8 @@ async function main() {
   }
   console.log(`\n${trips.length} trips, ${failed.length} with a failed check`);
   console.log(`trips failing each check: ${JSON.stringify(counts)}`);
+  const beyond = Object.entries(results).filter(([, r]) => r.notes.includes('beyond the published timetable')).map(([id]) => id);
+  console.log(`trips on a day their timetable does not reach yet: ${beyond.length} ${beyond.join(' ')}`);
   console.log(`answers without routes: ${Object.values(results).filter((r) => !r.routes.length).length}`);
   console.log(`times: ${JSON.stringify(timing)}`);
   if (args.compare) {

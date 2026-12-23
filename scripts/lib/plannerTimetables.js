@@ -62,6 +62,9 @@ class Feed {
 
   covers(date) { return date >= this.first && date <= this.last; }
 
+  /** Ran out more than 30 days before `today` (YYYYMMDD): no longer to be planned with. */
+  expired(today) { return this.last < addDays(today, -30); }
+
   runs(service, date) {
     const key = `${service}|${date}`;
     let on = this.services.get(key);
@@ -82,7 +85,7 @@ class Feed {
   }
 
   /** What is wrong with a ride the planner names, or null. Times in epoch ms, scheduled. */
-  checkRide(leg, board, alight) {
+  checkRide(leg, board, alight, today) {
     const trip = this.qTrip.get(leg.tripId);
     if (!trip) return 'no-such-trip';
     if (trip.line !== leg.lineCode) return 'other-line';
@@ -100,7 +103,8 @@ class Feed {
         const to = times.slice(i + 1).find((x) => x.stop === leg.toStop.id && Math.abs((x.arr ?? x.dep) - as) < 60);
         if (!to) continue;
         if (this.runs(trip.service, date)) return null;
-        wrongDay = this.covers(date) ? 'not-on-this-day' : 'outside-saved-calendar';
+        if (this.covers(date)) wrongDay = 'not-on-this-day';
+        else wrongDay = this.expired(today) ? 'expired-timetable' : 'beyond-timetable';
       }
     }
     return wrongDay || (reversed ? 'wrong-direction' : 'no-such-time');
