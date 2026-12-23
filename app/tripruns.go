@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"errors"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -140,6 +141,7 @@ func (c *tripBook) load(ctx context.Context, id string) (*plannedTrip, error) {
 			return nil, err
 		}
 		p.place(pts)
+		c.sharePath(p)
 		c.patterns[key.String()] = p
 	}
 	p.asked = true
@@ -165,6 +167,20 @@ func (t *rtTimetable) tripOfRun(ctx context.Context, p *plannedTrip) (shape stri
 		p.dir = 1
 	}
 	return shape, err
+}
+
+// sharePath gives a new pattern the path another one already holds: the short
+// workings of a line run on the same one. A path is never changed once placed.
+func (c *tripBook) sharePath(p *tripPattern) {
+	for _, o := range c.patterns {
+		if slices.Equal(o.path, p.path) {
+			if slices.Equal(p.alongM, p.cum) { // straight from stop to stop
+				p.alongM = o.cum
+			}
+			p.path, p.cum = o.path, o.cum
+			return
+		}
+	}
 }
 
 // place puts the stops on the path, or makes the path go straight from stop to
