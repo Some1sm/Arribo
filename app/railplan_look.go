@@ -109,9 +109,10 @@ func plannerSuppressedLinesForAgency(agency string) map[string]struct{} {
 	return suppressed
 }
 
-// mergeRailLooks is the rides of every operator in a slice of its own: live
-// delays are written into it, and the looks have to stay as the timetable is.
-func mergeRailLooks(looks []*railLook) []railLeg {
+// mergeRailLooks is the rides of every operator in one slice. With keep the
+// looks stay for a wider one, so the slice is always a new one: live delays are
+// written into it. Without, they are let go: together they can be large.
+func mergeRailLooks(looks []*railLook, keep bool) []railLeg {
 	byIdx, with := make([][]railLeg, len(looks)), 0
 	for i, l := range looks {
 		if l != nil && len(l.legs) > 0 {
@@ -119,11 +120,22 @@ func mergeRailLooks(looks []*railLook) []railLeg {
 			with++
 		}
 	}
+	if !keep {
+		clear(looks)
+	}
 	legs := mergeRailLegSlices(byIdx)
-	if with == 1 {
+	if keep && with == 1 {
 		legs = slices.Clone(legs)
 	}
 	return legs
+}
+
+// takeLook takes a look out of the list: when the wider one cannot be read, the
+// short one must not pass for it.
+func takeLook(looks []*railLook, i int) *railLook {
+	l := looks[i]
+	looks[i] = nil
+	return l
 }
 
 // railEndsApart is the distance between the nearest two stops of the ends.

@@ -4,9 +4,7 @@ package main
 
 import (
 	"context"
-	"maps"
 	"math"
-	"slices"
 	"sort"
 	"strings"
 )
@@ -22,35 +20,10 @@ func railEndsFor(name string, lat, lon float64, hasPoint bool, maxWalk float64) 
 // railEndsWithout is railEndsFor among the operators whose timetable has not
 // run out: the others must not take the place of one that can be planned with.
 func railEndsWithout(ranOut expiredOps, name string, lat, lon float64, hasPoint bool, maxWalk float64) map[string]railEnd {
-	ends := map[string]railEnd{}
 	if !hasPoint {
-		hits := searchOperatorStops(railPlanOperators(), name, 24)
-		if len(hits) == 0 {
-			return ends
-		}
-		fq := foldStationName(name)
-		seenAg := map[string]bool{}
-		for _, raw := range hits {
-			h, _ := raw.(*Obj)
-			if h == nil {
-				continue
-			}
-			fn := foldStationName(h.Str("stopName"))
-			if fn != fq && !strings.HasPrefix(fn, fq) && !strings.HasSuffix(fn, fq) {
-				continue
-			}
-			ag, id := h.Str("agencyId"), h.Str("stopId")
-			if seenAg[ag] || ranOut[ag] {
-				continue
-			}
-			seenAg[ag] = true
-			ends[ag+"\x00"+id] = railEnd{Agency: ag, StopID: id, Name: h.Str("stopName"), Lat: h.Num("lat"), Lon: h.Num("lon")}
-			if len(seenAg) >= 5 {
-				break
-			}
-		}
-		return ends
+		return railEndsNamed(ranOut, name, 0, 0, false)
 	}
+	ends := map[string]railEnd{}
 	maxWalk = effectiveRailMaxWalk(maxWalk)
 	limit := math.Min(railEndpointNearM, maxWalk/railWalkDetour)
 	snap := getCatalogSearchSnapshot()
@@ -222,9 +195,7 @@ func (k *Worker) railEndsOf(ctx context.Context, o *Obj, maxWalk float64, now in
 	// Coordinates the visitor sent win; then the text as typed, when it
 	// names a station; then the point the street geocoder found.
 	if !truthy(o.Get("explicitPoint")) {
-		named := onePlace(find(func() map[string]railEnd {
-			return railEndsWithout(ranOut, o.Str("typed"), 0, 0, false, maxWalk)
-		}), lat, lon, hasPoint)
+		named := find(func() map[string]railEnd { return railEndsNamed(ranOut, o.Str("typed"), lat, lon, hasPoint) })
 		if len(named) > 0 {
 			return named
 		}
@@ -239,20 +210,42 @@ func (k *Worker) railEndsOf(ctx context.Context, o *Obj, maxWalk float64, now in
 	})
 }
 
-// railSamePlaceM is how far apart stops of one name still are one place.
-const railSamePlaceM = 5000.0
+const (
+	railNamedHits  = 120    // stops looked at for a typed name
+	railNamedOps   = 5      // operators a typed name stands for
+	railSamePlaceM = 5000.0 // stops of one name this close are one place
+)
 
-// onePlace keeps the stops around one of those a name stands for: Girona is a
-// city and a metro station of Barcelona. The one nearest the address found
-// counts; without an address, the railway station, then the operators in order.
-func onePlace(named map[string]railEnd, lat, lon float64, hasPoint bool) map[string]railEnd {
+// railEndsNamed is where a typed name gets on or off: the best match of each
+// operator. The point is the address found for it, when there is one.
+func railEndsNamed(ranOut expiredOps, name string, lat, lon float64, hasPoint bool) map[string]railEnd {
+	fq := foldStationName(name)
+	var found []railEnd
+	for _, raw := range searchOperatorStops(railPlanOperators(), name, railNamedHits) {
+		h, _ := raw.(*Obj)
+		if h == nil || ranOut[h.Str("agencyId")] {
+			continue
+		}
+		fn := foldStationName(h.Str("stopName"))
+		if fn != fq && !strings.HasPrefix(fn, fq) && !strings.HasSuffix(fn, fq) {
+			continue
+		}
+		found = append(found, railEnd{Agency: h.Str("agencyId"), StopID: h.Str("stopId"), Name: h.Str("stopName"), Lat: h.Num("lat"), Lon: h.Num("lon")})
+	}
+	return onePlace(found, lat, lon, hasPoint)
+}
+
+// onePlace keeps the stops around one of those a name stands for, best matches
+// first: Girona is a city and a metro station of Barcelona. The one nearest the
+// address found counts; without an address, the railway's, then the best match.
+func onePlace(found []railEnd, lat, lon float64, hasPoint bool) map[string]railEnd {
 	var main railEnd
 	best := math.Inf(1)
-	for _, key := range slices.Sorted(maps.Keys(named)) {
-		e, d := named[key], 2.0
+	for _, e := range found {
+		d := 2.0
 		switch {
 		case hasPoint:
-			d = distM(lat, lon, named[key].Lat, named[key].Lon)
+			d = distM(lat, lon, e.Lat, e.Lon)
 		case e.Agency == "renfe_rodalies":
 			d = 0
 		case e.Agency == "fgc" || e.Agency == renfeLDAgencyID:
@@ -262,8 +255,17 @@ func onePlace(named map[string]railEnd, lat, lon float64, hasPoint bool) map[str
 			main, best = e, d
 		}
 	}
-	maps.DeleteFunc(named, func(_ string, e railEnd) bool { return distM(main.Lat, main.Lon, e.Lat, e.Lon) > railSamePlaceM })
-	return named
+	ends, seen := map[string]railEnd{}, map[string]bool{}
+	for _, e := range found {
+		if len(seen) == railNamedOps {
+			break
+		}
+		if !seen[e.Agency] && distM(main.Lat, main.Lon, e.Lat, e.Lon) <= railSamePlaceM {
+			seen[e.Agency] = true
+			ends[e.Agency+"\x00"+e.StopID] = e
+		}
+	}
+	return ends
 }
 
 // at is the end as seen from the platform really used: the walk from the

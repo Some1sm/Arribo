@@ -54,9 +54,9 @@ older.json` lists what changed. The script prints no coordinates.
 `direct-missed` is also the check that a town's own line is offered instead of a
 way through another town. It only compares rides without changes.
 
-With Renfe's long-distance trains loaded (`ARRIBO_RENFE_LD=1`), six trips fail
-`dominated` on purpose: `bcn-02`, `bcn-03`, `bcn-32`, `night-08`, `night-09`
-and `holiday-18`. The planner keeps the regional train or bus beside a faster AVE
+With Renfe's long-distance trains loaded (`ARRIBO_RENFE_LD=1`), eight trips fail
+`dominated` on purpose: `bcn-02`, `bcn-03`, `bcn-32`, `night-08`, `night-09`,
+`holiday-18`, `typed-01` and `typed-04`. The planner keeps the regional train or bus beside a faster AVE
 or Avant, because that seat must be booked and its price is not known
 (`reservedTrain` in `app/renfeldplan.go`). The check does not make an exception
 for it, so any other trip in that list is a real fault.

@@ -181,23 +181,37 @@ func TestPlannerTripsOnRealTimetables(t *testing.T) {
 
 // "Girona" is a city with a railway station and a metro station of Barcelona.
 func TestANameStandsForOnePlace(t *testing.T) {
-	ends := func() map[string]railEnd {
-		return map[string]railEnd{
-			"renfe": {Agency: "renfe_rodalies", StopID: "79300", Lat: 41.9793, Lon: 2.8166},
-			"bus":   {Agency: "gencat_bus", StopID: "g", Lat: 41.9781, Lon: 2.8170},
-			"metro": {Agency: tmbAgencyID, StopID: "m", Lat: 41.3950, Lon: 2.1706},
+	metro := railEnd{Agency: tmbAgencyID, StopID: "m", Lat: 41.3950, Lon: 2.1706}
+	train := railEnd{Agency: "renfe_rodalies", StopID: "79300", Lat: 41.9793, Lon: 2.8166}
+	far := railEnd{Agency: "gencat_bus", StopID: "b", Lat: 41.3960, Lon: 2.1700}
+	near := railEnd{Agency: "gencat_bus", StopID: "g", Lat: 41.9781, Lon: 2.8170}
+	amb := railEnd{Agency: ambAgencyID, StopID: "a", Lat: 41.3200, Lon: 2.0200}
+	six := []railEnd{near}
+	for _, ag := range []string{"a1", "a2", "a3", "a4", "a5"} {
+		six = append([]railEnd{{Agency: ag, StopID: "x", Lat: metro.Lat, Lon: metro.Lon}}, six...)
+	}
+	for _, c := range []struct {
+		name     string
+		found    []railEnd
+		lat, lon float64
+		hasPoint bool
+		want     string
+	}{
+		{"no address: the railway's town", []railEnd{metro, train, near}, 0, 0, false, "79300 g"},
+		{"address in the city", []railEnd{metro, train, near}, 41.98, 2.82, true, "79300 g"},
+		{"address in Barcelona", []railEnd{metro, train, near}, 41.39, 2.17, true, "m"},
+		{"an operator with a stop of that name in both", []railEnd{far, metro, near, train}, 41.98, 2.82, true, "79300 g"},
+		{"five others elsewhere do not hide the one there", six, 41.98, 2.82, true, "g"},
+		{"no address, no railway: the best match", []railEnd{metro, amb}, 0, 0, false, "m"},
+		{"no stop", nil, 0, 0, false, ""},
+	} {
+		var ids []string
+		for _, e := range onePlace(c.found, c.lat, c.lon, c.hasPoint) {
+			ids = append(ids, e.StopID)
 		}
-	}
-	if got := onePlace(ends(), 0, 0, false); len(got) != 2 || got["metro"].StopID != "" {
-		t.Errorf("without an address: %v, want the city", got)
-	}
-	if got := onePlace(ends(), 41.98, 2.82, true); len(got) != 2 || got["metro"].StopID != "" {
-		t.Errorf("address in the city: %v", got)
-	}
-	if got := onePlace(ends(), 41.39, 2.17, true); len(got) != 1 || got["metro"].StopID != "m" {
-		t.Errorf("address in Barcelona: %v", got)
-	}
-	if got := onePlace(map[string]railEnd{}, 0, 0, false); len(got) != 0 {
-		t.Errorf("no stop: %v", got)
+		slices.Sort(ids)
+		if got := strings.Join(ids, " "); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
 	}
 }

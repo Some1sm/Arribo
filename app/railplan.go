@@ -1136,12 +1136,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		return out
 	}
 	sortedKeys := func(m map[string][]string) []string {
-		keys := make([]string, 0, len(m))
-		for k := range m {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		return keys
+		return slices.Sorted(maps.Keys(m))
 	}
 	originsByAg := byAgency(origins)
 	originAgencies := sortedKeys(originsByAg)
@@ -1201,6 +1196,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 				idx, ag := i, agency
 				stops := originsByAg[ag]
 				cachedPlats, hasCached := originPlatforms[ag]
+				prev := takeLook(originLooks, idx)
 				if !spawn(func() {
 					tt, err := k.railTT.get(ag)
 					if err != nil {
@@ -1218,7 +1214,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 						originPlatsByIdx[idx] = ids
 						originHasPlats[idx] = true
 					}
-					look, err := tt.railLegsLook(qCtx, ag, ids, true, depart-lookbackSec, depart+leaveWin, originLooks[idx])
+					look, err := tt.railLegsLook(qCtx, ag, ids, true, depart-lookbackSec, depart+leaveWin, prev)
 					if err != nil {
 						recordErr(err)
 						return
@@ -1233,6 +1229,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 					idx, ag := i, agency
 					stops := destsByAg[ag]
 					cachedPlats, hasCached := destPlatforms[ag]
+					prev := takeLook(destLooks, idx)
 					if !spawn(func() {
 						tt, err := k.railTT.get(ag)
 						if err != nil {
@@ -1255,7 +1252,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 						if preference == "direct_only" {
 							return
 						}
-						look, err := tt.railLegsLook(qCtx, ag, ids, false, depart-lookbackSec, depart+arriveWin, destLooks[idx])
+						look, err := tt.railLegsLook(qCtx, ag, ids, false, depart-lookbackSec, depart+arriveWin, prev)
 						if err != nil {
 							recordErr(err)
 							return
@@ -1274,8 +1271,8 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 			if queryErr != nil {
 				return
 			}
-			first = mergeRailLooks(originLooks)
-			second = mergeRailLooks(destLooks)
+			first = mergeRailLooks(originLooks, leaveWin == railPlanQuickWindow)
+			second = mergeRailLooks(destLooks, leaveWin == railPlanQuickWindow)
 			if needOriginExp {
 				groupsMap := make(map[string]map[string][]string, len(originAgencies))
 				originPlatforms = make(map[string][]string, len(originAgencies))
@@ -1410,11 +1407,12 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 	// whole window.
 	var itins []railItin
 	var queryErr error
-	quick := railEndsApart(origins, dests) < railQuickMaxM
-	if quick {
+	enough := false
+	if railEndsApart(origins, dests) < railQuickMaxM {
 		itins, queryErr = runPlan(railPlanQuickWindow, railPlanQuickWindow)
+		enough = railQuickEnough(localRailItins(itins), depart+railPlanQuickWindow, preference)
 	}
-	if queryErr == nil && !(quick && railQuickEnough(localRailItins(itins), depart+railPlanQuickWindow, preference)) {
+	if queryErr == nil && !enough {
 		itins, queryErr = runPlan(railPlanLeaveWindow, railPlanArriveWindow)
 	}
 	if queryErr != nil {

@@ -72,10 +72,13 @@ func TestRailLegsLookGoesOn(t *testing.T) {
 func TestMergeRailLooksCopies(t *testing.T) {
 	look := &railLook{legs: []railLeg{{Trip: "a"}}}
 	for _, looks := range [][]*railLook{{look, nil}, {look, {legs: []railLeg{{Trip: "b"}}}}} {
-		legs := mergeRailLooks(looks)
+		legs := mergeRailLooks(looks, true)
 		legs[0].Trip = "changed"
 		if look.legs[0].Trip != "a" {
 			t.Fatal("the look changed with the plan's rides")
+		}
+		if n := len(mergeRailLooks(looks, false)); n == 0 || looks[0] != nil {
+			t.Fatalf("%d rides, and the look is still held: %v", n, looks[0] != nil)
 		}
 	}
 }
