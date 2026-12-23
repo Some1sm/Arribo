@@ -273,7 +273,14 @@
   background: var(--bg-surface-elevated);
   color: var(--text-primary);
 }
-.landing-group-section + .landing-group-section { margin-top: var(--space-7); }
+.landing-group-section + .landing-group-section {
+  margin-top: var(--space-7);
+  /* One group per operator, most of them far below: not laid out or drawn until they come near.
+     The margin keeps the focus ring of a card at the edge whole. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 600px;
+  overflow-clip-margin: 8px;
+}
 /* "Show all N lines" under a long operator group (Rodalies, FGC). */
 .landing-group-section > .btn-expand-landing-group { margin-top: var(--space-4); }
 

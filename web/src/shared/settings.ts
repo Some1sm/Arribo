@@ -38,7 +38,15 @@ export function currentTheme(): Theme {
   return root().getAttribute('data-theme') === 'light' ? 'light' : 'dark';
 }
 
+let themeChange = 0;
+
 function applyTheme(next: Theme): void {
+  if (root().getAttribute('data-theme') !== next) {
+    // No fades until the new colours have been painted (core/motion.css).
+    root().setAttribute('data-theme-change', '');
+    const mine = ++themeChange;
+    setTimeout(() => { if (mine === themeChange) root().removeAttribute('data-theme-change'); }, 250);
+  }
   root().setAttribute('data-theme', next);
   setThemeSignal(next);
 }

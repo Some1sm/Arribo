@@ -76,6 +76,15 @@
   transition: none !important;
 }
 
+/* A theme change repaints everything once: with every element fading on its own, each frame
+   would restyle the whole page (applyTheme in shared/settings.ts). :not(#_) is always true and
+   outweighs the classes that set a fade. */
+:root[data-theme-change] :not(#_),
+:root[data-theme-change] :not(#_)::before,
+:root[data-theme-change] :not(#_)::after {
+  transition: none;
+}
+
 :root[data-motion="reduced"] .btn:hover,
 :root[data-motion="reduced"] .btn-icon:hover,
 :root[data-motion="reduced"] .pill:hover,

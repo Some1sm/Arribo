@@ -4,7 +4,7 @@
  * `t` and `lang` read a signal, so anything that calls them inside JSX, a memo or an effect
  * compute updates when the language changes; nothing is reloaded or re-rendered as a whole.
  */
-import { createSignal } from 'solid-js';
+import { createSignal, flush } from 'solid-js';
 import { initialLang, isLang, LANG_STORAGE_KEY, type Lang } from '../preferences';
 import type { Placeholders } from './check';
 import type commonCa from './dict/common/ca';
@@ -125,6 +125,7 @@ function applyDocumentLang(): void {
 function announceChange(): void {
   applyDocumentLang();
   bump();
+  flush(); // the new texts first: a listener that measures would lay the page out twice
   document.dispatchEvent(new CustomEvent(LANG_EVENT, { detail: { lang: current } }));
 }
 
