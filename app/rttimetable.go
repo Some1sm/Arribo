@@ -39,7 +39,7 @@ func openRtTimetable(p string) (*rtTimetable, error) {
 	if _, err := os.Stat(p); err != nil {
 		return nil, nil
 	}
-	db, err := sql.Open("sqlite", "file:"+p+"?mode=ro&immutable=1&_pragma=cache_size(-512)")
+	db, err := sql.Open("sqlite", "file:"+p+"?mode=ro&immutable=1&_pragma=cache_size(-1024)")
 	if err != nil {
 		return nil, err
 	}

@@ -147,10 +147,10 @@ What keeps it there:
   one per value of a parameter such as `hours`.
 - Sorting files of SQLite go to `DATA_DIR` (`sortfiles.go`): `/tmp` is memory in
   the container.
-- Each timetable database keeps at most 512 KB of pages (`rttimetable.go`): the
-  kernel caches the same file, and with the 19 open 2 MB each held up to 48 MB
-  more. The planner takes about 4% longer for it (290 trips); 256 KB saved
-  little more and took 11%.
+- Each timetable database keeps at most 1 MB of pages (`rttimetable.go`): the
+  kernel caches the same file, and 2 MB each took 15-35 MB more with the 19
+  open. 512 KB saved some 8 MB more, but one planner search in the list of 290
+  took 7 ms longer: it reads the same pages again and again.
 - Parsed JSON is compact (`jsonparse.go`): interned keys and short strings,
   one shared box for small integers, arrays and objects at their exact size.
   Worker results and the datasets are kept in this form.
