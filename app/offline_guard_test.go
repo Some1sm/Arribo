@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -74,7 +75,17 @@ func TestMain(m *testing.M) {
 		}
 	}
 
-	os.Exit(m.Run())
+	// FGC's requests are counted before they are made, so those the guard stops
+	// are too. In the repository's data folder the count of a day of test runs
+	// would reach the limit, and the tests that ask FGC would fail.
+	dir, err := os.MkdirTemp("", "arribo-tests")
+	if err != nil {
+		panic(err)
+	}
+	fgcRequests.path = filepath.Join(dir, "fgc_requests.json")
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 func TestOfflineDialGuardBlocksNonLoopbackAndAllowsLoopback(t *testing.T) {
