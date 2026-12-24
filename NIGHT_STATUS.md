@@ -7,8 +7,8 @@ Branch `unbreakable`, made from `be-found` (which has the four nights before it;
 | 1. The outside fails | done and reviewed |
 | 2. The inside fails | done and reviewed |
 | 3. Tests that fail now and then | tests that depend on the date fixed; the 30 runs next |
-| 4. Tidy | waits for the 91 review fixes (branch `review-fixes`, not committed yet) |
-| 5. Security | tried; what is left is the review |
+| 4. Tidy | done and reviewed |
+| 5. Security | done and reviewed |
 
 ## Part 1
 
@@ -28,6 +28,16 @@ Branch `unbreakable`, made from `be-found` (which has the four nights before it;
 - Nine more depended on the day or the hour: the first hour of a month, a timetable that ended on 31 December 2026. All tests were run as if it were 25 December, New Year's night, a Sunday morning, both changes of the clocks, the end of February, a holiday in June and 29 February 2028.
 - Four failed when run alone, because another test had loaded the timetables for them.
 
+## Part 4
+
+- **One way to ask an operator** (`app/websource.go`): the rest after a failure, the largest answer, answers kept for a while and shared between visitors. Eight sources use it, moved one at a time. Moventis' queue, FGC's quota, TRAM's token and SIRI stay their own: only they need it, and the common version would carry it for all.
+- **One table of who follows which buses** (`app/busfeeds.go`), read by the map, a line's page, a stop's board, the "not answering" notice, the reports and `/mcp`. Before, each had its own list.
+- **[docs/ADD_AN_OPERATOR.md](docs/ADD_AN_OPERATOR.md)**, tried with a made-up operator (`app/exampleoperator_test.go`).
+- **Split by subject**, moved without changing a line: files over 950 lines 28 → 3, the largest 3,418 → 1,104. The limits are lowered.
+- **Deleted**: 43 functions, 5 constants, variables and types of the server; 14 texts in three languages, 5 exports and a component of the pages. **Out of the server but kept for the tests**: 118 functions (`app/testonly*_test.go`). Proof: `deadcode` and `staticcheck -checks U1000`, with and without the tests, now find nothing in the server; the texts and exports were looked for in all sources, also as names put together at run time.
+- **Looked at and kept**: every setting is read and documented, every script is named in a guide, every data file is read. `formatPct`, `safeUrl` and `season.ts` of the pages are used only by tests; the build leaves them out.
+- Finished plans and old reports moved from the root and `docs/plan` to `docs/history`.
+
 ## Part 5: what was tried, all against a copy on this computer
 
 | Tried | Result |
@@ -40,5 +50,9 @@ Branch `unbreakable`, made from `be-found` (which has the four nights before it;
 | Requests never finished, bodies that never come, two lengths, length and chunks | held: closed after 10 to 15 s, or refused |
 | Paths out of the public folder, the database, `.env`, `.git`, the profiler; `//other.site`; line breaks in the address | held |
 | Operators' texts with HTML in them, on the pages, the cards of the map and the notices | held: everything is escaped, colours and links are checked, and the page's policy (CSP) runs no script but ours |
+| A made-up `lineId` on the stop boards of Mataró | **did not hold**: each new name asked Avanza again, up to 50 stops a request. Now it shares the stop's one question |
+| Nonsense in the addresses of the pages, codes, pictures and the sitemap | held; now a test |
 | `govulncheck` on the server | nothing that our code uses |
 | `npm audit` | only tools of the build and the checks, nothing that visitors get. ESLint and `cross-spawn` updated. `parse5` (through the Solid plugin) has no fixed version yet; it only reads our own files |
+
+Known and left: the street search of the planner asks Photon at most as often as one visitor may ask the API at all (120 a minute), and stops for a while when it is refused.

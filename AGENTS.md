@@ -620,7 +620,12 @@ DATA_DIR/DB_PATH/REPORTS_DIR, and Go unit tests live in `app/*_test.go` (all che
 `.github/workflows/ci.yml` on GitHub pull requests/`main` and in
 `.forgejo/workflows/deploy.yaml` on push to `main`). Browser tests are Vitest suites in `web/test/`. `npm run lint` runs with
 `--max-warnings 0` (failing on warnings as well as errors) and covers `eslint.config.js`
-and `test/**/*.cjs` helpers alongside `.js` scripts and tests; `web/` has its own ESLint config. For major Mataró server changes,
+and `test/**/*.cjs` helpers alongside `.js` scripts and tests; `web/` has its own ESLint config. Tests that would only pass today, or only on a fast computer, have stopped deploys. A Go test
+does not depend on the date (give a fixture's timetable an end years away, or fix the day), on
+the order of the tests, on real waiting (`onVirtualClock`, `app/virtualclock_test.go`) or on
+the network. `app/outage_test.go` and `app/inside_test.go` break the operators, the disk, the
+database and the clock; a deploy tries a few of the ways, `OUTAGE=full` and `INSIDE=full` all.
+What only tests use goes in a `_test.go` file. For major Mataró server changes,
 also compare the binary on a copy of the database before and after. Freeze schedule-sensitive
 fixtures and compare unexpected failures with HEAD before modifying assertions or production
 code. Use local ORS stubs, not personal coordinates. Review git diff/status and report files,
