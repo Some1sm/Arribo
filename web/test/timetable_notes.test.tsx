@@ -80,7 +80,7 @@ describe('the note of a line', () => {
 
 describe('the list of published timetables', () => {
   const feed = (over: Partial<TimetableHealth>): TimetableHealth => ({ agencyId: 'x', name: 'X', status: 'ok', effectiveEndDate: '2027-08-17', daysRemaining: 200, ...over });
-  const text = (over: Partial<TimetableHealth>) => timetablePanel([feed(over)])!.items.map((i) => i.text).join('|');
+  const notes = (over: Partial<TimetableHealth>) => timetablePanel([feed(over)])!.items.flatMap((i) => i.notes);
 
   it('says nothing of the ones that are right', () => {
     expect(timetablePanel(null)).toBeNull();
@@ -97,16 +97,21 @@ describe('the list of published timetables', () => {
       feed({ name: 'C', status: 'expired', effectiveEndDate: '2026-05-11' }),
     ])!;
     expect(panel.items.map((i) => [i.title, i.tone, i.badgeText])).toEqual([['C', 'bad', 'Ended'], ['B', 'warn', 'Attention']]);
-    expect(panel.items[1]!.text).toMatch(/^It ends on .*4 Jan.* \(in 2 days\)\.$/);
+    expect(panel.items[1]!.notes).toEqual([{ what: expect.stringMatching(/^It ends on .*4 Jan.* \(in 2 days\)\.$/) }]);
     expect(panel.summary).toEqual({ tone: 'bad', text: '2 of 3 timetables with warnings' });
   });
 
   it('names the network, the lines and at most three days', () => {
     const dates = ['2027-01-02', '2027-01-09', '2027-01-16', '2027-01-23', '2027-01-30'];
-    const said = text({ name: 'TMB Metro i Bus', holes: [{ kind: 'none', mode: 'bus', company: 'TMB', lines: 97, dates }] });
-    expect(said).toMatch(/^No buses \(97 lines\) on .*2 Jan.*9 Jan.*16 Jan and 2 more days\.$/);
-    expect(text({ holes: [{ kind: 'few', mode: 'train', company: 'Company', lines: 6, dates: ['2027-01-04'] }] })).toMatch(/^Less than half of the trains \(6 lines\) on .*4 Jan\. \(Company\)$/);
-    expect(text({ kept: { since: '2026-12-22', reason: 'lines', lines: 40, newLines: 12 } })).toContain('12 lines, we had 40');
-    expect(text({ linesEnding: [{ date: '2026-12-31', lines: ['FIG-L1', 'FIG-L4'] }] })).toMatch(/31 Dec: FIG-L1, FIG-L4\.$/);
+    expect(notes({ name: 'TMB Metro i Bus', holes: [{ kind: 'none', mode: 'bus', company: 'TMB', lines: 97, dates }] })).toEqual([
+      { what: 'No buses', who: '97 lines', days: expect.stringMatching(/^[^·]*2 Jan · [^·]*9 Jan · [^·]*16 Jan and 2 more days$/) },
+    ]);
+    expect(notes({ holes: [{ kind: 'few', mode: 'train', company: 'Company', lines: 1, dates: ['2027-01-04'] }] })).toEqual([
+      { what: 'Less than half of the usual trains', who: 'Company · 1 line', days: expect.stringMatching(/4 Jan$/) },
+    ]);
+    expect(notes({ kept: { since: '2026-12-22', reason: 'lines', lines: 40, newLines: 12 } })).toEqual([{ what: expect.stringContaining('12 lines, we had 40') }]);
+    expect(notes({ linesEnding: [{ date: '2026-12-31', lines: ['FIG-L1', 'FIG-L4'] }] })).toEqual([
+      { what: expect.stringMatching(/^Lines whose timetable ends on .*31 Dec$/), lines: ['FIG-L1', 'FIG-L4'] },
+    ]);
   });
 });
