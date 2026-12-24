@@ -116,7 +116,7 @@ describe('/fonts', () => {
     expect(first).toContain('7');
 
     await switchTo('en');
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
     expect($('#sources-summary-pill').textContent).toBe('7 operators · 6 lines');
     expect(cards().map((c) => c.querySelector('.source-card-tier')!.textContent)).toEqual([
       'Live GPS', 'Position published by the operator', 'Arrival predictions', 'Arrival predictions; estimated position', 'Live (unofficial)', 'Timetable only', 'Live GPS',
@@ -147,7 +147,7 @@ describe('/fonts', () => {
 describe('/sobre', () => {
   it('renders its sections and counts the sources in the footer', async () => {
     const fetch = await open(sobre, async () => reply(CATALOGUE));
-    expect(fetch.mock.calls).toEqual([['/api/lines'], ['/api/analytics/arrivals']]);
+    expect(fetch.mock.calls).toEqual([['/api/lines']]);
     expect($('#contact')).not.toBeNull();
     expect($('#footer-sources').textContent).toBe('Fonts de dades (7 operadors)');
     expect($('a[aria-current="page"]').getAttribute('href')).toBe('/sobre');
