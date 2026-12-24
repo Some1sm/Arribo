@@ -96,7 +96,8 @@ func (t *movDelayTracker) load() {
 		return
 	}
 	var list []movDelayObs
-	if json.Unmarshal(b, &list) != nil {
+	if err := json.Unmarshal(b, &list); err != nil {
+		keepUnreadable(t.path(), err)
 		return
 	}
 	cutoff := time.Now().Add(-movDelayRetention).Unix()

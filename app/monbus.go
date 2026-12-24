@@ -99,8 +99,10 @@ func parseMonbusTimes(body []byte, now time.Time) ([]monbusSeen, error) {
 			continue
 		}
 		asked, err := time.ParseInLocation("2006-01-02 15:04:05", r.Asked, madrid)
-		if err != nil || asked.Sub(now).Abs() > 10*time.Minute {
+		if err != nil {
 			asked = now
+		} else if asked.Sub(now).Abs() > 10*time.Minute {
+			continue // an old answer, or a clock that is wrong
 		}
 		// The service day is the one on which the trip left before this stop.
 		theoric := time.Unix(int64(r.Theoric), 0).In(madrid)
@@ -479,6 +481,7 @@ func (c *monbusClient) step(ctx context.Context, now time.Time) time.Duration {
 	defer cancel()
 	err := c.ask(rctx, i, now)
 	c.fails.note(ctx, "[Monbus]", err)
+	sourcesHealth.note(ctx, srcMonbus, err, now)
 	if err != nil {
 		c.asked[i].at = now // its turn comes again
 		return min(monbusRequestGap<<min(int(c.fails), 7), monbusQuietEvery)

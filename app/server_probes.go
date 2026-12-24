@@ -201,7 +201,7 @@ func (s *Server) serveProbe(kind string, res *xres) {
 		res.status = 503
 		statusStr = "unhealthy"
 	}
-	res.json(O(
+	out := O(
 		"status", statusStr,
 		"uptime", time.Since(processStart).Seconds(),
 		"timestamp", now,
@@ -229,5 +229,9 @@ func (s *Server) serveProbe(kind string, res *xres) {
 			"seasonOutlook", getSeasonOutlook(nowI),
 		),
 		"dataReady", dataReady,
-	))
+	)
+	if history := field(snap.workerMetrics, "history"); truthy(history) {
+		out.Set("history", history)
+	}
+	res.json(out)
 }

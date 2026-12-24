@@ -34,6 +34,9 @@ func normalizeCtxErr(ctx context.Context, err error) error {
 			return ctxErr
 		}
 	}
+	if damagedFile(err) {
+		historyDamageSeen.Add(1)
+	}
 	return err
 }
 
@@ -241,7 +244,7 @@ func (h *HistoryDB) execCtx(ctx context.Context, q string, args ...any) error {
 	}
 	stmtCtx, cancel := deriveStmtContext(ctx, h.lifeContext(), historyDBQueryTimeout)
 	defer cancel()
-	return execOn(stmtCtx, h.conn, q, args...)
+	return h.noteWrite(h.conn, execOn(stmtCtx, h.conn, q, args...))
 }
 
 func (h *HistoryDB) runCtx(ctx context.Context, q string, args ...any) (runResult, error) {
@@ -251,7 +254,8 @@ func (h *HistoryDB) runCtx(ctx context.Context, q string, args ...any) (runResul
 	}
 	stmtCtx, cancel := deriveStmtContext(ctx, h.lifeContext(), historyDBQueryTimeout)
 	defer cancel()
-	return runOn(stmtCtx, h.conn, q, args...)
+	res, err := runOn(stmtCtx, h.conn, q, args...)
+	return res, h.noteWrite(h.conn, err)
 }
 
 func (h *HistoryDB) allWriterCtx(ctx context.Context, q string, args ...any) ([]*Obj, error) {

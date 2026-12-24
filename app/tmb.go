@@ -334,7 +334,7 @@ func (p *rtPoller) pollTmbMetro(ctx context.Context) error {
 		logTmbErr("metro fetch", err)
 		return err
 	}
-	snap, err := parseTmbMetro(b, time.Now())
+	snap, err := tmbMetroNow(b, time.Now())
 	if err != nil {
 		logTmbErr("metro parse", err)
 		return err
@@ -459,7 +459,7 @@ func fetchTmbBusStop(ctx context.Context, stopCode string, now time.Time) ([]tmb
 	}
 	upstreamGuard.recordSuccess(backoffKey)
 	skipAmb := os.Getenv("ARRIBO_AMB") == "1"
-	arr, _, err := parseTmbBusStop(b, skipAmb)
+	arr, err := tmbBusStopNow(b, skipAmb, now)
 	if err != nil {
 		logTmbErr("bus parse "+stopCode, err)
 		func() {

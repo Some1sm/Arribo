@@ -215,7 +215,7 @@ func (p *rtPoller) pollLDTrips(ctx context.Context) {
 	b, err := p.rtFetchGuarded(ctx, "rt:"+p.src.AgencyID+":ld_trips", p.src.ldTripURL, p.src.tripEvery)
 	if err == nil {
 		var fm *FeedMessage
-		if fm, err = decodeGtfsRealtime(b); err == nil {
+		if fm, err = decodeLive(b, time.Now()); err == nil {
 			feedTS = fm.Header.Timestamp
 			for _, e := range fm.Entities {
 				if e.IsDeleted || e.TripUpdate == nil || e.TripUpdate.Trip.ScheduleRelationship == gtfsTripCanceled {
@@ -264,7 +264,7 @@ func (p *rtPoller) appendLDVehicles(ctx context.Context, snap *rtSnapshot) {
 	b, err := p.rtFetchGuarded(ctx, "rt:"+p.src.AgencyID+":ld_vehicles", p.src.ldVehicleURL, p.src.vehicleEvery)
 	var fm *FeedMessage
 	if err == nil {
-		fm, err = decodeGtfsRealtime(b)
+		fm, err = decodeLive(b, time.Now())
 	}
 	if err != nil {
 		snap.LDErr = err.Error()

@@ -24,7 +24,7 @@ Other first visits: the C-10, 2.21 s (before 2.42). The home page, 2.05 s (befor
 - **No signal, or one that hangs:** favourites and the last lines and stops opened show the timetable and say so. It updates by itself when the signal comes back.
 - **Your three bugs are fixed:** the old route staying on the map, the sideways icons, and "1 min" for a bus that was far away. The last one was a trip of the timetable that no bus was doing. Now it says "No el veiem" instead of minutes, and the next bus is one that is really there.
 
-![A line, a stop, a town, and a stop without signal](docs/history/be-found/pages.jpg)
+![A line, a stop, a town, and a stop without signal](pages.jpg)
 
 ## 3. Checks
 

@@ -1,6 +1,10 @@
 package main
 
-import "strconv"
+import (
+	"context"
+	"strconv"
+	"time"
+)
 
 // Sagalés answers a request for either direction with the buses of both, and
 // says in each trip which one it is on. Filing them under the direction asked
@@ -81,4 +85,50 @@ func (p *sagalesPoller) dirBusesLocked(routeID, dirID int) []sagalesBus {
 		return kept
 	}
 	return list
+}
+
+// onePlace is whether the buses of all lines, asked for one line at a time, are
+// said to be at one point. None of them is shown then.
+func (p *sagalesPoller) onePlace(buses []sagalesBus, nowMs int64) bool {
+	if len(buses) == 0 {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.said == nil {
+		p.said = map[string]sagalesBus{}
+	}
+	for _, b := range buses {
+		p.said[b.VehicleID] = b
+	}
+	at := make([]LatLon, 0, len(p.said))
+	for id, b := range p.said {
+		if nowMs-b.ObservedMs > sagalesStaleSec*1000 {
+			delete(p.said, id)
+			continue
+		}
+		at = append(at, LatLon{b.Lat, b.Lon})
+	}
+	if !allAtOnePoint(at) {
+		return false
+	}
+	for key := range p.buses {
+		p.buses[key] = nil
+	}
+	return true
+}
+
+// noteSagalesAge remembers whether all the buses in an answer about a line are
+// too old to show: Sagalés repeats its last ones when it has no news.
+func noteSagalesAge(ctx context.Context, code string, buses []sagalesBus, now time.Time) {
+	if len(buses) == 0 {
+		return
+	}
+	err := errOldAnswer
+	for _, b := range buses {
+		if now.UnixMilli()-b.ObservedMs <= sagalesStaleSec*1000 {
+			err = nil
+		}
+	}
+	sourcesHealth.note(ctx, srcSagales+"/"+code, err, now)
 }

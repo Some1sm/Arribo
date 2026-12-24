@@ -308,7 +308,7 @@ func (s *usualDelayStore) load(path string) {
 	}
 	var file usualFile
 	if err := json.Unmarshal(b, &file); err != nil {
-		log.Printf("[UsualDelays] %s cannot be read, starting anew", filepath.Base(path))
+		keepUnreadable(path, err)
 		return
 	}
 	for id, v := range file {
@@ -342,7 +342,7 @@ func (s *usualDelayStore) save() {
 		s.mu.Unlock()
 		return
 	}
-	oldest, _, _ := usualSlot(time.Now().AddDate(0, 0, -usualForgetDays))
+	oldest, _, _ := usualSlot(retentionTime(time.Now()).AddDate(0, 0, -usualForgetDays))
 	file := make(usualFile, len(s.lines))
 	for k, u := range s.lines {
 		if u.day < oldest {

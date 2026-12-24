@@ -92,6 +92,7 @@ const dict = {
   'facts.retry': 'Volver a intentarlo',
   'facts.goneTitle': 'Esta página no existe',
   'facts.goneText': 'La línea o la parada puede haber cambiado: búscala en el inicio.',
+  'facts.someSilent': 'El operador de una de las líneas no responde ahora: aquí pueden faltar sus autobuses.',
 } as const;
 
 /** Compile error naming the keys that are missing, extra or with other placeholders than Catalan. */

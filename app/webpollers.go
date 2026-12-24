@@ -26,6 +26,20 @@ func webPollersOn() bool {
 	return rubibusLive.Load() != nil || tmobLive.Load() != nil || hifeLive.Load() != nil || monbusLive.Load() != nil
 }
 
+// oneAtATime is a lock to hold during a request: whoever waits for it can give up.
+type oneAtATime chan struct{}
+
+func (l oneAtATime) lock(ctx context.Context) error {
+	select {
+	case l <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (l oneAtATime) unlock() { <-l }
+
 // runPoller calls step again and again, after the pause each call returns. The
 // function returned ends it and waits for it.
 func runPoller(name string, first time.Duration, step func(context.Context) time.Duration, onStop func()) (stop func()) {

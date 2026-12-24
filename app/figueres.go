@@ -92,13 +92,13 @@ type figueresAnswer struct {
 type figueresClient struct {
 	http    *http.Client
 	baseURL string
-	ask1    sync.Mutex // one request at a time
+	ask1    oneAtATime
 	mu      sync.Mutex
 	cache   map[int]figueresAnswer
 }
 
 var (
-	figueresLive    = &figueresClient{http: rtHTTP, baseURL: "https://" + figueresHost + "/bot/api/", cache: map[int]figueresAnswer{}}
+	figueresLive    = &figueresClient{ask1: make(oneAtATime, 1), http: rtHTTP, baseURL: "https://" + figueresHost + "/bot/api/", cache: map[int]figueresAnswer{}}
 	figueresBackoff = upstreamBackoffConfig{Base: 30 * time.Second, Min: 15 * time.Second, Max: 10 * time.Minute}
 )
 
@@ -109,12 +109,15 @@ func (c *figueresClient) kept(num int, now time.Time) (figueresAnswer, bool) {
 	return hit, ok && now.Sub(hit.at) <= figueresCacheTTL
 }
 
-func (c *figueresClient) arrivals(ctx context.Context, num int, now time.Time) (figueresAnswer, error) {
+func (c *figueresClient) arrivals(ctx context.Context, num int, now time.Time) (got figueresAnswer, err error) {
 	if hit, ok := c.kept(num, now); ok {
 		return hit, nil
 	}
-	c.ask1.Lock()
-	defer c.ask1.Unlock()
+	defer func() { sourcesHealth.note(ctx, srcFigueres, err, now) }()
+	if err := c.ask1.lock(ctx); err != nil {
+		return figueresAnswer{}, err
+	}
+	defer c.ask1.unlock()
 	if hit, ok := c.kept(num, now); ok {
 		return hit, nil
 	}
@@ -149,7 +152,7 @@ func (c *figueresClient) arrivals(ctx context.Context, num int, now time.Time) (
 	if err != nil {
 		return figueresAnswer{}, err
 	}
-	got := figueresAnswer{at: now, arrs: arrs}
+	got = figueresAnswer{at: now, arrs: arrs}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for id, e := range c.cache {

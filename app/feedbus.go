@@ -21,10 +21,13 @@ type feedBus struct {
 	etaSec                float64
 	delayMins             any
 	at                    time.Time // when the position was received or the prediction made
+	seen                  time.Time // when the bus was last in an answer, for a source without times (HIFE)
 	estimated, unofficial bool
 	source, attribution   string
 	color                 string // of a line without one
 }
+
+const feedBusStaleSec = 180
 
 func (b *feedBus) toJSON(op *rtCatalogOp, now time.Time) *Obj {
 	route := rtRoute{Code: b.line}
@@ -120,7 +123,7 @@ func (b *feedBus) toJSON(op *rtCatalogOp, now time.Time) *Obj {
 	if !b.estimated && b.delayMins == nil {
 		gpsTripsLive.Load().bus(b.agencyID, b.line, b.id, now).tell(o)
 	}
-	o.Set("stale", false)
+	o.Set("stale", !b.estimated && age > feedBusStaleSec)
 	o.Set("attribution", b.attribution)
 	return o
 }

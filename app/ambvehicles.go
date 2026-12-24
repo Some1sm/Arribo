@@ -89,6 +89,7 @@ type ambVehPoller struct {
 	lastSave time.Time
 	dirty    bool // tracked map changed since last save
 	count    int
+	said     sameAnswers
 	tracked  map[string]*ambTrackedVeh // keyed by ambNormLine(line)+"\x00"+vehID
 
 	snap atomic.Pointer[ambVehSnapshot]
@@ -151,6 +152,7 @@ func (p *ambVehPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 		}) {
 			err = errRecoveredPanic
 		}
+		sourcesHealth.note(ctx, srcAmbApp, err, time.Now())
 		delay := ambVehGap
 		if err == nil {
 			upstreamGuard.recordSuccess(backoffKey)
@@ -188,21 +190,12 @@ func (p *ambVehPoller) poll(ctx context.Context) error {
 	}
 	v, err := parseJSON(body)
 	if err != nil {
-		var changed bool
-		func() {
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			changed = p.lastErr != "bad JSON"
-			p.lastErr = "bad JSON"
-		}()
-		if changed {
-			log.Printf("[AMB-GPS] poll failed: bad JSON")
-		}
-		return err
+		return p.unusable(errors.New("bad JSON"))
 	}
 	arr, _ := v.([]any)
 	now := time.Now()
 	var fresh []ambVeh
+	var at []LatLon
 	for _, raw := range arr {
 		o, _ := raw.(*Obj)
 		if o == nil {
@@ -225,6 +218,10 @@ func (p *ambVehPoller) poll(ctx context.Context) error {
 			VehID:      jsString(o.Get("id")),
 			ObservedAt: now,
 		})
+		at = append(at, LatLon{lat, lon})
+	}
+	if err := p.believed(at, now); err != nil {
+		return p.unusable(err)
 	}
 	byLine := p.mergeAndSnapshot(fresh, now)
 	p.snap.Store(&ambVehSnapshot{At: now, ByLine: byLine})

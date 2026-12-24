@@ -255,12 +255,15 @@ func (k *Worker) sendToMaster(typ string, payload any) {
 // boot is bootWorker(); then the worker takes messages.
 func (k *Worker) boot() {
 	log.Printf("[Worker] ⚡ Ingestion Worker initializing (PID: %d)...", os.Getpid())
+	retentionOnce.Do(func() { watchRetention(k.db.dbPath, time.Now()) })
 	k.w.mu.Lock()
 	if !k.db.init() {
-		log.Printf("[Worker] Fatal: SQLite initialization failed")
-		k.exit()
-		k.w.mu.Unlock()
-		return
+		if k.db.isClosed() { // told to stop while it started
+			k.exit()
+			k.w.mu.Unlock()
+			return
+		}
+		log.Printf("[Worker] ERROR: the history database is not available. The buses are shown without it, and nothing is recorded until it is back")
 	}
 	k.reports.setDatabase(k.db)
 	k.reports.setIpcCallback(k.sendToMaster)
@@ -698,7 +701,7 @@ func (k *Worker) pongPayload() *Obj {
 	if last != 0 {
 		lastObs = last
 	}
-	return O(
+	pong := O(
 		"timestamp", float64(nowMs()),
 		"pid", float64(os.Getpid()),
 		"memory", memoryUsage(),
@@ -711,6 +714,10 @@ func (k *Worker) pongPayload() *Obj {
 		"scheduleDrift", or(k.daemon.scheduleDrift, nil),
 		"lastObservationAt", lastObs,
 	)
+	if history := k.db.trouble.asJSON(); history != nil {
+		pong.Set("history", history)
+	}
+	return pong
 }
 
 func truthyNum(x float64) bool { return x != 0 && !math.IsNaN(x) }
@@ -736,34 +743,26 @@ func memoryUsage() *Obj {
 	)
 }
 
-func isReadOnlyDbOp(op string) bool {
-	switch op {
-	case "getVehicleTrail", "getLineDelayStats", "getJournalismReport", "getMonthlyReport",
-		"exportDelayLogsCsv", "exportStopVisitsCsv", "getDelayIncidents", "inspectDelayIncident",
-		"getRailLineStats", "getNetworkReport", "getRailHistory", "getOperatorLineReport",
-		"getRailDepartures", "getOperatorReport", "getGpsGapHotspots", "getGpsGapPasses",
-		"getGpsGapPaths", "getGtfsFeedHealth", "getSpeedSections", "getLineDelayProfile",
-		"getDataSince":
-		return true
-	}
-	return false
-}
-
 func (k *Worker) executeDbOperation(ctx context.Context, op string, rawArgs any) (res any, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	seen := historyDamageSeen.Load()
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("[Worker] %s failed: %v", op, r)
 			err = errors.New(jsString(r))
 		}
+		res, err = k.db.answered(op, seen, res, err)
 	}()
 	args, _ := rawArgs.(*Obj)
 	if args == nil {
 		args = O()
 	}
 	db := k.db
+	if needsHistory(op) && !db.ensureOpen() {
+		return nil, errNoHistory
+	}
 	siri := k.w.siri
 	switch op {
 	case "getVehicleTrail":

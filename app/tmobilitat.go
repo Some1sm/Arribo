@@ -64,7 +64,7 @@ func (c *tmobClient) poll(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	fm, err := decodeGtfsRealtime(body)
+	fm, err := decodeLive(body, now)
 	if err != nil {
 		return err
 	}

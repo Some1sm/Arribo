@@ -60,6 +60,8 @@ export interface StopBoard {
   /** The credits of what is live. */
   sources?: string[] | null;
   livePending?: boolean;
+  /** Of one of its lines nobody can tell now. */
+  sourceDown?: boolean;
 }
 
 export const stopBoardUrl = (page: string) => `/api/stop/${page}`;

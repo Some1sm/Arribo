@@ -37,6 +37,7 @@ export function DayNoteText(props: { note: DayNote }) {
 
 /** Why there are no times today; '' when the timetable says nothing of it. */
 export function whyNone(now: ServiceToday | null | undefined): string {
+  if (now?.sourceDown) return t('service.silent');
   if (now?.noServiceToday) {
     const { next, ended } = now.noServiceToday;
     if (ended) return t('service.ended', { date: dayText(ended, true) });

@@ -176,6 +176,8 @@ func fetchReusStopETAWithStatus(ctx context.Context, lineCode, stopID string, no
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Arribo transit observatory)")
 	req.Header.Set("Accept", "application/json")
+	answered := errNoAnswer
+	defer func() { sourcesHealth.note(ctx, srcReus, answered, now) }()
 	resp, err := rtHTTP.Do(req)
 	if err != nil {
 		return 0, time.Time{}, false, false
@@ -196,6 +198,16 @@ func fetchReusStopETAWithStatus(ctx context.Context, lineCode, stopID string, no
 	}
 	healthy := json.Valid(body)
 	mins, live := parseReusETA(body)
+	said := ""
+	if live {
+		said = strconv.Itoa(mins)
+	}
+	if reusAnswer.repeats(key, said, now) {
+		return 0, time.Time{}, false, false
+	}
+	if healthy {
+		answered = nil
+	}
 	func() {
 		reusStopCache.mu.Lock()
 		defer reusStopCache.mu.Unlock()

@@ -315,6 +315,13 @@ func rubibusDirection(op *rtCatalogOp, line, stopID, dest string) int {
 func (t *rubibusTracker) list(now time.Time) []rubibusBus {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	at := make([]LatLon, 0, len(t.buses))
+	for _, b := range t.buses {
+		at = append(at, LatLon{b.lat, b.lon})
+	}
+	if allAtOnePoint(at) {
+		return nil
+	}
 	out := make([]rubibusBus, 0, len(t.buses))
 	for _, b := range t.buses {
 		if now.Sub(b.seenAt) <= rubibusBusMaxAge && now.Sub(b.movedAt) <= rubibusStillMax {
@@ -338,6 +345,7 @@ type rubibusClient struct {
 	baseURL string
 	http    *http.Client
 	tracker rubibusTracker
+	said    sameAnswers
 
 	mu        sync.Mutex
 	cache     map[string]rubibusCached
@@ -355,7 +363,7 @@ var (
 
 func newRubibusClient(baseURL string, client *http.Client) *rubibusClient {
 	return &rubibusClient{
-		baseURL: baseURL, http: client, cache: map[string]rubibusCached{},
+		baseURL: baseURL, http: client, cache: map[string]rubibusCached{}, said: sameAnswers{need: 2},
 		portlet: "com_ado_portlet_parada_AdoParadaPortlet_INSTANCE_xnK9SGISOVAB",
 	}
 }
@@ -414,6 +422,15 @@ func (c *rubibusClient) stopArrivals(ctx context.Context, stopID string, now tim
 	arrs, err := parseRubibusETAs(body, now)
 	if err != nil {
 		return rubibusCached{}, errors.New("unexpected answer")
+	}
+	said := ""
+	for _, a := range arrs {
+		if a.HasPos {
+			said += fmt.Sprintln(a.Line, a.Lat, a.Lon, a.At.Unix()/60)
+		}
+	}
+	if c.said.repeats(stopID, said, now) {
+		return rubibusCached{}, errSameAnswer
 	}
 	got := rubibusCached{at: now, arrs: arrs, bus: c.tracker.observe(rubibusCatalog(), stopID, arrs, now)}
 	for i, a := range arrs {
@@ -520,6 +537,7 @@ func (c *rubibusClient) run(ctx context.Context) {
 				defer rcancel()
 				now := time.Now()
 				_, err := c.stopArrivals(rctx, st.stopID, now)
+				sourcesHealth.note(ctx, srcRubibus, err, now)
 				if err != nil {
 					if fails++; fails == 5 || fails%200 == 0 {
 						log.Printf("[Rubíbus] %d requests failed in a row: %s", fails, movErrText(err))
@@ -557,7 +575,7 @@ func (c *rubibusClient) noteSpeeds(ctx context.Context, buses []rubibusBus) {
 func (b *rubibusBus) feedBus(op *rtCatalogOp) feedBus {
 	out := feedBus{
 		agencyID: rubibusAgencyID, agencyName: rubibusOperator.Name, id: b.id, line: b.line, dir: b.dir,
-		lat: b.lat, lon: b.lon, bearing: b.bearing, hasBrg: b.hasBrg, at: b.seenAt, unofficial: true,
+		lat: b.lat, lon: b.lon, bearing: b.bearing, hasBrg: b.hasBrg, at: positionTime(b.seenAt, b.movedAt), unofficial: true,
 		source: rubibusSourceName, attribution: rubibusAttribution, color: "#007a5a",
 	}
 	if way := profileDirection(op, b.line, b.dir); way != nil {

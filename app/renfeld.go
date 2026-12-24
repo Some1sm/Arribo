@@ -16,7 +16,6 @@ import (
 	"log"
 	"os"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -318,7 +317,7 @@ func remapRenfeLD(ctx context.Context, tt *rtTimetable, fm *FeedMessage) {
 
 // decodeFeed decodes one of the poller's live feeds.
 func (p *rtPoller) decodeFeed(ctx context.Context, b []byte) (*FeedMessage, error) {
-	fm, err := decodeGtfsRealtime(b)
+	fm, err := decodeLive(b, time.Now())
 	if err == nil && p.src.remap != nil {
 		p.src.remap(ctx, p.tt, fm)
 	}
@@ -328,19 +327,21 @@ func (p *rtPoller) decodeFeed(ctx context.Context, b []byte) (*FeedMessage, erro
 // ldShared keeps the last answer of each long-distance feed: two sources read
 // them, and Renfe gets one request.
 var ldShared = map[string]*struct {
-	mu   sync.Mutex
+	turn oneAtATime
 	at   time.Time
 	body []byte
 	err  error
-}{renfeLDVehicleURL: {}, renfeLDTripURL: {}}
+}{renfeLDVehicleURL: {turn: make(oneAtATime, 1)}, renfeLDTripURL: {turn: make(oneAtATime, 1)}}
 
 func rtFetchAuthWithNow(ctx context.Context, url, auth string, nowFn func() time.Time) ([]byte, error) {
 	c := ldShared[url]
 	if c == nil {
 		return rtFetchDirect(ctx, url, auth, nowFn)
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	if err := c.turn.lock(ctx); err != nil {
+		return nil, err
+	}
+	defer c.turn.unlock()
 	if age := time.Since(c.at); age >= 0 && age < ldShareFor {
 		return c.body, c.err
 	}

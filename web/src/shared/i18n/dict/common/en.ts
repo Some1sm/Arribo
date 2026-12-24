@@ -268,6 +268,7 @@ const dict = {
   'saved.at': 'Saved on {date} at {time}.',
   'saved.otherDay': 'This is another day’s timetable: today may be different.',
   'footer.towns': 'Towns',
+  'service.silent': 'The operator is not answering right now and we have no other timetable for this line. That does not mean no bus is coming.',
 } as const;
 
 /** Compile error naming the keys that are missing, extra or with other placeholders than Catalan. */

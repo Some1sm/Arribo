@@ -400,6 +400,9 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 			details.Get("railData").(*Obj).Set("feedDown", true) // no trains seen is not "no trains"
 		}
 	}
+	if len(buses) == 0 && lineSilent(info.ID, code, false, now) {
+		details.Get("railData").(*Obj).Set("feedDown", true)
+	}
 	return details
 }
 
@@ -588,16 +591,20 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 		s.w.await(func() {
 			out = sagalesStopDepartures(stop, code, direction, now)
 		})
+		noteSilent(out, info.ID, code, now)
 		addUsualDelays(out, info.ID, code, now)
 		res.json(O("success", true, "data", out))
 		return
 	}
 	// Operators asked when someone opens a stop (each keeps its answer for 20
 	// to 60 s). A slow one does not hold the timetable back (livewait.go).
-	pending := false
+	pending, timetable := false, false
 	send := func(out *Obj) {
 		if pending {
 			out.Set("livePending", true)
+		}
+		if !timetable {
+			noteSilent(out, info.ID, code, now)
 		}
 		addUsualDelays(out, info.ID, code, now)
 		s.w.await(func() {
@@ -637,6 +644,7 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 						if deps, _ := out.Get("departures").([]any); len(deps) > 0 {
 							out.Set("attribution", gencatBusAttribution)
 						}
+						timetable = !calExpired
 						send(out)
 						return
 					}
@@ -669,6 +677,7 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 			out.Set(key, v)
 		}
 	}
+	timetable = !truthy(out.Get("timetableMissing"))
 	if info.ID == tmbAgencyID {
 		out.Set("attribution", tmbAttributionWithDate(now))
 		out.Set("dataUpdatedAt", now.In(madrid).Format("2006-01-02"))

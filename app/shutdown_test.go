@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -496,6 +498,10 @@ func TestStartMemTrimmerStopTerminatesGoroutine(t *testing.T) {
 }
 
 func TestServerAndWorkerShutdownFitsShared12SecondDeadline(t *testing.T) {
+	synctest.Test(t, serverAndWorkerShutdown) // it waits for 8 seconds, of a virtual clock
+}
+
+func serverAndWorkerShutdown(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "history.db")
 	h := openSeededTestHistoryDB(t, dbPath, 6, 30)
@@ -617,10 +623,7 @@ func TestServerAndWorkerShutdownFitsShared12SecondDeadline(t *testing.T) {
 	}
 
 	// 4. Stalled HTTP request (> 3s cap).
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
+	ln := &pipeListener{conns: make(chan net.Conn), done: make(chan struct{})}
 	httpSrv := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			close(httpReqStarted)
@@ -634,7 +637,11 @@ func TestServerAndWorkerShutdownFitsShared12SecondDeadline(t *testing.T) {
 	clientDone := make(chan struct{})
 	go func() {
 		defer close(clientDone)
-		resp, reqErr := http.Get("http://" + ln.Addr().String() + "/slow")
+		ours, theirs := net.Pipe()
+		ln.conns <- addrConn{theirs, ln.Addr()}
+		transport := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) { return ours, nil }}
+		defer transport.CloseIdleConnections()
+		resp, reqErr := (&http.Client{Transport: transport}).Get("http://arribo.test/slow")
 		if reqErr == nil && resp != nil {
 			resp.Body.Close()
 		}

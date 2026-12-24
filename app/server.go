@@ -1384,6 +1384,7 @@ func runServer() int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	case <-sig:
+	case <-clockSetBack():
 	}
 	deadline := time.Now().Add(shutdownDeadline)
 	done := make(chan struct{})

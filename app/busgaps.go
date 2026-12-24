@@ -124,7 +124,8 @@ func (s *busGapStore) load() {
 		return
 	}
 	var list []busGapRecord
-	if json.Unmarshal(b, &list) != nil {
+	if err := json.Unmarshal(b, &list); err != nil {
+		keepUnreadable(s.path, err)
 		return
 	}
 	cutoff := float64(time.Now().Add(-busGapRetention).UnixMilli())

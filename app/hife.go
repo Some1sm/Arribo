@@ -189,6 +189,13 @@ func (b *hifeBus) direction(op *rtCatalogOp) int {
 func (c *hifeClient) live(agencyID, line, direction string, now time.Time) []feedBus {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	at := make([]LatLon, 0, len(c.buses))
+	for _, b := range c.buses {
+		at = append(at, LatLon{b.lat, b.lon})
+	}
+	if allAtOnePoint(at) {
+		return nil
+	}
 	var out []feedBus
 	for _, b := range c.buses {
 		if (agencyID != "" && b.of.agencyID != agencyID) || (line != "" && b.of.line != line) ||
@@ -202,7 +209,7 @@ func (c *hifeClient) live(agencyID, line, direction string, now time.Time) []fee
 		}
 		f := feedBus{
 			agencyID: b.of.agencyID, agencyName: "HIFE", id: b.id, line: b.of.line, dir: dir,
-			lat: b.lat, lon: b.lon, bearing: b.bearing, hasBrg: b.hasBrg, at: b.seenAt, unofficial: true,
+			lat: b.lat, lon: b.lon, bearing: b.bearing, hasBrg: b.hasBrg, at: positionTime(b.seenAt, b.movedAt), seen: b.seenAt, unofficial: true,
 			source: hifeSourceName, attribution: hifeAttribution, color: "#007a5a",
 		}
 		if way := profileDirection(op, b.of.line, dir); way != nil {
@@ -258,6 +265,7 @@ func startHifePoller() (stop func()) {
 		defer cancel()
 		err := c.ask(rctx, hifeLines[i%len(hifeLines)], now)
 		c.fails.note(ctx, "[HIFE]", err)
+		sourcesHealth.note(ctx, srcHife, err, now)
 		i++
 		if err != nil {
 			return min(hifeRequestGap<<min(int(c.fails), 6), hifeIdleGap)
@@ -269,7 +277,7 @@ func startHifePoller() (stop func()) {
 			}
 			fixes := make([]busFix, 0, len(live))
 			for _, b := range live {
-				fixes = append(fixes, busFix{b.agencyID, b.line, b.id, b.lat, b.lon, b.at.Unix(), b.dir, 0})
+				fixes = append(fixes, busFix{b.agencyID, b.line, b.id, b.lat, b.lon, b.seen.Unix(), b.dir, 0})
 			}
 			followBuses(ctx, fixes)
 		}

@@ -1158,6 +1158,7 @@ func TestReusPollerNoBackoffOnOffServiceLinesAndActiveRetention(t *testing.T) {
 	op := makeSyntheticReusCatalog(codes)
 
 	pollCounts := map[string]int{}
+	minutes := 0 // to the bus; a site that never counts down is not believed
 	rtHTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 		lineCode := ""
@@ -1166,7 +1167,7 @@ func TestReusPollerNoBackoffOnOffServiceLinesAndActiveRetention(t *testing.T) {
 		}
 		body := `{"timetoarrival":"CONSULTEU HORARI"}`
 		if activeLines[lineCode] {
-			body = `{"timetoarrival":4}`
+			body = fmt.Sprintf(`{"timetoarrival":%d}`, minutes)
 		}
 		return &http.Response{
 			StatusCode: http.StatusOK,
@@ -1184,6 +1185,7 @@ func TestReusPollerNoBackoffOnOffServiceLinesAndActiveRetention(t *testing.T) {
 
 	// Simulate 60 steps (~12 minutes of virtual time, multiple full rotations).
 	for step := 0; step < 60; step++ {
+		minutes = 6 - now.Minute()%4
 		wait := state.step(ctx, op, now, fetchFn)
 		if wait != reusPollStep {
 			t.Fatalf("step %d: wait = %v, want %v (errStreak=%d)", step, wait, reusPollStep, state.sched.errStreak)

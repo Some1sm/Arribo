@@ -379,6 +379,7 @@ func (h *HistoryDB) pruneVehicles() error {
 // pruneOldRecords is called without arguments everywhere, so the retention
 // is always this.delayRetentionDays.
 func (h *HistoryDB) pruneOldRecords() {
+	now := retentionTime(time.UnixMilli(nowMs())).UnixMilli()
 	daysRetention := h.delayRetentionDays
 	if !h.ensureOpen() {
 		return
@@ -394,12 +395,12 @@ func (h *HistoryDB) pruneOldRecords() {
 		if _, err := h.aggregateRailHistory(); err != nil {
 			log.Printf("[HistoryDB] Rail history rollup failed: %s", err.Error())
 		}
-		snapCut := float64(nowMs()) - h.snapshotRetentionHours*3600*1000
+		snapCut := float64(now) - h.snapshotRetentionHours*3600*1000
 		snaps, err := h.pruneTableBatched("vehicle_snapshots", "timestamp", snapCut, pruneBatchSize)
 		if err != nil {
 			return err
 		}
-		cutoff := float64(nowMs()) - daysRetention*86400*1000
+		cutoff := float64(now) - daysRetention*86400*1000
 		delays, err := h.pruneTableBatched("delay_logs", "timestamp", cutoff, pruneBatchSize)
 		if err != nil {
 			return err
@@ -415,15 +416,15 @@ func (h *HistoryDB) pruneOldRecords() {
 				return err
 			}
 		}
-		stationHourlyCutoff := madridTime(nowMs()-railStationHourlyRetentionDays*86400*1000).Format("2006-01-02 15") + ":00"
+		stationHourlyCutoff := madridTime(now-railStationHourlyRetentionDays*86400*1000).Format("2006-01-02 15") + ":00"
 		if _, err := h.pruneTableBatched("rail_hourly_station_stats", "date_hour", stationHourlyCutoff, pruneBatchSize); err != nil {
 			return err
 		}
-		if today := madridTime(nowMs()).Format("2006-01-02"); today != h.vehiclesPrunedOn {
+		if today := madridTime(now).Format("2006-01-02"); today != h.vehiclesPrunedOn {
 			if err := h.pruneVehicles(); err != nil {
 				return err
 			}
-			speedCutoff := madridTime(nowMs() - speedRetentionDays*86400*1000).Format("2006-01-02")
+			speedCutoff := madridTime(now - speedRetentionDays*86400*1000).Format("2006-01-02")
 			if _, err := h.pruneTableBatched("speed_sections", "service_date", speedCutoff, pruneBatchSize); err != nil {
 				return err
 			}

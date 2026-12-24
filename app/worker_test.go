@@ -689,21 +689,59 @@ func TestWorkerHandleMasterMessageBranches(t *testing.T) {
 }
 
 func TestWorkerBootFailureAndDbEdgeCases(t *testing.T) {
-	t.Run("boot exits cleanly when SQLite initialization fails", func(t *testing.T) {
+	t.Run("boot goes on without a history when SQLite initialization fails", func(t *testing.T) {
 		tmp := t.TempDir()
+		t.Setenv("DATA_DIR", tmp)
 		blocker := filepath.Join(tmp, "not-a-dir")
 		if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		k := newWorker(func(serverMsg) {})
+		var ready atomic.Bool
+		k := newWorker(func(m serverMsg) {
+			if m.typ == "WORKER_READY" {
+				ready.Store(true)
+			}
+		})
 		k.db.dbPath = filepath.Join(blocker, "history.db")
 
 		k.boot()
 
 		select {
 		case <-k.exited:
+			t.Fatal("the worker ended for want of a history")
 		default:
-			t.Fatal("expected worker exited when db.init fails during boot")
+		}
+		if !ready.Load() {
+			t.Fatal("the worker did not say it is ready")
+		}
+		k.w.mu.Lock()
+		history := field(k.pongPayload(), "history")
+		k.w.mu.Unlock()
+		if !strictEq(field(history, "problem"), "unavailable") {
+			t.Fatalf("the worker says of its history: %s", toJSON(history))
+		}
+		if _, err := execOpLocked(k, context.Background(), "getVehicleTrail", O("vehicleId", "1")); err == nil {
+			t.Fatal("a question to the missing history was answered")
+		}
+		k.inbox.push(workerMsg{typ: "SHUTDOWN"})
+		select {
+		case <-k.exited:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the worker did not stop")
+		}
+	})
+
+	t.Run("boot exits cleanly when told to stop while it starts", func(t *testing.T) {
+		k := newWorker(func(serverMsg) {})
+		k.db.dbPath = filepath.Join(t.TempDir(), "history.db")
+		k.db.close()
+
+		k.boot()
+
+		select {
+		case <-k.exited:
+		default:
+			t.Fatal("expected worker exited when its database was closed before boot")
 		}
 	})
 

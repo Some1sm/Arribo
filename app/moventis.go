@@ -63,6 +63,7 @@ const (
 	movUserAgent      = "Mozilla/5.0 (compatible; Arribo transit observatory)"
 	movMinGap         = 11 * time.Second       // robots.txt: Crawl-delay: 10
 	movInteractiveGap = 800 * time.Millisecond // interactive click pacing (bypasses background crawl-delay)
+	movClickWait      = 2 * time.Second        // after a click that failed, and twice as long after each one more
 	movMaxMinGap      = 30 * time.Second       // the polite gap doubles up to this while the site throttles
 	movGapJitterMs    = 2000                   // random 0-2 s spread on each scheduled slot (never below crawl-delay)
 	movStopSpacingKm  = 1.5                    // the closest stops are ever sampled (see movSpacingKm)
@@ -269,6 +270,8 @@ type movPoller struct {
 	until            time.Time     // background crawler pacing + backoff
 	throttledUntil   time.Time     // hard site-throttle backoff (shared with interactive clicks)
 	interactiveUntil time.Time     // lightweight 800 ms spacing for user stop clicks
+	clickFails       int           // clicks without an answer in a row
+	clicksDown       time.Time     // no click asks before this
 
 	snap atomic.Pointer[movSnapshot]
 }
@@ -379,40 +382,6 @@ func (p *movPoller) effectiveGapLocked() time.Duration {
 	return gap
 }
 
-// getInteractive fetches a stop's live predictions for an interactive user
-// click without blocking on the background crawler's 11 s movMinGap. It still
-// respects site-level throttling (throttledUntil) and spaces interactive
-// requests 800 ms apart.
-func (p *movPoller) getInteractive(ctx context.Context, path string) ([]byte, error) {
-	var wait time.Duration
-	throttled := false
-	func() {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		if time.Now().Before(p.throttledUntil) {
-			throttled = true
-			return
-		}
-		wait = time.Until(p.interactiveUntil)
-		nextAt := time.Now()
-		if wait > 0 {
-			nextAt = nextAt.Add(wait)
-		}
-		p.interactiveUntil = nextAt.Add(movInteractiveGap)
-	}()
-	if throttled {
-		return nil, errMovThrottled
-	}
-	if wait > 0 {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(wait):
-		}
-	}
-	return p.doGet(ctx, path, false)
-}
-
 func (p *movPoller) backoffGuard() *upstreamBackoff {
 	if p != nil && p.guard != nil {
 		return p.guard
@@ -511,6 +480,11 @@ func (p *movPoller) doGet(ctx context.Context, path string, updateMinGap bool) (
 	if resp.StatusCode != http.StatusOK {
 		return nil, &upstreamHTTPError{StatusCode: resp.StatusCode}
 	}
+	if strings.Contains(path, "/GetTiemposParada/") {
+		if err := moventisTimesBelieved(path, body, now); err != nil {
+			return nil, err
+		}
+	}
 	return body, nil
 }
 
@@ -519,6 +493,7 @@ func (p *movPoller) doGet(ctx context.Context, path string, updateMinGap bool) (
 // recovery does not resume at the rate that earned the throttle; ok() restores
 // it once the site has been quiet for a while.
 func (p *movPoller) throttled() {
+	sourcesHealth.note(context.Background(), srcMoventis, errMovThrottled, time.Now())
 	guard := p.backoffGuard()
 	now := guard.now()
 	p.mu.Lock()
@@ -563,6 +538,7 @@ func (p *movPoller) throttled() {
 // (hysteresis, so a single lucky response does not resume the rate that
 // earned the throttle and get throttled again).
 func (p *movPoller) ok() {
+	sourcesHealth.note(context.Background(), srcMoventis, nil, time.Now())
 	p.backoffGuard().recordSuccess("moventis:" + upstreamHostKey(p.base()))
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -580,6 +556,7 @@ func (p *movPoller) ok() {
 }
 
 func (p *movPoller) failed(err error) {
+	sourcesHealth.note(context.Background(), srcMoventis, err, time.Now())
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.stats.Errors++

@@ -241,6 +241,22 @@ With `ARRIBO_MOVENTIS=1` the poller asks moventis.es for one stop at a time, at 
 - **Delays from GPS** (`app/gpstrips.go`, `app/gpsclock.go`): the trip a bus runs, for the operators that only say where it is. No trip, no delay.
 - **Lines whose delay cannot be known** (`app/delaymatching.go`): where buses pass at any time between two of the timetable, a prediction cannot be told from the next bus's. Dades names those lines instead of giving a percentage. Kept in `DATA_DIR/delay_matching.json`.
 
+## When an operator's server fails
+
+What a source said before gets old and disappears by itself, and the boards go back to the timetable. Two more cases need care:
+
+- **It answers, but it cannot be true** (`app/believable.go`). Its clock is more than 5 minutes ahead of ours, it has repeated the same answer for 4 minutes, or most of its vehicles are at exactly the same point. Such an answer counts as a failure: it is logged as one, the source is asked less often, and nothing in it is shown. A vehicle at 0,0 has no position. A bus whose source gives no time for its position, and which has not moved for 2 minutes, is as old as its last movement.
+- **Nobody else knows** (`app/silentsource.go`). Some lines have no timetable of their own, so an empty board would read as "no buses". After 3 minutes without a good answer from all the sources of a line, an empty board carries `sourceDown: true`, a line without vehicles `railData.feedDown: true`, and the pages say that the operator is not answering.
+
+While Moventis fails, opening stops does not add requests: after each failed click the next one waits twice as long, up to a minute.
+
+`app/outage_test.go` tries all this. It runs the whole server on a virtual clock against a made-up network (`app/standin_*_test.go`), breaks a source in 18 ways, and compares what the API says with where the buses really are. Nothing reaches the internet. A deploy runs a short version. After a change to a poller, run all of it (about 15 minutes on 16 cores), or one source:
+
+```bash
+cd app && OUTAGE=full OUTAGE_LOG=/tmp/outage go test -tags sqlite_stat4 -count=1 -timeout 40m -run TestSourcesThatFail .   # mkdir the log folder first
+OUTAGE=full OUTAGE_SOURCE=sagales OUTAGE_FAULT=429 go test -tags sqlite_stat4 -count=1 -run TestSourcesThatFail .
+```
+
 ## Health, logs and shutdown
 
 - `/api/health` is the liveness probe and Docker healthcheck target. It normally returns
@@ -248,7 +264,8 @@ With `ARRIBO_MOVENTIS=1` the poller asks moventis.es for one stop at a time, at 
   `probeSnapshot.isWedged` detects a wedged worker, stalled replacement, startup crash
   loop, or stale heartbeat/snapshot. It also reports `schedule`: the active timetable
   season, why it was chosen, whether the server considers the date covered, and `drift`:
-  `{ drift, checkedAt, differencesCount }` (or null before the first check). The read is
+  `{ drift, checkedAt, differencesCount }` (or null before the first check). Only when something is
+  wrong with the history database there is also `history` (*When the history database is damaged*). The read is
   in-memory and touches neither a provider nor SQLite, so it does not weaken the probe
   contract.
 - `/api/ready` returns 503 before catalog/worker usability and while stopping,
@@ -645,6 +662,70 @@ notices rather than serving nothing.
 5. `npm test`. The suite re-verifies both signatures, both fingerprints, the
    expiry dates, and that the live portal still authorizes — an unrotated
    vendored cert fails loudly here rather than in production.
+
+## If the server is lost
+
+Tried word by word on 24 December 2026 on another computer, without network. With the
+copy at hand the site was up in about two minutes: 75 seconds to build the image,
+13 to check the copy, 4 to start.
+
+What it takes: a machine with Docker; the repository; a copy of `data/`, or at least of
+`transit_history.db`; the keys of `.env` (the empty lines of [.env.example](.env.example)
+that were filled in, which are nowhere in the repository); and the token of the Cloudflare
+tunnel, which Cloudflare's panel shows again. Without the copy the site works the
+same, but its statistics begin that day. Without a key, only what that key is for is missing.
+
+1. `git clone` the repository and go into it. `data/` holds only `cities/` then.
+2. `cp .env.example .env` and fill in the keys.
+3. Bring the copy: `node scripts/history_backup.js restore <copy.db> data/transit_history.db`.
+   It checks the copy first. If the rest of `data/` was saved too, copy it beside it:
+   `live_delays/`, `moventis/`, `reports/`, `usual_delays.json`, `live_speeds.json`,
+   `arrival_errors.json` and `bus_gaps.json`. `gtfs/` is downloaded again by itself.
+4. The container works as user 1000: `sudo chown -R 1000:1000 data` if you are another one.
+5. `docker compose up -d --build arribo`, and `docker compose logs -f arribo`. If it says that
+   the database is in the format from before version 10, run
+   `docker compose stop arribo`, then the `migrate` of *Converting the history database to
+   format 10* with the image `arribo-arribo:latest`, swap the files as it says there, and start again.
+6. `curl localhost:3000/api/ready` does not work, because the port is not published. Ask from inside
+   Docker's network: `docker run --rm --network container:arribo curlimages/curl -s localhost:3000/api/ready`.
+   It is `ready` when the first buses have come, in less than a minute.
+7. `docker compose up -d` starts the tunnel as well. Do this last: from that moment visitors come here.
+8. For the next push to deploy to this machine, it needs a Forgejo runner and the stack folder of
+   *Deploying* in [CLAUDE.md](CLAUDE.md).
+
+## When the history database is damaged
+
+The site does not need its history to show buses. If `transit_history.db` cannot be opened, or the
+disk is full, the server starts without it, tries again every 30 seconds, and `/api/health` has a
+`history` part (it has none when all is well):
+
+| `history.problem` | Means | Do |
+| --- | --- | --- |
+| `unavailable` | It cannot be opened: a full disk, permissions | Free some space; it goes on by itself |
+| `notSaving` | The last write failed: a full disk, or another program holds the file | The same |
+| `damaged` | SQLite met a damaged page. What it can still read and write goes on; questions that meet the damage get an error | Recover it, below |
+
+A file so damaged that it does not open is never written over nor deleted: at the start it is renamed
+to `transit_history.damaged-<date>-<time>.db`, a new one is begun, and `history.damagedFile` says so
+until the next start. To get back what can be read (tried on a copy with 64 KB in the
+middle overwritten: 94 % of the rows came back):
+
+```bash
+sqlite3 transit_history.damaged-20261224-101500.db ".recover" | sqlite3 recovered.db   # with the server running or not
+sqlite3 recovered.db "PRAGMA integrity_check; PRAGMA user_version"                      # ok, and 10
+```
+
+Then stop the server, move `transit_history.db` (with `-wal` and `-shm`) away, rename `recovered.db` to
+`transit_history.db` and start. What was recorded in between stays in the file you moved. With
+`problem: damaged` and the server running, stop it first and recover `transit_history.db` itself; or
+take the last nightly copy (*Consistent backup and isolated restore*) if it holds more.
+
+Other files of saved figures that cannot be read are kept too, as `<name>.unreadable`.
+
+If the clock of the machine is wrong: set back while the server runs, the server starts again by
+itself, so that nothing old counts as new. When the server starts and the history was last written more than two days
+before, old data is deleted for the first day as if it were still that moment, so that a clock a
+year ahead does not empty the history; the log asks whether the clock is right.
 
 ## Promoting a restore
 

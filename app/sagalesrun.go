@@ -162,6 +162,7 @@ func (p *sagalesPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 				}) {
 					pollErr = errRecoveredPanic
 				}
+				sourcesHealth.note(ctx, srcSagales, pollErr, time.Now())
 				gap := sagalesNextGap(guard, backoffKey, pollErr)
 				if !sleepWithContext(ctx, gap) {
 					return

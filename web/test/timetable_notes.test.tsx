@@ -71,6 +71,7 @@ describe('the note of a line', () => {
 
   it('gives the big card a reason only when there are no times', () => {
     expect(whyNone({ timetableMissing: true })).toContain('we do not know');
+    expect(whyNone({ sourceDown: true })).toContain('That does not mean no bus is coming');
     expect(whyNone({ timetableGap: true })).toBe('');
     expect(whyNone({ calendarExpired: true })).toBe('');
     expect(whyNone(undefined)).toBe('');

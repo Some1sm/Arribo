@@ -337,6 +337,7 @@ func (s *liveDelaysStore) initPath(p string) {
 	loaded, droppedMap, err := decodeLiveDelayDiskStream(f, cutoff)
 	_ = f.Close()
 	if err != nil {
+		keepUnreadable(p, err)
 		return
 	}
 	s.mu.Lock()

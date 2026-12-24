@@ -9,6 +9,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -224,7 +225,7 @@ func movFetchStopLive(ctx context.Context, p *movPoller, s *movStatic, lineID, s
 
 	body, err := p.getInteractive(ctx, fmt.Sprintf("/api/json/GetTiemposParada/ca/%d/%d/0", stopID, lineID))
 	if err != nil {
-		if ctx.Err() == nil {
+		if ctx.Err() == nil && !errors.Is(err, errNoAnswer) {
 			p.failed(err)
 		}
 		return nil, time.Time{}, false

@@ -1,25 +1,23 @@
-# Night status: pages people can find, share and use without signal
+# Night status: `5-UNBREAKABLE.md`
 
-Read this first after an interruption. The task: `/home/some1sm/arribo-night/prompts/4-BE-FOUND.md` with `COMMON.md`. Branch `be-found` (worktree `/home/some1sm/arribo-night/be-found`), on top of `live` (`b0b98204`). Pushed only as `git push origin be-found`.
-
-Work files (not in git): `/home/some1sm/arribo-night/work4/`. `mk.sh` builds the test server (`FULL=1` with the page), `o.sh <script.mjs>` runs a browser script against it offline: `off2.mjs` and `fav.mjs` without signal, `kb.mjs` keyboard and accessibility tree, `se.mjs` search, `qr.mjs` QR read by jsQR, `nojs.mjs` pages as a robot sees them, `speed.mjs` first visits old and new. `cmp.sh <out>` compares every route with `live`.
+Branch `unbreakable`, made from `be-found` (which has the four nights before it; none of them is in `main` yet). Worktree `/home/some1sm/arribo-night/unbreakable`.
 
 | Part | State |
 | --- | --- |
-| 1. an address for everything | done |
-| 2. search engines and previews | done |
-| 3. towns | done |
-| 4. no signal, and going back | done |
-| 5. at the stop | done |
-| Checks, speed, review by fresh eyes | done. Report: [NIGHT_REPORT.md](NIGHT_REPORT.md) |
+| 1. The outside fails | done; last run of all sources and the review pending |
+| 2. The inside fails | done; review pending |
+| 3. Tests that fail now and then | next |
+| 4. Tidy | waits for the 91 review fixes (branch `review-fixes`, not committed yet) |
+| 5. Security | not started |
 
-## Decisions
+## Part 1
 
-- **Pages were `no-store`** so that a deploy was seen at once. `no-cache` does the same (the browser asks again on every visit) and lets it keep the page to go back to. Live answers are still `no-store`.
-- **Addresses:** `/linia/<company>/<code>`, `/parada/<town>/<name>`, `/poble/<name>`, with `/es/linea/…` and `/en/line/…`. Old `#l3` and `?line=` links go on working; the second is a 301.
-- **One page per line** also when two providers have it, and none for lines without service.
-- **Trips that end before their line** are listed under the place they go to, on stop, town and line pages: the 07:53 train of the R1 ends at Arenys de Mar, not Maçanet. More than 1.5 km from the end counts as another place. In a sample of 724 stops, 240 lines-and-directions had one.
-- **Saved timetables:** 32 pages, a week. The other offline answers last a day; a timetable says its days one by one, and a commuter opens it at the same hour a minute more than a day later. No live time is ever saved.
-- **Weak signal:** after 6 seconds without an answer the browser shows what it kept, and waits only 1 second for the next requests of the following half minute.
-- **Vehicles seen before a long pause** (90 seconds on a line, 2 minutes on the general map) go away until the new ones come.
-- **Towns** come from the ICGC's boundaries (CC BY 4.0), not from the names of stops.
+- `app/standin_*_test.go`: a made-up network and every operator's answers made from it, over connections inside the process: nothing reaches the internet. The whole server runs against it on a virtual clock.
+- `app/outage_test.go`: breaks one source at a time in 18 ways (and all at once, and a start with nobody there) and holds what the API says against where the buses really are. `OUTAGE=full go test -run TestSourcesThatFail` tries everything; a deploy tries one case.
+- Known limits: a source that repeats old data is noticed after 4 to 15 minutes; one that answers "no buses" without an error cannot be told from a line without service.
+
+## Part 2
+
+- `app/inside_test.go`: 17 ways to break the disk, the files, the database, the process and the clock. `INSIDE=full go test -run TestInsideFails` tries them all; a deploy tries three.
+- Found and fixed: with a damaged history database, or a start on a full disk, the server never came up and the site had no buses. A wrong clock at the start deleted the history. A file of figures cut short was written over.
+- `OPERATIONS.md` was followed word by word in containers on this computer; new sections *If the server is lost* and *When the history database is damaged*.

@@ -90,6 +90,7 @@ const dict = {
   'facts.retry': 'Torna-ho a provar',
   'facts.goneTitle': 'Aquesta pàgina no existeix',
   'facts.goneText': 'La línia o la parada pot haver canviat: busca-la a l’inici.',
+  'facts.someSilent': 'L’operador d’una de les línies no contesta ara: aquí poden faltar els seus autobusos.',
 } as const;
 
 export default dict;

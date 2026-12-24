@@ -1016,6 +1016,8 @@ func fetchGironaAppBusWithDir(ctx context.Context, lineNum, dirWord, gtfsDir, st
 	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Arribo transit observatory)")
 	req.Header.Set("X-Requested-With", "XMLHttpRequest")
 	req.Header.Set("Referer", gironaAppBusReferer)
+	answered := errNoAnswer
+	defer func() { sourcesHealth.note(ctx, srcGirona, answered, now) }()
 	res, err := rtHTTP.Do(req)
 	if err != nil {
 		func() {
@@ -1051,6 +1053,10 @@ func fetchGironaAppBusWithDir(ctx context.Context, lineNum, dirWord, gtfsDir, st
 	if err != nil {
 		return nil, time.Time{}, false
 	}
+	if gironaAnswer.repeats(key, gironaSaid(arr), now) {
+		return nil, time.Time{}, false
+	}
+	answered = nil
 	for i := range arr {
 		arr[i].FetchedAt = now
 	}

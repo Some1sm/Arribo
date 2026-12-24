@@ -4,7 +4,7 @@ import { flush } from 'solid-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import FactsPage, { namespaces } from '../src/pages/facts/Page';
 import { clearSharedCache } from '../src/shared/api/client';
-import { initI18n, LANG_EVENT, setLang } from '../src/shared/i18n/runtime';
+import { initI18n, LANG_EVENT, setLang, t } from '../src/shared/i18n/runtime';
 import { initSettings } from '../src/shared/settings';
 import { savePage } from '../src/shared/savedPages';
 import { parsePage } from '../src/shared/api/pages';
@@ -24,6 +24,7 @@ let kept: CacheStub;
 let online = true;
 let asked: string[] = [];
 let missing = false;
+let board: object = BOARD;
 const text = () => document.body.textContent ?? '';
 const count = (part: string) => text().split(part).length - 1;
 /** Timers and promises, one after another. */
@@ -42,11 +43,12 @@ beforeEach(async () => {
   kept = stubCaches();
   online = true;
   missing = false;
+  board = BOARD;
   asked = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     asked.push(url);
     if (!online) throw new TypeError('Failed to fetch');
-    if (url.startsWith('/api/stop/')) return reply(BOARD);
+    if (url.startsWith('/api/stop/')) return reply(board);
     if (missing) return { ...htmlReply('<h1>404</h1>', url), ok: false, status: 404 };
     return htmlReply(stopHtml(), url);
   }));
@@ -81,6 +83,21 @@ describe('a stop’s page without signal', () => {
     expect(rows[0]).toContain('08:30');
     expect(rows.join()).not.toContain('08:00');
     expect(document.querySelectorAll('.facts-board .dep-delay-pill')[0]!.textContent).toBe('Programat');
+  });
+
+  it('says that an operator does not answer, instead of no more departures', async () => {
+    board = { ...BOARD, sourceDown: true };
+    await open();
+    await pass(100);
+    expect(text()).toContain('22 min');
+    expect(text()).toContain('aquí poden faltar els seus autobusos');
+    dispose!();
+    document.body.innerHTML = '';
+    board = { ...BOARD, departures: [], sourceDown: true };
+    await open();
+    await pass(100);
+    expect(text()).toContain('no vol dir que no passi cap autobús');
+    expect(text()).not.toContain(t('facts.none'));
   });
 
   it('puts the page of the server in its place when the signal is back, without loading again', async () => {
