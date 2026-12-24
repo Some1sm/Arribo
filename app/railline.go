@@ -262,6 +262,9 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 			// Soler i Sauret's motorway lines, which the AMB follows.
 			buses, stale = ambBuses, ambStale
 			source = "amb_gps_unofficial"
+		} else if monbusLive.Load() != nil && code == monbusTownLines["Urbà Abrera"] {
+			buses, stale = monbusLineBuses(op, code, direction, now), 0
+			source = monbusSourceName
 		}
 	case movSarfaAgencyID, movCostaAgencyID, movTccAgencyID, movSarbusAgencyID, movVallesAgencyID:
 		// Moventis Sarfa / Costa / TCC / Sarbus / Vallès: non-live Sarbus routes (TAD,

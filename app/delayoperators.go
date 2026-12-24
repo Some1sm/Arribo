@@ -17,7 +17,7 @@ func liveDelayOperators() []operatorInfo {
 	if appGPS || monbusEnabled() {
 		out = append(out, interurbanDelayOperator())
 	}
-	if appGPS || hifeEnabled() {
+	if appGPS || hifeEnabled() || monbusEnabled() {
 		out = append(out, urbanDelayOperator())
 	}
 	if tmobEnabled() {
@@ -47,7 +47,7 @@ func interurbanDelayOperator() operatorInfo {
 // urbanDelayOperator is the part of atm_urban with something live.
 func urbanDelayOperator() operatorInfo {
 	op := atmUrbanOperator
-	op.Name, op.ShortName, op.Tier, op.Method = "Calafell, L57A i L61A", "Calafell, L57A, L61A", "measured", "app_gps"
-	op.Source = "GPS dels busos: el web d'HIFE a Calafell i l'app de l'AMB a les línies L57A i L61A (fonts no oficials), comparat amb l'horari de cada línia."
+	op.Name, op.ShortName, op.Tier, op.Method = "Calafell, Abrera, L57A i L61A", "Calafell, Abrera…", "measured", "app_gps"
+	op.Source = "GPS dels busos: el web d'HIFE a Calafell i l'app de l'AMB a les línies L57A i L61A (fonts no oficials), comparat amb l'horari de cada línia. A Abrera, previsions de pas del web de Monbus (font no oficial)."
 	return op
 }

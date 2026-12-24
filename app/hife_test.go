@@ -73,7 +73,7 @@ func TestSomeLinesLiveNamesOnlyWhatIsOn(t *testing.T) {
 	if got := someLinesLive(gencatBusAgencyID); got != monbusAttribution {
 		t.Errorf("gencat_bus = %q", got)
 	}
-	if got := someLinesLive(atmUrbanAgencyID); got != hifeAttribution {
+	if got := someLinesLive(atmUrbanAgencyID); got != hifeAttribution+" · "+monbusAttribution {
 		t.Errorf("atm_urban = %q", got)
 	}
 	if got := someLinesLive(tmbAgencyID); got != "" {

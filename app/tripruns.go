@@ -388,12 +388,10 @@ func (s *rtSnapshot) addOutsideDelays(now time.Time) {
 				runs, s.TripsFetchedAt, s.TripFeedTimestamp = snap.runs, snap.at, uint64(snap.at.Unix())
 			}
 		}
-	case gencatBusAgencyID:
-		if c := monbusLive.Load(); c != nil {
-			if snap := c.snap.Load(); snap.fresh(now) {
-				runs, s.TripsFetchedAt, s.TripFeedTimestamp = snap.runs, snap.at, uint64(snap.at.Unix())
-				s.UnofficialDelays = monbusAttribution
-			}
+	case gencatBusAgencyID, atmUrbanAgencyID:
+		if snap := monbusSnap(s.AgencyID, now); snap != nil {
+			runs, s.TripsFetchedAt, s.TripFeedTimestamp = snap.runs, snap.at, uint64(snap.at.Unix())
+			s.UnofficialDelays = monbusAttribution
 		}
 	}
 	if len(runs) == 0 {

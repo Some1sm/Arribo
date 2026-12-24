@@ -63,7 +63,7 @@ var (
 	atmUrbanOperator = operatorInfo{
 		ID: atmUrbanAgencyID, Name: "Urbans i altres (dades de l'ATM)", ShortName: "Urbans i altres",
 		Mode: "bus", Tier: "timetable", Method: "timetable",
-		Source: "Recorreguts i horaris oficials GTFS de 26 xarxes urbanes municipals (Figueres, Olot, Banyoles, Roses, Empuriabrava, Puigcerdà, Maçanet de la Selva, Tortosa, Calafell, Valls, Amposta, Torredembarra, Cunit, Mont-roig, Vandellòs i l'Hospitalet de l'Infant, la Bisbal del Penedès, Móra d'Ebre, Vilafranca, Martorell, Cubelles, Abrera, Tordera, Piera, Súria, Fogars de la Selva i Balaguer) i 13 rutes pirinenques i transfrontereres (Val d'Aran, Andorra i liO Occitanie) i les línies per autopista L57A i L61A de Soler i Sauret via ATM/T-mobilitat (NAP 2059); a Calafell, posició GPS del web d'HIFE i, a les línies per autopista, de l'AMB (fonts no oficials).",
+		Source: "Recorreguts i horaris oficials GTFS de 26 xarxes urbanes municipals (Figueres, Olot, Banyoles, Roses, Empuriabrava, Puigcerdà, Maçanet de la Selva, Tortosa, Calafell, Valls, Amposta, Torredembarra, Cunit, Mont-roig, Vandellòs i l'Hospitalet de l'Infant, la Bisbal del Penedès, Móra d'Ebre, Vilafranca, Martorell, Cubelles, Abrera, Tordera, Piera, Súria, Fogars de la Selva i Balaguer) i 13 rutes pirinenques i transfrontereres (Val d'Aran, Andorra i liO Occitanie) i les línies per autopista L57A i L61A de Soler i Sauret via ATM/T-mobilitat (NAP 2059); a Calafell, posició GPS del web d'HIFE i, a les línies per autopista, de l'AMB; a Abrera, estimada amb les previsions del web de Monbus (fonts no oficials).",
 	}
 )
 

@@ -28,6 +28,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -51,7 +52,10 @@ const (
 func monbusEnabled() bool { return os.Getenv("ARRIBO_MONBUS") == "1" }
 
 // monbusStop is a stop of the website and the name it gives it.
-type monbusStop struct{ code, name string }
+type monbusStop struct {
+	code, name string
+	agency     string // whose timetable its lines are in; the Generalitat's without one
+}
 
 type monbusTime int64
 
@@ -119,10 +123,19 @@ var (
 	reMonbusShelter = regexp.MustCompile(`^M[BL]\d{4}$`)
 )
 
+// monbusTownLines are the lines it calls by a name, by ours.
+var monbusTownLines = map[string]string{"Urbà Esparreguera": "L1114", "Urbà Abrera": "ABR-Urbà"}
+
 // monbusLineCode is our code of a line of the website: "0371" is the
 // Generalitat's L0371; "e6" and "0490" are in the line's name, as "(e6) …".
 func monbusLineCode(op *rtCatalogOp, theirs string) string {
 	if op == nil {
+		return ""
+	}
+	if town := monbusTownLines[theirs]; town != "" {
+		if slices.ContainsFunc(op.Lines, func(r rtRoute) bool { return r.Code == town }) {
+			return town
+		}
 		return ""
 	}
 	short := strings.TrimLeft(theirs, "0")
@@ -187,7 +200,7 @@ func monbusSameStop(site monbusStop, name string) float64 {
 func (t *plannedTrip) callAt(site monbusStop, s monbusSeen) (call tripCall, share float64) {
 	sec := s.theoric - s.day.Unix()
 	near := 0
-	best := -1
+	best, bestOff := -1, 0.0
 	for i, st := range t.pat.stops {
 		off := math.Abs(float64(int64(t.secs[i]) - sec))
 		if off < math.Abs(float64(int64(t.secs[near])-sec)) {
@@ -196,8 +209,8 @@ func (t *plannedTrip) callAt(site monbusStop, s monbusSeen) (call tripCall, shar
 		if off > monbusNameTimeOff {
 			continue
 		}
-		if n := monbusSameStop(site, st.Name); n > share {
-			best, share = i, n
+		if n := monbusSameStop(site, st.Name); n > share || (n > 0 && n == share && off < bestOff) {
+			best, share, bestOff = i, n, off
 		}
 	}
 	if best >= 0 && share >= 0.5 {
@@ -220,16 +233,41 @@ func (s *monbusSnapshot) fresh(now time.Time) bool {
 	return s != nil && now.Sub(s.at) <= monbusAnswerAge
 }
 
-// monbusClient belongs to its poller; only snap is read by others.
+// monbusClient belongs to its poller; only the snapshots are read by others.
 type monbusClient struct {
 	baseURL string
 	http    *http.Client
 	stops   []monbusStop
 	asked   []monbusAsked // one per stop
-	book    tripBook
-	found   map[string][]string // line, day and start -> the trips that leave then
-	snap    atomic.Pointer[monbusSnapshot]
+	nets    [len(monbusAgencies)]monbusNet
 	fails   pollFailures
+}
+
+// monbusAgencies are the timetables its lines are in: Abrera's town bus is not
+// in the Generalitat's.
+var monbusAgencies = [...]string{gencatBusAgencyID, atmUrbanAgencyID}
+
+type monbusNet struct {
+	book  tripBook
+	found map[string][]string // line, day and start -> the trips that leave then
+	snap  atomic.Pointer[monbusSnapshot]
+}
+
+// net is the part of the client whose lines are in a timetable.
+func (c *monbusClient) net(agencyID string) *monbusNet {
+	for i, id := range monbusAgencies {
+		if c != nil && id == agencyID {
+			return &c.nets[i]
+		}
+	}
+	return nil
+}
+
+func (s monbusStop) agencyID() string {
+	if s.agency == "" {
+		return gencatBusAgencyID
+	}
+	return s.agency
 }
 
 var (
@@ -238,7 +276,7 @@ var (
 )
 
 func newMonbusClient(baseURL string, client *http.Client, stops []monbusStop) *monbusClient {
-	return &monbusClient{baseURL: baseURL, http: client, stops: stops, asked: make([]monbusAsked, len(stops)), found: map[string][]string{}}
+	return &monbusClient{baseURL: baseURL, http: client, stops: stops, asked: make([]monbusAsked, len(stops))}
 }
 
 func (c *monbusClient) ask(ctx context.Context, i int, now time.Time) error {
@@ -298,7 +336,7 @@ func (c *monbusClient) due(now time.Time) (stop int, wait time.Duration) {
 
 // tripsAt lists the trips of a line that leave their first stop at a second of
 // a service day, with a minute to spare.
-func (c *monbusClient) tripsAt(ctx context.Context, line string, day time.Time, start int64) ([]string, error) {
+func (c *monbusNet) tripsAt(ctx context.Context, line string, day time.Time, start int64) ([]string, error) {
 	date := day.Add(12 * time.Hour).In(madrid)
 	ymd := date.Format("20060102")
 	key := line + "|" + ymd + "|" + strconv.FormatInt(start, 10)
@@ -327,8 +365,8 @@ func (c *monbusClient) tripsAt(ctx context.Context, line string, day time.Time, 
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if len(c.found) > 5000 {
-		clear(c.found)
+	if c.found == nil || len(c.found) > 5000 {
+		c.found = map[string][]string{}
 	}
 	c.found[key] = ids
 	return ids, nil
@@ -336,10 +374,11 @@ func (c *monbusClient) tripsAt(ctx context.Context, line string, day time.Time, 
 
 // rebuild turns the answers of the last minutes into the trips on the road.
 func (c *monbusClient) rebuild(ctx context.Context, tt *rtTimetable, op *rtCatalogOp, now time.Time) error {
-	if c.book.tt != tt {
-		clear(c.found)
+	n := c.net(op.AgencyID)
+	if n.book.tt != tt {
+		clear(n.found)
 	}
-	c.book.use(tt)
+	n.book.use(tt)
 	snap := &monbusSnapshot{}
 	type sighting struct {
 		call  tripCall
@@ -350,7 +389,7 @@ func (c *monbusClient) rebuild(ctx context.Context, tt *rtTimetable, op *rtCatal
 	lines := map[string]string{}
 	for i := range c.asked {
 		a := &c.asked[i]
-		if now.Sub(a.at) > monbusAnswerAge {
+		if now.Sub(a.at) > monbusAnswerAge || c.stops[i].agencyID() != op.AgencyID {
 			continue
 		}
 		if a.at.After(snap.at) {
@@ -365,7 +404,7 @@ func (c *monbusClient) rebuild(ctx context.Context, tt *rtTimetable, op *rtCatal
 			if line == "" {
 				continue
 			}
-			ids, err := c.tripsAt(ctx, line, s.day, s.start)
+			ids, err := n.tripsAt(ctx, line, s.day, s.start)
 			if err != nil {
 				return err
 			}
@@ -373,7 +412,7 @@ func (c *monbusClient) rebuild(ctx context.Context, tt *rtTimetable, op *rtCatal
 			var call tripCall
 			best := -1.0
 			for _, id := range ids { // both ways may leave at once: the name tells
-				t, err := c.book.trip(ctx, id)
+				t, err := n.book.trip(ctx, id)
 				if err != nil {
 					return err
 				}
@@ -420,14 +459,14 @@ func (c *monbusClient) rebuild(ctx context.Context, tt *rtTimetable, op *rtCatal
 			}
 		}
 		sort.Slice(run.calls, func(i, j int) bool { return run.calls[i].stop < run.calls[j].stop })
-		if n := run.next(now); n >= 0 {
-			run.doubtful = run.delaySec(n) < -runMaxEarly
+		if next := run.next(now); next >= 0 {
+			run.doubtful = run.delaySec(next) < -runMaxEarly
 		}
 		snap.runs = append(snap.runs, *run)
 	}
-	c.book.keep(used)
-	c.snap.Store(snap)
-	recordRunDelays(gencatBusAgencyID, snap.runs, now)
+	n.book.keep(used)
+	n.snap.Store(snap)
+	recordRunDelays(op.AgencyID, snap.runs, now)
 	return nil
 }
 
@@ -444,8 +483,9 @@ func (c *monbusClient) step(ctx context.Context, now time.Time) time.Duration {
 		c.asked[i].at = now // its turn comes again
 		return min(monbusRequestGap<<min(int(c.fails), 7), monbusQuietEvery)
 	}
-	if tt, err := sharedRailTT.get(gencatBusAgencyID); err == nil {
-		if err := c.rebuild(rctx, tt, catalogOp(gencatBusAgencyID), now); err != nil && ctx.Err() == nil {
+	agencyID := c.stops[i].agencyID()
+	if tt, err := sharedRailTT.get(agencyID); err == nil && catalogOp(agencyID) != nil {
+		if err := c.rebuild(rctx, tt, catalogOp(agencyID), now); err != nil && ctx.Err() == nil {
 			log.Printf("[Monbus] timetable: %v", err)
 		}
 	}
@@ -454,36 +494,39 @@ func (c *monbusClient) step(ctx context.Context, now time.Time) time.Duration {
 
 // ---- what the website shows ----
 
-func monbusRuns(now time.Time) []tripRun {
-	c := monbusLive.Load()
-	if c == nil {
-		return nil
-	}
-	if snap := c.snap.Load(); snap.fresh(now) {
-		return snap.runs
+// monbusSnap is what is known now of its lines in a timetable, nil without any.
+func monbusSnap(agencyID string, now time.Time) *monbusSnapshot {
+	if n := monbusLive.Load().net(agencyID); n != nil {
+		if snap := n.snap.Load(); snap.fresh(now) {
+			return snap
+		}
 	}
 	return nil
 }
 
-func monbusBuses(line, direction string, now time.Time) []feedBus {
-	out := runBuses(monbusRuns(now), line, direction, now)
+func monbusBuses(agencyID, line, direction string, now time.Time) []feedBus {
+	snap := monbusSnap(agencyID, now)
+	if snap == nil {
+		return nil
+	}
+	out := runBuses(snap.runs, line, direction, now)
 	for i := range out {
 		b := &out[i]
-		b.agencyID, b.agencyName, b.source, b.attribution = gencatBusAgencyID, "Monbus", monbusSourceName, monbusAttribution
+		b.agencyID, b.agencyName, b.source, b.attribution = agencyID, "Monbus", monbusSourceName, monbusAttribution
 		b.color, b.unofficial = "#D50055", true
 	}
 	return out
 }
 
 func monbusLineBuses(op *rtCatalogOp, code, direction string, now time.Time) []any {
-	return feedBusesJSON(monbusBuses(code, direction, now), op, nil, now)
+	return feedBusesJSON(monbusBuses(op.AgencyID, code, direction, now), op, nil, now)
 }
 
 // monbusAllVehicles leaves out the lines AMB's app gives the GPS of.
 func monbusAllVehicles(now time.Time, box *trainBox) []any {
 	measured := map[string]bool{}
 	var kept []feedBus
-	for _, b := range monbusBuses("", "both", now) {
+	for _, b := range monbusBuses(gencatBusAgencyID, "", "both", now) {
 		gps, known := measured[b.line]
 		if !known {
 			seen, _ := ambLineBuses(gencatBusAgencyID, b.line, "both", now)
@@ -494,11 +537,18 @@ func monbusAllVehicles(now time.Time, box *trainBox) []any {
 			kept = append(kept, b)
 		}
 	}
-	return feedBusesJSON(kept, catalogOp(gencatBusAgencyID), box, now)
+	out := feedBusesJSON(kept, catalogOp(gencatBusAgencyID), box, now)
+	if town := monbusBuses(atmUrbanAgencyID, "", "both", now); len(town) > 0 {
+		out = append(out, feedBusesJSON(town, catalogOp(atmUrbanAgencyID), box, now)...)
+	}
+	return out
 }
 
 func monbusVehicleCounts(now time.Time) feedVehicleCounts {
-	n := len(monbusBuses("", "both", now))
+	n := 0
+	for _, id := range monbusAgencies {
+		n += len(monbusBuses(id, "", "both", now))
+	}
 	return feedVehicleCounts{Total: n, Estimated: n}
 }
 
