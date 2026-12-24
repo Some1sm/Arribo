@@ -26,10 +26,16 @@ func (p *movPoller) get(ctx context.Context, path string) ([]byte, error) {
 	return p.doGet(ctx, path, true)
 }
 
+// heldBack is whether the site asked for quiet. Who is held back has no answer,
+// and the pages have to know (silentsource.go).
 func (p *movPoller) heldBack() bool {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	return time.Now().Before(p.throttledUntil)
+	held := time.Now().Before(p.throttledUntil)
+	p.mu.Unlock()
+	if held {
+		sourcesHealth.note(context.Background(), srcMoventis, errMovThrottled, time.Now())
+	}
+	return held
 }
 
 // effectiveGapLocked returns the polite gap for the next slot: the adaptive

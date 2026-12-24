@@ -44,7 +44,7 @@
 ## 4. What you have to decide or do
 
 1. **Today: `git push origin map-selection-fix:main`**, unless all of this goes live today. The live site has wrong timetables on 24 and 25 December, and from 25 December at 18:00 an old test stops every deploy. This branch has the same fixes.
-2. **The other session's 91 review fixes** are finished but not committed, in `/home/some1sm/arribo-night/review-fixes`. They change files that were split tonight, so they need merging by hand. Say "commit review-fixes" if you want them.
+2. **The other session's 91 review fixes** are merged and on `dev` since the night of 24 December. Three functions that both sides had changed were joined by hand; one clash showed up in the outage tests and is fixed (a stop page did not say that Moventis was down while it asked us to wait).
 3. **Walks are straight lines on the live site since 24 November.** This branch fixes it. To fix it now: `ORS_BASE_URL=https://api.heigit.org/openrouteservice` in the server's `.env`, and restart.
 4. **27 emails to operators** are ready to send, in `docs/requests/`.
 

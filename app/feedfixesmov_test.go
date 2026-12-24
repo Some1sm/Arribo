@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -168,5 +169,24 @@ func TestMissingLineDoesNotStopRoutesBeingReread(t *testing.T) {
 	}
 	if p.lastAsked = time.Now().Add(-movAskMissing - time.Minute); !p.askForMissing(s) {
 		t.Error("never asked again")
+	}
+}
+
+// Being told to wait is having no answer: the boards must say the source fails.
+func TestHeldBackCountsAsNoAnswer(t *testing.T) {
+	was := sourcesHealth
+	t.Cleanup(func() { sourcesHealth = was })
+	for name, ask := range map[string]func(*movPoller) error{
+		"click":  func(p *movPoller) error { _, err := p.getInteractive(t.Context(), "/x"); return err },
+		"poller": func(p *movPoller) error { _, err := p.get(t.Context(), "/x"); return err },
+	} {
+		sourcesHealth = newSourceHealth()
+		p := &movPoller{throttledUntil: time.Now().Add(time.Hour), baseURL: "http://127.0.0.1:1"}
+		if err := ask(p); !errors.Is(err, errMovThrottled) {
+			t.Errorf("%s: %v, want to be held back", name, err)
+		}
+		if !sourcesHealth.silent(srcMoventis, time.Now()) {
+			t.Errorf("%s held back, and the source passes for working", name)
+		}
 	}
 }

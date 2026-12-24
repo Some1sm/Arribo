@@ -80,6 +80,7 @@ func movFetchStopLive(ctx context.Context, p *movPoller, s *movStatic, lineID, s
 		if err == errMovThrottled {
 			p.throttled()
 		} else {
+			sourcesHealth.note(ctx, srcMoventis, err, time.Now())
 			p.clickFailed(err)
 		}
 		return nil, time.Time{}, false

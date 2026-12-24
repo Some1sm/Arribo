@@ -13,14 +13,13 @@ import (
 // minute, however many stops are opened.
 func (p *movPoller) getInteractive(ctx context.Context, path string) ([]byte, error) {
 	var wait time.Duration
-	throttled, down, late := false, false, false
+	if p.heldBack() {
+		return nil, errMovThrottled
+	}
+	down, late := false, false
 	func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		if time.Now().Before(p.throttledUntil) {
-			throttled = true
-			return
-		}
 		if down = time.Now().Before(p.clicksDown); down {
 			return
 		}
@@ -35,9 +34,6 @@ func (p *movPoller) getInteractive(ctx context.Context, path string) ([]byte, er
 		}
 		p.interactiveUntil = nextAt.Add(movInteractiveGap)
 	}()
-	if throttled {
-		return nil, errMovThrottled
-	}
 	if down {
 		return nil, errNoAnswer
 	}
