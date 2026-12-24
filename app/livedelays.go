@@ -755,6 +755,7 @@ func (s *liveDelaysStore) record(agencyID, lineCode, stopName, tripKey string, d
 					log.Printf("[LiveDelays] archive: %s", nodeErrMessage(err))
 				}
 				s.save(false)
+				arrivalsLive.Load().save(false)
 			})
 		}()
 	}

@@ -363,6 +363,7 @@ func (d *IngestionDaemon) buildStopVisitRecord(v *openVisit) *Obj {
 	if v == nil {
 		return nil
 	}
+	noteMataroPass(v)
 	var measured any = nil
 	var tripAgrees any = nil
 	passingAt := or(or(v.passingAt, v.lastObservedAt), v.lastTs)

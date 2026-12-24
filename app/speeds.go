@@ -105,6 +105,7 @@ type speedStop struct {
 
 // speedTrip is a train being followed along its trip.
 type speedTrip struct {
+	id     string
 	line   string
 	dir    int
 	stops  []speedStop // nil: the trip cannot be placed on its shape
@@ -320,7 +321,7 @@ func (k *speedTracker) observe(ctx context.Context, tt *rtTimetable, vehicles []
 		newest = max(newest, ts)
 		tr := k.trips[v.TripID]
 		if tr == nil {
-			tr = &speedTrip{line: v.LineCode, dir: v.DirectionID, t: ts}
+			tr = &speedTrip{id: v.TripID, line: v.LineCode, dir: v.DirectionID, t: ts}
 			var err error
 			if tr.stops, tr.coords, tr.cum, err = tt.speedTripStops(ctx, v.TripID); err != nil {
 				continue // asked again at the next poll
@@ -411,19 +412,15 @@ func (k *speedTracker) advance(tr *speedTrip, p LatLon, ts int64, out map[speedK
 			if i == len(tr.stops)-1 {
 				tr.jumped[i] = false
 				at := when(along <= s.along+k.stationM)
-				if k.passed != nil && at > 0 {
-					k.passed(tr, i, at)
-				}
+				k.arrived(tr, i, at)
 				k.finish(tr, i, at, out)
 			}
 		}
 		if x0 <= s.along+k.stationM && along > s.along+k.stationM {
 			tr.jumped[i] = false
 			tr.dep[i] = when(x0 >= s.along-k.stationM)
-			if k.passed != nil && tr.dep[i] > 0 && i < len(tr.stops)-1 {
-				k.passed(tr, i, tr.dep[i])
-			}
 			if i < len(tr.stops)-1 {
+				k.arrived(tr, i, tr.dep[i])
 				k.finish(tr, i, tr.dep[i], out)
 			}
 		}
@@ -454,7 +451,9 @@ func (k *speedTracker) jump(tr *speedTrip, p LatLon, ts int64, along float64, ou
 	case i == j-1:
 		tr.dep[i], tr.jumped[i] = when, true
 		k.finish(tr, i, when, out)
+		k.arrived(tr, j, when)
 	case i < 0 && tr.along > tr.stops[j-1].along:
+		k.arrived(tr, j, when)
 		if j == last {
 			tr.jumped[j] = false
 			k.finish(tr, j, when, out)
@@ -463,6 +462,12 @@ func (k *speedTracker) jump(tr *speedTrip, p LatLon, ts int64, along float64, ou
 		clear(tr.dep)
 	}
 	tr.t, tr.along, tr.last = ts, along, p
+}
+
+func (k *speedTracker) arrived(tr *speedTrip, i int, at float64) {
+	if k.passed != nil && at > 0 {
+		k.passed(tr, i, at)
+	}
 }
 
 // finish closes the section that ends at stop i, at the time end.
@@ -500,6 +505,7 @@ func (p *rtPoller) noteSpeeds(ctx context.Context, snap *rtSnapshot) {
 	}
 	if p.speeds == nil {
 		p.speeds = newSpeedTracker(p.src.AgencyID)
+		p.speeds.notePassedStops()
 	}
 	runs := p.speeds.observe(ctx, p.tt, snap.Vehicles, snap.FeedTimestamp)
 	if len(runs) == 0 {

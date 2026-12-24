@@ -361,6 +361,7 @@ func runDelays(runs []tripRun, now time.Time) map[string]int32 {
 
 // recordRunDelays counts the delay of each bus on the road for the reports.
 func recordRunDelays(agencyID string, runs []tripRun, now time.Time) {
+	noteRunArrivals(agencyID, runs, now)
 	store := liveDelaysLive
 	for i := range runs {
 		r := &runs[i]

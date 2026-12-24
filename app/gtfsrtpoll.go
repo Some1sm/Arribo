@@ -741,12 +741,11 @@ func (p *rtPoller) pollTrips(ctx context.Context) error {
 			synthVeh = tramVehiclesFromFeed(ctx, p.src.AgencyID, p.tt, fm, out, computedTrips, time.Now())
 			busSpeedsLive.Load().observeTram(ctx, p.src.AgencyID, p.tt, fm, time.Now().Unix())
 		}
+		p.noteFeedArrivals(ctx, fm, out, tripVehicles, ambRunning, time.Now())
 		return out, nil
 	}()
-	if err == nil {
-		if !p.src.noHistory {
-			p.queueCancels(cancels)
-		}
+	if err == nil && !p.src.noHistory {
+		p.queueCancels(cancels)
 	}
 	now := time.Now()
 	p.mu.Lock()

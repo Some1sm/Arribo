@@ -1006,8 +1006,7 @@ func (t *MataroTracker) stopDepartures(stopID, lineID, direction any, opts *Obj)
 		return jsNumber(or(a.Get("minutesAway"), 0.0)) < jsNumber(or(b.Get("minutesAway"), 0.0))
 	})
 
-	seenKeys := map[string]bool{}
-	seenVeh := map[string]bool{}
+	seenKeys, seenVeh := map[string]bool{}, map[string]bool{}
 	final := []any{}
 	for _, d := range all {
 		if truthy(d.Get("vehicleId")) {
@@ -1024,6 +1023,7 @@ func (t *MataroTracker) stopDepartures(stopID, lineID, direction any, opts *Obj)
 		}
 	}
 
+	noteMataroBoard(stopInfo.Get("name"), final, nowMs())
 	result := O(
 		"stop", O("id", sID, "name", stopInfo.Get("name"), "lat", stopInfo.Get("lat"), "lon", stopInfo.Get("lon"), "zone", "Mataró Urbà"),
 		"departures", final,

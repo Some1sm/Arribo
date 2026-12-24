@@ -9,6 +9,7 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -44,7 +45,6 @@ type arrivalFile struct {
 }
 
 type arrivalFileAgency struct {
-	Hinted bool `json:"hinted,omitempty"`
 	// hour -> kind -> minutes ahead -> [bin, count, bin, count, ...]
 	Hours map[string]map[string]map[string][]int `json:"hours"`
 }
@@ -63,7 +63,7 @@ func (c *arrivalCheck) load() {
 	}
 	c.since, c.aged = f.Since, f.Aged
 	for id, fa := range f.Agencies {
-		a := &arrivalAgency{hinted: fa.Hinted}
+		a := &arrivalAgency{}
 		for hour, kinds := range fa.Hours {
 			n, err := strconv.Atoi(hour)
 			if err != nil || n < 0 || n > 23 {
@@ -97,7 +97,7 @@ func (c *arrivalCheck) save(force bool) {
 	}
 	f := arrivalFile{c.since, c.aged, map[string]arrivalFileAgency{}}
 	for id, a := range c.by {
-		fa := arrivalFileAgency{a.hinted, map[string]map[string]map[string][]int{}}
+		fa := arrivalFileAgency{map[string]map[string]map[string][]int{}}
 		for hour, h := range a.hours {
 			if h == nil {
 				continue
@@ -188,7 +188,7 @@ func (c *arrivalCheck) report(agencyID string) *Obj {
 		}
 		var ids []string
 		for id := range c.by {
-			if agencyID == "" || id == agencyID {
+			if agencyID == "" || strings.TrimSuffix(id, arrivalHint) == agencyID {
 				ids = append(ids, id)
 			}
 		}
@@ -243,6 +243,7 @@ func (a *arrivalAgency) report(id string) *Obj {
 	if !any1 {
 		return nil
 	}
+	id, hinted := strings.CutSuffix(id, arrivalHint)
 	name := id
 	for _, info := range lineOperators() {
 		if info.ID == id {
@@ -250,7 +251,7 @@ func (a *arrivalAgency) report(id string) *Obj {
 		}
 	}
 	o := O("agencyId", id, "name", name, "measuredWith", "gps", "ahead", rows)
-	if a.hinted {
+	if hinted {
 		o.Set("measuredWith", "last_prediction")
 	}
 	if anyHour {

@@ -657,6 +657,7 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 		}
 	}
 	noteSagalesSpeeds(ctx, buses)
+	noteSagalesArrivals(preds, now)
 	return nil
 }
 

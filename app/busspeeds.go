@@ -449,7 +449,7 @@ func (s *busSpeedStore) followLocked(f busFix, out map[speedKey]*speedSum) {
 		return
 	}
 	k := &speedTracker{speedParams: busSpeedParams, agencyID: f.agencyID, passed: func(tr *speedTrip, stop int, at float64) {
-		arrivalsLive.Load().passed(f.agencyID, f.vehicle, tr.stops[stop].id, at, false)
+		arrivalsLive.Load().passed(f.agencyID, f.vehicle, tr.stops[stop].id, at)
 	}}
 	for i, r := range l.routes {
 		if len(r.stops) < 2 {

@@ -288,7 +288,7 @@ func (s *gpsTripStore) observe(ctx context.Context, fixes []busFix, now time.Tim
 			}
 		}
 	}
-	s.publish(now)
+	s.publish(touched, now)
 }
 
 func (s *gpsTripStore) newLine(k gpsLineKey) *gpsLine {
@@ -296,7 +296,7 @@ func (s *gpsTripStore) newLine(k gpsLineKey) *gpsLine {
 	l.passed = func(b *gpsBus, stop int, at float64) {
 		t := b.trip
 		sched := t.ref + int64(t.secs[stop])
-		arrivalsLive.Load().passed(k.agencyID, b.id, t.pat.stops[stop].ID, at, false)
+		arrivalsLive.Load().passed(k.agencyID, b.id, t.pat.stops[stop].ID, at)
 		if gpsDelaysCounted[k.agencyID] && stop > 0 {
 			liveDelaysLive.record(k.agencyID, k.line, t.pat.stops[stop].Name, t.dayTrip.id, int32(int64(at)-sched), time.Unix(int64(at), 0))
 		}
@@ -327,8 +327,9 @@ func (s *gpsTripStore) noteRun(source gpsLineKey, b *gpsBus, stop int, at float6
 	}
 }
 
-func (s *gpsTripStore) publish(now time.Time) {
+func (s *gpsTripStore) publish(touched map[string]bool, now time.Time) {
 	out := &gpsClocks{map[gpsBusKey]*gpsClock{}, map[gpsTripKey]*gpsClock{}}
+	var moved []*gpsClock
 	for k, l := range s.lines {
 		for _, b := range l.buses {
 			if b.trip == nil || now.Unix()-b.seen > int64(gpsClockMaxAge/time.Second) || !b.road.placed {
@@ -338,9 +339,13 @@ func (s *gpsTripStore) publish(now time.Time) {
 				usual: s.usualRun(k, l, b.trip.pat, now), along: b.road.along, at: b.road.t, late: int32(b.trip.late(b.road.along, b.road.t))}
 			out.byVehicle[gpsBusKey{k.agencyID, k.line, b.id}] = g
 			out.byTrip[gpsTripKey{l.source.agencyID, b.trip.dayTrip.id}] = g
+			if touched[k.agencyID] {
+				moved = append(moved, g)
+			}
 		}
 	}
 	s.clocks.Store(out)
+	noteClocks(moved, now)
 }
 
 func (s *gpsTripStore) usualRun(k gpsLineKey, l *gpsLine, p *tripPattern, now time.Time) *usualRun {

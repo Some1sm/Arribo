@@ -9,7 +9,7 @@ package main
 //
 // "Passed" is read off the vehicle's GPS wherever there is one. Without one
 // the last time predicted before the stop left the feed stands for it: that is
-// the operator's word against itself, so it is kept and told apart (hinted).
+// the operator's word against itself, so it is kept apart (noteHinted).
 //
 // A sample of the stops is enough: arrivalSample and arrivalMaxWaits bound the
 // work and the memory (under 2 MB). Older weeks count half as much each week.
@@ -18,73 +18,77 @@ package main
 import (
 	"math"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 )
 
 const (
-	arrivalMaxWaits  = 6000
+	arrivalMaxWaits  = 4000
 	arrivalWaitMax   = 60 * 60 // s a prediction is waited for
 	arrivalSaveEvery = 30 * time.Minute
-	arrivalMinShown  = 40 // comparisons before a figure is given
-	arrivalMaxErrMin = 45 // a bigger one is another vehicle
+	arrivalMinShown  = 40     // comparisons before a figure is given
+	arrivalGone      = 3 * 60 // s without a word of a stop: it is behind
+	arrivalHint      = "~"    // after an agency's id: measured with its last prediction
 )
 
 // arrivalAhead are the minutes ahead a prediction is looked at.
 var arrivalAhead = [...]int{2, 5, 10, 20, 30}
 
-// The three times that are compared.
+// The times that are compared.
 const (
 	arrivalShown = iota // what the board says
 	arrivalOperator
+	arrivalOurs // worked out here from the vehicle's position
 	arrivalTimetable
 	arrivalKinds
 )
 
-var arrivalKindNames = [arrivalKinds]string{"shown", "operator", "timetable"}
+var arrivalKindNames = [arrivalKinds]string{"shown", "operator", "ours", "timetable"}
 
 // arrivalSample is one stop in how many is looked at, by operator; 1 elsewhere.
 var arrivalSample = map[string]uint32{ambAgencyID: 12, tmbAgencyID: 16, sagalesAgencyID: 3, "renfe_rodalies": 3, "fgc": 4, "tram_tbx": 2, "tram_tbs": 2, gencatBusAgencyID: 2}
 
-// Errors are counted in steps: a quarter of a minute up to 5, a minute beyond.
 const (
-	arrivalFine  = 5
-	arrivalBins  = 2*(4*arrivalFine) + 2*(arrivalMaxErrMin-arrivalFine)
+	arrivalBins  = 72
 	arrivalWeeks = 7 * 24 * time.Hour
 )
 
+// arrivalEdges are where the steps errors are counted in begin, in minutes: a
+// quarter up to 5, one up to 15, five up to 45. A bigger error is another vehicle.
+var arrivalEdges = func() (edges [arrivalBins + 1]float64) {
+	i := 0
+	for at := -45.0; at < 45; i++ {
+		edges[i] = at
+		switch {
+		case at >= -5 && at < 5:
+			at += 0.25
+		case at >= -15 && at < 15:
+			at++
+		default:
+			at += 5
+		}
+	}
+	edges[arrivalBins] = 45
+	return edges
+}()
+
 func arrivalBin(mins float64) (int, bool) {
-	if !(math.Abs(mins) < arrivalMaxErrMin) {
+	if !(mins >= arrivalEdges[0] && mins < arrivalEdges[arrivalBins]) {
 		return 0, false
 	}
-	const mid = arrivalMaxErrMin - arrivalFine // bins below -5
-	switch {
-	case mins < -arrivalFine:
-		return int(math.Floor(mins)) + arrivalMaxErrMin, true
-	case mins >= arrivalFine:
-		return mid + 8*arrivalFine + int(math.Floor(mins)) - arrivalFine, true
-	}
-	return mid + int(math.Floor((mins+arrivalFine)*4)), true
+	return sort.Search(arrivalBins, func(i int) bool { return arrivalEdges[i+1] > mins }), true
 }
 
 // arrivalBinMid is the middle of a bin, in minutes.
-func arrivalBinMid(i int) float64 {
-	const mid = arrivalMaxErrMin - arrivalFine
-	switch {
-	case i < mid:
-		return float64(i-arrivalMaxErrMin) + 0.5
-	case i >= mid+8*arrivalFine:
-		return float64(i-mid-8*arrivalFine+arrivalFine) + 0.5
-	}
-	return float64(i-mid)/4 - arrivalFine + 0.125
-}
+func arrivalBinMid(i int) float64 { return (arrivalEdges[i] + arrivalEdges[i+1]) / 2 }
 
 type arrivalTally [arrivalKinds][len(arrivalAhead)]arrivalErrs
 
 type arrivalAgency struct {
-	hinted bool
-	hours  [24]*arrivalTally
+	hours [24]*arrivalTally
 }
 
 type arrivalKey struct{ agencyID, run, stop string }
@@ -92,6 +96,7 @@ type arrivalKey struct{ agencyID, run, stop string }
 // arrivalWait is a vehicle on its way to a stop.
 type arrivalWait struct {
 	seen int64
+	last int64                                  // the last prediction
 	at   [len(arrivalAhead)][arrivalKinds]int32 // predicted, seconds since base; 0 not known
 	base int64
 }
@@ -131,7 +136,7 @@ func (c *arrivalCheck) wants(agencyID, run, stop string) bool {
 	if c == nil || run == "" || stop == "" {
 		return false
 	}
-	n := arrivalSample[agencyID]
+	n := arrivalSample[strings.TrimSuffix(agencyID, arrivalHint)]
 	if n < 2 {
 		return true
 	}
@@ -145,15 +150,27 @@ func (c *arrivalCheck) wants(agencyID, run, stop string) bool {
 }
 
 // arrivalTimes are a stop's predicted times, unix seconds; 0 for an unknown one.
-type arrivalTimes struct{ shown, operator, timetable int64 }
+type arrivalTimes struct{ shown, operator, ours, timetable int64 }
 
-// note takes in what is said now of a run's arrival at a stop.
+// best is the one that tells best how far the vehicle is.
+func (t arrivalTimes) best() int64 {
+	for _, at := range [...]int64{t.shown, t.operator, t.ours} {
+		if at != 0 {
+			return at
+		}
+	}
+	return 0
+}
+
+// note takes in what is said now of a run's arrival at a stop. Who knows only
+// some of the times gives those: another's fill in the rest.
 func (c *arrivalCheck) note(agencyID, run, stop string, t arrivalTimes, now time.Time) {
-	if !c.wants(agencyID, run, stop) || t.shown == 0 {
+	best := t.best()
+	if best == 0 || !c.wants(agencyID, run, stop) {
 		return
 	}
 	sec := now.Unix()
-	left := float64(t.shown-sec) / 60
+	left := float64(best-sec) / 60
 	slot := -1
 	for i, m := range arrivalAhead {
 		// The first look at or just below the mark.
@@ -169,6 +186,9 @@ func (c *arrivalCheck) note(agencyID, run, stop string, t arrivalTimes, now time
 		delete(c.waits, key)
 		w = nil
 	}
+	if w != nil {
+		w.seen, w.last = sec, best
+	}
 	if slot < 0 {
 		return
 	}
@@ -179,15 +199,11 @@ func (c *arrivalCheck) note(agencyID, run, stop string, t arrivalTimes, now time
 				return
 			}
 		}
-		w = &arrivalWait{base: sec - 1}
+		w = &arrivalWait{base: sec - 1, seen: sec, last: best}
 		c.waits[key] = w
 	}
-	w.seen = sec
-	if w.at[slot][arrivalShown] != 0 {
-		return
-	}
-	for k, at := range [arrivalKinds]int64{t.shown, t.operator, t.timetable} {
-		if d := at - w.base; at != 0 && d != 0 && d > -7200 && d < 3*3600 {
+	for k, at := range [arrivalKinds]int64{t.shown, t.operator, t.ours, t.timetable} {
+		if d := at - w.base; at != 0 && w.at[slot][k] == 0 && d != 0 && d > -7200 && d < 3*3600 {
 			w.at[slot][k] = int32(d)
 		}
 	}
@@ -201,25 +217,52 @@ func (c *arrivalCheck) forgetLocked(now int64) {
 	}
 }
 
+// noteHinted is note for a feed without positions; closeHinted then takes the
+// last prediction of a stop no longer named for the moment it was passed.
+func (c *arrivalCheck) noteHinted(agencyID, run, stop string, t arrivalTimes, now time.Time) {
+	c.note(agencyID+arrivalHint, run, stop, t, now)
+}
+
+func (c *arrivalCheck) closeHinted(agencyID string, now time.Time) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key, w := range c.waits {
+		if key.agencyID != agencyID+arrivalHint {
+			continue
+		}
+		switch sec := now.Unix(); {
+		case w.last < sec-arrivalGone, sec-w.seen > arrivalGone && w.last <= w.seen+arrivalGone:
+			c.passedLocked(key, float64(w.last))
+		case sec-w.seen > arrivalGone:
+			delete(c.waits, key) // it vanished on the way
+		}
+	}
+}
+
 // passed compares what was said with the moment a run passed the stop.
-func (c *arrivalCheck) passed(agencyID, run, stop string, at float64, hinted bool) {
+func (c *arrivalCheck) passed(agencyID, run, stop string, at float64) {
 	if c == nil || at <= 0 {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	key := arrivalKey{agencyID, run, stop}
+	c.passedLocked(arrivalKey{agencyID, run, stop}, at)
+}
+
+func (c *arrivalCheck) passedLocked(key arrivalKey, at float64) {
 	w := c.waits[key]
 	if w == nil {
 		return
 	}
 	delete(c.waits, key)
-	a := c.by[agencyID]
+	a := c.by[key.agencyID]
 	if a == nil {
 		a = &arrivalAgency{}
-		c.by[agencyID] = a
+		c.by[key.agencyID] = a
 	}
-	a.hinted = hinted
 	when := time.Unix(int64(at), 0)
 	c.ageLocked(when.Unix())
 	hour := when.In(madrid).Hour()

@@ -1689,6 +1689,7 @@ func (p *movPoller) record(s *movStatic, stopID int, etas []movStopETA, at time.
 	if bg := busGapsLive.Load(); bg != nil {
 		bg.observeMovStopArrivals(s, stopID, etas, at)
 	}
+	noteMovArrivals(s, stopID, etas, at)
 	followed := map[int]bool{}
 	for _, id := range p.lineIDs {
 		followed[id] = true
@@ -1736,11 +1737,7 @@ func (p *movPoller) record(s *movStatic, stopID int, etas []movStopETA, at time.
 		k := [3]int{e.LineID, rt.Trayecto, stopID}
 		p.preds[k] = movPrediction{LineID: e.LineID, Trayecto: rt.Trayecto, StopID: stopID, EtaSec: e.EtaSec, At: at}
 		if p.delays != nil {
-			code := ""
-			if s != nil {
-				code = s.Lines[e.LineID].Code
-			}
-			routes := s.Routes[e.LineID]
+			code, routes := s.Lines[e.LineID].Code, s.Routes[e.LineID]
 			dirStr := numToString(float64(movDirectionOf(routes, rt.Trayecto)))
 			dirKey := [2]string{strconv.Itoa(e.LineID), dirStr}
 			schedForDay := movSchedForDirDay(p.sched, e.LineID, stopID, dirStr, routes, schedByLineDir[dirKey], at)

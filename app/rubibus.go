@@ -417,6 +417,11 @@ func (c *rubibusClient) stopArrivals(ctx context.Context, stopID string, now tim
 		return rubibusCached{}, errors.New("unexpected answer")
 	}
 	got := rubibusCached{at: now, arrs: arrs, bus: c.tracker.observe(rubibusCatalog(), stopID, arrs, now)}
+	for i, a := range arrs {
+		if a.HasPos {
+			arrivalsLive.Load().note(rubibusAgencyID, got.bus[i], stopID, arrivalTimes{shown: a.At.Unix(), operator: a.At.Unix()}, now)
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for id, e := range c.cache {
