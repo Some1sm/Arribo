@@ -45,6 +45,9 @@ type netTimetable struct {
 
 	mu       sync.Mutex
 	memos    map[int32]*rideMemo
+	ways     map[[2]uint16][][2]float64 // between two stops (journeypath.go)
+	filler   *pathFiller                // that they are taken from
+	fillerOf *rtCatalogOp
 	ids      map[int32]map[int32]string
 	liveFrom *rtSnapshot
 	live     *netLive

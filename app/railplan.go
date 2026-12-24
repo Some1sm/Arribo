@@ -78,6 +78,7 @@ type railLeg struct {
 	Unsure                       bool // and the operator joins the two places, at other times
 	Holiday                      legHoliday
 	Access                       *legAccess // when it was asked for
+	Path                         *legPath   // nil for the catalogue's
 }
 
 func (l railLeg) boardAt() int64  { return l.Board + l.Delay }
@@ -222,7 +223,16 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 				break
 			}
 		}
-		interStops, poly, geomEst := railLegGeometryAndStops(l.Agency, l.Line, l.BoardStop, l.AlightStop, l.BoardLat, l.BoardLon, l.AlightLat, l.AlightLon, stopObj, pt)
+		var interStops, poly []any
+		geomEst := true
+		if w := l.Path; w != nil {
+			interStops, poly, geomEst = []any{}, w.points, w.guessed
+			for _, s := range w.stops {
+				interStops = append(interStops, stopObj(s.id, s.name, s.lat, s.lon))
+			}
+		} else {
+			interStops, poly, geomEst = railLegGeometryAndStops(l.Agency, l.Line, l.BoardStop, l.AlightStop, l.BoardLat, l.BoardLon, l.AlightLat, l.AlightLon, stopObj, pt)
+		}
 		legs = append(legs, O(
 			"mode", legMode, "agencyId", l.Agency,
 			"lineId", ref, "lineCode", shown, "lineColor", color, "color", color,

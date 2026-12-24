@@ -10,7 +10,7 @@ Work files (not in git): `/home/some1sm/arribo-night/work2/`. `mk.sh` builds `ne
 | 2. more than one change | done: the search is the only planner outside Mataró, the old one is deleted |
 | 3. changes you can trust | done, reviewed; its report notes are below |
 | 4. what people ask | done, reviewed. Report notes below |
-| 5. speed | done; being reviewed. Report notes below |
+| 5. speed | done, reviewed. `NIGHT_REPORT.md` is written: the night is finished |
 
 ## Part 3, for the report
 
@@ -45,6 +45,7 @@ This machine (Ryzen 9700X; the server's EPYC Milan is slower, not measured), `GO
 - Single trips are slower than before where the next useful bus is hours away: bcn-28 7.6 to 35.7, holiday-19 12.4 to 33.6, bcn-10 5.5 to 25.9. Others are much faster: bcn-23 104 to 10, night-09 56 to 11.
 - The ten typed trips take 1 s the first time here, before and now: the address service is not reachable offline.
 - What made it slow: the distances to the destination were worked out further than any answer goes; the search did not know that a bus leaves in five hours (`journeylate.go`); a mistake of Part 4 looked for a company called "undefined" in every search (0.6 ms).
+- Found while looking at the pages and fixed: 592 of 7 256 rides were drawn as a straight line, because their bus takes another way than the line's usual one. Now 52, where nobody publishes the way.
 - Answers against Part 4 (1 336 with a trip): the best one is the same or better in all. With less walking near it: to leave, 8 of 665 lose one; to arrive by, 113 of 671 win one and 4 lose one.
 
 ## Decisions

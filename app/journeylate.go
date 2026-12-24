@@ -29,6 +29,8 @@ type journeyLate struct {
 // looked at, and a late trip counts as late as it could be.
 func (s *journeySearch) lateness(by int32, rides int) {
 	net, l := s.ask.net, &s.late
+	was := s.busy
+	s.busy = true
 	if !l.holds(by, s.later, 1) {
 		if len(l.off[0]) != len(net.lat) {
 			l.ready[0], l.off[0] = make([]int32, len(net.lat)), make([]int32, len(net.lat))
@@ -85,6 +87,7 @@ func (s *journeySearch) lateness(by int32, rides int) {
 		}
 		s.least.marked = marked
 	}
+	s.busy = was
 }
 
 // holds is whether what is known goes for who arrives by a time, leaves from another on and

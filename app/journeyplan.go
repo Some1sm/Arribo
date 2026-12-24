@@ -423,6 +423,12 @@ func (p *journeyPool) itinerary(ctx context.Context, o *journeyOption) (railItin
 		if err := n.nameTrip(ctx, r, &l); err != nil {
 			return it, err
 		}
+		if !n.city {
+			var err error
+			if l.Path, err = n.pathOf(ctx, r, &l); err != nil {
+				return it, err
+			}
+		}
 		it.Legs = append(it.Legs, l)
 		if i > 0 {
 			m := float64(r.metres - o.rides[i-1].metres)

@@ -72,6 +72,8 @@ rows reach Go. An old file is refused at start; `arribo migrate` converts it
     far the next step looks. Where one or two rides are enough, more than three are only
     looked for to arrive sooner, not to walk less, unless the visitor asks for the least
     walking. Then it chooses what to show and writes it.
+  - `journeypath.go` finds the way each ride shown takes on the map: the line's path in
+    the catalogue, else the path of its own trip, else stop by stop.
   - `journeycity.go` puts Mataró's own buses in.
   - `gtfschanges.go` imports what a file says of changing, `journeychange.go` gives the time each
     change takes, and `journeywalks.go` the walks that go round a river or a railway.

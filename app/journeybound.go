@@ -72,6 +72,8 @@ func (s *journeySearch) boundStart() {
 func (s *journeySearch) bound(rides int, limit int32) {
 	a := s.ask
 	net, b := a.net, &s.least
+	was := s.busy
+	s.busy = true
 	k := 1
 	for k <= rides && b.limit[k] >= limit {
 		k++
@@ -149,4 +151,5 @@ func (s *journeySearch) bound(rides int, limit int32) {
 		}
 		b.better[k], b.marked = better, marked
 	}
+	s.busy = was
 }
