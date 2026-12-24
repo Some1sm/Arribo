@@ -3,10 +3,10 @@ import { createMemo, createSignal, For } from 'solid-js';
 import type { Vehicle } from '../../../../shared/api/line';
 import { isRailLineId } from '../../../../shared/colors';
 import { t } from '../../../../shared/i18n/runtime';
-import { arrivals, lineView, selectedVehicle, selectVehicle } from '../../state/line';
+import { arrivals, lineView, selectedVehicle } from '../../state/line';
 import { stopDistance } from '../../../../map/stopDistance';
 import { busNumber } from '../../../../shared/vehicles';
-import { withLineMap } from '../../state/lineMap';
+import { pickVehicle } from '../../state/vehicleActions';
 
 const OPEN_KEY = 'arribo_telemetry_open';
 
@@ -37,12 +37,6 @@ export function Telemetry() {
     try { localStorage.setItem(OPEN_KEY, next ? '1' : '0'); } catch { /* still toggles */ }
   }
 
-  function choose(v: Vehicle): void {
-    const id = keyOf(v);
-    selectVehicle(id);
-    withLineMap((map) => map.selectVehicle(id, { pan: true }));
-  }
-
   const fields = createMemo(() => describe(vehicle()));
 
   return (
@@ -69,7 +63,7 @@ export function Telemetry() {
               {(v, i) => (
                 <button
                   type="button" class={['telemetry-bus-chip', { active: keyOf(v()) === (vehicle() ? keyOf(vehicle()!) : null), 'ghost-chip': isGhost(v()) }]}
-                  data-bus-trip={keyOf(v())} onClick={() => choose(v())}
+                  data-bus-trip={keyOf(v())} onClick={() => pickVehicle(v(), { pan: true })}
                 >
                   <span>{isGhost(v()) ? '⚡' : v()['isTerminalLayover'] ? '🅿️' : '🚌'}</span>
                   <span>{chipLabel(v(), i())}</span>

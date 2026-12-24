@@ -12,13 +12,13 @@ import { showToast } from '../../../shared/ui/toast';
 import { catalog, catalogLine } from '../state/catalog';
 import { inspectStop } from '../state/dialogs';
 import { explore, toggleExplore } from '../state/explore';
-import { lineFailed, lineView, lineViewNow, onVehicles, selectedVehicle, selectVehicle, targetStopId, vehicleCounts, vehiclesNow, type LineView } from '../state/line';
+import { lineFailed, lineView, lineViewNow, onVehicles, selectedVehicle, targetStopId, vehicleCounts, vehiclesNow, type LineView } from '../state/line';
 import { connectLineMap } from '../state/lineMap';
 import { activeLine, direction, routeNow } from '../state/route';
 import { lineOnMap, SECOND_COLOR, showsBoth } from './map/lineOnMap';
 import { MapResize } from './map/MapResize';
 import { measuredStretches, MIN_RUNS, SPEED_DAYS, speedColor, speedScale } from './map/speeds';
-import { shareVehicle } from '../state/vehicleActions';
+import { pickVehicle, shareVehicle } from '../state/vehicleActions';
 import { VehicleDialog } from '../VehicleDialog';
 import { lineLabel } from '../../../shared/lineCode';
 
@@ -108,9 +108,7 @@ export function MapCard(props: { active: boolean }) {
         handlers: {
           onStop: (stop) => inspectStop({ id: stopId(stop), name: stop.name, seq: stop.seq ?? null, direction: routeNow().direction }),
           onVehicle: (vehicle, html) => {
-            const id = String(vehicle.tripId || vehicle.vehicleId || '');
-            selectVehicle(id || null);
-            made?.selectVehicle(id || null);
+            pickVehicle(vehicle);
             setOpened(true);
             setCard({ html: () => html });
           },

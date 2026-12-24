@@ -10,7 +10,7 @@ import { BUS_ICON } from '../src/map/lineIcons';
 import { snapStopToPath } from '../src/map/lineStops';
 import { markerKey, matchesVehicle } from '../src/map/lineVehicles';
 import {
-  distanceM, facesWest, glideStep, markerHtml, markerParts, paintOf, rotateMarker, snapToPath, vehicleLabel, type Glide,
+  distanceM, facesWest, glideStep, markerHtml, markerParts, paintOf, repaintMarker, rotateMarker, snapToPath, vehicleLabel, type Glide,
 } from '../src/map/vehicleMarkers';
 import type { LatLon, Vehicle } from '../src/shared/api/line';
 import { language } from './mapDom';
@@ -135,6 +135,24 @@ describe('drawings', () => {
     expect(parts.icon!.style.transform).toBe('scaleX(1)');
     rotateMarker(parts, 190);
     expect(parts.icon!.style.transform).toBe('scaleX(1)');
+  });
+
+  it('never mirrors the P of a waiting bus nor the bolt of a timetable one', () => {
+    for (const over of [{ isTerminalLayover: true }, { isGhostVehicle: true }]) {
+      const paint = paintOf(bus(over), '#009485');
+      expect(markerHtml(paint, false, 270)).not.toContain('scaleX(-1)');
+      // A bus on its way west that becomes one, turns, and drives on.
+      const driving = paintOf(bus(), '#009485');
+      const root = host(markerHtml(driving, false, 270));
+      const parts = markerParts(root, driving, 270);
+      repaintMarker(parts, paint);
+      expect(parts.icon!.style.transform).toBe('scaleX(1)');
+      rotateMarker(parts, 90);
+      rotateMarker(parts, 270);
+      expect(parts.icon!.style.transform).toBe('scaleX(1)');
+      repaintMarker(parts, driving);
+      expect(parts.icon!.style.transform).toBe('scaleX(-1)');
+    }
   });
 
   it('hides the whole drawing and its emojis from screen readers', () => {

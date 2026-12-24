@@ -247,6 +247,8 @@ export function paintOf(v: Vehicle, color: string): Paint {
 }
 
 export const facesWest = (bearing: number): boolean => bearing > 180 && bearing < 360;
+/** Only a drawing of a vehicle has a front: the P and the bolt would read backwards. */
+const sideOf = (iconKey: string, west: boolean): string => `scaleX(${west && iconKey !== 'layover' && iconKey !== 'ghost' ? -1 : 1})`;
 
 export function markerHtml(paint: Paint, selected: boolean, bearing: number): string {
   const ghost = paint.look === 'ghost';
@@ -256,7 +258,7 @@ export function markerHtml(paint: Paint, selected: boolean, bearing: number): st
   if (paint.layover) {
     return `<div class="${wrap}" aria-hidden="true">${ring}${pin}<span class="bus-icon-inner" aria-hidden="true">${paint.icon}</span>${ghost ? '<span class="bus-status-dot ghost"></span>' : ''}</div></div>`;
   }
-  return `<div class="${wrap} ${paint.train ? 'is-train' : ''}" aria-hidden="true">${ring}<div class="bus-heading-cone" style="transform: rotate(${Math.round(bearing)}deg);"><div class="bus-heading-arrow"></div></div>${pin}<span class="bus-icon-inner" aria-hidden="true" style="transform: scaleX(${facesWest(bearing) ? -1 : 1});">${paint.icon}</span><span class="bus-status-dot ${paint.look}"></span></div></div>`;
+  return `<div class="${wrap} ${paint.train ? 'is-train' : ''}" aria-hidden="true">${ring}<div class="bus-heading-cone" style="transform: rotate(${Math.round(bearing)}deg);"><div class="bus-heading-arrow"></div></div>${pin}<span class="bus-icon-inner" aria-hidden="true" style="transform: ${sideOf(paint.iconKey, facesWest(bearing))};">${paint.icon}</span><span class="bus-status-dot ${paint.look}"></span></div></div>`;
 }
 
 /** The elements of one marker that change; looked up once. */
@@ -302,6 +304,7 @@ export function repaintMarker(parts: MarkerParts, paint: Paint): void {
   if (parts.icon && parts.iconKey !== paint.iconKey) {
     parts.iconKey = paint.iconKey;
     parts.icon.innerHTML = paint.icon;
+    parts.icon.style.transform = sideOf(paint.iconKey, parts.west);
   }
 }
 
@@ -315,6 +318,6 @@ export function rotateMarker(parts: MarkerParts, bearing: number): void {
   const west = bearing >= 200 && bearing <= 340 ? true : bearing >= 20 && bearing <= 160 ? false : parts.west;
   if (west !== parts.west) {
     parts.west = west;
-    if (parts.icon) parts.icon.style.transform = `scaleX(${west ? -1 : 1})`;
+    if (parts.icon) parts.icon.style.transform = sideOf(parts.iconKey, west);
   }
 }
