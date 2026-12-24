@@ -375,7 +375,7 @@ func (l *gpsLine) assign(b *gpsBus, now int64) {
 	if b.trip != nil {
 		r, end := b.roads[b.trip.pat], b.trip.pat.alongM[len(b.trip.pat.alongM)-1]
 		late := b.trip.late(r.along, now)
-		if r.placed && r == b.road && now-r.moved <= gpsTripStillSec && r.along < end-gpsParams.stationM && late > -gpsTripLate && late < gpsTripKeepLate && b.startsAs(b.trip) &&
+		if r.placed && r == b.road && now-r.moved <= gpsTripStillSec && r.along < end-gpsParams.stationM && late > -gpsTripEarly && late < gpsTripKeepLate && b.startsAs(b.trip) &&
 			!b.was.anotherLap(r, late) {
 			b.was = gpsPlace{r.along, late, r.since}
 			return
