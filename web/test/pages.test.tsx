@@ -56,13 +56,45 @@ const CATALOGUE = {
   ],
 };
 
+const ARRIVALS = {
+  success: true,
+  since: '2026-12-20T00:00:00.000Z',
+  operators: [
+    {
+      agencyId: 'amb', name: 'AMB', measuredWith: 'gps',
+      ahead: [
+        { minutes: 5, shown: { samples: 90, typicalMins: 1, biasMins: 0.1, worstTenthMins: 3 }, operator: null, ours: null, timetable: null },
+        { minutes: 10, shown: { samples: 90, typicalMins: 1.4, biasMins: 0.9, worstTenthMins: 4 }, operator: null, ours: null, timetable: { samples: 90, typicalMins: 3.1, biasMins: 2, worstTenthMins: 8 } },
+        { minutes: 20, shown: null, operator: null, ours: null, timetable: null },
+      ],
+    },
+    { agencyId: 'tram_tbx', name: 'TRAM', measuredWith: 'last_prediction', ahead: [] },
+  ],
+};
+
+describe('how right the arrival times are', () => {
+  it('gives the usual error by minutes ahead, the timetable\'s, and how it was measured', async () => {
+    await open(fonts, async () => reply(ARRIVALS));
+    const rows = [...document.querySelectorAll('#sources-arrivals tbody tr')].map((r) => [...r.children].map((c) => c.textContent));
+    expect(rows).toEqual([
+      ['AMBsol arribar més tard del que diem', '1,0', '1,4', '—', '3,1'],
+      ['TRAMsense GPS: comparat amb l\'última previsió', '—', '—', '—', '—'],
+    ]);
+  });
+
+  it('is left out while nothing has been compared', async () => {
+    await open(fonts, async () => reply({ success: true, since: null, operators: [] }));
+    expect(document.querySelector('#sources-arrivals')).toBeNull();
+  });
+});
+
 describe('/fonts', () => {
   const cards = () => [...document.querySelectorAll('#sources-operators-grid article')];
   const text = (i: number, selector: string) => cards()[i]!.querySelector(selector)?.textContent;
 
   it('shows every operator with its tier, lines and date, escaped, and follows the language', async () => {
     const fetch = await open(fonts, async () => reply(CATALOGUE));
-    expect(fetch.mock.calls).toEqual([['/api/lines']]);
+    expect(fetch.mock.calls).toEqual([['/api/lines'], ['/api/analytics/arrivals']]);
     expect(document.title).toBeTruthy();
     expect($('#sources-summary-pill').textContent).toBe('7 operadors · 6 línies');
     expect($('#footer-sources').textContent).toBe('Fonts de dades (7 operadors)');
@@ -115,7 +147,7 @@ describe('/fonts', () => {
 describe('/sobre', () => {
   it('renders its sections and counts the sources in the footer', async () => {
     const fetch = await open(sobre, async () => reply(CATALOGUE));
-    expect(fetch.mock.calls).toEqual([['/api/lines']]);
+    expect(fetch.mock.calls).toEqual([['/api/lines'], ['/api/analytics/arrivals']]);
     expect($('#contact')).not.toBeNull();
     expect($('#footer-sources').textContent).toBe('Fonts de dades (7 operadors)');
     expect($('a[aria-current="page"]').getAttribute('href')).toBe('/sobre');

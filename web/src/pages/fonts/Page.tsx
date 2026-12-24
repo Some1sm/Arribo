@@ -10,6 +10,7 @@ import { serverText } from '../../shared/i18n/serverText';
 import { setFooterOperators } from '../../shared/ui/chrome';
 import { usePageTitle } from '../../shared/ui/mountPage';
 import { StaticShell } from '../../shared/ui/StaticShell';
+import Arrivals from './Arrivals';
 import { tierClass, tierLabel, toCatalogue, updatedDate, type Catalogue } from './operators';
 
 export const namespaces = [commonNs, staticNs];
@@ -109,6 +110,8 @@ export default function SourcesPage() {
           </Switch>
         </div>
       </section>
+
+      <Arrivals />
 
       <section class="sources-section">
         <div class="sources-section-header">

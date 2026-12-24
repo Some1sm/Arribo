@@ -1535,6 +1535,7 @@ func (s *Server) buildRoutes() {
 	s.get(p("/api/analytics/speeds"), s.hSpeeds)
 	s.get(p("/api/analytics/compare"), s.hCompare)
 	s.get(p("/api/analytics/since"), s.hSince)
+	s.get(p("/api/analytics/arrivals"), s.hArrivals)
 	s.get(p("/api/moventis"), s.hMoventis)
 	s.get(p("/api/analytics/gps-gaps/paths"), s.hGpsGapPaths)
 	s.get(p("/api/analytics/gps-gaps/passes"), s.hGpsGapPasses)

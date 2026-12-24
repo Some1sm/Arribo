@@ -1,11 +1,12 @@
 package main
 
-// The figures of arrivalcheck.go: their file, and what /api/arrival-errors and
+// The figures of arrivalcheck.go: their file, and what /api/analytics/arrivals and
 // the sources page say of them.
 
 import (
 	"encoding/json"
 	"math"
+	"net/http"
 	"os"
 	"sort"
 	"strconv"
@@ -245,10 +246,8 @@ func (a *arrivalAgency) report(id string) *Obj {
 	}
 	id, hinted := strings.CutSuffix(id, arrivalHint)
 	name := id
-	for _, info := range lineOperators() {
-		if info.ID == id {
-			name = info.Name
-		}
+	if info := operatorInfoOf(id); info != nil {
+		name = info.Name
 	}
 	o := O("agencyId", id, "name", name, "measuredWith", "gps", "ahead", rows)
 	if hinted {
@@ -258,4 +257,26 @@ func (a *arrivalAgency) report(id string) *Obj {
 		o.Set("typicalByHour", hours)
 	}
 	return o
+}
+
+// hArrivals serves /api/analytics/arrivals[?agency=]: how right the times are.
+func (s *Server) hArrivals(q *xreq, res *xres) error {
+	agency := jsTrim(jsString(or(qv(q, "agency"), "")))
+	if agency != "" && operatorInfoOf(agency) == nil {
+		res.status = http.StatusBadRequest
+		res.json(O("success", false, "error", "Unknown operator."))
+		return nil
+	}
+	res.h.Set("Cache-Control", "public, max-age=300")
+	res.json(spreadAny(O("success", true), arrivalsLive.Load().report(agency)))
+	return nil
+}
+
+func operatorInfoOf(id string) *operatorInfo {
+	for _, info := range lineOperators() {
+		if info.ID == id {
+			return &info
+		}
+	}
+	return nil
 }

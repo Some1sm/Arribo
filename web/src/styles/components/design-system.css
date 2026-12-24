@@ -450,6 +450,24 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+.sources-table {
+  width: 100%;
+  margin-top: 0.75rem;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+}
+.sources-table th, .sources-table td {
+  padding: 0.55rem 0.4rem;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: right;
+  vertical-align: baseline;
+}
+.sources-table th:first-child { text-align: left; padding-left: 0; }
+.sources-table thead th { font-size: 0.76rem; font-weight: 600; color: var(--text-secondary); }
+.sources-table tbody th { font-weight: 600; color: var(--text-primary); }
+.sources-table td:last-child { color: var(--text-secondary); }
+.sources-table-note { display: block; font-size: 0.76rem; font-weight: 400; color: var(--text-secondary); }
 .source-card-meta {
   display: flex;
   align-items: center;

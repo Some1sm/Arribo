@@ -95,10 +95,12 @@ type arrivalKey struct{ agencyID, run, stop string }
 
 // arrivalWait is a vehicle on its way to a stop.
 type arrivalWait struct {
-	seen int64
-	last int64                                  // the last prediction
-	at   [len(arrivalAhead)][arrivalKinds]int32 // predicted, seconds since base; 0 not known
-	base int64
+	seen   int64
+	slot   int // the last of arrivalAhead noted, at slotAt
+	slotAt int64
+	last   int64                                  // the last prediction
+	at     [len(arrivalAhead)][arrivalKinds]int32 // predicted, seconds since base; 0 not known
+	base   int64
 }
 
 type arrivalCheck struct {
@@ -188,6 +190,9 @@ func (c *arrivalCheck) note(agencyID, run, stop string, t arrivalTimes, now time
 	}
 	if w != nil {
 		w.seen, w.last = sec, best
+		if t.shown == 0 && sec-w.slotAt <= 60 {
+			slot = w.slot // another's word for the same moment
+		}
 	}
 	if slot < 0 {
 		return
@@ -202,6 +207,7 @@ func (c *arrivalCheck) note(agencyID, run, stop string, t arrivalTimes, now time
 		w = &arrivalWait{base: sec - 1, seen: sec, last: best}
 		c.waits[key] = w
 	}
+	w.slot, w.slotAt = slot, sec
 	for k, at := range [arrivalKinds]int64{t.shown, t.operator, t.ours, t.timetable} {
 		if d := at - w.base; at != 0 && w.at[slot][k] == 0 && d != 0 && d > -7200 && d < 3*3600 {
 			w.at[slot][k] = int32(d)

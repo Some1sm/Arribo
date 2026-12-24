@@ -1092,6 +1092,20 @@ func buildServeHTTPRouteContracts() []serveHTTPRouteContract {
 			},
 		},
 		{
+			pattern: "/api/analytics/arrivals",
+			run: func(t *testing.T, s, _ *Server, _ string) {
+				rec := serveReq(s, http.MethodGet, "/api/analytics/arrivals", nil)
+				assertAPIHeaders(t, rec)
+				o := decodeObj(t, rec.Body.Bytes())
+				if _, ok := o.Get("operators").([]any); rec.Code != http.StatusOK || o.Get("success") != true || !ok {
+					t.Errorf("GET /api/analytics/arrivals = %d: %s", rec.Code, rec.Body.String())
+				}
+				if rec := serveReq(s, http.MethodGet, "/api/analytics/arrivals?agency=unknown_op", nil); rec.Code != http.StatusBadRequest {
+					t.Errorf("GET /api/analytics/arrivals (invalid) status = %d, want 400", rec.Code)
+				}
+			},
+		},
+		{
 			pattern: "/api/analytics/speeds",
 			run: func(t *testing.T, s, failS *Server, _ string) {
 				rec := serveReq(s, http.MethodGet, "/api/analytics/speeds?agency=girona&line=L1", nil)
