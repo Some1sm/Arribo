@@ -29,6 +29,7 @@ export function etaModel(next: BoardDeparture | null): EtaModel {
   if (next.isToday === false && !observed && firstService) {
     return { big: `🌅 ${clock}`, empty: false, clock: [t('stop.firstTomorrow', { time: clock })], pill: { class: 'scheduled', text: t('stop.resumesMorning') } };
   }
+  if (next.notSeen) return { big: clock, empty: false, clock: [t('dep.notSeenSub')], pill: { class: 'scheduled', text: t('dep.notSeen') } };
   const mins = next.minutesAway ?? undefined;
   if (next.isToday === true && firstService && !observed && (mins === undefined || mins > 180)) {
     return { big: `🌅 ${clock}`, empty: false, clock: [t('stop.firstToday', { time: clock })], pill: { class: 'scheduled', text: t('stop.firstService') } };

@@ -148,6 +148,8 @@ export default {
   'dep.estUpstreamTitle': 'Scheduled {time} adjusted ({delay}) from a live bus tracked at an upstream stop',
   'dep.schedSub': 'From the timetable, no live data',
   'dep.schedTitle': 'Time from the published timetable: we have no live data for it',
+  'dep.notSeen': 'Not seen',
+  'dep.notSeenSub': "It should have left by now and we don't see it: it may not come",
   'veh.noBuses': 'No buses on the route',
   'veh.stopped': '0 km/h (stopped)',
   'veh.outOfHours': 'Route out of service hours',

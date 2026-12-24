@@ -117,7 +117,7 @@ export function departureModel(dep: BoardDeparture, { index }: ModelOptions): De
       : delay > 0 ? `+${delay} min` : delay < 0 ? `${delay} min` : t('dep.onTime');
 
   const away = dep.minutesAway ?? undefined;
-  const minutes = firstMorning ? `🌅 ${t('dep.tomorrow', { time: clock })}`
+  const minutes = dep.notSeen ? '--' : firstMorning ? `🌅 ${t('dep.tomorrow', { time: clock })}`
     : tomorrow ? t('dep.tomorrow', { time: clock })
       : firstToday && (away === undefined || away > 180) ? `🌅 ${clock}`
         : away !== undefined && away >= 0 && away <= 180 ? minutesLabel(away) : clock;
@@ -172,6 +172,7 @@ export function departureModel(dep: BoardDeparture, { index }: ModelOptions): De
   let pill: string;
   if (dep.isCancelled) pill = t('dep.cancelled');
   else if (isRegulating) pill = late ? delayText : early ? t('dep.early', { n: Math.abs(delay) }) : `⏱️ ${t('dep.regulation')}`;
+  else if (dep.notSeen) pill = t('dep.notSeen');
   else if (first) pill = t('stop.firstService');
   else if (tomorrow) pill = t('dep.scheduled');
   else if (dep.isEstimated) pill = late || early ? delayText : sourceTag();
@@ -242,7 +243,7 @@ export function departureModel(dep: BoardDeparture, { index }: ModelOptions): De
       noteTitle = t('dep.estTitle');
     }
   } else {
-    note = { text: `📅 ${t('dep.schedSub')}` };
+    note = { text: `📅 ${t(dep.notSeen ? 'dep.notSeenSub' : 'dep.schedSub')}` };
     noteTitle = t('dep.schedTitle');
   }
 

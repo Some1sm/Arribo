@@ -133,6 +133,8 @@ export interface Departure extends Freshable {
   isRegulating?: boolean;
   isToday?: boolean;
   isFirstOfDay?: boolean;
+  /** Its trip should be on the road, others of the line are seen and it is not: never counted down. */
+  notSeen?: boolean;
   vehicleId?: string | null;
   tripId?: string | null;
   busCoords?: { lat: number; lon: number } | null;

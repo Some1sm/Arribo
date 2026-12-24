@@ -48,7 +48,8 @@ function marked(board: ServiceToday & { departures?: FavDeparture[] }): FavDepar
   return (board.departures ?? []).map((d) => (doubt && !d.isRealTime ? { ...d, mayNotRun: true } : d));
 }
 
-const minutes = (d: FavDeparture) => (d.minutesAway != null && Number.isFinite(Number(d.minutesAway)) ? Number(d.minutesAway) : Infinity);
+/** Those nobody sees come after the others: only two are shown. */
+const minutes = (d: FavDeparture) => (!d.notSeen && d.minutesAway != null && Number.isFinite(Number(d.minutesAway)) ? Number(d.minutesAway) : Infinity);
 const byArrival = (a: FavDeparture, b: FavDeparture) =>
   minutes(a) - minutes(b) || String(a.expectedIso || a.departureTime || '').localeCompare(String(b.expectedIso || b.departureTime || ''));
 
