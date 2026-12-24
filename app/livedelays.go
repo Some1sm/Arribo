@@ -122,11 +122,6 @@ func pruneLiveDelaySamples(samples []liveDelaySample, cutoffMs int64, max int) [
 	return kept
 }
 
-type liveDelayDiskFile struct {
-	Samples map[string][]liveDelaySample `json:"samples"`
-	Dropped map[string]int               `json:"dropped,omitempty"`
-}
-
 func skipJSONTokenValue(dec *json.Decoder, firstTok json.Token) error {
 	delim, ok := firstTok.(json.Delim)
 	if !ok {
@@ -333,10 +328,11 @@ func (s *liveDelaysStore) initPath(p string) {
 	if err != nil {
 		return
 	}
-	cutoff := time.Now().Add(-liveDelayMaxAge).UnixMilli()
+	cutoff := retentionTime(time.Now()).Add(-liveDelayMaxAge).UnixMilli()
 	loaded, droppedMap, err := decodeLiveDelayDiskStream(f, cutoff)
 	_ = f.Close()
 	if err != nil {
+		keepUnreadable(p, err)
 		return
 	}
 	s.mu.Lock()
@@ -443,7 +439,7 @@ func (s *liveDelaysStore) save(force bool) {
 		}
 		p = s.path
 		seq = s.writeSeq
-		cutoff = time.Now().Add(-liveDelayMaxAge).UnixMilli()
+		cutoff = retentionTime(time.Now()).Add(-liveDelayMaxAge).UnixMilli()
 		agencies = make([]string, 0, len(s.byAgency))
 		for agency, bkt := range s.byAgency {
 			agencies = append(agencies, agency)
@@ -691,7 +687,7 @@ func (s *liveDelaysStore) record(agencyID, lineCode, stopName, tripKey string, d
 	s.writeSeq++
 	// Prune expired or overflow samples occasionally.
 	if len(b.samples) > liveDelayMaxPerAgency+500 {
-		cutoff := nowMs - liveDelayMaxAge.Milliseconds()
+		cutoff := retentionTime(now).Add(-liveDelayMaxAge).UnixMilli()
 		b.samples = pruneLiveDelaySamples(b.samples, cutoff, liveDelayMaxPerAgency)
 	}
 	if len(b.lastSeen) > 8000 {
@@ -723,22 +719,7 @@ func (s *liveDelaysStore) operatorActive(agencyID string, feeds map[string]*Obj)
 	if feeds != nil && feeds[agencyID] != nil {
 		return true
 	}
-	if agencyID == sagalesAgencyID && sagalesLive.Load() != nil {
-		return true
-	}
-	if agencyID == gironaAgencyID && gironaFleetLive.Load() != nil {
-		return true
-	}
-	if agencyID == movLleidaAgencyID && lleidaFleetLive.Load() != nil {
-		return true
-	}
-	if isMovNapLiveAgency(agencyID) && movNapFleetLive.Load() != nil {
-		return true
-	}
-	if agencyID == reusAgencyID && reusFleetLive.Load() != nil {
-		return true
-	}
-	if agencyID == rubibusAgencyID && rubibusLive.Load() != nil {
+	if followedWhole(agencyID) {
 		return true
 	}
 	s.mu.RLock()

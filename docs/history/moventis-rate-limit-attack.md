@@ -1,7 +1,7 @@
 # Attacking the Moventis rate-limited API
 
 Live probes against `https://www.moventis.es` (2026-12-09). The poller in
-[`app/moventis.go`](../app/moventis.go) currently asks `GetTiemposParada`
+[`app/moventis.go`](../../app/moventis.go) currently asks `GetTiemposParada`
 **once per (stop, line) pair**, one request per `movMinGap` (11 s), and backs
 off hard on the placeholder `"A"` answer or HTTP 429.
 
@@ -38,9 +38,9 @@ lines, both directions, live + timetable). Only `<stop>` matters, and a stop
 with no board at all returns the 182 B `"real":"N"` placeholder.
 
 The poller already parses this multi-line shape (`parseMovStopTimes` walks the
-array), and [`app/lleida.go`](../app/lleida.go) already relies on exactly this
+array), and [`app/lleida.go`](../../app/lleida.go) already relies on exactly this
 ("which returns ALL" lines at a stop). So the data is already handled — the
-poll loop at [moventis.go:1549](../app/moventis.go#L1549) is the only place
+poll loop at [moventis.go:1549](../../app/moventis.go#L1549) is the only place
 still asking line-by-line.
 
 **Change:** in the cycle loop, ask each *sampled stop* once (with any line id,
@@ -85,9 +85,9 @@ more headroom before any throttle.
 
 ## Recommended changes, in priority order
 
-1. **Poll per stop, not per (stop, line)** — [moventis.go:1549](../app/moventis.go#L1549)
-   loop + [`movShouldAsk`/`movDueFunc`](../app/moventis.go). One `GetTiemposParada`
-   per sampled stop; fan the multi-line answer out in [`record`](../app/moventis.go#L1592).
+1. **Poll per stop, not per (stop, line)** — [moventis.go:1549](../../app/moventis.go#L1549)
+   loop + [`movShouldAsk`/`movDueFunc`](../../app/moventis.go). One `GetTiemposParada`
+   per sampled stop; fan the multi-line answer out in [`record`](../../app/moventis.go#L1592).
    Biggest, lowest-risk win; data shape already supported.
 2. **Relax `movMinGap` once #1 lands.** With ~3–4× fewer requests, the same
    11 s gap yields a much faster cycle. Optionally drop toward the observed

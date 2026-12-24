@@ -76,7 +76,7 @@ type gpsBus struct {
 	seen  int64
 	trip  *gpsTrip
 	road  *gpsRoad        // its trip's
-	was   gpsPlace        // there, at the last reading
+	was   gpsPlace        // there, up to the last reading
 	named map[string]bool // trips the operator says it runs, now or next
 	start int32           // when the operator says its trip starts
 }
@@ -90,8 +90,9 @@ type gpsRoad struct {
 
 // gpsPlace is how a bus stood on its trip.
 type gpsPlace struct {
-	along, late float64
-	since       int64 // the road's: later once it has been placed again
+	along float64 // the farthest it got
+	late  float64
+	since int64 // the road's: later once it has been placed again
 }
 
 // secAt is the scheduled second at a point of the trip's road.
@@ -374,7 +375,7 @@ func (l *gpsLine) assign(b *gpsBus, now int64) {
 		late := b.trip.late(r.along, now)
 		if r.placed && r == b.road && now-r.moved <= gpsTripStillSec && r.along < end-gpsParams.stationM && late > -gpsTripEarly && late < gpsTripKeepLate && b.startsAs(b.trip) &&
 			!b.was.anotherLap(r, late) {
-			b.was = gpsPlace{r.along, late, r.since}
+			b.was = gpsPlace{max(r.along, b.was.along), late, r.since}
 			return
 		}
 		b.trip, b.road = nil, nil
@@ -413,10 +414,10 @@ func (l *gpsLine) assign(b *gpsBus, now int64) {
 	b.was = gpsPlace{b.road.along, best.late(b.road.along, now), b.road.since}
 }
 
-// anotherLap tells that a bus placed again on its road is on a later trip: it is
-// back where it had been, or later by much more than it was.
+// anotherLap tells that a bus is on a later trip: it drives back along the street
+// it came by, or, placed again on its road, is later by much more than it was.
 func (w gpsPlace) anotherLap(r *gpsRoad, late float64) bool {
-	return r.since != w.since && (r.along < w.along-gpsTripMoveM || late > w.late+gpsTripLapSec)
+	return r.along < w.along-gpsTripLeftM || r.since != w.since && late > w.late+gpsTripLapSec
 }
 
 func (l *gpsLine) forget(now int64) {

@@ -184,24 +184,8 @@ type operatorHourAgg struct {
 	onTime   float64
 }
 
-func (h *HistoryDB) railRollupLastID() (float64, error) {
-	p, err := h.get("SELECT last_id FROM rail_rollup_progress WHERE singleton = 1")
-	if err != nil || p == nil {
-		return 0, err
-	}
-	return jsNumber(p.Get("last_id")), nil
-}
-
 func (r *dbReader) railRollupLastID() (float64, error) {
 	p, err := r.get("SELECT last_id FROM rail_rollup_progress WHERE singleton = 1")
-	if err != nil || p == nil {
-		return 0, err
-	}
-	return jsNumber(p.Get("last_id")), nil
-}
-
-func (h *HistoryDB) railStationHourlyLastID() (float64, error) {
-	p, err := h.get("SELECT last_id FROM rail_station_hourly_progress WHERE singleton = 1")
 	if err != nil || p == nil {
 		return 0, err
 	}
@@ -216,28 +200,12 @@ func (r *dbReader) railStationHourlyLastID() (float64, error) {
 	return jsNumber(p.Get("last_id")), nil
 }
 
-func (h *HistoryDB) railTripRollupLastID() (float64, error) {
-	p, err := h.get("SELECT last_id FROM rail_trip_rollup_progress WHERE singleton = 1")
-	if err != nil || p == nil {
-		return 0, err
-	}
-	return jsNumber(p.Get("last_id")), nil
-}
-
 func (r *dbReader) railTripRollupLastID() (float64, error) {
 	p, err := r.get("SELECT last_id FROM rail_trip_rollup_progress WHERE singleton = 1")
 	if err != nil || p == nil {
 		return 0, err
 	}
 	return jsNumber(p.Get("last_id")), nil
-}
-
-func (h *HistoryDB) stopVisitsMaxID() (float64, error) {
-	r, err := h.get("SELECT COALESCE(MAX(id), 0) AS id FROM visits")
-	if err != nil || r == nil {
-		return 0, err
-	}
-	return jsNumber(r.Get("id")), nil
 }
 
 func (r *dbReader) stopVisitsMaxID() (float64, error) {
@@ -275,13 +243,9 @@ func railDayCutoff(cutoff float64) (cutoffDate string, boundaryEnd float64) {
 	return cutoffDate, float64(nextDay.UnixMilli())
 }
 
-// getOperatorReport summarises the last `hours` of stop visits per
+// getOperatorReportCtx summarises the last `hours` of stop visits per
 // GTFS-RT operator: totals, punctuality buckets, lines and worst stations.
 // feeds is the pollers' live state (nil when they are off).
-func (h *HistoryDB) getOperatorReport(hours float64, feeds map[string]*Obj) (*Obj, error) {
-	return h.getOperatorReportCtx(context.Background(), hours, feeds)
-}
-
 func (h *HistoryDB) getOperatorReportCtx(ctx context.Context, hours float64, feeds map[string]*Obj) (*Obj, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
@@ -618,13 +582,6 @@ func strOrNil(s string) any {
 	return s
 }
 
-// getOperatorLineReport is one GTFS-RT line's punctuality in the last
-// `hours`: per station and per hour of the day (Europe/Madrid). Stations
-// come back unordered; the server puts them in line order.
-func (h *HistoryDB) getOperatorLineReport(agencyID, line string, hours float64) (*Obj, error) {
-	return h.getOperatorLineReportCtx(context.Background(), agencyID, line, hours)
-}
-
 // addOperatorLineVisits counts the visits in scope per station and, those
 // before hoursUntil, per Madrid hour.
 func (r *dbReader) addOperatorLineVisits(sc visitScan, onTimeMax, hoursUntil float64,
@@ -644,6 +601,9 @@ func (r *dbReader) addOperatorLineVisits(sc visitScan, onTimeMax, hoursUntil flo
 	})
 }
 
+// getOperatorLineReportCtx is one GTFS-RT line's punctuality in the last
+// `hours`: per station and per hour of the day (Europe/Madrid). Stations
+// come back unordered; the server puts them in line order.
 func (h *HistoryDB) getOperatorLineReportCtx(ctx context.Context, agencyID, line string, hours float64) (*Obj, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
@@ -814,16 +774,12 @@ func (h *HistoryDB) getOperatorLineReportCtx(ctx context.Context, agencyID, line
 	return empty, nil
 }
 
-// getRailLineStats is the line header's summary for a train line over the
+// getRailLineStatsCtx is the line header's summary for a train line over the
 // last hours: the shape the single-line view reads for Mataró's lines
 // (totalVisits, avgDelayMins, latePct), with the operator's on-time bound
 // (rail: late means more than OnTimeMaxMins). Early is below -1 min, as in
 // the Dades train report. nil when the operator is unknown or nothing was
 // recorded.
-func (h *HistoryDB) getRailLineStats(agencyID, line string, hours float64) (*Obj, error) {
-	return h.getRailLineStatsCtx(context.Background(), agencyID, line, hours)
-}
-
 func (h *HistoryDB) getRailLineStatsCtx(ctx context.Context, agencyID, line string, hours float64) (*Obj, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {

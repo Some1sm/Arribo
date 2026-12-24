@@ -380,7 +380,7 @@ function buildIndex(rootDir = ROOT) {
   };
 }
 
-const SMALL_GO_FILE = 200;
+const SMALL_GO_FILE = 300;
 
 function formatSummary(index) {
   const out = [];

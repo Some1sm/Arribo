@@ -42,4 +42,6 @@ export interface ServiceToday {
   timetableGap?: boolean;
   /** It has no data for today, and nothing is shown. */
   timetableMissing?: boolean;
+  /** Empty because the only source of the line's times does not answer. */
+  sourceDown?: boolean;
 }

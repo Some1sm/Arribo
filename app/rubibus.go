@@ -22,7 +22,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -316,13 +315,18 @@ func rubibusDirection(op *rtCatalogOp, line, stopID, dest string) int {
 func (t *rubibusTracker) list(now time.Time) []rubibusBus {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	at := make([]LatLon, 0, len(t.buses))
 	out := make([]rubibusBus, 0, len(t.buses))
 	for _, b := range t.buses {
 		if now.Sub(b.seenAt) <= rubibusBusMaxAge && now.Sub(b.movedAt) <= rubibusStillMax {
 			c := *b
 			c.due, c.dueDir = nil, nil
 			out = append(out, c)
+			at = append(at, LatLon{b.lat, b.lon})
 		}
+	}
+	if allAtOnePoint(at, now) {
+		return nil
 	}
 	return out
 }
@@ -339,6 +343,7 @@ type rubibusClient struct {
 	baseURL string
 	http    *http.Client
 	tracker rubibusTracker
+	said    sameAnswers
 
 	mu        sync.Mutex
 	cache     map[string]rubibusCached
@@ -347,8 +352,8 @@ type rubibusClient struct {
 }
 
 var (
-	rubibusLive    atomic.Pointer[rubibusClient]
-	rubibusBackoff = upstreamBackoffConfig{Base: 30 * time.Second, Min: 15 * time.Second, Max: 10 * time.Minute}
+	rubibusLive   atomic.Pointer[rubibusClient]
+	rubibusSource = webSource{"rubibus:" + rubibusHost, upstreamBackoffConfig{Base: 30 * time.Second, Min: 15 * time.Second, Max: 10 * time.Minute}, 2 << 20}
 	// The site refuses a block it does not know: the page may have a new one.
 	errRubibusBlock  = errors.New("HTTP 403")
 	rubibusPortletRe = regexp.MustCompile(`com_ado_portlet_parada_AdoParadaPortlet_INSTANCE_[A-Za-z0-9]+`)
@@ -356,7 +361,7 @@ var (
 
 func newRubibusClient(baseURL string, client *http.Client) *rubibusClient {
 	return &rubibusClient{
-		baseURL: baseURL, http: client, cache: map[string]rubibusCached{},
+		baseURL: baseURL, http: client, cache: map[string]rubibusCached{}, said: sameAnswers{need: 2, age: samePlaceAge},
 		portlet: "com_ado_portlet_parada_AdoParadaPortlet_INSTANCE_xnK9SGISOVAB",
 	}
 }
@@ -364,25 +369,11 @@ func newRubibusClient(baseURL string, client *http.Client) *rubibusClient {
 func rubibusCatalog() *rtCatalogOp { return catalogOp(rubibusAgencyID) }
 
 func (c *rubibusClient) do(req *http.Request) ([]byte, error) {
-	key := "rubibus:" + rubibusHost
-	if upstreamGuard.inCooldown(key) {
-		return nil, errors.New("waiting after a failure")
-	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Arribo transit observatory)")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusForbidden {
+	body, err := rubibusSource.ask(c.http, req)
+	if refused := (*httpStatusError)(nil); errors.As(err, &refused) && refused.code == http.StatusForbidden {
 		return nil, errRubibusBlock
 	}
-	if resp.StatusCode != http.StatusOK {
-		upstreamGuard.recordResponse(key, resp, rubibusBackoff)
-		return nil, &httpStatusError{code: resp.StatusCode}
-	}
-	upstreamGuard.recordSuccess(key)
-	return io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	return body, err
 }
 
 // stopArrivals asks for one stop, or returns the answer of the last seconds.
@@ -401,7 +392,7 @@ func (c *rubibusClient) stopArrivals(ctx context.Context, stopID string, now tim
 	body, err := c.askETAs(ctx, portlet, num)
 	if errors.Is(err, errRubibusBlock) {
 		if !c.refreshPortlet(ctx, num, portlet, now) {
-			upstreamGuard.recordFailure("rubibus:"+rubibusHost, http.StatusForbidden, "", rubibusBackoff)
+			upstreamGuard.recordFailure(rubibusSource.key, http.StatusForbidden, "", rubibusSource.rest)
 			return rubibusCached{}, err
 		}
 		c.mu.Lock()
@@ -415,6 +406,15 @@ func (c *rubibusClient) stopArrivals(ctx context.Context, stopID string, now tim
 	arrs, err := parseRubibusETAs(body, now)
 	if err != nil {
 		return rubibusCached{}, errors.New("unexpected answer")
+	}
+	said := ""
+	for _, a := range arrs {
+		if a.HasPos {
+			said += fmt.Sprintln(a.Line, a.Lat, a.Lon, a.At.Unix()/60)
+		}
+	}
+	if c.said.repeats(stopID, said, now) {
+		return rubibusCached{}, errSameAnswer
 	}
 	got := rubibusCached{at: now, arrs: arrs, bus: c.tracker.observe(rubibusCatalog(), stopID, arrs, now)}
 	for i, a := range arrs {
@@ -524,6 +524,7 @@ func (c *rubibusClient) run(ctx context.Context) {
 				defer rcancel()
 				now := time.Now()
 				_, err := c.stopArrivals(rctx, st.stopID, now)
+				sourcesHealth.note(ctx, srcRubibus, err, now)
 				if err != nil {
 					if fails++; fails == 5 || fails%200 == 0 {
 						log.Printf("[Rubíbus] %d requests failed in a row: %s", fails, movErrText(err))
@@ -561,7 +562,7 @@ func (c *rubibusClient) noteSpeeds(ctx context.Context, buses []rubibusBus) {
 func (b *rubibusBus) feedBus(op *rtCatalogOp) feedBus {
 	out := feedBus{
 		agencyID: rubibusAgencyID, agencyName: rubibusOperator.Name, id: b.id, line: b.line, dir: b.dir,
-		lat: b.lat, lon: b.lon, bearing: b.bearing, hasBrg: b.hasBrg, at: b.seenAt, unofficial: true,
+		lat: b.lat, lon: b.lon, bearing: b.bearing, hasBrg: b.hasBrg, at: positionTime(b.seenAt, b.movedAt), unofficial: true,
 		source: rubibusSourceName, attribution: rubibusAttribution, color: "#007a5a",
 	}
 	if way := profileDirection(op, b.line, b.dir); way != nil {

@@ -363,13 +363,6 @@ func (g *gcData) stopTimesFor(lineID, stopID, dirID int, excludeTerminus bool) (
 	return out, out != nil
 }
 
-// stopTimes is every published departure of Moventis line lineID at
-// Moventis stop stopID; ok is false when the line or the stop is not in the
-// file (the timetable then says nothing about it).
-func (g *gcData) stopTimes(lineID, stopID int) ([]gcStopTime, bool) {
-	return g.stopTimesFor(lineID, stopID, -1, false)
-}
-
 // lineRuns says whether the timetable has any trip of the line on date.
 // The feed has gaps: on 2026-11-23 the C-10's weekday service (184910)
 // had dates only from January 2027, so by the file the C-10 ran no weekday
@@ -591,12 +584,6 @@ func (g *gcData) upcomingDeparturesForDir(lineID, stopID, dirID int, now time.Ti
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Before(out[j]) })
 	return out
-}
-
-// upcomingDepartures returns all published departures of lineID at stopID
-// within [now-2m, now+horizon], sorted chronologically.
-func (g *gcData) upcomingDepartures(lineID, stopID int, now time.Time, horizon time.Duration) []time.Time {
-	return g.upcomingDeparturesForDir(lineID, stopID, -1, now, horizon)
 }
 
 // nearestDepartureForDir finds the published departure of lineID at stopID in

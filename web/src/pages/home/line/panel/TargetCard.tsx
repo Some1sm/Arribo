@@ -107,7 +107,8 @@ function stationEta(station: Station): EtaModel {
   const delay = Number(next?.delayMins ?? 0);
   const kind = live ? 'live' : estimated ? (delay >= 2 ? 'delayed' : delay <= -1 ? 'early' : 'estimated') : 'scheduled';
   const estimateText = delay >= 1 || delay <= -1 ? `${t('dep.estUpstreamTag')} (${delayWords(next)})` : t('dep.estUpstreamTag');
-  const text = !next ? station.failed ? t('stop.noAnswer') : t('stop.noForecast')
+  const silent = station.failed || Boolean(station.service?.sourceDown);
+  const text = !next ? silent ? t('stop.noAnswer') : t('stop.noForecast')
     : next.delayDiscarded ? t('trainPopup.delayDiscarded')
       : next.notSeen ? t('dep.notSeen') : live ? operatorText(station.data, 'rail.forecast')
         : estimated ? estimateText : operatorText(station.data, 'rail.scheduled');
@@ -123,7 +124,7 @@ function stationEta(station: Station): EtaModel {
     }];
   }
   return {
-    big: next?.notSeen ? next.departureTime ?? '--' : next ? (Number(next.minutesAway) <= 0 ? t('common.now') : `${next.minutesAway} min`) : station.failed ? '--' : operatorText(station.data, 'rail.noDepartures'),
+    big: next?.notSeen ? next.departureTime ?? '--' : next ? (Number(next.minutesAway) <= 0 ? t('common.now') : `${next.minutesAway} min`) : silent ? '--' : operatorText(station.data, 'rail.noDepartures'),
     empty: !next,
     clock,
     pill: { class: kind, text },

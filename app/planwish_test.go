@@ -263,6 +263,7 @@ func TestLinesOfACompany(t *testing.T) {
 
 // The trip of a link is in the answer though five better ones leave no room for it.
 func TestPlanOpensTheTripOfALink(t *testing.T) {
+	freezeTrackerClock(t, atNoon(t, "20260615").UnixMilli())
 	ask := wishAsk(t, nil)
 	const at = "&departureDate=2026-06-15&departureTime=11:50"
 	const link = "&trip=rail%7Cgencat_bus:BUS:renumbered:B:S&tripAt=12:25"

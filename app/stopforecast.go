@@ -121,3 +121,43 @@ func boardTimetable(ctx context.Context, agencyID, code, stopID, direction strin
 	}
 	return list
 }
+
+// forecastBoard is a stop's board made of when buses are expected (in order), each
+// with the trip of the timetable it runs, and the timetable after them. nil when
+// none is expected, which leaves the caller with the timetable alone.
+func forecastBoard(ctx context.Context, agencyID, code, direction string, stop rtLineStop, expected []time.Time, source, attribution string, now time.Time) *Obj {
+	if len(expected) == 0 {
+		return nil
+	}
+	timetable := boardTimetable(ctx, agencyID, code, stop.ID, direction, now)
+	known := timetable
+	if lineHoliday(ctx, agencyID, code, serviceNoon(now)) != "" {
+		known = nil
+	}
+	trips := matchForecasts(expected, known)
+	deps := make([]any, 0, railDepShown)
+	last := expected[len(expected)-1].Unix()
+	for i, at := range expected {
+		var trip *railDeparture
+		dest := ""
+		if trips[i] >= 0 {
+			trip = &timetable[trips[i]]
+			dest = trip.Headsign
+			last = max(last, trip.DepartUnix)
+		}
+		deps = append(deps, predictedDeparture(source, at, trip, dest, direction, nil, now))
+	}
+	for i := range timetable {
+		if d := &timetable[i]; d.DepartUnix > last+120 && len(deps) < railDepShown {
+			deps = append(deps, predictedDeparture(source, time.Time{}, d, d.Headsign, direction, nil, now))
+		}
+	}
+	return O(
+		"stop", O("id", stop.ID, "name", stop.Name, "lat", stop.Lat, "lon", stop.Lon, "agencyId", agencyID),
+		"departures", deps,
+		"windowMinutes", float64(railDepWindowSec/60),
+		"source", source,
+		"unofficial", true,
+		"attribution", attribution,
+	)
+}

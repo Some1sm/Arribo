@@ -250,7 +250,7 @@ export default function StopDialogBody() {
                 </Show>
               )}
             >
-              <Show when={rows().length} fallback={<div class="modal-departures-empty">{t('modal.none')}</div>}>
+              <Show when={rows().length} fallback={<Show when={!current()?.board?.sourceDown}><div class="modal-departures-empty">{t('modal.none')}</div></Show>}>
                 <DepartureRows
                   departures={rows()}
                   stopSeq={stopSeq()}

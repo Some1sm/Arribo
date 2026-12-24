@@ -297,5 +297,3 @@ export function createEndpoints(hooks: EndpointHooks) {
     },
   };
 }
-
-export type Endpoints = ReturnType<typeof createEndpoints>;

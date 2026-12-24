@@ -6,6 +6,7 @@ import type { LineColors } from '../common/colors';
 import { LineBadge } from '../common/LineBadge';
 import { clock } from '../common/text';
 import type { Item, Panel } from './items';
+import { byTown, type Timetable, type Timetables } from './timetables';
 
 function Row(props: { item: Item }) {
   return (
@@ -22,12 +23,53 @@ function Row(props: { item: Item }) {
   );
 }
 
+function TimetableRow(props: { item: Timetable; colors: LineColors }) {
+  return (
+    <li class={`tt-row dh-${props.item.tone}`}>
+      <div class="tt-name">
+        <span class="data-health-title">
+          <span class="dh-dot" aria-hidden="true" />
+          <span>{props.item.title}</span>
+        </span>
+        <span class={['data-health-badge', props.item.badge]}>{props.item.badgeText}</span>
+      </div>
+      <ul class="tt-notes">
+        <For each={props.item.notes}>
+          {(note) => (
+            <li class="tt-note">
+              <span class="tt-what">
+                {note.what}
+                <Show when={note.who}><span class="tt-who">{note.who}</span></Show>
+              </span>
+              <Show when={note.days}><span class="tt-days">{note.days}</span></Show>
+              <Show when={note.lines}>
+                {(lines) => (
+                  <ul class="tt-towns">
+                    <For each={byTown(lines(), props.item.agencyId)}>
+                      {(of) => (
+                        <li class="tt-lines">
+                          <Show when={of.town}><span class="tt-town">{of.town}</span></Show>
+                          <For each={of.lines}>{(line) => <LineBadge code={line} agency={props.item.agencyId} colors={props.colors} />}</For>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                )}
+              </Show>
+            </li>
+          )}
+        </For>
+      </ul>
+    </li>
+  );
+}
+
 /** The published timetables that need a look, whatever operator is chosen (nerd mode). */
-export function TimetablesPanel(props: { panel: Panel | null }) {
+export function TimetablesPanel(props: { panel: Timetables | null; colors: LineColors }) {
   return (
     <Show when={props.panel}>
       {(panel) => (
-        <section class="data-health-card nerd-only" aria-labelledby="timetables-title">
+        <section class="data-health-card nerd-only" id="timetables-section" aria-labelledby="timetables-title">
           <div class="data-health-header">
             <div>
               <h3 id="timetables-title" class="data-health-title">{t('dades.ttTitle')}</h3>
@@ -39,9 +81,9 @@ export function TimetablesPanel(props: { panel: Panel | null }) {
               <span class="dh-dot" aria-hidden="true" />
               {panel().summary.text}
             </p>
-            <div class="dh-list">
-              <For each={panel().items}>{(item) => <Row item={item} />}</For>
-            </div>
+            <ul class="tt-list">
+              <For each={panel().items}>{(item) => <TimetableRow item={item} colors={props.colors} />}</For>
+            </ul>
           </div>
         </section>
       )}

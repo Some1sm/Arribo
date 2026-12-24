@@ -21,7 +21,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log"
 	"math"
 	"net/http"
@@ -99,8 +98,10 @@ func parseMonbusTimes(body []byte, now time.Time) ([]monbusSeen, error) {
 			continue
 		}
 		asked, err := time.ParseInLocation("2006-01-02 15:04:05", r.Asked, madrid)
-		if err != nil || asked.Sub(now).Abs() > 10*time.Minute {
+		if err != nil {
 			asked = now
+		} else if asked.Sub(now).Abs() > 10*time.Minute {
+			continue // an old answer, or a clock that is wrong
 		}
 		// The service day is the one on which the trip left before this stop.
 		theoric := time.Unix(int64(r.Theoric), 0).In(madrid)
@@ -159,7 +160,8 @@ func monbusLineCode(op *rtCatalogOp, theirs string) string {
 	return named
 }
 
-// monbusNameShare is how much two names of a stop have in common, 0 to 1.
+// monbusNameShare is how much two names of a stop have in common, 0 to 1. A
+// number alone is nothing beside other words: many streets have a 7.
 func monbusNameShare(a, b string) float64 {
 	words := func(s string) map[string]bool {
 		out := map[string]bool{}
@@ -176,11 +178,15 @@ func monbusNameShare(a, b string) float64 {
 	if len(x) == 0 || len(y) == 0 {
 		return 0
 	}
-	n := 0
+	n, worded := 0, len(x) == 1 && len(y) == 1
 	for w := range x {
 		if y[w] {
 			n++
+			worded = worded || strings.Trim(w, "0123456789") != ""
 		}
+	}
+	if !worded {
+		return 0
 	}
 	return float64(n) / float64(min(len(x), len(y)))
 }
@@ -272,8 +278,8 @@ func (s monbusStop) agencyID() string {
 }
 
 var (
-	monbusLive    atomic.Pointer[monbusClient]
-	monbusBackoff = upstreamBackoffConfig{Base: time.Minute, Min: 30 * time.Second, Max: 30 * time.Minute}
+	monbusLive   atomic.Pointer[monbusClient]
+	monbusSource = webSource{"monbus:" + monbusHost, upstreamBackoffConfig{Base: time.Minute, Min: 30 * time.Second, Max: 30 * time.Minute}, 2 << 20}
 )
 
 func newMonbusClient(baseURL string, client *http.Client, stops []monbusStop) *monbusClient {
@@ -281,27 +287,12 @@ func newMonbusClient(baseURL string, client *http.Client, stops []monbusStop) *m
 }
 
 func (c *monbusClient) ask(ctx context.Context, i int, now time.Time) error {
-	key := "monbus:" + monbusHost
-	if upstreamGuard.inCooldown(key) {
-		return errors.New("waiting after a failure")
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/monbus/"+url.PathEscape(c.stops[i].code), nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Arribo transit observatory)")
 	req.Header.Set("Accept", "application/json")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		upstreamGuard.recordResponse(key, resp, monbusBackoff)
-		return &httpStatusError{code: resp.StatusCode}
-	}
-	upstreamGuard.recordSuccess(key)
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	body, err := monbusSource.ask(c.http, req)
 	if err != nil {
 		return err
 	}
@@ -484,6 +475,7 @@ func (c *monbusClient) step(ctx context.Context, now time.Time) time.Duration {
 	defer cancel()
 	err := c.ask(rctx, i, now)
 	c.fails.note(ctx, "[Monbus]", err)
+	sourcesHealth.note(ctx, srcMonbus, err, now)
 	if err != nil {
 		c.asked[i].failed = now // its turn comes again; what it said before is no newer
 		return min(monbusRequestGap<<min(int(c.fails), 7), monbusQuietEvery)

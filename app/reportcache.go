@@ -88,15 +88,6 @@ func (r *reportEntry) spreadInto(o *Obj) *Obj {
 	return o
 }
 
-// newReportEntry serializes v (a JSON object) as JSON.stringify would.
-func newReportEntry(v any) *reportEntry {
-	e, err := reportEntryFromJSON(toJSON(v))
-	if err != nil {
-		return nil
-	}
-	return e
-}
-
 // isRetainedReportField reports whether top-level key k is read outside
 // hJournalism (which serves respGz directly).
 func isRetainedReportField(k string) bool {

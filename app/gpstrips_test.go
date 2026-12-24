@@ -113,6 +113,24 @@ func TestAnotherLapIsAnotherTrip(t *testing.T) {
 	}
 }
 
+// A line that comes back along the same street: the bus is not later and later on
+// the trip it came with.
+func TestBackAlongTheStreetIsNotTheSameTrip(t *testing.T) {
+	p := testRoad()
+	l := &gpsLine{active: []*gpsTrip{testGpsTrip(p, "a", testDay, 0)}}
+	turn := testDay + 6*testRoadSecs
+	if b := drive(l, p, "1", testDay, testDay, turn, nil); b.trip == nil {
+		t.Fatal("no trip")
+	}
+	for now := turn + 20; now <= turn+2*testRoadSecs; now += 20 {
+		f := testFix(p, "1", testDay, 2*turn-now)
+		f.at = now
+		if b := l.follow(f, nil); b.trip != nil && now > turn+testRoadSecs {
+			t.Fatalf("still on it %d s after it turned round, %.0f s late", now-turn, b.trip.late(b.road.along, b.seen))
+		}
+	}
+}
+
 func TestNoTripWhenTwoFit(t *testing.T) {
 	p := testRoad()
 	// Every 8 minutes, and a bus halfway between.

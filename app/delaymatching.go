@@ -60,7 +60,11 @@ var delayMatches = sync.OnceValue(func() *delayMatching {
 func newDelayMatching(path string) *delayMatching {
 	m := &delayMatching{path: path, lines: map[string]map[string]*delayPhase{}, saved: time.Now()}
 	if b, err := os.ReadFile(path); err == nil {
-		if json.Unmarshal(b, &m.lines) != nil || m.lines == nil {
+		err := json.Unmarshal(b, &m.lines)
+		if err != nil {
+			keepUnreadable(path, err)
+		}
+		if err != nil || m.lines == nil {
 			m.lines = map[string]map[string]*delayPhase{}
 		}
 	}

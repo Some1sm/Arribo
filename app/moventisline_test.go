@@ -434,7 +434,7 @@ func TestMovFetchStopLiveCacheThrottleAndEviction(t *testing.T) {
 	}
 	movOnDemandMu.Unlock()
 
-	p.interactiveUntil = time.Time{}
+	p.interactiveUntil, p.clicksDown = time.Time{}, time.Time{}
 	swapMovHTTP(t, movRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return movResp(http.StatusOK, movTestTwoBuses, nil), nil
 	}))

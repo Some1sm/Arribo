@@ -22,11 +22,6 @@ var (
 	avisosDetailTimeout    = 6 * time.Second
 )
 
-// fetchAvisosDirect is _fetchAvisos: the portal, then the bundled fallback.
-func (t *MataroTracker) fetchAvisosDirect() []any {
-	return t.fetchAvisosDirectCtx(t.w.context())
-}
-
 func (t *MataroTracker) fetchAvisosDirectCtx(ctx context.Context) []any {
 	if ctx == nil {
 		ctx = t.w.context()
@@ -83,10 +78,6 @@ func (t *MataroTracker) fetchAvisosDirectCtx(ctx context.Context) []any {
 	return t.avisosList()
 }
 
-func newAvisosRequest(rawURL string) (*http.Request, error) {
-	return newAvisosRequestCtx(context.Background(), rawURL)
-}
-
 func newAvisosRequestCtx(ctx context.Context, rawURL string) (*http.Request, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -101,12 +92,8 @@ func newAvisosRequestCtx(ctx context.Context, rawURL string) (*http.Request, err
 	return req, nil
 }
 
-// fetchAvisoDetailPage fetches a single Liferay detail page, following at most
+// fetchAvisoDetailPageCtx fetches a single Liferay detail page, following at most
 // one same-host 301/302 redirect while rejecting cross-host redirects.
-func fetchAvisoDetailPage(client *http.Client, detailURL string) (string, string, bool, error) {
-	return fetchAvisoDetailPageCtx(context.Background(), client, detailURL)
-}
-
 func fetchAvisoDetailPageCtx(parent context.Context, client *http.Client, detailURL string) (string, string, bool, error) {
 	if parent == nil {
 		parent = context.Background()
@@ -181,11 +168,6 @@ func fetchAvisoDetailPageCtx(parent context.Context, client *http.Client, detail
 		return title, plain, ok, nil
 	}
 	return "", "", false, errors.New("too many redirects")
-}
-
-// fetchAvisosOnline downloads and parses the portal page; nil on any failure.
-func fetchAvisosOnline() []any {
-	return fetchAvisosOnlineCtx(context.Background())
 }
 
 // fetchAvisosOnlineCtx downloads and parses the portal page and its detail

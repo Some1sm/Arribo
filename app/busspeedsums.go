@@ -6,10 +6,8 @@ package main
 import (
 	"encoding/json"
 	"io"
-	"log"
 	"math"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -113,10 +111,10 @@ func (s *busSpeedStore) load() {
 	}
 	var file busSpeedFile
 	if err := json.Unmarshal(b, &file); err != nil {
-		log.Printf("[Speeds] %s cannot be read, starting anew", filepath.Base(s.path))
+		keepUnreadable(s.path, err)
 		return
 	}
-	oldest := oldestSpeedWeek(time.Now())
+	oldest := oldestSpeedWeek(retentionTime(time.Now()))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, rows := range file {
@@ -160,7 +158,7 @@ func (s *busSpeedStore) save(force bool) {
 		s.mu.Unlock()
 		return
 	}
-	oldest := oldestSpeedWeek(time.Now())
+	oldest := oldestSpeedWeek(retentionTime(time.Now()))
 	rows := map[busSumGroup][]busSumRow{}
 	for k, v := range s.sums.m {
 		if s.sums.texts[k.week] < oldest {

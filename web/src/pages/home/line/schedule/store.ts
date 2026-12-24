@@ -18,7 +18,6 @@ const [state, setState] = createSignal<ScheduleState>({ status: 'idle' });
 const [day, setDay] = createSignal<DayType | null>(null);
 const [dir, setDir] = createSignal<string | null>(null);
 export const scheduleState = state;
-export const chosenDay = day;
 
 const request = new LatestRequest();
 let loaded: { line: string; stop: string; on: string; data: LineSchedule } | null = null;

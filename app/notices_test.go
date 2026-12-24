@@ -290,6 +290,7 @@ func closedLineEnv(t *testing.T) *Worker {
 }
 
 func TestPlannerMindsAClosedSectionAndStop(t *testing.T) {
+	freezeTrackerClock(t, atNoon(t, "20261222").UnixMilli())
 	loadHolidays("../src/data/holidays.json")
 	k := closedLineEnv(t)
 	section := railAlert{ID: "1", AgencyID: "renfe_rodalies", Lines: []string{"R9"}, URL: "https://x.example/n",

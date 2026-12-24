@@ -588,8 +588,6 @@ func jsRound(x float64) float64 {
 	return r
 }
 
-func jsRoundTo(x float64, factor float64) float64 { return jsRound(x*factor) / factor }
-
 // toFixed is Number.prototype.toFixed(digits): exact decimal value of the
 // double, ties rounded away from zero ("pick the larger n").
 func toFixed(x float64, digits int) string {

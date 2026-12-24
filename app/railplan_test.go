@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
-	"math/rand"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -122,87 +121,6 @@ func TestCombineRailLegs3AndTwoTransfersJSON(t *testing.T) {
 	if legs, _ := j.Get("legs").([]any); len(legs) != 3 {
 		t.Fatalf("expected 3 JSON legs, got %d", len(legs))
 	}
-}
-
-func makeSyntheticRailData(seed int64, nFirst, nMiddle, nSecond, nHubs int) (first, middle, second []railLeg, origins, dests map[string]railEnd, depart int64) {
-	rng := rand.New(rand.NewSource(seed))
-	depart = 1_800_000_000
-	origins = map[string]railEnd{
-		"renfe\x00ORG1": {Agency: "renfe", StopID: "ORG1", Name: "Origin 1", Lat: 41.53, Lon: 2.44, WalkM: 120},
-		"fgc\x00ORG2":   {Agency: "fgc", StopID: "ORG2", Name: "Origin 2", Lat: 41.531, Lon: 2.441, WalkM: 80},
-	}
-	dests = map[string]railEnd{
-		"renfe\x00DST1": {Agency: "renfe", StopID: "DST1", Name: "Dest 1", Lat: 41.35, Lon: 2.05, WalkM: 150},
-		"fgc\x00DST2":   {Agency: "fgc", StopID: "DST2", Name: "Dest 2", Lat: 41.351, Lon: 2.051, WalkM: 60},
-	}
-	type hub struct {
-		agency, stop, key string
-		lat, lon          float64
-	}
-	hubs := make([]hub, 0, nHubs)
-	for i := 0; i < nHubs; i++ {
-		ag := "renfe"
-		if i%2 == 1 {
-			ag = "fgc"
-		}
-		// Group pairs of hubs within ~120 m of each other so cross-operator walks trigger,
-		// while spacing groups > 2 km apart.
-		grp := i / 2
-		lat := 41.38 + float64(grp)*0.025 + float64(i%2)*0.0008
-		lon := 2.15 + float64(grp%5)*0.025 + float64(i%2)*0.0006
-		st := fmt.Sprintf("H%02d", i)
-		hubs = append(hubs, hub{agency: ag, stop: st, key: ag + ":" + st, lat: lat, lon: lon})
-	}
-
-	first = make([]railLeg, 0, nFirst)
-	for i := 0; i < nFirst; i++ {
-		h := hubs[rng.Intn(len(hubs))]
-		oKey, oAg, oSt, oLat, oLon := "renfe:ORG1", "renfe", "ORG1", 41.53, 2.44
-		if i%3 == 0 {
-			oKey, oAg, oSt, oLat, oLon = "fgc:ORG2", "fgc", "ORG2", 41.531, 2.441
-		}
-		board := depart + int64(rng.Intn(7200))
-		dur := int64(600 + rng.Intn(2400))
-		delay := int64(rng.Intn(300))
-		first = append(first, railLeg{
-			Agency: oAg, Trip: fmt.Sprintf("F%04d", i), Line: "R1",
-			BoardStop: oSt, BoardKey: oKey, BoardLat: oLat, BoardLon: oLon,
-			AlightStop: h.stop, AlightKey: h.key, AlightLat: h.lat, AlightLon: h.lon,
-			Board: board, Alight: board + dur, Delay: delay, Stops: 4,
-		})
-	}
-	middle = make([]railLeg, 0, nMiddle)
-	for i := 0; i < nMiddle; i++ {
-		h1 := hubs[rng.Intn(len(hubs))]
-		h2 := hubs[rng.Intn(len(hubs))]
-		board := depart + int64(900+rng.Intn(9000))
-		// Mix fast express and slow local runs so later departures can overtake earlier ones.
-		dur := int64(300 + rng.Intn(2700))
-		middle = append(middle, railLeg{
-			Agency: h1.agency, Trip: fmt.Sprintf("M%04d", i), Line: "B1",
-			BoardStop: h1.stop, BoardKey: h1.key, BoardLat: h1.lat, BoardLon: h1.lon,
-			AlightStop: h2.stop, AlightKey: h2.key, AlightLat: h2.lat, AlightLon: h2.lon,
-			Board: board, Alight: board + dur, Delay: int64(rng.Intn(180)), Stops: 3,
-		})
-	}
-	second = make([]railLeg, 0, nSecond)
-	for i := 0; i < nSecond; i++ {
-		h := hubs[rng.Intn(len(hubs))]
-		dAg, dSt, dKey, dLat, dLon := "renfe", "DST1", "renfe:DST1", 41.35, 2.05
-		if i%2 == 1 {
-			dAg, dSt, dKey, dLat, dLon = "fgc", "DST2", "fgc:DST2", 41.351, 2.051
-		}
-		board := depart + int64(1200+rng.Intn(14400))
-		// Wide duration spread so express trains frequently overtake local trains.
-		dur := int64(400 + rng.Intn(3200))
-		second = append(second, railLeg{
-			Agency: dAg, Trip: fmt.Sprintf("S%04d", i), Line: "R4",
-			BoardStop: h.stop, BoardKey: h.key, BoardLat: h.lat, BoardLon: h.lon,
-			AlightStop: dSt, AlightKey: dKey, AlightLat: dLat, AlightLon: dLon,
-			Board: board, Alight: board + dur, Delay: int64(rng.Intn(240)), Stops: 5,
-		})
-	}
-	return first, middle, second, origins, dests, depart
 }
 
 func TestCombineRailLegs_ExpressOvertakingLocal(t *testing.T) {
@@ -760,7 +678,7 @@ func TestRailLegsQuery(t *testing.T) {
 				"t_nextday,00:50:00,00:50:00,STA_A,1\n" +
 				"t_nextday,01:05:00,01:05:00,STA_B,2\n",
 			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
-				"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+				"ALL,1,1,1,1,1,1,1,20260101,20351231\n",
 		}
 		tt, _ := importRailPlanTestTimetable(t, t.TempDir(), "fgc", feed)
 
@@ -1020,7 +938,7 @@ func TestRailLegsQuery(t *testing.T) {
 			"stops.txt":      calDatesFeed["stops.txt"],
 			"stop_times.txt": calDatesFeed["stop_times.txt"],
 			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
-				"WDAY,1,1,1,1,1,0,0,20260101,20261231\n",
+				"WDAY,1,1,1,1,1,0,0,20260101,20351231\n",
 		}
 		ttCal, _ := importRailPlanTestTimetable(t, t.TempDir(), "fgc", calFeed)
 		calSunLegs, err := ttCal.railLegsQueryWithPlatforms(ctx, "fgc", []string{"STA_A"}, true, sunFrom, sunTo)
@@ -1155,7 +1073,7 @@ func TestRailLegsQuery(t *testing.T) {
 				"t_bus,10:35:00,10:35:00,S3,3\n" +
 				"t_bus,10:40:00,10:40:00,S4,4\n",
 			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
-				"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+				"ALL,1,1,1,1,1,1,1,20260101,20351231\n",
 		}
 		tt, _ := importRailPlanTestTimetable(t, t.TempDir(), "gencat_bus", feed)
 
@@ -1244,7 +1162,7 @@ func TestRailLegsQuery(t *testing.T) {
 				"t_other_2,10:25:00,10:25:00,S1,1\n" +
 				"t_other_2,10:30:00,10:30:00,S2,2\n",
 			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
-				"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+				"ALL,1,1,1,1,1,1,1,20260101,20351231\n",
 		}
 		tt, _ := importRailPlanTestTimetable(t, t.TempDir(), "gencat_bus", feed)
 		from := time.Date(2026, 5, 12, 9, 30, 0, 0, madrid).Unix()
@@ -1370,7 +1288,7 @@ func TestRailPlanOp(t *testing.T) {
 			"t_mat_day,10:15:00,10:15:00,MAT_1,1\n" +
 			"t_mat_day,10:25:00,10:25:00,MAT_2,2\n",
 		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
-			"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+			"ALL,1,1,1,1,1,1,1,20260101,20351231\n",
 	}
 	k := setupRailPlanTestEnv(t, "fgc", feed)
 
@@ -1641,7 +1559,7 @@ func TestRailPlanOpAMBTripVehiclesLiveDelay(t *testing.T) {
 			"amb_t1,10:15:00,10:15:00,AMB_A,1\n" +
 			"amb_t1,10:30:00,10:30:00,AMB_B,2\n",
 		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
-			"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+			"ALL,1,1,1,1,1,1,1,20260101,20351231\n",
 	}
 	k := setupRailPlanTestEnv(t, ambAgencyID, feed)
 
@@ -2000,7 +1918,7 @@ func buildSyntheticMultiAgencyFeeds(tripsPerLine int) (map[string]map[string]str
 			"stops.txt":      stopsB.String(),
 			"stop_times.txt": stimesB.String(),
 			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
-				"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+				"ALL,1,1,1,1,1,1,1,20260101,20351231\n",
 		}
 	}
 	return feeds, agencies
@@ -2100,7 +2018,7 @@ func TestRailPlanOpMultiAgency(t *testing.T) {
 				"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
 					"t_r1,10:10:00,10:10:00,ORIG,1\n" +
 					"t_r1,10:30:00,10:30:00,HUB1,2\n",
-				"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,20260101,20261231\n",
+				"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,20260101,20351231\n",
 			},
 			ambAgencyID: {
 				"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nAMB,AMB,http://example.com,Europe/Madrid\n",
@@ -2112,7 +2030,7 @@ func TestRailPlanOpMultiAgency(t *testing.T) {
 				"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
 					"t_b1,10:40:00,10:40:00,HUB1_B,1\n" +
 					"t_b1,11:10:00,11:10:00,HUB2_B,2\n",
-				"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,20260101,20261231\n",
+				"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,20260101,20351231\n",
 			},
 			"fgc": {
 				"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nFGC,FGC,http://example.com,Europe/Madrid\n",
@@ -2124,7 +2042,7 @@ func TestRailPlanOpMultiAgency(t *testing.T) {
 				"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
 					"t_s1,11:20:00,11:20:00,HUB2,1\n" +
 					"t_s1,11:45:00,11:45:00,DEST,2\n",
-				"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,20260101,20261231\n",
+				"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,20260101,20351231\n",
 			},
 		}
 		k, _ := setupMultiAgencyRailPlanEnv(t, feeds)
@@ -2377,7 +2295,7 @@ func buildMultiStopRailTimetable(tb testing.TB, numStops, tripsPerStop, stopsPer
 	if _, err := tx.Exec(`INSERT INTO routes VALUES ('ag','R1','ag','R1','Line 1',2,'0055AA','FFFFFF')`); err != nil {
 		tb.Fatalf("insert route: %v", err)
 	}
-	if _, err := tx.Exec(`INSERT INTO calendar VALUES ('ag','ALL',1,1,1,1,1,1,1,'20260101','20261231')`); err != nil {
+	if _, err := tx.Exec(`INSERT INTO calendar VALUES ('ag','ALL',1,1,1,1,1,1,1,'20260101','20351231')`); err != nil {
 		tb.Fatalf("insert calendar: %v", err)
 	}
 
@@ -2717,7 +2635,7 @@ func TestRailLegsQueryWithPlatformsAndPlatformHelpersEdgeCases(t *testing.T) {
 		CREATE TABLE stop_times (trip_id TEXT, stop_id TEXT, stop_sequence INT, arrival_sec INT, departure_sec INT);
 		INSERT INTO routes VALUES ('R1', 'R1', 'Line 1', 2, '', '');
 		INSERT INTO stops VALUES ('S0', 'Stop 0', 41.50, 2.40, '', '', ''), ('S1', 'Stop 1', 41.51, 2.41, '', '', '');
-		INSERT INTO calendar VALUES ('S1', 1, 1, 1, 1, 1, 1, 1, '20260101', '20261231');
+		INSERT INTO calendar VALUES ('S1', 1, 1, 1, 1, 1, 1, 1, '20260101', '20351231');
 		INSERT INTO trips VALUES ('t_null', 'R1', 'S1', 0, 'NullTrip', ''), ('t_ok', 'R1', 'S1', 0, 'OkTrip', '');
 		INSERT INTO stop_times VALUES ('t_null', 'S0', 1, NULL, NULL), ('t_null', 'S1', 2, 30000, 30000);
 		INSERT INTO stop_times VALUES ('t_ok', 'S0', 1, 29000, 29000), ('t_ok', 'S1', 2, 30000, 30000);

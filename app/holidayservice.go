@@ -69,8 +69,7 @@ type holidayFix struct {
 
 type holidayFinder struct {
 	services map[string]*serviceDays
-	names    []string // of the services, in order
-	holidays []time.Time
+	names    []string        // of the services, in order
 	known    map[string]bool // dates on which the file has any service
 }
 

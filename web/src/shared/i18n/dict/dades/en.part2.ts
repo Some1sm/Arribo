@@ -459,7 +459,5 @@ export default {
   'dades.gpsModeStop': 'Per stop (predictions)',
   'ops.sectionTitle': 'Operators',
   'ops.sectionSubtitle': 'On time: up to 5 min late for trains, 3 min for buses and trams. Each card says where the delay comes from.',
-  'ops.periodAria': 'Period',
-  'ops.period24h': '24 h',
   'dades.searchAriaLabel': 'Search incidents',
 } as const;

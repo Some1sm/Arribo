@@ -1,7 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setLang } from '../../src/shared/i18n/runtime';
 import { reply } from '../helpers';
-import { $, $$, asked, click, closeDades, INCIDENTS, JOURNALISM, openDades, settle, waitFor } from './fixtures';
+import { $, $$, asked, click, closeDades, HEALTH, INCIDENTS, JOURNALISM, LINES, openDades, settle, waitFor } from './fixtures';
 
 vi.mock('../../src/map/gapsMap', () => ({
   createGapsMap: () => ({ setTheme() {}, show() {}, select() {}, focus() {}, drawPaths() {}, highlight() {}, destroy() {} }),
@@ -27,6 +28,41 @@ const accessibleTables = () => {
   }
   expect($$('th[role=button], td[role=button], tr[role=button]')).toEqual([]);
 };
+
+describe('the published timetables', () => {
+  const ending = { agencyId: 'x', name: 'X', status: 'expired', effectiveEndDate: '2026-05-11' };
+
+  it('are in GPS & Health only', async () => {
+    await openDades('', { '/api/data-health': { ...HEALTH, gtfsFeeds: [ending] } });
+    expect($('#timetables-section')).toBeNull();
+    await click('#tab-dades-signal');
+    expect($('#timetables-section .tt-row').textContent).toContain('X');
+  });
+
+  it('are one row per operator and one line per warning, with the codes people know and their town', async () => {
+    const line = (id: string, code: string, name: string) => ({ id, code, name, agencyId: 'towns', color: '#008000' });
+    await openDades('?view=signal', {
+      '/api/lines': { ...LINES, lines: [...LINES.lines, line('AAA-L1', 'L1', 'Alfa · Centre'), line('BBB-L1', 'L1', 'Beta · Port'), line('AAA-L4', 'L4', 'Alfa · Platja'), line('L1819', 'N83', 'Alfa - Beta')] },
+      '/api/data-health': { ...HEALTH, gtfsFeeds: [
+        { agencyId: 'towns', name: 'Towns', status: 'ok', linesEnding: [{ date: '2026-12-26', lines: ['L1819'] }, { date: '2026-12-31', lines: ['AAA-L1', 'AAA-L4', 'BBB-L1'] }] },
+        ending,
+      ] },
+    });
+    const rows = $$('.tt-row');
+    expect(rows.map((r) => [r.querySelector('.data-health-title')!.textContent, r.querySelectorAll('.tt-note').length])).toEqual([['X', 1], ['Towns', 2]]);
+    expect([...rows[1]!.querySelectorAll('.tt-lines')].map((l) => [...l.children].map((c) => c.textContent!.trim()))).toEqual([['N83'], ['Alfa', 'L1', 'L4'], ['Beta', 'L1']]);
+  });
+
+  it('and every other part of the page have their place in the order: one without it goes above the title', async () => {
+    await openDades('?view=signal', { '/api/data-health': { ...HEALTH, gtfsFeeds: [ending] } });
+    await waitFor('#gps-gaps-section');
+    const css = readFileSync('src/styles/dades/rework.css', 'utf8');
+    const placed = [...css.matchAll(/([^{}]*)\{\s*order: [1-9]/g)].map((m) => m[1]!.replace(/\/\*.*?\*\//gs, '').trim()).join(',');
+    expect(placed).toContain('#dades-partial-note'); // shown only when part of the period is missing
+    const lost = [...$('#main-content').children].filter((e) => !e.matches(placed) && !e.classList.contains('sr-only'));
+    expect(lost.map((e) => e.id || e.className)).toEqual([]);
+  });
+});
 
 describe('/dades overview and rankings', () => {
   it('draws labelled tables, scroll regions and the hourly figure', async () => {

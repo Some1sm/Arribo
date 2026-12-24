@@ -45,50 +45,6 @@ func (p *movPoller) effectiveGapLocked() time.Duration {
 	return gap
 }
 
-// getInteractive fetches a stop's live predictions for an interactive user
-// click without blocking on the background crawler's 11 s movMinGap. It still
-// respects site-level throttling (throttledUntil) and spaces interactive
-// requests 800 ms apart.
-func (p *movPoller) getInteractive(ctx context.Context, path string) ([]byte, error) {
-	var wait time.Duration
-	throttled, late := false, false
-	func() {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		if time.Now().Before(p.throttledUntil) {
-			throttled = true
-			return
-		}
-		wait = time.Until(p.interactiveUntil)
-		nextAt := time.Now()
-		if wait > 0 {
-			nextAt = nextAt.Add(wait)
-			if deadline, ok := ctx.Deadline(); ok && nextAt.After(deadline) {
-				late = true // nobody will be waiting: the turn is for another
-				return
-			}
-		}
-		p.interactiveUntil = nextAt.Add(movInteractiveGap)
-	}()
-	if throttled {
-		return nil, errMovThrottled
-	}
-	if late {
-		return nil, context.DeadlineExceeded
-	}
-	if wait > 0 {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(wait):
-		}
-		if p.heldBack() {
-			return nil, errMovThrottled
-		}
-	}
-	return p.doGet(ctx, path, false)
-}
-
 // clickFailed counts a visitor's request that failed; the poller's turn stays.
 func (p *movPoller) clickFailed(err error) {
 	p.mu.Lock()

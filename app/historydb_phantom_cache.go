@@ -63,14 +63,6 @@ type vehicleSampleCache struct {
 	totalRows    int
 }
 
-func (rdr *dbReader) loadVehicleSampleCache(windows []vehicleTimeWindow, needSchedTime bool) (*vehicleSampleCache, error) {
-	return rdr.loadVehicleSampleCacheWithCap(windows, needSchedTime, phantomCacheMaxTotalRows)
-}
-
-func (rdr *dbReader) loadVehicleSampleCacheWithCap(windows []vehicleTimeWindow, needSchedTime bool, maxTotalRows int) (*vehicleSampleCache, error) {
-	return rdr.loadVehicleRanges(mergeVehicleWindows(windows), needSchedTime, maxTotalRows)
-}
-
 // mergeVehicleWindows joins the windows of each vehicle that overlap, sorted
 // by vehicle and start.
 func mergeVehicleWindows(windows []vehicleTimeWindow) []mergedVehicleRange {
@@ -236,37 +228,6 @@ func (c *vehicleSampleCache) sliceSamples(rdr *dbReader, vehicleID string, fromT
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
-	}
-	return out, nil
-}
-
-func (c *vehicleSampleCache) slice(rdr *dbReader, vehicleID string, fromTs, toTs float64, needSchedTime bool) ([]*Obj, error) {
-	samples, err := c.sliceSamples(rdr, vehicleID, fromTs, toTs, needSchedTime)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]*Obj, len(samples))
-	for k, s := range samples {
-		if s.hasSchedTime {
-			out[k] = O(
-				"vehicleId", s.vehicleID,
-				"lineCode", s.lineCode,
-				"direction", s.direction,
-				"delayMins", s.delayMins,
-				"timestamp", s.timestamp,
-				"stopName", s.stopName,
-				"scheduledTime", s.scheduledTime,
-			)
-		} else {
-			out[k] = O(
-				"vehicleId", s.vehicleID,
-				"lineCode", s.lineCode,
-				"direction", s.direction,
-				"delayMins", s.delayMins,
-				"timestamp", s.timestamp,
-				"stopName", s.stopName,
-			)
-		}
 	}
 	return out, nil
 }

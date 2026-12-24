@@ -274,11 +274,6 @@ func findDedicatedCodeOverlap(agencyID, norm string, prof *rtLineProfile, candSa
 	return "", false
 }
 
-func hasDedicatedCodeOverlap(agencyID, norm string, prof *rtLineProfile, candSamples, candStops [][2]float64, dedicated *dedicatedBusIndex) bool {
-	_, ok := findDedicatedCodeOverlap(agencyID, norm, prof, candSamples, candStops, dedicated)
-	return ok
-}
-
 // busCatalogDuplicateSuperseder reports whether a bus route duplicates an
 // already emitted higher-precedence bus route in dedicated and returns the
 // superseding operator ID.
@@ -320,7 +315,7 @@ func busCatalogDuplicateSuperseder(agencyID, code, displayCode, subAgency string
 // isBusCatalogDuplicate reports whether a bus route duplicates an already
 // emitted higher-precedence bus route in dedicated.
 //
-// For gencat_bus it delegates to isGencatBusDuplicate (checking both
+// For gencat_bus it delegates to gencatBusDuplicateSuperseder (checking both
 // displayCode and code when they differ, including multi-token/L-prefix
 // variants and sub-agency stop-overlap deduplication).
 //
@@ -406,6 +401,18 @@ func twinOfTownLine(candStops [][2]float64, dedicated *dedicatedBusIndex) bool {
 
 // gencatBusDuplicateSuperseder reports whether a gencat_bus route duplicates an
 // already registered dedicated bus line and returns the superseding operator ID.
+//
+// First, it checks normalized code candidates (including multi-token splits
+// such as "424 425" / "591 BUC") with geographic proximity guards so
+// neighboring towns reusing generic codes (e.g. Vila-seca L11/L33 vs Reus, El
+// Vendrell L1/L2 vs Calafell) are never shadowed. A code that only matches with
+// an "L" added or taken away ("1361" vs "L1361", but also L63 vs TMB's 63) must
+// share its stops too.
+//
+// Second, when the route's GTFS sub-agency maps to loaded dedicated operators,
+// it checks stop-level overlap against each single dedicated line of those
+// operators, requiring both at least 2 distinct matched stops within 0.5 km and
+// at least 50% coverage of the candidate's distinct stops.
 func gencatBusDuplicateSuperseder(displayCode, subAgency string, prof *rtLineProfile, dedicated *dedicatedBusIndex) (string, bool) {
 	if dedicated == nil || prof == nil {
 		return "", false
@@ -458,25 +465,6 @@ func gencatBusDuplicateSuperseder(displayCode, subAgency string, prof *rtLinePro
 		}
 	}
 	return "", false
-}
-
-// isGencatBusDuplicate reports whether a gencat_bus route duplicates an already
-// registered dedicated bus line.
-//
-// First, it checks normalized code candidates (including multi-token splits
-// such as "424 425" / "591 BUC") with geographic proximity guards so
-// neighboring towns reusing generic codes (e.g. Vila-seca L11/L33 vs Reus, El
-// Vendrell L1/L2 vs Calafell) are never shadowed. A code that only matches with
-// an "L" added or taken away ("1361" vs "L1361", but also L63 vs TMB's 63) must
-// share its stops too.
-//
-// Second, when the route's GTFS sub-agency maps to loaded dedicated operators,
-// it checks stop-level overlap against each single dedicated line of those
-// operators, requiring both at least 2 distinct matched stops within 0.5 km and
-// at least 50% coverage of the candidate's distinct stops.
-func isGencatBusDuplicate(displayCode, subAgency string, prof *rtLineProfile, dedicated *dedicatedBusIndex) bool {
-	_, dup := gencatBusDuplicateSuperseder(displayCode, subAgency, prof, dedicated)
-	return dup
 }
 
 type busDedupRouteKey struct {

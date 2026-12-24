@@ -1,6 +1,10 @@
 package main
 
-import "strconv"
+import (
+	"context"
+	"strconv"
+	"time"
+)
 
 // Sagalés answers a request for either direction with the buses of both, and
 // says in each trip which one it is on. Filing them under the direction asked
@@ -81,4 +85,79 @@ func (p *sagalesPoller) dirBusesLocked(routeID, dirID int) []sagalesBus {
 		return kept
 	}
 	return list
+}
+
+// onePlace is whether the buses of all lines, asked for one line at a time, are
+// said to be at one point. None of them is shown then.
+func (p *sagalesPoller) onePlace(buses []sagalesBus, nowMs int64) bool {
+	if len(buses) == 0 {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.said == nil {
+		p.said = map[string]sagalesBus{}
+	}
+	for _, b := range buses {
+		p.said[b.VehicleID] = b
+	}
+	at := make([]LatLon, 0, len(p.said))
+	for id, b := range p.said {
+		if nowMs-b.ObservedMs > sagalesStaleSec*1000 {
+			delete(p.said, id)
+			continue
+		}
+		at = append(at, LatLon{b.Lat, b.Lon})
+	}
+	if !allAtOnePoint(at, time.UnixMilli(nowMs)) {
+		return false
+	}
+	for key := range p.buses {
+		p.buses[key] = nil
+	}
+	return true
+}
+
+// sagalesNews is what tells a source that repeats old answers from lines whose
+// buses have gone home: Sagalés goes on listing the last ones of a line for hours.
+type sagalesNews struct {
+	old   map[string]bool // lines whose buses were all too old, since the last new one
+	fresh time.Time       // when any line last had a new one
+	round int             // and in which round of questions
+}
+
+const (
+	sagalesOldLines = 3
+	sagalesNoNews   = 10 * time.Minute // each line with buses is asked every two
+)
+
+// noteAge remembers when no line has any news: a whole round without any, in
+// which every line with buses was asked, or a long while. The map drops an old
+// bus at once, so an empty board must not wait long to say why. In the morning
+// the buses of yesterday are still listed until the first ones leave.
+func (p *sagalesPoller) noteAge(ctx context.Context, code string, buses []sagalesBus, now time.Time) {
+	newest := int64(0)
+	for _, b := range buses {
+		newest = max(newest, b.ObservedMs)
+	}
+	day := now.In(madrid)
+	first := time.Date(day.Year(), day.Month(), day.Day(), 6, 0, 0, 0, madrid)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case len(buses) == 0:
+		delete(p.news.old, code)
+	case now.UnixMilli()-newest <= sagalesStaleSec*1000:
+		p.news = sagalesNews{fresh: now, round: p.cycles}
+		sourcesHealth.note(ctx, srcSagales+oldAnswers, nil, now)
+	case day.Hour() >= 10 || newest >= first.UnixMilli():
+		if p.news.old == nil {
+			p.news.old = map[string]bool{}
+		}
+		p.news.old[code] = true
+		aRound := p.cycles-p.news.round >= 2 // the one of the last news had begun before it
+		if len(p.news.old) >= min(sagalesOldLines, len(p.lines)) && (aRound || now.Sub(p.news.fresh) >= sagalesNoNews) {
+			sourcesHealth.note(ctx, srcSagales+oldAnswers, errOldAnswer, now)
+		}
+	}
 }

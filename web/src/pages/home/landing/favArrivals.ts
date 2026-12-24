@@ -103,7 +103,7 @@ export function createFavArrivals() {
   async function place(page: string): Promise<Arrival> {
     try {
       const board = await ask<StopBoard>(stopBoardUrl(page));
-      if (!board?.success) return { status: 'error', departures: [] };
+      if (!board?.success || board.sourceDown && !board.departures.length) return { status: 'error', departures: [] };
       return {
         status: 'ok',
         ...(board.livePending ? { pending: true } : {}),
@@ -122,7 +122,7 @@ export function createFavArrivals() {
     try {
       const res = await ask<{ success?: boolean; data?: Board }>(
         `/api/line/${encodeURIComponent(lineRef)}/stop/${encodeURIComponent(stopId)}/departures?direction=both`);
-      if (!res?.success || !res.data || res.data.error) return { status: 'error', departures: [] };
+      if (!res?.success || !res.data || res.data.error || res.data.sourceDown) return { status: 'error', departures: [] };
       const code = meta?.code || lineRef.split(':').pop()!;
       return {
         status: 'ok',

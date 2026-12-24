@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -363,9 +362,9 @@ func acquireNominatimSlot(ctx context.Context) error {
 
 func fetchNominatimCatalonia(ctx context.Context, query string, limit int) ([]geocodeHit, error) {
 	query = truncateGeocodeQuery(strings.TrimSpace(query))
-	backoffKey := "nominatim:" + upstreamHostKey(geocodeBase)
-	if upstreamGuard.inCooldown(backoffKey) {
-		return nil, &httpStatusError{http.StatusTooManyRequests}
+	src := webSource{"nominatim:" + upstreamHostKey(geocodeBase), upstreamBackoffConfig{Base: 10 * time.Second, Min: 5 * time.Second, Max: 5 * time.Minute}, 512 << 10}
+	if src.resting() {
+		return nil, &httpStatusError{code: http.StatusTooManyRequests}
 	}
 	if err := acquireNominatimSlot(ctx); err != nil {
 		return nil, err
@@ -393,21 +392,7 @@ func fetchNominatimCatalonia(ctx context.Context, query string, limit int) ([]ge
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Accept-Language", "ca,es,en")
 
-	resp, err := geocodeHTTP.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		upstreamGuard.recordResponse(backoffKey, resp, upstreamBackoffConfig{
-			Base: 10 * time.Second,
-			Min:  5 * time.Second,
-			Max:  5 * time.Minute,
-		})
-		return nil, &httpStatusError{resp.StatusCode}
-	}
-	upstreamGuard.recordSuccess(backoffKey)
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+	body, err := src.ask(geocodeHTTP, req)
 	if err != nil {
 		return nil, err
 	}

@@ -91,8 +91,10 @@ setup and contracts; verify disagreements against source, not fixed source-line 
 The server is the Go program in [app/](app/README.md) (one binary; the former Node
 backend was removed on 2026-11-13 after the port was verified against it).
 
-- [server.go](app/server.go) (+ [server_probes.go](app/server_probes.go), [express.go](app/express.go), [qs.go](app/qs.go)):
-  routes, compatibility APIs, fleet SSE, lock-free probe snapshots, readiness, shutdown.
+- [server.go](app/server.go): the table of routes. What answers them is in `app/server_*.go` by subject (catalog,
+  boards, plan, reports, incidents, gaps, diagnostics), with the fleet stream ([server_sse.go](app/server_sse.go)), start
+  and shutdown ([server_start.go](app/server_start.go)), lock-free probe snapshots ([server_probes.go](app/server_probes.go));
+  [express.go](app/express.go), [sendfile.go](app/sendfile.go) and [qs.go](app/qs.go) are what Express did.
 - [bridge.go](app/bridge.go): worker supervisor and historical RPC.
 - [worker.go](app/worker.go), [worker_shutdown.go](app/worker_shutdown.go), and [ingestion.go](app/ingestion.go): SIRI polling,
   notices, reports, persistence, bounded worker persistence shutdown. The worker is a second *world* in the same process.
@@ -162,7 +164,7 @@ backend was removed on 2026-11-13 after the port was verified against it).
 - **A displayed or planned timetable time is the published time of that trip at that stop (`dayTrips`).**
   The median profile (`dayStopTravelSec`) is for position interpolation only. Call sites
   displaying or planning arrivals must query per-trip times (`getDeparturesForStop`,
-  `getTripsServingStop`, `getTripStopTime`) rather than adding median cumulative offsets to
+  `getTripsServingStop`, `tripStopTimeFrom`) rather than adding median cumulative offsets to
   origin departure times.
 - **A live bus may hide its own trip on the board, never a neighbour's.**
   `compileStopDepartures` merges real vehicles into the published grid, and that
@@ -352,7 +354,7 @@ backend was removed on 2026-11-13 after the port was verified against it).
   `max-width` container. Do not unify these — the centred layout is correct for the
   document pages.
 - **A measured delay is timed on the trip the operator's delay points to, never on the
-  nearest departure.** `flushVisit` in [ingestion.go](app/ingestion.go) subtracts
+  nearest departure.** `flushVisit` in [ingestionvisits.go](app/ingestionvisits.go) subtracts
   the published time of `visit.scheduledTime` (recovered by `tripMatcher.matchTrip` WITH the
   feed delay) from our own passing time. Matching the passing time to the nearest departure
   caps every delay at half a headway: on 29 Sep 2026 production it turned 662 visits with an
@@ -453,15 +455,15 @@ backend was removed on 2026-11-13 after the port was verified against it).
   (`feed_wide`, the operator's feed stalled) are stored but kept off the /dades map;
   longer ones, line changes and fixes without a fleet number (the SIRI client's placeholder
   `Bus`, shared by every bus sent without `<VehicleRef>`) are not gaps. `/api/analytics/gps-gaps` groups the rest into
-  hotspots by distance (within 100 m of a hotspot's centre, `geo.go`;
+  hotspots by distance (within 100 m of a hotspot's centre, `gapgeometry.go`;
   a fixed grid split neighbours across its lines; recurrent: 3+ gaps from 2+ buses). Clicking
   a hotspot draws the street each loss was driven on, cut from the line's route by
-  the gap path code in `geo.go` (forward along the route, right pass on circular
+  the gap path code in `gapgeometry.go` (forward along the route, right pass on circular
   lines, drivable in the gap's time; otherwise none). The hotspot's detail opens beside the
   map (under it on a phone), never over its streets, with one row per bus that highlights
   its street; lines sharing a street are drawn as nested stripes, each bus's end dot is
   where its GPS came back. A click on the map background clears it. Rows are pruned with the delay logs.
-  "Quins busos el perden més" (`geo.go`) compares each bus with
+  "Quins busos el perden més" (`gapgeometry.go`) compares each bus with
   the other buses on its lines per stop visit (`stop_visits`): expected losses = Σ its visits ×
   that line's losses per visit, and a Poisson tail says whether the excess can be chance
   (suspect: 4+ losses, 1.5×, p < 0.05). Far above its colleagues on the same streets points
@@ -629,7 +631,12 @@ DATA_DIR/DB_PATH/REPORTS_DIR, and Go unit tests live in `app/*_test.go` (all che
 `.github/workflows/ci.yml` on GitHub pull requests/`main` and in
 `.forgejo/workflows/deploy.yaml` on push to `main`). Browser tests are Vitest suites in `web/test/`. `npm run lint` runs with
 `--max-warnings 0` (failing on warnings as well as errors) and covers `eslint.config.js`
-and `test/**/*.cjs` helpers alongside `.js` scripts and tests; `web/` has its own ESLint config. For major Mataró server changes,
+and `test/**/*.cjs` helpers alongside `.js` scripts and tests; `web/` has its own ESLint config. Tests that would only pass today, or only on a fast computer, have stopped deploys. A Go test
+does not depend on the date (give a fixture's timetable an end years away, or fix the day), on
+the order of the tests, on real waiting (`onVirtualClock`, `app/virtualclock_test.go`) or on
+the network. `app/outage_test.go` and `app/inside_test.go` break the operators, the disk, the
+database and the clock; a deploy tries a few of the ways, `OUTAGE=full` and `INSIDE=full` all.
+What only tests use goes in a `_test.go` file. For major Mataró server changes,
 also compare the binary on a copy of the database before and after. Freeze schedule-sensitive
 fixtures and compare unexpected failures with HEAD before modifying assertions or production
 code. Use local ORS stubs, not personal coordinates. Review git diff/status and report files,

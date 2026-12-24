@@ -163,15 +163,11 @@ func (r *dbReader) addNetworkVisits(sc visitScan, opAggs map[string]*netOpAgg, o
 	})
 }
 
-// getNetworkReport builds the per-operator blocks for the last `hours`.
+// getNetworkReportCtx builds the per-operator blocks for the last `hours`.
 // feeds is each poller's live state (gtfsRtFeedStats), for the operator's
 // data-status panel.
 // sched is each operator's scheduled hours (scheduledHours; missing when its
 // timetable is not imported).
-func (h *HistoryDB) getNetworkReport(hours float64, feeds map[string]*Obj, sched map[string][]int) (*Obj, error) {
-	return h.getNetworkReportCtx(context.Background(), hours, feeds, sched)
-}
-
 func (h *HistoryDB) getNetworkReportCtx(ctx context.Context, hours float64, feeds map[string]*Obj, sched map[string][]int) (*Obj, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {

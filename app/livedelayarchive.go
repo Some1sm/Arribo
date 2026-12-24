@@ -535,7 +535,7 @@ func (s *liveDelaysStore) dropOldArchives(dir string, now time.Time) {
 // dropOldLiveDelayFiles deletes an operator's files older than
 // liveDelayKeepDays. If there were any it returns the oldest row left.
 func dropOldLiveDelayFiles(dir string, now time.Time) (first int64, dropped bool) {
-	oldest := now.UTC().AddDate(0, 0, -liveDelayKeepDays).Format("20060102")
+	oldest := retentionTime(now).UTC().AddDate(0, 0, -liveDelayKeepDays).Format("20060102")
 	files := liveDelayDayFiles(dir)
 	for len(files) > 0 && strings.TrimSuffix(filepath.Base(files[0]), liveDelayArchiveSuffix) < oldest {
 		if os.Remove(files[0]) != nil {
@@ -615,7 +615,7 @@ func exportLiveDelays(dataDir, to string) error {
 	slices.Sort(agencies)
 	var out bytes.Buffer
 	out.WriteString(`{"samples":{`)
-	cutoff := time.Now().Add(-liveDelayMaxAge).UnixMilli()
+	cutoff := retentionTime(time.Now()).Add(-liveDelayMaxAge).UnixMilli()
 	var num [32]byte
 	for i, a := range agencies {
 		if i > 0 {

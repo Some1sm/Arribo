@@ -80,69 +80,6 @@ func buildLineStatsCandidates(lineCode, lineID any) lineStatsCandidates {
 	}
 }
 
-type lineDelayStatsRawSpec struct {
-	src              string
-	totalSamplesExpr string
-	table            string
-	filterCol        string
-	tsCol            string
-	extraFilter      string
-}
-
-func lineDelayStatsRawQuery(spec lineDelayStatsRawSpec, values []string, cutoff, until float64) (string, []any) {
-	sql := `
-        SELECT
-          '` + spec.src + `' as src,
-          COUNT(*) as totalVisits,
-          ` + spec.totalSamplesExpr + ` as totalSamples,
-          AVG(delay_mins) as avgDelayMins,
-          MAX(delay_mins) as maxDelayMins,
-          SUM(CASE WHEN ` + onTimeSQL + ` THEN 1 ELSE 0 END) as onTimeCount,
-          SUM(CASE WHEN ` + earlySQL + ` THEN 1 ELSE 0 END) as earlyCount,
-          SUM(CASE WHEN ` + lateSQL + ` THEN 1 ELSE 0 END) as lateCount,
-          SUM(CASE WHEN delay_mins > 3 AND delay_mins < 5 THEN 1 ELSE 0 END) as moderateLateCount,
-          SUM(CASE WHEN ` + severeLateSQL + ` THEN 1 ELSE 0 END) as severeLateCount,
-          0 as legacyHours
-        FROM ` + spec.table + `
-        WHERE ` + spec.filterCol + ` IN (` + sqlPlaceholders(len(values)) + `) AND ` + spec.tsCol + ` >= ? AND ` + spec.tsCol + ` <= ? AND ` + validDelaySQL + spec.extraFilter + `
-        HAVING COUNT(*) > 0`
-	args := append(stringsToAny(values), cutoff, until)
-	return sql, args
-}
-
-func lineDelayStatsStopVisitsQuery(codes []string, cutoff, until float64, serviceVisits string) (string, []any) {
-	return lineDelayStatsRawQuery(lineDelayStatsRawSpec{
-		src:              "stop_visits",
-		totalSamplesExpr: "SUM(sample_count)",
-		table:            "stop_visits",
-		filterCol:        "line_code",
-		tsCol:            "last_ts",
-		extraFilter:      mataroAgencySQL + serviceVisits,
-	}, codes, cutoff, until)
-}
-
-func lineDelayStatsDelayLogsByCodeQuery(codes []string, cutoff, until float64, serviceLogs string) (string, []any) {
-	return lineDelayStatsRawQuery(lineDelayStatsRawSpec{
-		src:              "delay_logs",
-		totalSamplesExpr: "COUNT(*)",
-		table:            "delay_logs",
-		filterCol:        "line_code",
-		tsCol:            "timestamp",
-		extraFilter:      mataroAgencySQL + serviceLogs,
-	}, codes, cutoff, until)
-}
-
-func lineDelayStatsDelayLogsByIDQuery(ids []string, cutoff, until float64, serviceLogs string) (string, []any) {
-	return lineDelayStatsRawQuery(lineDelayStatsRawSpec{
-		src:              "delay_logs",
-		totalSamplesExpr: "COUNT(*)",
-		table:            "delay_logs",
-		filterCol:        "line_id",
-		tsCol:            "timestamp",
-		extraFilter:      mataroAgencySQL + serviceLogs,
-	}, ids, cutoff, until)
-}
-
 func lineDelayStatsHourlyVisitsQuery(codes []string, cutoff float64) (string, []any) {
 	cutoffHour, _ := railHourCutoff(cutoff)
 	sql := `

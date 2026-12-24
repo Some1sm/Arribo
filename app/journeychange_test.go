@@ -240,6 +240,7 @@ func TestTheWayOnCanStartAtAnotherStop(t *testing.T) {
 // The bus that comes after a late one of Mataró's is the next of the timetable, even
 // when the late one passes when it was due.
 func TestTheNextBusInMataroIsTheNextOfTheTimetable(t *testing.T) {
+	loadTestSchedules(t)
 	net := cityNet()
 	if net == nil {
 		t.Fatal("no timetable")

@@ -1,30 +1,27 @@
 package main
 
-// The pollers of public websites and open data files that follow one operator
+// How the pollers of websites and open data files run (busfeeds.go lists them).
 // each, started and stopped together.
 
 import (
 	"context"
 	"log"
-	"sync"
 	"time"
 )
 
-func startWebPollers() (stop func()) {
-	stops := []func(){startRubibusPoller(), startTmobPoller(), startHifePoller(), startMonbusPoller()}
-	return func() {
-		var wg sync.WaitGroup
-		for _, stop := range stops {
-			wg.Go(stop)
-		}
-		wg.Wait()
+// oneAtATime is a lock to hold during a request: whoever waits for it can give up.
+type oneAtATime chan struct{}
+
+func (l oneAtATime) lock(ctx context.Context) error {
+	select {
+	case l <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
-// webPollersOn says whether any of them follows buses.
-func webPollersOn() bool {
-	return rubibusLive.Load() != nil || tmobLive.Load() != nil || hifeLive.Load() != nil || monbusLive.Load() != nil
-}
+func (l oneAtATime) unlock() { <-l }
 
 // runPoller calls step again and again, after the pause each call returns. The
 // function returned ends it and waits for it.

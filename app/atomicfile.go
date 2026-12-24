@@ -38,6 +38,7 @@ func writeFileAtomic(path string, data []byte) (string, error) {
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		_ = os.Remove(tmp) // on a full disk the part written takes room
 		return "write", err
 	}
 	if err := os.Rename(tmp, path); err != nil {
@@ -136,4 +137,16 @@ func writeJSONAtomicWithRetry(path string, v any, logPrefix string, mu sync.Lock
 	return runAtomicWithRetry(path, func() (string, error) {
 		return writeJSONAtomic(path, v)
 	}, logPrefix, mu, rollback)
+}
+
+// keepUnreadable puts a file of saved figures that cannot be read aside, as
+// <name>.unreadable, and says so: the next save would write over it, and what
+// is in it may still be of use. An older one of the same name makes way.
+func keepUnreadable(path string, err error) {
+	kept := path + ".unreadable"
+	if moved := os.Rename(path, kept); moved != nil {
+		log.Printf("[Files] ERROR: %s cannot be read (%v) nor put aside (%v)", filepath.Base(path), err, moved)
+		return
+	}
+	log.Printf("[Files] ERROR: %s cannot be read (%v). It is kept as %s and starts anew", filepath.Base(path), err, filepath.Base(kept))
 }

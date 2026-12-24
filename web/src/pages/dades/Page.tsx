@@ -133,7 +133,9 @@ export default function DadesPage() {
         <LineFilter state={state} codes={codes()} hidden={!scope.busActive() || !isReportView(state.view())} />
         <Methodology />
         <DataHealthPanel panel={healthPanel()} colors={colors} />
-        <TimetablesPanel panel={timetables()} />
+        <Show when={state.view() === 'signal'}>
+          <TimetablesPanel panel={timetables()} colors={colors} />
+        </Show>
         <div id="dades-tab-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true">{announced()}</div>
 
         <div class={panelClass('termometre', '')} id="journalism-termometre-container" role="tabpanel" aria-labelledby="btn-observatori-termometre">

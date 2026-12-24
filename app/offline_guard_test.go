@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -68,22 +69,23 @@ func TestMain(m *testing.M) {
 	if dt, ok := http.DefaultTransport.(*http.Transport); ok {
 		guardTransport(dt)
 	}
-	for _, client := range []*http.Client{
-		defaultHTTPClient,
-		rtHTTP,
-		movHTTP,
-		ambVehHTTP,
-		geocodeHTTP,
-	} {
-		if client == nil {
-			continue
-		}
+	for _, client := range outsideClients() {
 		if tr, ok := client.Transport.(*http.Transport); ok {
 			guardTransport(tr)
 		}
 	}
 
-	os.Exit(m.Run())
+	// FGC's requests are counted before they are made, so those the guard stops
+	// are too. In the repository's data folder the count of a day of test runs
+	// would reach the limit, and the tests that ask FGC would fail.
+	dir, err := os.MkdirTemp("", "arribo-tests")
+	if err != nil {
+		panic(err)
+	}
+	fgcRequests.path = filepath.Join(dir, "fgc_requests.json")
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 func TestOfflineDialGuardBlocksNonLoopbackAndAllowsLoopback(t *testing.T) {
@@ -123,6 +125,7 @@ func TestOfflineDialGuardBlocksNonLoopbackAndAllowsLoopback(t *testing.T) {
 			{"movHTTP", movHTTP, "https://moventis.es/api"},
 			{"ambVehHTTP", ambVehHTTP, "https://example.com/amb"},
 			{"geocodeHTTP", geocodeHTTP, "https://nominatim.openstreetmap.org/search?q=Mataro"},
+			{"gtfsDownloadTransport", &http.Client{Transport: gtfsDownloadTransport}, "https://example.com/google_transit.zip"},
 			{"newTransport", &http.Client{Transport: newTransport(nil), Timeout: 5 * time.Second}, "https://8.8.8.8/"},
 			{"nodeRequestClient", nodeRequestClient("sirimataro.avanzagrupo.com", "", 5*time.Second), "https://sirimataro.avanzagrupo.com/Siri/SiriWS.asmx"},
 		}
@@ -173,4 +176,10 @@ func TestOfflineDialGuardBlocksNonLoopbackAndAllowsLoopback(t *testing.T) {
 			})
 		}
 	})
+}
+
+// outsideClients are the clients made before the tests start; those made later
+// go through dialContextGuard.
+func outsideClients() []*http.Client {
+	return []*http.Client{defaultHTTPClient, rtHTTP, movHTTP, ambVehHTTP, geocodeHTTP, {Transport: gtfsDownloadTransport}}
 }

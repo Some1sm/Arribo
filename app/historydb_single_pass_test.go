@@ -24,16 +24,12 @@ func seedSinglePassParityFixture(t *testing.T, includeVisits bool) (*HistoryDB, 
 		t.Fatalf("unexpected schedules")
 	}
 
-	// Anchor inside the current month during daytime hours so 24h/48h/monthly all see the data.
+	// Anchor during daytime hours of today or yesterday; the month is that day's.
 	now := nowMs()
 	nowT := madridTime(now)
 	anchor := time.Date(nowT.Year(), nowT.Month(), nowT.Day(), 11, 0, 0, 0, madrid)
 	if anchor.UnixMilli() > now-2*3600*1000 {
 		anchor = anchor.Add(-24 * time.Hour)
-	}
-	// If moving back 24h crossed into the previous month, anchor to 10:00 today or start of month + 10h.
-	if anchor.Month() != nowT.Month() {
-		anchor = time.Date(nowT.Year(), nowT.Month(), 1, 10, 0, 0, 0, madrid)
 	}
 	monthStr := fmt.Sprintf("%04d-%02d", anchor.Year(), int(anchor.Month()))
 	base := float64(anchor.UnixMilli())

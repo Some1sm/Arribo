@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"log"
+	"slices"
 	"sync"
 	"time"
 )
@@ -85,30 +86,6 @@ func (l *liveBoards) run(ctx context.Context, key string, t *liveTask, timeout t
 	t.val = ask(ctx)
 }
 
-// onDemandBoard is how a stop's live departures are asked for at operators
-// that are not polled, or only in part; nil when there is nothing to ask.
-func onDemandBoard(info operatorInfo, stop rtLineStop, code, direction string, now time.Time) func(context.Context) *Obj {
-	switch {
-	case info.ID == movAgencyID:
-		return func(ctx context.Context) *Obj { return movStopDepartures(ctx, stop, code, direction, now) }
-	case info.ID == tmbAgencyID:
-		return func(ctx context.Context) *Obj { return tmbLiveDepartures(ctx, stop, code, direction, now) }
-	case isGironaAppBusLine(info.ID, code):
-		return func(ctx context.Context) *Obj { return gironaLiveDepartures(ctx, info.ID, stop, code, direction, now) }
-	case info.ID == movLleidaAgencyID:
-		return func(ctx context.Context) *Obj { return lleidaLiveDepartures(ctx, stop, code, direction, now) }
-	case isMovNapLiveAgency(info.ID):
-		return func(ctx context.Context) *Obj { return movNapLiveDepartures(ctx, info.ID, stop, code, direction, now) }
-	case info.ID == rubibusAgencyID && rubibusLive.Load() != nil:
-		return func(ctx context.Context) *Obj { return rubibusLiveDepartures(ctx, stop, code, direction, now) }
-	case figueresBoard(info.ID, code):
-		return func(ctx context.Context) *Obj { return figueresLiveDepartures(ctx, stop, code, direction, now) }
-	case info.ID == reusAgencyID:
-		return func(ctx context.Context) *Obj { return reusLiveDepartures(ctx, stop, code, direction, now) }
-	}
-	return nil
-}
-
 type cachedOnlyKey struct{}
 
 // cachedOnly is a context under which Moventis is not asked: its board is
@@ -137,6 +114,14 @@ var arrivalSlots = make(chan struct{}, 6)
 // stopArrivalsFor asks Avanza for a stop's arrivals; with liveUntil among the
 // options it waits no longer than that, and the request goes on.
 func (t *MataroTracker) stopArrivalsFor(stopID, lineID string, opts *Obj) (arrivals []any, pending bool, err error) {
+	if lineID != "" && len(t.routesByID) > 0 && len(t.routes(lineID)) == 0 {
+		// Whatever a stranger calls a line would be one more question to Avanza
+		// each time: what is not one of ours is looked for among all that come.
+		arrivals, pending, err = t.stopArrivalsFor(stopID, "", opts)
+		return slices.DeleteFunc(slices.Clone(arrivals), func(a any) bool {
+			return t.normalizeLineId(asObj(a).Get("lineId")) != lineID
+		}), pending, err
+	}
 	c := t.w.siri
 	until := opts.Num("liveUntil")
 	if !(until > 0) {

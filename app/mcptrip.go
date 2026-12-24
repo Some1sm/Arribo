@@ -671,6 +671,8 @@ func (s *Server) mcpDepartures(ctx context.Context, a *mcpArgs, site string) (*O
 func mcpBoardNote(board *Obj) string {
 	none, _ := board.Get("noServiceToday").(*Obj)
 	switch {
+	case truthy(board.Get("sourceDown")):
+		return "The operator's live times do not answer now and there is no timetable to show: this does not mean that no bus runs"
 	case none != nil && truthy(none.Get("ended")):
 		return "The published timetable of this line ended on " + none.Str("ended")
 	case none != nil && truthy(none.Get("next")):

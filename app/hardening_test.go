@@ -690,20 +690,15 @@ func TestAmbAndSagalesPollersRecoverPanics(t *testing.T) {
 		}()
 
 		p := &ambVehPoller{key: "test-key"}
-		ctx, cancel := context.WithCancel(context.Background())
-		var wg sync.WaitGroup
-		wg.Add(1)
-		go p.run(ctx, &wg)
+		stop := runPoller("AMB-GPS", 0, p.step, func() {})
 
 		select {
 		case <-secondRan:
 		case <-time.After(3 * time.Second):
-			cancel()
-			wg.Wait()
+			stop()
 			t.Fatalf("ambVehPoller did not run subsequent tick after panic (calls=%d)", calls.Load())
 		}
-		cancel()
-		wg.Wait()
+		stop()
 
 		if !p.mu.TryLock() {
 			t.Fatal("ambVehPoller.mu remained locked after panic recovery")
@@ -968,6 +963,7 @@ func TestRequestFanOutGoroutinesRecoverPanics(t *testing.T) {
 		origHTTP := rtHTTP
 		reusStopCache.mu.Lock()
 		reusStopCache.entries = map[string]reusCacheEntry{}
+		reusStopCache.negUntil = map[string]time.Time{}
 		reusStopCache.mu.Unlock()
 		reusLineCache.mu.Lock()
 		reusLineCache.entries = map[string]reusLineCacheEntry{}
@@ -1279,7 +1275,7 @@ func TestRailPlanFanOutRecoversPanics(t *testing.T) {
 			"t_l2_day,10:45:00,10:45:00,BCN_C,1\n" +
 			"t_l2_day,11:00:00,11:00:00,BCN_D,2\n",
 		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
-			"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+			"ALL,1,1,1,1,1,1,1,20260101,20351231\n",
 	}
 
 	dayDepart := time.Date(2026, 5, 12, 10, 0, 0, 0, madrid).Unix()
@@ -1425,7 +1421,7 @@ func TestRailPlanFanOutRecoversPanics(t *testing.T) {
 				"t_l1_day,10:15:00,10:15:00,P_A1,1\n" +
 				"t_l1_day,10:20:00,10:20:00,P_A2,2\n",
 			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
-				"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+				"ALL,1,1,1,1,1,1,1,20260101,20351231\n",
 		}
 		k := setupRailPlanTestEnv(t, "fgc", feedWithPlatforms)
 		injectNilDB(t, k, "renfe_rodalies")

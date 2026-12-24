@@ -96,6 +96,9 @@ func loadHolidays(path string) {
 		return
 	}
 	holidaysData = file.Years
+	holidayCacheM.Lock() // years worked out without the file
+	holidayCache, regionalHolidayCache = map[int]map[string]bool{}, map[int]map[string]bool{}
+	holidayCacheM.Unlock()
 	var loaded []*seasonWindow
 	for _, hy := range file.Years {
 		if hy != nil && hy.hasSummer {
@@ -295,11 +298,6 @@ func getServiceOverride(ms int64) string {
 	return ""
 }
 
-func madridDate(ms int64) string {
-	c := getDateComponents(ms)
-	return ymd(c.Year, c.Month, c.Day)
-}
-
 // ---------------------------------------------------------------------------
 // seasonCalendar
 
@@ -313,16 +311,6 @@ type seasonWindow struct {
 	Title        any // string or nil (notice windows only)
 	WeekdaysOnly bool
 	isConfig     bool
-}
-
-func (w *seasonWindow) toObj() *Obj {
-	if w == nil {
-		return nil
-	}
-	if w.isConfig {
-		return O("from", w.From, "to", w.To, "season", w.Season, "source", w.Source, "weekdaysOnly", w.WeekdaysOnly)
-	}
-	return O("from", w.From, "to", w.To, "season", w.Season, "source", w.Source, "title", w.Title)
 }
 
 var summerWindows = []*seasonWindow{

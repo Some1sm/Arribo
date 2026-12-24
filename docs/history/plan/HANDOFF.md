@@ -14,7 +14,7 @@ Every deploy below passed `gofmt`, `go vet`, `go test`, `npm run test:syntax`, `
 ### Later codebase state (2026-12-17)
 
 - **Completed Catalonia operators:** `gencat_bus` (Catalonia-wide interurban GTFS), `emt_tarragona`, `reus_transport`, `cataloniaurban` (TUS Sabadell, TMESA Terrassa, Rubíbus and ATM urban networks), `moventis_valles` (`ARRIBO_MOVENTIS_VALLES=1`, Vallès Occidental Sarbus plus Lleida interurban), and Sagalés with its atomic route cache at `DATA_DIR/sagales/static.json`.
-- **New page and endpoint:** `/sobre` (aliases `/about`, `/info`, `/contacte`, `/contacto`; `public/sobre.html`) and the read-only `/mcp` Streamable HTTP MCP endpoint (`app/mcp.go`, enabled with `ARRIBO_MCP=1` or `ARRIBO_MCP_TOKEN`, documented in [OPERATIONS.md](../../OPERATIONS.md)).
+- **New page and endpoint:** `/sobre` (aliases `/about`, `/info`, `/contacte`, `/contacto`; `public/sobre.html`) and the read-only `/mcp` Streamable HTTP MCP endpoint (`app/mcp.go`, enabled with `ARRIBO_MCP=1` or `ARRIBO_MCP_TOKEN`, documented in [OPERATIONS.md](../../../OPERATIONS.md)).
 - **Modular frontend:** `public/js/` is split into `i18n/`, `shared/`, `features/` and `screens/`; `public/css/` uses `base.css`, `dades.css` and `plan.css` entrypoints importing modular slices (`core/`, `components/`, `dades/`, `plan/`, `screens/`), bundled by `scripts/lib/css_bundle.js` and minified recursively by `scripts/minify_public.js`.
 
 | Done `[x]` | Partly done `[~]` (what's left is in each plan row) | Next unblocked `[ ]` | Waiting on the owner `[!]` |
@@ -29,9 +29,9 @@ Things learnt live that the plan rows record:
 
 ## 2. What to read first, in order
 
-1. [CLAUDE.md](../../CLAUDE.md) and [AGENTS.md](../../AGENTS.md): the rules. They win over the plan.
+1. [CLAUDE.md](../../../CLAUDE.md) and [AGENTS.md](../../../AGENTS.md): the rules. They win over the plan.
 2. [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md): the steps, with status. **Work in plan order unless the owner says otherwise.** Phase 1 has no blockers.
-3. [docs/research/catalonia-2026/README.md](../research/catalonia-2026/README.md): the research summary. Each plan step cites the report it comes from. Report 11 is the basis for Phase 1.
+3. [docs/research/catalonia-2026/README.md](../../research/catalonia-2026/README.md): the research summary. Each plan step cites the report it comes from. Report 11 is the basis for Phase 1.
 
 ## 3. How to work through the plan
 

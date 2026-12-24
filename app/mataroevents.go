@@ -279,10 +279,6 @@ func getTripsServingStop(lineID, direction, stopID, dayType, season string) []Tr
 	return tripsServingStopFrom(getDirectionSchedule(lineID, direction, dayType, season), stopID)
 }
 
-func getTripStopTime(lineID, direction, originDep, stopID, dayType, season string) (float64, bool) {
-	return tripStopTimeFrom(getDirectionSchedule(lineID, direction, dayType, season), originDep, stopID)
-}
-
 func getDeparturesForStop(lineID, direction, stopID, dayType, season string) []string {
 	return departuresForStopFrom(getDirectionSchedule(lineID, direction, dayType, season), stopID)
 }

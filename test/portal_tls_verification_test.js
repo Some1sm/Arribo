@@ -61,7 +61,8 @@ function walk(dir, out = [], ext = '.js') {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+      // web/dist and web/dist-sw are built, and another suite may be building them right now.
+      if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === 'dist-sw' || entry.name.startsWith('.')) continue;
       walk(full, out, ext);
     } else if (entry.isFile() && entry.name.endsWith(ext)) {
       out.push(full);

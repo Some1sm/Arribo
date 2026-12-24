@@ -40,6 +40,7 @@ let requests: string[] = [];
 let held: { prefix: string; wait: Promise<void> } | null = null;
 let connections: unknown[] = [];
 let noDepartures = false;
+let sourceDown = false;
 
 function body(url: string): unknown {
   if (url.startsWith('/api/ready')) return { status: 'ready' };
@@ -56,7 +57,7 @@ function body(url: string): unknown {
       },
     };
   }
-  if (url.includes('/stop/')) return { success: true, data: { departures: noDepartures ? [] : [departure], stop: { name: 'Parada', lat: 41.5, lon: 2.4 } } };
+  if (url.includes('/stop/')) return { success: true, data: { departures: noDepartures ? [] : [departure], ...(sourceDown ? { sourceDown } : {}), stop: { name: 'Parada', lat: 41.5, lon: 2.4 } } };
   const town = /^\/api\/line\/(\d+)\?direction=(\w+)/.exec(url);
   if (town) {
     const single = town[1] === '94';
@@ -124,7 +125,7 @@ beforeEach(async () => {
   requests = [];
   held = null;
   connections = [];
-  noDepartures = false;
+  noDepartures = sourceDown = false;
   document.body.innerHTML = '';
   window.history.replaceState(null, '', '/');
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -385,6 +386,19 @@ describe('nothing due', () => {
     inspectStop({ id: 's2', name: 'Parada 2', seq: 2 });
     await settle(() => $('.modal-departures-empty') !== null);
     expect(text('.modal-departures-empty')).toBe(t('modal.none'));
+  });
+
+  it('is not said when the operator does not answer: card, countdown and stop dialog', async () => {
+    noDepartures = sourceDown = true;
+    mount();
+    await open('fgc:L7');
+    await settle(() => document.body.textContent.includes(t('service.silent')));
+    expect(text('#departures-list-container .rail-departures-note')).toBe(t('stop.noAnswer'));
+    expect(text('#dep-count-badge')).toBe('—');
+    expect(document.body.textContent).not.toContain(t('rail.noDepartures'));
+    inspectStop({ id: 's2', name: 'Parada 2', seq: 2 });
+    await settle(() => $('#modal-departures-list .service-note') !== null);
+    expect(text('#modal-departures-list')).toBe(t('service.silent'));
   });
 
   it('is not said of trains when the feed is what is missing', async () => {

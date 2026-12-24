@@ -130,5 +130,3 @@ export interface NetworkMap {
   resume: () => void;
   destroy: () => void;
 }
-
-export type NetworkMapFactory = (element: HTMLElement, options: { theme: MapTheme; handlers: NetworkMapHandlers }) => NetworkMap;

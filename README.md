@@ -108,11 +108,11 @@ Browser (Solid + TypeScript PWA, Leaflet canvas maps)
 
 ```bash
 cp .env.example .env   # optional: add API keys (AMB, NAP, TMB, TRAM, ORS)
-docker compose up -d --build
-docker compose logs -f arribo
+export CLOUDFLARE_TUNNEL_TOKEN=local   # any text: the tunnel itself is not started
+docker compose run --build --rm --publish 3000:3000 arribo
 ```
 
-Open **http://localhost:3000**. `./data` is mounted at `/app/data` for SQLite history and cached GTFS/operator snapshots.
+Open **http://localhost:3000**. `docker compose up` publishes no port: in production only the tunnel reaches the app. `./data` is mounted at `/app/data` for SQLite history and cached GTFS/operator snapshots.
 
 ### With Nix & `nix-direnv` (recommended local dev shell)
 

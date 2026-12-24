@@ -93,30 +93,6 @@ type feedVehicleCounts struct {
 	Estimated int
 }
 
-// countSnapshotVehicles counts vehicles in a pre-built snapshot slice directly
-// without allocating an intermediate []any copy.
-func countSnapshotVehicles(vehicles []*Obj, box *trainBox) feedVehicleCounts {
-	var c feedVehicleCounts
-	for _, o := range vehicles {
-		if o == nil {
-			if box == nil {
-				c.Total++
-			}
-			continue
-		}
-		if box != nil && !box.has(o.Num("lat"), o.Num("lon")) {
-			continue
-		}
-		c.Total++
-		if truthy(o.Get("isRealTime")) && !truthy(o.Get("isEstimated")) {
-			c.LiveGps++
-		} else {
-			c.Estimated++
-		}
-	}
-	return c
-}
-
 const estimatedBusElapsedGraceSec = -30.0
 
 // estimatedBusRecord caches a prebuilt estimated bus *Obj alongside its
@@ -254,6 +230,19 @@ func countEstimatedBusRecords(records []estimatedBusRecord, now time.Time, box *
 		}
 	}
 	return c
+}
+
+// estimatedFleet is where an operator's estimated buses were at a moment.
+type estimatedFleet struct {
+	at       time.Time
+	vehicles []estimatedBusRecord
+}
+
+func (f *estimatedFleet) since(oldest time.Time) []estimatedBusRecord {
+	if f == nil || f.at.Before(oldest) {
+		return nil
+	}
+	return f.vehicles
 }
 
 type movEstCandidate struct {
@@ -529,18 +518,9 @@ func (s *Server) hMoventis(q *xreq, res *xres) error {
 	now := time.Now()
 	var extraBuses []any
 	if includeVehicles {
-		extraBuses = ambCatalogVehicles(now, box)
-		extraBuses = append(extraBuses, sagalesAllVehicles(now, box)...)
-		extraBuses = append(extraBuses, gironaAllVehicles(now, box)...)
-		extraBuses = append(extraBuses, lleidaAllVehicles(now, box)...)
-		extraBuses = append(extraBuses, movNapAllVehicles(now, box)...)
-		extraBuses = append(extraBuses, reusAllVehicles(now, box)...)
-		extraBuses = append(extraBuses, rubibusAllVehicles(now, box)...)
-		extraBuses = append(extraBuses, tmobAllVehicles(now, box)...)
-		extraBuses = append(extraBuses, hifeAllVehicles(now, box)...)
-		extraBuses = append(extraBuses, monbusAllVehicles(now, box)...)
+		extraBuses = followedVehicles(now, box)
 	}
-	if p == nil && len(extraBuses) == 0 && ambVehLive.Load() == nil && sagalesLive.Load() == nil && gironaFleetLive.Load() == nil && lleidaFleetLive.Load() == nil && movNapFleetLive.Load() == nil && reusFleetLive.Load() == nil && !webPollersOn() {
+	if p == nil && len(extraBuses) == 0 && !busFeedsOn() {
 		disabled := O("success", true, "enabled", false, "lines", []any{}, "vehicles", []any{})
 		if !includeVehicles {
 			disabled.Set("vehicleCount", 0.0)

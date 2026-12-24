@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -3270,6 +3271,8 @@ func TestEvaluateJourneysStage5RankingFairnessAndTransferDetour(t *testing.T) {
 		from2 := []float64{41.5410, 2.4400}
 		to2 := []float64{from2[0] + dLat320, from2[1]}
 
+		otherAsked := make(chan struct{})
+		tellOther := sync.OnceFunc(func() { close(otherAsked) })
 		orsSrv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 			var payload struct {
 				Coordinates [][]float64 `json:"coordinates"`
@@ -3277,9 +3280,11 @@ func TestEvaluateJourneysStage5RankingFairnessAndTransferDetour(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&payload)
 			fromLat := payload.Coordinates[0][1]
 			if math.Abs(fromLat-from1[0]) < 0.0001 {
+				<-otherAsked // a failure gives the service a rest: the other walk is on its way by then
 				rw.WriteHeader(http.StatusInternalServerError)
 				return
 			}
+			tellOther()
 			c0, c1 := payload.Coordinates[0], payload.Coordinates[1]
 			rw.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprintf(rw, `{"features":[{"properties":{"summary":{"distance":400,"duration":300}},"geometry":{"type":"LineString","coordinates":[[%.6f,%.6f],[%.6f,%.6f]]}}]}`, c0[0], c0[1], c1[0], c1[1])
@@ -3341,6 +3346,8 @@ func TestEvaluateJourneysStage5RankingFairnessAndTransferDetour(t *testing.T) {
 		from2 := []float64{41.5430, 2.4400}
 		to2 := []float64{from2[0] + dLat310, from2[1]}
 
+		otherAsked := make(chan struct{})
+		tellOther := sync.OnceFunc(func() { close(otherAsked) })
 		orsSrv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 			var payload struct {
 				Coordinates [][]float64 `json:"coordinates"`
@@ -3348,9 +3355,11 @@ func TestEvaluateJourneysStage5RankingFairnessAndTransferDetour(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&payload)
 			fromLat := payload.Coordinates[0][1]
 			if math.Abs(fromLat-from1[0]) < 0.0001 {
+				<-otherAsked // a failure gives the service a rest: the other walk is on its way by then
 				rw.WriteHeader(http.StatusInternalServerError)
 				return
 			}
+			tellOther()
 			c0, c1 := payload.Coordinates[0], payload.Coordinates[1]
 			rw.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprintf(rw, `{"features":[{"properties":{"summary":{"distance":395,"duration":300}},"geometry":{"type":"LineString","coordinates":[[%.6f,%.6f],[%.6f,%.6f]]}}]}`, c0[0], c0[1], c1[0], c1[1])

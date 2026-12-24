@@ -40,6 +40,16 @@ describe('arrivals of starred stops', () => {
     expect(favs.get('9')!.departures[0]!.mayNotRun).toBe(true);
   });
 
+  it('does not take an operator that does not answer for a stop without buses', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.includes('sagales')
+      ? reply({ success: true, data: { sourceDown: true, departures: [] } })
+      : reply({ success: true, data: { departures: [] } }))));
+    const favs = createFavArrivals();
+    await favs.fetch([stop('7', ['sagales:550']), stop('8', ['fgc:L6'])]);
+    flush();
+    expect([favs.get('7')!.status, favs.get('8')!.status]).toEqual(['error', 'ok']);
+  });
+
   it('asks for town stops in batches of 50 and marks a failed batch', async () => {
     const asked: number[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {

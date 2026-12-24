@@ -177,8 +177,6 @@ func (m *townMap) at(lat, lon float64) *town {
 	return best
 }
 
-func (m *townMap) seat(t *town) *town { return m.byID[t.SeatID] }
-
 // slugOf is a name as it goes in an address: "L'Hospitalet - Rbla. Just Oliveras"
 // is "l-hospitalet-rbla-just-oliveras".
 func slugOf(name string) string {

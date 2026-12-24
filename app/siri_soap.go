@@ -32,10 +32,6 @@ func (c *SiriClient) totalTimeout() time.Duration {
 	return siriCallTotalTimeout
 }
 
-func (c *SiriClient) newSoapRequest(action, soapXML, userAgent string) (*http.Request, error) {
-	return c.newSoapRequestCtx(context.Background(), action, soapXML, userAgent)
-}
-
 func (c *SiriClient) newSoapRequestCtx(ctx context.Context, action, soapXML, userAgent string) (*http.Request, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -72,10 +68,6 @@ func siriIsWafPage(status int, body string) bool {
 		strings.HasPrefix(lower, "<!doctype html") ||
 		strings.Contains(lower, "<title>request rejected</title>") ||
 		strings.Contains(lower, "the requested url was rejected")
-}
-
-func (c *SiriClient) postSoap(action, soapXML, userAgent string) (int, string, error) {
-	return c.postSoapCtx(c.worldContext(), action, soapXML, userAgent)
 }
 
 func (c *SiriClient) postSoapCtx(ctx context.Context, action, soapXML, userAgent string) (int, string, error) {
@@ -132,12 +124,6 @@ func (c *SiriClient) postSoapCtx(ctx context.Context, action, soapXML, userAgent
 	return resp.StatusCode, body, nil
 }
 
-// callSoap posts one envelope the way https.request does (3.5 s idle timeout).
-// It runs with the world unlocked.
-func (c *SiriClient) callSoap(action, soapXML string) (int, string, error) {
-	return c.callSoapCtx(c.worldContext(), action, soapXML)
-}
-
 // callSoapCtx posts one envelope bounded by parent and siriCallTotalTimeout
 // across both the primary User-Agent attempt and any WAF fallback retry.
 func (c *SiriClient) callSoapCtx(parent context.Context, action, soapXML string) (int, string, error) {
@@ -182,12 +168,8 @@ func (c *SiriClient) worldContext() context.Context {
 	return context.Background()
 }
 
-// coalesce runs fn once per key while it is pending; joiners wait for the
+// coalesceCtx runs fn once per key while it is pending; joiners wait for the
 // same array. fn runs with the world locked and may await.
-func (c *SiriClient) coalesce(key string, fn func() *[]any) *[]any {
-	return c.coalesceCtx(c.worldContext(), key, fn)
-}
-
 func (c *SiriClient) coalesceCtx(ctx context.Context, key string, fn func() *[]any) *[]any {
 	if ctx == nil {
 		ctx = c.worldContext()
@@ -214,11 +196,6 @@ func (c *SiriClient) coalesceCtx(ctx context.Context, key string, fn func() *[]a
 	}()
 	f.val = fn()
 	return f.val
-}
-
-// soapRoundTrip runs callSoap with the world unlocked.
-func (c *SiriClient) soapRoundTrip(action, envelope string) (int, string, error) {
-	return c.soapRoundTripCtx(c.worldContext(), action, envelope)
 }
 
 // soapRoundTripCtx runs callSoapCtx with the world unlocked.

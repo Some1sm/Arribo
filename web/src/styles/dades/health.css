@@ -219,3 +219,89 @@
 }
 
 
+/* Published timetables: one row per operator, one line per thing to know. */
+.tt-list,
+.tt-notes,
+.tt-towns {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tt-row {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4) 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.tt-row:last-child {
+  padding-bottom: 0;
+}
+
+.tt-name {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.tt-notes {
+  display: grid;
+  gap: var(--space-3);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.tt-note {
+  display: grid;
+  gap: var(--space-1) var(--space-5);
+}
+
+.tt-what {
+  color: var(--text-primary);
+}
+
+.tt-who {
+  display: block;
+  color: var(--text-muted);
+}
+
+.tt-days {
+  color: var(--text-secondary);
+}
+
+.tt-towns {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.tt-lines {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.tt-town {
+  margin-right: var(--space-1);
+  color: var(--text-secondary);
+}
+
+@media (min-width: 760px) {
+  .tt-row {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: var(--space-6);
+  }
+
+  .tt-note:has(> :nth-child(2)) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  }
+}
+
+/* The badge of a check stays beside its name, however long the name is. */
+.data-health-item .data-health-header {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  margin-bottom: 0;
+}

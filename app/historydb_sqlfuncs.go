@@ -143,19 +143,6 @@ func isTelemetryAnomalyValues(tsTruthy bool, t, d float64, stopName string, line
 	return false
 }
 
-func isTelemetryAnomalyAny(ts, delay, stopName, lineCode any) bool {
-	if !truthy(ts) {
-		return false
-	}
-	name := ""
-	if nv, ok := stopName.(string); ok {
-		name = nv
-	} else {
-		name = jsString(or(stopName, ""))
-	}
-	return isTelemetryAnomalyValues(true, jsNumber(ts), jsNumber(delay), name, lineCode)
-}
-
 func registerSQLFunctions() {
 	sqlFuncsOnce.Do(func() {
 		one := func(f func(any) (string, error)) sqlitec.Function {

@@ -15,7 +15,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"sort"
@@ -92,14 +91,14 @@ type figueresAnswer struct {
 type figueresClient struct {
 	http    *http.Client
 	baseURL string
-	ask1    sync.Mutex // one request at a time
+	ask1    oneAtATime
 	mu      sync.Mutex
 	cache   map[int]figueresAnswer
 }
 
 var (
-	figueresLive    = &figueresClient{http: rtHTTP, baseURL: "https://" + figueresHost + "/bot/api/", cache: map[int]figueresAnswer{}}
-	figueresBackoff = upstreamBackoffConfig{Base: 30 * time.Second, Min: 15 * time.Second, Max: 10 * time.Minute}
+	figueresLive   = &figueresClient{ask1: make(oneAtATime, 1), http: rtHTTP, baseURL: "https://" + figueresHost + "/bot/api/", cache: map[int]figueresAnswer{}}
+	figueresSource = webSource{"figueres:" + figueresHost, upstreamBackoffConfig{Base: 30 * time.Second, Min: 15 * time.Second, Max: 10 * time.Minute}, 256 << 10}
 )
 
 func (c *figueresClient) kept(num int, now time.Time) (figueresAnswer, bool) {
@@ -109,39 +108,27 @@ func (c *figueresClient) kept(num int, now time.Time) (figueresAnswer, bool) {
 	return hit, ok && now.Sub(hit.at) <= figueresCacheTTL
 }
 
-func (c *figueresClient) arrivals(ctx context.Context, num int, now time.Time) (figueresAnswer, error) {
+func (c *figueresClient) arrivals(ctx context.Context, num int, now time.Time) (got figueresAnswer, err error) {
 	if hit, ok := c.kept(num, now); ok {
 		return hit, nil
 	}
-	c.ask1.Lock()
-	defer c.ask1.Unlock()
+	defer func() { sourcesHealth.note(ctx, srcFigueres, err, now) }()
+	if err := c.ask1.lock(ctx); err != nil {
+		return figueresAnswer{}, err
+	}
+	defer c.ask1.unlock()
 	if hit, ok := c.kept(num, now); ok {
 		return hit, nil
 	}
 	if err := ctx.Err(); err != nil {
 		return figueresAnswer{}, err
 	}
-	key := "figueres:" + figueresHost
-	if upstreamGuard.inCooldown(key) {
-		return figueresAnswer{}, errors.New("waiting after a failure")
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"parada/arribades/"+strconv.Itoa(num), nil)
 	if err != nil {
 		return figueresAnswer{}, err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Arribo transit observatory)")
 	req.Header.Set("Accept", "application/json")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return figueresAnswer{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		upstreamGuard.recordResponse(key, resp, figueresBackoff)
-		return figueresAnswer{}, &httpStatusError{code: resp.StatusCode}
-	}
-	upstreamGuard.recordSuccess(key)
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	body, err := figueresSource.ask(c.http, req)
 	if err != nil {
 		return figueresAnswer{}, err
 	}
@@ -149,7 +136,7 @@ func (c *figueresClient) arrivals(ctx context.Context, num int, now time.Time) (
 	if err != nil {
 		return figueresAnswer{}, err
 	}
-	got := figueresAnswer{at: now, arrs: arrs}
+	got = figueresAnswer{at: now, arrs: arrs}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for id, e := range c.cache {
@@ -178,38 +165,5 @@ func figueresLiveDepartures(ctx context.Context, stop rtLineStop, code, directio
 			expected = append(expected, a.at)
 		}
 	}
-	if len(expected) == 0 {
-		return nil
-	}
-	timetable := boardTimetable(ctx, atmUrbanAgencyID, code, stop.ID, direction, now)
-	known := timetable
-	if lineHoliday(ctx, atmUrbanAgencyID, code, serviceNoon(now)) != "" {
-		known = nil
-	}
-	trips := matchForecasts(expected, known)
-	deps := make([]any, 0, railDepShown)
-	last := expected[len(expected)-1].Unix()
-	for i, at := range expected {
-		var trip *railDeparture
-		dest := ""
-		if trips[i] >= 0 {
-			trip = &timetable[trips[i]]
-			dest = trip.Headsign
-			last = max(last, trip.DepartUnix)
-		}
-		deps = append(deps, predictedDeparture(figueresSourceName, at, trip, dest, direction, nil, now))
-	}
-	for i := range timetable {
-		if d := &timetable[i]; d.DepartUnix > last+120 && len(deps) < railDepShown {
-			deps = append(deps, predictedDeparture(figueresSourceName, time.Time{}, d, d.Headsign, direction, nil, now))
-		}
-	}
-	return O(
-		"stop", O("id", stop.ID, "name", stop.Name, "lat", stop.Lat, "lon", stop.Lon, "agencyId", atmUrbanAgencyID),
-		"departures", deps,
-		"windowMinutes", float64(railDepWindowSec/60),
-		"source", figueresSourceName,
-		"unofficial", true,
-		"attribution", figueresAttribution,
-	)
+	return forecastBoard(ctx, atmUrbanAgencyID, code, direction, stop, expected, figueresSourceName, figueresAttribution, now)
 }

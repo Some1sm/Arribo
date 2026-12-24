@@ -15,7 +15,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -83,6 +82,7 @@ type hifeClient struct {
 	baseURL string
 	http    *http.Client
 	fails   pollFailures
+	said    sameAnswers
 
 	mu     sync.Mutex
 	buses  []*hifeBus
@@ -90,38 +90,30 @@ type hifeClient struct {
 }
 
 var (
-	hifeLive    atomic.Pointer[hifeClient]
-	hifeBackoff = upstreamBackoffConfig{Base: 30 * time.Second, Min: 15 * time.Second, Max: 10 * time.Minute}
+	hifeLive   atomic.Pointer[hifeClient]
+	hifeSource = webSource{"hife:" + hifeHost, upstreamBackoffConfig{Base: 30 * time.Second, Min: 15 * time.Second, Max: 10 * time.Minute}, 1 << 20}
 )
 
 func (c *hifeClient) ask(ctx context.Context, l hifeLine, now time.Time) error {
-	key := "hife:" + hifeHost
-	if upstreamGuard.inCooldown(key) {
-		return errors.New("waiting after a failure")
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/get-buses-location/"+l.code, nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Arribo transit observatory)")
 	req.Header.Set("Accept", "application/json")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		upstreamGuard.recordResponse(key, resp, hifeBackoff)
-		return &httpStatusError{code: resp.StatusCode}
-	}
-	upstreamGuard.recordSuccess(key)
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := hifeSource.ask(c.http, req)
 	if err != nil {
 		return err
 	}
 	points, err := parseHifeBuses(body)
 	if err != nil {
 		return err
+	}
+	said := ""
+	if len(points) > 0 {
+		said = fmt.Sprint(points)
+	}
+	if c.said.repeats(l.code, said, now) {
+		return errSameAnswer
 	}
 	c.observe(l, points, now)
 	return nil
@@ -189,6 +181,15 @@ func (b *hifeBus) direction(op *rtCatalogOp) int {
 func (c *hifeClient) live(agencyID, line, direction string, now time.Time) []feedBus {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	at := make([]LatLon, 0, len(c.buses))
+	for _, b := range c.buses {
+		if now.Sub(b.seenAt) <= hifeBusMaxAge && now.Sub(b.movedAt) <= hifeStillMax {
+			at = append(at, LatLon{b.lat, b.lon})
+		}
+	}
+	if allAtOnePoint(at, now) {
+		return nil
+	}
 	var out []feedBus
 	for _, b := range c.buses {
 		if (agencyID != "" && b.of.agencyID != agencyID) || (line != "" && b.of.line != line) ||
@@ -202,7 +203,7 @@ func (c *hifeClient) live(agencyID, line, direction string, now time.Time) []fee
 		}
 		f := feedBus{
 			agencyID: b.of.agencyID, agencyName: "HIFE", id: b.id, line: b.of.line, dir: dir,
-			lat: b.lat, lon: b.lon, bearing: b.bearing, hasBrg: b.hasBrg, at: b.seenAt, unofficial: true,
+			lat: b.lat, lon: b.lon, bearing: b.bearing, hasBrg: b.hasBrg, at: positionTime(b.seenAt, b.movedAt), seen: b.seenAt, unofficial: true,
 			source: hifeSourceName, attribution: hifeAttribution, color: "#007a5a",
 		}
 		if way := profileDirection(op, b.of.line, dir); way != nil {
@@ -248,7 +249,8 @@ func startHifePoller() (stop func()) {
 	if !hifeEnabled() || os.Getenv("ARRIBO_CATALONIA_URBAN") != "1" {
 		return func() {}
 	}
-	c := &hifeClient{baseURL: "https://" + hifeHost, http: nodeRequestClient(hifeHost, srcDataDir(), 12*time.Second)}
+	c := &hifeClient{baseURL: "https://" + hifeHost, http: nodeRequestClient(hifeHost, srcDataDir(), 12*time.Second),
+		said: sameAnswers{need: 2, age: samePlaceAge}}
 	hifeLive.Store(c)
 	log.Printf("[HIFE] following the buses of Calafell (ARRIBO_HIFE=1, font no oficial)")
 	i := 0
@@ -258,6 +260,7 @@ func startHifePoller() (stop func()) {
 		defer cancel()
 		err := c.ask(rctx, hifeLines[i%len(hifeLines)], now)
 		c.fails.note(ctx, "[HIFE]", err)
+		sourcesHealth.note(ctx, srcHife, err, now)
 		i++
 		if err != nil {
 			return min(hifeRequestGap<<min(int(c.fails), 6), hifeIdleGap)
@@ -269,7 +272,7 @@ func startHifePoller() (stop func()) {
 			}
 			fixes := make([]busFix, 0, len(live))
 			for _, b := range live {
-				fixes = append(fixes, busFix{b.agencyID, b.line, b.id, b.lat, b.lon, b.at.Unix(), b.dir, 0})
+				fixes = append(fixes, busFix{b.agencyID, b.line, b.id, b.lat, b.lon, b.seen.Unix(), b.dir, 0})
 			}
 			followBuses(ctx, fixes)
 		}

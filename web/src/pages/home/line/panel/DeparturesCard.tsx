@@ -145,7 +145,7 @@ export function DeparturesCard(props: { station: StationSignal }) {
   const badge = () => {
     const list = departures();
     if (!list) return '...';
-    if (arrivals().status === 'failed' || station()?.failed) return '—';
+    if (arrivals().status === 'failed' || station()?.failed || station()?.service?.sourceDown) return '—';
     if (station() && !list.length) return '0';
     return t(list.length === 1 ? 'dep.countOne' : 'dep.count', { n: list.length });
   };
@@ -199,7 +199,7 @@ export function DeparturesCard(props: { station: StationSignal }) {
             when={rows().length}
             fallback={(
               <Show when={station()} fallback={<div class="departure-item departure-item--empty">{t(arrivals().status === 'failed' ? 'inspect.fetchError' : 'dep.none')}</div>}>
-                <p class="rail-departures-note">{operatorText(board().data, board().failed ? 'rail.departuresError' : 'rail.noDepartures')}</p>
+                <p class="rail-departures-note">{board().service?.sourceDown ? t('stop.noAnswer') : operatorText(board().data, board().failed ? 'rail.departuresError' : 'rail.noDepartures')}</p>
               </Show>
             )}
           >

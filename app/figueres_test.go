@@ -49,7 +49,7 @@ func TestFigueresBoardAsksOnce(t *testing.T) {
 	defer srv.Close()
 	was := figueresLive
 	defer func() { figueresLive = was }()
-	figueresLive = &figueresClient{http: srv.Client(), baseURL: srv.URL + "/", cache: map[int]figueresAnswer{}}
+	figueresLive = &figueresClient{ask1: make(oneAtATime, 1), http: srv.Client(), baseURL: srv.URL + "/", cache: map[int]figueresAnswer{}}
 	now := time.Now()
 	stop := rtLineStop{ID: "FIG_5583", Name: "Font Lluminosa"}
 	for _, c := range []struct {

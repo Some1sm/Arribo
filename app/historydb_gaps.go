@@ -66,15 +66,6 @@ type gapOpts struct {
 	agency                          string // whose gaps ("" = Mataró's buses)
 }
 
-func gapRowsFor(rows []*Obj, shared map[string]bool) []GapRow {
-	out := make([]GapRow, len(rows))
-	for i, r := range rows {
-		out[i] = GapRow{ID: r.Get("id"), VehicleID: jsString(r.Get("vehicleId")), LineCode: jsString(r.Get("lineCode")),
-			GapSec: jsNumber(r.Get("gapSec")), Shared: shared[jsString(r.Get("id"))]}
-	}
-	return out
-}
-
 func clusterInput(rows []*Obj) []*Obj {
 	out := make([]*Obj, 0, len(rows))
 	for i := len(rows) - 1; i >= 0; i-- {

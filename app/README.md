@@ -12,7 +12,7 @@ names the module it came from), for reading the git history before the removal.
 
 | Node | Go |
 | --- | --- |
-| `server.js` (Express app, routes, SSE) | `server.go`, `server_probes.go` (lock-free probe snapshots), `express.go` (Express / send / compression behaviour), `qs.go` (query parser) |
+| `server.js` (Express app, routes, SSE) | `server.go` (routes), `server_*.go` (what answers them, the fleet stream, start and shutdown, lock-free probe snapshots), `express.go` and `sendfile.go` (Express / compression / send behaviour), `qs.go` (query parser) |
 | `src/core/WorkerBridge.js`, `src/worker.js` (forked process) | `bridge.go`, `worker.go`, `worker_shutdown.go` (bounded worker persistence shutdown): the worker is a second *world* in the same process |
 | `src/mataroTracker.js`, `mataroSiriClient.js`, `flightRecorder.js` | `tracker*.go`, `siri.go`, `flightrecorder.go` |
 | `src/historyDb.js` | `historydb*.go` , `internal/sqlitec/` (the driver: SQLite's C library via mattn/go-sqlite3, rows fetched in batches) |
@@ -89,6 +89,8 @@ rows reach Go. An old file is refused at start; `arribo migrate` converts it
 
 ## Catalonia & Platform Extensions
 
+To add an operator, follow [docs/ADD_AN_OPERATOR.md](../docs/ADD_AN_OPERATOR.md).
+
 Modules added after the Mataró port (all in `app/`):
 
 - **Agencies and GTFS timetables:** `agency.go` (agency registry, line
@@ -107,7 +109,8 @@ Modules added after the Mataró port (all in `app/`):
   `moventis*.go` (`moventis.go` Maresme/Casas predictions and metrics,
   `moventisestimate.go`, `moventisgencat.go`, `moventisline.go`,
   `moventisalerts.go`, `moventisdelays.go`, `moventissched.go`,
-  `moventisnap.go` / `moventisnaplive.go` NAP networks, `moventisvalles.go`
+  `moventisparse.go`, `moventisstatic.go`, `moventisondemand.go`, `moventisupstream.go`,
+  `moventisnap.go` / `moventisnaplive.go` / `moventisnapbuses.go` NAP networks, `moventisvalles.go`
   Vallès Occidental Sarbus and Lleida interurban), `sagales.go` (GPS and
   predictions with the atomic `DATA_DIR/sagales/static.json` route cache),
   `tmb.go` (Metro/Bus iTransit and GTFS), `tram.go` (OAuth GTFS-RT),

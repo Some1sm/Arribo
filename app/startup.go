@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 func cleanCoreDumps() {
@@ -24,9 +25,12 @@ func cleanCoreDumps() {
 }
 
 // historyFileUsable is false, with the reason on stderr, for a history file of
-// an older format: with it the server would run, and record nothing.
+// an older format: with it the server would run, and record nothing. It comes
+// before anything old is read, so it looks at the clock too.
 func historyFileUsable() bool {
-	if err := checkHistoryFile(newHistoryDB().dbPath); err != nil {
+	path := newHistoryDB().dbPath
+	watchRetention(path, time.Now())
+	if err := checkHistoryFile(path); err != nil {
 		fmt.Fprintln(os.Stderr, "[HistoryDB]", err)
 		return false
 	}

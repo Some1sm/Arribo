@@ -277,12 +277,6 @@ func syncSecondaryRtCatalogs(agencyID string) {
 	}
 }
 
-// refreshTimetableWithZip downloads and imports one operator's static GTFS.
-func refreshTimetableWithZip(ctx context.Context, src rtSource, sharedZip string) error {
-	_, err := refreshTimetableConditional(ctx, src, sharedZip, gtfsHTTPValidators{}, false)
-	return err
-}
-
 func refreshTimetableConditional(ctx context.Context, src rtSource, sharedZip string, validators gtfsHTTPValidators, conditional bool) (bool, error) {
 	if err := os.MkdirAll(gtfsDir(), 0o755); err != nil {
 		return false, err

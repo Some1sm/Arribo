@@ -612,13 +612,6 @@ const (
 	plannerWalkConcurrency  = 3
 )
 
-func approximateWalk(from, to []float64, speed float64) (*walkResult, error) {
-	if !validLatLon(from) || !validLatLon(to) || !isFinite(speed) || speed <= 0 {
-		return nil, errInvalidWalk
-	}
-	return buildApproximateWalk(from, to, straightWalkM(from, to), speed), nil
-}
-
 func applyWalkResult(wo *Obj, res *walkResult) float64 {
 	under := res.distanceMeters < 30
 	wm, ds := 0.0, 0.0
@@ -648,16 +641,6 @@ func safeStopDepartures(trk *MataroTracker, stopID, lineID, direction string) (b
 }
 
 func msUTC(ms int64) time.Time { return time.UnixMilli(ms).UTC() }
-
-// stringIndexOf is list.findIndex(x => String(x) === id).
-func stringIndexOf(list []any, id string) int {
-	for i, x := range list {
-		if jsString(x) == id {
-			return i
-		}
-	}
-	return -1
-}
 
 // includesStrict is list.includes(s) for a string s.
 func includesStrict(list []any, s string) bool {
@@ -690,7 +673,3 @@ func mapKeyOf(v any) string {
 }
 
 const minRideSec = 180.0
-
-func fallbackRideSec(leg *Obj) float64 {
-	return math.Max(minRideSec, jsNumber(or(leg.Get("durationMinutes"), 3.0))*60)
-}

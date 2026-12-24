@@ -410,6 +410,7 @@ func TestReportEndpointsCacheControlAndETag304(t *testing.T) {
 // ---------------------------------------------------------------- #23 Consolidated SQL
 
 func TestDelayMeasurementComparisonSinglePass(t *testing.T) {
+	loadTestSchedules(t)
 	h := newTestHistoryDB(t)
 	rdr, err := h.acquireReader()
 	if err != nil {

@@ -4,7 +4,7 @@
 
 > Archived reference, not current deployment guidance. Providers, scale and routes
 > below describe earlier iterations. The active app serves Mataró L1–L8. Start with
-> [README.md](README.md), [AGENTS.md](AGENTS.md) and [OPERATIONS.md](OPERATIONS.md).
+> [README.md](../../README.md), [AGENTS.md](../../AGENTS.md) and [OPERATIONS.md](../../OPERATIONS.md).
 
 ---
 

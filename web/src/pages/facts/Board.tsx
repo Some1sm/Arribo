@@ -24,6 +24,8 @@ interface Shown {
   rows: Row[];
   /** No answer: the rows are the timetable's. */
   failed: boolean;
+  /** A line is missing from the rows: its operator does not answer. */
+  silent?: boolean;
   sources: string[];
 }
 
@@ -67,7 +69,7 @@ export function createBoard(slug: string, article: HTMLElement) {
       if (stopped) return;
       connectivity.markOnline();
       answeredAt = Date.now();
-      show({ rows: rowsOf(board), failed: false, sources: board.sources ?? [] });
+      show({ rows: rowsOf(board), failed: false, silent: board.sourceDown, sources: board.sources ?? [] });
       if (board.livePending && tries < LIVE_TRIES) {
         timer = setTimeout(() => { void ask(tries + 1); }, LIVE_AGAIN_MS);
         return;
@@ -138,7 +140,8 @@ export function Board(props: { board: ReturnType<typeof createBoard> }) {
       <Show when={props.board.shown()?.failed}>
         <p class="facts-note facts-no-answer" role="status">{t(connectivity.isOffline() ? 'saved.offline' : 'saved.noAnswer')}</p>
       </Show>
-      <Show when={rows().length} fallback={<p class="facts-note">{t('facts.none')}</p>}>
+      <Show when={props.board.shown()?.silent && rows().length}><p class="facts-note" role="status">{t('facts.someSilent')}</p></Show>
+      <Show when={rows().length} fallback={<p class="facts-note">{t(props.board.shown()?.silent ? 'service.silent' : 'facts.none')}</p>}>
         <ol class="facts-board">
           <For each={rows().slice(0, all() ? undefined : ROWS)} keyed={false}>{(row, i) => <BoardRow row={row()} index={i} />}</For>
         </ol>

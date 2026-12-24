@@ -190,12 +190,13 @@ func joinBoards(st *pageStop, asks []*lineAsk, now time.Time) *Obj {
 	var rows []row
 	var sources []any
 	lines, seen := []any{}, map[*pageLine]float64{}
-	pending := false
+	pending, down := false, false
 	for _, a := range asks {
 		if a.got == nil {
 			a.got = a.day.board(now)
 		}
 		pending = pending || a.got.Bool("livePending")
+		down = down || a.got.Bool("sourceDown")
 		if s, _ := a.got.Get("attribution").(string); s != "" && !slices.Contains(sources, any(s)) {
 			sources = append(sources, s)
 		}
@@ -238,6 +239,9 @@ func joinBoards(st *pageStop, asks []*lineAsk, now time.Time) *Obj {
 		"at", float64(now.UnixMilli()), "lines", lines, "departures", deps, "sources", sources)
 	if pending {
 		out.Set("livePending", true)
+	}
+	if down {
+		out.Set("sourceDown", true) // one of its lines at least
 	}
 	return out
 }

@@ -29,10 +29,12 @@
   .observatori-page-hero { margin-bottom: 0; }
   .observatori-page-hero h1 { font-size: 1.2rem; }
 }
+#dades-partial-note { order: 4; }
 #journalism-search-bar-wrap { order: 5; }
 #journalism-line-filter { order: 6; }
 #observatori-methodology-details { order: 7; }
-#data-health-container { order: 8; }
+#data-health-container,
+#timetables-section { order: 8; }
 #journalism-termometre-container,
 #journalism-incidents-container,
 #journalism-monthly-container { order: 9; }

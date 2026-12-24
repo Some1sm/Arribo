@@ -59,7 +59,8 @@ func (c *arrivalCheck) load() {
 		return
 	}
 	var f arrivalFile
-	if json.Unmarshal(b, &f) != nil {
+	if err := json.Unmarshal(b, &f); err != nil {
+		keepUnreadable(c.path, err)
 		return
 	}
 	c.since, c.aged = f.Since, f.Aged

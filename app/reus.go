@@ -15,13 +15,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -136,10 +136,9 @@ type reusCacheEntry struct {
 	invalid bool
 }
 
-var reusStopCache = struct {
-	mu      sync.Mutex
-	entries map[string]reusCacheEntry
-}{entries: map[string]reusCacheEntry{}}
+func (e reusCacheEntry) when() time.Time { return e.at }
+
+var reusStopCache = newAnswers[reusCacheEntry](reusCacheTTL, reusCacheMax)
 
 func fetchReusStopETA(ctx context.Context, lineCode, stopID string, now time.Time) (int, time.Time, bool) {
 	mins, at, live, _ := fetchReusStopETAWithStatus(ctx, lineCode, stopID, now)
@@ -157,75 +156,42 @@ func fetchReusStopETAWithStatus(ctx context.Context, lineCode, stopID string, no
 		return 0, time.Time{}, false, false
 	}
 	key := code + "|" + numID
-	if m, at, live, healthy, hit := func() (int, time.Time, bool, bool, bool) {
-		reusStopCache.mu.Lock()
-		defer reusStopCache.mu.Unlock()
-		if e, ok := reusStopCache.entries[key]; ok && now.Sub(e.at) <= reusCacheTTL {
-			return e.mins, e.at, e.live, !e.invalid, true
-		}
-		return 0, time.Time{}, false, false, false
-	}(); hit {
-		return m, at, live, healthy
-	}
+	e, ok := reusStopCache.get(ctx, key, now, func() (reusCacheEntry, time.Duration, bool) {
+		return askReusStop(ctx, key, code, numID, now)
+	})
+	return e.mins, e.at, e.live, ok && !e.invalid
+}
 
-	backoffKey := "reus:" + upstreamHostKey(reusLiveBaseURL)
-	if upstreamGuard.inCooldown(backoffKey) {
-		return 0, time.Time{}, false, false
+func askReusStop(ctx context.Context, key, code, numID string, now time.Time) (e reusCacheEntry, rest time.Duration, ok bool) {
+	src := webSource{"reus:" + upstreamHostKey(reusLiveBaseURL), upstreamBackoffConfig{Base: 15 * time.Second, Min: 5 * time.Second, Max: 5 * time.Minute}, 32 << 10}
+	if src.resting() {
+		return e, 0, false
 	}
-
 	u := fmt.Sprintf("%s/%s/%s", reusLiveBaseURL, url.PathEscape(code), url.PathEscape(numID))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return 0, time.Time{}, false, false
+		return e, 0, false
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Arribo transit observatory)")
 	req.Header.Set("Accept", "application/json")
-	resp, err := rtHTTP.Do(req)
+	answered := errNoAnswer
+	defer func() { sourcesHealth.note(ctx, srcReus, answered, now) }()
+	body, err := src.ask(rtHTTP, req)
 	if err != nil {
-		return 0, time.Time{}, false, false
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		upstreamGuard.recordResponse(backoffKey, resp, upstreamBackoffConfig{
-			Base: 15 * time.Second,
-			Min:  5 * time.Second,
-			Max:  5 * time.Minute,
-		})
-		return 0, time.Time{}, false, false
-	}
-	upstreamGuard.recordSuccess(backoffKey)
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<10))
-	if err != nil {
-		return 0, time.Time{}, false, false
+		return e, src.rest.Min, false
 	}
 	healthy := json.Valid(body)
 	mins, live := parseReusETA(body)
-	func() {
-		reusStopCache.mu.Lock()
-		defer reusStopCache.mu.Unlock()
-		if len(reusStopCache.entries) >= reusCacheMax {
-			for k, v := range reusStopCache.entries {
-				if now.Sub(v.at) > reusCacheTTL {
-					delete(reusStopCache.entries, k)
-				}
-			}
-			if len(reusStopCache.entries) >= reusCacheMax {
-				var oldestKey string
-				var oldestAt time.Time
-				first := true
-				for k, v := range reusStopCache.entries {
-					if first || v.at.Before(oldestAt) {
-						oldestKey, oldestAt, first = k, v.at, false
-					}
-				}
-				if !first {
-					delete(reusStopCache.entries, oldestKey)
-				}
-			}
-		}
-		reusStopCache.entries[key] = reusCacheEntry{at: now, mins: mins, live: live, invalid: !healthy}
-	}()
-	return mins, now, live, healthy
+	said := ""
+	if live {
+		said = strconv.Itoa(mins)
+	}
+	if reusAnswer.repeats(key, said, now) {
+		return e, 0, false
+	}
+	if healthy {
+		answered = nil
+	}
+	return reusCacheEntry{at: now, mins: mins, live: live, invalid: !healthy}, 0, true
 }
 
 func reusLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direction string, now time.Time) *Obj {
@@ -264,10 +230,6 @@ func reusLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, directio
 		"unofficial", true,
 		"attribution", reusAttribution,
 	)
-}
-
-func reusMergeLiveAndGTFS(mins int, direction string, gtfsDeps []railDeparture, now time.Time) []any {
-	return reusMergeLiveAndGTFSAt(mins, now, direction, gtfsDeps, now)
 }
 
 func reusMergeLiveAndGTFSAt(mins int, fetchedAt time.Time, direction string, gtfsDeps []railDeparture, now time.Time) []any {
@@ -402,10 +364,9 @@ type reusLineCacheEntry struct {
 	upstreamErr bool
 }
 
-var reusLineCache = struct {
-	mu      sync.Mutex
-	entries map[string]reusLineCacheEntry
-}{entries: map[string]reusLineCacheEntry{}}
+func (e reusLineCacheEntry) when() time.Time { return e.at }
+
+var reusLineCache = newAnswers[reusLineCacheEntry](reusCacheTTL, reusLineCacheMax)
 
 func reusEstimateLineBusRecords(route rtRoute, prof *rtLineProfile, direction string, samples map[string]reusStopSample, now time.Time) []estimatedBusRecord {
 	var records []estimatedBusRecord
@@ -555,19 +516,6 @@ func reusEstimateLineBusRecords(route rtRoute, prof *rtLineProfile, direction st
 	return records
 }
 
-func reusEstimateLineBusesFromSamples(route rtRoute, prof *rtLineProfile, direction string, samples map[string]int, now time.Time) []any {
-	wrapped := make(map[string]reusStopSample, len(samples))
-	for k, mins := range samples {
-		wrapped[k] = reusStopSample{mins: mins, at: now}
-	}
-	records := reusEstimateLineBusRecords(route, prof, direction, wrapped, now)
-	out := materializeEstimatedBusRecords(records, now, nil)
-	if out == nil {
-		return []any{}
-	}
-	return out
-}
-
 func reusBusLineBusRecords(ctx context.Context, op *rtCatalogOp, code, direction string, now time.Time) []estimatedBusRecord {
 	recs, _ := reusBusLineBusRecordsWithStatus(ctx, op, code, direction, now)
 	return recs
@@ -585,15 +533,8 @@ func reusBusLineBusRecordsWithStatus(ctx context.Context, op *rtCatalogOp, code,
 		return nil, false
 	}
 	cacheKey := strings.ToUpper(strings.TrimSpace(code)) + "\x00" + direction
-	if out, upstreamErr, hit := func() ([]estimatedBusRecord, bool, bool) {
-		reusLineCache.mu.Lock()
-		defer reusLineCache.mu.Unlock()
-		if e, ok := reusLineCache.entries[cacheKey]; ok && now.Sub(e.at) <= reusCacheTTL {
-			return append([]estimatedBusRecord(nil), e.buses...), e.upstreamErr, true
-		}
-		return nil, false, false
-	}(); hit {
-		return out, upstreamErr
+	if e, hit := reusLineCache.kept(cacheKey, now); hit {
+		return slices.Clone(e.buses), e.upstreamErr
 	}
 
 	var route rtRoute
@@ -694,25 +635,7 @@ func reusBusLineBusRecordsWithStatus(ctx context.Context, op *rtCatalogOp, code,
 		}
 	}
 
-	func() {
-		reusLineCache.mu.Lock()
-		defer reusLineCache.mu.Unlock()
-		if len(reusLineCache.entries) >= reusLineCacheMax {
-			for k, v := range reusLineCache.entries {
-				if now.Sub(v.at) > reusCacheTTL {
-					delete(reusLineCache.entries, k)
-				}
-			}
-			if len(reusLineCache.entries) >= reusLineCacheMax {
-				reusLineCache.entries = map[string]reusLineCacheEntry{}
-			}
-		}
-		reusLineCache.entries[cacheKey] = reusLineCacheEntry{
-			at:          now,
-			buses:       append([]estimatedBusRecord(nil), records...),
-			upstreamErr: upstreamErr,
-		}
-	}()
+	reusLineCache.put(cacheKey, now, reusLineCacheEntry{at: now, buses: slices.Clone(records), upstreamErr: upstreamErr})
 	return records, upstreamErr
 }
 
@@ -725,10 +648,7 @@ func reusBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction stri
 	return out
 }
 
-type reusFleetSnap struct {
-	at       time.Time
-	vehicles []estimatedBusRecord
-}
+type reusFleetSnap = estimatedFleet
 
 var reusFleetLive atomic.Pointer[reusFleetSnap]
 
@@ -869,61 +789,35 @@ func startReusPoller() (stop func()) {
 	if os.Getenv("ARRIBO_REUS") != "1" {
 		return func() {}
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		state := newReusPollerState()
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(14 * time.Second):
-		}
-		for {
-			wait := reusPollStep
-			if recoverRun("Reus", func() {
-				if v, ok := rtCatalog.Load(reusAgencyID); ok {
-					op := v.(*rtCatalogOp)
-					if len(op.Lines) > 0 {
-						pctx, pcancel := context.WithTimeout(ctx, 8*time.Second)
-						defer pcancel()
-						wait = state.step(pctx, op, time.Now(), func(c context.Context, o *rtCatalogOp, code string, t time.Time) ([]estimatedBusRecord, bool) {
-							return reusBusLineBusRecordsWithStatus(c, o, code, "both", t)
-						})
-					}
-				}
-			}) {
-				wait = state.sched.recordResult("panic", 0, true, time.Now())
+	state := newReusPollerState()
+	stopPolling := runPoller("Reus", 14*time.Second, func(ctx context.Context) time.Duration {
+		wait := reusPollStep
+		if recoverRun("Reus", func() {
+			if op := catalogOp(reusAgencyID); op != nil && len(op.Lines) > 0 {
+				pctx, pcancel := context.WithTimeout(ctx, 8*time.Second)
+				defer pcancel()
+				wait = state.step(pctx, op, time.Now(), func(c context.Context, o *rtCatalogOp, code string, t time.Time) ([]estimatedBusRecord, bool) {
+					return reusBusLineBusRecordsWithStatus(c, o, code, "both", t)
+				})
 			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(wait):
-			}
+		}) {
+			wait = state.sched.recordResult("panic", 0, true, time.Now())
 		}
-	}()
+		return wait
+	}, func() {})
 	log.Printf("[Reus] background bus estimator started (ARRIBO_REUS=1)")
 	return func() {
-		cancel()
-		<-done
+		stopPolling()
 		reusFleetLive.Store(nil)
 	}
 }
 
 func reusAllVehicles(now time.Time, box *trainBox) []any {
-	snap := reusFleetLive.Load()
-	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > reusLineMaxAge {
-		return nil
-	}
-	return materializeEstimatedBusRecords(snap.vehicles, now, box)
+	return materializeEstimatedBusRecords(reusFleetLive.Load().since(now.Add(-reusLineMaxAge)), now, box)
 }
 
 // reusVehicleCounts counts active Reus Transport vehicles directly from the
 // atomic snapshot without allocating an intermediate []any slice.
 func reusVehicleCounts(now time.Time, box *trainBox) feedVehicleCounts {
-	snap := reusFleetLive.Load()
-	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > reusLineMaxAge {
-		return feedVehicleCounts{}
-	}
-	return countEstimatedBusRecords(snap.vehicles, now, box)
+	return countEstimatedBusRecords(reusFleetLive.Load().since(now.Add(-reusLineMaxAge)), now, box)
 }

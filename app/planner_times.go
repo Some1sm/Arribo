@@ -105,39 +105,6 @@ func (j *journey) approximateWalks(speed, maxWalk float64) (ok bool, err error) 
 	return j.walkMeters <= maxWalk, nil
 }
 
-// journeyOf reads a journey back from its JSON object.
-func journeyOf(itin *Obj) *journey {
-	j := &journey{object: func() *Obj { return itin }}
-	legs := itin.Arr("legs")
-	j.legs = make([]journeyLeg, len(legs))
-	for i, lr := range legs {
-		leg := lr.(*Obj)
-		j.legs[i] = journeyLeg{
-			lineID: leg.Str("lineId"), direction: leg.Str("direction"),
-			fromID: leg.ObjAt("fromStop").Str("id"), toID: leg.ObjAt("toStop").Str("id"),
-			fallbackSec: fallbackRideSec(leg),
-		}
-	}
-	j.transfers = math.Max(0, float64(len(legs)-1))
-	if v, ok := itin.Get("transfersCount").(float64); ok && isFinite(v) {
-		j.transfers = v
-	}
-	for i, field := range walkFields {
-		wo := objField(itin, field)
-		if wo == nil {
-			continue
-		}
-		wk := &j.walks[i]
-		wk.present = true
-		wk.from, _ = wo.Get("from").([]float64)
-		wk.to, _ = wo.Get("to").([]float64)
-		wk.meters = jsNumber(wo.Get("distanceMeters"))
-		wk.seconds = durationSecondsOf(wo)
-		wk.approx = truthy(wo.Get("approximate"))
-	}
-	return j
-}
-
 // plannedDep is a departure of the timetable.
 type plannedDep struct {
 	at, ride float64
@@ -827,19 +794,6 @@ func timeJourneys(w *World, candidates []*journey, trk *MataroTracker, opt planO
 		}
 	}
 	return x, selectFinalItineraries(js), nil
-}
-
-// evaluateJourneys times candidates given as JSON objects.
-func evaluateJourneys(w *World, candidates []*Obj, trk *MataroTracker, opt planOptions) ([]*Obj, error) {
-	js := make([]*journey, len(candidates))
-	for i, itin := range candidates {
-		js[i] = journeyOf(itin)
-	}
-	x, js, err := timeJourneys(w, js, trk, opt)
-	if err != nil {
-		return nil, err
-	}
-	return x.itineraries(js, opt), nil
 }
 
 func (x *journeyTimes) itineraries(js []*journey, opt planOptions) []*Obj {
