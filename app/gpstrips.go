@@ -250,12 +250,9 @@ func (l *gpsLine) prepare(ctx context.Context, k gpsLineKey, now time.Time) erro
 func (l *gpsLine) gpsRoad(p *tripPattern) *gpsRoad {
 	t, ok := l.roads[p]
 	if !ok {
-		t = speedTrip{stops: make([]speedStop, len(p.stops)), coords: make([]LatLon, len(p.path)), cum: p.cum}
+		t = speedTrip{stops: make([]speedStop, len(p.stops)), coords: p.path, cum: p.cum}
 		for i, s := range p.stops {
 			t.stops[i] = speedStop{id: s.ID, name: s.Name, along: p.alongM[i], noSched: true}
-		}
-		for i, q := range p.path {
-			t.coords[i] = LatLon{q[0], q[1]}
 		}
 		if l.roads == nil {
 			l.roads = map[*tripPattern]speedTrip{}

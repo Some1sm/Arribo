@@ -141,10 +141,7 @@ func TestTripsNamedByTheFeed(t *testing.T) {
 // Stops out of order on a drawn path are left out; the rest keep their place.
 func TestStopsInOrder(t *testing.T) {
 	road := testRoad()
-	coords := make([]LatLon, len(road.path))
-	for i, q := range road.path {
-		coords[i] = LatLon{q[0], q[1]}
-	}
+	coords := road.path
 	at := append([]LatLon{}, coords...)
 	at[3], at[7] = at[7], at[3]
 	kept, along := stopsInOrder(at, coords, road.cum)

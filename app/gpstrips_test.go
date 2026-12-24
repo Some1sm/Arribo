@@ -24,14 +24,10 @@ func testRoad() *tripPattern {
 		x := float64(i) * testRoadGap
 		id := fmt.Sprintf("S%d", i)
 		p.stops = append(p.stops, &rtLineStop{ID: id, Name: "Stop " + id, Lat: 41.4, Lon: 2 + x*perM})
-		p.path = append(p.path, [2]float64{41.4, 2 + x*perM})
+		p.path = append(p.path, LatLon{41.4, 2 + x*perM})
 		p.alongM = append(p.alongM, x)
 	}
-	coords := make([]LatLon, len(p.path))
-	for i, q := range p.path {
-		coords[i] = LatLon{q[0], q[1]}
-	}
-	p.cum = cumulativeM(coords)
+	p.cum = cumulativeM(p.path)
 	copy(p.alongM, p.cum)
 	return p
 }
@@ -47,7 +43,7 @@ func testGpsTrip(p *tripPattern, id string, ref int64, start int32) *gpsTrip {
 // at is where a bus that left at `left` is, on the usual pace.
 func testFix(p *tripPattern, bus string, left, now int64) busFix {
 	x := math.Max(0, float64(now-left)/testRoadSecs*testRoadGap)
-	lon := p.path[0][1] + (p.path[len(p.path)-1][1]-p.path[0][1])*x/p.cum[len(p.cum)-1]
+	lon := p.path[0].Lon + (p.path[len(p.path)-1].Lon-p.path[0].Lon)*x/p.cum[len(p.cum)-1]
 	return busFix{agencyID: "x", line: "L", vehicle: bus, lat: 41.4, lon: lon, at: now}
 }
 

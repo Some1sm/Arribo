@@ -10,6 +10,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -24,7 +25,7 @@ const (
 type tripPattern struct {
 	seqs   []uint32
 	stops  []*rtLineStop
-	path   [][2]float64
+	path   []LatLon
 	cum    []float64
 	alongM []float64 // of each stop
 	asked  bool      // for a trip since the last keep
@@ -199,11 +200,17 @@ func (p *tripPattern) place(pts [][2]float64) {
 		coords, cum = at, cumulativeM(at)
 		along = cum
 	}
-	p.path = make([][2]float64, len(coords))
-	for i, q := range coords {
-		p.path[i] = [2]float64{q.Lat, q.Lon}
+	p.path, p.cum, p.alongM = coords, cum, along
+}
+
+// at is the point m metres along the road, and the way it goes there.
+func (p *tripPattern) at(m float64) (lat, lon, bearing float64) {
+	if len(p.path) < 2 {
+		return p.path[0].Lat, p.path[0].Lon, 0
 	}
-	p.cum, p.alongM = cum, along
+	i := min(max(sort.SearchFloat64s(p.cum, m), 1), len(p.path)-1)
+	a, b := p.path[i-1], p.path[i]
+	return movShapeAt([][2]float64{{a.Lat, a.Lon}, {b.Lat, b.Lon}}, p.cum[i-1:i+1], m)
 }
 
 // alongBetween places the few stops left out at the point of the road nearest to
@@ -325,7 +332,7 @@ func (r *tripRun) bus(now time.Time) (feedBus, bool) {
 		next: t.pat.stops[next], etaSec: float64(left) - float64(t.secs[to.stop]-t.secs[next]),
 		at: r.at, estimated: true, hasBrg: true,
 	}
-	b.lat, b.lon, b.bearing = movShapeAt(t.pat.path, t.pat.cum, t.pat.alongM[from]+share*(t.pat.alongM[next]-t.pat.alongM[from]))
+	b.lat, b.lon, b.bearing = t.pat.at(t.pat.alongM[from] + share*(t.pat.alongM[next]-t.pat.alongM[from]))
 	if !r.doubtful {
 		b.delayMins = math.Round(float64(r.delaySec(n)) / 60)
 	}
