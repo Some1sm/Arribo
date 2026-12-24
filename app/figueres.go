@@ -15,7 +15,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"sort"
@@ -98,8 +97,8 @@ type figueresClient struct {
 }
 
 var (
-	figueresLive    = &figueresClient{ask1: make(oneAtATime, 1), http: rtHTTP, baseURL: "https://" + figueresHost + "/bot/api/", cache: map[int]figueresAnswer{}}
-	figueresBackoff = upstreamBackoffConfig{Base: 30 * time.Second, Min: 15 * time.Second, Max: 10 * time.Minute}
+	figueresLive   = &figueresClient{ask1: make(oneAtATime, 1), http: rtHTTP, baseURL: "https://" + figueresHost + "/bot/api/", cache: map[int]figueresAnswer{}}
+	figueresSource = webSource{"figueres:" + figueresHost, upstreamBackoffConfig{Base: 30 * time.Second, Min: 15 * time.Second, Max: 10 * time.Minute}, 256 << 10}
 )
 
 func (c *figueresClient) kept(num int, now time.Time) (figueresAnswer, bool) {
@@ -124,27 +123,12 @@ func (c *figueresClient) arrivals(ctx context.Context, num int, now time.Time) (
 	if err := ctx.Err(); err != nil {
 		return figueresAnswer{}, err
 	}
-	key := "figueres:" + figueresHost
-	if upstreamGuard.inCooldown(key) {
-		return figueresAnswer{}, errors.New("waiting after a failure")
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"parada/arribades/"+strconv.Itoa(num), nil)
 	if err != nil {
 		return figueresAnswer{}, err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Arribo transit observatory)")
 	req.Header.Set("Accept", "application/json")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return figueresAnswer{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		upstreamGuard.recordResponse(key, resp, figueresBackoff)
-		return figueresAnswer{}, &httpStatusError{code: resp.StatusCode}
-	}
-	upstreamGuard.recordSuccess(key)
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	body, err := figueresSource.ask(c.http, req)
 	if err != nil {
 		return figueresAnswer{}, err
 	}

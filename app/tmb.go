@@ -25,6 +25,7 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -349,16 +350,9 @@ type tmbBusCacheEntry struct {
 	arrivals []tmbArrival
 }
 
-var tmbBusCache = struct {
-	mu       sync.Mutex
-	entries  map[string]tmbBusCacheEntry
-	negUntil map[string]time.Time
-	inflight map[string]chan struct{}
-}{
-	entries:  map[string]tmbBusCacheEntry{},
-	negUntil: map[string]time.Time{},
-	inflight: map[string]chan struct{}{},
-}
+func (e tmbBusCacheEntry) when() time.Time { return e.at }
+
+var tmbBusCache = newAnswers[tmbBusCacheEntry](tmbBusCacheTTL, tmbBusCacheMaxSize)
 
 const tmbBusNegTTL = 15 * time.Second
 
@@ -377,127 +371,41 @@ func fetchTmbBusStop(ctx context.Context, stopCode string, now time.Time) ([]tmb
 	if !ok || stopCode == "" {
 		return nil, time.Time{}, false
 	}
-	for {
-		var hitArr []tmbArrival
-		var hitAt time.Time
-		var waitCh chan struct{}
-		var ownCh chan struct{}
-		var status int // 1=hit, 2=neg, 3=busy, 4=own
-		func() {
-			tmbBusCache.mu.Lock()
-			defer tmbBusCache.mu.Unlock()
-			if e, hit := tmbBusCache.entries[stopCode]; hit && now.Sub(e.at) <= tmbBusCacheTTL {
-				hitArr, hitAt, status = e.arrivals, e.at, 1
-				return
-			}
-			if until, neg := tmbBusCache.negUntil[stopCode]; neg {
-				if now.Before(until) {
-					status = 2
-					return
-				}
-				delete(tmbBusCache.negUntil, stopCode)
-			}
-			if ch, busy := tmbBusCache.inflight[stopCode]; busy {
-				waitCh, status = ch, 3
-				return
-			}
-			ownCh = make(chan struct{})
-			tmbBusCache.inflight[stopCode] = ownCh
-			status = 4
-		}()
-		switch status {
-		case 1:
-			return hitArr, hitAt, true
-		case 2:
-			return nil, time.Time{}, false
-		case 3:
-			select {
-			case <-waitCh:
-				continue
-			case <-ctx.Done():
-				return nil, time.Time{}, false
-			}
-		case 4:
-			ch := ownCh
-			defer func() {
-				func() {
-					tmbBusCache.mu.Lock()
-					defer tmbBusCache.mu.Unlock()
-					delete(tmbBusCache.inflight, stopCode)
-				}()
-				close(ch)
-			}()
-		}
-		break
-	}
+	e, ok := tmbBusCache.get(ctx, stopCode, now, func() (tmbBusCacheEntry, time.Duration, bool) {
+		arr, rest, err := askTmbBusStop(ctx, stopCode, appID, appKey, now)
+		return tmbBusCacheEntry{at: now, arrivals: arr}, rest, err == nil
+	})
+	return e.arrivals, e.at, ok
+}
 
+// askTmbBusStop asks TMB about a stop, and says how long to leave the stop alone
+// when that fails.
+func askTmbBusStop(ctx context.Context, stopCode, appID, appKey string, now time.Time) (arr []tmbArrival, rest time.Duration, err error) {
 	backoffKey := tmbBusBackoffKey()
 	if upstreamGuard.inCooldown(backoffKey) {
-		return nil, time.Time{}, false
+		return nil, 0, errResting
 	}
-
 	u := tmbAuthedURL(tmbBaseURL, "/itransit/bus/parades/"+url.PathEscape(stopCode), appID, appKey)
 	b, err := rtFetch(ctx, u)
 	if err != nil {
 		logTmbErr("bus stop "+stopCode, err)
 		if errors.Is(ctx.Err(), context.Canceled) {
-			return nil, time.Time{}, false
+			return nil, 0, err // no failure of TMB
 		}
-		neg := tmbBusNegTTL
+		rest = tmbBusNegTTL
 		status, ra, hasRA := upstreamErrorMeta(err)
 		if isRetryableHTTPStatus(status) || status == 0 {
-			if delay := upstreamGuard.recordFailureWithRetryAfter(backoffKey, status, ra, hasRA, tmbBusBackoffCfg); delay > neg {
-				neg = delay
-			}
+			rest = max(rest, upstreamGuard.recordFailureWithRetryAfter(backoffKey, status, ra, hasRA, tmbBusBackoffCfg))
 		}
-		func() {
-			tmbBusCache.mu.Lock()
-			defer tmbBusCache.mu.Unlock()
-			setNegUntil(tmbBusCache.negUntil, stopCode, now.Add(neg), now, tmbBusCacheMaxSize)
-		}()
-		return nil, time.Time{}, false
+		return nil, rest, err
 	}
 	upstreamGuard.recordSuccess(backoffKey)
-	skipAmb := os.Getenv("ARRIBO_AMB") == "1"
-	arr, err := tmbBusStopNow(b, skipAmb, now)
+	arr, err = tmbBusStopNow(b, os.Getenv("ARRIBO_AMB") == "1", now)
 	if err != nil {
 		logTmbErr("bus parse "+stopCode, err)
-		func() {
-			tmbBusCache.mu.Lock()
-			defer tmbBusCache.mu.Unlock()
-			setNegUntil(tmbBusCache.negUntil, stopCode, now.Add(tmbBusNegTTL), now, tmbBusCacheMaxSize)
-		}()
-		return nil, time.Time{}, false
+		return nil, tmbBusNegTTL, err
 	}
-	func() {
-		tmbBusCache.mu.Lock()
-		defer tmbBusCache.mu.Unlock()
-		delete(tmbBusCache.negUntil, stopCode)
-		if len(tmbBusCache.entries) >= tmbBusCacheMaxSize {
-			// Evict expired entries first, then the oldest.
-			for k, v := range tmbBusCache.entries {
-				if now.Sub(v.at) > tmbBusCacheTTL {
-					delete(tmbBusCache.entries, k)
-				}
-			}
-			for len(tmbBusCache.entries) >= tmbBusCacheMaxSize {
-				var oldestKey string
-				var oldestAt time.Time
-				first := true
-				for k, v := range tmbBusCache.entries {
-					if first || v.at.Before(oldestAt) {
-						oldestKey, oldestAt, first = k, v.at, false
-					}
-				}
-				if first {
-					break
-				}
-				delete(tmbBusCache.entries, oldestKey)
-			}
-		}
-		tmbBusCache.entries[stopCode] = tmbBusCacheEntry{at: now, arrivals: arr}
-	}()
-	return arr, now, true
+	return arr, 0, nil
 }
 
 func tmbDeparturesResponse(stop rtLineStop, arrivals []tmbArrival, direction string, fetchedAt, now time.Time) *Obj {
@@ -719,10 +627,9 @@ type tmbBusLineCacheEntry struct {
 	buses []any
 }
 
-var tmbBusLineCache = struct {
-	mu      sync.Mutex
-	entries map[string]tmbBusLineCacheEntry
-}{entries: map[string]tmbBusLineCacheEntry{}}
+func (e tmbBusLineCacheEntry) when() time.Time { return e.at }
+
+var tmbBusLineCache = newAnswers[tmbBusLineCacheEntry](tmbBusCacheTTL, tmbBusLineCacheMax)
 
 // tmbSampleStopIndices picks up to maxSamples evenly spaced stop indices along
 // a direction (skipping origin terminus index 0 when there are multiple stops).
@@ -970,15 +877,8 @@ func tmbBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction strin
 		return []any{}
 	}
 	cacheKey := strings.ToUpper(strings.TrimSpace(code)) + "\x00" + direction
-	if out, hit := func() ([]any, bool) {
-		tmbBusLineCache.mu.Lock()
-		defer tmbBusLineCache.mu.Unlock()
-		if e, ok := tmbBusLineCache.entries[cacheKey]; ok && now.Sub(e.at) <= tmbBusCacheTTL {
-			return append([]any(nil), e.buses...), true
-		}
-		return nil, false
-	}(); hit {
-		return out
+	if e, hit := tmbBusLineCache.kept(cacheKey, now); hit {
+		return slices.Clone(e.buses)
 	}
 
 	var route rtRoute
@@ -1041,21 +941,7 @@ func tmbBusLineBuses(ctx context.Context, op *rtCatalogOp, code, direction strin
 
 	buses := tmbEstimateLineBusesFromSamples(route, prof, direction, samples, now)
 
-	func() {
-		tmbBusLineCache.mu.Lock()
-		defer tmbBusLineCache.mu.Unlock()
-		if len(tmbBusLineCache.entries) >= tmbBusLineCacheMax {
-			for k, v := range tmbBusLineCache.entries {
-				if now.Sub(v.at) > tmbBusCacheTTL {
-					delete(tmbBusLineCache.entries, k)
-				}
-			}
-			if len(tmbBusLineCache.entries) >= tmbBusLineCacheMax {
-				tmbBusLineCache.entries = map[string]tmbBusLineCacheEntry{}
-			}
-		}
-		tmbBusLineCache.entries[cacheKey] = tmbBusLineCacheEntry{at: now, buses: append([]any(nil), buses...)}
-	}()
+	tmbBusLineCache.put(cacheKey, now, tmbBusLineCacheEntry{at: now, buses: slices.Clone(buses)})
 
 	return buses
 }

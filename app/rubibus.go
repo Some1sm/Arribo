@@ -22,7 +22,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -352,8 +351,8 @@ type rubibusClient struct {
 }
 
 var (
-	rubibusLive    atomic.Pointer[rubibusClient]
-	rubibusBackoff = upstreamBackoffConfig{Base: 30 * time.Second, Min: 15 * time.Second, Max: 10 * time.Minute}
+	rubibusLive   atomic.Pointer[rubibusClient]
+	rubibusSource = webSource{"rubibus:" + rubibusHost, upstreamBackoffConfig{Base: 30 * time.Second, Min: 15 * time.Second, Max: 10 * time.Minute}, 2 << 20}
 	// The site refuses a block it does not know: the page may have a new one.
 	errRubibusBlock  = errors.New("HTTP 403")
 	rubibusPortletRe = regexp.MustCompile(`com_ado_portlet_parada_AdoParadaPortlet_INSTANCE_[A-Za-z0-9]+`)
@@ -369,25 +368,11 @@ func newRubibusClient(baseURL string, client *http.Client) *rubibusClient {
 func rubibusCatalog() *rtCatalogOp { return catalogOp(rubibusAgencyID) }
 
 func (c *rubibusClient) do(req *http.Request) ([]byte, error) {
-	key := "rubibus:" + rubibusHost
-	if upstreamGuard.inCooldown(key) {
-		return nil, errors.New("waiting after a failure")
-	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Arribo transit observatory)")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusForbidden {
+	body, err := rubibusSource.ask(c.http, req)
+	if refused := (*httpStatusError)(nil); errors.As(err, &refused) && refused.code == http.StatusForbidden {
 		return nil, errRubibusBlock
 	}
-	if resp.StatusCode != http.StatusOK {
-		upstreamGuard.recordResponse(key, resp, rubibusBackoff)
-		return nil, &httpStatusError{code: resp.StatusCode}
-	}
-	upstreamGuard.recordSuccess(key)
-	return io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	return body, err
 }
 
 // stopArrivals asks for one stop, or returns the answer of the last seconds.
@@ -406,7 +391,7 @@ func (c *rubibusClient) stopArrivals(ctx context.Context, stopID string, now tim
 	body, err := c.askETAs(ctx, portlet, num)
 	if errors.Is(err, errRubibusBlock) {
 		if !c.refreshPortlet(ctx, num, portlet, now) {
-			upstreamGuard.recordFailure("rubibus:"+rubibusHost, http.StatusForbidden, "", rubibusBackoff)
+			upstreamGuard.recordFailure(rubibusSource.key, http.StatusForbidden, "", rubibusSource.rest)
 			return rubibusCached{}, err
 		}
 		c.mu.Lock()

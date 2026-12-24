@@ -21,7 +21,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log"
 	"math"
 	"net/http"
@@ -273,8 +272,8 @@ func (s monbusStop) agencyID() string {
 }
 
 var (
-	monbusLive    atomic.Pointer[monbusClient]
-	monbusBackoff = upstreamBackoffConfig{Base: time.Minute, Min: 30 * time.Second, Max: 30 * time.Minute}
+	monbusLive   atomic.Pointer[monbusClient]
+	monbusSource = webSource{"monbus:" + monbusHost, upstreamBackoffConfig{Base: time.Minute, Min: 30 * time.Second, Max: 30 * time.Minute}, 2 << 20}
 )
 
 func newMonbusClient(baseURL string, client *http.Client, stops []monbusStop) *monbusClient {
@@ -282,27 +281,12 @@ func newMonbusClient(baseURL string, client *http.Client, stops []monbusStop) *m
 }
 
 func (c *monbusClient) ask(ctx context.Context, i int, now time.Time) error {
-	key := "monbus:" + monbusHost
-	if upstreamGuard.inCooldown(key) {
-		return errors.New("waiting after a failure")
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/monbus/"+url.PathEscape(c.stops[i].code), nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Arribo transit observatory)")
 	req.Header.Set("Accept", "application/json")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		upstreamGuard.recordResponse(key, resp, monbusBackoff)
-		return &httpStatusError{code: resp.StatusCode}
-	}
-	upstreamGuard.recordSuccess(key)
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	body, err := monbusSource.ask(c.http, req)
 	if err != nil {
 		return err
 	}

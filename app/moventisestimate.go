@@ -256,6 +256,19 @@ func countEstimatedBusRecords(records []estimatedBusRecord, now time.Time, box *
 	return c
 }
 
+// estimatedFleet is where an operator's estimated buses were at a moment.
+type estimatedFleet struct {
+	at       time.Time
+	vehicles []estimatedBusRecord
+}
+
+func (f *estimatedFleet) since(oldest time.Time) []estimatedBusRecord {
+	if f == nil || f.at.Before(oldest) {
+		return nil
+	}
+	return f.vehicles
+}
+
 type movEstCandidate struct {
 	lineID   int
 	line     movLine

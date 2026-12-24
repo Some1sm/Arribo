@@ -15,7 +15,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -91,32 +90,17 @@ type hifeClient struct {
 }
 
 var (
-	hifeLive    atomic.Pointer[hifeClient]
-	hifeBackoff = upstreamBackoffConfig{Base: 30 * time.Second, Min: 15 * time.Second, Max: 10 * time.Minute}
+	hifeLive   atomic.Pointer[hifeClient]
+	hifeSource = webSource{"hife:" + hifeHost, upstreamBackoffConfig{Base: 30 * time.Second, Min: 15 * time.Second, Max: 10 * time.Minute}, 1 << 20}
 )
 
 func (c *hifeClient) ask(ctx context.Context, l hifeLine, now time.Time) error {
-	key := "hife:" + hifeHost
-	if upstreamGuard.inCooldown(key) {
-		return errors.New("waiting after a failure")
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/get-buses-location/"+l.code, nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Arribo transit observatory)")
 	req.Header.Set("Accept", "application/json")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		upstreamGuard.recordResponse(key, resp, hifeBackoff)
-		return &httpStatusError{code: resp.StatusCode}
-	}
-	upstreamGuard.recordSuccess(key)
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := hifeSource.ask(c.http, req)
 	if err != nil {
 		return err
 	}

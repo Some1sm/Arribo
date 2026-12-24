@@ -806,7 +806,7 @@ func TestTmbLiveDeparturesBusBranchAndLineBuses(t *testing.T) {
 	tmbBusLineCache.mu.Lock()
 	tmbBusLineCache.entries = make(map[string]tmbBusLineCacheEntry, tmbBusLineCacheMax)
 	for i := 0; i < tmbBusLineCacheMax; i++ {
-		tmbBusLineCache.entries[fmt.Sprintf("L%d\x00both", i)] = tmbBusLineCacheEntry{at: now}
+		tmbBusLineCache.entries[fmt.Sprintf("L%d\x00both", i)] = tmbBusLineCacheEntry{at: now.Add(time.Duration(i-tmbBusLineCacheMax) * time.Millisecond)}
 	}
 	tmbBusLineCache.mu.Unlock()
 	status = http.StatusServiceUnavailable
@@ -816,9 +816,12 @@ func TestTmbLiveDeparturesBusBranchAndLineBuses(t *testing.T) {
 	}
 	tmbBusLineCache.mu.Lock()
 	lineCacheLen := len(tmbBusLineCache.entries)
+	_, oldest := tmbBusLineCache.entries["L0\x00both"]
+	_, second := tmbBusLineCache.entries["L1\x00both"]
+	_, asked := tmbBusLineCache.entries["H10\x00both"]
 	tmbBusLineCache.mu.Unlock()
-	if lineCacheLen != 1 {
-		t.Errorf("expected full tmbBusLineCache to reset to 1 entry, got %d", lineCacheLen)
+	if lineCacheLen != tmbBusLineCacheMax || oldest || !second || !asked {
+		t.Errorf("a full tmbBusLineCache gives the place of its oldest line to the new one: %d lines, oldest %v, second %v, new %v", lineCacheLen, oldest, second, asked)
 	}
 }
 

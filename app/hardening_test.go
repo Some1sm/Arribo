@@ -690,20 +690,15 @@ func TestAmbAndSagalesPollersRecoverPanics(t *testing.T) {
 		}()
 
 		p := &ambVehPoller{key: "test-key"}
-		ctx, cancel := context.WithCancel(context.Background())
-		var wg sync.WaitGroup
-		wg.Add(1)
-		go p.run(ctx, &wg)
+		stop := runPoller("AMB-GPS", 0, p.step, func() {})
 
 		select {
 		case <-secondRan:
 		case <-time.After(3 * time.Second):
-			cancel()
-			wg.Wait()
+			stop()
 			t.Fatalf("ambVehPoller did not run subsequent tick after panic (calls=%d)", calls.Load())
 		}
-		cancel()
-		wg.Wait()
+		stop()
 
 		if !p.mu.TryLock() {
 			t.Fatal("ambVehPoller.mu remained locked after panic recovery")
@@ -968,6 +963,7 @@ func TestRequestFanOutGoroutinesRecoverPanics(t *testing.T) {
 		origHTTP := rtHTTP
 		reusStopCache.mu.Lock()
 		reusStopCache.entries = map[string]reusCacheEntry{}
+		reusStopCache.negUntil = map[string]time.Time{}
 		reusStopCache.mu.Unlock()
 		reusLineCache.mu.Lock()
 		reusLineCache.entries = map[string]reusLineCacheEntry{}

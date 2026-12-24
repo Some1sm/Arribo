@@ -372,6 +372,7 @@ func resetReusStateForTest(t *testing.T) {
 	clearState := func() {
 		reusStopCache.mu.Lock()
 		reusStopCache.entries = map[string]reusCacheEntry{}
+		reusStopCache.negUntil = map[string]time.Time{}
 		reusStopCache.mu.Unlock()
 		reusLineCache.mu.Lock()
 		reusLineCache.entries = map[string]reusLineCacheEntry{}
@@ -721,11 +722,12 @@ func TestReusBusLineBusesAndAllVehicles(t *testing.T) {
 	// Pre-fill reusLineCache to reusLineCacheMax and verify eviction on upstream failure fallback.
 	reusStopCache.mu.Lock()
 	reusStopCache.entries = map[string]reusCacheEntry{}
+	reusStopCache.negUntil = map[string]time.Time{}
 	reusStopCache.mu.Unlock()
 	reusLineCache.mu.Lock()
 	reusLineCache.entries = make(map[string]reusLineCacheEntry, reusLineCacheMax)
 	for i := 0; i < reusLineCacheMax; i++ {
-		reusLineCache.entries[fmt.Sprintf("OLD%d\x00both", i)] = reusLineCacheEntry{at: now, buses: nil}
+		reusLineCache.entries[fmt.Sprintf("OLD%d\x00both", i)] = reusLineCacheEntry{at: now.Add(time.Duration(i-reusLineCacheMax) * time.Millisecond), buses: nil}
 	}
 	reusLineCache.mu.Unlock()
 
@@ -736,9 +738,12 @@ func TestReusBusLineBusesAndAllVehicles(t *testing.T) {
 	}
 	reusLineCache.mu.Lock()
 	lineCacheSize := len(reusLineCache.entries)
+	_, oldest := reusLineCache.entries["OLD0\x00both"]
+	_, second := reusLineCache.entries["OLD1\x00both"]
+	_, asked := reusLineCache.entries["L10\x00both"]
 	reusLineCache.mu.Unlock()
-	if lineCacheSize != 1 {
-		t.Errorf("expected full reusLineCache to reset to 1 entry, got %d", lineCacheSize)
+	if lineCacheSize != reusLineCacheMax || oldest || !second || !asked {
+		t.Errorf("a full reusLineCache gives the place of its oldest line to the new one: %d lines, oldest %v, second %v, new %v", lineCacheSize, oldest, second, asked)
 	}
 
 	// reusAllVehicles: nil, stale, and fresh with/without bbox.
@@ -791,6 +796,7 @@ func TestReusLiveDeparturesGTFSDelayOverlay(t *testing.T) {
 	clearCache := func() {
 		reusStopCache.mu.Lock()
 		reusStopCache.entries = map[string]reusCacheEntry{}
+		reusStopCache.negUntil = map[string]time.Time{}
 		reusStopCache.mu.Unlock()
 	}
 

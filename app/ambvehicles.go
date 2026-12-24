@@ -128,48 +128,36 @@ func startAmbVehiclesPoller() (stop func()) {
 		log.Printf("[AMB-GPS] restored %d tracked vehicles from %s", loaded, cachePath)
 	}
 	ambVehLive.Store(p)
-	ctx, cancel := context.WithCancel(context.Background())
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go p.run(ctx, &wg)
+	stopPolling := runPoller("AMB-GPS", 0, p.step, func() { ambVehLive.CompareAndSwap(p, nil) })
 	log.Printf("[AMB-GPS] polling %s every %s (ARRIBO_AMB_VEHICLES=1, font no oficial)", ambVehURL, ambVehGap)
 	return func() {
-		ambVehLive.CompareAndSwap(p, nil)
-		cancel()
-		wg.Wait()
+		stopPolling()
 		p.saveTracked(time.Now(), true)
 	}
 }
 
-func (p *ambVehPoller) run(ctx context.Context, wg *sync.WaitGroup) {
-	defer wg.Done()
-	const ambMaxBackoff = 5 * time.Minute
-	backoffKey := "amb_veh:" + upstreamHostKey(ambVehURL)
-	for {
-		var err error
-		if recoverRun("AMB-GPS", func() {
-			err = p.poll(ctx)
-		}) {
-			err = errRecoveredPanic
-		}
-		sourcesHealth.note(ctx, srcAmbApp, err, time.Now())
-		delay := ambVehGap
-		if err == nil {
-			upstreamGuard.recordSuccess(backoffKey)
-		} else {
-			status, ra, hasRA := upstreamErrorMeta(err)
-			if isRetryableHTTPStatus(status) || status == 0 {
-				delay = upstreamGuard.recordFailureWithRetryAfter(backoffKey, status, ra, hasRA, upstreamBackoffConfig{
-					Base: ambVehGap * 2,
-					Min:  ambVehGap,
-					Max:  ambMaxBackoff,
-				})
-			}
-		}
-		if !sleepWithContext(ctx, delay) {
-			return
-		}
+func (p *ambVehPoller) step(ctx context.Context) time.Duration {
+	var err error
+	if recoverRun("AMB-GPS", func() {
+		err = p.poll(ctx)
+	}) {
+		err = errRecoveredPanic
 	}
+	sourcesHealth.note(ctx, srcAmbApp, err, time.Now())
+	backoffKey := "amb_veh:" + upstreamHostKey(ambVehURL)
+	if err == nil {
+		upstreamGuard.recordSuccess(backoffKey)
+		return ambVehGap
+	}
+	status, ra, hasRA := upstreamErrorMeta(err)
+	if !isRetryableHTTPStatus(status) && status != 0 {
+		return ambVehGap
+	}
+	return upstreamGuard.recordFailureWithRetryAfter(backoffKey, status, ra, hasRA, upstreamBackoffConfig{
+		Base: ambVehGap * 2,
+		Min:  ambVehGap,
+		Max:  5 * time.Minute,
+	})
 }
 
 func (p *ambVehPoller) poll(ctx context.Context) error {
@@ -470,10 +458,6 @@ func (p *ambVehPoller) fetch(ctx context.Context) ([]byte, error) {
 	}
 	return b, nil
 }
-
-type httpStatusError struct{ code int }
-
-func (e *httpStatusError) Error() string { return "HTTP " + strconv.Itoa(e.code) }
 
 // ambDirFromRoute reads a trayecto (1/2) from a routeId's last digit
 // (e.g. "11950002" -> 2). Unverified against the moventis trayecto numbering.

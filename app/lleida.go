@@ -542,10 +542,7 @@ type lleidaHubObs struct {
 	arrivals []lleidaArrival
 }
 
-type lleidaFleetSnap struct {
-	at       time.Time
-	vehicles []estimatedBusRecord
-}
+type lleidaFleetSnap = estimatedFleet
 
 var (
 	lleidaFleetLive atomic.Pointer[lleidaFleetSnap]
@@ -833,21 +830,13 @@ func startLleidaPoller() (stop func()) {
 // lleidaAllVehicles returns the latest estimated Autobusos de Lleida vehicles
 // for /api/moventis?bbox=... on the homepage network map.
 func lleidaAllVehicles(now time.Time, box *trainBox) []any {
-	snap := lleidaFleetLive.Load()
-	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > lleidaObsMaxAge {
-		return nil
-	}
-	return materializeEstimatedBusRecords(snap.vehicles, now, box)
+	return materializeEstimatedBusRecords(lleidaFleetLive.Load().since(now.Add(-lleidaObsMaxAge)), now, box)
 }
 
 // lleidaVehicleCounts counts active Autobusos de Lleida vehicles directly from
 // the atomic snapshot without allocating an intermediate []any slice.
 func lleidaVehicleCounts(now time.Time, box *trainBox) feedVehicleCounts {
-	snap := lleidaFleetLive.Load()
-	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > lleidaObsMaxAge {
-		return feedVehicleCounts{}
-	}
-	return countEstimatedBusRecords(snap.vehicles, now, box)
+	return countEstimatedBusRecords(lleidaFleetLive.Load().since(now.Add(-lleidaObsMaxAge)), now, box)
 }
 
 // lleidaIngestExternalHubObs records a Lleida interurban hub observation

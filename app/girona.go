@@ -19,7 +19,6 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"io"
 	"log"
 	"math"
 	"net/http"
@@ -27,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -396,35 +396,16 @@ func parseGironaAppIndexHTML(lineNum string, body []byte) (*gironaAppBusLineCata
 }
 
 func fetchGironaAppIndexLine(ctx context.Context, lineNum string) (*gironaAppBusLineCatalog, error) {
-	backoffKey := "girona:" + upstreamHostKey(gironaAppIndexURL)
-	if upstreamGuard.inCooldown(backoffKey) {
-		return nil, errors.New("girona appbus host in cooldown")
-	}
 	q := url.Values{}
 	q.Set("linia", lineNum)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, gironaAppIndexURL+"?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Arribo transit observatory)")
 	req.Header.Set("Referer", gironaAppBusReferer)
-	res, err := rtHTTP.Do(req)
+	body, err := gironaWeb(gironaAppIndexURL, 1<<20).ask(rtHTTP, req)
 	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		upstreamGuard.recordResponse(backoffKey, res, upstreamBackoffConfig{
-			Base: gironaNegTTL,
-			Min:  gironaNegTTL / 2,
-			Max:  5 * time.Minute,
-		})
-		return nil, fmt.Errorf("app_index.php?linia=%s HTTP %d", lineNum, res.StatusCode)
-	}
-	upstreamGuard.recordSuccess(backoffKey)
-	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("app_index.php?linia=%s: %w", lineNum, err)
 	}
 	return parseGironaAppIndexHTML(lineNum, body)
 }
@@ -905,18 +886,16 @@ type gironaCacheEntry struct {
 	arrivals []gironaArrival
 }
 
-var gironaCache = struct {
-	mu       sync.Mutex
-	entries  map[string]gironaCacheEntry
-	negUntil map[string]time.Time
-	inflight map[string]chan struct{}
-}{
-	entries:  map[string]gironaCacheEntry{},
-	negUntil: map[string]time.Time{},
-	inflight: map[string]chan struct{}{},
-}
+func (e gironaCacheEntry) when() time.Time { return e.at }
+
+var gironaCache = newAnswers[gironaCacheEntry](gironaCacheTTL, gironaCacheMaxEntries)
 
 const gironaNegTTL = 15 * time.Second
+
+// gironaWeb is the host of a page of Girona's web app.
+func gironaWeb(page string, max int64) webSource {
+	return webSource{"girona:" + upstreamHostKey(page), upstreamBackoffConfig{Base: gironaNegTTL, Min: gironaNegTTL / 2, Max: 5 * time.Minute}, max}
+}
 
 func stampGironaArrivalsDir(arr []gironaArrival, gtfsDir string) []gironaArrival {
 	if len(arr) == 0 || gtfsDir == "" {
@@ -946,63 +925,22 @@ func fetchGironaAppBusWithDir(ctx context.Context, lineNum, dirWord, gtfsDir, st
 		}
 	}
 	key := lineNum + "|" + dirWord + "|" + stopID
-	for {
-		var hitArr []gironaArrival
-		var hitAt time.Time
-		var waitCh chan struct{}
-		var ownCh chan struct{}
-		var status int // 1=hit, 2=neg, 3=busy, 4=own
-		func() {
-			gironaCache.mu.Lock()
-			defer gironaCache.mu.Unlock()
-			if e, hit := gironaCache.entries[key]; hit && now.Sub(e.at) <= gironaCacheTTL {
-				hitArr, hitAt, status = e.arrivals, e.at, 1
-				return
-			}
-			if until, neg := gironaCache.negUntil[key]; neg {
-				if now.Before(until) {
-					status = 2
-					return
-				}
-				delete(gironaCache.negUntil, key)
-			}
-			if ch, busy := gironaCache.inflight[key]; busy {
-				waitCh, status = ch, 3
-				return
-			}
-			ownCh = make(chan struct{})
-			gironaCache.inflight[key] = ownCh
-			status = 4
-		}()
-		switch status {
-		case 1:
-			return stampGironaArrivalsDir(hitArr, gtfsDir), hitAt, true
-		case 2:
-			return nil, time.Time{}, false
-		case 3:
-			select {
-			case <-waitCh:
-				continue
-			case <-ctx.Done():
-				return nil, time.Time{}, false
-			}
-		case 4:
-			ch := ownCh
-			defer func() {
-				func() {
-					gironaCache.mu.Lock()
-					defer gironaCache.mu.Unlock()
-					delete(gironaCache.inflight, key)
-				}()
-				close(ch)
-			}()
-		}
-		break
-	}
-
-	backoffKey := "girona:" + upstreamHostKey(gironaAppBusURL)
-	if upstreamGuard.inCooldown(backoffKey) {
+	e, ok := gironaCache.get(ctx, key, now, func() (gironaCacheEntry, time.Duration, bool) {
+		arr, rest, err := askGironaAppBus(ctx, key, lineNum, dirWord, gtfsDir, stopID, now)
+		return gironaCacheEntry{at: now, arrivals: arr}, rest, err == nil
+	})
+	if !ok {
 		return nil, time.Time{}, false
+	}
+	return stampGironaArrivalsDir(e.arrivals, gtfsDir), e.at, true
+}
+
+// askGironaAppBus asks the web app about a stop, and says how long to leave the
+// stop alone when that fails.
+func askGironaAppBus(ctx context.Context, key, lineNum, dirWord, gtfsDir, stopID string, now time.Time) (arr []gironaArrival, rest time.Duration, err error) {
+	src := gironaWeb(gironaAppBusURL, 256<<10)
+	if src.resting() {
+		return nil, 0, errResting
 	}
 	q := url.Values{}
 	q.Set("linia", lineNum)
@@ -1011,82 +949,29 @@ func fetchGironaAppBusWithDir(ctx context.Context, lineNum, dirWord, gtfsDir, st
 	q.Set("_", strconv.FormatInt(now.UnixMilli(), 10))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, gironaAppBusURL+"?"+q.Encode(), nil)
 	if err != nil {
-		return nil, time.Time{}, false
+		return nil, 0, err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Arribo transit observatory)")
 	req.Header.Set("X-Requested-With", "XMLHttpRequest")
 	req.Header.Set("Referer", gironaAppBusReferer)
-	answered := errNoAnswer
-	defer func() { sourcesHealth.note(ctx, srcGirona, answered, now) }()
-	res, err := rtHTTP.Do(req)
+	defer func() { sourcesHealth.note(ctx, srcGirona, err, now) }()
+	body, err := src.ask(rtHTTP, req)
 	if err != nil {
-		func() {
-			gironaCache.mu.Lock()
-			defer gironaCache.mu.Unlock()
-			setNegUntil(gironaCache.negUntil, key, now.Add(gironaNegTTL), now, gironaCacheMaxEntries)
-		}()
-		return nil, time.Time{}, false
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		neg := gironaNegTTL
-		if delay, retryable := upstreamGuard.recordResponse(backoffKey, res, upstreamBackoffConfig{
-			Base: gironaNegTTL,
-			Min:  gironaNegTTL / 2,
-			Max:  5 * time.Minute,
-		}); retryable && delay > neg {
-			neg = delay
+		rest = gironaNegTTL
+		if refused := (*httpStatusError)(nil); errors.As(err, &refused) {
+			rest = max(rest, refused.rest)
 		}
-		func() {
-			gironaCache.mu.Lock()
-			defer gironaCache.mu.Unlock()
-			setNegUntil(gironaCache.negUntil, key, now.Add(neg), now, gironaCacheMaxEntries)
-		}()
-		return nil, time.Time{}, false
+		return nil, rest, err
 	}
-	upstreamGuard.recordSuccess(backoffKey)
-	body, err := io.ReadAll(io.LimitReader(res.Body, 256<<10))
-	if err != nil {
-		return nil, time.Time{}, false
-	}
-	arr, err := parseGironaBusosJSON(body, gtfsDir, now)
-	if err != nil {
-		return nil, time.Time{}, false
+	if arr, err = parseGironaBusosJSON(body, gtfsDir, now); err != nil {
+		return nil, 0, err
 	}
 	if gironaAnswer.repeats(key, gironaSaid(arr), now) {
-		return nil, time.Time{}, false
+		return nil, 0, errSameAnswer
 	}
-	answered = nil
 	for i := range arr {
 		arr[i].FetchedAt = now
 	}
-	func() {
-		gironaCache.mu.Lock()
-		defer gironaCache.mu.Unlock()
-		delete(gironaCache.negUntil, key)
-		if len(gironaCache.entries) >= gironaCacheMaxEntries {
-			for k, v := range gironaCache.entries {
-				if now.Sub(v.at) > gironaCacheTTL {
-					delete(gironaCache.entries, k)
-				}
-			}
-			if len(gironaCache.entries) >= gironaCacheMaxEntries {
-				var oldestKey string
-				var oldestAt time.Time
-				first := true
-				for k, v := range gironaCache.entries {
-					if first || v.at.Before(oldestAt) {
-						oldestKey, oldestAt, first = k, v.at, false
-					}
-				}
-				if !first {
-					delete(gironaCache.entries, oldestKey)
-				}
-			}
-		}
-		gironaCache.entries[key] = gironaCacheEntry{at: now, arrivals: arr}
-	}()
-	return arr, now, true
+	return arr, 0, nil
 }
 
 func oppositeGironaDirWord(dirWord string) string {
@@ -1345,10 +1230,9 @@ type gironaLineCacheEntry struct {
 	buses []estimatedBusRecord
 }
 
-var gironaLineCache = struct {
-	mu      sync.Mutex
-	entries map[string]gironaLineCacheEntry
-}{entries: map[string]gironaLineCacheEntry{}}
+func (e gironaLineCacheEntry) when() time.Time { return e.at }
+
+var gironaLineCache = newAnswers[gironaLineCacheEntry](gironaCacheTTL, gironaLineCacheMax)
 
 // gironaEstimateLineBusRecords back-projects live appbus stop predictions onto
 // the GTFS stop polyline for each direction and returns read-time ageable
@@ -1538,15 +1422,8 @@ func gironaBusLineBusRecords(ctx context.Context, agencyID string, op *rtCatalog
 		return nil
 	}
 	cacheKey := agencyID + "\x00" + strings.ToUpper(strings.TrimSpace(code)) + "\x00" + direction
-	if out, hit := func() ([]estimatedBusRecord, bool) {
-		gironaLineCache.mu.Lock()
-		defer gironaLineCache.mu.Unlock()
-		if e, ok := gironaLineCache.entries[cacheKey]; ok && now.Sub(e.at) <= gironaCacheTTL {
-			return append([]estimatedBusRecord(nil), e.buses...), true
-		}
-		return nil, false
-	}(); hit {
-		return out
+	if e, hit := gironaLineCache.kept(cacheKey, now); hit {
+		return slices.Clone(e.buses)
 	}
 
 	var route rtRoute
@@ -1708,21 +1585,7 @@ func gironaBusLineBusRecords(ctx context.Context, agencyID string, op *rtCatalog
 		}
 	}
 
-	func() {
-		gironaLineCache.mu.Lock()
-		defer gironaLineCache.mu.Unlock()
-		if len(gironaLineCache.entries) >= gironaLineCacheMax {
-			for k, v := range gironaLineCache.entries {
-				if now.Sub(v.at) > gironaCacheTTL {
-					delete(gironaLineCache.entries, k)
-				}
-			}
-			if len(gironaLineCache.entries) >= gironaLineCacheMax {
-				gironaLineCache.entries = map[string]gironaLineCacheEntry{}
-			}
-		}
-		gironaLineCache.entries[cacheKey] = gironaLineCacheEntry{at: now, buses: append([]estimatedBusRecord(nil), records...)}
-	}()
+	gironaLineCache.put(cacheKey, now, gironaLineCacheEntry{at: now, buses: slices.Clone(records)})
 
 	return records
 }
@@ -1746,10 +1609,7 @@ const (
 	gironaLineMaxAge = 4 * time.Minute
 )
 
-type gironaFleetSnap struct {
-	at       time.Time
-	vehicles []estimatedBusRecord
-}
+type gironaFleetSnap = estimatedFleet
 
 var gironaFleetLive atomic.Pointer[gironaFleetSnap]
 
@@ -1865,138 +1725,98 @@ func startGironaPoller() (stop func()) {
 	// have valid stop codes and direction mappings on startup.
 	loadGironaCatalogFromDisk()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	catDone := make(chan struct{})
-
 	// Daily app_index.php catalog sync (13 requests per 24 h with polite spacing).
-	go func() {
-		defer close(catDone)
-		if gironaCatalogNeedsSync(time.Now()) {
-			recoverRun("Girona:catalogSync", func() {
-				if n := syncGironaAppBusCatalog(ctx, time.Now()); n > 0 {
-					log.Printf("[Girona] synced appbus stop catalog (%d/%d lines)", n, len(gironaAppBusAllLines))
-				}
-			})
-		}
-		ticker := time.NewTicker(gironaCatalogRefresh)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case now := <-ticker.C:
-				recoverRun("Girona:catalogSync", func() {
-					if n := syncGironaAppBusCatalog(ctx, now); n > 0 {
-						log.Printf("[Girona] refreshed appbus stop catalog (%d/%d lines)", n, len(gironaAppBusAllLines))
-					}
-				})
+	first := time.Duration(0)
+	if !gironaCatalogNeedsSync(time.Now()) {
+		first = gironaCatalogRefresh
+	}
+	stopCatalog := runPoller("Girona:catalogSync", first, func(ctx context.Context) time.Duration {
+		recoverRun("Girona:catalogSync", func() {
+			if n := syncGironaAppBusCatalog(ctx, time.Now()); n > 0 {
+				log.Printf("[Girona] refreshed appbus stop catalog (%d/%d lines)", n, len(gironaAppBusAllLines))
 			}
-		}
-	}()
+		})
+		return gironaCatalogRefresh
+	}, func() {})
 
-	go func() {
-		defer close(done)
-		byLine := map[string]struct {
-			at    time.Time
-			buses []estimatedBusRecord
-		}{}
-		idx := 0
-		backoff := newGironaPollerBackoff()
-		publish := func(now time.Time) {
-			var out []estimatedBusRecord
-			for k, v := range byLine {
-				if now.Sub(v.at) > gironaLineMaxAge {
-					delete(byLine, k)
-					continue
-				}
-				out = append(out, v.buses...)
-			}
-			gironaFleetLive.Store(&gironaFleetSnap{at: now, vehicles: out})
-		}
-		// Short initial delay so GTFS catalog finishes loading first.
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(8 * time.Second):
-		}
-		for {
-			wait := gironaPollStep
-			var activeAgency, activeKey string
-			if recoverRun("Girona", func() {
-				var tmgTargets, teisaTargets []gironaPollTarget
-				if v, ok := rtCatalog.Load(gironaAgencyID); ok {
-					op := v.(*rtCatalogOp)
-					for _, line := range op.Lines {
-						if isGironaAppBusLine(gironaAgencyID, line.Code) {
-							tmgTargets = append(tmgTargets, gironaPollTarget{agencyID: gironaAgencyID, op: op, code: line.Code})
-						}
-					}
-				}
-				if v, ok := rtCatalog.Load(gencatBusAgencyID); ok {
-					op := v.(*rtCatalogOp)
-					for _, line := range op.Lines {
-						if isGironaAppBusLine(gencatBusAgencyID, line.Code) {
-							teisaTargets = append(teisaTargets, gironaPollTarget{agencyID: gencatBusAgencyID, op: op, code: line.Code})
-						}
-					}
-				}
-				targets := gironaInterleavePollTargets(tmgTargets, teisaTargets)
-				if len(targets) > 0 {
-					now := time.Now()
-					t, ok, nextWait := backoff.pickNext(targets, &idx, now)
-					wait = nextWait
-					if !ok {
-						return
-					}
-					activeAgency = t.agencyID
-					activeKey = t.agencyID + ":" + t.code
-					pctx, pcancel := context.WithTimeout(ctx, 15*time.Second)
-					defer pcancel()
-					recs := gironaBusLineBusRecords(pctx, t.agencyID, t.op, t.code, "both", time.Now())
-					now = time.Now()
-					byLine[activeKey] = struct {
-						at    time.Time
-						buses []estimatedBusRecord
-					}{at: now, buses: recs}
-					publish(now)
-					backoff.recordResult(activeAgency, activeKey, len(recs), now)
-				}
-			}) && activeAgency != "" {
-				backoff.recordResult(activeAgency, activeKey, 0, time.Now())
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(wait):
-			}
-		}
-	}()
+	// Short initial delay so GTFS catalog finishes loading first.
+	p := &gironaFleetPoller{byLine: map[string]gironaLineCacheEntry{}, backoff: newGironaPollerBackoff()}
+	stopLines := runPoller("Girona", 8*time.Second, p.step, func() {})
 	log.Printf("[Girona] background bus estimator started (ARRIBO_GIRONA=1)")
 	return func() {
-		cancel()
-		<-done
-		<-catDone
+		stopLines()
+		stopCatalog()
 		gironaFleetLive.Store(nil)
 	}
+}
+
+// gironaFleetPoller asks about one line after another and publishes the buses of all.
+type gironaFleetPoller struct {
+	byLine  map[string]gironaLineCacheEntry
+	idx     int
+	backoff *gironaPollerBackoff
+}
+
+func (p *gironaFleetPoller) step(ctx context.Context) time.Duration {
+	wait := gironaPollStep
+	var activeAgency, activeKey string
+	if recoverRun("Girona", func() {
+		var tmgTargets, teisaTargets []gironaPollTarget
+		for _, a := range []struct {
+			id string
+			to *[]gironaPollTarget
+		}{{gironaAgencyID, &tmgTargets}, {gencatBusAgencyID, &teisaTargets}} {
+			if op := catalogOp(a.id); op != nil {
+				for _, line := range op.Lines {
+					if isGironaAppBusLine(a.id, line.Code) {
+						*a.to = append(*a.to, gironaPollTarget{agencyID: a.id, op: op, code: line.Code})
+					}
+				}
+			}
+		}
+		targets := gironaInterleavePollTargets(tmgTargets, teisaTargets)
+		if len(targets) == 0 {
+			return
+		}
+		t, ok, nextWait := p.backoff.pickNext(targets, &p.idx, time.Now())
+		wait = nextWait
+		if !ok {
+			return
+		}
+		activeAgency, activeKey = t.agencyID, t.agencyID+":"+t.code
+		pctx, pcancel := context.WithTimeout(ctx, 15*time.Second)
+		defer pcancel()
+		recs := gironaBusLineBusRecords(pctx, t.agencyID, t.op, t.code, "both", time.Now())
+		now := time.Now()
+		p.byLine[activeKey] = gironaLineCacheEntry{at: now, buses: recs}
+		p.publish(now)
+		p.backoff.recordResult(activeAgency, activeKey, len(recs), now)
+	}) && activeAgency != "" {
+		p.backoff.recordResult(activeAgency, activeKey, 0, time.Now())
+	}
+	return wait
+}
+
+func (p *gironaFleetPoller) publish(now time.Time) {
+	var out []estimatedBusRecord
+	for k, v := range p.byLine {
+		if now.Sub(v.at) > gironaLineMaxAge {
+			delete(p.byLine, k)
+			continue
+		}
+		out = append(out, v.buses...)
+	}
+	gironaFleetLive.Store(&gironaFleetSnap{at: now, vehicles: out})
 }
 
 // gironaAllVehicles returns the latest estimated TMG Girona city buses for
 // /api/moventis?bbox=... on the homepage network map.
 func gironaAllVehicles(now time.Time, box *trainBox) []any {
-	snap := gironaFleetLive.Load()
-	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > gironaLineMaxAge {
-		return nil
-	}
-	return materializeEstimatedBusRecords(snap.vehicles, now, box)
+	return materializeEstimatedBusRecords(gironaFleetLive.Load().since(now.Add(-gironaLineMaxAge)), now, box)
 }
 
 // gironaVehicleCounts counts active TMG Girona buses directly from the atomic
 // snapshot without allocating an intermediate []any slice.
 func gironaVehicleCounts(now time.Time, box *trainBox) feedVehicleCounts {
-	snap := gironaFleetLive.Load()
-	if snap == nil || len(snap.vehicles) == 0 || now.Sub(snap.at) > gironaLineMaxAge {
-		return feedVehicleCounts{}
-	}
-	return countEstimatedBusRecords(snap.vehicles, now, box)
+	return countEstimatedBusRecords(gironaFleetLive.Load().since(now.Add(-gironaLineMaxAge)), now, box)
 }

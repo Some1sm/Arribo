@@ -1111,11 +1111,11 @@ func TestGironaBusLineBusRecordsEdgePaths(t *testing.T) {
 			t.Fatalf("expected 1 line-cache entry after expired purge, got %d", lenAfterPurge)
 		}
 
-		// 2. Fill gironaLineCache with gironaLineCacheMax fresh entries -> full map reset on write.
+		// 2. Fill gironaLineCache with gironaLineCacheMax fresh entries -> the oldest goes on write.
 		gironaLineCache.mu.Lock()
 		gironaLineCache.entries = map[string]gironaLineCacheEntry{}
 		for i := 0; i < gironaLineCacheMax; i++ {
-			gironaLineCache.entries[fmt.Sprintf("fresh|%d", i)] = gironaLineCacheEntry{at: zeroNow}
+			gironaLineCache.entries[fmt.Sprintf("fresh|%d", i)] = gironaLineCacheEntry{at: zeroNow.Add(time.Duration(i-gironaLineCacheMax) * time.Millisecond)}
 		}
 		gironaLineCache.mu.Unlock()
 
@@ -1125,9 +1125,12 @@ func TestGironaBusLineBusRecordsEdgePaths(t *testing.T) {
 		}
 		gironaLineCache.mu.Lock()
 		lenAfterEvict := len(gironaLineCache.entries)
+		_, oldest := gironaLineCache.entries["fresh|0"]
+		_, second := gironaLineCache.entries["fresh|1"]
+		_, asked := gironaLineCache.entries[gironaAgencyID+"\x00L1\x000"]
 		gironaLineCache.mu.Unlock()
-		if lenAfterEvict != 1 {
-			t.Fatalf("expected 1 line-cache entry after full eviction reset, got %d", lenAfterEvict)
+		if lenAfterEvict != gironaLineCacheMax || oldest || !second || !asked {
+			t.Fatalf("a full gironaLineCache gives the place of its oldest line to the new one: %d lines, oldest %v, second %v, new %v", lenAfterEvict, oldest, second, asked)
 		}
 	})
 }

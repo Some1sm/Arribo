@@ -187,32 +187,10 @@ func startFgcRidershipSync(dataDir string) (stop func()) {
 			}
 		}
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		safeRefresh := func() {
-			recoverRun("FGC-Meta:ridership", func() {
-				refreshFgcRidership(ctx, path)
-			})
-		}
-		safeRefresh()
-		tk := time.NewTicker(fgcRidershipRefreshEvery)
-		defer tk.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-tk.C:
-				safeRefresh()
-			}
-		}
-	}()
-	return func() {
-		cancel()
-		wg.Wait()
-	}
+	return runPoller("FGC-Meta:ridership", 0, func(ctx context.Context) time.Duration {
+		recoverRun("FGC-Meta:ridership", func() { refreshFgcRidership(ctx, path) })
+		return fgcRidershipRefreshEvery
+	}, func() {})
 }
 
 func fgcStationRidership(stationName string) (fgcRidership, bool) {
