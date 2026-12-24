@@ -6,6 +6,7 @@ import { departureModel, type BoardDeparture } from '../src/pages/home/line/pane
 import { DepartureRows } from '../src/pages/home/line/panel/DepartureRows';
 import { decodeHtml, isDisruptionActive, lineWarnings } from '../src/pages/home/line/panel/disruptions';
 import { etaModel, type Segment } from '../src/pages/home/line/panel/etaModel';
+import { nextRunning } from '../src/pages/home/line/panel/station';
 import { namespaces } from '../src/pages/home/Page';
 import { initI18n, setLang } from '../src/shared/i18n/runtime';
 
@@ -98,6 +99,21 @@ describe('departure rows', () => {
     expect(model.pill).toMatchObject({ class: 'cancelled', text: 'Cancelled' });
     expect(model.tag).toBeNull();
     expect(model.note.strong).toBeUndefined();
+  });
+
+  it('a trip nobody sees is not counted down nor shown as the next one', () => {
+    const dep: BoardDeparture = { lineId: '1', departureTime: '18:20', scheduledTime: '18:20', minutesAway: 1, isToday: true, isRealTime: false, delayStatus: 'scheduled', notSeen: true };
+    const [row] = rows([dep]);
+    expect(row!.textContent).toContain('18:20');
+    expect(row!.textContent).not.toContain('1 min');
+    expect(row!.querySelector('.dep-delay-pill')?.textContent).toBe('Not seen');
+    expect(row!.textContent).toContain('it may not come');
+    expect(row!.classList.contains('highlight-next')).toBe(false);
+
+    const next: BoardDeparture = { departureTime: '18:33', minutesAway: 14 };
+    expect(nextRunning([dep, { ...next, isCancelled: true }, next])).toBe(next);
+    expect(nextRunning([dep])).toBe(dep);
+    expect(etaModel(dep)).toMatchObject({ big: '18:20', pill: { class: 'scheduled', text: 'Not seen' } });
   });
 
   it('an unknown delay is never "on time"', () => {

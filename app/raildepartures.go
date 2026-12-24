@@ -111,6 +111,7 @@ type railDeparture struct {
 	DepartUnix       int64  // scheduled, absolute
 	StopID           string // the platform (or station) the timetable sends it from
 	Platform         string // that stop's platform_code ("" when the operator gives none)
+	StartUnix        int64  // when the trip leaves its first stop; 0 when unknown
 }
 
 var gtfsWeekdayColumn = [...]string{"sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"}
@@ -200,7 +201,8 @@ func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID str
 		      WHERE COALESCE(p.parent_station, '') != '' AND s.parent_station = p.parent_station
 		  )
 		  SELECT st.trip_id, COALESCE(tr.headsign, ''), COALESCE(tr.direction_id, -1),
-		      st.departure_sec AS sec, st.stop_id, ` + t.platformSQL("st.stop_id") + `
+		      st.departure_sec AS sec, st.stop_id, ` + t.platformSQL("st.stop_id") + `,
+		      (SELECT first.departure_sec FROM stop_times first WHERE first.trip_id = st.trip_id ORDER BY first.stop_sequence LIMIT 1)
 		    FROM stop_times st
 		    JOIN trips tr ON tr.trip_id = st.trip_id
 		    JOIN routes r ON r.route_id = tr.route_id
@@ -218,8 +220,8 @@ func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID str
 			added := 0
 			for rows.Next() {
 				var d railDeparture
-				var sec sql.NullInt64
-				if err := rows.Scan(&d.TripID, &d.Headsign, &d.DirectionID, &sec, &d.StopID, &d.Platform); err != nil {
+				var sec, start sql.NullInt64
+				if err := rows.Scan(&d.TripID, &d.Headsign, &d.DirectionID, &sec, &d.StopID, &d.Platform, &start); err != nil {
 					rows.Close()
 					return nil, false, err
 				}
@@ -227,6 +229,9 @@ func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID str
 					continue
 				}
 				d.DepartUnix = ref.Unix() + sec.Int64
+				if start.Valid {
+					d.StartUnix = ref.Unix() + start.Int64
+				}
 				d.Headsign = tidyName(d.Headsign)
 				out = append(out, d)
 				added++
@@ -307,7 +312,7 @@ func (k *Worker) railDeparturesOp(ctx context.Context, args *Obj) (any, error) {
 	list := make([]any, 0, len(deps))
 	for _, d := range deps {
 		list = append(list, O("tripId", d.TripID, "headsign", d.Headsign, "directionId", float64(d.DirectionID), "departUnix", float64(d.DepartUnix),
-			"stopId", d.StopID, "platform", d.Platform))
+			"stopId", d.StopID, "platform", d.Platform, "startUnix", float64(d.StartUnix)))
 	}
 	// The station's platforms (stop id -> platform code), to name the
 	// platform a live trip update sends a train to.
@@ -363,6 +368,7 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 			}
 		}
 	}
+	unseen := newUnseenTrips(now)
 	for _, raw := range sched {
 		o, ok := raw.(*Obj)
 		if !ok {
@@ -390,6 +396,9 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 					}
 				}
 			}
+		}
+		if running[trip] {
+			unseen.saw(o)
 		}
 		// The operator cancelled this trip: shown as cancelled, never as running.
 		cancelled := tripsFresh && snap.Canceled[trip]
@@ -496,8 +505,12 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 				depObj.Set("accessible", *acc)
 			}
 		}
+		if !isRT && !cancelled && !running[trip] {
+			unseen.missing(o, depObj)
+		}
 		deps = append(deps, depObj)
 	}
+	unseen.mark()
 	// In the order trains are expected (a late train may now come after a
 	// later scheduled one), then the first railDepShown.
 	sortRailDepartures(deps)

@@ -77,4 +77,4 @@ export type StationSignal = ReturnType<typeof createStation>;
 
 /** The next train that actually runs: a cancelled one stays on the board, marked. */
 export const nextRunning = (departures: BoardDeparture[] | null): BoardDeparture | null =>
-  departures?.find((d) => !d.isCancelled) ?? null;
+  departures?.find((d) => !d.isCancelled && !d.notSeen) ?? departures?.find((d) => !d.isCancelled) ?? null;

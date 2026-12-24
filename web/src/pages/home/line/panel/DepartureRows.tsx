@@ -66,7 +66,7 @@ function DepartureRow(props: RowsProps & { dep: BoardDeparture; index: number })
 
   return (
     <div
-      class={['departure-item', { 'highlight-next': props.index === 0, 'clickable-bus-dep': link().active }]}
+      class={['departure-item', { 'highlight-next': props.index === 0 && !props.dep.notSeen, 'clickable-bus-dep': link().active }]}
       data-vehicle-id={link().id}
       data-bus-lat={link().lat}
       data-bus-lon={link().lon}

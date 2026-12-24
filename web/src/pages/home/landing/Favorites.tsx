@@ -65,12 +65,12 @@ function DeparturePill(props: { departure: FavDeparture }) {
   const away = () => props.departure.minutesAway ?? null;
   const when = () => {
     const m = away();
-    if (m === null) return props.departure.departureTime || '--:--';
+    if (m === null || props.departure.notSeen) return props.departure.departureTime || '--:--';
     return m <= 0 ? t('common.now') : m === 1 ? '1 min' : `${m} min`;
   };
   const badge = (): { class: string; text: string } => {
     const d = props.departure;
-    if (!d.isRealTime) return { class: 'status-scheduled', text: t('fav.scheduled') };
+    if (!d.isRealTime) return { class: 'status-scheduled', text: t(d.notSeen ? 'dep.notSeen' : 'fav.scheduled') };
     const text = String(d.delayBadgeText || '').replace(/^[🟢⏱️⚠️]\s*/u, '').trim().toLowerCase();
     if (text.includes('regulaci') || d.delayBadgeText?.includes('⏱️')) return { class: 'status-regulation', text: t('fav.regulation') };
     if (text.includes('retard') || (d.delayMinutes && d.delayMinutes > 3)) return { class: 'status-delay', text: `+${d.delayMinutes || 4}m` };
@@ -85,7 +85,7 @@ function DeparturePill(props: { departure: FavDeparture }) {
         <span class="fav-dest-text" title={destination()}>{destination()}</span>
       </div>
       <span class={['fav-status-badge', badge().class]}>{badge().text}</span>
-      <span class={['fav-countdown-badge', { 'countdown-now': away() !== null && away()! <= 1 }]}>{when()}</span>
+      <span class={['fav-countdown-badge', { 'countdown-now': !props.departure.notSeen && away() !== null && away()! <= 1 }]}>{when()}</span>
     </div>
   );
 }

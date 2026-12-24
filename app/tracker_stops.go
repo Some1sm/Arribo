@@ -390,12 +390,12 @@ func (t *MataroTracker) stopDepartures(stopID, lineID, direction any, opts *Obj)
 		stopInfo = O("id", sID, "name", "Parada "+sID)
 	}
 
-	liveArrivals, pending := []any{}, false
+	liveArrivals, pending, answered := []any{}, false, false
 	if knownStop && !truthy(opts.Get("skipSiri")) {
 		arr, late, err := t.stopArrivalsFor(sID, cleanLineID, opts)
 		if pending = late; err != nil {
 			log.Printf("[getStopDepartures] SIRI query error for stop %s: %s", sID, err.Error())
-		} else if arr != nil {
+		} else if answered = !late; arr != nil {
 			liveArrivals = arr
 		}
 	}
@@ -919,6 +919,7 @@ func (t *MataroTracker) stopDepartures(stopID, lineID, direction any, opts *Obj)
 			"directionId", dk,
 			"isTrain", false,
 		))
+		t.markUnseenTrips(compiled, schedToday, lIDStr, sID, targetMs, answered)
 
 		if isOrigin {
 			var incoming *Obj
@@ -1270,10 +1271,7 @@ func (t *MataroTracker) getTargetStopETA(lineID, stopID, direction any, opts *Ob
 		return nil
 	}
 	deps, _ := or(sd.Get("departures"), []any{}).([]any)
-	var nextBus any
-	if len(deps) > 0 {
-		nextBus = deps[0]
-	}
+	nextBus := firstNotUnseen(deps)
 
 	var d JSDate
 	switch {

@@ -148,6 +148,8 @@ export default {
   'dep.estUpstreamTitle': 'Horario oficial {time} ajustado ({delay}) según el bus en tiempo real en una parada anterior',
   'dep.schedSub': 'Según el horario, sin datos en directo',
   'dep.schedTitle': 'Hora del horario publicado: no tenemos datos en directo',
+  'dep.notSeen': 'No lo vemos',
+  'dep.notSeenSub': 'Ya debería haber salido y no lo vemos: puede no pasar',
   'veh.noBuses': 'Sin autobuses en ruta',
   'veh.stopped': '0 km/h (parado)',
   'veh.outOfHours': 'Circuito fuera de horario',
