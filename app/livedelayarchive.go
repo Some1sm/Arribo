@@ -615,7 +615,7 @@ func exportLiveDelays(dataDir, to string) error {
 	slices.Sort(agencies)
 	var out bytes.Buffer
 	out.WriteString(`{"samples":{`)
-	cutoff := time.Now().Add(-liveDelayMaxAge).UnixMilli()
+	cutoff := retentionTime(time.Now()).Add(-liveDelayMaxAge).UnixMilli()
 	var num [32]byte
 	for i, a := range agencies {
 		if i > 0 {

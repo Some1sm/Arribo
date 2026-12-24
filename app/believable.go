@@ -28,6 +28,12 @@ const (
 	// the same answer before this.
 	sameAnswerAge = 4 * time.Minute
 	sameAnswerMax = 2000
+	// Where the answer has the positions, or the time of day a bus comes: both
+	// stay as they are while it waits at the end of its line.
+	samePlaceAge = 6 * time.Minute
+	// Minutes to wait may be the same a while later, for the next bus. An answer
+	// says something of the one before only when little time went by.
+	sameMinutesGap = 2 * time.Minute
 )
 
 var (
@@ -37,9 +43,29 @@ var (
 	errOldAnswer   = errors.New("an answer that is long out of date")
 	errNotData     = errors.New("an answer that is not data")
 	moventisAnswer = &sameAnswers{need: 2}
-	gironaAnswer   = &sameAnswers{need: 2}
-	reusAnswer     = &sameAnswers{need: 2}
+	gironaAnswer   = &sameAnswers{need: 2, gap: sameMinutesGap}
+	reusAnswer     = &sameAnswers{need: 2, gap: sameMinutesGap}
 )
+
+// asleep is whether it is night, when the few buses there are stand at the depot:
+// together, unmoved, and repeated for hours by a source that works.
+func asleep(now time.Time) bool {
+	h := now.In(madrid).Hour()
+	return h >= 23 || h < 7
+}
+
+// soundsParked is whether vehicles at rest would look like this too.
+func soundsParked(err error) bool {
+	return errors.Is(err, errSameAnswer) || errors.Is(err, errOnePlace) || errors.Is(err, errOldAnswer)
+}
+
+// parkedMax is how many vehicles may stand still or together without it meaning anything.
+func parkedMax(now time.Time) int {
+	if asleep(now) {
+		return 5
+	}
+	return 2
+}
 
 func clockAhead(at, now time.Time) bool { return at.Sub(now) > clockAheadMax }
 
@@ -49,19 +75,20 @@ func noPosition(lat, lon float64) bool {
 
 // allAtOnePoint is whether the vehicles of a source, or most of them, are at exactly
 // the same point: a depot or a default, not where they are.
-func allAtOnePoint(at []LatLon) bool {
+func allAtOnePoint(at []LatLon, now time.Time) bool {
 	n, most := map[LatLon]int{}, 0
 	for _, p := range at {
 		n[p]++
 		most = max(most, n[p])
 	}
-	return most >= 3 && most == len(at) || most >= 4 && most*10 > len(at)*6
+	parked := parkedMax(now)
+	return most > parked && most == len(at) || most > parked+1 && most*10 > len(at)*6
 }
 
 // positionTime is from when a position is, where the source gives no time: a bus
-// that has stood for two minutes may be waiting, or its receiver silent.
+// that has stood for ten minutes may be waiting, or its receiver silent.
 func positionTime(seen, moved time.Time) time.Time {
-	if seen.Sub(moved) > 2*time.Minute {
+	if seen.Sub(moved) > 10*time.Minute {
 		return moved
 	}
 	return seen
@@ -71,7 +98,9 @@ func positionTime(seen, moved time.Time) time.Time {
 // stop it is for) and what it says that must change with time; "" when it says
 // nothing of the kind, as a stop without buses.
 type sameAnswers struct {
-	need int // answers that have not changed before none is believed
+	need int           // answers that have not changed before none is believed
+	age  time.Duration // for how long; 0: sameAnswerAge
+	gap  time.Duration // between two requests that can be compared; 0: any
 
 	mu      sync.Mutex
 	last    map[string]sameAnswer
@@ -96,7 +125,14 @@ func (s *sameAnswers) repeats(name, said string, now time.Time) bool {
 	}
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(said))
+	age := s.age
+	if age == 0 {
+		age = sameAnswerAge
+	}
 	a, known := s.last[name]
+	if s.gap > 0 && now.Sub(a.asked) > s.gap {
+		known = false
+	}
 	switch {
 	case !known:
 		a = sameAnswer{h.Sum64(), now, now}
@@ -106,19 +142,19 @@ func (s *sameAnswers) repeats(name, said string, now time.Time) bool {
 	a.asked = now
 	stuck := 0
 	for k, o := range s.last {
-		if now.Sub(o.asked) > 4*sameAnswerAge {
+		if now.Sub(o.asked) > 4*age {
 			delete(s.last, k)
-		} else if k != name && o.asked.Sub(o.since) >= sameAnswerAge {
+		} else if k != name && o.asked.Sub(o.since) >= age {
 			stuck++
 		}
 	}
 	if len(s.last) < sameAnswerMax || known {
 		s.last[name] = a
 	}
-	if a.asked.Sub(a.since) >= sameAnswerAge {
+	if a.asked.Sub(a.since) >= age {
 		stuck++
 	}
-	return stuck >= max(1, s.need) && now.Sub(s.changed) >= sameAnswerAge
+	return stuck >= max(1, s.need) && now.Sub(s.changed) >= age
 }
 
 // decodeLive reads a GTFS-Realtime feed of vehicles or trips. A feed that cannot
@@ -143,7 +179,7 @@ func decodeLive(b []byte, now time.Time) (*FeedMessage, error) {
 		}
 		at = append(at, p)
 	}
-	if allAtOnePoint(at) {
+	if allAtOnePoint(at, now) {
 		return nil, errOnePlace
 	}
 	return fm, nil

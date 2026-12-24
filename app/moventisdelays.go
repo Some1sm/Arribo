@@ -100,7 +100,7 @@ func (t *movDelayTracker) load() {
 		keepUnreadable(t.path(), err)
 		return
 	}
-	cutoff := time.Now().Add(-movDelayRetention).Unix()
+	cutoff := retentionTime(time.Now()).Add(-movDelayRetention).Unix()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, o := range list {
@@ -313,7 +313,7 @@ func (t *movDelayTracker) recordObs(lineID int, lineCode string, stopID int, mat
 		t.dirty = true
 	}
 	// Prune old observations and enforce cap.
-	cutoff := at.Add(-movDelayRetention).Unix()
+	cutoff := retentionTime(at).Add(-movDelayRetention).Unix()
 	if len(t.byKey) > movDelayMaxObs {
 		for k, v := range t.byKey {
 			if v.ObservedAt < cutoff {

@@ -128,7 +128,7 @@ func (s *busGapStore) load() {
 		keepUnreadable(s.path, err)
 		return
 	}
-	cutoff := float64(time.Now().Add(-busGapRetention).UnixMilli())
+	cutoff := float64(retentionTime(time.Now()).Add(-busGapRetention).UnixMilli())
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, r := range list {
@@ -408,7 +408,7 @@ func (s *busGapStore) appendLocked(rec busGapRecord) {
 	s.recs = append(s.recs, rec)
 	s.dirty = true
 	if len(s.recs) > busGapMaxRecs {
-		cutoff := float64(time.Now().Add(-busGapRetention).UnixMilli())
+		cutoff := float64(retentionTime(time.Now()).Add(-busGapRetention).UnixMilli())
 		counts := map[string]int{}
 		kept := make([]busGapRecord, 0, busGapMaxRecs)
 		// Walk newest-first so per-agency cap keeps the most recent records per

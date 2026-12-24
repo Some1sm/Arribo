@@ -168,7 +168,8 @@ type sagalesPoller struct {
 	stopName    map[string]string                    // stopID -> name
 	lastActive  map[string]time.Time                 // "routeID:dir" -> last time a live bus/pred was seen
 	said        map[string]sagalesBus                // by vehicle, also when not believed
-	staticTried map[string]bool                      // "routeID:dir" -> static fetch already attempted
+	news        sagalesNews
+	staticTried map[string]bool // "routeID:dir" -> static fetch already attempted
 	lastPoll    time.Time
 	lastErr     string
 	cycles      int
@@ -608,7 +609,7 @@ func (p *sagalesPoller) pollOne(ctx context.Context, routeID, dirID int, wantSta
 	p.mu.RLock()
 	buses, preds = p.keepOwnDirectionLocked(routeID, dirID, buses, preds)
 	p.mu.RUnlock()
-	noteSagalesAge(ctx, code, buses, now)
+	p.noteAge(ctx, code, buses, now)
 	if p.onePlace(buses, nowMs) {
 		buses, preds = []sagalesBus{}, nil
 		err = errOnePlace

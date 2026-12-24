@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 )
 
@@ -141,12 +140,34 @@ func TestRetentionWithAWrongClock(t *testing.T) {
 		{-365 * 24 * time.Hour, 0, false},
 	} {
 		retentionHeld.Store(nil)
+		_ = os.Remove(heldRetentionPath(db))
 		now := at.Add(c.off)
 		watchRetention(db, now)
 		now = now.Add(c.later)
 		if got := retentionTime(now); got.Equal(now) == c.held || got.After(now) {
 			t.Errorf("%s after the last write and %s later: ages count to %s", c.off, c.later, got)
 		}
+	}
+
+	// It starts again an hour later: the history was written a moment ago then,
+	// but the clock is as wrong as it was.
+	starts := func(now time.Time) bool {
+		retentionHeld.Store(nil)
+		if err := os.Chtimes(db, now, now); err != nil {
+			t.Fatal(err)
+		}
+		watchRetention(db, now)
+		return !retentionTime(now).Equal(now)
+	}
+	watchRetention(db, at.Add(365*24*time.Hour))
+	if !starts(at.Add(365*24*time.Hour + time.Hour)) {
+		t.Error("forgotten at the second start")
+	}
+	if starts(at.Add(time.Hour)) {
+		t.Error("the clock is right again")
+	}
+	if starts(at.Add(2 * time.Hour)) {
+		t.Error("and stays right")
 	}
 }
 
@@ -159,7 +180,7 @@ func TestHistoryOpensWhenItCan(t *testing.T) {
 	if err := os.WriteFile(blocked, nil, 0o600); err != nil { // a file where the folder should be
 		t.Fatal(err)
 	}
-	synctest.Test(t, func(t *testing.T) {
+	onVirtualClock(t, func(t *testing.T) {
 		if h.init() {
 			t.Fatal("opened without a folder")
 		}

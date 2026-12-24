@@ -180,7 +180,7 @@ func exportMovDelays(dir, to string) error {
 		return err
 	}
 	list := []movDelayObs{}
-	t.each(time.Now().Add(-movDelayRetention).Unix(), func(o *movDelayObs) { list = append(list, *o) })
+	t.each(retentionTime(time.Now()).Add(-movDelayRetention).Unix(), func(o *movDelayObs) { list = append(list, *o) })
 	slices.SortFunc(list, func(a, b movDelayObs) int { return int(a.ObservedAt - b.ObservedAt) })
 	b, err := json.Marshal(list)
 	if err != nil {

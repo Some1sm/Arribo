@@ -333,7 +333,7 @@ func (s *liveDelaysStore) initPath(p string) {
 	if err != nil {
 		return
 	}
-	cutoff := time.Now().Add(-liveDelayMaxAge).UnixMilli()
+	cutoff := retentionTime(time.Now()).Add(-liveDelayMaxAge).UnixMilli()
 	loaded, droppedMap, err := decodeLiveDelayDiskStream(f, cutoff)
 	_ = f.Close()
 	if err != nil {
@@ -444,7 +444,7 @@ func (s *liveDelaysStore) save(force bool) {
 		}
 		p = s.path
 		seq = s.writeSeq
-		cutoff = time.Now().Add(-liveDelayMaxAge).UnixMilli()
+		cutoff = retentionTime(time.Now()).Add(-liveDelayMaxAge).UnixMilli()
 		agencies = make([]string, 0, len(s.byAgency))
 		for agency, bkt := range s.byAgency {
 			agencies = append(agencies, agency)
@@ -692,7 +692,7 @@ func (s *liveDelaysStore) record(agencyID, lineCode, stopName, tripKey string, d
 	s.writeSeq++
 	// Prune expired or overflow samples occasionally.
 	if len(b.samples) > liveDelayMaxPerAgency+500 {
-		cutoff := nowMs - liveDelayMaxAge.Milliseconds()
+		cutoff := retentionTime(now).Add(-liveDelayMaxAge).UnixMilli()
 		b.samples = pruneLiveDelaySamples(b.samples, cutoff, liveDelayMaxPerAgency)
 	}
 	if len(b.lastSeen) > 8000 {

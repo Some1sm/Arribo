@@ -53,7 +53,7 @@ func (l *pipeListener) open(t *testing.T, ip string) net.Conn {
 // read (a phone in a tunnel): the others get every position, one more is told
 // to ask the usual way, and nothing is left when they go.
 func TestTwoHundredStreams(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
+	onVirtualClock(t, func(t *testing.T) {
 		s := newSSETestServer()
 		s.fleet.start()
 		l := &pipeListener{conns: make(chan net.Conn), done: make(chan struct{})}

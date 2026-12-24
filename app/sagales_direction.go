@@ -109,7 +109,7 @@ func (p *sagalesPoller) onePlace(buses []sagalesBus, nowMs int64) bool {
 		}
 		at = append(at, LatLon{b.Lat, b.Lon})
 	}
-	if !allAtOnePoint(at) {
+	if !allAtOnePoint(at, time.UnixMilli(nowMs)) {
 		return false
 	}
 	for key := range p.buses {
@@ -118,17 +118,42 @@ func (p *sagalesPoller) onePlace(buses []sagalesBus, nowMs int64) bool {
 	return true
 }
 
-// noteSagalesAge remembers whether all the buses in an answer about a line are
-// too old to show: Sagalés repeats its last ones when it has no news.
-func noteSagalesAge(ctx context.Context, code string, buses []sagalesBus, now time.Time) {
-	if len(buses) == 0 {
-		return
-	}
-	err := errOldAnswer
+// sagalesNews is what tells a source that repeats old answers from lines whose
+// buses have gone home: Sagalés goes on listing the last ones of a line for hours.
+type sagalesNews struct {
+	old   map[string]bool // lines whose buses were all too old, since the last new one
+	fresh time.Time       // when any line last had a new one
+}
+
+const (
+	sagalesOldLines = 3
+	sagalesNoNews   = 10 * time.Minute // each line with buses is asked every two
+)
+
+// noteAge remembers when no line has any news. In the morning the buses of
+// yesterday are still listed until the first ones leave.
+func (p *sagalesPoller) noteAge(ctx context.Context, code string, buses []sagalesBus, now time.Time) {
+	newest := int64(0)
 	for _, b := range buses {
-		if now.UnixMilli()-b.ObservedMs <= sagalesStaleSec*1000 {
-			err = nil
+		newest = max(newest, b.ObservedMs)
+	}
+	day := now.In(madrid)
+	first := time.Date(day.Year(), day.Month(), day.Day(), 6, 0, 0, 0, madrid)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case len(buses) == 0:
+		delete(p.news.old, code)
+	case now.UnixMilli()-newest <= sagalesStaleSec*1000:
+		p.news = sagalesNews{fresh: now}
+		sourcesHealth.note(ctx, srcSagales+oldAnswers, nil, now)
+	case day.Hour() >= 10 || newest >= first.UnixMilli():
+		if p.news.old == nil {
+			p.news.old = map[string]bool{}
+		}
+		p.news.old[code] = true
+		if len(p.news.old) >= min(sagalesOldLines, len(p.lines)) && now.Sub(p.news.fresh) >= sagalesNoNews {
+			sourcesHealth.note(ctx, srcSagales+oldAnswers, errOldAnswer, now)
 		}
 	}
-	sourcesHealth.note(ctx, srcSagales+"/"+code, err, now)
 }

@@ -255,7 +255,6 @@ func (k *Worker) sendToMaster(typ string, payload any) {
 // boot is bootWorker(); then the worker takes messages.
 func (k *Worker) boot() {
 	log.Printf("[Worker] ⚡ Ingestion Worker initializing (PID: %d)...", os.Getpid())
-	retentionOnce.Do(func() { watchRetention(k.db.dbPath, time.Now()) })
 	k.w.mu.Lock()
 	if !k.db.init() {
 		if k.db.isClosed() { // told to stop while it started

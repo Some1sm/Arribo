@@ -316,19 +316,17 @@ func (t *rubibusTracker) list(now time.Time) []rubibusBus {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	at := make([]LatLon, 0, len(t.buses))
-	for _, b := range t.buses {
-		at = append(at, LatLon{b.lat, b.lon})
-	}
-	if allAtOnePoint(at) {
-		return nil
-	}
 	out := make([]rubibusBus, 0, len(t.buses))
 	for _, b := range t.buses {
 		if now.Sub(b.seenAt) <= rubibusBusMaxAge && now.Sub(b.movedAt) <= rubibusStillMax {
 			c := *b
 			c.due, c.dueDir = nil, nil
 			out = append(out, c)
+			at = append(at, LatLon{b.lat, b.lon})
 		}
+	}
+	if allAtOnePoint(at, now) {
+		return nil
 	}
 	return out
 }
@@ -363,7 +361,7 @@ var (
 
 func newRubibusClient(baseURL string, client *http.Client) *rubibusClient {
 	return &rubibusClient{
-		baseURL: baseURL, http: client, cache: map[string]rubibusCached{}, said: sameAnswers{need: 2},
+		baseURL: baseURL, http: client, cache: map[string]rubibusCached{}, said: sameAnswers{need: 2, age: samePlaceAge},
 		portlet: "com_ado_portlet_parada_AdoParadaPortlet_INSTANCE_xnK9SGISOVAB",
 	}
 }

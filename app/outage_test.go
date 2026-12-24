@@ -32,7 +32,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"testing/synctest"
 	"time"
 )
 
@@ -236,7 +235,7 @@ func outageRun(t *testing.T, findings, source string, faults []standFault) {
 		t.Fatal(err)
 	}
 	out := bufio.NewWriter(file)
-	synctest.Test(t, func(t *testing.T) {
+	onVirtualClock(t, func(t *testing.T) {
 		defer func() {
 			if r := recover(); r != nil {
 				fmt.Fprintf(out, "FOUND %s|panic: %v\n%s", source, r, debug.Stack())
@@ -307,7 +306,12 @@ func (o *outageRunner) look(when standFault) map[string]int {
 			}
 		}
 	}()
-	for _, b := range o.s.shown(o.T) {
+	shown := o.s.shown(o.T)
+	fleet := map[string]int{}
+	for _, b := range shown {
+		fleet[b.agency]++
+	}
+	for _, b := range shown {
 		kind := " estimated"
 		if b.gps {
 			kind = " gps"
@@ -325,6 +329,9 @@ func (o *outageRunner) look(when standFault) map[string]int {
 		}
 		if when == faultOther && slices.Contains(sourceAgencies[o.source], b.agency) {
 			continue // nobody can tell
+		}
+		if when == faultSame && fleet[b.agency] <= parkedMax(time.Now()) {
+			continue // two may wait at one stop
 		}
 		if late, ok := b.raw.Get("delayMins").(float64); ok && (late < -2 || late > 6) && b.raw.Str("positionSource") != monbusSourceName && !reported[b.agency+" late"] {
 			reported[b.agency+" late"] = true
@@ -590,7 +597,7 @@ func TestOutageRun(t *testing.T) {
 func TestSourcesThatFail(t *testing.T) {
 	t.Parallel()
 	only := os.Getenv("OUTAGE_SOURCE")
-	turns := make(chan struct{}, max(1, runtime.NumCPU()-3))
+	turns := make(chan struct{}, max(2, runtime.GOMAXPROCS(0)-3))
 	sources := []string{standAll}
 	for _, src := range standSources {
 		// maresme.net is read once a night, and nothing shown comes from it.
@@ -633,7 +640,7 @@ func TestSourcesThatFail(t *testing.T) {
 					_ = os.WriteFile(name+".txt", found, 0o600)
 				}
 				if err != nil {
-					t.Errorf("%v\n%s", err, b[max(0, len(b)-3000):])
+					t.Errorf("%v\n%s", err, bothEnds(b))
 				}
 				for line := range bytes.Lines(found) {
 					if bytes.HasPrefix(line, []byte("FOUND ")) {

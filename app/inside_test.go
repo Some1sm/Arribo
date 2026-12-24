@@ -30,7 +30,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"testing/synctest"
 	"time"
 )
 
@@ -66,7 +65,7 @@ func (s insideRunSpec) run(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	synctest.Test(t, func(t *testing.T) {
+	onVirtualClock(t, func(t *testing.T) {
 		defer func() {
 			if r := recover(); r != nil {
 				fmt.Fprintf(out, "FOUND panic: %v\n%s", r, debug.Stack())
@@ -198,7 +197,7 @@ func (s insideRunSpec) start(t testing.TB) string {
 		err = nil
 	}
 	if err != nil {
-		t.Fatalf("%v\n%s", err, b[max(0, len(b)-3000):])
+		t.Fatalf("%v\n%s", err, bothEnds(b))
 	}
 	found, _ := os.ReadFile(s.Findings)
 	if d := os.Getenv("INSIDE_LOG"); d != "" {
@@ -207,6 +206,19 @@ func (s insideRunSpec) start(t testing.TB) string {
 		_ = os.WriteFile(name+".txt", found, 0o600)
 	}
 	return string(found)
+}
+
+// bothEnds is a long output without its middle: a crash says what it is at the
+// start, and which goroutine at the end.
+func bothEnds(b []byte) []byte {
+	const each = 3000
+	if i := bytes.Index(b, []byte("\n\ngoroutine ")); i > each {
+		b = b[i-each/2:]
+	}
+	if len(b) <= 2*each {
+		return b
+	}
+	return slices.Concat(b[:each], []byte("\n[...]\n"), b[len(b)-each:])
 }
 
 // saved counts what a data folder holds: the rows of each table and the size of

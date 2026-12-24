@@ -26,17 +26,35 @@ const (
 	srcFigueres = "figueres"
 	srcHife     = "HIFE"
 	srcMonbus   = "Monbus"
+	// It answers, with what it said long ago.
+	oldAnswers = "/old"
 )
 
 var errNoAnswer = errors.New("no good answer")
 
-type sourceHealth struct {
-	mu      sync.Mutex
-	failing map[string]time.Time // since when, without a good answer
-	good    map[string]time.Time // the last good answer
+// A failure says how things are for a while only: many sources are asked when a
+// visitor opens a stop, and nobody may have for hours. One may be a lost request.
+const (
+	oneFailureAge = 5 * time.Minute
+	failuresAge   = 20 * time.Minute // some wait ten minutes after several failures
+)
+
+type sourceFailure struct {
+	last time.Time
+	n    int // in a row
 }
 
-var sourcesHealth = &sourceHealth{failing: map[string]time.Time{}, good: map[string]time.Time{}}
+type sourceHealth struct {
+	mu      sync.Mutex
+	failing map[string]sourceFailure // without a good answer since
+	good    map[string]time.Time     // the last good answer
+}
+
+func newSourceHealth() *sourceHealth {
+	return &sourceHealth{failing: map[string]sourceFailure{}, good: map[string]time.Time{}}
+}
+
+var sourcesHealth = newSourceHealth()
 
 // note takes in how a request to a source ended. One that was given up says nothing.
 func (h *sourceHealth) note(ctx context.Context, source string, err error, now time.Time) {
@@ -45,8 +63,8 @@ func (h *sourceHealth) note(ctx context.Context, source string, err error, now t
 	if err == nil {
 		delete(h.failing, source)
 		h.good[source] = now
-	} else if _, known := h.failing[source]; !known && !errors.Is(ctx.Err(), context.Canceled) {
-		h.failing[source] = now
+	} else if !errors.Is(ctx.Err(), context.Canceled) && !(asleep(now) && soundsParked(err)) {
+		h.failing[source] = sourceFailure{now, h.failing[source].n + 1}
 	}
 }
 
@@ -55,8 +73,12 @@ func (h *sourceHealth) note(ctx context.Context, source string, err error, now t
 func (h *sourceHealth) silent(source string, now time.Time) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	_, failing := h.failing[source]
-	return failing && now.Sub(h.good[source]) >= silentAfter
+	f, failing := h.failing[source]
+	age := failuresAge
+	if f.n == 1 {
+		age = oneFailureAge
+	}
+	return failing && now.Sub(f.last) < age && now.Sub(h.good[source]) >= silentAfter
 }
 
 // lineSources are the only sources of a bus line's positions. AMB's app knows
@@ -86,7 +108,7 @@ func lineSources(agencyID, code string) []string {
 }
 
 // lineSilent is whether nobody can tell now where the buses of a line are or,
-// with times, when they come. Sagalés answers line by line (see noteSagalesAge).
+// with times, when they come. What Sagalés answers may be old (see noteAge).
 func lineSilent(agencyID, code string, times bool, now time.Time) bool {
 	from := lineSources(agencyID, code)
 	for _, s := range from {
@@ -94,7 +116,7 @@ func lineSilent(agencyID, code string, times bool, now time.Time) bool {
 		if s == srcAmbApp && (times || ambVehLive.Load() == nil) {
 			continue
 		}
-		if !sourcesHealth.silent(s, now) && !sourcesHealth.silent(s+"/"+code, now) {
+		if !sourcesHealth.silent(s, now) && !sourcesHealth.silent(s+oldAnswers, now) {
 			return false
 		}
 	}

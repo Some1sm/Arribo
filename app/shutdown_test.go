@@ -11,7 +11,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 )
 
@@ -498,7 +497,7 @@ func TestStartMemTrimmerStopTerminatesGoroutine(t *testing.T) {
 }
 
 func TestServerAndWorkerShutdownFitsShared12SecondDeadline(t *testing.T) {
-	synctest.Test(t, serverAndWorkerShutdown) // it waits for 8 seconds, of a virtual clock
+	onVirtualClock(t, serverAndWorkerShutdown) // it waits for 8 seconds, of a virtual clock
 }
 
 func serverAndWorkerShutdown(t *testing.T) {

@@ -83,6 +83,7 @@ type hifeClient struct {
 	baseURL string
 	http    *http.Client
 	fails   pollFailures
+	said    sameAnswers
 
 	mu     sync.Mutex
 	buses  []*hifeBus
@@ -122,6 +123,13 @@ func (c *hifeClient) ask(ctx context.Context, l hifeLine, now time.Time) error {
 	points, err := parseHifeBuses(body)
 	if err != nil {
 		return err
+	}
+	said := ""
+	if len(points) > 0 {
+		said = fmt.Sprint(points)
+	}
+	if c.said.repeats(l.code, said, now) {
+		return errSameAnswer
 	}
 	c.observe(l, points, now)
 	return nil
@@ -191,9 +199,11 @@ func (c *hifeClient) live(agencyID, line, direction string, now time.Time) []fee
 	defer c.mu.Unlock()
 	at := make([]LatLon, 0, len(c.buses))
 	for _, b := range c.buses {
-		at = append(at, LatLon{b.lat, b.lon})
+		if now.Sub(b.seenAt) <= hifeBusMaxAge && now.Sub(b.movedAt) <= hifeStillMax {
+			at = append(at, LatLon{b.lat, b.lon})
+		}
 	}
-	if allAtOnePoint(at) {
+	if allAtOnePoint(at, now) {
 		return nil
 	}
 	var out []feedBus
@@ -255,7 +265,8 @@ func startHifePoller() (stop func()) {
 	if !hifeEnabled() || os.Getenv("ARRIBO_CATALONIA_URBAN") != "1" {
 		return func() {}
 	}
-	c := &hifeClient{baseURL: "https://" + hifeHost, http: nodeRequestClient(hifeHost, srcDataDir(), 12*time.Second)}
+	c := &hifeClient{baseURL: "https://" + hifeHost, http: nodeRequestClient(hifeHost, srcDataDir(), 12*time.Second),
+		said: sameAnswers{need: 2, age: samePlaceAge}}
 	hifeLive.Store(c)
 	log.Printf("[HIFE] following the buses of Calafell (ARRIBO_HIFE=1, font no oficial)")
 	i := 0

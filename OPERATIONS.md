@@ -245,8 +245,8 @@ With `ARRIBO_MOVENTIS=1` the poller asks moventis.es for one stop at a time, at 
 
 What a source said before gets old and disappears by itself, and the boards go back to the timetable. Two more cases need care:
 
-- **It answers, but it cannot be true** (`app/believable.go`). Its clock is more than 5 minutes ahead of ours, it has repeated the same answer for 4 minutes, or most of its vehicles are at exactly the same point. Such an answer counts as a failure: it is logged as one, the source is asked less often, and nothing in it is shown. A vehicle at 0,0 has no position. A bus whose source gives no time for its position, and which has not moved for 2 minutes, is as old as its last movement.
-- **Nobody else knows** (`app/silentsource.go`). Some lines have no timetable of their own, so an empty board would read as "no buses". After 3 minutes without a good answer from all the sources of a line, an empty board carries `sourceDown: true`, a line without vehicles `railData.feedDown: true`, and the pages say that the operator is not answering.
+- **It answers, but it cannot be true** (`app/believable.go`). Its clock is more than 5 minutes ahead of ours, it has repeated the same answer for 4 minutes (6 where the answer has positions), or most of its vehicles are at exactly the same point. At night, from 23:00 to 7:00, up to five vehicles may stand still or together, and that is no failure of the source: they are at the depot. Such an answer counts as a failure: it is logged as one, the source is asked less often, and nothing in it is shown. A vehicle at 0,0 has no position. A bus whose source gives no time for its position, and which has not moved for 10 minutes, is as old as its last movement.
+- **Nobody else knows** (`app/silentsource.go`). Some lines have no timetable of their own, so an empty board would read as "no buses". After 3 minutes without a good answer from all the sources of a line (a failure counts for 20 minutes, a single one for 5), an empty board carries `sourceDown: true`, a line without vehicles `railData.feedDown: true`, and the pages say that the operator is not answering.
 
 While Moventis fails, opening stops does not add requests: after each failed click the next one waits twice as long, up to a minute.
 
@@ -725,7 +725,8 @@ Other files of saved figures that cannot be read are kept too, as `<name>.unread
 If the clock of the machine is wrong: set back while the server runs, the server starts again by
 itself, so that nothing old counts as new. When the server starts and the history was last written more than two days
 before, old data is deleted for the first day as if it were still that moment, so that a clock a
-year ahead does not empty the history; the log asks whether the clock is right.
+year ahead does not empty the history; the log asks whether the clock is right. That moment is kept in
+`transit_history.db.clock`, so another start within the day does the same; the file goes away by itself.
 
 ## Promoting a restore
 

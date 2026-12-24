@@ -6,12 +6,12 @@ import (
 	"math"
 	"net/http"
 	"testing"
-	"testing/synctest"
 	"time"
 )
 
 func TestAllAtOnePoint(t *testing.T) {
 	a, b, c := LatLon{41.5, 2.1}, LatLon{41.6, 2.2}, LatLon{41.7, 2.3}
+	day := time.Date(2026, 12, 24, 12, 0, 0, 0, madrid)
 	for _, x := range []struct {
 		name string
 		at   []LatLon
@@ -24,9 +24,13 @@ func TestAllAtOnePoint(t *testing.T) {
 		{"three of five", []LatLon{a, a, a, b, c}, false},
 		{"four of five", []LatLon{a, a, a, a, b}, true},
 	} {
-		if got := allAtOnePoint(x.at); got != x.want {
+		if got := allAtOnePoint(x.at, day); got != x.want {
 			t.Errorf("%s: %v, want %v", x.name, got, x.want)
 		}
+	}
+	night := day.Add(15 * time.Hour)
+	if allAtOnePoint([]LatLon{a, a, a, a, a}, night) || !allAtOnePoint([]LatLon{a, a, a, a, a, a}, night) {
+		t.Error("the last trains of the night stand together; six, and no other, do not")
 	}
 }
 
@@ -38,11 +42,12 @@ func TestPositionsAndClocksThatCannotBe(t *testing.T) {
 	if clockAhead(now.Add(2*time.Minute), now) || !clockAhead(now.Add(time.Hour), now) || clockAhead(now.Add(-time.Hour), now) {
 		t.Error("a clock two minutes off is no reason to drop a source; one hour ahead is")
 	}
-	// Waiting a minute, the position is from now; standing for ten, from when it last moved.
-	if got := positionTime(now, now.Add(-time.Minute)); !got.Equal(now) {
-		t.Errorf("a short wait: %s", got)
+	// Waiting at the end of its line, the position is from now; after more than ten
+	// minutes, from when it last moved.
+	if got := positionTime(now, now.Add(-9*time.Minute)); !got.Equal(now) {
+		t.Errorf("a wait at the end of its line: %s", got)
 	}
-	if got := positionTime(now, now.Add(-10*time.Minute)); !got.Equal(now.Add(-10 * time.Minute)) {
+	if got := positionTime(now, now.Add(-11*time.Minute)); !got.Equal(now.Add(-11 * time.Minute)) {
 		t.Errorf("a long one: %s", got)
 	}
 }
@@ -76,12 +81,63 @@ func TestSameAnswers(t *testing.T) {
 	}
 }
 
+// Two visitors at two quiet stops see "5 min" now and, for the next bus, ten
+// minutes later: that is a source that works.
+func TestSameMinutesLater(t *testing.T) {
+	at := time.Date(2026, 12, 24, 10, 0, 0, 0, madrid)
+	s := &sameAnswers{need: 2, gap: sameMinutesGap}
+	for m := 0; m <= 30; m += 10 {
+		now := at.Add(time.Duration(m) * time.Minute)
+		if s.repeats("a", "5", now) || s.repeats("b", "7", now) {
+			t.Fatalf("minute %d: nobody asked in between", m)
+		}
+	}
+	stuck := false
+	for m := 31; m < 40; m++ { // somebody looks at both
+		now := at.Add(time.Duration(m) * time.Minute)
+		s.repeats("a", "5", now)
+		stuck = s.repeats("b", "7", now)
+	}
+	if !stuck {
+		t.Error("five minutes to wait for eight minutes on end")
+	}
+}
+
+// One lost request, or what sleeping buses look like, is not a source that is down.
+func TestQuietSourcesAreNotSilent(t *testing.T) {
+	was := sourcesHealth
+	defer func() { sourcesHealth = was }()
+	sourcesHealth = newSourceHealth()
+	ctx, day, down := context.Background(), time.Date(2026, 12, 24, 12, 0, 0, 0, madrid), errors.New("down")
+	silent := func(at time.Time) bool { return lineSilent(gironaAgencyID, "L1", false, at) }
+
+	sourcesHealth.note(ctx, srcGirona, down, day)
+	if !silent(day.Add(time.Minute)) || silent(day.Add(6*time.Minute)) {
+		t.Error("one lost request says how it was at that moment")
+	}
+	sourcesHealth.note(ctx, srcGirona, down, day.Add(7*time.Minute))
+	if !silent(day.Add(20*time.Minute)) || silent(day.Add(30*time.Minute)) {
+		t.Error("several in a row say more, but not for hours")
+	}
+
+	sourcesHealth = newSourceHealth()
+	night := day.Add(15 * time.Hour)
+	for m := range 10 {
+		sourcesHealth.note(ctx, srcGirona, errOnePlace, night.Add(time.Duration(m)*time.Minute))
+	}
+	if silent(night.Add(10 * time.Minute)) {
+		t.Error("the buses are at the depot")
+	}
+	sourcesHealth.note(ctx, srcGirona, down, night.Add(10*time.Minute))
+	if !silent(night.Add(10 * time.Minute)) {
+		t.Error("a server that does not answer is down at night too")
+	}
+}
+
 func TestSilentSources(t *testing.T) {
 	was := sourcesHealth
 	defer func() { sourcesHealth = was }()
-	fresh := func() *sourceHealth {
-		return &sourceHealth{failing: map[string]time.Time{}, good: map[string]time.Time{}}
-	}
+	fresh := newSourceHealth
 	sourcesHealth = fresh()
 	ctx, now, down := context.Background(), time.Date(2026, 12, 24, 10, 0, 0, 0, madrid), errors.New("down")
 
@@ -121,17 +177,35 @@ func TestSilentSources(t *testing.T) {
 		t.Error("asked rarely: the first failure with nothing recent behind it already says we do not know")
 	}
 
-	// Sagalés answers, but about one line with buses of an hour ago.
+	// Sagalés answers, with buses of an hour ago.
 	sourcesHealth = fresh()
-	old := []sagalesBus{{VehicleID: "1", ObservedMs: now.Add(-time.Hour).UnixMilli()}}
+	p := &sagalesPoller{lines: map[int]*sagalesLineMeta{1: nil, 2: nil, 3: nil, 4: nil}}
+	bus := func(at time.Time) []sagalesBus { return []sagalesBus{{VehicleID: "1", ObservedMs: at.UnixMilli()}} }
 	sourcesHealth.note(ctx, srcSagales, nil, now)
-	noteSagalesAge(ctx, "550", old, now)
-	if !board(now) || lineSilent(sagalesAgencyID, "551", true, now) {
-		t.Error("only the line whose buses are all old has no answer")
-	}
-	noteSagalesAge(ctx, "550", append(old, sagalesBus{VehicleID: "2", ObservedMs: now.UnixMilli()}), now)
+	p.noteAge(ctx, "550", bus(now), now.Add(-time.Hour))
+	old := bus(now.Add(-time.Hour))
+	p.noteAge(ctx, "550", old, now)
+	p.noteAge(ctx, "551", old, now)
 	if board(now) {
-		t.Error("one of its buses is new")
+		t.Error("the buses of two lines have gone home")
+	}
+	p.noteAge(ctx, "552", old, now)
+	if !board(now) {
+		t.Error("nothing new on any line for an hour")
+	}
+	p.noteAge(ctx, "553", bus(now), now)
+	if board(now) {
+		t.Error("a line has a new bus")
+	}
+	// Before the first buses of a Sunday, those of Saturday are listed.
+	sourcesHealth = fresh()
+	p.news = sagalesNews{}
+	dawn := time.Date(2026, 12, 27, 7, 30, 0, 0, madrid)
+	for _, line := range []string{"550", "551", "552"} {
+		p.noteAge(ctx, line, bus(dawn.Add(-9*time.Hour)), dawn)
+	}
+	if board(dawn) {
+		t.Error("the first bus has not left yet")
 	}
 
 	// AMB's app shows the buses of Moventis, not their times.
@@ -146,7 +220,7 @@ func TestSilentSources(t *testing.T) {
 
 // Visitors opening stops do not make a site that fails work harder.
 func TestMoventisClicksWaitWhileItFails(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
+	onVirtualClock(t, func(t *testing.T) {
 		asked, up := 0, false
 		p := &movPoller{baseURL: "https://moventis.example", client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			asked++
@@ -179,7 +253,7 @@ func TestMoventisClicksWaitWhileItFails(t *testing.T) {
 }
 
 func TestSagalesAllAtOnePoint(t *testing.T) {
-	now := time.Now().UnixMilli()
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, madrid).UnixMilli()
 	p := &sagalesPoller{buses: map[string][]sagalesBus{"1:0": {{VehicleID: "a"}}}}
 	at := func(id string, lat float64) []sagalesBus {
 		return []sagalesBus{{VehicleID: id, Lat: lat, Lon: 2.2, ObservedMs: now}}
