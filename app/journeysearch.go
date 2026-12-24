@@ -7,12 +7,14 @@ package main
 // arriving sooner, changing less and walking less.
 
 import (
+	"math/bits"
 	"slices"
 	"sync"
 )
 
 const (
 	journeyMaxRides = 5         // four changes
+	journeyFewRides = 3         // as many as one takes to walk less (fair)
 	journeyBoardSec = 60        // to be at the first stop before it leaves
 	journeyHorizon  = 20 * 3600 // seconds looked ahead
 	journeyGainSec  = 120       // an extra change that wins less is not worth it
@@ -110,12 +112,13 @@ type journeySearch struct {
 	isMark  []bool
 	egress  []int32 // metres from each stop to the destination, -1 for none
 	least   journeyBound
-	better  []int32
-	secs    [512]int32 // to walk so many metres, for the changes
+	late    journeyLate
+	secs    [2048]int32 // to walk so many metres, for the changes
 	speed   float64
 	first   []int16 // of each operator's patterns, one after the other: where to begin
 	base    []int32
-	queue   []int32
+	queued  []uint64 // a bit for each pattern to look along
+	queue   []int32  // and those, in order
 	on      []riding
 	arrived []int32 // rides of this round to walk on from
 	shift   [][]int32
@@ -139,7 +142,7 @@ func newJourneySearch(ask *journeyAsk) *journeySearch {
 	}
 	if len(s.bags) != stops || len(s.first) != patterns {
 		s.bags, s.isMark, s.egress = make([]int32, stops), make([]bool, stops), make([]int32, stops)
-		s.first = make([]int16, patterns)
+		s.first, s.queued = make([]int16, patterns), make([]uint64, patterns/64+1)
 		for i := range s.bags {
 			s.bags[i], s.egress[i] = -1, -1
 		}
@@ -167,6 +170,7 @@ func newJourneySearch(ask *journeyAsk) *journeySearch {
 		s.shift = append(s.shift, of)
 	}
 	s.boundStart()
+	s.late.rides = 0
 	return s
 }
 
@@ -261,10 +265,15 @@ func (s *journeySearch) run(later, by int32) []journeyFound {
 	s.busy = true
 	s.reset()
 	s.later, s.best = later, by
+	s.late.on = s.late.holds(by, later, a.rides-1)
 	for _, e := range a.origins {
 		s.addReady(e.stop, journeyReady{at: later + s.walk(e.metres) + journeyBoardSec + e.wait, ride: -1, metres: e.metres, walked: true})
 	}
 	for round := int8(0); int(round) < a.rides && len(s.marked) > 0; round++ {
+		if !s.late.on && a.rides-int(round)-1 == journeyLateRides && len(s.marked) > journeyLateStops {
+			s.lateness(s.best, journeyLateRides)
+			s.late.on = true
+		}
 		s.look(round)
 		if int(round)+1 < a.rides {
 			s.change(round + 1)
@@ -278,10 +287,21 @@ func (s *journeySearch) run(later, by int32) []journeyFound {
 	return s.found
 }
 
+// inOrder puts in the queue the patterns noted.
+func (s *journeySearch) inOrder() {
+	s.queue = s.queue[:0]
+	for i, w := range s.queued {
+		for ; w != 0; w &= w - 1 {
+			s.queue = append(s.queue, int32(i<<6+bits.TrailingZeros64(w)))
+		}
+		s.queued[i] = 0
+	}
+}
+
 // look takes the rides from the stops reached last.
 func (s *journeySearch) look(round int8) {
 	net := s.ask.net
-	s.queue, s.arrived = s.queue[:0], s.arrived[:0]
+	s.arrived = s.arrived[:0]
 	for _, stop := range s.marked {
 		s.isMark[stop] = false
 		op := net.opOf[stop]
@@ -289,7 +309,7 @@ func (s *journeySearch) look(round int8) {
 		for _, c := range n.at[n.atFrom[at]:n.atFrom[at+1]] {
 			k := s.base[op] + c.pattern
 			if s.first[k] < 0 {
-				s.queue = append(s.queue, k)
+				s.queued[k>>6] |= 1 << (k & 63)
 				s.first[k] = c.pos
 			} else {
 				s.first[k] = min(s.first[k], c.pos)
@@ -298,7 +318,7 @@ func (s *journeySearch) look(round int8) {
 	}
 	s.marked = s.marked[:0]
 	op := 0
-	slices.Sort(s.queue)
+	s.inOrder()
 	for _, k := range s.queue {
 		for op+1 < len(s.base) && k >= s.base[op+1] {
 			op++
@@ -321,6 +341,9 @@ func (s *journeySearch) along(op uint8, pattern int32, from int, round int8) {
 	stops, base := n.stopsOf(p), net.base[op]
 	rule := a.rules.of(op, n, pattern)
 	left := a.rides - int(round) - 1 // rides after this one
+	if s.late.on && !s.stillOf(n, p, base, from, left) {
+		return
+	}
 	for day, d := range a.days[op] {
 		shift := s.shift[op][day]
 		mark := d.marks[p.route]
@@ -353,7 +376,7 @@ func (s *journeySearch) along(op uint8, pattern int32, from int, round int8) {
 					if egress := s.egress[stop]; egress >= 0 {
 						s.arrive(o, op, uint8(day), pattern, pos, at, egress, round, check, why)
 					}
-					if int(round)+1 < a.rides && !s.hopeless(at+s.least.off[left][stop], o.metres, round+2, check) {
+					if int(round)+1 < a.rides && (!s.late.on || at <= s.late.off[left][stop]) && !s.hopeless(at+s.least.off[left][stop], o.metres, round+2, check) {
 						ride := int32(len(s.rides))
 						if s.addReady(stop, journeyReady{at: at + net.again(stop), ride: ride, metres: o.metres, round: round + 1, check: check}) {
 							s.rides = append(s.rides, journeyRide{trip: o.trip, pattern: pattern, ready: o.ready, arrive: at, metres: o.metres,
@@ -362,12 +385,12 @@ func (s *journeySearch) along(op uint8, pattern int32, from int, round int8) {
 						}
 					}
 				}
-				if pos == len(stops)-1 || s.bags[stop] < 0 {
+				if pos == len(stops)-1 || s.bags[stop] < 0 || s.late.on && s.late.board[pos] == journeyNever {
 					continue
 				}
 				for i := s.bags[stop]; i >= 0; i = s.readies[i].next {
 					r := &s.readies[i]
-					if r.round != round || r.gone || r.at > lane.last+shift && live == nil {
+					if r.round != round || r.gone || r.at > lane.last+shift && live == nil || s.late.on && r.at > s.late.board[pos] {
 						continue
 					}
 					place, delay := s.catch(n, lane, pos, r.at-shift, live)
@@ -519,7 +542,8 @@ func (s *journeySearch) change(round int8) {
 				break
 			}
 			at := ride.arrive + int32(w.secs) + net.extra[net.opOf[w.to]] + s.walk(int32(w.metres))
-			if s.hopeless(at+s.least.ready[s.ask.rides-int(round)][w.to], metres, round+1, r.check) {
+			left := s.ask.rides - int(round)
+			if s.late.on && at > s.late.ready[left][w.to] || s.hopeless(at+s.least.ready[left][w.to], metres, round+1, r.check) {
 				continue
 			}
 			s.addReady(w.to, journeyReady{at: at, ride: r.ride, metres: metres, round: round, check: r.check, walked: true})

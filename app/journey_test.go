@@ -123,7 +123,11 @@ func everyWay(net *journeyNet, days [][]*netDay, from, to []journeyEnd, depart, 
 	return best
 }
 
+// The timetables of the tests are too small for it to be used by itself.
+func init() { journeyLateStops = 0 }
+
 func TestJourneysAgainstEveryWay(t *testing.T) {
+	defer func() { journeyLateStops = 0 }()
 	base := dayAt(2026, 12, 22, 9, 0).Unix()
 	const speed = 80.0
 	answers, byTime, levels := 0, 0, 0
@@ -141,6 +145,7 @@ func TestJourneysAgainstEveryWay(t *testing.T) {
 			ops = append(ops, n)
 		}
 		net, store := newJourneyNet(ops), &journeyStore{}
+		journeyLateStops = int(seed%3) / 2 * 1500 // two of three with what journeylate.go knows
 		// Every fourth, for who cannot take steps.
 		level := seed%4 == 3
 		if level {
@@ -215,6 +220,10 @@ func TestJourneysAgainstEveryWay(t *testing.T) {
 				// An extra change that wins less than two minutes is left out.
 				if got < want[k] || got-journeyGainSec*int64(k-1) > want[k] {
 					t.Fatalf("seed %d, %s to %s with %d rides: arrives %d, the soonest is %d", seed, a, b, k, got-base, want[k]-base)
+				}
+				// Who has no more time than that finds it too.
+				if by := int32(want[k] - depart); want[k] < math.MaxInt64 && !slices.ContainsFunc(s.run(0, by), func(f journeyFound) bool { return f.arrive == by }) {
+					t.Fatalf("seed %d, %s to %s with %d rides: nothing by %d", seed, a, b, k, by)
 				}
 			}
 			pool.search(t.Context(), 0, journeyMaxRides)

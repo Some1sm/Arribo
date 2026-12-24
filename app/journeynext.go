@@ -217,7 +217,8 @@ func (p *journeyPool) ifMissed(o *journeyOption, i int) *railNext {
 			s.ask.origins = append(s.ask.origins, journeyEnd{w.to, m, int32(w.secs) + net.extra[net.opOf[w.to]]})
 		}
 	}
-	s.rivals, s.ask.rides = s.rivals[:0], min(max(s.least.rides, 1), journeyMaxRides)
+	s.rivals, s.ask.rides = s.rivals[:0], journeyMaxRides
+	s.bound(s.ask.rides-1, p.longest())
 	best := journeyFound{arrive: math.MaxInt32}
 	for _, f := range s.run(later, later+p.longest()) {
 		if !f.check && f.arrive < best.arrive {

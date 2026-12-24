@@ -191,6 +191,16 @@ func (p *journeyPool) fewest() int {
 	return n
 }
 
+// fairRides is how many rides one takes to walk less, by the fewest there have to be; more
+// are only to be there sooner. Where two are enough few would, but a way that needs three
+// has a bus at either end.
+func fairRides(fewest int) int {
+	if fewest < journeyFewRides {
+		return journeyFewRides
+	}
+	return journeyMaxRides
+}
+
 func (p *journeyPool) sure() int {
 	n := 0
 	for i := range p.list {
@@ -358,11 +368,20 @@ func (p *journeyPool) leaving(later int32, few, rides int) int32 {
 	s, by := p.s, later+journeyHorizon
 	p.first, s.rivals = nil, s.rivals[:0]
 	for n := min(few, rides); n <= rides; n++ {
-		if n > few && n < rides && (n == rides-1 || by < later+journeyLongSec) {
+		if n > few && n < rides && n != journeyFewRides && (n > journeyFewRides || by < later+journeyLongSec) {
 			continue // not worth a step
 		}
+		fewest, soonest := journeyMaxRides, by
+		for _, f := range s.rivals {
+			if !f.check && f.arrive <= by {
+				fewest, soonest = min(fewest, int(f.rides)), min(soonest, f.arrive)
+			}
+		}
+		if n > few && n > fairRides(fewest) && !s.ask.leastWalking {
+			by = soonest
+		}
 		s.ask.rides = n
-		s.bound(n, p.longest())
+		s.bound(n-1, min(p.longest(), by-later))
 		p.take(s.run(later, by))
 		s.rivals, by = append(s.rivals, s.found...), s.best
 	}
@@ -498,7 +517,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 			return
 		}
 		ask := &journeyAsk{net: net, origins: from.ends, dests: to.ends, depart: depart, speed: speed, limit: int32(math.Ceil(limit)),
-			leastWalking: preference == "least_walking", rules: newRideRules(ctx, net), without: withoutOf(net, args.Str("without")), stepFree: truthy(args.Get("stepFree"))}
+			leastWalking: preference == "least_walking", rules: newRideRules(ctx, net), without: withoutOf(net, strOr(args.Get("without"), "")), stepFree: truthy(args.Get("stepFree"))}
 		if ask.stepFree {
 			ask.origins, ask.dests = net.level(from.ends), net.level(to.ends)
 		}
@@ -545,7 +564,7 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 			picked = pool.pick(preference)
 		}
 		linked := (*journeyOption)(nil)
-		if id := args.Str("trip"); id != "" && (!late || by == 0) {
+		if id := strOr(args.Get("trip"), ""); id != "" && (!late || by == 0) {
 			until := int32(0)
 			if by > 0 {
 				until = int32(by - depart)

@@ -15,8 +15,9 @@ const journeyFar = math.MaxInt32 / 4
 // stop, off from getting off there, the time to change included.
 type journeyBound struct {
 	ready, off [journeyMaxRides + 1][]int32
-	rides      int     // worked out so far
-	marked     []int32 // the stops whose change got quicker with the last of them
+	better     [journeyMaxRides + 1][]int32 // the stops whose change got quicker with this ride more
+	limit      [journeyMaxRides + 1]int32   // what takes longer is not worked out; 0 when nothing is
+	marked     []int32
 }
 
 // quickest notes, of each stop of each pattern, the least seconds to the next one.
@@ -58,37 +59,44 @@ func (s *journeySearch) boundStart() {
 	for i := range stops {
 		b.ready[0][i], b.off[0][i] = journeyFar, journeyFar
 	}
-	b.rides, b.marked = 0, b.marked[:0]
+	b.limit = [journeyMaxRides + 1]int32{0: journeyFar}
+	b.better[0] = b.better[0][:0]
 	for _, e := range s.ask.dests {
-		b.marked = append(b.marked, e.stop)
+		b.better[0] = append(b.better[0], e.stop)
 	}
 }
 
 // bound works them out from the destination back for that many rides, but for the
-// stops from which it takes longer than the limit.
+// stops from which it takes longer than the limit. A search that needs further than an
+// earlier one did gets some more than it asks, not to begin again each time.
 func (s *journeySearch) bound(rides int, limit int32) {
 	a := s.ask
 	net, b := a.net, &s.least
-	marked := b.marked
-	for k := b.rides + 1; k <= rides; k++ {
+	k := 1
+	for k <= rides && b.limit[k] >= limit {
+		k++
+	}
+	if k <= rides && b.limit[k] > 0 {
+		limit += limit/4 + 600
+	}
+	for ; k <= rides; k++ {
+		limit = min(limit, b.limit[k-1])
+		b.limit[k] = limit
+		marked := b.marked[:0]
 		ready, off, before := b.ready[k], b.off[k], b.off[k-1]
 		copy(ready, b.ready[k-1])
 		copy(off, before)
-		s.queue = s.queue[:0]
-		for _, stop := range marked {
+		for _, stop := range b.better[k-1] {
 			op := net.opOf[stop]
 			n, at := net.ops[op], stop-net.base[op]
 			for _, c := range n.at[n.atFrom[at]:n.atFrom[at+1]] {
 				i := s.base[op] + c.pattern
-				if s.first[i] < 0 {
-					s.queue = append(s.queue, i)
-				}
+				s.queued[i>>6] |= 1 << (i & 63)
 				s.first[i] = max(s.first[i], c.pos)
 			}
 		}
-		marked = marked[:0]
 		op := 0
-		slices.Sort(s.queue)
+		s.inOrder()
 		for _, i := range s.queue {
 			for op+1 < len(s.base) && i >= s.base[op+1] {
 				op++
@@ -125,7 +133,8 @@ func (s *journeySearch) bound(rides int, limit int32) {
 			}
 		}
 		// The stops whose change got quicker are the next round's.
-		better := s.better[:0]
+		better := b.better[k][:0]
+		slices.Sort(marked) // next to each other in memory
 		for _, stop := range marked {
 			s.isMark[stop] = false
 			extra := net.extra[net.opOf[stop]]
@@ -138,8 +147,6 @@ func (s *journeySearch) bound(rides int, limit int32) {
 				}
 			}
 		}
-		s.better = better
-		marked = append(marked[:0], better...)
+		b.better[k], b.marked = better, marked
 	}
-	b.rides, b.marked = max(b.rides, rides), marked
 }

@@ -63,10 +63,15 @@ rows reach Go. An old file is refused at start; `arribo migrate` converts it
     without waiting; `journeysearch.go` (RAPTOR: one round per ride) leaves out at once
     what cannot arrive in time. It keeps, at each stop, every way that no other beats in
     time, walking and certainty.
+  - `journeylate.go` works out from the timetable, also backwards, the latest one can be at
+    a stop and still arrive in time. A search that would go on from many stops does so
+    first, and `journeyarrive.go` (arrive by a time) reads from it when to leave.
   - `journeyrules.go`: lines two operators publish, one-way stops, closures, notices,
     booked trains, and the live delays and cancellations.
   - `journeyplan.go` asks for one ride, then two, three and five: each answer limits how
-    far the next step looks. Then it chooses what to show and writes it.
+    far the next step looks. Where one or two rides are enough, more than three are only
+    looked for to arrive sooner, not to walk less, unless the visitor asks for the least
+    walking. Then it chooses what to show and writes it.
   - `journeycity.go` puts Mataró's own buses in.
   - `gtfschanges.go` imports what a file says of changing, `journeychange.go` gives the time each
     change takes, and `journeywalks.go` the walks that go round a river or a railway.

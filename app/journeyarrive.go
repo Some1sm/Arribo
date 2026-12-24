@@ -41,20 +41,27 @@ func (p *journeyPool) lastBy(ctx context.Context, from, by int32, few, rides int
 			continue // not worth a step
 		}
 		s.ask.rides = n
-		s.bound(n, p.longest())
-		least := int32(journeyFar)
-		for _, e := range s.ask.origins {
-			least = min(least, s.walk(e.metres)+journeyBoardSec+s.least.ready[n][e.stop])
+		longest := p.longest()
+		if ok {
+			longest = min(longest, by-leave) // only those that leave later are of use
 		}
-		late := by - least // who leaves later than this never gets there
+		late := int32(0) // who leaves later than this never gets there
+		if ok {
+			late = s.lastLeave(leave+1, by, n)
+		} else {
+			late = s.lastLeave(from, by, n)
+		}
 		if late < from || ok && late <= leave {
 			continue
 		}
+		s.bound(n-1, longest)
 		had, then := leave, arrive
 		if ok {
-			if !try(leave + 1) {
-				leave, arrive = had, then
-				continue
+			if !try(late) {
+				if leave = had + 1; leave == late || !try(leave) {
+					leave, arrive = had, then
+					continue
+				}
 			}
 		} else {
 			at := late
@@ -84,6 +91,23 @@ func (p *journeyPool) lastBy(ctx context.Context, from, by int32, few, rides int
 // leave first.
 func (p *journeyPool) arriving(ctx context.Context, from, by int32, rides int) {
 	leave, arrive, ok := p.lastBy(ctx, from, by, 1, rides)
+	if ok && ctx.Err() == nil {
+		// And who leaves somewhat earlier to walk or to change less.
+		s, later := p.s, max(from, leave-journeySlackSec)
+		few := journeyMaxRides
+		for i := range p.list {
+			if o := &p.list[i]; !o.check && o.leave >= later {
+				few = min(few, len(o.rides))
+			}
+		}
+		if few = min(rides, fairRides(few)); s.ask.leastWalking {
+			few = rides
+		}
+		s.rivals, s.ask.rides, s.later = s.rivals[:0], few, later
+		s.lateness(by, few-1)
+		s.bound(few-1, by-later)
+		p.take(s.run(later, by))
+	}
 	for n := 1; ok && n < railPlanMaxResults && p.sure() < railPlanMaxResults && ctx.Err() == nil; n++ {
 		leave, arrive, ok = p.lastBy(ctx, max(from, leave-journeyWindow), arrive-arriveExact, p.fewest(), rides)
 	}
