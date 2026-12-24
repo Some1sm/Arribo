@@ -10,7 +10,7 @@ import { LineNotFoundDialog } from '../src/pages/home/chrome/LineNotFoundDialog'
 import * as dialogs from '../src/pages/home/state/dialogs';
 import * as line from '../src/pages/home/state/line';
 import { followAddress, openLine, pending, routeNow } from '../src/pages/home/state/route';
-import { focusVehicle } from '../src/pages/home/state/vehicleActions';
+import { focusVehicle, pickVehicle } from '../src/pages/home/state/vehicleActions';
 import type { LineStop } from '../src/shared/api/line';
 import { setLang, t } from '../src/shared/i18n/runtime';
 import { $, $$, bus, click, fakeMap, open, server, settle, STOPS, text, useHomeCards } from './home_cards';
@@ -71,6 +71,39 @@ describe('finding a vehicle on the map', () => {
     focusVehicle({ vehicleId: '71' });
     await settle();
     expect(map.showTrail).toHaveBeenLastCalledWith(points, drawn);
+  });
+});
+
+describe('the trail belongs to the chosen vehicle', () => {
+  it('goes away with it, and the next one brings its own', async () => {
+    const map = fakeMap();
+    await open({ direction: '0', stops: STOPS, activeBuses: [bus('71'), bus('72', { tripId: 'T72' })] });
+    const points = [{ lat: 41.5, lon: 2.4 }, { lat: 41.51, lon: 2.4 }];
+    const fetch = vi.fn(async (_url: string) => reply({ success: true, trail: points }));
+    vi.stubGlobal('fetch', fetch);
+    focusVehicle({ vehicleId: '71' });
+    await settle();
+    expect(map.showTrail).toHaveBeenCalledTimes(1);
+    map.clearTrail.mockClear();
+
+    // The map's marker: chosen by trip, but the trail is kept by vehicle.
+    pickVehicle(bus('72', { tripId: 'T72' }));
+    expect(map.clearTrail).toHaveBeenCalledTimes(1);
+    expect(map.selectVehicle).toHaveBeenLastCalledWith('T72', undefined);
+    await settle();
+    expect(fetch.mock.lastCall![0]).toBe('/api/vehicle/72/trail');
+    expect(map.showTrail).toHaveBeenCalledTimes(2);
+
+    // The same one again: its trail does not blink.
+    pickVehicle(bus('72', { tripId: 'T72' }));
+    expect(map.clearTrail).toHaveBeenCalledTimes(1);
+
+    // One without a trail leaves the map without any.
+    fetch.mockImplementation(async () => reply({ success: true, trail: [] }));
+    pickVehicle(bus('73'));
+    await settle();
+    expect(map.clearTrail).toHaveBeenCalledTimes(2);
+    expect(map.showTrail).toHaveBeenCalledTimes(2);
   });
 });
 

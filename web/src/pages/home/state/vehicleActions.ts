@@ -1,11 +1,12 @@
 /** What can be done with one vehicle of the open line: find it on the map, share it. */
 import { LatestRequest } from '../../../shared/api/client';
-import { stopId as idOfStop, vehicleKey } from '../../../shared/api/line';
+import { stopId as idOfStop, vehicleKey, type Vehicle } from '../../../shared/api/line';
 import { copyTextWithFeedback } from '../../../shared/clipboard';
 import { t } from '../../../shared/i18n/runtime';
 import { prefersReducedMotion } from '../../../shared/settings';
 import { showToast } from '../../../shared/ui/toast';
 import { busNumber } from '../../../shared/vehicles';
+import type { LineMap } from '../../../map/types';
 import { isPhoneLine } from '../line/layout/metrics';
 import { resolveVehicle, type StopContext } from '../line/panel/resolve';
 import { closeStop } from './dialogs';
@@ -50,19 +51,34 @@ export function focusVehicle(target: VehicleTarget): void {
     scrollToMap();
     return;
   }
-  selectVehicle(id);
-  withLineMap((map) => map.selectVehicle(id, { pan: true, at: coords }));
-  if (id) void showTrail(id);
+  select(id, id, { pan: true, at: coords });
   scrollToMap();
 }
 
-async function showTrail(id: string): Promise<void> {
+/** A vehicle chosen on the map or in the vehicle panel. */
+export function pickVehicle(vehicle: Vehicle, options?: { pan?: boolean }): void {
+  select(String(vehicle.tripId || vehicle.vehicleId || ''), vehicleKey(vehicle), options);
+}
+
+/** The trail on the map is always the chosen vehicle's: the one of the vehicle before goes away. */
+function select(selected: string, trailId: string, options?: Parameters<LineMap['selectVehicle']>[1]): void {
+  const again = selected === selectedVehicle();
+  trail.cancel();
+  selectVehicle(selected || null);
+  withLineMap((map) => {
+    if (!again) map.clearTrail();
+    map.selectVehicle(selected || null, options);
+  });
+  if (trailId) void showTrail(selected, trailId);
+}
+
+async function showTrail(selected: string, id: string): Promise<void> {
   const line = routeNow().line;
   try {
     const res = await trail.json<{ success?: boolean; trail?: Array<{ lat: number; lon: number }> }>(`/api/vehicle/${encodeURIComponent(id)}/trail`);
     const points = res.trail;
     // Another vehicle or line was chosen meanwhile.
-    if (routeNow().line !== line || (selectedVehicle() ?? id) !== id) return;
+    if (routeNow().line !== line || (selectedVehicle() ?? selected) !== selected) return;
     if (res.success && points && points.length > 1) {
       const color = lineViewNow()?.data.color || '#38bdf8';
       withLineMap((map) => map.showTrail(points, color));

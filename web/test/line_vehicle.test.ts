@@ -56,7 +56,7 @@ describe('the trail of a vehicle', () => {
   it('asks with the id encoded, shows only the last one asked and ignores failures', async () => {
     const trails: unknown[] = [];
     const disconnect = connectLineMap({
-      selectVehicle: vi.fn(), showTrail: (p: unknown) => { trails.push(p); }, fitRoute: vi.fn(), focusStop: vi.fn(),
+      selectVehicle: vi.fn(), showTrail: (p: unknown) => { trails.push(p); }, clearTrail: vi.fn(), fitRoute: vi.fn(), focusStop: vi.fn(),
     } as unknown as LineMap);
     const points = [{ lat: 1, lon: 1 }, { lat: 2, lon: 2 }];
     const answers: Array<(r: Response) => void> = [];
