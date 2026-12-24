@@ -50,6 +50,20 @@ func TestValidLatLon(t *testing.T) {
 	}
 }
 
+func TestWalkServiceMoved(t *testing.T) {
+	for raw, want := range map[string]string{
+		"":                                  "",
+		"https://api.openrouteservice.org":  "https://api.heigit.org/openrouteservice",
+		"https://api.openrouteservice.org/": "https://api.heigit.org/openrouteservice",
+		"https://api.heigit.org/openrouteservice": "https://api.heigit.org/openrouteservice",
+		"http://ors.example:8080/ors":             "http://ors.example:8080/ors",
+	} {
+		if got := walkServiceURL(raw); got != want {
+			t.Errorf("walkServiceURL(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
 func TestPedestrianRouterORSPayloadAndConversion(t *testing.T) {
 	var gotPath, gotMethod, gotAuth string
 	var gotCoords [][]float64

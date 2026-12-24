@@ -106,6 +106,12 @@ by your deployment, and do not append `/v2`. The adapter POSTs to
 GeoJSON uses [lon,lat], converted back for Leaflet. URLs and keys are server-only
 configuration, never request parameters.
 
+The public service of HeiGIT shut down `api.openrouteservice.org` on 24 November 2026: every
+request got HTTP 410 and every walk was a straight line. The server takes that address as
+the new one, `https://api.heigit.org/openrouteservice` (the same keys work); write the new one
+in `.env` when you next touch it. When the service refuses, the log says so once
+(`[Walks] The walking service answers HTTP …`), and once more when it works again.
+
 The provider receives walking endpoints, which may be sensitive. Review hosting,
 privacy policy and logging before enabling. Tests use a local stub, not personal
 coordinates. Unconfigured service, timeout, invalid responses or exhausted budgets

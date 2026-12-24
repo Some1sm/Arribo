@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/text/unicode/norm"
@@ -53,15 +55,38 @@ type pedestrianRouter struct {
 	order    []string
 	pending  map[string]*walkFlight
 	active   int
+	failing  atomic.Int64 // the status last logged, 0 when it works
+}
+
+// answered logs when the service starts to refuse, and when it works again: the walks
+// are straight lines in between.
+func (pr *pedestrianRouter) answered(status int) {
+	if old := pr.failing.Swap(int64(status)); old == int64(status) {
+		return
+	}
+	if status != 0 {
+		log.Printf("[Walks] The walking service answers HTTP %d: walks are straight lines until it works.", status)
+	} else {
+		log.Print("[Walks] The walking service works again.")
+	}
 }
 
 var walkRouter = &pedestrianRouter{
-	url:      os.Getenv("ORS_BASE_URL"),
+	url:      walkServiceURL(os.Getenv("ORS_BASE_URL")),
 	key:      os.Getenv("ORS_API_KEY"),
 	timeout:  2500 * time.Millisecond,
 	maxEntry: 256,
 	cache:    map[string]*walkCacheEntry{},
 	pending:  map[string]*walkFlight{},
+}
+
+// walkServiceURL is where the walking service is now: api.openrouteservice.org was
+// shut down on 24 November 2026. The keys and the rest of the address are the same.
+func walkServiceURL(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.Hostname() == "api.openrouteservice.org" {
+		return "https://api.heigit.org/openrouteservice" + strings.TrimSuffix(u.Path, "/")
+	}
+	return raw
 }
 
 type walkBudget struct{ remaining int }
@@ -241,9 +266,11 @@ func (pr *pedestrianRouter) fetchRoute(ctx context.Context, from, to []float64) 
 			Min:  5 * time.Second,
 			Max:  5 * time.Minute,
 		})
+		pr.answered(resp.StatusCode)
 		return nil, errors.New("Walking provider unavailable")
 	}
 	upstreamGuard.recordSuccess(backoffKey)
+	pr.answered(0)
 	text, err := readBoundedBody(resp.Body, 262144)
 	if err != nil {
 		return nil, errors.New("Walking response too large")
