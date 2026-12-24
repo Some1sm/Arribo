@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -220,8 +222,7 @@ func TestRoadPace(t *testing.T) {
 }
 
 func TestDelaysThatCannotBeKnown(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "m.json")
-	m := newDelayMatching(path)
+	m := newDelayMatching("")
 	now := time.Unix(testDay, 0)
 	for i := int64(0); i < 200; i++ {
 		m.knowable("a", "EVEN", (i*61)%1200-600, 1200, 1200, now) // anywhere between two times
@@ -235,6 +236,23 @@ func TestDelaysThatCannotBeKnown(t *testing.T) {
 	}
 	if m.unknown("b") != nil {
 		t.Error("another operator has some")
+	}
+	// It is remembered over a restart; a damaged file starts it afresh.
+	path := filepath.Join(t.TempDir(), "m.json")
+	saved, err := json.Marshal(m.lines)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for text, want := range map[string]int{string(saved): 1, string(saved[:len(saved)/2]): 0, "null": 0} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		again := newDelayMatching(path)
+		if u := again.unknown("a"); len(u) != want {
+			t.Errorf("read back: %v, want %d lines", u, want)
+		}
+		again.path = "" // nothing is written behind the test
+		again.knowable("a", "NEW", 0, 1200, 1200, now)
 	}
 	// Buses that keep to their times for some weeks bring it back.
 	for d := 1; d <= 28; d++ {
