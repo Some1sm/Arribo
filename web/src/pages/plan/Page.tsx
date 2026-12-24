@@ -28,6 +28,8 @@ export default function PlanPage() {
     let gone = false;
     events.on(document, 'visibilitychange', () => planner.visibilityChanged());
     events.on(window, 'resize', () => sheet.resized());
+    // Another link, pasted in this same tab, does not load the page again.
+    events.on(window, 'hashchange', () => planner.openLink());
     events.on<KeyboardEvent>(document, 'keydown', (e) => {
       if (e.key === 'Escape' && endpoints.pickMode.now && !ModalFocusManager.isOpen()) endpoints.setPickMode(null);
     });

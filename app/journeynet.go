@@ -41,6 +41,8 @@ type netTimetable struct {
 	changes map[uint16][]fileChange // what the file says of changing (journeychange.go)
 	byRow   []int32                 // place in trips of each row of the table
 
+	stopSteps, tripSteps []stepFree // stepfree.go; no trips when the file says nothing of any
+
 	mu       sync.Mutex
 	memos    map[int32]*rideMemo
 	ids      map[int32]map[int32]string
@@ -129,6 +131,9 @@ func packTimetable(ctx context.Context, agency string, tt *rtTimetable) (*netTim
 	}
 	p.add(string(id), &cur)
 	n := p.finish()
+	if err := n.readAccess(ctx); err != nil {
+		return nil, err
+	}
 	return n, n.readChanges(ctx)
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -70,6 +71,75 @@ func TestMCPPlanTrip(t *testing.T) {
 	}
 }
 
+func TestMCPPlanTripWishes(t *testing.T) {
+	s := newTripMCPServer(t)
+	var asked *Obj
+	s.historyQueryFn = func(_ context.Context, op string, args any, _ float64) (any, error) {
+		if op != "planRail" {
+			return nil, errors.New("no worker")
+		}
+		asked = args.(*Obj)
+		return nil, errors.New("no timetables")
+	}
+	catalog := &rtCatalogOp{AgencyID: gencatBusAgencyID, Lines: []rtRoute{{Code: "L0001", SubAgency: "Empresa Plana"}}}
+	old, had := rtCatalog.Swap(gencatBusAgencyID, catalog)
+	t.Cleanup(func() {
+		if rtCatalog.Delete(gencatBusAgencyID); had {
+			rtCatalog.Store(gencatBusAgencyID, old)
+		}
+	})
+	_, isErr, msg := callMCPTool(t, s, "plan_trip", `{"from":"Parc Central","to":"Rodalies","arrivalDate":"2026-12-22","arrivalTime":"10:00","without":["Metro","Empresa Plana","Mataró Bus"],"stepFree":true}`)
+	if msg != "" || asked == nil {
+		t.Fatalf("%v %s, asked %v", isErr, msg, asked)
+	}
+	if asked.Get("arriveBy") != true || asked.Get("stepFree") != true || asked.Get("without") != "metro,empresa_plana,mataro" {
+		t.Errorf("asked %s", toJSON(asked))
+	}
+}
+
+// Each change has its own walk, and a link opens the trip on its day.
+func TestMCPTripOptionChanges(t *testing.T) {
+	stop := func(name string) *Obj { return O("name", name) }
+	ride := func(line, from, boards, to, alights string) any {
+		return O("agencyId", "renfe_rodalies", "lineCode", line, "lineId", "renfe_rodalies:"+line, "fromStop", stop(from), "toStop", stop(to),
+			"boardAt", boards, "alightAt", alights, "stepFree", O("from", "yes", "to", "unknown", "vehicle", "partly"))
+	}
+	on := func(m, secs float64) any { return O("walk", O("distanceMeters", m, "durationSeconds", secs)) }
+	it := O("id", "rail|x", "arrivalAt", "2026-12-23T10:00:00.000Z", "transferWalk", O("distanceMeters", 100.0, "durationSeconds", 90.0),
+		"connections", []any{on(100, 90), on(400, 300)},
+		"legs", []any{ride("R1", "A", "2026-12-23T08:00:00.000Z", "B", "2026-12-23T08:20:00.000Z"), ride("R2", "B2", "2026-12-23T08:30:00.000Z", "C", "2026-12-23T08:50:00.000Z"),
+			ride("R3", "C2", "2026-12-23T09:00:00.000Z", "D", "2026-12-23T10:00:00.000Z")})
+	o := mcpTripOption(it, url.Values{"from": {"A"}, "to": {"D"}}, "https://example.com")
+	if o == nil {
+		t.Fatal("no option")
+	}
+	var walks []float64
+	for _, v := range o.Arr("steps") {
+		if s := v.(*Obj); s.Get("type") == "walk" {
+			walks = append(walks, s.Num("meters"))
+		} else if s.ObjAt("stepFree").Get("boardStop") != "yes" || s.ObjAt("stepFree").Get("vehicle") != "partly" {
+			t.Errorf("steps: %s", toJSON(s))
+		}
+	}
+	it.Arr("legs")[1].(*Obj).Set("replacementBus", true)
+	if o := toJSON(mcpTripOption(it, url.Values{}, "")); strings.Count(string(o), `"mode":"bus","line":"R2"`) != 1 || strings.Count(string(o), `"replacementBus":true`) != 1 {
+		t.Errorf("replacement bus: %s", o)
+	}
+	if len(walks) != 2 || walks[0] != 100 || walks[1] != 400 {
+		t.Errorf("walks %v", walks)
+	}
+	it.Arr("legs")[0].(*Obj).Set("delaySeconds", 1200.0) // nine by the timetable was twenty to
+	late, _ := url.Parse(jsString(mcpTripOption(it, url.Values{}, "https://example.com").Get("link")))
+	if on, _ := url.ParseQuery(late.EscapedFragment()); on.Get("departureTime") != "08:38" || on.Get("at") != "08:40" {
+		t.Errorf("link of a late train %v", on)
+	}
+	link, _ := url.Parse(jsString(o.Get("link")))
+	about, _ := url.ParseQuery(link.EscapedFragment())
+	if about.Get("departureDate") != "2026-12-23" || about.Get("departureTime") != "08:58" || about.Get("at") != "09:00" {
+		t.Errorf("link %v", about)
+	}
+}
+
 func TestMCPTripArguments(t *testing.T) {
 	s := newTripMCPServer(t)
 	for _, c := range [][3]string{
@@ -80,6 +150,11 @@ func TestMCPTripArguments(t *testing.T) {
 		{"plan_trip", `{"from":"A","to":"B","preference":"cheap"}`, "preference"},
 		{"plan_trip", `{"from":"A","to":"B","maxWalkingMeters":9}`, "maxWalkingMeters"},
 		{"plan_trip", `{"from":"A","to":"B","home":1}`, "home"},
+		{"plan_trip", `{"from":"A","to":"B","arrivalTime":"10:00","departureTime":"09:00"}`, "not both"},
+		{"plan_trip", `{"from":"A","to":"B","arrivalDate":"2026-12-22"}`, "not both"},
+		{"plan_trip", `{"from":"A","to":"B","without":"metro"}`, "list"},
+		{"plan_trip", `{"from":"A","to":"B","without":["zeppelin"]}`, "unknown name"},
+		{"plan_trip", `{"from":"A","to":"B","stepFree":"yes"}`, "true or false"},
 		{"search_places", `{}`, "query"},
 		{"get_nearby_stops", `{"lat":41.5}`, "together"},
 		{"get_nearby_stops", `{}`, "required"},

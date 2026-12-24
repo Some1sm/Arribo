@@ -14,6 +14,8 @@ import { box, type Box } from './box';
 import { isNarrow, type Sheet } from './sheet';
 import type { TripLink } from './link';
 import type { EndpointData, Preference, TimeMode } from './query';
+import { dateAndHour } from './when';
+import type { WishList } from './wishes';
 
 export type Side = 'origin' | 'dest';
 export type ErrorKey = Extract<Key, 'plan.originRequired' | 'plan.destRequired' | 'plan.geoUnavailable' | 'plan.geoDenied' | 'plan.geoTimeout' | 'plan.geoError'>;
@@ -33,7 +35,8 @@ export interface EndpointHooks {
   sheet: Sheet;
   search: () => void;
   preference: Box<Preference>;
-  setTimeMode: (mode: TimeMode) => void;
+  timeMode: Box<TimeMode>;
+  wishes: WishList;
   /** Draws the A or B pin. */
   pin: (side: Side, lat: number, lon: number) => void;
   picking: (active: boolean) => void;
@@ -188,6 +191,8 @@ export function createEndpoints(hooks: EndpointHooks) {
       preference: hooks.preference.now,
       date: refs.date?.value || null,
       time: refs.time?.value || null,
+      arrive: hooks.timeMode.now === 'arrive',
+      ...hooks.wishes.now.now,
     };
   }
 
@@ -199,10 +204,37 @@ export function createEndpoints(hooks: EndpointHooks) {
       el.value = end.text;
       setData(el, 'lat', end.lat);
       setData(el, 'lon', end.lon);
+      setData(el, 'stopId', end.stopId);
     }
     if (link.date) refs.date!.value = link.date;
     if (link.time) refs.time!.value = link.time;
-    if (link.maxWalk) refs.maxWalk!.value = link.maxWalk;
+    // What a link does not say is as usual (tripHash), whatever was chosen here before.
+    refs.maxWalk!.value = link.maxWalk || '2000';
+    refs.speed!.value = link.speed || '80';
+    hooks.preference.set(link.preference ?? 'fastest');
+    hooks.timeMode.set(link.timeMode);
+    hooks.wishes.set({ without: link.without, stepFree: link.stepFree });
+  }
+
+  /** Whether the hour asked for is said. A date left out is today; leaving, an hour left out is now. */
+  function momentReady(): boolean {
+    if (hooks.timeMode.now === 'now') return true;
+    const today = dateAndHour(Date.now());
+    refs.date!.value ||= today.date;
+    if (hooks.timeMode.now === 'future') refs.time!.value ||= today.time;
+    if (refs.time!.value) return true;
+    hooks.sheet.options.set(true);
+    flush();
+    refs.time!.reportValidity();
+    return false;
+  }
+
+  /** The next search is for that moment. */
+  function setMoment(mode: Exclude<TimeMode, 'now'>, at: number): void {
+    const { date, time } = dateAndHour(at);
+    refs.date!.value = date;
+    refs.time!.value = time;
+    hooks.timeMode.set(mode);
   }
 
   /** The trip starts now at another stop, at the time one gets there. */
@@ -212,15 +244,8 @@ export function createEndpoints(hooks: EndpointHooks) {
     el.value = stop.name;
     setData(el, 'lat', stop.lat === undefined ? null : String(stop.lat));
     setData(el, 'lon', stop.lon === undefined ? null : String(stop.lon));
-    if (at > Date.now() + 60000) {
-      const on = new Date(Math.ceil(at / 60000) * 60000);
-      const zone = { timeZone: 'Europe/Madrid' } as const;
-      refs.date!.value = on.toLocaleDateString('en-CA', zone);
-      refs.time!.value = on.toLocaleTimeString('en-GB', { ...zone, hour: '2-digit', minute: '2-digit' });
-      hooks.setTimeMode('future');
-    } else {
-      hooks.setTimeMode('now');
-    }
+    if (at > Date.now() + 60000) setMoment('future', Math.ceil(at / 60000) * 60000);
+    else hooks.timeMode.set('now');
   }
 
   function apply(journey: Journey): void {
@@ -240,7 +265,9 @@ export function createEndpoints(hooks: EndpointHooks) {
     if (journey.departureDate) refs.date!.value = journey.departureDate;
     if (journey.departureTime) refs.time!.value = journey.departureTime;
     flush();
-    hooks.setTimeMode(journey.departureDate || journey.departureTime ? 'future' : 'now');
+    const timed = journey.departureDate || journey.departureTime;
+    hooks.timeMode.set(!timed ? 'now' : journey.arriveBy ? 'arrive' : 'future');
+    hooks.wishes.set({ without: journey.without ?? [], stepFree: Boolean(journey.stepFree) || hooks.wishes.now.now.stepFree });
     hooks.search();
   }
 
@@ -253,6 +280,7 @@ export function createEndpoints(hooks: EndpointHooks) {
     filled,
     searchIfFilled,
     validate,
+    momentReady,
     swap,
     locate,
     setPickMode,
@@ -260,6 +288,7 @@ export function createEndpoints(hooks: EndpointHooks) {
     clearError,
     trip,
     fill,
+    setMoment,
     startFrom,
     apply,
     dispose(): void {

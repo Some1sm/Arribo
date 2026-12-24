@@ -50,15 +50,21 @@ func randomRides(r *rand.Rand, base int64) ([]railLeg, []string) {
 }
 
 // everyWay is the soonest one can arrive with up to so many rides and so many
-// metres on foot, trying all of them.
-func everyWay(net *journeyNet, days [][]*netDay, from, to []journeyEnd, depart, limit int64, rides int, speed float64) []int64 {
-	type here struct{ at, metres int64 }
+// metres on foot, trying all of them; with level, those without steps.
+func everyWay(net *journeyNet, days [][]*netDay, from, to []journeyEnd, depart, limit int64, rides int, speed float64, level bool) []int64 {
+	type here struct {
+		at, metres int64
+		boarded    []int32 // a way that ends where it began goes nowhere
+	}
 	best := make([]int64, rides+1)
 	for i := range best {
 		best[i] = math.MaxInt64
 	}
 	ready := map[int32][]here{}
 	add := func(m map[int32][]here, stop int32, h here) {
+		if level && net.climb(stop) {
+			return
+		}
 		for _, o := range m[stop] {
 			if o.at <= h.at && o.metres <= h.metres {
 				return
@@ -68,7 +74,7 @@ func everyWay(net *journeyNet, days [][]*netDay, from, to []journeyEnd, depart, 
 	}
 	walk := func(m int64) int64 { return int64(walkSecsFor(float64(m), speed)) }
 	for _, e := range from {
-		add(ready, e.stop, here{depart + walk(int64(e.metres)) + journeyBoardSec, int64(e.metres)})
+		add(ready, e.stop, here{depart + walk(int64(e.metres)) + journeyBoardSec, int64(e.metres), nil})
 	}
 	for k := 1; k <= rides; k++ {
 		best[k] = best[k-1]
@@ -80,21 +86,28 @@ func everyWay(net *journeyNet, days [][]*netDay, from, to []journeyEnd, depart, 
 					stops := n.stopsOf(p)
 					for _, lane := range d.lanes[d.from[pattern]:d.from[pattern+1]] {
 						for _, t := range lane.trips {
+							if level && n.stepsOf(t) == stepsNeeded {
+								continue
+							}
 							for b := range stops {
 								for _, h := range ready[net.base[op]+int32(stops[b])] {
 									if d.start+int64(n.left(t, b)) < h.at {
 										continue
 									}
+									boarded := append(slices.Clip(h.boarded), net.base[op]+int32(stops[b]))
 									for e := b + 1; e < len(stops); e++ {
 										at, stop := d.start+int64(n.reached(t, e)), net.base[op]+int32(stops[e])
+										if level && net.climb(stop) {
+											continue
+										}
 										for _, x := range to {
-											if m := h.metres + int64(x.metres); x.stop == stop && m <= limit {
+											if m := h.metres + int64(x.metres); x.stop == stop && m <= limit && !slices.ContainsFunc(boarded, func(b int32) bool { return net.sameSpot(b, stop) }) {
 												best[k] = min(best[k], at+walk(int64(x.metres)))
 											}
 										}
 										for _, w := range net.walks[net.walkFrom[stop]:net.walkFrom[stop+1]] {
 											if m := h.metres + int64(w.metres); m <= limit {
-												add(next, w.to, here{at + int64(net.between(stop, w.to)) + walk(int64(w.metres)), m})
+												add(next, w.to, here{at + int64(net.between(stop, w.to)) + walk(int64(w.metres)), m, boarded})
 											}
 										}
 									}
@@ -113,7 +126,7 @@ func everyWay(net *journeyNet, days [][]*netDay, from, to []journeyEnd, depart, 
 func TestJourneysAgainstEveryWay(t *testing.T) {
 	base := dayAt(2026, 12, 22, 9, 0).Unix()
 	const speed = 80.0
-	answers := 0
+	answers, byTime, levels := 0, 0, 0
 	for _, seed := range append(slices.Collect(seq64(40)), 628) { // 628: who gets there on foot does not walk on
 		r := rand.New(rand.NewSource(seed))
 		rides, ids := randomRides(r, base)
@@ -128,13 +141,32 @@ func TestJourneysAgainstEveryWay(t *testing.T) {
 			ops = append(ops, n)
 		}
 		net, store := newJourneyNet(ops), &journeyStore{}
-		var days [][]*netDay
+		// Every fourth, for who cannot take steps.
+		level := seed%4 == 3
+		if level {
+			for _, n := range ops {
+				n.tripSteps = make([]stepFree, len(n.trips))
+				for _, list := range [][]stepFree{n.stopSteps, n.tripSteps} {
+					for i := range list {
+						list[i] = stepFree(max(0, r.Intn(8)-4))
+					}
+				}
+			}
+		}
+		var days, asked [][]*netDay
 		for _, n := range ops {
 			d, err := store.around(t.Context(), n, base)
 			if err != nil {
 				t.Fatal(err)
 			}
 			days = append(days, d)
+			if level {
+				d = slices.Clone(d)
+				for i := range d {
+					d[i] = n.noSteps(d[i])
+				}
+			}
+			asked = append(asked, d)
 		}
 		at := func(id string, metres int32) (out []journeyEnd) {
 			for _, n := range ops {
@@ -161,9 +193,13 @@ func TestJourneysAgainstEveryWay(t *testing.T) {
 				continue
 			}
 			depart, limit := base+int64(r.Intn(3600)), int32(400+r.Intn(1200))
-			ask := &journeyAsk{net: net, days: days, origins: from, dests: to, depart: depart, speed: speed, limit: limit,
+			dests := to
+			if level {
+				dests = net.level(to)
+			}
+			ask := &journeyAsk{net: net, days: asked, origins: from, dests: dests, depart: depart, speed: speed, limit: limit, stepFree: level,
 				rules: &rideRules{ops: make([][]*routeRule, len(ops))}, live: make([]*netLive, len(ops))}
-			want := everyWay(net, days, from, to, depart, int64(limit), journeyMaxRides, speed)
+			want := everyWay(net, days, from, to, depart, int64(limit), journeyMaxRides, speed, level)
 			s := newJourneySearch(ask)
 			pool := journeyPool{s: s, from: &journeyPlace{ends: from}, to: &journeyPlace{ends: to}}
 			for k := 1; k <= journeyMaxRides; k++ {
@@ -181,12 +217,15 @@ func TestJourneysAgainstEveryWay(t *testing.T) {
 					t.Fatalf("seed %d, %s to %s with %d rides: arrives %d, the soonest is %d", seed, a, b, k, got-base, want[k]-base)
 				}
 			}
-			pool.search(t.Context(), journeyMaxRides)
+			pool.search(t.Context(), 0, journeyMaxRides)
 			for _, o := range pool.list {
 				answers++
+				if level {
+					levels++
+				}
 				ready := int64(o.leave) + depart + int64(s.walk(o.rides[0].metres)) + journeyBoardSec
 				for i, ride := range o.rides {
-					n, d := ops[ride.op], days[ride.op][ride.day]
+					n, d := ops[ride.op], asked[ride.op][ride.day]
 					board, alight := d.start+int64(n.left(ride.trip, int(ride.board))), d.start+int64(n.reached(ride.trip, int(ride.alight)))
 					if board < ready || alight < board || ride.board >= ride.alight || board != depart+int64(ride.leaves) {
 						t.Fatalf("seed %d: ride %d of %+v cannot be taken", seed, i, o)
@@ -201,7 +240,7 @@ func TestJourneysAgainstEveryWay(t *testing.T) {
 			later := int32(1800 + r.Intn(3600))
 			longest := pool.longest()
 			pool.leaving(later, min(pool.fewest(), journeyMaxRides), journeyMaxRides)
-			want = everyWay(net, days, from, to, depart+int64(later), int64(limit), journeyMaxRides, speed)
+			want = everyWay(net, days, from, to, depart+int64(later), int64(limit), journeyMaxRides, speed, level)
 			if soonest := want[journeyMaxRides]; soonest <= depart+int64(later+min(longest, journeyHorizon)) &&
 				(pool.first == nil || depart+int64(pool.first.arrive)-journeyGainSec*(journeyMaxRides-1) > soonest) {
 				t.Fatalf("seed %d, %s to %s, leaving %d later: %+v, the soonest arrives %d", seed, a, b, later, pool.first, soonest-base)
@@ -213,11 +252,32 @@ func TestJourneysAgainstEveryWay(t *testing.T) {
 					}
 				}
 			}
+			// To arrive by a time: who leaves two minutes after the last one is late.
+			by := depart + 1200 + int64(r.Intn(9000))
+			back := journeyPool{s: s, from: pool.from, to: pool.to}
+			leave, arrive, ok := back.lastBy(t.Context(), 0, int32(by-depart), 1, journeyMaxRides)
+			soonest := func(later int64) int64 {
+				return everyWay(net, days, from, to, depart+later, int64(limit), journeyMaxRides, speed, level)[journeyMaxRides]
+			}
+			if ok {
+				byTime++
+				if depart+int64(arrive) > by || soonest(int64(leave)) > by || soonest(int64(leave)+2*arriveExact) <= by {
+					t.Fatalf("seed %d, %s to %s by %d: leaves %d and arrives %d, not the last one", seed, a, b, by-depart, leave, arrive)
+				}
+				back.arriving(t.Context(), 0, int32(by-depart), journeyMaxRides)
+				for i, o := range back.pickArriving("fastest") {
+					if depart+int64(o.arrive) > by || o.leave < 0 || o.arrive <= o.leave || i == 0 && !o.check && o.leave < leave-arriveExact {
+						t.Fatalf("seed %d: option %d to arrive by %d leaves %d and arrives %d", seed, i, by-depart, o.leave, o.arrive)
+					}
+				}
+			} else if soonest(0) <= by {
+				t.Fatalf("seed %d, %s to %s by %d: nothing, and there is a way", seed, a, b, by-depart)
+			}
 			s.close()
 		}
 	}
-	if answers < 200 {
-		t.Fatalf("only %d journeys to compare", answers)
+	if answers < 200 || byTime < 50 || levels < 20 {
+		t.Fatalf("only %d journeys to compare, %d by a time, %d without steps", answers, byTime, levels)
 	}
 }
 

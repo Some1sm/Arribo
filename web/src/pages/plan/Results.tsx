@@ -1,12 +1,14 @@
 /** The list under the form: the invitation, the search in progress, its routes or its failure. */
 import { For, Match, Show, Switch, untrack } from 'solid-js';
 import { t } from '../../shared/i18n/runtime';
+import { AskedBar, WishNote } from './AskedBar';
 import { failureText } from './failure';
 import { CompassLargeIcon } from './icons';
 import { ItineraryCard } from './ItineraryCard';
-import type { Planner, Results as ResultsView, View } from './planner';
+import type { Planner } from './planner';
 import type { NetworkFailure } from './query';
 import { TripNote, tripWords } from './TripNote';
+import type { Results as ResultsView, View } from './view';
 
 function RouteList(props: { planner: Planner; results: ResultsView }) {
   const planner = untrack(() => props.planner);
@@ -21,12 +23,17 @@ function RouteList(props: { planner: Planner; results: ResultsView }) {
       <Show when={props.results.lost ? null : props.results.trip}>
         {(trip) => <TripNote state={trip()} onSearch={() => planner.searchOn(trip())} />}
       </Show>
+      <Show when={props.results.notLinked}>
+        <div class="plan-trip-note" role="status">{t('plan.linkGone')}</div>
+      </Show>
+      <AskedBar planner={planner} asked={props.results.asked} tooLate={props.results.tooLate} />
+      <WishNote planner={planner} asked={props.results.asked} />
       <div class="planner-results-header">
         <span class="planner-results-count">{t(count() === 1 ? 'plan.optionsOne' : 'plan.optionsMany', { n: count() })}</span>
         <span class="planner-results-status">
           <span class={['planner-live-dot', { 'is-offline': planner.offline() }]} data-planner-status-dot />
           <span data-planner-status-label>
-            {planner.offline() ? t('plan.statusOfflineCached') : planner.searchedMode() === 'future' ? t('plan.statusScheduled') : t('plan.statusUpdating')}
+            {planner.offline() ? t('plan.statusOfflineCached') : props.results.asked.mode !== 'now' ? t('plan.statusScheduled') : t('plan.statusUpdating')}
           </span>
         </span>
       </div>
@@ -38,13 +45,16 @@ function RouteList(props: { planner: Planner; results: ResultsView }) {
           <>
             {index > 0 && index === props.results.sure ? <h3 class="planner-check-title">{t('plan.toCheck')}</h3> : null}
             <ItineraryCard it={it()} index={index} selected={planner.active() === index} originName={props.results.originName}
-              destName={props.results.destName} onSelect={planner.select} onGuide={planner.startGuide} />
+              destName={props.results.destName} onSelect={planner.select} onGuide={planner.startGuide} onShare={planner.share} />
           </>
         )}
       </For>
     </>
   );
 }
+
+const beforeOf = (view: View) => ('before' in view ? view.before : undefined);
+const asOf = (view: View) => ('asked' in view ? view.asked : undefined);
 
 export function Results(props: { planner: Planner }) {
   const view = () => props.planner.view();
@@ -86,6 +96,10 @@ export function Results(props: { planner: Planner }) {
             <div class="planner-state-badge planner-state-badge--muted">?</div>
             <div class="planner-state-title">{failureText(failure()).title}</div>
             <div class="planner-state-desc--tight">{failureText(failure()).desc}</div>
+            <Show when={asOf(failure())}>{(asked) => <WishNote planner={props.planner} asked={asked()} />}</Show>
+            <Show when={beforeOf(failure())}>
+              {(before) => <button type="button" class="btn btn-secondary btn-sm" id="plan-go-back" onClick={() => props.planner.goBack(before())}>{t('plan.goBack')}</button>}
+            </Show>
           </div>
         )}
       </Match>

@@ -15,15 +15,20 @@ import (
 // used, so that a late refresh does not take a network out of the planner.
 const railExpiredGraceDays = 30
 
-// Translated by the page (plan.server.expired and .missing).
+// Translated by the page (plan.server.expired, .missing, .near and .failed).
 const (
 	railExpiredText = "L'horari publicat ha caducat i no el fem servir per planificar"
 	railMissingText = "L'horari publicat no té dades d'aquest dia"
+	railNearText    = "Són a pocs minuts a peu: no cal agafar res."
+	railFailedText  = "El planificador no ha respost a temps. Torna-ho a provar."
 )
 
 // railAnswer is what the train and bus search says besides its routes.
 type railAnswer struct {
 	originFound, destFound bool
+	tooLate                bool // nobody gets there by the time asked: these are the soonest
+	near                   bool // the two places are a short walk apart
+	failed                 bool // the search did not answer: nothing is known
 	// Names of the operators at either end that are not planned with: their
 	// timetable is over, or has nothing for that day.
 	expired, missing []any

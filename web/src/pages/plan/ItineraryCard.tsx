@@ -1,6 +1,6 @@
 /** One route: duration, the walk and ride legs, notices, CO₂, fare and the guide button. */
 import { For, Show } from 'solid-js';
-import type { Itinerary, PlanConnection, PlanLeg, PlanWalk } from '../../shared/api/plan';
+import type { Itinerary, PlanConnection, PlanLeg, PlanWalk, StepFree } from '../../shared/api/plan';
 import type { DayNote, StopNotice } from '../../shared/api/service';
 import { changeWalk } from '../../shared/changeWalk';
 import { safeCssColor } from '../../shared/colors';
@@ -8,8 +8,9 @@ import { t } from '../../shared/i18n/runtime';
 import { DayNoteText } from '../../shared/ui/ServiceNote';
 import { StopNotices } from '../../shared/ui/StopNotices';
 import { Around, Change } from './Change';
-import { fmtClock, fmtCo2, fmtDepartureTime, fmtDuration, fmtEuro, fmtKm, fmtMeters } from './format';
+import { fmtCo2, fmtDay, fmtDepartureTime, fmtDuration, fmtEuro, fmtKm, fmtMeters } from './format';
 import { rich } from './rich';
+import { leavesAt } from './when';
 
 interface Props {
   it: Itinerary;
@@ -19,6 +20,7 @@ interface Props {
   destName: string;
   onSelect: (index: number) => void;
   onGuide: (index: number) => void;
+  onShare: (index: number) => void;
 }
 
 /** Renfe's long-distance trains book a seat and publish no price (its regional ones, MD*, do neither). */
@@ -48,6 +50,15 @@ function WalkRow(props: { walk: PlanWalk; end?: boolean; name: string }) {
       </div>
     </div>
   );
+}
+
+/** What is known of a ride for who cannot take stairs, in one line. */
+function stepWords(leg: PlanLeg, { from, to, vehicle }: NonNullable<PlanLeg['stepFree']>): string {
+  const all = [from, to, vehicle];
+  if (all.every((say) => say === 'unknown')) return t('plan.stepsUnknown');
+  if (all.every((say) => say === 'yes')) return t('plan.stepsNone');
+  const say = (value: StepFree) => t(`plan.steps.${value}`);
+  return t('plan.stepsOf', { from: leg.fromStop.name, a: say(from), to: leg.toStop.name, b: say(to), c: say(vehicle) });
 }
 
 function Leg(props: { leg: PlanLeg; before: PlanLeg | undefined; change: PlanConnection | undefined; transfer: PlanWalk | null | undefined }) {
@@ -92,6 +103,7 @@ function Leg(props: { leg: PlanLeg; before: PlanLeg | undefined; change: PlanCon
           <div class="planner-leg-stop">
             {rich(stops() === 1 ? 'plan.alightAtOne' : 'plan.alightAtMany', { stop: <strong>{props.leg.toStop.name}</strong>, n: stops(), min: minutes() })}
           </div>
+          <Show when={props.leg.stepFree}>{(say) => <div class="planner-leg-stop planner-leg-steps">{stepWords(props.leg, say())}</div>}</Show>
         </div>
       </div>
     </>
@@ -128,9 +140,11 @@ export function ItineraryCard(props: Props) {
   const transfers = () => Math.max(1, (it().legs?.length || 2) - 1);
   const wait = () => [it().legs[0]?.nextDepartureMins, it().nextDepartureMinutes, it().nextDepartureMins].find((n) => Number.isFinite(n)) ?? null;
   const live = () => Boolean(it().legs[0]?.isRealTime ?? it().isRealTime);
+  /** The day asked for: a trip of another one says which. */
+  const asked = () => it().requestedArrivalAt ?? it().requestedDepartureAt ?? undefined;
   const scheduled = () => {
-    const departure = it().legs[0]?.departureTime;
-    if (departure) return fmtDepartureTime(departure);
+    const { departureTime: departure, boardAt } = it().legs[0] ?? {};
+    if (departure) return boardAt && departure !== 'En breu' ? fmtDay(boardAt, asked()) : fmtDepartureTime(departure);
     const minutes = wait();
     return minutes === null ? t('plan.theoretical') : `${minutes} min`;
   };
@@ -144,7 +158,7 @@ export function ItineraryCard(props: Props) {
   return (
     <div class={['planner-itinerary-card', { 'plan-itinerary-active': props.selected }]} data-itinerary-index={props.index}
       onClick={(e) => {
-        if (!(e.target as Element).closest('a, .btn-start-guided-nav')) props.onSelect(props.index);
+        if (!(e.target as Element).closest('a, .planner-card-footer button')) props.onSelect(props.index);
       }}>
       <button type="button" class="planner-itinerary-select-btn" data-itinerary-index={props.index} aria-pressed={props.selected ? 'true' : 'false'}>
         <span class="planner-card-header">
@@ -163,8 +177,11 @@ export function ItineraryCard(props: Props) {
         </span>
       </button>
 
+      <Show when={it().requestedArrivalAt && it().legs[0]?.boardAt}>
+        <p class="journey-timeline"><strong>{t('plan.leaveBy', { time: fmtDay(Math.floor(leavesAt(it()) / 60000) * 60000 - 60000, asked()) })}</strong></p>
+      </Show>
       <p class="journey-timeline">
-        {t('plan.timelineSummary', { time: fmtClock(it().arrivalAt), walk: it().walkingMinutes || 0, wait: it().waitMinutes || 0, ride: Math.ceil(it().rideMinutes || 0) })}
+        {t('plan.timelineSummary', { time: it().arrivalAt ? fmtDay(it().arrivalAt!, asked()) : '--:--', walk: it().walkingMinutes || 0, wait: it().waitMinutes || 0, ride: Math.ceil(it().rideMinutes || 0) })}
       </p>
       <p class="planner-timing-note">
         {approximate() ? t('plan.approxWalkPrefix') : ''}{t(it().timingSource === 'heuristic' ? 'plan.timingHeuristic' : 'plan.timingAvailable')}
@@ -223,6 +240,9 @@ export function ItineraryCard(props: Props) {
         <button type="button" class="btn-start-guided-nav" data-itinerary-index={props.index} title={t('plan.startTripTitle')}
           onClick={() => props.onGuide(props.index)}>
           <span>{t('plan.startTrip')}</span>
+        </button>
+        <button type="button" class="btn btn-secondary btn-sm plan-share" title={t('plan.shareTitle')} onClick={() => props.onShare(props.index)}>
+          {t('plan.share')}
         </button>
         <span class="planner-itinerary-status-hint">{props.selected ? t('plan.showingOnMap') : t('plan.clickToView')}</span>
       </div>

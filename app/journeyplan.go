@@ -82,7 +82,8 @@ func (k *Worker) journeyPlaceOf(ctx context.Context, net *journeyNet, o *Obj, mo
 				}
 			}
 		}
-		if len(p.ends) > 0 {
+		// A name can be a station's and that of a stop of Mataró's, which is here.
+		if len(p.ends) > 0 && !truthy(o.Get("orHere")) {
 			return p
 		}
 	}
@@ -153,16 +154,21 @@ type journeyPool struct {
 	s        *journeySearch
 	from, to *journeyPlace
 	list     []journeyOption
-	first    *journeyOption // of those that leave from one moment on, what arrives first
+	first    *journeyOption  // of those that leave from one moment on, what arrives first
+	last     []journeyOption // the sure ones of the latest search
 }
 
 // take adds what a search found, each leaving as late as it can.
 func (p *journeyPool) take(found []journeyFound) {
+	p.last = p.last[:0]
 	for _, f := range found {
 		o := journeyOption{rides: p.s.legs(f), arrive: f.arrive, metres: f.metres, check: f.check}
 		o.unsure = slices.ContainsFunc(o.rides, func(r journeyRide) bool { return r.why == rideUnsure })
 		p.s.leaveLater(o.rides)
 		o.leave = o.rides[0].leaves - journeyBoardSec - p.s.walk(o.rides[0].metres)
+		if !o.check {
+			p.last = append(p.last, o)
+		}
 		if best := p.first; best == nil || best.check && !o.check || best.check == o.check && (o.arrive < best.arrive || o.arrive == best.arrive && o.leave > best.leave) {
 			c := o
 			p.first = &c
@@ -325,8 +331,8 @@ func (s *journeySearch) stopAt(r *journeyRide, pos int16) int32 {
 }
 
 // search fills the pool.
-func (p *journeyPool) search(ctx context.Context, rides int) {
-	next := p.leaving(0, 1, rides)
+func (p *journeyPool) search(ctx context.Context, from int32, rides int) {
+	next := p.leaving(from, 1, rides)
 	first := next
 	for run := 1; next >= 0 && run < journeyRuns && next < first+journeyWindow && p.sure() < railPlanMaxResults && ctx.Err() == nil; run++ {
 		next = p.leaving(next+1, p.fewest(), rides)
@@ -385,6 +391,10 @@ func (p *journeyPool) itinerary(ctx context.Context, o *journeyOption) (railItin
 			BoardLat: from.lat, BoardLon: from.lon, AlightLat: to.lat, AlightLon: to.lon,
 			Board: d.start + int64(n.left(r.trip, int(r.board))), Alight: d.start + int64(n.reached(r.trip, int(r.alight))),
 			Stops: int(r.alight - r.board), Delay: int64(r.delay), Holiday: r.why}
+		if a.stepFree {
+			stops := n.stopsOf(pattern)
+			l.Access = &legAccess{n.stepsAt(stops[r.board]), n.stepsAt(stops[r.alight]), n.stepsOf(r.trip)}
+		}
 		if l.Holiday == rideUnsure {
 			l.Unsure, l.Holiday = true, d.marks[pattern.route]
 		}
@@ -455,6 +465,11 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 	if at := jsNumber(args.Get("departUnix")); isFinite(at) && at > 0 {
 		depart = int64(at)
 	}
+	by, late := int64(0), false
+	if truthy(args.Get("arriveBy")) {
+		by = depart
+		depart = arriveWindow(by, now)
+	}
 	preference := jsString(or(args.Get("preference"), "fastest"))
 	ctx, cancel := context.WithTimeout(ctx, railPlanQueryTimeout)
 	defer cancel()
@@ -472,29 +487,38 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		from := k.journeyPlaceOf(ctx, net, args.ObjAt("from"), limit, now, ranOut, measured)
 		to := k.journeyPlaceOf(ctx, net, args.ObjAt("to"), limit, now, ranOut, measured)
 		if len(from.ends) > 0 && len(to.ends) > 0 && acrossTown(args, from, to, depart) {
+			out.Set("near", onFoot(args, from, to))
 			return
 		}
 		out.Set("originFound", len(from.ends) > 0)
 		out.Set("destFound", len(to.ends) > 0)
 		out.Set("expired", ranOut.names())
-		out.Set("missing", k.missingAt(ctx, serviceNoon(time.Unix(depart, 0)), from.byStop(), to.byStop()))
+		out.Set("missing", k.missingAt(ctx, serviceNoon(time.Unix(max(depart, by), 0)), from.byStop(), to.byStop()))
 		if len(from.ends) == 0 || len(to.ends) == 0 {
 			return
 		}
 		ask := &journeyAsk{net: net, origins: from.ends, dests: to.ends, depart: depart, speed: speed, limit: int32(math.Ceil(limit)),
-			leastWalking: preference == "least_walking", rules: newRideRules(ctx, net)}
-		city := inCity(from, to)
-		for _, n := range net.ops {
+			leastWalking: preference == "least_walking", rules: newRideRules(ctx, net), without: withoutOf(net, args.Str("without")), stepFree: truthy(args.Get("stepFree"))}
+		if ask.stepFree {
+			ask.origins, ask.dests = net.level(from.ends), net.level(to.ends)
+		}
+		city := !truthy(args.Get("wholeSearch")) && inCity(from, to)
+		for i, n := range net.ops {
 			var days []*netDay
-			if gone, known := ranOut[n.agency]; !gone && (!n.city || !city) && (known || !k.timetableExpired(ctx, n.agency, now)) {
+			if gone, known := ranOut[n.agency]; !gone && (ask.without == nil || !ask.without.ops[i]) && (!n.city || !city) && (known || !k.timetableExpired(ctx, n.agency, now)) {
 				var failed error
-				recoverRun("Planner:days", func() { days, failed = k.railTT.journeys.around(ctx, n, depart) })
+				recoverRun("Planner:days", func() { days, failed = k.railTT.journeys.around(ctx, n, max(depart, by)) })
 				if err = ctx.Err(); err != nil {
 					return
 				}
 				if failed != nil {
 					log.Printf("[Planner] days of %s not read: %v", n.agency, failed)
 					broken = append(slices.Clip(broken), failed)
+				}
+			}
+			if ask.stepFree {
+				for i := range days {
+					days[i] = n.noSteps(days[i])
 				}
 			}
 			ask.days, ask.live = append(ask.days, days), append(ask.live, n.liveOf(ctx, now))
@@ -506,12 +530,36 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		if preference == "direct_only" {
 			rides = 1
 		}
-		pool.search(ctx, rides)
-		for _, o := range pool.pick(preference) {
+		picked := []journeyOption(nil)
+		if by > 0 {
+			pool.arriving(ctx, 0, int32(by-depart), rides)
+			picked = pool.pickArriving(preference)
+			// Too late for it: when one gets there at the soonest.
+			late = len(picked) == 0 && by > now
+		}
+		if by == 0 || late {
+			pool.search(ctx, 0, rides)
+			if late && len(pool.list) == 0 {
+				pool.search(ctx, int32(by-depart), rides) // more than a day after the first moment looked at
+			}
+			picked = pool.pick(preference)
+		}
+		linked := (*journeyOption)(nil)
+		if id := args.Str("trip"); id != "" && (!late || by == 0) {
+			until := int32(0)
+			if by > 0 {
+				until = int32(by - depart)
+			}
+			if linked = pool.linked(id, int32(jsNumber(args.Get("tripClock"))), until); linked != nil && !slices.ContainsFunc(picked, linked.sameTrip) {
+				picked = append(picked, *linked)
+			}
+		}
+		for _, o := range picked {
 			var it railItin
 			if it, err = pool.itinerary(ctx, &o); err != nil {
 				return
 			}
+			it.Linked = linked != nil && linked.sameTrip(o)
 			itins = append(itins, it)
 		}
 	}
@@ -528,10 +576,38 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 	}
 	list := make([]any, 0, len(itins))
 	for _, it := range itins {
-		list = append(list, railItinJSON(it, depart, now, speed))
+		if by == 0 || late {
+			from := depart
+			if late && depart > now {
+				from = it.Leave // where the search began means nothing to who asked
+			}
+			list = append(list, railItinJSON(it, from, now, speed))
+			continue
+		}
+		// It begins when one has to leave, and there is no waiting before.
+		o := railItinJSON(it, it.Leave, now, speed)
+		o.Set("requestedArrivalAt", isoString(by*1000))
+		list = append(list, o)
+	}
+	if late && len(list) > 0 {
+		out.Set("tooLate", true)
 	}
 	out.Set("itineraries", list)
 	return out, nil
+}
+
+// onFootM is how near two places are when nobody waits for a bus between them.
+const onFootM = 350.0
+
+// onFoot is whether two places are as near as that.
+func onFoot(args *Obj, from, to *journeyPlace) bool {
+	f, t := args.ObjAt("from"), args.ObjAt("to")
+	for stop, e := range from.stops {
+		if o, both := to.stops[stop]; both && e.WalkM == 0 && o.WalkM == 0 && e.Agency != mataroAgency.ID {
+			return true // a station and itself
+		}
+	}
+	return distM(jsNumber(f.Get("lat")), jsNumber(f.Get("lon")), jsNumber(t.Get("lat")), jsNumber(t.Get("lon"))) < onFootM
 }
 
 // acrossTown is whether a trip between two points is too short for these timetables:
@@ -548,13 +624,13 @@ func acrossTown(args *Obj, from, to *journeyPlace, depart int64) bool {
 			}
 		}
 	}
-	if named {
+	if named || truthy(args.Get("wholeSearch")) {
 		return false
 	}
 	f, t := args.ObjAt("from"), args.ObjAt("to")
 	fLat, fLon := jsNumber(f.Get("lat")), jsNumber(f.Get("lon"))
 	tLat, tLon := jsNumber(t.Get("lat")), jsNumber(t.Get("lon"))
-	least := 350.0
+	least := onFootM
 	if mataroAgency.Bounds.contains(fLat, fLon) && mataroAgency.Bounds.contains(tLat, tLon) && cityBusHours(depart) {
 		least = railPlanMinTripM
 	}

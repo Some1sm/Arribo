@@ -28,14 +28,20 @@ var bigStations = map[string]uint16{
 
 // fileChange is what a file says of two of its stops: seconds, -1 for never.
 type fileChange struct {
-	to  uint16
-	sec int32
+	to     uint16
+	stairs bool // with steps on every way
+	sec    int32
+}
+
+func (t *rtTimetable) importFormat(ctx context.Context) int64 {
+	format, _ := t.lookupInt64(ctx, "\x04format", `SELECT CAST(value AS INTEGER) FROM gtfs_meta WHERE key = 'import_format'`)
+	return format
 }
 
 // readChanges reads them, by the first stop. A pair said one way is so both ways, and
 // one said of a station is of its platforms.
 func (n *netTimetable) readChanges(ctx context.Context) error {
-	if format, _ := n.tt.lookupInt64(ctx, "\x04format", `SELECT CAST(value AS INTEGER) FROM gtfs_meta WHERE key = 'import_format'`); format < 9 {
+	if n.tt.importFormat(ctx) < 9 {
 		return nil // imported before; it is renewed soon
 	}
 	byKey := map[string][]uint16{}
@@ -52,25 +58,28 @@ func (n *netTimetable) readChanges(ctx context.Context) error {
 		return byKey[id]
 	}
 	n.changes = map[uint16][]fileChange{}
-	say := func(a, b uint16, sec int32) {
+	say := func(a, b uint16, sec int32, stairs bool) {
 		list := n.changes[a]
 		i := slices.IndexFunc(list, func(c fileChange) bool { return c.to == b })
 		if i < 0 {
-			n.changes[a] = append(list, fileChange{b, sec})
+			n.changes[a] = append(list, fileChange{b, stairs, sec})
 		} else if list[i].sec >= 0 && (sec < 0 || sec > list[i].sec) {
 			list[i].sec = sec
+			list[i].stairs = list[i].stairs || stairs
+		} else {
+			list[i].stairs = list[i].stairs || stairs
 		}
 	}
-	return eachRow(ctx, n.tt.db, `SELECT from_stop_id, to_stop_id, sec FROM changes`, nil, func(w *sqlitec.Row) bool {
+	return eachRow(ctx, n.tt.db, `SELECT from_stop_id, to_stop_id, sec, COALESCE(stepfree, 0) = 2 FROM changes`, nil, func(w *sqlitec.Row) bool {
 		from, to, sec := platforms(string(w.Bytes(0))), platforms(string(w.Bytes(1))), int32(w.Int(2))
 		if sec == 0 {
 			return true
 		}
 		for _, a := range from {
 			for _, b := range to {
-				say(a, b, sec)
+				say(a, b, sec, w.Int(3) != 0)
 				if a != b {
-					say(b, a, sec)
+					say(b, a, sec, w.Int(3) != 0)
 				}
 			}
 		}

@@ -9,7 +9,7 @@ Work files (not in git): `/home/some1sm/arribo-night/work2/`. `mk.sh` builds `ne
 | 1. the truth to compare with | done |
 | 2. more than one change | done: the search is the only planner outside Mataró, the old one is deleted |
 | 3. changes you can trust | done, reviewed; its report notes are below |
-| 4. what people ask | to do |
+| 4. what people ask | done; being checked. Report notes below |
 | 5. speed | to do |
 
 ## Part 3, for the report
@@ -19,6 +19,14 @@ Work files (not in git): `/home/some1sm/arribo-night/work2/`. `mk.sh` builds `ne
 - The first start imports every timetable again (import format 9).
 - `stop_walks.json`: 6 896 pairs of stops with something in between, worked out from OpenStreetMap ways (through Overture Maps).
 - Slips to tell: AMB's `/OpenData/` file was downloaded once although its robots.txt says no (deleted); a listing page of download.openstreetmap.fr was asked together with its robots.txt, which says no; the public foot router answered 429 and was not asked again; three small files were in /tmp of the server for a moment.
+
+## Part 4, for the report
+
+- New on the page: arrive by, earlier and later, without stairs, leave out kinds or companies, share. In the API and in the assistants' `plan_trip` too.
+- 690 trips asked to arrive by: none late, none without an answer. Without stairs: no leg with known steps; two trips have no answer left (coast-039, mountain-040). Most buses are "unknown".
+- Every trip shown was shared and opened again: 6 068 of 6 089 open the same trip (work2/links.mjs).
+- Prices, 50 trips and then all 690: 405 of 3 031 trips shown have a price, all with rides inside the ATM's zones or all in Mataró Bus. The rest say nothing: buses between towns, trains out of the ATM's area, long-distance trains. Mataró Bus with a train says nothing either, as an existing test asks.
+- Found with it and fixed: a "trip" one stop out and back to the same station (city-28).
 
 ## Decisions
 

@@ -5,7 +5,7 @@
 import { flush } from 'solid-js';
 import { announceStatus } from '../../shared/a11y/announce';
 import { LatestRequest } from '../../shared/api/client';
-import type { Itinerary, LeftOut, PlanLive, PlanResponse, PlanStop } from '../../shared/api/plan';
+import type { Itinerary, PlanLive, PlanResponse, PlanStop } from '../../shared/api/plan';
 import { t } from '../../shared/i18n/runtime';
 import type { JourneyHandle } from '../../shared/journeys/JourneyLibrary';
 import { connectivity, type ConnectivityEvent } from '../../shared/pwa';
@@ -15,55 +15,26 @@ import { box } from './box';
 import { createEndpoints } from './endpoints';
 import { failureText } from './failure';
 import { isOver, liveUrl, tripState, tripTimes, troubleOf, underway, withLive, type TripState } from './follow';
-import { guideSteps, type GuideStep } from './guide';
-import { linkedIndex, parseTripLink, type TripLink } from './link';
+import { guideSteps } from './guide';
+import { linkedIndex, parseTripLink, tripHash, type TripLink } from './link';
 import { createPoller } from './poller';
-import { classifyFailure, fingerprint, hasRealTime, planUrl, type EndpointData, type NetworkFailure, type Preference, type TimeMode } from './query';
+import { classifyFailure, fingerprint, hasRealTime, planUrl, type EndpointData, type Preference, type SearchForm, type TimeMode } from './query';
+import { shareLink } from './share';
 import { createSheet, isNarrow, type SheetState } from './sheet';
 import { tripWords } from './TripNote';
-
-export interface Results {
-  kind: 'results';
-  itineraries: Itinerary[];
-  /** How many of them are sure; the others go under their own heading. */
-  sure: number;
-  leftOut: LeftOut[];
-  originName: string;
-  destName: string;
-  /** The connection that was selected is gone, and why if it is known. */
-  lost: boolean;
-  /** How the chosen trip goes. */
-  trip: TripState | null;
-}
-
-export type View =
-  | { kind: 'empty' }
-  | { kind: 'loading' }
-  | { kind: 'not_found' | 'no_routes'; serverMessage: string | null }
-  | NetworkFailure
-  | Results;
-
-export interface Guide {
-  open: boolean;
-  steps: GuideStep[];
-  index: number;
-  originName: string;
-  destName: string;
-}
-
-/** The suggestion lists, which the sheet closes or moves. */
-export interface Lists {
-  close: () => void;
-  reposition: () => void;
-}
+import type { Asked, Guide, Lists, Results, View } from './view';
+import { laterThan, momentOf, soonerThan } from './when';
+import { createWishes, NO_WISHES } from './wishes';
 
 export function createPlanner() {
   const view = box<View>({ kind: 'empty' });
   const active = box(0);
   const preference = box<Preference>('fastest');
   const timeMode = box<TimeMode>('now');
-  /** The mode of the last search: the tabs may already say something else. */
-  const searchedMode = box<TimeMode>('now');
+  const wishes = createWishes();
+  /** The last search: the form may already say something else. */
+  const asked = box<Asked>({ mode: 'now', at: 0, ...NO_WISHES });
+  let askedForm: SearchForm | null = null;
   const hasResults = box(false);
   const routeCount = box(0);
   const summary = box<{ from: string; to: string } | null>(null);
@@ -77,7 +48,8 @@ export function createPlanner() {
 
   let itineraries: Itinerary[] = [];
   let sure = 0;
-  let leftOut: LeftOut[] = [];
+  /** What the answer says besides its trips. */
+  let said: Pick<Results, 'leftOut' | 'tooLate' | 'notLinked'> = { leftOut: [], tooLate: false, notLinked: false };
   let shownFingerprint: string | null = null;
   let lastUrl: string | null = null;
   let originStop: PlanStop | null = null;
@@ -106,14 +78,15 @@ export function createPlanner() {
     sheet,
     preference,
     search: () => void search(),
-    setTimeMode: (mode) => timeMode.set(mode),
+    timeMode,
+    wishes,
     pin: (side, lat, lon) => map?.setPickMarker(side, lat, lon),
     picking: (on) => map?.setPicking(on),
   });
 
   const take = (data: PlanResponse) => {
     sure = data.itineraries?.length ?? 0;
-    leftOut = data.leftOut ?? [];
+    said = { ...said, leftOut: data.leftOut ?? [], tooLate: Boolean(data.tooLate) };
     itineraries = [...(data.itineraries ?? []), ...(data.toCheck ?? [])];
   };
 
@@ -134,18 +107,18 @@ export function createPlanner() {
   };
 
   const poller = createPoller({
-    eligible: () => Boolean(lastUrl) && itineraries.length > 0 && !connectivity.isOffline() && (searchedMode.now !== 'future' || tripIsNow()),
+    eligible: () => Boolean(lastUrl) && itineraries.length > 0 && !connectivity.isOffline() && (asked.now.mode === 'now' || tripIsNow()),
     trip: tripTime,
     realTime: () => hasRealTime(itineraries),
     generation: () => generation,
     cancel: () => pollRequest.cancel(),
     async refresh() {
-      const asked = generation;
+      const turn = generation;
       const before = itineraries[active.now];
       const selectedId = before?.id;
-      if (chosen && before && underway(before, Date.now())) return follow(before, asked);
+      if (chosen && before && underway(before, Date.now())) return follow(before, turn);
       const data = await pollRequest.json<PlanResponse>(lastUrl!, { timeoutMs: 10000 });
-      if (asked !== generation) return 'failed';
+      if (turn !== generation) return 'failed';
       poller.fetched();
       if (!data.success || !data.itineraries?.length) return 'failed';
       connectivity.markOnline();
@@ -165,15 +138,15 @@ export function createPlanner() {
         chosen = false;
       }
       show(lost);
-      if (lost && before) void sayWhyLost(before, asked);
+      if (lost && before) void sayWhyLost(before, turn);
       return 'changed';
     },
   });
 
   /** Asks how the trip somebody is on goes. The others of the list have left without them. */
-  async function follow(trip: Itinerary, asked: number): Promise<'changed' | 'unchanged' | 'failed'> {
+  async function follow(trip: Itinerary, turn: number): Promise<'changed' | 'unchanged' | 'failed'> {
     const live = await pollRequest.json<PlanLive>(liveUrl(trip)!, { timeoutMs: 10000 });
-    if (asked !== generation || itineraries[active.now] !== trip) return 'failed';
+    if (turn !== generation || itineraries[active.now] !== trip) return 'failed';
     poller.fetched();
     if (!live.success) return 'failed';
     connectivity.markOnline();
@@ -188,11 +161,11 @@ export function createPlanner() {
   }
 
   /** The search only leaves out a trip that does not work any more: this finds what happened to it. */
-  async function sayWhyLost(trip: Itinerary, asked: number): Promise<void> {
+  async function sayWhyLost(trip: Itinerary, turn: number): Promise<void> {
     const url = liveUrl(trip);
     if (!url) return;
     const live = await pollRequest.json<PlanLive>(url, { timeoutMs: 10000 }).catch(() => null);
-    if (asked !== generation || !live?.success || view.now.kind !== 'results' || !view.now.lost) return;
+    if (turn !== generation || !live?.success || view.now.kind !== 'results' || !view.now.lost) return;
     const trouble = troubleOf(withLive(trip, live, Date.now()));
     if (!trouble) return;
     show(true, { ...trouble, from: null });
@@ -212,7 +185,8 @@ export function createPlanner() {
       kind: 'results',
       itineraries,
       sure,
-      leftOut,
+      ...said,
+      asked: asked.now,
       originName: originStop?.name || endpoints.refs.origin?.value || '',
       destName: destStop?.name || endpoints.refs.dest?.value || '',
       lost,
@@ -259,14 +233,25 @@ export function createPlanner() {
    * any other place may be the visitor's position, which never goes in the address.
    */
   let linkedStop: { key: string; params: string } | null = null;
+  const formNow = (): SearchForm => ({
+    from: endpoints.data('origin'),
+    to: endpoints.data('dest'),
+    preference: preference.now,
+    timeMode: timeMode.now,
+    time: endpoints.refs.time?.value ?? '',
+    date: endpoints.refs.date?.value ?? '',
+    walkingSpeed: endpoints.refs.speed?.value ?? '',
+    maxWalk: endpoints.refs.maxWalk?.value ?? '',
+    ...wishes.now.now,
+  });
   const placeOf = (end: EndpointData) => [end.stopId, end.lat, end.lon].join();
 
   async function search(targetIndex = 0, link?: TripLink): Promise<void> {
     poller.stop();
     searchRequest.cancel();
-    const asked = ++generation;
+    const turn = ++generation;
     chosen = Boolean(link);
-    if (!endpoints.validate()) {
+    if (!endpoints.validate() || !endpoints.momentReady()) {
       // The search under way was cancelled: do not leave its spinner on.
       if (view.now.kind === 'loading') view.set({ kind: 'empty' });
       return;
@@ -275,25 +260,17 @@ export function createPlanner() {
     hint.set({ visible: false, dismissed: false });
     clearMap();
     sheet.options.set(false);
-    searchedMode.set(timeMode.now);
+    const form = { ...formNow(), ...(link?.trip && link.at && { trip: { id: link.trip, at: link.at } }) };
+    const { from, to, without, stepFree } = form;
+    asked.set({ mode: form.timeMode, at: form.timeMode === 'now' ? Date.now() : momentOf(form.date, form.time), without, stepFree });
+    askedForm = form;
     view.set({ kind: 'loading' });
     announceStatus(t('plan.calculating'), 'polite');
 
-    const from = endpoints.data('origin');
-    const to = endpoints.data('dest');
-    const url = planUrl({
-      from,
-      to,
-      preference: preference.now,
-      timeMode: timeMode.now,
-      time: endpoints.refs.time?.value ?? '',
-      date: endpoints.refs.date?.value ?? '',
-      walkingSpeed: endpoints.refs.speed?.value ?? '',
-      maxWalk: endpoints.refs.maxWalk?.value ?? '',
-    });
+    const url = planUrl(form);
     try {
       const data = await searchRequest.json<PlanResponse>(url, { parseErrorBody: true });
-      if (asked !== generation) return;
+      if (turn !== generation) return;
       if (!data.success) {
         fail({ kind: 'not_found', serverMessage: data.error || data.message || null });
         scrollTop();
@@ -302,7 +279,7 @@ export function createPlanner() {
       take(data);
       journeys?.record(endpoints.trip());
       if (!itineraries.length) {
-        fail({ kind: 'no_routes', serverMessage: data.message || null });
+        fail({ kind: 'no_routes', serverMessage: data.message || null, asked: asked.now });
         scrollTop();
         return;
       }
@@ -324,20 +301,62 @@ export function createPlanner() {
       connectivity.markOnline();
 
       if (link) targetIndex = linkedIndex(itineraries, link);
+      said.notLinked = Boolean(link) && targetIndex < 0;
+      if (said.notLinked) chosen = false;
       const index = targetIndex >= 0 && targetIndex < itineraries.length ? targetIndex : 0;
       active.set(index);
       show(false);
-      announceStatus(t(itineraries.length === 1 ? 'plan.announceResultsOne' : 'plan.announceResultsMany', { n: itineraries.length }), 'polite');
+      announceStatus([
+        said.notLinked ? t('plan.linkGone') : '',
+        t(itineraries.length === 1 ? 'plan.announceResultsOne' : 'plan.announceResultsMany', { n: itineraries.length }),
+      ].filter(Boolean).join(' '), 'polite');
       scrollTop();
       // The map draws in a task of its own: the routes are on the screen first, and a tap is not held up.
-      setTimeout(() => { if (asked === generation && active.now === index) select(index); });
+      setTimeout(() => { if (turn === generation && active.now === index) select(index); });
       poller.start();
       // A link's address stays: it holds the points that the names alone do not say.
       if (!link) window.history.replaceState({}, '', `${window.location.pathname}?from=${encodeURIComponent(from.value)}${linkedStop?.key === placeOf(from) ? linkedStop.params : ''}&to=${encodeURIComponent(to.value)}&itin=${index}`);
     } catch (err) {
-      if ((err as { name?: string }).name === 'AbortError' || asked !== generation) return;
+      if ((err as { name?: string }).name === 'AbortError' || turn !== generation) return;
       fail(classifyFailure(err, navigator.onLine !== false));
     }
+  }
+
+  /** The trips after the ones shown, or before them; null when there is no saying. */
+  const around = { later: laterThan, earlier: soonerThan } as const;
+  const momentAround = (side: keyof typeof around) => around[side](itineraries.slice(0, sure), said.tooLate ? 'future' : asked.now.mode, said.tooLate ? 0 : asked.now.at);
+
+  async function move(side: keyof typeof around): Promise<void> {
+    const at = momentAround(side);
+    if (at === null) return;
+    const before = asked.now;
+    endpoints.setMoment(side === 'later' ? 'future' : 'arrive', at);
+    await search();
+    if (view.now.kind === 'no_routes') view.set({ ...view.now, before });
+    flush();
+    // The buttons are new ones: who uses the keyboard stays where they were.
+    if (document.activeElement === document.body) (document.getElementById(`plan-${side}`) ?? refs.results)?.focus();
+  }
+
+  /** Back to the trips from which there were no later or earlier ones. */
+  function goBack({ mode, at }: Asked): void {
+    if (mode === 'now') timeMode.set('now');
+    else endpoints.setMoment(mode, at);
+    void search();
+  }
+
+  function share(index: number): void {
+    const itinerary = itineraries[index];
+    if (itinerary && askedForm) shareLink(askedForm, `${window.location.origin}/plan${tripHash(askedForm, itinerary)}`);
+  }
+
+  /** Whether the address is a link to a trip, which is then searched. */
+  function openLink(): boolean {
+    const link = parseTripLink(window.location.hash);
+    if (!link) return false;
+    endpoints.fill(link);
+    void search(0, link);
+    return true;
   }
 
   function setPreference(next: Preference): void {
@@ -385,7 +404,8 @@ export function createPlanner() {
     active,
     preference,
     timeMode,
-    searchedMode,
+    wishes,
+    asked,
     hasResults,
     routeCount,
     summary,
@@ -398,6 +418,15 @@ export function createPlanner() {
     lists,
     search,
     searchOn,
+    move,
+    /** Before now there is nothing to take, and before the soonest neither. */
+    canMove: ({ mode }: Asked, tooLate: boolean, side: keyof typeof around) => momentAround(side) !== null && (side === 'later' || (mode !== 'now' && !tooLate)),
+    clearWishes(): void {
+      wishes.set(NO_WISHES);
+      void search();
+    },
+    goBack,
+    share,
     select: choose,
     setPreference,
     startGuide,
@@ -427,15 +456,9 @@ export function createPlanner() {
         poller.start();
       }
     },
+    openLink,
     start(): void {
-      const link = parseTripLink(window.location.hash);
-      if (link) {
-        endpoints.fill(link);
-        if (link.preference) preference.set(link.preference);
-        if (link.date || link.time) timeMode.set('future');
-        void search(0, link);
-        return;
-      }
+      if (openLink()) return;
       const params = new URLSearchParams(window.location.search);
       const from = params.get('from') || params.get('origin');
       const to = params.get('to') || params.get('dest') || params.get('destination');

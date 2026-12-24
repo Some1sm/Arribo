@@ -2,7 +2,7 @@
 import { t } from '../../shared/i18n/runtime';
 import { planNs } from '../../shared/i18n/ns/plan';
 import { serverText } from '../../shared/i18n/serverText';
-import type { View } from './planner';
+import type { View } from './view';
 
 export function failureText(view: View): { title: string; desc: string } {
   const said = 'serverMessage' in view && view.serverMessage ? serverText(planNs, 'plan.server.', view.serverMessage) : null;

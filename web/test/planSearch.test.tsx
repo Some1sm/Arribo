@@ -54,7 +54,7 @@ describe('start from the URL', () => {
 
   it('names a linked point by its coordinates and drops what is not valid', () => {
     const link = parseTripLink('#fromLat=0&fromLon=2.44161&to=B&departureTime=9&preference=cheap&maxWalkingDistance=9');
-    expect(link).toEqual({ from: { text: '0.0000, 2.4416', lat: '0', lon: '2.44161' }, to: { text: 'B' }, date: '', time: '', preference: null, maxWalk: '', trip: '', at: '' });
+    expect(link).toEqual({ from: { text: '0.0000, 2.4416', lat: '0', lon: '2.44161' }, to: { text: 'B' }, date: '', time: '', preference: null, maxWalk: '', trip: '', at: '', timeMode: 'now', speed: '', without: [], stepFree: false });
   });
 
   it('a stop\'s own link leaves from that stop, not from whatever has its name', async () => {

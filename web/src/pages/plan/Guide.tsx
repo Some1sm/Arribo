@@ -7,7 +7,8 @@ import { Dialog } from '../../shared/ui/Dialog';
 import { fmtDepartureTime, fmtMeters } from './format';
 import type { GuideStep } from './guide';
 import { CompassBadgeIcon } from './icons';
-import type { Guide as GuideState, Planner } from './planner';
+import type { Planner } from './planner';
+import type { Guide as GuideState } from './view';
 import { rich } from './rich';
 import { NO_CODE } from '../../shared/lineCode';
 

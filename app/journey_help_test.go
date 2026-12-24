@@ -174,7 +174,7 @@ func journeysOfRides(t testing.TB, groups [][]railLeg, origins, dests map[string
 	if preference == "direct_only" {
 		most = 1
 	}
-	pool.search(t.Context(), most)
+	pool.search(t.Context(), 0, most)
 	var out []railItin
 	for _, o := range pool.pick(preference) {
 		it, err := pool.itinerary(t.Context(), &o)

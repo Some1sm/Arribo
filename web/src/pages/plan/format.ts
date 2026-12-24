@@ -28,12 +28,20 @@ export function fmtClock(isoOrMs: string | number | null | undefined): string {
   return new Date(isoOrMs).toLocaleTimeString(lang(), { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
-/** A time, and the day when it is not today. */
-export function fmtDay(iso: string): string {
+/** A time, and the day when it is not the one of the other moment: today, or the one asked for. */
+export function fmtDay(iso: string | number, than: string | number = Date.now()): string {
   const day = (at: Date) => at.toLocaleDateString('en-CA', { timeZone: 'Europe/Madrid' });
   const at = new Date(iso);
-  if (day(at) === day(new Date())) return fmtClock(iso);
+  if (day(at) === day(new Date(than))) return fmtClock(iso);
   return `${fmtClock(iso)} (${at.toLocaleDateString(lang(), { timeZone: 'Europe/Madrid', weekday: 'long' })})`;
+}
+
+/** A moment asked for: its hour, and which day it is when it is not today. */
+export function fmtMoment(at: number): string {
+  const day = (on: Date) => on.toLocaleDateString('en-CA', { timeZone: 'Europe/Madrid' });
+  const on = new Date(at);
+  if (day(on) === day(new Date())) return fmtClock(at);
+  return `${fmtClock(at)}, ${on.toLocaleDateString(lang(), { timeZone: 'Europe/Madrid', weekday: 'short', day: 'numeric', month: 'short' })}`;
 }
 
 export function fmtCo2(it: Itinerary): string {

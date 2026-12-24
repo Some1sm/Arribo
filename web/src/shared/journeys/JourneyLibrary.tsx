@@ -1,15 +1,17 @@
 /** The "your journeys" panel of the planner: save, rename, remove, run again. */
 import { createSignal, For, onSettled } from 'solid-js';
 import { t } from '../i18n/runtime';
-import { journeys, type EndpointInput, type Journey, type WalkingSettings } from './journeys';
+import { journeys, type EndpointInput, type Journey, type JourneyWishes, type WalkingSettings } from './journeys';
 
-export interface TripForm {
+export interface TripForm extends JourneyWishes {
   from: EndpointInput;
   to: EndpointInput;
   walking: WalkingSettings;
   preference: string;
   date: string | null;
   time: string | null;
+  /** They are to arrive by. */
+  arrive?: boolean;
 }
 
 export interface JourneyLibraryProps {
@@ -26,6 +28,8 @@ export interface JourneyHandle {
   refresh: () => void;
 }
 
+const wishesOf = ({ without, stepFree }: JourneyWishes): JourneyWishes => ({ ...(without && { without }), ...(stepFree && { stepFree }) });
+
 export function JourneyLibrary(props: JourneyLibraryProps) {
   const read = () => ({ saved: journeys.listSaved(), recent: journeys.listRecent() });
   const [lists, setLists] = createSignal(read());
@@ -36,7 +40,7 @@ export function JourneyLibrary(props: JourneyLibraryProps) {
     props.ref?.({
       refresh,
       record(trip) {
-        journeys.addRecent(trip.from, trip.to, trip.preference, trip.walking);
+        journeys.addRecent(trip.from, trip.to, trip.preference, { ...trip.walking, ...wishesOf(trip) });
         refresh();
       },
     });
@@ -50,6 +54,8 @@ export function JourneyLibrary(props: JourneyLibraryProps) {
       preference: trip.preference,
       departureDate: keepTime() ? trip.date : null,
       departureTime: keepTime() ? trip.time : null,
+      arriveBy: Boolean(keepTime() && trip.arrive),
+      ...wishesOf(trip),
     });
     refresh();
   };

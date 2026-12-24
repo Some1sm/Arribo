@@ -45,7 +45,11 @@ export interface PlanLeg {
   durationMinutes?: number;
   polyline?: [number, number][];
   intermediateStops?: PlanStop[];
+  /** Without steps, when it was asked for. */
+  stepFree?: { from: StepFree; to: StepFree; vehicle: StepFree };
 }
+
+export type StepFree = 'yes' | 'partly' | 'no' | 'unknown';
 
 export interface PlanWalk {
   distanceMeters: number;
@@ -105,9 +109,14 @@ export interface PlanNotice extends Partial<Omit<StopNotice, 'title' | 'url'>> {
 
 export interface Itinerary {
   id?: string;
+  /** The trip asked for by its id. */
+  linked?: boolean;
   type?: string;
   totalDurationMins: number;
   arrivalAt?: string | number | null;
+  requestedDepartureAt?: string | null;
+  /** The hour to arrive by, when that was asked. */
+  requestedArrivalAt?: string | null;
   walkingMinutes?: number;
   waitMinutes?: number;
   rideMinutes?: number;
@@ -145,6 +154,9 @@ export interface PlanResponse {
   toCheck?: Itinerary[];
   /** Operators at either end that are not in the answer: their timetable has ended or lacks the day. */
   leftOut?: LeftOut[];
+  arriveBy?: string;
+  /** Nobody gets there by then: these are the soonest. */
+  tooLate?: boolean;
   originStop?: PlanStop | null;
   destStop?: PlanStop | null;
 }

@@ -2297,7 +2297,8 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 		res.json(O("success", false, "error", "Paràmetres del trajecte no vàlids."))
 		return nil
 	}
-	if _, err := requestedInstant(or(qv(q, "departureDate"), qv(q, "date")), or(qv(q, "departureTime"), qv(q, "time")), float64(nowMs())); err != nil {
+	wish, err := planWishOf(q)
+	if err != nil {
 		res.status = 400
 		res.json(O("success", false, "error", err.Error()))
 		return nil
@@ -2357,8 +2358,9 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 		railOrigin = attachMataroCoords(railOrigin)
 		railDest = attachMataroCoords(railDest)
 	}
-	// Train & Catalonia interurban journeys, merged with the Mataró bus planner's below.
-	departMs, _ := requestedInstant(or(qv(q, "departureDate"), qv(q, "date")), or(qv(q, "departureTime"), qv(q, "time")), float64(nowMs()))
+	// Journeys by every operator, merged with those of Mataró's bus planner below.
+	wish.typedFrom, wish.typedTo, wish.from, wish.to = from, to, railOrigin, railDest
+	wish.explicitFrom, wish.explicitTo = explicitFrom, explicitTo
 	label := func(v any, nameKey string, raw any) any {
 		if o, ok := v.(*Obj); ok && truthy(o.Get("name")) {
 			return o.Get("name")
@@ -2375,10 +2377,14 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 	planWG.Add(2)
 	s.w.spawn(func() {
 		defer planWG.Done()
-		railItins, rail = s.railPlanFor(reqCtx, from, to, railOrigin, railDest, explicitFrom, explicitTo, departMs, qv(q, "walkingSpeed"), qv(q, "maxWalkingDistance"), preference)
+		railItins, rail = s.railPlanFor(reqCtx, &wish)
 	})
 	s.w.spawn(func() {
 		defer planWG.Done()
+		if !wish.cityBuses() {
+			plan = O("success", false, "error", "No hem trobat la parada d'origen.", "itineraries", []any{})
+			return
+		}
 		busErr = tryJS(func() {
 			p, perr := s.router.planJourney(s.w, origin, destination, planOptions{
 				ctx:            reqCtx,
@@ -2387,8 +2393,8 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 				preference:     or(qv(q, "preference"), "fastest"),
 				walkingSpeed:   qv(q, "walkingSpeed"),
 				maxWalkingDist: qv(q, "maxWalkingDistance"),
-				departureTime:  or(or(qv(q, "departureTime"), qv(q, "time")), nil),
-				departureDate:  or(or(qv(q, "departureDate"), qv(q, "date")), nil),
+				departureTime:  or(wish.clock, nil),
+				departureDate:  or(wish.date, nil),
 				avisos:         s.w.tracker.avisosList(),
 			})
 			if perr != nil {
@@ -2399,11 +2405,16 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 	})
 	s.w.await(planWG.Wait)
 
-	err := busErr
-	if err == nil {
+	if err = busErr; err == nil {
 		err = tryJS(func() {
-			finalizePlanWithRail(plan, railItins, rail, jsString(or(qv(q, "preference"), "fastest")))
-			addCityAround(plan, departMs)
+			wish.say(plan, rail.tooLate && len(railItins) > 0)
+			finalizePlanWithRail(plan, railItins, rail, jsString(preference))
+			if wish.cityBuses() {
+				addCityAround(plan, wish.at)
+			}
+			if rail.failed && plan.Get("error") == railFailedText {
+				res.status = http.StatusServiceUnavailable
+			}
 			res.json(plan)
 		})
 	}

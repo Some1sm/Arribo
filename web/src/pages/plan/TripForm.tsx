@@ -4,9 +4,10 @@ import { onSettled, untrack } from 'solid-js';
 import { t } from '../../shared/i18n/runtime';
 import { JourneyLibrary } from '../../shared/journeys/JourneyLibrary';
 import { EndpointField } from './EndpointField';
-import { ArrowDownIcon, BoltIcon, CalendarIcon, ClockIcon, CogIcon, InfoIcon, NoTransferIcon, SearchIcon, SwapIcon, WalkerIcon, WalkPrefIcon } from './icons';
+import { ArrowDownIcon, BoltIcon, CalendarIcon, ClockIcon, CogIcon, FlagIcon, NoTransferIcon, SearchIcon, SwapIcon, WalkerIcon, WalkPrefIcon } from './icons';
 import type { Planner } from './planner';
 import type { Preference, TimeMode } from './query';
+import { WishFields } from './WishFields';
 
 const two = (n: number) => String(n).padStart(2, '0');
 
@@ -22,6 +23,10 @@ export function TripForm(props: { planner: Planner }) {
     if (date && !date.value) date.value = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
   });
 
+  const arriving = () => planner.timeMode() === 'arrive';
+  /** How many options are not as they were. */
+  const changed = () => planner.wishes.count(planner.wishes.now()) + (planner.timeMode() === 'now' ? 0 : 1);
+
   const pref = (value: Preference, title: string, icon: () => JSX.Element, label: string) => (
     <button type="button" class={['plan-pref-pill', { active: planner.preference() === value }]} data-pref={value}
       aria-pressed={planner.preference() === value ? 'true' : 'false'} title={title} onClick={() => planner.setPreference(value)}>
@@ -33,7 +38,7 @@ export function TripForm(props: { planner: Planner }) {
   // be more to set. The search button does.
   const timeTab = (mode: TimeMode, id: string, icon: () => JSX.Element, label: string) => (
     <button type="button" class={['plan-time-tab', { active: planner.timeMode() === mode }]} id={id} data-time-mode={mode}
-      onClick={() => planner.timeMode.set(mode)}>
+      aria-pressed={planner.timeMode() === mode ? 'true' : 'false'} onClick={() => planner.timeMode.set(mode)}>
       {icon()}
       <span>{label}</span>
     </button>
@@ -71,7 +76,7 @@ export function TripForm(props: { planner: Planner }) {
           aria-expanded={sheet.options() ? 'true' : 'false'} title={t('plan.moreOptionsTitle')} onClick={() => sheet.toggleOptions()}>
           <span class="plan-options-toggle-label">
             <CogIcon />
-            <span id="label-secondary-toggle">{sheet.options() ? t('plan.lessOptions') : t('plan.moreOptions')}</span>
+            <span id="label-secondary-toggle">{sheet.options() ? t('plan.lessOptions') : t('plan.moreOptions')}{changed() ? ` (${changed()})` : ''}</span>
           </span>
           <ArrowDownIcon />
         </button>
@@ -84,23 +89,26 @@ export function TripForm(props: { planner: Planner }) {
             <div class="planner-time-tabs" id="planner-time-tabs">
               {timeTab('now', 'btn-time-now', ClockIcon, t('plan.timeNow'))}
               {timeTab('future', 'btn-time-future', CalendarIcon, t('plan.timeFuture'))}
+              {timeTab('arrive', 'btn-time-arrive', FlagIcon, t('plan.timeArrive'))}
             </div>
           </div>
-          <div class="planner-time-inputs u-hidden" id="planner-time-inputs" style={planner.timeMode() === 'future' ? 'display:block' : undefined}>
+          <div class="planner-time-inputs u-hidden" id="planner-time-inputs" style={planner.timeMode() !== 'now' ? 'display:block' : undefined}>
             <div class="planner-time-inputs-grid">
               <div class="time-field-wrapper">
                 <label for="plan-time-val" class="time-field-label">{t('plan.hourLabel')}</label>
-                <input type="time" id="plan-time-val" class="planner-native-input" aria-label={t('plan.hourAria')}
+                <input type="time" id="plan-time-val" required class="planner-native-input" aria-label={t(arriving() ? 'plan.hourAriaArrive' : 'plan.hourAria')}
                   ref={(el) => { endpoints.refs.time = el; }} />
               </div>
               <div class="time-field-wrapper">
                 <label for="plan-date-val" class="time-field-label">{t('plan.dateLabel')}</label>
-                <input type="date" id="plan-date-val" class="planner-native-input" aria-label={t('plan.dateAria')}
+                <input type="date" id="plan-date-val" class="planner-native-input" aria-label={t(arriving() ? 'plan.dateAriaArrive' : 'plan.dateAria')}
                   ref={(el) => { endpoints.refs.date = el; }} />
               </div>
             </div>
           </div>
         </div>
+
+        <WishFields planner={planner} />
 
         <div class="planner-walking-settings">
           <div class="walking-settings-header">
@@ -123,10 +131,6 @@ export function TripForm(props: { planner: Planner }) {
               <input id="plan-max-walk" class="planner-number-input" type="number" min="50" max="5000" step="50" value="2000"
                 ref={(el) => { endpoints.refs.maxWalk = el; }} />
             </div>
-          </div>
-          <div class="accessibility-note">
-            <InfoIcon />
-            <span>{t('plan.accessibilityNote')}</span>
           </div>
         </div>
 

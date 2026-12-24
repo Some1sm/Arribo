@@ -13,6 +13,10 @@ latitude/longitude ranges. Endpoint queries can identify a home or workplace: do
 | `maxWalkingDistance` | Total access + transfer + egress metres, 50–5000; default 2000 |
 | `departureDate` / `date` | `YYYY-MM-DD`, Europe/Madrid |
 | `departureTime` / `time` | `HH:MM`, Europe/Madrid |
+| `arrivalTime`, `arrivalDate` | To be there by then, instead of a departure (both together: 400). Without a date, today |
+| `without` | What not to take, comma-separated: `train`, `metro`, `tram`, `bus`, an operator's id (`fgc`), or a company of the shared files by its name (`empresa_plana`) |
+| `stepFree` | `1`: without stairs (*Without stairs*, below) |
+| `trip`, `tripAt` | The `id` of an itinerary and the `HH:MM` its first ride leaves: that trip comes too, marked `linked`, although others are better |
 
 Without date/time the search leaves now. Missing date uses today; missing time uses
 the current local clock. Invalid inputs return 400. Nonexistent spring-DST times are
@@ -59,6 +63,24 @@ It reads memory only, and logs nothing. The page asks it for the trip the visito
 moment one has to go out for it (a search would leave it out), until it arrives, and to say why a
 trip is gone from a newer answer. A chosen trip that leaves later is looked at from an hour before.
 
+**To arrive by a time** (`app/journeyarrive.go`) the search looks for the last moment one can leave,
+up to 20 hours before and never in the past. What leaves last goes first, and nothing arrives late.
+When nobody gets there in time the answer has the first trips after it and `tooLate: true`.
+
+**Without stairs** (`app/stepfree.go`). Stops and vehicles known to have steps are left out, and so
+are changes the operator's file says have stairs. Of the rest each leg says what is known:
+`stepFree: { from, to, vehicle }`, each `yes`, `partly` or `unknown`. It comes from the operator's
+timetable (`wheelchair_boarding`, `wheelchair_accessible`; today only Renfe fills them in) and, where
+that is silent, from `src/data/stop_access.json` (*Stops without steps*, below). Most buses and bus
+stops are `unknown`. A lift out of order is only known when the operator gives notice of it.
+
+**A link opens the same trip** (`app/journeylinked.go`, `web/src/pages/plan/link.ts`): it has the day,
+the hour and the trip, and the server looks for it by its lines, stops and hour (15 minutes more or
+less), since trip numbers change with every timetable. When it no longer runs the page says so.
+
+Mataró's own planner (`app/planner.go`) only knows its buses and when to leave: trips inside the city
+with `arrivalTime`, `stepFree` or `without=bus` are looked for in all timetables too.
+
 The timetables are held packed in memory: about 16 MB for 21 operators and 228 000 trips,
 read in 0.8 s after a start. Every 5 seconds the server looks for a new file and packs it
 before a visitor needs it. One that cannot be read is logged as `[Planner]` and tried again
@@ -83,7 +105,8 @@ walking distance then arrival; direct only excludes transfers.
 
 Additive response fields:
 - Itinerary `id`: stable line/direction/boarding/alighting identity for refresh.
-- `requestedDepartureAt`, `arrivalAt`: UTC ISO instants.
+- `requestedDepartureAt`, `arrivalAt`: UTC ISO instants. To arrive by a time, `requestedArrivalAt`
+  is that time and `requestedDepartureAt` when to leave; the answer has `arriveBy`.
 - `totalDurationMinutes` / `totalDurationMins`: wait-inclusive duration.
 - `walkingMinutes`, `walkingDistanceMeters`, `rideMinutes`, `waitMinutes`,
   `initialWaitMinutes` and, for transfers, `transferWaitMinutes`.
@@ -224,7 +247,7 @@ All its tools are read-only.
 
 **For getting around** (`app/mcptrip.go`), an assistant can use:
 
-- `plan_trip`: from and to, each as a text (`from`, "Rodalies de Mataró") or a point (`fromLat`/`fromLon`, the user's position), optional `departureDate`, `departureTime`, `preference` and `maxWalkingMeters`. It returns up to 3 options with the time to leave, each walk and ride, whether it is live, how late the line usually is, the price, and a link.
+- `plan_trip`: from and to, each as a text (`from`, "Rodalies de Mataró") or a point (`fromLat`/`fromLon`, the user's position), optional `departureDate` and `departureTime` or `arrivalDate` and `arrivalTime`, `preference`, `maxWalkingMeters`, `without` (a list of kinds of transport and operators, by name) and `stepFree`. It returns up to 3 options with the time to leave, each walk and ride, whether it is live, how late the line usually is, the price, and a link.
 - `search_places`, `get_nearby_stops` and `get_departures`: stops, stations and lines of every operator, and a stop's next departures.
 
 They ask the same handlers as the website, so they give the same answers. The link, `/plan#from=…&to=…&trip=…&at=16:51`, opens that route on the page (`web/src/pages/plan/link.ts`): the same lines and stops at the nearest time. Everything in it is after the `#`, which browsers send to no server, because it may hold where somebody is. To connect an assistant, give it `https://arribo.cat/mcp` as a remote (Streamable HTTP) MCP server without a login. Whether it knows the user's position depends on the assistant.
@@ -347,6 +370,19 @@ again when many are new (three minutes; it needs DuckDB):
 
 ```bash
 node scripts/stop_walks.js --release 2026-12-16.0 --gtfs data/gtfs --ways /tmp/ways.tsv
+```
+
+## Stops without steps
+
+`src/data/stop_access.json` has the stops and stations that can be used without steps, partly or not
+at all, for the operators whose timetable does not say it. It is what people wrote on OpenStreetMap
+(`wheelchair`), out of the open files of Overture Maps. A station takes it from the one with the same
+name and, for the metro, FGC and the trains, the same operator; a bus stop from the one at the same
+place. What nobody wrote stays unknown. Run it again after a year or a new operator (it needs DuckDB):
+
+```bash
+node scripts/stop_access.js --release 2026-12-16.0 --map /tmp/transit.json   # the map's stops, once
+node scripts/stop_access.js --gtfs data/gtfs --map /tmp/transit.json
 ```
 
 ## Roads for bus lines without a published path

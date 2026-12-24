@@ -25,6 +25,9 @@ const (
 // where it was booked (l'Alta Anoia's, 48 villages at 11:00).
 const instantRideM = 700
 
+// goesBackM is how near to where it began a ride has to end to be of no use.
+const goesBackM = 100
+
 // journeyEnd is a stop at one end of the trip and the walk to it.
 type journeyEnd struct {
 	stop   int32
@@ -43,6 +46,8 @@ type journeyAsk struct {
 	leastWalking   bool
 	rules          *rideRules
 	live           []*netLive
+	without        *without // nil when everything can be taken
+	stepFree       bool     // for who cannot take steps
 }
 
 // ready is being able to board at a stop from a moment on.
@@ -153,6 +158,14 @@ func newJourneySearch(ask *journeyAsk) *journeySearch {
 			s.secs[m] = int32(walkSecsFor(float64(m), s.speed))
 		}
 	}
+	s.shift = s.shift[:0]
+	for i := range ask.net.ops {
+		var of []int32
+		for _, d := range ask.days[i] {
+			of = append(of, int32(d.start-ask.depart))
+		}
+		s.shift = append(s.shift, of)
+	}
 	s.boundStart()
 	return s
 }
@@ -209,6 +222,9 @@ func outdone(found []journeyFound, arrive, metres int32, rides int8, check bool)
 // addReady notes that one can board at a stop, unless that was known. Who got there
 // on foot does not walk on, so never takes away that who rode there does.
 func (s *journeySearch) addReady(stop int32, r journeyReady) bool {
+	if s.ask.stepFree && s.ask.net.climb(stop) {
+		return false
+	}
 	if s.bags[stop] < 0 {
 		s.used = append(s.used, stop)
 	}
@@ -245,14 +261,6 @@ func (s *journeySearch) run(later, by int32) []journeyFound {
 	s.busy = true
 	s.reset()
 	s.later, s.best = later, by
-	s.shift = s.shift[:0]
-	for i := range a.net.ops {
-		var of []int32
-		for _, d := range a.days[i] {
-			of = append(of, int32(d.start-a.depart))
-		}
-		s.shift = append(s.shift, of)
-	}
 	for _, e := range a.origins {
 		s.addReady(e.stop, journeyReady{at: later + s.walk(e.metres) + journeyBoardSec + e.wait, ride: -1, metres: e.metres, walked: true})
 	}
@@ -297,6 +305,9 @@ func (s *journeySearch) look(round int8) {
 		}
 		pattern, from := k-s.base[op], int(s.first[k])
 		s.first[k] = -1
+		if s.ask.without.line(uint8(op), net.ops[op].patterns[pattern].route) {
+			continue
+		}
 		s.along(uint8(op), pattern, from, round)
 	}
 }
@@ -440,7 +451,7 @@ func (s *journeySearch) catch(n *netTimetable, lane *netLane, pos int, from int3
 // arrive notes a way to the destination.
 func (s *journeySearch) arrive(o *riding, op, day uint8, pattern int32, pos int, at, egress int32, round int8, check bool, why legHoliday) {
 	metres, arrive := o.metres+egress, at+s.walk(egress)
-	if metres > s.ask.limit || s.hopeless(arrive, metres, round+1, check) {
+	if metres > s.ask.limit || s.hopeless(arrive, metres, round+1, check) || s.goesBack(o, op, pattern, pos) {
 		return
 	}
 	f := journeyFound{ride: int32(len(s.rides)), arrive: arrive, metres: metres, rides: round + 1, check: check}
@@ -465,6 +476,30 @@ func (s *journeySearch) arrive(o *riding, op, day uint8, pattern int32, pos int,
 	}
 }
 
+// sameSpot is whether two stops are one place. Some timetables have stops with no place.
+func (j *journeyNet) sameSpot(a, b int32) bool {
+	return a == b || (j.lat[a] != 0 || j.lon[a] != 0) && distM(j.lat[a], j.lon[a], j.lat[b], j.lon[b]) < goesBackM
+}
+
+// goesBack is whether a way ends where one of its rides began: it goes nowhere. Seen
+// where the other platform of the same station is a few metres nearer.
+func (s *journeySearch) goesBack(o *riding, op uint8, pattern int32, pos int) bool {
+	net := s.ask.net
+	stops := net.ops[op].stopsOf(&net.ops[op].patterns[pattern])
+	end := net.base[op] + int32(stops[pos])
+	for board, ready := net.base[op]+int32(stops[o.board]), o.ready; ; {
+		if net.sameSpot(board, end) {
+			return true
+		}
+		ride := s.readies[ready].ride
+		if ride < 0 {
+			return false
+		}
+		r := &s.rides[ride]
+		board, ready = s.stopAt(r, r.board), r.ready
+	}
+}
+
 // change walks from the stops just reached to those near them.
 func (s *journeySearch) change(round int8) {
 	net := s.ask.net
@@ -477,7 +512,7 @@ func (s *journeySearch) change(round int8) {
 		stop := net.base[ride.op] + int32(net.ops[ride.op].stopsOf(&net.ops[ride.op].patterns[ride.pattern])[ride.alight])
 		for _, w := range net.walks[net.walkFrom[stop]:net.walkFrom[stop+1]] {
 			metres := r.metres + int32(w.metres)
-			if w.to == stop {
+			if w.to == stop || s.ask.stepFree && net.stairs(stop, w.to) {
 				continue
 			}
 			if metres > s.ask.limit {

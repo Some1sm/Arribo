@@ -126,7 +126,7 @@ func inCity(ends ...*journeyPlace) bool {
 
 // cityLegs writes the rides by Mataró's buses of the journeys found as its planner
 // does, with the tracker's live times. A journey whose stop a notice closes goes.
-func (s *Server) cityLegs(itins []any, departMs float64) []any {
+func (s *Server) cityLegs(itins []any, wish *planWish) []any {
 	if s.router == nil || !slices.ContainsFunc(itins, func(x any) bool { return len(cityLegsOf(x)) > 0 }) {
 		return itins
 	}
@@ -134,16 +134,34 @@ func (s *Server) cityLegs(itins []any, departMs float64) []any {
 		s.router.buildGraph()
 	}
 	now := float64(nowMs())
-	times := newJourneyTimes(s.w.tracker, listOf(s.w.tracker.avisosList()), departMs, math.Abs(departMs-now) < 1200000)
+	var times *journeyTimes
 	return slices.DeleteFunc(itins, func(x any) bool {
 		itin, _ := x.(*Obj)
 		legs := cityLegsOf(x)
+		departMs := wish.at
+		if wish.arrive {
+			if leave, ok := parseDateJS(itin.Str("requestedDepartureAt")); ok {
+				departMs = float64(leave)
+			}
+		}
+		if live := math.Abs(departMs-now) < 1200000; len(legs) > 0 && (times == nil || times.start != departMs) {
+			times = newJourneyTimes(s.w.tracker, listOf(s.w.tracker.avisosList()), departMs, live)
+		}
 		for _, leg := range legs {
 			if !s.cityLeg(times, leg) {
 				return true
 			}
 		}
-		return len(legs) > 0 && !settleItinTimes(itin, departMs)
+		if len(legs) == 0 {
+			return false
+		}
+		if !settleItinTimes(itin, departMs) {
+			return true
+		}
+		// Late today, and so too late.
+		by, asked := parseDateJS(itin.Str("requestedArrivalAt"))
+		arrive, _ := parseDateJS(itin.Str("arrivalAt"))
+		return asked && truthy(itin.Get("isRealTime")) && arrive > by
 	})
 }
 

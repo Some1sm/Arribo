@@ -97,7 +97,7 @@ func (s *journeySearch) bound(rides int, limit int32) {
 			s.first[i] = -1
 			n := net.ops[op]
 			pattern := i - s.base[op]
-			if !slices.ContainsFunc(a.days[op], func(d *netDay) bool { return d.from[pattern] < d.from[pattern+1] }) {
+			if a.without.line(uint8(op), n.patterns[pattern].route) || !slices.ContainsFunc(a.days[op], func(d *netDay) bool { return d.from[pattern] < d.from[pattern+1] }) {
 				continue
 			}
 			p := &n.patterns[pattern]

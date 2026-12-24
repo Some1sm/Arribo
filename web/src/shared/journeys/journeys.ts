@@ -31,15 +31,23 @@ export interface WalkingSettings {
   maxWalkingDistance: number;
 }
 
-export interface JourneyOptions {
+/** What a trip has to do without, as the planner takes it. */
+export interface JourneyWishes {
+  without?: readonly string[];
+  stepFree?: boolean;
+}
+
+export interface JourneyOptions extends JourneyWishes {
   walkingSpeed?: number | string;
   maxWalkingDistance?: number | string;
   preference?: string | null | undefined;
   departureDate?: string | null | undefined;
   departureTime?: string | null | undefined;
+  /** The date and time are to arrive by. */
+  arriveBy?: boolean;
 }
 
-export interface Journey extends Partial<WalkingSettings> {
+export interface Journey extends Partial<WalkingSettings>, JourneyWishes {
   id: string;
   from: Endpoint;
   to: Endpoint;
@@ -48,6 +56,7 @@ export interface Journey extends Partial<WalkingSettings> {
   label?: string;
   departureDate?: string | null;
   departureTime?: string | null;
+  arriveBy?: boolean;
   savedAt?: number;
 }
 
@@ -71,6 +80,11 @@ function walking(options: JourneyOptions): WalkingSettings {
     walkingSpeed: Number.isFinite(speed) && speed >= 30 && speed <= 120 ? speed : 80,
     maxWalkingDistance: Number.isFinite(distance) && distance >= 50 && distance <= 5000 ? distance : 2000,
   };
+}
+
+function wishes({ without, stepFree }: JourneyWishes): JourneyWishes {
+  const list = (Array.isArray(without) ? without : []).filter((id) => /^[a-z0-9_]{1,80}$/.test(String(id))).slice(0, 20);
+  return { ...(list.length && { without: list }), ...(stepFree === true && { stepFree }) };
 }
 
 const preferenceOf = (value: unknown): Preference =>
@@ -100,7 +114,9 @@ export const journeys = {
       preference: preferenceOf(options.preference),
       departureDate: typeof options.departureDate === 'string' ? options.departureDate.slice(0, 10) : null,
       departureTime: typeof options.departureTime === 'string' ? options.departureTime.slice(0, 5) : null,
+      ...(options.arriveBy && options.departureTime && { arriveBy: true }),
       ...walking(options),
+      ...wishes(options),
       usedAt: Date.now(),
       savedAt: Date.now(),
     };
@@ -125,7 +141,7 @@ export const journeys = {
     const a = normalizeEndpoint(from);
     const b = normalizeEndpoint(to);
     if (!a || !b) return;
-    const entry: Journey = { id: newId('r'), from: a, to: b, preference: preferenceOf(preference), ...walking(options), usedAt: Date.now() };
+    const entry: Journey = { id: newId('r'), from: a, to: b, preference: preferenceOf(preference), ...walking(options), ...wishes(options), usedAt: Date.now() };
     const rest = journeys.listRecent().filter((j) => !sameEndpoint(j.from, a) || !sameEndpoint(j.to, b));
     store.write(RECENT_KEY, [entry, ...rest], RECENT_LIMIT);
   },

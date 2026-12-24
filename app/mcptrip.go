@@ -49,7 +49,7 @@ func mcpTripToolDefinitions() []any {
 	}
 	return []any{
 		mcpTripTool("plan_trip",
-			"Plans a trip by public transport in Catalonia (bus, Rodalies, FGC, tram, metro) and returns up to 3 options: when to leave, each walk and ride with its times, whether they are live, the price, and a link that opens the route in Arribo. Trips in checkFirst need a look before going; a note says why. Use it for \"I want to go to...\". Pass the user's position as fromLat and fromLon when you have it.",
+			"Plans a trip by public transport in Catalonia (bus, Rodalies, FGC, tram, metro) and returns up to 3 options: when to leave, each walk and ride with its times, whether they are live, the price, and a link that opens the route in Arribo. Trips in checkFirst need a look before going; a note says why. tooLate=true means nobody gets there by the hour asked: the options are the first ones after it. Use it for \"I want to go to...\". Pass the user's position as fromLat and fromLon when you have it.",
 			O(
 				"from", mcpProp("string", "Start: a stop, station, address or place, with its town. May be left out when fromLat and fromLon are given.", "maxLength", 200.0),
 				"fromLat", lat("the start, for example the user's position"),
@@ -59,8 +59,12 @@ func mcpTripToolDefinitions() []any {
 				"toLon", lon("the destination"),
 				"departureDate", mcpProp("string", "YYYY-MM-DD in Catalonia. Leave out for today."),
 				"departureTime", mcpProp("string", "HH:MM in Catalonia, to leave later. Leave out to leave now."),
+				"arrivalDate", mcpProp("string", "YYYY-MM-DD in Catalonia, with arrivalTime. Leave out for today."),
+				"arrivalTime", mcpProp("string", "HH:MM in Catalonia, to be there by then. Instead of departureTime."),
 				"preference", mcpProp("string", "What matters most", "enum", []any{"fastest", "least_walking", "direct_only"}, "default", "fastest"),
 				"maxWalkingMeters", mcpProp("integer", "The most to walk in all", "minimum", 50.0, "maximum", 5000.0, "default", 2000.0),
+				"without", mcpProp("array", "What not to take: train, metro, tram, bus, or an operator's name or id, for example [\"metro\", \"Renfe Rodalies\"]", "items", O("type", "string", "maxLength", 80.0), "maxItems", 20.0),
+				"stepFree", mcpProp("boolean", "Without stairs: leaves out the stops and vehicles known to have steps. Each ride then says yes, no, partly or unknown for its stops and its vehicle; most buses are unknown, so say it.", "default", false),
 			)),
 		mcpTripTool("search_places",
 			"Finds stops, stations and lines of every operator in Catalonia by name or number, with the ids the other tools take.",
@@ -201,6 +205,54 @@ func (a *mcpArgs) whole(key string, def, minV, maxV int) int {
 	return v
 }
 
+func (a *mcpArgs) flag(key string) bool {
+	v, ok := a.args.Get(key).(bool)
+	if a.args.Has(key) && !ok {
+		a.fail(key + " must be true or false")
+	}
+	return v
+}
+
+// operators reads a list of kinds of transport, operators and companies, by id or name.
+func (a *mcpArgs) operators(key string) (names []string) {
+	if !a.args.Has(key) {
+		return nil
+	}
+	list, ok := a.args.Get(key).([]any)
+	if !ok || len(list) > 20 {
+		a.fail(key + " must be a list of up to 20 names")
+	}
+	known := map[string]string{companySlug(mataroAgency.Name): mataroAgency.ID, mataroAgency.ID: mataroAgency.ID}
+	for kind := range planKinds {
+		known[kind] = kind
+	}
+	for _, info := range lineOperators() {
+		if v, ok := rtCatalog.Load(info.ID); ok && (info.ID == gencatBusAgencyID || info.ID == atmUrbanAgencyID) {
+			for _, r := range v.(*rtCatalogOp).Lines {
+				if slug := companySlug(lineCompanyOr(info, r, "")); slug != "" {
+					known[slug] = slug
+				}
+			}
+		}
+	}
+	for _, info := range lineOperators() {
+		known[companySlug(info.Name)], known[info.ID] = info.ID, info.ID
+	}
+	for _, v := range list {
+		name, _ := v.(string)
+		id := known[strings.TrimSpace(name)]
+		if id == "" {
+			id = known[companySlug(name)]
+		}
+		if id == "" {
+			a.fail(key + ": unknown name; use train, metro, tram, bus or an operator's name as search_places gives it")
+			return nil
+		}
+		names = append(names, id)
+	}
+	return names
+}
+
 // point reads a pair of coordinates, to about a metre.
 func (a *mcpArgs) point(latKey, lonKey string) (lat, lon string, ok bool) {
 	la, hasLat := a.number(latKey, 90)
@@ -282,11 +334,22 @@ func (s *Server) mcpPlanTrip(ctx context.Context, a *mcpArgs, site string) (*Obj
 			}
 		}
 	}
-	for _, key := range []string{"departureDate", "departureTime"} {
+	for _, key := range []string{"departureDate", "departureTime", "arrivalDate", "arrivalTime"} {
 		if v := a.text(key, 10); v != "" {
 			query.Set(key, v)
 			link.Set(key, v)
 		}
+	}
+	if arrives := query.Has("arrivalTime"); arrives && (query.Has("departureDate") || query.Has("departureTime")) || !arrives && query.Has("arrivalDate") {
+		a.fail("say arrivalTime, or departureTime, not both")
+	}
+	if names := a.operators("without"); len(names) > 0 {
+		query.Set("without", strings.Join(names, ","))
+		link.Set("without", strings.Join(names, ","))
+	}
+	if a.flag("stepFree") {
+		query.Set("stepFree", "1")
+		link.Set("stepFree", "1")
 	}
 	preference, msg := mcpStrictStringEnum(a.args, "preference", []string{"fastest", "least_walking", "direct_only"})
 	if msg != "" {
@@ -308,6 +371,15 @@ func (s *Server) mcpPlanTrip(ctx context.Context, a *mcpArgs, site string) (*Obj
 		return nil, err
 	}
 	out := O("now", time.UnixMilli(nowMs()).In(madrid).Format("2006-01-02 15:04"), "timezone", "Europe/Madrid")
+	if truthy(plan.Get("tooLate")) {
+		out.Set("tooLate", true)
+		link.Del("arrivalDate") // the trip itself says when it leaves
+		link.Del("arrivalTime")
+	} else if query.Has("arrivalTime") {
+		if by, ok := mcpClock(plan.Get("arriveBy")); ok {
+			link.Set("arrivalDate", by.Format("2006-01-02"))
+		}
+	}
 	options := []any{}
 	for _, v := range plan.Arr("itineraries") {
 		it, _ := v.(*Obj)
@@ -334,7 +406,7 @@ func (s *Server) mcpPlanTrip(ctx context.Context, a *mcpArgs, site string) (*Obj
 		out.Set("checkFirst", toCheck)
 	}
 	if len(options) == 0 {
-		out.Set("message", or(plan.Get("message"), "No trip found with at most one change. Try another time, a more exact place or a longer walk."))
+		out.Set("message", or(plan.Get("message"), "No trip found. Try another time, a more exact place or a longer walk."))
 		out.Set("link", site+"/plan#"+link.Encode())
 	}
 	return out, nil
@@ -373,13 +445,18 @@ func mcpTripOption(it *Obj, link url.Values, site string) *Obj {
 	}
 	live := true
 	last := first
+	changes := it.Arr("connections")
 	for i, v := range legs {
 		leg, _ := v.(*Obj)
 		if leg == nil {
 			return nil
 		}
 		if i > 0 {
-			walk(it.Get("transferWalk"), stopName(last, "toStop"), stopName(leg, "fromStop"))
+			on := it.Get("transferWalk")
+			if len(changes) == len(legs)-1 {
+				on = field(changes[i-1], "walk")
+			}
+			walk(on, stopName(last, "toStop"), stopName(leg, "fromStop"))
 		}
 		board, okBoard := mcpClock(leg.Get("boardAt"))
 		alight, okAlight := mcpClock(leg.Get("alightAt"))
@@ -392,12 +469,19 @@ func mcpTripOption(it *Obj, link url.Values, site string) *Obj {
 		ride := O("type", "ride", "mode", or(leg.Get("mode"), "bus"), "line", leg.Get("lineCode"), "operator", mcpOperatorName(agencyID, legLine(leg)),
 			"towards", leg.Get("destination"), "board", stopName(leg, "fromStop"), "boardAt", board.Format("15:04"),
 			"alight", stopName(leg, "toStop"), "alightAt", alight.Format("15:04"), "live", legLive)
+		if truthy(leg.Get("replacementBus")) {
+			ride.Set("mode", "bus")
+			ride.Set("replacementBus", true)
+		}
 		if reservedTrain(agencyID, legLine(leg)) {
 			ride.Set("note", "Seat reservation needed; price not known")
 		} else if truthy(leg.Get("unconfirmed")) {
 			ride.Set("note", "Only in the Generalitat's timetable, not in the operator's: check it first")
 		} else if note := mcpHolidayNotes[jsString(leg.Get("holiday"))]; note != "" {
 			ride.Set("note", note)
+		}
+		if steps := leg.ObjAt("stepFree"); steps != nil {
+			ride.Set("stepFree", O("boardStop", steps.Get("from"), "alightStop", steps.Get("to"), "vehicle", steps.Get("vehicle")))
 		}
 		if n := leg.Num("stopsCount"); isFinite(n) && n > 0 {
 			ride.Set("stops", n)
@@ -422,6 +506,10 @@ func mcpTripOption(it *Obj, link url.Values, site string) *Obj {
 	if !ok {
 		return nil
 	}
+	asked, ok := mcpClock(it.Get("requestedDepartureAt"))
+	if !ok {
+		asked = leave
+	}
 	out := O("leaveAt", leave.Format("15:04"), "arriveAt", arrive.Format("15:04"))
 	if today := time.UnixMilli(nowMs()).In(madrid).Format("2006-01-02"); leave.Format("2006-01-02") != today {
 		out.Set("date", leave.Format("2006-01-02"))
@@ -445,6 +533,19 @@ func mcpTripOption(it *Obj, link url.Values, site string) *Obj {
 	pick := url.Values{}
 	for k, v := range link {
 		pick[k] = v
+	}
+	// By the timetable: how late it is today is of no use when the link is opened.
+	if late := first.Num("delaySeconds"); isFinite(late) {
+		boards = boards.Add(-time.Duration(late) * time.Second)
+		leave = leave.Add(-time.Duration(max(0, late)) * time.Second)
+	}
+	if !pick.Has("departureTime") && !pick.Has("arrivalTime") {
+		// The day it is for, which will not be today when the link is opened tomorrow.
+		from := leave.Add(-2 * time.Minute)
+		pick.Set("departureDate", from.Format("2006-01-02"))
+		pick.Set("departureTime", from.Format("15:04"))
+	} else if pick.Has("departureTime") && !pick.Has("departureDate") {
+		pick.Set("departureDate", asked.Format("2006-01-02"))
 	}
 	pick.Set("trip", jsString(it.Get("id")))
 	pick.Set("at", boards.Format("15:04"))

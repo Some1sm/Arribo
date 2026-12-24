@@ -52,7 +52,8 @@ David Cepero:
     beyond the end of a published one, src/data/renfe_ld_shapes.json, the railway
     between the stations of the long-distance trains, src/data/speed_limits.csv, the
     speed limits between stops, and src/data/stop_walks.json, the walks between stops
-    with something in the way (by way of the Overture Maps Foundation): made from OpenStreetMap data, © OpenStreetMap
+    with something in the way, and src/data/stop_access.json, the stops without steps
+    (both by way of the Overture Maps Foundation): made from OpenStreetMap data, © OpenStreetMap
     contributors, under the Open Database License 1.0
     (https://www.openstreetmap.org/copyright).
   - The certificate authority certificates in src/data/certs/ (Sectigo).

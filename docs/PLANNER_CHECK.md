@@ -133,6 +133,11 @@ station is 2.3 km from the village).
 Of the 388 pairs with a trip, the planner before this search left 51 without an answer and
 was over 15% slower in 78. Now both are 0; 5 have the best trip only in `toCheck`.
 
+The same 690 trips were also asked with an hour to arrive by (none arrives later than that) and
+without stairs (no answer uses a stop or a vehicle known to have them), and every trip shown was
+shared and opened again. Prices were checked on 50 of them: a price comes out only when all the rides
+are the ATM's with known zones, or all Mataró Bus; anything else says nothing.
+
 | Result | Meaning |
 | --- | --- |
 | none | the server finds nothing and a trip exists |

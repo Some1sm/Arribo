@@ -96,13 +96,79 @@ input#plan-max-walk:focus {
   border-color: var(--border-focus);
 }
 
-.accessibility-note {
+/* Under "More options": what the trip does without. */
+.planner-wishes {
   display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: 0.72rem;
+  flex-direction: column;
+  gap: 0.6rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.planner-wishes legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+
+.planner-wishes .plan-pref-pill:not(.active) {
+  text-decoration: line-through;
+}
+
+.planner-wishes .plan-pref-pill:disabled {
+  cursor: default;
+}
+
+.planner-without-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.planner-without-chip {
+  min-height: 32px;
+  padding: 0.25rem 0.6rem;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.76rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.planner-without-chip:hover {
+  background: var(--bg-surface-hover);
+}
+
+.planner-step-free {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  min-height: var(--target-size-min);
+  font-size: 0.8rem;
+  line-height: 1.35;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.planner-step-free input {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--brand);
+}
+
+.planner-step-free-note {
+  display: block;
+  font-size: 0.74rem;
   color: var(--text-muted);
-  line-height: 1.3;
 }
 
 /* Clean Preference Pills & Time Tabs */

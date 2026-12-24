@@ -24,6 +24,7 @@ func dropBeatenItineraries(plan *Obj) {
 		leave, arrive   int64
 		changes, walked float64
 		aside, ok       bool
+		linked          bool
 	}
 	options := make([]option, len(all))
 	for i, x := range all {
@@ -33,7 +34,7 @@ func dropBeatenItineraries(plan *Obj) {
 		}
 		leave, ok := itinLeaveMs(it)
 		arrive, okArrive := parseDateJS(it.Str("arrivalAt"))
-		options[i] = option{leave, arrive, it.Num("transfersCount"), it.Num("walkingDistanceMeters"), asideItinObj(it), ok && okArrive}
+		options[i] = option{leave, arrive, it.Num("transfersCount"), it.Num("walkingDistanceMeters"), asideItinObj(it), ok && okArrive, truthy(it.Get("linked"))}
 	}
 	beats := func(a, b option) bool {
 		// A journey to check before going never takes the place of a sure one.
@@ -45,7 +46,7 @@ func dropBeatenItineraries(plan *Obj) {
 	kept := make([]any, 0, len(all))
 	for i := range all {
 		for j := range all {
-			if i != j && !gone[j] && beats(options[j], options[i]) {
+			if i != j && !gone[j] && !options[i].linked && beats(options[j], options[i]) {
 				gone[i] = true
 				break
 			}
@@ -96,6 +97,9 @@ func mergeRailItineraries(plan *Obj, rail []any, preference string) {
 		}
 		return ai < aj
 	})
+	if plan.Has("arriveBy") && !truthy(plan.Get("tooLate")) {
+		byClock(all)
+	}
 	plan.Set("itineraries", all)
 	plan.Set("count", float64(len(all)))
 	if !truthy(plan.Get("success")) {

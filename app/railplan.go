@@ -77,6 +77,7 @@ type railLeg struct {
 	Twin                         bool // of a line its operator publishes too
 	Unsure                       bool // and the operator joins the two places, at other times
 	Holiday                      legHoliday
+	Access                       *legAccess // when it was asked for
 }
 
 func (l railLeg) boardAt() int64  { return l.Board + l.Delay }
@@ -92,6 +93,7 @@ type railItin struct {
 	WalkM, WalkSecs float64
 	Changes         []railChange
 	Next, Last      *railAround // by the same lines, leaving with the first ride; Last can be itself
+	Linked          bool        // the trip of the link that was opened
 }
 
 func walkSecsFor(m, speed float64) float64 {
@@ -211,6 +213,9 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 			dir = numToString(float64(l.Dir))
 		}
 		legMode := "rail"
+		if l.Agency == mataroAgency.ID {
+			legMode = "bus"
+		}
 		for _, info := range lineOperators() {
 			if info.ID == l.Agency {
 				legMode = routeModeFor(info, l.Line)
@@ -237,6 +242,9 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 		))
 		if l.Delay != 0 {
 			legs[i].(*Obj).Set("delaySeconds", float64(l.Delay))
+		}
+		if l.Access != nil {
+			legs[i].(*Obj).Set("stepFree", l.Access.json())
 		}
 		l.addMarks(legs[i].(*Obj))
 	}
@@ -330,6 +338,9 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 		out.Set("isLast", it.Last.Leave == first.boardAt())
 	}
 	out.Set("fare", itineraryFare(out))
+	if it.Linked {
+		out.Set("linked", true)
+	}
 	return out
 }
 
@@ -342,7 +353,14 @@ func finalizePlanWithRail(plan *Obj, railItins []any, rail railAnswer, preferenc
 	setAside(plan)
 	defer sayLeftOut(plan, rail)
 	if !truthy(plan.Get("success")) {
-		if rail.originFound && rail.destFound {
+		if rail.near {
+			plan.Set("success", true)
+			plan.Delete("error")
+			plan.Set("itineraries", []any{})
+			plan.Set("message", railNearText)
+		} else if rail.failed {
+			plan.Set("error", railFailedText)
+		} else if rail.originFound && rail.destFound {
 			plan.Set("success", true)
 			plan.Delete("error")
 			plan.Set("itineraries", []any{})
@@ -354,34 +372,30 @@ func finalizePlanWithRail(plan *Obj, railItins []any, rail railAnswer, preferenc
 	}
 }
 
-// railPlanFor asks the worker for train journeys between the planner's two
-// endpoints (a name, or an *Obj with lat/lon/name after geocoding). Nothing
-// when the endpoints are points less than railPlanMinTripM apart: a trip
-// across one town is the bus planner's.
-func (s *Server) railPlanFor(ctx context.Context, typedFrom, typedTo, origin, destination any, explicitFrom, explicitTo bool, departMs float64, speed, maxWalk, preference any) ([]any, railAnswer) {
-	end := func(typed, v any, explicit bool) *Obj {
-		e := O("typed", jsString(or(typed, "")), "explicitPoint", explicit)
-		if o, ok := v.(*Obj); ok {
-			e.Set("name", jsString(or(o.Get("name"), "")))
-			if lat, lon := jsNumber(o.Get("lat")), jsNumber(o.Get("lon")); isFinite(lat) && isFinite(lon) {
-				e.Set("lat", lat)
-				e.Set("lon", lon)
-				e.Set("hasPoint", true)
-			}
-		} else {
-			e.Set("name", jsString(or(v, "")))
-		}
-		return e
-	}
-	args := O("from", end(typedFrom, origin, explicitFrom), "to", end(typedTo, destination, explicitTo),
-		"departUnix", math.Floor(departMs/1000),
-		"walkingSpeed", parseFloatJS(or(speed, "80")), "maxWalkingDistance", parseFloatJS(or(maxWalk, "2000")),
-		"preference", jsString(or(preference, "fastest")))
-	list, o := s.planOnStreets(ctx, args)
+// railPlanFor asks the worker for the journeys between the planner's two endpoints (a
+// name, or an *Obj with lat/lon/name after geocoding). Nothing when they are points
+// less than railPlanMinTripM apart in Mataró: a trip across the town is the bus
+// planner's.
+func (s *Server) railPlanFor(ctx context.Context, wish *planWish) ([]any, railAnswer) {
+	list, o := s.planOnStreets(ctx, wish.args())
 	if o == nil {
-		return nil, railAnswer{}
+		return nil, railAnswer{failed: true}
 	}
-	return s.cityLegs(list, departMs), railAnswer{truthy(o.Get("originFound")), truthy(o.Get("destFound")), o.Arr("expired"), o.Arr("missing")}
+	found := s.cityLegs(list, wish)
+	said := railAnswer{originFound: truthy(o.Get("originFound")), destFound: truthy(o.Get("destFound")), tooLate: truthy(o.Get("tooLate")), near: truthy(o.Get("near")),
+		expired: o.Arr("expired"), missing: o.Arr("missing")}
+	if now := float64(nowMs()); wish.arrive && wish.at > now && len(found) == 0 && len(list) > 0 {
+		// Mataró's buses are late, and all of them too late: the soonest ones from now.
+		args := wish.args()
+		args.Delete("arriveBy")
+		args.Set("departUnix", math.Floor(now/1000))
+		soon := *wish
+		soon.arrive, soon.at = false, now
+		if list, o = s.planOnStreets(ctx, args); o != nil {
+			found, said.tooLate = s.cityLegs(list, &soon), true
+		}
+	}
+	return found, said
 }
 
 const railPlanMinTripM = 3000.0

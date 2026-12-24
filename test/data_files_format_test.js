@@ -28,6 +28,7 @@ const FILES = [
   'src/data/road_shapes.json',
   'src/data/stop_fixes.json',
   'src/data/stop_walks.json',
+  'src/data/stop_access.json',
   'src/data/rail_shapes.json',
   'src/data/renfe_ld_shapes.json',
 ];
