@@ -26,11 +26,11 @@ With 20 people asking at once it gives 604 answers a second, before 266. All tim
 
 - **Up to four changes, over every operator at once.** Olot to Tortosa, before and now:
 
-![Olot to Tortosa, before and now](docs/history/planner-anywhere/olot-tortosa.jpg)
+![Olot to Tortosa, before and now](olot-tortosa.jpg)
 
 - **Arrive by, earlier and later, without stairs, without a kind of transport or a company, and share a trip.** If nobody gets there in time, it says so and gives the soonest:
 
-![The new options, a card with stairs and Share, and "too late"](docs/history/planner-anywhere/asked.jpg)
+![The new options, a card with stairs and Share, and "too late"](asked.jpg)
 
 - **Changes you can trust.** Time to change by the kind of place, walks that go round rivers and railways, and what happens if you miss a tight change.
 - **"The next one leaves at…, the last one at…"** on every trip, and a price where all of it is inside the ATM zones or on Mataró Bus.
