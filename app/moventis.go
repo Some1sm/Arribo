@@ -45,7 +45,6 @@ import (
 	"io"
 	"log"
 	"math"
-	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -254,6 +253,7 @@ type movPoller struct {
 	client    *http.Client // optional override for tests (defaults to movHTTP)
 	guard     *upstreamBackoff
 	lastRetry time.Time // last retryMissing (poller goroutine only)
+	lastAsked time.Time // last time the list was asked again for a line it lacks (the same)
 	delays    *movDelayTracker
 	sched     *movSchedStore
 
@@ -351,67 +351,6 @@ var errMovThrottled = errors.New("throttled by the site (placeholder answer)")
 
 // errMovRateLimited is an HTTP 429: the site asked us to wait Retry-After.
 var errMovRateLimited = errors.New("rate limited by the site (HTTP 429)")
-
-// get fetches one API path, spacing requests and honouring the backoff.
-// Each scheduled slot carries a small random jitter (movGapJitterMs) so the
-// request pattern is not a metronome; it never falls below the crawl delay.
-func (p *movPoller) get(ctx context.Context, path string) ([]byte, error) {
-	wait, err := p.takeTurn(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if wait > 0 && !sleepWithContext(ctx, wait) {
-		return nil, ctx.Err()
-	}
-	return p.doGet(ctx, path, true)
-}
-
-// effectiveGapLocked returns the polite gap for the next slot: the adaptive
-// floor plus a random 0-movGapJitterMs jitter. Callers hold p.mu.
-func (p *movPoller) effectiveGapLocked() time.Duration {
-	gap := p.minGap
-	if gap <= 0 {
-		gap = movMinGap
-	}
-	if movGapJitterMaxMs > 0 {
-		gap += time.Duration(rand.IntN(movGapJitterMaxMs)) * time.Millisecond
-	}
-	return gap
-}
-
-// getInteractive fetches a stop's live predictions for an interactive user
-// click without blocking on the background crawler's 11 s movMinGap. It still
-// respects site-level throttling (throttledUntil) and spaces interactive
-// requests 800 ms apart.
-func (p *movPoller) getInteractive(ctx context.Context, path string) ([]byte, error) {
-	var wait time.Duration
-	throttled := false
-	func() {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		if time.Now().Before(p.throttledUntil) {
-			throttled = true
-			return
-		}
-		wait = time.Until(p.interactiveUntil)
-		nextAt := time.Now()
-		if wait > 0 {
-			nextAt = nextAt.Add(wait)
-		}
-		p.interactiveUntil = nextAt.Add(movInteractiveGap)
-	}()
-	if throttled {
-		return nil, errMovThrottled
-	}
-	if wait > 0 {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(wait):
-		}
-	}
-	return p.doGet(ctx, path, false)
-}
 
 func (p *movPoller) backoffGuard() *upstreamBackoff {
 	if p != nil && p.guard != nil {
@@ -907,16 +846,11 @@ func parseMovHora(s string) (int, int, bool) {
 // "hora":"22:08"), which are not predictions of a bus.
 func parseMovStopTimes(body []byte) ([]movStopETA, error) {
 	var rows []struct {
-		IDLinea   any                        `json:"idLinea"`
-		Trayectos map[string]json.RawMessage `json:"trayectos"`
+		IDLinea   any            `json:"idLinea"`
+		Trayectos map[string]any `json:"trayectos"`
 	}
 	if err := json.Unmarshal(body, &rows); err != nil {
 		return nil, err
-	}
-	type entry struct {
-		Minutos  string `json:"minutos"`
-		Real     string `json:"real"`
-		Adaptada any    `json:"adaptada"`
 	}
 	var out []movStopETA
 	placeholder := len(rows) > 0
@@ -927,52 +861,8 @@ func parseMovStopTimes(body []byte) ([]movStopETA, error) {
 		}
 		placeholder = false
 		for dest, raw := range r.Trayectos {
-			var list []entry
-			var sched []string
-			if err := json.Unmarshal(raw, &list); err != nil {
-				// Timetable-only times come as an object keyed by minutes.
-				var tt map[string]struct {
-					Real string `json:"real"`
-					Hora string `json:"hora"`
-				}
-				if json.Unmarshal(raw, &tt) == nil {
-					for _, e := range tt {
-						if e.Real == "N" && reMovHora.MatchString(e.Hora) {
-							sched = append(sched, strings.TrimSpace(e.Hora))
-						}
-					}
-				}
-				if len(sched) > 0 {
-					sort.Strings(sched)
-					out = append(out, movStopETA{LineID: int(id), Dest: dest, Sched: sched})
-				}
-				continue
-			}
-			type etaPair struct {
-				sec float64
-				acc *bool
-			}
-			var pairs []etaPair
-			for _, e := range list {
-				if e.Real != "S" {
-					continue
-				}
-				m := reMovRealtime.FindStringSubmatch(e.Minutos)
-				if m == nil {
-					continue
-				}
-				mins, _ := strconv.Atoi(m[1])
-				secs, _ := strconv.ParseFloat(m[2], 64)
-				pairs = append(pairs, etaPair{sec: float64(mins)*60 + secs, acc: parseMovAdaptada(e.Adaptada)})
-			}
-			if len(pairs) > 0 {
-				sort.Slice(pairs, func(i, j int) bool { return pairs[i].sec < pairs[j].sec })
-				etas := make([]float64, len(pairs))
-				accs := make([]*bool, len(pairs))
-				for i, pr := range pairs {
-					etas[i], accs[i] = pr.sec, pr.acc
-				}
-				out = append(out, movStopETA{LineID: int(id), Dest: dest, EtaSec: etas, Accessible: accs})
+			if eta, ok := movTripETA(int(id), dest, raw); ok {
+				out = append(out, eta)
 			}
 		}
 	}
@@ -1037,6 +927,10 @@ func (p *movPoller) refreshStatic(ctx context.Context, prev *movStatic) (*movSta
 	}
 	s := &movStatic{FetchedAt: time.Now(), Lines: map[int]movLine{}, Routes: map[int][]movRoute{}}
 	reusePrev := prev != nil && time.Since(prev.FetchedAt) <= movStaticMaxAge
+	if reusePrev {
+		// Copied routes keep their date, or they would never be read again.
+		s.FetchedAt = prev.FetchedAt
+	}
 	for _, id := range p.lineIDs {
 		if l, ok := lines[id]; ok {
 			s.Lines[id] = l
@@ -1545,7 +1439,7 @@ func (p *movPoller) run(ctx context.Context) {
 		var samples []movSample
 		var needSleep time.Duration
 		panicked := recoverRun("Moventis:cycle", func() {
-			if static == nil || time.Since(static.FetchedAt) > movStaticMaxAge || movStaticMissingLines(static, p.lineIDs) {
+			if static == nil || time.Since(static.FetchedAt) > movStaticMaxAge || p.askForMissing(static) {
 				fresh, err := p.refreshStatic(ctx, static)
 				switch {
 				case err == nil:

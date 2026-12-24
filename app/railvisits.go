@@ -62,6 +62,15 @@ type railVisitTracker struct {
 	open           map[string]*openRailVisit  // trip_id + "\x00" + stop_id
 	closed         map[string]closedRailVisit // trip_id + "\x00" + stop_id -> close time & scheduled time
 	Implausible    int                        // delays dropped by the bounds, since start
+	started        bool                       // a feed was seen since the start
+	frozenAt       int64                      // the feed's own time while it stands still, else 0
+}
+
+// feedFrozen notes that the operator keeps answering with an old file.
+func (t *railVisitTracker) feedFrozen(feedTS int64) {
+	if t != nil && t.frozenAt == 0 {
+		t.frozenAt = feedTS
+	}
 }
 
 func newRailVisitTracker(agencyID, mode string) *railVisitTracker {
@@ -168,12 +177,29 @@ func (t *railVisitTracker) observe(ctx context.Context, now time.Time, tt *rtTim
 			delete(t.closed, key)
 		}
 	}
+	if t.frozenAt > 0 {
+		// What was predicted for the time without news is not known to have
+		// happened then.
+		for key, v := range t.open {
+			if v.ActualUnix >= t.frozenAt && v.ActualUnix <= now.Unix() {
+				delete(t.open, key)
+			}
+		}
+		t.frozenAt = 0
+	}
+	first := !t.started
+	t.started = true
+	canceled := map[string]bool{}
 	listed := map[string]bool{}    // keys listed in this feed
 	tripsSeen := map[string]bool{} // trips present in this feed
 	for _, e := range fm.Entities {
 		tu := e.TripUpdate
+		if e.IsDeleted || tu == nil || tu.Trip.TripID == "" {
+			continue
+		}
 		// A cancelled trip makes no station visits.
-		if e.IsDeleted || tu == nil || tu.Trip.TripID == "" || tu.Trip.ScheduleRelationship == gtfsTripCanceled {
+		if tu.Trip.ScheduleRelationship == gtfsTripCanceled {
+			canceled[tu.Trip.TripID] = true
 			continue
 		}
 		tripsSeen[tu.Trip.TripID] = true
@@ -192,6 +218,12 @@ func (t *railVisitTracker) observe(ctx context.Context, now time.Time, tt *rtTim
 					continue
 				}
 			}
+			if first && time.Unix(pred, 0).Before(now.Add(-railPastGrace)) {
+				// Passed before this process started: the one before it, if any,
+				// has recorded it.
+				t.closed[key] = closedRailVisit{closedAt: now, sched: sched}
+				continue
+			}
 			v := t.open[key]
 			if v == nil {
 				v = &openRailVisit{railVisit: railVisit{AgencyID: t.agencyID, Mode: t.mode, TripID: tu.Trip.TripID, StopID: s.StopID}}
@@ -202,6 +234,10 @@ func (t *railVisitTracker) observe(ctx context.Context, now time.Time, tt *rtTim
 	}
 	var closed []railVisit
 	for key, v := range t.open {
+		if canceled[v.TripID] {
+			delete(t.open, key) // it never got there
+			continue
+		}
 		passedByList := !listed[key] && tripsSeen[v.TripID]
 		passedByTime := time.Unix(v.ActualUnix, 0).Before(now.Add(-railPastGrace))
 		tripGone := !tripsSeen[v.TripID] && now.Sub(v.seen) > railTripGone
@@ -219,4 +255,52 @@ func (t *railVisitTracker) observe(ctx context.Context, now time.Time, tt *rtTim
 		}
 	}
 	return closed
+}
+
+// trackVisits folds a trip-update feed into the station-visit tracker and
+// queues the visits that closed. With bounds set (Renfe's feed covers all
+// of Spain) only trips in the area count: trips in the imported timetable,
+// else trips of vehicles last seen inside the bounds.
+func (p *rtPoller) trackVisits(ctx context.Context, fm *FeedMessage) {
+	if p.visits == nil {
+		p.visits = newRailVisitTracker(p.src.AgencyID, p.src.Mode)
+	}
+	if p.src.bounds != nil {
+		var inArea map[string]bool
+		if p.tt == nil {
+			inArea = map[string]bool{}
+			if s := p.snap.Load(); s != nil {
+				for _, v := range s.Vehicles {
+					inArea[v.TripID] = true
+				}
+			}
+		}
+		kept := make([]Entity, 0, len(fm.Entities))
+		for _, e := range fm.Entities {
+			if e.TripUpdate == nil {
+				continue
+			}
+			id := e.TripUpdate.Trip.TripID
+			if (p.tt != nil && p.tt.hasTrip(ctx, id)) || (p.tt == nil && inArea[id]) {
+				kept = append(kept, e)
+			}
+		}
+		fm = &FeedMessage{Header: fm.Header, Entities: kept}
+	}
+	closed := p.visits.observe(ctx, time.Now(), p.tt, fm)
+	if p.tt != nil {
+		for i := range closed {
+			closed[i].LineCode = p.tt.tripLine(ctx, closed[i].TripID)
+			closed[i].StopName = p.tt.stopName(ctx, closed[i].StopID)
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pending = append(p.pending, closed...)
+	if over := len(p.pending) - rtMaxPending; over > 0 {
+		p.pending = append([]railVisit(nil), p.pending[over:]...)
+		p.droppedVisits += over
+	}
+	p.closedVisits += len(closed)
+	p.implausible = p.visits.Implausible
 }

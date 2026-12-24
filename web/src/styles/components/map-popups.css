@@ -491,6 +491,7 @@
 
 .vehicle-modal { max-width: 420px; width: 100%; padding: 0; overflow: hidden; position: relative; }
 .vehicle-modal-close { top: 10px; right: 10px; width: 32px; height: 32px; z-index: 2; }
+.vehicle-modal-gone { margin: 0; padding: 14px 52px 0 16px; font-size: 0.85rem; color: var(--text-muted); }
 .vehicle-modal-body { max-height: 82vh; overflow-y: auto; }
 .vehicle-modal-body .map-popup-card { width: 100%; padding: 16px; }
 .vehicle-modal-body .map-popup-header { padding-right: 40px; }

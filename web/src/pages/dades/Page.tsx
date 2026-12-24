@@ -56,7 +56,7 @@ export default function DadesPage() {
   const colors = createLineColors(() => report.moventis()?.lines ?? []);
   const view = createReportView(state, report, scope);
   createUrlSync(state, { xarxa: scope.requested, lineActive: scope.busActive });
-  const { catalog } = createLifecycle({ state, report, operators, scope, health, colors });
+  const { catalog, catalogState, loadCatalog } = createLifecycle({ state, report, operators, scope, health, colors });
 
   const networks = createMemo(() => headerNetworks(operators.ops(), catalog(), scope.movEnabled()));
   usePageTitle(() => t(networks() ? 'dades.pageTitleMulti' : 'dades.pageTitle'));
@@ -172,7 +172,7 @@ export default function DadesPage() {
         <OperatorsSection controller={operators} scope={scope.id} onJump={jump} />
 
         <Show when={isReportView(state.view())}>
-          <CompareDeferred state={state} colors={colors} recorded={recorded()} />
+          <CompareDeferred state={state} colors={colors} recorded={recorded()} catalog={catalogState()} onCatalog={loadCatalog} />
         </Show>
 
         <Show when={!lockedGps() || ['mataro', 'moventis', 'amb', 'sagales', 'renfe_rodalies', 'fgc'].includes(lockedGps()!)}>

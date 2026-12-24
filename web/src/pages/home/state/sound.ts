@@ -30,16 +30,40 @@ export function chimeIfEnabled(): void {
   if (on) playChime();
 }
 
-export function playChime(): void {
+/** Called from a tap: a sound that comes later, by itself, is only allowed in a context opened by one. */
+export function unlockSound(): void {
   try {
     audio ??= new AudioContext();
+    if (audio.state === 'suspended') void audio.resume();
+  } catch { /* no sound here */ }
+}
+
+const ALARM_EVERY_MS = 1200;
+const ALARM_TIMES = 25;
+
+/** Loud and again and again, for somebody asleep. Returns what stops it. */
+export function ringAlarm(): () => void {
+  let times = 0;
+  const again = () => {
+    playChime(0.7);
+    if (++times >= ALARM_TIMES) clearInterval(timer);
+  };
+  const timer = setInterval(again, ALARM_EVERY_MS);
+  again();
+  return () => clearInterval(timer);
+}
+
+export function playChime(volume = 0.15): void {
+  try {
+    unlockSound();
+    if (!audio) return;
     const now = audio.currentTime;
     const tone = audio.createOscillator();
     const gain = audio.createGain();
     tone.type = 'sine';
     tone.frequency.setValueAtTime(587.33, now);
     tone.frequency.exponentialRampToValueAtTime(880, now + 0.3);
-    gain.gain.setValueAtTime(0.15, now);
+    gain.gain.setValueAtTime(volume, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
     tone.connect(gain);
     gain.connect(audio.destination);

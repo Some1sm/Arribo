@@ -6,6 +6,7 @@ import { createSignal } from 'solid-js';
 import { ApiError, isAbortError, LatestRequest } from '../../../../shared/api/client';
 import { linePath, type Answer } from '../../../../shared/api/line';
 import type { DayType, LineSchedule, ScheduleDay, ScheduleDirection } from '../../../../shared/api/schedule';
+import { catalanClock, catalanDay } from '../../../../shared/catalanTime';
 import { t } from '../../../../shared/i18n/runtime';
 import { lineView, savedTargetStopIdNow } from '../../state/line';
 import { routeNow } from '../../state/route';
@@ -20,7 +21,7 @@ export const scheduleState = state;
 export const chosenDay = day;
 
 const request = new LatestRequest();
-let loaded: { line: string; stop: string; data: LineSchedule } | null = null;
+let loaded: { line: string; stop: string; on: string; data: LineSchedule } | null = null;
 let stopWanted = '';
 let dayNow: DayType | null = null;
 let dirNow: string | null = null;
@@ -45,7 +46,9 @@ export async function loadSchedule(stop: string | null = null): Promise<void> {
   const line = routeNow().line;
   if (!line) return;
   const wanted = stop ?? (stopWanted || savedTargetStopIdNow() || '');
-  if (loaded && loaded.line === line && loaded.stop === wanted && stopWanted === wanted) {
+  // Its "today" is of the day it was asked on.
+  const on = catalanDay();
+  if (loaded && loaded.line === line && loaded.stop === wanted && loaded.on === on && stopWanted === wanted) {
     request.cancel();
     setState({ status: 'ready', data: loaded.data });
     return;
@@ -64,8 +67,9 @@ export async function loadSchedule(stop: string | null = null): Promise<void> {
       setState({ status: 'unavailable' });
       return;
     }
-    loaded = { line, stop: wanted, data };
-    if (!dayNow) chooseDay(data.todayDayType || 'weekday');
+    const yesterday = loaded && loaded.on !== on && dayNow === (loaded.data.todayDayType || 'weekday');
+    loaded = { line, stop: wanted, on, data };
+    if (!dayNow || yesterday) chooseDay(data.todayDayType || 'weekday');
     if (dirNow && !data.directions.some((d) => String(d.direction) === dirNow)) chooseDirection(null);
     setState({ status: 'ready', data });
   } catch (err) {
@@ -147,9 +151,9 @@ export interface HourRow {
   times: { time: string; next: boolean }[];
 }
 
-/** Departures grouped by hour; on today's day type the next one is marked. */
-export function hourRows(times: readonly string[], today: boolean, now = new Date()): HourRow[] {
-  const minutes = now.getHours() * 60 + now.getMinutes();
+/** Departures grouped by hour; on today's day type the next one is marked. `now`: seconds since midnight. */
+export function hourRows(times: readonly string[], today: boolean, now = catalanClock()): HourRow[] {
+  const minutes = Math.floor(now / 60);
   const next = today
     ? times.findIndex((time) => {
       const [h = NaN, m = NaN] = time.split(':').map(Number);

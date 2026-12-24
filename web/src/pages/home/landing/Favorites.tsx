@@ -1,13 +1,13 @@
 /** Starred lines and stops, the latter with their next arrivals, refreshed every minute. */
-import { createEffect, createMemo, For, Show } from 'solid-js';
+import { createEffect, createMemo, For, Show, untrack } from 'solid-js';
 import type { CatalogLine } from '../../../shared/api/lines';
 import { contrastInk, lineKey } from '../../../shared/colors';
 import { lang, t } from '../../../shared/i18n/runtime';
-import { modeText } from './lineSearch';
+import { directionsText, modeText } from './lineSearch';
 import type { FavoriteLine, FavoriteStop } from '../../../shared/stops/favorites';
 import { catalog, catalogLine } from '../state/catalog';
 import { favorites, toggleFavoriteLine, toggleFavoriteStop } from '../state/favorites';
-import { isTabVisible } from '../state/fleet';
+import { isTabVisible, onWake } from '../state/fleet';
 import { openLine } from '../state/route';
 import { createFavArrivals, stopLines, type FavDeparture } from './favArrivals';
 import { CardArrow } from './LineCardArrow';
@@ -18,6 +18,8 @@ import { held } from '../../../shared/ui/held';
 import { lineLabel } from '../../../shared/lineCode';
 
 const REFRESH_MS = 60_000;
+/** Some time for the answer to come after each minute. */
+const OLD_MS = 90_000;
 
 const Star = () => (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>
@@ -28,7 +30,7 @@ function FavoriteLineCard(props: { fav: FavoriteLine }) {
   const openId = () => meta().lineRef || props.fav.id;
   const code = () => meta().code || props.fav.code || props.fav.id;
   const agency = () => meta().agency || props.fav.agency || '';
-  const sub = () => modeText(meta().mode) || (meta().directions ? t('common.directions', { n: meta().directions!.length }) : '');
+  const sub = () => modeText(meta().mode) || (meta().directions ? directionsText(meta().directions!.length) : '');
   return (
     <div class="landing-line-card landing-fav-line-card" data-line-id={openId()} onClick={() => openLine(openId())}>
       <button type="button" class="landing-line-card-main" data-line-id={openId()} title={t('landing.followLine', { code: lineLabel({ code: code(), name: meta().name || props.fav.name }) })}>
@@ -72,11 +74,15 @@ function DeparturePill(props: { departure: FavDeparture }) {
   };
   const badge = (): { class: string; text: string } => {
     const d = props.departure;
+    if (d.isCancelled) return { class: 'status-delay', text: t('dep.cancelled') };
     if (!d.isRealTime) return { class: 'status-scheduled', text: t(d.notSeen ? 'dep.notSeen' : d.mayNotRun ? 'service.mayNotRun' : 'fav.scheduled') };
     const text = String(d.delayBadgeText || '').replace(/^[🟢⏱️⚠️]\s*/u, '').trim().toLowerCase();
     if (text.includes('regulaci') || d.delayBadgeText?.includes('⏱️')) return { class: 'status-regulation', text: t('fav.regulation') };
     if (text.includes('retard') || (d.delayMinutes && d.delayMinutes > 3)) return { class: 'status-delay', text: `+${d.delayMinutes || 4}m` };
     if (d.delayMinutes && d.delayMinutes > 0) return { class: 'status-ontime', text: `+${d.delayMinutes}m` };
+    if (d.delayMinutes && d.delayMinutes < 0) return { class: 'status-ontime', text: t('dep.early', { n: -d.delayMinutes }) };
+    // Nobody knows how late it is: that is not "on time".
+    if (d.delayMinutes == null) return { class: 'status-scheduled', text: t('trainPopup.noDelay') };
     return { class: 'status-ontime', text: t('dep.onTime') };
   };
   const destination = () => (props.departure.destination || t('common.destination')).replace(/^Cap a\s+/i, '').trim();
@@ -150,12 +156,16 @@ export function Favorites(props: { active: boolean }) {
     active,
     (active) => {
       if (!active) return undefined;
-      void arrivals.fetch(favorites.stops());
-      const timer = setInterval(() => {
-        if (isTabVisible()) void arrivals.fetch(favorites.stops());
-      }, REFRESH_MS);
+      const again = () => {
+        arrivals.dropOld(OLD_MS);
+        void arrivals.fetch(untrack(favorites.stops));
+      };
+      again();
+      const timer = setInterval(() => { if (isTabVisible()) again(); }, REFRESH_MS);
+      const offWake = onWake(again);
       return () => {
         clearInterval(timer);
+        offWake();
         arrivals.cancel();
       };
     },

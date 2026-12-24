@@ -192,7 +192,7 @@ func (t *MataroTracker) estimateArrivalsForStop(stopID, lineID any, existing []a
 				elapsed := math.Max(0, (now-jsNumber(or(fixAtOf(veh, true), or(veh.Get("lastSeen"), now))))/1000)
 				var snapped passSnap
 				hasSnap := false
-				if elapsed > 15 && elapsed <= 600 {
+				if elapsed > 15 && elapsed <= 600 && !t.movedSinceSeen(veh) {
 					if est, ok := lostBusPosition(veh, elapsed, reportedSpeedOr(veh, 25), coords); ok {
 						effLat, effLon = est.Lat, est.Lon
 						snapped, hasSnap = estimatedPass(est, coords, coordsTable.Cum), true

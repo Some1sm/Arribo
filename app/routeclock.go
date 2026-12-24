@@ -108,14 +108,10 @@ func movGpsEta(code string, v ambVeh, trayecto, stopID int, now time.Time) (floa
 
 // movGpsStopEta is how long a Moventis bus takes to a stop: as its line's buses
 // usually do, or at the bus's own speed while that is not known.
-func movGpsStopEta(code string, v ambVeh, trayecto, stopID int, km float64, stopsBetween int, now time.Time, age time.Duration) float64 {
+func movGpsStopEta(lineID int, code string, v ambVeh, trayecto, stopID int, km float64, stopsBetween int, now time.Time, age time.Duration) float64 {
 	if sec, ok := movGpsEta(code, v, trayecto, stopID, now); ok {
 		return sec
 	}
-	speedKmh := v.SpeedKmh
-	if speedKmh < 12 || speedKmh > 65 {
-		speedKmh = movDefaultSpeedKmh
-	}
-	speedKmh = math.Max(18, math.Min(50, speedKmh))
+	speedKmh := movBusSpeedKmh(lineID, v.SpeedKmh)
 	return math.Max(0, (km/speedKmh)*3600+float64(stopsBetween)*15-math.Max(0, age.Seconds()))
 }

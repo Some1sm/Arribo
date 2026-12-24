@@ -74,7 +74,7 @@ func TestAmbArrivalsUseTheSamePassAsTheMap(t *testing.T) {
 	arrivals := func(stop int, routes []movRoute, v ambVeh) int {
 		v.Line, v.VehID, v.SpeedKmh, v.ObservedAt, v.MoveAt, v.HasBearing = "C-10", "7", 30, now, now, true
 		ap.snap.Store(&ambVehSnapshot{At: now, ByLine: map[string][]ambVeh{"c10": {v}}})
-		deps, _ := movAmbGpsStopDeps(nil, 53, "C-10", stop, routes, nil, now)
+		deps, _ := movAmbGpsStopDeps(nil, 53, "C-10", stop, routes, nil, nil, now)
 		return len(deps)
 	}
 	// Already on the way back, but its GPS falls nearer the outbound side.

@@ -148,7 +148,7 @@ export function Timeline() {
                   <div class="timeline-dir-header-title">
                     <span class="timeline-dir-icon">{i === 0 ? '➔' : '⬅'}</span>
                     <strong>{group().name}</strong>
-                    <span class="timeline-dir-badge">{t('stops.count', { n: group().stops.length })}</span>
+                    <span class="timeline-dir-badge">{t(group().stops.length === 1 ? 'landing.stopsOne' : 'landing.stopsMany', { n: group().stops.length })}</span>
                   </div>
                   <button type="button" class="btn-timeline-select-dir" data-dir-id={group().dirId} title={t('timeline.onlyDirTitle', { name: group().name })}>
                     <span>{t('timeline.onlyDir')}</span>

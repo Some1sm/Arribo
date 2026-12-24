@@ -162,6 +162,19 @@ test('a compact history is backed up, verified and restored with its format', ()
   }
 });
 
+test('a compact history that lost its format number in a dump is still one', () => {
+  const dir = makeTempDir();
+  try {
+    const dbPath = path.join(dir, 'dumped.db');
+    const db = createCompactDb(dbPath, { journalMode: 'DELETE' });
+    db.exec('PRAGMA user_version = 0;');
+    db.close();
+    assert.deepEqual(verify(dbPath), { delays: 1, snapshots: 1, visits: 1 });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('verify() refuses compact histories that lack a table, are unfinished or of an unknown format', () => {
   const dir = makeTempDir();
   try {

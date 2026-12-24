@@ -6,7 +6,7 @@ import { catalogLine, refreshCatalog, restoreCatalog } from './catalog';
 import { favorites } from './favorites';
 import { checkUpstream, startFleet } from './fleet';
 import { firstTry, startLine } from './line';
-import { followAddress, routeNow, watchAddress } from './route';
+import { followAddress, followLate, routeNow, watchAddress } from './route';
 import { initSound } from './sound';
 
 /** The catalogue is as big as all the arrivals need: it lets them go first, for this long at most. */
@@ -35,7 +35,7 @@ export function startHome(lineCode: () => Promise<unknown>, mapCode: () => Promi
   const turn = arrivalsFirst
     ? atMost(CATALOG_WAITS_MS, Promise.allSettled([firstTry, lineCode()]))
     : settled && !routeNow().line ? atMost(LIST_WAITS_MS, mapCode().catch(() => {})) : Promise.resolve();
-  void turn.then(refreshCatalog).then(() => {
+  void turn.then(() => refreshCatalog(followLate, () => alive)).then(() => {
     if (alive && !settled) followAddress(true);
     show();
     keeping = setTimeout(() => {

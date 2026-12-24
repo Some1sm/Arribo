@@ -54,7 +54,7 @@ export function Overview(props: OverviewProps) {
       </Show>
       <Kpis model={props.model} hours={props.hours} />
       <Show when={props.model.isAllScope}>
-        <HealthStrip model={props.model} onJump={props.onJump} />
+        <HealthStrip model={props.model} hours={props.hours} onJump={props.onJump} />
       </Show>
       <Show when={sampling()}>
         {(text) => (

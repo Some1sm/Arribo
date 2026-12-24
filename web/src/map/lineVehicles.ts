@@ -89,11 +89,13 @@ function onSecondary(v: Vehicle, lat: number, lon: number, route: VehicleRoute):
   return cost(other) < cost(route.path);
 }
 
-export function createVehicleLayer(map: L.Map, onPress: (vehicle: Vehicle, html: string) => void): VehicleLayer {
+export function createVehicleLayer(map: L.Map, onPress: (vehicle: Vehicle, html: string) => void, onNews: (html: string | null) => void = () => {}): VehicleLayer {
   const group = L.layerGroup().addTo(map);
   const entries = new Map<string, Entry>();
   let selected: string | null = null;
   let lineCode = '';
+  /** The vehicle pressed last, while it is reported. */
+  let pressed: Vehicle | null = null;
 
   const isSelected = (v: Vehicle) => Boolean(selected) && matchesVehicle(v, selected!);
   const zIndex = (v: Vehicle) => (isSelected(v) ? 5000 : lookOf(v) === 'ghost' ? 1500 : 2000);
@@ -216,8 +218,20 @@ export function createVehicleLayer(map: L.Map, onPress: (vehicle: Vehicle, html:
       glide: { lat: atLat, lon: atLon, currentBearing: bearing, ...target },
       parts: markerParts(marker.getElement(), paint, bearing),
     };
-    pressable(marker, () => onPress(made.bus, htmlOf(made)));
+    pressable(marker, () => {
+      pressed = made.bus;
+      onPress(made.bus, htmlOf(made));
+    });
     entries.set(key, made);
+  }
+
+  /** The open card follows its vehicle, also when a timetable entry turns into the measured bus. */
+  function tellNews(): void {
+    if (!pressed) return;
+    const ids = physicalIds(pressed);
+    const entry = entries.get(markerKey(pressed)) ?? [...entries.values()].find((e) => physicalIds(e.bus).some((id) => ids.includes(id)));
+    pressed = entry?.bus ?? null;
+    onNews(entry ? htmlOf(entry) : null);
   }
 
   function clear(): void {
@@ -231,12 +245,14 @@ export function createVehicleLayer(map: L.Map, onPress: (vehicle: Vehicle, html:
       lineCode = route.lineCode;
       if (!vehicles.length) {
         clear();
+        tellNews();
         return;
       }
       const now = Date.now();
       const keys = new Set(vehicles.map(markerKey));
       reconcile(vehicles, keys, now);
       for (const vehicle of vehicles) update(vehicle, route, keys, now);
+      tellNews();
     },
     select(id) {
       selected = id ? String(id).trim() : null;

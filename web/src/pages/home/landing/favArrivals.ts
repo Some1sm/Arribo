@@ -62,6 +62,9 @@ export function createFavArrivals() {
   const requests = new Set<LatestRequest>();
   let sequence = 0;
 
+  /** When each answer came. */
+  const times = new Map<string, number>();
+
   const publish = (next: Map<string, Arrival>) => {
     cache = next;
     setValue(next);
@@ -144,7 +147,11 @@ export function createFavArrivals() {
     const unique = [...new Map(stops.map((s) => [String(s.id).trim(), s])).entries()].filter(([id]) => id);
     const parts = unique.filter(([, stop]) => !stop.page).map(([id, stop]) => ({ id, ...stopLines(stop) }));
     const townIds = parts.filter((p) => !p.external.length || p.town.length).map((p) => p.id);
-    const put = (id: string, entry: Arrival) => { if (run === sequence) publish(new Map(cache).set(id, entry)); };
+    const put = (id: string, entry: Arrival) => {
+      if (run !== sequence) return;
+      times.set(id, Date.now());
+      publish(new Map(cache).set(id, entry));
+    };
     const write = (id: string, entry: Arrival) => {
       put(id, entry);
       if (entry.status !== 'error') return;
@@ -189,6 +196,11 @@ export function createFavArrivals() {
     get: (stopId: string) => value().get(stopId),
     fetch: (stops: readonly FavoriteStop[]) => fetchFor(stops),
     has: (stopId: string) => cache.has(stopId),
+    /** Forgets the minutes counted a while ago, before a pause. */
+    dropOld(maxAgeMs: number): void {
+      const old = (id: string) => Date.now() - (times.get(id) ?? 0) > maxAgeMs;
+      if ([...cache.keys()].some(old)) publish(new Map([...cache].filter(([id]) => !old(id))));
+    },
     /** Forgets stops that are not starred any more. */
     keep(ids: ReadonlySet<string>): void {
       if ([...cache.keys()].some((id) => !ids.has(id))) publish(new Map([...cache].filter(([id]) => ids.has(id))));

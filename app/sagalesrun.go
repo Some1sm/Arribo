@@ -179,3 +179,24 @@ func (p *sagalesPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 		}()
 	}
 }
+
+// sagalesPredMaxAge is how long a prediction counts as one. An active direction
+// is asked every two minutes or so.
+const sagalesPredMaxAge = 10 * time.Minute
+
+// aimedMs is the official time of a prediction.
+func (pr sagalesStopPred) aimedMs() int64 {
+	if pr.DelaySec == nil {
+		return pr.ArriveMs
+	}
+	return pr.ArriveMs - int64(*pr.DelaySec)*1000
+}
+
+// at is the prediction as it can be shown now: one the site has not repeated
+// for a while is only the timetable again.
+func (pr sagalesStopPred) at(nowMs int64) sagalesStopPred {
+	if pr.RealTime && pr.SeenMs > 0 && nowMs-pr.SeenMs > sagalesPredMaxAge.Milliseconds() {
+		pr.ArriveMs, pr.DelaySec, pr.RealTime, pr.VehicleID = pr.aimedMs(), nil, false, ""
+	}
+	return pr
+}

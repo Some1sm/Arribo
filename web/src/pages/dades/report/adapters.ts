@@ -134,7 +134,12 @@ export function moventisReport(m: Moventis, currentHours: number): OperatorRepor
   return {
     isRail: true,
     isMoventis: true,
-    railOp: { agencyId: 'moventis', agency: 'Moventis', shortName: 'Moventis', mode: 'bus', tier: 'predicted', method: 'stop_predictions', onTimeMaxMins: onMax, hourlyDelays },
+    railOp: {
+      agencyId: 'moventis', agency: 'Moventis', shortName: 'Moventis', mode: 'bus', tier: 'predicted', method: 'stop_predictions', onTimeMaxMins: onMax, hourlyDelays,
+      ...(delays.stopsTotal !== undefined && { stopsTotal: delays.stopsTotal }),
+      ...(delays.bottleneckStopsTotal !== undefined && { bottleneckStopsTotal: delays.bottleneckStopsTotal }),
+      ...(delays.bottleneckRule && { bottleneckRule: delays.bottleneckRule }),
+    },
     summary: {
       totalRecordedArrivals: count,
       totalStopVisits: count,

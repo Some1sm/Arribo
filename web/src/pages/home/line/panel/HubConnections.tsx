@@ -1,5 +1,5 @@
 /** Other lines that stop within a short walk of the inspected stop. */
-import { createEffect, createSignal, For, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import { disclosureProps } from '../../../../shared/a11y/disclosure';
 import { LatestRequest } from '../../../../shared/api/client';
 import { contrastInk } from '../../../../shared/colors';
@@ -22,17 +22,25 @@ interface Connection {
 const SHOWN = 12;
 const COLLAPSED = 3;
 
-export function HubConnections(props: { lat: number | null; lon: number | null; lineId: string | null }) {
+export function HubConnections(props: { open: boolean; lat: number | null; lon: number | null; lineId: string | null }) {
   const request = new LatestRequest();
   const [found, setFound] = createSignal<readonly Connection[]>([]);
   const [expanded, setExpanded] = createSignal(false);
 
-  createEffect(() => [props.lat, props.lon, props.lineId] as const, ([lat, lon, lineId]) => {
+  /** As text: a refresh of the line around the dialog brings the same stop again. Null while closed. */
+  const wanted = createMemo(() => {
+    const { lat, lon, lineId } = props;
+    if (!props.open) return null;
+    if (lat === null || lon === null || (lat === 0 && lon === 0)) return '';
+    return `/api/hub/connections?lat=${lat.toFixed(6)}&lon=${lon.toFixed(6)}&radius=180${lineId ? `&excludeLineId=${encodeURIComponent(lineId)}` : ''}`;
+  });
+  createEffect(wanted, (url) => {
+    // The list stays while the dialog fades out.
+    if (url === null) return undefined;
     setFound([]);
     setExpanded(false);
-    if (lat === null || lon === null || (lat === 0 && lon === 0)) return undefined;
-    const exclude = lineId ? `&excludeLineId=${encodeURIComponent(lineId)}` : '';
-    request.json<{ connections?: Connection[] }>(`/api/hub/connections?lat=${lat.toFixed(6)}&lon=${lon.toFixed(6)}&radius=180${exclude}`)
+    if (!url) return undefined;
+    request.json<{ connections?: Connection[] }>(url)
       .then((data) => setFound(Array.isArray(data?.connections) ? data.connections : []))
       .catch(() => { /* an extra: nothing to say without it */ });
     return () => request.cancel();

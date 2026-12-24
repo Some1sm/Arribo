@@ -5,8 +5,9 @@ import { locale, t } from '../../../shared/i18n/runtime';
 import { kpiSummary, type ReportModel } from '../report/model';
 import { enough } from '../common/sample';
 
-export function HealthStrip(props: { model: ReportModel; onJump: (id: string) => void }) {
+export function HealthStrip(props: { model: ReportModel; hours: number; onJump: (id: string) => void }) {
   const agencies = () => props.model.agencies;
+  const title = () => t('dades.healthStripTitle', { period: props.hours >= 168 ? t('dades.incPeriod7d') : `${props.hours} h` });
   const hint = () => {
     const measured = kpiSummary(agencies()).measuredOpsCount;
     const estimated = Math.max(0, agencies().length - measured);
@@ -39,9 +40,9 @@ export function HealthStrip(props: { model: ReportModel; onJump: (id: string) =>
     );
   };
   return (
-    <section class="dades-health-strip" aria-label={t('dades.healthStripTitle')}>
+    <section class="dades-health-strip" aria-label={title()}>
       <div class="dades-health-strip-head">
-        <span class="dades-health-strip-title">{t('dades.healthStripTitle')}</span>
+        <span class="dades-health-strip-title">{title()}</span>
         <span class="dades-health-strip-hint">{hint()}</span>
       </div>
       <div class="dades-health-pills">

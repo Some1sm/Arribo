@@ -124,7 +124,9 @@ export function installWorker(scope: WorkerScope, build: BuildInfo): void {
     const { request } = event;
     try {
       const kept = await caches.open(dataCache).then((cache) => cache.match(request)).catch(() => undefined);
-      const response = await (kept && !isExpiredDataEntry(kept) ? inTime(fetch(request)) : fetch(request));
+      const usable = kept && !isExpiredDataEntry(kept);
+      const response = await (usable ? inTime(fetch(request)) : fetch(request));
+      if (usable && response.status >= 500) return kept;
       if (response.ok) {
         const clone = response.clone();
         const now = Date.now();
@@ -157,6 +159,8 @@ export function installWorker(scope: WorkerScope, build: BuildInfo): void {
       // Left open, the browser would hold back the page's own request for the same address.
       const stuck = new AbortController();
       const response = await (kept ? inTime(fetch(event.request, { signal: stuck.signal }), () => stuck.abort()) : fetch(event.request));
+      // While the server restarts the proxy answers with an error page.
+      if (kept && response.status >= 500) return kept;
       if (response.ok && own) {
         const copy = response.clone();
         event.waitUntil?.(response.clone().text()

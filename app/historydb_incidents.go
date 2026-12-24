@@ -89,7 +89,7 @@ func incidentsShell(lineCode, hours, minDelay any, full bool) *Obj {
 	summary.Set("maxDelayMins", nil)
 	summary.Set("maxCommercialDelayMins", nil)
 	summary.Set("maxDelayIsFromInvestigationTier", false)
-	summary.Set("worstStop", "Cap")
+	summary.Set("worstStop", nil)
 	summary.Set("worstStopCount", 0.0)
 	summary.Set("worstHour", "--:00")
 	summary.Set("worstHourTag", "")
@@ -1162,22 +1162,24 @@ func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limi
 		worstHourStr = padStart(jsString(worstHourRow.Get("hourOfDay")), 2, "0") + ":00"
 		worstHourTag = getHourlyTrafficContext(parseIntJS(worstHourRow.Get("hourOfDay"))).Tag
 	}
-	trueMaxDelay := or(agg.Get("maxDelay"), 0.0)
+	var trueMaxDelay any // null: none was that late
+	if agg.Num("totalCount") > 0 {
+		trueMaxDelay = agg.Get("maxDelay")
+	}
 	var commercialMaxDelay any
 	if !isNullish(agg.Get("maxCommercialDelay")) {
 		commercialMaxDelay = agg.Get("maxCommercialDelay")
 	}
 	maxDelayIsFromInvestigationTier := jsNumber(trueMaxDelay) >= incidentSevereDelayMin && commercialMaxDelay == nil
 
-	totalCount := or(agg.Get("totalCount"), 0.0)
+	totalCount := agg.Num("totalCount")
 	var nonRealtimeSamplePct any
-	if jsNumber(totalCount) > 0 {
-		nonRealtimeSamplePct = jsRound(jsNumber(or(agg.Get("nonRealtimeCount"), 0.0))/jsNumber(agg.Get("totalCount"))*1000) / 10
+	if totalCount > 0 {
+		nonRealtimeSamplePct = jsRound(jsNumber(or(agg.Get("nonRealtimeCount"), 0.0))/totalCount*1000) / 10
 	}
-	var worstStop, worstStopCount any = "Cap", 0.0
+	var worstStop, worstStopCount any = nil, 0.0
 	if worstStopRow != nil {
-		worstStop = or(worstStopRow.Get("stopName"), "Cap")
-		worstStopCount = or(worstStopRow.Get("cnt"), 0.0)
+		worstStop, worstStopCount = worstStopRow.Get("stopName"), or(worstStopRow.Get("cnt"), 0.0)
 	}
 	var worstHourLatePct any
 	if worstHourRow != nil && !worstHourRow.IsUndef("latePct") {

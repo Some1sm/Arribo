@@ -520,7 +520,9 @@ func (f *FlightRecorder) getLineStats(lineCode, lineID any) any {
 		res, err := f.callGateway("getLineDelayStats", O("lineCode", lineCode, "hours", 24.0, "lineId", lineID))
 		if err != nil {
 			log.Printf("[FlightRecorder] getLineDelayStats unavailable (%s) — serving baseline stats.", err.Error())
-			data = noLineStats()
+			// Asked again next time: a failure is not a line without delays.
+			fl.data = noLineStats()
+			return fl.data
 		} else {
 			data = res
 		}

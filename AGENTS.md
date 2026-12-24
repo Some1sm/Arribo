@@ -530,6 +530,16 @@ backend was removed on 2026-11-13 after the port was verified against it).
 
 ## 4. Runtime, configuration and privacy
 
+**The CSV files of /dades.** `page=N` gives 10,000 rows; `page=all` (up to 168 h, not with `raw=1`)
+writes every page into one file ([csvexport.go](app/csvexport.go)). The download buttons use `page=all`:
+one page is about a day of a week. All pages come from the rows there were when the file was asked for,
+and a page that fails breaks the connection off, so a short file never looks whole.
+
+**Limits of each operator.** `/api/analytics/network` and `/api/moventis` send at most 100 stops per
+operator with `stopsTotal`, `bottleneckStopsTotal` and `bottleneckRule`; the page takes its limits and
+counts from there and never writes Mataró's 1.5 min or "5 min" under another operator. The worst stop
+and hour of the termòmetre need `minRateSamples` (10) visits.
+
 Compose retains 600 MB limit, 80 MB reservation, `GOGC=50` and `GOMEMLIMIT=384MiB`,
 uid 1000 with all capabilities dropped and no-new-privileges, a `scratch` image,
 15-second stop grace and the data volume. `services.cloudflared` (`arribo-cloudflared`)
@@ -545,7 +555,8 @@ is set), poller caches (`moventis/`, `sagales/`, `girona/`), `bus_gaps.json`,
 (`"unhealthy"`) when `probeSnapshot.isWedged` detects a wedged worker, startup crash loop,
 or stale heartbeat. /api/ready returns 503 during startup/shutdown and 200 when
 usable (including degraded timetable-only operation). Probes read in-memory state and must
-not query providers or SQLite. Preserve aliases; inspect app/server.go rather than restoring retired contracts.
+not query providers or SQLite. `worker.historyWrites` there says whether the history is still
+being saved. Preserve aliases; inspect app/server.go rather than restoring retired contracts.
 
 Never publish credential values or log endpoint queries, coordinates or keys.
 ORS_BASE_URL / ORS_API_KEY configure walking; `AMB_API_KEY` is active for Maresme / Empresa Casas GPS (`ARRIBO_AMB_VEHICLES=1`, `app/ambvehicles.go`); `ARRIBO_MOVENTIS_VALLES=1` enables Vallès Sarbus + Lleida `120/121/122/401`; `ARRIBO_MCP` / `ARRIBO_MCP_TOKEN` configure the read-only `/mcp` endpoint.

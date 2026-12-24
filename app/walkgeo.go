@@ -403,6 +403,18 @@ func sliceObjs(list []*Obj, limit int) []*Obj {
 
 // searchStreets queries Photon across Catalonia; errors yield an empty list.
 func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() []*Obj) []*Obj {
+	return g.searchFor(context.Background(), query, limit, catalog)
+}
+
+// photonPace keeps us a light user of a free public service.
+var photonPace pace
+
+var photonGap = 250 * time.Millisecond
+
+const photonMaxWait = time.Second
+
+// searchFor is searchStreets within the client's share (withAddressShare).
+func (g *streetGeocoderT) searchFor(ask context.Context, query string, limit int, catalog func() []*Obj) []*Obj {
 	rawQ := truncateGeocodeQuery(jsTrim(query))
 	if utf16Count(rawQ) < 2 {
 		return []*Obj{}
@@ -428,7 +440,7 @@ func (g *streetGeocoderT) searchStreets(query string, limit int, catalog func() 
 
 	u := "https://photon.komoot.io/api/?q=" + encodeURIComponent(rawQ) + "&bbox=" + cataloniaPhotonBBox + "&limit=15"
 	backoffKey := "photon:" + upstreamHostKey(u)
-	if upstreamGuard.inCooldown(backoffKey) {
+	if upstreamGuard.inCooldown(backoffKey) || !mayAskAddress(ask) || !photonPace.wait(photonGap, photonMaxWait) {
 		return []*Obj{}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 1600*time.Millisecond)

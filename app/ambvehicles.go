@@ -986,11 +986,7 @@ func ambEstimateBusDelay(s *movStatic, id int, rt *movRoute, busKm float64, idx 
 	}
 	p := movLive.Load()
 	dirStr := numToString(float64(movDirectionOf(s.Routes[id], rt.Trayecto)))
-	speedKmh := v.SpeedKmh
-	if speedKmh < 12 || speedKmh > 65 {
-		speedKmh = movDefaultSpeedKmh
-	}
-	speedKmh = math.Max(18, math.Min(50, speedKmh))
+	speedKmh := movBusSpeedKmh(id, v.SpeedKmh)
 
 	var fallbackDMins any
 	var fallbackStatus, fallbackBadge, fallbackFmt, fallbackSrc string

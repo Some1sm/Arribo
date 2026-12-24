@@ -44,6 +44,8 @@ type rtVehicle struct {
 	DirectionID            int    // the trip's GTFS direction_id from the timetable; -1 if unknown
 	Feed                   string // "ld" for a train read from Renfe's long-distance feed, feedLDVisor from its web map, feedTramPredicted; "" for the main feed
 	FeedTS                 uint64 // that feed's header time, the only time an LD train has
+	headsign               string // where the trip itself ends (describeTrip)
+	nextAfterStart         int64  // seconds from the trip's start to StopID, by the timetable; 0 unknown
 }
 
 // rtSnapshot is a feed's latest state.
@@ -673,8 +675,14 @@ func (p *rtPoller) pollTrips(ctx context.Context) error {
 			return nil, err
 		}
 		tripFeedTS = fm.Header.Timestamp
+		// The same old file again says nothing of where the trains are now.
+		frozen := tripFeedTS > 0 && !rtTripFeedFresh(p.src.AgencyID, time.Now(), tripFeedTS, time.Now())
 		if !p.src.noHistory {
-			p.trackVisits(ctx, fm)
+			if frozen {
+				p.visits.feedFrozen(int64(tripFeedTS))
+			} else {
+				p.trackVisits(ctx, fm)
+			}
 		}
 		out := map[string]int32{}
 		if p.src.AgencyID == ambAgencyID {
@@ -730,7 +738,7 @@ func (p *rtPoller) pollTrips(ctx context.Context) error {
 				liveDelaysLive.discard(ambAgencyID, e.TripUpdate.Trip.TripID, time.Now())
 				continue
 			}
-			if tripDelay != nil && p.src.noHistory && (p.src.AgencyID == ambAgencyID || isTramAgency(p.src.AgencyID)) {
+			if tripDelay != nil && !frozen && p.src.noHistory && (p.src.AgencyID == ambAgencyID || isTramAgency(p.src.AgencyID)) {
 				if p.src.AgencyID == ambAgencyID && !p.ambDelayCounts(ctx, e.TripUpdate, *tripDelay, ambRunning, time.Now()) {
 					continue
 				}
@@ -794,6 +802,7 @@ func tripUpdateDelay(tu *TripUpdate) *int32 {
 
 // pollVehicles refreshes positions and publishes a new snapshot.
 func (p *rtPoller) pollVehicles(ctx context.Context) error {
+	p.syncTimetable(ctx) // the trips feed may be failing, and the old file closes soon
 	snap := &rtSnapshot{AgencyID: p.src.AgencyID, FetchedAt: time.Now()}
 	var synth []rtVehicle
 	var tripTS uint64
@@ -903,6 +912,7 @@ func (p *rtPoller) describeVehicle(ctx context.Context, v *rtVehicle) {
 		if v.StopID != "" {
 			v.StopName = p.tt.stopName(ctx, v.StopID)
 		}
+		v.describeTrip(ctx, p.tt)
 	}
 	if v.LineCode == "" {
 		v.LineCode = catalogLineFromLabel(p.src.AgencyID, v.Label)
@@ -1145,54 +1155,6 @@ func startGtfsRtPollers() (stop func()) {
 // rtMaxPending bounds the closed visits waiting for the worker; the oldest
 // are dropped (and counted) beyond it.
 const rtMaxPending = 5000
-
-// trackVisits folds a trip-update feed into the station-visit tracker and
-// queues the visits that closed. With bounds set (Renfe's feed covers all
-// of Spain) only trips in the area count: trips in the imported timetable,
-// else trips of vehicles last seen inside the bounds.
-func (p *rtPoller) trackVisits(ctx context.Context, fm *FeedMessage) {
-	if p.visits == nil {
-		p.visits = newRailVisitTracker(p.src.AgencyID, p.src.Mode)
-	}
-	if p.src.bounds != nil {
-		var inArea map[string]bool
-		if p.tt == nil {
-			inArea = map[string]bool{}
-			if s := p.snap.Load(); s != nil {
-				for _, v := range s.Vehicles {
-					inArea[v.TripID] = true
-				}
-			}
-		}
-		kept := make([]Entity, 0, len(fm.Entities))
-		for _, e := range fm.Entities {
-			if e.TripUpdate == nil {
-				continue
-			}
-			id := e.TripUpdate.Trip.TripID
-			if (p.tt != nil && p.tt.hasTrip(ctx, id)) || (p.tt == nil && inArea[id]) {
-				kept = append(kept, e)
-			}
-		}
-		fm = &FeedMessage{Header: fm.Header, Entities: kept}
-	}
-	closed := p.visits.observe(ctx, time.Now(), p.tt, fm)
-	if p.tt != nil {
-		for i := range closed {
-			closed[i].LineCode = p.tt.tripLine(ctx, closed[i].TripID)
-			closed[i].StopName = p.tt.stopName(ctx, closed[i].StopID)
-		}
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.pending = append(p.pending, closed...)
-	if over := len(p.pending) - rtMaxPending; over > 0 {
-		p.pending = append([]railVisit(nil), p.pending[over:]...)
-		p.droppedVisits += over
-	}
-	p.closedVisits += len(closed)
-	p.implausible = p.visits.Implausible
-}
 
 // takeRailVisits hands over the queued closed visits (for the worker).
 func (p *rtPoller) takeRailVisits() []railVisit {

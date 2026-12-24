@@ -323,10 +323,29 @@ export class Fleet {
         this.moving.delete(dot);
       } else this.moving.add(dot);
     }
+    this.dropReplaced(code, seen, now);
+  }
+
+  /** What the report of a line leaves out: gone at once when it is known why, else kept a moment as an estimate. */
+  private dropReplaced(code: string, seen: ReadonlySet<string>, now: number): void {
+    const here = new Set<string>();
+    for (const bus of this.townBuses.get(code) ?? []) if (!isGhost(bus) && bus.vehicleId) here.add(String(bus.vehicleId).trim());
     for (const [key, dot] of this.town) {
-      if (dot.line === code && !seen.has(key) && now - dot.lastUpdated > LOST_MS) {
+      if (seen.has(key)) continue;
+      const bus = dot.data as TownVehicle;
+      const timetable = isGhost(bus);
+      const elsewhere = !timetable && here.has(String(bus.vehicleId ?? '').trim());
+      if (elsewhere || (dot.line === code && (timetable || now - dot.lastUpdated > LOST_MS))) {
         this.town.delete(key);
         this.moving.delete(dot);
+        // The other line's last report still has it: the next drawing would bring it back.
+        const last = this.townBuses.get(dot.line);
+        if (elsewhere && last) this.townBuses.set(dot.line, last.filter((b) => busKey(b) !== key));
+      } else if (dot.line === code && !dot.estimate) {
+        dot.estimate = true;
+        dot.context = { ...(dot.context as VehiclePopupContext), isEst: true };
+        dot.data = { ...bus, isEstimated: true };
+        this.paint(dot);
       }
     }
   }

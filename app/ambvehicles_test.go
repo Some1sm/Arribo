@@ -581,7 +581,7 @@ func TestMovAmbGpsStopDepsEstimatesETAFromLiveBus(t *testing.T) {
 	t.Cleanup(func() { ambVehLive.Store(nil) })
 
 	// Downstream stop 7218 (5 km ahead at 30 km/h -> ~10 min): gets live AMB GPS ETA.
-	deps, claimed := movAmbGpsStopDeps(nil, 53, "C-10", 7218, []movRoute{rt1}, nil, now)
+	deps, claimed := movAmbGpsStopDeps(nil, 53, "C-10", 7218, []movRoute{rt1}, nil, nil, now)
 	if len(deps) != 1 || len(claimed) == 0 {
 		t.Fatalf("expected 1 estimated departure for downstream stop 7218, got deps=%d claimed=%d", len(deps), len(claimed))
 	}
@@ -594,12 +594,12 @@ func TestMovAmbGpsStopDepsEstimatesETAFromLiveBus(t *testing.T) {
 	}
 
 	// Upstream stop 1001 already passed: must return nothing.
-	if upDeps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 1001, []movRoute{rt1}, nil, now); len(upDeps) != 0 {
+	if upDeps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 1001, []movRoute{rt1}, nil, nil, now); len(upDeps) != 0 {
 		t.Fatalf("expected 0 departures for already-passed stop 1001, got %d", len(upDeps))
 	}
 
 	// Already-claimed Moventis prediction within dedup window: must not duplicate.
-	if dupDeps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7218, []movRoute{rt1}, claimed, now); len(dupDeps) != 0 {
+	if dupDeps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7218, []movRoute{rt1}, nil, claimed, now); len(dupDeps) != 0 {
 		t.Fatalf("expected 0 duplicate departures when already claimed, got %d", len(dupDeps))
 	}
 }
@@ -623,7 +623,7 @@ func TestMovAmbGpsStopDepsPassedStopCutoff(t *testing.T) {
 	ap.snap.Store(&ambVehSnapshot{At: now, ByLine: map[string][]ambVeh{
 		"c10": {{Line: "C-10", Dir: 1, Lat: latNear, Lon: lonNear, VehID: "1306", SpeedKmh: 30, ObservedAt: now}},
 	}})
-	deps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7001, []movRoute{rt1}, nil, now)
+	deps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7001, []movRoute{rt1}, nil, nil, now)
 	if len(deps) != 1 {
 		t.Fatalf("expected 1 imminent departure 25m past stop, got %d (%s)", len(deps), toJSON(deps))
 	}
@@ -637,7 +637,7 @@ func TestMovAmbGpsStopDepsPassedStopCutoff(t *testing.T) {
 		ap.snap.Store(&ambVehSnapshot{At: now, ByLine: map[string][]ambVeh{
 			"c10": {{Line: "C-10", Dir: 1, Lat: latPast, Lon: lonPast, VehID: "1306", SpeedKmh: 30, ObservedAt: now}},
 		}})
-		if got, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7001, []movRoute{rt1}, nil, now); len(got) != 0 {
+		if got, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7001, []movRoute{rt1}, nil, nil, now); len(got) != 0 {
 			t.Fatalf("expected 0 departures %.0fm past stop (cutoff %dm), got %d (%s)", pastKm*1000, passedStopToleranceM, len(got), toJSON(got))
 		}
 	}

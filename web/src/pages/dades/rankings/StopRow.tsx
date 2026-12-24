@@ -6,6 +6,7 @@ import { codeOf, type LineColors } from '../common/colors';
 import { signedMin } from '../common/text';
 import { FewData } from '../common/FewData';
 import { enough } from '../common/sample';
+import { MATARO_BOTTLENECK_MINS } from '../report/model';
 
 export function StopRow(props: { stop: StopDelay; rank: number; colors: LineColors }) {
   const st = () => props.stop;
@@ -14,9 +15,11 @@ export function StopRow(props: { stop: StopDelay; rank: number; colors: LineColo
   const maxText = () => (Number(st().maxDelay) > 0 ? `+${st().maxDelay} min` : `${st().maxDelay || 0} min`);
   const chip = () => props.colors.chip(st().lineCode, st().agencyId);
   const late = () => st().severeLatePct ?? 0;
-  const severe = () => avg() >= 1.5 || late() >= 20;
+  /** The operator's own limit: 5 min of a train are not 5 min of a city bus. */
+  const limit = () => st().bottleneckMins ?? MATARO_BOTTLENECK_MINS;
+  const severe = () => avg() >= limit() || late() >= 20;
   const few = () => !enough(st().arrivalCount);
-  const critical = () => !few() && st().criticalHour && st().criticalHour !== '--' && Number(st().criticalHourAvgDelay) >= 1.5;
+  const critical = () => !few() && st().criticalHour && st().criticalHour !== '--' && Number(st().criticalHourAvgDelay) >= limit();
   return (
     <tr>
       <td class="sticky-col observatori-cell-primary">
@@ -33,7 +36,7 @@ export function StopRow(props: { stop: StopDelay; rank: number; colors: LineColo
         <span class="observatori-line-badge observatori-line-badge-compact" style={chip()}>{codeOf(st().lineCode, st().agencyId)}</span>
       </td>
       <td class="observatori-col-desktop observatori-cell-muted-nowrap">{st().agency}</td>
-      <td class={['observatori-cell-delay', avg() >= 1.5 ? 'u-text-danger' : avg() >= 0.8 ? 'u-text-warning' : 'u-text-live']}>{avgText()}</td>
+      <td class={['observatori-cell-delay', avg() >= limit() ? 'u-text-danger' : avg() >= limit() * (0.8 / 1.5) ? 'u-text-warning' : 'u-text-live']}>{avgText()}</td>
       <td class="observatori-cell-center-nowrap">
         <Show when={!few()} fallback={<FewData n={st().arrivalCount} />}>
           <Show when={late() > 0} fallback={<span class="observatori-rate-zero">0%</span>}>

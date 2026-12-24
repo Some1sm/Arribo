@@ -164,6 +164,9 @@ func registerSQLFunctions() {
 			}
 		}
 		sqlitec.RegisterLocalTime("madrid_hour", "madrid_datetime", madrid, one(madridHourAny), one(madridDatetimeAny))
+		sqlitec.RegisterFunction("faded_sightings", 3, func(args []driver.Value) (driver.Value, error) {
+			return fadedSightings(argNum(args[0]), argNum(args[1]), argNum(args[2])), nil
+		})
 		sqlitec.RegisterFunction("is_telemetry_anomaly", 4, func(args []driver.Value) (driver.Value, error) {
 			if !argTruthy(args[0]) {
 				return 0.0, nil

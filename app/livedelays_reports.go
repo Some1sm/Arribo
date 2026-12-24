@@ -171,7 +171,7 @@ func (s *liveDelaysStore) operatorReports(hours float64, feeds map[string]*Obj, 
 				"line", own(it.key), "visits", n,
 				"avgDelay", round1(it.a.sum/n), "maxDelay", round1(it.a.max),
 				"onTimePct", liveDelayPct(float64(it.a.onTime), n),
-				"cancelled", 0.0,
+				"cancelled", nil, // nobody counts them for these operators
 			))
 		}
 
@@ -225,7 +225,7 @@ func (s *liveDelaysStore) operatorReports(hours float64, feeds map[string]*Obj, 
 			"tier", op.Tier, "method", op.Method,
 			"hasHistory", false,
 			"visits", visits, "trips", float64(len(tripsSet)),
-			"cancelled", 0.0,
+			"cancelled", nil, // nobody counts them for these operators
 			"avgDelay", avgDelayVal, "maxDelay", maxDelayVal,
 			"onTimePct", liveDelayPct(onTime, visits), "earlyPct", liveDelayPct(early, visits),
 			"buckets", O(
@@ -377,7 +377,7 @@ func (s *liveDelaysStore) networkReports(hours float64, feeds map[string]*Obj, n
 			"earlyPct", liveDelayPct(early, visits),
 			"latePct", liveDelayPct(late, visits),
 			"severeLatePct", liveDelayPct(severe, visits),
-			"cancelled", 0.0,
+			"cancelled", nil, // nobody counts them for these operators
 		)
 
 		own := ownLineCodes(op.ID)
@@ -386,7 +386,7 @@ func (s *liveDelaysStore) networkReports(hours float64, feeds map[string]*Obj, n
 		for _, it := range lItems {
 			n := float64(it.a.n)
 			lines = append(lines, O(
-				"cancelled", 0.0,
+				"cancelled", nil, // nobody counts them for these operators
 				"lineCode", own(it.key), "agency", lineCompanyByCode(op, own(it.key), op.ShortName), "agencyId", op.ID,
 				"visitCount", n, "sampleCount", n,
 				"avgDelay", round1(it.a.sum/n), "maxDelay", round1(it.a.max),
@@ -399,6 +399,15 @@ func (s *liveDelaysStore) networkReports(hours float64, feeds map[string]*Obj, n
 		sItems := sortedLiveDelayAggs(byStop, 2, func(a, b stopKey) bool {
 			return a.stop < b.stop || a.stop == b.stop && a.line < b.line
 		})
+		isBottleneck := func(avg float64, severePct any) bool {
+			return avg >= liveDelayBottleneckAvg || jsNumber(severePct) >= railBottleneckSevere
+		}
+		stopsTotal, bottlenecks := float64(len(sItems)), 0.0
+		for _, it := range sItems {
+			if n := float64(it.a.n); isBottleneck(round1(it.a.sum/n), liveDelayPct(float64(it.a.severe), n)) {
+				bottlenecks++
+			}
+		}
 		if len(sItems) > railNetworkStops {
 			sItems = sItems[:railNetworkStops]
 		}
@@ -412,7 +421,7 @@ func (s *liveDelaysStore) networkReports(hours float64, feeds map[string]*Obj, n
 				"agency", lineCompanyByCode(op, own(it.key.line), op.ShortName), "agencyId", op.ID,
 				"arrivalCount", n, "visitCount", n, "sampleCount", n,
 				"avgDelay", avg, "maxDelay", round1(it.a.max), "severeLatePct", sev,
-				"isBottleneck", avg >= liveDelayBottleneckAvg || jsNumber(sev) >= railBottleneckSevere,
+				"isBottleneck", isBottleneck(avg, sev),
 			))
 		}
 
@@ -445,6 +454,7 @@ func (s *liveDelaysStore) networkReports(hours float64, feeds map[string]*Obj, n
 			"agencyStats", stats,
 			"rankingMostDelayed", lines,
 			"allStopDelays", stops,
+			"stopsTotal", stopsTotal, "bottleneckStopsTotal", bottlenecks,
 			"hourlyDelays", hours24,
 			"delayMeasurementComparison", nil,
 			"gpsGaps", nil,

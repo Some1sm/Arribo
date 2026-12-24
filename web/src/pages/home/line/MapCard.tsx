@@ -112,6 +112,7 @@ export function MapCard(props: { active: boolean }) {
             setOpened(true);
             setCard({ html: () => html });
           },
+          onVehicleNews: (html) => setCard((open) => open && (html === null ? { ...open, gone: true } : { html: () => html })),
         },
       });
       const view = lineViewNow();

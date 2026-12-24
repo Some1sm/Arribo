@@ -10,7 +10,7 @@ import { catalog, lineRefOf, type CatalogOperator } from '../state/catalog';
 import { closeLinePicker, linePickerOpen } from '../state/dialogs';
 import { activeLine, openLine } from '../state/route';
 import { watchClippedRow } from './clipRow';
-import { lineMatcher, linesByOperator, modeText } from './lineSearch';
+import { directionsText, lineMatcher, linesByOperator, modeText } from './lineSearch';
 
 const PREVIEW = 8;
 const BATCH = 40;
@@ -114,7 +114,7 @@ export default function LinePickerBody() {
   const isActive = (l: CatalogLine) => lineRefOf(l).toLowerCase() === String(activeLine()).toLowerCase();
   const detail = (l: CatalogLine) => {
     if (String(l.mode || '').toLowerCase() === 'rail') return modeText(l.mode);
-    return l.directions ? t('common.directions', { n: l.directions.length }) : modeText(l.mode);
+    return l.directions ? directionsText(l.directions.length) : modeText(l.mode);
   };
 
   return (

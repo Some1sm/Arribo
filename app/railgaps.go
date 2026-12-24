@@ -1,6 +1,9 @@
 package main
 
-import "log"
+import (
+	"context"
+	"log"
+)
 
 // Position losses for trains, the rail counterpart of the buses' GPS gaps
 // (GpsGapDetector in geo.go). A train's position "is lost" when the operator
@@ -89,7 +92,9 @@ func (p *rtPoller) takeRailGaps() []*Obj {
 
 // writeRailGaps stores the queued losses in gps_gaps, with the operator.
 // Runs as a daemon task under the worker lock.
-func (d *IngestionDaemon) writeRailGaps() {
+func (d *IngestionDaemon) writeRailGaps() { d.writeRailGapsCtx(context.Background()) }
+
+func (d *IngestionDaemon) writeRailGapsCtx(ctx context.Context) {
 	var batch []*Obj
 	for _, p := range gtfsRtPollers {
 		batch = append(batch, p.takeRailGaps()...)
@@ -99,7 +104,7 @@ func (d *IngestionDaemon) writeRailGaps() {
 	}
 	var err error
 	d.w.await(func() {
-		err = d.db.withTx(func() error {
+		err = d.db.withTxCtx(ctx, func() error {
 			for _, g := range batch {
 				d.db.recordGpsGapLocked(g)
 			}

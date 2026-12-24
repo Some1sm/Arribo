@@ -103,7 +103,8 @@ describe('the report model', () => {
     expect(rankReport(model, filters).lines).toHaveLength(3);
     expect(rankReport(model, { ...filters, minVisitsOnly: true }).lines).toEqual([]);
     const text = rankReport(model, { ...filters, text: 'placa' });
-    expect(text.stops).toEqual([]);
+    expect(text.stops.map((s) => s.stopName)).toEqual(['Plaça Alfa']);
+    expect(rankReport(model, { ...filters, text: '·' }).stops).toEqual([]);
     const accent = rankReport(model, { ...filters, text: 'Plaça' });
     expect(accent.stops.map((s) => s.stopName)).toEqual(['Plaça Alfa']);
     expect(rankReport(model, { ...filters, line: 'L2' }).stops.map((s) => s.stopName)).toEqual(['Carrer Beta', 'Ronda Gamma']);

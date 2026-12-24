@@ -3,6 +3,7 @@
  * "estimated" or "timetable", and an unknown delay is never "on time".
  */
 import type { Departure } from '../../../../shared/api/line';
+import { catalanTime } from '../../../../shared/catalanTime';
 import { formatTimeHHMM, timeStringToSeconds } from '../../../../shared/format';
 import { t } from '../../../../shared/i18n/runtime';
 
@@ -37,7 +38,7 @@ export interface BoardDeparture extends Departure {
 /** A clock time from an ISO stamp; "0001-…" and "1970-…" are the feeds' "no time". */
 export function isoClock(iso: string | undefined): string | null {
   if (!iso || iso.startsWith('0001-') || iso.startsWith('1970-')) return null;
-  return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  return catalanTime(iso);
 }
 
 /** "a les 12:30:00" → "12:30". */
@@ -112,9 +113,12 @@ export function departureModel(dep: BoardDeparture, { index }: ModelOptions): De
   const delay = Number(dep.delayMins ?? 0);
   const late = dep.delayStatus ? dep.delayStatus === 'delayed' : delay >= 2;
   const early = dep.delayStatus ? dep.delayStatus === 'early' : delay <= -1;
-  const delayText = late ? t('dep.late', { n: delay })
+  const sayDelay = late ? t('dep.late', { n: delay })
     : early ? t('dep.early', { n: Math.abs(delay) })
       : delay > 0 ? `+${delay} min` : delay < 0 ? `${delay} min` : t('dep.onTime');
+  // Worked out from the gap between buses: no timetable gives this bus's hour.
+  const inferred = dep.delaySource === 'inferred';
+  const delayText = inferred ? `≈ ${sayDelay}` : sayDelay;
 
   const away = dep.minutesAway ?? undefined;
   const minutes = dep.notSeen ? '--' : firstMorning ? `🌅 ${t('dep.tomorrow', { time: clock })}`
@@ -230,7 +234,7 @@ export function departureModel(dep: BoardDeparture, { index }: ModelOptions): De
       noteTitle = t('dep.tRealDiff', { time: sched, delay: delayText });
     } else {
       note = { text: `🟢 ${t('dep.realtimeSub')}` };
-      noteTitle = t('dep.realtimeTitle');
+      noteTitle = inferred ? t('dep.inferredTitle') : t('dep.realtimeTitle');
     }
   } else if (dep.isEstimated) {
     if (dep.delaySource === 'upstream_propagated' && sched) {

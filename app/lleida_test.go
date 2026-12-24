@@ -984,8 +984,8 @@ func TestLleidaBusLineBusesDirectionFilterAndStandalonePacing(t *testing.T) {
 		}))
 
 		buses := lleidaBusLineBuses(context.Background(), makeTwoDirOp("10380"), "1", "both", now)
-		if len(buses) != 2 {
-			t.Fatalf("shared mid-stop both: got %d buses, want 2", len(buses))
+		if len(buses) != 1 { // one bus: it only goes one way
+			t.Fatalf("shared mid-stop both: got %d buses, want 1", len(buses))
 		}
 		if calls.Load() != 1 {
 			t.Fatalf("shared mid-stop should be deduplicated to 1 HTTP call, got %d", calls.Load())

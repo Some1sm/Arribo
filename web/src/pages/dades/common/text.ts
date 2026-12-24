@@ -1,5 +1,6 @@
 /** How the Observatori writes numbers, delays and colours, and translates keys built at run time. */
 import { formatSignedDelay, type NumberOptions } from '../../../shared/format';
+import { catalanTimeQuick } from '../../../shared/catalanTime';
 import { fill, isKey, lang, locale, t, type Key } from '../../../shared/i18n/runtime';
 
 type Loose = (key: Key, params?: Record<string, string | number>) => string;
@@ -37,8 +38,8 @@ export function epochMs(value: unknown): number | null {
   return Number.isFinite(ms) && ms > 0 ? ms : null;
 }
 
-/** HH:MM:SS (or HH:MM) here of a time, as the three languages write it. No formatter: the page is starting. */
-export const clock = (at: Date, length: 5 | 8 = 5): string => at.toTimeString().slice(0, length);
+/** HH:MM:SS (or HH:MM) in Catalonia of a time, as the three languages write it. */
+export const clock = (at: Date, length: 5 | 8 = 5): string => catalanTimeQuick(at.getTime()).slice(0, length);
 
 /** HH:MM in Madrid of an epoch-ms time, '' when it is not one. */
 export function madridClock(ts: unknown): string {

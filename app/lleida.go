@@ -87,6 +87,8 @@ type lleidaArrival struct {
 	Headsign string
 	EtaSec   float64
 	RealTime bool
+	dir      string // set on a board: the direction it runs in
+	unclear  bool   // set on a board: that is not known
 }
 
 type lleidaStopCacheEntry struct {
@@ -179,45 +181,6 @@ func parseLleidaStopTimes(body []byte) ([]lleidaArrival, error) {
 	return out, nil
 }
 
-// parseMovDuration parses Moventis Spanish/Catalan ETA strings like
-// "19 min 54 s", "01 h 00 min 54 s", "54 s", "Imminent" -> seconds.
-func parseMovDuration(s string) (float64, bool) {
-	s = strings.ToLower(strings.TrimSpace(s))
-	if s == "" {
-		return 0, false
-	}
-	if strings.Contains(s, "imminent") || strings.Contains(s, "inminent") || s == "ara" || s == "< 1 min" {
-		return 0, true
-	}
-	fields := strings.Fields(s)
-	var total float64
-	matched := false
-	for i := 0; i < len(fields); i++ {
-		n, err := strconv.Atoi(fields[i])
-		if err != nil {
-			continue
-		}
-		if i+1 < len(fields) {
-			unit := fields[i+1]
-			switch {
-			case strings.HasPrefix(unit, "h"):
-				total += float64(n * 3600)
-				matched = true
-				i++
-			case strings.HasPrefix(unit, "min"):
-				total += float64(n * 60)
-				matched = true
-				i++
-			case unit == "s" || strings.HasPrefix(unit, "seg"):
-				total += float64(n)
-				matched = true
-				i++
-			}
-		}
-	}
-	return total, matched
-}
-
 func fetchLleidaStopTimes(ctx context.Context, stopID string, movLineID int, interactive bool, now time.Time) ([]lleidaArrival, time.Time, bool) {
 	if stopID == "" || movLineID <= 0 {
 		return nil, time.Time{}, false
@@ -233,7 +196,7 @@ func fetchLleidaStopTimes(ctx context.Context, stopID string, movLineID int, int
 		return arr, at, true
 	}
 
-	path := fmt.Sprintf("/api/json/GetTiemposParada/ca/%s/%d/0", stopID, movLineID)
+	path, started := fmt.Sprintf("/api/json/GetTiemposParada/ca/%s/%d/0", stopID, movLineID), time.Now()
 	var body []byte
 	var err error
 	if p := movLive.Load(); p != nil {
@@ -359,6 +322,7 @@ func fetchLleidaStopTimes(ctx context.Context, stopID string, movLineID int, int
 		}
 		return nil, time.Time{}, false
 	}
+	at := answeredAt(now, started, interactive)
 	func() {
 		lleidaStopCache.mu.Lock()
 		defer lleidaStopCache.mu.Unlock()
@@ -383,9 +347,9 @@ func fetchLleidaStopTimes(ctx context.Context, stopID string, movLineID int, int
 				delete(lleidaStopCache.entries, oldestKey)
 			}
 		}
-		lleidaStopCache.entries[stopID] = lleidaStopCacheEntry{at: now, arrivals: arr}
+		lleidaStopCache.entries[stopID] = lleidaStopCacheEntry{at: at, arrivals: arr}
 	}()
-	return arr, now, true
+	return arr, at, true
 }
 
 // lleidaLiveDepartures returns live Moventis predictions for a Lleida stop;
@@ -434,6 +398,10 @@ func lleidaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 	if fetchedAt.IsZero() {
 		fetchedAt = now
 	}
+	var prof *rtLineProfile
+	if v, ok := rtCatalog.Load(movLleidaAgencyID); ok {
+		prof = v.(*rtCatalogOp).Profiles[lineCode]
+	}
 	var matching []lleidaArrival
 	hasLive := false
 	for _, a := range arrs {
@@ -444,6 +412,11 @@ func lleidaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 		if exp.Sub(now).Seconds() < estimatedBusElapsedGraceSec {
 			continue
 		}
+		dir, listed, compare := boardDirection(prof, stop.ID, a.Headsign, direction)
+		if !listed {
+			continue
+		}
+		a.dir, a.unclear = dir, !compare
 		matching = append(matching, a)
 		if a.RealTime {
 			hasLive = true
@@ -468,7 +441,7 @@ func lleidaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 	deps := make([]any, 0, len(matching))
 	expected := make([]time.Time, len(matching))
 	for i, item := range matching {
-		if item.RealTime {
+		if item.RealTime && !item.unclear {
 			expected[i] = fetchedAt.Add(time.Duration(item.EtaSec) * time.Second)
 		}
 	}
@@ -502,7 +475,7 @@ func lleidaLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, direct
 			"tripId", nil,
 			"vehicleId", nil,
 			"destination", strOrNil(tidyName(a.Headsign)),
-			"direction", strOrNil(direction),
+			"direction", strOrNil(a.dir),
 			"departureTime", hhmm,
 			"scheduledTime", schedTime,
 			"aimedIso", aimedIso,
@@ -603,7 +576,7 @@ func lleidaEstimateLineBusRecords(route rtRoute, prof *rtLineProfile, direction 
 				continue
 			}
 			for _, a := range o.arrivals {
-				if !a.RealTime || !strings.EqualFold(a.LineCode, route.Code) {
+				if !a.RealTime || !strings.EqualFold(a.LineCode, route.Code) || arrivalDirection(prof, st.ID, a.Headsign) != dirStr {
 					continue
 				}
 				remSec := a.EtaSec - ageSec

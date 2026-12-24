@@ -14,6 +14,8 @@ import type { ReportController } from './report/controller';
 import type { Scope } from './scope';
 import { isReportView, type DadesState } from './state';
 
+export type CatalogState = 'loading' | 'ready' | 'error';
+
 export interface Parts {
   state: DadesState;
   report: ReportController;
@@ -25,6 +27,7 @@ export interface Parts {
 
 export function createLifecycle({ state, report, operators, scope, health, colors }: Parts) {
   const [catalog, setCatalog] = createSignal<readonly CatalogOperator[]>([]);
+  const [catalogState, setCatalogState] = createSignal<CatalogState>('loading');
   const [hidden, setHidden] = createSignal(false);
   let currentHours = state.initial.hours;
 
@@ -83,8 +86,28 @@ export function createLifecycle({ state, report, operators, scope, health, color
     },
   );
 
+  let alive = true;
+  /** The names and colours of the lines, and those that can be compared. */
+  const loadCatalog = () => {
+    setCatalogState('loading');
+    fetchLines().then(
+      (data) => {
+        if (!alive) return;
+        setCatalogState(data ? 'ready' : 'error');
+        if (Array.isArray(data?.lines)) colors.load(data.lines);
+        if (Array.isArray(data?.operators)) {
+          setCatalog(data.operators);
+          setFooterOperators(data.operators);
+        }
+      },
+      () => {
+        if (alive) setCatalogState('error');
+      },
+    );
+  };
+
   onSettled(() => {
-    let alive = true;
+    alive = true;
     // A browser's first date formatter takes a phone 16 ms: made while the answers are on their way.
     const dates = setTimeout(() => fmtDay('2026-01-01'));
     void operators.load();
@@ -98,17 +121,7 @@ export function createLifecycle({ state, report, operators, scope, health, color
         if (alive) scope.moventisAnswered(null);
       },
     );
-    fetchLines().then(
-      (data) => {
-        if (!alive || !data) return;
-        if (Array.isArray(data.lines)) colors.load(data.lines);
-        if (Array.isArray(data.operators)) {
-          setCatalog(data.operators);
-          setFooterOperators(data.operators);
-        }
-      },
-      () => {},
-    );
+    loadCatalog();
     const onVisibility = () => {
       setHidden(document.hidden);
       if (!document.hidden) operators.wake();
@@ -127,5 +140,5 @@ export function createLifecycle({ state, report, operators, scope, health, color
     };
   });
 
-  return { catalog };
+  return { catalog, catalogState, loadCatalog };
 }

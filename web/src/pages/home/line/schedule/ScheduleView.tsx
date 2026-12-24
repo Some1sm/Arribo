@@ -1,6 +1,7 @@
 /** The timetable itself: day types, direction and stop, key figures, notes and departures. */
-import { createMemo, For, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import type { DayType, LineSchedule } from '../../../../shared/api/schedule';
+import { catalanClock, catalanDay } from '../../../../shared/catalanTime';
 import { isKey, lang, t, type Key } from '../../../../shared/i18n/runtime';
 import { mapExpanded } from '../stops/mode';
 import { chooseDay, headwayText, hourRows, loadSchedule, pickDirection, scheduleState, selection } from './store';
@@ -42,7 +43,18 @@ export function ScheduleView() {
 
 function Timetable(props: { data: LineSchedule }) {
   const shown = createMemo(() => selection(props.data));
-  const rows = createMemo(() => hourRows(shown().day.times ?? [], shown().dayType === props.data.todayDayType));
+  // The next departure moves on with the clock, and after midnight the timetable says what today is.
+  const [now, setNow] = createSignal(catalanClock());
+  const [today, setToday] = createSignal(catalanDay());
+  createEffect(() => {}, () => {
+    const timer = setInterval(() => {
+      setNow(catalanClock());
+      setToday(catalanDay());
+    }, 15_000);
+    return () => clearInterval(timer);
+  });
+  createEffect(today, () => { void loadSchedule(); }, { defer: true });
+  const rows = createMemo(() => hourRows(shown().day.times ?? [], shown().dayType === props.data.todayDayType, now()));
   const missing = (day: DayType) => props.data.missingDays?.includes(day) ?? false;
   const many = () => props.data.directions.length > 1;
   return (

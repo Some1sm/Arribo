@@ -6,7 +6,7 @@ import { codeOf, lineOf, type LineColors } from '../common/colors';
 import { LineBadge } from '../common/LineBadge';
 import { SortHeader } from '../common/SortHeader';
 import { TableScroll } from '../common/TableScroll';
-import { signedMin } from '../common/text';
+import { dec, signedMin } from '../common/text';
 import type { Ranked, SortState, SortTable } from '../report/rank';
 import { groupStops, type Group } from './group';
 import { Heatmap, type HeatRules } from './Heatmap';
@@ -68,6 +68,17 @@ export function StopsTable(props: StopsTableProps) {
   const shown = createMemo(() => props.ranked.stops.slice(0, props.limit));
   const groups = createMemo(() => (props.grouped ? groupStops(shown(), t('dades.stopsOther')) : []));
   const rankOf = (s: StopDelay) => props.ranked.rank.get(s) ?? 0;
+  const limit = () => props.ranked.bottleneckMins;
+  const rule = () => (limit() === null ? t('dades.stopsNoticeBottlenecksMixed') : t('dades.stopsNoticeBottlenecks', { mins: dec(limit()) }));
+  const others = () => {
+    const what = { n: props.ranked.matchingPunctual, scope: props.filtered ? t('dades.stopsNoticeLine') : t('dades.stopsNoticeNet') };
+    return limit() === null ? t('dades.stopsNoticePunctualMixed', what) : t('dades.stopsNoticePunctual', { ...what, mins: dec(limit()) });
+  };
+  const CutNote = () => (
+    <Show when={props.ranked.cutFrom}>
+      {(n) => <span class="observatori-filter-notice-sub" data-stops-cut>{t('dades.stopsNoticeCut', { n: n() })}</span>}
+    </Show>
+  );
   const title = () => t(all() ? 'dades.stopsTitleAll' : 'dades.stopsTitleBottlenecks');
   const header = (column: string, label: string, cls?: string) => (
     <SortHeader table="worstStops" column={column} label={label} sort={props.sort} onSort={props.onSort} class={cls} />
@@ -89,16 +100,13 @@ export function StopsTable(props: StopsTableProps) {
         <div class="observatori-filter-notice">
           <div class="observatori-filter-notice-body">
             <div>
-              <span><Rich text={t('dades.stopsNoticeBottlenecks')} /></span>{' '}
-              <span
-                class="observatori-filter-notice-sub"><Rich text={t('dades.stopsNoticePunctual', {
-                  n: props.ranked.matchingPunctual,
-                  scope: props.filtered ? t('dades.stopsNoticeLine') : t('dades.stopsNoticeNet'),
-                })} /></span>
+              <span><Rich text={rule()} /></span>{' '}
+              <span class="observatori-filter-notice-sub"><Rich text={others()} /></span>
+              <CutNote />
             </div>
           </div>
           <button type="button" class="observatori-action-btn btn-secondary btn-sm" data-toggle-stop-mode="all" onClick={() => props.onMode('all')}>
-            <span>{t('dades.stopsViewAllBtn', { n: props.ranked.matchingTotal })}</span>
+            <span>{t('dades.stopsViewAllBtn', { n: props.ranked.listedTotal })}</span>
           </button>
         </div>
       </Show>
@@ -106,12 +114,13 @@ export function StopsTable(props: StopsTableProps) {
         <div class="observatori-filter-notice is-all">
           <div class="observatori-filter-notice-body">
             <div>
-              <span><Rich text={t('dades.stopsNoticeAll', { n: total() })} /></span>
-              <span class="observatori-filter-notice-sub">{t('dades.stopsNoticeAllCount', { n: props.ranked.matchingBottlenecks })}</span>
+              <span><Rich text={t(props.ranked.cutFrom ? 'dades.stopsNoticeWorst' : 'dades.stopsNoticeAll', { n: total() })} /></span>
+              <span class="observatori-filter-notice-sub">{t('dades.stopsNoticeAllCount', { n: props.ranked.listedBottlenecks })}</span>
+              <CutNote />
             </div>
           </div>
           <button type="button" class="observatori-action-btn btn-secondary btn-sm" data-toggle-stop-mode="bottlenecks" onClick={() => props.onMode('bottlenecks')}>
-            <span>{t('dades.stopsOnlyBottlenecksBtn', { n: props.ranked.matchingBottlenecks })}</span>
+            <span>{t('dades.stopsOnlyBottlenecksBtn', { n: props.ranked.listedBottlenecks })}</span>
           </button>
         </div>
       </Show>

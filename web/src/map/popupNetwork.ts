@@ -134,7 +134,8 @@ export function trainPopupHtml(train: object, operator?: TrainOperator | null, l
     const m = tr.delayMins!;
     delayCls = m > 15 ? 'critical' : m > 5 ? 'delayed' : m < -1 ? 'early' : 'on-time';
     delay = m === 0 ? t('trainPopup.onTime') : `${m > 0 ? '+' : '−'}${Math.abs(m)} min`;
-    delayNote = tr.delaySource === 'timetable' ? t('trainPopup.delayNoteTimetable') : t('trainPopup.delayNoteOperator');
+    delayNote = tr.delaySource === 'timetable' ? t('trainPopup.delayNoteTimetable')
+      : tr.delaySource === 'inferred' ? t('dep.inferredTitle') : t('trainPopup.delayNoteOperator');
   } else {
     delay = t('trainPopup.noDelay');
   }

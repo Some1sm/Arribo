@@ -30,7 +30,12 @@ export interface PendingFocus {
 
 let current: Route = { line: null, direction: FIRST_DIRECTION, autoDirection: false, visit: 0 };
 const [value, setValue] = createSignal<Route>(current);
-const [missing, setMissing] = createSignal<string | null>(null);
+const [missing, setMissingValue] = createSignal<string | null>(null);
+let missingNow: string | null = null;
+const setMissing = (line: string | null) => {
+  missingNow = line;
+  setMissingValue(line);
+};
 
 /** Reactive. */
 export const route = value;
@@ -160,6 +165,18 @@ export function openLine(lineId: string, dir: string | null = null): void {
   const address = addressOf(line);
   if (placeOf(window.location) !== address) window.history.pushState(null, '', address);
   followed = window.location.href;
+}
+
+/** The catalogue came after the page had said that it does not know the line of the address. */
+export function followLate(): void {
+  if (missingNow === null || current.line) return;
+  setMissing(null);
+  followAddress(true);
+}
+
+/** The line is open where it is: from now on only the visitor changes its direction. */
+export function settleDirection(): void {
+  current = { ...current, autoDirection: false };
 }
 
 export function setDirection(dir: string): void {

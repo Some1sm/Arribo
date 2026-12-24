@@ -1,11 +1,12 @@
 /** Stops near a chosen point: the section and the "choose a zone" dialog. */
-import { createEffect, createSignal, Loading, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, Loading, Show, untrack } from 'solid-js';
 import { NearbySection } from '../../../shared/stops/NearbySection';
 import type { Nearby, Zone } from '../../../shared/stops/nearby';
 import type { ZonePickerProps } from '../../../shared/stops/ZonePickerDialog';
 import type { ZoneMapFactory } from '../../../shared/stops/zoneMap';
 import { lazyView, loadModule } from '../../../shared/ui/lazyView';
 import { closeZonePicker, openZonePicker, zonePickerOpen } from '../state/dialogs';
+import { isTabVisible, onWake } from '../state/fleet';
 import { openLine } from '../state/route';
 import { openStopCard } from './openStop';
 
@@ -13,7 +14,22 @@ import { openStopCard } from './openStop';
 const ZonePickerDialog = lazyView<ZonePickerProps>(() => import('../../../shared/stops/ZonePickerDialog').then((m) => ({ default: m.ZonePickerDialog })));
 const createMap: ZoneMapFactory = (element, options) => loadModule(() => import('../../../map/zoneMap')).then((m) => m.createZoneMap(element, options));
 
-export function NearbyStops(props: { nearby: Nearby }) {
+const REFRESH_MS = 60_000;
+
+export function NearbyStops(props: { nearby: Nearby; active?: boolean }) {
+  // The list has minutes in it: they are asked again while it is on the page that is open.
+  const listed = createMemo(() => props.active !== false && props.nearby.state().status === 'stops');
+  createEffect(listed, (on) => {
+    if (!on) return undefined;
+    const again = () => { void props.nearby.refresh(untrack(props.nearby.state)); };
+    again();
+    const timer = setInterval(() => { if (isTabVisible()) again(); }, REFRESH_MS);
+    const offWake = onWake(again);
+    return () => {
+      clearInterval(timer);
+      offWake();
+    };
+  });
   return <NearbySection nearby={props.nearby} onChangeZone={openZonePicker} onLine={openLine} onStop={openStopCard} />;
 }
 

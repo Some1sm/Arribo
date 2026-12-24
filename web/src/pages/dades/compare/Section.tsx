@@ -1,7 +1,9 @@
 /** Lines of any operators side by side: how late they run, and how fast they really go. */
 import { Show } from 'solid-js';
 import type { CompareResponse } from '../../../shared/api/compare';
+import { t } from '../../../shared/i18n/runtime';
 import type { LineColors } from '../common/colors';
+import type { CatalogState } from '../lifecycle';
 import type { DadesState } from '../state';
 import { Delays } from './Delays';
 import { AnswerNote } from './AnswerNote';
@@ -15,6 +17,9 @@ export interface CompareProps {
   colors: LineColors;
   /** The operators whose delays are recorded. */
   recorded: ReadonlySet<string>;
+  /** The list of lines to choose from. */
+  catalog: CatalogState;
+  onCatalog: () => void;
 }
 
 export default function CompareSection(props: CompareProps) {
@@ -32,8 +37,15 @@ export default function CompareSection(props: CompareProps) {
   return (
     <>
       <Picker refs={refs()} options={options()} colors={props.colors} onChange={props.state.setCompare} />
-      <Show when={answer().data} fallback={<AnswerNote answer={answer()} onRetry={retry} />}>
-        {(data) => <Delays data={data()} colors={props.colors} />}
+      <Show when={refs().length || props.catalog !== 'ready'} fallback={<p class="op-empty" data-cmp-none>{t('cmp.none')}</p>}>
+        <Show
+          when={refs().length}
+          fallback={<AnswerNote answer={{ data: null, status: props.catalog === 'error' ? 'error' : 'loading' }} onRetry={() => props.onCatalog()} />}
+        >
+          <Show when={answer().data} fallback={<AnswerNote answer={answer()} onRetry={retry} />}>
+            {(data) => <Delays data={data()} colors={props.colors} />}
+          </Show>
+        </Show>
       </Show>
       <Speeds refs={refs()} colors={props.colors} />
     </>

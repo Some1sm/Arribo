@@ -364,6 +364,9 @@ func TestMovDelayReportWithStaticEdgeCases(t *testing.T) {
 	if len(repMany.Arr("byStop")) != movMaxReportStops {
 		t.Fatalf("expected byStop truncated to %d, got %d", movMaxReportStops, len(repMany.Arr("byStop")))
 	}
+	if repMany.Num("stopsTotal") != movMaxReportStops+5 || repMany.Num("bottleneckStopsTotal") != 0 || repMany.ObjAt("bottleneckRule").Num("avgDelayMins") != 3 {
+		t.Fatalf("totals of the stops left out: %s", toJSON(O("a", repMany.Get("stopsTotal"), "b", repMany.Get("bottleneckStopsTotal"))))
+	}
 }
 
 func TestMovDelayLineStats24h(t *testing.T) {

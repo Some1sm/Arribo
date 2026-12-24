@@ -80,11 +80,7 @@ func recordAmbVehDelay(mp *movPoller, s *movStatic, lineID int, lineCode string,
 		return
 	}
 	st := rt.Stops[nextIdx]
-	speedKmh := v.SpeedKmh
-	if speedKmh < 12 || speedKmh > 65 {
-		speedKmh = movDefaultSpeedKmh
-	}
-	speedKmh = math.Max(18, math.Min(50, speedKmh))
+	speedKmh := movBusSpeedKmh(lineID, v.SpeedKmh)
 	etaSec := (math.Max(0, st.Km-busKm) / speedKmh) * 3600
 	if etaSec < 0 || etaSec > ambDelayMaxApproachSec {
 		return

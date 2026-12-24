@@ -119,6 +119,10 @@ export function SearchBox(props: SearchBoxProps) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let found: readonly SearchResult[] | null = null;
   let foundTowns: readonly TownResult[] = [];
+  /** The text the list is of, and the one whose first result Enter asked for. */
+  let foundFor = '';
+  let entered: string | null = null;
+  const [failed, setFailed] = createSignal(false);
 
   const cancel = () => {
     clearTimeout(timer);
@@ -132,6 +136,8 @@ export function SearchBox(props: SearchBoxProps) {
   };
   const hide = () => {
     found = null;
+    foundFor = '';
+    entered = null;
     setResults(null);
     combo?.close({ clearStatus: true });
   };
@@ -146,20 +152,46 @@ export function SearchBox(props: SearchBoxProps) {
       const res = await request.json<{ success?: boolean; results?: SearchResult[]; towns?: TownResult[] }>(`/api/search/stops?q=${encodeURIComponent(q)}&streets=0`);
       if (input.value.trim() !== q || !res.success || !Array.isArray(res.results)) return;
       found = res.results;
+      foundFor = q;
+      setFailed(false);
       foundTowns = res.towns ?? [];
       props.onResults?.(found);
       show(found);
+      if (entered === q) {
+        entered = null;
+        const first = combo?.getOptions()[0];
+        if (first) pick(first);
+      }
     } catch (err) {
-      if (!isAbortError(err)) console.error('Search error:', err);
+      if (isAbortError(err)) return;
+      console.error('Search error:', err);
+      if (input.value.trim() !== q) return;
+      // The results of the text before are not of this one.
+      hide();
+      setFailed(true);
+      setResults([]);
+      setTowns([]);
+      flush();
+      combo?.open({ announce: true, emptyMessage: t('app.searchFailed') });
     }
   };
   const onInput = () => {
     cancel();
+    entered = null;
     const q = input.value.trim();
     setTyped(Boolean(input.value));
     props.onQuery?.(q);
     if (!q) hide();
     else timer = setTimeout(() => { void search(q); }, 180);
+  };
+  /** The list is still the one of the text before: Enter waits for its own. */
+  const enter = (): boolean => {
+    const q = input.value.trim();
+    if (!q || (found && foundFor === q)) return false;
+    cancel();
+    entered = q;
+    void search(q);
+    return true;
   };
   const pick = (item: HTMLElement) => {
     for (const other of boxes) other();
@@ -179,6 +211,7 @@ export function SearchBox(props: SearchBoxProps) {
       openClass: 'active',
       selectFirstOnEnter: true,
       onSelect: pick,
+      onEnter: enter,
     });
     boxes.add(reset);
     return () => {
@@ -221,7 +254,7 @@ export function SearchBox(props: SearchBoxProps) {
       </Show>
       <div ref={listbox} class={props.listClass} id={props.listId} role="listbox" aria-label={t('util.combobox.suggestionsLabel')}>
         <Show when={results()}>
-          <Show when={listed().length || towns().length} fallback={<div class="search-results-empty">{t('app.searchNoResults')}</div>}>
+          <Show when={listed().length || towns().length} fallback={<div class="search-results-empty">{t(failed() ? 'app.searchFailed' : 'app.searchNoResults')}</div>}>
             <For each={sections()}>{(kind) => (
               <>
                 <div class="search-results-section" role="presentation">

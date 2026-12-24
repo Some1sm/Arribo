@@ -3,7 +3,7 @@ import { createMemo } from 'solid-js';
 import type { Scope } from '../scope';
 import type { DadesState } from '../state';
 import type { ReportController } from './controller';
-import { buildModel, type Model, type ReportModel } from './model';
+import { buildModel, type Model, type Others, type ReportModel } from './model';
 import { minVisitThreshold, rankReport, type Ranked } from './rank';
 
 export function createReportView(state: DadesState, report: ReportController, scope: Scope) {
@@ -18,6 +18,7 @@ export function createReportView(state: DadesState, report: ReportController, sc
       network: data.network,
       moventis: data.moventis,
       hours: data.hours,
+      others: data.others,
     });
   });
   const full = createMemo<ReportModel | null>(() => {
@@ -44,6 +45,11 @@ export function createReportView(state: DadesState, report: ReportController, sc
     ranked,
     threshold,
     line: () => (scope.busActive() ? state.line() : ''),
+    /** Of the scope "Tot": whether every operator is in the figures. */
+    others: (): Others => {
+      const s = report.state();
+      return s.status === 'ready' && scope.dadesScope() === 'all' ? s.data.others : 'here';
+    },
   };
 }
 

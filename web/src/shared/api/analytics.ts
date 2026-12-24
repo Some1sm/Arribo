@@ -32,7 +32,9 @@ export interface StopDelay {
   criticalHourAvgDelay?: number;
   hourly?: HourBucket[] | null;
   onTimeMaxMins?: number;
-  severeLateMins?: number;
+  severeLateMins?: number | undefined;
+  /** From this average the stop is a bottleneck: the operator's own rule. */
+  bottleneckMins?: number;
   tier?: Tier;
 }
 
@@ -64,7 +66,7 @@ export interface AgencyStats {
   onTimePct?: N;
   earlyPct?: number;
   latePct?: number;
-  cancelled?: number;
+  cancelled?: N;
   onTimeMaxMins?: number;
   tier?: Tier;
 }
@@ -133,8 +135,20 @@ export interface JournalismResponse extends JournalismReport {
   report?: JournalismReport;
 }
 
+export interface BottleneckRule {
+  avgDelayMins?: number;
+  severeLatePct?: number;
+}
+
+/** `allStopDelays` is only the hundred worst: how many there are. */
+export interface StopTotals {
+  stopsTotal?: number;
+  bottleneckStopsTotal?: number;
+  bottleneckRule?: BottleneckRule;
+}
+
 /** One operator of /api/analytics/network: the bus report's shapes, per train operator. */
-export interface NetworkOperator {
+export interface NetworkOperator extends StopTotals {
   agencyId: string;
   agency: string;
   shortName?: string;
@@ -174,7 +188,7 @@ export interface OperatorLine {
   onTimePct?: N;
   maxDelay?: N;
   visits?: number;
-  cancelled?: number;
+  cancelled?: N;
 }
 
 export interface OperatorStation {
@@ -192,7 +206,7 @@ export interface TrendDay {
   avgDelay?: N;
   visits?: number;
   observations?: number;
-  cancelled?: number;
+  cancelled?: N;
   partial?: boolean;
   partialReason?: string;
 }
@@ -205,7 +219,7 @@ export interface Trend {
   to: string;
   daily?: TrendDay[];
   cancellationsSince?: string;
-  total?: { onTimePct?: N; avgDelay?: N; daysWithData?: number; visits?: number; cancelled?: number };
+  total?: { onTimePct?: N; avgDelay?: N; daysWithData?: number; visits?: number; cancelled?: N };
 }
 
 export interface Operator {
@@ -224,7 +238,7 @@ export interface Operator {
   onTimePct?: N;
   avgDelay?: N;
   maxDelay?: N;
-  cancelled?: number;
+  cancelled?: N;
   onTimeMaxMins?: number;
   hasHistory?: boolean;
   feed?: OperatorFeed | null;
@@ -292,7 +306,7 @@ export interface Moventis {
     sampledStops?: number;
     lastCycleSec?: number;
   };
-  delays?: {
+  delays?: StopTotals & {
     summary?: {
       observations?: number;
       onTimeMaxMins?: number;

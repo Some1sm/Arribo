@@ -7,6 +7,8 @@ import type { LineDetail, Operator, OperatorsResponse, Trend } from '../../../sh
 import { isAbortError, LatestRequest } from '../../../shared/api/client';
 
 export const POLL_MS = 120000;
+/** After a first load that failed: there is nothing on the screen yet. */
+const RETRY_MS = 15000;
 const TREND_TTL_MS = 5 * 60 * 1000;
 const CACHE_CAP = 40;
 
@@ -42,6 +44,7 @@ export function createOperators(initialHours: number) {
   let pending = false;
   let inFlight = false;
   let timer: ReturnType<typeof setInterval> | null = null;
+  let retry: ReturnType<typeof setTimeout> | undefined;
 
   const loadReq = new LatestRequest();
   const daysReq = new LatestRequest();
@@ -105,6 +108,7 @@ export function createOperators(initialHours: number) {
 
   async function load(): Promise<void> {
     pending = false;
+    clearTimeout(retry);
     daysReq.cancel();
     lastFetchAt = Date.now();
     inFlight = true;
@@ -125,7 +129,12 @@ export function createOperators(initialHours: number) {
     } catch (err) {
       if (isAbortError(err)) return;
       inFlight = false;
+      // The cards on the screen stay, with the time they are from.
+      if (answered) return;
       setFailed(true);
+      retry = setTimeout(() => {
+        if (visible) void load();
+      }, RETRY_MS);
     }
   }
 
@@ -157,7 +166,10 @@ export function createOperators(initialHours: number) {
     /** Told whether the panel can be seen; loads what went stale meanwhile. */
     setVisible(next: boolean) {
       visible = next;
-      if (!answered) return;
+      if (!answered) {
+        if (next && lastFetchAt && !inFlight) void load();
+        return;
+      }
       if (next) {
         if (pending || Date.now() - lastFetchAt >= POLL_MS) void load();
         return;
@@ -213,6 +225,7 @@ export function createOperators(initialHours: number) {
     },
     dispose() {
       poll(false);
+      clearTimeout(retry);
       loadReq.dispose();
       daysReq.dispose();
       lineReq.dispose();

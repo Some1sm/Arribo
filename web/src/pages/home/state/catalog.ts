@@ -166,16 +166,36 @@ export function restoreCatalog(): void {
   if (lines?.length) setGuess(false);
 }
 
-/** Resolves false when the server did not answer in time: what was restored stays. */
-export async function refreshCatalog(): Promise<boolean> {
-  const known = await fetchCatalog();
+const WAIT_MS = 4000;
+const RETRY_MS = [5_000, 15_000, 30_000, 60_000];
+
+/**
+ * Resolves false when the server did not answer in time: what was restored stays, for now. The
+ * answer is used whenever it comes, and asked for again when it does not; `late` is told.
+ */
+export async function refreshCatalog(late: () => void = () => {}, wanted: () => boolean = () => true): Promise<boolean> {
+  let waiting = true;
+  const first = fetchCatalog();
+  const known = await Promise.race([first, new Promise<false>((done) => { setTimeout(() => done(false), WAIT_MS); })]);
+  waiting = false;
   setGuess(false);
-  return known;
+  if (!known) void keepAsking(first, late, wanted);
+  return known && !waiting;
+}
+
+async function keepAsking(first: Promise<boolean>, late: () => void, wanted: () => boolean): Promise<void> {
+  let known = await first;
+  for (let tries = 0; !known; tries++) {
+    await new Promise((done) => { setTimeout(done, RETRY_MS[Math.min(tries, RETRY_MS.length - 1)]); });
+    if (!wanted()) return;
+    if (!document.hidden) known = await fetchCatalog();
+  }
+  if (wanted()) late();
 }
 
 async function fetchCatalog(): Promise<boolean> {
   try {
-    const json = await fetchLines({ signal: AbortSignal.timeout(4000) });
+    const json = await fetchLines();
     if (!json?.success || !Array.isArray(json.lines) || !json.lines.length) return false;
     if (Array.isArray(json.operators)) operators = json.operators;
     writePages(json);

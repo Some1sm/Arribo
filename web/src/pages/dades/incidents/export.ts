@@ -17,7 +17,7 @@ const sinceLine = (hours: number) => {
 const head = (hours: number, line: string) => [
   t('dades.repPeriodLine', { h: hours, line: line === 'all' ? t('dades.gpsAllLines') : line }),
   ...sinceLine(hours),
-  t('dades.repExtracted', { date: new Date().toLocaleString(locale()) }),
+  t('dades.repExtracted', { date: new Date().toLocaleString(locale(), { timeZone: 'Europe/Madrid' }) }),
 ];
 
 export function anomalyReport(list: readonly Incident[], line: string, hours: number): string {

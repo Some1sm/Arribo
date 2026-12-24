@@ -16,6 +16,9 @@ const CITIES: ReadonlyArray<[name: string, lat: number, lon: number]> = [
 ];
 const RADII: ReadonlyArray<[number, string]> = [[300, '300 m'], [500, '500 m'], [800, '800 m'], [1500, '1,5 km'], [3000, '3 km'], [5000, '5 km']];
 
+/** The server names no more stops than this. */
+const MOST = 40;
+
 type Preview =
   | { status: 'loading'; radius: number }
   | { status: 'empty'; radius: number }
@@ -36,7 +39,7 @@ function previewText(p: Preview): string {
   if (p.status === 'loading') return t('zones.previewLoading');
   if (p.status === 'empty') return t('zones.previewEmpty', { r });
   if (p.status === 'error') return t('zones.previewError');
-  return t('zones.previewFound', { stops: p.stops, lines: p.lines, r });
+  return t('zones.previewFound', { stops: p.stops < MOST ? p.stops : `${MOST}+`, lines: p.stops < MOST ? p.lines : `${p.lines}+`, r });
 }
 
 export function ZonePickerDialog(props: ZonePickerProps) {
@@ -83,7 +86,7 @@ export function ZonePickerDialog(props: ZonePickerProps) {
     say({ status: 'loading', radius: at.radius });
     try {
       const res = await nearby.json<NearbyStopsResponse>(
-        nearbyStopsUrl(at.lat.toFixed(5), at.lon.toFixed(5), Math.round(at.radius), 40, false));
+        nearbyStopsUrl(at.lat.toFixed(5), at.lon.toFixed(5), Math.round(at.radius), MOST, false));
       const stops = res?.stops ?? [];
       const lines = new Set(stops.flatMap((s) => (s.lines ?? []).map((l) => l.id || l.code || '')));
       map?.showStops(stops);

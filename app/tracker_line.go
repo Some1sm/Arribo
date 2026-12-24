@@ -244,7 +244,7 @@ func (t *MataroTracker) vehicleHistoryFallback(lID string, now float64, maxAgeMs
 				"isRealTime", false,
 				"observedAt", obs,
 				"freshness", O("source", "position", "fetchedAt", now, "observedAt", obs),
-				"timestamp", h.Get("lastSeen"),
+				"timestamp", h.Get("lastSeen"), "lastSeen", h.Get("lastSeen"),
 			))
 		}
 	}
@@ -669,7 +669,7 @@ func (t *MataroTracker) processBusesWithDeadReckoning(liveBuses []any, route *Ob
 			"speedKmh", speedKmh,
 			"hasSpeed", hasSpeed,
 			"delayMins", histDelay,
-			"lastSeen", now,
+			"lastSeen", or(b.Get("lastSeen"), now), // one from the history is not seen again
 			"observedAt", fixAtOf(b, false),
 			"directionName", b.Get("directionName"),
 			"origin", b.Get("origin"),

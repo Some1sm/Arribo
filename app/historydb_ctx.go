@@ -520,7 +520,7 @@ func (h *HistoryDB) getVehicleTrailCtx(ctx context.Context, vehicleID any, minut
 			return nil, err
 		}
 		log.Printf("[HistoryDB] getVehicleTrail error: %s", err.Error())
-		return []any{}, nil
+		return nil, errors.New("Trail query failed")
 	}
 	return objsToAny(rows), nil
 }
@@ -560,7 +560,7 @@ func (h *HistoryDB) getDelayIncidentsCtx(ctx context.Context, opts *Obj) (*Obj, 
 	limit := optOr(opts, "limit", 20.0)
 	minDelay := optOr(opts, "minDelay", 5.0)
 	if !h.ensureOpen() {
-		return incidentsShell(lineCode, hours, minDelay, false), nil
+		return incidentsShell(lineCode, hours, minDelay, false).Set("error", "History database unavailable"), nil
 	}
 	res, err := h.delayIncidentsCtx(ctx, lineCode, hours, limit, minDelay)
 	if err != nil {
@@ -568,7 +568,7 @@ func (h *HistoryDB) getDelayIncidentsCtx(ctx context.Context, opts *Obj) (*Obj, 
 			return nil, err
 		}
 		log.Printf("[HistoryDB] getDelayIncidents error: %s", err.Error())
-		return incidentsShell(lineCode, hours, minDelay, true), nil
+		return incidentsShell(lineCode, hours, minDelay, true).Set("error", "Incidents query failed"), nil
 	}
 	return res, nil
 }

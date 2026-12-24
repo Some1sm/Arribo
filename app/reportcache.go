@@ -398,7 +398,7 @@ func (c *ReportCache) generateAndSaveReport(hours any, catalog any) (any, error)
 	if e := c.cached[key]; e != nil {
 		return e, nil
 	}
-	return emptyReportSkeleton(), nil
+	return emptyReportSkeleton().Set("error", "Report generation failed"), nil
 }
 
 func (c *ReportCache) generate(h int, catalog any, start int64) (e *reportEntry, err error) {
@@ -424,6 +424,9 @@ func (c *ReportCache) generate(h int, catalog any, start int64) (e *reportEntry,
 	})
 	if report == nil {
 		return nil, errors.New("historyDb.getJournalismReport returned empty or invalid summary")
+	}
+	if msg := report.Get("error"); truthy(msg) {
+		return nil, errors.New(jsString(msg))
 	}
 	summary, _ := report.Get("summary").(*Obj)
 	if !truthy(report.Get("summary")) || summary == nil || summary.IsUndef("totalRecordedArrivals") {

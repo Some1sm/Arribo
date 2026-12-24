@@ -221,6 +221,7 @@ func (t *plannedTrip) callAt(site monbusStop, s monbusSeen) (call tripCall, shar
 
 type monbusAsked struct {
 	at, liveAt time.Time
+	failed     time.Time // the last try, when it got no answer
 	seen       []monbusSeen
 }
 
@@ -327,7 +328,11 @@ func (c *monbusClient) due(now time.Time) (stop int, wait time.Duration) {
 		if now.Sub(a.liveAt) <= monbusLiveFor {
 			every = monbusLiveEvery
 		}
-		if left := a.at.Add(every).Sub(now); left < wait {
+		tried := a.at
+		if a.failed.After(tried) {
+			tried = a.failed
+		}
+		if left := tried.Add(every).Sub(now); left < wait {
 			stop, wait = i, left
 		}
 	}
@@ -480,7 +485,7 @@ func (c *monbusClient) step(ctx context.Context, now time.Time) time.Duration {
 	err := c.ask(rctx, i, now)
 	c.fails.note(ctx, "[Monbus]", err)
 	if err != nil {
-		c.asked[i].at = now // its turn comes again
+		c.asked[i].failed = now // its turn comes again; what it said before is no newer
 		return min(monbusRequestGap<<min(int(c.fails), 7), monbusQuietEvery)
 	}
 	agencyID := c.stops[i].agencyID()

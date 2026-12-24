@@ -18,7 +18,7 @@ function Cell(props: { stop: StopDelay; hour: number; rules: HeatRules; onOpen: 
   const hasValue = () => Boolean(cell()?.sampleCount) && toNumber(cell()?.avgDelay) !== null;
   const label = () =>
     hasValue()
-      ? t('dades.heatCellLabel', { avg: cell()!.avgDelay ?? 0, n: cell()!.sampleCount ?? 0, max: cell()!.maxDelay ?? 0, severe: cell()!.severeLatePct ?? 0 })
+      ? t('dades.heatCellLabel', { avg: cell()!.avgDelay ?? 0, n: cell()!.sampleCount ?? 0, max: cell()!.maxDelay ?? 0, severe: cell()!.severeLatePct ?? 0, mins: bandOf(props.stop, props.rules).severe })
       : t('dades.gpsNoDataShort');
   return (
     <td class={['stop-heat-cell', `heat-${level(cell(), bandOf(props.stop, props.rules))}`]}>

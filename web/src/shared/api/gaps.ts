@@ -171,7 +171,7 @@ export interface IncidentsResponse {
     maxDelayIsFromInvestigationTier?: boolean;
     minDelayThreshold?: number;
     worstBasis?: string;
-    worstStop?: string;
+    worstStop?: string | null;
     worstStopCount?: number;
     worstHour?: string;
     worstHourLatePct?: number | null;

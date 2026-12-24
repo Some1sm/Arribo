@@ -11,7 +11,7 @@ import { isFavoriteLine, toggleFavoriteLine } from '../state/favorites';
 import { landingFilter } from '../state/landing';
 import { openLine } from '../state/route';
 import { CardArrow } from './LineCardArrow';
-import { lineMatcher, linesByOperator, modeOf, modeText } from './lineSearch';
+import { directionsText, lineMatcher, linesByOperator, modeOf, modeText } from './lineSearch';
 import { openStop } from './openStop';
 import { landingQuery, landingStops, type SearchResult } from './searchState';
 import { lineLabel } from '../../../shared/lineCode';
@@ -37,7 +37,7 @@ function LineCard(props: { line: CatalogLine; operator: string }) {
   const detail = () => {
     const l = props.line;
     if (l.lineRef) return modeText(l.mode) || t('common.train');
-    return l.directions ? t('common.directions', { n: l.directions.length }) : '';
+    return l.directions ? directionsText(l.directions.length) : '';
   };
   return (
     <div class="landing-line-card" data-line-id={openId()} onClick={() => openLine(openId())}>

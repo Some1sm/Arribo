@@ -212,6 +212,7 @@ func (s *Server) serveProbe(kind string, res *xres) {
 			"lastHeartbeat", snap.workerLastHeartbeat,
 			"heartbeatAgeMs", heartbeatAge(now, snap.workerLastHeartbeat),
 			"restarts", snap.workerRestarts,
+			"historyWrites", or(field(snap.workerMetrics, "historyWrites"), nil),
 		),
 		"reports", reports,
 		"schedule", O(

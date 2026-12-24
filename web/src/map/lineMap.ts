@@ -30,7 +30,7 @@ export const createLineMap: LineMapFactory = (element, { theme, handlers }): Lin
   const map = base.map;
   const speeds = L.layerGroup().addTo(map);
   const route = createRouteLayer(map, handlers.onStop);
-  const vehicles = createVehicleLayer(map, handlers.onVehicle);
+  const vehicles = createVehicleLayer(map, handlers.onVehicle, handlers.onVehicleNews);
   const location = createUserLocation(map);
 
   /** The canvas Leaflet draws the paths on, once there is one. */

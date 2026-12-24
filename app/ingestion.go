@@ -78,6 +78,7 @@ type IngestionDaemon struct {
 	noticesUpdatedAt   any
 	gpsGaps            *GpsGapDetector
 	retryRailVisits    []railVisit
+	retryVisits        []*Obj // visits the database did not take (historywrites.go)
 
 	// fetchPage replaces the timetable download in tests.
 	fetchPage func(url string) (string, error)
@@ -429,13 +430,11 @@ func (d *IngestionDaemon) flushVisit(v *openVisit) {
 	if rec == nil {
 		return
 	}
-	d.w.await(func() {
-		d.db.recordStopVisit(rec)
-	})
+	d.saveVisits([]*Obj{rec})
 }
 
 func (d *IngestionDaemon) flushExpiredVisits(now float64) {
-	var records []*Obj
+	records := d.takeRetryVisits(now)
 	for _, k := range d.openVisits.Keys() {
 		raw, ok := d.openVisits.Get(k)
 		if !ok {
@@ -453,14 +452,7 @@ func (d *IngestionDaemon) flushExpiredVisits(now float64) {
 			}
 		}
 	}
-	if len(records) == 0 {
-		return
-	}
-	d.w.await(func() {
-		for _, rec := range records {
-			d.db.recordStopVisit(rec)
-		}
-	})
+	d.saveVisits(records)
 }
 
 func (d *IngestionDaemon) flushAllVisits() {
@@ -477,11 +469,7 @@ func (d *IngestionDaemon) flushAllVisits() {
 	if len(records) == 0 {
 		return
 	}
-	d.w.await(func() {
-		for _, rec := range records {
-			d.db.recordStopVisit(rec)
-		}
-	})
+	d.saveVisits(records)
 }
 
 // resolveObservedAt is the real observation time of a bus, or nil.
@@ -860,12 +848,8 @@ func (d *IngestionDaemon) ingestBus(lID string, b *Obj) {
 	if hasObs {
 		d.recordProcessedObservedAt(mapKey, obsVal)
 	}
-	d.w.await(func() {
-		for _, rec := range toFlush {
-			d.db.recordStopVisit(rec)
-		}
-		d.db.recordDelayLog(delayEntry)
-	})
+	d.saveVisits(toFlush)
+	d.w.await(func() { d.db.recordDelayLog(delayEntry) })
 }
 
 func canaryStopID() string {

@@ -12,13 +12,15 @@ package main
 import (
 	"context"
 	"log"
+	"math"
 	"time"
 )
 
 const (
 	railPlatformMinSightings = 5    // announcements needed before a usual platform is named
 	railPlatformMinShare     = 0.6  // and the share the most used platform must have
-	railPlatformWindowDays   = 30   // announcements older than this no longer count (the history retention)
+	railPlatformWindowDays   = 30   // a platform not announced for this long is forgotten (the history retention)
+	railPlatformKeptPerDay   = 0.9  // what a day leaves of an announcement's weight: after a month, 4 %
 	rtMaxPendingPlatforms    = 2000 // queue bound between two worker drains
 )
 
@@ -81,7 +83,9 @@ func (p *rtPoller) takeRailPlatforms() []railPlatformSighting {
 
 // writeRailPlatforms stores the queued announcements. Runs as a daemon task
 // under the worker lock.
-func (d *IngestionDaemon) writeRailPlatforms() {
+func (d *IngestionDaemon) writeRailPlatforms() { d.writeRailPlatformsCtx(context.Background()) }
+
+func (d *IngestionDaemon) writeRailPlatformsCtx(ctx context.Context) {
 	var batch []railPlatformSighting
 	for _, p := range gtfsRtPollers {
 		batch = append(batch, p.takeRailPlatforms()...)
@@ -91,7 +95,7 @@ func (d *IngestionDaemon) writeRailPlatforms() {
 	}
 	var err error
 	d.w.await(func() {
-		err = d.db.withTx(func() error {
+		err = d.db.withTxCtx(ctx, func() error {
 			for _, s := range batch {
 				d.db.recordRailPlatformLocked(s)
 			}
@@ -107,27 +111,37 @@ func (h *HistoryDB) recordRailPlatformLocked(s railPlatformSighting) {
 	if h.conn == nil {
 		return
 	}
+	// sightings is a weight and not a count: older announcements fade, or a
+	// platform used for months would stay the usual one long after a change.
 	if _, err := h.run(`INSERT INTO rail_platforms (agency_id, stop_id, line_code, direction, platform, sightings, first_seen, last_seen)
 	  VALUES (?, ?, ?, ?, ?, 1, ?, ?)
-	  ON CONFLICT(agency_id, stop_id, line_code, direction, platform) DO UPDATE SET sightings = sightings + 1, last_seen = MAX(last_seen, excluded.last_seen)`,
+	  ON CONFLICT(agency_id, stop_id, line_code, direction, platform) DO UPDATE SET
+	    sightings = faded_sightings(sightings, last_seen, excluded.last_seen) + 1, last_seen = MAX(last_seen, excluded.last_seen)`,
 		s.AgencyID, s.StopID, s.Line, float64(s.Dir), s.Platform, float64(s.Seen*1000), float64(s.Seen*1000)); err != nil {
 		log.Printf("[RailPlatforms] upsert %s/%s: %v", s.AgencyID, s.StopID, err)
 	}
 }
 
+// fadedSightings is the weight at the time `at` (ms) of n sightings last
+// brought up to date at `since`.
+func fadedSightings(n, since, at float64) float64 {
+	days := math.Floor(at/86400000) - math.Floor(since/86400000)
+	return n * math.Pow(railPlatformKeptPerDay, math.Max(0, days))
+}
+
 // usualPlatforms is, for one station and line, the usual platform per
-// direction ("0", "1"): the most announced one in the last
-// railPlatformWindowDays, when there are at least railPlatformMinSightings
-// announcements in that direction and it has railPlatformMinShare of them.
+// direction ("0", "1"): the most announced one lately, when there are at least
+// railPlatformMinSightings announcements in that direction and it has
+// railPlatformMinShare of them.
 func (h *HistoryDB) usualPlatforms(agencyID, stopID, line string) map[string]string {
 	out := map[string]string{}
 	if !h.ensureOpen() {
 		return out
 	}
-	since := float64(nowMs()) - railPlatformWindowDays*86400000
-	rows, err := h.all(`SELECT direction AS dir, platform, sightings AS n FROM rail_platforms
+	now := float64(nowMs())
+	rows, err := h.all(`SELECT direction AS dir, platform, sightings AS n, last_seen AS at FROM rail_platforms
 	  WHERE agency_id = ? AND stop_id = ? AND line_code = ? AND last_seen >= ?
-	  ORDER BY direction, sightings DESC, platform`, agencyID, stopID, line, since)
+	  ORDER BY direction, platform`, agencyID, stopID, line, now-railPlatformWindowDays*86400000)
 	if err != nil {
 		log.Printf("[RailPlatforms] usual %s/%s/%s: %v", agencyID, stopID, line, err)
 		return out
@@ -146,15 +160,15 @@ func (h *HistoryDB) usualPlatforms(agencyID, stopID, line string) map[string]str
 			byDir[dir] = a
 			order = append(order, dir)
 		}
-		n := jsNumber(r.Get("n"))
+		n := fadedSightings(jsNumber(r.Get("n")), jsNumber(r.Get("at")), now)
 		a.total += n
-		if a.platform == "" { // rows are ordered by sightings, most first
+		if n > a.top {
 			a.platform, a.top = jsString(r.Get("platform")), n
 		}
 	}
 	for _, dir := range order {
 		a := byDir[dir]
-		if a.total >= railPlatformMinSightings && a.top/a.total >= railPlatformMinShare {
+		if math.Round(a.total) >= railPlatformMinSightings && a.top/a.total >= railPlatformMinShare {
 			out[dir] = a.platform
 		}
 	}

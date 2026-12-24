@@ -466,6 +466,9 @@ func (c *SiriClient) staleArrivals(cached *siriCacheEntry) *[]any {
 		v.Set("isEstimated", true)
 		v.Set("isRealTime", false)
 		v.Set("delayBadgeText", "⚡ En ruta (Estimat)")
+		if !arrivalNow(v, nowMs()) {
+			continue
+		}
 		out = append(out, v)
 	}
 	return &out
@@ -828,9 +831,9 @@ func (c *SiriClient) getStopArrivalsOptCtx(ctx context.Context, stopID, lineRef 
 				}
 			} else if arr, ok := res.([]any); ok {
 				c.recordSuccess("arrivals")
-				p := &arr
-				c.setCache(key, &siriCacheEntry{ts: float64(nowMs()), data: p})
-				return p
+				entry := &siriCacheEntry{ts: arrivalsAskedAt(arr, float64(nowMs())), data: &arr}
+				c.setCache(key, entry)
+				return entry.data
 			}
 			if cached != nil && now-cached.ts < c.staleFallbackTtlMs {
 				return c.staleArrivals(cached)

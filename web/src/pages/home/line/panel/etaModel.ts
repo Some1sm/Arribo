@@ -36,7 +36,7 @@ export function etaModel(next: BoardDeparture | null): EtaModel {
   }
 
   const big = mins !== undefined ? (mins <= 0 ? t('stop.imminent') : mins === 1 ? '1 min' : `${mins} min`) : next.formattedStatus || clock;
-  const rawSched = next.aimedIso ? new Date(next.aimedIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : next.departureTime;
+  const rawSched = isoClock(next.aimedIso) ?? next.departureTime;
   const sched = rawSched ? formatTimeHHMM(rawSched) : null;
   let line: Segment[] = sched && sched !== clock && observed
     ? [`${t('stop.estTime')} `, { strong: clock }, ' ', { class: 'eta-sched-tag', title: t('stop.officialTitle'), parts: [`(${t('stop.official')} `, { strong: sched }, ')'] }]

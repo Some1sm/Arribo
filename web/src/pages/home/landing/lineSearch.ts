@@ -87,3 +87,5 @@ export function modeText(mode: string | undefined): string {
     default: return mode ?? '';
   }
 }
+
+export const directionsText = (n: number): string => t(n === 1 ? 'common.directionsOne' : 'common.directions', { n });

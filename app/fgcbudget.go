@@ -26,6 +26,7 @@ const (
 	fgcDayExtras    = 150 // kept for what visitors ask (accessible routes) and the monthly figures
 	fgcCountSaved   = 10  // the count is written every so many requests
 	fgcRefusedPause = 15 * time.Minute
+	fgcDaySettles   = 10 * time.Minute // into the day, before the server's own count is believed
 	fgcSlowest      = 10 * time.Minute
 	fgcQuietEvery   = 3 * time.Minute // while no train runs: the first one is seen this late at most
 	fgcFewTrains    = 6
@@ -137,7 +138,9 @@ func (b *fgcBudget) answered(raw string, status int, h http.Header, now time.Tim
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.rollLocked(now)
-	if limit, err := strconv.Atoi(h.Get("X-RateLimit-Limit")); err == nil && limit == fgcDayLimit {
+	// Its day may start a little after ours: what it says then can be yesterday's.
+	settled := now.Sub(now.UTC().Truncate(24*time.Hour)) >= fgcDaySettles
+	if limit, err := strconv.Atoi(h.Get("X-RateLimit-Limit")); err == nil && limit == fgcDayLimit && settled {
 		if left, err := strconv.Atoi(h.Get("X-RateLimit-Remaining")); err == nil && left >= 0 && left <= limit {
 			b.used = max(b.used, limit-left)
 		}

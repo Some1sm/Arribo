@@ -13,6 +13,8 @@ export interface ComboboxOptions {
   listboxLabel?: string | null;
   liveRegion?: HTMLElement | null;
   onSelect?: (option: HTMLElement, event: Event) => void;
+  /** Enter without a marked option. True when it was dealt with: the list is of an older text. */
+  onEnter?: () => boolean;
   onOpen?: () => void;
   onClose?: () => void;
 }
@@ -36,6 +38,7 @@ export function attachCombobox(config: ComboboxOptions) {
     useDisplayToggle = false,
     selectFirstOnEnter = false,
     onSelect,
+    onEnter,
     onOpen,
     onClose,
   } = config;
@@ -163,6 +166,10 @@ export function attachCombobox(config: ComboboxOptions) {
       } else {
         setActiveIndex(activeIndex > 0 ? activeIndex - 1 : count - 1);
       }
+      return;
+    }
+    if (e.key === 'Enter' && !(opened && query()[activeIndex]) && onEnter?.()) {
+      e.preventDefault();
       return;
     }
     if (!opened) return;

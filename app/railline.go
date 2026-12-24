@@ -13,6 +13,7 @@ package main
 import (
 	"context"
 	"log"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -453,8 +454,8 @@ func railLineTrains(info operatorInfo, code, ref, direction string, headsign map
 			}
 			t.Set("lineId", ref)
 			t.Set("direction", strOrNil(dir))
-			dest := ""
-			if v.DirectionID >= 0 {
+			dest := v.headsign // a train can end before the line does
+			if dest == "" && v.DirectionID >= 0 {
 				dest = headsign[v.DirectionID]
 			}
 			t.Set("destination", strOrNil(dest))
@@ -563,6 +564,22 @@ func findNearestProfileStop(prof *rtLineProfile, stop rtLineStop, maxKm float64)
 	return best, true
 }
 
+// lineDirectionAsked is the direction as it was asked for when the line has it,
+// "both", or none: it is part of the key of a shared request.
+func lineDirectionAsked(op *rtCatalogOp, code, asked string) string {
+	if asked == "0" || asked == "1" || asked == "both" {
+		return asked
+	}
+	if prof := op.Profiles[code]; prof != nil {
+		for _, d := range prof.Directions {
+			if strconv.Itoa(d.DirectionID) == asked {
+				return asked
+			}
+		}
+	}
+	return ""
+}
+
 // railDepartures serves /api/line/<agency>:<code>/stop/:stopId/departures:
 // the timetable's next departures from the worker, with live delays added
 // here from the pollers' snapshot.
@@ -576,7 +593,7 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 	}
 	direction := ""
 	if v := qv(q, "direction"); !isUndef(v) {
-		direction = jsTrim(jsString(v))
+		direction = lineDirectionAsked(op, code, jsTrim(jsString(v)))
 	}
 	now := time.UnixMilli(nowMs())
 	reqCtx := context.Background()

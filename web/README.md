@@ -43,7 +43,10 @@ by git: never edit it. It refuses a folder that holds anything else.
 
 The worker keeps the shell of one build in its own cache and the last catalogue and stop-search
 answers for offline use (32 per endpoint, 24 hours). Live arrivals, fleet and planner answers are
-never cached. A new version waits until the user accepts it.
+never cached. A new version waits until the user accepts it. When the server answers 5xx (a restart),
+the saved page or list is given if there is one.
+
+Times and days of timetables and figures are Catalonia's, never the device's: `shared/catalanTime.ts`.
 
 ## Add a page
 
@@ -115,7 +118,7 @@ If the start-up script should fetch the map ahead, list it in `scripts/prerender
 
 ```ts
 const request = new LatestRequest();              // one per search box or board
-const data = await request.json<T>(url);          // aborts the previous call; 15 s timeout
+const data = await request.json<T>(url);          // aborts the previous call; 15 s timeout (`timeoutMs`)
 // catch: if (isAbortError(err)) return;
 const lines = await fetchShared<T>('key', url, { ttlMs: 60000 });   // null on an HTTP error
 onSettled(() => () => request.dispose());

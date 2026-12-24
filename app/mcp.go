@@ -450,6 +450,12 @@ func (s *Server) mcpHandleToolCall(q *xreq, id any, params *Obj) *Obj {
 		return answer
 	}
 	switch name {
+	case "get_punctuality_summary", "get_recent_incidents", "get_gps_gaps": // they read the history
+		if s.limiter.spend(kindAnalytics, clientKey(q.ip)) > 0 {
+			return mcpErrObj(id, -32029, "Too many requests; retry shortly.")
+		}
+	}
+	switch name {
 	case "get_service_health":
 		if errMsg := mcpRejectUnknownKeys(args); errMsg != "" {
 			return mcpErrObj(id, -32602, errMsg)

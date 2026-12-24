@@ -22,6 +22,7 @@ import (
 const (
 	catGeocodeCacheTTL       = 15 * time.Minute
 	catGeocodeCacheMax       = 512
+	catGeocodeKeep           = 6                       // The most any caller asks for
 	catGeocodeMinGap         = 1050 * time.Millisecond // Nominatim usage policy: max 1 req/sec
 	catGeocodeMaxWait        = 2 * time.Second         // Fail fast to local fallbacks when queue wait exceeds cap
 	catGeocodeMaxWaiters     = 2                       // Max queued waiters behind the active Nominatim slot
@@ -114,6 +115,8 @@ func (s *Server) hGeocode(q *xreq, res *xres) error {
 	return nil
 }
 
+// geocodeCataloniaWithAwait searches an address. All that was found is kept, and
+// limit cuts only the answer: a trip asks for one, the search box for six.
 func (s *Server) geocodeCataloniaWithAwait(ctx context.Context, query string, limit int, awaitFn func(func())) []geocodeHit {
 	query = truncateGeocodeQuery(strings.TrimSpace(query))
 	key := foldStationName(query)
@@ -130,15 +133,18 @@ func (s *Server) geocodeCataloniaWithAwait(ctx context.Context, query string, li
 		return ent.hits
 	}
 	geocodeMu.Unlock()
+	if !mayAskAddress(ctx) {
+		return nil
+	}
 
 	var hits []geocodeHit
 	// 1. Try Catalonia-bounded Nominatim for real street addresses & places.
 	var nomHits []geocodeHit
 	var err error
 	if awaitFn != nil {
-		awaitFn(func() { nomHits, err = fetchNominatimCatalonia(ctx, query, limit) })
+		awaitFn(func() { nomHits, err = fetchNominatimCatalonia(ctx, query, catGeocodeKeep) })
 	} else {
-		nomHits, err = fetchNominatimCatalonia(ctx, query, limit)
+		nomHits, err = fetchNominatimCatalonia(ctx, query, catGeocodeKeep)
 	}
 	if err == nil && len(nomHits) > 0 {
 		hits = append(hits, nomHits...)
@@ -146,7 +152,7 @@ func (s *Server) geocodeCataloniaWithAwait(ctx context.Context, query string, li
 
 	// 2. Fallback / supplement with Catalonia-wide Photon street search if Nominatim returned few/no hits.
 	if len(hits) < 3 && s != nil {
-		if streets, serr := s.searchStreets(query, 4); serr == nil {
+		if streets, serr := s.searchStreets(ctx, query, 4); serr == nil {
 			for _, st := range streets {
 				lat, lon := st.Num("lat"), st.Num("lon")
 				if lat == 0 && lon == 0 {
@@ -171,7 +177,7 @@ func (s *Server) geocodeCataloniaWithAwait(ctx context.Context, query string, li
 	}
 
 	// 3. Also include top matching catalog stations/stops (e.g. "Sants", "Pl. Catalunya").
-	if len(hits) < limit {
+	if len(hits) < catGeocodeKeep {
 		for _, raw := range searchCatalogStops(query, 3) {
 			o, _ := raw.(*Obj)
 			if o == nil {
@@ -193,16 +199,12 @@ func (s *Server) geocodeCataloniaWithAwait(ctx context.Context, query string, li
 		}
 	}
 
-	if len(hits) > limit {
-		hits = hits[:limit]
+	if len(hits) > catGeocodeKeep {
+		hits = hits[:catGeocodeKeep]
 	}
 
-	skipCache := ctx.Err() != nil ||
-		errors.Is(err, context.Canceled) ||
-		errors.Is(err, context.DeadlineExceeded) ||
-		errors.Is(err, errGeocodeQueueBusy)
-
-	if !skipCache {
+	// An answer without Nominatim's part is not kept for those who ask later.
+	if ctx.Err() == nil && err == nil {
 		geocodeMu.Lock()
 		if len(geocodeCache) >= catGeocodeCacheMax {
 			for k, v := range geocodeCache {
@@ -216,6 +218,9 @@ func (s *Server) geocodeCataloniaWithAwait(ctx context.Context, query string, li
 		}
 		geocodeCache[key] = geocodeCacheEntry{at: now, hits: hits}
 		geocodeMu.Unlock()
+	}
+	if len(hits) > limit {
+		hits = hits[:limit]
 	}
 	return hits
 }
@@ -486,14 +491,14 @@ func firstNonEmpty(vals ...string) string {
 
 // searchStreets is `await streetGeocoder.searchStreets(q, limit)`; a thrown
 // error comes back as err.
-func (s *Server) searchStreets(query string, limit int) (out []*Obj, err error) {
-	s.searchAside(query, limit, func(found []*Obj, e error) { out, err = found, e }, nil)
+func (s *Server) searchStreets(ctx context.Context, query string, limit int) (out []*Obj, err error) {
+	s.searchAside(ctx, query, limit, func(found []*Obj, e error) { out, err = found, e }, nil)
 	return out, err
 }
 
 // searchAside looks up streets (query != "") without holding the World, after
 // first, which must not read anything the World guards.
-func (s *Server) searchAside(query string, limit int, done func([]*Obj, error), first func()) {
+func (s *Server) searchAside(ctx context.Context, query string, limit int, done func([]*Obj, error), first func()) {
 	var catalog func() []*Obj
 	if query != "" && !streetGeocoder.hasCatalog() {
 		stops := s.allStops()
@@ -507,7 +512,7 @@ func (s *Server) searchAside(query string, limit int, done func([]*Obj, error), 
 			return
 		}
 		var out []*Obj
-		err := tryJS(func() { out = streetGeocoder.searchStreets(query, limit, catalog) })
+		err := tryJS(func() { out = streetGeocoder.searchFor(ctx, query, limit, catalog) })
 		done(out, err)
 	})
 }

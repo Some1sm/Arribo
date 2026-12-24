@@ -13,7 +13,7 @@ import { connectivity } from '../../../shared/pwa';
 import { catalogLine } from './catalog';
 import { checkUpstream, isStreaming, isTabVisible, onFleet, onWake } from './fleet';
 import { countVehicles, mergeFleet, stopsInView, type VehicleCounts } from './fleetMerge';
-import { routeNow, setDirection } from './route';
+import { routeNow, setDirection, settleDirection } from './route';
 import { chimeIfEnabled } from './sound';
 
 const POLL_S = 20;
@@ -85,7 +85,11 @@ let targets: Record<string, string> = {};
 let sequence = 0;
 let running: string | null = null;
 let left = POLL_S;
-let lastChime: string | null = null;
+/** The visit in which the visitor picked a stop. */
+let pickedIn = -1;
+/** Each vehicle that rang at a stop, and when. */
+const chimed = new Map<string, number>();
+const CHIME_AGAIN_MS = 15 * 60_000;
 
 let answered = () => {};
 /** Resolves after the first try at a line, answered or not. */
@@ -216,6 +220,7 @@ export function chooseTarget(wanted: string): void {
   try { localStorage.setItem(TARGETS_KEY, JSON.stringify(targets)); } catch { /* this visit only */ }
   setTarget(id);
   setSaved(id);
+  pickedIn = routeNow().visit;
   publishKnownArrivals(id);
   void refresh(false);
 }
@@ -265,7 +270,14 @@ export async function refresh(fit = false, background = false): Promise<void> {
     remember(lineCache, `${line}_${direction}`, data, LINE_CACHE);
     const targetId = publishView(line, direction, data, fit);
     publishVehicles(data.activeBuses ?? []);
-    if (autoDirection && !data.activeBuses?.some((v) => !v.stale)) void findActiveDirection(line, direction, data, visit);
+    if (autoDirection) {
+      // Once, as the line opens. Later it would take the page from under whoever reads it.
+      settleDirection();
+      const picked = pickedIn === visit ? savedTarget() : null;
+      if (picked ? !shown?.stops.some((s) => stopId(s) === picked) : !data.activeBuses?.some((v) => !v.stale)) {
+        void findDirection(line, direction, data, visit, picked);
+      }
+    }
 
     const targetStop = () => shown?.stops.find((s) => stopId(s) === targetId) ?? shown?.stops[0];
     if (station) {
@@ -298,29 +310,39 @@ export async function refresh(fit = false, background = false): Promise<void> {
 
 /** Once per approach: a vehicle is at most three minutes from the target stop. */
 function chimeWhenNear(targetId: string | null): void {
-  const near = vehicles.some((v) =>
-    String(v.toStopId || v.nextStopId) === String(targetId) && v.secondsToNextStop && v.secondsToNextStop <= 180);
-  if (!near || lastChime === targetId) return;
-  lastChime = targetId;
-  chimeIfEnabled();
+  const now = Date.now();
+  for (const [key, at] of chimed) if (now - at > CHIME_AGAIN_MS) chimed.delete(key);
+  const near = vehicles
+    .filter((v) => String(v.toStopId || v.nextStopId) === String(targetId) && v.secondsToNextStop && v.secondsToNextStop <= 180)
+    .map((v) => `${targetId}|${v.vehicleId || v.tripId || ''}`);
+  const fresh = near.some((key) => !chimed.has(key));
+  for (const key of near) chimed.set(key, now);
+  if (fresh) chimeIfEnabled();
 }
 
-/** Nobody chose the direction and it has no vehicles: if exactly one other has, show that one. */
-async function findActiveDirection(line: string, direction: string, data: LineData, visit: number): Promise<void> {
+/**
+ * Nobody chose the direction and it has no vehicles: if exactly one other has, show that one.
+ * With a stop the visitor picked, it is the one that has the stop.
+ */
+async function findDirection(line: string, direction: string, data: LineData, visit: number, picked: string | null): Promise<void> {
   const known = catalogLine(line)?.directions ?? data.directions ?? [];
   const others = [...new Set(known.map((d) => String(d.dirId)))].filter((d) => d !== 'both' && d !== direction);
   if (!others.length) return;
   try {
     const answers = await directionRequest.allSettled<Answer<LineData>>(others.map((d) => linePath(line, `?direction=${d}`)));
     const now = routeNow();
-    if (now.visit !== visit || now.direction !== direction) return;
+    if (now.visit !== visit || now.direction !== direction || (!picked && pickedIn === visit)) return;
     const active = others.filter((d, i) => {
       const answer = answers[i];
       const found = answer?.status === 'fulfilled' && answer.value.success ? answer.value.data : null;
       if (found) remember(lineCache, `${line}_${d}`, found, LINE_CACHE);
-      return found?.activeBuses?.some((v) => !v.stale);
+      return picked
+        ? found && stopsInView(found, d).some((s) => stopId(s) === picked)
+        : found?.activeBuses?.some((v) => !v.stale);
     });
-    if (active.length === 1) setDirection(active[0]!);
+    if (active.length !== 1) return;
+    if (picked) targets = { ...targets, [`${line}_${active[0]}`]: picked };
+    setDirection(active[0]!);
   } catch { /* superseded: the visitor moved on */ }
 }
 

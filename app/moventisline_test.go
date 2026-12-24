@@ -108,8 +108,8 @@ func TestMovLateBusPastScheduledTimeInfersPriorSlot(t *testing.T) {
 		t.Fatalf("expected 3 departures (16:48 live + 17:13 + 17:58), got %d: %s", len(deps), toJSON(deps))
 	}
 	live := deps[0].(*Obj)
-	if jsString(live.Get("scheduledTime")) != "16:28" || live.Num("delayMins") != 20 || jsString(live.Get("delayStatus")) != "delayed" {
-		t.Fatalf("expected inferred 16:28 (+20 min, delayed), got: %s", toJSON(live))
+	if live.Get("scheduledTime") != nil || jsString(live.Get("delaySource")) != "inferred" || live.Num("delayMins") != 20 || jsString(live.Get("delayStatus")) != "delayed" {
+		t.Fatalf("expected +20 min against an inferred 16:28, without calling it official, got: %s", toJSON(live))
 	}
 	if jsString(deps[1].(*Obj).Get("departureTime")) != "17:13" || jsString(deps[2].(*Obj).Get("departureTime")) != "17:58" {
 		t.Fatalf("expected 17:13 and 17:58 theoretical slots, got: %s", toJSON(deps[1:]))
@@ -211,8 +211,8 @@ func TestMovArrivingNowInfersDelayFromCachedSchedule(t *testing.T) {
 		t.Fatalf("expected 3 departures (08:38 live, 09:14 live, 09:51 sched), got %d: %s", len(deps), toJSON(deps))
 	}
 	first := deps[0].(*Obj)
-	if first.Num("minutesAway") != 0 || jsString(first.Get("scheduledTime")) != "08:21" || first.Num("delayMins") != 17 || jsString(first.Get("delayStatus")) != "delayed" {
-		t.Fatalf("arriving-now bus expected sched 08:21 (+17 min delayed), got: %s", toJSON(first))
+	if first.Num("minutesAway") != 0 || first.Get("scheduledTime") != nil || jsString(first.Get("delaySource")) != "inferred" || first.Num("delayMins") != 17 || jsString(first.Get("delayStatus")) != "delayed" {
+		t.Fatalf("arriving-now bus expected +17 min against an inferred 08:21, got: %s", toJSON(first))
 	}
 	second := deps[1].(*Obj)
 	if jsString(second.Get("scheduledTime")) != "09:06" || second.Num("delayMins") != 8 || jsString(second.Get("delayStatus")) != "delayed" {
@@ -308,7 +308,7 @@ func TestMovAmbGpsStopDepsSuppressesSameScheduledTripEvenOver3MinGap(t *testing.
 	ambVehLive.Store(ap)
 	t.Cleanup(func() { ambVehLive.Store(nil) })
 
-	ambDeps, _ := movAmbGpsStopDeps(p, 53, "C-10", 7001, routes, claimed, now)
+	ambDeps, _ := movAmbGpsStopDeps(p, 53, "C-10", 7001, routes, nil, claimed, now)
 	if len(ambDeps) != 0 {
 		t.Fatalf("expected AMB estimate matching already-claimed 17:15 slot to be suppressed, got %s", toJSON(ambDeps))
 	}
@@ -766,7 +766,7 @@ func TestMovAmbGpsStopDepsSuppressesOnlyMatchedSlot(t *testing.T) {
 		// Even when neighbouring 10:10 is already in claimed (e.g. from Pass 2),
 		// the late AMB GPS bus matching 10:00 must NOT be suppressed and must claim only 10:00.
 		existingClaimed := []movClaimed{{dir: "0", at: slot1010}}
-		ambDeps, newClaimed := movAmbGpsStopDeps(p, lineID, "TESTAMB", stopID, routes, existingClaimed, now)
+		ambDeps, newClaimed := movAmbGpsStopDeps(p, lineID, "TESTAMB", stopID, routes, nil, existingClaimed, now)
 		if len(ambDeps) != 1 {
 			t.Fatalf("%s: expected 1 AMB dep (not suppressed by 10:10 neighbour), got %d: %s", tc.name, len(ambDeps), toJSON(ambDeps))
 		}
@@ -788,14 +788,14 @@ func TestMovAmbGpsStopDepsSuppressesOnlyMatchedSlot(t *testing.T) {
 		"testamb": {{Line: "TESTAMB", Dir: 1, Lat: lat, Lon: lon, VehID: "9001", ObservedAt: now, SpeedKmh: 30}},
 	}})
 	ambVehLive.Store(ap)
-	unmatchedDeps, unmatchedClaimed := movAmbGpsStopDeps(nil, lineID, "TESTAMB", stopID, routes, nil, now)
+	unmatchedDeps, unmatchedClaimed := movAmbGpsStopDeps(nil, lineID, "TESTAMB", stopID, routes, nil, nil, now)
 	if len(unmatchedDeps) != 1 {
 		t.Fatalf("unmatched AMB: expected 1 dep, got %d", len(unmatchedDeps))
 	}
 	if !movTimeClaimed("0", slot1010, unmatchedClaimed) {
 		t.Fatalf("unmatched AMB: expected 10:08 observed arrival to claim 10:10 via 180s fallback")
 	}
-	if dupDeps, _ := movAmbGpsStopDeps(nil, lineID, "TESTAMB", stopID, routes, []movClaimed{{dir: "0", at: slot1010}}, now); len(dupDeps) != 0 {
+	if dupDeps, _ := movAmbGpsStopDeps(nil, lineID, "TESTAMB", stopID, routes, nil, []movClaimed{{dir: "0", at: slot1010}}, now); len(dupDeps) != 0 {
 		t.Fatalf("unmatched AMB: expected existing claim within 180s of observed at to suppress duplicate, got %s", toJSON(dupDeps))
 	}
 }
@@ -1439,7 +1439,7 @@ func TestMovStopDeparturesAndAmbGpsBranches(t *testing.T) {
 	t.Run("amb_gps_stop_deps_branches", func(t *testing.T) {
 		// nil ambVehLive -> nil
 		ambVehLive.Store(nil)
-		if deps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7101, routes, nil, now); len(deps) != 0 {
+		if deps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7101, routes, nil, nil, now); len(deps) != 0 {
 			t.Fatalf("expected nil when ambVehLive is nil")
 		}
 
@@ -1447,7 +1447,7 @@ func TestMovStopDeparturesAndAmbGpsBranches(t *testing.T) {
 		ap := &ambVehPoller{}
 		ap.snap.Store(&ambVehSnapshot{At: now.Add(-ambVehMaxAge - time.Minute)})
 		ambVehLive.Store(ap)
-		if deps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7101, routes, nil, now); len(deps) != 0 {
+		if deps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7101, routes, nil, nil, now); len(deps) != 0 {
 			t.Fatalf("expected nil for stale ambVeh snapshot")
 		}
 
@@ -1463,7 +1463,7 @@ func TestMovStopDeparturesAndAmbGpsBranches(t *testing.T) {
 				},
 			},
 		})
-		deps, claimed := movAmbGpsStopDeps(nil, 53, "C-10", 7101, routes, nil, now)
+		deps, claimed := movAmbGpsStopDeps(nil, 53, "C-10", 7101, routes, nil, nil, now)
 		if len(deps) != 1 || len(claimed) != 1 {
 			t.Fatalf("expected 1 AMB GPS departure, got deps=%d claimed=%d (%s)", len(deps), len(claimed), toJSON(deps))
 		}
@@ -1472,7 +1472,7 @@ func TestMovStopDeparturesAndAmbGpsBranches(t *testing.T) {
 			t.Fatalf("unexpected AMB GPS dep: %s", toJSON(d0))
 		}
 		// Calling again with claimed suppresses duplicate.
-		deps2, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7101, routes, claimed, now)
+		deps2, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7101, routes, nil, claimed, now)
 		if len(deps2) != 0 {
 			t.Fatalf("expected already-claimed AMB GPS dep to be suppressed, got %d", len(deps2))
 		}
@@ -2025,7 +2025,7 @@ func TestMovStopDeparturesFallbacksAndAmbGpsEdgeCases(t *testing.T) {
 		// Empty line lookup -> nil.
 		ap.snap.Store(&ambVehSnapshot{At: now, ByLine: map[string][]ambVeh{"c30": {{Line: "C-30", Dir: 1}}}})
 		ambVehLive.Store(ap)
-		if deps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7102, routes, nil, now); len(deps) != 0 {
+		if deps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7102, routes, nil, nil, now); len(deps) != 0 {
 			t.Fatalf("expected nil when line absent from ByLine")
 		}
 
@@ -2063,7 +2063,7 @@ func TestMovStopDeparturesFallbacksAndAmbGpsEdgeCases(t *testing.T) {
 				},
 			},
 		})
-		deps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7102, allRoutes, nil, now)
+		deps, _ := movAmbGpsStopDeps(nil, 53, "C-10", 7102, allRoutes, nil, nil, now)
 		if len(deps) != 2 {
 			t.Fatalf("expected 2 valid AMB GPS deps (V_ZERO_OBS + V_CLAMP0), got %d: %s", len(deps), toJSON(deps))
 		}

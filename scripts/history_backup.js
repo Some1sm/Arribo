@@ -146,7 +146,10 @@ function verify(file) {
     const tables = new Set(
       db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name)
     );
-    const { user_version: format } = db.prepare('PRAGMA user_version').get();
+    let { user_version: format } = db.prepare('PRAGMA user_version').get();
+    // The text of a `.dump` (borgmatic's nightly copy) leaves the number out;
+    // the server writes it back when it opens the file.
+    if (format === 0 && REQUIRED_TABLES.every(name => tables.has(name))) format = COMPACT_FORMAT;
     if (format !== 0 && format !== COMPACT_FORMAT) {
       throw new Error(format === -COMPACT_FORMAT
         ? 'Unfinished output of arribo migrate: run the same command again to finish it'

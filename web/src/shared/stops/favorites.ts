@@ -40,8 +40,16 @@ function load<T extends { id: string }>(key: string, limit: number): T[] {
   }
 }
 
+/** Storage full or off: from then on the lists are only this page's. */
+let kept = true;
+const stored = () => kept;
+
 function persist(key: string, value: unknown): void {
-  try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* this page only */ }
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    kept = false;
+  }
 }
 
 /** A favourite saved before its line changed code. */
@@ -69,6 +77,17 @@ export function createFavorites() {
     setLines(next);
   };
   const stopIndex = (id: string) => stopList.findIndex((s) => String(s.id).trim() === id || String(s.code).trim() === id);
+  // Another tab may have changed them since: each change starts from what is stored.
+  const reload = () => {
+    if (!stored()) return;
+    stopList = load<FavoriteStop>(FAV_STOPS_KEY, 100);
+    lineList = load<FavoriteLine>(FAV_LINES_KEY, 50).map(present);
+    setStops(stopList);
+    setLines(lineList);
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', (e) => { if (e.key === FAV_STOPS_KEY || e.key === FAV_LINES_KEY || e.key === null) reload(); });
+  }
   const lower = (v: unknown) => String(v || '').trim().toLowerCase();
 
   return {
@@ -87,6 +106,7 @@ export function createFavorites() {
     /** Returns true when the stop is now a favourite. */
     toggleStop(stopId: unknown, name = '', stopLines: unknown[] = [], page = ''): boolean {
       if (!stopId) return false;
+      reload();
       const id = String(stopId).trim();
       const index = stopIndex(id);
       if (index >= 0) {
@@ -106,6 +126,7 @@ export function createFavorites() {
     /** Returns true when the line is now a favourite. */
     toggleLine(lineId: unknown, key: string = String(lineId ?? '').trim(), meta: LineMeta = {}): boolean {
       if (!lineId) return false;
+      reload();
       const index = lineList.findIndex((l) => lower(l.id) === lower(key) || lower(l.id) === lower(lineId));
       if (index >= 0) {
         saveLines(lineList.filter((_, i) => i !== index));

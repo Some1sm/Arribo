@@ -9,7 +9,7 @@ import { codeOf, lineOf, type LineColors } from '../common/colors';
 import { LineBadge } from '../common/LineBadge';
 import { TableScroll } from '../common/TableScroll';
 import { delayColor, hh, signedMin } from '../common/text';
-import type { HeatRules } from './heat';
+import { bandOf, severeFrom, type HeatRules } from './heat';
 import { Rich } from '../common/Rich';
 import { enough } from '../common/sample';
 
@@ -95,7 +95,7 @@ function StopBody(props: BodyProps & { stop: StopDelay; hour: number | null }) {
             <Kpi label={t('dades.modalSamples')} value={cell().sampleCount || 0} />
             <Kpi label={t('dades.colMaxDelay')} value={signedMin(cell().maxDelay)} />
             <Kpi
-              label={t('dades.modalSevereTrips')}
+              label={t('dades.modalSevereTrips', { mins: bandOf(props.stop, props.rules).severe })}
               value={hasSevere() ? `${severe()}%` : '—'}
               class={hasSevere() && severe()! >= 30 ? 'severe' : hasSevere() && severe()! >= 15 ? 'warning' : 'ok'}
             />
@@ -115,7 +115,7 @@ function StopBody(props: BodyProps & { stop: StopDelay; hour: number | null }) {
               <th scope="col">{t('dades.modalColSamples')}</th>
               <th scope="col">{t('dades.modalColAvgMin')}</th>
               <th scope="col">{t('dades.modalColMaxMin')}</th>
-              <th scope="col">{t('dades.modalColSevere')}</th>
+              <th scope="col">{t('dades.modalColSevere', { mins: bandOf(props.stop, props.rules).severe })}</th>
             </tr>
           </thead>
           <tbody>
@@ -159,6 +159,10 @@ function atHour(stops: readonly StopDelay[], hour: number) {
 function HourBody(props: BodyProps & { hour: number }) {
   const rows = createMemo(() => atHour(props.stops, props.hour));
   const title = () => t('dades.modalHourTitle', { h: hh(props.hour) });
+  const severe = () => {
+    const mins = severeFrom(rows().map((r) => r.stop), props.rules);
+    return mins === null ? t('dades.modalColSevereMixed') : t('dades.modalColSevere', { mins });
+  };
   return (
     <>
       <div class="stop-drilldown-hint">{t('dades.modalClickStopHint')}</div>
@@ -172,7 +176,7 @@ function HourBody(props: BodyProps & { hour: number }) {
               <th scope="col">{t('dades.modalColSamples')}</th>
               <th scope="col">{t('dades.peakAvgDelay')}</th>
               <th scope="col">{t('dades.colMaxDelay')}</th>
-              <th scope="col">{t('dades.modalColSevere')}</th>
+              <th scope="col">{severe()}</th>
             </tr>
           </thead>
           <tbody>

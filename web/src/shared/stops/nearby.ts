@@ -30,9 +30,19 @@ export function zoneName(zone: Zone): string {
   return zone.label || t('stopFeat.nearbyDefault');
 }
 
+/** Longer than a minute, which is how often they are asked. */
+const OLD_MS = 90_000;
+const NEW_MS = 10_000;
+
 export function createNearby() {
   const [state, setState] = createSignal<NearbyState>({ status: 'closed' });
   const request = new LatestRequest();
+  let shownAt = 0;
+  const ask = (zone: Zone) => request.json<NearbyStopsResponse>(nearbyStopsUrl(zone.lat, zone.lon, zone.radius, 24)).then((res) => {
+    const stops = res?.stops ?? [];
+    shownAt = Date.now();
+    setState(stops.length ? { status: 'stops', stops, ...zone } : { status: 'empty', ...zone });
+  });
 
   return {
     state,
@@ -51,14 +61,22 @@ export function createNearby() {
       };
       setState({ status: 'loading', ...zone });
       try {
-        const res = await request.json<NearbyStopsResponse>(nearbyStopsUrl(lat, lon, zone.radius, 24));
-        const stops = res?.stops ?? [];
-        setState(stops.length ? { status: 'stops', stops, ...zone } : { status: 'empty', ...zone });
+        await ask(zone);
       } catch (err) {
         if (isAbortError(err)) return;
         console.error('Nearby stops fetch error:', err);
         setState({ status: 'error', ...zone });
       }
+    },
+    /** Asks for the minutes of the stops on the screen again. */
+    async refresh(now: NearbyState): Promise<void> {
+      if (now.status !== 'stops' || Date.now() - shownAt < NEW_MS) return;
+      const { status: _status, stops, ...zone } = now;
+      // Minutes counted before a pause are not shown while the new ones come.
+      if (Date.now() - shownAt > OLD_MS && stops.some((s) => s.departures?.length)) {
+        setState({ status: 'stops', stops: stops.map((s) => ({ ...s, departures: [] })), ...zone });
+      }
+      await ask(zone).catch(() => { /* asked again in a minute */ });
     },
   };
 }

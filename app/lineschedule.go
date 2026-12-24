@@ -1304,14 +1304,21 @@ func buildMoventisGencatSchedule(info operatorInfo, code, reqStopID string, now 
 }
 
 func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalogOp, code, reqStopID string, now time.Time) *Obj {
+	out, _ := railLineSchedule(ctx, info, op, code, reqStopID, now)
+	return out
+}
+
+// railLineSchedule is the timetable of a line at a stop: nil when it has none,
+// an error when it could not be read.
+func railLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalogOp, code, reqStopID string, now time.Time) (*Obj, error) {
 	if info.ID == movAgencyID {
 		if bundled := buildMoventisGencatSchedule(info, code, reqStopID, now); bundled != nil {
-			return bundled
+			return bundled, nil
 		}
 	}
 	prof := op.Profiles[code]
 	if prof == nil || len(prof.Directions) == 0 {
-		return nil
+		return nil, nil
 	}
 	var route rtRoute
 	for _, r := range op.Lines {
@@ -1335,12 +1342,12 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 			queryCode = gbCode
 			schedProf = gbProf
 		} else {
-			return nil
+			return nil, nil
 		}
 	}
 	tt, err := sharedRailTT.get(ttAgency)
 	if err != nil || tt == nil {
-		return nil
+		return nil, nil
 	}
 
 	horizon := tt.feedHorizon(ctx)
@@ -1384,7 +1391,7 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 		dirParam := d.DirectionID
 		batch, err := tt.loadStopScheduleBatch(ctx, queryCode, targetStop.ID, dirParam)
 		if err != nil {
-			batch = nil
+			return nil, err // not a line without departures
 		}
 		wkSecs, exp1 := batch.weekdaySecsForHorizon(weekdayDates, feedExpired)
 		// If no stop was explicitly picked and the longest-trip first stop is a
@@ -1452,50 +1459,5 @@ func buildRailLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalog
 		out.Set("missingDays", stringSliceToAny(gaps))
 	}
 	today.note(out)
-	return out
-}
-
-func (s *Server) hLineSchedule(q *xreq, res *xres) error {
-	lineID := jsTrim(jsString(q.params.Get("lineId")))
-	stopID := jsTrim(qvStr(q, "stopId"))
-	if lineID == "" {
-		res.status = 400
-		res.json(O("success", false, "error", "Missing lineId"))
-		return nil
-	}
-	now := time.UnixMilli(nowMs())
-	cacheKey := scheduleCacheKey(lineID, stopID, now)
-	if data, hit := cachedSchedule(cacheKey, now); hit {
-		res.h.Set("Cache-Control", "public, max-age=120")
-		res.json(O("success", true, "data", data))
-		return nil
-	}
-
-	var data *Obj
-	if info, op, code, ok := railLineRef(lineID); ok {
-		run := func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			data = buildRailLineSchedule(ctx, info, op, code, stopID, now)
-			cancel()
-		}
-		if s != nil && s.w != nil {
-			s.w.await(run)
-		} else {
-			run()
-		}
-	} else {
-		data = s.buildMataroLineSchedule(lineID, stopID, now)
-	}
-
-	if data == nil {
-		res.status = 404
-		res.json(O("success", false, "error", "Schedule not available for this line"))
-		return nil
-	}
-
-	keepSchedule(cacheKey, data, now)
-
-	res.h.Set("Cache-Control", "public, max-age=120")
-	res.json(O("success", true, "data", data))
-	return nil
+	return out, nil
 }

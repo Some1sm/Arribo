@@ -16,9 +16,15 @@ export interface ScopeInput {
   network: NetworkResponse | null;
   moventis: Moventis | null;
   hours: number;
+  /** The other operators' figures: on their way, or not to be had. */
+  others?: Others;
 }
 
+export type Others = 'here' | 'pending' | 'missing';
+
 export type Model =
+  /** The scope's operator is one of those on their way. */
+  | { kind: 'pending' }
   /** Moventis is followed but has no delays yet: its lines only. */
   | { kind: 'moventis-warming'; moventis: Moventis | null }
   /** A train scope without its figures: say so, never show Mataró's report under its name. */
@@ -34,8 +40,15 @@ export interface ReportModel {
   lines: LineDelay[];
   stops: StopDelay[];
   bottlenecks: StopDelay[];
+  /** More than `stops` when an operator sends its hundred worst only. */
+  stopsTotal: number;
+  bottlenecksTotal: number;
   agencies: AgencyStats[];
 }
+
+/** Mataró's; every other operator sends its own. */
+export const MATARO_BOTTLENECK_MINS = 1.5;
+const bottleneckMins = (o: NetworkOperator) => o.bottleneckRule?.avgDelayMins ?? o.onTimeMaxMins ?? 3;
 
 export const railOpInScope = (network: NetworkResponse | null, dadesScope: DadesScope, xarxa: string): NetworkOperator | null =>
   (dadesScope === 'rail' && network?.operators?.find((o) => o.agencyId === xarxa)) || null;
@@ -56,12 +69,14 @@ export function buildModel(input: ScopeInput): Model {
   const { dadesScope, moventis, hours } = input;
   let report: JournalismReport | OperatorReport = input.report;
   if (dadesScope === 'est') {
+    if (!moventis && input.others === 'pending') return { kind: 'pending' };
+    if (!moventis && input.others === 'missing') return { kind: 'rail-missing' };
     if (!moventis || !((moventis.delays?.summary?.observations ?? 0) > 0)) return { kind: 'moventis-warming', moventis };
     report = moventisReport(moventis, hours);
   } else {
     const railOp = railOpInScope(input.network, dadesScope, input.xarxa);
     if (railOp) report = railReport(railOp, hours);
-    else if (dadesScope === 'rail') return { kind: 'rail-missing' };
+    else if (dadesScope === 'rail') return { kind: input.others === 'pending' ? 'pending' : 'rail-missing' };
   }
 
   const netOps = dadesScope === 'all' ? networkOps(input.network, moventis, hours) : [];
@@ -69,11 +84,16 @@ export function buildModel(input: ScopeInput): Model {
   const busMax = railOp?.onTimeMaxMins ?? 3;
   const bus = <T extends { agencyId?: string; onTimeMaxMins?: number }>(x: T) =>
     ({ ...x, agencyId: x.agencyId || 'mataro', tier: 'measured' as Tier, onTimeMaxMins: x.onTimeMaxMins ?? busMax });
+  const limits = { bottleneckMins: railOp ? bottleneckMins(railOp) : MATARO_BOTTLENECK_MINS, severeLateMins: railOp?.severeLateMins };
+  const busStop = (x: StopDelay): StopDelay => ({ ...bus(x), ...limits });
 
   const allSource = report.allStopDelays?.length ? report.allStopDelays : report.rankingWorstStops ?? [];
-  const busStops = allSource.map(bus);
-  const busBottlenecks = report.rankingWorstStops?.length ? report.rankingWorstStops.map(bus) : busStops.filter((s) => s.isBottleneck);
-  const netStops = netOps.flatMap((o) => (o.allStopDelays ?? []).map((st) => ({ ...st, tier: o.tier || 'measured', onTimeMaxMins: st.onTimeMaxMins ?? o.onTimeMaxMins ?? 3 })));
+  const busStops = allSource.map(busStop);
+  // `rankingWorstStops` ends at a hundred; the list of all of them does not.
+  const busBottlenecks = report.allStopDelays?.length ? busStops.filter((s) => s.isBottleneck) : busStops;
+  const netStops = netOps.flatMap((o) => (o.allStopDelays ?? []).map((st): StopDelay => ({
+    ...st, tier: o.tier || 'measured', onTimeMaxMins: st.onTimeMaxMins ?? o.onTimeMaxMins ?? 3, bottleneckMins: bottleneckMins(o), severeLateMins: o.severeLateMins,
+  })));
 
   const lines: LineDelay[] = [
     ...(report.rankingMostDelayed ?? []).map(bus),
@@ -87,14 +107,22 @@ export function buildModel(input: ScopeInput): Model {
     ...netOps.map((o) => ({ ...o.agencyStats, agencyId: o.agencyId, onTimeMaxMins: o.onTimeMaxMins, tier: o.tier })),
   ].filter((a) => (a.totalSamples || 0) > 0);
 
+  const bottlenecks = netOps.length ? [...busBottlenecks, ...netStops.filter((s) => s.isBottleneck)].sort(byDelay) : busBottlenecks;
+  const stops = netOps.length ? [...busStops, ...netStops].sort(byDelay) : busStops;
+  const unsent = (total: number | undefined, sent: number) => Math.max(0, (total ?? 0) - sent);
+  const cut = (field: 'stopsTotal' | 'bottleneckStopsTotal', only: (s: StopDelay) => unknown) =>
+    [...netOps, ...(railOp ? [railOp] : [])].reduce((n, o) => n + unsent(o[field], (o.allStopDelays ?? report.allStopDelays ?? []).filter(only).length), 0);
+
   return {
     kind: 'report',
     report,
     netOps,
     isAllScope: dadesScope === 'all' && netOps.length > 0,
     lines: netOps.length ? lines.sort(byDelay) : lines,
-    stops: netOps.length ? [...busStops, ...netStops].sort(byDelay) : busStops,
-    bottlenecks: netOps.length ? [...busBottlenecks, ...netStops.filter((s) => s.isBottleneck)].sort(byDelay) : busBottlenecks,
+    stops,
+    bottlenecks,
+    stopsTotal: stops.length + cut('stopsTotal', () => true),
+    bottlenecksTotal: bottlenecks.length + cut('bottleneckStopsTotal', (s) => s.isBottleneck),
     agencies,
   };
 }

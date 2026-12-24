@@ -5,7 +5,10 @@ import type { CardMarkup } from '../shared/a11y/mapPopup';
 import type { MapTheme } from './base';
 
 /** The card of a pressed vehicle, shown as a dialog by the page. */
-export type VehicleCard = CardMarkup;
+export type VehicleCard = CardMarkup & {
+  /** The vehicle is not reported any more: what the card says is the last that was known. */
+  gone?: boolean;
+};
 
 /** A line as the line map draws it. */
 export interface LineOnMap {
@@ -40,6 +43,8 @@ export interface LineMapHandlers {
   onStop: (stop: LineStop) => void;
   /** A vehicle was pressed; `card` is its popup markup, shown as a dialog by the page. */
   onVehicle: (vehicle: Vehicle, card: string) => void;
+  /** News of the vehicle pressed last; null when it is not reported any more. */
+  onVehicleNews?: (card: string | null) => void;
 }
 
 /** The map of the line view. One instance lives while the page does. */

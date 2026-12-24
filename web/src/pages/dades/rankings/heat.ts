@@ -19,6 +19,12 @@ export function bandOf(stop: StopDelay, rules: HeatRules): Band {
   return { onTime, severe: toNumber(stop.severeLateMins) ?? toNumber(rules.severeLateMins) ?? (onTime > 3 ? 15 : 5) };
 }
 
+/** The minutes a severe delay starts at; null when the stops differ. */
+export function severeFrom(stops: readonly StopDelay[], rules: HeatRules): number | null {
+  const limits = new Set(stops.map((s) => bandOf(s, rules).severe));
+  return limits.size === 1 ? [...limits][0]! : null;
+}
+
 /** The legend names the bounds only when every stop shares them. */
 export function legendKeys(bands: readonly Band[]): readonly [Key, Key, Key] {
   const first = bands[0]!;

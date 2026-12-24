@@ -526,7 +526,9 @@ func (p *rtPoller) noteSpeeds(ctx context.Context, snap *rtSnapshot) {
 
 // writeSpeeds stores the queued runs. Runs as a daemon task under the worker
 // lock.
-func (d *IngestionDaemon) writeSpeeds() {
+func (d *IngestionDaemon) writeSpeeds() { d.writeSpeedsCtx(context.Background()) }
+
+func (d *IngestionDaemon) writeSpeedsCtx(ctx context.Context) {
 	batch := map[speedKey]*speedSum{}
 	for _, p := range gtfsRtPollers {
 		func() {
@@ -543,7 +545,7 @@ func (d *IngestionDaemon) writeSpeeds() {
 	}
 	var err error
 	d.w.await(func() {
-		err = d.db.withTx(func() error { return d.db.addSpeedsLocked(batch) })
+		err = d.db.withTxCtx(ctx, func() error { return d.db.addSpeedsLocked(batch) })
 	})
 	if err != nil {
 		log.Printf("[Speeds] write batch (%d sections): %v", len(batch), err)

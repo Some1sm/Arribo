@@ -277,7 +277,7 @@ func trainJSON(info operatorInfo, s *rtSnapshot, v *rtVehicle, now time.Time) *O
 
 	delaySec, delayMins, delaySource := any(nil), any(nil), any(nil)
 	discarded := false
-	if v.HasDelayFromTripUpdate && v.DelaySec != nil {
+	if v.HasDelayFromTripUpdate && v.DelaySec != nil && (s == nil || s.delayFresh(info.ID, v, now)) {
 		d := int(*v.DelaySec)
 		if d < railMinDelaySec || d > railMaxDelaySec {
 			discarded = true

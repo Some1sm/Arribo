@@ -34,6 +34,7 @@ let map: LineMap;
 let leaflet: L.Map;
 const onStop = vi.fn();
 const onVehicle = vi.fn();
+const onVehicleNews = vi.fn();
 
 const markers = (className: string) => {
   const found: L.Marker[] = [];
@@ -58,13 +59,14 @@ beforeEach(async () => {
   element = mapElement();
   clock = frameClock();
   const made = vi.spyOn(L.Map.prototype, 'setView');
-  map = createLineMap(element, { theme: 'dark', handlers: { onStop, onVehicle } });
+  map = createLineMap(element, { theme: 'dark', handlers: { onStop, onVehicle, onVehicleNews } });
   leaflet = made.mock.contexts[0] as L.Map;
 });
 afterEach(() => {
   map.destroy();
   onStop.mockClear();
   onVehicle.mockClear();
+  onVehicleNews.mockClear();
   vi.useRealTimers();
 });
 
@@ -189,6 +191,23 @@ describe('vehicles', () => {
     expect(all('.c10-live-bus-icon')).toHaveLength(1);
     map.setVehicles([]);
     expect(all('.c10-live-bus-icon')).toHaveLength(0);
+  });
+
+  it('tell the open card about the vehicle pressed, until it is not reported', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(1_800_000_000_000);
+    map.setVehicles([bus('101', 2, { destination: 'Primera' }), bus('102', 25)]);
+    expect(onVehicleNews).not.toHaveBeenCalled();
+    vehicle('101')!.getElement()!.click();
+    expect(onVehicle.mock.lastCall![1]).toContain('Primera');
+    map.setVehicles([bus('101', 12, { destination: 'Segona' }), bus('102', 25)]);
+    expect(onVehicleNews.mock.lastCall![0]).toContain('Segona');
+    vi.setSystemTime(1_800_000_095_000);
+    map.setVehicles([bus('102', 25)]);
+    expect(onVehicleNews.mock.lastCall![0]).toBeNull();
+    const calls = onVehicleNews.mock.calls.length;
+    map.setVehicles([bus('102', 26)]);
+    expect(onVehicleNews).toHaveBeenCalledTimes(calls);
   });
 
   it('keep one marker per physical vehicle and drop the timetable entries a measured one replaces', () => {

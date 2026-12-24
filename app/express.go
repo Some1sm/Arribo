@@ -162,9 +162,8 @@ func tryJS(f func()) (err error) {
 // ---------------------------------------------------------------- response
 
 type fileBody struct {
-	path string
-	off  int64
-	n    int64
+	path   string
+	off, n int64
 }
 
 type xres struct {
@@ -179,7 +178,8 @@ type xres struct {
 	compress   bool // compression() runs before this response's handler
 	endLen     int  // compression's `length` (-1 = undefined)
 	sse        *sseClient
-	noETag     bool // disables automatic ETag generation and 304 revalidation
+	streamBody
+	noETag bool // disables automatic ETag generation and 304 revalidation
 }
 
 func newXres(w http.ResponseWriter, q *xreq) *xres {
@@ -1002,7 +1002,7 @@ func (res *xres) flush() error {
 		res.h.Del("Content-Length")
 	}
 	res.w.WriteHeader(res.status)
-	if res.req.method == "HEAD" || (res.body == nil && res.file == nil && res.gunzipBody == nil) {
+	if res.req.method == "HEAD" || (res.body == nil && res.file == nil && res.gunzipBody == nil && res.stream == nil) {
 		return nil
 	}
 	if method != "" {

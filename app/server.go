@@ -218,7 +218,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	pathname, rawQuery, _ := splitTarget(target)
 	q := &xreq{r: r, method: r.Method, url: target, pathname: pathname, start: time.Now()}
-	q.ip = requestIP(r, s.trust)
+	q.ip = s.clientIP(r)
 	res := newXres(w, q)
 
 	setSecurityHeaders(res.h)
@@ -281,6 +281,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := res.flush(); err != nil {
+		if res.stream != nil {
+			panic(http.ErrAbortHandler) // ending the answer normally would pass it off as whole
+		}
 		return
 	}
 	if q.apiLogged {
@@ -1496,21 +1499,21 @@ func (s *Server) buildRoutes() {
 		res.json(O("success", true, "lines", s.w.tracker.getLines()))
 		return nil
 	})
-	s.get(p("/api/mataro/line/:lineId"), s.hMataroLine)
-	s.get(p("/api/mataro/target-eta"), s.hMataroTargetEta)
-	s.get(p("/api/mataro/stop/:stopId/departures"), s.hMataroStopDepartures)
-	s.get(p("/api/mataro/stops/departures"), s.hMataroStopsDepartures)
+	s.get(p("/api/mataro/line/:lineId"), s.onlyMataroLine(s.hMataroLine))
+	s.get(p("/api/mataro/target-eta"), s.onlyMataroLine(s.hMataroTargetEta))
+	s.get(p("/api/mataro/stop/:stopId/departures"), s.onlyMataroLine(s.hMataroStopDepartures))
+	s.get(p("/api/mataro/stops/departures"), s.onlyMataroLine(s.hMataroStopsDepartures))
 	s.get(p("/api/mataro/stops/nearby", "/api/mataro/nearby", "/api/stops/nearby"), s.hNearby)
 	s.get(p("/api/hub/connections"), s.hHubConnections)
 	s.get(p("/api/mataro/plan", "/api/plan"), s.hPlan)
 	s.get(p("/api/plan/live"), s.hPlanLive)
-	s.get(p("/api/mataro/line/:lineId/traffic"), s.hTraffic)
+	s.get(p("/api/mataro/line/:lineId/traffic"), s.onlyMataroLine(s.hTraffic))
 	s.get(p("/api/disruptions"), s.hDisruptions)
 	s.get(p("/api/vehicles"), s.hVehicles)
 	s.get(p("/api/fleet/live"), s.hFleetLive)
 	s.get(p("/api/trains"), s.hTrains)
 	s.get(p("/api/vehicle/:vehicleId/trail"), s.hTrail)
-	s.get(p("/api/line/:lineId/stats"), renamedLine(s.hLineStats))
+	s.get(p("/api/line/:lineId/stats"), renamedLine(s.railOr("stats", s.onlyMataroLine(s.hLineStats))))
 	s.get(p("/api/line/:lineId/schedule"), renamedLine(s.hLineSchedule))
 	s.get(p("/api/analytics/journalism", "/api/retards/journalism"), s.hJournalism)
 	s.get(p("/api/analytics/report/monthly", "/api/retards/report/monthly"), s.hMonthly)
@@ -1749,7 +1752,8 @@ func (s *Server) hSearchStops(q *xreq, res *xres) error {
 	}
 	var catLines, catStops, towns []any
 	streets := []any{}
-	s.searchAside(geoQ, 4, func(found []*Obj, err error) {
+	askCtx := s.withAddressShare(q)
+	s.searchAside(askCtx, geoQ, 4, func(found []*Obj, err error) {
 		if err == nil {
 			streets = objsAny(found)
 		}
@@ -1792,7 +1796,7 @@ func (s *Server) hSearchStops(q *xreq, res *xres) error {
 		))
 	}
 	if geoQ != "" && len(streets) < 2 {
-		streets = s.appendCataloniaStreetHits(q.r.Context(), geoQ, streets, 4)
+		streets = s.appendCataloniaStreetHits(askCtx, geoQ, streets, 4)
 	}
 	res.json(O("success", true, "query", qs, "results", results, "stops", stops, "streets", streets, "towns", towns))
 	return nil
@@ -2251,11 +2255,14 @@ func (s *Server) geocodeEndpoint(baseCtx context.Context, v any) any {
 	if canonical := s.resolveStopName(str); canonical != "" {
 		return canonical
 	}
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
 	geoQ := truncateGeocodeQuery(jsTrim(str))
 	if station := stationNamed(geoQ); station != nil {
 		return station
 	}
-	found, err := s.searchStreets(geoQ, 1)
+	found, err := s.searchStreets(baseCtx, geoQ, 1)
 	if err == nil && len(found) > 0 {
 		return O("lat", found[0].Get("lat"), "lon", found[0].Get("lon"), "name", or(found[0].Get("name"), str))
 	}
@@ -2263,9 +2270,6 @@ func (s *Server) geocodeEndpoint(baseCtx context.Context, v any) any {
 	var awaitFn func(func())
 	if s.w != nil {
 		awaitFn = s.w.await
-	}
-	if baseCtx == nil {
-		baseCtx = context.Background()
 	}
 	ctx, cancel := context.WithTimeout(baseCtx, 4*time.Second)
 	catHits := s.geocodeCataloniaWithAwait(ctx, geoQ, 1, awaitFn)
@@ -2322,10 +2326,7 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 	}
 	_, explicitFrom := origin.(*Obj)
 	_, explicitTo := destination.(*Obj)
-	reqCtx := context.Background()
-	if q != nil && q.r != nil {
-		reqCtx = q.r.Context()
-	}
+	reqCtx := s.withAddressShare(q)
 	var geoWG sync.WaitGroup
 	geoWG.Add(2)
 	s.w.spawn(func() {
@@ -2536,9 +2537,6 @@ func (s *Server) hTrail(q *xreq, res *xres) error {
 }
 
 func (s *Server) hLineStats(q *xreq, res *xres) error {
-	if s.hRailLine(q, res, "stats") {
-		return nil
-	}
 	lineID := jsString(q.params.Get("lineId"))
 	cleanCode := "L" + reLeadingL.ReplaceAllString(lineID, "")
 	err := tryJS(func() {
@@ -2705,51 +2703,6 @@ func (s *Server) hMonthly(q *xreq, res *xres) error {
 	res.h.Set("Cache-Control", "public, max-age=60")
 	res.h.Set("X-Cache", "MISS")
 	res.json(spreadAny(O("success", true), report))
-	return nil
-}
-
-func (s *Server) singleflightCsv(ctx context.Context, which string, hours, page float64, raw bool) (any, error) {
-	key := csvFlightKey{which: which, hours: hours, page: page, raw: raw}
-	return singleflightDo(s, ctx, &s.csvFlights, key, func(flightCtx context.Context) (any, error) {
-		if which == "exportCsv" {
-			return s.w.fr.exportCsvCtx(flightCtx, hours, page, raw)
-		}
-		return s.w.fr.exportVisitsCsvCtx(flightCtx, hours, page, raw)
-	})
-}
-
-func (s *Server) hCsv(q *xreq, res *xres, which, prefix string) error {
-	hours := clampHours(qv(q, "hours"), 48, 720)
-	page := math.Max(1, math.Min(1000, parseIntOr(qv(q, "page"), 1)))
-	raw := strictEq(qv(q, "raw"), "1")
-	result, err := s.singleflightCsv(reqContext(q), which, hours, page, raw)
-	if err != nil {
-		s.sendInternalError(q, res, err, nil)
-		return nil
-	}
-	if errMsg := field(result, "error"); truthy(errMsg) {
-		s.sendInternalError(q, res, errors.New(jsString(errMsg)), nil)
-		return nil
-	}
-	var csv any
-	if str, ok := result.(string); ok {
-		csv = str
-	} else {
-		csv = or(field(result, "csv"), "")
-	}
-	total := coalesce(field(result, "total"), 0.0)
-	totalPages := coalesce(field(result, "totalPages"), 1.0)
-	res.h.Set("Content-Type", "text/csv; charset=utf-8")
-	res.h.Set("Content-Disposition", `attachment; filename="`+prefix+s.csvPeriod(reqContext(q), hours)+"_p"+numToString(page)+`.csv"`)
-	res.h.Set("X-Total-Rows", jsString(total))
-	res.h.Set("X-Page", numToString(page))
-	res.h.Set("X-Pages", jsString(totalPages))
-	if str, ok := csv.(string); ok {
-		res.send([]byte(str))
-	} else {
-		res.h.Set("Content-Type", "application/json; charset=utf-8")
-		res.json(csv)
-	}
 	return nil
 }
 

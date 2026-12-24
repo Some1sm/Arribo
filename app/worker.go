@@ -407,79 +407,6 @@ func (k *Worker) forceStop() {
 	k.exit()
 }
 
-// dispatch routes control messages (PING, SHUTDOWN) outside the 32-slot
-// DB_REQUEST semaphore so database bursts cannot stall heartbeats or shutdown.
-func (k *Worker) dispatch() {
-	dbQueue := newMsgQueue[workerMsg]()
-	dbQueueDone := make(chan struct{})
-	dbQueueStop := make(chan struct{})
-	k.dbQueueDone = dbQueueDone
-	defer dbQueue.close()
-	rejectOnShutdown := func(m workerMsg) {
-		if m.typ == "DB_REQUEST" && m.requestID != 0 {
-			k.out(serverMsg{
-				typ:       "DB_RESPONSE",
-				requestID: m.requestID,
-				ok:        false,
-				errMsg:    "worker shutting down",
-			})
-		}
-	}
-	go func() {
-		defer close(dbQueueDone)
-		sem := make(chan struct{}, 32)
-		for {
-			m, ok := dbQueue.pop()
-			if !ok {
-				return
-			}
-			if k.shuttingDown.Load() {
-				rejectOnShutdown(m)
-				continue
-			}
-			select {
-			case sem <- struct{}{}:
-			case <-dbQueueStop:
-				rejectOnShutdown(m)
-				continue
-			}
-			if k.shuttingDown.Load() {
-				<-sem
-				rejectOnShutdown(m)
-				continue
-			}
-			k.handlerWG.Add(1)
-			k.w.mu.Lock()
-			go func(m workerMsg) {
-				defer k.handlerWG.Done()
-				defer func() { <-sem }()
-				k.runMessageLocked(m)
-			}(m)
-		}
-	}()
-	for {
-		m, ok := k.inbox.pop()
-		if !ok {
-			return
-		}
-		switch m.typ {
-		case "SHUTDOWN":
-			k.shuttingDown.Store(true)
-			if k.db != nil {
-				k.db.cancelReadsAndMaintenance()
-			}
-			close(dbQueueStop)
-			dbQueue.close()
-			go k.runMessage(m)
-			return
-		case "PING":
-			go k.runMessage(m)
-		default:
-			dbQueue.push(m)
-		}
-	}
-}
-
 func (k *Worker) runMessage(m workerMsg) {
 	k.w.mu.Lock()
 	k.runMessageLocked(m)
@@ -710,6 +637,7 @@ func (k *Worker) pongPayload() *Obj {
 		"fleetAnomaly", or(k.daemon.fleetAnomaly, nil),
 		"scheduleDrift", or(k.daemon.scheduleDrift, nil),
 		"lastObservationAt", lastObs,
+		"historyWrites", k.historyWriteStatus(),
 	)
 }
 
@@ -819,7 +747,12 @@ func (k *Worker) executeDbOperation(ctx context.Context, op string, rawArgs any)
 		k.w.await(func() { res, err = db.exportStopVisitsCsvCtx(ctx, hrs, page, pageSize, raw) })
 		return res, err
 	case "getDelayIncidents":
-		k.w.await(func() { res, err = db.getDelayIncidentsCtx(ctx, args) })
+		k.w.await(func() {
+			if err = takeHeavyRead(ctx); err == nil {
+				defer func() { <-heavyReads }()
+				res, err = db.getDelayIncidentsCtx(ctx, args)
+			}
+		})
 		return res, err
 	case "inspectDelayIncident":
 		k.w.await(func() { res, err = db.inspectDelayIncidentCtx(ctx, args) })

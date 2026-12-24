@@ -328,7 +328,7 @@ export default {
   'ops.kpiPunctuality': 'Puntualidad (≤ {max} min)',
   'ops.kpiMaxDelay': 'Retraso máximo',
   'ops.kpiVisits': 'Pasos por estación',
-  'ops.kpiTrains': 'Trenes',
+  'ops.kpiTrains': 'Trenes distintos',
   'ops.kpiBuses': 'Autobuses',
   'ops.kpiTrams': 'Tranvías',
   'ops.kpiCancelledTitle': 'Cancelaciones que el operador ha anunciado en su canal en tiempo real para trenes programados en este periodo',

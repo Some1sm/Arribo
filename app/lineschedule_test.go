@@ -3418,12 +3418,12 @@ func TestHLineScheduleCacheEviction(t *testing.T) {
 		}
 	})
 
-	t.Run("resets map when all entries at capacity are still fresh", func(t *testing.T) {
+	t.Run("leaves out the oldest when all entries at capacity are still fresh", func(t *testing.T) {
 		freshAt := time.Now()
 		lineScheduleCache.mu.Lock()
 		lineScheduleCache.entries = make(map[string]lineScheduleCacheEntry, lineScheduleCacheMax)
 		for i := 0; i < lineScheduleCacheMax; i++ {
-			lineScheduleCache.entries[fmt.Sprintf("fresh:%d", i)] = lineScheduleCacheEntry{at: freshAt, data: O("k", i)}
+			lineScheduleCache.entries[fmt.Sprintf("fresh:%d", i)] = lineScheduleCacheEntry{at: freshAt.Add(time.Duration(i) * time.Millisecond), data: O("k", i)}
 		}
 		lineScheduleCache.mu.Unlock()
 
@@ -3436,8 +3436,8 @@ func TestHLineScheduleCacheEviction(t *testing.T) {
 		gotLen := len(lineScheduleCache.entries)
 		_, oldExists := lineScheduleCache.entries["fresh:0"]
 		lineScheduleCache.mu.Unlock()
-		if gotLen != 1 || oldExists {
-			t.Fatalf("after full reset: len=%d oldExists=%v, want len=1 oldExists=false", gotLen, oldExists)
+		if gotLen != lineScheduleCacheMax || oldExists {
+			t.Fatalf("at capacity: len=%d oldExists=%v, want len=%d oldExists=false", gotLen, oldExists, lineScheduleCacheMax)
 		}
 	})
 }

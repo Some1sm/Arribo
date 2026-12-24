@@ -136,7 +136,7 @@ func (s *Server) mcpTripCall(q *xreq, id any, name string, args *Obj) *Obj {
 	if msg := mcpRejectUnknownKeys(args, allowed...); msg != "" {
 		return mcpErrObj(id, -32602, msg)
 	}
-	ctx, cancel := context.WithTimeout(q.r.Context(), mcpTripTimeout)
+	ctx, cancel := context.WithTimeout(s.withAddressShare(q), mcpTripTimeout)
 	defer cancel()
 	a := &mcpArgs{args: args}
 	var (

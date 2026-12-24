@@ -225,7 +225,7 @@ func movFetchStopLive(ctx context.Context, p *movPoller, s *movStatic, lineID, s
 	body, err := p.getInteractive(ctx, fmt.Sprintf("/api/json/GetTiemposParada/ca/%d/%d/0", stopID, lineID))
 	if err != nil {
 		if ctx.Err() == nil {
-			p.failed(err)
+			p.clickFailed(err)
 		}
 		return nil, time.Time{}, false
 	}
@@ -234,7 +234,7 @@ func movFetchStopLive(ctx context.Context, p *movPoller, s *movStatic, lineID, s
 		if err == errMovThrottled {
 			p.throttled()
 		} else {
-			p.failed(err)
+			p.clickFailed(err)
 		}
 		return nil, time.Time{}, false
 	}
@@ -399,6 +399,7 @@ func movEstimateDelay(p *movPoller, lineID, stopID int, dirStr string, routes []
 	if !hasMatch && p != nil && p.sched != nil {
 		matched, hasMatch = matchMovSchedByDay(movSchedForDirDay(p.sched, lineID, stopID, dirStr, routes, nil, now), expected, movDelayMaxEarly, movStopMatchLate)
 	}
+	inferred := false
 	gc := gencatData()
 	if !hasMatch && gc != nil {
 		gcDir := -1
@@ -420,6 +421,7 @@ func movEstimateDelay(p *movPoller, lineID, stopID int, dirStr string, routes []
 		combined = append(combined, cachedDirTimes...)
 		if len(combined) >= 2 {
 			matched, hasMatch = movInferPriorSched(combined, expected, now)
+			inferred = hasMatch
 		}
 	}
 	if !hasMatch {
@@ -428,10 +430,16 @@ func movEstimateDelay(p *movPoller, lineID, stopID int, dirStr string, routes []
 	expMin := expected.In(madrid).Truncate(time.Minute)
 	matchMin := matched.In(madrid).Truncate(time.Minute)
 	dMin := math.Round(expMin.Sub(matchMin).Minutes())
-	schedTime = matched.In(madrid).Format("15:04")
-	aimedIso = isoString(matched.UnixMilli())
 	delayMins = dMin
 	delayStatus, badgeText = busDelayLabel(dMin)
+	if inferred {
+		// No timetable gives this time: the delay is an estimate, and there is
+		// no official time to show.
+		delaySource = "inferred"
+		return
+	}
+	schedTime = matched.In(madrid).Format("15:04")
+	aimedIso = isoString(matched.UnixMilli())
 	delaySource = "timetable"
 	return
 }
@@ -716,7 +724,7 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 			// 2b. Live AMB GPS fallback: if a bus is currently tracked via AMB GPS
 			// upstream of this stop and Moventis did not provide a prediction for it,
 			// estimate its arrival time from remaining route distance and speed.
-			if ambDeps, ambClaimed := movAmbGpsStopDeps(p, id, code, stopNum, routes, claimed, now); len(ambDeps) > 0 {
+			if ambDeps, ambClaimed := movAmbGpsStopDeps(p, id, code, stopNum, routes, lineDeps, claimed, now); len(ambDeps) > 0 {
 				note = ""
 				lineDeps = append(lineDeps, ambDeps...)
 				claimed = append(claimed, ambClaimed...)
@@ -826,108 +834,6 @@ func movStopDepartures(ctx context.Context, stop rtLineStop, code, direction str
 		out.Set("timetableGap", true)
 	}
 	return out
-}
-
-// movAmbGpsStopDeps estimates stop departures from live AMB GPS buses when
-// Moventis's per-stop prediction feed has no live slot for them.
-func movAmbGpsStopDeps(p *movPoller, id int, code string, stopNum int, routes []movRoute, claimed []movClaimed, now time.Time) ([]any, []movClaimed) {
-	ap := ambVehLive.Load()
-	if ap == nil {
-		return nil, nil
-	}
-	asnap := ap.snap.Load()
-	if asnap == nil || now.Sub(asnap.At) > ambVehMaxAge {
-		return nil, nil
-	}
-	vs := ambByLineLookup(asnap.ByLine, code)
-	if len(vs) == 0 {
-		return nil, nil
-	}
-	var out []any
-	var newClaimed []movClaimed
-	for _, v := range vs {
-		obsAt := v.ObservedAt
-		if obsAt.IsZero() {
-			obsAt = asnap.At
-		}
-		age := now.Sub(obsAt)
-		if age > ambVehMaxAge {
-			continue
-		}
-		// Same route choice as the map, so a bus counts for the direction it is
-		// drawn in. A bus too far from the route is dropped by movKmNearDir below.
-		rt := movSelectRouteForAmb(routes, v)
-		if rt == nil || len(rt.Stops) < 2 {
-			continue
-		}
-		stopIdx := -1
-		for i, st := range rt.Stops {
-			if st.ID == stopNum {
-				stopIdx = i
-				break
-			}
-		}
-		if stopIdx < 0 {
-			continue
-		}
-		busKm, _, _, ok := movKmNearDir(*rt, v.Lat, v.Lon, v.Bearing, v.HasBearing)
-		if !ok {
-			continue
-		}
-		// Skip buses sitting in layover at the origin terminus.
-		if busKm <= rt.Stops[0].Km+0.15 && !v.MoveAt.IsZero() && now.Sub(v.MoveAt) > 2*time.Minute {
-			continue
-		}
-		remKm := rt.Stops[stopIdx].Km - busKm
-		if remKm < -passedStopToleranceM/1000.0 {
-			continue
-		}
-		remKm = math.Max(0, remKm)
-		stopsBetween := 0
-		for i := 0; i < stopIdx; i++ {
-			if rt.Stops[i].Km > busKm+0.05 {
-				stopsBetween++
-			}
-		}
-		etaSec := movGpsStopEta(code, v, rt.Trayecto, stopNum, remKm, stopsBetween, now, age)
-		if etaSec > 90*60 {
-			continue
-		}
-		at := now.Add(time.Duration(etaSec) * time.Second)
-		dirStr := numToString(float64(movDirectionOf(routes, rt.Trayecto)))
-		matched, hasMatch, sTime, aIso, dMins, dStatus, dBadge, dSource := movEstimateDelay(p, id, stopNum, dirStr, routes, at, now, nil)
-		claimAt := at
-		if hasMatch {
-			claimAt = matched
-		}
-		if movTimeClaimed(dirStr, claimAt, claimed) || movTimeClaimed(dirStr, claimAt, newClaimed) {
-			continue
-		}
-		newClaimed = append(newClaimed, movClaimed{dir: dirStr, at: claimAt})
-		out = append(out, O(
-			"tripId", nil,
-			"vehicleId", strOrNil(v.VehID),
-			"destination", strOrNil(movCleanDest(rt.Dest, rt)),
-			"direction", dirStr,
-			"departureTime", at.In(madrid).Format("15:04"),
-			"scheduledTime", sTime,
-			"aimedIso", aIso,
-			"expectedIso", isoString(at.UnixMilli()),
-			"minutesAway", math.Floor(etaSec/60),
-			"delayMins", dMins,
-			"delayMinutes", dMins,
-			"delayStatus", dStatus,
-			"delayBadgeText", dBadge,
-			"delaySource", dSource,
-			"isRealTime", false,
-			"isEstimated", true,
-			"isTheoretical", false,
-			"isCancelled", false,
-			"etaSource", "amb_gps",
-			"predictionAgeSec", math.Round(math.Max(0, age.Seconds())),
-		))
-	}
-	return out, newClaimed
 }
 
 const movUpstreamMaxAge = 8 * time.Minute

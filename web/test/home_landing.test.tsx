@@ -132,7 +132,7 @@ describe('filter chips', () => {
   it('separates the parts of a card with spaces, as before', async () => {
     mount(() => <LineList />);
     await pass();
-    expect($('.landing-line-operator').textContent).toBe(`Mataró Bus • ${t('common.directions', { n: 1 })}`);
+    expect($('.landing-line-operator').textContent).toBe(`Mataró Bus • ${t('common.directionsOne', { n: 1 })}`);
   });
 
   it('takes the chips that do not fit out of reach, measured after layout', () => {
@@ -347,7 +347,8 @@ describe('favourites', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     hidden.mockRestore();
     document.dispatchEvent(new Event('visibilitychange'));
-    await pass(60_000);
+    await pass();
+    // At once: the minutes on the screen are from before the pause.
     expect(fetch.mock.calls.filter(([url]) => String(url).includes('stopIds'))).toHaveLength(2);
     stop();
   });

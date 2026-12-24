@@ -13,6 +13,7 @@ import { StopNotices } from '../../../../shared/ui/StopNotices';
 import { activeAlarm, toggleAlarm } from '../../state/alarm';
 import { closeStop, inspectedStop, inspectStop, type StopRequest } from '../../state/dialogs';
 import { favorites } from '../../state/favorites';
+import { isTabVisible, onWake } from '../../state/fleet';
 import { chooseTarget, lineView, vehiclesNow } from '../../state/line';
 import { withLineMap } from '../../state/lineMap';
 import { activeLine, direction } from '../../state/route';
@@ -30,7 +31,11 @@ interface Board extends ServiceToday {
 type Answer = { key: string; board: Board | null; error: 'rail' | 'fetch' | null };
 
 const CACHE = 50;
-const cache = new Map<string, Board>();
+/** As the line behind it. */
+const REFRESH_MS = 30_000;
+/** Minutes counted longer ago than this are not shown. */
+const BOARD_TTL_MS = 60_000;
+const cache = new Map<string, { at: number; board: Board }>();
 
 /** The stop of the open line the request means, by its position when a stop appears twice. */
 function locate(stops: readonly LineStop[], request: StopRequest): number {
@@ -82,28 +87,47 @@ export default function StopDialogBody() {
     const url = line
       ? linePath(line, `/stop/${encodeURIComponent(open.id)}/departures?direction=${dir}`)
       : `/api/mataro/stop/${encodeURIComponent(open.id)}/departures`;
-    const known = cache.get(key);
-    setAnswer(known ? { key, board: known, error: null } : null);
-    request
+    const recent = () => {
+      const kept = cache.get(key);
+      return kept && Date.now() - kept.at < BOARD_TTL_MS ? kept.board : null;
+    };
+    const showKnown = () => {
+      const board = recent();
+      setAnswer(board ? { key, board, error: null } : null);
+    };
+    // One failed refresh changes nothing; what is on the screen goes when it is old.
+    const unanswered = (error: 'rail' | 'fetch') => { if (!recent()) setAnswer({ key, board: null, error }); };
+    const ask = () => request
       .board<{ success?: boolean; data?: Board }>(url, (res) => {
         if (res.success && res.data) {
           cache.delete(key);
           if (cache.size >= CACHE) cache.delete(cache.keys().next().value!);
-          cache.set(key, res.data);
+          cache.set(key, { at: Date.now(), board: res.data });
           setAnswer({ key, board: res.data, error: null });
         } else if (isRailLineId(line)) {
           // A station whose timetable cannot be read: an empty board would read as "no trains".
-          setAnswer({ key, board: null, error: 'rail' });
-        } else if (!known) {
-          setAnswer({ key, board: null, error: 'fetch' });
+          unanswered('rail');
+        } else {
+          unanswered('fetch');
         }
       })
       .catch((err: unknown) => {
         if (isAbortError(err)) return;
         console.error('Stop departures fetch error:', err);
-        if (!known) setAnswer({ key, board: null, error: 'fetch' });
+        unanswered('fetch');
       });
-    return () => request.cancel();
+    showKnown();
+    void ask();
+    const timer = setInterval(() => { if (isTabVisible()) void ask(); }, REFRESH_MS);
+    const offWake = onWake(() => {
+      showKnown();
+      void ask();
+    });
+    return () => {
+      clearInterval(timer);
+      offWake();
+      request.cancel();
+    };
   });
 
   const current = createMemo(() => {
@@ -242,6 +266,7 @@ export default function StopDialogBody() {
         </div>
 
         <HubConnections
+          open={inspectedStop() !== null}
           lat={parseCoord(at()?.stop?.lat ?? at()?.stop?.latitude)}
           lon={parseCoord(at()?.stop?.lon ?? at()?.stop?.longitude)}
           lineId={activeLine()}
@@ -251,6 +276,9 @@ export default function StopDialogBody() {
           <a class="stop-page-link" id="modal-stop-page" href={stopLink(String(activeLine()), String(shown()?.id))}>{t('modal.stopPage')}</a>
         </Show>
 
+        <Show when={alarmOn()}>
+          <p class="u-text-xs u-text-muted" id="modal-alarm-note">{t('alarm.keepOpen')}</p>
+        </Show>
         <div class="modal-actions-footer modal-actions-footer-bar">
           <div class="modal-actions-footer-group">
             <button

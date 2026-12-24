@@ -17,6 +17,7 @@ let online = true;
 /** A weak signal: requests leave and nothing comes back. */
 let hanging = false;
 let page = '<html></html>';
+let status = 200;
 const listeners = new Map<string, (event: never) => void>();
 const scope = {
   location: { origin: ORIGIN },
@@ -35,7 +36,7 @@ async function fakeFetch(input: Request | string, init?: RequestInit): Promise<R
   if (init?.signal) signals.push(init.signal);
   if (hanging) return new Promise(() => {});
   if (!online || failing.has(path(input))) throw new TypeError('offline');
-  return new Response(path(input).startsWith('/api/') ? '{"ok":1}' : page, { status: 200 });
+  return new Response(path(input).startsWith('/api/') ? '{"ok":1}' : page, { status });
 }
 function cache(name: string) {
   let map = stores.get(name);
@@ -83,6 +84,7 @@ beforeEach(() => {
   online = true;
   hanging = false;
   page = '<html></html>';
+  status = 200;
   vi.stubGlobal('caches', { open: async (n: string) => cache(n), keys: async () => [...stores.keys()], delete: async (n: string) => stores.delete(n) });
   vi.stubGlobal('fetch', fakeFetch);
   // Request wants an absolute URL outside a worker.
@@ -162,6 +164,20 @@ describe('install and activate', () => {
     await get('/fonts', { mode: 'navigate' });
     online = false;
     expect(await (await get('/fonts', { mode: 'navigate' }))!.text()).toContain('fresh');
+  });
+});
+
+describe('while the server restarts', () => {
+  it('gives the saved page and lists instead of the proxy\'s error', async () => {
+    await extendable('install');
+    await get('/api/lines');
+    page = '<h1>502 Bad gateway</h1>';
+    status = 502;
+    const answer = await get('/', { mode: 'navigate' });
+    expect([answer!.status, await answer!.text()]).toEqual([200, '<html></html>']);
+    expect((await get('/api/lines'))!.status).toBe(200);
+    // Nothing saved: the error is the answer.
+    expect((await get('/api/search/stops?q=never'))!.status).toBe(502);
   });
 });
 

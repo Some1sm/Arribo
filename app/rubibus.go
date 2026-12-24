@@ -37,19 +37,20 @@ import (
 )
 
 const (
-	rubibusHost        = "rubi.avanzagrupo.com"
-	rubibusStopPrefix  = "RUB_"
-	rubibusAttribution = "Rubíbus (Avanza) · Posició GPS i previsions del seu web (font no oficial)"
-	rubibusSourceName  = "rubibus_gps_unofficial"
-	rubibusMaxStops    = 12
-	rubibusMinGain     = 0.1
-	rubibusPollGap     = 4 * time.Second
-	rubibusIdleGap     = 5 * time.Minute // after a whole round without buses
-	rubibusCacheTTL    = 20 * time.Second
-	rubibusBusMaxAge   = 3 * time.Minute
-	rubibusStillMax    = 45 * time.Minute // unmoved for longer: a position nobody updates
-	rubibusDelayAhead  = 15 * time.Minute // delays are read off buses about to arrive
-	rubibusPortletAge  = time.Hour
+	rubibusHost         = "rubi.avanzagrupo.com"
+	rubibusStopPrefix   = "RUB_"
+	rubibusAttribution  = "Rubíbus (Avanza) · Posició GPS i previsions del seu web (font no oficial)"
+	rubibusSourceName   = "rubibus_gps_unofficial"
+	rubibusMaxStops     = 12
+	rubibusMinGain      = 0.1
+	rubibusPollGap      = 4 * time.Second
+	rubibusIdleGap      = 5 * time.Minute // after a whole round without buses
+	rubibusCacheTTL     = 20 * time.Second
+	rubibusBusMaxAge    = 3 * time.Minute
+	rubibusStillMax     = 45 * time.Minute // unmoved for longer: a position nobody updates
+	rubibusDelayAhead   = 15 * time.Minute // delays are read off buses about to arrive
+	rubibusPortletAge   = time.Hour
+	rubibusPortletRetry = 5 * time.Minute // after a request that failed
 )
 
 var rubibusOperator = rubibusOperatorInfo()
@@ -466,6 +467,9 @@ func (c *rubibusClient) refreshPortlet(ctx context.Context, num, had string, now
 	}
 	page, err := c.do(req)
 	if err != nil {
+		c.mu.Lock()
+		c.portletAt = now.Add(rubibusPortletRetry - rubibusPortletAge)
+		c.mu.Unlock()
 		return false
 	}
 	id := rubibusPortletRe.FindString(string(page))

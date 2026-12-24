@@ -150,6 +150,8 @@ type movNapArrival struct {
 	Headsign  string
 	EtaSec    float64
 	RealTime  bool
+	dir       string // set on a board: the direction it runs in
+	unclear   bool   // set on a board: that is not known
 }
 
 type movNapStopCacheEntry struct {
@@ -412,6 +414,9 @@ func fetchMovNapStopTimes(ctx context.Context, stopID string, movLineID int, int
 	if p := movLive.Load(); p != nil {
 		p.ok()
 	}
+	if !interactive {
+		now = movNapNow() // the wait for a turn may be minutes
+	}
 	func() {
 		movNapStopCache.mu.Lock()
 		defer movNapStopCache.mu.Unlock()
@@ -468,6 +473,7 @@ func movNapLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 	if fetchedAt.IsZero() {
 		fetchedAt = now
 	}
+	prof := op.Profiles[lineCode]
 	var matching []movNapArrival
 	hasLive := false
 	for _, a := range arrs {
@@ -478,6 +484,11 @@ func movNapLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 		if exp.Sub(now).Seconds() < estimatedBusElapsedGraceSec {
 			continue
 		}
+		dir, listed, compare := boardDirection(prof, stop.ID, a.Headsign, direction)
+		if !listed {
+			continue
+		}
+		a.dir, a.unclear = dir, !compare
 		matching = append(matching, a)
 		if a.RealTime {
 			hasLive = true
@@ -502,7 +513,7 @@ func movNapLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 	deps := make([]any, 0, len(matching))
 	expected := make([]time.Time, len(matching))
 	for i, item := range matching {
-		if item.RealTime {
+		if item.RealTime && !item.unclear {
 			expected[i] = fetchedAt.Add(time.Duration(item.EtaSec) * time.Second)
 		}
 	}
@@ -536,7 +547,7 @@ func movNapLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 			"tripId", nil,
 			"vehicleId", nil,
 			"destination", strOrNil(tidyName(a.Headsign)),
-			"direction", strOrNil(direction),
+			"direction", strOrNil(a.dir),
 			"departureTime", hhmm,
 			"scheduledTime", schedTime,
 			"aimedIso", aimedIso,
@@ -637,7 +648,7 @@ func movNapEstimateLineBusRecords(cfg movNapLiveCfg, route rtRoute, movID int, p
 				continue
 			}
 			for _, a := range o.arrivals {
-				if !a.RealTime || a.MovLineID != movID {
+				if !a.RealTime || a.MovLineID != movID || arrivalDirection(prof, st.ID, a.Headsign) != dirStr {
 					continue
 				}
 				remSec := a.EtaSec - ageSec
@@ -668,7 +679,8 @@ func movNapEstimateLineBusRecords(cfg movNapLiveCfg, route rtRoute, movID int, p
 		for _, c := range cands {
 			dup := false
 			for _, k := range kept {
-				if math.Abs(c.busKm-k.busKm) <= cfg.dedupKm {
+				// The same bus from a stop further on: the guess drifts with the distance.
+				if math.Abs(c.busKm-k.busKm) <= cfg.dedupKm+0.3*math.Abs(cum[c.stopIdx]-cum[k.stopIdx]) {
 					dup = true
 					break
 				}

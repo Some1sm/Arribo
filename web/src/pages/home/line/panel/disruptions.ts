@@ -16,8 +16,13 @@ export function isDisruptionActive(d: Disruption | null | undefined, now = Date.
   // 'del 01/09 al 02/09'
   const ranges = /(?:del|des de|des del)\s+(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?\s+(?:al|fins al|fins el|fins a|fins|a|fins les|hasta el)\s+(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?/gi;
   for (const m of text.matchAll(ranges)) {
-    let year = m[6] ? parseInt(m[6], 10) : thisYear;
-    if (year < 100) year += 2000;
+    const fullYear = (text: string) => parseInt(text, 10) + (text.length <= 2 ? 2000 : 0);
+    let year = m[6] ? fullYear(m[6]) : m[3] ? fullYear(m[3]) : thisYear;
+    if (!m[6] && parseInt(m[5]!, 10) < parseInt(m[2]!, 10)) {
+      // "del 28/12 al 06/01": the winter that begins, unless the one that ended is nearer.
+      const sinceEnd = now - endOfDay(year, m[5]!, m[4]!).getTime();
+      if (m[3] || sinceEnd > endOfDay(year, m[2]!, m[1]!).getTime() - now) year++;
+    }
     dates.push(endOfDay(year, m[5]!, m[4]!));
   }
   // '05/09/2026'

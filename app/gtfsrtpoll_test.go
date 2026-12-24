@@ -1731,10 +1731,10 @@ func TestPollTripsAMBAndTRAM(t *testing.T) {
 			liveDelaysLive.mu.Unlock()
 		})
 
-		const feedTS uint64 = 1795546700
-		soonArr := int64(feedTS + 300) // 5 min ahead (within 30 min)
-		fbArr := int64(feedTS + 600)   // 10 min ahead (within 30 min, routeLine fallback)
-		farArr := int64(feedTS + 3600) // 60 min ahead (filtered out by tripUpdateSoon)
+		feedTS := uint64(time.Now().Unix()) // an old file would not be recorded
+		soonArr := int64(feedTS + 300)      // 5 min ahead (within 30 min)
+		fbArr := int64(feedTS + 600)        // 10 min ahead (within 30 min, routeLine fallback)
+		farArr := int64(feedTS + 3600)      // 60 min ahead (filtered out by tripUpdateSoon)
 
 		feed := pollTestFeed(feedTS,
 			pollTestTripEntity("e1", "T_SOON", "", 0, i32Ptr(120), "", "AMB-101", false,

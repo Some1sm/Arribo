@@ -1,16 +1,8 @@
 /** Reads the article of a page the server wrote (app/linepage.go, app/stoppage.go) on another day or hour. */
 
-/** YYYY-MM-DD in Catalonia. */
-export function catalanDay(now = Date.now()): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(new Date(now));
-}
+import { catalanClock, catalanDay } from './catalanTime';
 
-/** Seconds from midnight in Catalonia, without those of the minute. */
-export function catalanClock(now = Date.now()): number {
-  const [h = 0, m = 0] = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-    .format(new Date(now)).split(':').map(Number);
-  return h * 3600 + m * 60;
-}
+export { catalanClock, catalanDay };
 
 /** The days the page was written for: "2026-12-24:weekday …" for a line, one date for a stop. */
 function daysOf(article: HTMLElement): Map<string, string> {

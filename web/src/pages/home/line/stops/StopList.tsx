@@ -63,7 +63,7 @@ export function StopList(props: { shown: boolean; query: string }) {
                   <div class="stops-dir-header-title-row">
                     <span class="stops-dir-icon">{i === 0 ? '➔' : '⬅'}</span>
                     <strong class="stops-dir-name">{group().name}</strong>
-                    <span class="stops-dir-count-pill">{t('stops.count', { n: group().stops.length })}</span>
+                    <span class="stops-dir-count-pill">{t(group().stops.length === 1 ? 'landing.stopsOne' : 'landing.stopsMany', { n: group().stops.length })}</span>
                   </div>
                 </div>
                 <button type="button" class="btn-select-dir-view" data-dir-id={group().dirId} title={t('stops.filterDirTitle')}>

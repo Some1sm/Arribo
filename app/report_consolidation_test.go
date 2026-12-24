@@ -378,7 +378,7 @@ func legacyJournalismReport(db *HistoryDB, hoursBack any, catalog []any) (*Obj, 
 	}
 	var activeHours []*Obj
 	for _, x := range hourlyDelays {
-		if x.Num("sampleCount") > 0 {
+		if x.Num("sampleCount") >= minRateSamples {
 			activeHours = append(activeHours, x)
 		}
 	}
@@ -472,10 +472,12 @@ func legacyJournalismReport(db *HistoryDB, hoursBack any, catalog []any) (*Obj, 
 		)
 	}
 	var worstBottleneck any
-	if len(rankingWorstStops) > 0 {
-		b := rankingWorstStops[0]
-		worstBottleneck = O("stopName", b.Get("stopName"), "lineCode", b.Get("lineCode"), "avgDelay", b.Get("avgDelay"),
-			"severeLatePct", b.Get("severeLatePct"), "criticalHour", b.Get("criticalHour"), "criticalHourTag", b.Get("criticalHourTag"))
+	for _, b := range allStopDelays {
+		if truthy(b.Get("isBottleneck")) && b.Num("arrivalCount") >= minRateSamples {
+			worstBottleneck = O("stopName", b.Get("stopName"), "lineCode", b.Get("lineCode"), "avgDelay", b.Get("avgDelay"),
+				"severeLatePct", b.Get("severeLatePct"), "criticalHour", b.Get("criticalHour"), "criticalHourTag", b.Get("criticalHourTag"))
+			break
+		}
 	}
 	var window string
 	switch {
@@ -803,6 +805,19 @@ func legacyNetworkReport(h *HistoryDB, hours float64, feeds map[string]*Obj, sch
 		if err != nil {
 			return nil, err
 		}
+		totals, err := h.all(`SELECT AVG(delay_mins) AS avgDelay, COUNT(*) AS visits,
+		    SUM(CASE WHEN delay_mins > ? THEN 1 ELSE 0 END) AS severe
+		  FROM stop_visits WHERE agency_id = ? AND last_ts >= ?
+		  GROUP BY line_code, stop_name HAVING COUNT(*) >= ?`, railSevereLateMins, op.ID, cutoff, railNetworkMinVisits)
+		if err != nil {
+			return nil, err
+		}
+		bottlenecks := 0.0
+		for _, r := range totals {
+			if jsNumber(round1(r.Get("avgDelay"))) >= 5 || jsNumber(pct(r.Get("severe"), r.Get("visits"))) >= 20 {
+				bottlenecks++
+			}
+		}
 		type stopKey struct{ line, stop string }
 		kept := map[stopKey]*Obj{}
 		stops := make([]any, 0, len(stopRows))
@@ -894,7 +909,8 @@ func legacyNetworkReport(h *HistoryDB, hours float64, feeds map[string]*Obj, sch
 			"tier", op.Tier, "method", op.Method,
 			"onTimeMaxMins", on, "severeLateMins", float64(railSevereLateMins),
 			"bottleneckRule", O("avgDelayMins", float64(railBottleneckAvgMins), "severeLatePct", float64(railBottleneckSevere)),
-			"agencyStats", stats, "rankingMostDelayed", lines, "allStopDelays", stops, "hourlyDelays", hours24,
+			"agencyStats", stats, "rankingMostDelayed", lines, "allStopDelays", stops,
+			"stopsTotal", float64(len(totals)), "bottleneckStopsTotal", bottlenecks, "hourlyDelays", hours24,
 			"delayMeasurementComparison", nil, "gpsGaps", nil,
 			"feed", feedOrNil(feeds, op.ID), "staleAfterSec", trainStaleAfter(op.ID), "scheduledHours", hoursOrNil(sched, op.ID),
 		))

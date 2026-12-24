@@ -1677,7 +1677,7 @@ func TestIncidentsShell(t *testing.T) {
 			if summary.Get("maxDelayIsFromInvestigationTier") != false {
 				t.Errorf("maxDelayIsFromInvestigationTier = %v, want false", summary.Get("maxDelayIsFromInvestigationTier"))
 			}
-			if summary.Str("worstStop") != "Cap" || summary.Str("worstHour") != "--:00" || summary.Str("worstHourTag") != "" {
+			if summary.Get("worstStop") != nil || summary.Str("worstHour") != "--:00" || summary.Str("worstHourTag") != "" {
 				t.Errorf("unexpected worst stop/hour defaults: %s", toJSON(summary))
 			}
 			for _, k := range []string{"totalRecordedIncidents", "rawSamplesOverThreshold", "listedCommercialEpisodes", "commercialEpisodeLimit", "worstStopCount", "movingCount", "stationaryCount", "movingPct"} {

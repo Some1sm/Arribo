@@ -1483,6 +1483,10 @@ func TestLiveDelaysReportsSevereBucketsFallbacksTruncationAndSagalesFeed(t *test
 	if got := len(net.Arr("allStopDelays")); got != railNetworkStops {
 		t.Fatalf("expected allStopDelays truncated to %d, got %d", railNetworkStops, got)
 	}
+	// 105 stops of 2 to 11 min and Stop-000: 11 of them (2 min) are no bottleneck.
+	if net.Num("stopsTotal") != totalStops+1 || net.Num("bottleneckStopsTotal") != totalStops+1-10 {
+		t.Fatalf("totals of the stops left out: %v, %v", net.Get("stopsTotal"), net.Get("bottleneckStopsTotal"))
+	}
 	hourly := net.Arr("hourlyDelays")
 	if hourly[wantHour].(*Obj).Num("visitCount") != float64(len(samples)) {
 		t.Fatalf("expected hourlyDelays[%d].visitCount=%d, got %v", wantHour, len(samples), hourly[wantHour].(*Obj).Num("visitCount"))

@@ -47,6 +47,14 @@ func (k *Worker) shutdownPersistence(deadline time.Time) {
 			flushCtx, cancel := context.WithTimeout(context.Background(), flushBudget)
 			k.daemon.flushAllVisitsCtx(flushCtx)
 			k.daemon.writeRailVisitsCtx(flushCtx)
+			// The queues that are written every half minute or minute.
+			for _, write := range []func(context.Context){
+				k.daemon.writeRailCancelsCtx, k.daemon.writeRailPlatformsCtx, k.daemon.writeRailGapsCtx, k.daemon.writeSpeedsCtx,
+			} {
+				if flushCtx.Err() == nil {
+					write(flushCtx)
+				}
+			}
 			cancel()
 		} else {
 			log.Printf("[Worker] Shutdown visit flush skipped (deadline exhausted); continuing")
@@ -90,6 +98,8 @@ func (d *IngestionDaemon) flushAllVisitsCtx(ctx context.Context) {
 		}
 	}
 	d.openVisits.Clear()
+	records = append(d.retryVisits, records...)
+	d.retryVisits = nil
 	if len(records) == 0 {
 		return
 	}

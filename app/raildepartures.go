@@ -215,7 +215,7 @@ func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID str
 		     AND st.departure_sec BETWEEN ?4 AND ?5
 		     AND (?6 < 0 OR tr.direction_id = ?6)
 		     AND ` + notLastCond + `
-		   ORDER BY st.departure_sec LIMIT 200`
+		   ORDER BY st.departure_sec LIMIT 1000`
 			rows, err := t.db.QueryContext(ctx, q, queryDate, stopID, code, from, to, dir)
 			if err != nil {
 				return nil, false, err
@@ -286,10 +286,7 @@ func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID str
 	}
 	// Generous: past departures without a live delay are dropped later, by the
 	// response, which keeps the first railDepShown.
-	if len(out) > 150 {
-		out = out[:150]
-	}
-	return out, calendarExpired, nil
+	return boardWindow(out, now), calendarExpired, nil
 }
 
 // railDeparturesOp is the worker op: args agencyId, code, stopId,
@@ -365,21 +362,9 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 	// trips that have not started, with a delay of 0: shown as live, a train
 	// two hours away read "real time, on time". A delay counts as a live
 	// forecast only for a trip with a train in the positions feed.
-	running := map[string]bool{}
 	tripsFresh := snap != nil && rtTripsFresh(info.ID, snap, now)
-	if tripsFresh {
-		for i := range snap.Vehicles {
-			v := &snap.Vehicles[i]
-			if id := v.TripID; id != "" && rtVehicleFresh(info.ID, snap, v, now) {
-				running[id] = true
-			}
-		}
-		// A source with no positions feed (AMB): trips whose update names a
-		// bus are on the road.
-		for id := range snap.TripVehicles {
-			running[id] = true
-		}
-	}
+	trains := newBoardTrains(info, snap, now)
+	running := trains.running
 	// Platforms Renfe announces in the labels of trains approaching a
 	// station: trip -> (that station, platform).
 	type labelPlat struct{ stop, code string }
@@ -406,30 +391,23 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 		delaySource := any(nil)
 		discarded := false
 		isRT := false
-		if snap != nil && running[trip] {
-			if d, ok := snap.TripDelays[trip]; ok {
-				if int(d) < railMinDelaySec || int(d) > railMaxDelaySec {
-					discarded = true
-				} else {
-					expected = aimed + int64(d)
-					delayMins = math.Round(float64(d) / 60)
-					isRT = true
-					if snap.ComputedTrips[trip] {
-						delaySource = "timetable"
-					} else {
-						delaySource = "feed"
-					}
-				}
-			}
-		}
+		unofficialDelay := false
 		if running[trip] {
 			unseen.saw(o)
 		}
 		// The operator cancelled this trip: shown as cancelled, never as running.
 		cancelled := tripsFresh && snap.Canceled[trip]
-		if cancelled {
-			delayMins, isRT, discarded, delaySource = nil, false, false, nil
-			expected = aimed
+		if !cancelled {
+			d := trains.delay(trip)
+			discarded = d.implausible
+			if d.known {
+				expected = aimed + d.sec
+				delayMins = math.Round(float64(d.sec) / 60)
+				isRT, unofficialDelay, delaySource = true, d.unofficial, d.source
+			}
+			if start := jsNumber(o.Get("startUnix")); start > 0 && trains.hasLeft(trip, aimed-int64(start)) {
+				continue
+			}
 		}
 		// A bus that GPS shows on this trip: from where it is, by the times the
 		// road usually takes.
@@ -441,7 +419,7 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 				if !ok {
 					continue // it is past this stop
 				}
-				expected, isRT, discarded, delaySource = max(at, now.Unix()), true, false, "gps"
+				expected, isRT, discarded, unofficialDelay, delaySource = max(at, now.Unix()), true, false, false, "gps"
 				delayMins = math.Round(float64(expected-aimed) / 60)
 			}
 		}
@@ -454,22 +432,6 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 			status, badge = "cancelled", "Cancel·lat"
 		} else if !isRT && !discarded {
 			status, badge = "scheduled", "Horari"
-		}
-		// Renfe: unofficial visor delay fallback when official GTFS-RT gave none.
-		unofficialDelay := false
-		if !isRT && !discarded && !cancelled && snap != nil && snap.RenfeMap != nil {
-			if dm, ok := renfeMapDelayFor(snap.RenfeMap, trip, "", now); ok {
-				delayMins = dm
-				expected = aimed + int64(math.Round(dm*60))
-				minutes = math.Floor(float64(expected-now.Unix()) / 60)
-				if minutes < 0 {
-					continue
-				}
-				isRT = true
-				unofficialDelay = true
-				delaySource = renfeMapSourceTag
-				status, badge = railDelayLabel(delayMins, false)
-			}
 		}
 		hhmm := func(u int64) string { return time.Unix(u, 0).In(madrid).Format("15:04") }
 		// The platform: the timetable's, unless the operator's live trip

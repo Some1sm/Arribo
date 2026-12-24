@@ -328,7 +328,7 @@ export default {
   'ops.kpiPunctuality': 'Punctuality (≤ {max} min)',
   'ops.kpiMaxDelay': 'Max delay',
   'ops.kpiVisits': 'Station visits',
-  'ops.kpiTrains': 'Trains',
+  'ops.kpiTrains': 'Different trains',
   'ops.kpiBuses': 'Buses',
   'ops.kpiTrams': 'Trams',
   'ops.kpiCancelledTitle': 'Cancellations the operator announced in its real-time feed for trains scheduled in this period',

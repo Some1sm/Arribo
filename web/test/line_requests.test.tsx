@@ -13,7 +13,7 @@ import { closeStop, inspectStop } from '../src/pages/home/state/dialogs';
 import * as line from '../src/pages/home/state/line';
 import { goHome, openLine, setDirection } from '../src/pages/home/state/route';
 import { clearSharedCache } from '../src/shared/api/client';
-import { initI18n, setLang } from '../src/shared/i18n/runtime';
+import { initI18n, setLang, t } from '../src/shared/i18n/runtime';
 import { hangingFetch, reply } from './helpers';
 
 vi.mock('../src/map/lineMap', () => ({
@@ -247,6 +247,44 @@ describe('stop dialog', () => {
     // Hub connections of the stop are dropped with the dialog too.
     const hub = calls.filter((c) => c.url.startsWith('/api/hub/'));
     expect(hub.length).toBeGreaterThan(0);
+  });
+
+  it('is asked again while it is open, and shows no minutes counted long ago', async () => {
+    mount();
+    await open('76');
+    const load = async () => {
+      await answer(asked('/api/line/76?'), lineBody('76'));
+      await answer(asked('/api/line/76/target-eta'), etaBody('10', '12:05'));
+    };
+    await load();
+    await inspect('10');
+    await answer(asked('/departures'), board('12:10'));
+    await answer(asked('/api/hub/connections'), { connections: [{ code: 'NEW' }] });
+    const boards = count('/departures');
+    const hubs = count('/api/hub/');
+    for (let i = 0; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(20_500);
+      await pass();
+      await load();
+      if (count('/departures') > boards) await answer(asked('/departures'), board('12:20'));
+    }
+    expect(count('/departures')).toBe(boards + 2);
+    expect(count('/api/hub/')).toBe(hubs);
+    expect(document.querySelectorAll('.modal-hub-pill-code')).toHaveLength(1);
+    expect(text('#modal-departures-list')).toContain('12:20');
+
+    closeStop();
+    await pass();
+    const asks = count('/departures');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([count('/departures'), count('/api/hub/')]).toEqual([asks, hubs]);
+
+    vi.setSystemTime(Date.now() + 3600_000);
+    inspectStop({ id: '10', name: 'Parada 1' });
+    await pass();
+    expect(text('#modal-departures-list')).not.toContain('12:20');
+    await answer(asked('/departures'), { error: 'down' }, 503);
+    expect(text('#modal-departures-list')).toContain(t('inspect.fetchError'));
   });
 
   it('a station whose board cannot be read is not shown as having no trains', async () => {

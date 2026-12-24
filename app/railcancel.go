@@ -97,7 +97,9 @@ func (p *rtPoller) takeRailCancels() []railCancel {
 // writeRailCancels stores the queued cancellations: a new trip and day is
 // inserted, a known one only moves its last_seen. Runs as a daemon task
 // under the worker lock.
-func (d *IngestionDaemon) writeRailCancels() {
+func (d *IngestionDaemon) writeRailCancels() { d.writeRailCancelsCtx(context.Background()) }
+
+func (d *IngestionDaemon) writeRailCancelsCtx(ctx context.Context) {
 	var batch []railCancel
 	for _, p := range gtfsRtPollers {
 		for _, c := range p.takeRailCancels() {
@@ -112,7 +114,7 @@ func (d *IngestionDaemon) writeRailCancels() {
 	}
 	var err error
 	d.w.await(func() {
-		err = d.db.withTx(func() error {
+		err = d.db.withTxCtx(ctx, func() error {
 			for _, c := range batch {
 				d.db.recordRailCancelLocked(c)
 			}

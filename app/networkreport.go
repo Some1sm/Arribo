@@ -32,6 +32,10 @@ const (
 	railNetworkMinVisits  = 3
 )
 
+func isRailBottleneck(avg, severePct any) bool {
+	return jsNumber(avg) >= railBottleneckAvgMins || jsNumber(severePct) >= railBottleneckSevere
+}
+
 type netAgg struct {
 	visits   float64
 	delaySum float64
@@ -398,6 +402,12 @@ func (h *HistoryDB) getNetworkReportCtx(ctx context.Context, hours float64, feed
 			}
 			return stopEntries[i].stop < stopEntries[j].stop
 		})
+		stopsTotal, bottlenecks := float64(len(stopEntries)), 0.0
+		for _, sa := range stopEntries {
+			if isRailBottleneck(round1(sa.agg.delaySum/sa.agg.visits), pct(sa.agg.severe, sa.agg.visits)) {
+				bottlenecks++
+			}
+		}
 		if len(stopEntries) > railNetworkStops {
 			stopEntries = stopEntries[:railNetworkStops]
 		}
@@ -430,7 +440,7 @@ func (h *HistoryDB) getNetworkReportCtx(ctx context.Context, hours float64, feed
 				"agency", op.ShortName, "agencyId", op.ID,
 				"arrivalCount", n, "visitCount", n, "sampleCount", n,
 				"avgDelay", avg, "maxDelay", maxD, "severeLatePct", severe,
-				"isBottleneck", jsNumber(avg) >= railBottleneckAvgMins || jsNumber(severe) >= railBottleneckSevere,
+				"isBottleneck", isRailBottleneck(avg, severe),
 				"hourly", row,
 			)
 			stops = append(stops, o)
@@ -469,6 +479,8 @@ func (h *HistoryDB) getNetworkReportCtx(ctx context.Context, hours float64, feed
 			"agencyStats", stats,
 			"rankingMostDelayed", lines,
 			"allStopDelays", stops,
+			// allStopDelays holds the worst ones only: how many there are.
+			"stopsTotal", stopsTotal, "bottleneckStopsTotal", bottlenecks,
 			"hourlyDelays", hours24,
 			// Only buses have these: Arribo! measures bus passes from GPS
 			// against the operator's own delay, and records GPS losses.

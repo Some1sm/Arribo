@@ -1,6 +1,6 @@
 /** Filtering and sorting of the rankings. Returns the same row objects, only chosen and ordered. */
 import type { AgencyStats, LineDelay, StopDelay, Tier } from '../../../shared/api/analytics';
-import type { ReportModel } from './model';
+import { MATARO_BOTTLENECK_MINS, type ReportModel } from './model';
 import { codeOf } from '../common/colors';
 import { fewLast } from '../common/sample';
 
@@ -39,7 +39,8 @@ export interface Filters {
 
 export const minVisitThreshold = (hours: number) => (hours >= 168 ? 25 : 10);
 
-const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+/** Without accents, spaces or signs: "Estació" is found by typing "estacio". */
+const plain = (s: string) => s.toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '');
 
 interface Haystack {
   lower: string[];
@@ -58,7 +59,7 @@ function matcher(text: string, fields: (row: object) => ReadonlyArray<string | u
       hay = { lower: values.map((v) => v.toLowerCase()), plain: values.map(plain) };
       cache.set(row, hay);
     }
-    return hay.lower.some((v) => v.includes(needle)) || hay.plain.some((v) => v.includes(bare));
+    return hay.lower.some((v) => v.includes(needle)) || (bare !== '' && hay.plain.some((v) => v.includes(bare)));
   };
 }
 
@@ -82,6 +83,13 @@ export interface Ranked {
   matchingTotal: number;
   matchingBottlenecks: number;
   matchingPunctual: number;
+  /** All that match may be more than those the operators sent. */
+  listedTotal: number;
+  listedBottlenecks: number;
+  /** The stops there are, when the list has only the worst; 0 when it has them all. */
+  cutFrom: number;
+  /** The average a bottleneck starts at; null when the operators differ. */
+  bottleneckMins: number | null;
 }
 
 export function rankReport(model: ReportModel, f: Filters): Ranked {
@@ -104,6 +112,12 @@ export function rankReport(model: ReportModel, f: Filters): Ranked {
 
   const matching = model.stops.filter((s) => usable(s) && (stopText(s) || shown(s)) && onLine(s));
   const bottleneckCount = matching.filter((s) => s.isBottleneck).length;
+  const cutFrom = model.stopsTotal > model.stops.length ? model.stopsTotal : 0;
+  // How many were not sent is known for the whole operator, not for a search in it.
+  const whole = cutFrom > 0 && !model.isAllScope && !f.text.trim() && !f.line;
+  const total = whole ? cutFrom : matching.length;
+  const bottlenecks = whole ? model.bottlenecksTotal : bottleneckCount;
+  const limits = new Set(matching.map((s) => s.bottleneckMins ?? MATARO_BOTTLENECK_MINS));
   const source = fewLast((f.stopsMode === 'all' ? model.stops : model.bottlenecks).filter(usable), (s) => s.arrivalCount);
   const rank = new Map<StopDelay, number>();
   source.forEach((s, i) => rank.set(s, i + 1));
@@ -123,8 +137,12 @@ export function rankReport(model: ReportModel, f: Filters): Ranked {
     stops: ranked(stops, sorts.worstStops, sorts.worstStops.key === 'overallRank' ? (s) => rank.get(s) : value(sorts.worstStops.key), (s) => s.arrivalCount),
     rank,
     agencies: ranked(agencies, sorts.agencies, value(sorts.agencies.key), (a) => a.totalVisits || a.totalSamples),
-    matchingTotal: matching.length,
-    matchingBottlenecks: bottleneckCount,
-    matchingPunctual: Math.max(0, matching.length - bottleneckCount),
+    matchingTotal: total,
+    matchingBottlenecks: bottlenecks,
+    matchingPunctual: Math.max(0, total - bottlenecks),
+    listedTotal: matching.length,
+    listedBottlenecks: bottleneckCount,
+    cutFrom,
+    bottleneckMins: limits.size === 1 ? [...limits][0]! : null,
   };
 }

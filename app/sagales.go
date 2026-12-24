@@ -150,6 +150,7 @@ type sagalesStopPred struct {
 	ArriveMs  int64
 	DelaySec  *int32
 	RealTime  bool
+	SeenMs    int64 // when the site said it
 }
 
 type sagalesPoller struct {
@@ -476,6 +477,7 @@ func parseSagalesResponse(routeID, dirID int, lineCodeFallback string, stopNames
 							ArriveMs:  tMs,
 							DelaySec:  d,
 							RealTime:  stu.RealTime,
+							SeenMs:    nowMs,
 						})
 					}
 				}
@@ -1309,14 +1311,14 @@ func sagalesStopDepartures(stop rtLineStop, code, direction string, now time.Tim
 			list = append(list, p.preds[routeID][stop.ID]...)
 		}
 		p.mu.RUnlock()
-		if len(routeIDs) > 1 && len(list) > 1 {
-			sort.Slice(list, func(i, j int) bool { return list[i].ArriveMs < list[j].ArriveMs })
-		}
-
 		nowMs := now.UnixMilli()
+		for i := range list {
+			list[i] = list[i].at(nowMs)
+		}
+		sort.SliceStable(list, func(i, j int) bool { return list[i].ArriveMs < list[j].ArriveMs })
 		for _, pr := range list {
 			dirStr := strconv.Itoa(pr.DirID)
-			if direction != "" && dirStr != direction {
+			if direction != "" && direction != "both" && dirStr != direction {
 				continue
 			}
 			mins := math.Floor(float64(pr.ArriveMs-nowMs) / 60000)
@@ -1338,8 +1340,8 @@ func sagalesStopDepartures(stop rtLineStop, code, direction string, now time.Tim
 				"destination", strOrNil(pr.Headsign),
 				"direction", dirStr,
 				"departureTime", hhmm,
-				"scheduledTime", hhmm,
-				"aimedIso", isoString(pr.ArriveMs),
+				"scheduledTime", time.UnixMilli(pr.aimedMs()).In(madrid).Format("15:04"),
+				"aimedIso", isoString(pr.aimedMs()),
 				"expectedIso", isoString(pr.ArriveMs),
 				"minutesAway", mins,
 				"delayMins", delayMins,

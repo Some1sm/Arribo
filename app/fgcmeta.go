@@ -82,6 +82,13 @@ type fgcRidershipCache struct {
 var fgcRidershipLive atomic.Pointer[fgcRidershipCache]
 
 func parseFgcRidershipPage(b []byte) ([]fgcRidership, error) {
+	rows, _, err := readFgcRidershipPage(b)
+	return rows, err
+}
+
+// readFgcRidershipPage also says how many rows the page had: those without a
+// total are left out, and must not make a full page look like the last one.
+func readFgcRidershipPage(b []byte) (kept []fgcRidership, received int, err error) {
 	var doc struct {
 		Results []struct {
 			Any     string  `json:"any"`
@@ -91,7 +98,7 @@ func parseFgcRidershipPage(b []byte) ([]fgcRidership, error) {
 		} `json:"results"`
 	}
 	if err := json.Unmarshal(b, &doc); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	out := make([]fgcRidership, 0, len(doc.Results))
 	for _, r := range doc.Results {
@@ -106,7 +113,7 @@ func parseFgcRidershipPage(b []byte) ([]fgcRidership, error) {
 			Total:   int64(r.Total),
 		})
 	}
-	return out, nil
+	return out, len(doc.Results), nil
 }
 
 func mergeFgcRidership(rows []fgcRidership) map[string]fgcRidership {
@@ -153,7 +160,7 @@ func refreshFgcRidership(ctx context.Context, path string) {
 			}
 			break
 		}
-		rows, err := parseFgcRidershipPage(b)
+		rows, received, err := readFgcRidershipPage(b)
 		if err != nil {
 			if page == 0 {
 				log.Printf("[FGC] ridership parse failed: %v", err)
@@ -162,7 +169,7 @@ func refreshFgcRidership(ctx context.Context, path string) {
 			break
 		}
 		all = append(all, rows...)
-		if len(rows) < 100 {
+		if received < 100 {
 			break
 		}
 	}
@@ -467,6 +474,19 @@ func (s *Server) hFgcRidership(q *xreq, res *xres) error {
 	return nil
 }
 
+// fgcAccessShare keeps one visitor from using up the questions FGC allows us in
+// a day (fgcbudget.go).
+var fgcAccessShare dailyShare
+
+const fgcAccessPerClient = 20
+
+func fgcAccessKnown(from, to string, now time.Time) bool {
+	fgcAccessMu.Lock()
+	defer fgcAccessMu.Unlock()
+	e, ok := fgcAccessCache[strings.ToUpper(from)+"->"+strings.ToUpper(to)]
+	return ok && !e.expired(now)
+}
+
 func (s *Server) hFgcAccessibility(q *xreq, res *xres) error {
 	from, _ := qv(q, "from").(string)
 	to, _ := qv(q, "to").(string)
@@ -480,6 +500,11 @@ func (s *Server) hFgcAccessibility(q *xreq, res *xres) error {
 	if !okFrom || !okTo {
 		res.status = 400
 		res.json(O("success", false, "error", "invalid station name"))
+		return nil
+	}
+	if s != nil && !fgcAccessKnown(cleanFrom, cleanTo, time.Now()) && !fgcAccessShare.take(clientKey(q.ip), fgcAccessPerClient, time.Now()) {
+		res.status = 429
+		res.json(O("success", false, "error", "Too many requests; retry tomorrow."))
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(reqContext(q), 10*time.Second)

@@ -139,7 +139,7 @@ export function Schematic(props: { shown: boolean; query: string }) {
                     {(group, i) => (
                       <button type="button" class="btn-dir-jump" data-dir-target={`schematic-group-${group().dirId}`} title={t('timeline.jumpTitle', { name: group().name })}>
                         <span>{`${i === 0 ? '➔' : '⬅'} ${group().name}`}</span>
-                        <span class="btn-dir-jump-badge">{t('stops.count', { n: group().stops.length })}</span>
+                        <span class="btn-dir-jump-badge">{t(group().stops.length === 1 ? 'landing.stopsOne' : 'landing.stopsMany', { n: group().stops.length })}</span>
                       </button>
                     )}
                   </For>
@@ -180,7 +180,7 @@ function Section(props: { group: StopGroup; index: number; both: boolean; color:
             <div class="stops-dir-header-title-row">
               <span class="stops-dir-icon">{props.index === 0 ? '➔' : props.index === 1 ? '⬅' : '⇄'}</span>
               <strong class="stops-dir-name">{props.group.name}</strong>
-              <span class="stops-dir-count-pill">{t('stops.count', { n: props.group.stops.length })}</span>
+              <span class="stops-dir-count-pill">{t(props.group.stops.length === 1 ? 'landing.stopsOne' : 'landing.stopsMany', { n: props.group.stops.length })}</span>
               <Show when={props.both}><span class="schematic-bus-active-count" data-dir-id={props.group.dirId} /></Show>
             </div>
           </div>

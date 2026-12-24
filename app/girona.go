@@ -1134,6 +1134,8 @@ func gironaLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 	wantDirs := []string{"0", "1"}
 	if direction == "0" || direction == "1" {
 		wantDirs = []string{direction}
+	} else if own := gironaStopDirections(cat, dirMap, agencyID, stop); len(own) > 0 {
+		wantDirs = own
 	}
 	var queries []dirQuery
 	for _, gd := range wantDirs {
@@ -1175,8 +1177,8 @@ func gironaLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 			}
 		}
 		// TMG Girona omits direction_id in GTFS, so inferred 0/1 may be inverted
-		// relative to appbus anada/tornada. Fall back to the opposite appbus
-		// direction when the primary direction returns no live predictions.
+		// relative to appbus anada/tornada. Without its own stop lists to tell,
+		// ask the opposite one when the primary returns no live predictions.
 		primaryHasLive := false
 		for _, item := range all {
 			if item.arr.RealTime {
@@ -1184,7 +1186,7 @@ func gironaLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 				break
 			}
 		}
-		if agencyID == gironaAgencyID && !primaryHasLive {
+		if agencyID == gironaAgencyID && cat == nil && !primaryHasLive {
 			if altArr, altFetchedAt, ok := fetchGironaAppBusWithDir(ctx, lineNum, oppositeGironaDirWord(q.dirWord), q.gtfsDir, q.codi, now); ok && hasLiveGironaArrival(altArr) {
 				if altFetchedAt.IsZero() {
 					altFetchedAt = now
@@ -1246,6 +1248,10 @@ func gironaLiveDepartures(ctx context.Context, agencyID string, stop rtLineStop,
 	if !hasLive {
 		return nil
 	}
+	due := func(f gironaFetchedArrival) time.Time {
+		return f.fetchedAt.Add(time.Duration(f.arr.MinutesAway) * time.Minute)
+	}
+	sort.SliceStable(active, func(i, j int) bool { return due(active[i]).Before(due(active[j])) })
 	// Load GTFS scheduled departures once so live arrivals show delay vs. timetable.
 	var gtfsDeps []railDeparture
 	if tt, err := sharedRailTT.get(agencyID); err == nil && tt != nil {
@@ -1657,9 +1663,9 @@ func gironaBusLineBusRecords(ctx context.Context, agencyID string, op *rtCatalog
 	fetchReqs(reqs, false)
 
 	// TMG Girona omits direction_id in GTFS, so inferred 0/1 may be inverted
-	// relative to appbus anada/tornada. If a sampled direction produced zero
-	// live predictions, retry its sampled stops with the opposite dirWord.
-	if agencyID == gironaAgencyID {
+	// relative to appbus anada/tornada. Without its own stop lists to tell, retry
+	// a direction with no live predictions with the opposite dirWord.
+	if agencyID == gironaAgencyID && gironaCatalogGetLine(lineNum) == nil {
 		dirHasLive := map[string]bool{}
 		for _, r := range reqs {
 			if hasLiveGironaArrival(samples[r.dirStr+"\x00"+r.stopID]) {

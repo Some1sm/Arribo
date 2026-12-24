@@ -239,6 +239,7 @@ type HistoryDB struct {
 	stopCoords             map[string][2]float64
 	stopCoordsLoaded       bool
 	lastWriteErrMs         atomic.Int64
+	historyWrites          // failed and good ones, for /api/health
 	onQuery                func(string)
 	queryHook              func(q string)
 	csvSnapMu              sync.Mutex
@@ -261,21 +262,6 @@ const (
 )
 
 func (h *HistoryDB) isClosed() bool { return h.closed.Load() }
-
-func (h *HistoryDB) logWriteErr(op string, err error) {
-	if err == nil {
-		return
-	}
-	now := nowMs()
-	prev := h.lastWriteErrMs.Load()
-	if now-prev < 30000 {
-		return
-	}
-	if !h.lastWriteErrMs.CompareAndSwap(prev, now) {
-		return
-	}
-	log.Printf("[HistoryDB] %s failed: %v", op, err)
-}
 
 func newHistoryDB() *HistoryDB {
 	dataDir := os.Getenv("DATA_DIR")
@@ -967,7 +953,9 @@ func (h *HistoryDB) recordDelayLog(e *Obj) {
 		agencyID, mode,
 	); err != nil {
 		h.logWriteErr("recordDelayLog", err)
+		return
 	}
+	h.lastGoodWriteMs.Store(nowMs())
 }
 
 func (h *HistoryDB) recordStopVisit(v *Obj) {

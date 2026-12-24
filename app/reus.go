@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -91,8 +92,11 @@ func reusNumericStopID(stopID string) string {
 	return s
 }
 
+var reReusNow = regexp.MustCompile(`\b(ara|imminent)\b`)
+
 // parseReusETA parses {"timetoarrival": 5} or {"timetoarrival": "5"} or
-// {"timetoarrival": "CONSULTEU HORARI"}. Returns (minutes, true) only for
+// {"timetoarrival": "CONSULTEU HORARI"}, and "ara" (now), which is also inside
+// "parada". Returns (minutes, true) only for
 // live numeric predictions.
 func parseReusETA(body []byte) (int, bool) {
 	var raw struct {
@@ -113,7 +117,7 @@ func parseReusETA(body []byte) (int, bool) {
 		if low == "" || strings.Contains(low, "consulteu") || strings.Contains(low, "horari") {
 			return 0, false
 		}
-		if strings.Contains(low, "imminent") || strings.Contains(low, "ara") || low == "<1" {
+		if reReusNow.MatchString(low) || low == "<1" {
 			return 0, true
 		}
 		s = strings.TrimSuffix(low, "min")

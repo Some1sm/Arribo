@@ -421,7 +421,12 @@ export class ArriboNetworkMap implements NetworkMap {
     const dot = this.open;
     if (!dot) return;
     const current = (dot.source === 'train' ? this.fleet.trains : dot.source === 'regional' ? this.fleet.regional : this.fleet.town).get(dot.id);
-    if (current === dot) this.handlers.onVehicle(this.card(dot));
+    if (current === dot) {
+      this.handlers.onVehicle(this.card(dot));
+      return;
+    }
+    this.open = null;
+    this.handlers.onVehicle({ ...this.card(dot), gone: true });
   }
 
   private popupOpened(popup: L.Popup): void {

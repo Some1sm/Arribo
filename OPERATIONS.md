@@ -250,7 +250,11 @@ With `ARRIBO_MOVENTIS=1` the poller asks moventis.es for one stop at a time, at 
   season, why it was chosen, whether the server considers the date covered, and `drift`:
   `{ drift, checkedAt, differencesCount }` (or null before the first check). The read is
   in-memory and touches neither a provider nor SQLite, so it does not weaken the probe
-  contract.
+  contract. `worker.historyWrites` is `{ failed, lastFailedAt, lastGoodAt }`: when `lastGoodAt` stands
+  still by day, or `failed` grows, the history is no longer being saved (disk full, broken file); the
+  probe itself stays 200, since the live pages work. Visits that were refused are tried again for 24 h.
+- The log says once `X-Forwarded-For from an address that is not in TRUSTED_PROXIES was ignored` when
+  the tunnel's address is missing there: all visitors then share one request limit.
 - `/api/ready` returns 503 before catalog/worker usability and while stopping,
   otherwise 200 with `ready` or `degraded` status. Fleet fetch age over 60 seconds
   (or unknown) marks degraded; an empty overnight fleet alone does not.
@@ -381,6 +385,13 @@ operator and 10,000 of Moventis.
 ## Consistent backup and isolated restore
 
 **Every night** at 03:00 the server's borgmatic copies all containers' folders, and dumps this database (`arribo` in its `sqlite_databases`), because the copy of a file in use may not open. The archives are on the same disk as the live data, so they do not cover losing the disk. To get the dump back: `docker exec borgmatic borgmatic restore --archive latest --database arribo --restore-path /tmp/arribo.db`, then `docker cp` it out and follow *Promoting a restore* (the live folder is read-only for borgmatic).
+
+That dump is SQL text, which leaves two settings of the file out: its format number, which the server writes again when it opens the file (and `verify` accepts as missing), and `auto_vacuum`, without which the file never gets smaller after old rows are deleted. Set both on the restored copy, before it goes into place:
+
+```bash
+sqlite3 /restore-check/history.db "PRAGMA user_version = 10; PRAGMA auto_vacuum = 2; VACUUM;"
+node scripts/history_backup.js verify /restore-check/history.db
+```
 
 The administrative CLI uses SQLite `VACUUM INTO` from a read-only source, including
 committed WAL contents, sets `0600` permissions on POSIX staging files before
@@ -651,8 +662,9 @@ notices rather than serving nothing.
 Verification opens the archive in immutable read-only mode (`immutable=1`: it creates
 no `-shm` sidecar and ignores any `-wal` beside it, so verify archives, not the live
 database), requires every row of `PRAGMA integrity_check` to be `ok`, refuses a file
-without the raw history tables (`delay_logs`, `vehicle_snapshots`, `stop_visits`), and
-returns counts for those three. Tables the worker creates or rebuilds itself (rollups,
+without the raw history tables (`delays`, `visits`, `vehicle_snapshots` and the names they
+point to; `delay_logs` and `stop_visits` in archives from before format 10), and returns
+counts of delays, visits and snapshots. Tables the worker creates or rebuilds itself (rollups,
 rail history, `schema_migrations`) may be absent from an older archive: they are listed
 in `missingTables` rather than refused. Restore writes a **new isolated target** with
 `0600` permissions on POSIX, never replacing live storage and refusing destinations

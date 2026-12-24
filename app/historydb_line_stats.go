@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"math"
 	"regexp"
@@ -354,7 +355,7 @@ func (h *HistoryDB) getLineDelayStatsCtx(ctx context.Context, lineCode, hoursBac
 			return nil, err
 		}
 		log.Printf("[HistoryDB] getLineDelayStats error: %s", err.Error())
-		return noLineStatsDB(), nil
+		return nil, errors.New("Line statistics query failed")
 	}
 	return res, nil
 }

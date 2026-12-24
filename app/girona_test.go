@@ -712,8 +712,8 @@ func TestGironaLiveDeparturesGTFSDelayOverlay(t *testing.T) {
 	if len(depsBoth) != 4 {
 		t.Fatalf("dir='': expected 4 departures (3 anada + 1 tornada), got %d (%s)", len(depsBoth), toJSON(depsBoth))
 	}
-	// The 4th departure is tornada (10:40 -> 0m on_time, "timetable").
-	tornada := depsBoth[3].(*Obj)
+	// In order of time: tornada (10:40 -> 0m on_time, "timetable") is the 2nd.
+	tornada := depsBoth[1].(*Obj)
 	if tornada.Str("scheduledTime") != "10:40" || tornada.Num("delayMins") != 0 ||
 		tornada.Str("delayStatus") != "on_time" || tornada.Str("delayBadgeText") != "A l'hora" ||
 		tornada.Str("delaySource") != "timetable" {

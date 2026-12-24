@@ -48,7 +48,7 @@ export function ReportContent(props: ContentProps) {
   };
   return (
     <Switch>
-      <Match when={status() === 'loading'}>
+      <Match when={status() === 'loading' || props.view.model()?.kind === 'pending'}>
         <div class="u-state-box-lg">
           <span class="loading-spinner-inline" /> {t('dades.loadingServerReport')}
         </div>
@@ -74,6 +74,14 @@ export function ReportContent(props: ContentProps) {
       <Match when={props.view.full()}>
         {(model) => (
           <>
+            <Show when={props.view.others() !== 'here'}>
+              <p class="dades-rail-scope-note" role="status" data-others={props.view.others()}>
+                {t(props.view.others() === 'pending' ? 'dades.othersPending' : 'dades.othersMissing')}{' '}
+                <Show when={props.view.others() === 'missing' && !props.report.busy()}>
+                  <button type="button" class="pill" data-others-retry onClick={() => void props.report.load(props.state.hours())}>{t('dades.gpsRetry')}</button>
+                </Show>
+              </p>
+            </Show>
             <Overview
               model={model()}
               hours={props.state.hours()}

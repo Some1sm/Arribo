@@ -294,6 +294,16 @@ func checkFormatOn(conn *sql.Conn) error {
 	default:
 		return formatError(fmt.Sprintf("this history database has format %d, which this version does not know", version))
 	}
+	// The SQL text of a backup leaves the number out: the file is of this format
+	// when the two big tables are, and it gets its number when it is opened
+	// (createSchema).
+	var compact int64
+	if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('visits', 'delays', 'visit_kinds', 'delay_kinds')").Scan(&compact); err != nil {
+		return err
+	}
+	if compact == 4 {
+		return nil
+	}
 	var old int64
 	if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('delay_logs', 'stop_visits', 'vehicle_snapshots', 'hourly_line_stats')").Scan(&old); err != nil {
 		return err

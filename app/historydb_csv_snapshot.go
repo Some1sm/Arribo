@@ -16,6 +16,7 @@ import (
 const (
 	csvFilterCacheTTL        = 60 * time.Second
 	csvFilterCacheMaxEntries = 8
+	csvSnapMaxAge            = 15 * time.Minute // however slowly its pages are read
 )
 
 // csvRowCounts is what paging needs to know about one table: the rows to
@@ -32,6 +33,7 @@ type csvPhantomSnapshot struct {
 	cutoff     float64
 	until      float64
 	createdAt  time.Time
+	heldUntil  time.Time // a file is being read page by page; protected by HistoryDB.csvSnapMu
 	idx        *anomalyIndex
 	evictTimer *time.Timer // protected by HistoryDB.csvSnapMu
 
@@ -115,7 +117,7 @@ func (h *HistoryDB) deleteCsvSnapLocked(key float64) {
 
 func (h *HistoryDB) pruneExpiredCsvSnapsLocked(now time.Time) {
 	for k, v := range h.csvSnaps {
-		if v == nil || now.Sub(v.createdAt) >= h.csvFilterTTL() {
+		if v == nil || (now.Sub(v.createdAt) >= h.csvFilterTTL() && !now.Before(v.heldUntil)) {
 			h.deleteCsvSnapLocked(k)
 		}
 	}
@@ -166,13 +168,7 @@ func (h *HistoryDB) keepCsvPhantomSnapshot(snap *csvPhantomSnapshot) {
 	h.pruneExpiredCsvSnapsLocked(snap.createdAt)
 	h.deleteCsvSnapLocked(snap.hoursBack)
 	h.csvSnaps[snap.hoursBack] = snap
-	snap.evictTimer = time.AfterFunc(h.csvFilterTTL(), func() {
-		h.csvSnapMu.Lock()
-		defer h.csvSnapMu.Unlock()
-		if h.csvSnaps[snap.hoursBack] == snap {
-			h.deleteCsvSnapLocked(snap.hoursBack)
-		}
-	})
+	h.evictCsvSnapAfterLocked(snap, h.csvFilterTTL())
 	for len(h.csvSnaps) > csvFilterCacheMaxEntries {
 		oldest := snap
 		for _, v := range h.csvSnaps {
@@ -182,6 +178,33 @@ func (h *HistoryDB) keepCsvPhantomSnapshot(snap *csvPhantomSnapshot) {
 		}
 		h.deleteCsvSnapLocked(oldest.hoursBack)
 	}
+}
+
+func (h *HistoryDB) evictCsvSnapAfterLocked(snap *csvPhantomSnapshot, wait time.Duration) {
+	snap.evictTimer = time.AfterFunc(wait, func() {
+		h.csvSnapMu.Lock()
+		defer h.csvSnapMu.Unlock()
+		if h.csvSnaps[snap.hoursBack] != snap {
+			return
+		}
+		if left := time.Until(snap.heldUntil); left > 0 {
+			h.evictCsvSnapAfterLocked(snap, left)
+			return
+		}
+		h.deleteCsvSnapLocked(snap.hoursBack)
+	})
+}
+
+// holdCsvSnap keeps the window of a file whose pages are being read for another
+// while, so that they all come from the same rows however slow the reader is.
+func (h *HistoryDB) holdCsvSnap(snap *csvPhantomSnapshot) {
+	h.csvSnapMu.Lock()
+	defer h.csvSnapMu.Unlock()
+	until := time.Now().Add(h.csvFilterTTL())
+	if last := snap.createdAt.Add(csvSnapMaxAge); until.After(last) {
+		until = last
+	}
+	snap.heldUntil = until
 }
 
 func (h *HistoryDB) getOrComputeCsvPhantomSnapshotCtx(ctx context.Context, hoursBack float64) (*csvPhantomSnapshot, error) {

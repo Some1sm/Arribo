@@ -21,6 +21,10 @@ const ready = new LatestRequest();
 let source: EventSource | null = null;
 let streaming = false;
 let visible = true;
+let retry: ReturnType<typeof setTimeout> | undefined;
+
+/** Longer than a restart of the server; not all at the same moment. */
+const RETRY_MS = 30_000;
 
 /** The town's bus feed is down during service hours. Reactive. */
 export const upstreamOutage = outage;
@@ -66,11 +70,20 @@ function open(): void {
   source.addEventListener('fleet', receive);
   // Connected, but the server has no fleet yet.
   source.addEventListener('waiting', () => { streaming = true; });
-  // The browser reconnects by itself; meanwhile the REST refresh speeds up.
-  source.onerror = () => { streaming = false; };
+  // The browser reconnects by itself after a cut, but gives up for good on an answer that is
+  // no stream, as during a restart. Meanwhile the REST refresh speeds up.
+  const mine = source;
+  source.onerror = () => {
+    streaming = false;
+    if (source !== mine || mine.readyState !== 2) return;
+    source = null;
+    clearTimeout(retry);
+    retry = setTimeout(() => { if (visible) open(); }, RETRY_MS * (1 + Math.random()));
+  };
 }
 
 function close(): void {
+  clearTimeout(retry);
   source?.close();
   source = null;
   streaming = false;

@@ -293,6 +293,8 @@ func (res *xres) writeCompressed(method string) error {
 
 func (res *xres) writeBody(w io.Writer) error {
 	switch {
+	case res.stream != nil:
+		return res.stream(w)
 	case res.file != nil:
 		return copyFileRegion(w, res.file)
 	case res.gunzipBody != nil:

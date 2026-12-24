@@ -20,7 +20,7 @@ export function CompareDeferred(props: CompareProps) {
       </div>
       <Show when={near()} fallback={waiting()}>
         <Loading fallback={waiting()}>
-          <Section state={props.state} colors={props.colors} recorded={props.recorded} />
+          <Section state={props.state} colors={props.colors} recorded={props.recorded} catalog={props.catalog} onCatalog={props.onCatalog} />
         </Loading>
       </Show>
     </section>

@@ -1284,16 +1284,14 @@ func (h *HistoryDB) journalismReportCtx(ctx context.Context, hoursBack any, cata
 	}
 	var activeHours []*Obj
 	for _, x := range hourlyDelays {
-		if x.Num("sampleCount") > 0 {
+		if x.Num("sampleCount") >= minRateSamples {
 			activeHours = append(activeHours, x)
 		}
 	}
 	sortObjs(activeHours, func(a, b *Obj) float64 {
 		return orF(b.Num("avgDelay")-a.Num("avgDelay"), b.Num("latePercentage")-a.Num("latePercentage"))
 	})
-	if len(activeHours) > 5 {
-		activeHours = activeHours[:5]
-	}
+	activeHours = activeHours[:min(5, len(activeHours))]
 	peakHours := []any{}
 	for _, ph := range activeHours {
 		worst := []any{}
@@ -1398,10 +1396,12 @@ func (h *HistoryDB) journalismReportCtx(ctx context.Context, hoursBack any, cata
 		)
 	}
 	var worstBottleneck any
-	if len(rankingWorstStops) > 0 {
-		b := rankingWorstStops[0]
-		worstBottleneck = O("stopName", b.Get("stopName"), "lineCode", b.Get("lineCode"), "avgDelay", b.Get("avgDelay"),
-			"severeLatePct", b.Get("severeLatePct"), "criticalHour", b.Get("criticalHour"), "criticalHourTag", b.Get("criticalHourTag"))
+	for _, b := range allStopDelays {
+		if truthy(b.Get("isBottleneck")) && b.Num("arrivalCount") >= minRateSamples {
+			worstBottleneck = O("stopName", b.Get("stopName"), "lineCode", b.Get("lineCode"), "avgDelay", b.Get("avgDelay"),
+				"severeLatePct", b.Get("severeLatePct"), "criticalHour", b.Get("criticalHour"), "criticalHourTag", b.Get("criticalHourTag"))
+			break
+		}
 	}
 	var window string
 	switch {

@@ -5,6 +5,7 @@ import type { LineData, Vehicle } from '../src/shared/api/line';
 import { buildCatalog, catalog, catalogLine, railCatalogLine, refreshCatalog, restoreCatalog } from '../src/pages/home/state/catalog';
 import { countVehicles, mergeFleet, stopsInView } from '../src/pages/home/state/fleetMerge';
 import * as line from '../src/pages/home/state/line';
+import * as sound from '../src/pages/home/state/sound';
 import { followAddress, goHome, lineNotFound, openLine, parseAddress, pending, routeNow, setDirection, watchAddress } from '../src/pages/home/state/route';
 import { startFleet } from '../src/pages/home/state/fleet';
 import { initPwa } from '../src/shared/pwa';
@@ -287,6 +288,48 @@ describe('the open line', () => {
     line.showLine();
     await until(() => !line.loadingLine());
     expect(routeNow().direction).toBe('0');
+  });
+
+  it('stays in its direction once it is open, and where the stop is that the visitor picked', async () => {
+    const both = { '/api/line/3/target-eta': eta('1001'), '/api/line/3?direction=1': answer('1', [bus('5', { direction: '1' })]) };
+    serve({ ...both, '/api/line/3?direction=0': answer('0', [bus('4')]) });
+    openLine('3');
+    line.showLine();
+    flush();
+    await until(() => !line.loadingLine());
+    // Its last bus leaves: the page does not move under whoever reads it.
+    serve({ ...both, '/api/line/3?direction=0': answer('0', []) });
+    await line.refresh();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(routeNow().direction).toBe('0');
+
+    openLine('3');
+    line.showLine();
+    await until(() => line.lineView() !== null);
+    line.chooseTarget(line.lineView()!.stops[1]!.id!);
+    await until(() => !line.loadingLine());
+    await new Promise((r) => setTimeout(r, 5));
+    expect(routeNow().direction).toBe('0');
+  });
+
+  it('chimes once for each bus that comes to the stop', async () => {
+    const chime = vi.spyOn(sound, 'chimeIfEnabled').mockImplementation(() => {});
+    const near = (...ids: string[]) => serve({ '/api/line/3/target-eta': eta('1001'), '/api/line/3?': answer('0', ids.map((id) => bus(id, { toStopId: '1001', secondsToNextStop: 60 }))) });
+    near('1');
+    openLine('3', '0');
+    line.showLine();
+    flush();
+    await until(() => !line.loadingLine());
+    await line.refresh();
+    expect(chime).toHaveBeenCalledTimes(1);
+    near();
+    await line.refresh();
+    near('1');
+    await line.refresh();
+    expect(chime).toHaveBeenCalledTimes(1);
+    near('1', '2');
+    await line.refresh();
+    expect(chime).toHaveBeenCalledTimes(2);
   });
 
   it('ignores the answer of a line the visitor already left', async () => {

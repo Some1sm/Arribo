@@ -495,6 +495,10 @@ func (h *HistoryDB) exportCsvTableCtx(ctx context.Context, spec csvExportSpec, h
 			if err != nil {
 				return nil, err
 			}
+			if pageNum > 1 {
+				h.holdCsvSnap(snap)
+				defer h.holdCsvSnap(snap) // reading it may have taken long
+			}
 			counts, idx = t, snap.idx
 			scope = rowScope{since: snap.cutoff, until: snap.until, maxID: t.maxID}
 		}

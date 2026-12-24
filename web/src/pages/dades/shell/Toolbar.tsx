@@ -58,7 +58,7 @@ export function Toolbar(props: { state: DadesState }) {
       </button>
     );
   };
-  const csv = (file: string) => `/api/analytics/export/${file}?hours=${props.state.shownHours()}`;
+  const csv = (file: string) => `/api/analytics/export/${file}?hours=${props.state.shownHours()}&page=all`;
   return (
     <div class="observatori-toolbar">
       <div class="pill-group dades-view-tabs" id="dades-view-tabs" role="tablist" aria-label={t('dades.viewTabsAria')} onKeyDown={tablistKeys}>

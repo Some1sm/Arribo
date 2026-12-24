@@ -675,6 +675,12 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 		}
 		return stopTmp[i].id < stopTmp[j].id
 	})
+	stopsTotal, bottlenecks := float64(len(stopTmp)), 0.0
+	for _, sr := range stopTmp {
+		if truthy(sr.obj.Get("isBottleneck")) {
+			bottlenecks++
+		}
+	}
 	if len(stopTmp) > movMaxReportStops {
 		stopTmp = stopTmp[:movMaxReportStops]
 	}
@@ -703,6 +709,9 @@ func (t *movDelayTracker) reportWithStatic(hours float64, now time.Time, static 
 		"byLine", lineRows,
 		"byHour", byHour,
 		"byStop", stopRows,
+		// byStop holds the worst ones only: how many there are, and the rule.
+		"stopsTotal", stopsTotal, "bottleneckStopsTotal", bottlenecks,
+		"bottleneckRule", O("avgDelayMins", float64(movBottleneckAvgMins), "severeLatePct", float64(movBottleneckSevere)),
 		"daily", dailyRows,
 	)
 }
