@@ -175,15 +175,6 @@ func (d *IngestionDaemon) emitFleetUpdate() {
 	))
 }
 
-func (d *IngestionDaemon) warnThrottled(key, message string) {
-	now := d.nowMsF()
-	if now-d.lastWarnAt[key] < 5*60*1000 {
-		return
-	}
-	d.lastWarnAt[key] = now
-	log.Printf("[IngestionDaemon] ⚠️ [%s] %s", key, message)
-}
-
 // task runs fn as an event-loop task: it takes the world lock, unless the
 // daemon has been stopped since the timer was armed.
 func (d *IngestionDaemon) task(stop chan struct{}, fn func()) {
@@ -333,30 +324,6 @@ func (d *IngestionDaemon) beginStop() <-chan struct{} {
 		close(waitDone)
 	}()
 	return waitDone
-}
-
-func (d *IngestionDaemon) stop() {
-	waitDone := d.beginStop()
-	timeout := d.stopTimeout
-	if timeout <= 0 {
-		timeout = daemonStopTimeout
-	}
-	drain := func() {
-		t := time.NewTimer(timeout)
-		defer t.Stop()
-		select {
-		case <-waitDone:
-		case <-t.C:
-			log.Printf("[IngestionDaemon] Timed out after %s waiting for active tasks to drain; continuing", timeout)
-		}
-	}
-	if d.w != nil {
-		d.w.await(drain)
-	} else {
-		drain()
-	}
-	d.flushAllVisits()
-	log.Printf("[IngestionDaemon] Ingestion Daemon Stopped.")
 }
 
 // resolveObservedAt is the real observation time of a bus, or nil.

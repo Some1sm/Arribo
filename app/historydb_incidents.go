@@ -133,11 +133,6 @@ func optOr(opts *Obj, k string, def any) any {
 	return def
 }
 
-func (h *HistoryDB) getDelayIncidents(opts *Obj) *Obj {
-	res, _ := h.getDelayIncidentsCtx(context.Background(), opts)
-	return res
-}
-
 func (h *HistoryDB) delayIncidentsCtx(ctx context.Context, lineCode, hours, limit, minDelay any) (*Obj, error) {
 	hoursNum := math.Max(1, math.Min(720, orF(jsNumber(hours), 168)))
 	limitNum := math.Max(1, math.Min(100, orF(jsNumber(limit), 20)))

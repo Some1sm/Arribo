@@ -37,7 +37,7 @@ func (k *Worker) shutdownPersistence(deadline time.Time) {
 		}
 	}
 
-	// 2. Bounded persistence flushes (flushAllVisits, writeRailVisits),
+	// 2. Bounded persistence flushes (flushAllVisitsCtx, writeRailVisits),
 	// preserving at least half of the remaining window for railTT + HistoryDB close.
 	if k.daemon != nil {
 		rem := remaining()

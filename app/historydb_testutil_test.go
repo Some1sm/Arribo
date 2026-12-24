@@ -40,17 +40,6 @@ func seedCsvSnapshot(h *HistoryDB, hours float64) *csvPhantomSnapshot {
 	return snap
 }
 
-func cachedCsvSnapshot(t *testing.T, h *HistoryDB, hours float64) *csvPhantomSnapshot {
-	t.Helper()
-	h.csvSnapMu.Lock()
-	defer h.csvSnapMu.Unlock()
-	snap := h.csvSnaps[hours]
-	if snap == nil {
-		t.Fatalf("expected a cached snapshot for %v hours", hours)
-	}
-	return snap
-}
-
 // storageQueryCounts counts, through HistoryDB.queryHook, the walks over the
 // delay samples (the phantom finder and each read of delays do one) and the
 // counting passes of the CSV export.

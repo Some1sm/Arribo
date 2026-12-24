@@ -162,12 +162,6 @@ func currentGencatBusCatalog() *rtCatalogOp {
 	return nil
 }
 
-func (c *movEnrichedProfileCache) reset() {
-	c.mu.Lock()
-	clear(c.entries)
-	c.mu.Unlock()
-}
-
 func (c *movEnrichedProfileCache) prune(agencyID string, activeSeeds map[int]struct{}, liveGencatOp *rtCatalogOp) {
 	c.mu.Lock()
 	for seedID, e := range c.entries {
@@ -470,13 +464,9 @@ func buildMovCatalogFromStatic(agencyID string, seeds []movLine, s *movStatic) *
 	return op
 }
 
-// enrichMovProfileWithGencatGeometry replaces stop-to-stop straight-line
+// enrichMovProfileWithGencatGeometryForAgency replaces stop-to-stop straight-line
 // geometry on Moventis Vallès / Lleida interurban directions with the matching
 // Generalitat interurban GTFS road shape when available in rtCatalog.
-func enrichMovProfileWithGencatGeometry(code string, prof *rtLineProfile) {
-	enrichMovProfileWithGencatGeometryForAgency("", code, prof)
-}
-
 func enrichMovProfileWithGencatGeometryForAgency(agencyID, code string, prof *rtLineProfile) {
 	movVallesEnrichCalls.Add(1)
 	if prof == nil || len(prof.Directions) == 0 {
@@ -615,26 +605,6 @@ func publishMovVallesAndLleidaStatic(s *movStatic) {
 	}
 	if merged := mergeLleidaInterurbanCatalog(baseLleida); merged != nil && len(merged.Lines) > 0 {
 		storeRTCatalog(movLleidaAgencyID, merged)
-	}
-}
-
-func syncMovVallesOnCatalogStore(agencyID string) {
-	switch agencyID {
-	case movSarbusAgencyID:
-		// The timetable now owns its lines: shrink moventis_valles to the ones
-		// it does not have, or drop it if none loaded.
-		if st := movLleidaInterurbanStatic.Load(); st != nil {
-			publishMovVallesAndLleidaStatic(st)
-		} else {
-			rtCatalog.Delete(movVallesAgencyID)
-			movVallesProfileCache.prune(movVallesAgencyID, nil, currentGencatBusCatalog())
-		}
-	case gencatBusAgencyID:
-		if st := movLleidaInterurbanStatic.Load(); st != nil {
-			publishMovVallesAndLleidaStatic(st)
-		} else {
-			movVallesProfileCache.prune("", nil, currentGencatBusCatalog())
-		}
 	}
 }
 

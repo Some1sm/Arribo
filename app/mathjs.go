@@ -17,20 +17,6 @@ func jsCos(x float64) float64      { return math.Cos(x) }
 func jsAtan2(y, x float64) float64 { return math.Atan2(y, x) }
 func jsExp(x float64) float64      { return math.Exp(x) }
 
-// jsPow is Math.pow / **. y == 2 is exact multiplication in V8.
-func jsPow(x, y float64) float64 {
-	if y == 2 {
-		return x * x
-	}
-	if y == 1 {
-		return x
-	}
-	if y == 0 {
-		return 1
-	}
-	return math.Pow(x, y)
-}
-
 // ---------------------------------------------------------------------------
 // Date
 
@@ -82,8 +68,6 @@ func newDate(v any) JSDate {
 	}
 	return JSDate{timeClip(jsNumber(v))}
 }
-
-func dateFromMs(ms int64) JSDate { return JSDate{float64(ms)} }
 
 var _ = time.Now
 

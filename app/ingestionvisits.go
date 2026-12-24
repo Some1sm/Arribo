@@ -105,24 +105,3 @@ func (d *IngestionDaemon) flushExpiredVisits(now float64) {
 		}
 	})
 }
-
-func (d *IngestionDaemon) flushAllVisits() {
-	var records []*Obj
-	for _, k := range d.openVisits.Keys() {
-		raw, _ := d.openVisits.Get(k)
-		if v, ok := raw.(*openVisit); ok && v != nil {
-			if rec := d.buildStopVisitRecord(v); rec != nil {
-				records = append(records, rec)
-			}
-		}
-	}
-	d.openVisits.Clear()
-	if len(records) == 0 {
-		return
-	}
-	d.w.await(func() {
-		for _, rec := range records {
-			d.db.recordStopVisit(rec)
-		}
-	})
-}

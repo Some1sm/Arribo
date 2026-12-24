@@ -176,13 +176,6 @@ func withDriverConn(conn *sql.Conn, fn func(*sqlitec.Conn) error) error {
 	})
 }
 
-func (r *dbReader) execInts(q string, values []int64) error {
-	r.h.fireQueryHooks(q)
-	ctx, cancel := r.stmtContext()
-	defer cancel()
-	return normalizeCtxErr(ctx, withDriverConn(r.conn, func(c *sqlitec.Conn) error { return c.ExecInts(ctx, q, values) }))
-}
-
 func rowNullStr(w *sqlitec.Row, i int) sql.NullString {
 	if w.Null(i) {
 		return sql.NullString{}

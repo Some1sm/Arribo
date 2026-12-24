@@ -8,11 +8,6 @@ import (
 	"sort"
 )
 
-// ---------------------------------------------------------------------------
-// gapClusters
-
-const gapRadiusM = 100.0
-
 func gapDistanceM(lat1, lon1, lat2, lon2 float64) float64 {
 	return distM(lat1, lon1, lat2, lon2)
 }

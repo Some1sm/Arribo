@@ -13,17 +13,6 @@ import (
 	"unicode"
 )
 
-// railStationHit is one station: its name per operator, the lines that
-// stop there (catalog order) and the stop id the first of them uses, which
-// that line's departures and stop modal accept.
-type railStationHit struct {
-	agency     operatorInfo
-	stopID     string
-	name, fold string
-	lat, lon   float64
-	lines      []rtRoute
-}
-
 // searchCatalogStops returns up to limit stops across every openable operator
 // in rtCatalog (Rodalies, FGC, TMB, TRAM, AMB, Moventis, Sagalés, Girona).
 func searchCatalogStops(q string, limit int) []any {

@@ -171,7 +171,7 @@ func (t *MataroTracker) stopPositions(stops []*Obj, coords []LatLon, cum []float
 	return pos
 }
 
-// findSegmentOnPass is findNearestSegment for a position known along the
+// findSegmentOnPass is the segment nearest to a position known along the
 // route. The nearest stop as the crow flies can be on the other pass, or on
 // the far side of a loop: then the nearest one along the route is taken.
 func (t *MataroTracker) findSegmentOnPass(lat, lon float64, stops []*Obj, coords []LatLon, cum []float64, along float64, ambiguous bool) *Obj {

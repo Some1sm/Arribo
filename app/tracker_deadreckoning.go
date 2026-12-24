@@ -412,11 +412,6 @@ func stopCoord(s *Obj, long, short string) any {
 	return s.Get(short)
 }
 
-// findNearestSegment finds the stop segment a position is on and its progress.
-func (t *MataroTracker) findNearestSegment(lat, lon float64, stops []*Obj) *Obj {
-	return t.segmentFromStop(lat, lon, stops, nearestStopIndex(lat, lon, stops))
-}
-
 // segmentFromStop describes the stretch from the given stop to the next one.
 func (t *MataroTracker) segmentFromStop(lat, lon float64, stops []*Obj, minIdx int) *Obj {
 	if len(stops) == 0 {

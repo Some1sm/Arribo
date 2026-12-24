@@ -347,17 +347,6 @@ func (b *stopScheduleBatch) daySecsForHorizon(sampleDay time.Time, feedExpired b
 	return b.daySecsFallback(sampleDay, feedExpired)
 }
 
-// daySecs resolves scheduled departure seconds for sampleDay from the preloaded
-// batch, gating expired fallbacks on the cached agency feed horizon (matching
-// dayScheduleSecs).
-func (b *stopScheduleBatch) daySecs(sampleDay time.Time) ([]int, bool) {
-	if b == nil || len(b.byService) == 0 {
-		return nil, false
-	}
-	_, status := classifyGtfsFeedHorizon(b.horizonEnd, sampleDay, gtfsExpiringSoonDays)
-	return b.daySecsForHorizon(sampleDay, status == "expired")
-}
-
 func (b *stopScheduleBatch) weekdaySecsForHorizon(dates []time.Time, feedExpired bool) ([]int, bool) {
 	if b == nil || len(b.byService) == 0 {
 		return nil, false
@@ -373,8 +362,4 @@ func (b *stopScheduleBatch) weekdaySecsForHorizon(dates []time.Time, feedExpired
 		}
 	}
 	return nil, false
-}
-
-func (b *stopScheduleBatch) weekdaySecs(dates []time.Time) ([]int, bool) {
-	return b.weekdaySecsForHorizon(dates, true)
 }

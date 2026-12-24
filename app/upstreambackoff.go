@@ -316,16 +316,6 @@ func (b *upstreamBackoff) waitCooldown(ctx context.Context, key string) error {
 	return nil
 }
 
-func (b *upstreamBackoff) reset(key string) {
-	b.recordSuccess(key)
-}
-
-func (b *upstreamBackoff) resetAll() {
-	b.mu.Lock()
-	clear(b.entries)
-	b.mu.Unlock()
-}
-
 // setNegUntil records a negative-cache expiry in m while keeping len(m) bounded
 // by maxSize. When inserting a new key into a full map, expired entries are
 // swept first and, if still full, the earliest-expiring entry is evicted.

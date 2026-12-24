@@ -146,22 +146,6 @@ func sumRailCancelRows(rows []*Obj) (total float64, byLine map[string]float64) {
 	return total, byLine
 }
 
-// railCancelCounts is the cancellations of one operator whose scheduled
-// start falls in [from, to] (ms), per line.
-func (h *HistoryDB) railCancelCounts(agencyID string, from, to float64) (total float64, byLine map[string]float64) {
-	byLine = map[string]float64{}
-	if !h.ensureOpen() {
-		return 0, byLine
-	}
-	rows, err := h.all(`SELECT line_code AS line, COUNT(*) AS n FROM rail_cancellations
-	  WHERE agency_id = ? AND scheduled_start >= ? AND scheduled_start <= ? GROUP BY line_code`, agencyID, from, to)
-	if err != nil {
-		log.Printf("[RailCancel] counts %s: %v", agencyID, err)
-		return 0, byLine
-	}
-	return sumRailCancelRows(rows)
-}
-
 func (r *dbReader) railCancelCounts(agencyID string, from, to float64) (total float64, byLine map[string]float64) {
 	byLine = map[string]float64{}
 	if r == nil || r.conn == nil {

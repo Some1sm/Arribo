@@ -1,7 +1,7 @@
 package main
 
 // The part of scripts/scrape_maresme_timetables.js the worker's nightly
-// drift check runs: scrapeSeasons and diffAgainstShipped. Only the fields
+// drift check runs: scrapeSeasonsCtx and diffAgainstShipped. Only the fields
 // the diff compares are built (schedules, dayStopTravelSec, dayTrips for
 // the three day types); the stop-name notes are informational and dropped.
 // Where the script would throw a TypeError on malformed input, this returns
@@ -32,11 +32,6 @@ const (
 )
 
 var errTypeError = errors.New("Cannot read properties of undefined")
-
-// fetchTimetablePage downloads a page and decodes it as ISO-8859-1.
-func fetchTimetablePage(u string) (string, error) {
-	return fetchTimetablePageCtx(context.Background(), u)
-}
 
 // fetchTimetablePageCtx downloads a page bounded by the shorter of
 // driftCheckPageTimeout (30s) or parent's remaining deadline, and decodes it.
@@ -532,16 +527,6 @@ func buildSeasonDiffFields(html string, line *Obj) (*Obj, string, error) {
 		out.Set(dirKey, O("schedules", schedules, "dayStopTravelSec", stopTravel, "dayTrips", dayTrips))
 	}
 	return out, "", nil
-}
-
-// scrapeSeasons returns {seasons} or {error}; a download failure is an error.
-func scrapeSeasons(current any, fetch func(string) (string, error)) (*Obj, error) {
-	return scrapeSeasonsCtx(context.Background(), current, func(ctx context.Context, u string) (string, error) {
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-		return fetch(u)
-	})
 }
 
 // scrapeSeasonsCtx fetches 2 seasons x 8 lines sequentially under a shared

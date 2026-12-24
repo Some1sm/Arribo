@@ -289,12 +289,6 @@ var (
 	avisosDetailCache   = map[string]avisoDetailCacheEntry{}
 )
 
-func resetAvisosDetailCache() {
-	avisosDetailCacheMu.Lock()
-	avisosDetailCache = map[string]avisoDetailCacheEntry{}
-	avisosDetailCacheMu.Unlock()
-}
-
 func getCachedAvisoDetail(detailURL string, now int64) (avisoDetailCacheEntry, bool) {
 	avisosDetailCacheMu.Lock()
 	defer avisosDetailCacheMu.Unlock()

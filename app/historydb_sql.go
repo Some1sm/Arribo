@@ -217,10 +217,6 @@ func (h *HistoryDB) readPool() (*sql.DB, error) {
 	return rdb, nil
 }
 
-func (h *HistoryDB) acquireReader() (*dbReader, error) {
-	return h.acquireReaderCtx(context.Background())
-}
-
 func (r *dbReader) close() {
 	if r == nil || r.conn == nil {
 		return
@@ -241,25 +237,11 @@ func (r *dbReader) exec(q string, args ...any) error {
 	return execOn(ctx, r.conn, q, args...)
 }
 
-func (r *dbReader) run(q string, args ...any) (runResult, error) {
-	r.h.fireQueryHooks(q)
-	ctx, cancel := r.stmtContext()
-	defer cancel()
-	return runOn(ctx, r.conn, q, args...)
-}
-
 func (r *dbReader) all(q string, args ...any) ([]*Obj, error) {
 	r.h.fireQueryHooks(q)
 	ctx, cancel := r.stmtContext()
 	defer cancel()
 	return rowsOn(ctx, r.conn, q, -1, args...)
-}
-
-func (r *dbReader) rows(q string, max int, args ...any) ([]*Obj, error) {
-	r.h.fireQueryHooks(q)
-	ctx, cancel := r.stmtContext()
-	defer cancel()
-	return rowsOn(ctx, r.conn, q, max, args...)
 }
 
 func (r *dbReader) each(q string, args []any, fn func(cols []string, vals []any) bool) error {
@@ -344,16 +326,4 @@ func (h *HistoryDB) getWriter(q string, args ...any) (*Obj, error) {
 
 func (h *HistoryDB) all(q string, args ...any) ([]*Obj, error) {
 	return h.rowsCtx(context.Background(), q, -1, args...)
-}
-
-func (h *HistoryDB) rows(q string, max int, args ...any) ([]*Obj, error) {
-	return h.rowsCtx(context.Background(), q, max, args...)
-}
-
-func (h *HistoryDB) each(q string, args []any, fn func(cols []string, vals []any) bool) error {
-	return h.eachCtx(context.Background(), q, args, fn)
-}
-
-func (h *HistoryDB) get(q string, args ...any) (*Obj, error) {
-	return h.getCtx(context.Background(), q, args...)
 }

@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
-	"math/rand"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -122,87 +121,6 @@ func TestCombineRailLegs3AndTwoTransfersJSON(t *testing.T) {
 	if legs, _ := j.Get("legs").([]any); len(legs) != 3 {
 		t.Fatalf("expected 3 JSON legs, got %d", len(legs))
 	}
-}
-
-func makeSyntheticRailData(seed int64, nFirst, nMiddle, nSecond, nHubs int) (first, middle, second []railLeg, origins, dests map[string]railEnd, depart int64) {
-	rng := rand.New(rand.NewSource(seed))
-	depart = 1_800_000_000
-	origins = map[string]railEnd{
-		"renfe\x00ORG1": {Agency: "renfe", StopID: "ORG1", Name: "Origin 1", Lat: 41.53, Lon: 2.44, WalkM: 120},
-		"fgc\x00ORG2":   {Agency: "fgc", StopID: "ORG2", Name: "Origin 2", Lat: 41.531, Lon: 2.441, WalkM: 80},
-	}
-	dests = map[string]railEnd{
-		"renfe\x00DST1": {Agency: "renfe", StopID: "DST1", Name: "Dest 1", Lat: 41.35, Lon: 2.05, WalkM: 150},
-		"fgc\x00DST2":   {Agency: "fgc", StopID: "DST2", Name: "Dest 2", Lat: 41.351, Lon: 2.051, WalkM: 60},
-	}
-	type hub struct {
-		agency, stop, key string
-		lat, lon          float64
-	}
-	hubs := make([]hub, 0, nHubs)
-	for i := 0; i < nHubs; i++ {
-		ag := "renfe"
-		if i%2 == 1 {
-			ag = "fgc"
-		}
-		// Group pairs of hubs within ~120 m of each other so cross-operator walks trigger,
-		// while spacing groups > 2 km apart.
-		grp := i / 2
-		lat := 41.38 + float64(grp)*0.025 + float64(i%2)*0.0008
-		lon := 2.15 + float64(grp%5)*0.025 + float64(i%2)*0.0006
-		st := fmt.Sprintf("H%02d", i)
-		hubs = append(hubs, hub{agency: ag, stop: st, key: ag + ":" + st, lat: lat, lon: lon})
-	}
-
-	first = make([]railLeg, 0, nFirst)
-	for i := 0; i < nFirst; i++ {
-		h := hubs[rng.Intn(len(hubs))]
-		oKey, oAg, oSt, oLat, oLon := "renfe:ORG1", "renfe", "ORG1", 41.53, 2.44
-		if i%3 == 0 {
-			oKey, oAg, oSt, oLat, oLon = "fgc:ORG2", "fgc", "ORG2", 41.531, 2.441
-		}
-		board := depart + int64(rng.Intn(7200))
-		dur := int64(600 + rng.Intn(2400))
-		delay := int64(rng.Intn(300))
-		first = append(first, railLeg{
-			Agency: oAg, Trip: fmt.Sprintf("F%04d", i), Line: "R1",
-			BoardStop: oSt, BoardKey: oKey, BoardLat: oLat, BoardLon: oLon,
-			AlightStop: h.stop, AlightKey: h.key, AlightLat: h.lat, AlightLon: h.lon,
-			Board: board, Alight: board + dur, Delay: delay, Stops: 4,
-		})
-	}
-	middle = make([]railLeg, 0, nMiddle)
-	for i := 0; i < nMiddle; i++ {
-		h1 := hubs[rng.Intn(len(hubs))]
-		h2 := hubs[rng.Intn(len(hubs))]
-		board := depart + int64(900+rng.Intn(9000))
-		// Mix fast express and slow local runs so later departures can overtake earlier ones.
-		dur := int64(300 + rng.Intn(2700))
-		middle = append(middle, railLeg{
-			Agency: h1.agency, Trip: fmt.Sprintf("M%04d", i), Line: "B1",
-			BoardStop: h1.stop, BoardKey: h1.key, BoardLat: h1.lat, BoardLon: h1.lon,
-			AlightStop: h2.stop, AlightKey: h2.key, AlightLat: h2.lat, AlightLon: h2.lon,
-			Board: board, Alight: board + dur, Delay: int64(rng.Intn(180)), Stops: 3,
-		})
-	}
-	second = make([]railLeg, 0, nSecond)
-	for i := 0; i < nSecond; i++ {
-		h := hubs[rng.Intn(len(hubs))]
-		dAg, dSt, dKey, dLat, dLon := "renfe", "DST1", "renfe:DST1", 41.35, 2.05
-		if i%2 == 1 {
-			dAg, dSt, dKey, dLat, dLon = "fgc", "DST2", "fgc:DST2", 41.351, 2.051
-		}
-		board := depart + int64(1200+rng.Intn(14400))
-		// Wide duration spread so express trains frequently overtake local trains.
-		dur := int64(400 + rng.Intn(3200))
-		second = append(second, railLeg{
-			Agency: dAg, Trip: fmt.Sprintf("S%04d", i), Line: "R4",
-			BoardStop: h.stop, BoardKey: h.key, BoardLat: h.lat, BoardLon: h.lon,
-			AlightStop: dSt, AlightKey: dKey, AlightLat: dLat, AlightLon: dLon,
-			Board: board, Alight: board + dur, Delay: int64(rng.Intn(240)), Stops: 5,
-		})
-	}
-	return first, middle, second, origins, dests, depart
 }
 
 func TestCombineRailLegs_ExpressOvertakingLocal(t *testing.T) {

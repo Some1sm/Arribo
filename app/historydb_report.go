@@ -55,10 +55,6 @@ type trafficContext struct {
 	IsDepot      bool
 }
 
-func (c trafficContext) obj() *Obj {
-	return O("tag", c.Tag, "isSchoolHour", c.IsSchoolHour, "isPeak", c.IsPeak, "icon", c.Icon, "isDepot", c.IsDepot)
-}
-
 func getHourlyTrafficContext(hourNum any) trafficContext {
 	h := orF(jsNumber(hourNum), 0)
 	if isUndef(hourNum) {
@@ -193,10 +189,6 @@ func sqlRound1(x float64) float64 {
 	return r
 }
 
-func isNightHour(h string) bool {
-	return h == "00" || h == "01" || h == "02" || h == "03" || h == "04"
-}
-
 // madridHourCache caches the Europe/Madrid date-hour ("YYYY-MM-DD HH") and
 // hour-of-day ("HH") for the current UTC whole-hour epoch [startMs, endMs).
 // Because Europe/Madrid offsets are always whole hours and DST transitions
@@ -239,23 +231,6 @@ func (c *madridHourCache) lookupFloat(ts float64, valid bool) (hourKey, hourStr 
 		c.valid = true
 	}
 	return hk, hs, hr, nil
-}
-
-func (c *madridHourCache) lookup(v any) (hourKey, hourStr string, err error) {
-	if !truthy(v) {
-		return "", "00", nil
-	}
-	var f float64
-	switch x := v.(type) {
-	case float64:
-		f = x
-	case int64:
-		f = float64(x)
-	default:
-		f = jsNumber(v)
-	}
-	hk, hs, _, err := c.lookupFloat(f, true)
-	return hk, hs, err
 }
 
 func nullStrToAny(s sql.NullString) any {
@@ -308,19 +283,6 @@ func classifyPunctuality(delay float64) (onTime, early, late, severe float64) {
 		}
 	}
 	return
-}
-
-func sqlStrMax(cur, next any) any {
-	if isNullish(next) {
-		return cur
-	}
-	if isNullish(cur) {
-		return next
-	}
-	if jsString(next) > jsString(cur) {
-		return next
-	}
-	return cur
 }
 
 func sqlValCmp(a, b any) int {

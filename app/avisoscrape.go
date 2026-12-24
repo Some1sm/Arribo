@@ -357,16 +357,3 @@ func parseLegacyAvisosHTML(data string) []any {
 	}
 	return avisos
 }
-
-// parseAvisosHTML turns the portal page into notices, preferring Liferay
-// .aviso-card/.aviso-item markup and falling back to legacy .tab-pane markup.
-func parseAvisosHTML(data string) []any {
-	if cards := parseLiferayAvisosList(data, avisosURL); len(cards) > 0 {
-		avisos := make([]any, 0, len(cards))
-		for idx, c := range cards {
-			avisos = append(avisos, buildAvisoNotice(idx, c.title, c.summary, c.url))
-		}
-		return avisos
-	}
-	return parseLegacyAvisosHTML(data)
-}

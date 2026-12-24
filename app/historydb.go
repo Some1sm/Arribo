@@ -639,18 +639,6 @@ func (h *HistoryDB) recordGpsGapLocked(g *Obj) {
 	}
 }
 
-func (h *HistoryDB) getVehicleTrail(vehicleID any, minutesBack float64) []any {
-	res, _ := h.getVehicleTrailCtx(context.Background(), vehicleID, minutesBack)
-	if res == nil {
-		return []any{}
-	}
-	return res
-}
-
-func (h *HistoryDB) close() {
-	h.closeWithContext(context.Background())
-}
-
 // forceClose tears down SQLite pools for a wedged worker without blocking on
 // h.mu or h.writeMu. It marks the database closed immediately, skips the WAL
 // truncate checkpoint, and closes the underlying *sql.DB pools directly when

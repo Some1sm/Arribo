@@ -267,14 +267,6 @@ func stampGironaArrivalsDir(arr []gironaArrival, gtfsDir string) []gironaArrival
 	return out
 }
 
-func fetchGironaAppBus(ctx context.Context, lineNum, dirWord, stopID string, now time.Time) ([]gironaArrival, time.Time, bool) {
-	gtfsDir := "0"
-	if dirWord == "tornada" {
-		gtfsDir = "1"
-	}
-	return fetchGironaAppBusWithDir(ctx, lineNum, dirWord, gtfsDir, stopID, now)
-}
-
 func fetchGironaAppBusWithDir(ctx context.Context, lineNum, dirWord, gtfsDir, stopID string, now time.Time) ([]gironaArrival, time.Time, bool) {
 	if gtfsDir == "" {
 		gtfsDir = "0"

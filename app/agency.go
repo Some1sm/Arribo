@@ -194,15 +194,6 @@ func profileSamplePoints(prof *rtLineProfile) [][2]float64 {
 	return pts
 }
 
-func profileMidpoint(prof *rtLineProfile) (float64, float64, bool) {
-	pts := profileSamplePoints(prof)
-	if len(pts) == 0 {
-		return 0, 0, false
-	}
-	p := pts[len(pts)/2]
-	return p[0], p[1], true
-}
-
 // profileStopPoints returns all non-zero stop coordinates across directions of
 // prof, falling back to profileSamplePoints when stops are absent.
 func profileStopPoints(prof *rtLineProfile) [][2]float64 {
@@ -365,20 +356,6 @@ func operatorProvenanceFor(info operatorInfo) operatorProvenance {
 	}
 
 	return prov
-}
-
-// catalogRealtime says what an operator's live data is, from its canonical
-// provenance: "gps" (its buses' own GPS), "positions" (vehicle positions the
-// operator reports: Rodalies, FGC, TRAM), "estimated" (positions estimated from stop
-// predictions: Moventis), "predicted" (predicted times at stops) or
-// "timetable" (no live data).
-func catalogRealtime(info operatorInfo) string {
-	return operatorProvenanceFor(info).Realtime
-}
-
-// catalogModeLabel is the catalog's mode word for an operator's lines.
-func catalogModeLabel(info operatorInfo) string {
-	return modeWord(info.Mode)
 }
 
 func catalogLineModeLabel(info operatorInfo, code string) string {

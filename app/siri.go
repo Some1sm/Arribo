@@ -646,10 +646,6 @@ func (c *SiriClient) getStopArrivalsOptCtx(ctx context.Context, stopID, lineRef 
 	}), nil
 }
 
-func (c *SiriClient) parseArrivals(envelope string) ([]any, error) {
-	return c.parseArrivalsCtx(c.worldContext(), envelope)
-}
-
 func (c *SiriClient) parseArrivalsCtx(ctx context.Context, envelope string) ([]any, error) {
 	status, body, err := c.soapRoundTripCtx(ctx, "GetStopMonitoring", envelope)
 	if err != nil {

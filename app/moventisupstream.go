@@ -213,17 +213,9 @@ func movSampled(s *movStatic, lineIDs []int, stopID int) bool {
 	return false
 }
 
-// movLegAllowed enforces Moventis SUBE_BAJA boarding/alighting restrictions in
+// movLegAllowedInSnapshot enforces Moventis SUBE_BAJA boarding/alighting restrictions in
 // the journey planner: returns false when the board stop is alight-only (3) or
 // the alight stop is board-only (2) on the matching Moventis route direction.
-func movLegAllowed(lineCode string, boardLat, boardLon, alightLat, alightLon float64) bool {
-	p := movLive.Load()
-	if p == nil {
-		return true
-	}
-	return movLegAllowedInSnapshot(p.snap.Load(), lineCode, boardLat, boardLon, alightLat, alightLon)
-}
-
 func movLegAllowedInSnapshot(snap *movSnapshot, lineCode string, boardLat, boardLon, alightLat, alightLon float64) bool {
 	if snap == nil || snap.Static == nil {
 		return true

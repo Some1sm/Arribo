@@ -293,17 +293,6 @@ func (h *HistoryDB) rowsCtx(ctx context.Context, q string, max int, args ...any)
 	return rowsOn(stmtCtx, rdb, q, max, args...)
 }
 
-func (h *HistoryDB) eachCtx(ctx context.Context, q string, args []any, fn func(cols []string, vals []any) bool) error {
-	h.fireQueryHooks(q)
-	rdb, err := h.readPool()
-	if err != nil {
-		return err
-	}
-	stmtCtx, cancel := deriveStmtContext(ctx, h.readContext(), historyDBQueryTimeout)
-	defer cancel()
-	return eachOn(stmtCtx, rdb, q, args, fn)
-}
-
 func (h *HistoryDB) queryRowsCtx(ctx context.Context, q string, args ...any) (*sql.Rows, context.CancelFunc, error) {
 	h.fireQueryHooks(q)
 	rdb, err := h.readPool()
@@ -627,10 +616,6 @@ func (h *HistoryDB) getGpsGapsByIdsECtx(ctx context.Context, ids any) ([]*Obj, e
       `, clean...)
 }
 
-func (h *HistoryDB) getGpsGapsByIds(ids any) ([]*Obj, error) {
-	return h.getGpsGapsByIdsCtx(context.Background(), ids)
-}
-
 func (h *HistoryDB) getGpsGapsByIdsCtx(ctx context.Context, ids any) ([]*Obj, error) {
 	rows, err := h.getGpsGapsByIdsECtx(ctx, ids)
 	if err != nil {
@@ -640,51 +625,4 @@ func (h *HistoryDB) getGpsGapsByIdsCtx(ctx context.Context, ids any) ([]*Obj, er
 		return nil, err
 	}
 	return rows, nil
-}
-
-func (h *HistoryDB) getGpsGapHotspots(o gapOpts) *Obj {
-	res, _ := h.getGpsGapHotspotsCtx(context.Background(), o)
-	return res
-}
-
-func (h *HistoryDB) getGpsGapPasses(ids any, days any, now float64) *Obj {
-	res, _ := h.getGpsGapPassesCtx(context.Background(), ids, days, now)
-	return res
-}
-
-func (h *HistoryDB) getLineDelayStats(lineCode, hoursBack, lineID any) *Obj {
-	res, _ := h.getLineDelayStatsCtx(context.Background(), lineCode, hoursBack, lineID)
-	return res
-}
-
-func (h *HistoryDB) snapshotTrail(vehicleID any, from, to float64) []*Obj {
-	return h.snapshotTrailCtx(context.Background(), vehicleID, from, to)
-}
-
-func (h *HistoryDB) journalismReport(hoursBack any, catalog []any) (*Obj, error) {
-	return h.journalismReportCtx(context.Background(), hoursBack, catalog)
-}
-
-func (h *HistoryDB) monthlyReport(monthStr any) (*Obj, error) {
-	return h.monthlyReportCtx(context.Background(), monthStr)
-}
-
-func (h *HistoryDB) delayIncidents(lineCode, hours, limit, minDelay any) (*Obj, error) {
-	return h.delayIncidentsCtx(context.Background(), lineCode, hours, limit, minDelay)
-}
-
-func (h *HistoryDB) inspectIncident(opts *Obj) (*Obj, error) {
-	return h.inspectIncidentCtx(context.Background(), opts)
-}
-
-func (h *HistoryDB) getOrComputeCsvPhantomSnapshot(hoursBack float64) (*csvPhantomSnapshot, error) {
-	return h.getOrComputeCsvPhantomSnapshotCtx(context.Background(), hoursBack)
-}
-
-func (h *HistoryDB) getCsvFilterSnapshot(hoursBack float64, src csvSource) (*csvPhantomSnapshot, *csvRowCounts, error) {
-	return h.getCsvFilterSnapshotCtx(context.Background(), hoursBack, src)
-}
-
-func (h *HistoryDB) signalEvidence(vehicleID, fromTs, toTs any) *Obj {
-	return h.signalEvidenceCtx(context.Background(), vehicleID, fromTs, toTs)
 }

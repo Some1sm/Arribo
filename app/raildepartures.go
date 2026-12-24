@@ -69,10 +69,6 @@ func (r *railTimetables) get(agencyID string) (*rtTimetable, error) {
 	return tt, nil
 }
 
-func (r *railTimetables) close() {
-	r.closeWithContext(context.Background())
-}
-
 func (r *railTimetables) closeWithContext(ctx context.Context) {
 	if !tryLockMutexCtx(ctx, &r.mu) {
 		log.Printf("[RailTimetables] closeWithContext timed out acquiring lock; continuing")
@@ -117,18 +113,8 @@ type railDeparture struct {
 
 var gtfsWeekdayColumn = [...]string{"sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"}
 
-// departures lists the line's scheduled departures from stopID (or any
-// platform of the same parent station) in the next railDepWindowSec, for
-// direction dir (-1 = both). A trip's last stop is not a departure. Trips
-// after midnight are found on the previous service day (GTFS times above
-// 24:00) and, late in the evening, on the next one. Service days follow calendar and calendar_dates.
-func (t *rtTimetable) departures(ctx context.Context, code, stopID string, dir int, now time.Time) ([]railDeparture, error) {
-	deps, _, err := t.departuresWithStatus(ctx, code, stopID, dir, now)
-	return deps, err
-}
-
 // departuresWithStatus lists the line's scheduled departures using the same
-// horizon-gating contract as dayScheduleSecs and the journey planner, also
+// horizon-gating contract as the batch of lineschedule_batch.go and the journey planner, also
 // reporting whether expired-calendar fallback data was used.
 func (t *rtTimetable) departuresWithStatus(ctx context.Context, code, stopID string, dir int, now time.Time) ([]railDeparture, bool, error) {
 	notLastCond := `st.stop_sequence < (SELECT MAX(stop_sequence) FROM stop_times s2 WHERE s2.trip_id = st.trip_id)`

@@ -80,11 +80,6 @@ func (f *FlightRecorder) setAutoExtrapolation(enabled bool) {
 
 func (f *FlightRecorder) enablePersistence(db frPersistence) { f.db = db }
 
-func (f *FlightRecorder) setHistoryGateway(fn func(op string, args *Obj) (any, error)) {
-	f.gateway = fn
-	f.gatewayCtx = nil
-}
-
 func (f *FlightRecorder) setHistoryGatewayCtx(fn func(ctx context.Context, op string, args *Obj) (any, error)) {
 	f.gatewayCtx = fn
 	if fn == nil {
@@ -552,26 +547,11 @@ type errString string
 
 func (e errString) Error() string { return string(e) }
 
-func (f *FlightRecorder) getJournalismReport(hours, catalog any) (any, error) {
-	if f.gateway == nil {
-		return nil, errNoGateway
-	}
-	return f.callGateway("getJournalismReport", O("hours", hours, "allLinesCatalog", catalog))
-}
-
-func (f *FlightRecorder) exportCsv(hours, page any, raw bool) (any, error) {
-	return f.exportCsvCtx(context.Background(), hours, page, raw)
-}
-
 func (f *FlightRecorder) exportCsvCtx(ctx context.Context, hours, page any, raw bool) (any, error) {
 	if f.gateway == nil && f.gatewayCtx == nil {
 		return nil, errNoGateway
 	}
 	return f.callGatewayCtx(ctx, "exportDelayLogsCsv", O("hours", hours, "page", page, "raw", raw))
-}
-
-func (f *FlightRecorder) exportVisitsCsv(hours, page any, raw bool) (any, error) {
-	return f.exportVisitsCsvCtx(context.Background(), hours, page, raw)
 }
 
 func (f *FlightRecorder) exportVisitsCsvCtx(ctx context.Context, hours, page any, raw bool) (any, error) {

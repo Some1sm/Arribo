@@ -1,17 +1,10 @@
 package main
 
 import (
-	"context"
 	"database/sql"
 	"math"
 	"sort"
-	"strings"
 )
-
-func emptyDataQuality() *Obj {
-	return O("totalRawRows", 0.0, "distinctEpisodes", 0.0, "episodeGapMinutes", float64(episodeGapMs)/60000, "episodesNote", "",
-		"rowsWithoutVehicleId", 0.0, "rowsWithoutProvenance", 0.0, "feedTailCap", "")
-}
 
 // episodeSpan is one maximal run of a key's samples whose consecutive gaps are
 // all <= episodeGapMs. A key's spans are kept sorted and pairwise more than
@@ -33,18 +26,6 @@ type delayDataQualityAcc struct {
 	lastSpans             *[]episodeSpan // of lastVehicle on lastLine (addDelay)
 	lastVehicle           int64
 	lastLine              sql.NullString
-}
-
-func (a *delayDataQualityAcc) add(lineCode, stopName, vehicleID sql.NullString, ts float64, scheduledTime, actualTime sql.NullString) {
-	a.totalRawRows++
-	if vehicleID.String == "" {
-		a.rowsWithoutVehicleId++
-	}
-	if scheduledTime.String == "" || actualTime.String == "" {
-		a.rowsWithoutProvenance++
-	}
-	spans := a.spansOf(lineCode, stopName, vehicleID)
-	*spans = insertEpisodeSample(*spans, ts)
 }
 
 // addDelay is add for a row of eachDelay, whose neighbours usually belong to
@@ -138,72 +119,4 @@ func (a *delayDataQualityAcc) build() *Obj {
 		"episodesNote", "distinctEpisodes counts groups of consecutive samples that are ≤ 5 min apart, grouped by line+vehicle — the same key and the same boundary inspectDelayIncident uses, so this figure and the drill-down table agree. Rows with no stored vehicle_id (before the 2026-09-19 column existed) fall back to line+stop. It is NOT a count of delay causes.",
 		"feedTailCap", "Delays ≥ 25 min appear to be the upstream SIRI feed tail cap, not real-world outliers",
 	)
-}
-
-type hookedSQLQueryer struct {
-	h  *HistoryDB
-	qr sqlQueryer
-}
-
-func (q hookedSQLQueryer) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	q.h.fireQueryHooks(query)
-	return q.qr.QueryContext(ctx, query, args...)
-}
-
-func (r *dbReader) delayDataQuality(hours, lineCode, minDelay any) *Obj {
-	ctx, cancel := r.stmtContext()
-	defer cancel()
-	return delayDataQualityOn(ctx, hookedSQLQueryer{h: r.h, qr: r.conn}, hours, lineCode, minDelay)
-}
-
-func delayDataQualityOn(ctx context.Context, qr sqlQueryer, hours, lineCode, minDelay any) *Obj {
-	res, err := func() (*Obj, error) {
-		cutoff := float64(nowMs()) - math.Max(1, math.Min(720, orF(jsNumber(hours), 168)))*3600*1000
-		minDelayNum := math.Max(1, orF(jsNumber(minDelay), 5))
-		cleanCode := jsTrim(jsUpper(jsString(or(lineCode, ""))))
-		isAll := cleanCode == "" || cleanCode == "ALL" || cleanCode == "TOTES"
-		codeWithL := cleanCode
-		if !strings.HasPrefix(cleanCode, "L") {
-			codeWithL = "L" + cleanCode
-		}
-		codeWithoutL := reLeadingUpperL.ReplaceAllLiteralString(cleanCode, "")
-		wh := "timestamp >= ? AND " + validDelaySQL + " AND delay_mins >= ?"
-		wp := []any{cutoff, minDelayNum}
-		if !isAll {
-			wh += mataroAgencySQL + " AND line_code IN (?, ?)"
-			wp = append(wp, codeWithL, codeWithoutL)
-		}
-		wh = appendMataroScope(wh, isAll)
-		q := `SELECT line_code, stop_name, vehicle_id, timestamp, scheduled_time, actual_time FROM delay_logs WHERE ` + wh
-		b, err := bindArgs(wp)
-		if err != nil {
-			return nil, err
-		}
-		stmtCtx, cancel := deriveStmtContext(ctx, nil, historyDBQueryTimeout)
-		defer cancel()
-		rows, err := qr.QueryContext(stmtCtx, q, b...)
-		if err != nil {
-			return nil, normalizeCtxErr(stmtCtx, err)
-		}
-		defer rows.Close()
-		var (
-			acc                                                      delayDataQualityAcc
-			lineCodeNS, stopNameNS, vehNS, schedTimeNS, actualTimeNS sql.NullString
-			tsVal                                                    numScan
-		)
-		for rows.Next() {
-			if err := rows.Scan(&lineCodeNS, &stopNameNS, &vehNS, &tsVal, &schedTimeNS, &actualTimeNS); err != nil {
-				return nil, normalizeCtxErr(stmtCtx, err)
-			}
-			acc.add(lineCodeNS, stopNameNS, vehNS, tsVal.f, schedTimeNS, actualTimeNS)
-		}
-		if err := rows.Err(); err != nil {
-			return nil, normalizeCtxErr(stmtCtx, err)
-		}
-		return acc.build(), nil
-	}()
-	if err != nil {
-		return emptyDataQuality()
-	}
-	return res
 }

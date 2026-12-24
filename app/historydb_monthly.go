@@ -30,11 +30,6 @@ func monthlyShell(mr monthRange, errMsg *string) *Obj {
 	return o
 }
 
-func (h *HistoryDB) getMonthlyReport(monthStr any, allLinesCatalog any) *Obj {
-	res, _ := h.getMonthlyReportCtx(context.Background(), monthStr, allLinesCatalog)
-	return res
-}
-
 func (h *HistoryDB) getMonthlyReportCtx(ctx context.Context, monthStr any, allLinesCatalog any) (*Obj, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
@@ -541,11 +536,6 @@ func (h *HistoryDB) exportCsvTableCtx(ctx context.Context, spec csvExportSpec, h
 	return res, nil
 }
 
-func (h *HistoryDB) exportDelayLogsCsv(hoursBack, page, pageSize any, raw ...any) *Obj {
-	res, _ := h.exportDelayLogsCsvCtx(context.Background(), hoursBack, page, pageSize, raw...)
-	return res
-}
-
 func (h *HistoryDB) exportDelayLogsCsvCtx(ctx context.Context, hoursBack, page, pageSize any, raw ...any) (*Obj, error) {
 	return h.exportCsvTableCtx(ctx, csvExportSpec{
 		methodName: "exportDelayLogsCsv",
@@ -561,11 +551,6 @@ func (h *HistoryDB) exportDelayLogsCsvCtx(ctx context.Context, hoursBack, page, 
 			b.WriteString(`",` + csvQuotedSrc(k.timesSource.String) + `,` + jsString(numScanToAny(k.isRealtime)) + "\n")
 		},
 	}, hoursBack, page, pageSize, raw...)
-}
-
-func (h *HistoryDB) exportStopVisitsCsv(hoursBack, page, pageSize any, raw ...any) *Obj {
-	res, _ := h.exportStopVisitsCsvCtx(context.Background(), hoursBack, page, pageSize, raw...)
-	return res
 }
 
 func (h *HistoryDB) exportStopVisitsCsvCtx(ctx context.Context, hoursBack, page, pageSize any, raw ...any) (*Obj, error) {

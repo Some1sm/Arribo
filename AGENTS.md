@@ -164,7 +164,7 @@ backend was removed on 2026-11-13 after the port was verified against it).
 - **A displayed or planned timetable time is the published time of that trip at that stop (`dayTrips`).**
   The median profile (`dayStopTravelSec`) is for position interpolation only. Call sites
   displaying or planning arrivals must query per-trip times (`getDeparturesForStop`,
-  `getTripsServingStop`, `getTripStopTime`) rather than adding median cumulative offsets to
+  `getTripsServingStop`, `tripStopTimeFrom`) rather than adding median cumulative offsets to
   origin departure times.
 - **A live bus may hide its own trip on the board, never a neighbour's.**
   `compileStopDepartures` merges real vehicles into the published grid, and that

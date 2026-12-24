@@ -228,10 +228,6 @@ func reusLiveDepartures(ctx context.Context, stop rtLineStop, lineCode, directio
 	)
 }
 
-func reusMergeLiveAndGTFS(mins int, direction string, gtfsDeps []railDeparture, now time.Time) []any {
-	return reusMergeLiveAndGTFSAt(mins, now, direction, gtfsDeps, now)
-}
-
 func reusMergeLiveAndGTFSAt(mins int, fetchedAt time.Time, direction string, gtfsDeps []railDeparture, now time.Time) []any {
 	if fetchedAt.IsZero() {
 		fetchedAt = now
@@ -514,19 +510,6 @@ func reusEstimateLineBusRecords(route rtRoute, prof *rtLineProfile, direction st
 		}
 	}
 	return records
-}
-
-func reusEstimateLineBusesFromSamples(route rtRoute, prof *rtLineProfile, direction string, samples map[string]int, now time.Time) []any {
-	wrapped := make(map[string]reusStopSample, len(samples))
-	for k, mins := range samples {
-		wrapped[k] = reusStopSample{mins: mins, at: now}
-	}
-	records := reusEstimateLineBusRecords(route, prof, direction, wrapped, now)
-	out := materializeEstimatedBusRecords(records, now, nil)
-	if out == nil {
-		return []any{}
-	}
-	return out
 }
 
 func reusBusLineBusRecords(ctx context.Context, op *rtCatalogOp, code, direction string, now time.Time) []estimatedBusRecord {

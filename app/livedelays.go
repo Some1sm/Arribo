@@ -122,11 +122,6 @@ func pruneLiveDelaySamples(samples []liveDelaySample, cutoffMs int64, max int) [
 	return kept
 }
 
-type liveDelayDiskFile struct {
-	Samples map[string][]liveDelaySample `json:"samples"`
-	Dropped map[string]int               `json:"dropped,omitempty"`
-}
-
 func skipJSONTokenValue(dec *json.Decoder, firstTok json.Token) error {
 	delim, ok := firstTok.(json.Delim)
 	if !ok {

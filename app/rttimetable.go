@@ -489,37 +489,6 @@ func (t *rtTimetable) queryLineProfileTrips(ctx context.Context, useStopCount bo
 	  ORDER BY tr.rowid`)
 }
 
-// tripStops is a trip's stations in stop_sequence order.
-func (t *rtTimetable) tripStops(ctx context.Context, tripID string) ([]*rtLineStop, error) {
-	stopCodeExpr := "''"
-	if t.hasStopCodes(ctx) {
-		stopCodeExpr = "COALESCE(s.stop_code, '')"
-	}
-	rows, err := t.db.QueryContext(ctx, `SELECT st.stop_id, COALESCE(s.name, st.stop_id), s.lat, s.lon, `+stopCodeExpr+`
-	  FROM stop_times st LEFT JOIN stops s ON s.stop_id = st.stop_id
-	  WHERE st.trip_id = ? ORDER BY st.stop_sequence`, tripID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []*rtLineStop
-	for rows.Next() {
-		s := new(rtLineStop)
-		var lat, lon sql.NullFloat64
-		if err := rows.Scan(&s.ID, &s.Name, &lat, &lon, &s.StopCode); err != nil {
-			return nil, err
-		}
-		if !lat.Valid || !lon.Valid { // a station without coordinates cannot be drawn
-			continue
-		}
-		s.Name = strings.Join(strings.Fields(s.Name), " ")
-		s.StopCode = strings.TrimSpace(s.StopCode)
-		s.Lat, s.Lon = lat.Float64, lon.Float64
-		out = append(out, s)
-	}
-	return out, rows.Err()
-}
-
 // queryBatchIDs runs a chunked IN (...) query over ids in rtBatchChunkSize
 // slices, invoking scan once per returned row and closing rows after each chunk.
 func (t *rtTimetable) queryBatchIDs(ctx context.Context, ids []string, buildQuery func(placeholders string) string, scan func(rows *sql.Rows) error) error {

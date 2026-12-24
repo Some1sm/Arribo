@@ -28,19 +28,6 @@ const (
 	severeLateSQL = "(delay_mins >= 5)"
 )
 
-func classifyDelay(d float64) string {
-	if !isFinite(d) {
-		return "unknown"
-	}
-	if d < earlyLimitMin {
-		return "early"
-	}
-	if d > lateLimitMin {
-		return "late"
-	}
-	return "on_time"
-}
-
 // ---------------------------------------------------------------- localeCompare
 
 // collationKey gives the ICU root-collation primary weight of an ASCII
@@ -160,14 +147,6 @@ func maxIdx(xs []int) float64 {
 		}
 	}
 	return m
-}
-
-func intsToAny(xs []int) []any {
-	out := make([]any, len(xs))
-	for i, x := range xs {
-		out[i] = x
-	}
-	return out
 }
 
 func upperLine(v any) string { return jsUpper(strOr(v, "")) }
@@ -315,7 +294,8 @@ func coveringFind(list []*Obj, vehicleID, lineCode, ts any, fromKey, toKey strin
 	return nil
 }
 
-// overlappingFind implements jumpOverlapping / relinkOverlapping / backwardOverlapping.
+// overlappingFind is the first of the list that the vehicle had on the line in
+// that time.
 func overlappingFind(list []*Obj, vehicleID, lineCode, fromTs, toTs any, fromKey, toKey string) *Obj {
 	if !truthy(vehicleID) {
 		return nil
@@ -332,9 +312,6 @@ func overlappingFind(list []*Obj, vehicleID, lineCode, fromTs, toTs any, fromKey
 
 func jumpCovering(j []*Obj, v, l, ts any) *Obj {
 	return coveringFind(j, v, l, ts, "staleFromTs", "staleToTs")
-}
-func jumpOverlapping(j []*Obj, v, l, f, t any) *Obj {
-	return overlappingFind(j, v, l, f, t, "staleFromTs", "staleToTs")
 }
 
 // ---------------------------------------------------------------- tripRelink

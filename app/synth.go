@@ -23,12 +23,6 @@ type StopTravel struct {
 	TravelMinutes    float64
 }
 
-func (s StopTravel) toObj() *Obj {
-	return O("stopId", s.StopID, "stopIndex", s.StopIndex, "seq", s.Seq, "name", s.Name,
-		"segmentMeters", s.SegmentMeters, "cumulativeMeters", s.CumulativeMeters,
-		"dwellSec", s.DwellSec, "travelSec", s.TravelSec, "travelMinutes", s.TravelMinutes)
-}
-
 func estimateStopTravelTimes(stops []*Obj, opt *Obj) []StopTravel {
 	if len(stops) == 0 {
 		return []StopTravel{}

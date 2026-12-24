@@ -116,10 +116,6 @@ func (c *SiriClient) getLiveVehiclesCtx(ctx context.Context, lineRef string) (*[
 	}), nil
 }
 
-func (c *SiriClient) parseVehicles(lineRef, ts, envelope string) ([]any, error) {
-	return c.parseVehiclesCtx(c.worldContext(), lineRef, ts, envelope)
-}
-
 func (c *SiriClient) parseVehiclesCtx(ctx context.Context, lineRef, ts, envelope string) ([]any, error) {
 	status, body, err := c.soapRoundTripCtx(ctx, "GetVehicleMonitoring", envelope)
 	if err != nil {

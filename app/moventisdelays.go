@@ -194,28 +194,8 @@ func matchMovSchedByDay(schedForDay func(day time.Time) []string, expected time.
 	return best, !best.IsZero()
 }
 
-// matchMovSched finds the nearest scheduled time to expected from a stop's
-// moventis.es "real":"N" HH:MM list within [-maxEarly, +maxLate].
-func matchMovSched(sched []string, expected time.Time, maxEarly, maxLate time.Duration) (time.Time, bool) {
-	if len(sched) == 0 {
-		return time.Time{}, false
-	}
-	return matchMovSchedByDay(func(time.Time) []string { return sched }, expected, maxEarly, maxLate)
-}
-
-// observeDir inspects a stop's live predictions for one line and records a delay
-// observation when an approaching bus (eta <= movDelayMaxApproach) matches a
-// scheduled departure from the Generalitat GTFS or moventis.es timetable.
-func (t *movDelayTracker) observeDir(lineID int, lineCode string, stopID, dirID int, etas []float64, sched []string, at time.Time, g *gcData) {
-	var schedForDay func(time.Time) []string
-	if len(sched) > 0 {
-		schedForDay = func(time.Time) []string { return sched }
-	}
-	t.observeDirByDay(lineID, lineCode, stopID, dirID, etas, schedForDay, at, g)
-}
-
-// observeDirByDay is like observeDir but resolves fallback moventis.es
-// schedules per candidate calendar day so midnight rollovers use each day's
+// observeDirByDay notes the delays of a stop's predictions, and resolves fallback
+// moventis.es schedules per candidate calendar day so midnight rollovers use each day's
 // actual dayType.
 func (t *movDelayTracker) observeDirByDay(lineID int, lineCode string, stopID, dirID int, etas []float64, schedForDay func(day time.Time) []string, at time.Time, g *gcData) {
 	if t == nil || len(etas) == 0 || lineID <= 0 {

@@ -518,10 +518,6 @@ func (h *HistoryDB) checkpointPassiveLocked() bool {
 	return true
 }
 
-func (h *HistoryDB) checkpointTruncateLocked() bool {
-	return h.checkpointTruncateLockedCtx(context.Background())
-}
-
 func (h *HistoryDB) checkpointTruncateLockedCtx(ctx context.Context) bool {
 	if h.conn == nil {
 		return false
@@ -536,10 +532,6 @@ func (h *HistoryDB) checkpointTruncateLockedCtx(ctx context.Context) bool {
 	}
 	log.Printf("[HistoryDB] WAL checkpoint (TRUNCATE) executed successfully.")
 	return true
-}
-
-func (h *HistoryDB) closeDBLocked() {
-	h.closeDBLockedCtx(context.Background())
 }
 
 func (h *HistoryDB) closeDBLockedCtx(ctx context.Context) bool {

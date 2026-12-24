@@ -143,10 +143,6 @@ type MataroTracker struct {
 	isInitialized bool
 }
 
-func newMataroTracker(w *World) *MataroTracker {
-	return newMataroTrackerWithStatic(w, nil)
-}
-
 func (t *MataroTracker) isStaticFrozen() bool {
 	return t.staticFrozen || (t.static != nil && t.static.frozen)
 }
@@ -319,11 +315,7 @@ func (t *MataroTracker) normalizeStopId(stopID any) string {
 	return s
 }
 
-// recordVehicleState stores a vehicle's telemetry for dead reckoning.
-func (t *MataroTracker) recordVehicleState(v *Obj) {
-	t.recordVehicleStateWithLastSeen(v, Undefined)
-}
-
+// recordVehicleStateWithLastSeen stores a vehicle's telemetry for dead reckoning.
 func (t *MataroTracker) recordVehicleStateWithLastSeen(v *Obj, lastSeenOverride any) {
 	if v == nil || !truthy(v.Get("vehicleId")) {
 		return
@@ -642,15 +634,6 @@ func (t *MataroTracker) fetchLiveVehicles(lineID any) []any {
 	}
 	d := t.getLineDetails(lID, "both", nil)
 	if a, ok := d.Get("activeBuses").([]any); ok {
-		return a
-	}
-	return []any{}
-}
-
-func (t *MataroTracker) fetchStopArrivals(stopID, lineID, direction any) []any {
-	sID := t.normalizeStopId(stopID)
-	deps := t.getStopDepartures(sID, lineID, direction, O())
-	if a, ok := deps.Get("departures").([]any); ok {
 		return a
 	}
 	return []any{}

@@ -15,69 +15,6 @@ import (
 	"strings"
 )
 
-func delayLogsLagSubquerySQL(lineWhereSQL string) string {
-	return `
-        SELECT vehicle_id AS vehicleId, UPPER(line_code) AS lineCode, direction, timestamp, delay_mins AS delayMins,
-          LAG(delay_mins) OVER w AS prevDelay,
-          LAG(timestamp) OVER w AS prevTs,
-          LAG(UPPER(line_code)) OVER w AS prevLine,
-          LAG(direction) OVER w AS prevDirection
-        FROM delay_logs
-        WHERE vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?` + lineWhereSQL + ` AND ` + validDelaySQL + `
-        WINDOW w AS (PARTITION BY vehicle_id ORDER BY timestamp)`
-}
-
-func (r *dbReader) findTripRelinksDBWithCache(sc lineScope, candidates []*Obj, cache *vehicleSampleCache) ([]*Obj, error) {
-	return r.findTripRelinksDBWith(sc, candidates, cache, nil)
-}
-
-func (r *dbReader) findTripRelinksDBWith(sc lineScope, candidates []*Obj, cache *vehicleSampleCache, stopIndex StopIndexFn) ([]*Obj, error) {
-	var drops []relinkDropCand
-	if candidates == nil {
-		var err error
-		drops, err = r.scanTripRelinkCandidates(sc)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		drops = make([]relinkDropCand, len(candidates))
-		for i, d := range candidates {
-			drops[i] = relinkDropCand{
-				vehicleID: jsString(d.Get("vehicleId")),
-				timestamp: jsNumber(d.Get("timestamp")),
-			}
-		}
-	}
-	relinks := []*Obj{}
-	if len(drops) == 0 {
-		return relinks, nil
-	}
-	if cache == nil {
-		ws := make([]vehicleTimeWindow, 0, len(drops))
-		for _, d := range drops {
-			ws = append(ws, vehicleTimeWindow{vehicleID: d.vehicleID, fromTs: d.timestamp - 3*3600*1000, toTs: d.timestamp})
-		}
-		var err error
-		cache, err = r.loadVehicleSampleCache(ws, false)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if stopIndex == nil {
-		stopIndex = scheduleStopIndex()
-	}
-	for _, d := range drops {
-		rows, err := cache.sliceSamples(r, d.vehicleID, d.timestamp-3*3600*1000, d.timestamp, false)
-		if err != nil {
-			return nil, err
-		}
-		if rl := relinkAt(rows, stopIndex, d.timestamp); rl != nil {
-			relinks = append(relinks, rl)
-		}
-	}
-	return relinks, nil
-}
-
 // relinkAt is the relink that a drop at ts belongs to, nil when it is none.
 func relinkAt(rows []vehicleSample, stopIndex StopIndexFn, ts float64) *Obj {
 	for _, rl := range findTripRelinksSamples(rows, stopIndex) {
@@ -93,77 +30,6 @@ type deadheadPair struct {
 	outTs     float64
 	fromTs    float64
 	toTs      float64
-}
-
-func qualifyingDeadheadPairs(changes []*Obj) []deadheadPair {
-	var pairs []deadheadPair
-	for i := 1; i < len(changes); i++ {
-		out, back := changes[i-1], changes[i]
-		if !strictEq(out.Get("vehicleId"), back.Get("vehicleId")) || !strictEq(out.Get("lineCode"), back.Get("lineCode")) {
-			continue
-		}
-		tm := scheduleTripMinutes(jsString(out.Get("lineCode")), jsString(out.Get("direction")))
-		if !truthy(tm) || jsNumber(back.Get("timestamp"))-jsNumber(out.Get("timestamp")) >= dhSpeedFactor*jsNumber(tm)*60000 {
-			continue
-		}
-		outTs := jsNumber(out.Get("timestamp"))
-		pairs = append(pairs, deadheadPair{
-			vehicleID: jsString(out.Get("vehicleId")),
-			outTs:     outTs,
-			fromTs:    outTs - 3*3600*1000,
-			toTs:      jsNumber(back.Get("timestamp")) + 45*60*1000,
-		})
-	}
-	return pairs
-}
-
-func (r *dbReader) findDeadheadReturnsDBWithCache(sc lineScope, candidates []*Obj, cache *vehicleSampleCache) ([]*Obj, error) {
-	return r.findDeadheadReturnsDBWith(sc, candidates, cache, nil)
-}
-
-func (r *dbReader) findDeadheadReturnsDBWith(sc lineScope, candidates []*Obj, cache *vehicleSampleCache, stopIndex StopIndexFn) ([]*Obj, error) {
-	var pairs []deadheadPair
-	if candidates == nil {
-		changes, err := r.scanDeadheadReturnCandidates(sc)
-		if err != nil {
-			return nil, err
-		}
-		if len(changes) < 2 {
-			return []*Obj{}, nil
-		}
-		pairs = qualifyingDeadheadPairsTyped(changes, scheduleTripMinutes)
-	} else {
-		if len(candidates) < 2 {
-			return []*Obj{}, nil
-		}
-		pairs = qualifyingDeadheadPairs(candidates)
-	}
-	if len(pairs) == 0 {
-		return []*Obj{}, nil
-	}
-	if cache == nil {
-		ws := make([]vehicleTimeWindow, 0, len(pairs))
-		for _, p := range pairs {
-			ws = append(ws, vehicleTimeWindow{vehicleID: p.vehicleID, fromTs: p.fromTs, toTs: p.toTs})
-		}
-		var err error
-		cache, err = r.loadVehicleSampleCache(ws, true)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if stopIndex == nil {
-		stopIndex = scheduleStopIndex()
-	}
-	found := make([][]*Obj, len(pairs))
-	for i, p := range pairs {
-		rows, err := cache.sliceSamples(r, p.vehicleID, p.fromTs, p.toTs, true)
-		if err != nil {
-			return nil, err
-		}
-		found[i] = deadheadsAt(rows, stopIndex, scheduleTripMinutes, p.outTs)
-	}
-	return joinDeadheads(found), nil
 }
 
 // deadheadsAt is every empty return that covers the direction change at outTs.
@@ -392,48 +258,6 @@ func (h *HistoryDB) skippedTrip(d *Obj) (*Obj, error) {
 		)
 	}
 	return O("departure", departure, "gap", gap), nil
-}
-
-func (r *dbReader) findDelayJumpsDBWithCache(sc lineScope, candidates []*Obj, cache *vehicleSampleCache) ([]*Obj, error) {
-	var rises []delayJumpRiseCand
-	if candidates == nil {
-		var err error
-		rises, err = r.scanDelayJumpCandidates(sc)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		rises = make([]delayJumpRiseCand, len(candidates))
-		for i, row := range candidates {
-			rises[i] = delayJumpRiseCand{
-				vehicleID: jsString(row.Get("vehicleId")),
-				prevTs:    jsNumber(row.Get("prevTs")),
-			}
-		}
-	}
-	if len(rises) == 0 {
-		return []*Obj{}, nil
-	}
-	if cache == nil {
-		ws := make([]vehicleTimeWindow, 0, len(rises))
-		for _, row := range rises {
-			ws = append(ws, vehicleTimeWindow{vehicleID: row.vehicleID, fromTs: row.prevTs, toTs: math.Min(sc.until, row.prevTs+3*3600*1000)})
-		}
-		var err error
-		cache, err = r.loadVehicleSampleCache(ws, false)
-		if err != nil {
-			return nil, err
-		}
-	}
-	found := make([][]*Obj, len(rises))
-	for i, row := range rises {
-		rows, err := cache.sliceSamples(r, row.vehicleID, row.prevTs, math.Min(sc.until, row.prevTs+3*3600*1000), false)
-		if err != nil {
-			return nil, err
-		}
-		found[i] = findDelayJumpsSamples(rows)
-	}
-	return joinDelayJumps(found), nil
 }
 
 // joinDelayJumps puts the jumps of each rise in one list by vehicle and time,
@@ -706,23 +530,6 @@ func (r *dbReader) scanPhantomCandidatesWithStopIndex(sc lineScope, collectBacks
 		log.Printf("[HistoryDB] findBackwardLegsDB hit row cap %d", backwardLegRowCap)
 	}
 	return pc, backs, nil
-}
-
-func (r *dbReader) findBackwardLegsDB(sc lineScope) ([]*Obj, error) {
-	scan := sc.phantomScan()
-	scan.minDelay, scan.hasMinDelay = backMinDelayMins, true
-	scanner := newBackwardLegScanner(scheduleStopIndex())
-	if err := r.eachDelay(scan, func(d *delayRow) error {
-		scanner.add(d.vehicleID, d.kind.lineUpper, d.kind.direction.String, d.kind.stopName.String, d.ts, d.delay)
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	backs, hitCap := scanner.finish()
-	if hitCap {
-		log.Printf("[HistoryDB] findBackwardLegsDB hit row cap %d", backwardLegRowCap)
-	}
-	return backs, nil
 }
 
 type phantomStretches struct {

@@ -25,12 +25,6 @@ func freezeTrackerClock(tb testing.TB, fixedNowMs int64) {
 	})
 }
 
-// setTrackerClockMs advances or moves an already-frozen test clock without sleep.
-func setTrackerClockMs(ms int64) {
-	clockBase = ms
-	clockStart = time.Now()
-}
-
 // newSyntheticLine1World builds an offline Mataró tracker world with a
 // deterministic line "1" schedule and straight-line routes/stops registered
 // on the tracker, reusing newTestNearbyWorld, installSyntheticLine1Schedule,

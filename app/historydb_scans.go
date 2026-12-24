@@ -23,12 +23,6 @@ type lineScope struct {
 	lineParams   []any
 }
 
-func (s lineScope) args(extra ...any) []any {
-	out := []any{s.since, s.until}
-	out = append(out, s.lineParams...)
-	return append(out, extra...)
-}
-
 // hhmm is timeEngine.formatTimeToTimezone(v, 'Europe/Madrid').
 func hhmm(v any) string {
 	if !truthy(v) {
@@ -111,131 +105,11 @@ func scanVehicleSampleChunk(rdr *dbReader, q string, args []any, chunk []mergedV
 	return len(chunk), false, nil
 }
 
-type relinkDropCand struct {
-	vehicleID string
-	timestamp float64
-}
-
 type deadheadChangeCand struct {
 	vehicleID string
 	lineCode  string
 	direction string
 	timestamp float64
-}
-
-type delayJumpRiseCand struct {
-	vehicleID string
-	prevTs    float64
-}
-
-func (r *dbReader) scanTripRelinkCandidates(sc lineScope) ([]relinkDropCand, error) {
-	rows, cancel, err := r.queryRows(`
-      SELECT vehicleId, timestamp FROM (`+delayLogsLagSubquerySQL(sc.lineWhereSQL)+`
-      )
-      WHERE prevDelay - delayMins >= ? AND timestamp - prevTs <= ?
-        AND lineCode = prevLine AND direction <> '' AND direction = prevDirection
-      ORDER BY vehicleId, timestamp
-    `, sc.args(relinkDropMins, relinkWindowMs)...)
-	if err != nil {
-		return nil, err
-	}
-	defer cancel()
-	defer rows.Close()
-
-	var (
-		out   []relinkDropCand
-		vehNS sql.NullString
-		tsVal numScan
-	)
-	for rows.Next() {
-		if err := rows.Scan(&vehNS, &tsVal); err != nil {
-			return nil, err
-		}
-		out = append(out, relinkDropCand{vehicleID: vehNS.String, timestamp: tsVal.f})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (r *dbReader) scanDeadheadReturnCandidates(sc lineScope) ([]deadheadChangeCand, error) {
-	rows, cancel, err := r.queryRows(`
-      SELECT vehicleId, lineCode, direction, timestamp FROM (
-        SELECT vehicle_id AS vehicleId, UPPER(line_code) AS lineCode, direction, timestamp,
-          LAG(direction) OVER w AS prevDirection,
-          LAG(UPPER(line_code)) OVER w AS prevLine
-        FROM delay_logs
-        WHERE vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?`+sc.lineWhereSQL+` AND `+validDelaySQL+`
-        WINDOW w AS (PARTITION BY vehicle_id ORDER BY timestamp)
-      )
-      WHERE direction <> '' AND prevDirection <> '' AND direction <> prevDirection AND lineCode = prevLine
-      ORDER BY vehicleId, timestamp
-    `, sc.args()...)
-	if err != nil {
-		return nil, err
-	}
-	defer cancel()
-	defer rows.Close()
-
-	var (
-		out                 []deadheadChangeCand
-		vehNS, lineNS, dirS sql.NullString
-		tsVal               numScan
-	)
-	for rows.Next() {
-		if err := rows.Scan(&vehNS, &lineNS, &dirS, &tsVal); err != nil {
-			return nil, err
-		}
-		out = append(out, deadheadChangeCand{
-			vehicleID: vehNS.String,
-			lineCode:  lineNS.String,
-			direction: dirS.String,
-			timestamp: tsVal.f,
-		})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (r *dbReader) scanDelayJumpCandidates(sc lineScope) ([]delayJumpRiseCand, error) {
-	rows, cancel, err := r.queryRows(`
-      SELECT vehicleId, prevTs FROM (
-        SELECT vehicle_id AS vehicleId, UPPER(line_code) AS lineCode, timestamp, delay_mins AS delayMins,
-          LAG(delay_mins) OVER w AS prevDelay,
-          LAG(timestamp) OVER w AS prevTs,
-          LAG(UPPER(line_code)) OVER w AS prevLine
-        FROM delay_logs
-        WHERE vehicle_id <> '' AND timestamp >= ? AND timestamp <= ?`+sc.lineWhereSQL+` AND `+validDelaySQL+`
-        WINDOW w AS (PARTITION BY vehicle_id ORDER BY timestamp)
-      )
-      WHERE lineCode = prevLine AND prevDelay >= ? AND delayMins - prevDelay >= ?
-        AND timestamp - prevTs <= ? AND (delayMins - prevDelay) * 60000 > (timestamp - prevTs) + ?
-      ORDER BY vehicleId, timestamp
-    `, sc.args(jumpFromMinMins, jumpMinMins, jumpMaxGapMs, jumpSlackMins*60000)...)
-	if err != nil {
-		return nil, err
-	}
-	defer cancel()
-	defer rows.Close()
-
-	var (
-		out      []delayJumpRiseCand
-		vehNS    sql.NullString
-		prevTsNs numScan
-	)
-	for rows.Next() {
-		if err := rows.Scan(&vehNS, &prevTsNs); err != nil {
-			return nil, err
-		}
-		out = append(out, delayJumpRiseCand{vehicleID: vehNS.String, prevTs: prevTsNs.f})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 func qualifyingDeadheadPairsTyped(changes []deadheadChangeCand, tripMinutes func(lineCode, direction string) any) []deadheadPair {
@@ -257,34 +131,4 @@ func qualifyingDeadheadPairsTyped(changes []deadheadChangeCand, tripMinutes func
 		})
 	}
 	return pairs
-}
-
-// isVisitRowExcluded mirrors populateExcludedTable for a single stop_visits row
-// scanned into sql.NullString/numScan values.
-func isVisitRowExcluded(idx *anomalyIndex, vehicleID, lineCode, stopName sql.NullString, firstTs, lastTs, delay numScan) bool {
-	if vehicleID.Valid && lineCode.Valid && firstTs.valid {
-		if idx.hasOverlapping(vehicleID.String, lineCode.String, firstTs.f, lastTs.f) {
-			return true
-		}
-	}
-	var lineCodeAny any
-	if lineCode.Valid {
-		lineCodeAny = lineCode.String
-	}
-	return isTelemetryAnomalyValues(lastTs.valid && truthyNum(lastTs.f), lastTs.f, delay.f, stopName.String, lineCodeAny)
-}
-
-// isLogRowExcluded mirrors populateExcludedTable for a single delay_logs row
-// scanned into sql.NullString/numScan values.
-func isLogRowExcluded(idx *anomalyIndex, vehicleID, lineCode, stopName sql.NullString, ts, delay numScan) bool {
-	if vehicleID.Valid && lineCode.Valid {
-		if idx.hasCovering(vehicleID.String, lineCode.String, ts.f) {
-			return true
-		}
-	}
-	var lineCodeAny any
-	if lineCode.Valid {
-		lineCodeAny = lineCode.String
-	}
-	return isTelemetryAnomalyValues(ts.valid && truthyNum(ts.f), ts.f, delay.f, stopName.String, lineCodeAny)
 }

@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -14,8 +13,6 @@ import (
 	"sync"
 	"time"
 )
-
-var errGironaBadInput = errors.New("invalid girona request")
 
 // Per-line TTL cache for estimated TMG Girona city bus positions.
 type gironaLineCacheEntry struct {
@@ -181,19 +178,6 @@ func gironaEstimateLineBusRecords(agencyID string, route rtRoute, prof *rtLinePr
 		}
 	}
 	return records
-}
-
-// gironaEstimateLineBusesFromSamples back-projects live appbus stop
-// predictions ("N min" / "Imminent") onto the GTFS stop polyline for each
-// direction and deduplicates nearby predictions within gironaDedupKm (keeping
-// the closer/smaller-ETA observation).
-func gironaEstimateLineBusesFromSamples(agencyID string, route rtRoute, prof *rtLineProfile, direction string, samples map[string][]gironaArrival, now time.Time) []any {
-	records := gironaEstimateLineBusRecords(agencyID, route, prof, direction, samples, now)
-	out := materializeEstimatedBusRecords(records, now, nil)
-	if out == nil {
-		return []any{}
-	}
-	return out
 }
 
 // gironaBusLineBusRecords samples up to gironaSamplePerDir stops per visible

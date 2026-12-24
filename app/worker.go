@@ -221,10 +221,6 @@ type Worker struct {
 	handlerDrainTimeout time.Duration
 }
 
-func newWorker(out func(serverMsg)) *Worker {
-	return newWorkerWithStatic(out, nil)
-}
-
 func (k *Worker) sendToMaster(typ string, payload any) {
 	m := serverMsg{typ: typ}
 	switch typ {
@@ -647,8 +643,6 @@ func (k *Worker) handleMasterMessage(m workerMsg, replied *bool) {
 		log.Printf("[Worker] Unhandled master message type: %s", m.typ)
 	}
 }
-
-var processBornWorker = time.Now()
 
 func (k *Worker) pongPayload() *Obj {
 	vehicles := k.w.fr.getAllVehicles()

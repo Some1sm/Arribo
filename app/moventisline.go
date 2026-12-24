@@ -58,25 +58,6 @@ func movSnapshotPredsForLine(p *movPoller, snap *movSnapshot, lineID int) map[[3
 	return nil
 }
 
-// movLineBuses is one line's estimated buses for the line view, in the
-// fields the view reads for a train (railLineTrains), in direction
-// ("0", "1"... or "both").
-func movLineBuses(code, direction string, now time.Time) []any {
-	out := []any{}
-	p := movLive.Load()
-	if p == nil {
-		return out
-	}
-	snap := p.snap.Load()
-	lineID, ok := movLineIDForCode(snap, code)
-	if !ok {
-		return out
-	}
-	preds := movSnapshotPredsForLine(p, snap, lineID)
-	vehicles := movVehiclesWithAMB(snap.Static, []int{lineID}, preds, now)
-	return movFormatLineBuses(vehicles, code, direction)
-}
-
 // movLineBusesAndTurnaround computes one line's buses for direction and, when
 // a single direction has no active buses, derives the opposite-direction
 // turnaround hint from the same single-line vehicle slice without running

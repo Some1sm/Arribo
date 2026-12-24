@@ -46,11 +46,6 @@ func jsGreater(a, b any) bool {
 	return jsNumber(a) > jsNumber(b)
 }
 
-func (h *HistoryDB) inspectDelayIncident(opts *Obj) *Obj {
-	res, _ := h.inspectDelayIncidentCtx(context.Background(), opts)
-	return res
-}
-
 func (h *HistoryDB) inspectDelayIncidentCtx(ctx context.Context, opts *Obj) (*Obj, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {

@@ -75,8 +75,6 @@ func (q *xreq) header(name string) string {
 	return strings.Join(vals, ", ")
 }
 
-func (q *xreq) hasHeader(name string) bool { return len(q.r.Header.Values(name)) > 0 }
-
 // splitTarget is parseurl's pathname/query split of a raw request target.
 func splitTarget(target string) (pathname, query string, hasQuery bool) {
 	if !strings.HasPrefix(target, "/") {

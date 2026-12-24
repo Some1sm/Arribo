@@ -93,30 +93,6 @@ type feedVehicleCounts struct {
 	Estimated int
 }
 
-// countSnapshotVehicles counts vehicles in a pre-built snapshot slice directly
-// without allocating an intermediate []any copy.
-func countSnapshotVehicles(vehicles []*Obj, box *trainBox) feedVehicleCounts {
-	var c feedVehicleCounts
-	for _, o := range vehicles {
-		if o == nil {
-			if box == nil {
-				c.Total++
-			}
-			continue
-		}
-		if box != nil && !box.has(o.Num("lat"), o.Num("lon")) {
-			continue
-		}
-		c.Total++
-		if truthy(o.Get("isRealTime")) && !truthy(o.Get("isEstimated")) {
-			c.LiveGps++
-		} else {
-			c.Estimated++
-		}
-	}
-	return c
-}
-
 const estimatedBusElapsedGraceSec = -30.0
 
 // estimatedBusRecord caches a prebuilt estimated bus *Obj alongside its

@@ -219,13 +219,9 @@ func (h *HistoryDB) foldRailCancels() error {
 	return nil
 }
 
-// foldRailChunk folds visit ids (from, to] in one transaction. When
+// foldRailChunkOpts folds visit ids (from, to] in one transaction. When
 // includeStationHourly is true, rail_hourly_station_stats, rail_trip_last_seen,
 // and their progress watermarks are updated in the same transaction.
-func (h *HistoryDB) foldRailChunk(in, cols string, from, to float64, includeStationHourly bool) error {
-	return h.foldRailChunkOpts(in, cols, from, to, includeStationHourly, includeStationHourly)
-}
-
 func (h *HistoryDB) foldRailChunkOpts(in, cols string, from, to float64, includeStationHourly, includeTripLastSeen bool) error {
 	mctx := h.maintContext()
 	if err := mctx.Err(); err != nil {
@@ -381,14 +377,10 @@ func (h *HistoryDB) upsertRailStationHourlyLocked(ctx context.Context, in string
 	return err
 }
 
-// getRailHistory is one operator's (or one of its lines') punctuality per
+// getRailHistoryCtx is one operator's (or one of its lines') punctuality per
 // Madrid day over the last `days` days, today included, from
 // rail_daily_station_stats. Only days with visits are listed: a day the
 // feed was down is missing, never shown as zero. Today and the history's first day are marked partial.
-func (h *HistoryDB) getRailHistory(agencyID, line string, days float64) (*Obj, error) {
-	return h.getRailHistoryCtx(context.Background(), agencyID, line, days)
-}
-
 func (h *HistoryDB) getRailHistoryCtx(ctx context.Context, agencyID, line string, days float64) (*Obj, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {

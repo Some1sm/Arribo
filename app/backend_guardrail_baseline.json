@@ -2,8 +2,8 @@
   "maxLines": 950,
   "ratchetMargin": 20,
   "goMaxLines": {
-    "app/historydb_incidents.go": 1109,
-    "app/historydb_report.go": 1008,
+    "app/historydb_incidents.go": 1104,
+    "app/historydb_report.go": 970,
     "app/moventis.go": 1049
   }
 }
