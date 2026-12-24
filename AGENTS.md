@@ -117,14 +117,17 @@ backend was removed on 2026-11-13 after the port was verified against it).
   what the browser code expects; do not switch a route to Go maps or `encoding/json`.
 - The frontend is TypeScript + Solid 2 + Vite under `web/`; read [web/README.md](web/README.md)
   before changing it. `public/` is build output (`scripts/build_public.js`): generated, not in git.
-  Pages are `web/*.html` with code in `web/src/pages/{home,plan,dades,fonts,sobre}/`; every map is
+  Pages are `web/*.html` with code in `web/src/pages/{home,plan,dades,fonts,sobre,facts}/`; every map is
   in `web/src/map/`, the only code that imports Leaflet; `web/src/shared/api/` is the only code that
   calls `fetch`; typed strings are in `web/src/shared/i18n/dict/` (namespaces `common`, `main`,
   `dades`, `plan`, `static`).
 - Styles live under `web/src/styles/{core,components,screens,dades,plan}/` and are imported in
   cascade order by the `@import`-only entrypoints [base.css](web/src/styles/base.css),
-  [index.css](web/src/styles/index.css), [dades.css](web/src/styles/dades.css) and
-  [plan.css](web/src/styles/plan.css).
+  [index.css](web/src/styles/index.css), [dades.css](web/src/styles/dades.css),
+  [plan.css](web/src/styles/plan.css) and [facts.css](web/src/styles/facts.css) (stops and towns); [line-facts.css](web/src/styles/line-facts.css) comes with the text under a line.
+- The pages of lines, stops and towns are written by the server (`app/page*.go`, `linepage.go`,
+  `stoppage.go`, `townpage.go`; OPERATIONS.md, *Pages for lines, stops and towns*). Making one asks
+  no operator for anything and an address, once published, never changes.
 - The Observatori (`web/src/pages/dades/`) owns historical delay analysis, peak hours, stop
   heatmaps, termòmetre and incident deep-dives. The planner (`web/src/pages/plan/`,
   [planner.ts](web/src/pages/plan/planner.ts)) guards stale searches and refresh selection.

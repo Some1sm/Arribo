@@ -13,6 +13,9 @@ See [OPERATIONS.md](OPERATIONS.md) for planner tuning, OpenRouteService configur
 | Route | Aliases | Purpose |
 | --- | --- | --- |
 | `/` | — | Live Catalonia network map, line/stop search, nearby stops, favorite stops, and single-line real-time views |
+| `/linia/<operator>/<line>` | `/es/linea/…`, `/en/line/…`, `/?line=…` | One line: today's timetable, stops in order and notices, written by the server, with the live view on top |
+| `/parada/<town>/<stop>` | `/es/parada/…`, `/en/stop/…` | One stop: next departures of every line, today's timetable, QR code, walk to it, plan from it, save it |
+| `/poble/<town>`, `/pobles` | `/es/pueblo/…`, `/en/town/…` | The lines and main stops of a town, and how to get to its comarca's capital and to Barcelona |
 | `/plan` | `/com-anar-hi`, `/rutes`, `/itinerari` | Multimodal journey planner (bus + rail + walking), direct & transfer itineraries, live departure matching, step-by-step guide |
 | `/dades` | `/observatori`, `/analytics` | **Observatori**: delay reports (24 h / 48 h / 7 d / monthly), line rankings, Termòmetre del Bus, delay incident inspector, GPS signal-gap map, operator comparisons, and CSV export |
 | `/fonts` | `/sources`, `/fuentes` | Live data-source attribution, feed tiers, and licensing |
@@ -24,7 +27,7 @@ See [OPERATIONS.md](OPERATIONS.md) for planner tuning, OpenRouteService configur
 - **Stop discovery & proximity wake-up alarm:** Unified search for stops, lines, and street addresses, geolocation-based nearby stops, custom area picker, and a browser-based arrival proximity alarm.
 - **Multimodal journey planning:** Combines Mataró urban bus routing with GTFS-backed rail and regional bus timetables (Rodalies, FGC, TMB, TRAM, AMB, Moventis, and municipal networks) plus optional OpenRouteService foot routing.
 - **Punctuality & GPS-gap analytics:** Records stop visits, delay logs, rail cancellations/platforms, and GPS coverage gaps in SQLite (with in-memory rolling trackers for non-SQLite bus/tram feeds).
-- **Offline-ready PWA:** Responsive light/dark UI, service worker app-shell caching, and cached catalog fallback when offline (live arrivals require connectivity).
+- **Offline-ready PWA:** Responsive light/dark UI, service worker app-shell caching, and cached catalog fallback when offline; favourites and the last lines and stops opened show today's timetable without signal (live arrivals require connectivity).
 
 ---
 
@@ -93,7 +96,7 @@ Browser (Solid + TypeScript PWA, Leaflet canvas maps)
 ```
 
 - **Backend:** Single static Go 1.26 binary with SQLite's C library linked in ([app/build.sh](app/build.sh); needs `gcc`). See [app/README.md](app/README.md).
-- **Frontend:** TypeScript, Solid 2 and Vite in [web/](web/README.md): five pages (`index`, `plan`, `dades`, `fonts`, `sobre`), maps in `web/src/map/`, strings in `web/src/shared/i18n/dict/` (namespaces `common`, `main`, `dades`, `plan`, `static`), styles in `web/src/styles/` behind the entrypoints `base.css`, `index.css`, `dades.css` and `plan.css`. [scripts/build_public.js](scripts/build_public.js) writes the served `public/` folder: hashed assets, prerendered Catalan HTML, precompressed copies and the service worker. `public/` is generated and not in git.
+- **Frontend:** TypeScript, Solid 2 and Vite in [web/](web/README.md): six pages (`index`, `plan`, `dades`, `fonts`, `sobre`, and `facts` for stops and towns), maps in `web/src/map/`, strings in `web/src/shared/i18n/dict/` (namespaces `common`, `main`, `dades`, `plan`, `static`), styles in `web/src/styles/` behind the entrypoints `base.css`, `index.css`, `dades.css`, `plan.css`, `facts.css` and `line-facts.css`. [scripts/build_public.js](scripts/build_public.js) writes the served `public/` folder: hashed assets, prerendered Catalan HTML, precompressed copies and the service worker. `public/` is generated and not in git.
 - **Container:** Minimal `FROM scratch` image ([Dockerfile](Dockerfile)) running as uid `1000` with read-only rootfs and dropped capabilities.
 - **CI/CD:** GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) and Forgejo Actions ([.forgejo/workflows/deploy.yaml](.forgejo/workflows/deploy.yaml)) run Go (`gofmt`, `go vet`, `go test`, `go test -race`), Node (`test:syntax`, `eslint`, `npm test`, `docs_check.js`) and `web/` (typecheck, lint, tests, build) checks; GitHub Actions also verifies the Docker build, and Forgejo Actions deploys pushes to `main`.
 
@@ -154,7 +157,7 @@ See [compose.yaml](compose.yaml) and [.env.example](.env.example) for the comple
 | `PORT` | `3000` | HTTP listen port |
 | `DATA_DIR` / `DB_PATH` | `data/` / `transit_history.db` | SQLite history & poller cache directory |
 | `REPORTS_DIR` | `data/reports/` | Generated report directory |
-| `TRUSTED_PROXIES` | Unset | Reverse-proxy IPs/CIDRs trusted for `X-Forwarded-For` |
+| `TRUSTED_PROXIES` | `172.16.0.0/12,192.168.0.0/16` in compose | Reverse-proxy IPs/CIDRs trusted for `X-Forwarded-For`. Empty: all visitors through the tunnel share one request limit |
 | `SNAPSHOT_RETENTION_HOURS` / `DELAY_RETENTION_DAYS` | `6` / `30` | SQLite retention windows |
 | `ORS_BASE_URL` / `ORS_API_KEY` | Unset | Optional OpenRouteService foot-routing endpoint (straight-line fallback without it) |
 | `ARRIBO_GTFSRT` | `1` in compose | Rodalies, FGC & GTFS-RT pollers |
@@ -163,6 +166,7 @@ See [compose.yaml](compose.yaml) and [.env.example](.env.example) for the comple
 | `ARRIBO_MOVENTIS` / `ARRIBO_MOVENTIS_MARESME` / `ARRIBO_MOVENTIS_ALL` / `ARRIBO_MOVENTIS_VALLES` | `1` in compose | Moventis stop-prediction pollers, NAP networks, Vallès Sarbus (`moventis_valles`), and Lleida `120/121/122/401` |
 | `ARRIBO_MOVENTIS_SAMPLE` | Unset | `1` with `ARRIBO_MOVENTIS` off lists the Moventis lines from saved files, marked as not live, without asking moventis.es (the preview at dev.arribo.cat) |
 | `ARRIBO_MOVENTIS_LINES` | Unset | Optional comma-separated Moventis line IDs overriding the default Mataró/Maresme list |
+| `ARRIBO_SITE_URL` | `https://arribo.cat` | The public address, for the sitemap, canonical links and previews |
 | `ARRIBO_MCP` / `ARRIBO_MCP_TOKEN` | `1` in compose / unset | Read-only Streamable HTTP MCP endpoint at `/mcp` (`ARRIBO_MCP_TOKEN` requires `Authorization: Bearer <token>`) |
 | `ARRIBO_SAGALES` / `ARRIBO_GIRONA` / `ARRIBO_REUS` / `ARRIBO_RUBIBUS` / `ARRIBO_HIFE` / `ARRIBO_FIGUERES` / `ARRIBO_MONBUS` / `ARRIBO_TARRAGONA` / `ARRIBO_GENCAT_BUS` / `ARRIBO_CATALONIA_URBAN` | `1` in compose | Regional & urban Catalonia bus feeds |
 | `ARRIBO_TMB` / `TMB_APP_ID` / `TMB_APP_KEY` | `1` / unset | TMB Metro & Bus iTransit + GTFS |
@@ -183,6 +187,8 @@ All REST API endpoints are read-only (`GET` / `HEAD`); `/mcp` serves read-only S
 | `/api/lines`, `/api/search/stops`, `/api/geocode`, `/api/stops/nearby` | Multi-operator line catalog, stop/street search, geocoding & nearby stops |
 | `/api/line/:lineId` (+ `/vehicles`, `/target-eta`, `/stop/:stopId/departures`, `/stats`, `/schedule`) | Single-line geometry, live vehicles, stop boards, stats & schedules |
 | `/api/mataro/line/:lineId/traffic`, `/api/mataro/stops/departures` | Mataró line speed by stretch (only where a bus is) & batch multi-stop departure boards |
+| `/api/stop/:town/:stop` | Next departures of every line at one stop page |
+| `/robots.txt`, `/sitemap.xml`, `/imatge/linia/:operator/:line`, `/codi/:lang/:town/:stop` | For search engines and link previews; QR codes (OPERATIONS.md, *Pages for lines, stops and towns*) |
 | `/api/plan?from=...&to=...` | Multimodal bus + rail + walking journey planner: leave at or arrive by, leaving out operators or kinds of transport, without stairs |
 | `/api/plan/live?trip=[...]` | How a planned trip is going: delays, cancellations and changes that no longer work |
 | `/api/network/vehicles`, `/api/network/bus-routes`, `/api/network/rail-routes`, `/api/fleet/events` (SSE) | Catalonia-wide live vehicle feed, Mataró bus route geometry, rail polylines, and real-time SSE stream |

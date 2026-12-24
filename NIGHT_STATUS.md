@@ -1,23 +1,25 @@
-# Night status: live buses, and how right our times are
+# Night status: pages people can find, share and use without signal
 
-Read this first after an interruption. The task: `/home/some1sm/arribo-night/prompts/3-LIVE.md` with `COMMON.md`. Branch `live` (worktree `/home/some1sm/arribo-night/live`), on top of `planner-anywhere` (`62a8fbaa`). Pushed only as `git push origin live`.
+Read this first after an interruption. The task: `/home/some1sm/arribo-night/prompts/4-BE-FOUND.md` with `COMMON.md`. Branch `be-found` (worktree `/home/some1sm/arribo-night/be-found`), on top of `live` (`b0b98204`). Pushed only as `git push origin be-found`.
 
-Work files (not in git): `/home/some1sm/arribo-night/work3/`. `keep.sh "<end>"` keeps the tunnel to the live container (127.0.0.1:3950) and the recorder `rec.mjs` up; it writes `rec/<day>/<HHMM>.json.gz` every minute: `/api/moventis`, `/api/trains`, `/api/fleet/live` and the 20 stop boards of `boards.json`. Log: `rec.log`. Started Thursday 24 December 2026, 06:02 (a working day, with an early end in the evening).
+Work files (not in git): `/home/some1sm/arribo-night/work4/`. `mk.sh` builds the test server (`FULL=1` with the page), `o.sh <script.mjs>` runs a browser script against it offline: `off2.mjs` and `fav.mjs` without signal, `kb.mjs` keyboard and accessibility tree, `se.mjs` search, `qr.mjs` QR read by jsQR, `nojs.mjs` pages as a robot sees them, `speed.mjs` first visits old and new. `cmp.sh <out>` compares every route with `live`.
 
 | Part | State |
 | --- | --- |
-| 1. measure the error | in the server and on the sources page; recording goes on |
-| 2. better arrival times | in the server; checked again at 8:00, 9:00 and 10:00 |
-| 3. delays from the GPS we have | in the server; same trip and delay as Sagalés' own, middle difference 0.6 min |
-| 4. live sources for timetable-only lines | done: Abrera and Esparreguera; results in DATA_SOURCES.md, section 3; emails in docs/requests/ |
-
-**Finished on 24 December 2026, 10:45.** The report is in NIGHT_REPORT.md. The recording stopped at 10:25; figures in docs/ARRIVAL_ERRORS.md.
-
-## Found
-
-- **AMB delays on the map are often another trip's.** The feed names a bus on its present trip and its next ones; `ambLiveTripMap` keeps whichever comes last out of a Go map. In the first 10 minutes recorded, 91 of 648 minute-to-minute steps jumped by more than 4 minutes (L82 bus 1400 "30 min late" while it ran to time). Dades already leaves those out (`ambDelayCounts`), the map and the boards do not.
-- **Nothing follows the 46 lines of Sarbus Vallès** (`moventis_valles`): the published Sarbus timetable shrank to one line, they moved to that name, and `busSpeedAgencies` only has `moventis_sarbus`. No next stop, no speeds, no delays, though they have GPS.
-- C-10 (one way), C-18, C-21 and about 25 more directions cannot be placed on their road (`placeStops` gives up when two stops are out of order), so they have no speeds and no next stop.
+| 1. an address for everything | done |
+| 2. search engines and previews | done |
+| 3. towns | done |
+| 4. no signal, and going back | done |
+| 5. at the stop | done |
+| Checks, speed, review by fresh eyes | done. Report: [NIGHT_REPORT.md](NIGHT_REPORT.md) |
 
 ## Decisions
 
+- **Pages were `no-store`** so that a deploy was seen at once. `no-cache` does the same (the browser asks again on every visit) and lets it keep the page to go back to. Live answers are still `no-store`.
+- **Addresses:** `/linia/<company>/<code>`, `/parada/<town>/<name>`, `/poble/<name>`, with `/es/linea/…` and `/en/line/…`. Old `#l3` and `?line=` links go on working; the second is a 301.
+- **One page per line** also when two providers have it, and none for lines without service.
+- **Trips that end before their line** are listed under the place they go to, on stop, town and line pages: the 07:53 train of the R1 ends at Arenys de Mar, not Maçanet. More than 1.5 km from the end counts as another place. In a sample of 724 stops, 240 lines-and-directions had one.
+- **Saved timetables:** 32 pages, a week. The other offline answers last a day; a timetable says its days one by one, and a commuter opens it at the same hour a minute more than a day later. No live time is ever saved.
+- **Weak signal:** after 6 seconds without an answer the browser shows what it kept, and waits only 1 second for the next requests of the following half minute.
+- **Vehicles seen before a long pause** (90 seconds on a line, 2 minutes on the general map) go away until the new ones come.
+- **Towns** come from the ICGC's boundaries (CC BY 4.0), not from the names of stops.

@@ -186,6 +186,13 @@ After successful online installation the shell supports offline main/planner nav
 and planner aliases. Remote map tiles/libraries are not guaranteed offline. Catalog
 and textual stop-search responses have a bounded cache (32 entries, 24-hour TTL).
 Coordinate searches and dynamic arrivals, fleet and planner responses are not cached.
+The pages of the favourites and of the last lines and stops opened are also kept (32 pages, 7
+days, in the cache `arribo-saved-pages`). They hold the timetable of a week, not live times:
+without signal the page shows today's and says when it was saved. Seven days, not 24 hours,
+because a favourite that is not opened for some days is what a rider without signal needs.
+With a weak signal the worker waits 6 seconds for a page or a list of lines it has kept, then
+shows the kept one, and waits only 1 second for the following half minute. Vehicles seen before
+a long pause (90 seconds on a line, 2 minutes on the general map) go away until new ones come.
 Offline warnings prevent treating countdowns as current; saved journeys remain visible
 but calculating a route requires network.
 
@@ -194,6 +201,31 @@ Essential shell caching is atomic. New workers wait for the user to press
 once. Cleanup affects only Arribo-owned caches. There are no versions to bump: the build
 names files and the worker's cache after their content (see [web/README.md](web/README.md)).
 
+## Pages for lines, stops and towns
+
+Every line, stop and town with service has its own address in Catalan, Spanish and English:
+
+| Page | Addresses | Written by |
+| --- | --- | --- |
+| Line | `/linia/<operator>/<line>`, `/es/linea/…`, `/en/line/…` | `app/linepage.go` |
+| Stop | `/parada/<town>/<stop>`, `/es/parada/…`, `/en/stop/…` | `app/stoppage.go`, `app/stopday.go` |
+| Town | `/poble/<town>`, `/es/pueblo/…`, `/en/town/…`; the list is `/pobles` | `app/townpage.go`, `app/towns.go` |
+
+- The server writes each page when it is asked for, from the timetables and the notices it already has in memory (`app/pagehtml.go`, texts in `app/pagetext.go`). It asks no operator for anything and opens no history. The frame around the text (header, footer, scripts) comes from the build: `public/.pages/<kind>.<language>.html`, which is not served by itself.
+- `app/pageindex.go` decides which pages exist and their addresses, again each time the catalogue changes. One line is one page, with both directions; the same line from two sources is one page; the stops of one name on both sides of a street are one page. **An address is kept for good: never change an entry of `pageAgencySlugs`.** An unknown address answers 404.
+- Older addresses go on working: `/?line=moventis:C-10` and `/parada/id/<line>~<stop>` answer 301, and `#lmoventis:C-10` is changed by the page.
+- `/robots.txt`, `/sitemap.xml` (in parts, with the day each operator's timetable last changed) and the language links use `ARRIBO_SITE_URL`. Under any other host name, such as dev.arribo.cat, robots.txt keeps robots out and the pages say `noindex`.
+- `/imatge/linia/…` is the preview picture of a line and `/codi/…` the QR code of a stop, both drawn by the server and kept in memory with a limit.
+- Robots that say so get `403` on `/api/`, except the health checks, so they cannot start planner searches or use up an operator's quota. One address may ask for 240 pages a minute (`429` after that).
+- The departures on a stop's page come from `/api/stop/<town>/<stop>` (`app/stopboard.go`), which joins the boards of its lines. That one does ask the operators, with the same limits as each line's board; above 40 a minute from one address it answers with the timetable alone.
+- Trips that end before their line does are listed under the place they go to (more than 1.5 km from the end counts as another place), and a trip after midnight under the day it started.
+- Moventis, Sagalés, the Vallès buses and Lleida have live data but no timetable of their own: theirs is the Generalitat's for the same line (`app/borrowedline.go`), matched by code, then direction by its stops. Where a direction has no match the page says that there is no timetable, never the other direction's.
+- Pages are sent with `Cache-Control: no-cache`: the browser keeps them and asks whether they changed. They were `no-store` so that a new version always arrived; `no-cache` gives the same and lets the browser go back at once. Live answers stay `no-store`.
+
+To see which pages exist: `/sitemap.xml`. To see one as a robot does: `curl -A Googlebot <address>`.
+
+Town borders: `node scripts/build_towns.js` makes `src/data/towns.json` from two files of the Institut Cartogràfic i Geològic de Catalunya; it has the addresses at the top. They change every several years.
+
 ## Moventis poller metrics
 
 With `ARRIBO_MOVENTIS=1` the poller asks moventis.es for one stop at a time, at least 11 s apart (plus a small jitter so scheduled slots do not line up). `/api/moventis` (field `status`) shows how it is doing: `sampledStops` is how many stops a cycle picks (spaced about as far apart as consecutive buses, preferring stops shared by several followed lines); `askedStops` and `skippedStops` split the last cycle's samples into those asked and those skipped because the stop's last answer showed no live bus and no timetable departure within 60 min (every stop is asked at least every 30 min); `lastCycleSec` is the duration of the last full cycle; `throttled` counts the site's placeholder answers (each starts a back-off, `backoffSec`, and grows the polite gap floor until the site has been quiet for ten times the back-off and five consecutive answers came back clean), `requests` and `errors` count all calls. Off-peak, `skippedStops` rises and `lastCycleSec` falls. If a cycle asks nothing, the poller waits a minute before the next.
@@ -201,6 +233,7 @@ With `ARRIBO_MOVENTIS=1` the poller asks moventis.es for one stop at a time, at 
 ## What the boards and reports add
 
 - **Slow operators** (`app/livewait.go`). A departures board waits at most 0.8 s for an operator's live server. After that it goes out with the timetable and `livePending: true`, the request carries on, and the page asks again a few times to pick the live times up.
+- **"Not seen"** (`app/unseentrips.go`): `notSeen` on a departure. It left its first stop at least 5 minutes ago by the timetable, nobody sees it, and other vehicles of the line are seen (Mataró: a position under 2 minutes old; imported timetables: another trip of the board with live data). The page shows no countdown for it and it is not the next bus. Boards without trip numbers (Moventis, Sagalés, TMB, Girona, Lleida, Reus) do not have it.
 - **"Usually late"** (`app/usualdelay.go`): `usualDelayMins` on a departure. How it is worked out, by operator: [DATA_SOURCES.md](docs/DATA_SOURCES.md). The log line `[UsualDelays] <n> stops and hours usually late` appears 2 minutes after the start and every 6 hours.
 - **Real speeds** (`app/speeds.go`, `app/busspeeds.go`; `/api/analytics/speeds?agency=&line=&days=`) and **comparing lines of any operators** (`app/linecompare.go`; `/api/analytics/compare?lines=mataro:1,amb:M30&hours=`). The trains' runs are in the SQLite table `speed_sections`, one row per section and day; the other operators' are in `DATA_DIR/live_speeds.json`.
 
@@ -275,6 +308,8 @@ The Go binary does not read `.env` files itself; export variables in the shell o
 | `VEHICLE_SNAPSHOT_INTERVAL_MS` | `60000` | Flight recorder vehicle snapshot interval in milliseconds (`app/flightrecorder.go`) |
 | `DELAY_RETENTION_DAYS` | `30` | SQLite `delay_logs` retention window in days (`app/historydb.go`) |
 | `ARRIBO_DATA_VERSION` | `package.json` `version` | Optional override for the reported application/data version string (`app/historydb.go`) |
+| `TRUSTED_PROXIES` | `172.16.0.0/12,192.168.0.0/16` in compose | Proxies whose `X-Forwarded-For` is believed (`app/httpguard.go`). The tunnel reaches the app from Docker's network; without this all its visitors count as one address and share its limits (120 API requests a minute, 8 event streams). Only safe while the app publishes no port |
+| `ARRIBO_SITE_URL` | `https://arribo.cat` | Where the public site is: the sitemap, canonical and language links, previews and QR codes use it. Any other host name tells search engines to stay out (`app/pagehtml.go`) |
 | `MATARO_SIRI_ACCOUNT_ID` / `MATARO_SIRI_ACCOUNT_KEY` | Built-in Avanza defaults | Override the Avanza SIRI client account; public well-known defaults when unset (`app/siri.go`) |
 | `MATARO_CANARY_STOP_ID` | `1016` | Mataró stop ID polled by the passive SIRI canary check (`app/ingestion.go`) |
 
@@ -320,7 +355,7 @@ Non-root operation (uid 1000, all capabilities dropped, no-new-privileges),
 `GODEBUG=memprofilerate=0` turns off Go's heap samples, which take 1.5-2 MB;
 remove it to take a heap profile through `ARRIBO_PPROF`.
 
-The `assets` stage runs a locked `npm ci` in `web/` and then `scripts/build_public.js`, which writes the served `public/` folder (see [web/README.md](web/README.md)); only that folder reaches the runtime image. The stylesheets of the entrypoints `base.css`, `index.css`, `dades.css` and `plan.css` are bundled in that step. The built scripts are minified and carry no source maps; to debug with readable code, run `npm run dev` in `web/` against a local server.
+The `assets` stage runs a locked `npm ci` in `web/` and then `scripts/build_public.js`, which writes the served `public/` folder (see [web/README.md](web/README.md)); only that folder reaches the runtime image. The stylesheets of the entrypoints `base.css`, `index.css`, `dades.css`, `plan.css`, `facts.css` and `line-facts.css` are bundled in that step. The built scripts are minified and carry no source maps; to debug with readable code, run `npm run dev` in `web/` against a local server.
 
 ## The week of delays in files, and going back
 

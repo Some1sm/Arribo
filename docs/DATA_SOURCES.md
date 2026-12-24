@@ -37,6 +37,8 @@
 
 ---
 
+**Towns.** In which town a stop is comes from the municipal borders and capitals of the Institut Cartogràfic i Geològic de Catalunya (*Divisions administratives*, CC BY 4.0; `scripts/build_towns.js`, `src/data/towns.json`), never from the stop's name. The town pages carry the credit.
+
 **Paths.** Lines are drawn along the operator's own path (GTFS `shapes` or its website). Where it publishes none, along the road between the stops, computed from OpenStreetMap (© OpenStreetMap contributors, ODbL) by `scripts/road_shapes.js` and labelled as estimated. Some published paths stop short of the line: Renfe's of the R2 leaves out both ends, and that of the R15 ends at Riba-roja d'Ebre although trains go on to Quinto. `app/pathfill.go` completes them with the path of another line of the same operator, or with OpenStreetMap's railway (`scripts/rail_shapes.js`). Renfe's long-distance trains are drawn along OpenStreetMap's rails (`scripts/ld_rail_shapes.js`, `src/data/renfe_ld_shapes.json`).
 
 ## 2. Live Sources Found, Not Yet Used (checked 2026-12-22)

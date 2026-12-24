@@ -112,7 +112,7 @@ The platform distinguishes three things and must not conflate them: **fresh GPS*
 
 ### Frontend
 
-[web/README.md](web/README.md) is the guide: five pages (`web/*.html`, code in `web/src/pages/`), maps in `web/src/map/`, shared code in `web/src/shared/` (strings in `shared/i18n/dict/`, namespaces `common`, `main`, `dades`, `plan`, `static`), styles in `web/src/styles/` behind `base.css`, `index.css`, `dades.css` and `plan.css`, the pre-paint script in `web/src/boot/` and the service worker in `web/src/sw/`. `public/` is build output: never edit it; file names are hashed, so there is nothing to version by hand. Dynamic arrivals, fleet, and planner responses stay out of offline caches; catalog and stop search may cache (32 entries, 24h TTL).
+[web/README.md](web/README.md) is the guide: six pages, the last one (`facts`) for the stops and towns that the server writes (`web/*.html`, code in `web/src/pages/`), maps in `web/src/map/`, shared code in `web/src/shared/` (strings in `shared/i18n/dict/`, namespaces `common`, `main`, `dades`, `plan`, `static`), styles in `web/src/styles/` behind `base.css`, `index.css`, `dades.css`, `plan.css`, `facts.css` and `line-facts.css`, the pre-paint script in `web/src/boot/` and the service worker in `web/src/sw/`. `public/` is build output: never edit it; file names are hashed, so there is nothing to version by hand. Dynamic arrivals, fleet, and planner responses stay out of offline caches; catalog and stop search may cache (32 entries, 24h TTL).
 
 Rules: no `fetch` outside `shared/api`, no Leaflet outside `web/src/map/`, no inline or third-party scripts (CSP), never `x()!` inside `<Show>` (use `held()`), no source file over 500 lines. Solid 2 is not Solid 1: read `web/node_modules/solid-js/skills/`. Keep the Leaflet canvas renderer, bounded caches, visibility deep sleep and stale-answer guards. [UI_GUIDE.md](UI_GUIDE.md) defines tokens (`--c10-primary`, `--bg-surface*`, `--btn-*`), `150 ms` `cubic-bezier(0.2, 0, 0, 1)`, and button hierarchy.
 
@@ -129,7 +129,8 @@ Timetables (`src/data/mataro_schedules*.json`), routes and stops (`data/cities/m
 | `REPORTS_DIR` | `./data/reports` | Independent of `DATA_DIR` |
 | `DB_PATH` | `transit_history.db` under `DATA_DIR` | |
 | `ORS_BASE_URL` / `ORS_API_KEY` | unset | Walking is **disabled** without these; there is no silent public-provider default |
-| `TRUSTED_PROXIES` | unset | Feeds the trusted-proxy check |
+| `TRUSTED_PROXIES` | `172.16.0.0/12,192.168.0.0/16` in compose | Feeds the trusted-proxy check; empty, all visitors through the tunnel share one request limit |
+| `ARRIBO_SITE_URL` | `https://arribo.cat` | Public address in the sitemap, canonical links and previews (`pagehtml.go`) |
 | `MATARO_SIRI_ACCOUNT_ID` / `MATARO_SIRI_ACCOUNT_KEY` | built-in Avanza defaults | Override the SIRI account; public well-known values, not secrets |
 | `ARRIBO_ROOT` | the binary's directory | Holds `public/` (built), `src/data/` and `data/` |
 | `GOGC` / `GOMEMLIMIT` | `50` / `384MiB` in compose | See *Memory* in [app/README.md](app/README.md) |

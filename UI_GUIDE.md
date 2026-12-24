@@ -22,7 +22,7 @@ All buttons and interactive controls reference CSS Custom Properties defined in 
 
 Stylesheets live in `web/src/styles/`, as slices behind four entrypoints that hold only `@import`s, in cascade order:
 
-- **Entrypoints**: `web/src/styles/base.css` (shared `core/` and cross-page `components/`, on every page; no `screens/`), `web/src/styles/index.css` (home page), `web/src/styles/dades.css` (Observatori) and `web/src/styles/plan.css` (planner).
+- **Entrypoints**: `web/src/styles/base.css` (shared `core/` and cross-page `components/`, on every page; no `screens/`), `web/src/styles/index.css` (home page), `web/src/styles/dades.css` (Observatori), `web/src/styles/plan.css` (planner) and `web/src/styles/facts.css` (stop and town pages; the line page has the same `components/facts.css` through `web/src/styles/line-facts.css`, which loads with that text).
 - **Slice directories**: `web/src/styles/core/` (`fonts.css`, `tokens.css`, `reset.css`, `motion.css`, `utilities.css`), `web/src/styles/components/`, `web/src/styles/screens/`, `web/src/styles/dades/` and `web/src/styles/plan/`.
 - **Build**: `scripts/lib/css_bundle.js` inlines the imports, for Vite and for the tests that check the cascade.
 
@@ -178,7 +178,7 @@ Used for multi-option switchers, timeframes, line pickers, and view mode tabs.
 
 ### 3.4 Header Navigation Pill (`.btn-header-nav`)
 
-Used in top navigation bars on all five pages (`AppHeader` and `NavLink` in `web/src/shared/ui/`).
+Used in top navigation bars on every page (`AppHeader` and `NavLink` in `web/src/shared/ui/`).
 
 ```html
 <a href="/dades" class="btn-header-nav">
