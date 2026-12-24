@@ -520,7 +520,7 @@ func (c *rubibusClient) run(ctx context.Context) {
 				rctx, rcancel := context.WithTimeout(ctx, 20*time.Second)
 				defer rcancel()
 				now := time.Now()
-				got, err := c.stopArrivals(rctx, st.stopID, now)
+				_, err := c.stopArrivals(rctx, st.stopID, now)
 				if err != nil {
 					if fails++; fails == 5 || fails%200 == 0 {
 						log.Printf("[Rubíbus] %d requests failed in a row: %s", fails, movErrText(err))
@@ -528,7 +528,6 @@ func (c *rubibusClient) run(ctx context.Context) {
 					return
 				}
 				ok, fails = true, 0
-				c.recordDelays(rctx, op, st, got.arrs, now)
 			})
 			gap := rubibusPollGap
 			if !ok {
@@ -546,25 +545,10 @@ func (c *rubibusClient) run(ctx context.Context) {
 	}
 }
 
-// recordDelays compares the next bus of each line with the timetable.
-func (c *rubibusClient) recordDelays(ctx context.Context, op *rtCatalogOp, st coverStop, arrs []rubibusArrival, now time.Time) {
-	done := map[string]bool{}
-	for _, a := range arrs {
-		if !a.HasPos || a.At.Sub(now) > rubibusDelayAhead {
-			continue
-		}
-		dir := rubibusDirection(op, a.Line, st.stopID, a.Dest)
-		if key := liveDelayDedupKey(a.Line, dir, a.Dest); !done[key] {
-			done[key] = true
-			recordScheduleLiveDelayWithHeadsign(ctx, rubibusAgencyID, a.Line, st.stopID, st.stopName, dir, a.Dest, a.At, now)
-		}
-	}
-}
-
 func (c *rubibusClient) noteSpeeds(ctx context.Context, buses []rubibusBus) {
 	fixes := make([]busFix, 0, len(buses))
 	for _, b := range buses {
-		fixes = append(fixes, busFix{rubibusAgencyID, b.line, b.id, b.lat, b.lon, b.seenAt.Unix(), b.dir})
+		fixes = append(fixes, busFix{rubibusAgencyID, b.line, b.id, b.lat, b.lon, b.seenAt.Unix(), b.dir, 0})
 	}
 	followBuses(ctx, fixes)
 }

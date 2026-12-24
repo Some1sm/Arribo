@@ -46,7 +46,7 @@ func TestNextStopFromTheWayABusMoves(t *testing.T) {
 		for _, m := range metres {
 			p := at(m)
 			clock = clock.Add(20 * time.Second)
-			s.observe(context.Background(), []busFix{{ambAgencyID, "X9", bus, p.Lat, p.Lon, clock.Unix(), 0}})
+			s.observe(context.Background(), []busFix{{ambAgencyID, "X9", bus, p.Lat, p.Lon, clock.Unix(), 0, 0}})
 		}
 		p := at(metres[len(metres)-1])
 		// The feed says direction 1, AMB's way of writing 0, whichever way it goes.
@@ -78,7 +78,7 @@ func TestNextStopFromTheWayABusMoves(t *testing.T) {
 	// Off its path nothing is said of its stops; the way it goes still holds.
 	p := at(1400)
 	clock = clock.Add(20 * time.Second)
-	s.observe(context.Background(), []busFix{{ambAgencyID, "X9", "5", p.Lat + 0.002, p.Lon, clock.Unix(), 0}})
+	s.observe(context.Background(), []busFix{{ambAgencyID, "X9", "5", p.Lat + 0.002, p.Lon, clock.Unix(), 0, 0}})
 	if a := s.aheadOf(ambAgencyID, "X9", "5", now); a == nil || a.next != "" || a.dir != 1 || a.headsign != "Alba" {
 		t.Errorf("off its path: %+v", a)
 	}

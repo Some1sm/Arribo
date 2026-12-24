@@ -4,7 +4,7 @@ import type { Tier } from '../../../shared/api/analytics';
 import { tk } from './text';
 
 const CHIP: Record<string, string> = { measured: 'chip-live', predicted: 'chip-estimated', timetable: 'chip-scheduled' };
-const METHODS = new Set(['gps', 'operator_gps', 'operator_delay', 'operator_prediction', 'stop_predictions']);
+const METHODS = new Set(['gps', 'operator_gps', 'app_gps', 'operator_delay', 'operator_prediction', 'stop_predictions']);
 
 export const tierChipClass = (tier: string) => CHIP[tier] ?? 'chip-live';
 

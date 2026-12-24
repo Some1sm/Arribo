@@ -62,5 +62,7 @@ export default {
   'dades.gpsHowSpotRail': 'Un punto se repite cuando hay 3 pérdidas o más de 2 trenes o más. Si pierden la señal muchos trenes, falla la cobertura del lugar; si casi siempre es el mismo tren, falla el equipo del tren.',
   'dades.partialOne': 'Solo hay datos desde el {date}: el periodo no está entero.',
   'dades.partialSome': 'El periodo no está entero para todos. Hay datos desde: {list}.',
+  'tier.method.app_gps': 'GPS de cada bus (fuente no oficial), comparado con el horario',
+  'ops.unknownLines': 'No se puede saber si van a su hora: {lines}. Pasan tan a menudo, o tan irregulares, que no sabemos qué viaje hace cada bus.',
   'dades.repSince': 'Datos disponibles desde el {date}',
 } as const;

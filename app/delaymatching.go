@@ -106,6 +106,9 @@ func (m *delayMatching) knowable(agencyID, line string, off, before, after int64
 
 // unknown lists the lines of an operator whose delays cannot be known.
 func (m *delayMatching) unknown(agencyID string) []string {
+	if gpsDelaysCounted[agencyID] {
+		return nil // a trip's own delay
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var lines []string

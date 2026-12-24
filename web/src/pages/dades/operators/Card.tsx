@@ -210,6 +210,11 @@ export function OperatorCard(props: { controller: OperatorsController; operator:
         <Show when={op().visits} fallback={<p class="op-empty">{t('ops.noVisitsPeriod')}</p>}>
           <Figures controller={props.controller} operator={op()} />
         </Show>
+        <Show when={op().unknownLines?.length}>
+          <p class="op-empty" data-unknown-lines>
+            {t('ops.unknownLines', { lines: op().unknownLines!.map((l) => codeOf(l, op().id)).join(', ') })}
+          </p>
+        </Show>
       </Show>
       <Show when={op().source}>
         <details class="op-source">

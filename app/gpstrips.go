@@ -14,6 +14,7 @@ import (
 	"context"
 	"math"
 	"sort"
+	"strconv"
 	"time"
 )
 
@@ -30,6 +31,7 @@ const (
 	gpsTripListAge   = 6 * time.Hour
 	gpsTripMaxBuses  = 3000
 	gpsTripStillSec  = 20 * 60 // standing this long it is not on the trip any more
+	gpsTripStartOff  = 5 * 60  // the operator's timetable and the Generalitat's
 )
 
 // gpsParams follow a bus along the road of one trip.
@@ -71,6 +73,7 @@ type gpsBus struct {
 	trip  *gpsTrip
 	road  *gpsRoad        // its trip's
 	named map[string]bool // trips the operator says it runs, now or next
+	start int32           // when the operator says its trip starts
 }
 
 type gpsRoad struct {
@@ -244,7 +247,7 @@ func (l *gpsLine) follow(f busFix, named map[string]bool) *gpsBus {
 		b = &gpsBus{id: f.vehicle, roads: map[*tripPattern]*gpsRoad{}}
 		l.buses[f.vehicle] = b
 	}
-	b.named = named
+	b.named, b.start = named, f.start
 	if f.at <= b.seen {
 		return b
 	}
@@ -309,8 +312,30 @@ func gpsTripCost(late float64) float64 {
 
 // mayRun tells whether the operator's word of the trips a bus runs, where there
 // is one, allows a trip. AMB's feed names the one it is on and the next.
-func (b *gpsBus) mayRun(trip string) bool {
-	return len(b.named) == 0 || b.named[trip]
+func (b *gpsBus) mayRun(a *gpsTrip) bool {
+	return b.startsAs(a) && (len(b.named) == 0 || b.named[a.dayTrip.id])
+}
+
+// startsAs tells whether a trip starts when the operator says the bus's does.
+func (b *gpsBus) startsAs(a *gpsTrip) bool {
+	if b.start == 0 {
+		return true
+	}
+	off := ((a.dayTrip.start-b.start)%86400 + 86400) % 86400
+	return min(off, 86400-off) <= gpsTripStartOff
+}
+
+// sagalesTripStart reads the start of a trip off Sagalés' number for it, which
+// ends in it: 05550010620 leaves at 06:20.
+func sagalesTripStart(id string) int32 {
+	if len(id) != 11 {
+		return 0
+	}
+	n, err := strconv.Atoi(id[7:])
+	if err != nil || n <= 0 || n/100 > 29 || n%100 > 59 {
+		return 0
+	}
+	return int32(n/100*3600 + n%100*60)
 }
 
 // late is how many seconds behind the trip a bus at that point of its road is.
@@ -322,7 +347,7 @@ func (l *gpsLine) assign(b *gpsBus, now int64) {
 	if b.trip != nil {
 		r, end := b.roads[b.trip.pat], b.trip.pat.alongM[len(b.trip.pat.alongM)-1]
 		late := b.trip.late(r.along, now)
-		if r.placed && r == b.road && now-r.moved <= gpsTripStillSec && r.along < end-gpsParams.stationM && late > -gpsTripLate && late < gpsTripKeepLate && r.since <= b.road.since {
+		if r.placed && r == b.road && now-r.moved <= gpsTripStillSec && r.along < end-gpsParams.stationM && late > -gpsTripLate && late < gpsTripKeepLate && r.since <= b.road.since && b.startsAs(b.trip) {
 			return
 		}
 		b.trip, b.road = nil, nil
@@ -336,7 +361,7 @@ func (l *gpsLine) assign(b *gpsBus, now int64) {
 			continue
 		}
 		late := a.late(r.along, now)
-		if late < -gpsTripEarly*2 || late > gpsTripLate || !b.mayRun(a.dayTrip.id) {
+		if late < -gpsTripEarly*2 || late > gpsTripLate || !b.mayRun(a) {
 			continue
 		}
 		switch c := gpsTripCost(late); {

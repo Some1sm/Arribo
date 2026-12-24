@@ -1,6 +1,6 @@
 /** EN: how each operator's delays are obtained; the server sends it in Catalan (app/*.go, Source). */
 export default {
-  'dades.server.amb': 'The predicted time at each stop that the AMB publishes as open data (GTFS-RT), compared with the timetable. The open data has no bus positions: the ones on the map are the GPS of the AMB app (unofficial source).',
+  'dades.server.amb': 'The predicted time at each stop that the AMB publishes as open data (GTFS-RT), compared with the timetable. When we know which trip a bus is on, the delay is that of its GPS. The open data has no bus positions: the ones on the map are the GPS of the AMB app (unofficial source).',
   'dades.server.sabadell': 'Official GTFS routes and timetables of TUS Sabadell via ATM/T-mobilitat (NAP 2059; no public real-time API).',
   'dades.server.terrassa': 'Official GTFS routes and timetables of TMESA Terrassa via NAP 1175 (no public real-time API).',
   'dades.server.urban': 'Official GTFS routes and timetables of 26 municipal town networks (Figueres, Olot, Banyoles, Roses, Empuriabrava, Puigcerdà, Maçanet de la Selva, Tortosa, Calafell, Valls, Amposta, Torredembarra, Cunit, Mont-roig, Vandellòs i l\'Hospitalet de l\'Infant, la Bisbal del Penedès, Móra d\'Ebre, Vilafranca, Martorell, Cubelles, Abrera, Tordera, Piera, Súria, Fogars de la Selva and Balaguer) and 13 Pyrenean and cross-border routes (Val d\'Aran, Andorra and liO Occitanie) and the motorway lines L57A and L61A of Soler i Sauret via ATM/T-mobilitat (NAP 2059); GPS positions from the HIFE website in Calafell and from the AMB on the motorway lines (unofficial sources).',
@@ -9,7 +9,9 @@ export default {
   'dades.server.renfe': 'The delay Renfe publishes in real time (GTFS-RT) for each train, taken at the station just as the train passes. Impossible values (more than 10 min early or more than 3 h late) are discarded and counted.',
   'dades.server.renfeLd': 'Delay that Renfe publishes in real time (GTFS-RT) for its high-speed and long-distance trains.',
   'dades.server.fgc': 'The predicted time FGC publishes in real time (GTFS-RT), compared with the official published timetable (GTFS) at each station, just as the train passes.',
-  'dades.server.monbus': 'Arrival predictions from the Monbus website (La Hispano Igualadina), compared with the Generalitat timetable (unofficial source). Its own lines only: the other intercity operators publish no real time.',
+  'dades.server.interurban': 'Arrival predictions from the websites of Monbus and the Girona buses and, on the lines in the AMB app, the GPS of each bus (unofficial sources), compared with the Generalitat timetable. The other intercity buses publish no real time.',
+  'dades.server.vallesGps': 'GPS of the buses in the AMB app (unofficial source), compared with the Generalitat timetable when we are sure which trip the bus is on.',
+  'dades.server.urbanGps': 'GPS of the buses: HIFE\'s website in Calafell and the AMB app on lines L57A and L61A (unofficial sources), compared with each line\'s timetable.',
   'dades.server.moventis': 'Arrival predictions from the Moventis website (unofficial source), compared with the timetable. The position is the GPS of the AMB app (unofficial source) on the lines it covers; on the rest it is estimated from the predictions.',
   'dades.server.moventisSample': 'Saved sample of the Moventis website (unofficial source): lines, stops, routes and timetables. There are no live buses or predictions.',
   'dades.server.sarfa': 'Real-time predictions of Moventis Sarfa (Costa Brava and Girona, moventis.es, unofficial source) and official GTFS timetables via NAP 1576. No GPS.',

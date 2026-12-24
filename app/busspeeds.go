@@ -394,6 +394,7 @@ type busFix struct {
 	lat, lon                float64
 	at                      int64 // unix s
 	dir                     int   // direction the feed gives, -1 without one
+	start                   int32 // when its trip starts, seconds of the day, where the operator says so; 0 without
 }
 
 // observe follows the vehicles of one poll. Lines not seen before are
@@ -480,7 +481,7 @@ func noteAmbSpeeds(ctx context.Context, snap *ambVehSnapshot, now time.Time) {
 		for i := range e.vehicles {
 			v := &e.vehicles[i]
 			if _, ok := busSpeedAgencies[v.agencyID]; ok && v.inCatalog && v.rawVehID != "" && v.obsAt.Equal(now) {
-				fixes = append(fixes, busFix{v.agencyID, v.code, v.rawVehID, v.lat, v.lon, now.Unix(), v.dir})
+				fixes = append(fixes, busFix{v.agencyID, v.code, v.rawVehID, v.lat, v.lon, now.Unix(), v.dir, 0})
 			}
 		}
 	}
@@ -490,7 +491,7 @@ func noteAmbSpeeds(ctx context.Context, snap *ambVehSnapshot, now time.Time) {
 				code := ms.Static.Lines[id].Code
 				for _, v := range snap.ByLine[ambNormLine(code)] {
 					if code != "" && v.VehID != "" && v.ObservedAt.Equal(now) {
-						fixes = append(fixes, busFix{movAgencyID, code, v.VehID, v.Lat, v.Lon, now.Unix(), v.Dir})
+						fixes = append(fixes, busFix{movAgencyID, code, v.VehID, v.Lat, v.Lon, now.Unix(), v.Dir, 0})
 					}
 				}
 			}
@@ -504,7 +505,7 @@ func noteSagalesSpeeds(ctx context.Context, buses []sagalesBus) {
 	var fixes []busFix
 	for i := range buses {
 		if b := &buses[i]; b.ObservedMs > 0 && b.VehicleID != "" && b.LineCode != "" && (b.Lat != 0 || b.Lon != 0) {
-			fixes = append(fixes, busFix{sagalesAgencyID, b.LineCode, b.VehicleID, b.Lat, b.Lon, b.ObservedMs / 1000, b.DirID})
+			fixes = append(fixes, busFix{sagalesAgencyID, b.LineCode, b.VehicleID, b.Lat, b.Lon, b.ObservedMs / 1000, b.DirID, sagalesTripStart(b.TripID)})
 		}
 	}
 	followBuses(ctx, fixes)

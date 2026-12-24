@@ -21,7 +21,7 @@ import (
 const ambAgencyID = "amb"
 
 var ambOperator = operatorInfo{ID: ambAgencyID, Name: "AMB Bus Metropolità", ShortName: "AMB", Mode: "bus", Tier: "predicted", Method: "operator_prediction",
-	Source: "Hora prevista a cada parada que l'AMB publica en obert (GTFS-RT), comparada amb l'horari. Les dades obertes no porten la posició dels busos: la del mapa és el GPS de l'app de l'AMB (font no oficial)."}
+	Source: "Hora prevista a cada parada que l'AMB publica en obert (GTFS-RT), comparada amb l'horari. Quan sabem quin viatge fa un bus, el retard és el del seu GPS. Les dades obertes no porten la posició dels busos: la del mapa és el GPS de l'app de l'AMB (font no oficial)."}
 
 const ambAttribution = "Àrea Metropolitana de Barcelona (dades obertes)"
 

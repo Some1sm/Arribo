@@ -62,5 +62,7 @@ export default {
   'dades.gpsHowSpotRail': 'A spot repeats when it has 3 or more losses from 2 or more trains. If many trains lose the signal there, the coverage of the place is at fault; if it is almost always the same train, its equipment is.',
   'dades.partialOne': 'There is only data since {date}: the period is not complete.',
   'dades.partialSome': 'The period is not complete for everyone. There is data since: {list}.',
+  'tier.method.app_gps': 'GPS of each bus (unofficial source), compared with the timetable',
+  'ops.unknownLines': 'We cannot tell if these run on time: {lines}. Buses come so often, or so unevenly, that we do not know which trip each one is on.',
   'dades.repSince': 'Data available since {date}',
 } as const;

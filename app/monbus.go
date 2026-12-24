@@ -502,14 +502,6 @@ func monbusVehicleCounts(now time.Time) feedVehicleCounts {
 	return feedVehicleCounts{Total: n, Estimated: n}
 }
 
-// monbusDelayOperator is the part of the Generalitat's lines with live times.
-func monbusDelayOperator() operatorInfo {
-	op := gencatBusOperator
-	op.Name, op.ShortName, op.Tier, op.Method = "Monbus (interurbans)", "Monbus", "predicted", "operator_prediction"
-	op.Source = "Previsions de pas del web de Monbus (La Hispano Igualadina), comparades amb l'horari de la Generalitat (font no oficial). Només les seves línies: la resta d'interurbans no publiquen temps real."
-	return op
-}
-
 func startMonbusPoller() (stop func()) {
 	if !monbusEnabled() || os.Getenv("ARRIBO_GENCAT_BUS") != "1" || os.Getenv("ARRIBO_GTFSRT") != "1" {
 		return func() {}

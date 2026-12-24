@@ -230,6 +230,8 @@ export interface Operator {
   feed?: OperatorFeed | null;
   buckets?: { early?: number; onTime?: number; late15?: number; late30?: number; late60?: number; lateOver60?: number };
   lines?: OperatorLine[];
+  /** Lines whose delay cannot be known: no telling which trip a bus is on. */
+  unknownLines?: string[];
   worstStations?: OperatorStation[];
   trend?: Trend;
 }

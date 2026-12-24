@@ -62,5 +62,7 @@ export default {
   'dades.gpsHowSpotRail': 'Un punt es repeteix quan hi ha 3 pèrdues o més de 2 trens o més. Si hi perden el senyal molts trens, falla la cobertura del lloc; si gairebé sempre és el mateix tren, falla l\'equip del tren.',
   'dades.partialOne': 'Només hi ha dades des del {date}: el període no hi és sencer.',
   'dades.partialSome': 'El període no hi és sencer per a tothom. Hi ha dades des de: {list}.',
+  'tier.method.app_gps': 'GPS de cada bus (font no oficial), comparat amb l\'horari',
+  'ops.unknownLines': 'No es pot saber si van a l\'hora: {lines}. Passen tan sovint, o tan irregulars, que no sabem quin viatge fa cada bus.',
   'dades.repSince': 'Dades disponibles des del {date}',
 } as const;

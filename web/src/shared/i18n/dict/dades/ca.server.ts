@@ -1,6 +1,6 @@
 /** CA: how each operator's delays are obtained; the server sends it in Catalan (app/*.go, Source). */
 export default {
-  'dades.server.amb': 'Hora prevista a cada parada que l\'AMB publica en obert (GTFS-RT), comparada amb l\'horari. Les dades obertes no porten la posició dels busos: la del mapa és el GPS de l\'app de l\'AMB (font no oficial).',
+  'dades.server.amb': 'Hora prevista a cada parada que l\'AMB publica en obert (GTFS-RT), comparada amb l\'horari. Quan sabem quin viatge fa un bus, el retard és el del seu GPS. Les dades obertes no porten la posició dels busos: la del mapa és el GPS de l\'app de l\'AMB (font no oficial).',
   'dades.server.sabadell': 'Recorreguts i horaris oficials GTFS de TUS Sabadell via ATM/T-mobilitat (NAP 2059; sense API pública de temps real).',
   'dades.server.terrassa': 'Recorreguts i horaris oficials GTFS de TMESA Terrassa via NAP 1175 (sense API pública de temps real).',
   'dades.server.urban': 'Recorreguts i horaris oficials GTFS de 26 xarxes urbanes municipals (Figueres, Olot, Banyoles, Roses, Empuriabrava, Puigcerdà, Maçanet de la Selva, Tortosa, Calafell, Valls, Amposta, Torredembarra, Cunit, Mont-roig, Vandellòs i l\'Hospitalet de l\'Infant, la Bisbal del Penedès, Móra d\'Ebre, Vilafranca, Martorell, Cubelles, Abrera, Tordera, Piera, Súria, Fogars de la Selva i Balaguer) i 13 rutes pirinenques i transfrontereres (Val d\'Aran, Andorra i liO Occitanie) i les línies per autopista L57A i L61A de Soler i Sauret via ATM/T-mobilitat (NAP 2059); a Calafell, posició GPS del web d\'HIFE i, a les línies per autopista, de l\'AMB (fonts no oficials).',
@@ -9,7 +9,9 @@ export default {
   'dades.server.renfe': 'Retard que Renfe publica en temps real (GTFS-RT) per a cada tren, pres a l\'estació just quan el tren hi passa. Els valors impossibles (més de 10 min d\'avançament o més de 3 h de retard) es descarten i es compten.',
   'dades.server.renfeLd': 'Retard que Renfe publica en temps real (GTFS-RT) per als trens d\'alta velocitat i llarga distància.',
   'dades.server.fgc': 'Hora prevista que FGC publica en temps real (GTFS-RT), comparada amb l\'horari oficial publicat (GTFS) a cada estació, just quan el tren hi passa.',
-  'dades.server.monbus': 'Previsions de pas del web de Monbus (La Hispano Igualadina), comparades amb l\'horari de la Generalitat (font no oficial). Només les seves línies: la resta d\'interurbans no publiquen temps real.',
+  'dades.server.interurban': 'Previsions de pas dels webs de Monbus i dels busos de Girona i, a les línies que surten a l\'app de l\'AMB, GPS de cada bus (fonts no oficials), comparats amb l\'horari de la Generalitat. La resta d\'interurbans no publiquen temps real.',
+  'dades.server.vallesGps': 'GPS dels busos a l\'app de l\'AMB (font no oficial), comparat amb l\'horari de la Generalitat quan sabem segur quin viatge fa el bus.',
+  'dades.server.urbanGps': 'GPS dels busos: el web d\'HIFE a Calafell i l\'app de l\'AMB a les línies L57A i L61A (fonts no oficials), comparat amb l\'horari de cada línia.',
   'dades.server.moventis': 'Previsions de pas del web de Moventis (font no oficial), comparades amb l\'horari. La posició és el GPS de l\'app de l\'AMB (font no oficial) a les línies que hi surten; a la resta s\'estima amb les previsions.',
   'dades.server.moventisSample': 'Mostra desada del web de Moventis (font no oficial): línies, parades, recorreguts i horaris. No hi ha busos ni previsions en directe.',
   'dades.server.sarfa': 'Previsions en temps real de Moventis Sarfa (Costa Brava i Girona, moventis.es, font no oficial) i horaris oficials GTFS via NAP 1576. Sense GPS.',

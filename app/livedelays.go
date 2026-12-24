@@ -571,48 +571,6 @@ func (s *liveDelaysStore) save(force bool) {
 	})
 }
 
-func liveDelayOperators() []operatorInfo {
-	amb := ambOperator
-	amb.OnTimeMaxMins = liveDelayOnTimeMax
-	tbx := tramTbxOperator
-	tbx.OnTimeMaxMins = liveDelayOnTimeMax
-	tbs := tramTbsOperator
-	tbs.OnTimeMaxMins = liveDelayOnTimeMax
-	sag := sagalesOperator
-	sag.OnTimeMaxMins = liveDelayOnTimeMax
-	gir := gironaOperator
-	gir.OnTimeMaxMins = liveDelayOnTimeMax
-	lle := movLleidaOperator
-	lle.OnTimeMaxMins = liveDelayOnTimeMax
-	sar := movSarfaOperator
-	sar.OnTimeMaxMins = liveDelayOnTimeMax
-	cos := movCostaOperator
-	cos.OnTimeMaxMins = liveDelayOnTimeMax
-	tcc := movTccOperator
-	tcc.OnTimeMaxMins = liveDelayOnTimeMax
-	srb := movSarbusOperator
-	srb.OnTimeMaxMins = liveDelayOnTimeMax
-	reu := reusOperator
-	reu.OnTimeMaxMins = liveDelayOnTimeMax
-	out := []operatorInfo{amb, tbx, tbs, sag, gir, lle, sar, cos, tcc, srb, reu}
-	if rubibusEnabled() {
-		rub := rubibusOperator
-		rub.OnTimeMaxMins = liveDelayOnTimeMax
-		out = append(out, rub)
-	}
-	if monbusEnabled() {
-		mon := monbusDelayOperator()
-		mon.OnTimeMaxMins = liveDelayOnTimeMax
-		out = append(out, mon)
-	}
-	if tmobEnabled() {
-		tmb := tmobDelayOperator()
-		tmb.OnTimeMaxMins = liveDelayOnTimeMax
-		out = append(out, tmb)
-	}
-	return out
-}
-
 func isLiveDelayOperator(agencyID string) (operatorInfo, bool) {
 	for _, op := range liveDelayOperators() {
 		if op.ID == agencyID {
