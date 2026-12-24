@@ -204,6 +204,10 @@ With `ARRIBO_MOVENTIS=1` the poller asks moventis.es for one stop at a time, at 
 - **"Usually late"** (`app/usualdelay.go`): `usualDelayMins` on a departure. How it is worked out, by operator: [DATA_SOURCES.md](docs/DATA_SOURCES.md). The log line `[UsualDelays] <n> stops and hours usually late` appears 2 minutes after the start and every 6 hours.
 - **Real speeds** (`app/speeds.go`, `app/busspeeds.go`; `/api/analytics/speeds?agency=&line=&days=`) and **comparing lines of any operators** (`app/linecompare.go`; `/api/analytics/compare?lines=mataro:1,amb:M30&hours=`). The trains' runs are in the SQLite table `speed_sections`, one row per section and day; the other operators' are in `DATA_DIR/live_speeds.json`.
 
+- **How right the arrival times are** (`app/arrivalcheck.go`; `/api/analytics/arrivals?agency=`, on the sources page). Counts only, in `DATA_DIR/arrival_errors.json`, saved every 30 minutes; deleting the file starts them again. How it works: [ARRIVAL_ERRORS.md](docs/ARRIVAL_ERRORS.md).
+- **Delays from GPS** (`app/gpstrips.go`, `app/gpsclock.go`): the trip a bus runs, for the operators that only say where it is. No trip, no delay.
+- **Lines whose delay cannot be known** (`app/delaymatching.go`): where buses pass at any time between two of the timetable, a prediction cannot be told from the next bus's. Dades names those lines instead of giving a percentage. Kept in `DATA_DIR/delay_matching.json`.
+
 ## Health, logs and shutdown
 
 - `/api/health` is the liveness probe and Docker healthcheck target. It normally returns
@@ -263,7 +267,7 @@ The Go binary does not read `.env` files itself; export variables in the shell o
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `PORT` | `3000` | HTTP listen port (`app/main.go`, `app/server.go`) |
-| `DATA_DIR` | `./data` | Base directory for `transit_history.db`, imported GTFS timetables (`gtfs/` unless `ARRIBO_GTFS_DIR` is set), poller caches (`moventis/`, `sagales/`, `girona/`), `bus_gaps.json`, `live_delays.json` with `live_delays/`, `live_speeds.json`, `usual_delays.json`, and `fgc_ridership.json` |
+| `DATA_DIR` | `./data` | Base directory for `transit_history.db`, imported GTFS timetables (`gtfs/` unless `ARRIBO_GTFS_DIR` is set), poller caches (`moventis/`, `sagales/`, `girona/`), `bus_gaps.json`, `live_delays.json` with `live_delays/`, `live_speeds.json`, `usual_delays.json`, `arrival_errors.json`, `delay_matching.json`, and `fgc_ridership.json` |
 | `DB_PATH` | `DATA_DIR/transit_history.db` | Explicit SQLite history database file path (`app/historydb.go`) |
 | `ARRIBO_GTFS_DIR` | `DATA_DIR/gtfs` | Override directory for imported GTFS SQLite timetables (`app/gtfsrefresh.go`) |
 | `REPORTS_DIR` | `./data/reports` | Generated report directory, independent of `DATA_DIR` (`app/reportcache.go`) |
