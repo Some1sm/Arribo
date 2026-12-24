@@ -149,8 +149,9 @@ func onlyKnowable(agencyID string, fn func(*liveDelaySample)) func(*liveDelaySam
 
 func unknownDelayLines(agencyID string) []any {
 	out := []any{}
+	own := ownLineCodes(agencyID)
 	for _, line := range delayMatches().unknown(agencyID) {
-		out = append(out, line)
+		out = append(out, own(line))
 	}
 	return out
 }

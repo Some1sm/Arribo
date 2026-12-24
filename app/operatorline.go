@@ -13,7 +13,29 @@ import (
 	"time"
 )
 
-var reRailLineCode = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 _.-]{0,15}$`)
+var reRailLineCode = regexp.MustCompile(`^[\p{L}0-9][\p{L}0-9 _.-]{0,15}$`)
+
+// ownLineCodes gives the lines of an operator back the way it writes them: the
+// delays keep "E9" and "ABR-URBÀ" for its e9 and ABR-Urbà.
+func ownLineCodes(agencyID string) func(string) string {
+	own := map[string]string{}
+	if v, ok := rtCatalog.Load(agencyID); ok {
+		for _, l := range v.(*rtCatalogOp).Lines {
+			own[l.Code] = l.Code
+			if up := strings.ToUpper(l.Code); own[up] == "" {
+				own[up] = l.Code
+			}
+		}
+	}
+	return func(code string) string {
+		for _, c := range [2]string{own[code], own[strings.ToUpper(code)]} {
+			if c != "" {
+				return c
+			}
+		}
+		return code
+	}
+}
 
 // orderStationsAlongLine sorts the report's stations by their position on
 // the line's first direction (then the second); stations the profile does
@@ -88,7 +110,7 @@ func resolveOperatorQuery(q *xreq, res *xres, requireLine bool) (resolvedOperato
 	}
 	return resolvedOperatorQuery{
 		agency:   agency,
-		line:     line,
+		line:     ownLineCodes(agency)(line),
 		info:     info,
 		liveOnly: liveOnly,
 	}, true

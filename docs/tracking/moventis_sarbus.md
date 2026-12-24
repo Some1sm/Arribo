@@ -5,10 +5,10 @@
 `moventis_sarbus`, 57 lines, checked on 2026-12-22. [All providers](../TRACKING.md)
 
 - **Positions:** GPS from the AMB app; else estimated from the predictions at up to 8 hub stops.
-- **Delays:** only from the predictions at the hub stops, so very few.
+- **Delays:** where the GPS says the bus is against its trip in the timetable, when only one trip fits; else the predictions at the hub stops.
 - **Delays kept in:** file, 7 days. There now: 5 days, until 22 December 2026.
 - **Real speeds:** from the AMB app's GPS, a file with 5 weeks of totals.
-- **Missing:** There is GPS, but it is not used for delays: matching it to the timetable would give this network real punctuality.
+- **Missing:** The GPS depends on an unofficial AMB key that can stop working. On the lines with a bus every few minutes two trips fit equally well, and then nothing is recorded.
 
 GPS and delays: 23 · GPS, no delays: 9 · Delays only: 6 · Live times on request: 19
 

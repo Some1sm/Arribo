@@ -4,20 +4,20 @@
 
 `atm_urban`, 97 lines, checked on 2026-12-22. [All providers](../TRACKING.md)
 
-- **Positions:** Calafell: GPS from the HIFE website (unofficial), every 24 s; none for the others.
-- **Delays:** none.
-- **Delays kept in:** none.
+- **Positions:** Calafell: GPS from the HIFE website (unofficial), every 24 s; Abrera: estimated from the predictions of the Monbus website; none for the others.
+- **Delays:** Calafell: where the GPS says the bus is against its trip in the timetable; Abrera: the delay the Monbus website gives.
+- **Delays kept in:** file, 7 days.
 - **Real speeds:** only Calafell, from its GPS, a file with 5 weeks of totals.
-- **Missing:** Town networks with timetables only, except Calafell; no public source found for the others. The HIFE website gives no trip, so Calafell has no delays.
+- **Missing:** Town networks with timetables only, except Calafell and Abrera; no public source found for the others.
 
-Live source, nothing seen: 3 · Timetable only: 94
+Live source, nothing seen: 4 · Timetable only: 93
 
 | Line | Name | Company | Tracked by | GPS seen | Estimated seen | Delays in 7 days | Average (min) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| ABR-Urbà | Abrera · Nucli urbà - Estació FGC | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
 | CAL-L1 | Calafell · Línia 1 | HIFE | Live source, nothing seen |  |  |  |  |
 | CAL-L2 | Calafell · Línia 2 | HIFE | Live source, nothing seen |  |  |  |  |
 | CAL-L3 | Calafell · Línia 3 | HIFE | Live source, nothing seen |  |  |  |  |
-| ABR-Urbà | Abrera · Nucli urbà - Estació FGC | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | AMP-L1 | Amposta · Línia 1 | HIFE | Timetable only |  |  |  |  |
 | AMP-L2 | Amposta · Línia 2 | HIFE | Timetable only |  |  |  |  |
 | AND-And-Bcn I | Andorra-Barcelona Intern. | Alsina Graells | Timetable only |  |  |  |  |

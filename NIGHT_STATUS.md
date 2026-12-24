@@ -6,10 +6,12 @@ Work files (not in git): `/home/some1sm/arribo-night/work3/`. `keep.sh "<end>"` 
 
 | Part | State |
 | --- | --- |
-| 1. measure the error | recording |
-| 2. better arrival times | to do |
-| 3. delays from the GPS we have | to do |
-| 4. live sources for timetable-only lines | to do |
+| 1. measure the error | in the server and on the sources page; recording goes on |
+| 2. better arrival times | in the server; checked again at 8:00, 9:00 and 10:00 |
+| 3. delays from the GPS we have | in the server; same trip and delay as Sagalés' own, middle difference 0.6 min |
+| 4. live sources for timetable-only lines | done: Abrera and Esparreguera; results in DATA_SOURCES.md, section 3; emails in docs/requests/ |
+
+Next: inventory of the live site from 7:31 (`tracking_inventory.js`), sweep of all Monbus stops, the errors again in the rush hour, comparison old and new (`work3/cmp.sh`), race test, screenshots, NIGHT_REPORT.md.
 
 ## Found
 

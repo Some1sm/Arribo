@@ -260,6 +260,7 @@ async function collect(base, { samples, every }) {
   const lines = new Map();
   const byRef = new Map();
   const byCode = new Map();
+  const byCapitals = new Map();
   for (const l of catalogue) {
     if (!PROVIDERS[l.agencyId]) throw new Error(`provider ${l.agencyId} is not described in PROVIDERS`);
     const key = `${l.agencyId}:${l.id}`;
@@ -272,6 +273,7 @@ async function collect(base, { samples, every }) {
     });
     if (l.lineRef) byRef.set(l.lineRef, key);
     if (!byCode.has(`${l.agencyId}:${l.code}`)) byCode.set(`${l.agencyId}:${l.code}`, key);
+    if (!byCapitals.has(`${l.agencyId}:${l.code}`.toUpperCase())) byCapitals.set(`${l.agencyId}:${l.code}`.toUpperCase(), key);
   }
 
   const unknown = {};
@@ -291,7 +293,8 @@ async function collect(base, { samples, every }) {
     get('/api/analytics/operators?hours=168'), get('/api/moventis?hours=168'), get('/api/analytics/journalism?hours=168'),
   ]);
   const note = (agency, code, n, avg) => {
-    const line = lines.get(byCode.get(`${agency}:${code}`));
+    // The delays used to be listed in capitals: Sagalés' e9 as E9.
+    const line = lines.get(byCode.get(`${agency}:${code}`) || byCapitals.get(`${agency}:${code}`.toUpperCase()));
     if (line && n > 0) Object.assign(line, { delays: n, avgDelay: avg, delaysOn: today });
   };
   // How far back a provider's delays go, and when the last one was.

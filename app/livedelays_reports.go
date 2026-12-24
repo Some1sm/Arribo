@@ -162,12 +162,13 @@ func (s *liveDelaysStore) operatorReports(hours float64, feeds map[string]*Obj, 
 			lastTsVal = float64(lastTs)
 		}
 
+		own := ownLineCodes(op.ID)
 		lItems := sortedLiveDelayAggs(byLine, 1, strLess)
 		lineRows := make([]any, 0, len(lItems))
 		for _, it := range lItems {
 			n := float64(it.a.n)
 			lineRows = append(lineRows, O(
-				"line", it.key, "visits", n,
+				"line", own(it.key), "visits", n,
 				"avgDelay", round1(it.a.sum/n), "maxDelay", round1(it.a.max),
 				"onTimePct", liveDelayPct(float64(it.a.onTime), n),
 				"cancelled", 0.0,
@@ -379,13 +380,14 @@ func (s *liveDelaysStore) networkReports(hours float64, feeds map[string]*Obj, n
 			"cancelled", 0.0,
 		)
 
+		own := ownLineCodes(op.ID)
 		lItems := sortedLiveDelayAggs(byLine, 1, func(a, b string) bool { return a < b })
 		lines := make([]any, 0, len(lItems))
 		for _, it := range lItems {
 			n := float64(it.a.n)
 			lines = append(lines, O(
 				"cancelled", 0.0,
-				"lineCode", it.key, "agency", lineCompanyByCode(op, it.key, op.ShortName), "agencyId", op.ID,
+				"lineCode", own(it.key), "agency", lineCompanyByCode(op, own(it.key), op.ShortName), "agencyId", op.ID,
 				"visitCount", n, "sampleCount", n,
 				"avgDelay", round1(it.a.sum/n), "maxDelay", round1(it.a.max),
 				"onTimePercentage", liveDelayPct(float64(it.a.onTime), n),
@@ -406,8 +408,8 @@ func (s *liveDelaysStore) networkReports(hours float64, feeds map[string]*Obj, n
 			avg := round1(it.a.sum / n)
 			sev := liveDelayPct(float64(it.a.severe), n)
 			stops = append(stops, O(
-				"stopId", it.key.stop, "stopName", it.key.stop, "lineCode", it.key.line,
-				"agency", lineCompanyByCode(op, it.key.line, op.ShortName), "agencyId", op.ID,
+				"stopId", it.key.stop, "stopName", it.key.stop, "lineCode", own(it.key.line),
+				"agency", lineCompanyByCode(op, own(it.key.line), op.ShortName), "agencyId", op.ID,
 				"arrivalCount", n, "visitCount", n, "sampleCount", n,
 				"avgDelay", avg, "maxDelay", round1(it.a.max), "severeLatePct", sev,
 				"isBottleneck", avg >= liveDelayBottleneckAvg || jsNumber(sev) >= railBottleneckSevere,

@@ -5,12 +5,12 @@
 `gencat_bus`, 637 lines, checked on 2026-12-22. [All providers](../TRACKING.md)
 
 - **Positions:** none of its own; GPS from the AMB app for the lines that enter the Barcelona area; estimated from the predictions of its website for Monbus.
-- **Delays:** only Monbus: the delay its website gives.
-- **Delays kept in:** none.
+- **Delays:** Monbus: the delay its website gives; the lines in the AMB app: where the GPS says the bus is against its trip in the timetable.
+- **Delays kept in:** file, 7 days.
 - **Real speeds:** only the lines in the AMB app, a file with 5 weeks of totals.
-- **Missing:** The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus is the first with one.
+- **Missing:** The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus is the first with one; what the others have was looked at company by company on 24 December 2026 (docs/DATA_SOURCES.md, section 3).
 
-GPS, no delays: 17 · Live source, nothing seen: 20 · Live times on request: 5 · Timetable only: 595
+GPS, no delays: 17 · Live source, nothing seen: 21 · Live times on request: 5 · Timetable only: 594
 
 | Line | Name | Company | Tracked by | GPS seen | Estimated seen | Delays in 7 days | Average (min) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -51,6 +51,7 @@ GPS, no delays: 17 · Live source, nothing seen: 20 · Live times on request: 5 
 | L0531 | Olesa de Bonesvalls - Vilafranca del Penedès | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
 | L0568 | Pontons - Vilafranca del Penedès - Barcelona | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
 | L1110 | Moja - Vilafranca del Penedès | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
+| L1114 | Urbà d'Esparreguera | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
 | L0968 | Salt - Girona | TEISA | Live times on request |  |  |  |  |
 | L1383 | Salt - hospital de Salt - Girona | TEISA | Live times on request |  |  |  |  |
 | L1665 | L6 Sarrià de Ter - Girona - Vila-roja | TEISA | Live times on request |  |  |  |  |
@@ -463,7 +464,6 @@ GPS, no delays: 17 · Live source, nothing seen: 20 · Live times on request: 5 
 | L1103 | La Pobla de Segur - Central de Cabdella | Alsina Graells | Timetable only |  |  |  |  |
 | L1105 | Vielha - Lleida | Alsina Graells | Timetable only |  |  |  |  |
 | L1112 | La Pobla de Segur - el Pont de Suert | Alsina Graells | Timetable only |  |  |  |  |
-| L1114 | Urbà d'Esparreguera | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | L1147 | Urbà de Sant Esteve Sesrovires | La Hispano Llacunense | Timetable only |  |  |  |  |
 | L1148 | Palafrugell - Tamariu | Sarfa | Timetable only |  |  |  |  |
 | L1286 | Vall de Ribes-Ribes de Freser-Campdevànol-Ripoll | Transports Mir | Timetable only |  |  |  |  |

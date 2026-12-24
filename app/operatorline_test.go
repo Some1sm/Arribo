@@ -398,3 +398,20 @@ func TestStationsOnTheLineHoweverWritten(t *testing.T) {
 		}
 	}
 }
+
+// The delays keep a line's code in capitals; what is shown and asked for is the
+// operator's own way of writing it.
+func TestLinesKeepTheirOwnLetters(t *testing.T) {
+	const agency = "test_own_codes"
+	rtCatalog.Store(agency, &rtCatalogOp{Lines: []rtRoute{{Code: "e9"}, {Code: "ABR-Urbà"}, {Code: "L1"}, {Code: "e1"}, {Code: "E1"}}})
+	defer rtCatalog.Delete(agency)
+	own := ownLineCodes(agency)
+	for in, want := range map[string]string{"E9": "e9", "e9": "e9", "ABR-URBÀ": "ABR-Urbà", "L1": "L1", "l1": "L1", "E1": "E1", "e1": "e1", "Z": "Z"} {
+		if got := own(in); got != want {
+			t.Errorf("%s: %s, want %s", in, got, want)
+		}
+	}
+	if !reRailLineCode.MatchString("ABR-Urbà") || reRailLineCode.MatchString("a/b") || reRailLineCode.MatchString("") {
+		t.Error("line codes taken")
+	}
+}
