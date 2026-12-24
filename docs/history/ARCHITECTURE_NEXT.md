@@ -5,8 +5,8 @@
 > server in `app/`, which now implements the Catalonia multi-operator
 > architecture (rail, metro, tram and regional/metropolitan bus pollers) and
 > serves the frontend built from `web/`
-> ([web/README.md](web/README.md)). Current contracts live in [README.md](README.md),
-> [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) and [UI_GUIDE.md](UI_GUIDE.md);
+> ([web/README.md](../../web/README.md)). Current contracts live in [README.md](../../README.md),
+> [AGENTS.md](../../AGENTS.md), [CLAUDE.md](../../CLAUDE.md) and [UI_GUIDE.md](../../UI_GUIDE.md);
 > the interface sketch below is historical design context, not current code.
 >
 > Architectural design note and roadmap for modular timetable providers and multi-town readiness in Arribo!
@@ -15,7 +15,7 @@
 
 ## 1. Context and Current Boundaries
 
-As established in [`AGENTS.md §1`](AGENTS.md):
+As established in [`AGENTS.md §1`](../../AGENTS.md):
 - **Current Scope:** Arribo! serves strictly **Mataró Bus Urbà (Lines L1–L8)** with 155 indexed stops.
 - `TrackerRegistry` registers only Mataró. No other transit providers or municipalities are currently active.
 - Current authoritative timetable: `maresme.net` per-trip matrix with seasonal provenance (`mataro_schedules.seasons.json`).

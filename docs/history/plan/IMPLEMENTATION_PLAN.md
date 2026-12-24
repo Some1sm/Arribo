@@ -1,7 +1,7 @@
 # Implementation plan: Catalonia research → Arribo!
 
 This is the step-by-step plan for implementing the November 2026 research in
-[docs/research/catalonia-2026/](../research/catalonia-2026/README.md). It is the single place to
+[docs/research/catalonia-2026/](../../research/catalonia-2026/README.md). It is the single place to
 track progress. **Every session that works on it must update the status of the
 steps it touches, in the same commit as the change.** How to pick up the work
 (branch, setup, rules) is in [HANDOFF.md](HANDOFF.md).
@@ -40,7 +40,7 @@ steps it touches, in the same commit as the change.** How to pick up the work
 | 0.2 | `[x]` | **Test the Moventis app's GPS server from the VPS:** `curl -sS -m 15 -o /dev/null -w '%{http_code}\n' https://app.moventis.es/sae/api/posicion/linea/502` (no credential). Write the result in *Notes*. | 1.6 |
 | 0.3 | `[x]` | **One-off look at the expired GeoActio planner server from the VPS** (commands in research report 11 §5b). Write whether `"realtime":true` appears. | — (information only) |
 | 0.4 | `[x]` | **Register the free keys/tokens:** T-mobilitat static GTFS (CGIM, also on NAP 2059/2060); NAP (`NAP_API_KEY`); TMB developer portal (`TMB_APP_ID`/`TMB_APP_KEY`); TRAM OAuth (`TRAM_CLIENT_ID`/`TRAM_CLIENT_SECRET`). Store them as environment variables on the VPS `.env`, never in the repo. | 4.x, 6.5, 6.6 |
-| 0.5 | `[x]` | **Send the data requests:** Generalitat (DGTM) for Casas real-time data and the concession clauses, with a GAIP appeal if ignored; ATM about `CAS RT: NO`; Renfe for R1–R8 unit/platform data; Sagalés, Avanza (Terrassa/Rubí), TUS, TMESA, EMT Tarragona, Reus Transport. Templates: [docs/catalonia-review/DATA_REQUESTS.md](../catalonia-review/DATA_REQUESTS.md) and research report 11 §5. | long term |
+| 0.5 | `[x]` | **Send the data requests:** Generalitat (DGTM) for Casas real-time data and the concession clauses, with a GAIP appeal if ignored; ATM about `CAS RT: NO`; Renfe for R1–R8 unit/platform data; Sagalés, Avanza (Terrassa/Rubí), TUS, TMESA, EMT Tarragona, Reus Transport. Templates: [docs/catalonia-review/DATA_REQUESTS.md](../../catalonia-review/DATA_REQUESTS.md) and research report 11 §5. | long term |
 
 Notes:
 - 0.1: Approved 2026-11-24 — unofficial public sources may be used behind config flags and labelled "font no oficial". **Amended 2026-11-25:** owner also approved the AMB app's reverse-engineered key for real Casas GPS (`ARRIBO_AMB_VEHICLES`, `app/ambvehicles.go`), enabled in compose, as a stopgap until an official AMB key (0.5). Key in `AMB_API_KEY` (VPS `.env`), never committed.
@@ -141,7 +141,7 @@ Do each only after 0.1 and as its own poller. Order by value for Mataró users f
 | ID | Status | Step |
 |---|---|---|
 | 7.1 | `[x]` | After each phase, update README.md, OPERATIONS.md and AGENTS.md §1 (scope), and run `node scripts/docs_check.js`. Done 2026-11-24: updated `AGENTS.md` §1 and `OPERATIONS.md` for Phases 3–6, verified with `docs_check.js`. |
-| 7.2 | `[ ]` | Keep [docs/catalonia-review/DATA_REQUESTS.md](../catalonia-review/DATA_REQUESTS.md) in step with Phase 0.5 answers. |
+| 7.2 | `[ ]` | Keep [docs/catalonia-review/DATA_REQUESTS.md](../../catalonia-review/DATA_REQUESTS.md) in step with Phase 0.5 answers. |
 
 ---
 

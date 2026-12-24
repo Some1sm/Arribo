@@ -83,7 +83,7 @@ It uses its own converted copy of the history and asks the operators for live da
 ## 6. Going live, and back
 
 1. Merge into `main` and push. The job tests, builds `arribo-arribo:next`, sees the old database and **stops red on purpose**. The site keeps running.
-2. On the server, in the stack folder, run the block under "Converting the history database" in [OPERATIONS.md](OPERATIONS.md). On this computer the conversion took 13 s with the site up and 6 s with it down; the server will be slower.
+2. On the server, in the stack folder, run the block under "Converting the history database" in [OPERATIONS.md](../../../OPERATIONS.md). On this computer the conversion took 13 s with the site up and 6 s with it down; the server will be slower.
 3. Run the job again.
 
 **Back:** stop the server, move the new database away with its `-wal` and `-shm`, put `transit_history.v9.db` back as `transit_history.db`, and start `arribo-arribo:before-v10`. The old file is never changed; what was recorded after the switch stays in the new one. Then revert the merge on `main`; until then every push stops at the database check.
