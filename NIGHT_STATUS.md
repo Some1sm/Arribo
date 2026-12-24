@@ -4,11 +4,11 @@ Branch `unbreakable`, made from `be-found` (which has the four nights before it;
 
 | Part | State |
 | --- | --- |
-| 1. The outside fails | done; last run of all sources and the review pending |
-| 2. The inside fails | done; review pending |
-| 3. Tests that fail now and then | next |
+| 1. The outside fails | done and reviewed |
+| 2. The inside fails | done and reviewed |
+| 3. Tests that fail now and then | tests that depend on the date fixed; the 30 runs next |
 | 4. Tidy | waits for the 91 review fixes (branch `review-fixes`, not committed yet) |
-| 5. Security | not started |
+| 5. Security | tried; what is left is the review |
 
 ## Part 1
 
@@ -21,3 +21,24 @@ Branch `unbreakable`, made from `be-found` (which has the four nights before it;
 - `app/inside_test.go`: 17 ways to break the disk, the files, the database, the process and the clock. `INSIDE=full go test -run TestInsideFails` tries them all; a deploy tries three.
 - Found and fixed: with a damaged history database, or a start on a full disk, the server never came up and the site had no buses. A wrong clock at the start deleted the history. A file of figures cut short was written over.
 - `OPERATIONS.md` was followed word by word in containers on this computer; new sections *If the server is lost* and *When the history database is damaged*.
+
+## Part 3
+
+- `TestBusGapStoreGPSAndPersistence` had a gap dated 25 November 2026 and gaps are kept for 30 days: it would have failed, and stopped every deploy, from 25 December at 18:00. The same fix is on `map-selection-fix`.
+- Nine more depended on the day or the hour: the first hour of a month, a timetable that ended on 31 December 2026. All tests were run as if it were 25 December, New Year's night, a Sunday morning, both changes of the clocks, the end of February, a holiday in June and 29 February 2028.
+- Four failed when run alone, because another test had loaded the timetables for them.
+
+## Part 5: what was tried, all against a copy on this computer
+
+| Tried | Result |
+| --- | --- |
+| 9,210 requests with nonsense in every parameter of the 70 routes: huge and negative numbers, SQL, HTML, paths, broken UTF-8, 6,000 letters, lists, objects, 2,000 parameters | held: no server error, none over 4 s, nothing about the inside. A smaller one is now a test (`app/strangers_test.go`) |
+| 770 calls of the 10 tools of `/mcp` with the same; nested JSON, batches, 17 kB bodies, files as resources | held |
+| Wrong tokens for `/mcp` | they did not count for the request limit: fixed |
+| More requests than allowed; made-up addresses before one's own; 130 addresses of one IPv6 network | held: 120 a minute |
+| 20 live streams of one visitor, 300 more of others | held: 8 and 200, and there is room again when they leave |
+| Requests never finished, bodies that never come, two lengths, length and chunks | held: closed after 10 to 15 s, or refused |
+| Paths out of the public folder, the database, `.env`, `.git`, the profiler; `//other.site`; line breaks in the address | held |
+| Operators' texts with HTML in them, on the pages, the cards of the map and the notices | held: everything is escaped, colours and links are checked, and the page's policy (CSP) runs no script but ours |
+| `govulncheck` on the server | nothing that our code uses |
+| `npm audit` | only tools of the build and the checks, nothing that visitors get. ESLint and `cross-spawn` updated. `parse5` (through the Solid plugin) has no fixed version yet; it only reads our own files |
