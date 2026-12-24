@@ -268,7 +268,7 @@ const dict = {
   'saved.at': 'Guardado el {date} a las {time}.',
   'saved.otherDay': 'Es el horario de otro día: hoy puede ser distinto.',
   'footer.towns': 'Pueblos y ciudades',
-  'service.silent': 'El operador no responde ahora y no tenemos otro horario de esta línea. Eso no significa que no pase ningún autobús.',
+  'service.silent': 'El operador no responde ahora y no sabemos cuándo pasa el próximo autobús por esta parada. Eso no significa que no pase ninguno.',
 } as const;
 
 /** Compile error naming the keys that are missing, extra or with other placeholders than Catalan. */

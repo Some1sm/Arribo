@@ -266,7 +266,7 @@ const dict = {
   'saved.at': 'Desat el {date} a les {time}.',
   'saved.otherDay': 'És l’horari d’un altre dia: avui pot ser diferent.',
   'footer.towns': 'Pobles i ciutats',
-  'service.silent': 'L’operador no contesta ara i d’aquesta línia no tenim cap altre horari. Això no vol dir que no passi cap autobús.',
+  'service.silent': 'L’operador no contesta ara i no sabem quan passa el pròxim autobús per aquesta parada. Això no vol dir que no en passi cap.',
 } as const;
 
 export default dict;
