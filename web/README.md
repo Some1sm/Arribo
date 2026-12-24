@@ -15,11 +15,11 @@ Read `node_modules/solid-js/skills/` before writing components: Solid 2 is not S
 
 | Path | Contents |
 | --- | --- |
-| `*.html` | One per page: `index`, `plan`, `dades`, `fonts`, `sobre` |
+| `*.html` | One per page: `index`, `plan`, `dades`, `fonts`, `sobre`, and `facts` for stops and towns |
 | `src/pages/<name>/` | The code of each page (the home page is `home`) |
 | `src/map/` | Every map. The only code that imports Leaflet |
 | `src/shared/` | API client (`api/`), strings (`i18n/`), storage and settings, dialogs and header (`ui/`), accessibility, stops, journeys |
-| `src/styles/` | `core/`, `components/`, `screens/`, `dades/`, `plan/`, behind the entrypoints `base.css`, `index.css`, `dades.css`, `plan.css` |
+| `src/styles/` | `core/`, `components/`, `screens/`, `dades/`, `plan/`, behind the entrypoints `base.css`, `index.css`, `dades.css`, `plan.css`, `facts.css`, and `line-facts.css` for the text under a line |
 | `src/boot/` | The small script that runs before the first paint |
 | `src/sw/` | The service worker |
 | `public/` | Copied as is: icons and the web manifest |
@@ -64,6 +64,22 @@ mountPage(page);
 5. For an address without `.html`, add the route in the Go server, the alias in `vite.config.ts`
    and the path in `canonicalRoute` (`src/sw/worker.ts`).
 
+## Pages the server writes
+
+`/linia/…`, `/parada/…` and `/poble/…` arrive with their content in the HTML (OPERATIONS.md,
+*Pages for lines, stops and towns*). The build leaves one frame per kind and language in
+the hidden folder .pages of `public/` (`frames()` in `src/pages/prerender.tsx`, `writeFrames` in
+`scripts/prerender.mjs`) and the server puts the text in it.
+
+- `src/shared/address.ts` knows the addresses. Its `PAGE_WORDS` must say the same as `pageWords` in
+  `app/pagetext.go` (a Go test compares them).
+- The scripts take over that text, they do not write it again: `keepServed()` takes it out before
+  Solid mounts and `served()` puts it back in its place. A line's page is the home page with the
+  text under the live view (`LineFacts.tsx`); stops and towns are `src/pages/facts/`.
+- `src/shared/savedPages.ts` keeps the pages of the favourites and the last ones opened (32, for 7
+  days), for use without signal. `factsDay.ts` shows the right day of the saved timetable, and
+  `SavedNote.tsx` says that there is no connection and when it was saved. Live times are never saved.
+
 ## Add a string
 
 Strings are in `src/shared/i18n/dict/` in five namespaces (`common`, `main`, `dades`, `plan`,
@@ -83,7 +99,7 @@ Solid listens to `LANG_EVENT` on `document`.
 ## Add a style
 
 Put it in the slice it belongs to, or add a file and `@import` it from the entrypoint that loads it
-(`base.css` for all pages; `index.css`, `dades.css`, `plan.css` for one). The order of the imports
+(`base.css` for all pages; `index.css`, `dades.css`, `plan.css`, `facts.css` for one, `line-facts.css` with the text under a line). The order of the imports
 is the cascade. Use the tokens of [UI_GUIDE.md](../UI_GUIDE.md); no `style` attributes unless the
 value is only known at run time.
 
@@ -120,6 +136,9 @@ that already hold them: do not change them. Also in `src/shared/`: `Dialog`, `sh
   value is gone. Use `held()` (`src/shared/ui/held.ts`).
 - Use Solid's `lazy` directly: a file that does not arrive would stop every update of the page. Use
   `lazyView()`, and `loadModule()` for a map (`src/shared/ui/lazyView.tsx`).
+- Add a dialog or something for later to what the home page loads first: on slow 4G each 10 kB is
+  about 60 ms before the arrivals. The dialogs load when they are opened (`NoticesDialog.tsx` is a
+  small example), and all of them 4 seconds after the page opens.
 - Add inline scripts or load code from another host: the CSP blocks both.
 - Edit anything in the generated `public/`.
 

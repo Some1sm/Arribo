@@ -1,23 +1,26 @@
 /** The live map of the whole network, with its filters, legend and full screen. */
-import { createEffect, createSignal, For, onSettled, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Loading, onSettled, Show, untrack } from 'solid-js';
 import type { LegendItem, NetworkCounts, NetworkFilter, NetworkMap, VehicleCard } from '../../../map/types';
 import { openLineFrom } from '../../../shared/a11y/mapPopup';
 import { OverlayCoordinator } from '../../../shared/a11y/overlays';
 import { t } from '../../../shared/i18n/runtime';
 import { theme } from '../../../shared/settings';
-import { LoadFailed, loadModule } from '../../../shared/ui/lazyView';
+import { lazyView, LoadFailed, loadModule } from '../../../shared/ui/lazyView';
 import { catalog } from '../state/catalog';
 import { onFleet, onWake } from '../state/fleet';
 import { landingFilter } from '../state/landing';
 import { openLine, route } from '../state/route';
 import { VehicleDialog } from '../VehicleDialog';
 import { badgeTexts } from './network/badge';
-import { FilterDialog } from './network/FilterDialog';
 import { filterCount, readFilter, saveFilter } from './network/filterStore';
 import { isExploring, leaveMapWindow, onLanding, scrollToLandingTop, toggleExplore, watchMapWindow } from './network/landingScroll';
 import { shareBus } from './network/share';
 
 export { scrollToLandingTop };
+
+export const loadFilters = () => import('./network/FilterDialog');
+/** Its code loads the first time it is opened. */
+const FilterDialog = lazyView(loadFilters);
 
 const DESKTOP = '(min-width: 960px)';
 
@@ -41,6 +44,7 @@ export function NetworkMapSection(props: { active: boolean }) {
   const [legend, setLegend] = createSignal<LegendItem[]>([]);
   const [filter, setFilter] = createSignal<NetworkFilter>(readFilter());
   const [filtering, setFiltering] = createSignal(false);
+  const filterOpened = createMemo((before: boolean | undefined) => Boolean(before) || filtering());
   const [vehicle, setVehicle] = createSignal<VehicleCard | null>(null);
   const [pressed, setPressed] = createSignal(false);
   const [zoomedIn, setZoomedIn] = createSignal(false);
@@ -300,13 +304,17 @@ export function NetworkMapSection(props: { active: boolean }) {
           <svg class="fs-icon-exit" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v3a2 2 0 0 1-2 2H3" /><path d="M21 8h-3a2 2 0 0 1-2-2V3" /><path d="M3 16h3a2 2 0 0 1 2 2v3" /><path d="M16 21v-3a2 2 0 0 1 2-2h3" /></svg>
         </button>
       </div>
-      <FilterDialog
-        open={filtering()}
-        filter={filter()}
-        onChange={changeFilter}
-        onClose={() => setFiltering(false)}
-        trigger={() => filterButton}
-      />
+      <Show when={filterOpened()}>
+        <Loading>
+          <FilterDialog
+            open={filtering()}
+            filter={filter()}
+            onChange={changeFilter}
+            onClose={() => setFiltering(false)}
+            trigger={() => filterButton}
+          />
+        </Loading>
+      </Show>
       <Show when={pressed()}>
         <VehicleDialog
           id="network-vehicle"

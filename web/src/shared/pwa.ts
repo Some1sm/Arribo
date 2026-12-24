@@ -103,7 +103,7 @@ export function initPwa({ register = !import.meta.env.DEV }: { register?: boolea
     verifiedOnline = false;
     apply?.(true, false);
   });
-  apply(connectivity.isOffline(), !connectivity.isOffline());
+  apply(connectivity.isOffline(), false);
 
   if (!register || !('serviceWorker' in navigator)) return;
   const start = async () => {

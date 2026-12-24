@@ -156,6 +156,28 @@
   margin-bottom: 2rem;
 }
 
+.landing-by-town {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 44px;
+  margin-top: 1.25rem;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.landing-by-town:hover {
+  background: var(--bg-surface-hover);
+}
+
 .landing-group-header {
   display: flex;
   align-items: center;

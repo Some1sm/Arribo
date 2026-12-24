@@ -1,8 +1,8 @@
 import { render } from '@solidjs/web';
 import { flush } from 'solid-js';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NetworkMap, NetworkMapHandlers } from '../src/map/types';
-import { NetworkMapSection, scrollToLandingTop } from '../src/pages/home/landing/NetworkMapSection';
+import { loadFilters, NetworkMapSection, scrollToLandingTop } from '../src/pages/home/landing/NetworkMapSection';
 import { badgeTexts } from '../src/pages/home/landing/network/badge';
 import { filterOptions, matchingLines } from '../src/pages/home/landing/network/filterCatalog';
 import { readFilter, saveFilter } from '../src/pages/home/landing/network/filterStore';
@@ -59,6 +59,8 @@ async function open() {
   flush();
 }
 
+// Its code is there: what is tested is the dialog, not the wait for it.
+beforeAll(async () => { await loadFilters(); });
 beforeEach(async () => {
   localStorage.clear();
   cookies.remove('arribo_netmap_filter');
@@ -403,6 +405,6 @@ describe('counter and share', () => {
     vi.stubGlobal('navigator', { clipboard: { writeText }, userAgent: 'x', language: 'ca' });
     shareBus('12 3', 'L4');
     await tick();
-    expect(writeText).toHaveBeenCalledWith(`${location.origin}${location.pathname}#l4?bus=12%203`);
+    expect(writeText).toHaveBeenCalledWith(`${location.origin}/linia/mataro-bus/l4?bus=12%203`);
   });
 });

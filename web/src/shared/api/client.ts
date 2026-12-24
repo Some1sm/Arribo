@@ -66,6 +66,15 @@ export class LatestRequest {
     return this.run(opts, (life) => this.fetchJson<T>(url, life, life.opts));
   }
 
+  /** A page of our own server, and the address it turned out to be at. */
+  text(url: string, opts: RequestOptions = {}): Promise<{ text: string; url: string }> {
+    return this.run(opts, async (life) => {
+      const response = await fetch(url, { signal: life.signal });
+      if (!response.ok) throw new ApiError(`HTTP ${response.status}`, response.status, null, response.headers);
+      return { text: await response.text(), url: response.url };
+    });
+  }
+
   /**
    * A departure board. When the operator is slow the server answers with the timetable and
    * `livePending`: `show` gets that, and the board is asked again until the live times are in.
@@ -197,6 +206,13 @@ function withSignal<T>(promise: Promise<T>, signal: AbortSignal | null | undefin
   });
 }
 
+/** Longer than the others: the catalogue is the largest answer. Without one, everybody who asks later would wait for it too. */
+const SHARED_TIMEOUT_MS = 30000;
+const answeredInTime = <T>(work: Promise<T>) => new Promise<T>((resolve, reject) => {
+  const timer = setTimeout(() => reject(timedOutError()), SHARED_TIMEOUT_MS);
+  work.then(resolve, reject).finally(() => clearTimeout(timer));
+});
+
 /**
  * Resolves null for an HTTP error (nothing is cached then). `signal` only stops this caller's
  * wait: the shared request goes on for the others.
@@ -212,8 +228,9 @@ export function fetchShared<T>(key: string, url: string, { ttlMs = 15000, force 
   const forget = () => {
     if (entries.get(key) === entry) entries.delete(key);
   };
-  const promise = new Promise<Response>((resolve) => resolve(fetch(url)))
-    .then((r) => (r.ok ? (r.json() as Promise<T>) : null))
+  const answer = new Promise<Response>((resolve) => resolve(fetch(url)))
+    .then((r) => (r.ok ? (r.json() as Promise<T>) : null));
+  const promise = answeredInTime(answer)
     .then((data) => {
       if (data === null || data === undefined) {
         forget();

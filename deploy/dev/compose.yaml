@@ -23,6 +23,8 @@ services:
       - ORS_BASE_URL=${ORS_BASE_URL:-}
       - ORS_API_KEY=${ORS_API_KEY:-}
       - NAP_API_KEY=${NAP_API_KEY:-}
+      # The tunnel's visitors, each with its own limits (see compose.yaml).
+      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16}
       - GOGC=50
       - GOMEMLIMIT=384MiB
       # Open feeds and timetables, polled a second time from this host.

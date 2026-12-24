@@ -5,6 +5,7 @@ package main
 // through the worker bridge, as in Node.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -256,6 +257,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	q.query = parseQuery(rawQuery)
 
+	if s.pageGate(q, res, isAPI) {
+		return
+	}
 	if handled, err := s.serveStatic(q, res); handled {
 		if err != nil {
 			s.w.mu.Lock()
@@ -318,9 +322,7 @@ func (s *Server) serveStatic(q *xreq, res *xres) (bool, error) {
 		maxAgeMs: 5 * 60 * 1000,
 		onHeaders: func(res *xres, p string) {
 			if strings.HasSuffix(p, ".html") || strings.HasSuffix(p, "sw.js") {
-				res.h.Set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
-				res.h.Set("Pragma", "no-cache")
-				res.h.Set("Expires", "0")
+				res.h.Set("Cache-Control", pageCaching)
 			} else if strings.HasPrefix(p, assets) || versioned && (strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".css")) {
 				res.h.Set("Cache-Control", "public, max-age=31536000, immutable")
 			}
@@ -1363,10 +1365,8 @@ func runServer() int {
 	s.stopMemTrim = stopMemTrim
 	addIdleSweep(func(time.Time) { s.sweepResponseCaches(float64(nowMs())) })
 	addIdleSweep(sweepCompression)
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "3000"
-	}
+	go keepPagesReady()
+	port := cmp.Or(os.Getenv("PORT"), "3000")
 	httpSrv := newHTTPServer(":"+port, s)
 	listenErr := make(chan error, 1)
 	go func() { listenErr <- httpSrv.ListenAndServe() }()
@@ -1436,7 +1436,6 @@ func (s *Server) shutdown(httpSrv *http.Server, deadline time.Time) {
 }
 
 // ---------------------------------------------------------------- routes
-
 func (s *Server) get(paths []string, h func(q *xreq, res *xres) error) {
 	e := &routeEntry{handler: h}
 	if len(paths) == 1 {
@@ -1453,9 +1452,7 @@ func (s *Server) get(paths []string, h func(q *xreq, res *xres) error) {
 func p(paths ...string) []string { return paths }
 
 func (s *Server) sendPage(res *xres, file string) error {
-	res.h.Set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0")
-	res.h.Set("Pragma", "no-cache")
-	res.h.Set("Expires", "0")
+	res.h.Set("Cache-Control", pageCaching)
 	r := res.sendPipe(filepath.Join(s.publicDir, file), sendOptions{maxAgeMs: 0})
 	if r.dir {
 		return errNext
@@ -1541,6 +1538,8 @@ func (s *Server) buildRoutes() {
 	s.get(p("/api/analytics/gps-gaps/passes"), s.hGpsGapPasses)
 	s.get(p("/api/diagnostics/upstream"), s.hDiagUpstream)
 	s.get(p("/api/diagnostics/test"), s.hDiagTest)
+	s.pageRoutes()
+	s.get(p("/api/stop/:a/:b"), s.hStopBoard)
 	s.get(p("/sw.js"), func(q *xreq, res *xres) error { return s.sendPage(res, "sw.js") })
 
 	s.get(p("/api/*"), func(q *xreq, res *xres) error {
@@ -1715,6 +1714,7 @@ func (s *Server) hLines(q *xreq, res *xres) error {
 			out = append(out, railLines...)
 			ops = append(ops, railOps...)
 		}
+		currentPages().addTo(out, ops)
 		return toJSON(O("success", true, "count", float64(len(out)), "lines", out, "operators", ops))
 	})
 	return nil
@@ -1724,7 +1724,7 @@ func (s *Server) hSearchStops(q *xreq, res *xres) error {
 	setNoStorePrivacyHeaders(res)
 	qs, _ := qv(q, "q").(string)
 	if jsTrim(qs) == "" {
-		res.json(O("success", true, "query", "", "results", []any{}, "stops", []any{}, "streets", []any{}))
+		res.json(O("success", true, "query", "", "results", []any{}, "stops", []any{}, "streets", []any{}, "towns", []any{}))
 		return nil
 	}
 	if !streetGeocoder.hasCatalog() && s.w.tracker.allStopsMap != nil {
@@ -1747,7 +1747,7 @@ func (s *Server) hSearchStops(q *xreq, res *xres) error {
 	if trimmed := jsTrim(qs); utf16Count(trimmed) >= 3 && qvStr(q, "streets") != "0" {
 		geoQ = truncateGeocodeQuery(trimmed)
 	}
-	var catLines, catStops []any
+	var catLines, catStops, towns []any
 	streets := []any{}
 	s.searchAside(geoQ, 4, func(found []*Obj, err error) {
 		if err == nil {
@@ -1756,6 +1756,7 @@ func (s *Server) hSearchStops(q *xreq, res *xres) error {
 	}, func() {
 		catLines = searchCatalogLines(qs, 15)
 		catStops = searchCatalogStops(qs, 20)
+		towns = currentPages().searchTowns(qs, 3)
 	})
 	results := orderSearchResults(qs, mataroLines, catLines, mataroStops, catStops)
 	stops := []any{}
@@ -1793,7 +1794,7 @@ func (s *Server) hSearchStops(q *xreq, res *xres) error {
 	if geoQ != "" && len(streets) < 2 {
 		streets = s.appendCataloniaStreetHits(q.r.Context(), geoQ, streets, 4)
 	}
-	res.json(O("success", true, "query", qs, "results", results, "stops", stops, "streets", streets))
+	res.json(O("success", true, "query", qs, "results", results, "stops", stops, "streets", streets, "towns", towns))
 	return nil
 }
 

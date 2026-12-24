@@ -104,7 +104,7 @@ describe('sharing a bus', () => {
     shareVehicle('a b', 'L3');
     await until(() => writeText.mock.calls.length > 0, 20);
     expect(writeText).toHaveBeenCalledTimes(1);
-    expect(writeText.mock.calls[0]![0]).toMatch(/#l3\?bus=a%20b$/);
+    expect(writeText.mock.calls[0]![0]).toMatch(/\/en\/line\/mataro-bus\/l3\?bus=a%20b$/);
     vi.unstubAllGlobals();
   });
 });

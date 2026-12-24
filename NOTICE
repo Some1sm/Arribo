@@ -56,7 +56,12 @@ David Cepero:
     (both by way of the Overture Maps Foundation): made from OpenStreetMap data, © OpenStreetMap
     contributors, under the Open Database License 1.0
     (https://www.openstreetmap.org/copyright).
+  - src/data/towns.json, the borders and centres of the towns of Catalonia,
+    simplified: made from "Divisions administratives" of the Institut
+    Cartogràfic i Geològic de Catalunya (https://www.icgc.cat), CC BY 4.0.
   - The certificate authority certificates in src/data/certs/ (Sectigo).
+  - The Go fonts (golang.org/x/image/font/gofont) in the preview pictures of
+    the lines: Copyright (c) 2016 Bigelow & Holmes Inc., BSD-3-Clause.
   - Go modules listed in app/go.mod and npm packages listed in package.json
     and web/package.json, each under its own license.
   - Libraries built into the scripts that the web pages load:

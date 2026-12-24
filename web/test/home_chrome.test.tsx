@@ -5,13 +5,13 @@
  * a11y_structure (header and headings).
  */
 import { createSignal, flush } from 'solid-js';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AlarmDialog } from '../src/pages/home/chrome/AlarmDialog';
 import { groupNotices, isDisruptionActive, lineKey, plainText, prepareNotices } from '../src/pages/home/chrome/disruptions';
 import { HomeFooter } from '../src/pages/home/chrome/HomeFooter';
 import { HomeHeader } from '../src/pages/home/chrome/HomeHeader';
 import { LineNotFoundDialog } from '../src/pages/home/chrome/LineNotFoundDialog';
-import { NoticesDialog } from '../src/pages/home/chrome/NoticesDialog';
+import { loadNotices, NoticesDialog } from '../src/pages/home/chrome/NoticesDialog';
 import { NearbyStops } from '../src/pages/home/landing/NearbyStops';
 import { Stats } from '../src/pages/home/landing/Stats';
 import { activeAlarm, ringingAlarm, toggleAlarm, clearAlarm, dismissAlarm } from '../src/pages/home/state/alarm';
@@ -40,6 +40,7 @@ class Audio {
   }
 }
 
+beforeAll(async () => { await loadNotices(); });
 beforeEach(async () => {
   await prepare();
   useCatalog();

@@ -16,6 +16,15 @@
   flex-shrink: 0;
 }
 
+.stop-page-link {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--c10-primary);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
 .modal-hub-connections,
 .modal-actions-footer-bar {
   flex-shrink: 0;

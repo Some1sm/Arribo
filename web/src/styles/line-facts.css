@@ -1,0 +1,6 @@
+/* ===================================================================
+   The text of a line under its live view (LineFacts.tsx) — @import-only.
+   Loaded with that part, and by the pages of lines the server writes.
+   =================================================================== */
+
+@import './components/facts.css';

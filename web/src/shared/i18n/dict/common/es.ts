@@ -262,6 +262,12 @@ const dict = {
   'service.endedShort': 'Horario caducado',
   'service.ended': 'El horario publicado de esta línea terminó {date}.',
   'footer.reportIssue': 'Reportar un error',
+  'saved.offline': 'Sin conexión: solo horario.',
+  'saved.noAnswer': 'Ahora no podemos cargar datos nuevos: solo horario.',
+  'saved.atToday': 'Guardado hoy a las {time}.',
+  'saved.at': 'Guardado el {date} a las {time}.',
+  'saved.otherDay': 'Es el horario de otro día: hoy puede ser distinto.',
+  'footer.towns': 'Pueblos y ciudades',
 } as const;
 
 /** Compile error naming the keys that are missing, extra or with other placeholders than Catalan. */

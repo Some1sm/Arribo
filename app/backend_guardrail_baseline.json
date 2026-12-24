@@ -15,7 +15,7 @@
     "app/httpguard.go": 1049,
     "app/ingestion.go": 1193,
     "app/jsobj.go": 938,
-    "app/lineschedule.go": 1567,
+    "app/lineschedule.go": 1501,
     "app/lleida.go": 1010,
     "app/moventis.go": 1775,
     "app/moventisline.go": 1360,
@@ -27,7 +27,7 @@
     "app/siri.go": 1033,
     "app/tmb.go": 1061,
     "app/tracker.go": 1127,
-    "app/tracker_avisos.go": 1366,
+    "app/tracker_avisos.go": 1324,
     "app/tracker_line.go": 1582,
     "app/tracker_stops.go": 1366,
     "app/worker.go": 1007

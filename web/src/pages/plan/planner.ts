@@ -459,7 +459,8 @@ export function createPlanner() {
     openLink,
     start(): void {
       if (openLink()) return;
-      const params = new URLSearchParams(window.location.search);
+      // The page of a stop gives one end, in the fragment: robots do not follow those.
+      const params = new URLSearchParams(window.location.search || window.location.hash.slice(1));
       const from = params.get('from') || params.get('origin');
       const to = params.get('to') || params.get('dest') || params.get('destination');
       const itin = parseInt(params.get('itin') ?? '', 10);
@@ -474,7 +475,14 @@ export function createPlanner() {
         const kept = ['fromStop', 'fromLat', 'fromLon'].filter((name) => params.get(name));
         if (params.get('fromStop')) linkedStop = { key: placeOf(endpoints.data('origin')), params: kept.map((name) => `&${name}=${encodeURIComponent(params.get(name)!)}`).join('') };
       }
-      if (to) endpoints.refs.dest!.value = to;
+      if (to) {
+        const dest = endpoints.refs.dest!;
+        dest.value = to;
+        for (const [key, name] of [['lat', 'toLat'], ['lon', 'toLon']] as const) {
+          const value = params.get(name);
+          if (value) dest.dataset[key] = value;
+        }
+      }
       if (from && to) void search(Number.isNaN(itin) ? 0 : itin);
     },
     dispose(): void {

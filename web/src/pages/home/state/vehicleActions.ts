@@ -12,7 +12,7 @@ import { resolveVehicle, type StopContext } from '../line/panel/resolve';
 import { closeStop } from './dialogs';
 import { lineViewNow, selectVehicle, selectedVehicle, vehiclesNow } from './line';
 import { withLineMap } from './lineMap';
-import { activeLine, routeNow } from './route';
+import { activeLine, addressOf, routeNow } from './route';
 
 const trail = new LatestRequest();
 
@@ -97,7 +97,7 @@ export function shareVehicle(vehicleId: string, lineHint?: string): void {
   const line = String(routeNow().line ?? activeLine() ?? '').trim() || (/^l\d+$/i.test(hint) ? hint.slice(1) : hint);
   const code = lineViewNow()?.data.code || (/^\d+$/.test(line) ? `L${line}` : line);
   const id = busNumber({ vehicleId });
-  const url = `${window.location.origin}${window.location.pathname}${line ? `#l${line}?bus=${encodeURIComponent(vehicleId)}` : ''}`;
+  const url = `${window.location.origin}${line ? `${addressOf(line)}?bus=${encodeURIComponent(vehicleId)}` : '/'}`;
   const copy = (done: string) =>
     void copyTextWithFeedback(url, null, { promptLabel: t('app.sharePrompt'), onSuccess: () => showToast(done) });
   if (typeof navigator.share === 'function' && /mobile|android|iphone|ipad/i.test(navigator.userAgent)) {

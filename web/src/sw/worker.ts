@@ -4,6 +4,8 @@
  * version waits until the user accepts it.
  */
 
+import { parsePagePath } from '../shared/address';
+
 /** Written in front of the built worker by scripts/build_public.js. */
 export interface BuildInfo {
   /** Cache name; the `arribo-mataro-cache-` prefix is what every version's clean-up looks for. */
@@ -16,12 +18,20 @@ export interface BuildInfo {
   locales: Record<'es' | 'en', Record<string, string[]>>;
 }
 
+/** With something kept to give instead, the network has this long to answer. */
+export const ANSWER_MS = 6000;
+/** And this long just after it did not: opening one page asks for several things in a row. */
+export const SLOW_ANSWER_MS = 1000;
+const SLOW_FOR_MS = 30000;
 export const DATA_CACHE_TTL_MS = 86400000;
 export const PER_ENDPOINT_CAP = 32;
 const NAMESPACES = ['common', 'main', 'dades', 'plan', 'static'];
 
 export function canonicalRoute(pathname: string): string | null {
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  // The empty frame: the page fills it with the timetable it saved (shared/savedPages.ts).
+  const page = parsePagePath(path);
+  if (page) return page.kind === 'line' ? '/index.html' : '/facts.html';
   if (['/plan', '/plan.html', '/com-anar-hi', '/itinerari', '/rutes'].includes(path)) return '/plan.html';
   if (['/dades', '/dades.html', '/observatori', '/analytics'].includes(path)) return '/dades.html';
   if (['/fonts', '/fonts.html', '/sources', '/fuentes'].includes(path)) return '/fonts.html';
@@ -46,6 +56,17 @@ interface FetchLike extends Partial<ExtendableEvent> {
   request: Request;
   respondWith: (response: Promise<Response>) => void;
 }
+
+let slowUntil = 0;
+/** A weak signal can leave a request without an answer for minutes. */
+const inTime = <T>(work: Promise<T>, giveUp?: () => void): Promise<T> => new Promise((resolve, reject) => {
+  const timer = setTimeout(() => {
+    slowUntil = Date.now() + SLOW_FOR_MS;
+    giveUp?.();
+    reject(new Error('timeout'));
+  }, Date.now() < slowUntil ? SLOW_ANSWER_MS : ANSWER_MS);
+  work.then((value) => { slowUntil = 0; resolve(value); }, reject).finally(() => clearTimeout(timer));
+});
 
 const offline = () => new Response('Sense connexió', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
 
@@ -102,7 +123,8 @@ export function installWorker(scope: WorkerScope, build: BuildInfo): void {
   async function staticData(event: FetchLike): Promise<Response> {
     const { request } = event;
     try {
-      const response = await fetch(request);
+      const kept = await caches.open(dataCache).then((cache) => cache.match(request)).catch(() => undefined);
+      const response = await (kept && !isExpiredDataEntry(kept) ? inTime(fetch(request)) : fetch(request));
       if (response.ok) {
         const clone = response.clone();
         const now = Date.now();
@@ -129,9 +151,13 @@ export function installWorker(scope: WorkerScope, build: BuildInfo): void {
   async function navigate(event: FetchLike, url: URL): Promise<Response> {
     const canonical = canonicalRoute(url.pathname);
     const cache = await caches.open(build.cache);
+    const own = canonical !== null && parsePagePath(url.pathname) === null;
     try {
-      const response = await fetch(event.request);
-      if (response.ok && canonical) {
+      const kept = await cache.match(canonical || '/index.html');
+      // Left open, the browser would hold back the page's own request for the same address.
+      const stuck = new AbortController();
+      const response = await (kept ? inTime(fetch(event.request, { signal: stuck.signal }), () => stuck.abort()) : fetch(event.request));
+      if (response.ok && own) {
         const copy = response.clone();
         event.waitUntil?.(response.clone().text()
           .then((html) => (belongsHere(html) ? cache.put(canonical, copy) : undefined))

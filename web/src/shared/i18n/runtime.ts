@@ -141,6 +141,14 @@ export function prepareI18n(namespaces: readonly Namespace[]): Promise<boolean> 
   return load(current);
 }
 
+/** Build only (pages/prerender.tsx): the texts of the next renderToString. */
+export async function prerenderIn(next: Lang): Promise<void> {
+  if (!await load(next)) throw new Error(`no strings in ${next}`);
+  current = next;
+  bump();
+  flush();
+}
+
 /**
  * Registers the page's namespaces. Catalan is usable at once; if the language is es or en the
  * returned promise resolves when its strings are in and the page has been told.

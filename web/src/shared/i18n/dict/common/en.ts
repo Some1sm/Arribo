@@ -262,6 +262,12 @@ const dict = {
   'service.endedShort': 'Timetable ended',
   'service.ended': 'The published timetable of this line ended on {date}.',
   'footer.reportIssue': 'Report an issue',
+  'saved.offline': 'No connection: timetable only.',
+  'saved.noAnswer': 'We cannot load new data right now: timetable only.',
+  'saved.atToday': 'Saved today at {time}.',
+  'saved.at': 'Saved on {date} at {time}.',
+  'saved.otherDay': 'This is another day’s timetable: today may be different.',
+  'footer.towns': 'Towns',
 } as const;
 
 /** Compile error naming the keys that are missing, extra or with other placeholders than Catalan. */

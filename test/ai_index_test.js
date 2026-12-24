@@ -14,7 +14,7 @@ assert.ok(index.stats.goFiles >= 40, `Expected >= 40 Go files, got ${index.stats
 assert.ok(index.stats.routes >= 20, `Expected >= 20 HTTP routes, got ${index.stats.routes}`);
 assert.ok(index.stats.webFiles >= 50, `Expected >= 50 frontend modules, got ${index.stats.webFiles}`);
 assert.ok(index.stats.cssFiles >= 40, `Expected >= 40 CSS files, got ${index.stats.cssFiles}`);
-assert.strictEqual(index.stats.htmlFiles, 5, `Expected 5 pages, got ${index.stats.htmlFiles}`);
+assert.strictEqual(index.stats.htmlFiles, 6, `Expected 6 pages, got ${index.stats.htmlFiles}`);
 assert.ok(index.stats.testFiles >= 15, `Expected >= 15 Node tests, got ${index.stats.testFiles}`);
 assert.ok(index.stats.webTests >= 40, `Expected >= 40 web test files, got ${index.stats.webTests}`);
 assert.ok(index.stats.docFiles >= 6, `Expected >= 6 markdown docs, got ${index.stats.docFiles}`);

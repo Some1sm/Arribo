@@ -28,7 +28,7 @@ export interface FilterDialogProps {
 const toggled = (list: readonly string[], value: string, present: boolean): string[] =>
   present ? [...list.filter((v) => v !== value), value] : list.filter((v) => v !== value);
 
-export function FilterDialog(props: FilterDialogProps) {
+export default function FilterDialog(props: FilterDialogProps) {
   const [query, setQuery] = createSignal('');
   let modal: HTMLDivElement | undefined;
   let search: HTMLInputElement | undefined;

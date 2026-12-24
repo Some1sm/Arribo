@@ -11,6 +11,8 @@ export interface FavoriteStop {
   code?: string;
   name?: string;
   lines?: unknown[];
+  /** Starred on its page: the address after /parada/, "mataro/estacio". All its lines together. */
+  page?: string;
   addedAt?: number;
 }
 
@@ -83,7 +85,7 @@ export function createFavorites() {
     },
 
     /** Returns true when the stop is now a favourite. */
-    toggleStop(stopId: unknown, name = '', stopLines: unknown[] = []): boolean {
+    toggleStop(stopId: unknown, name = '', stopLines: unknown[] = [], page = ''): boolean {
       if (!stopId) return false;
       const id = String(stopId).trim();
       const index = stopIndex(id);
@@ -91,7 +93,7 @@ export function createFavorites() {
         saveStops(stopList.filter((_, i) => i !== index));
         return false;
       }
-      saveStops([...stopList, { id, code: id, name: name || t('stopFeat.stopFallback', { id }), lines: stopLines, addedAt: Date.now() }]);
+      saveStops([...stopList, { id, code: id, name: name || t('stopFeat.stopFallback', { id }), lines: stopLines, ...(page ? { page } : {}), addedAt: Date.now() }]);
       return true;
     },
 

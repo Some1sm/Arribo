@@ -3,13 +3,13 @@
  * line_picker_perf and the landing parts of native_button_cards and a11y_structure.
  */
 import { createSignal, flush } from 'solid-js';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FilterChips } from '../src/pages/home/landing/FilterChips';
 import { createFavArrivals } from '../src/pages/home/landing/favArrivals';
 import { Favorites } from '../src/pages/home/landing/Favorites';
 import { Hero } from '../src/pages/home/landing/Hero';
 import { LineList } from '../src/pages/home/landing/LineList';
-import { LinePicker } from '../src/pages/home/landing/LinePicker';
+import { LinePicker, loadPicker } from '../src/pages/home/landing/LinePicker';
 import { foldSearchText, lineMatcher } from '../src/pages/home/landing/lineSearch';
 import { clearLandingSearch } from '../src/pages/home/landing/searchState';
 import { catalogLine } from '../src/pages/home/state/catalog';
@@ -18,10 +18,13 @@ import { startFleet } from '../src/pages/home/state/fleet';
 import { favorites, toggleFavoriteLine, toggleFavoriteStop } from '../src/pages/home/state/favorites';
 import { landingFilter, landingFilterNow, setLandingFilter } from '../src/pages/home/state/landing';
 import { goHome, activeLine as routeNowSignal, routeNow } from '../src/pages/home/state/route';
-import { setLang, t } from '../src/shared/i18n/runtime';
+import { pagePath } from '../src/shared/address';
+import { lang, setLang, t } from '../src/shared/i18n/runtime';
 import { hangingFetch, reply } from './helpers';
 import { $, $$, click, fakeTimers, LINES, mount, pass, prepare, type, unmountAll, useCatalog } from './home_landing_helpers';
 
+// Its code is there: what is tested is the list, not the wait for it.
+beforeAll(async () => { await loadPicker(); });
 beforeEach(async () => {
   await prepare();
   useCatalog();
@@ -182,6 +185,25 @@ describe('search and the list of lines', () => {
     expect(calls[1]!.signal.aborted).toBe(true);
     expect(hero().value).toBe('');
     expect(codes().length).toBeGreaterThan(8);
+  });
+
+  it('offers towns after the stops, or first when the name is written whole, and opens their page', async () => {
+    const mataro = { name: 'Mataró', comarca: 'Maresme', lines: 41, stops: 300, page: 'mataro' };
+    const stop = { type: 'stop', stopId: 'm1', stopName: 'Mataró', lineId: 'renfe_rodalies:R1', lineCode: 'R1', zone: 'Rodalies' };
+    vi.stubGlobal('fetch', vi.fn(async () => reply({ success: true, results: [stop], towns: [mataro] })));
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign });
+    mount(() => <Hero />);
+    const kinds = () => $$('.search-result-item').map((el) => el.dataset.type);
+    type(hero(), 'matar');
+    await pass(200);
+    expect(kinds()).toEqual(['stop', 'town']);
+    expect($('.town-item .search-result-zone').textContent).toBe(t('app.searchTownLines', { comarca: 'Maresme', n: 41 }));
+    type(hero(), 'mataro');
+    await pass(200);
+    expect(kinds()).toEqual(['town', 'stop']);
+    click($('.town-item'));
+    expect(assign).toHaveBeenCalledWith(pagePath('town', 'mataro', lang()));
   });
 
   it('keeps groups at eight for one character, opens them from two and takes 40 at a time', async () => {

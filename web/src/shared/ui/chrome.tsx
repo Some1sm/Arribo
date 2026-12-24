@@ -2,7 +2,8 @@
 import type { JSX } from '@solidjs/web';
 import { createSignal } from 'solid-js';
 import type { Operator } from '../api/lines';
-import { t } from '../i18n/runtime';
+import { pagePath } from '../address';
+import { lang, t } from '../i18n/runtime';
 
 export const SkipLink = () => <a href="#main-content" class="skip-link">{t('common.skipToContent')}</a>;
 
@@ -21,6 +22,9 @@ export function FooterSourcesLink() {
     </a>
   );
 }
+
+/** The list of towns, each with its lines and stops. */
+export const TownsLink = () => <a href={pagePath('towns', '', lang())}>{t('footer.towns')}</a>;
 
 export function AppFooter(props: { children: JSX.Element }) {
   return (

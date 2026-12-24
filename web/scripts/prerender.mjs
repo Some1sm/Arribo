@@ -4,7 +4,7 @@
  * that runs before that first paint (src/boot/).
  */
 import { createHash } from 'node:crypto';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import solid from '@solidjs/vite-plugin';
@@ -34,18 +34,70 @@ await build({
 });
 const boot = bootScript();
 
-const { pages, namespaces } = await import(pathToFileURL(resolve(out, 'prerender.mjs')).href);
+const { pages, namespaces, frames } = await import(pathToFileURL(resolve(out, 'prerender.mjs')).href);
+await writeFrames();
 for (const [name, html] of Object.entries(pages)) {
   const file = resolve(dist, `${name}.html`);
   const source = readFileSync(file, 'utf8');
   if (!source.includes(MARK)) throw new Error(`${name}.html has no ${MARK}`);
+  writeFileSync(file, withBoot(source, name).replace(MARK, () => html));
+}
+
+/** A built page with the script that runs before the first paint. */
+function withBoot(source, name) {
   const charset = '<meta charset="UTF-8">';
   if (!source.includes(charset)) throw new Error(`${name}.html has no ${charset}`);
   // The styles hold back the first paint: asked for before the scripts, which do not.
   const styles = source.match(/<link rel="stylesheet"[^>]*>/g) ?? [];
   const rest = source.replace(/\n? *<link rel="stylesheet"[^>]*>/g, '');
   const first = `<script src="${boot}" data-page="${name}" data-ns="${namespaces[name].join(' ')}"></script>`; // before the styles, or it waits for them
-  writeFileSync(file, rest.replace(charset, [charset, first, ...styles].join('\n  ')).replace(MARK, () => html));
+  return inOrder(rest).replace(charset, [charset, first, ...styles].join('\n  '));
+}
+
+/**
+ * The scripts a page asks for ahead: the biggest first, as it takes the whole time anyway, and then
+ * the others from small to big. A second big one next to the styles would hold back the first paint.
+ */
+function inOrder(source) {
+  const size = (link) => statSync(resolve(dist, `.${/href="([^"]+)"/.exec(link)[1]}`)).size;
+  const links = source.match(/<link rel="modulepreload"[^>]*>/g) ?? [];
+  const sorted = [...links].sort((a, b) => size(a) - size(b));
+  sorted.unshift(...sorted.splice(-1));
+  return links.reduce((html, link, i) => html.replace(link, `<!--${i}-->`), source).replace(/<!--(\d+)-->/g, (mark, i) => sorted[i] ?? mark);
+}
+
+/**
+ * The frames of the pages the server writes (app/pagehtml.go), in each language: .pages/line.ca.html,
+ * with marks where its own part of <head> and its article go. The server does not send what is in a
+ * hidden folder, so they cannot be asked for by themselves.
+ */
+async function writeFrames() {
+  mkdirSync(resolve(dist, '.pages'), { recursive: true });
+  for (const { kind, page, lang, html } of await frames()) {
+    const own = /\s*<(?:title>[^<]*<\/title>|meta (?:name="description"|property="og:[^"]*")[^>]*>)/g;
+    let source = withBoot(readFileSync(resolve(dist, `${page}.html`), 'utf8'), page)
+      .replace(own, '')
+      .replace('<html lang="ca"', `<html lang="${lang}"`)
+      .replace(/(<meta name="viewport"[^>]*>)/, '$1\n  <!--meta--><!--/meta-->')
+      .replace(MARK, () => html);
+    if (kind === 'line') {
+      // Its text is on the screen before the script that would ask for these.
+      const styles = linksOf('src/pages/home/line/LineFacts.tsx').filter((link) => !source.includes(link));
+      source = source.replace('<body class="is-landing-view">', '<body class="is-active-line-view">')
+        .replace(/(?:<link rel="stylesheet"[^>]*>\s*)+/, (links) => [links.trimEnd(), ...styles, ''].join('\n  '));
+    }
+    for (const mark of ['<!--meta-->', '<!--/meta-->', '<!--facts-->', `lang="${lang}"`]) {
+      if (source.split(mark).length !== 2) throw new Error(`the frame of ${kind} has not one ${mark}`);
+    }
+    writeFileSync(resolve(dist, '.pages', `${kind}.${lang}.html`), source);
+  }
+}
+
+/** The stylesheets of a part that loads on demand, as the build writes them in a page. */
+function linksOf(part) {
+  const { css } = JSON.parse(readFileSync(resolve(dist, '.vite/manifest.json'), 'utf8'))[part] ?? {};
+  if (!css?.length) throw new Error(`the build has no styles of ${part}`);
+  return css.map((file) => `<link rel="stylesheet" crossorigin href="/${file}">`);
 }
 
 /** Writes /assets/boot-<hash>.js with the names of this build's files in front. */

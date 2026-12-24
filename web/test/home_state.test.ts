@@ -11,7 +11,7 @@ import { initPwa } from '../src/shared/pwa';
 import { reply, until } from './helpers';
 
 const LINES = [
-  { id: '3', code: 'L3', name: 'Camí de la Serra', color: '#808080', agencyId: 'mataro', directions: [{ dirId: '0' }, { dirId: '1' }] },
+  { id: '3', code: 'L3', page: 'mataro-bus/l3', name: 'Camí de la Serra', color: '#808080', agencyId: 'mataro', directions: [{ dirId: '0' }, { dirId: '1' }] },
   { id: 'fgc_L6', lineRef: 'fgc:L6', code: 'L6', name: 'Sarrià', color: '#7070b0', agencyId: 'fgc', mode: 'rail', openable: true, trackable: false },
   { id: 'g1', lineRef: 'gencat_bus:77_C10', code: 'C-10', name: 'Mataró - Barcelona', agencyId: 'gencat_bus', openable: true, trackable: false },
   { id: 'g2', lineRef: 'gencat_bus:78_N80', code: 'N80', name: 'Nit', agencyId: 'gencat_bus', openable: false, trackable: false },
@@ -72,6 +72,24 @@ describe('catalogue', () => {
     expect(railCatalogLine('fgc:L6')?.id).toBe('fgc_L6');
   });
 
+  it('knows the page the server wrote its address on, also with a list kept from before lines had one', async () => {
+    serve({ '/api/lines': { success: true, lines: LINES.map(({ page: _page, ...l }) => l), operators: OPERATORS } });
+    expect(await refreshCatalog()).toBe(true);
+    flush();
+    expect(catalogLine('3')?.page).toBeUndefined();
+    document.documentElement.dataset.line = JSON.stringify({ ...LINES[0], id: '3' });
+    history.replaceState(null, '', '/linia/mataro-bus/l3');
+    try {
+      serve({});
+      clearSharedCache();
+      restoreCatalog();
+      expect(catalogLine('3')).toMatchObject({ page: 'mataro-bus/l3', name: 'Camí de la Serra' });
+    } finally {
+      delete document.documentElement.dataset.line;
+      at('');
+    }
+  });
+
   it('finds lines by reference, id, code and an old gencat code', () => {
     const c = buildCatalog(LINES, OPERATORS);
     expect(catalogLine('L3', c)?.id).toBe('3');
@@ -124,7 +142,7 @@ describe('address', () => {
   it('keeps the address and the back button in step', () => {
     const before = window.history.length;
     openLine('3');
-    expect(window.location.hash).toBe('#l3');
+    expect(window.location.pathname + window.location.hash).toBe('/en/line/mataro-bus/l3');
     expect(routeNow()).toMatchObject({ line: '3', direction: '0', autoDirection: true });
     openLine('3', '1');
     expect(window.history.length).toBe(before + 1);
@@ -138,7 +156,30 @@ describe('address', () => {
     expect(routeNow()).toMatchObject({ line: null, visit: visit + 1 });
     stop();
     goHome();
-    expect(window.location.hash).toBe('');
+    expect(window.location.pathname + window.location.hash).toBe('/');
+  });
+
+  it('puts the page of the line in the bar when an older link opens it, with the rest of the link', () => {
+    const before = window.history.length;
+    at('#l3?bus=2675&dir=1');
+    followAddress(true);
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe('/en/line/mataro-bus/l3?bus=2675&dir=1');
+    expect(window.history.length).toBe(before);
+    expect(routeNow()).toMatchObject({ line: '3', direction: '1' });
+    expect(pending.bus).toBe('2675');
+  });
+
+  it('opens a line by the address of its page, in the three languages', () => {
+    for (const word of ['linia', 'es/linea', 'en/line']) {
+      expect(parseAddress('', '', `/${word}/mataro-bus/l3`).line).toBe('3');
+    }
+    // A page of a line the catalogue does not have is not some other line.
+    expect(parseAddress('', '', '/linia/mataro-bus/l99').line).toBe('mataro-bus/l99');
+  });
+
+  it('keeps the older address for a line without a page', () => {
+    openLine('fgc:L6');
+    expect(window.location.pathname + window.location.hash).toBe('/#lfgc:L6');
   });
 });
 

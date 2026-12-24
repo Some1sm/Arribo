@@ -31,7 +31,7 @@ const MAX_LINES = 500;
 const MAX_INTERNAL_IMPORTANT = 116;
 const MAX_TOP_LEVEL_SPLIT_SELECTORS = 49;
 const MAX_ALL_CONTEXT_SPLIT_SELECTORS = 199;
-const ROOT_ENTRYPOINTS = ['base.css', 'index.css', 'dades.css', 'plan.css'];
+const ROOT_ENTRYPOINTS = ['base.css', 'index.css', 'dades.css', 'plan.css', 'facts.css', 'line-facts.css'];
 const IMPORT_RE = /^[ \t]*@import[ \t]+(?:url\([ \t]*)?(?:"([^"]+)"|'([^']+)')[ \t]*\)?[ \t]*;[ \t]*$/gm;
 
 const BASE_CSS_ALLOWLIST = new Set([

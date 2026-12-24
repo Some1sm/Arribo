@@ -26,6 +26,8 @@ export interface CatalogLine {
   directions?: LineDirection[];
   trackable?: boolean;
   openable?: boolean;
+  /** Its page's address after /linia/: "moventis/c-10". The server sends a short form (writePages). */
+  page?: string;
   /** The last day of its published timetable, YYYY-MM-DD, when it is over. */
   timetableEnded?: string;
 }
@@ -41,6 +43,8 @@ export interface Operator {
   id: string;
   name?: string;
   shortName?: string;
+  /** The beginning of its lines' addresses: "moventis". */
+  page?: string;
   mode?: string;
   lineCount?: number;
   bounds?: Bounds | null;

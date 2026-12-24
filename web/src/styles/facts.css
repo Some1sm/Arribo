@@ -1,0 +1,8 @@
+/* ===================================================================
+   Pages of stops and towns (facts.html) stylesheet entrypoint — @import-only.
+   Loaded after base.css on those pages only.
+   =================================================================== */
+
+@import './components/departures.css';
+@import './components/saved-note.css';
+@import './components/facts.css';

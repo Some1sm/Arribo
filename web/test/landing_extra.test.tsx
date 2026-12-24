@@ -1,11 +1,11 @@
 /** Search boxes, line finding, the line picker, nearby cards, the hero drawing and the map filter's focus. */
 import { createSignal, flush } from 'solid-js';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NetworkFilter } from '../src/map/types';
 import { BusIllustration } from '../src/pages/home/landing/BusIllustration';
-import { LinePicker } from '../src/pages/home/landing/LinePicker';
+import { LinePicker, loadPicker } from '../src/pages/home/landing/LinePicker';
 import { lineMatcher } from '../src/pages/home/landing/lineSearch';
-import { FilterDialog } from '../src/pages/home/landing/network/FilterDialog';
+import FilterDialog from '../src/pages/home/landing/network/FilterDialog';
 import { SearchBox } from '../src/pages/home/landing/SearchBox';
 import { buildCatalog, catalogLine, railCatalogLine } from '../src/pages/home/state/catalog';
 import { closeLinePicker, openLinePicker } from '../src/pages/home/state/dialogs';
@@ -23,6 +23,8 @@ const RESULTS = [
 let asked: { url: string; signal: AbortSignal }[] = [];
 let answer: () => Promise<Response>;
 
+// Its code is there: what is tested is the list, not the wait for it.
+beforeAll(async () => { await loadPicker(); });
 beforeEach(async () => {
   await prepare();
   useCatalog();

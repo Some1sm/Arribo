@@ -4,7 +4,8 @@ import type { CatalogLine } from '../../../shared/api/lines';
 import { lineKey } from '../../../shared/colors';
 import { formatCoordAttr } from '../../../shared/coords';
 import { normalizeDisplayLineName } from '../../../shared/format';
-import { t } from '../../../shared/i18n/runtime';
+import { pagePath } from '../../../shared/address';
+import { lang, t } from '../../../shared/i18n/runtime';
 import { catalog, catalogLine, lineRefOf, type CatalogOperator } from '../state/catalog';
 import { isFavoriteLine, toggleFavoriteLine } from '../state/favorites';
 import { landingFilter } from '../state/landing';
@@ -122,6 +123,10 @@ export function LineList() {
 
   return (
     <section class="landing-lines-section" aria-label={t('index.linesSectionAria')}>
+      <a class="landing-by-town" href={pagePath('towns', '', lang())}>
+        <span>{t('landing.byTown')}</span>
+        <CardArrow />
+      </a>
       <div id="landing-lines-container" class="landing-lines-container">
         <Show when={ready()} fallback={(
           <div class="landing-lines-loading">

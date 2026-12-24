@@ -12,7 +12,7 @@ import { LANG_EVENT } from '../shared/i18n/runtime';
 import { prefersReducedMotion } from '../shared/settings';
 import { createBaseMap, type MapTheme } from './base';
 import { CroppedVehicleLayer } from './croppedVehicles';
-import { NetworkFeeds, type NetworkLinePayload } from './networkFeeds';
+import { NetworkFeeds, POSITIONS_TTL_MS, type NetworkLinePayload } from './networkFeeds';
 import { canonicalLineCode, otherLineVisible, otherLinesOpen, parseLineFilter, townLineVisible, userFilter } from './networkFilter';
 import { Fleet, type FleetDot, type Tokens } from './networkFleet';
 import { decodePolyline, emptyBox, extend, normalizeCoords, unitX, unitY, type UnitBox } from './networkGeo';
@@ -28,8 +28,6 @@ const CENTER: [number, number] = [41.72, 1.82];
 const ZOOM = 8;
 /** Farther out than this the bus routes are thin and faint: they are more than a thousand. */
 const THIN_BUSES_BELOW = 11;
-/** The town's last positions are shown this long when the server stops answering. */
-const TOWN_TTL_MS = 2 * 60_000;
 
 export interface NetworkMapOptions {
   theme: MapTheme;
@@ -192,14 +190,15 @@ export class ArriboNetworkMap implements NetworkMap {
     ];
   }
 
+  private pausedAt = 0;
+
   private townSeen(): void {
     this.townAt = Date.now();
     this.townLost = false;
   }
 
-  /** After two minutes without an answer the last positions say nothing any more. */
   private townFailed(): void {
-    if (Date.now() - this.townAt < TOWN_TTL_MS) return;
+    if (Date.now() - this.townAt < POSITIONS_TTL_MS) return;
     this.townLost = true;
     for (const code of [...this.fleet.townBuses.keys()]) this.fleet.applyLineBuses(code, [], this.inView);
     this.fleetChanged();
@@ -461,11 +460,19 @@ export class ArriboNetworkMap implements NetworkMap {
 
   resume(): void {
     if (this.destroyed || this.feeds.running) return;
+    // Back after a while: what was seen before says nothing of now.
+    if (this.pausedAt && Date.now() - this.pausedAt > POSITIONS_TTL_MS) {
+      for (const code of [...this.fleet.townBuses.keys()]) this.fleet.applyLineBuses(code, [], this.inView);
+      this.fleet.applyTrains(null);
+      this.fleet.applyRegional(null);
+      this.fleetChanged();
+    }
     this.feeds.start();
     this.animate();
   }
 
   pause(): void {
+    if (this.feeds.running) this.pausedAt = Date.now();
     this.feeds.stop();
     cancelAnimationFrame(this.animation);
     this.animation = 0;

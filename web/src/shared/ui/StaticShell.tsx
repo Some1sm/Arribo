@@ -1,10 +1,16 @@
-/** The frame of the two text pages (/fonts and /sobre). */
+/** The frame of the text pages: /fonts, /sobre, and those of stops and towns. */
 import type { JSX } from '@solidjs/web';
+import { onSettled } from 'solid-js';
+import { fetchLines } from '../api/lines';
 import { t } from '../i18n/runtime';
-import { AppFooter, FooterSourcesLink, ReportLink, SkipLink } from './chrome';
+import { AppFooter, FooterSourcesLink, ReportLink, setFooterOperators, SkipLink, TownsLink } from './chrome';
 import { AppHeader, NavLink } from './Header';
 
-export function StaticShell(props: { current: 'sources' | 'about'; pill: string; children: JSX.Element }) {
+export function StaticShell(props: { current?: 'sources' | 'about'; pill: string; children: JSX.Element }) {
+  // /sobre counts the operators for its footer only; without an answer the link just has no count.
+  onSettled(() => {
+    if (props.current === 'about') fetchLines().then((data) => { setFooterOperators(data?.operators); }, () => {});
+  });
   return (
     <>
       <SkipLink />
@@ -26,6 +32,7 @@ export function StaticShell(props: { current: 'sources' | 'about'; pill: string;
         <a href="/">{t('dades.footerMap')}</a>
         <a href="/plan">{t('dades.footerPlanner')}</a>
         <a href="/dades">{t('dades.footerObservatory')}</a>
+        <TownsLink />
         <FooterSourcesLink />
         <a href="/sobre" aria-current={props.current === 'about' ? 'page' : undefined}>{t('footer.about')}</a>
         {props.current === 'sources' ? <ReportLink /> : null}

@@ -20,6 +20,8 @@ const POLL_S = 20;
 /** Two requests per refresh and tab against a limit of 120 per minute and address. */
 const STREAMING_POLL_S = 30;
 const ETA_TTL_MS = 60_000;
+/** The server refreshes them every 20 s: three of its rounds and some time on the way. */
+const VEHICLES_OLD_MS = 90_000;
 const LINE_CACHE = 8;
 const ETA_CACHE = 32;
 
@@ -78,6 +80,7 @@ const vehicleListeners = new Set<(vehicles: readonly Vehicle[]) => void>();
 
 let shown: LineView | null = null;
 let vehicles: readonly Vehicle[] = [];
+let vehiclesAt = 0;
 let targets: Record<string, string> = {};
 let sequence = 0;
 let running: string | null = null;
@@ -112,8 +115,14 @@ export const savedTargetStopIdNow = (): string | null => targets[routeNow().line
 
 function publishVehicles(next: readonly Vehicle[]): void {
   vehicles = next;
+  vehiclesAt = Date.now();
   setCounts(countVehicles(next, shown?.data.agencyId));
   for (const listener of vehicleListeners) listener(next);
+}
+
+/** Positions of a while ago, after a pause or without signal, are not where the buses are. */
+function dropOldVehicles(): void {
+  if (vehicles.length && Date.now() - vehiclesAt > VEHICLES_OLD_MS) publishVehicles([]);
 }
 
 /** The saved stop if this route has it, else the first one. */
@@ -141,6 +150,7 @@ function publishKnownArrivals(id: string | null): void {
 /** No answer for the line: arrivals that are not known, or too old by now, are not shown. */
 function lineUnanswered(): void {
   setFailed(true);
+  dropOldVehicles();
   const id = shown ? savedTarget() ?? stopId(shown.stops[0]) : null;
   const known = id ? etaCache.get(`${viewKey()}_${id}`) : undefined;
   if (known && Date.now() - known.at < ETA_TTL_MS) return;
@@ -338,7 +348,12 @@ export function startLine(): () => void {
     if (!shown || isRailLineId(shown.line)) return;
     publishVehicles(mergeFleet(snapshot.vehicles, vehicles, shown.line, shown.direction));
   });
-  const offWake = onWake(() => { void refresh(false); });
+  const offWake = onWake(() => {
+    dropOldVehicles();
+    // Rail lines ask their station themselves; the rest show no minutes counted before the pause.
+    if (shown && arrivalsValue().status === 'ready') publishKnownArrivals(target());
+    void refresh(false);
+  });
   // The first event only says how things are; a refresh is due after a real loss.
   let lost = false;
   const offConnection = connectivity.subscribe(({ offline, recovered }) => {

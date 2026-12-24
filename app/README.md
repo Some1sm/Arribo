@@ -18,6 +18,11 @@ names the module it came from), for reading the git history before the removal.
 | `src/historyDb.js` | `historydb*.go` , `internal/sqlitec/` (the driver: SQLite's C library via mattn/go-sqlite3, rows fetched in batches) |
 | schedules, calendar, geo, planner | `schedules.go`, `schedlogic.go`, `calendar.go`, `geo.go`, `planner.go`, `walkgeo.go` |
 
+New since the port, with no Node counterpart: the pages of lines, stops and towns
+(`page*.go`, `linepage.go`, `stoppage.go`, `stopday.go`, `stopboard.go`, `townpage.go`,
+`towns.go`; see OPERATIONS.md, *Pages for lines, stops and towns*). They build plain HTML
+with a `strings.Builder` and Go's own HTML escaping; only their JSON uses `Obj`.
+
 Each Node process is a `World` with one lock that stands for the event loop:
 code runs holding it, `await` releases it around real I/O, and `spawn` (an
 async call) runs the callee until its first await and hands the lock straight
@@ -130,7 +135,7 @@ docker run --rm -v "$PWD/app":/src -w /src golang:1.26-alpine sh -c 'apk add --n
 
 The `Dockerfile` builds the image: its `assets` stage builds the frontend with
 `scripts/build_public.js` (see [web/README.md](../web/README.md)), which bundles the
-stylesheet entrypoints `base.css`, `index.css`, `dades.css` and `plan.css`; the `build`
+stylesheet entrypoints `base.css`, `index.css`, `dades.css`, `plan.css`, `facts.css` and `line-facts.css`; the `build`
 stage compiles the Go binary; the `scratch` runtime copies the built `public/`,
 `src/data/` and the
 binary. The same environment

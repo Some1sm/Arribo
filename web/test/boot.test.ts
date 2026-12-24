@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { boot, BOOT_LINE_CLASS, namesLine, type BootFiles } from '../src/boot/boot';
+import { boot, BOOT_LINE_CLASS, namesLine, toOwnLanguage, type BootFiles } from '../src/boot/boot';
 import { TARGETS_KEY } from '../src/shared/address';
+import { LANG_STORAGE_KEY } from '../src/shared/preferences';
 import { parseAddress } from '../src/pages/home/state/route';
 
 const files: BootFiles = {
@@ -82,5 +83,20 @@ describe('the script before the first paint', () => {
     ['', '?line=3'], ['', '?linia=L3&dir=0'], ['', '?line='], ['', '?q=hospital'], ['#home', '?line=3'],
   ])('agrees with the router: %s %s', (hash, search) => {
     expect(namesLine(hash, search)).toBe(parseAddress(hash, search).line !== null);
+  });
+});
+
+describe('a page of the server in another language', () => {
+  const place = (pathname: string) => ({ pathname, search: '?dir=2', hash: '', replace: vi.fn() });
+
+  it('goes to the one the visitor chose, and stays where there is no choice', () => {
+    localStorage.removeItem(LANG_STORAGE_KEY);
+    const shared = place('/en/stop/mataro/estacio');
+    expect(toOwnLanguage(shared)).toBe(false);
+    localStorage.setItem(LANG_STORAGE_KEY, 'es');
+    expect(toOwnLanguage(shared)).toBe(true);
+    expect(shared.replace).toHaveBeenCalledWith('/es/parada/mataro/estacio?dir=2');
+    expect(toOwnLanguage(place('/es/linea/moventis/c-10'))).toBe(false);
+    expect(toOwnLanguage(place('/plan'))).toBe(false);
   });
 });

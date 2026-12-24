@@ -1,5 +1,7 @@
 /** The catalogue of lines and operators, from the last visit first and then from /api/lines. */
 import { createSignal } from 'solid-js';
+import { parsePagePath, servedLine } from '../../../shared/address';
+import { writePages } from '../../../shared/api/linePages';
 import { fetchLines, type CatalogLine, type Operator } from '../../../shared/api/lines';
 import { applyLineColors, isRailLineId } from '../../../shared/colors';
 import { setFooterOperators } from '../../../shared/ui/chrome';
@@ -22,6 +24,8 @@ export interface Catalog {
   gencatByCode: ReadonlyMap<string, CatalogLine | null>;
   byId: ReadonlyMap<string, number>;
   byCode: ReadonlyMap<string, number>;
+  /** By the address of its page. */
+  byPage: ReadonlyMap<string, CatalogLine>;
 }
 
 const lower = (v: unknown) => String(v ?? '').toLowerCase();
@@ -34,6 +38,7 @@ const mataro = (id: string, name: string, color: string, dark: boolean, ...direc
   agency: 'Mataró Bus (Avanza)',
   agencyId: 'mataro',
   group: 'mataro',
+  page: `mataro-bus/l${id}`,
   directions: directions.map((dir, i) => ({ dirId: String(i), name: dir })),
 });
 /** The town's own lines, so a first visit without network still shows something to open. */
@@ -69,6 +74,8 @@ export function buildCatalog(lines: readonly CatalogLine[] | null, operators: re
     if (ref && !byRef.has(ref)) byRef.set(ref, l);
     if (l.agencyId === 'gencat_bus') gencatByCode.set(lower(l.code), gencatByCode.has(lower(l.code)) ? null : l);
   }
+  const byPage = new Map<string, CatalogLine>();
+  for (const l of lines ?? EMERGENCY) if (l.page) byPage.set(l.page, l);
   const byId = new Map<string, number>();
   const byCode = new Map<string, number>();
   available.forEach((l, i) => {
@@ -84,6 +91,7 @@ export function buildCatalog(lines: readonly CatalogLine[] | null, operators: re
     gencatByCode,
     byId,
     byCode,
+    byPage,
   };
 }
 
@@ -139,11 +147,22 @@ function readStored<T>(key: string): T[] | null {
   }
 }
 
+/** The line whose page the server just sent is known without waiting for the catalogue. */
+function withServed(lines: CatalogLine[] | null): readonly CatalogLine[] | null {
+  const served = parsePagePath(window.location.pathname)?.kind === 'line' ? servedLine<CatalogLine>() : null;
+  const known = lines ?? EMERGENCY;
+  if (!served || known.some((l) => l.page === served.page)) return lines;
+  // A catalogue kept from before lines had pages: the same line, without its address.
+  const ref = lower(lineRefOf(served));
+  const at = known.findIndex((l) => lower(lineRefOf(l)) === ref);
+  return at < 0 ? [...known, served] : known.map((l, i) => (i === at ? { ...l, page: served.page } : l));
+}
+
 /** The catalogue of the last visit, or the town's lines: something to show at once. */
 export function restoreCatalog(): void {
   const lines = readStored<CatalogLine>(LINES_KEY);
   operators = readStored<Operator>(OPERATORS_KEY);
-  apply(lines?.length ? lines : null);
+  apply(withServed(lines?.length ? lines : null));
   if (lines?.length) setGuess(false);
 }
 
@@ -159,6 +178,7 @@ async function fetchCatalog(): Promise<boolean> {
     const json = await fetchLines({ signal: AbortSignal.timeout(4000) });
     if (!json?.success || !Array.isArray(json.lines) || !json.lines.length) return false;
     if (Array.isArray(json.operators)) operators = json.operators;
+    writePages(json);
     apply(json.lines);
     try {
       localStorage.setItem(LINES_KEY, JSON.stringify(json.lines));

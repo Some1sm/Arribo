@@ -1,5 +1,7 @@
 /** The saved theme and language, or what the browser asks for. No framework: used before the first paint. */
 
+import { parsePagePath } from './address';
+
 export type Theme = 'light' | 'dark';
 export type Lang = 'ca' | 'es' | 'en';
 
@@ -38,6 +40,9 @@ export function getStoredTheme(): Theme {
 }
 
 export function initialLang(): Lang {
+  // The pages of lines, stops and towns have an address in each language.
+  const page = typeof location === 'undefined' ? null : parsePagePath(location.pathname || '/');
+  if (page) return page.lang;
   const saved = readChoice(LANG_STORAGE_KEY);
   if (isLang(saved)) return saved;
   const nav = typeof navigator === 'undefined' ? undefined : navigator;

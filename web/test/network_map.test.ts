@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createNetworkMap, type ArriboNetworkMap } from '../src/map/networkMap';
+import { POSITIONS_TTL_MS } from '../src/map/networkFeeds';
 import { panPopupIntoView } from '../src/map/networkView';
 import { regionalPopupHtml, trainPopupHtml } from '../src/map/popupNetwork';
 import { vehiclePopupHtml } from '../src/map/popup';
@@ -104,6 +105,37 @@ describe('network map: feeds', () => {
     map!.leaflet.setView([41.7, 2.2], 12, { animate: false });
     await new Promise((r) => setTimeout(r, 500));
     expect(urls).toEqual([]);
+  });
+
+  it('shows no vehicle of before a long pause while the new ones come, and all of them after a short one', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    await start();
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+    const seen = () => [map!.fleet.town.size, map!.fleet.trains.size, map!.fleet.regional.size];
+    map!.pause();
+    vi.setSystemTime(Date.now() + POSITIONS_TTL_MS - 1000);
+    map!.resume();
+    expect(seen()).toEqual([2, 3, 1]);
+    map!.pause();
+    vi.setSystemTime(Date.now() + POSITIONS_TTL_MS + 1000);
+    map!.resume();
+    expect(seen()).toEqual([0, 0, 0]);
+  });
+
+  it('keeps the trains for two minutes without an answer, and no more', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    await start();
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(30000);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect([map!.fleet.trains.size, map!.fleet.regional.size]).toEqual([3, 1]);
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(30000);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect([map!.fleet.trains.size, map!.fleet.regional.size, map!.fleet.town.size]).toEqual([0, 0, 0]);
   });
 
   it('refreshes every 30 s without asking the geometry again', async () => {

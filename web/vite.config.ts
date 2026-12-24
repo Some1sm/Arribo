@@ -48,7 +48,7 @@ function devLikeGo(): Plugin {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const path = (req.url ?? '/').split('?')[0] ?? '/';
-        const page = ALIASES[path];
+        const page = ALIASES[path] ?? (/^\/(es\/linea|en\/line|linia)\//.test(path) ? '/index.html' : undefined);
         if (page && existsSync(resolve(WEB, `.${page}`))) req.url = page + (req.url?.slice(path.length) ?? '');
         next();
       });

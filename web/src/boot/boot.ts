@@ -3,8 +3,9 @@
  * inline code): the theme, the files the page is about to ask for, and, for the address of a
  * line, a page that does not show the landing first. Keep it tiny: it blocks the first paint.
  */
-import { HOME_WORDS, LINE_PARAMS, plainLine, TARGETS_KEY } from '../shared/address';
+import { FIRST_DIRECTION, HOME_WORDS, LINE_PARAMS, pagePath, parsePagePath, plainLine, servedLine, TARGETS_KEY } from '../shared/address';
 import { renamedHash } from '../shared/lineCodes';
+import { isLang, LANG_STORAGE_KEY, readChoice } from '../shared/preferences';
 
 export interface BootFiles {
   /** Built files per language and namespace. */
@@ -18,11 +19,32 @@ export interface BootFiles {
 export const BOOT_LINE_CLASS = 'boot-line';
 
 /** The address asks for something other than the landing page. */
-export function namesLine(hash: string, search: string): boolean {
+export function namesLine(hash: string, search: string, pathname = '/'): boolean {
+  if (parsePagePath(pathname)?.kind === 'line') return true;
   const word = (hash.replace(/^#/, '').split(/[?&]/)[0] ?? '').toLowerCase().trim();
   if (word) return !HOME_WORDS.has(word);
   const params = new URLSearchParams(search);
   return LINE_PARAMS.some((name) => params.get(name));
+}
+
+/**
+ * A page of the server in another language than the one the visitor chose here: to theirs. The
+ * address stays out of the history. True when the page is on its way.
+ */
+export function toOwnLanguage(place: Pick<Location, 'pathname' | 'search' | 'hash' | 'replace'> = location): boolean {
+  const page = parsePagePath(place.pathname);
+  const lang = readChoice(LANG_STORAGE_KEY);
+  if (!page || !isLang(lang) || lang === page.lang) return false;
+  place.replace(pagePath(page.kind, page.slug, lang) + place.search + place.hash);
+  return true;
+}
+
+/** The line this address opens, when it says so in full or the server did. */
+function openedLine(): ReturnType<typeof plainLine> {
+  const served = parsePagePath(location.pathname) && servedLine();
+  if (!served) return plainLine(location.hash);
+  const params = new URLSearchParams(location.search);
+  return { line: served.lineRef || served.id, direction: params.get('dir') || params.get('direction') || FIRST_DIRECTION, town: !served.lineRef };
 }
 
 function preload(href: string, priority: 'auto' | 'low' = 'auto'): void {
@@ -55,7 +77,7 @@ function preloadAnswer(url: string): void {
  * known: their arrivals do not wait for the catalogue, which the page asks for later.
  */
 function preloadLine(): void {
-  const open = plainLine(location.hash);
+  const open = openedLine();
   if (!open) return preloadAnswer('/api/lines');
   const { line, direction, town } = open;
   const path = `/api/line/${encodeURIComponent(line)}`;
@@ -78,6 +100,7 @@ function followRenamedLine(): void {
 
 export function boot(files: BootFiles, page: string, namespaces: readonly string[], theme: string, lang: string): void {
   document.documentElement.setAttribute('data-theme', theme);
+  document.documentElement.classList.add('js');
   for (const ns of namespaces) {
     const file = files.locales[lang]?.[ns];
     if (file) preload(file);
@@ -87,7 +110,7 @@ export function boot(files: BootFiles, page: string, namespaces: readonly string
     // Registered before the app's own listeners, so they read the new address.
     window.addEventListener('hashchange', followRenamedLine);
   }
-  const line = page === 'index' && namesLine(location.hash, location.search);
+  const line = page === 'index' && namesLine(location.hash, location.search, location.pathname);
   if (line) document.documentElement.classList.add(BOOT_LINE_CLASS);
   if (line) preloadLine();
   const view = line ? 'line' : page;

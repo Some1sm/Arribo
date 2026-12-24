@@ -172,20 +172,16 @@ func TestServeStaticHeadersAndCompressionGate(t *testing.T) {
 		}
 	})
 
-	t.Run("onHeaders sets no-store for html and sw.js", func(t *testing.T) {
+	t.Run("onHeaders has html and sw.js asked again, and kept for going back", func(t *testing.T) {
 		for _, path := range []string{"/page.html", "/sw.js"} {
 			rec := serveReq(s, http.MethodGet, path, nil)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("GET %s status = %d, want 200", path, rec.Code)
 			}
-			if got := rec.Header().Get("Cache-Control"); got != "no-store, no-cache, must-revalidate, max-age=0" {
-				t.Errorf("%s Cache-Control = %q", path, got)
-			}
-			if got := rec.Header().Get("Pragma"); got != "no-cache" {
-				t.Errorf("%s Pragma = %q, want no-cache", path, got)
-			}
-			if got := rec.Header().Get("Expires"); got != "0" {
-				t.Errorf("%s Expires = %q, want 0", path, got)
+			for name, want := range map[string]string{"Cache-Control": "no-cache", "Pragma": "", "Expires": ""} {
+				if got := rec.Header().Get(name); got != want {
+					t.Errorf("%s %s = %q, want %q", path, name, got, want)
+				}
 			}
 		}
 	})
@@ -331,15 +327,11 @@ func TestSendPageAndBuildRoutesClosures(t *testing.T) {
 			if !strings.Contains(rec.Body.String(), tc.want) {
 				t.Fatalf("GET %s body = %q, want %q", tc.path, rec.Body.String(), tc.want)
 			}
-			wantCC := "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0"
-			if got := rec.Header().Get("Cache-Control"); got != wantCC {
-				t.Errorf("GET %s Cache-Control = %q, want %q", tc.path, got, wantCC)
-			}
-			if got := rec.Header().Get("Pragma"); got != "no-cache" {
-				t.Errorf("GET %s Pragma = %q, want no-cache", tc.path, got)
-			}
-			if got := rec.Header().Get("Expires"); got != "0" {
-				t.Errorf("GET %s Expires = %q, want 0", tc.path, got)
+			// Asked again on every visit, but kept for going back: "no-store" would forbid that.
+			for name, want := range map[string]string{"Cache-Control": "no-cache", "Pragma": "", "Expires": ""} {
+				if got := rec.Header().Get(name); got != want {
+					t.Errorf("GET %s %s = %q, want %q", tc.path, name, got, want)
+				}
 			}
 		})
 	}
@@ -365,7 +357,7 @@ func TestSendPageAndBuildRoutesClosures(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), "SW_ROUTE_PAYLOAD") {
 			t.Fatalf("/sw.js dispatch body = %q", rec.Body.String())
 		}
-		if got := rec.Header().Get("Cache-Control"); !strings.Contains(got, "proxy-revalidate") {
+		if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
 			t.Fatalf("/sw.js dispatch Cache-Control = %q, want sendPage header", got)
 		}
 	})

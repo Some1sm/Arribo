@@ -1,10 +1,7 @@
 /** /sobre: who makes Arribo!, how it works and how to get in touch. */
-import { onSettled } from 'solid-js';
-import { fetchLines } from '../../shared/api/lines';
 import { commonNs } from '../../shared/i18n/ns/common';
 import { staticNs } from '../../shared/i18n/ns/static';
 import { t } from '../../shared/i18n/runtime';
-import { setFooterOperators } from '../../shared/ui/chrome';
 import { usePageTitle } from '../../shared/ui/mountPage';
 import { StaticShell } from '../../shared/ui/StaticShell';
 
@@ -44,12 +41,6 @@ function Card(props: { title: string; text: string }) {
 
 export default function AboutPage() {
   usePageTitle(() => t('about.pageTitle'));
-  // Only the footer needs the catalogue here; without it the link just has no count.
-  onSettled(() => {
-    fetchLines().then((data) => {
-      setFooterOperators(data?.operators);
-    }, () => {});
-  });
 
   return (
     <StaticShell current="about" pill={t('about.headerPill')}>

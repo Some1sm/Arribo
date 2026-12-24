@@ -82,6 +82,16 @@ const dict = {
   'sources.server.sagales': 'Sagalés (unofficial source)',
   'sources.server.rubibus': 'Rubíbus (Avanza) · GPS positions and predictions from its website (unofficial source)',
   'sources.server.tarragona': 'EMT Tarragona · GTFS data (NAP 1694)',
+  'facts.pill': 'Timetables and stops',
+  'facts.save': 'Save',
+  'facts.saved': 'Saved',
+  'facts.more': 'Show {n} more',
+  'facts.none': 'No more departures today in the timetable.',
+  'facts.missingTitle': 'No connection',
+  'facts.missingText': 'This page is not saved on this device. Save the stops and lines you use and you will have their timetable even without signal.',
+  'facts.retry': 'Try again',
+  'facts.goneTitle': 'This page does not exist',
+  'facts.goneText': 'The line or the stop may have changed: search for it on the home page.',
 } as const;
 
 /** Compile error naming the keys that are missing, extra or with other placeholders than Catalan. */

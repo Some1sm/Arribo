@@ -56,6 +56,7 @@ function workerBuildInfo(out, pages, manifest, hash) {
   }
   for (const rel of SHELL_FILES) if (fs.existsSync(path.join(out, rel))) core.add(`/${rel}`);
   const optional = new Set();
+  // facts.html is what the saved timetables open in without a signal.
   for (const name of pages) {
     if (name === 'index.html') continue;
     optional.add(`/${name}`);
@@ -95,7 +96,7 @@ function licenceTexts(webDir) {
 /** Compressed copies next to each text file; the server sends them as they are (app/compress.go). */
 function precompress(out) {
   for (const file of walk(out)) {
-    if (!/\.(?:js|css|html|svg|json|webmanifest)$/.test(file)) continue;
+    if (!/\.(?:js|css|html|svg|json|webmanifest)$/.test(file) || file.includes(`${path.sep}.pages${path.sep}`)) continue;
     const source = fs.readFileSync(file);
     if (source.length < 1024) continue;
     const params = { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: source.length };

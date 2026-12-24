@@ -260,6 +260,12 @@ const dict = {
   'service.endedShort': 'Horari caducat',
   'service.ended': 'L’horari publicat d’aquesta línia va acabar {date}.',
   'footer.reportIssue': 'Reportar un error',
+  'saved.offline': 'Sense connexió: només horari.',
+  'saved.noAnswer': 'Ara no podem carregar dades noves: només horari.',
+  'saved.atToday': 'Desat avui a les {time}.',
+  'saved.at': 'Desat el {date} a les {time}.',
+  'saved.otherDay': 'És l’horari d’un altre dia: avui pot ser diferent.',
+  'footer.towns': 'Pobles i ciutats',
 } as const;
 
 export default dict;

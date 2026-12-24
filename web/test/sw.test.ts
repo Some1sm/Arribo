@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { canonicalRoute, DATA_CACHE_TTL_MS, installWorker, isExpiredDataEntry, PER_ENDPOINT_CAP, type BuildInfo } from '../src/sw/worker';
+import { ANSWER_MS, canonicalRoute, DATA_CACHE_TTL_MS, installWorker, isExpiredDataEntry, PER_ENDPOINT_CAP, SLOW_ANSWER_MS, type BuildInfo } from '../src/sw/worker';
 
 const ORIGIN = 'https://arribo.test';
 const BUILD: BuildInfo = {
@@ -14,6 +14,8 @@ const DATA = `${BUILD.cache}-data`;
 const stores = new Map<string, Map<string, Response>>();
 let failing = new Set<string>();
 let online = true;
+/** A weak signal: requests leave and nothing comes back. */
+let hanging = false;
 let page = '<html></html>';
 const listeners = new Map<string, (event: never) => void>();
 const scope = {
@@ -27,7 +29,11 @@ const path = (key: Request | string) => {
   const url = new URL(typeof key === 'string' ? key : key.url, ORIGIN);
   return url.pathname + url.search;
 };
-async function fakeFetch(input: Request | string): Promise<Response> {
+/** The signals of the requests that were sent with one. */
+const signals: AbortSignal[] = [];
+async function fakeFetch(input: Request | string, init?: RequestInit): Promise<Response> {
+  if (init?.signal) signals.push(init.signal);
+  if (hanging) return new Promise(() => {});
   if (!online || failing.has(path(input))) throw new TypeError('offline');
   return new Response(path(input).startsWith('/api/') ? '{"ok":1}' : page, { status: 200 });
 }
@@ -75,6 +81,7 @@ beforeEach(() => {
   listeners.clear();
   failing = new Set();
   online = true;
+  hanging = false;
   page = '<html></html>';
   vi.stubGlobal('caches', { open: async (n: string) => cache(n), keys: async () => [...stores.keys()], delete: async (n: string) => stores.delete(n) });
   vi.stubGlobal('fetch', fakeFetch);
@@ -101,6 +108,11 @@ describe('routes', () => {
       }
     }
     expect(canonicalRoute('/nope')).toBeNull();
+  });
+
+  it('gives the pages of lines, stops and towns an empty frame, in every language', () => {
+    for (const path of ['/linia/moventis/c-10', '/es/linea/moventis/c-10', '/en/line/moventis/c-10/']) expect(canonicalRoute(path)).toBe('/index.html');
+    for (const path of ['/parada/mataro/estacio', '/en/stop/mataro/estacio', '/poble/mataro', '/pobles', '/es/pueblos']) expect(canonicalRoute(path)).toBe('/facts.html');
   });
 });
 
@@ -245,5 +257,62 @@ describe('WARM_LOCALE', () => {
     await warm('es', ['common', '../x']);
     await warm('es', 'common');
     expect(cached()).toEqual([]);
+  });
+});
+
+describe('a weak signal', () => {
+  /** What a request answers, or how long it has been waiting. */
+  async function after(url: string, ms: number, mode = 'cors'): Promise<string> {
+    let got = 'waiting';
+    void get(url, { mode }).then(async (response) => { got = `${response?.status} ${(await response?.text())?.slice(0, 20)}`; });
+    await vi.advanceTimersByTimeAsync(ms);
+    return got;
+  }
+
+  it('gives the page and the list of lines it has kept, and does not wait as long for the next', async () => {
+    await extendable('install');
+    await get('/api/lines');
+    page = '<html>new</html>';
+    hanging = true;
+    vi.useFakeTimers();
+    expect(await after('/', ANSWER_MS - 10, 'navigate')).toBe('waiting');
+    expect(await after('/linia/moventis/c-10', ANSWER_MS + 10, 'navigate')).toBe('200 <html></html>');
+    expect(await after('/api/lines', SLOW_ANSWER_MS + 10)).toBe('200 {"ok":1}');
+    // The network answers again: it has its whole time back.
+    hanging = false;
+    expect(await after('/api/lines', 10)).toBe('200 {"ok":1}');
+    hanging = true;
+    expect(await after('/api/lines', SLOW_ANSWER_MS + 10)).toBe('waiting');
+    await vi.advanceTimersByTimeAsync(ANSWER_MS);
+  });
+
+  it('does not leave a page it gave up on open: the browser would hold back the next request for it', async () => {
+    await extendable('install');
+    hanging = true;
+    vi.useFakeTimers();
+    signals.length = 0;
+    // The one before may have shortened the wait.
+    await after('/linia/moventis/c-10', SLOW_ANSWER_MS - 10, 'navigate');
+    expect(signals.map((s) => s.aborted)).toEqual([false]);
+    await vi.advanceTimersByTimeAsync(ANSWER_MS);
+    expect(signals.map((s) => s.aborted)).toEqual([true]);
+  });
+
+  it('waits for the network when what it has kept is too old to give', async () => {
+    await extendable('install');
+    await get('/api/lines');
+    vi.useFakeTimers();
+    await vi.advanceTimersByTimeAsync(DATA_CACHE_TTL_MS + 1000);
+    hanging = true;
+    expect(await after('/api/lines', ANSWER_MS + SLOW_ANSWER_MS)).toBe('waiting');
+  });
+
+  it('does not keep what the server writes for a line, a stop or a town as the frame of the app', async () => {
+    await extendable('install');
+    page = '<html>C-10</html>';
+    await get('/linia/moventis/c-10', { mode: 'navigate' });
+    online = false;
+    expect(await (await get('/', { mode: 'navigate' }))!.text()).toBe('<html></html>');
+    expect(await (await get('/linia/moventis/c-10', { mode: 'navigate' }))!.text()).toBe('<html></html>');
   });
 });

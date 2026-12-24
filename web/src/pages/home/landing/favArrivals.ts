@@ -7,15 +7,18 @@ import { isAbortError, LatestRequest, LIVE_AGAIN_MS, LIVE_TRIES } from '../../..
 import type { Departure } from '../../../shared/api/line';
 import type { CatalogLine } from '../../../shared/api/lines';
 import type { ServiceToday } from '../../../shared/api/service';
+import { stopBoardUrl, type StopBoard } from '../../../shared/api/places';
 import type { FavoriteStop } from '../../../shared/stops/favorites';
 import { catalogLine } from '../state/catalog';
 
-export type FavDeparture = Departure & { lineColor?: string | null; lineTextColor?: string | null; textColor?: string; delayBadgeText?: string; isRealTime?: boolean; mayNotRun?: boolean };
+export type FavDeparture = Departure & { lineColor?: string | null; lineTextColor?: string | null; textColor?: string; delayBadgeText?: string; isRealTime?: boolean | null; mayNotRun?: boolean };
 export interface Arrival {
   status: 'ok' | 'error';
   departures: FavDeparture[];
   /** Live times are still on their way. */
   pending?: boolean;
+  /** There was no answer: the timetable of a page kept then. */
+  savedAt?: number;
 }
 export interface ExternalLine {
   lineRef: string;
@@ -93,6 +96,25 @@ export function createFavArrivals() {
     }
   }
 
+  /** A stop starred on its page: all its lines in one answer. */
+  async function place(page: string): Promise<Arrival> {
+    try {
+      const board = await ask<StopBoard>(stopBoardUrl(page));
+      if (!board?.success) return { status: 'error', departures: [] };
+      return {
+        status: 'ok',
+        ...(board.livePending ? { pending: true } : {}),
+        departures: board.departures.map((d) => {
+          const of = board.lines[d.line];
+          return { ...d, lineId: of?.ref ?? '', lineCode: of?.code ?? '', lineColor: of?.color ?? null, lineTextColor: of?.ink ?? null };
+        }),
+      };
+    } catch (err) {
+      if (isAbortError(err)) throw err;
+      return { status: 'error', departures: [] };
+    }
+  }
+
   async function line(stopId: string, { lineRef, meta }: ExternalLine): Promise<Arrival> {
     try {
       const res = await ask<{ success?: boolean; data?: Board }>(
@@ -120,9 +142,15 @@ export function createFavArrivals() {
     cancel();
     const run = sequence;
     const unique = [...new Map(stops.map((s) => [String(s.id).trim(), s])).entries()].filter(([id]) => id);
-    const parts = unique.map(([id, stop]) => ({ id, ...stopLines(stop) }));
+    const parts = unique.filter(([, stop]) => !stop.page).map(([id, stop]) => ({ id, ...stopLines(stop) }));
     const townIds = parts.filter((p) => !p.external.length || p.town.length).map((p) => p.id);
-    const write = (id: string, entry: Arrival) => { if (run === sequence) publish(new Map(cache).set(id, entry)); };
+    const put = (id: string, entry: Arrival) => { if (run === sequence) publish(new Map(cache).set(id, entry)); };
+    const write = (id: string, entry: Arrival) => {
+      put(id, entry);
+      if (entry.status !== 'error') return;
+      const stop = unique.find(([known]) => known === id)?.[1];
+      if (stop) void import('./favTimetable').then((m) => m.fromTimetable(stop)).then((kept) => { if (kept) put(id, kept); }, () => {});
+    };
 
     const chunks: Promise<Map<string, Arrival>>[] = [];
     const townOf = new Map<string, Promise<Map<string, Arrival>>>();
@@ -148,6 +176,7 @@ export function createFavArrivals() {
         });
       })());
     }
+    for (const [id, { page }] of unique) if (page) tasks.push(place(page).then((entry) => write(id, entry)));
     // Aborted runs end here without a word.
     await Promise.allSettled(tasks);
     const late = unique.filter(([id]) => cache.get(id)?.pending).map(([, stop]) => stop);

@@ -1,13 +1,15 @@
 /**
- * What the page shows, kept in the address: nothing (the landing page) or a line (`#l3`,
- * `#lfgc:L6`, `?line=3`), with an optional bus, stop, direction or search to go to.
+ * What the page shows, kept in the address: nothing (the landing page) or a line
+ * (`/linia/moventis/c-10`, and the older `#l3`, `#lfgc:L6`, `?line=3`), with an optional bus,
+ * stop, direction or search to go to.
  *
  * Signals update after the current task: event handlers and async code read `routeNow()`.
  */
 import { createSignal } from 'solid-js';
-import { FIRST_DIRECTION, HOME_WORDS, LINE_PARAMS } from '../../../shared/address';
+import { FIRST_DIRECTION, HOME_WORDS, LINE_PARAMS, pagePath, parsePagePath } from '../../../shared/address';
 import { isRailLineId } from '../../../shared/colors';
-import { catalogNow, catalogLine, railCatalogLine } from './catalog';
+import { lang, LANG_EVENT } from '../../../shared/i18n/runtime';
+import { catalogNow, catalogLine, lineRefOf, railCatalogLine } from './catalog';
 
 export interface Route {
   line: string | null;
@@ -49,12 +51,25 @@ function go(next: Partial<Route>): void {
 /** The address already followed: one move of the history fires both popstate and hashchange. */
 let followed = '';
 
-/** Reads the address and the pending focus. Null for the landing page. */
-export function parseAddress(hash: string, search: string): { line: string | null; direction: string | undefined; focus: PendingFocus } {
+/** A hash carries its own parameters ("#l3?bus=2675"); without any, the query's count. */
+function partsOf(hash: string, search: string): { name: string; params: URLSearchParams } {
   const raw = hash.replace(/^#/, '').trim();
   const sep = raw.includes('?') ? '?' : raw.includes('&') ? '&' : '';
   const [name = '', ...rest] = sep ? raw.split(sep) : [raw];
-  const params = new URLSearchParams(rest.join('&') || search.replace(/^\?/, ''));
+  return { name, params: new URLSearchParams(rest.join('&') || search.replace(/^\?/, '')) };
+}
+
+/** What stays behind the line's own address: everything but the line's name. */
+function otherParams({ hash, search, pathname }: Location): string {
+  const { params } = partsOf(parsePagePath(pathname) ? '' : hash, search);
+  for (const name of LINE_PARAMS) params.delete(name);
+  return params.size ? `?${params}` : '';
+}
+
+/** Reads the address and the pending focus. Null for the landing page. */
+export function parseAddress(hash: string, search: string, pathname = '/'): { line: string | null; direction: string | undefined; focus: PendingFocus } {
+  const page = parsePagePath(pathname);
+  const { name, params } = partsOf(page ? '' : hash, search);
   const first = (...names: string[]) => {
     for (const n of names) {
       const found = params.get(n);
@@ -67,6 +82,10 @@ export function parseAddress(hash: string, search: string): { line: string | nul
     stop: first('stop', 'stopId'),
     query: first('q', 'cerca'),
   };
+  if (page?.kind === 'line') {
+    const known = catalogNow().byPage.get(page.slug);
+    return { line: known ? lineRefOf(known) : page.slug, direction: first('dir', 'direction'), focus };
+  }
   return { line: resolveLine((decoded(name) || first(...LINE_PARAMS) || '').toLowerCase().trim()), direction: first('dir', 'direction'), focus };
 }
 
@@ -104,7 +123,7 @@ function exists(line: string): boolean {
  */
 export function followAddress(catalogueReady: boolean): boolean {
   followed = window.location.href;
-  const { line, direction: dir, focus } = parseAddress(window.location.hash, window.location.search);
+  const { line, direction: dir, focus } = parseAddress(window.location.hash, window.location.search, window.location.pathname);
   if (line && !exists(line)) {
     if (!catalogueReady) return false;
     setMissing(line);
@@ -115,7 +134,22 @@ export function followAddress(catalogueReady: boolean): boolean {
     if (wanted) pending[key as keyof PendingFocus] = wanted;
   }
   go({ line, direction: dir ?? current.direction, autoDirection: false });
+  if (line) replaceAddress(addressOf(line) + otherParams(window.location));
   return true;
+}
+
+/** Where a line is: its page's address, or the older kind when the catalogue has none for it. */
+export function addressOf(line: string): string {
+  const page = catalogLine(line)?.page;
+  return page ? pagePath('line', page, lang()) : `/#l${line}`;
+}
+
+const placeOf = ({ pathname, search, hash }: Location) => pathname + search + hash;
+
+/** Puts the present address of the open line in the bar. */
+function replaceAddress(address: string): void {
+  if (placeOf(window.location) !== address) window.history.replaceState(window.history.state, '', address);
+  followed = window.location.href;
 }
 
 /** Opens a line by lineRef, id or code. Without a direction, its first one. */
@@ -123,8 +157,8 @@ export function openLine(lineId: string, dir: string | null = null): void {
   const line = String(lineId);
   const known = catalogLine(line);
   go({ line, direction: String(dir ?? known?.directions?.[0]?.dirId ?? '0'), autoDirection: dir === null });
-  const hash = `#l${line}`;
-  if (window.location.hash !== hash) window.history.pushState(null, '', hash);
+  const address = addressOf(line);
+  if (placeOf(window.location) !== address) window.history.pushState(null, '', address);
   followed = window.location.href;
 }
 
@@ -137,7 +171,7 @@ export function setDirection(dir: string): void {
 /** Back to the landing page; its map section scrolls to the top (a new `visit`). */
 export function goHome(): void {
   setMissing(null);
-  if (window.location.hash) window.history.pushState(null, '', window.location.pathname);
+  if (window.location.hash || window.location.pathname !== '/') window.history.pushState(null, '', '/');
   followed = window.location.href;
   go({ line: null });
 }
@@ -145,7 +179,7 @@ export function goHome(): void {
 /** Leaves the "line not found" dialog: the wrong address goes away. */
 export function dismissLineNotFound(): void {
   setMissing(null);
-  window.history.replaceState(null, '', window.location.pathname);
+  window.history.replaceState(null, '', '/');
 }
 
 /** Back and forward. Returns the cleanup. */
@@ -153,9 +187,14 @@ export function watchAddress(): () => void {
   const follow = () => {
     if (window.location.href !== followed) followAddress(true);
   };
+  const inLanguage = () => {
+    if (current.line) replaceAddress(addressOf(current.line) + window.location.search);
+  };
+  document.addEventListener(LANG_EVENT, inLanguage);
   window.addEventListener('hashchange', follow);
   window.addEventListener('popstate', follow);
   return () => {
+    document.removeEventListener(LANG_EVENT, inLanguage);
     window.removeEventListener('hashchange', follow);
     window.removeEventListener('popstate', follow);
   };

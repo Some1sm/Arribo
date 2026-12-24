@@ -80,6 +80,16 @@ const dict = {
   'sources.server.sagales': 'Sagalés (font no oficial)',
   'sources.server.rubibus': 'Rubíbus (Avanza) · Posició GPS i previsions del seu web (font no oficial)',
   'sources.server.tarragona': 'EMT Tarragona · Dades GTFS (NAP 1694)',
+  'facts.pill': 'Horaris i parades',
+  'facts.save': 'Desa',
+  'facts.saved': 'Desada',
+  'facts.more': 'Mostra’n {n} més',
+  'facts.none': 'Avui ja no hi ha més sortides segons l’horari.',
+  'facts.missingTitle': 'Sense connexió',
+  'facts.missingText': 'Aquesta pàgina no està desada en aquest dispositiu. Desa les parades i línies que fas servir i en tindràs l’horari encara que no hi hagi senyal.',
+  'facts.retry': 'Torna-ho a provar',
+  'facts.goneTitle': 'Aquesta pàgina no existeix',
+  'facts.goneText': 'La línia o la parada pot haver canviat: busca-la a l’inici.',
 } as const;
 
 export default dict;

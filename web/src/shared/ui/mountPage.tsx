@@ -8,6 +8,7 @@ import { meterWanted } from '../perf/wanted';
 import { initPwa } from '../pwa';
 import { initSettings } from '../settings';
 import { failed } from './lazyView';
+import { keepServed } from './served';
 
 /** Keeps document.title in the current language. Call in the page component. */
 export function usePageTitle(title: () => string): void {
@@ -20,6 +21,7 @@ export function mountPage(page: { namespaces: readonly Namespace[]; default: () 
   if (meterWanted(location.search)) void import('../perf/meter').then((m) => m.startMeter()).catch(() => {});
   initSettings();
   void initI18n(page.namespaces);
+  keepServed();
   // Replace the prerendered shell in the same task: nothing is painted in between.
   for (const el of [...document.body.children]) {
     if (el.tagName !== 'SCRIPT') el.remove();

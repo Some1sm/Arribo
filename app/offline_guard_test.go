@@ -10,11 +10,22 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 var errOfflineDialBlocked = errors.New("offline test guard: blocked non-loopback dial")
+
+// blockedDials counts the connections that some test tried to open.
+var blockedDials atomic.Int32
+
+// countDials counts them from now on.
+func countDials(t *testing.T) *atomic.Int32 {
+	t.Helper()
+	blockedDials.Store(0)
+	return &blockedDials
+}
 
 func isLoopbackDialHost(host string) bool {
 	h := strings.TrimSpace(host)
@@ -37,6 +48,7 @@ func wrapOfflineDialContext(next func(context.Context, string, string) (net.Conn
 			return nil, fmt.Errorf("%w: invalid address %q: %v", errOfflineDialBlocked, addr, err)
 		}
 		if !isLoopbackDialHost(host) {
+			blockedDials.Add(1)
 			return nil, fmt.Errorf("%w: %s", errOfflineDialBlocked, addr)
 		}
 		return next(ctx, network, addr)

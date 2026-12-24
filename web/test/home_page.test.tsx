@@ -160,8 +160,10 @@ describe('the HTML each page starts from', () => {
     expect(page.querySelector('title')!.textContent).toContain('Arribo!');
     for (const script of page.querySelectorAll('script')) expect(script.getAttribute('src')).toBeTruthy();
     expect([...page.querySelectorAll('*')].flatMap((el) => el.getAttributeNames()).filter((a) => a.startsWith('on'))).toEqual([]);
+    // For browsers and search engines that do not take the SVG one.
+    expect(page.querySelector('link[rel="icon"]:not([href^="data:"])')!.getAttribute('href')).toBe('/favicon.ico');
     // Two wheels on one axle line: the bus seen from the side.
-    const icon = decodeURIComponent(page.querySelector('link[rel="icon"]')!.getAttribute('href')!).replaceAll("'", '"');
+    const icon = decodeURIComponent(page.querySelector('link[rel="icon"][href^="data:image/svg"]')!.getAttribute('href')!).replaceAll("'", '"');
     expect([...icon.matchAll(/<circle cx="(\d+)" cy="([\d.]+)"/g)].map((m) => m[2])).toEqual(['17.5', '17.5']);
   });
 });

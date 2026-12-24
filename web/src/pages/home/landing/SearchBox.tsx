@@ -1,16 +1,19 @@
 /** A search field for lines and stops with its suggestions: the header's and the hero's. */
 import type { JSX } from '@solidjs/web';
 import { createSignal, flush, For, onSettled, Show } from 'solid-js';
+import { pagePath } from '../../../shared/address';
 import { isAbortError, LatestRequest } from '../../../shared/api/client';
 import { contrastInk, safeCssColor } from '../../../shared/colors';
 import { attachCombobox, type Combobox } from '../../../shared/combobox';
 import { formatCoordAttr } from '../../../shared/coords';
 import { normalizeDisplayLineName } from '../../../shared/format';
-import { t } from '../../../shared/i18n/runtime';
+import { lang, t } from '../../../shared/i18n/runtime';
 import { activeLine, openLine } from '../state/route';
 import { openStop } from './openStop';
 import { clearLandingSearch, type SearchResult } from './searchState';
 import { held } from '../../../shared/ui/held';
+
+const SECTION = { line: 'app.searchSectionLines', stop: 'app.searchSectionStops', town: 'app.searchSectionTowns' } as const;
 
 /** Picking a result empties every search field of the page. */
 const boxes = new Set<() => void>();
@@ -77,9 +80,37 @@ function StopItem(props: { result: SearchResult }) {
   );
 }
 
+/** A town has a page of its own, which the server writes. */
+interface TownResult {
+  name: string;
+  comarca: string;
+  lines: number;
+  page: string;
+}
+
+const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+
+function TownItem(props: { town: TownResult }) {
+  return (
+    <div class="search-result-item town-item" data-type="town" data-page={props.town.page}>
+      <div class="search-result-left">
+        <span class="search-result-stop-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18" /><path d="M5 21V10l5-4 5 4v11" /><path d="M15 12h4v9" /><path d="M10 21v-5" /></svg>
+        </span>
+        <div class="search-result-info">
+          <div class="search-result-name">{props.town.name}</div>
+          <div class="search-result-zone">{t(props.town.lines === 1 ? 'app.searchTownLine' : 'app.searchTownLines', { comarca: props.town.comarca, n: props.town.lines })}</div>
+        </div>
+      </div>
+      <span class="search-result-action">{t('app.searchView')}</span>
+    </div>
+  );
+}
+
 export function SearchBox(props: SearchBoxProps) {
   const [results, setResults] = createSignal<readonly SearchResult[] | null>(null);
   const listed = held(results);
+  const [towns, setTowns] = createSignal<readonly TownResult[]>([]);
   const [typed, setTyped] = createSignal(false);
   const request = new LatestRequest();
   let input!: HTMLInputElement;
@@ -87,6 +118,7 @@ export function SearchBox(props: SearchBoxProps) {
   let combo: Combobox | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let found: readonly SearchResult[] | null = null;
+  let foundTowns: readonly TownResult[] = [];
 
   const cancel = () => {
     clearTimeout(timer);
@@ -94,8 +126,9 @@ export function SearchBox(props: SearchBoxProps) {
   };
   const show = (next: readonly SearchResult[]) => {
     setResults(next);
+    setTowns(foundTowns);
     flush();
-    combo?.open({ announce: true, emptyMessage: next.length ? null : t('app.searchNoResults') });
+    combo?.open({ announce: true, emptyMessage: next.length || foundTowns.length ? null : t('app.searchNoResults') });
   };
   const hide = () => {
     found = null;
@@ -110,9 +143,10 @@ export function SearchBox(props: SearchBoxProps) {
   };
   const search = async (q: string) => {
     try {
-      const res = await request.json<{ success?: boolean; results?: SearchResult[] }>(`/api/search/stops?q=${encodeURIComponent(q)}&streets=0`);
+      const res = await request.json<{ success?: boolean; results?: SearchResult[]; towns?: TownResult[] }>(`/api/search/stops?q=${encodeURIComponent(q)}&streets=0`);
       if (input.value.trim() !== q || !res.success || !Array.isArray(res.results)) return;
       found = res.results;
+      foundTowns = res.towns ?? [];
       props.onResults?.(found);
       show(found);
     } catch (err) {
@@ -131,7 +165,8 @@ export function SearchBox(props: SearchBoxProps) {
     for (const other of boxes) other();
     clearLandingSearch();
     const { type, lineId = '', stopId, name, lat, lon } = item.dataset;
-    if (type === 'line') openLine(lineId);
+    if (type === 'town') window.location.assign(pagePath('town', item.dataset.page ?? '', lang()));
+    else if (type === 'line') openLine(lineId);
     else openStop({ lineId, stopId, stopName: name, lat, lon });
   };
 
@@ -155,10 +190,15 @@ export function SearchBox(props: SearchBoxProps) {
 
   const lines = () => results()?.filter((r) => r.isLine) ?? [];
   const stops = () => results()?.filter((r) => !r.isLine) ?? [];
-  // The server leads with lines for a line's code and with stops for a name.
+  const count = { line: () => lines().length, stop: () => stops().length, town: () => towns().length };
+  /**
+   * The server leads with lines for a line's code and with stops for a name. A town goes after
+   * them, or first when it is exactly what was written.
+   */
   const sections = () => {
-    const linesLead = Boolean(results()?.[0]?.isLine);
-    return [linesLead, !linesLead].filter((isLines) => (isLines ? lines() : stops()).length);
+    const found = results()?.[0]?.isLine ? ['line', 'stop'] as const : ['stop', 'line'] as const;
+    const wanted = towns()[0] && plain(towns()[0]!.name) === plain(input.value);
+    return (wanted ? ['town', ...found] as const : [...found, 'town'] as const).filter((kind) => count[kind]());
   };
 
   return (
@@ -181,13 +221,15 @@ export function SearchBox(props: SearchBoxProps) {
       </Show>
       <div ref={listbox} class={props.listClass} id={props.listId} role="listbox" aria-label={t('util.combobox.suggestionsLabel')}>
         <Show when={results()}>
-          <Show when={listed().length} fallback={<div class="search-results-empty">{t('app.searchNoResults')}</div>}>
-            <For each={sections()}>{(isLines) => (
+          <Show when={listed().length || towns().length} fallback={<div class="search-results-empty">{t('app.searchNoResults')}</div>}>
+            <For each={sections()}>{(kind) => (
               <>
                 <div class="search-results-section" role="presentation">
-                  {t(isLines ? 'app.searchSectionLines' : 'app.searchSectionStops')} ({isLines ? lines().length : stops().length})
+                  {t(SECTION[kind])} ({count[kind]()})
                 </div>
-                <For each={isLines ? lines() : stops()}>{(r) => (isLines ? <LineItem result={r} /> : <StopItem result={r} />)}</For>
+                <Show when={kind === 'town'} fallback={<For each={kind === 'line' ? lines() : stops()}>{(r) => (kind === 'line' ? <LineItem result={r} /> : <StopItem result={r} />)}</For>}>
+                  <For each={towns()}>{(town) => <TownItem town={town} />}</For>
+                </Show>
               </>
             )}</For>
           </Show>

@@ -6,6 +6,7 @@ import type { ServiceToday } from '../../../../shared/api/service';
 import { isRailLineId } from '../../../../shared/colors';
 import { parseCoord, parseCoordPair } from '../../../../shared/coords';
 import { t } from '../../../../shared/i18n/runtime';
+import { stopLink } from '../../../../shared/stopPages';
 import { Dialog } from '../../../../shared/ui/Dialog';
 import { ServiceNote } from '../../../../shared/ui/ServiceNote';
 import { StopNotices } from '../../../../shared/ui/StopNotices';
@@ -245,6 +246,10 @@ export default function StopDialogBody() {
           lon={parseCoord(at()?.stop?.lon ?? at()?.stop?.longitude)}
           lineId={activeLine()}
         />
+
+        <Show when={shown()?.id && activeLine()}>
+          <a class="stop-page-link" id="modal-stop-page" href={stopLink(String(activeLine()), String(shown()?.id))}>{t('modal.stopPage')}</a>
+        </Show>
 
         <div class="modal-actions-footer modal-actions-footer-bar">
           <div class="modal-actions-footer-group">

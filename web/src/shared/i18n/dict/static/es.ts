@@ -82,6 +82,16 @@ const dict = {
   'sources.server.sagales': 'Sagalés (fuente no oficial)',
   'sources.server.rubibus': 'Rubíbus (Avanza) · Posición GPS y previsiones de su web (fuente no oficial)',
   'sources.server.tarragona': 'EMT Tarragona · Datos GTFS (NAP 1694)',
+  'facts.pill': 'Horarios y paradas',
+  'facts.save': 'Guardar',
+  'facts.saved': 'Guardada',
+  'facts.more': 'Mostrar {n} más',
+  'facts.none': 'Hoy ya no hay más salidas según el horario.',
+  'facts.missingTitle': 'Sin conexión',
+  'facts.missingText': 'Esta página no está guardada en este dispositivo. Guarda las paradas y líneas que usas y tendrás su horario aunque no haya señal.',
+  'facts.retry': 'Volver a intentarlo',
+  'facts.goneTitle': 'Esta página no existe',
+  'facts.goneText': 'La línea o la parada puede haber cambiado: búscala en el inicio.',
 } as const;
 
 /** Compile error naming the keys that are missing, extra or with other placeholders than Catalan. */

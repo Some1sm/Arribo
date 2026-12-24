@@ -2,7 +2,7 @@
 import { createEffect, createMemo, For, Show } from 'solid-js';
 import type { CatalogLine } from '../../../shared/api/lines';
 import { contrastInk, lineKey } from '../../../shared/colors';
-import { t } from '../../../shared/i18n/runtime';
+import { lang, t } from '../../../shared/i18n/runtime';
 import { modeText } from './lineSearch';
 import type { FavoriteLine, FavoriteStop } from '../../../shared/stops/favorites';
 import { catalog, catalogLine } from '../state/catalog';
@@ -12,6 +12,8 @@ import { openLine } from '../state/route';
 import { createFavArrivals, stopLines, type FavDeparture } from './favArrivals';
 import { CardArrow } from './LineCardArrow';
 import { openStopCard } from './openStop';
+import { pagePath } from '../../../shared/address';
+import { SavedNote } from '../../../shared/ui/SavedNote';
 import { held } from '../../../shared/ui/held';
 import { lineLabel } from '../../../shared/lineCode';
 
@@ -100,13 +102,13 @@ function FavoriteStopCard(props: { stop: FavoriteStop; arrivals: ReturnType<type
   }));
   const entry = () => props.arrivals.get(String(props.stop.id));
   const loaded = held(entry);
-  const open = () => openStopCard(String(props.stop.id), props.stop.name, primary());
+  const open = () => props.stop.page ? window.location.assign(pagePath('stop', props.stop.page, lang())) : openStopCard(String(props.stop.id), props.stop.name, primary());
   return (
     <div class="landing-fav-card" data-stop-id={props.stop.id} data-stop-name={props.stop.name} data-line-id={primary()} onClick={open}>
       <div class="landing-fav-card-header">
         <button type="button" class="landing-fav-card-main" data-stop-id={props.stop.id} data-stop-name={props.stop.name} data-line-id={primary()}>
           <span class="landing-fav-title">{props.stop.name}</span>
-          <span class="landing-fav-code">{t('landing.favCode', { code: props.stop.code || props.stop.id })}</span>
+          <Show when={!props.stop.page}><span class="landing-fav-code">{t('landing.favCode', { code: props.stop.code || props.stop.id })}</span></Show>
         </button>
         <button type="button" class="btn-fav-remove" data-stop-id={props.stop.id} title={t('landing.favRemove')} aria-label={t('landing.favRemove')}
           onClick={(e) => {
@@ -130,6 +132,7 @@ function FavoriteStopCard(props: { stop: FavoriteStop; arrivals: ReturnType<type
             <div class="u-text-xs u-text-muted">{t(loaded().status === 'error' ? 'fav.fallback' : 'fav.none')}</div>
           )}>
             <For each={loaded().departures.slice(0, 2)}>{(d) => <DeparturePill departure={d} />}</For>
+            <Show when={loaded().savedAt}>{(at) => <SavedNote at={at()} today />}</Show>
           </Show>
         </Show>
       </div>

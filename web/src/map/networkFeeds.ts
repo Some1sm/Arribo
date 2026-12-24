@@ -8,6 +8,8 @@ import type { RegionalFeed, TrainFeed } from './networkFleet';
 
 const REFRESH_MS = 30000;
 const MOVE_DEBOUNCE_MS = 400;
+/** After this without an answer the last positions say nothing any more. */
+export const POSITIONS_TTL_MS = 2 * 60_000;
 const RAIL_URL = '/api/network/rail-routes?enc=1';
 const BUS_URL = '/api/network/bus-routes?enc=1';
 const VEHICLES_URL = '/api/network/vehicles';
@@ -54,9 +56,9 @@ const list = (answer: unknown): NetworkLinePayload[] => {
   return Array.isArray(lines) ? lines : [];
 };
 
-/** Null: the server refused, so nothing is shown. Undefined: no answer, keep what there is. */
-function failed(err: unknown): null | undefined {
-  return err instanceof ApiError ? null : undefined;
+/** Null: the server refused, or what there is has got old: nothing is shown. Undefined: no answer, keep what there is. */
+function failed(err: unknown, answeredAt = Infinity): null | undefined {
+  return err instanceof ApiError || Date.now() - answeredAt > POSITIONS_TTL_MS ? null : undefined;
 }
 
 export class NetworkFeeds {
@@ -66,6 +68,7 @@ export class NetworkFeeds {
   private trainsSlot = new LatestRequest();
   private regionalSlot = new LatestRequest();
   private pending = new Map<LatestRequest, { url: string; answer: Promise<unknown> }>();
+  private answeredAt = new Map<LatestRequest, number>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private moveTimer: ReturnType<typeof setTimeout> | undefined;
   private sequence = 0;
@@ -126,7 +129,10 @@ export class NetworkFeeds {
   private fetchOnce(slot: LatestRequest, url: string): Promise<unknown> {
     const running = this.pending.get(slot);
     if (running?.url === url) return running.answer;
-    const answer = slot.json<unknown>(url).catch((err: unknown) => failed(err));
+    const answer = slot.json<unknown>(url).then((value) => {
+      this.answeredAt.set(slot, Date.now());
+      return value;
+    }, (err: unknown) => failed(err, this.answeredAt.get(slot)));
     const entry = { url, answer };
     this.pending.set(slot, entry);
     void answer.finally(() => { if (this.pending.get(slot) === entry) this.pending.delete(slot); });

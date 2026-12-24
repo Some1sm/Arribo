@@ -1,0 +1,317 @@
+/* ===================================================================
+   The pages the server writes: lines, stops and towns (app/pagehtml.go).
+   The same article stands alone on /parada and /poble and under the live
+   view of a line; it is read without JavaScript too.
+   =================================================================== */
+
+.facts {
+  width: 100%;
+  color: var(--text-primary);
+  line-height: 1.5;
+}
+
+.facts h2 {
+  margin: 1.75rem 0 0.6rem;
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.facts h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.facts h4 {
+  margin: 0.9rem 0 0.25rem;
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.facts p { margin: 0 0 0.5rem; }
+.facts ol,
+.facts ul { margin: 0; padding: 0; list-style: none; }
+.facts a { color: inherit; text-underline-offset: 3px; }
+
+.facts-title {
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 800;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.facts-sub,
+.facts-from,
+.facts-source,
+.facts-credit,
+.facts small { color: var(--text-muted); }
+
+.facts .facts-sub { margin: 0.3rem 0 0; }
+.facts-credit,
+.facts small { font-size: 0.8125rem; }
+.facts-source { font-size: 0.8125rem; }
+
+.facts .facts-source {
+  margin-top: 1.75rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.facts-crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+  margin-bottom: 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+}
+
+.facts-crumbs li { min-width: 0; padding: 0.3rem 0; overflow-wrap: anywhere; }
+.facts-crumbs li + li::before { content: '›'; margin-right: 0.5rem; }
+
+.facts-badge {
+  flex: none;
+  min-width: 2.6rem;
+  padding: 0.15rem 0.45rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.875rem;
+  font-weight: 800;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- the first board of a stop ---- */
+
+.facts-stop .facts-next h2 { margin-top: 1rem; }
+
+.facts-board li + li { border-top: 1px solid var(--border-subtle); }
+
+.facts-next .facts-board {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.facts-board a {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 60px;
+  padding: 0.5rem 0.9rem;
+  text-decoration: none;
+}
+
+.facts-board-to {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.facts-board-to small { display: block; font-weight: 400; }
+.facts-board-at { text-align: right; font-variant-numeric: tabular-nums; }
+.facts-board-at strong { display: block; font-size: 1.35rem; font-weight: 800; line-height: 1.2; white-space: nowrap; }
+.facts-board-at small { white-space: nowrap; }
+.facts-more { margin-top: 0.75rem; }
+.facts .facts-credit { margin-top: 0.6rem; }
+
+.facts-boards .facts-board a { min-height: 48px; padding: 0.35rem 0; }
+.facts-boards .facts-board-at strong { font-size: 1.05rem; }
+
+.facts-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1rem 0 0;
+}
+
+.facts-actions .btn,
+.facts-more { min-height: 44px; text-decoration: none; }
+.facts .btn-primary { color: var(--btn-primary-color); }
+.facts-save[aria-pressed='true'] { color: var(--accent-warning); }
+
+/* ---- timetables ---- */
+
+.facts-dir,
+.facts-boards > section {
+  padding: 1rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+}
+
+.facts-dir + .facts-dir { margin-top: 0.75rem; }
+
+.facts-times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 1.1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.facts-times span { word-spacing: 0.45rem; }
+.facts-times mark { padding: 0.05rem 0.25rem; border-radius: var(--radius-sm); background: var(--action); color: var(--on-action); font-weight: 700; }
+
+.facts-day + .facts-day { border-top: 1px solid var(--border-subtle); margin-top: 0.75rem; }
+
+.facts-today {
+  margin-left: 0.25rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: var(--radius-full);
+  background: var(--brand-tint);
+  color: var(--brand);
+  font-size: 0.75rem;
+}
+
+.facts-stops {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  gap: 0 1rem;
+  counter-reset: stop;
+}
+
+.facts-stops li {
+  counter-increment: stop;
+  padding: 0.35rem 0;
+  font-size: 0.9375rem;
+}
+
+.facts-stops li::before {
+  content: counter(stop);
+  display: inline-block;
+  min-width: 1.75rem;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+
+.facts-notices { margin: 1rem 0; }
+.facts-notices details { padding: 0.5rem 0; border-top: 1px solid var(--border-subtle); }
+.facts-notices summary { cursor: pointer; font-weight: 600; }
+.facts-notices details p { margin: 0.5rem 0 0; color: var(--text-secondary); }
+
+/* ---- lists of links ---- */
+
+.facts-lines,
+.facts-list { display: grid; gap: 0.25rem; }
+.facts-lines { grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); gap: 0.25rem 1rem; }
+
+.facts-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 40px;
+  text-decoration: none;
+}
+
+.facts-line:hover span:last-child,
+.facts-board a:hover .facts-board-to { text-decoration: underline; }
+.facts-list li { padding: 0.4rem 0; }
+.facts-list small { display: block; }
+
+.facts-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.facts-pills a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0.2rem 0.8rem;
+  border: 1px solid var(--chip-tonal-border);
+  border-radius: var(--radius-full);
+  background: var(--chip-tonal-bg);
+  color: var(--chip-tonal-fg);
+  font-size: 0.875rem;
+  text-decoration: none;
+}
+
+.facts-pills a:hover { border-color: var(--border-strong); background: var(--bg-surface-hover); }
+
+/* ---- towns ---- */
+
+.facts-columns { display: grid; gap: 1rem; }
+.facts-boards { display: grid; gap: 0.75rem; }
+.facts-numbered { counter-reset: stop; }
+.facts-numbered li { position: relative; padding-left: 2.1rem; counter-increment: stop; }
+
+.facts-numbered li::before {
+  position: absolute;
+  left: 0;
+  content: counter(stop);
+  display: inline-grid;
+  place-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--action);
+  color: var(--on-action);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.facts-map { margin: 0; }
+
+.facts-map svg {
+  display: block;
+  width: 100%;
+  max-height: 24rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface-elevated);
+}
+
+.facts-map-land { fill: var(--bg-surface); stroke: var(--border-control); stroke-width: 1.5; }
+.facts-map-rail { fill: none; stroke: var(--text-muted); stroke-width: 2; }
+.facts-map-stop { fill: var(--action); stroke: var(--bg-surface); stroke-width: 1.5; }
+.facts-map text { fill: var(--on-action); font-size: 10px; font-weight: 700; text-anchor: middle; }
+
+.facts-missing { padding: 3rem 0; text-align: center; }
+.facts-missing p { margin-top: 0.75rem; }
+
+@media (min-width: 720px) {
+  .facts-columns { grid-template-columns: 1fr 1fr; }
+  .facts-columns h2 { margin-top: 1rem; }
+  .facts-boards { grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); }
+}
+
+/* ---- under the live view of a line ---- */
+
+.line-facts {
+  position: relative;
+  z-index: 20;
+  margin: 0 var(--space-4) var(--space-4);
+  padding: 1rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xl);
+  background: var(--bg-surface-panel);
+}
+
+.is-mobile-line-view .line-facts {
+  z-index: 15;
+  margin: 0;
+  border-width: 1px 0 0;
+  border-radius: 0;
+}
+
+.is-line-map-explore .line-facts { display: none; }
+.line-facts .facts > h2 { margin-top: 0.25rem; }
+.line-facts .facts-dir { padding: 0.9rem; background: var(--bg-main); }
+/* The note above a saved page already says it. */
+.facts-saved ~ .facts .facts-no-answer { display: none; }
+/* Nothing arrived of the line: only its timetable is worth the screen. */
+body.is-active-line-view:has(> .line-facts.is-alone) #view-explorer-grid,
+body.is-active-line-view:has(> .line-facts.is-alone) .direction-bar { display: none; }
+body:has(> .line-facts.is-alone) .app-main { min-height: 0; flex: none; }
+
+/* Written by the server, before the app: with JavaScript, the place the live view will take. */
+.facts-app { display: none; }
+.js .facts-app { display: block; }
+
+@media print {
+  .facts-actions,
+  .facts-crumbs { display: none; }
+}

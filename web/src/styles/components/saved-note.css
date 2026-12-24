@@ -1,0 +1,13 @@
+/* The note above a timetable kept in the device (SavedNote.tsx), and those of the server's pages. */
+
+.facts-note,
+.facts-saved {
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--alert-border);
+  border-radius: var(--radius-md);
+  background: var(--alert-surface);
+  color: var(--alert-fg);
+  font-size: 0.875rem;
+}
+
+.facts-saved { margin: 0 0 1rem; }

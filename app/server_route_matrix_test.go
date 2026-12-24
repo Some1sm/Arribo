@@ -601,6 +601,21 @@ func buildServeHTTPRouteContracts() []serveHTTPRouteContract {
 			},
 		},
 		{
+			// Of a stop with a page, the board; the data is checked in pages_test.go.
+			pattern: "/api/stop/:a/:b",
+			run: func(t *testing.T, s, _ *Server, _ string) {
+				rec := serveReq(s, http.MethodGet, "/api/stop/enlloc/cap-parada", nil)
+				assertAPIHeaders(t, rec)
+				if rec.Code != http.StatusNotFound {
+					t.Fatalf("GET /api/stop/:a/:b of no stop: status = %d, want 404", rec.Code)
+				}
+				o := decodeObj(t, rec.Body.Bytes())
+				if o.Get("success") != false || o.Str("error") == "" {
+					t.Errorf("GET /api/stop/:a/:b schema mismatch: %s", rec.Body.String())
+				}
+			},
+		},
+		{
 			pattern: "/api/mataro/plan",
 			aliases: []string{"/api/plan"},
 			run: func(t *testing.T, s, _ *Server, _ string) {

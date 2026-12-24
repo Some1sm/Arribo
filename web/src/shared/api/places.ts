@@ -1,5 +1,7 @@
 /** Stops, places and addresses: /api/stops/nearby, /api/search/stops, /api/geocode. */
 
+import type { Departure } from './line';
+
 export interface NearbyLine {
   id?: string;
   code?: string;
@@ -48,6 +50,19 @@ export interface GeocodeResponse {
   success?: boolean;
   results?: GeocodeHit[];
 }
+
+/** /api/stop/<town>/<stop>: the departures of a place, of all its lines. */
+export interface StopBoard {
+  success?: boolean;
+  stop?: { name: string; slug: string; lat: number; lon: number };
+  lines: { ref: string; code: string; name: string; color: string; ink: string; page: string }[];
+  departures: (Departure & { line: number })[];
+  /** The credits of what is live. */
+  sources?: string[] | null;
+  livePending?: boolean;
+}
+
+export const stopBoardUrl = (page: string) => `/api/stop/${page}`;
 
 export const nearbyStopsUrl = (lat: number | string, lon: number | string, radius: number, limit: number, departures = true) =>
   `/api/stops/nearby?lat=${lat}&lon=${lon}&radius=${radius}&limit=${limit}${departures ? '' : '&departures=false'}`;

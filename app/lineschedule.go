@@ -8,7 +8,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
 	"math"
 	"sort"
 	"strconv"
@@ -16,21 +15,6 @@ import (
 	"sync"
 	"time"
 )
-
-const (
-	lineScheduleCacheTTL = 10 * time.Minute
-	lineScheduleCacheMax = 128
-)
-
-type lineScheduleCacheEntry struct {
-	at   time.Time
-	data *Obj
-}
-
-var lineScheduleCache = struct {
-	mu      sync.Mutex
-	entries map[string]lineScheduleCacheEntry
-}{entries: map[string]lineScheduleCacheEntry{}}
 
 func todayScheduleDayType(now time.Time) string {
 	return scheduleDayType(now, isHoliday(now.UnixMilli()))
@@ -1262,8 +1246,12 @@ func buildMoventisGencatSchedule(info operatorInfo, code, reqStopID string, now 
 		targetIdx := 0
 		explicit := false
 		if reqStopID != "" {
+			asked := reqStopID
+			if id, err := strconv.Atoi(asked); err == nil { // the app knows the stops by Moventis's numbers
+				asked = firstNonEmpty(g.resolveGtfsStopInDir(line, id, d.DirectionID), asked)
+			}
 			for si, st := range d.Stops {
-				if st.ID == reqStopID || st.Code == reqStopID {
+				if st.ID == asked || st.Code == asked {
 					targetIdx = si
 					explicit = true
 					break
@@ -1476,52 +1464,11 @@ func (s *Server) hLineSchedule(q *xreq, res *xres) error {
 		return nil
 	}
 	now := time.UnixMilli(nowMs())
-	cacheKey := lineID + "\x00" + stopID + "\x00" + now.In(madrid).Format("2006-01-02")
-	lineScheduleCache.mu.Lock()
-	if e, hit := lineScheduleCache.entries[cacheKey]; hit && now.Sub(e.at) <= lineScheduleCacheTTL {
-		data := e.data
-		lineScheduleCache.mu.Unlock()
+	cacheKey := scheduleCacheKey(lineID, stopID, now)
+	if data, hit := cachedSchedule(cacheKey, now); hit {
 		res.h.Set("Cache-Control", "public, max-age=120")
 		res.json(O("success", true, "data", data))
 		return nil
-	}
-	lineScheduleCache.mu.Unlock()
-
-	// Diagnostics: the Gencat bundle builder matches reqStopID against the
-	// bundle's stop IDs/codes only. The live UI sometimes passes Moventis ids
-	// (7045, 13492) that match nothing → silent fallback to the first stop.
-	// Log the crosswalk resolution and any miss so the mismatch is visible.
-	if gc := gencatData(); gc != nil && stopID != "" {
-		if x, ok := gc.Crosswalk.Stops[stopID]; ok {
-			log.Printf("[sched] line=%s stopId=%s crosswalk→ code=%s gtfs=%s", lineID, stopID, x.Code, x.Gtfs)
-		}
-		var gl *gcLine
-		want := ambNormLine(strings.TrimPrefix(strings.ToLower(lineID), "moventis:"))
-		for i := range gc.Lines {
-			if ambNormLine(gc.Lines[i].Code) == want || ambNormLine(gc.Lines[i].GtfsCode) == want {
-				gl = &gc.Lines[i]
-				break
-			}
-		}
-		if gl != nil {
-			matched := false
-			for _, d := range gl.Directions {
-				for _, st := range d.Stops {
-					if st.ID == stopID || st.Code == stopID {
-						matched = true
-					}
-				}
-			}
-			if !matched {
-				var firsts []string
-				for i, d := range gl.Directions {
-					if len(d.Stops) > 0 {
-						firsts = append(firsts, fmt.Sprintf("dir%d=%s/%s", i, d.Stops[0].ID, d.Stops[0].Code))
-					}
-				}
-				log.Printf("[sched] line=%s stopId=%s NO MATCH in bundle — fallback stops: %s", lineID, stopID, strings.Join(firsts, ", "))
-			}
-		}
 	}
 
 	var data *Obj
@@ -1546,19 +1493,7 @@ func (s *Server) hLineSchedule(q *xreq, res *xres) error {
 		return nil
 	}
 
-	lineScheduleCache.mu.Lock()
-	if len(lineScheduleCache.entries) >= lineScheduleCacheMax {
-		for k, v := range lineScheduleCache.entries {
-			if now.Sub(v.at) > lineScheduleCacheTTL {
-				delete(lineScheduleCache.entries, k)
-			}
-		}
-		if len(lineScheduleCache.entries) >= lineScheduleCacheMax {
-			lineScheduleCache.entries = map[string]lineScheduleCacheEntry{}
-		}
-	}
-	lineScheduleCache.entries[cacheKey] = lineScheduleCacheEntry{at: now, data: data}
-	lineScheduleCache.mu.Unlock()
+	keepSchedule(cacheKey, data, now)
 
 	res.h.Set("Cache-Control", "public, max-age=120")
 	res.json(O("success", true, "data", data))

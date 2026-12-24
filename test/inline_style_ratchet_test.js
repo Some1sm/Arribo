@@ -73,7 +73,7 @@ assert.deepEqual(styles("<b style={open() ? { display: 'block' } : undefined}>")
 ok('the scanner tells constant, mixed and run-time styles apart');
 
 const pages = fs.readdirSync(WEB).filter(f => f.endsWith('.html'));
-assert.equal(pages.length, 5);
+assert.equal(pages.length, 6);
 for (const page of pages) {
   assert.deepEqual(styles(fs.readFileSync(path.join(WEB, page), 'utf8')), [], `web/${page} has style attributes`);
 }
