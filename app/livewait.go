@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"log"
+	"slices"
 	"sync"
 	"time"
 )
@@ -113,6 +114,14 @@ var arrivalSlots = make(chan struct{}, 6)
 // stopArrivalsFor asks Avanza for a stop's arrivals; with liveUntil among the
 // options it waits no longer than that, and the request goes on.
 func (t *MataroTracker) stopArrivalsFor(stopID, lineID string, opts *Obj) (arrivals []any, pending bool, err error) {
+	if lineID != "" && len(t.routes(lineID)) == 0 {
+		// Whatever a stranger calls a line would be one more question to Avanza
+		// each time: what is not one of ours is looked for among all that come.
+		arrivals, pending, err = t.stopArrivalsFor(stopID, "", opts)
+		return slices.DeleteFunc(slices.Clone(arrivals), func(a any) bool {
+			return t.normalizeLineId(asObj(a).Get("lineId")) != lineID
+		}), pending, err
+	}
 	c := t.w.siri
 	until := opts.Num("liveUntil")
 	if !(until > 0) {

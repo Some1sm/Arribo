@@ -316,7 +316,7 @@ func askGironaAppBus(ctx context.Context, key, lineNum, dirWord, gtfsDir, stopID
 		return nil, 0, err
 	}
 	if gironaAnswer.repeats(key, gironaSaid(arr), now) {
-		return nil, 0, errSameAnswer
+		return nil, 0, errNoAnswer // minutes that never pass: at night too
 	}
 	for i := range arr {
 		arr[i].FetchedAt = now

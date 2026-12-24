@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
@@ -76,5 +77,81 @@ func TestWrongTokensCount(t *testing.T) {
 	}
 	if last != http.StatusTooManyRequests {
 		t.Errorf("guess %d: %d", s.limiter.limit+1, last)
+	}
+}
+
+// The pages take an address apart too, and what they say of it is HTML.
+func TestNonsenseInThePages(t *testing.T) {
+	s, asked := pagesTestServer(t)
+	pageStartedBefore(t)
+	s.limiter.limit = 1 << 30
+	line, stop, _ := findPages(t)
+	values := []string{"", ".", "..", "1", "%", `"><svg onload=alert(1)>`, "</script><script>alert(1)</script>", "' OR 1=1 --",
+		"../../../etc/passwd", "//other.site", `\\other.site`, "\r\nSet-Cookie: a=b", "\x00\xff", strings.Repeat("a/", 300), "gencat_bus:C10~", "gencat_bus:" + strings.Repeat("9", 5000)}
+	for _, v := range values {
+		part, query := url.PathEscape(v), url.QueryEscape(v)
+		for _, path := range []string{
+			"/linia/" + part, "/es/linea/x/" + part, "/en/line/" + v, "/parada/" + part, "/es/parada/x/" + part, "/parada/id/" + part, "/en/stop/id/" + v,
+			"/poble/" + part, "/en/town/" + part, "/codi/ca/" + part + "/x.svg", "/codi/" + part + "/a/b", "/imatge/linia/x/" + part, "/sitemap/" + part, "/" + part,
+			"/?line=" + query, "/?line=gencat_bus:C10&stop=" + query + "&bus=" + query + "&dir=" + query, "/plan?from=" + query + "&to=" + query,
+			pageCa.path("line", line.Slug) + "?bus=" + query + "&dir=" + query, pageEs.path("stop", stop.Slug) + "?day=" + query + "&line=" + query,
+		} {
+			u, err := url.Parse(path)
+			if err != nil {
+				continue // no browser asks this
+			}
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Host, req.URL, req.RequestURI = "arribo.cat", u, path
+			rec := httptest.NewRecorder()
+			s.ServeHTTP(rec, req)
+			body, to := rec.Body.String(), rec.Header().Get("Location")
+			if rec.Code >= 500 && rec.Code != http.StatusServiceUnavailable {
+				t.Errorf("%.120q: %d %.200s", path, rec.Code, body)
+			}
+			if strings.Contains(body, "<svg onload") || strings.Contains(body, "<script>alert") {
+				t.Errorf("%.120q: the page runs it", path)
+			}
+			if to != "" && (to[0] != '/' || strings.HasPrefix(to, "//") || strings.HasPrefix(to, `/\`)) || strings.ContainsAny(to, "\r\n") || rec.Header().Get("Set-Cookie") != "" {
+				t.Errorf("%.120q: leads to %.120q", path, to)
+			}
+		}
+	}
+	if n := asked.Load(); n != 0 {
+		t.Errorf("the pages asked the operators %d times", n)
+	}
+}
+
+// What a stranger calls a line is not one more question to Avanza each time.
+func TestMadeUpLinesShareOneQuestion(t *testing.T) {
+	w, stops := newTestNearbyWorld(1)
+	expected, refs := isoString(nowMs()+4*60*1000), []string{}
+	visit := func(line string) string {
+		return `<MonitoredStopVisit><LineRef>` + line + `</LineRef><PublishedLineName>` + line + `</PublishedLineName><VehicleRef>V` + line + `</VehicleRef>
+			<ExpectedArrivalTime>` + expected + `</ExpectedArrivalTime><AimedArrivalTime>` + expected + `</AimedArrivalTime></MonitoredStopVisit>`
+	}
+	w.siri.soap = func(action, envelope string) (int, string, error) {
+		if action != "GetStopMonitoring" {
+			return 200, `<VehicleMonitoringDelivery><Status>true</Status></VehicleMonitoringDelivery>`, nil
+		}
+		_, ref, _ := strings.Cut(envelope, `<LineRef xmlns="http://www.siri.org.uk/siri">`)
+		ref, _, _ = strings.Cut(ref, "<")
+		refs = append(refs, ref)
+		return 200, `<StopMonitoringDelivery><Status>true</Status>` + visit("1") + visit("E9") + `</StopMonitoringDelivery>`, nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	board := func(line string) int {
+		return len(w.tracker.getStopDepartures(stops[0], line, Undefined, O()).Arr("departures"))
+	}
+	for i := range 20 {
+		if n := board("x" + strconv.Itoa(i)); n != 0 {
+			t.Errorf("a line that does not exist has %d buses", n)
+		}
+	}
+	if n := board("E9"); n != 1 {
+		t.Errorf("a line that only Avanza knows has %d buses, want 1", n)
+	}
+	if len(refs) != 1 || refs[0] != "" {
+		t.Errorf("Avanza was asked for %q, want once, for the whole stop", refs)
 	}
 }

@@ -236,8 +236,8 @@ func (l *apiLimiter) allow(method, pathname, key string) int {
 	st := l.clients[key]
 	if st == nil || st.until <= now {
 		if st == nil && len(l.clients) >= l.maxClients {
-			// Sweep expired entries first; if still full of active budgets, refuse
-			// briefly instead of evicting active clients (prevents budget-reset flood).
+			// Those whose minute is over go first, and if there is still no room the
+			// one that came first.
 			kept := l.order[:0]
 			for _, k := range l.order {
 				if cst, ok := l.clients[k]; ok && cst.until <= now {
