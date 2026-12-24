@@ -124,6 +124,7 @@ func TestNonsenseInThePages(t *testing.T) {
 // What a stranger calls a line is not one more question to Avanza each time.
 func TestMadeUpLinesShareOneQuestion(t *testing.T) {
 	w, stops := newTestNearbyWorld(1)
+	w.tracker.routesByID = map[string][]*Obj{"1": {O("id", "1")}}
 	expected, refs := isoString(nowMs()+4*60*1000), []string{}
 	visit := func(line string) string {
 		return `<MonitoredStopVisit><LineRef>` + line + `</LineRef><PublishedLineName>` + line + `</PublishedLineName><VehicleRef>V` + line + `</VehicleRef>
