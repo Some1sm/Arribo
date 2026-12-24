@@ -6,7 +6,7 @@ Branch `unbreakable`, made from `be-found` (which has the four nights before it;
 | --- | --- |
 | 1. The outside fails | done and reviewed |
 | 2. The inside fails | done and reviewed |
-| 3. Tests that fail now and then | tests that depend on the date fixed; the 30 runs next |
+| 3. Tests that fail now and then | done: 30 runs of everything without a failure |
 | 4. Tidy | done and reviewed |
 | 5. Security | done and reviewed |
 
@@ -14,7 +14,8 @@ Branch `unbreakable`, made from `be-found` (which has the four nights before it;
 
 - `app/standin_*_test.go`: a made-up network and every operator's answers made from it, over connections inside the process: nothing reaches the internet. The whole server runs against it on a virtual clock.
 - `app/outage_test.go`: breaks one source at a time in 18 ways (and all at once, and a start with nobody there) and holds what the API says against where the buses really are. `OUTAGE=full go test -run TestSourcesThatFail` tries everything; a deploy tries one case.
-- Known limits: a source that repeats old data is noticed after 4 to 15 minutes; one that answers "no buses" without an error cannot be told from a line without service.
+- Known limits: a source that repeats old data is noticed after 4 to 15 minutes; one that answers "no buses" without an error cannot be told from a line without service. One or two buses at the same wrong place look like buses waiting. A server with no data of its own that starts while nobody answers asks for the timetables again every hour, so the last buses are back after an hour and a half.
+- The last round found two more, fixed: Sagalés' stops were empty for some minutes, without a reason, when all its positions were old; and Monbus' delays went to another stop when two streets shared only a number.
 
 ## Part 2
 
@@ -27,6 +28,10 @@ Branch `unbreakable`, made from `be-found` (which has the four nights before it;
 - `TestBusGapStoreGPSAndPersistence` had a gap dated 25 November 2026 and gaps are kept for 30 days: it would have failed, and stopped every deploy, from 25 December at 18:00. The same fix is on `map-selection-fix`.
 - Nine more depended on the day or the hour: the first hour of a month, a timetable that ended on 31 December 2026. All tests were run as if it were 25 December, New Year's night, a Sunday morning, both changes of the clocks, the end of February, a holiday in June and 29 February 2028.
 - Four failed when run alone, because another test had loaded the timetables for them.
+- Found by the runs: a race in the planner's test of walks; three tests that failed in some orders (the holidays, Sagalés' delays and the pause of the live streams were left as another test had them); one of the geocoder that looked at the real clock; and two Node suites that read the pages while another built them. All fixed in the cause.
+- The race check of Go 1.26.12 itself crashes now and then with the virtual clock on several processors: those tests run on one.
+- FGC's requests are counted before they are made, also those the tests' guard stops: the tests now count in a folder of their own.
+- **30 runs of everything**, each in another order: 10 plain, 10 with the race check, 10 on one processor. No failure.
 
 ## Part 4
 
