@@ -500,7 +500,8 @@ func addSpeed(m map[speedKey]*speedSum, key speedKey, s speedSum) {
 
 // noteSpeeds follows this poll's trains and queues the finished runs.
 func (p *rtPoller) noteSpeeds(ctx context.Context, snap *rtSnapshot) {
-	if p.tt == nil || !speedAgencies[p.src.AgencyID] {
+	tram := isTramAgency(p.src.AgencyID)
+	if p.tt == nil || !speedAgencies[p.src.AgencyID] && !tram {
 		return
 	}
 	if p.speeds == nil {
@@ -508,7 +509,7 @@ func (p *rtPoller) noteSpeeds(ctx context.Context, snap *rtSnapshot) {
 		p.speeds.notePassedStops()
 	}
 	runs := p.speeds.observe(ctx, p.tt, snap.Vehicles, snap.FeedTimestamp)
-	if len(runs) == 0 {
+	if len(runs) == 0 || tram { // a tram's position is only good to tell when it passed a stop
 		return
 	}
 	p.mu.Lock()

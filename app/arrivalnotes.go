@@ -18,18 +18,13 @@ import (
 const arrivalLongest = 35 * 60
 
 // noteFeedArrivals takes in the predictions of a GTFS-RT trip feed: AMB's by the
-// bus, whose GPS tells when it passed; the trains' by the trip. The TRAM gives no
-// positions.
+// bus, whose GPS tells when it passed; the trains' and trams' by the trip.
 func (p *rtPoller) noteFeedArrivals(ctx context.Context, fm *FeedMessage, delays map[string]int32, vehicles map[string]string, running map[string]bool, now time.Time) {
 	c := arrivalsLive.Load()
 	if c == nil {
 		return
 	}
-	id, tram := p.src.AgencyID, isTramAgency(p.src.AgencyID)
-	note := c.note
-	if tram {
-		note = c.noteHinted
-	}
+	id := p.src.AgencyID
 	for _, e := range fm.Entities {
 		tu := e.TripUpdate
 		if e.IsDeleted || tu == nil || tu.Trip.ScheduleRelationship == gtfsTripCanceled || p.tt == nil || !p.tt.hasTrip(ctx, tu.Trip.TripID) {
@@ -60,11 +55,8 @@ func (p *rtPoller) noteFeedArrivals(ctx context.Context, fm *FeedMessage, delays
 					t.shown, t.ours = at, at
 				}
 			}
-			note(id, run, s.StopID, t, now)
+			c.note(id, run, s.StopID, t, now)
 		}
-	}
-	if tram {
-		c.closeHinted(id, now)
 	}
 }
 
