@@ -112,6 +112,15 @@ func TestMonbusSameStopPrefersTheShelterNumber(t *testing.T) {
 	if got := monbusSameStop(site, "pl. Rebato (c. Francesc Layret) MB0234"); got != 1 {
 		t.Errorf("same name, another number = %v", got)
 	}
+	if got := monbusNameShare("Ctra. Valls 7", "Av. Barcelona 7"); got != 0 {
+		t.Errorf("a street number is no name: %v", got)
+	}
+	if got := monbusNameShare("Ctra. Valls 7", "Parada 7 de la L0371"); got != 0 {
+		t.Errorf("nor one among other words: %v", got)
+	}
+	if got := monbusNameShare("Ctra. Valls 7", "Valls 7"); got != 1 {
+		t.Errorf("the same street and number: %v", got)
+	}
 	if got := monbusSameStop(monbusStop{code: "3201", name: "Barcelona Sants"}, "Estació de Sants 3201"); got != 1 {
 		t.Errorf("a code that is not a shelter number must go by name, got %v", got)
 	}

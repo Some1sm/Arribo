@@ -160,7 +160,8 @@ func monbusLineCode(op *rtCatalogOp, theirs string) string {
 	return named
 }
 
-// monbusNameShare is how much two names of a stop have in common, 0 to 1.
+// monbusNameShare is how much two names of a stop have in common, 0 to 1. A
+// number alone is nothing beside other words: many streets have a 7.
 func monbusNameShare(a, b string) float64 {
 	words := func(s string) map[string]bool {
 		out := map[string]bool{}
@@ -177,11 +178,15 @@ func monbusNameShare(a, b string) float64 {
 	if len(x) == 0 || len(y) == 0 {
 		return 0
 	}
-	n := 0
+	n, worded := 0, len(x) == 1 && len(y) == 1
 	for w := range x {
 		if y[w] {
 			n++
+			worded = worded || strings.Trim(w, "0123456789") != ""
 		}
+	}
+	if !worded {
+		return 0
 	}
 	return float64(n) / float64(min(len(x), len(y)))
 }

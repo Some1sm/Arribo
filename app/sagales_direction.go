@@ -123,6 +123,7 @@ func (p *sagalesPoller) onePlace(buses []sagalesBus, nowMs int64) bool {
 type sagalesNews struct {
 	old   map[string]bool // lines whose buses were all too old, since the last new one
 	fresh time.Time       // when any line last had a new one
+	round int             // and in which round of questions
 }
 
 const (
@@ -130,8 +131,10 @@ const (
 	sagalesNoNews   = 10 * time.Minute // each line with buses is asked every two
 )
 
-// noteAge remembers when no line has any news. In the morning the buses of
-// yesterday are still listed until the first ones leave.
+// noteAge remembers when no line has any news: a whole round without any, in
+// which every line with buses was asked, or a long while. The map drops an old
+// bus at once, so an empty board must not wait long to say why. In the morning
+// the buses of yesterday are still listed until the first ones leave.
 func (p *sagalesPoller) noteAge(ctx context.Context, code string, buses []sagalesBus, now time.Time) {
 	newest := int64(0)
 	for _, b := range buses {
@@ -145,14 +148,15 @@ func (p *sagalesPoller) noteAge(ctx context.Context, code string, buses []sagale
 	case len(buses) == 0:
 		delete(p.news.old, code)
 	case now.UnixMilli()-newest <= sagalesStaleSec*1000:
-		p.news = sagalesNews{fresh: now}
+		p.news = sagalesNews{fresh: now, round: p.cycles}
 		sourcesHealth.note(ctx, srcSagales+oldAnswers, nil, now)
 	case day.Hour() >= 10 || newest >= first.UnixMilli():
 		if p.news.old == nil {
 			p.news.old = map[string]bool{}
 		}
 		p.news.old[code] = true
-		if len(p.news.old) >= min(sagalesOldLines, len(p.lines)) && now.Sub(p.news.fresh) >= sagalesNoNews {
+		aRound := p.cycles-p.news.round >= 2 // the one of the last news had begun before it
+		if len(p.news.old) >= min(sagalesOldLines, len(p.lines)) && (aRound || now.Sub(p.news.fresh) >= sagalesNoNews) {
 			sourcesHealth.note(ctx, srcSagales+oldAnswers, errOldAnswer, now)
 		}
 	}

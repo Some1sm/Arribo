@@ -197,6 +197,22 @@ func TestSilentSources(t *testing.T) {
 	if board(now) {
 		t.Error("a line has a new bus")
 	}
+	// The next round brings nothing new: three minutes later an empty board says
+	// so, and not before every line was asked again.
+	for _, at := range []time.Duration{time.Minute, 4 * time.Minute} {
+		for _, line := range []string{"550", "551", "552"} {
+			p.noteAge(ctx, line, old, now.Add(at))
+		}
+		if p.cycles++; board(now.Add(at)) {
+			t.Error("not all lines were asked since the last new bus")
+		}
+	}
+	for _, line := range []string{"550", "551", "552"} {
+		p.noteAge(ctx, line, old, now.Add(5*time.Minute))
+	}
+	if !board(now.Add(5 * time.Minute)) {
+		t.Error("a whole round without news")
+	}
 	// Before the first buses of a Sunday, those of Saturday are listed.
 	sourcesHealth = fresh()
 	p.news = sagalesNews{}
