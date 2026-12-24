@@ -11,5 +11,11 @@ Work files (not in git): `/home/some1sm/arribo-night/work3/`. `keep.sh "<end>"` 
 | 3. delays from the GPS we have | to do |
 | 4. live sources for timetable-only lines | to do |
 
+## Found
+
+- **AMB delays on the map are often another trip's.** The feed names a bus on its present trip and its next ones; `ambLiveTripMap` keeps whichever comes last out of a Go map. In the first 10 minutes recorded, 91 of 648 minute-to-minute steps jumped by more than 4 minutes (L82 bus 1400 "30 min late" while it ran to time). Dades already leaves those out (`ambDelayCounts`), the map and the boards do not.
+- **Nothing follows the 46 lines of Sarbus Vallès** (`moventis_valles`): the published Sarbus timetable shrank to one line, they moved to that name, and `busSpeedAgencies` only has `moventis_sarbus`. No next stop, no speeds, no delays, though they have GPS.
+- C-10 (one way), C-18, C-21 and about 25 more directions cannot be placed on their road (`placeStops` gives up when two stops are out of order), so they have no speeds and no next stop.
+
 ## Decisions
 

@@ -251,5 +251,6 @@ func (rec *ambPrecomputedVeh) toJSON(now time.Time, liveTrips map[string]ambVehT
 	}
 	o := &Obj{kvs: kvs}
 	ahead.tell(o)
+	gpsTripsLive.Load().bus(rec.agencyID, rec.code, rec.rawVehID, now).tell(o)
 	return o
 }

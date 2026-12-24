@@ -66,7 +66,8 @@ type rtSnapshot struct {
 	TripVehicles map[string]string
 	// Units: FGC series and occupancy by vehicle id (fgcgeotren.go); nil for others.
 	Units            map[string]fgcUnit
-	UnofficialDelays string // who gives TripDelays, when it is not the timetable's own operator feed
+	TripRunning      map[string]bool // AMB: of the trips a bus is named on, the one it runs now
+	UnofficialDelays string          // who gives TripDelays, when it is not the timetable's own operator feed
 	// RenfeMap: unofficial Renfe visor data (platforms, LD units, wheelchair; renfemap.go).
 	RenfeMap    *renfeMapSnapshot
 	VehiclesErr string
@@ -149,6 +150,8 @@ type rtPoller struct {
 	computedTrips                            map[string]bool        // which trips those were (guarded by mu; replaced, never mutated)
 	canceled                                 map[string]bool        // trips marked CANCELED in the last trip feed (guarded by mu; replaced, never mutated)
 	tripVehicles                             map[string]string      // see rtSnapshot.TripVehicles (guarded by mu; replaced, never mutated)
+	tripRunning                              map[string]bool        // see rtSnapshot.TripRunning (as above)
+	ambHeadways                              map[string]int64       // until the line's next trip, by trip; the poll's own
 	ldDelays                                 map[string]int32       // LD trip updates: train number -> delay seconds (guarded by mu)
 	ldTripsErr                               string                 // guarded by mu
 	ldTripsFetchedAt                         time.Time              // guarded by mu
@@ -659,6 +662,7 @@ func (p *rtPoller) pollTrips(ctx context.Context) error {
 	var cancels []railCancel // announced cancellations for the history database
 	var synthVeh []rtVehicle
 	var tripFeedTS uint64
+	var ambRunning map[string]bool
 	delays, err := func() (map[string]int32, error) {
 		b, err := fetchResolvedAuth(ctx, p.src.tripURL, p.src.tripReset, p.src.authHeader)
 		if err != nil {
@@ -673,9 +677,9 @@ func (p *rtPoller) pollTrips(ctx context.Context) error {
 			p.trackVisits(ctx, fm)
 		}
 		out := map[string]int32{}
-		var ambRunning map[string]bool
 		if p.src.AgencyID == ambAgencyID {
 			ambRunning = ambRunningTrips(fm)
+			p.keepHeadways(fm)
 		}
 		for _, e := range fm.Entities {
 			if e.IsDeleted || e.TripUpdate == nil || e.TripUpdate.Trip.TripID == "" {
@@ -719,24 +723,18 @@ func (p *rtPoller) pollTrips(ctx context.Context) error {
 				computed++
 				tripDelay = d
 			}
+			if tripDelay != nil && p.src.AgencyID == ambAgencyID && ambRunning[e.TripUpdate.Trip.TripID] && p.lostTrip(ctx, e.TripUpdate, *tripDelay, time.Now()) {
+				// The next bus under this trip's name: nobody knows where its own is.
+				delete(out, e.TripUpdate.Trip.TripID)
+				delete(tripVehicles, e.TripUpdate.Trip.TripID)
+				liveDelaysLive.discard(ambAgencyID, e.TripUpdate.Trip.TripID, time.Now())
+				continue
+			}
 			if tripDelay != nil && p.src.noHistory && (p.src.AgencyID == ambAgencyID || isTramAgency(p.src.AgencyID)) {
 				if p.src.AgencyID == ambAgencyID && !p.ambDelayCounts(ctx, e.TripUpdate, *tripDelay, ambRunning, time.Now()) {
 					continue
 				}
-				lineCode := ""
-				stopName := ""
-				if p.tt != nil {
-					lineCode = p.tt.tripLine(ctx, e.TripUpdate.Trip.TripID)
-					if lineCode == "" && e.TripUpdate.Trip.RouteID != "" {
-						lineCode = p.tt.routeLine(ctx, e.TripUpdate.Trip.RouteID)
-					}
-					if len(e.TripUpdate.StopTimeUpdates) > 0 && e.TripUpdate.StopTimeUpdates[0].StopID != "" {
-						stopName = p.tt.stopName(ctx, e.TripUpdate.StopTimeUpdates[0].StopID)
-					}
-				}
-				if lineCode != "" {
-					liveDelaysLive.record(p.src.AgencyID, lineCode, stopName, e.TripUpdate.Trip.TripID, *tripDelay, time.Now())
-				}
+				p.recordTripDelay(ctx, e.TripUpdate, *tripDelay)
 			}
 		}
 		if isTramAgency(p.src.AgencyID) {
@@ -761,14 +759,14 @@ func (p *rtPoller) pollTrips(ctx context.Context) error {
 			p.computed = 0
 			p.computedTrips = nil
 			p.canceled = nil
-			p.tripVehicles = nil
+			p.tripVehicles, p.tripRunning = nil, nil
 			p.tripStops = nil
 			p.synthVehicles = nil
 		}
 		return err
 	}
 	p.trip, p.trips, p.computed, p.computedTrips, p.canceled, p.terr = delays, total, computed, computedTrips, canceled, ""
-	p.tripVehicles = tripVehicles
+	p.tripVehicles, p.tripRunning = tripVehicles, ambRunning
 	p.tripStops = tripStops
 	p.tripsFetchedAt = now
 	p.tripFeedTS = tripFeedTS
@@ -807,7 +805,7 @@ func (p *rtPoller) pollVehicles(ctx context.Context) error {
 		snap.TripFeedTimestamp = p.tripFeedTS
 		snap.LDTripsFetchedAt = p.ldTripsFetchedAt
 		snap.LDTripFeedTimestamp = p.ldTripFeedTS
-		snap.TripVehicles = p.tripVehicles
+		snap.TripVehicles, snap.TripRunning = p.tripVehicles, p.tripRunning
 		if u := p.geotren.Load(); u != nil {
 			snap.Units = *u
 		}
@@ -826,6 +824,7 @@ func (p *rtPoller) pollVehicles(ctx context.Context) error {
 			snap.FeedTimestamp = tripTS
 		}
 		snap.addOutsideDelays(time.Now())
+		snap.addGpsTrips(ctx, p.tt, time.Now())
 		p.snap.Store(snap)
 		return nil
 	}

@@ -274,8 +274,11 @@ func (k *Worker) boot() {
 	k.daemon.start()
 	stopBusG := startBusGapStore()
 	stopDelays, stopSpeeds, stopUsual := startLiveDelayStore(), startBusSpeedStore(), startUsualDelays(k.db)
+	stopArrivals, stopTrips := startArrivalCheck(), startGpsTrips()
 	stopLiveD := func() {
 		stopDelays()
+		stopTrips()
+		stopArrivals()
 		stopSpeeds()
 		stopUsual()
 	}

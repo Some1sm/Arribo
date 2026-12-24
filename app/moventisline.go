@@ -889,15 +889,7 @@ func movAmbGpsStopDeps(p *movPoller, id int, code string, stopNum int, routes []
 				stopsBetween++
 			}
 		}
-		speedKmh := v.SpeedKmh
-		if speedKmh < 12 || speedKmh > 65 {
-			speedKmh = movDefaultSpeedKmh
-		}
-		speedKmh = math.Max(18, math.Min(50, speedKmh))
-		etaSec := (remKm/speedKmh)*3600 + float64(stopsBetween)*15 - math.Max(0, age.Seconds())
-		if etaSec < 0 {
-			etaSec = 0
-		}
+		etaSec := movGpsStopEta(code, v, rt.Trayecto, stopNum, remKm, stopsBetween, now, age)
 		if etaSec > 90*60 {
 			continue
 		}

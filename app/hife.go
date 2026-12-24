@@ -271,7 +271,7 @@ func startHifePoller() (stop func()) {
 			for _, b := range live {
 				fixes = append(fixes, busFix{b.agencyID, b.line, b.id, b.lat, b.lon, b.at.Unix(), b.dir})
 			}
-			busSpeedsLive.Load().observe(ctx, fixes)
+			followBuses(ctx, fixes)
 		}
 		return hifeRequestGap
 	}, func() { hifeLive.CompareAndSwap(c, nil) })

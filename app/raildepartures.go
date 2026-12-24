@@ -379,6 +379,7 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 	// station: trip -> (that station, platform).
 	type labelPlat struct{ stop, code string }
 	labelPlatforms := map[string]labelPlat{}
+	gps, timetable := gpsTripsLive.Load(), gpsTimetableOf(info.ID)
 	if snap != nil {
 		for i := range snap.Vehicles {
 			v := &snap.Vehicles[i]
@@ -420,6 +421,19 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 		if cancelled {
 			delayMins, isRT, discarded, delaySource = nil, false, false, nil
 			expected = aimed
+		}
+		// A bus that GPS shows on this trip: from where it is, by the times the
+		// road usually takes.
+		var bus *gpsClock
+		if !cancelled {
+			if bus = gps.onTrip(timetable, trip, now); bus != nil {
+				at, ok := bus.arrivalAimed(stop.ID, aimed)
+				if !ok {
+					continue // it is past this stop
+				}
+				expected, isRT, discarded, delaySource = max(at, now.Unix()), true, false, "gps"
+				delayMins = math.Round(float64(expected-aimed) / 60)
+			}
 		}
 		minutes := math.Floor(float64(expected-now.Unix()) / 60)
 		if minutes < 0 {
@@ -508,7 +522,13 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 			"platformChanged", platformSource == "live" && scheduledPlatform != "" && platform != scheduledPlatform,
 			"scheduledPlatform", strOrNil(scheduledPlatform),
 		)
-		if snap != nil && isRT && snap.UnofficialDelays != "" {
+		if bus != nil {
+			depObj.Set("vehicleId", bus.vehicle)
+			depObj.Set("isRealTime", false)
+			depObj.Set("isEstimated", true)
+			depObj.Set("etaSource", "gps")
+		}
+		if snap != nil && isRT && bus == nil && snap.UnofficialDelays != "" {
 			attribution = snap.UnofficialDelays + " · " + official
 			unofficialDelay = true
 		}

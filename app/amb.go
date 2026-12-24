@@ -158,22 +158,49 @@ func (p *rtPoller) ambDelayCounts(ctx context.Context, tu *TripUpdate, delaySec 
 	if !running[tu.Trip.TripID] || p.tt == nil || !liveDelaysLive.due(ambAgencyID, tu.Trip.TripID, now) {
 		return false
 	}
-	if delaySec < ambSlotMinDelay {
-		return true
-	}
-	for _, s := range tu.StopTimeUpdates {
-		sched, ok := p.tt.scheduledSec(ctx, tu.Trip.TripID, s.StopID)
-		if !ok {
-			continue
-		}
-		headway, ok := p.tt.headwaySec(ctx, tu, s.StopID, sched)
-		if ok && float64(delaySec) >= ambSlotShare*float64(headway) {
-			liveDelaysLive.discard(ambAgencyID, tu.Trip.TripID, now)
-			return false
-		}
-		return true
+	if p.inNextSlot(ctx, tu, delaySec) {
+		liveDelaysLive.discard(ambAgencyID, tu.Trip.TripID, now)
+		return false
 	}
 	return true
+}
+
+// inNextSlot tells a trip about as late as the line's next bus is due.
+func (p *rtPoller) inNextSlot(ctx context.Context, tu *TripUpdate, delaySec int32) bool {
+	if delaySec < ambSlotMinDelay || p.tt == nil {
+		return false
+	}
+	headway, known := p.ambHeadways[tu.Trip.TripID]
+	if !known {
+		for _, s := range tu.StopTimeUpdates {
+			if sched, ok := p.tt.scheduledSec(ctx, tu.Trip.TripID, s.StopID); ok {
+				headway, _ = p.tt.headwaySec(ctx, tu, s.StopID, sched)
+				break
+			}
+		}
+		if p.ambHeadways != nil {
+			p.ambHeadways[tu.Trip.TripID] = headway
+		}
+	}
+	return headway > 0 && float64(delaySec) >= ambSlotShare*float64(headway)
+}
+
+// lostTrip tells a trip that lost its bus, unless GPS shows one on it.
+func (p *rtPoller) lostTrip(ctx context.Context, tu *TripUpdate, delaySec int32, now time.Time) bool {
+	return p.inNextSlot(ctx, tu, delaySec) && gpsTripsLive.Load().onTrip(ambAgencyID, tu.Trip.TripID, now) == nil
+}
+
+// keepHeadways forgets the headways of the trips the feed no longer has.
+func (p *rtPoller) keepHeadways(fm *FeedMessage) {
+	kept := make(map[string]int64, len(fm.Entities))
+	for _, e := range fm.Entities {
+		if e.TripUpdate != nil {
+			if h, ok := p.ambHeadways[e.TripUpdate.Trip.TripID]; ok {
+				kept[e.TripUpdate.Trip.TripID] = h
+			}
+		}
+	}
+	p.ambHeadways = kept
 }
 
 // headwaySec is how long after sched (a trip's scheduled second at a stop)
@@ -198,4 +225,22 @@ func (t *rtTimetable) headwaySec(ctx context.Context, tu *TripUpdate, stopID str
 		return 0, false
 	}
 	return next.Int64 - sched, true
+}
+
+// recordTripDelay counts a trip's delay under its line and next stop.
+func (p *rtPoller) recordTripDelay(ctx context.Context, tu *TripUpdate, delaySec int32) {
+	lineCode := ""
+	stopName := ""
+	if p.tt != nil {
+		lineCode = p.tt.tripLine(ctx, tu.Trip.TripID)
+		if lineCode == "" && tu.Trip.RouteID != "" {
+			lineCode = p.tt.routeLine(ctx, tu.Trip.RouteID)
+		}
+		if len(tu.StopTimeUpdates) > 0 && tu.StopTimeUpdates[0].StopID != "" {
+			stopName = p.tt.stopName(ctx, tu.StopTimeUpdates[0].StopID)
+		}
+	}
+	if lineCode != "" {
+		liveDelaysLive.record(p.src.AgencyID, lineCode, stopName, tu.Trip.TripID, delaySec, time.Now())
+	}
 }

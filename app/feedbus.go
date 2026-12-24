@@ -117,6 +117,9 @@ func (b *feedBus) toJSON(op *rtCatalogOp, now time.Time) *Obj {
 	o.Set("delayMinutes", b.delayMins)
 	o.Set("delayStatus", status)
 	o.Set("delayBadgeText", badge)
+	if !b.estimated && b.delayMins == nil {
+		gpsTripsLive.Load().bus(b.agencyID, b.line, b.id, now).tell(o)
+	}
 	o.Set("stale", false)
 	o.Set("attribution", b.attribution)
 	return o

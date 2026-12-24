@@ -561,7 +561,7 @@ func (c *rubibusClient) noteSpeeds(ctx context.Context, buses []rubibusBus) {
 	for _, b := range buses {
 		fixes = append(fixes, busFix{rubibusAgencyID, b.line, b.id, b.lat, b.lon, b.seenAt.Unix(), b.dir})
 	}
-	busSpeedsLive.Load().observe(ctx, fixes)
+	followBuses(ctx, fixes)
 }
 
 // ---- what the website shows ----

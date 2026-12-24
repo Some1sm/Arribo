@@ -127,6 +127,7 @@ type speedTracker struct {
 	speedParams
 	agencyID string
 	trips    map[string]*speedTrip
+	passed   func(tr *speedTrip, stop int, at float64) // told of each stop a vehicle left, or ended at
 }
 
 func newSpeedTracker(agencyID string) *speedTracker {
@@ -197,14 +198,87 @@ func placeStops(at []LatLon, path [][2]float64, offM float64) (coords []LatLon, 
 	if len(kept) < 2 {
 		return nil, nil, nil, nil
 	}
-	if along = stopsAlongRoute(objs, coords, cum); along == nil {
+	if along = stopsAlongRoute(objs, coords, cum); along != nil {
+		return coords, cum, kept, along
+	}
+	slices.Reverse(coords)
+	back := cumulativeM(coords)
+	if along = stopsAlongRoute(objs, coords, back); along != nil {
+		return coords, back, kept, along
+	}
+	// Neither way: some stops are out of order on the path. The rest are still
+	// good, on the way that keeps most of them.
+	points := make([]LatLon, len(kept))
+	for j, i := range kept {
+		points[j] = at[i]
+	}
+	some, places := stopsInOrder(points, coords, back)
+	slices.Reverse(coords)
+	if ahead, a := stopsInOrder(points, coords, cum); len(ahead) >= len(some) {
+		some, places = ahead, a
+	} else {
 		slices.Reverse(coords)
-		cum = cumulativeM(coords)
-		if along = stopsAlongRoute(objs, coords, cum); along == nil {
-			return nil, nil, nil, nil
+		cum = back
+	}
+	if len(some) < 2 || len(some)*10 < len(kept)*7 {
+		return nil, nil, nil, nil
+	}
+	for j, i := range some {
+		some[j] = kept[i]
+	}
+	return coords, cum, some, places
+}
+
+// stopsInOrder is the longest list of stops that lie one after another along a
+// path, nearest to it among equals, and where along it each is.
+func stopsInOrder(at []LatLon, coords []LatLon, cum []float64) (kept []int, along []float64) {
+	type place struct {
+		stop, prev, count int
+		along, cost       float64
+	}
+	var all []place
+	for i, p := range at {
+		nearest := math.Inf(1)
+		first := len(all)
+		for j := 0; j < len(coords)-1; j++ {
+			_, d, x := segmentProjection(p, coords, cum, j)
+			nearest = math.Min(nearest, d)
+			if n := len(all) - 1; n >= first && x-all[n].along <= passSeparationM {
+				if d < all[n].cost {
+					all[n].along, all[n].cost = x, d
+				}
+				continue
+			}
+			all = append(all, place{stop: i, prev: -1, count: 1, along: x, cost: d})
+		}
+		near := all[first:first]
+		for _, c := range all[first:] {
+			if c.cost <= nearest+passStopM {
+				near = append(near, c)
+			}
+		}
+		all = all[:first+len(near)]
+	}
+	best := -1
+	for i := range all {
+		c := &all[i]
+		own := c.cost
+		for j := 0; j < i; j++ {
+			if b := &all[j]; b.stop < c.stop && b.along <= c.along+1 &&
+				(b.count+1 > c.count || (b.count+1 == c.count && b.cost+own < c.cost)) {
+				c.prev, c.count, c.cost = j, b.count+1, b.cost+own
+			}
+		}
+		if best < 0 || c.count > all[best].count || (c.count == all[best].count && c.cost < all[best].cost) {
+			best = i
 		}
 	}
-	return coords, cum, kept, along
+	for i := best; i >= 0; i = all[i].prev {
+		kept, along = append(kept, all[i].stop), append(along, all[i].along)
+	}
+	slices.Reverse(kept)
+	slices.Reverse(along)
+	return kept, along
 }
 
 func cumulativeM(coords []LatLon) []float64 {
@@ -336,12 +410,19 @@ func (k *speedTracker) advance(tr *speedTrip, p LatLon, ts int64, out map[speedK
 		if x0 < s.along-k.stationM && along >= s.along-k.stationM {
 			if i == len(tr.stops)-1 {
 				tr.jumped[i] = false
-				k.finish(tr, i, when(along <= s.along+k.stationM), out)
+				at := when(along <= s.along+k.stationM)
+				if k.passed != nil && at > 0 {
+					k.passed(tr, i, at)
+				}
+				k.finish(tr, i, at, out)
 			}
 		}
 		if x0 <= s.along+k.stationM && along > s.along+k.stationM {
 			tr.jumped[i] = false
 			tr.dep[i] = when(x0 >= s.along-k.stationM)
+			if k.passed != nil && tr.dep[i] > 0 && i < len(tr.stops)-1 {
+				k.passed(tr, i, tr.dep[i])
+			}
 			if i < len(tr.stops)-1 {
 				k.finish(tr, i, tr.dep[i], out)
 			}

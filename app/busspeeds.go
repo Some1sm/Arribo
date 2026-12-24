@@ -49,7 +49,7 @@ var busSpeedParams = speedParams{stationM: 40, offLineM: 60, maxPause: 600, maxM
 
 // busSpeedAgencies are the operators followed here; predicted ones are not measured with it.
 var busSpeedAgencies = map[string]struct{ predicted bool }{
-	movAgencyID: {}, ambAgencyID: {}, sagalesAgencyID: {}, rubibusAgencyID: {}, "moventis_sarbus": {}, "gencat_bus": {}, atmUrbanAgencyID: {},
+	movAgencyID: {}, ambAgencyID: {}, sagalesAgencyID: {}, rubibusAgencyID: {}, movSarbusAgencyID: {}, movVallesAgencyID: {}, gencatBusAgencyID: {}, atmUrbanAgencyID: {},
 	"tram_tbx": {predicted: true}, "tram_tbs": {predicted: true},
 }
 
@@ -62,11 +62,12 @@ type busSpeedRoute struct {
 	stops    []speedStop
 	coords   []LatLon
 	cum      []float64
+	usual    []float64 // seconds each section takes (routeclock.go); nil when not known
 }
 
 type busSpeedLine struct {
-	routes []*busSpeedRoute
-	at     time.Time
+	routes      []*busSpeedRoute
+	at, usualAt time.Time
 }
 
 type busSpeedStore struct {
@@ -447,7 +448,9 @@ func (s *busSpeedStore) followLocked(f busFix, out map[speedKey]*speedSum) {
 	if l == nil {
 		return
 	}
-	k := &speedTracker{speedParams: busSpeedParams, agencyID: f.agencyID}
+	k := &speedTracker{speedParams: busSpeedParams, agencyID: f.agencyID, passed: func(tr *speedTrip, stop int, at float64) {
+		arrivalsLive.Load().passed(f.agencyID, f.vehicle, tr.stops[stop].id, at, false)
+	}}
 	for i, r := range l.routes {
 		if len(r.stops) < 2 {
 			continue
@@ -469,8 +472,7 @@ func (s *busSpeedStore) followLocked(f busFix, out map[speedKey]*speedSum) {
 // noteAmbSpeeds hands over the vehicles of AMB's feed, each under the
 // operator it is shown as. Lines Sagalés reports itself are not in there.
 func noteAmbSpeeds(ctx context.Context, snap *ambVehSnapshot, now time.Time) {
-	s := busSpeedsLive.Load()
-	if s == nil {
+	if busSpeedsLive.Load() == nil {
 		return
 	}
 	var fixes []busFix
@@ -494,7 +496,7 @@ func noteAmbSpeeds(ctx context.Context, snap *ambVehSnapshot, now time.Time) {
 			}
 		}
 	}
-	s.observe(ctx, fixes)
+	followBuses(ctx, fixes)
 }
 
 // noteSagalesSpeeds hands over the buses of one of Sagalés's lines.
@@ -505,7 +507,7 @@ func noteSagalesSpeeds(ctx context.Context, buses []sagalesBus) {
 			fixes = append(fixes, busFix{sagalesAgencyID, b.LineCode, b.VehicleID, b.Lat, b.Lon, b.ObservedMs / 1000, b.DirID})
 		}
 	}
-	busSpeedsLive.Load().observe(ctx, fixes)
+	followBuses(ctx, fixes)
 }
 
 // ---- the TRAM ----

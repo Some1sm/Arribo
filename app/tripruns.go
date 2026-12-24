@@ -191,7 +191,11 @@ func (p *tripPattern) place(pts [][2]float64) {
 		at[i] = LatLon{st.Lat, st.Lon}
 	}
 	coords, cum, kept, along := placeStops(at, pts, runStopOffM)
-	if len(kept) != len(at) {
+	switch {
+	case len(kept) == len(at):
+	case len(kept)*10 >= len(at)*9 && kept[0] == 0 && kept[len(kept)-1] == len(at)-1:
+		along = alongBetween(at, coords, cum, kept, along)
+	default:
 		coords, cum = at, cumulativeM(at)
 		along = cum
 	}
@@ -200,6 +204,26 @@ func (p *tripPattern) place(pts [][2]float64) {
 		p.path[i] = [2]float64{q.Lat, q.Lon}
 	}
 	p.cum, p.alongM = cum, along
+}
+
+// alongBetween places the few stops left out at the point of the road nearest to
+// them between their neighbours.
+func alongBetween(at, coords []LatLon, cum []float64, kept []int, along []float64) []float64 {
+	out := make([]float64, len(at))
+	for j, i := range kept {
+		out[i] = along[j]
+		if j == 0 {
+			continue
+		}
+		from := along[j-1]
+		for m := kept[j-1] + 1; m < i; m++ {
+			if x, d := nearestAlong(at[m], coords, cum, from, along[j]); !math.IsInf(d, 1) {
+				from = x
+			}
+			out[m] = from
+		}
+	}
+	return out
 }
 
 // fillSecs works out the times the timetable leaves out, by distance.
