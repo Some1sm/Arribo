@@ -459,7 +459,5 @@ export default {
   'dades.gpsModeStop': 'Per parada (previsions)',
   'ops.sectionTitle': 'Operadors',
   'ops.sectionSubtitle': 'Puntual: fins a 5 min de retard en tren, 3 min en bus i tramvia. A cada targeta diu d\'on surt el retard.',
-  'ops.periodAria': 'Període',
-  'ops.period24h': '24 h',
   'dades.searchAriaLabel': 'Cercar incidències',
 } as const;

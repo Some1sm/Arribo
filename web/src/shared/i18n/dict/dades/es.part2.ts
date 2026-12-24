@@ -459,7 +459,5 @@ export default {
   'dades.gpsModeStop': 'Por parada (previsiones)',
   'ops.sectionTitle': 'Operadores',
   'ops.sectionSubtitle': 'Puntual: hasta 5 min de retraso en tren, 3 min en bus y tranvía. Cada tarjeta dice de dónde sale el retraso.',
-  'ops.periodAria': 'Periodo',
-  'ops.period24h': '24 h',
   'dades.searchAriaLabel': 'Buscar incidencias',
 } as const;
