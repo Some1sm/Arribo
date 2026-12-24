@@ -1050,10 +1050,10 @@ func captureSQL(h *HistoryDB, fn func()) sqlStats {
 
 func seedRichFixtureDB(t testing.TB, h *HistoryDB, days int, includeVisits bool) (monthStr string, sc lineScope) {
 	t.Helper()
-	// Anchor to a fixed recent daytime window inside the current month so 24h, 7d, 30d, and monthly all see rows.
+	// Recent daytime hours, so 24h, 7d and 30d see rows. The month is yesterday's: this
+	// one may have begun a minute ago.
 	now := nowMs()
-	nowT := madridTime(now)
-	monthStr = fmt.Sprintf("%04d-%02d", nowT.Year(), int(nowT.Month()))
+	monthStr = madridTime(now - 24*3600*1000).Format("2006-01")
 
 	lines := []string{"L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8"}
 	stops := []string{"Pl. Santa Anna", "Parc Central", "Rodalies", "Hospital", "Cirera", "La Riera", "Cerdanyola", "Rocafonda"}

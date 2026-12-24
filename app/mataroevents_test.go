@@ -91,6 +91,7 @@ func TestParseMadridMinute(t *testing.T) {
 }
 
 func TestMataroEventsLastDepartureCutoff(t *testing.T) {
+	loadTestSchedules(t)
 	list, err := readMataroEvents("../src/data/mataro_events.json")
 	if err != nil {
 		t.Fatal(err)

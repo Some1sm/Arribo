@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,11 +16,7 @@ func anchorServiceDaytimeMs(t testing.TB) float64 {
 	// L6 on Sundays, which starts at 14:00) are in service.
 	cand := time.Date(nowT.Year(), nowT.Month(), nowT.Day(), 15, 0, 0, 0, madrid)
 	if !cand.Before(nowT.Add(-2 * time.Minute)) {
-		if nowT.Day() > 1 {
-			cand = time.Date(nowT.Year(), nowT.Month(), nowT.Day()-1, 15, 0, 0, 0, madrid)
-		} else {
-			cand = nowT.Add(-5 * time.Minute)
-		}
+		cand = time.Date(nowT.Year(), nowT.Month(), nowT.Day()-1, 15, 0, 0, 0, madrid)
 	}
 	return float64(cand.UnixMilli())
 }
@@ -190,7 +185,7 @@ func TestGetLineDelayStatsAliasParityAndAgencyScoping(t *testing.T) {
 func TestConcurrentWALWritesExcludedAfterServiceFilter(t *testing.T) {
 	ts := anchorServiceDaytimeMs(t)
 	nowT := madridTime(nowMs())
-	monthStr := fmt.Sprintf("%04d-%02d", nowT.Year(), int(nowT.Month()))
+	monthStr := madridTime(int64(ts)).Format("2006-01") // yesterday's on the first of a month
 	// Also test an off-hours timestamp inside the same 48h window / current month.
 	offHoursT := time.Date(nowT.Year(), nowT.Month(), nowT.Day(), 3, 15, 0, 0, madrid)
 	if offHoursT.After(nowT) && nowT.Day() > 1 {

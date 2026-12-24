@@ -1939,6 +1939,7 @@ func TestFetchTrajectoryRowsBatchCap2000(t *testing.T) {
 }
 
 func TestFetchFallbackRowsBatchCap10AndChunkNormalization(t *testing.T) {
+	loadTestSchedules(t)
 	h := newTestHistoryDB(t)
 	base := testDayBaseMs(1, 10)
 	const min = 60 * 1000.0

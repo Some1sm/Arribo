@@ -26,7 +26,7 @@ func TestRidesAcrossMidnightAreThoseOfTheTable(t *testing.T) {
 		"agency.txt":     "agency_id,agency_name,agency_url,agency_timezone\nX,X,http://example.com,Europe/Madrid\n",
 		"routes.txt":     "route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color\nR,X,R1,R,3,E30613,FFFFFF\n",
 		"stops.txt":      "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\nA,A,41.4920,2.0320,0,\nB,B,41.5020,2.0420,0,\nC,C,41.5120,2.0520,0,\n",
-		"calendar.txt":   "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nDAILY,1,1,1,1,1,1,1,20260101,20261231\n",
+		"calendar.txt":   "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nDAILY,1,1,1,1,1,1,1,20260101,20351231\n",
 		"trips.txt":      trips.String(),
 		"stop_times.txt": times.String(),
 	}

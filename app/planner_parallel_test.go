@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -83,7 +84,9 @@ func resetWalkRouter(t testing.TB, baseURL string) {
 	})
 }
 
-func TestHPlanParallelGeocoding(t *testing.T) {
+func TestHPlanParallelGeocoding(t *testing.T) { onAMonday(t, planParallelGeocoding) }
+
+func planParallelGeocoding(t *testing.T) {
 	w, router := setupMinimalRouterWorld(t)
 	resetWalkRouter(t, "")
 
@@ -160,13 +163,16 @@ func TestHPlanParallelGeocoding(t *testing.T) {
 	}
 }
 
-func TestHPlanParallelRailAndBus(t *testing.T) {
+func TestHPlanParallelRailAndBus(t *testing.T) { onAMonday(t, planParallelRailAndBus) }
+
+func planParallelRailAndBus(t *testing.T) {
 	w, router := setupMinimalRouterWorld(t)
 
 	const stageDelay = 150 * time.Millisecond
 	var walkInFlight, railInFlight, overlapCount atomic.Int32
 
-	orsServer := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+	orsClient := defaultHTTPClient
+	defaultHTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		walkInFlight.Add(1)
 		if railInFlight.Load() > 0 {
 			overlapCount.Add(1)
@@ -185,11 +191,11 @@ func TestHPlanParallelRailAndBus(t *testing.T) {
 		if len(payload.Coordinates) >= 2 {
 			c0, c1 = payload.Coordinates[0], payload.Coordinates[1]
 		}
-		rw.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(rw, `{"features":[{"properties":{"summary":{"distance":120,"duration":90}},"geometry":{"type":"LineString","coordinates":[[%.6f,%.6f],[%.6f,%.6f]]}}]}`, c0[0], c0[1], c1[0], c1[1])
-	}))
-	t.Cleanup(orsServer.Close)
-	resetWalkRouter(t, orsServer.URL)
+		body := fmt.Sprintf(`{"features":[{"properties":{"summary":{"distance":120,"duration":90}},"geometry":{"type":"LineString","coordinates":[[%.6f,%.6f],[%.6f,%.6f]]}}]}`, c0[0], c0[1], c1[0], c1[1])
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	t.Cleanup(func() { defaultHTTPClient = orsClient })
+	resetWalkRouter(t, "https://ors.test")
 
 	s := &Server{
 		w:        w,
@@ -295,6 +301,10 @@ func makeSyntheticCandidate(lineID, dir, fromStopID, toStopID string, walkFrom, 
 }
 
 func TestEvaluateJourneysConcurrentSIRIBoardPrefetch(t *testing.T) {
+	onAMonday(t, concurrentSIRIBoardPrefetch)
+}
+
+func concurrentSIRIBoardPrefetch(t *testing.T) {
 	ensurePlannerTestSchedules(t)
 	w := newWorld("test-siri-prefetch")
 	resetWalkRouter(t, "")

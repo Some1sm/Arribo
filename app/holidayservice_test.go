@@ -226,6 +226,7 @@ func TestGencatBundleHolidays(t *testing.T) {
 }
 
 func TestReducedServiceNotices(t *testing.T) {
+	freezeTrackerClock(t, dayAt(2026, 12, 23, 18, 0).UnixMilli())
 	now := dayAt(2026, 12, 23, 18, 0)
 	for _, c := range []struct {
 		header, text string

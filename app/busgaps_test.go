@@ -10,7 +10,7 @@ import (
 func TestBusGapStoreGPSAndPersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "bus_gaps.json")
 	st := newBusGapStore(path)
-	t0 := time.Date(2026, 11, 25, 18, 0, 0, 0, madrid)
+	t0 := time.Now().Truncate(time.Hour).Add(-24 * time.Hour) // a month old, it would not be kept
 
 	// Two buses so feedWide is false (bus 2 reports while bus 1 is silent).
 	st.observeGPS(movAgencyID, "1102", "C-10", "1", "Metro La Pau", 41.423, 2.206, float64(t0.UnixMilli()))
@@ -50,7 +50,7 @@ func TestBusGapStorePerStopArrivalDropout(t *testing.T) {
 			}},
 		},
 	}
-	t0 := time.Date(2026, 11, 25, 18, 0, 0, 0, madrid)
+	t0 := time.Now().Truncate(time.Hour).Add(-24 * time.Hour) // a month old, it would not be kept
 
 	// Poll 1: live bus is 12 min away (720 s -> expected 18:12).
 	st.observeMovStopArrivals(static, 7192, []movStopETA{

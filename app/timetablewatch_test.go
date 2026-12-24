@@ -149,6 +149,7 @@ func TestWhatIsNoTimetableHole(t *testing.T) {
 }
 
 func TestWatchIsReadBack(t *testing.T) {
+	freezeTrackerClock(t, atNoon(t, "20261224").UnixMilli())
 	loadHolidays("../src/data/holidays.json")
 	dir := t.TempDir()
 	f := watchFeed{lines: 6, trips: 4, weekdays: "1,1,1,1,1,1,1", from: "20261201", to: "20270430", company: "C"}
@@ -270,6 +271,7 @@ func TestMuchWorseTimetableIsNotUsed(t *testing.T) {
 // The planner says which operator it has nothing of, and rides on another day's
 // times are never sure ones.
 func TestPlannerSaysWhatTheTimetableLacks(t *testing.T) {
+	freezeTrackerClock(t, atNoon(t, "20261224").UnixMilli())
 	loadHolidays("../src/data/holidays.json")
 	files := watchFeed{lines: 6, trips: 4, weekdays: "1,1,1,1,1,1,1", from: "20261201", to: "20270430", company: "C"}.files()
 	files["calendar_dates.txt"] = "service_id,date,exception_type\nS,20270210,2\n"

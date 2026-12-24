@@ -1279,7 +1279,7 @@ func TestRailPlanFanOutRecoversPanics(t *testing.T) {
 			"t_l2_day,10:45:00,10:45:00,BCN_C,1\n" +
 			"t_l2_day,11:00:00,11:00:00,BCN_D,2\n",
 		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
-			"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+			"ALL,1,1,1,1,1,1,1,20260101,20351231\n",
 	}
 
 	dayDepart := time.Date(2026, 5, 12, 10, 0, 0, 0, madrid).Unix()
@@ -1425,7 +1425,7 @@ func TestRailPlanFanOutRecoversPanics(t *testing.T) {
 				"t_l1_day,10:15:00,10:15:00,P_A1,1\n" +
 				"t_l1_day,10:20:00,10:20:00,P_A2,2\n",
 			"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
-				"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
+				"ALL,1,1,1,1,1,1,1,20260101,20351231\n",
 		}
 		k := setupRailPlanTestEnv(t, "fgc", feedWithPlatforms)
 		injectNilDB(t, k, "renfe_rodalies")
