@@ -193,6 +193,9 @@ func (s *usualDelayStore) of(agencyID, line, stop, dir string, at time.Time) (mi
 		}
 		return table.of(usualPlace{agencyID, line, usualStop(stop), dir}, dayType, hour)
 	}
+	if delayMatches().isUnknown(agencyID, line) {
+		return 0, false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	u := s.lines[usualKey{agencyID: agencyID, line: strings.ToUpper(line), dayType: dayType, hour: hour}]

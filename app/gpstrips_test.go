@@ -94,6 +94,27 @@ func TestBusIsPutOnItsTrip(t *testing.T) {
 	}
 }
 
+// A bus out of sight at the end of its trip and seen again near the start is on
+// its next one: it is not 20 minutes late on the old.
+func TestAnotherLapIsAnotherTrip(t *testing.T) {
+	p := testRoad()
+	l := &gpsLine{active: []*gpsTrip{testGpsTrip(p, "a", testDay, 0)}}
+	b := drive(l, p, "1", testDay, testDay, testDay+6*testRoadSecs, nil)
+	if b.trip == nil {
+		t.Fatal("no trip")
+	}
+	again := testDay + 1200
+	if b = drive(l, p, "1", again, again+testRoadSecs, again+testRoadSecs+20, nil); b.trip != nil {
+		t.Errorf("still on its first trip, %.0f s late", b.trip.late(b.road.along, b.seen))
+	}
+	// One that only comes out of a tunnel goes on with it.
+	l = &gpsLine{active: []*gpsTrip{testGpsTrip(p, "a", testDay, 0)}}
+	drive(l, p, "1", testDay, testDay, testDay+3*testRoadSecs, nil)
+	if b = drive(l, p, "1", testDay+60, testDay+6*testRoadSecs, testDay+6*testRoadSecs+40, nil); b.trip == nil {
+		t.Error("lost its trip in the tunnel")
+	}
+}
+
 func TestNoTripWhenTwoFit(t *testing.T) {
 	p := testRoad()
 	// Every 8 minutes, and a bus halfway between.

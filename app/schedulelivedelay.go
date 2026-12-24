@@ -15,6 +15,9 @@ func recordScheduleLiveDelayWithHeadsign(ctx context.Context, agencyID, lineCode
 	if agencyID == "" || lineCode == "" || stopID == "" {
 		return
 	}
+	if delaysByGPS(agencyID, lineCode) {
+		return // counted from where its buses are (gpsclock.go)
+	}
 	tt, err := sharedRailTT.get(agencyID)
 	if err != nil || tt == nil {
 		return

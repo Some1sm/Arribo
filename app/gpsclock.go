@@ -229,11 +229,19 @@ type gpsTripStore struct {
 	clocks atomic.Pointer[gpsClocks]
 	speeds func() *busSpeedStore
 	pace   roadPace
-	named  sync.Map // agency id -> map[vehicle]map[trip]bool, as its feed says
+	named  sync.Map // agency id -> gpsNamed, as its feed says
 }
 
+// gpsNamed are the trips of each vehicle.
+type gpsNamed struct {
+	at time.Time
+	by map[string]map[string]bool
+}
+
+const gpsNamedAge = 5 * time.Minute
+
 // nameTrips takes in which trips an operator's feed says its buses run.
-func (s *gpsTripStore) nameTrips(agencyID string, vehicles map[string]string) {
+func (s *gpsTripStore) nameTrips(agencyID string, vehicles map[string]string, now time.Time) {
 	if s == nil || len(vehicles) == 0 {
 		return
 	}
@@ -244,12 +252,12 @@ func (s *gpsTripStore) nameTrips(agencyID string, vehicles map[string]string) {
 		}
 		by[bus][trip] = true
 	}
-	s.named.Store(agencyID, by)
+	s.named.Store(agencyID, gpsNamed{now, by})
 }
 
-func (s *gpsTripStore) namedTrips(agencyID, vehicle string) map[string]bool {
-	if by, ok := s.named.Load(agencyID); ok {
-		return by.(map[string]map[string]bool)[vehicle]
+func (s *gpsTripStore) namedTrips(agencyID, vehicle string, now time.Time) map[string]bool {
+	if v, ok := s.named.Load(agencyID); ok && now.Sub(v.(gpsNamed).at) < gpsNamedAge {
+		return v.(gpsNamed).by[vehicle]
 	}
 	return nil
 }
@@ -296,16 +304,15 @@ func (s *gpsTripStore) observe(ctx context.Context, fixes []busFix, now time.Tim
 			l = s.newLine(k)
 			s.lines[k] = l
 		}
-		if l.stale(now) {
-			if loads >= gpsLoadsPerPoll {
-				continue
+		// A line that has to wait its turn, or could not be read, goes on with the
+		// trips it had.
+		if wait := l.stale(now); !wait || loads < gpsLoadsPerPoll {
+			if wait {
+				loads++
 			}
-			loads++
+			_ = l.prepare(ctx, k, now)
 		}
-		if l.prepare(ctx, k, now) != nil {
-			continue
-		}
-		l.follow(f, s.namedTrips(f.agencyID, f.vehicle))
+		l.follow(f, s.namedTrips(f.agencyID, f.vehicle, now))
 	}
 	for k, l := range s.lines {
 		if touched[k.agencyID] {

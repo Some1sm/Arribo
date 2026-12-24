@@ -247,6 +247,9 @@ type monbusClient struct {
 // in the Generalitat's.
 var monbusAgencies = [...]string{gencatBusAgencyID, atmUrbanAgencyID}
 
+// monbusAgencyNames say whose times are compared, of all the lines there.
+var monbusAgencyNames = map[string]string{gencatBusAgencyID: "Monbus", atmUrbanAgencyID: "Abrera (Monbus)"}
+
 type monbusNet struct {
 	book  tripBook
 	found map[string][]string // line, day and start -> the trips that leave then

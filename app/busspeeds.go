@@ -24,6 +24,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -143,6 +144,16 @@ func (s *busSpeedStore) sections(agencyID, line string, since time.Time) (map[sp
 		}
 	}
 	return out, first
+}
+
+// measures tells whether the store has a line's GPS of the last weeks.
+func (s *busSpeedStore) measures(agencyID, line string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.sums.lines, func(l busSumLine) bool { return l.agencyID == agencyID && strings.EqualFold(l.line, line) })
 }
 
 // ---- the lines ----

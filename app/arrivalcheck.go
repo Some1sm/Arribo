@@ -29,7 +29,8 @@ const (
 	arrivalMaxWaits  = 4000
 	arrivalWaitMax   = 60 * 60 // s a prediction is waited for
 	arrivalSaveEvery = 30 * time.Minute
-	arrivalMinShown  = 40     // comparisons before a figure is given
+	arrivalMinShown  = 40 // comparisons before a figure is given
+	arrivalLap       = 2 * 60
 	arrivalGone      = 3 * 60 // s without a word of a stop: it is behind
 	arrivalHint      = "~"    // after an agency's id: measured with its last prediction
 )
@@ -184,7 +185,8 @@ func (c *arrivalCheck) note(agencyID, run, stop string, t arrivalTimes, now time
 	defer c.mu.Unlock()
 	key := arrivalKey{agencyID, run, stop}
 	w := c.waits[key]
-	if w != nil && sec-w.seen > arrivalWaitMax {
+	// Overdue and now far off again: it passed unseen, and this is its next lap.
+	if w != nil && (sec-w.seen > arrivalWaitMax || w.last < sec-arrivalLap && best > sec+5*arrivalLap) {
 		delete(c.waits, key)
 		w = nil
 	}

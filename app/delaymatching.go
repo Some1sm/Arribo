@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -104,16 +105,28 @@ func (m *delayMatching) knowable(agencyID, line string, off, before, after int64
 	return !p.filled()
 }
 
+// delaysByGPS tells whether a line's delays are those of the trips its buses are
+// seen on, and not of times set against the timetable.
+func delaysByGPS(agencyID, line string) bool {
+	return gpsDelaysCounted[agencyID] && busSpeedsLive.Load().measures(agencyID, line)
+}
+
+// isUnknown tells whether a line's delays cannot be known.
+func (m *delayMatching) isUnknown(agencyID, line string) bool {
+	m.mu.Lock()
+	p := m.lines[agencyID][strings.ToUpper(line)]
+	unknown := p != nil && p.filled()
+	m.mu.Unlock()
+	return unknown && !delaysByGPS(agencyID, line)
+}
+
 // unknown lists the lines of an operator whose delays cannot be known.
 func (m *delayMatching) unknown(agencyID string) []string {
-	if gpsDelaysCounted[agencyID] {
-		return nil // a trip's own delay
-	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var lines []string
 	for line, p := range m.lines[agencyID] {
-		if p.filled() {
+		if p.filled() && !delaysByGPS(agencyID, line) {
 			lines = append(lines, line)
 		}
 	}

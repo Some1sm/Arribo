@@ -124,14 +124,18 @@ func TestAmbTripWithoutItsBus(t *testing.T) {
 
 func TestTripsNamedByTheFeed(t *testing.T) {
 	s := gpsTripsForTest(t)
-	s.nameTrips(ambAgencyID, map[string]string{"t1": "7", "t2": "7", "t3": "8"})
-	if n := s.namedTrips(ambAgencyID, "7"); len(n) != 2 || !n["t1"] || !n["t2"] {
+	now := time.Unix(testDay, 0)
+	s.nameTrips(ambAgencyID, map[string]string{"t1": "7", "t2": "7", "t3": "8"}, now)
+	if n := s.namedTrips(ambAgencyID, "7", now); len(n) != 2 || !n["t1"] || !n["t2"] {
 		t.Errorf("bus 7: %v", n)
 	}
-	if s.namedTrips(ambAgencyID, "9") != nil || s.namedTrips(movAgencyID, "7") != nil {
+	if s.namedTrips(ambAgencyID, "9", now) != nil || s.namedTrips(movAgencyID, "7", now) != nil {
 		t.Error("a bus nobody names has trips")
 	}
-	(*gpsTripStore)(nil).nameTrips(ambAgencyID, map[string]string{"t": "1"})
+	if s.namedTrips(ambAgencyID, "7", now.Add(gpsNamedAge)) != nil {
+		t.Error("the feed has stopped, and its old word still counts")
+	}
+	(*gpsTripStore)(nil).nameTrips(ambAgencyID, map[string]string{"t": "1"}, now)
 }
 
 // Stops out of order on a drawn path are left out; the rest keep their place.

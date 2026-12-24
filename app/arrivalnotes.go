@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -80,17 +81,24 @@ func (k *speedTracker) notePassedStops() {
 
 // noteClocks takes in when the buses matched to a trip by GPS get to its stops.
 // Where the operator says nothing itself, that is what the board shows.
+// Moventis' and Sagalés' boards have their own stops and times (below).
 func noteClocks(clocks []*gpsClock, now time.Time) {
 	c := arrivalsLive.Load()
 	if c == nil {
 		return
 	}
+	var noted []string
 	for _, g := range clocks {
+		if g.agencyID == movAgencyID || g.agencyID == sagalesAgencyID {
+			continue
+		}
 		p := g.trip.pat
+		noted = noted[:0]
 		for i, s := range p.stops {
-			if p.alongM[i] < g.along || !c.wants(g.agencyID, g.vehicle, s.ID) {
-				continue
+			if p.alongM[i] < g.along || !c.wants(g.agencyID, g.vehicle, s.ID) || slices.Contains(noted, s.ID) {
+				continue // or a stop it passes twice
 			}
+			noted = append(noted, s.ID)
 			at, ok := g.arrival(i)
 			if !ok || at > now.Unix()+arrivalLongest {
 				continue

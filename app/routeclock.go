@@ -79,8 +79,7 @@ func (s *busSpeedStore) secsTo(agencyID, line, vehicle string, dir int, stopID s
 		if tr == nil || !tr.placed || now.Unix()-tr.t > int64(routeClockLast/time.Second) || &tr.stops[0] != &r.stops[0] {
 			continue
 		}
-		for j := len(r.stops) - 1; j >= 0; j-- {
-			st := r.stops[j]
+		for j, st := range r.stops { // the first time it passes, where it does twice
 			if st.id != stopID || st.along < tr.along-busSpeedParams.stationM {
 				continue
 			}

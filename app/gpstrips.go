@@ -13,6 +13,7 @@ package main
 import (
 	"context"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -31,7 +32,9 @@ const (
 	gpsTripListAge   = 6 * time.Hour
 	gpsTripMaxBuses  = 3000
 	gpsTripStillSec  = 20 * 60 // standing this long it is not on the trip any more
-	gpsTripStartOff  = 5 * 60  // the operator's timetable and the Generalitat's
+	gpsTripLapSec    = 10 * 60 // lost by a bus out of sight: it has begun another trip
+	gpsTripRetry     = 5 * time.Minute
+	gpsTripStartOff  = 5 * 60 // the operator's timetable and the Generalitat's
 )
 
 // gpsParams follow a bus along the road of one trip.
@@ -58,6 +61,7 @@ type gpsLine struct {
 	buses  map[string]*gpsBus
 	passed func(b *gpsBus, stop int, at float64) // a bus on a trip left a stop
 	usual  map[*tripPattern]*usualRun
+	roads  map[*tripPattern]speedTrip // as gpsRoad gives them
 }
 
 type gpsTrip struct {
@@ -72,6 +76,7 @@ type gpsBus struct {
 	seen  int64
 	trip  *gpsTrip
 	road  *gpsRoad        // its trip's
+	was   gpsPlace        // there, at the last reading
 	named map[string]bool // trips the operator says it runs, now or next
 	start int32           // when the operator says its trip starts
 }
@@ -81,6 +86,12 @@ type gpsRoad struct {
 	from  float64 // where it was first placed
 	since int64
 	moved int64 // last time it got on
+}
+
+// gpsPlace is how a bus stood on its trip.
+type gpsPlace struct {
+	along, late float64
+	since       int64 // the road's: later once it has been placed again
 }
 
 // secAt is the scheduled second at a point of the trip's road.
@@ -164,17 +175,21 @@ func (l *gpsLine) stale(now time.Time) bool {
 
 // prepare reads what the line does today and keeps the trips on the road now.
 func (l *gpsLine) prepare(ctx context.Context, k gpsLineKey, now time.Time) error {
-	day := now.In(madrid).Format("20060102")
 	if l.stale(now) {
-		l.day, l.at, l.trips = day, now, nil
-		var ok bool
-		if l.source, ok = gpsTimetableLine(k); !ok {
+		// Until all of it has been read, it is tried again soon: after a start the
+		// timetables may not be there yet.
+		l.day, l.at = now.In(madrid).Format("20060102"), now.Add(gpsTripRetry-gpsTripListAge)
+		source, ok := gpsTimetableLine(k)
+		if !ok {
+			l.trips, l.active = nil, nil
 			return nil
 		}
+		l.source = source
 		tt, err := sharedRailTT.get(l.source.agencyID)
 		if err != nil {
 			return err
 		}
+		var all []dayTrip
 		noon := time.Date(now.In(madrid).Year(), now.In(madrid).Month(), now.In(madrid).Day(), 12, 0, 0, 0, madrid)
 		for _, d := range []time.Time{noon.AddDate(0, 0, -1), noon} {
 			if tt.holidayOn(ctx, d).kind(l.source.line) != "" {
@@ -184,9 +199,9 @@ func (l *gpsLine) prepare(ctx context.Context, k gpsLineKey, now time.Time) erro
 			if err != nil {
 				return err
 			}
-			l.trips = append(l.trips, trips...)
+			all = append(all, trips...)
 		}
-		l.asOf = 0
+		l.trips, l.at, l.asOf = all, now, 0
 	}
 	if now.Unix()-l.asOf < 60 || len(l.trips) == 0 {
 		return nil
@@ -222,16 +237,34 @@ func (l *gpsLine) prepare(ctx context.Context, k gpsLineKey, now time.Time) erro
 		l.active = append(l.active, a)
 	}
 	l.book.keep(used)
+	for p := range l.roads {
+		if !slices.ContainsFunc(l.active, func(a *gpsTrip) bool { return a.pat == p }) {
+			delete(l.roads, p)
+		}
+	}
 	return nil
 }
 
-// speedStops are the stops of a trip's road as speeds.go wants them.
-func (p *tripPattern) speedStops() []speedStop {
-	out := make([]speedStop, len(p.stops))
-	for i, s := range p.stops {
-		out[i] = speedStop{id: s.ID, name: s.Name, along: p.alongM[i], noSched: true}
+// gpsRoad is the road of a pattern as speeds.go wants it, its points and stops
+// shared by all the buses on it.
+func (l *gpsLine) gpsRoad(p *tripPattern) *gpsRoad {
+	t, ok := l.roads[p]
+	if !ok {
+		t = speedTrip{stops: make([]speedStop, len(p.stops)), coords: make([]LatLon, len(p.path)), cum: p.cum}
+		for i, s := range p.stops {
+			t.stops[i] = speedStop{id: s.ID, name: s.Name, along: p.alongM[i], noSched: true}
+		}
+		for i, q := range p.path {
+			t.coords[i] = LatLon{q[0], q[1]}
+		}
+		if l.roads == nil {
+			l.roads = map[*tripPattern]speedTrip{}
+		}
+		l.roads[p] = t
 	}
-	return out
+	r := &gpsRoad{speedTrip: t}
+	r.reset()
+	return r
 }
 
 // follow takes in where a bus is and says whether it is on a trip.
@@ -274,12 +307,7 @@ func (l *gpsLine) follow(f busFix, named map[string]bool) *gpsBus {
 	for p := range pats {
 		r := b.roads[p]
 		if r == nil {
-			coords := make([]LatLon, len(p.path))
-			for i, q := range p.path {
-				coords[i] = LatLon{q[0], q[1]}
-			}
-			r = &gpsRoad{speedTrip: speedTrip{stops: p.speedStops(), coords: coords, cum: p.cum}}
-			r.reset()
+			r = l.gpsRoad(p)
 			b.roads[p] = r
 		}
 		x0, t0, placed := r.along, r.t, r.placed
@@ -347,7 +375,9 @@ func (l *gpsLine) assign(b *gpsBus, now int64) {
 	if b.trip != nil {
 		r, end := b.roads[b.trip.pat], b.trip.pat.alongM[len(b.trip.pat.alongM)-1]
 		late := b.trip.late(r.along, now)
-		if r.placed && r == b.road && now-r.moved <= gpsTripStillSec && r.along < end-gpsParams.stationM && late > -gpsTripLate && late < gpsTripKeepLate && r.since <= b.road.since && b.startsAs(b.trip) {
+		if r.placed && r == b.road && now-r.moved <= gpsTripStillSec && r.along < end-gpsParams.stationM && late > -gpsTripLate && late < gpsTripKeepLate && b.startsAs(b.trip) &&
+			!b.was.anotherLap(r, late) {
+			b.was = gpsPlace{r.along, late, r.since}
 			return
 		}
 		b.trip, b.road = nil, nil
@@ -383,6 +413,13 @@ func (l *gpsLine) assign(b *gpsBus, now int64) {
 		}
 	}
 	b.trip, b.road = best, b.roads[best.pat]
+	b.was = gpsPlace{b.road.along, best.late(b.road.along, now), b.road.since}
+}
+
+// anotherLap tells that a bus placed again on its road is on a later trip: it is
+// back where it had been, or later by much more than it was.
+func (w gpsPlace) anotherLap(r *gpsRoad, late float64) bool {
+	return r.since != w.since && (r.along < w.along-gpsTripMoveM || late > w.late+gpsTripLapSec)
 }
 
 func (l *gpsLine) forget(now int64) {

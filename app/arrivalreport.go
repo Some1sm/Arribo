@@ -252,6 +252,9 @@ func (a *arrivalAgency) report(id string) *Obj {
 	o := O("agencyId", id, "name", name, "measuredWith", "gps", "ahead", rows)
 	if hinted {
 		o.Set("measuredWith", "last_prediction")
+		if only := monbusAgencyNames[id]; only != "" {
+			o.Set("name", only)
+		}
 	}
 	if anyHour {
 		o.Set("typicalByHour", hours)
