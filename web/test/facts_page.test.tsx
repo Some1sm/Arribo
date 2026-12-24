@@ -96,7 +96,7 @@ describe('a stop’s page without signal', () => {
     board = { ...BOARD, departures: [], sourceDown: true };
     await open();
     await pass(100);
-    expect(text()).toContain('no vol dir que no passi cap autobús');
+    expect(text()).toContain('Això no vol dir que no en passi cap');
     expect(text()).not.toContain(t('facts.none'));
   });
 
