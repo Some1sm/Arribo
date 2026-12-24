@@ -249,17 +249,24 @@ func (a *arrivalAgency) report(id string) *Obj {
 	if info := operatorInfoOf(id); info != nil {
 		name = info.Name
 	}
+	if only := arrivalNames[id][hinted]; only != "" {
+		name = only
+	}
 	o := O("agencyId", id, "name", name, "measuredWith", "gps", "ahead", rows)
 	if hinted {
 		o.Set("measuredWith", "last_prediction")
-		if only := monbusAgencyNames[id]; only != "" {
-			o.Set("name", only)
-		}
 	}
 	if anyHour {
 		o.Set("typicalByHour", hours)
 	}
 	return o
+}
+
+// arrivalNames say whose times are compared where they are only some of the lines:
+// those with GPS, and those with only predictions (true).
+var arrivalNames = map[string]map[bool]string{
+	gencatBusAgencyID: {true: "Monbus"},
+	atmUrbanAgencyID:  {false: "Calafell, L57A i L61A", true: "Abrera (Monbus)"},
 }
 
 // hArrivals serves /api/analytics/arrivals[?agency=]: how right the times are.

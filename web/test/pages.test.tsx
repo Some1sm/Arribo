@@ -68,7 +68,8 @@ const ARRIVALS = {
         { minutes: 20, shown: null, operator: null, ours: null, timetable: null },
       ],
     },
-    { agencyId: 'tram_tbx', name: 'TRAM', measuredWith: 'last_prediction', ahead: [] },
+    { agencyId: 'tram_tbx', name: 'TRAM', measuredWith: 'last_prediction', ahead: [{ minutes: 5, shown: { samples: 50, typicalMins: 0.5, biasMins: 0, worstTenthMins: 2 }, operator: null, ours: null, timetable: null }] },
+    { agencyId: 'x', name: 'Res per dir', measuredWith: 'gps', ahead: [{ minutes: 10, shown: null, operator: null, ours: null, timetable: { samples: 50, typicalMins: 1, biasMins: 0, worstTenthMins: 2 } }] },
   ],
 };
 
@@ -78,7 +79,7 @@ describe('how right the arrival times are', () => {
     const rows = [...document.querySelectorAll('#sources-arrivals tbody tr')].map((r) => [...r.children].map((c) => c.textContent));
     expect(rows).toEqual([
       ['AMBsol arribar més tard del que diem', '1,0', '1,4', '—', '3,1'],
-      ['TRAMsense GPS: comparat amb l\'última previsió', '—', '—', '—', '—'],
+      ['TRAMsense GPS: comparat amb l\'última previsió', '0,5', '—', '—', '—'],
     ]);
   });
 

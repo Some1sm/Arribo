@@ -13,7 +13,7 @@ export default function Arrivals() {
   onSettled(() => {
     let alive = true;
     fetchArrivals().then((data) => {
-      if (alive) setOperators((data?.operators ?? []).filter((op) => Array.isArray(op?.ahead)));
+      if (alive) setOperators((data?.operators ?? []).filter((op) => Array.isArray(op?.ahead) && op.ahead.some((a) => AHEAD.includes(a.minutes) && a.shown)));
     }, () => { /* the page does without it */ });
     return () => { alive = false; };
   });
