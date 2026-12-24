@@ -452,6 +452,7 @@ func TestSagalesOutOfRangeDirIDGuards(t *testing.T) {
 }
 
 func TestSagalesFetchAndPollOneOffline(t *testing.T) {
+	ownLiveDelays(t)
 	ctx := context.Background()
 	nowMs := time.Now().UnixMilli()
 
@@ -1142,6 +1143,7 @@ func TestSagalesMergePredsRouteAndDirIsolationAndCleanup(t *testing.T) {
 }
 
 func TestSagalesPollOneReleasesLockBeforeTrackerCalls(t *testing.T) {
+	ownLiveDelays(t)
 	ctx := context.Background()
 	nowMs := time.Now().UnixMilli()
 	payload := fmt.Sprintf(`{

@@ -9,6 +9,7 @@ import (
 // report's numbers for the same rows, across incremental runs, and keeps
 // Mataró out (Mataró's hourly rollup, in turn, keeps trains out).
 func TestRailHistoryMatchesReport(t *testing.T) {
+	ownLiveDelays(t) // the report adds them to the history's
 	loadTestSchedules(t)
 	dbPath := filepath.Join(t.TempDir(), "h.db")
 	t.Setenv("DB_PATH", dbPath)

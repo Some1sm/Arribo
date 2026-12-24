@@ -96,6 +96,9 @@ func loadHolidays(path string) {
 		return
 	}
 	holidaysData = file.Years
+	holidayCacheM.Lock() // years worked out without the file
+	holidayCache, regionalHolidayCache = map[int]map[string]bool{}, map[int]map[string]bool{}
+	holidayCacheM.Unlock()
 	var loaded []*seasonWindow
 	for _, hy := range file.Years {
 		if hy != nil && hy.hasSummer {

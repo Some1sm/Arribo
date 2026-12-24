@@ -52,9 +52,7 @@ func TestAPIContractOperatorLineByHourStringParity(t *testing.T) {
 	setTestRTCatalogOp(t, ambAgencyID, nil)
 
 	// Populate live-delay store for AMB with hours 00, 09, 23 within last 24h of realNow.
-	prevStore := liveDelaysLive
-	liveDelaysLive = &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
-	t.Cleanup(func() { liveDelaysLive = prevStore })
+	ownLiveDelays(t)
 	for _, hr := range []int{0, 9, 23} {
 		tSample := time.UnixMilli(int64(hourAgo(hr)))
 		liveDelaysLive.record(ambAgencyID, "B25", "Pomar", "amb-t-"+pad2(hr), 120, tSample)

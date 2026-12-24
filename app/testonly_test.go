@@ -5,6 +5,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"testing"
 	"time"
 )
 
@@ -402,4 +403,13 @@ func newWorker(out func(serverMsg)) *Worker {
 type liveDelayDiskFile struct {
 	Samples map[string][]liveDelaySample `json:"samples"`
 	Dropped map[string]int               `json:"dropped,omitempty"`
+}
+
+// ownLiveDelays gives a test an empty store of live delays, and takes what it
+// notes there away with it.
+func ownLiveDelays(t *testing.T) {
+	t.Helper()
+	was := liveDelaysLive
+	liveDelaysLive = &liveDelaysStore{byAgency: map[string]*liveDelayBucket{}}
+	t.Cleanup(func() { liveDelaysLive = was })
 }

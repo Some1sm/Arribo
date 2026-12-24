@@ -382,9 +382,9 @@ func (b *fleetBroadcaster) start() {
 		return
 	}
 	b.stop = make(chan struct{})
-	stop := b.stop
+	stop, every := b.stop, ssePingInterval
 	go func() {
-		t := time.NewTicker(ssePingInterval)
+		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
 			select {
