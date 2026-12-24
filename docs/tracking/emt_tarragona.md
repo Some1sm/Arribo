@@ -2,7 +2,7 @@
 
 # EMT Tarragona
 
-`emt_tarragona`, 21 lines, checked on 2026-12-22. [All providers](../TRACKING.md)
+`emt_tarragona`, 21 lines, checked on 2026-12-24. [All providers](../TRACKING.md)
 
 - **Positions:** none.
 - **Delays:** none.
@@ -21,17 +21,17 @@ Timetable only: 21
 | 11 | Boscos - Enric d'Ossó | Timetable only |  |  |  |  |
 | 12 | La Mora - Enric d'Ossó | Timetable only |  |  |  |  |
 | 13 | Entrepins - Passeig de les Palmeres | Timetable only |  |  |  |  |
-| 21 | Estació - Pg.Torroja - Catalunya - Pl.Imp.Tàrraco - Estació | Timetable only |  |  |  |  |
+| 21 | Estació - Pg. Torroja - Catalunya - Pl. Imp.Tàrraco - Estació | Timetable only |  |  |  |  |
 | 22 | Hospital Joan XXIII - El Serrallo | Timetable only |  |  |  |  |
 | 23 | Estació - Hosp. Joan XXIII - Estació | Timetable only |  |  |  |  |
 | 30 | La Canonja - Tarragona | Timetable only |  |  |  |  |
-| 34 | Colom- La Floresta - Les Gavarres | Timetable only |  |  |  |  |
+| 34 | Colom - La Floresta - Les Gavarres | Timetable only |  |  |  |  |
 | 41 | Zona Educacional - Estació | Timetable only |  |  |  |  |
 | 42 | Complex Educatiu - Pere Martell | Timetable only |  |  |  |  |
 | 43 | Complex Educatiu - Barris de Ponent | Timetable only |  |  |  |  |
 | 54 | Bonavista – Pere Martell – Cooperativa Tàrraco | Timetable only |  |  |  |  |
 | 55 | Zona Tarragona - Mas Pastor | Timetable only |  |  |  |  |
-| 71 | Pl.Imp.Tàrraco - St. Pere i St. Pau - St. Salvador | Timetable only |  |  |  |  |
-| 72 | Pl.Imp.Tàrraco - La Granja - Bonavista | Timetable only |  |  |  |  |
-| 73 | Pl.Imp.Tàrraco - Boscos | Timetable only |  |  |  |  |
+| 71 | Pl. Imp.Tàrraco - St. Pere i St. Pau - St. Salvador | Timetable only |  |  |  |  |
+| 72 | Pl. Imp.Tàrraco - La Granja - Bonavista | Timetable only |  |  |  |  |
+| 73 | Pl. Imp.Tàrraco - Boscos | Timetable only |  |  |  |  |
 | 85 | St. Salvador – Tarragona | Timetable only |  |  |  |  |

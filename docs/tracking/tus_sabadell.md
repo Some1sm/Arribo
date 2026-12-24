@@ -2,7 +2,7 @@
 
 # TUS Sabadell
 
-`tus_sabadell`, 26 lines, checked on 2026-12-22. [All providers](../TRACKING.md)
+`tus_sabadell`, 22 lines, checked on 2026-12-24. [All providers](../TRACKING.md)
 
 - **Positions:** none.
 - **Delays:** none.
@@ -10,7 +10,7 @@
 - **Real speeds:** none, it gives no real positions.
 - **Missing:** Its website has arrival times per stop, but the server refuses them to every visitor (403); the app's system is behind a login (GeoActio) and needs permission.
 
-Timetable only: 26
+Timetable only: 22
 
 | Line | Name | Tracked by | GPS seen | Estimated seen | Delays in 7 days | Average (min) |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -20,7 +20,6 @@ Timetable only: 26
 | F4 | La Roureda - El Poblenou | Timetable only |  |  |  |  |
 | F5 | Castellarnau - Les Termes | Timetable only |  |  |  |  |
 | F6 | Pl. Catalunya - S.P. Riu-sec (Festius Comercials) | Timetable only |  |  |  |  |
-| F15 | La Bassa - Centre | Timetable only |  |  |  |  |
 | L1 | Can Deu - Estació Sud | Timetable only |  |  |  |  |
 | L2 | Can Deu - La Creu de Barberà | Timetable only |  |  |  |  |
 | L3 | Can Deu - La Romànica | Timetable only |  |  |  |  |
@@ -37,6 +36,3 @@ Timetable only: 26
 | L44 | Parc Taulí - El Poblenou | Timetable only |  |  |  |  |
 | L55 | Can Llong - Les Termes | Timetable only |  |  |  |  |
 | L80 | La Plana del Pintor - Plaça de Picasso | Timetable only |  |  |  |  |
-| N1 | Can Deu - Plaça Picasso | Timetable only |  |  |  |  |
-| N4 | El Poblenou - Els Merinals | Timetable only |  |  |  |  |
-| SEM | SETMANA EUROPEA DE LA MOBILITAT | Timetable only |  |  |  |  |
