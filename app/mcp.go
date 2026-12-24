@@ -86,18 +86,19 @@ func (s *Server) handleMCP(q *xreq, res *xres) {
 		return
 	}
 
-	if !mcpCheckAuth(q.r) {
-		res.h.Set("WWW-Authenticate", `Bearer realm="arribo-mcp"`)
-		res.status = http.StatusUnauthorized
-		res.json(O("jsonrpc", "2.0", "id", nil, "error", O("code", -32001.0, "message", "Unauthorized")))
-		_ = res.flush()
-		return
-	}
-
+	// Before the token is looked at: wrong ones count too.
 	if retry := s.limiter.allow("GET", "/mcp", clientKey(q.ip)); retry > 0 {
 		res.h.Set("Retry-After", itoa(retry))
 		res.status = http.StatusTooManyRequests
 		res.json(O("jsonrpc", "2.0", "id", nil, "error", O("code", -32029.0, "message", "Too many requests; retry shortly.")))
+		_ = res.flush()
+		return
+	}
+
+	if !mcpCheckAuth(q.r) {
+		res.h.Set("WWW-Authenticate", `Bearer realm="arribo-mcp"`)
+		res.status = http.StatusUnauthorized
+		res.json(O("jsonrpc", "2.0", "id", nil, "error", O("code", -32001.0, "message", "Unauthorized")))
 		_ = res.flush()
 		return
 	}
