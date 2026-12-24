@@ -63,7 +63,7 @@ node scripts/history_backup.js backup <src.db> <dest.db>   # also: verify | rest
 ```
 Browser (TypeScript + Solid, Leaflet)
       │  /api/* (GET/HEAD only, read-only guard + rate limit)
-Server world  ── app/server.go (+ server_probes.go, express.go, qs.go)
+Server world  ── app/server.go (routes) + server_*.go (what answers them), express.go, sendfile.go, qs.go
       │  • serves the built public/, owns in-memory fleet + report caches
       │  • flight recorder = server-side MEMORY replica only
       │  WorkerBridge (app/bridge.go): start, heartbeat, watchdog, restart
@@ -92,9 +92,9 @@ Consequences that are easy to get wrong:
 - `planner.go` — trips inside Mataró: candidate generation (direct + one transfer) and the journey timeline: walks, catchable departures, absolute times, ranking, dedupe.
 - `journey*.go` — every other trip: one RAPTOR search over the packed timetables of all operators, up to four changes (`app/README.md`). After changing it run `scripts/planner_check.js` and `scripts/planner_towns.js` (`docs/PLANNER_CHECK.md`).
 - `schedules.go` (timetables, fleet registry), `schedlogic.go` (trip matching, delay engine, service hours), `synth.go` (schedule synthesis).
-- `geo.go` (geometry, GPS gap detection) + `walkgeo.go` (ORS foot-walking or labeled approximate fallback — **never substitute driving routes**; street geocoder).
+- `geo.go` (geometry, GPS gap detection) + `gapgeometry.go` (gaps on the map) + `walkgeo.go` (ORS foot-walking or labeled approximate fallback — **never substitute driving routes**; street geocoder).
 - `agency.go`, `tracker*.go`, `registry.go` (`TrackerRegistry` registers Mataró only), plus Catalonia pollers/modules: `gtfsrtpoll.go`, `amb.go`, `ambvehicles.go`, `moventis*.go`, `lleida.go`, `sagales.go`, `tmb.go`, `tram.go`, `girona.go`, `reus.go`, `rubibus.go`, `hife.go`, `figueres.go`, `monbus.go`, `tmobilitat.go` (with `tripruns.go`, which places a bus by its trip and predicted times), `tarragona.go`, `gencatbus.go`, `cataloniaurban.go`, `fares.go`, `mcp.go`.
-- `httpguard.go` — security headers, API rate limiter, trusted proxies, bounded bodies, the per-host TLS chain repair; `anomalies.go`, `incidentrun.go` — phantom-stretch and incident logic.
+- `httpguard.go` — security headers, API rate limiter, trusted proxies, bounded bodies, the per-host TLS chain repair; `upstreambackoff.go`, `websource.go`, `webpollers.go` — how operators are asked; `anomalies.go`, `incidentrun.go` — phantom-stretch and incident logic.
 - `jsobj.go`, `jsonparse.go`, `jsmap.go`, `jscase.go`, `mathjs.go` — JavaScript value semantics (ordered objects, `JSON.stringify` formatting, case mapping). Build responses with these, not Go maps or `encoding/json`, or key order and number formatting change.
 
 `server.go` is the route table, with compatibility aliases (`/api/mataro/*`, `/api/plan` vs `/api/mataro/plan`, `/sobre`, `/fonts`, `/com-anar-hi`, `/rutes`, `/itinerari`, `/observatori`) and `/mcp` (`mcp.go`). Inspect it rather than assuming a contract has been retired.

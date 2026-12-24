@@ -91,8 +91,10 @@ setup and contracts; verify disagreements against source, not fixed source-line 
 The server is the Go program in [app/](app/README.md) (one binary; the former Node
 backend was removed on 2026-11-13 after the port was verified against it).
 
-- [server.go](app/server.go) (+ [server_probes.go](app/server_probes.go), [express.go](app/express.go), [qs.go](app/qs.go)):
-  routes, compatibility APIs, fleet SSE, lock-free probe snapshots, readiness, shutdown.
+- [server.go](app/server.go): the table of routes. What answers them is in `app/server_*.go` by subject (catalog,
+  boards, plan, reports, incidents, gaps, diagnostics), with the fleet stream ([server_sse.go](app/server_sse.go)), start
+  and shutdown ([server_start.go](app/server_start.go)), lock-free probe snapshots ([server_probes.go](app/server_probes.go));
+  [express.go](app/express.go), [sendfile.go](app/sendfile.go) and [qs.go](app/qs.go) are what Express did.
 - [bridge.go](app/bridge.go): worker supervisor and historical RPC.
 - [worker.go](app/worker.go), [worker_shutdown.go](app/worker_shutdown.go), and [ingestion.go](app/ingestion.go): SIRI polling,
   notices, reports, persistence, bounded worker persistence shutdown. The worker is a second *world* in the same process.
@@ -352,7 +354,7 @@ backend was removed on 2026-11-13 after the port was verified against it).
   `max-width` container. Do not unify these — the centred layout is correct for the
   document pages.
 - **A measured delay is timed on the trip the operator's delay points to, never on the
-  nearest departure.** `flushVisit` in [ingestion.go](app/ingestion.go) subtracts
+  nearest departure.** `flushVisit` in [ingestionvisits.go](app/ingestionvisits.go) subtracts
   the published time of `visit.scheduledTime` (recovered by `tripMatcher.matchTrip` WITH the
   feed delay) from our own passing time. Matching the passing time to the nearest departure
   caps every delay at half a headway: on 29 Sep 2026 production it turned 662 visits with an
@@ -453,15 +455,15 @@ backend was removed on 2026-11-13 after the port was verified against it).
   (`feed_wide`, the operator's feed stalled) are stored but kept off the /dades map;
   longer ones, line changes and fixes without a fleet number (the SIRI client's placeholder
   `Bus`, shared by every bus sent without `<VehicleRef>`) are not gaps. `/api/analytics/gps-gaps` groups the rest into
-  hotspots by distance (within 100 m of a hotspot's centre, `geo.go`;
+  hotspots by distance (within 100 m of a hotspot's centre, `gapgeometry.go`;
   a fixed grid split neighbours across its lines; recurrent: 3+ gaps from 2+ buses). Clicking
   a hotspot draws the street each loss was driven on, cut from the line's route by
-  the gap path code in `geo.go` (forward along the route, right pass on circular
+  the gap path code in `gapgeometry.go` (forward along the route, right pass on circular
   lines, drivable in the gap's time; otherwise none). The hotspot's detail opens beside the
   map (under it on a phone), never over its streets, with one row per bus that highlights
   its street; lines sharing a street are drawn as nested stripes, each bus's end dot is
   where its GPS came back. A click on the map background clears it. Rows are pruned with the delay logs.
-  "Quins busos el perden més" (`geo.go`) compares each bus with
+  "Quins busos el perden més" (`gapgeometry.go`) compares each bus with
   the other buses on its lines per stop visit (`stop_visits`): expected losses = Σ its visits ×
   that line's losses per visit, and a Poisson tail says whether the excess can be chance
   (suspect: 4+ losses, 1.5×, p < 0.05). Far above its colleagues on the same streets points
