@@ -209,8 +209,8 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		source = buses[0].(*Obj).Str("positionSource") // the predictions stand in for the GPS
 	}
 	var turnaround any
-	switch info.ID {
-	case movAgencyID:
+	switch {
+	case info.ID == movAgencyID:
 		// Moventis: estimated from its stop predictions, or AMB real GPS for a
 		// Casas line while AMB has it live (movLineBusesAndTurnaround overlays it
 		// and reuses the same single-line vehicles for any empty-direction hint).
@@ -223,111 +223,17 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 		if len(buses) == 0 && !isBoth && th != nil {
 			turnaround = th
 		}
-	case sagalesAgencyID:
-		// Sagalés: real GPS vehicles from sagales.com (unofficial).
-		buses, stale = sagalesLineBuses(code, direction, now)
-		source = "sagales_gps_unofficial"
-	case ambAgencyID:
-		// AMB Bus Metropolità: live GPS from AMB's vehicles feed.
-		if ambBuses, ambStale := ambLineBuses(info.ID, code, direction, now); len(ambBuses) > 0 || ambVehLive.Load() != nil {
-			buses, stale = ambBuses, ambStale
-			source = "amb_gps_unofficial"
-		}
-	case gencatBusAgencyID:
-		// Generalitat interurban lines: Girona appbus predictions for the 5 TEISA
-		// Girona/Salt urban lines, live AMB GPS only when active buses match this
-		// route, Monbus' own predictions, and timetable-only otherwise.
-		if isGironaAppBusLine(info.ID, code) && gironaEnabled() {
-			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			buses = gironaBusLineBuses(ctx, info.ID, op, code, direction, now)
-			cancel()
-			stale = 0
-			source = "girona_bus_predictions"
-		} else if ambBuses, ambStale := ambLineBuses(info.ID, code, direction, now); len(ambBuses) > 0 {
-			buses, stale = ambBuses, ambStale
-			source = "amb_gps_unofficial"
-		} else if monbusLive.Load() != nil && isMonbusSubAgency(route.SubAgency) {
-			buses, stale = monbusLineBuses(op, code, direction, now), 0
-			source = monbusSourceName
-		} else {
+	case info.ID == movSarbusAgencyID && isMovSarbusNonLiveRoute(code, prof):
+		// On demand, and Valldoreix: nobody follows them.
+		buses, stale = []any{}, 0
+		source = "gtfs_schedule"
+	default:
+		if b, old, from, ok := followedLineBuses(busLine{info: info, op: op, code: code, direction: direction, now: now}); ok {
+			buses, stale, source = b, old, from
+		} else if info.ID == gencatBusAgencyID {
 			buses, stale = []any{}, 0
 			source = "timetable"
 		}
-	case atmUrbanAgencyID:
-		// Calafell: real GPS from HIFE's website (unofficial).
-		if gps, ok := hifeLineBuses(op, info.ID, code, direction, now); ok {
-			buses, stale = gps, 0
-			source = hifeSourceName
-		} else if ambBuses, ambStale := ambLineBuses(info.ID, code, direction, now); len(ambBuses) > 0 {
-			// Soler i Sauret's motorway lines, which the AMB follows.
-			buses, stale = ambBuses, ambStale
-			source = "amb_gps_unofficial"
-		} else if monbusLive.Load() != nil && code == monbusTownLines["Urbà Abrera"] {
-			buses, stale = monbusLineBuses(op, code, direction, now), 0
-			source = monbusSourceName
-		}
-	case movSarfaAgencyID, movCostaAgencyID, movTccAgencyID, movSarbusAgencyID, movVallesAgencyID:
-		// Moventis Sarfa / Costa / TCC / Sarbus / Vallès: non-live Sarbus routes (TAD,
-		// Valldoreix) stay on static GTFS schedules; otherwise prefer AMB real
-		// GPS if present, else estimate positions from live moventis.es
-		// hub/stop predictions.
-		if info.ID == movSarbusAgencyID && isMovSarbusNonLiveRoute(code, prof) {
-			buses, stale = []any{}, 0
-			source = "gtfs_schedule"
-		} else if ambBuses, ambStale := ambLineBuses(info.ID, code, direction, now); len(ambBuses) > 0 {
-			buses, stale = ambBuses, ambStale
-			source = "amb_gps_unofficial"
-		} else {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			buses = movNapBusLineBuses(ctx, info.ID, op, code, direction, now)
-			cancel()
-			stale = 0
-			source = info.ID + "_predictions"
-		}
-	case tmbAgencyID:
-		// TMB city buses have no GPS feed: positions are estimated from the
-		// predictions of T-mobilitat's open data or, for a line it lacks, from
-		// sampled iTransit stop predictions (20 s cache).
-		if tmobBuses, ok := tmobLineBuses(op, code, direction, now); ok {
-			buses, stale = tmobBuses, 0
-			source = "tmb_bus_predictions"
-		} else if !tmbIsMetroCode(code) {
-			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			buses = tmbBusLineBuses(ctx, op, code, direction, now)
-			cancel()
-			stale = 0
-			source = "tmb_bus_predictions"
-		}
-	case gironaAgencyID:
-		// TMG Girona city buses: estimate positions along the opened line from
-		// sampled appbus live predictions (unofficial, 20 s cache).
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		buses = gironaBusLineBuses(ctx, info.ID, op, code, direction, now)
-		cancel()
-		stale = 0
-		source = "girona_bus_predictions"
-	case movLleidaAgencyID:
-		// Autobusos de Lleida (Moventis): estimate positions from hub/stop live
-		// predictions on moventis.es (unofficial, 60 s cache).
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		buses = lleidaBusLineBuses(ctx, op, code, direction, now)
-		cancel()
-		stale = 0
-		source = "moventis_lleida_predictions"
-	case rubibusAgencyID:
-		// Rubíbus: real GPS from the operator's website (unofficial).
-		if rubibusLive.Load() != nil {
-			buses, stale = rubibusLineBuses(op, code, direction, now), 0
-			source = rubibusSourceName
-		}
-	case reusAgencyID:
-		// Reus Transport: estimate positions from sampled rtp.amersam.net live
-		// stop ETAs (unofficial, 25 s cache).
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		buses = reusBusLineBuses(ctx, op, code, direction, now)
-		cancel()
-		stale = 0
-		source = "reus_bus_predictions"
 	}
 
 	disp := route.displayCode()
@@ -418,7 +324,8 @@ func railLinePositionsEstimated(info operatorInfo, code string, prof *rtLineProf
 	}
 	prov := operatorProvenanceFor(info)
 	if prov.Positions != catalogPositionsEstimated {
-		return false
+		// An operator with some followed lines: as its buses are.
+		return info.Mode == "bus" && len(buses) > 0 && !anyMeasured(buses)
 	}
 	if (info.ID == movAgencyID || isMovNapLiveAgency(info.ID)) && anyMeasured(buses) {
 		return false
@@ -613,7 +520,7 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 		})
 		res.json(O("success", true, "data", out))
 	}
-	if ask := onDemandBoard(info, stop, code, direction, now); ask != nil {
+	if ask := onDemandBoard(busLine{info: info, op: op, code: code, direction: direction, now: now}, stop); ask != nil {
 		var live *Obj
 		s.w.await(func() {
 			live, pending = liveDepartureBoards.within(reqCtx, info.ID+"\x00"+code+"\x00"+stopID+"\x00"+direction, liveWait, 8*time.Second, ask)

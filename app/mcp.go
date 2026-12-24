@@ -698,7 +698,7 @@ func (s *Server) mcpBuildCataloniaFeedsStatusAt(now time.Time) *Obj {
 	railOps := trainOperatorsSummary(liveTrainFeeds(), now, "")
 
 	// Summarize bus pollers from their atomic snapshots (no lock, no DB).
-	busFeeds := make([]any, 0, 7)
+	listed := make([]any, 0, len(busFeeds))
 	addBusFeed := func(id, name string, enabled bool, counts feedVehicleCounts, extra *Obj) {
 		entry := O(
 			"id", id,
@@ -713,7 +713,7 @@ func (s *Server) mcpBuildCataloniaFeedsStatusAt(now time.Time) *Obj {
 				entry.Set(k, extra.Get(k))
 			}
 		}
-		busFeeds = append(busFeeds, entry)
+		listed = append(listed, entry)
 	}
 
 	// Moventis (Mataró + Maresme Casas)
@@ -727,21 +727,16 @@ func (s *Server) mcpBuildCataloniaFeedsStatusAt(now time.Time) *Obj {
 		}
 	}
 	addBusFeed("moventis_mataro", "Moventis Mataró & Maresme", movP != nil, movCounts, movExtra)
-	addBusFeed("amb_vehicles", "AMB Bus GPS (app API)", ambVehLive.Load() != nil, ambCatalogVehicleCounts(now, nil), nil)
-	addBusFeed("sagales", "Sagalés Live GPS", sagalesLive.Load() != nil, sagalesVehicleCounts(now, nil), nil)
-	addBusFeed("girona", "TMG Girona", gironaFleetLive.Load() != nil, gironaVehicleCounts(now, nil), nil)
-	addBusFeed("lleida", "Moventis Autobusos de Lleida", lleidaFleetLive.Load() != nil, lleidaVehicleCounts(now, nil), nil)
-	addBusFeed("moventis_nap", "Moventis Sarfa / Costa / TCC / Sarbus", movNapFleetLive.Load() != nil, movNapVehicleCounts(now, nil), nil)
-	addBusFeed("reus", "Reus Transport", reusFleetLive.Load() != nil, reusVehicleCounts(now, nil), nil)
-	addBusFeed("rubibus", "Rubíbus GPS", rubibusLive.Load() != nil, rubibusVehicleCounts(now), nil)
-	addBusFeed("hife", "HIFE Calafell GPS", hifeLive.Load() != nil, hifeVehicleCounts(now), nil)
-	addBusFeed("monbus", "Monbus", monbusLive.Load() != nil, monbusVehicleCounts(now), nil)
-	addBusFeed("tmb_bus", "TMB Bus (T-mobilitat)", tmobLive.Load() != nil, tmobVehicleCounts(now), nil)
+	for i := range busFeeds {
+		if f := &busFeeds[i]; f.id != "" {
+			addBusFeed(f.id, f.name, f.on(), f.count(now), nil)
+		}
+	}
 
 	return O(
 		"timestamp", float64(now.UnixMilli()),
 		"gtfsRtAndRail", railOps,
-		"busPollers", busFeeds,
+		"busPollers", listed,
 	)
 }
 

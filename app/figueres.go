@@ -165,38 +165,5 @@ func figueresLiveDepartures(ctx context.Context, stop rtLineStop, code, directio
 			expected = append(expected, a.at)
 		}
 	}
-	if len(expected) == 0 {
-		return nil
-	}
-	timetable := boardTimetable(ctx, atmUrbanAgencyID, code, stop.ID, direction, now)
-	known := timetable
-	if lineHoliday(ctx, atmUrbanAgencyID, code, serviceNoon(now)) != "" {
-		known = nil
-	}
-	trips := matchForecasts(expected, known)
-	deps := make([]any, 0, railDepShown)
-	last := expected[len(expected)-1].Unix()
-	for i, at := range expected {
-		var trip *railDeparture
-		dest := ""
-		if trips[i] >= 0 {
-			trip = &timetable[trips[i]]
-			dest = trip.Headsign
-			last = max(last, trip.DepartUnix)
-		}
-		deps = append(deps, predictedDeparture(figueresSourceName, at, trip, dest, direction, nil, now))
-	}
-	for i := range timetable {
-		if d := &timetable[i]; d.DepartUnix > last+120 && len(deps) < railDepShown {
-			deps = append(deps, predictedDeparture(figueresSourceName, time.Time{}, d, d.Headsign, direction, nil, now))
-		}
-	}
-	return O(
-		"stop", O("id", stop.ID, "name", stop.Name, "lat", stop.Lat, "lon", stop.Lon, "agencyId", atmUrbanAgencyID),
-		"departures", deps,
-		"windowMinutes", float64(railDepWindowSec/60),
-		"source", figueresSourceName,
-		"unofficial", true,
-		"attribution", figueresAttribution,
-	)
+	return forecastBoard(ctx, atmUrbanAgencyID, code, direction, stop, expected, figueresSourceName, figueresAttribution, now)
 }

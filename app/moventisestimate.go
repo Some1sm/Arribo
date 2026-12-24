@@ -542,18 +542,9 @@ func (s *Server) hMoventis(q *xreq, res *xres) error {
 	now := time.Now()
 	var extraBuses []any
 	if includeVehicles {
-		extraBuses = ambCatalogVehicles(now, box)
-		extraBuses = append(extraBuses, sagalesAllVehicles(now, box)...)
-		extraBuses = append(extraBuses, gironaAllVehicles(now, box)...)
-		extraBuses = append(extraBuses, lleidaAllVehicles(now, box)...)
-		extraBuses = append(extraBuses, movNapAllVehicles(now, box)...)
-		extraBuses = append(extraBuses, reusAllVehicles(now, box)...)
-		extraBuses = append(extraBuses, rubibusAllVehicles(now, box)...)
-		extraBuses = append(extraBuses, tmobAllVehicles(now, box)...)
-		extraBuses = append(extraBuses, hifeAllVehicles(now, box)...)
-		extraBuses = append(extraBuses, monbusAllVehicles(now, box)...)
+		extraBuses = followedVehicles(now, box)
 	}
-	if p == nil && len(extraBuses) == 0 && ambVehLive.Load() == nil && sagalesLive.Load() == nil && gironaFleetLive.Load() == nil && lleidaFleetLive.Load() == nil && movNapFleetLive.Load() == nil && reusFleetLive.Load() == nil && !webPollersOn() {
+	if p == nil && len(extraBuses) == 0 && !busFeedsOn() {
 		disabled := O("success", true, "enabled", false, "lines", []any{}, "vehicles", []any{})
 		if !includeVehicles {
 			disabled.Set("vehicleCount", 0.0)

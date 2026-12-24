@@ -7,7 +7,6 @@ package main
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync"
 	"time"
 )
@@ -79,32 +78,6 @@ func (h *sourceHealth) silent(source string, now time.Time) bool {
 		age = oneFailureAge
 	}
 	return failing && now.Sub(f.last) < age && now.Sub(h.good[source]) >= silentAfter
-}
-
-// lineSources are the only sources of a bus line's positions. AMB's app knows
-// where the buses of Moventis are, but not when they come: that is Moventis' alone.
-func lineSources(agencyID, code string) []string {
-	switch {
-	case agencyID == movAgencyID || agencyID == movVallesAgencyID:
-		return []string{srcMoventis, srcAmbApp}
-	case isMovNapLiveAgency(agencyID) || agencyID == movLleidaAgencyID:
-		return []string{srcMoventis}
-	case agencyID == sagalesAgencyID:
-		return []string{srcSagales}
-	case isGironaAppBusLine(agencyID, code):
-		return []string{srcGirona}
-	case agencyID == reusAgencyID:
-		return []string{srcReus}
-	case agencyID == rubibusAgencyID:
-		return []string{srcRubibus}
-	case figueresBoard(agencyID, code):
-		return []string{srcFigueres}
-	case agencyID == atmUrbanAgencyID && strings.HasPrefix(code, "CAL-"):
-		return []string{srcHife}
-	case agencyID == atmUrbanAgencyID && strings.HasPrefix(code, "ABR-"):
-		return []string{srcMonbus}
-	}
-	return nil
 }
 
 // lineSilent is whether nobody can tell now where the buses of a line are or,

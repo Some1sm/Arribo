@@ -202,13 +202,7 @@ type Worker struct {
 	daemon              *IngestionDaemon
 	stopRt              func()          // stops the GTFS-RT pollers (a no-op unless ARRIBO_GTFSRT=1)
 	stopMov             func()          // stops the Moventis poller (a no-op unless ARRIBO_MOVENTIS=1)
-	stopSag             func()          // stops the Sagalés poller (a no-op unless ARRIBO_SAGALES=1)
-	stopAmbV            func()          // stops the AMB vehicle-GPS poller (a no-op unless ARRIBO_AMB_VEHICLES=1)
-	stopGir             func()          // stops the TMG Girona bus estimator (a no-op unless ARRIBO_GIRONA=1)
-	stopLleida          func()          // stops the Moventis Lleida hub poller (a no-op unless ARRIBO_MOVENTIS_ALL=1)
-	stopMovNap          func()          // stops the Moventis Sarfa/Costa/TCC hub poller (a no-op unless ARRIBO_MOVENTIS_ALL=1)
-	stopReus            func()          // stops the Reus Transport bus estimator (a no-op unless ARRIBO_REUS=1)
-	stopWeb             func()          // stops the pollers of webpollers.go
+	stopFeeds           []func()        // stop the followed bus operators (busfeeds.go)
 	stopFgcMeta         func()          // stops the FGC Open Data station ridership sync
 	stopBusG            func()          // flushes and stops the multi-operator bus gap store
 	stopLiveD           func()          // flushes the delays and speeds kept outside SQLite
@@ -286,12 +280,7 @@ func (k *Worker) boot() {
 	}
 	stopRt := startGtfsRtPollers()
 	stopMov := startMoventis()
-	stopSag := startSagalesPoller()
-	stopAmbV := startAmbVehiclesPoller()
-	stopGir := startGironaPoller()
-	stopLleida := startLleidaPoller()
-	stopMovNap := startMovNapLivePoller()
-	stopReus, stopWeb := startReusPoller(), startWebPollers()
+	stopFeeds := startBusFeeds()
 	var stopFgcMeta func()
 	if os.Getenv("ARRIBO_GTFSRT") == "1" {
 		stopFgcMeta = startFgcRidershipSync(serverDataDir())
@@ -301,12 +290,7 @@ func (k *Worker) boot() {
 	k.stopLiveD = stopLiveD
 	k.stopRt = stopRt
 	k.stopMov = stopMov
-	k.stopSag = stopSag
-	k.stopAmbV = stopAmbV
-	k.stopGir = stopGir
-	k.stopLleida = stopLleida
-	k.stopMovNap = stopMovNap
-	k.stopReus, k.stopWeb = stopReus, stopWeb
+	k.stopFeeds = stopFeeds
 	k.stopFgcMeta = stopFgcMeta
 	k.pollersMu.Unlock()
 	k.sendToMaster("WORKER_READY", O("pid", float64(os.Getpid()), "version", "3.0.0-mataro"))
@@ -319,14 +303,9 @@ func (k *Worker) boot() {
 // invokes them concurrently, and returns a channel closed when all complete.
 func (k *Worker) stopPollers() <-chan struct{} {
 	k.pollersMu.Lock()
-	stops := []func(){k.stopMov, k.stopSag, k.stopAmbV, k.stopGir, k.stopLleida, k.stopMovNap, k.stopReus, k.stopWeb, k.stopRt, k.stopFgcMeta}
+	stops := append([]func(){k.stopMov, k.stopRt, k.stopFgcMeta}, k.stopFeeds...)
 	k.stopMov = nil
-	k.stopSag = nil
-	k.stopAmbV = nil
-	k.stopGir = nil
-	k.stopLleida = nil
-	k.stopMovNap = nil
-	k.stopReus, k.stopWeb = nil, nil
+	k.stopFeeds = nil
 	k.stopRt = nil
 	k.stopFgcMeta = nil
 	k.pollersMu.Unlock()

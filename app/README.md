@@ -89,6 +89,8 @@ rows reach Go. An old file is refused at start; `arribo migrate` converts it
 
 ## Catalonia & Platform Extensions
 
+To add an operator, follow [docs/ADD_AN_OPERATOR.md](../docs/ADD_AN_OPERATOR.md).
+
 Modules added after the Mataró port (all in `app/`):
 
 - **Agencies and GTFS timetables:** `agency.go` (agency registry, line

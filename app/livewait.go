@@ -85,30 +85,6 @@ func (l *liveBoards) run(ctx context.Context, key string, t *liveTask, timeout t
 	t.val = ask(ctx)
 }
 
-// onDemandBoard is how a stop's live departures are asked for at operators
-// that are not polled, or only in part; nil when there is nothing to ask.
-func onDemandBoard(info operatorInfo, stop rtLineStop, code, direction string, now time.Time) func(context.Context) *Obj {
-	switch {
-	case info.ID == movAgencyID:
-		return func(ctx context.Context) *Obj { return movStopDepartures(ctx, stop, code, direction, now) }
-	case info.ID == tmbAgencyID:
-		return func(ctx context.Context) *Obj { return tmbLiveDepartures(ctx, stop, code, direction, now) }
-	case isGironaAppBusLine(info.ID, code):
-		return func(ctx context.Context) *Obj { return gironaLiveDepartures(ctx, info.ID, stop, code, direction, now) }
-	case info.ID == movLleidaAgencyID:
-		return func(ctx context.Context) *Obj { return lleidaLiveDepartures(ctx, stop, code, direction, now) }
-	case isMovNapLiveAgency(info.ID):
-		return func(ctx context.Context) *Obj { return movNapLiveDepartures(ctx, info.ID, stop, code, direction, now) }
-	case info.ID == rubibusAgencyID && rubibusLive.Load() != nil:
-		return func(ctx context.Context) *Obj { return rubibusLiveDepartures(ctx, stop, code, direction, now) }
-	case figueresBoard(info.ID, code):
-		return func(ctx context.Context) *Obj { return figueresLiveDepartures(ctx, stop, code, direction, now) }
-	case info.ID == reusAgencyID:
-		return func(ctx context.Context) *Obj { return reusLiveDepartures(ctx, stop, code, direction, now) }
-	}
-	return nil
-}
-
 type cachedOnlyKey struct{}
 
 // cachedOnly is a context under which Moventis is not asked: its board is

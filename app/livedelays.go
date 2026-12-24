@@ -724,22 +724,7 @@ func (s *liveDelaysStore) operatorActive(agencyID string, feeds map[string]*Obj)
 	if feeds != nil && feeds[agencyID] != nil {
 		return true
 	}
-	if agencyID == sagalesAgencyID && sagalesLive.Load() != nil {
-		return true
-	}
-	if agencyID == gironaAgencyID && gironaFleetLive.Load() != nil {
-		return true
-	}
-	if agencyID == movLleidaAgencyID && lleidaFleetLive.Load() != nil {
-		return true
-	}
-	if isMovNapLiveAgency(agencyID) && movNapFleetLive.Load() != nil {
-		return true
-	}
-	if agencyID == reusAgencyID && reusFleetLive.Load() != nil {
-		return true
-	}
-	if agencyID == rubibusAgencyID && rubibusLive.Load() != nil {
+	if followedWhole(agencyID) {
 		return true
 	}
 	s.mu.RLock()
