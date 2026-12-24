@@ -5,7 +5,8 @@ package main
 // The timetable's running times are what the plan allows; the buses' own, of
 // the weeks before, are what the road takes (live_speeds.json). From where the
 // bus is, the time to a stop is the sum of its sections, each the mean of the
-// line's own runs, leaning on the timetable's while there are few of them.
+// line's own runs, leaning on the timetable's while there are few of them, and
+// all together corrected by how the roads are going now (roadpace.go).
 // Tried on 24 December 2026 with what the three days before had taught: see
 // docs/ARRIVAL_ERRORS.md.
 
@@ -151,6 +152,7 @@ type gpsClock struct {
 	along                   float64
 	at                      int64
 	late                    int32 // s
+	pace                    float64
 }
 
 // delayMins is what a badge says.
@@ -188,7 +190,7 @@ func (g *gpsClock) arrival(stop int) (int64, bool) {
 		}
 		total += share * g.usual.secs(g.trip.plannedTrip, i)
 	}
-	return g.at + int64(math.Round(total)), true
+	return g.at + int64(math.Round(atPace(total, g.pace))), true
 }
 
 // arrivalAimed is arrival at the stop the timetable has the trip at that moment.
@@ -225,6 +227,7 @@ type gpsTripStore struct {
 	lines  map[gpsLineKey]*gpsLine
 	clocks atomic.Pointer[gpsClocks]
 	speeds func() *busSpeedStore
+	pace   roadPace
 }
 
 var gpsTripsLive atomic.Pointer[gpsTripStore]
@@ -300,8 +303,12 @@ func (s *gpsTripStore) newLine(k gpsLineKey) *gpsLine {
 		if gpsDelaysCounted[k.agencyID] && stop > 0 {
 			liveDelaysLive.record(k.agencyID, k.line, t.pat.stops[stop].Name, t.dayTrip.id, int32(int64(at)-sched), time.Unix(int64(at), 0))
 		}
-		if l.source != k && stop > 0 {
-			s.noteRun(l.source, b, stop, at)
+		if stop > 0 && b.road.dep[stop-1] > 0 {
+			usual := s.usualRun(k, l, t.pat, time.Unix(int64(at), 0)).secs(t.plannedTrip, stop)
+			s.pace.note(k.agencyID, at, at-b.road.dep[stop-1], usual)
+			if l.source != k {
+				s.noteRun(l.source, b, stop, at)
+			}
 		}
 	}
 	return l
@@ -311,7 +318,7 @@ func (s *gpsTripStore) newLine(k gpsLineKey) *gpsLine {
 // stops the operator's own line does not name.
 func (s *gpsTripStore) noteRun(source gpsLineKey, b *gpsBus, stop int, at float64) {
 	t, left := b.trip, b.road.dep[stop-1]
-	if left == 0 || b.road.jumped[stop-1] != b.road.jumped[stop] {
+	if b.road.jumped[stop-1] != b.road.jumped[stop] {
 		return
 	}
 	p := t.pat
@@ -336,7 +343,7 @@ func (s *gpsTripStore) publish(touched map[string]bool, now time.Time) {
 				continue
 			}
 			g := &gpsClock{agencyID: k.agencyID, line: k.line, vehicle: b.id, source: l.source.agencyID, trip: b.trip,
-				usual: s.usualRun(k, l, b.trip.pat, now), along: b.road.along, at: b.road.t, late: int32(b.trip.late(b.road.along, b.road.t))}
+				usual: s.usualRun(k, l, b.trip.pat, now), along: b.road.along, at: b.road.t, late: int32(b.trip.late(b.road.along, b.road.t)), pace: s.pace.of(k.agencyID, float64(now.Unix()))}
 			out.byVehicle[gpsBusKey{k.agencyID, k.line, b.id}] = g
 			out.byTrip[gpsTripKey{l.source.agencyID, b.trip.dayTrip.id}] = g
 			if touched[k.agencyID] {

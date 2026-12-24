@@ -92,6 +92,9 @@ func (s *busSpeedStore) secsTo(agencyID, line, vehicle string, dir int, stopID s
 				}
 				total += r.usual[m] * math.Min(1, (b-math.Max(a, tr.along))/math.Max(1, b-a))
 			}
+			if g := gpsTripsLive.Load(); g != nil {
+				total = atPace(total, g.pace.of(agencyID, float64(now.Unix())))
+			}
 			return total, tr.t, true
 		}
 	}
