@@ -29,11 +29,6 @@ type railAnswer struct {
 	expired, missing []any
 }
 
-func (a railAnswer) or(origin, dest bool) railAnswer {
-	a.originFound, a.destFound = a.originFound || origin, a.destFound || dest
-	return a
-}
-
 func (k *Worker) timetableExpired(ctx context.Context, agency string, now int64) (expired bool) {
 	// A broken timetable is the queries' to report, one operator at a time.
 	recoverRun("RailPlan:expired", func() {
@@ -60,21 +55,6 @@ func (x expiredOps) names() []any {
 		}
 	}
 	return names
-}
-
-// noteExpired adds the operators of ends to ranOut, and says whether one of
-// them has run out.
-func (k *Worker) noteExpired(ctx context.Context, ends map[string]railEnd, now int64, ranOut expiredOps) bool {
-	found := false
-	for _, e := range ends {
-		gone, known := ranOut[e.Agency]
-		if !known {
-			gone = k.timetableExpired(ctx, e.Agency, now)
-			ranOut[e.Agency] = gone
-		}
-		found = found || gone
-	}
-	return found
 }
 
 // missingAt names the operators that have nothing in their timetable that day for

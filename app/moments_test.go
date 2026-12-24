@@ -544,7 +544,7 @@ func TestDoubtfulTownBusBesideASureTrain(t *testing.T) {
 	bus := journey("mataro", "1", "2027-12-24T20:10:00.000Z", "2027-12-24T20:30:00.000Z")
 	train := journey("fgc", "fgc:S1", "2027-12-24T20:05:00.000Z", "2027-12-24T20:50:00.000Z")
 	plan := O("success", true, "itineraries", []any{bus})
-	(&Server{}).finalizePlanWithRail(t.Context(), plan, []any{train}, nil, railAnswer{}, nil, nil, nil, nil, nil, nil, false, false, 0, nil, nil, "fastest", nil, nil)
+	finalizePlanWithRail(plan, []any{train}, railAnswer{}, "fastest")
 	sure, check := plan.Arr("itineraries"), plan.Arr("toCheck")
 	if len(sure) != 1 || sure[0] != any(train) || len(check) != 1 || asObj(asObj(check[0]).Arr("legs")[0]).Str("holiday") != doubtEarly {
 		t.Fatalf("got %s", toJSON(plan))

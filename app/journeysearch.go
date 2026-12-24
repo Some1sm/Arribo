@@ -20,6 +20,11 @@ const (
 	journeyLazyM    = 150       // walking this much less is no reason to go on looking
 )
 
+// instantRideM is the longest ride of no seconds, between stops with the same minute.
+// Above it the trip has one time for all its stops: a bus on request that goes only
+// where it was booked (l'Alta Anoia's, 48 villages at 11:00).
+const instantRideM = 700
+
 // journeyEnd is a stop at one end of the trip and the walk to it.
 type journeyEnd struct {
 	stop   int32
@@ -68,7 +73,6 @@ type journeyFound struct {
 	ride   int32
 	arrive int32
 	metres int32
-	leave  int32
 	rides  int8
 	check  bool
 }
@@ -155,7 +159,7 @@ func (s *journeySearch) close() {
 	for _, e := range s.ask.dests {
 		s.egress[e.stop] = -1
 	}
-	s.ask = nil
+	s.ask, s.rivals = nil, s.rivals[:0]
 	journeyRooms.Put(s)
 }
 

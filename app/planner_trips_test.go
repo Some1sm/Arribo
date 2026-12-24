@@ -102,7 +102,8 @@ func TestPlannerTripsOnRealTimetables(t *testing.T) {
 	})
 	t.Run("a change between platforms far apart is a walk", func(t *testing.T) {
 		routes, _ := plan(t, "2026-12-22 13:00", 41.38413, 2.17853, 41.38412, 2.11118)
-		has(t, routes, "L4+L3 13:16-13:45")
+		has(t, routes, "L4+L3 13:16-13:49")
+		has(t, routes, "L3 13:28-13:45") // leaves later, arrives sooner, without the change
 		for _, r := range routes {
 			if r.changes > 0 && r.changeWalk == nil {
 				t.Errorf("%v changes between two platforms without a walk", r)
@@ -150,7 +151,7 @@ func TestPlannerTripsOnRealTimetables(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ends := railEndsFor("Joaquim Sagrera", 0, 0, false, 2000); len(ends) != 1 {
+		if ends := railEndsNamed(nil, "Joaquim Sagrera", 0, 0, false); len(ends) != 1 {
 			t.Fatalf("the name stands for %d stops, want the one of Terrassa", len(ends))
 		}
 		if len(res.(*Obj).Arr("itineraries")) == 0 {

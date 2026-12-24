@@ -103,3 +103,20 @@ func mergeRailItineraries(plan *Obj, rail []any, preference string) {
 		plan.Delete("error")
 	}
 }
+
+// itinLeaveMs is when the traveller has to be at the start of an itinerary.
+func itinLeaveMs(itin *Obj) (int64, bool) {
+	legs := itin.Arr("legs")
+	if len(legs) == 0 {
+		return 0, false
+	}
+	first, _ := legs[0].(*Obj)
+	if first == nil {
+		return 0, false
+	}
+	board, ok := parseDateJS(first.Str("boardAt"))
+	if !ok {
+		return 0, false
+	}
+	return board - int64(durationSecondsOf(objField(itin, "walkToFirstStop"))*1000), true
+}

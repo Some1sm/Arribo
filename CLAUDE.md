@@ -89,7 +89,8 @@ Consequences that are easy to get wrong:
 ### Module layering (reuse, don't reimplement)
 
 - `timeengine.go`, `calendar.go` — all date math. **Europe/Madrid only** (embedded tz database); never host-local time. Service dates cross midnight and DST; a nonexistent spring time is rejected and a repeated autumn time resolves to the earlier occurrence.
-- `planner.go` — candidate generation (direct + one transfer) and the journey timeline: walks, catchable departures, absolute times, ranking, dedupe.
+- `planner.go` — trips inside Mataró: candidate generation (direct + one transfer) and the journey timeline: walks, catchable departures, absolute times, ranking, dedupe.
+- `journey*.go` — every other trip: one RAPTOR search over the packed timetables of all operators, up to four changes (`app/README.md`). After changing it run `scripts/planner_check.js` and `scripts/planner_towns.js` (`docs/PLANNER_CHECK.md`).
 - `schedules.go` (timetables, fleet registry), `schedlogic.go` (trip matching, delay engine, service hours), `synth.go` (schedule synthesis).
 - `geo.go` (geometry, GPS gap detection) + `walkgeo.go` (ORS foot-walking or labeled approximate fallback — **never substitute driving routes**; street geocoder).
 - `agency.go`, `tracker*.go`, `registry.go` (`TrackerRegistry` registers Mataró only), plus Catalonia pollers/modules: `gtfsrtpoll.go`, `amb.go`, `ambvehicles.go`, `moventis*.go`, `lleida.go`, `sagales.go`, `tmb.go`, `tram.go`, `girona.go`, `reus.go`, `rubibus.go`, `hife.go`, `monbus.go`, `tmobilitat.go` (with `tripruns.go`, which places a bus by its trip and predicted times), `tarragona.go`, `gencatbus.go`, `cataloniaurban.go`, `fares.go`, `mcp.go`.

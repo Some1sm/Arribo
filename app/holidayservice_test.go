@@ -185,10 +185,6 @@ func TestHolidayRidesAreSetApart(t *testing.T) {
 	if _, runs := got["200"]; runs {
 		t.Error("a line that has no holiday service runs on 25 December")
 	}
-	// Both kinds are to be checked, with changes too.
-	if !asideRailLeg(railLeg{Holiday: 1}) || !asideRailLeg(railLeg{Holiday: 2}) || asideRailLeg(railLeg{}) {
-		t.Error("aside")
-	}
 	if it := O("legs", []any{O("agencyId", "gencat_bus", "holiday", holidayUnsure)}); !asideItinObj(it) {
 		t.Error("the finished route is not set apart")
 	}

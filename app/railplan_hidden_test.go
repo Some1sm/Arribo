@@ -27,25 +27,39 @@ func legLines(legs []railLeg) (out []string) {
 	return out
 }
 
-// A line published by its operator and by the Generalitat: the same bus is
-// there once, and one that only the Generalitat has is kept.
+// One bus in two timetables: of a line another operator publishes, those of the
+// operator's own buses are left out and the others are to be checked.
 func TestSettleTwins(t *testing.T) {
-	_, dests := twinEnds()
-	sure := twinLeg(movCostaAgencyID, "L1", 36000, 37800)
-	same, other := twinLeg(gencatBusAgencyID, "same", 36000+railSameBusSec, 36900), twinLeg(gencatBusAgencyID, "other", 36000+railSameBusSec+1, 37000)
-	early := twinLeg(gencatBusAgencyID, "early", 36000-railSameBusSec, 36100)
-	unsure := other
-	unsure.Line, unsure.Unsure = "unsure", true
-	onward := unsure
-	onward.Line, onward.AlightStop = "onward", "c"
-	elsewhere := same
-	elsewhere.Line, elsewhere.AlightLat = "elsewhere", 41.71
-	got := legLines(settleTwins([]railLeg{same, sure, other, unsure, onward, elsewhere, early}, dests))
-	if want := []string{"L1", "other", "unsure", "elsewhere"}; !slices.Equal(got, want) {
-		t.Fatalf("kept %v, want %v", got, want)
+	origins, dests := twinEnds()
+	twin := func(line string, board, alight int64) railLeg {
+		l := twinLeg(gencatBusAgencyID, line, board, alight)
+		l.Unsure = true
+		return l
 	}
-	if got := settleTwins([]railLeg{sure}, dests); len(got) != 1 {
-		t.Fatalf("without twins: %v", got)
+	lines := func(rides ...railLeg) (out []string) {
+		for _, it := range journeysOfRides(t, [][]railLeg{rides}, origins, dests, 35000, 80, 2000, "fastest") {
+			out = append(out, legLines(it.Legs)...)
+		}
+		return out
+	}
+	sure := twinLeg(movCostaAgencyID, "L1", 36000, 37800)
+	if got := lines(sure, twin("same", 36000+railSameBusSec, 36900)); !slices.Equal(got, []string{"L1"}) {
+		t.Errorf("the same bus is shown twice: %v", got)
+	}
+	if got := lines(sure, twin("early", 36000-railSameBusSec, 36100)); !slices.Equal(got, []string{"L1"}) {
+		t.Errorf("the same bus, minutes earlier: %v", got)
+	}
+	if got := lines(sure, twin("other", 36000+railSameBusSec+60, 37000)); !slices.Equal(got, []string{"other", "L1"}) {
+		t.Errorf("another bus: %v", got)
+	}
+	elsewhere := twin("elsewhere", 36000+railSameBusSec, 36900)
+	elsewhere.AlightStop, elsewhere.AlightLat = "c", 41.71
+	dests[gencatBusAgencyID+"\x00c"] = railEnd{Agency: gencatBusAgencyID, StopID: "c"}
+	if got := lines(sure, elsewhere); !slices.Equal(got, []string{"elsewhere", "L1"}) {
+		t.Errorf("a bus to another place: %v", got)
+	}
+	if got := lines(sure); len(got) != 1 {
+		t.Errorf("without twins: %v", got)
 	}
 }
 
@@ -60,11 +74,11 @@ func TestUnsureBusesAreSetApart(t *testing.T) {
 		return l
 	}
 	plan := func(first ...railLeg) (sure, all []string) {
-		s, a := combineRailAside(first, nil, origins, dests, 36000, 80, 2000, "fastest")
-		for _, it := range s {
+		itins := journeysOfRides(t, [][]railLeg{first}, origins, dests, 36000, 80, 2000, "fastest")
+		for _, it := range sureOf(itins) {
 			sure = append(sure, it.Legs[0].Line)
 		}
-		for _, it := range a {
+		for _, it := range itins {
 			all = append(all, it.Legs[0].Line)
 		}
 		return sure, all

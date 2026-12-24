@@ -104,8 +104,12 @@ backend was removed on 2026-11-13 after the port was verified against it).
   Administrative backup is a separate local CLI, never an HTTP endpoint.
 - SIRI requests use worker IPC. Geocoding and optional ORS walking have separate
   request-time clients; these do not change database or ingestion ownership.
-- [planner.go](app/planner.go) generates direct/one-transfer candidates, resolves walks,
-  checks catchable departures, calculates absolute times, ranks and deduplicates.
+- [planner.go](app/planner.go) plans inside Mataró: direct/one-transfer candidates, walks,
+  catchable departures, absolute times, ranking and deduplication. Every other trip is
+  searched in all operators' timetables at once, with up to four changes, by
+  [journeysearch.go](app/journeysearch.go) and the other `journey*.go` (app/README.md).
+  A change to them must keep `scripts/planner_check.js` and `scripts/planner_towns.js`
+  (docs/PLANNER_CHECK.md) as they are: nothing wrong, nothing missing, nothing slower.
 - [walkgeo.go](app/walkgeo.go): configured ORS foot-walking or labeled approximate
   fallback. Never substitute driving routes.
 - Responses are built with the JavaScript value types in [jsobj.go](app/jsobj.go)

@@ -121,7 +121,12 @@ node scripts/planner_towns.js --base http://127.0.0.1:3000 --truth truth.json --
 ```
 
 `--only id --print` prints the best trips with their rides, to follow them in the
-timetables by hand.
+timetables by hand. Ten were, one of each kind: every ride is in its operator's timetable on
+that day, at those times. Twelve pairs have no trip within 2 km on foot (La Molina's
+station is 2.3 km from the village).
+
+Of the 388 pairs with a trip, the planner before this search left 51 without an answer and
+was over 15% slower in 78. Now both are 0; 6 have the best trip only in `toCheck`.
 
 | Result | Meaning |
 | --- | --- |

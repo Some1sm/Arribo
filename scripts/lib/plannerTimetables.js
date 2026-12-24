@@ -100,11 +100,21 @@ class Feed {
     return on;
   }
 
+  place(stop) {
+    this.places ||= new Map(this.stops.map((s) => [s.id, s]));
+    return this.places.get(stop);
+  }
+
+  /** Straight-line metres between two of its stops. */
+  apart(a, b) {
+    const [p, q] = [this.place(a), this.place(b)];
+    return p && q ? dist(p.lat, p.lon, q.lat, q.lon) : 0;
+  }
+
   tripTimes(trip) {
     let t = this.times.get(trip);
     if (!t) {
-      this.places ||= new Map(this.stops.map((s) => [s.id, s]));
-      t = this.qTimes.all(trip).map((c) => ({ ...c, arr: c.arr ?? c.dep, dep: c.dep ?? c.arr, guessed: c.arr === null && c.dep === null, lat: this.places.get(c.stop)?.lat, lon: this.places.get(c.stop)?.lon }));
+      t = this.qTimes.all(trip).map((c) => ({ ...c, arr: c.arr ?? c.dep, dep: c.dep ?? c.arr, guessed: c.arr === null && c.dep === null, lat: this.place(c.stop)?.lat, lon: this.place(c.stop)?.lon }));
       fillTimes(t);
       this.times.set(trip, t);
     }
@@ -161,6 +171,8 @@ class Feed {
           for (const x of this.qRest.all(r.trip, r.seq)) {
             const egress = far.get(x.stop);
             if (egress === undefined || x.arr === null) continue;
+            // One time for all its stops: a bus on request, not a ride that can be taken (instantRideM in app/journeysearch.go).
+            if (x.arr <= r.dep && this.apart(stop, x.stop) > 700) continue;
             out.push({
               line: `${this.agency}:${r.line}`, leave: start + (r.dep - walkS) * 1000,
               arrive: start + (x.arr + egress * 1.3 / speed * 60) * 1000, walk: Math.round((walk + egress) * 1.3)

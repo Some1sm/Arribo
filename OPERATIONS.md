@@ -2,8 +2,6 @@
 
 ## Planner contract
 
-`ARRIBO_JOURNEYS=1` answers with the search over all timetables at once (`app/journeysearch.go`) instead of the older one of up to two changes. It is being measured against it.
-
 `GET /api/plan` (alias `/api/mataro/plan`) takes `from` and `to` stop IDs or text.
 Optional `fromLat/fromLon` and `toLat/toLon` must be paired finite coordinates within
 latitude/longitude ranges. Endpoint queries can identify a home or workplace: do not log them.
@@ -20,12 +18,31 @@ Without date/time the search leaves now. Missing date uses today; missing time u
 the current local clock. Invalid inputs return 400. Nonexistent spring-DST times are
 rejected; repeated autumn times select the earlier occurrence. The horizon is 24 hours
 from the requested instant; no feasible service returns no itineraries rather than a
-missed connection. Bus journeys are Mataró's, direct or with one transfer. Train journeys (Rodalies, FGC) are added when an endpoint names a station (as typed, accents, case and punctuation ignored) or is a point within 1.5 km of stations, and the two points are at least 3 km apart: direct or with one change, at the same station (3 min minimum) or at a nearby station up to 400 m away, across operators too. They use the operators' timetables, with the live delay only for trains the operator reports running (`timingSource` `live`, else `timetable`); walks to, from and between stations are straight lines with a detour factor, marked `approximate`. Train itineraries carry `mode: "rail"`, legs `mode: "rail"`, `agencyId`, `lineId` = the line's ref (`renfe_rodalies:R1`) and `tripId`. A journey with two changes is looked for only when there is none with fewer.
+missed connection.
 
-The stop times of each timetable carry two indexes that hold everything a search reads, so no
-search opens the table itself. They make the timetables 22% bigger on disk (740 MB → 904 MB with
-every operator). The first start after an update that changes the format imports them all again.
-Every 5 seconds the server looks for a new file and reads its stops before a visitor needs them.
+A trip inside Mataró is `app/planner.go`'s, direct or with one change. Any other is
+answered by one search over the timetables of all operators, Mataró's buses included
+(`app/journeysearch.go`), with up to four changes. An endpoint is a station as typed
+(accents, case and punctuation ignored) and the stops within 400 m of it, or a point and
+every stop one can walk to. A change is at the same station (3 minutes at least) or at a
+stop up to 400 m away. Points less than 350 m apart get no route. Up to five sure routes
+come back, none worse than another in everything: what arrives first, and always the one
+with the fewest changes and the one with the least walking. Nobody is sent out earlier
+than needed: every ride but the last is the latest that makes the change. An extra change
+that wins less than two minutes is not offered, nor a route that takes over twice as long
+as the quickest plus an hour.
+
+Times are the operators' timetables, with the live delay only for vehicles the operator
+reports running (`timingSource` `live`, else `timetable`), and without the trips it has
+cancelled. TMB publishes the times of each bus line's main stops only: those in between are
+worked out by distance and labelled `heuristic`. Walks are straight lines with a detour
+factor, marked `approximate`. Legs carry `mode`, `agencyId`, `lineId` = the line's ref
+(`renfe_rodalies:R1`) and `tripId`.
+
+The timetables are held packed in memory: about 16 MB for 21 operators and 228 000 trips,
+read in 0.8 s after a start. Every 5 seconds the server looks for a new file and packs it
+before a visitor needs it. One that cannot be read is logged as `[Planner]` and tried again
+each minute; the other operators go on answering.
 
 Journeys to look into before going come apart, in `toCheck` (left out when empty, and
 part of `itineraries` when there is nothing else): trains with a booked seat, and buses

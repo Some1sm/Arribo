@@ -368,22 +368,20 @@ func (n *netTimetable) on(ctx context.Context, day time.Time) (*netDay, error) {
 		return nil, err
 	}
 	d := &netDay{date: date, start: ref.Unix(), marks: make([]legHoliday, len(n.routes))}
-	run := func(sql, column string, args ...any) error {
+	active := func(sql, column string, args ...any) ([]bool, error) {
 		active := make([]bool, len(n.services))
-		err := eachRow(ctx, n.tt.db, strings.Replace(sql, "%s", column, 1), args, func(w *sqlitec.Row) bool {
+		return active, eachRow(ctx, n.tt.db, strings.Replace(sql, "%s", column, 1), args, func(w *sqlitec.Row) bool {
 			if s, ok := n.services[string(w.Bytes(0))]; ok {
 				active[s] = true
 			}
 			return true
 		})
-		if err == nil {
-			n.fill(d, active)
-		}
-		return err
 	}
-	if err := run(netActiveSQL, gtfsWeekdayColumn[day.Weekday()], date); err != nil {
+	today, err := active(netActiveSQL, gtfsWeekdayColumn[day.Weekday()], date)
+	if err != nil {
 		return nil, err
 	}
+	n.fill(d, [][]bool{today}, nil)
 	if len(d.lanes) > 0 {
 		holiday := n.tt.holidayOn(ctx, day)
 		for i := range n.routes {
@@ -399,18 +397,25 @@ func (n *netTimetable) on(ctx context.Context, day time.Time) (*netDay, error) {
 	}
 	var weekday *netDay
 	if h.CalendarEndDate != "" && ended {
-		if err = run(netWeekdaySQL, standInColumn(day)); err != nil {
+		column, err := active(netWeekdaySQL, standInColumn(day))
+		if err != nil {
 			return nil, err
 		}
+		n.fill(d, [][]bool{column}, nil)
 		w := *d
 		weekday = &w
 	}
+	// Each line of the nearest of those days that has it.
+	var days [][]bool
 	for _, other := range nearestMatchingCalendarDates(n.tt.activeCalendarDates(ctx), day, ordinaryDay(day), ended, railPlanCalDateFallbackCandidates) {
-		d.lanes = nil
-		if err = run(netActiveSQL, gtfsDateColumn(other), other); err != nil || len(d.lanes) > 0 {
-			break
+		that, err := active(netActiveSQL, gtfsDateColumn(other), other)
+		if err != nil {
+			return nil, err
 		}
+		days = append(days, that)
 	}
+	d.lanes = nil
+	n.fill(d, days, n.firstDays(days))
 	// A file can have a few lines by weekday and all the others by date.
 	if weekday != nil && len(weekday.lanes) >= len(d.lanes) {
 		d = weekday
@@ -418,23 +423,50 @@ func (n *netTimetable) on(ctx context.Context, day time.Time) (*netDay, error) {
 	for i := range d.marks {
 		d.marks[i] = standInRide(ended)
 	}
-	return d, err
+	return d, nil
 }
 
-// fill puts the trips of the active services in lanes.
-func (n *netTimetable) fill(d *netDay, active []bool) {
+// firstDays is, of each line, the first of those days with a trip of it.
+func (n *netTimetable) firstDays(days [][]bool) []uint8 {
+	of := make([]uint8, len(n.routes))
+	for k, active := range slices.Backward(days) {
+		for i := range n.patterns {
+			p := &n.patterns[i]
+			if slices.ContainsFunc(n.trips[p.trip:p.end], func(t netTrip) bool { return active[t.service] }) {
+				of[p.route] = uint8(k)
+			}
+		}
+	}
+	return of
+}
+
+// fill puts in lanes the trips of the services active on a day: the first of the
+// days, or the one each line has in of.
+func (n *netTimetable) fill(d *netDay, days [][]bool, of []uint8) {
 	d.from = make([]int32, len(n.patterns)+1)
+	if len(days) == 0 {
+		return
+	}
 	runs := 0
-	for i := range n.trips {
-		if active[n.trips[i].service] {
-			runs++
+	for i := range n.patterns {
+		p, active := &n.patterns[i], days[0]
+		if of != nil {
+			active = days[of[p.route]]
+		}
+		for t := p.trip; t < p.end; t++ {
+			if active[n.trips[t].service] {
+				runs++
+			}
 		}
 	}
 	all := make([]int32, 0, runs)
 	// Of the lanes of a pattern but the first: trips that overtake are few.
 	var more [][]int32
 	for i := range n.patterns {
-		p := &n.patterns[i]
+		p, active := &n.patterns[i], days[0]
+		if of != nil {
+			active = days[of[p.route]]
+		}
 		d.from[i] = int32(len(d.lanes))
 		first := len(all)
 		more = more[:0]

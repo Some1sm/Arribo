@@ -9,7 +9,6 @@ package main
 import (
 	"context"
 	"slices"
-	"sort"
 	"time"
 )
 
@@ -96,114 +95,11 @@ func stopNoticesOf(legs []railLeg) []any {
 	return out
 }
 
-func asideRailItin(it railItin) bool {
-	return slices.ContainsFunc(it.Legs, asideRailLeg)
-}
-
-func asideRailLeg(l railLeg) bool { return l.Unsure || checkRailLeg(l) }
-
-// checkRailLeg is a ride that can be part of any journey to check, with changes:
-// not so an unsure bus.
-func checkRailLeg(l railLeg) bool { return l.Holiday != 0 || reservedTrain(l.Agency, l.Line) }
-
 func asideItinObj(it *Obj) bool {
 	return slices.ContainsFunc(listOf(it.Get("legs")), func(x any) bool {
 		l, _ := x.(*Obj)
 		return l != nil && (truthy(l.Get("unconfirmed")) || truthy(l.Get("holiday")) || reservedTrain(l.Str("agencyId"), legLine(l)))
 	})
-}
-
-func sureRailItins(itins []railItin) []railItin {
-	return slices.DeleteFunc(slices.Clone(itins), asideRailItin)
-}
-
-// settlesTrip is whether a journey answers a trip as far as its timetable goes: it
-// is only not certain because of the day. A wider search has the same doubt.
-func settlesTrip(it railItin) bool {
-	return !slices.ContainsFunc(it.Legs, func(l railLeg) bool {
-		return l.Unsure || reservedTrain(l.Agency, l.Line) || l.Holiday >= legHolidayOf(rideSection)
-	})
-}
-
-func sureRailLegs(legs []railLeg) []railLeg {
-	if !slices.ContainsFunc(legs, asideRailLeg) {
-		return legs
-	}
-	return slices.DeleteFunc(slices.Clone(legs), asideRailLeg)
-}
-
-// addAside puts beside the sure journeys the best ones to check that no sure
-// one beats, in the order of the preference.
-func addAside(sure, all []railItin, preference string) []railItin {
-	out := slices.Clone(sure)
-	added, unsureAdded := 0, false
-	for _, c := range all {
-		if added == railAsideMax && len(sure) > 0 || !asideRailItin(c) || slices.ContainsFunc(sure, func(k railItin) bool {
-			return k.Leave >= c.Leave && k.Arrive <= c.Arrive && len(k.Legs) <= len(c.Legs) && k.WalkM <= c.WalkM
-		}) {
-			continue
-		}
-		if slices.ContainsFunc(c.Legs, func(l railLeg) bool { return l.Unsure }) {
-			// One is enough to know, and only when it would be sooner.
-			if unsureAdded || len(c.Legs) > 1 || slices.ContainsFunc(sure, func(k railItin) bool { return k.Arrive <= c.Arrive+railUnsureGain }) {
-				continue
-			}
-			unsureAdded = true
-		}
-		out = append(out, c)
-		added++
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if preference == "least_walking" && out[i].WalkM != out[j].WalkM {
-			return out[i].WalkM < out[j].WalkM
-		}
-		return out[i].Arrive < out[j].Arrive
-	})
-	return out
-}
-
-// combineRailAside is combineRailLegs with the journeys to check added beside
-// its answer. The two lists are reordered: the sure rides first.
-func combineRailAside(first, second []railLeg, origins, dests map[string]railEnd, depart int64, speed, maxWalk float64, preference string) (sure, all []railItin) {
-	combine := func(first, second []railLeg) []railItin {
-		if len(first) == 0 {
-			return nil
-		}
-		return combineRailLegs(first, second, origins, dests, depart, speed, maxWalk, preference)
-	}
-	f, s := asideLast(first), asideLast(second)
-	sure = combine(first[:f], second[:s])
-	if f == len(first) && s == len(second) {
-		return sure, sure
-	}
-	// Only what has a ride to check in it is still to be worked out.
-	var more []railItin
-	if slices.ContainsFunc(first[f:], checkRailLeg) || slices.ContainsFunc(second[s:], checkRailLeg) {
-		more = append(combine(first[f:], second), combine(first[:f], second[s:])...)
-	} else {
-		more = combine(first[f:], nil) // unsure buses, and those are offered without changes
-	}
-	return sure, addAside(sure, pickRailItins(append(slices.Clone(sure), more...), preference), preference)
-}
-
-// asideLast puts the rides to check after the others, which keep their order, and
-// tells how many of those there are. The lists are large and few are to check.
-func asideLast(legs []railLeg) int {
-	n := slices.IndexFunc(legs, asideRailLeg)
-	if n < 0 {
-		return len(legs)
-	}
-	var aside []railLeg
-	for i := n; i < len(legs); i++ {
-		if asideRailLeg(legs[i]) {
-			aside = append(aside, legs[i])
-		} else {
-			legs[n] = legs[i]
-			n++
-		}
-	}
-	copy(legs[n:], aside)
-	return n
 }
 
 // setAside moves the journeys to check out of a finished answer into a list of

@@ -13,6 +13,10 @@ import (
 	"time"
 )
 
+// railSamePlatformM is how far apart two platforms can be before the change
+// between them is a walk of its own.
+const railSamePlatformM = 100.0
+
 type journeyNet struct {
 	ops    []*netTimetable
 	broken []error // of the timetables that could not be read

@@ -558,9 +558,18 @@ func TestPlanSpatialMapIncludesSuppressedGTFSBusStops(t *testing.T) {
 			t.Fatalf("suppressed gencat_bus stop leaked into nearbyCatalogStops: %s", toJSON(o))
 		}
 	}
-	// Planner endpoint lookup DOES find the suppressed GTFS-backed gencat_bus stop.
-	ends := railEndsFor("Mataró Parc", 41.5546, 2.4313, true, 2000)
-	if _, ok := ends[gencatBusAgencyID+"\x00PF08121098"]; !ok {
-		t.Fatalf("expected railEndsFor to include suppressed gencat_bus stop PF08121098, got %+v", ends)
+	// The planner looks at the timetables, and does have it.
+	at := func(clock int64) int64 { return dayAt(2026, 12, 22, 8, 0).Unix() + clock }
+	tt, _ := importRailPlanTB(t, t.TempDir(), gencatBusAgencyID, feedsOfRides([]railLeg{{Agency: gencatBusAgencyID, Trip: "t", Line: "L0498",
+		BoardStop: "PF08121098", BoardLat: 41.5549, BoardLon: 2.4320, AlightStop: "PF08019210", AlightLat: 41.3865, AlightLon: 2.1670,
+		Board: at(0), Alight: at(3600)}})[gencatBusAgencyID])
+	n, err := packTimetable(t.Context(), gencatBusAgencyID, tt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	net, found := newJourneyNet([]*netTimetable{n}), ""
+	net.around(41.5546, 2.4313, 2000, func(stop int32, _ float64) { found += net.stop(stop).id })
+	if found != "PF08121098" {
+		t.Fatalf("the planner finds %q near the point", found)
 	}
 }

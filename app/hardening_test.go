@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1336,8 +1337,8 @@ func TestRailPlanFanOutRecoversPanics(t *testing.T) {
 		if !errors.Is(err, errRecoveredPanic) {
 			t.Fatalf("expected errRecoveredPanic from railPlanOp, got %v", err)
 		}
-		if !strings.Contains(logBuf.String(), "[RailPlan:query] Recovered panic:") {
-			t.Fatalf("expected RailPlan:query panic log, got:\n%s", logBuf.String())
+		if !strings.Contains(logBuf.String(), "[Planner:pack] Recovered panic:") {
+			t.Fatalf("expected Planner:pack panic log, got:\n%s", logBuf.String())
 		}
 
 		// Clear poisoned handle so railTT reopens real SQLite DB and verify subsequent query succeeds.
@@ -1351,14 +1352,14 @@ func TestRailPlanFanOutRecoversPanics(t *testing.T) {
 		}
 	})
 
-	t.Run("railPlanOp midQuery recovers panic in 3-leg fallback", func(t *testing.T) {
+	t.Run("railPlanOp answers when the timetable of another operator is broken", func(t *testing.T) {
 		var logBuf syncLogBuffer
 		origLog := log.Writer()
 		log.SetOutput(&logBuf)
 		defer log.SetOutput(origLog)
 
 		k := setupRailPlanTestEnv(t, "fgc", baseFeed)
-		// Register a renfe_rodalies stop at BCN_C coordinates so bridgeStopsForSecond includes renfe_rodalies.
+		// Another operator, whose timetable cannot be read, passes by BCN_C.
 		rodOp := &rtCatalogOp{
 			AgencyID: "renfe_rodalies",
 			Mode:     "rail",
@@ -1388,25 +1389,22 @@ func TestRailPlanFanOutRecoversPanics(t *testing.T) {
 
 		args := O(
 			"from", O("typed", "Estacio Alpha", "name", "Estacio Alpha", "lat", 41.3850, "lon", 2.1700, "hasPoint", true),
-			"to", O("typed", "Estacio Delta", "name", "Estacio Delta", "lat", 41.4500, "lon", 2.2300, "hasPoint", true),
+			"to", O("typed", "Estacio Beta", "name", "Estacio Beta", "lat", 41.3990, "lon", 2.1700, "hasPoint", true),
 			"departUnix", float64(dayDepart),
 			"walkingSpeed", 80.0,
 			"maxWalkingDistance", 2000.0,
 			"preference", "fastest",
 		)
 		res, err := k.railPlanOp(context.Background(), args)
-		if err != nil {
-			t.Fatalf("expected railPlanOp 3-leg fallback to recover cleanly, got err=%v", err)
+		if err != nil || len(res.(*Obj).Arr("itineraries")) == 0 {
+			t.Fatalf("expected the other operator to answer, got err=%v", err)
 		}
-		if res == nil {
-			t.Fatal("expected non-nil response after recovered midQuery panic")
-		}
-		if !strings.Contains(logBuf.String(), "[RailPlan:midQuery] Recovered panic:") {
-			t.Fatalf("expected RailPlan:midQuery panic log, got:\n%s", logBuf.String())
+		if !strings.Contains(logBuf.String(), "[Planner:pack] Recovered panic:") {
+			t.Fatalf("expected Planner:pack panic log, got:\n%s", logBuf.String())
 		}
 	})
 
-	t.Run("expandRailEnds recovers panic and preserves surviving agency platforms", func(t *testing.T) {
+	t.Run("the platforms of a station stay when another timetable is broken", func(t *testing.T) {
 		var logBuf syncLogBuffer
 		origLog := log.Writer()
 		log.SetOutput(&logBuf)
@@ -1430,21 +1428,21 @@ func TestRailPlanFanOutRecoversPanics(t *testing.T) {
 				"ALL,1,1,1,1,1,1,1,20260101,20261231\n",
 		}
 		k := setupRailPlanTestEnv(t, "fgc", feedWithPlatforms)
-		injectNilDB(t, k, "rodalies")
+		injectNilDB(t, k, "renfe_rodalies")
 
-		ends := map[string]railEnd{
-			"fgc\x00ST_ALPHA":    {Agency: "fgc", StopID: "ST_ALPHA", Name: "Estacio Alpha"},
-			"rodalies\x00ROD_01": {Agency: "rodalies", StopID: "ROD_01", Name: "Rodalies Broken"},
+		net, err := k.railTT.journeys.get(context.Background(), k.railTT)
+		if err != nil || len(net.broken) != 1 {
+			t.Fatalf("net %v, broken %v", err, net)
 		}
-		expanded := k.expandRailEnds(context.Background(), ends)
-		if !strings.Contains(logBuf.String(), "[RailPlan:expandEnds] Recovered panic:") {
-			t.Fatalf("expected RailPlan:expandEnds panic log, got:\n%s", logBuf.String())
+		if !strings.Contains(logBuf.String(), "[Planner:pack] Recovered panic:") {
+			t.Fatalf("expected Planner:pack panic log, got:\n%s", logBuf.String())
 		}
-		if _, ok := expanded["fgc\x00P_A1"]; !ok {
-			t.Fatalf("expected surviving agency platform fgc/P_A1 in expanded map, got %v", expanded)
+		var platforms []string
+		for _, stop := range net.station("fgc", "ST_ALPHA") {
+			platforms = append(platforms, net.stop(stop).id)
 		}
-		if _, ok := expanded["fgc\x00P_A2"]; !ok {
-			t.Fatalf("expected surviving agency platform fgc/P_A2 in expanded map, got %v", expanded)
+		if !slices.Equal(platforms, []string{"P_A1", "P_A2"}) {
+			t.Fatalf("expected the platforms of fgc/ST_ALPHA, got %v", platforms)
 		}
 	})
 }

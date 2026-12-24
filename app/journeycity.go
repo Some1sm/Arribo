@@ -83,7 +83,7 @@ func (n *netTimetable) onCity(day time.Time) *netDay {
 		return d
 	}
 	active[service] = true
-	n.fill(d, active)
+	n.fill(d, [][]bool{active}, nil)
 	for i := range n.patterns {
 		p := &n.patterns[i]
 		line := n.routes[p.route].line

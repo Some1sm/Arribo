@@ -50,9 +50,24 @@ rows reach Go. An old file is refused at start; `arribo migrate` converts it
 - **Catalogue search** (`catalogsearch.go`): one index of every operator's
   lines and stops, rebuilt when a feed changes and read without the `World`
   lock. The rail planner and the nearby stops use it too.
-- **Planner** (`planner_candidates.go`, `planner_times.go`, `planner_rank.go`,
-  `planner_stops.go`): typed values from candidate to ranking; the `Obj` of the
-  answer is only built for the journeys that are returned.
+- **Planner inside Mataró** (`planner_candidates.go`, `planner_times.go`,
+  `planner_rank.go`, `planner_stops.go`): typed values from candidate to ranking;
+  the `Obj` of the answer is only built for the journeys that are returned.
+- **Planner for everywhere else** (`journey*.go`), in the worker:
+  - `journeynet.go` packs a timetable: stops, patterns of stops, and for each trip its
+    start and a shared list of offsets. A day is lanes of trips that do not overtake
+    each other; six days per operator are kept.
+  - `journeylinks.go` joins the operators: one number per stop, and the walks between
+    stops up to 400 m. A new file replaces its operator's part only.
+  - `journeybound.go` works out from the destination back the least time from every stop,
+    without waiting; `journeysearch.go` (RAPTOR: one round per ride) leaves out at once
+    what cannot arrive in time. It keeps, at each stop, every way that no other beats in
+    time, walking and certainty.
+  - `journeyrules.go`: lines two operators publish, one-way stops, closures, notices,
+    booked trains, and the live delays and cancellations.
+  - `journeyplan.go` asks for one ride, then two, three and five: each answer limits how
+    far the next step looks. Then it chooses what to show and writes it.
+  - `journeycity.go` puts Mataró's own buses in.
 
 ## Catalonia & Platform Extensions
 

@@ -7,6 +7,7 @@ package main
 
 import (
 	"math"
+	"os"
 	"slices"
 	"sync"
 )
@@ -89,57 +90,43 @@ func (c *railCover) passes(agency string, s railStop) []coverSpan {
 	return out
 }
 
-// settleTwins drops the rides of a line published twice that another operator
-// has too: the same places at about the same time. An unsure one stays only
-// when it goes straight to the destination.
-func settleTwins(legs []railLeg, dests map[string]railEnd) []railLeg {
-	from, to := int64(math.MaxInt64), int64(math.MinInt64)
-	for i := range legs {
-		if legs[i].Twin {
-			from, to = min(from, legs[i].Board), max(to, legs[i].Board)
-		}
+// plannerSuppressedLinesForAgency returns the route codes for agency
+// that are suppressed in the shared bus deduplication snapshot AND whose
+// superseding higher-precedence operator also participates in railPlanOperators
+// with a loaded local SQLite timetable, each with that operator. Returns nil when nothing is suppressed.
+func plannerSuppressedLinesForAgency(agency string) map[string]string {
+	dedup := getBusDedupSnapshot()
+	if dedup == nil {
+		return nil
 	}
-	if from > to {
-		return legs
+	agSuppressed := dedup.byAgency[agency]
+	if len(agSuppressed) == 0 {
+		return nil
 	}
-	// The rides of each stretch of time, to look at three stretches for each other ride.
-	const stretch = railSameBusSec
-	twins := make([][]int32, (to-from)/stretch+3)
-	for i := range legs {
-		if legs[i].Twin {
-			at := (legs[i].Board-from)/stretch + 1
-			twins[at] = append(twins[at], int32(i))
-		}
+	planOps := railPlanOperators()
+	planOpSet := make(map[string]bool, len(planOps))
+	for _, op := range planOps {
+		planOpSet[op.ID] = true
 	}
-	const near = railCoverM / 110000
-	drop := make([]bool, len(legs))
-	for i := range legs {
-		k := &legs[i]
-		if k.Twin || k.Board < from-stretch || k.Board > to+stretch {
-			continue
-		}
-		at := (k.Board - from + stretch) / stretch
-		for _, group := range twins[max(at-1, 0):min(at+2, int64(len(twins)))] {
-			for _, j := range group {
-				l := &legs[j]
-				if !drop[j] && l.Agency != k.Agency && max(k.Board-l.Board, l.Board-k.Board) <= railSameBusSec &&
-					math.Abs(k.BoardLat-l.BoardLat) < near && math.Abs(k.AlightLat-l.AlightLat) < near &&
-					distM(k.BoardLat, k.BoardLon, l.BoardLat, l.BoardLon) <= railCoverM &&
-					distM(k.AlightLat, k.AlightLon, l.AlightLat, l.AlightLon) <= railCoverM {
-					drop[j] = true
+	winnerHasTT := make(map[string]bool, 4)
+	var suppressed map[string]string
+	for routeCode, winner := range agSuppressed {
+		hasTT, checked := winnerHasTT[winner]
+		if !checked {
+			if planOpSet[winner] {
+				if fi, err := os.Stat(gtfsTimetablePath(winner)); err == nil && !fi.IsDir() {
+					hasTT = true
 				}
 			}
+			winnerHasTT[winner] = hasTT
 		}
+		if !hasTT {
+			continue
+		}
+		if suppressed == nil {
+			suppressed = make(map[string]string, len(agSuppressed))
+		}
+		suppressed[routeCode] = winner
 	}
-	kept := legs[:0]
-	for i, l := range legs {
-		if l.Unsure && !drop[i] {
-			_, straight := dests[l.Agency+"\x00"+l.AlightStop]
-			drop[i] = !straight
-		}
-		if !drop[i] {
-			kept = append(kept, l)
-		}
-	}
-	return kept
+	return suppressed
 }

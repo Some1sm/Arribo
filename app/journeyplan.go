@@ -8,7 +8,6 @@ import (
 	"cmp"
 	"context"
 	"math"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -25,8 +24,6 @@ const (
 	journeyNearSec    = 120
 	journeyLongSec    = 3600
 )
-
-var journeyPlanner = os.Getenv("ARRIBO_JOURNEYS") == "1"
 
 // journeyPlace is one end of the trip.
 type journeyPlace struct {
@@ -69,8 +66,16 @@ func (k *Worker) journeyPlaceOf(ctx context.Context, net *journeyNet, o *Obj, li
 	if !truthy(o.Get("explicitPoint")) {
 		for _, e := range railEndsNamed(ranOut, o.Str("typed"), lat, lon, hasPoint) {
 			for _, stop := range net.station(e.Agency, e.StopID) {
-				if usable(stop) {
-					p.add(net, stop, 0, railEnd{})
+				if !usable(stop) {
+					continue
+				}
+				p.add(net, stop, 0, railEnd{})
+				// The stops across the square are where one can start too.
+				s := net.stop(stop)
+				for _, w := range net.walks[net.walkFrom[stop]:net.walkFrom[stop+1]] {
+					if m := float64(w.metres); m <= limit && usable(w.to) {
+						p.add(net, w.to, m, railEnd{PointLat: s.lat, PointLon: s.lon, PointName: s.name})
+					}
 				}
 			}
 		}
@@ -403,8 +408,9 @@ func (n *netTimetable) nameTrip(ctx context.Context, r *journeyRide, l *railLeg)
 	})
 }
 
-// journeysOp is railPlanOp with the search over all timetables.
-func (k *Worker) journeysOp(ctx context.Context, args *Obj) (any, error) {
+// railPlanOp answers the planner: args carry both endpoints, the departure in unix
+// seconds, walking speed and limit, and the preference.
+func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -495,12 +501,19 @@ func (k *Worker) journeysOp(ctx context.Context, args *Obj) (any, error) {
 // acrossTown is whether a trip between two points is too short for these timetables:
 // one inside Mataró by day is its own buses' (planner.go).
 func acrossTown(args *Obj, from, to *journeyPlace, depart int64) bool {
-	for _, p := range []*journeyPlace{from, to} {
-		for _, e := range p.stops {
-			if e.WalkM == 0 {
-				return false // from a stop, or a named station
+	named := false // a stop of these timetables, or a station
+	for i, p := range []*journeyPlace{from, to} {
+		for stop, e := range p.stops {
+			if e.WalkM == 0 && e.Agency != mataroAgency.ID {
+				named = true
+				if same, both := to.stops[stop]; i == 0 && both && same.WalkM == 0 {
+					return true // from a station to itself
+				}
 			}
 		}
+	}
+	if named {
+		return false
 	}
 	f, t := args.ObjAt("from"), args.ObjAt("to")
 	fLat, fLon := jsNumber(f.Get("lat")), jsNumber(f.Get("lon"))
