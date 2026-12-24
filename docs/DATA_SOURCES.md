@@ -47,7 +47,7 @@ Requests an anonymous visitor's browser makes, open data, or endpoints of an API
 | --- | --- | --- | --- |
 | **TRAM T1–T6** | `GET https://opendata.tram.cat/api/v1/activevehicles?networkId={1\|2}` (official, same keys) | Vehicle id, last and next stop, delay in seconds | Called; the feeds in use already give all of it |
 | **Town buses of Abrera and Esparreguera** (Monbus) | The same call as the other Monbus lines (section 1), stops `AB1`… and `BU02`… of its pages `urbano-abrera` and `urbano-esparreguera` | Live times and delay | **In use since 24 December 2026** (`L1114` and `ABR-Urbà`). At 6:57–7:00 that day bus 4010 was on Abrera's 6:30 trip and got nearer in every answer, with stops and times equal to the timetable's. By day (23 December, 12:05) Abrera had one bus followed live, with its trip and delay. |
-| **liO** `LIO_395`, `LIO_566`, `LIO_569` | GTFS-RT positions of liO on `data.gouv.fr` (resource `3a40f4e7-3068-43d2-9cd1-7b33cb0c2fe5`), ODbL | **GPS** with trip and time | By day (23 December, 12:05–13:05, seven looks) the feed had 132–214 vehicles: `566` in six of them and `569` in three, each with its trip, and moving. `395` was in none. Not in use |
+| **liO** `LIO_395`, `LIO_566`, `LIO_569` | GTFS-RT positions of liO on `data.gouv.fr` (resource `3a40f4e7-3068-43d2-9cd1-7b33cb0c2fe5`), ODbL | **GPS** with trip and time | By day (23 December, 12:05–13:05, seven looks) the feed had 132–214 vehicles: `566` in six of them and `569` in three, each with its trip, and moving. `395` was in none. **Not in use, and not to be asked:** the robots.txt of the host that serves it closes everything (seen on 24 December); ask liO first |
 
 **Coming by law.** Decret llei 5/2026, of 28 April (DOGC 9656, 30.4.2026), article 3.1, asks every interurban operator that wants its concession extended to commit to two things within 8 months at most: (h) a fleet system giving arrival predictions and vehicle positions to passengers, and (i) automatic feeds to the Generalitat in GTFS or Transmodel, NeTEx and SIRI, which "will be part of the open data of T-Mobilitat" for anyone to reuse. That is the way to the companies with no public source at all (Alsina Graells, Plana, TEISA, HIFE and others). The T-mobilitat open feed has none of them yet: its trip updates are TMB 751, AMB 709, Rodalies 70, FGC 64, and `vehicle_positions` answers 404.
 
@@ -84,6 +84,31 @@ So the time at the **next** stop places a vehicle well, and the time at a stop f
 
 ## 3. Verified Static-Only / Credential-Walled Catalonia Operators (2026-12-21 Audit; line counts 2026-12-22)
 
+**Looked at again company by company on 24 December 2026, 6:00–6:15.** Only pages open to anyone, robots.txt obeyed, nothing behind a password. The one new source is Monbus' town buses (section 2). A letter asking each company for its data is ready in [requests/](requests/README.md).
+
+| Company | Addresses looked at | Result |
+| --- | --- | --- |
+| ALSA, Alsina Graells | `www.alsa.com/regionales/cataluna`, `www.alsa.es`, `www.alsa.cat` | A page that keeps robots out, a redirect to itself, no such host. Nothing public found elsewhere |
+| Cots Alsina | `www.cotsalsina.com`: front, `/horaris-servei-regular/`, `/transport-public-regular-i-a-demanda/` | Nothing public: timetables in PDF. The on-demand lines are followed in an app with an account |
+| TGO, Masats (Direxis) | `tg.direxis.es`: front, `/linies-i-horaris/`, `/horaris/tgo/`, `/horaris/masatstg/` | Nothing public; times only in their GeoActio apps |
+| Montferri (also Piera's town buses) | `montferri.com`, `/linies-regulars/` | Nothing public; its app is GeoActio's |
+| Autocorb | `www.autocorb.com`, `/horaris/` | Nothing public; its app is GeoActio's |
+| Soler i Sauret | `solerisauret.com`, `/cercador/horaris/` | Its map asks for a password (GeoActio) |
+| TUS Sabadell | `www.sabadell.cat/autobusos-urbans`, the city's map and open data | Nothing public |
+| TMESA Terrassa | `tmesa.com`, `opendata.terrassa.cat/dataset/transports-publics-de-terrassa` | Stops and lines only. Its robots.txt closes the stop pages, so they were not opened |
+| TEISA, with Estarriol, Olot, Roses, Banyoles and Castelló d'Empúries | `teisa-bus.com`: front, `/ca/bus-urba`, `bus-urba-castello-empuries`, `horaris`, `informacio-serveis` | Nothing public; only its app (mybuslive) |
+| HIFE | `hife.es/servicios-urbanos/`: Tortosa, Amposta, Torredembarra, Cubelles, Roquetes, la Ràpita, Calafell, Valls | Only Calafell links to a tracker, already in use. The site's texts mention a notice about a Tortosa bus (`tortosa_bus_warning`), so ask |
+| Autocars del Penedès | `autocarsdelpenedes.com` | "Localitza bus" asks for an account, and its page draws stops, not buses |
+| Cintoi (BusGarraf) | `busgarraf.cat`, `api.busgarraf.cat/v1/api/buscador/` | Open timetable and incident notices; no buses or predictions |
+| Agramunt, Gamón, Barrera, Hilarienca, Balliu, Ízaro | `autocarsagramunt.com`, `autocarsgamon.com`, `autocarsbarrera.com`, `hispanohilarienca.com`, `balliusl.com`, `autocaresizaro.com` | Nothing public: timetables, an empty page, or only pages with a login |
+| La Hispano Llacunense, Serveis Turístics Gabriel | Searched by name | No website found |
+| EMT Tarragona | `emtanemambtu.cat`: front, `/about/detalldelineas/?linecode=54`, `/templatestopsline/` | Nothing public: waiting times only in its app |
+| liO (`LIO-395`, `LIO-566`, `LIO-569`) | `transport.data.gouv.fr/datasets/reseau-lio-occitanie` | Published there as open data (ODbL), but the host that serves it (`lio.2cloud.app`) closes everything to robots. Not used: ask liO |
+
+The other town networks (Martorell, Vilafranca, el Vendrell, Berga, Súria, Puigcerdà, Vandellòs, Móra, Mont-roig, la Bisbal) were only searched by name, and nothing came up.
+
+**From the audit of 21 December:**
+
 Exhaustive live probes (Pass 1 & Pass 2) confirmed no unauthenticated public real-time feed exists for the following operators/aggregators:
 
 - **Central / Regional Aggregators:**
@@ -113,7 +138,7 @@ Exhaustive live probes (Pass 1 & Pass 2) confirmed no unauthenticated public rea
 The feeds above say what is *asked for*. This is what came back on a working afternoon. Current figures, by provider and line: [TRACKING.md](TRACKING.md).
 
 - **Next stop and direction of the buses with GPS** (AMB app, Sagalés, HIFE) are worked out in `app/nextstop.go` from how the bus moves along its route, and shown with the distance, not a time. The direction in the AMB app's data cannot be used: it was the wrong one for 35 of 63 buses followed on 2026-12-22, and the first stop in AMB's trip updates is seldom the next one.
-- **AMB app GPS** is the widest source of bus positions: about 626 `amb` buses on some 110 lines, 71 `moventis_sarbus` buses on 27 lines, 41 `moventis` buses on 19 lines and 37 `gencat_bus` buses on 15 lines. It depends on an unofficial key. Only `moventis` turns these positions into delays; for the others they are just drawn on the map.
+- **AMB app GPS** is the widest source of bus positions: about 626 `amb` buses on some 110 lines, 71 `moventis_sarbus` buses on 27 lines, 41 `moventis` buses on 19 lines and 37 `gencat_bus` buses on 15 lines. It depends on an unofficial key. Only `moventis` turned these positions into delays that day. Since 24 December 2026 so do `moventis_sarbus`, `moventis_valles` and `gencat_bus` when the bus's trip is known (`app/gpstrips.go`); `amb` uses them for the arrival times it shows.
 - **Sagalés** gives about 200 buses with GPS on about 100 lines, each with its own delay.
 - **Estimated positions** (from arrival predictions): 41 buses for Girona, 9–13 for Lleida (before its stops and its place in the queue were fixed the same evening), 23 for Reus, plus the TRAM and TMB metro L1–L5 and L11. Metro L9, L10 and the Montjuïc funicular have no predictions.
 - **TMB** gave no delays that afternoon. Since that evening its buses have them, from T-mobilitat's open data: 649 trips on 85 lines at 21:35, 416 of them drawn. The metro still has none.

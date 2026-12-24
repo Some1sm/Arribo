@@ -33,7 +33,7 @@ const never = () => '';
 const METRO = new Set(['L1', 'L2', 'L3', 'L4', 'L5', 'L11']);
 const TEISA = new Set(['L0968', 'L1383', 'L1665', 'L1800', 'L2021']);
 // Lines of the public "Temps real" pages of Monbus.
-const MONBUS = new Set(['L0087', 'L0220', 'L0256', 'L0309', 'L0361', 'L0371', 'L0373', 'L0382', 'L0531', 'L0568', 'L1110',
+const MONBUS = new Set(['L0087', 'L1114', 'L0220', 'L0256', 'L0309', 'L0361', 'L0371', 'L0373', 'L0382', 'L0531', 'L0568', 'L1110',
   'L1492', 'L1605', 'L1625', 'L1792', 'L1793', 'L1893', 'L1990', 'L2159', 'L2268']);
 
 const PROVIDERS = {
@@ -70,8 +70,8 @@ const PROVIDERS = {
   moventis_sarbus: {
     live: asked, history: 'file, 7 days',
     positions: 'GPS from the AMB app; else estimated from the predictions at up to 8 hub stops',
-    delays: 'only from the predictions at the hub stops, so very few',
-    next: 'There is GPS, but it is not used for delays: matching it to the timetable would give this network real punctuality.',
+    delays: 'where the GPS says the bus is against its trip in the timetable, when only one trip fits; else the predictions at the hub stops',
+    next: 'The GPS depends on an unofficial AMB key that can stop working. On the lines with a bus every few minutes two trips fit equally well, and then nothing is recorded.',
   },
   moventis_sarfa: {
     live: asked, history: 'file, 7 days',
@@ -99,14 +99,14 @@ const PROVIDERS = {
   },
   moventis_valles: {
     live: asked, history: 'file, 7 days',
-    positions: 'estimated from the predictions at up to 12 hub stops',
-    delays: 'none',
+    positions: 'GPS from the AMB app; else estimated from the predictions at up to 12 hub stops',
+    delays: 'where the GPS says the bus is against its trip in the timetable, when only one trip fits',
     next: 'Almost everything moved to `moventis_sarbus`; it only fills in lines that feed leaves out.',
   },
   amb: {
     live: always, history: 'file, 7 days',
     positions: 'GPS of the buses from the AMB app (unofficial key); AMB\'s open feed has no positions',
-    delays: 'predicted times of the open feed (GTFS-RT) against the timetable',
+    delays: 'predicted times of the open feed (GTFS-RT) against the timetable; the arrival times shown come from the GPS when the bus\'s trip is known',
     next: 'The next stop and the direction are worked out from how the bus moves, since the direction in the feed is often the wrong one. Delays still come from predictions, and AMB\'s contain phantom trips.',
   },
   tmb: {
@@ -146,14 +146,16 @@ const PROVIDERS = {
     next: 'No GPS source known.',
   },
   gencat_bus: {
-    live: (code, id) => (MONBUS.has(id) ? 'always' : TEISA.has(id) ? 'asked' : ''), history: 'none',
+    live: (code, id) => (MONBUS.has(id) ? 'always' : TEISA.has(id) ? 'asked' : ''), history: 'file, 7 days',
     positions: 'none of its own; GPS from the AMB app for the lines that enter the Barcelona area; estimated from the predictions of its website for Monbus',
-    delays: 'only Monbus: the delay its website gives',
-    next: 'The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus is the first with one.',
+    delays: 'Monbus: the delay its website gives; the lines in the AMB app: where the GPS says the bus is against its trip in the timetable',
+    next: 'The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus is the first with one; what the others have was looked at company by company on 24 December 2026 (docs/DATA_SOURCES.md, section 3).',
   },
   atm_urban: {
-    live: (code) => (code.startsWith('CAL-') ? 'always' : ''), history: 'none', positions: 'Calafell: GPS from the HIFE website (unofficial), every 24 s; none for the others', delays: 'none',
-    next: 'Town networks with timetables only, except Calafell; no public source found for the others. The HIFE website gives no trip, so Calafell has no delays.',
+    live: (code) => (code.startsWith('CAL-') || code === 'ABR-Urbà' ? 'always' : ''), history: 'file, 7 days',
+    positions: 'Calafell: GPS from the HIFE website (unofficial), every 24 s; Abrera: estimated from the predictions of the Monbus website; none for the others',
+    delays: 'Calafell: where the GPS says the bus is against its trip in the timetable; Abrera: the delay the Monbus website gives',
+    next: 'Town networks with timetables only, except Calafell and Abrera; no public source found for the others.',
   },
   emt_tarragona: {
     live: never, history: 'none', positions: 'none', delays: 'none',
@@ -170,7 +172,7 @@ const PROVIDERS = {
   rubibus: {
     live: always, history: 'file, 7 days',
     positions: 'GPS from the operator\'s public website (unofficial), about once a minute',
-    delays: 'the website\'s predictions against the timetable',
+    delays: 'where the GPS says the bus is against its trip in the timetable; the website\'s own times are not used for them',
     next: 'The website gives no bus numbers, so a bus cannot be followed from one day to the next and lost signal is not studied.',
   },
 };
@@ -211,6 +213,7 @@ const SPEEDS = {
   fgc: 'from the GPS (published every 2-3 minutes), kept in the database per day',
   moventis: `from the AMB app's GPS, ${WEEKS}`,
   moventis_sarbus: `from the AMB app's GPS, ${WEEKS}`,
+  moventis_valles: `from the AMB app's GPS, ${WEEKS}`,
   gencat_bus: `only the lines in the AMB app, ${WEEKS}`,
   amb: `from the AMB app's GPS, ${WEEKS}`,
   sagales: `from its GPS, ${WEEKS}; no timetable to compare them with`,
