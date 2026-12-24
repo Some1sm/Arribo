@@ -1506,6 +1506,7 @@ func (s *Server) buildRoutes() {
 	s.get(p("/api/mataro/stops/nearby", "/api/mataro/nearby", "/api/stops/nearby"), s.hNearby)
 	s.get(p("/api/hub/connections"), s.hHubConnections)
 	s.get(p("/api/mataro/plan", "/api/plan"), s.hPlan)
+	s.get(p("/api/plan/live"), s.hPlanLive)
 	s.get(p("/api/mataro/line/:lineId/traffic"), s.hTraffic)
 	s.get(p("/api/disruptions"), s.hDisruptions)
 	s.get(p("/api/vehicles"), s.hVehicles)
@@ -2402,6 +2403,7 @@ func (s *Server) hPlan(q *xreq, res *xres) error {
 	if err == nil {
 		err = tryJS(func() {
 			finalizePlanWithRail(plan, railItins, rail, jsString(or(qv(q, "preference"), "fastest")))
+			addCityAround(plan, departMs)
 			res.json(plan)
 		})
 	}

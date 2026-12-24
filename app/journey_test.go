@@ -23,6 +23,9 @@ func randomRides(r *rand.Rand, base int64) ([]railLeg, []string) {
 	var ids []string
 	for i := range stops {
 		stops[i] = stop{fmt.Sprintf("S%02d", i), 41.40 + r.Float64()*0.02, 2.10 + r.Float64()*0.03}
+		if i%3 > 0 { // some in a row, each near the one before
+			stops[i].lat, stops[i].lon = stops[i-1].lat+r.Float64()*0.003, stops[i-1].lon+r.Float64()*0.003
+		}
 		ids = append(ids, stops[i].id)
 	}
 	var rides []railLeg
@@ -91,7 +94,7 @@ func everyWay(net *journeyNet, days [][]*netDay, from, to []journeyEnd, depart, 
 										}
 										for _, w := range net.walks[net.walkFrom[stop]:net.walkFrom[stop+1]] {
 											if m := h.metres + int64(w.metres); m <= limit {
-												add(next, w.to, here{at + railChangeSec + walk(int64(w.metres)), m})
+												add(next, w.to, here{at + int64(net.between(stop, w.to)) + walk(int64(w.metres)), m})
 											}
 										}
 									}
@@ -111,7 +114,7 @@ func TestJourneysAgainstEveryWay(t *testing.T) {
 	base := dayAt(2026, 12, 22, 9, 0).Unix()
 	const speed = 80.0
 	answers := 0
-	for seed := range int64(40) {
+	for _, seed := range append(slices.Collect(seq64(40)), 628) { // 628: who gets there on foot does not walk on
 		r := rand.New(rand.NewSource(seed))
 		rides, ids := randomRides(r, base)
 		dir, feeds := t.TempDir(), feedsOfRides(rides)
@@ -139,7 +142,7 @@ func TestJourneysAgainstEveryWay(t *testing.T) {
 					for _, w := range net.walks[net.walkFrom[stop]:net.walkFrom[stop+1]] {
 						i := slices.IndexFunc(out, func(e journeyEnd) bool { return e.stop == w.to })
 						if i < 0 {
-							out = append(out, journeyEnd{w.to, metres + int32(w.metres)})
+							out = append(out, journeyEnd{stop: w.to, metres: metres + int32(w.metres)})
 						} else {
 							out[i].metres = min(out[i].metres, metres+int32(w.metres))
 						}
@@ -189,9 +192,19 @@ func TestJourneysAgainstEveryWay(t *testing.T) {
 						t.Fatalf("seed %d: ride %d of %+v cannot be taken", seed, i, o)
 					}
 					if i+1 < len(o.rides) {
-						ready = alight + railChangeSec + int64(s.walk(o.rides[i+1].metres-ride.metres))
+						next := &o.rides[i+1]
+						ready = alight + int64(net.between(s.stopAt(&ride, ride.alight), s.stopAt(next, next.board))) + int64(s.walk(next.metres-ride.metres))
 					}
 				}
+			}
+			// Who leaves later finds the best way too, though the search knows of the first.
+			later := int32(1800 + r.Intn(3600))
+			longest := pool.longest()
+			pool.leaving(later, min(pool.fewest(), journeyMaxRides), journeyMaxRides)
+			want = everyWay(net, days, from, to, depart+int64(later), int64(limit), journeyMaxRides, speed)
+			if soonest := want[journeyMaxRides]; soonest <= depart+int64(later+min(longest, journeyHorizon)) &&
+				(pool.first == nil || depart+int64(pool.first.arrive)-journeyGainSec*(journeyMaxRides-1) > soonest) {
+				t.Fatalf("seed %d, %s to %s, leaving %d later: %+v, the soonest arrives %d", seed, a, b, later, pool.first, soonest-base)
 			}
 			for i := range pool.list {
 				for j := range pool.list {

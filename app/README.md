@@ -68,6 +68,12 @@ rows reach Go. An old file is refused at start; `arribo migrate` converts it
   - `journeyplan.go` asks for one ride, then two, three and five: each answer limits how
     far the next step looks. Then it chooses what to show and writes it.
   - `journeycity.go` puts Mataró's own buses in.
+  - `gtfschanges.go` imports what a file says of changing, `journeychange.go` gives the time each
+    change takes, and `journeywalks.go` the walks that go round a river or a railway.
+  - `journeynext.go` (and `journeycityaround.go` inside Mataró): the next trip by the same lines,
+    the last of the day, and what to take when a late ride misses the change.
+  - In the server: `planwalks.go` routes the first and last walk and searches again when they are not
+    as long as thought; `planlive.go` says how a trip under way goes.
 
 ## Catalonia & Platform Extensions
 

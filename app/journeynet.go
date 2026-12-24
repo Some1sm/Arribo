@@ -36,9 +36,10 @@ type netTimetable struct {
 	city     bool // Mataró's (journeycity.go): no database
 
 	// The patterns that call at each stop: at[atFrom[s]:atFrom[s+1]].
-	at     []netCall
-	atFrom []int32
-	byRow  []int32 // place in trips of each row of the table
+	at      []netCall
+	atFrom  []int32
+	changes map[uint16][]fileChange // what the file says of changing (journeychange.go)
+	byRow   []int32                 // place in trips of each row of the table
 
 	mu       sync.Mutex
 	memos    map[int32]*rideMemo
@@ -127,7 +128,8 @@ func packTimetable(ctx context.Context, agency string, tt *rtTimetable) (*netTim
 		return nil, err
 	}
 	p.add(string(id), &cur)
-	return p.finish(), nil
+	n := p.finish()
+	return n, n.readChanges(ctx)
 }
 
 type netPacker struct {

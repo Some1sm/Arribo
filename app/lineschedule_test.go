@@ -1528,8 +1528,8 @@ func buildBench120kTimetable(b *testing.B) (*rtTimetable, string, *rtCatalogOp) 
 	// Route R0 is weekend-only (triggers worst-case 2-dir midpoint retry).
 	// Route R1 is active weekday + weekend.
 	stmtRoute, _ := tx.Prepare(`INSERT INTO routes VALUES ('bench', ?, 'A1', ?, ?, 3, '', '')`)
-	stmtStop, _ := tx.Prepare(`INSERT INTO stops VALUES ('bench', ?, ?, 41.5, 2.1, 0, '', '', '')`)
-	stmtTrip, _ := tx.Prepare(`INSERT INTO trips VALUES ('bench', ?, ?, ?, 'Head', ?, '', 20, 20)`)
+	stmtStop, _ := tx.Prepare(`INSERT INTO stops VALUES ('bench', ?, ?, 41.5, 2.1, 0, '', '', '', NULL)`)
+	stmtTrip, _ := tx.Prepare(`INSERT INTO trips VALUES ('bench', ?, ?, ?, 'Head', ?, '', 20, 20, NULL)`)
 	stmtST, _ := tx.Prepare(`INSERT INTO stop_times VALUES ('bench', ?, ?, ?, ?, ?)`)
 	stmtCal, _ := tx.Prepare(`INSERT INTO calendar VALUES ('bench', ?, ?, ?, ?, ?, ?, ?, ?, '20260101', '20261231')`)
 

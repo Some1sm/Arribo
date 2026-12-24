@@ -622,6 +622,16 @@ func buildServeHTTPRouteContracts() []serveHTTPRouteContract {
 			},
 		},
 		{
+			pattern: "/api/plan/live",
+			run: func(t *testing.T, s, _ *Server, _ string) {
+				rec := serveReq(s, http.MethodGet, tripParam("a", "b", 5), nil)
+				assertAPIHeaders(t, rec)
+				if o := decodeObj(t, rec.Body.Bytes()); rec.Code != http.StatusOK || o.Get("success") != true {
+					t.Errorf("GET /api/plan/live: %d %s", rec.Code, rec.Body.String())
+				}
+			},
+		},
+		{
 			pattern: "/api/mataro/line/:lineId/traffic",
 			run: func(t *testing.T, s, _ *Server, _ string) {
 				rec := serveReq(s, http.MethodGet, "/api/mataro/line/1/traffic", nil)

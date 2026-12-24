@@ -93,9 +93,9 @@ has it (`app/railplan_hidden.go`):
   timetable starts on the 23rd.
 - `holiday-13` (two points 300 m apart in Vilafranca) gets an empty answer, not
   a walk.
-- Walks were checked as the offline server draws them: straight lines with a
-  detour factor, with no walking router. Whether a path really exists, across a
-  river or a motorway, is not checked.
+- Walks were checked without a walking service. Between stops, the pairs with a river, a
+  motorway or the railway in between have their real length (`src/data/stop_walks.json`);
+  the first and last walk are straight lines with a detour factor.
 - Terrassa's own buses have no current timetable, so their trips are answered
   with other operators or with a note that the timetable has expired.
 - Live delays and cancellations are not part of the check.
@@ -111,8 +111,9 @@ the trips are on 23, 27 and 29 December and 14 January.
 [scripts/planner_truth.js](../scripts/planner_truth.js) works out the best answer
 for each, slowly and simply, without the server's code: it looks at every ride
 between two stops in the order they leave, over all timetables at once, with up to
-four changes. Its rules are the planner's: 2 km on foot in all, 400 m to change, 3
-minutes and the walk to do it. Sharing the trips among processes it takes about
+four changes. Its rules are the planner's: 2 km on foot in all, 400 m to change, and the
+time to change of *Changes* and the walks round rivers and railways (*Walks*) in
+[OPERATIONS.md](../OPERATIONS.md). Sharing the trips among processes it takes about
 eight minutes:
 
 ```bash
@@ -120,13 +121,17 @@ node scripts/planner_truth.js --db <DATA_DIR>/gtfs --out truth.json --jobs 8
 node scripts/planner_towns.js --base http://127.0.0.1:3000 --truth truth.json --show 20
 ```
 
+The checks of the 290 trips hold for these too: run `planner_check.js` with
+`--trips test/fixtures/planner_towns.json`. The comparison alone does not see an answer that
+is impossible and no quicker than the best one.
+
 `--only id --print` prints the best trips with their rides, to follow them in the
 timetables by hand. Ten were, one of each kind: every ride is in its operator's timetable on
 that day, at those times. Twelve pairs have no trip within 2 km on foot (La Molina's
 station is 2.3 km from the village).
 
 Of the 388 pairs with a trip, the planner before this search left 51 without an answer and
-was over 15% slower in 78. Now both are 0; 6 have the best trip only in `toCheck`.
+was over 15% slower in 78. Now both are 0; 5 have the best trip only in `toCheck`.
 
 | Result | Meaning |
 | --- | --- |

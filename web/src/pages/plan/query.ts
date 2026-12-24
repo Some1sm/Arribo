@@ -81,5 +81,7 @@ export function fingerprint(itineraries: readonly Itinerary[]): string {
       nextDepartureMins: leg.nextDepartureMins ?? null,
       isRealTime: Boolean(leg.isRealTime),
     })),
+    changes: (it.connections ?? []).map((c) => [c.minutes, c.atRisk, c.next?.departAt ?? null]),
+    around: [it.nextOne?.departAt ?? null, it.lastOne?.departAt ?? null, Boolean(it.isLast)],
   })));
 }

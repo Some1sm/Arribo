@@ -17,7 +17,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { dist, madridInstant, addDays, serviceDayStart, fillTimes, openFeeds, Mataro } = require('./lib/plannerTimetables');
+const { dist, madridInstant, addDays, serviceDayStart, fillTimes, openFeeds, Mataro, Detours } = require('./lib/plannerTimetables');
 
 const args = { changes: '4' };
 for (let i = 2; i < process.argv.length; i++) {
@@ -29,7 +29,10 @@ const DETOUR = 1.25;
 const SPEED = 80;
 const MAX_WALK = 2000;
 const CHANGE_M = 400;
-const CHANGE_S = 180;
+/** Seconds to change: in the street or on one platform, in a station, in the biggest one. */
+const STREET_S = 120;
+const STATION_S = 180;
+const BIG_S = { 'renfe_rodalies|71801': 300 };
 const SAME_STATION_M = 100;
 const BOARD_S = 60;
 const HOURS = 20;
@@ -43,6 +46,7 @@ class Stops {
     this.byKey = new Map();
     this.near = [];
     this.cells = new Map();
+    this.detours = new Detours();
   }
 
   add(agency, s) {
@@ -52,32 +56,45 @@ class Stops {
     const cell = `${Math.floor(s.lat * 100)},${Math.floor(s.lon * 100)}`;
     if (!this.cells.has(cell)) this.cells.set(cell, []);
     this.cells.get(cell).push(this.list.length);
-    this.list.push({ agency, id: s.id, name: s.name, lat: s.lat, lon: s.lon, station: `${agency}|${s.station || s.id}` });
+    this.list.push({ agency, id: s.id, name: s.name, lat: s.lat, lon: s.lon, station: `${agency}|${s.station || s.id}`, rail: !!s.rail, said: new Map(), place: this.detours.place(s.lat, s.lon) });
   }
 
   within(lat, lon, metres) {
+    const here = this.detours.place(lat, lon);
     const out = [];
     const r = Math.ceil(metres / 800);
     for (let y = -r; y <= r; y++) {
       for (let x = -r; x <= r; x++) {
         for (const i of this.cells.get(`${Math.floor(lat * 100) + y},${Math.floor(lon * 100) + x}`) || []) {
           const m = dist(lat, lon, this.list[i].lat, this.list[i].lon);
-          if (m <= metres) out.push([i, m]);
+          if (m <= metres) out.push([i, this.detours.metresOf(here, this.list[i].place, m)]);
         }
       }
     }
-    return out;
+    return out.filter(([, m]) => m !== null);
   }
 
-  /** Where one can change to after getting off at i: [stop, metres]. */
+  /** The seconds to change between two stops, walk of m metres included. */
+  seconds(i, j, m) {
+    const [a, b] = [this.list[i], this.list[j]];
+    const said = Math.max(a.said.get(j) ?? -Infinity, b.said.get(i) ?? -Infinity);
+    if (a.said.get(j) === -1 || b.said.get(i) === -1) return i === j ? STREET_S : null;
+    if (said > 0) return Math.max(said, walkSecs(m));
+    const inside = i === j ? a.rail && a.station === `${a.agency}|${a.id}` : a.rail || b.rail;
+    return Math.max(inside ? STATION_S : STREET_S, BIG_S[a.station] || 0, BIG_S[b.station] || 0) + walkSecs(m);
+  }
+
+  /** Where one can change to after getting off at i: [stop, metres, seconds]. */
   changes(i) {
     if (this.near[i]) return this.near[i];
     const s = this.list[i];
-    const out = this.within(s.lat, s.lon, CHANGE_M);
+    const out = this.within(s.lat, s.lon, CHANGE_M).filter(([j]) => this.list[j].station !== s.station);
     for (const j of this.stations.get(s.station)) {
       if (!out.some((x) => x[0] === j)) out.push([j, dist(s.lat, s.lon, this.list[j].lat, this.list[j].lon)]);
     }
-    this.near[i] = out.map(([j, m]) => [j, this.list[j].station === s.station && m <= SAME_STATION_M ? 0 : m]);
+    for (const j of s.said.keys()) if (!out.some((x) => x[0] === j)) out.push([j, dist(s.lat, s.lon, this.list[j].lat, this.list[j].lon)]);
+    this.near[i] = out.map(([j, m]) => [j, this.list[j].station === s.station && m <= SAME_STATION_M ? 0 : m])
+      .map(([j, m]) => [j, m, this.seconds(i, j, m)]).filter((x) => x[2] !== null);
     return this.near[i];
   }
 
@@ -96,7 +113,12 @@ class Truth {
     this.hidden = new Set(hidden);
     this.stops = new Stops();
     for (const [agency, feed] of this.feeds) {
-      for (const s of feed.db.prepare("SELECT stop_id AS id, name, lat, lon, NULLIF(parent_station, '') AS station FROM stops WHERE lat != 0").all()) this.stops.add(agency, s);
+      const rail = new Set(feed.db.prepare(`SELECT DISTINCT st.stop_id AS id FROM routes r JOIN trips t ON t.route_id = r.route_id JOIN stop_times st ON st.trip_id = t.trip_id
+        WHERE r.route_type IN (1, 2, 7, 12)`).all().map((s) => s.id));
+      for (const s of feed.db.prepare("SELECT stop_id AS id, name, lat, lon, NULLIF(parent_station, '') AS station FROM stops WHERE lat != 0").all()) this.stops.add(agency, { ...s, rail: rail.has(s.id) });
+      const said = feed.db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'changes'").get() ? feed.db.prepare('SELECT from_stop_id AS a, to_stop_id AS b, sec FROM changes WHERE sec != 0').all() : [];
+      const of = (id) => [this.stops.byKey.get(`${agency}|${id}`)].filter((i) => i !== undefined);
+      for (const c of said) for (const a of of(c.a)) for (const b of of(c.b)) for (const [x, y] of [[a, b], [b, a]]) this.stops.list[x].said.set(y, Math.max(c.sec, this.stops.list[x].said.get(y) ?? -1));
     }
     this.mataro = new Mataro();
     for (const line of Object.values(this.mataro.seasons.winter)) {
@@ -182,8 +204,8 @@ class Truth {
     const start = Math.floor(madridInstant(date, trip.time) / 1000);
     const days = [this.day(addDays(date, -1)), this.day(date), this.day(addDays(date, 1))];
     const limit = MAX_WALK / DETOUR;
-    const access = this.stops.within(trip.from.lat, trip.from.lon, limit);
-    const egress = new Map(this.stops.within(trip.to.lat, trip.to.lon, limit));
+    const access = this.stops.within(trip.from.lat, trip.from.lon, limit).filter(([, m]) => m <= limit);
+    const egress = new Map(this.stops.within(trip.to.lat, trip.to.lon, limit).filter(([, m]) => m <= limit));
     const rounds = CHANGES + 1;
     // at[k][stop]: [ready, metres, came from], sooner first and each with less walking.
     const at = Array.from({ length: rounds }, () => new Map());
@@ -230,8 +252,8 @@ class Truth {
           if (!best[k] || a < best[k].arrive) best[k] = { arrive: a, ride, alight: d.to[c], arr: d.arr[c], metres: ride.metres + e };
         }
         if (k + 1 < rounds) {
-          for (const [j, m] of this.stops.changes(d.to[c])) {
-            if (ride.metres + m <= limit) arrive(k + 1, j, d.arr[c] + CHANGE_S + walkSecs(m), ride.metres + m, { ride, alight: d.to[c], arr: d.arr[c] });
+          for (const [j, m, s] of this.stops.changes(d.to[c])) {
+            if (ride.metres + m <= limit) arrive(k + 1, j, d.arr[c] + s, ride.metres + m, { ride, alight: d.to[c], arr: d.arr[c] });
           }
         }
       }

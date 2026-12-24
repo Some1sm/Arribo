@@ -196,7 +196,7 @@ func (s *Server) cityLeg(times *journeyTimes, leg *Obj) bool {
 			leg.Set("boardAt", isoString(board+late))
 			leg.Set("alightAt", isoString(alight+late))
 			leg.Set("departureTime", madridTime(board+late).Format("15:04"))
-			leg.Set("delayMinutes", math.Round(float64(late)/60000))
+			setLate(leg, late/1000)
 			leg.Set("isRealTime", true)
 			if leg.Str("timingSource") != "heuristic" {
 				leg.Set("timingSource", "live")
@@ -214,6 +214,7 @@ func settleItinTimes(itin *Obj, departMs float64) bool {
 	mins := func(ms float64) float64 { return math.Max(0, math.Round(ms/60000)) }
 	at := departMs + durationSecondsOf(objField(itin, "walkToFirstStop"))*1000
 	ride, live, source := 0.0, true, "timetable"
+	changes, ready := listOf(itin.Get("connections")), at
 	for i, y := range legs {
 		leg, _ := y.(*Obj)
 		if leg == nil {
@@ -221,7 +222,7 @@ func settleItinTimes(itin *Obj, departMs float64) bool {
 		}
 		board, ok := parseDateJS(leg.Str("boardAt"))
 		alight, okA := parseDateJS(leg.Str("alightAt"))
-		if !ok || !okA || float64(board) < at {
+		if !ok || !okA || float64(board) < ready {
 			return false
 		}
 		next := mins(float64(board) - departMs)
@@ -241,6 +242,23 @@ func settleItinTimes(itin *Obj, departMs float64) bool {
 			source = "heuristic"
 		}
 		at = float64(alight)
+		ready = at
+		if i < len(changes) && i+1 < len(legs) {
+			c, _ := changes[i].(*Obj)
+			after, _ := legs[i+1].(*Obj)
+			if c == nil || after == nil {
+				return false
+			}
+			ready += (durationSecondsOf(objField(c, "walk")) + journeyBoardSec) * 1000 // a live time can break it
+			if leg.Str("agencyId") == mataroAgency.ID || after.Str("agencyId") == mataroAgency.ID {
+				then, _ := parseDateJS(after.Str("boardAt"))
+				o := connection(c.Get("walk"), (then-alight)/1000, int64(c.Num("needSeconds")), lateOf(leg), notSought)
+				if c.Has("next") && truthy(o.Get("atRisk")) {
+					o.Set("next", c.Get("next"))
+				}
+				changes[i] = o
+			}
+		}
 	}
 	at += durationSecondsOf(objField(itin, "walkFromLastStop")) * 1000
 	if live && source == "timetable" {

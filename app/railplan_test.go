@@ -2381,7 +2381,7 @@ func buildMultiStopRailTimetable(tb testing.TB, numStops, tripsPerStop, stopsPer
 		tb.Fatalf("insert calendar: %v", err)
 	}
 
-	stopStmt, err := tx.Prepare(`INSERT INTO stops VALUES ('ag',?,?,?, ?,0,'','','')`)
+	stopStmt, err := tx.Prepare(`INSERT INTO stops VALUES ('ag',?,?,?, ?,0,'','','',NULL)`)
 	if err != nil {
 		tb.Fatalf("prepare stops: %v", err)
 	}
@@ -2397,7 +2397,7 @@ func buildMultiStopRailTimetable(tb testing.TB, numStops, tripsPerStop, stopsPer
 	}
 	stopStmt.Close()
 
-	tripStmt, err := tx.Prepare(`INSERT INTO trips VALUES ('ag',?,'R1','ALL','Dest',0,'',?,?)`)
+	tripStmt, err := tx.Prepare(`INSERT INTO trips VALUES ('ag',?,'R1','ALL','Dest',0,'',?,?,NULL)`)
 	if err != nil {
 		tb.Fatalf("prepare trips: %v", err)
 	}

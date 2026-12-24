@@ -24,8 +24,8 @@ A trip inside Mataró is `app/planner.go`'s, direct or with one change. Any othe
 answered by one search over the timetables of all operators, Mataró's buses included
 (`app/journeysearch.go`), with up to four changes. An endpoint is a station as typed
 (accents, case and punctuation ignored) and the stops within 400 m of it, or a point and
-every stop one can walk to. A change is at the same station (3 minutes at least) or at a
-stop up to 400 m away. Points less than 350 m apart get no route. Up to five sure routes
+every stop one can walk to. A change is at the same station or at a stop up to 400 m away
+(*Changes*, below). Points less than 350 m apart get no route. Up to five sure routes
 come back, none worse than another in everything: what arrives first, and always the one
 with the fewest changes and the one with the least walking. Nobody is sent out earlier
 than needed: every ride but the last is the latest that makes the change. An extra change
@@ -35,9 +35,29 @@ as the quickest plus an hour.
 Times are the operators' timetables, with the live delay only for vehicles the operator
 reports running (`timingSource` `live`, else `timetable`), and without the trips it has
 cancelled. TMB publishes the times of each bus line's main stops only: those in between are
-worked out by distance and labelled `heuristic`. Walks are straight lines with a detour
-factor, marked `approximate`. Legs carry `mode`, `agencyId`, `lineId` = the line's ref
+worked out by distance and labelled `heuristic`. Legs carry `mode`, `agencyId`, `lineId` = the line's ref
 (`renfe_rodalies:R1`) and `tripId`.
+
+**Changes** (`app/journeychange.go`). The least time to change is what the operator's file says
+(`transfers.txt`, `pathways.txt`), else 2 minutes between two
+buses in the street or two trains of one platform, 3 in a station, 5 at Barcelona-Sants, and 7
+more before a long-distance train. The walk comes on top of it, unless the file has counted it.
+Only Renfe's file has transfers today, and none has pathways. They are in the imported databases
+since import format 9: the first start after this change imports every timetable again.
+
+**Walks.** To and from the ends of the trip the walking service gives the way along the streets
+(`app/planwalks.go`, *Existing OpenRouteService endpoint* below): up to six walks over 150 m
+for each answer, for 0.7 seconds at most, and the search is done again when one is a minute
+longer or shorter than thought. Without it, and between two rides, a walk is the straight line
+and a quarter more, marked `approximate`. `src/data/stop_walks.json` corrects the 7 000 pairs of
+stops under 400 m apart with a river, a motorway or the railway in between (`app/journeywalks.go`;
+*Stops that are not near on foot*).
+
+**On the way.** `GET /api/plan/live?trip=[…]` says how a trip that the page has open goes, ride by
+ride: the delay, whether it is cancelled, and whether each change still works (`app/planlive.go`).
+It reads memory only, and logs nothing. The page asks it for the trip the visitor chose from the
+moment one has to go out for it (a search would leave it out), until it arrives, and to say why a
+trip is gone from a newer answer. A chosen trip that leaves later is looked at from an hour before.
 
 The timetables are held packed in memory: about 16 MB for 21 operators and 228 000 trips,
 read in 0.8 s after a start. Every 5 seconds the server looks for a new file and packs it
@@ -70,6 +90,14 @@ Additive response fields:
 - `timingSource`: `live`, `timetable` or `heuristic`.
 - Legs include `boardAt`, `alightAt`, `waitMinutes`, `timingSource`; old departure
   clocks/countdowns/duration aliases remain. Rounded components can differ from totals.
+- `connections`, one for each change: `walk` (or null), `minutes` / `seconds` there are,
+  `needSeconds` it takes (the walk included), `atRisk` when the ride before is at least 2 minutes
+  late and leaves less than 3 to spare, with `lateMinutes` and `next` (`lineCode`, `departAt`,
+  `arrivalAt`), what to take when it is missed, also from another stop near: null when there is none,
+  and left out when it was not looked for (trips inside Mataró, `/api/plan/live`). `transferWalk` is the first one's walk.
+- `nextOne` and `lastOne` (`departAt`, `arrivalAt`): the next trip by the same lines and the last of
+  the service day; `isLast` when it is this one.
+- Legs with a live time say `delayMinutes` and, when it is not 0, `delaySeconds`.
 - Walks include `distanceMeters`, `durationSeconds`, `[lat,lon]` `polyline`,
   `source` (`openrouteservice` or `approximate`) and `approximate` boolean.
 
@@ -306,6 +334,19 @@ duration.
 node scripts/history_backup.js backup data/transit_history.db /backups/history-2026-09-17.db
 node scripts/history_backup.js verify /backups/history-2026-09-17.db
 node scripts/history_backup.js restore /backups/history-2026-09-17.db /restore-check/history.db
+```
+
+## Stops that are not near on foot
+
+`src/data/stop_walks.json` has the pairs of stops within 400 m of each other whose way on foot is
+much longer (over a quarter more than the straight line, and 100 m), with its metres. The ways are
+OpenStreetMap's, out of the open files of Overture Maps, and the distances are worked out on your
+computer; no routing service is asked. A bus stop named after a station, or with "estació" in its
+name, is taken to be at its door. Stops the file does not know keep the straight line, so run it
+again when many are new (three minutes; it needs DuckDB):
+
+```bash
+node scripts/stop_walks.js --release 2026-12-16.0 --gtfs data/gtfs --ways /tmp/ways.tsv
 ```
 
 ## Roads for bus lines without a published path

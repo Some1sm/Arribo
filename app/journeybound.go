@@ -12,7 +12,7 @@ import (
 const journeyFar = math.MaxInt32 / 4
 
 // journeyBound is by how many rides are left: ready is from being able to board at a
-// stop, off from getting off there to change.
+// stop, off from getting off there, the time to change included.
 type journeyBound struct {
 	ready, off [journeyMaxRides + 1][]int32
 	rides      int     // worked out so far
@@ -120,7 +120,7 @@ func (s *journeySearch) bound(rides int, limit int32) {
 					left = min(left, s.walk(e))
 				}
 				if before[stop] < journeyFar {
-					left = min(left, railChangeSec+before[stop])
+					left = min(left, before[stop])
 				}
 			}
 		}
@@ -128,8 +128,9 @@ func (s *journeySearch) bound(rides int, limit int32) {
 		better := s.better[:0]
 		for _, stop := range marked {
 			s.isMark[stop] = false
+			extra := net.extra[net.opOf[stop]]
 			for _, w := range net.walks[net.walkFrom[stop]:net.walkFrom[stop+1]] {
-				if at := ready[stop] + s.walk(int32(w.metres)); at < off[w.to] {
+				if at := ready[stop] + int32(w.secs) + extra + s.walk(int32(w.metres)); at < off[w.to] {
 					if off[w.to] == before[w.to] {
 						better = append(better, w.to)
 					}

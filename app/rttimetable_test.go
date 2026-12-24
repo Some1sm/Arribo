@@ -739,8 +739,8 @@ func TestLineProfilesZeroBasedTwoStopAndSparseSequence(t *testing.T) {
 		t.Fatalf("importGTFS: %v", err)
 	}
 
-	if gtfsImportFormat != "8" {
-		t.Fatalf("gtfsImportFormat = %q, want %q", gtfsImportFormat, "8")
+	if gtfsImportFormat != "9" {
+		t.Fatalf("gtfsImportFormat = %q, want %q", gtfsImportFormat, "9")
 	}
 	if !gtfsImportCurrent(dbPath, "", "") {
 		t.Fatal("expected format-6 DB to be reported current by gtfsImportCurrent")

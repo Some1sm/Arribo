@@ -183,6 +183,7 @@ All REST API endpoints are read-only (`GET` / `HEAD`); `/mcp` serves read-only S
 | `/api/line/:lineId` (+ `/vehicles`, `/target-eta`, `/stop/:stopId/departures`, `/stats`, `/schedule`) | Single-line geometry, live vehicles, stop boards, stats & schedules |
 | `/api/mataro/line/:lineId/traffic`, `/api/mataro/stops/departures` | Mataró line speed by stretch (only where a bus is) & batch multi-stop departure boards |
 | `/api/plan?from=...&to=...` | Multimodal bus + rail + walking journey planner |
+| `/api/plan/live?trip=[...]` | How a planned trip is going: delays, cancellations and changes that no longer work |
 | `/api/network/vehicles`, `/api/network/bus-routes`, `/api/network/rail-routes`, `/api/fleet/events` (SSE) | Catalonia-wide live vehicle feed, Mataró bus route geometry, rail polylines, and real-time SSE stream |
 | `/api/vehicles`, `/api/fleet/live`, `/api/trains`, `/api/vehicle/:id/trail`, `/api/moventis` | Recorder-backed fleet state, rail snapshots, trails & Moventis status |
 | `/api/disruptions`, `/api/rail/alerts`, `/api/hub/connections`, `/api/fgc/ridership`, `/api/fgc/accessibility` | Service notices, rail alerts, interchange connections & FGC station metadata |

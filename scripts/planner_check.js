@@ -14,7 +14,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { dist, wall, madridInstant, openFeeds, Mataro } = require('./lib/plannerTimetables');
+const { dist, wall, madridInstant, openFeeds, Mataro, Detours } = require('./lib/plannerTimetables');
 
 const args = {};
 for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
@@ -26,6 +26,7 @@ const SPEED = 80;
 const MAX_WALK = 2000;
 /** The planner takes this long to be at a stop before a train or bus leaves. */
 const LOCAL_M = 400;
+const detours = new Detours();
 
 const HARD = ['http', 'ride', 'time', 'change', 'walk', 'direct-missed', 'dominated', 'no-service'];
 
@@ -66,8 +67,15 @@ function beats(b, a) {
   return b.leave > a.leave + 60000 || b.arrive < a.arrive - 60000 || b.changes < a.changes || b.walk < a.walk - 50;
 }
 
+/** Metres of straight line between two points, or more when a river or a railway makes the walk longer; null for no way. */
+const apart = (a, b) => detours.metresOf(detours.place(...a), detours.place(...b), dist(...a, ...b));
+
 function checkWalk(w, fromPt, toPt, where, fail) {
-  const straight = dist(...fromPt, ...toPt);
+  const straight = apart(fromPt, toPt);
+  if (straight === null) {
+    fail('walk', `${where}: there is no way on foot`);
+    return;
+  }
   if (!w) {
     if (straight > 150) fail('walk', `${where}: ${Math.round(straight)} m apart and no walk given`);
     return;
@@ -116,7 +124,7 @@ function checkItinerary(it, i, trip, wanted, feeds, mataro, fail, notes) {
 /** The best ride without changes between stops next to both ends, from every timetable. */
 function bestDirect(trip, wanted, feeds) {
   if (trip.from.lat === undefined || trip.to.lat === undefined) return null;
-  const around = (feed, p) => new Map(feed.stops.map((s) => [s.id, dist(p.lat, p.lon, s.lat, s.lon)]).filter((x) => x[1] <= LOCAL_M));
+  const around = (feed, p) => new Map(feed.stops.map((s) => [s.id, apart([p.lat, p.lon], [s.lat, s.lon])]).filter((x) => x[1] !== null && x[1] <= LOCAL_M));
   let best = null;
   for (const feed of feeds.values()) {
     const near = around(feed, trip.from);

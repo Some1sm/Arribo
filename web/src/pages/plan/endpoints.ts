@@ -6,7 +6,7 @@
 import { flush } from 'solid-js';
 import { announceStatus } from '../../shared/a11y/announce';
 import { LatestRequest } from '../../shared/api/client';
-import type { PlanNearbyResponse, PlanNearbyStop } from '../../shared/api/plan';
+import type { PlanNearbyResponse, PlanNearbyStop, PlanStop } from '../../shared/api/plan';
 import { t, type Key } from '../../shared/i18n/runtime';
 import type { TripForm } from '../../shared/journeys/JourneyLibrary';
 import type { Journey } from '../../shared/journeys/journeys';
@@ -205,6 +205,24 @@ export function createEndpoints(hooks: EndpointHooks) {
     if (link.maxWalk) refs.maxWalk!.value = link.maxWalk;
   }
 
+  /** The trip starts now at another stop, at the time one gets there. */
+  function startFrom(stop: PlanStop, at: number): void {
+    const el = input('origin');
+    forgetEndpoint(el);
+    el.value = stop.name;
+    setData(el, 'lat', stop.lat === undefined ? null : String(stop.lat));
+    setData(el, 'lon', stop.lon === undefined ? null : String(stop.lon));
+    if (at > Date.now() + 60000) {
+      const on = new Date(Math.ceil(at / 60000) * 60000);
+      const zone = { timeZone: 'Europe/Madrid' } as const;
+      refs.date!.value = on.toLocaleDateString('en-CA', zone);
+      refs.time!.value = on.toLocaleTimeString('en-GB', { ...zone, hour: '2-digit', minute: '2-digit' });
+      hooks.setTimeMode('future');
+    } else {
+      hooks.setTimeMode('now');
+    }
+  }
+
   function apply(journey: Journey): void {
     for (const [side, endpoint] of [['origin', journey.from], ['dest', journey.to]] as const) {
       const el = input(side);
@@ -242,6 +260,7 @@ export function createEndpoints(hooks: EndpointHooks) {
     clearError,
     trip,
     fill,
+    startFrom,
     apply,
     dispose(): void {
       gpsRequest.dispose();

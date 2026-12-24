@@ -47,6 +47,8 @@ type journeyLeg struct {
 
 	departAt, rideSec, waitSec float64
 	realTime                   bool
+	lateSec                    float64
+	hasLate                    bool // the board says when it was due
 	source                     string
 }
 
@@ -92,7 +94,7 @@ func (j *journey) approximateWalks(speed, maxWalk float64) (ok bool, err error) 
 			if !validLatLon(wk.from) || !validLatLon(wk.to) || !isFinite(speed) || speed <= 0 {
 				return false, errInvalidWalk
 			}
-			meters, seconds := approximateWalkLength(distM(wk.from[0], wk.from[1], wk.to[0], wk.to[1]), speed)
+			meters, seconds := approximateWalkLength(straightWalkM(wk.from, wk.to), speed)
 			wk.set(meters, seconds, true)
 			wk.speed = speed
 		}
@@ -484,6 +486,9 @@ func (x *journeyTimes) board(leg *journeyLeg, ready float64) bool {
 			continue
 		}
 		leg.departAt, leg.rideSec, leg.realTime = bestAt, ride, live
+		if leg.hasLate = live && observed[best].hasAimed; leg.hasLate {
+			leg.lateSec = (bestAt - observed[best].aimedAt) / 1000
+		}
 		switch {
 		case !exact:
 			leg.source = "heuristic"
@@ -577,7 +582,7 @@ func (x *journeyTimes) itinerary(j *journey, opt planOptions) *Obj {
 	for i, field := range walkFields {
 		wk := &j.walks[i]
 		if wk.speed > 0 {
-			applyWalkResult(objField(itin, field), buildApproximateWalk(wk.from, wk.to, distM(wk.from[0], wk.from[1], wk.to[0], wk.to[1]), wk.speed))
+			applyWalkResult(objField(itin, field), buildApproximateWalk(wk.from, wk.to, straightWalkM(wk.from, wk.to), wk.speed))
 		}
 		if wk.routed != nil {
 			applyWalkResult(objField(itin, field), wk.routed)
@@ -594,6 +599,9 @@ func (x *journeyTimes) itinerary(j *journey, opt planOptions) *Obj {
 		leg.Set("alightAt", isoString(int64(t.departAt+t.rideSec*1000)))
 		leg.Set("departureTime", madridTime(int64(t.departAt)).Format("15:04"))
 		leg.Set("isRealTime", t.realTime)
+		if t.realTime && t.hasLate {
+			setLate(leg, int64(t.lateSec))
+		}
 		leg.Set("timingSource", t.source)
 		leg.Set("waitMinutes", wait)
 		leg.Set("nextDepartureMinutes", next)

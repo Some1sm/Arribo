@@ -25,6 +25,9 @@ type journeyNet struct {
 	lat    []float64
 	lon    []float64
 	place  []int32 // the station of each stop
+	foot   *stopWalks
+	onFoot []uint32 // the place of each stop in foot
+	extra  []int32  // seconds more to change to each operator
 
 	// Where one can go from each stop: walks[walkFrom[s]:walkFrom[s+1]], itself first.
 	walks    []netWalk
@@ -36,6 +39,7 @@ type journeyNet struct {
 type netWalk struct {
 	to     int32
 	metres uint16 // in a straight line; 0 within a platform's reach
+	secs   uint16 // to change there, the walk not counted
 }
 
 func cellOf(lat, lon float64) [2]int16 {
@@ -54,10 +58,16 @@ func (j *journeyNet) calls(s int32) bool {
 }
 
 func newJourneyNet(ops []*netTimetable) *journeyNet {
-	j := &journeyNet{ops: ops, cells: map[[2]int16][]int32{}}
+	j := &journeyNet{ops: ops, cells: map[[2]int16][]int32{}, foot: knownStopWalks()}
 	stations := map[string]int32{}
 	groups := [][]int32{}
+	var inside []bool // of a station
 	for i, n := range ops {
+		extra := int32(0)
+		if n.agency == renfeLDAgencyID {
+			extra = bookedExtraSec
+		}
+		j.extra = append(j.extra, extra)
 		j.base = append(j.base, int32(len(j.lat)))
 		clear(stations)
 		for k := range n.stops.all {
@@ -70,6 +80,8 @@ func newJourneyNet(ops []*netTimetable) *journeyNet {
 				groups = append(groups, nil)
 			}
 			j.place = append(j.place, g)
+			j.onFoot = append(j.onFoot, j.foot.place(s.lat, s.lon))
+			inside = append(inside, n.station(int32(k)))
 			if n.atFrom[k] == n.atFrom[k+1] {
 				continue
 			}
@@ -89,16 +101,26 @@ func newJourneyNet(ops []*netTimetable) *journeyNet {
 		}
 		near = near[:0]
 		j.around(j.lat[s], j.lon[s], railChangeWalkMaxM, func(to int32, m float64) {
-			if j.place[to] != j.place[s] {
-				near = append(near, netWalk{to, uint16(math.Round(m))})
+			if m, ok := j.foot.between(j.onFoot[s], j.onFoot[to], m); ok && j.place[to] != j.place[s] {
+				near = append(near, netWalk{to: to, metres: uint16(math.Round(m))})
 			}
 		})
 		for _, to := range groups[j.place[s]] {
 			if m := distM(j.lat[s], j.lon[s], j.lat[to], j.lon[to]); to != s && m <= railSamePlatformM {
-				near = append(near, netWalk{to, 0})
+				near = append(near, netWalk{to: to})
 			} else if to != s {
-				near = append(near, netWalk{to, uint16(math.Round(min(m, math.MaxUint16)))})
+				near = append(near, netWalk{to: to, metres: uint16(math.Round(min(m, math.MaxUint16)))})
 			}
+		}
+		for i := range near {
+			near[i].secs = j.changeSec(s, near[i].to, inside)
+		}
+		self := []netWalk{{to: s, secs: j.changeSec(s, s, inside)}}
+		if said := j.ops[j.opOf[s]].changes[uint16(s-j.base[j.opOf[s]])]; len(said) > 0 {
+			self, near = self[:1], j.saidBy(s, append(near, self[0]))
+			i := slices.IndexFunc(near, func(w netWalk) bool { return w.to == s })
+			self[0] = near[i] // before Delete, which clears what it leaves behind
+			near = slices.Delete(near, i, i+1)
 		}
 		slices.SortFunc(near, func(a, b netWalk) int {
 			if a.metres != b.metres {
@@ -106,7 +128,7 @@ func newJourneyNet(ops []*netTimetable) *journeyNet {
 			}
 			return int(a.to - b.to)
 		})
-		j.walks = append(append(j.walks, netWalk{s, 0}), near...)
+		j.walks = append(append(j.walks, self...), near...)
 	}
 	j.walkFrom[len(j.lat)] = int32(len(j.walks))
 	j.walks = slices.Clone(j.walks)

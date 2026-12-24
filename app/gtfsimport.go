@@ -311,12 +311,13 @@ const (
 CREATE TABLE gtfs_meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE agencies (agency_id TEXT, gtfs_agency_id TEXT, name TEXT, url TEXT, timezone TEXT);
 CREATE TABLE routes (agency_id TEXT, route_id TEXT, gtfs_agency_id TEXT, short_name TEXT, long_name TEXT, route_type INTEGER, color TEXT, text_color TEXT);
-CREATE TABLE stops (agency_id TEXT, stop_id TEXT, name TEXT, lat REAL, lon REAL, location_type INTEGER, parent_station TEXT, platform_code TEXT, stop_code TEXT);
-CREATE TABLE trips (agency_id TEXT, trip_id TEXT, route_id TEXT, service_id TEXT, headsign TEXT, direction_id INTEGER, shape_id TEXT, max_stop_sequence INTEGER, stop_count INTEGER);
+CREATE TABLE stops (agency_id TEXT, stop_id TEXT, name TEXT, lat REAL, lon REAL, location_type INTEGER, parent_station TEXT, platform_code TEXT, stop_code TEXT, wheelchair INTEGER);
+CREATE TABLE trips (agency_id TEXT, trip_id TEXT, route_id TEXT, service_id TEXT, headsign TEXT, direction_id INTEGER, shape_id TEXT, max_stop_sequence INTEGER, stop_count INTEGER, wheelchair INTEGER);
 CREATE TABLE stop_times (agency_id TEXT, trip_id TEXT, stop_sequence INTEGER, stop_id TEXT, arrival_sec INTEGER, departure_sec INTEGER);
 CREATE TABLE calendar (agency_id TEXT, service_id TEXT, monday INTEGER, tuesday INTEGER, wednesday INTEGER, thursday INTEGER, friday INTEGER, saturday INTEGER, sunday INTEGER, start_date TEXT, end_date TEXT);
 CREATE TABLE calendar_dates (agency_id TEXT, service_id TEXT, date TEXT, exception_type INTEGER);
 CREATE TABLE frequencies (agency_id TEXT, trip_id TEXT, start_sec INTEGER, end_sec INTEGER, headway_secs INTEGER, exact_times INTEGER);
+CREATE TABLE changes (from_stop_id TEXT, to_stop_id TEXT, sec INTEGER, stepfree INTEGER);
 CREATE TABLE shapes (agency_id TEXT, shape_id TEXT, seq INTEGER, lat REAL, lon REAL);
 `
 	gtfsIndexes = `
@@ -367,6 +368,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 	stopsFile, routesFile, tripsFile, stopTimesFile := file("stops.txt"), file("routes.txt"), file("trips.txt"), file("stop_times.txt")
 	calFile, calDatesFile, agencyFile := file("calendar.txt"), file("calendar_dates.txt"), file("agency.txt")
 	freqFile, shapesFile, feedInfoFile := file("frequencies.txt"), file("shapes.txt"), file("feed_info.txt")
+	transfersFile, pathwaysFile := file("transfers.txt"), file("pathways.txt")
 
 	if stopsFile == nil || routesFile == nil || tripsFile == nil || stopTimesFile == nil {
 		return fmt.Errorf("missing required GTFS file (stops, routes, trips, or stop_times)")
@@ -374,7 +376,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 	if calFile == nil && calDatesFile == nil {
 		return fmt.Errorf("missing calendar: requires calendar.txt or calendar_dates.txt")
 	}
-	if err := validateGTFSZipEntries(limits, stopsFile, routesFile, tripsFile, stopTimesFile, calFile, calDatesFile, agencyFile, freqFile, shapesFile, feedInfoFile); err != nil {
+	if err := validateGTFSZipEntries(limits, stopsFile, routesFile, tripsFile, stopTimesFile, calFile, calDatesFile, agencyFile, freqFile, shapesFile, feedInfoFile, transfersFile, pathwaysFile); err != nil {
 		return fmt.Errorf("zip limits: %w", err)
 	}
 	budget := newGTFSReadBudget(limits)
@@ -443,8 +445,8 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 
 	stmtAgency := prep("INSERT INTO agencies (agency_id, gtfs_agency_id, name, url, timezone) VALUES (?, ?, ?, ?, ?)")
 	stmtRoute := prep("INSERT INTO routes (agency_id, route_id, gtfs_agency_id, short_name, long_name, route_type, color, text_color) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-	stmtStop := prep("INSERT INTO stops (agency_id, stop_id, name, lat, lon, location_type, parent_station, platform_code, stop_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-	stmtTrip := prep("INSERT INTO trips (agency_id, trip_id, route_id, service_id, headsign, direction_id, shape_id) VALUES (?, ?, ?, ?, ?, ?, ?)")
+	stmtStop := prep("INSERT INTO stops (agency_id, stop_id, name, lat, lon, location_type, parent_station, platform_code, stop_code, wheelchair) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+	stmtTrip := prep("INSERT INTO trips (agency_id, trip_id, route_id, service_id, headsign, direction_id, shape_id, wheelchair) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
 	stmtStopTime := prep("INSERT INTO stop_times (agency_id, trip_id, stop_sequence, stop_id, arrival_sec, departure_sec) VALUES (?, ?, ?, ?, ?, ?)")
 	stmtCalendar := prep("INSERT INTO calendar (agency_id, service_id, monday, tuesday, wednesday, thursday, friday, saturday, sunday, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
 	stmtCalendarDate := prep("INSERT INTO calendar_dates (agency_id, service_id, date, exception_type) VALUES (?, ?, ?, ?)")
@@ -575,7 +577,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 			}
 		}
 		kept["trips"]++
-		_, err := stmtTrip.ExecContext(ctx, agencyID, id, rid, sid, r.get("trip_headsign"), dir, sh)
+		_, err := stmtTrip.ExecContext(ctx, agencyID, id, rid, sid, r.get("trip_headsign"), dir, sh, wheelchairOf(r.get("wheelchair_accessible")))
 		return err
 	}); err != nil {
 		return fmt.Errorf("trips: %w", err)
@@ -633,6 +635,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 		}
 	}
 	usedStopIDs, parentOf = nil, nil
+	places := stationPlaces{}
 
 	if err := eachCSV(ctx, stopsFile, budget, func(r *csvRow) error {
 		id := r.get("stop_id")
@@ -656,10 +659,20 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 		}
 		kept["stops"]++
 		lat, lon = rightStopPlace(agencyID, id, lat, lon)
-		_, err := stmtStop.ExecContext(ctx, agencyID, id, r.get("stop_name"), lat, lon, locType, r.get("parent_station"), r.get("platform_code"), r.get("stop_code"))
+		if pathwaysFile != nil {
+			places[id] = stationPlace{lat, lon, locType == 0}
+		}
+		_, err := stmtStop.ExecContext(ctx, agencyID, id, r.get("stop_name"), lat, lon, locType, r.get("parent_station"), r.get("platform_code"), r.get("stop_code"), wheelchairOf(r.get("wheelchair_boarding")))
 		return err
 	}); err != nil {
 		return fmt.Errorf("stops: %w", err)
+	}
+	changes, err := readStopChanges(ctx, transfersFile, pathwaysFile, budget, places)
+	if err == nil {
+		kept["changes"], err = writeStopChanges(ctx, tx, changes, keptStopIDs)
+	}
+	if err != nil {
+		return fmt.Errorf("changes: %w", err)
 	}
 	keptStopIDs = nil
 
@@ -819,7 +832,7 @@ func importGTFSContextWithMeta(ctx context.Context, agencyID, zipPath, outPath s
 		return fmt.Errorf("feed_info: %w", err)
 	}
 
-	tableNames := []string{"agencies", "routes", "stops", "trips", "stop_times", "calendar", "calendar_dates", "frequencies", "shapes"}
+	tableNames := []string{"agencies", "routes", "stops", "trips", "stop_times", "calendar", "calendar_dates", "frequencies", "shapes", "changes"}
 	meta := [][2]string{
 		{"agency_id", agencyID},
 		{"source_file", filepath.Base(zipPath)},

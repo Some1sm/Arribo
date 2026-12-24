@@ -4,6 +4,7 @@
  */
 import L from 'leaflet';
 import type { Itinerary, PlanLeg, PlanStop, PlanWalk } from '../shared/api/plan';
+import { changeWalk } from '../shared/changeWalk';
 import { pickCoord } from '../shared/coords';
 import { t } from '../shared/i18n/runtime';
 import { currentTheme, type Theme } from '../shared/settings';
@@ -203,7 +204,7 @@ export function createItineraryMap(element: HTMLElement, options: { onClick: (la
       const { legs } = itinerary;
       legs.forEach(drawLeg);
       drawWalk(itinerary.walkToFirstStop, '#38bdf8', 'map.itin.walkOrigin', 'origin');
-      drawWalk(itinerary.transferWalk, '#f59e0b', 'map.itin.walkTransfer');
+      legs.slice(1).forEach((_, i) => drawWalk(changeWalk(itinerary, i), '#f59e0b', 'map.itin.walkTransfer'));
       drawWalk(itinerary.walkFromLastStop, '#f59e0b', 'map.itin.walkDest', 'dest');
       const first = legs[0];
       const last = legs[legs.length - 1];

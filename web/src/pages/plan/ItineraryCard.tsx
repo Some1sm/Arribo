@@ -1,12 +1,14 @@
 /** One route: duration, the walk and ride legs, notices, CO₂, fare and the guide button. */
 import { For, Show } from 'solid-js';
-import type { Itinerary, PlanLeg, PlanWalk } from '../../shared/api/plan';
+import type { Itinerary, PlanConnection, PlanLeg, PlanWalk } from '../../shared/api/plan';
 import type { DayNote, StopNotice } from '../../shared/api/service';
+import { changeWalk } from '../../shared/changeWalk';
 import { safeCssColor } from '../../shared/colors';
 import { t } from '../../shared/i18n/runtime';
 import { DayNoteText } from '../../shared/ui/ServiceNote';
 import { StopNotices } from '../../shared/ui/StopNotices';
-import { fmtClock, fmtCo2, fmtDepartureTime, fmtEuro, fmtKm, fmtMeters } from './format';
+import { Around, Change } from './Change';
+import { fmtClock, fmtCo2, fmtDepartureTime, fmtDuration, fmtEuro, fmtKm, fmtMeters } from './format';
 import { rich } from './rich';
 
 interface Props {
@@ -48,13 +50,16 @@ function WalkRow(props: { walk: PlanWalk; end?: boolean; name: string }) {
   );
 }
 
-function Leg(props: { leg: PlanLeg; transfer: PlanWalk | null | undefined }) {
+function Leg(props: { leg: PlanLeg; before: PlanLeg | undefined; change: PlanConnection | undefined; transfer: PlanWalk | null | undefined }) {
   const destination = () => props.leg.destination || props.leg.toStop?.name || '';
   const stops = () => Number(props.leg.stopsCount || props.leg.stopCount || 0);
   const minutes = () => Math.round(props.leg.travelTimeMins || props.leg.durationMinutes || 0);
   return (
     <>
-      <Show when={props.transfer && props.transfer.distanceMeters > 15 ? props.transfer : null}>
+      <Show when={props.before ? props.change : undefined}>
+        {(change) => <Change change={change()} leg={props.leg} before={props.before!} />}
+      </Show>
+      <Show when={!props.change && props.transfer && props.transfer.distanceMeters > 15 ? props.transfer : null}>
         {(walk) => (
           <div class="planner-transfer-walk">
             <span class="planner-walk-badge">{t('plan.transferBadge')}</span>
@@ -76,7 +81,8 @@ function Leg(props: { leg: PlanLeg; transfer: PlanWalk | null | undefined }) {
               <Show when={props.leg.replacementBus}><span class="replacement-bus">{t('bus.insteadOfTrain')}</span></Show>
               <span class="planner-leg-dest">{destination() ? t('plan.towards', { dest: destination() }) : ''}</span>
             </div>
-            <Show when={props.leg.departureTime && props.leg.departureTime !== 'En breu'}>
+            <Show when={props.leg.canceled}><span class="planner-status-badge is-canceled">{t('plan.rideCanceled')}</span></Show>
+            <Show when={!props.leg.canceled && props.leg.departureTime && props.leg.departureTime !== 'En breu'}>
               <span class={['planner-status-badge', props.leg.isRealTime ? 'is-live' : 'is-scheduled']}>
                 {props.leg.departureTime}{t(props.leg.isRealTime ? 'plan.legLive' : 'plan.legTimetable')}
               </span>
@@ -128,7 +134,7 @@ export function ItineraryCard(props: Props) {
     const minutes = wait();
     return minutes === null ? t('plan.theoretical') : `${minutes} min`;
   };
-  const approximate = () => Boolean(it().walkToFirstStop?.approximate || it().transferWalk?.approximate || it().walkFromLastStop?.approximate);
+  const approximate = () => Boolean(it().walkToFirstStop?.approximate || it().legs.some((_, i) => i > 0 && changeWalk(it(), i - 1)?.approximate) || it().walkFromLastStop?.approximate);
   const startName = () => placeName(it().walkToFirstStop?.fromName) || props.originName || t('plan.originFallback');
   const endName = () => placeName(it().walkFromLastStop?.toName) || props.destName || t('plan.destFallback');
   const stopNotices = () => (it().notices ?? []).filter((n) => n.kind) as StopNotice[];
@@ -143,7 +149,7 @@ export function ItineraryCard(props: Props) {
       <button type="button" class="planner-itinerary-select-btn" data-itinerary-index={props.index} aria-pressed={props.selected ? 'true' : 'false'}>
         <span class="planner-card-header">
           <span class="planner-total-duration planner-total-duration--wrap">
-            <span>~{it().totalDurationMins} min</span>
+            <span>~{fmtDuration(it().totalDurationMins)}</span>
             <Show when={live()} fallback={<span class="planner-status-badge planner-wait-badge is-scheduled">{t('plan.officialSched', { val: scheduled() })}</span>}>
               <span class="planner-status-badge planner-wait-badge is-live">
                 <span class="planner-live-dot" />
@@ -163,13 +169,14 @@ export function ItineraryCard(props: Props) {
       <p class="planner-timing-note">
         {approximate() ? t('plan.approxWalkPrefix') : ''}{t(it().timingSource === 'heuristic' ? 'plan.timingHeuristic' : 'plan.timingAvailable')}
       </p>
+      <Around next={it().nextOne} last={it().lastOne} isLast={!!it().isLast} />
       <For each={dayNotesOf(it().legs)} keyed={false}>
         {(note) => <div class="service-note"><DayNoteText note={note()} /></div>}
       </For>
       <div class="planner-legs-flow">
         <Show when={longWalk(it().walkToFirstStop)}>{(walk) => <WalkRow walk={walk()} name={startName()} />}</Show>
         <For each={it().legs}>
-          {(leg, i) => <Leg leg={leg} transfer={i() > 0 ? it().transferWalk : null} />}
+          {(leg, i) => <Leg leg={leg} before={it().legs[i() - 1]} change={it().connections?.[i() - 1]} transfer={i() > 0 ? changeWalk(it(), i() - 1) : null} />}
         </For>
         <Show when={longWalk(it().walkFromLastStop)}>{(walk) => <WalkRow end walk={walk()} name={endName()} />}</Show>
       </div>

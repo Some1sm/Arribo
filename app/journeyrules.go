@@ -49,6 +49,9 @@ const rideUnsure = legHoliday(math.MaxUint8)
 
 func (r *routeRule) booked() bool { return r != nil && r.train }
 
+// byStop is whether what one can do depends on the stops.
+func (r *routeRule) byStop() bool { return r != nil && (r.twin || r.mov != nil || r.shut != nil) }
+
 // ride says whether one can go from one stop of a trip to another, and why its
 // times are not certain.
 func (r *routeRule) ride(d *netDay, n *netTimetable, p *netPattern, trip int32, board, alight int, mark legHoliday) (bool, legHoliday) {
@@ -333,9 +336,11 @@ func (n *netTimetable) liveOf(ctx context.Context, now int64) *netLive {
 	if len(out.patterns) == 0 {
 		out = nil
 	}
-	n.mu.Lock()
-	n.liveFrom, n.live = s, out
-	n.mu.Unlock()
+	if ctx.Err() == nil {
+		n.mu.Lock()
+		n.liveFrom, n.live = s, out
+		n.mu.Unlock()
+	}
 	return out
 }
 

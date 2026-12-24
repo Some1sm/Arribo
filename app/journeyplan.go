@@ -7,6 +7,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"log"
 	"math"
 	"slices"
 	"strings"
@@ -41,14 +42,16 @@ func (p *journeyPlace) add(net *journeyNet, stop int32, metres float64, from rai
 		p.ends = slices.DeleteFunc(p.ends, func(e journeyEnd) bool { return e.stop == stop })
 	}
 	p.stops[stop] = from
-	p.ends = append(p.ends, journeyEnd{stop, int32(from.WalkM)})
+	p.ends = append(p.ends, journeyEnd{stop: stop, metres: int32(from.WalkM)})
 }
 
 // journeyPlaceOf finds the stops of one end of a trip (o: typed, name, lat, lon,
 // hasPoint, explicitPoint): those of the name typed, and the ones close to them, or
-// all one can walk to from the point.
-func (k *Worker) journeyPlaceOf(ctx context.Context, net *journeyNet, o *Obj, limit float64, now int64, ranOut expiredOps) *journeyPlace {
+// all one can walk to from the point. The walks measured already are as long as that,
+// and only for them more than railEndpointNearM is not too far.
+func (k *Worker) journeyPlaceOf(ctx context.Context, net *journeyNet, o *Obj, most float64, now int64, ranOut expiredOps, measured measuredWalks) *journeyPlace {
 	p := &journeyPlace{stops: map[int32]railEnd{}}
+	limit := min(most, railEndpointNearM)
 	if o == nil {
 		return p
 	}
@@ -73,7 +76,7 @@ func (k *Worker) journeyPlaceOf(ctx context.Context, net *journeyNet, o *Obj, li
 				// The stops across the square are where one can start too.
 				s := net.stop(stop)
 				for _, w := range net.walks[net.walkFrom[stop]:net.walkFrom[stop+1]] {
-					if m := float64(w.metres); m <= limit && usable(w.to) {
+					if m := measured.of(s.lat, s.lon, net.stop(w.to), float64(w.metres)); float64(w.metres) <= limit && m <= most && usable(w.to) {
 						p.add(net, w.to, m, railEnd{PointLat: s.lat, PointLon: s.lon, PointName: s.name})
 					}
 				}
@@ -85,9 +88,11 @@ func (k *Worker) journeyPlaceOf(ctx context.Context, net *journeyNet, o *Obj, li
 	}
 	if hasPoint {
 		point := railEnd{PointLat: lat, PointLon: lon, PointName: o.Str("name")}
+		here := net.foot.place(lat, lon)
 		net.around(lat, lon, limit, func(stop int32, m float64) {
-			if usable(stop) {
-				p.add(net, stop, m, point)
+			m, ok := net.foot.between(here, net.onFoot[stop], m)
+			if real := measured.of(lat, lon, net.stop(stop), m); ok && m <= limit && real <= most && usable(stop) {
+				p.add(net, stop, real, point)
 			}
 		})
 	}
@@ -197,7 +202,8 @@ func (s *journeySearch) leaveLater(rides []journeyRide) {
 		r, next := &rides[i], &rides[i+1]
 		n, d := s.ask.net.ops[r.op], s.ask.days[r.op][r.day]
 		p, shift := &n.patterns[r.pattern], s.shift[r.op][r.day]
-		by := next.leaves - railChangeSec - s.walk(next.metres-r.metres)
+		by := next.leaves - s.ask.net.between(s.stopAt(r, r.alight), s.stopAt(next, next.board)) - s.walk(next.metres-r.metres)
+		far := s.instant(s.stopAt(r, r.board), s.stopAt(r, r.alight))
 		rule, live := s.ask.rules.of(r.op, n, r.pattern), s.ask.live[r.op].on(d, r.pattern)
 		for li := d.from[r.pattern]; li < d.from[r.pattern+1]; li++ {
 			trips := d.lanes[li].trips
@@ -208,7 +214,7 @@ func (s *journeySearch) leaveLater(rides []journeyRide) {
 				if leaves <= r.leaves && live == nil {
 					break
 				}
-				if !runs || arrives > by || leaves <= r.leaves || n.left(t, int(r.board)) < 0 || n.reached(t, int(r.alight)) < 0 {
+				if !runs || arrives > by || leaves <= r.leaves || far && arrives == leaves || n.left(t, int(r.board)) < 0 || n.reached(t, int(r.alight)) < 0 {
 					continue
 				}
 				if ok, why := rule.ride(d, n, p, t, int(r.board), int(r.alight), d.marks[p.route]); ok && why == r.why {
@@ -328,6 +334,17 @@ func (p *journeyPool) search(ctx context.Context, rides int) {
 	p.oneOfTwins()
 }
 
+// longest is how long a journey to show can take, given those found.
+func (p *journeyPool) longest() int32 {
+	longest := int32(journeyHorizon)
+	for i := range p.list {
+		if o := &p.list[i]; !o.check {
+			longest = min(longest, 2*(o.arrive-o.leave)+journeyLongSec)
+		}
+	}
+	return longest
+}
+
 // leaving adds the journeys from a moment on, from so few rides to so many: what
 // arrives with few says how far to look with more. It returns when the one that
 // arrives first leaves, -1 for none.
@@ -339,7 +356,7 @@ func (p *journeyPool) leaving(later int32, few, rides int) int32 {
 			continue // not worth a step
 		}
 		s.ask.rides = n
-		s.bound(n, by)
+		s.bound(n, p.longest())
 		p.take(s.run(later, by))
 		s.rivals, by = append(s.rivals, s.found...), s.best
 	}
@@ -382,6 +399,20 @@ func (p *journeyPool) itinerary(ctx context.Context, o *journeyOption) (railItin
 			m := float64(r.metres - o.rides[i-1].metres)
 			it.ChangeWalks = append(it.ChangeWalks, m)
 			it.ChangeWalkM += m
+			it.Changes = append(it.Changes, railChange{Need: int64(p.s.need(&o.rides[i-1], r))})
+		}
+	}
+	soon, final := p.s.around(p.s.sameRides(o), rideTime{leaves: o.rides[0].leaves, arrive: o.rides[0].arrive}, last.arrive)
+	when := func(t *rideTime) *railAround {
+		if t == nil {
+			return nil
+		}
+		return &railAround{a.depart + int64(t.leaves), a.depart + int64(t.arrive+o.arrive-last.arrive)}
+	}
+	it.Next, it.Last = when(soon), when(final)
+	for i := range it.Changes {
+		if l := &it.Legs[i]; l.Live && atRisk(l.Delay, it.Legs[i+1].boardAt()-l.alightAt(), it.Changes[i].Need) {
+			it.Changes[i].Next = p.ifMissed(o, i)
 		}
 	}
 	return it, nil
@@ -437,9 +468,9 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 			return
 		}
 		broken = net.broken
-		ranOut := expiredOps{}
-		from := k.journeyPlaceOf(ctx, net, args.ObjAt("from"), min(limit, railEndpointNearM), now, ranOut)
-		to := k.journeyPlaceOf(ctx, net, args.ObjAt("to"), min(limit, railEndpointNearM), now, ranOut)
+		ranOut, measured := expiredOps{}, measuredWalksOf(args)
+		from := k.journeyPlaceOf(ctx, net, args.ObjAt("from"), limit, now, ranOut, measured)
+		to := k.journeyPlaceOf(ctx, net, args.ObjAt("to"), limit, now, ranOut, measured)
 		if len(from.ends) > 0 && len(to.ends) > 0 && acrossTown(args, from, to, depart) {
 			return
 		}
@@ -456,9 +487,14 @@ func (k *Worker) railPlanOp(ctx context.Context, args *Obj) (any, error) {
 		for _, n := range net.ops {
 			var days []*netDay
 			if gone, known := ranOut[n.agency]; !gone && (!n.city || !city) && (known || !k.timetableExpired(ctx, n.agency, now)) {
-				recoverRun("Planner:days", func() { days, _ = k.railTT.journeys.around(ctx, n, depart) })
+				var failed error
+				recoverRun("Planner:days", func() { days, failed = k.railTT.journeys.around(ctx, n, depart) })
 				if err = ctx.Err(); err != nil {
 					return
+				}
+				if failed != nil {
+					log.Printf("[Planner] days of %s not read: %v", n.agency, failed)
+					broken = append(slices.Clip(broken), failed)
 				}
 			}
 			ask.days, ask.live = append(ask.days, days), append(ask.live, n.liveOf(ctx, now))
@@ -559,7 +595,7 @@ func (s *journeyStore) day(ctx context.Context, n *netTimetable, day time.Time) 
 	}
 	s.daysMu.Unlock()
 	d, err := n.on(ctx, day)
-	if err != nil {
+	if err = cmp.Or(err, ctx.Err()); err != nil { // cut short, a day looks empty
 		return nil, err
 	}
 	s.daysMu.Lock()

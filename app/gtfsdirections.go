@@ -31,7 +31,9 @@ import (
 // 8: stops published in the wrong place are put right (stopfixes.go), and the
 // indexes hold what the planner reads of a departure: twice as fast. service_id
 // goes last, or SQLite looks each trip up once per service of the day.
-const gtfsImportFormat = "8"
+// 9: which stops and trips one can use in a wheelchair, and the times to change
+// that the file gives (gtfschanges.go).
+const gtfsImportFormat = "9"
 
 const (
 	// spatialStopPairMaxM is the maximum distance between opposite-curb stops

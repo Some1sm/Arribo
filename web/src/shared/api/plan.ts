@@ -22,8 +22,15 @@ export interface PlanLeg {
   direction?: string | number | null;
   fromStop: PlanStop;
   toStop: PlanStop;
+  tripId?: string;
+  boardAt?: string;
+  alightAt?: string;
   departureTime?: string | null;
   isRealTime?: boolean;
+  delayMinutes?: number;
+  delaySeconds?: number;
+  /** Said by /api/plan/live. */
+  canceled?: boolean;
   /** Only the Generalitat's timetable has this bus. */
   unconfirmed?: boolean;
   /** The timetable may not hold that day. */
@@ -43,12 +50,44 @@ export interface PlanLeg {
 export interface PlanWalk {
   distanceMeters: number;
   walkingMinutes: number;
+  durationSeconds?: number;
   approximate?: boolean;
   from?: [number, number];
   to?: [number, number];
   fromName?: string;
   toName?: string;
   polyline?: [number, number][];
+}
+
+/** Another trip by the same lines. */
+export interface PlanTime {
+  departAt: string;
+  arrivalAt: string;
+}
+
+/** A change between two rides. */
+export interface PlanConnection {
+  walk?: PlanWalk | null;
+  minutes: number;
+  seconds: number;
+  /** The least it takes, the walk included. */
+  needSeconds: number;
+  atRisk: boolean;
+  /** Of the ride before, when it puts the change at risk. */
+  lateMinutes?: number;
+  /** For who misses it: null when there is none, absent when nobody looked. */
+  next?: (PlanTime & { lineCode: string; lineColor?: string | null }) | null;
+  /** Said by /api/plan/live: the next ride leaves before one gets there. */
+  missed?: boolean;
+}
+
+/** GET /api/plan/live: how a trip is going. */
+export interface PlanLive {
+  success?: boolean;
+  legs: { boardAt: string; alightAt: string; isRealTime: boolean; delayMinutes: number; canceled: boolean }[];
+  connections: PlanConnection[];
+  canceled: boolean;
+  missed: boolean;
 }
 
 export interface PlanFare {
@@ -81,7 +120,12 @@ export interface Itinerary {
   transitDistanceKm?: number | string;
   fare?: PlanFare | null;
   walkToFirstStop?: PlanWalk | null;
+  /** Only the first change's: `connections` has them all. */
   transferWalk?: PlanWalk | null;
+  connections?: PlanConnection[];
+  nextOne?: PlanTime | null;
+  lastOne?: PlanTime | null;
+  isLast?: boolean;
   walkFromLastStop?: PlanWalk | null;
   notices?: PlanNotice[];
   legs: PlanLeg[];

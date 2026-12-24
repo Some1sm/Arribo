@@ -38,7 +38,6 @@ const (
 	railPlanExtArriveWindow = 16 * 3600
 	railPlanLiveWindow      = railDepWindowSec // max seconds ahead of now for live cancellations/delays
 	railBridgeMaxStopsPerOp = 12
-	railChangeSec           = 180              // minimum change between trains
 	railChangeWalkMaxM      = 400              // a change may walk to another station this far
 	railWalkDetour          = streetWalkDetour // straight-line distance to walking distance
 	railDefaultMaxWalkM     = 2000.0           // default max walking distance when omitted or non-positive
@@ -91,6 +90,8 @@ type railItin struct {
 	ChangeWalks     []float64
 	Leave, Arrive   int64 // leaving the origin point, arriving at the destination point
 	WalkM, WalkSecs float64
+	Changes         []railChange
+	Next, Last      *railAround // by the same lines, leaving with the first ride; Last can be itself
 }
 
 func walkSecsFor(m, speed float64) float64 {
@@ -234,12 +235,15 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 			"delayMinutes", signedMins(l.Delay), "isRealTime", l.Live, "timingSource", timing,
 			"waitMinutes", mins(wait), "nextDepartureMinutes", mins(l.boardAt()-depart), "nextDepartureMins", mins(l.boardAt()-depart),
 		))
+		if l.Delay != 0 {
+			legs[i].(*Obj).Set("delaySeconds", float64(l.Delay))
+		}
 		l.addMarks(legs[i].(*Obj))
 	}
 	first, last := it.Legs[0], it.Legs[len(it.Legs)-1]
 	kind, transfers := "direct", 0.0
 	var transferWalk any = nil
-	var transferWalks []any
+	var transferWalks, connections []any
 	if len(it.Legs) > 1 {
 		kind, transfers = "transfer", float64(len(it.Legs)-1)
 		walk0 := it.ChangeWalkM
@@ -247,6 +251,15 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 			walk0 = it.ChangeWalks[0]
 		}
 		transferWalk = walk(first.AlightLat, first.AlightLon, it.Legs[1].BoardLat, it.Legs[1].BoardLon, first.AlightName, it.Legs[1].BoardName, walk0)
+		for i, c := range it.Changes {
+			a, b := it.Legs[i], it.Legs[i+1]
+			w := walk(a.AlightLat, a.AlightLon, b.BoardLat, b.BoardLon, a.AlightName, b.BoardName, it.ChangeWalks[i])
+			late := int64(0)
+			if a.Live {
+				late = a.Delay
+			}
+			connections = append(connections, connection(w, b.boardAt()-a.alightAt(), c.Need, late, c.Next))
+		}
 		if len(it.Legs) > 2 {
 			for i := 0; i < len(it.Legs)-1; i++ {
 				wM := 0.0
@@ -269,7 +282,11 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 	total := it.Arrive - depart
 	idParts := []string{"rail"}
 	for _, l := range it.Legs {
-		idParts = append(idParts, l.Agency+":"+l.Line+":"+l.Trip+":"+l.BoardStop+":"+l.AlightStop)
+		trip := l.Trip
+		if trip == "" {
+			trip = clock(l.Board) // Mataró's have no name
+		}
+		idParts = append(idParts, l.Agency+":"+l.Line+":"+trip+":"+l.BoardStop+":"+l.AlightStop)
 	}
 	fromWalkLat, fromWalkLon := it.From.PointLat, it.From.PointLon
 	if fromWalkLat == 0 && fromWalkLon == 0 {
@@ -301,6 +318,16 @@ func railItinJSON(it railItin, depart, now int64, speed float64) *Obj {
 	)
 	if len(transferWalks) > 0 {
 		out.Set("transferWalks", transferWalks)
+	}
+	if len(connections) > 0 {
+		out.Set("connections", connections)
+	}
+	if it.Next != nil {
+		out.Set("nextOne", it.Next.json())
+	}
+	if it.Last != nil {
+		out.Set("lastOne", it.Last.json())
+		out.Set("isLast", it.Last.Leave == first.boardAt())
 	}
 	out.Set("fare", itineraryFare(out))
 	return out
@@ -350,15 +377,10 @@ func (s *Server) railPlanFor(ctx context.Context, typedFrom, typedTo, origin, de
 		"departUnix", math.Floor(departMs/1000),
 		"walkingSpeed", parseFloatJS(or(speed, "80")), "maxWalkingDistance", parseFloatJS(or(maxWalk, "2000")),
 		"preference", jsString(or(preference, "fastest")))
-	data, err := s.historyQuery(ctx, "planRail", args, 12000)
-	if err != nil {
-		return nil, railAnswer{}
-	}
-	o, _ := data.(*Obj)
+	list, o := s.planOnStreets(ctx, args)
 	if o == nil {
 		return nil, railAnswer{}
 	}
-	list, _ := o.Get("itineraries").([]any)
 	return s.cityLegs(list, departMs), railAnswer{truthy(o.Get("originFound")), truthy(o.Get("destFound")), o.Arr("expired"), o.Arr("missing")}
 }
 

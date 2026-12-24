@@ -98,6 +98,7 @@ func movSarbusOwnIDs(ctx context.Context, db *sql.DB) error {
 	for _, c := range []struct{ table, column string }{
 		{"routes", "route_id"}, {"trips", "route_id"},
 		{"stops", "stop_id"}, {"stops", "parent_station"}, {"stop_times", "stop_id"},
+		{"changes", "from_stop_id"}, {"changes", "to_stop_id"},
 	} {
 		if _, err := db.ExecContext(ctx, fmt.Sprintf("UPDATE %[1]s SET %[2]s = substr(%[2]s, %[3]d) WHERE substr(%[2]s, 1, %[4]d) = ?", c.table, c.column, n+1, n), movSarbusIDPrefix); err != nil {
 			return err

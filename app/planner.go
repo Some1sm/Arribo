@@ -616,7 +616,7 @@ func approximateWalk(from, to []float64, speed float64) (*walkResult, error) {
 	if !validLatLon(from) || !validLatLon(to) || !isFinite(speed) || speed <= 0 {
 		return nil, errInvalidWalk
 	}
-	return buildApproximateWalk(from, to, distM(from[0], from[1], to[0], to[1]), speed), nil
+	return buildApproximateWalk(from, to, straightWalkM(from, to), speed), nil
 }
 
 func applyWalkResult(wo *Obj, res *walkResult) float64 {

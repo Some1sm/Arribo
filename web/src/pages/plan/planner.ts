@@ -5,7 +5,7 @@
 import { flush } from 'solid-js';
 import { announceStatus } from '../../shared/a11y/announce';
 import { LatestRequest } from '../../shared/api/client';
-import type { Itinerary, LeftOut, PlanResponse, PlanStop } from '../../shared/api/plan';
+import type { Itinerary, LeftOut, PlanLive, PlanResponse, PlanStop } from '../../shared/api/plan';
 import { t } from '../../shared/i18n/runtime';
 import type { JourneyHandle } from '../../shared/journeys/JourneyLibrary';
 import { connectivity, type ConnectivityEvent } from '../../shared/pwa';
@@ -14,11 +14,13 @@ import type { ItineraryMap } from '../../map/itineraryMap';
 import { box } from './box';
 import { createEndpoints } from './endpoints';
 import { failureText } from './failure';
+import { isOver, liveUrl, tripState, tripTimes, troubleOf, underway, withLive, type TripState } from './follow';
 import { guideSteps, type GuideStep } from './guide';
 import { linkedIndex, parseTripLink, type TripLink } from './link';
 import { createPoller } from './poller';
 import { classifyFailure, fingerprint, hasRealTime, planUrl, type EndpointData, type NetworkFailure, type Preference, type TimeMode } from './query';
 import { createSheet, isNarrow, type SheetState } from './sheet';
+import { tripWords } from './TripNote';
 
 export interface Results {
   kind: 'results';
@@ -28,8 +30,10 @@ export interface Results {
   leftOut: LeftOut[];
   originName: string;
   destName: string;
-  /** The connection that was selected is gone. */
+  /** The connection that was selected is gone, and why if it is known. */
   lost: boolean;
+  /** How the chosen trip goes. */
+  trip: TripState | null;
 }
 
 export type View =
@@ -82,6 +86,8 @@ export function createPlanner() {
   let journeys: JourneyHandle | null = null;
   let map: ItineraryMap | null = null;
   let drawn: Itinerary | null = null;
+  /** The visitor picked the trip: from then on it is theirs, and not only the first of a list. */
+  let chosen = false;
 
   const sheet = createSheet({
     changed(state: SheetState) {
@@ -120,37 +126,87 @@ export function createPlanner() {
     map?.clear();
   };
 
+  /** Somebody on their way does not touch the page, and wants to know. */
+  const tripTime = () => (chosen ? tripTimes(itineraries[active.now]) : null);
+  const tripIsNow = () => {
+    const [time, now] = [tripTime(), Date.now()];
+    return !!time && time.from <= now && now < time.to;
+  };
+
   const poller = createPoller({
-    eligible: () => Boolean(lastUrl) && itineraries.length > 0 && searchedMode.now !== 'future' && !connectivity.isOffline(),
+    eligible: () => Boolean(lastUrl) && itineraries.length > 0 && !connectivity.isOffline() && (searchedMode.now !== 'future' || tripIsNow()),
+    trip: tripTime,
     realTime: () => hasRealTime(itineraries),
     generation: () => generation,
     cancel: () => pollRequest.cancel(),
     async refresh() {
       const asked = generation;
-      const selectedId = itineraries[active.now]?.id;
+      const before = itineraries[active.now];
+      const selectedId = before?.id;
+      if (chosen && before && underway(before, Date.now())) return follow(before, asked);
       const data = await pollRequest.json<PlanResponse>(lastUrl!, { timeoutMs: 10000 });
       if (asked !== generation) return 'failed';
       poller.fetched();
       if (!data.success || !data.itineraries?.length) return 'failed';
       connectivity.markOnline();
       offline.set(false);
-      const before = shownFingerprint ?? fingerprint(itineraries);
+      const shown = shownFingerprint ?? fingerprint(itineraries);
       const sureBefore = sure;
       take(data);
       const selected = itineraries.findIndex((it) => it.id === selectedId);
-      const lost = Boolean(selectedId && selected < 0);
-      const unchanged = fingerprint(itineraries) === before && sure === sureBefore;
+      const lost = Boolean(selectedId && selected < 0) && !isOver(before, Date.now());
+      const unchanged = selected >= 0 && fingerprint(itineraries) === shown && sure === sureBefore;
       active.set(Math.max(0, selected));
       originStop = data.originStop || originStop;
       destStop = data.destStop || destStop;
       if (unchanged && !lost) return 'unchanged';
-      if (lost) closeGuide();
+      if (selected < 0) {
+        closeGuide();
+        chosen = false;
+      }
       show(lost);
+      if (lost && before) void sayWhyLost(before, asked);
       return 'changed';
     },
   });
 
-  function show(lost: boolean): void {
+  /** Asks how the trip somebody is on goes. The others of the list have left without them. */
+  async function follow(trip: Itinerary, asked: number): Promise<'changed' | 'unchanged' | 'failed'> {
+    const live = await pollRequest.json<PlanLive>(liveUrl(trip)!, { timeoutMs: 10000 });
+    if (asked !== generation || itineraries[active.now] !== trip) return 'failed';
+    poller.fetched();
+    if (!live.success) return 'failed';
+    connectivity.markOnline();
+    offline.set(false);
+    const now = withLive(trip, live, Date.now());
+    const [was, is] = [view.now.kind === 'results' ? view.now.trip : null, tripState(now, Date.now())];
+    if (JSON.stringify([was, trip]) === JSON.stringify([is, now])) return 'unchanged';
+    itineraries = itineraries.map((it) => (it === trip ? now : it));
+    show(false, is);
+    if (is && was?.kind !== is.kind) announceStatus(tripWords(is), is.kind === 'left' ? 'polite' : 'assertive');
+    return 'changed';
+  }
+
+  /** The search only leaves out a trip that does not work any more: this finds what happened to it. */
+  async function sayWhyLost(trip: Itinerary, asked: number): Promise<void> {
+    const url = liveUrl(trip);
+    if (!url) return;
+    const live = await pollRequest.json<PlanLive>(url, { timeoutMs: 10000 }).catch(() => null);
+    if (asked !== generation || !live?.success || view.now.kind !== 'results' || !view.now.lost) return;
+    const trouble = troubleOf(withLive(trip, live, Date.now()));
+    if (!trouble) return;
+    show(true, { ...trouble, from: null });
+    announceStatus(tripWords(trouble), 'assertive');
+  }
+
+  /** A new search from where a trip went wrong, for when one gets there. */
+  function searchOn(trip: TripState): void {
+    if (trip.kind !== 'left' && trip.from) endpoints.startFrom(trip.from.stop, trip.from.at);
+    else timeMode.set('now');
+    void search();
+  }
+
+  function show(lost: boolean, trip: TripState | null = null): void {
     shownFingerprint = fingerprint(itineraries);
     view.set({
       kind: 'results',
@@ -160,7 +216,13 @@ export function createPlanner() {
       originName: originStop?.name || endpoints.refs.origin?.value || '',
       destName: destStop?.name || endpoints.refs.dest?.value || '',
       lost,
+      trip,
     });
+  }
+
+  function choose(index: number): void {
+    chosen = true;
+    select(index);
   }
 
   function select(index: number, repaint = true): void {
@@ -203,6 +265,7 @@ export function createPlanner() {
     poller.stop();
     searchRequest.cancel();
     const asked = ++generation;
+    chosen = Boolean(link);
     if (!endpoints.validate()) {
       // The search under way was cancelled: do not leave its spinner on.
       if (view.now.kind === 'loading') view.set({ kind: 'empty' });
@@ -291,7 +354,7 @@ export function createPlanner() {
   function startGuide(index: number): void {
     const itinerary = itineraries[index];
     if (!itinerary) return;
-    select(index);
+    choose(index);
     guide.set({
       open: true,
       steps: guideSteps(itinerary),
@@ -334,7 +397,8 @@ export function createPlanner() {
     refs,
     lists,
     search,
-    select,
+    searchOn,
+    select: choose,
     setPreference,
     startGuide,
     closeGuide,

@@ -161,7 +161,7 @@ func (pr *pedestrianRouter) route(ctx context.Context, from, to []float64, speed
 		return nil, errInvalidWalk
 	}
 	distance := distM(from[0], from[1], to[0], to[1])
-	fallback := buildApproximateWalk(from, to, distance, speed)
+	fallback := buildApproximateWalk(from, to, straightWalkM(from, to), speed)
 	if pr.url == "" || distance < 1 {
 		return fallback, nil
 	}

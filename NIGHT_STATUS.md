@@ -8,9 +8,17 @@ Work files (not in git): `/home/some1sm/arribo-night/work2/`. `mk.sh` builds `ne
 | --- | --- |
 | 1. the truth to compare with | done |
 | 2. more than one change | done: the search is the only planner outside Mataró, the old one is deleted |
-| 3. changes you can trust | to do |
+| 3. changes you can trust | done, reviewed; its report notes are below |
 | 4. what people ask | to do |
 | 5. speed | to do |
+
+## Part 3, for the report
+
+- Production's walks have been straight lines since 24 November: the walking service moved (api.openrouteservice.org answers 410). Fixed in `4c1067a0`, which can go live alone.
+- Only Renfe's timetable has `transfers.txt`; `pathways.txt` is read, but no operator publishes one: tested with made files only.
+- The first start imports every timetable again (import format 9).
+- `stop_walks.json`: 6 896 pairs of stops with something in between, worked out from OpenStreetMap ways (through Overture Maps).
+- Slips to tell: AMB's `/OpenData/` file was downloaded once although its robots.txt says no (deleted); a listing page of download.openstreetmap.fr was asked together with its robots.txt, which says no; the public foot router answered 429 and was not asked again; three small files were in /tmp of the server for a moment.
 
 ## Decisions
 

@@ -16,6 +16,8 @@ export interface PollHost {
   /** Asks again. `changed` restarts the backoff; `unchanged` and `failed` lengthen it. */
   refresh: () => Promise<'changed' | 'unchanged' | 'failed'>;
   cancel: () => void;
+  /** The time of the trip the visitor picked, in which it is followed whether they touch the page or not. */
+  trip?: () => { from: number; to: number } | null;
 }
 
 export function createPoller(host: PollHost) {
@@ -31,6 +33,15 @@ export function createPoller(host: PollHost) {
   };
   const delay = () => (host.realTime() ? REALTIME_DELAYS_MS[Math.min(step, REALTIME_DELAYS_MS.length - 1)]! : TIMETABLE_DELAY_MS);
   const idle = (now: number) => (lastInteraction === null ? 0 : now - lastInteraction);
+  const cap = (now: number) => {
+    const trip = host.trip?.();
+    return trip && trip.from <= now && now < trip.to ? Infinity : IDLE_CAP_MS;
+  };
+  /** Until the time of the trip comes there is nothing to ask, but somebody is waiting for it. */
+  const sleep = (now: number) => {
+    const from = host.trip?.()?.from ?? 0;
+    if (from > now && from - now < 2 ** 31) timer = setTimeout(() => start(0), from - now);
+  };
   const reset = (now = Date.now()) => {
     step = 0;
     lastInteraction = now;
@@ -38,14 +49,15 @@ export function createPoller(host: PollHost) {
 
   function start(override: number | null = null): void {
     clear();
-    if (document.hidden || !host.eligible()) return;
+    if (document.hidden) return;
     const now = Date.now();
+    if (!host.eligible()) return sleep(now);
     lastInteraction ??= now;
     const wait = override === null ? delay() : Math.max(0, override);
-    if (idle(now) >= IDLE_CAP_MS || idle(now) + wait >= IDLE_CAP_MS) return;
+    if (idle(now) + wait >= cap(now)) return sleep(now);
     timer = setTimeout(() => {
       timer = null;
-      if (!document.hidden && idle(Date.now()) < IDLE_CAP_MS) void refresh();
+      if (!document.hidden && idle(Date.now()) < cap(Date.now())) void refresh();
     }, wait);
   }
 
@@ -86,10 +98,13 @@ export function createPoller(host: PollHost) {
         stop();
         return;
       }
-      if (!host.eligible()) return;
+      if (!host.eligible()) {
+        start();
+        return;
+      }
       stop();
       const now = Date.now();
-      if (idle(now) >= IDLE_CAP_MS) reset(now);
+      if (idle(now) >= cap(now)) reset(now);
       const elapsed = lastFetchAt === null ? Infinity : Math.max(0, now - lastFetchAt);
       if (elapsed >= RESUME_COOLDOWN_MS) {
         lastInteraction = now;

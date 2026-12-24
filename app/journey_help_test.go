@@ -89,7 +89,11 @@ func feedsOfRides(rides []railLeg, ends ...map[string]railEnd) map[string]map[st
 			line, calls := lineOf[agency+"\x00"+trip], byTrip[trip]
 			if !lines[line] {
 				lines[line] = true
-				f["routes.txt"] += fmt.Sprintf("%s,X,%s,%s,3\n", line, line, line)
+				kind := 3
+				if agency == "fgc" || strings.HasPrefix(agency, "renfe") {
+					kind = 2
+				}
+				f["routes.txt"] += fmt.Sprintf("%s,X,%s,%s,%d\n", line, line, line, kind)
 			}
 			f["trips.txt"] += fmt.Sprintf("%s,ALL,%s,%s,0\n", line, trip, trip)
 			slices.SortStableFunc(calls, func(a, b testCall) int { return int(a.at - b.at) })

@@ -233,4 +233,41 @@ function openFeeds(dir) {
   return feeds;
 }
 
-module.exports = { fillTimes, dist, wall, madridInstant, addDays, serviceDayStart, openFeeds, Mataro };
+/** The walks that go round a river or a railway (src/data/stop_walks.json). */
+class Detours {
+  constructor() {
+    const file = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'data', 'stop_walks.json'), 'utf8'));
+    this.points = new Map();
+    this.metres = new Map();
+    for (const [a, b, c, d, m] of file.walks) {
+      for (const p of [[a, b], [c, d]]) this.points.set(p.join(), p);
+      this.metres.set(`${a},${b}|${c},${d}`, m).set(`${c},${d}|${a},${b}`, m);
+    }
+  }
+
+  /** The file's place at a point: its own, or the nearest within 25 m. */
+  place(lat, lon) {
+    const [y, x] = [Math.round(lat * 1e4), Math.round(lon * 1e4)];
+    const own = this.points.get(`${y / 1e4},${x / 1e4}`);
+    if (own) return own.join();
+    let best = null;
+    let least = 25;
+    for (let i = y - 3; i <= y + 3; i++) {
+      for (let j = x - 3; j <= x + 3; j++) {
+        const p = this.points.get(`${i / 1e4},${j / 1e4}`);
+        const m = p ? dist(lat, lon, ...p) : Infinity;
+        if (m < least) [best, least] = [p.join(), m];
+      }
+    }
+    return best;
+  }
+
+  /** Metres of straight line that take as long as the walk (the planner's is a quarter longer), null when there is none. */
+  metresOf(a, b, straight) {
+    const m = a && b ? this.metres.get(`${a}|${b}`) : undefined;
+    if (m === undefined) return straight;
+    return m === null ? null : Math.max(straight, m / 1.25);
+  }
+}
+
+module.exports = { fillTimes, dist, wall, madridInstant, addDays, serviceDayStart, openFeeds, Mataro, Detours };

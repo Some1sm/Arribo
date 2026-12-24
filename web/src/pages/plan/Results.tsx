@@ -1,18 +1,26 @@
 /** The list under the form: the invitation, the search in progress, its routes or its failure. */
-import { For, Match, Switch, untrack } from 'solid-js';
+import { For, Match, Show, Switch, untrack } from 'solid-js';
 import { t } from '../../shared/i18n/runtime';
 import { failureText } from './failure';
 import { CompassLargeIcon } from './icons';
 import { ItineraryCard } from './ItineraryCard';
 import type { Planner, Results as ResultsView, View } from './planner';
 import type { NetworkFailure } from './query';
+import { TripNote, tripWords } from './TripNote';
 
 function RouteList(props: { planner: Planner; results: ResultsView }) {
   const planner = untrack(() => props.planner);
   const count = () => props.results.itineraries.length;
   return (
     <>
-      {props.results.lost ? <div class="plan-refresh-notice" role="status">{t('plan.connectionLostAlert')}</div> : null}
+      <Show when={props.results.lost}>
+        <div class="plan-refresh-notice plan-trip-note is-trouble" role="status">
+          {props.results.trip ? `${tripWords(props.results.trip)} ${t('plan.pickAnother')}` : t('plan.connectionLostAlert')}
+        </div>
+      </Show>
+      <Show when={props.results.lost ? null : props.results.trip}>
+        {(trip) => <TripNote state={trip()} onSearch={() => planner.searchOn(trip())} />}
+      </Show>
       <div class="planner-results-header">
         <span class="planner-results-count">{t(count() === 1 ? 'plan.optionsOne' : 'plan.optionsMany', { n: count() })}</span>
         <span class="planner-results-status">

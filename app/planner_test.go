@@ -1892,6 +1892,9 @@ func TestEvaluateJourneysSIRIAimedDedup(t *testing.T) {
 		if src := gotLeg.Str("timingSource"); src != "live" {
 			t.Fatalf("timingSource = %q, want live", src)
 		}
+		if late := gotLeg.Num("delaySeconds"); late != 300 || gotLeg.Num("delayMinutes") != 5 {
+			t.Fatalf("delaySeconds = %v, want 300", late)
+		}
 	})
 
 	t.Run("early_live_bus_suppresses_scheduled_trip_and_picks_next", func(t *testing.T) {
