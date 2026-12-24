@@ -229,6 +229,9 @@ func (t *rtTimetable) headwaySec(ctx context.Context, tu *TripUpdate, stopID str
 
 // recordTripDelay counts a trip's delay under its line and next stop.
 func (p *rtPoller) recordTripDelay(ctx context.Context, tu *TripUpdate, delaySec int32) {
+	if gpsTripsLive.Load().onTrip(p.src.AgencyID, tu.Trip.TripID, time.Now()) != nil {
+		return // measured where the bus passes
+	}
 	lineCode := ""
 	stopName := ""
 	if p.tt != nil {

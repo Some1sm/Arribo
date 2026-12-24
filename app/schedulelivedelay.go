@@ -51,17 +51,12 @@ func recordScheduleLiveDelayWithHeadsign(ctx context.Context, agencyID, lineCode
 	// lines never attribute a bus to the previous or next scheduled trip.
 	bestDir := deps[bestIdx].DirectionID
 	bestDepart := deps[bestIdx].DepartUnix
-	headway := int64(20 * 60)
-	hasSameDirNeighbor := false
+	var before, after int64 // to the times next to it; 0 without one
 	for i := bestIdx - 1; i >= 0; i-- {
 		if deps[i].DirectionID != bestDir {
 			continue
 		}
-		if h := bestDepart - deps[i].DepartUnix; h > 0 {
-			hasSameDirNeighbor = true
-			if h < headway {
-				headway = h
-			}
+		if before = max(0, bestDepart-deps[i].DepartUnix); before > 0 {
 			break
 		}
 	}
@@ -69,18 +64,21 @@ func recordScheduleLiveDelayWithHeadsign(ctx context.Context, agencyID, lineCode
 		if deps[i].DirectionID != bestDir {
 			continue
 		}
-		if h := deps[i].DepartUnix - bestDepart; h > 0 {
-			hasSameDirNeighbor = true
-			if h < headway {
-				headway = h
-			}
+		if after = max(0, deps[i].DepartUnix-bestDepart); after > 0 {
 			break
 		}
 	}
-	if hasSameDirNeighbor && bestAbs > headway/2+90 {
+	headway := before
+	if after > 0 && (before == 0 || after < before) {
+		headway = after
+	}
+	if headway > 0 && bestAbs > headway/2+90 {
 		return
 	}
 	delaySec := int32(expUnix - bestDepart)
+	if !delayMatches().knowable(agencyID, strings.ToUpper(lineCode), int64(delaySec), before, after, now) {
+		return
+	}
 	tripKey := fmt.Sprintf("%s\x00%d\x00%d\x00%s", lineCode, bestDir, bestDepart, stopID)
 	liveDelaysLive.record(agencyID, lineCode, stopName, tripKey, delaySec, now)
 }

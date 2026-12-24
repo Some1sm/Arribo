@@ -34,8 +34,9 @@ var gpsTripAgencies = map[string]bool{
 	movVallesAgencyID: true, gencatBusAgencyID: true, atmUrbanAgencyID: true,
 }
 
-// gpsDelaysCounted are those among them whose delays come from here. The
-// others publish their own.
+// gpsDelaysCounted are those among them whose delays come from here. Moventis
+// and Sagalés publish their own; AMB's count here for a bus on a trip its feed
+// gives it.
 var gpsDelaysCounted = map[string]bool{
 	rubibusAgencyID: true, movSarbusAgencyID: true, movVallesAgencyID: true, gencatBusAgencyID: true, atmUrbanAgencyID: true,
 }
@@ -228,6 +229,29 @@ type gpsTripStore struct {
 	clocks atomic.Pointer[gpsClocks]
 	speeds func() *busSpeedStore
 	pace   roadPace
+	named  sync.Map // agency id -> map[vehicle]map[trip]bool, as its feed says
+}
+
+// nameTrips takes in which trips an operator's feed says its buses run.
+func (s *gpsTripStore) nameTrips(agencyID string, vehicles map[string]string) {
+	if s == nil || len(vehicles) == 0 {
+		return
+	}
+	by := map[string]map[string]bool{}
+	for trip, bus := range vehicles {
+		if by[bus] == nil {
+			by[bus] = map[string]bool{}
+		}
+		by[bus][trip] = true
+	}
+	s.named.Store(agencyID, by)
+}
+
+func (s *gpsTripStore) namedTrips(agencyID, vehicle string) map[string]bool {
+	if by, ok := s.named.Load(agencyID); ok {
+		return by.(map[string]map[string]bool)[vehicle]
+	}
+	return nil
 }
 
 var gpsTripsLive atomic.Pointer[gpsTripStore]
@@ -281,7 +305,7 @@ func (s *gpsTripStore) observe(ctx context.Context, fixes []busFix, now time.Tim
 		if l.prepare(ctx, k, now) != nil {
 			continue
 		}
-		l.follow(f)
+		l.follow(f, s.namedTrips(f.agencyID, f.vehicle))
 	}
 	for k, l := range s.lines {
 		if touched[k.agencyID] {
@@ -300,7 +324,7 @@ func (s *gpsTripStore) newLine(k gpsLineKey) *gpsLine {
 		t := b.trip
 		sched := t.ref + int64(t.secs[stop])
 		arrivalsLive.Load().passed(k.agencyID, b.id, t.pat.stops[stop].ID, at)
-		if gpsDelaysCounted[k.agencyID] && stop > 0 {
+		if stop > 0 && (gpsDelaysCounted[k.agencyID] || b.named[t.dayTrip.id]) {
 			liveDelaysLive.record(k.agencyID, k.line, t.pat.stops[stop].Name, t.dayTrip.id, int32(int64(at)-sched), time.Unix(int64(at), 0))
 		}
 		if stop > 0 && b.road.dep[stop-1] > 0 {

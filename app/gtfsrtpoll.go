@@ -741,6 +741,7 @@ func (p *rtPoller) pollTrips(ctx context.Context) error {
 			synthVeh = tramVehiclesFromFeed(ctx, p.src.AgencyID, p.tt, fm, out, computedTrips, time.Now())
 			busSpeedsLive.Load().observeTram(ctx, p.src.AgencyID, p.tt, fm, time.Now().Unix())
 		}
+		gpsTripsLive.Load().nameTrips(p.src.AgencyID, tripVehicles)
 		p.noteFeedArrivals(ctx, fm, out, tripVehicles, ambRunning, time.Now())
 		return out, nil
 	}()

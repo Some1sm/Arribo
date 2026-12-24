@@ -234,7 +234,7 @@ func (s *liveDelaysStore) operatorReports(hours float64, feeds map[string]*Obj, 
 			),
 			"firstTs", firstTsVal, "lastTs", lastTsVal,
 			"lines", lineRows, "worstStations", stationRows,
-			"feed", feed,
+			"feed", feed, "unknownLines", unknownDelayLines(op.ID),
 		))
 	}
 	return out

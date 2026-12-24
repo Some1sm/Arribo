@@ -809,6 +809,7 @@ func (s *liveDelaysStore) forEachSampleSince(agencyID string, cutoff int64, line
 	if (line != "" && normLine == "") || fn == nil {
 		return dropped
 	}
+	fn = onlyKnowable(agencyID, fn)
 	if dir != "" && cutoff < archivedTo {
 		eachLiveDelayRow(dir, agencyID, cutoff, archivedTo, normLine, fn)
 	}

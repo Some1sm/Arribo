@@ -69,7 +69,8 @@ type gpsBus struct {
 	roads map[*tripPattern]*gpsRoad
 	seen  int64
 	trip  *gpsTrip
-	road  *gpsRoad // its trip's
+	road  *gpsRoad        // its trip's
+	named map[string]bool // trips the operator says it runs, now or next
 }
 
 type gpsRoad struct {
@@ -231,7 +232,7 @@ func (p *tripPattern) speedStops() []speedStop {
 }
 
 // follow takes in where a bus is and says whether it is on a trip.
-func (l *gpsLine) follow(f busFix) *gpsBus {
+func (l *gpsLine) follow(f busFix, named map[string]bool) *gpsBus {
 	if l.buses == nil {
 		l.buses = map[string]*gpsBus{}
 	}
@@ -243,6 +244,7 @@ func (l *gpsLine) follow(f busFix) *gpsBus {
 		b = &gpsBus{id: f.vehicle, roads: map[*tripPattern]*gpsRoad{}}
 		l.buses[f.vehicle] = b
 	}
+	b.named = named
 	if f.at <= b.seen {
 		return b
 	}
@@ -305,6 +307,12 @@ func gpsTripCost(late float64) float64 {
 	return late
 }
 
+// mayRun tells whether the operator's word of the trips a bus runs, where there
+// is one, allows a trip. AMB's feed names the one it is on and the next.
+func (b *gpsBus) mayRun(trip string) bool {
+	return len(b.named) == 0 || b.named[trip]
+}
+
 // late is how many seconds behind the trip a bus at that point of its road is.
 func (a *gpsTrip) late(along float64, now int64) float64 {
 	return float64(now) - float64(a.ref) - a.secAt(along)
@@ -328,7 +336,7 @@ func (l *gpsLine) assign(b *gpsBus, now int64) {
 			continue
 		}
 		late := a.late(r.along, now)
-		if late < -gpsTripEarly*2 || late > gpsTripLate {
+		if late < -gpsTripEarly*2 || late > gpsTripLate || !b.mayRun(a.dayTrip.id) {
 			continue
 		}
 		switch c := gpsTripCost(late); {
