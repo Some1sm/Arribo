@@ -1,5 +1,6 @@
 /** "No connection: timetable only, saved today at 08:10." */
 import { Show } from 'solid-js';
+import { catalanDay, catalanTime } from '../catalanTime';
 import { locale, t } from '../i18n/runtime';
 import { connectivity } from '../pwa';
 
@@ -10,10 +11,10 @@ export function SavedNote(props: {
   today: boolean;
 }) {
   const when = () => {
-    const at = new Date(props.at);
-    const time = at.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
-    if (at.toDateString() === new Date().toDateString()) return t('saved.atToday', { time });
-    return t('saved.at', { date: at.toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' }), time });
+    const time = catalanTime(props.at) ?? '';
+    if (catalanDay(props.at) === catalanDay()) return t('saved.atToday', { time });
+    const date = new Date(props.at).toLocaleDateString(locale(), { timeZone: 'Europe/Madrid', weekday: 'long', day: 'numeric', month: 'long' });
+    return t('saved.at', { date, time });
   };
   return (
     <p class="facts-saved" role="status">

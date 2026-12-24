@@ -389,6 +389,7 @@ func startStandServer(t testing.TB, in *standIn) *standServer {
 	addIdleSweep(func(time.Time) { s.sweepResponseCaches(float64(nowMs())) })
 	addIdleSweep(sweepCompression)
 	go keepPagesReady()
+	s.publicDir = writePageFrames(t, filepath.Join(os.Getenv("DATA_DIR"), "public"))
 	return &standServer{Server: s, in: in}
 }
 

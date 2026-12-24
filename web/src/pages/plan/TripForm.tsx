@@ -1,6 +1,7 @@
 /** The search form: both endpoints, preference, search, and the collapsible options. */
 import type { JSX } from '@solidjs/web';
 import { onSettled, untrack } from 'solid-js';
+import { catalanDay, catalanTime } from '../../shared/catalanTime';
 import { t } from '../../shared/i18n/runtime';
 import { JourneyLibrary } from '../../shared/journeys/JourneyLibrary';
 import { EndpointField } from './EndpointField';
@@ -9,18 +10,16 @@ import type { Planner } from './planner';
 import type { Preference, TimeMode } from './query';
 import { WishFields } from './WishFields';
 
-const two = (n: number) => String(n).padStart(2, '0');
-
 export function TripForm(props: { planner: Planner }) {
   const planner = untrack(() => props.planner);
   const { sheet, endpoints } = planner;
 
-  // Today and now in the device's clock, until the visitor picks another moment.
+  // Today and now in Catalonia, whatever the device's clock says: a search is read in that time.
   onSettled(() => {
-    const now = new Date();
+    const now = Date.now();
     const { time, date } = endpoints.refs;
-    if (time && !time.value) time.value = `${two(now.getHours())}:${two(now.getMinutes())}`;
-    if (date && !date.value) date.value = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+    if (time && !time.value) time.value = catalanTime(now)!;
+    if (date && !date.value) date.value = catalanDay(now);
   });
 
   const arriving = () => planner.timeMode() === 'arrive';

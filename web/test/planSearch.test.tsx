@@ -416,7 +416,7 @@ describe('form', () => {
   });
 
   it('preference pills and time tabs search again when both ends are filled', async () => {
-    vi.setSystemTime(new Date(2026, 4, 15, 9, 7));
+    vi.setSystemTime(new Date('2026-05-15T09:07:00+02:00'));
     const { plans } = await openPlan();
     const pill = (p: string) => $(`[data-pref="${p}"]`);
     const change = async (id: string) => {

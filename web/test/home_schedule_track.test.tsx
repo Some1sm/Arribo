@@ -30,7 +30,7 @@ describe('timetable', () => {
 
   it('shows day types, figures, departures and the next one of today', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date(2026, 11, 22, 8, 0));
+    vi.setSystemTime(new Date('2026-12-22T08:00:00+01:00'));
     server.schedule = timetable({ calendarExpired: true });
     await open({ direction: '0', stops: STOPS });
     expect($('#line-schedule-card').hidden).toBe(false);

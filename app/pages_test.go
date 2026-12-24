@@ -73,19 +73,26 @@ func pagesTestServer(t *testing.T) (*Server, *atomic.Int32) {
 		pageIndexCache.Store(nil)
 	})
 
-	s.publicDir = t.TempDir()
-	if err := os.MkdirAll(filepath.Join(s.publicDir, ".pages"), 0o755); err != nil {
+	s.publicDir = writePageFrames(t, t.TempDir())
+	return s, asked
+}
+
+// writePageFrames makes dir a public/ with only the frames of the pages: Node
+// builds the real one, which is not there when CI checks the Go code.
+func writePageFrames(t testing.TB, dir string) string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, ".pages"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for _, kind := range []string{"line", "stop", "town"} {
 		for _, l := range pageLangs {
 			frame := `<!DOCTYPE html><html lang="` + l.String() + `"><head>` + markHead + markHead2 + `</head><body>` + markFacts + `</body></html>`
-			if err := os.WriteFile(filepath.Join(s.publicDir, ".pages", kind+"."+l.String()+".html"), []byte(frame), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, ".pages", kind+"."+l.String()+".html"), []byte(frame), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	return s, asked
+	return dir
 }
 
 func getPage(t *testing.T, s *Server, path string) *httptest.ResponseRecorder {
