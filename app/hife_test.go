@@ -62,7 +62,7 @@ func TestHifeFollowsTheBuses(t *testing.T) {
 }
 
 func TestSomeLinesLiveNamesOnlyWhatIsOn(t *testing.T) {
-	for _, k := range []string{"ARRIBO_MONBUS", "ARRIBO_GIRONA", "ARRIBO_HIFE", "ARRIBO_AMB_VEHICLES"} {
+	for _, k := range []string{"ARRIBO_MONBUS", "ARRIBO_GIRONA", "ARRIBO_HIFE", "ARRIBO_FIGUERES", "ARRIBO_AMB_VEHICLES"} {
 		t.Setenv(k, "")
 	}
 	if got := someLinesLive(gencatBusAgencyID) + someLinesLive(atmUrbanAgencyID); got != "" {

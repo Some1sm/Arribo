@@ -24,7 +24,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -630,16 +629,7 @@ func rubibusLiveDepartures(ctx context.Context, stop rtLineStop, code, direction
 	if len(arrs) == 0 {
 		return nil
 	}
-	var timetable []railDeparture
-	if tt, err := sharedRailTT.get(rubibusAgencyID); err == nil && tt != nil {
-		dir := -1
-		if direction == "0" || direction == "1" {
-			dir = int(direction[0] - '0')
-		}
-		if list, expired, err := tt.departuresWithStatus(ctx, code, stop.ID, dir, now); err == nil && !expired {
-			timetable = list
-		}
-	}
+	timetable := boardTimetable(ctx, rubibusAgencyID, code, stop.ID, direction, now)
 	known := timetable
 	if lineHoliday(ctx, rubibusAgencyID, code, serviceNoon(now)) != "" {
 		known = nil
@@ -653,11 +643,11 @@ func rubibusLiveDepartures(ctx context.Context, stop rtLineStop, code, direction
 			trip = &timetable[trips[i]]
 			last = max(last, trip.DepartUnix)
 		}
-		deps = append(deps, rubibusDeparture(a.At, trip, a.Dest, direction, strOrNil(buses[i]), now))
+		deps = append(deps, predictedDeparture(rubibusSourceName, a.At, trip, a.Dest, direction, strOrNil(buses[i]), now))
 	}
 	for i := range timetable {
 		if d := &timetable[i]; d.DepartUnix > last+120 && len(deps) < railDepShown {
-			deps = append(deps, rubibusDeparture(time.Time{}, d, d.Headsign, direction, nil, now))
+			deps = append(deps, predictedDeparture(rubibusSourceName, time.Time{}, d, d.Headsign, direction, nil, now))
 		}
 	}
 	return O(
@@ -667,50 +657,5 @@ func rubibusLiveDepartures(ctx context.Context, stop rtLineStop, code, direction
 		"source", rubibusSourceName,
 		"unofficial", true,
 		"attribution", rubibusAttribution,
-	)
-}
-
-// rubibusDeparture is one row of the board; a zero expected time is a trip of
-// the timetable nothing is predicted for.
-func rubibusDeparture(expected time.Time, trip *railDeparture, dest, direction string, bus any, now time.Time) *Obj {
-	live := !expected.IsZero()
-	aimed := expected
-	var tripID, delay any
-	status, badge, source := "live", "Previsió", rubibusSourceName
-	if trip != nil {
-		aimed, tripID, source = time.Unix(trip.DepartUnix, 0), strOrNil(trip.TripID), "timetable"
-		if live {
-			mins := math.Round(expected.Sub(aimed).Minutes())
-			delay = mins
-			status, badge = busDelayLabel(mins)
-		} else {
-			expected, status, badge = aimed, "unknown", "Horari teòric"
-		}
-	}
-	return O(
-		"tripId", tripID,
-		"vehicleId", bus,
-		"destination", strOrNil(dest),
-		"direction", strOrNil(direction),
-		"departureTime", expected.In(madrid).Format("15:04"),
-		"scheduledTime", aimed.In(madrid).Format("15:04"),
-		"aimedIso", isoString(aimed.UnixMilli()),
-		"expectedIso", isoString(expected.UnixMilli()),
-		"minutesAway", math.Floor(math.Max(0, expected.Sub(now).Seconds())/60),
-		"delayMins", delay,
-		"delayMinutes", delay,
-		"delayStatus", status,
-		"delayBadgeText", badge,
-		"delaySource", source,
-		"delayDiscarded", false,
-		"isRealTime", live,
-		"isEstimated", false,
-		"isTheoretical", !live,
-		"isCancelled", false,
-		"unofficial", live,
-		"platform", nil,
-		"platformSource", nil,
-		"platformChanged", false,
-		"scheduledPlatform", nil,
 	)
 }

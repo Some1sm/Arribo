@@ -93,7 +93,7 @@ Consequences that are easy to get wrong:
 - `journey*.go` — every other trip: one RAPTOR search over the packed timetables of all operators, up to four changes (`app/README.md`). After changing it run `scripts/planner_check.js` and `scripts/planner_towns.js` (`docs/PLANNER_CHECK.md`).
 - `schedules.go` (timetables, fleet registry), `schedlogic.go` (trip matching, delay engine, service hours), `synth.go` (schedule synthesis).
 - `geo.go` (geometry, GPS gap detection) + `walkgeo.go` (ORS foot-walking or labeled approximate fallback — **never substitute driving routes**; street geocoder).
-- `agency.go`, `tracker*.go`, `registry.go` (`TrackerRegistry` registers Mataró only), plus Catalonia pollers/modules: `gtfsrtpoll.go`, `amb.go`, `ambvehicles.go`, `moventis*.go`, `lleida.go`, `sagales.go`, `tmb.go`, `tram.go`, `girona.go`, `reus.go`, `rubibus.go`, `hife.go`, `monbus.go`, `tmobilitat.go` (with `tripruns.go`, which places a bus by its trip and predicted times), `tarragona.go`, `gencatbus.go`, `cataloniaurban.go`, `fares.go`, `mcp.go`.
+- `agency.go`, `tracker*.go`, `registry.go` (`TrackerRegistry` registers Mataró only), plus Catalonia pollers/modules: `gtfsrtpoll.go`, `amb.go`, `ambvehicles.go`, `moventis*.go`, `lleida.go`, `sagales.go`, `tmb.go`, `tram.go`, `girona.go`, `reus.go`, `rubibus.go`, `hife.go`, `figueres.go`, `monbus.go`, `tmobilitat.go` (with `tripruns.go`, which places a bus by its trip and predicted times), `tarragona.go`, `gencatbus.go`, `cataloniaurban.go`, `fares.go`, `mcp.go`.
 - `httpguard.go` — security headers, API rate limiter, trusted proxies, bounded bodies, the per-host TLS chain repair; `anomalies.go`, `incidentrun.go` — phantom-stretch and incident logic.
 - `jsobj.go`, `jsonparse.go`, `jsmap.go`, `jscase.go`, `mathjs.go` — JavaScript value semantics (ordered objects, `JSON.stringify` formatting, case mapping). Build responses with these, not Go maps or `encoding/json`, or key order and number formatting change.
 
@@ -137,7 +137,7 @@ Timetables (`src/data/mataro_schedules*.json`), routes and stops (`data/cities/m
 | `ARRIBO_MOVENTIS_SAMPLE` | unset (`1` on the preview) | With `ARRIBO_MOVENTIS` off: Moventis lines from saved files, marked as not live, no request to moventis.es (`moventissample.go`) |
 | `ARRIBO_MOVENTIS_LINES` | unset | Optional comma-separated Moventis line IDs overriding the default Mataró/Maresme list (`moventis.go`) |
 | `ARRIBO_AMB` / `ARRIBO_AMB_VEHICLES` / `AMB_API_KEY` | `1` / `1` / unset | AMB GTFS-RT trip updates (`amb.go`, `noHistory`) & Maresme/Casas live GPS (`ambvehicles.go`, requires `AMB_API_KEY`) |
-| `ARRIBO_TMOBILITAT` / `ARRIBO_HIFE` / `ARRIBO_MONBUS` | `1` in compose | TMB buses from T-mobilitat's open data (`tmobilitat.go`), Calafell GPS (`hife.go`), Monbus predictions (`monbus.go`) |
+| `ARRIBO_TMOBILITAT` / `ARRIBO_HIFE` / `ARRIBO_FIGUERES` / `ARRIBO_MONBUS` | `1` in compose | TMB buses from T-mobilitat's open data (`tmobilitat.go`), Calafell GPS (`hife.go`), Figueres' live stop times (`figueres.go`), Monbus predictions (`monbus.go`) |
 | `ARRIBO_MCP` / `ARRIBO_MCP_TOKEN` | `1` in compose / unset | Read-only Streamable HTTP MCP endpoint (`/mcp`, `mcp.go`); token requires `Authorization: Bearer` |
 
 The binary does **not** load `.env` — set real environment variables (or Compose `.env`).

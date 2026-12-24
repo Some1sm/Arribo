@@ -48,6 +48,7 @@ services:
       - ARRIBO_REUS=0
       - ARRIBO_RUBIBUS=1
       - ARRIBO_HIFE=1
+      - ARRIBO_FIGUERES=1
       - ARRIBO_MONBUS=1
       - ARRIBO_TMB=0
       - ARRIBO_TRAM=0

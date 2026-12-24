@@ -101,6 +101,8 @@ func onDemandBoard(info operatorInfo, stop rtLineStop, code, direction string, n
 		return func(ctx context.Context) *Obj { return movNapLiveDepartures(ctx, info.ID, stop, code, direction, now) }
 	case info.ID == rubibusAgencyID && rubibusLive.Load() != nil:
 		return func(ctx context.Context) *Obj { return rubibusLiveDepartures(ctx, stop, code, direction, now) }
+	case figueresBoard(info.ID, code):
+		return func(ctx context.Context) *Obj { return figueresLiveDepartures(ctx, stop, code, direction, now) }
 	case info.ID == reusAgencyID:
 		return func(ctx context.Context) *Obj { return reusLiveDepartures(ctx, stop, code, direction, now) }
 	}

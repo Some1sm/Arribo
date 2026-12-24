@@ -179,6 +179,9 @@ func someLinesLive(agencyID string) string {
 		if hifeEnabled() {
 			from = append(from, hifeAttribution)
 		}
+		if figueresEnabled() {
+			from = append(from, figueresAttribution)
+		}
 		if monbusEnabled() {
 			from = append(from, monbusAttribution)
 		}

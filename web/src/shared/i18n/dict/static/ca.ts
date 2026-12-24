@@ -73,6 +73,7 @@ const dict = {
   'sources.server.moventis': 'Moventis (previsions del seu web, font no oficial)',
   'sources.server.reus': 'Reus Transport · Previsions en temps real (font no oficial)',
   'sources.server.hife': 'HIFE · Posició GPS del seu web (font no oficial)',
+  'sources.server.figueres': 'Fisersa · Previsions del seu web (font no oficial)',
   'sources.server.gencat': 'Generalitat de Catalunya (dades obertes)',
   'sources.server.tmob': 'Dades obertes de T-mobilitat (ATM)',
   'sources.server.monbus': 'Monbus · Previsions del seu web (font no oficial)',

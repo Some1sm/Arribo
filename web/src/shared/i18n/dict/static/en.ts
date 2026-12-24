@@ -75,6 +75,7 @@ const dict = {
   'sources.server.moventis': 'Moventis (predictions from its website, unofficial source)',
   'sources.server.reus': 'Reus Transport · Real-time predictions (unofficial source)',
   'sources.server.hife': 'HIFE · GPS positions from its website (unofficial source)',
+  'sources.server.figueres': 'Fisersa · Predictions from its website (unofficial source)',
   'sources.server.gencat': 'Generalitat de Catalunya (open data)',
   'sources.server.tmob': 'T-mobilitat open data (ATM)',
   'sources.server.monbus': 'Monbus · Predictions from its website (unofficial source)',

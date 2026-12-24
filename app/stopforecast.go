@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"math"
 	"sort"
 	"time"
 )
@@ -54,4 +56,68 @@ func matchForecasts(expected []time.Time, deps []railDeparture) []int {
 		}
 	}
 	return matched
+}
+
+// predictedDeparture is one row of the board of a stop whose operator predicts
+// its buses; a zero expected time is a trip of
+// the timetable nothing is predicted for.
+func predictedDeparture(source string, expected time.Time, trip *railDeparture, dest, direction string, bus any, now time.Time) *Obj {
+	live := !expected.IsZero()
+	aimed := expected
+	var tripID, delay any
+	status, badge := "live", "Previsió"
+	if trip != nil {
+		aimed, tripID, source = time.Unix(trip.DepartUnix, 0), strOrNil(trip.TripID), "timetable"
+		if live {
+			mins := math.Round(expected.Sub(aimed).Minutes())
+			delay = mins
+			status, badge = busDelayLabel(mins)
+		} else {
+			expected, status, badge = aimed, "unknown", "Horari teòric"
+		}
+	}
+	return O(
+		"tripId", tripID,
+		"vehicleId", bus,
+		"destination", strOrNil(dest),
+		"direction", strOrNil(direction),
+		"departureTime", expected.In(madrid).Format("15:04"),
+		"scheduledTime", aimed.In(madrid).Format("15:04"),
+		"aimedIso", isoString(aimed.UnixMilli()),
+		"expectedIso", isoString(expected.UnixMilli()),
+		"minutesAway", math.Floor(math.Max(0, expected.Sub(now).Seconds())/60),
+		"delayMins", delay,
+		"delayMinutes", delay,
+		"delayStatus", status,
+		"delayBadgeText", badge,
+		"delaySource", source,
+		"delayDiscarded", false,
+		"isRealTime", live,
+		"isEstimated", false,
+		"isTheoretical", !live,
+		"isCancelled", false,
+		"unofficial", live,
+		"platform", nil,
+		"platformSource", nil,
+		"platformChanged", false,
+		"scheduledPlatform", nil,
+	)
+}
+
+// boardTimetable is what a stop's timetable says for a board of predictions:
+// nothing when it has none for today.
+func boardTimetable(ctx context.Context, agencyID, code, stopID, direction string, now time.Time) []railDeparture {
+	tt, err := sharedRailTT.get(agencyID)
+	if err != nil || tt == nil {
+		return nil
+	}
+	dir := -1
+	if direction == "0" || direction == "1" {
+		dir = int(direction[0] - '0')
+	}
+	list, expired, err := tt.departuresWithStatus(ctx, code, stopID, dir, now)
+	if err != nil || expired {
+		return nil
+	}
+	return list
 }

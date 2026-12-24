@@ -101,7 +101,7 @@ const PROVIDERS = {
     live: asked, history: 'file, 7 days',
     positions: 'GPS from the AMB app; else estimated from the predictions at up to 12 hub stops',
     delays: 'where the GPS says the bus is against its trip in the timetable, when only one trip fits',
-    next: 'Almost everything moved to `moventis_sarbus`; it only fills in lines that feed leaves out.',
+    next: 'It carries the lines the Sarbus timetable (`moventis_sarbus`) does not have. On 24 December 2026 production had them all here, because the published file had lost them; the version after it keeps the last timetable that had them, and with it their delays.',
   },
   amb: {
     live: always, history: 'file, 7 days',
@@ -152,10 +152,10 @@ const PROVIDERS = {
     next: 'The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus is the first with one; what the others have was looked at company by company on 24 December 2026 (docs/DATA_SOURCES.md, section 3).',
   },
   atm_urban: {
-    live: (code) => (code.startsWith('CAL-') || code === 'ABR-Urbà' ? 'always' : ''), history: 'file, 7 days',
-    positions: 'Calafell: GPS from the HIFE website (unofficial), every 24 s; Abrera: estimated from the predictions of the Monbus website; none for the others',
+    live: (code, id) => (id.startsWith('CAL-') || id === 'ABR-Urbà' ? 'always' : id.startsWith('FIG-') ? 'asked' : ''), history: 'file, 7 days',
+    positions: 'Calafell: GPS from the HIFE website (unofficial), every 24 s; Abrera: estimated from the predictions of the Monbus website; none for the others (Figueres: live times at the stops, from the page its stop signs open)',
     delays: 'Calafell: where the GPS says the bus is against its trip in the timetable; Abrera: the delay the Monbus website gives',
-    next: 'Town networks with timetables only, except Calafell and Abrera; no public source found for the others.',
+    next: 'Town networks with timetables only, except Calafell, Abrera and Figueres; no public source found for the others.',
   },
   emt_tarragona: {
     live: never, history: 'none', positions: 'none', delays: 'none',
@@ -309,7 +309,7 @@ async function collect(base, { samples, every }) {
   for (const l of moventis.delays?.byLine || []) note('moventis', l.lineCode, l.observations, l.avgDelayMins);
   for (const l of mataro.report?.rankingMostDelayed || []) note('mataro', l.lineCode, l.visitCount, l.avgDelay);
 
-  const names = Object.fromEntries(catalogue.map((l) => [l.agencyId, l.agency]));
+  const names = Object.fromEntries(catalogue.map((l) => [l.agencyId, l.groupName || l.agency]));
   return {
     checkedOn: today,
     checkedAt: new Date().toISOString(),

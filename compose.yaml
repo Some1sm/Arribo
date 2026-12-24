@@ -66,6 +66,7 @@ services:
       - ARRIBO_RUBIBUS=${ARRIBO_RUBIBUS:-1}
       # Calafell real GPS (hife.es, unofficial; app/hife.go). Needs ARRIBO_CATALONIA_URBAN.
       - ARRIBO_HIFE=${ARRIBO_HIFE:-1}
+      - ARRIBO_FIGUERES=${ARRIBO_FIGUERES:-1}
       # Monbus / La Hispano Igualadina predictions, at most one request every 5 s (unofficial; app/monbus.go). Needs ARRIBO_GENCAT_BUS + ARRIBO_GTFSRT.
       - ARRIBO_MONBUS=${ARRIBO_MONBUS:-1}
       # TMB buses from T-mobilitat's open data: delays and estimated positions, one file a minute (app/tmobilitat.go). Needs ARRIBO_TMB.
