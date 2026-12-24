@@ -27,6 +27,14 @@ const deps: BoardDeparture[] = [
 ];
 const bus = { vehicleId: 'BUS_42', lat: 41.54, lon: 2.44 };
 
+/** A bus whose trip we know by its GPS: our own time, next to the timetable's. */
+it('says a time worked out from GPS is ours, and keeps the timetable next to it', () => {
+  const m = departureModel({ lineId: 'e1', departureTime: '12:07', scheduledTime: '12:03', aimedIso: '2026-12-24T12:03:00Z', minutesAway: 5, delayMins: 4, delayStatus: 'delayed', isRealTime: false, isEstimated: true, delaySource: 'gps', vehicleId: 'B' }, { index: 1 });
+  expect(m.note).toEqual({ text: '⚡ Estimated from where the bus is · Timetable: ', strong: '12:03' });
+  expect(m.pill.text).toContain('4');
+  expect(m.noteTitle).toContain('not the operator');
+});
+
 function rows(list: BoardDeparture[], extra: { destinations?: boolean; lineBadge?: boolean; lineId?: string } = {}) {
   dispose?.();
   document.body.innerHTML = '';

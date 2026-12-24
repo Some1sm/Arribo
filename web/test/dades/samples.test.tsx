@@ -38,6 +38,15 @@ describe('few observations', () => {
     expect(order({ mostDelayed: { key: 'lineCode', asc: true } })).toEqual(['L1', 'L2', 'L3']);
   });
 
+  it('names the lines whose delay cannot be known, also without any figure', async () => {
+    const op = { ...OPERATORS.operators[0], unknownLines: ['L10', 'L20'], visits: 0, lines: [] };
+    await openDades('', { '/api/analytics/operators': { ...OPERATORS, operators: [op] } });
+    await setLang('en');
+    const note = '[aria-labelledby="op-fgc"] [data-unknown-lines]';
+    await waitFor(note);
+    expect($$(note)[0]!.textContent).toContain('We cannot tell if these run on time: L10, L20.');
+  });
+
   it('show so in an operator card, after the lines with enough', async () => {
     const op = { ...OPERATORS.operators[0], lines: [{ line: 'S9', avgDelay: 20, onTimePct: 0, visits: 2 }, { line: 'S1', avgDelay: 6, onTimePct: 60, visits: 100 }] };
     await openDades('', { '/api/analytics/operators': { ...OPERATORS, operators: [op] } });

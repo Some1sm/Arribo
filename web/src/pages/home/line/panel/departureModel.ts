@@ -108,7 +108,7 @@ export function departureModel(dep: BoardDeparture, { index }: ModelOptions): De
   const firstMorning = tomorrow && (dep.isFirstOfDay === true || index === 0);
   const firstToday = dep.isToday === true && dep.isFirstOfDay === true && !observed;
   const first = firstMorning || firstToday;
-  const differs = Boolean(sched && sched !== clock && (!dep.isEstimated || dep.delaySource === 'upstream_propagated'));
+  const differs = Boolean(sched && sched !== clock && (!dep.isEstimated || dep.delaySource === 'upstream_propagated' || dep.delaySource === 'gps'));
   const delay = Number(dep.delayMins ?? 0);
   const late = dep.delayStatus ? dep.delayStatus === 'delayed' : delay >= 2;
   const early = dep.delayStatus ? dep.delayStatus === 'early' : delay <= -1;
@@ -236,7 +236,9 @@ export function departureModel(dep: BoardDeparture, { index }: ModelOptions): De
       note = { text: `⚡ ${t('dep.estUpstreamSub', { time: sched, delay: delayText })}` };
       noteTitle = t('dep.estUpstreamTitle', { time: sched, delay: delayText });
     } else {
-      note = { text: `⚡ ${t('dep.estSub')}` };
+      note = dep.delaySource === 'gps' && sched && differs
+        ? { text: `⚡ ${t('dep.estSub')} · ${t('dep.timetableLabel')} `, strong: sched }
+        : { text: `⚡ ${t('dep.estSub')}` };
       noteTitle = t('dep.estTitle');
     }
   } else {
