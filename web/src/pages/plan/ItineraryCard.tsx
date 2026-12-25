@@ -61,13 +61,18 @@ function stepWords(leg: PlanLeg, { from, to, vehicle }: NonNullable<PlanLeg['ste
   return t('plan.stepsOf', { from: leg.fromStop.name, a: say(from), to: leg.toStop.name, b: say(to), c: say(vehicle) });
 }
 
-function Leg(props: { leg: PlanLeg; before: PlanLeg | undefined; change: PlanConnection | undefined; transfer: PlanWalk | null | undefined }) {
+function Leg(props: { leg: PlanLeg; before: PlanLeg | undefined; next: PlanLeg | undefined; change: PlanConnection | undefined; transfer: PlanWalk | null | undefined }) {
   const destination = () => props.leg.destination || props.leg.toStop?.name || '';
   const stops = () => Number(props.leg.stopsCount || props.leg.stopCount || 0);
   const minutes = () => Math.round(props.leg.travelTimeMins || props.leg.durationMinutes || 0);
   return (
     <>
-      <Show when={props.before ? props.change : undefined}>
+      <Show when={props.leg.staysOn}>
+        <div class="planner-change">
+          <p class="planner-change-time">{rich('plan.stayOn', { stop: <strong>{props.leg.fromStop.name}</strong>, dest: <strong>{destination()}</strong> })}</p>
+        </div>
+      </Show>
+      <Show when={props.before && !props.leg.staysOn ? props.change : undefined}>
         {(change) => <Change change={change()} leg={props.leg} before={props.before!} />}
       </Show>
       <Show when={!props.change && props.transfer && props.transfer.distanceMeters > 15 ? props.transfer : null}>
@@ -99,9 +104,13 @@ function Leg(props: { leg: PlanLeg; before: PlanLeg | undefined; change: PlanCon
               </span>
             </Show>
           </div>
-          <div class="planner-leg-stop planner-leg-stop--board">{rich('plan.boardAt', { stop: <strong>{props.leg.fromStop.name}</strong> })}</div>
+          <Show when={!props.leg.staysOn}>
+            <div class="planner-leg-stop planner-leg-stop--board">{rich('plan.boardAt', { stop: <strong>{props.leg.fromStop.name}</strong> })}</div>
+          </Show>
           <div class="planner-leg-stop">
-            {rich(stops() === 1 ? 'plan.alightAtOne' : 'plan.alightAtMany', { stop: <strong>{props.leg.toStop.name}</strong>, n: stops(), min: minutes() })}
+            <Show when={!props.next?.staysOn} fallback={t(stops() === 1 ? 'plan.rideOne' : 'plan.rideMany', { n: stops(), min: minutes() })}>
+              {rich(stops() === 1 ? 'plan.alightAtOne' : 'plan.alightAtMany', { stop: <strong>{props.leg.toStop.name}</strong>, n: stops(), min: minutes() })}
+            </Show>
           </div>
           <Show when={props.leg.stepFree}>{(say) => <div class="planner-leg-stop planner-leg-steps">{stepWords(props.leg, say())}</div>}</Show>
         </div>
@@ -193,7 +202,7 @@ export function ItineraryCard(props: Props) {
       <div class="planner-legs-flow">
         <Show when={longWalk(it().walkToFirstStop)}>{(walk) => <WalkRow walk={walk()} name={startName()} />}</Show>
         <For each={it().legs}>
-          {(leg, i) => <Leg leg={leg} before={it().legs[i() - 1]} change={it().connections?.[i() - 1]} transfer={i() > 0 ? changeWalk(it(), i() - 1) : null} />}
+          {(leg, i) => <Leg leg={leg} before={it().legs[i() - 1]} next={it().legs[i() + 1]} change={it().connections?.[i() - 1]} transfer={i() > 0 ? changeWalk(it(), i() - 1) : null} />}
         </For>
         <Show when={longWalk(it().walkFromLastStop)}>{(walk) => <WalkRow end walk={walk()} name={endName()} />}</Show>
       </div>

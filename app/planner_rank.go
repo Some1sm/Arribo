@@ -4,6 +4,7 @@ package main
 
 import (
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -101,6 +102,11 @@ func shortlistCandidates(sorted []*journey, limit int) []*journey {
 	return shortlist
 }
 
+// asGood is whether j arrives no later than o and walks no more.
+func (j *journey) asGood(o *journey) bool {
+	return j.arriveAt <= o.arriveAt && j.walkMeters <= o.walkMeters+beatenSameWalkM
+}
+
 func selectFinalItineraries(sorted []*journey) []*journey {
 	var selected []*journey
 	sigs := map[string]bool{}
@@ -110,7 +116,14 @@ func selectFinalItineraries(sorted []*journey) []*journey {
 		if sigs[sig] {
 			continue
 		}
-		if it.transfers > 0 {
+		if round := len(it.legs) > 1 && it.transfers == 0; round && sawDirect {
+			// Round the end of the line, when one can go straight there: it takes the
+			// place of the journey with a change, if it is good for anything.
+			if sawTransfer || slices.ContainsFunc(selected, func(o *journey) bool { return o.transfers == 0 && o.asGood(it) }) {
+				continue
+			}
+			sawTransfer = true
+		} else if it.transfers > 0 {
 			if !sawDirect && len(selected) >= 2 {
 				continue
 			}

@@ -57,7 +57,8 @@ rows reach Go. An old file is refused at start; `arribo migrate` converts it
   lines and stops, rebuilt when a feed changes and read without the `World`
   lock. The rail planner and the nearby stops use it too.
 - **Planner inside Mataró** (`planner_candidates.go`, `planner_times.go`,
-  `planner_rank.go`, `planner_stops.go`): typed values from candidate to ranking;
+  `planner_rank.go`, `planner_stops.go`, `planner_stays.go` for a bus that turns
+  round at its last stop with its passengers on it): typed values from candidate to ranking;
   the `Obj` of the answer is only built for the journeys that are returned.
 - **Planner for everywhere else** (`journey*.go`), in the worker:
   - `journeynet.go` packs a timetable: stops, patterns of stops, and for each trip its

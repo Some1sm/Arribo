@@ -69,13 +69,16 @@ func (s *journeySearch) cityAround(it *Obj) {
 			first.leaves, first.arrive = first.leaves-late, first.arrive-late
 		} else {
 			walk := objField(it, "transferWalk")
-			need := int64(durationSecondsOf(walk)) + int64(s.ask.net.between(int32(rides[i-1].to), int32(from)))
+			need, late := int64(durationSecondsOf(walk))+int64(s.ask.net.between(int32(rides[i-1].to), int32(from))), lateOf(legs[i-1].(*Obj))
+			if truthy(leg.Get("staysOn")) {
+				need, late = 0, 0 // the bus one is on: late or not, it goes on
+			}
 			rides[i-1].need = int32(need)
 			var w any
 			if walk != nil {
 				w = walk
 			}
-			connections = append(connections, connection(w, int64(at.leaves-last.arrive), need, lateOf(legs[i-1].(*Obj)), notSought))
+			connections = append(connections, connection(w, int64(at.leaves-last.arrive), need, late, notSought))
 		}
 		last = at
 	}

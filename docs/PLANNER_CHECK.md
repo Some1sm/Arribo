@@ -47,7 +47,7 @@ older.json` lists what changed. The script prints no coordinates.
 | `http` | the server refuses a good request, or accepts a time that does not exist |
 | `ride` | a ride is not in the timetable that day, at that time, in that direction |
 | `time` | times go backwards, or the first ride cannot be reached |
-| `change` | there is less than the walk plus a minute to change |
+| `change` | there is less than the walk plus a minute to change, or a bus said to go on with its passengers does not turn round there or is not the first to leave |
 | `walk` | a walk is missing, shorter than the straight line, much longer or over the limit |
 | `direct-missed` | a ride without changes, between stops within 400 m of both ends, is not offered (3 minutes and 250 m of slack) |
 | `dominated` | a route is no better than another of the same answer in departure, arrival, changes or walking |

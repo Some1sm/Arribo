@@ -50,6 +50,9 @@ type journeyLeg struct {
 	lateSec                    float64
 	hasLate                    bool // the board says when it was due
 	source                     string
+
+	turns bool // from where the line of the ride before ends, by the same line
+	stays bool // and so on the same bus
 }
 
 type journey struct {
@@ -472,11 +475,18 @@ func (x *journeyTimes) board(leg *journeyLeg, ready float64) bool {
 // takes more than a day.
 func (x *journeyTimes) time(j *journey) bool {
 	cursor := x.start + j.walks[walkToStop].seconds*1000
-	j.rideSeconds, j.waitSeconds = 0, 0
+	j.rideSeconds, j.waitSeconds, j.transfers = 0, 0, 0
 	for i := range j.legs {
 		leg := &j.legs[i]
+		if leg.stays = leg.turns && x.stay(&j.legs[i-1], leg, cursor); leg.stays {
+			leg.waitSec = (leg.departAt - cursor) / 1000
+			j.rideSeconds += leg.waitSec + leg.rideSec // the wait is on board
+			cursor = leg.departAt + leg.rideSec*1000
+			continue
+		}
 		ready := cursor + 60000
 		if i > 0 {
+			j.transfers++
 			cursor += j.walks[walkTransfer].seconds * 1000
 			ready = cursor + 120000
 		}
@@ -576,6 +586,9 @@ func (x *journeyTimes) itinerary(j *journey, opt planOptions) *Obj {
 		leg.Set("durationMinutes", t.rideSec/60)
 		leg.Set("durationMins", t.rideSec/60)
 		leg.Set("travelTimeMins", t.rideSec/60)
+		if t.stays {
+			leg.Set("staysOn", true)
+		}
 		if i == 0 {
 			itin.Set("initialWaitMinutes", wait)
 		} else {
@@ -596,6 +609,10 @@ func (x *journeyTimes) itinerary(j *journey, opt planOptions) *Obj {
 	itin.Set("id", strings.Join(ids, "|"))
 	itin.Set("requestedDepartureAt", isoString(int64(x.start)))
 	itin.Set("arrivalAt", isoString(int64(j.arriveAt)))
+	if j.transfers == 0 && len(legs) > 1 {
+		itin.Set("type", "direct")
+		itin.Set("transfersCount", 0.0)
+	}
 	itin.Set("notices", x.notices(j))
 	itin.Set("timesBasis", "published_trip")
 	itin.Set("totalDurationMinutes", total)
@@ -773,7 +790,7 @@ func timeJourneys(w *World, candidates []*journey, trk *MataroTracker, opt planO
 	keepTimed := func(js []*journey) []*journey {
 		out := js[:0]
 		for _, j := range js {
-			if j.walkMeters <= maxWalk && x.time(j) {
+			if j.walkMeters <= maxWalk && x.time(j) && (j.transfers == 0 || !strictEq(opt.preference, "direct_only")) {
 				out = append(out, j)
 			}
 		}

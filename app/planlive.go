@@ -122,11 +122,21 @@ func (s *Server) hPlanLive(q *xreq, res *xres) error {
 			late, live, gone = tripNow(o.Str("agencyId"), o.Str("tripId"), now)
 		}
 		r := ride{board: board/1000 + late, alight: alight/1000 + late, late: late, walk: seconds(o, "walkSeconds"), need: seconds(o, "needSeconds")}
+		stays := i > 0 && truthy(o.Get("staysOn"))
+		if early := before.alight - r.board; stays && early > 0 {
+			// The bus one is on: it goes on when it gets there.
+			r.board, r.alight, r.late = r.board+early, r.alight+early, r.late+early
+			late = r.late
+		}
 		legs[i] = O("boardAt", isoString(r.board*1000), "alightAt", isoString(r.alight*1000), "isRealTime", live, "delayMinutes", math.Round(float64(late)/60), "canceled", gone)
 		canceled = canceled || gone
 		if i > 0 {
-			c := connection(nil, r.board-before.alight, before.need, before.late, notSought)
-			gone := r.board-before.alight < before.walk
+			due := before.late
+			if stays {
+				due = 0
+			}
+			c := connection(nil, r.board-before.alight, before.need, due, notSought)
+			gone := !stays && r.board-before.alight < before.walk
 			c.Set("missed", gone)
 			missed = missed || gone
 			connections = append(connections, c)

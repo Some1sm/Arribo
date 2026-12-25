@@ -105,7 +105,11 @@ function checkItinerary(it, i, trip, wanted, feeds, mataro, fail, notes) {
     const before = prev ? (k === 1 && it.transferWalks?.[0]) || (it.legs.length === 2 ? it.transferWalk : null) : it.walkToFirstStop;
     const extra = prev && it.legs.length > 2 ? (it.transferWalks || []).find((w) => w && dist(...w.from, ...stopPt(prev.toStop)) < 40) : before;
     const walk = prev ? extra : before;
-    if (prev) {
+    if (prev && leg.staysOn) {
+      const off = source === mataro && prev.agencyId === leg.agencyId ? mataro.checkStay(prev, leg, ms(prev.alightAt), board) : 'nobody publishes that it is the same bus';
+      if (off) fail('change', `${name}: is not the bus one is on: ${off}`);
+      if (walk && walk.distanceMeters > 0) fail('change', `${name}: a walk to the bus one is on`);
+    } else if (prev) {
       checkWalk(walk, stopPt(prev.toStop), stopPt(leg.fromStop), `${name} change`, fail);
       if (board < ms(prev.alightAt) + walkSecs(walk) * 1000 - 1000) fail('change', `${name}: leaves before the walk from ${prev.lineCode} ends`);
       else if (board < ms(prev.alightAt) + walkSecs(walk) * 1000 + 59000) fail('change', `${name}: less than a minute to change from ${prev.lineCode}`);

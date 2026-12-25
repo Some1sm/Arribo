@@ -29,6 +29,8 @@ export interface PlanLeg {
   isRealTime?: boolean;
   delayMinutes?: number;
   delaySeconds?: number;
+  /** The bus of the ride before, which goes on: nobody gets off. */
+  staysOn?: boolean;
   /** Said by /api/plan/live. */
   canceled?: boolean;
   /** Only the Generalitat's timetable has this bus. */

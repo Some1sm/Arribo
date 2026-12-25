@@ -222,6 +222,28 @@ class Mataro {
     }
     return 'no-such-time';
   }
+
+  /** What is wrong with going on by the bus one came in: it must turn round at the end of its line, and be the first to leave. */
+  checkStay(prev, leg, arrive, board) {
+    if (leg.lineId !== prev.lineId) return 'another line';
+    if (leg.fromStop.id !== prev.toStop.id) return 'another stop';
+    if (board < arrive || board - arrive > 20 * 60000) return `leaves ${Math.round((board - arrive) / 60000)} minutes after it gets there`;
+    const dirs = Object.values(this.seasons.winter[leg.lineId].directions);
+    if (!dirs.some((d) => d.stops.at(-1).id === prev.toStop.id && d.stops.some((s) => s.id === prev.fromStop.id))) return 'the first ride does not end where its line does';
+    const next = dirs.filter((d) => d.stops[0].id === leg.fromStop.id && d.stops.some((s) => s.id === leg.toStop.id));
+    if (!next.length) return 'the second ride does not begin where its line does';
+    const day = wall(arrive).date;
+    for (const date of [day, addDays(day, -1)]) {
+      const start = serviceDayStart(date);
+      for (const dir of next) {
+        for (const trip of dir.dayTrips[this.dayType(date)] || []) {
+          const at = trip.s[0] == null ? NaN : start + trip.s[0] * 1000;
+          if (at >= arrive && at < board - 60000) return 'another bus of the line leaves first';
+        }
+      }
+    }
+    return null;
+  }
 }
 
 function openFeeds(dir) {

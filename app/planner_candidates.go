@@ -125,7 +125,8 @@ func (r *TransitRouter) candidateJourneys(candidates []cachedCandidate, origByID
 	js := make([]*journey, 0, len(candidates))
 	for i := range candidates {
 		cand := &candidates[i]
-		if directOnly && cand.isTransfer {
+		turns := cand.turnsRound()
+		if directOnly && cand.isTransfer && !turns {
 			continue
 		}
 		o, d := origByID[cand.origID], destByID[cand.destID]
@@ -149,7 +150,7 @@ func (r *TransitRouter) candidateJourneys(candidates []cachedCandidate, origByID
 		j.legs = j.legsBuf[:1]
 		if cand.isTransfer {
 			s2, e2 := cand.r2.stops[cand.s2Start], cand.r2.stops[cand.s2End]
-			j.legsBuf[1] = journeyLeg{lineID: cand.r2.lineID, direction: cand.r2.direction, fromID: s2.id, toID: e2.id, fallbackSec: math.Max(minRideSec, cand.ride2*60)}
+			j.legsBuf[1] = journeyLeg{lineID: cand.r2.lineID, direction: cand.r2.direction, fromID: s2.id, toID: e2.id, fallbackSec: math.Max(minRideSec, cand.ride2*60), turns: turns}
 			j.legs = j.legsBuf[:2]
 			j.transfers = 1
 			j.walks[walkTransfer] = journeyWalk{present: true, from: e1.latLon(), to: s2.latLon()}

@@ -29,6 +29,7 @@ export function liveUrl(it: Itinerary): string | null {
     alightAt: planned(leg, leg.alightAt!),
     walkSeconds: it.connections?.[i]?.walk?.durationSeconds ?? 0,
     needSeconds: it.connections?.[i]?.needSeconds ?? 0,
+    ...(leg.staysOn ? { staysOn: true } : {}),
   }));
   return `/api/plan/live?trip=${encodeURIComponent(JSON.stringify(rides))}`;
 }

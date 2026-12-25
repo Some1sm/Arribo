@@ -46,6 +46,15 @@ function words(step: GuideStep, guide: GuideState): Words {
           source: t(step.leg.isRealTime ? 'plan.guideSourceRt' : 'plan.guideSourceOfficial'),
         }),
       };
+    case 'stay':
+      return {
+        title: t('plan.stayTitle'),
+        desc: rich('plan.stayOn', { stop: strong(step.leg.fromStop.name), dest: strong(step.leg.destination || step.leg.toStop.name) }),
+        details: t('plan.guideDeparture', {
+          time: fmtDepartureTime(step.leg.departureTime),
+          source: t(step.leg.isRealTime ? 'plan.guideSourceRt' : 'plan.guideSourceOfficial'),
+        }),
+      };
     case 'ride': {
       const n = Number(step.leg.stopsCount || step.leg.stopCount || 0);
       const min = Math.round(step.leg.travelTimeMins || step.leg.durationMinutes || 0);

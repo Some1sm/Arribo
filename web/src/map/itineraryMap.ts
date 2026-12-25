@@ -209,7 +209,9 @@ export function createItineraryMap(element: HTMLElement, options: { onClick: (la
       const first = legs[0];
       const last = legs[legs.length - 1];
       if (first) drawBadge(first.fromStop, first, 'board');
-      legs.slice(1).forEach((next, i) => drawBadge(legs[i]!.toStop || next.fromStop, next, 'transfer', legs[i]));
+      legs.slice(1).forEach((next, i) => {
+        if (!next.staysOn) drawBadge(legs[i]!.toStop || next.fromStop, next, 'transfer', legs[i]);
+      });
       if (last) drawBadge(last.toStop, last, 'alight');
       drawn = true;
       if (fitBounds) fit();

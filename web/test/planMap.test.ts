@@ -135,6 +135,15 @@ describe('the route', () => {
     expect(fit.mock.calls.map((c) => c[1])).toEqual([{ padding: [60, 60], maxZoom: 16 }]);
   });
 
+  it('marks no change where the same bus goes on', () => {
+    create();
+    const trip = twoLegs();
+    const { made } = draw({ ...trip, legs: [trip.legs[0]!, { ...trip.legs[1]!, staysOn: true }] });
+    const badges = markers(made, 'custom-itinerary-marker').map(badgeHtml);
+    expect(badges).toHaveLength(2);
+    expect(badges.join()).not.toContain('Transfer Hub');
+  });
+
   it('can be drawn without moving the map, skips walks of 5 m or less, and clears', () => {
     create();
     const fit = vi.spyOn(leaflet, 'fitBounds');

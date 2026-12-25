@@ -445,7 +445,7 @@ func mcpTripOption(it *Obj, link url.Values, site string) *Obj {
 	}
 	live := true
 	last := first
-	changes := it.Arr("connections")
+	changes, staysOn := it.Arr("connections"), 0
 	for i, v := range legs {
 		leg, _ := v.(*Obj)
 		if leg == nil {
@@ -469,6 +469,10 @@ func mcpTripOption(it *Obj, link url.Values, site string) *Obj {
 		ride := O("type", "ride", "mode", or(leg.Get("mode"), "bus"), "line", leg.Get("lineCode"), "operator", mcpOperatorName(agencyID, legLine(leg)),
 			"towards", leg.Get("destination"), "board", stopName(leg, "fromStop"), "boardAt", board.Format("15:04"),
 			"alight", stopName(leg, "toStop"), "alightAt", alight.Format("15:04"), "live", legLive)
+		if truthy(leg.Get("staysOn")) {
+			staysOn++
+			ride.Set("note", "Stay on: the bus of the ride before nearly always goes on as this one")
+		}
 		if truthy(leg.Get("replacementBus")) {
 			ride.Set("mode", "bus")
 			ride.Set("replacementBus", true)
@@ -515,7 +519,7 @@ func mcpTripOption(it *Obj, link url.Values, site string) *Obj {
 		out.Set("date", leave.Format("2006-01-02"))
 	}
 	out.Set("minutes", math.Round(arrive.Sub(leave).Minutes()))
-	out.Set("changes", float64(len(legs)-1))
+	out.Set("changes", float64(len(legs)-1-staysOn))
 	out.Set("live", live)
 	if price, ok := field(field(it.Get("fare"), "cheapestSingle"), "price").(float64); ok {
 		out.Set("singleTicketEur", price)

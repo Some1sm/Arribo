@@ -1,6 +1,7 @@
 /** /plan: the time to change, what comes next, and the chosen trip followed on its way. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Itinerary, PlanConnection, PlanLive } from '../src/shared/api/plan';
+import { liveUrl } from '../src/pages/plan/follow';
 import { guideSteps } from '../src/pages/plan/guide';
 import { reply } from './helpers';
 import { $, $$, announced, click, close, found, itinerary, map, openPlan, origin, reset, searchFor, settle } from './planHarness';
@@ -70,6 +71,25 @@ describe('a change', () => {
     expect(changes.map((el) => el.querySelector('.planner-change-time')!.textContent)).toEqual(['8 min to change', '12 min to change']);
     expect(changes.map((el) => el.textContent.includes('240 m'))).toEqual([true, false]);
     expect($$('.planner-change-next')).toHaveLength(0);
+  });
+
+  it('is none when the same bus goes on: nobody is told to get off', async () => {
+    const base = trip(5, { type: 'direct' });
+    const legs = [base.legs[0]!, { ...base.legs[1]!, staysOn: true, stopsCount: 1, destination: 'Rodalies' }];
+    await open({ ...base, legs });
+    const flow = $('.planner-legs-flow').textContent!;
+    expect(flow).toContain('Don’t get off at Sants Bus: it is nearly always the same bus that goes on towards Rodalies.');
+    expect(flow).toContain('3 stops, ~12 min');
+    expect(flow).not.toContain('to change');
+    expect(flow).not.toContain('Sants (');
+    expect($('.planner-tag-direct')).toBeTruthy();
+    expect(guideSteps({ ...base, legs }).map((s) => s.type)).toEqual(['board', 'stay', 'ride']);
+    click('.btn-start-guided-nav');
+    await settle();
+    click('#btn-nav-next');
+    expect($('.nav-step-title').textContent).toBe('Stay on the bus');
+    const asked = JSON.parse(new URL(liveUrl({ ...base, legs })!, 'http://x').searchParams.get('trip')!) as { staysOn?: boolean }[];
+    expect(asked.map((ride) => ride.staysOn)).toEqual([undefined, true]);
   });
 
   it('at risk: how late the ride is and what to take instead', async () => {
