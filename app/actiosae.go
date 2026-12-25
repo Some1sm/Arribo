@@ -396,6 +396,7 @@ func (c *actioClient) live(line, direction string, now time.Time) []feedBus {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	op := catalogOp(gencatBusAgencyID)
 	var out []feedBus
 	prefix := strings.ToUpper(c.cfg.id) + "_"
 	for _, s := range c.slots {
@@ -403,16 +404,25 @@ func (c *actioClient) live(line, direction string, now time.Time) []feedBus {
 			continue
 		}
 		for _, b := range s.buses {
-			if (line != "" && !strings.EqualFold(b.line, line)) || now.Sub(b.at) > actioBusMaxAge || !onDirection(-1, direction) {
+			if (line != "" && !strings.EqualFold(b.line, line)) || now.Sub(b.at) > actioBusMaxAge {
 				continue
 			}
-			out = append(out, feedBus{
+			vid := prefix + b.id
+			dir := inferBusDirection(op, gencatBusAgencyID, b.line, vid, b.lat, b.lon, b.bearing, b.hasBrg, now)
+			if dir >= 0 && !onDirection(dir, direction) {
+				continue
+			}
+			fb := feedBus{
 				agencyID: gencatBusAgencyID, agencyName: c.cfg.agencyName,
-				id: prefix + b.id, number: b.number, line: b.line, dir: -1,
+				id: vid, number: b.number, line: b.line, dir: dir,
 				lat: b.lat, lon: b.lon, bearing: b.bearing, hasBrg: b.hasBrg,
 				at: b.at, seen: s.at, unofficial: true,
 				source: c.cfg.sourceName, attribution: c.cfg.attribution, color: c.cfg.color,
-			})
+			}
+			if way := profileDirection(op, b.line, dir); way != nil {
+				fb.bearing, fb.hasBrg = ambBearingNearProfile(way, b.lat, b.lon, b.bearing, b.hasBrg), true
+			}
+			out = append(out, fb)
 		}
 	}
 	return out

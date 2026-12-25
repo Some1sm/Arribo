@@ -353,16 +353,28 @@ func (c *monbusGPSClient) live(agencyID, line, direction string, now time.Time) 
 	var out []feedBus
 	for _, b := range f.buses {
 		if (agencyID != "" && b.agencyID != agencyID) || (line != "" && b.line != line) ||
-			now.Sub(b.at) > monbusGPSMaxAge || !onDirection(b.dir, direction) {
+			now.Sub(b.at) > monbusGPSMaxAge {
 			continue
 		}
-		out = append(out, feedBus{
+		op := catalogOp(b.agencyID)
+		dir := b.dir
+		if dir < 0 {
+			dir = inferBusDirection(op, b.agencyID, b.line, b.id, b.lat, b.lon, 0, false, now)
+		}
+		if dir >= 0 && !onDirection(dir, direction) {
+			continue
+		}
+		fb := feedBus{
 			agencyID: b.agencyID, agencyName: "Monbus",
-			id: b.id, number: b.number, line: b.line, dir: b.dir,
+			id: b.id, number: b.number, line: b.line, dir: dir,
 			lat: b.lat, lon: b.lon, delayMins: b.delayMins,
 			at: b.at, seen: f.at, unofficial: true,
 			source: monbusGPSSourceName, attribution: monbusGPSAttribution, color: monbusGPSColor,
-		})
+		}
+		if way := profileDirection(op, b.line, dir); way != nil {
+			fb.bearing, fb.hasBrg = ambBearingNearProfile(way, b.lat, b.lon, 0, false), true
+		}
+		out = append(out, fb)
 	}
 	return out
 }

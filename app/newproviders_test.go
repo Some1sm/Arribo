@@ -265,9 +265,9 @@ func TestMonbusGPSParsesAndResolvesRoutes(t *testing.T) {
 	monbusGPSLive.Store(c)
 	defer monbusGPSLive.Store(nil)
 
-	buses, ok := monbusGPSLineBuses(op, "L1492", "both", now)
+	buses, ok := monbusGPSLineBuses(op, "L1492", "0", now)
 	if !ok || len(buses) != 1 {
-		t.Fatalf("monbusGPSLineBuses: ok=%v len=%d", ok, len(buses))
+		t.Fatalf("monbusGPSLineBuses(dir=0): ok=%v len=%d", ok, len(buses))
 	}
 	o := buses[0].(*Obj)
 	if o.Get("vehicleRef") != "9841" || o.Num("delayMins") != 5 || o.Get("positionSource") != monbusGPSSourceName {
@@ -361,9 +361,9 @@ func TestActioSaeTgoAndMasats(t *testing.T) {
 	if gotPkg != "com.geoactio.tgo" || gotCert != "DUMMYCERT" || gotKey != "dummy-key" {
 		t.Errorf("unexpected ActioSAE headers/query: pkg=%q cert=%q key=%q", gotPkg, gotCert, gotKey)
 	}
-	buses, ok := c.lineBuses(op, op.Lines[0], "both", now)
+	buses, ok := c.lineBuses(op, op.Lines[0], "0", now)
 	if !ok || len(buses) != 1 {
-		t.Fatalf("tgo lineBuses: ok=%v len=%d", ok, len(buses))
+		t.Fatalf("tgo lineBuses(dir=0): ok=%v len=%d", ok, len(buses))
 	}
 	o := buses[0].(*Obj)
 	if o.Get("vehicleRef") != "9929-KDC" || o.Get("positionSource") != "tgo_gps" {
