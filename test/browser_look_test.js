@@ -4,7 +4,7 @@
  * test/browser_look_test.js
  *
  * What only a real browser can tell: that a hidden element is not on the screen, and that the
- * stops of a line sit on the line. jsdom has no layout, so web/test cannot see either.
+ * stops of a line sit on the line, and that a stop's label can be read in both themes. jsdom has no layout, so web/test cannot see either.
  *
  * Needs Chrome or Chromium and web/node_modules; without them it says so and is skipped (the CI
  * images have no browser). ARRIBO_BROWSER_TEST=1 turns the skip into a failure. The pages are
@@ -34,7 +34,7 @@ function findBrowser() {
 
 /* A line that goes straight east and straight back a little to the north, with a stop at each kilometre. */
 const LAT = { 0: 41.54, 1: 41.55 };
-const stopsOf = (dir) => Array.from({ length: 6 }, (_, i) => ({ id: `${dir}${i}`, name: `Stop ${dir}${i}`, seq: i + 1, lat: LAT[dir], lon: 2.4 + i * 0.012 }));
+const stopsOf = (dir) => Array.from({ length: 6 }, (_, i) => ({ id: `${dir}${i}`, name: `Stop ${dir}${i}`, seq: i + 1, lat: LAT[dir], lon: 2.4 + i * 0.012, isCancelled: dir === 0 && i === 2 }));
 const pathOf = (dir) => stopsOf(dir).map((s) => [s.lat, s.lon]);
 const DIRECTIONS = [0, 1].map((dir) => ({ dirId: String(dir), name: `Way ${dir}`, polyline: pathOf(dir), stops: stopsOf(dir) }));
 const LINE = {
@@ -147,7 +147,7 @@ async function openBrowser(command, profile) {
 }
 
 /* In the page. */
-/* global document, localStorage */
+/* global document, getComputedStyle, localStorage, MouseEvent */
 
 const shownThoughHidden = () => [...document.querySelectorAll('[hidden]')]
   .filter((el) => el.getClientRects().length > 0)
@@ -168,6 +168,23 @@ const stopsOffLine = () => {
       .filter(({ dx, dy }) => painted(x + dx, y + dy - 0.5));
     return rows.length ? rows.reduce((sum, { dy }) => sum + dy, 0) / rows.length : null;
   });
+};
+
+/** The label of a cancelled stop, in a theme: how many times brighter each text or its background is than the other. */
+const labelContrast = async (theme) => {
+  document.documentElement.setAttribute('data-theme', theme);
+  const marker = document.querySelector('.c10-stop-marker.cancelled');
+  marker.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+  await new Promise((resolve) => { setTimeout(resolve, 500); }); // the fade of the label and of the theme
+  const rgba = (colour) => { const [r, g, b, a = 1] = colour.match(/[\d.]+/g).map(Number); return { rgb: [r, g, b], a }; };
+  const light = (rgb) => rgb.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const behind = (el) => { const { rgb, a } = rgba(getComputedStyle(el).backgroundColor); return a > 0.9 ? rgb : behind(el.parentElement); };
+  const out = [...document.querySelectorAll('.leaflet-tooltip *')].filter((el) => !el.children.length).map((el) => {
+    const [a, b] = [light(rgba(getComputedStyle(el).color).rgb), light(behind(el))];
+    return { text: el.textContent, ratio: Math.round((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) * 10) / 10 };
+  });
+  marker.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+  return out;
 };
 
 const isUp = (selector) => Boolean(document.querySelector(selector));
@@ -202,6 +219,12 @@ const isUp = (selector) => Boolean(document.querySelector(selector));
       assert.equal(off.length, 12, 'both directions have their stops');
       assert.ok(off.every((d) => d !== null && Math.abs(d) <= 1.5), `stops off the line at ${width}, in pixels: ${off.join(' ')}`);
 
+      for (const theme of width < 800 ? [] : ['light', 'dark']) {
+        const label = await browser.evaluate(labelContrast, theme);
+        assert.equal(label.length, 3, 'the label says it is out of service, which stop and why');
+        assert.deepEqual(label.filter(({ ratio }) => ratio < 4.5), [], `${theme}: these cannot be read on the label of a stop`);
+      }
+
       // The speeds are for the technical mode: painted along the same line, with a key.
       await browser.evaluate(() => localStorage.setItem('arribo_nerd_mode', 'on'));
       await browser.open(`${base}/#l3`, width, height);
@@ -217,7 +240,7 @@ const isUp = (selector) => Boolean(document.querySelector(selector));
       await browser.evaluate(() => localStorage.setItem('arribo_nerd_mode', 'off'));
     }
     assert.deepEqual(browser.errors, [], 'errors thrown in the pages');
-    console.log('browser look test: hidden stays hidden and stops sit on their line, on a phone and on a computer');
+    console.log('browser look test: hidden stays hidden and stops sit on their line, on a phone and on a computer; labels read in both themes');
   } finally {
     await browser.close();
     server.close();

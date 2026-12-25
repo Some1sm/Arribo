@@ -244,6 +244,20 @@ body .u-hidden {
   cursor: pointer;
 }
 
+/* Leaflet's tooltips are white: the theme's surface instead, whose texts they hold.
+   Two classes, as leaflet.css comes later on the pages that load a map when asked to. */
+.leaflet-container .leaflet-tooltip {
+  --tip-bg: var(--bg-surface);
+  background: var(--tip-bg);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+.leaflet-container .leaflet-tooltip.traffic-tooltip { --tip-bg: rgba(15, 23, 42, 0.92); }
+.leaflet-container .leaflet-tooltip-top::before { border-top-color: var(--tip-bg); }
+.leaflet-container .leaflet-tooltip-bottom::before { border-bottom-color: var(--tip-bg); }
+.leaflet-container .leaflet-tooltip-left::before { border-left-color: var(--tip-bg); }
+.leaflet-container .leaflet-tooltip-right::before { border-right-color: var(--tip-bg); }
+
 .stop-tooltip-col {
   display: flex;
   flex-direction: column;
@@ -267,6 +281,7 @@ body .u-hidden {
 
 .stop-tooltip-badge--cancelled {
   background: var(--danger);
+  color: var(--bg-surface); /* white on the dark red, dark on the light one */
 }
 
 .stop-tooltip-name-cancelled {
