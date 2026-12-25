@@ -60,7 +60,7 @@ services:
       - ARRIBO_GENCAT_BUS=${ARRIBO_GENCAT_BUS:-1}
       # EMT Tarragona static GTFS (NAP 1694; app/tarragona.go). Needs ARRIBO_GTFSRT + NAP_API_KEY.
       - ARRIBO_TARRAGONA=${ARRIBO_TARRAGONA:-1}
-      - ARRIBO_TARRAGONA_LIVE=${ARRIBO_TARRAGONA_LIVE:-0}
+      - ARRIBO_TARRAGONA_LIVE=${ARRIBO_TARRAGONA_LIVE:-1}
       # Reus Transport static GTFS (NAP 1788) + unofficial live rtp.amersam.net predictions (app/reus.go). Needs ARRIBO_GTFSRT + NAP_API_KEY.
       - ARRIBO_REUS=${ARRIBO_REUS:-1}
       # Catalonia municipal urban bus networks (TUS Sabadell, TMESA Terrassa, Rubíbus, + 18 ATM/T-mobilitat urban networks via NAP 2059/1175; app/cataloniaurban.go).
@@ -74,37 +74,37 @@ services:
       - ARRIBO_FIGUERES=${ARRIBO_FIGUERES:-1}
       # Monbus / La Hispano Igualadina predictions, at most one request every 5 s (unofficial; app/monbus.go). Needs ARRIBO_GENCAT_BUS + ARRIBO_GTFSRT.
       - ARRIBO_MONBUS=${ARRIBO_MONBUS:-1}
-      # Additional live feeds (app/lio.go, app/tmesa.go, app/tus.go, app/monbusgps.go, app/teisalive.go, app/actiosae.go, app/locactio.go).
-      # Credentials are supplied via host .env only (never committed).
-      - ARRIBO_LIO=${ARRIBO_LIO:-0}
-      - ARRIBO_TMESA=${ARRIBO_TMESA:-0}
+      # Additional live feeds (app/lio.go, app/tmesa.go, app/tus.go, app/monbusgps.go, app/teisalive.go, app/actiosae.go, app/locactio.go, app/valdaran.go, app/soler.go, app/alsa.go).
+      # Credentials are supplied via host .env only (never committed); credentialed feeds stay off unless their keys are set.
+      - ARRIBO_LIO=${ARRIBO_LIO:-1}
+      - ARRIBO_TMESA=${ARRIBO_TMESA:-1}
       - TMESA_SIRI_ACCOUNT_ID=${TMESA_SIRI_ACCOUNT_ID:-}
       - TMESA_SIRI_ACCOUNT_KEY=${TMESA_SIRI_ACCOUNT_KEY:-}
-      - ARRIBO_TUS=${ARRIBO_TUS:-0}
+      - ARRIBO_TUS=${ARRIBO_TUS:-1}
       - TUS_AUTH=${TUS_AUTH:-}
-      - ARRIBO_MONBUS_GPS=${ARRIBO_MONBUS_GPS:-0}
+      - ARRIBO_MONBUS_GPS=${ARRIBO_MONBUS_GPS:-1}
       - MONBUS_GPS_AUTH=${MONBUS_GPS_AUTH:-}
       - MONBUS_LINES_URL=${MONBUS_LINES_URL:-}
-      - ARRIBO_TEISA_LIVE=${ARRIBO_TEISA_LIVE:-0}
+      - ARRIBO_TEISA_LIVE=${ARRIBO_TEISA_LIVE:-1}
       - TEISA_LIVE_AUTH=${TEISA_LIVE_AUTH:-}
       - TEISA_LIVE_AGENCY_ID=${TEISA_LIVE_AGENCY_ID:-}
       - TEISA_LIVE_BUS_IDS=${TEISA_LIVE_BUS_IDS:-}
-      - ARRIBO_TGO=${ARRIBO_TGO:-0}
+      - ARRIBO_TGO=${ARRIBO_TGO:-1}
       - TGO_API_KEY=${TGO_API_KEY:-}
       - TGO_ANDROID_CERT=${TGO_ANDROID_CERT:-}
-      - ARRIBO_MASATS=${ARRIBO_MASATS:-0}
+      - ARRIBO_MASATS=${ARRIBO_MASATS:-1}
       - MASATS_API_KEY=${MASATS_API_KEY:-}
       - MASATS_ANDROID_CERT=${MASATS_ANDROID_CERT:-}
-      - ARRIBO_AUTOCORB=${ARRIBO_AUTOCORB:-0}
+      - ARRIBO_AUTOCORB=${ARRIBO_AUTOCORB:-1}
       - AUTOCORB_AUTH=${AUTOCORB_AUTH:-}
-      - ARRIBO_MONTFERRI=${ARRIBO_MONTFERRI:-0}
+      - ARRIBO_MONTFERRI=${ARRIBO_MONTFERRI:-1}
       - MONTFERRI_AUTH=${MONTFERRI_AUTH:-}
-      - ARRIBO_VALDARAN=${ARRIBO_VALDARAN:-0}
+      - ARRIBO_VALDARAN=${ARRIBO_VALDARAN:-1}
       - VALDARAN_RTI_AUTH=${VALDARAN_RTI_AUTH:-}
       - VALDARAN_RTI_DOMAIN=${VALDARAN_RTI_DOMAIN:-1}
-      - ARRIBO_SOLER=${ARRIBO_SOLER:-0}
+      - ARRIBO_SOLER=${ARRIBO_SOLER:-1}
       - SOLER_PIU_AUTH=${SOLER_PIU_AUTH:-}
-      - ARRIBO_ALSA=${ARRIBO_ALSA:-0}
+      - ARRIBO_ALSA=${ARRIBO_ALSA:-1}
       - ALSA_TOKEN_SECRET=${ALSA_TOKEN_SECRET:-}
       - ALSA_REGION=${ALSA_REGION:-10900}
       # TMB buses from T-mobilitat's open data: delays and estimated positions, one file a minute (app/tmobilitat.go). Needs ARRIBO_TMB.
