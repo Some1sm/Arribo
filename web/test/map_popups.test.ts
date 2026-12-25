@@ -281,6 +281,15 @@ describe('a regional bus', () => {
   });
 });
 
+describe('who the position is from', () => {
+  it('is said in the language of the page', async () => {
+    await setLang('en');
+    const credit = 'Sagalés (font no oficial)';
+    expect(text(popup({ attribution: credit }), '.map-popup-source-meta')).toBe('Sagalés (unofficial source)');
+    expect(text(dom(regionalPopupHtml({ agencyId: 'moventis', lineCode: 'e11', attribution: credit })), '.source-tag')).toBe('Sagalés (unofficial source)');
+  });
+});
+
 describe('the lines under a click', () => {
   const hit = { code: 'R5', name: HOSTILE, agency: 'FGC', color: '#00ff00', openLine: null, openRailLine: null };
 

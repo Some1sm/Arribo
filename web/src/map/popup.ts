@@ -10,6 +10,7 @@ import { disclosureProps, syncDisclosureButton } from '../shared/a11y/disclosure
 import type { Vehicle } from '../shared/api/line';
 import { contrastInk, isHexColor } from '../shared/colors';
 import { t } from '../shared/i18n/runtime';
+import { creditText } from '../shared/i18n/serverText';
 import { esc } from '../shared/text';
 import { busNumber, isPredictedPosition, positionOrigin } from '../shared/vehicles';
 import { BUS_ICON, POPUP_ICONS } from './icons';
@@ -216,7 +217,7 @@ export function vehiclePopupHtml(vehicle: Vehicle, context: VehiclePopupContext 
   const sourceNoticeId = isGhost ? '' : `map-popup-source-notice-${key}`;
   const sourceOpen = Boolean(context.sourceNoticeOpen);
   const source = isGhost ? null : sourceInfo(bus, isEst);
-  const meta = bus.attribution ? `<span class="map-popup-source-meta">${esc(bus.attribution)}</span>` : '';
+  const meta = bus.attribution ? `<span class="map-popup-source-meta">${esc(creditText(bus.attribution))}</span>` : '';
   const sourceNotice = source
     ? `<div id="${esc(sourceNoticeId)}" class="map-popup-source-notice${sourceOpen ? ' is-open' : ''}"><span class="map-popup-source-icon" aria-hidden="true">i</span><div class="map-popup-source-copy"><strong>${esc(t('map.popup.sourceDetailTitle'))}:</strong> ${esc(source.detail)}${meta}</div></div>`
     : '';

@@ -5,6 +5,7 @@ import { isAbortError, LatestRequest, LIVE_AGAIN_MS, LIVE_TRIES } from '../../sh
 import { stopBoardUrl, type StopBoard } from '../../shared/api/places';
 import { catalanClock, clockText, nextFromTimetable } from '../../shared/factsDay';
 import { lang, t } from '../../shared/i18n/runtime';
+import { creditText } from '../../shared/i18n/serverText';
 import { connectivity } from '../../shared/pwa';
 import { departureModel, type BoardDeparture } from '../home/line/panel/departureModel';
 
@@ -163,7 +164,7 @@ export function Board(props: { board: ReturnType<typeof createBoard> }) {
       <Show when={!all() && rows().length > ROWS}>
         <button type="button" class="btn btn-secondary facts-more" onClick={() => setAll(true)}>{t('facts.more', { n: rows().length - ROWS })}</button>
       </Show>
-      <Show when={props.board.shown()?.sources.length}><p class="facts-credit">{props.board.shown()?.sources.join(' · ')}</p></Show>
+      <Show when={props.board.shown()?.sources.length}><p class="facts-credit">{creditText((props.board.shown()?.sources ?? []).join(' · '))}</p></Show>
     </>
   );
 }

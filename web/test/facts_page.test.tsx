@@ -203,6 +203,22 @@ describe('a stop’s page', () => {
     expect(pages()).toBe(before + 1);
   });
 
+  it('is all in its language when the texts of it come after the page', async () => {
+    window.history.replaceState(null, '', '/en/stop/mataro/estacio');
+    board = { ...BOARD, sources: ['Moventis (previsions del seu web, font no oficial) · Recorreguts i horaris: Generalitat de Catalunya'] };
+    await open();
+    await pass(100);
+    const button = document.querySelector('.facts-save')!;
+    expect(button.textContent).toBe('☆ Desa');
+    const changed = setLang('en');
+    await vi.waitFor(async () => { await pass(10); expect(t('facts.save')).toBe('Save'); });
+    await changed;
+    await pass();
+    expect(button.textContent).toBe('☆ Save');
+    expect(document.querySelector('.facts-credit')!.textContent)
+      .toBe('Moventis (predictions from its website, unofficial source) · Routes and timetables: Generalitat de Catalunya');
+  });
+
   it('is saved with its lines and its address', async () => {
     await open();
     await pass(100);

@@ -1,7 +1,7 @@
 /** The live part of a stop's page: its first board, the button that saves it. Returns the cleanup. */
 import { render } from '@solidjs/web';
 import { createFavorites } from '../../shared/stops/favorites';
-import { t } from '../../shared/i18n/runtime';
+import { LANG_EVENT, t } from '../../shared/i18n/runtime';
 import { Board, createBoard } from './Board';
 
 export function startStop(article: HTMLElement): () => void {
@@ -28,9 +28,15 @@ export function startStop(article: HTMLElement): () => void {
     queueMicrotask(label);
   });
   label();
+  // The texts of the page's language can come after the button.
+  document.addEventListener(LANG_EVENT, label);
   actions?.prepend(save);
+  const unsave = () => {
+    document.removeEventListener(LANG_EVENT, label);
+    save.remove();
+  };
 
-  if (!place) return () => save.remove();
+  if (!place) return unsave;
   const board = createBoard(slug, article);
   let dispose = () => {};
   // What the server wrote stays until there is something newer.
@@ -39,7 +45,7 @@ export function startStop(article: HTMLElement): () => void {
     dispose = render(() => Board({ board }), place);
   });
   return () => {
-    save.remove();
+    unsave();
     board.stop();
     dispose();
   };

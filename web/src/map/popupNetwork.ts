@@ -1,6 +1,7 @@
 /** The popups only the network map needs: a train, a regional bus and the lines under a click. */
 import { contrastInk, isHexColor } from '../shared/colors';
 import { t } from '../shared/i18n/runtime';
+import { creditText } from '../shared/i18n/serverText';
 import { esc } from '../shared/text';
 import { isPredictedPosition, positionOrigin } from '../shared/vehicles';
 import { BUS_ICON, POPUP_ICONS, vehicleIconForMode } from './icons';
@@ -65,9 +66,9 @@ export interface RegionalBus {
   attribution?: string;
 }
 
-/** Operators' own credit line, with the one Catalan phrase it carries translated. */
+/** Operators' own credit line; in one we do not know, at least the warning is translated. */
 function attributionText(raw: unknown): string {
-  return raw ? String(raw).replace(/font no oficial/gi, t('trainPopup.unofficialTag')) : '';
+  return raw ? creditText(String(raw)).replace(/font no oficial/gi, t('trainPopup.unofficialTag')) : '';
 }
 
 export function formatAge(sec: number): string | null {

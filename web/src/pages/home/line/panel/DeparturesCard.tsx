@@ -2,6 +2,7 @@
 import { createMemo, For, Show } from 'solid-js';
 import { stopId, type LineData, type Vehicle } from '../../../../shared/api/line';
 import { t } from '../../../../shared/i18n/runtime';
+import { creditText } from '../../../../shared/i18n/serverText';
 import { arrivals, lineView, onVehicles, vehiclesNow } from '../../state/line';
 import { activeLine, direction } from '../../state/route';
 import { useLine } from './LineBanner';
@@ -95,7 +96,7 @@ function TrainsOnLine(props: { station: Station }) {
           </div>
         )}
       </For>
-      <Show when={rail().attribution}><p class="rail-departures-note nerd-only">{rail().attribution}</p></Show>
+      <Show when={rail().attribution}><p class="rail-departures-note nerd-only">{creditText(rail().attribution ?? '')}</p></Show>
     </>
   );
 }
