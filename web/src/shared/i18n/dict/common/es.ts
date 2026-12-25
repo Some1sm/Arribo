@@ -269,6 +269,15 @@ const dict = {
   'saved.otherDay': 'Es el horario de otro día: hoy puede ser distinto.',
   'footer.towns': 'Pueblos y ciudades',
   'service.silent': 'El operador no responde ahora y no sabemos cuándo pasa el próximo autobús por esta parada. Eso no significa que no pase ninguno.',
+  'service.silentLater': 'El operador no responde ahora: solo tenemos el horario publicado.',
+  'later.title': 'Próximas salidas según el horario',
+  'later.gap': 'El horario publicado no tiene datos de ese día: mostramos el de otro día.',
+  'later.approx': '≈ Hora aproximada: el operador solo publica la hora de algunas paradas.',
+  'later.noLive': 'Ahora no tenemos datos en directo de esta parada.',
+  'closed.use': 'Usa {name}',
+  'closed.title': 'Paradas anuladas',
+  'closed.note': 'Según los avisos del operador. No sabemos en qué punto de la línea iban.',
+  'closed.text': 'Los vehículos de esta línea no paran aquí por ahora.',
 } as const;
 
 /** Compile error naming the keys that are missing, extra or with other placeholders than Catalan. */

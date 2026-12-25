@@ -133,7 +133,7 @@ function dropOldVehicles(): void {
 function publishView(line: string, direction: string, data: LineData, fit: boolean): string | null {
   const stops = stopsInView(data, direction);
   const saved = savedTarget();
-  const id = saved && stops.some((s) => stopId(s) === saved) ? saved : stopId(stops[0]) || null;
+  const id = saved && stops.some((s) => stopId(s) === saved) ? saved : stopId(stops.find((s) => !s.isCancelled) ?? stops[0]) || null;
   shown = { line, direction, data, stops, fit };
   setView(shown);
   setTarget(id);

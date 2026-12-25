@@ -52,7 +52,7 @@ export function snapStopToPath(lat: number, lon: number, path: readonly LatLon[]
 
 export function stopLabel(stop: LineStop, seq: number, cancelled: boolean, secondary: boolean): string {
   const name = String(stop.name || stop.id || stop.code || '').trim();
-  if (cancelled) return t('map.stop.ariaCancelled', { seq, name });
+  if (cancelled) return t('map.stop.ariaCancelled', { seq: seq || '✕', name });
   return secondary ? t('map.stop.ariaDir2', { seq, name }) : t('map.stop.ariaLabel', { seq, name });
 }
 
@@ -175,7 +175,7 @@ export function createRouteLayer(map: L.Map, onStop: (stop: LineStop) => void): 
 
   function draw(line: LineOnMap): boolean {
     const color = safeCssColor(line.color);
-    const ids = line.stops.map((s) => `${stopId(s)}:${s.isCancelled ? 1 : 0}`).join(',');
+    const ids = [...line.stops, ...(line.closedStops ?? [])].map((s) => `${stopId(s)}:${s.isCancelled ? 1 : 0}`).join(',');
     const next = `${line.lineId}_${line.direction}_${ids}_${color}_${fingerprint(line.path)}_${fingerprint(line.secondaryPath)}`;
     if (next === drawn && entries.length) return false;
     clear();
@@ -191,6 +191,13 @@ export function createRouteLayer(map: L.Map, onStop: (stop: LineStop) => void): 
       raw.push([pair.lat, pair.lon]);
       seen.add(keyOf(stop, pair.lat, pair.lon));
       add(stop, stop.seq || index + 1, snapStopToPath(pair.lat, pair.lon, line.path) ?? [pair.lat, pair.lon], color, false);
+    });
+    // Where they are, not on the road: the line may go another way round now.
+    line.closedStops?.forEach((stop) => {
+      const pair = place(stop);
+      if (!pair || seen.has(keyOf(stop, pair.lat, pair.lon))) return;
+      seen.add(keyOf(stop, pair.lat, pair.lon));
+      add(stop, 0, [pair.lat, pair.lon], color, false);
     });
     const otherColor = safeCssColor(line.secondaryColor, '#38bdf8');
     line.secondaryStops?.forEach((stop, index) => {

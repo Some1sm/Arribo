@@ -19,6 +19,8 @@ export interface LineOnMap {
   color: string;
   secondaryColor: string;
   stops: readonly LineStop[];
+  /** Out of service, and not among the stops. */
+  closedStops?: readonly LineStop[];
   path: readonly LatLon[];
   secondaryStops: readonly LineStop[] | null;
   secondaryPath: readonly LatLon[] | null;

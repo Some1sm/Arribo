@@ -100,6 +100,7 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 	if prof != nil {
 		dirs = prof.Directions
 	}
+	shut := closedByNotice(info.ID, code, now)
 	stopsJSON := func(d rtLineDirection) []any {
 		out := make([]any, 0, len(d.Stops))
 		for i, st := range d.Stops {
@@ -114,6 +115,10 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 				} else if st.SubeBaja == movSubeBajaAlightOnly {
 					stObj.Set("alightOnly", true)
 				}
+			}
+			if notice := shut[st.ID]; notice != nil {
+				stObj.Set("isCancelled", true)
+				notice.why(stObj)
 			}
 			out = append(out, stObj)
 		}
@@ -301,6 +306,13 @@ func railLineDetails(info operatorInfo, op *rtCatalogOp, code, direction string,
 	)
 	if subLabel != "" {
 		details.Set("subAgency", subLabel)
+	}
+	if closed := closedStops(context.Background(), info.ID, code, prof, now); len(closed) > 0 {
+		list := make([]any, len(closed))
+		for i := range closed {
+			list[i] = closed[i].json()
+		}
+		details.Set("closedStops", list)
 	}
 	for _, f := range feeds {
 		if f.info.ID == info.ID && len(buses) == 0 && f.snap.feedDown(info.ID, now) {
@@ -496,7 +508,18 @@ func lineDirectionAsked(op *rtCatalogOp, code, asked string) string {
 func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCatalogOp, code string) {
 	stopID := jsString(q.params.Get("stopId"))
 	stop, ok := lineStop(op, code, stopID)
+	now := time.UnixMilli(nowMs())
+	reqCtx := context.Background()
+	if q != nil && q.r != nil {
+		reqCtx = q.r.Context()
+	}
 	if !ok {
+		var closed *Obj
+		s.w.await(func() { closed = closedBoard(reqCtx, info.ID, code, stopID, op.Profiles[code], now) })
+		if closed != nil {
+			res.json(O("success", true, "data", closed))
+			return
+		}
 		res.status = 404
 		res.json(O("success", false, "error", "Unknown station for this line"))
 		return
@@ -505,11 +528,6 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 	if v := qv(q, "direction"); !isUndef(v) {
 		direction = lineDirectionAsked(op, code, jsTrim(jsString(v)))
 	}
-	now := time.UnixMilli(nowMs())
-	reqCtx := context.Background()
-	if q != nil && q.r != nil {
-		reqCtx = q.r.Context()
-	}
 	if info.ID == sagalesAgencyID {
 		var out *Obj
 		s.w.await(func() {
@@ -517,6 +535,7 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 		})
 		noteSilent(out, info.ID, code, now)
 		addUsualDelays(out, info.ID, code, now)
+		s.w.await(func() { addLater(reqCtx, out, info.ID, code, stopID, direction, now, now) })
 		res.json(O("success", true, "data", out))
 		return
 	}
@@ -534,6 +553,12 @@ func (s *Server) railDepartures(q *xreq, res *xres, info operatorInfo, op *rtCat
 		s.w.await(func() {
 			addHoliday(reqCtx, out, info.ID, code, now)
 			addStopNotices(reqCtx, out, info.ID, code, stopID, stop.Name, now)
+			from := now
+			if timetable { // it said what there is in its window
+				from = now.Add(railDepWindowSec * time.Second)
+			}
+			addLater(reqCtx, out, info.ID, code, stopID, direction, from, now)
+			dateFarOnes(out, now)
 		})
 		res.json(O("success", true, "data", out))
 	}

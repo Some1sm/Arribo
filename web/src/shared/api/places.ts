@@ -57,6 +57,8 @@ export interface StopBoard {
   stop?: { name: string; slug: string; lat: number; lon: number };
   lines: { ref: string; code: string; name: string; color: string; ink: string; page: string }[];
   departures: (Departure & { line: number })[];
+  /** When there are none: the next ones of the timetable, on another day. */
+  laterDepartures?: (Departure & { line: number })[];
   /** The credits of what is live. */
   sources?: string[] | null;
   livePending?: boolean;

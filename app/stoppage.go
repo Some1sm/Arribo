@@ -131,6 +131,9 @@ func (s *Server) writeStop(p *page) (bool, string) {
 
 	p.raw(`<section class="facts-next" id="facts-next" aria-labelledby="facts-next-title"><h2 id="facts-next-title">`, p.l.t("next"), `</h2><div id="facts-board">`)
 	p.nextDepartures(days, boardRows, false)
+	if len(nextOf(days, p.now, 1)) == 0 {
+		p.laterList(st)
+	}
 	p.raw(`</div></section>`)
 	p.stopActions(st)
 
@@ -208,6 +211,14 @@ func nextOf(days []*stopLineDay, now time.Time, most int) []nextDeparture {
 	return out[:min(most, len(out))]
 }
 
+// clock is the hour as it is read; ≈ when it is worked out.
+func (d *stopLineDay) clock(hour string) string {
+	if d.Approx {
+		return "≈ " + hour
+	}
+	return hour
+}
+
 func secClock(sec int) string {
 	m := sec / 60 % 1440
 	return string([]byte{byte('0' + m/600), byte('0' + m/60%10), ':', byte('0' + m%60/10), byte('0' + m%10)})
@@ -235,7 +246,26 @@ func (p *page) nextDepartures(days []*stopLineDay, most int, from bool) {
 		p.raw(`<li><a href="`, p.url("line", n.day.Line.Slug), `">`)
 		p.badge(n.day.Line, "facts-badge")
 		p.raw(`<span class="facts-board-to">`, html.EscapeString(n.day.Toward), `</span>`,
-			`<span class="facts-board-at"><strong>`, secClock(n.sec), `</strong><small>`, p.l.t("byTimetable"), `</small></span></a></li>`)
+			`<span class="facts-board-at"><strong>`, n.day.clock(secClock(n.sec)), `</strong><small>`, p.l.t("byTimetable"), `</small></span></a></li>`)
+	}
+	p.raw(`</ol>`)
+}
+
+// laterList are the next departures on another day, under "none left today".
+func (p *page) laterList(st *pageStop) {
+	ctx, cancel := context.WithTimeout(context.Background(), laterTimeout)
+	defer cancel()
+	next := laterDepartures(ctx, p.index, st, "", st.Lines, allTheirDays, p.now, p.now)
+	if len(next) == 0 {
+		return
+	}
+	p.el(`p class="facts-note"`, p.l.t("nextAfter"))
+	p.raw(`<ol class="facts-board">`)
+	for _, n := range next {
+		p.raw(`<li><a href="`, p.url("line", n.day.Line.Slug), `">`)
+		p.badge(n.day.Line, "facts-badge")
+		p.raw(`<span class="facts-board-to">`, html.EscapeString(n.day.Toward), `</span>`,
+			`<span class="facts-board-at"><strong>`, n.day.clock(n.at.In(madrid).Format("15:04")), `</strong><small>`, p.l.day(n.at.In(madrid)), `</small></span></a></li>`)
 	}
 	p.raw(`</ol>`)
 }
@@ -265,6 +295,9 @@ func (p *page) stopLine(d *stopLineDay) {
 		p.el("p", p.l.t("toward", "to", d.Toward)+": "+strings.ToLower(p.l.t("noDeps")))
 	default:
 		p.el("p", p.l.t("toward", "to", d.Toward)+": "+p.depsText(len(d.Secs), secClock(d.Secs[0]), secClock(d.Secs[len(d.Secs)-1])))
+		if d.Approx {
+			p.el(`p class="facts-note"`, p.l.t("approxTimes"))
+		}
 		if d.StandIn {
 			p.el(`p class="facts-note"`, p.l.t("standIn"))
 		}

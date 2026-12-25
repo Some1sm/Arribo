@@ -303,6 +303,9 @@ func (p *page) dayTimes(dir, sched *Obj, short func()) {
 	today := jsString(sched.Get("todayDayType"))
 	missing := sched.Arr("missingDays")
 	p.el(`p class="facts-from"`, p.l.t("from", "stop", jsString(field(dir.Get("selectedStop"), "name"))))
+	if truthy(dir.Get("approximate")) {
+		p.el(`p class="facts-note"`, p.l.t("approxTimes"))
+	}
 	order := slices.Clone(pageDayTypes[:])
 	slices.SortStableFunc(order, func(a, b string) int {
 		switch {

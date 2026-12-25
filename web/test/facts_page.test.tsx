@@ -100,6 +100,16 @@ describe('a stop’s page without signal', () => {
     expect(text()).not.toContain(t('facts.none'));
   });
 
+  it('says when the next ones are after the last of the day', async () => {
+    const next = { line: 0, destination: 'Blanes', departureTime: '06:05', minutesAway: 1300, isRealTime: false, isToday: false, isFirstOfDay: true, date: '2026-12-25' };
+    board = { ...BOARD, departures: [], laterDepartures: [next, { ...next, departureTime: '07:05', isFirstOfDay: false }] };
+    await open();
+    await pass(100);
+    expect(text()).toContain(t('facts.none'));
+    expect(text()).toContain(t('later.title'));
+    expect([...document.querySelectorAll('.facts-board-at strong')].map((e) => e.textContent)).toEqual(['🌅 Demà 06:05', 'Demà 07:05']);
+  });
+
   it('puts the page of the server in its place when the signal is back, without loading again', async () => {
     await savePage(PATH, parsePage(stopHtml())!, NOW - 60_000);
     online = false;

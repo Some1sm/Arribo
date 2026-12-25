@@ -205,8 +205,9 @@ describe('target card', () => {
 
   it('keeps its place while the answer is on its way', async () => {
     const gate = deferred<void>();
-    held = { prefix: '/api/line/3', wait: gate.promise };
-    openLine('3', '1');
+    // A line no test opened before: nothing is known of its stops.
+    held = { prefix: '/api/line/96', wait: gate.promise };
+    openLine('96', '1');
     line.showLine();
     mount();
     expect($('#eta-big-display .eta-loading-box')).not.toBeNull();

@@ -16,6 +16,7 @@ import { useLine } from './LineBanner';
 import { whyNone } from '../../../../shared/ui/ServiceNote';
 import { nextRunning, operatorText, type Station, type StationSignal } from './station';
 import { held } from '../../../../shared/ui/held';
+import { dayClock, isFarOff, noneSoon, roughly } from '../../../../shared/laterDay';
 import { planFromStop } from '../../../../shared/planLink';
 
 interface Group {
@@ -99,9 +100,21 @@ const Parts = (props: { parts: Segment[] }) => (
   <For each={props.parts} keyed={false}>{(part) => <>{renderPart(part())}</>}</For>
 );
 
+const countdown = (d: BoardDeparture): string => roughly(d, isFarOff(d) ? dayClock(d.date, d.departureTime ?? '--')
+  : Number(d.minutesAway) <= 0 ? t('common.now') : `${d.minutesAway} min`);
+
 /** The countdown of a train station: the operator's forecast, an estimate or the timetable. */
 function stationEta(station: Station): EtaModel {
   const next: BoardDeparture | null = nextRunning(station.departures);
+  const later = station.service?.laterDepartures?.[0];
+  if (!next && later && !station.failed) {
+    return {
+      big: countdown(later),
+      empty: isFarOff(later),
+      clock: [t('rail.nextAt', { time: later.departureTime ?? '', dest: later.destination || '--' }), ` · ${whyNone(station.service) || noneSoon(station.service)}`],
+      pill: { class: 'scheduled', text: operatorText(station.data, 'rail.scheduled') },
+    };
+  }
   const live = Boolean(next?.isRealTime);
   const estimated = Boolean(!live && next?.isEstimated);
   const delay = Number(next?.delayMins ?? 0);
@@ -124,7 +137,7 @@ function stationEta(station: Station): EtaModel {
     }];
   }
   return {
-    big: next?.notSeen ? next.departureTime ?? '--' : next ? (Number(next.minutesAway) <= 0 ? t('common.now') : `${next.minutesAway} min`) : silent ? '--' : operatorText(station.data, 'rail.noDepartures'),
+    big: next?.notSeen ? next.departureTime ?? '--' : next ? countdown(next) : silent ? '--' : operatorText(station.data, 'rail.noDepartures'),
     empty: !next,
     clock,
     pill: { class: kind, text },

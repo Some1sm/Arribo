@@ -22,6 +22,8 @@ interface Row {
 }
 interface Shown {
   rows: Row[];
+  /** When there are none: the next ones, on another day. */
+  later?: Row[];
   /** No answer: the rows are the timetable's. */
   failed: boolean;
   /** A line is missing from the rows: its operator does not answer. */
@@ -29,8 +31,8 @@ interface Shown {
   sources: string[];
 }
 
-function rowsOf(board: StopBoard): Row[] {
-  return board.departures.flatMap((d) => {
+function rowsOf(board: StopBoard, departures = board.departures): Row[] {
+  return departures.flatMap((d) => {
     const line = board.lines[d.line];
     return line ? [{ code: line.code, color: line.color, ink: line.ink, href: pagePath('line', line.page, lang()), departure: d as BoardDeparture }] : [];
   });
@@ -69,7 +71,7 @@ export function createBoard(slug: string, article: HTMLElement) {
       if (stopped) return;
       connectivity.markOnline();
       answeredAt = Date.now();
-      show({ rows: rowsOf(board), failed: false, silent: board.sourceDown, sources: board.sources ?? [] });
+      show({ rows: rowsOf(board), later: rowsOf(board, board.laterDepartures ?? []), failed: false, silent: board.sourceDown, sources: board.sources ?? [] });
       if (board.livePending && tries < LIVE_TRIES) {
         timer = setTimeout(() => { void ask(tries + 1); }, LIVE_AGAIN_MS);
         return;
@@ -135,13 +137,25 @@ function BoardRow(props: { row: Row; index: number }) {
 export function Board(props: { board: ReturnType<typeof createBoard> }) {
   const [all, setAll] = createSignal(false);
   const rows = () => props.board.shown()?.rows ?? [];
+  const later = () => props.board.shown()?.later ?? [];
+  const none = () => (!props.board.shown()?.silent ? 'facts.none' : later().length ? 'service.silentLater' : 'service.silent');
   return (
     <>
       <Show when={props.board.shown()?.failed}>
         <p class="facts-note facts-no-answer" role="status">{t(connectivity.isOffline() ? 'saved.offline' : 'saved.noAnswer')}</p>
       </Show>
       <Show when={props.board.shown()?.silent && rows().length}><p class="facts-note" role="status">{t('facts.someSilent')}</p></Show>
-      <Show when={rows().length} fallback={<p class="facts-note">{t(props.board.shown()?.silent ? 'service.silent' : 'facts.none')}</p>}>
+      <Show when={!rows().length}>
+        <p class="facts-note">{t(none())}</p>
+        <Show when={later().length}>
+          <h3 class="later-departures-title">{t('later.title')}</h3>
+          <Show when={later().some((row) => row.departure.isApproximate)}><p class="facts-note">{t('later.approx')}</p></Show>
+          <ol class="facts-board">
+            <For each={later()} keyed={false}>{(row, i) => <BoardRow row={row()} index={i} />}</For>
+          </ol>
+        </Show>
+      </Show>
+      <Show when={rows().length}>
         <ol class="facts-board">
           <For each={rows().slice(0, all() ? undefined : ROWS)} keyed={false}>{(row, i) => <BoardRow row={row()} index={i} />}</For>
         </ol>

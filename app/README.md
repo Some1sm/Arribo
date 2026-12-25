@@ -20,7 +20,8 @@ names the module it came from), for reading the git history before the removal.
 
 New since the port, with no Node counterpart: the pages of lines, stops and towns
 (`page*.go`, `linepage.go`, `stoppage.go`, `stopday.go`, `stopboard.go`, `townpage.go`,
-`towns.go`; see OPERATIONS.md, *Pages for lines, stops and towns*). They build plain HTML
+`towns.go`; see OPERATIONS.md, *Pages for lines, stops and towns*), and what the boards add
+(`laterdepartures.go`, `closedstops.go`, `guessedtimes.go`). The pages build plain HTML
 with a `strings.Builder` and Go's own HTML escaping; only their JSON uses `Obj`.
 
 Each Node process is a `World` with one lock that stands for the event loop:

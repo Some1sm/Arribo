@@ -7,9 +7,11 @@ import { activeLine, direction } from '../../state/route';
 import { useLine } from './LineBanner';
 import { delayWords, type BoardDeparture } from './departureModel';
 import { DepartureRows } from './DepartureRows';
+import { LaterDepartures } from './LaterDepartures';
 import { resolveVehicle } from './resolve';
 import { operatorText, type Station, type StationSignal } from './station';
 import { held } from '../../../../shared/ui/held';
+import { noneSoon } from '../../../../shared/laterDay';
 import { ServiceNote, whyNone } from '../../../../shared/ui/ServiceNote';
 import { StopNotices } from '../../../../shared/ui/StopNotices';
 import { isPredictedPosition } from '../../../../shared/vehicles';
@@ -199,7 +201,7 @@ export function DeparturesCard(props: { station: StationSignal }) {
             when={rows().length}
             fallback={(
               <Show when={station()} fallback={<div class="departure-item departure-item--empty">{t(arrivals().status === 'failed' ? 'inspect.fetchError' : 'dep.none')}</div>}>
-                <p class="rail-departures-note">{board().service?.sourceDown ? t('stop.noAnswer') : operatorText(board().data, board().failed ? 'rail.departuresError' : 'rail.noDepartures')}</p>
+                <p class="rail-departures-note">{board().service?.sourceDown ? t('stop.noAnswer') : board().service?.laterDepartures?.length ? noneSoon(board().service) : operatorText(board().data, board().failed ? 'rail.departuresError' : 'rail.noDepartures')}</p>
               </Show>
             )}
           >
@@ -212,6 +214,7 @@ export function DeparturesCard(props: { station: StationSignal }) {
             />
           </Show>
           <ServiceNote of={note()} />
+          <LaterDepartures of={station()?.service} stopId={target() ? stopId(target()) : null} destinations most={BOARD} />
           <Show when={station()}><TrainsOnLine station={board()} /></Show>
         </Show>
       </div>

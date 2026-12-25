@@ -112,6 +112,7 @@ function Timetable(props: { data: LineSchedule }) {
         <Figure label={t('schedule.headway')} value={headwayText(shown().day)} />
       </div>
       <Note data={props.data} />
+      <Show when={shown().direction.approximate}><div class="sched-note" role="note">{t('later.approx')}</div></Show>
       <ServiceNote of={{ holiday: props.data.holiday, noServiceToday: props.data.noServiceToday }} />
       <Show when={rows().length} fallback={<div class="sched-empty">{t(missing(shown().dayType) ? 'service.missing' : 'schedule.noService')}</div>}>
         <div class={['sched-grid', { 'sched-grid-wide': !mapExpanded() && rows().length >= 6 }]}>

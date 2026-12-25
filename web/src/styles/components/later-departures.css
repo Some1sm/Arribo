@@ -1,0 +1,34 @@
+/* Under an empty board: the next departures of the timetable. And the stops that are closed. */
+.later-departures {
+  margin-top: 0.6rem;
+}
+
+.later-departures-title,
+.closed-stops-title {
+  margin: 0 0 0.4rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.closed-stops {
+  margin-top: 0.9rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.closed-stops-note,
+.closed-stop-use {
+  margin: 0 0 0.4rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.closed-stop-use {
+  display: block;
+}
+
+.closed-stop-go {
+  display: block;
+  margin-top: 0.5rem;
+}

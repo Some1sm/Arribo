@@ -1,4 +1,5 @@
 /** What the server knows of a line's service on a day, beside its times. */
+import type { ClosedStop, Departure } from './line';
 
 export interface DayNote {
   /** YYYY-MM-DD */
@@ -42,6 +43,12 @@ export interface ServiceToday {
   timetableGap?: boolean;
   /** It has no data for today, and nothing is shown. */
   timetableMissing?: boolean;
+  /** Of an empty board: the next ones of the timetable, whichever day they are. */
+  laterDepartures?: Departure[];
+  /** Another day's timetable stands in for theirs. */
+  laterGap?: boolean;
+  /** The stop is closed, and is not one of the line's any more. */
+  stopClosed?: ClosedStop;
   /** Empty because the only source of the line's times does not answer. */
   sourceDown?: boolean;
 }

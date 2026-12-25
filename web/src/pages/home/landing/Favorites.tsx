@@ -16,6 +16,7 @@ import { pagePath } from '../../../shared/address';
 import { SavedNote } from '../../../shared/ui/SavedNote';
 import { held } from '../../../shared/ui/held';
 import { lineLabel } from '../../../shared/lineCode';
+import { dayClock, isFarOff, roughly } from '../../../shared/laterDay';
 
 const REFRESH_MS = 60_000;
 /** Some time for the answer to come after each minute. */
@@ -67,8 +68,10 @@ function DeparturePill(props: { departure: FavDeparture }) {
     return { code, color, ink: contrastInk(color, line?.textColor || d.lineTextColor || d.textColor || null) };
   });
   const away = () => props.departure.minutesAway ?? null;
-  const when = () => {
+  const when = () => roughly(props.departure, time());
+  const time = () => {
     const m = away();
+    if (isFarOff(props.departure)) return dayClock(props.departure.date, props.departure.departureTime || '--:--');
     if (m === null || props.departure.notSeen) return props.departure.departureTime || '--:--';
     return m <= 0 ? t('common.now') : m === 1 ? '1 min' : `${m} min`;
   };
@@ -135,7 +138,10 @@ function FavoriteStopCard(props: { stop: FavoriteStop; arrivals: ReturnType<type
           </div>
         )}>
           <Show when={loaded().status === 'ok' && loaded().departures.length} fallback={(
-            <div class="u-text-xs u-text-muted">{t(loaded().status === 'error' ? 'fav.fallback' : 'fav.none')}</div>
+            <>
+              <div class="u-text-xs u-text-muted">{t(loaded().status === 'error' ? 'fav.fallback' : 'fav.none')}</div>
+              <For each={(loaded().later ?? []).slice(0, 2)}>{(d) => <DeparturePill departure={d} />}</For>
+            </>
           )}>
             <For each={loaded().departures.slice(0, 2)}>{(d) => <DeparturePill departure={d} />}</For>
             <Show when={loaded().savedAt}>{(at) => <SavedNote at={at()} today />}</Show>

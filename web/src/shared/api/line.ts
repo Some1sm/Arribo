@@ -22,6 +22,18 @@ export interface LineStop {
   [field: string]: unknown;
 }
 
+/** A stop the line does not call at for now, and is not among its stops. */
+export interface ClosedStop extends LineStop {
+  /** Null when either direction may have had it. */
+  dirId?: string | null;
+  /** The stop it came before; null when its place is not known. */
+  beforeId?: string | null;
+  /** The one to go to instead. */
+  useStop?: { id: string; name: string } | null;
+  lang?: string | null;
+  url?: string | null;
+}
+
 /** A bus or train of a line: measured, extrapolated or timetable-only (see shared/vehicles.ts). */
 export interface Vehicle extends VehicleIdentity {
   tripId?: string;
@@ -102,6 +114,7 @@ export interface LineData {
   direction?: string;
   directions?: LineDirection[];
   stops?: LineStop[];
+  closedStops?: ClosedStop[];
   coords?: LatLon[] | null;
   polyline?: LatLon[] | null;
   secondaryCoords?: LatLon[] | null;
@@ -133,6 +146,10 @@ export interface Departure extends Freshable {
   isRegulating?: boolean;
   isToday?: boolean;
   isFirstOfDay?: boolean;
+  /** Worked out from the stops around it: the operator does not publish this stop's times. */
+  isApproximate?: boolean;
+  /** YYYY-MM-DD, only of those hours away or on another day. */
+  date?: string;
   /** Its trip should be on the road, others of the line are seen and it is not: never counted down. */
   notSeen?: boolean;
   vehicleId?: string | null;

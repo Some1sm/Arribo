@@ -92,6 +92,19 @@ describe('stops', () => {
     expect(cancelled.querySelector('[aria-hidden="true"]')!.textContent).toBe('✕');
   });
 
+  it('draw the closed ones that are none of the line’s where they were, without a number', () => {
+    const closed = { id: 'x', name: 'Tancada', lat: 41.531, lon: 2.4405, isCancelled: true };
+    map.showLine(line({ closedStops: [closed] }), { fit: true });
+    expect(labels('.c10-stop-marker').at(-1)).toBe('Parada ✕: Tancada, fora de servei');
+    const drawn = markers('cancelled').find((m) => m.options.title!.includes('Tancada'))!;
+    expect(drawn.getLatLng()).toMatchObject({ lat: 41.531, lng: 2.4405 });
+    drawn.fire('click');
+    expect(onStop.mock.calls[0]![0]).toMatchObject({ id: 'x' });
+    // Open again: the marks of the old notice go.
+    map.showLine(line(), { fit: false });
+    expect(labels('.c10-stop-marker')).toHaveLength(3);
+  });
+
   it('write the stop number on the line\'s colour in an ink that can be read', () => {
     map.showLine(line(), { fit: true });
     const badge = (html: unknown) => Object.assign(document.createElement('div'), { innerHTML: String(html) }).querySelector<HTMLElement>('.stop-tooltip-badge')!;

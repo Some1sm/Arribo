@@ -25,6 +25,7 @@ type stopLineDay struct {
 	Ends    bool   // the line ends here: nobody boards
 	StandIn bool   // the operator's file has not this day: that of a like one
 	Unknown bool   // no timetable to read
+	Approx  bool   // the operator does not publish the hours of this stop: guessTimes
 	// Those that end well before the rest, by where: "Arenys de Mar" of the
 	// trains to Maçanet. Their times are not in Secs.
 	Short []*stopLineDay
@@ -50,7 +51,7 @@ func (d *stopLineDay) short(toward string) *stopLineDay {
 			return s
 		}
 	}
-	s := &stopLineDay{Line: d.Line, Toward: toward}
+	s := &stopLineDay{Line: d.Line, Toward: toward, Approx: d.Approx}
 	d.Short = append(d.Short, s)
 	return s
 }
@@ -246,6 +247,7 @@ func readStopDay(ctx context.Context, agency string, visits []*stopVisit, now ti
 		}
 		v.out.Secs, _ = b.daySecsForHorizon(day, status == "expired")
 		v.out.StandIn = len(v.out.Secs) > 0
+		v.out.Approx = b.approx
 		v.out.Unknown = !v.out.StandIn
 	}
 	if len(known) == 0 {
@@ -304,11 +306,19 @@ func readStopDay(ctx context.Context, agency string, visits []*stopVisit, now ti
 			found[at] = append(found[at], run)
 		}
 	}
+	err = cmp.Or(rows.Err(), err)
+	rows.Close()
 	ends := tt.lastStops(ctx, found)
 	for _, v := range known {
-		v.fill(found[lineAt{v.stopID, strings.ToLower(v.code), v.dir}], ends)
+		runs := found[lineAt{v.stopID, strings.ToLower(v.code), v.dir}]
+		v.fill(runs, ends)
+		if len(runs) == 0 {
+			if e := tt.fillGuessed(ctx, v, gtfsDay(day)); e != nil {
+				v.out.Unknown, err = true, cmp.Or(err, e)
+			}
+		}
 	}
-	return cmp.Or(rows.Err(), err)
+	return err
 }
 
 // stopRun is one departure and the stop its trip ends at.

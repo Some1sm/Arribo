@@ -412,7 +412,7 @@ func railLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalogOp, c
 		if dirName == "" && len(d.Stops) > 0 {
 			dirName = d.Stops[len(d.Stops)-1].Name
 		}
-		dirs = append(dirs, O(
+		dir := O(
 			"direction", strconv.Itoa(d.DirectionID),
 			"name", dirName,
 			"selectedStop", O("id", targetStop.ID, "name", targetStop.Name),
@@ -422,7 +422,11 @@ func railLineSchedule(ctx context.Context, info operatorInfo, op *rtCatalogOp, c
 				"saturday", formatScheduleDayObj(satSecs),
 				"sunday", formatScheduleDayObj(sunSecs),
 			),
-		))
+		)
+		if batch.approx {
+			dir.Set("approximate", true)
+		}
+		dirs = append(dirs, dir)
 	}
 	out := O(
 		"lineId", info.ID+":"+route.Code,

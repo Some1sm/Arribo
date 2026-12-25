@@ -50,6 +50,17 @@ describe('arrivals of starred stops', () => {
     expect([favs.get('7')!.status, favs.get('8')!.status]).toEqual(['error', 'ok']);
   });
 
+  it('keeps the next ones of the timetable when nothing comes soon, of all its lines in order', async () => {
+    const far = (at: string, sourceDown = false) => reply({ success: true, data: { departures: [], sourceDown, laterDepartures: [departure(600, { expectedIso: at, date: '2026-12-26' })] } });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.includes('sagales') ? far('2026-12-26T06:00:00.000Z', true) : far('2026-12-26T05:00:00.000Z'))));
+    const favs = createFavArrivals();
+    await favs.fetch([stop('7', ['sagales:550', 'fgc:L6'])]);
+    flush();
+    const got = favs.get('7')!;
+    expect([got.status, got.departures.length]).toEqual(['ok', 0]);
+    expect(got.later!.map((d) => d.lineCode)).toEqual(['L6', '550']);
+  });
+
   it('asks for town stops in batches of 50 and marks a failed batch', async () => {
     const asked: number[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {

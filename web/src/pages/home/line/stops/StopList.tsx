@@ -1,11 +1,12 @@
 /** The stops as a plain list, in one block per direction when both are shown. */
 import { createMemo, For, Show } from 'solid-js';
-import type { LineStop } from '../../../../shared/api/line';
+import { stopId, type LineStop } from '../../../../shared/api/line';
 import { t } from '../../../../shared/i18n/runtime';
 import { inspectStop } from '../../state/dialogs';
 import { lineView, savedTargetStopId } from '../../state/line';
 import { setDirection } from '../../state/route';
 import { scrollToSection } from './Schematic';
+import { closedBefore, ClosedRow, LooseClosedStops } from './ClosedStops';
 import { bothDirections, isTargetStop, listRowText, restriction, rowId } from './stops';
 import { held } from '../../../../shared/ui/held';
 
@@ -35,7 +36,12 @@ export function StopList(props: { shown: boolean; query: string }) {
         when={groups()}
         fallback={
           <For each={single()} keyed={false}>
-            {(stop, i) => <Row stop={stop()} index={i} hidden={!visible(stop(), i)} />}
+            {(stop, i) => (
+              <>
+                <ClosedHere stop={stop()} dirId={String(lineView()?.data.direction ?? '')} query={props.query} />
+                <Row stop={stop()} index={i} hidden={!visible(stop(), i)} />
+              </>
+            )}
           </For>
         }
       >
@@ -73,16 +79,28 @@ export function StopList(props: { shown: boolean; query: string }) {
               </div>
               <div class="stops-dir-items-list">
                 <For each={group().stops} keyed={false}>
-                  {(stop, n) => <Row stop={stop()} index={n} dirId={group().dirId} hidden={!visible(stop(), n)} />}
+                  {(stop, n) => (
+                    <>
+                      <ClosedHere stop={stop()} dirId={group().dirId} query={props.query} />
+                      <Row stop={stop()} index={n} dirId={group().dirId} hidden={!visible(stop(), n)} />
+                    </>
+                  )}
                 </For>
               </div>
             </div>
           )}
         </For>
       </Show>
+      <LooseClosedStops data={lineView()?.data} query={props.query} />
     </div>
   );
 }
+
+const ClosedHere = (props: { stop: LineStop; dirId: string; query: string }) => (
+  <For each={closedBefore(lineView()?.data, props.dirId, stopId(props.stop))} keyed={false}>
+    {(closed) => <ClosedRow stop={closed()} dirId={props.dirId} query={props.query} />}
+  </For>
+);
 
 function Row(props: { stop: LineStop; index: number; dirId?: string; hidden: boolean }) {
   const id = createMemo(() => rowId(props.stop));

@@ -181,9 +181,14 @@ The feeds above say what is *asked for*. This is what came back on a working aft
 
 **Holidays.** The timetables are compared with themselves on every public holiday, and put right or marked where they ignore it (OPERATIONS.md, *Holidays in the operators' files*). A line that does not run on a day is said not to run, with the next day it does (`noServiceToday`). Until 23 December 2026 its board showed the buses of the next same weekday.
 
+**The next departures of an empty board** (`laterDepartures`, `app/laterdepartures.go`). A board looks two hours ahead. When nothing leaves by then, the boards of every operator with a timetable say so and list the first departures after that, today's or the next service day's, each with its `date`. They are never live. The list stops at a day the timetable has no data for: what comes after it is not "the next one". It is left out when the operator's timetable has ended, and `laterGap` says that another day's stands in.
+
+**Closed stops** (`closedStops`, `app/closedstops.go`) stay on the line, crossed out. They come from three places: Mataró's own list, the operators' notices that close a stop (AMB), and Moventis' stand-ins: a stop named "(Habilitada) …" has the code of the one it replaces, whose place is in the Generalitat's file. When a notice does not say where the stop was in the line, it is listed after the others and the page says so. Its board answers `stopClosed` with the stop to use, if one is known.
+
 **Known problems of the sources**
 
 - **Renfe** stopped sending `delay` and `start_date` on 2026-12-18. They are now worked out from the predicted times (79 of 80 trains agreed with Renfe's own map within a minute).
 - **AMB**'s feed lists trips that are not running. Counting them made its average delay look like about 8 minutes; without them it is about 4. Fixed.
 - **Calendars about to end:** EMT Tarragona's on 2026-12-31 (its new network, from its website, lasts until 31 May 2027) and Reus' on 2027-01-04; TMESA Terrassa's ended on 2026-05-11 and no newer one was found anywhere on 2026-12-23. The AMB's and Rubíbus' files cover about six days and are made again every day.
+- **TMB**'s file has the hours of the main stops of each bus line only: 3,751 of 4,986 line-and-stop pairs have none, and 61 of TEISA's 1,922. Theirs are worked out from the distance between the stops that have them (`app/guessedtimes.go`, as the planner does) and always marked "≈" and approximate (`isApproximate` on a departure, `approximate` on a timetable). Until 25 December 2026 their pages said "no service".
 - **TMB**'s file of 2026-12-21 has no bus service on the Saturdays from 2 January to August 2027, except public holidays: pages say "no data for this day", not "no service".

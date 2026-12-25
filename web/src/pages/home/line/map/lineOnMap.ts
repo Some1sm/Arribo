@@ -20,6 +20,7 @@ export function lineOnMap(view: { line: string; direction: string; data: LineDat
     color: data.color || '#009485',
     secondaryColor: (both && data.secondaryColor) || SECOND_COLOR,
     stops: data.stops ?? [],
+    closedStops: (data.closedStops ?? []).filter((s) => both || !s.dirId || s.dirId === String(data.direction ?? direction)),
     path,
     secondaryStops,
     secondaryPath,

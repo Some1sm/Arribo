@@ -4,6 +4,9 @@ package main
 
 import (
 	"context"
+	"database/sql"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -33,6 +36,7 @@ type stopScheduleBatch struct {
 	removedByDate   map[string]map[string]struct{}
 	validAddedDates []batchCalDate
 	horizonEnd      string
+	approx          bool // the stop has no hours of its own: guessTimes
 }
 
 func schedulePlaceholders(n int) string {
@@ -70,21 +74,23 @@ func (t *rtTimetable) loadStopScheduleBatch(ctx context.Context, code, stopID st
 		  JOIN routes r ON r.route_id = t.route_id
 		  WHERE (LOWER(COALESCE(NULLIF(r.short_name, ''), r.route_id)) = LOWER(?2) OR LOWER(r.route_id) = LOWER(?2))
 		    AND COALESCE(st.departure_sec, st.arrival_sec) IS NOT NULL` + dirClause + `
-		    AND ` + notLastCond
+		    AND ` + notLastCond + `
+		  UNION ALL SELECT '', NULL WHERE EXISTS (SELECT 1 FROM here h JOIN stop_times st ON st.stop_id = h.stop_id AND st.departure_sec IS NULL)`
 	rows, err := t.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
-	byService := map[string][]int{}
-	var serviceIDs []string
+	byService, untimed := map[string][]int{}, false
 	for rows.Next() {
 		var svcID string
-		var sec int
-		if err := rows.Scan(&svcID, &sec); err == nil {
-			if _, seen := byService[svcID]; !seen {
-				serviceIDs = append(serviceIDs, svcID)
-			}
-			byService[svcID] = append(byService[svcID], sec)
+		var sec sql.NullInt64
+		if err := rows.Scan(&svcID, &sec); err != nil {
+			continue
+		}
+		if sec.Valid {
+			byService[svcID] = append(byService[svcID], int(sec.Int64))
+		} else {
+			untimed = true
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -92,10 +98,26 @@ func (t *rtTimetable) loadStopScheduleBatch(ctx context.Context, code, stopID st
 		return nil, err
 	}
 	rows.Close()
+	if len(byService) > 0 || !untimed {
+		return t.scheduleBatch(ctx, byService)
+	}
+	runs, err := t.guessTimes(ctx, code, stopID, dir)
+	if err != nil {
+		return nil, err
+	}
+	batch, err := t.scheduleBatch(ctx, secsOf(runs))
+	if batch != nil {
+		batch.approx = len(runs) > 0
+	}
+	return batch, err
+}
 
-	if len(serviceIDs) == 0 {
+// scheduleBatch reads the days of some services, whose departures are known.
+func (t *rtTimetable) scheduleBatch(ctx context.Context, byService map[string][]int) (*stopScheduleBatch, error) {
+	if len(byService) == 0 {
 		return &stopScheduleBatch{}, nil
 	}
+	serviceIDs := slices.Sorted(maps.Keys(byService))
 
 	batch := &stopScheduleBatch{
 		byService:     byService,
@@ -244,6 +266,19 @@ func (b *stopScheduleBatch) collectDistinctSecs(active map[string]struct{}) []in
 }
 
 func (b *stopScheduleBatch) pass1Secs(date string, wd time.Weekday) []int {
+	return b.collectDistinctSecs(b.activeOn(date, wd))
+}
+
+// runningOn is the services of a day.
+func (b *stopScheduleBatch) runningOn(date string) map[string]struct{} {
+	day, err := time.ParseInLocation("20060102", date, madrid)
+	if err != nil {
+		return nil
+	}
+	return b.activeOn(date, day.Weekday())
+}
+
+func (b *stopScheduleBatch) activeOn(date string, wd time.Weekday) map[string]struct{} {
 	added := b.addedByDate[date]
 	removed := b.removedByDate[date]
 	active := map[string]struct{}{}
@@ -262,7 +297,7 @@ func (b *stopScheduleBatch) pass1Secs(date string, wd time.Weekday) []int {
 			}
 		}
 	}
-	return b.collectDistinctSecs(active)
+	return active
 }
 
 func (b *stopScheduleBatch) pass2Secs(wd time.Weekday) []int {

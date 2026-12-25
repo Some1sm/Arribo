@@ -22,6 +22,8 @@ export interface ScheduleDirection {
   stops?: ScheduleStop[];
   selectedStop?: ScheduleStop | null;
   days?: Partial<Record<DayType, ScheduleDay>>;
+  /** The operator does not publish the times of this stop: worked out from those around it. */
+  approximate?: boolean;
 }
 
 /** A network change the operator's feed does not show yet. */

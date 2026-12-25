@@ -4,6 +4,7 @@ import { isAbortError, LatestRequest } from '../shared/api/client';
 import type { PlanLeg, PlanStop } from '../shared/api/plan';
 import { contrastInk, safeCssColor } from '../shared/colors';
 import { t } from '../shared/i18n/runtime';
+import { dayClock, isFarOff, roughly } from '../shared/laterDay';
 import { esc } from '../shared/text';
 
 export interface StopInfo {
@@ -18,10 +19,12 @@ export interface StopInfo {
 
 interface Departure {
   minutesAway?: number | string | null;
+  isApproximate?: boolean;
   clockTime?: string;
   time?: string;
   scheduledTime?: string;
   isRealTime?: boolean;
+  date?: string;
 }
 
 export function createStopPopups(map: L.Map) {
@@ -76,16 +79,19 @@ export function createStopPopups(map: L.Map) {
     const note = (text: string) => show(`<div class="itin-stop-dep-empty">${esc(text)}</div>`);
     const direction = leg.direction !== undefined && leg.direction !== null && leg.direction !== '' ? `?direction=${encodeURIComponent(leg.direction)}` : '';
     request
-      .board<{ data?: { departures?: Departure[]; livePending?: boolean }; departures?: Departure[] }>(`/api/line/${encodeURIComponent(lineId)}/stop/${encodeURIComponent(stopId)}/departures${direction}`, (payload) => {
+      .board<{ data?: { departures?: Departure[]; laterDepartures?: Departure[]; livePending?: boolean }; departures?: Departure[] }>(`/api/line/${encodeURIComponent(lineId)}/stop/${encodeURIComponent(stopId)}/departures${direction}`, (payload) => {
         const list = payload.data?.departures ?? payload.departures ?? [];
         if (!list.length) {
-          note(t('map.itin.stopDepsEmpty'));
+          const later = (payload.data?.laterDepartures ?? []).slice(0, 3).map((d) =>
+            `<div class="itin-stop-dep-item"><span class="itin-stop-dep-eta">${esc(roughly(d, dayClock(d.date, d.scheduledTime ?? '')))}</span></div>`).join('');
+          const none = `<div class="itin-stop-dep-empty">${esc(t('map.itin.stopDepsEmpty'))}</div>`;
+          show(later ? `${none}<div class="itin-stop-dep-empty">${esc(t('later.title'))}</div><div class="itin-stop-deps-list">${later}</div>` : none);
           return;
         }
         const rows = list.slice(0, 3).map((d) => {
           const minutes = Number(d.minutesAway);
-          const eta = !Number.isFinite(minutes) ? '' : minutes <= 0 ? t('map.itin.stopNow') : minutes < 1 ? '<1 min' : `${Math.round(minutes)} min`;
-          const clock = d.clockTime || d.time || d.scheduledTime || '';
+          const eta = isFarOff(d) ? dayClock(d.date, d.scheduledTime ?? '') : !Number.isFinite(minutes) ? '' : minutes <= 0 ? t('map.itin.stopNow') : minutes < 1 ? '<1 min' : `${Math.round(minutes)} min`;
+          const clock = isFarOff(d) ? '' : d.clockTime || d.time || d.scheduledTime || '';
           const live = Boolean(d.isRealTime);
           return `<div class="itin-stop-dep-item"><span class="itin-stop-dep-eta ${live ? 'is-live' : ''}">${live ? '● ' : ''}${esc(eta || clock)}</span>${clock && eta ? `<span class="itin-stop-dep-clock">${esc(clock)}</span>` : ''}</div>`;
         }).join('');

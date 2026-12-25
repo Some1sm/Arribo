@@ -20,8 +20,11 @@ import { activeLine, direction } from '../../state/route';
 import type { BoardDeparture } from './departureModel';
 import { DepartureRows } from './DepartureRows';
 import { HubConnections } from './HubConnections';
+import { LaterDepartures } from './LaterDepartures';
 import { resolveVehicle } from './resolve';
 import { held } from '../../../../shared/ui/held';
+import { noneSoon } from '../../../../shared/laterDay';
+import { ClosedBanner } from './ClosedBanner';
 
 interface Board extends ServiceToday {
   departures?: BoardDeparture[];
@@ -134,6 +137,12 @@ export default function StopDialogBody() {
     const got = answer();
     return got && got.key === `${activeLine()}_${direction()}_${shown()?.id}` ? got : null;
   });
+  /** A closed stop that is not one of the line's any more. */
+  const closed = createMemo(() => {
+    const id = shown()?.id;
+    return at()?.stop ? null : lineView()?.data.closedStops?.find((s) => stopId(s) === id) ?? current()?.board?.stopClosed ?? null;
+  });
+
   let closeButton: HTMLButtonElement | undefined;
   const departures = () => current()?.board?.departures ?? (current()?.board ? [] : null);
   const rows = held(departures);
@@ -227,9 +236,10 @@ export default function StopDialogBody() {
             <div><strong>{t('dep.cancelledTitle')}</strong> {t('dep.cancelledText')}</div>
           </div>
         </Show>
+        <Show when={closed()}>{(stop) => <ClosedBanner stop={stop()} />}</Show>
         <StopNotices list={current()?.board?.stopNotices} />
 
-        <div class="stop-modal-arrivals-wrap">
+        <div class="stop-modal-arrivals-wrap" hidden={Boolean(closed())}>
           <div class="stop-modal-arrivals-head">
             <h4 id="modal-arrivals-heading" class="stop-modal-arrivals-heading">{t('modal.arrivalsHeading')}</h4>
             <span class="dep-type-badge" id="modal-departures-count-badge">
@@ -250,7 +260,7 @@ export default function StopDialogBody() {
                 </Show>
               )}
             >
-              <Show when={rows().length} fallback={<Show when={!current()?.board?.sourceDown}><div class="modal-departures-empty">{t('modal.none')}</div></Show>}>
+              <Show when={rows().length} fallback={<Show when={!current()?.board?.sourceDown}><div class="modal-departures-empty">{noneSoon(current()?.board)}</div></Show>}>
                 <DepartureRows
                   departures={rows()}
                   stopSeq={stopSeq()}
@@ -261,6 +271,7 @@ export default function StopDialogBody() {
                 />
               </Show>
               <ServiceNote of={current()?.board} />
+              <LaterDepartures of={current()?.board} stopId={shown()?.id} destinations />
             </Show>
           </div>
         </div>
@@ -272,7 +283,7 @@ export default function StopDialogBody() {
           lineId={activeLine()}
         />
 
-        <Show when={shown()?.id && activeLine()}>
+        <Show when={shown()?.id && activeLine() && !closed()}>
           <a class="stop-page-link" id="modal-stop-page" href={stopLink(String(activeLine()), String(shown()?.id))}>{t('modal.stopPage')}</a>
         </Show>
 
@@ -285,6 +296,7 @@ export default function StopDialogBody() {
               type="button"
               class="btn-set-favorite-target"
               id="modal-set-target-btn"
+              hidden={Boolean(closed())}
               title={t('modal.setTargetTitle')}
               onClick={() => {
                 const id = shown()?.id;

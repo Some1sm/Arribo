@@ -6,6 +6,7 @@ import type { Departure } from '../../../../shared/api/line';
 import { catalanTime } from '../../../../shared/catalanTime';
 import { formatTimeHHMM, timeStringToSeconds } from '../../../../shared/format';
 import { t } from '../../../../shared/i18n/runtime';
+import { COUNTED_MINS, dayClock, isFarOff, roughly } from '../../../../shared/laterDay';
 
 /** A departure as the API sends it: the fields the board reads on top of the shared type. */
 export interface BoardDeparture extends Departure {
@@ -105,8 +106,10 @@ export function departureModel(dep: BoardDeparture, { index }: ModelOptions): De
   const sched = rawSched ? cleanClock(String(rawSched)) : null;
   const observed = Boolean(dep.isRealTime || dep.isEstimated);
 
-  const tomorrow = dep.isToday === false && !observed;
-  const firstMorning = tomorrow && (dep.isFirstOfDay === true || index === 0);
+  // With its date, one that leaves soon after midnight is still counted in minutes.
+  const dated = isFarOff(dep) && !observed;
+  const tomorrow = dep.isToday === false && !observed && (!dep.date || dated);
+  const firstMorning = tomorrow && (dep.isFirstOfDay === true || (index === 0 && !dep.date));
   const firstToday = dep.isToday === true && dep.isFirstOfDay === true && !observed;
   const first = firstMorning || firstToday;
   const differs = Boolean(sched && sched !== clock && (!dep.isEstimated || dep.delaySource === 'upstream_propagated' || dep.delaySource === 'gps'));
@@ -121,10 +124,10 @@ export function departureModel(dep: BoardDeparture, { index }: ModelOptions): De
   const delayText = inferred ? `≈ ${sayDelay}` : sayDelay;
 
   const away = dep.minutesAway ?? undefined;
-  const minutes = dep.notSeen ? '--' : firstMorning ? `🌅 ${t('dep.tomorrow', { time: clock })}`
+  const minutes = dep.notSeen ? '--' : dated ? `${first ? '🌅 ' : ''}${dayClock(dep.date, clock)}` : firstMorning ? `🌅 ${t('dep.tomorrow', { time: clock })}`
     : tomorrow ? t('dep.tomorrow', { time: clock })
-      : firstToday && (away === undefined || away > 180) ? `🌅 ${clock}`
-        : away !== undefined && away >= 0 && away <= 180 ? minutesLabel(away) : clock;
+      : firstToday && (away === undefined || away > COUNTED_MINS) ? `🌅 ${clock}`
+        : away !== undefined && away >= 0 && away <= COUNTED_MINS ? minutesLabel(away) : clock;
 
   // A pause the timetable plans is not a bus seen waiting: only a live row may say so.
   const isRegulating = (dep.isRealTime !== false || Boolean(dep.isEstimated)) && Boolean(dep.delayStatus === 'regulating' || dep.isRegulating || dep.isTerminalLayover || dep.arrivalTime);
@@ -219,6 +222,9 @@ export function departureModel(dep: BoardDeparture, { index }: ModelOptions): De
       note = { text: `⏱️ ${t('dep.regAtTerminal', { time: leaves })}` };
       noteTitle = `${t('dep.tRegTerminal', { time: leaves })}${inDeparture}${offBracket}`;
     }
+  } else if (dated) {
+    note = { text: `📅 ${t('dep.schedSub')}` };
+    noteTitle = t('dep.schedTitle');
   } else if (firstMorning) {
     note = { text: `📅 ${t('dep.firstMorningSub', { time: clock })}` };
     noteTitle = t('dep.firstMorningTitle', { time: clock });
@@ -255,9 +261,9 @@ export function departureModel(dep: BoardDeparture, { index }: ModelOptions): De
   // Next to a live time it would only confuse.
   const usually = observed || dep.isCancelled ? 0 : Number(dep.usualDelayMins ?? 0);
   return {
-    clock: leaves,
+    clock: roughly(dep, leaves),
     destination,
-    minutes,
+    minutes: roughly(dep, minutes),
     minutesClass: first ? 'dep-mins is-first-service' : tomorrow ? 'dep-mins is-tomorrow' : 'dep-mins',
     regulating,
     official: !isRegulating && !observed && differs && sched

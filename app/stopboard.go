@@ -127,7 +127,36 @@ func (s *Server) boardOf(ctx context.Context, st *pageStop, now time.Time, live 
 		})
 	}
 	wait.Wait()
-	return joinBoards(st, asks, now)
+	out := joinBoards(st, asks, now)
+	addLaterOfPlace(ctx, out, st, now)
+	return out
+}
+
+// addLaterOfPlace puts the next departures of all its lines in an empty board.
+func addLaterOfPlace(ctx context.Context, board *Obj, st *pageStop, now time.Time) {
+	if len(board.Arr("departures")) > 0 {
+		return
+	}
+	lines := board.Arr("lines")
+	list := setLater(ctx, board, currentPages(), st, "", st.Lines, allTheirDays, now, now, now)
+	for i, x := range board.Arr("laterDepartures") {
+		l := list[i].day.Line
+		at := slices.IndexFunc(lines, func(o any) bool { return o.(*Obj).Str("ref") == l.Ref })
+		if at < 0 {
+			at = len(lines)
+			lines = append(lines, l.boardLine())
+		}
+		x.(*Obj).Set("line", float64(at))
+	}
+	board.Set("lines", lines)
+}
+
+func allTheirDays(*stopLineDay) bool { return true }
+
+// boardLine is how a board names a line.
+func (l *pageLine) boardLine() *Obj {
+	bg, ink := l.colors()
+	return O("ref", l.Ref, "code", l.Code, "name", l.Name, "color", bg, "ink", ink, "page", l.Slug)
 }
 
 // asks is the lines that still leave today, or may, the first ones first.
@@ -176,7 +205,11 @@ func (d *stopLineDay) board(now time.Time) *Obj {
 		if at.Before(now) {
 			continue
 		}
-		deps = append(deps, predictedDeparture("timetable", time.Time{}, &railDeparture{DepartUnix: at.Unix()}, n.day.Toward, "", nil, now))
+		o := predictedDeparture("timetable", time.Time{}, &railDeparture{DepartUnix: at.Unix()}, n.day.Toward, "", nil, now)
+		if n.day.Approx {
+			o.Set("isApproximate", true)
+		}
+		deps = append(deps, o)
 	}
 	return O("departures", deps)
 }
@@ -204,8 +237,7 @@ func joinBoards(st *pageStop, asks []*lineAsk, now time.Time) *Obj {
 		if !ok {
 			n = float64(len(lines))
 			seen[a.line] = n
-			bg, ink := a.line.colors()
-			lines = append(lines, O("ref", a.line.Ref, "code", a.line.Code, "name", a.line.Name, "color", bg, "ink", ink, "page", a.line.Slug))
+			lines = append(lines, a.line.boardLine())
 		}
 		for _, x := range a.got.Arr("departures") {
 			d, _ := x.(*Obj)

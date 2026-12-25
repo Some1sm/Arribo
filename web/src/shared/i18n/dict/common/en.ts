@@ -269,6 +269,15 @@ const dict = {
   'saved.otherDay': 'This is another day’s timetable: today may be different.',
   'footer.towns': 'Towns',
   'service.silent': 'The operator is not answering right now and we do not know when the next bus comes to this stop. That does not mean none is coming.',
+  'service.silentLater': 'The operator is not answering right now: we only have the published timetable.',
+  'later.title': 'Next departures by the timetable',
+  'later.gap': 'The published timetable has no data for that day: these are another day’s times.',
+  'later.approx': '≈ Approximate time: the operator only publishes the times of some stops.',
+  'later.noLive': 'We have no live data for this stop right now.',
+  'closed.use': 'Use {name}',
+  'closed.title': 'Closed stops',
+  'closed.note': 'From the operator’s notices. We do not know where on the line they were.',
+  'closed.text': 'Vehicles on this line do not stop here for now.',
 } as const;
 
 /** Compile error naming the keys that are missing, extra or with other placeholders than Catalan. */

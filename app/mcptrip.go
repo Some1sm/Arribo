@@ -664,6 +664,17 @@ func (s *Server) mcpDepartures(ctx context.Context, a *mcpArgs, site string) (*O
 	if note := mcpBoardNote(data); note != "" {
 		out.Set("note", note)
 	}
+	if later := data.Arr("laterDepartures"); len(later) > 0 {
+		next := make([]any, 0, len(later))
+		for _, v := range later {
+			o := O("date", field(v, "date"), "time", field(v, "departureTime"), "towards", field(v, "destination"))
+			if truthy(field(v, "isApproximate")) {
+				o.Set("approximate", true) // the operator does not publish this stop's times
+			}
+			next = append(next, o)
+		}
+		out.Set("laterByTimetable", next)
+	}
 	return out, nil
 }
 
@@ -671,6 +682,10 @@ func (s *Server) mcpDepartures(ctx context.Context, a *mcpArgs, site string) (*O
 func mcpBoardNote(board *Obj) string {
 	none, _ := board.Get("noServiceToday").(*Obj)
 	switch {
+	case truthy(board.Get("stopClosed")):
+		return "This stop is closed for now: the line does not call at it"
+	case truthy(board.Get("sourceDown")) && len(board.Arr("laterDepartures")) > 0:
+		return "The operator's live times do not answer now: only the published timetable is known"
 	case truthy(board.Get("sourceDown")):
 		return "The operator's live times do not answer now and there is no timetable to show: this does not mean that no bus runs"
 	case none != nil && truthy(none.Get("ended")):

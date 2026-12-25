@@ -21,6 +21,16 @@ import (
 // from Mataró to Barcelona by Vilassar, every day.
 func pagesTestServer(t *testing.T) (*Server, *atomic.Int32) {
 	t.Helper()
+	return pagesTestServerWith(t, "A,06:05:00,06:05:00,S1,1\nA,06:20:00,06:20:00,S2,2\nA,06:50:00,06:50:00,S3,3\n"+
+		"B,14:35:00,14:35:00,S1,1\nB,14:50:00,14:50:00,S2,2\nB,15:20:00,15:20:00,S3,3\n"+
+		"N,24:15:00,24:15:00,S1,1\nN,24:30:00,24:30:00,S2,2\nN,25:00:00,25:00:00,S3,3\n"+
+		"D,09:00:00,09:00:00,S1,1\nD,09:15:00,09:15:00,S2,2\n"+ // ends at Vilassar
+		"C,07:10:00,07:10:00,S3,1\nC,07:40:00,07:40:00,S2,2\nC,07:55:00,07:55:00,S4,3\n")
+}
+
+// pagesTestServerWith has other calls of the same trips.
+func pagesTestServerWith(t *testing.T, calls string) (*Server, *atomic.Int32) {
+	t.Helper()
 	data := t.TempDir()
 	t.Setenv("DATA_DIR", data)
 	t.Setenv("ARRIBO_GTFS_DIR", filepath.Join(data, "gtfs"))
@@ -41,14 +51,9 @@ func pagesTestServer(t *testing.T) (*Server, *atomic.Int32) {
 		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\nR1,AG,C10,Mataró - Barcelona,3,D50055\n",
 		"stops.txt": "stop_id,stop_name,stop_lat,stop_lon\nS1,Plaça <Tereses> & Cia,41.5400,2.4440\nS2,Vilassar de Mar - Estació,41.5030,2.3930\nS3,Barcelona - Ronda Sant Pere,41.3895,2.1735\n" +
 			"S4,Plaça <Tereses> & Cia,41.5402,2.4443\n",
-		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nSVC,1,1,1,1,1,1,1,20200101,20351231\n",
-		"trips.txt":    "route_id,service_id,trip_id,direction_id,trip_headsign\nR1,SVC,A,0,Barcelona\nR1,SVC,B,0,Barcelona\nR1,SVC,N,0,Barcelona\nR1,SVC,D,0,Vilassar\nR1,SVC,C,1,Mataró\n",
-		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
-			"A,06:05:00,06:05:00,S1,1\nA,06:20:00,06:20:00,S2,2\nA,06:50:00,06:50:00,S3,3\n" +
-			"B,14:35:00,14:35:00,S1,1\nB,14:50:00,14:50:00,S2,2\nB,15:20:00,15:20:00,S3,3\n" +
-			"N,24:15:00,24:15:00,S1,1\nN,24:30:00,24:30:00,S2,2\nN,25:00:00,25:00:00,S3,3\n" +
-			"D,09:00:00,09:00:00,S1,1\nD,09:15:00,09:15:00,S2,2\n" + // ends at Vilassar
-			"C,07:10:00,07:10:00,S3,1\nC,07:40:00,07:40:00,S2,2\nC,07:55:00,07:55:00,S4,3\n",
+		"calendar.txt":   "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nSVC,1,1,1,1,1,1,1,20200101,20351231\n",
+		"trips.txt":      "route_id,service_id,trip_id,direction_id,trip_headsign\nR1,SVC,A,0,Barcelona\nR1,SVC,B,0,Barcelona\nR1,SVC,N,0,Barcelona\nR1,SVC,D,0,Vilassar\nR1,SVC,C,1,Mataró\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" + calls,
 	})
 	ctx := context.Background()
 	lines, err := tt.catalogRoutes(ctx)

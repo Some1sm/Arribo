@@ -4,7 +4,7 @@
  * between them by `chips.ts`.
  */
 import { createEffect, createMemo, For, onSettled, Show, untrack } from 'solid-js';
-import type { LineStop } from '../../../../shared/api/line';
+import { stopId, type LineStop } from '../../../../shared/api/line';
 import { contrastInk } from '../../../../shared/colors';
 import { parseCoordPair } from '../../../../shared/coords';
 import { lang, t } from '../../../../shared/i18n/runtime';
@@ -14,6 +14,7 @@ import { setDirection } from '../../state/route';
 import { focusVehicle, shareVehicle } from '../../state/vehicleActions';
 import { chipView, createChipLayer, drawCount, type ChipView } from './chips';
 import { assignToDirections, placeVehicles, stopPoints } from './placement';
+import { closedBefore, ClosedStation, LooseClosedStops } from './ClosedStops';
 import { bothDirections, hubAt, isTargetStop, matchesInSchematic, rowId, type StopGroup } from './stops';
 import { held } from '../../../../shared/ui/held';
 
@@ -154,6 +155,7 @@ export function Schematic(props: { shown: boolean; query: string }) {
                 />
               )}
             </For>
+            <LooseClosedStops data={line().view.data} query={props.query} diagram />
           </div>
         </Show>
       </Show>
@@ -195,7 +197,12 @@ function Section(props: { group: StopGroup; index: number; both: boolean; color:
           <div class="schematic-spine-line" style={{ background: props.color }} />
           <For each={props.group.stops} keyed={false}>
             {(stop, i) => (
-              <Station stop={stop()} index={i} last={i === props.group.stops.length - 1} dirId={props.group.dirId} color={props.color} query={props.query} />
+              <>
+                <For each={closedBefore(lineView()?.data, props.group.dirId, stopId(stop()))} keyed={false}>
+                  {(closed) => <ClosedStation stop={closed()} dirId={props.group.dirId} color={props.color} query={props.query} />}
+                </For>
+                <Station stop={stop()} index={i} last={i === props.group.stops.length - 1} dirId={props.group.dirId} color={props.color} query={props.query} />
+              </>
             )}
           </For>
         </div>

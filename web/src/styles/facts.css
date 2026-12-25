@@ -5,4 +5,5 @@
 
 @import './components/departures.css';
 @import './components/saved-note.css';
+@import './components/later-departures.css';
 @import './components/facts.css';

@@ -25,6 +25,7 @@
 @import './components/alarm.css';
 @import './components/schematic.css';
 @import './components/saved-note.css';
+@import './components/later-departures.css';
 @import './screens/schedule-viewer.css';
 @import './screens/schedule-viewer-reorder.css';
 @import './screens/responsive.css';

@@ -15,6 +15,8 @@ export type FavDeparture = Departure & { lineColor?: string | null; lineTextColo
 export interface Arrival {
   status: 'ok' | 'error';
   departures: FavDeparture[];
+  /** When there are none: the next ones of the timetable. */
+  later?: FavDeparture[];
   /** Live times are still on their way. */
   pending?: boolean;
   /** There was no answer: the timetable of a page kept then. */
@@ -103,14 +105,16 @@ export function createFavArrivals() {
   async function place(page: string): Promise<Arrival> {
     try {
       const board = await ask<StopBoard>(stopBoardUrl(page));
-      if (!board?.success || board.sourceDown && !board.departures.length) return { status: 'error', departures: [] };
+      if (!board?.success || board.sourceDown && !board.departures.length && !board.laterDepartures) return { status: 'error', departures: [] };
+      const named = (d: StopBoard['departures'][number]): FavDeparture => {
+        const of = board.lines[d.line];
+        return { ...d, lineId: of?.ref ?? '', lineCode: of?.code ?? '', lineColor: of?.color ?? null, lineTextColor: of?.ink ?? null };
+      };
       return {
         status: 'ok',
         ...(board.livePending ? { pending: true } : {}),
-        departures: board.departures.map((d) => {
-          const of = board.lines[d.line];
-          return { ...d, lineId: of?.ref ?? '', lineCode: of?.code ?? '', lineColor: of?.color ?? null, lineTextColor: of?.ink ?? null };
-        }),
+        departures: board.departures.map(named),
+        ...(board.laterDepartures ? { later: board.laterDepartures.map(named) } : {}),
       };
     } catch (err) {
       if (isAbortError(err)) throw err;
@@ -122,18 +126,20 @@ export function createFavArrivals() {
     try {
       const res = await ask<{ success?: boolean; data?: Board }>(
         `/api/line/${encodeURIComponent(lineRef)}/stop/${encodeURIComponent(stopId)}/departures?direction=both`);
-      if (!res?.success || !res.data || res.data.error || res.data.sourceDown) return { status: 'error', departures: [] };
+      if (!res?.success || !res.data || res.data.error || res.data.sourceDown && !res.data.laterDepartures) return { status: 'error', departures: [] };
       const code = meta?.code || lineRef.split(':').pop()!;
+      const named = (d: FavDeparture): FavDeparture => ({
+        ...d,
+        lineId: d.lineId || lineRef,
+        lineCode: d.lineCode || code,
+        lineColor: d.lineColor || meta?.color || null,
+        lineTextColor: d.lineTextColor || meta?.textColor || null,
+      });
       return {
         status: 'ok',
         ...(res.data.livePending ? { pending: true } : {}),
-        departures: marked(res.data).map((d) => ({
-          ...d,
-          lineId: d.lineId || lineRef,
-          lineCode: d.lineCode || code,
-          lineColor: d.lineColor || meta?.color || null,
-          lineTextColor: d.lineTextColor || meta?.textColor || null,
-        })),
+        departures: marked(res.data).map(named),
+        ...(res.data.laterDepartures ? { later: res.data.laterDepartures.map(named) } : {}),
       };
     } catch (err) {
       if (isAbortError(err)) throw err;
@@ -180,6 +186,7 @@ export function createFavArrivals() {
           status: answers.some((a) => a.status === 'ok') ? 'ok' : 'error',
           ...(answers.some((a) => a.pending) ? { pending: true } : {}),
           departures: answers.flatMap((a) => (a.status === 'ok' ? a.departures : [])).sort(byArrival),
+          later: answers.flatMap((a) => a.later ?? []).sort(byArrival),
         });
       })());
     }

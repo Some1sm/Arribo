@@ -267,6 +267,15 @@ const dict = {
   'saved.otherDay': 'És l’horari d’un altre dia: avui pot ser diferent.',
   'footer.towns': 'Pobles i ciutats',
   'service.silent': 'L’operador no contesta ara i no sabem quan passa el pròxim autobús per aquesta parada. Això no vol dir que no en passi cap.',
+  'service.silentLater': 'L’operador no contesta ara: només tenim l’horari publicat.',
+  'later.title': 'Pròximes sortides segons l’horari',
+  'later.gap': 'L’horari publicat no té dades d’aquell dia: mostrem el d’un altre dia.',
+  'later.approx': '≈ Hora aproximada: l’operador només publica l’hora d’algunes parades.',
+  'later.noLive': 'Ara no tenim dades en directe d’aquesta parada.',
+  'closed.use': 'Fes servir {name}',
+  'closed.title': 'Parades anul·lades',
+  'closed.note': 'Segons els avisos de l’operador. No sabem en quin punt de la línia anaven.',
+  'closed.text': 'Els vehicles d’aquesta línia no hi paren per ara.',
 } as const;
 
 export default dict;
