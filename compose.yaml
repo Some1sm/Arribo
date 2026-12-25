@@ -73,6 +73,31 @@ services:
       - ARRIBO_FIGUERES=${ARRIBO_FIGUERES:-1}
       # Monbus / La Hispano Igualadina predictions, at most one request every 5 s (unofficial; app/monbus.go). Needs ARRIBO_GENCAT_BUS + ARRIBO_GTFSRT.
       - ARRIBO_MONBUS=${ARRIBO_MONBUS:-1}
+      # Additional live feeds (app/lio.go, app/tmesa.go, app/tus.go, app/monbusgps.go, app/teisalive.go, app/actiosae.go, app/locactio.go).
+      # Credentials are supplied via host .env only (never committed).
+      - ARRIBO_LIO=${ARRIBO_LIO:-0}
+      - ARRIBO_TMESA=${ARRIBO_TMESA:-0}
+      - TMESA_SIRI_ACCOUNT_ID=${TMESA_SIRI_ACCOUNT_ID:-}
+      - TMESA_SIRI_ACCOUNT_KEY=${TMESA_SIRI_ACCOUNT_KEY:-}
+      - ARRIBO_TUS=${ARRIBO_TUS:-0}
+      - TUS_AUTH=${TUS_AUTH:-}
+      - ARRIBO_MONBUS_GPS=${ARRIBO_MONBUS_GPS:-0}
+      - MONBUS_GPS_AUTH=${MONBUS_GPS_AUTH:-}
+      - MONBUS_LINES_URL=${MONBUS_LINES_URL:-}
+      - ARRIBO_TEISA_LIVE=${ARRIBO_TEISA_LIVE:-0}
+      - TEISA_LIVE_AUTH=${TEISA_LIVE_AUTH:-}
+      - TEISA_LIVE_AGENCY_ID=${TEISA_LIVE_AGENCY_ID:-}
+      - TEISA_LIVE_BUS_IDS=${TEISA_LIVE_BUS_IDS:-}
+      - ARRIBO_TGO=${ARRIBO_TGO:-0}
+      - TGO_API_KEY=${TGO_API_KEY:-}
+      - TGO_ANDROID_CERT=${TGO_ANDROID_CERT:-}
+      - ARRIBO_MASATS=${ARRIBO_MASATS:-0}
+      - MASATS_API_KEY=${MASATS_API_KEY:-}
+      - MASATS_ANDROID_CERT=${MASATS_ANDROID_CERT:-}
+      - ARRIBO_AUTOCORB=${ARRIBO_AUTOCORB:-0}
+      - AUTOCORB_AUTH=${AUTOCORB_AUTH:-}
+      - ARRIBO_MONTFERRI=${ARRIBO_MONTFERRI:-0}
+      - MONTFERRI_AUTH=${MONTFERRI_AUTH:-}
       # TMB buses from T-mobilitat's open data: delays and estimated positions, one file a minute (app/tmobilitat.go). Needs ARRIBO_TMB.
       - ARRIBO_TMOBILITAT=${ARRIBO_TMOBILITAT:-1}
       # TRAM Barcelona Trambaix + Trambesòs (OAuth GTFS-RT trip updates, no history; app/tram.go). Needs ARRIBO_GTFSRT + TRAM_CLIENT_*.

@@ -683,6 +683,44 @@ func (v *standView) monbus(r *http.Request, _ string) *standAnswer {
 	return standJSON(obj{"departureTimes": rows})
 }
 
+func (v *standView) lio(*http.Request, string) *standAnswer {
+	return v.feed(nil)
+}
+
+func (v *standView) tmesa(r *http.Request, _ string) *standAnswer {
+	ts := v.stamp(v.now).UTC().Format(time.RFC3339)
+	if strings.Contains(r.URL.Path, "stopmonitoring") {
+		return standText("text/xml", `<Siri><ServiceDelivery xmlns="http://www.siri.org.uk/siri"><ResponseTimestamp>`+ts+`</ResponseTimestamp><StopMonitoringDelivery></StopMonitoringDelivery></ServiceDelivery></Siri>`)
+	}
+	return standText("text/xml", `<Siri><ServiceDelivery xmlns="http://www.siri.org.uk/siri"><ResponseTimestamp>`+ts+`</ResponseTimestamp><VehicleMonitoringDelivery></VehicleMonitoringDelivery></ServiceDelivery></Siri>`)
+}
+
+func (v *standView) tus(*http.Request, string) *standAnswer {
+	return standJSON(obj{"departureTimes": []obj{}})
+}
+
+func (v *standView) monbusGPS(*http.Request, string) *standAnswer {
+	return standJSON([]obj{})
+}
+
+func (v *standView) teisaLive(*http.Request, string) *standAnswer {
+	return standJSON([]obj{})
+}
+
+func (v *standView) actioSae(r *http.Request, _ string) *standAnswer {
+	if strings.Contains(r.URL.Path, "route/list") {
+		return standJSON(obj{"routes": []obj{{"routeId": "L67"}}})
+	}
+	return standJSON(obj{"gpsPositions": []obj{}})
+}
+
+func (v *standView) locactio(r *http.Request, _ string) *standAnswer {
+	if strings.Contains(r.URL.Path, "lineas") {
+		return standJSON(obj{"status": 0, "success": true, "message": []obj{{"route_id": "e8"}}})
+	}
+	return standJSON(obj{"status": 0, "success": true, "message": []obj{}})
+}
+
 func (v *standView) figueres(r *http.Request, _ string) *standAnswer {
 	num := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 	rows := []obj{}

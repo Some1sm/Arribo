@@ -10,17 +10,23 @@ func liveDelayOperators() []operatorInfo {
 	if rubibusEnabled() {
 		out = append(out, rubibusOperator)
 	}
+	if tmesaEnabled() {
+		out = append(out, tmesaTerrassaOperatorInfo())
+	}
+	if tusEnabled() {
+		out = append(out, tusSabadellOperatorInfo())
+	}
 	appGPS := os.Getenv("ARRIBO_AMB_VEHICLES") == "1"
 	if appGPS {
 		out = append(out, vallesDelayOperator())
 	}
-	if appGPS || monbusEnabled() {
+	if appGPS || monbusEnabled() || monbusGPSEnabled() || tgoEnabled() || masatsEnabled() || autocorbEnabled() || montferriEnabled() {
 		out = append(out, interurbanDelayOperator())
 	}
-	if _, ok := teisaSource(); ok && gironaEnabled() {
+	if _, ok := teisaSource(); ok && (gironaEnabled() || teisaLiveEnabled()) {
 		out = append(out, teisaDelayOperator())
 	}
-	if appGPS || hifeEnabled() || monbusEnabled() {
+	if appGPS || hifeEnabled() || monbusEnabled() || monbusGPSEnabled() || lioEnabled() || montferriEnabled() {
 		out = append(out, urbanDelayOperator())
 	}
 	if tmobEnabled() {

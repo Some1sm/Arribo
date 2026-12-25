@@ -4,22 +4,22 @@
 
 `teisa`, 88 lines, checked on 2026-12-24. [All providers](../TRACKING.md)
 
-- **Positions:** none of its own; estimated from the predictions of the Girona bus website (unofficial) for the five lines of Girona and Salt.
-- **Delays:** the same predictions against the timetable, on those five lines.
+- **Positions:** optional live GPS on AVE, L3, L4, L6 and L9 (credentials in .env); fallback estimated from Girona bus website predictions on L3, L4, L6, L9 and L16.
+- **Delays:** GPS or Girona web predictions against TEISA open timetable.
 - **Delays kept in:** file, 7 days. There now: 7 days, until 24 December 2026.
 - **Real speeds:** none, it gives no real positions.
-- **Missing:** The company publishes its timetables and notices as open data (GitHub), and its app says that it shows the buses: the positions could be added to the same place. Ask TEISA.
+- **Missing:** Open timetables and notices come from TEISA on GitHub; live GPS is opt-in via credentials in `.env`.
 
-Live source, nothing seen: 5 · Timetable only: 83
+Live source, nothing seen: 6 · Timetable only: 82
 
 | Line | Name | Tracked by | GPS seen | Estimated seen | Delays in 7 days | Average (min) |
 | --- | --- | --- | --- | --- | --- | --- |
+| AVE | Figueres - Estació AVE (Figueres - Vilafant) | Live source, nothing seen |  |  |  |  |
 | L3 | Girona - Salt (per carrer Major) | Live source, nothing seen |  |  |  |  |
 | L4 | Girona - Salt (per hospital) | Live source, nothing seen |  |  |  |  |
 | L6 | Sant Julià de Ramis - Sarrià de Ter - Girona - Vila-Roja | Live source, nothing seen |  |  |  |  |
 | L9 | Salt (Espai Gironès) - Girona (UdG Montilivi) | Live source, nothing seen |  |  |  |  |
 | L16 | Sant Julià de Ramis - Sarrià de Ter - Girona | Live source, nothing seen |  |  |  |  |
-| AVE | Figueres - Estació AVE (Figueres - Vilafant) | Timetable only |  |  |  |  |
 | C3Connect (L076) | Figueres - La Jonquera - El Voló | Timetable only |  |  |  |  |
 | C4Connect (L073) | Figueres - Sant Llorenç de Cerdans | Timetable only |  |  |  |  |
 | C5Connect (L025) | Camprodon - Molló - Prats de Molló | Timetable only |  |  |  |  |

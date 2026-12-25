@@ -16,15 +16,24 @@ import (
 const silentAfter = 3 * time.Minute
 
 const (
-	srcMoventis = "moventis"
-	srcAmbApp   = "amb_app"
-	srcSagales  = "sagales"
-	srcGirona   = "girona"
-	srcReus     = "reus"
-	srcRubibus  = "rubibus"
-	srcFigueres = "figueres"
-	srcHife     = "HIFE"
-	srcMonbus   = "Monbus"
+	srcMoventis  = "moventis"
+	srcAmbApp    = "amb_app"
+	srcSagales   = "sagales"
+	srcGirona    = "girona"
+	srcReus      = "reus"
+	srcRubibus   = "rubibus"
+	srcFigueres  = "figueres"
+	srcHife      = "HIFE"
+	srcMonbus    = "Monbus"
+	srcLio       = "lio"
+	srcTmesa     = "tmesa"
+	srcTus       = "tus"
+	srcMonbusGPS = "monbus_gps"
+	srcTeisaLive = "teisa_live"
+	srcTgo       = "tgo"
+	srcMasats    = "masats"
+	srcAutocorb  = "autocorb"
+	srcMontferri = "montferri"
 	// It answers, with what it said long ago.
 	oldAnswers = "/old"
 )

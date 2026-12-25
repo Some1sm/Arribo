@@ -172,13 +172,31 @@ func someLinesLive(agencyID string) string {
 		if os.Getenv("ARRIBO_AMB_VEHICLES") == "1" && os.Getenv("AMB_API_KEY") != "" {
 			from = append(from, ambGpsAttribution)
 		}
+		if monbusGPSEnabled() {
+			from = append(from, monbusGPSAttribution)
+		}
 		if monbusEnabled() {
 			from = append(from, monbusAttribution)
+		}
+		if tgoEnabled() {
+			from = append(from, tgoConfig.attribution)
+		}
+		if masatsEnabled() {
+			from = append(from, masatsConfig.attribution)
+		}
+		if autocorbEnabled() {
+			from = append(from, autocorbConfig.attribution)
+		}
+		if montferriEnabled() {
+			from = append(from, montferriConfig.attribution)
 		}
 		if gironaEnabled() {
 			from = append(from, gironaAttribution)
 		}
 	case teisaAgencyID:
+		if teisaLiveEnabled() {
+			from = append(from, teisaLiveAttribution)
+		}
 		if gironaEnabled() {
 			from = append(from, gironaAttribution)
 		}
@@ -186,11 +204,20 @@ func someLinesLive(agencyID string) string {
 		if hifeEnabled() {
 			from = append(from, hifeAttribution)
 		}
+		if lioEnabled() {
+			from = append(from, lioAttribution)
+		}
 		if figueresEnabled() {
 			from = append(from, figueresAttribution)
 		}
+		if monbusGPSEnabled() {
+			from = append(from, monbusGPSAttribution)
+		}
 		if monbusEnabled() {
 			from = append(from, monbusAttribution)
+		}
+		if montferriEnabled() {
+			from = append(from, montferriConfig.attribution)
 		}
 		if os.Getenv("ARRIBO_AMB_VEHICLES") == "1" && os.Getenv("AMB_API_KEY") != "" {
 			from = append(from, ambGpsAttribution)
