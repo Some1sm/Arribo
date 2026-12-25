@@ -1162,7 +1162,8 @@ run on the way to `main`.
 
 - **Folder:** `/home/server/containers/apps-dave/arribo-dev`, project and
   container `arribo-dev`, from `deploy/dev/compose.yaml`. It has its own `.env`
-  (only the ORS settings and `NAP_API_KEY`) and its own `data/`, which started
+  (`0640`: `ORS_*`, `NAP_API_KEY`, and the operator credentials for the `dev`
+  live feeds — never committed) and its own `data/`, which started
   as a converted copy of production's. Nothing is shared with production except
   the Docker network `arribo_default`, through which the tunnel reaches both.
 - **Cloudflare:** a second hostname on the tunnel `arribo-vps`, and a response
@@ -1172,7 +1173,12 @@ run on the way to `main`.
   `Sec-Fetch-Site: same-origin` header or a referrer on `https://arribo.cat/`,
   so a `curl` needs that header, and browsers that do not send it (Safari
   before 16.4) get no data on the preview.
-- **Live data:** Mataró, Rodalies, FGC and the AMB arrival predictions. Moventis,
+- **Live data:** Mataró, Rodalies, FGC, AMB arrival predictions, Rubíbus,
+  Calafell (HIFE), Figueres, Monbus, and the `dev` feeds enabled in
+  `deploy/dev/compose.yaml` (`ARRIBO_LIO`, `ARRIBO_TMESA`, `ARRIBO_TUS`,
+  `ARRIBO_MONBUS_GPS`, `ARRIBO_TEISA_LIVE`, `ARRIBO_TGO`, `ARRIBO_MASATS`,
+  `ARRIBO_AUTOCORB`, `ARRIBO_MONTFERRI`; credentialed ones stay off unless their
+  keys are in `/home/server/containers/apps-dave/arribo-dev/.env`). Moventis,
   Sagalés, Girona, Reus, TMB, TRAM and the
   unofficial AMB positions are off, because a second poller from the same
   address could get production blocked. The history of those networks stops at the day of the
@@ -1223,6 +1229,20 @@ Run `node scripts/docs_check.js` for relative links and npm script references in
 current guides. Historical ARCHITECTURE prose is not a current contract. Active CI
 workflows in `.github/workflows/ci.yml` (GitHub Actions) and
 `.forgejo/workflows/deploy.yaml` (Forgejo Actions) run Go, Node, and documentation checks
+
+### Host `.env` files and credential handling
+
+All operator keys and Basic/SIRI credentials live strictly outside git in host `.env` files (mode `0640`):
+
+| Environment | Host path on VPS | Compose file |
+| --- | --- | --- |
+| Production (`arribo.cat`) | `/home/server/containers/apps-dave/arribo/.env` | `compose.yaml` |
+| Preview (`dev.arribo.cat`) | `/home/server/containers/apps-dave/arribo-dev/.env` | `deploy/dev/compose.yaml` |
+
+- `.env.example` lists every supported variable name with blank values; `node scripts/docs_check.js` verifies parity between `compose.yaml`, `.env.example`, and this guide.
+- **Quoting:** always single-quote `.env` values that contain `#`, `$`, or `%` (for example `TMESA_SIRI_ACCOUNT_KEY='…'`), because Docker Compose treats unquoted `#` as an inline comment and `$` as variable interpolation.
+- **Reloading after `.env` edits:** Compose only reads `.env` at container creation, so run `docker compose up -d --force-recreate` in the target folder on the VPS (a plain `docker restart` does not reload updated `.env` values).
+- **Local workstation:** keep any operator access notes untracked/excluded in `.git/info/exclude`; never commit credentials or use real values in tests.
 automatically.
 
 Credential values were removed from the agent guide and historical architecture.
