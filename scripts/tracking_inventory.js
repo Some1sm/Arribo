@@ -147,15 +147,15 @@ const PROVIDERS = {
   },
   gencat_bus: {
     live: (code, id) => (MONBUS.has(id) ? 'always' : ''), history: 'file, 7 days',
-    positions: 'none of its own; GPS from the AMB app for lines entering Barcelona, plus optional operator GPS for Monbus, TGO, Masats, Autocorb and Montferri Hermanos; estimated from Monbus web predictions where GPS is absent',
-    delays: 'Monbus: website or GPS delay; lines with AMB, TGO, Masats, Autocorb or Montferri GPS: where the GPS says the bus is against its trip in the timetable',
+    positions: 'none of its own; GPS from the AMB app for lines entering Barcelona, plus optional operator GPS for Monbus, TGO, Masats, Autocorb, Montferri Hermanos, Soler i Sauret and ALSA Catalunya; estimated from Monbus web predictions where GPS is absent',
+    delays: 'Monbus: website or GPS delay; lines with AMB, TGO, Masats, Autocorb, Montferri, Soler i Sauret or ALSA GPS: where the GPS says the bus is against its trip in the timetable',
     next: 'The Generalitat publishes timetables only, so each company needs its own source. Additional operators are opt-in via credentials in `.env` (see docs/DATA_SOURCES.md).',
   },
   atm_urban: {
     live: (code, id) => (id.startsWith('CAL-') || id === 'ABR-Urbà' || id.startsWith('LIO-') ? 'always' : id.startsWith('FIG-') ? 'asked' : ''), history: 'file, 7 days',
-    positions: 'Calafell: GPS from HIFE; liO (395, 566, 569): open GTFS-RT GPS (ODbL 1.0); Piera (PIE-*): optional Montferri GPS; Abrera: optional Monbus GPS or estimated from Monbus web predictions; Figueres: live stop arrivals from Fisersa',
-    delays: 'Calafell, liO, Piera and Abrera GPS: against the timetable; Abrera web predictions: Monbus delay',
-    next: 'Town networks with timetables only outside Calafell, liO, Piera, Abrera and Figueres.',
+    positions: 'Calafell: GPS from HIFE; liO (395, 566, 569): open GTFS-RT GPS (ODbL 1.0); Piera (PIE-*): optional Montferri GPS; Soler i Sauret (L57A/L61A): optional GMV SOAP GPS; ALSA (AND-*/BAL-*/ARAN-*): optional ALSA Catalunya GPS; Abrera: optional Monbus GPS or estimated from Monbus web predictions; Figueres: live stop arrivals from Fisersa',
+    delays: 'Calafell, liO, Piera, Soler i Sauret, ALSA and Abrera GPS: against the timetable; Abrera web predictions: Monbus delay',
+    next: 'Town networks with timetables only outside Calafell, liO, Piera, Soler i Sauret, ALSA, Abrera and Figueres.',
   },
   emt_tarragona: {
     live: asked, history: 'file, 7 days',

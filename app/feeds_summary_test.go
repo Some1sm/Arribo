@@ -411,6 +411,8 @@ func TestFeedsSummaryDifferentialParity(t *testing.T) {
 		countSnap("masats", "Masats (Direxis) GPS", masatsLive.Load() != nil, masatsLive.Load().allVehicles(at, nil), nil)
 		countSnap("autocorb", "Autocorb GPS", autocorbLive.Load() != nil, autocorbLive.Load().allVehicles(at, nil), nil)
 		countSnap("montferri", "Montferri Hermanos GPS", montferriLive.Load() != nil, montferriLive.Load().allVehicles(at, nil), nil)
+		countSnap("soler", "Soler i Sauret GPS", solerLive.Load() != nil, solerAllVehicles(at, nil), nil)
+		countSnap("alsa", "ALSA Catalunya GPS", alsaLive.Load() != nil, alsaAllVehicles(at, nil), nil)
 		countSnap("monbus_gps", "Monbus GPS", monbusGPSLive.Load() != nil, monbusGPSAllVehicles(at, nil), nil)
 		countSnap("monbus", "Monbus", monbusLive.Load() != nil, monbusAllVehicles(at, nil), nil)
 		countSnap("tmb_bus", "TMB Bus (T-mobilitat)", tmobLive.Load() != nil, tmobAllVehicles(at, nil), nil)

@@ -216,6 +216,12 @@ func someLinesLive(agencyID string) string {
 		if montferriEnabled() {
 			from = append(from, montferriConfig.attribution)
 		}
+		if solerEnabled() {
+			from = append(from, solerAttribution)
+		}
+		if alsaEnabled() {
+			from = append(from, alsaAttribution)
+		}
 		if gironaEnabled() {
 			from = append(from, gironaAttribution)
 		}
@@ -247,6 +253,12 @@ func someLinesLive(agencyID string) string {
 		}
 		if valdaranEnabled() {
 			from = append(from, valdaranAttribution)
+		}
+		if solerEnabled() {
+			from = append(from, solerAttribution)
+		}
+		if alsaEnabled() {
+			from = append(from, alsaAttribution)
 		}
 		if os.Getenv("ARRIBO_AMB_VEHICLES") == "1" && os.Getenv("AMB_API_KEY") != "" {
 			from = append(from, ambGpsAttribution)

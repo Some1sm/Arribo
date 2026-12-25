@@ -4,11 +4,11 @@
 
 `atm_urban`, 88 lines, checked on 2026-12-24. [All providers](../TRACKING.md)
 
-- **Positions:** Calafell: GPS from HIFE; liO (395, 566, 569): open GTFS-RT GPS (ODbL 1.0); Piera (PIE-*): optional Montferri GPS; Abrera: optional Monbus GPS or estimated from Monbus web predictions; Figueres: live stop arrivals from Fisersa.
-- **Delays:** Calafell, liO, Piera and Abrera GPS: against the timetable; Abrera web predictions: Monbus delay.
+- **Positions:** Calafell: GPS from HIFE; liO (395, 566, 569): open GTFS-RT GPS (ODbL 1.0); Piera (PIE-*): optional Montferri GPS; Soler i Sauret (L57A/L61A): optional GMV SOAP GPS; ALSA (AND-*/BAL-*/ARAN-*): optional ALSA Catalunya GPS; Abrera: optional Monbus GPS or estimated from Monbus web predictions; Figueres: live stop arrivals from Fisersa.
+- **Delays:** Calafell, liO, Piera, Soler i Sauret, ALSA and Abrera GPS: against the timetable; Abrera web predictions: Monbus delay.
 - **Delays kept in:** file, 7 days.
 - **Real speeds:** only Calafell, from its GPS, a file with 5 weeks of totals.
-- **Missing:** Town networks with timetables only outside Calafell, liO, Piera, Abrera and Figueres.
+- **Missing:** Town networks with timetables only outside Calafell, liO, Piera, Soler i Sauret, ALSA, Abrera and Figueres.
 
 GPS, no delays: 5 · Live source, nothing seen: 4 · Live times on request: 4 · Timetable only: 75
 

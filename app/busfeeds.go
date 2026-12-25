@@ -332,6 +332,26 @@ func init() { // the rows lead back to busFeeds
 			count: func(now time.Time) feedVehicleCounts { return montferriLive.Load().vehicleCounts(now) },
 		},
 		{
+			id: "soler", name: "Soler i Sauret GPS",
+			start: startSolerPoller, on: func() bool { return solerLive.Load() != nil },
+			follows: solerFollowsLine, health: srcSoler,
+			line: func(l busLine) ([]any, int, string, bool) {
+				buses, ok := solerLineBuses(l.op, l.info.ID, l.code, l.direction, l.now)
+				return buses, 0, solerSourceName, ok
+			},
+			all: solerAllVehicles, count: solerVehicleCounts,
+		},
+		{
+			id: "alsa", name: "ALSA Catalunya GPS",
+			start: startAlsaPoller, on: func() bool { return alsaLive.Load() != nil },
+			follows: alsaFollowsLine, health: srcAlsa,
+			line: func(l busLine) ([]any, int, string, bool) {
+				buses, ok := alsaLineBuses(l.op, l.info.ID, l.code, l.direction, l.now)
+				return buses, 0, alsaSourceName, ok
+			},
+			all: alsaAllVehicles, count: alsaVehicleCounts,
+		},
+		{
 			// Monbus live GPS; falls through to monbus stop predictions when absent.
 			id: "monbus_gps", name: "Monbus GPS",
 			start: startMonbusGPSPoller, on: func() bool { return monbusGPSLive.Load() != nil },

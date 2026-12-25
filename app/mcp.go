@@ -700,23 +700,60 @@ func (s *Server) mcpBuildCataloniaFeedsStatus() *Obj {
 	return s.mcpBuildCataloniaFeedsStatusAt(time.Now())
 }
 
+var (
+	mcpZeroFloat any = float64(0)
+	mcpTrue      any = true
+	mcpFalse     any = false
+)
+
+func mcpCountFloat(n int) any {
+	if n == 0 {
+		return mcpZeroFloat
+	}
+	return float64(n)
+}
+
+func mcpBool(b bool) any {
+	if b {
+		return mcpTrue
+	}
+	return mcpFalse
+}
+
 func (s *Server) mcpBuildCataloniaFeedsStatusAt(now time.Time) *Obj {
 	railOps := trainOperatorsSummary(liveTrainFeeds(), now, "")
 
 	// Summarize bus pollers from their atomic snapshots (no lock, no DB).
-	listed := make([]any, 0, len(busFeeds))
+	nFeeds := 1
+	for i := range busFeeds {
+		if busFeeds[i].id != "" {
+			nFeeds++
+		}
+	}
+	listed := make([]any, 0, nFeeds)
+	objs := make([]Obj, nFeeds)
+	allKVs := make([]objKV, nFeeds*6)
+	pos := 0
 	addBusFeed := func(id, name string, enabled bool, counts feedVehicleCounts, extra *Obj) {
-		entry := O(
-			"id", id,
-			"name", name,
-			"enabled", enabled,
-			"totalVehicles", float64(counts.Total),
-			"liveGps", float64(counts.LiveGps),
-			"estimated", float64(counts.Estimated),
-		)
+		var kvs []objKV
+		if extra == nil {
+			base := pos * 6
+			kvs = allKVs[base : base+6 : base+6]
+		} else {
+			kvs = make([]objKV, 6, 6+len(extra.kvs))
+		}
+		kvs[0] = objKV{"id", id}
+		kvs[1] = objKV{"name", name}
+		kvs[2] = objKV{"enabled", mcpBool(enabled)}
+		kvs[3] = objKV{"totalVehicles", mcpCountFloat(counts.Total)}
+		kvs[4] = objKV{"liveGps", mcpCountFloat(counts.LiveGps)}
+		kvs[5] = objKV{"estimated", mcpCountFloat(counts.Estimated)}
+		entry := &objs[pos]
+		entry.kvs = kvs
+		pos++
 		if extra != nil {
-			for _, k := range extra.Keys() {
-				entry.Set(k, extra.Get(k))
+			for _, kv := range extra.kvs {
+				entry.Set(kv.k, kv.v)
 			}
 		}
 		listed = append(listed, entry)

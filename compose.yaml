@@ -102,6 +102,11 @@ services:
       - ARRIBO_VALDARAN=${ARRIBO_VALDARAN:-0}
       - VALDARAN_RTI_AUTH=${VALDARAN_RTI_AUTH:-}
       - VALDARAN_RTI_DOMAIN=${VALDARAN_RTI_DOMAIN:-1}
+      - ARRIBO_SOLER=${ARRIBO_SOLER:-0}
+      - SOLER_PIU_AUTH=${SOLER_PIU_AUTH:-}
+      - ARRIBO_ALSA=${ARRIBO_ALSA:-0}
+      - ALSA_TOKEN_SECRET=${ALSA_TOKEN_SECRET:-}
+      - ALSA_REGION=${ALSA_REGION:-10900}
       # TMB buses from T-mobilitat's open data: delays and estimated positions, one file a minute (app/tmobilitat.go). Needs ARRIBO_TMB.
       - ARRIBO_TMOBILITAT=${ARRIBO_TMOBILITAT:-1}
       # TRAM Barcelona Trambaix + Trambesòs (OAuth GTFS-RT trip updates, no history; app/tram.go). Needs ARRIBO_GTFSRT + TRAM_CLIENT_*.

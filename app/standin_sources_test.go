@@ -738,6 +738,23 @@ func (v *standView) valdaran(r *http.Request, _ string) *standAnswer {
 	}
 }
 
+func (v *standView) soler(r *http.Request, body string) *standAnswer {
+	if strings.HasSuffix(r.URL.Path, "/PiuAuten.asmx") {
+		if strings.Contains(body, "SignOut") {
+			return standText("text/xml; charset=utf-8", `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><SignOutResponse xmlns="http://tempuri.org/"/></s:Body></s:Envelope>`)
+		}
+		return standText("text/xml; charset=utf-8", `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><AutenticarResponse xmlns="http://tempuri.org/"><AutenticarResult>true</AutenticarResult></AutenticarResponse></s:Body></s:Envelope>`)
+	}
+	return standText("text/xml; charset=utf-8", `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><GetAllArrivalTimesGetMaxPositioningResponse xmlns="http://tempuri.org/"><GetAllArrivalTimesGetMaxPositioningResult/></GetAllArrivalTimesGetMaxPositioningResponse></s:Body></s:Envelope>`)
+}
+
+func (v *standView) alsa(r *http.Request, _ string) *standAnswer {
+	if strings.Contains(r.URL.Path, "getItinerary") {
+		return standJSON(obj{"status": "ok", "info": obj{"itinerary": []obj{}, "shapes": []obj{}}})
+	}
+	return standJSON(obj{"status": "ok", "info": []obj{}})
+}
+
 func (v *standView) tarragona(*http.Request, string) *standAnswer {
 	return standJSON(obj{"lineas": []obj{}})
 }

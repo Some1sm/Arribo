@@ -36,6 +36,8 @@ const (
 	srcMontferri = "montferri"
 	srcValdaran  = "valdaran"
 	srcTarragona = "tarragona"
+	srcSoler     = "soler"
+	srcAlsa      = "alsa"
 	// It answers, with what it said long ago.
 	oldAnswers = "/old"
 )

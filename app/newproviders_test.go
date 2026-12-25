@@ -580,3 +580,175 @@ func TestLocactioAutocorbAndMontferri(t *testing.T) {
 		t.Errorf("montferri resolveLine(C1) = (%q, %q), want (gencat_bus, L0215)", ag, code)
 	}
 }
+
+func TestSolerLiveGPS(t *testing.T) {
+	now := time.Date(2026, 12, 25, 19, 25, 0, 0, madrid)
+	gencatOp := &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Lines: []rtRoute{
+			{Code: "L0103", DisplayCode: "L64", Name: "(L64) Barcelona (Francesc Macià) - Martorell", SubAgency: "Soler i Sauret"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"L0103": {
+				Code: "L0103",
+				Directions: []rtLineDirection{
+					{DirectionID: 0, Headsign: "Martorell", Stops: []*rtLineStop{{ID: "1", Lat: 41.380, Lon: 2.050}}},
+					{DirectionID: 1, Headsign: "Barcelona (Francesc Macià)", Stops: []*rtLineStop{{ID: "2", Lat: 41.380, Lon: 2.050}}},
+				},
+			},
+		},
+	}
+	urbanOp := &rtCatalogOp{
+		AgencyID: atmUrbanAgencyID,
+		Lines: []rtRoute{
+			{Code: "L57A", Name: "Barcelona (F. Macià)-Avinyonet per autopista", SubAgency: "Soler i Sauret"},
+		},
+		Profiles: map[string]*rtLineProfile{},
+	}
+	rtCatalog.Store(gencatBusAgencyID, gencatOp)
+	rtCatalog.Store(atmUrbanAgencyID, urbanOp)
+	defer rtCatalog.Delete(gencatBusAgencyID)
+	defer rtCatalog.Delete(atmUrbanAgencyID)
+
+	var authed, signedOut bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/PiuAuten.asmx"):
+			action := r.Header.Get("SOAPAction")
+			if strings.Contains(action, "SignOut") {
+				signedOut = true
+				_, _ = w.Write([]byte(`<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><SignOutResponse xmlns="http://tempuri.org/"/></s:Body></s:Envelope>`))
+				return
+			}
+			authed = true
+			_, _ = w.Write([]byte(`<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><AutenticarResponse xmlns="http://tempuri.org/"><AutenticarResult>true</AutenticarResult></AutenticarResponse></s:Body></s:Envelope>`))
+		case strings.HasSuffix(r.URL.Path, "/PiuService.asmx"):
+			// Two stops for the same vehicle (152) to test deduplication + comma decimal + stale fix filtering + L57A urban match
+			_, _ = w.Write([]byte(`<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><GetAllArrivalTimesGetMaxPositioningResponse xmlns="http://tempuri.org/"><GetAllArrivalTimesGetMaxPositioningResult>
+				<ExtendedArrivalTimePositioningAmbDto><arrivalTime>1159</arrivalTime><lineCode>L64</lineCode><routeId>14640002</routeId><routeDescr>Barcelona (Francesc Macià)</routeDescr><stopCode>2920</stopCode><tripId>t1</tripId><sVehicleCode>152</sVehicleCode><iFleetID>2</iFleetID><sLatitudeGPS>41,3794718</sLatitudeGPS><sLongitudeGPS>2,0504133</sLongitudeGPS><dtTimeStampGPS>2026-12-25T18:24:55Z</dtTimeStampGPS></ExtendedArrivalTimePositioningAmbDto>
+				<ExtendedArrivalTimePositioningAmbDto><arrivalTime>300</arrivalTime><lineCode>L64</lineCode><routeId>14640002</routeId><routeDescr>Barcelona (Francesc Macià)</routeDescr><stopCode>2910</stopCode><tripId>t1</tripId><sVehicleCode>152</sVehicleCode><iFleetID>2</iFleetID><sLatitudeGPS>41.3794718</sLatitudeGPS><sLongitudeGPS>2.0504133</sLongitudeGPS><dtTimeStampGPS>2026-12-25T18:24:55Z</dtTimeStampGPS></ExtendedArrivalTimePositioningAmbDto>
+				<ExtendedArrivalTimePositioningAmbDto><arrivalTime>120</arrivalTime><lineCode>L57A</lineCode><routeId>14570001</routeId><routeDescr>Avinyonet</routeDescr><stopCode>3001</stopCode><tripId>t2</tripId><sVehicleCode>141</sVehicleCode><iFleetID>2</iFleetID><sLatitudeGPS>41.3858</sLatitudeGPS><sLongitudeGPS>2.0079</sLongitudeGPS><dtTimeStampGPS>2026-12-25T18:24:50Z</dtTimeStampGPS></ExtendedArrivalTimePositioningAmbDto>
+				<ExtendedArrivalTimePositioningAmbDto><arrivalTime>60</arrivalTime><lineCode>L64</lineCode><routeId>14640002</routeId><routeDescr>Stale</routeDescr><stopCode>2910</stopCode><tripId>t3</tripId><sVehicleCode>199</sVehicleCode><iFleetID>2</iFleetID><sLatitudeGPS>41.379</sLatitudeGPS><sLongitudeGPS>2.050</sLongitudeGPS><dtTimeStampGPS>2026-12-25T18:00:00Z</dtTimeStampGPS></ExtendedArrivalTimePositioningAmbDto>
+			</GetAllArrivalTimesGetMaxPositioningResult></GetAllArrivalTimesGetMaxPositioningResponse></s:Body></s:Envelope>`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := newSolerClient(srv.URL, "u", "p", srv.Client())
+	if err := c.poll(context.Background(), now); err != nil {
+		t.Fatalf("soler poll error: %v", err)
+	}
+	if !authed || !signedOut {
+		t.Fatalf("expected Autenticar and SignOut calls: authed=%v signedOut=%v", authed, signedOut)
+	}
+	solerLive.Store(c)
+	defer solerLive.Store(nil)
+
+	buses, ok := solerLineBuses(gencatOp, gencatBusAgencyID, "L0103", "1", now)
+	if !ok || len(buses) != 1 {
+		t.Fatalf("solerLineBuses(L0103, dir=1): ok=%v len=%d", ok, len(buses))
+	}
+	o := buses[0].(*Obj)
+	if o.Get("isRealTime") != true || o.Get("isEstimated") != false || o.Get("positionSource") != solerSourceName || o.Get("vehicleRef") != "152" {
+		t.Errorf("unexpected Soler bus: %s", toJSON(o))
+	}
+	all := solerAllVehicles(now, nil)
+	if len(all) != 2 {
+		t.Fatalf("solerAllVehicles len=%d, want 2 (L64 + L57A, stale 199 dropped)", len(all))
+	}
+	if cnt := solerVehicleCounts(now); cnt.Total != 2 || cnt.LiveGps != 2 || cnt.Estimated != 0 {
+		t.Errorf("unexpected Soler counts: %+v", cnt)
+	}
+
+	t.Setenv("ARRIBO_SOLER", "1")
+	t.Setenv("ARRIBO_GTFSRT", "1")
+	t.Setenv("ARRIBO_GENCAT_BUS", "1")
+	t.Setenv("SOLER_PIU_AUTH", "")
+	if solerEnabled() {
+		t.Error("solerEnabled must be false without SOLER_PIU_AUTH")
+	}
+}
+
+func TestAlsaSignTokenAndLiveGPS(t *testing.T) {
+	now := time.Date(2026, 12, 25, 19, 30, 0, 0, madrid)
+	auth, err := alsaSignToken("TESTSECRET", now, 123456)
+	if err != nil {
+		t.Fatalf("alsaSignToken error: %v", err)
+	}
+	const wantHex = "9833CFEFDE4A6D73C5644C07C7CA9BDDB17E33DDEACAA2F8"
+	if auth.Token != wantHex || auth.Date != 20261225 || auth.Time != 193000 || auth.Operation != 123456 || auth.Provider != "ABAMOBILE" {
+		t.Fatalf("alsaSignToken = %+v, want token %s", auth, wantHex)
+	}
+	if !isAlsaSubAgency("ALSA (Alsina Graells)") || !isAlsaSubAgency("ALSA") || isAlsaSubAgency("Cots Alsina") {
+		t.Fatal("unexpected isAlsaSubAgency classification")
+	}
+
+	gencatOp := &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Lines: []rtRoute{
+			{Code: "L0162", Name: "Barcelona - Berga", SubAgency: "ALSA (Alsina Graells)"},
+		},
+		Profiles: map[string]*rtLineProfile{
+			"L0162": {
+				Code: "L0162",
+				Directions: []rtLineDirection{
+					{DirectionID: 0, Headsign: "Berga", Stops: []*rtLineStop{{ID: "1", Lat: 41.393, Lon: 2.146}}},
+					{DirectionID: 1, Headsign: "Barcelona", Stops: []*rtLineStop{{ID: "2", Lat: 42.100, Lon: 1.844}}},
+				},
+			},
+		},
+	}
+	rtCatalog.Store(gencatBusAgencyID, gencatOp)
+	defer rtCatalog.Delete(gencatBusAgencyID)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "v4/getTimeTable/"):
+			_, _ = w.Write([]byte(`{"status":"ok","info":[{"tray":[{"orig":"BARCELONA (NORD)","dest":"BERGA","oriCod":"595","desCod":"8563","horaPaso":"19:30","fechaPaso":"25/12/2026","horaLlega":"21:06","fechaLlega":"25/12/2026","linea":"3705","nomLinea":"BARCELONA-BERGA","expedicion":"29"}]}]}`))
+		case strings.HasSuffix(r.URL.Path, "v9/getItinerary/"):
+			_, _ = w.Write([]byte(`{"status":"ok","info":{"itinerary":[{"nom":"BARCELONA (NORD)"},{"nom":"BERGA"}],"shapes":[{"linCod":"3705","itiCod":"29","coche":{"mat":"6328JFZ","latGPS":"0.72244693","lonGPS":"0.03744784"}}]}}`))
+		default:
+			_, _ = w.Write([]byte(`{"status":"ok","info":[]}`))
+		}
+	}))
+	defer srv.Close()
+
+	c := newAlsaClient(srv.URL, "TESTSECRET", 10900, srv.Client(), nil, []alsaCorridor{{595, 8563}})
+	if err := c.pollCorridor(context.Background(), alsaCorridor{595, 8563}, now); err != nil {
+		t.Fatalf("alsa pollCorridor error: %v", err)
+	}
+	tr := c.nextDueTrip(now)
+	if tr == nil {
+		t.Fatal("expected active ALSA expedition from timetable")
+	}
+	if err := c.pollTrip(context.Background(), tr, now); err != nil {
+		t.Fatalf("alsa pollTrip error: %v", err)
+	}
+	alsaLive.Store(c)
+	defer alsaLive.Store(nil)
+
+	buses, ok := alsaLineBuses(gencatOp, gencatBusAgencyID, "L0162", "0", now)
+	if !ok || len(buses) != 1 {
+		t.Fatalf("alsaLineBuses(L0162, dir=0): ok=%v len=%d", ok, len(buses))
+	}
+	o := buses[0].(*Obj)
+	if o.Get("isRealTime") != true || o.Get("isEstimated") != false || o.Get("positionSource") != alsaSourceName || o.Get("vehicleRef") != "6328JFZ" {
+		t.Errorf("unexpected ALSA bus: %s", toJSON(o))
+	}
+	if lat := o.Num("lat"); lat < 41.39 || lat > 41.40 {
+		t.Errorf("expected radian-converted lat ~41.393, got %v", lat)
+	}
+	if cnt := alsaVehicleCounts(now); cnt.Total != 1 || cnt.LiveGps != 1 || cnt.Estimated != 0 {
+		t.Errorf("unexpected ALSA counts: %+v", cnt)
+	}
+
+	t.Setenv("ARRIBO_ALSA", "1")
+	t.Setenv("ARRIBO_GTFSRT", "1")
+	t.Setenv("ARRIBO_GENCAT_BUS", "1")
+	t.Setenv("ALSA_TOKEN_SECRET", "")
+	if alsaEnabled() {
+		t.Error("alsaEnabled must be false without ALSA_TOKEN_SECRET")
+	}
+}
