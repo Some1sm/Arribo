@@ -143,6 +143,32 @@ func onDirection(dir int, asked string) bool {
 	return asked == "both" || asked == "" || asked == strconv.Itoa(dir)
 }
 
+// inferBusDirection resolves a GPS bus's direction when the upstream feed does
+// not send one: first from tracked movement (nextstop.go), then from a single
+// profile direction or heading against the line's drawn path, else -1.
+func inferBusDirection(op *rtCatalogOp, agencyID, line, vehicleID string, lat, lon, bearing float64, hasBrg bool, now time.Time) int {
+	if a := busSpeedsLive.Load().aheadOf(agencyID, line, vehicleID, now); a != nil && a.dir >= 0 {
+		return a.dir
+	}
+	if op == nil || op.Profiles[line] == nil {
+		return -1
+	}
+	ways := op.Profiles[line].Directions
+	if len(ways) == 1 {
+		return ways[0].DirectionID
+	}
+	if !hasBrg {
+		return -1
+	}
+	best, bestOff := -1, 90.0
+	for i := range ways {
+		if off := movAngleDiff(bearing, ambBearingNearProfile(&ways[i], lat, lon, bearing, true)); off < bestOff {
+			best, bestOff = ways[i].DirectionID, off
+		}
+	}
+	return best
+}
+
 func catalogOp(agencyID string) *rtCatalogOp {
 	if v, ok := rtCatalog.Load(agencyID); ok {
 		return v.(*rtCatalogOp)
@@ -172,13 +198,37 @@ func someLinesLive(agencyID string) string {
 		if os.Getenv("ARRIBO_AMB_VEHICLES") == "1" && os.Getenv("AMB_API_KEY") != "" {
 			from = append(from, ambGpsAttribution)
 		}
+		if monbusGPSEnabled() {
+			from = append(from, monbusGPSAttribution)
+		}
 		if monbusEnabled() {
 			from = append(from, monbusAttribution)
+		}
+		if tgoEnabled() {
+			from = append(from, tgoConfig.attribution)
+		}
+		if masatsEnabled() {
+			from = append(from, masatsConfig.attribution)
+		}
+		if autocorbEnabled() {
+			from = append(from, autocorbConfig.attribution)
+		}
+		if montferriEnabled() {
+			from = append(from, montferriConfig.attribution)
+		}
+		if solerEnabled() {
+			from = append(from, solerAttribution)
+		}
+		if alsaEnabled() {
+			from = append(from, alsaAttribution)
 		}
 		if gironaEnabled() {
 			from = append(from, gironaAttribution)
 		}
 	case teisaAgencyID:
+		if teisaLiveEnabled() {
+			from = append(from, teisaLiveAttribution)
+		}
 		if gironaEnabled() {
 			from = append(from, gironaAttribution)
 		}
@@ -186,11 +236,29 @@ func someLinesLive(agencyID string) string {
 		if hifeEnabled() {
 			from = append(from, hifeAttribution)
 		}
+		if lioEnabled() {
+			from = append(from, lioAttribution)
+		}
 		if figueresEnabled() {
 			from = append(from, figueresAttribution)
 		}
+		if monbusGPSEnabled() {
+			from = append(from, monbusGPSAttribution)
+		}
 		if monbusEnabled() {
 			from = append(from, monbusAttribution)
+		}
+		if montferriEnabled() {
+			from = append(from, montferriConfig.attribution)
+		}
+		if valdaranEnabled() {
+			from = append(from, valdaranAttribution)
+		}
+		if solerEnabled() {
+			from = append(from, solerAttribution)
+		}
+		if alsaEnabled() {
+			from = append(from, alsaAttribution)
 		}
 		if os.Getenv("ARRIBO_AMB_VEHICLES") == "1" && os.Getenv("AMB_API_KEY") != "" {
 			from = append(from, ambGpsAttribution)

@@ -27,11 +27,7 @@ const (
 // out (see defaultRouteColor).
 var emtTarragonaLineColors = map[string]string{"71": "#00A6A6", "72": "#D6006E", "73": "#F39200"}
 
-var emtTarragonaOperator = operatorInfo{
-	ID: emtTarragonaAgencyID, Name: "EMT Tarragona", ShortName: "Tarragona",
-	Mode: "bus", Tier: "timetable", Method: "timetable",
-	Source: "Xarxa del 22 de desembre de 2026: horaris i mapes que EMT Tarragona publica al seu web, fins que el fitxer oficial (GTFS, NAP 1694) la tingui. Sense font pública de temps real.",
-}
+var emtTarragonaOperator = emtTarragonaOperatorInfo()
 
 func emtTarragonaSource() (rtSource, bool) {
 	if os.Getenv("ARRIBO_TARRAGONA") != "1" {

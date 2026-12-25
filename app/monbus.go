@@ -519,7 +519,7 @@ func monbusLineBuses(op *rtCatalogOp, code, direction string, now time.Time) []a
 	return feedBusesJSON(monbusBuses(op.AgencyID, code, direction, now), op, nil, now)
 }
 
-// monbusAllVehicles leaves out the lines AMB's app gives the GPS of.
+// monbusAllVehicles leaves out the lines AMB or Monbus GPS gives the GPS of.
 func monbusAllVehicles(now time.Time, box *trainBox) []any {
 	measured := map[string]bool{}
 	var kept []feedBus
@@ -528,6 +528,9 @@ func monbusAllVehicles(now time.Time, box *trainBox) []any {
 		if !known {
 			seen, _ := ambLineBuses(gencatBusAgencyID, b.line, "both", now)
 			gps = len(seen) > 0
+			if !gps {
+				_, gps = monbusGPSLineBuses(catalogOp(gencatBusAgencyID), b.line, "both", now)
+			}
 			measured[b.line] = gps
 		}
 		if !gps {
@@ -536,7 +539,9 @@ func monbusAllVehicles(now time.Time, box *trainBox) []any {
 	}
 	out := feedBusesJSON(kept, catalogOp(gencatBusAgencyID), box, now)
 	if town := monbusBuses(atmUrbanAgencyID, "", "both", now); len(town) > 0 {
-		out = append(out, feedBusesJSON(town, catalogOp(atmUrbanAgencyID), box, now)...)
+		if _, gps := monbusGPSLineBuses(catalogOp(atmUrbanAgencyID), monbusTownLines["Urbà Abrera"], "both", now); !gps {
+			out = append(out, feedBusesJSON(town, catalogOp(atmUrbanAgencyID), box, now)...)
+		}
 	}
 	return out
 }

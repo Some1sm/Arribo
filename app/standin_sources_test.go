@@ -683,6 +683,82 @@ func (v *standView) monbus(r *http.Request, _ string) *standAnswer {
 	return standJSON(obj{"departureTimes": rows})
 }
 
+func (v *standView) lio(*http.Request, string) *standAnswer {
+	return v.feed(nil)
+}
+
+func (v *standView) tmesa(r *http.Request, _ string) *standAnswer {
+	ts := v.stamp(v.now).UTC().Format(time.RFC3339)
+	if strings.Contains(r.URL.Path, "stopmonitoring") {
+		return standText("text/xml", `<Siri><ServiceDelivery xmlns="http://www.siri.org.uk/siri"><ResponseTimestamp>`+ts+`</ResponseTimestamp><StopMonitoringDelivery></StopMonitoringDelivery></ServiceDelivery></Siri>`)
+	}
+	return standText("text/xml", `<Siri><ServiceDelivery xmlns="http://www.siri.org.uk/siri"><ResponseTimestamp>`+ts+`</ResponseTimestamp><VehicleMonitoringDelivery></VehicleMonitoringDelivery></ServiceDelivery></Siri>`)
+}
+
+func (v *standView) tus(*http.Request, string) *standAnswer {
+	return standJSON(obj{"departureTimes": []obj{}})
+}
+
+func (v *standView) monbusGPS(*http.Request, string) *standAnswer {
+	return standJSON([]obj{})
+}
+
+func (v *standView) teisaLive(*http.Request, string) *standAnswer {
+	return standJSON([]obj{})
+}
+
+func (v *standView) actioSae(r *http.Request, _ string) *standAnswer {
+	if strings.Contains(r.URL.Path, "route/list") {
+		return standJSON(obj{"routes": []obj{{"routeId": "L67"}}})
+	}
+	if strings.Contains(r.URL.Path, "stop/list") {
+		return standJSON(obj{"stops": []obj{}})
+	}
+	if strings.Contains(r.URL.Path, "arrivals/") {
+		return standJSON([]obj{})
+	}
+	return standJSON(obj{"gpsPositions": []obj{}})
+}
+
+func (v *standView) locactio(r *http.Request, _ string) *standAnswer {
+	if strings.Contains(r.URL.Path, "lineas") {
+		return standJSON(obj{"status": 0, "success": true, "message": []obj{{"route_id": "e8"}}})
+	}
+	return standJSON(obj{"status": 0, "success": true, "message": []obj{}})
+}
+
+func (v *standView) valdaran(r *http.Request, _ string) *standAnswer {
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/authenticate"):
+		return standJSON(obj{"errorId": 0, "sessionKey": "standin-session"})
+	case strings.HasSuffix(r.URL.Path, "/getAllStops"):
+		return standJSON(obj{"errorId": 0, "stops": []obj{}})
+	default:
+		return standJSON(obj{"errorId": 0, "estimations": []obj{}})
+	}
+}
+
+func (v *standView) soler(r *http.Request, body string) *standAnswer {
+	if strings.HasSuffix(r.URL.Path, "/PiuAuten.asmx") {
+		if strings.Contains(body, "SignOut") {
+			return standText("text/xml; charset=utf-8", `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><SignOutResponse xmlns="http://tempuri.org/"/></s:Body></s:Envelope>`)
+		}
+		return standText("text/xml; charset=utf-8", `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><AutenticarResponse xmlns="http://tempuri.org/"><AutenticarResult>true</AutenticarResult></AutenticarResponse></s:Body></s:Envelope>`)
+	}
+	return standText("text/xml; charset=utf-8", `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><GetAllArrivalTimesGetMaxPositioningResponse xmlns="http://tempuri.org/"><GetAllArrivalTimesGetMaxPositioningResult/></GetAllArrivalTimesGetMaxPositioningResponse></s:Body></s:Envelope>`)
+}
+
+func (v *standView) alsa(r *http.Request, _ string) *standAnswer {
+	if strings.Contains(r.URL.Path, "getItinerary") {
+		return standJSON(obj{"status": "ok", "info": obj{"itinerary": []obj{}, "shapes": []obj{}}})
+	}
+	return standJSON(obj{"status": "ok", "info": []obj{}})
+}
+
+func (v *standView) tarragona(*http.Request, string) *standAnswer {
+	return standJSON(obj{"lineas": []obj{}})
+}
+
 func (v *standView) figueres(r *http.Request, _ string) *standAnswer {
 	num := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 	rows := []obj{}

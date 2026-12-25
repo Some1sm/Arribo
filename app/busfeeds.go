@@ -114,6 +114,17 @@ func init() { // the rows lead back to busFeeds
 			count: func(now time.Time) feedVehicleCounts { return sagalesVehicleCounts(now, nil) },
 		},
 		{
+			// TEISA live GPS (Girona/Salt/AVE); falls through to girona predictions when absent.
+			id: "teisa_live", name: "TEISA Live GPS",
+			start: startTeisaLivePoller, on: func() bool { return teisaLiveLive.Load() != nil },
+			follows: isTeisaLiveLine, health: srcTeisaLive,
+			line: func(l busLine) ([]any, int, string, bool) {
+				buses, ok := teisaLiveLineBuses(l.op, l.code, l.direction, l.now)
+				return buses, 0, teisaLiveSourceName, ok
+			},
+			all: teisaLiveAllVehicles, count: teisaLiveVehicleCounts,
+		},
+		{
 			// TMG Girona and the TEISA lines of Girona and Salt: estimated from
 			// what its web app predicts at some stops of the line.
 			id: "girona", name: "TMG Girona",
@@ -188,6 +199,22 @@ func init() { // the rows lead back to busFeeds
 			count: func(now time.Time) feedVehicleCounts { return reusVehicleCounts(now, nil) },
 		},
 		{
+			id: "emt_tarragona", name: "EMT Tarragona",
+			start: startTarragonaLivePoller, on: func() bool { return tarragonaLive.Load() != nil },
+			follows: allLines(isAgency(emtTarragonaAgencyID)), whole: isAgency(emtTarragonaAgencyID), health: srcTarragona,
+			line: func(l busLine) ([]any, int, string, bool) {
+				if l.info.ID != emtTarragonaAgencyID {
+					return nil, 0, "", false
+				}
+				buses, ok := tarragonaLineBuses(l.op, l.code, l.direction, l.now)
+				return buses, 0, tarragonaLiveSourceName, ok
+			},
+			board: func(ctx context.Context, l busLine, stop rtLineStop) *Obj {
+				return tarragonaLiveDepartures(ctx, stop, l.code, l.direction, l.now)
+			},
+			all: tarragonaAllVehicles, count: tarragonaVehicleCounts,
+		},
+		{
 			id: "rubibus", name: "Rubíbus GPS",
 			start: startRubibusPoller, on: func() bool { return rubibusLive.Load() != nil },
 			follows: allLines(isAgency(rubibusAgencyID)), whole: isAgency(rubibusAgencyID), health: srcRubibus,
@@ -211,6 +238,133 @@ func init() { // the rows lead back to busFeeds
 				return buses, 0, hifeSourceName, ok
 			},
 			all: hifeAllVehicles, count: hifeVehicleCounts,
+		},
+		{
+			id: "lio", name: "liO Occitanie GTFS-RT GPS",
+			start: startLioPoller, on: func() bool { return lioLive.Load() != nil },
+			follows: townLines("LIO-"), health: srcLio,
+			line: func(l busLine) ([]any, int, string, bool) {
+				buses, ok := lioLineBuses(l.op, l.info.ID, l.code, l.direction, l.now)
+				return buses, 0, lioSourceName, ok
+			},
+			all: lioAllVehicles, count: lioVehicleCounts,
+		},
+		{
+			id: "tmesa", name: "TMESA Terrassa SIRI GPS",
+			start: startTmesaPoller, on: func() bool { return tmesaLive.Load() != nil },
+			follows: allLines(isAgency(tmesaTerrassaAgencyID)), whole: isAgency(tmesaTerrassaAgencyID), health: srcTmesa,
+			line: func(l busLine) ([]any, int, string, bool) {
+				if l.info.ID != tmesaTerrassaAgencyID {
+					return nil, 0, "", false
+				}
+				buses, ok := tmesaLineBuses(l.op, l.code, l.direction, l.now)
+				return buses, 0, tmesaSourceName, ok
+			},
+			board: func(ctx context.Context, l busLine, stop rtLineStop) *Obj {
+				return tmesaLiveDepartures(ctx, stop, l.code, l.direction, l.now)
+			},
+			all: tmesaAllVehicles, count: tmesaVehicleCounts,
+		},
+		{
+			id: "tus", name: "TUS Sabadell",
+			start: startTusPoller, on: func() bool { return tusLive.Load() != nil },
+			follows: allLines(isAgency(tusSabadellAgencyID)), whole: isAgency(tusSabadellAgencyID), health: srcTus,
+			line: func(l busLine) ([]any, int, string, bool) {
+				if l.info.ID != tusSabadellAgencyID {
+					return nil, 0, "", false
+				}
+				buses, ok := tusLineBuses(l.op, l.code, l.direction, l.now)
+				return buses, 0, tusSourceName, ok
+			},
+			board: func(ctx context.Context, l busLine, stop rtLineStop) *Obj {
+				return tusLiveDepartures(ctx, stop, l.code, l.direction, l.now)
+			},
+			all: tusAllVehicles, count: tusVehicleCounts,
+		},
+		{
+			id: "tgo", name: "TGO (Direxis) GPS",
+			start: startTgoPoller, on: func() bool { return tgoLive.Load() != nil },
+			follows: tgoConfig.followsLine, health: srcTgo,
+			line: func(l busLine) ([]any, int, string, bool) {
+				buses, ok := tgoLive.Load().lineBuses(l.op, l.route(), l.direction, l.now)
+				return buses, 0, tgoConfig.sourceName, ok
+			},
+			board: func(ctx context.Context, l busLine, stop rtLineStop) *Obj {
+				return tgoLive.Load().liveDepartures(ctx, l.op, stop, l.code, l.direction, l.now)
+			},
+			all:   func(now time.Time, box *trainBox) []any { return tgoLive.Load().allVehicles(now, box) },
+			count: func(now time.Time) feedVehicleCounts { return tgoLive.Load().vehicleCounts(now) },
+		},
+		{
+			id: "masats", name: "Masats (Direxis) GPS",
+			start: startMasatsPoller, on: func() bool { return masatsLive.Load() != nil },
+			follows: masatsConfig.followsLine, health: srcMasats,
+			line: func(l busLine) ([]any, int, string, bool) {
+				buses, ok := masatsLive.Load().lineBuses(l.op, l.route(), l.direction, l.now)
+				return buses, 0, masatsConfig.sourceName, ok
+			},
+			board: func(ctx context.Context, l busLine, stop rtLineStop) *Obj {
+				return masatsLive.Load().liveDepartures(ctx, l.op, stop, l.code, l.direction, l.now)
+			},
+			all:   func(now time.Time, box *trainBox) []any { return masatsLive.Load().allVehicles(now, box) },
+			count: func(now time.Time) feedVehicleCounts { return masatsLive.Load().vehicleCounts(now) },
+		},
+		{
+			id: "autocorb", name: "Autocorb GPS",
+			start: startAutocorbPoller, on: func() bool { return autocorbLive.Load() != nil },
+			follows: func(agencyID, code string) bool { return false }, health: srcAutocorb,
+			line: func(l busLine) ([]any, int, string, bool) {
+				buses, ok := autocorbLive.Load().lineBuses(l.op, l.route(), l.direction, l.now)
+				return buses, 0, autocorbConfig.sourceName, ok
+			},
+			all:   func(now time.Time, box *trainBox) []any { return autocorbLive.Load().allVehicles(now, box) },
+			count: func(now time.Time) feedVehicleCounts { return autocorbLive.Load().vehicleCounts(now) },
+		},
+		{
+			id: "montferri", name: "Montferri Hermanos GPS",
+			start: startMontferriPoller, on: func() bool { return montferriLive.Load() != nil },
+			follows: townLines("PIE-"), health: srcMontferri,
+			line: func(l busLine) ([]any, int, string, bool) {
+				buses, ok := montferriLive.Load().lineBuses(l.op, l.route(), l.direction, l.now)
+				return buses, 0, montferriConfig.sourceName, ok
+			},
+			all:   func(now time.Time, box *trainBox) []any { return montferriLive.Load().allVehicles(now, box) },
+			count: func(now time.Time) feedVehicleCounts { return montferriLive.Load().vehicleCounts(now) },
+		},
+		{
+			id: "soler", name: "Soler i Sauret GPS",
+			start: startSolerPoller, on: func() bool { return solerLive.Load() != nil },
+			follows: solerFollowsLine, health: srcSoler,
+			line: func(l busLine) ([]any, int, string, bool) {
+				buses, ok := solerLineBuses(l.op, l.info.ID, l.code, l.direction, l.now)
+				return buses, 0, solerSourceName, ok
+			},
+			all: solerAllVehicles, count: solerVehicleCounts,
+		},
+		{
+			id: "alsa", name: "ALSA Catalunya GPS",
+			start: startAlsaPoller, on: func() bool { return alsaLive.Load() != nil },
+			follows: alsaFollowsLine, health: srcAlsa,
+			line: func(l busLine) ([]any, int, string, bool) {
+				buses, ok := alsaLineBuses(l.op, l.info.ID, l.code, l.direction, l.now)
+				return buses, 0, alsaSourceName, ok
+			},
+			all: alsaAllVehicles, count: alsaVehicleCounts,
+		},
+		{
+			// Monbus live GPS; falls through to monbus stop predictions when absent.
+			id: "monbus_gps", name: "Monbus GPS",
+			start: startMonbusGPSPoller, on: func() bool { return monbusGPSLive.Load() != nil },
+			follows: townLines("ABR-"), health: srcMonbusGPS,
+			line: func(l busLine) ([]any, int, string, bool) {
+				if !(l.info.ID == atmUrbanAgencyID && l.code == monbusTownLines["Urbà Abrera"] ||
+					l.info.ID == gencatBusAgencyID && isMonbusSubAgency(l.route().SubAgency)) {
+					return nil, 0, "", false
+				}
+				buses, ok := monbusGPSLineBuses(l.op, l.code, l.direction, l.now)
+				return buses, 0, monbusGPSSourceName, ok
+			},
+			all: monbusGPSAllVehicles, count: monbusGPSVehicleCounts,
 		},
 		{
 			// The Generalitat's lines that Monbus runs, and the town bus of Abrera.
@@ -256,6 +410,14 @@ func init() { // the rows lead back to busFeeds
 			follows: figueresBoard, health: srcFigueres,
 			board: func(ctx context.Context, l busLine, stop rtLineStop) *Obj {
 				return figueresLiveDepartures(ctx, stop, l.code, l.direction, l.now)
+			},
+		},
+		{
+			// Val d'Aran (ALSA) live stop arrival estimations, asked on demand.
+			start: startValdaranFeed, on: func() bool { return valdaranLive.Load() != nil },
+			follows: valdaranBoardFollows, health: srcValdaran,
+			board: func(ctx context.Context, l busLine, stop rtLineStop) *Obj {
+				return valdaranLiveDepartures(ctx, stop, l.code, l.direction, l.now)
 			},
 		},
 	}

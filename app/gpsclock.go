@@ -30,15 +30,16 @@ const (
 
 // gpsTripAgencies are the operators whose buses are matched to trips.
 var gpsTripAgencies = map[string]bool{
-	ambAgencyID: true, movAgencyID: true, sagalesAgencyID: true, rubibusAgencyID: true, movSarbusAgencyID: true,
-	movVallesAgencyID: true, gencatBusAgencyID: true, atmUrbanAgencyID: true,
+	ambAgencyID: true, movAgencyID: true, sagalesAgencyID: true, rubibusAgencyID: true, tmesaTerrassaAgencyID: true, teisaAgencyID: true,
+	movSarbusAgencyID: true, movVallesAgencyID: true, gencatBusAgencyID: true, atmUrbanAgencyID: true,
 }
 
 // gpsDelaysCounted are those among them whose delays come from here. Moventis
 // and Sagalés publish their own; AMB's count here for a bus on a trip its feed
 // gives it.
 var gpsDelaysCounted = map[string]bool{
-	rubibusAgencyID: true, movSarbusAgencyID: true, movVallesAgencyID: true, gencatBusAgencyID: true, atmUrbanAgencyID: true,
+	rubibusAgencyID: true, tmesaTerrassaAgencyID: true, teisaAgencyID: true,
+	movSarbusAgencyID: true, movVallesAgencyID: true, gencatBusAgencyID: true, atmUrbanAgencyID: true,
 }
 
 // usualRun is how long the sections of a road usually take. Never changed once made.

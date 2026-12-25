@@ -29,7 +29,6 @@ const STOPPED_HOURS = 24;
 // opens a stop, or at a few hub stops) or '' (timetable only).
 const always = () => 'always';
 const asked = () => 'asked';
-const never = () => '';
 const METRO = new Set(['L1', 'L2', 'L3', 'L4', 'L5', 'L11']);
 // TEISA's lines in Girona and Salt.
 const TEISA = new Set(['L3', 'L4', 'L6', 'L9', 'L16']);
@@ -148,33 +147,39 @@ const PROVIDERS = {
   },
   gencat_bus: {
     live: (code, id) => (MONBUS.has(id) ? 'always' : ''), history: 'file, 7 days',
-    positions: 'none of its own; GPS from the AMB app for the lines that enter the Barcelona area; estimated from the predictions of its website for Monbus',
-    delays: 'Monbus: the delay its website gives; the lines in the AMB app: where the GPS says the bus is against its trip in the timetable',
-    next: 'The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus is the first with one; what the others have was looked at company by company on 24 and 25 December 2026 (docs/DATA_SOURCES.md, section 3).',
+    positions: 'none of its own; GPS from the AMB app for lines entering Barcelona, plus optional operator GPS for Monbus, TGO, Masats, Autocorb, Montferri Hermanos, Soler i Sauret and ALSA Catalunya; estimated from Monbus web predictions where GPS is absent',
+    delays: 'Monbus: website or GPS delay; lines with AMB, TGO, Masats, Autocorb, Montferri, Soler i Sauret or ALSA GPS: where the GPS says the bus is against its trip in the timetable',
+    next: 'The Generalitat publishes timetables only, so each company needs its own source. Additional operators are opt-in via credentials in `.env` (see docs/DATA_SOURCES.md).',
   },
   atm_urban: {
-    live: (code, id) => (id.startsWith('CAL-') || id === 'ABR-Urbà' ? 'always' : id.startsWith('FIG-') ? 'asked' : ''), history: 'file, 7 days',
-    positions: 'Calafell: GPS from the HIFE website (unofficial), every 24 s; Abrera: estimated from the predictions of the Monbus website; none for the others (Figueres: live times at the stops, from the page its stop signs open)',
-    delays: 'Calafell: where the GPS says the bus is against its trip in the timetable; Abrera: the delay the Monbus website gives',
-    next: 'Town networks with timetables only, except Calafell, Abrera and Figueres; no public source found for the others.',
+    live: (code, id) => (id.startsWith('CAL-') || id === 'ABR-Urbà' || id.startsWith('LIO-') ? 'always' : id.startsWith('FIG-') ? 'asked' : ''), history: 'file, 7 days',
+    positions: 'Calafell: GPS from HIFE; liO (395, 566, 569): open GTFS-RT GPS (ODbL 1.0); Piera (PIE-*): optional Montferri GPS; Soler i Sauret (L57A/L61A): optional GMV SOAP GPS; ALSA (AND-*/BAL-*/ARAN-*): optional ALSA Catalunya GPS; Abrera: optional Monbus GPS or estimated from Monbus web predictions; Figueres: live stop arrivals from Fisersa',
+    delays: 'Calafell, liO, Piera, Soler i Sauret, ALSA and Abrera GPS: against the timetable; Abrera web predictions: Monbus delay',
+    next: 'Town networks with timetables only outside Calafell, liO, Piera, Soler i Sauret, ALSA, Abrera and Figueres.',
   },
   emt_tarragona: {
-    live: never, history: 'none', positions: 'none', delays: 'none',
-    next: 'Its timetable is of the new network since 25 December 2026, made from the timetables and maps on its website. A live system exists behind a login (Avanza); it needs permission.',
+    live: asked, history: 'file, 7 days',
+    positions: 'optional estimated positions from live stop arrival countdowns (ws.emtanemambtu.cat, no auth, no GPS)',
+    delays: 'live stop countdowns against the timetable when enabled',
+    next: 'Enabled on dev via `ARRIBO_TARRAGONA_LIVE=1`. No vehicle-position endpoint exists, so positions are estimated.',
   },
   teisa: {
-    live: (code, id) => (TEISA.has(id) ? 'always' : ''), history: 'file, 7 days',
-    positions: 'none of its own; estimated from the predictions of the Girona bus website (unofficial) for the five lines of Girona and Salt',
-    delays: 'the same predictions against the timetable, on those five lines',
-    next: 'The company publishes its timetables and notices as open data (GitHub), and its app says that it shows the buses: the positions could be added to the same place. Ask TEISA.',
+    live: (code, id) => (TEISA.has(id) || id === 'AVE' ? 'always' : ''), history: 'file, 7 days',
+    positions: 'optional live GPS on AVE, L3, L4, L6 and L9 (credentials in .env); fallback estimated from Girona bus website predictions on L3, L4, L6, L9 and L16',
+    delays: 'GPS or Girona web predictions against TEISA open timetable',
+    next: 'Open timetables and notices come from TEISA on GitHub; live GPS is opt-in via credentials in `.env`.',
   },
   tus_sabadell: {
-    live: never, history: 'none', positions: 'none', delays: 'none',
-    next: 'Its website has arrival times per stop, but the server refuses them to every visitor (403); the app\'s system is behind a login (GeoActio) and needs permission.',
+    live: asked, history: 'file, 7 days',
+    positions: 'optional estimated positions from live stop predictions (credentials in .env)',
+    delays: 'live stop predictions against the timetable when enabled',
+    next: 'Enabled on dev via `ARRIBO_TUS=1` and `TUS_AUTH` in host `.env`.',
   },
   tmesa_terrassa: {
-    live: never, history: 'none', positions: 'none', delays: 'none',
-    next: 'A live system exists behind a login (Avanza, GeoActio); it needs permission.',
+    live: always, history: 'file, 7 days',
+    positions: 'optional live SIRI 2.0 GPS (credentials in .env)',
+    delays: 'SIRI delay and GPS position against the timetable when enabled',
+    next: 'Enabled on dev via `ARRIBO_TMESA=1` and SIRI credentials in host `.env`.',
   },
   rubibus: {
     live: always, history: 'file, 7 days',

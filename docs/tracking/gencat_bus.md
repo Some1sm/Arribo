@@ -4,11 +4,11 @@
 
 `gencat_bus`, 570 lines, checked on 2026-12-24. [All providers](../TRACKING.md)
 
-- **Positions:** none of its own; GPS from the AMB app for the lines that enter the Barcelona area; estimated from the predictions of its website for Monbus.
-- **Delays:** Monbus: the delay its website gives; the lines in the AMB app: where the GPS says the bus is against its trip in the timetable.
+- **Positions:** none of its own; GPS from the AMB app for lines entering Barcelona, plus optional operator GPS for Monbus, TGO, Masats, Autocorb, Montferri Hermanos, Soler i Sauret and ALSA Catalunya; estimated from Monbus web predictions where GPS is absent.
+- **Delays:** Monbus: website or GPS delay; lines with AMB, TGO, Masats, Autocorb, Montferri, Soler i Sauret or ALSA GPS: where the GPS says the bus is against its trip in the timetable.
 - **Delays kept in:** file, 7 days. There now: 7 days, until 24 December 2026.
 - **Real speeds:** only the lines in the AMB app, a file with 5 weeks of totals.
-- **Missing:** The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus is the first with one; what the others have was looked at company by company on 24 and 25 December 2026 (docs/DATA_SOURCES.md, section 3).
+- **Missing:** The Generalitat publishes timetables only, so each company needs its own source. Additional operators are opt-in via credentials in `.env` (see docs/DATA_SOURCES.md).
 
 GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 · Timetable only: 530
 

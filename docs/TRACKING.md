@@ -14,9 +14,9 @@ Keys, flags, request pace and which sources are official: [DATA_SOURCES.md](DATA
 | Estimated and delays | 131 | 8% | position worked out from predictions, and its delays are recorded |
 | Estimated, no delays | 12 | 1% | position worked out from predictions, no delays recorded |
 | Delays only | 138 | 9% | delays recorded, but never seen on the map |
-| Live source, nothing seen | 101 | 7% | its source is polled, but gave neither a position nor a delay while we looked |
-| Live times on request | 48 | 3% | live departures when someone opens a stop; nothing recorded |
-| Timetable only | 754 | 49% | no live data at all |
+| Live source, nothing seen | 122 | 8% | its source is polled, but gave neither a position nor a delay while we looked |
+| Live times on request | 89 | 6% | live departures when someone opens a stop; nothing recorded |
+| Timetable only | 692 | 45% | no live data at all |
 
 ## Providers
 
@@ -32,14 +32,14 @@ Keys, flags, request pace and which sources are official: [DATA_SOURCES.md](DATA
 | [TMB Metro i Bus](tracking/tmb.md) `tmb` | 114 | 0 | 104 | 100 | 3 | 0 | 5 |
 | [Sagalés](tracking/sagales.md) `sagales` | 265 | 136 | 0 | 221 | 44 | 0 | 0 |
 | [TMG Girona](tracking/girona.md) `girona` | 8 | 0 | 8 | 8 | 0 | 0 | 0 |
-| [EMT Tarragona](tracking/emt_tarragona.md) `emt_tarragona` | 19 | 0 | 0 | 0 | 0 | 0 | 19 |
+| [EMT Tarragona](tracking/emt_tarragona.md) `emt_tarragona` | 19 | 0 | 0 | 0 | 0 | 19 | 0 |
 | [Reus Transport](tracking/reus_transport.md) `reus_transport` | 16 | 0 | 7 | 15 | 1 | 0 | 0 |
 | [Renfe AVE · Avant · Intercity](tracking/renfe_ld.md) `renfe_ld` | 12 | 0 | 0 | 0 | 12 | 0 | 0 |
-| [TEISA](tracking/teisa.md) `teisa` | 88 | 0 | 0 | 0 | 5 | 0 | 83 |
-| [TUS Sabadell](tracking/tus_sabadell.md) `tus_sabadell` | 22 | 0 | 0 | 0 | 0 | 0 | 22 |
-| [TMESA Terrassa](tracking/tmesa_terrassa.md) `tmesa_terrassa` | 17 | 0 | 0 | 0 | 0 | 0 | 17 |
+| [TEISA](tracking/teisa.md) `teisa` | 88 | 0 | 0 | 0 | 6 | 0 | 82 |
+| [TUS Sabadell](tracking/tus_sabadell.md) `tus_sabadell` | 22 | 0 | 0 | 0 | 0 | 22 | 0 |
+| [TMESA Terrassa](tracking/tmesa_terrassa.md) `tmesa_terrassa` | 17 | 0 | 0 | 0 | 17 | 0 | 0 |
 | [Rubíbus](tracking/rubibus.md) `rubibus` | 7 | 7 | 0 | 7 | 0 | 0 | 0 |
-| [Urbans i altres (dades de l'ATM)](tracking/atm_urban.md) `atm_urban` | 88 | 5 | 0 | 0 | 1 | 4 | 78 |
+| [Urbans i altres (dades de l'ATM)](tracking/atm_urban.md) `atm_urban` | 88 | 5 | 0 | 0 | 4 | 4 | 75 |
 | [Moventis Sarfa](tracking/moventis_sarfa.md) `moventis_sarfa` | 29 | 0 | 7 | 19 | 0 | 9 | 0 |
 | [Moventis Costa](tracking/moventis_costa.md) `moventis_costa` | 10 | 0 | 0 | 3 | 0 | 7 | 0 |
 | [Moventis Lleida](tracking/moventis_lleida.md) `moventis_lleida` | 19 | 0 | 12 | 13 | 2 | 4 | 0 |
@@ -61,20 +61,20 @@ Keys, flags, request pace and which sources are official: [DATA_SOURCES.md](DATA
 | TMB Metro i Bus | metro: estimated from the arrival predictions, every 30 s; bus: estimated from the trip and its next stop in the T-mobilitat open data, every minute | buses: the time at the next stop against the timetable; metro: none | buses: file, 7 days; metro: none | 33 hours, until 24 December 2026 | none, it gives no real positions |
 | Sagalés | GPS from the operator's website (unofficial), line by line; idle lines are asked less often | the delay the website gives for the bus's next stop | file, 7 days | 3 days, until 24 December 2026 | from its GPS, a file with 5 weeks of totals; no timetable to compare them with |
 | TMG Girona | estimated from the predictions at a few stops of each line (city website, unofficial) | predictions against the timetable | file, 7 days | 7 days, until 24 December 2026 | none, it gives no real positions |
-| EMT Tarragona | none | none | none |  | none, it gives no real positions |
+| EMT Tarragona | optional estimated positions from live stop arrival countdowns (ws.emtanemambtu.cat, no auth, no GPS) | live stop countdowns against the timetable when enabled | file, 7 days |  | none, it gives no real positions |
 | Reus Transport | estimated from the predictions at a few stops of each line (operator's website, unofficial) | predictions against the timetable | file, 7 days | 7 days, until 24 December 2026 | none, it gives no real positions |
 | Renfe AVE · Avant · Intercity | GPS of the trains in Renfe's long-distance GTFS-RT, every 30 s | the delay Renfe publishes for each train | none |  | none, it gives no real positions |
-| TEISA | none of its own; estimated from the predictions of the Girona bus website (unofficial) for the five lines of Girona and Salt | the same predictions against the timetable, on those five lines | file, 7 days | 7 days, until 24 December 2026 | none, it gives no real positions |
-| TUS Sabadell | none | none | none |  | none, it gives no real positions |
-| TMESA Terrassa | none | none | none |  | none, it gives no real positions |
+| TEISA | optional live GPS on AVE, L3, L4, L6 and L9 (credentials in .env); fallback estimated from Girona bus website predictions on L3, L4, L6, L9 and L16 | GPS or Girona web predictions against TEISA open timetable | file, 7 days | 7 days, until 24 December 2026 | none, it gives no real positions |
+| TUS Sabadell | optional estimated positions from live stop predictions (credentials in .env) | live stop predictions against the timetable when enabled | file, 7 days |  | none, it gives no real positions |
+| TMESA Terrassa | optional live SIRI 2.0 GPS (credentials in .env) | SIRI delay and GPS position against the timetable when enabled | file, 7 days |  | none, it gives no real positions |
 | Rubíbus | GPS from the operator's public website (unofficial), about once a minute | where the GPS says the bus is against its trip in the timetable; the website's own times are not used for them | file, 7 days | 26 hours, until 24 December 2026 | from its GPS, a file with 5 weeks of totals |
-| Urbans i altres (dades de l'ATM) | Calafell: GPS from the HIFE website (unofficial), every 24 s; Abrera: estimated from the predictions of the Monbus website; none for the others (Figueres: live times at the stops, from the page its stop signs open) | Calafell: where the GPS says the bus is against its trip in the timetable; Abrera: the delay the Monbus website gives | file, 7 days |  | only Calafell, from its GPS, a file with 5 weeks of totals |
+| Urbans i altres (dades de l'ATM) | Calafell: GPS from HIFE; liO (395, 566, 569): open GTFS-RT GPS (ODbL 1.0); Piera (PIE-*): optional Montferri GPS; Soler i Sauret (L57A/L61A): optional GMV SOAP GPS; ALSA (AND-*/BAL-*/ARAN-*): optional ALSA Catalunya GPS; Abrera: optional Monbus GPS or estimated from Monbus web predictions; Figueres: live stop arrivals from Fisersa | Calafell, liO, Piera, Soler i Sauret, ALSA and Abrera GPS: against the timetable; Abrera web predictions: Monbus delay | file, 7 days |  | only Calafell, from its GPS, a file with 5 weeks of totals |
 | Moventis Sarfa | estimated from the predictions at up to 12 hub stops | only from the predictions at the hub stops, so very few | file, 7 days | 7 days, until 24 December 2026 | none, it gives no real positions |
 | Moventis Costa | estimated from the predictions at up to 6 hub stops | only from the predictions at the hub stops, so very few | file, 7 days | 7 days, until 24 December 2026 | none, it gives no real positions |
 | Moventis Lleida | estimated from the predictions at up to 9 stops, chosen to show both ways of every line, one about every 45 s | predictions against the timetable | file, 7 days | 7 days, until 24 December 2026 | none, it gives no real positions |
 | Moventis TCC | estimated from the predictions at up to 5 hub stops | only from the predictions at the hub stops, so very few | file, 7 days | 7 days, until 24 December 2026 | none, it gives no real positions |
 | Moventis Sarbus Vallès | GPS from the AMB app; else estimated from the predictions at up to 12 hub stops | where the GPS says the bus is against its trip in the timetable, when only one trip fits | file, 7 days |  | from the AMB app's GPS, a file with 5 weeks of totals |
-| Bus Interurbà (Generalitat) | none of its own; GPS from the AMB app for the lines that enter the Barcelona area; estimated from the predictions of its website for Monbus | Monbus: the delay its website gives; the lines in the AMB app: where the GPS says the bus is against its trip in the timetable | file, 7 days | 7 days, until 24 December 2026 | only the lines in the AMB app, a file with 5 weeks of totals |
+| Bus Interurbà (Generalitat) | none of its own; GPS from the AMB app for lines entering Barcelona, plus optional operator GPS for Monbus, TGO, Masats, Autocorb, Montferri Hermanos, Soler i Sauret and ALSA Catalunya; estimated from Monbus web predictions where GPS is absent | Monbus: website or GPS delay; lines with AMB, TGO, Masats, Autocorb, Montferri, Soler i Sauret or ALSA GPS: where the GPS says the bus is against its trip in the timetable | file, 7 days | 7 days, until 24 December 2026 | only the lines in the AMB app, a file with 5 weeks of totals |
 
 ## Where work would help
 
@@ -82,14 +82,14 @@ By provider, those with the most lines without a recorded delay first.
 
 | Provider | Lines without delays | What is missing |
 | --- | --- | --- |
-| Bus Interurbà (Generalitat) | 570 of 570 | The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus is the first with one; what the others have was looked at company by company on 24 and 25 December 2026 (docs/DATA_SOURCES.md, section 3). |
-| TEISA | 88 of 88 | The company publishes its timetables and notices as open data (GitHub), and its app says that it shows the buses: the positions could be added to the same place. Ask TEISA. |
-| Urbans i altres (dades de l'ATM) | 88 of 88 | Town networks with timetables only, except Calafell, Abrera and Figueres; no public source found for the others. |
+| Bus Interurbà (Generalitat) | 570 of 570 | The Generalitat publishes timetables only, so each company needs its own source. Additional operators are opt-in via credentials in `.env` (see docs/DATA_SOURCES.md). |
+| TEISA | 88 of 88 | Open timetables and notices come from TEISA on GitHub; live GPS is opt-in via credentials in `.env`. |
+| Urbans i altres (dades de l'ATM) | 88 of 88 | Town networks with timetables only outside Calafell, liO, Piera, Soler i Sauret, ALSA, Abrera and Figueres. |
 | Moventis Sarbus Vallès | 46 of 46 | It carries the lines the Sarbus timetable (`moventis_sarbus`) does not have. On 24 December 2026 production had them all here, because the published file had lost them; the version after it keeps the last timetable that had them, and with it their delays. |
 | Sagalés | 44 of 265 | The website offers no official feed. Lines with nothing recorded have few buses, or the site never shows them. |
-| TUS Sabadell | 22 of 22 | Its website has arrival times per stop, but the server refuses them to every visitor (403); the app's system is behind a login (GeoActio) and needs permission. |
-| EMT Tarragona | 19 of 19 | Its timetable is of the new network since 25 December 2026, made from the timetables and maps on its website. A live system exists behind a login (Avanza); it needs permission. |
-| TMESA Terrassa | 17 of 17 | A live system exists behind a login (Avanza, GeoActio); it needs permission. |
+| TUS Sabadell | 22 of 22 | Enabled on dev via `ARRIBO_TUS=1` and `TUS_AUTH` in host `.env`. |
+| EMT Tarragona | 19 of 19 | Enabled on dev via `ARRIBO_TARRAGONA_LIVE=1`. No vehicle-position endpoint exists, so positions are estimated. |
+| TMESA Terrassa | 17 of 17 | Enabled on dev via `ARRIBO_TMESA=1` and SIRI credentials in host `.env`. |
 | TMB Metro i Bus | 14 of 114 | Metro L9, L10 and the Montjuïc funicular have no predictions. TMB draws the Bus Turístic with real positions, so it has them; no public one found for the other buses. |
 | Renfe AVE · Avant · Intercity | 12 of 12 | The long-distance feed has been seen running an hour behind; then there are no positions. |
 | Moventis Sarfa | 10 of 29 | No GPS source known. Limited by the pace moventis.es allows. |
@@ -138,7 +138,7 @@ The Generalitat's interurban network is run by many companies. A live source fro
 | Autocars Mario | 4 | 4 |
 | Autocars Martí Pi (AMPSA) | 4 | 4 |
 
-40 more companies have 75 such lines between them; see [gencat_bus](tracking/gencat_bus.md).
+39 more companies have 72 such lines between them; see [gencat_bus](tracking/gencat_bus.md).
 
 ### Vehicles whose line we do not list
 

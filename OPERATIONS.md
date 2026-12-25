@@ -343,12 +343,25 @@ The Go binary does not read `.env` files itself; export variables in the shell o
 | `ARRIBO_GENCAT_BUS` | `1` in compose | Generalitat de Catalunya interurban bus GTFS (requires `ARRIBO_GTFSRT=1`; `app/gencatbus.go`) |
 | `ARRIBO_TEISA` | `1` in compose | TEISA's own open data (GTFS and notices, no key; `app/teisa.go`). Its lines are then listed from there and not from the Generalitat's and the ATM's files; needs `ARRIBO_GTFSRT=1` |
 | `ARRIBO_TARRAGONA` | `1` in compose | EMT Tarragona static GTFS via NAP 1694, or the bundled new network while that file lacks it (requires `ARRIBO_GTFSRT=1` + `NAP_API_KEY`; `app/tarragona.go`) |
+| `ARRIBO_TARRAGONA_LIVE` | `0` in compose (`1` on dev) | Live stop predictions and estimated positions for EMT Tarragona via unauthenticated `ws.emtanemambtu.cat/emtappjsonws.php` (`app/tarragonalive.go`); needs `ARRIBO_TARRAGONA=1` and `ARRIBO_GTFSRT=1` |
 | `ARRIBO_CATALONIA_URBAN` | `1` in compose | Catalonia municipal urban bus networks via NAP 2059/1175 (`app/cataloniaurban.go`) |
 | `ARRIBO_RUBIBUS` | `1` in compose | Real GPS and predictions of Rubíbus from the operator's public website (`app/rubibus.go`); needs `ARRIBO_CATALONIA_URBAN=1` |
 | `ARRIBO_FGC_LIVE` | on | `0` leaves FGC with its timetable only. FGC allows 5,000 requests a day per address and one server uses about 3,900, so the preview has it off (`app/fgcgeotren.go`, `app/fgcbudget.go`) |
 | `ARRIBO_HIFE` | `1` in compose | Real GPS of the Calafell town buses from the operator's public website (`app/hife.go`); needs `ARRIBO_CATALONIA_URBAN=1` |
 | `ARRIBO_FIGUERES` | `1` in compose | Live arrivals at the stops of the Figueres town buses, asked when someone opens one (`app/figueres.go`); needs `ARRIBO_CATALONIA_URBAN=1` |
 | `ARRIBO_MONBUS` | `1` in compose | Predictions of Monbus / La Hispano Igualadina from their public website (`app/monbus.go`); needs `ARRIBO_GENCAT_BUS=1` and `ARRIBO_GTFSRT=1` |
+| `ARRIBO_MONBUS_GPS` / `MONBUS_GPS_AUTH` / `MONBUS_LINES_URL` | `0` in compose (`1` on dev) / unset | Live GPS of Monbus / La Hispano Igualadina (`app/monbusgps.go`); inactive unless `ARRIBO_MONBUS_GPS=1` and `MONBUS_GPS_AUTH` (`user:pass`) are set; optional `MONBUS_LINES_URL` provides exact route-to-line mapping |
+| `ARRIBO_LIO` | `0` in compose (`1` on dev) | Open GTFS-RT GPS for cross-border liO Occitanie lines `LIO-395`, `LIO-566`, `LIO-569` (ODbL 1.0, no credentials; `app/lio.go`); needs `ARRIBO_CATALONIA_URBAN=1` and `ARRIBO_GTFSRT=1` |
+| `ARRIBO_TMESA` / `TMESA_SIRI_ACCOUNT_ID` / `TMESA_SIRI_ACCOUNT_KEY` | `0` in compose (`1` on dev) / unset | Live SIRI 2.0 GPS and stop arrival boards for TMESA Terrassa (`app/tmesa.go`); inactive unless `ARRIBO_TMESA=1` and both SIRI credentials are set |
+| `ARRIBO_TUS` / `TUS_AUTH` | `0` in compose (`1` on dev) / unset | Live stop predictions and estimated positions for TUS Sabadell (`app/tus.go`); inactive unless `ARRIBO_TUS=1` and `TUS_AUTH` (`user:pass`) are set |
+| `ARRIBO_TEISA_LIVE` / `TEISA_LIVE_AUTH` / `TEISA_LIVE_AGENCY_ID` / `TEISA_LIVE_BUS_IDS` | `0` in compose (`1` on dev) / unset (`48`) | Live GPS positions for TEISA Girona/Salt/AVE buses (`app/teisalive.go`); inactive unless `ARRIBO_TEISA_LIVE=1` and `TEISA_LIVE_AUTH` (`user:pass`) are set |
+| `ARRIBO_TGO` / `TGO_API_KEY` / `TGO_ANDROID_CERT` | `0` in compose (`1` on dev) / unset | Live ActioSAE GPS for TGO (Direxis) lines (`app/actiosae.go`); inactive unless `ARRIBO_TGO=1` and both credentials are set |
+| `ARRIBO_MASATS` / `MASATS_API_KEY` / `MASATS_ANDROID_CERT` | `0` in compose (`1` on dev) / unset | Live ActioSAE GPS for Masats (Direxis) lines (`app/actiosae.go`); inactive unless `ARRIBO_MASATS=1` and both credentials are set |
+| `ARRIBO_AUTOCORB` / `AUTOCORB_AUTH` | `0` in compose (`1` on dev) / unset | Live Locactio GPS for Autocorb lines (`app/locactio.go`); inactive unless `ARRIBO_AUTOCORB=1` and `AUTOCORB_AUTH` (`user:pass`) are set |
+| `ARRIBO_MONTFERRI` / `MONTFERRI_AUTH` | `0` in compose (`1` on dev) / unset | Live Locactio GPS for Montferri Hermanos lines including Piera `PIE-*` (`app/locactio.go`); inactive unless `ARRIBO_MONTFERRI=1` and `MONTFERRI_AUTH` (`user:pass`) are set |
+| `ARRIBO_VALDARAN` / `VALDARAN_RTI_AUTH` / `VALDARAN_RTI_DOMAIN` | `0` in compose (`1` on dev) / unset (`1`) | Live stop arrival estimations for Val d'Aran `ARAN-*` lines via `POST apps.alsa.es/gdws/api/rti/` (`app/valdaran.go`); inactive unless `ARRIBO_VALDARAN=1` and `VALDARAN_RTI_AUTH` (`user:pass`) are set |
+| `ARRIBO_SOLER` / `SOLER_PIU_AUTH` | `0` in compose (`1` on dev) / unset | Live GMV SOAP GPS for Soler i Sauret lines in `gencat_bus`, `atm_urban` (`L57A`/`L61A`), and `amb` (`app/soler.go`); inactive unless `ARRIBO_SOLER=1` and `SOLER_PIU_AUTH` (`user:pass`) are set |
+| `ARRIBO_ALSA` / `ALSA_TOKEN_SECRET` / `ALSA_REGION` | `0` in compose (`1` on dev) / unset (`10900`) | Live GPS for ALSA / Alsina Graells Catalunya lines via `POST apps.alsa.es/rest/api/rti/` (`app/alsa.go`); inactive unless `ARRIBO_ALSA=1` and `ALSA_TOKEN_SECRET` are set |
 | `ARRIBO_TMOBILITAT` | `1` in compose | TMB buses in T-mobilitat's open trip updates (`app/tmobilitat.go`); needs `ARRIBO_TMB=1` with its keys |
 | `ARRIBO_RUBIBUS_FILTER` | Built-in filter | Optional semicolon-separated GTFS route filter spec overriding the default Rubíbus filter (`app/cataloniaurban.go`) |
 | `ARRIBO_AMB_VEHICLES` / `AMB_API_KEY` | `1` in compose / unset | AMB app API real GPS for Maresme/Casas lines; inactive unless both are set (`app/ambvehicles.go`) |
@@ -1153,7 +1166,8 @@ run on the way to `main`.
 
 - **Folder:** `/home/server/containers/apps-dave/arribo-dev`, project and
   container `arribo-dev`, from `deploy/dev/compose.yaml`. It has its own `.env`
-  (only the ORS settings and `NAP_API_KEY`) and its own `data/`, which started
+  (`0640`: `ORS_*`, `NAP_API_KEY`, and the operator credentials for the `dev`
+  live feeds — never committed) and its own `data/`, which started
   as a converted copy of production's. Nothing is shared with production except
   the Docker network `arribo_default`, through which the tunnel reaches both.
 - **Cloudflare:** a second hostname on the tunnel `arribo-vps`, and a response
@@ -1163,7 +1177,12 @@ run on the way to `main`.
   `Sec-Fetch-Site: same-origin` header or a referrer on `https://arribo.cat/`,
   so a `curl` needs that header, and browsers that do not send it (Safari
   before 16.4) get no data on the preview.
-- **Live data:** Mataró, Rodalies, FGC and the AMB arrival predictions. Moventis,
+- **Live data:** Mataró, Rodalies, FGC, AMB arrival predictions, Rubíbus,
+  Calafell (HIFE), Figueres, Monbus, and the `dev` feeds enabled in
+  `deploy/dev/compose.yaml` (`ARRIBO_LIO`, `ARRIBO_TMESA`, `ARRIBO_TUS`,
+  `ARRIBO_MONBUS_GPS`, `ARRIBO_TEISA_LIVE`, `ARRIBO_TGO`, `ARRIBO_MASATS`,
+  `ARRIBO_AUTOCORB`, `ARRIBO_MONTFERRI`, `ARRIBO_VALDARAN`, `ARRIBO_TARRAGONA_LIVE`, `ARRIBO_SOLER`, `ARRIBO_ALSA`; credentialed ones stay off unless their
+  keys are in `/home/server/containers/apps-dave/arribo-dev/.env`). Moventis,
   Sagalés, Girona, Reus, TMB, TRAM and the
   unofficial AMB positions are off, because a second poller from the same
   address could get production blocked. The history of those networks stops at the day of the
@@ -1214,6 +1233,20 @@ Run `node scripts/docs_check.js` for relative links and npm script references in
 current guides. Historical ARCHITECTURE prose is not a current contract. Active CI
 workflows in `.github/workflows/ci.yml` (GitHub Actions) and
 `.forgejo/workflows/deploy.yaml` (Forgejo Actions) run Go, Node, and documentation checks
+
+### Host `.env` files and credential handling
+
+All operator keys and Basic/SIRI credentials live strictly outside git in host `.env` files (mode `0640`):
+
+| Environment | Host path on VPS | Compose file |
+| --- | --- | --- |
+| Production (`arribo.cat`) | `/home/server/containers/apps-dave/arribo/.env` | `compose.yaml` |
+| Preview (`dev.arribo.cat`) | `/home/server/containers/apps-dave/arribo-dev/.env` | `deploy/dev/compose.yaml` |
+
+- `.env.example` lists every supported variable name with blank values; `node scripts/docs_check.js` verifies parity between `compose.yaml`, `.env.example`, and this guide.
+- **Quoting:** always single-quote `.env` values that contain `#`, `$`, or `%` (for example `TMESA_SIRI_ACCOUNT_KEY='…'`), because Docker Compose treats unquoted `#` as an inline comment and `$` as variable interpolation.
+- **Reloading after `.env` edits:** Compose only reads `.env` at container creation, so run `docker compose up -d --force-recreate` in the target folder on the VPS (a plain `docker restart` does not reload updated `.env` values).
+- **Local workstation:** keep any operator access notes untracked/excluded in `.git/info/exclude`; never commit credentials or use real values in tests.
 automatically.
 
 Credential values were removed from the agent guide and historical architecture.

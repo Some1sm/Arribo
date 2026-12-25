@@ -4,13 +4,13 @@
 
 `atm_urban`, 88 lines, checked on 2026-12-24. [All providers](../TRACKING.md)
 
-- **Positions:** Calafell: GPS from the HIFE website (unofficial), every 24 s; Abrera: estimated from the predictions of the Monbus website; none for the others (Figueres: live times at the stops, from the page its stop signs open).
-- **Delays:** Calafell: where the GPS says the bus is against its trip in the timetable; Abrera: the delay the Monbus website gives.
+- **Positions:** Calafell: GPS from HIFE; liO (395, 566, 569): open GTFS-RT GPS (ODbL 1.0); Piera (PIE-*): optional Montferri GPS; Soler i Sauret (L57A/L61A): optional GMV SOAP GPS; ALSA (AND-*/BAL-*/ARAN-*): optional ALSA Catalunya GPS; Abrera: optional Monbus GPS or estimated from Monbus web predictions; Figueres: live stop arrivals from Fisersa.
+- **Delays:** Calafell, liO, Piera, Soler i Sauret, ALSA and Abrera GPS: against the timetable; Abrera web predictions: Monbus delay.
 - **Delays kept in:** file, 7 days.
 - **Real speeds:** only Calafell, from its GPS, a file with 5 weeks of totals.
-- **Missing:** Town networks with timetables only, except Calafell, Abrera and Figueres; no public source found for the others.
+- **Missing:** Town networks with timetables only outside Calafell, liO, Piera, Soler i Sauret, ALSA, Abrera and Figueres.
 
-GPS, no delays: 5 · Live source, nothing seen: 1 · Live times on request: 4 · Timetable only: 78
+GPS, no delays: 5 · Live source, nothing seen: 4 · Live times on request: 4 · Timetable only: 75
 
 | Line | Name | Company | Tracked by | GPS seen | Estimated seen | Delays in 7 days | Average (min) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -19,15 +19,15 @@ GPS, no delays: 5 · Live source, nothing seen: 1 · Live times on request: 4 ·
 | L3 (CAL-L3) | Calafell · Línia 3 | HIFE | GPS, no delays | 2026-12-24 |  |  |  |
 | L57A | Barcelona (F. Macià)-Avinyonet per autopista | Soler i Sauret | GPS, no delays | 2026-12-24 |  |  |  |
 | L61A | Barcelona (F.Macià)-St. Vicenç dels Horts per autopista | Soler i Sauret | GPS, no delays | 2026-12-24 |  |  |  |
+| 395 (LIO-395) | Les (Val d'Aran) - Barbazan - Saint-Gaudens | liO Occitanie | Live source, nothing seen |  |  |  |  |
+| 566 (LIO-566) | Bourg Madame - Mont Louis | liO Occitanie | Live source, nothing seen |  |  |  |  |
+| 569 (LIO-569) | Formigueres - Err | liO Occitanie | Live source, nothing seen |  |  |  |  |
 | Bus (ABR-Urbà) | Abrera · Nucli urbà - Estació FGC | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
 | L1 (FIG-L1) | Figueres · Vilatenim - Geriàtric - Vilatenim | Figueres de Serveis | Live times on request |  |  |  |  |
 | L2 (FIG-L2) | Figueres · Sud | Figueres de Serveis | Live times on request |  |  |  |  |
 | L3 (FIG-L3) | Figueres · Nord | Figueres de Serveis | Live times on request |  |  |  |  |
 | L4 (FIG-L4) | Figueres · Pl. del Gra - Méndez Núñez (Bus Elèctric) | Figueres de Serveis | Live times on request |  |  |  |  |
 | 1 (CUB-1) | Cubelles · Velázquez/Dalí - Zona Comercial | HIFE | Timetable only |  |  |  |  |
-| 395 (LIO-395) | Les (Val d'Aran) - Barbazan - Saint-Gaudens | liO Occitanie | Timetable only |  |  |  |  |
-| 566 (LIO-566) | Bourg Madame - Mont Louis | liO Occitanie | Timetable only |  |  |  |  |
-| 569 (LIO-569) | Formigueres - Err | liO Occitanie | Timetable only |  |  |  |  |
 | Bus (AND-And-Bcn I) | Andorra - Barcelona (internacional) | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | Bus (AND-And-Lleida) | Andorra - Lleida (internacional) | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | Bus (AND-Bcn-Andor) | Barcelona - Andorra (internacional) | ALSA (Alsina Graells) | Timetable only |  |  |  |  |

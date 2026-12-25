@@ -140,9 +140,16 @@ Timetables (`src/data/mataro_schedules*.json`), routes and stops (`data/cities/m
 | `ARRIBO_AMB` / `ARRIBO_AMB_VEHICLES` / `AMB_API_KEY` | `1` / `1` / unset | AMB GTFS-RT trip updates (`amb.go`, `noHistory`) & Maresme/Casas live GPS (`ambvehicles.go`, requires `AMB_API_KEY`) |
 | `ARRIBO_TMOBILITAT` / `ARRIBO_HIFE` / `ARRIBO_FIGUERES` / `ARRIBO_MONBUS` | `1` in compose | TMB buses from T-mobilitat's open data (`tmobilitat.go`), Calafell GPS (`hife.go`), Figueres' live stop times (`figueres.go`), Monbus predictions (`monbus.go`) |
 | `ARRIBO_TEISA` | `1` in compose | TEISA's own open data: timetables and notices of its 89 lines, listed instead of the Generalitat's copies (`teisa.go`) |
+| `ARRIBO_LIO` / `ARRIBO_TMESA` / `ARRIBO_TUS` / `ARRIBO_MONBUS_GPS` / `ARRIBO_TEISA_LIVE` / `ARRIBO_TGO` / `ARRIBO_MASATS` / `ARRIBO_AUTOCORB` / `ARRIBO_MONTFERRI` / `ARRIBO_VALDARAN` / `ARRIBO_TARRAGONA_LIVE` / `ARRIBO_SOLER` / `ARRIBO_ALSA` | `0` in compose (`1` on dev) | Additional Catalonia live GPS & prediction feeds (`lio.go`, `tmesa.go`, `tus.go`, `monbusgps.go`, `teisalive.go`, `actiosae.go`, `locactio.go`, `valdaran.go`, `tarragonalive.go`, `soler.go`, `alsa.go`). `ARRIBO_LIO=1` and `ARRIBO_TARRAGONA_LIVE=1` need no key; all others stay inactive unless their matching host `.env` credentials are set (`TMESA_SIRI_ACCOUNT_*`, `TUS_AUTH`, `MONBUS_GPS_AUTH`, `MONBUS_LINES_URL`, `TEISA_LIVE_AUTH`, `TGO_*`, `MASATS_*`, `AUTOCORB_AUTH`, `MONTFERRI_AUTH`, `VALDARAN_RTI_*`, `SOLER_PIU_AUTH`, `ALSA_TOKEN_SECRET`) |
 | `ARRIBO_MCP` / `ARRIBO_MCP_TOKEN` | `1` in compose / unset | Read-only Streamable HTTP MCP endpoint (`/mcp`, `mcp.go`); token requires `Authorization: Bearer` |
 
 The binary does **not** load `.env` — set real environment variables (or Compose `.env`).
+
+**Where credentials live (never commit secrets to git):**
+- **VPS preview (`dev.arribo.cat`):** `/home/server/containers/apps-dave/arribo-dev/.env` (`0640`). Holds `ORS_*`, `NAP_API_KEY`, and the operator credentials for the `dev` feeds above. After editing `.env`, run `cd /home/server/containers/apps-dave/arribo-dev && docker compose up -d --force-recreate` so the container reloads them.
+- **VPS production (`arribo.cat`):** `/home/server/containers/apps-dave/arribo/.env` (`0640`). Holds production keys (`CLOUDFLARE_TUNNEL_TOKEN`, `ORS_*`, `NAP_API_KEY`, `AMB_API_KEY`, `TMB_APP_*`, `TRAM_CLIENT_*`, `ARRIBO_MCP_TOKEN`, and any opt-in operator credentials).
+- **Local workstation:** the operator access ledger is kept locally and excluded from git via `.git/info/exclude` (never stage or commit it). `.env.example` lists every supported variable name with blank values.
+- **Docker Compose `.env` quoting rule:** always wrap credential values containing `#`, `$`, or `%` in single quotes (e.g. `KEY='value#1'`), otherwise Docker Compose strips `#…` as an inline comment or interpolates `$…`. Never log credentials, query keys, or include real values in tests.
 
 `MATARO_SIRI_ACCOUNT_ID` / `MATARO_SIRI_ACCOUNT_KEY` override the SIRI account. They are unset by default, in which case the client falls back to the built-in Avanza well-known values (`Mataro` / `Mataro*WS`) — these are public client defaults shared by every consumer of the portal, not secrets. Unchanged deployments need no configuration.
 
