@@ -84,7 +84,7 @@ So the time at the **next** stop places a vehicle well, and the time at a stop f
 | Girona | A GPS system on TMG's 36 buses was being installed in [2011](https://naciodigital.cat/girona/societat-girona/les-parades-informen-del-bus-en-temps-real.html); no newer source | Times only | Keep estimating; ask the city |
 | Reus | GPS on its buses since [2010](https://www.esmartcity.es/2010/08/06/reus-se-convierte-en-la-primera-ciudad-de-cataluna) | Times only | Keep estimating; ask Reus Transport |
 | Moventis (Lleida, Sarfa, Costa, TCC) | Not confirmed: we found no document that says how it follows its buses | Times only | Keep estimating; ask Moventis |
-| EMT Tarragona | Not known | Timetables and maps on the web, in use since 25 December 2026; waiting times only in its app, after signing in | Ask EMT |
+| EMT Tarragona | Yes: a GPS tracking system on its buses, by its own tenders | Timetables and maps on the web, in use since 25 December 2026; waiting times only in its app, after signing in | Ask EMT |
 
 ## 3. Verified Static-Only / Credential-Walled Catalonia Operators (2026-12-21 Audit; line counts 2026-12-22)
 
@@ -124,6 +124,16 @@ The other town networks (Martorell, Vilafranca, el Vendrell, Berga, Súria, Puig
 | TMESA Terrassa | The town's open data; [Red Terrassa](https://redterrassa.com/ca/mobilitat/tmesa/), an independent website that gathers the town's information | The open data is of February 2025, older than the file in use (NAP 1175, made in September 2025). In 2026 TMESA has announced new timetables for line 3 (30 March) and lines 2, 3, 5 and 8 (5 October), and the local press others for lines 4, 10 and 15 (date not seen); it shows them only on pages its robots.txt closes to programs. Red Terrassa has the timetables of now and asks to be written to before anyone reuses them: [requests/red-terrassa.md](requests/red-terrassa.md) |
 | All of Spain | The list of open feeds that [Transitous](https://github.com/public-transport/transitous/blob/main/feeds/es.json), a public journey planner, keeps on GitHub: 190 sources | Its live feeds in Catalonia are the AMB's, Rodalies', FGC's and Renfe's long distance: all four in use here. No live feed of another Catalan company |
 | Public code (for example [viapeninsula's list of live sources](https://github.com/gariasf/viapeninsula/blob/main/docs/research/live-data-sources.md)) | Whoever else looked for these | They found the same: no public feed of these companies |
+
+**A third look, 25 December 2026, 2:30–3:00**, from other sides: tenders, county councils, and other apps.
+
+| Looked at | Result |
+| --- | --- |
+| [Mobilitat Berguedà](https://mobilitat.bergueda.cat/), of the county council | **It has the GPS of ALSA's buses.** Its own program asks its server for all the trips under way, with position, number plate and ALSA's code of the service, and marks them "posició GPS". Its robots.txt closes that call (`/api/tempsReal/`), so it was not made: ask the council, [requests/consell-comarcal-bergueda.md](requests/consell-comarcal-bergueda.md). Not seen with buses on it: it was Christmas night |
+| Vic's new town network of 1 December 2026, [bus.vic.cat](https://bus.vic.cat/) | Public map with the buses. Its 10 lines were already in use here through Sagalés, who runs them |
+| EMT Tarragona's second website, `emtanemambtu.com`, and its tenders | The website has news only. The buses do have a tracking system: EMT bought [20 more sets](https://cido.diba.cat/contractacio/21035742/subministrament-de-20-equips-monetica-i-sae-lot-1-i-21-equips-videovigilancia-lot-2-per-autobusos-ajuntament-de-tarragona-empresa-municipal-de-transports-publics-de-tarragona-sa-emt) in 2026 and [asked for 15](https://cido.diba.cat/contractacio/22505089/subministrament-de-15-equips-de-monetica-i-sae-lot-1-i-10-equips-de-videovigilancia-lot-2-ajuntament-de-tarragona-empresa-municipal-de-transports-publics-de-tarragona-sa-emt) in November. Nothing says it publishes them |
+| [Transporta'm](https://transportam.cat/en/data-sources), another independent app | In August it announced live buses for Tarragona and Reus before the end of the year. Its list of sources of 10 December has none for Tarragona, and only timetables for Reus |
+| Mobilitat Penedès, `mobilitatpenedes.cat` | Not opened: its robots.txt keeps AI programs out |
 
 **From the audit of 21 December:**
 

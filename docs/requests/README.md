@@ -2,12 +2,13 @@
 
 Written on 24 December 2026, gone over on 25 December, and **not sent**. One for each company whose lines have a timetable only and that publishes nothing live (what was looked at: [DATA_SOURCES.md](../DATA_SOURCES.md), section 3). Fill in the gaps in `[…]` before sending one.
 
-Start with the first: it covers every interurban company at once, also the smaller ones without an email of their own. Then Monbus, whose live times are already in use on part of its lines, and GeoActio's customers (TUS Sabadell, TMESA, Soler i Sauret, Montferri, Autocorb, Olesa, Masats): one yes there may open the others.
+**The shortest way in may be the county council of Berguedà** ([consell-comarcal-bergueda.md](consell-comarcal-bergueda.md)): its website already draws ALSA's buses by GPS, so somebody there knows whom to ask. Then the first of the table: it covers every interurban company at once, also the smaller ones without an email of their own. Then Monbus, whose live times are already in use on part of its lines, and GeoActio's customers (TUS Sabadell, TMESA, Soler i Sauret, Montferri, Autocorb, Olesa, Masats): one yes there may open the others.
 
 | Company | Lines with a timetable only | Email |
 | --- | --- | --- |
 | Generalitat and ATM | every interurban line | [generalitat.md](generalitat.md) |
 | Alsina Graells (Alsa) | 103 | [alsina-graells.md](alsina-graells.md) |
+| Consell Comarcal del Berguedà, for the positions of ALSA's buses there | about 13 of ALSA's | [consell-comarcal-bergueda.md](consell-comarcal-bergueda.md) |
 | Empresa Plana | 82 | [empresa-plana.md](empresa-plana.md) |
 | TEISA | 83 | [teisa.md](teisa.md) |
 | HIFE | 64 | [hife.md](hife.md) |
