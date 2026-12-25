@@ -21,6 +21,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,6 +38,8 @@ const (
 	actioLiveFor   = 15 * time.Minute
 	actioBusMaxAge = 3 * time.Minute
 	actioRoutesAge = 6 * time.Hour
+	actioBoardTTL  = 20 * time.Second
+	actioMaxSnapKm = 0.12
 )
 
 type actioSaeConfig struct {
@@ -124,6 +128,25 @@ type actioRouteSlot struct {
 	buses              []actioBus
 }
 
+type actioStop struct {
+	id, name string
+	lat, lon float64
+}
+
+type actioArrival struct {
+	routeID   string
+	dir       int
+	at        time.Time
+	estimated bool
+}
+
+type actioBoard struct {
+	at   time.Time
+	arrs []actioArrival
+}
+
+func (b actioBoard) when() time.Time { return b.at }
+
 type actioClient struct {
 	cfg     actioSaeConfig
 	baseURL string
@@ -131,12 +154,15 @@ type actioClient struct {
 	cert    string
 	http    *http.Client
 	src     *webSource
+	boards  *answers[actioBoard]
 	fails   pollFailures
 	said    sameAnswers
 
 	mu       sync.Mutex
 	routesAt time.Time
 	slots    []actioRouteSlot
+	stopsAt  time.Time
+	stops    []actioStop
 }
 
 var (
@@ -154,6 +180,7 @@ func newActioClient(cfg actioSaeConfig, baseURL, key, cert string, client *http.
 		cert:    cert,
 		http:    client,
 		src:     src,
+		boards:  newAnswers[actioBoard](actioBoardTTL, 256),
 		said:    sameAnswers{need: 2, age: samePlaceAge},
 	}
 }
@@ -448,6 +475,194 @@ func (c *actioClient) vehicleCounts(now time.Time) feedVehicleCounts {
 	}
 	n := len(c.live("", "both", now))
 	return feedVehicleCounts{Total: n, LiveGps: n}
+}
+
+func (c *actioClient) ensureStops(ctx context.Context, now time.Time) ([]actioStop, error) {
+	c.mu.Lock()
+	if len(c.stops) > 0 && now.Sub(c.stopsAt) < actioRoutesAge {
+		out := c.stops
+		c.mu.Unlock()
+		return out, nil
+	}
+	c.mu.Unlock()
+
+	body, err := c.getJSON(ctx, "/bff/mobile/stop/list", nil)
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Stops []struct {
+			StopID   string          `json:"stopId"`
+			StopName string          `json:"stopName"`
+			StopLat  json.RawMessage `json:"stopLat"`
+			StopLon  json.RawMessage `json:"stopLon"`
+		} `json:"stops"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, errors.New("unexpected stop list")
+	}
+	out := make([]actioStop, 0, len(resp.Stops))
+	for _, s := range resp.Stops {
+		id := strings.TrimSpace(s.StopID)
+		if id == "" {
+			continue
+		}
+		lat, _ := strconv.ParseFloat(parseLocactioStr(s.StopLat), 64)
+		lon, _ := strconv.ParseFloat(parseLocactioStr(s.StopLon), 64)
+		out = append(out, actioStop{id: id, name: strings.TrimSpace(s.StopName), lat: lat, lon: lon})
+	}
+	c.mu.Lock()
+	c.stops = out
+	c.stopsAt = now
+	c.mu.Unlock()
+	return out, nil
+}
+
+func (c *actioClient) resolveStopID(ctx context.Context, stop rtLineStop, now time.Time) string {
+	stops, err := c.ensureStops(ctx, now)
+	if err == nil && len(stops) > 0 {
+		for _, want := range []string{strings.TrimSpace(stop.StopCode), strings.TrimSpace(stop.ID)} {
+			if want == "" {
+				continue
+			}
+			for _, s := range stops {
+				if s.id == want {
+					return s.id
+				}
+			}
+		}
+		bestID, bestScore := "", actioMaxSnapKm
+		for _, s := range stops {
+			if noPosition(s.lat, s.lon) {
+				continue
+			}
+			km := haversineKm(stop.Lat, stop.Lon, s.lat, s.lon)
+			if km > actioMaxSnapKm {
+				continue
+			}
+			score := km
+			if monbusNameShare(stop.Name, s.name) >= 0.5 {
+				score *= 0.5
+			}
+			if score < bestScore {
+				bestScore, bestID = score, s.id
+			}
+		}
+		if bestID != "" {
+			return bestID
+		}
+	}
+	if sc := strings.TrimSpace(stop.StopCode); sc != "" {
+		return sc
+	}
+	return strings.TrimSpace(stop.ID)
+}
+
+func parseActioArrivals(body []byte, now time.Time) ([]actioArrival, error) {
+	if len(strings.TrimSpace(string(body))) == 0 {
+		return nil, nil
+	}
+	var rows []struct {
+		DirectionID   string `json:"directionId"`
+		ArrivalTime   string `json:"arrivalTime"`
+		Minutes       *int   `json:"arrivalTimeMinutes"`
+		IsEstimated   bool   `json:"isEstimated"`
+		HasAssignment bool   `json:"hasAssignment"`
+		VehicleID     string `json:"vehicleId"`
+		Route         struct {
+			RouteID        string `json:"routeId"`
+			RouteShortName string `json:"routeShortName"`
+		} `json:"route"`
+	}
+	if err := json.Unmarshal(body, &rows); err != nil {
+		return nil, errors.New("unexpected arrivals answer")
+	}
+	out := make([]actioArrival, 0, len(rows))
+	for _, r := range rows {
+		live := r.IsEstimated || r.HasAssignment || strings.TrimSpace(r.VehicleID) != ""
+		if !live {
+			continue
+		}
+		rid := strings.TrimSpace(r.Route.RouteID)
+		if rid == "" {
+			rid = strings.TrimSpace(r.Route.RouteShortName)
+		}
+		if rid == "" {
+			continue
+		}
+		at, ok := parseTmesaTime(r.ArrivalTime)
+		if !ok && r.Minutes != nil && *r.Minutes >= 0 && *r.Minutes <= 180 {
+			at, ok = now.Add(time.Duration(*r.Minutes)*time.Minute), true
+		}
+		if !ok || at.Before(now.Add(-time.Minute)) || at.After(now.Add(3*time.Hour)) {
+			continue
+		}
+		dir := -1
+		if d := strings.TrimSpace(r.DirectionID); d == "0" || d == "1" {
+			dir = int(d[0] - '0')
+		}
+		out = append(out, actioArrival{routeID: rid, dir: dir, at: at, estimated: true})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].at.Before(out[j].at) })
+	return out, nil
+}
+
+func (c *actioClient) liveDepartures(ctx context.Context, op *rtCatalogOp, stop rtLineStop, code, direction string, now time.Time) *Obj {
+	if c == nil {
+		return nil
+	}
+	rctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	stopID := c.resolveStopID(rctx, stop, now)
+	if stopID == "" {
+		return nil
+	}
+	board, ok := c.boards.get(ctx, stopID, now, func() (actioBoard, time.Duration, bool) {
+		body, err := c.getJSON(rctx, "/bff/mobile/arrivals/"+url.PathEscape(stopID), nil)
+		if err != nil {
+			sourcesHealth.note(ctx, c.cfg.health, err, now)
+			return actioBoard{}, actioBoardTTL, false
+		}
+		arrs, err := parseActioArrivals(body, now)
+		sourcesHealth.note(ctx, c.cfg.health, err, now)
+		return actioBoard{at: now, arrs: arrs}, actioBoardTTL, err == nil
+	})
+	if !ok {
+		return nil
+	}
+	var expected []time.Time
+	for _, a := range board.arrs {
+		line := c.resolveLine(op, a.routeID)
+		if line == "" {
+			line = a.routeID
+		}
+		if !strings.EqualFold(line, code) {
+			continue
+		}
+		if a.dir >= 0 && !onDirection(a.dir, direction) {
+			continue
+		}
+		if a.at.After(now.Add(-30 * time.Second)) {
+			expected = append(expected, a.at)
+		}
+	}
+	return forecastBoard(ctx, gencatBusAgencyID, code, direction, stop, expected, c.cfg.sourceName, c.cfg.attribution, now)
+}
+
+func (cfg actioSaeConfig) followsLine(agencyID, code string) bool {
+	if agencyID != gencatBusAgencyID || !cfg.enabled() {
+		return false
+	}
+	op := catalogOp(gencatBusAgencyID)
+	if op == nil {
+		return false
+	}
+	for i := range op.Lines {
+		if op.Lines[i].Code == code {
+			return cfg.matchSubAgency(op.Lines[i].SubAgency)
+		}
+	}
+	return false
 }
 
 func startActioPoller(cfg actioSaeConfig, dst *atomic.Pointer[actioClient], src *webSource) (stop func()) {

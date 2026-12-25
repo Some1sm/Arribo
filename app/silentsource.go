@@ -34,6 +34,7 @@ const (
 	srcMasats    = "masats"
 	srcAutocorb  = "autocorb"
 	srcMontferri = "montferri"
+	srcValdaran  = "valdaran"
 	// It answers, with what it said long ago.
 	oldAnswers = "/old"
 )

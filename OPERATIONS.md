@@ -358,6 +358,7 @@ The Go binary does not read `.env` files itself; export variables in the shell o
 | `ARRIBO_MASATS` / `MASATS_API_KEY` / `MASATS_ANDROID_CERT` | `0` in compose (`1` on dev) / unset | Live ActioSAE GPS for Masats (Direxis) lines (`app/actiosae.go`); inactive unless `ARRIBO_MASATS=1` and both credentials are set |
 | `ARRIBO_AUTOCORB` / `AUTOCORB_AUTH` | `0` in compose (`1` on dev) / unset | Live Locactio GPS for Autocorb lines (`app/locactio.go`); inactive unless `ARRIBO_AUTOCORB=1` and `AUTOCORB_AUTH` (`user:pass`) are set |
 | `ARRIBO_MONTFERRI` / `MONTFERRI_AUTH` | `0` in compose (`1` on dev) / unset | Live Locactio GPS for Montferri Hermanos lines including Piera `PIE-*` (`app/locactio.go`); inactive unless `ARRIBO_MONTFERRI=1` and `MONTFERRI_AUTH` (`user:pass`) are set |
+| `ARRIBO_VALDARAN` / `VALDARAN_RTI_AUTH` / `VALDARAN_RTI_DOMAIN` | `0` in compose (`1` on dev) / unset (`1`) | Live stop arrival estimations for Val d'Aran `ARAN-*` lines via `POST apps.alsa.es/gdws/api/rti/` (`app/valdaran.go`); inactive unless `ARRIBO_VALDARAN=1` and `VALDARAN_RTI_AUTH` (`user:pass`) are set |
 | `ARRIBO_TMOBILITAT` | `1` in compose | TMB buses in T-mobilitat's open trip updates (`app/tmobilitat.go`); needs `ARRIBO_TMB=1` with its keys |
 | `ARRIBO_RUBIBUS_FILTER` | Built-in filter | Optional semicolon-separated GTFS route filter spec overriding the default Rubíbus filter (`app/cataloniaurban.go`) |
 | `ARRIBO_AMB_VEHICLES` / `AMB_API_KEY` | `1` in compose / unset | AMB app API real GPS for Maresme/Casas lines; inactive unless both are set (`app/ambvehicles.go`) |
@@ -1177,7 +1178,7 @@ run on the way to `main`.
   Calafell (HIFE), Figueres, Monbus, and the `dev` feeds enabled in
   `deploy/dev/compose.yaml` (`ARRIBO_LIO`, `ARRIBO_TMESA`, `ARRIBO_TUS`,
   `ARRIBO_MONBUS_GPS`, `ARRIBO_TEISA_LIVE`, `ARRIBO_TGO`, `ARRIBO_MASATS`,
-  `ARRIBO_AUTOCORB`, `ARRIBO_MONTFERRI`; credentialed ones stay off unless their
+  `ARRIBO_AUTOCORB`, `ARRIBO_MONTFERRI`, `ARRIBO_VALDARAN`; credentialed ones stay off unless their
   keys are in `/home/server/containers/apps-dave/arribo-dev/.env`). Moventis,
   Sagalés, Girona, Reus, TMB, TRAM and the
   unofficial AMB positions are off, because a second poller from the same

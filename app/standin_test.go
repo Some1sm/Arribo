@@ -83,6 +83,7 @@ var standSources = []standSource{
 	{"masats", []string{masatsHost}, "", (*standView).actioSae, 2},
 	{"autocorb", []string{autocorbHost}, "", (*standView).locactio, 2},
 	{"montferri", []string{montferriHost}, "", (*standView).locactio, 2},
+	{"valdaran", []string{valdaranHost}, "", (*standView).valdaran, 2},
 	{"figueres", []string{figueresHost}, "", (*standView).figueres, 1},
 	{"nominatim", []string{"nominatim.openstreetmap.org"}, "", (*standView).nominatim, 1},
 	{"photon", []string{"photon.komoot.io"}, "", (*standView).photon, 1},

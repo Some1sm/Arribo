@@ -711,6 +711,12 @@ func (v *standView) actioSae(r *http.Request, _ string) *standAnswer {
 	if strings.Contains(r.URL.Path, "route/list") {
 		return standJSON(obj{"routes": []obj{{"routeId": "L67"}}})
 	}
+	if strings.Contains(r.URL.Path, "stop/list") {
+		return standJSON(obj{"stops": []obj{}})
+	}
+	if strings.Contains(r.URL.Path, "arrivals/") {
+		return standJSON([]obj{})
+	}
 	return standJSON(obj{"gpsPositions": []obj{}})
 }
 
@@ -719,6 +725,17 @@ func (v *standView) locactio(r *http.Request, _ string) *standAnswer {
 		return standJSON(obj{"status": 0, "success": true, "message": []obj{{"route_id": "e8"}}})
 	}
 	return standJSON(obj{"status": 0, "success": true, "message": []obj{}})
+}
+
+func (v *standView) valdaran(r *http.Request, _ string) *standAnswer {
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/authenticate"):
+		return standJSON(obj{"errorId": 0, "sessionKey": "standin-session"})
+	case strings.HasSuffix(r.URL.Path, "/getAllStops"):
+		return standJSON(obj{"errorId": 0, "stops": []obj{}})
+	default:
+		return standJSON(obj{"errorId": 0, "estimations": []obj{}})
+	}
 }
 
 func (v *standView) figueres(r *http.Request, _ string) *standAnswer {

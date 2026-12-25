@@ -245,6 +245,9 @@ func someLinesLive(agencyID string) string {
 		if montferriEnabled() {
 			from = append(from, montferriConfig.attribution)
 		}
+		if valdaranEnabled() {
+			from = append(from, valdaranAttribution)
+		}
 		if os.Getenv("ARRIBO_AMB_VEHICLES") == "1" && os.Getenv("AMB_API_KEY") != "" {
 			from = append(from, ambGpsAttribution)
 		}

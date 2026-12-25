@@ -98,6 +98,9 @@ services:
       - AUTOCORB_AUTH=${AUTOCORB_AUTH:-}
       - ARRIBO_MONTFERRI=${ARRIBO_MONTFERRI:-0}
       - MONTFERRI_AUTH=${MONTFERRI_AUTH:-}
+      - ARRIBO_VALDARAN=${ARRIBO_VALDARAN:-0}
+      - VALDARAN_RTI_AUTH=${VALDARAN_RTI_AUTH:-}
+      - VALDARAN_RTI_DOMAIN=${VALDARAN_RTI_DOMAIN:-1}
       # TMB buses from T-mobilitat's open data: delays and estimated positions, one file a minute (app/tmobilitat.go). Needs ARRIBO_TMB.
       - ARRIBO_TMOBILITAT=${ARRIBO_TMOBILITAT:-1}
       # TRAM Barcelona Trambaix + Trambesòs (OAuth GTFS-RT trip updates, no history; app/tram.go). Needs ARRIBO_GTFSRT + TRAM_CLIENT_*.

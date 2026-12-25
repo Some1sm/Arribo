@@ -380,6 +380,87 @@ func TestActioSaeTgoAndMasats(t *testing.T) {
 	}
 }
 
+func TestActioSaeLiveStopArrivals(t *testing.T) {
+	now := time.Date(2026, 12, 25, 15, 0, 0, 0, time.UTC)
+	op := &rtCatalogOp{
+		AgencyID: gencatBusAgencyID,
+		Lines:    []rtRoute{{Code: "L0085", Name: "(L67) Castellbisbal - Barcelona", SubAgency: "Transportes Generales de Olesa"}},
+		Profiles: map[string]*rtLineProfile{},
+	}
+	rtCatalog.Store(gencatBusAgencyID, op)
+	defer rtCatalog.Delete(gencatBusAgencyID)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Android-Package") != "com.geoactio.tgo" || r.Header.Get("X-Android-Cert") != "CERT" || r.URL.Query().Get("key") != "K" {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/stop/list") {
+			_, _ = w.Write([]byte(`{"stops":[{"stopId":"201376","stopName":"Pl. Lluís Companys","stopLat":"41.478053","stopLon":"1.982312"}]}`))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/arrivals/201376") {
+			_, _ = w.Write([]byte(`[
+			  {"directionId":"0","route":{"routeId":"L67","routeShortName":"L67"},"arrivalTime":"2026-12-25T15:08:00.000Z","arrivalTimeMinutes":8,"isEstimated":true,"vehicleId":"505"},
+			  {"directionId":"0","route":{"routeId":"L67","routeShortName":"L67"},"arrivalTime":"2026-12-25T16:00:00.000Z","arrivalTimeMinutes":60,"isEstimated":false,"hasAssignment":false,"vehicleId":null}
+			]`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	c := newActioClient(tgoConfig, srv.URL, "K", "CERT", srv.Client(), &tgoSource)
+	board := c.liveDepartures(context.Background(), op, rtLineStop{ID: "OTHER", Name: "Pl. Lluís Companys", Lat: 41.47805, Lon: 1.98231}, "L0085", "0", now)
+	if board == nil || len(board.Arr("departures")) != 1 {
+		t.Fatalf("expected 1 live estimated arrival (filtering theoretical row), got %v", board)
+	}
+}
+
+func TestValdaranLiveStopEstimations(t *testing.T) {
+	now := time.Date(2026, 12, 25, 15, 0, 0, 0, madrid)
+	authCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method", http.StatusMethodNotAllowed)
+			return
+		}
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/authenticate"):
+			authCalls++
+			_, _ = w.Write([]byte(`{"errorId":0,"sessionKey":"sk-1","domain":{"id":1,"name":"VALLE DE ARAN"}}`))
+		case strings.HasSuffix(r.URL.Path, "/getAllStops"):
+			// Baqueira in radians: 42.70014 deg = 0.74525802 rad, 0.92929 deg = 0.0162191 rad.
+			_, _ = w.Write([]byte(`{"errorId":0,"stops":[{"id":1,"name":"BAQUEIRA","latitude":0.74525802,"longitude":0.0162191}]}`))
+		case strings.HasSuffix(r.URL.Path, "/getEstimations"):
+			_, _ = w.Write([]byte(`{"errorId":0,"estimations":[{"name":"BAQUEIRA-LES","destinationName":"LES","arrivalTime":"7"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("ARRIBO_VALDARAN", "1")
+	t.Setenv("ARRIBO_CATALONIA_URBAN", "1")
+	t.Setenv("VALDARAN_RTI_AUTH", "testuser:testpass")
+
+	c := newValdaranClient(srv.URL, "testuser", "testpass", 1, srv.Client())
+	valdaranLive.Store(c)
+	defer valdaranLive.Store(nil)
+
+	board := valdaranLiveDepartures(context.Background(), rtLineStop{ID: "BLB_1", Name: "Baqueira", Lat: 42.70014, Lon: 0.92929}, "ARAN-Bau-Bos", "0", now)
+	if board == nil || len(board.Arr("departures")) != 1 {
+		t.Fatalf("valdaranLiveDepartures: got %v", board)
+	}
+	if authCalls != 1 {
+		t.Errorf("expected 1 authenticate call (cached session), got %d", authCalls)
+	}
+	t.Setenv("VALDARAN_RTI_AUTH", "")
+	if valdaranEnabled() {
+		t.Error("valdaranEnabled must be false without VALDARAN_RTI_AUTH")
+	}
+}
+
 func TestLocactioAutocorbAndMontferri(t *testing.T) {
 	now := time.Date(2026, 12, 25, 14, 50, 0, 0, madrid)
 	gencatOp := &rtCatalogOp{

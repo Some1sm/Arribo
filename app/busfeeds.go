@@ -268,10 +268,13 @@ func init() { // the rows lead back to busFeeds
 		{
 			id: "tgo", name: "TGO (Direxis) GPS",
 			start: startTgoPoller, on: func() bool { return tgoLive.Load() != nil },
-			follows: func(agencyID, code string) bool { return false }, health: srcTgo,
+			follows: tgoConfig.followsLine, health: srcTgo,
 			line: func(l busLine) ([]any, int, string, bool) {
 				buses, ok := tgoLive.Load().lineBuses(l.op, l.route(), l.direction, l.now)
 				return buses, 0, tgoConfig.sourceName, ok
+			},
+			board: func(ctx context.Context, l busLine, stop rtLineStop) *Obj {
+				return tgoLive.Load().liveDepartures(ctx, l.op, stop, l.code, l.direction, l.now)
 			},
 			all:   func(now time.Time, box *trainBox) []any { return tgoLive.Load().allVehicles(now, box) },
 			count: func(now time.Time) feedVehicleCounts { return tgoLive.Load().vehicleCounts(now) },
@@ -279,10 +282,13 @@ func init() { // the rows lead back to busFeeds
 		{
 			id: "masats", name: "Masats (Direxis) GPS",
 			start: startMasatsPoller, on: func() bool { return masatsLive.Load() != nil },
-			follows: func(agencyID, code string) bool { return false }, health: srcMasats,
+			follows: masatsConfig.followsLine, health: srcMasats,
 			line: func(l busLine) ([]any, int, string, bool) {
 				buses, ok := masatsLive.Load().lineBuses(l.op, l.route(), l.direction, l.now)
 				return buses, 0, masatsConfig.sourceName, ok
+			},
+			board: func(ctx context.Context, l busLine, stop rtLineStop) *Obj {
+				return masatsLive.Load().liveDepartures(ctx, l.op, stop, l.code, l.direction, l.now)
 			},
 			all:   func(now time.Time, box *trainBox) []any { return masatsLive.Load().allVehicles(now, box) },
 			count: func(now time.Time) feedVehicleCounts { return masatsLive.Load().vehicleCounts(now) },
@@ -368,6 +374,14 @@ func init() { // the rows lead back to busFeeds
 			follows: figueresBoard, health: srcFigueres,
 			board: func(ctx context.Context, l busLine, stop rtLineStop) *Obj {
 				return figueresLiveDepartures(ctx, stop, l.code, l.direction, l.now)
+			},
+		},
+		{
+			// Val d'Aran (ALSA) live stop arrival estimations, asked on demand.
+			start: startValdaranFeed, on: func() bool { return valdaranLive.Load() != nil },
+			follows: valdaranBoardFollows, health: srcValdaran,
+			board: func(ctx context.Context, l busLine, stop rtLineStop) *Obj {
+				return valdaranLiveDepartures(ctx, stop, l.code, l.direction, l.now)
 			},
 		},
 	}
