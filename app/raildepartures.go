@@ -498,6 +498,11 @@ func railDeparturesResponse(info operatorInfo, stop rtLineStop, sched []any, sna
 				depObj.Set("accessible", *acc)
 			}
 		}
+		if snap != nil && snap.Units != nil && !cancelled {
+			if u := fgcUnitForDeparture(snap.Units, trip, jsString(depObj.Get("vehicleId")), now); u != nil {
+				depObj.Set("unit", u)
+			}
+		}
 		if !isRT && !cancelled && !running[trip] {
 			unseen.missing(o, depObj)
 		}

@@ -328,3 +328,30 @@ it('a measured position that is minutes old says its age, not "live"', () => {
   expect(badge(300).textContent).toMatch(/^\D*5 min/);
   expect(badge(300).className).toContain('estimated');
 });
+
+it('shows FGC crowding band and per-car occupancy badges in train popups', () => {
+  const root = dom(trainPopupHtml({
+    agencyId: 'fgc',
+    lineCode: 'S2',
+    label: '112.01',
+    ageSec: 15,
+    unit: {
+      series: '112',
+      occupancyPercent: 45,
+      occupancyBand: 'medium',
+      cars: [
+        { car: 'M1', percent: 20, band: 'low' },
+        { car: 'MI', percent: 75, band: 'high' },
+      ],
+    },
+  }, { id: 'fgc', name: 'FGC' }));
+  const chip = root.querySelector('.occ-chip');
+  expect(chip?.className).toContain('occ-medium');
+  expect(chip?.textContent).toContain('45%');
+  const cars = [...root.querySelectorAll('.occ-car')];
+  expect(cars).toHaveLength(2);
+  expect(cars[0]!.className).toContain('occ-low');
+  expect(cars[0]!.textContent).toBe('M1 20%');
+  expect(cars[1]!.className).toContain('occ-high');
+  expect(cars[1]!.textContent).toBe('MI 75%');
+});

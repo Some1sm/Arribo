@@ -29,8 +29,14 @@ func TestParseGeotren(t *testing.T) {
 		t.Fatalf("units: %+v", units)
 	}
 	o := fgcUnitJSON(units, "1f2cc5fd027c", at.Add(time.Minute))
-	if o == nil || o.Get("series") != "112" || o.Get("occupancyPercent") != 37.0 || len(o.Get("cars").([]any)) != 3 {
+	if o == nil || o.Get("series") != "112" || o.Get("occupancyPercent") != 37.0 || o.Get("occupancyBand") != "medium" || len(o.Get("cars").([]any)) != 3 {
 		t.Errorf("unit: %s", toJSON(o))
+	}
+	if mi := o.Get("cars").([]any)[1].(*Obj); mi.Get("car") != "MI" || mi.Get("percent") != 39.0 || mi.Get("band") != "medium" {
+		t.Errorf("MI car band missing: %s", toJSON(mi))
+	}
+	if byTrip := fgcUnitForDeparture(units, "6c4b|6a2d", "", at.Add(time.Minute)); byTrip == nil || byTrip.Get("occupancyBand") != "medium" {
+		t.Errorf("fgcUnitForDeparture by tripId failed: %s", toJSON(byTrip))
 	}
 	if fgcUnitJSON(units, "1f2cc5fd027c", at.Add(fgcGeotrenMaxAge+time.Second)) != nil {
 		t.Errorf("an old record is not shown")

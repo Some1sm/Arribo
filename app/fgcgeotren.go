@@ -43,12 +43,14 @@ var reFgcNextStop = regexp.MustCompile(`"parada"\s*:\s*"([^"]+)"`)
 
 // fgcCar is one car's occupancy as FGC reports it.
 type fgcCar struct {
-	Car     string // FGC's car code, upper case (MI, RI, M1, M2...)
-	Percent float64
+	Car     string  // FGC's car code, upper case (MI, RI, M1, M2...)
+	Percent float64 // 0..200 (-1 when percent was not reported)
+	Tram    int     // FGC's discrete band: 1=low, 2=medium, 3=high (0 when absent)
 }
 
 // fgcUnit is what Geotren says about one train.
 type fgcUnit struct {
+	TripID      string
 	Series      string
 	Cars        []fgcCar
 	OnTime      *bool
@@ -58,6 +60,35 @@ type fgcUnit struct {
 	Destination string
 	Dir         string
 	At          time.Time // when it was fetched
+}
+
+func fgcTramBand(tram int) string {
+	switch tram {
+	case 1:
+		return "low"
+	case 2:
+		return "medium"
+	case 3:
+		return "high"
+	default:
+		return ""
+	}
+}
+
+func parseFgcTram(v any) int {
+	switch x := v.(type) {
+	case string:
+		n, err := strconv.Atoi(strings.TrimSpace(x))
+		if err == nil && n >= 1 && n <= 3 {
+			return n
+		}
+	case float64:
+		n := int(x)
+		if float64(n) == x && n >= 1 && n <= 3 {
+			return n
+		}
+	}
+	return 0
 }
 
 // parseGeotren reads a records answer into units by vehicle id (ut).
@@ -75,6 +106,9 @@ func parseGeotren(b []byte, at time.Time) (map[string]fgcUnit, error) {
 			continue
 		}
 		u := fgcUnit{At: at}
+		if tid, ok := rec["id"].(string); ok {
+			u.TripID = strings.TrimSpace(tid)
+		}
 		u.Series, _ = rec["tipus_unitat"].(string)
 		if st, ok := rec["estacionat_a"].(string); ok {
 			u.StoppedAt = strings.TrimSpace(st)
@@ -102,17 +136,49 @@ func parseGeotren(b []byte, at time.Time) (map[string]fgcUnit, error) {
 		u.Origin, _ = rec["origen"].(string)
 		u.Destination, _ = rec["desti"].(string)
 		u.Dir, _ = rec["dir"].(string)
+		carsByName := map[string]*fgcCar{}
+		getCar := func(name string) *fgcCar {
+			c, ok := carsByName[name]
+			if !ok {
+				c = &fgcCar{Car: name, Percent: -1}
+				carsByName[name] = c
+			}
+			return c
+		}
 		for k, v := range rec {
-			if !strings.HasPrefix(k, "ocupacio_") || !strings.HasSuffix(k, "_percent") {
+			if !strings.HasPrefix(k, "ocupacio_") {
 				continue
 			}
-			s, _ := v.(string)
-			p, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-			if err != nil || p < 0 || p > 200 {
-				continue
+			switch {
+			case strings.HasSuffix(k, "_percent"):
+				var p float64
+				var ok bool
+				switch x := v.(type) {
+				case string:
+					if pf, err := strconv.ParseFloat(strings.TrimSpace(x), 64); err == nil {
+						p, ok = pf, true
+					}
+				case float64:
+					p, ok = x, true
+				}
+				if !ok || p < 0 || p > 200 {
+					continue
+				}
+				car := strings.ToUpper(strings.TrimSuffix(strings.TrimPrefix(k, "ocupacio_"), "_percent"))
+				getCar(car).Percent = p
+			case strings.HasSuffix(k, "_tram"):
+				tram := parseFgcTram(v)
+				if tram == 0 {
+					continue
+				}
+				car := strings.ToUpper(strings.TrimSuffix(strings.TrimPrefix(k, "ocupacio_"), "_tram"))
+				getCar(car).Tram = tram
 			}
-			car := strings.ToUpper(strings.TrimSuffix(strings.TrimPrefix(k, "ocupacio_"), "_percent"))
-			u.Cars = append(u.Cars, fgcCar{Car: car, Percent: p})
+		}
+		for _, c := range carsByName {
+			if c.Percent >= 0 || c.Tram > 0 {
+				u.Cars = append(u.Cars, *c)
+			}
 		}
 		sort.Slice(u.Cars, func(i, j int) bool { return u.Cars[i].Car < u.Cars[j].Car })
 		out[ut] = u
@@ -163,26 +229,40 @@ func (p *rtPoller) pollGeotren(ctx context.Context) error {
 	return nil
 }
 
-// fgcUnitJSON is the additive "unit" key of an FGC train (nil when Geotren
-// has no fresh record for it): the series, per-car occupancy, punctuality,
-// docked station, and remaining stop sequence as FGC reports them.
-func fgcUnitJSON(units map[string]fgcUnit, vehicleID string, now time.Time) *Obj {
-	u, ok := units[vehicleID]
-	if !ok || vehicleID == "" || now.Sub(u.At) > fgcGeotrenMaxAge {
+// fgcUnitObj formats one fresh fgcUnit as the additive "unit" JSON object.
+func fgcUnitObj(u fgcUnit, now time.Time) *Obj {
+	if now.Sub(u.At) > fgcGeotrenMaxAge {
 		return nil
 	}
 	cars := []any{}
-	sum := 0.0
+	pctSum, pctN := 0.0, 0
+	tramSum, tramN := 0, 0
 	for _, c := range u.Cars {
-		cars = append(cars, O("car", c.Car, "percent", c.Percent))
-		sum += c.Percent
+		co := O("car", c.Car)
+		if c.Percent >= 0 {
+			co.Set("percent", c.Percent)
+			pctSum += c.Percent
+			pctN++
+		}
+		if band := fgcTramBand(c.Tram); band != "" {
+			co.Set("band", band)
+			tramSum += c.Tram
+			tramN++
+		}
+		cars = append(cars, co)
 	}
 	var mean any
-	if len(u.Cars) > 0 {
-		mean = jsRound(sum / float64(len(u.Cars)))
+	if pctN > 0 {
+		mean = jsRound(pctSum / float64(pctN))
 	}
 	o := O("series", strOrNil(u.Series), "occupancyPercent", mean, "cars", cars,
 		"observedAt", float64(u.At.UnixMilli()), "source", "fgc_geotren")
+	if tramN > 0 {
+		avgTram := int(jsRound(float64(tramSum) / float64(tramN)))
+		if band := fgcTramBand(avgTram); band != "" {
+			o.Set("occupancyBand", band)
+		}
+	}
 	if u.OnTime != nil {
 		o.Set("onTime", *u.OnTime)
 	}
@@ -203,4 +283,38 @@ func fgcUnitJSON(units map[string]fgcUnit, vehicleID string, now time.Time) *Obj
 		o.Set("destination", u.Destination)
 	}
 	return o
+}
+
+// fgcUnitJSON is the additive "unit" key of an FGC train (nil when Geotren
+// has no fresh record for it): the series, per-car occupancy, punctuality,
+// docked station, and remaining stop sequence as FGC reports them.
+func fgcUnitJSON(units map[string]fgcUnit, vehicleID string, now time.Time) *Obj {
+	if vehicleID == "" {
+		return nil
+	}
+	u, ok := units[vehicleID]
+	if !ok {
+		return nil
+	}
+	return fgcUnitObj(u, now)
+}
+
+// fgcUnitForDeparture matches an FGC departure by vehicle id first, then by
+// Geotren trip id (rec["id"]).
+func fgcUnitForDeparture(units map[string]fgcUnit, tripID, vehicleID string, now time.Time) *Obj {
+	if len(units) == 0 {
+		return nil
+	}
+	if u := fgcUnitJSON(units, vehicleID, now); u != nil {
+		return u
+	}
+	if tripID == "" {
+		return nil
+	}
+	for _, u := range units {
+		if u.TripID == tripID {
+			return fgcUnitObj(u, now)
+		}
+	}
+	return nil
 }

@@ -1,6 +1,7 @@
 /** The rows of a departures board (target card list, station board and stop dialog). */
 import { createMemo, For, Show } from 'solid-js';
 import { t } from '../../../../shared/i18n/runtime';
+import { occupancyView } from '../../../../shared/occupancy';
 import { formatCoordAttr } from '../../../../shared/coords';
 import type { Vehicle } from '../../../../shared/api/line';
 import { vehicleKey } from '../../../../shared/api/line';
@@ -33,6 +34,7 @@ export function DepartureRows(props: RowsProps) {
 function DepartureRow(props: RowsProps & { dep: BoardDeparture; index: number }) {
   const model = createMemo(() => departureModel(props.dep, { index: props.index }));
   const platform = createMemo(() => platformChip(props.dep));
+  const occ = createMemo(() => occupancyView(props.dep.unit));
   const bus = createMemo(() => (isTracked(props.dep) ? props.resolve(props.dep, props.index) : null));
   const link = createMemo(() => {
     const found = bus();
@@ -100,6 +102,9 @@ function DepartureRow(props: RowsProps & { dep: BoardDeparture; index: number })
           <Show when={props.dep.mayNotRun}><span class="replacement-bus">{t('service.mayNotRun')}</span></Show>
           <Show when={props.dep.accessible === true}>
             <span class="dep-accessible" title={t('dep.accessibleTitle')} aria-label={t('dep.accessibleTitle')}>♿ {t('dep.accessible')}</span>
+          </Show>
+          <Show when={occ()}>
+            {(o) => <span class={`occ-chip ${o().className}`} title={o().title}>{o().shortText}</span>}
           </Show>
           <Show when={model().turnaround}>{(late) => <span class="dep-turnaround-late" title={late().title}>{late().text}</span>}</Show>
           <Show when={model().usual}>{(late) => <span class="dep-usual-late" title={late().title}>{late().text}</span>}</Show>

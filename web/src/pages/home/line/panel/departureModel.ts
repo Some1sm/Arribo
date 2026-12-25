@@ -3,6 +3,7 @@
  * "estimated" or "timetable", and an unknown delay is never "on time".
  */
 import type { Departure } from '../../../../shared/api/line';
+import type { TrainUnit } from '../../../../shared/occupancy';
 import { catalanTime } from '../../../../shared/catalanTime';
 import { formatTimeHHMM, timeStringToSeconds } from '../../../../shared/format';
 import { t } from '../../../../shared/i18n/runtime';
@@ -28,6 +29,7 @@ export interface BoardDeparture extends Departure {
   platformSource?: string;
   scheduledPlatform?: string;
   accessible?: boolean;
+  unit?: TrainUnit | null;
   /** A bus that the timetable has in the place of a train. */
   replacementBus?: boolean;
   mayNotRun?: boolean;

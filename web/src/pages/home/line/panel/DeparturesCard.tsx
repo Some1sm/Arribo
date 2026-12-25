@@ -15,6 +15,7 @@ import { held } from '../../../../shared/ui/held';
 import { noneSoon } from '../../../../shared/laterDay';
 import { ServiceNote, whyNone } from '../../../../shared/ui/ServiceNote';
 import { StopNotices } from '../../../../shared/ui/StopNotices';
+import { occupancyView, type TrainUnit } from '../../../../shared/occupancy';
 import { isPredictedPosition } from '../../../../shared/vehicles';
 
 const BOARD = 5;
@@ -26,6 +27,7 @@ interface Train extends Vehicle {
   delaySource?: string;
   delayStatus?: string;
   delayBadgeText?: string;
+  unit?: TrainUnit | null;
 }
 
 interface Turnaround {
@@ -91,6 +93,20 @@ function TrainsOnLine(props: { station: Station }) {
               <span class="rail-train-sub">
                 {[b.destination ? operatorText(data(), 'rail.dest', { name: b.destination }) : '', age(b), b.delaySource === 'timetable' ? operatorText(data(), 'rail.delayTimetable') : ''].filter(Boolean).join(' · ')}
               </span>
+              <Show when={occupancyView(b.unit)}>
+                {(occ) => (
+                  <div class="occ-cars" aria-label={occ().title}>
+                    <span class={`occ-chip ${occ().className}`} title={occ().title}>{occ().shortText}</span>
+                    <For each={occ().cars}>
+                      {(c) => (
+                        <span class={`occ-car ${c.className}`} title={c.title}>
+                          {c.car}{c.percent !== null ? ` ${c.percent}%` : ''}
+                        </span>
+                      )}
+                    </For>
+                  </div>
+                )}
+              </Show>
             </div>
             {chip(b)}
           </div>
