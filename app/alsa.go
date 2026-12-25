@@ -45,7 +45,7 @@ const (
 	alsaHubPollEvery    = 4 * time.Minute
 	alsaCorridorEvery   = 30 * time.Minute
 	alsaBusMaxAge       = 3 * time.Minute
-	alsaPreDepWindow    = 15 * time.Minute
+	alsaPreDepWindow    = 60 * time.Minute
 	alsaPostArrWindow   = 25 * time.Minute
 	alsaDefaultTripDur  = 2 * time.Hour
 	alsaMaxTripsTracked = 256
@@ -67,6 +67,9 @@ var alsaCatalunyaHubs = []alsaHub{
 	{4415, 1},  // Palau Reial - Barcelona
 	{7182, 2},  // Barcelona Sants
 	{8563, 1},  // Berga
+	{8664, 1},  // Gironella
+	{8770, 1},  // Puig-reig
+	{8787, 1},  // Sallent
 	{8541, 1},  // Bagà
 	{1495, 1},  // Manresa
 	{6887, 1},  // Manresa Pl. Espanya
@@ -715,23 +718,23 @@ func (c *alsaClient) step(ctx context.Context) time.Duration {
 		c.fails.note(ctx, "[ALSA]", err)
 		return alsaReqGap
 	}
-	if ci := c.nextDueCorridor(now); ci >= 0 {
-		if recoverRun("ALSA", func() { err = c.pollCorridor(ctx, c.corridors[ci], now) }) {
-			err = errRecoveredPanic
-		}
-		c.mu.Lock()
-		c.corridorAt[ci] = now
-		c.mu.Unlock()
-		sourcesHealth.note(ctx, srcAlsa, err, now)
-		c.fails.note(ctx, "[ALSA]", err)
-		return alsaReqGap
-	}
 	if hi := c.nextDueHub(now); hi >= 0 {
 		if recoverRun("ALSA", func() { err = c.pollHub(ctx, c.hubs[hi], now) }) {
 			err = errRecoveredPanic
 		}
 		c.mu.Lock()
 		c.hubAt[hi] = now
+		c.mu.Unlock()
+		sourcesHealth.note(ctx, srcAlsa, err, now)
+		c.fails.note(ctx, "[ALSA]", err)
+		return alsaReqGap
+	}
+	if ci := c.nextDueCorridor(now); ci >= 0 {
+		if recoverRun("ALSA", func() { err = c.pollCorridor(ctx, c.corridors[ci], now) }) {
+			err = errRecoveredPanic
+		}
+		c.mu.Lock()
+		c.corridorAt[ci] = now
 		c.mu.Unlock()
 		sourcesHealth.note(ctx, srcAlsa, err, now)
 		c.fails.note(ctx, "[ALSA]", err)
