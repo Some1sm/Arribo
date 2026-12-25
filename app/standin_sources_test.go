@@ -738,6 +738,10 @@ func (v *standView) valdaran(r *http.Request, _ string) *standAnswer {
 	}
 }
 
+func (v *standView) tarragona(*http.Request, string) *standAnswer {
+	return standJSON(obj{"lineas": []obj{}})
+}
+
 func (v *standView) figueres(r *http.Request, _ string) *standAnswer {
 	num := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 	rows := []obj{}

@@ -15,8 +15,8 @@ Keys, flags, request pace and which sources are official: [DATA_SOURCES.md](DATA
 | Estimated, no delays | 12 | 1% | position worked out from predictions, no delays recorded |
 | Delays only | 138 | 9% | delays recorded, but never seen on the map |
 | Live source, nothing seen | 122 | 8% | its source is polled, but gave neither a position nor a delay while we looked |
-| Live times on request | 70 | 5% | live departures when someone opens a stop; nothing recorded |
-| Timetable only | 711 | 46% | no live data at all |
+| Live times on request | 89 | 6% | live departures when someone opens a stop; nothing recorded |
+| Timetable only | 692 | 45% | no live data at all |
 
 ## Providers
 
@@ -32,7 +32,7 @@ Keys, flags, request pace and which sources are official: [DATA_SOURCES.md](DATA
 | [TMB Metro i Bus](tracking/tmb.md) `tmb` | 114 | 0 | 104 | 100 | 3 | 0 | 5 |
 | [Sagalés](tracking/sagales.md) `sagales` | 265 | 136 | 0 | 221 | 44 | 0 | 0 |
 | [TMG Girona](tracking/girona.md) `girona` | 8 | 0 | 8 | 8 | 0 | 0 | 0 |
-| [EMT Tarragona](tracking/emt_tarragona.md) `emt_tarragona` | 19 | 0 | 0 | 0 | 0 | 0 | 19 |
+| [EMT Tarragona](tracking/emt_tarragona.md) `emt_tarragona` | 19 | 0 | 0 | 0 | 0 | 19 | 0 |
 | [Reus Transport](tracking/reus_transport.md) `reus_transport` | 16 | 0 | 7 | 15 | 1 | 0 | 0 |
 | [Renfe AVE · Avant · Intercity](tracking/renfe_ld.md) `renfe_ld` | 12 | 0 | 0 | 0 | 12 | 0 | 0 |
 | [TEISA](tracking/teisa.md) `teisa` | 88 | 0 | 0 | 0 | 6 | 0 | 82 |
@@ -61,7 +61,7 @@ Keys, flags, request pace and which sources are official: [DATA_SOURCES.md](DATA
 | TMB Metro i Bus | metro: estimated from the arrival predictions, every 30 s; bus: estimated from the trip and its next stop in the T-mobilitat open data, every minute | buses: the time at the next stop against the timetable; metro: none | buses: file, 7 days; metro: none | 33 hours, until 24 December 2026 | none, it gives no real positions |
 | Sagalés | GPS from the operator's website (unofficial), line by line; idle lines are asked less often | the delay the website gives for the bus's next stop | file, 7 days | 3 days, until 24 December 2026 | from its GPS, a file with 5 weeks of totals; no timetable to compare them with |
 | TMG Girona | estimated from the predictions at a few stops of each line (city website, unofficial) | predictions against the timetable | file, 7 days | 7 days, until 24 December 2026 | none, it gives no real positions |
-| EMT Tarragona | none | none | none |  | none, it gives no real positions |
+| EMT Tarragona | optional estimated positions from live stop arrival countdowns (ws.emtanemambtu.cat, no auth, no GPS) | live stop countdowns against the timetable when enabled | file, 7 days |  | none, it gives no real positions |
 | Reus Transport | estimated from the predictions at a few stops of each line (operator's website, unofficial) | predictions against the timetable | file, 7 days | 7 days, until 24 December 2026 | none, it gives no real positions |
 | Renfe AVE · Avant · Intercity | GPS of the trains in Renfe's long-distance GTFS-RT, every 30 s | the delay Renfe publishes for each train | none |  | none, it gives no real positions |
 | TEISA | optional live GPS on AVE, L3, L4, L6 and L9 (credentials in .env); fallback estimated from Girona bus website predictions on L3, L4, L6, L9 and L16 | GPS or Girona web predictions against TEISA open timetable | file, 7 days | 7 days, until 24 December 2026 | none, it gives no real positions |
@@ -88,7 +88,7 @@ By provider, those with the most lines without a recorded delay first.
 | Moventis Sarbus Vallès | 46 of 46 | It carries the lines the Sarbus timetable (`moventis_sarbus`) does not have. On 24 December 2026 production had them all here, because the published file had lost them; the version after it keeps the last timetable that had them, and with it their delays. |
 | Sagalés | 44 of 265 | The website offers no official feed. Lines with nothing recorded have few buses, or the site never shows them. |
 | TUS Sabadell | 22 of 22 | Enabled on dev via `ARRIBO_TUS=1` and `TUS_AUTH` in host `.env`. |
-| EMT Tarragona | 19 of 19 | Its timetable is of the new network since 25 December 2026, made from the timetables and maps on its website. A live system exists behind a login (Avanza); it needs permission. |
+| EMT Tarragona | 19 of 19 | Enabled on dev via `ARRIBO_TARRAGONA_LIVE=1`. No vehicle-position endpoint exists, so positions are estimated. |
 | TMESA Terrassa | 17 of 17 | Enabled on dev via `ARRIBO_TMESA=1` and SIRI credentials in host `.env`. |
 | TMB Metro i Bus | 14 of 114 | Metro L9, L10 and the Montjuïc funicular have no predictions. TMB draws the Bus Turístic with real positions, so it has them; no public one found for the other buses. |
 | Renfe AVE · Avant · Intercity | 12 of 12 | The long-distance feed has been seen running an hour behind; then there are no positions. |

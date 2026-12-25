@@ -71,6 +71,7 @@ var standSources = []standSource{
 	{"girona", []string{"web2.girona.cat"}, "", (*standView).girona, 1},
 	{"teisa", []string{"teisa-bus.github.io"}, "", (*standView).teisa, 1},
 	{"reus", []string{"rtp.amersam.net"}, "", (*standView).reus, 1},
+	{"emt tarragona", []string{tarragonaLiveHost}, "", (*standView).tarragona, 4},
 	{"rubibus", []string{rubibusHost}, "", (*standView).rubibus, 4},
 	{"hife", []string{hifeHost}, "", (*standView).hife, 8},
 	{"lio", []string{lioHost}, "", (*standView).lio, 25},

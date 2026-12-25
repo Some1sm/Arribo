@@ -60,6 +60,7 @@ services:
       - ARRIBO_GENCAT_BUS=${ARRIBO_GENCAT_BUS:-1}
       # EMT Tarragona static GTFS (NAP 1694; app/tarragona.go). Needs ARRIBO_GTFSRT + NAP_API_KEY.
       - ARRIBO_TARRAGONA=${ARRIBO_TARRAGONA:-1}
+      - ARRIBO_TARRAGONA_LIVE=${ARRIBO_TARRAGONA_LIVE:-0}
       # Reus Transport static GTFS (NAP 1788) + unofficial live rtp.amersam.net predictions (app/reus.go). Needs ARRIBO_GTFSRT + NAP_API_KEY.
       - ARRIBO_REUS=${ARRIBO_REUS:-1}
       # Catalonia municipal urban bus networks (TUS Sabadell, TMESA Terrassa, Rubíbus, + 18 ATM/T-mobilitat urban networks via NAP 2059/1175; app/cataloniaurban.go).

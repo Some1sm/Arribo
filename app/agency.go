@@ -340,7 +340,8 @@ func operatorProvenanceFor(info operatorInfo) operatorProvenance {
 		info.ID == movVallesAgencyID,
 		info.ID == reusAgencyID,
 		info.ID == tmbAgencyID,
-		info.ID == tusSabadellAgencyID && info.Tier != "timetable":
+		info.ID == tusSabadellAgencyID && info.Tier != "timetable",
+		info.ID == emtTarragonaAgencyID && info.Tier != "timetable":
 		prov.Positions = catalogPositionsEstimated
 	default:
 		prov.Positions = catalogPositionsNone

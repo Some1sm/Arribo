@@ -123,7 +123,7 @@ var trainAttribution = map[string]string{
 	movTccAgencyID:        movTccAttribution,
 	movSarbusAgencyID:     movSarbusAttribution,
 	movVallesAgencyID:     movVallesAttribution,
-	emtTarragonaAgencyID:  emtTarragonaAttribution,
+	emtTarragonaAgencyID:  emtTarragonaLineAttribution(),
 	reusAgencyID:          reusAttribution,
 	tusSabadellAgencyID:   tusLineAttribution(),
 	tmesaTerrassaAgencyID: tmesaLineAttribution(),

@@ -199,6 +199,22 @@ func init() { // the rows lead back to busFeeds
 			count: func(now time.Time) feedVehicleCounts { return reusVehicleCounts(now, nil) },
 		},
 		{
+			id: "emt_tarragona", name: "EMT Tarragona",
+			start: startTarragonaLivePoller, on: func() bool { return tarragonaLive.Load() != nil },
+			follows: allLines(isAgency(emtTarragonaAgencyID)), whole: isAgency(emtTarragonaAgencyID), health: srcTarragona,
+			line: func(l busLine) ([]any, int, string, bool) {
+				if l.info.ID != emtTarragonaAgencyID {
+					return nil, 0, "", false
+				}
+				buses, ok := tarragonaLineBuses(l.op, l.code, l.direction, l.now)
+				return buses, 0, tarragonaLiveSourceName, ok
+			},
+			board: func(ctx context.Context, l busLine, stop rtLineStop) *Obj {
+				return tarragonaLiveDepartures(ctx, stop, l.code, l.direction, l.now)
+			},
+			all: tarragonaAllVehicles, count: tarragonaVehicleCounts,
+		},
+		{
 			id: "rubibus", name: "Rubíbus GPS",
 			start: startRubibusPoller, on: func() bool { return rubibusLive.Load() != nil },
 			follows: allLines(isAgency(rubibusAgencyID)), whole: isAgency(rubibusAgencyID), health: srcRubibus,

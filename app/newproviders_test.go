@@ -461,6 +461,77 @@ func TestValdaranLiveStopEstimations(t *testing.T) {
 	}
 }
 
+func TestTarragonaLivePredictionsAndFallbackPositions(t *testing.T) {
+	now := time.Date(2026, 12, 25, 16, 49, 44, 0, madrid)
+	payload := `{"parada":{"codigo":"25915","nombre":"Via Roma, 14"},"lineas":[
+	  {"linea":{"codigo":"06","numero":"6","origendestino":"Campclar >> Coop."},"tiempo":"138"},
+	  {"linea":{"codigo":"03","numero":"3","origendestino":"Sector Nord >> Colom"},"tiempo":"78"}
+	]}`
+	seen, err := parseTarragonaStopLines([]byte(payload), now)
+	if err != nil || len(seen) != 2 || seen[0].line != "3" || seen[0].etaSec != 78 || seen[1].line != "6" {
+		t.Fatalf("parseTarragonaStopLines: %+v err=%v", seen, err)
+	}
+
+	op := &rtCatalogOp{
+		AgencyID: emtTarragonaAgencyID,
+		Lines:    []rtRoute{{Code: "6", Name: "Campclar - St. Pere i St. Pau"}},
+		Profiles: map[string]*rtLineProfile{
+			"6": {
+				Code: "6",
+				Directions: []rtLineDirection{{
+					DirectionID: 0,
+					Headsign:    "Coop. Tàrraco",
+					Stops: []*rtLineStop{
+						{ID: "25800", Name: "Campclar", Lat: 41.115, Lon: 1.210},
+						{ID: "25825", Name: "Ctra. València", Lat: 41.117, Lon: 1.230},
+						{ID: "25915", Name: "Via Roma, 14", Lat: 41.119, Lon: 1.248},
+					},
+				}},
+			},
+		},
+	}
+	rtCatalog.Store(emtTarragonaAgencyID, op)
+	defer rtCatalog.Delete(emtTarragonaAgencyID)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(payload))
+	}))
+	defer srv.Close()
+
+	c := newTarragonaClient(srv.URL, srv.Client())
+	c.hubs = []tarragonaHub{{stopID: "25915", stopName: "Via Roma, 14"}}
+	tarragonaLive.Store(c)
+	defer tarragonaLive.Store(nil)
+
+	c.step(context.Background(), now)
+	buses, ok := tarragonaLineBuses(op, "6", "0", now)
+	if !ok || len(buses) != 1 {
+		t.Fatalf("tarragonaLineBuses: ok=%v len=%d", ok, len(buses))
+	}
+	o := buses[0].(*Obj)
+	if o.Get("isEstimated") != true || o.Get("isRealTime") != false || o.Get("positionSource") != tarragonaLiveSourceName {
+		t.Errorf("unexpected EMT Tarragona bus: %s", toJSON(o))
+	}
+	board := tarragonaLiveDepartures(context.Background(), rtLineStop{ID: "25915", Name: "Via Roma, 14"}, "6", "0", now)
+	if board == nil || len(board.Arr("departures")) != 1 {
+		t.Fatalf("tarragonaLiveDepartures: %v", board)
+	}
+	if cnt := tarragonaVehicleCounts(now); cnt.Total != 1 || cnt.Estimated != 1 || cnt.LiveGps != 0 {
+		t.Errorf("unexpected EMT Tarragona counts: %+v", cnt)
+	}
+
+	t.Setenv("ARRIBO_GTFSRT", "1")
+	t.Setenv("ARRIBO_TARRAGONA", "1")
+	t.Setenv("ARRIBO_TARRAGONA_LIVE", "")
+	if p := operatorProvenanceFor(emtTarragonaOperatorInfo()); p.Realtime != catalogRealtimeTimetable || p.Positions != catalogPositionsNone {
+		t.Errorf("disabled EMT Tarragona provenance: %+v", p)
+	}
+	t.Setenv("ARRIBO_TARRAGONA_LIVE", "1")
+	if p := operatorProvenanceFor(emtTarragonaOperatorInfo()); p.Realtime != catalogRealtimePredicted || p.Positions != catalogPositionsEstimated {
+		t.Errorf("enabled EMT Tarragona provenance: %+v", p)
+	}
+}
+
 func TestLocactioAutocorbAndMontferri(t *testing.T) {
 	now := time.Date(2026, 12, 25, 14, 50, 0, 0, madrid)
 	gencatOp := &rtCatalogOp{

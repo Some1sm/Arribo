@@ -343,6 +343,7 @@ The Go binary does not read `.env` files itself; export variables in the shell o
 | `ARRIBO_GENCAT_BUS` | `1` in compose | Generalitat de Catalunya interurban bus GTFS (requires `ARRIBO_GTFSRT=1`; `app/gencatbus.go`) |
 | `ARRIBO_TEISA` | `1` in compose | TEISA's own open data (GTFS and notices, no key; `app/teisa.go`). Its lines are then listed from there and not from the Generalitat's and the ATM's files; needs `ARRIBO_GTFSRT=1` |
 | `ARRIBO_TARRAGONA` | `1` in compose | EMT Tarragona static GTFS via NAP 1694, or the bundled new network while that file lacks it (requires `ARRIBO_GTFSRT=1` + `NAP_API_KEY`; `app/tarragona.go`) |
+| `ARRIBO_TARRAGONA_LIVE` | `0` in compose (`1` on dev) | Live stop predictions and estimated positions for EMT Tarragona via unauthenticated `ws.emtanemambtu.cat/emtappjsonws.php` (`app/tarragonalive.go`); needs `ARRIBO_TARRAGONA=1` and `ARRIBO_GTFSRT=1` |
 | `ARRIBO_CATALONIA_URBAN` | `1` in compose | Catalonia municipal urban bus networks via NAP 2059/1175 (`app/cataloniaurban.go`) |
 | `ARRIBO_RUBIBUS` | `1` in compose | Real GPS and predictions of Rubíbus from the operator's public website (`app/rubibus.go`); needs `ARRIBO_CATALONIA_URBAN=1` |
 | `ARRIBO_FGC_LIVE` | on | `0` leaves FGC with its timetable only. FGC allows 5,000 requests a day per address and one server uses about 3,900, so the preview has it off (`app/fgcgeotren.go`, `app/fgcbudget.go`) |
@@ -1178,7 +1179,7 @@ run on the way to `main`.
   Calafell (HIFE), Figueres, Monbus, and the `dev` feeds enabled in
   `deploy/dev/compose.yaml` (`ARRIBO_LIO`, `ARRIBO_TMESA`, `ARRIBO_TUS`,
   `ARRIBO_MONBUS_GPS`, `ARRIBO_TEISA_LIVE`, `ARRIBO_TGO`, `ARRIBO_MASATS`,
-  `ARRIBO_AUTOCORB`, `ARRIBO_MONTFERRI`, `ARRIBO_VALDARAN`; credentialed ones stay off unless their
+  `ARRIBO_AUTOCORB`, `ARRIBO_MONTFERRI`, `ARRIBO_VALDARAN`, `ARRIBO_TARRAGONA_LIVE`; credentialed ones stay off unless their
   keys are in `/home/server/containers/apps-dave/arribo-dev/.env`). Moventis,
   Sagalés, Girona, Reus, TMB, TRAM and the
   unofficial AMB positions are off, because a second poller from the same

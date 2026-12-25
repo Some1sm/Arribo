@@ -16,6 +16,9 @@ func liveDelayOperators() []operatorInfo {
 	if tusEnabled() {
 		out = append(out, tusSabadellOperatorInfo())
 	}
+	if tarragonaLiveEnabled() {
+		out = append(out, emtTarragonaOperatorInfo())
+	}
 	appGPS := os.Getenv("ARRIBO_AMB_VEHICLES") == "1"
 	if appGPS {
 		out = append(out, vallesDelayOperator())

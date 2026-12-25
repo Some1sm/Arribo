@@ -35,6 +35,7 @@ services:
       - ARRIBO_AMB=1
       - ARRIBO_GENCAT_BUS=1
       - ARRIBO_TARRAGONA=1
+      - ARRIBO_TARRAGONA_LIVE=1
       - ARRIBO_CATALONIA_URBAN=1
       - ARRIBO_TEISA=1
       # Off: these ask for few requests per address (Moventis: one every 10 s)

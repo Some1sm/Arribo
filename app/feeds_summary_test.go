@@ -401,6 +401,7 @@ func TestFeedsSummaryDifferentialParity(t *testing.T) {
 		countSnap("lleida", "Moventis Autobusos de Lleida", lleidaFleetLive.Load() != nil, lleidaAllVehicles(at, nil), nil)
 		countSnap("moventis_nap", "Moventis Sarfa / Costa / TCC / Sarbus", movNapFleetLive.Load() != nil, movNapAllVehicles(at, nil), nil)
 		countSnap("reus", "Reus Transport", reusFleetLive.Load() != nil, reusAllVehicles(at, nil), nil)
+		countSnap("emt_tarragona", "EMT Tarragona", tarragonaLive.Load() != nil, tarragonaAllVehicles(at, nil), nil)
 		countSnap("rubibus", "Rubíbus GPS", rubibusLive.Load() != nil, rubibusAllVehicles(at, nil), nil)
 		countSnap("hife", "HIFE Calafell GPS", hifeLive.Load() != nil, hifeAllVehicles(at, nil), nil)
 		countSnap("lio", "liO Occitanie GTFS-RT GPS", lioLive.Load() != nil, lioAllVehicles(at, nil), nil)

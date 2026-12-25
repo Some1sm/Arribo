@@ -29,7 +29,6 @@ const STOPPED_HOURS = 24;
 // opens a stop, or at a few hub stops) or '' (timetable only).
 const always = () => 'always';
 const asked = () => 'asked';
-const never = () => '';
 const METRO = new Set(['L1', 'L2', 'L3', 'L4', 'L5', 'L11']);
 // TEISA's lines in Girona and Salt.
 const TEISA = new Set(['L3', 'L4', 'L6', 'L9', 'L16']);
@@ -159,8 +158,10 @@ const PROVIDERS = {
     next: 'Town networks with timetables only outside Calafell, liO, Piera, Abrera and Figueres.',
   },
   emt_tarragona: {
-    live: never, history: 'none', positions: 'none', delays: 'none',
-    next: 'Its timetable is of the new network since 25 December 2026, made from the timetables and maps on its website. A live system exists behind a login (Avanza); it needs permission.',
+    live: asked, history: 'file, 7 days',
+    positions: 'optional estimated positions from live stop arrival countdowns (ws.emtanemambtu.cat, no auth, no GPS)',
+    delays: 'live stop countdowns against the timetable when enabled',
+    next: 'Enabled on dev via `ARRIBO_TARRAGONA_LIVE=1`. No vehicle-position endpoint exists, so positions are estimated.',
   },
   teisa: {
     live: (code, id) => (TEISA.has(id) || id === 'AVE' ? 'always' : ''), history: 'file, 7 days',
