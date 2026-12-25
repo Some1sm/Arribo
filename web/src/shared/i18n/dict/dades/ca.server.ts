@@ -1,8 +1,10 @@
 /** CA: how each operator's delays are obtained; the server sends it in Catalan (app/*.go, Source). */
 export default {
   'dades.server.amb': 'Hora prevista a cada parada que l\'AMB publica en obert (GTFS-RT), comparada amb l\'horari. Quan sabem quin viatge fa un bus, el retard és el del seu GPS. Les dades obertes no porten la posició dels busos: la del mapa és el GPS de l\'app de l\'AMB (font no oficial).',
-  'dades.server.sabadell': 'Recorreguts i horaris oficials GTFS de TUS Sabadell via ATM/T-mobilitat (NAP 2059; sense API pública de temps real).',
-  'dades.server.terrassa': 'Recorreguts i horaris oficials GTFS de TMESA Terrassa via NAP 1175 (sense API pública de temps real).',
+  'dades.server.sabadell': 'Recorreguts i horaris oficials GTFS de TUS Sabadell via ATM/T-mobilitat (NAP 2059).',
+  'dades.server.sabadellLive': 'Previsions de pas i posicions estimades en temps real de TUS Sabadell; recorreguts i horaris oficials GTFS via ATM/T-mobilitat (NAP 2059).',
+  'dades.server.terrassa': 'Recorreguts i horaris oficials GTFS de TMESA Terrassa via NAP 1175.',
+  'dades.server.terrassaLive': 'Posició GPS i previsions de pas en temps real de TMESA Terrassa (SIRI); recorreguts i horaris oficials GTFS via NAP 1175.',
   'dades.server.urban': 'Recorreguts i horaris oficials GTFS de 26 xarxes urbanes municipals (Figueres, Olot, Banyoles, Roses, Empuriabrava, Puigcerdà, Maçanet de la Selva, Tortosa, Calafell, Valls, Amposta, Torredembarra, Cunit, Mont-roig, Vandellòs i l\'Hospitalet de l\'Infant, la Bisbal del Penedès, Móra d\'Ebre, Vilafranca, Martorell, Cubelles, Abrera, Tordera, Piera, Súria, Fogars de la Selva i Balaguer) i 13 rutes pirinenques i transfrontereres (Val d\'Aran, Andorra i liO Occitanie) i les línies per autopista L57A i L61A de Soler i Sauret via ATM/T-mobilitat (NAP 2059); a Calafell, posició GPS del web d\'HIFE i, a les línies per autopista, de l\'AMB; a Abrera, estimada amb les previsions del web de Monbus; a Figueres, temps d\'arribada del web de Fisersa en obrir una parada (fonts no oficials).',
   'dades.server.gencat': 'Recorreguts i horaris oficials GTFS dels autobusos interurbans de tot Catalunya (Generalitat de Catalunya, incloent Pirineus, Val d\'Aran, Lleida, Girona i Tarragona); posició GPS només a les línies que surten a l\'app de l\'AMB (font no oficial); a les de Monbus, estimada amb les previsions del seu web (font no oficial).',
   'dades.server.girona': 'Previsions de pas publicades per web2.girona.cat/appbus (font no oficial) i horaris GTFS TMG (NAP 1570). Sense GPS.',
@@ -24,7 +26,8 @@ export default {
   'dades.server.rubibusTimetable': 'Recorreguts i horaris oficials GTFS de Rubíbus via ATM/T-mobilitat (NAP 2059).',
   'dades.server.rubibusLive': 'Posició GPS i previsions de pas publicades pel web de Rubíbus, rubi.avanzagrupo.com (font no oficial); recorreguts i horaris oficials GTFS via ATM/T-mobilitat (NAP 2059).',
   'dades.server.sagales': 'Posició GPS i previsions de pas publicades per sagales.com (font no oficial).',
-  'dades.server.tarragona': 'Xarxa del 22 de desembre de 2026: horaris i mapes que EMT Tarragona publica al seu web, fins que el fitxer oficial (GTFS, NAP 1694) la tingui. Sense font pública de temps real.',
+  'dades.server.tarragona': 'Xarxa del 22 de desembre de 2026: horaris i mapes que EMT Tarragona publica al seu web, fins que el fitxer oficial (GTFS, NAP 1694) la tingui.',
+  'dades.server.tarragonaLive': 'Previsions de pas i posicions estimades en temps real d\'EMT Tarragona; recorreguts i horaris de la xarxa del 22 de desembre de 2026 i GTFS (NAP 1694).',
   'dades.server.teisa': 'Horaris, recorreguts i avisos que TEISA publica en obert (GTFS i GTFS-RT, CC BY 4.0). No en publica la posició ni els retards; a les línies L3, L4, L6, L9 i L16, previsions del web de Girona (font no oficial).',
   'dades.server.teisaDelays': 'Previsions de pas del web de busos de Girona (font no oficial) a les línies L3, L4, L6, L9 i L16, comparades amb l\'horari que TEISA publica en obert. La resta de línies de TEISA no té temps real.',
   'dades.server.tmb': 'Previsions de pas en temps real (iTransit) de Transports Metropolitans de Barcelona per a Metro (L1–L5, L11) i Bus; L9/L10 i FM segons horari GTFS. Retards i posició dels busos a partir de les dades obertes de T-mobilitat (ATM). Sense GPS: la posició s\'estima amb les previsions.',

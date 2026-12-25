@@ -1,8 +1,10 @@
 /** EN: how each operator's delays are obtained; the server sends it in Catalan (app/*.go, Source). */
 export default {
   'dades.server.amb': 'The predicted time at each stop that the AMB publishes as open data (GTFS-RT), compared with the timetable. When we know which trip a bus is on, the delay is that of its GPS. The open data has no bus positions: the ones on the map are the GPS of the AMB app (unofficial source).',
-  'dades.server.sabadell': 'Official GTFS routes and timetables of TUS Sabadell via ATM/T-mobilitat (NAP 2059; no public real-time API).',
-  'dades.server.terrassa': 'Official GTFS routes and timetables of TMESA Terrassa via NAP 1175 (no public real-time API).',
+  'dades.server.sabadell': 'Official GTFS routes and timetables of TUS Sabadell via ATM/T-mobilitat (NAP 2059).',
+  'dades.server.sabadellLive': 'Real-time arrival predictions and estimated positions of TUS Sabadell; official GTFS routes and timetables via ATM/T-mobilitat (NAP 2059).',
+  'dades.server.terrassa': 'Official GTFS routes and timetables of TMESA Terrassa via NAP 1175.',
+  'dades.server.terrassaLive': 'Real-time GPS positions and arrival predictions of TMESA Terrassa (SIRI); official GTFS routes and timetables via NAP 1175.',
   'dades.server.urban': 'Official GTFS routes and timetables of 26 municipal town networks (Figueres, Olot, Banyoles, Roses, Empuriabrava, Puigcerdà, Maçanet de la Selva, Tortosa, Calafell, Valls, Amposta, Torredembarra, Cunit, Mont-roig, Vandellòs i l\'Hospitalet de l\'Infant, la Bisbal del Penedès, Móra d\'Ebre, Vilafranca, Martorell, Cubelles, Abrera, Tordera, Piera, Súria, Fogars de la Selva and Balaguer) and 13 Pyrenean and cross-border routes (Val d\'Aran, Andorra and liO Occitanie) and the motorway lines L57A and L61A of Soler i Sauret via ATM/T-mobilitat (NAP 2059); GPS positions from the HIFE website in Calafell and from the AMB on the motorway lines; in Abrera, estimated from the predictions on Monbus\' website; in Figueres, arrival times from Fisersa\'s website when a stop is opened (unofficial sources).',
   'dades.server.gencat': 'Official GTFS routes and timetables of the intercity buses of all Catalonia (Generalitat de Catalunya, including the Pyrenees, Val d\'Aran, Lleida, Girona and Tarragona); GPS positions only on the lines the AMB app covers (unofficial source); on Monbus lines, estimated from the predictions on its website (unofficial source).',
   'dades.server.girona': 'Arrival predictions published by web2.girona.cat/appbus (unofficial source) and TMG GTFS timetables (NAP 1570). No GPS.',
@@ -24,7 +26,8 @@ export default {
   'dades.server.rubibusTimetable': 'Official GTFS routes and timetables of Rubíbus via ATM/T-mobilitat (NAP 2059).',
   'dades.server.rubibusLive': 'GPS positions and arrival predictions published by the Rubíbus website, rubi.avanzagrupo.com (unofficial source); official GTFS routes and timetables via ATM/T-mobilitat (NAP 2059).',
   'dades.server.sagales': 'GPS positions and arrival predictions published by sagales.com (unofficial source).',
-  'dades.server.tarragona': 'Network of 22 December 2026: timetables and maps that EMT Tarragona publishes on its website, until the official file (GTFS, NAP 1694) has it. No public real-time source.',
+  'dades.server.tarragona': 'Network of 22 December 2026: timetables and maps that EMT Tarragona publishes on its website, until the official file (GTFS, NAP 1694) has it.',
+  'dades.server.tarragonaLive': 'Real-time arrival predictions and estimated positions of EMT Tarragona; routes and timetables of the 22 December 2026 network and GTFS (NAP 1694).',
   'dades.server.teisa': 'Timetables, routes and notices that TEISA publishes as open data (GTFS and GTFS-RT, CC BY 4.0). It publishes no positions or delays; on lines L3, L4, L6, L9 and L16, predictions from the Girona website (unofficial source).',
   'dades.server.teisaDelays': 'Arrival predictions from the Girona bus website (unofficial source) on lines L3, L4, L6, L9 and L16, compared with the timetable TEISA publishes as open data. TEISA\'s other lines have no real time.',
   'dades.server.tmb': 'Real-time arrival predictions (iTransit) of Transports Metropolitans de Barcelona for Metro (L1–L5, L11) and Bus; L9/L10 and FM from the GTFS timetable. Bus delays and positions from T-mobilitat open data (ATM). No GPS: the position is estimated from the predictions.',

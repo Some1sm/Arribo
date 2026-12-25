@@ -300,6 +300,7 @@ const dict = {
   'sources.server.teisa': 'TEISA (Transports Elèctrics Interurbans, SA) · Open data (CC BY 4.0)',
   'sources.server.gencatTimes': 'Routes and timetables: Generalitat de Catalunya',
   'sources.server.rubibusTimes': 'ATM/T-mobilitat GTFS data (NAP 2059)',
+  'sources.server.tmesaTimes': 'GTFS data (NAP 1175)',
   'sources.server.updated': 'Updated',
 } as const;
 

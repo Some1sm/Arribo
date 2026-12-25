@@ -25,7 +25,7 @@ describe('texts the server sends in Catalan', () => {
     const attributions = found(/[aA]ttribution\s*=\s*"((?:[^"\\\n]|\\.)*)"/g).filter((s) => /font|dades|Dades/.test(s));
     // What some credits have behind their name.
     const added = found(/[aA]ttribution\w*\s*\+\s*" · ([^"\n]+)"/g);
-    expect(added).toHaveLength(4);
+    expect(added).toHaveLength(6);
     expect(sources.length).toBeGreaterThan(20);
     expect(attributions.length).toBeGreaterThan(15);
     for (const text of sources) expect(known(dadesNs, 'dades.server.'), text).toContain(text);
