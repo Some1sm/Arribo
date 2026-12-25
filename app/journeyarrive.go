@@ -108,7 +108,7 @@ func (p *journeyPool) arriving(ctx context.Context, from, by int32, rides int) {
 		s.bound(few-1, by-later)
 		p.take(s.run(later, by))
 	}
-	for n := 1; ok && n < railPlanMaxResults && p.sure() < railPlanMaxResults && ctx.Err() == nil; n++ {
+	for n := 1; ok && n < railPlanMaxResults && p.worth(true) < railPlanMaxResults && ctx.Err() == nil; n++ {
 		leave, arrive, ok = p.lastBy(ctx, max(from, leave-journeyWindow), arrive-arriveExact, p.fewest(), rides)
 	}
 	p.oneOfTwins()

@@ -130,6 +130,7 @@ var trainAttribution = map[string]string{
 	rubibusAgencyID:       rubibusLineAttribution(),
 	atmUrbanAgencyID:      "Dades GTFS ATM/T-mobilitat (NAP 2059)",
 	gencatBusAgencyID:     gencatBusAttribution,
+	teisaAgencyID:         teisaAttribution,
 }
 
 // trainFeed is one operator's snapshot as the response builder sees it.

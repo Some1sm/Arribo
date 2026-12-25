@@ -723,10 +723,16 @@ func (v *standView) walks(_ *http.Request, body string) *standAnswer {
 	return standJSON(obj{"type": "FeatureCollection", "features": []obj{{"type": "Feature", "geometry": obj{"type": "LineString", "coordinates": [][2]float64{a, {(a[0] + b[0]) / 2, a[1]}, b}}, "properties": obj{"summary": obj{"distance": d + 0.4, "duration": d / 1.25}}}}})
 }
 
+// teisa has its notices: there is nothing else to ask it for.
+func (v *standView) teisa(*http.Request, string) *standAnswer {
+	return &standAnswer{200, "application/x-protobuf", encodeTestAlertFeed("1354", "L001", "ca", "Parada anul·lada")}
+}
+
 func (v *standView) files(r *http.Request, _ string) *standAnswer {
 	file := map[string]string{
 		"/ftransit/Fichero_CER_FOMENTO/fomento_transit.zip": "renfe", "/gtransit/Fichero_AV_LD/google_transit.zip": "renfe_ld", "/google/google_transit.zip": "fgc",
 		"/OpenData/google_transit.zip": "amb", "/v1/static/datasets/gtfs.zip": "tmb", "/GTFS/zip/TBX.zip": "tbx", "/GTFS/zip/TBS.zip": "tbs",
+		"/teisa-bus/teisa-dades-obertes/releases/latest/download/gtfs-teisa.zip": "teisa",
 	}[r.URL.Path]
 	if n, ok := strings.CutPrefix(r.URL.Path, "/api/Fichero/download/"); ok {
 		file = n

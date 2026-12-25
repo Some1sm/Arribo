@@ -173,6 +173,7 @@ export default {
   'dades.ttBadgeEnded': 'Caducat',
   'dades.ttEnded': 'Va acabar {date}.',
   'dades.ttEnds': 'S’acaba {date} (en {n} dies).',
+  'dades.ttKeptCutover': 'El fitxer oficial encara té les línies antigues: fem servir els horaris de la nova xarxa que publica el web de l’operador.',
   'dades.ttKept': 'El fitxer nou és molt pitjor ({theirs} línies, en teníem {ours}): fem servir l’anterior.',
   'dades.ttNone': 'Sense {mode}',
   'dades.ttFew': 'Menys de la meitat dels {mode} habituals',

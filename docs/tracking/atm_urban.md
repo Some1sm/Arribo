@@ -2,7 +2,7 @@
 
 # Urbans i altres (dades de l'ATM)
 
-`atm_urban`, 99 lines, checked on 2026-12-24. [All providers](../TRACKING.md)
+`atm_urban`, 88 lines, checked on 2026-12-24. [All providers](../TRACKING.md)
 
 - **Positions:** Calafell: GPS from the HIFE website (unofficial), every 24 s; Abrera: estimated from the predictions of the Monbus website; none for the others (Figueres: live times at the stops, from the page its stop signs open).
 - **Delays:** Calafell: where the GPS says the bus is against its trip in the timetable; Abrera: the delay the Monbus website gives.
@@ -10,7 +10,7 @@
 - **Real speeds:** only Calafell, from its GPS, a file with 5 weeks of totals.
 - **Missing:** Town networks with timetables only, except Calafell, Abrera and Figueres; no public source found for the others.
 
-GPS, no delays: 5 · Live source, nothing seen: 1 · Live times on request: 4 · Timetable only: 89
+GPS, no delays: 5 · Live source, nothing seen: 1 · Live times on request: 4 · Timetable only: 78
 
 | Line | Name | Company | Tracked by | GPS seen | Estimated seen | Delays in 7 days | Average (min) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -38,7 +38,6 @@ GPS, no delays: 5 · Live source, nothing seen: 1 · Live times on request: 4 ·
 | Bus (ARAN-Bau-Bos) | Val d'Aran · Bausen - Les - Bossòst | ALSA | Timetable only |  |  |  |  |
 | Bus (ARAN-Bos-Bau) | Val d'Aran · Bossòst - Les - Bausen | ALSA | Timetable only |  |  |  |  |
 | Bus (ARAN-Canejan) | Val d'Aran · Canejan-Les-Bossost | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
-| Bus (BAN-L053) | Bus Banyoles | TEISA | Timetable only |  |  |  |  |
 | Bus (MAC-MBRBT-RNF1) | Maçanet de la Selva · Montbarbat - Renfe dilluns i dijous | Balliu | Timetable only |  |  |  |  |
 | Bus (MAC-MBRBT-RNF2) | Maçanet de la Selva · Montbarbat - Renfe dimarts, dimecres i divendres | Balliu | Timetable only |  |  |  |  |
 | Bus (MAC-MBRBT-RNF3) | Maçanet de la Selva · Montbarbat - Renfe dissabte, diumenge i festius | Balliu | Timetable only |  |  |  |  |
@@ -56,21 +55,14 @@ GPS, no delays: 5 · Live source, nothing seen: 1 · Live times on request: 4 ·
 | Bus (VHI-Van-Alm (lab)) | Vandellòs i l'Hospitalet de l'Infant · Vandellós-L'Hospitalet-L'Almadrava (dilluns a divendres) | Bus municipal de Vandellòs i l'Hospitalet de l'Infant | Timetable only |  |  |  |  |
 | Citybus (TRD-Citybus) | Tordera · Citybus | Autocars Barrera | Timetable only |  |  |  |  |
 | E (OLO-E) | Olot · Línia E (Dissabtes Feiners) | TPO | Timetable only |  |  |  |  |
-| Groga (EMP-Groga) | Empuriabrava · Línia Groga | Estarriol Bus | Timetable only |  |  |  |  |
-| L-A (OLO-LA) | Olot · Les Tries - Estació Autobus - Bonavista | TEISA | Timetable only |  |  |  |  |
-| L-B (OLO-LB) | Olot · Sant Miquel - Hospital - Pla de Dalt | TEISA | Timetable only |  |  |  |  |
-| L-C (OLO-LC) | Olot · Les Tries - Hospital - Hostal del Sol | TEISA | Timetable only |  |  |  |  |
-| L-D (OLO-LD) | Olot · Sant Pere Màrtir - Estació - Hospital | TEISA | Timetable only |  |  |  |  |
 | L1 (AMP-L1) | Amposta · Línia 1 | HIFE | Timetable only |  |  |  |  |
 | L1 (BIS-L1) | la Bisbal del Penedès · Línia 1 (Circular) | Autocares Ízaro | Timetable only |  |  |  |  |
-| L1 (ROS-L1) | Roses-Santa Margarida-Roses | TEISA | Timetable only |  |  |  |  |
 | L1 (TDB-L1) | Torredembarra · Pl. del Mar - Rotonda N-340 (C. Comercial) | HIFE | Timetable only |  |  |  |  |
 | L1 (VAL-L1) | Valls · Línia 1 | HIFE | Timetable only |  |  |  |  |
 | L1 (VAL-L1diss) | Valls · Línia 1 (dissabtes) | HIFE | Timetable only |  |  |  |  |
 | L1 (VFP-L1) | Vilafranca del Penedès · Línia 1 - Bus urbà de Vilafranca del P. | Autocars del Penedès | Timetable only |  |  |  |  |
 | L1/L4 (BAL-L1-L4) | Balaguer · Línies 1 i 4 | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | L2 (AMP-L2) | Amposta · Línia 2 | HIFE | Timetable only |  |  |  |  |
-| L2 (ROS-L2) | Roses-Almadrava-Roses | TEISA | Timetable only |  |  |  |  |
 | L2 (TDB-L2) | Torredembarra · Pl. del Mar - Rotonda N-340 (C. Comercial) per Poligon Centre Onada | HIFE | Timetable only |  |  |  |  |
 | L2 (TOR-L2) | Tortosa · Línia 2 | HIFE | Timetable only |  |  |  |  |
 | L2 (TOR-L2A) | Tortosa · Línia 2 (agost) | HIFE | Timetable only |  |  |  |  |
@@ -110,6 +102,3 @@ GPS, no delays: 5 · Live source, nothing seen: 1 · Live times on request: 4 ·
 | U1 (TRD-U1) | Tordera · Urbanitzacions 1 | Autocars Barrera | Timetable only |  |  |  |  |
 | U2 (TRD-U2) | Tordera · Urbanitzacions 2 | Autocars Barrera | Timetable only |  |  |  |  |
 | U3 (TRD-U3) | Tordera · Urbanitzacions 3 | Autocars Barrera | Timetable only |  |  |  |  |
-| Verda (EMP-Verda) | Empuriabrava · Línia Verda | Estarriol Bus | Timetable only |  |  |  |  |
-| Vermella (EMP-VermellaDLLDISS) | Empuriabrava · Vermella no estiu dilluns a dissabte | Estarriol Bus | Timetable only |  |  |  |  |
-| Vermella (EMP-VermellaDMGFEST) | Empuriabrava · Vermella no estiu diumenges i festius | Estarriol Bus | Timetable only |  |  |  |  |

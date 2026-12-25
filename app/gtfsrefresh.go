@@ -381,7 +381,7 @@ func runTimetableRefresher(ctx context.Context, srcs []rtSource) {
 				continue
 			}
 			p := gtfsTimetablePath(src.AgencyID)
-			if !gtfsStale(p, gtfsStaleAfter) && gtfsImportCurrent(p, src.staticBBox, src.staticRouteFilter) && gtfsPreparedAs(p, src) {
+			if !gtfsStale(p, gtfsStaleAfter) && gtfsImportCurrent(p, src.staticBBox, src.staticRouteFilter) && gtfsPreparedAs(p, src) && !awaitsBundle(ctx, src, p, now) {
 				v, ok := gtfsConditionalValidators(ctx, src.AgencyID, p, now)
 				if !ok {
 					continue

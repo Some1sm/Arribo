@@ -47,6 +47,12 @@ David Cepero:
   - Renfe's timetables and real-time data (Rodalies, AVE, Avant and long
     distance): "Origen de los datos: Renfe Operadora", CC BY 4.0
     (https://data.renfe.com).
+  - TEISA's timetables and notices: "Font: TEISA (Transports Elèctrics
+    Interurbans, SA)", CC BY 4.0
+    (https://github.com/teisa-bus/teisa-dades-obertes).
+  - src/data/gtfs/emt_tarragona.zip, the network of Tarragona's city buses
+    since 22 December 2026: made from the timetables and maps that EMT
+    Tarragona publishes on its website (https://www.emtanemambtu.com).
   - src/data/road_shapes.json, the roads between the stops of bus lines
     without a published path or that it misses, and src/data/rail_shapes.json, the railway
     beyond the end of a published one, src/data/renfe_ld_shapes.json, the railway

@@ -7,7 +7,7 @@ Bon dia,
 
 Em dic [el teu nom] i faig Arribo! (https://arribo.cat), un web gratuït que ensenya on són els busos i trens de Catalunya i quan arriben.
 
-Hi surten 26 línies vostres, com ara F1 (Can Deu - Estació Sud) i F2 (Can Deu - La Creu de Barberà), però només amb l'horari: la gent que s'espera no sap si el bus va tard. El vostre web té un apartat «Temps d'arribada» per parada, però no respon.
+Hi surten 22 línies vostres, com ara F1 (Can Deu - Estació Sud) i F2 (Can Deu - La Creu de Barberà), però només amb l'horari: la gent que s'espera no sap si el bus va tard. El vostre web té un apartat «Temps d'arribada» per parada, però no respon.
 
 Ens podríeu donar accés a la posició dels busos, o a les hores previstes a les parades? Ens serveix qualsevol format (GTFS-RT, SIRI o l'adreça que fa servir la vostra app), amb una clau si cal. Hi entraríem al ritme que ens digueu i hi sortiríeu com a font.
 

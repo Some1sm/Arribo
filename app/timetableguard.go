@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -27,7 +28,7 @@ const (
 // keptTimetable is why a timetable was not replaced, in a file beside it.
 type keptTimetable struct {
 	Since  time.Time `json:"since"`
-	Reason string    `json:"reason"` // lines, trips or days
+	Reason string    `json:"reason"` // lines, trips, days or cutover
 	Lines  [2]int    `json:"lines"`  // that run in those days: ours, and the new file's
 	Trips  [2]int    `json:"trips"`
 }
@@ -126,13 +127,43 @@ func (now timetableLoad) worse(next timetableLoad) string {
 // errEmptyImport is a file with none of the lines asked for.
 var errEmptyImport = errors.New("empty GTFS import")
 
+// beforeCutover is whether a timetable still has the lines of before an announced
+// change (gtfscutovers.go).
+func beforeCutover(ctx context.Context, agency, db string, now time.Time) (bool, error) {
+	tt, err := openRtTimetable(db)
+	if err != nil || tt == nil {
+		return false, err
+	}
+	defer tt.db.Close()
+	return evaluateGtfsCutover(ctx, agency, tt, now) != nil, nil
+}
+
+// bundlesLookedAt has the bundles compared with the operator's file since the start.
+var bundlesLookedAt sync.Map
+
+// awaitsBundle is whether the timetable in use is of before a change that the one
+// that comes with Arribo already has: asking "is there a newer file?" would only
+// hear no, and keep the old lines.
+func awaitsBundle(ctx context.Context, src rtSource, db string, now time.Time) bool {
+	if src.bundle == "" || readKept(db) != nil {
+		return false
+	}
+	if _, looked := bundlesLookedAt.Load(src.bundle); looked {
+		return false // it was of no use then: the file is asked for as any other
+	}
+	stale, err := beforeCutover(ctx, src.AgencyID, db, now)
+	return err == nil && stale
+}
+
 // useBundle puts the timetable that comes with Arribo over the one just
-// imported to next when that one is much worse, and says why. It stops by itself:
-// the operator's file is good again, or the bundled one has ended.
+// imported to next when that one is much worse, or still that of before an
+// announced change, and says why. It stops by itself: the operator's file is
+// good again, or the bundled one has ended.
 func useBundle(ctx context.Context, src rtSource, next string, validators gtfsHTTPValidators, empty bool) (*keptTimetable, error) {
 	if src.bundle == "" {
 		return nil, nil
 	}
+	bundlesLookedAt.Store(src.bundle, true)
 	own := next + "-bundle"
 	defer os.Remove(own)
 	zip := filepath.Join(srcDataDir(), "gtfs", src.bundle)
@@ -151,6 +182,15 @@ func useBundle(ctx context.Context, src rtSource, next string, validators gtfsHT
 		}
 	}
 	why := ours.worse(theirs)
+	if ours.trips > 0 && !empty {
+		stale, err := beforeCutover(ctx, src.AgencyID, next, now)
+		if err != nil {
+			return nil, err
+		}
+		if stale {
+			why = "cutover"
+		}
+	}
 	if why == "" {
 		return nil, nil
 	}

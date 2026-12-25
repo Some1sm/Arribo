@@ -10,6 +10,7 @@ package main
 // snapshot pointer.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log"
@@ -88,6 +89,7 @@ type rtSource struct {
 	// alertURL returns the service-alerts feed (nil: none); fetched every railAlertEvery.
 	alertURL   func(context.Context) (string, error)
 	alertReset func()
+	alertEvery time.Duration // instead of railAlertEvery
 	// ldVehicleURL / ldTripURL: optional second feed with the trains the first lacks (Renfe long distance).
 	ldVehicleURL, ldTripURL string
 	vehicleEvery, tripEvery time.Duration
@@ -227,6 +229,9 @@ func defaultRtSources() []rtSource {
 	if reu, ok := reusSource(); ok {
 		srcs = append(srcs, reu)
 	}
+	if tei, ok := teisaSource(); ok {
+		srcs = append(srcs, tei)
+	}
 	srcs = renfeSources(append(srcs, cataloniaUrbanSources()...))
 	return srcs
 }
@@ -266,6 +271,9 @@ func (p *rtPoller) syncTimetable(ctx context.Context) {
 			}
 			if p.src.AgencyID == movSarbusAgencyID {
 				op = normalizeMovSarbusCatalog(op)
+			}
+			if p.src.AgencyID == teisaAgencyID {
+				markTeisaOnDemand(op)
 			}
 			storeRTCatalog(p.src.AgencyID, op.packPaths())
 			syncSecondaryRtCatalogs(p.src.AgencyID)
@@ -634,12 +642,13 @@ func (p *rtPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 	if p.src.tmbMetroURL != "" {
 		tmbErr = safePoll("tmbmetro", func() error { return p.pollTmbMetro(ctx) })
 	}
+	alertEvery := cmp.Or(p.src.alertEvery, railAlertEvery)
 	alertErr := safePoll("alerts", func() error { return p.pollAlerts(ctx) })
 	recoverRun("GTFS-RT:"+p.src.AgencyID+":logSnapshot", p.logSnapshot)
 
 	vt := time.NewTimer(rtNextInterval(guard, vehKey, p.every(p.src.vehicleEvery), vehErr))
 	tt := time.NewTimer(rtNextInterval(guard, tripKey, p.every(p.src.tripEvery), tripErr))
-	at := time.NewTimer(rtNextInterval(guard, alertKey, p.every(railAlertEvery), alertErr))
+	at := time.NewTimer(rtNextInterval(guard, alertKey, p.every(alertEvery), alertErr))
 	defer vt.Stop()
 	defer tt.Stop()
 	defer at.Stop()
@@ -675,7 +684,7 @@ func (p *rtPoller) run(ctx context.Context, wg *sync.WaitGroup) {
 			tt.Reset(rtNextInterval(guard, tripKey, p.every(p.src.tripEvery), err))
 		case <-at.C:
 			err := safePoll("alerts", func() error { return p.pollAlerts(ctx) })
-			at.Reset(rtNextInterval(guard, alertKey, p.every(railAlertEvery), err))
+			at.Reset(rtNextInterval(guard, alertKey, p.every(alertEvery), err))
 		case <-geoC:
 			err := safePoll("geotren", func() error { return p.pollGeotren(ctx) })
 			gt.Reset(rtNextInterval(guard, geoKey, p.every(fgcGeotrenEvery), err))

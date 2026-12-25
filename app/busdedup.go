@@ -281,6 +281,12 @@ func busCatalogDuplicateSuperseder(agencyID, code, displayCode, subAgency string
 	if dedicated == nil || prof == nil {
 		return "", false
 	}
+	if teisaHas(agencyID, code, dedicated) {
+		return teisaAgencyID, true
+	}
+	if agencyID == teisaAgencyID {
+		return teisaDuplicate(code, prof, dedicated)
+	}
 	if agencyID == gencatBusAgencyID {
 		if winner, ok := gencatBusDuplicateSuperseder(displayCode, subAgency, prof, dedicated); ok {
 			return winner, true

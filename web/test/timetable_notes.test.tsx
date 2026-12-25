@@ -110,6 +110,7 @@ describe('the list of published timetables', () => {
       { what: 'Less than half of the usual trains', who: 'Company · 1 line', days: expect.stringMatching(/4 Jan$/) },
     ]);
     expect(notes({ kept: { since: '2026-12-22', reason: 'lines', lines: 40, newLines: 12 } })).toEqual([{ what: expect.stringContaining('12 lines, we had 40') }]);
+    expect(notes({ kept: { since: '2026-12-22', reason: 'cutover', lines: 19, newLines: 21 } })).toEqual([{ what: expect.stringContaining('from the operator’s website') }]);
     expect(notes({ linesEnding: [{ date: '2026-12-31', lines: ['FIG-L1', 'FIG-L4'] }] })).toEqual([
       { what: expect.stringMatching(/^Lines whose timetable ends on .*31 Dec$/), lines: ['FIG-L1', 'FIG-L4'] },
     ]);

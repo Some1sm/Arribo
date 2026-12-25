@@ -341,7 +341,8 @@ The Go binary does not read `.env` files itself; export variables in the shell o
 | `ARRIBO_MOVENTIS_MARESME` | `1` in compose | Enables extra Maresme/Casas lines (C-12..C-22) in the Moventis poller when `ARRIBO_MOVENTIS_LINES` is unset (`app/moventis.go`) |
 | `ARRIBO_RENFE_LD` | `1` in compose | Renfe AVE, Avant, Euromed and Intercity (`renfe_ld`) and the regional trains Rodalies lacks; needs `ARRIBO_GTFSRT=1` (`app/renfeld.go`) |
 | `ARRIBO_GENCAT_BUS` | `1` in compose | Generalitat de Catalunya interurban bus GTFS (requires `ARRIBO_GTFSRT=1`; `app/gencatbus.go`) |
-| `ARRIBO_TARRAGONA` | `1` in compose | EMT Tarragona static GTFS via NAP 1694 (requires `ARRIBO_GTFSRT=1` + `NAP_API_KEY`; `app/tarragona.go`) |
+| `ARRIBO_TEISA` | `1` in compose | TEISA's own open data (GTFS and notices, no key; `app/teisa.go`). Its lines are then listed from there and not from the Generalitat's and the ATM's files; needs `ARRIBO_GTFSRT=1` |
+| `ARRIBO_TARRAGONA` | `1` in compose | EMT Tarragona static GTFS via NAP 1694, or the bundled new network while that file lacks it (requires `ARRIBO_GTFSRT=1` + `NAP_API_KEY`; `app/tarragona.go`) |
 | `ARRIBO_CATALONIA_URBAN` | `1` in compose | Catalonia municipal urban bus networks via NAP 2059/1175 (`app/cataloniaurban.go`) |
 | `ARRIBO_RUBIBUS` | `1` in compose | Real GPS and predictions of Rubíbus from the operator's public website (`app/rubibus.go`); needs `ARRIBO_CATALONIA_URBAN=1` |
 | `ARRIBO_FGC_LIVE` | on | `0` leaves FGC with its timetable only. FGC allows 5,000 requests a day per address and one server uses about 3,900, so the preview has it off (`app/fgcgeotren.go`, `app/fgcbudget.go`) |
@@ -977,12 +978,21 @@ compared after a deploy that changes `gtfsImportFormat` or a feed's filters: the
 made the same way, and the operator's file is used as it comes.
 
 **A bundled timetable** (`src/data/gtfs/`) stands in while the operator's file is that much worse and
-the bundled one has not ended. There is one: `moventis_sarbus.zip`, the 25 lines of Sant Cugat,
+the bundled one has not ended. There are two. One is `moventis_sarbus.zip`, the 25 lines of Sant Cugat,
 Valldoreix and Sarbus of the ATM's file of 21 December 2026, good until 17 March 2027. The file of the
 next day came without them, though the buses still run to those times. Made with:
 
 ```bash
 node scripts/bundle_timetable.js nap2059.zip SAB_ src/data/gtfs/moventis_sarbus.zip
+```
+
+The other is `emt_tarragona.zip`, the 19 lines that Tarragona has since 22 December 2026, good until 31
+May 2027. The operator's file still had the old ones, so it is used while that file is of before the
+change (`src/data/gtfs_cutovers.json`, reason `cutover`), whatever its size. It is made from what EMT
+publishes of each line, a PDF with the times and a map with the path and the stops:
+
+```bash
+node scripts/build_tarragona_timetable.js <folder> <old.db> src/data/gtfs/emt_tarragona.zip   # its top says what goes in the folder
 ```
 
 Newer files looked for on 23 December 2026, in the ATM's two files (NAP 2059 and 2060), the

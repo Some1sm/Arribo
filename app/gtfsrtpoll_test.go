@@ -2035,7 +2035,7 @@ func TestDefaultRtSourcesEnvToggles(t *testing.T) {
 		"ARRIBO_RENFE_MAP", "ARRIBO_AMB", "ARRIBO_TRAM", "TRAM_CLIENT_ID", "TRAM_CLIENT_SECRET",
 		"ARRIBO_TMB", "TMB_APP_ID", "TMB_APP_KEY", "ARRIBO_GIRONA", "NAP_API_KEY",
 		"ARRIBO_MOVENTIS_ALL", "ARRIBO_GENCAT_BUS", "ARRIBO_TARRAGONA", "ARRIBO_REUS",
-		"ARRIBO_CATALONIA_URBAN",
+		"ARRIBO_CATALONIA_URBAN", "ARRIBO_TEISA",
 	}
 
 	t.Run("defaults without opt-in flags", func(t *testing.T) {
@@ -2067,6 +2067,7 @@ func TestDefaultRtSourcesEnvToggles(t *testing.T) {
 		t.Setenv("ARRIBO_TARRAGONA", "1")
 		t.Setenv("ARRIBO_REUS", "1")
 		t.Setenv("ARRIBO_CATALONIA_URBAN", "1")
+		t.Setenv("ARRIBO_TEISA", "1")
 
 		srcs := defaultRtSources()
 		byID := map[string]rtSource{}
@@ -2076,7 +2077,7 @@ func TestDefaultRtSourcesEnvToggles(t *testing.T) {
 		if byID["renfe_rodalies"].renfeMapURL == "" {
 			t.Error("expected renfeMapURL populated when ARRIBO_RENFE_MAP=1")
 		}
-		for _, want := range []string{"renfe_rodalies", "fgc", ambAgencyID, tramTbxAgencyID, tramTbsAgencyID, tmbAgencyID, gironaAgencyID, gencatBusAgencyID, emtTarragonaAgencyID, reusAgencyID} {
+		for _, want := range []string{"renfe_rodalies", "fgc", ambAgencyID, tramTbxAgencyID, tramTbsAgencyID, tmbAgencyID, gironaAgencyID, gencatBusAgencyID, emtTarragonaAgencyID, reusAgencyID, teisaAgencyID} {
 			if _, ok := byID[want]; !ok {
 				t.Errorf("missing expected source %q when all toggles enabled", want)
 			}
@@ -2107,7 +2108,7 @@ func TestStartGtfsRtPollersLifecycle(t *testing.T) {
 		for _, k := range []string{
 			"ARRIBO_RENFE_MAP", "ARRIBO_AMB", "ARRIBO_TRAM", "ARRIBO_TMB",
 			"ARRIBO_GIRONA", "ARRIBO_MOVENTIS_ALL", "ARRIBO_GENCAT_BUS",
-			"ARRIBO_TARRAGONA", "ARRIBO_REUS", "ARRIBO_CATALONIA_URBAN",
+			"ARRIBO_TARRAGONA", "ARRIBO_REUS", "ARRIBO_CATALONIA_URBAN", "ARRIBO_TEISA",
 		} {
 			t.Setenv(k, "")
 		}

@@ -68,6 +68,7 @@ var (
 )
 
 var cataloniaUrbanOperators = []operatorInfo{
+	teisaOperator, // before the files that repeat its lines
 	tusSabadellOperator,
 	tmesaTerrassaOperator,
 	rubibusOperator,

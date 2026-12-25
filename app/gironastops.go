@@ -120,6 +120,9 @@ func gironaStopCodiForLine(agencyID, lineNum, dirWord string, stop rtLineStop, s
 	if len(dirStops) == 0 {
 		dirStops = cat.stopsForDir("")
 	}
+	if agencyID == teisaAgencyID && dirWord != "" {
+		return teisaGironaCodi(lineNum, dirWord, stop, stopIdx, totalStops, dirStops)
+	}
 	validCodes := make(map[string]bool, len(dirStops))
 	for _, s := range dirStops {
 		validCodes[s.Codi] = true

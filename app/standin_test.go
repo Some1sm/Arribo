@@ -53,7 +53,7 @@ const (
 
 // The first that matches answers: the files share hosts with the live data.
 var standSources = []standSource{
-	{standFiles, []string{"ssl.renfe.com", "www.fgc.cat", "nap.transportes.gob.es", "territori.gencat.cat"}, "", (*standView).files, 10},
+	{standFiles, []string{"ssl.renfe.com", "www.fgc.cat", "nap.transportes.gob.es", "territori.gencat.cat", "github.com"}, "", (*standView).files, 10},
 	{standFiles, []string{"www.ambmobilitat.cat", "api.tmb.cat", "opendata.tram.cat"}, ".zip", (*standView).files, 10},
 	{"mataro", []string{"sirimataro.avanzagrupo.com"}, "", (*standView).siri, 1},
 	{"mataro notices", []string{"mataro.avanzagrupo.com"}, "", (*standView).avisos, 30},
@@ -69,6 +69,7 @@ var standSources = []standSource{
 	{"moventis", []string{"www.moventis.es"}, "", (*standView).moventis, 10},
 	{"sagales", []string{"www.sagales.com"}, "", (*standView).sagales, 0.8},
 	{"girona", []string{"web2.girona.cat"}, "", (*standView).girona, 1},
+	{"teisa", []string{"teisa-bus.github.io"}, "", (*standView).teisa, 1},
 	{"reus", []string{"rtp.amersam.net"}, "", (*standView).reus, 1},
 	{"rubibus", []string{rubibusHost}, "", (*standView).rubibus, 4},
 	{"hife", []string{hifeHost}, "", (*standView).hife, 8},
@@ -363,7 +364,7 @@ func standEnv(dir string) {
 		"ORS_BASE_URL": "https://walks.example.invalid", "ORS_API_KEY": "x", "TRUSTED_PROXIES": "", "ARRIBO_FAKE_EPOCH_MS": ""} {
 		os.Setenv(k, v)
 	}
-	for _, k := range []string{"GTFSRT", "RENFE_LD", "RENFE_MAP", "MOVENTIS", "MOVENTIS_MARESME", "MOVENTIS_ALL", "MOVENTIS_VALLES", "AMB", "AMB_VEHICLES", "GENCAT_BUS", "TARRAGONA", "REUS", "CATALONIA_URBAN",
+	for _, k := range []string{"GTFSRT", "RENFE_LD", "RENFE_MAP", "MOVENTIS", "MOVENTIS_MARESME", "MOVENTIS_ALL", "MOVENTIS_VALLES", "AMB", "AMB_VEHICLES", "GENCAT_BUS", "TARRAGONA", "REUS", "CATALONIA_URBAN", "TEISA",
 		"RUBIBUS", "HIFE", "FIGUERES", "MONBUS", "TMOBILITAT", "TRAM", "TMB", "SAGALES", "GIRONA", "MCP"} {
 		os.Setenv("ARRIBO_"+k, "1")
 	}

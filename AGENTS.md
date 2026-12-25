@@ -76,8 +76,8 @@ Monbus predictions (`app/monbus.go`), Sagalés
 (`app/sagales.go`, unofficial live GPS + predictions, `data/sagales/static.json` cache, no history),
 TMG Girona (`app/girona.go`, NAP 1570 static GTFS + unofficial live appbus predictions, no
 history), Reus Transport (`app/reus.go`, NAP 1788 + unofficial live `rtp.amersam.net`
-predictions, no history), EMT Tarragona (`app/tarragona.go`, NAP 1694 static GTFS, no
-history), Generalitat interurban buses (`app/gencatbus.go`), Catalonia municipal urban
+predictions, no history), EMT Tarragona (`app/tarragona.go`, NAP 1694 static GTFS and a bundled one of its new
+network, no history), TEISA (`app/teisa.go`, the company's own open GTFS and notices, no history), Generalitat interurban buses (`app/gencatbus.go`), Catalonia municipal urban
 networks (`app/cataloniaurban.go`), indicative planner fares (`app/fares.go`), and the
 read-only Streamable HTTP MCP server (`app/mcp.go`, `app/mcptrip.go`, `/mcp`). Each says what its data is;
 see README.md and OPERATIONS.md for the flags. `TrackerRegistry` registers only Mataró.

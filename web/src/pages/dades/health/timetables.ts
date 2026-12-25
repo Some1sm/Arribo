@@ -56,7 +56,8 @@ function timetable(feed: TimetableHealth): Timetable | null {
   } else if (feed.status === 'expiring_soon' && end) {
     notes.push({ what: t('dades.ttEnds', { date: day(end), n: feed.daysRemaining ?? 0 }) });
   }
-  if (feed.kept) notes.push({ what: t('dades.ttKept', { ours: feed.kept.lines, theirs: feed.kept.newLines }) });
+  if (feed.kept?.reason === 'cutover') notes.push({ what: t('dades.ttKeptCutover') });
+  else if (feed.kept) notes.push({ what: t('dades.ttKept', { ours: feed.kept.lines, theirs: feed.kept.newLines }) });
   for (const hole of feed.holes ?? []) {
     const lines = t(hole.lines === 1 ? 'landing.linesOne' : 'landing.linesMany', { n: hole.lines });
     notes.push({

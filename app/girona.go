@@ -55,6 +55,9 @@ var (
 // (8 TMG Girona urban lines + 5 TEISA Girona/Salt urban lines).
 var gironaAppBusAllLines = []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "16"}
 
+// gironaTeisaOwn are the same lines under TEISA's own codes (teisa.go).
+var gironaTeisaOwn = map[string]string{"L3": "3", "L4": "4", "L6": "6", "L9": "9", "L16": "16"}
+
 // gironaTeisaLines maps Generalitat interurban GTFS line codes for the 5 TEISA
 // Girona and Salt urban lines to their line numbers on web2.girona.cat/appbus.
 var gironaTeisaLines = map[string]string{
@@ -73,6 +76,9 @@ func gironaAgencyName(agencyID string, route rtRoute) string {
 	if agencyID == gencatBusAgencyID {
 		return lineCompany(gencatBusOperator, route)
 	}
+	if agencyID == teisaAgencyID {
+		return teisaOperator.Name
+	}
 	return gironaOperator.Name
 }
 
@@ -84,9 +90,19 @@ func gironaAppBusLineNumber(agencyID, code string) string {
 		return gironaLineNumber(code)
 	case gencatBusAgencyID:
 		return gironaTeisaLines[strings.ToUpper(strings.TrimSpace(code))]
+	case teisaAgencyID:
+		return gironaTeisaOwn[strings.ToUpper(strings.TrimSpace(code))]
 	default:
 		return ""
 	}
+}
+
+// gironaTeisaAgency is whose copy of TEISA's lines in Girona is listed.
+func gironaTeisaAgency() string {
+	if op := catalogOp(teisaAgencyID); op != nil && len(op.Lines) > 0 {
+		return teisaAgencyID
+	}
+	return gencatBusAgencyID
 }
 
 func isGironaAppBusLine(agencyID, code string) bool {
@@ -109,6 +125,9 @@ func isNumericStopCode(s string) bool {
 // It prefers stop.StopCode when numeric; for gencat_bus it returns "" if
 // stop_code is missing or non-numeric so PF... stop_ids are never sent.
 func gironaStopCodi(agencyID string, stop rtLineStop) string {
+	if agencyID == teisaAgencyID {
+		return "" // its codes are its own: found by name (gironaStopCodiForLine)
+	}
 	if sc := strings.TrimSpace(stop.StopCode); isNumericStopCode(sc) {
 		return sc
 	}

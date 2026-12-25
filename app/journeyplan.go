@@ -201,14 +201,50 @@ func fairRides(fewest int) int {
 	return journeyMaxRides
 }
 
-func (p *journeyPool) sure() int {
-	n := 0
-	for i := range p.list {
-		if !p.list[i].check {
-			n++
+// worth is how many of those found would be shown: not a second one that only walks a
+// little less. Backwards in time (arriving) leaving late is arriving soon.
+func (p *journeyPool) worth(arriving bool) int {
+	list := slices.Clone(p.list)
+	for i := range list {
+		if o := &list[i]; arriving {
+			o.leave, o.arrive = -o.arrive, -o.leave
 		}
 	}
-	return n
+	slices.SortStableFunc(list, journeyOrder(p.s.ask.leastWalking))
+	sure, _ := worthShowing(list)
+	return len(sure)
+}
+
+func journeyOrder(leastWalking bool) func(a, b journeyOption) int {
+	return func(a, b journeyOption) int {
+		walk, arrive := cmp.Compare(a.metres, b.metres), cmp.Compare(a.arrive, b.arrive)
+		if leastWalking {
+			return cmp.Or(walk, arrive, len(a.rides)-len(b.rides), cmp.Compare(b.leave, a.leave))
+		}
+		return cmp.Or(arrive, len(a.rides)-len(b.rides), walk, cmp.Compare(b.leave, a.leave))
+	}
+}
+
+// worthShowing are the journeys of an ordered list that nobody would change for one
+// before them, and those to check before going.
+func worthShowing(list []journeyOption) (sure, check []journeyOption) {
+	quickest := int32(math.MaxInt32 / 4)
+	for i := range list {
+		if o := &list[i]; !o.check {
+			quickest = min(quickest, o.arrive-o.leave)
+		}
+	}
+	for _, o := range list {
+		switch {
+		case len(sure) > 0 && o.arrive-o.leave > 2*quickest+journeyLongSec:
+			// Not one to spend the night at a station when another is home by then.
+		case o.check:
+			check = append(check, o)
+		case !slices.ContainsFunc(sure, func(k journeyOption) bool { return k.asGood(&o) }):
+			sure = append(sure, o)
+		}
+	}
+	return sure, check
 }
 
 // leaveLater puts each ride but the last on the latest trip that still makes the
@@ -245,31 +281,9 @@ func (s *journeySearch) leaveLater(rides []journeyRide) {
 // pick chooses what to show: what arrives first, and always the one with the fewest
 // changes and the one with the least walking; then a few to check before going.
 func (p *journeyPool) pick(preference string) []journeyOption {
-	order := func(a, b journeyOption) int {
-		walk, arrive := cmp.Compare(a.metres, b.metres), cmp.Compare(a.arrive, b.arrive)
-		if preference == "least_walking" {
-			return cmp.Or(walk, arrive, len(a.rides)-len(b.rides), cmp.Compare(b.leave, a.leave))
-		}
-		return cmp.Or(arrive, len(a.rides)-len(b.rides), walk, cmp.Compare(b.leave, a.leave))
-	}
+	order := journeyOrder(preference == "least_walking")
 	slices.SortStableFunc(p.list, order)
-	quickest := int32(math.MaxInt32 / 4)
-	for _, o := range p.list {
-		if !o.check {
-			quickest = min(quickest, o.arrive-o.leave)
-		}
-	}
-	var sure, check []journeyOption
-	for _, o := range p.list {
-		switch {
-		case len(sure) > 0 && o.arrive-o.leave > 2*quickest+journeyLongSec:
-			// Not one to spend the night at a station when another is home by then.
-		case o.check:
-			check = append(check, o)
-		case !slices.ContainsFunc(sure, func(k journeyOption) bool { return k.asGood(&o) }):
-			sure = append(sure, o)
-		}
-	}
+	sure, check := worthShowing(p.list)
 	out := slices.Clone(sure[:min(len(sure), railPlanMaxResults)])
 	if len(sure) > len(out) {
 		last := len(out)
@@ -344,7 +358,7 @@ func (s *journeySearch) stopAt(r *journeyRide, pos int16) int32 {
 func (p *journeyPool) search(ctx context.Context, from int32, rides int) {
 	next := p.leaving(from, 1, rides)
 	first := next
-	for run := 1; next >= 0 && run < journeyRuns && next < first+journeyWindow && p.sure() < railPlanMaxResults && ctx.Err() == nil; run++ {
+	for run := 1; next >= 0 && run < journeyRuns && next < first+journeyWindow && p.worth(false) < railPlanMaxResults && ctx.Err() == nil; run++ {
 		next = p.leaving(next+1, p.fewest(), rides)
 	}
 	p.oneOfTwins()

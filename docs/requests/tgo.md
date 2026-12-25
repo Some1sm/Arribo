@@ -7,7 +7,7 @@ Bon dia,
 
 Em dic [el teu nom] i faig Arribo! (https://arribo.cat), un web gratuït que ensenya on són els busos i trens de Catalunya i quan arriben.
 
-Hi surten 21 línies vostres, com ara C6 (Castellbisbal - Rubí) i L59 (Rubí - el Papiol - Hospital Moisès Broggi), però només amb l'horari: la gent que s'espera no sap si el bus va tard. La vostra app té temps d'arribada, però no ho hem trobat enlloc obert.
+Hi surten 22 línies vostres, com ara C6 (Castellbisbal - Rubí) i L59 (Rubí - el Papiol - Hospital Moisès Broggi), però només amb l'horari: la gent que s'espera no sap si el bus va tard. La vostra app té temps d'arribada, però no ho hem trobat enlloc obert.
 
 Ens podríeu donar accés a la posició dels busos, o a les hores previstes a les parades? Ens serveix qualsevol format (GTFS-RT, SIRI o l'adreça que fa servir la vostra app), amb una clau si cal. Hi entraríem al ritme que ens digueu i hi sortiríeu com a font.
 

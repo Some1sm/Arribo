@@ -178,6 +178,10 @@ func someLinesLive(agencyID string) string {
 		if gironaEnabled() {
 			from = append(from, gironaAttribution)
 		}
+	case teisaAgencyID:
+		if gironaEnabled() {
+			from = append(from, gironaAttribution)
+		}
 	case atmUrbanAgencyID:
 		if hifeEnabled() {
 			from = append(from, hifeAttribution)

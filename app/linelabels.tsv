@@ -397,3 +397,29 @@ amb	B32		Tiana (Can Gaietà) - Montgat (Estació de Montgat)
 amb	M15		Barcelona (Diagonal - L'Illa) - Cornellà de L. (Parc de la Ribera)
 amb	X73		Barcelona (Diagonal - L'Illa) - Sant Boi de L. (FGC Molí Nou)
 amb	N21		Sant Climent de L. (Pl. de la Vila) - Gavà (Gavà Mar)
+
+# TEISA (app/teisa.go): the codes on the buses, which its file writes its own way.
+# e1 and the Connect lines: teisa-bus.com's leaflets and the Generalitat's file; Clic.cat: cliccat.cat
+teisa	L001	e1
+teisa	L069	e5
+teisa	L073	C4Connect
+teisa	L076	C3Connect
+teisa	L025	C5Connect
+teisa	LA	L-A	Olot · Les Tries - Estació d'autobusos - Bonavista
+teisa	LB	L-B	Olot · Sant Miquel - Hospital - Pla de Dalt
+teisa	LC	L-C	Olot · Les Tries - Hospital - Hostal del Sol
+teisa	LD	L-D	Olot · Sant Pere Màrtir - Estació - Hospital
+teisa	GX1	R1	Clic.cat Garrotxa · Olot - Riudaura - Les Preses - la Vall d'en Bas
+teisa	GI1	R1	Clic.cat Gironès · Girona - Sant Julià de Ramis (Golf Girona)
+teisa	GI2	R2	Clic.cat Gironès · Girona - Sarrià de Ter - Campdorà
+teisa	GI3	R3	Clic.cat Gironès · Girona - Taialà - Sant Medir - Canet d'Adri - Llorà
+teisa	PE1	R1	Clic.cat Pla de l'Estany · Banyoles - Sant Miquel de Campmajor - Mieres
+teisa	PE2	R2	Clic.cat Pla de l'Estany · Banyoles - Vilademuls - Vilavenut
+teisa	PE3	R3	Clic.cat Pla de l'Estany · Banyoles - Can Puig
+teisa	RP1	R1	Clic.cat Ripollès · Camprodon - Setcases
+teisa	RP2	R2	Clic.cat Ripollès · Camprodon - Beget
+teisa	RP3	R3	Clic.cat Ripollès · Ripoll - Vallfogona de Ripollès
+teisa	RP4	R4	Clic.cat Ripollès · Ripoll - la Farga de Bebié
+teisa	RP5	R5	Clic.cat Ripollès · Ripoll - Sant Joan de les Abadesses - Ogassa
+teisa	VL1	R1	Clic.cat de la Vall de Llémena
+teisa	VL2	R2	Clic.cat Sant Gregori - Canet d'Adri

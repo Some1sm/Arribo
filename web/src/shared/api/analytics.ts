@@ -373,7 +373,7 @@ export interface TimetableHealth {
   /** Lines whose own timetable ends in the next 14 days, before the rest. */
   linesEnding?: Array<{ date: string; lines: string[] }>;
   /** A newer timetable was not used: it was much worse. */
-  kept?: { since: string; reason: 'lines' | 'trips' | 'days'; lines: number; newLines: number };
+  kept?: { since: string; reason: 'lines' | 'trips' | 'days' | 'cutover'; lines: number; newLines: number };
 }
 
 /* Termòmetre */

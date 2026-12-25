@@ -200,6 +200,7 @@ func TestDataSourcesContract(t *testing.T) {
 		t.Setenv("ARRIBO_TARRAGONA", "1")
 		t.Setenv("ARRIBO_REUS", "1")
 		t.Setenv("ARRIBO_CATALONIA_URBAN", "1")
+		t.Setenv("ARRIBO_TEISA", "1")
 
 		srcs := defaultRtSources()
 		if len(srcs) == 0 {

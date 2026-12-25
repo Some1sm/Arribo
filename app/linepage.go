@@ -504,6 +504,9 @@ func (x *pageIndex) lineMoved(slug string) string {
 	if !ok {
 		return ""
 	}
+	if l := x.moved[slug]; l != nil {
+		return l.Slug
+	}
 	for old, now := range renamedLineRefs {
 		oldAgency, oldCode, _ := strings.Cut(old, ":")
 		if l := x.byRef[strings.ToLower(now)]; l != nil && code == slugOf(oldCode) && agency == pageAgencySlug(oldAgency) {

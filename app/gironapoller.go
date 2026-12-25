@@ -166,7 +166,7 @@ func (p *gironaFleetPoller) step(ctx context.Context) time.Duration {
 		for _, a := range []struct {
 			id string
 			to *[]gironaPollTarget
-		}{{gironaAgencyID, &tmgTargets}, {gencatBusAgencyID, &teisaTargets}} {
+		}{{gironaAgencyID, &tmgTargets}, {gironaTeisaAgency(), &teisaTargets}} {
 			if op := catalogOp(a.id); op != nil {
 				for _, line := range op.Lines {
 					if isGironaAppBusLine(a.id, line.Code) {

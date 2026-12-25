@@ -2,15 +2,15 @@
 
 # Bus Interurbà (Generalitat)
 
-`gencat_bus`, 637 lines, checked on 2026-12-24. [All providers](../TRACKING.md)
+`gencat_bus`, 570 lines, checked on 2026-12-24. [All providers](../TRACKING.md)
 
 - **Positions:** none of its own; GPS from the AMB app for the lines that enter the Barcelona area; estimated from the predictions of its website for Monbus.
 - **Delays:** Monbus: the delay its website gives; the lines in the AMB app: where the GPS says the bus is against its trip in the timetable.
 - **Delays kept in:** file, 7 days. There now: 7 days, until 24 December 2026.
 - **Real speeds:** only the lines in the AMB app, a file with 5 weeks of totals.
-- **Missing:** The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus is the first with one; what the others have was looked at company by company on 24 December 2026 (docs/DATA_SOURCES.md, section 3).
+- **Missing:** The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus is the first with one; what the others have was looked at company by company on 24 and 25 December 2026 (docs/DATA_SOURCES.md, section 3).
 
-GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 · Live times on request: 5 · Timetable only: 592
+GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 · Timetable only: 530
 
 | Line | Name | Company | Tracked by | GPS seen | Estimated seen | Delays in 7 days | Average (min) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -54,11 +54,6 @@ GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 �
 | e6 (L1625) | Barcelona - Vilafranca del Penedès | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
 | e22 (L1792) | Barcelona - Manresa | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
 | e23 (L1793) | Barcelona - Olesa de Montserrat | Monbus (La Hispano Igualadina) | Live source, nothing seen |  |  |  |  |
-| L3 (L0968) | Girona (pl. Joan Brossa) - Salt (per carrer Major) | TEISA | Live times on request |  |  |  |  |
-| L4 (L1383) | Girona - Salt (per Espai Gironès) | TEISA | Live times on request |  |  |  |  |
-| L6 (L1665) | Sarrià de Ter - Girona - Vila-roja | TEISA | Live times on request |  |  |  |  |
-| L9 (L1800) | Girona (UdG Montilivi) - Salt (per Emili Grahit) | TEISA | Live times on request |  |  |  |  |
-| L16 (L2021) | Sant Julià de Ramis - Sarrià de Ter - Girona - Vila-roja | TEISA | Live times on request |  |  |  |  |
 | 101 (L1714) | Ivars de Noguera-Alfarràs-Lleida | Miguel Gamón | Timetable only |  |  |  |  |
 | 102 (L0011) | Albesa - Lleida | Miguel Gamón | Timetable only |  |  |  |  |
 | 103 (L0057) | Balaguer - Lleida | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
@@ -157,7 +152,6 @@ GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 �
 | Bus (L0012) | Albet - la Seu d'Urgell | Operador local | Timetable only |  |  |  |  |
 | Bus (L0019) | Alforja - Salou | Empresa Plana | Timetable only |  |  |  |  |
 | Bus (L0023) | Alòs d'Isil - Esterri d'Àneu | Operador local | Timetable only |  |  |  |  |
-| Bus (L0027) | Amer - Santa Coloma de Farners - Sils | TEISA | Timetable only |  |  |  |  |
 | Bus (L0032) | Ansovell - la Seu d'Urgell | Operador local | Timetable only |  |  |  |  |
 | Bus (L0034) | Arbolí - Alforja - Reus | Empresa Plana | Timetable only |  |  |  |  |
 | Bus (L0035) | Arcalís - Sort | Operador local | Timetable only |  |  |  |  |
@@ -176,7 +170,6 @@ GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 �
 | Bus (L0153) | Bellmunt-Sant Guim de Freixenet-Gàver-Cervera | Cots Alsina | Timetable only |  |  |  |  |
 | Bus (L0156) | Berga - Borredà - Ripoll | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | Bus (L0157) | Viladomiu Nou - Gironella - Berga | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
-| Bus (L0163) | Bus Transversal Garrotxa (Besalú-Castellfollit-Olot-Sant Esteve-les Planes) | TEISA | Timetable only |  |  |  |  |
 | Bus (L0164) | Bescaran - la Seu d'Urgell | Operador local | Timetable only |  |  |  |  |
 | Bus (L0173) | BM Cambrils - Salou - Vila-seca - Bonavista | Empresa Plana | Timetable only |  |  |  |  |
 | Bus (L0174) | BM Cambrils - Salou - Vila-seca - Reus | Empresa Plana | Timetable only |  |  |  |  |
@@ -188,8 +181,6 @@ GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 �
 | Bus (L0193) | Calbinyà - la Seu d'Urgell | Operador local | Timetable only |  |  |  |  |
 | Bus (L0206) | Cambrils BM - Reus | Empresa Plana | Timetable only |  |  |  |  |
 | Bus (L0207) | Cambrils-Salou per Vilafortuny | Empresa Plana | Timetable only |  |  |  |  |
-| Bus (L0208) | Camprodon - Barcelona | TEISA | Timetable only |  |  |  |  |
-| Bus (L0210) | Camprodon - Olot | TEISA | Timetable only |  |  |  |  |
 | Bus (L0216) | Urbà de Piera: Piera (FGC) - Capellades | Montferri Hermanos | Timetable only |  |  |  |  |
 | Bus (L0217) | Capolat - Berga (TAD) | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | Bus (L0219) | Escàs-Caregue - Rialp - Sort | Operador local | Timetable only |  |  |  |  |
@@ -212,18 +203,11 @@ GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 �
 | Bus (L0296) | Farrera - àrea de descans L-504, PK 3 | Operador local | Timetable only |  |  |  |  |
 | Bus (L0297) | Farrera - Llavorsí | Operador local | Timetable only |  |  |  |  |
 | Bus (L0298) | Fígols - la Rodonella - Berga (TAD) | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
-| Bus (L0301) | Figueres - Banyoles (per Esponellà) | TEISA | Timetable only |  |  |  |  |
 | Bus (L0313) | Garriguella - Figueres | Ampurdan Bus | Timetable only |  |  |  |  |
 | Bus (L0314) | Garriguella - Sant Climent - Figueres | Ampurdan Bus | Timetable only |  |  |  |  |
 | Bus (L0315) | Gavàs - Esterri d'Àneu | Operador local | Timetable only |  |  |  |  |
 | Bus (L0317) | Ginestarre - Ribera de Cardós | Serveis Turístics Gabriel | Timetable only |  |  |  |  |
-| Bus (L0319) | Girona - Sant Celoni (per Sant Hilari Sacalm) | Hispano Hilarienca | Timetable only |  |  |  |  |
 | Bus (L0322) | Girona - Sant Esteve de Llémena | Hispano Hilarienca | Timetable only |  |  |  |  |
-| Bus (L0327) | Girona - Caldes de Malavella | Companyia del Ferrocarril d'Olot a Girona | Timetable only |  |  |  |  |
-| Bus (L0330) | Olot - Ripoll per Sant Joan de les Abadesses | TEISA | Timetable only |  |  |  |  |
-| Bus (L0333) | Girona - Sant Feliu de Guíxols - s'Agaró | TEISA | Timetable only |  |  |  |  |
-| Bus (L0334) | Girona - Santa Coloma de Farners | TEISA | Timetable only |  |  |  |  |
-| Bus (L0335) | Girona - Sarrià de Ter - Girona | TEISA | Timetable only |  |  |  |  |
 | Bus (L0339) | Gisclareny - Bagà (TAD) | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | Bus (L0340) | Gósol - Bagà | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | Bus (L0341) | Gósol - Berga | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
@@ -252,7 +236,6 @@ GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 �
 | Bus (L0430) | L'Argentera - Duesaigües | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | Bus (L0433) | les Roquetes - Sitges | Empresa Plana | Timetable only |  |  |  |  |
 | Bus (L0439) | L'Estartit - Flaçà | Autocars Martí Pi (AMPSA) | Timetable only |  |  |  |  |
-| Bus (L0442) | Lladó - Figueres | TEISA | Timetable only |  |  |  |  |
 | Bus (L0443) | Llavorre - Esterri d'Àneu | Operador local | Timetable only |  |  |  |  |
 | Bus (L0445) | Àreu - Llavorsí | Operador local | Timetable only |  |  |  |  |
 | Bus (L0469) | Malanyeu - la Rodonella - Berga (TAD) | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
@@ -262,22 +245,11 @@ GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 �
 | Bus (L0515) | Montenartró - Sort | Operador local | Timetable only |  |  |  |  |
 | Bus (L0520) | Móra d'Ebre - Móra la Nova (estació) | Transports Públics del Priorat i Domènech | Timetable only |  |  |  |  |
 | Bus (L0522) | Móra d'Ebre - Flix - Lleida | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
-| Bus (L0534) | Olot - Barcelona | TEISA | Timetable only |  |  |  |  |
-| Bus (L0535) | Olot - Batet | TEISA | Timetable only |  |  |  |  |
-| Bus (L0536) | Olot - Girona | Companyia del Ferrocarril d'Olot a Girona | Timetable only |  |  |  |  |
-| Bus (L0537) | Olot - Santa Coloma de Farners - Lloret de Mar | TEISA | Timetable only |  |  |  |  |
-| Bus (L0539) | Olot - Riudaura | TEISA | Timetable only |  |  |  |  |
-| Bus (L0540) | Olot - UAB | TEISA | Timetable only |  |  |  |  |
-| Bus (L0541) | Olot - UAB per Banyoles | TEISA | Timetable only |  |  |  |  |
-| Bus (L0542) | Olot - Barcelona per Amer | TEISA | Timetable only |  |  |  |  |
-| Bus (L0544) | Olot - Montagut - Tortellà - Poliger | TEISA | Timetable only |  |  |  |  |
-| Bus (L0547) | Olot - Vic - Barcelona (per Bracons) | TEISA | Timetable only |  |  |  |  |
 | Bus (L0549) | Ossera - la Seu d'Urgell | Autocars Vilà Betriu | Timetable only |  |  |  |  |
 | Bus (L0550) | Ossera - Tuixén | Autocars Vilà Betriu | Timetable only |  |  |  |  |
 | Bus (L0562) | Piera - Vilarnau - Sant Sadurní d'Anoia (TAD) | La Hispano Llacunense | Timetable only |  |  |  |  |
 | Bus (L0571) | Porrera - Torroja del Priorat - Falset | Transports Públics del Priorat i Domènech | Timetable only |  |  |  |  |
 | Bus (L0573) | Pratdip - Reus - Tarragona | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
-| Bus (L0577) | Llívia - Puigcerdà - Ripoll - Girona | TEISA | Timetable only |  |  |  |  |
 | Bus (L0579) | Puig-reig - l'Espunyola - Berga | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | Bus (L0580) | Querol - Pont d'Armentera - Valls | Empresa Plana | Timetable only |  |  |  |  |
 | Bus (L0584) | La Selva - Reus - Tarragona | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
@@ -298,15 +270,10 @@ GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 �
 | Bus (L0630) | Salomó - Tarragona | Empresa Plana | Timetable only |  |  |  |  |
 | Bus (L0633) | Salou - Vila-seca - Tarragona | Empresa Plana | Timetable only |  |  |  |  |
 | Bus (L0635) | Salou-P.Aventura-Vila-Seca | Empresa Plana | Timetable only |  |  |  |  |
-| Bus (L0659) | Sant Hilari Sacalm - Arbúcies - Girona | Hispano Hilarienca | Timetable only |  |  |  |  |
-| Bus (L0660) | Sant Hilari Sacalm-Barcelona | Hispano Hilarienca | Timetable only |  |  |  |  |
-| Bus (L0661) | Girona a Osor per Anglès | Hispano Hilarienca | Timetable only |  |  |  |  |
 | Bus (L0662) | Sant Jaume de Frontanyà-Borredà-Berga (TAD) | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | Bus (L0664) | Sant Marçal - l'Arboç | Bus Castellví | Timetable only |  |  |  |  |
 | Bus (L0666) | Sant Quintí de Mediona-Vilafranca-Barcelona | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | Bus (L0676) | Santa Maria de Bellver - Barcelona | La Hispano Llacunense | Timetable only |  |  |  |  |
-| Bus (L0682) | Santa Pau - Olot | TEISA | Timetable only |  |  |  |  |
-| Bus (L0691) | Setcases - Campdevànol | TEISA | Timetable only |  |  |  |  |
 | Bus (L0693) | Montblanc - Reus | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | Bus (L0699) | Sort - la Seu d'Urgell | Operador local | Timetable only |  |  |  |  |
 | Bus (L0707) | Sant Julià de Cerdanyola-Guardiola de B. (TAD) | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
@@ -334,11 +301,9 @@ GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 �
 | Bus (L0789) | Valls - Reus per la Selva del Camp | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | Bus (L0792) | Pla Manlleu-Vendrell-Bisbal Pdès connexió Juncosa | Autocares Ízaro | Timetable only |  |  |  |  |
 | Bus (L0796) | Verges - Girona | Autocars Martí Pi (AMPSA) | Timetable only |  |  |  |  |
-| Bus (L0803) | Olot - Figueres | TEISA | Timetable only |  |  |  |  |
 | Bus (L0808) | Vilafranca - El Vendrell - Tarragona - Port Aventura | Autocars del Penedès | Timetable only |  |  |  |  |
 | Bus (L0812) | Vilanova de Banat - la Seu d'Urgell | Operador local | Timetable only |  |  |  |  |
 | Bus (L0815) | Vilanova de Prades - Prades - Reus | Empresa Plana | Timetable only |  |  |  |  |
-| Bus (L0824) | Vilarig - Figueres | TEISA | Timetable only |  |  |  |  |
 | Bus (L0828) | Vila-seca - Pineda - Salou - Vila-seca | Empresa Plana | Timetable only |  |  |  |  |
 | Bus (L0834) | Vinallop - Tortosa | HIFE | Timetable only |  |  |  |  |
 | Bus (L0838) | Montanissell - Coll de Nargó | Autocars Vilà Betriu | Timetable only |  |  |  |  |
@@ -370,7 +335,6 @@ GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 �
 | Bus (L0865) | Artesa de Segre - Lluçars | Autocars Agramunt | Timetable only |  |  |  |  |
 | Bus (L0866) | Alòs de Balaguer - Artesa de Segre | Autocars Agramunt | Timetable only |  |  |  |  |
 | Bus (L0876) | Vilaller-el Pont de Suert-Taüll (pistes d'esquí) | Autocars Palmerola | Timetable only |  |  |  |  |
-| Bus (L0887) | Ordis - Figueres - Vilafant (CAP) | Estarriol Bus | Timetable only |  |  |  |  |
 | Bus (L0890) | Alcanó - Lleida | Autocars Solé Seró | Timetable only |  |  |  |  |
 | Bus (L0891) | Almatret - Seròs | Operador local | Timetable only |  |  |  |  |
 | Bus (L0892) | Seròs - Almatret | Operador local | Timetable only |  |  |  |  |
@@ -379,7 +343,6 @@ GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 �
 | Bus (L0965) | Solsona - el Pi de Sant Just | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | Bus (L0970) | Vielha - Lleida | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | Bus (L0975) | Peracalç - Sort | Operador local | Timetable only |  |  |  |  |
-| Bus (L0980) | Bus Pla de l'Estany | TEISA | Timetable only |  |  |  |  |
 | Bus (L0981) | Lleida - Tortosa | ALSA (Alsina Graells) i HIFE | Timetable only |  |  |  |  |
 | Bus (L1002) | Tarragona - Tortosa | HIFE | Timetable only |  |  |  |  |
 | Bus (L1005) | Mas de Barberans - Santa Bàrbara - Tortosa | HIFE | Timetable only |  |  |  |  |
@@ -403,7 +366,6 @@ GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 �
 | Bus (L1050) | El Vendrell - Vilanova i la Geltrú | BusGarraf (Cintoi Bus) | Timetable only |  |  |  |  |
 | Bus (L1055) | Valls - Calafell | BusGarraf (Cintoi Bus) | Timetable only |  |  |  |  |
 | Bus (L1059) | Enviny - Sort | Operador local | Timetable only |  |  |  |  |
-| Bus (L1066) | Figueres - polígons | Estarriol Bus | Timetable only |  |  |  |  |
 | Bus (L1090) | Llessui-Sort | Operador local | Timetable only |  |  |  |  |
 | Bus (L1147) | Urbà de Sant Esteve Sesrovires | La Hispano Llacunense | Timetable only |  |  |  |  |
 | Bus (L1148) | Palafrugell - Tamariu | Sarfa | Timetable only |  |  |  |  |
@@ -412,13 +374,11 @@ GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 �
 | Bus (L1365) | T-Bus (SC) | La Hispano Llacunense | Timetable only |  |  |  |  |
 | Bus (L1404) | Gerri de la Sal - Sort | Autocars Emili Coll | Timetable only |  |  |  |  |
 | Bus (L1405) | Pujol - Sort | Autocars Emili Coll | Timetable only |  |  |  |  |
-| Bus (L1424) | Banyoles - Riudellots de la Creu | TEISA | Timetable only |  |  |  |  |
 | Bus (L1431) | Sta.Coloma Queralt-St.Martí Tous-Jorba-Igualada | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | Bus (L1460) | Batea - Tarragona | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | Bus (L1463) | Lleida - Salou - Platja de la Pineda | HIFE | Timetable only |  |  |  |  |
 | Bus (L1493) | Lleida - Campus UAB | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | Bus (L1508) | Falset - estació ferrocarril Marçà - Marçà | Transports Públics del Priorat i Domènech | Timetable only |  |  |  |  |
-| Bus (L1512) | Figueres - Vilafant Estació TAV | TEISA | Timetable only |  |  |  |  |
 | Bus (L1520) | Barberà Conca-Montblanc-Sarral-Valls-Tarragona | Empresa Plana | Timetable only |  |  |  |  |
 | Bus (L1521) | Colldejou-Tarragona | Empresa Plana | Timetable only |  |  |  |  |
 | Bus (L1524) | Reus - Pol. Ind. Constantí - el Morell - ECT | Empresa Plana | Timetable only |  |  |  |  |
@@ -428,7 +388,6 @@ GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 �
 | Bus (L1549) | Eucaliptus-Muntells-St Jaume d'Enveja-Amposta | HIFE | Timetable only |  |  |  |  |
 | Bus (L1553) | Combinat Terra Alta | HIFE | Timetable only |  |  |  |  |
 | Bus (L1555) | Móra la Nova - Tortosa per Xerta | HIFE | Timetable only |  |  |  |  |
-| Bus (L1560) | Breda - Girona | Hispano Hilarienca | Timetable only |  |  |  |  |
 | Bus (L1562) | La Serra d'Almos-Darmós-Móra la Nova-Móra d'Ebre | HIFE | Timetable only |  |  |  |  |
 | Bus (L1567) | Urbà de Gelida: Bus Funicular | La Hispano Llacunense | Timetable only |  |  |  |  |
 | Bus (L1585) | Les Borges Blanques-Vinaixa | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
@@ -457,12 +416,10 @@ GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 �
 | Bus (L1662) | La Quar - Gironella (TAD) | 17 Bages Bus | Timetable only |  |  |  |  |
 | Bus (L1663) | Serrateix - Viver - Navàs (TAD) | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | Bus (L1664) | Lleida - Tarragona | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
-| Bus (L1666) | Sant Privat d'en Bas - Olot | TEISA | Timetable only |  |  |  |  |
 | Bus (L1668) | Sort-Port Ainé | Rabasa Turístic | Timetable only |  |  |  |  |
 | Bus (L1669) | Lleida - Port Ainé | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | Bus (L1684) | Cambrils - Odèn - Lladurs - Solsona (TAD) | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | Bus (L1688) | Cambrils - Salou - Port Aventura (hivern) | Empresa Plana | Timetable only |  |  |  |  |
-| Bus (L1696) | Olot - Ripoll per Vallfogona del Ripollès | TEISA | Timetable only |  |  |  |  |
 | Bus (L1701) | Enfesta-la Molsosa-Ardèvol-Solsona | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | Bus (L1702) | Enfesta-la Molsosa-el Miracle-Solsona | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | Bus (L1704) | Su-Solsona | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
@@ -478,8 +435,6 @@ GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 �
 | Bus (L1734) | Llançadora Amposta - l'Aldea Estació | HIFE | Timetable only |  |  |  |  |
 | Bus (L1740) | Vilanova i la Geltrú-BCN (dissabtes i festius) | BusGarraf (Cintoi Bus) | Timetable only |  |  |  |  |
 | Bus (L1741) | Vilanova i la Geltrú-Bellvitge-Barcelona | BusGarraf (Cintoi Bus) | Timetable only |  |  |  |  |
-| Bus (L1742) | Girona-Vallter 2000 | TEISA | Timetable only |  |  |  |  |
-| Bus (L1755) | Llançadora Figueres-Centre Penitenciari Puig Basse | TEISA | Timetable only |  |  |  |  |
 | Bus (L1757) | Arnes - Tortosa | HIFE | Timetable only |  |  |  |  |
 | Bus (L1758) | Cambrils - Vila-seca - Reus | Empresa Plana | Timetable only |  |  |  |  |
 | Bus (L1763) | Cambrils - Reus | Empresa Plana | Timetable only |  |  |  |  |
@@ -496,40 +451,26 @@ GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 �
 | Bus (L1829) | Castellar de n'Hug-Guardiola B. (TAD caps setmana) | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | Bus (L1830) | Gisclareny - Bagà (TAD caps de setmana) | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | Bus (L1833) | Sant Mateu de Bages - Callús (TAD) | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
-| Bus (L1834) | Girona-St. Gregori-Canet d'Adri-Llorà | Hispano Hilarienca | Timetable only |  |  |  |  |
-| Bus (L1835) | Girona-Sarrià de Ter-St. Julià de Ramis (el Golf) | TEISA | Timetable only |  |  |  |  |
-| Bus (L1836) | Clic.cat del Gironès Girona-Sarrià de Ter - Campdorà - Sant Julià - Golf Girona | TEISA | Timetable only |  |  |  |  |
-| Bus (L1838) | Pla de l'Estany/Mieres | TEISA | Timetable only |  |  |  |  |
-| Bus (L1839) | Clic.cat - Pla de l'Estany/Vilavenut | TEISA | Timetable only |  |  |  |  |
-| Bus (L1840) | Pla de l'Estany/Can Puig | TEISA | Timetable only |  |  |  |  |
 | Bus (L1842) | Salou - Baixador de Renfe-Port Aventura | Empresa Plana | Timetable only |  |  |  |  |
 | Bus (L1866) | Clic.cat - Santa Margarida de Montbui-pol. ind. les Comes | Masats Transports Generals | Timetable only |  |  |  |  |
 | Bus (L1867) | Clic.cat - Vilanova del Camí-pol. ind. les Comes | Masats Transports Generals | Timetable only |  |  |  |  |
 | Bus (L1880) | Llavorsí - Estació d'esquí de la Pleta del Prat | Operador local | Timetable only |  |  |  |  |
-| Bus (L1881) | Olot-Ridaura-Les Preses-la Vall d'en Bas | TEISA | Timetable only |  |  |  |  |
 | Bus (L1882) | Tírvia - Llavorsí | Operador local | Timetable only |  |  |  |  |
 | Bus (L1884) | L'Hospitalet de l'Infant - Complex Educatiu Tarragona(CET) - Tarragona | HIFE | Timetable only |  |  |  |  |
 | Bus (L1890) | Clic.cat - Alta Segarra | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | Bus (L1902) | Vilanova Park-Vilanova i la Geltrú-Barcelona | BusGarraf (Cintoi Bus) | Timetable only |  |  |  |  |
 | Bus (L1918) | La Guingueta d'Àneu-Cap del Port la Peulla (estació d'esquí) | Operador local | Timetable only |  |  |  |  |
-| Bus (L1947) | Olot - Santa Pau (Rumbus) | TEISA | Timetable only |  |  |  |  |
 | Bus (L1948) | Urbà de Tàrrega | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | Bus (L2157) | Tallers participatius del municipi de Vall de Cardós | Serveis Turístics Gabriel | Timetable only |  |  |  |  |
 | Bus (L2160) | La Pobla de Montornès - Torredembarra | Autocars del Penedès | Timetable only |  |  |  |  |
 | Bus (L2176) | Reus-Barcelona directe | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
-| Bus (L2207) | Hostalric-Sant Hilari Sacalm-Vic | Hispano Hilarienca | Timetable only |  |  |  |  |
 | Bus (L2227) | Altafulla - Torredembarra - Barcelona | Empresa Plana | Timetable only |  |  |  |  |
 | Bus (L2229) | St. Pere de Ribes - Barcelona | BusGarraf (Cintoi Bus) | Timetable only |  |  |  |  |
-| Bus (L2238) | Girona - Sant Gregori | Hispano Hilarienca | Timetable only |  |  |  |  |
 | Bus (L2272) | El Pont de Suert - Vielha | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | Bus (L2274) | Tortosa - Barcelona (Terres de l'Ebre - Barcelona per N340) | HIFE | Timetable only |  |  |  |  |
 | C1 (L0215) | Capellades - Estació d'FGC | Montferri Hermanos | Timetable only |  |  |  |  |
-| C3Connect (L0305) | Figueres - La Jonquera - El Voló | TEISA | Timetable only |  |  |  |  |
-| C4Connect (L0466) | Figueres-Maçanet de Cabrenys-Sant Llorenç de C | TEISA | Timetable only |  |  |  |  |
-| C5Connect (L1861) | Camprodon - Molló - Prats de Molló | TEISA | Timetable only |  |  |  |  |
 | C6 (L0231) | Castellbisbal - Rubí | Transportes Generales de Olesa | Timetable only |  |  |  |  |
 | CB1 (L0213) | Can Ros - Capellades | Montferri Hermanos | Timetable only |  |  |  |  |
-| e1 (L0326) | Olot - Girona i Girona - Banyoles - Olot | TEISA | Timetable only |  |  |  |  |
 | e1 (L1629) | El Vendrell - Torredembarra - Tarragona | Autocars del Penedès | Timetable only |  |  |  |  |
 | e2 (L0440) | l'Estartit - Torroella de Montgrí - Verges - Cervià - Girona | Autocars Martí Pi (AMPSA) | Timetable only |  |  |  |  |
 | e2 (L1631) | Tarragona - Valls | Empresa Plana | Timetable only |  |  |  |  |
@@ -540,7 +481,6 @@ GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 �
 | e4 (L1700) | Tarragona - Reus | Monbus (La Hispano Igualadina) | Timetable only |  |  |  |  |
 | e5 (L1532) | Almacelles-Lleida | Empresa Lax | Timetable only |  |  |  |  |
 | e5 (L1726) | Reus - Salou | Empresa Plana | Timetable only |  |  |  |  |
-| e5 (L1765) | Girona-Sta. Coloma-St. Hilari - Arbúcies | Hispano Hilarienca | Timetable only |  |  |  |  |
 | e6 (L1729) | Tarragona - Vila-seca - Salou | Empresa Plana | Timetable only |  |  |  |  |
 | e6 (L1870) | Les Borges Blanques - Lleida | ALSA (Alsina Graells) | Timetable only |  |  |  |  |
 | e7 (L1737) | Tarragona - Cambrils | Empresa Plana | Timetable only |  |  |  |  |
@@ -634,14 +574,7 @@ GPS, no delays: 19 · Estimated, no delays: 5 · Live source, nothing seen: 16 �
 | N52 (L1063) | Molins de Rei-Cervelló-Vallirana (SN) | Soler i Sauret | Timetable only |  |  |  |  |
 | NL1 (L1536) | Lleida - la Granja d'Escarp | Miguel Gamón i Autobusos de Lleida | Timetable only |  |  |  |  |
 | NL2 (L1537) | Lleida - Alfarràs | Miguel Gamón i Autobusos de Lleida | Timetable only |  |  |  |  |
-| R1 (L1898) | Clic.cat Ripollès · Camprodon - Setcases | TEISA | Timetable only |  |  |  |  |
-| R1 (L2263) | Clic.cat de la Vall de Llémena | Hispano Hilarienca | Timetable only |  |  |  |  |
-| R2 (L1899) | Clic.cat Ripollès · Camprodon - Beget | TEISA | Timetable only |  |  |  |  |
 | R2 (L2179) | Clic.cat Baix Empordà · La Bisbal d'Empordà - Casavells | Sarfa | Timetable only |  |  |  |  |
-| R2 (L2260) | Clic.cat Sant Gregori - Canet d'Adri | Hispano Hilarienca | Timetable only |  |  |  |  |
-| R3 (L1900) | Clic.cat Ripollès · Ripoll - Vallfogona del Ripollès | TEISA | Timetable only |  |  |  |  |
-| R4 (L1901) | Clic.cat Ripollès · Ripoll - la Farga de Bebié | TEISA | Timetable only |  |  |  |  |
-| R5 (L2181) | Clic.cat Ripollès · Ripoll - Sant Joan de les Abadesses - Ogassa | TEISA | Timetable only |  |  |  |  |
 | T1 (L0377) | Igualada - les Pinedes de l'Ermengol | Montferri Hermanos | Timetable only |  |  |  |  |
 | T5 (L0921) | Sant Salvador de Guardiola - Manresa | Masats Transports Generals | Timetable only |  |  |  |  |
 | T7 (L1886) | Igualada - Manresa | Masats Transports Generals | Timetable only |  |  |  |  |

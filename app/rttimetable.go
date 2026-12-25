@@ -183,6 +183,11 @@ func defaultRouteColor(agencyID, subAgency, code, name string) string {
 		default:
 			return "#475569" // Generalitat interurban neutral slate
 		}
+	case teisaAgencyID:
+		if code == "L001" || code == "L069" { // e1 and e5, of the exprés.cat network
+			return "#7CBA07"
+		}
+		return teisaRed
 	case atmUrbanAgencyID:
 		return defaultAtmUrbanRouteColor(subAgency, code)
 	}
@@ -248,6 +253,9 @@ func (t *rtTimetable) catalogRoutes(ctx context.Context) ([]rtRoute, error) {
 		r.SubAgency = strings.TrimSpace(subAgency)
 		r.Name = strings.Join(strings.Fields(r.Name), " ") // Renfe pads its names with runs of spaces
 		r.Color, r.TextColor = hex(r.Color), hex(r.TextColor)
+		if agencyID == teisaAgencyID && strings.EqualFold(r.Color, "#ffffff") {
+			r.Color, r.TextColor = "", "" // a white line cannot be seen on the map
+		}
 		if r.Color == "" {
 			r.Color = defaultRouteColor(agencyID, r.SubAgency, r.displayCode(), r.Name)
 		}

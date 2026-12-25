@@ -120,7 +120,7 @@ func init() { // the rows lead back to busFeeds
 			start: startGironaPoller, on: func() bool { return gironaFleetLive.Load() != nil },
 			follows: isGironaAppBusLine, whole: isAgency(gironaAgencyID), health: srcGirona,
 			line: func(l busLine) ([]any, int, string, bool) {
-				if l.info.ID != gironaAgencyID && !(l.info.ID == gencatBusAgencyID && isGironaAppBusLine(l.info.ID, l.code) && gironaEnabled()) {
+				if l.info.ID != gironaAgencyID && !((l.info.ID == gencatBusAgencyID || l.info.ID == teisaAgencyID) && isGironaAppBusLine(l.info.ID, l.code) && gironaEnabled()) {
 					return nil, 0, "", false
 				}
 				return askWithin(4*time.Second, func(ctx context.Context) []any {

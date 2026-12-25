@@ -87,6 +87,8 @@ var standLines = func() []standLine {
 		bus("gencat", "HI", "La Hispano Igualadina, SL", "g371", "L0371", 41.58, 1.62, numbered("g", 1)),
 		bus("gencat", "HI", "La Hispano Igualadina, SL", "g377", "L0377", 41.47, 1.92, numbered("g", 21)),
 		bus("gencat", "TEI", "Teisa", "g968", "L0968", 42.05, 2.60, numbered("g", 41)),
+		bus("teisa", "98", "Transports Elèctrics Interurbans SA", "L001", "L001", 42.12, 2.70, numbered("P", 1)),
+		bus("teisa", "98", "Transports Elèctrics Interurbans SA", "L3", "L3", 41.97, 2.80, numbered("P", 21)),
 		// Not in any timetable file: the operator's own website has the route.
 		bus("moventis", "CAS", "Casas", "53", "C-10", 41.52, 2.42, numbered("", 19901)),
 		bus("moventis", "CAS", "Casas", "47", "e11.1", 41.53, 2.40, numbered("", 19921)),

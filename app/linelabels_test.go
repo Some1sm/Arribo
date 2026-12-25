@@ -48,7 +48,7 @@ func TestLinesAreShownByTheCodePeopleKnow(t *testing.T) {
 // A slip in the table would silently leave a line as it was, or name it twice.
 func TestTheTableOfLineLabelsIsWellFormed(t *testing.T) {
 	seen, agencies := map[string]bool{}, map[string]bool{}
-	for _, id := range strings.Fields(`amb atm_urban gencat_bus moventis_costa moventis_lleida moventis_sarfa moventis_tcc renfe_rodalies sagales tmesa_terrassa tram_tbs tram_tbx`) {
+	for _, id := range strings.Fields(`amb atm_urban gencat_bus moventis_costa moventis_lleida moventis_sarfa moventis_tcc renfe_rodalies sagales teisa tmesa_terrassa tram_tbs tram_tbx`) {
 		agencies[id] = true
 	}
 	for i, line := range strings.Split(strings.TrimRight(lineLabelsRaw, "\n"), "\n") {

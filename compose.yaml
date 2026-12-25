@@ -64,6 +64,8 @@ services:
       - ARRIBO_REUS=${ARRIBO_REUS:-1}
       # Catalonia municipal urban bus networks (TUS Sabadell, TMESA Terrassa, Rubíbus, + 18 ATM/T-mobilitat urban networks via NAP 2059/1175; app/cataloniaurban.go).
       - ARRIBO_CATALONIA_URBAN=${ARRIBO_CATALONIA_URBAN:-1}
+      # TEISA's own timetable and notices (github.com/teisa-bus, CC BY 4.0; app/teisa.go). No key.
+      - ARRIBO_TEISA=${ARRIBO_TEISA:-1}
       # Rubíbus real GPS + predictions (rubi.avanzagrupo.com, unofficial; app/rubibus.go). Needs ARRIBO_CATALONIA_URBAN.
       - ARRIBO_RUBIBUS=${ARRIBO_RUBIBUS:-1}
       # Calafell real GPS (hife.es, unofficial; app/hife.go). Needs ARRIBO_CATALONIA_URBAN.

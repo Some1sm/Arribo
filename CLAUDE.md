@@ -139,6 +139,7 @@ Timetables (`src/data/mataro_schedules*.json`), routes and stops (`data/cities/m
 | `ARRIBO_MOVENTIS_LINES` | unset | Optional comma-separated Moventis line IDs overriding the default Mataró/Maresme list (`moventis.go`) |
 | `ARRIBO_AMB` / `ARRIBO_AMB_VEHICLES` / `AMB_API_KEY` | `1` / `1` / unset | AMB GTFS-RT trip updates (`amb.go`, `noHistory`) & Maresme/Casas live GPS (`ambvehicles.go`, requires `AMB_API_KEY`) |
 | `ARRIBO_TMOBILITAT` / `ARRIBO_HIFE` / `ARRIBO_FIGUERES` / `ARRIBO_MONBUS` | `1` in compose | TMB buses from T-mobilitat's open data (`tmobilitat.go`), Calafell GPS (`hife.go`), Figueres' live stop times (`figueres.go`), Monbus predictions (`monbus.go`) |
+| `ARRIBO_TEISA` | `1` in compose | TEISA's own open data: timetables and notices of its 89 lines, listed instead of the Generalitat's copies (`teisa.go`) |
 | `ARRIBO_MCP` / `ARRIBO_MCP_TOKEN` | `1` in compose / unset | Read-only Streamable HTTP MCP endpoint (`/mcp`, `mcp.go`); token requires `Authorization: Bearer` |
 
 The binary does **not** load `.env` — set real environment variables (or Compose `.env`).

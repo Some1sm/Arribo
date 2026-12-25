@@ -31,7 +31,8 @@ const always = () => 'always';
 const asked = () => 'asked';
 const never = () => '';
 const METRO = new Set(['L1', 'L2', 'L3', 'L4', 'L5', 'L11']);
-const TEISA = new Set(['L0968', 'L1383', 'L1665', 'L1800', 'L2021']);
+// TEISA's lines in Girona and Salt.
+const TEISA = new Set(['L3', 'L4', 'L6', 'L9', 'L16']);
 // Lines of the public "Temps real" pages of Monbus.
 const MONBUS = new Set(['L0087', 'L1114', 'L0220', 'L0256', 'L0309', 'L0361', 'L0371', 'L0373', 'L0382', 'L0531', 'L0568', 'L1110',
   'L1492', 'L1605', 'L1625', 'L1792', 'L1793', 'L1893', 'L1990', 'L2159', 'L2268']);
@@ -146,10 +147,10 @@ const PROVIDERS = {
     next: 'No GPS source known.',
   },
   gencat_bus: {
-    live: (code, id) => (MONBUS.has(id) ? 'always' : TEISA.has(id) ? 'asked' : ''), history: 'file, 7 days',
+    live: (code, id) => (MONBUS.has(id) ? 'always' : ''), history: 'file, 7 days',
     positions: 'none of its own; GPS from the AMB app for the lines that enter the Barcelona area; estimated from the predictions of its website for Monbus',
     delays: 'Monbus: the delay its website gives; the lines in the AMB app: where the GPS says the bus is against its trip in the timetable',
-    next: 'The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus is the first with one; what the others have was looked at company by company on 24 December 2026 (docs/DATA_SOURCES.md, section 3).',
+    next: 'The largest gap. The Generalitat publishes timetables only, so each company needs its own source. Monbus is the first with one; what the others have was looked at company by company on 24 and 25 December 2026 (docs/DATA_SOURCES.md, section 3).',
   },
   atm_urban: {
     live: (code, id) => (id.startsWith('CAL-') || id === 'ABR-Urbà' ? 'always' : id.startsWith('FIG-') ? 'asked' : ''), history: 'file, 7 days',
@@ -159,7 +160,13 @@ const PROVIDERS = {
   },
   emt_tarragona: {
     live: never, history: 'none', positions: 'none', delays: 'none',
-    next: 'A live system exists behind a login (Avanza); it needs permission.',
+    next: 'Its timetable is of the new network since 25 December 2026, made from the timetables and maps on its website. A live system exists behind a login (Avanza); it needs permission.',
+  },
+  teisa: {
+    live: (code, id) => (TEISA.has(id) ? 'always' : ''), history: 'file, 7 days',
+    positions: 'none of its own; estimated from the predictions of the Girona bus website (unofficial) for the five lines of Girona and Salt',
+    delays: 'the same predictions against the timetable, on those five lines',
+    next: 'The company publishes its timetables and notices as open data (GitHub), and its app says that it shows the buses: the positions could be added to the same place. Ask TEISA.',
   },
   tus_sabadell: {
     live: never, history: 'none', positions: 'none', delays: 'none',

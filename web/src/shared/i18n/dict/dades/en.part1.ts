@@ -173,6 +173,7 @@ export default {
   'dades.ttBadgeEnded': 'Ended',
   'dades.ttEnded': 'It ended on {date}.',
   'dades.ttEnds': 'It ends on {date} (in {n} days).',
+  'dades.ttKeptCutover': 'The official file still has the old lines: we use the timetables of the new network from the operator’s website.',
   'dades.ttKept': 'The new file is much worse ({theirs} lines, we had {ours}): we use the one before.',
   'dades.ttNone': 'No {mode}',
   'dades.ttFew': 'Less than half of the usual {mode}',

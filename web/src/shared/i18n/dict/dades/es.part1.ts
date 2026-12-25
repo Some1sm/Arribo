@@ -173,6 +173,7 @@ export default {
   'dades.ttBadgeEnded': 'Caducado',
   'dades.ttEnded': 'Terminó {date}.',
   'dades.ttEnds': 'Termina {date} (en {n} días).',
+  'dades.ttKeptCutover': 'El archivo oficial aún tiene las líneas antiguas: usamos los horarios de la nueva red que publica la web del operador.',
   'dades.ttKept': 'El archivo nuevo es mucho peor ({theirs} líneas, teníamos {ours}): usamos el anterior.',
   'dades.ttNone': 'Sin {mode}',
   'dades.ttFew': 'Menos de la mitad de los {mode} habituales',

@@ -17,6 +17,9 @@ func liveDelayOperators() []operatorInfo {
 	if appGPS || monbusEnabled() {
 		out = append(out, interurbanDelayOperator())
 	}
+	if _, ok := teisaSource(); ok && gironaEnabled() {
+		out = append(out, teisaDelayOperator())
+	}
 	if appGPS || hifeEnabled() || monbusEnabled() {
 		out = append(out, urbanDelayOperator())
 	}
@@ -40,7 +43,15 @@ func vallesDelayOperator() operatorInfo {
 func interurbanDelayOperator() operatorInfo {
 	op := gencatBusOperator
 	op.Tier, op.Method = "predicted", "operator_prediction"
-	op.Source = "Previsions de pas dels webs de Monbus i dels busos de Girona i, a les línies que surten a l'app de l'AMB, GPS de cada bus (fonts no oficials), comparats amb l'horari de la Generalitat. La resta d'interurbans no publiquen temps real."
+	op.Source = "Previsions de pas del web de Monbus i, a les línies que surten a l'app de l'AMB, GPS de cada bus (fonts no oficials), comparats amb l'horari de la Generalitat. La resta d'interurbans no publiquen temps real."
+	return op
+}
+
+// teisaDelayOperator is TEISA's five lines in Girona and Salt.
+func teisaDelayOperator() operatorInfo {
+	op := teisaOperator
+	op.Tier, op.Method = "predicted", "operator_prediction"
+	op.Source = "Previsions de pas del web de busos de Girona (font no oficial) a les línies L3, L4, L6, L9 i L16, comparades amb l'horari que TEISA publica en obert. La resta de línies de TEISA no té temps real."
 	return op
 }
 

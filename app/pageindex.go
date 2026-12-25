@@ -55,6 +55,7 @@ type pageLine struct {
 	Dirs       []pageDir
 	Towns      []*town // in the order it reaches them
 	info       operatorInfo
+	became     string // the reference of the line listed instead: only its address is kept
 }
 
 type pageDir struct {
@@ -129,6 +130,7 @@ type pageIndex struct {
 	towns  []*pageTown
 	bySlug map[string]*pageLine
 	byRef  map[string]*pageLine
+	moved  map[string]*pageLine // by the address a line had in another file
 	stopAt map[string]*pageStop
 	townAt map[string]*pageTown
 	sent   sync.Map // what the sitemaps and preview pictures keep of it
@@ -256,6 +258,10 @@ func buildPageIndex(ops []operatorInfo, loaded []*rtCatalogOp, grid *schedGrid, 
 		for _, r := range op.Lines {
 			prof := op.Profiles[r.Code]
 			mode := routeModeFor(info, r.displayCode())
+			if own := teisaCopies[info.ID+":"+r.Code]; own != "" && dedup.isSuppressed(info.ID, r.Code) {
+				b.x.lines = append(b.x.lines, &pageLine{Ref: info.ID + ":" + r.Code, Agency: info.ID, Code: r.displayCode(), Name: r.Name, became: teisaAgencyID + ":" + own})
+				continue
+			}
 			if prof == nil || mode == "bus" && dedup.isSuppressed(info.ID, r.Code) || ended(r.Code) != "" {
 				continue
 			}
@@ -304,7 +310,7 @@ func (b *pageIndexBuilder) mataroLine(key string, sl *SchedLine) {
 // nameLines gives each line its address: its code, with its name where an
 // operator has several lines of one code.
 func (x *pageIndex) nameLines() {
-	x.bySlug, x.byRef = map[string]*pageLine{}, map[string]*pageLine{}
+	x.bySlug, x.byRef, x.moved = map[string]*pageLine{}, map[string]*pageLine{}, map[string]*pageLine{}
 	same := map[string][]*pageLine{}
 	var order []string
 	for _, l := range x.lines {
@@ -336,7 +342,17 @@ func (x *pageIndex) nameLines() {
 			x.bySlug[slug] = l
 		}
 	}
-	x.lines = slices.DeleteFunc(x.lines, func(l *pageLine) bool { return l.Slug == "" })
+	for _, l := range x.lines {
+		if l.became == "" {
+			continue
+		}
+		delete(x.bySlug, l.Slug)
+		delete(x.byRef, strings.ToLower(l.Ref))
+		if now := x.byRef[strings.ToLower(l.became)]; now != nil {
+			x.moved[l.Slug], x.byRef[strings.ToLower(l.Ref)] = now, now
+		}
+	}
+	x.lines = slices.DeleteFunc(x.lines, func(l *pageLine) bool { return l.Slug == "" || l.became != "" })
 }
 
 // shortSlug keeps the whole words of a slug that fit in an address.
