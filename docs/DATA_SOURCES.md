@@ -70,7 +70,7 @@ So the time at the **next** stop places a vehicle well, and the time at a stop f
 - **HIFE**: the pages of seven towns (Tortosa, Amposta, la Ràpita, Roquetes, Cubelles, Torredembarra, Valls) have no link to a tracker, only its texts.
 - **Reus**: `L10/13` answered 11 and then 10 minutes; whole minutes, as before.
 - **liO** and **Abrera**: in the table above.
-- Not looked at again: mou-te's `realtime` flag (false in all of about 1,600 departures at night).
+- mou-te's `realtime` flag was false in all of about 1,600 departures on the night of 22 December 2026, and in all 52 of a stop in Mataró by day (24 November 2026, 11:29, with the C-10 running). Not asked again: its calls need a code made from a word inside the page's program, so it is not an open source.
 
 **Arrival times do not always mean public positions.** An operator that predicts arrivals follows its buses, but what it publishes is another matter. Looked at twice on 2026-12-22:
 
