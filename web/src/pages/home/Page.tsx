@@ -45,7 +45,7 @@ const LineFacts = lazy(async () => {
 function WrittenFacts() {
   const page = served();
   const here = page && parsePagePath(window.location.pathname)?.slug === page.article.dataset.slug;
-  return <Show when={here}><div class="line-facts">{page!.article}</div></Show>;
+  return <Show when={here}><div class="line-facts nerd-only">{page!.article}</div></Show>;
 }
 
 /** "L3 — Camí de la Serra", without repeating the code when the name starts with it. */

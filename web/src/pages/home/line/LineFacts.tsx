@@ -97,7 +97,7 @@ export default function LineFacts() {
 
   return (
     <Show when={article()}>
-      <div class={['line-facts', { 'is-alone': alone() }]}>
+      <div class={['line-facts', { 'is-alone': alone(), 'nerd-only': !alone() }]}>
         <Show when={savedAt() || !today()}><SavedNote at={savedAt()} today={today()} /></Show>
         {article()}
       </div>

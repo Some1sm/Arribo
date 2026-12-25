@@ -35,6 +35,7 @@ const pass = async (ms = 0) => {
   }
 };
 const alone = () => document.querySelector('.line-facts')?.classList.contains('is-alone');
+const nerdOnly = () => document.querySelector('.line-facts')?.classList.contains('nerd-only');
 
 beforeEach(async () => {
   vi.useFakeTimers({ now: NOW, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
@@ -86,6 +87,7 @@ describe('the timetable of a line', () => {
     expect(document.querySelector('.line-facts')).toBeNull();
     await pass(3000);
     expect(alone()).toBe(false);
+    expect(nerdOnly()).toBe(true);
     expect(document.querySelector('.facts-saved')).toBeNull();
     network = 'off';
     expect(await caches.open('').then((c) => c.keys()).then((k) => k.length)).toBe(1);
@@ -98,12 +100,14 @@ describe('the timetable of a line', () => {
       await open(`moventis:${how}`);
       await pass(wait);
       expect(alone()).toBe(true);
+      expect(nerdOnly()).toBe(false);
       expect(document.querySelector('.facts-saved')!.textContent).toContain('07:10');
       expect(document.querySelector('mark')!.textContent).toBe('08:30');
       network = 'on';
       void line.refresh();
       await pass(9000);
       expect(alone()).toBe(false);
+      expect(nerdOnly()).toBe(true);
     });
   }
 });
