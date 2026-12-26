@@ -12,6 +12,9 @@ package main
 // changed that way is marked "deduced". One left with its weekday service by a
 // company that did not touch it that day is marked "unsure", unless that service
 // is the one it has on holidays (FGC's Saturday timetable on 25 December).
+//
+// A Saturday that is a holiday has too few others to compare it with: the lines
+// known to run as on a Sunday are in holidaysaturday.go.
 
 import (
 	"maps"
@@ -191,11 +194,17 @@ func findHolidayFix(services map[string]*serviceDays, lines []routeService, holi
 	}
 	for i, r := range all {
 		off, on := map[string]bool{}, map[string]bool{}
+		compared := false // a service was taken off for what the file says
 		ignores := f.ignore(r, lines, func(n string) bool { st := states[i][n]; return st.on && st.ordinary && !st.sunday })
 		for _, n := range f.names {
 			st := states[i][n]
-			if st.on && st.ordinary && !st.sunday && slices.ContainsFunc(companiesOf[n], func(c string) bool { return ignores[c] }) && others(i, n, func(o state) bool { return o.ordinary && !o.sunday && !o.on }) >= holidayEvidence {
+			if !st.on || !st.ordinary || st.sunday {
+				continue
+			}
+			known := r.day.Weekday() == time.Saturday && ownSaturdayService(n)
+			if known || slices.ContainsFunc(companiesOf[n], func(c string) bool { return ignores[c] }) && others(i, n, func(o state) bool { return o.ordinary && !o.sunday && !o.on }) >= holidayEvidence {
 				off[n] = true
+				compared = compared || !known
 				fix.changes = append(fix.changes, holidayChange{n, r.date, false})
 			}
 		}
@@ -204,6 +213,17 @@ func findHolidayFix(services map[string]*serviceDays, lines []routeService, holi
 				st := states[i][n]
 				if st.on || st.ordinary || !st.sunday || others(i, n, func(o state) bool { return o.on && o.sunday && !o.ordinary }) < holidayEvidence {
 					continue
+				}
+				if ownSaturdayService(n) {
+					// No other line to go by: it is put on when the line has nothing else.
+					if !slices.ContainsFunc(byRoute[routesOf[n][0]], func(l routeService) bool { return states[i][l.service].on && !off[l.service] }) {
+						on[n] = true
+						fix.changes = append(fix.changes, holidayChange{n, r.date, true})
+					}
+					continue
+				}
+				if !compared {
+					continue // a line that is written down says nothing of the others
 				}
 				// Only where the weekday service was taken off: a line with a
 				// timetable of its own for that holiday keeps it.

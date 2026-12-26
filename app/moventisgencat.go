@@ -154,6 +154,7 @@ func readGencat(path string) (*gcData, error) {
 }
 
 func (g *gcData) index() {
+	g.ownServices()
 	g.byMovLine = map[int]*gcLine{}
 	for i := range g.Lines {
 		if id, ok := g.Crosswalk.LineIds[g.Lines[i].Code]; ok {

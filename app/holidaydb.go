@@ -21,7 +21,7 @@ import (
 )
 
 // holidayMethod changes when findHolidayFix or findTimetableHoles does.
-const holidayMethod = "2"
+const holidayMethod = "3"
 
 const holidayTables = `
 CREATE TABLE IF NOT EXISTS holiday_service (date TEXT, route_id TEXT, kind TEXT, PRIMARY KEY (date, route_id)) WITHOUT ROWID;
@@ -139,6 +139,9 @@ func fixHolidays(ctx context.Context, db dbRunner) error {
 		if _, err := db.ExecContext(ctx, q); err != nil {
 			return err
 		}
+	}
+	if err := ownServices(ctx, db); err != nil {
+		return err
 	}
 	services, lines, from, to, err := readServices(ctx, db)
 	if err != nil {

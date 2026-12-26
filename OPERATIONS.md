@@ -924,6 +924,13 @@ same file, for the companies that left most of their trips as on a normal day:
 - a company that changed most of its trips that day is left as it is, and so is a service it
   uses on other holidays (FGC's Saturday timetable).
 
+A holiday on a Saturday has too few others to compare it with (three in a file of eighteen
+months), and lines differ: on 26 December 2026 moventis.es had the Sunday timetable for the
+C-10, where the file has the Saturday one, and the Saturday timetable for the N-81. The lines
+known to run as on a Sunday are written down in `app/holidaysaturday.go`; add one only after
+seeing its times for such a day at its operator. The file shares each service between lines of
+several companies, so these lines get services of their own (`185080@C-10`).
+
 It is done at the end of each import, and once more at start when the holidays or the method
 changed (`[GTFS] <agency>: holidays worked out`; `app/holidaydb.go`), in the timetable's own
 `calendar_dates`. What the operator published stays in `holiday_changes`, and the marks are in
